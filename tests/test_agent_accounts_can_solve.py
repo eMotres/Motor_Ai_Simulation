@@ -16,7 +16,14 @@ from motor_ai_sim import users as U
 
 AGENT, ENG = "agent1@example.test", "eng@example.test"
 ROUTES = [("GET", "/api/propellers/mission"), ("POST", "/api/coupled/run"), ("POST", "/api/simulation/run"),
-          ("GET", "/api/simulation/physics/fem_transient"), ("POST", "/api/controller/solve")]
+          ("GET", "/api/simulation/physics/fem_transient"), ("POST", "/api/controller/solve"),
+          ("POST", "/api/optimization/scan"), ("POST", "/api/optimization/descent/start"), ("POST", "/api/optimization/auto")]
+#: optimisation routes that are not solves but belong to running one (owner 2026-11-29: «да, открой агентам и оптимизацию»)
+OPT_ADMIN = [("POST", "/api/optimization/scan/cancel"), ("POST", "/api/optimization/scan/apply_point"),
+             ("POST", "/api/optimization/saved"), ("POST", "/api/optimization/saved/last"),
+             ("POST", "/api/optimization/run-settings/resolve"), ("POST", "/api/optimization/auto/plan")]
+OPT_KEPT_ADMIN = [("POST", "/api/optimization/scan/clear_cache"), ("POST", "/api/optimization/saved/rebuild"),
+                  ("DELETE", "/api/optimization/saved/s1"), ("PUT", "/api/sweep/config")]
 
 
 @pytest.fixture()
@@ -32,7 +39,7 @@ def env(tmp_path, monkeypatch):
     K.reset_quotas()
     token, _ = K.create_key(AGENT, "solve test", scopes=["web_api"])
     app = FastAPI()
-    for method, path in ROUTES + [("GET", "/api/simulation/caches")]:
+    for method, path in ROUTES + OPT_ADMIN + OPT_KEPT_ADMIN + [("GET", "/api/simulation/caches")]:
         app.add_api_route(path, lambda: {"ran": True}, methods=[method])
     auth.install_role_gate(app)
     auth.install_web_api_key_middleware(app, allowed_origins=[])
@@ -54,6 +61,21 @@ def test_agent_account_stays_refused_on_admin_routes_that_are_not_solves(env):
     client, agent, _ = env
     assert not auth.is_solve_route("GET", "/api/simulation/caches")
     assert client.get("/api/simulation/caches", headers=agent).status_code == 403
+
+
+@pytest.mark.parametrize("route", OPT_ADMIN)
+def test_agent_account_runs_the_rest_of_an_optimisation_and_a_human_engineer_does_not(env, route):
+    client, agent, eng = env
+    method, path = route
+    assert client.request(method, path, headers=agent, json={}).json() == {"ran": True}, route
+    assert client.request(method, path, headers=eng, json={}).status_code == 403
+
+
+@pytest.mark.parametrize("route", OPT_KEPT_ADMIN)
+def test_maintenance_deletion_and_settings_writes_stay_admin_for_agents(env, route):
+    client, agent, _ = env
+    method, path = route
+    assert client.request(method, path, headers=agent, json={} if method != "DELETE" else None).status_code == 403, route
 
 
 def test_disabled_agent_is_not_exempt(env):

@@ -242,6 +242,20 @@ def solve_exempt_account(email: str) -> bool:
     return isinstance(rec, dict) and rec.get("kind") == "agent" and not rec.get("disabled")
 
 
+#: Admin-tier routes that are NOT solves but belong to running an optimisation (owner 2026-11-29: «да, открой агентам и
+#: оптимизацию»): cancel, apply a picked point, resolve run settings, save / reopen the optimiser's own results, plan / compare.
+#: An agent account meets them as an engineer.  Server maintenance and deletions stay admin (the exclusions below); no catalog
+#: write is reachable here (catalog writes live under /api/catalog, /api/presets and stay admin).
+_AGENT_OPTIMISE_PREFIX = ("POST", "/api/optimization/")
+_AGENT_OPTIMISE_EXCLUDED = frozenset({"/api/optimization/scan/clear_cache", "/api/optimization/saved/rebuild"})
+
+
+def agent_optimise_route(method: str, path: str) -> bool:
+    """Is this an optimisation route an agent account may call as an engineer (see ``_AGENT_OPTIMISE_PREFIX``)?"""
+    return (method == _AGENT_OPTIMISE_PREFIX[0] and path.startswith(_AGENT_OPTIMISE_PREFIX[1])
+            and path not in _AGENT_OPTIMISE_EXCLUDED)
+
+
 def principal_is_admin(email: str) -> bool:
     """Is the account behind an MCP agent key an admin?  The same definition ``_is_admin_caller`` gives a web session (the
     unconfigured local backend is the admin too)."""
@@ -1166,6 +1180,9 @@ class RoleGateMiddleware(BaseHTTPMiddleware):
                     # are opened to it as an engineer)
                     old = raw_tier(request.method, path)[len(_SOLVE_TIER):]
                     need = None if old == "open" else ("engineer" if old == "admin" else old)
+                elif (need == "admin" and user is not None and agent_optimise_route(request.method, path)
+                        and solve_exempt_account(str(user.get("email") or user.get("uid") or ""))):
+                    need = "engineer"               # an agent account running an optimisation (owner 2026-11-29)
                 if need is not None:
                     role = user["role"] if user else "anon"
                     if _ROLE_RANK.get(role, -1) < _ROLE_RANK[need]:

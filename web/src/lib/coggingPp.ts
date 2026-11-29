@@ -34,11 +34,12 @@ export function coggingOf(p: any): CoggingPp {
   };
 }
 
-/** The value as shown: digits, "-" when missing, and the ranking-only label on every sub-final value. */
+/** The value as shown: digits, "-" when missing (the ranking-only status lives in the hover text). */
 export function coggingText(c: CoggingPp, rankingLabel: string): string {
   if (c.value === undefined) return '-';
-  const v = c.value.toFixed(coggingDigits(c.value));
-  return c.final ? v : `${v} (${rankingLabel})`;
+  // owner 2026-11-29: no "(ranking only)" label in the cell; the hover text keeps the explanation
+  void rankingLabel;
+  return c.value.toFixed(coggingDigits(c.value));
 }
 
 /** Cogging pp as a percentage of the point's own torque; undefined when the value is missing or the torque is not a positive number. */

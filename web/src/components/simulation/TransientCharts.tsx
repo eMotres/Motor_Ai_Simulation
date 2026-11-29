@@ -43,6 +43,11 @@ import HelpTip from '../common/HelpTip';
 import SolveGate from '../common/SolveGate';
 import { SIM_BLOCK_SX } from './simLayout';
 
+// Spectrum colours shared by every harmonic chart (torque = the reference).
+const SPEC_BAR = '#3b82f6';
+const SPEC_HI = '#f59e0b';
+const THD_MAX_ORDER = 25;
+
 interface TransientPayload {
   // Frontend-only stamp: the geometry signature this run was computed for.
   // Lets us flag the shown result stale when the live geometry changes (the
@@ -1417,7 +1422,7 @@ const TransientCharts: React.FC<Props> = ({ gamma_deg = 0, I_phase_rms = 85, onS
     if (!data?.V_A?.length) return null;
     const N = data.V_A.length;
     const P = Math.max(1, Math.round(data.n_periods || 1));
-    const hMax = Math.min(25, Math.floor(N / (2 * P)) - 1);
+    const hMax = Math.floor(N / (2 * P)) - 1;
     if (hMax < 1) return null;
     const phases = [data.V_A, data.V_B, data.V_C].filter(a => a?.length === N);
     const mag = (h: number) => {
@@ -1438,14 +1443,16 @@ const TransientCharts: React.FC<Props> = ({ gamma_deg = 0, I_phase_rms = 85, onS
     const rows = [];
     for (let h = 1; h <= hMax; h++) rows.push({ order: h, amp: mag(h) });
     const v1 = rows[0].amp;
+    // THD keeps its old order range (2..25) so the numbers do not move; the
+    // chart shows every resolved order, like the torque spectrum.
     const thd = v1 > 1e-9
-      ? 100 * Math.sqrt(rows.slice(1).reduce((s, r) => s + r.amp * r.amp, 0)) / v1
+      ? 100 * Math.sqrt(rows.slice(1).reduce((s, r) => s + (r.order <= THD_MAX_ORDER ? r.amp * r.amp : 0), 0)) / v1
       : 0;
     // Line-to-line THD: triplens (3/9/15…) are zero-sequence and cancel in the
     // line voltage of a wye winding, so only non-triplen orders count — this is
     // the number a sinusoidal FOC drive actually fights (CIANO-S target < 5%).
     const thdLL = v1 > 1e-9
-      ? 100 * Math.sqrt(rows.slice(1).reduce((s, r) => s + (r.order % 3 !== 0 ? r.amp * r.amp : 0), 0)) / v1
+      ? 100 * Math.sqrt(rows.slice(1).reduce((s, r) => s + (r.order % 3 !== 0 && r.order <= THD_MAX_ORDER ? r.amp * r.amp : 0), 0)) / v1
       : 0;
     return { rows: rows.map(r => ({ ...r, pct: v1 > 1e-9 ? (100 * r.amp / v1) : 0 })), v1, thd, thdLL };
   }, [data]);
@@ -1463,7 +1470,7 @@ const TransientCharts: React.FC<Props> = ({ gamma_deg = 0, I_phase_rms = 85, onS
         || data.V_C.length !== data.V_A.length) return null;
     const N = data.V_A.length;
     const P = Math.max(1, Math.round(data.n_periods || 1));
-    const hMax = Math.min(25, Math.floor(N / (2 * P)) - 1);
+    const hMax = Math.floor(N / (2 * P)) - 1;
     if (hMax < 1) return null;
     const f = (x: number) => (Number.isFinite(x) ? x : 0);
     const pairs = [
@@ -1485,11 +1492,27 @@ const TransientCharts: React.FC<Props> = ({ gamma_deg = 0, I_phase_rms = 85, onS
       rows.push({ order: h, amp: m / pairs.length });
     }
     const v1 = rows[0].amp;
+    // THD keeps its old order range (2..25) so the numbers do not move; the
+    // chart shows every resolved order, like the torque spectrum.
     const thd = v1 > 1e-9
-      ? 100 * Math.sqrt(rows.slice(1).reduce((s, r) => s + r.amp * r.amp, 0)) / v1
+      ? 100 * Math.sqrt(rows.slice(1).reduce((s, r) => s + (r.order <= THD_MAX_ORDER ? r.amp * r.amp : 0), 0)) / v1
       : 0;
     return { rows: rows.map(r => ({ ...r, pct: v1 > 1e-9 ? (100 * r.amp / v1) : 0 })), v1, thd };
   }, [data]);
+
+  // One look for every spectrum (owner 2026-11-29: «все в одном стиле везде
+  // как вверху»): the same order axis 1..max for all three, so the bars have
+  // the same width and every order is labelled; orders a spectrum cannot
+  // resolve stay empty (null), never a fake zero.
+  const specMax = Math.max(
+    harmRows.reduce((m, r) => Math.max(m, r.order), 0),
+    vharm?.rows.length ?? 0, vllHarm?.rows.length ?? 0);
+  const onAxis = <R extends { order: number }>(rows: R[]) => {
+    if (!rows.every(r => Number.isInteger(r.order))) return rows;
+    const by = new Map(rows.map(r => [r.order, r]));
+    return Array.from({ length: specMax }, (_, i) =>
+      by.get(i + 1) ?? ({ order: i + 1, amp: null, pct: null } as unknown as R));
+  };
 
   return (
     <Paper sx={{ ...SIM_BLOCK_SX, bgcolor: 'var(--panel-2)', border: '1px solid var(--line-soft)', p: 2,
@@ -1757,7 +1780,7 @@ const TransientCharts: React.FC<Props> = ({ gamma_deg = 0, I_phase_rms = 85, onS
               </Tooltip>
             </Typography>
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={harmRows} margin={{ top: 8, right: 10, left: 0, bottom: 16 }}>
+              <BarChart data={onAxis(harmRows)} margin={{ top: 8, right: 10, left: 0, bottom: 16 }}>
                 <CartesianGrid {...GRID}/>
                 <XAxis dataKey="order" tick={AXIS} interval={0}
                   label={{ value: 'harmonic order (n × f_elec)', position: 'insideBottom',
@@ -1771,8 +1794,8 @@ const TransientCharts: React.FC<Props> = ({ gamma_deg = 0, I_phase_rms = 85, onS
                   formatter={(val: number, _n: string, p: any) =>
                     [`${Number(val).toPrecision(4)} N·m  (${p?.payload?.pct?.toPrecision(3)} % of T_avg)`, 'amplitude']}/>
                 <Bar dataKey="amp" isAnimationActive={false}>
-                  {harmRows.map((r, i) => (
-                    <Cell key={i} fill={r.order % 6 === 0 ? '#f59e0b' : '#3b82f6'}/>
+                  {onAxis(harmRows).map((r, i) => (
+                    <Cell key={i} fill={r.order % 6 === 0 ? SPEC_HI : SPEC_BAR}/>
                   ))}
                 </Bar>
               </BarChart>
@@ -1933,12 +1956,12 @@ const TransientCharts: React.FC<Props> = ({ gamma_deg = 0, I_phase_rms = 85, onS
               <span style={{ color: '#22d3ee', fontWeight: 600 }}>
                 THD_LL ≈ {vharm.thdLL.toFixed(1)} %
               </span>
-              <Tooltip title="DFT of the phase voltage V = R·I + dψ/dt (3-phase magnitude average). With sinusoidal imposed currents everything above order 1 is the machine itself: back-EMF shape + slotting. Green = fundamental (the useful component). Blue = 5/7/11/13… — these pair into the 6·k torque-ripple orders and load the inverter. Grey = triplen (3/9/15…) zero-sequence — visible phase-to-neutral but cancels line-to-line in a wye winding, drives no current. No PWM here — an inverter adds its own switching harmonics on top." placement="top">
+              <Tooltip title="DFT of the phase voltage V = R·I + dψ/dt (3-phase magnitude average). With sinusoidal imposed currents everything above order 1 is the machine itself: back-EMF shape + slotting. Orange = fundamental (the useful component). 5/7/11/13… pair into the 6·k torque-ripple orders and load the inverter. Triplens (3/9/15…) are zero-sequence — visible phase-to-neutral but cancel line-to-line in a wye winding and drive no current. THD counts orders 2–25. No PWM here — an inverter adds its own switching harmonics on top." placement="top">
                 <span style={{ color: 'var(--text-4)', marginLeft: 6, fontSize: 11, cursor: 'help' }}>ⓘ</span>
               </Tooltip>
             </Typography>
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={vharm.rows} margin={{ top: 8, right: 10, left: 0, bottom: 16 }}>
+              <BarChart data={onAxis(vharm.rows)} margin={{ top: 8, right: 10, left: 0, bottom: 16 }}>
                 <CartesianGrid {...GRID}/>
                 <XAxis dataKey="order" tick={AXIS} interval={0}
                   label={{ value: 'harmonic order (n × f_elec)', position: 'insideBottom',
@@ -1952,9 +1975,8 @@ const TransientCharts: React.FC<Props> = ({ gamma_deg = 0, I_phase_rms = 85, onS
                   formatter={(val: number, _n: string, p: any) =>
                     [`${Number(val).toFixed(2)} V  (${p?.payload?.pct?.toFixed(1)} % of V₁)`, 'amplitude']}/>
                 <Bar dataKey="amp" isAnimationActive={false}>
-                  {vharm.rows.map((r, i) => (
-                    <Cell key={i} fill={r.order === 1 ? '#34d399'
-                      : r.order % 3 === 0 ? 'var(--text-3)' : '#3b82f6'}/>
+                  {onAxis(vharm.rows).map((r, i) => (
+                    <Cell key={i} fill={r.order === 1 ? SPEC_HI : SPEC_BAR}/>
                   ))}
                 </Bar>
               </BarChart>
@@ -2017,12 +2039,12 @@ const TransientCharts: React.FC<Props> = ({ gamma_deg = 0, I_phase_rms = 85, onS
               <span style={{ color: '#22d3ee', fontWeight: 600 }}>
                 THD ≈ {vllHarm.thd.toFixed(1)} %
               </span>
-              <Tooltip title="DFT of the ACTUAL V_AB waveform. Triplen bars (3/9/15…, grey) sit at ≈0 because zero-sequence cancels between two phases of a wye winding — the physical reason THD_LL excludes them. The THD of this curve is what a sinusoidal FOC supply fights (CIANO-S target < 5%); any residual triplen content here indicates phase unbalance." placement="top">
+              <Tooltip title="DFT of the ACTUAL V_AB waveform. Orange = fundamental. Triplen bars (3/9/15…) sit at ≈0 because zero-sequence cancels between two phases of a wye winding — the physical reason THD_LL excludes them. The THD of this curve is what a sinusoidal FOC supply fights (CIANO-S target < 5%); any residual triplen content here indicates phase unbalance." placement="top">
                 <span style={{ color: 'var(--text-4)', marginLeft: 6, fontSize: 11, cursor: 'help' }}>ⓘ</span>
               </Tooltip>
             </Typography>
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={vllHarm.rows} margin={{ top: 8, right: 10, left: 0, bottom: 16 }}>
+              <BarChart data={onAxis(vllHarm.rows)} margin={{ top: 8, right: 10, left: 0, bottom: 16 }}>
                 <CartesianGrid {...GRID}/>
                 <XAxis dataKey="order" tick={AXIS} interval={0}
                   label={{ value: 'harmonic order (n × f_elec)', position: 'insideBottom',
@@ -2036,9 +2058,8 @@ const TransientCharts: React.FC<Props> = ({ gamma_deg = 0, I_phase_rms = 85, onS
                   formatter={(val: number, _n: string, p: any) =>
                     [`${Number(val).toFixed(2)} V  (${p?.payload?.pct?.toFixed(1)} % of V₁_LL)`, 'amplitude']}/>
                 <Bar dataKey="amp" isAnimationActive={false}>
-                  {vllHarm.rows.map((r, i) => (
-                    <Cell key={i} fill={r.order === 1 ? '#34d399'
-                      : r.order % 3 === 0 ? 'var(--text-3)' : '#8b5cf6'}/>
+                  {onAxis(vllHarm.rows).map((r, i) => (
+                    <Cell key={i} fill={r.order === 1 ? SPEC_HI : SPEC_BAR}/>
                   ))}
                 </Bar>
               </BarChart>

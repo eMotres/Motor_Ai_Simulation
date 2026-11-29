@@ -83,6 +83,7 @@ def _mean(series: Any) -> Optional[float]:
 
 def scalars(res: Mapping[str, Any]) -> Dict[str, Any]:
     """The passport's per-point quantities, full precision (spec 3.3 / §4)."""
+    from motor_ai_sim.shaft_convention import SHAFT_CONVENTION
     g = res.get
     terms = g("P_fe_terms") or {}
 
@@ -100,8 +101,12 @@ def scalars(res: Mapping[str, Any]) -> Dict[str, Any]:
     coul = g("coulomb_torque") or {}
     diag = g("torque_method_diagnostics") or {}
     tdm = g("tdm") or {}
+    torque = g("T_avg_Nm")
     out = {
-        "T_avg_Nm": g("T_avg_Nm"),
+        "T_avg_Nm": torque,
+        "op_mode": "generator" if torque is not None and float(torque) < 0.0 else "motor",
+        "shaft_convention": SHAFT_CONVENTION,
+        "shaft_k3d": None,  # Stage 1 has no 3-D torque factor.
         "T_avg_coulomb_Nm": g("T_avg_coulomb_Nm"),
         "T_avg_maxwell_Nm": g("T_avg_maxwell_Nm"),
         "T_ripple_pp_Nm": g("T_ripple_pp_Nm"),
@@ -127,6 +132,7 @@ def scalars(res: Mapping[str, Any]) -> Dict[str, Any]:
         "f_elec_Hz": g("f_elec_Hz"), "rpm": g("rpm"),
         "P_cu_W": pcu, "P_cu_dc_W": pcu_dc,
         "P_cu_ac_W": (pcu - pcu_dc) if pcu_dc is not None else None,
+        "P_cu_ac_solve_W": _mean(g("P_cu_ac_solve_W")),
         "P_cu_circulating_W": g("P_cu_circulating_W"),
         "P_fe_W": fe, "P_fe_stator_W": fe_s,
         "P_fe_rotor_W": (fe - fe_s) if fe_s is not None else None,
@@ -139,6 +145,7 @@ def scalars(res: Mapping[str, Any]) -> Dict[str, Any]:
         "steady_state_note": g("steady_state_note"),
         "demag_warning": g("demag_warning"),
         "eddy_coupled": g("eddy_coupled"), "eddy_settled": g("eddy_settled"),
+        "rotor_eddy_solved": g("rotor_eddy_solved"),
         "eddy_capped": g("eddy_capped"), "eddy_method": g("eddy_method"),
         "eddy_method_note": g("eddy_method_note"),
         "eddy_settle_residual": g("eddy_settle_residual"),

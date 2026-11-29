@@ -89,12 +89,38 @@ from motor_ai_sim.progress import route_progress as _route_progress
 
 log = logging.getLogger(__name__)
 
+COPPER_SOURCE_BASIS = "meshed_coil_volume_v1"
+
 
 def _machine_gap_layers() -> float:
     """The machine's saved gap layers per side (mesh_settings; owner
     2026-09-30: mesh settings come only from the Mesh tab)."""
     from motor_ai_sim.mesh_settings import resolve_gap_layers
     return resolve_gap_layers(None)[0]
+
+
+def _thermal_source_density(verts, tris, mask, p_machine_w: float,
+                            stack_length_m: float, symmetry: float,
+                            *, strict: bool = False) -> float:
+    """Return W/m³ on final mesh elements for the requested machine watts."""
+    import numpy as _np
+
+    if not (p_machine_w > 0.0):
+        return 0.0
+    if not bool(_np.asarray(mask, dtype=bool).any()):
+        if strict:
+            raise ValueError("positive thermal source has no final mesh elements")
+        return 0.0
+    _v = _np.asarray(verts, float)[_np.asarray(tris, int)[mask]]
+    _a = 0.5 * _np.abs(
+        (_v[:, 1, 0] - _v[:, 0, 0]) * (_v[:, 2, 1] - _v[:, 0, 1])
+        - (_v[:, 2, 0] - _v[:, 0, 0]) * (_v[:, 1, 1] - _v[:, 0, 1]))
+    a_tot = float(_a.sum())
+    if not (a_tot > 1e-15 and stack_length_m > 1e-12 and symmetry > 0.0):
+        if strict:
+            raise ValueError("positive thermal source has invalid mesh volume")
+        return 0.0
+    return float(p_machine_w) / (a_tot * stack_length_m * float(symmetry))
 
 
 async def _material_override_dep(mat: Optional[str] = Query(default=None)):
@@ -1408,6 +1434,7 @@ def _field_cache_key(geo_ov, assign, *, ambient_temp, h_conv, slot_k,
         _k_of("sleeve", None, 0.7), _k_of("slot", None, 385.0),
     )
     _base = (
+        "thermal_copper_source_" + COPPER_SOURCE_BASIS,
         _geometry_fingerprint(geo_ov),
         _config_physics_fingerprint(with_request_materials=True),
         tuple(sorted((str(k), str(v)) for k, v in assign.items())),
@@ -4716,7 +4743,7 @@ def solve_thermal_field(
     # copper-scaling identities caught it.
 
 
-    # 2. geometry: housing radius + copper volume (for the copper heat density)
+    # 2. geometry: housing radius + winding geometry
     from motor_ai_sim.config import get_config
     cfg = get_config()
     # merge_geo_override, not a dict-update: the winding thermal model below
@@ -4765,20 +4792,13 @@ def solve_thermal_field(
     L = float(g.get("motor_length", 30.0)) * 1e-3
     num_slots = int(g.get("num_slots") or round(float(g.get("num_seg", 1)) * float(g.get("num_slots_per_segment", 6))))
     # CONDUCTORS per slot, not wire rows: with wire_split = N each row is N
-    # strips of wire_width and the slot holds N times the copper.  Counting rows
-    # here made q_cu = Pcu/V_cu N times too big while the MESH carried all N
-    # strips, so the map deposited N·Pcu into the winding (measured 2×
-    # on a wire_split = 2 fixture, 2026-09-08).
+    # strips of wire_width and the slot holds N times the copper.  This remains
+    # the fill-factor basis; heat density below uses the final meshed coil area.
     from motor_ai_sim.winding import conductors_per_slot as _cond_slot
     try:
         _n_cond = float(_cond_slot(g) or g.get("num_wires_per_slot", 12))
     except (ValueError, TypeError):      # unusable knob → the rows alone
         _n_cond = float(g.get("num_wires_per_slot", 12))
-    V_cu = (num_slots * _n_cond
-            * float(g.get("wire_width", 5.0)) * 1e-3
-            * float(g.get("wire_height", 0.8)) * 1e-3 * L)
-    q_cu = (Pcu_heat / V_cu) if V_cu > 1e-12 else 0.0
-
     # 3. materials → conductivities
     # The config's assignment with this request's `mat=` override on top — the
     # same precedence the cache key (`_assignments`) already used, so a liner
@@ -5733,16 +5753,13 @@ def solve_thermal_field(
     # budget closes in machine watts like every other flow here.
     def _q_density(mask, p_machine_w: float) -> float:
         """[W/m³] on ``mask`` that integrates to ``p_machine_w`` machine watts."""
-        if not mask.any() or not (p_machine_w > 0.0):
-            return 0.0
-        _v = verts[tris[mask]]                      # (k, 3, 2)
-        _a = 0.5 * _np.abs(
-            (_v[:, 1, 0] - _v[:, 0, 0]) * (_v[:, 2, 1] - _v[:, 0, 1])
-            - (_v[:, 2, 0] - _v[:, 0, 0]) * (_v[:, 1, 1] - _v[:, 0, 1]))
-        a_tot = float(_a.sum())
-        if not (a_tot > 1e-15 and L > 1e-12):
-            return 0.0
-        return float(p_machine_w) / (a_tot * L * float(sym))
+        return _thermal_source_density(verts, tris, mask, p_machine_w, L, sym)
+
+    # The EM loss is normalized over the retained final thermal-mesh coil
+    # volume, including this sector's symmetry and the full stack length.
+    # Pcu_heat already contains the conservative unequal-set multiplier.
+    q_cu = _thermal_source_density(verts, tris, is_coil, Pcu_heat, L, sym,
+                                   strict=True)
 
     _p_brg_in = float(_mech.get("P_bearings_W") or 0.0)
     _brg_modelled = bool(_shaft_len_m > 0.0 and _shaft_mask.any()
@@ -7390,6 +7407,7 @@ def solve_thermal_field(
         # loop's feedback runs through it and 0.1 W is not a resolution a fixed
         # point can converge on (see `Pcu` above).
         "P_cu_exact_W": float(Pcu),
+        "copper_source_basis": COPPER_SOURCE_BASIS,
         # the copper heat the conduction solve deposited — P_cu itself unless
         # a six-phase set is open (then every slot at the hottest set's density)
         **({"P_cu_heat_W": round(float(Pcu_heat), 3),

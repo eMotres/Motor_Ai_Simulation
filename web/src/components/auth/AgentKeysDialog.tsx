@@ -40,7 +40,10 @@ const AgentKeysDialog: React.FC<{ open: boolean; onClose: () => void; targetEmai
       const data = await call<{ keys: KeyRow[]; scopes: string[]; default_scopes?: string[]; scope_descriptions?: Record<string, string>; limits?: { simulations_per_day?: number | null } }>(keyBase);
       if (ticket !== generation.current) return;
       setRows(data.keys); setAllScopes(data.scopes); setScopeText(data.scope_descriptions ?? {}); setSimPerDay(data.limits?.simulations_per_day);
-      setScopes((current) => current.filter((scope) => data.scopes.includes(scope)).length ? current.filter((scope) => data.scopes.includes(scope)) : (data.default_scopes ?? data.scopes));
+      // owner 2026-11-29: "Normal web API" is ticked by default wherever it is offered (agent accounts)
+      const defaults = [...(data.default_scopes ?? data.scopes), ...(data.scopes.includes('web_api') ? ['web_api'] : [])]
+        .filter((scope, i, all) => all.indexOf(scope) === i);
+      setScopes((current) => current.filter((scope) => data.scopes.includes(scope)).length ? current.filter((scope) => data.scopes.includes(scope)) : defaults);
       if (!targetEmail) {
         const oauth = await call<{ grants: GrantRow[] }>('/api/oauth/grants');
         if (ticket !== generation.current) return;

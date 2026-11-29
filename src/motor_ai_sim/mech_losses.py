@@ -439,7 +439,23 @@ def summary_block(mech: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     ``{}`` for ``None``, so a caller can splat it into the summary dict and a
     machine without bearings simply grows no keys.
     """
-    if not mech or not mech.get("has_bearings"):
+    if not mech:
+        return {}
+    if mech.get("mechanical_loss_complete") is False:
+        w = mech.get("windage") or {}
+        return {
+            "rpm": mech.get("rpm"), "bearings": [],
+            "windage": ({"P_W": round(float(w.get("P_W") or 0.0), 4),
+                         "P_gap_W": round(float(w.get("P_gap_W") or 0.0), 4),
+                         "P_faces_W": round(float(w.get("P_faces_W") or 0.0), 4),
+                         "M_total_Nm": round(float(w.get("M_total_Nm") or 0.0), 6),
+                         "gap_regime": w.get("gap_regime"),
+                         "face_regime": w.get("face_regime"),
+                         "delta_mm": w.get("delta_mm")} if w else {}),
+            "notes": [mech.get("mechanical_loss_note")]
+                     if mech.get("mechanical_loss_note") else [],
+        }
+    if not mech.get("has_bearings"):
         return {}
     w = mech.get("windage") or {}
     ends = []
@@ -505,6 +521,17 @@ def from_summary(summary: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     if not s:
         return None
     blk = s.get("mech_losses")
+    if s.get("mechanical_loss_complete") is False:
+        return {
+            "has_bearings": False, "mechanical_loss_complete": False,
+            "from_stored_run": True, "rpm": s.get("rpm"),
+            "P_bearings_W": None, "P_windage_W": s.get("P_windage_W"),
+            "P_mech_extra_W": s.get("P_mech_extra_W"),
+            "windage": (blk.get("windage") if isinstance(blk, dict) else None),
+            "mechanical_loss_note": s.get("mechanical_loss_note"),
+            "notes": [s.get("mechanical_loss_note")]
+                     if s.get("mechanical_loss_note") else [],
+        }
     if not isinstance(blk, dict) or not blk.get("bearings"):
         return None
     ends = []

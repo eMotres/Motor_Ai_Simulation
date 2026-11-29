@@ -16,6 +16,7 @@ export interface CoggingPp {
   sig?: number;            // numeric digest of every setting a comparison needs (steps, temperature, mesh, basis, eddy, build, materials)
   demagAtLoad: boolean;    // the loaded points run with demagnetisation ON (the value is still demag-off, full strength)
   basis?: string;          // always the explicit no-load / full-strength basis when measured
+  demagNote?: string;      // owner 2026-11-29: the loaded points lost Br above the limit; the value is still reported
 }
 
 const fin = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
@@ -27,6 +28,7 @@ export function coggingOf(p: any): CoggingPp {
   return {
     asked, sig: fin(p.cogging_sig), demagAtLoad: p.cogging_demag_at_load === true, basis: typeof p.cogging_basis === 'string' ? p.cogging_basis : undefined, value, final: value !== undefined && p.cogging_final === true,
     error: typeof p.cogging_error === 'string' ? p.cogging_error : undefined,
+    demagNote: typeof p.cogging_demag_note === 'string' ? p.cogging_demag_note : undefined,
     steps: fin(p.cogging_steps_per_period), tempC: fin(p.cogging_magnet_temp_c),
     gapLayers: fin(p.cogging_gap_layers), sectors: fin(p.cogging_n_sectors), meshMm: fin(p.cogging_mesh_mm),
   };
@@ -78,6 +80,7 @@ export function coggingTip(c: CoggingPp, tr: (key: string) => string): string | 
   const parts: string[] = [];
   if (!c.final) parts.push(tr('coggingPpRankingTip'));
   if (c.demagAtLoad) parts.push(tr('coggingPpBasis'));
+  if (c.demagNote) parts.push(c.demagNote);
   return parts.length ? parts.join(' ') : undefined;
 }
 

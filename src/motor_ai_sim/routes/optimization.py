@@ -2404,8 +2404,8 @@ _COG_PP_FINAL_STEPS = 120      # owner rule: cogging is final from 120 steps per
 _COG_PP_FINAL_TEMP_C = 20.0    # ... at 20 C magnets
 
 
-#: A sweep whose loaded points lose more than this share of Br irreversibly (demag on) cannot be
-#: described by the full-strength no-load value: the value of that geometry is refused (missing).
+#: Above this share of Br lost irreversibly at load (demag on) a geometry's Cogging pp carries a note
+#: (owner 2026-11-29: the value is always reported, zero current, same settings; never refused).
 COGGING_DEMAG_REFUSE_FRACTION = 0.005
 #: The basis every Cogging pp value is stated on.
 COGGING_BASIS = "no_load_full_strength"
@@ -2660,12 +2660,14 @@ def _geo_identity(p: Dict[str, Any]) -> tuple:
 
 
 def _cogging_refuse_demagged(points: List[Dict[str, Any]], cogging_max_nm: float = 0.0) -> int:
-    """Per PHYSICAL geometry (gamma rows together): when any loaded point reports an irreversible
-    magnet loss above COGGING_DEMAG_REFUSE_FRACTION of Br (`demag_loss_pct`, % of the Br volume), the
-    full-strength no-load value does not describe that geometry under load: its value goes missing
-    with the reason, on every point of it.  A point that reports no loss (an older cached eval) is NOT
-    refused: its basis is recorded and `cogging_demag_loss_pct` stays None.  Idempotent; returns the
-    number of geometries refused."""
+    """Per PHYSICAL geometry (gamma rows together): record the worst irreversible magnet loss of its
+    loaded points (`demag_loss_pct`, % of the Br volume) next to its Cogging pp value.
+
+    Owner 2026-11-29: cogging is ALWAYS reported, from the same settings at zero current, whatever the
+    loaded points do to the magnets.  A loss above COGGING_DEMAG_REFUSE_FRACTION no longer removes the
+    value; it only adds `cogging_demag_note` (the value is the full-strength no-load figure).
+    Idempotent; returns the number of geometries above the fraction (noted, not refused).  The name is
+    kept for the callers."""
     limit_pct = 100.0 * COGGING_DEMAG_REFUSE_FRACTION
     worst: Dict[Any, float] = {}
     for p in points:
@@ -2683,16 +2685,9 @@ def _cogging_refuse_demagged(points: List[Dict[str, Any]], cogging_max_nm: float
         g = _geo_identity(p)
         p["cogging_demag_loss_pct"] = worst.get(g)
         if g in bad:
-            p["cogging_pp_Nm"] = None
-            p["cogging_final"] = False
-            p["cogging_error"] = ("the loaded points lose %.2f %% of Br irreversibly (limit %.2f %%): "
-                                  "the full-strength no-load value does not describe this geometry "
-                                  "under load" % (worst[g], limit_pct))
-            for k in ("cogging_steps_per_period", "cogging_gap_layers", "cogging_n_sectors",
-                      "cogging_mesh_mm", "cogging_sig"):
-                p[k] = None
-            if cogging_max_nm > 0.0:
-                p["eligible"] = False
+            p["cogging_demag_note"] = ("the loaded points lose %.2f %% of Br irreversibly (above %.2f %%); "
+                                       "this value is the no-load figure with full-strength magnets"
+                                       % (worst[g], limit_pct))
     return len(bad)
 
 
@@ -3400,7 +3395,8 @@ def _scan_worker(variables, operating_points, steps, coil_temp_c, ripple_max,
                 "magnet_temp_c": _cog.temp, "refused": _cog.refuse,
                 "basis": COGGING_BASIS, "basis_text": COGGING_BASIS_TEXT,
                 "demag_at_load": bool(demag), "demag_refuse_fraction": COGGING_DEMAG_REFUSE_FRACTION,
-                "n_geometries_refused_by_demag": int(_n_demag_refused),
+                "n_geometries_refused_by_demag": 0,
+                "n_geometries_demag_noted": int(_n_demag_refused),
                 "no_load_solves": int(_cog.solves), "n_geometries": len(geos),
                 "n_measured": len(_meas), "n_missing": len(_cp) - len(_meas),
                 # final only when EVERY point carries a successful final measurement

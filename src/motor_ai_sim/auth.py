@@ -229,20 +229,20 @@ def solve_admin_only() -> bool:
 def principal_is_admin(email: str) -> bool:
     """Is the account behind an MCP agent key an admin?  The same definition ``_is_admin_caller`` gives a web session (the
     unconfigured local backend is the admin too)."""
-    if not AUTH_ENFORCE and not _ADMIN_EMAILS:
-        return True
     ident = (email or "").strip().lower()
     if not ident:
         return False
-    if ident == ADMIN_OWNER:
-        return True
     try:                                    # a read-only look: never provision an account from a permission question
         from motor_ai_sim import users as _users
         rec = _users._load().get(ident)
     except Exception:                       # noqa: BLE001 - an unreadable registry cannot prove an admin: fail CLOSED (never the allowlist alone)
         return False
-    if isinstance(rec, dict) and (rec.get("disabled") or str(rec.get("role") or "") == "oem"):
+    if isinstance(rec, dict) and (rec.get("kind") == "agent" or rec.get("disabled") or str(rec.get("role") or "") == "oem"):
         return False                        # a disabled or stored factory (oem) identity is never an admin, listed or not
+    if not AUTH_ENFORCE and not _ADMIN_EMAILS:
+        return True
+    if ident == ADMIN_OWNER:
+        return True
     if ident in _ADMIN_EMAILS:              # the allowlist raises a tier (a missing record is the owner's own, as before)
         return True
     return isinstance(rec, dict) and str(rec.get("role") or "") == "admin"
@@ -262,7 +262,7 @@ def allowlist_elevates(email: str, rec=None) -> bool:
             rec = _users._load().get(ident)
         except Exception:                   # noqa: BLE001
             return False
-    return not (isinstance(rec, dict) and (rec.get("disabled") or str(rec.get("role") or "") == "oem"))
+    return not (isinstance(rec, dict) and (rec.get("kind") == "agent" or rec.get("disabled") or str(rec.get("role") or "") == "oem"))
 
 
 def solve_refusal_body(your_role: str = "") -> dict:
@@ -661,6 +661,12 @@ def verify_id_token(id_token: str) -> dict:
 
 def _role_for(claims: dict) -> str:
     email = (claims.get("email") or "").strip().lower()
+    try:
+        from motor_ai_sim import users as _users
+        if _users.is_agent(email):
+            return "engineer" if claims.get("role") == "engineer" else "user"
+    except Exception:
+        return "user"
     if email and email in _ADMIN_EMAILS:
         return "admin"
     claimed = claims.get("role")
@@ -762,6 +768,10 @@ def _registry_role(email: str, fallback: str = "user", fail_closed: bool = False
         return "__unavailable__" if fail_closed else fallback
     u = store.get(ident) if ident else None
     if isinstance(u, dict):
+        if u.get("kind") == "agent":
+            if u.get("disabled"):
+                return "__disabled__"
+            return u.get("role") if u.get("role") in ("user", "engineer") else "user"
         # one snapshot, in this order: disabled, then a stored factory (oem) identity (never elevated), then the allowlist
         if u.get("disabled"):
             return "__disabled__"
@@ -941,6 +951,13 @@ def resolve_user_detail(authorization: Optional[str], *, renew: bool = False,
     claims = _verify_google_token(token)
     if claims is not None:
         email = (claims.get("email") or "").strip().lower()
+        try:
+            if _users.is_agent(email):
+                _report_reject("agent_passwordless", email, "", ip, user_agent, path)
+                return _out(None, "bad_signature", email=email)
+        except Exception:
+            logger.error("auth: registry unreadable while checking Google agent identity")
+            return _out(None, "store_unavailable", email=email)
         if claims.get("email_verified") is not True:            # Google must say the address is verified
             _report_reject("google_unverified_email", email, "", ip, user_agent, path)
             return _out(None, "google_rejected", email=email)
@@ -976,12 +993,21 @@ def web_api_account_allowed(email: str) -> bool:
 def _web_api_owner(email: str) -> Optional[dict]:
     ident = (email or "").strip().lower()
     listed = {e.strip().lower() for e in os.environ.get("AGENT_WEB_API_ACCOUNTS", "").split(",") if e.strip()}
-    if not ident or ident not in listed or ident in _ADMIN_EMAILS:
+    if not ident:
         return None
     try:
         from motor_ai_sim import users as _users
         record = _users._load().get(ident)
         if not isinstance(record, dict) or record.get("disabled"):
+            return None
+        if record.get("kind") == "agent":
+            role = str(record.get("role") or "user").strip().lower()
+            if role in ("user", "engineer"):
+                return {"uid": ident, "email": ident, "role": role}
+            return None
+        if ident in _ADMIN_EMAILS:
+            return None
+        if ident not in listed:
             return None
         role = str(record.get("role") or "user").strip().lower()
         if role == "admin":

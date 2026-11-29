@@ -51,7 +51,8 @@ _LOCK = store_lock(lambda: audit_path())      # cross-process (deploy stage 2)
 
 ACTIONS = frozenset({
     # accounts
-    "user.create", "user.update", "user.role", "user.tier", "user.disable", "user.delete",
+    "user.create", "user.create_agent", "user.update", "user.role", "user.tier", "user.disable", "user.delete",
+    "agent_key.create", "agent_key.revoke",
     "user.delete_scheduled", "user.delete_cancelled", "user.approve",
     "user.invite", "user.invite_revoke", "user.motors", "user.nda", "user.data_sharing", "nda.pdf", "user.export",
     "agreement.accept", "agreement.pdf", "agreement.hold", "agreement.hold_release", "agreement.private_request", "legal.pdf",

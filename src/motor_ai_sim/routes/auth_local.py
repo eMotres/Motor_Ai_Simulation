@@ -84,6 +84,8 @@ def _start_session(email: str, *, method: str, request: Optional[Request]) -> st
     log line is about sign-in.  ``workspace.provision`` is a no-op when
     ``WORKSPACES_ROOT`` is unset, so this workstation is unaffected.
     """
+    if U.is_agent(email):
+        raise HTTPException(401, detail="wrong email or password")
     ip, ua = _who(request)
     from motor_ai_sim import workspace as W
     W.provision(email)
@@ -458,7 +460,7 @@ def register(req: RegisterReq, request: Request):
     if outcome == "created" and topics:
         # The ticked topics are recorded with the wording shown; mailing needs the verified address anyway.
         _record_signup_topics(email, topics, "signup", ip, req.lang)
-    if may_mail:
+    if may_mail and not U.is_agent(email):
         if outcome == "created":
             # Only a row THIS request created gets the continuation: an older
             # pending row was not necessarily registered by this browser.
@@ -490,6 +492,8 @@ def register_resend(req: ResendReq, request: Request):
     if _elsewhere(email):
         return _ACCEPTED            # an account the other region serves is confirmed there: same answer, nothing sent
     may_mail = _mail_allowed(email, ip)
+    if U.is_agent(email):
+        return _ACCEPTED
     rec = U.get_user(email)
     if may_mail and rec is not None and not U.is_verified(rec) and not rec.get("disabled"):
         _send_verification(email, next_path=_next_path(req.next))
@@ -626,6 +630,8 @@ def send_reset_for_peer(email: str) -> bool:
     from motor_ai_sim.regions import config as RC
     from motor_ai_sim.regions import store as RS
     em = U._norm(email)
+    if U.is_agent(em):
+        return False
     rec = U.get_user(em)
     if (not isinstance(rec, dict) or rec.get("disabled") or RS.is_frozen(rec)
             or RS.effective_region(rec) != RC.local_region() or E.MAIL_ACCOUNT.blocked(em)):
@@ -661,7 +667,7 @@ def reset_request(req: EmailReq, request: Request):
         return _ACCEPTED
     rec = U.get_user(email)
     from motor_ai_sim.regions import store as _RS
-    if may_mail and rec is not None and not rec.get("disabled") and not _RS.is_frozen(rec):
+    if may_mail and rec is not None and not U.is_agent(email) and not rec.get("disabled") and not _RS.is_frozen(rec):
         _send_reset_mail(email)
         S.record_event("reset_requested", email=email, ip=ip,
                        path="/api/auth/reset/request")
@@ -681,6 +687,8 @@ def reset_confirm(req: ResetReq, request: Request):
     except U.PasswordPolicyError as e:
         raise HTTPException(422, detail=str(e))
     peek = U.peek_link_token(req.token, "reset") or ((U.find_short_link(req.token, "reset") or {}).get("email") or "")
+    if peek and U.is_agent(peek):
+        raise HTTPException(400, detail="this link is invalid")
     elsewhere = _elsewhere(peek)
     if elsewhere:
         raise _refuse_region(elsewhere, reason="reset", ip=_ip(request))
@@ -1056,6 +1064,8 @@ def google_login(req: GoogleReq, request: Request):
     if claims.get("email_verified") is not True:
         raise HTTPException(403, detail="Google account email is not verified")
     email = (claims.get("email") or "").strip().lower()
+    if U.is_agent(email):
+        raise HTTPException(401, detail="Google sign-in was not accepted")
     # two regions: Google has just proved who this is, so an account the other region serves gets the 421 WITH a
     # hand-off ticket (no second sign-in there); a first sign-in also asks the peer, so one address is never two accounts
     elsewhere = _elsewhere(email) or _peer_hosts(email)
@@ -1116,6 +1126,9 @@ def region_handoff(req: HandoffReq, request: Request):
         raise ApiError(400, "auth.region_handoff_invalid",
                        "This sign-in hand-over has expired or was already used. Sign in with your e-mail.")
     email = got["email"]
+    if U.is_agent(email):
+        raise ApiError(400, "auth.region_handoff_invalid",
+                       "This sign-in hand-over has expired or was already used. Sign in with your e-mail.")
     token = _start_session(email, method="region_handoff", request=request)
     log.info("auth: region hand-off sign-in ok for %s (%s) from %s", email, got["method"], ip)
     return {"token": token, "user": U.public_user(email)}
@@ -1126,6 +1139,24 @@ class CreateReq(BaseModel):
     password: str
     role: str = "user"
     name: str = ""
+
+
+class CreateAgentReq(BaseModel):
+    email: str
+    name: str = ""
+    role: str = "user"
+
+
+@router.post("/users/agent")
+def create_agent_account(req: CreateAgentReq, _admin: dict = Depends(require_admin)):
+    if req.role not in ("user", "engineer"):
+        raise HTTPException(422, detail="agent role must be user or engineer")
+    try:
+        user = U.create_agent_user(req.email, req.role, req.name)
+        _AA.record(_AA.actor_of(_admin), "user.create_agent", str(req.email), subject=str(req.email), details={"role": req.role})
+        return {"ok": True, "user": user}
+    except ValueError as exc:
+        raise HTTPException(422, detail=str(exc))
 
 
 @router.get("/users")

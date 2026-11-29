@@ -55,7 +55,7 @@ def _staff_account(email: str) -> bool:
     from motor_ai_sim import users
     key = str(email or "").strip().lower()
     account = users.get_user(key) if key else None
-    if not account or account.get("disabled"):
+    if not account or account.get("kind") == "agent" or account.get("disabled"):
         return False
     role = str(account.get("role") or "").lower()
     if role == "oem":

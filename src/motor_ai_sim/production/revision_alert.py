@@ -45,6 +45,12 @@ def recipients(production: dict) -> List[Dict[str, str]]:
     seen, out = set(), []
     for m in (production or {}).get("members") or []:
         em = str(m.get("email") or "").strip().lower()
+        try:
+            from motor_ai_sim import users as _users
+            if em and _users.is_agent(em):
+                continue
+        except Exception:
+            continue
         if em and em not in seen:
             seen.add(em)
             out.append({"email": em, "role": str(m.get("role") or "oem")})

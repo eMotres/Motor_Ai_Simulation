@@ -81,6 +81,13 @@ def deliver(msg: EmailMessage) -> None:
     """Hand one prepared message to the configured SMTP server.  RAISES on
     any failure (the mailing tool logs it as a failed send); `_send` below
     is the forgiving wrapper.  In relay mode the message goes to the EU peer, never to smtplib."""
+    from motor_ai_sim import users as _users
+    try:
+        if _users.contains_agent_recipient(msg):
+            raise RuntimeError("agent accounts do not receive e-mail")
+    except Exception as exc:
+        log.warning("auth-mail suppressed by recipient policy (%s)", type(exc).__name__)
+        raise RuntimeError("mail recipient policy unavailable") from exc
     if _relay():
         from motor_ai_sim.regions import relay as _RL
         try:
@@ -137,6 +144,13 @@ def _send(to: str, subject: str, body: str, kind: str = "") -> bool:
     msg["To"] = to
     msg["Subject"] = subject
     msg.set_content(body)
+    from motor_ai_sim import users as _users
+    try:
+        if _users.contains_agent_recipient(msg):
+            return False
+    except Exception:
+        log.warning("auth-mail suppressed because recipient policy was unavailable")
+        return False
     host = _env("SMTP_HOST", DEFAULT_SMTP_HOST)
     port = _env("SMTP_PORT", str(DEFAULT_SMTP_PORT))
     try:
@@ -156,6 +170,15 @@ def send(to: str, subject: str, body: str, *, block: bool = False, kind: str = "
     anything through the timing of — a TLS handshake).  Returns False when
     SMTP is not configured, True when a send was started / succeeded."""
     if not smtp_configured():
+        return False
+    from email.message import EmailMessage
+    from motor_ai_sim import users as _users
+    probe = EmailMessage(); probe["To"] = to
+    try:
+        if _users.contains_agent_recipient(probe):
+            return False
+    except Exception:
+        log.warning("auth-mail suppressed because recipient policy was unavailable")
         return False
     if block:
         return _send(to, subject, body, kind)

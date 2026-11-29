@@ -1283,11 +1283,6 @@ const SweepStudyPanel: React.FC = () => {
             <input type="checkbox" checked={withBaseline} onChange={e => setWithBaseline(e.target.checked)}
               style={{ verticalAlign: 'middle', marginLeft: 6 }} /> baseline point (preliminary 3×)
           </label>
-          {' '}
-          <label title={tx('coggingPpTip')} style={{ cursor: 'pointer', color: 'var(--text-3)', whiteSpace: 'nowrap' }}>
-            <input type="checkbox" checked={coggingPp} onChange={e => setCoggingPp(e.target.checked)}
-              style={{ verticalAlign: 'middle', marginLeft: 6 }} /> {tx('coggingPpCol')}
-          </label>
         </Typography>
       </Box>
 
@@ -1302,6 +1297,16 @@ const SweepStudyPanel: React.FC = () => {
             Stop
           </Button>
         )}
+        {/* Cogging as its own toggle beside Run (owner 2026-11-29: the small checkbox at the end of the settings line was not found). */}
+        <MuiTooltip title={tx('coggingPpTip')}>
+          <span>
+            <Button size="small" variant={coggingPp ? 'contained' : 'outlined'} color={coggingPp ? 'success' : 'inherit'}
+              onClick={() => setCoggingPp(!coggingPp)} disabled={running} aria-pressed={coggingPp}
+              sx={{ textTransform: 'none', fontWeight: 600, whiteSpace: 'nowrap' }}>
+              {coggingPp ? '✓ ' : '+ '}{tx('coggingPpCol')}
+            </Button>
+          </span>
+        </MuiTooltip>
         {!running && result && (
           <Button size="small" variant="text" onClick={clearResult}
             sx={{ textTransform: 'none', fontSize: 11, color: 'var(--text-2)', minWidth: 0 }}>

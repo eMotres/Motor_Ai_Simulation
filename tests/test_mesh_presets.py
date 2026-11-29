@@ -341,3 +341,16 @@ def test_a_small_machines_preset_sizes_are_what_the_app_runs_and_the_runner_acce
                       ("min_size_mm", body["min_size_mm"], ep["min_size_mm"])])
     # the floors still hold for a request without a preset
     assert no_preset["init_state"]["eval_params"]["mesh_size_mm"] == 1.0 and "mesh_clamped" in no_preset["response"]
+
+
+def test_the_headless_runner_runs_the_simulation_preset_when_the_request_names_it():
+    from motor_ai_sim import optimize_headless as H
+    g = _machine(80.0, 12, 10)
+    cfg = {"geometry": g, "mesh": {}}
+    req = dict(_headless_req(variables=[]), preset="simulation")
+    rec = H.apply_optimization_preset(req, cfg, "descent")
+    assert rec["name"] == "simulation" and not rec["custom"]
+    assert req["descent"]["steps_per_period"] >= 96 and req["descent"]["gap_layers"] == 2.0
+    assert req["descent"]["preset"] == "simulation" and cfg["mesh"]["gap_layers"] == 2.0
+    with pytest.raises(H.Refused):
+        H.apply_optimization_preset(dict(_headless_req(), preset="nope"), {"geometry": g}, "descent")

@@ -226,6 +226,22 @@ def solve_admin_only() -> bool:
     return os.environ.get(_ENV_SOLVE_ADMIN_ONLY, "1").strip().lower() not in ("0", "false", "no", "off")
 
 
+def solve_exempt_account(email: str) -> bool:
+    """Is this a MOTRES agent account (registry ``kind: agent``, not disabled) that may START a calculation although
+    SOLVE_ADMIN_ONLY is on?  Owner 2026-11-29: agents compute through the web interface under agent1..4 (role user/engineer,
+    never admin), so the solve rule does not close the solve routes to them; every other tier check is unchanged (a solve
+    route still needs its old tier, e.g. ``solve:engineer`` needs an engineer).  An unreadable registry answers False."""
+    ident = (email or "").strip().lower()
+    if not ident:
+        return False
+    try:
+        from motor_ai_sim import users as _users
+        rec = _users._load().get(ident)
+    except Exception:                       # noqa: BLE001 - fail closed
+        return False
+    return isinstance(rec, dict) and rec.get("kind") == "agent" and not rec.get("disabled")
+
+
 def principal_is_admin(email: str) -> bool:
     """Is the account behind an MCP agent key an admin?  The same definition ``_is_admin_caller`` gives a web session (the
     unconfigured local backend is the admin too)."""
@@ -277,6 +293,8 @@ def refuse_solve_unless_admin(identity: Optional[dict]) -> None:
     is never refused - the middleware already stands in front of every HTTP request."""
     if not solve_admin_only() or not isinstance(identity, dict) or identity.get("is_admin"):
         return
+    if identity.get("solve_exempt") or solve_exempt_account(str(identity.get("id") or "")):
+        return                              # a MOTRES agent account (owner 2026-11-29)
     from motor_ai_sim.api_errors import ApiError
     raise ApiError(403, SOLVE_REFUSAL_CODE, SOLVE_REFUSAL)
 
@@ -1141,6 +1159,13 @@ class RoleGateMiddleware(BaseHTTPMiddleware):
                         status_code=401,
                         content=_gate_401("Sign in to use this server.", need or "user"),
                     )
+                if (need == "admin" and user is not None and solve_admin_only() and is_solve_route(request.method, path)
+                        and solve_exempt_account(str(user.get("email") or user.get("uid") or ""))):
+                    # a MOTRES agent account (owner 2026-11-29: "главное чтобы всё считалось"): the route's tier from before the
+                    # solve rule, at most engineer (an agent account is never admin; solve:admin routes such as /api/simulation/run
+                    # are opened to it as an engineer)
+                    old = raw_tier(request.method, path)[len(_SOLVE_TIER):]
+                    need = None if old == "open" else ("engineer" if old == "admin" else old)
                 if need is not None:
                     role = user["role"] if user else "anon"
                     if _ROLE_RANK.get(role, -1) < _ROLE_RANK[need]:
@@ -1391,7 +1416,8 @@ def account_info(authorization: Optional[str], *, ip: str = "",
         "sid": det["sid"] or None,
         # May this caller START a calculation?  False for a non-admin while SOLVE_ADMIN_ONLY is on: the web disables Run / Solve
         # and says why (SOLVE_REFUSAL); the server refuses the call anyway.
-        "canSolve": bool(is_admin or not solve_admin_only()),
+        "canSolve": bool(is_admin or not solve_admin_only()
+                         or (user is not None and solve_exempt_account(str(user.get("email") or "")))),
     }
     # Which provider answers the in-app help chat (gemini | anthropic | none): the chat shows a notice above its input when it is
     # Gemini (free tier: Google may use the messages).  The kind only - never a key, model or override.
@@ -1466,7 +1492,10 @@ def caller_identity(authorization: Optional[str] = None) -> dict:
     if not ident:
         ident = ADMIN_OWNER if is_admin else ANON_OWNER
     role = "admin" if is_admin else str((user or {}).get("role") or "anon")
-    return {"id": ident, "is_admin": is_admin, "role": role}
+    out = {"id": ident, "is_admin": is_admin, "role": role}
+    if not is_admin and user and solve_exempt_account(ident):
+        out["solve_exempt"] = True          # a MOTRES agent account may start a calculation (owner 2026-11-29)
+    return out
 
 
 def require_admin(authorization: Optional[str] = Header(default=None)) -> dict:

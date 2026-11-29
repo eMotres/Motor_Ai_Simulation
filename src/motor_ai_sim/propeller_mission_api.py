@@ -81,11 +81,12 @@ def load_raw_model(die: str, config: str, access: Dict[str, Any]):
     return json.loads(data.decode("utf-8")), hashlib.sha256(data).hexdigest()
 
 
-def _s1_extras(die: str, config: str) -> Dict[str, Any]:
+def _s1_extras(die: str, config: str, card: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     try:
         m = s1.load_model(die, config)
     except s1.S1Error as exc:
         return {"unusable": str(exc)}
+    m = _winding_from_card(m, card)                                     # the picker shows what a run would use
     return {"drives": [s1.SINE] + sorted((m.get("drives") or {}).keys()), "has_psi_map": bool(m.get("psi_map")),
             "winding": m.get("winding") or None, "kv_bench_rpm_per_V": m.get("kv_bench_rpm_per_V"), "kv_model_rpm_per_V": pm.kv_of(m),
             "board_cap_A": s1.resolve_drive(m).get("I_cont_A"), "I_max_A": s1.limits_of(m)["I_max_A"]}
@@ -101,13 +102,13 @@ def motor_entries(cards: List[Dict[str, Any]], access: Dict[str, Any]) -> List[D
         e = pm.card_entry(c, idx)
         if e["kind"] == pm.KIND_S1:
             used.add((e["die"], e["config"]))
-            e.update(_s1_extras(e["die"], e["config"]))
+            e.update(_s1_extras(e["die"], e["config"], c))
         rows.append(e)
     for key, (die, cfg) in sorted(idx.items()):
         if (die, cfg) in used:
             continue
         rows.append({"id": None, "name": "%s %s" % (die, cfg), "diameter_mm": None, "die": die, "config": cfg, "kind": pm.KIND_S1, "reason": None,
-                     **_s1_extras(die, cfg)})
+                     **_s1_extras(die, cfg, _card_of(cards, die, cfg))})
     rows += _config_rows(access, used | {(r.get("die"), r.get("config")) for r in rows if r.get("die")})
     rows = [{k: v for k, v in r.items() if k in ENTRY_FIELDS} for r in rows]
     rows.sort(key=lambda r: (str(r.get("die") or r.get("name") or "").casefold(), str(r.get("name") or "").casefold()))
@@ -201,6 +202,15 @@ def _winding_from_card(raw: Dict[str, Any], card: Optional[Dict[str, Any]]) -> D
     return raw
 
 
+def _card_of(cards: List[Dict[str, Any]], die: str, config: str) -> Optional[Dict[str, Any]]:
+    """The catalogue card of a configuration: by its name "<die> <config>", else by the die and configuration it is linked to."""
+    key = ("%s %s" % (die, config)).casefold()
+    for c in cards:
+        if str(c.get("name") or "").casefold() == key:
+            return c
+    return next((c for c in cards if c.get("die") == die and c.get("config") == config), None)
+
+
 def resolve_motor(cfg: Dict[str, Any], cards: List[Dict[str, Any]], access: Dict[str, Any]):
     """``(raw model dict, info)`` of the chosen motor: a catalogue card (its S1 model when one exists AND the caller may see it, else an
     estimate built from the card, else a refusal with the reason) or a die / configuration with an S1 model the caller may see."""
@@ -222,8 +232,7 @@ def resolve_motor(cfg: Dict[str, Any], cards: List[Dict[str, Any]], access: Dict
     if m.get("source") == "duties":
         return duties_motor(str(m["die"]), str(m["config"]), access)
     raw, sha = load_raw_model(m["die"], m["config"], access)
-    key = ("%s %s" % (m["die"], m["config"])).casefold()
-    raw = _winding_from_card(raw, next((c for c in cards if str(c.get("name") or "").casefold() == key), None))
+    raw = _winding_from_card(raw, _card_of(cards, m["die"], m["config"]))
     return raw, {"kind": pm.KIND_S1, "card_id": None, "name": "%s %s" % (m["die"], m["config"]), "die": m["die"], "config": m["config"], "model_sha256": sha}
 
 

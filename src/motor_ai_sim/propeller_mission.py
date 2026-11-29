@@ -880,6 +880,8 @@ def card_entry(card: Mapping[str, Any], s1_index: Mapping[str, Tuple[str, str]])
     """One row of the picker: the card, its model kind (``s1`` | ``estimate`` | ``none`` with the reason) and the numbers it shows."""
     name = str(card.get("name") or "")
     hit = s1_index.get(name.casefold())
+    if not hit and card.get("die") and card.get("config"):         # a card linked to a configuration whose name is not "<die> <config>"
+        hit = s1_index.get(("%s %s" % (card["die"], card["config"])).casefold())
     v = card_values(card)
     base = {"id": card.get("id"), "name": name, "diameter_mm": card.get("diameter_mm"), "die": None, "config": None, "kind": KIND_NONE,
             "reason": None, "kv_rpm_per_V": v["kv"], "R_phase_ohm": v["R_ohm"], "pole_pairs": v["pole_pairs"], "mass_kg": v["mass_kg"],

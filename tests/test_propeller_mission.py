@@ -832,3 +832,16 @@ def test_limit_mode_duties_are_used_for_torque_and_the_current_range():
     raw, info = pm.duties_model("D", "C", d, od_mm=80.0, stack_mm=12.0, k3d=0.9227)
     assert "lim_30A" in info["duties_used"] and raw["limits"]["I_max_A"] == pytest.approx(45.0)
     assert max(raw["grid"]["I_A"]) == pytest.approx(45.0)
+
+
+def test_s1_model_without_winding_takes_it_from_the_card_passport():
+    raw = {"schema": "x", "kv_bench_rpm_per_V": 100.0}
+    out = pma._winding_from_card(raw, _card())
+    assert out["winding"]["turns"] == 7 and out["winding"]["strip_thickness_mm"] == 0.6 and out["winding"]["strip_width_mm"] == 2.5
+    assert "winding" not in raw                                                    # the loaded model is not mutated
+    own = {"winding": {"turns": 9, "strip_thickness_mm": 0.5, "strip_width_mm": 2.0}}
+    assert pma._winding_from_card(own, _card()) is own                             # a model's own winding wins
+    assert pma._winding_from_card(raw, None) is raw
+    partial = _card()
+    del partial["passport"]["passport"]["wireH0_mm"]
+    assert "winding" not in pma._winding_from_card(raw, partial)

@@ -189,6 +189,18 @@ def options(cards: List[Dict[str, Any]], access: Dict[str, Any]) -> Dict[str, An
             "strips": stock, "note": pm.NOTE, "version": pm.MODEL_VERSION, "estimate_label": pm.ESTIMATE_LABEL}
 
 
+def _winding_from_card(raw: Dict[str, Any], card: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """The exporter never writes ``winding`` into an S1 model, so a model without it takes turns and strip from the catalogue card's
+    stored passport (N0, wire height and width) when the card has all three; a model that carries its own ``winding`` is left alone."""
+    if card is None or (raw.get("winding") or {}).get("turns"):
+        return raw
+    v = pm.card_values(card)
+    if v["turns"] and v["strip_thickness_mm"] and v["strip_width_mm"]:
+        raw = {**raw, "winding": {"turns": int(round(float(v["turns"]))), "strip_thickness_mm": float(v["strip_thickness_mm"]),
+                                  "strip_width_mm": float(v["strip_width_mm"]), "source": "catalogue card passport"}}
+    return raw
+
+
 def resolve_motor(cfg: Dict[str, Any], cards: List[Dict[str, Any]], access: Dict[str, Any]):
     """``(raw model dict, info)`` of the chosen motor: a catalogue card (its S1 model when one exists AND the caller may see it, else an
     estimate built from the card, else a refusal with the reason) or a die / configuration with an S1 model the caller may see."""
@@ -200,6 +212,7 @@ def resolve_motor(cfg: Dict[str, Any], cards: List[Dict[str, Any]], access: Dict
         e = pm.card_entry(card, _visible_index(access))
         if e["kind"] == pm.KIND_S1:
             raw, sha = load_raw_model(e["die"], e["config"], access)
+            raw = _winding_from_card(raw, card)
             return raw, {"kind": pm.KIND_S1, "card_id": e["id"], "name": e["name"], "die": e["die"], "config": e["config"], "model_sha256": sha}
         if e["kind"] == pm.KIND_ESTIMATE:
             raw, info = pm.estimate_model(card)
@@ -209,6 +222,8 @@ def resolve_motor(cfg: Dict[str, Any], cards: List[Dict[str, Any]], access: Dict
     if m.get("source") == "duties":
         return duties_motor(str(m["die"]), str(m["config"]), access)
     raw, sha = load_raw_model(m["die"], m["config"], access)
+    key = ("%s %s" % (m["die"], m["config"])).casefold()
+    raw = _winding_from_card(raw, next((c for c in cards if str(c.get("name") or "").casefold() == key), None))
     return raw, {"kind": pm.KIND_S1, "card_id": None, "name": "%s %s" % (m["die"], m["config"]), "die": m["die"], "config": m["config"], "model_sha256": sha}
 
 

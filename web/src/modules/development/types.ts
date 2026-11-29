@@ -102,7 +102,7 @@ export interface StoredField { kind: FieldKind; duty: string; payload: Record<st
 export interface ProjectMotorPickerItem { die: string; config: string; label?: string; diameter_mm?: number; slots?: number; poles?: number; stack_mm?: number; linked_at?: string; unlinked_at?: string; unlinked_by?: string; disabled?: boolean; reason?: string }
 export interface ProjectSnapshot { id: string; kind: 'history'; die?: string; config?: string; label?: string; diameter_mm?: number; slots?: number; poles?: number; stack_mm?: number; created_at?: string; author_display_name?: string; note?: string; source?: string; results?: MotorResult[] }
 
-export type DocumentFolder = 'kicad' | 'fabrication' | 'bom' | '3d' | 'docs';
+export type DocumentFolder = 'kicad' | 'fabrication' | 'bom' | '3d' | 'docs' | 'calculations';
 /** One file of a project's production package (GET /api/projects/{id}/documents). */
 export interface ProjectDocument {
   id: string; name: string; folder: DocumentFolder; revision: string; internal: boolean; price_restricted?: boolean; size: number; sha256: string;

@@ -1,5 +1,9 @@
 {
   "admin": "Admin",
+  "users": {
+    "agentBadge": "agent",
+    "createAgentKey": "Create agent key"
+  },
   "nav": {
     "overview": "Load",
     "users": "Users",

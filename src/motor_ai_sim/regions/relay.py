@@ -119,6 +119,14 @@ def mail_wire(msg: EmailMessage) -> Dict[str, Any]:
 
 def send_mail(msg: EmailMessage) -> None:
     """Hand one prepared message to the EU server's SMTP.  RAISES ``RelayError`` like an SMTP failure raises."""
+    from motor_ai_sim import users as _users
+    try:
+        if _users.contains_agent_recipient(msg):
+            raise RelayError("agent accounts do not receive e-mail")
+    except RelayError:
+        raise
+    except Exception as exc:
+        raise RelayError("mail recipient policy unavailable") from exc
     _ask("mail", mail_wire(msg), MAIL_TIMEOUT_S)
 
 

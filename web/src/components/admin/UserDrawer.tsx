@@ -114,7 +114,7 @@ const UserDrawer: React.FC<{
           </Box>
           <Select size="small" value={user.role} disabled={busy} onChange={(e) => onRole(e.target.value)}
             sx={{ fontSize: 13, fontWeight: 700, color: ROLE_COLOR[user.role] ?? 'var(--text-2)', width: '100%' }}>
-            {ROLES.map((r) => <MenuItem key={r} value={r} sx={{ fontSize: 13, color: ROLE_COLOR[r] }}>{roleLabel(r)}</MenuItem>)}
+            {(user.kind === 'agent' ? ['user', 'engineer'] : ROLES).map((r) => <MenuItem key={r} value={r} sx={{ fontSize: 13, color: ROLE_COLOR[r] }}>{roleLabel(r)}</MenuItem>)}
           </Select>
 
           {onRegion && (
@@ -225,10 +225,10 @@ const UserDrawer: React.FC<{
               sx={{ justifyContent: 'flex-start', textTransform: 'none', fontSize: 12.5, color: user.disabled ? '#4ade80' : 'var(--text-2)' }}>
               {user.disabled ? 'Enable account' : 'Disable account'}
             </Button>
-            <Button size="small" disabled={busy} onClick={onResetPassword} startIcon={<KeyIcon sx={{ fontSize: 14 }} />}
+            {user.kind !== 'agent' && <Button size="small" disabled={busy} onClick={onResetPassword} startIcon={<KeyIcon sx={{ fontSize: 14 }} />}
               sx={{ justifyContent: 'flex-start', textTransform: 'none', fontSize: 12.5, color: 'var(--text-2)' }}>
               Reset password
-            </Button>
+            </Button>}
             <Button size="small" disabled={busy || !liveSessions || revoking}
               onClick={() => { setRevoking(true); onRevokeAllSessions(); }}
               startIcon={revoking ? <CircularProgress size={12} /> : undefined}

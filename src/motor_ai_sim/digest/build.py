@@ -175,7 +175,9 @@ def resolve_recipients(group: Group, settings: dict, *, locales: Optional[dict] 
         seen.add(email)
         rec = U.get_user(email)
         reason = ""
-        if chosen is not None and email not in chosen:
+        if rec and rec.get("kind") == "agent":
+            reason = "agent_account"
+        elif chosen is not None and email not in chosen:
             reason = "not_chosen"
         elif email in optouts:
             reason = "left_this_digest"

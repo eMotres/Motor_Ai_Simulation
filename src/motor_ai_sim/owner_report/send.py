@@ -69,8 +69,9 @@ def allowed_addresses() -> set:
 
     def barred(addr: str) -> bool:
         rec = reg.get(addr)
-        return isinstance(rec, dict) and (bool(rec.get("disabled")) or str(rec.get("role") or "") == "oem")
-    return {a for a in out if a and not barred(a)}
+        return isinstance(rec, dict) and (rec.get("kind") == "agent" or bool(rec.get("disabled")) or str(rec.get("role") or "") == "oem")
+    return {a for a in out if a and not barred(a)
+            and not (isinstance(reg.get(a), dict) and reg[a].get("kind") == "agent")}
 
 
 def recipients() -> list:

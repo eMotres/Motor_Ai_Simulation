@@ -1585,6 +1585,13 @@ def _notify_added_member(project_id: str, email: str, user: dict) -> None:
     who = _email(user)
     if email == who:
         return
+    from motor_ai_sim import users as _users
+    try:
+        if _users.is_agent(email):
+            return
+    except Exception:
+        log.warning("member notice suppressed because recipient policy is unavailable")
+        return
     try:
         if not access.is_engineer(user):
             day = (who, models.now()[:10])

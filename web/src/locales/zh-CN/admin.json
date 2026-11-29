@@ -1,5 +1,9 @@
 {
   "admin": "管理",
+  "users": {
+    "agentBadge": "智能体",
+    "createAgentKey": "创建智能体密钥"
+  },
   "nav": {
     "overview": "负载",
     "users": "用户",

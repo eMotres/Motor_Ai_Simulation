@@ -23,6 +23,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import math
 import os
 import secrets
 import threading
@@ -42,7 +43,11 @@ from motor_ai_sim.json_store import lock_for, mutate_json, read_json
 #: specification form and the owner's own projects; open a development project
 #: and fill / submit its specification.
 SCOPES: Tuple[str, ...] = ("catalog:read", "machines:read", "designs:write",
-                           "simulate", "projects:read", "projects:write")
+                           "simulate", "projects:read", "projects:write",
+                           "web_api")
+# OAuth grants and MCP clients retain their existing scope set. ``web_api`` is
+# an explicit agent-key capability, enabled only for server-allowlisted users.
+OAUTH_SCOPES: Tuple[str, ...] = tuple(s for s in SCOPES if s != "web_api")
 #: What a key gets when the owner ticks nothing: read-only.
 DEFAULT_SCOPES: Tuple[str, ...] = ("catalog:read", "machines:read")
 #: One line per scope — the key dialog and the consent page print these.
@@ -58,6 +63,8 @@ SCOPE_DESCRIPTIONS: Dict[str, str] = {
     "projects:write": "Open development projects in your name and fill and "
                       "submit their specification (MOTRES engineers take it "
                       "from there)",
+    "web_api": "Use the normal web API as your account, subject to its role "
+               "checks and the same fair-use limits",
 }
 #: What the ``simulate`` scope reads while simulations are closed (``MOTRES_SOLVE_ADMIN_ONLY``, owner 2026-11-04).
 _SIMULATE_CLOSED_DESCRIPTION = ("Simulations are run by MOTRES engineers for now; "
@@ -76,6 +83,19 @@ def scope_descriptions() -> Dict[str, str]:
 
 TOKEN_PREFIX = "emk_"
 MAX_KEYS_PER_USER = 10
+
+
+def bearer_token(authorization: Optional[str]) -> Optional[str]:
+    """Extract a Bearer credential while treating header whitespace consistently."""
+    if not isinstance(authorization, str):
+        return None
+    parts = authorization.strip().split(None, 1)
+    if len(parts) != 2 or parts[0].lower() != "bearer":
+        return None
+    # Preserve the entire credential field. Extra words make verification
+    # fail, while callers can still recognize a malformed reserved emk_ key
+    # and avoid treating it as an absent credential in local-dev mode.
+    return parts[1].strip()
 
 
 def _config_dir() -> Path:
@@ -136,7 +156,19 @@ def _public(rec: Dict[str, Any]) -> Dict[str, Any]:
     return {k: rec.get(k) for k in ("id", "name", "prefix", "scopes",
                                     "created_at", "last_used_at",
                                     "revoked_at", "kind")} | {
-        "active": not rec.get("revoked_at")}
+        "active": not rec.get("revoked_at") and not _expired(rec)}
+
+
+def _expired(rec: Dict[str, Any], now: Optional[float] = None) -> bool:
+    """Older keys have no expiry; a malformed expiry fails closed."""
+    value = rec.get("expires_at")
+    if value is None:
+        return False
+    try:
+        expiry = float(value)
+        return not math.isfinite(expiry) or expiry <= (_now() if now is None else now)
+    except (TypeError, ValueError, OverflowError):
+        return True
 
 
 def create_key(owner: str, name: str = "",
@@ -244,10 +276,9 @@ def verify(authorization: Optional[str]) -> Tuple[Optional[Principal], str]:
     """
     if not isinstance(authorization, str) or not authorization.strip():
         return None, "no_token"
-    parts = authorization.strip().split(" ", 1)
-    if len(parts) != 2 or parts[0].lower() != "bearer":
+    token = bearer_token(authorization)
+    if token is None:
         return None, "malformed"
-    token = parts[1].strip()
     if not token.startswith(TOKEN_PREFIX):
         return None, "malformed"
     body = token[len(TOKEN_PREFIX):]
@@ -259,6 +290,8 @@ def verify(authorization: Optional[str]) -> Tuple[Optional[Principal], str]:
         return None, "unknown_key"
     if rec.get("revoked_at"):
         return None, "revoked"
+    if _expired(rec):
+        return None, "expired"
     owner = str(rec.get("owner") or "")
     if _account_disabled(owner):
         return None, "disabled"
@@ -361,17 +394,20 @@ def _summ(args: Any, limit: int = 300) -> str:
 
 def audit(*, principal: Optional[Principal], method: str, tool: str = "",
           args: Any = None, status: int = 200, note: str = "",
-          ip: str = "") -> None:
+          ip: str = "", path: str = "", key_id: str = "") -> None:
     """One JSONL line.  Never a token: only the credential id, and for the
     anonymous tier (``principal=None``) the client IP the fair-use limit
     counts by."""
     rec = {"ts": _now(), "email": principal.email if principal else None,
-           "key": principal.credential_id if principal else None,
+           "key": principal.credential_id if principal else (key_id or None),
            "kind": principal.kind if principal else None,
            "method": method, "tool": tool or None,
            "args": _summ(args) if args is not None else None,
            "status": status, **({"note": note} if note else {}),
            **({"ip": ip} if ip else {})}
+    if path:
+        from motor_ai_sim.log_redaction import redact
+        rec["path"] = redact(str(path).split("?", 1)[0])[:512]
     if method == "tools/call":
         try:  # Admin -> Servers: MCP calls/min and 429s
             from motor_ai_sim import cluster_monitor as _cm
@@ -392,6 +428,13 @@ def audit(*, principal: Optional[Principal], method: str, tool: str = "",
                 f.write(json.dumps(rec, ensure_ascii=False) + "\n")
     except Exception:                                   # noqa: BLE001
         pass
+
+
+def audit_web_api(*, key_id: str, method: str, path: str, status: int,
+                  principal: Optional[Principal] = None) -> None:
+    """One secret-free line per web API request made with an agent key."""
+    audit(principal=principal, key_id=str(key_id or "")[:32], method=str(method or "")[:12],
+          path=path, status=int(status))
 
 
 def read_audit(email: Optional[str] = None, limit: int = 200) -> List[Dict[str, Any]]:

@@ -327,7 +327,9 @@ def collect_audience(users: dict, *, locales: Optional[dict] = None, default_lan
         e = str(email).strip().lower()
         if not isinstance(rec, dict):
             continue
-        if not _valid_email(e):
+        if rec.get("kind") == "agent":
+            skipped.append((e, "agent_account"))
+        elif not _valid_email(e):
             skipped.append((e, "invalid_address"))
         elif rec.get("disabled"):
             skipped.append((e, "disabled"))
@@ -478,6 +480,24 @@ def send(p: Plan, *, deliver: Callable[[EmailMessage], None], log_file: Path, ba
     aborted = ""
     try:
         for i, r in enumerate(p.to_send):
+            from motor_ai_sim import users as _users
+            try:
+                if _users.is_agent(r.email):
+                    failed += 1
+                    streak = 0
+                    _append_log(log_file, {"campaign": p.campaign, "user": r.email,
+                                           "status": "skipped_agent", "ts": now()})
+                    continue
+            except Exception:
+                failed += 1
+                streak += 1
+                _append_log(log_file, {"campaign": p.campaign, "user": r.email,
+                                       "status": "failed", "ts": now(),
+                                       "error": "recipient policy unavailable"})
+                if streak >= MAX_CONSECUTIVE_FAILURES:
+                    aborted = f"{streak} failures in a row, stopped"
+                    break
+                continue
             if i:
                 sleep(delay_s)
             msg = build(r) if build is not None else build_message(p.campaign, r.lang, email=r.email, name=r.name, base_url=base_url,
@@ -485,11 +505,14 @@ def send(p: Plan, *, deliver: Callable[[EmailMessage], None], log_file: Path, ba
             row = {"campaign": p.campaign, "user": r.email, "message_id": msg["Message-ID"], "lang": r.lang}
             _append_log(log_file, dict(row, status="attempt", ts=now()))
             try:
+                if _users.contains_agent_recipient(msg):
+                    raise RuntimeError("agent recipient suppressed")
                 deliver(msg)
             except Exception as e:                           # noqa: BLE001
                 failed += 1
                 streak += 1
-                _append_log(log_file, dict(row, status="failed", ts=now(), error=f"{type(e).__name__}: {str(e)[:160]}"))
+                err = "agent recipient suppressed" if str(e) == "agent recipient suppressed" else f"{type(e).__name__}: recipient delivery failed"
+                _append_log(log_file, dict(row, status="failed", ts=now(), error=err))
                 if streak >= MAX_CONSECUTIVE_FAILURES:
                     aborted = f"{streak} failures in a row, stopped"
                     break

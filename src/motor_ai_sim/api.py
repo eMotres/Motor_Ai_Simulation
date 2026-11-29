@@ -160,7 +160,7 @@ from motor_ai_sim.routes.components import router as components_router
 from motor_ai_sim.routes.kernel import router as kernel_router
 from motor_ai_sim.routes.jobs_api import router as jobs_router
 from motor_ai_sim.routes.history import router as history_router
-from motor_ai_sim.routes.agent_keys import router as agent_keys_router
+from motor_ai_sim.routes.agent_keys import router as agent_keys_router, admin_router as admin_agent_keys_router
 from motor_ai_sim.services.geometry_service import get_current_geometry, params_to_dict
 from motor_ai_sim import materials as mat_lib
 from motor_ai_sim.materials import UnknownMaterialError
@@ -476,6 +476,7 @@ app.include_router(jobs_router)
 app.include_router(history_router)
 # /api/agent_keys — "Access for agents": per-user MCP keys (2026-09-28).
 app.include_router(agent_keys_router)
+app.include_router(admin_agent_keys_router)
 # OAuth 2.1 for MCP connectors (Stage 2): /.well-known/*, /oauth/*, /api/oauth/*.
 from motor_ai_sim.routes.oauth import router as oauth_router
 app.include_router(oauth_router)
@@ -554,6 +555,10 @@ from motor_ai_sim.roles import InstanceHeaderMiddleware as _InstanceHeaderMiddle
 app.add_middleware(_InstanceHeaderMiddleware)
 from motor_ai_sim.live_status import InflightMiddleware as _InflightMiddleware
 app.add_middleware(_InflightMiddleware)
+# Web agent-key accounting wraps queue, path and role-gate responses so one
+# request receives one quota charge and one JSONL audit line.
+from motor_ai_sim.auth import install_web_api_key_middleware
+install_web_api_key_middleware(app, allowed_origins=_ALLOWED_ORIGINS)
 # Idle-session context (owner 2026-10-20): which request is user activity, and X-Auth-Reason on an idle-closed token.
 from motor_ai_sim.session_activity import SessionContextMiddleware as _SessionContextMiddleware
 app.add_middleware(_SessionContextMiddleware)

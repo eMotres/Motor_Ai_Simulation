@@ -10,21 +10,15 @@ from __future__ import annotations
 
 from typing import List, Optional
 
-from fastapi import APIRouter, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel
 
 from motor_ai_sim import agent_keys as _keys
 from motor_ai_sim.auth import ANON_OWNER, caller_identity
+from motor_ai_sim.auth import require_admin
 
 router = APIRouter(prefix="/api/agent_keys", tags=["agent-keys"])
-
-
-def _owner(authorization: Optional[str]) -> str:
-    who = caller_identity(authorization)
-    ident = str(who.get("id") or "")
-    if not ident or ident == ANON_OWNER:
-        raise HTTPException(401, detail="Sign in to manage agent keys.")
-    return ident
+admin_router = APIRouter(prefix="/api/auth/users", tags=["auth"])
 
 
 class KeyCreate(BaseModel):
@@ -32,14 +26,77 @@ class KeyCreate(BaseModel):
     scopes: Optional[List[str]] = None
 
 
+@admin_router.post("/{email}/agent-keys")
+def admin_create_agent_key(email: str, req: KeyCreate, _admin: dict = Depends(require_admin)):
+    from motor_ai_sim import users as _users, admin_audit as _audit
+    ident = _users._norm(email)
+    if not _users.is_agent(ident):
+        raise HTTPException(404, detail="agent account not found")
+    try:
+        token, rec = _keys.create_key(ident, req.name, req.scopes)
+    except ValueError as exc:
+        raise HTTPException(400, detail=str(exc))
+    _audit.record(_audit.actor_of(_admin), "agent_key.create", ident, subject=ident, details={"id": rec.get("id"), "scopes": rec.get("scopes")})
+    from fastapi.responses import JSONResponse
+    return JSONResponse({"token": token, "key": rec, "note": "copy the token now; it cannot be shown again"}, headers={"Cache-Control": "no-store"})
+
+
+@admin_router.get("/{email}/agent-keys")
+def admin_list_agent_keys(email: str, _admin: dict = Depends(require_admin)):
+    from motor_ai_sim import users as _users
+    ident = _users._norm(email)
+    if not _users.is_agent(ident):
+        raise HTTPException(404, detail="agent account not found")
+    from motor_ai_sim import auth as _auth, agent_designs as _ad
+    scopes = list(_keys.SCOPES)
+    if not _auth.web_api_account_allowed(ident):
+        scopes = [scope for scope in scopes if scope != "web_api"]
+    descriptions = _keys.scope_descriptions()
+    return {"keys": _keys.list_keys(ident), "scopes": scopes,
+            "default_scopes": list(_keys.DEFAULT_SCOPES),
+            "scope_descriptions": {s: descriptions[s] for s in scopes if s in descriptions},
+            "limits": {"per_minute": _keys.per_minute_limit(),
+                       "per_day": _keys.per_day_limit(),
+                       "simulations_per_day": _ad.daily_limit(_keys.Principal(email=ident, credential_id=""))}}
+
+
+@admin_router.delete("/{email}/agent-keys/{kid}")
+def admin_revoke_agent_key(email: str, kid: str, _admin: dict = Depends(require_admin)):
+    from motor_ai_sim import users as _users, admin_audit as _audit
+    ident = _users._norm(email)
+    if not _users.is_agent(ident):
+        raise HTTPException(404, detail="agent account not found")
+    if not _keys.revoke_key(ident, kid):
+        raise HTTPException(404, detail="no such active key")
+    _audit.record(_audit.actor_of(_admin), "agent_key.revoke", kid, subject=ident, details={"id": kid})
+    return {"revoked": kid}
+
+
+def _owner(authorization: Optional[str]) -> str:
+    who = caller_identity(authorization)
+    ident = str(who.get("id") or "")
+    if not ident or ident == ANON_OWNER:
+        raise HTTPException(401, detail="Sign in to manage agent keys.")
+    from motor_ai_sim import users as _users
+    if _users.is_agent(ident):
+        raise HTTPException(403, detail="Agent keys are managed by an administrator.")
+    return ident
+
+
 @router.get("")
 def list_my_keys(authorization: Optional[str] = Header(default=None)):
     owner = _owner(authorization)
+    from motor_ai_sim import auth as _auth
     from motor_ai_sim import agent_designs as _ad
     sim_day = _ad.daily_limit(_keys.Principal(email=owner, credential_id=""))
-    return {"keys": _keys.list_keys(owner), "scopes": list(_keys.SCOPES),
+    scopes = list(_keys.SCOPES)
+    if not _auth.web_api_account_allowed(owner):
+        scopes = [s for s in scopes if s != "web_api"]
+    descriptions = _keys.scope_descriptions()
+    descriptions = {s: descriptions[s] for s in scopes if s in descriptions}
+    return {"keys": _keys.list_keys(owner), "scopes": scopes,
             "default_scopes": list(_keys.DEFAULT_SCOPES),
-            "scope_descriptions": _keys.scope_descriptions(),
+            "scope_descriptions": descriptions,
             "limits": {"per_minute": _keys.per_minute_limit(),
                        "per_day": _keys.per_day_limit(),
                        "simulations_per_day": sim_day}}
@@ -48,6 +105,9 @@ def list_my_keys(authorization: Optional[str] = Header(default=None)):
 @router.post("")
 def create_my_key(req: KeyCreate, authorization: Optional[str] = Header(default=None)):
     owner = _owner(authorization)
+    from motor_ai_sim import auth as _auth
+    if req.scopes and "web_api" in req.scopes and not _auth.web_api_account_allowed(owner):
+        raise HTTPException(400, detail="The web API scope is not enabled for this account.")
     try:
         token, rec = _keys.create_key(owner, req.name, req.scopes)
     except ValueError as e:

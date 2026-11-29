@@ -104,7 +104,7 @@ def www_authenticate(error: str = "", *, scope: str = "",
 def protected_resource_metadata() -> Dict[str, Any]:
     return {"resource": resource_url(),
             "authorization_servers": [base_url()],
-            "scopes_supported": list(_keys.SCOPES),
+            "scopes_supported": list(_keys.OAUTH_SCOPES),
             "bearer_methods_supported": ["header"],
             "resource_name": "eMotres motor catalog (MCP)",
             "resource_documentation": base_url() + "/"}
@@ -117,7 +117,7 @@ def authorization_server_metadata() -> Dict[str, Any]:
             "token_endpoint": b + "/oauth/token",
             "registration_endpoint": b + "/oauth/register",
             "revocation_endpoint": b + "/oauth/revoke",
-            "scopes_supported": list(_keys.SCOPES),
+            "scopes_supported": list(_keys.OAUTH_SCOPES),
             "response_types_supported": ["code"],
             "response_modes_supported": ["query"],
             "grant_types_supported": ["authorization_code", "refresh_token"],
@@ -223,8 +223,8 @@ def register_client(meta: Dict[str, Any]) -> Dict[str, Any]:
     rtypes = meta.get("response_types") or ["code"]
     if rtypes != ["code"]:
         raise OAuthError("invalid_client_metadata", "response_types must be ['code']")
-    scope = str(meta.get("scope") or " ".join(_keys.SCOPES))
-    bad = [s for s in scope.split() if s not in _keys.SCOPES]
+    scope = str(meta.get("scope") or " ".join(_keys.OAUTH_SCOPES))
+    bad = [s for s in scope.split() if s not in _keys.OAUTH_SCOPES]
     if bad:
         raise OAuthError("invalid_client_metadata", f"unknown scope(s): {bad}")
     name = str(meta.get("client_name") or "").strip()[:80] or "Unnamed agent"
@@ -325,10 +325,10 @@ def start_authorization(q: Dict[str, str]) -> str:
         raise back("invalid_request", "code_challenge_method must be S256")
     if not (43 <= len(chal) <= 128):
         raise back("invalid_request", "malformed code_challenge")
-    scope = (q.get("scope") or c.get("scope") or " ".join(_keys.SCOPES)).split()
+    scope = (q.get("scope") or c.get("scope") or " ".join(_keys.OAUTH_SCOPES)).split()
     scope = list(dict.fromkeys(scope))
-    if not scope or any(s not in _keys.SCOPES for s in scope):
-        raise back("invalid_scope", f"allowed scopes: {' '.join(_keys.SCOPES)}")
+    if not scope or any(s not in _keys.OAUTH_SCOPES for s in scope):
+        raise back("invalid_scope", f"allowed scopes: {' '.join(_keys.OAUTH_SCOPES)}")
     try:
         _check_resource(q.get("resource"))
     except OAuthError as e:

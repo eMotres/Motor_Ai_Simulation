@@ -15,6 +15,7 @@ import FolderOpenIcon from '@mui/icons-material/FolderOpen';
 import { ConfirmDialog, type ConfirmState } from '../../common/PromptDialogs';
 import { CreateUserDialog, ResetPasswordDialog } from '../dialogs/AccountDialogs';
 import MotorsDialog, { type RegistryUser } from '../dialogs/MotorsDialog';
+import AgentKeysDialog from '../../auth/AgentKeysDialog';
 import ProjectLimitsDialog from '../dialogs/ProjectLimitsDialog';
 import type { ProjectLimit } from '../projectLimit';
 import { ROLES } from '../dialogs/InviteDialog';
@@ -53,6 +54,7 @@ const UsersSection: React.FC<{ onInvite: (email?: string) => void; notice: strin
   const [projectLimitDefault, setProjectLimitDefault] = useState(2);
   const [resetFor, setResetFor] = useState<string | null>(null);
   const [motorsFor, setMotorsFor] = useState<RegistryUser | null>(null);
+  const [agentKeysFor, setAgentKeysFor] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<ConfirmState | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [search, setSearch] = useState('');
@@ -285,6 +287,12 @@ const UsersSection: React.FC<{ onInvite: (email?: string) => void; notice: strin
                     <TableCell align="right" sx={{ color: 'var(--text-3)', fontFamily: 'monospace', width: 40 }}>{clientNo.get(u.email) ?? ''}</TableCell>
                     <TableCell>
                       <Typography sx={{ fontSize: 13, color: 'var(--text-0)', fontWeight: 600 }}>{u.email}</Typography>
+                      {u.kind === 'agent' && <Chip size="small" label={t('users.agentBadge')} sx={{ ml: 0.75, height: 17, fontSize: 10 }} />}
+                      {u.kind === 'agent' && !u.remote && <Button size="small"
+                        onClick={(event) => { event.stopPropagation(); setAgentKeysFor(u.email); }}
+                        sx={{ ml: 0.5, py: 0, minHeight: 20, textTransform: 'none', fontSize: 11 }}>
+                        {t('users.createAgentKey')}
+                      </Button>}
                     </TableCell>
                     <TableCell>
                       <Chip size="small" label={roleLabel(u.role)} sx={{ height: 18, fontSize: 11, fontWeight: 700, bgcolor: 'var(--panel)', color: ROLE_COLOR[u.role] ?? 'var(--text-2)' }} />
@@ -362,6 +370,8 @@ const UsersSection: React.FC<{ onInvite: (email?: string) => void; notice: strin
           setNotice(`motors updated for ${email}`);
         }} />
       <ConfirmDialog state={confirm} onClose={() => setConfirm(null)} />
+      <AgentKeysDialog key={agentKeysFor ?? 'closed'} open={agentKeysFor !== null} targetEmail={agentKeysFor ?? undefined}
+        onClose={() => setAgentKeysFor(null)} />
     </Box>
   );
 };

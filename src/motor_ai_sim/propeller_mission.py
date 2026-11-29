@@ -881,9 +881,25 @@ def card_link(card: Mapping[str, Any]) -> Optional[Tuple[str, str]]:
     is ``"<die> <config>"``, or the die alone with exactly one configuration of that stack length; ambiguous = no link), else None.
     Never a guess from the die name alone."""
     c = card.get("card")
+    if not isinstance(c, Mapping) and "card" not in card:
+        # ``GET /api/catalog`` (what Mission reads) does not carry ``card``; only the passport-card list does.  Compute it the same way.
+        c = _card_of_passport(card)
     if isinstance(c, Mapping) and c.get("die") and c.get("config"):
         return str(c["die"]), str(c["config"])
     return None
+
+
+def _card_of_passport(card: Mapping[str, Any]) -> Optional[Mapping[str, Any]]:
+    """``passport_store.card_of(name, passport L0)`` for a card that does not carry its link; None when it cannot be resolved."""
+    try:
+        l0 = float(((card.get("passport") or {}).get("passport") or {}).get("L0_mm"))
+    except (TypeError, ValueError):
+        l0 = None
+    try:
+        from motor_ai_sim import passport_store as _ps
+        return _ps.card_of(card.get("name"), l0)
+    except Exception:                                    # noqa: BLE001 - an unreadable store gives no link, never a guess
+        return None
 
 
 def card_entry(card: Mapping[str, Any], s1_index: Mapping[str, Tuple[str, str]]) -> Dict[str, Any]:

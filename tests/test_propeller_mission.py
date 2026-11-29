@@ -855,3 +855,19 @@ def test_card_linked_by_die_and_config_matches_its_s1_model_whatever_its_name():
     assert pm.card_entry(_card(name="Some other label"), idx)["kind"] != pm.KIND_S1          # no link, no match
     assert pm.card_entry(_card(name="D1", die="D1", config="L12"), idx)["kind"] != pm.KIND_S1  # a die name alone is never a link
     assert pma._card_of([named], "D1", "L12") is named and pma._card_of([named], "D1", "L20") is None
+
+
+def test_card_without_a_link_field_gets_it_from_passport_store(monkeypatch):
+    """GET /api/catalog (what Mission reads) serves no ``card`` field: the link is computed like the passport-card list does."""
+    from motor_ai_sim import passport_store as ps
+    seen = []
+    def fake(name, length_mm=None):
+        seen.append((name, length_mm))
+        return {"die": "D1", "config": "L12", "date": "2026-11-01"} if (name, length_mm) == ("D1", 12.0) else None
+    monkeypatch.setattr(ps, "card_of", fake)
+    card = {"name": "D1", "passport": {"passport": {"L0_mm": 12.0}}}
+    assert pm.card_link(card) == ("D1", "L12") and seen == [("D1", 12.0)]
+    assert pm.card_link({"name": "D1", "passport": {"passport": {"L0_mm": 20.0}}}) is None
+    assert pm.card_link({"name": "D1", "card": None, "passport": {"passport": {"L0_mm": 12.0}}}) is None   # a served None stays None
+    idx = {"d1 l12": ("D1", "L12")}
+    assert pm.card_entry(card, idx)["kind"] == pm.KIND_S1

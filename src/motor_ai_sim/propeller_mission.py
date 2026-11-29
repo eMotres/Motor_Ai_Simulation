@@ -1649,6 +1649,105 @@ def provenance(stock: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
             "solvers": {"propeller_bemt": getattr(pb, "MODEL_BEMT", "bemt-1"), "s1_schema": s1.SCHEMA}}
 
 
+# ---------------------------------------------------------------------------
+# Stage 1: every candidate through the motor (sequential, or a process pool; same results in the same order)
+# ---------------------------------------------------------------------------
+
+ENV_WORKERS = "MOTRES_MISSION_WORKERS"
+_POOL_MIN_CANDIDATES = 4
+_POOL_CTX: Dict[str, Any] = {}
+
+
+def mission_workers(n_candidates: int) -> int:
+    """Processes for stage 1: ``MOTRES_MISSION_WORKERS`` when set (>= 1), else ``min(4, cpus - 1)`` (cpus = what this process may use), never
+    more than the candidates; 1 = the sequential loop.  Bounded so one Mission cannot take the whole queue's CPUs."""
+    import os
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cpus = os.cpu_count() or 1
+    try:
+        n = int(os.environ.get(ENV_WORKERS) or 0)
+    except ValueError:
+        n = 0
+    if n < 1:
+        n = min(4, cpus - 1)
+    return max(1, min(n, int(n_candidates)))
+
+
+def _stage1_one(c: Dict[str, Any], bank: "MotorBank", ms: Mapping[str, Any], cfg: Mapping[str, Any], design: Any,
+                keys: Sequence[str]) -> Tuple[Dict[str, Any], Optional[Dict[str, Any]]]:
+    """One candidate: ``(result row, the candidate with its curve)``; the candidate is None for an invalid design (no later use).
+    ``MissionCancelled`` propagates; any other error of the evaluation becomes the candidate's own failure row."""
+    _chk(ms)
+    c["curve_source"] = CURVE_SOURCE_CATALOGUE if c["source"] == "catalogue" else CURVE_SOURCE_OWN
+    if "rows" not in c:
+        try:
+            c["rows"], c["flags"] = own_curve(c, design, ms, float(cfg["candidates"]["rpm_step"]))
+        except MissionError as exc:
+            return ({k: c.get(k) for k in keys} | {"passed": False, "objectives": {}, "objective_value": None,
+                                                   "failures": [{"rule": "invalid_design", "params": {}, "detail": str(exc)}], "checks": {}}, None)
+    try:
+        res = evaluate_candidate(c, bank, ms, cfg)
+    except MissionCancelled:
+        raise
+    except Exception as exc:                                    # noqa: BLE001  (one bad candidate must not end the run)
+        res = {k: c.get(k) for k in keys} | {"passed": False, "objectives": {}, "objective_value": None, "checks": {},
+                                              "failures": [{"rule": "evaluation_error", "params": {"error": type(exc).__name__}, "detail": "%s: %s" % (type(exc).__name__, exc)}]}
+    return res, c
+
+
+def _pool_task(c: Dict[str, Any]) -> Tuple[Dict[str, Any], Optional[Dict[str, Any]]]:
+    """Runs in a forked worker: the run's context is the parent's ``_POOL_CTX`` (inherited by fork; nothing is pickled in)."""
+    x = _POOL_CTX
+    return _stage1_one(c, x["bank"], x["ms"], x["cfg"], x["design"], x["keys"])
+
+
+def _stage1(cands: Sequence[Dict[str, Any]], bank: "MotorBank", ms: Dict[str, Any], cfg: Mapping[str, Any], design: Any,
+            keys: Sequence[str], should_stop: Optional[Callable[[], bool]]):
+    """Yield ``(row, candidate)`` for every candidate in the INPUT order.  With more than one worker the candidates run in forked
+    processes (``fork`` only, else sequential); a stop cancels what has not started and raises ``MissionCancelled`` after the rows
+    already yielded; a worker that dies fails only its own candidate."""
+    n = mission_workers(len(cands))
+    ctx = None
+    if n > 1 and len(cands) >= _POOL_MIN_CANDIDATES:
+        import multiprocessing as mp
+        try:
+            ctx = mp.get_context("fork")
+        except ValueError:
+            ctx = None
+    if ctx is None:
+        for c in cands:
+            yield _stage1_one(c, bank, ms, cfg, design, keys)
+        return
+    from concurrent.futures import ProcessPoolExecutor, TimeoutError as FutTimeout
+    _POOL_CTX.clear()
+    _POOL_CTX.update(bank=bank, ms={**ms, "cancel": None}, cfg=cfg, design=design, keys=tuple(keys))
+    pool = ProcessPoolExecutor(max_workers=n, mp_context=ctx)
+    try:
+        futs = [pool.submit(_pool_task, c) for c in cands]
+        for c, f in zip(cands, futs):
+            while True:
+                _chk(ms)
+                try:
+                    out = f.result(timeout=0.5)
+                    break
+                except FutTimeout:
+                    continue
+                except MissionCancelled:
+                    raise
+                except Exception as exc:                        # noqa: BLE001  (a dead worker: this candidate fails, the run goes on)
+                    out = ({k: c.get(k) for k in keys} | {"passed": False, "objectives": {}, "objective_value": None, "checks": {},
+                                                           "failures": [{"rule": "evaluation_error", "params": {"error": type(exc).__name__},
+                                                                         "detail": "%s: %s" % (type(exc).__name__, exc)}]}, None)
+                    break
+            yield out
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+        _POOL_CTX.clear()
+
+
+
 def run_selection(cfg: Mapping[str, Any], raw_model: Mapping[str, Any], *, stock: Optional[Sequence[Mapping[str, Any]]] = None,
                   progress: Optional[Callable[[int, int, str], None]] = None, should_stop: Optional[Callable[[], bool]] = None,
                   store_dir: Optional[Any] = None) -> Dict[str, Any]:
@@ -1682,31 +1781,13 @@ def run_selection(cfg: Mapping[str, Any], raw_model: Mapping[str, Any], *, stock
     own_family = {"diameters_in": [min(fam), max(fam)] if fam else None, "in_window": len(specs),
                   "requested": bool(cfg["candidates"]["own"])}       # 0 in the window: stage 2 does not apply (the page says so)
     try:
-        for c in cats + specs:
-            _chk(ms)
-            c["curve_source"] = CURVE_SOURCE_CATALOGUE if c["source"] == "catalogue" else CURVE_SOURCE_OWN
-            if "rows" not in c:
-                try:
-                    c["rows"], c["flags"] = own_curve(c, design, ms, float(cfg["candidates"]["rpm_step"]))
-                except MissionError as exc:
-                    results.append({k: c.get(k) for k in keys} | {"passed": False, "objectives": {}, "objective_value": None,
-                                                                  "failures": [{"rule": "invalid_design", "params": {}, "detail": str(exc)}], "checks": {}})
-                    done += 1
-                    if progress:
-                        progress(done, total, c["name"])
-                    continue
-            try:
-                res = evaluate_candidate(c, bank, ms, cfg)
-            except MissionCancelled:
-                raise
-            except Exception as exc:                            # noqa: BLE001  (one bad candidate must not end the run)
-                res = {k: c.get(k) for k in keys} | {"passed": False, "objectives": {}, "objective_value": None, "checks": {},
-                                                      "failures": [{"rule": "evaluation_error", "params": {"error": type(exc).__name__}, "detail": "%s: %s" % (type(exc).__name__, exc)}]}
-            cand_by_id[c["id"]] = c
+        for res, c in _stage1(cats + specs, bank, ms, cfg, design, keys, should_stop):
+            if c is not None:
+                cand_by_id[c["id"]] = c
             results.append(res)
             done += 1
             if progress:
-                progress(done, total, c["name"])
+                progress(done, total, res.get("name") or "")
         stage = "alternatives"
         ranked = rank(results, cfg["objective"])
         opts = [o["turns"] for o in bank.options]

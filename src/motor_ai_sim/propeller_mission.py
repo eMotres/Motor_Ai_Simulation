@@ -28,11 +28,14 @@ PWM extra loss are counted when the model carries them (the study counted motor 
 from __future__ import annotations
 
 import copy
+import logging
 import math
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from motor_ai_sim import propeller as pp
 from motor_ai_sim import propeller_s1 as s1
+
+log = logging.getLogger(__name__)
 
 MODEL_VERSION = "propeller-mission-1"
 G0 = 9.80665
@@ -1697,6 +1700,16 @@ def _stage1_one(c: Dict[str, Any], bank: "MotorBank", ms: Mapping[str, Any], cfg
     return res, c
 
 
+def _pool_init() -> None:
+    """Worker start: one BLAS / OpenMP thread per process (the pool is the parallelism), so a Mission never oversubscribes the machine
+    next to other queue jobs.  Silent when threadpoolctl is missing."""
+    try:
+        from threadpoolctl import threadpool_limits
+        _POOL_CTX["blas"] = threadpool_limits(1)                # kept: the limit lasts as long as the object
+    except Exception:                                           # noqa: BLE001
+        pass
+
+
 def _pool_task(c: Dict[str, Any]) -> Tuple[Dict[str, Any], Optional[Dict[str, Any]]]:
     """Runs in a forked worker: the run's context is the parent's ``_POOL_CTX`` (inherited by fork; nothing is pickled in)."""
     x = _POOL_CTX
@@ -1721,31 +1734,53 @@ def _stage1(cands: Sequence[Dict[str, Any]], bank: "MotorBank", ms: Dict[str, An
             yield _stage1_one(c, bank, ms, cfg, design, keys)
         return
     from concurrent.futures import ProcessPoolExecutor, TimeoutError as FutTimeout
+    from concurrent.futures.process import BrokenProcessPool
+
+    def failed(c: Dict[str, Any], exc: BaseException) -> Tuple[Dict[str, Any], None]:
+        return ({k: c.get(k) for k in keys} | {"passed": False, "objectives": {}, "objective_value": None, "checks": {},
+                                               "failures": [{"rule": "evaluation_error", "params": {"error": type(exc).__name__},
+                                                             "detail": "%s: %s" % (type(exc).__name__, exc)}]}, None)
+
+    def wait(f, c):
+        while True:
+            _chk(ms)
+            try:
+                return f.result(timeout=0.5)
+            except FutTimeout:
+                continue
+
     _POOL_CTX.clear()
     _POOL_CTX.update(bank=bank, ms={**ms, "cancel": None}, cfg=cfg, design=design, keys=tuple(keys))
-    pool = ProcessPoolExecutor(max_workers=n, mp_context=ctx)
+    pool = ProcessPoolExecutor(max_workers=n, mp_context=ctx, initializer=_pool_init)
+    broken_logged = False
     try:
         futs = [pool.submit(_pool_task, c) for c in cands]
         for c, f in zip(cands, futs):
-            while True:
-                _chk(ms)
+            try:
+                out = wait(f, c)
+            except MissionCancelled:
+                raise
+            except BrokenProcessPool:
+                # a worker died (OOM, crash): every unfinished future of the pool fails with it.  Run THIS candidate again alone in a
+                # fresh one-process pool, so only a candidate that really kills its process is lost, never the parent or the rest.
+                if not broken_logged:
+                    broken_logged = True
+                    log.warning("mission: a pool worker died; the unfinished candidates are re-run one by one")
+                one = ProcessPoolExecutor(max_workers=1, mp_context=ctx, initializer=_pool_init)
                 try:
-                    out = f.result(timeout=0.5)
-                    break
-                except FutTimeout:
-                    continue
+                    out = wait(one.submit(_pool_task, c), c)
                 except MissionCancelled:
                     raise
-                except Exception as exc:                        # noqa: BLE001  (a dead worker: this candidate fails, the run goes on)
-                    out = ({k: c.get(k) for k in keys} | {"passed": False, "objectives": {}, "objective_value": None, "checks": {},
-                                                           "failures": [{"rule": "evaluation_error", "params": {"error": type(exc).__name__},
-                                                                         "detail": "%s: %s" % (type(exc).__name__, exc)}]}, None)
-                    break
+                except Exception as exc:                        # noqa: BLE001
+                    out = failed(c, exc)
+                finally:
+                    one.shutdown(wait=False, cancel_futures=True)
+            except Exception as exc:                            # noqa: BLE001  (this candidate failed in its worker)
+                out = failed(c, exc)
             yield out
     finally:
         pool.shutdown(wait=False, cancel_futures=True)
         _POOL_CTX.clear()
-
 
 
 def run_selection(cfg: Mapping[str, Any], raw_model: Mapping[str, Any], *, stock: Optional[Sequence[Mapping[str, Any]]] = None,

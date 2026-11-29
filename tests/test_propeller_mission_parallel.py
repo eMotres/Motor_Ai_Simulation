@@ -42,13 +42,37 @@ def test_a_failing_candidate_is_reported_not_fatal(monkeypatch):
         assert len(rows) == 8
 
 
-def test_a_dead_worker_fails_only_its_candidates(monkeypatch):
+def test_a_dead_worker_loses_only_the_candidate_that_kills_its_process(monkeypatch):
     def die(c, bank, ms, cfg, turns_override=None):
         if c["id"] == "c2":
             os._exit(1)
         return {"id": c["id"], "name": c["name"], "source": c["source"], "passed": True, "objectives": {}}
-    rows = _run(monkeypatch, 2, _cands(6), fake=die)
-    assert len(rows) == 6 and not rows[2][0]["passed"] and rows[2][0]["failures"][0]["rule"] == "evaluation_error"
+    rows = _run(monkeypatch, 2, _cands(8), fake=die)
+    assert [r["id"] for r, _ in rows] == ["c%d" % i for i in range(8)]
+    assert [r["passed"] for r, _ in rows] == [True, True, False, True, True, True, True, True]
+    assert rows[2][0]["failures"][0]["rule"] == "evaluation_error"
+    assert all(c is not None for i, (_, c) in enumerate(rows) if i != 2)
+
+
+def test_a_worker_that_dies_once_is_survived_by_every_candidate(monkeypatch, tmp_path):
+    flag = tmp_path / "died"
+
+    def die_once(c, bank, ms, cfg, turns_override=None):
+        if c["id"] == "c1" and not flag.exists():
+            flag.write_text("x")
+            os._exit(1)
+        return {"id": c["id"], "name": c["name"], "source": c["source"], "passed": True, "objectives": {}}
+    rows = _run(monkeypatch, 2, _cands(8), fake=die_once)
+    assert all(r["passed"] for r, _ in rows) and len(rows) == 8
+
+
+def test_pool_workers_start_with_one_blas_thread():
+    pm._pool_init()                                                               # never raises, with or without threadpoolctl
+    try:
+        import threadpoolctl
+    except ImportError:
+        return
+    assert all(i["num_threads"] == 1 for i in threadpoolctl.threadpool_info())
 
 
 def test_a_stop_ends_the_run_with_the_rows_already_made(monkeypatch):

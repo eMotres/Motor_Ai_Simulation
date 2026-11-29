@@ -118,7 +118,7 @@ def is_user_activity(method: str, path: str) -> bool:
 class RequestInfo:
     """The request in flight as far as session activity is concerned (mutable: verification writes
     ``reason`` into it so the middleware can put it on the response)."""
-    __slots__ = ("method", "path", "reason", "auth_rejects", "ip", "user_agent")
+    __slots__ = ("method", "path", "reason", "auth_rejects", "ip", "user_agent", "auth_cache")
 
     def __init__(self, method: str, path: str, ip: str = "", user_agent: str = "") -> None:
         self.method = method
@@ -127,6 +127,7 @@ class RequestInfo:
         self.auth_rejects = set()
         self.ip = ip
         self.user_agent = user_agent
+        self.auth_cache = {}
 
     def mark_auth_reject(self, key: tuple) -> bool:
         """Return true only for the first matching reject during this request."""

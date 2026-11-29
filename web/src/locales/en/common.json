@@ -62,7 +62,10 @@
     "sessions": "Sessions",
     "agents": "Access for agents",
     "notifications": "Notifications",
-    "computeNodes": "My compute nodes"
+    "computeNodes": "My compute nodes",
+    "agentWebApiScope": "Normal web API",
+    "agentWebApiDescription": "Use the normal web API as this account, subject to its role checks and fair-use limits.",
+    "agentWebApiDialogTooltip": "Agent keys can use MCP. Keys with Normal web API can call the web API as this account, subject to its role checks and fair-use limits."
   },
   "dataSharing": {
     "version": "data_sharing_consent_v1",

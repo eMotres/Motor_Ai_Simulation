@@ -35,11 +35,17 @@ class KeyCreate(BaseModel):
 @router.get("")
 def list_my_keys(authorization: Optional[str] = Header(default=None)):
     owner = _owner(authorization)
+    from motor_ai_sim import auth as _auth
     from motor_ai_sim import agent_designs as _ad
     sim_day = _ad.daily_limit(_keys.Principal(email=owner, credential_id=""))
-    return {"keys": _keys.list_keys(owner), "scopes": list(_keys.SCOPES),
+    scopes = list(_keys.SCOPES)
+    if not _auth.web_api_account_allowed(owner):
+        scopes = [s for s in scopes if s != "web_api"]
+    descriptions = _keys.scope_descriptions()
+    descriptions = {s: descriptions[s] for s in scopes if s in descriptions}
+    return {"keys": _keys.list_keys(owner), "scopes": scopes,
             "default_scopes": list(_keys.DEFAULT_SCOPES),
-            "scope_descriptions": _keys.scope_descriptions(),
+            "scope_descriptions": descriptions,
             "limits": {"per_minute": _keys.per_minute_limit(),
                        "per_day": _keys.per_day_limit(),
                        "simulations_per_day": sim_day}}
@@ -48,6 +54,9 @@ def list_my_keys(authorization: Optional[str] = Header(default=None)):
 @router.post("")
 def create_my_key(req: KeyCreate, authorization: Optional[str] = Header(default=None)):
     owner = _owner(authorization)
+    from motor_ai_sim import auth as _auth
+    if req.scopes and "web_api" in req.scopes and not _auth.web_api_account_allowed(owner):
+        raise HTTPException(400, detail="The web API scope is not enabled for this account.")
     try:
         token, rec = _keys.create_key(owner, req.name, req.scopes)
     except ValueError as e:

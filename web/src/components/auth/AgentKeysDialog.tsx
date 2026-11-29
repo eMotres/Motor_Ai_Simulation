@@ -2,6 +2,7 @@
 // A key is shown ONCE on creation; the server keeps only its hash.
 // docs/MCP_2026-09-28.md
 import React, { useCallback, useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   Dialog, DialogTitle, DialogContent, DialogActions, Button, Table, TableBody,
   TableCell, TableHead, TableRow, Typography, TextField, Box, Chip, Checkbox,
@@ -39,6 +40,7 @@ async function call<T>(path: string, init?: RequestInit, base = '/api/agent_keys
 }
 
 const AgentKeysDialog: React.FC<{ open: boolean; onClose: () => void }> = ({ open, onClose }) => {
+  const { t } = useTranslation('common');
   const [rows, setRows] = useState<KeyRow[]>([]);
   const [grants, setGrants] = useState<GrantRow[]>([]);
   const [allScopes, setAllScopes] = useState<string[]>([]);
@@ -62,7 +64,10 @@ const AgentKeysDialog: React.FC<{ open: boolean; onClose: () => void }> = ({ ope
       const g = await call<{ grants: GrantRow[] }>('', undefined, '/api/oauth/grants');
       setGrants(g.grants);
       // read-only by default: the owner ticks designs:write / simulate himself
-      setScopes((s) => (s.length ? s : (j.default_scopes ?? j.scopes)));
+      setScopes((s) => {
+        const available = s.filter((scope) => j.scopes.includes(scope));
+        return available.length ? available : (j.default_scopes ?? j.scopes);
+      });
     } catch (e) { setErr(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
   }, []);
   useEffect(() => { if (open) { setFresh(null); void load(); } }, [open, load]);
@@ -95,7 +100,9 @@ const AgentKeysDialog: React.FC<{ open: boolean; onClose: () => void }> = ({ ope
     <Dialog open={open} onClose={onClose} maxWidth="md" fullWidth>
       <DialogTitle sx={{ fontSize: '1rem' }}>
         Access for agents
-        <Tooltip arrow title="Keys let an AI agent (Claude, ChatGPT) work in your account through https://aerostator.com/mcp: read the catalog and results; with designs:write / simulate it creates DRAFT machines (🤖 in Motors) and queues their runs — never your saved motors or open machine.">
+        <Tooltip arrow title={allScopes.includes('web_api') || rows.some((row) => row.scopes.includes('web_api'))
+          ? t('account.agentWebApiDialogTooltip')
+          : "Keys let an AI agent (Claude, ChatGPT) work in your account through https://aerostator.com/mcp: read the catalog and results; with designs:write / simulate it creates DRAFT machines (🤖 in Motors) and queues their runs — never your saved motors or open machine."}>
           <Typography component="span" sx={{ ml: 1, fontSize: 12, color: 'var(--text-2)', cursor: 'help' }}>ⓘ</Typography>
         </Tooltip>
       </DialogTitle>
@@ -113,7 +120,7 @@ const AgentKeysDialog: React.FC<{ open: boolean; onClose: () => void }> = ({ ope
           {allScopes.map((s) => (
             <FormControlLabel key={s} sx={{ '& .MuiFormControlLabel-label': { fontSize: 12 } }}
               control={<Checkbox size="small" checked={scopes.includes(s)} onChange={() => toggle(s)} />}
-              label={<Tooltip arrow title={(scopeText[s] ?? s) + (s === 'simulate' ? (simPerDay === null ? ' — unlimited for this account' : simPerDay !== undefined ? ` — ${simPerDay} per day` : '') : '')}><span>{s}</span></Tooltip>} />
+              label={<Tooltip arrow title={(s === 'web_api' ? t('account.agentWebApiDescription') : scopeText[s] ?? s) + (s === 'simulate' ? (simPerDay === null ? ' — unlimited for this account' : simPerDay !== undefined ? ` — ${simPerDay} per day` : '') : '')}><span>{s === 'web_api' ? t('account.agentWebApiScope') : s}</span></Tooltip>} />
           ))}
           <Button size="small" variant="contained" disabled={busy || !scopes.length} onClick={() => { void create(); }}>
             Create key

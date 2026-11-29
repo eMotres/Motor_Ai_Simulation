@@ -836,12 +836,18 @@ def resolve_user_detail(authorization: Optional[str], *, renew: bool = False,
 
     # Route helpers that resolve the same request again often omit path. Recover
     # it from the outer ASGI context so diagnostics retain the real endpoint.
+    _request_info = None
+    try:
+        from motor_ai_sim import session_activity as _sa
+        _request_info = _sa.current_request()
+    except Exception:
+        pass
     if not path:
         try:
-            from motor_ai_sim import session_activity as _sa
-            _request = _sa.current_request()
+            _request = _request_info
             if _request is not None:
                 path = _request.path
+                _request_info = _request
                 ip = ip or _request.ip
                 user_agent = user_agent or _request.user_agent
         except Exception:
@@ -861,11 +867,21 @@ def resolve_user_detail(authorization: Optional[str], *, renew: bool = False,
 
     if not isinstance(authorization, str) or not authorization.strip():
         return _out(None, "no_token", presented=False)
-    if not authorization.lower().startswith("bearer "):
-        return _out(None, "malformed")
-    token = authorization.split(" ", 1)[1].strip()
+    from motor_ai_sim.agent_keys import bearer_token as _bearer_token
+    token = _bearer_token(authorization)
     if not token:
         return _out(None, "malformed")
+
+    if token.startswith("emk_"):
+        if _request_info is not None:
+            cached = _request_info.auth_cache.get(authorization)
+            if cached is not None:
+                return cached
+        detail = _resolve_web_api_key(authorization, path=path, ip=ip,
+                                      user_agent=user_agent)
+        if _request_info is not None:
+            _request_info.auth_cache[authorization] = detail
+        return detail
 
     # 1) our own account token
     try:
@@ -950,6 +966,46 @@ def resolve_user_detail(authorization: Optional[str], *, renew: bool = False,
               and res.reason == "malformed" else res.reason)
     _report_reject(reason, res.email, res.sid, ip, user_agent, path)
     return _out(None, reason, sid=res.sid, email=res.email)
+
+
+def web_api_account_allowed(email: str) -> bool:
+    """Whether an existing, enabled, non-admin account is explicitly allowed."""
+    return _web_api_owner(email) is not None
+
+
+def _web_api_owner(email: str) -> Optional[dict]:
+    ident = (email or "").strip().lower()
+    listed = {e.strip().lower() for e in os.environ.get("AGENT_WEB_API_ACCOUNTS", "").split(",") if e.strip()}
+    if not ident or ident not in listed or ident in _ADMIN_EMAILS:
+        return None
+    try:
+        from motor_ai_sim import users as _users
+        record = _users._load().get(ident)
+        if not isinstance(record, dict) or record.get("disabled"):
+            return None
+        role = str(record.get("role") or "user").strip().lower()
+        if role == "admin":
+            return None
+        return {"uid": ident, "email": ident, "role": role}
+    except Exception:  # noqa: BLE001 - fail closed on unreadable account state
+        return None
+
+
+def _resolve_web_api_key(authorization: str, *, path: str, ip: str,
+                         user_agent: str) -> dict:
+    from motor_ai_sim import agent_keys as _keys
+    principal, reason = _keys.verify(authorization)
+    if principal is None:
+        return {"user": None, "reason": "invalid_token", "sid": "", "email": "",
+                "presented": True, "renewedToken": None}
+    owner = _web_api_owner(principal.email)
+    if not principal.has("web_api") or owner is None:
+        return {"user": None, "reason": "invalid_token", "sid": "",
+                "email": principal.email, "presented": True, "renewedToken": None}
+    return {"user": owner,
+            "reason": "ok", "sid": "", "email": principal.email,
+            "presented": True, "renewedToken": None,
+            "agent_principal": principal}
 
 
 def _report_reject(reason: str, email: str, sid: str, ip: str,
@@ -1037,15 +1093,18 @@ class RoleGateMiddleware(BaseHTTPMiddleware):
     """
 
     async def dispatch(self, request: Request, call_next):
-        if request.method != "OPTIONS" and not _deploy_loopback(request):
-            path = request.url.path
+        _authz = request.headers.get("authorization")
+        path = request.url.path
+        is_agent_key = (path == "/api" or path.startswith("/api/")) and _is_agent_key_header(_authz)
+        if request.method != "OPTIONS" and (is_agent_key or not _deploy_loopback(request)):
             closed = not public_exhibit() and not anonymous_allowed(path)
-            need = required_role(request.method, path) if AUTH_ENFORCE else None
-            if closed or need is not None:
-                _authz = request.headers.get("authorization")
+            need = required_role(request.method, path) if (AUTH_ENFORCE or is_agent_key) else None
+            if is_agent_key or closed or need is not None:
                 user = resolve_user(
                     _authz, ip=(request.client.host if request.client else ""),
                     user_agent=request.headers.get("user-agent", ""), path=path)
+                if is_agent_key and user is None:
+                    return JSONResponse(status_code=401, content=_gate_401("A valid web API agent key is required.", need or "user"))
                 # The static ADMIN_API_TOKEN is a CREDENTIAL, not an anonymous
                 # visitor: a headless agent presenting it is let through the
                 # door and then meets the same require_admin_or_token its route
@@ -1084,6 +1143,123 @@ def install_role_gate(app) -> None:
     """Attach the role gate. Call BEFORE adding CORS so CORS stays outermost
     and 403/401 responses still carry CORS headers for the browser."""
     app.add_middleware(RoleGateMiddleware)
+
+
+def _is_agent_key_header(authorization: Optional[str]) -> bool:
+    from motor_ai_sim.agent_keys import bearer_token as _bearer_token
+    token = _bearer_token(authorization)
+    return bool(token and token.startswith("emk_"))
+
+
+def _agent_key_id(authorization: str) -> str:
+    from motor_ai_sim.agent_keys import bearer_token as _bearer_token
+    token = _bearer_token(authorization)
+    match = re.fullmatch(r"emk_([a-f0-9]{8})_[A-Za-z0-9_-]{1,}", token or "", flags=re.IGNORECASE)
+    return match.group(1).lower() if match else ""
+
+
+class WebApiKeyMiddleware:
+    """Verify, rate-limit and audit each normal API request using a web key."""
+    def __init__(self, app, allowed_origins=None):
+        self.app = app
+        self.allowed_origins = set(allowed_origins or [])
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http" or str(scope.get("path") or "").split("?", 1)[0] != "/api" and not str(scope.get("path") or "").startswith("/api/"):
+            return await self.app(scope, receive, send)
+        from starlette.datastructures import Headers
+        headers = Headers(scope=scope)
+        authz = headers.get("authorization", "")
+        if not _is_agent_key_header(authz):
+            return await self.app(scope, receive, send)
+
+        from motor_ai_sim import agent_keys as _keys
+        from motor_ai_sim.log_redaction import redact
+        method = str(scope.get("method") or "")
+        path = redact(str(scope.get("path") or "").split("?", 1)[0])[:512]
+        kid = _agent_key_id(authz)
+        client = scope.get("client") or ("", 0)
+        principal = None
+        try:
+            detail = resolve_user_detail(authz, ip=str(client[0] or ""),
+                                         user_agent=redact(headers.get("user-agent", ""))[:120],
+                                         path=path)
+            principal = detail.get("agent_principal")
+        except Exception:  # noqa: BLE001 - auth store failures fail closed and are still audited
+            detail = {"user": None, "reason": "store_unavailable"}
+
+        async def respond(status: int, body: dict, extra_headers=()):
+            payload = json.dumps(body, ensure_ascii=False).encode("utf-8")
+            out_headers = [(b"content-type", b"application/json; charset=utf-8"),
+                           (b"content-length", str(len(payload)).encode("ascii"))]
+            origin = headers.get("origin", "")
+            if origin and origin in self.allowed_origins:
+                out_headers.extend([(b"access-control-allow-origin", origin.encode("latin-1")),
+                                    (b"access-control-allow-credentials", b"true"),
+                                    (b"vary", b"Origin")])
+            if status == 429 and isinstance(body.get("retry_after"), int):
+                out_headers.append((b"retry-after", str(body["retry_after"]).encode("ascii")))
+            out_headers.extend(extra_headers)
+            await send({"type": "http.response.start", "status": status, "headers": out_headers})
+            await send({"type": "http.response.body", "body": payload})
+            audit_id = principal.credential_id if principal is not None else kid
+            _keys.audit_web_api(key_id=audit_id, principal=principal, method=method, path=path, status=status)
+
+        if detail.get("reason") == "store_unavailable":
+            await respond(503, {"detail": "Agent key authentication is temporarily unavailable."})
+            return
+        if principal is None:
+            await respond(401, {"detail": "A valid web API agent key is required."})
+            return
+        allowed, retry_after = _keys.take_quota(principal.credential_id)
+        if not allowed:
+            await respond(429, {"detail": "Agent key request limit reached.",
+                                "retry_after": retry_after})
+            return
+
+        try:
+            from motor_ai_sim import users as _users
+            from motor_ai_sim.regions import guard as _region_guard
+            owner_record = _users._load().get(principal.email)
+            if not isinstance(owner_record, dict) or owner_record.get("disabled"):
+                await respond(401, {"detail": "A valid web API agent key is required."})
+                return
+            if not _region_guard.exempt(path):
+                block = _region_guard.account_block(owner_record, method)
+                if block == _region_guard.CODE:
+                    region = _region_guard._misdirected(owner_record) or ""
+                    await respond(_region_guard.STATUS, _region_guard.body_for(region),
+                                  ((b"x-motres-region", _region_guard.RC.local_region().encode("ascii")),
+                                   (b"cache-control", b"no-store")))
+                    return
+                if block == _region_guard.FROZEN_CODE:
+                    await respond(_region_guard.FROZEN_STATUS, _region_guard.frozen_body(),
+                                  ((b"cache-control", b"no-store"),))
+                    return
+        except Exception:  # noqa: BLE001 - a failed region check must not admit a key write
+            await respond(503, {"detail": "Account region status is temporarily unavailable."})
+            return
+
+        status_seen = False
+        async def audit_send(message):
+            nonlocal status_seen
+            if message.get("type") == "http.response.start" and not status_seen:
+                status_seen = True
+                _keys.audit_web_api(key_id=principal.credential_id, principal=principal, method=method,
+                                    path=path, status=int(message.get("status", 500)))
+            await send(message)
+        try:
+            await self.app(scope, receive, audit_send)
+        except Exception:
+            if not status_seen:
+                _keys.audit_web_api(key_id=principal.credential_id, principal=principal, method=method,
+                                    path=path, status=500)
+            raise
+
+
+def install_web_api_key_middleware(app, *, allowed_origins=None) -> None:
+    """Install outside guards and the role gate; SessionContext should wrap it."""
+    app.add_middleware(WebApiKeyMiddleware, allowed_origins=allowed_origins)
 
 
 #: The account an MCP agent-key call acts for (set only by
@@ -1135,7 +1311,7 @@ def _is_admin_caller(authorization: Optional[str]) -> tuple[bool, Optional[dict]
         user = _agent or None
     else:
         user = resolve_user(authorization)
-    if not AUTH_ENFORCE and not _ADMIN_EMAILS:
+    if (not AUTH_ENFORCE and not _ADMIN_EMAILS and not _is_agent_key_header(authorization)):
         return True, user
     return (user is not None and user.get("role") == "admin"), user
 
@@ -1168,7 +1344,7 @@ def account_info(authorization: Optional[str], *, ip: str = "",
                               user_agent=user_agent, path="/api/me")
     user = det["user"]
     reason = det["reason"]
-    if not AUTH_ENFORCE and not _ADMIN_EMAILS:
+    if not AUTH_ENFORCE and not _ADMIN_EMAILS and not _is_agent_key_header(authorization):
         is_admin = True
     else:
         is_admin = user is not None and user.get("role") == "admin"

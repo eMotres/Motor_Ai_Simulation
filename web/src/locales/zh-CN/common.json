@@ -62,7 +62,10 @@
     "sessions": "会话",
     "agents": "智能体访问",
     "notifications": "通知",
-    "computeNodes": "我的计算节点"
+    "computeNodes": "我的计算节点",
+    "agentWebApiScope": "常规网页 API",
+    "agentWebApiDescription": "以此账户身份使用常规网页 API，并遵循该账户的角色权限和公平使用限制。",
+    "agentWebApiDialogTooltip": "代理密钥可使用 MCP。启用“常规网页 API”的密钥可代表此账户调用网页 API，并遵循该账户的角色权限和公平使用限制。"
   },
   "dataSharing": {
     "version": "data_sharing_consent_v1",

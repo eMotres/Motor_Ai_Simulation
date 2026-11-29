@@ -876,12 +876,23 @@ def _magnet_limit(card: Mapping[str, Any]) -> float:
     return float(mt.group(1)) if mt else 120.0
 
 
+def card_link(card: Mapping[str, Any]) -> Optional[Tuple[str, str]]:
+    """``(die, config)`` the catalogue serves with a card (``GET /api/catalog`` ``card`` = ``passport_store.card_of``: the card's name
+    is ``"<die> <config>"``, or the die alone with exactly one configuration of that stack length; ambiguous = no link), else None.
+    Never a guess from the die name alone."""
+    c = card.get("card")
+    if isinstance(c, Mapping) and c.get("die") and c.get("config"):
+        return str(c["die"]), str(c["config"])
+    return None
+
+
 def card_entry(card: Mapping[str, Any], s1_index: Mapping[str, Tuple[str, str]]) -> Dict[str, Any]:
     """One row of the picker: the card, its model kind (``s1`` | ``estimate`` | ``none`` with the reason) and the numbers it shows."""
     name = str(card.get("name") or "")
     hit = s1_index.get(name.casefold())
-    if not hit and card.get("die") and card.get("config"):         # a card linked to a configuration whose name is not "<die> <config>"
-        hit = s1_index.get(("%s %s" % (card["die"], card["config"])).casefold())
+    link = card_link(card)
+    if not hit and link:        # the app's own link (passport_store.card_of: the name, or the die name + the stack length)
+        hit = s1_index.get(("%s %s" % link).casefold())
     v = card_values(card)
     base = {"id": card.get("id"), "name": name, "diameter_mm": card.get("diameter_mm"), "die": None, "config": None, "kind": KIND_NONE,
             "reason": None, "kv_rpm_per_V": v["kv"], "R_phase_ohm": v["R_ohm"], "pole_pairs": v["pole_pairs"], "mass_kg": v["mass_kg"],

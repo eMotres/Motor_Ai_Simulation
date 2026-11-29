@@ -208,7 +208,7 @@ def _card_of(cards: List[Dict[str, Any]], die: str, config: str) -> Optional[Dic
     for c in cards:
         if str(c.get("name") or "").casefold() == key:
             return c
-    return next((c for c in cards if c.get("die") == die and c.get("config") == config), None)
+    return next((c for c in cards if pm.card_link(c) == (die, config)), None)
 
 
 def resolve_motor(cfg: Dict[str, Any], cards: List[Dict[str, Any]], access: Dict[str, Any]):

@@ -849,8 +849,9 @@ def test_s1_model_without_winding_takes_it_from_the_card_passport():
 
 def test_card_linked_by_die_and_config_matches_its_s1_model_whatever_its_name():
     idx = {"d1 l12": ("D1", "L12")}
-    named = _card(name="Some other label", die="D1", config="L12")
+    named = _card(name="Some other label", card={"die": "D1", "config": "L12", "date": "2026-11-01"})
     e = pm.card_entry(named, idx)
     assert e["kind"] == pm.KIND_S1 and (e["die"], e["config"]) == ("D1", "L12")
     assert pm.card_entry(_card(name="Some other label"), idx)["kind"] != pm.KIND_S1          # no link, no match
+    assert pm.card_entry(_card(name="D1", die="D1", config="L12"), idx)["kind"] != pm.KIND_S1  # a die name alone is never a link
     assert pma._card_of([named], "D1", "L12") is named and pma._card_of([named], "D1", "L20") is None

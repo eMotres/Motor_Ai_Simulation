@@ -309,15 +309,16 @@ def _pts(losses):
             for i, (g, gam, loss) in enumerate(losses)]
 
 
-def test_a_geometry_whose_loaded_points_lose_more_than_the_threshold_is_refused_across_gamma_rows():
+def test_a_geometry_whose_loaded_points_lose_more_than_the_threshold_keeps_its_value_with_a_note():
+    # owner 2026-11-29: cogging is always reported (zero current, same settings); demag only adds a note
     assert O.COGGING_DEMAG_REFUSE_FRACTION == 0.005
-    # geometry 2.0: gamma 0 loses 0.2 %, gamma 5 loses 0.7 % -> BOTH rows refused (one physical geometry);
-    # geometry 2.5 stays at 0.4 % -> measured
     pts = _pts([(2.0, 0.0, 0.2), (2.0, 5.0, 0.7), (2.5, 0.0, 0.4), (2.5, 5.0, 0.4)])
     assert O._cogging_refuse_demagged(pts, cogging_max_nm=1.0) == 1
-    assert [p["cogging_pp_Nm"] for p in pts] == [None, None, 0.3, 0.3]
-    assert all("irreversibly" in p["cogging_error"] and p["cogging_final"] is False for p in pts[:2])
-    assert [p["eligible"] for p in pts] == [False, False, True, True]
+    assert [p["cogging_pp_Nm"] for p in pts] == [0.3, 0.3, 0.3, 0.3]
+    assert all(p["cogging_final"] is True and "cogging_error" not in p for p in pts)
+    assert all("irreversibly" in p["cogging_demag_note"] for p in pts[:2])
+    assert all("cogging_demag_note" not in p for p in pts[2:])
+    assert [p["eligible"] for p in pts] == [True, True, True, True]
     assert pts[2]["cogging_demag_loss_pct"] == 0.4 and pts[0]["cogging_demag_loss_pct"] == 0.7
 
 
@@ -417,31 +418,34 @@ def test_the_sweep_level_final_does_not_ignore_a_feasible_point_without_the_valu
     assert not (feas and len(cp) == len(feas))
 
 
-def test_gamma_rows_of_one_geometry_are_refused_together_before_the_result_is_built(sweep):
+def test_gamma_rows_of_one_geometry_are_noted_together_and_keep_their_value(sweep):
     ops = [{"gamma_deg": 0.0, "current_a": 20.0, "rpm": 1000.0}, {"gamma_deg": 5.0, "current_a": 20.0, "rpm": 1000.0}]
     sweep.state["loss"] = lambda ov, I, g: 0.7 if (ov["tooth_width"] == 2.5 and g == 5.0) else 0.1
     result, _ = sweep(cogging_pp=True, demag=True, magnet_temp_c=20.0, ops=ops)
     for p in result["points"]:
-        refused = p["overrides"]["tooth_width"] == 2.5
-        assert (p["cogging_pp_Nm"] is None) == refused, p
-    assert result["cogging_pp"]["n_geometries_refused_by_demag"] == 1
+        noted = p["overrides"]["tooth_width"] == 2.5
+        assert p["cogging_pp_Nm"] is not None, p
+        assert ("cogging_demag_note" in p) == noted, p
+    assert result["cogging_pp"]["n_geometries_refused_by_demag"] == 0
+    assert result["cogging_pp"]["n_geometries_demag_noted"] == 1
 
 
-def test_the_live_published_points_already_carry_the_refusal(sweep):
+def test_the_live_published_points_already_carry_the_note(sweep):
     ops = [{"gamma_deg": 0.0, "current_a": 20.0, "rpm": 1000.0}, {"gamma_deg": 5.0, "current_a": 20.0, "rpm": 1000.0}]
     sweep.state["loss"] = lambda ov, I, g: 0.7 if (ov["tooth_width"] == 2.5 and g == 5.0) else 0.1
     sweep(cogging_pp=True, demag=True, magnet_temp_c=20.0, ops=ops)
     with O._scan_lock:
         live = list(O._scan_state["points"])
-    assert live and all((p["cogging_pp_Nm"] is None) == (p["overrides"]["tooth_width"] == 2.5) for p in live)
+    assert live and all(p["cogging_pp_Nm"] is not None and
+                        ("cogging_demag_note" in p) == (p["overrides"]["tooth_width"] == 2.5) for p in live)
 
 
-def test_the_baseline_asks_for_the_loss_and_is_refused_above_the_threshold(sweep):
+def test_the_baseline_asks_for_the_loss_and_is_noted_above_the_threshold(sweep):
     sweep.state["loss"] = lambda ov, I, g: 0.9
     result, calls = sweep(cogging_pp=True, demag=True, magnet_temp_c=20.0, with_baseline=True)
     base = [c for c in calls if c["ov"] == {} and c["I"] != 0.0]
     assert base and base[0].get("report_demag_loss") is True
-    assert result["baseline"]["cogging_pp_Nm"] is None and "irreversibly" in result["baseline"]["cogging_error"]
+    assert result["baseline"]["cogging_pp_Nm"] is not None and "irreversibly" in result["baseline"]["cogging_demag_note"]
 
 
 def test_an_option_off_sweep_returns_no_demag_loss_copied_from_a_shared_cache_entry(sweep):

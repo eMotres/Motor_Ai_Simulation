@@ -18,7 +18,7 @@ const pt = (o = {}) => ({ cogging_pp_Nm: 0.3, cogging_final: false, cogging_step
 const tr = (k) => k;
 
 test('a sub-final value is labelled ranking only, a missing one is a dash with its reason', () => {
-  assert.match(coggingText(coggingOf(pt()), 'ranking only'), /ranking only/);
+  assert.equal(coggingText(coggingOf(pt()), 'ranking only'), '0.3000');   // owner 2026-11-29: no label in the cell
   assert.equal(coggingText(coggingOf(pt({ cogging_final: true })), 'x'), '0.3000');
   const m = coggingOf(pt({ cogging_pp_Nm: null, cogging_error: 'why' }));
   assert.equal(coggingText(m, 'x'), '-');

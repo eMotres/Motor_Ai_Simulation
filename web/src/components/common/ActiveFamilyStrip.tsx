@@ -12,6 +12,7 @@ import { useMotorStore } from '../../stores/motorStore';
 import { useUIStore } from '../../stores/uiStore';
 import { useTabContextStore } from '../../stores/tabContextStore';
 import { stripContextFor } from '../../lib/stripContext';
+import { askTake } from '../../lib/takes';
 import TabContextStrip from './TabContextStrip';
 import { pageVisible } from '../../lib/pageVisible';
 import {
@@ -572,15 +573,22 @@ const ActiveFamilyStrip: React.FC = () => {
       // without a matching run must not send a partial block — it would
       // erase the mesh this duty was solved on — and it must not be treated
       // as having captured the point either.
-      const r = await fetch(`${API}/api/family/duty`, {
+      const postDuty = () => fetch(`${API}/api/family/duty`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         // the editor's own Save: the move to the die the machine on screen IS is wanted here (an explicit target of an agent never moves)
         body: JSON.stringify({ die: tDie, config: targetConfig, duty: dutyBody, allow_move: true }),
       });
+      let r = await postDuty();
       if (!r.ok) {
         // a structured refusal ({code, message}, e.g. new_die_requires_explicit_save) is shown by its message
-        const dj = (await r.json().catch(() => ({}))).detail;
-        throw new Error(typeof dj === 'string' ? dj : (dj?.message ?? `HTTP ${r.status}`));
+        let dj = (await r.clone().json().catch(() => ({}))).detail;
+        // An existing catalogue motor is saved only by whoever took it (owner 2026-11-30): ask what the take is for, take it, repeat the save
+        // (the take id rides on the request, lib/apiAuth).  Cancelled = the refusal's own message.
+        if (dj && typeof dj === 'object' && dj.code === 'take_required' && await askTake(tDie, targetConfig)) {
+          r = await postDuty();
+          if (!r.ok) dj = (await r.json().catch(() => ({}))).detail;
+        }
+        if (!r.ok) throw new Error(typeof dj === 'string' ? dj : (dj?.message ?? `HTTP ${r.status}`));
       }
       // The save may have AUTO-RENAMED the configuration (M1-L200 -> M1-L220
       // when the stack changed) — the result recording must follow the NEW

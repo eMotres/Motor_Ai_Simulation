@@ -355,3 +355,14 @@ def test_the_approver_setting_defaults_to_the_admins_and_is_a_named_list(monkeyp
     assert rt.is_approver("second@example.com") is False and rt.is_approver("owner@example.com") is True
     with pytest.raises(HTTPException):
         rt.set_take_setting(rt.SettingRequest(name="approvers", value=[]), _a={"email": "owner@example.com"})
+
+
+def test_the_takes_list_gives_an_approver_the_settings_the_admin_page_edits(monkeypatch):
+    from motor_ai_sim import auth
+    from motor_ai_sim.routes import takes as rt
+    monkeypatch.setattr(auth, "_ADMIN_EMAILS", {"owner@example.com"})
+    takes.set_limit("agent1@example.com", 2, "owner@example.com")
+    plain = rt.list_takes(_w=ME)
+    assert plain["can_manage"] is False and "settings" not in plain and plain["me"] == "agent1@example.com"
+    full = rt.list_takes(_w=ADMIN)
+    assert full["can_manage"] is True and full["settings"]["enforce"] == "agents" and full["limits"] == {"agent1@example.com": 2} and full["default_limit"] == 1

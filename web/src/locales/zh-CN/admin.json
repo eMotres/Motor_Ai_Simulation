@@ -23,7 +23,8 @@
     "productionAccess": "生产权限",
     "projects": "项目",
     "directory": "企业与人员",
-    "digests": "摘要"
+    "digests": "摘要",
+    "takes": "电机领用"
   },
   "motors": {
     "title": "电机 — {email}",
@@ -412,5 +413,25 @@
       "classifier": "分类器设置",
       "default": "默认"
     }
+  },
+  "takes": {
+    "title": "电机领用",
+    "tip": "一台电机一个持有人。持有人计算并保存回同一台电机;其他人只能读取和仅载荷计算。管理员可随时释放。",
+    "motor": "电机",
+    "holder": "持有人",
+    "purpose": "用途",
+    "since": "起始",
+    "wholeMotor": "整台电机",
+    "release": "释放",
+    "none": "当前没有被领用的电机。",
+    "enforce": "保存前需要领用的对象",
+    "enforceTip": "智能体:仅智能体账户。所有人:人和智能体规则相同(编辑器在保存到现有电机前会询问“领用此电机”)。没有任何关联的新电机始终免领用。",
+    "agents": "智能体",
+    "everybody": "所有人",
+    "approvers": "审批账户(逗号分隔)",
+    "save": "保存",
+    "account": "账户",
+    "limit": "同时领用数量",
+    "defaultLimit": "默认"
   }
 }

@@ -23,7 +23,8 @@
     "productionAccess": "Production access",
     "projects": "Projects",
     "directory": "Companies & people",
-    "digests": "Digests"
+    "digests": "Digests",
+    "takes": "Motor takes"
   },
   "motors": {
     "title": "Motors — {email}",
@@ -412,5 +413,25 @@
       "classifier": "set by classifier",
       "default": "default"
     }
+  },
+  "takes": {
+    "title": "Motor takes",
+    "tip": "One motor = one holder. The holder computes the motor and saves into the same motor; everybody else reads and computes payload-only. An admin releases a take at any time.",
+    "motor": "Motor",
+    "holder": "Holder",
+    "purpose": "What for",
+    "since": "Since",
+    "wholeMotor": "whole motor",
+    "release": "Release",
+    "none": "No motor is taken.",
+    "enforce": "Saves need a take for",
+    "enforceTip": "Agents: agent accounts only. Everybody: the same rule for people and agents (the editor asks \"Take this motor\" before a save into an existing motor). A new motor nothing is attached to is always free.",
+    "agents": "Agents",
+    "everybody": "Everybody",
+    "approvers": "Approver accounts (comma separated)",
+    "save": "Save",
+    "account": "Account",
+    "limit": "Motors at once",
+    "defaultLimit": "Default"
   }
 }

@@ -1,0 +1,91 @@
+/** Take a catalogue motor (owner 2026-11-30: one motor = one holder; whoever takes it computes it and saves the SAME motor).
+ *
+ *  One interface for people and agents: POST /api/take, GET /api/takes, DELETE /api/take/{id}.  The editor keeps the id of the take it made in
+ *  per-viewer storage and sends it as `X-Take-Id` on every write (lib/apiAuth.ts); the server matches it against the holder.  Pure functions
+ *  (no React) so they run under `node --test`; the dialog host is components/common/TakeDialogHost.tsx. */
+
+export const TAKE_KEY = 'take.current';
+export const TAKE_HEADER = 'X-Take-Id';
+export const TAKE_ASK_EVENT = 'take-ask';
+export const TAKE_CHANGED_EVENT = 'take-changed';
+
+export interface StoredTake { id: string; die: string; config: string; purpose?: string }
+
+export interface TakeStorage { getItem(key: string): string | null; setItem(key: string, value: string): void; removeItem(key: string): void }
+
+function defaultStorage(): TakeStorage | null {
+  try { return typeof localStorage === 'undefined' ? null : localStorage; } catch { return null; }
+}
+
+/** The take this browser holds, or null.  Storage that is blocked, empty or holds anything else reads as "no take". */
+export function readTake(storage: TakeStorage | null = defaultStorage()): StoredTake | null {
+  try {
+    const raw = storage?.getItem(TAKE_KEY);
+    if (!raw) return null;
+    const v = JSON.parse(raw) as Partial<StoredTake>;
+    return v && typeof v.id === 'string' && v.id && typeof v.die === 'string' && typeof v.config === 'string'
+      ? { id: v.id, die: v.die, config: v.config, purpose: typeof v.purpose === 'string' ? v.purpose : undefined } : null;
+  } catch { return null; }
+}
+
+export function writeTake(t: StoredTake | null, storage: TakeStorage | null = defaultStorage()): void {
+  try {
+    if (!storage) return;
+    if (t) storage.setItem(TAKE_KEY, JSON.stringify(t)); else storage.removeItem(TAKE_KEY);
+  } catch { /* storage blocked: the take simply is not remembered */ }
+  try { if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(TAKE_CHANGED_EVENT)); } catch { /* no window */ }
+}
+
+/** The header a write request carries: the id of this browser's take, nothing when it holds none.  Reads (GET / HEAD) never carry it. */
+export function takeHeaderFor(method: string, storage: TakeStorage | null = defaultStorage()): Record<string, string> {
+  const m = (method || 'GET').toUpperCase();
+  if (m === 'GET' || m === 'HEAD' || m === 'OPTIONS') return {};
+  const t = readTake(storage);
+  return t ? { [TAKE_HEADER]: t.id } : {};
+}
+
+/** The machine-readable code of a refused answer (`{detail: {code}}`), or ''. */
+export function refusalCode(body: unknown): string {
+  const d = body && typeof body === 'object' ? (body as { detail?: unknown }).detail : undefined;
+  return d && typeof d === 'object' && typeof (d as { code?: unknown }).code === 'string' ? (d as { code: string }).code : '';
+}
+
+export function refusalMessage(body: unknown, fallback: string): string {
+  const d = body && typeof body === 'object' ? (body as { detail?: unknown }).detail : undefined;
+  if (typeof d === 'string') return d;
+  return d && typeof d === 'object' && typeof (d as { message?: unknown }).message === 'string' ? (d as { message: string }).message : fallback;
+}
+
+const API = ((import.meta as unknown as { env?: Record<string, string> }).env?.VITE_API_URL ?? 'http://localhost:8001') as string;
+
+/** POST /api/take - the server loads the motor into this workspace (unless it already holds THIS motor with edits, which it keeps).  Remembers the take. */
+export async function takeMotor(die: string, config: string, purpose: string, replace = false): Promise<StoredTake> {
+  const r = await fetch(`${API}/api/take`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ die, config, purpose, label: 'editor', scope: 'config', replace }),
+  });
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const e = new Error(refusalMessage(body, `HTTP ${r.status}`)) as Error & { code?: string };
+    e.code = refusalCode(body);
+    throw e;
+  }
+  const t: StoredTake = { id: String(body.take.id), die, config, purpose };
+  writeTake(t);
+  return t;
+}
+
+/** DELETE /api/take/{id}: the discard (the catalogue is untouched).  Forgotten here whatever the server answers about a take that is already gone. */
+export async function releaseTake(): Promise<void> {
+  const t = readTake();
+  if (!t) return;
+  try { await fetch(`${API}/api/take/${encodeURIComponent(t.id)}`, { method: 'DELETE' }); } catch { /* offline: the server's list shows it */ }
+  writeTake(null);
+}
+
+/** Ask the person what the take is for, take the motor, resolve true; false when they cancel.  The dialog is components/common/TakeDialogHost. */
+export function askTake(die: string, config: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    try { window.dispatchEvent(new CustomEvent(TAKE_ASK_EVENT, { detail: { die, config, resolve } })); } catch { resolve(false); }
+  });
+}

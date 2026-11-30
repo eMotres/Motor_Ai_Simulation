@@ -1084,5 +1084,14 @@
     "tokenRevoked": "已吊销",
     "tokenLastUsed": "最近使用 {at}",
     "tokenNever": "从未使用"
+  },
+  "take": {
+    "title": "领用此电机",
+    "purpose": "用途",
+    "cancel": "取消",
+    "take": "领用",
+    "replace": "替换我的工作并领用",
+    "held": "已领用",
+    "release": "释放"
   }
 }

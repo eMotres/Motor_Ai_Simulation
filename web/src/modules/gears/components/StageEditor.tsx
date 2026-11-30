@@ -6,6 +6,7 @@ import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import { useTranslation } from 'react-i18next';
 import { BEARING_SLOTS, F_MA_KEYS, F_SH_KEYS, FIXED_MEMBERS, GEAR_FIELDS, ROLES, defaultStage, gearPath, humanoidJoint, planetBearingMisfit, type EditorState, type GearField } from '../plain';
 import type { CataloguesAnswer, GearRole, PlainStage, StageKind } from '../types';
+import ConstructionBlock from './ConstructionBlock';
 import { Lbl, NumField } from './parts';
 
 interface Props {
@@ -40,6 +41,10 @@ export default function StageEditor({ state, onChange, errors, catalogues }: Pro
     <Box data-testid="gears-stage-editor" sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
       <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', alignItems: 'center' }}>
         <Typography sx={{ fontWeight: 600, fontSize: 14 }}><Lbl k="stages" /></Typography>
+        <NumField label={t('construction.edit.throughBore')} tip={t('construction.edit.throughBoreTip')} width={110} testId="gears-through-bore" error={errors['/through_bore_mm']}
+          value={typeof state.extra?.through_bore_mm === 'number' ? (state.extra.through_bore_mm as number) : undefined}
+          onChange={(v) => onChange({ ...state, extra: { ...(state.extra ?? {}), through_bore_mm: v } })}
+          onClear={() => { const { through_bore_mm: _drop, ...rest } = state.extra ?? {}; onChange({ ...state, extra: Object.keys(rest).length ? rest : undefined }); }} />
         <Tooltip title={t('tip.presetJoint')}><Button size="small" variant="outlined" data-testid="gears-preset-joint" onClick={() => onChange(humanoidJoint())}>{t('l.presetJoint')}</Button></Tooltip>
         {(['planetary', 'compound_planetary', 'pair'] as StageKind[]).map((k) => (
           <Tooltip key={k} title={t(`tip.add_${k}`)}><span><Button size="small" disabled={state.stages.length >= 6} data-testid={`gears-add-${k}`} onClick={() => add(k)}>+ {t(`kind.${k}`)}</Button></span></Tooltip>
@@ -107,6 +112,7 @@ export default function StageEditor({ state, onChange, errors, catalogues }: Pro
               );
             })}
           </Box>
+          {s.kind !== 'pair' && <ConstructionBlock stage={s} index={i} errors={errors} onChange={(next) => setStage(i, { extra: next.extra })} />}
           {Object.keys(errors).filter((p) => p.startsWith(`/stages/${i}`) && !p.includes('/gears/') && !p.includes('/bearings/') && p !== `/stages/${i}/name`).map((p) => (
             <Typography key={p} role="alert" sx={{ color: 'error.main', fontSize: 12, mt: 0.5 }}>{p}: {errors[p]}</Typography>
           ))}

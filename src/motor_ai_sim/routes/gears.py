@@ -119,7 +119,7 @@ _PLANETARY_ROLES = ("sun", "planet", "planet2", "ring")
 _PAIR_ROLES = ("gear1", "gear2")
 _REQUEST_FIELDS = ("operation", "request_id", "name", "lubricant", "input_speed_rpm", "torque_Nm", "torque_at",
                    "power_direction", "temp_C", "preset_name", "housing_area_m2", "h_conv_W_m2K", "input_shaft_mm",
-                   "output_shaft_mm", "input_angle_deg", "outline_stride", "outline_once")
+                   "output_shaft_mm", "input_angle_deg", "outline_stride", "outline_once", "through_bore_mm")
 _BEARING_SLOTS = ("planet_bearing", "input_bearing", "output_bearing",
                   "bearing_1a", "bearing_1b", "bearing_2a", "bearing_2b")
 

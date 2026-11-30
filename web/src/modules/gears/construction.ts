@@ -11,14 +11,14 @@ const GROUP_OF: Record<string, ConstructionGroup> = {
   planet_bearing: 'bearings', input_bearing: 'bearings', output_bearing: 'bearings', pair_bearing: 'bearings',
   carrier_plate: 'carriers', carrier_post: 'carriers', carrier_hub: 'carriers', planet_pin: 'carriers',
   housing: 'housing', housing_cap: 'housing', flange_bolt: 'housing',
-  input_shaft: 'shafts', output_shaft: 'shafts', shaft: 'shafts',
+  input_shaft: 'shafts', output_shaft: 'shafts', shaft: 'shafts', spline: 'shafts', key: 'shafts', flange_pin: 'housing',
 };
 export const groupOf = (role: string): ConstructionGroup => GROUP_OF[role] ?? 'housing';
 
 export const ROLE_COLOUR: Record<string, string> = {
   planet_bearing: '#c9d4de', input_bearing: '#c9d4de', output_bearing: '#c9d4de', pair_bearing: '#c9d4de',
   carrier_plate: '#6f8f6a', carrier_post: '#5d7d58', carrier_hub: '#6f8f6a', planet_pin: '#d9d9d9',
-  housing: '#8c8c96', housing_cap: '#8c8c96', flange_bolt: '#b0b0b8', input_shaft: '#c07a3a', output_shaft: '#c07a3a', shaft: '#c07a3a',
+  housing: '#8c8c96', housing_cap: '#8c8c96', flange_bolt: '#b0b0b8', flange_pin: '#b0b0b8', spline: '#e0b040', key: '#e0b040', input_shaft: '#c07a3a', output_shaft: '#c07a3a', shaft: '#c07a3a',
 };
 
 const rad = (deg: number) => (deg * Math.PI) / 180;

@@ -77,7 +77,9 @@ export interface EvaluationResult extends Rec {
 export interface Outline extends Rec { z: number; is_internal: boolean; outer_diameter_mm: number | null; outline_mm: Array<[number, number]>; b_mm: number }
 export interface Placement { name: string; member_id: string; role: string; stage_index: number; outline_id: string; outline: Outline | null; center_mm: [number, number, number]; face_width_mm: number; reference_angle_deg: number;
   speed_ratio_to_input: number; carrier_speed_ratio_to_input: number; carrier_center_mm: [number, number, number];
-  orbital_radius_mm: number; orbital_angle_ref_deg: number }
+  orbital_radius_mm: number; orbital_angle_ref_deg: number;
+  /** the through bore of this member [mm] (a sun on the bored axis); absent = solid */
+  bore_mm?: number | null; flags?: string[] }
 /** A non-toothed part of the gearbox: a solid of revolution (profile = closed polygon of [r, z], z from `center_mm`), `instances` copies on a circle of `instance_orbit_mm` (construction.py). */
 export interface ConstructionMember { member_id: string; name: string; role: string; stage_index: number; profile_mm: Array<[number, number]>; center_mm: [number, number, number];
   axis: [number, number, number]; instances: number; instance_orbit_mm: number; instance_angle_ref_deg: number; speed_ratio_to_input: number; carrier_speed_ratio_to_input: number;

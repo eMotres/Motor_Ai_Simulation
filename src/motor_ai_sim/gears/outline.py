@@ -85,6 +85,8 @@ class GearPlacement(DictResultMixin):
     outline_id: str = ""
     method: str = "GearAssemblyPlacement"
     flags: List[str] = field(default_factory=list)
+    #: the through bore of this member [mm] (a sun on the bored axis); absent = solid
+    bore_mm: Optional[float] = field(default=None, metadata={"omit_if_default": True})
 
 
 @dataclass
@@ -911,6 +913,7 @@ def build_chain_assembly(
     stage_gap_mm: float = 5.0,
     points_per_flank: int = 24,
     points_per_fillet: int = 12,
+    through_bore_mm: Optional[float] = None,
 ) -> AssemblyDescription:
     """Stack multiple stages along Z and align each stage's XY input shaft to the previous output axis."""
     from .gearbox import PairStageSpec, PlanetaryStageSpec
@@ -982,6 +985,14 @@ def build_chain_assembly(
             m.member_id = st.stage_id + "." + m.name.rsplit(".", 1)[-1]
             all_members.append(m)
 
+        if through_bore_mm is not None:
+            for m in all_members:
+                if m.role == "sun" and m.bore_mm is None and m.stage_index == idx:
+                    root = m.outline.d_f_mm if m.outline else 0.0
+                    if through_bore_mm < root - 1e-9:
+                        m.bore_mm = through_bore_mm
+                    else:
+                        m.flags = list(m.flags) + ["bore_exceeds_member"]            # said, not drawn
         x_cur, y_cur = next_xy
         cum_ratio *= sub.overall_ratio
         z_cur += z_step
@@ -994,7 +1005,7 @@ def build_chain_assembly(
     return AssemblyDescription(
         assembly_kind="chain",
         members=all_members,
-        construction=build_construction(stages, all_members, stage_gap_mm=stage_gap_mm),
+        construction=build_construction(stages, all_members, stage_gap_mm=stage_gap_mm, through_bore_mm=through_bore_mm),
         overall_ratio=cum_ratio,
         state=worst_state(states),
         applicability_evidence={"n_stages": len(stages), "overall_ratio": cum_ratio, "bounds": chain_bounds(stages, stage_gap_mm=stage_gap_mm)},

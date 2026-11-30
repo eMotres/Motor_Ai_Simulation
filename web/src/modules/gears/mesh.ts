@@ -27,6 +27,28 @@ export function extrudeSolid(points: ReadonlyArray<readonly [number, number]>, z
   return { vertices, faces };
 }
 
+/** External gear with a through bore: the tooth outline outside, a circle of the bore diameter inside (one point of the circle per outline point), annuli on both faces. */
+export function extrudeBored(points: ReadonlyArray<readonly [number, number]>, boreDiameter: number, z0: number, z1: number): { vertices: number[]; faces: number[][] } {
+  const pts = trimClosing(points);
+  const n = pts.length;
+  const r = boreDiameter / 2;
+  const vertices: number[] = [];
+  const inner = pts.map(([x, y]) => { const a = Math.atan2(y, x); return [r * Math.cos(a), r * Math.sin(a)] as const; });
+  pts.forEach(([x, y]) => vertices.push(x, y, z0));       // 0..n-1   outline bottom
+  pts.forEach(([x, y]) => vertices.push(x, y, z1));       // n..2n-1  outline top
+  inner.forEach(([x, y]) => vertices.push(x, y, z0));     // 2n..3n-1 bore bottom
+  inner.forEach(([x, y]) => vertices.push(x, y, z1));     // 3n..4n-1 bore top
+  const faces: number[][] = [];
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n;
+    faces.push([i, j, n + j], [i, n + j, n + i]);                                     // flank wall
+    faces.push([2 * n + i, 3 * n + j, 3 * n + i], [2 * n + i, 2 * n + j, 3 * n + j]); // bore wall (faces inward)
+    faces.push([i, 2 * n + j, j], [i, 2 * n + i, 2 * n + j]);                         // bottom annulus
+    faces.push([n + i, n + j, 3 * n + j], [n + i, 3 * n + j, 3 * n + i]);             // top annulus
+  }
+  return { vertices, faces };
+}
+
 /** Internal gear: the ring between the tooth outline (inside) and a circle of the blank diameter (outside). */
 export function extrudeRing(points: ReadonlyArray<readonly [number, number]>, outerDiameter: number, z0: number, z1: number): { vertices: number[]; faces: number[][] } {
   const pts = trimClosing(points);
@@ -83,7 +105,7 @@ export function buildParts(assembly: AssemblyResult, pose: Record<string, PoseMe
     const z0 = 0, z1 = p.face_width_mm;
     const solid = outline.is_internal && outline.outer_diameter_mm
       ? extrudeRing(outline.outline_mm, outline.outer_diameter_mm, z0, z1)
-      : extrudeSolid(outline.outline_mm, z0, z1);
+      : p.bore_mm && p.bore_mm > 0 ? extrudeBored(outline.outline_mm, p.bore_mm, z0, z1) : extrudeSolid(outline.outline_mm, z0, z1);
     parts.push({ key: p.name, family: p.role, colour: ROLE_COLOUR[p.role] ?? '#8a8a8a', vertices: place(solid.vertices, rotation, centre), faces: solid.faces });
   }
   return parts;

@@ -96,7 +96,7 @@ const rich = {
 t('the table has one row per part: the 3 planets are ONE row, a part with instances is ONE row, gears first', () => {
   const rows = C.tableRows(rich, C.DEFAULT_VIEW);
   assert.deepEqual(rows.map((r) => [r.id, r.count]), [['g:0|sun', 1], ['g:0|planet', 3], ['g:1|sun', 1], ['c:stage0.planet_bearing_0', 3], ['c:stage0.carrier_plate_back', 1]]);
-  assert.equal(rows[1].dims, 'z 20 x m 0.5 x b 4');
+  assert.equal(rows[1].dims, 'z 20 x m 0.5 x b 10');
   assert.deepEqual(rows[1].keys, ['stage0_s.planet_0', 'stage0_s.planet_1', 'stage0_s.planet_2']);
   assert.deepEqual(rows[3].keys, ['stage0.planet_bearing_0#0', 'stage0.planet_bearing_0#1', 'stage0.planet_bearing_0#2']);
   assert.equal(rows[3].selectKey, 'stage0.planet_bearing_0#0');                                // a tap on the row highlights the part

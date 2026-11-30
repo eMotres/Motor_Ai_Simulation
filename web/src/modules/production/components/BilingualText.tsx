@@ -55,8 +55,8 @@ export const BilingualInput: React.FC<{
   return (
     <Box sx={{ display: 'flex', gap: 1, alignItems: 'flex-start' }}>
       <TextField size="small" fullWidth label={label} value={value} multiline={multiline} minRows={multiline ? minRows : undefined}
-        onChange={(e) => onChange(e.target.value, lang)} sx={{ '& .MuiInputBase-input': { fontSize: 13 } }} />
-      <TextField select size="small" value={lang} onChange={(e) => onChange(value, e.target.value as Lang)} sx={{ width: 96, '& .MuiInputBase-input': { fontSize: 12 } }}>
+        onChange={(e) => onChange(e.target.value, lang)} />
+      <TextField select size="small" value={lang} onChange={(e) => onChange(value, e.target.value as Lang)} sx={{ width: 96 }}>
         <MenuItem value="en">{t('bilingual.lang.en')}</MenuItem>
         <MenuItem value="zh">{t('bilingual.lang.zh')}</MenuItem>
       </TextField>

@@ -62,13 +62,13 @@ const AssistantConversationsSection: React.FC = () => {
         <Typography sx={{ fontSize: 11, color: 'var(--text-3)' }}>read-only; every read and export is logged in the admin audit</Typography>
       </Box>
       <Box sx={{ display: 'flex', gap: 1, mb: 1, flexWrap: 'wrap' }}>
-        <Select size="small" displayEmpty value={assistant} onChange={(e) => setAssistant(e.target.value)} sx={{ fontSize: 12, minWidth: 140 }}>
+        <Select size="small" displayEmpty value={assistant} onChange={(e) => setAssistant(e.target.value)} sx={{ minWidth: 140 }}>
           <MenuItem value="">All assistants</MenuItem><MenuItem value="spec">Specification</MenuItem><MenuItem value="support">Help</MenuItem>
         </Select>
-        <TextField size="small" placeholder="project id" value={project} onChange={(e) => setProject(e.target.value)} sx={{ '& input': { fontSize: 12, py: 0.5 } }} />
-        <TextField size="small" placeholder="account" value={account} onChange={(e) => setAccount(e.target.value)} sx={{ '& input': { fontSize: 12, py: 0.5 } }} />
-        <TextField size="small" type="date" value={from} onChange={(e) => setFrom(e.target.value)} sx={{ '& input': { fontSize: 12, py: 0.5 } }} />
-        <TextField size="small" type="date" value={to} onChange={(e) => setTo(e.target.value)} sx={{ '& input': { fontSize: 12, py: 0.5 } }} />
+        <TextField size="small" placeholder="project id" value={project} onChange={(e) => setProject(e.target.value)} />
+        <TextField size="small" placeholder="account" value={account} onChange={(e) => setAccount(e.target.value)} />
+        <TextField size="small" type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
+        <TextField size="small" type="date" value={to} onChange={(e) => setTo(e.target.value)} />
         <Button size="small" variant="outlined" onClick={() => void exportJsonl()}>Export JSONL</Button>
       </Box>
       {total && (

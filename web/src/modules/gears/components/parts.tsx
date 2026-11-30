@@ -38,7 +38,7 @@ export function NumField({ label, tip, value, onChange, onClear, error, width = 
       onChange={(e) => { setText(e.target.value); const n = Number(e.target.value); if (e.target.value.trim() === '') { onClear?.(); } else if (Number.isFinite(n)) onChange(n); }}
       onBlur={() => setTyped(null)}
       slotProps={{ htmlInput: { step: step ?? 'any', 'aria-invalid': !!error, 'aria-label': label }, inputLabel: { shrink: true } }}
-      sx={{ width, '& input': { fontSize: 13, py: 0.75 } }} />
+      sx={{ width }} />
   );
   const title = error ?? tip ?? '';
   return title ? <Tooltip title={title} placement="top" arrow>{field}</Tooltip> : field;

@@ -73,7 +73,7 @@ export const MeshPresetSelect: React.FC<{ dense?: boolean; readOnly?: boolean }>
             const p = set?.presets.find(x => x.name === e.target.value);
             if (p) void applyPreset(p);
           }}
-          sx={{ minWidth: 132, fontSize: dense ? 12 : 13, '& .MuiSelect-select': { py: 0.35 } }}
+          sx={{ minWidth: 132 }}
           inputProps={{ 'aria-label': tx('meshPresetLabel') }}
         >
           {(set?.presets ?? []).map(p => (

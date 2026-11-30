@@ -2114,9 +2114,8 @@ const SimulationPanel: React.FC<{ active?: boolean }> = ({ active = false }) => 
                           // even if the dispatch is ever swallowed.
                           setDutyMats(activeDutyMaterials());
                         }}
-                        sx={{ fontSize: 11, fontWeight: 700, color: '#2563eb',
-                          '& .MuiSelect-select': { py: 0, pl: 0, pr: '0 !important',
-                            fontSize: 11, fontWeight: 700, color: '#2563eb' },
+                        sx={{ fontWeight: 700, color: '#2563eb',
+                          '& .MuiSelect-select': { pl: 0, pr: '0 !important', fontWeight: 700, color: '#2563eb' },
                           '&.Mui-disabled .MuiSelect-select': {
                             WebkitTextFillColor: '#2563eb', opacity: 0.7 } }}>
                         {(liveMagnet && !magVariants.includes(liveMagnet)
@@ -2301,7 +2300,7 @@ const SimulationPanel: React.FC<{ active?: boolean }> = ({ active = false }) => 
               <TextField label="Phase-A waveform — [[θe_deg, i_A], …]" size="small" fullWidth
                 multiline minRows={2} maxRows={6} value={waveform}
                 onChange={e => setWaveform(e.target.value)} disabled={isRunning}
-                InputProps={{ sx: { fontSize: 10.5, fontFamily: 'monospace' },
+                InputProps={{ sx: { fontFamily: 'monospace' },
                   endAdornment: <HelpTip title={
                     'JSON array of [electrical angle °, terminal phase current A] over ONE '
                     + 'electrical period; B and C are the same shape shifted ∓120°el and the '

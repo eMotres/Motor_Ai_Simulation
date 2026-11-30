@@ -36,7 +36,7 @@ const NumField: React.FC<{ label: string; value: number; onChange: (v: number) =
     return (
       <TextField label={label} size="small" type="text" value={s} disabled={disabled}
         onChange={e => { const t = e.target.value; setS(t); const num = parseFloat(t); if (Number.isFinite(num)) onChange(num); }}
-        inputProps={{ inputMode: 'decimal', style: { fontSize: 12, padding: '5px 8px' } }} sx={{ flex: 1 }} />
+        inputProps={{ inputMode: 'decimal', }} sx={{ flex: 1 }} />
     );
   };
 
@@ -116,7 +116,7 @@ const DOEPanel: React.FC = () => {
       <Box sx={{ display: 'flex', gap: 1, mb: 1 }}>
         <NumField label="samples" value={n} onChange={setN} disabled={running} />
         <TextField label="current (A) · Sim" size="small" value={current} disabled
-          inputProps={{ style: { fontSize: 12, padding: '5px 8px' } }} sx={{ flex: 1 }} />
+ sx={{ flex: 1 }} />
         <NumField label="band ±frac" value={band} onChange={setBand} disabled={running} />
         <NumField label="steps" value={steps} onChange={setSteps} disabled={running} />
       </Box>

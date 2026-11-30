@@ -63,7 +63,7 @@ export const CategoryField: React.FC<{ ctx: ProdCtx; part: Part; data: Categorie
   const proposed = categoryById(data, info.proposed);
   return (
     <Box data-testid="category-field" sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap', my: 0.75 }}>
-      <TextField select size="small" label={t('categories.label')} value={stored ?? ''} sx={{ minWidth: 220, '& .MuiInputBase-input': { fontSize: 12.5 } }} InputLabelProps={{ shrink: true }}
+      <TextField select size="small" label={t('categories.label')} value={stored ?? ''} sx={{ minWidth: 220 }} InputLabelProps={{ shrink: true }}
         SelectProps={{ displayEmpty: true }} disabled={info.assembly} onChange={(e) => set(String(e.target.value) || null)}>
         <MenuItem value="">—</MenuItem>
         {data.categories.map((c) => <MenuItem key={c.id} value={c.id}>{labelOf(c, lang)}</MenuItem>)}
@@ -96,8 +96,8 @@ export const CoatingCell: React.FC<{ ctx: ProdCtx; part: Part; data: CategoriesD
     if (!canEdit) return <span>{own || '—'}</span>;
     return (
       <Box onClick={(e) => e.stopPropagation()} sx={{ minWidth: 130 }} data-testid="coating-cell">
-        <TextField size="small" variant="standard" value={draft} placeholder={proposed ? `${proposed[lang]} (${t('categories.proposal')})` : ''} inputProps={{ 'aria-label': t('categories.coating') }}
-          onChange={(e) => setDraft(e.target.value)} sx={{ '& input': { fontSize: 12, fontStyle: draft ? 'normal' : 'italic' } }}
+        <TextField size="small" value={draft} placeholder={proposed ? `${proposed[lang]} (${t('categories.proposal')})` : ''} inputProps={{ 'aria-label': t('categories.coating') }}
+          onChange={(e) => setDraft(e.target.value)} sx={{ '& input': { fontStyle: draft ? 'normal' : 'italic' } }}
           onBlur={() => { if (draft.trim() !== own) save(draft.trim() ? { ...coating, [lang]: draft.trim() } : null); }} />
         {!own && proposed && (
           <Button size="small" sx={{ textTransform: 'none', fontSize: 10.5, py: 0, minHeight: 0 }} data-testid="coating-use" onClick={() => save(proposed)}>{t('categories.useCoating')}</Button>

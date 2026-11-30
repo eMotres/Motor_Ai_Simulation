@@ -651,7 +651,7 @@ export default function SystemComposer() {
           label={tr('system.selectGraph', { defaultValue: 'Select Graph' })}
           value={selectedGraphName}
           onChange={(e) => loadGraph(e.target.value)}
-          sx={{ minWidth: 220, '& .MuiInputBase-root': { fontSize: 13, height: 34 } }}
+          sx={{ minWidth: 220 }}
         >
           {savedGraphs.map((g) => (
             <MenuItem key={g.name} value={g.name}>

@@ -195,7 +195,7 @@ const SpeedSelect: React.FC<{ value: string; onChange: (v: string) => void; tip:
   ({ value, onChange, tip }) => (
     <Box sx={CTRL_ROW}>
       <Select size="small" value={value} onChange={(e) => onChange(String(e.target.value))}
-        sx={{ fontSize: 11, height: 30, minWidth: 120 }}>
+        sx={{ minWidth: 120 }}>
         {['0', '2', '5', '10', '20', '30', '40', '50', '60'].map((v) => (
           <MenuItem key={v} value={v} sx={{ fontSize: 11 }}>
             {v === '0' ? 'Still air (0 m/s)' : `${v} m/s`}
@@ -210,7 +210,7 @@ const FluidSelect: React.FC<{ value: string; onChange: (v: string) => void; tip:
   ({ value, onChange, tip }) => (
     <Box sx={CTRL_ROW}>
       <Select size="small" value={value} onChange={(e) => onChange(String(e.target.value))}
-        sx={{ fontSize: 11, height: 30, minWidth: 130 }}>
+        sx={{ minWidth: 130 }}>
         {FLUIDS.map(([v, label]) => (
           <MenuItem key={v} value={v} sx={{ fontSize: 11 }}>{label}</MenuItem>
         ))}
@@ -227,7 +227,7 @@ const NumField: React.FC<{
   <Box sx={CTRL_ROW}>
     <TextField label={label} size="small" value={value} error={error}
       onChange={(e) => onChange(e.target.value)}
-      sx={{ width }} inputProps={{ style: { fontSize: 12 } }}
+      sx={{ width }}
       InputLabelProps={{ style: { fontSize: 12 } }} />
     <HelpTip title={tip} />
   </Box>
@@ -1185,7 +1185,7 @@ const ThermalPanel: React.FC = () => {
                 size="small" value={ambientT}
                 onChange={(e) => setField('ambientT', e.target.value)}
                 sx={{ width: st.airSpeedSource !== 'propeller' && coolMode === 'robotics' ? 122 : 96 }}
-                inputProps={{ style: { fontSize: 12 } }}
+
                 InputLabelProps={{ style: { fontSize: 12 } }} />
               <HelpTip title={st.airSpeedSource !== 'propeller' && coolMode === 'robotics' ? ROBOTICS_HELP.ambientT.tip
                 : 'Temperature of the blown air, °C — the one ambient every air path works against.'} />
@@ -1337,7 +1337,7 @@ const ThermalPanel: React.FC = () => {
                 saveCoolChoice({ propId: candidate.id });
                 setPropellerCooling('propeller', candidate.id, activeCoolingKey);
             }}
-            sx={{ fontSize: 12, height: 30, minWidth: 218 }}>
+            sx={{ minWidth: 218 }}>
             <MenuItem value="manual" sx={{ fontSize: 12 }}>{tx('manualCoolingParameters')}</MenuItem>
             <MenuItem value="propeller" disabled={!propellerCoolingAvailable} sx={{ fontSize: 12 }}>{tx('propellerSlipstream')}</MenuItem>
           </Select>
@@ -1362,7 +1362,7 @@ const ThermalPanel: React.FC = () => {
                 saveCoolChoice({ propId: id });
                 setPropellerCooling('propeller', id, activeCoolingKey);
               }}
-              sx={{ fontSize: 12, height: 30, minWidth: 230 }}>
+              sx={{ minWidth: 230 }}>
               {!st.propellerId && <MenuItem value="" disabled sx={{ fontSize: 12 }}>{tx('chooseAssignedPropeller')}</MenuItem>}
               {allowedProps.map((p) => (
                 <MenuItem key={p.id} value={`prop:${p.id}`} disabled={!p.selectable}
@@ -1405,7 +1405,7 @@ const ThermalPanel: React.FC = () => {
                 if (m === 'robotics' && boreMode === 'none') setField('boreMode', 'still');
                 if (m !== 'robotics' && boreMode === 'still') setField('boreMode', 'none');
               }}
-              sx={{ fontSize: 11, height: 30, minWidth: 218 }}>
+              sx={{ minWidth: 218 }}>
               {(['air', 'liquid', 'manual', 'none', 'robotics'] as CoolMode[]).map((m) => (
                 <MenuItem key={m} value={m} sx={{ fontSize: 11 }}>{COOL_LABEL[m]}</MenuItem>
               ))}
@@ -1425,7 +1425,7 @@ const ThermalPanel: React.FC = () => {
               <Box sx={CTRL_ROW}>
                 <Select size="small" value={heatPath}
                   onChange={(e) => setField('heatPath', e.target.value as HeatPath)}
-                  sx={{ fontSize: 11, height: 30, minWidth: 210 }}>
+                  sx={{ minWidth: 210 }}>
                   {HEAT_PATHS.map((m) => (
                     <MenuItem key={m} value={m} sx={{ fontSize: 11 }}>
                       {ROBOTICS_HELP.heatPath.label}: {HEAT_PATH_LABEL[m]}
@@ -1437,7 +1437,7 @@ const ThermalPanel: React.FC = () => {
               <Box sx={CTRL_ROW}>
                 <Select size="small" value={endFaces}
                   onChange={(e) => setField('endFaces', e.target.value as EndFaceMode)}
-                  sx={{ fontSize: 11, height: 30, minWidth: 176 }}>
+                  sx={{ minWidth: 176 }}>
                   {(['still', 'none'] as EndFaceMode[]).map((m) => (
                     <MenuItem key={m} value={m} sx={{ fontSize: 11 }}>{END_FACE_LABEL[m]}</MenuItem>
                   ))}
@@ -1448,7 +1448,7 @@ const ThermalPanel: React.FC = () => {
                 <Box sx={CTRL_ROW}>
                   <Select size="small" value={endFaceSides}
                     onChange={(e) => setField('endFaceSides', String(e.target.value))}
-                    sx={{ fontSize: 11, height: 30, minWidth: 186 }}>
+                    sx={{ minWidth: 186 }}>
                     {['2', '1'].map((n) => (
                       <MenuItem key={n} value={n} sx={{ fontSize: 11 }}>{END_FACE_SIDES_LABEL[n]}</MenuItem>
                     ))}
@@ -1501,7 +1501,7 @@ const ThermalPanel: React.FC = () => {
           <Box sx={CTRL_ROW}>
             <Select size="small" value={boreMode}
               onChange={(e) => setField('boreMode', e.target.value as BoreMode)}
-              sx={{ fontSize: 11, height: 30, minWidth: 208 }}>
+              sx={{ minWidth: 208 }}>
               {/* `still` is offered ONLY with the robotics mode: it is
                   evaluated with that mode's emissivity, an input no other mode
                   sends, and the backend refuses it elsewhere by name. */}
@@ -1555,7 +1555,7 @@ const ThermalPanel: React.FC = () => {
             <Box sx={CTRL_ROW}>
               <Select size="small" value={shaftExtSides}
                 onChange={(e) => setField('shaftExtSides', String(e.target.value))}
-                sx={{ fontSize: 11, height: 30, minWidth: 138 }}>
+                sx={{ minWidth: 138 }}>
                 {['2', '1'].map((n) => (
                   <MenuItem key={n} value={n} sx={{ fontSize: 11 }}>{SHAFT_SIDES_LABEL[n]}</MenuItem>
                 ))}
@@ -1578,7 +1578,7 @@ const ThermalPanel: React.FC = () => {
           <Box sx={CTRL_ROW}>
             <Select size="small" value={frame}
               onChange={(e) => setField('frame', e.target.value as FrameMode)}
-              sx={{ fontSize: 11, height: 30, minWidth: 178 }}>
+              sx={{ minWidth: 178 }}>
               {(['housed', 'open'] as FrameMode[]).map((m) => (
                 <MenuItem key={m} value={m} sx={{ fontSize: 11 }}>{FRAME_LABEL[m]}</MenuItem>
               ))}
@@ -1598,7 +1598,7 @@ const ThermalPanel: React.FC = () => {
           <Box sx={CTRL_ROW}>
             <Select size="small" value={statorOd}
               onChange={(e) => setField('statorOd', e.target.value as StatorOdMode)}
-              sx={{ fontSize: 11, height: 30, minWidth: 150 }}>
+              sx={{ minWidth: 150 }}>
               <MenuItem value="direct" sx={{ fontSize: 11 }}>Direct film</MenuItem>
               <MenuItem value="sleeve_contact" sx={{ fontSize: 11 }}>Sleeve contact</MenuItem>
             </Select>

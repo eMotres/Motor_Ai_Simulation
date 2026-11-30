@@ -99,7 +99,7 @@ function SpeedLoadChart({ cmp, height, measured = false }: { cmp: TestCompare | 
         <HelpTip title={t(measured ? 'tests.series.tipMeasuredSpeeds' : 'tests.series.tipSpeeds')} />
         {note && <HelpTip title={note} />}
         <Select size="small" value={key} onChange={(e) => setSel(String(e.target.value))}
-          sx={{ height: 24, fontSize: 11.5, minWidth: 200, '& .MuiSelect-select': { py: 0, pl: 1 } }}
+          sx={{ minWidth: 200, '& .MuiSelect-select': { pl: 1 } }}
           inputProps={{ 'aria-label': t('tests.series.label') }}>
           {options.map((o) => (
             <MenuItem key={o} value={o} sx={{ fontSize: 12, minHeight: 28 }}>{t(`tests.series.plot.${o}`)}</MenuItem>
@@ -128,7 +128,7 @@ function LoadSeriesChart({ cmp, tips, height, measured = false }: { cmp: TestCom
         <Typography sx={{ fontSize: 11.5, fontWeight: 700, color: 'var(--text-2)' }}>{t('tests.series.label')}</Typography>
         <HelpTip title={t(measured ? 'tests.series.tipMeasured' : 'tests.series.tip')} />
         <Select size="small" value={q.key} onChange={(e) => setSel(String(e.target.value))}
-          sx={{ height: 24, fontSize: 11.5, minWidth: 150, '& .MuiSelect-select': { py: 0, pl: 1 } }}
+          sx={{ minWidth: 150, '& .MuiSelect-select': { pl: 1 } }}
           inputProps={{ 'aria-label': t('tests.series.label') }}>
           {options.map((o) => (
             <MenuItem key={o.key} value={o.key} sx={{ fontSize: 12, minHeight: 28 }}>

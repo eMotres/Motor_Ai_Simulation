@@ -41,7 +41,7 @@ const tx = nsT('geometry');
 const numFieldSx = {
   width: '100%',   // fill the fixed-width value column → values line up vertically
   '& .MuiInputBase-input': {
-    px: '4px', py: '4px', fontSize: 12, textAlign: 'right' as const,
+    textAlign: 'right' as const,
   },
 };
 
@@ -554,7 +554,7 @@ const ParameterVariationTable: React.FC = () => {
                       disabled={!!lockedBy}
                       SelectProps={{ native: true }}
                       onChange={(e) => { const n = Number(e.target.value); if (Number.isFinite(n)) commitValue(param.name, n); }}
-                      sx={{ ...numFieldSx, '& select': { px: '4px', py: '4px', fontSize: 12, textAlign: 'right' },
+                      sx={{ ...numFieldSx, '& select': { textAlign: 'right' },
                             '& .MuiOutlinedInput-root': dirty ? { '& fieldset': { borderColor: '#f59e0b55' } } : {} }}>
                       {!allowed.includes(cur) && <option value="">{Number.isFinite(cur) ? cur : ''}</option>}
                       {allowed.map(a => <option key={a} value={a}>{a}</option>)}

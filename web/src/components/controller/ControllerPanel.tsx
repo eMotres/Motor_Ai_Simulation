@@ -579,7 +579,7 @@ const ControllerPanel: React.FC = () => {
             <Row label={tx('runWithoutAMotor')} tip="Standalone: solve an inverter from a typed point (DC link, current per phase, f1, m, cos φ) — for a customer's controller with no motor in this app. Topology is one or two 3-phase inverters; nothing is taken from a duty or the Thermal tab.">
               <TextField select size="small" value={sa.on ? 'on' : 'off'}
                 onChange={e => setSa({ on: e.target.value === 'on' })}
-                sx={{ width: 190, '& .MuiSelect-select': { fontSize: 12, py: 0.6 } }}>
+                sx={{ width: 190 }}>
                 <MenuItem value="off" sx={{ fontSize: 12 }}>{tx('noTheLoadedMotor')}</MenuItem>
                 <MenuItem value="on" sx={{ fontSize: 12 }}>{tx('yesTypedPoint')}</MenuItem>
               </TextField>
@@ -588,7 +588,7 @@ const ControllerPanel: React.FC = () => {
               <Row label={tx('inverters')} tip="1 = one 3-phase inverter; 2 = dual 3-phase (6 phases), each inverter a full 3-phase set at the typed current.">
                 <TextField select size="small" value={String(sa.nInv)}
                   onChange={e => setSa({ nInv: Number(e.target.value) })}
-                  sx={{ width: 190, '& .MuiSelect-select': { fontSize: 12, py: 0.6 } }}>
+                  sx={{ width: 190 }}>
                   <MenuItem value="1" sx={{ fontSize: 12 }}>1 × 3-phase</MenuItem>
                   <MenuItem value="2" sx={{ fontSize: 12 }}>2 × 3-phase (6 phases)</MenuItem>
                 </TextField>
@@ -606,7 +606,7 @@ const ControllerPanel: React.FC = () => {
                 <Num v={sa.pf} set={v => setSa({ pf: v })} /></Row>
               <Row label={tx('modulation')} tip="SVPWM is linear to m = 2/√3 ≈ 1.155, sine-triangle to m = 1; above that the run warns as overmodulated.">
                 <TextField select size="small" value={sa.scheme} onChange={e => setSa({ scheme: e.target.value })}
-                  sx={{ width: 190, '& .MuiSelect-select': { fontSize: 12, py: 0.6 } }}>
+                  sx={{ width: 190 }}>
                   <MenuItem value="svpwm" sx={{ fontSize: 12 }}>SVPWM</MenuItem>
                   <MenuItem value="spwm" sx={{ fontSize: 12 }}>{tx('sineTriangle')}</MenuItem>
                 </TextField>
@@ -614,7 +614,7 @@ const ControllerPanel: React.FC = () => {
               <Row label={tx('powerDirection')} tip="Motor: DC link → machine. Generator: an active rectifier, machine → DC link — efficiency = (P_ac − P_loss)/P_ac and the link current reverses. MOSFET losses do not change with direction (synchronous rectification: the reverse current is in the channel). A motor run takes the duty's own mode.">
                 <TextField select size="small" value={sa.direction || 'motor'}
                   onChange={e => setSa({ direction: e.target.value })}
-                  sx={{ width: 190, '& .MuiSelect-select': { fontSize: 12, py: 0.6 } }}>
+                  sx={{ width: 190 }}>
                   <MenuItem value="motor" sx={{ fontSize: 12 }}>{tx('motor')}</MenuItem>
                   <MenuItem value="generator" sx={{ fontSize: 12 }}>{tx('generatorActiveRectifier')}</MenuItem>
                 </TextField>
@@ -625,7 +625,7 @@ const ControllerPanel: React.FC = () => {
             </>)}
             <Row label={tx('device')} tip={tx('thePowerDeviceFromTheCatalogue')}>
               <TextField select size="small" value={device} onChange={e => setDevice(e.target.value)}
-                sx={{ width: 190, '& .MuiSelect-select': { fontSize: 12, py: 0.6 } }}>
+                sx={{ width: 190 }}>
                 {devices.filter(d => !d.error).map(d =>
                   <MenuItem key={d.part} value={d.part} sx={{ fontSize: 12 }}>{d.part}</MenuItem>)}
               </TextField>
@@ -642,7 +642,7 @@ const ControllerPanel: React.FC = () => {
                 <Num v={rip.lxyPct} set={v => setRip({ lxyPct: v })} /></Row>
               <Row label={tx('neutrals')} tip="Isolated: each set's zero-sequence current is zero. Common: the two neutrals tied — the difference zero sequence circulates through L_0.">
                 <TextField select size="small" value={rip.neutral} onChange={e => setRip({ neutral: e.target.value })}
-                  sx={{ width: 190, '& .MuiSelect-select': { fontSize: 12, py: 0.6 } }}>
+                  sx={{ width: 190 }}>
                   <MenuItem value="isolated" sx={{ fontSize: 12 }}>{tx('isolated2Neutrals')}</MenuItem>
                   <MenuItem value="common" sx={{ fontSize: 12 }}>{tx('commonTied')}</MenuItem>
                 </TextField>
@@ -660,14 +660,14 @@ const ControllerPanel: React.FC = () => {
                 {rippleProblems(rip, nInvNow).join(' · ')}</Alert>)}
             {!sa.on && <Row label={tx('topology')} tip={tx('howTheBridgesAreCombinedWith')}>
               <TextField select size="small" value={topology} onChange={e => setTopology(e.target.value)}
-                sx={{ width: 190, '& .MuiSelect-select': { fontSize: 12, py: 0.6 } }}>
+                sx={{ width: 190 }}>
                 {presets.map(p => <MenuItem key={p.id} value={p.id} sx={{ fontSize: 12 }}>{p.label}</MenuItem>)}
               </TextField>
             </Row>}
             {!sa.on && topology === 'two_3ph' && (
               <Row label={tx('coilSplit')} tip="series_split: the winding is untouched, so each inverter keeps the per-coil current and supplies half the volts. power_split: the sets are reconnected so each inverter delivers half the power at the full bus, halving the device current.">
                 <TextField select size="small" value={setSplit} onChange={e => setSetSplit(e.target.value)}
-                  sx={{ width: 190, '& .MuiSelect-select': { fontSize: 12, py: 0.6 } }}>
+                  sx={{ width: 190 }}>
                   <MenuItem value="series_split" sx={{ fontSize: 12 }}>{tx('seriesSplit')}</MenuItem>
                   <MenuItem value="power_split" sx={{ fontSize: 12 }}>{tx('powerSplit')}</MenuItem>
                 </TextField>
@@ -675,7 +675,7 @@ const ControllerPanel: React.FC = () => {
             {topology !== 'h_bridge' && (
               <Row label="PWM" tip="Three-phase modulation. Sine is linear to m = 1; SVPWM (min-max zero sequence) and third-harmonic injection add the same common-mode term to all three legs, so the line voltages are unchanged and the linear range extends to m = 2/√3 (+15.5 % voltage on the same DC link). Used by the loss model and by the coupled drive=inverter run.">
                 <TextField select size="small" value={pwmMod} onChange={e => setPwmMod(e.target.value)}
-                  sx={{ width: 190, '& .MuiSelect-select': { fontSize: 12, py: 0.6 } }}>
+                  sx={{ width: 190 }}>
                   <MenuItem value="sine" sx={{ fontSize: 12 }}>{tx('sine')}</MenuItem>
                   <MenuItem value="svpwm" sx={{ fontSize: 12 }}>SVPWM</MenuItem>
                   <MenuItem value="third_harmonic" sx={{ fontSize: 12 }}>{tx('thirdHarmonic')}</MenuItem>
@@ -684,7 +684,7 @@ const ControllerPanel: React.FC = () => {
             {topology === 'h_bridge' && (
               <Row label={tx('hBridgePwm')} tip={tx('unipolarSwitchesTheTwoLegsAgainst')}>
                 <TextField select size="small" value={hbMod} onChange={e => setHbMod(e.target.value)}
-                  sx={{ width: 190, '& .MuiSelect-select': { fontSize: 12, py: 0.6 } }}>
+                  sx={{ width: 190 }}>
                   <MenuItem value="unipolar" sx={{ fontSize: 12 }}>{tx('unipolar')}</MenuItem>
                   <MenuItem value="bipolar" sx={{ fontSize: 12 }}>{tx('bipolar')}</MenuItem>
                 </TextField>
@@ -698,7 +698,7 @@ const ControllerPanel: React.FC = () => {
                 + (devRow?.spice?.needs ? ` — ${devRow.spice.needs}.` : '.')}>
               <TextField select size="small" value={basis || (devRow?.basis_default ?? 'spice')}
                 onChange={e => setBasis(e.target.value === (devRow?.basis_default ?? 'spice') ? '' : e.target.value)}
-                sx={{ width: 190, '& .MuiSelect-select': { fontSize: 12, py: 0.6 } }}>
+                sx={{ width: 190 }}>
                 <MenuItem value="spice" disabled={devRow != null && !devRow.spice?.has_table} sx={{ fontSize: 12 }}>
                   SPICE{devRow != null && !devRow.spice?.has_table ? ' (no model)' : ''}</MenuItem>
                 <MenuItem value="datasheet" sx={{ fontSize: 12 }}>{tx('datasheet')}</MenuItem>
@@ -759,7 +759,7 @@ const ControllerPanel: React.FC = () => {
             </Box>
             <Row label={tx('mode')} tip={tx('liquidColdplateForcedAirFanSlipstream')}>
               <TextField select size="small" value={coolingMode} onChange={e => setCoolingMode(e.target.value)}
-                sx={{ width: 190, '& .MuiSelect-select': { fontSize: 12, py: 0.6 } }}>
+                sx={{ width: 190 }}>
                 <MenuItem value="liquid" sx={{ fontSize: 12 }}>{tx('liquidColdplate')}</MenuItem>
                 <MenuItem value="air_forced" sx={{ fontSize: 12 }}>{tx('airForced')}</MenuItem>
                 <MenuItem value="air_still" sx={{ fontSize: 12 }}>{tx('airStill')}</MenuItem>
@@ -768,7 +768,7 @@ const ControllerPanel: React.FC = () => {
             {coolingMode === 'liquid' && (<>
               <Row label={tx('coolant')} tip="The coldplate fluid, from the same catalogue the motor jacket uses. Inherits the Thermal tab's jacket fluid by default.">
                 <TextField select size="small" value={coolant} onChange={e => setCoolant(e.target.value)}
-                  sx={{ width: 190, '& .MuiSelect-select': { fontSize: 12, py: 0.6 } }}>
+                  sx={{ width: 190 }}>
                   <MenuItem value="" sx={{ fontSize: 12, fontStyle: 'italic' }}>(from Thermal)</MenuItem>
                   {['water', 'water_glycol_50', 'water_glycol_50_65c', 'ethylene_glycol', 'oil',
                     'rp3_kerosene'].map(c =>
@@ -793,7 +793,7 @@ const ControllerPanel: React.FC = () => {
               {thermalHint('liquid', 't_in_c', tin !== '', v => `${fmt(v as number, 1)} °C`)}
               <Row label={tx('plumbing')} tip="One shared plate under every device; or one plate per module fed in parallel (flow ÷ plates, each at the inlet); or in series (full flow through each, the last plate sees the hottest coolant — that one is reported).">
                 <TextField select size="small" value={ext.plumbing} onChange={e => setExt({ plumbing: e.target.value })}
-                  sx={{ width: 190, '& .MuiSelect-select': { fontSize: 12, py: 0.6 } }}>
+                  sx={{ width: 190 }}>
                   <MenuItem value="shared" sx={{ fontSize: 12 }}>{tx('oneSharedPlate')}</MenuItem>
                   <MenuItem value="parallel" sx={{ fontSize: 12 }}>{tx('platesInParallel')}</MenuItem>
                   <MenuItem value="series" sx={{ fontSize: 12 }}>{tx('platesInSeries')}</MenuItem>
@@ -807,7 +807,7 @@ const ControllerPanel: React.FC = () => {
               {ext.rPlate !== '' && (<>
                 <Row label={tx('measuredWith')} tip="The fluid that stated R was measured with. A different working coolant is corrected by the Dittus–Boelter film ratio; the laminar bound is shown beside it.">
                   <TextField select size="small" value={ext.rPlateFluid} onChange={e => setExt({ rPlateFluid: e.target.value })}
-                    sx={{ width: 190, '& .MuiSelect-select': { fontSize: 12, py: 0.6 } }}>
+                    sx={{ width: 190 }}>
                     <MenuItem value="" sx={{ fontSize: 12, fontStyle: 'italic' }}>(this coolant — no correction)</MenuItem>
                     {['water', 'water_glycol_50', 'water_glycol_50_65c', 'ethylene_glycol', 'oil', 'rp3_kerosene'].map(c =>
                       <MenuItem key={c} value={c} sx={{ fontSize: 12 }}>{c}</MenuItem>)}
@@ -837,7 +837,7 @@ const ControllerPanel: React.FC = () => {
                 v => `${fmt(v as number, 1)} °C`)}
               <Row label={tx('areaBasis')} tip={tx('aHeatsinkBoltedToEachDevice')}>
                 <TextField select size="small" value={areaBasis} onChange={e => setAreaBasis(e.target.value as 'heatsink' | 'plate')}
-                  sx={{ width: 190, '& .MuiSelect-select': { fontSize: 12, py: 0.6 } }}>
+                  sx={{ width: 190 }}>
                   <MenuItem value="heatsink" sx={{ fontSize: 12 }}>{tx('perDeviceHeatsink')}</MenuItem>
                   <MenuItem value="plate" sx={{ fontSize: 12 }}>{tx('sharedPcbPlate')}</MenuItem>
                 </TextField>
@@ -1070,7 +1070,7 @@ const ControllerPanel: React.FC = () => {
                 <Typography sx={{ fontSize: 12, color: 'var(--text-2)', fontFamily: 'monospace' }}>{c.label}</Typography>
                 <TextField size="small" value={mapping[c.index] ?? `INV1/${c.phase}`}
                   onChange={e => setMapping(m => ({ ...m, [c.index]: e.target.value }))}
-                  sx={{ width: 160, '& input': { fontSize: 12, py: 0.5, fontFamily: 'monospace' } }} />
+                  sx={{ width: 160, '& input': { fontFamily: 'monospace' } }} />
               </React.Fragment>))}
           </Box>
         </Paper>)}

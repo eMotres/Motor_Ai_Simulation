@@ -70,7 +70,7 @@ const MyDesigns: React.FC = () => {
         <TextField size="small" placeholder="Name this design…" value={name}
           onChange={(e) => setName(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter') save(); }}
-          sx={{ minWidth: 200, '& .MuiInputBase-input': { fontSize: '0.8rem', py: 0.6 } }} />
+          sx={{ minWidth: 200 }} />
         <Button size="small" variant="contained" onClick={save} disabled={busy === '__save__'}
           startIcon={busy === '__save__' ? <CircularProgress size={12} /> : <SaveIcon sx={{ fontSize: 16 }} />}
           sx={{ textTransform: 'none', fontSize: '0.75rem' }}>

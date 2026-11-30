@@ -96,7 +96,7 @@ const UserDrawer: React.FC<{
               <Box sx={{ display: 'flex', gap: 0.75, alignItems: 'center' }}>
                 <TextField size="small" type="email" placeholder="correct e-mail address" value={newEmail} disabled={busy}
                   onChange={(e) => setNewEmail(e.target.value)} inputProps={{ 'aria-label': 'new e-mail address' }}
-                  sx={{ flex: 1, '& input': { fontSize: 12.5, py: 0.5 } }} />
+                  sx={{ flex: 1 }} />
                 <Button size="small" variant="outlined" disabled={busy || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(newEmail.trim())}
                   onClick={() => onChangeEmail(newEmail.trim())} sx={{ textTransform: 'none', fontSize: 12 }}>
                   Change
@@ -113,7 +113,7 @@ const UserDrawer: React.FC<{
             <HelpTip title={`Configure: Motors, Configure and the 3D model. Simulation: the whole simulation UI on the account's own workspace and granted motors, no admin sections. Admin: everything. Takes effect on the account's next request.`} />
           </Box>
           <Select size="small" value={user.role} disabled={busy} onChange={(e) => onRole(e.target.value)}
-            sx={{ fontSize: 13, fontWeight: 700, color: ROLE_COLOR[user.role] ?? 'var(--text-2)', width: '100%' }}>
+            sx={{ fontWeight: 700, color: ROLE_COLOR[user.role] ?? 'var(--text-2)', width: '100%' }}>
             {(user.kind === 'agent' ? ['user', 'engineer'] : ROLES).map((r) => <MenuItem key={r} value={r} sx={{ fontSize: 13, color: ROLE_COLOR[r] }}>{roleLabel(r)}</MenuItem>)}
           </Select>
 
@@ -124,7 +124,7 @@ const UserDrawer: React.FC<{
                 <HelpTip title={t('regions.homeRegionTip')} />
               </Box>
               <Select size="small" value={normRegion(user.home_region)} disabled={busy} onChange={(e) => onRegion(e.target.value)}
-                inputProps={{ 'aria-label': t('regions.homeRegion') }} sx={{ fontSize: 13, fontWeight: 700, width: '100%' }}>
+                inputProps={{ 'aria-label': t('regions.homeRegion') }} sx={{ fontWeight: 700, width: '100%' }}>
                 {REGIONS.map((r) => <MenuItem key={r} value={r} sx={{ fontSize: 13 }}>{regionLabel(r)}</MenuItem>)}
               </Select>
             </>
@@ -139,7 +139,7 @@ const UserDrawer: React.FC<{
               onChange={(e) => setQuota(e.target.value)} onBlur={saveQuota}
               onKeyDown={(e) => { if (e.key === 'Enter') saveQuota(); }}
               inputProps={{ min: 0, step: 1, 'aria-label': 'CPU quota hours per month' }}
-              sx={{ width: 120, '& input': { fontSize: 12.5, py: 0.5 } }} />
+              sx={{ width: 120 }} />
             <Typography sx={{ fontSize: 12, color: 'var(--text-3)' }}>
               used this month: {user.cpu_h_month != null ? `${user.cpu_h_month.toFixed(2)} h` : '—'}
             </Typography>
@@ -155,7 +155,7 @@ const UserDrawer: React.FC<{
                 onChange={(e) => setProjLimit(e.target.value)} onBlur={saveProjLimit}
                 onKeyDown={(e) => { if (e.key === 'Enter') saveProjLimit(); }}
                 inputProps={{ 'aria-label': 'open projects limit' }}
-                sx={{ width: 160, '& input': { fontSize: 12.5, py: 0.5 } }} />
+                sx={{ width: 160 }} />
             </>
           )}
 
@@ -194,7 +194,7 @@ const UserDrawer: React.FC<{
                 onChange={(_, on) => onNda(on, on ? (user.nda?.date || undefined) : undefined)} />
               <TextField size="small" type="date" disabled={busy || !user.nda?.signed} value={user.nda?.date ?? ''}
                 onChange={(e) => e.target.value && onNda(true, e.target.value)}
-                inputProps={{ 'aria-label': 'NDA date' }} sx={{ '& input': { fontSize: 12.5, py: 0.5 } }} />
+                inputProps={{ 'aria-label': 'NDA date' }} />
             </Box>
             {(user.nda?.signed || user.nda?.record_id) && (
               <Typography sx={{ fontSize: 11.5, color: 'var(--text-3)', mt: 0.5 }}>

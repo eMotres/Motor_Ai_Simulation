@@ -55,13 +55,13 @@ const ChangesPanel: React.FC<{ revisions: Revision[]; currentRevision: string; c
           ))}
           {replaces.map((r, i) => (
             <Box key={i} sx={{ display: 'flex', gap: 0.75, alignItems: 'center', flexWrap: 'wrap' }} data-testid="changes-replace-row">
-              <Select size="small" displayEmpty value={r.old} sx={{ fontSize: 12, minWidth: 190 }} inputProps={{ 'aria-label': t('changes.replaceOld') }}
+              <Select size="small" displayEmpty value={r.old} sx={{ minWidth: 190 }} inputProps={{ 'aria-label': t('changes.replaceOld') }}
                 onChange={(e) => setReplaces((a) => a.map((x, k) => (k === i ? { ...x, old: String(e.target.value) } : x)))}
                 renderValue={(v) => (v ? docs.find((d) => d.id === v)?.name ?? v : t('changes.replaceOld'))}>
                 {docs.map((d) => <MenuItem key={d.id} value={d.id} sx={{ fontSize: 12 }}>{d.name}</MenuItem>)}
               </Select>
               <span aria-hidden>→</span>
-              <Select size="small" displayEmpty value={r.new} sx={{ fontSize: 12, minWidth: 190 }} inputProps={{ 'aria-label': t('changes.replaceNew') }}
+              <Select size="small" displayEmpty value={r.new} sx={{ minWidth: 190 }} inputProps={{ 'aria-label': t('changes.replaceNew') }}
                 onChange={(e) => setReplaces((a) => a.map((x, k) => (k === i ? { ...x, new: String(e.target.value) } : x)))}
                 renderValue={(v) => (v ? docs.find((d) => d.id === v)?.name ?? v : t('changes.replaceNew'))}>
                 {docs.map((d) => <MenuItem key={d.id} value={d.id} sx={{ fontSize: 12 }}>{d.name}</MenuItem>)}

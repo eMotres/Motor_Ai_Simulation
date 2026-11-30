@@ -66,12 +66,12 @@ const ShareCaps: React.FC<{ node: NodeRow; busy: boolean; act: (fn: () => Promis
         <Tooltip arrow title={t('nodes.share.capsTip')}>
           <TextField size="small" type="number" label={t('nodes.share.maxCores')} value={cores}
             onChange={(e) => setCores(e.target.value)} sx={{ width: 190 }}
-            slotProps={{ htmlInput: { min: 1, step: 1, style: { fontSize: 12 } }, inputLabel: { sx: { fontSize: 12 } } }} />
+            slotProps={{ htmlInput: { min: 1, step: 1 } }} />
         </Tooltip>
         <Tooltip arrow title={t('nodes.share.capsTip')}>
           <TextField size="small" type="number" label={t('nodes.share.maxRam')} value={ram}
             onChange={(e) => setRam(e.target.value)} sx={{ width: 210 }}
-            slotProps={{ htmlInput: { min: 0.25, step: 0.5, style: { fontSize: 12 } }, inputLabel: { sx: { fontSize: 12 } } }} />
+            slotProps={{ htmlInput: { min: 0.25, step: 0.5 } }} />
         </Tooltip>
         <Button size="small" disabled={busy} onClick={() => void save()} sx={{ textTransform: 'none', fontSize: 11 }}>
           {t('nodes.share.save')}
@@ -157,7 +157,7 @@ const ComputeNodesDialog: React.FC<{ open: boolean; onClose: () => void }> = ({ 
             sx={{ textTransform: 'none' }}>Add node</Button>
           <Box sx={{ flex: 1 }} />
           <Typography sx={{ fontSize: 12, color: 'var(--text-3)' }}>Run my jobs on</Typography>
-          <Select size="small" value={pref} sx={{ fontSize: 12, minWidth: 230 }}
+          <Select size="small" value={pref} sx={{ minWidth: 230 }}
             onChange={(e) => void act(() => call('/prefs', { method: 'PUT', body: JSON.stringify({ pref: e.target.value }) }))}>
             {Object.entries(PREF_LABEL).map(([k, v]) => <MenuItem key={k} value={k} sx={{ fontSize: 12 }}>{v}</MenuItem>)}
           </Select>

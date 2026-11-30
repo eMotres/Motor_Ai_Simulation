@@ -48,7 +48,7 @@ const TakesSection: React.FC = () => {
       <Paper sx={PANEL}>
         <Typography sx={{ fontWeight: 700, mb: 1 }}>
           {t('takes.title', { defaultValue: 'Motor takes' })}
-          <HelpTip text={t('takes.tip', { defaultValue: 'One motor = one holder. The holder computes the motor and saves into the same motor; everybody else reads and computes payload-only. An admin releases a take at any time.' })} />
+          <HelpTip title={t('takes.tip', { defaultValue: 'One motor = one holder. The holder computes the motor and saves into the same motor; everybody else reads and computes payload-only. An admin releases a take at any time.' })} />
         </Typography>
         {err && <Typography role="alert" sx={{ color: '#ef4444', fontSize: 13, mb: 1 }}>{err}</Typography>}
         <Table size="small">
@@ -77,7 +77,7 @@ const TakesSection: React.FC = () => {
         <Paper sx={PANEL}>
           <Box sx={{ display: 'flex', gap: 2, alignItems: 'center', flexWrap: 'wrap', mb: 2 }}>
             <Typography sx={{ fontSize: 13 }}>{t('takes.enforce', { defaultValue: 'Saves need a take for' })}
-              <HelpTip text={t('takes.enforceTip', { defaultValue: 'Agents: agent accounts only. Everybody: the same rule for people and agents (the editor asks "Take this motor" before a save into an existing motor). A new motor nothing is attached to is always free.' })} />
+              <HelpTip title={t('takes.enforceTip', { defaultValue: 'Agents: agent accounts only. Everybody: the same rule for people and agents (the editor asks "Take this motor" before a save into an existing motor). A new motor nothing is attached to is always free.' })} />
             </Typography>
             <Select size="small" value={view.settings.enforce} onChange={(e) => void act(() => send('PUT', '/api/takes/settings', { name: 'enforce', value: e.target.value }))}>
               <MenuItem value="agents">{t('takes.agents', { defaultValue: 'Agents' })}</MenuItem>

@@ -1139,9 +1139,8 @@ const MeshPanel: React.FC = () => {
                       type="text" size="small" placeholder="auto"
                       value={compDraft[key] ?? (componentMesh[key]?.toString() ?? '')}
                       onChange={e => setCompSize(key, e.target.value)}
-                      inputProps={{ inputMode: 'decimal', style: {
-                        padding: '2px 6px', fontSize: 11, width: 52,
-                        color: 'var(--text-0)', textAlign: 'right' } }}
+                      inputProps={{ inputMode: 'decimal', style: { width: 52,
+                        color: 'var(--text-0)', textAlign: 'right' }}}
                       sx={{ '& .MuiOutlinedInput-root': { bgcolor: 'var(--app-bg)',
                         '& fieldset': { borderColor: 'var(--panel)' } } }}
                     />

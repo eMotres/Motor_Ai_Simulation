@@ -220,12 +220,12 @@ const UsersSection: React.FC<{ onInvite: (email?: string) => void; notice: strin
         {notice && <Typography sx={{ fontSize: 11, color: '#34d399' }}>✓ {notice}</Typography>}
         <Box sx={{ flex: 1 }} />
         <TextField size="small" placeholder="Search email or name" value={search}
-          onChange={(e) => setSearch(e.target.value)} sx={{ minWidth: 200, '& .MuiInputBase-input': { fontSize: 12.5, py: 0.6 } }} />
-        <Select size="small" value={roleFilter} onChange={(e) => setRoleFilter(e.target.value)} sx={{ fontSize: 12.5 }}>
+          onChange={(e) => setSearch(e.target.value)} sx={{ minWidth: 200 }} />
+        <Select size="small" value={roleFilter} onChange={(e) => setRoleFilter(e.target.value)}>
           <MenuItem value="all" sx={{ fontSize: 12.5 }}>All roles</MenuItem>
           {ROLES.map((r) => <MenuItem key={r} value={r} sx={{ fontSize: 12.5 }}>{roleLabel(r)}</MenuItem>)}
         </Select>
-        <Select size="small" value={regionFilter} onChange={(e) => setRegionFilter(e.target.value as RegionFilter)} sx={{ fontSize: 12.5 }}
+        <Select size="small" value={regionFilter} onChange={(e) => setRegionFilter(e.target.value as RegionFilter)}
           inputProps={{ 'aria-label': t('regions.region') }} data-testid="region-filter">
           <MenuItem value="all" sx={{ fontSize: 12.5 }}>{t('regions.allRegions')}</MenuItem>
           {REGIONS.map((r) => <MenuItem key={r} value={r} sx={{ fontSize: 12.5 }}>{regionLabel(r)}</MenuItem>)}

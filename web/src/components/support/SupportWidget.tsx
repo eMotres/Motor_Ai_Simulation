@@ -331,7 +331,7 @@ const SupportWidget: React.FC = () => {
               value={input} onChange={(e) => setInput(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void send(); } }}
               placeholder={t('placeholder')} size="small" fullWidth multiline maxRows={4}
-              sx={{ '& .MuiInputBase-root': { fontSize: 14, bgcolor: 'var(--panel-2)' } }}
+              sx={{ '& .MuiInputBase-root': { bgcolor: 'var(--panel-2)' } }}
             />
             <IconButton aria-label={t('send')} onClick={() => void send()} disabled={!input.trim() || sending} sx={{ color: '#60a5fa' }}>
               <SendIcon sx={{ fontSize: 22 }} />

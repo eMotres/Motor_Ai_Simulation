@@ -100,7 +100,7 @@ const RangeField: React.FC<{ label: string; value: number; onChange: (v: number)
     return (
       <TextField label={label} size="small" type="text" value={s} error={!!error}
         onChange={e => { const t = e.target.value; setS(t); const n = parseFloat(t); if (Number.isFinite(n)) onChange(n); }}
-        inputProps={{ inputMode: 'decimal', style: { fontSize: 12, padding: '4px 8px' } }} sx={{ flex: 1 }} />
+        inputProps={{ inputMode: 'decimal', }} sx={{ flex: 1 }} />
     );
   };
 
@@ -630,7 +630,7 @@ const SweepConfigPanel: React.FC = () => {
               value=""
               onChange={(e) => addVariable(e.target.value as string)}
               MenuProps={{ PaperProps: { sx: { maxHeight: 360 } } }}
-              sx={{ fontSize: 12 }}
+
             >
               {availableVars.length === 0 && (
                 <MenuItem value="" disabled sx={{ fontSize: 12 }}>All variables added</MenuItem>
@@ -724,7 +724,7 @@ const SweepConfigPanel: React.FC = () => {
               </Tooltip>
               <TextField label="keep ≥ %" size="small" type="text" value={impPct} disabled={!doeReady}
                 onChange={e => { const n = parseFloat(e.target.value); if (Number.isFinite(n)) setImpPctLS(n); }}
-                inputProps={{ inputMode: 'decimal', style: { fontSize: 11, padding: '3px 6px', width: 40 } }}
+                inputProps={{ inputMode: 'decimal', style: { width: 40 }}}
                 sx={{ width: 92 }} />
               {impInfo && (
                 <Typography variant="caption" sx={{ color: 'text.secondary' }}>

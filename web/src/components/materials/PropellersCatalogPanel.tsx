@@ -132,7 +132,7 @@ const PropellersCatalogPanel: React.FC = () => {
         borderRadius: 1.5, p: 1, display: 'flex', flexDirection: 'column' }}>
         <TextField size="small" value={query} onChange={(event) => setQuery(event.target.value)}
           placeholder={tx('propellerCatalogSearch')} inputProps={{ 'aria-label': tx('propellerCatalogSearch') }}
-          sx={{ mb: 1, '& .MuiInputBase-input': { fontSize: 12, py: 0.75 } }} />
+          sx={{ mb: 1 }} />
         <Box sx={{ overflowY: 'auto', minHeight: 0 }}>
           {!props && !listError && <Box sx={{ display: 'flex', justifyContent: 'center', py: 2 }}><CircularProgress size={18} /></Box>}
           {listError && <Typography sx={{ p: 1, fontSize: 12, color: '#f87171' }}>{tx('propellerCatalogUnavailable')}</Typography>}
@@ -174,7 +174,7 @@ const PropellersCatalogPanel: React.FC = () => {
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1 }}>
               <Typography sx={{ fontSize: 12, fontWeight: 700, color: 'var(--text-2)' }}>{tx('propellerChartTitle')}</Typography>
               <FormControl size="small" sx={{ minWidth: 130 }}>
-                <Select value={metric} onChange={(e) => setMetric(e.target.value as RpmMetric)} aria-label={tx('propellerChartMetric')} sx={{ fontSize: 12, height: 30 }}>
+                <Select value={metric} onChange={(e) => setMetric(e.target.value as RpmMetric)} aria-label={tx('propellerChartMetric')}>
                   <MenuItem value="thrust">{tx('propellerMetricThrust')}</MenuItem>
                   <MenuItem value="power">{tx('propellerMetricPower')}</MenuItem>
                   <MenuItem value="torque">{tx('propellerMetricTorque')}</MenuItem>

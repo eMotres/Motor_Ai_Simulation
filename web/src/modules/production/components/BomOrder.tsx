@@ -115,9 +115,9 @@ const BomOrder: React.FC<{ ctx: ProdCtx; parts: Part[]; rows: BomRow[]; picked: 
               {lines.map((r) => (
                 <TableRow key={r.part_id}>
                   <TableCell>{nameOf(r.part_id)}</TableCell>
-                  <TableCell><TextField size="small" value={spares[r.part_id] ?? ''} placeholder="0" disabled={!!made} onChange={(e) => { setSpares((q) => ({ ...q, [r.part_id]: e.target.value })); setQty((q) => { const n = { ...q }; delete n[r.part_id]; return n; }); }} inputProps={{ 'aria-label': t('orders.spares') }} sx={{ width: 70, '& input': { fontSize: 12.5, py: 0.3 } }} /></TableCell>
+                  <TableCell><TextField size="small" value={spares[r.part_id] ?? ''} placeholder="0" disabled={!!made} onChange={(e) => { setSpares((q) => ({ ...q, [r.part_id]: e.target.value })); setQty((q) => { const n = { ...q }; delete n[r.part_id]; return n; }); }} inputProps={{ 'aria-label': t('orders.spares') }} sx={{ width: 70 }} /></TableCell>
                   <TableCell><TextField size="small" value={qtyOf(r)} disabled={!!made} error={!(Number.isInteger(Number(qtyOf(r))) && Number(qtyOf(r)) > 0)}
-                    onChange={(e) => setQty((q) => ({ ...q, [r.part_id]: e.target.value }))} inputProps={{ 'aria-label': t('order.qty') }} sx={{ width: 100, '& input': { fontSize: 12.5, py: 0.3 } }} /></TableCell>
+                    onChange={(e) => setQty((q) => ({ ...q, [r.part_id]: e.target.value }))} inputProps={{ 'aria-label': t('order.qty') }} sx={{ width: 100 }} /></TableCell>
                   <TableCell>{!made && <Button size="small" sx={{ minWidth: 0, fontSize: 11 }} onClick={() => onUnpick(r.part_id)}>×</Button>}</TableCell>
                 </TableRow>
               ))}

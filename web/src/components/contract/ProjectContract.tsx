@@ -169,7 +169,7 @@ const ProjectContract: React.FC<{ projectId: string; isAdmin?: boolean }> = ({ p
           {view.can_manage && (
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
               <Typography sx={{ fontSize: 12.5, color: 'var(--text-2)' }}>{t('sampleIteration')}</Typography>
-              <Select size="small" value={view.sample_iteration} disabled={busy} sx={{ fontSize: 12.5 }} aria-label={t('sampleIteration')}
+              <Select size="small" value={view.sample_iteration} disabled={busy} aria-label={t('sampleIteration')}
                 onChange={(e) => void run(() => contractApi.status(projectId, { sample_iteration: Number(e.target.value) as 1 | 2 }))}>
                 <MenuItem value={1}>1</MenuItem><MenuItem value={2}>2</MenuItem>
               </Select>

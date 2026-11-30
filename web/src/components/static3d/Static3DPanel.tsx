@@ -244,7 +244,7 @@ const Static3DPanel: React.FC = () => {
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
             <Typography sx={lbl}>mesh</Typography>
             <Select size="small" value={fidelity} onChange={(e) => setFidelity(String(e.target.value))}
-              sx={{ fontSize: 11, height: 26 }}>
+>
               {FIDELITIES.map((f) => (
                 <MenuItem key={f} value={f} sx={{ fontSize: 11 }}>{f}</MenuItem>
               ))}
@@ -258,7 +258,7 @@ const Static3DPanel: React.FC = () => {
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
               <Typography sx={lbl}>show</Typography>
               <Select size="small" value={quantity} onChange={(e) => setQuantity(e.target.value as 'Bmag' | 'demag')}
-                sx={{ fontSize: 11, height: 26 }}>
+>
                 <MenuItem value="Bmag" sx={{ fontSize: 11 }}>|B|</MenuItem>
                 <MenuItem value="demag" sx={{ fontSize: 11 }}>demag H·M̂</MenuItem>
               </Select>

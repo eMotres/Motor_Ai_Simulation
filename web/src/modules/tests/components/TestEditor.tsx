@@ -123,7 +123,7 @@ export const TestEditor: React.FC<{
   const tf = (k: string, opts: { tip?: string; w?: number; multiline?: boolean; type?: string } = {}) => (
     <TextField key={k} size="small" label={tt(k)} value={f[k] ?? ''} onChange={set(k)} type={opts.type}
       multiline={opts.multiline} minRows={opts.multiline ? 2 : undefined}
-      sx={{ width: opts.w ?? 150, '& .MuiInputBase-input': { fontSize: 12.5 } }} InputLabelProps={{ shrink: true }}
+      sx={{ width: opts.w ?? 150 }} InputLabelProps={{ shrink: true }}
       InputProps={opts.tip ? { endAdornment: <HelpTip title={opts.tip} /> } : undefined} />
   );
   const kindLabel = t(`tests.sub.${kind}`);
@@ -172,7 +172,7 @@ export const TestEditor: React.FC<{
             <Box>
               <TextField size="small" fullWidth multiline minRows={5} value={f.rows} onChange={set('rows')}
                 label={tt('rows', { columns: columnsFor(kind).map((col) => t(`tests.cols.${col}`)).join(' / ') })}
-                InputLabelProps={{ shrink: true }} sx={{ '& .MuiInputBase-input': { fontSize: 12, fontFamily: 'monospace' } }}
+                InputLabelProps={{ shrink: true }} sx={{ '& .MuiInputBase-input': { fontFamily: 'monospace' } }}
                 InputProps={{ endAdornment: <HelpTip title={tt('rowsTip')} /> }} />
               {parsed && (
                 <Typography sx={{ fontSize: 12, mt: 0.4, color: parsed.errors.length ? '#f87171' : 'var(--text-2)' }}>
@@ -188,7 +188,7 @@ export const TestEditor: React.FC<{
               <Tooltip title={tt('documents')} placement="top">
                 <Select size="small" multiple displayEmpty value={docs} onChange={(e) => setDocs(e.target.value as string[])}
                   renderValue={(v) => (v.length ? `${tt('documents')}: ${v.length}` : tt('documents'))}
-                  sx={{ minWidth: 200, fontSize: 12.5 }}>
+                  sx={{ minWidth: 200 }}>
                   {documents.map((d) => (
                     <MenuItem key={d.id} value={d.id} dense>
                       <Checkbox size="small" checked={docs.includes(d.id)} /><ListItemText primary={d.name} />

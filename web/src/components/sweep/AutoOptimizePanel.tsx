@@ -267,7 +267,7 @@ const AutoOptimizePanel: React.FC = () => {
             onChange={(e) => updRipple(+e.target.value)}
             disabled={running}
             InputProps={{ endAdornment: <Typography sx={{ fontSize: 12, ml: 0.5 }}>%</Typography> }}
-            inputProps={{ min: 0.1, max: 100, step: 0.5, style: { fontSize: 14, width: 64 } }}
+            inputProps={{ min: 0.1, max: 100, step: 0.5, style: { width: 64 }}}
             InputLabelProps={{ sx: { fontSize: 12 } }}
           />
           {/* WHICH search. One short label each; the reasoning lives in the

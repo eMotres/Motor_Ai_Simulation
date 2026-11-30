@@ -99,9 +99,9 @@ export const AddPart: React.FC<{ die: string; config: string; onDone: () => void
   return (
     <Box sx={{ display: 'flex', gap: 1, alignItems: 'flex-start', flexWrap: 'wrap', mb: 1.5 }}>
       <TextField size="small" label={`${t('parts.name')} (EN)`} value={nameEn} onChange={(e) => setNameEn(e.target.value)}
-        sx={{ minWidth: 200, flex: 1, '& .MuiInputBase-input': { fontSize: 13 } }} placeholder="e.g. Stator core" />
+        sx={{ minWidth: 200, flex: 1 }} placeholder="e.g. Stator core" />
       <TextField size="small" label={`${t('parts.name')} (中文)`} value={nameZh} onChange={(e) => setNameZh(e.target.value)}
-        sx={{ minWidth: 160, flex: 1, '& .MuiInputBase-input': { fontSize: 13 } }} placeholder="例：定子铁芯" />
+        sx={{ minWidth: 160, flex: 1 }} placeholder="例：定子铁芯" />
       <TextField select size="small" value={kind} onChange={(e) => setKind(e.target.value as Part['kind'])} sx={{ width: 140 }}>
         {(['made', 'purchased', 'consumable'] as const).map((k) => <MenuItem key={k} value={k}>{t(`parts.kindValue.${k}`)}</MenuItem>)}
       </TextField>
@@ -670,7 +670,7 @@ const BomTable: React.FC<BomTableProps> = ({
                       <TextField
                         size="small"
                         value={r.qty_per_motor}
-                        sx={{ width: 65, '& .MuiInputBase-input': { fontSize: 12.5, py: 0.3, textAlign: 'right' } }}
+                        sx={{ width: 65, '& .MuiInputBase-input': { textAlign: 'right' } }}
                         onChange={(e) => setDraftRows((d) => withQty(d, r.part_id, Number(e.target.value) || 0, orderQuantity))}
                       />
                     ) : (
@@ -736,8 +736,6 @@ const BomTable: React.FC<BomTableProps> = ({
                             sx={{
                               width: 135,
                               '& .MuiInputBase-input': {
-                                fontSize: 12.5,
-                                py: 0.3,
                                 textAlign: 'right',
                                 color: unitPrice === null ? '#f87171' : undefined,
                               },
@@ -760,7 +758,7 @@ const BomTable: React.FC<BomTableProps> = ({
                             size="small"
                             value={currency}
                             onChange={(e) => handleCurrencyChange(r.part_id, e.target.value)}
-                            sx={{ width: 85, '& .MuiInputBase-input': { fontSize: 12, py: 0.3 } }}
+                            sx={{ width: 85 }}
                           >
                             {currencyOptions(currency).map((c) => <MenuItem key={c} value={c}>{c}</MenuItem>)}
                           </TextField>
@@ -775,7 +773,7 @@ const BomTable: React.FC<BomTableProps> = ({
                             value={note || ''}
                             placeholder="Optional note"
                             onChange={(e) => handleNoteChange(r.part_id, e.target.value)}
-                            sx={{ width: 140, '& .MuiInputBase-input': { fontSize: 12, py: 0.3 } }}
+                            sx={{ width: 140 }}
                           />
                         ) : (
                           note || '—'
@@ -817,10 +815,8 @@ const BomTable: React.FC<BomTableProps> = ({
                         size="small"
                         value={extraName}
                         onChange={(e) => handleExtraNameChange(extra.id, e.target.value)}
-                        variant="standard"
                         fullWidth
-                        InputProps={{ disableUnderline: true }}
-                        sx={{ minWidth: 140, '& .MuiInputBase-input': { fontSize: 13, fontWeight: 600, py: 0, color: 'var(--text-1)' } }}
+                        sx={{ minWidth: 140, '& .MuiInputBase-input': { fontWeight: 600, color: 'var(--text-1)' } }}
                       />
                     ) : (
                       <Typography sx={{ fontSize: 13, fontWeight: 600, color: 'var(--text-1)' }}>
@@ -832,7 +828,7 @@ const BomTable: React.FC<BomTableProps> = ({
                   <TableCell align="right">
                     {canEdit ? (
                       <TextField size="small" value={1} disabled
-                        sx={{ width: 65, '& .MuiInputBase-input': { fontSize: 12.5, py: 0.3, textAlign: 'right' } }} />
+                        sx={{ width: 65, '& .MuiInputBase-input': { textAlign: 'right' } }} />
                     ) : 1}
                   </TableCell>
                   <TableCell align="right">{orderQuantity}</TableCell>
@@ -854,7 +850,7 @@ const BomTable: React.FC<BomTableProps> = ({
                             </InputAdornment>
                           ),
                         }}
-                        sx={{ width: 135, '& .MuiInputBase-input': { fontSize: 12.5, py: 0.3, textAlign: 'right' }, '& .MuiInputBase-root': { pr: 0.75 } }}
+                        sx={{ width: 135, '& .MuiInputBase-input': { textAlign: 'right' }, '& .MuiInputBase-root': { pr: 0.75 } }}
                       />
                     ) : (
                       <span style={{ whiteSpace: 'nowrap' }}>{formatMoney(extra.amount, extraCur)}</span>
@@ -870,7 +866,7 @@ const BomTable: React.FC<BomTableProps> = ({
                         size="small"
                         value={extraCur}
                         onChange={(e) => handleExtraFieldChange(extra.id, { currency: e.target.value })}
-                        sx={{ width: 85, '& .MuiInputBase-input': { fontSize: 12, py: 0.3 } }}
+                        sx={{ width: 85 }}
                       >
                         {currencyOptions(extraCur).map((c) => <MenuItem key={c} value={c}>{c}</MenuItem>)}
                       </TextField>
@@ -886,7 +882,7 @@ const BomTable: React.FC<BomTableProps> = ({
                           value={extra.note || ''}
                           placeholder="Optional note"
                           onChange={(e) => handleExtraFieldChange(extra.id, { note: e.target.value })}
-                          sx={{ width: 140, '& .MuiInputBase-input': { fontSize: 12, py: 0.3 } }}
+                          sx={{ width: 140 }}
                         />
                         <IconButton size="small" sx={{ p: 0.25, color: '#f87171' }}
                           onClick={() => handleDeleteExtra(extra.id)} title={t('remove')}>
@@ -1020,7 +1016,7 @@ const BomTable: React.FC<BomTableProps> = ({
                           type="number"
                           value={marginPct}
                           onChange={(e) => setMarginPct(Math.max(0, Math.min(99.9, Number(e.target.value) || 0)))}
-                          sx={{ width: 75, '& .MuiInputBase-input': { fontSize: 12, py: 0.25, textAlign: 'right' } }}
+                          sx={{ width: 75, '& .MuiInputBase-input': { textAlign: 'right' } }}
                         />
                         <span>%</span>
                       </Box>

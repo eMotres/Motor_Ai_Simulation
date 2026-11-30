@@ -74,7 +74,7 @@ const ProductionAccessSection: React.FC = () => {
         {notice && <Typography sx={{ fontSize: 11, color: notice.startsWith('✓') ? '#34d399' : '#f87171' }}>{notice}</Typography>}
         <Box sx={{ flex: 1 }} />
         <TextField size="small" placeholder={t('production.search')} value={search} onChange={(e) => setSearch(e.target.value)}
-          sx={{ minWidth: 180, '& .MuiInputBase-input': { fontSize: 12.5, py: 0.6 } }} />
+          sx={{ minWidth: 180 }} />
         <Button size="small" startIcon={<RefreshIcon sx={{ fontSize: 16 }} />} onClick={() => void load()} disabled={loading}
           sx={{ color: 'var(--text-2)', textTransform: 'none', fontSize: 12 }}>{t('production.refresh')}</Button>
       </Box>

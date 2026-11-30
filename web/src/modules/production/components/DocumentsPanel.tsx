@@ -294,8 +294,8 @@ const DocumentsPanel: React.FC<{
                       {p ? <PartName name={p.name} size={12.5} /> : <span style={{ color: 'var(--text-4)' }}>{t('docs.general')}</span>}
                       {/* editors file a document under a topic; "auto" = derived from what is known (documentTopics.topicOf) */}
                       {ctx.canEdit && (
-                        <TextField select size="small" variant="standard" value={isDocumentTopic(d.topic) ? d.topic : ''} data-testid="doc-topic"
-                          title={t('docs.topicTip.select')} SelectProps={{ displayEmpty: true }} sx={{ display: 'block', mt: 0.25, '& .MuiSelect-select': { fontSize: 11.5, py: 0 } }}
+                        <TextField select size="small" value={isDocumentTopic(d.topic) ? d.topic : ''} data-testid="doc-topic"
+                          title={t('docs.topicTip.select')} SelectProps={{ displayEmpty: true }} sx={{ display: 'block', mt: 0.25 }}
                           inputProps={{ 'aria-label': t('docs.topicLabel') }}
                           onChange={(e) => void productionApi.updateDocument(ctx.die, ctx.config, d.id, { topic: (e.target.value || null) as DocumentRec['topic'] | null })
                             .then(() => ctx.reload()).catch((err) => setErr(t('failed', { reason: String(err) })))}>

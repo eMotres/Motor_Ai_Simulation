@@ -64,7 +64,7 @@ function NumCell({ value, onCommit, suggestion, onAccept, acceptLabel = '✓', a
           : unit ? <Typography component="span" sx={{ fontSize: 11, color: 'var(--text-3)', ml: 0.5 }}>{unit}</Typography> : undefined,
       },
     }}
-    sx={{ width, '& .MuiInputBase-root': { borderRadius: '8px', pr: 1 }, '& .MuiInputBase-input': { fontSize: 13.5, fontVariantNumeric: 'tabular-nums', py: 0.75, px: 1 },
+    sx={{ width, '& .MuiInputBase-root': { borderRadius: '8px', pr: 1 }, '& .MuiInputBase-input': { fontVariantNumeric: 'tabular-nums', px: 1 },
       '& .MuiInputBase-input::placeholder': { color: 'var(--text-3)', opacity: 1, fontStyle: 'italic' } }} />;
 }
 
@@ -194,7 +194,7 @@ export default function CostEstimateTable({ ctx, displayCurrency, onDisplayCurre
                 <Stack direction="row" alignItems="center" spacing={0.5}>
                   <Select size="small" value={r.bench} onChange={(e) => change(setIterationField(estimate, r.index, 'bench', e.target.value as Bench))}
                     inputProps={{ 'aria-label': `${t('costEstimate.iteration', { n: r.index })} · ${txt(benchField?.label, lang)}` }}
-                    sx={{ minWidth: 92, fontSize: 13, '& .MuiSelect-select': { py: 0.75 } }}>
+                    sx={{ minWidth: 92 }}>
                     {(benchField?.options ?? []).map((o) => <MenuItem key={o} value={o}>{benchField?.option_labels?.[o] ? txt(benchField.option_labels[o], lang) : o}</MenuItem>)}
                   </Select>
                   <LineCell ctx={ctx} at={at('testing')} label={lineLabel('testing')} disabled={!lineNeeded(it, 'testing')} />
@@ -242,7 +242,7 @@ export default function CostEstimateTable({ ctx, displayCurrency, onDisplayCurre
                 <Typography sx={{ fontSize: 14, fontWeight: 700 }}>{t('costEstimate.total')}</Typography>
                 <Tooltip title={t('costEstimate.table.currencyTip')}>
                   <Select size="small" value={displayCurrency} onChange={(e) => onDisplayCurrency(String(e.target.value))}
-                    inputProps={{ 'aria-label': t('costEstimate.table.totalCurrency') }} sx={{ minWidth: 84, fontSize: 13, '& .MuiSelect-select': { py: 0.5 } }}>
+                    inputProps={{ 'aria-label': t('costEstimate.table.totalCurrency') }} sx={{ minWidth: 84 }}>
                     {schema.currencies.map((c) => <MenuItem key={c} value={c}>{c}</MenuItem>)}
                   </Select>
                 </Tooltip>

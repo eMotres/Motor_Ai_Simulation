@@ -34,7 +34,7 @@ export default function CostShipping({ estimate, schema, lang, t, today, onChang
   const saveDraft = () => { if (!draft || errors.length) return; onChange(upsertLane(estimate, draft, editing, schema.currencies)); setDraft(null); setEditing(null); };
   const laneInput = (k: keyof DhlLane) => {
     const v = draft?.[k];
-    if (k === 'currency') return <Select size="small" value={String(v ?? '')} onChange={(e) => set({ currency: String(e.target.value) })} inputProps={{ 'aria-label': t(`costEstimate.dhl.col.${k}`) }} sx={{ minWidth: 76, fontSize: 13 }}>
+    if (k === 'currency') return <Select size="small" value={String(v ?? '')} onChange={(e) => set({ currency: String(e.target.value) })} inputProps={{ 'aria-label': t(`costEstimate.dhl.col.${k}`) }} sx={{ minWidth: 76 }}>
       {schema.currencies.map((c) => <MenuItem key={c} value={c}>{c}</MenuItem>)}</Select>;
     const numeric = k === 'weight_kg' || k === 'price' || k === 'transit_days';
     return <TextField size="small" value={v === null || v === undefined || (numeric && v === 0) ? '' : String(v)} error={errors.includes(k)}
@@ -42,7 +42,7 @@ export default function CostShipping({ estimate, schema, lang, t, today, onChang
       onChange={(e) => { const s = e.target.value; set({ [k]: numeric ? (s.trim() === '' ? (k === 'transit_days' ? null : 0) : Number(s.replace(',', '.'))) : k === 'to_country' ? s.toUpperCase().slice(0, 2) : s } as Partial<DhlLane>); }}
       onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); saveDraft(); } }}
       slotProps={{ htmlInput: { 'aria-label': t(`costEstimate.dhl.col.${k}`), inputMode: numeric ? 'decimal' : undefined } }}
-      sx={{ width: k === 'mode' || k === 'source' || k === 'note' ? 150 : k === 'from' ? 120 : k === 'quoted_on' ? 112 : 82, '& .MuiInputBase-input': { fontSize: 13, py: 0.75 } }} />;
+      sx={{ width: k === 'mode' || k === 'source' || k === 'note' ? 150 : k === 'from' ? 120 : k === 'quoted_on' ? 112 : 82 }} />;
   };
 
   return <Stack spacing={1.25} data-testid="shipping-settings" sx={{ borderTop: '1px solid var(--line-soft)', pt: 1.5 }}>

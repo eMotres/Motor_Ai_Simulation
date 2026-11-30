@@ -61,9 +61,9 @@ export default function OperatingStep({ env, step }: { env: StepEnv; step: Wizar
           return <StepCard key={row.row_id} id={`spec-point-${row.row_id}`}>
             <Stack direction="row" alignItems="center" spacing={1}>
               <Box aria-hidden component="span" sx={{ width: 10, height: 10, borderRadius: '50%', bgcolor: dotColor(row), flex: '0 0 10px' }} />
-              <TextField variant="standard" fullWidth value={row.name} error={bad('name')} disabled={locked} placeholder={tr('keyPoints.name')}
+              <TextField fullWidth value={row.name} error={bad('name')} disabled={locked} placeholder={tr('keyPoints.name')}
                 slotProps={{ htmlInput: { 'aria-label': `${tr('keyPoints.name')}: ${aria}`, maxLength: 80 } }}
-                sx={{ '& .MuiInputBase-root': { minHeight: TOUCH, fontSize: 15, fontWeight: 600, bgcolor: 'transparent' }, '& .MuiInputBase-input': { px: 0 } }}
+                sx={{ '& .MuiInputBase-root': { fontWeight: 600, bgcolor: 'transparent' }, '& .MuiInputBase-input': { px: 0 } }}
                 onChange={(e) => patch(row.row_id, { name: e.target.value })} />
               {role && tr(`wizard.op.role.${role}`) !== row.name && <Typography component="span" sx={{ fontSize: 12, color: 'var(--text-3)', whiteSpace: 'nowrap' }}>{tr(`wizard.op.role.${role}`)}</Typography>}
               {canEditSpec && <Tooltip title={tr('keyPoints.remove')}><span><IconButton aria-label={`${tr('keyPoints.remove')}: ${aria}`} disabled={locked} onClick={() => setRows(rows.filter((r) => r.row_id !== row.row_id))} sx={{ width: TOUCH, height: TOUCH }}><DeleteOutlineIcon sx={{ fontSize: 20 }} /></IconButton></span></Tooltip>}

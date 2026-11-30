@@ -533,6 +533,7 @@ export type ProductionAccess =
 export interface PartCategory { id: string; en: string; zh: string; colour: string; dxf: boolean }
 export interface PartCategoryInfo { assembly?: boolean; category: string | null; proposed: string; reason: string | null; effective: string; source: 'manual' | 'proposal' | 'none'; coating_proposed: { en: string; zh: string } | null }
 export interface CategoriesData { categories: PartCategory[]; parts: Record<string, PartCategoryInfo> }
-export interface SupplierRec { id: string; name: string; roles: string[] }
+export interface SupplierRec { id: string; name: string; roles: string[]; own?: boolean }
+export interface SupplierForm { legal_name: string; local_name?: string; country?: string; city?: string; contact_person?: string; email?: string; phone?: string; role: 'supplier' | 'oem_producer' }
 export interface OrderSummary { id: string; created_at: string; created_by: string; list: string; status: 'draft' | 'placed' | 'cancelled'; supplier: { id: string; name: string };
   po: { company_id: string; doc_id: string; number: string } | null; placed_at: string | null; placed_on: string | null; lines: number; files: number; has_package: boolean }

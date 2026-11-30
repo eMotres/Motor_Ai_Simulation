@@ -1018,6 +1018,22 @@
     "placedTip": "将制造商和日期写入所订零件的采购状态。",
     "placedDone": "已于 {day} 下单。",
     "discard": "放弃订单",
-    "discardTip": "将订单及其采购订单草稿标记为已取消（不删除）。"
+    "discardTip": "将订单及其采购订单草稿标记为已取消（不删除）。",
+    "addSupplier": "+ 添加制造商",
+    "removeSupplier": "从本生产中移除",
+    "removeSupplierTip": "该公司从本生产的列表中移除；通讯录记录保留，已下的订单仍保留它。",
+    "addSupplierNote": "该公司将保存到通讯录供管理员审核，并加入本生产的列表。若已存在完全同名的公司，则直接加入而不重复创建。",
+    "f": {
+      "legal": "法定名称",
+      "local": "本地/中文名称",
+      "role": "角色",
+      "roleSupplier": "供应商",
+      "roleOem": "制造商（OEM 生产商）",
+      "country": "国家",
+      "city": "城市",
+      "contact": "联系人",
+      "email": "电子邮件",
+      "phone": "电话"
+    }
   }
 }

@@ -169,3 +169,35 @@ async def discard_order(request: Request, die: str, config: str, order_id: str):
         raise _fail(exc)
     R._audit(R._email(user), die, config, "update", "order", order_id, {"status": "cancelled", "po": cancelled.get("po")})
     return {"order": O.summary(cancelled)}
+
+
+@router.post("/{die}/{config}/order/suppliers")
+async def add_supplier(request: Request, die: str, config: str):
+    """The editor adds the manufacturer she orders from (legal_name, local_name, country, city, contact_person, email, phone, role).  Creates the
+    Directory company - flagged ``needs_review`` for the administrators - and ties it to THIS production, or ties an existing company of exactly that
+    name.  The answer is ``{supplier: {id, name, roles}, created}``: nothing else of the Directory is shown."""
+    user, _production = _editor(request, die, config)
+    try:
+        body = await request.json()
+    except ValueError:
+        body = None
+    typed = str(body.get("legal_name") or "")[:120] if isinstance(body, dict) else ""
+    try:
+        supplier, created = await run_in_threadpool(O.add_supplier, die, config, R._email(user), access.is_admin(user), body)
+    except O.OrderError as exc:
+        if exc.code in ("not_enabled", "daily_cap"):                  # a probe is visible: every refused lookup is audited with the typed name
+            R._audit(R._email(user), die, config, "update", "order_supplier_attempt", "-", {"name": typed, "outcome": exc.code})
+        raise _fail(exc)
+    R._audit(R._email(user), die, config, "create" if created else "update", "order_supplier", supplier["id"],
+             {"name": supplier["name"], "roles": supplier["roles"], "created": created, "outcome": "created" if created else "tied"})
+    return {"supplier": supplier, "created": created}
+
+
+@router.delete("/{die}/{config}/order/suppliers/{company_id}")
+def remove_supplier(request: Request, die: str, config: str, company_id: str):
+    """Untie a company from this production's own list: it leaves the list, the Directory record stays, an order already made keeps its supplier."""
+    user, production = _editor(request, die, config)
+    if not O.remove_supplier(die, config, company_id):
+        raise HTTPException(status_code=404, detail="This company is not in the production's own list.")
+    R._audit(R._email(user), die, config, "update", "order_supplier", company_id, {"removed": True})
+    return {"suppliers": O.allowed_suppliers(access.is_admin(user), production, die, config)}

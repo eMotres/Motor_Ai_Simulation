@@ -45,7 +45,7 @@ def suppliers() -> list[dict]:
     return sorted(out, key=lambda c: c["name"].lower())
 
 
-def tied_company_ids(production: dict, rows: list) -> set:
+def tied_company_ids(production: dict, rows: list, die: str = "", config: str = "") -> set:
     """The Directory companies tied to THIS production: the companies (confirmed affiliations) of its members with role oem, and the companies
     that the supplier names already in its procurement rows resolve to (exact legal or local name, ignoring case)."""
     from motor_ai_sim.directory import service
@@ -54,6 +54,7 @@ def tied_company_ids(production: dict, rows: list) -> set:
     if emails:
         people = {p["id"] for e in emails for p in [service.find_person_by_email(e)] if p}
         ids |= {a.get("company_id") for a in service.list_affiliations() if a.get("person_id") in people and a.get("status") == "confirmed"}
+    ids |= set(own_supplier_ids(die, config))                                           # the companies an editor added or tied to this production
     names = {str(r.get("supplier") or "").strip().lower() for r in rows if isinstance(r, dict)} - {""}
     if names:
         for c in service.list_companies():
@@ -62,13 +63,137 @@ def tied_company_ids(production: dict, rows: list) -> set:
     return {i for i in ids if i}
 
 
+# ── the manufacturers an editor adds (owner 2026-11-30) ──────────────────────
+
+SUPPLIERS_FILE = "order_suppliers.json"
+MAX_CREATED_PER_DAY = 10           # name lookups per production per day (every attempt counts, not only creations)
+MAX_ATTEMPTS_PER_USER_PER_DAY = 20  # the same, per person across productions
+_FIELD_LIMIT = 120
+
+
+def own_supplier_ids(die: str, config: str) -> list[str]:
+    """The Directory companies tied to this production by an editor (explicit data of the production, not a side effect of procurement text)."""
+    return [str(i) for i in (store.load_file(die, config, SUPPLIERS_FILE) or {}).get("ids", []) if i]
+
+
+def _clean(v: Any) -> str:
+    return " ".join(str(v or "").split())[:_FIELD_LIMIT]
+
+
+def _key(name: Any) -> str:
+    return " ".join(str(name or "").split()).lower()
+
+
+def _count_attempt(die: str, config: str, who: str, is_admin: bool, name: str) -> None:
+    """The name lookup of the add form tells a non-admin whether a company exists (created / tied / not enabled), so it is an oracle on the
+    admin-only Directory.  Every attempt that reaches it is counted - one cap per production per day and one per person per day across
+    productions - and refused with 429 over the cap (the route writes each attempt, with its outcome and the typed name, to the audit)."""
+    if is_admin:
+        return
+    from motor_ai_sim import json_store
+    from motor_ai_sim.directory import store as DS
+    today = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
+    now = models._now()
+    path = DS.directory_root() / "order_add_attempts.json"
+    state: dict = {}
+
+    def person(doc):
+        rows = [r for r in doc.get("attempts", []) if str(r.get("at", ""))[:10] == today]       # older days are dropped
+        mine = [r for r in rows if r.get("by") == who]
+        if len(mine) >= MAX_ATTEMPTS_PER_USER_PER_DAY:
+            state["over"] = True
+        else:
+            rows.append({"at": now, "by": who, "production": "%s/%s" % (die, config)})
+        return {"attempts": rows}
+    json_store.mutate_json(path, person, default={"attempts": []})
+    if state.get("over"):
+        raise OrderError("daily_cap", "Too many attempts today; ask an administrator.", status=429)
+
+    def production(d):
+        rows = [r for r in d.get("attempts", []) if str(r.get("at", ""))[:10] == today]
+        state["over"] = len(rows) >= MAX_CREATED_PER_DAY
+        if not state["over"]:
+            rows.append({"at": now, "by": who, "name": name})
+        d["attempts"] = rows
+    store.mutate_file(die, config, SUPPLIERS_FILE, production)
+    if state["over"]:
+        raise OrderError("daily_cap", "Too many attempts today for this production; ask an administrator.", status=429)
+
+
+def add_supplier(die: str, config: str, who: str, is_admin: bool, body: Any) -> tuple[dict, bool]:
+    """An editor adds the manufacturer she orders from: the Directory company is created (flagged for review) and tied to THIS production, or - when a
+    company with exactly that legal or local name exists - tied instead of copied.  Returns ``({id, name, roles}, created)``: nothing else of a company
+    is ever answered.  ``OrderError`` for a bad form, a company that has no manufacturer / supplier role (an administrator must enable it), the daily cap."""
+    from motor_ai_sim.directory import service, store as DS
+    from motor_ai_sim.directory.models import check_no_bank_fields
+    if not isinstance(body, dict):
+        raise OrderError("bad_form", "A form is expected.")
+    try:
+        check_no_bank_fields(body)
+    except ValueError as exc:
+        raise OrderError("bad_form", str(exc))
+    legal = _clean(body.get("legal_name"))
+    if not legal:
+        raise OrderError("bad_form", "The legal name is required.")
+    role = str(body.get("role") or "supplier")
+    if role not in SUPPLIER_ROLES:
+        raise OrderError("bad_form", "The role is a manufacturer (oem_producer) or a supplier.")
+    _count_attempt(die, config, who, is_admin, legal)            # every attempt that reaches the name lookup counts, whatever its outcome
+    local = _clean(body.get("local_name"))
+    wanted = {_key(legal)} | ({_key(local)} if local else set())
+    existing = next((c for c in DS.load_companies() if {_key(c.get("legal_name")), _key(c.get("local_name"))} & wanted - {""}), None)
+    created = False
+    if existing is not None:
+        if not [r for r in existing.get("roles") or [] if r in SUPPLIER_ROLES]:
+            raise OrderError("not_enabled", "This company cannot be added here; ask an administrator to enable it.")
+        company_id, roles = str(existing["id"]), [r for r in existing.get("roles") or [] if r in SUPPLIER_ROLES]
+        DS.append_audit(who, "company.tied_to_production", "company", company_id, {"production": "%s/%s" % (die, config)})
+    else:
+        contact = ", ".join(x for x in (_clean(body.get("contact_person")), _clean(body.get("email"))) if x)
+        notes = "Added from the order of production %s / %s by %s.%s" % (die, config, who, (" Contact: " + contact) if contact else "")
+        address = ", ".join(x for x in (_clean(body.get("city")), _clean(body.get("country"))) if x)
+        company = service.create_company({"legal_name": legal, "local_name": local, "country": _clean(body.get("country"))[:2], "address": address,
+                                          "phone": _clean(body.get("phone")), "roles": [role], "notes": notes[:600]}, actor=who)
+        company_id, roles, created = company["id"], [role], True
+
+        def flag(comps):
+            for c in comps:
+                if c.get("id") == company_id:
+                    c.update(created_via="production_order", created_by=who, production="%s/%s" % (die, config), needs_review=True)
+        DS.mutate_companies(flag)
+    stamp = models._now()
+
+    def put(d):
+        d.setdefault("ids", [])
+        if company_id not in d["ids"]:
+            d["ids"].append(company_id)
+        if created:
+            d.setdefault("created", []).append({"id": company_id, "at": stamp, "by": who})
+    store.mutate_file(die, config, SUPPLIERS_FILE, put)
+    return {"id": company_id, "name": legal, "roles": roles}, created
+
+
+def remove_supplier(die: str, config: str, company_id: str) -> bool:
+    """Untie a company from this production's own list (the Directory record stays; an order already made keeps its supplier)."""
+    found = []
+
+    def put(d):
+        if company_id in d.get("ids", []):
+            d["ids"] = [i for i in d["ids"] if i != company_id]
+            found.append(True)
+    store.mutate_file(die, config, SUPPLIERS_FILE, put)
+    return bool(found)
+
+
 def allowed_suppliers(user_is_admin: bool, production: dict, die: str, config: str) -> list[dict]:
     """What the caller may order from.  A global admin: every manufacturer / supplier of the Directory (which only admins can read otherwise).  Any
     other editor: only the companies tied to this production - nothing else of the Directory is shown or can be written to."""
     everyone = suppliers()
+    own = set(own_supplier_ids(die, config))
+    everyone = [{**c, "own": c["id"] in own} for c in everyone]
     if user_is_admin:
         return everyone
-    tied = tied_company_ids(production, (store.load_file(die, config, "procurement.json") or {}).get("rows", []))
+    tied = tied_company_ids(production, (store.load_file(die, config, "procurement.json") or {}).get("rows", []), die, config)
     return [c for c in everyone if c["id"] in tied]
 
 

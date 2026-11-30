@@ -4,7 +4,7 @@ import { xhrPost, type XhrUploadOptions } from '../../lib/uploadXhr';
 import { errorInfo, productionDocumentsZipPath, supersededPrompt, productionProcessDocumentFilename, productionProcessDocumentPath, productionZipFilename, safeFileName, unwrapList } from './helpers';
 import type {
   AssemblyProcessView, AssemblyStep, AssemblyTree, Bilingual, BomImportPlan, BomRow, CostRow, CostsData, CertStatus, DocumentRec, ExtraCost, Member, MemberRole, Part, PartFiles, ProcessSection, Production, Proposal, Revision, RevisionPreview, SupersedePair,
-  ProductionAccess, CategoriesData, OrderSummary, SupplierRec, InvoiceEdit, InvoiceProposal, InvoiceProposalSummary, Thread, TranslationRef, Lang, ProcurementData, ProcurementLine, ScheduleData, ScheduleBaseline, TimelineData,
+  ProductionAccess, CategoriesData, OrderSummary, SupplierForm, SupplierRec, InvoiceEdit, InvoiceProposal, InvoiceProposalSummary, Thread, TranslationRef, Lang, ProcurementData, ProcurementLine, ScheduleData, ScheduleBaseline, TimelineData,
 } from './types';
 
 const API = (import.meta.env.VITE_API_URL ?? 'http://localhost:8001') as string;
@@ -304,6 +304,9 @@ export const productionApi = {
   /** BOM part categories, coating and the Order mode (owner 2026-11-30): editors only. */
   categories: (die: string, config: string) => call<CategoriesData>('GET', `${base(die, config)}/categories`),
   suppliers: async (die: string, config: string) => (await call<{ suppliers: SupplierRec[] }>('GET', `${base(die, config)}/order/suppliers`)).suppliers,
+  addSupplier: (die: string, config: string, form: SupplierForm) =>
+    call<{ supplier: { id: string; name: string; roles: string[] }; created: boolean }>('POST', `${base(die, config)}/order/suppliers`, form),
+  removeSupplier: async (die: string, config: string, id: string) => (await call<{ suppliers: SupplierRec[] }>('DELETE', `${base(die, config)}/order/suppliers/${enc(id)}`)).suppliers,
   makeOrder: (die: string, config: string, supplierId: string, items: Array<{ part_id: string; qty: number }>, list?: 'tooling') =>
     call<{ order: { id: string } } & OrderSummary>('POST', `${base(die, config)}/order${lq(list)}`, { supplier_id: supplierId, items }),
   orders: async (die: string, config: string) => (await call<{ orders: OrderSummary[] }>('GET', `${base(die, config)}/orders`)).orders,

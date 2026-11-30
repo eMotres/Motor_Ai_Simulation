@@ -355,7 +355,9 @@
     "auditTrail": "审计日志",
     "bankNotice": "严禁存储银行账号或 SWIFT 代码。此类内部财务信息在管理系统中严格隔离。",
     "colAgreement": "协议",
-    "agreementNotInstalled": "协议：文本尚未安装（目前不会要求用户接受）。"
+    "agreementNotInstalled": "协议：文本尚未安装（目前不会要求用户接受）。",
+    "needsReview": "待审核",
+    "needsReviewTip": "由 {by} 在生产 {production} 的订单中添加。请核对、补全或合并。"
   },
   "live": {
     "title": "当前在线",

@@ -154,9 +154,11 @@ def take_motor(req: TakeRequest, authorization: str = Header(default=None), _w: 
         raise _refuse(e)
     from motor_ai_sim import duty_results as _dr
     seeded = _dr.seed_take_ledger(t)                       # the holder's working copy of the stored results (his layer; everybody else keeps reading the catalogue)
+    files = _tk.seed_yaml_layer(t) if (_w.get("is_admin") and _w.get("user")) else 0      # ... and of the die files: an admin's saves would otherwise land in the shared die
     live = None
     kept = req.load and state["kind"] == "same" and bool(state["edited"])
     if req.load and not kept:
+        rtok = _tk.set_request_take_id(t["id"])            # the load works INSIDE the take: what it writes (the die sync of the loaded geometry) lands in the layer
         try:
             live = _load_into_workspace(die, cfg, {**_w, "take_id": t["id"]}, authorization)
             _tk.update(t["id"], loaded=True)
@@ -165,11 +167,13 @@ def take_motor(req: TakeRequest, authorization: str = Header(default=None), _w: 
             _tk.release(t["id"], ident, True, "load failed: %s" % (getattr(exc, "detail", None) or exc))
             _tk.discard_layer(t["id"])
             raise
+        finally:
+            _tk.reset_request_take_id(rtok)
     elif kept:
         # the workspace already holds THIS motor with edits: it stays as it is, and the edited keys are the starting working copy
         _tk.update(t["id"], loaded=True, working_keys=state["edited"])
         t["loaded"] = True
-    return {"take": _tk.view(t), "fingerprint": fp, "live": live, "kept_workspace": kept, "edited": state["edited"], "layer": {"configurations_copied": seeded}}
+    return {"take": _tk.view(t), "fingerprint": fp, "live": live, "kept_workspace": kept, "edited": state["edited"], "layer": {"configurations_copied": seeded, "files_copied": files}}
 
 
 @router.get("/takes")
@@ -211,7 +215,7 @@ def check_take(take_id: str, _w: dict = Depends(_fam.require_catalog_write)):
     changed = _fam.catalog_fingerprint(t["die"], t["config"], t.get("scope") or "config") != t.get("fingerprint")
     live = _fam.live_target_problems(t["die"], t["config"])
     return {"take": _tk.view(t), "catalog_changed": changed, "live": live, "ready": bool(live["ok"]) and not changed,
-            "mine": t.get("holder") == ident}
+            "mine": t.get("holder") == ident, "layer_changes": _tk.layer_changes(t["id"])}
 
 
 @router.delete("/take/{take_id}")

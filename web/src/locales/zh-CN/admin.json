@@ -432,6 +432,7 @@
     "save": "保存",
     "account": "账户",
     "limit": "同时领用数量",
-    "defaultLimit": "默认"
+    "defaultLimit": "默认",
+    "releaseConfirm": "释放 {holder} 的领用?其对 {motor} 的工作副本将被丢弃;目录不会改变。"
   }
 }

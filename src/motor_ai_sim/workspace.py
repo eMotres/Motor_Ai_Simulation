@@ -985,6 +985,7 @@ def layers(prefer_shared: Optional[bool] = None) -> list:
     if not layering():
         return [ws_layer]
     ws = workspace()
+    take_layer = take_dies_dir()
     pub = published_root()
     try:
         owners = sorted(d for d in pub.iterdir() if d.is_dir())
@@ -1000,7 +1001,29 @@ def layers(prefer_shared: Optional[bool] = None) -> list:
     out = ([shared, ws_layer, *published] if prefer_shared
            else [ws_layer, *published, shared])
     out.extend(source_layers())
+    if take_layer is not None:                           # the holder's working copy of the taken die(s): read FIRST, written in place - as a workspace copy is
+        out.insert(0, Layer(LAYER_WORKSPACE, take_layer))
     return out
+
+
+def take_dies_dir() -> Optional[Path]:
+    """The ``dies/`` folder of the TAKE LAYER this request works in (owner 2026-11-30: until the save, the catalogue looks as before the take), or ``None``.
+
+    Only a verified admin's request has one (its writes would otherwise land in the shared catalogue; a non-admin account's own workspace already IS its layer),
+    only when the request names an ACTIVE take of its own account by ``X-Take-Id`` (``takes.take_of_request``), and only once the take has been seeded
+    (``takes.seed_yaml_layer``).  It holds the die folder(s) the take covers - the YAML documents, not the stored runs - and is classified as a workspace layer, so
+    every reader that already reads ``layers()`` sees the holder's copy first.  Never raises."""
+    try:
+        if not (layering() and is_verified_admin_request()):
+            return None
+        from motor_ai_sim import takes as _tk
+        t = _tk.take_of_request()
+        if t is None:
+            return None
+        d = _tk.layer_dir(t["id"]) / "dies"
+        return d if d.is_dir() else None
+    except Exception:                                        # noqa: BLE001
+        return None
 
 
 def source_layers() -> list:

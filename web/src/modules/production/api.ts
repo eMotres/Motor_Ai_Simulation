@@ -4,7 +4,7 @@ import { xhrPost, type XhrUploadOptions } from '../../lib/uploadXhr';
 import { errorInfo, productionDocumentsZipPath, supersededPrompt, productionProcessDocumentFilename, productionProcessDocumentPath, productionZipFilename, safeFileName, unwrapList } from './helpers';
 import type {
   AssemblyProcessView, AssemblyStep, AssemblyTree, Bilingual, BomImportPlan, BomRow, CostRow, CostsData, CertStatus, DocumentRec, ExtraCost, Member, MemberRole, Part, PartFiles, ProcessSection, Production, Proposal, Revision, RevisionPreview, SupersedePair,
-  ProductionAccess, CategoriesData, NestingSettings, OrderDetail, OrderSummary, SupplierForm, SupplierRec, InvoiceEdit, InvoiceProposal, InvoiceProposalSummary, Thread, TranslationRef, Lang, ProcurementData, ProcurementLine, ScheduleData, ScheduleBaseline, TimelineData, ApplyToBom, PriceSuggestion } from './types';
+  ProductionAccess, CategoriesData, NestingSettings, OrderDetail, OrderSummary, SupplierForm, SupplierRec, InvoiceEdit, InvoiceAssistReport, InvoiceUndoResult, InvoiceProposal, InvoiceProposalSummary, Thread, TranslationRef, Lang, ProcurementData, ProcurementLine, ScheduleData, ScheduleBaseline, TimelineData, ApplyToBom, PriceSuggestion } from './types';
 
 const API = (import.meta.env.VITE_API_URL ?? 'http://localhost:8001') as string;
 
@@ -297,6 +297,11 @@ export const productionApi = {
     call<InvoiceProposal>('POST', `${base(die, config)}/invoices/${enc(docId)}/read${lq(list)}`),
   confirmInvoice: (die: string, config: string, id: string, body: { all: true } | { lines: InvoiceEdit[] }) =>
     call<{ proposal: InvoiceProposal }>('POST', `${base(die, config)}/invoices/${enc(id)}/confirm`, body),
+  /** The help assistant's step: read the invoice document, write the safe lines, answer read / set / left (same right as the other invoice routes). */
+  assistInvoice: (die: string, config: string, docId: string) =>
+    call<InvoiceAssistReport>('POST', `${base(die, config)}/invoices/${enc(docId)}/assist`),
+  undoInvoice: (die: string, config: string, id: string) =>
+    call<InvoiceUndoResult>('POST', `${base(die, config)}/invoices/${enc(id)}/undo`),
   discardInvoice: (die: string, config: string, id: string) =>
     call<InvoiceProposal>('POST', `${base(die, config)}/invoices/${enc(id)}/discard`),
 

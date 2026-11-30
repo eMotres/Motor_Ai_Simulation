@@ -53,5 +53,46 @@
   "handoff": {
     "signUp": "Sign up and create the specification with these values",
     "create": "Create the specification with these values"
+  },
+  "invoice": {
+    "attach": "Attach an invoice (PDF, xlsx, photo)",
+    "attached": "Invoice: {name}",
+    "reading": "Reading the invoice…",
+    "noRight": "Invoices and prices are handled by the owner of the production, an administrator, and the manufacturer member named with the orders right. Your account cannot set prices here.",
+    "failed": "The invoice could not be read: {reason}",
+    "summary": "Invoice read: {applied} line(s) set, {asked} to check, {unmatched} not matched.",
+    "title": "Invoice {date}",
+    "applied": "Set in the BOM",
+    "asked": "Not written: please check",
+    "unmatched": "Not matched to the BOM (nothing written)",
+    "readAs": "read as",
+    "part": "Part",
+    "price": "Piece price",
+    "lead": "Lead time, days",
+    "ordered": "Order date",
+    "was": "was {price}",
+    "suggested": "Probably this part:",
+    "fromInvoice": "Invoice line",
+    "apply": "Apply",
+    "applying": "Applying…",
+    "appliedOne": "Applied",
+    "undo": "Undo all of this",
+    "undone": "Undone: {n} change(s) given back.",
+    "undoSkipped": "{n} part(s) were edited since and were left as they are.",
+    "paymentNote": "The payment date is not stored in the BOM (it lives on the order), so it was not written.",
+    "reason": {
+      "review": "Matched by name, not by part number",
+      "ambiguous": "Several invoice lines for this part",
+      "qty_mismatch": "Quantity differs (BOM {expected}, invoice {got})",
+      "no_qty": "No quantity per motor: the price cannot be converted",
+      "price_jump": "Price differs more than 3 times from the current one",
+      "currency_differs": "Currency differs from the BOM row",
+      "no_match": "No part of the list",
+      "unknown_part": "No part of the list",
+      "nothing_to_apply": "No price or lead time",
+      "unsupported_currency": "Currency not supported (CNY, EUR, USD)",
+      "no_currency": "No currency on the line"
+    },
+    "days": "{n} d"
   }
 }

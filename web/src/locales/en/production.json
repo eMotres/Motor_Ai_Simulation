@@ -918,5 +918,56 @@
     "revisionTip": "Parameter hash {hash}",
     "download": "STEP",
     "show": "Show in 3D"
+  },
+  "invoice": {
+    "open": "Invoice",
+    "tip": "A factory invoice is read by the server agent and proposes prices and lead times for this list. Nothing changes until you confirm lines; the invoice and the proposal are visible only to those who may edit the costs.",
+    "title": "Invoice proposal",
+    "upload": "Upload invoice (PDF, xlsx, photo)",
+    "read": "Read",
+    "applied": "Applied",
+    "discard": "Discard",
+    "confirmSelected": "Confirm selected",
+    "confirmAll": "Confirm all",
+    "unmatched": "Lines not matched to the list (nothing is applied for them)",
+    "readFailed": "Could not read the invoice: {reason}",
+    "col": {
+      "part": "Part",
+      "source": "Invoice line",
+      "price": "Unit price",
+      "currency": "Currency",
+      "lead": "Lead time, days",
+      "flags": "Check"
+    },
+    "status": {
+      "ready": "Open",
+      "failed": "Failed",
+      "confirmed": "Confirmed",
+      "discarded": "Discarded"
+    },
+    "flag": {
+      "review": "Matched by name: check",
+      "ambiguous": "Several lines for this part",
+      "qty_mismatch": "Quantity differs (list: {expected})"
+    },
+    "reason": {
+      "no_match": "No part of the list",
+      "unknown_part": "No part of the list",
+      "nothing_to_apply": "No price or lead time",
+      "unsupported_currency": "Currency not supported (CNY, EUR, USD)",
+      "no_currency": "No currency on the line"
+    },
+    "error": {
+      "not_configured": "reading is not configured on this server",
+      "bad_answer": "the answer could not be used",
+      "provider_failed": "the reading service failed",
+      "too_large": "file too large",
+      "too_many_pages": "too many pages",
+      "unsupported_type": "file type not supported",
+      "empty": "empty file",
+      "unreadable": "file not readable",
+      "empty_bom": "the list has no rows",
+      "empty_answer": "no answer"
+    }
   }
 }

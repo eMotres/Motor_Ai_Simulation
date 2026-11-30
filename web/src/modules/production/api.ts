@@ -4,7 +4,7 @@ import { xhrPost, type XhrUploadOptions } from '../../lib/uploadXhr';
 import { errorInfo, productionDocumentsZipPath, supersededPrompt, productionProcessDocumentFilename, productionProcessDocumentPath, productionZipFilename, safeFileName, unwrapList } from './helpers';
 import type {
   AssemblyProcessView, AssemblyStep, AssemblyTree, Bilingual, BomImportPlan, BomRow, CostRow, CostsData, CertStatus, DocumentRec, ExtraCost, Member, MemberRole, Part, PartFiles, ProcessSection, Production, Proposal, Revision, RevisionPreview, SupersedePair,
-  ProductionAccess, Thread, TranslationRef, Lang, ProcurementData, ProcurementLine, ScheduleData, ScheduleBaseline, TimelineData,
+  ProductionAccess, InvoiceEdit, InvoiceProposal, InvoiceProposalSummary, Thread, TranslationRef, Lang, ProcurementData, ProcurementLine, ScheduleData, ScheduleBaseline, TimelineData,
 } from './types';
 
 const API = (import.meta.env.VITE_API_URL ?? 'http://localhost:8001') as string;
@@ -247,9 +247,10 @@ export const productionApi = {
     call<DocumentRec>('PATCH', `${base(die, config)}/documents/${enc(docId)}`, patch),
   /** With `progress` the file goes through XMLHttpRequest (bytes sent are reported, the request can be aborted); same errors as `call`. */
   uploadDocument: async (die: string, config: string, file: File, partId: string | null, stepId: string | null = null,
-    cert?: { group: string; internal: boolean }, progress?: XhrUploadOptions) => {
+    cert?: { group: string; internal: boolean }, progress?: XhrUploadOptions, kind?: 'invoice') => {
     const f = new FormData();
     f.append('file', file, file.name);
+    if (kind) f.append('kind', kind);
     if (partId) f.append('part_id', partId);
     if (stepId) f.append('step_id', stepId);
     if (cert) { f.append('section', 'certification'); f.append('group', cert.group); f.append('internal', cert.internal ? 'true' : 'false'); }
@@ -258,6 +259,17 @@ export const productionApi = {
     if (r.status < 200 || r.status >= 300) { const e = errorInfo(r.status, r.body); throw new ProductionApiError(r.status, e.code, e.message); }
     return r.body as DocumentRec;
   },
+
+  /** Factory invoice -> reviewed proposal (owner 2026-11-30): price editors only (the same check as PUT costs). */
+  invoices: async (die: string, config: string) =>
+    (await call<{ proposals: InvoiceProposalSummary[] }>('GET', `${base(die, config)}/invoices`)).proposals,
+  invoice: (die: string, config: string, id: string) => call<InvoiceProposal>('GET', `${base(die, config)}/invoices/${enc(id)}`),
+  readInvoice: (die: string, config: string, docId: string, list?: 'tooling') =>
+    call<InvoiceProposal>('POST', `${base(die, config)}/invoices/${enc(docId)}/read${lq(list)}`),
+  confirmInvoice: (die: string, config: string, id: string, body: { all: true } | { lines: InvoiceEdit[] }) =>
+    call<{ proposal: InvoiceProposal }>('POST', `${base(die, config)}/invoices/${enc(id)}/confirm`, body),
+  discardInvoice: (die: string, config: string, id: string) =>
+    call<InvoiceProposal>('POST', `${base(die, config)}/invoices/${enc(id)}/discard`),
 
   threads: async (die: string, config: string) => unwrapList<Thread>(await call('GET', `${base(die, config)}/threads`), 'threads'),
   /** The caller has seen the thread up to message `upTo` (the server never moves the mark back). */

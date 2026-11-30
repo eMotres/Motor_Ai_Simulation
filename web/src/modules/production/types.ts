@@ -347,7 +347,43 @@ export interface DocumentRec {
   archived_at?: string;
   /** the topic an editor filed the document under (Documents tab); missing = derived (documentTopics.topicOf) */
   topic?: 'process' | 'drawings' | 'tooling' | 'tests' | 'packaging' | 'photos' | 'general';
+  /** `invoice`: a factory invoice - internal and price-restricted, read only by who may edit the costs */
+  kind?: 'invoice';
+  price_restricted?: boolean;
 }
+
+export type InvoiceFlag = 'review' | 'ambiguous' | 'qty_mismatch';
+export interface InvoiceLine {
+  line_id: string;
+  part_id: string;
+  unit_price: number | null;
+  currency: string | null;
+  lead_time_days: number | null;
+  ordered_on: string | null;
+  qty_invoice: number | null;
+  qty_expected: number;
+  flags: InvoiceFlag[];
+  status: 'pending' | 'applying' | 'applied';
+  source: { line_no: number; text: string };
+}
+export interface InvoiceUnmatched {
+  reason: string;
+  source: { line_no: number; text: string };
+  unit_price: number | null;
+  currency: string | null;
+  lead_time_days: number | null;
+}
+export interface InvoiceProposalSummary {
+  id: string; doc_id: string; doc_name: string; sha256: string; list: string; status: 'ready' | 'failed' | 'confirmed' | 'discarded';
+  error: string | null; created_at: string; created_by: string; lines: number; pending: number; unmatched: number;
+}
+export interface InvoiceProposal extends Omit<InvoiceProposalSummary, 'lines' | 'pending' | 'unmatched'> {
+  invoice_date: string | null;
+  lines: InvoiceLine[];
+  unmatched: InvoiceUnmatched[];
+}
+/** a reviewer's correction of one proposal line before it is confirmed */
+export interface InvoiceEdit { line_id: string; unit_price?: number | null; currency?: string; lead_time_days?: number | null; ordered_on?: string | null; part_id?: string }
 
 export interface Attachment { file_id: string; name: string }
 

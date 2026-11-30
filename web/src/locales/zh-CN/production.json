@@ -918,5 +918,56 @@
     "revisionTip": "参数哈希 {hash}",
     "download": "STEP",
     "show": "在 3D 中显示"
+  },
+  "invoice": {
+    "open": "发票",
+    "tip": "服务器代理读取工厂发票，为此清单提出价格和交期建议。确认行之前不会更改任何内容；发票和建议仅对有权编辑成本的人可见。",
+    "title": "发票建议",
+    "upload": "上传发票（PDF、xlsx、照片）",
+    "read": "读取",
+    "applied": "已应用",
+    "discard": "丢弃",
+    "confirmSelected": "确认所选",
+    "confirmAll": "全部确认",
+    "unmatched": "未匹配清单的行（不会应用）",
+    "readFailed": "无法读取发票：{reason}",
+    "col": {
+      "part": "零件",
+      "source": "发票行",
+      "price": "单价",
+      "currency": "币种",
+      "lead": "交期（天）",
+      "flags": "检查"
+    },
+    "status": {
+      "ready": "待确认",
+      "failed": "失败",
+      "confirmed": "已确认",
+      "discarded": "已丢弃"
+    },
+    "flag": {
+      "review": "按名称匹配：请核对",
+      "ambiguous": "此零件有多行",
+      "qty_mismatch": "数量不同（清单：{expected}）"
+    },
+    "reason": {
+      "no_match": "清单中无此零件",
+      "unknown_part": "清单中无此零件",
+      "nothing_to_apply": "无价格或交期",
+      "unsupported_currency": "不支持的币种（CNY、EUR、USD）",
+      "no_currency": "该行无币种"
+    },
+    "error": {
+      "not_configured": "此服务器未配置读取功能",
+      "bad_answer": "无法使用返回结果",
+      "provider_failed": "读取服务失败",
+      "too_large": "文件过大",
+      "too_many_pages": "页数过多",
+      "unsupported_type": "不支持的文件类型",
+      "empty": "空文件",
+      "unreadable": "文件无法读取",
+      "empty_bom": "清单没有行",
+      "empty_answer": "无返回"
+    }
   }
 }

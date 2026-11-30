@@ -35,6 +35,7 @@ import { useTranslation } from 'react-i18next';
 import HelpTip from '../../../components/common/HelpTip';
 import PartName from './PartName';
 import BomExcel from './BomExcel';
+import BomInvoice from './BomInvoice';
 import { useContentLang } from './BilingualText';
 import { ExtraDetailPanel, PartDetailPanel } from './PartCard';
 import { AssemblyGraph } from './AssemblyGraph';
@@ -535,6 +536,7 @@ const BomTable: React.FC<BomTableProps> = ({
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
           <AddPart die={ctx.die} config={ctx.config} list={ctx.list} onDone={() => { onPartChanged?.(); ctx.reload(); }} />
           <BomExcel ctx={ctx} hasUnsavedEdits={dirty} onDone={() => { onPartChanged?.(); ctx.reload(); }} />
+          <BomInvoice ctx={ctx} parts={parts} hasUnsavedEdits={dirty} onDone={() => { ctx.reload(); }} />
         </Box>
       )}
 

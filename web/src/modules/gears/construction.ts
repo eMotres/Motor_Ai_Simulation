@@ -119,3 +119,60 @@ export function envelope(assembly: AssemblyResult | null, v: ConstructionView): 
 }
 
 export const totalMassKg = (assembly: AssemblyResult | null, v: ConstructionView): number => (assembly?.construction ?? []).filter((m) => shown(m, v)).reduce((n, m) => n + m.mass_kg, 0);
+
+// ── the part table under the viewer (owner 2026-11-30: the tree panel is off for now; the table carries the eyes) ──────────────────────────────
+export interface TableRowData {
+  id: string;
+  kind: 'gear' | 'construction';
+  stage: number;
+  role: string;
+  /** construction rows: the member's own name; gear rows: '' (the screen names them by role and stage) */
+  name: string;
+  dims: string;
+  count: number;
+  mass_kg: number | null;
+  derived: boolean;
+  derived_fields: string[];
+  flags: string[];
+  bearing_name: string | null;
+  /** the keys of every mesh this row draws: hiding the row hides them all (every instance) */
+  keys: string[];
+  /** what a tap on the row selects in the viewer (the first mesh) */
+  selectKey: string;
+}
+
+/** One row per part: the toothed members grouped by stage and role (the 3 planets of a stage are ONE row), then the construction members as the server lists them. */
+export function tableRows(assembly: AssemblyResult | null, v: ConstructionView): TableRowData[] {
+  if (!assembly) return [];
+  const rows: TableRowData[] = [];
+  const byGear = new Map<string, typeof assembly.members>();
+  for (const p of assembly.members) {
+    const k = `${p.stage_index}|${p.role}`;
+    byGear.set(k, [...(byGear.get(k) ?? []), p]);
+  }
+  for (const [k, ps] of byGear) {
+    const o = ps[0].outline as unknown as { z?: number; m_n_mm?: number; b_mm?: number } | null;
+    const dims = o ? [`z ${o.z ?? '?'}`, o.m_n_mm !== undefined ? `m ${f(o.m_n_mm)}` : '', `b ${f(ps[0].face_width_mm)}`].filter(Boolean).join(' x ') : '';
+    rows.push({ id: `g:${k}`, kind: 'gear', stage: ps[0].stage_index, role: ps[0].role, name: '', dims, count: ps.length, mass_kg: null, derived: false, derived_fields: [], flags: ps[0].flags ?? [],
+      bearing_name: null, keys: ps.map((p) => p.name), selectKey: ps[0].name });
+  }
+  for (const m of assembly.construction ?? []) {
+    if (!shown(m, v)) continue;
+    const n = Math.max(1, m.instances);
+    rows.push({ id: `c:${m.member_id}`, kind: 'construction', stage: m.stage_index, role: m.role, name: m.name, dims: dimsText(m), count: n, mass_kg: m.mass_kg, derived: m.derived, derived_fields: m.derived_fields,
+      flags: m.flags, bearing_name: m.bearing_name, keys: n > 1 ? Array.from({ length: n }, (_, k) => `${m.member_id}#${k}`) : [m.member_id], selectKey: n > 1 ? `${m.member_id}#0` : m.member_id });
+  }
+  return rows;
+}
+
+/** The mesh keys the view hides when these rows are hidden (what `UnifiedViewer`'s `hiddenNames` takes). */
+export function hiddenKeysOf(rows: readonly TableRowData[], hiddenRows: ReadonlySet<string>): Set<string> {
+  return new Set(rows.filter((r) => hiddenRows.has(r.id)).flatMap((r) => r.keys));
+}
+
+/** The eye of a row: hidden -> shown and shown -> hidden (a new set; the old one is untouched). */
+export function toggleRow(hidden: ReadonlySet<string>, id: string): Set<string> {
+  const next = new Set(hidden);
+  if (next.has(id)) next.delete(id); else next.add(id);
+  return next;
+}

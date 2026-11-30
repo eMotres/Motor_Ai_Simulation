@@ -568,6 +568,10 @@
       "showAll": "Show all",
       "isolate": "Only this",
       "title": "Gearbox assembly"
-    }
+    },
+    "showAll": "Show all parts",
+    "show": "Show {name}",
+    "hide": "Hide {name}",
+    "stageShort": "Stage {n}"
   }
 }

@@ -568,6 +568,10 @@
       "showAll": "全部显示",
       "isolate": "仅此项",
       "title": "减速器装配"
-    }
+    },
+    "showAll": "显示全部零件",
+    "show": "显示 {name}",
+    "hide": "隐藏 {name}",
+    "stageShort": "第 {n} 级"
   }
 }

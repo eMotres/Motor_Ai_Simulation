@@ -26,3 +26,13 @@ def test_a_patch_of_only_degenerate_triangles_adds_nothing():
     assert len(p) == 3 and idx.tolist() == [0, 1, 2]
     with pytest.raises(step_glb.StepConversionError):
         step_glb.merge_faces([(pos, np.array([(0, 1, 2)]))])
+
+
+def test_a_corner_only_a_dropped_triangle_used_does_not_widen_the_declared_box():
+    # the real case: a bearing's face had a sliver triangle whose far corner stayed in the buffer (box moved 0.52 mm in the packed copy)
+    pos = np.array([(0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 9), (0, 0, 9)], dtype="float32")        # 3 and 4 are one place, used by one bad triangle
+    p, n, idx = step_glb.merge_faces([(pos, np.array([(0, 1, 2), (3, 4, 2)]))])
+    assert len(p) == 3 and p[:, 2].max() == 0 and idx.tolist() == [0, 1, 2] and len(n) == 3
+    whole = np.array([(0, 0, 0), (1, 0, 0), (0, 1, 0), (1, 1, 0)], dtype="float32")             # every vertex used: nothing is reordered
+    q, _n, qi = step_glb.merge_faces([(whole, np.array([(0, 1, 2), (1, 3, 2)]))])
+    assert (q == whole).all() and qi.tolist() == [0, 1, 2, 1, 3, 2]

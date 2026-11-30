@@ -157,6 +157,13 @@ def merge_faces(patches: list[tuple["object", "object"]]):
         tri = tri[~(same(0, 1) | same(1, 2) | same(0, 2))]
         if len(tri) == 0:
             continue
+        # the corners only a dropped triangle used would stay in the vertex buffer: they widen the box the file declares (its accessor min /
+        # max) and the packer drops them, so the packed box then "moved".  Keep only what is drawn; a patch that uses every vertex is untouched.
+        used = np.zeros(len(pos), dtype=bool)
+        used[tri.reshape(-1)] = True
+        if not used.all():
+            tri = (np.cumsum(used) - 1)[tri]
+            pos = pos[used]
         pos_l.append(pos)
         nrm_l.append(smooth_normals(pos, tri))
         idx_l.append((tri + base).reshape(-1).astype("uint32"))

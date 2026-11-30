@@ -355,7 +355,9 @@
     "auditTrail": "Audit Trail",
     "bankNotice": "Never store bank account numbers or SWIFT details. These are internal and kept separate.",
     "colAgreement": "Agreement",
-    "agreementNotInstalled": "Agreement: text not installed (users are not asked to accept it yet)."
+    "agreementNotInstalled": "Agreement: text not installed (users are not asked to accept it yet).",
+    "needsReview": "Needs review",
+    "needsReviewTip": "Added from the order of production {production} by {by}. Check, complete or merge it."
   },
   "live": {
     "title": "Now on the site",

@@ -4,11 +4,11 @@
  * writes the supplier and the order date into the procurement rows.  There is no price anywhere in it.
  */
 import React, { useEffect, useState } from 'react';
-import { Alert, Box, Button, MenuItem, Paper, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from '@mui/material';
+import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Paper, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import HelpTip from '../../../components/common/HelpTip';
 import { productionApi } from '../api';
-import type { BomRow, OrderSummary, Part, ProdCtx, SupplierRec } from '../types';
+import type { BomRow, OrderSummary, Part, ProdCtx, SupplierForm, SupplierRec } from '../types';
 
 export const defaultQty = (row: BomRow, orderQuantity: number, tooling: boolean): number =>
   tooling ? Math.max(0, row.qty_per_motor) : (row.order_total || Math.max(0, row.qty_per_motor) * Math.max(0, orderQuantity));
@@ -22,6 +22,17 @@ const BomOrder: React.FC<{ ctx: ProdCtx; parts: Part[]; rows: BomRow[]; picked: 
     const [busy, setBusy] = useState(false);
     const [err, setErr] = useState<string | null>(null);
     const [made, setMade] = useState<OrderSummary | null>(null);
+    const [adding, setAdding] = useState(false);
+    const [form, setForm] = useState<SupplierForm>({ legal_name: '', role: 'supplier' });
+    const reloadSuppliers = () => productionApi.suppliers(ctx.die, ctx.config).then(setSuppliers);
+    const saveSupplier = async () => {
+      setBusy(true); setErr(null);
+      try {
+        const r = await productionApi.addSupplier(ctx.die, ctx.config, form);
+        await reloadSuppliers();
+        setSupplier(r.supplier.id); setAdding(false); setForm({ legal_name: '', role: 'supplier' });
+      } catch (e) { setErr(t('failed', { reason: e instanceof Error ? e.message : String(e) })); } finally { setBusy(false); }
+    };
     const [day, setDay] = useState('');
     const tooling = ctx.list === 'tooling';
     useEffect(() => { void productionApi.suppliers(ctx.die, ctx.config).then(setSuppliers).catch((e) => setErr(String(e))); }, [ctx.die, ctx.config]);
@@ -46,9 +57,37 @@ const BomOrder: React.FC<{ ctx: ProdCtx; parts: Part[]; rows: BomRow[]; picked: 
             <MenuItem value="">—</MenuItem>
             {suppliers.map((s) => <MenuItem key={s.id} value={s.id}>{s.name}</MenuItem>)}
           </TextField>
+          {!made && <Button size="small" sx={{ textTransform: 'none' }} data-testid="order-add-supplier" onClick={() => setAdding(true)}>{t('order.addSupplier')}</Button>}
+          {!made && suppliers.find((s) => s.id === supplier)?.own && (
+            <Button size="small" sx={{ textTransform: 'none' }} data-testid="order-remove-supplier" title={t('order.removeSupplierTip')}
+              onClick={() => run(async () => { setSuppliers(await productionApi.removeSupplier(ctx.die, ctx.config, supplier)); setSupplier(''); })}>{t('order.removeSupplier')}</Button>
+          )}
           {!made && <Button size="small" variant="contained" disabled={!valid || busy} sx={{ textTransform: 'none' }} data-testid="order-make" onClick={() => void make()}>{t('order.make')}</Button>}
         </Box>
         {err && <Alert severity="error" sx={{ fontSize: 12.5 }}>{err}</Alert>}
+        <Dialog open={adding} onClose={busy ? undefined : () => setAdding(false)} maxWidth="xs" fullWidth>
+          <DialogTitle sx={{ fontSize: 15 }}>{t('order.addSupplier')}</DialogTitle>
+          <DialogContent sx={{ display: 'flex', flexDirection: 'column', gap: 1.25, pt: 1 }}>
+            <TextField size="small" required label={t('order.f.legal')} value={form.legal_name} onChange={(e) => setForm({ ...form, legal_name: e.target.value })} inputProps={{ maxLength: 120, 'data-testid': 'supplier-legal' }} />
+            <TextField size="small" label={t('order.f.local')} value={form.local_name ?? ''} onChange={(e) => setForm({ ...form, local_name: e.target.value })} inputProps={{ maxLength: 120 }} />
+            <TextField select size="small" label={t('order.f.role')} value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value as SupplierForm['role'] })}>
+              <MenuItem value="supplier">{t('order.f.roleSupplier')}</MenuItem>
+              <MenuItem value="oem_producer">{t('order.f.roleOem')}</MenuItem>
+            </TextField>
+            <Box sx={{ display: 'flex', gap: 1 }}>
+              <TextField size="small" label={t('order.f.country')} value={form.country ?? ''} onChange={(e) => setForm({ ...form, country: e.target.value })} inputProps={{ maxLength: 2 }} sx={{ width: 90 }} />
+              <TextField size="small" label={t('order.f.city')} value={form.city ?? ''} onChange={(e) => setForm({ ...form, city: e.target.value })} inputProps={{ maxLength: 120 }} sx={{ flex: 1 }} />
+            </Box>
+            <TextField size="small" label={t('order.f.contact')} value={form.contact_person ?? ''} onChange={(e) => setForm({ ...form, contact_person: e.target.value })} inputProps={{ maxLength: 120 }} />
+            <TextField size="small" label={t('order.f.email')} value={form.email ?? ''} onChange={(e) => setForm({ ...form, email: e.target.value })} inputProps={{ maxLength: 120 }} />
+            <TextField size="small" label={t('order.f.phone')} value={form.phone ?? ''} onChange={(e) => setForm({ ...form, phone: e.target.value })} inputProps={{ maxLength: 120 }} />
+            <Typography sx={{ fontSize: 12, color: 'var(--text-3)' }}>{t('order.addSupplierNote')}</Typography>
+          </DialogContent>
+          <DialogActions>
+            <Button size="small" disabled={busy} sx={{ textTransform: 'none' }} onClick={() => setAdding(false)}>{t('cancel')}</Button>
+            <Button size="small" variant="contained" disabled={busy || !form.legal_name.trim()} sx={{ textTransform: 'none' }} data-testid="supplier-save" onClick={() => void saveSupplier()}>{t('save')}</Button>
+          </DialogActions>
+        </Dialog>
         {lines.length === 0 && <Typography sx={{ fontSize: 12.5, color: 'var(--text-3)' }}>{t('order.nothingPicked')}</Typography>}
         {lines.length > 0 && (
           <Table size="small" sx={{ '& td, & th': { fontSize: 12.5, py: 0.4, borderColor: 'var(--line-soft)' } }}>

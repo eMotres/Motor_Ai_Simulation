@@ -324,3 +324,104 @@ def test_an_assembly_is_not_ordered_as_a_part(env):
     r = order(env, ["pt_misc"])
     assert r.status_code == 422 and r.json()["detail"]["code"] == "assembly_part"
     assert env["client"].get(f"{URL}/categories", headers=env["engineer"]).json()["parts"]["pt_misc"]["assembly"] is True
+
+
+# ── the editor adds the manufacturer she orders from ─────────────────────────
+
+FORM = {"legal_name": "New Machining Co", "local_name": "新加工有限公司", "country": "CN", "city": "Shenzhen", "contact_person": "A. Contact",
+        "email": "contact@example.com", "phone": "+86 0", "role": "supplier"}
+
+
+def add(env, who="engineer", **over):
+    return env["client"].post(f"{URL}/order/suppliers", headers=env[who], json={**FORM, **over})
+
+
+def tied_names(env, who="engineer", url=URL):
+    return sorted(x["name"] for x in env["client"].get(f"{url}/order/suppliers", headers=env[who]).json()["suppliers"])
+
+
+def test_a_non_admin_editor_adds_a_manufacturer_tied_to_this_production_only(env):
+    from motor_ai_sim.directory import service
+    other = "L20"
+    c = env["client"]
+    assert c.post(f"/api/admin/production/{DIE}/{other}", headers=env["admin"], json={"title": {"en": "Other", "zh": "其他", "src_lang": "en"}, "order_quantity": 1,
+                  "members": [{"email": ENGINEER, "role": "engineer"}]}).status_code in (200, 201)
+    r = add(env)
+    assert r.status_code == 200 and r.json()["created"] is True
+    sup = r.json()["supplier"]
+    assert set(sup) == {"id", "name", "roles"} and sup["name"] == "New Machining Co" and sup["roles"] == ["supplier"]
+    assert "New Machining Co" in tied_names(env)
+    assert "New Machining Co" not in tied_names(env, url=f"/api/production/{DIE}/{other}")           # tied to this production only
+    company = next(x for x in service.list_companies() if x["id"] == sup["id"])
+    assert company["needs_review"] is True and company["created_via"] == "production_order" and company["created_by"] == ENGINEER
+    assert company["production"] == f"{DIE}/{CONFIG}" and company["roles"] == ["supplier"] and "Contact: A. Contact, contact@example.com" in company["notes"]
+    assert order(env, ["pt_shaft"], supplier=sup["id"]).status_code == 200                              # she can order from it at once
+    audit = [json.loads(x) for x in store.audit_path(DIE, CONFIG).read_text().splitlines()]
+    assert [a for a in audit if a["entity"] == "order_supplier" and a["entity_id"] == sup["id"] and a["snapshot"]["created"]]
+    assert [a for a in service.store.read_audit(limit=50) if a["action"] == "company.created" and a["target_id"] == sup["id"]]
+
+
+def test_an_exact_duplicate_is_tied_not_copied_and_the_answer_is_minimal(env):
+    from motor_ai_sim.directory import service
+    before = len(service.list_companies())
+    r = add(env, legal_name="  generic   MACHINING ltd ", local_name="")
+    assert r.status_code == 200 and r.json() == {"supplier": {"id": env["supplier"], "name": "generic MACHINING ltd", "roles": ["supplier"]}, "created": False}
+    assert set(r.json()["supplier"]) == {"id", "name", "roles"} and r.json()["created"] is False
+    assert len(service.list_companies()) == before                                                      # no copy
+    # a company tied to nothing yet becomes tied (the untied foundry), by the exact name only
+    assert "Untied Foundry Ltd" not in tied_names(env)
+    assert add(env, legal_name="untied foundry ltd").status_code == 200 and "Untied Foundry Ltd" in tied_names(env)
+    # no fuzzy answers: a near name creates a new company, never a "did you mean"
+    near = add(env, legal_name="Untied Foundry Ltd.")
+    assert near.status_code == 200 and near.json()["created"] is True and "similar" not in json.dumps(near.json()).lower()
+
+
+def test_an_existing_company_without_the_role_is_refused_generically_and_unchanged(env):
+    from motor_ai_sim.directory import service
+    r = add(env, legal_name="Generic Customer Ltd", local_name="")
+    assert r.status_code == 422 and r.json()["detail"]["code"] == "not_enabled"
+    assert "administrator" in r.json()["detail"]["message"] and "Customer" not in r.json()["detail"]["message"]
+    assert next(x for x in service.list_companies() if x["id"] == env["customer_company"])["roles"] == ["customer"]
+    assert "Generic Customer Ltd" not in tied_names(env)
+
+
+def test_the_form_is_validated_like_the_directory(env):
+    for over in ({"legal_name": ""}, {"legal_name": "  "}, {"role": "customer"}, {"iban": "DE89370400440532013000"}, {"notes": "IBAN: DE89370400440532013000"},
+                 {"contact_person": "bank account no: 123"}):
+        assert add(env, **over).status_code == 422, over
+    assert env["client"].post(f"{URL}/order/suppliers", headers=env["engineer"], json=[1]).status_code == 422
+    long = add(env, legal_name="X" * 500).json()
+    assert len(long["supplier"]["name"]) == 120                                                         # the length limit
+
+
+def test_the_daily_cap_applies_to_non_admins_only(env):
+    for i in range(10):
+        assert add(env, legal_name="Cap Co %d" % i, local_name="").status_code == 200
+    r = add(env, legal_name="Cap Co 11", local_name="")
+    assert r.status_code == 429 and r.json()["detail"]["code"] == "daily_cap"
+    assert add(env, who="admin", legal_name="Admin Co", local_name="").status_code == 200
+    assert add(env, legal_name="Cap Co 0", local_name="").status_code == 200                           # a tie is not a creation
+
+
+def test_role_matrix_for_adding_and_the_admin_list_is_unchanged(env):
+    c = env["client"]
+    assert add(env, who="oem_nda").status_code == 403 and add(env, who="oem_no_nda").status_code == 403
+    assert add(env, who="non_member").status_code == 404
+    assert add(env, who="customer_eng", legal_name="Customer Side Co", local_name="").status_code == 200     # same check as the other order routes (owner question)
+    assert "Customer Side Co" in tied_names(env, "admin")                                                  # the admin sees everything, including it
+    assert c.delete(f"{URL}/order/suppliers/x", headers=env["oem_nda"]).status_code == 403
+
+
+def test_an_editor_can_untie_a_company_and_an_order_made_keeps_its_supplier(env):
+    from motor_ai_sim.directory import service
+    c, h = env["client"], env["engineer"]
+    sup = add(env).json()["supplier"]
+    o = order(env, ["pt_shaft"], supplier=sup["id"]).json()["order"]
+    r = c.delete(f"{URL}/order/suppliers/{sup['id']}", headers=h)
+    assert r.status_code == 200 and "New Machining Co" not in [x["name"] for x in r.json()["suppliers"]]
+    assert "New Machining Co" not in tied_names(env)
+    assert any(x["id"] == sup["id"] for x in service.list_companies())                                       # the Directory record stays
+    assert c.get(f"{URL}/orders/{o['id']}", headers=h).json()["supplier"]["id"] == sup["id"]               # the order keeps it
+    assert c.delete(f"{URL}/order/suppliers/{sup['id']}", headers=h).status_code == 404
+    assert c.delete(f"{URL}/order/suppliers/{env['supplier']}", headers=h).status_code == 404               # tied by procurement, not in the own list
+    assert order(env, ["pt_shaft"], supplier=sup["id"]).status_code == 422

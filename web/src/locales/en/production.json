@@ -1018,6 +1018,22 @@
     "placedTip": "Writes the manufacturer and the date into the ordering status of the ordered parts.",
     "placedDone": "Order placed on {day}.",
     "discard": "Discard order",
-    "discardTip": "Marks the order and its draft PO cancelled (nothing is deleted)."
+    "discardTip": "Marks the order and its draft PO cancelled (nothing is deleted).",
+    "addSupplier": "+ Add manufacturer",
+    "removeSupplier": "Remove from this production",
+    "removeSupplierTip": "The company leaves this production's list; the Directory record stays and orders already made keep it.",
+    "addSupplierNote": "The company is saved in the Directory for the administrators to review, and is added to this production's list. A company that already exists under exactly this name is added instead of copied.",
+    "f": {
+      "legal": "Legal name",
+      "local": "Local / Chinese name",
+      "role": "Role",
+      "roleSupplier": "Supplier",
+      "roleOem": "Manufacturer (OEM producer)",
+      "country": "Country",
+      "city": "City",
+      "contact": "Contact person",
+      "email": "E-mail",
+      "phone": "Phone"
+    }
   }
 }

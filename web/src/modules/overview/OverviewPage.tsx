@@ -9,8 +9,8 @@ import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import { useTranslation } from 'react-i18next';
 import HelpTip from '../../components/common/HelpTip';
-import { DisplayStateControl, DisplayStateFilter } from '../../components/common/DisplayStateControl';
-import { DISPLAY_FILTERS, filterCounts, type DisplayFilter, type DisplayState } from '../../lib/displayState';
+import { DisplayStateRowControl, DisplayStateFilter } from '../../components/common/DisplayStateControl';
+import { filterCounts, type DisplayFilter, type DisplayState } from '../../lib/displayState';
 import { displayStateApi } from '../../lib/displayStateApi';
 import { dieArchiveApi, type ArchivedDie } from '../../lib/dieArchiveApi';
 import { ConfirmDialog, type ConfirmState } from '../../components/common/PromptDialogs';
@@ -49,7 +49,7 @@ const OverviewPage: React.FC = () => {
   const [err, setErr] = useState('');
   const [loading, setLoading] = useState(true);
   const [view, setView] = useRememberedView<View>('overview.view', 'tree', oneOf(VIEWS));
-  const [filter, setFilter] = useRememberedView<DisplayFilter>('overview.displayFilter', 'active', oneOf(DISPLAY_FILTERS));
+  const [filter, setFilter] = useState<DisplayFilter>('active');        // never remembered: a list opens on Active after a look at the archive
   const [reviewAnchor, setReviewAnchor] = useState<HTMLElement | null>(null);
   const [askConfirm, setAskConfirm] = useState<ConfirmState | null>(null);
   const [oq, setOq] = useState<OqCount | null>(null);
@@ -264,7 +264,7 @@ const OverviewPage: React.FC = () => {
                     return prods.length ? prods.map(productionChip) : DASH;
                   })()}</TableCell>
                   <TableCell align="right" sx={{ color: 'var(--text-3)', whiteSpace: 'nowrap' }}>{(p.updated_at || '').slice(0, 10)}</TableCell>
-                  <TableCell><DisplayStateControl rec={p.display} onChange={(next, reason) => setProjectState(p, next, reason)} /></TableCell>
+                  <TableCell><DisplayStateRowControl rec={p.display} onChange={(next, reason) => setProjectState(p, next, reason)} /></TableCell>
                 </TableRow>
               ))}
             </TableBody>

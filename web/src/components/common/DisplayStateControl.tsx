@@ -118,3 +118,22 @@ export const DisplayStateMenu: React.FC<{ rec?: DisplayStateRec; busy?: boolean;
     </>
   );
 };
+
+/** What a LIST ROW (and a page header) shows of the state (owner 2026-11-30: the three-button switch beside the name took clicks meant for the row - twice a production
+ *  went to Archived by mistake): a quiet label for Parked / Archived, nothing for Active, and the "..." menu whose pick opens the confirmation with the reason.  A click
+ *  anywhere in it never opens the row. */
+export const DisplayStateRowControl: React.FC<{ rec?: DisplayStateRec; busy?: boolean; onChange: (state: DisplayState, reason: string) => Promise<void> | void }> = ({ rec, busy, onChange }) => {
+  const { t } = useTranslation('common');
+  const state = rec?.state ?? 'active';
+  const stop = (e: React.SyntheticEvent) => e.stopPropagation();
+  return (
+    <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5, ml: 0.5 }} onClick={stop} onKeyDown={stop} data-testid="display-state-row">
+      {state !== 'active' && (
+        <Tooltip title={rec?.explicit ? t('displayState.setTip', { by: rec.by || '—', at: (rec.at || '').slice(0, 10), reason: rec.reason || '—' }) : t('displayState.defaultTip')}>
+          <Chip size="small" label={t(`displayState.${state}`)} data-testid="display-state-label" sx={{ height: 18, fontSize: 10.5 }} />
+        </Tooltip>
+      )}
+      <DisplayStateMenu rec={rec} busy={busy} onChange={onChange} />
+    </Box>
+  );
+};

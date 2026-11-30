@@ -19,11 +19,9 @@ import { productionCardMotor } from '../../../lib/cardMotor';
 import { useUnreadCounts } from '../../../lib/useUnreadMessages';
 import type { Production } from '../types';
 import { NARROW } from '../../../lib/narrowLayout';
-import { DisplayStateControl, DisplayStateFilter, WokeBadge } from '../../../components/common/DisplayStateControl';
-import { activityAfter, DISPLAY_FILTERS, filterCounts, filterRows, productionStateKey, stateOf, type DisplayFilter, type DisplayState } from '../../../lib/displayState';
+import { DisplayStateRowControl, DisplayStateFilter, WokeBadge } from '../../../components/common/DisplayStateControl';
+import { activityAfter, filterCounts, filterRows, productionStateKey, stateOf, type DisplayFilter, type DisplayState } from '../../../lib/displayState';
 import { displayStateApi, useDisplayStates } from '../../../lib/displayStateApi';
-import { useRememberedView } from '../../../lib/useRememberedView';
-import { oneOf } from '../../../lib/viewMemory';
 
 const ProductionListPage: React.FC<{ onOpen: (p: Production) => void }> = ({ onOpen }) => {
   const { t } = useTranslation('production');
@@ -45,7 +43,7 @@ const ProductionListPage: React.FC<{ onOpen: (p: Production) => void }> = ({ onO
   const unreadOf = (p: Production) => unreadFor(unreadCounts, 'productions', productionUnreadKey(p.die, p.config), p.unread_messages);
   // Active / Parked / Archived (owner 2026-11-16): staff only; the factory's list stays exactly as before
   const { states: displayStates, reload: reloadDisplayStates } = useDisplayStates(isAdmin || accountRole === 'engineer');
-  const [displayFilter, setDisplayFilter] = useRememberedView<DisplayFilter>('production.displayFilter', 'active', oneOf(DISPLAY_FILTERS));
+  const [displayFilter, setDisplayFilter] = useState<DisplayFilter>('active');        // never remembered: a list opens on Active after a look at the archive
   const stateKey = (p: Production) => productionStateKey(p.die, p.config);
   const prodState = (p: Production) => stateOf(displayStates?.productions, stateKey(p));
   const prodWoke = (p: Production) => activityAfter(displayStates?.productions[stateKey(p)], [p.updated_at], unreadOf(p));
@@ -55,7 +53,7 @@ const ProductionListPage: React.FC<{ onOpen: (p: Production) => void }> = ({ onO
   };
   const shown = items && displayStates ? filterRows(items, displayFilter, prodState) : items;
   const stateExtra = (p: Production) => displayStates
-    ? <><WokeBadge show={prodWoke(p)} /><Box component="span" sx={{ ml: 1 }}><DisplayStateControl rec={displayStates.productions[stateKey(p)]} onChange={(next, reason) => setProdState(p, next, reason)} /></Box></>
+    ? <><WokeBadge show={prodWoke(p)} /><Box component="span" sx={{ ml: 1 }}><DisplayStateRowControl rec={displayStates.productions[stateKey(p)]} onChange={(next, reason) => setProdState(p, next, reason)} /></Box></>
     : null;
 
   return (

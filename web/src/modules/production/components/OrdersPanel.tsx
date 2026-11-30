@@ -10,6 +10,7 @@ import {
 } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import HelpTip from '../../../components/common/HelpTip';
+import { todayLocal } from '../../../lib/today';
 import NestingPreview from './NestingPreview';
 import { productionApi } from '../api';
 import type { NestingSettings, OrderDetail, OrderLine, OrderStatus, OrderSummary, ProdCtx, SupplierRec } from '../types';
@@ -87,7 +88,8 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
   const [notes, setNotes] = useState('');
   const [recv, setRecv] = useState<Record<string, string>>({});
   const [dialog, setDialog] = useState<null | 'ordered' | 'paid' | 'cancel'>(null);
-  const [day, setDay] = useState('');
+  const [day, setDay] = useState(() => todayLocal());          // "when it happened" dates open on today's local day (editable)
+  const [recvDay, setRecvDay] = useState(() => todayLocal());     // the day of a receipt
   const [reference, setReference] = useState('');
   const [reason, setReason] = useState('');
   const [proof, setProof] = useState('');
@@ -151,13 +153,14 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
             {suppliers.map((s) => <MenuItem key={s.id} value={s.id}>{s.name}</MenuItem>)}
           </TextField>
           <Button size="small" variant="outlined" disabled={busy} sx={btn} data-testid="order-save-lines" onClick={() => void saveLines()}>{t('orders.saveLines')}</Button>
-          <Button size="small" variant="contained" disabled={busy} sx={btn} data-testid="order-mark-ordered" onClick={() => { setDay(''); setDialog('ordered'); }}>{t('orders.markOrdered')}</Button>
+          <Button size="small" variant="contained" disabled={busy} sx={btn} data-testid="order-mark-ordered" onClick={() => { setDay(todayLocal()); setDialog('ordered'); }}>{t('orders.markOrdered')}</Button>
           <Button size="small" color="warning" disabled={busy} sx={btn} data-testid="order-delete"
             onClick={() => { if (window.confirm(t('orders.deleteConfirm', { number: order.number }))) void run(() => productionApi.deleteOrder(ctx.die, ctx.config, id), true); }}>{t('orders.delete')}</Button>
         </>}
-        {order.status === 'ordered' && <Button size="small" variant="contained" disabled={busy} sx={btn} data-testid="order-mark-paid" onClick={() => { setDay(''); setReference(''); setProof(''); setDialog('paid'); }}>{t('orders.markPaid')}</Button>}
+        {order.status === 'ordered' && <Button size="small" variant="contained" disabled={busy} sx={btn} data-testid="order-mark-paid" onClick={() => { setDay(todayLocal()); setReference(''); setProof(''); setDialog('paid'); }}>{t('orders.markPaid')}</Button>}
         {(draft || open) && <Button size="small" color="warning" variant="outlined" disabled={busy} sx={btn} data-testid="order-cancel" onClick={() => { setReason(''); setDialog('cancel'); }}>{t('orders.cancel')}</Button>}
         {!draft && <Typography sx={{ fontSize: 12, color: 'var(--text-3)' }}>{t('orders.motorsShown', { n: order.motors })}</Typography>}
+        {open && <TextField size="small" type="date" label={t('orders.receivedOn')} value={recvDay} onChange={(e) => setRecvDay(e.target.value)} InputLabelProps={{ shrink: true }} sx={{ width: 160 }} inputProps={{ 'data-testid': 'order-received-on' }} />}
       </Box>
       <Paper variant="outlined" sx={{ bgcolor: 'var(--panel-2)', overflow: 'auto' }}>
         <Table size="small" sx={{ '& td, & th': { fontSize: 12.5, borderColor: 'var(--line-soft)', py: 0.4 } }}>
@@ -186,7 +189,7 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
                     {l.received < l.qty && <>
                       <TextField size="small" placeholder="+" value={recv[l.part_id] ?? ''} onChange={(e) => setRecv({ ...recv, [l.part_id]: e.target.value })} sx={{ width: 64 }} inputProps={{ 'aria-label': t('orders.receiveQty') }} />
                       <Button size="small" sx={{ ...btn, minWidth: 0 }} disabled={busy || !Number(recv[l.part_id])} data-testid="order-receive"
-                        onClick={() => void run(async () => { await productionApi.receiveOrder(ctx.die, ctx.config, id, { part_id: l.part_id, qty: Number(recv[l.part_id]) }); setRecv({ ...recv, [l.part_id]: '' }); })}>{t('orders.receive')}</Button>
+                        onClick={() => void run(async () => { await productionApi.receiveOrder(ctx.die, ctx.config, id, { part_id: l.part_id, qty: Number(recv[l.part_id]), ...(recvDay ? { date: recvDay } : {}) }); setRecv({ ...recv, [l.part_id]: '' }); })}>{t('orders.receive')}</Button>
                     </>}
                   </Box>
                 </TableCell>}

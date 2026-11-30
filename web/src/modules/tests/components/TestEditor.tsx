@@ -1,6 +1,7 @@
 /** Add / edit one test (Tests section).  Every input is validated by the server (a 422 names the field); the pasted rows are
  *  parsed here first so a bad line is shown before anything is sent.  One short label per field, the rest in tooltips. */
 import React, { useMemo, useState } from 'react';
+import { todayLocal } from '../../../lib/today';
 import {
   Alert, Box, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle, ListItemText, MenuItem, Select, Stack,
   TextField, Tooltip, Typography,
@@ -46,7 +47,7 @@ export const TestEditor: React.FC<{
   const r = record ?? null;
   const c = r?.conditions ?? {};
   const [f, setF] = useState<Record<string, string>>(() => ({
-    date: r?.date ?? new Date().toISOString().slice(0, 10), title: str(r?.title), operator: str(r?.operator),
+    date: r?.date ?? todayLocal(), title: str(r?.title), operator: str(r?.operator),
     instrument: str(r?.instrument), profile: str(r?.profile), note: str(r?.note), noteInternal: str(r?.note_internal),
     ambient: str(c.ambient_c), humidity: str(c.humidity_pct), state: str(c.state), rotor: c.rotor ?? 'in',
     magnetTemp: str(c.magnet_temp_c), leadsLength: str(r?.leads?.length_mm), leadsAwg: str(r?.leads?.awg),

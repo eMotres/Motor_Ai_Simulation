@@ -7,6 +7,7 @@ import React, { useEffect, useState } from 'react';
 import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Paper, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import HelpTip from '../../../components/common/HelpTip';
+import { todayLocal } from '../../../lib/today';
 import { productionApi } from '../api';
 import { orderReason, preselectSupplier } from '../orderReadiness';
 import type { BomRow, OrderSummary, Part, ProdCtx, SupplierForm, SupplierRec } from '../types';
@@ -37,7 +38,7 @@ const BomOrder: React.FC<{ ctx: ProdCtx; parts: Part[]; rows: BomRow[]; picked: 
         setSupplier(r.supplier.id); setAdding(false); setForm({ legal_name: '', role: 'supplier' });
       } catch (e) { setErr(t('failed', { reason: e instanceof Error ? e.message : String(e) })); } finally { setBusy(false); }
     };
-    const [day, setDay] = useState('');
+    const [day, setDay] = useState(() => todayLocal());           // "order placed on": today's local day, editable
     const tooling = ctx.list === 'tooling';
     useEffect(() => {
       void productionApi.suppliers(ctx.die, ctx.config).then((list) => { setSuppliers(list); setSupplier((cur) => preselectSupplier(list, cur)); })

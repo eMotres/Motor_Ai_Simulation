@@ -845,6 +845,15 @@ export function currentPdfDrawings<D extends { file_id: string; name?: string; k
   return drawings.filter((d) => d.kind === 'pdf' && !old.has(d.file_id) && !/^\[superseded/i.test(d.name ?? ''));
 }
 
+/** The file id of the part's own STEP when it is current (not the file of a superseded document), else null: only then the opened BOM row shows
+ *  the part's own 3-D view.  No STEP, no viewer. */
+export function currentPartStepId(part: { optional_step?: { file_id?: string } | null }, documents: readonly { file_id: string; name?: string; status?: string }[] = []): string | null {
+  const id = part.optional_step?.file_id;
+  if (!id) return null;
+  const old = documents.some((d) => d.file_id === id && (d.status === 'superseded' || /^\[superseded/i.test(d.name ?? '')));
+  return old ? null : id;
+}
+
 /** One line per recipient of a published alert: who, role and what happened to the mail. */
 export function alertSummary(alert: { recipients: ReadonlyArray<{ mail: string }> } | undefined): { total: number; sent: number; failed: number; notConfigured: number } {
   const rec = alert?.recipients ?? [];

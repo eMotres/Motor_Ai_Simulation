@@ -613,3 +613,11 @@ test('currentPdfDrawings: only the part\'s current PDFs, never a superseded or a
   assert.deepEqual(H.currentPdfDrawings([{ file_id: 'b', name: 'p.png', kind: 'png' }], []), []);       // no PDF: nothing new
   assert.deepEqual(H.currentPdfDrawings(d).map((x) => x.file_id), ['a', 'c']);
 });
+
+test('currentPartStepId: the part\'s own current STEP, else none (a row without a STEP shows no viewer)', () => {
+  assert.equal(H.currentPartStepId({ optional_step: { file_id: 's1' } }, []), 's1');
+  assert.equal(H.currentPartStepId({ optional_step: null }, []), null);
+  assert.equal(H.currentPartStepId({}, []), null);
+  assert.equal(H.currentPartStepId({ optional_step: { file_id: 's1' } }, [{ file_id: 's1', name: 'x.step', status: 'superseded' }]), null);
+  assert.equal(H.currentPartStepId({ optional_step: { file_id: 's1' } }, [{ file_id: 's1', name: '[superseded] x.step' }]), null);
+});

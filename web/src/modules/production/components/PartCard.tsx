@@ -24,7 +24,8 @@ import BilingualText, { BilingualInput, useContentLang } from './BilingualText';
 import PartName from './PartName';
 import { downloadFile, fileObjectUrl, openFileInNewWindow, productionApi } from '../api';
 import { DocPreview } from './FilePreview';
-import { canEditProcurement, currentPdfDrawings, DEFAULT_CURRENCY, displayText, formatMoney, formatReceiptTime, getStatusColor, makeBilingual, partFamilies } from '../helpers';
+import PartStepView from './PartStepView';
+import { canEditProcurement, currentPartStepId, currentPdfDrawings, DEFAULT_CURRENCY, displayText, formatMoney, formatReceiptTime, getStatusColor, makeBilingual, partFamilies } from '../helpers';
 import type {
   CostRow,
   DocumentRec,
@@ -135,6 +136,8 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
   const ui = useContentLang();
   const [editing, setEditing] = useState(false);
   const [pdfError, setPdfError] = useState<string | null>(null);
+  const pdfDrawings = currentPdfDrawings(part.drawing_files, documents);
+  const ownStepId = currentPartStepId(part, documents);
   const [name, setName] = useState('');
   const [desc, setDesc] = useState('');
   const [lang, setLang] = useState<Lang>(ui);
@@ -756,12 +759,17 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
 
       {/* the current PDF drawings of THIS part, opened under the buttons (owner 2026-11-30); they load when the row is opened, nothing for a closed row.
           The same file route as the download: who may not download a drawing gets no preview either (the error line shows the server's answer). */}
-      {currentPdfDrawings(part.drawing_files, documents).length > 0 && (
-        <Box data-testid="part-pdf-previews" sx={{ display: 'flex', flexDirection: 'column', gap: 1, mb: 1.5 }}>
-          {currentPdfDrawings(part.drawing_files, documents).map((d) => (
-            <DocPreview key={d.file_id} ctx={ctx} doc={{ file_id: d.file_id, name: d.name || t('parts.download') }} onError={setPdfError} />
-          ))}
-          {pdfError && <Typography role="alert" sx={{ fontSize: 11, color: '#f87171' }}>{t('failed', { reason: pdfError })}</Typography>}
+      {(pdfDrawings.length > 0 || ownStepId) && (
+        <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: pdfDrawings.length > 0 && ownStepId ? 'minmax(0, 1fr) minmax(0, 1fr)' : '1fr' }, gap: 1.5, mb: 1.5, alignItems: 'start' }}>
+          {pdfDrawings.length > 0 && (
+            <Box data-testid="part-pdf-previews" sx={{ display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 }}>
+              {pdfDrawings.map((d) => (
+                <DocPreview key={d.file_id} ctx={ctx} doc={{ file_id: d.file_id, name: d.name || t('parts.download') }} onError={setPdfError} />
+              ))}
+              {pdfError && <Typography role="alert" sx={{ fontSize: 11, color: '#f87171' }}>{t('failed', { reason: pdfError })}</Typography>}
+            </Box>
+          )}
+          {ownStepId && <PartStepView ctx={ctx} fileId={ownStepId} title={part.name.en || part.name.zh || part.id} />}
         </Box>
       )}
 

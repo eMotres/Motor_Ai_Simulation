@@ -250,7 +250,7 @@ def normalize_part(raw: dict, part_id: Optional[str] = None) -> dict:
     if parent_id == pid:
         parent_id = None
 
-    return {
+    out = {
         "id": pid,
         "name": normalize_bilingual(raw.get("name")),
         "kind": str(raw.get("kind")) if str(raw.get("kind")) in PART_KINDS else "made",
@@ -265,6 +265,27 @@ def normalize_part(raw: dict, part_id: Optional[str] = None) -> dict:
         "revision": str(raw.get("revision") or "1.0"),
         "parent_id": parent_id,
     }
+    from motor_ai_sim.production import categories
+    category = categories.normalize(raw.get("category"))
+    if category:                                       # only a chosen category is stored: a part without one stays as it was (bit-identical)
+        out["category"] = category
+    coating = _text_pair(raw.get("coating"))
+    if coating:                                        # a coating and a magnetisation direction exist only when somebody wrote one
+        out["coating"] = coating
+    magnetisation = str(raw.get("magnetisation") or "").strip()[:200]
+    if magnetisation:
+        out["magnetisation"] = magnetisation
+    return out
+
+
+def _text_pair(raw) -> Optional[dict]:
+    """``{"en", "zh"}`` of a short free text (a coating), or None when both are empty."""
+    if isinstance(raw, str):
+        raw = {"en": raw, "zh": ""}
+    if not isinstance(raw, dict):
+        return None
+    pair = {"en": str(raw.get("en") or "").strip()[:200], "zh": str(raw.get("zh") or "").strip()[:200]}
+    return pair if pair["en"] or pair["zh"] else None
 
 
 DEFAULT_SUBASSEMBLIES = [

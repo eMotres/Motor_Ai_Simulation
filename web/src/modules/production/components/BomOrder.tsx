@@ -14,8 +14,8 @@ import type { BomRow, OrderSummary, Part, ProdCtx, SupplierForm, SupplierRec } f
 export const defaultQty = (row: BomRow, orderQuantity: number, tooling: boolean): number =>
   tooling ? Math.max(0, row.qty_per_motor) : (row.order_total || Math.max(0, row.qty_per_motor) * Math.max(0, orderQuantity));
 
-const BomOrder: React.FC<{ ctx: ProdCtx; parts: Part[]; rows: BomRow[]; picked: ReadonlySet<string>; orderQuantity: number; lang: 'en' | 'zh'; onUnpick: (id: string) => void; onDone: () => void; onOpenOrder?: (id: string) => void }> =
-  ({ ctx, parts, rows, picked, orderQuantity, lang, onUnpick, onDone, onOpenOrder }) => {
+const BomOrder: React.FC<{ ctx: ProdCtx; parts: Part[]; rows: BomRow[]; picked: ReadonlySet<string>; orderQuantity: number; lang: 'en' | 'zh'; onUnpick: (id: string) => void; onDone: () => void; onCreated?: (orderId: string) => void; onOpenOrder?: (id: string) => void }> =
+  ({ ctx, parts, rows, picked, orderQuantity, lang, onUnpick, onDone, onCreated, onOpenOrder }) => {
     const { t } = useTranslation('production');
     const [suppliers, setSuppliers] = useState<SupplierRec[]>([]);
     const [supplier, setSupplier] = useState('');
@@ -56,7 +56,7 @@ const BomOrder: React.FC<{ ctx: ProdCtx; parts: Part[]; rows: BomRow[]; picked: 
     const fail = (e: unknown) => setErr(t('failed', { reason: e instanceof Error ? e.message : String(e) }));
     const make = async () => {
       setBusy(true); setErr(null);
-      try { const created = await productionApi.makeOrder(ctx.die, ctx.config, supplier, lines.map((r) => ({ part_id: r.part_id, spares: sparesOf(r), ...(qty[r.part_id] !== undefined && Number(qty[r.part_id]) !== computed(r) ? { qty: Number(qty[r.part_id]) } : {}) })), ctx.list, tooling ? undefined : Number(motors)); setMade(created); onDone(); }       // the Orders tab count is read again
+      try { const created = await productionApi.makeOrder(ctx.die, ctx.config, supplier, lines.map((r) => ({ part_id: r.part_id, spares: sparesOf(r), ...(qty[r.part_id] !== undefined && Number(qty[r.part_id]) !== computed(r) ? { qty: Number(qty[r.part_id]) } : {}) })), ctx.list, tooling ? undefined : Number(motors)); setMade(created); onDone(); onCreated?.(created.id); }       // the Orders tab count is read again
       catch (e) { fail(e); } finally { setBusy(false); }
     };
     const run = (fn: () => Promise<unknown>) => { setErr(null); void fn().catch(fail); };
@@ -78,7 +78,7 @@ const BomOrder: React.FC<{ ctx: ProdCtx; parts: Part[]; rows: BomRow[]; picked: 
           {!tooling && <TextField size="small" label={t('orders.motors')} value={motors} onChange={(e) => { setMotors(e.target.value); setQty({}); }} disabled={!!made} error={!motorsOk} sx={{ width: 90 }} inputProps={{ 'data-testid': 'order-motors-new' }} />}
           {!made && (
             <span onClick={() => { if (!valid) setTried(true); }} style={{ display: 'inline-flex' }}>
-              <Button size="small" variant="contained" disabled={!valid || busy} sx={{ textTransform: 'none' }} data-testid="order-make" onClick={() => void make()}>{t('order.make')}</Button>
+              <Button variant="contained" disabled={!valid || busy} sx={{ textTransform: 'none', fontWeight: 700, px: 2.5 }} data-testid="order-make" onClick={() => void make()}>{t('order.make')}</Button>
             </span>
           )}
           {!made && reason && <Typography role="status" data-testid="order-why" sx={{ fontSize: 12.5, color: '#b45309' }}>{t(`order.why.${reason}`)}</Typography>}

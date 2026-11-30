@@ -1198,8 +1198,10 @@ async def patch_document(request: Request, die: str, config: str, doc_id: str):
     :data:`models.DOCUMENT_TOPICS`, or ``null`` to go back to the derived topic) files it under a topic of the Documents tab."""
     user, _production = require_editor_with_full_view(request, die, config)
     body = await request.json()
-    if not isinstance(body, dict) or not any(k in body for k in ("internal", "section", "group", "cert_status", "topic")):
-        raise HTTPException(status_code=400, detail="internal, section, group, cert_status or topic expected")
+    if not isinstance(body, dict) or not any(k in body for k in ("internal", "section", "group", "cert_status", "topic", "kind")):
+        raise HTTPException(status_code=400, detail="internal, section, group, cert_status, topic or kind expected")
+    if body.get("kind") not in (None, "invoice"):                                          # null takes the invoice mark off
+        raise HTTPException(status_code=422, detail="kind: 'invoice' or null expected")
     if "topic" in body and body["topic"] is not None and body["topic"] not in models.DOCUMENT_TOPICS:     # null clears; "" is refused
         raise HTTPException(status_code=422, detail="topic: %s or null expected" % " | ".join(models.DOCUMENT_TOPICS))
     if "internal" in body and not isinstance(body.get("internal"), bool):
@@ -1214,7 +1216,17 @@ async def patch_document(request: Request, die: str, config: str, doc_id: str):
         for doc in d.get("documents", []):
             if doc.get("id") != doc_id:
                 continue
+            if "kind" in body:
+                if body["kind"] == "invoice":
+                    if models.is_certification(doc):
+                        raise HTTPException(status_code=422, detail="a certification document is not an invoice")
+                    doc.update(kind="invoice", internal=True, price_restricted=True)
+                else:
+                    doc.pop("kind", None)
+                    doc.pop("price_restricted", None)
             if "internal" in body:
+                if doc.get("kind") == "invoice" and body["internal"] is False:
+                    raise HTTPException(status_code=422, detail="an invoice stays internal; take the invoice mark off first")
                 doc["internal"] = body["internal"]
             if "topic" in body:
                 if body.get("topic"):
@@ -1242,7 +1254,7 @@ async def patch_document(request: Request, die: str, config: str, doc_id: str):
     if not found:
         raise HTTPException(status_code=404, detail="Document not found")
     _audit(_email(user), die, config, "update", "document", doc_id,
-           {k: body[k] for k in ("internal", "section", "group", "cert_status", "topic") if k in body})
+           {k: body[k] for k in ("internal", "section", "group", "cert_status", "topic", "kind") if k in body})
     return found["doc"]
 
 
@@ -1367,6 +1379,13 @@ async def upload_document(request: Request, die: str, config: str):
         raw.update(section=section, group=str(form.get("group") or ""), cert_status=cert_status, internal=internal)
     doc = models.normalize_document(raw, file_id, _email(user), str(uploaded.filename or "unnamed"),
                                     part_id if part_id else None)
+    kind = str(form.get("kind") or "").strip().lower()
+    if kind:
+        if kind != "invoice" or section:
+            raise HTTPException(status_code=422, detail="kind: 'invoice' expected (not with a certification section)")
+        # a factory invoice (owner 2026-11-30): ours and about money - internal (hidden from the factory and project viewers on every
+        # read path) and price-restricted; only who passes can_edit_costs reads it or its proposal (production/invoice.py)
+        doc.update(kind="invoice", internal=True, price_restricted=True)
     store.mutate_file(die, config, "documents.json", lambda d: d.setdefault("documents", []).append(doc))
     _touch(die, config)
     _audit(_email(user), die, config, "create", "document", doc["id"], {"doc": doc})

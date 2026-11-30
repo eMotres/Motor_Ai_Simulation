@@ -586,7 +586,9 @@ def collect_production(production: dict, start: float, end: float) -> list[Item]
                               link("changes", item=eid), frozenset(), key=f"rev:{eid}", link_policy="none"))   # one "open and acknowledge" link per production (build.compose)
         elif action == "create" and entity == "document":
             d = docs.get(eid) or (snap.get("doc") if isinstance(snap.get("doc"), dict) else {})
-            g = doc_groups.setdefault((str(d.get("part_id") or ""), bool(d.get("internal"))),
+            # an invoice (price_restricted, owner 2026-11-30) is its own group, shown by a generic line (no file name) to who has
+            # both the internal and the costs capability - the production's owner / engineer, never the factory
+            g = doc_groups.setdefault((str(d.get("part_id") or ""), bool(d.get("internal")), bool(d.get("price_restricted"))),
                                       {"ids": [], "names": [], "counts": {}, "ts": ts})
             g["ids"].append(eid)
             g["names"].append(excerpt(d.get("name") or "file", 70))
@@ -627,6 +629,12 @@ def collect_production(production: dict, start: float, end: float) -> list[Item]
         elif action == "update" and entity == "members":
             items.append(Item("members", ts, "The team changed", "团队成员已变更", link(), frozenset(), key="members"))
     items += tracker.items(pnames, link("bom"))
-    for (part_id, internal), g in doc_groups.items():
+    for (part_id, internal, restricted), g in doc_groups.items():
+        if restricted:
+            n = len(g["ids"])
+            items.append(Item("document", g["ts"], "New invoice added" if n == 1 else f"{n} invoices added",
+                              "新增发票" if n == 1 else f"新增 {n} 份发票", link("documents"), frozenset({INTERNAL, COSTS}),
+                              key="invoices"))
+            continue
         items.append(_document_item(g, part_id, internal, pnames, link))
     return _merge(items)

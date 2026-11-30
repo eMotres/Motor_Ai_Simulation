@@ -4,31 +4,26 @@
  * server's PROPOSAL, marked as one, and nothing is written until an editor chooses it.
  */
 import React from 'react';
-import { Box, Button, Chip, MenuItem, Select, TextField, Tooltip } from '@mui/material';
+import { Box, Button, Chip, MenuItem, TextField, Tooltip, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import HelpTip from '../../../components/common/HelpTip';
 import { productionApi } from '../api';
 import type { CategoriesData, Part, PartCategory, ProdCtx } from '../types';
 
-export const OTHER = 'other';
-export const categoryOf = (data: CategoriesData | null, partId: string): { id: string; info: CategoriesData['parts'][string] | undefined } => {
-  const info = data?.parts[partId];
-  return { id: info?.effective ?? OTHER, info };
-};
+export { OTHER, categoryOf, partsInCategory, toggleCategory } from '../categoryPick';
+import { OTHER, categoryOf, partsInCategory } from '../categoryPick';
 export const categoryById = (data: CategoriesData | null, id: string): PartCategory | undefined => data?.categories.find((c) => c.id === id);
 const labelOf = (c: PartCategory | undefined, lang: 'en' | 'zh'): string => (c ? (lang === 'zh' ? c.zh : c.en) : '');
 
-/** The parts of one category (for "select by category"), among the rows shown. */
-export const partsInCategory = (data: CategoriesData | null, partIds: readonly string[], id: string): string[] =>
-  partIds.filter((pid) => categoryOf(data, pid).id === id && !data?.parts[pid]?.assembly);
-
-/** The legend: one chip per category (colour dot + label + count); a click filters the table to it, a second click clears the filter. */
-export const CategoryBar: React.FC<{ ctx: ProdCtx; data: CategoriesData; partIds: string[]; names: Record<string, string>; filter: string | null; onFilter: (id: string | null) => void;
-  orderOn: boolean; onOrder: (on: boolean) => void; onPickCategory: (id: string) => void; onChanged: () => void; lang: 'en' | 'zh' }> =
-  ({ ctx, data, partIds, names, filter, onFilter, orderOn, onOrder, onPickCategory, onChanged, lang }) => {
+/** The legend: one chip per category (colour dot + name + count).  A click TICKS the rows of that category (the full list stays; a second click
+ *  unticks them; several categories add up); the ticked rows are what the Order uses. */
+export const CategoryBar: React.FC<{ ctx: ProdCtx; data: CategoriesData; partIds: string[]; names: Record<string, string>; picked: ReadonlySet<string>; onToggleCategory: (id: string) => void;
+  orderOn: boolean; onOrder: (on: boolean) => void; onChanged: () => void; lang: 'en' | 'zh' }> =
+  ({ ctx, data, partIds, names, picked, onToggleCategory, orderOn, onOrder, onChanged, lang }) => {
     const { t } = useTranslation('production');
     const counts = new Map<string, number>();
     for (const pid of partIds) counts.set(categoryOf(data, pid).id, (counts.get(categoryOf(data, pid).id) ?? 0) + 1);
+    const allPicked = (id: string) => { const ids = partsInCategory(data, partIds, id); return ids.length > 0 && ids.every((p) => picked.has(p)); };
     const proposals = partIds.filter((pid) => { const i = data.parts[pid]; return i && !i.assembly && !i.category && i.proposed !== OTHER; });
     const accept = async () => {
       // it writes many parts at once: the list of what will be written is shown and asked ONCE
@@ -41,7 +36,7 @@ export const CategoryBar: React.FC<{ ctx: ProdCtx; data: CategoriesData; partIds
     return (
       <Box data-testid="category-bar" sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flexWrap: 'wrap' }}>
         {data.categories.map((c) => (
-          <Chip key={c.id} size="small" clickable data-testid={`category-chip-${c.id}`} variant={filter === c.id ? 'filled' : 'outlined'} onClick={() => onFilter(filter === c.id ? null : c.id)}
+          <Chip key={c.id} size="small" clickable data-testid={`category-chip-${c.id}`} variant={allPicked(c.id) ? 'filled' : 'outlined'} onClick={() => onToggleCategory(c.id)}
             icon={<span aria-hidden="true" style={{ width: 9, height: 9, borderRadius: 2, background: c.colour, display: 'inline-block', marginLeft: 8 }} />}
             label={`${labelOf(c, lang)} · ${counts.get(c.id) ?? 0}`} sx={{ height: 22, fontSize: 11.5 }} />
         ))}
@@ -52,33 +47,33 @@ export const CategoryBar: React.FC<{ ctx: ProdCtx; data: CategoriesData; partIds
         )}
         <Box sx={{ flex: 1 }} />
         <Button size="small" variant={orderOn ? 'contained' : 'outlined'} sx={{ textTransform: 'none', fontSize: 12 }} data-testid="order-mode" onClick={() => onOrder(!orderOn)}>{t('order.mode')}</Button>
-        {orderOn && <TextField select size="small" value="" label={t('order.selectCategory')} sx={{ minWidth: 190, '& .MuiInputBase-input': { fontSize: 12 } }} data-testid="order-by-category"
-          SelectProps={{ displayEmpty: true }} InputLabelProps={{ shrink: true }} onChange={(e) => e.target.value && onPickCategory(String(e.target.value))}>
-          <MenuItem value="">—</MenuItem>
-          {data.categories.filter((c) => (counts.get(c.id) ?? 0) > 0).map((c) => <MenuItem key={c.id} value={c.id}>{labelOf(c, lang)} ({counts.get(c.id)})</MenuItem>)}
-        </TextField>}
         <HelpTip title={t('categories.tip')} />
       </Box>
     );
   };
 
-/** The category of one row: marker + label; an editor can change it (the proposal is shown as such and is only a suggestion). */
-export const CategoryCell: React.FC<{ ctx: ProdCtx; part: Part; data: CategoriesData; lang: 'en' | 'zh'; onChanged: () => void; onError: (e: string) => void }> = ({ ctx, part, data, lang, onChanged, onError }) => {
+/** The category of one part, in the part card (editors): the stored category is a select; a part with none shows the PROPOSAL, named as one, with
+ *  "Use proposal".  A stored category is never labelled as a proposal. */
+export const CategoryField: React.FC<{ ctx: ProdCtx; part: Part; data: CategoriesData; lang: 'en' | 'zh'; onChanged: () => void; onError: (e: string) => void }> = ({ ctx, part, data, lang, onChanged, onError }) => {
   const { t } = useTranslation('production');
-  const { id, info } = categoryOf(data, part.id);
-  const cat = categoryById(data, id);
-  const proposal = !!info && !info.category;
-  const set = (value: string) => void productionApi.updatePart(ctx.die, ctx.config, part.id, { category: value || null }).then(onChanged).catch((e) => onError(String(e)));
+  const info = data.parts[part.id];
+  if (!info) return null;
+  const stored = info.category;
+  const set = (value: string | null) => void productionApi.updatePart(ctx.die, ctx.config, part.id, { category: value }).then(onChanged).catch((e) => onError(String(e)));
+  const proposed = categoryById(data, info.proposed);
   return (
-    <Box onClick={(e) => e.stopPropagation()} sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }} data-testid="category-cell">
-      <span aria-hidden="true" style={{ width: 9, height: 9, borderRadius: 2, background: cat?.colour ?? '#9ca3af', flex: '0 0 auto' }} />
-      <Select size="small" variant="standard" value={info?.category ?? ''} displayEmpty disableUnderline inputProps={{ 'aria-label': t('categories.label') }}
-        renderValue={() => (<span style={{ fontStyle: proposal ? 'italic' : 'normal' }} title={proposal && info?.reason ? `${t('categories.proposal')}: ${info.reason}` : undefined}>
-          {labelOf(cat, lang)}{proposal && info?.reason ? ` (${t('categories.proposal')})` : ''}</span>)}
-        sx={{ fontSize: 11.5, '& .MuiSelect-select': { py: 0 } }} onChange={(e) => set(String(e.target.value))}>
-        <MenuItem value="">{t('categories.auto', { label: labelOf(categoryById(data, info?.proposed ?? OTHER), lang) })}</MenuItem>
+    <Box data-testid="category-field" sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap', my: 0.75 }}>
+      <TextField select size="small" label={t('categories.label')} value={stored ?? ''} sx={{ minWidth: 220, '& .MuiInputBase-input': { fontSize: 12.5 } }} InputLabelProps={{ shrink: true }}
+        SelectProps={{ displayEmpty: true }} disabled={info.assembly} onChange={(e) => set(String(e.target.value) || null)}>
+        <MenuItem value="">—</MenuItem>
         {data.categories.map((c) => <MenuItem key={c.id} value={c.id}>{labelOf(c, lang)}</MenuItem>)}
-      </Select>
+      </TextField>
+      {!stored && !info.assembly && info.reason && proposed && (
+        <>
+          <Typography sx={{ fontSize: 12, fontStyle: 'italic', color: 'var(--text-3)' }} title={info.reason}>{t('categories.proposal')}: {labelOf(proposed, lang)}</Typography>
+          <Button size="small" sx={{ textTransform: 'none', fontSize: 11.5 }} data-testid="category-use" onClick={() => set(info.proposed)}>{t('categories.useProposal')}</Button>
+        </>
+      )}
     </Box>
   );
 };

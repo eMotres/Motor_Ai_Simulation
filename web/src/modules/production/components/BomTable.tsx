@@ -556,7 +556,7 @@ const BomTable: React.FC<BomTableProps> = ({
 
       {canEdit && cats && (
         <>
-          <CategoryBar ctx={ctx} data={cats} partIds={draftRows.map((r) => r.part_id)} filter={catFilter} onFilter={setCatFilter} orderOn={orderOn}
+          <CategoryBar ctx={ctx} data={cats} partIds={draftRows.map((r) => r.part_id)} names={Object.fromEntries(parts.map((x) => [x.id, x.name[catLang] || x.name.en || x.name.zh || x.id]))} filter={catFilter} onFilter={setCatFilter} orderOn={orderOn}
             onOrder={(on) => { setOrderOn(on); if (!on) setPicked(new Set()); }} lang={catLang} onChanged={() => { loadCats(); onPartChanged?.(); }}
             onPickCategory={(id) => setPicked((s0) => new Set([...s0, ...partsInCategory(cats, draftRows.map((r) => r.part_id), id)]))} />
           {orderOn && <BomOrder ctx={ctx} parts={parts} rows={draftRows} picked={picked} orderQuantity={orderQuantity} lang={catLang}
@@ -645,7 +645,7 @@ const BomTable: React.FC<BomTableProps> = ({
                   {/* materials (parts) and works (extras) differ by colour only; the columns are the same (owner 2026-10-17); the marker takes the category's colour */}
                   <TableCell sx={{ color: 'var(--text-4)', borderLeft: `3px solid ${cats ? (categoryById(cats, categoryOf(cats, r.part_id).id)?.colour ?? '#3b82f6') : '#3b82f6'}` }}
                     onClick={orderOn ? (e) => e.stopPropagation() : undefined}>
-                    {orderOn && cats ? <Checkbox size="small" sx={{ p: 0 }} checked={picked.has(r.part_id)} data-testid="order-pick" inputProps={{ 'aria-label': t('order.pick') }}
+                    {orderOn && cats ? <Checkbox size="small" sx={{ p: 0 }} disabled={!!cats.parts[r.part_id]?.assembly} checked={picked.has(r.part_id)} data-testid="order-pick" inputProps={{ 'aria-label': t('order.pick') }}
                       onChange={(e) => setPicked((s0) => { const n = new Set(s0); if (e.target.checked) n.add(r.part_id); else n.delete(r.part_id); return n; })} /> : i + 1}
                   </TableCell>
                   <TableCell>

@@ -995,7 +995,8 @@
     "useCoating": "Use proposal",
     "accept": "Accept {count} proposals",
     "acceptTip": "Write the proposed category of every part that has none. Nothing is written until you do this or choose a category per part.",
-    "tip": "The category groups the parts for ordering. A part without a chosen category shows a proposal made from its name, material and kind; an unsure case is Everything else. A coating shown in grey is a proposal for the category (anodizing for CNC parts, epoxy for magnets) and is stored only when you use it."
+    "tip": "The category groups the parts for ordering. A part without a chosen category shows a proposal made from its name, material and kind; an unsure case is Everything else. A coating shown in grey is a proposal for the category (anodizing for CNC parts, epoxy for magnets) and is stored only when you use it.",
+    "confirm": "Write the proposed category of {count} parts?"
   },
   "order": {
     "mode": "Order",

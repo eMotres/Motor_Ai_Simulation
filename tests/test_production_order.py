@@ -287,3 +287,40 @@ def test_a_draft_order_can_be_discarded_and_a_placed_one_cannot(env):
     assert c.post(f"{URL}/orders/{o['id']}/discard", headers=env["oem_nda"]).status_code == 403
     assert c.post(f"{URL}/orders/{o['id']}/discard", headers=env["non_member"]).status_code == 404
     assert [a for a in (json.loads(x) for x in store.audit_path(DIE, CONFIG).read_text().splitlines()) if a["entity"] == "order" and a["snapshot"].get("status") == "cancelled"]
+
+
+def _row(name, material="", kind="made", spec="", zh=""):
+    return {"name": {"en": name, "zh": zh}, "material": material, "spec": spec, "kind": kind}
+
+
+def test_the_proposals_of_real_data_regression_rows():
+    """The first run on a real production (generic rows of it): machined aluminium parts were proposed as fasteners from their SPEC, a circuit
+    board as a coil, and assemblies as fr4 / magnet / fastener."""
+    cnc = [_row("Stator holder, up", "Al 6061-T6", spec="12 x countersunk Ø4 for M4×8"), _row("Stator holder, down", "Al 6061-T6", spec="M4 screws"),
+           _row("Stator holder, back", "Al 6061-T6", spec="holds the magnet ring"), _row("Coolant fitting", "Al 6061-T6"), _row("Rotor shaft", "40Cr"),
+           _row("End cover", "Stainless steel 304")]
+    for part_row in cnc:
+        assert categories.proposal(part_row)[0] == "cnc", part_row["name"]["en"]
+    assert categories.proposal(_row("Phase board PCB 200 24s serial")) == ("other", None)                       # no coil: a board
+    assert categories.proposal(_row("Coil board", kind="made")) [0] in ("other", "coil")
+    for name in ("Stator assembly", "Rotor assembly", "Housing and holders"):
+        assert categories.proposal(_row(name, kind="assembly", spec="magnet ring, 12 x M4 screws, insulation")) == ("other", None)
+    assert categories.proposal(_row("Slot liner Nomex 0.2", kind="purchased"))[0] == "fr4_insulation"
+    assert categories.proposal(_row("Hexagon socket screw DIN 912 M3 x 8", kind="purchased"))[0] == "fastener"
+    assert categories.proposal(_row("Hexagon socket screw M3 x 8", kind="made")) [0] != "fastener"           # a fastener is a BOUGHT part
+    assert categories.proposal(_row("Recoil spring", kind="purchased")) == ("other", None)                   # whole words: "coil" is not inside "recoil"
+    assert categories.proposal(_row("Stator core", "Silicon steel 0.2"))[0] == "lamination"                   # electrical steel is no machined metal
+    cat, why = categories.proposal(_row("Magnet coil", kind="purchased"))
+    assert cat == "other" and why.startswith("ambiguous")
+    assert categories.proposal(_row("Bracket", "", spec="coil, magnet and bolt"))[0] == "cnc"                 # the spec is never read
+    d = categories.describe(_row("Stator assembly", kind="assembly"))
+    assert d["assembly"] is True and d["source"] == "none" and d["reason"] is None
+
+
+def test_an_assembly_is_not_ordered_as_a_part(env):
+    parts = store.load_file(DIE, CONFIG, "parts.json")
+    parts["parts"][5]["kind"] = "assembly"
+    store.save_file(DIE, CONFIG, "parts.json", parts)
+    r = order(env, ["pt_misc"])
+    assert r.status_code == 422 and r.json()["detail"]["code"] == "assembly_part"
+    assert env["client"].get(f"{URL}/categories", headers=env["engineer"]).json()["parts"]["pt_misc"]["assembly"] is True

@@ -2,7 +2,7 @@
 import React, { useEffect, useState } from 'react';
 import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Tooltip, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
-import { approveTake, fetchTakeReport, promoteTake, readTake, releaseTake, TAKE_CHANGED_EVENT, type StoredTake, type TakeReport } from '../../lib/takes';
+import { approveTake, fetchTakeReport, promoteTake, readTake, releaseTake, TAKE_CHANGED_EVENT, TAKE_REPORT_EVENT, type StoredTake, type TakeReport } from '../../lib/takes';
 
 const TakeChip: React.FC = () => {
   const { t } = useTranslation('common');
@@ -29,6 +29,11 @@ const TakeChip: React.FC = () => {
     if (!take || !rep) return;
     try { await approveTake(take.id, rep.hash); setRep(await fetchTakeReport(take.id)); setErr(''); } catch (e) { fail(e); }
   };
+  useEffect(() => {                                                       // the editor's Save into the take opens the report
+    const on = () => { void show(); };
+    window.addEventListener(TAKE_REPORT_EVENT, on);
+    return () => window.removeEventListener(TAKE_REPORT_EVENT, on);
+  });
   if (!take) return null;
   return (
     <Box data-testid="take-chip" sx={{ display: 'flex', alignItems: 'center', gap: 1, px: 2, py: 0.25 }}>

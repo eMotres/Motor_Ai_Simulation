@@ -8,6 +8,7 @@ export const TAKE_KEY = 'take.current';
 export const TAKE_HEADER = 'X-Take-Id';
 export const TAKE_ASK_EVENT = 'take-ask';
 export const TAKE_CHANGED_EVENT = 'take-changed';
+export const TAKE_REPORT_EVENT = 'take-report';
 
 export interface StoredTake { id: string; die: string; config: string; purpose?: string }
 
@@ -41,6 +42,12 @@ export function writeTake(t: StoredTake | null, storage: TakeStorage | null = de
 export function takeHeaderFor(_method: string, storage: TakeStorage | null = defaultStorage()): Record<string, string> {
   const t = readTake(storage);
   return t ? { [TAKE_HEADER]: t.id } : {};
+}
+
+/** After the editor's Save into a take: open the take report (what changed, approve, *Save into the motor*).  Nothing happens without a take. */
+export function openTakeReportIfHeld(storage: TakeStorage | null = defaultStorage(), target: { dispatchEvent(e: Event): boolean } | null = typeof window !== 'undefined' ? window : null): boolean {
+  if (!readTake(storage) || !target) return false;
+  try { target.dispatchEvent(new CustomEvent(TAKE_REPORT_EVENT)); return true; } catch { return false; }
 }
 
 /** The machine-readable code of a refused answer (`{detail: {code}}`), or ''. */

@@ -1,7 +1,7 @@
 // node --test: the editor's take memory and the header a write carries (lib/takes.ts).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { TAKE_KEY, TAKE_HEADER, readTake, writeTake, takeHeaderFor, refusalCode, refusalMessage } from '../takes.ts';
+import { TAKE_KEY, TAKE_HEADER, TAKE_REPORT_EVENT, readTake, writeTake, takeHeaderFor, refusalCode, refusalMessage, openTakeReportIfHeld } from '../takes.ts';
 
 const mem = () => { const m = new Map(); return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, v), removeItem: (k) => m.delete(k) }; };
 
@@ -35,4 +35,16 @@ test('a structured refusal is read by its code and message', () => {
   assert.equal(refusalCode({ detail: 'plain' }), '');
   assert.equal(refusalMessage({ detail: 'plain' }, 'x'), 'plain');
   assert.equal(refusalMessage(null, 'fallback'), 'fallback');
+});
+
+test('the editor\'s Save opens the take report only while a take is held', () => {
+  const s = mem();
+  const seen = [];
+  const target = { dispatchEvent: (e) => { seen.push(e.type); return true; } };
+  assert.equal(openTakeReportIfHeld(s, target), false);
+  assert.deepEqual(seen, []);
+  writeTake({ id: 'tk_1', die: 'D', config: 'C' }, s);
+  assert.equal(openTakeReportIfHeld(s, target), true);
+  assert.deepEqual(seen, [TAKE_REPORT_EVENT]);
+  assert.equal(openTakeReportIfHeld(s, null), false);
 });

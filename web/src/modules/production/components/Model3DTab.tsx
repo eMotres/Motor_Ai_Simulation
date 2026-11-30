@@ -14,7 +14,7 @@ import HelpTip from '../../../components/common/HelpTip';
 import { UnifiedViewer, type PartGroup } from '../../viewer3d';
 import { useContentLang } from './BilingualText';
 import { downloadModelStep, downloadModelStepSubset, productionApi } from '../api';
-import { modelTree } from '../../../components/model3d/projectModelTree';
+import { FULL_LIMITS, modelTree } from '../../../components/model3d/projectModelTree';
 import { displayText, modelRevisionLabel, modelViewFamilies } from '../helpers';
 import type { AssemblyStep, Part, ProdCtx } from '../types';
 
@@ -60,7 +60,7 @@ export const Model3DView: React.FC<Model3DViewProps> = ({ ctx, steps, parts, sel
   const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
   const onLoaded = useCallback((r: { groups: PartGroup[] }) => { setLoaded(new Set(r.groups.map((g) => g.family))); setGroups(r.groups); }, []);
   // the parts tree of a model whose bodies carry component names (an imported STEP); one with no names has no tree, as before
-  const tree = useMemo(() => modelTree(groups, false, t('tab3d.otherParts')), [groups, t]);
+  const tree = useMemo(() => modelTree(groups, false, t('tab3d.otherParts'), FULL_LIMITS), [groups, t]);
   const shownNames = useMemo(() => groups.filter((g) => !hidden.has(g.name)).map((g) => g.name), [groups, hidden]);
   const part = useMemo(() => parts.find((p) => p.id === selection.partId) ?? null, [parts, selection.partId]);
   // a saved link may name a step that is not loaded yet or is gone: only a loaded step is honoured, anything else reads as All

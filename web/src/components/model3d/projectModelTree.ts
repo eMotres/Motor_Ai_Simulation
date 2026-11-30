@@ -28,16 +28,22 @@ export const MAX_INSTANCE_ROWS = 2000;
 /** One row per component name in file order, its instances below it; a file without names has no tree (as before).  Linear in the
  *  number of parts; at most MAX_ROWS + 1 component rows and MAX_INSTANCE_ROWS instance rows.  When the parts know the assemblies they sit
  *  in (`path`, an imported STEP), the rows follow that structure: an assembly row holds its sub-assemblies and its own parts. */
-export function modelTree(groups: readonly PartGroup[], frameless: boolean, otherLabel = '…'): PartTreeProps['nodes'] | null {
+export function modelTree(groups: readonly PartGroup[], frameless: boolean, otherLabel = '…', limits: TreeLimits = DEFAULT_LIMITS): PartTreeProps['nodes'] | null {
   if (!groups.some((g) => g.label)) return null;
   const kept = frameless ? groups.filter(isFramelessPart) : groups;
-  if (!kept.some((g) => g.path?.length)) return rowsOf(kept, otherLabel, '');
-  return nestedRows(kept, otherLabel, []);
+  if (!kept.some((g) => g.path?.length)) return rowsOf(kept, otherLabel, '', limits);
+  return nestedRows(kept, otherLabel, [], limits);
 }
+
+/** The budgets of a tree.  A host whose tree draws only the branches that are open (the viewer's PartTree does) may lift them: every part is then a row
+ *  of its own, down to the single body. */
+export interface TreeLimits { rows: number; instances: number; instanceRows: number }
+export const DEFAULT_LIMITS: TreeLimits = { rows: MAX_ROWS, instances: MAX_INSTANCES, instanceRows: MAX_INSTANCE_ROWS };
+export const FULL_LIMITS: TreeLimits = { rows: Infinity, instances: Infinity, instanceRows: Infinity };
 
 interface AssemblyNode { assemblies: Map<string, AssemblyNode>; parts: PartGroup[] }
 
-function nestedRows(groups: readonly PartGroup[], otherLabel: string, prefix: string[]): PartTreeProps['nodes'] {
+function nestedRows(groups: readonly PartGroup[], otherLabel: string, prefix: string[], limits: TreeLimits): PartTreeProps['nodes'] {
   const root: AssemblyNode = { assemblies: new Map(), parts: [] };
   for (const g of groups) {
     let node = root;
@@ -56,14 +62,14 @@ function nestedRows(groups: readonly PartGroup[], otherLabel: string, prefix: st
       const count = countParts(child);
       rows.push({ key: `asm:${here.join('\u0001')}`, label: `${name} (${count})`, sceneNames: [], children: kids });
     }
-    return [...rows, ...rowsOf(node.parts, otherLabel, trail.join('\u0001'))];
+    return [...rows, ...rowsOf(node.parts, otherLabel, trail.join('\u0001'), limits)];
   };
   return build(root, prefix);
 }
 
 const countParts = (n: AssemblyNode): number => n.parts.length + [...n.assemblies.values()].reduce((a, c) => a + countParts(c), 0);
 
-function rowsOf(groups: readonly PartGroup[], otherLabel: string, scope: string): PartTreeProps['nodes'] {
+function rowsOf(groups: readonly PartGroup[], otherLabel: string, scope: string, limits: TreeLimits): PartTreeProps['nodes'] {
   const rows = new Map<string, PartGroup[]>();
   for (const g of groups) {
     const key = componentName(g.label ?? g.name);
@@ -75,10 +81,10 @@ function rowsOf(groups: readonly PartGroup[], otherLabel: string, scope: string)
   let instanceRows = 0;
   const at = scope ? `${scope}\u0001` : '';
   for (const [name, list] of rows) {
-    if (out.length >= MAX_ROWS) { for (const g of list) rest.push(g.name); continue; }
+    if (out.length >= limits.rows) { for (const g of list) rest.push(g.name); continue; }
     if (list.length === 1) { out.push({ key: `part:${list[0].name}`, label: name, colour: list[0].colour, sceneNames: [list[0].name] }); continue; }
     const label = `${name} (${list.length})`;
-    if (list.length > MAX_INSTANCES || instanceRows + list.length > MAX_INSTANCE_ROWS) {
+    if (list.length > limits.instances || instanceRows + list.length > limits.instanceRows) {
       out.push({ key: `group:${at}${name}`, label, colour: list[0].colour, sceneNames: list.map((g) => g.name) });
       continue;
     }

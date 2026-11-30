@@ -142,7 +142,15 @@ const UnifiedViewer: React.FC<UnifiedViewerProps> = (p) => {
   };
   const treeActions = p.treeActions ? { showAll: p.treeActions.showAll, isolate: p.treeActions.isolate, canIsolate: !!selectedKey && isolateHiddenKeys(tree, selectedKey) !== null,
     onShowAll: () => setHiddenKeys(new Set()),
-    onIsolate: () => { const keys = selectedKey ? isolateHiddenKeys(tree, selectedKey) : null; if (keys) setHiddenKeys(keys); } } : undefined;
+    onIsolate: () => { const keys = selectedKey ? isolateHiddenKeys(tree, selectedKey) : null; if (keys) setHiddenKeys(keys); },
+    // "only this" on any row: everything else is hidden and the row is highlighted in the view
+    onIsolateRow: (key: string) => {
+      const keys = isolateHiddenKeys(tree, key);
+      if (!keys) return;
+      setHiddenKeys(keys);
+      if (p.selectedKey === undefined) setLocalSelected(key);
+      p.onSelectedKeyChange?.(key);
+    } } : undefined;
   return <Box data-testid="unified-viewer" sx={{ display:'flex', flexDirection:'column', width:'100%', height:'100%', minHeight:0, minWidth:0, position:'relative' }}>
     <ViewerToolbar full={full} sceneReady={sceneReady} controls={controlSet} section={section} sectionRange={range} explode={explode} measure={measure} edges={edges} projection={projection} t={t}
       onView={onView} onFit={() => canvas.current?.fit()} onHome={onHome} onProjection={setProjection} onSection={changeSection} onExplode={setExplode}

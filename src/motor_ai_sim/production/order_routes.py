@@ -299,6 +299,16 @@ async def order_prices(request: Request, die: str, config: str, order_id: str):
     return F.public(die, config, O.get_order(die, config, order_id), True)
 
 
+@router.get("/{die}/{config}/bom/price-suggestions")
+async def bom_price_suggestions(request: Request, die: str, config: str):
+    """For the BOM: the parts whose newest placed order price differs from the BOM price (``?list=tooling`` for the tooling list).  Only who holds the price right;
+    everybody else gets an empty answer - the marks do not exist for an engineer without the right."""
+    user, production = _editor(request, die, config)
+    if not access.can_edit_costs(user, production):
+        return {"suggestions": {}}
+    return {"suggestions": await run_in_threadpool(F.price_suggestions, die, config, bool(R._list_name(request)))}
+
+
 @router.post("/{die}/{config}/orders/{order_id}/prices/apply-to-bom")
 async def order_prices_to_bom(request: Request, die: str, config: str, order_id: str, dry_run: bool = False):
     """*Apply prices to the BOM* (explicit, the price right): body ``{"parts"?: [part_id...]}``; ``?dry_run=1`` lists old -> new and writes nothing.  The BOM cost of each

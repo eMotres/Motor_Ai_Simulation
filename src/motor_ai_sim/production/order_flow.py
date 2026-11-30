@@ -345,6 +345,41 @@ def apply_prices_to_bom(die: str, config: str, order_id: str, who: str, body: An
     return out
 
 
+# ── the BOM's marks: where a newer order price differs ────────────────────────
+
+def price_suggestions(die: str, config: str, tooling: bool) -> dict:
+    """``{part_id: suggestion}`` for the BOM list: a part whose NEWEST PLACED order price (ordered / paid, not cancelled; newest by the day it was placed, then by
+    number) differs from the BOM's cost row - or the BOM has no price.  ``suggestion`` = ``{order: {id, number, placed_on, status}, piece_price, currency,
+    stored (the value the BOM would hold), bom: {unit_price, currency} | None, others: [older orders with a price]}``.  Never applied by itself; the caller
+    holds the price right (the route)."""
+    from motor_ai_sim.production import costs_write
+    bom_rows = (store.load_file(die, config, "bom_tooling.json" if tooling else "bom.json") or {}).get("rows", [])
+    qty = {str(r.get("part_id")): max(0, int(r.get("qty_per_motor") or 0)) for r in bom_rows if isinstance(r, dict)}
+    cost = {r.get("part_id"): r for r in (store.load_file(die, config, costs_write.cost_file(tooling)) or {}).get("rows", []) if isinstance(r, dict)}
+    by_part: dict[str, list] = {}
+    for o in O.list_orders(die, config):
+        if bool(o.get("list")) != tooling or o.get("status") not in ("ordered", "paid"):
+            continue
+        for pid, p in prices_of(die, config, o["id"]).items():
+            if pid in qty and isinstance(p, dict) and p.get("unit_price"):
+                by_part.setdefault(pid, []).append((str(o.get("placed_on") or ""), str(o.get("number") or ""), o, p))
+    out: dict = {}
+    for pid, found in by_part.items():
+        found.sort(key=lambda x: (x[0], x[1]), reverse=True)
+        _day, _num, o, p = found[0]
+        stored = costs_write.stored_price(p["unit_price"], qty[pid], tooling)
+        if stored is None:
+            continue
+        cur = cost.get(pid)
+        if cur and cur.get("unit_price") == stored and cur.get("currency") == p["currency"]:
+            continue
+        out[pid] = {"order": {"id": o["id"], "number": o.get("number"), "placed_on": o.get("placed_on"), "status": o.get("status")},
+                    "piece_price": p["unit_price"], "currency": p["currency"], "stored": stored,
+                    "bom": ({"unit_price": cur.get("unit_price"), "currency": cur.get("currency")} if cur and cur.get("unit_price") is not None else None),
+                    "others": [{"number": x[1], "placed_on": x[0], "piece_price": x[3]["unit_price"], "currency": x[3]["currency"]} for x in found[1:]]}
+    return out
+
+
 # ── what a caller gets ───────────────────────────────────────────────────────
 
 # ── revert a mistaken "ordered" ──────────────────────────────────────────────

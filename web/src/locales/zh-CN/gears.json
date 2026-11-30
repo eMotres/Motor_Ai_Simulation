@@ -562,6 +562,11 @@
         "n_posts": "连接两板的立柱数",
         "rim_thickness_mm": "齿圈齿根外的壁厚,mm"
       }
+    },
+    "tree": {
+      "stage": "第 {n} 级",
+      "showAll": "全部显示",
+      "isolate": "仅此项"
     }
   }
 }

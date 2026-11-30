@@ -562,6 +562,11 @@
         "n_posts": "Bridges joining the two plates",
         "rim_thickness_mm": "Wall outside the ring root, mm"
       }
+    },
+    "tree": {
+      "stage": "Stage {n}",
+      "showAll": "Show all",
+      "isolate": "Only this"
     }
   }
 }

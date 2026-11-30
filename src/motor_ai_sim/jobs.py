@@ -239,6 +239,9 @@ class JobRecord:
     #: The machine this run is FOR - ``{"die", "config"[, "duty"]}`` or ``{}`` (``run_target``: what the request named, else
     #: the workspace's loaded context).  Written once at registration; the project "live activity" reads it.
     target: Dict[str, str] = field(default_factory=dict)
+    #: Results of this run the take rule REFUSED to file (``run_recording.note_not_recorded``): ``[{code: take_required | held_by, message, holder, ...}]``.
+    #: A parked (202) run answers long after its request is gone, so the refusal rides on the run's own record (``GET /api/jobs/{id}`` says it too).
+    not_recorded: List[Dict[str, Any]] = field(default_factory=list)
 
     def to_json(self) -> Dict[str, Any]:
         d = asdict(self)
@@ -803,7 +806,13 @@ class InProcessQueue(JobQueue):
                 with _WSP.use_caller(w.who) if (not inline and w.who is not None) \
                         else _nullctx():
                     with _job_context(rec):
-                        return w.work()
+                        out = w.work()
+                        try:                                    # what the take rule refused to file during this run (the request's list, copied by reference)
+                            from motor_ai_sim import run_recording as _rr
+                            rec.not_recorded = _rr.not_recorded()
+                        except Exception:                       # noqa: BLE001 - bookkeeping never fails a run
+                            pass
+                        return out
 
         try:
             # A parked job (202 mode) runs in ITS submitter's context copy, so

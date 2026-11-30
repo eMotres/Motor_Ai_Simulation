@@ -118,7 +118,12 @@ def get_job(run_id: str) -> Dict[str, Any]:
                 "progress": {**e.snapshot(), "kind": e.kind}}
     if not _may_read(rec.owner):
         raise HTTPException(status_code=404, detail="no such run")
-    return _with_progress(rec)
+    out = _with_progress(rec)
+    if getattr(rec, "not_recorded", None):                       # a result of this run was not stored (the take rule): the answer says it like the run's own did
+        from motor_ai_sim import run_recording as _rr
+        _rr.note_not_recorded(rec.not_recorded[0])
+        out["recorded"] = False
+    return out
 
 
 @router.post("/{run_id}/cancel")

@@ -148,7 +148,10 @@ def _humanoid_default() -> Dict[str, Any]:
 
 _PART_SLOTS = {"planet_pin": PlanetPinSpec, "carrier": CarrierSpec, "ring_rim_fixation": RingRimFixationSpec, "input_shaft_section": ShaftSectionSpec,
                "output_shaft_section": ShaftSectionSpec, "key_or_spline_in": KeyOrSplineSpec, "key_or_spline_out": KeyOrSplineSpec,
-               "shaft1_section": ShaftSectionSpec, "shaft2_section": ShaftSectionSpec, "key_or_spline_1": KeyOrSplineSpec, "key_or_spline_2": KeyOrSplineSpec}
+               "shaft1_section": ShaftSectionSpec, "shaft2_section": ShaftSectionSpec, "key_or_spline_1": KeyOrSplineSpec, "key_or_spline_2": KeyOrSplineSpec,
+               # a bearing that is not a catalogue card, sent back as a full object (an opened record is saved as it was)
+               "planet_bearing": GearBearingSpec, "input_bearing": GearBearingSpec, "output_bearing": GearBearingSpec, "bearing_1a": GearBearingSpec, "bearing_1b": GearBearingSpec,
+               "bearing_2a": GearBearingSpec, "bearing_2b": GearBearingSpec}
 
 
 def _build_stage(i: int, raw: Any):

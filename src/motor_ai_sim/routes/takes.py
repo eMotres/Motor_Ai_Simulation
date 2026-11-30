@@ -7,6 +7,7 @@ load cannot leave another machine live.  Nothing in the catalogue files changes.
 from __future__ import annotations
 
 import logging
+import os
 from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException
@@ -42,6 +43,24 @@ class SettingRequest(BaseModel):
 class LimitRequest(BaseModel):
     account: str
     limit: Optional[int] = None
+
+
+def is_approver(ident: str) -> bool:
+    """May this account approve design changes and set the take limits / switch?  The named list ``settings.approvers`` of the registry (today: the owner
+    only); when it is not set, every administrator of the server (``auth``'s own definition)."""
+    ident = (ident or "").strip().lower()
+    names = _tk.setting("approvers", None)
+    if isinstance(names, list) and names:
+        return ident in [str(n).strip().lower() for n in names]
+    return bool(ident) and (ident in _auth._ADMIN_EMAILS or ident == _auth.ADMIN_OWNER)
+
+
+def require_approver(authorization: Optional[str] = Header(default=None)) -> dict:
+    who = _fam._who_of_header(authorization)
+    ident = _fam._who_ident(who) or _auth.caller_identity(authorization).get("id", "")
+    if not who.get("is_admin") or not is_approver(ident):
+        raise HTTPException(403, detail="Only an approver account sets take limits and switches.")
+    return {"email": ident}
 
 
 def _refuse(e: _tk.TakeError):
@@ -127,14 +146,14 @@ def take_motor(req: TakeRequest, authorization: str = Header(default=None), _w: 
             "message": "This workspace holds unsaved work on %s / %s. Save or discard it first, or send replace: true to load the taken motor over it."
                        % (state["context"]["die"], state["context"]["config"])})
     try:
-        t = _tk.create(die, cfg, scope, ident, req.label, req.purpose, fp)
+        t = _tk.create(die, cfg, scope, ident, req.label or os.environ.get("MOTRES_TAKE_LABEL", ""), req.purpose, fp)
     except _tk.TakeError as e:
         raise _refuse(e)
     live = None
     kept = req.load and state["kind"] == "same" and bool(state["edited"])
     if req.load and not kept:
         try:
-            live = _load_into_workspace(die, cfg, _w, authorization)
+            live = _load_into_workspace(die, cfg, {**_w, "take_id": t["id"]}, authorization)
             _tk.update(t["id"], loaded=True)
             t["loaded"] = True
         except Exception as exc:                       # noqa: BLE001 - a take whose motor did not load is not kept
@@ -173,16 +192,17 @@ def release_take(take_id: str, reason: str = "", _w: dict = Depends(_fam.require
 
 
 @router.put("/takes/settings")
-def set_take_setting(req: SettingRequest, _a=Depends(_auth.require_admin)):
-    """The approver sets ``enforce`` (``agents`` | ``all``): whose writes into an existing catalogue motor need a take."""
-    if req.name != "enforce" or req.value not in ("agents", "all"):
-        raise HTTPException(422, detail="the only setting is 'enforce' = 'agents' | 'all'.")
-    who = str((_a or {}).get("email") or (_a or {}).get("uid") or "admin")
-    return {"settings": _tk.set_setting(req.name, req.value, who)}
+def set_take_setting(req: SettingRequest, _a=Depends(require_approver)):
+    """An approver sets ``enforce`` (``agents`` | ``all``: whose writes into an existing catalogue motor need a take) or ``approvers`` (the list of
+    approver accounts)."""
+    ok = (req.name == "enforce" and req.value in ("agents", "all")) or (
+        req.name == "approvers" and isinstance(req.value, list) and req.value and all(isinstance(v, str) and "@" in v for v in req.value))
+    if not ok:
+        raise HTTPException(422, detail="settings: 'enforce' = 'agents' | 'all'; 'approvers' = a non-empty list of account e-mails.")
+    return {"settings": _tk.set_setting(req.name, req.value, _a["email"])}
 
 
 @router.put("/takes/limit")
-def set_take_limit(req: LimitRequest, _a=Depends(_auth.require_admin)):
+def set_take_limit(req: LimitRequest, _a=Depends(require_approver)):
     """An administrator sets how many motors one account may hold at once (``limit`` null / 0 = back to the default, 1)."""
-    who = str((_a or {}).get("email") or (_a or {}).get("uid") or "admin")
-    return {"limits": _tk.set_limit(req.account.strip().lower(), req.limit, who)}
+    return {"limits": _tk.set_limit(req.account.strip().lower(), req.limit, _a["email"])}

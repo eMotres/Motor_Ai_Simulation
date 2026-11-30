@@ -19,6 +19,7 @@ config exists here, so nothing already working can be broken by this layer.
 """
 from __future__ import annotations
 
+import sys
 import contextvars
 import hashlib
 import logging
@@ -759,7 +760,16 @@ def _require_die_access(die: str, authorization, cfg: Optional[str] = None,
 WRITE_MIN_ROLE = "user"
 
 
-def require_catalog_write(authorization: str = Header(default=None)) -> dict:
+def require_catalog_write(authorization: str = Header(default=None),
+                          x_take_id: str = Header(default=None, alias="X-Take-Id")) -> dict:
+    """FastAPI dependency for every family WRITE route: :func:`_require_catalog_write_core` plus the take id the request carries (``X-Take-Id``;
+    ``who["take_id"]``, '' when absent) - the write guard matches it against the take that covers the motor."""
+    who = dict(_require_catalog_write_core(authorization))
+    who["take_id"] = x_take_id.strip() if isinstance(x_take_id, str) else ""
+    return who
+
+
+def _require_catalog_write_core(authorization: str = Header(default=None)) -> dict:
     """FastAPI dependency for every family WRITE route.
 
     Answers ``{"user", "is_admin", "authorization"}`` — the authorization header
@@ -829,6 +839,13 @@ def catalog_fingerprint(die: str, cfg: str, scope: str = "config") -> str:
     return h.hexdigest()
 
 
+def _who_of_header(authorization: Optional[str]) -> dict:
+    """The ``who`` mapping of a route that has no ``require_catalog_write`` dependency (an old signature): account and admin-ness from the header."""
+    ident = _auth.caller_identity(authorization)
+    is_admin, user = _auth._is_admin_caller(authorization)
+    return {"user": user or {"email": ident.get("id")}, "is_admin": bool(is_admin), "authorization": authorization}
+
+
 def _write_lands_in_shared_layer(who: dict) -> bool:
     """THE one decision of the take guard: does this caller's write land in the SHARED catalogue?  Flat installs (no layering): always.  Layered:
     a verified admin's save always goes to the shared die (``_write_target`` -> ``_admin_shared_die_dir``), whatever the die's layer for reading
@@ -838,37 +855,64 @@ def _write_lands_in_shared_layer(who: dict) -> bool:
     return (not _ws_layering()) or bool(who.get("is_admin"))
 
 
-def _is_free_new_motor(die: str) -> bool:
-    """The owner's one exception (2026-11-30): a NEW motor nothing is attached to may be saved and re-saved freely.  Exact and conservative: until
-    the test of PR 1b exists, every motor counts as an existing one."""
-    return False
+def _take_enforced_for(ident: str) -> bool:
+    """Whose writes into an existing catalogue motor need a take.  ``MOTRES_TAKE_ENFORCE=all`` in the process environment wins (the sandbox launcher sets
+    it: a sandbox runs as an admin copy of the owner's account, so the account cannot tell it from the owner), then ``settings.enforce`` of the registry
+    (``all`` | ``agents``, default ``agents``)."""
+    import os
+    from motor_ai_sim import takes as _tk
+    if os.environ.get("MOTRES_TAKE_ENFORCE", "").strip().lower() == "all":
+        return True
+    return _tk.setting("enforce", "agents") == "all" or _auth.solve_exempt_account(ident)
+
+
+def _is_free_new_motor(die: str, ident: str) -> bool:
+    """The owner's one exception (2026-11-30): a NEW motor nothing is attached to is saved and re-saved freely.  Exact and conservative - ALL must hold, any
+    doubt (an unreadable file, a store that cannot be read) means 'existing': the die carries ``created_by`` = this account (stamped by ``create_die`` /
+    ``save_as_new_die``; no older die has it), it holds at most ONE configuration, and nothing names it (grants, projects, production, revisions, tests,
+    CAD - the same stores a rename plans)."""
+    try:
+        d = _die_dir(die)
+        doc = _load_yaml(d / "die.yaml", "die")
+        if not ident or str(doc.get("created_by") or "").strip().lower() != ident:
+            return False
+        if len([p for p in d.glob("*.yaml") if p.name != "die.yaml"]) > 1:
+            return False
+        from motor_ai_sim import die_rename as _dr
+        return not _dr.linked_stores(sys.modules[__name__], die, d)
+    except Exception:                                      # noqa: BLE001 - doubt = existing
+        log.debug("take: new-motor test could not decide for %s", die, exc_info=True)
+        return False
 
 
 def _take_guard(die: str, who: dict, cfg: Optional[str]) -> None:
     """The take rule of every write that lands in the shared catalogue (owner 2026-11-30: one motor = one holder).  A motor that is taken is written by
-    its holder only, and only while the catalogue still looks as it did when it was taken; an administrator is not let through silently either - the
-    answer names the holder and offers the release.  An agent account (registry kind ``agent``) writes a catalogue motor only after taking it.  Runs
-    AFTER the access check (see ``_require_die_write``)."""
+    its holder only - the account AND the take id the request carries (``X-Take-Id``; the label of the take tells two sessions of one account apart) -
+    and only while the catalogue still looks as it did when it was taken; an administrator is not let through silently either - the answer names the
+    holder and offers the release.  A caller that must take (``_take_enforced_for``) writes a catalogue motor only after taking it.  Runs AFTER the
+    access check (see ``_require_die_write``)."""
     if not _write_lands_in_shared_layer(who):
         return
     from motor_ai_sim import takes as _tk
     ident = _who_ident(who)
     held = _tk.covering_all(die, cfg)
     if not held:
-        # ONE rule for every account; the switch ``settings.enforce`` says whose writes need it (default: agent accounts; ``all`` once the editor's
-        # take flow is live).  A NEW motor nothing is attached to is free (``_is_free_new_motor``).
-        if ident and (_tk.setting("enforce", "agents") == "all" or _auth.solve_exempt_account(ident)) and not _is_free_new_motor(die):
+        if ident and _take_enforced_for(ident) and not _is_free_new_motor(die, ident):
             raise HTTPException(403, detail={
                 "code": "take_required",
-                "message": "%s / %s is a catalogue motor: take it first (POST /api/take), compute it, and save into the same motor."
+                "message": "%s / %s is a catalogue motor: take it first (POST /api/take), compute it, and save into the same motor (send X-Take-Id)."
                            % (die, cfg or "-")})
         return
-    other = next((t for t in held if t.get("holder") != ident), None)
+    tid = str((who or {}).get("take_id") or "")
+    other = next((t for t in held if t.get("holder") != ident or t.get("id") != tid), None)
     if other is not None:
         t = other
+        mine = t.get("holder") == ident
         raise HTTPException(409, detail={
             "code": "held_by", "take": _tk.view(t),
-            "message": "%s / %s is held by %s since %s (%s)." % (t["die"], t.get("config") or "-", t["holder"], t["taken_at"], t.get("purpose") or "no purpose given"),
+            "message": "%s / %s is held by %s%s since %s (%s)." % (t["die"], t.get("config") or "-", t["holder"], (" [%s]" % t["label"]) if t.get("label") else "",
+                                                                    t["taken_at"], t.get("purpose") or "no purpose given")
+                       + (" Send the take id of this session in X-Take-Id." if mine else ""),
             "release": ("An administrator releases it: DELETE /api/take/%s." % t["id"]) if who.get("is_admin") else
                        "Ask the holder or an administrator to release it."})
     for t in held:
@@ -2925,6 +2969,7 @@ def create_die(req: DieCreate, _w: dict = Depends(require_catalog_write)):
         "name": name,
         "locked": True,
         "created": datetime.now().isoformat(timespec="seconds"),
+        "created_by": _who_ident(_w),           # the take rule's 'new motor' exception names its creator
         # d-axis is a property of the stamped topology — snapshot the pin.
         "daxis_deg": sim.get("daxis_deg"),
         "thumb_svg": thumb,
@@ -3737,6 +3782,8 @@ def move_config(die: str, cfg: str, req: ConfigMove, dry_run: bool = False,
     dst = _check_name(req.target_die, "die")
     if not _w.get("is_admin"):
         raise HTTPException(403, detail="moving a configuration to another die is an admin action")
+    _require_die_write(die, _w, cfg)                 # a taken motor is moved by its holder only, in or out
+    _require_die_write(dst, _w, None)
     mode = str(req.mode or "move").strip().lower()
     if mode not in ("move", "copy"):
         raise HTTPException(422, detail="mode must be 'move' or 'copy'")
@@ -6496,6 +6543,7 @@ def save_as_new_die(req: SaveAsNewDie, _w: dict = Depends(require_catalog_write)
         "name": name,
         "locked": False,                   # a new lamination is a work in progress
         "created": datetime.now().isoformat(timespec="seconds"),
+        "created_by": _who_ident(_w),      # the take rule's 'new motor' exception names its creator
         "daxis_deg": sim.get("daxis_deg"),
         "thumb_svg": thumb,
         "geometry": dict(geo),
@@ -8564,11 +8612,13 @@ class HistoryRestore(BaseModel):
 
 @router.post("/history/restore")
 def configuration_history_restore(req: HistoryRestore,
-                                  authorization: Optional[str] = Header(None)):
+                                  authorization: Optional[str] = Header(None),
+                                  take_id: Optional[str] = Header(None, alias="X-Take-Id")):
     """Put a snapshot back as the configuration (or die) file.  The version
     being replaced is snapshotted first by `_save_yaml`, so this is undoable
     by restoring the newest entry."""
     acc = _require_die_access(req.die, authorization)
+    _take_guard(req.die, {**_who_of_header(authorization), "take_id": take_id or ""}, req.config)
     stem = _hist_stem(req.die, req.config)
     hdir = _hist_dir(req.die)
     cand = (sorted(hdir.glob("%s.%s*.yaml" % (stem, req.stamp)))

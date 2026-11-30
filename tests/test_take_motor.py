@@ -32,7 +32,14 @@ def _take(who=ME, die=DIE, cfg=CFG, scope="config", purpose="recompute L100"):
     return takes.create(die, cfg, scope, fam._who_ident(who), "US · test", purpose, fp)
 
 
+def _with_id(who):
+    """``who`` as the route dependency builds it for a request that carries the take id (``X-Take-Id``) of the account's active take."""
+    t = next((t for t in takes.active() if t["holder"] == who["user"]["email"]), None)
+    return {**who, "take_id": t["id"]} if t else who
+
+
 def _write_duty(who, name="peak"):
+    who = _with_id(who)
     spec = fam.DutySpec(name=name, mode="motor", current_arms=100.0, rpm=1000.0, gamma_deg=0.0)
     return fam.upsert_duty(fam.DutyCreate(die=DIE, config=CFG, duty=spec), _w=who)
 
@@ -108,7 +115,7 @@ def test_the_take_rule_is_one_rule_for_every_account_and_the_limit_is_the_same(m
     assert _refused(fam._require_die_write, DIE, ADMIN, CFG).detail["code"] == "take_required"
     takes.set_setting("enforce", "agents", "owner@example.com")
     _take(ME)
-    fam._require_die_write(DIE, ME, CFG)                                                              # the holder passes
+    fam._require_die_write(DIE, _with_id(ME), CFG)                                                    # the holder passes
     _write(dies / "OTHER" / "die.yaml", {"name": "OTHER", "geometry": {}})
     _write(dies / "OTHER" / "X.yaml", _cfg_doc("X", die="OTHER"))
     with pytest.raises(takes.TakeError) as t:
@@ -204,11 +211,11 @@ def test_two_holders_of_two_configurations_do_not_stale_each_other(dies):
     _take(ME)
     _take(OTHER, cfg="L200")
     _write_duty(ME)                                                    # an ordinary duty save writes the configuration yaml only
-    fam._require_die_write(DIE, OTHER, "L200")                         # B's fingerprint (die.yaml + L200) did not move
+    fam._require_die_write(DIE, _with_id(OTHER), "L200")             # B's fingerprint (die.yaml + L200) did not move
     p = dies / DIE / "die.yaml"                                        # a die.yaml write by a holder refreshes every take of the die it passed
     p.write_text(p.read_text(encoding="utf-8") + "\n# sheet edit\n", encoding="utf-8")
     fam._take_refresh(p)
-    fam._require_die_write(DIE, OTHER, "L200")
+    fam._require_die_write(DIE, _with_id(OTHER), "L200")
 
 
 def _state(monkeypatch, ctx, live_geo):
@@ -259,7 +266,7 @@ def test_the_enforce_setting_is_admin_set_and_validated():
 
 def test_a_held_motor_is_still_read_and_computed_payload_only_by_everybody(monkeypatch):
     """Batch / payload-only work is as free as today (owner 2026-11-30): the payload of a held motor is served to any account with access, and no read or
-    solve route reaches the take guard - ``_take_guard`` is called by ``_require_die_write`` and nowhere else."""
+    solve route reaches the take guard - ``_take_guard`` is called by ``_require_die_write`` and by the history restore only."""
     import pathlib
     import re
     _take(ME)
@@ -274,5 +281,77 @@ def test_a_held_motor_is_still_read_and_computed_payload_only_by_everybody(monke
         for n, line in enumerate(f.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
             if re.search(r"\b_take_guard\(", line) and "def _take_guard" not in line:
                 users.append((f.name, n))
-    assert [u[0] for u in users] == ["family.py"], users
-    assert len(users) == 1                                            # the one call, inside _require_die_write
+    assert [u[0] for u in users] == ["family.py", "family.py"], users   # _require_die_write, and POST /history/restore (which has no catalogue-write dependency)
+
+
+def test_a_write_must_carry_the_take_id_of_the_session_and_the_refusal_names_its_label():
+    t = _take(ME)                                                      # label "US · test"
+    e = _refused(fam._require_die_write, DIE, ME, CFG)                  # the holder's account WITHOUT the id (another session of the same account)
+    assert e.status_code == 409 and e.detail["code"] == "held_by" and "[US · test]" in e.detail["message"] and "X-Take-Id" in e.detail["message"]
+    assert _refused(fam._require_die_write, DIE, {**ME, "take_id": "tk_other"}, CFG).detail["code"] == "held_by"
+    fam._require_die_write(DIE, {**ME, "take_id": t["id"]}, CFG)       # account + id: through
+
+
+def test_the_environment_override_enforces_the_take_for_any_account(monkeypatch):
+    person = {"user": {"email": "person@example.com"}, "is_admin": False}
+    fam._require_die_write(DIE, person, CFG)                           # default switch 'agents': a person is free
+    monkeypatch.setenv("MOTRES_TAKE_ENFORCE", "all")                   # the sandbox launcher sets it: wins over the registry setting
+    assert _refused(fam._require_die_write, DIE, ADMIN, CFG).detail["code"] == "take_required"
+
+
+def test_the_label_of_the_process_is_the_default_label_of_its_takes(monkeypatch):
+    from motor_ai_sim.routes import takes as rt
+    monkeypatch.setattr(fam, "_require_die_access", lambda *a, **k: {})
+    monkeypatch.setenv("MOTRES_TAKE_LABEL", "US · sandbox 7")
+    fam._ctx_file().unlink()
+    monkeypatch.setattr(rt, "_load_into_workspace", lambda *a, **k: {"ok": True})
+    out = _route()
+    assert out["take"]["label"] == "US · sandbox 7"
+
+
+def _stamp(dies, by, die=DIE):
+    p = dies / die / "die.yaml"
+    import yaml
+    d = yaml.safe_load(p.read_text(encoding="utf-8"))
+    d["created_by"] = by
+    p.write_text(yaml.safe_dump(d, sort_keys=False), encoding="utf-8")
+
+
+def test_a_new_motor_nothing_is_attached_to_is_free_and_every_doubt_means_existing(dies, monkeypatch):
+    from motor_ai_sim import die_rename
+    monkeypatch.setenv("MOTRES_TAKE_ENFORCE", "all")
+    me = "owner@example.com"
+    monkeypatch.setattr(die_rename, "linked_stores", lambda *a, **k: [])
+    assert fam._is_free_new_motor(DIE, me) is False                    # no created_by stamp: an older die is an existing motor
+    _stamp(dies, me)
+    assert fam._is_free_new_motor(DIE, me) is True
+    fam._require_die_write(DIE, ADMIN, CFG)                            # saving and re-saving it is free
+    assert fam._is_free_new_motor(DIE, "somebody@example.com") is False   # created by another account
+    _write(dies / DIE / "L2.yaml", _cfg_doc("L2"))                     # a second configuration is attached
+    assert fam._is_free_new_motor(DIE, me) is False
+    (dies / DIE / "L2.yaml").unlink()
+    monkeypatch.setattr(die_rename, "linked_stores", lambda *a, **k: ["projects"])
+    assert fam._is_free_new_motor(DIE, me) is False                    # a project names it
+    monkeypatch.setattr(die_rename, "linked_stores", lambda *a, **k: 1 / 0)
+    assert fam._is_free_new_motor(DIE, me) is False                    # a store that cannot be read: existing
+
+
+def test_history_restore_and_config_move_refuse_a_held_motor(monkeypatch):
+    _take(ME)
+    monkeypatch.setattr(fam, "_require_die_access", lambda *a, **k: {})
+    monkeypatch.setattr(fam, "_who_of_header", lambda a: {"user": {"email": "agent2@example.com"}, "is_admin": True, "authorization": a})
+    req = fam.HistoryRestore(die=DIE, config=CFG, stamp="20260101-000000")
+    assert _refused(fam.configuration_history_restore, req, "Bearer x", None).detail["code"] == "held_by"
+    mv = fam.ConfigMove(target_die="OTHER")
+    assert _refused(fam.move_config, DIE, CFG, mv, False, {"user": {"email": "agent2@example.com"}, "is_admin": True}).detail["code"] == "held_by"
+
+
+def test_the_approver_setting_defaults_to_the_admins_and_is_a_named_list(monkeypatch):
+    from motor_ai_sim import auth
+    from motor_ai_sim.routes import takes as rt
+    monkeypatch.setattr(auth, "_ADMIN_EMAILS", {"owner@example.com", "second@example.com"})
+    assert rt.is_approver("second@example.com") is True
+    rt.set_take_setting(rt.SettingRequest(name="approvers", value=["owner@example.com"]), _a={"email": "owner@example.com"})
+    assert rt.is_approver("second@example.com") is False and rt.is_approver("owner@example.com") is True
+    with pytest.raises(HTTPException):
+        rt.set_take_setting(rt.SettingRequest(name="approvers", value=[]), _a={"email": "owner@example.com"})

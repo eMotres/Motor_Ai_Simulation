@@ -722,3 +722,24 @@ def test_part_names_become_safe_zip_stems_without_losing_the_text(env):
     o = order(env, ["pt_shaft"]).json()["order"]
     names = zipfile.ZipFile(io.BytesIO(env["client"].get(f"{URL}/orders/{o['id']}/package.zip", headers=env["engineer"]).content)).namelist()
     assert all(n.startswith("01_Shaft - rotor hub, one piece/") for n in names), names
+
+
+def test_one_save_adds_removes_and_changes_quantities_motors_and_the_manufacturer(env):
+    """The body the Orders screen's *Save changes* sends (owner 2026-11-30): add positions, remove one, spares, motors and the manufacturer in ONE patch of a draft."""
+    c, h = env["client"], env["engineer"]
+    o = mk(env, ["pt_shaft", "pt_cover"], motors=3)
+    body = {"motors": 4, "supplier_id": env["maker"], "items": [{"part_id": "pt_cover", "spares": 1}, {"part_id": "pt_lam", "spares": 0}, {"part_id": "pt_mag", "spares": 2}]}
+    r = c.patch(f"{URL}/orders/{o['id']}", headers=h, json=body)
+    assert r.status_code == 200, r.text
+    by = {ln["part_id"]: ln for ln in r.json()["lines"]}
+    assert list(by) == ["pt_cover", "pt_lam", "pt_mag"] and r.json()["motors"] == 4 and r.json()["supplier"]["id"] == env["maker"]
+    assert (by["pt_cover"]["qty"], by["pt_lam"]["qty"], by["pt_mag"]["qty"]) == (9, 8, 10)                 # 4 x 2 + spares
+    from motor_ai_sim.directory import service
+    assert [d["status"] for d in service.get_company(env["maker"])["documents"]] == ["open"]                 # the new PO draft carries the new set
+    # the last position cannot go: an empty set is refused (the screen says "delete the draft instead"), nothing changes
+    bad = c.patch(f"{URL}/orders/{o['id']}", headers=h, json={"items": []})
+    assert bad.status_code == 422 and bad.json()["detail"]["code"] == "no_items"
+    assert [ln["part_id"] for ln in get(env, o["id"])["lines"]] == ["pt_cover", "pt_lam", "pt_mag"]
+    # a part that is not in the BOM list, and a part chosen twice, are refused
+    assert c.patch(f"{URL}/orders/{o['id']}", headers=h, json={"items": [{"part_id": "pt_nope"}]}).status_code == 422
+    assert c.patch(f"{URL}/orders/{o['id']}", headers=h, json={"items": [{"part_id": "pt_lam"}, {"part_id": "pt_lam"}]}).status_code == 422

@@ -1159,7 +1159,46 @@
     "applySkip": {
       "not_in_bom": "不在 BOM 中",
       "no_quantity_per_motor": "BOM 中没有每台电机用量"
-    }
+    },
+    "add": {
+      "button": "添加位置",
+      "title": "向 {number} 添加位置",
+      "none": "此清单中所有可订购零件都已在订单中。",
+      "chip": "{category} · {count}",
+      "search": "按名称搜索",
+      "perMotor": "每台 {n}",
+      "total": "合计 {n}",
+      "one": "添加",
+      "selected": "添加所选 ({count})",
+      "done": "完成",
+      "nothingFound": "没有找到。"
+    },
+    "saveChanges": "保存更改",
+    "saveFirst": "请先保存位置的更改。",
+    "sum": {
+      "line": "将更改:{what}",
+      "added": "新增 {count} 个位置",
+      "removed": "删除 {count} 个",
+      "quantities": "{count} 个数量",
+      "motors": "电机数",
+      "supplier": "制造商"
+    },
+    "problem": {
+      "motors": "电机数必须是不小于 1 的整数",
+      "qty": "数量必须是不小于 1 的整数",
+      "spares": "备件必须是不小于 0 的整数",
+      "empty": "订单将为空"
+    },
+    "removeLast": "不能删除最后一个位置:请改为删除草稿。",
+    "savedNote": "已保存。文件包随新位置更新;排样将重新生成(状态见下方)。",
+    "positionsNoRight": "订单位置只能由拥有订单权限的人更改。",
+    "positionsLockedRevert": "已下单的订单不能更改位置。请先退回草稿再更改位置。",
+    "positionsLocked": "此订单的位置不能更改。",
+    "undo": "撤销",
+    "remove": "删除",
+    "removeLine": "删除 {name}",
+    "new": "新",
+    "unsavedLeave": "此订单有未保存的更改。不保存就离开吗?"
   },
   "rights": {
     "title": "订单与价格",

@@ -70,7 +70,11 @@ export interface Outline extends Rec { z: number; is_internal: boolean; outer_di
 export interface Placement { name: string; member_id: string; role: string; stage_index: number; outline_id: string; outline: Outline | null; center_mm: [number, number, number]; face_width_mm: number; reference_angle_deg: number;
   speed_ratio_to_input: number; carrier_speed_ratio_to_input: number; carrier_center_mm: [number, number, number];
   orbital_radius_mm: number; orbital_angle_ref_deg: number }
-export interface AssemblyResult extends Rec { members: Placement[]; outlines: Record<string, Outline>; overall_ratio: number }
+/** A non-toothed part of the gearbox: a solid of revolution (profile = closed polygon of [r, z], z from `center_mm`), `instances` copies on a circle of `instance_orbit_mm` (construction.py). */
+export interface ConstructionMember { member_id: string; name: string; role: string; stage_index: number; profile_mm: Array<[number, number]>; center_mm: [number, number, number];
+  axis: [number, number, number]; instances: number; instance_orbit_mm: number; instance_angle_ref_deg: number; speed_ratio_to_input: number; carrier_speed_ratio_to_input: number;
+  dims_mm: Record<string, number>; mass_kg: number; mass_basis: string; derived: boolean; derived_fields: string[]; source: string; bearing_name: string | null; flags: string[] }
+export interface AssemblyResult extends Rec { members: Placement[]; outlines: Record<string, Outline>; overall_ratio: number; construction?: ConstructionMember[] | null }
 export interface PoseMember { name: string; member_id: string; role: string; center_mm: [number, number, number]; rotation_deg: number }
 export interface PoseResult extends Rec { input_angle_deg: number; members: Record<string, PoseMember> }
 

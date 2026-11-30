@@ -26,6 +26,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 
 from .common import DictResultMixin, ValidityState, inv, require_number, FieldValidationError
+from .construction import ConstructionMember
 from .geometry import GearSpec, PairGeometryResult, analyze_pair
 from .kinematics import ChainKinematicsResult, StageKinematicsResult, pair_kinematics, planetary_kinematics
 
@@ -114,6 +115,8 @@ class AssemblyDescription(DictResultMixin):
     missing_inputs: List[str] = field(default_factory=list)
     method: str = "GearAssembly3DDescription"
     flags: List[str] = field(default_factory=list)
+    #: the non-toothed parts (``construction.ConstructionMember``), only when a stage carries construction fields; absent otherwise, so an older request is answered as before
+    construction: Optional[List[ConstructionMember]] = field(default=None, metadata={"omit_if_default": True})
 
     def with_outline_options(self, *, stride=1, once=False):
         """Viewer-only uniform decimation and content-addressed outline reuse.
@@ -987,9 +990,11 @@ def build_chain_assembly(
 
     from .common import worst_state
     from .layout import chain_bounds
+    from .construction import build_construction
     return AssemblyDescription(
         assembly_kind="chain",
         members=all_members,
+        construction=build_construction(stages, all_members, stage_gap_mm=stage_gap_mm),
         overall_ratio=cum_ratio,
         state=worst_state(states),
         applicability_evidence={"n_stages": len(stages), "overall_ratio": cum_ratio, "bounds": chain_bounds(stages, stage_gap_mm=stage_gap_mm)},

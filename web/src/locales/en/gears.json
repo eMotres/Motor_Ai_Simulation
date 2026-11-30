@@ -476,5 +476,29 @@
       "author": "Author",
       "state": ""
     }
+  },
+  "construction": {
+    "title": "Construction",
+    "tip": "Carrier plates, pins, bearings, housing and shafts, built from the gearbox request. A part marked derived has a value no field of the request gave: its rule is in the tooltip.",
+    "group": {
+      "bearings": "Bearings",
+      "carriers": "Carriers",
+      "housing": "Housing",
+      "shafts": "Shafts"
+    },
+    "envelope": "Envelope: {od} mm dia x {length} mm",
+    "massOne": "{kg} kg",
+    "derived": "derived",
+    "total": "Construction total (envelope volume x steel)",
+    "col": {
+      "name": "Part",
+      "dims": "Size, mm",
+      "count": "Pcs",
+      "mass": "Mass"
+    },
+    "flag": {
+      "exceeds_stage_gap": "plate thicker than the stage gap",
+      "topology_shafts_not_modelled": "shafts of this drive layout not drawn"
+    }
   }
 }

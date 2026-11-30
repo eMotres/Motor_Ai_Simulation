@@ -5851,6 +5851,12 @@ def _run(body: Dict[str, Any],
     # is how a 200 mm liquid-cooled machine was solved with a 40 mm open frame.
     solved_die = str(body.get("die") or "").strip()
     solved_cfg = str(body.get("config") or "").strip()
+    if solved_die and solved_cfg and not _rr.suppressed():
+        # A run that NAMES a configuration is filed under it (thermal, rotor stress, modes, critical speeds, the EM run ...) - and it solves the machine
+        # LOADED here.  When those are not the same machine the run would be one machine's numbers under another's duty (incident 2026-11-30:
+        # 80 mm geometry at 150 mm currents, filed under the 150 mm motor).  Refused, with the differences named; the editor's own Run sends no target.
+        from motor_ai_sim.routes import family as _fam
+        _fam.require_live_target(solved_die, solved_cfg, "a coupled run")
     raw = body.get("thermal_settings")
     if isinstance(raw, dict):
         settings = dict(raw)

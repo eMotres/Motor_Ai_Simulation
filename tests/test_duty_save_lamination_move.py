@@ -79,7 +79,7 @@ def dies(tmp_path, monkeypatch):
 
 def _save(die: str = DIE, cfg: str = CFG) -> dict:
     spec = fam.DutySpec(name="peak", mode="motor", from_current=True)
-    return fam.upsert_duty(fam.DutyCreate(die=die, config=cfg, duty=spec), _w={})
+    return fam.upsert_duty(fam.DutyCreate(die=die, config=cfg, duty=spec, allow_move=True), _w={})
 
 
 def _bytes(root, die: str = DIE) -> dict:

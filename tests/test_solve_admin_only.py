@@ -108,6 +108,7 @@ READS = {
 #: started on request, or that were deliberately left open (owner 2026-11-04: only the Simulations workbench is view-only; Configure and
 #: its calculators are untouched).  key -> why.  Every other route in those areas must be an admin route while the setting is on.
 REVIEWED_NOT_A_SOLVE = {
+    "POST /api/model3d/{die}/{config}/model.step/subset": "a STEP file cut from the stored model for an NDA download (a child process, one at a time); no physics, gated like model.step (#960)",
     "GET /api/bearings/library": "CONFIGURE-side calculator, left open (owner 2026-11-04: Configure and its calculators are untouched)",
     "GET /api/bearings/losses": "CONFIGURE-side calculator, left open (owner 2026-11-04: Configure and its calculators are untouched)",
     "GET /api/catalog": "CONFIGURE/catalog: stored answers and reference cards (configure_load is built once per input version and stored)",

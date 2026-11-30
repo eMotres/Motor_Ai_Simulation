@@ -2271,6 +2271,10 @@ class DutyCreate(BaseModel):
     die: str
     config: str
     duty: DutySpec
+    #: the person asked for the MOVE path (owner 2026-11-30): a save whose live machine is another lamination than the named die is
+    #: re-filed under the die the live machine IS.  Only the UI's own "Save" strips send it; an explicit target is never re-routed
+    #: without it (the duty save refuses with 409 and names the differences).
+    allow_move: bool = False
 
 
 # ── tree ─────────────────────────────────────────────────────────────────────
@@ -3722,7 +3726,10 @@ def delete_config(die: str, cfg: str, _w: dict = Depends(require_catalog_write))
 
 @router.post("/duty")
 def upsert_duty(req: DutyCreate, _w: dict = Depends(require_catalog_write)):
-    return _upsert_duty(req, _w)
+    """Save a duty.  An explicit target whose live machine is another one is REFUSED (409 ``target_not_live`` / the die-level differences):
+    nothing is re-routed.  The move path (the live machine is another lamination: the duty is filed under the die it IS) needs ``allow_move: true``,
+    which only the editor's own Save strips send."""
+    return _upsert_duty(req, _w, may_move=bool(req.allow_move), check_target=not req.allow_move)
 
 
 def _with_slot_warning(out: dict, cfg_doc: dict) -> dict:
@@ -3735,7 +3742,67 @@ def _with_slot_warning(out: dict, cfg_doc: dict) -> dict:
     return out
 
 
-def _upsert_duty(req: DutyCreate, _w: dict, *, may_move: bool = True) -> dict:
+def _die_level_diffs(die: str, motor_ov: dict, geo: dict) -> tuple:
+    """``(diffs, die_geo)``: the DIE-level geometry keys (the stamped lamination) in which the machine ``geo`` differs from ``die`` (the
+    configuration's own motor-key overrides applied to the die first).  Empty when the machine is the die; unreadable die = no diffs."""
+    diffs: list = []
+    die_geo: dict = {}
+    try:
+        die_geo = (_load_yaml(_die_file(die), "die").get("geometry") or {})
+        for k, dv in die_geo.items():
+            if k in FREE_GEO_KEYS or not isinstance(dv, (int, float)):
+                continue
+            dv = motor_ov.get(k, dv)               # a motor key: die + the configuration's override
+            lv = geo.get(k)
+            if isinstance(lv, (int, float)) and abs(float(dv) - float(lv)) > 1e-6:
+                diffs.append("die %s: %s → %s" % (k, dv, lv))
+    except HTTPException:
+        pass
+    return diffs, die_geo
+
+
+def live_target_problems(die: str, cfg: str) -> dict:
+    """Is the machine LOADED in this workspace the catalogue's ``die`` / ``cfg``?  ``{"ok": bool, "context": {die, config} | None, "diffs": [...]}``.
+    NOT ok when the active context names another configuration, or when the live geometry differs from the die in a die-level key (the lamination
+    - after ``/activate`` alone the context says the target but the live machine may still be another one, incident 2026-11-30)."""
+    ctx = _read_ctx() or {}
+    cd, cc = str(ctx.get("die") or ""), str(ctx.get("config") or "")
+    problems: list = []
+    if cd and (cd != die or cc != cfg):
+        problems.append("the active context is %s / %s" % (cd, cc))
+    try:
+        live = _live_cfg()
+        geo = _plain(live.get("geometry")) or {}
+        c = _load_yaml(_cfg_file(die, cfg), "configuration")
+        diffs, die_geo = _die_level_diffs(die, _motor_key_overrides(c), geo)
+        if diffs:
+            try:
+                sh = die_shape_diffs({**die_geo, **_motor_key_overrides(c)}, geo)
+            except Exception:                              # noqa: BLE001 - cannot tell = keep the verdict
+                sh = []
+            if sh and all(x["key"] in POCKET_WIDTH_KEYS for x in sh):
+                diffs = []                                 # the slot the configuration's own wire stack derives is not another die
+        problems.extend(diffs)
+    except HTTPException:
+        raise
+    except Exception:                                      # noqa: BLE001 - a live machine that cannot be read is not proof it differs
+        log.debug("family: live target check could not read the live machine", exc_info=True)
+    return {"ok": not problems, "context": ({"die": cd, "config": cc} if cd else None), "diffs": problems}
+
+
+def require_live_target(die: str, cfg: str, what: str) -> None:
+    """409 ``target_not_live`` when the request NAMES a configuration that is not the live machine (see :func:`live_target_problems`).  An explicit
+    target is never silently re-routed or solved on another machine; the answer names the differences."""
+    r = live_target_problems(die, cfg)
+    if not r["ok"]:
+        raise HTTPException(409, detail={
+            "code": "target_not_live",
+            "message": "%s names %s / %s, but that is not the machine loaded here (%s). Load it first (activate with load, or open it in the editor), "
+                       "or send allow_move from the editor's own Save." % (what, die, cfg, "; ".join(r["diffs"][:6])),
+            "target": {"die": die, "config": cfg}, "context": r["context"], "diffs": r["diffs"]})
+
+
+def _upsert_duty(req: DutyCreate, _w: dict, *, may_move: bool = True, check_target: bool = False) -> dict:
     """``POST /duty``.  ``may_move``: a save whose live machine is another
     LAMINATION than the configuration's die (only die-level differences) moves
     the configuration to the die it is and saves there (``_move_duty_save``);
@@ -3744,6 +3811,8 @@ def _upsert_duty(req: DutyCreate, _w: dict, *, may_move: bool = True) -> dict:
     cfg = _check_name(req.config, "configuration")
     dname = _check_name(req.duty.name, "duty")
     _require_die_write(die, _w, cfg)
+    if check_target and req.duty.from_current:
+        require_live_target(die, cfg, "a duty save from the live machine")
     p = _cfg_file(die, cfg)
     _cc_fix = None          # set when this save writes a healed n_coils_per_phase into the configuration
     _cc_old = None          # the count the configuration held before (its stamps were made with it)
@@ -3931,20 +4000,7 @@ def _upsert_duty(req: DutyCreate, _w: dict, *, may_move: bool = True) -> dict:
             # catalog quietly kept the wrong machine under an honest-looking
             # duty row.  The die snapshot is the build's identity; a duty may
             # never be saved from a machine the catalog does not describe.
-            _die_diffs = []
-            _die_geo = {}
-            try:
-                _die_geo = (_load_yaml(_die_file(die), "die")
-                            .get("geometry") or {})
-                for k, dv in _die_geo.items():
-                    if k in FREE_GEO_KEYS or not isinstance(dv, (int, float)):
-                        continue
-                    dv = _motor_ov.get(k, dv)          # a motor key: die + the configuration's override
-                    lv = geo.get(k)
-                    if isinstance(lv, (int, float)) and abs(float(dv) - float(lv)) > 1e-6:
-                        _die_diffs.append("die %s: %s → %s" % (k, dv, lv))
-            except HTTPException:
-                pass
+            _die_diffs, _die_geo = _die_level_diffs(die, _motor_ov, geo)
             # NO IMPLICIT DIE (owner 2026-11-12).  When the ONLY die-level difference is the slot width the
             # configuration's own wire stack derives (wire width / spacing / split / liner - all stored in the
             # configuration's geometry_overrides, which it just adopted), no input of the lamination differs:
@@ -3980,7 +4036,7 @@ def _upsert_duty(req: DutyCreate, _w: dict, *, may_move: bool = True) -> dict:
                 if moved:
                     out = _upsert_duty(req.model_copy(update={
                         "die": moved["die"], "config": moved["config"]}), _w,
-                        may_move=False)
+                        may_move=False, check_target=False)
                     out.setdefault("die", moved["die"])
                     out["transitioned"] = moved
                     return out
@@ -6370,10 +6426,10 @@ def save_as_new_die(req: SaveAsNewDie, _w: dict = Depends(require_catalog_write)
     _save_yaml(_cfg_file(name, cfg_name), cfg_doc)
     # The duty: the SAME route the strip's save uses, so the operating point,
     # the terminal connection and the L-name rule are read exactly once.
-    out = upsert_duty(DutyCreate(die=name, config=cfg_name,
-                                 duty=DutySpec(name=duty_name, mode=mode,
-                                               from_current=True,
-                                               note=req.note or "")), _w=_w)
+    out = _upsert_duty(DutyCreate(die=name, config=cfg_name,
+                                  duty=DutySpec(name=duty_name, mode=mode,
+                                                from_current=True,
+                                                note=req.note or "")), _w)      # this IS the live machine: no target check
     cfg_name = str(out.get("config") or cfg_name)
     _autolink_new_config(name, cfg_name, _w, copied_from=(rel.get("released_from") or None),
                          source_config=(rel.get("released_config") or None))

@@ -366,3 +366,37 @@ def test_the_takes_list_gives_an_approver_the_settings_the_admin_page_edits(monk
     assert plain["can_manage"] is False and "settings" not in plain and plain["me"] == "agent1@example.com"
     full = rt.list_takes(_w=ADMIN)
     assert full["can_manage"] is True and full["settings"]["enforce"] == "agents" and full["limits"] == {"agent1@example.com": 2} and full["default_limit"] == 1
+
+
+def test_the_context_is_set_before_the_geometry_is_loaded(monkeypatch):
+    """First real take (2026-11-30): another locked die was still the ACTIVE one and the geometry lock check refused the taken motor's own geometry with
+    423.  The editor's order is activate -> geometry; the take follows it."""
+    from motor_ai_sim import api as _api
+    from motor_ai_sim.routes import geometry as _geo, simulation as _sim, takes as rt
+    calls = []
+    monkeypatch.setattr(fam, "payload", lambda *a, **k: {"geometry": {"air_gap": 1.0}, "winding": {"phases": 3}, "sim": {"connection": "8S"}, "materials": {"magnet": "N52UH"}})
+    monkeypatch.setattr(fam, "activate", lambda req, who: calls.append(("activate", req.die, req.config)))
+    monkeypatch.setattr(_geo, "load_machine", lambda body, request=None: calls.append(("geometry",)))
+    monkeypatch.setattr(_api, "update_material", lambda a: calls.append(("material", a.part)))
+    monkeypatch.setattr(_sim, "update_sim_config", lambda p: calls.append(("sim",)))
+    monkeypatch.setattr(fam, "live_target_problems", lambda d, c: {"ok": True, "context": {"die": d, "config": c}, "diffs": []})
+    assert rt._load_into_workspace(DIE, CFG, {}, None)["ok"] is True
+    assert [c[0] for c in calls] == ["activate", "geometry", "material", "sim"]
+
+
+def test_the_check_says_whether_a_take_is_ready_for_work(monkeypatch, dies):
+    from motor_ai_sim.routes import takes as rt
+    t = _take(ME)
+    monkeypatch.setattr(fam, "live_target_problems", lambda d, c: {"ok": True, "context": {"die": d, "config": c}, "diffs": []})
+    out = rt.check_take(t["id"], _w=ME)
+    assert out["ready"] is True and out["catalog_changed"] is False and out["live"]["ok"] is True and out["mine"] is True
+    monkeypatch.setattr(fam, "live_target_problems", lambda d, c: {"ok": False, "context": None, "diffs": ["tooth_width 9.0 -> 11.0"]})
+    assert rt.check_take(t["id"], _w=ME)["ready"] is False                      # the loaded machine is another one
+    p = dies / DIE / f"{CFG}.yaml"
+    p.write_text(p.read_text(encoding="utf-8") + "\n# edited by somebody else\n", encoding="utf-8")
+    monkeypatch.setattr(fam, "live_target_problems", lambda d, c: {"ok": True, "context": None, "diffs": []})
+    out = rt.check_take(t["id"], _w=ME)
+    assert out["catalog_changed"] is True and out["ready"] is False             # the catalogue moved under the take
+    assert _refused(rt.check_take, t["id"], _w=OTHER).detail["code"] == "not_holder"
+    assert rt.check_take(t["id"], _w=ADMIN)["mine"] is False                    # an administrator may look
+    assert _refused(rt.check_take, "tk_nope", _w=ME).status_code == 404

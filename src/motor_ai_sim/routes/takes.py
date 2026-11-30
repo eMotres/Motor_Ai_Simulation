@@ -113,6 +113,10 @@ def _load_into_workspace(die: str, cfg: str, who: dict, authorization: Optional[
     if six:
         wnd.update({"set1_paths": str(w.get("set1_paths") or ""), "set_neutrals": str(w.get("set_neutrals") or "isolated")})
     wnd = {k: v for k, v in wnd.items() if v is not None}
+    # The context FIRST, as the editor's load does: the geometry lock check reads the ACTIVE die, so with another (locked) die still active the canonical
+    # geometry of the taken motor was refused with 423 "geometry is locked" (first real take, 2026-11-30).  Once the taken motor is the active one, its own
+    # canonical values pass every lock.
+    _fam.activate(_fam.Activate(die=die, config=cfg, cancel_running=False), who)
     _geo.load_machine(_geo.MachineLoadModel(geometry=dict(p["geometry"]), winding=wnd), None)
     for part, mat in (p.get("materials") or {}).items():
         if mat:
@@ -123,7 +127,6 @@ def _load_into_workspace(die: str, cfg: str, who: dict, authorization: Optional[
     d = sim.get("daxis_deg")
     sp["daxis_deg"] = d if isinstance(d, (int, float)) else ""
     _sim.update_sim_config(_sim.SimConfigPatch(**sp))
-    _fam.activate(_fam.Activate(die=die, config=cfg, cancel_running=False), who)
     return _fam.live_target_problems(die, cfg)
 
 
@@ -186,6 +189,23 @@ def get_take(take_id: str, _w: dict = Depends(_fam.require_catalog_write)):
         raise HTTPException(404, detail="No such active take.")
     drift = _fam.catalog_fingerprint(t["die"], t["config"], t.get("scope") or "config") != t.get("fingerprint")
     return {"take": _tk.view(t), "catalog_changed": drift}
+
+
+@router.get("/take/{take_id}/check")
+def check_take(take_id: str, _w: dict = Depends(_fam.require_catalog_write)):
+    """Is this take ready for work?  ``ready`` = the catalogue copy is unchanged since the take AND the machine loaded in this workspace is the taken motor
+    (``live.ok``; the same test the write guard and #974 use), so a session does not write its own guards.  The holder (or an administrator) asks; the live
+    machine is the CALLER's workspace, so ask from the account that holds the take."""
+    t = next((x for x in _tk.active() if x.get("id") == take_id), None)
+    if t is None:
+        raise HTTPException(404, detail={"code": "not_found", "message": "No such active take."})
+    ident = _fam._who_ident(_w)
+    if t.get("holder") != ident and not _w.get("is_admin"):
+        raise HTTPException(403, detail={"code": "not_holder", "message": "Only the holder or an administrator checks a take."})
+    changed = _fam.catalog_fingerprint(t["die"], t["config"], t.get("scope") or "config") != t.get("fingerprint")
+    live = _fam.live_target_problems(t["die"], t["config"])
+    return {"take": _tk.view(t), "catalog_changed": changed, "live": live, "ready": bool(live["ok"]) and not changed,
+            "mine": t.get("holder") == ident}
 
 
 @router.delete("/take/{take_id}")

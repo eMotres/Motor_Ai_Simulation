@@ -275,6 +275,9 @@ class PlanetaryStageSpec(DictResultMixin):
     flags: List[str] = field(default_factory=list)
 
     stage_id: str = field(default_factory=lambda: "stage_" + uuid.uuid4().hex)
+    #: ``"integral"``: the sun is cut on its shaft / on the previous carrier's hub (input_joint), the carrier on its output hub (output_joint): ONE part, no joint is drawn or rated
+    input_joint: Optional[str] = field(default=None, metadata={"omit_if_default": True})
+    output_joint: Optional[str] = field(default=None, metadata={"omit_if_default": True})
     # Separate inputs for each mesh, including stepped planets.
     sun_planet_f_ma_um: Optional[float] = field(default=None, metadata={"omit_if_default": True})
     planet_ring_f_ma_um: Optional[float] = field(default=None, metadata={"omit_if_default": True})
@@ -306,6 +309,11 @@ class PlanetaryStageSpec(DictResultMixin):
         validate_fields(self,nonnegative=("input_external_radial_N","output_external_radial_N",
                         "input_external_axial_N","output_external_axial_N"),
                         positive=("input_shaft_span_mm","output_shaft_span_mm"))
+        for joint, spec, name in ((self.input_joint, self.key_or_spline_in, "input_joint"), (self.output_joint, self.key_or_spline_out, "output_joint")):
+            if joint is not None and joint != "integral":
+                raise ValueError(f"{name} must be 'integral' or absent")
+            if joint is not None and spec is not None:
+                raise ValueError(f"{name} is integral: a key or spline of that joint cannot be given as well")
         if self.k_gamma is not None:
             require_number("k_gamma", self.k_gamma, minimum=1.)
         if not isinstance(self.floating_member, bool):

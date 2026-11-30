@@ -499,7 +499,69 @@
     "flag": {
       "exceeds_stage_gap": "板厚超过级间距",
       "topology_shafts_not_modelled": "此传动布局的轴未绘制",
-      "flange_wider_than_ring_blank": "法兰比齿圈毛坯宽"
+      "flange_wider_than_ring_blank": "法兰比齿圈毛坯宽",
+      "bore_exceeds_member": "孔大于零件",
+      "integral_with_sun": "与太阳轮一体",
+      "integral_with_carrier": "与行星架一体",
+      "integral_with_next_sun": "与下一级太阳轮一体",
+      "spline_drawn_as_ring": "花键以环表示",
+      "key_drawn_as_round_post": "键以圆柱表示"
+    },
+    "edit": {
+      "title": "结构",
+      "throughBore": "通孔,mm",
+      "throughBoreTip": "沿整个轴线的一个孔:太阳轮、轴、行星架轴毂。留空=实心。",
+      "derivedNote": "按齿轮尺寸推导",
+      "derivedTip": "用自己的数值添加此零件;不添加则由服务器推导并标记为推导。",
+      "removeTip": "移除:该零件恢复为推导。",
+      "part": {
+        "planet_pin": "行星销",
+        "carrier": "行星架",
+        "ring_rim_fixation": "齿圈固定",
+        "input_shaft_section": "输入轴",
+        "output_shaft_section": "输出轴"
+      },
+      "joint": {
+        "in": "输入连接(太阳轮在轴上)",
+        "out": "输出连接(行星架在轴毂上)",
+        "none": "未设置",
+        "integral": "一体(同一零件,无连接)",
+        "key": "键",
+        "spline": "花键"
+      },
+      "f": {
+        "diameter_mm": "直径",
+        "span_mm": "跨距",
+        "seat_length_mm": "座长",
+        "mounting": "安装",
+        "n_plates": "板数",
+        "plate_thickness_mm": "板厚",
+        "pin_diameter_mm": "销径",
+        "n_posts": "立柱数",
+        "arm_width_mm": "立柱宽",
+        "arm_thickness_mm": "立柱径向",
+        "arm_length_mm": "立柱长",
+        "rim_thickness_mm": "轮缘",
+        "fixation_kind": "固定方式",
+        "n_fasteners": "数量",
+        "fastener_diameter_mm": "紧固件",
+        "bolt_circle_diameter_mm": "螺栓圆",
+        "flange_thickness_mm": "法兰",
+        "pitch_or_shaft_diameter_mm": "轴径",
+        "effective_length_mm": "长度",
+        "key_width_mm": "键宽",
+        "key_height_mm": "键高",
+        "n_keys": "键数",
+        "tooth_contact_height_mm": "齿高"
+      },
+      "tip": {
+        "diameter_mm": "销或轴的直径,mm",
+        "span_mm": "销两支承之间的距离,mm",
+        "seat_length_mm": "销在板中的座长,mm",
+        "plate_thickness_mm": "单个行星架板厚,mm",
+        "n_posts": "连接两板的立柱数",
+        "rim_thickness_mm": "齿圈齿根外的壁厚,mm"
+      }
     }
   }
 }

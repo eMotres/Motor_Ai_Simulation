@@ -56,6 +56,8 @@ class GearboxRequest(DictResultMixin):
     input_angle_deg: float = 0.
     outline_stride: int = 1
     outline_once: bool = False
+    #: one through-hole along the whole axis [mm]: the suns, the shafts, the carrier hubs (owner 2026-11-30); absent = solid members, the answer as before
+    through_bore_mm: Optional[float] = field(default=None, metadata={'omit_if_default': True})
 
     def __post_init__(self):
         if self.operation not in ('point','spectrum','assembly','pose'):
@@ -73,6 +75,7 @@ class GearboxRequest(DictResultMixin):
         require_number('input_angle_deg', self.input_angle_deg)
         require_number('outline_stride', self.outline_stride, positive=True, integer=True)
         if type(self.outline_once) is not bool: raise FieldValidationError('/outline_once', 'Expected bool')
+        if self.through_bore_mm is not None: require_number('through_bore_mm', self.through_bore_mm, positive=True)
         if (self.operation == 'spectrum') != (self.spectrum is not None):
             raise FieldValidationError('/spectrum', 'Only spectrum operation requires a spectrum')
         if self.spectrum is not None and not isinstance(self.spectrum, DutySpectrum):
@@ -114,7 +117,7 @@ class GearboxRequest(DictResultMixin):
     def execute(self):
         gb = self.build_gearbox()
         if self.operation in ('assembly', 'pose'):
-            assembly = build_chain_assembly(self.stages)
+            assembly = build_chain_assembly(self.stages, through_bore_mm=self.through_bore_mm)
             result = (AssemblyPose(self.input_angle_deg, assembly.pose_at(self.input_angle_deg))
                 if self.operation == 'pose' else assembly.with_outline_options(
                     stride=self.outline_stride, once=self.outline_once))

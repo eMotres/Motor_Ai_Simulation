@@ -213,3 +213,76 @@ def test_what_the_editor_sends_back_rebuilds_the_saved_request_exactly():
     back = build_template(sent)
     assert back == saved
     assert request_hash(GearboxRequest.from_dict(back)) == request_hash(GearboxRequest.from_dict(saved))
+
+
+# ---- through bore and torque joints (owner 2026-11-30: «дыра во всю длину 7 мм + какая-то защита от вращения шестерён»)
+from motor_ai_sim.gears import KeyOrSplineSpec                                              # noqa: E402
+
+
+def bored_request(bore=7.0, **kw):
+    return GearboxRequest([planetary(0, **kw.pop("s0", {})), planetary(1, **kw.pop("s1", {}))], operation="assembly", request_id="r", through_bore_mm=bore, **kw)
+
+
+def test_the_through_bore_goes_through_the_suns_the_shafts_the_hub_and_the_carrier_plate():
+    asm = bored_request().execute().result
+    suns = [m for m in asm.members if m.role == "sun"]
+    assert [m.bore_mm for m in suns] == [7.0, 7.0] and all(m.bore_mm is None for m in asm.members if m.role != "sun")
+    by = {m.member_id: m for m in asm.construction}
+    for key in ("stage0.input_shaft", "stage0.carrier_hub", "stage1.output_shaft"):
+        assert min(r for r, _ in by[key].profile_mm) == pytest.approx(3.5) and by[key].dims_mm["id"] == 7.0, key        # hollow: inner radius = bore / 2
+    assert min(r for r, _ in by["stage1.carrier_plate_back"].profile_mm) == pytest.approx(3.5)
+    assert not [m for m in asm.construction if "bore_exceeds_member" in m.flags]
+    assert asm.to_dict()["members"][0]["bore_mm"] == 7.0
+
+
+def test_a_bore_that_does_not_fit_a_member_is_flagged_and_that_member_stays_solid():
+    asm = bored_request(bore=25.0).execute().result
+    sun = [m for m in asm.members if m.role == "sun"][0]
+    assert sun.bore_mm is None and "bore_exceeds_member" in sun.flags                       # the sun root (19.5 mm) is smaller than the 25 mm bore: said, not hidden
+    shaft = next(m for m in asm.construction if m.member_id == "stage0.input_shaft")
+    assert "bore_exceeds_member" in shaft.flags and min(r for r, _ in shaft.profile_mm) == 0.0
+
+
+def test_the_bore_alone_opts_in_and_without_it_nothing_changes():
+    resp = bored_request().execute()
+    assert resp.result.construction                                                          # derived members, all marked
+    plain = GearboxRequest([planetary(0)], operation="assembly", request_id="r").execute().result
+    assert plain.construction is None and all(m.bore_mm is None for m in plain.members)
+    d = GearboxRequest([planetary(0)], operation="assembly", request_id="r").execute().to_dict()
+    assert "through_bore_mm" not in GearboxRequest([planetary(0)], request_id="r").to_dict() and "bore_mm" not in d["result"]["members"][0]
+    full = resp.to_dict()
+    assert GearboxResponse.from_dict(full).to_dict() == full                                 # the strict round trip of the new fields
+
+
+def test_the_joints_are_drawn_a_spline_as_a_ring_a_key_as_a_post_and_integral_means_no_joint():
+    spline = KeyOrSplineSpec("sp", "spline", 6.0, 8.0, tooth_contact_height_mm=0.5)
+    key = KeyOrSplineSpec("k", "key", 8.0, 10.0, key_width_mm=2.0, key_height_mm=2.0, n_keys=2)
+    st = planetary(0, key_or_spline_in=spline, key_or_spline_out=key, input_shaft_section=ShaftSectionSpec("in", 6.0))
+    asm = assembly([st])[1]
+    by = {m.member_id: m for m in asm.construction}
+    sp = by["stage0.spline_in"]
+    assert sp.role == "spline" and sp.dims_mm["length"] == 8.0 and "spline_drawn_as_ring" in sp.flags
+    assert min(r for r, _ in sp.profile_mm) == 3.0 and max(r for r, _ in sp.profile_mm) == 3.5
+    ky = by["stage0.key_out"]
+    assert ky.role == "key" and ky.instances == 2 and "key_drawn_as_round_post" in ky.flags and ky.instance_orbit_mm == 5.0
+    integral = planetary(0, input_joint="integral", output_joint="integral", input_shaft_section=ShaftSectionSpec("in", 6.0))
+    asm2 = assembly([integral])[1]
+    assert not [m for m in asm2.construction if m.role in ("key", "spline")]
+    assert "integral_with_sun" in next(m for m in asm2.construction if m.role == "input_shaft").flags
+    assert "integral_with_carrier" in next(m for m in asm2.construction if m.role == "output_shaft").flags
+
+
+def test_an_integral_joint_cannot_also_have_a_key_or_spline_and_only_integral_is_a_choice():
+    with pytest.raises(ValueError, match="integral"):
+        planetary(0, input_joint="integral", key_or_spline_in=KeyOrSplineSpec("k", "key", 6.0, 8.0))
+    with pytest.raises(ValueError, match="integral"):
+        planetary(0, output_joint="glued")
+
+
+def test_the_next_stage_sun_cut_on_the_hub_is_marked_on_the_hub_and_ring_pins_are_drawn():
+    pins = RingRimFixationSpec(d_f_ring_mm=66.0, rim_thickness_mm=6.0, b_ring_mm=10.0, m_n_mm=1.0, fixation_kind="pins", n_fasteners=4, fastener_diameter_mm=3.0, bolt_circle_diameter_mm=80.0)
+    asm = assembly([planetary(0, ring_rim_fixation=pins), planetary(1, input_joint="integral")])[1]
+    hub = next(m for m in asm.construction if m.role == "carrier_hub")
+    assert "integral_with_next_sun" in hub.flags
+    p = next(m for m in asm.construction if m.role == "flange_pin")
+    assert p.instances == 4 and not [m for m in asm.construction if m.role == "flange_bolt"]

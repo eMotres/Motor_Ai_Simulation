@@ -499,7 +499,69 @@
     "flag": {
       "exceeds_stage_gap": "plate thicker than the stage gap",
       "topology_shafts_not_modelled": "shafts of this drive layout not drawn",
-      "flange_wider_than_ring_blank": "flange wider than the ring blank"
+      "flange_wider_than_ring_blank": "flange wider than the ring blank",
+      "bore_exceeds_member": "bore larger than the member",
+      "integral_with_sun": "integral with the sun",
+      "integral_with_carrier": "integral with the carrier",
+      "integral_with_next_sun": "integral with the next sun",
+      "spline_drawn_as_ring": "spline drawn as a ring",
+      "key_drawn_as_round_post": "key drawn as a round post"
+    },
+    "edit": {
+      "title": "Construction",
+      "throughBore": "Through bore, mm",
+      "throughBoreTip": "One hole along the whole axis: the suns, the shafts, the carrier hubs. Empty = solid members.",
+      "derivedNote": "derived from the gear sizes",
+      "derivedTip": "Add this part with values of your own; without it the server derives one and marks it derived.",
+      "removeTip": "Remove: the part is derived again.",
+      "part": {
+        "planet_pin": "Planet pin",
+        "carrier": "Carrier",
+        "ring_rim_fixation": "Ring fixation",
+        "input_shaft_section": "Input shaft",
+        "output_shaft_section": "Output shaft"
+      },
+      "joint": {
+        "in": "Input joint (sun on its shaft)",
+        "out": "Output joint (carrier on its hub)",
+        "none": "not set",
+        "integral": "integral (one part, no joint)",
+        "key": "key",
+        "spline": "spline"
+      },
+      "f": {
+        "diameter_mm": "Diameter",
+        "span_mm": "Span",
+        "seat_length_mm": "Seat",
+        "mounting": "Mounting",
+        "n_plates": "Plates",
+        "plate_thickness_mm": "Plate",
+        "pin_diameter_mm": "Pin",
+        "n_posts": "Posts",
+        "arm_width_mm": "Post width",
+        "arm_thickness_mm": "Post radial",
+        "arm_length_mm": "Post length",
+        "rim_thickness_mm": "Rim",
+        "fixation_kind": "Fixation",
+        "n_fasteners": "Count",
+        "fastener_diameter_mm": "Fastener",
+        "bolt_circle_diameter_mm": "Bolt circle",
+        "flange_thickness_mm": "Flange",
+        "pitch_or_shaft_diameter_mm": "Shaft dia",
+        "effective_length_mm": "Length",
+        "key_width_mm": "Key width",
+        "key_height_mm": "Key height",
+        "n_keys": "Keys",
+        "tooth_contact_height_mm": "Tooth height"
+      },
+      "tip": {
+        "diameter_mm": "Pin or shaft diameter, mm",
+        "span_mm": "Distance between the pin's supports, mm",
+        "seat_length_mm": "Length of each seat in the plate, mm",
+        "plate_thickness_mm": "Thickness of one carrier plate, mm",
+        "n_posts": "Bridges joining the two plates",
+        "rim_thickness_mm": "Wall outside the ring root, mm"
+      }
     }
   }
 }

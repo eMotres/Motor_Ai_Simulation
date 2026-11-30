@@ -77,6 +77,15 @@ def revolved_volume_mm3(profile: Sequence[Point2D]) -> float:
     return abs(2.0 * math.pi * rbar * area)
 
 
+def _bored(od: float, bore: Optional[float]) -> Tuple[float, List[str]]:
+    """The inner radius a member of outer diameter ``od`` gets from the through bore, and the flag when the bore does not fit in it (the member is then left solid and says so)."""
+    if bore is None:
+        return 0.0, []
+    if bore >= od - 1e-9:
+        return 0.0, ["bore_exceeds_member"]
+    return bore / 2.0, []
+
+
 class _Stage:
     """What the builder needs to know about one stage: its toothed members' extent, orbit and speeds, from the assembly's own placements."""
 
@@ -114,7 +123,8 @@ def _bearing_dims(b: Any) -> Tuple[float, float, float]:
     return float(b.d_mm), float(b.D_mm), float(b.B_mm)
 
 
-def _planetary(st: _Stage, nxt: Optional[_Stage], gap_mm: float, first: bool, last: bool, caps: Dict[str, Any], prev_hub_d: Optional[float] = None) -> List[ConstructionMember]:
+def _planetary(st: _Stage, nxt: Optional[_Stage], gap_mm: float, first: bool, last: bool, caps: Dict[str, Any], prev_hub_d: Optional[float] = None,
+               bore: Optional[float] = None) -> List[ConstructionMember]:
     sp = st.spec
     out: List[ConstructionMember] = []
     i = st.idx
@@ -173,8 +183,10 @@ def _planetary(st: _Stage, nxt: Optional[_Stage], gap_mm: float, first: bool, la
     d_pl = dict(plate_derived)
     if not first or in_sec is None:
         pass
-    out.append(_mk(i, "carrier_plate_back", f"stage {i + 1} carrier plate (output side)", "carrier_plate", _rect(0.0, r_plate, 0.0, t_plate), (0.0, 0.0, z1), speed=carrier_speed,
-                   dims={"od": 2 * r_plate, "thickness": t_plate}, derived=d_pl if (sp.carrier is None) else {"plate_outer_radius_mm": d_pl["plate_outer_radius_mm"]}, source="carrier", flags=flags))
+    r_bore_plate, plate_bore_flags = _bored(2 * r_plate, bore)
+    out.append(_mk(i, "carrier_plate_back", f"stage {i + 1} carrier plate (output side)", "carrier_plate", _rect(r_bore_plate, r_plate, 0.0, t_plate), (0.0, 0.0, z1), speed=carrier_speed,
+                   dims={"od": 2 * r_plate, "thickness": t_plate, **({"id": 2 * r_bore_plate} if r_bore_plate else {})}, derived=d_pl if (sp.carrier is None) else {"plate_outer_radius_mm": d_pl["plate_outer_radius_mm"]},
+                   source="carrier", flags=flags + plate_bore_flags))
     if n_plates == 2:
         out.append(_mk(i, "carrier_plate_front", f"stage {i + 1} carrier plate (input side)", "carrier_plate", _rect(plate_holes, r_plate, 0.0, t_plate), (0.0, 0.0, zb0),
                        speed=carrier_speed, dims={"od": 2 * r_plate, "id": 2 * plate_holes, "thickness": t_plate},
@@ -217,8 +229,11 @@ def _planetary(st: _Stage, nxt: Optional[_Stage], gap_mm: float, first: bool, la
         in_derived = {} if in_sec is not None else {"diameter_mm": "0.4 x sun root diameter, at least 3 mm (no input_shaft_section given)"}
         if not sp.input_shaft_span_mm:
             in_derived["length_mm"] = "4 x shaft diameter (no input_shaft_span_mm given)"
-        out.append(_mk(i, "input_shaft", "input shaft (sun shaft)", "input_shaft", _rect(0.0, d_in / 2.0, 0.0, in_len + (z_sun_start - zb0)), (0.0, 0.0, zb0 - in_len), speed=sun_speed,
-                       dims={"od": d_in, "length": in_len + (z_sun_start - zb0)}, derived=in_derived, source="input_shaft_section" if in_sec is not None else "derived", flags=flags_t))
+        r_in_bore, in_bore_flags = _bored(d_in, bore)
+        out.append(_mk(i, "input_shaft", "input shaft (sun shaft)", "input_shaft", _rect(r_in_bore, d_in / 2.0, 0.0, in_len + (z_sun_start - zb0)), (0.0, 0.0, zb0 - in_len), speed=sun_speed,
+                       dims={"od": d_in, "length": in_len + (z_sun_start - zb0), **({"id": 2 * r_in_bore} if r_in_bore else {})}, derived=in_derived,
+                       source="input_shaft_section" if in_sec is not None else "derived",
+                       flags=flags_t + in_bore_flags + (["integral_with_sun"] if sp.input_joint == "integral" else [])))
         if sp.input_bearing is not None:
             bd, bD, bB = _bearing_dims(sp.input_bearing)
             out.append(_mk(i, "input_bearing", f"input bearing {sp.input_bearing.name}", "input_bearing", _rect(bd / 2.0, bD / 2.0, 0.0, bB), (0.0, 0.0, zb0 - bB - 0.5),
@@ -229,22 +244,49 @@ def _planetary(st: _Stage, nxt: Optional[_Stage], gap_mm: float, first: bool, la
     if standard_topology and not last and n_in:
         nsun = n_in[0]
         hub_derived = {} if out_sec is not None else {"diameter_mm": "0.5 x orbit radius, at least 3 mm, at most 0.8 x the next sun's root diameter (no output_shaft_section given)"}
-        out.append(_mk(i, "carrier_hub", f"stage {i + 1} carrier hub to stage {i + 2} sun", "carrier_hub", _rect(0.0, hub_d / 2.0, 0.0, nsun.center_mm[2] - (z1 + t_plate)),
-                       (0.0, 0.0, z1 + t_plate), speed=carrier_speed, dims={"od": hub_d, "length": nsun.center_mm[2] - (z1 + t_plate)}, derived=hub_derived,
-                       source="output_shaft_section" if out_sec is not None else "derived"))
+        r_hub_bore, hub_bore_flags = _bored(hub_d, bore)
+        next_integral = getattr(nxt.spec, "input_joint", None) == "integral"
+        out.append(_mk(i, "carrier_hub", f"stage {i + 1} carrier hub to stage {i + 2} sun", "carrier_hub", _rect(r_hub_bore, hub_d / 2.0, 0.0, nsun.center_mm[2] - (z1 + t_plate)),
+                       (0.0, 0.0, z1 + t_plate), speed=carrier_speed, dims={"od": hub_d, "length": nsun.center_mm[2] - (z1 + t_plate), **({"id": 2 * r_hub_bore} if r_hub_bore else {})},
+                       derived=hub_derived, source="output_shaft_section" if out_sec is not None else "derived",
+                       flags=hub_bore_flags + (["integral_with_next_sun"] if next_integral else []) + (["integral_with_carrier"] if sp.output_joint == "integral" else [])))
     if standard_topology and last:
         out_len = (sp.output_shaft_span_mm if sp.output_shaft_span_mm else 1.5 * d_out)
         out_derived = {} if out_sec is not None else {"diameter_mm": "0.5 x orbit radius, at least 3 mm (no output_shaft_section given)"}
         if not sp.output_shaft_span_mm:
             out_derived["length_mm"] = "1.5 x shaft diameter (no output_shaft_span_mm given)"
-        out.append(_mk(i, "output_shaft", "output shaft", "output_shaft", _rect(0.0, d_out / 2.0, 0.0, out_len), (0.0, 0.0, zb1), speed=carrier_speed,
-                       dims={"od": d_out, "length": out_len}, derived=out_derived, source="output_shaft_section" if out_sec is not None else "derived"))
+        r_out_bore, out_bore_flags = _bored(d_out, bore)
+        out.append(_mk(i, "output_shaft", "output shaft", "output_shaft", _rect(r_out_bore, d_out / 2.0, 0.0, out_len), (0.0, 0.0, zb1), speed=carrier_speed,
+                       dims={"od": d_out, "length": out_len, **({"id": 2 * r_out_bore} if r_out_bore else {})}, derived=out_derived,
+                       source="output_shaft_section" if out_sec is not None else "derived",
+                       flags=out_bore_flags + (["integral_with_carrier"] if sp.output_joint == "integral" else [])))
         if sp.output_bearing is not None:
             bd, bD, bB = _bearing_dims(sp.output_bearing)
             out.append(_mk(i, "output_bearing", f"output bearing {sp.output_bearing.name}", "output_bearing", _rect(bd / 2.0, bD / 2.0, 0.0, bB), (0.0, 0.0, zb1 + 0.5),
                            dims={"id": bd, "od": bD, "width": bB}, source="output_bearing", bearing=sp.output_bearing.name))
             caps["out"] = (zb1 + 0.5, zb1 + 0.5 + bB, bD / 2.0)
+    # the torque joints the core rates: a spline / key where the sun sits on its shaft (input) and where the carrier meets its output hub or shaft (output)
+    if standard_topology and first and sp.key_or_spline_in is not None:
+        out += _joint(i, "in", sp.key_or_spline_in, z_sun_start, sun_speed)
+    if standard_topology and sp.key_or_spline_out is not None:
+        out += _joint(i, "out", sp.key_or_spline_out, zb1, carrier_speed)
     return out
+
+
+def _joint(i: int, side: str, spec: Any, z_start: float, speed: float) -> List[ConstructionMember]:
+    """A key or a spline as the solid the viewer can draw: a spline is a ring of its tooth height over the shaft for the effective length, a key a round post of the
+    equivalent diameter sqrt(width x height) on the shaft surface (one per key).  Where it sits is the contact: the sun's face for the input, the carrier's back plate for
+    the output.  Viewer geometry, said in the flags."""
+    r = spec.pitch_or_shaft_diameter_mm / 2.0
+    name = {"in": "input", "out": "output"}[side]
+    if spec.kind == "spline":
+        h = max(0.2, float(spec.tooth_contact_height_mm))
+        return [_mk(i, f"spline_{side}", f"{name} spline {spec.name}", "spline", _rect(r, r + h, 0.0, spec.effective_length_mm), (0.0, 0.0, z_start), speed=speed,
+                    dims={"id": 2 * r, "od": 2 * (r + h), "length": spec.effective_length_mm}, source=f"key_or_spline_{side}", flags=["spline_drawn_as_ring"])]
+    d = math.sqrt(spec.key_width_mm * spec.key_height_mm)
+    return [_mk(i, f"key_{side}", f"{name} key {spec.name}", "key", _rect(0.0, d / 2.0, 0.0, spec.effective_length_mm), (0.0, 0.0, z_start), instances=max(1, spec.n_keys),
+                orbit=r + spec.key_height_mm / 2.0, speed=speed, dims={"od": d, "length": spec.effective_length_mm, "width": spec.key_width_mm, "height": spec.key_height_mm},
+                source=f"key_or_spline_{side}", flags=["key_drawn_as_round_post"])]
 
 
 # ------------------------------------------------------------------------------------------------------------------------ housing
@@ -307,7 +349,8 @@ def _housing(stages: List[_Stage], caps: Dict[str, Any]) -> List[ConstructionMem
         out.append(_mk(idx, "housing_flange", "housing flange", "housing", _rect(r_f0, r_f, 0.0, flange.flange_thickness_mm), (0.0, 0.0, zb),
                        dims={"od": 2 * r_f, "thickness": flange.flange_thickness_mm}, source="ring_rim_fixation",
                        flags=["flange_wider_than_ring_blank"] if r_f > r_f0 + 1e-9 else []))
-        out.append(_mk(idx, "flange_bolts", f"flange {flange.fixation_kind}", "flange_bolt", _rect(0.0, flange.fastener_diameter_mm / 2.0, 0.0, flange.flange_thickness_mm + 2.0),
+        pins = flange.fixation_kind == "pins"
+        out.append(_mk(idx, "flange_pins" if pins else "flange_bolts", f"ring fixation {flange.fixation_kind}", "flange_pin" if pins else "flange_bolt", _rect(0.0, flange.fastener_diameter_mm / 2.0, 0.0, flange.flange_thickness_mm + 2.0),
                        (0.0, 0.0, zb), instances=flange.n_fasteners, orbit=flange.bolt_circle_diameter_mm / 2.0,
                        dims={"od": flange.fastener_diameter_mm, "bolt_circle": flange.bolt_circle_diameter_mm}, source="ring_rim_fixation"))
     return out
@@ -352,15 +395,15 @@ def _pair(st: _Stage) -> List[ConstructionMember]:
 
 def _has_fields(spec: Any) -> bool:
     names = ("planet_bearing", "planet_pin", "carrier", "input_bearing", "output_bearing", "ring_rim_fixation", "input_shaft_section", "output_shaft_section",
-             "bearing_1a", "bearing_1b", "bearing_2a", "bearing_2b", "shaft1_section", "shaft2_section")
+             "bearing_1a", "bearing_1b", "bearing_2a", "bearing_2b", "shaft1_section", "shaft2_section", "key_or_spline_in", "key_or_spline_out", "input_joint", "output_joint")
     return any(getattr(spec, n, None) is not None for n in names)
 
 
-def build_construction(stages: Sequence[Any], members: Sequence[Any], *, stage_gap_mm: float = 5.0) -> Optional[List[ConstructionMember]]:
+def build_construction(stages: Sequence[Any], members: Sequence[Any], *, stage_gap_mm: float = 5.0, through_bore_mm: Optional[float] = None) -> Optional[List[ConstructionMember]]:
     """The construction of a whole chain, from the stage specs and the toothed placements ``build_chain_assembly`` made; ``None`` when no stage carries a
     construction field (the opt-in: such a request is answered exactly as before)."""
     from .gearbox import PairStageSpec, PlanetaryStageSpec
-    if not any(_has_fields(s) for s in stages):
+    if through_bore_mm is None and not any(_has_fields(s) for s in stages):
         return None
     sts = [_Stage(i, s, [m for m in members if m.stage_index == i]) for i, s in enumerate(stages)]
     out: List[ConstructionMember] = []
@@ -368,7 +411,7 @@ def build_construction(stages: Sequence[Any], members: Sequence[Any], *, stage_g
     prev_hub: Optional[float] = None
     for k, st in enumerate(sts):
         if isinstance(st.spec, PlanetaryStageSpec):
-            made = _planetary(st, sts[k + 1] if k + 1 < len(sts) else None, stage_gap_mm, k == 0, k == len(sts) - 1, caps, prev_hub)
+            made = _planetary(st, sts[k + 1] if k + 1 < len(sts) else None, stage_gap_mm, k == 0, k == len(sts) - 1, caps, prev_hub, through_bore_mm)
             out += made
             hub = next((m for m in made if m.role == "carrier_hub"), None)
             prev_hub = hub.dims_mm["od"] if hub else None

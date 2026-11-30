@@ -47,7 +47,7 @@ const GEAR_EDITED = new Set(['z', 'm_n_mm', 'b_mm', 'x', 'beta_deg', 'tooth_thic
 const STAGE_EDITED = new Set(['kind', 'name', 'stage_id', 'sun', 'planet', 'planet2', 'ring', 'gear1', 'gear2', 'n_planets', 'fixed_member',
   'f_ma_um', 'sun_planet_f_ma_um', 'planet_ring_f_ma_um', 'f_sh_um', 'sun_planet_f_sh_um', 'planet_ring_f_sh_um', 'planet_bearing', 'input_bearing', 'output_bearing',
   'bearing_1a', 'bearing_1b', 'bearing_2a', 'bearing_2b', ...META]);
-const TOP_KEPT = ['housing_area_m2', 'h_conv_W_m2K', 'input_shaft_mm', 'output_shaft_mm'] as const;
+const TOP_KEPT = ['housing_area_m2', 'h_conv_W_m2K', 'input_shaft_mm', 'output_shaft_mm', 'through_bore_mm'] as const;
 
 function plainGear(path: string, g: unknown): PlainGear {
   const r = g as Record<string, unknown> | null;

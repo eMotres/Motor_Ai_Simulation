@@ -926,7 +926,11 @@
     "revision": "模型 {rev}",
     "revisionTip": "参数哈希 {hash}",
     "download": "STEP",
-    "show": "在 3D 中显示"
+    "show": "在 3D 中显示",
+    "showAll": "全部显示",
+    "isolate": "仅显示所选",
+    "downloadVisible": "所显示零件的 STEP（{count}）",
+    "otherParts": "其他零件"
   },
   "invoice": {
     "open": "发票",

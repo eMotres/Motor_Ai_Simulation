@@ -151,6 +151,12 @@ def merge_faces(patches: list[tuple["object", "object"]]):
         tri = np.asarray(tri, dtype="int64").reshape(-1, 3)
         if len(pos) == 0 or len(tri) == 0:
             continue
+        # a triangle with two corners at the same place has no area; the packer (gltfpack) welds such corners and drops the triangle, and
+        # the viewer copy of the model is refused on its own triangle-count check - so it is not written in the first place
+        same = lambda a, b: (pos[tri[:, a]] == pos[tri[:, b]]).all(axis=1)      # noqa: E731
+        tri = tri[~(same(0, 1) | same(1, 2) | same(0, 2))]
+        if len(tri) == 0:
+            continue
         pos_l.append(pos)
         nrm_l.append(smooth_normals(pos, tri))
         idx_l.append((tri + base).reshape(-1).astype("uint32"))

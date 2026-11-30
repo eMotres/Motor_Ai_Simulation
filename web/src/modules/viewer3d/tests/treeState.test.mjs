@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { hiddenKeysByDefault, hiddenSceneNames, selectedKeyForScene, selectedSceneNames } from '../internal/treeState.ts';
+import { hiddenKeysByDefault, hiddenSceneNames, isolateHiddenKeys, selectedKeyForScene, selectedSceneNames } from '../internal/treeState.ts';
 
 const rows = [
   { key: 'coils', sceneNames: ['g:winding'], children: [
@@ -23,4 +23,13 @@ test('scene selection prefers the deepest matching row for host part assignment'
   assert.deepEqual([...selectedSceneNames(rows, 'coils')].sort(), ['coil:0', 'coil:1', 'g:winding'].sort());
   assert.deepEqual([...selectedSceneNames(rows, 'coil_0')], ['coil:0']);
   assert.equal(selectedKeyForScene(rows, 'Shaft'), 'shaft');
+});
+
+test('isolate hides every row except the chosen one, what is inside it and the rows it sits in', () => {
+  assert.deepEqual([...isolateHiddenKeys(rows, 'coil_0')].sort(), ['coil_1', 'shaft']);
+  assert.deepEqual([...isolateHiddenKeys(rows, 'coils')].sort(), ['shaft']);
+  assert.deepEqual([...isolateHiddenKeys(rows, 'shaft')].sort(), ['coil_0', 'coil_1', 'coils']);
+  assert.equal(isolateHiddenKeys(rows, 'nope'), null);
+  const names = hiddenSceneNames(rows, isolateHiddenKeys(rows, 'coil_0'));
+  assert.deepEqual([...names].sort(), ['Shaft', 'coil:1']);
 });

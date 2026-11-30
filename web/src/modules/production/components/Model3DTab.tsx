@@ -13,7 +13,8 @@ import { useTranslation } from 'react-i18next';
 import HelpTip from '../../../components/common/HelpTip';
 import { UnifiedViewer, type PartGroup } from '../../viewer3d';
 import { useContentLang } from './BilingualText';
-import { downloadModelStep, productionApi } from '../api';
+import { downloadModelStep, downloadModelStepSubset, productionApi } from '../api';
+import { modelTree } from '../../../components/model3d/projectModelTree';
 import { displayText, modelRevisionLabel, modelViewFamilies } from '../helpers';
 import type { AssemblyStep, Part, ProdCtx } from '../types';
 
@@ -44,16 +45,23 @@ export interface Model3DViewProps {
   onSelect: (s: Model3DSelection) => void;
   state: ModelState;
   onDownload?: () => void;
+  /** the STEP of exactly these scene nodes (the parts shown now); offered only when the tree hides something */
+  onDownloadSubset?: (nodes: string[]) => void;
   downloadError?: string | null;
   source?: ModelSource;
 }
 
 /** The presentational tab (no fetching), so a render test can drive every state. */
-export const Model3DView: React.FC<Model3DViewProps> = ({ ctx, steps, parts, selection, onSelect, state, onDownload, downloadError, source = 'model' }) => {
+export const Model3DView: React.FC<Model3DViewProps> = ({ ctx, steps, parts, selection, onSelect, state, onDownload, onDownloadSubset, downloadError, source = 'model' }) => {
   const { t } = useTranslation('production');
   const ui = useContentLang();
   const [loaded, setLoaded] = useState<ReadonlySet<string> | null>(null);
-  const onLoaded = useCallback((r: { groups: PartGroup[] }) => setLoaded(new Set(r.groups.map((g) => g.family))), []);
+  const [groups, setGroups] = useState<PartGroup[]>([]);
+  const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
+  const onLoaded = useCallback((r: { groups: PartGroup[] }) => { setLoaded(new Set(r.groups.map((g) => g.family))); setGroups(r.groups); }, []);
+  // the parts tree of a model whose bodies carry component names (an imported STEP); one with no names has no tree, as before
+  const tree = useMemo(() => modelTree(groups, false, t('tab3d.otherParts')), [groups, t]);
+  const shownNames = useMemo(() => groups.filter((g) => !hidden.has(g.name)).map((g) => g.name), [groups, hidden]);
   const part = useMemo(() => parts.find((p) => p.id === selection.partId) ?? null, [parts, selection.partId]);
   // a saved link may name a step that is not loaded yet or is gone: only a loaded step is honoured, anything else reads as All
   const stepId = part ? null : (selection.stepId && steps.some((x) => x.id === selection.stepId) ? selection.stepId : null);
@@ -92,6 +100,11 @@ export const Model3DView: React.FC<Model3DViewProps> = ({ ctx, steps, parts, sel
             {t('tab3d.revision', { rev: rev.label })}{rev.hash && <HelpTip title={t('tab3d.revisionTip', { hash: rev.hash })} />}
           </Typography>
         )}
+        {canDownload && entry.step_available !== false && onDownloadSubset && tree !== null && !view.only && shownNames.length > 0 && shownNames.length < groups.length && (
+          <Button size="small" variant="outlined" startIcon={<DownloadIcon sx={{ fontSize: 16 }} />} onClick={() => onDownloadSubset(shownNames)} data-testid="model3d-download-visible" sx={{ textTransform: 'none', ml: 'auto' }}>
+            {t('tab3d.downloadVisible', { count: shownNames.length })}
+          </Button>
+        )}
         {canDownload && entry.step_available !== false && onDownload && (
           <Button size="small" variant="outlined" startIcon={<DownloadIcon sx={{ fontSize: 16 }} />} onClick={onDownload} data-testid="model3d-download" sx={{ textTransform: 'none', ml: 'auto' }}>
             {t('tab3d.download')}
@@ -111,8 +124,9 @@ export const Model3DView: React.FC<Model3DViewProps> = ({ ctx, steps, parts, sel
             <>
               <UnifiedViewer sourceKey={`production:${ctx.die}:${ctx.config}`}
                 resetKey={`production:${ctx.die}:${ctx.config}:${source}:${part ? `part:${part.id}` : stepId ? `step:${stepId}` : 'all'}:${shown.join('|')}:${(view.highlight ?? []).join('|')}`}
-                glbUrl={glb} toolbarSpec="full" tree={null} onlyFamilies={view.only} highlightFamilies={view.highlight}
-                defaultExplode={view.explode} onLoaded={onLoaded} contextLostText={t('process.model3dLost')} noViewText="" />
+                glbUrl={glb} toolbarSpec="full" tree={view.only ? null : tree} onlyFamilies={view.only} highlightFamilies={view.highlight}
+                defaultExplode={view.explode} onLoaded={onLoaded} onHiddenNamesChange={setHidden}
+                treeActions={{ showAll: t('tab3d.showAll'), isolate: t('tab3d.isolate') }} contextLostText={t('process.model3dLost')} noViewText="" />
               {missing && (
                 <Typography sx={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', textAlign: 'center', px: 3, fontSize: 13, color: 'var(--text-2)', pointerEvents: 'none' }}>
                   {t('process.model3dNone')}
@@ -158,7 +172,11 @@ const Model3DTab: React.FC<{ ctx: ProdCtx; parts: Part[]; selection: Model3DSele
     setDlErr(null);
     void downloadModelStep(ctx.die, ctx.config).catch((e) => setDlErr(t('failed', { reason: e instanceof Error ? e.message : String(e) })));
   };
-  return <Model3DView ctx={ctx} steps={steps} parts={parts} selection={selection} onSelect={onSelect} state={state} onDownload={download} downloadError={dlErr} />;
+  const downloadSubset = (nodes: string[]) => {
+    setDlErr(null);
+    void downloadModelStepSubset(ctx.die, ctx.config, nodes).catch((e) => setDlErr(t('failed', { reason: e instanceof Error ? e.message : String(e) })));
+  };
+  return <Model3DView ctx={ctx} steps={steps} parts={parts} selection={selection} onSelect={onSelect} state={state} onDownload={download} onDownloadSubset={downloadSubset} downloadError={dlErr} />;
 };
 
 export default Model3DTab;

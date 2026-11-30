@@ -117,6 +117,8 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
   const draft = order.status === 'draft';
   const open = order.status === 'ordered' || order.status === 'paid';
   const id = order.id;
+  const writer = ctx.canOrder;                                  // creating / changing orders and prices is the orders and prices right (an engineer without it reads)
+  const draftEdit = draft && writer;
   const nameOf = (l: OrderLine) => l.name[lang] || l.name.en || l.name.zh || l.part_id;
   const saveLines = () => run(() => productionApi.editOrder(ctx.die, ctx.config, id, {
     motors: Number(motors),
@@ -146,7 +148,7 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
       {err && <Alert severity="error" sx={{ fontSize: 12.5 }}>{err}</Alert>}
       {order.status === 'cancelled' && <Alert severity="warning" sx={{ fontSize: 12.5 }}>{t('orders.cancelledNote', { reason: order.cancel_reason || '—' })}</Alert>}
       <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', alignItems: 'center' }}>
-        {draft && <>
+        {draftEdit && <>
           <TextField size="small" label={t('orders.motors')} value={motors} onChange={(e) => setMotors(e.target.value)} sx={{ width: 90 }} inputProps={{ 'data-testid': 'order-motors' }} />
           <TextField select size="small" label={t('order.supplier')} value={order.supplier.id ?? 'none'} sx={{ minWidth: 240 }} InputLabelProps={{ shrink: true }}
             onChange={(e) => void run(() => productionApi.editOrder(ctx.die, ctx.config, id, { supplier_id: String(e.target.value) }))}>
@@ -160,9 +162,9 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
           <Button size="small" color="warning" disabled={busy} sx={btn} data-testid="order-delete"
             onClick={() => { if (window.confirm(t('orders.deleteConfirm', { number: order.number }))) void run(() => productionApi.deleteOrder(ctx.die, ctx.config, id), true); }}>{t('orders.delete')}</Button>
         </>}
-        {order.status === 'ordered' && <Button size="small" variant="contained" disabled={busy} sx={btn} data-testid="order-mark-paid" onClick={() => { setDay(todayLocal()); setReference(''); setProof(''); setDialog('paid'); }}>{t('orders.markPaid')}</Button>}
-        {order.status === 'ordered' && <Button size="small" variant="outlined" disabled={busy} sx={btn} data-testid="order-revert" onClick={() => { setReason(''); setDialog('revert'); }}>{t('orders.revert')}</Button>}
-        {(draft || open) && <Button size="small" color="warning" variant="outlined" disabled={busy} sx={btn} data-testid="order-cancel" onClick={() => { setReason(''); setDialog('cancel'); }}>{t('orders.cancel')}</Button>}
+        {order.status === 'ordered' && writer && <Button size="small" variant="contained" disabled={busy} sx={btn} data-testid="order-mark-paid" onClick={() => { setDay(todayLocal()); setReference(''); setProof(''); setDialog('paid'); }}>{t('orders.markPaid')}</Button>}
+        {order.status === 'ordered' && writer && <Button size="small" variant="outlined" disabled={busy} sx={btn} data-testid="order-revert" onClick={() => { setReason(''); setDialog('revert'); }}>{t('orders.revert')}</Button>}
+        {(draft || open) && writer && <Button size="small" color="warning" variant="outlined" disabled={busy} sx={btn} data-testid="order-cancel" onClick={() => { setReason(''); setDialog('cancel'); }}>{t('orders.cancel')}</Button>}
         {!draft && <Typography sx={{ fontSize: 12, color: 'var(--text-3)' }}>{t('orders.motorsShown', { n: order.motors })}</Typography>}
         {open && <TextField size="small" type="date" label={t('orders.receivedOn')} value={recvDay} onChange={(e) => setRecvDay(e.target.value)} InputLabelProps={{ shrink: true }} sx={{ width: 160 }} inputProps={{ 'data-testid': 'order-received-on' }} />}
       </Box>
@@ -173,7 +175,7 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
             <TableCell>{t('orders.spares')}</TableCell><TableCell>{t('orders.total')}</TableCell>
             {open && <TableCell>{t('orders.received')}</TableCell>}
             {hasPrices && order.status !== 'cancelled' && <TableCell>{t('orders.unitPrice')}</TableCell>}
-            {draft && <TableCell />}
+            {draftEdit && <TableCell />}
           </TableRow></TableHead>
           <TableBody>
             {order.lines.map((l) => (
@@ -181,10 +183,10 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
                 <TableCell>{l.position}</TableCell>
                 <TableCell>{nameOf(l)}</TableCell>
                 <TableCell>{l.qty_per_motor}</TableCell>
-                <TableCell>{draft ? motors : l.motors}</TableCell>
-                <TableCell>{draft ? <TextField size="small" value={spares[l.part_id] ?? ''} onChange={(e) => setSpares({ ...spares, [l.part_id]: e.target.value })} sx={{ width: 70 }} inputProps={{ 'aria-label': t('orders.spares') }} /> : l.spares}</TableCell>
+                <TableCell>{draftEdit ? motors : l.motors}</TableCell>
+                <TableCell>{draftEdit ? <TextField size="small" value={spares[l.part_id] ?? ''} onChange={(e) => setSpares({ ...spares, [l.part_id]: e.target.value })} sx={{ width: 70 }} inputProps={{ 'aria-label': t('orders.spares') }} /> : l.spares}</TableCell>
                 <TableCell>
-                  {draft ? <TextField size="small" value={totals[l.part_id] ?? ''} onChange={(e) => setTotals({ ...totals, [l.part_id]: e.target.value })} sx={{ width: 80 }} inputProps={{ 'aria-label': t('orders.total') }} /> : l.qty}
+                  {draftEdit ? <TextField size="small" value={totals[l.part_id] ?? ''} onChange={(e) => setTotals({ ...totals, [l.part_id]: e.target.value })} sx={{ width: 80 }} inputProps={{ 'aria-label': t('orders.total') }} /> : l.qty}
                   {l.qty_edited && <Chip size="small" color="warning" label={t('orders.edited', { computed: l.qty_computed })} title={t('orders.editedTip')} sx={{ ml: 0.5, height: 18, fontSize: 10 }} data-testid="order-edited" />}
                 </TableCell>
                 {open && <TableCell>
@@ -205,7 +207,7 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
                     </TextField>
                   </Box>
                 </TableCell>}
-                {draft && <TableCell><Button size="small" sx={{ ...btn, minWidth: 0 }} disabled={busy || order.lines.length < 2} onClick={() => void removeLine(l.part_id)}>×</Button></TableCell>}
+                {draftEdit && <TableCell><Button size="small" sx={{ ...btn, minWidth: 0 }} disabled={busy || order.lines.length < 2} onClick={() => void removeLine(l.part_id)}>×</Button></TableCell>}
               </TableRow>
             ))}
           </TableBody>
@@ -251,7 +253,7 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
               </TableBody>
             </Table>
           )}
-          {draft && nest && (
+          {draftEdit && nest && (
             <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
               <TextField size="small" label={t('orders.nesting.width')} value={nest.default_width_mm} onChange={(e) => setNest({ ...nest, default_width_mm: Number(e.target.value) })} sx={{ width: 120 }} inputProps={{ 'data-testid': 'nesting-width' }} />
               <TextField size="small" label={t('orders.nesting.gap')} value={nest.gap_mm} onChange={(e) => setNest({ ...nest, gap_mm: Number(e.target.value) })} sx={{ width: 100 }} />

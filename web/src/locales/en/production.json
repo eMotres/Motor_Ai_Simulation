@@ -1148,5 +1148,14 @@
     "needSupplier": "Choose the manufacturer first.",
     "revert": "Revert to draft",
     "revertNote": "For an order marked as ordered by mistake (not paid, nothing received): the procurement rows go back to what they were before, and the order becomes a draft again."
+  },
+  "rights": {
+    "title": "Orders and prices",
+    "tip": "Who may create, change, place, pay and cancel orders and see or change any price. The production owner and the admins have it. Engineers see the orders and upload drawings; an engineer holds the right when checked here.",
+    "mode": "Applies to",
+    "legacy": "Every engineer (as before)",
+    "explicit": "Only the checked members",
+    "legacyNow": "Nothing is switched yet: every engineer still has the right. The owner names who keeps it; an admin then switches this production to the checked members only.",
+    "noEngineers": "No engineers in this production."
   }
 }

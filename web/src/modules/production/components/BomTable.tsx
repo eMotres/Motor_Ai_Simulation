@@ -172,8 +172,8 @@ const BomTable: React.FC<BomTableProps> = ({
 
   // the tooling / fixtures list (owner 2026-10-19): same table, quantities are totals, the price is per piece and the line costs price x quantity
   const tooling = ctx.list === 'tooling';
-  const hasCostAccess = canViewCosts(ctx.role, shareCostsWithOem) || rows.some((r) => r.unit_price !== undefined);
-  const canEdit = ctx.canEdit && canEditCosts(ctx.role);
+  const hasCostAccess = canViewCosts(ctx.role, shareCostsWithOem, ctx.canOrder) || rows.some((r) => r.unit_price !== undefined);
+  const canEdit = ctx.canEdit && canEditCosts(ctx.role) && ctx.canOrder;          // costs, categories, ordering: the orders and prices right
   // the margin and price rows: the factory sees the costs (when shared) but never our margin or selling price
   const showPrice = canViewPrice(ctx.role);
 
@@ -200,7 +200,7 @@ const BomTable: React.FC<BomTableProps> = ({
   const pressClearButton = () => { const r = pressClear(ord); if (r.confirm !== null) setConfirmClear(r.confirm); else update(() => r.state); };
   const loadCats = useCallback(() => { if (canEditRef.current) void productionApi.categories(ctx.die, ctx.config).then(setCats).catch(() => setCats(null)); }, [ctx.die, ctx.config]);
   const canEditRef = useRef(false);
-  canEditRef.current = ctx.canEdit && canEditCosts(ctx.role);
+  canEditRef.current = ctx.canEdit && canEditCosts(ctx.role) && ctx.canOrder;
   useEffect(() => { loadCats(); }, [loadCats, parts]);
   const catLang: 'en' | 'zh' = ui === 'zh' ? 'zh' : 'en';
   const catLabel = (id: string) => { const c = categoryById(cats, id); return c ? (catLang === 'zh' ? c.zh : c.en) : ''; };

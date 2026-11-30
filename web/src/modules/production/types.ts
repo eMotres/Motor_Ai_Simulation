@@ -16,7 +16,7 @@ export type MemberRole = 'owner' | 'engineer' | 'oem';
  *  development project that links this motor: read-only documents, customer-visible discussions and tests, owner 2026-11-02). */
 export type CallerRole = MemberRole | 'admin' | 'viewer' | null;
 
-export interface Member { email: string; role: MemberRole }
+export interface Member { email: string; role: MemberRole; /** per-member rights beyond the role (owner 2026-11-30): 'orders_prices' */ rights?: string[] }
 
 export interface Production {
   die: string;
@@ -30,6 +30,10 @@ export interface Production {
   /** the PRODUCT revision of the motor (Rev A, Rev B ...; the level above this production's own revisions); absent when none */
   product_revision?: { rev: string; label?: string; lineage?: string; latest?: boolean; frozen?: boolean } | null;
   share_costs_with_oem?: boolean;
+  /** 'legacy': the engineer role still implies the orders and prices right; 'explicit': only the owner, the admins and the members holding it */
+  order_rights?: 'legacy' | 'explicit';
+  /** the caller may create / change orders and see or change prices (server answer; absent on an older server) */
+  can_order_and_price?: boolean;
   /** what is produced: a motor (default) or electronics (the 800 V controller) */
   product_type?: 'motor' | 'electronics';
   members: Member[];
@@ -501,6 +505,8 @@ export interface ProdCtx {
   email: string;
   uiLang: Lang;
   canEdit: boolean;
+  /** may create / change orders and see prices: the owner, the admins and the members holding the right (lib: server flag `can_order_and_price`) */
+  canOrder: boolean;
   /** 'electronics' productions have no motor CAD model: no per-part 3-D view */
   productType?: 'motor' | 'electronics';
   /** 'tooling' = the separate tooling / fixtures order list next to the motor BOM (owner 2026-10-19); absent = the motor BOM */

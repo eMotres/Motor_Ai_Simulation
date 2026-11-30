@@ -44,6 +44,16 @@ t('the account that published a revision counts as having acknowledged it (no ba
   assert.deepEqual(H.unackedRevisions([{ number: '1.1', acknowledgements: [] }], 'a@b.com').map((r) => r.number), ['1.1']);   // no author recorded: nothing is assumed
 });
 
+t('costs are seen with the orders and prices right, never by the role alone (the factory only when shared)', () => {
+  assert.equal(H.canViewCosts('engineer', false, true), true);
+  assert.equal(H.canViewCosts('engineer', false, false), false);                 // an engineer of an `explicit` production without the right
+  assert.equal(H.canViewCosts('owner', false, true), true);
+  assert.equal(H.canViewCosts('admin', false, false), false);                    // the server answers true for an admin; the flag is what counts
+  assert.equal(H.canViewCosts('engineer'), true);                                // an older server that sends no flag: as before
+  assert.equal(H.canViewCosts('oem', true, false), true);
+  assert.equal(H.canViewCosts('oem', false, true), false);
+});
+
 t('content language follows the interface language', () => {
   assert.equal(H.contentLang('zh-CN'), 'zh');
   assert.equal(H.contentLang('en'), 'en');

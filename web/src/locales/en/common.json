@@ -1084,5 +1084,14 @@
     "tokenRevoked": "Revoked",
     "tokenLastUsed": "Last used {at}",
     "tokenNever": "Never used"
+  },
+  "take": {
+    "title": "Take this motor",
+    "purpose": "What for",
+    "cancel": "Cancel",
+    "take": "Take",
+    "replace": "Replace my work and take",
+    "held": "Taken",
+    "release": "Release"
   }
 }

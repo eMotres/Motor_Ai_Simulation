@@ -169,7 +169,14 @@ def take_motor(req: TakeRequest, authorization: str = Header(default=None), _w: 
 @router.get("/takes")
 def list_takes(_w: dict = Depends(_fam.require_catalog_write)):
     """Every active take: who holds which motor, since when, for what.  Open to every signed-in account (a held motor must be explainable)."""
-    return {"takes": [_tk.view(t) for t in _tk.active()]}
+    doc = _tk.read()
+    ident = _fam._who_ident(_w)
+    can = bool(_w.get("is_admin")) and is_approver(ident)
+    out = {"takes": [_tk.view(t) for t in _tk.active()], "can_manage": can, "me": ident}
+    if can:                                                    # what the admin page edits: the switch, the approver list, the per-account limits
+        out.update({"settings": {"enforce": _tk.setting("enforce", "agents"), "approvers": _tk.setting("approvers", None)},
+                    "limits": doc.get("limits") or {}, "default_limit": _tk.DEFAULT_TAKE_LIMIT})
+    return out
 
 
 @router.get("/take/{take_id}")

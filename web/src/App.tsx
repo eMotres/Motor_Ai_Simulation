@@ -25,6 +25,8 @@ import { buildAppTheme, loadThemeMode, saveThemeMode, type AppMode } from './the
 import BrandLogo from './components/common/BrandLogo';
 import MotorsCatalog from './components/catalog/MotorsCatalog';
 import ActiveFamilyStrip from './components/common/ActiveFamilyStrip';
+import TakeDialogHost from './components/common/TakeDialogHost';
+import TakeChip from './components/common/TakeChip';
 import LoadGuardDialog from './components/common/LoadGuardDialog';
 import FamilyLoadBanner from './components/common/FamilyLoadBanner';
 import ComputeNodesHint from './components/common/ComputeNodesHint';
@@ -862,6 +864,9 @@ function App() {
 
         {/* ── What is loaded: die / configuration / duty + save-back ── */}
         <ActiveFamilyStrip />
+        {/* "Take this motor": the question before a save into an existing catalogue motor (lib/takes) */}
+        <TakeDialogHost />
+        <TakeChip />
         {/* The one question before another machine replaces this one (lib/loadGuard) */}
         <LoadGuardDialog />
         {/* A motor loading in the background (its tab is already open) / why it failed */}

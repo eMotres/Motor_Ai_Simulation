@@ -8,6 +8,7 @@ import { refusalReasonKey } from './accessUi';
 import { sharedGet } from './sharedGet';
 import { handleAgreementRequired } from './platformAgreement';
 import { wrongRegionTarget } from './regionRedirect';
+import { TAKE_HEADER, takeHeaderFor } from './takes';
 
 const API = (import.meta.env.VITE_API_URL ?? 'http://localhost:8001').replace(/\/$/, '');
 const DOCUMENT_URL = new URL(window.location.href);
@@ -164,6 +165,15 @@ export function installFetchAuth(): void {
         if (currentAuth && /^Bearer\s+/i.test(currentAuth) && idleClosedTokens.has(currentAuth.replace(/^Bearer\s+/i, '').trim())) {
           currentHeaders.delete('Authorization');
           init = { ...init, headers: currentHeaders };
+        }
+      }
+      // A write carries the id of the take this browser holds (lib/takes.ts); the server matches it against the holder of the motor.
+      if (isApiUrl(url)) {
+        const method = (init?.method ?? (input instanceof Request ? input.method : 'GET'));
+        const th = takeHeaderFor(method);
+        if (th[TAKE_HEADER]) {
+          const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+          if (!headers.has(TAKE_HEADER)) { headers.set(TAKE_HEADER, th[TAKE_HEADER]); init = { ...init, headers }; }
         }
       }
       // P2: attach the active geometry to COMPUTE requests so the backend builds

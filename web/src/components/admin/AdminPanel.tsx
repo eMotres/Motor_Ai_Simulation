@@ -18,6 +18,7 @@ import ServersSection from './sections/ServersSection';
 import UsageSection from './sections/UsageSection';
 import AgentsSection from './sections/AgentsSection';
 import AgentActivitySection from './sections/AgentActivitySection';
+import TakesSection from './sections/TakesSection';
 import CatalogsSection from './sections/CatalogsSection';
 import MotorsAccessSection from './sections/MotorsAccessSection';
 import ProductionAccessSection from './sections/ProductionAccessSection';
@@ -95,6 +96,7 @@ const AdminPanel: React.FC = () => {
       case 'usage': return <UsageSection />;
       case 'agents': return <AgentsSection />;
       case 'agentActivity': return <AgentActivitySection />;
+      case 'takes': return <TakesSection />;
       case 'catalogs': return <CatalogsSection />;
       case 'motorsAccess': return <MotorsAccessSection />;
       case 'productionAccess': return <ProductionAccessSection />;

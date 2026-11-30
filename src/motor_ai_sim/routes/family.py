@@ -1734,6 +1734,19 @@ def _w_die_dir(die: str) -> Path:
     return _dies_dir() / str(die)
 
 
+def _live_die_dir(die: str) -> Path:
+    """Where ``die`` lives in the LIVE catalogue for the caller, never in a take layer: the folder an additive record outside the motor (a saved
+    optimisation run) is written to, so a promote or discard of a take cannot lose it.  Same target as ``_w_die_dir`` for a request without a take."""
+    if (_WS.is_verified_admin_request()
+            and _WS.write_layer() == _WS.LAYER_PUBLISHED):
+        raise HTTPException(409, detail=(
+            "admin catalog saves go to the shared catalog; publish a copy "
+            "through the community publish action"))
+    if _WS.is_verified_admin_request():
+        return _admin_shared_die_dir(die)
+    return _dies_dir() / str(die)
+
+
 def _src_die_dir(die: str) -> Optional[Path]:
     """The published/shared folder this die also lives in, or ``None``.
 

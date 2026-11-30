@@ -120,3 +120,57 @@ def test_list_without_names_uses_the_open_machine(dies, hdr, monkeypatch):
     assert r["die"] == DIE and [x["run_id"] for x in r["runs"]] == ["hl-1"]
     monkeypatch.setattr(O, "_machine_stamp", lambda *a, **k: {})
     assert client.get("/api/optimization/runs", headers=hdr["admin"]).json()["runs"] == []
+
+
+def _tree(root):
+    return {str(p.relative_to(root)): p.read_bytes() for p in sorted(root.rglob("*")) if p.is_file()}
+
+
+@pytest.fixture()
+def takes_on(tmp_path, monkeypatch):
+    from motor_ai_sim import takes
+    monkeypatch.setattr(takes, "path", lambda: tmp_path / "takes.json")
+    monkeypatch.setenv("MOTRES_TAKE_ENFORCE", "all")           # a take is required for any change of a catalogue motor
+    from motor_ai_sim.routes import family as fam
+    monkeypatch.setattr(fam, "_is_free_new_motor", lambda die, ident: False)
+    return takes
+
+
+def test_import_needs_no_take_and_changes_nothing_but_optimization_runs(dies, hdr, takes_on):
+    before = _tree(dies)
+    r = _imp(hdr["admin"])
+    assert r.status_code == 200 and r.json()["written"] is True        # no take: the plain write path would answer 403 take_required
+    after = _tree(dies)
+    new = set(after) - set(before)
+    assert new == {f"{DIE}/optimization_runs/{CFG}/hl-1.json"}
+    assert all(after[k] == before[k] for k in before)                  # the sheet, the configuration and every stored file are untouched
+
+
+def test_import_under_any_take_header_lands_in_the_live_catalogue(dies, hdr, takes_on, tmp_path):
+    own = takes_on.create(DIE, CFG, "config", ADMIN, "US · a", "x", "fp")
+    other = takes_on.create("Other Die 1", "L1", "config", "agent9@example.com", "US · b", "x", "fp")
+    for i, tid in enumerate((own["id"], other["id"], "no-such-take")):
+        r = client.post("/api/optimization/runs/import", json={"die": DIE, "config": CFG, "state": _state(f"t{i}")},
+                        headers={**hdr["admin"], "X-Take-Id": tid})
+        assert r.status_code == 200, r.text
+        assert (dies / DIE / "optimization_runs" / CFG / f"t{i}.json").is_file()
+    assert not list((tmp_path / "takes").rglob("optimization_runs")) if (tmp_path / "takes").exists() else True
+
+
+def test_import_passes_while_another_account_holds_the_whole_motor(dies, hdr, takes_on):
+    takes_on.create(DIE, None, "die", "agent9@example.com", "US · b", "x", "fp")
+    r = _imp(hdr["admin"])
+    assert r.status_code == 200 and r.json()["written"] is True
+    assert (dies / DIE / "optimization_runs" / CFG / "hl-1.json").is_file()
+
+
+def test_run_carries_the_catalogue_fingerprint_and_a_listing_shows_a_changed_sheet(dies, hdr):
+    assert _imp(hdr["admin"]).status_code == 200
+    q = {"die": DIE, "config": CFG}
+    run = client.get("/api/optimization/runs", params=q, headers=hdr["admin"]).json()["runs"][0]
+    assert run["catalog_fp"] and run["catalog_changed"] is False
+    d = yaml.safe_load((dies / DIE / "die.yaml").read_text(encoding="utf-8"))
+    d["geometry"]["magnet_height"] = 3.5
+    (dies / DIE / "die.yaml").write_text(yaml.safe_dump(d), encoding="utf-8")
+    run = client.get("/api/optimization/runs", params=q, headers=hdr["admin"]).json()["runs"][0]
+    assert run["catalog_changed"] is True

@@ -96,12 +96,12 @@ const rich = {
 t('the table has one row per part: the 3 planets are ONE row, a part with instances is ONE row, gears first', () => {
   const rows = C.tableRows(rich, C.DEFAULT_VIEW);
   assert.deepEqual(rows.map((r) => [r.id, r.count]), [['g:0|sun', 1], ['g:0|planet', 3], ['g:1|sun', 1], ['c:stage0.planet_bearing_0', 3], ['c:stage0.carrier_plate_back', 1]]);
-  assert.equal(rows[1].dims, 'z 20 x m 0.5 x b 10');
+  assert.equal(rows[1].dims, 'z20 m0.5 b10');
   assert.deepEqual(rows[1].keys, ['stage0_s.planet_0', 'stage0_s.planet_1', 'stage0_s.planet_2']);
   assert.deepEqual(rows[3].keys, ['stage0.planet_bearing_0#0', 'stage0.planet_bearing_0#1', 'stage0.planet_bearing_0#2']);
   assert.equal(rows[3].selectKey, 'stage0.planet_bearing_0#0');                                // a tap on the row highlights the part
   assert.equal(rows[3].derived, true); assert.deepEqual(rows[3].derived_fields, ['x: rule']);    // the derived mark stays in the row
-  assert.equal(rows[0].mass_kg, null); assert.equal(rows[4].mass_kg, 0.01);
+  assert.equal(rows[0].mass_estimate, true); assert.equal(typeof rows[0].mass_kg, 'number'); assert.equal(rows[4].mass_kg, 0.01);   // a toothed row has an estimated mass, a construction row the server's
 });
 
 t('an eye hides every instance of the row, a second press shows them, Show all clears the lot', () => {
@@ -129,4 +129,57 @@ t('the Gears 3-D view shows no part tree panel: no tree goes to the viewer, the 
   assert.ok(!/\btree=\{/.test(src), 'no tree prop');
   assert.ok(/hiddenNames=\{hiddenNames\}/.test(src));
   assert.ok(/data-testid="gears-part-eye"/.test(src) && /data-testid="gears-show-all"/.test(src));
+});
+
+// ── a row lights every instance; a view click selects its row; the toothed rows have size and mass ─────────────────────────────────────────────
+t('a row click lights EVERY instance, a second click on it clears, a view click names the row', () => {
+  const rows = C.tableRows(rich, C.DEFAULT_VIEW);
+  const pins = rows.find((r) => r.id === 'c:stage0.planet_bearing_0');
+  let picked = C.pickRow(null, pins.id);
+  assert.equal(picked, pins.id);
+  assert.deepEqual([...C.highlightKeys(rows, picked)].sort(), pins.keys.slice().sort());              // all 3, not the first
+  const planets = rows.find((r) => r.id === 'g:0|planet');
+  assert.equal(C.highlightKeys(rows, C.pickRow(picked, planets.id)).size, 3);                       // another row replaces it
+  assert.equal(C.pickRow(picked, pins.id), null);                                                   // the same row again: cleared
+  assert.equal(C.highlightKeys(rows, null).size, 0);                                                // (Esc sets null)
+  assert.equal(C.rowOfKey(rows, 'stage0.planet_bearing_0#2').id, pins.id);                          // a click on ANY instance in the view selects the one row
+  assert.equal(C.rowOfKey(rows, 'stage0_s.planet_1').id, 'g:0|planet');                             // toothed rows too
+  assert.equal(C.rowOfKey(rows, 'stage0_s.sun').id, 'g:0|sun');
+  assert.equal(C.rowOfKey(rows, null), null);
+  assert.equal(C.rowOfKey(rows, 'unknown'), null);
+});
+
+t('the viewer lights what the host names and reports a click by its scene name; the table passes both', () => {
+  const v = readFileSync(fileURLToPath(new URL('../../viewer3d/internal/UnifiedViewer.tsx', import.meta.url)), 'utf8');
+  assert.ok(/highlightNames\?: ReadonlySet<string> \| null/.test(v) && /p\.highlightNames && p\.highlightNames\.size > 0/.test(v));
+  assert.ok(/p\.onSceneSelect\?\.\(name\)/.test(v));
+  const a = readFileSync(fileURLToPath(new URL('../components/AssemblyView.tsx', import.meta.url)), 'utf8');
+  assert.ok(/highlightNames=\{lit\} onSceneSelect=\{onViewPick\}/.test(a));
+  assert.ok(/e\.key === 'Escape'/.test(a));                                                         // Esc clears
+  assert.ok(/scrollIntoView/.test(a));                                                              // a view click brings the row into sight
+});
+
+t('the toothed rows have a size and a mass (an estimate, said), also when the outlines are shared', () => {
+  const o = { z: 22, is_internal: false, outer_diameter_mm: null, outline_mm: [[5, 0], [0, 5], [-5, 0], [0, -5], [5, 0]], b_mm: 4, m_n_mm: 0.5, d_a_mm: 12, d_f_mm: 9.75 };
+  const sun = { ...gear, name: 'stage0_s.sun', stage_index: 0, outline: null, outline_id: 'o1', face_width_mm: 4, bore_mm: null };
+  const a = { members: [sun], outlines: { o1: o }, overall_ratio: 1 };
+  const [row] = C.tableRows(a, C.DEFAULT_VIEW);
+  assert.equal(row.dims, 'z22 m0.5 b4');
+  assert.equal(row.mass_estimate, true);
+  const mean = (12 + 9.75) / 2;
+  assert.ok(Math.abs(row.mass_kg - (Math.PI / 4) * mean * mean * 4 * 7850e-9) < 1e-12);
+  const bored = C.tableRows({ ...a, members: [{ ...sun, bore_mm: 7 }] }, C.DEFAULT_VIEW)[0];
+  assert.ok(bored.mass_kg < row.mass_kg);                                                           // the bore takes material out
+  const ring = C.tableRows({ ...a, outlines: { o1: { ...o, is_internal: true, outer_diameter_mm: 80, d_a_mm: 66, d_f_mm: 70 } } }, C.DEFAULT_VIEW)[0];
+  assert.ok(Math.abs(ring.mass_kg - (Math.PI / 4) * (80 ** 2 - 68 ** 2) * 4 * 7850e-9) < 1e-12);   // a ring: between the mean tooth circle and its blank
+  const three = C.tableRows({ members: [sun, { ...sun, name: 'p1' }, { ...sun, name: 'p2' }], outlines: { o1: o }, overall_ratio: 1 }, C.DEFAULT_VIEW)[0];
+  assert.ok(Math.abs(three.mass_kg - 3 * row.mass_kg) < 1e-12);                                     // a row of three weighs three
+});
+
+t('three eyes pressed in one tick leave three rows hidden (the update is functional, not read from a stale state)', () => {
+  const pressed = ['a', 'b', 'c'].map((id) => (h) => C.toggleRow(h, id));                          // what setHiddenRows((h) => toggleRow(h, id)) queues
+  assert.deepEqual([...pressed.reduce((h, f) => f(h), new Set())].sort(), ['a', 'b', 'c']);
+  const a = readFileSync(fileURLToPath(new URL('../components/AssemblyView.tsx', import.meta.url)), 'utf8');
+  assert.ok(/setHiddenRows\(\(h\) => toggleRow\(h, r\.id\)\)/.test(a), 'the eye uses the functional update');
+  assert.ok(!/setHiddenRows\(toggleRow\(hiddenRows/.test(a));
 });

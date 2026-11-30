@@ -572,6 +572,7 @@
     "showAll": "显示全部零件",
     "show": "显示 {name}",
     "hide": "隐藏 {name}",
-    "stageShort": "第 {n} 级"
+    "stageShort": "第 {n} 级",
+    "massEstimate": "估算:齿坯(齿顶与齿根直径的平均值)×齿宽×钢;核心质量随计算给出。"
   }
 }

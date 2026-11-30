@@ -3,6 +3,7 @@
 // pure functions here (web tests import this file).  Viewer geometry, not manufacturing CAD: the server says so in each member's flags.
 import type { AssemblyResult, ConstructionMember, PoseMember } from './types';
 import type { MeshPart } from './mesh';
+import { outlineOf } from './mesh.ts';
 
 export type ConstructionGroup = 'bearings' | 'carriers' | 'housing' | 'shafts';
 export const GROUPS: readonly ConstructionGroup[] = ['bearings', 'carriers', 'housing', 'shafts'];
@@ -120,6 +121,14 @@ export function envelope(assembly: AssemblyResult | null, v: ConstructionView): 
 
 export const totalMassKg = (assembly: AssemblyResult | null, v: ConstructionView): number => (assembly?.construction ?? []).filter((m) => shown(m, v)).reduce((n, m) => n + m.mass_kg, 0);
 
+/** The blank of a toothed member as a solid of revolution on the MEAN of the tip and root diameters (an internal gear: the ring between that circle and its blank diameter),
+ *  minus the through bore, times the face width and the steel density: an estimate, said as one. */
+export function gearBlankMassKg(o: { d_a_mm?: number; d_f_mm?: number; outer_diameter_mm?: number | null; is_internal?: boolean }, faceMm: number, boreMm = 0): number {
+  const dm = ((o.d_a_mm ?? 0) + (o.d_f_mm ?? 0)) / 2;
+  const area = o.is_internal && o.outer_diameter_mm ? (Math.PI / 4) * (o.outer_diameter_mm ** 2 - dm ** 2) : (Math.PI / 4) * (dm ** 2 - boreMm ** 2);
+  return Math.max(0, area) * faceMm * 7850e-9;                                    // mm3 -> m3 x kg/m3
+}
+
 // ── the part table under the viewer (owner 2026-11-30: the tree panel is off for now; the table carries the eyes) ──────────────────────────────
 export interface TableRowData {
   id: string;
@@ -131,6 +140,8 @@ export interface TableRowData {
   dims: string;
   count: number;
   mass_kg: number | null;
+  /** the mass is an estimate from the tooth blank, not the core's number (the assembly answer carries none) */
+  mass_estimate?: boolean;
   derived: boolean;
   derived_fields: string[];
   flags: string[];
@@ -151,9 +162,10 @@ export function tableRows(assembly: AssemblyResult | null, v: ConstructionView):
     byGear.set(k, [...(byGear.get(k) ?? []), p]);
   }
   for (const [k, ps] of byGear) {
-    const o = ps[0].outline as unknown as { z?: number; m_n_mm?: number; b_mm?: number } | null;
-    const dims = o ? [`z ${o.z ?? '?'}`, o.m_n_mm !== undefined ? `m ${f(o.m_n_mm)}` : '', `b ${f(ps[0].face_width_mm)}`].filter(Boolean).join(' x ') : '';
-    rows.push({ id: `g:${k}`, kind: 'gear', stage: ps[0].stage_index, role: ps[0].role, name: '', dims, count: ps.length, mass_kg: null, derived: false, derived_fields: [], flags: ps[0].flags ?? [],
+    const o = outlineOf(ps[0], assembly.outlines) as unknown as { z?: number; m_n_mm?: number; d_a_mm?: number; d_f_mm?: number; outer_diameter_mm?: number | null; is_internal?: boolean } | null;
+    const dims = o ? [`z${o.z ?? '?'}`, o.m_n_mm !== undefined ? `m${f(o.m_n_mm)}` : '', `b${f(ps[0].face_width_mm)}`].join(' ') : '';
+    rows.push({ id: `g:${k}`, kind: 'gear', stage: ps[0].stage_index, role: ps[0].role, name: '', dims, count: ps.length,
+      mass_kg: o ? gearBlankMassKg(o, ps[0].face_width_mm, ps[0].bore_mm ?? 0) * ps.length : null, mass_estimate: true, derived: false, derived_fields: [], flags: ps[0].flags ?? [],
       bearing_name: null, keys: ps.map((p) => p.name), selectKey: ps[0].name });
   }
   for (const m of assembly.construction ?? []) {
@@ -176,3 +188,13 @@ export function toggleRow(hidden: ReadonlySet<string>, id: string): Set<string> 
   if (next.has(id)) next.delete(id); else next.add(id);
   return next;
 }
+
+// ── a row picked in the table, or a part picked in the view ───────────────────────────────────────────────────────────────────────────────────
+/** A click on a row: lights it; a second click on the same row clears it. */
+export const pickRow = (current: string | null, id: string): string | null => (current === id ? null : id);
+
+/** The row that draws the mesh a view click named (every instance of a part is one row), or null. */
+export const rowOfKey = (rows: readonly TableRowData[], name: string | null): TableRowData | null => (name ? rows.find((r) => r.keys.includes(name)) ?? null : null);
+
+/** Every mesh of the picked row: all three planets, all three pins - what the viewer lights (the rest is dimmed). */
+export const highlightKeys = (rows: readonly TableRowData[], pickedId: string | null): Set<string> => new Set(pickedId ? rows.find((r) => r.id === pickedId)?.keys ?? [] : []);

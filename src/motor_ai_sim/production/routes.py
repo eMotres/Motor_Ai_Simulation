@@ -1279,6 +1279,8 @@ def _file_download_allowed(file_id: str, die: str, config: str, user: dict, prod
 def list_documents(request: Request, die: str, config: str):
     user, production, _role, viewer = access.require_reader(request, die, config)
     data = store.load_file(die, config, "documents.json") or {"documents": []}
+    if request.query_params.get("archived") != "1":                    # a document archived by hand (a wrong upload) leaves the lists; the file and the row stay
+        data = dict(data, documents=[d for d in data.get("documents", []) if not d.get("archived")])
     if viewer is not None:
         return dict(data, documents=project_link.visible_documents(data.get("documents", [])))
     if not _sees_internal(user, production):
@@ -1350,6 +1352,42 @@ async def patch_document(request: Request, die: str, config: str, doc_id: str):
         raise HTTPException(status_code=404, detail="Document not found")
     _audit(_email(user), die, config, "update", "document", doc_id,
            {k: body[k] for k in ("internal", "section", "group", "cert_status", "topic", "kind") if k in body})
+    return found["doc"]
+
+
+@router.post("/{die}/{config}/documents/{doc_id}/archive")
+async def archive_document(request: Request, die: str, config: str, doc_id: str):
+    """Take a wrongly uploaded document out of the lists (owner 2026-11-30: a trial invoice could not be removed).  Nothing is deleted: the row stays with ``archived``,
+    the reason, who and when, the file stays on disk, the audit says it.  Body ``{"reason": "..."}`` (required).  Editors and the holder of the orders-and-prices right
+    (the same people who may read an invoice); a released file stays protected by the store's own rule.  ``{"restore": true}`` brings it back."""
+    user, production = require_member_with_full_view(request, die, config)
+    if not (access.can_edit(user["email"], production, access.is_admin(user)) or access.can_edit_costs(user, production)):
+        raise HTTPException(status_code=403, detail={"code": "editor_required", "message": "Archiving a document needs editor access or the orders and prices right."})
+    body = await request.json()
+    body = body if isinstance(body, dict) else {}
+    restore = body.get("restore") is True
+    reason = str(body.get("reason") or "").strip()[:300]
+    if not restore and len(reason) < 3:
+        raise HTTPException(status_code=422, detail="reason: say why the document is archived (3 characters or more)")
+    found: dict = {}
+
+    def mut(d):
+        for doc in d.get("documents", []):
+            if doc.get("id") != doc_id:
+                continue
+            if doc.get("kind") == "invoice" and not access.can_edit_costs(user, production):
+                raise HTTPException(status_code=403, detail={"code": "order_right_required", "message": "An invoice is archived by those who may read it."})
+            if restore:
+                for k in ("archived", "archived_at", "archived_by", "archive_reason"):
+                    doc.pop(k, None)
+            else:
+                doc.update(archived=True, archived_at=_now(), archived_by=_email(user), archive_reason=reason)
+            found["doc"] = dict(doc)
+    store.mutate_file(die, config, "documents.json", mut)
+    if not found:
+        raise HTTPException(status_code=404, detail="Document not found")
+    _audit(_email(user), die, config, "update", "document", doc_id, {"archived": not restore, "reason": reason})
+    _touch(die, config)
     return found["doc"]
 
 

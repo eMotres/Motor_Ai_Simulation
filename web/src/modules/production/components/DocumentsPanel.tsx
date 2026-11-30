@@ -320,6 +320,13 @@ const DocumentsPanel: React.FC<{
                     <TableCell sx={{ color: 'var(--text-3)' }}>{d.uploaded_at.slice(0, 10)}</TableCell>
                     <TableCell align="right">
                       {d.kind === 'invoice' && <Chip size="small" label={t('docs.invoiceChip')} title={t('docs.invoiceChipTip')} data-testid="doc-invoice" sx={{ mr: 0.5, height: 18, fontSize: 10 }} />}
+                      {ctx.canEdit && (
+                        <Button size="small" data-testid="doc-archive" title={t('docs.archiveTip')} sx={{ textTransform: 'none', fontSize: 11 }}
+                          onClick={() => { const reason = window.prompt(t('docs.archiveReason'), ''); if (reason && reason.trim().length >= 3) void productionApi.archiveDocument(ctx.die, ctx.config, d.id, { reason: reason.trim() })
+                            .then(() => ctx.reload()).catch((e) => setErr(t('failed', { reason: String(e) }))); }}>
+                          {t('docs.archive')}
+                        </Button>
+                      )}
                       {ctx.canEdit && d.kind !== 'invoice' && !d.section && (
                         <Button size="small" data-testid="doc-mark-invoice" title={t('docs.markInvoiceTip')} sx={{ textTransform: 'none', fontSize: 11 }}
                           onClick={() => void productionApi.updateDocument(ctx.die, ctx.config, d.id, { kind: 'invoice' })

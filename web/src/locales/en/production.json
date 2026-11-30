@@ -384,7 +384,10 @@
     "invoiceChipTip": "Visible only to those who may edit prices",
     "sendInvoice": "Send invoice",
     "sendInvoiceTip": "Send your invoice (PDF, spreadsheet or photo) to us. It is not shown in this list afterwards.",
-    "invoiceReceived": "Invoice received: {name}"
+    "invoiceReceived": "Invoice received: {name}",
+    "archive": "Archive",
+    "archiveTip": "Takes a wrongly uploaded document out of the lists. Nothing is deleted: the file stays, the reason is kept.",
+    "archiveReason": "Why is this document archived?"
   },
   "unread": {
     "tip": "{count} unread messages",

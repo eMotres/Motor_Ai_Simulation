@@ -384,7 +384,10 @@
     "invoiceChipTip": "仅可编辑价格的人可见",
     "sendInvoice": "发送发票",
     "sendInvoiceTip": "向我们发送您的发票（PDF、表格或照片）。发送后不会显示在此列表中。",
-    "invoiceReceived": "已收到发票：{name}"
+    "invoiceReceived": "已收到发票：{name}",
+    "archive": "归档",
+    "archiveTip": "把误传的文件移出列表。不会删除任何内容：文件保留，原因会被记录。",
+    "archiveReason": "为什么要归档此文件？"
   },
   "unread": {
     "tip": "{count} 条未读消息",

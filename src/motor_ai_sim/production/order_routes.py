@@ -91,12 +91,12 @@ def list_orders(request: Request, die: str, config: str):
 
 @router.get("/{die}/{config}/orders/{order_id}")
 def get_order(request: Request, die: str, config: str, order_id: str):
-    """The order with what is received; its prices and totals only for who passes ``can_edit_costs`` (the price right), never in the downloads."""
+    """The order with what is received; its prices and totals for who sees the purchase side (``can_see_order_prices``; changing them is the orders right), never in the downloads."""
     user, production = _editor(request, die, config)
     found = O.get_order(die, config, order_id)
     if found is None:
         raise HTTPException(status_code=404, detail="Order not found")
-    return F.public(die, config, found, access.can_edit_costs(user, production))
+    return F.public(die, config, found, access.can_see_order_prices(user, production))
 
 
 def _order(request: Request, die: str, config: str, order_id: str) -> tuple[dict, dict, dict]:
@@ -200,7 +200,7 @@ async def revert_order(request: Request, die: str, config: str, order_id: str):
         R._audit(R._email(user), die, config, "update", "order_procurement", r["part_id"], {"order_id": order_id, "reverted": True, "restored": r["restored"], "removed_row": r["removed_row"]})
     R._audit(R._email(user), die, config, "update", "order", order_id, {"status": "draft", "reverted_from": "ordered", "number": reverted.get("number"), "reason": (reverted.get("history") or [{}])[-1].get("reason")})
     R._touch(die, config)
-    return F.public(die, config, reverted, access.can_edit_costs(user, production))
+    return F.public(die, config, reverted, access.can_see_order_prices(user, production))
 
 
 @router.patch("/{die}/{config}/orders/{order_id}")
@@ -219,7 +219,7 @@ async def edit_order(request: Request, die: str, config: str, order_id: str):
                                                                        "number": updated.get("number"), "status": updated["status"]})
     if {"items", "motors"} & set(body or {}):
         await run_in_threadpool(NS.schedule, die, config, order_id)                   # the quantities changed: nest again (the cache answers an unchanged set)
-    return F.public(die, config, updated, access.can_edit_costs(user, production))
+    return F.public(die, config, updated, access.can_see_order_prices(user, production))
 
 
 @router.delete("/{die}/{config}/orders/{order_id}")
@@ -261,7 +261,7 @@ async def order_receive(request: Request, die: str, config: str, order_id: str):
     updated, change = await run_in_threadpool(_flow, F.receive, die, config, order_id, R._email(user), body)
     R._audit(R._email(user), die, config, "update", "order_receipt", change["part_id"], {"order_id": order_id, "receipt": change["receipt"]})
     R._touch(die, config)
-    return F.public(die, config, updated, access.can_edit_costs(user, production))
+    return F.public(die, config, updated, access.can_see_order_prices(user, production))
 
 
 @router.post("/{die}/{config}/orders/{order_id}/attachments")
@@ -304,7 +304,7 @@ async def bom_price_suggestions(request: Request, die: str, config: str):
     """For the BOM: the parts whose newest placed order price differs from the BOM price (``?list=tooling`` for the tooling list).  Only who holds the price right;
     everybody else gets an empty answer - the marks do not exist for an engineer without the right."""
     user, production = _editor(request, die, config)
-    if not access.can_edit_costs(user, production):
+    if not access.can_see_order_prices(user, production):
         return {"suggestions": {}}
     return {"suggestions": await run_in_threadpool(F.price_suggestions, die, config, bool(R._list_name(request)))}
 
@@ -389,7 +389,7 @@ async def order_nesting_settings(request: Request, die: str, config: str, order_
     store.mutate_file(die, config, O.ORDERS_FILE, save)
     R._audit(R._email(user), die, config, "update", "order_nesting", order_id, {"settings": settings})
     await run_in_threadpool(NS.schedule, die, config, order_id)
-    return F.public(die, config, O.get_order(die, config, order_id), access.can_edit_costs(user, _production))
+    return F.public(die, config, O.get_order(die, config, order_id), access.can_see_order_prices(user, _production))
 
 
 @router.get("/{die}/{config}/orders/{order_id}/nesting/{index}/preview.png")
@@ -413,4 +413,4 @@ async def order_nesting_run(request: Request, die: str, config: str, order_id: s
         raise HTTPException(status_code=404, detail="Order not found")
     await run_in_threadpool(NS.schedule, die, config, order_id, True)
     R._audit(R._email(user), die, config, "update", "order_nesting", order_id, {"run": True})
-    return F.public(die, config, O.get_order(die, config, order_id), access.can_edit_costs(user, production))
+    return F.public(die, config, O.get_order(die, config, order_id), access.can_see_order_prices(user, production))

@@ -613,12 +613,14 @@ def test_prices_are_their_own_file_returned_only_with_the_price_right_and_never_
     assert "12.5" not in stored and "unit_price" not in stored                                                       # not among the order's public fields
     assert "12.5" in json.dumps(store.load_file(DIE, CONFIG, "order_prices.json"))
     from motor_ai_sim.production import access
-    real = access.can_edit_costs
+    real, real_see = access.can_edit_costs, access.can_see_order_prices
     monkeypatch.setattr(access, "can_edit_costs", lambda user, production: user.get("email") != ENGINEER and real(user, production))
-    plain = c.get(f"{URL}/orders/{o['id']}", headers=h).json()                                                       # an editor without the price right
+    monkeypatch.setattr(access, "can_see_order_prices", lambda user, production: user.get("email") != ENGINEER and real_see(user, production))
+    plain = c.get(f"{URL}/orders/{o['id']}", headers=h).json()                                                       # an editor who sees no prices at all
     assert "totals" not in plain and all("price" not in ln for ln in plain["lines"]) and "12.5" not in json.dumps(plain)
     assert c.put(f"{URL}/orders/{o['id']}/prices", headers=h, json={"lines": {}}).status_code == 403
     monkeypatch.setattr(access, "can_edit_costs", real)
+    monkeypatch.setattr(access, "can_see_order_prices", real_see)
     cells = " ".join(str(x).lower() for row in xlsx_cells(env, o["id"]) for x in row if x is not None)
     assert "12.5" not in cells and "price" not in cells and "eur" not in cells
     z = c.get(f"{URL}/orders/{o['id']}/package.zip", headers=h)

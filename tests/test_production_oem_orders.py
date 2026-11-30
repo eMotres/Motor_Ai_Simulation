@@ -54,7 +54,7 @@ def test_the_role_matrix_over_the_order_and_cost_routes(team):
         ("patch order", lambda hd: c.patch(f"{URL}/orders/{oid}", headers=hd, json={"notes": "x"}), (200, 200, 200, 403, 403, 404)),
         ("apply prices to the BOM (dry run)", lambda hd: c.post(f"{URL}/orders/{oid}/prices/apply-to-bom?dry_run=1", headers=hd, json={}), (200, 200, 200, 403, 403, 404)),
         ("get invoices", lambda hd: c.get(f"{URL}/invoices", headers=hd), (200, 200, 200, 403, 403, 404)),
-        ("get costs", lambda hd: c.get(f"{URL}/costs", headers=hd), (200, 200, 200, 403, 403, 404)),
+        ("get costs", lambda hd: c.get(f"{URL}/costs", headers=hd), (200, 200, 200, 403, 200, 404)),
         ("put costs", lambda hd: c.put(f"{URL}/costs", headers=hd, json=cost_body), (200, 200, 200, 403, 403, 404)),
         ("get bom", lambda hd: c.get(f"{URL}/bom", headers=hd), (200, 200, 200, 200, 200, 404)),
         ("add a manufacturer", lambda hd: c.post(f"{URL}/order/suppliers", headers=hd, json={"legal_name": "Generic Extra Ltd"}), (200, 200, 200, 403, 403, 404)),
@@ -138,3 +138,30 @@ def test_a_holder_sees_the_invoices_and_order_papers_and_every_other_internal_do
     got = lambda fid, who_: c.get(f"{URL}/files/{fid}", headers=who_).status_code             # noqa: E731
     assert got(inv["file_id"], team["holder"]) == 200 and got(inv["file_id"], team["oem2"]) in (403, 404)
     assert got(plain["file_id"], team["holder"]) in (403, 404)
+
+
+def test_an_engineer_in_explicit_mode_reads_the_purchase_prices_and_writes_nothing(team):
+    c, eng = team["client"], team["engineer"]
+    oid = order(team, ["pt_shaft", "pt_cover"], who="owner").json()["order"]["id"]
+    assert c.put(f"{URL}/orders/{oid}/prices", headers=team["owner"], json={"lines": {"pt_shaft": {"unit_price": 7, "currency": "CNY"}}}).status_code == 200
+    d = c.get(f"{URL}/orders/{oid}", headers=eng)
+    assert d.status_code == 200 and d.json()["totals"] and next(ln for ln in d.json()["lines"] if ln["part_id"] == "pt_shaft")["price"]["unit_price"] == 7      # the order's prices
+    for path in ("/costs", "/bom"):
+        r = c.get(f"{URL}{path}", headers=eng)
+        assert r.status_code == 200, path
+        txt = json.dumps(r.json())
+        for field in ("margin_pct", "price_per_motor", "order_price_total", "selling_price", "quote"):
+            assert f'"{field}"' not in txt, (path, field)                                   # the purchase view: never margin or selling price
+    assert c.get(f"{URL}/orders", headers=eng).json()                                      # the list
+    assert c.get(f"{URL}/orders/{oid}/order.xlsx", headers=eng).status_code == 200          # the supplier's files: no prices in them, as for everybody
+    writes = [("put", "/costs", {"rows": [], "extras": [], "margin_pct": 0}), ("put", f"/orders/{oid}/prices", {"lines": {"pt_shaft": {"unit_price": 1, "currency": "CNY"}}}),
+              ("post", f"/orders/{oid}/prices/apply-to-bom", {}), ("post", "/order", {"supplier_id": team["supplier"], "items": [{"part_id": "pt_bolt"}]}),
+              ("patch", f"/orders/{oid}", {"motors": 5}), ("post", f"/orders/{oid}/ordered", {}), ("get", "/invoices", None)]
+    for method, path, body in writes:
+        r = getattr(c, method)(f"{URL}{path}", headers=eng, **({"json": body} if body is not None else {}))
+        assert r.status_code == 403 and r.json()["detail"]["code"] == "order_right_required", (method, path, r.status_code, r.text)
+    stored = store.load_file(DIE, CONFIG, "costs.json")
+    assert stored["margin_pct"] == 25.0
+    # the papers of an order are visible to him: he is an editor and sees internal documents
+    assert c.post(f"{URL}/orders/{oid}/attachments", headers=team["owner"], files={"file": ("inv.pdf", b"%PDF-1.4 inv", "application/pdf")}, data={"kind": "invoice"}).status_code == 200
+    assert "inv.pdf" in [d["name"] for d in c.get(f"{URL}/documents", headers=eng).json()["documents"]]

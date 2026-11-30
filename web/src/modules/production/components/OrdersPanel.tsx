@@ -236,10 +236,12 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
                 </TableCell>}
                 {hasPrices && order.status !== 'cancelled' && <TableCell>
                   <Box sx={{ display: 'flex', gap: 0.5 }}>
+                    {writer ? (<>
                     <TextField size="small" value={prices[l.part_id]?.unit_price ?? ''} onChange={(e) => setPrices({ ...prices, [l.part_id]: { ...(prices[l.part_id] ?? { currency: 'CNY' }), unit_price: e.target.value } })} sx={{ width: 84 }} inputProps={{ 'aria-label': t('orders.unitPrice') }} />
                     <TextField select size="small" value={prices[l.part_id]?.currency ?? 'CNY'} onChange={(e) => setPrices({ ...prices, [l.part_id]: { ...(prices[l.part_id] ?? { unit_price: '' }), currency: String(e.target.value) } })} sx={{ width: 78 }}>
                       {CURRENCIES.map((c) => <MenuItem key={c} value={c}>{c}</MenuItem>)}
                     </TextField>
+                    </>) : <Typography component="span" sx={{ fontSize: 12.5 }} data-testid="order-price-readonly">{l.price ? `${l.price.unit_price} ${l.price.currency}` : '—'}</Typography>}
                     {(l.price?.history?.length ?? 0) > 0 && (
                       <Tooltip title={<Box sx={{ fontSize: 11.5 }}>{(l.price?.history ?? []).map((h, i) => <div key={i}>{h.at.slice(0, 10)} · {h.by} · {h.old ? `${h.old.unit_price} ${h.old.currency}` : '—'} → {h.new.unit_price} {h.new.currency}{h.reason ? ` · ${h.reason}` : ''}</div>)}</Box>}>
                         <IconButton size="small" aria-label={t('orders.priceHistory')} data-testid="order-price-history"><HistoryIcon sx={{ fontSize: 16 }} /></IconButton>
@@ -270,6 +272,7 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
       {draftEdit && <OrderAddPicker open={picker} onClose={() => setPicker(false)} data={addData} error={addErr} order={order} edit={edit} setEdit={setEdit} lang={lang} />}
       {hasPrices && order.status !== 'cancelled' && (
         <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap' }} data-testid="order-prices">
+          {writer && (<>
           {pricesChanged && !draft && <TextField size="small" label={t('orders.priceReason')} value={priceReason} onChange={(e) => setPriceReason(e.target.value)} sx={{ minWidth: 240 }}
             inputProps={{ maxLength: 300, 'data-testid': 'order-price-reason' }} />}
           <Button size="small" variant="outlined" disabled={busy || !pricesChanged || (!draft && priceReason.trim().length < 3)} sx={btn} data-testid="order-save-prices"
@@ -281,6 +284,7 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
             <MenuItem value="">—</MenuItem>
             {invoices.map((a) => <MenuItem key={a.doc_id} value={a.doc_id}>{a.name}</MenuItem>)}
           </TextField>}
+          </>)}
           {order.totals && Object.keys(order.totals).length > 0 && <Typography sx={{ fontSize: 12.5 }}>{t('orders.totals')}: {Object.entries(order.totals).map(([c, v]) => `${v} ${c}`).join(' · ')}</Typography>}
           <HelpTip title={t('orders.pricesTip')} />
         </Box>

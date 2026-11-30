@@ -49,7 +49,8 @@ def test_explicit_an_engineer_without_the_right_reads_and_uploads_but_does_not_w
     # reader: list, detail (no prices), Excel, ZIP, a receipt
     assert c.get(f"{URL}/orders", headers=h).status_code == 200
     d = c.get(f"{URL}/orders/{oid}", headers=h)
-    assert d.status_code == 200 and "totals" not in d.json() and all("price" not in ln for ln in d.json()["lines"])
+    assert d.status_code == 200 and "totals" in d.json()                                      # the purchase prices are READ-ONLY for him (owner 2026-11-30: «показывать без права менять»)
+    assert all("margin_pct" not in str(ln) for ln in d.json()["lines"])
     assert c.get(f"{URL}/orders/{oid}/order.xlsx", headers=h).status_code == 200
     assert c.get(f"{URL}/orders/{oid}/package.zip", headers=h).status_code == 200
     assert c.post(f"{URL}/orders/{oid}/receive", headers=h, json={"part_id": "pt_shaft", "qty": 1}).status_code in (200, 409)   # reaches the receipt rules, not the right
@@ -114,7 +115,8 @@ def test_cost_view_follows_the_right_and_never_the_role_in_explicit_mode(rights)
     assert access.cost_view(eng, p) == access.COST_VIEW_FULL                                  # legacy
     mode(rights, "explicit")
     p = prod(rights)
-    assert access.cost_view(eng, p) == access.COST_VIEW_NONE and access.cost_view(cust, p) == access.COST_VIEW_NONE
+    assert access.cost_view(eng, p) == access.COST_VIEW_PURCHASE and access.cost_view(cust, p) == access.COST_VIEW_PURCHASE        # an engineer reads the purchase side
+    assert access.can_order_and_price(eng, p) is False and access.can_see_order_prices(eng, p) is True
     assert access.cost_view({"email": OWNER, "role": "user"}, p) == access.COST_VIEW_FULL
     assert access.cost_view({"email": ADMIN, "role": "admin"}, p) == access.COST_VIEW_FULL
     rights["client"].put(f"{URL}/members/{ENGINEER}/rights", headers=rights["owner"], json={"rights": ["orders_prices"]})

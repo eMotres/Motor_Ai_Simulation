@@ -801,7 +801,7 @@ async def save_costs(request: Request, die: str, config: str):
     user, production = require_member_with_full_view(request, die, config)
     from motor_ai_sim.production import access
     if not access.can_edit_costs(user, production):
-        raise HTTPException(status_code=403, detail="Editor access required")
+        raise HTTPException(status_code=403, detail={"code": "order_right_required", "message": "Changing prices needs the orders and prices right of this production."})
 
     list_name = _list_name(request)
     body = await _json_or_form(request)

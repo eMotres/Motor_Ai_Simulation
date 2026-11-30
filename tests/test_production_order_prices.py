@@ -98,3 +98,42 @@ def test_the_price_source_follows_the_row_only_while_the_row_keeps_that_price(en
     assert c.put(f"{URL}/costs", headers=h, json=payload).status_code == 200
     assert "price_source" not in next(r for r in c.get(f"{URL}/costs", headers=h).json()["rows"] if r["part_id"] == "pt_shaft")
     assert costs_write.source_of_row({"unit_price": 1.0, "currency": "EUR", "price_source": {"unit_price": 2.0, "currency": "EUR"}}) is None
+
+
+def suggestions(env, who="engineer", tooling=False):
+    r = env["client"].get(f"{URL}/bom/price-suggestions{'?list=tooling' if tooling else ''}", headers=env[who])
+    assert r.status_code == 200, r.text
+    return r.json()["suggestions"]
+
+
+def test_the_bom_is_marked_where_the_newest_placed_order_price_differs(env):
+    c, h = env["client"], env["engineer"]
+    assert suggestions(env) == {}
+    o1 = mk(env, ["pt_shaft"])
+    prices(env, o1["id"], {"lines": {"pt_shaft": {"unit_price": 10.0, "currency": "EUR"}}})
+    assert suggestions(env) == {}                                                             # a draft is not a price anybody paid
+    c.post(f"{URL}/orders/{o1['id']}/ordered", headers=h, json={"ordered_on": "2026-11-20"})
+    s = suggestions(env)["pt_shaft"]
+    assert s["order"]["number"] == o1["number"] and s["stored"] == 20.0 and s["bom"] is None and s["others"] == []          # the BOM has no price yet
+    c.post(f"{URL}/orders/{o1['id']}/prices/apply-to-bom", headers=h, json={})
+    assert suggestions(env) == {}                                                             # applied: no mark
+    o2 = mk(env, ["pt_shaft"])
+    prices(env, o2["id"], {"lines": {"pt_shaft": {"unit_price": 12.4, "currency": "EUR"}}})
+    c.post(f"{URL}/orders/{o2['id']}/ordered", headers=h, json={"ordered_on": "2026-11-28"})
+    s = suggestions(env)["pt_shaft"]                                                          # the NEWEST placed order wins
+    assert s["order"]["number"] == o2["number"] and s["piece_price"] == 12.4 and s["stored"] == 24.8 and s["bom"] == {"unit_price": 20.0, "currency": "EUR"}
+    assert s["others"][0]["number"] == o1["number"]                                           # the older order is only listed
+    assert cost_row("pt_shaft")["unit_price"] == 20.0                                         # never applied by itself
+    o3 = mk(env, ["pt_shaft"])
+    prices(env, o3["id"], {"lines": {"pt_shaft": {"unit_price": 1.0, "currency": "EUR"}}})
+    c.post(f"{URL}/orders/{o3['id']}/ordered", headers=h, json={"ordered_on": "2026-11-10"})   # placed EARLIER than o2: not the newest
+    assert suggestions(env)["pt_shaft"]["order"]["number"] == o2["number"]
+    c.post(f"{URL}/orders/{o2['id']}/cancel", headers=h, json={"reason": "wrong supplier"})  # a cancelled order is not a suggestion
+    assert "pt_shaft" not in suggestions(env)                                                 # the newest placed order is now o1, whose price the BOM already holds
+    one = c.post(f"{URL}/orders/{o3['id']}/prices/apply-to-bom", headers=h, json={"parts": ["pt_shaft"]})        # an explicit apply of the older order's price
+    assert one.status_code == 200 and cost_row("pt_shaft")["unit_price"] == 2.0 and cost_row("pt_shaft")["price_source"]["number"] == o3["number"]
+    s = suggestions(env)["pt_shaft"]                                                          # now the BOM differs from the newest placed order again
+    assert s["order"]["number"] == o1["number"] and s["stored"] == 20.0 and s["bom"]["unit_price"] == 2.0
+    assert c.get(f"{URL}/bom/price-suggestions", headers=env["oem_nda"]).status_code in (403, 404)       # not for the factory
+    tool = suggestions(env, tooling=True)                                                      # the tooling list has its own orders and BOM
+    assert tool == {}

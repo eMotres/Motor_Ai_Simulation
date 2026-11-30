@@ -76,6 +76,7 @@ import type {
   ProcurementLine,
   ProdCtx,
   Thread,
+  PriceSuggestion,
 } from '../types';
 import { NARROW } from '../../../lib/narrowLayout';
 
@@ -179,6 +180,8 @@ const BomTable: React.FC<BomTableProps> = ({
 
   const [draftRows, setDraftRows] = useState<BomRow[]>(rows);
   const [costRows, setCostRows] = useState<CostRow[]>([]);
+  const [suggestions, setSuggestions] = useState<Record<string, PriceSuggestion>>({});          // marks: a newer order price differs from the BOM's (price right only)
+  const [applying, setApplying] = useState<string | null>(null);
   const [extras, setExtras] = useState<ExtraCost[]>([]);
   const [marginPct, setMarginPct] = useState<number>(0);
   const [initialCosts, setInitialCosts] = useState<CostsData | null>(null);
@@ -198,6 +201,18 @@ const BomTable: React.FC<BomTableProps> = ({
   const setPicked = (f: ReadonlySet<string> | ((s0: ReadonlySet<string>) => ReadonlySet<string>)) => update((o) => withPicked(o, typeof f === 'function' ? f(o.picked) : f));
   const [confirmClear, setConfirmClear] = useState<number | null>(null);          // "Clear the selection of N parts?"
   const pressClearButton = () => { const r = pressClear(ord); if (r.confirm !== null) setConfirmClear(r.confirm); else update(() => r.state); };
+  const loadSuggestions = useCallback(() => {
+    if (!ctx.canOrder || ctx.role === 'oem') { setSuggestions({}); return; }
+    void productionApi.priceSuggestions(ctx.die, ctx.config, ctx.list).then(setSuggestions).catch(() => setSuggestions({}));
+  }, [ctx.die, ctx.config, ctx.list, ctx.canOrder, ctx.role]);
+  useEffect(() => { loadSuggestions(); }, [loadSuggestions]);
+  const applySuggestion = async (partId: string, orderId: string) => {
+    setApplying(partId);
+    try {
+      await productionApi.applyPricesToBom(ctx.die, ctx.config, orderId, false, [partId]);
+      loadSuggestions(); onPartChanged?.(); ctx.reload();
+    } catch (e) { setMsg(e instanceof Error ? e.message : String(e)); } finally { setApplying(null); }
+  };
   const loadCats = useCallback(() => { if (canEditRef.current) void productionApi.categories(ctx.die, ctx.config).then(setCats).catch(() => setCats(null)); }, [ctx.die, ctx.config]);
   const canEditRef = useRef(false);
   canEditRef.current = ctx.canEdit && canEditCosts(ctx.role) && ctx.canOrder;
@@ -738,6 +753,7 @@ const BomTable: React.FC<BomTableProps> = ({
                     <>
                       <TableCell align="right" onClick={(e) => e.stopPropagation()}>
                         {canEdit ? (
+                          <Tooltip title={costMap.get(r.part_id)?.price_source ? t('prices.source', { number: costMap.get(r.part_id)?.price_source?.number ?? t(`prices.kind.${costMap.get(r.part_id)?.price_source?.kind ?? 'order'}`), date: (costMap.get(r.part_id)?.price_source?.placed_on || costMap.get(r.part_id)?.price_source?.at || '').slice(0, 10) }) : ''}><span>
                           <TextField
                             size="small"
                             type="number"
@@ -760,10 +776,22 @@ const BomTable: React.FC<BomTableProps> = ({
                               '& .MuiInputBase-root': { pr: 0.75 },
                             }}
                           />
+                          </span></Tooltip>
                         ) : unitPrice !== null ? (
                           <span style={{ whiteSpace: 'nowrap' }}>{formatMoney(unitPrice, currency)}</span>
                         ) : (
                           <span style={{ color: '#f87171' }}>{t('costs.missing')}</span>
+                        )}
+                        {suggestions[r.part_id] && (
+                          <Box data-testid="price-mark" sx={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 0.5, mt: 0.25, fontSize: 11, color: '#b45309' }}>
+                            <Tooltip title={suggestions[r.part_id].others.length ? t('prices.others', { list: suggestions[r.part_id].others.map((o) => `${o.number} ${o.piece_price} ${o.currency}`).join(', ') }) : ''}>
+                              <span>{suggestions[r.part_id].bom
+                                ? t('prices.mark', { number: suggestions[r.part_id].order.number, order: formatMoney(suggestions[r.part_id].stored, suggestions[r.part_id].currency), bom: formatMoney(suggestions[r.part_id].bom?.unit_price ?? null, suggestions[r.part_id].bom?.currency ?? currency) })
+                                : t('prices.markNone', { number: suggestions[r.part_id].order.number, order: formatMoney(suggestions[r.part_id].stored, suggestions[r.part_id].currency) })}</span>
+                            </Tooltip>
+                            <Button size="small" sx={{ textTransform: 'none', fontSize: 11, minWidth: 0, py: 0 }} disabled={applying === r.part_id} data-testid="price-apply"
+                              onClick={() => void applySuggestion(r.part_id, suggestions[r.part_id].order.id)}>{t('prices.apply')}</Button>
+                          </Box>
                         )}
                       </TableCell>
                       <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>

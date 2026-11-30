@@ -1169,5 +1169,16 @@
     "explicit": "仅勾选的成员",
     "legacyNow": "尚未切换:所有工程师仍拥有该权限。负责人指定保留者,然后由管理员将本生产切换为仅限勾选的成员。",
     "noEngineers": "本生产没有工程师。"
+  },
+  "prices": {
+    "source": "价格来自 {number}({date})",
+    "kind": {
+      "order": "某订单",
+      "invoice": "某发票"
+    },
+    "mark": "{number} 为 {order},BOM 为 {bom}",
+    "markNone": "{number} 为 {order},BOM 暂无价格",
+    "apply": "应用",
+    "others": "更早的订单:{list}"
   }
 }

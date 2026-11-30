@@ -92,3 +92,12 @@ test('full limits: every part is a row of its own down to the single body, howev
   assert.equal(full[0].children[0].children.length, 3000);
   assert.deepEqual(full[0].children[0].children[7].sceneNames, ['P7']);
 });
+
+test('bodies that share one component name get a running number in model order, with the node id as the tooltip', () => {
+  const p = (name) => ({ name, family: name, explode: 0, label: 'Coil:1', path: ['Winding'] });
+  const rows = modelTree([p('Part_10'), p('Part_11'), p('Part_12')], false)[0].children[0].children;
+  assert.deepEqual(rows.map((r) => r.label), ['Coil:1 #1', 'Coil:1 #2', 'Coil:1 #3']);
+  assert.equal(rows[1].hint, 'Coil:1 · Part_11');
+  const distinct = modelTree([{ ...p('A'), label: 'Coil:1' }, { ...p('B'), label: 'Coil:2' }], false)[0].children[0].children;
+  assert.deepEqual(distinct.map((r) => r.label), ['Coil:1', 'Coil:2']);
+});

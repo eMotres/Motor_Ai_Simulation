@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 export interface PartTreeProps {
-  nodes: Array<{ key: string; label: string; colour?: string; sceneNames?: string[]; children?: PartTreeProps['nodes']; defaultExpanded?: boolean; defaultVisible?: boolean; present?: boolean }>;
+  nodes: Array<{ key: string; label: string; colour?: string; sceneNames?: string[]; children?: PartTreeProps['nodes']; defaultExpanded?: boolean; defaultVisible?: boolean; present?: boolean; hint?: string }>;
   hiddenKeys: ReadonlySet<string>;
   onToggle: (key: string) => void;
   selectedKey?: string | null;
@@ -35,8 +35,8 @@ const PartTree: React.FC<PartTreeProps> = ({ nodes, hiddenKeys, onToggle, select
         {hasChildren ? <button type="button" aria-label={t(open ? 'assemblyCollapse' : 'assemblyExpand')} onClick={() => setExpanded((s) => ({ ...s, [node.key]: !open }))}
           style={{ width: 13, padding: 0, border: 0, background: 'none', color: 'var(--text-4)', fontSize: 9, cursor: 'pointer' }}>{open ? '▼' : '▶'}</button> : <span style={{ width: 13 }} />}
         {node.colour && <span aria-hidden="true" style={{ width: 8, height: 8, borderRadius: 2, background: node.colour, flex: '0 0 auto' }} />}
-        {onSelect && !absent ? <button type="button" title={node.label} onClick={() => onSelect(node.key)} style={{ ...labelStyle, textAlign: 'left', padding: 0, border: 0, background: 'none', cursor: 'pointer' }}>{node.label}</button>
-          : <span title={node.label} style={labelStyle}>{node.label}</span>}
+        {onSelect && !absent ? <button type="button" title={node.hint ?? node.label} onClick={() => onSelect(node.key)} style={{ ...labelStyle, textAlign: 'left', padding: 0, border: 0, background: 'none', cursor: 'pointer' }}>{node.label}</button>
+          : <span title={node.hint ?? node.label} style={labelStyle}>{node.label}</span>}
         {actions?.onIsolateRow && !absent && <button type="button" data-testid="tree-only-row" title={actions.isolate} aria-label={`${actions.isolate}: ${node.label}`} onClick={() => actions.onIsolateRow!(node.key)}
           style={{ width: 20, height: 20, display: 'grid', placeItems: 'center', padding: 0, border: 0, background: 'none', color: 'var(--text-3)', cursor: 'pointer', flex: '0 0 auto' }}><OnlyIcon /></button>}
         <button type="button" disabled={absent} aria-label={t(absent ? 'assemblyAbsent' : visible ? 'assemblyHide' : 'assemblyShow')} aria-pressed={visible} onClick={() => onToggle(node.key)}

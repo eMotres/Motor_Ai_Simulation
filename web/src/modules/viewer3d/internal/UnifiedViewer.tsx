@@ -140,14 +140,17 @@ const UnifiedViewer: React.FC<UnifiedViewerProps> = (p) => {
     if (p.selectedKey === undefined) setLocalSelected(next);
     p.onSelectedKeyChange?.(next);
   };
+  // after an isolate / Show all the view frames what is shown (the viewer's own fit keeps the orbit direction and changes target and distance only)
+  const refit = () => { window.setTimeout(() => canvas.current?.fit(), 80); };
   const treeActions = p.treeActions ? { showAll: p.treeActions.showAll, isolate: p.treeActions.isolate, canIsolate: !!selectedKey && isolateHiddenKeys(tree, selectedKey) !== null,
-    onShowAll: () => setHiddenKeys(new Set()),
-    onIsolate: () => { const keys = selectedKey ? isolateHiddenKeys(tree, selectedKey) : null; if (keys) setHiddenKeys(keys); },
+    onShowAll: () => { setHiddenKeys(new Set()); refit(); },
+    onIsolate: () => { const keys = selectedKey ? isolateHiddenKeys(tree, selectedKey) : null; if (keys) { setHiddenKeys(keys); refit(); } },
     // "only this" on any row: everything else is hidden and the row is highlighted in the view
     onIsolateRow: (key: string) => {
       const keys = isolateHiddenKeys(tree, key);
       if (!keys) return;
       setHiddenKeys(keys);
+      refit();
       if (p.selectedKey === undefined) setLocalSelected(key);
       p.onSelectedKeyChange?.(key);
     } } : undefined;

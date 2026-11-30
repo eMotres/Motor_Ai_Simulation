@@ -23,7 +23,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response, StreamingResponse
 
 from motor_ai_sim import auth, model3d, users
-from motor_ai_sim.production import bom_xlsx, store, models, access, unread, project_link, revision_alert
+from motor_ai_sim.production import bom_xlsx, costs_write, store, models, access, unread, project_link, revision_alert
 from motor_ai_sim.production.access import (
     require_member, require_member_with_full_view,
     require_editor, require_editor_with_full_view,
@@ -773,6 +773,9 @@ def get_costs(request: Request, die: str, config: str):
         if crow:
             nr = models.normalize_cost_row(crow)
             nr["part_id"] = pid
+            src = costs_write.source_of_row(crow)             # where the price comes from, while the row still holds that price
+            if src:
+                nr["price_source"] = src
             rows_out.append(nr)
         else:
             rows_out.append({"part_id": pid, "unit_price": None, "currency": "CNY", "note": None})
@@ -808,6 +811,13 @@ async def save_costs(request: Request, die: str, config: str):
     for extra in costs["extras"]:
         extra["name"] = models.ensure_translated(extra["name"])
 
+    # a row the user saved unchanged keeps its price source (the cost sheet does not send it); a price typed over it drops it
+    kept = {r.get("part_id"): r for r in (store.load_file(die, config, _costs_file(list_name)) or {}).get("rows", []) if isinstance(r, dict)}
+    for r in costs["rows"]:
+        was = kept.get(r.get("part_id"))
+        src = costs_write.source_of_row(was or {})
+        if src and was.get("unit_price") == r.get("unit_price") and was.get("currency") == r.get("currency"):
+            r["price_source"] = src
     store.save_file(die, config, _costs_file(list_name), costs)
     _touch(die, config)
     _audit(_email(user), die, config, "update", "costs", "costs" + (":" + list_name if list_name else ""), {"costs": costs})

@@ -4,8 +4,7 @@ import { xhrPost, type XhrUploadOptions } from '../../lib/uploadXhr';
 import { errorInfo, productionDocumentsZipPath, supersededPrompt, productionProcessDocumentFilename, productionProcessDocumentPath, productionZipFilename, safeFileName, unwrapList } from './helpers';
 import type {
   AssemblyProcessView, AssemblyStep, AssemblyTree, Bilingual, BomImportPlan, BomRow, CostRow, CostsData, CertStatus, DocumentRec, ExtraCost, Member, MemberRole, Part, PartFiles, ProcessSection, Production, Proposal, Revision, RevisionPreview, SupersedePair,
-  ProductionAccess, CategoriesData, NestingSettings, OrderDetail, OrderSummary, SupplierForm, SupplierRec, InvoiceEdit, InvoiceProposal, InvoiceProposalSummary, Thread, TranslationRef, Lang, ProcurementData, ProcurementLine, ScheduleData, ScheduleBaseline, TimelineData,
-} from './types';
+  ProductionAccess, CategoriesData, NestingSettings, OrderDetail, OrderSummary, SupplierForm, SupplierRec, InvoiceEdit, InvoiceProposal, InvoiceProposalSummary, Thread, TranslationRef, Lang, ProcurementData, ProcurementLine, ScheduleData, ScheduleBaseline, TimelineData, ApplyToBom } from './types';
 
 const API = (import.meta.env.VITE_API_URL ?? 'http://localhost:8001') as string;
 
@@ -341,8 +340,11 @@ export const productionApi = {
     return r.blob();
   },
   runNesting: (die: string, config: string, id: string) => call<OrderDetail>('POST', `${base(die, config)}/orders/${enc(id)}/nesting/run`, {}),
-  setOrderPrices: (die: string, config: string, id: string, lines: Record<string, { unit_price: number; currency: string }>) =>
-    call<OrderDetail>('PUT', `${base(die, config)}/orders/${enc(id)}/prices`, { lines }),
+  setOrderPrices: (die: string, config: string, id: string, lines: Record<string, { unit_price: number; currency: string }>, reason?: string) =>
+    call<OrderDetail>('PUT', `${base(die, config)}/orders/${enc(id)}/prices`, { lines, ...(reason ? { reason } : {}) }),
+  /** *Apply prices to the BOM*: the BOM cost of each chosen priced line (all by default); `dryRun` lists old -> new and writes nothing. */
+  applyPricesToBom: (die: string, config: string, id: string, dryRun: boolean, parts?: string[]) =>
+    call<ApplyToBom>('POST', `${base(die, config)}/orders/${enc(id)}/prices/apply-to-bom${dryRun ? '?dry_run=1' : ''}`, parts ? { parts } : {}),
   orderPricesFromInvoice: (die: string, config: string, id: string, docId: string) =>
     call<OrderDetail>('POST', `${base(die, config)}/orders/${enc(id)}/prices/from-invoice`, { doc_id: docId }),
   discardOrder: (die: string, config: string, id: string) => call<{ order: OrderSummary }>('POST', `${base(die, config)}/orders/${enc(id)}/discard`, {}),

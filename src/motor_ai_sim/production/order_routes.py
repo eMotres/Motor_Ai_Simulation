@@ -299,6 +299,20 @@ async def order_prices(request: Request, die: str, config: str, order_id: str):
     return F.public(die, config, O.get_order(die, config, order_id), True)
 
 
+@router.post("/{die}/{config}/orders/{order_id}/prices/apply-to-bom")
+async def order_prices_to_bom(request: Request, die: str, config: str, order_id: str, dry_run: bool = False):
+    """*Apply prices to the BOM* (explicit, the price right): body ``{"parts"?: [part_id...]}``; ``?dry_run=1`` lists old -> new and writes nothing.  The BOM cost of each
+    line is written by the same code as the invoice confirm and the row records this order as its source; the audit names the order."""
+    user, production = _editor(request, die, config)
+    _price_right(user, production)
+    body = await _json(request)
+    out = await run_in_threadpool(_flow, F.apply_prices_to_bom, die, config, order_id, R._email(user), body, dry_run or bool(isinstance(body, dict) and body.get("dry_run")))
+    if not out["dry_run"] and out["changes"]:
+        R._audit(R._email(user), die, config, "update", "order_to_bom", order_id, {"number": out["order"]["number"], "list": out["list"], "changes": out["changes"]})
+        R._touch(die, config)
+    return out
+
+
 @router.post("/{die}/{config}/orders/{order_id}/prices/from-invoice")
 async def order_prices_from_invoice(request: Request, die: str, config: str, order_id: str):
     """Fill the prices from the newest proposal of an invoice attached to this order (``{"doc_id"}``)."""

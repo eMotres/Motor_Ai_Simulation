@@ -1147,7 +1147,19 @@
     "supplierNone": "尚未选定",
     "needSupplier": "请先选择制造商。",
     "revert": "退回草稿",
-    "revertNote": "用于误标为“已下单”的订单(未付款、未收货):采购行恢复为之前的内容,订单重新变为草稿。"
+    "revertNote": "用于误标为“已下单”的订单(未付款、未收货):采购行恢复为之前的内容,订单重新变为草稿。",
+    "priceHistory": "价格历史",
+    "priceReason": "价格变更原因",
+    "applyBom": "将价格应用到 BOM",
+    "applyNothing": "BOM 已是这些价格。",
+    "applyOld": "BOM 现价",
+    "applyNew": "本订单价格",
+    "applyDo": "应用",
+    "applyBasis": "电机 BOM 存储的是单价 × 每台电机用量。",
+    "applySkip": {
+      "not_in_bom": "不在 BOM 中",
+      "no_quantity_per_motor": "BOM 中没有每台电机用量"
+    }
   },
   "rights": {
     "title": "订单与价格",

@@ -208,6 +208,8 @@ class ShaftSectionSpec(DictResultMixin):
     step_diameter_D_mm: Optional[float] = None
     method: str = "ShaftSectionSpec_DIN743"
     flags: List[str] = field(default_factory=list)
+    #: a HOLLOW section (the through bore of the gearbox, owner 2026-11-30): the bore diameter; absent = solid, the record as before
+    inner_diameter_mm: Optional[float] = field(default=None, metadata={"omit_if_default": True})
 
     def __post_init__(self) -> None:
         for fname in ("diameter_mm", "yield_strength_MPa", "uts_MPa"):
@@ -216,6 +218,10 @@ class ShaftSectionSpec(DictResultMixin):
                 raise ValueError(f"{fname} must be finite and > 0, got {val!r}")
         if self.notch_type not in ("smooth", "shoulder", "keyway", "spline"):
             raise ValueError(f"Unknown notch_type {self.notch_type!r}")
+        if self.inner_diameter_mm is not None:
+            di = float(self.inner_diameter_mm)
+            if not math.isfinite(di) or di <= 0.0 or di >= float(self.diameter_mm):
+                raise ValueError(f"inner_diameter_mm must be finite, > 0 and below diameter_mm, got {self.inner_diameter_mm!r}")
 
 
 def _din743_screening_kf(spec: ShaftSectionSpec) -> Tuple[float, float, float, bool]:
@@ -279,9 +285,18 @@ def rate_shaft_din743(
     area = 0.25 * math.pi * d * d
     w_b = math.pi * (d ** 3) / 32.0
     w_t = math.pi * (d ** 3) / 16.0
+    flags: List[str] = []
+    di = spec.inner_diameter_mm
+    if di is not None:                                   # a hollow section: the annulus' area and moduli; the thin-wall caveat is said
+        di = float(di)
+        area = 0.25 * math.pi * (d * d - di * di)
+        w_b = math.pi * (d ** 4 - di ** 4) / (32.0 * d)
+        w_t = math.pi * (d ** 4 - di ** 4) / (16.0 * d)
+        flags.append("hollow_section_annulus_moduli")
+        if 0.5 * (d - di) < 0.1 * d:
+            flags.append("thin_wall_hollow_shaft_DIN743_solid_notch_factors")
 
     kf_b, kf_t, k2, is_simpl = _din743_screening_kf(spec)
-    flags: List[str] = []
     if is_simpl:
         flags.append("simplified_DIN743_notch_factors")
     flags.append("DIN743_level_screening_surface_factor_K_Fsigma_assumed_0.9")
@@ -347,7 +362,8 @@ def rate_shaft_din743(
             "sf_fatigue": sf_fat,
             "sf_static_yield": sf_stat,
         },
-        applicability_evidence={"notch_type": spec.notch_type, "K_fb": kf_b, "K_ft": kf_t, "K2_size": k2},
+        applicability_evidence={"notch_type": spec.notch_type, "K_fb": kf_b, "K_ft": kf_t, "K2_size": k2,
+                                **({"inner_diameter_mm": di, "wall_mm": 0.5 * (d - di)} if di is not None else {})},
         method="DIN743_Level_ShaftFatigueAndStatic",
         flags=flags,
     )

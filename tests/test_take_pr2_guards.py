@@ -19,10 +19,16 @@ def ws(tmp_path, monkeypatch):
     monkeypatch.setattr(takes, "path", lambda: tmp_path / "takes.json")
     monkeypatch.delenv("MOTRES_TAKE_ENFORCE", raising=False)
 
-    def as_account(email):
+    from contextlib import ExitStack
+
+    def as_account(email, take_id=""):
         own = tmp_path / "ws" / email
         own.mkdir(parents=True, exist_ok=True)
-        return W.use_workspace(W.Workspace(id="t." + email, email=email, root=own, shared_root=tmp_path))
+        es = ExitStack()
+        es.enter_context(W.use_workspace(W.Workspace(id="t." + email, email=email, root=own, shared_root=tmp_path)))
+        tok = takes.set_request_take_id(take_id)
+        es.callback(takes.reset_request_take_id, tok)
+        return es
     return as_account
 
 
@@ -37,12 +43,14 @@ def _rows(tmp_path):
 
 
 def test_a_result_is_filed_for_the_holder_and_refused_for_everybody_else(ws, tmp_path):
-    takes.create(DIE, CFG, "config", "agent1@example.com", "US · a", "recompute", "fp")
+    t = takes.create(DIE, CFG, "config", "agent1@example.com", "US · a", "recompute", "fp")
     with ws("agent2@example.com"):
         assert _file("agent2@example.com") is False                                      # another account's solve does not file into a held motor
-    assert _rows(tmp_path) == {}
     with ws("agent1@example.com"):
-        assert _file("agent1@example.com") is True                                       # the holder's does
+        assert _file("agent1@example.com") is False                                      # the holder's OWN request without the take id is refused too (one account, many sessions)
+    assert _rows(tmp_path) == {}
+    with ws("agent1@example.com", t["id"]):
+        assert _file("agent1@example.com") is True                                       # only the request that carries the take id files
     assert _rows(tmp_path)[DIE][CFG]["rated"]["thermal"]["t_winding_c"] == 90.0
 
 
@@ -55,9 +63,9 @@ def test_a_motor_nobody_holds_is_filed_as_before_unless_a_take_is_required(ws, t
     with ws("agent2@example.com"):
         assert _file("agent2@example.com", "peak") is False
     assert "peak" not in _rows(tmp_path)[DIE][CFG]
-    takes.create(DIE, CFG, "config", "agent2@example.com", "US · b", "recompute", "fp")
-    with ws("agent2@example.com"):
-        assert _file("agent2@example.com", "peak") is True                               # it took the motor: now it files
+    t = takes.create(DIE, CFG, "config", "agent2@example.com", "US · b", "recompute", "fp")
+    with ws("agent2@example.com", t["id"]):
+        assert _file("agent2@example.com", "peak") is True                               # it took the motor and sends the id: now it files
 
 
 def test_a_new_motor_nothing_is_attached_to_is_filed_freely_even_where_a_take_is_required(ws, tmp_path, monkeypatch):
@@ -104,7 +112,7 @@ def test_the_die_sync_of_a_live_geometry_edit_leaves_a_held_die_alone(ws, tmp_pa
     (tmp_path / ".family_context.json").write_text(json.dumps({"die": D2, "config": C2}), encoding="utf-8")
     monkeypatch.setattr(fam, "_CTX_FILE", tmp_path / ".family_context.json")
     before = (root / D2 / "die.yaml").read_bytes()
-    takes.create(D2, C2, "config", "agent1@example.com", "US · a", "recompute", "fp")
+    t = takes.create(D2, C2, "config", "agent1@example.com", "US · a", "recompute", "fp")
     edited = dict(GEO, air_gap=GEO["air_gap"] + 0.1)
     report: dict = {}
     with ws("agent2@example.com"):
@@ -112,6 +120,9 @@ def test_the_die_sync_of_a_live_geometry_edit_leaves_a_held_die_alone(ws, tmp_pa
     assert "held_by agent1@example.com" in report["take_refused"]
     assert (root / D2 / "die.yaml").read_bytes() == before                               # the die was not written
     report = {}
-    with ws("agent1@example.com"):
+    with ws("agent1@example.com"):                                                       # the holder's account WITHOUT the take id: refused as well
+        assert fam.sync_active_die_geometry(edited, dict(GEO), report=report) is None and "take_refused" in report
+    report = {}
+    with ws("agent1@example.com", t["id"]):
         fam.sync_active_die_geometry(edited, dict(GEO), report=report)
     assert "take_refused" not in report                                                  # the holder's edit syncs as before

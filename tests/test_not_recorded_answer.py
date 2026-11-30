@@ -34,9 +34,13 @@ def app(tmp_path, monkeypatch):
         return {"answer": 42}
 
     @a.get("/solve/{email}")
-    def solve(email: str):                                           # a solve that files its result (in the threadpool, like a real route)
-        with _as(email), dr.using_store(dr.shared_store_path()):
-            ok = dr.record(DIE, CFG, "rated", "thermal", {"t_winding_c": 90.0})
+    def solve(email: str, tid: str = ""):                            # a solve that files its result (in the threadpool, like a real route); tid = the X-Take-Id
+        tok = takes.set_request_take_id(tid)
+        try:
+            with _as(email), dr.using_store(dr.shared_store_path()):
+                ok = dr.record(DIE, CFG, "rated", "thermal", {"t_winding_c": 90.0})
+        finally:
+            takes.reset_request_take_id(tok)
         return {"answer": 42, "ok": ok}
 
     @a.get("/text")
@@ -57,7 +61,7 @@ def test_a_normal_answer_is_untouched(app):
 
 
 def test_a_result_the_take_rule_refused_says_so_in_the_answer_and_the_header(app, tmp_path):
-    takes.create(DIE, CFG, "config", "agent1@example.com", "US · a", "recompute", "fp")
+    t = takes.create(DIE, CFG, "config", "agent1@example.com", "US · a", "recompute", "fp")
     r = TestClient(app).get("/solve/agent2@example.com")
     body = r.json()
     assert r.status_code == 200 and body["answer"] == 42 and body["ok"] is False                    # the solve answers
@@ -65,7 +69,9 @@ def test_a_result_the_take_rule_refused_says_so_in_the_answer_and_the_header(app
     assert "agent1@example.com" in body["not_recorded"]["message"] and body["not_recorded"]["message"].startswith("Result not stored")
     assert r.headers["x-not-recorded"] == "held_by" and r.headers["x-not-recorded-holder"] == "agent1@example.com"
     assert int(r.headers["content-length"]) == len(r.content)                                       # the answer was completed, the length is right
-    r = TestClient(app).get("/solve/agent1@example.com")                                             # the holder's result IS stored, nothing said
+    r = TestClient(app).get("/solve/agent1@example.com")                                             # the holder's account WITHOUT the id: refused too, naming the label
+    assert r.json()["not_recorded"]["code"] == "held_by" and "X-Take-Id" in r.json()["not_recorded"]["message"]
+    r = TestClient(app).get("/solve/agent1@example.com?tid=" + t["id"])                              # the request that carries the id: its result IS stored, nothing said
     assert r.json()["ok"] is True and "recorded" not in r.json() and "x-not-recorded" not in r.headers
 
 

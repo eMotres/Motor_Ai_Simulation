@@ -36,10 +36,9 @@ export function writeTake(t: StoredTake | null, storage: TakeStorage | null = de
   try { if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(TAKE_CHANGED_EVENT)); } catch { /* no window */ }
 }
 
-/** The header a write request carries: the id of this browser's take, nothing when it holds none.  Reads (GET / HEAD) never carry it. */
-export function takeHeaderFor(method: string, storage: TakeStorage | null = defaultStorage()): Record<string, string> {
-  const m = (method || 'GET').toUpperCase();
-  if (m === 'GET' || m === 'HEAD' || m === 'OPTIONS') return {};
+/** The header EVERY API request carries while this browser holds a take - reads too: the server selects a take ONLY by this id (the owner's editor and the sandbox
+ *  sessions are one account, so a request without the id must read the catalogue and never work inside somebody's layer). */
+export function takeHeaderFor(_method: string, storage: TakeStorage | null = defaultStorage()): Record<string, string> {
   const t = readTake(storage);
   return t ? { [TAKE_HEADER]: t.id } : {};
 }

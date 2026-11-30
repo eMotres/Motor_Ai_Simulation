@@ -1109,7 +1109,16 @@
     "replace": "Replace my work and take",
     "held": "Taken",
     "release": "Release",
-    "discardConfirm": "Discard the working copy of {motor}? Everything edited and computed in it is lost; the catalogue is not changed."
+    "discardConfirm": "Discard the working copy of {motor}? Everything edited and computed in it is lost; the catalogue is not changed.",
+    "report": "Report",
+    "reportTitle": "Take report",
+    "classDesign": "Design change: needs an approval",
+    "classRecompute": "Recompute only",
+    "approved": "approved",
+    "nothingChanged": "Nothing has changed yet.",
+    "olderSheet": "Saving changes the sheet: every other result of this die is marked \"older sheet\" until it is recomputed.",
+    "approve": "Approve",
+    "save": "Save into the motor"
   },
   "notRecorded": {
     "take_required": "Result not stored: take the motor first",

@@ -14,6 +14,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel
 
 from motor_ai_sim import auth as _auth
+from motor_ai_sim import take_promote as _tp
 from motor_ai_sim import takes as _tk
 from motor_ai_sim.routes import family as _fam
 
@@ -244,3 +245,80 @@ def set_take_setting(req: SettingRequest, _a=Depends(require_approver)):
 def set_take_limit(req: LimitRequest, _a=Depends(require_approver)):
     """An administrator sets how many motors one account may hold at once (``limit`` null / 0 = back to the default, 1)."""
     return {"limits": _tk.set_limit(req.account.strip().lower(), req.limit, _a["email"])}
+
+
+def _active_take(take_id: str) -> dict:
+    t = next((x for x in _tk.active() if x.get("id") == take_id), None)
+    if t is None:
+        raise HTTPException(404, detail={"code": "not_found", "message": "No such active take."})
+    return t
+
+
+def _holder_or_approver(t: dict, _w: dict) -> str:
+    ident = _fam._who_ident(_w)
+    if t.get("holder") != ident and not (_w.get("is_admin") and is_approver(ident)):
+        raise HTTPException(403, detail={"code": "not_holder", "message": "Only the holder (or an approver) reads the report of a take."})
+    return ident
+
+
+class PromoteRequest(BaseModel):
+    dry_run: bool = False
+
+
+class ApproveRequest(BaseModel):
+    hash: str
+
+
+@router.get("/take/{take_id}/report")
+def take_report(take_id: str, _w: dict = Depends(_fam.require_catalog_write)):
+    """What this take changed, in a form the owner reads in the app: changed keys (die / configuration / materials), before / after of every stored result that changed,
+    what a save would write and why it would be refused.  ``hash`` is what an approver approves."""
+    t = _active_take(take_id)
+    _holder_or_approver(t, _w)
+    return _tp.report(t)
+
+
+@router.post("/take/{take_id}/approve")
+def approve_take(take_id: str, req: ApproveRequest, _a=Depends(require_approver)):
+    """An approver's yes for the change list with this hash (owner only today: ``settings.approvers``)."""
+    t = _active_take(take_id)
+    try:
+        return {"approval": _tp.approve(t, _a["email"], req.hash)}
+    except _tk.TakeError as e:
+        raise _refuse(e)
+
+
+@router.post("/take/{take_id}/promote")
+def promote_take(take_id: str, req: PromoteRequest, _w: dict = Depends(_fam.require_catalog_write)):
+    """Save the take into the catalogue: its holder only.  Writes only what the take covers and only the files that differ from the seed, after a history backup, atomically
+    with a post-check; ``dry_run`` answers what it would do and what refuses it.  Refusals: ``not_holder``, ``needs_whole_motor_take`` / ``not_covered``, ``catalog_changed``,
+    ``target_not_live``, ``approval_required``, ``post_check_failed`` (everything rolled back)."""
+    t = _active_take(take_id)
+    ident = _fam._who_ident(_w)
+    if t.get("holder") != ident:
+        raise HTTPException(403, detail={"code": "not_holder", "message": "Only the holder saves a take into the catalogue."})
+    live = _fam.live_target_problems(t["die"], t["config"])
+    try:
+        out = _tp.promote(t, ident, live_ok=bool(live["ok"]), dry_run=req.dry_run)
+    except _tk.TakeError as e:
+        raise _refuse(e)
+    return out
+
+
+@router.post("/take/{take_id}/discard")
+def discard_take(take_id: str, _w: dict = Depends(_fam.require_catalog_write)):
+    """Throw the working copy away (the holder, or an administrator): removes ``takes/<id>/`` only - the catalogue was never touched."""
+    t = _active_take(take_id)
+    ch = len(_tk.layer_changes(take_id))
+    try:
+        _tk.release(take_id, _fam._who_ident(_w), bool(_w.get("is_admin")), "discard")
+    except _tk.TakeError as e:
+        raise _refuse(e)
+    _tk.discard_layer(take_id)
+    return {"discarded": True, "take": _tk.view(t), "files_dropped": ch}
+
+
+@router.get("/takes/recompute")
+def recompute_list(die: str, _w: dict = Depends(_fam.require_catalog_write)):
+    """The stored results of a die that still carry ``older_sheet`` after a whole-motor save: what a full recompute (through the job queue) replaces."""
+    return {"die": die, "rows": _tp.older_sheet_rows(die)}

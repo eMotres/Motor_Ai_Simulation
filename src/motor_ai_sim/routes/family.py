@@ -552,6 +552,21 @@ def _take_key() -> str:
     return str(d) if d is not None else ""
 
 
+def _take_scope_check(p: Path, tmp: Path) -> None:
+    """The write of ``p`` (in the take layer) stays inside what the take covers: for a configuration take, its own configuration's file; ``die.yaml`` and the other
+    configurations are read-only (409 ``needs_whole_motor_take`` / ``not_covered``).  A write that leaves the file as it is passes."""
+    from motor_ai_sim import takes as _tk
+    t = _tk.take_of_request()
+    if t is None or t.get("scope") == "die":
+        return
+    if p.is_file() and p.read_bytes() == tmp.read_bytes():
+        return
+    if p.name == "die.yaml":
+        raise HTTPException(409, detail={"code": "needs_whole_motor_take", "message": "This is a die-level change (the sheet, the magnet pocket, the up-gap ...): take the whole motor (scope 'die') for it."})
+    if p.stem != str(t.get("config")):
+        raise HTTPException(409, detail={"code": "not_covered", "message": "This take covers configuration '%s' only; '%s' is another configuration." % (t.get("config"), p.stem)})
+
+
 def _refuse_while_taken(die: str, what: str) -> None:
     """Whole-die structure (rename, delete, retire, duplicate, move a configuration, rename a configuration) is not done inside a take: it would fork the motor's identity
     while the take is open.  Finish the take (save or discard) first."""
@@ -1144,6 +1159,12 @@ def _save_yaml(p: Path, d: dict, history_note: Optional[str] = None) -> None:
     tmp = p.with_suffix(".tmp")
     with open(tmp, "w", encoding="utf-8") as f:
         yaml.safe_dump(d, f, sort_keys=False, allow_unicode=True)
+    if _in_take_layer(p):                                  # a CONFIGURATION take changes its configuration only (a die-level key needs the whole motor)
+        try:
+            _take_scope_check(p, tmp)
+        except HTTPException:
+            tmp.unlink(missing_ok=True)
+            raise
     # ── Catalog history ──────────────────────────────────────────────────────
     # config/dies is NOT under git, and the ripple-optimized 150 was only
     # recoverable through an optimizer side-effect (incident 2026-08-24).

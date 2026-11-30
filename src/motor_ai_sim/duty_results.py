@@ -82,6 +82,7 @@ import hashlib
 import json
 import logging
 import os
+import shutil
 import threading
 import time
 from collections import OrderedDict
@@ -2391,6 +2392,8 @@ def seed_take_ledger(take: Dict[str, Any]) -> int:
         tmp = d / ".duty_results.json.tmp"
         tmp.write_text(json.dumps(out), encoding="utf-8")
         os.replace(tmp, _tk.ledger_path(take["id"]))
+        (d / "taken").mkdir(parents=True, exist_ok=True)           # the baseline the report and the promote compare the holder's rows against
+        shutil.copy2(_tk.ledger_path(take["id"]), d / "taken" / "ledger.json")
         return n
     except Exception:                                       # noqa: BLE001 - a layer that cannot be seeded starts empty
         log.warning("duty_results: could not seed the take layer of %s", take.get("id"), exc_info=True)

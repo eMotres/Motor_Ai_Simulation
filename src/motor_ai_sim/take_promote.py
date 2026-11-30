@@ -1,0 +1,467 @@
+"""Promote (save), report and approval of a TAKE (owner 2026-11-30: «сохраняется тот же мотор, который взял»; take layer part 3).
+
+The holder works in a layer (``takes/<id>/``: ``dies/<die>/`` = his copy of the die's YAML documents, ``.duty_results.json`` = his copy of the stored results, ``taken/`` =
+the baseline both were seeded from).  This module answers three questions about that layer and does the one write:
+
+* :func:`change_list` - what did the holder change in the YAML files (keys, with before / after), is it a DESIGN change (needs an approval tied to the hash of this
+  list) or only a recompute of the motor as stored (the holder saves it himself), and does the change stay inside what the take covers;
+* :func:`results_diff` / :func:`report` - the same content as the owner reads it in the app, with before / after of every stored duty result that changed;
+* :func:`promote` - the ONE write into the catalogue: only the files the take covers and whose hash differs from the seed, the stored results of the covered
+  configurations and their field folders; refused when the catalogue copy changed since the take, when the live machine is not the taken motor, or when a design
+  change has no approval; history backup first, tmp + rename, then a post-check that nothing else under ``dies/`` changed (else everything is rolled back).
+
+Nothing here is reached by anybody but the routes of ``routes/takes.py``; the registry itself is ``takes.py``."""
+from __future__ import annotations
+
+import contextlib
+import copy
+import hashlib
+import json
+import logging
+import os
+import shutil
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+from motor_ai_sim import takes as _tk
+from motor_ai_sim.takes import TakeError
+
+log = logging.getLogger(__name__)
+
+#: Top-level keys of a die / configuration document that are bookkeeping, not design: a change of ONLY these does not make a take a design change.  Every other key is
+#: design (conservative: an unknown key needs the approval).
+BOOKKEEPING_KEYS = frozenset({"thumb_svg", "thumb_tag", "updated_at", "modified_at", "last_saved"})
+
+#: What a stored result row is summarised by in the report (the numbers an owner looks at first).
+_HEADLINE_FIRST = ("torque", "eff", "ripple", "loss", "power", "temp", "mass", "rpm", "current", "t_max", "sf")
+
+
+def _sha(b: bytes) -> str:
+    return hashlib.sha256(b).hexdigest()
+
+
+def _shared_die(die: str) -> Path:
+    from motor_ai_sim import workspace as _ws
+    return Path(str(_ws.shared_root())) / "dies" / str(die)
+
+
+def taken_dir(take_id: str) -> Path:
+    return _tk.layer_dir(take_id) / "taken"
+
+
+# ── the YAML change list ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+def yaml_diff(a: Any, b: Any, path: Tuple[str, ...] = ()) -> List[Tuple[Tuple[str, ...], Any, Any]]:
+    """Leaf-wise differences of two parsed documents: ``[(path, before, after)]``; a list is one leaf."""
+    if isinstance(a, dict) and isinstance(b, dict):
+        out: list = []
+        for k in sorted(set(a) | set(b), key=str):
+            if k not in a:
+                out.append((path + (str(k),), None, b[k]))
+            elif k not in b:
+                out.append((path + (str(k),), a[k], None))
+            else:
+                out.extend(yaml_diff(a[k], b[k], path + (str(k),)))
+        return out
+    return [] if a == b else [(path, a, b)]
+
+
+def _load(p: Path) -> Any:
+    import yaml
+    try:
+        return yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+    except (OSError, ValueError, yaml.YAMLError):
+        return {}
+
+
+def _group(file: str, path: Tuple[str, ...]) -> str:
+    if file == "die.yaml":
+        return "die"
+    return "materials" if path and path[0] == "materials" else "configuration"
+
+
+def _covers_file(take: dict, name: str) -> Optional[str]:
+    """``None`` when the take may change this file, else the refusal code: ``needs_whole_motor_take`` for ``die.yaml`` and ``not_covered`` for another configuration."""
+    if take.get("scope") == "die":
+        return None
+    if name == "die.yaml":
+        return "needs_whole_motor_take"
+    return None if name == "%s.yaml" % take.get("config") else "not_covered"
+
+
+def change_list(take: dict) -> dict:
+    """What the holder changed in his copy of the die files, against the baseline taken with it.
+
+    ``files`` = what a promote would write (changed / added / removed, inside the take's cover); ``ignored`` = files outside the cover that differ only in bookkeeping keys
+    (never written); ``violations`` = files outside the cover with a design change (a promote is refused: 409 ``needs_whole_motor_take`` / ``not_covered``);
+    ``keys`` = every changed key with its group (die / configuration / materials), before and after; ``design`` = at least one design key or a file added / removed;
+    ``hash`` = the approval binds to it (the promoted files' content and the key changes)."""
+    tid = take["id"]
+    die = str(take["die"])
+    base = taken_dir(tid) / die
+    cur = _tk.dies_layer_dir(tid) / die
+    files: list = []
+    ignored: list = []
+    violations: list = []
+    keys: list = []
+    for ch in _tk.layer_changes(tid):
+        name, status = ch["file"], ch["status"]
+        before = _load(base / name) if status != "added" else None
+        after = _load(cur / name) if status != "removed" else None
+        if status == "changed":
+            diffs = yaml_diff(before, after)
+        else:                                               # a whole file appears / goes: one design entry
+            diffs = [((), before, after)]
+        rows = [{"file": name, "group": _group(name, p), "path": ".".join(p), "before": b, "after": a,
+                 "design": bool(status != "changed" or (p and p[0] not in BOOKKEEPING_KEYS))} for p, b, a in diffs]
+        why = _covers_file(take, name)
+        if why is None:
+            files.append({**ch, "after_sha": _sha((cur / name).read_bytes()) if status != "removed" else None})
+            keys.extend(rows)
+        elif any(r["design"] for r in rows):
+            violations.append({**ch, "code": why})
+        else:
+            ignored.append(ch)
+    design = any(r["design"] for r in keys)
+    h = hashlib.sha256(json.dumps({"take": tid, "files": [(f["file"], f["status"], f["after_sha"]) for f in files], "keys": [(k["file"], k["path"], k["before"], k["after"]) for k in keys]},
+                                  sort_keys=True, default=str).encode("utf-8")).hexdigest()
+    return {"files": files, "ignored": ignored, "violations": violations, "keys": keys, "design": design, "class": "design" if design else "recompute", "hash": h}
+
+
+# ── the results ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+def _ledger(p: Path) -> dict:
+    try:
+        d = json.loads(p.read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _covered_configs(take: dict, *docs: dict) -> List[str]:
+    if take.get("scope") != "die":
+        return [str(take["config"])]
+    out: set = set()
+    for d in docs:
+        out.update(((d.get("results") or {}).get(str(take["die"])) or {}).keys())
+    return sorted(out)
+
+
+def headline(entry: Any) -> Dict[str, Any]:
+    """The numbers an owner reads first from a stored result row (top-level scalars; the ones named torque / efficiency / ripple / loss ... first), at most 10."""
+    if not isinstance(entry, dict):
+        return {}
+    nums = {k: v for k, v in entry.items() if isinstance(v, (int, float)) and not isinstance(v, bool) and not str(k).endswith("_at")}
+    order = sorted(nums, key=lambda k: (0 if any(w in str(k).lower() for w in _HEADLINE_FIRST) else 1, str(k)))
+    return {k: nums[k] for k in order[:10]}
+
+
+def results_diff(take: dict) -> List[dict]:
+    """Every stored duty result of the covered configurations that differs between the baseline and the holder's ledger: ``{config, duty, kind, status, before, after,
+    before_at, after_at, entry}`` (``entry`` = the row itself, what a promote files)."""
+    tid, die = take["id"], str(take["die"])
+    now = _ledger(_tk.ledger_path(tid))
+    was = _ledger(taken_dir(tid) / "ledger.json")
+    out: list = []
+    for cfg in _covered_configs(take, now, was):
+        a = (((was.get("results") or {}).get(die)) or {}).get(cfg) or {}
+        b = (((now.get("results") or {}).get(die)) or {}).get(cfg) or {}
+        for duty in sorted(set(a) | set(b)):
+            for kind in sorted(set(a.get(duty) or {}) | set(b.get(duty) or {})):
+                x, y = (a.get(duty) or {}).get(kind), (b.get(duty) or {}).get(kind)
+                if x == y:
+                    continue
+                out.append({"config": cfg, "duty": duty, "kind": kind, "status": "added" if x is None else "removed" if y is None else "changed",
+                            "before": headline(x), "after": headline(y), "before_at": (x or {}).get("computed_at") or (x or {}).get("recorded_at"),
+                            "after_at": (y or {}).get("computed_at") or (y or {}).get("recorded_at"), "entry": y})
+    return out
+
+
+def older_sheet_rows(die: str) -> List[dict]:
+    """Stored results of the catalogue that still carry the ``older_sheet`` mark (a whole-motor save changed the sheet; the row is replaced by a recompute)."""
+    from motor_ai_sim import duty_results as _dr
+    out: list = []
+    node = ((_ledger(_dr.shared_store_path()).get("results") or {}).get(str(die))) or {}
+    for cfg, duties in node.items():
+        for duty, kinds in (duties or {}).items():
+            for kind, e in (kinds or {}).items():
+                if isinstance(e, dict) and e.get("older_sheet"):
+                    out.append({"config": cfg, "duty": duty, "kind": kind, "older_sheet": e["older_sheet"]})
+    return out
+
+
+def report(take: dict) -> dict:
+    """What the owner reads in the app, and what the approver approves (its ``hash``)."""
+    cl = change_list(take)
+    res = [{k: v for k, v in r.items() if k != "entry"} for r in results_diff(take)]
+    approval = take.get("approval") or None
+    lines: list = []
+    for k in cl["keys"]:
+        lines.append("%s: %s  %s -> %s" % (k["group"], ("%s / %s" % (k["file"], k["path"])) if k["path"] else k["file"], _short(k["before"]), _short(k["after"])))
+    for r in res:
+        lines.append("result %s / %s / %s (%s): %s -> %s" % (r["config"], r["duty"], r["kind"], r["status"], _short(r["before"]), _short(r["after"])))
+    for v in cl["violations"]:
+        lines.append("REFUSED %s (%s): %s" % (v["file"], v["status"], "the whole motor must be taken for a die-level change" if v["code"] == "needs_whole_motor_take" else "another configuration is not covered by this take"))
+    return {"take": _tk.view(take), "class": cl["class"], "hash": cl["hash"], "files": cl["files"], "ignored": cl["ignored"], "violations": cl["violations"], "keys": cl["keys"],
+            "results": res, "approved": bool(approval and approval.get("hash") == cl["hash"]), "approval": approval, "lines": lines,
+            "needs_approval": cl["design"], "older_sheet_after_save": bool(take.get("scope") == "die" and cl["design"] and any(f["file"] == "die.yaml" for f in cl["files"]))}
+
+
+def _short(v: Any, n: int = 90) -> str:
+    s = json.dumps(v, default=str, ensure_ascii=False) if not isinstance(v, str) else v
+    return s if len(s) <= n else s[:n - 1] + "…"
+
+
+# ── approval ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+def approve(take: dict, by: str, digest: str) -> dict:
+    """Record the approver's yes for THIS change list.  ``TakeError`` 409 ``hash_mismatch`` when the layer changed since the approver looked at the report."""
+    cl = change_list(take)
+    if digest != cl["hash"]:
+        raise TakeError("hash_mismatch", "The change list changed since you read the report: read it again.", extra={"hash": cl["hash"]})
+    if not cl["design"]:
+        raise TakeError("nothing_to_approve", "This take changes no design key: the holder saves a recompute himself.", status=409)
+    appr = {"by": by, "hash": digest, "at": _tk._now()}
+    _tk.update(take["id"], approval=appr)
+    _tk.audit("approve", by, take=take["id"], die=take["die"], config=take.get("config"), hash=digest)
+    return appr
+
+
+# ── promote ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+def _digest(obj: Any) -> str:
+    return hashlib.sha256(json.dumps(obj, sort_keys=True, default=str).encode("utf-8")).hexdigest()
+
+
+def _snapshot(root: Path) -> Dict[str, Tuple[int, int]]:
+    """``{relative path: (mtime_ns, size)}`` of every file under ``dies/`` outside ``.history`` and hidden top-level entries."""
+    out: Dict[str, Tuple[int, int]] = {}
+
+    def walk(d: Path, rel: str) -> None:
+        try:
+            with os.scandir(d) as it:
+                for e in it:
+                    r = (rel + "/" + e.name) if rel else e.name
+                    if not rel and e.name.startswith("."):
+                        continue
+                    if e.is_dir(follow_symlinks=False):
+                        walk(Path(e.path), r)
+                    else:
+                        st = e.stat(follow_symlinks=False)
+                        out[r] = (st.st_mtime_ns, st.st_size)
+        except FileNotFoundError:
+            return
+    walk(root, "")
+    return out
+
+
+def _allowed(rel: str, die: str, files: List[str], runs: List[Tuple[str, str]]) -> bool:
+    if rel in {"%s/%s" % (die, f) for f in files}:
+        return True
+    return any(rel == "%s/runs/%s/%s" % (die, c, n) or rel.startswith("%s/runs/%s/%s/" % (die, c, n)) for c, n in runs)
+
+
+@contextlib.contextmanager
+def _promote_lock():
+    from motor_ai_sim import workspace as _ws
+    p = Path(str(_ws.shared_root())) / ".take-promote.lock"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    with open(p, "a+b") as fh:
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(fh.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+        yield
+
+
+def plan(take: dict) -> dict:
+    """Everything a promote would do, checked (no write): ``{cl, results, runs, problems}``.  ``problems`` are the refusals in the order they are raised."""
+    from motor_ai_sim import duty_results as _dr
+    die = str(take["die"])
+    cl = change_list(take)
+    res = results_diff(take)
+    problems: list = []
+    if cl["violations"]:
+        v = cl["violations"][0]
+        problems.append((v["code"], "%s changed in the take, but a %s take covers %s only." % (v["file"], take.get("scope") or "config", ("configuration '%s'" % take.get("config")) if take.get("scope") != "die" else "the die"),
+                         {"violations": cl["violations"]}))
+    base = (_tk.layer_manifest(take["id"]).get("baseline")) or {}
+    sd = _shared_die(die)
+    drift = [f["file"] for f in cl["files"] if f["status"] != "added" and (not (sd / f["file"]).is_file() or _sha((sd / f["file"]).read_bytes()) != base.get(f["file"]))] + \
+            [f["file"] for f in cl["files"] if f["status"] == "added" and (sd / f["file"]).exists()]
+    if drift:
+        problems.append(("catalog_changed", "The catalogue copy of %s changed since it was taken (%s). Discard this take and take it again." % (die, ", ".join(drift)), {"files": drift}))
+    # the catalogue's stored results of the covered configurations must still be what the take was seeded from
+    was = _ledger(taken_dir(take["id"]) / "ledger.json")
+    shared = _ledger(_dr.shared_store_path())
+    cfgs = _covered_configs(take, was, _ledger(_tk.ledger_path(take["id"])))
+    rdrift = [c for c in cfgs if _digest((((shared.get("results") or {}).get(die)) or {}).get(c) or {}) != _digest((((was.get("results") or {}).get(die)) or {}).get(c) or {})]
+    if rdrift:
+        problems.append(("catalog_changed", "The stored results of %s / %s changed in the catalogue since it was taken." % (die, ", ".join(rdrift)), {"configs": rdrift}))
+    # runs / field folders of the covered configurations
+    runs: List[Tuple[str, str]] = []
+    for c in cfgs:
+        rd = _tk.dies_layer_dir(take["id"]) / die / "runs" / c
+        if rd.is_dir():
+            runs.extend((c, e.name) for e in sorted(rd.iterdir()))
+    appr = take.get("approval") or {}
+    if cl["design"] and appr.get("hash") != cl["hash"]:
+        problems.append(("approval_required", "This take changes the design (%s). An approver reads the report and approves it first (POST /api/take/%s/approve)." %
+                         (", ".join(sorted({k["file"] + ":" + k["path"] for k in cl["keys"] if k["design"]}))[:300], take["id"]), {"hash": cl["hash"]}))
+    return {"cl": cl, "results": res, "runs": runs, "configs": cfgs, "problems": problems}
+
+
+def promote(take: dict, by: str, *, live_ok: bool, dry_run: bool = False) -> dict:
+    """Write the take into the catalogue (see the module text).  ``TakeError`` with a stable code on every refusal; the catalogue is unchanged unless the answer is ok."""
+    p = plan(take)
+    if not live_ok:
+        p["problems"].insert(0, ("target_not_live", "The machine loaded in this workspace is not the taken motor with the working copy: load it first.", {}))
+    summary = {"die": take["die"], "config": take.get("config"), "scope": take.get("scope"), "class": p["cl"]["class"], "hash": p["cl"]["hash"],
+               "files": [{"file": f["file"], "status": f["status"]} for f in p["cl"]["files"]], "results": len(p["results"]), "runs": ["%s/%s" % r for r in p["runs"]]}
+    if p["problems"]:
+        code, msg, extra = p["problems"][0]
+        if dry_run:
+            return {"ok": False, "dry_run": True, "problems": [{"code": c, "message": m, **e} for c, m, e in p["problems"]], **summary}
+        raise TakeError(code, msg, extra={**extra, "problems": [{"code": c, "message": m} for c, m, _ in p["problems"]]})
+    if dry_run:
+        return {"ok": True, "dry_run": True, "problems": [], **summary}
+    with _promote_lock():
+        again = plan(take)                                    # the checks again under the lock: nobody else promoted meanwhile
+        if again["problems"]:
+            code, msg, extra = again["problems"][0]
+            raise TakeError(code, msg, extra=extra)
+        done = _apply(take, by, again)
+    return {"ok": True, "dry_run": False, **summary, **done}
+
+
+def _apply(take: dict, by: str, p: dict) -> dict:
+    from motor_ai_sim import duty_results as _dr
+    tid, die = take["id"], str(take["die"])
+    cl = p["cl"]
+    sd = _shared_die(die)
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    note = "take-%s" % tid
+    hist = sd.parent / ".history" / die
+    hist.mkdir(parents=True, exist_ok=True)
+    layer = _tk.dies_layer_dir(tid) / die
+    files = [f["file"] for f in cl["files"]]
+    before = _snapshot(sd.parent)
+    undo: list = []
+    backups: list = []
+
+    def rollback(why: str):
+        for fn in reversed(undo):
+            try:
+                fn()
+            except Exception:                               # noqa: BLE001 - keep undoing the rest
+                log.exception("take promote: an undo step failed (%s)", why)
+
+    try:
+        sd.mkdir(parents=True, exist_ok=True)
+        # 1. the YAML documents: backup, tmp, rename
+        for f in cl["files"]:
+            dst = sd / f["file"]
+            old = dst.read_bytes() if dst.is_file() else None
+            if old is not None:
+                b = hist / ("%s.%s.%s.yaml" % (Path(f["file"]).stem, stamp, note))
+                b.write_bytes(old)
+                backups.append(str(b))
+            if f["status"] == "removed":
+                dst.unlink()
+            else:
+                tmp = dst.with_name(dst.name + ".take-tmp")
+                tmp.write_bytes((layer / f["file"]).read_bytes())
+                os.replace(tmp, dst)
+            undo.append((lambda d=dst, o=old: (d.write_bytes(o) if o is not None else (d.unlink() if d.exists() else None))))
+        # 2. the field / run folders of the covered configurations
+        for c, name in p["runs"]:
+            src = layer / "runs" / c / name
+            dst = sd / "runs" / c / name
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            stage = dst.with_name(name + ".take-new")
+            if stage.exists():
+                shutil.rmtree(stage, ignore_errors=True) if stage.is_dir() else stage.unlink()
+            shutil.copytree(src, stage) if src.is_dir() else shutil.copy2(src, stage)
+            old = None
+            if dst.exists():
+                old = hist / "runs" / c / ("%s.%s.%s" % (name, stamp, note))
+                old.parent.mkdir(parents=True, exist_ok=True)
+                os.replace(dst, old)
+                backups.append(str(old))
+            os.replace(stage, dst)
+
+            def _undo(d=dst, o=old):
+                if d.exists():
+                    shutil.rmtree(d, ignore_errors=True) if d.is_dir() else d.unlink()
+                if o is not None and Path(o).exists():
+                    os.replace(o, d)
+            undo.append(_undo)
+        # 3. the stored results
+        marked = _merge_ledger(take, p, stamp, note, hist, undo, backups)
+        # 4. nothing else under dies/ moved
+        after = _snapshot(sd.parent)
+        moved = sorted(r for r in set(before) | set(after) if before.get(r) != after.get(r) and not _allowed(r, die, files, p["runs"]))
+        if moved:
+            raise TakeError("post_check_failed", "A file outside this take changed during the save (%s); everything was rolled back." % ", ".join(moved[:5]), status=500, extra={"files": moved[:20]})
+    except Exception:
+        rollback("promote failed")
+        raise
+    _tk.close_saved(tid, by, summary={"files": files, "results": len(p["results"]), "older_sheet_marked": marked, "hash": cl["hash"]})
+    _tk.discard_layer(tid)
+    return {"saved": True, "backups": backups, "older_sheet_marked": marked, "to_recompute": [{"config": c, "reason": "sheet changed"} for c in sorted({m["config"] for m in older_sheet_rows(die)})] if marked else []}
+
+
+def _merge_ledger(take: dict, p: dict, stamp: str, note: str, hist: Path, undo: list, backups: list) -> int:
+    """File the holder's changed rows (and their history) into the catalogue's ledger under its lock; after a whole-motor save with a changed sheet, mark every row of
+    the die that was NOT recomputed ``older_sheet``.  Returns the number of rows marked."""
+    from motor_ai_sim import duty_results as _dr
+    die = str(take["die"])
+    mine = _ledger(_tk.ledger_path(take["id"]))
+    sheet_changed = bool(take.get("scope") == "die" and any(f["file"] == "die.yaml" for f in p["cl"]["files"]) and p["cl"]["design"])
+    touched = {(r["config"], r["duty"], r["kind"]) for r in p["results"]}
+    if not p["results"] and not sheet_changed:
+        return 0
+    marked = 0
+    with _dr.using_store(_dr.shared_store_path()):
+        with _dr._store_write_lock():
+            doc = _dr.read_all()
+            old_nodes = {b: copy.deepcopy(((doc.get(b) or {}).get(die)) or {}) for b in ("results", "history")}
+            bk = hist / ("results.%s.%s.json" % (stamp, note))
+            bk.write_text(json.dumps(old_nodes, default=str), encoding="utf-8")
+            backups.append(str(bk))
+            res = doc.setdefault("results", {}).setdefault(die, {})
+            hs = doc.setdefault("history", {}).setdefault(die, {})
+            for r in p["results"]:
+                c, d, k = r["config"], r["duty"], r["kind"]
+                node = res.setdefault(c, {}).setdefault(d, {})
+                if r["status"] == "removed":
+                    node.pop(k, None)
+                    if not node:
+                        res[c].pop(d, None)
+                else:
+                    node[k] = r["entry"]
+                    h = (((mine.get("history") or {}).get(die) or {}).get(c) or {}).get(d)
+                    if h is not None:
+                        hs.setdefault(c, {})[d] = copy.deepcopy(h)
+            if sheet_changed:
+                for c, duties in res.items():
+                    for d, kinds in (duties or {}).items():
+                        for k, e in (kinds or {}).items():
+                            if isinstance(e, dict) and (c, d, k) not in touched:
+                                e["older_sheet"] = {"since": _tk._now(), "take": take["id"], "reason": "sheet changed"}
+                                marked += 1
+            if not _dr._write_all(doc):
+                raise TakeError("ledger_not_written", "The stored results could not be written.", status=500)
+
+    def _undo():
+        with _dr.using_store(_dr.shared_store_path()):
+            with _dr._store_write_lock():
+                d = _dr.read_all()
+                for b, node in old_nodes.items():
+                    d.setdefault(b, {})[die] = node
+                _dr._write_all(d)
+    undo.append(_undo)
+    return marked

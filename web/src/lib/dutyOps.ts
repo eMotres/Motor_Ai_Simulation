@@ -18,7 +18,7 @@ const json = (method: string, body: unknown): RequestInit => ({
 
 /** A new duty from the CURRENT Simulation point (current, rpm, γ, mode). */
 export const createDuty = (die: string, cfg: string, name: string, mode: 'motor' | 'generator') =>
-  fetch(`${API}/api/family/duty`, json('POST', { die, config: cfg, duty: { name, mode, from_current: true } }));
+  fetch(`${API}/api/family/duty`, json('POST', { die, config: cfg, duty: { name, mode, from_current: true }, allow_move: true }));
 
 /** Operating point, targets, result, stored runs and every solver answer follow the new name. */
 export const renameDuty = (die: string, cfg: string, duty: string, name: string) =>

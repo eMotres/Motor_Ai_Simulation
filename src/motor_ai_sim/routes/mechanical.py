@@ -547,6 +547,16 @@ def _load_last() -> None:
         log.warning("could not restore the last mechanical result: %s", exc)
 
 
+def _explicit_target(die: Optional[str] = Query(default=None, description="the configuration this solve is FOR; refused (409) when it is not the machine loaded here"),
+                     config: Optional[str] = Query(default=None)) -> None:
+    """The mechanics solves the machine LOADED here and files the answer under the loaded context.  A request that NAMES a configuration (``die`` +
+    ``config``) must name that machine: when it is not the loaded one the request is refused with the differences, never solved and filed under
+    another machine.  No target named = the editor's own call, as before."""
+    if die and config:
+        from motor_ai_sim.routes import family
+        family.require_live_target(str(die), str(config), "a mechanics solve")
+
+
 def _context_dict() -> Optional[Dict[str, str]]:
     """``{die, config, duty}`` of the catalogue point the editor has loaded, or ``None``."""
     try:
@@ -944,7 +954,7 @@ def _rotor_stress_summary(params: Dict[str, Any], out: Dict[str, Any]) -> str:
 # Routes
 # ---------------------------------------------------------------------------
 
-@router.get("/rotor_stress")
+@router.get("/rotor_stress", dependencies=[Depends(_explicit_target)])
 @_JOBS.queued("mechanical.rotor_stress", priority=_JOBS.Priority.INTERACTIVE)
 def rotor_stress(
     rpm: Optional[float] = Query(default=None,
@@ -2402,7 +2412,7 @@ def run_critical_speeds_at(**route_params) -> Dict[str, Any]:
 # ring modes of the iron (``/modes``) and the bending criticals of the shaft
 # line (``/critical_speeds``).  Neither runs on its own — both are a button.
 
-@router.get("/modes")
+@router.get("/modes", dependencies=[Depends(_explicit_target)])
 @_JOBS.queued("mechanical.modes", priority=_JOBS.Priority.INTERACTIVE)
 def modes(
     body: str = Query(default="rotor", description="rotor | stator"),
@@ -2524,7 +2534,7 @@ def modes(
         _progress.finish()
 
 
-@router.get("/critical_speeds")
+@router.get("/critical_speeds", dependencies=[Depends(_explicit_target)])
 @_JOBS.queued("mechanical.critical_speeds", priority=_JOBS.Priority.INTERACTIVE)
 def critical_speeds(
     bearing_span_mm: float = Query(default=250.0, gt=0.0, le=5000.0),

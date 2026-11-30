@@ -574,7 +574,8 @@ const ActiveFamilyStrip: React.FC = () => {
       // as having captured the point either.
       const r = await fetch(`${API}/api/family/duty`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ die: tDie, config: targetConfig, duty: dutyBody }),
+        // the editor's own Save: the move to the die the machine on screen IS is wanted here (an explicit target of an agent never moves)
+        body: JSON.stringify({ die: tDie, config: targetConfig, duty: dutyBody, allow_move: true }),
       });
       if (!r.ok) {
         // a structured refusal ({code, message}, e.g. new_die_requires_explicit_save) is shown by its message

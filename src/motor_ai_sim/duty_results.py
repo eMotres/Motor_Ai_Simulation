@@ -599,7 +599,7 @@ def record(die: str, cfg: str, duty: str, kind: str,
     """
     try:
         from motor_ai_sim import run_recording as _rr
-        if _rr.suppressed():
+        if _rr.suppressed() or _rr.kind_suppressed(kind):        # an errand, or a kind a limit search withholds (run_recording.LIMIT_SEARCH_WITHHELD)
             return False
         if not (die and cfg and duty) or kind not in KINDS:
             return False

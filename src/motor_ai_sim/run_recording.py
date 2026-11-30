@@ -54,7 +54,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar, Token
 from typing import Iterator, Optional
 
-__all__ = ["recording", "suppressed", "suppress", "restore", "no_record"]
+__all__ = ["recording", "suppressed", "suppress", "restore", "no_record", "suppress_kinds", "restore_kinds", "kind_suppressed"]
 
 # True = this solve IS the active duty's answer and may be filed under it.
 # Default True: every path that does not say otherwise keeps today's behaviour,
@@ -95,3 +95,33 @@ def no_record() -> Iterator[None]:
         yield
     finally:
         restore(tok)
+
+
+# ── whole KINDS that a run must not file (a limit search) ─────────────────────────────────────────────────────────────────────────────────────────────
+#
+# A coupled run as a LIMIT SEARCH (``solve_to`` limits / continuous: where does a part reach its limit) solves the field, the thermal state and the rotor at the
+# LIMIT point (190 A where the duty is 145 A).  Its answer has its own kind (``coupled_limit``), but the solves inside it used to file their own kinds too -
+# ``thermal``, ``em_run``, ``rotor_stress``, ``modes``, ``critical_speeds`` - and so re-described the duty's point with the limit's numbers (found 2026-11-30,
+# CIANO42 L30).  The run as a whole is still recorded; only these kinds are withheld, by name, for the duration of the search.
+_KINDS: "ContextVar[frozenset]" = ContextVar("motor_ai_sim_withheld_kinds", default=frozenset())
+
+#: what a limit search must never file under the duty's point
+LIMIT_SEARCH_WITHHELD = frozenset({"thermal", "em_run", "rotor_stress", "modes", "critical_speeds"})
+
+
+def kind_suppressed(kind: str) -> bool:
+    """Is this kind withheld right now (a limit search is running in this call stack)?"""
+    return str(kind) in _KINDS.get()
+
+
+def suppress_kinds(kinds) -> Token:
+    """Withhold ``kinds`` (added to any already withheld) until :func:`restore_kinds` is given the token back."""
+    return _KINDS.set(_KINDS.get() | frozenset(kinds))
+
+
+def restore_kinds(token: Optional[Token]) -> None:
+    if token is not None:
+        try:
+            _KINDS.reset(token)
+        except ValueError:      # a token from another context - nothing to undo
+            _KINDS.set(frozenset())

@@ -5772,12 +5772,18 @@ def run(body: Dict[str, Any] = Body(default_factory=dict),
     body, preset_rec = _with_mesh_preset(body)
     body = _with_eddy_steps(body)
     tok = None if _record_wanted(body) else _rr.suppress()
+    # A LIMIT SEARCH files its own answer (``coupled_limit``); the solves inside it must not re-file the duty's thermal / em_run / rotor_stress / modes /
+    # critical_speeds with the limit point's numbers (found 2026-11-30: 190.33 A filed over a 145.2 A duty).
+    tok_kinds = None
     try:
+        if _solve_to(body) in ("limits", "continuous"):
+            tok_kinds = _rr.suppress_kinds(_rr.LIMIT_SEARCH_WITHHELD)
         out = _run(body, authorization)
         if preset_rec is not None and isinstance(out, dict):
             out["mesh_preset"] = preset_rec
         return out
     finally:
+        _rr.restore_kinds(tok_kinds)
         _rr.restore(tok)
 
 

@@ -68,3 +68,12 @@ t('zh-CN names, an answer without parts and a missing tree give no rows', () => 
   const plain = { members: [gear('stage0_s1.sun', 'sun', 0)], outlines: {}, overall_ratio: 1 };
   assert.deepEqual(N.buildTreeNodes(plain, tree, 'en', C.DEFAULT_VIEW, tr, ['s1']).map((g) => g.key), ['grp:gears']);       // no construction: the toothed parts are still in the tree
 });
+
+t('a stage whose name already says "Stage N" is shown by the name alone; a plain name gets the "Stage N" prefix', () => {
+  assert.equal(N.stageRowLabel(0, 'Stage 1 (motor side)', tr), 'Stage 1 (motor side)');
+  assert.equal(N.stageRowLabel(1, 'stage 2', tr), 'stage 2');
+  assert.equal(N.stageRowLabel(1, '第 2 级(输出)', tr), '第 2 级(输出)');
+  assert.equal(N.stageRowLabel(0, 's1', tr), 'Stage 1 s1');
+  assert.equal(N.stageRowLabel(2, undefined, tr), 'Stage 3');
+  assert.equal(N.stageRowLabel(0, 'Stagecoach', tr), 'Stage 1 Stagecoach');                    // only "Stage" + a number is a stage label
+});

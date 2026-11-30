@@ -10,7 +10,11 @@ import { ROLE_COLOUR as GEAR_COLOUR } from './mesh.ts';
 export interface TreeNode { key: string; label: string; colour?: string; sceneNames?: string[]; children?: TreeNode[]; defaultExpanded?: boolean; hint?: string; derived?: boolean }
 
 const colourOf = (role: string) => CONSTRUCTION_COLOUR[role] ?? GEAR_COLOUR[role] ?? '#8a8a8a';
+/** The label of a stage row: "Stage 2 (output)" when its name is only a note, the name alone when it already starts with "Stage N" (no "Stage 2 Stage 2 (output)"). */
+export const NAMED_AS_STAGE = /^\s*(stage\s*\d+|第\s*\d+\s*级|级\s*\d+)/i;
 const stageLabel = (i: number, stageName?: string) => `${i + 1}${stageName ? ` ${stageName}` : ''}`;
+export const stageRowLabel = (i: number, stageName: string | undefined, t: (k: string, o?: Record<string, unknown>) => string): string =>
+  stageName && NAMED_AS_STAGE.test(stageName) ? stageName.trim() : t('construction.tree.stage', { n: stageLabel(i, stageName) });
 
 interface Leaf { stage: number; role: string; key: string; label: string; derived: boolean; hint?: string }
 
@@ -58,7 +62,7 @@ export function buildTreeNodes(a: AssemblyResult | null, tree: GearboxTreeData |
             children: ls.map((l) => ({ key: l.key, label: l.label, colour: colourOf(part.role), sceneNames: [l.key], derived: l.derived, hint: l.hint })) });
         }
       }
-      if (partNodes.length) stageNodes.push({ key: `stg:${g.id}:${s}`, label: t('construction.tree.stage', { n: stageLabel(s, stageNames[s]) }), children: partNodes, defaultExpanded: true });
+      if (partNodes.length) stageNodes.push({ key: `stg:${g.id}:${s}`, label: stageRowLabel(s, stageNames[s], t), children: partNodes, defaultExpanded: true });
     }
     if (stageNodes.length) nodes.push({ key: `grp:${g.id}`, label: nameOf(g.name, lang), children: stageNodes, defaultExpanded: true });
   }

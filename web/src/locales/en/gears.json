@@ -566,7 +566,8 @@
     "tree": {
       "stage": "Stage {n}",
       "showAll": "Show all",
-      "isolate": "Only this"
+      "isolate": "Only this",
+      "title": "Gearbox assembly"
     }
   }
 }

@@ -566,7 +566,8 @@
     "tree": {
       "stage": "第 {n} 级",
       "showAll": "全部显示",
-      "isolate": "仅此项"
+      "isolate": "仅此项",
+      "title": "减速器装配"
     }
   }
 }

@@ -52,7 +52,7 @@ export default function AssemblyView({ assembly, sourceKey, busy }: { assembly: 
         <Typography sx={{ fontSize: 12, color: 'var(--text-3)' }} data-testid="gears-envelope">{t('construction.envelope', { od: Math.round(env.od_mm * 10) / 10, length: Math.round(env.length_mm * 10) / 10 })}</Typography>
       )}
       <Box sx={{ height: 440, border: '1px solid var(--line)', borderRadius: 1, position: 'relative' }}>
-        <UnifiedViewer sourceKey={sourceKey} resetKey={sourceKey} activeParts={parts} toolbarSpec="full" initialView="iso" tree={nodes.length ? nodes : null} treeActions={{ showAll: t('construction.tree.showAll'), isolate: t('construction.tree.isolate') }}
+        <UnifiedViewer sourceKey={sourceKey} resetKey={sourceKey} activeParts={parts} toolbarSpec="full" initialView="iso" tree={nodes.length ? nodes : null} treeTitle={t('construction.tree.title')} treeActions={{ showAll: t('construction.tree.showAll'), isolate: t('construction.tree.isolate') }}
           selectedKey={picked} onSelectedKeyChange={setPicked} contextLostText={t('viewerLost')} noViewText={t('noAssembly')} />
       </Box>
       {info && (

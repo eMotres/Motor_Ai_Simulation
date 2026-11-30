@@ -1002,7 +1002,6 @@
     "thickness": "厚度，mm"
   },
   "order": {
-    "mode": "订货",
     "selectCategory": "按类别选择",
     "pick": "订购此零件",
     "title": "生成订单",
@@ -1044,10 +1043,10 @@
       "bad_qty": "每个数量必须是大于 0 的整数。",
       "bad_spares": "备品必须是不小于 0 的整数。"
     },
-    "close": "关闭",
-    "closeConfirm": "放弃已选的 {count} 个零件?",
-    "closeKeep": "保留",
-    "closeDiscard": "放弃"
+    "clear": "清除选择",
+    "clearConfirm": "清除已选的 {count} 个零件?",
+    "clearKeep": "保留",
+    "clearDo": "清除"
   },
   "orders": {
     "tip": "由 BOM 生成的订单。草稿可编辑和删除；下单会把制造商、日期和数量写入采购状态；“已付款”仅是状态标记（此处不付款）；已下单的订单不会被删除，只能带原因取消。价格仅对有价格权限的人可见，且不会出现在发给制造商的文件中。",

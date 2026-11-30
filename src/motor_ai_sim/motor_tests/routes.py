@@ -216,7 +216,7 @@ async def compute_points(request: Request, die: str, config: str):
     if actions is None and isinstance(body, dict) and body.get("action") is not None:
         actions = [body["action"]]
     from motor_ai_sim.routes import family
-    w = family.require_catalog_write(request.headers.get("authorization"))
+    w = family.require_catalog_write(request.headers.get("authorization"), request.headers.get("x-take-id"))       # the take id rides on: a held motor is written by its holder only
     doc = family._load_yaml(family._cfg_file(die, config), "configuration")
     points, skipped = compute.prepare(die, config, actions, model_source.collect(die, config), doc.get("duties") or [])
     jobs = compute.create_and_queue(die, config, points, w) if points else []

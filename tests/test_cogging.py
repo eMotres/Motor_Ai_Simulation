@@ -621,7 +621,7 @@ def test_a_non_standard_run_is_saved_only_by_an_administrator(dies, granted, fak
     from motor_ai_sim.routes import family as fam
     # a caller who may write but is not an administrator (a layered catalog): refused BEFORE the solve, and by _save
     monkeypatch.setattr(fam, "require_catalog_write",
-                        lambda authorization=None: {"user": {}, "is_admin": False, "authorization": authorization})
+                        lambda authorization=None, take_id=None: {"user": {}, "is_admin": False, "authorization": authorization})
     monkeypatch.setattr(fam, "_require_die_write", lambda *a, **k: None)
     for body in ({"mesh_size_mm": 2.0}, {"frozen_nu": True}, {"magnet_temp_c": 150.0}, {"samples_per_cycle": 8}):
         r = client.post("/api/simulation/cogging/run", headers=granted,

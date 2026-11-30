@@ -181,3 +181,26 @@ def set_limit(email: str, n: Optional[int], by: str) -> dict:
             doc["limits"][email] = int(n)
         _log(doc, by, "limit", account=email, limit=n)
     return json_store.mutate_json(path(), mutate, default=_empty()).get("limits", {})
+
+
+def system_write_refusal(die: str, cfg: Optional[str]) -> Optional[str]:
+    """Why a SYSTEM write into the shared catalogue for this motor is refused, or None: a result filed by a solve (``duty_results.record``) and the die sync of a live
+    geometry edit.  They run inside a request, but not through ``_require_die_write``, so they cannot carry the take id: the ACCOUNT is checked (the workspace
+    of the request).  A motor held by another account is refused; where a take is required (``MOTRES_TAKE_ENFORCE=all`` or ``settings.enforce`` = all) a motor
+    nobody holds is refused unless it is a new motor nothing is attached to.  The caller skips the write and logs the reason (a solve is never failed by it)."""
+    import os
+    from motor_ai_sim import workspace as _ws
+    try:
+        ident = str(getattr(_ws.workspace(), "email", "") or "").strip().lower()
+    except Exception:                                       # noqa: BLE001 - no request, no workspace: the process
+        ident = ""
+    held = covering_all(die, cfg)
+    if held:
+        other = next((t for t in held if t.get("holder") != ident), None)
+        return "held_by %s (%s)" % (other["holder"], other.get("purpose") or "no purpose") if other else None
+    enforced = os.environ.get("MOTRES_TAKE_ENFORCE", "").strip().lower() == "all" or setting("enforce", "agents") == "all"
+    if enforced:
+        from motor_ai_sim.routes import family as _fam
+        if not _fam._is_free_new_motor(die, ident):
+            return "take_required"
+    return None

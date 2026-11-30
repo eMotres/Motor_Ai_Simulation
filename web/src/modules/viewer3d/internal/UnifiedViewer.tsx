@@ -36,6 +36,10 @@ export interface UnifiedViewerProps {
   highlightFamilies?: readonly string[] | null;
   /** the tree panel's title (default: the motor's "Motor Assembly"); a host with another assembly names it */
   treeTitle?: string;
+  /** scene node names the host lights (the rest is dimmed): a part picked in a host's own table, no tree needed; empty / absent = no glow from here */
+  highlightNames?: ReadonlySet<string> | null;
+  /** a part picked IN the view, by its scene node name (null = the empty space): reported as it is, before the tree maps it to a row */
+  onSceneSelect?: (name: string | null) => void;
   /** the explode slider's start value (0..1) after every load / reset; default 0 */
   defaultExplode?: number;
   /** opt in to "Show all" / "Isolate" in the tree header (the host supplies the words) */
@@ -117,8 +121,9 @@ const UnifiedViewer: React.FC<UnifiedViewerProps> = (p) => {
       const glow = new Set(p.highlightFamilies);
       return new Set(loadedGroups.filter((g) => glow.has(g.family) || glow.has(g.name)).map((g) => g.name));
     }
+    if (p.highlightNames && p.highlightNames.size > 0) return new Set(p.highlightNames);
     return selectedSceneNames(tree, selectedKey ?? null);
-  }, [tree, selectedKey, loadedGroups, glowKey]);  // eslint-disable-line react-hooks/exhaustive-deps
+  }, [tree, selectedKey, loadedGroups, glowKey, p.highlightNames]);  // eslint-disable-line react-hooks/exhaustive-deps
   const tools = useMemo(() => ({ hidden:new Set<string>(), explode, section, measure, edges }), [explode, section, measure, edges]);
   const loaded = useCallback((r: { groups: PartGroup[]; range: { min:number; max:number } }) => {
     setExplode(p.defaultExplode ?? 0); setMeasure(false); setMeasuredMm(null); p.onMeasure?.(null);
@@ -133,6 +138,7 @@ const UnifiedViewer: React.FC<UnifiedViewerProps> = (p) => {
   const onHome = useCallback(() => canvas.current?.home(), []);
   const cubeLabel = useCallback((v: StandardView) => t(`cube.${v}`), [t]);
   const onSelectName = (name: string | null) => {
+    p.onSceneSelect?.(name);
     const key = name ? selectedKeyForScene(tree, name) : null;
     if (p.selectedKey === undefined) setLocalSelected(key);
     p.onSelectedKeyChange?.(key);

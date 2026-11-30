@@ -1,13 +1,13 @@
 // 3-D assembly in the application's own viewer.  The rotation is computed here from the assembly's own speed ratios and orbit data
 // (pose.ts, the core's pose formula), so playing makes no server call.  Opens in the isometric view; the parts are hidden and shown in THE part tree (eye per part, per stage, per group).
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Box, Button, Chip, IconButton, Slider, Table, TableBody, TableCell, TableHead, TableRow, Tooltip, Typography } from '@mui/material';
 import VisibilityIcon from '@mui/icons-material/Visibility';
 import VisibilityOffIcon from '@mui/icons-material/VisibilityOff';
 import { useTranslation } from 'react-i18next';
 import { UnifiedViewer } from '../../viewer3d';
 import { buildParts } from '../mesh';
-import { DEFAULT_VIEW, buildConstructionParts, dimsText, envelope, hiddenKeysOf, memberOfKey, tableRows, toggleRow, totalMassKg } from '../construction';
+import { DEFAULT_VIEW, buildConstructionParts, dimsText, envelope, hiddenKeysOf, highlightKeys, memberOfKey, pickRow, rowOfKey, tableRows, toggleRow, totalMassKg } from '../construction';
 import { poseAt } from '../pose';
 import type { AssemblyResult } from '../types';
 import { Lbl } from './parts';
@@ -18,7 +18,13 @@ export default function AssemblyView({ assembly, sourceKey, busy }: { assembly: 
   const { t } = useTranslation('gears');
   const [angle, setAngle] = useState(0);
   const [playing, setPlaying] = useState(false);
-  const [picked, setPicked] = useState<string | null>(null);
+  const [pickedRow, setPickedRow] = useState<string | null>(null);                  // the row lit in the view (every instance of its part)
+  const rowEls = useRef<Record<string, HTMLElement | null>>({});
+  useEffect(() => {                                                                  // Esc clears the highlight
+    const h = (e: KeyboardEvent) => { if (e.key === 'Escape') setPickedRow(null); };
+    window.addEventListener('keydown', h);
+    return () => window.removeEventListener('keydown', h);
+  }, []);
   const [hiddenRows, setHiddenRows] = useState<ReadonlySet<string>>(new Set());     // the eyes of the part table: per viewer session
 
   useEffect(() => {
@@ -34,7 +40,11 @@ export default function AssemblyView({ assembly, sourceKey, busy }: { assembly: 
   const rows = useMemo(() => tableRows(assembly, view), [assembly, view]);
   const hiddenNames = useMemo(() => hiddenKeysOf(rows, hiddenRows), [rows, hiddenRows]);
   const env = useMemo(() => envelope(assembly, view), [assembly, view]);
-  const info = memberOfKey(assembly, picked);
+  const lit = useMemo(() => highlightKeys(rows, pickedRow), [rows, pickedRow]);
+  const pickedData = rows.find((r) => r.id === pickedRow) ?? null;
+  const info = pickedData?.kind === 'construction' ? memberOfKey(assembly, pickedData.selectKey) : null;
+  useEffect(() => { if (pickedRow) rowEls.current[pickedRow]?.scrollIntoView?.({ block: 'nearest' }); }, [pickedRow]);       // a part picked in the view brings its row into sight
+  const onViewPick = (name: string | null) => setPickedRow(rowOfKey(rows, name)?.id ?? null);
   return (
     <Box data-testid="gears-assembly" sx={{ display: 'flex', flexDirection: 'column', gap: 1, minHeight: 0 }}>
       <Box sx={{ display: 'flex', gap: 2, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -49,8 +59,8 @@ export default function AssemblyView({ assembly, sourceKey, busy }: { assembly: 
         <Typography sx={{ fontSize: 12, color: 'var(--text-3)' }} data-testid="gears-envelope">{t('construction.envelope', { od: Math.round(env.od_mm * 10) / 10, length: Math.round(env.length_mm * 10) / 10 })}</Typography>
       )}
       <Box sx={{ height: 440, border: '1px solid var(--line)', borderRadius: 1, position: 'relative' }}>
-        <UnifiedViewer sourceKey={sourceKey} resetKey={sourceKey} activeParts={parts} toolbarSpec="full" initialView="iso" hiddenNames={hiddenNames}
-          selectedKey={picked} onSelectedKeyChange={setPicked} contextLostText={t('viewerLost')} noViewText={t('noAssembly')} />
+        <UnifiedViewer sourceKey={sourceKey} resetKey={sourceKey} activeParts={parts} toolbarSpec="full" initialView="iso" hiddenNames={hiddenNames} highlightNames={lit} onSceneSelect={onViewPick}
+          contextLostText={t('viewerLost')} noViewText={t('noAssembly')} />
       </Box>
       {info && (
         <Box data-testid="gears-part-info" sx={{ border: '1px solid var(--line)', borderRadius: 1, p: 1, display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -76,14 +86,14 @@ export default function AssemblyView({ assembly, sourceKey, busy }: { assembly: 
                 const off = hiddenRows.has(r.id);
                 const label = r.kind === 'gear' ? `${t('construction.stageShort', { n: r.stage + 1 })} ${t(`role.${r.role}`, { defaultValue: r.role })}${r.count > 1 ? ` x${r.count}` : ''}` : r.name;
                 return (
-                  <TableRow key={r.id} hover selected={picked?.split('#')[0] === r.selectKey.split('#')[0]} onClick={() => setPicked(r.selectKey)} sx={{ cursor: 'pointer', opacity: off ? 0.45 : 1 }} data-testid="gears-part-row" data-hidden={off ? 'true' : undefined}>
+                  <TableRow key={r.id} ref={(el: HTMLElement | null) => { rowEls.current[r.id] = el; }} hover selected={pickedRow === r.id} onClick={() => setPickedRow(pickRow(pickedRow, r.id))} sx={{ cursor: 'pointer', opacity: off ? 0.45 : 1 }} data-testid="gears-part-row" data-hidden={off ? 'true' : undefined}>
                     <TableCell padding="checkbox" onClick={(e) => e.stopPropagation()}>
-                      <IconButton size="small" aria-label={t(off ? 'construction.show' : 'construction.hide', { name: label })} aria-pressed={!off} data-testid="gears-part-eye" onClick={() => setHiddenRows(toggleRow(hiddenRows, r.id))}>
+                      <IconButton size="small" aria-label={t(off ? 'construction.show' : 'construction.hide', { name: label })} aria-pressed={!off} data-testid="gears-part-eye" onClick={() => setHiddenRows((h) => toggleRow(h, r.id))}>
                         {off ? <VisibilityOffIcon fontSize="small" /> : <VisibilityIcon fontSize="small" />}
                       </IconButton>
                     </TableCell>
                     <TableCell>{label}{r.bearing_name ? ` (${r.bearing_name})` : ''}</TableCell>
-                    <TableCell>{r.dims}</TableCell><TableCell>{r.count}</TableCell><TableCell>{r.mass_kg === null ? '' : `${Math.round(r.mass_kg * 1e4) / 1e4} kg`}</TableCell>
+                    <TableCell>{r.dims}</TableCell><TableCell>{r.count}</TableCell><TableCell>{r.mass_kg === null ? '' : <Tooltip title={r.mass_estimate ? t('construction.massEstimate') : ''}><span>{r.mass_estimate ? '\u2248 ' : ''}{Math.round(r.mass_kg * 1e4) / 1e4} kg</span></Tooltip>}</TableCell>
                     <TableCell>
                       {r.derived && <Tooltip title={r.derived_fields.join('\n')}><Chip size="small" color="warning" variant="outlined" label={t('construction.derived')} sx={{ height: 18, fontSize: 10.5 }} /></Tooltip>}
                       {r.flags.map((fl) => <Chip key={fl} size="small" color="warning" variant="outlined" label={t(`construction.flag.${fl}`, { defaultValue: fl })} sx={{ height: 18, fontSize: 10.5, ml: 0.5 }} />)}

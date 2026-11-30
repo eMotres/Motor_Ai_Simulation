@@ -572,6 +572,7 @@
     "showAll": "Show all parts",
     "show": "Show {name}",
     "hide": "Hide {name}",
-    "stageShort": "Stage {n}"
+    "stageShort": "Stage {n}",
+    "massEstimate": "Estimate: the tooth blank (mean of the tip and root diameters) x the face width x steel; the core's own mass comes with a calculation."
   }
 }

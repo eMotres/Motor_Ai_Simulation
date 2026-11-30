@@ -986,5 +986,34 @@
       "empty_bom": "the list has no rows",
       "empty_answer": "no answer"
     }
+  },
+  "categories": {
+    "label": "Category",
+    "proposal": "proposal",
+    "auto": "Proposal: {label}",
+    "coating": "Coating",
+    "useCoating": "Use proposal",
+    "accept": "Accept {count} proposals",
+    "acceptTip": "Write the proposed category of every part that has none. Nothing is written until you do this or choose a category per part.",
+    "tip": "The category groups the parts for ordering. A part without a chosen category shows a proposal made from its name, material and kind; an unsure case is Everything else. A coating shown in grey is a proposal for the category (anodizing for CNC parts, epoxy for magnets) and is stored only when you use it."
+  },
+  "order": {
+    "mode": "Order",
+    "selectCategory": "Select a category",
+    "pick": "Order this part",
+    "title": "Make order",
+    "tip": "Choose the parts and the manufacturer: you get an Excel list and a ZIP of the current drawings and models (DXF for laminations, copper plates and magnets). It is a download only; nothing is sent and no price is in it. A draft purchase order is saved in the Directory. The order is written into the procurement status only when you confirm that it was placed.",
+    "supplier": "Manufacturer",
+    "make": "Make order",
+    "nothingPicked": "Tick the parts to order, or pick a whole category.",
+    "qty": "Quantity",
+    "made": "Order for {supplier} recorded (draft {number}).",
+    "excel": "Excel list",
+    "zip": "ZIP of drawings and models ({count} files)",
+    "noZip": "No ZIP: the chosen parts have no drawings or models.",
+    "placedOn": "Placed on",
+    "placed": "Order placed",
+    "placedTip": "Writes the manufacturer and the date into the ordering status of the ordered parts.",
+    "placedDone": "Order placed on {day}."
   }
 }

@@ -45,6 +45,12 @@ export interface Production {
 export interface DrawingFile { file_id: string; kind: 'pdf' | 'png'; name: string }
 
 export interface Part {
+  /** chosen category id (BOM); missing = the proposal shows */
+  category?: string | null;
+  /** coating, free text in both languages (anodizing, epoxy ...) */
+  coating?: { en: string; zh: string } | string | null;
+  /** magnetisation direction of a magnet, free text */
+  magnetisation?: string;
   id: string;
   name: Bilingual;
   kind: 'made' | 'purchased' | 'consumable' | 'assembly';
@@ -522,3 +528,11 @@ export interface AssemblyProcessView { default: boolean; steps: AssemblyStep[] }
 export type ProductionAccess =
   | { access: 'member'; role: MemberRole | 'admin' | 'viewer'; can_share: boolean; factory: boolean }
   | { access: 'none'; requested: boolean };
+
+/** Part categories of the BOM (owner 2026-11-30): the list is data from the server (`GET categories`). */
+export interface PartCategory { id: string; en: string; zh: string; colour: string; dxf: boolean }
+export interface PartCategoryInfo { category: string | null; proposed: string; reason: string | null; effective: string; source: 'manual' | 'proposal' | 'none'; coating_proposed: { en: string; zh: string } | null }
+export interface CategoriesData { categories: PartCategory[]; parts: Record<string, PartCategoryInfo> }
+export interface SupplierRec { id: string; name: string; roles: string[] }
+export interface OrderSummary { id: string; created_at: string; created_by: string; list: string; status: 'draft' | 'placed'; supplier: { id: string; name: string };
+  po: { company_id: string; doc_id: string; number: string } | null; placed_at: string | null; placed_on: string | null; lines: number; files: number; has_package: boolean }

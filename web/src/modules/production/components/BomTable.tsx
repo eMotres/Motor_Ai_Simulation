@@ -5,11 +5,12 @@
  * drawing previews + downloads, optional STEP, linked docs, discussions, and editor controls.
  * Deep link ?part=<id> is supported and preserved.
  */
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Box,
   Button,
+  Checkbox,
   Dialog,
   DialogActions,
   DialogContent,
@@ -36,6 +37,8 @@ import HelpTip from '../../../components/common/HelpTip';
 import PartName from './PartName';
 import BomExcel from './BomExcel';
 import BomInvoice from './BomInvoice';
+import BomOrder from './BomOrder';
+import { CategoryBar, CategoryCell, CoatingCell, categoryById, categoryOf, partsInCategory } from './BomCategories';
 import { useContentLang } from './BilingualText';
 import { ExtraDetailPanel, PartDetailPanel } from './PartCard';
 import { AssemblyGraph } from './AssemblyGraph';
@@ -61,6 +64,7 @@ import {
 import type {
   Bilingual,
   BomRow,
+  CategoriesData,
   CostRow,
   CostsData,
   CurrencyTotals,
@@ -177,6 +181,16 @@ const BomTable: React.FC<BomTableProps> = ({
 
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
+  // categories, the category filter and the Order mode (owner 2026-11-30): editors only, the server refuses the routes to anybody else
+  const [cats, setCats] = useState<CategoriesData | null>(null);
+  const [catFilter, setCatFilter] = useState<string | null>(null);
+  const [orderOn, setOrderOn] = useState(false);
+  const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
+  const loadCats = useCallback(() => { if (canEditRef.current) void productionApi.categories(ctx.die, ctx.config).then(setCats).catch(() => setCats(null)); }, [ctx.die, ctx.config]);
+  const canEditRef = useRef(false);
+  canEditRef.current = ctx.canEdit && canEditCosts(ctx.role);
+  useEffect(() => { loadCats(); }, [loadCats, parts]);
+  const catLang: 'en' | 'zh' = ui === 'zh' ? 'zh' : 'en';
 
   // Selected part or extra for the bottom detail panel + deep linking
   const [selectedPartId, setSelectedPartId] = useState<string | null>(() => {
@@ -540,6 +554,16 @@ const BomTable: React.FC<BomTableProps> = ({
         </Box>
       )}
 
+      {canEdit && cats && (
+        <>
+          <CategoryBar ctx={ctx} data={cats} partIds={draftRows.map((r) => r.part_id)} filter={catFilter} onFilter={setCatFilter} orderOn={orderOn}
+            onOrder={(on) => { setOrderOn(on); if (!on) setPicked(new Set()); }} lang={catLang} onChanged={() => { loadCats(); onPartChanged?.(); }}
+            onPickCategory={(id) => setPicked((s0) => new Set([...s0, ...partsInCategory(cats, draftRows.map((r) => r.part_id), id)]))} />
+          {orderOn && <BomOrder ctx={ctx} parts={parts} rows={draftRows} picked={picked} orderQuantity={orderQuantity} lang={catLang}
+            onUnpick={(id) => setPicked((s0) => { const n = new Set(s0); n.delete(id); return n; })} onDone={() => { onPartChanged?.(); ctx.reload(); }} />}
+        </>
+      )}
+
       {/* Main BOM Table */}
       {/* overflow 'clip' (not 'hidden'): keeps the rounded corners without becoming a scroll box, so the header can stick */}
       {/* Phone: the table keeps readable columns and the Paper scrolls sideways (the sticky header gives way there). */}
@@ -580,10 +604,12 @@ const BomTable: React.FC<BomTableProps> = ({
               )}
               <TableCell>{t('bom.material')}</TableCell>
               <TableCell>{t('bom.spec')}</TableCell>
+              <TableCell>{t('categories.coating')}</TableCell>
             </TableRow>
           </TableHead>
           <TableBody>
             {draftRows.map((r, i) => {
+              if (catFilter && categoryOf(cats, r.part_id).id !== catFilter) return null;
               const p = byId.get(r.part_id);
               const crow = costMap.get(r.part_id);
               const proc = procMap.get(r.part_id) || r.procurement;
@@ -608,6 +634,7 @@ const BomTable: React.FC<BomTableProps> = ({
                 <TableRow
                   key={r.part_id}
                   hover
+                  data-category={categoryOf(cats, r.part_id).id}
                   onClick={() => handleRowClick(r.part_id)}
                   sx={{
                     bgcolor: isSelected ? 'rgba(59, 130, 246, 0.08)' : undefined,
@@ -615,8 +642,12 @@ const BomTable: React.FC<BomTableProps> = ({
                     '&:hover': { bgcolor: isSelected ? 'rgba(59, 130, 246, 0.14) !important' : undefined },
                   }}
                 >
-                  {/* materials (parts) and works (extras) differ by colour only; the columns are the same (owner 2026-10-17) */}
-                  <TableCell sx={{ color: 'var(--text-4)', borderLeft: '3px solid #3b82f6' }}>{i + 1}</TableCell>
+                  {/* materials (parts) and works (extras) differ by colour only; the columns are the same (owner 2026-10-17); the marker takes the category's colour */}
+                  <TableCell sx={{ color: 'var(--text-4)', borderLeft: `3px solid ${cats ? (categoryById(cats, categoryOf(cats, r.part_id).id)?.colour ?? '#3b82f6') : '#3b82f6'}` }}
+                    onClick={orderOn ? (e) => e.stopPropagation() : undefined}>
+                    {orderOn && cats ? <Checkbox size="small" sx={{ p: 0 }} checked={picked.has(r.part_id)} data-testid="order-pick" inputProps={{ 'aria-label': t('order.pick') }}
+                      onChange={(e) => setPicked((s0) => { const n = new Set(s0); if (e.target.checked) n.add(r.part_id); else n.delete(r.part_id); return n; })} /> : i + 1}
+                  </TableCell>
                   <TableCell>
                     <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
                       {p ? <PartName name={p.name} /> : <span style={{ color: 'var(--text-4)' }}>{t('bom.unknownPart')}</span>}
@@ -628,7 +659,10 @@ const BomTable: React.FC<BomTableProps> = ({
                       )}
                     </Box>
                   </TableCell>
-                  <TableCell sx={{ color: 'var(--text-2)' }}>{p ? t(`parts.kindValue.${p.kind}`) : ''}</TableCell>
+                  <TableCell sx={{ color: 'var(--text-2)' }}>
+                    {p ? t(`parts.kindValue.${p.kind}`) : ''}
+                    {p && cats && <CategoryCell ctx={ctx} part={p} data={cats} lang={catLang} onChanged={() => { loadCats(); onPartChanged?.(); }} onError={(e) => setMsg(e)} />}
+                  </TableCell>
                   <TableCell align="right" onClick={(e) => e.stopPropagation()}>
                     {canEdit ? (
                       <TextField
@@ -750,6 +784,7 @@ const BomTable: React.FC<BomTableProps> = ({
 
                   <TableCell sx={{ color: 'var(--text-2)' }}>{mat || '—'}</TableCell>
                   <TableCell sx={{ color: 'var(--text-2)' }}>{spc || '—'}</TableCell>
+                  <TableCell sx={{ color: 'var(--text-2)' }}>{p ? <CoatingCell ctx={ctx} part={p} data={cats} lang={catLang} canEdit={canEdit && !!cats} onChanged={() => { loadCats(); onPartChanged?.(); }} onError={(e) => setMsg(e)} /> : '—'}</TableCell>
                 </TableRow>
               );
             })}

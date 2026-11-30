@@ -289,6 +289,10 @@ export const productionApi = {
     return r.body as DocumentRec;
   },
 
+  /** Take a wrongly uploaded document out of the lists (reason required; the file and the row stay; `restore` brings it back). */
+  archiveDocument: (die: string, config: string, docId: string, body: { reason: string } | { restore: true }) =>
+    call<DocumentRec>('POST', `${base(die, config)}/documents/${enc(docId)}/archive`, body),
+
   /** Factory invoice -> reviewed proposal (owner 2026-11-30): price editors only (the same check as PUT costs). */
   invoices: async (die: string, config: string) =>
     (await call<{ proposals: InvoiceProposalSummary[] }>('GET', `${base(die, config)}/invoices`)).proposals,

@@ -387,7 +387,7 @@ def get_proposal(die: str, config: str, proposal_id: str, now: Optional[float] =
 def summary(p: dict) -> dict:
     lines = p.get("lines") or []
     return {k: p.get(k) for k in ("id", "doc_id", "doc_name", "sha256", "list", "status", "error", "created_at", "created_by",
-                                  "confirmed_at", "confirmed_by", "model", "invoice_date")} | {
+                                  "confirmed_at", "confirmed_by", "model", "invoice_date", "undone_at", "undone_by")} | {
         "lines": len(lines), "pending": sum(1 for x in lines if x.get("status") == "pending"),
         "unmatched": len(p.get("unmatched") or [])}
 

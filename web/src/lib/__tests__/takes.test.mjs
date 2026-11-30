@@ -17,13 +17,13 @@ test('a stored take is read back, anything else reads as no take', () => {
   assert.equal(readTake({ getItem() { throw new Error('blocked'); } }), null);
 });
 
-test('only writes carry the take id, and only while a take is held', () => {
+test('every API request carries the take id while a take is held (reads too), none without a take', () => {
   const s = mem();
   assert.deepEqual(takeHeaderFor('POST', s), {});
   writeTake({ id: 'tk_9', die: 'D', config: 'C' }, s);
   assert.deepEqual(takeHeaderFor('POST', s), { [TAKE_HEADER]: 'tk_9' });
   assert.deepEqual(takeHeaderFor('patch', s), { [TAKE_HEADER]: 'tk_9' });
-  assert.deepEqual(takeHeaderFor('GET', s), {});
+  assert.deepEqual(takeHeaderFor('GET', s), { [TAKE_HEADER]: 'tk_9' });                  // the holder's READS select the layer too
   writeTake(null, s);
   assert.deepEqual(takeHeaderFor('DELETE', s), {});
 });

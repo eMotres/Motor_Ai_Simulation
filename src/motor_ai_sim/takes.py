@@ -212,11 +212,12 @@ def system_write_refusal_info(die: str, cfg: Optional[str]) -> Optional[dict]:
     where = "%s / %s" % (die, cfg) if cfg else str(die)
     held = covering_all(die, cfg)
     if held:
-        other = next((t for t in held if t.get("holder") != ident), None)
-        if other is None:
-            return None
+        mine = take_of_request()                              # the take THIS request carries the id of
+        if mine is not None and any(t.get("id") == mine["id"] for t in held):
+            return None                                       # only the request that carries the id files into that take
+        other = held[0]
         return {"code": "held_by", "holder": other.get("holder"), "label": other.get("label") or "", "purpose": other.get("purpose") or "", "motor": where,
-                "message": "Result not stored: %s is held by %s%s." % (where, other.get("holder"), (" [%s]" % other["label"]) if other.get("label") else "")}
+                "message": "Result not stored: %s is held by %s%s - send its X-Take-Id." % (where, other.get("holder"), (" [%s]" % other["label"]) if other.get("label") else "")}
     enforced = os.environ.get("MOTRES_TAKE_ENFORCE", "").strip().lower() == "all" or setting("enforce", "agents") == "all"
     if enforced:
         from motor_ai_sim.routes import family as _fam
@@ -278,18 +279,15 @@ class TakeContextMiddleware:
 
 
 def take_of_request() -> Optional[dict]:
-    """The take this request works in: the one named by ``X-Take-Id`` when it is an ACTIVE take held by the caller's account; with no header, the account's only
-    take; none otherwise (a header naming somebody else's take or an unknown id selects nothing, and with several takes and no header nothing is guessed)."""
+    """The take this request works in: ONLY the one named by ``X-Take-Id``, and only when it is an ACTIVE take held by the caller's account.  No header, an unknown id
+    or somebody else's id: no take - the request reads and writes exactly as if the account held nothing (the catalogue view; a write then meets the take guard).
+    Never "the account's only take": the owner's own editor and every sandbox session are the SAME account, and a request that does not carry the id must not
+    work inside another session's layer."""
     ident = current_account()
-    if not ident:
-        return None
-    mine = [t for t in active() if t.get("holder") == ident]
-    if not mine:
-        return None
     tid = _REQ_TAKE_ID.get()
-    if tid:
-        return next((t for t in mine if t.get("id") == tid), None)
-    return mine[0] if len(mine) == 1 else None
+    if not ident or not tid:
+        return None
+    return next((t for t in active() if t.get("holder") == ident and t.get("id") == tid), None)
 
 
 def covers(t: dict, die: str, cfg: Optional[str]) -> bool:

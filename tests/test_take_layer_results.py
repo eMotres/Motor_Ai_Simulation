@@ -76,8 +76,8 @@ def test_everybody_else_reads_the_catalogue_until_the_save(lab):
     with lab.as_("agent2@example.com"):
         assert _thermal() == 70.0                                                    # another account: the catalogue
         assert dr.index(DIE)[CFG]["rated"]["thermal"]["t_winding_c"] == 70.0         # the per-die index too (the catalogue tree)
-    with lab.as_("agent1@example.com"):                                             # the holder with no X-Take-Id: his only take applies
-        assert _thermal() == 99.0
+    with lab.as_("agent1@example.com"):                                             # the SAME account without the id (his editor, another session): the catalogue
+        assert _thermal() == 70.0
 
 
 def test_a_linked_motors_stored_result_through_a_project_page_is_the_catalogues(lab):
@@ -114,6 +114,27 @@ def test_where_a_take_is_required_another_motor_is_refused_and_a_whole_die_take_
     assert lab.shared_doc()["results"][DIE][OTHER_CFG]["rated"]["thermal"]["t_winding_c"] == 55.0
 
 
+def test_same_account_two_sessions_the_one_without_the_id_works_in_the_catalogue_view(lab):
+    """Blocker of the review: the owner's editor and every sandbox session are ONE account; a request that sends no X-Take-Id must never work inside a take's layer."""
+    a = lab.take("agent1@example.com")
+    with lab.as_("agent1@example.com", a["id"]):                                     # session A holds the take and sends the id
+        assert dr.record(DIE, CFG, "rated", "thermal", {"t_winding_c": 99.0}) is True
+        assert _thermal() == 99.0
+    with lab.as_("agent1@example.com"):                                              # session B, same account, no id
+        assert takes.take_of_request() is None
+        assert _thermal() == 70.0                                                    # reads the catalogue values
+        assert dr.index(DIE)[CFG]["rated"]["thermal"]["t_winding_c"] == 70.0
+        assert dr.record(DIE, CFG, "rated", "thermal", {"t_winding_c": 5.0}) is False       # its solve of the held motor is refused, stored nowhere
+        info = takes.system_write_refusal_info(DIE, CFG)
+        assert info["code"] == "held_by" and info["label"] == "US · agent1@example.com" and "X-Take-Id" in info["message"]
+        assert dr.record(DIE, OTHER_CFG, "rated", "thermal", {"t_winding_c": 61.0}) is True      # another motor: filed as before
+    assert lab.shared_doc()["results"][DIE][CFG]["rated"]["thermal"]["t_winding_c"] == 70.0
+    assert lab.shared_doc()["results"][DIE][OTHER_CFG]["rated"]["thermal"]["t_winding_c"] == 61.0
+    assert json.loads(takes.ledger_path(a["id"]).read_text(encoding="utf-8"))["results"][DIE][CFG]["rated"]["thermal"]["t_winding_c"] == 99.0   # B wrote nothing into A's layer
+    with lab.as_("agent1@example.com", a["id"]):
+        assert _thermal() == 99.0
+
+
 def test_two_sessions_of_one_account_work_in_two_layers(lab, monkeypatch):
     takes.set_limit("agent1@example.com", 2, "owner@example.com")
     a = lab.take("agent1@example.com", cfg=CFG)
@@ -125,7 +146,7 @@ def test_two_sessions_of_one_account_work_in_two_layers(lab, monkeypatch):
         assert _thermal(DIE, CFG) == 70.0                                           # session B does not see session A's working copy
     with lab.as_("agent1@example.com", a["id"]):
         assert _thermal(DIE, CFG) == 91.0 and _thermal(DIE, OTHER_CFG) == 55.0
-    with lab.as_("agent1@example.com"):                                              # two takes and no id: nothing is guessed
+    with lab.as_("agent1@example.com"):                                              # two takes and no id: no take
         assert takes.take_of_request() is None and _thermal(DIE, CFG) == 70.0
 
 

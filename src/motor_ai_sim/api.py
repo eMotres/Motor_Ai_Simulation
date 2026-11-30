@@ -320,7 +320,7 @@ app.add_middleware(
     # Download routes speak through response headers; CORS hides everything but
     # the six simple ones, so the browser saw neither the filename nor which
     # FreeCAD bundle kind it got (App Control fallback, 2026-09-14).
-    expose_headers=["Content-Disposition", "X-Bundle-Kind", "X-Bundle-Reason"],
+    expose_headers=["Content-Disposition", "X-Bundle-Kind", "X-Bundle-Reason", "X-Not-Recorded", "X-Not-Recorded-Holder"],
 )
 
 # Admin -> Servers: API/MCP latency ring (motor_ai_sim.cluster_monitor).

@@ -1108,7 +1108,8 @@
     "take": "Take",
     "replace": "Replace my work and take",
     "held": "Taken",
-    "release": "Release"
+    "release": "Release",
+    "discardConfirm": "Discard the working copy of {motor}? Everything edited and computed in it is lost; the catalogue is not changed."
   },
   "notRecorded": {
     "take_required": "Result not stored: take the motor first",

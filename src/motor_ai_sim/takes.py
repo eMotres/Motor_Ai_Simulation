@@ -312,3 +312,67 @@ def discard_layer(take_id: str) -> bool:
         shutil.rmtree(d, ignore_errors=True)
         return True
     return False
+
+
+def dies_layer_dir(take_id: str) -> Path:
+    """The take layer's own ``dies/`` folder (``workspace.take_dies_dir`` reads it first)."""
+    return layer_dir(take_id) / "dies"
+
+
+def seed_yaml_layer(take: dict) -> int:
+    """Create the holder's working copy of the die FILES at the moment of the take: every YAML document of the taken die (``die.yaml`` and all its configurations) is copied
+    from the catalogue into ``takes/<id>/dies/<die>/``, with the sha256 of each file at that moment in ``takes/<id>/manifest.json`` (the baseline the save compares
+    against: only a file the holder changed - or added, or removed - goes back).  The stored runs / field sidecars are NOT copied (as in a workspace copy-on-write): they stay
+    readable through the catalogue and what the holder solves lands beside his copy.  Returns the number of files copied; ``0`` when the die has none.  Never raises."""
+    import hashlib
+    import json
+    import shutil
+    try:
+        from motor_ai_sim import workspace as _ws
+        die = str(take["die"])
+        src = Path(str(_ws.shared_root())) / "dies" / die
+        if not (src / "die.yaml").is_file():
+            return 0
+        dst = dies_layer_dir(take["id"]) / die
+        dst.mkdir(parents=True, exist_ok=True)
+        base: dict = {}
+        n = 0
+        for p in sorted(src.glob("*.yaml")):
+            shutil.copy2(p, dst / p.name)
+            base[p.name] = hashlib.sha256(p.read_bytes()).hexdigest()
+            n += 1
+        (layer_dir(take["id"]) / "manifest.json").write_text(json.dumps({"die": die, "scope": take.get("scope"), "config": take.get("config"), "baseline": base}), encoding="utf-8")
+        return n
+    except Exception:                                       # noqa: BLE001 - a layer that cannot be seeded is not used
+        shutil.rmtree(dies_layer_dir(take["id"]), ignore_errors=True)
+        return 0
+
+
+def layer_manifest(take_id: str) -> dict:
+    import json
+    p = layer_dir(take_id) / "manifest.json"
+    try:
+        return json.loads(p.read_text(encoding="utf-8")) if p.is_file() else {}
+    except ValueError:
+        return {}
+
+
+def layer_changes(take_id: str) -> list:
+    """What the holder changed in his copy of the die files against the baseline taken at the take: ``[{file, die, status: changed | added | removed}]``.  The save
+    (and its report) goes by this list - a file the holder did not touch is never promoted."""
+    import hashlib
+    man = layer_manifest(take_id)
+    base = man.get("baseline") or {}
+    die = man.get("die") or ""
+    d = dies_layer_dir(take_id) / die
+    out = []
+    now = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(d.glob("*.yaml"))} if d.is_dir() else {}
+    for name, sha in now.items():
+        if name not in base:
+            out.append({"file": name, "die": die, "status": "added"})
+        elif base[name] != sha:
+            out.append({"file": name, "die": die, "status": "changed"})
+    for name in base:
+        if name not in now:
+            out.append({"file": name, "die": die, "status": "removed"})
+    return out

@@ -18,7 +18,7 @@ const TakeChip: React.FC = () => {
       <Tooltip title={take.purpose || ''}>
         <Typography sx={{ fontSize: 12, color: 'var(--text-2)' }}>{t('take.held', { defaultValue: 'Taken' })}: {take.die} / {take.config}</Typography>
       </Tooltip>
-      <Button size="small" onClick={() => void releaseTake()}>{t('take.release', { defaultValue: 'Release' })}</Button>
+      <Button size="small" onClick={() => { if (window.confirm(t('take.discardConfirm', { defaultValue: 'Discard the working copy of {motor}? Everything edited and computed in it is lost; the catalogue is not changed.', motor: `${take.die} / ${take.config}` }))) void releaseTake(); }}>{t('take.release', { defaultValue: 'Release' })}</Button>
     </Box>
   );
 };

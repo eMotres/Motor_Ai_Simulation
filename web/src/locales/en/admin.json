@@ -432,6 +432,7 @@
     "save": "Save",
     "account": "Account",
     "limit": "Motors at once",
-    "defaultLimit": "Default"
+    "defaultLimit": "Default",
+    "releaseConfirm": "Release the take of {holder}? Their working copy of {motor} is dropped; the catalogue is not changed."
   }
 }

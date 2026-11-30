@@ -521,6 +521,44 @@ def _copy_on_write(src_dir: Path, addressed: str) -> Path:
 _IN_PLACE_PARENT: "contextvars.ContextVar[str]" = contextvars.ContextVar("die_rename_in_place_parent", default="")
 
 
+# ── the TAKE LAYER of the die files (owner 2026-11-30) ──────────────────────────────────────────────────────────────────────────────────────────────────────
+# A verified admin's request that names its active take (X-Take-Id) has the take's working copy of the taken die(s) in front of the catalogue (``workspace.layers()``
+# puts it first, as a WORKSPACE layer): every reader sees the holder's copy, and a save lands in it in place.  The branches below that send a verified admin's write to
+# the SHARED die ask these helpers first.
+
+def _take_dies() -> Optional[Path]:
+    return _WS.take_dies_dir()
+
+
+def _in_take_layer(p: Any) -> bool:
+    d = _take_dies()
+    if d is None:
+        return False
+    try:
+        return Path(str(p)).resolve().is_relative_to(Path(str(d)).resolve())
+    except (OSError, ValueError):
+        return False
+
+
+def _die_in_take(die: str) -> bool:
+    """Is this die one the request works on in its take layer?"""
+    d = _take_dies()
+    return bool(d is not None and (d / str(die) / "die.yaml").is_file())
+
+
+def _take_key() -> str:
+    """The take layer a request reads through, for the keys of the catalogue-tree memos (the same workspace and the same admin flag read two different trees)."""
+    d = _take_dies()
+    return str(d) if d is not None else ""
+
+
+def _refuse_while_taken(die: str, what: str) -> None:
+    """Whole-die structure (rename, delete, retire, duplicate, move a configuration, rename a configuration) is not done inside a take: it would fork the motor's identity
+    while the take is open.  Finish the take (save or discard) first."""
+    if _die_in_take(die):
+        raise HTTPException(409, detail={"code": "die_is_taken", "message": "%s: '%s' is taken. Save or discard the take first - a motor's identity is not changed inside a take." % (what, die)})
+
+
 def _write_target(p: Path) -> Path:
     """The path a catalog document is ACTUALLY written to.
 
@@ -532,6 +570,8 @@ def _write_target(p: Path) -> Path:
         return p
     src_dir = Path(str(p)).parent
     if _IN_PLACE_PARENT.get() and str(src_dir.parent) == _IN_PLACE_PARENT.get():
+        return p
+    if _in_take_layer(src_dir):                            # the holder's working copy: written in place, never the shared die
         return p
     layer, addressed = _classify_die_dir(src_dir)
     want = _WS.write_layer()
@@ -561,6 +601,8 @@ def _require_writable_die(die: str) -> None:
     file.  Both are refused, and the message says which layer holds it.
     """
     if not _ws_layering():
+        return
+    if _die_in_take(die):                                  # the holder's working copy: structure edits of the die in the layer
         return
     if (_WS.write_layer() == _WS.LAYER_SHARED):
         if not _WS.is_verified_admin_request():
@@ -633,6 +675,8 @@ def _ensure_writable_die(die: str) -> Path:
     """
     d = _die_dir(die)
     if not _ws_layering():
+        return d
+    if _die_in_take(die):                                  # the holder's working copy
         return d
     if _WS.write_layer() == _WS.LAYER_SHARED:
         if not _WS.is_verified_admin_request():
@@ -825,7 +869,10 @@ def catalog_fingerprint(die: str, cfg: str, scope: str = "config") -> str:
     """What the CATALOGUE holds of a motor: a hash of its die.yaml and its configuration yaml (every configuration of the die for a die-level
     take), read from the shared layer even after a workspace copy of the die exists.  Duty results live in the ledger and are not in it."""
     import hashlib
-    d = (_ws_resolve_die_dir(str(die), prefer_shared=True) if _ws_layering() else None) or _die_dir(die)
+    # the SHARED catalogue's folder, not "what this request resolves": the holder's own request resolves the die into his take layer first
+    d = (Path(str(_WS.shared_root())) / "dies" / str(die) if _ws_layering() else None)
+    if d is None or not (d / "die.yaml").is_file():
+        d = (_ws_resolve_die_dir(str(die), prefer_shared=True) if _ws_layering() else None) or _die_dir(die)
     names = ["die.yaml"]
     if scope == "die":
         names += sorted(p.name for p in d.glob("*.yaml") if p.name != "die.yaml")
@@ -1654,6 +1701,8 @@ def _w_die_dir(die: str) -> Path:
     gives the copy, so a save and its sidecars land together. Verified admin
     requests write to the curated shared catalog; other callers stay local.
     """
+    if _die_in_take(die):                                  # the holder's working copy: his runs / sidecars land beside it
+        return _take_dies() / str(die)
     if (_WS.is_verified_admin_request()
             and _WS.write_layer() == _WS.LAYER_PUBLISHED):
         raise HTTPException(409, detail=(
@@ -1708,6 +1757,8 @@ def _run_rel(cfg: str, duty: str, drive: str) -> str:
 def _run_path(die: str, rel: str) -> Path:
     """READ path for a stored run: the workspace's own copy, else the layer the
     die was published or curated in.  Writers call :func:`_run_path_w`."""
+    if _die_in_take(die) and (_take_dies() / str(die) / str(rel)).is_file():      # the holder's own stored run first
+        return _take_dies() / str(die) / str(rel)
     if _WS.is_verified_admin_request():
         shared = Path(str(_WS.shared_root())) / "dies" / str(die) / str(rel)
         if shared.is_file():
@@ -2708,7 +2759,7 @@ def _die_head(dd: Path, die_name: str) -> Optional[dict]:
     """The die-level fields of the tree row, kept against ``die.yaml``'s stamp: ``{"stamp", "geo", "fields", "thumb_svg",
     "thumb_tag"}``.  ``None`` only when the file cannot be stat-ed (the caller then loads it and lets it fail loudly)."""
     stamp = _file_stamp(dd / "die.yaml")
-    key = ("die", str(dd), die_name, _WS.workspace().id, _WS.is_verified_admin_request())
+    key = ("die", str(dd), die_name, _WS.workspace().id, _WS.is_verified_admin_request(), _take_key())
     hit = _TREE_CACHE.get(key)
     if stamp is not None and hit is not None and hit["stamp"] == stamp:
         return hit
@@ -2742,7 +2793,7 @@ def _config_row(dd: Path, die_name: str, cf: Path, caller_key: Any, dr_die) -> d
     on a rebuild, so a request that rebuilds nothing never touches the 13 MB store."""
     from motor_ai_sim import duty_results as _dr
     sig = (_file_stamp(dd / "die.yaml"), _file_stamp(cf), _dr.config_digest(die_name, cf.stem))
-    key = ("cfg", str(dd), die_name, cf.stem, _WS.workspace().id, _WS.is_verified_admin_request(), caller_key)
+    key = ("cfg", str(dd), die_name, cf.stem, _WS.workspace().id, _WS.is_verified_admin_request(), caller_key, _take_key())
     hit = _TREE_CACHE.get(key)
     cacheable = sig[0] is not None and sig[1] is not None and sig[2] is not None
     if cacheable and hit is not None and hit[0] == sig:
@@ -3004,6 +3055,7 @@ def rename_die(die: str, req: DieRename, dry_run: bool = False,
     die = _check_name(die, "die")
     new = _check_name(req.name, "die")
     _require_die_write(die, _w)
+    _refuse_while_taken(die, 'Renaming a die')
     # A RETIRED shared die is hidden from every read, so only a verified admin finds it, in the shared folder.
     retired = None
     if _ws_layering() and _WS.is_verified_admin_request() and _WS.is_tombstoned(die):
@@ -3080,6 +3132,7 @@ def delete_die(die: str, force: bool = False, _w: dict = Depends(require_catalog
     """
     die = _check_name(die, "die")
     _require_die_write(die, _w)
+    _refuse_while_taken(die, 'Deleting a die')
     from motor_ai_sim import motor_revisions as _mr
     _mr.refuse_delete_die(die)             # a product revision (Rev A, B ...) is never deleted, force or not
     # A verified admin READS shared first (2026-10-06), but deleting must not
@@ -3210,6 +3263,7 @@ def retire_die(die: str, req: DieRetire,
     from motor_ai_sim import admin_audit as _AA
     die = _check_name(die, "die")
     admin_email = _require_verified_admin(_w)
+    _refuse_while_taken(die, 'Retiring a die')
     if not (_shared_die_dir(die) / "die.yaml").is_file():
         raise HTTPException(404, detail=f"'{die}' is not a shared catalog die")
     from motor_ai_sim import motor_revisions as _mr
@@ -3535,6 +3589,7 @@ def _config_rename(die: str, cfg: str, name: str, *, dry: bool, _w: dict) -> Dic
     die, cfg = _check_name(die, "die"), _check_name(cfg, "configuration")
     new = _check_name(name, "configuration")
     _require_die_write(die, _w, cfg, "pair")
+    _refuse_while_taken(die, 'Renaming a configuration')
     if new == "die":
         raise HTTPException(422, detail="'die' is reserved")
     if not _cfg_file(die, cfg).is_file():
@@ -3638,6 +3693,7 @@ def duplicate_die(die: str, req: DieDuplicate,
     die = _check_name(die, "die")
     new = _check_name(req.name or _default_die_name(die, _w.get("authorization")), "die")
     _require_die_write(die, _w)
+    _refuse_while_taken(die, 'Duplicating a die')
     src_dir = _die_dir(die)
     if not (src_dir / "die.yaml").is_file():
         raise HTTPException(404, detail=f"die '{die}' not found")
@@ -3783,6 +3839,8 @@ def move_config(die: str, cfg: str, req: ConfigMove, dry_run: bool = False,
     if not _w.get("is_admin"):
         raise HTTPException(403, detail="moving a configuration to another die is an admin action")
     _require_die_write(die, _w, cfg)                 # a taken motor is moved by its holder only, in or out
+    _refuse_while_taken(die, 'Moving a configuration')
+    _refuse_while_taken(dst, 'Moving a configuration')
     _require_die_write(dst, _w, None)
     mode = str(req.mode or "move").strip().lower()
     if mode not in ("move", "copy"):
@@ -5363,6 +5421,7 @@ def _auto_transition_die(die: str, cfg: Optional[str], duty: Optional[str],
     and activates the new triple with ``transitioned_from`` recorded.  The
     SOURCE die (``die``) is never written here, locked or not, shared or not.
     """
+    _refuse_while_taken(die, 'A change of the lamination (it would make another die)')
     target = _matching_die(live_geo, exclude=die)
     created = False
     if target is None:
@@ -5865,6 +5924,8 @@ def sync_active_die_geometry(saved_geo: dict,
             from motor_ai_sim import run_recording as _rr
             _rr.note_not_recorded({**_info, "message": _info["message"].replace("Result not stored", "Die not updated")})
             return None
+    if _die_in_take(die):
+        allow_transition = False        # a take never mints another die: a lamination change inside a take needs a whole-motor take (owner 2026-11-30: no pile of copies)
     geo = {k: v for k, v in dict(saved_geo or {}).items() if v is not None}
     if not geo:
         return None

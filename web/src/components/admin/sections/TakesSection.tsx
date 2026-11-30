@@ -66,7 +66,7 @@ const TakesSection: React.FC = () => {
                 <TableCell>{k.holder}{k.label ? ` · ${k.label}` : ''}</TableCell>
                 <TableCell>{k.purpose || '—'}</TableCell>
                 <TableCell sx={k.idle_reminder ? { color: '#fbbf24' } : undefined}>{k.taken_at.replace('T', ' ').replace('Z', '')}{k.age_hours != null ? ` · ${k.age_hours} h` : ''}</TableCell>
-                <TableCell><Button size="small" onClick={() => void act(() => send('DELETE', `/api/take/${encodeURIComponent(k.id)}`))}>{t('takes.release', { defaultValue: 'Release' })}</Button></TableCell>
+                <TableCell><Button size="small" onClick={() => { if (window.confirm(t('takes.releaseConfirm', { defaultValue: 'Release the take of {holder}? Their working copy of {motor} is dropped; the catalogue is not changed.', holder: k.holder, motor: `${k.die} / ${k.config}` }))) void act(() => send('DELETE', `/api/take/${encodeURIComponent(k.id)}`)); }}>{t('takes.release', { defaultValue: 'Release' })}</Button></TableCell>
               </TableRow>
             ))}
             {view && view.takes.length === 0 && <TableRow><TableCell colSpan={5}>{t('takes.none', { defaultValue: 'No motor is taken.' })}</TableCell></TableRow>}

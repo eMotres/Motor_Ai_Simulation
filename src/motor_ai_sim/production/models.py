@@ -181,9 +181,7 @@ def normalize_production(raw: dict, die: str, config: str) -> dict:
     if not isinstance(raw, dict):
         raw = {}
     members = raw.get("members") or []
-    members = [{"email": str(m.get("email", "")).strip().lower(),
-                "role": _norm_member_role(str(m.get("role", "oem")))}
-               for m in members if isinstance(m, dict) and str(m.get("email", "")).strip()]
+    members = [_member_row(m) for m in members if isinstance(m, dict) and str(m.get("email", "")).strip()]
     members = _unique_members(members)
     return {
         "die": die,
@@ -193,12 +191,37 @@ def normalize_production(raw: dict, die: str, config: str) -> dict:
         "status": raw.get("status") if raw.get("status") in ("active", "paused", "archived") else "active",
         "current_revision": str(raw.get("current_revision") or "1.0"),
         "share_costs_with_oem": bool(raw.get("share_costs_with_oem", False)),
+        "order_rights": raw.get("order_rights") if raw.get("order_rights") in ORDER_RIGHTS_MODES else "legacy",
         # what is produced (owner 2026-10-18: the 800 V controller is produced here too): a motor or electronics
         "product_type": raw.get("product_type") if raw.get("product_type") in PRODUCT_TYPES else "motor",
         "members": members,
         "created_at": str(raw.get("created_at") or _now()),
         "updated_at": str(raw.get("updated_at") or _now()),
     }
+
+
+#: Per-member rights of a production beyond the role (owner 2026-11-30).  ``orders_prices``: create / edit / place / pay / cancel / delete orders and everything about
+#: prices (order prices, the BOM's cost columns, invoices).  Only an owner or an engineer can hold one; the owner and the admins have it without being listed.
+RIGHT_ORDERS_PRICES = "orders_prices"
+MEMBER_RIGHTS = (RIGHT_ORDERS_PRICES,)
+#: ``legacy``: the engineer role still implies the right (nothing changed at deploy); ``explicit``: only the owner, the admins and the members holding it.
+ORDER_RIGHTS_MODES = ("legacy", "explicit")
+
+
+def clean_rights(raw: object, role: str) -> list:
+    """The rights of a member row: a list of known names, only for an owner / engineer; anything else is dropped."""
+    if role not in ("owner", "engineer") or not isinstance(raw, (list, tuple)):
+        return []
+    return [r for r in MEMBER_RIGHTS if r in raw]
+
+
+def _member_row(m: dict) -> dict:
+    role = _norm_member_role(str(m.get("role", "oem")))
+    row = {"email": str(m.get("email", "")).strip().lower(), "role": role}
+    rights = clean_rights(m.get("rights"), role)
+    if rights:
+        row["rights"] = rights
+    return row
 
 
 def _unique_members(members: list) -> list:
@@ -211,12 +234,23 @@ def _unique_members(members: list) -> list:
     return out
 
 
+def member_rights(email: str, production: dict) -> list:
+    """The rights listed on this member's row ([] for a non-member)."""
+    for m in (production or {}).get("members") or []:
+        if isinstance(m, dict) and str(m.get("email", "")).strip().lower() == (email or "").strip().lower():
+            return clean_rights(m.get("rights"), m.get("role"))
+    return []
+
+
+def order_rights_mode(production: dict) -> str:
+    mode = (production or {}).get("order_rights")
+    return mode if mode in ORDER_RIGHTS_MODES else "legacy"
+
+
 def normalize_members(raw: list) -> list:
     if not isinstance(raw, list):
         return []
-    members = [{"email": str(m.get("email", "")).strip().lower(),
-                "role": _norm_member_role(str(m.get("role", "oem")))}
-               for m in raw if isinstance(m, dict) and str(m.get("email", "")).strip()]
+    members = [_member_row(m) for m in raw if isinstance(m, dict) and str(m.get("email", "")).strip()]
     return _unique_members(members)
 
 

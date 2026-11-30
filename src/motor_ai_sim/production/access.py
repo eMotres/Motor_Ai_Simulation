@@ -66,11 +66,9 @@ def cost_view(user: dict, production: dict) -> str:
     """The ONE rule for production money: admins and the production's owner / engineer see everything; the factory (OEM)
     sees the cost rows and cost totals only, and only with ``share_costs_with_oem`` on; anybody else - a project
     "viewer" (project_link) included - sees no cost at all."""
-    if is_admin(user):
+    if can_order_and_price(user, production):
         return COST_VIEW_FULL
     role = is_member(str(user.get("email") or ""), production)
-    if role in ("owner", "engineer"):
-        return COST_VIEW_FULL
     if role == "oem" and bool(production.get("share_costs_with_oem")):
         return COST_VIEW_COST_ONLY
     return COST_VIEW_NONE
@@ -100,11 +98,30 @@ def costs_for_caller(user: dict, production: dict, payload: dict) -> dict:
     return {}
 
 
-def can_edit_costs(user: dict, production: dict) -> bool:
+def can_order_and_price(user: dict, production: dict) -> bool:
+    """THE right to create / edit / place / pay / cancel / delete orders and to see or change any price (owner 2026-11-30): a global admin, the production's owner,
+    or a member holding ``orders_prices``.  The engineer role alone implies it only while the production is in ``legacy`` mode (nothing changes at deploy);
+    in ``explicit`` mode an engineer without the right sees the orders and uploads drawings, nothing more."""
     if is_admin(user):
         return True
-    role = is_member(user["email"], production)
-    return role in ("owner", "engineer")
+    email = str(user.get("email") or "")
+    role = is_member(email, production)
+    if role == "owner":
+        return True
+    if role == "engineer":
+        if models.order_rights_mode(production) == "legacy":
+            return True
+        return models.RIGHT_ORDERS_PRICES in models.member_rights(email, production)
+    return False
+
+
+can_edit_costs = can_order_and_price                    # the price right IS the orders right (one test, one place)
+
+
+def can_receive_goods(user: dict, production: dict) -> bool:
+    """Recording a goods receipt (incoming inspection: quantities only) stays with every owner / engineer / admin of the production, as it is today (owner
+    2026-11-30, the coordinator's reading; this is the ONE place to change it)."""
+    return can_edit(str(user.get("email") or ""), production, is_admin(user))
 
 
 def can_edit_procurement(email: str, production: dict, is_admin: bool) -> bool:
@@ -202,6 +219,14 @@ def require_editor_with_full_view(request: Request, die: str, config: str) -> tu
     is_admin = bool(user.get("role") == "admin")
     if not can_edit(user["email"], production, is_admin):
         raise HTTPException(status_code=403, detail="Editor access required.")
+    return user, production
+
+
+def require_order_writer(request: Request, die: str, config: str) -> tuple[dict, dict]:
+    """The routes that create or change an order, a manufacturer or a price: an editor (owner / engineer / admin) who also holds the orders right."""
+    user, production = require_editor_with_full_view(request, die, config)
+    if not can_order_and_price(user, production):
+        raise HTTPException(status_code=403, detail={"code": "order_right_required", "message": "Creating and changing orders and prices needs the orders and prices right of this production."})
     return user, production
 
 

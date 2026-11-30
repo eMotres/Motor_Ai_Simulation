@@ -27,7 +27,13 @@ router = APIRouter(prefix="/api/production", tags=["production"])
 
 
 def _editor(request: Request, die: str, config: str) -> tuple[dict, dict]:
+    """The READER of the orders: every owner / engineer / admin of the production (the list, the detail without prices, the Excel / ZIP, the layout picture, a goods
+    receipt).  Anything that creates or changes an order, a manufacturer or a price goes through ``_writer`` (the orders and prices right)."""
     return access.require_editor_with_full_view(request, die, config)
+
+
+def _writer(request: Request, die: str, config: str) -> tuple[dict, dict]:
+    return access.require_order_writer(request, die, config)
 
 
 def _fail(exc: O.OrderError):
@@ -55,7 +61,7 @@ def get_suppliers(request: Request, die: str, config: str):
 async def make_order(request: Request, die: str, config: str):
     """Body ``{"supplier_id", "items": [{"part_id", "qty"?}]}`` (``?list=tooling`` for the tooling list): records the order and its PO draft; the
     answer says whether a ZIP exists (some chosen part has a current drawing, STEP or DXF)."""
-    user, production = _editor(request, die, config)
+    user, production = _writer(request, die, config)
     try:
         body = await request.json()
     except ValueError:
@@ -160,8 +166,8 @@ async def _json(request: Request):
 
 
 def _price_right(user: dict, production: dict) -> None:
-    if not access.can_edit_costs(user, production):
-        raise HTTPException(status_code=403, detail="Price access required.")
+    if not access.can_edit_costs(user, production):          # the alias of can_order_and_price (one test, one place)
+        raise HTTPException(status_code=403, detail={"code": "order_right_required", "message": "Price access (the orders and prices right) required."})
 
 
 @router.post("/{die}/{config}/orders/{order_id}/placed")
@@ -169,7 +175,7 @@ def _price_right(user: dict, production: dict) -> None:
 async def order_placed(request: Request, die: str, config: str, order_id: str):
     """Draft -> Ordered: the explicit step.  Body ``{"ordered_on"?: "YYYY-MM-DD"}``.  Writes the supplier, the order date, the TOTAL quantity and the
     order number into the procurement rows of the ordered parts (merged into the row)."""
-    user, _production = _editor(request, die, config)
+    user, _production = _writer(request, die, config)
     body = await _json(request)
     placed, changes = await run_in_threadpool(_flow, O.mark_placed, die, config, order_id, R._email(user), (body or {}).get("ordered_on") if isinstance(body, dict) else None)
     for ch in changes:
@@ -200,7 +206,7 @@ async def revert_order(request: Request, die: str, config: str, order_id: str):
 @router.patch("/{die}/{config}/orders/{order_id}")
 async def edit_order(request: Request, die: str, config: str, order_id: str):
     """A draft: ``items`` (positions with ``part_id``, ``spares``, ``qty``), ``motors``, ``supplier_id``, ``notes``.  Later: ``notes`` only."""
-    user, production = _editor(request, die, config)
+    user, production = _writer(request, die, config)
     body = await _json(request)
     current = O.get_order(die, config, order_id)
     if current is None:
@@ -219,7 +225,7 @@ async def edit_order(request: Request, die: str, config: str, order_id: str):
 @router.delete("/{die}/{config}/orders/{order_id}")
 def delete_order(request: Request, die: str, config: str, order_id: str):
     """Only a draft: it leaves the list, its PO draft is marked cancelled, the audit keeps the fact; an order that was placed gets 409."""
-    user, _production = _editor(request, die, config)
+    user, _production = _writer(request, die, config)
     gone = _flow(F.delete_order, die, config, order_id, R._email(user))
     R._audit(R._email(user), die, config, "delete", "order", order_id, gone)
     return {"deleted": gone}
@@ -229,7 +235,7 @@ def delete_order(request: Request, die: str, config: str, order_id: str):
 @router.post("/{die}/{config}/orders/{order_id}/discard")
 async def cancel_order(request: Request, die: str, config: str, order_id: str):
     """Cancel (never delete): a draft freely, an ordered or paid order only with a ``reason``.  What the order wrote into the procurement rows stays."""
-    user, _production = _editor(request, die, config)
+    user, _production = _writer(request, die, config)
     body = await _json(request)
     cancelled = await run_in_threadpool(_flow, O.cancel_order, die, config, order_id, R._email(user), (body or {}).get("reason", "") if isinstance(body, dict) else "")
     R._audit(R._email(user), die, config, "update", "order", order_id, {"status": "cancelled", "reason": cancelled.get("cancel_reason"), "po": cancelled.get("po")})
@@ -239,7 +245,7 @@ async def cancel_order(request: Request, die: str, config: str, order_id: str):
 @router.post("/{die}/{config}/orders/{order_id}/paid")
 async def order_paid(request: Request, die: str, config: str, order_id: str):
     """Ordered -> Paid, a STATUS MARK (``paid_on``, ``reference``, ``proof_doc_id`` of an attachment).  Only who passes ``can_edit_costs``."""
-    user, production = _editor(request, die, config)
+    user, production = _writer(request, die, config)
     _price_right(user, production)
     body = await _json(request)
     paid = await run_in_threadpool(_flow, F.mark_paid, die, config, order_id, R._email(user), body)
@@ -263,7 +269,6 @@ async def order_attachment(request: Request, die: str, config: str, order_id: st
     """Attach the manufacturer's invoice (``kind=invoice``), a payment proof (``payment_proof``) or another document: stored as a production document
     that is internal and price-restricted, like an invoice.  Only who passes ``can_edit_costs``."""
     user, production = _editor(request, die, config)
-    _price_right(user, production)
     if O.get_order(die, config, order_id) is None:
         raise HTTPException(status_code=404, detail="Order not found")
     R._check_upload_length(request, user)
@@ -272,9 +277,11 @@ async def order_attachment(request: Request, die: str, config: str, order_id: st
     kind = str(form.get("kind") or "other")
     if uploaded is None or isinstance(uploaded, str) or kind not in ("invoice", "payment_proof", "other"):
         raise HTTPException(status_code=400, detail="A file and kind = invoice | payment_proof | other expected.")
+    if kind in ("invoice", "payment_proof"):                 # price content: the orders and prices right; any other document is an upload like any drawing
+        _price_right(user, production)
     file_id = await R._store_upload(user, die, config, uploaded)
     doc = models.normalize_document({}, file_id, R._email(user), str(uploaded.filename or "unnamed"), None)
-    doc.update(internal=True, price_restricted=True, order_id=order_id, kind="invoice" if kind == "invoice" else "order_document", order_kind=kind)
+    doc.update(internal=True, price_restricted=(kind != "other"), order_id=order_id, kind="invoice" if kind == "invoice" else "order_document", order_kind=kind)
     store.mutate_file(die, config, "documents.json", lambda d: d.setdefault("documents", []).append(doc))
     updated = await run_in_threadpool(_flow, F.add_attachment, die, config, order_id, R._email(user), doc, kind)
     R._audit(R._email(user), die, config, "create", "order_attachment", doc["id"], {"order_id": order_id, "kind": kind, "name": doc["name"]})
@@ -284,7 +291,7 @@ async def order_attachment(request: Request, die: str, config: str, order_id: st
 @router.put("/{die}/{config}/orders/{order_id}/prices")
 async def order_prices(request: Request, die: str, config: str, order_id: str):
     """Prices per line, typed in (``{"lines": {part_id: {unit_price, currency}}}``): their own file, only for who passes ``can_edit_costs``."""
-    user, production = _editor(request, die, config)
+    user, production = _writer(request, die, config)
     _price_right(user, production)
     body = await _json(request)
     await run_in_threadpool(_flow, F.set_prices, die, config, order_id, R._email(user), body)
@@ -295,7 +302,7 @@ async def order_prices(request: Request, die: str, config: str, order_id: str):
 @router.post("/{die}/{config}/orders/{order_id}/prices/from-invoice")
 async def order_prices_from_invoice(request: Request, die: str, config: str, order_id: str):
     """Fill the prices from the newest proposal of an invoice attached to this order (``{"doc_id"}``)."""
-    user, production = _editor(request, die, config)
+    user, production = _writer(request, die, config)
     _price_right(user, production)
     body = await _json(request)
     await run_in_threadpool(_flow, F.prices_from_invoice, die, config, order_id, R._email(user), str((body or {}).get("doc_id") or ""))
@@ -308,7 +315,7 @@ async def add_supplier(request: Request, die: str, config: str):
     """The editor adds the manufacturer she orders from (legal_name, local_name, country, city, contact_person, email, phone, role).  Creates the
     Directory company - flagged ``needs_review`` for the administrators - and ties it to THIS production, or ties an existing company of exactly that
     name.  The answer is ``{supplier: {id, name, roles}, created}``: nothing else of the Directory is shown."""
-    user, _production = _editor(request, die, config)
+    user, _production = _writer(request, die, config)
     try:
         body = await request.json()
     except ValueError:
@@ -328,7 +335,7 @@ async def add_supplier(request: Request, die: str, config: str):
 @router.delete("/{die}/{config}/order/suppliers/{company_id}")
 def remove_supplier(request: Request, die: str, config: str, company_id: str):
     """Untie a company from this production's own list: it leaves the list, the Directory record stays, an order already made keeps its supplier."""
-    user, production = _editor(request, die, config)
+    user, production = _writer(request, die, config)
     if not O.remove_supplier(die, config, company_id):
         raise HTTPException(status_code=404, detail="This company is not in the production's own list.")
     R._audit(R._email(user), die, config, "update", "order_supplier", company_id, {"removed": True})
@@ -339,7 +346,7 @@ def remove_supplier(request: Request, die: str, config: str, company_id: str):
 async def order_nesting_settings(request: Request, die: str, config: str, order_id: str):
     """The laser nesting settings of a DRAFT order: ``default_width_mm`` (500), ``sheet_width_mm`` {group: width}, ``gap_mm`` (1), ``mirror`` (true),
     Starts a new nesting."""
-    user, _production = _editor(request, die, config)
+    user, _production = _writer(request, die, config)
     body = await _json(request)
     order = O.get_order(die, config, order_id)
     if order is None:
@@ -377,7 +384,7 @@ async def order_nesting_preview(request: Request, die: str, config: str, order_i
 @router.post("/{die}/{config}/orders/{order_id}/nesting/run")
 async def order_nesting_run(request: Request, die: str, config: str, order_id: str):
     """Make the nesting again (for example after a DXF or a thickness changed); the cache answers an unchanged set."""
-    user, production = _editor(request, die, config)
+    user, production = _writer(request, die, config)
     if O.get_order(die, config, order_id) is None:
         raise HTTPException(status_code=404, detail="Order not found")
     await run_in_threadpool(NS.schedule, die, config, order_id, True)

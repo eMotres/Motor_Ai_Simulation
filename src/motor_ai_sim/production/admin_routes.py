@@ -9,7 +9,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from motor_ai_sim import auth, users
-from motor_ai_sim.production import MEMBER_ROLES, models, store
+from motor_ai_sim.production import MEMBER_ROLES, access, models, store
 from motor_ai_sim.production.access import _is_admin, load_production
 
 router = APIRouter(prefix="/api/admin/production", tags=["admin-production"])
@@ -124,8 +124,16 @@ async def admin_set_members(request: Request, die: str, config: str, admin_user:
     if load_production(die, config) is None:
         raise HTTPException(status_code=404, detail="Production not found")
     body = await request.json()
-    members = models.normalize_members(body.get("members") if isinstance(body, dict) else [])
-    store.mutate_file(die, config, "production.json", lambda d: d.update({"members": members, "updated_at": models._now()}))
+    incoming = body.get("members") if isinstance(body, dict) else []
+
+    def put(d):
+        # a row that does not mention ``rights`` keeps the rights it has (an older client that sends only email + role must not strip them silently)
+        have = {str(m.get("email") or "").strip().lower(): m.get("rights") for m in d.get("members") or [] if isinstance(m, dict)}
+        rows = [{**m, "rights": have.get(str(m.get("email") or "").strip().lower())} if isinstance(m, dict) and "rights" not in m and have.get(str(m.get("email") or "").strip().lower()) else m
+                for m in (incoming if isinstance(incoming, list) else [])]
+        d.update({"members": models.normalize_members(rows), "updated_at": models._now()})
+    store.mutate_file(die, config, "production.json", put)
+    members = (load_production(die, config) or {}).get("members") or []
     store.append_audit(die, config, models.audit_entry(_email(admin_user), "update", "members", f"{die}/{config}", {"members": members}))
     return {}
 
@@ -146,8 +154,12 @@ async def admin_add_member(request: Request, die: str, config: str, admin_user: 
 
     def mut(d):
         members = list(d.get("members") or [])
+        old_row = next((m for m in members if m.get("email") == email), None)
         members = [m for m in members if m.get("email") != email]
-        members.append({"email": email, "role": role})
+        row = {"email": email, "role": role}
+        if old_row and old_row.get("rights") and role in ("owner", "engineer"):
+            row["rights"] = models.clean_rights(old_row.get("rights"), role)
+        members.append(row)
         d["members"] = models._unique_members(members)
         d["updated_at"] = models._now()
 
@@ -169,3 +181,46 @@ def admin_remove_member(die: str, config: str, email: str, admin_user: dict = De
     store.mutate_file(die, config, "production.json", mut)
     store.append_audit(die, config, models.audit_entry(_email(admin_user), "update", "members", email, {"removed": True}))
     return {}
+
+
+# ── who may order and see prices: the switch per production and the dry run of the migration (owner 2026-11-30) ──
+
+def _caps(production: dict, mode: str, email: str, role: str) -> dict:
+    """What one member can do under ``mode``: write orders / prices, see the BOM's money, record a goods receipt."""
+    p = {**production, "order_rights": mode}
+    u = {"email": email, "role": "user"}
+    return {"orders_and_prices": access.can_order_and_price(u, p), "cost_view": access.cost_view(u, p), "goods_receipt": access.can_receive_goods(u, p)}
+
+
+@router.get("/rights-migration")
+def rights_migration(admin_user: dict = Depends(auth.require_admin)):
+    """READ-ONLY: for every production, its members with what each can do today (the production's own mode) and under ``explicit``, and who LOSES the orders and
+    prices right if it is switched.  Nothing is written."""
+    out = []
+    for rec in _production_list_admin():
+        mode = models.order_rights_mode(rec)
+        members = []
+        for m in rec.get("members") or []:
+            if not isinstance(m, dict):
+                continue
+            email, role = str(m.get("email") or ""), str(m.get("role") or "oem")
+            now, then = _caps(rec, mode, email, role), _caps(rec, "explicit", email, role)
+            members.append({"email": email, "role": role, "rights": models.clean_rights(m.get("rights"), role), "now": now, "explicit": then,
+                            "loses": [k for k in ("orders_and_prices", "cost_view") if now[k] != then[k] and (now[k] is True or now[k] == "full")]})
+        out.append({"die": rec.get("die"), "config": rec.get("config"), "title": (rec.get("title") or {}).get("en") if isinstance(rec.get("title"), dict) else None,
+                    "mode": mode, "members": members, "lose_count": sum(1 for x in members if x["loses"])})
+    return {"productions": out, "lose_total": sum(x["lose_count"] for x in out)}
+
+
+@router.put("/{die}/{config}/order-rights")
+async def admin_set_order_rights(request: Request, die: str, config: str, admin_user: dict = Depends(auth.require_admin)):
+    """``{"mode": "legacy" | "explicit"}`` - reversible; ``explicit`` only after the owner named who holds the right (``rights-migration`` lists who would lose it)."""
+    if load_production(die, config) is None:
+        raise HTTPException(status_code=404, detail="Production not found")
+    body = await request.json()
+    mode = (body or {}).get("mode") if isinstance(body, dict) else None
+    if mode not in models.ORDER_RIGHTS_MODES:
+        raise HTTPException(status_code=422, detail="mode is 'legacy' or 'explicit'.")
+    store.mutate_file(die, config, "production.json", lambda d: d.update({"order_rights": mode, "updated_at": models._now()}))
+    store.append_audit(die, config, models.audit_entry(_email(admin_user), "update", "order_rights", f"{die}/{config}", {"mode": mode}))
+    return {"order_rights": mode}

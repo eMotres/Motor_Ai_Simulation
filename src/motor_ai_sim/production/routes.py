@@ -331,7 +331,7 @@ def get_production(request: Request, die: str, config: str):
         # a member of the project that links this motor: the header only, read-only (project_link)
         return {**_with_product_revision(project_link.viewer_header(production)), "access": "project",
                 "project_id": viewer["project_id"]}
-    return _with_product_revision(production)
+    return {**_with_product_revision(production), "can_order_and_price": access.can_order_and_price(user, production)}
 
 
 # ── shared links: who may open a production's page, and how a stranger asks ─────
@@ -648,6 +648,36 @@ def export_bom_xlsx(request: Request, die: str, config: str):
     name = f"{die}_{config}_{list_name or 'BOM'}.xlsx"
     return Response(content=data, media_type=bom_xlsx.XLSX_MEDIA_TYPE,
                     headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}"})
+
+
+@router.put("/{die}/{config}/members/{email}/rights")
+async def set_member_rights(request: Request, die: str, config: str, email: str):
+    """``{"rights": ["orders_prices"]}`` for ONE engineer of the production: granted or withdrawn by the production's owner or an admin (audited).  The owner and
+    the admins have the right without being listed; other roles cannot hold one."""
+    user, production = access.require_member_with_full_view(request, die, config)
+    if not (access.is_admin(user) or access.is_member(str(user.get("email") or ""), production) == "owner"):
+        raise HTTPException(status_code=403, detail="Only the production owner or an admin grants rights.")
+    body = await request.json()
+    raw = (body or {}).get("rights") if isinstance(body, dict) else None
+    if not isinstance(raw, list) or any(r not in models.MEMBER_RIGHTS for r in raw):
+        raise HTTPException(status_code=422, detail="rights: a list of %s." % ", ".join(models.MEMBER_RIGHTS))
+    target = email.strip().lower()
+    role = access.is_member(target, production)
+    if role != "engineer":
+        raise HTTPException(status_code=422, detail="Only an engineer of the production is granted a right (the owner and the admins have it already).")
+    rights = models.clean_rights(raw, role)
+
+    def put(d):
+        for m in d.get("members") or []:
+            if isinstance(m, dict) and str(m.get("email") or "").strip().lower() == target:
+                if rights:
+                    m["rights"] = rights
+                else:
+                    m.pop("rights", None)
+        d["updated_at"] = models._now()
+    store.mutate_file(die, config, "production.json", put)
+    _audit(_email(user), die, config, "update", "member_rights", target, {"rights": rights})
+    return {"email": target, "rights": rights}
 
 
 @router.post("/{die}/{config}/bom/import")

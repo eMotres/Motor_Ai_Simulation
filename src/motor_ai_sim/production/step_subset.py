@@ -3,8 +3,8 @@
 The viewer's GLB of an imported STEP names its bodies ``Part_<n>`` - the n-th solid in the order ``step_glb`` reads the file (``Part`` for a
 file with one solid).  This module reads the SAME file in the SAME order and writes the chosen solids as a new STEP, so the body count of the
 result is exactly the number of ids asked for.  A coloured file (converter ``v2`` or later) keeps each body's component name and face
-colours; a plain file (``v1``) is written as a compound of solids.  The assembly structure is flat in the result: every body is a top-level
-part.
+colours; a plain file (``v1``) is written as a compound of solids.  The chosen bodies stay under their original assemblies (names kept, an assembly with none of them is dropped); their
+placement is baked into the bodies, so every body sits where it was.
 
 It runs in a CHILD process at low priority, one at a time and with a time limit, like ``step_glb`` (OpenCASCADE can use a lot of memory
 or crash on a damaged file and must never take the API down).  The ids come from the caller, so the parent checks them against the model
@@ -118,33 +118,60 @@ def _build_plain(step_path: str, out_path: str, indices: list[int]) -> dict:
     return {"bodies": len(pick)}
 
 
+def _nest(indices: list[int], found: list) -> dict:
+    """The chosen solids under their original assemblies: ``{"leaves": [solid numbers], "children": {assembly name: node}}``; an assembly with
+    none of the chosen solids below it is not in the result."""
+    root: dict = {"leaves": [], "children": {}}
+    for i in indices:
+        node = root
+        for name in found[i - 1][3]:
+            node = node["children"].setdefault(name, {"leaves": [], "children": {}})
+        node["leaves"].append(i)
+    return root
+
+
 def _build_coloured(step_path: str, out_path: str, indices: list[int]) -> dict:
     import cadquery as cq
     from OCP.TopAbs import TopAbs_FACE
     from OCP.TopExp import TopExp_Explorer
 
-    found = step_glb.coloured_solids(step_path)
+    found = step_glb.coloured_solids(step_path, with_paths=True)
     if found is None:
         # the converter that numbered the bodies saw colours; a file without any is read by the plain path
         return _build_plain(step_path, out_path, indices)
     if any(not 0 < i <= len(found) for i in indices):
         raise SubsetError("The model changed since it was converted; reload the page.", status=409)
-    asm = cq.Assembly(name="subset")
-    for i in indices:
-        solid, faces, component = found[i - 1]
-        distinct = {rgb for _face, rgb in faces}
-        whole = next(iter(distinct)) if len(distinct) == 1 and None not in distinct else None
-        asm.add(solid, name=component or "Part_%d" % i, color=cq.Color(*whole) if whole else None)
-        if whole is None:                                          # mixed colours: a colour per face (sub-shapes of the body)
-            explorer = TopExp_Explorer(solid.wrapped, TopAbs_FACE)
-            for _face, rgb in faces:
-                if not explorer.More():
-                    break
-                if rgb is not None:
-                    asm.addSubshape(cq.Face(explorer.Current()), color=cq.Color(*rgb))
-                explorer.Next()
+    def unique(name: str, taken: set) -> str:
+        base, n = (name or "Part"), 1
+        while base in taken:
+            n += 1
+            base = "%s~%d" % (name or "Part", n)
+        taken.add(base)
+        return base
+
+    def build(node: dict, name: str) -> "cq.Assembly":
+        asm, taken = cq.Assembly(name=name), set()
+        for cname, child in node["children"].items():
+            asm.add(build(child, cname), name=unique(cname, taken))
+        for i in node["leaves"]:
+            solid, faces, component = found[i - 1][:3]
+            distinct = {rgb for _face, rgb in faces}
+            whole = next(iter(distinct)) if len(distinct) == 1 and None not in distinct else None
+            asm.add(solid, name=unique(component or "Part_%d" % i, taken), color=cq.Color(*whole) if whole else None)
+            if whole is None:                                        # a colour per face: sub-shapes of the body, registered on its own node
+                leaf = asm.children[-1]
+                explorer = TopExp_Explorer(leaf.obj.wrapped, TopAbs_FACE)
+                for _face, rgb in faces:
+                    if not explorer.More():
+                        break
+                    if rgb is not None:
+                        leaf.addSubshape(cq.Face(explorer.Current()), color=cq.Color(*rgb))
+                    explorer.Next()
+        return asm
+
+    root = build(_nest(indices, found), "subset")
     try:
-        asm.save(out_path)
+        root.save(out_path)
     except Exception as ex:                                        # noqa: BLE001 - the detail stays in the log, not in the reply
         log.warning("production: STEP subset write failed (%s)", ex)
         raise SubsetError("The STEP of the chosen parts could not be written.", status=500)

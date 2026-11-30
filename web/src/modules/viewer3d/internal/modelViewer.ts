@@ -19,6 +19,7 @@ import {
 } from './threadTexture';
 import { FreeOrbitControls } from './freeOrbit';
 import { runSliced } from './slicedWork';
+import { SectionCap } from './sectionCap';
 
 const THREAD_MAP_SIZE = 128;
 
@@ -59,6 +60,7 @@ export class ModelViewer {
   private edgeJob: (() => void) | null = null;      // cancels the outline build still running in slices
   private edgeMat: LineBasicMaterial | null = null;
   private edgeMatDim: LineBasicMaterial | null = null;
+  private cap!: SectionCap;
   private ray = new Raycaster();
   private marks = new Group();
   private picks: Vector3[] = [];
@@ -85,7 +87,7 @@ export class ModelViewer {
 
   constructor(host: HTMLElement) {
     this.host = host;
-    this.renderer = new WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'default' });
+    this.renderer = new WebGLRenderer({ antialias: true, alpha: true, stencil: true, powerPreference: 'default' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.localClippingEnabled = true;
     host.appendChild(this.renderer.domElement);
@@ -97,6 +99,8 @@ export class ModelViewer {
     const key = new DirectionalLight(0xffffff, 1.6); key.position.set(60, -80, 90);
     const fill = new DirectionalLight(0xffffff, 0.6); fill.position.set(-70, 60, -40);
     this.scene.add(key, fill, this.marks);
+    this.cap = new SectionCap(this.plane);
+    this.scene.add(this.cap.group);
     const el = this.renderer.domElement;
     el.addEventListener('pointerdown', (e) => this.down.set(e.clientX, e.clientY));
     el.addEventListener('pointerup', (e) => this.onPointerUp(e));
@@ -123,8 +127,9 @@ export class ModelViewer {
     const model = gltf.scene.getObjectByName('Model') ?? gltf.scene;
     const groups: PartGroup[] = [];
     for (const node of model.children) {
-      const ex = (node.userData ?? {}) as { family?: string; explode?: number; label?: string };
+      const ex = (node.userData ?? {}) as { family?: string; explode?: number; label?: string; path?: unknown };
       groups.push({ name: node.name, family: ex.family ?? node.name, explode: Number(ex.explode ?? 0), ...(ex.label ? { label: String(ex.label) } : {}),
+        ...(Array.isArray(ex.path) && ex.path.length ? { path: ex.path.map(String).slice(0, 64) } : {}),
         children: node.children.map((c) => c.name), colour: this.colourOf(node) });
     }
     this.setObject(gltf.scene, groups, model);
@@ -184,6 +189,7 @@ export class ModelViewer {
   }
 
   private clear(): void {
+    this.cap?.reset();
     if (this.root) {
       this.scene.remove(this.root);
       this.root.traverse((o) => {
@@ -323,6 +329,8 @@ export class ModelViewer {
     const p = sectionPlane(s.section.axis, s.section.position);
     this.plane.normal.set(...p.normal);
     this.plane.constant = s.section.on ? p.constant : 1e9;      // a plane far outside the model clips nothing
+    this.root?.updateMatrixWorld(true);
+    this.cap.update(this.root, s.section.on, Math.hypot(this.box.max[0] - this.box.min[0], this.box.max[1] - this.box.min[1], this.box.max[2] - this.box.min[2]));   // the filled cut face
     if (!s.measure) this.clearMarks();
     this.measuring = s.measure;
     this.hints = !!s.hints;

@@ -55,7 +55,7 @@ def test_a_coloured_step_keeps_its_colours_one_material_each_and_one_node_per_pa
     assert model["name"] == "Model" and len(model["children"]) == info["solids"] == 4                     # one node per part
     parts = [doc["nodes"][i] for i in model["children"]]
     assert [p["name"] for p in parts] == ["Part_1", "Part_2", "Part_3", "Part_4"]
-    assert all({k: v for k, v in p["extras"].items() if k != "label"} == {"family": p["name"], "explode": 0} for p in parts)
+    assert all({k: v for k, v in p["extras"].items() if k not in ("label", "path")} == {"family": p["name"], "explode": 0} for p in parts)
     labels = [p["extras"].get("label") for p in parts]                                                     # the STEP's component names
     assert [next(x for x in ("pcb", "chip", "plain", "pins") if lab and x in lab) for lab in labels] == ["pcb", "chip", "plain", "pins"]
     prims = [doc["meshes"][p["mesh"]]["primitives"] for p in parts]
@@ -81,7 +81,7 @@ def test_a_step_without_colours_gives_exactly_the_earlier_glb(tmp_path):
 def test_a_failing_colour_reader_falls_back_to_the_view_without_colours(tmp_path, monkeypatch, caplog):
     src = _coloured(tmp_path / "c.step")
     step_glb._convert_plain(str(src), str(tmp_path / "plain.glb"))
-    monkeypatch.setattr(step_glb, "coloured_solids", lambda p: (_ for _ in ()).throw(RuntimeError("no XCAF here")))
+    monkeypatch.setattr(step_glb, "coloured_solids", lambda p, **kw: (_ for _ in ()).throw(RuntimeError("no XCAF here")))
     step_glb.convert_in_process(str(src), str(tmp_path / "out.glb"))
     assert (tmp_path / "out.glb").read_bytes() == (tmp_path / "plain.glb").read_bytes()
     assert "STEP colours not read" in caplog.text
@@ -98,7 +98,7 @@ def test_colour_names_are_found_across_read_chunks(tmp_path):
 def test_the_child_process_and_the_v2_cache(tmp_path):
     src = _coloured(tmp_path / "c.step")
     data = step_glb.glb_for_step(src, "m1", tmp_path / "cache")
-    cached = (tmp_path / "cache" / "m1.v3.glb").read_bytes()
+    cached = (tmp_path / "cache" / ("m1.%s.glb" % step_glb.VERSION)).read_bytes()
     # the cache keeps the component names; a caller gets them only when it asks
     assert step_glb.glb_for_step(src, "m1", tmp_path / "cache", labels=True) == cached
     assert b'"label"' in cached and b'"label"' not in data
@@ -228,7 +228,7 @@ def test_a_step_that_references_another_file_never_reaches_the_colour_reader(tmp
     assert others, "the writer did not produce the referenced file"
     assert b"DOCUMENT_FILE" in main.read_bytes()
     called = []
-    monkeypatch.setattr(step_glb, "coloured_solids", lambda p: called.append(p) or None)
+    monkeypatch.setattr(step_glb, "coloured_solids", lambda p, **kw: called.append(p) or None)
     try:
         info = step_glb.convert_in_process(str(main), str(tmp_path / "out.glb"))
     except Exception:                                                    # noqa: BLE001 - the main file alone has no geometry: the plain
@@ -278,6 +278,7 @@ def test_the_view_is_handed_out_without_names_unless_asked(tmp_path):
     a, b = _glb(named), _glb(plain)
     for n in a["nodes"]:
         n.get("extras", {}).pop("label", None)
+        n.get("extras", {}).pop("path", None)
     assert a == b and step_glb.without_labels(plain) is plain                                                # nothing else changes
     assert named[-1000:] == plain[-1000:]                                                                   # the binary chunk
 

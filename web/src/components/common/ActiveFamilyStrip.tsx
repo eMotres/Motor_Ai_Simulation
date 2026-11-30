@@ -12,7 +12,7 @@ import { useMotorStore } from '../../stores/motorStore';
 import { useUIStore } from '../../stores/uiStore';
 import { useTabContextStore } from '../../stores/tabContextStore';
 import { stripContextFor } from '../../lib/stripContext';
-import { askTake } from '../../lib/takes';
+import { askTake, openTakeReportIfHeld } from '../../lib/takes';
 import TabContextStrip from './TabContextStrip';
 import { pageVisible } from '../../lib/pageVisible';
 import {
@@ -595,6 +595,7 @@ const ActiveFamilyStrip: React.FC = () => {
       // name, or it 404s and the fresh run's numbers are silently lost
       // (measured: exactly that happened on the first renamed save).
       const rj = await r.json().catch(() => ({} as any));
+      openTakeReportIfHeld();      // a saved point of a TAKEN motor sits in the holder's copy: the report offers *Save into the motor* (the catalogue stays as it was until then)
       // A successful save is the strongest possible statement that the panel's
       // settings ARE this die's settings — remember them, so loading any duty
       // of this die later restores the user's own mesh, not a stray snapshot.

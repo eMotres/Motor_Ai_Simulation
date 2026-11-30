@@ -23,7 +23,7 @@ import SpectrumEditor from './components/SpectrumEditor';
 import MotorPanel, { type SavedRefLite } from './components/MotorPanel';
 import SavedPanel from './components/SavedPanel';
 import StageEditor from './components/StageEditor';
-import { EditorFromRequestError, editorFromRequest, responseToShow } from './saved';
+import { EditorFromRequestError, editorFromRequest, parseDeepLink, responseToShow } from './saved';
 import { Lbl, StateChip } from './components/parts';
 
 const TABS = ['point', 'spectrum', 'assembly', 'motor'] as const;
@@ -44,6 +44,7 @@ export default function GearsPage() {
   const [busy, setBusy] = useState(false);
   const abort = useRef<AbortController | null>(null);
   const [openRecord_, setOpenRecord] = useState<SavedRefLite | null>(null);
+  const link = useMemo(() => parseDeepLink(window.location.search), []);                  // /gears?box=<id>&project=<scope>: opens that record once
 
   useEffect(() => {
     const ctl = new AbortController();
@@ -129,7 +130,7 @@ export default function GearsPage() {
       )}
       <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', lg: 'minmax(460px, 5fr) 6fr' }, alignItems: 'start' }}>
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5, minWidth: 0 }}>
-          <SavedPanel name={state.name} onName={(name) => setState({ ...state, name })} buildSave={buildSave} onOpen={openRecord} onRef={setOpenRecord} />
+          <SavedPanel name={state.name} onName={(name) => setState({ ...state, name })} buildSave={buildSave} onOpen={openRecord} onRef={setOpenRecord} link={link} />
           <OperatingEditor state={state} onChange={setState} errors={fieldErrors} catalogues={catalogues} />
           <StageEditor state={state} onChange={setState} errors={fieldErrors} catalogues={catalogues} />
         </Box>

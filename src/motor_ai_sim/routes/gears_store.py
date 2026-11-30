@@ -1,6 +1,7 @@
 """Saved gearbox records - /api/gears/boxes (stage 3 of the gear module; staff only).
 
     GET    /api/gears/boxes?project=&state=active|archived|all    summaries (a damaged file is listed under "unreadable")
+    GET    /api/gears/boxes/index?state=active|archived|all       every scope at once: items (+ scope, project_title, stages, ratio), scopes, unreadable
     POST   /api/gears/boxes?project=                              create: {"name", "request", "response"?}
     GET    /api/gears/boxes/{id}?project=                         the full record with "flags" and "response_stale"
     PUT    /api/gears/boxes/{id}?project=                         update: {"version", "name"?, "request"?, "response"?}
@@ -62,6 +63,25 @@ def _object(body: Any) -> Dict[str, Any]:
 def list_boxes(project: Optional[str] = Query(None), state: str = Query("active"),
                _staff: Dict[str, Any] = Depends(require_staff)):
     return _guard(lambda: store.list_records(project, state))
+
+
+def _project_title(scope: str) -> Optional[str]:
+    """The title the project registry gives a project id (``None`` for the workspace scope or an id the registry does not know)."""
+    if scope == store.WORKSPACE_SCOPE:
+        return None
+    from motor_ai_sim.development import store as _projects
+    p = _projects.get_project(scope)
+    t = (p or {}).get("title") or (p or {}).get("name")
+    if isinstance(t, dict):
+        t = t.get("en") or next((v for v in t.values() if isinstance(v, str) and v), None)
+    return str(t) if t else None
+
+
+# declared BEFORE ``/{rid}``: "index" is not a record id
+@router.get("/index")
+def index_boxes(state: str = Query("active"), _staff: Dict[str, Any] = Depends(require_staff)):
+    """Every saved gearbox of every scope with its project title, the scopes with their counts, and what could not be read (read only; the same gate as the list)."""
+    return _guard(lambda: store.index(state, _project_title))
 
 
 @router.post("")

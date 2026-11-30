@@ -2,7 +2,7 @@
 // Routes: POST template | evaluate | assembly | pose, GET catalogues.  Every POST answers the core's schema-v1 record;
 // a refused body answers 422 {"detail":{"error":"validation","errors":[{path,code,message}]}}, path being an RFC 6901 pointer.
 import type { DrivetrainRequest, DrivetrainResponse } from './drivetrain';
-import type { BoxList, BoxRecord, CataloguesAnswer, FieldError, GearboxResponse, PlainBody, RequestRecord } from './types';
+import type { BoxIndex, BoxList, BoxRecord, CataloguesAnswer, FieldError, GearboxResponse, PlainBody, RequestRecord } from './types';
 
 const API = (import.meta.env?.VITE_API_URL ?? 'http://localhost:8001') as string;
 const BASE = `${String(API).replace(/\/$/, '')}/api/gears`;
@@ -69,6 +69,8 @@ const q = (project: string | null | undefined, extra: Record<string, string | nu
 
 /** Saved gearbox records (/api/gears/boxes).  `project` is the scope: blank is the workspace. */
 export const boxesApi = {
+  /** every saved gearbox of every scope (project titles, stage summaries, ratio) */
+  index: (state: 'active' | 'archived' | 'all' = 'all', signal?: AbortSignal) => call<BoxIndex>('GET', `/boxes/index${q(null, { state })}`, undefined, signal),
   list: (project: string | null, state: 'active' | 'archived' | 'all' = 'all', signal?: AbortSignal) =>
     call<BoxList>('GET', `/boxes${q(project, { state })}`, undefined, signal),
   get: (project: string | null, id: string, signal?: AbortSignal) => call<BoxRecord>('GET', `/boxes/${encodeURIComponent(id)}${q(project)}`, undefined, signal),

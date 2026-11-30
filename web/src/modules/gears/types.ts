@@ -92,4 +92,10 @@ export interface BoxSummary {
   author: string; updated_by: string; core_version: string | null; request_hash: string | null; flags: string[]; response_stale: boolean; has_response: boolean;
 }
 export interface BoxList { scope: string; items: BoxSummary[]; unreadable: Array<{ file: string; error: string }> }
+/** One stage of a saved request as a list row shows it (the index route). */
+export interface BoxStageSummary { name: string | null; kind: string | null; z: Record<string, number>; module_mm: number | null }
+export interface BoxIndexItem extends BoxSummary { project_title: string | null; stages: BoxStageSummary[]; ratio: number | null }
+export interface BoxScopeRow { scope: string; project_title: string | null; active: number; archived: number; updated_at: string | null }
+/** GET /boxes/index: every saved gearbox of every scope. */
+export interface BoxIndex { items: BoxIndexItem[]; scopes: BoxScopeRow[]; unreadable: Array<{ scope?: string; file: string; error: string }> }
 export interface BoxRecord extends Omit<BoxSummary, 'has_response'> { request: RequestRecord; response: GearboxResponse | null }

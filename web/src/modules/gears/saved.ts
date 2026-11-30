@@ -1,5 +1,5 @@
 // Saved gearboxes: the pure logic of the save / open panel (web tests import this file).
-import type { BoxFlag, BoxList, BoxRecord, BoxSummary, PlainBin, PlainGear, PlainStage, RequestRecord, StageKind } from './types';
+import type { BoxFlag, BoxIndex, BoxIndexItem, BoxList, BoxRecord, BoxStageSummary, BoxSummary, PlainBin, PlainGear, PlainStage, RequestRecord, StageKind } from './types';
 import type { EditorState } from './plain';
 
 export const BOX_FLAGS: readonly BoxFlag[] = ['request_hash_mismatch', 'request_invalid', 'checksum_mismatch', 'core_stale', 'catalogue_changed'];
@@ -89,10 +89,80 @@ export function editorFromRequest(req: RequestRecord): EditorState {
 }
 
 export interface SavedRef { id: string; version: number; project: string; name: string }
-export const validateSavedRef = (raw: unknown): { ref: SavedRef | null; project: string; name: string; showArchived: boolean } | null => {
+
+// ── the gearbox picker (owner 2026-11-30: «выбирать коробки из списка или из проекта») ────────────────────────────────────────────────
+/** The selector's values: every project at once (the default), the workspace, or one project id. */
+export const ALL = '*';
+export const WORKSPACE_SCOPE = '_workspace';
+export const OTHER = '__other__';
+
+export interface ScopeOption { value: string; kind: 'all' | 'workspace' | 'project'; title: string | null; count: number }
+
+/** The selector's options: All projects, Workspace, then every scope that has gearboxes (active ones counted; one that holds only archived boxes still listed), by title then id.
+ *  `extra` = a project picked through "Other project..." that has no gearbox yet (it must be selectable to save into it). */
+export function scopeOptions(index: BoxIndex | null, extra: ReadonlyArray<{ id: string; title: string | null }> = []): ScopeOption[] {
+  const rows = new Map((index?.scopes ?? []).map((s) => [s.scope, s]));
+  const total = (index?.scopes ?? []).reduce((n, s) => n + s.active, 0);
+  const out: ScopeOption[] = [{ value: ALL, kind: 'all', title: null, count: total }, { value: WORKSPACE_SCOPE, kind: 'workspace', title: null, count: rows.get(WORKSPACE_SCOPE)?.active ?? 0 }];
+  const projects = [...rows.values()].filter((s) => s.scope !== WORKSPACE_SCOPE && s.active + s.archived > 0)
+    .map((s) => ({ value: s.scope, kind: 'project' as const, title: s.project_title, count: s.active }));
+  for (const e of extra) if (e.id && e.id !== WORKSPACE_SCOPE && !projects.some((p) => p.value === e.id)) projects.push({ value: e.id, kind: 'project', title: e.title, count: rows.get(e.id)?.active ?? 0 });
+  projects.sort((a, b) => (a.title ?? a.value).localeCompare(b.title ?? b.value));
+  return [...out, ...projects];
+}
+
+/** The rows of the table: the chosen scope (or all), the search (name, project, id, stages), archived ones only behind the toggle, newest first. */
+export function filterBoxes(items: readonly BoxIndexItem[], opts: { scope: string; search: string; showArchived: boolean }): BoxIndexItem[] {
+  const needle = opts.search.trim().toLowerCase();
+  const hay = (b: BoxIndexItem) => [b.name, b.project_title ?? '', b.scope === WORKSPACE_SCOPE ? 'workspace' : b.scope, b.id, ...b.stages.map(stageText)].join(' ').toLowerCase();
+  return items.filter((b) => (opts.scope === ALL || b.scope === opts.scope) && (opts.showArchived || b.state === 'active') && (!needle || hay(b).includes(needle)))
+    .sort((a, b) => (b.updated_at ?? '').localeCompare(a.updated_at ?? ''));
+}
+
+/** "spur_pair 20/60 m1" or "planetary sun 20 planet 15 ring 50 m1": what a row says about a stage. */
+export function stageText(s: BoxStageSummary): string {
+  const z = Object.entries(s.z ?? {}).map(([role, n]) => (s.kind && /pair/.test(s.kind) ? String(n) : `${role} ${n}`));
+  const teeth = s.kind && /pair/.test(s.kind) ? z.join('/') : z.join(' ');
+  return [s.kind ?? '', teeth, s.module_mm != null ? `m${s.module_mm}` : ''].filter(Boolean).join(' ');
+}
+
+export const ratioText = (r: number | null | undefined): string => (typeof r === 'number' && Number.isFinite(r) ? `${Math.round(r * 1000) / 1000}:1` : '');
+
+/** The scope a Save goes to: the one chosen in the selector; with "All projects" the open record's own scope; else the workspace.  `''` = the workspace (the API's blank project). */
+export function saveScope(sel: string, ref: Pick<SavedRef, 'project'> | null): string {
+  if (sel === ALL) return ref?.project ?? '';
+  return sel === WORKSPACE_SCOPE ? '' : sel;
+}
+
+/** A record's scope as the API wants it (`null` = the workspace). */
+export const apiScope = (scope: string): string | null => (!scope || scope === WORKSPACE_SCOPE ? null : scope);
+
+const BOX_ID = /^gb_[0-9a-f]{16}$/;
+const SCOPE_ID = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/;
+
+/** The deep link a person or an agent can be sent: /gears?box=<id>&project=<scope> (the workspace has no project parameter). */
+export function deepLink(id: string, scope: string): string {
+  const p = new URLSearchParams({ box: id });
+  if (scope && scope !== WORKSPACE_SCOPE) p.set('project', scope);
+  return `/gears?${p.toString()}`;
+}
+
+/** The record a /gears URL names, or null (a malformed id or scope is ignored, never sent to the server). */
+export function parseDeepLink(search: string): { id: string; project: string } | null {
+  const p = new URLSearchParams(search);
+  const id = p.get('box') ?? '';
+  const project = p.get('project') ?? '';
+  if (!BOX_ID.test(id) || (project && (!SCOPE_ID.test(project) || project.includes('..')))) return null;
+  return { id, project: project === WORKSPACE_SCOPE ? '' : project };
+}
+
+export interface SavedMemory { ref: SavedRef | null; project: string; name: string; showArchived: boolean; sel: string }
+export const validateSavedRef = (raw: unknown): SavedMemory | null => {
   const r = raw as Record<string, unknown> | null;
   if (!r || typeof r !== 'object') return null;
   const project = typeof r.project === 'string' ? r.project : '';
   const ref = r.ref && typeof r.ref === 'object' && typeof (r.ref as SavedRef).id === 'string' && typeof (r.ref as SavedRef).version === 'number' ? r.ref as SavedRef : null;
-  return { ref, project, name: typeof r.name === 'string' ? r.name : '', showArchived: r.showArchived === true };
+  // an older memory has no selector: a project typed then is the selection, the blank workspace of then becomes "All projects" (the new default)
+  const sel = typeof r.sel === 'string' && (r.sel === ALL || r.sel === WORKSPACE_SCOPE || SCOPE_ID.test(r.sel)) ? r.sel : project && SCOPE_ID.test(project) ? project : ALL;
+  return { ref, project, name: typeof r.name === 'string' ? r.name : '', showArchived: r.showArchived === true, sel };
 };

@@ -231,6 +231,13 @@ export function installFetchAuth(): void {
         }
       }
     } catch { /* a notice must never break a request */ }
+    // A result the server did NOT store because of the take rule (X-Not-Recorded): say it, one visible line (components/common/NotRecordedNotice)
+    try {
+      const nr = res.headers.get('x-not-recorded');
+      if (nr && isApiUrl(String(res.url || url))) {
+        window.dispatchEvent(new CustomEvent('result-not-recorded', { detail: { code: nr, holder: res.headers.get('x-not-recorded-holder') ?? '' } }));
+      }
+    } catch { /* a notice must never break a request */ }
     // A call the server's role gate REFUSED must never fail silently: say why,
     // in one line (components/common/RefusedNotice).  Only the gate's own body
     // ({detail, required_role, your_role}) counts - any other 401/403 is the

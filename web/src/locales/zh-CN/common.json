@@ -1109,5 +1109,9 @@
     "replace": "替换我的工作并领用",
     "held": "已领用",
     "release": "释放"
+  },
+  "notRecorded": {
+    "take_required": "结果未保存:请先领用该电机",
+    "held_by": "结果未保存:该电机已被 {holder} 领用"
   }
 }

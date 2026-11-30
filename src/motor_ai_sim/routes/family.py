@@ -5857,11 +5857,13 @@ def sync_active_die_geometry(saved_geo: dict,
     # catalogue and another account holds the die (or a take is required and nobody holds it) the live machine stays as edited and the die is NOT written.
     if _WS.is_verified_admin_request() or not _ws_layering():
         from motor_ai_sim import takes as _tk
-        _why = _tk.system_write_refusal(die, None)
-        if _why:
-            log.warning("family: die sync of '%s' skipped: %s", die, _why)
+        _info = _tk.system_write_refusal_info(die, None)
+        if _info:
+            log.warning("family: die sync of '%s' skipped: %s", die, _info["message"])
             if isinstance(report, dict):
-                report.setdefault("take_refused", _why)
+                report.setdefault("take_refused", ("%s %s" % (_info["code"], _info.get("holder") or "")).strip())
+            from motor_ai_sim import run_recording as _rr
+            _rr.note_not_recorded({**_info, "message": _info["message"].replace("Result not stored", "Die not updated")})
             return None
     geo = {k: v for k, v in dict(saved_geo or {}).items() if v is not None}
     if not geo:

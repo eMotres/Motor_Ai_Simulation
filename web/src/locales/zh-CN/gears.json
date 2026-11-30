@@ -476,5 +476,30 @@
       "author": "作者",
       "state": ""
     }
+  },
+  "construction": {
+    "title": "结构",
+    "tip": "由减速箱请求生成的行星架板、销、轴承、壳体和轴。标记为“推导”的零件含有请求未给出的值,规则见提示。",
+    "group": {
+      "bearings": "轴承",
+      "carriers": "行星架",
+      "housing": "壳体",
+      "shafts": "轴"
+    },
+    "envelope": "外形:直径 {od} mm × 长 {length} mm",
+    "massOne": "{kg} kg",
+    "derived": "推导",
+    "total": "结构合计(包络体积×钢)",
+    "col": {
+      "name": "零件",
+      "dims": "尺寸,mm",
+      "count": "件数",
+      "mass": "质量"
+    },
+    "flag": {
+      "exceeds_stage_gap": "板厚超过级间距",
+      "topology_shafts_not_modelled": "此传动布局的轴未绘制",
+      "flange_wider_than_ring_blank": "法兰比齿圈毛坯宽"
+    }
   }
 }

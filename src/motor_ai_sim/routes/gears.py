@@ -25,7 +25,7 @@ from fastapi import APIRouter, Body, Depends, Header, HTTPException
 
 from motor_ai_sim import auth as _auth
 from motor_ai_sim.gears import (DutyBin, DutySpectrum, FieldValidationError, GearBearingSpec, GearSpec, GearboxRequest,
-                                PairStageSpec, PlanetaryStageSpec, list_bearing_catalogue,
+                                CarrierSpec, KeyOrSplineSpec, PairStageSpec, PlanetPinSpec, PlanetaryStageSpec, RingRimFixationSpec, ShaftSectionSpec, list_bearing_catalogue,
                                 list_lubricant_catalogue, list_material_catalogue, list_preset_catalogue)
 
 log = logging.getLogger(__name__)
@@ -146,6 +146,11 @@ def _humanoid_default() -> Dict[str, Any]:
             "stages": [stage("s1", 40, 32, 104, 3, 10.), stage("s2", 38, 30, 98, 4, 12.)]}
 
 
+_PART_SLOTS = {"planet_pin": PlanetPinSpec, "carrier": CarrierSpec, "ring_rim_fixation": RingRimFixationSpec, "input_shaft_section": ShaftSectionSpec,
+               "output_shaft_section": ShaftSectionSpec, "key_or_spline_in": KeyOrSplineSpec, "key_or_spline_out": KeyOrSplineSpec,
+               "shaft1_section": ShaftSectionSpec, "shaft2_section": ShaftSectionSpec, "key_or_spline_1": KeyOrSplineSpec, "key_or_spline_2": KeyOrSplineSpec}
+
+
 def _build_stage(i: int, raw: Any):
     path = "/stages/" + str(i)
     if not isinstance(raw, dict):
@@ -183,6 +188,14 @@ def _build_stage(i: int, raw: Any):
                 data[slot] = GearBearingSpec.from_library(name)
             except (KeyError, ValueError) as exc:
                 raise FieldValidationError(path + "/bearings/" + slot, str(exc), "unknown_reference") from exc
+    for slot, cls in _PART_SLOTS.items():                                         # the construction fields (owner 2026-11-30): plain objects -> their spec classes
+        if isinstance(data.get(slot), dict):
+            try:
+                data[slot] = cls(**data[slot])
+            except FieldValidationError as exc:
+                raise FieldValidationError(path + "/" + slot + exc.path, exc.message, exc.code) from exc
+            except (TypeError, ValueError) as exc:
+                raise FieldValidationError(path + "/" + slot, str(exc)) from exc
     try:
         if kind in ("planetary", "compound_planetary"):
             if kind == "compound_planetary" and "planet2" not in gears:

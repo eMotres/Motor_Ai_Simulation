@@ -74,6 +74,7 @@ from .materials import (
     get_gear_material,
     list_gear_materials,
 )
+from .construction import ConstructionMember, build_construction
 from .outline import (
     AssemblyDescription,
     AssemblyPoseMember,
@@ -225,6 +226,7 @@ __all__ = [
 
 from .api import GearboxRequest, GearboxResponse
 from .schema import SCHEMA_VERSION, decode_record
+__all__ += ["ConstructionMember", "build_construction"]
 __all__ += ["GearboxRequest", "GearboxResponse", "SCHEMA_VERSION", "decode_record"]
 
 from .peaks import StaticStrengthLimits, PeakMemberResult, rate_peak_member

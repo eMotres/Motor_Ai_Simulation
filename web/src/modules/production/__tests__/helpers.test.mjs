@@ -604,3 +604,12 @@ t('certification documents: the Documents list leaves them out, the tab groups t
   assert.deepEqual(H.visibleProductionTabs(['documents', 'certification', 'tests'], 'viewer', 0), ['documents', 'tests']);
   assert.deepEqual(H.visibleProductionTabs(['documents', 'certification', 'tests'], 'oem', 0), ['documents', 'certification', 'tests']);
 });
+
+test('currentPdfDrawings: only the part\'s current PDFs, never a superseded or another kind', () => {
+  const d = [{ file_id: 'a', name: 'p.pdf', kind: 'pdf' }, { file_id: 'b', name: 'p.png', kind: 'png' }, { file_id: 'c', name: 'old.pdf', kind: 'pdf' },
+    { file_id: 'd', name: '[superseded] x.pdf', kind: 'pdf' }];
+  const docs = [{ file_id: 'c', name: 'old.pdf', status: 'superseded' }];
+  assert.deepEqual(H.currentPdfDrawings(d, docs).map((x) => x.file_id), ['a']);
+  assert.deepEqual(H.currentPdfDrawings([{ file_id: 'b', name: 'p.png', kind: 'png' }], []), []);       // no PDF: nothing new
+  assert.deepEqual(H.currentPdfDrawings(d).map((x) => x.file_id), ['a', 'c']);
+});

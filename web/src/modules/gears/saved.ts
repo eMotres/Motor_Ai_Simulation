@@ -36,6 +36,19 @@ export class EditorFromRequestError extends Error {
 const num = (v: unknown, fallback: number): number => (typeof v === 'number' && Number.isFinite(v) ? v : fallback);
 const KINDS: Record<string, StageKind> = { planetary: 'planetary', compound_planetary: 'compound_planetary', spur_pair: 'pair' };
 
+const META = new Set(['schema_version', 'schema_type', 'metric_availability']);
+/** A canonical record value as a plain request value: the schema bookkeeping (version, type, availability) is dropped at every depth, nothing else. */
+export function plainOf(v: unknown): unknown {
+  if (Array.isArray(v)) return v.map(plainOf);
+  if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v as Record<string, unknown>).filter(([k]) => !META.has(k)).map(([k, x]) => [k, plainOf(x)]));
+  return v;
+}
+const GEAR_EDITED = new Set(['z', 'm_n_mm', 'b_mm', 'x', 'beta_deg', 'tooth_thickness_allowance_mm', 'material_name']);
+const STAGE_EDITED = new Set(['kind', 'name', 'stage_id', 'sun', 'planet', 'planet2', 'ring', 'gear1', 'gear2', 'n_planets', 'fixed_member',
+  'f_ma_um', 'sun_planet_f_ma_um', 'planet_ring_f_ma_um', 'f_sh_um', 'sun_planet_f_sh_um', 'planet_ring_f_sh_um', 'planet_bearing', 'input_bearing', 'output_bearing',
+  'bearing_1a', 'bearing_1b', 'bearing_2a', 'bearing_2b', ...META]);
+const TOP_KEPT = ['housing_area_m2', 'h_conv_W_m2K', 'input_shaft_mm', 'output_shaft_mm'] as const;
+
 function plainGear(path: string, g: unknown): PlainGear {
   const r = g as Record<string, unknown> | null;
   if (!r || typeof r.z !== 'number' || typeof r.m_n_mm !== 'number' || typeof r.b_mm !== 'number') throw new EditorFromRequestError(path, 'gear is incomplete');
@@ -44,6 +57,8 @@ function plainGear(path: string, g: unknown): PlainGear {
   if (typeof r.beta_deg === 'number' && r.beta_deg !== 0) out.beta_deg = r.beta_deg;
   if (typeof r.tooth_thickness_allowance_mm === 'number') out.tooth_thickness_allowance_mm = r.tooth_thickness_allowance_mm;
   if (typeof r.material_name === 'string') out.material_name = r.material_name;
+  const extra = plainOf(Object.fromEntries(Object.entries(r).filter(([k]) => !GEAR_EDITED.has(k)))) as Record<string, unknown>;
+  if (Object.keys(extra).length) out.extra = extra;                                    // hand, alpha_n_deg, ha_star, relief, accuracy ... : not edited here, kept
   return out;
 }
 
@@ -63,11 +78,16 @@ export function editorFromRequest(req: RequestRecord): EditorState {
     const gears: PlainStage['gears'] = {};
     for (const role of roles) gears[role as keyof PlainStage['gears']] = plainGear(`${path}/${role}`, s[role]);
     const bearings: Record<string, string> = {};
+    const rawBearings: NonNullable<PlainStage['rawBearings']> = {};
     for (const slot of SLOTS) {
       const b = s[slot] as Record<string, unknown> | null | undefined;
-      if (b && typeof b === 'object') bearings[slot] = String(b.card_name ?? b.name ?? '');
+      if (b && typeof b === 'object') {
+        bearings[slot] = String(b.card_name ?? b.name ?? '');
+        if (typeof b.card_name !== 'string' || !b.card_name) rawBearings[slot] = { as: bearings[slot], spec: plainOf(b) as Record<string, unknown> };   // not a catalogue card: kept as saved
+      }
     }
-    const stage: PlainStage = { uid: String(s.stage_id), kind, name: String(s.name), gears, bearings };
+    const extra = plainOf(Object.fromEntries(Object.entries(s).filter(([k]) => !STAGE_EDITED.has(k)))) as Record<string, unknown>;
+    const stage: PlainStage = { uid: String(s.stage_id), kind, name: String(s.name), gears, bearings, ...(Object.keys(extra).length ? { extra } : {}), ...(Object.keys(rawBearings).length ? { rawBearings } : {}) };
     if (kind !== 'pair') { stage.n_planets = num(s.n_planets, 3); stage.fixed_member = String(s.fixed_member ?? 'ring'); }
     for (const k of ['f_ma_um', 'sun_planet_f_ma_um', 'planet_ring_f_ma_um', 'f_sh_um', 'sun_planet_f_sh_um', 'planet_ring_f_sh_um'] as const) {   // the optional misalignment / deflection inputs ride along (absent stays absent)
       const v = s[k];
@@ -79,7 +99,9 @@ export function editorFromRequest(req: RequestRecord): EditorState {
   const bins: PlainBin[] = Array.isArray(sp?.bins)
     ? (sp!.bins as Array<Record<string, unknown>>).map((b) => ({ torque_out_Nm: num(b.torque_out_Nm, 0), speed_out_rpm: num(b.speed_out_rpm, 0), duration_h: num(b.duration_h, 1), ambient_temp_C: num(b.ambient_temp_C, 25), label: String(b.label ?? '') }))
     : [{ torque_out_Nm: 9.8, speed_out_rpm: 247, duration_h: 6000, ambient_temp_C: 25, label: '' }, { torque_out_Nm: 4.9, speed_out_rpm: 300, duration_h: 4000, ambient_temp_C: 25, label: '' }];
+  const topExtra = Object.fromEntries(TOP_KEPT.filter((k) => k in r).map((k) => [k, r[k]]));
   return {
+    ...(typeof r.request_id === 'string' && r.request_id ? { request_id: r.request_id } : {}), ...(Object.keys(topExtra).length ? { extra: topExtra } : {}),
     name: String(r.name ?? 'gearbox'), preset_name: String(r.preset_name ?? 'standard'),
     lubricant: typeof r.lubricant === 'string' ? r.lubricant : 'ROBOT_GREASE_NLGI1_PAO',
     input_speed_rpm: num(r.input_speed_rpm, 1000), torque_Nm: num(r.torque_Nm, 1), torque_at: r.torque_at === 'output' ? 'output' : 'input',

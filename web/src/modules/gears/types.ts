@@ -15,7 +15,9 @@ export type StageKind = 'planetary' | 'compound_planetary' | 'pair';
 export type GearRole = 'sun' | 'planet' | 'planet2' | 'ring' | 'gear1' | 'gear2';
 
 /** Plain gear fields (GearSpec); optional ones are left out of the body when blank. */
-export interface PlainGear { z: number; m_n_mm: number; b_mm: number; x?: number; beta_deg?: number; tooth_thickness_allowance_mm?: number; material_name?: string }
+export interface PlainGear { z: number; m_n_mm: number; b_mm: number; x?: number; beta_deg?: number; tooth_thickness_allowance_mm?: number; material_name?: string;
+  /** every other GearSpec field of an opened record (hand, alpha_n_deg, ha_star, relief, accuracy, ...): the editor does not edit them and sends them back unchanged */
+  extra?: Record<string, unknown> }
 export interface PlainStage {
   uid: string;                  // becomes the stable stage_id
   kind: StageKind;
@@ -32,12 +34,18 @@ export interface PlainStage {
   planet_ring_f_sh_um?: number;
   gears: Partial<Record<GearRole, PlainGear>>;
   bearings: Record<string, string>;
+  /** every other stage field of an opened record (planet_pin, carrier, ring_rim_fixation, shaft sections, key_or_spline_*, n_bearings_per_planet, spans, loads, ...): kept and sent back unchanged;
+   *  the Construction block of the editor edits some of them */
+  extra?: Record<string, unknown>;
+  /** a bearing of an opened record that is not a catalogue card: sent back as it was while its name is unchanged */
+  rawBearings?: Record<string, { as: string; spec: Record<string, unknown> }>;
 }
 export interface PlainBin { torque_out_Nm: number; speed_out_rpm: number; duration_h: number; ambient_temp_C: number; label: string }
 export interface PlainBody {
   operation?: Operation; request_id?: string; name?: string; lubricant?: string; preset_name?: string;
   input_speed_rpm?: number; torque_Nm?: number; torque_at?: 'input' | 'output'; power_direction?: 'forward' | 'reverse';
-  temp_C?: number; input_angle_deg?: number; outline_stride?: number; outline_once?: boolean;
+  temp_C?: number; input_angle_deg?: number;
+  housing_area_m2?: number | null; h_conv_W_m2K?: number; input_shaft_mm?: number; output_shaft_mm?: number; outline_stride?: number; outline_once?: boolean;
   stages?: Array<Record<string, unknown>>;
   spectrum?: { bins: PlainBin[]; peak_torque_out_Nm?: number; peak_events?: number; peak_speed_out_rpm?: number };
 }

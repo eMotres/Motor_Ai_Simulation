@@ -198,3 +198,18 @@ def test_a_planetary_stage_followed_by_a_pair_stage_has_a_hub_to_the_pairs_first
     hub = next(m for m in asm.construction if m.role == "carrier_hub")
     g1 = next(m for m in asm.members if m.role == "gear1")
     assert math.isclose(hub.center_mm[2] + hub.dims_mm["length"], g1.center_mm[2])
+
+
+def test_what_the_editor_sends_back_rebuilds_the_saved_request_exactly():
+    """Open -> Build / Save round trip (the web fixtures: a record with every construction field, a non-library bearing, a gear field the editor has no input for, a foreign
+    request id, shaft diameters): the plain body the page sends is turned by the template route into the SAME canonical request, so its hash is unchanged."""
+    import json
+    from pathlib import Path
+    from motor_ai_sim.gears import request_hash
+    from motor_ai_sim.routes.gears import build_template
+    fx = Path(__file__).resolve().parents[1] / "web" / "src" / "modules" / "gears" / "__tests__" / "fixtures"
+    saved = json.loads((fx / "rich_request.json").read_text(encoding="utf-8"))
+    sent = json.loads((fx / "rich_plain.json").read_text(encoding="utf-8"))
+    back = build_template(sent)
+    assert back == saved
+    assert request_hash(GearboxRequest.from_dict(back)) == request_hash(GearboxRequest.from_dict(saved))

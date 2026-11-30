@@ -196,3 +196,50 @@ t('the index call asks /boxes/index with the state', async () => {
     assert.equal(calls[0].init?.method ?? 'GET', 'GET');
   });
 });
+
+// ── the round trip (owner 2026-11-30): Open -> Build / Save sends back every request field the editor does not edit ───────────────────────────
+const rich = fx('rich_request');
+const richPlain = fx('rich_plain');                                   // what the page sent for it, checked against the template route in tests/test_gears_construction.py
+
+t('open -> send keeps every stage, gear and top-level field the editor does not edit (stripped of schema bookkeeping only)', () => {
+  const state = S.editorFromRequest(rich);
+  const body = P.toPlainBody(state, rich.operation);
+  assert.deepEqual(body, richPlain);
+  const s1 = body.stages[0];
+  for (const k of ['planet_pin', 'carrier', 'ring_rim_fixation', 'input_shaft_section', 'output_shaft_section', 'n_bearings_per_planet', 'planet_bearing_spacing_mm', 'input_external_radial_N', 'carrier_mass_kg']) assert.ok(k in s1, k);
+  assert.equal(s1.carrier.plate_thickness_mm, 1.5);
+  assert.equal(s1.planet_pin.diameter_mm, 8);
+  assert.equal(s1.gears.sun.hand, 'left');                             // a gear field the editor has no input for
+  assert.equal(body.input_shaft_mm, 11); assert.equal(body.output_shaft_mm, 22); assert.equal(body.housing_area_m2, 0.02); assert.equal(body.h_conv_W_m2K, 17);
+  assert.equal(body.request_id, 'from_somewhere_else');                // the hash covers the request id
+  const text = JSON.stringify(body);
+  assert.ok(!/schema_version|schema_type|metric_availability/.test(text), 'no schema bookkeeping goes back');
+});
+
+t('a bearing that is not a catalogue card goes back as saved while its name is unchanged; a changed name goes by name', () => {
+  const state = S.editorFromRequest(rich);
+  const st = state.stages[0];
+  assert.equal(st.rawBearings.input_bearing.as, 'inline one');
+  assert.equal(P.toPlainBody(state, 'point').stages[0].input_bearing.D_mm, 15);          // the full object
+  assert.ok(!('input_bearing' in P.toPlainBody(state, 'point').stages[0].bearings));
+  assert.equal(P.toPlainBody(state, 'point').stages[0].bearings.planet_bearing, '618/8-2Z');    // a library card goes by name, as before
+  const changed = { ...state, stages: [{ ...st, bearings: { ...st.bearings, input_bearing: '618/8-2Z' } }, ...state.stages.slice(1)] };
+  const b = P.toPlainBody(changed, 'point').stages[0];
+  assert.equal(b.bearings.input_bearing, '618/8-2Z'); assert.ok(!('input_bearing' in b));
+});
+
+t('editing one gear field changes that field only', () => {
+  const state = S.editorFromRequest(rich);
+  const edited = { ...state, stages: [{ ...state.stages[0], gears: { ...state.stages[0].gears, sun: { ...state.stages[0].gears.sun, z: 24 } } }, ...state.stages.slice(1)] };
+  const a = P.toPlainBody(state, 'point').stages[0].gears.sun, b = P.toPlainBody(edited, 'point').stages[0].gears.sun;
+  assert.equal(b.z, 24);
+  assert.deepEqual({ ...b, z: 22 }, a);
+});
+
+t('a state remembered before the round trip (no extras) still sends what it always sent', () => {
+  const old = { name: 'n', preset_name: 'standard', lubricant: 'L', input_speed_rpm: 1, torque_Nm: 1, torque_at: 'input', power_direction: 'forward', temp_C: 70,
+    stages: [{ uid: 's', kind: 'pair', name: 'p', gears: { gear1: { z: 20, m_n_mm: 1, b_mm: 10 }, gear2: { z: 40, m_n_mm: 1, b_mm: 10 } }, bearings: {} }], spectrum: { bins: [], peak_torque_out_Nm: 0, peak_events: 1, peak_speed_out_rpm: 0 } };
+  const body = P.toPlainBody(old, 'point');
+  assert.equal(body.request_id, 'gears_page');
+  assert.deepEqual(Object.keys(body.stages[0]).sort(), ['bearings', 'gears', 'kind', 'name', 'stage_id']);
+});

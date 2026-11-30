@@ -6,6 +6,10 @@ export interface EditorState {
   name: string; preset_name: string; lubricant: string;
   input_speed_rpm: number; torque_Nm: number; torque_at: 'input' | 'output'; power_direction: 'forward' | 'reverse'; temp_C: number;
   stages: PlainStage[]; spectrum: SpectrumState;
+  /** the request id of an opened record (the hash covers it); absent = the page's own */
+  request_id?: string;
+  /** the top-level request fields the editor does not edit (housing_area_m2, h_conv_W_m2K, input_shaft_mm, output_shaft_mm) of an opened record, sent back unchanged */
+  extra?: Record<string, unknown>;
 }
 
 export const ROLES: Record<StageKind, GearRole[]> = {
@@ -79,15 +83,19 @@ export function humanoidJoint(): EditorState {
 }
 
 const stageBody = (s: PlainStage): Record<string, unknown> => {
-  const out: Record<string, unknown> = { kind: s.kind, name: s.name, stage_id: s.uid, gears: {}, bearings: {} };
+  const out: Record<string, unknown> = { ...(s.extra ?? {}), kind: s.kind, name: s.name, stage_id: s.uid, gears: {}, bearings: {} };
   for (const role of ROLES[s.kind]) {
     const g = s.gears[role];
     if (!g) continue;
     const clean: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(g)) if (v !== undefined && v !== '' && !(typeof v === 'number' && Number.isNaN(v))) clean[k] = v;
+    for (const [k, v] of Object.entries({ ...(g.extra ?? {}), ...g, extra: undefined })) if (v !== undefined && v !== '' && !(typeof v === 'number' && Number.isNaN(v))) clean[k] = v;
     (out.gears as Record<string, unknown>)[role] = clean;
   }
-  for (const slot of BEARING_SLOTS[s.kind]) if (s.bearings[slot]) (out.bearings as Record<string, string>)[slot] = s.bearings[slot];
+  for (const slot of BEARING_SLOTS[s.kind]) {
+    const raw = s.rawBearings?.[slot];
+    if (raw && s.bearings[slot] === raw.as) out[slot] = raw.spec;                       // not a catalogue card and not changed: exactly as it was saved
+    else if (s.bearings[slot]) (out.bearings as Record<string, string>)[slot] = s.bearings[slot];
+  }
   if (s.kind !== 'pair') { out.n_planets = s.n_planets ?? 3; out.fixed_member = s.fixed_member ?? 'ring'; }
   for (const k of [...F_MA_KEYS[s.kind], ...F_SH_KEYS[s.kind]]) { const v = s[k]; if (typeof v === 'number' && Number.isFinite(v) && v >= 0) out[k] = v; }   // absent stays absent
   return out;
@@ -96,7 +104,7 @@ const stageBody = (s: PlainStage): Record<string, unknown> => {
 /** The plain body for /template.  `requestId` is stable per editor session so the request hash changes only with the inputs. */
 export function toPlainBody(state: EditorState, operation: Operation, extra: Partial<PlainBody> = {}): PlainBody {
   const body: PlainBody = {
-    operation, request_id: 'gears_page', name: state.name, lubricant: state.lubricant, preset_name: state.preset_name,
+    ...(state.extra ?? {}), operation, request_id: state.request_id ?? 'gears_page', name: state.name, lubricant: state.lubricant, preset_name: state.preset_name,
     input_speed_rpm: state.input_speed_rpm, torque_Nm: state.torque_Nm, torque_at: state.torque_at,
     power_direction: state.power_direction, temp_C: state.temp_C,
     stages: state.stages.map(stageBody), ...extra,

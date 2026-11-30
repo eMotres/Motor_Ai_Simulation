@@ -547,7 +547,7 @@ export interface OrderLine { part_id: string; position: number; name: { en: stri
 export interface OrderAttachment { doc_id: string; kind: 'invoice' | 'payment_proof' | 'other'; name: string; at: string; by: string }
 export interface NestingGroup { key: string; material: string; thickness_mm: number; width_mm: number; length_mm: number; gap_mm: number; utilisation: number; parts: number;
   files: { dxf: { name: string }; png: { name: string } } }
-export interface NestingState { status: 'queued' | 'running' | 'ready' | 'failed' | 'blocked'; groups: NestingGroup[]; held: Array<{ key: string; material: string; thickness_mm: number; reasons: string[] }>;
+export interface NestingState { key?: string | null; status: 'queued' | 'running' | 'ready' | 'failed' | 'blocked'; groups: NestingGroup[]; held: Array<{ key: string; material: string; thickness_mm: number; reasons: string[] }>;
   blocked: Array<{ part_id: string; name: string; code: string; message: string }>; failed: Array<{ key: string; code: string; message: string; material?: string | null; thickness_mm?: number | null }>; error: { code: string; message: string } | null }
 export interface NestingSettings { default_width_mm: number; sheet_width_mm: Record<string, number>; gap_mm: number; mirror: boolean }
 export interface OrderDetail extends Omit<OrderSummary, 'lines' | 'pieces' | 'categories' | 'files' | 'has_package'> {

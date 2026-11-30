@@ -1043,7 +1043,11 @@
       "bad_motors": "The number of motors must be a whole number above 0.",
       "bad_qty": "Every quantity must be a whole number above 0.",
       "bad_spares": "Spares must be a whole number, 0 or more."
-    }
+    },
+    "close": "Close",
+    "closeConfirm": "Discard the selection of {count} parts?",
+    "closeKeep": "Keep it",
+    "closeDiscard": "Discard"
   },
   "orders": {
     "tip": "The orders made from the BOM. A draft can be edited and deleted; ordering it writes the manufacturer, the date and the quantity into the ordering status; paid is a status mark only (nothing is paid here); a placed order is never deleted, only cancelled with a reason. Prices are visible only to those with the price right and are never in the files sent to the manufacturer.",

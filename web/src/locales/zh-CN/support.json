@@ -53,5 +53,46 @@
   "handoff": {
     "signUp": "注册并用这些数值创建规格书",
     "create": "用这些数值创建规格书"
+  },
+  "invoice": {
+    "attach": "附加发票（文件或照片）",
+    "attached": "发票：{name}",
+    "reading": "正在读取发票…",
+    "noRight": "发票和价格由生产的所有者、管理员以及被授予订单权限的制造商成员处理。您的账户在此不能设置价格。",
+    "failed": "无法读取发票：{reason}",
+    "summary": "已读取发票：设置 {applied} 行，待核对 {asked} 行，未匹配 {unmatched} 行。",
+    "title": "发票 {date}",
+    "applied": "已写入 物料清单",
+    "asked": "未写入：请核对",
+    "unmatched": "未匹配到 物料清单（未写入任何内容）",
+    "readAs": "识别为",
+    "part": "零件",
+    "price": "单件价格",
+    "lead": "交期（天）",
+    "ordered": "下单日期",
+    "was": "原为 {price}",
+    "suggested": "可能是此零件：",
+    "fromInvoice": "发票行",
+    "apply": "应用",
+    "applying": "应用中…",
+    "appliedOne": "已应用",
+    "undo": "全部撤销",
+    "undone": "已撤销：恢复了 {n} 项更改。",
+    "undoSkipped": "{n} 个零件此后被修改过，保持原样。",
+    "paymentNote": "付款日期不会写入 物料清单（它保存在订单中），因此未写入。",
+    "reason": {
+      "review": "按名称匹配，而非零件号",
+      "ambiguous": "发票中有多行对应此零件",
+      "qty_mismatch": "数量不同（物料清单 {expected}，发票 {got}）",
+      "no_qty": "没有每台用量：价格无法换算",
+      "price_jump": "价格与当前价格相差超过 3 倍",
+      "currency_differs": "币种与 物料清单 行不同",
+      "no_match": "不在清单中",
+      "unknown_part": "不在清单中",
+      "nothing_to_apply": "没有价格或交期",
+      "unsupported_currency": "不支持该币种（仅限人民币、欧元、美元）",
+      "no_currency": "该行没有币种"
+    },
+    "days": "{n} 天"
   }
 }

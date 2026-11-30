@@ -412,6 +412,18 @@ export interface InvoiceProposal extends Omit<InvoiceProposalSummary, 'lines' | 
 /** `piece_price`: the invoice's price per piece (stored value derived); `unit_price`: the value to store as it is (per motor on the motor list) - never both */
 export interface InvoiceEdit { line_id: string; piece_price?: number | null; unit_price?: number | null; currency?: string; lead_time_days?: number | null; ordered_on?: string | null; part_id?: string }
 
+/** The assistant's invoice step (owner 2026-11-30): what was read, set and left; the lines of `questions` are NOT written until a person applies them. */
+export interface InvoiceAssistLine {
+  line_id: string; part_id: string; part: { name?: string; name_zh?: string; spec?: string }; source_text: string; match: 'part_number' | 'name';
+  piece_price: number | null; currency: string | null; lead_time_days: number | null; ordered_on: string | null; old_piece_price: number | null; old_currency: string | null;
+  qty_invoice: number | null; qty_expected: number | null; reason?: string;
+}
+export interface InvoiceAssistReport {
+  proposal_id: string; status: 'ready' | 'failed'; error: string | null; invoice_date: string | null;
+  applied: InvoiceAssistLine[]; questions: InvoiceAssistLine[]; unmatched: InvoiceUnmatched[]; payment_date_stored: false;
+}
+export interface InvoiceUndoResult { restored: Array<{ part_id: string; what: string }>; skipped: Array<{ part_id: string; what: string; reason: string }> }
+
 export interface Attachment { file_id: string; name: string }
 
 export interface Message {

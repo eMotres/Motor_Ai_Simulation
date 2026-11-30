@@ -593,6 +593,7 @@ def confirm(die: str, config: str, proposal_id: str, who: str, selection: Any, n
         for p in d.get("proposals", []):
             if p.get("id") != proposal_id:
                 continue
+            p.setdefault("undo", []).extend({**ch, "list": list_name} for ch in changes)       # what each confirm changed (old -> new): the one-command undo reads it
             for ln in p.get("lines", []):
                 if ln["line_id"] in checked:
                     ln["status"] = "applied"

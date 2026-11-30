@@ -12,13 +12,17 @@ export interface PartTreeProps {
   rowsMaxHeight?: number | string;
   defaultCollapsed?: boolean;
   /** optional header actions (a host opts in): show every part again, or show only the selected row (and what is inside it) */
-  actions?: { showAll: string; isolate: string; onShowAll: () => void; onIsolate: () => void; canIsolate: boolean };
+  actions?: { showAll: string; isolate: string; onShowAll: () => void; onIsolate: () => void; canIsolate: boolean; onIsolateRow?: (key: string) => void };
 }
 
 const PartTree: React.FC<PartTreeProps> = ({ nodes, hiddenKeys, onToggle, selectedKey, onSelect, title, style, rowsMaxHeight = 'calc(100vh - 120px)', defaultCollapsed = false, actions }) => {
   const { t } = useTranslation('geometry');
   const [collapsed, setCollapsed] = useState(defaultCollapsed);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  // a host that offers "only this" (production 3D tab) wants every name readable: wrapped, with the full name as the tooltip; the others keep one clipped line
+  const labelStyle: React.CSSProperties = actions
+    ? { flex: 1, minWidth: 0, color: 'var(--text-1)', fontSize: 11, whiteSpace: 'normal', overflowWrap: 'anywhere', lineHeight: 1.25 }
+    : { flex: 1, minWidth: 0, color: 'var(--text-1)', fontSize: 11, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' };
   const render = (rows: PartTreeProps['nodes'], depth: number, concealedByParent = false): React.ReactNode => rows.map((node) => {
     const children = node.children ?? [];
     const hasChildren = children.length > 0;
@@ -31,8 +35,10 @@ const PartTree: React.FC<PartTreeProps> = ({ nodes, hiddenKeys, onToggle, select
         {hasChildren ? <button type="button" aria-label={t(open ? 'assemblyCollapse' : 'assemblyExpand')} onClick={() => setExpanded((s) => ({ ...s, [node.key]: !open }))}
           style={{ width: 13, padding: 0, border: 0, background: 'none', color: 'var(--text-4)', fontSize: 9, cursor: 'pointer' }}>{open ? '▼' : '▶'}</button> : <span style={{ width: 13 }} />}
         {node.colour && <span aria-hidden="true" style={{ width: 8, height: 8, borderRadius: 2, background: node.colour, flex: '0 0 auto' }} />}
-        {onSelect && !absent ? <button type="button" onClick={() => onSelect(node.key)} style={{ flex: 1, minWidth: 0, padding: 0, border: 0, textAlign: 'left', color: 'var(--text-1)', background: 'none', fontSize: 11, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', cursor: 'pointer' }}>{node.label}</button>
-          : <span style={{ flex: 1, minWidth: 0, color: 'var(--text-1)', fontSize: 11, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{node.label}</span>}
+        {onSelect && !absent ? <button type="button" title={node.label} onClick={() => onSelect(node.key)} style={{ ...labelStyle, textAlign: 'left', padding: 0, border: 0, background: 'none', cursor: 'pointer' }}>{node.label}</button>
+          : <span title={node.label} style={labelStyle}>{node.label}</span>}
+        {actions?.onIsolateRow && !absent && <button type="button" data-testid="tree-only-row" title={actions.isolate} aria-label={`${actions.isolate}: ${node.label}`} onClick={() => actions.onIsolateRow!(node.key)}
+          style={{ width: 20, height: 20, display: 'grid', placeItems: 'center', padding: 0, border: 0, background: 'none', color: 'var(--text-3)', cursor: 'pointer', flex: '0 0 auto' }}><OnlyIcon /></button>}
         <button type="button" disabled={absent} aria-label={t(absent ? 'assemblyAbsent' : visible ? 'assemblyHide' : 'assemblyShow')} aria-pressed={visible} onClick={() => onToggle(node.key)}
           style={{ width: 20, height: 20, display:'grid', placeItems:'center', padding: 0, border: 0, background: 'none', color: visible ? 'var(--text-2)' : 'var(--text-4)', cursor: absent ? 'default' : 'pointer', opacity: absent ? .35 : 1 }}>
           {visible ? <EyeOn /> : <EyeOff />}
@@ -54,6 +60,8 @@ const PartTree: React.FC<PartTreeProps> = ({ nodes, hiddenKeys, onToggle, select
 };
 
 const actionStyle: React.CSSProperties = { padding: '2px 8px', fontSize: 11, color: 'var(--text-1)', background: 'none', border: '1px solid var(--line)', borderRadius: 4, cursor: 'pointer' };
+
+const OnlyIcon = () => <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3" fill="currentColor"/></svg>;
 
 const EyeOn = () => <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>;
 const EyeOff = () => <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></svg>;

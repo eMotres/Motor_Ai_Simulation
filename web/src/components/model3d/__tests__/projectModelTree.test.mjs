@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MAX_INSTANCES, MAX_INSTANCE_ROWS, MAX_ROWS, componentName, hasFrameless, isFramelessPart, modelTree, notFrameless } from '../projectModelTree.ts';
+import { FULL_LIMITS, MAX_INSTANCES, MAX_INSTANCE_ROWS, MAX_ROWS, componentName, hasFrameless, isFramelessPart, modelTree, notFrameless } from '../projectModelTree.ts';
 
 const g = (name, label) => ({ name, family: name, explode: 0, ...(label ? { label } : {}) });
 const assembly = [g('Part_1', 'Core:1'), g('Part_2', 'Rotor:1'), g('Part_3', 'Magnet:1'), g('Part_4', 'Magnet:43'), g('Part_5', 'Coil_01'), g('Part_6', 'Ring:2'),
@@ -81,4 +81,14 @@ test('parts that know their assemblies get a tree that follows them; the assembl
   assert.notEqual(twice[0].children[0].key, twice[1].children[0].key);
   // no paths: the flat tree as before
   assert.deepEqual(modelTree(assembly, false).map((r) => r.key).slice(0, 2), ['part:Part_1', 'part:Part_2']);
+});
+
+test('full limits: every part is a row of its own down to the single body, however many there are', () => {
+  const many = Array.from({ length: 3000 }, (_, i) => ({ name: `P${i}`, family: `P${i}`, explode: 0, label: `Screw:${i + 1}`, path: ['Fasteners'] }));
+  const flat = modelTree(many, false);
+  assert.equal(flat[0].children[0].children, undefined);                                        // over the default budget: one row that switches them all
+  const full = modelTree(many, false, '…', FULL_LIMITS);
+  assert.equal(full[0].children.length, 1);
+  assert.equal(full[0].children[0].children.length, 3000);
+  assert.deepEqual(full[0].children[0].children[7].sceneNames, ['P7']);
 });

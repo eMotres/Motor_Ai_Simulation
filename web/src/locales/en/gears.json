@@ -456,5 +456,25 @@
     "gearbox_failed": "The gearbox failed at this point.",
     "bearing_definitions": "No bearing definitions.",
     "grease_drag_torque_Nm": "No grease drag torque."
+  },
+  "picker": {
+    "all": "All projects ({count})",
+    "workspace": "Workspace ({count})",
+    "project": "{title} ({id}) · {count}",
+    "other": "Other project…",
+    "otherLabel": "Project",
+    "loading": "Loading…",
+    "search": "Search",
+    "copyLink": "Copy link",
+    "linkTip": "Copies the address /gears?box=<id>&project=<scope> of this record: whoever opens it lands on this gearbox.",
+    "col": {
+      "name": "Name",
+      "project": "Project",
+      "stages": "Stages",
+      "ratio": "Ratio",
+      "updated": "Updated",
+      "author": "Author",
+      "state": ""
+    }
   }
 }

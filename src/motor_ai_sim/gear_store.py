@@ -212,6 +212,83 @@ def list_records(scope: str, state: str = "active") -> Dict[str, Any]:
     return {"scope": clean_scope(scope), "items": items, "unreadable": unreadable}
 
 
+def stage_summary(stage: Any) -> Dict[str, Any]:
+    """One stage of a saved request, for a list row: ``{name, kind, z: {role: teeth}, module_mm}``.  Reads the encoded dict defensively (a stage the reader does not
+    know gives just its name): a pair has ``gear1`` / ``gear2``, a planetary stage ``sun`` / ``planet`` / ``ring`` (+ ``planet2``)."""
+    if not isinstance(stage, dict):
+        return {"name": None, "kind": None, "z": {}, "module_mm": None}
+    roles = ("gear1", "gear2") if "gear1" in stage else ("sun", "planet", "planet2", "ring")
+    z: Dict[str, Any] = {}
+    module = None
+    for role in roles:
+        g = stage.get(role)
+        if isinstance(g, dict) and g.get("z") is not None:
+            z[role] = g.get("z")
+            if module is None and g.get("m_n_mm") is not None:
+                module = g.get("m_n_mm")
+    kind = stage.get("kind") or ("compound_planetary" if stage.get("planet2") else "planetary" if "sun" in stage else "pair")
+    return {"name": stage.get("name"), "kind": kind, "z": z, "module_mm": module}
+
+
+def _overall_ratio(rec: Dict[str, Any]) -> Optional[float]:
+    resp = rec.get("response")
+    res = resp.get("result") if isinstance(resp, dict) else None
+    v = res.get("abs_overall_ratio") if isinstance(res, dict) else None
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+
+def index(state: str = "active", titles: Optional[Any] = None) -> Dict[str, Any]:
+    """EVERY saved gearbox in EVERY scope (read only): ``{items, scopes, unreadable}``.  An item is the summary of ``list_records`` plus ``scope``, ``project_title``
+    (``titles(scope)``, the project registry's title for a project id, else ``None``), ``stages`` (:func:`stage_summary`) and ``ratio`` (the saved response's overall
+    ratio, ``None`` without one).  ``scopes`` lists every scope folder with its active / archived counts (an empty scope too).  A damaged file or folder goes to
+    ``unreadable`` and never breaks the listing."""
+    if state not in STATES + ("all",):
+        raise StoreError(422, "invalid_state", "state must be active, archived or all")
+    titles = titles or (lambda scope: None)
+    items: List[Dict[str, Any]] = []
+    scopes: List[Dict[str, Any]] = []
+    unreadable: List[Dict[str, str]] = []
+    base = root_dir()
+    for sd in sorted(base.iterdir()) if base.is_dir() else []:
+        if not sd.is_dir():
+            continue
+        scope = sd.name
+        try:
+            clean_scope(scope)
+        except StoreError:
+            unreadable.append({"scope": scope, "file": "", "error": "not a valid scope folder"})
+            continue
+        try:
+            title = titles(scope)
+        except Exception:                                      # noqa: BLE001 - a registry hiccup never breaks the listing
+            title = None
+        counts = {"active": 0, "archived": 0}
+        newest = ""
+        for p in sorted(sd.glob("gb_*.json")):
+            try:
+                rec = _decorate(_read_file(p))
+            except StoreError as exc:
+                unreadable.append({"scope": scope, "file": p.name, "error": exc.message})
+                continue
+            except Exception as exc:                           # noqa: BLE001
+                unreadable.append({"scope": scope, "file": p.name, "error": str(exc)})
+                continue
+            st = rec.get("state")
+            if st in counts:
+                counts[st] += 1
+            newest = max(newest, str(rec.get("updated_at") or ""))
+            if state != "all" and st != state:
+                continue
+            stages = rec["request"].get("stages")
+            items.append({k: rec.get(k) for k in ("id", "name", "state", "version", "created_at", "updated_at", "author", "updated_by", "core_version",
+                                                  "request_hash", "flags", "response_stale")}
+                         | {"scope": scope, "project_title": title, "has_response": rec.get("response") is not None, "ratio": _overall_ratio(rec),
+                            "stages": [stage_summary(x) for x in stages] if isinstance(stages, list) else []})
+        scopes.append({"scope": scope, "project_title": title, **counts, "updated_at": newest or None})
+    items.sort(key=lambda r: r.get("updated_at") or "", reverse=True)
+    return {"items": items, "scopes": scopes, "unreadable": unreadable}
+
+
 # ------------------------------------------------------------------ write
 
 def _write(path: Path, mutator) -> Dict[str, Any]:

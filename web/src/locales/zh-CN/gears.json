@@ -456,5 +456,25 @@
     "gearbox_failed": "减速器在此工况点失败。",
     "bearing_definitions": "没有轴承定义。",
     "grease_drag_torque_Nm": "没有润滑脂拖曳转矩。"
+  },
+  "picker": {
+    "all": "所有项目 ({count})",
+    "workspace": "工作区 ({count})",
+    "project": "{title} ({id}) · {count}",
+    "other": "其他项目…",
+    "otherLabel": "项目",
+    "loading": "加载中…",
+    "search": "搜索",
+    "copyLink": "复制链接",
+    "linkTip": "复制此记录的地址 /gears?box=<id>&project=<scope>:打开该地址即进入这台减速箱。",
+    "col": {
+      "name": "名称",
+      "project": "项目",
+      "stages": "级数",
+      "ratio": "速比",
+      "updated": "更新",
+      "author": "作者",
+      "state": ""
+    }
   }
 }

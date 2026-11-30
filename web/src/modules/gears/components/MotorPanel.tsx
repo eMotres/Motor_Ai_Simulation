@@ -13,13 +13,20 @@ import { errorMap } from '../plain';
 import type { RequestRecord } from '../types';
 import DrivetrainResults from './DrivetrainResults';
 import { NumField } from './parts';
+import BoxPicker, { useBoxIndex } from './BoxPicker';
+import { ALL } from '../saved';
 
 export interface SavedRefLite { id: string; project: string; name: string }
 
 const sourceNow = (mem: MotorMemory, saved: SavedRefLite | null): 'inline' | 'record' => (mem.source === 'record' && !!saved ? 'record' : 'inline');
 
-export default function MotorPanel({ buildInline, saved }: { buildInline: () => Promise<RequestRecord>; saved: SavedRefLite | null }) {
+export default function MotorPanel({ buildInline, saved: openInSaved }: { buildInline: () => Promise<RequestRecord>; saved: SavedRefLite | null }) {
   const { t } = useTranslation('gears');
+  // the gearbox of this tab: one chosen here with the picker (any scope), else the record open in the Saved panel
+  const [picked, setPicked] = useState<SavedRefLite | null>(null);
+  const saved = picked ?? openInSaved;
+  const [sel, setSel] = useState(ALL);
+  const { index } = useBoxIndex(0);
   const [mem, setMem] = useRememberedView<MotorMemory>('gears.motor', { die: '', configuration: '', rows: defaultRows(), source: 'inline' }, validateMotorMemory);
   const [tree, setTree] = useState<unknown>(null);
   const [result, setResult] = useState<DrivetrainResponse | null>(null);
@@ -77,11 +84,15 @@ export default function MotorPanel({ buildInline, saved }: { buildInline: () => 
         <Tooltip title={t('tip.gearboxSource')}>
           <ToggleButtonGroup size="small" exclusive value={useRecord ? 'record' : 'inline'} onChange={(_, v) => v && setMem({ ...mem, source: v })} aria-label={t('l.gearboxSource')}>
             <ToggleButton value="inline" sx={{ textTransform: 'none', py: 0.4 }}>{t('l.sourceInline')}</ToggleButton>
-            <ToggleButton value="record" disabled={!saved} sx={{ textTransform: 'none', py: 0.4 }} data-testid="gears-source-record">{saved ? saved.name : t('l.sourceRecord')}</ToggleButton>
+            <ToggleButton value="record" sx={{ textTransform: 'none', py: 0.4 }} data-testid="gears-source-record">{saved ? saved.name : t('l.sourceRecord')}</ToggleButton>
           </ToggleButtonGroup>
         </Tooltip>
         {fieldErr['/gearbox'] && <Typography role="alert" sx={{ color: 'error.main', fontSize: 12 }}>{fieldErr['/gearbox']}</Typography>}
       </Box>
+      {mem.source === 'record' && (
+        <BoxPicker index={index} sel={sel} onSel={setSel} showArchived={false} currentId={saved?.id ?? null} testId="gears-motor-picker"
+          onOpen={(b) => setPicked({ id: b.id, project: b.scope === '_workspace' ? '' : b.scope, name: b.name })} />
+      )}
 
       <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.75 }} data-testid="gears-load-rows">
         <Typography sx={{ fontWeight: 600, fontSize: 13 }}><Tooltip title={t('tip.loadRows')}><span>{t('l.loadRows')}</span></Tooltip></Typography>

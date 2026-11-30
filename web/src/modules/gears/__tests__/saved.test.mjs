@@ -118,3 +118,81 @@ t('remembered save state: valid kept, junk dropped', () => {
   assert.equal(S.validateSavedRef(null), null);
   assert.equal(S.validateSavedRef({ ref: { id: 5 }, project: 3 }).ref, null);
 });
+
+// ── the gearbox picker (owner 2026-11-30): a selector over every scope, a table with search, the deep link ───────────────────────────────────────
+const item = (id, scope, over = {}) => ({ id, name: `box ${id}`, scope, state: 'active', version: 1, created_at: '2026-11-01T10:00:00Z', updated_at: '2026-11-01T10:00:00Z', author: 'a', updated_by: 'a',
+  core_version: 'c', request_hash: 'h', flags: [], response_stale: false, has_response: true, project_title: scope === '_workspace' ? null : `Title ${scope}`, ratio: 3,
+  stages: [{ name: 's', kind: 'spur_pair', z: { gear1: 20, gear2: 60 }, module_mm: 1 }], ...over });
+const index = () => ({
+  items: [item('gb_00000000000000a1', 'alpha'), item('gb_00000000000000a2', 'alpha', { state: 'archived', updated_at: '2026-11-03T10:00:00Z' }), item('gb_00000000000000b1', 'beta', { name: 'Planetary drive', updated_at: '2026-11-02T10:00:00Z',
+    stages: [{ name: 'p', kind: 'planetary', z: { sun: 20, planet: 15, ring: 50 }, module_mm: 1.5 }], ratio: null }), item('gb_00000000000000c1', '_workspace')],
+  scopes: [{ scope: 'beta', project_title: 'Title beta', active: 1, archived: 0, updated_at: 'x' }, { scope: 'alpha', project_title: 'Title alpha', active: 1, archived: 1, updated_at: 'x' },
+    { scope: '_workspace', project_title: null, active: 1, archived: 0, updated_at: 'x' }, { scope: 'empty', project_title: null, active: 0, archived: 0, updated_at: null }, { scope: 'onlyarch', project_title: 'Only archived', active: 0, archived: 2, updated_at: 'x' }],
+  unreadable: [],
+});
+
+t('the selector offers All projects, Workspace, then every project that has gearboxes (counted), and a project picked through Other project', () => {
+  const o = S.scopeOptions(index());
+  assert.deepEqual(o.map((x) => [x.value, x.count]), [['*', 3], ['_workspace', 1], ['onlyarch', 0], ['alpha', 1], ['beta', 1]]);   // an empty scope is not offered; one with only archived boxes is
+  assert.equal(S.ALL, '*');
+  const withExtra = S.scopeOptions(index(), [{ id: 'newproj', title: 'New project' }, { id: 'alpha', title: 'dup' }]);
+  assert.deepEqual(withExtra.map((x) => x.value), ['*', '_workspace', 'newproj', 'onlyarch', 'alpha', 'beta']);
+  assert.equal(withExtra.find((x) => x.value === 'newproj').count, 0);
+  assert.deepEqual(S.scopeOptions(null).map((x) => x.value), ['*', '_workspace']);
+});
+
+t('the table: the chosen scope or all, search by name / project / stages, archived behind the toggle, newest first', () => {
+  const items = index().items;
+  assert.deepEqual(S.filterBoxes(items, { scope: '*', search: '', showArchived: false }).map((b) => b.id), ['gb_00000000000000b1', 'gb_00000000000000a1', 'gb_00000000000000c1']);   // newest first; equal stamps keep the server's order
+  assert.deepEqual(S.filterBoxes(items, { scope: '*', search: '', showArchived: true }).map((b) => b.id)[0], 'gb_00000000000000a2');
+  assert.deepEqual(S.filterBoxes(items, { scope: 'alpha', search: '', showArchived: false }).map((b) => b.id), ['gb_00000000000000a1']);
+  assert.deepEqual(S.filterBoxes(items, { scope: '_workspace', search: '', showArchived: true }).map((b) => b.id), ['gb_00000000000000c1']);
+  assert.deepEqual(S.filterBoxes(items, { scope: '*', search: 'planetary', showArchived: false }).map((b) => b.id), ['gb_00000000000000b1']);
+  assert.deepEqual(S.filterBoxes(items, { scope: '*', search: 'TITLE ALPHA', showArchived: false }).map((b) => b.id), ['gb_00000000000000a1']);
+  assert.deepEqual(S.filterBoxes(items, { scope: '*', search: 'ring 50', showArchived: false }).map((b) => b.id), ['gb_00000000000000b1']);
+  assert.deepEqual(S.filterBoxes(items, { scope: '*', search: 'nothing like it', showArchived: true }), []);
+});
+
+t('a row says its stages and its ratio', () => {
+  assert.equal(S.stageText({ name: 's', kind: 'spur_pair', z: { gear1: 20, gear2: 60 }, module_mm: 1 }), 'spur_pair 20/60 m1');
+  assert.equal(S.stageText({ name: 'p', kind: 'planetary', z: { sun: 20, planet: 15, ring: 50 }, module_mm: 1.5 }), 'planetary sun 20 planet 15 ring 50 m1.5');
+  assert.equal(S.stageText({ name: null, kind: null, z: {}, module_mm: null }), '');
+  assert.equal(S.ratioText(3), '3:1');
+  assert.equal(S.ratioText(2.33333333), '2.333:1');
+  assert.equal(S.ratioText(null), '');
+});
+
+t('Save goes to the project chosen in the selector; with All projects to the open record\'s scope; else the workspace', () => {
+  assert.equal(S.saveScope('alpha', { project: 'beta' }), 'alpha');
+  assert.equal(S.saveScope('_workspace', { project: 'beta' }), '');
+  assert.equal(S.saveScope('*', { project: 'beta' }), 'beta');
+  assert.equal(S.saveScope('*', null), '');
+  assert.equal(S.apiScope('_workspace'), null);
+  assert.equal(S.apiScope(''), null);
+  assert.equal(S.apiScope('alpha'), 'alpha');
+});
+
+t('the deep link /gears?box=&project= is built and read back; a malformed one is ignored', () => {
+  assert.equal(S.deepLink('gb_e5151c0d3c6842f4', 'robomotor'), '/gears?box=gb_e5151c0d3c6842f4&project=robomotor');
+  assert.equal(S.deepLink('gb_e5151c0d3c6842f4', '_workspace'), '/gears?box=gb_e5151c0d3c6842f4');
+  assert.deepEqual(S.parseDeepLink('?box=gb_e5151c0d3c6842f4&project=robomotor'), { id: 'gb_e5151c0d3c6842f4', project: 'robomotor' });
+  assert.deepEqual(S.parseDeepLink('?box=gb_e5151c0d3c6842f4'), { id: 'gb_e5151c0d3c6842f4', project: '' });
+  assert.deepEqual(S.parseDeepLink('?project=x&box=gb_e5151c0d3c6842f4&tab=gears'), { id: 'gb_e5151c0d3c6842f4', project: 'x' });
+  for (const bad of ['', '?box=nope', '?box=gb_zz', '?box=gb_e5151c0d3c6842f4&project=../x', '?box=gb_e5151c0d3c6842f4&project=a%2Fb', '?box=gb_e5151c0d3c6842f4%20&project=x']) assert.equal(S.parseDeepLink(bad), null, bad);
+});
+
+t('an older memory has no selector: a typed project becomes the selection, the blank workspace becomes All projects', () => {
+  assert.equal(S.validateSavedRef({ ref: null, project: 'robomotor', name: '', showArchived: false }).sel, 'robomotor');
+  assert.equal(S.validateSavedRef({ ref: null, project: '', name: '', showArchived: false }).sel, '*');
+  assert.equal(S.validateSavedRef({ ref: null, project: '', sel: '_workspace' }).sel, '_workspace');
+  assert.equal(S.validateSavedRef({ ref: null, project: '', sel: '../x' }).sel, '*');
+});
+
+t('the index call asks /boxes/index with the state', async () => {
+  await withFetch(async () => json(200, index()), async (calls) => {
+    const out = await A.boxesApi.index('all');
+    assert.equal(out.items.length, 4);
+    assert.match(calls[0].url, /\/api\/gears\/boxes\/index\?state=all$/);
+    assert.equal(calls[0].init?.method ?? 'GET', 'GET');
+  });
+});

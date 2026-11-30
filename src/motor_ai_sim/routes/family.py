@@ -5853,6 +5853,16 @@ def sync_active_die_geometry(saved_geo: dict,
         return None                        # stale context — die is gone
     if bool(d.get("locked", True)):
         return None
+    # The take rule (owner 2026-11-30): this sync writes the ACTIVE die's die.yaml without passing ``_require_die_write``.  Where it would land in the shared
+    # catalogue and another account holds the die (or a take is required and nobody holds it) the live machine stays as edited and the die is NOT written.
+    if _WS.is_verified_admin_request() or not _ws_layering():
+        from motor_ai_sim import takes as _tk
+        _why = _tk.system_write_refusal(die, None)
+        if _why:
+            log.warning("family: die sync of '%s' skipped: %s", die, _why)
+            if isinstance(report, dict):
+                report.setdefault("take_refused", _why)
+            return None
     geo = {k: v for k, v in dict(saved_geo or {}).items() if v is not None}
     if not geo:
         return None

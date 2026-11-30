@@ -1,0 +1,183 @@
+"""The registry of TAKEN catalogue motors (owner 2026-11-30: «кто берет мотор, тот считает его ... сохраняется тот же мотор, который взял»).
+
+A take says: this account holds this motor (die + configuration, or the whole die when the sheet may change) for this purpose, since this moment,
+and the motor looked like THIS (a fingerprint of its files) when it was taken.  One active take per motor.  The registry is ONE file,
+``<shared root>/takes.json``, written under the file lock of ``json_store`` (a take survives a restart and a deploy); taking a motor changes nothing in
+the catalogue itself.  This module is the registry only - the routes, the loading of the motor into the taker's workspace and the write guard that
+reads it are in ``routes/takes.py`` and ``routes/family.py``.
+
+* holder identity = the ACCOUNT (e-mail); ``label`` (the session's name) is informational;
+* every account may hold ``DEFAULT_TAKE_LIMIT`` motors at once unless the approver raised its limit (``limits``) - one rule for people and agents;
+* ``settings.enforce`` = ``agents`` (default) | ``all``: whose writes into an existing catalogue motor need a take (one switch, one code path);
+* a die-level take covers every configuration of the die, a configuration-level take only its own;
+* a released take stays in ``closed`` (the last ``KEEP_CLOSED``) with who released it and why; every change is in ``audit``."""
+from __future__ import annotations
+
+import datetime
+import secrets
+from pathlib import Path
+from typing import Any, Optional
+
+from motor_ai_sim import json_store
+
+DEFAULT_TAKE_LIMIT = 1      # motors one account may hold at once; the same for every account, raised per account by the approver
+KEEP_CLOSED = 200
+KEEP_AUDIT = 2000
+IDLE_REMINDER_HOURS = 24
+
+
+class TakeError(Exception):
+    """A refusal with a stable ``code`` and an HTTP status the route answers with."""
+
+    def __init__(self, code: str, message: str, status: int = 409, extra: Optional[dict] = None):
+        super().__init__(message)
+        self.code, self.status, self.extra = code, status, extra or {}
+
+
+def path() -> Path:
+    from motor_ai_sim import workspace as _ws
+    return Path(str(_ws.shared_root())) / "takes.json"
+
+
+def _now() -> str:
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _empty() -> dict:
+    return {"active": [], "closed": [], "limits": {}, "settings": {}, "audit": []}
+
+
+def read() -> dict:
+    doc = json_store.read_json(path(), default=_empty())
+    return doc if isinstance(doc, dict) else _empty()
+
+
+def active() -> list[dict]:
+    return [t for t in read().get("active", []) if isinstance(t, dict)]
+
+
+def _covers(t: dict, die: str, cfg: Optional[str]) -> bool:
+    if t.get("die") != die:
+        return False
+    return t.get("scope") == "die" or cfg is None or t.get("config") == cfg
+
+
+def covering(die: str, cfg: Optional[str]) -> Optional[dict]:
+    """The active take that holds ``die`` / ``cfg`` (a die-level take holds every configuration; ``cfg`` None = the die itself), or None."""
+    return next((t for t in active() if _covers(t, die, cfg)), None)
+
+
+def covering_all(die: str, cfg: Optional[str]) -> list[dict]:
+    """Every active take that holds ``die`` / ``cfg`` (``cfg`` None = the die itself: every take on the die)."""
+    return [t for t in active() if _covers(t, die, cfg)]
+
+
+def of_holder(email: str) -> list[dict]:
+    return [t for t in active() if t.get("holder") == email]
+
+
+def view(t: dict) -> dict:
+    """A take as the routes show it (age and the idle reminder flag included)."""
+    out = {k: t.get(k) for k in ("id", "die", "config", "scope", "holder", "label", "purpose", "taken_at", "status", "loaded")}
+    try:
+        age = (datetime.datetime.now(datetime.timezone.utc) - datetime.datetime.strptime(t["taken_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc))
+        out["age_hours"] = round(age.total_seconds() / 3600.0, 1)
+        out["idle_reminder"] = age.total_seconds() >= IDLE_REMINDER_HOURS * 3600
+    except (KeyError, ValueError):
+        out["age_hours"], out["idle_reminder"] = None, False
+    return out
+
+
+def _log(doc: dict, who: str, action: str, **detail: Any) -> None:
+    doc.setdefault("audit", []).append({"at": _now(), "by": who, "action": action, **detail})
+    del doc["audit"][:-KEEP_AUDIT]
+
+
+def limit_for(doc: dict, email: str) -> int:
+    """How many motors an account may hold: its approver-set limit, else ``DEFAULT_TAKE_LIMIT`` (the same for people and agents)."""
+    n = (doc.get("limits") or {}).get(email)
+    return n if isinstance(n, int) and n >= 1 else DEFAULT_TAKE_LIMIT
+
+
+def setting(name: str, default: Any = None) -> Any:
+    return (read().get("settings") or {}).get(name, default)
+
+
+def set_setting(name: str, value: Any, by: str) -> dict:
+    def mutate(doc):
+        for k, v in _empty().items():
+            doc.setdefault(k, v)
+        doc["settings"][name] = value
+        _log(doc, by, "setting", name=name, value=value)
+    return json_store.mutate_json(path(), mutate, default=_empty()).get("settings", {})
+
+
+def create(die: str, cfg: str, scope: str, holder: str, label: str, purpose: str, fingerprint: str) -> dict:
+    """Record a take.  ``TakeError`` 409 ``held_by`` when the motor (or, for a die-level take, any configuration of the die) is held, 409
+    ``take_limit`` when the account already holds as many motors as it may."""
+    if scope not in ("config", "die"):
+        raise TakeError("bad_scope", "scope is 'config' or 'die'.", status=422)
+    made: dict = {}
+
+    def mutate(doc):
+        for k, v in _empty().items():
+            doc.setdefault(k, v)
+        clash = next((t for t in doc["active"] if t.get("die") == die and (scope == "die" or t.get("scope") == "die" or t.get("config") == cfg)), None)
+        if clash is not None:
+            raise TakeError("held_by", "This motor is held by %s since %s (%s)." % (clash["holder"], clash["taken_at"], clash.get("purpose") or "no purpose given"),
+                            extra={"take": view(clash)})
+        lim = limit_for(doc, holder)
+        mine = [t for t in doc["active"] if t.get("holder") == holder]
+        if len(mine) >= lim:
+            raise TakeError("take_limit", "This account already holds %d motor(s): %s. Release it first, or ask the approver to raise the limit."
+                            % (len(mine), ", ".join("%s / %s" % (t["die"], t["config"]) for t in mine)), extra={"takes": [view(t) for t in mine]})
+        t = {"id": "tk_" + secrets.token_urlsafe(9), "die": die, "config": cfg, "scope": scope, "holder": holder, "label": str(label or "")[:80],
+             "purpose": " ".join(str(purpose or "").split())[:300], "taken_at": _now(), "status": "active", "fingerprint": fingerprint, "loaded": False}
+        doc["active"].append(t)
+        _log(doc, holder, "take", take=t["id"], die=die, config=cfg, scope=scope, purpose=t["purpose"])
+        made.update(t)
+    json_store.mutate_json(path(), mutate, default=_empty())
+    return made
+
+
+def release(take_id: str, by: str, is_admin: bool, reason: str = "") -> dict:
+    """Release a take: its holder or an administrator.  ``TakeError`` 404 unknown, 403 for anybody else."""
+    out: dict = {}
+
+    def mutate(doc):
+        for k, v in _empty().items():
+            doc.setdefault(k, v)
+        t = next((x for x in doc["active"] if x.get("id") == take_id), None)
+        if t is None:
+            raise TakeError("not_found", "No such active take.", status=404)
+        if t.get("holder") != by and not is_admin:
+            raise TakeError("not_holder", "Only the holder or an administrator releases a take.", status=403)
+        doc["active"] = [x for x in doc["active"] if x.get("id") != take_id]
+        t = {**t, "status": "released", "released_at": _now(), "released_by": by, "release_reason": " ".join(str(reason or "").split())[:200]}
+        doc["closed"] = (doc.get("closed") or []) + [t]
+        del doc["closed"][:-KEEP_CLOSED]
+        _log(doc, by, "release" if t["holder"] == by else "admin_release", take=take_id, die=t["die"], config=t["config"], reason=t["release_reason"])
+        out.update(t)
+    json_store.mutate_json(path(), mutate, default=_empty())
+    return out
+
+
+def update(take_id: str, **fields: Any) -> None:
+    """Change fields of an ACTIVE take (the fingerprint after the holder's own write, the ``loaded`` mark)."""
+    def mutate(doc):
+        for t in doc.get("active", []):
+            if t.get("id") == take_id:
+                t.update(fields)
+    json_store.mutate_json(path(), mutate, default=_empty())
+
+
+def set_limit(email: str, n: Optional[int], by: str) -> dict:
+    def mutate(doc):
+        for k, v in _empty().items():
+            doc.setdefault(k, v)
+        if n is None or n < 1:
+            doc["limits"].pop(email, None)
+        else:
+            doc["limits"][email] = int(n)
+        _log(doc, by, "limit", account=email, limit=n)
+    return json_store.mutate_json(path(), mutate, default=_empty()).get("limits", {})

@@ -805,6 +805,92 @@ def require_catalog_write(authorization: str = Header(default=None)) -> dict:
     return {"user": user, "is_admin": False, "authorization": authorization}
 
 
+def _who_ident(who: dict) -> str:
+    """The account a write is made by, in the form the take registry stores it (e-mail, else uid; '' = nobody known)."""
+    u = (who or {}).get("user") or {}
+    return str(u.get("email") or u.get("uid") or "").strip().lower()
+
+
+def catalog_fingerprint(die: str, cfg: str, scope: str = "config") -> str:
+    """What the CATALOGUE holds of a motor: a hash of its die.yaml and its configuration yaml (every configuration of the die for a die-level
+    take), read from the shared layer even after a workspace copy of the die exists.  Duty results live in the ledger and are not in it."""
+    import hashlib
+    d = (_ws_resolve_die_dir(str(die), prefer_shared=True) if _ws_layering() else None) or _die_dir(die)
+    names = ["die.yaml"]
+    if scope == "die":
+        names += sorted(p.name for p in d.glob("*.yaml") if p.name != "die.yaml")
+    else:
+        names.append(f"{_segment_or_422(cfg, 'configuration')}.yaml")
+    h = hashlib.sha256()
+    for n in names:
+        f = d / n
+        h.update(n.encode("utf-8"))
+        h.update(f.read_bytes() if f.is_file() else b"-")
+    return h.hexdigest()
+
+
+def _write_lands_in_shared_layer(who: dict) -> bool:
+    """THE one decision of the take guard: does this caller's write land in the SHARED catalogue?  Flat installs (no layering): always.  Layered:
+    a verified admin's save always goes to the shared die (``_write_target`` -> ``_admin_shared_die_dir``), whatever the die's layer for reading
+    and even when a same-named copy sits in the admin's workspace; every other account's save is in place in its own workspace when the die lives
+    there, and a copy-on-write into it for a shared or published die - never the shared catalogue.  Those writes are theirs and are not blocked by,
+    and do not need, a take of the catalogue motor."""
+    return (not _ws_layering()) or bool(who.get("is_admin"))
+
+
+def _is_free_new_motor(die: str) -> bool:
+    """The owner's one exception (2026-11-30): a NEW motor nothing is attached to may be saved and re-saved freely.  Exact and conservative: until
+    the test of PR 1b exists, every motor counts as an existing one."""
+    return False
+
+
+def _take_guard(die: str, who: dict, cfg: Optional[str]) -> None:
+    """The take rule of every write that lands in the shared catalogue (owner 2026-11-30: one motor = one holder).  A motor that is taken is written by
+    its holder only, and only while the catalogue still looks as it did when it was taken; an administrator is not let through silently either - the
+    answer names the holder and offers the release.  An agent account (registry kind ``agent``) writes a catalogue motor only after taking it.  Runs
+    AFTER the access check (see ``_require_die_write``)."""
+    if not _write_lands_in_shared_layer(who):
+        return
+    from motor_ai_sim import takes as _tk
+    ident = _who_ident(who)
+    held = _tk.covering_all(die, cfg)
+    if not held:
+        # ONE rule for every account; the switch ``settings.enforce`` says whose writes need it (default: agent accounts; ``all`` once the editor's
+        # take flow is live).  A NEW motor nothing is attached to is free (``_is_free_new_motor``).
+        if ident and (_tk.setting("enforce", "agents") == "all" or _auth.solve_exempt_account(ident)) and not _is_free_new_motor(die):
+            raise HTTPException(403, detail={
+                "code": "take_required",
+                "message": "%s / %s is a catalogue motor: take it first (POST /api/take), compute it, and save into the same motor."
+                           % (die, cfg or "-")})
+        return
+    other = next((t for t in held if t.get("holder") != ident), None)
+    if other is not None:
+        t = other
+        raise HTTPException(409, detail={
+            "code": "held_by", "take": _tk.view(t),
+            "message": "%s / %s is held by %s since %s (%s)." % (t["die"], t.get("config") or "-", t["holder"], t["taken_at"], t.get("purpose") or "no purpose given"),
+            "release": ("An administrator releases it: DELETE /api/take/%s." % t["id"]) if who.get("is_admin") else
+                       "Ask the holder or an administrator to release it."})
+    for t in held:
+        if catalog_fingerprint(t["die"], t["config"], t.get("scope") or "config") != t.get("fingerprint"):
+            raise HTTPException(409, detail={
+                "code": "catalog_changed", "take": _tk.view(t),
+                "message": "The catalogue copy of %s / %s changed since it was taken (somebody else wrote it). Discard this take and take it again."
+                           % (t["die"], t.get("config") or "-")})
+
+
+def _take_refresh(p: Path) -> None:
+    """After a write of a catalogue yaml: when a take covers that die, its fingerprint follows the holder's own write."""
+    try:
+        from motor_ai_sim import takes as _tk
+        die = p.parent.name
+        # a die.yaml write is the writer's own (the guard let nobody else through), so it moves the fingerprint of every take of the die
+        for t in _tk.covering_all(die, None if p.name == "die.yaml" else p.stem):
+            _tk.update(t["id"], fingerprint=catalog_fingerprint(t["die"], t["config"], t.get("scope") or "config"))
+    except Exception:   # noqa: BLE001 - a registry hiccup must never fail the save
+        log.exception("take fingerprint refresh failed")
+
+
 def _require_die_write(die: str, who: dict, cfg: Optional[str] = None,
                        style: str = "file") -> None:
     """May this caller write the named die?  The READ question, deliberately.
@@ -820,9 +906,11 @@ def _require_die_write(die: str, who: dict, cfg: Optional[str] = None,
     granted must not be distinguishable from one that does not exist, and a save
     is a perfectly good oracle if it answers differently.
     """
-    if not _ws_layering() or who.get("is_admin"):
-        return
-    _require_die_access(str(die), who.get("authorization"), cfg, style)
+    # ACCESS first: an account that was never granted this die gets the old 404 whether or not somebody holds it (a held_by answer would name the
+    # holder and the purpose of a motor it must not be able to tell from a missing one).
+    if _ws_layering() and not who.get("is_admin"):
+        _require_die_access(str(die), who.get("authorization"), cfg, style)
+    _take_guard(str(die), who, cfg)
 
 
 def _can_write_catalog(who: dict) -> bool:
@@ -994,6 +1082,7 @@ def _save_yaml(p: Path, d: dict, history_note: Optional[str] = None) -> None:
     except Exception:   # noqa: BLE001
         log.exception("catalog history snapshot failed (save proceeds)")
     _replace_with_retry(tmp, p)
+    _take_refresh(p)
 
 
 def _replace_with_retry(tmp: Path, p: Path) -> None:

@@ -293,7 +293,7 @@ REVIEWED_NOT_A_SOLVE = {
 #: neither this set nor COMPUTE_MODULES FAILS the walk: a new router must be classified.
 DATA_MODULES = frozenset({
     "account", "account_data", "activity", "admin", "admin_analytics", "admin_analytics_accounts", "agent_designs", "agent_keys",
-    "auth_local", "cluster", "comm_prefs", "data_sharing", "erp_export", "family", "legal", "live", "mcp_discovery", "messages",
+    "auth_local", "cluster", "comm_prefs", "data_sharing", "erp_export", "family", "takes", "legal", "live", "mcp_discovery", "messages",
     "motor_revisions", "my_motors", "nda", "newsletter", "oauth", "panel_settings", "platform_agreement", "public_motors", "support",
     "verification", "worker_state", "modules",
     "regions",                          # two regions: region info, the signed peer channel, admin region views - computes nothing

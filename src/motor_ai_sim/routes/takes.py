@@ -178,7 +178,10 @@ def list_takes(_w: dict = Depends(_fam.require_catalog_write)):
     doc = _tk.read()
     ident = _fam._who_ident(_w)
     can = bool(_w.get("is_admin")) and is_approver(ident)
-    out = {"takes": [_tk.view(t) for t in _tk.active()], "can_manage": can, "me": ident}
+    req = _tk.take_of_request()
+    # ``account`` / ``request_take``: what the server sees for THIS request - the account behind the credential and the take the X-Take-Id selects (null without the
+    # header): the one place a session can check that its header is read the way it expects
+    out = {"takes": [_tk.view(t) for t in _tk.active()], "can_manage": can, "me": ident, "account": _tk.current_account(), "request_take": req["id"] if req else None}
     if can:                                                    # what the admin page edits: the switch, the approver list, the per-account limits
         out.update({"settings": {"enforce": _tk.setting("enforce", "agents"), "approvers": _tk.setting("approvers", None)},
                     "limits": doc.get("limits") or {}, "default_limit": _tk.DEFAULT_TAKE_LIMIT})

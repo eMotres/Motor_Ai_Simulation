@@ -296,7 +296,8 @@ export function productionRole(prod: { members: readonly Member[]; access?: 'pro
 export function visibleProductionTabs<T extends string>(tabs: readonly T[], role: CallerRole, toolingRows: number): T[] {
   // the certification tab is for members only; a project viewer never gets it (it is not in VIEWER_TABS)
   if (role === 'viewer') return tabs.filter((id) => (VIEWER_TABS as readonly string[]).includes(id));
-  return tabs.filter((id) => id !== 'tooling' || toolingRows > 0 || canEditRole(role));
+  // the Orders tab (owner 2026-11-30) is for the production's editors only: the factory never sees it
+  return tabs.filter((id) => (id !== 'tooling' || toolingRows > 0 || canEditRole(role)) && (id !== 'orders' || canEditRole(role)));
 }
 
 /** Relative route shared by the production ZIP client and its contract tests. */

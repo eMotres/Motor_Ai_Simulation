@@ -269,14 +269,25 @@ def default_qty(row: dict, order_qty: int, tooling: bool) -> int:
     return int(row.get("order_total") or 0) or per * max(0, int(order_qty or 0))
 
 
-def make_order(die: str, config: str, who: str, list_name: str, bom_file: str, company_id: str, items: Any, order_qty: int,
-               allowed: Optional[list] = None) -> dict:
-    """Validate, record the order and its PO draft; returns the stored order.  Raises ``OrderError``."""
+def _whole(v: Any, low: int, what: str) -> int:
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or v != int(v) or not low <= v <= MAX_QTY:
+        raise OrderError("bad_qty", "%s must be a whole number%s." % (what, " above 0" if low > 0 else ""))
+    return int(v)
+
+
+def default_motors(order_qty: int, tooling: bool) -> int:
+    """The motors of a new order: the production's order quantity, else 1 (the BOM totals are already for that many); a tooling list is one set."""
+    return 1 if tooling else max(1, int(order_qty or 0))
+
+
+def build_lines(die: str, config: str, list_name: str, bom_file: str, items: Any, motors: int, line_motors: Optional[dict] = None) -> list[dict]:
+    """The lines of an order: every line carries its production (die, config) and its own motor count, so one order can later hold lines of
+    several productions (stage 2) without a migration.  ``total = motors x per motor + spares``; a total typed by hand that differs from that is
+    kept and marked ``qty_edited`` (the computed value stays beside it, never silently overwritten)."""
     if not isinstance(items, list) or not items:
         raise OrderError("no_items", "Choose at least one part.")
     if len(items) > MAX_LINES:
         raise OrderError("too_many_items", "At most %d parts in one order." % MAX_LINES)
-    company = supplier(str(company_id or ""), allowed)          # an id outside the caller's set reads exactly like an unknown one
     rows = [r for r in (store.load_file(die, config, bom_file) or {}).get("rows", []) if isinstance(r, dict)]
     position = {str(r.get("part_id")): i + 1 for i, r in enumerate(rows)}
     by_row = {str(r.get("part_id")): r for r in rows}
@@ -291,28 +302,67 @@ def make_order(die: str, config: str, who: str, list_name: str, bom_file: str, c
         if pid in seen:
             raise OrderError("repeated_part", "A part is chosen twice.")
         seen.add(pid)
-        raw_qty = it.get("qty")
-        qty = default_qty(by_row[pid], order_qty, bool(list_name)) if raw_qty is None else raw_qty
-        if isinstance(qty, bool) or not isinstance(qty, (int, float)) or qty != int(qty) or not 0 < qty <= MAX_QTY:
-            raise OrderError("bad_qty", "The quantity of a part must be a whole number above 0.")
         part = parts[pid]
         if str(part.get("kind") or "") == "assembly":
             raise OrderError("assembly_part", "An assembly is not ordered as a part; choose its parts.")
+        per = max(0, int(by_row[pid].get("qty_per_motor") or 0))
+        n_motors = int((line_motors or {}).get(pid, motors))
+        computed = per if list_name else per * n_motors
+        spares = _whole(it.get("spares", 0), 0, "The spares") if it.get("spares") not in (None, "") else 0
+        total = computed + spares
+        edited = False
+        if it.get("qty") is not None:
+            asked = _whole(it["qty"], 1, "The quantity of a part")
+            if asked != total:
+                total, edited = asked, True
+        if total <= 0:
+            raise OrderError("bad_qty", "The quantity of a part must be a whole number above 0.")
+        if total > MAX_QTY:
+            raise OrderError("bad_qty", "The quantity of a part is too large.")
         info = categories.describe(part)
         files = part_files(die, config, part, docs, info["effective"])
         lines.append({
-            "part_id": pid, "position": position[pid], "name": _bilingual(part.get("name")), "category": info["effective"],
-            "category_source": info["source"], "material": _bilingual(part.get("material_i18n") or part.get("material")),
+            "part_id": pid, "production": {"die": die, "config": config}, "position": position[pid], "name": _bilingual(part.get("name")),
+            "category": info["effective"], "category_source": info["source"], "material": _bilingual(part.get("material_i18n") or part.get("material")),
             "spec": _bilingual(part.get("spec_i18n") or part.get("spec")), "coating": _bilingual(part.get("coating")),
-            "magnetisation": str(part.get("magnetisation") or ""), "revision": str(part.get("revision") or ""), "qty": int(qty),
+            "magnetisation": str(part.get("magnetisation") or ""), "revision": str(part.get("revision") or ""),
+            "qty_per_motor": per, "motors": n_motors, "spares": spares, "qty_computed": computed + spares, "qty": total, "qty_edited": edited,
             "files": {k: [{"file_id": f["file_id"], "name": f["name"], "sha256": _sha(f["path"])} for f in v] for k, v in files.items()},
         })
     lines.sort(key=lambda ln: ln["position"])
-    order = {"id": models._new_id("ord"), "created_at": models._now(), "created_by": who, "list": list_name, "status": "draft",
-             "supplier": {"id": company["id"], "name": company["name"]}, "lines": lines, "po": None, "placed_at": None, "placed_by": None,
-             "placed_on": None}
+    return lines
+
+
+def next_number(d: dict, year: Optional[int] = None) -> str:
+    """The readable number of the next order of a production: ``PO-<year>-<running number>``, unique and never reused (the counter is kept in the
+    file even when an order is deleted)."""
+    numbered = len([o for o in d.get("orders", []) if isinstance(o, dict) and o.get("number")])
+    d["counter"] = max(int(d.get("counter") or 0), numbered + len(d.get("deleted", []))) + 1
+    return "PO-%d-%03d" % (year or datetime.datetime.now(datetime.timezone.utc).year, d["counter"])
+
+
+def make_order(die: str, config: str, who: str, list_name: str, bom_file: str, company_id: str, items: Any, order_qty: int,
+               allowed: Optional[list] = None, motors: Any = None, notes: str = "") -> dict:
+    """Validate, record the order and its PO draft; returns the stored order.  Raises ``OrderError``."""
+    company = supplier(str(company_id or ""), allowed)          # an id outside the caller's set reads exactly like an unknown one
+    n_motors = default_motors(order_qty, bool(list_name)) if motors is None else _whole(motors, 1, "The number of motors")
+    lines = build_lines(die, config, list_name, bom_file, items, n_motors)
+    order = {"id": models._new_id("ord"), "number": "", "created_at": models._now(), "created_by": who, "list": list_name, "status": "draft",
+             "motors": n_motors, "notes": str(notes or "")[:2000], "supplier": {"id": company["id"], "name": company["name"]}, "lines": lines,
+             "po": None, "history": [{"status": "draft", "at": models._now(), "by": who}], "attachments": [],
+             "placed_at": None, "placed_by": None, "placed_on": None}
+
+    def add(d):
+        order["number"] = next_number(d)
+        d.setdefault("orders", []).append(order)
+    store.mutate_file(die, config, ORDERS_FILE, add)
     order["po"] = _po_draft(die, config, who, order)
-    store.mutate_file(die, config, ORDERS_FILE, lambda d: d.setdefault("orders", []).append(order))
+
+    def keep_po(d):
+        for o in d.get("orders", []):
+            if o.get("id") == order["id"]:
+                o["po"] = order["po"]
+    store.mutate_file(die, config, ORDERS_FILE, keep_po)
     return order
 
 
@@ -320,7 +370,7 @@ def _po_draft(die: str, config: str, who: str, order: dict) -> dict:
     """The PO draft in the Directory: kind PO, status open, the lines with their quantities and NO amounts."""
     from motor_ai_sim.directory import service
     doc = service.add_document(order["supplier"]["id"], {
-        "kind": "PO", "status": "open", "number": "DRAFT-" + order["id"][-8:], "currency": "EUR", "total": 0.0,
+        "kind": "PO", "status": "open", "number": order.get("number") or "DRAFT-" + order["id"][-8:], "currency": "EUR", "total": 0.0,
         "lines": [{"description": "%s [%s]" % (ln["name"]["en"] or ln["name"]["zh"] or ln["part_id"], ln["part_id"]), "qty": ln["qty"],
                    "unit_price": 0.0, "amount": 0.0} for ln in order["lines"]],
         "terms": "Draft order from production %s / %s, order %s. No prices: the package is a download only." % (die, config, order["id"]),
@@ -328,8 +378,33 @@ def _po_draft(die: str, config: str, who: str, order: dict) -> dict:
     return {"company_id": order["supplier"]["id"], "doc_id": doc["id"], "number": doc["number"]}
 
 
+STATUS_ALIASES = {"placed": "ordered"}
+
+
+def _normal(o: dict) -> dict:
+    """An order as it is read: an older ``placed`` status is ``ordered``; fields added later have their defaults (the stored order is not rewritten)."""
+    out = dict(o)
+    out["status"] = STATUS_ALIASES.get(out.get("status"), out.get("status"))
+    out.setdefault("motors", 1)
+    out.setdefault("notes", "")
+    out.setdefault("history", [])
+    out.setdefault("attachments", [])
+    out["lines"] = [{"qty_per_motor": ln.get("qty", 0), "spares": 0, "qty_computed": ln.get("qty", 0), "qty_edited": False, "motors": 1,
+                     "production": {"die": "", "config": ""}, **ln} for ln in out.get("lines") or []]
+    return out
+
+
 def list_orders(die: str, config: str) -> list[dict]:
-    return [o for o in (store.load_file(die, config, ORDERS_FILE) or {}).get("orders", []) if isinstance(o, dict)]
+    doc = store.load_file(die, config, ORDERS_FILE) or {}
+    orders = [o for o in doc.get("orders", []) if isinstance(o, dict)]
+    if any(not o.get("number") for o in orders):                    # orders made before the numbers existed get theirs once, in creation order
+        def number(d):
+            for o in d.get("orders", []):
+                if isinstance(o, dict) and not o.get("number"):
+                    o["number"] = next_number(d, int(str(o.get("created_at") or "")[:4] or 0) or None)
+        store.mutate_file(die, config, ORDERS_FILE, number)
+        orders = [o for o in (store.load_file(die, config, ORDERS_FILE) or {}).get("orders", []) if isinstance(o, dict)]
+    return [_normal(o) for o in orders]
 
 
 def get_order(die: str, config: str, order_id: str) -> Optional[dict]:
@@ -339,8 +414,12 @@ def get_order(die: str, config: str, order_id: str) -> Optional[dict]:
 def summary(o: dict) -> dict:
     lines = o.get("lines") or []
     files = sum(len(v) for ln in lines for v in (ln.get("files") or {}).values())
-    return {**{k: o.get(k) for k in ("id", "created_at", "created_by", "list", "status", "supplier", "po", "placed_at", "placed_by", "placed_on", "cancelled_at")},
-            "lines": len(lines), "files": files, "has_package": files > 0}
+    cats: dict = {}
+    for ln in lines:
+        cats[ln.get("category")] = cats.get(ln.get("category"), 0) + 1
+    return {**{k: o.get(k) for k in ("id", "number", "created_at", "created_by", "list", "status", "supplier", "po", "motors", "placed_at", "placed_by",
+                                     "placed_on", "cancelled_at", "cancel_reason", "paid_on")},
+            "lines": len(lines), "pieces": sum(int(ln.get("qty") or 0) for ln in lines), "categories": cats, "files": files, "has_package": files > 0}
 
 
 def mark_placed(die: str, config: str, order_id: str, who: str, ordered_on: Optional[str]) -> tuple[dict, list[dict]]:
@@ -350,7 +429,7 @@ def mark_placed(die: str, config: str, order_id: str, who: str, ordered_on: Opti
     if order is None:
         raise OrderError("not_found", "Order not found.", status=404)
     if order.get("status") != "draft":
-        raise OrderError("already_placed", "This order is already marked as placed.", status=409)
+        raise OrderError("already_placed", "Only a draft can be marked as ordered.", status=409)
     day = ordered_on or datetime.datetime.now(datetime.timezone.utc).date().isoformat()
     models.validate_iso_date(day, "ordered_on")
     stamp = models._now()
@@ -362,7 +441,7 @@ def mark_placed(die: str, config: str, order_id: str, who: str, ordered_on: Opti
             idx = next((i for i, r in enumerate(rows) if isinstance(r, dict) and r.get("part_id") == ln["part_id"]), None)
             old = dict(rows[idx]) if idx is not None else {}
             row = models.normalize_procurement_line({**old, "part_id": ln["part_id"], "supplier": order["supplier"]["name"], "ordered_on": day,
-                                                     "qty_ordered": ln["qty"]})
+                                                     "qty_ordered": ln["qty"], "po_number": order.get("number") or old.get("po_number", "")})
             row["updated_by"], row["updated_at"] = who, stamp
             if idx is None:
                 rows.append(row)
@@ -375,7 +454,8 @@ def mark_placed(die: str, config: str, order_id: str, who: str, ordered_on: Opti
     def done(d):
         for o in d.get("orders", []):
             if o.get("id") == order_id:
-                o["status"], o["placed_at"], o["placed_by"], o["placed_on"] = "placed", stamp, who, day
+                o["status"], o["placed_at"], o["placed_by"], o["placed_on"] = "ordered", stamp, who, day
+                o.setdefault("history", []).append({"status": "ordered", "at": stamp, "by": who, "ordered_on": day})
     store.mutate_file(die, config, ORDERS_FILE, done)
     return get_order(die, config, order_id), changes
 
@@ -399,9 +479,9 @@ def build_xlsx(order: dict, production_title: str = "") -> bytes:
     ws.title = "Order 订单"
     ws.append(["Order list 订货清单", production_title[:200]])
     ws.append(["Manufacturer 制造商", order["supplier"]["name"]])
-    ws.append(["Date 日期", str(order["created_at"])[:10], "Draft 草稿", order["id"]])
+    ws.append(["Order no. 订单号", order.get("number") or order["id"], "Date 日期", str(order["created_at"])[:10], "Motors 台数", order.get("motors", 1)])
     ws.append([])
-    head = ["No. 序号", "Part 零件", "Category 类别", "Material 材料", "Coating 涂层", "Magnetisation 充磁方向", "Qty 数量", "Revision 版本",
+    head = ["No. 序号", "Part 零件", "Category 类别", "Material 材料", "Coating 涂层", "Magnetisation 充磁方向", "Per motor 每台", "Motors 台数", "Spares 备品", "Total 合计", "Revision 版本",
             "Drawing 图纸", "STEP 3D模型", "DXF 切割文件", "Notes / spec 备注/规格"]
     ws.append(head)
     for c in ws[5]:
@@ -413,13 +493,13 @@ def build_xlsx(order: dict, production_title: str = "") -> bytes:
         c = cat.get(ln["category"]) or cat["other"]
         pdf = "; ".join(x["name"] for x in f.get("pdf", []))
         ws.append(["%02d" % ln["position"], _both(ln["name"]), "%s / %s" % (c["en"], c["zh"]), _both(ln["material"]), _both(ln["coating"]),
-                   ln.get("magnetisation", ""), ln["qty"], ln["revision"],
+                   ln.get("magnetisation", ""), ln.get("qty_per_motor", ""), ln.get("motors", ""), ln.get("spares", 0), ln["qty"], ln["revision"],
                    ("%s (rev %s)" % (pdf, ln["revision"])) if pdf else "", "; ".join(x["name"] for x in f.get("step", [])),
                    "; ".join(x["name"] for x in f.get("dxf", [])), _both(ln["spec"])])
     for row in ws.iter_rows(min_row=6):
         for cell in row:
             cell.alignment = Alignment(wrap_text=True, vertical="top")
-    for col, width in zip("ABCDEFGHIJKL", (8, 34, 24, 22, 22, 18, 10, 10, 34, 30, 30, 40)):
+    for col, width in zip("ABCDEFGHIJKLMNO", (8, 34, 24, 22, 22, 18, 10, 9, 9, 10, 10, 34, 30, 30, 40)):
         ws.column_dimensions[col].width = width
     ws.freeze_panes = "A6"
     force_text_cells(ws)
@@ -461,22 +541,28 @@ def build_zip(files: list[dict], dest: Path) -> int:
     return dest.stat().st_size
 
 
-def cancel_order(die: str, config: str, order_id: str, who: str) -> dict:
-    """Discard a draft order: the order and its PO draft in the Directory are marked cancelled (nothing is deleted).  ``OrderError`` 409 when it
-    was placed already, 404 when unknown."""
+def cancel_order(die: str, config: str, order_id: str, who: str, reason: str = "") -> dict:
+    """Cancel an order (never deleted).  A draft is cancelled freely; an ordered or paid one only with a reason.  The PO draft in the Directory is
+    marked cancelled.  What the order wrote into the procurement rows stays (supplier, order date, quantity): no silent rollback; the order shows
+    cancelled with the reason and the audit has the row."""
     order = get_order(die, config, order_id)
     if order is None:
         raise OrderError("not_found", "Order not found.", status=404)
-    if order.get("status") != "draft":
-        raise OrderError("not_draft", "Only a draft order can be discarded.", status=409)
+    if order["status"] == "cancelled":
+        raise OrderError("already_cancelled", "This order is already cancelled.", status=409)
+    reason = " ".join(str(reason or "").split())[:500]
+    if order["status"] != "draft" and len(reason) < 3:
+        raise OrderError("reason_required", "An order that was already placed is cancelled only with a reason.")
     po = order.get("po") or {}
     if po.get("company_id") and po.get("doc_id"):
         from motor_ai_sim.directory import service
         service.update_document(po["company_id"], po["doc_id"], {"status": "cancelled"}, actor=who)
+    stamp = models._now()
 
     def done(d):
         for o in d.get("orders", []):
             if o.get("id") == order_id:
-                o["status"], o["cancelled_at"], o["cancelled_by"] = "cancelled", models._now(), who
+                o["status"], o["cancelled_at"], o["cancelled_by"], o["cancel_reason"] = "cancelled", stamp, who, reason
+                o.setdefault("history", []).append({"status": "cancelled", "at": stamp, "by": who, "reason": reason})
     store.mutate_file(die, config, ORDERS_FILE, done)
     return get_order(die, config, order_id)

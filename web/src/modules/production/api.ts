@@ -4,7 +4,7 @@ import { xhrPost, type XhrUploadOptions } from '../../lib/uploadXhr';
 import { errorInfo, productionDocumentsZipPath, supersededPrompt, productionProcessDocumentFilename, productionProcessDocumentPath, productionZipFilename, safeFileName, unwrapList } from './helpers';
 import type {
   AssemblyProcessView, AssemblyStep, AssemblyTree, Bilingual, BomImportPlan, BomRow, CostRow, CostsData, CertStatus, DocumentRec, ExtraCost, Member, MemberRole, Part, PartFiles, ProcessSection, Production, Proposal, Revision, RevisionPreview, SupersedePair,
-  ProductionAccess, CategoriesData, OrderSummary, SupplierForm, SupplierRec, InvoiceEdit, InvoiceProposal, InvoiceProposalSummary, Thread, TranslationRef, Lang, ProcurementData, ProcurementLine, ScheduleData, ScheduleBaseline, TimelineData,
+  ProductionAccess, CategoriesData, OrderDetail, OrderSummary, SupplierForm, SupplierRec, InvoiceEdit, InvoiceProposal, InvoiceProposalSummary, Thread, TranslationRef, Lang, ProcurementData, ProcurementLine, ScheduleData, ScheduleBaseline, TimelineData,
 } from './types';
 
 const API = (import.meta.env.VITE_API_URL ?? 'http://localhost:8001') as string;
@@ -307,11 +307,30 @@ export const productionApi = {
   addSupplier: (die: string, config: string, form: SupplierForm) =>
     call<{ supplier: { id: string; name: string; roles: string[] }; created: boolean }>('POST', `${base(die, config)}/order/suppliers`, form),
   removeSupplier: async (die: string, config: string, id: string) => (await call<{ suppliers: SupplierRec[] }>('DELETE', `${base(die, config)}/order/suppliers/${enc(id)}`)).suppliers,
-  makeOrder: (die: string, config: string, supplierId: string, items: Array<{ part_id: string; qty: number }>, list?: 'tooling') =>
-    call<{ order: { id: string } } & OrderSummary>('POST', `${base(die, config)}/order${lq(list)}`, { supplier_id: supplierId, items }),
+  makeOrder: (die: string, config: string, supplierId: string, items: Array<{ part_id: string; qty?: number; spares?: number }>, list?: 'tooling', motors?: number) =>
+    call<{ order: { id: string } } & OrderSummary>('POST', `${base(die, config)}/order${lq(list)}`, { supplier_id: supplierId, items, ...(motors ? { motors } : {}) }),
   orders: async (die: string, config: string) => (await call<{ orders: OrderSummary[] }>('GET', `${base(die, config)}/orders`)).orders,
   orderPlaced: (die: string, config: string, id: string, orderedOn?: string) =>
     call<{ order: OrderSummary }>('POST', `${base(die, config)}/orders/${enc(id)}/placed`, orderedOn ? { ordered_on: orderedOn } : {}),
+  order: (die: string, config: string, id: string) => call<OrderDetail>('GET', `${base(die, config)}/orders/${enc(id)}`),
+  editOrder: (die: string, config: string, id: string, patch: { items?: Array<{ part_id: string; qty?: number; spares?: number }>; motors?: number; supplier_id?: string; notes?: string }) =>
+    call<OrderDetail>('PATCH', `${base(die, config)}/orders/${enc(id)}`, patch),
+  deleteOrder: (die: string, config: string, id: string) => call<{ deleted: { id: string } }>('DELETE', `${base(die, config)}/orders/${enc(id)}`),
+  cancelOrder: (die: string, config: string, id: string, reason: string) => call<{ order: OrderSummary }>('POST', `${base(die, config)}/orders/${enc(id)}/cancel`, { reason }),
+  payOrder: (die: string, config: string, id: string, body: { paid_on?: string; reference?: string; proof_doc_id?: string }) =>
+    call<OrderDetail>('POST', `${base(die, config)}/orders/${enc(id)}/paid`, body),
+  receiveOrder: (die: string, config: string, id: string, body: { part_id: string; qty: number; date?: string; note?: string }) =>
+    call<OrderDetail>('POST', `${base(die, config)}/orders/${enc(id)}/receive`, body),
+  attachToOrder: (die: string, config: string, id: string, file: File, kind: 'invoice' | 'payment_proof' | 'other') => {
+    const f = new FormData();
+    f.append('file', file, file.name);
+    f.append('kind', kind);
+    return call<OrderDetail>('POST', `${base(die, config)}/orders/${enc(id)}/attachments`, f);
+  },
+  setOrderPrices: (die: string, config: string, id: string, lines: Record<string, { unit_price: number; currency: string }>) =>
+    call<OrderDetail>('PUT', `${base(die, config)}/orders/${enc(id)}/prices`, { lines }),
+  orderPricesFromInvoice: (die: string, config: string, id: string, docId: string) =>
+    call<OrderDetail>('POST', `${base(die, config)}/orders/${enc(id)}/prices/from-invoice`, { doc_id: docId }),
   discardOrder: (die: string, config: string, id: string) => call<{ order: OrderSummary }>('POST', `${base(die, config)}/orders/${enc(id)}/discard`, {}),
   downloadOrderXlsx: (die: string, config: string, id: string) => saveBlob(`${base(die, config)}/orders/${enc(id)}/order.xlsx`, `order_${id.slice(-8)}.xlsx`),
   downloadOrderZip: (die: string, config: string, id: string) => saveBlob(`${base(die, config)}/orders/${enc(id)}/package.zip`, `order_${id.slice(-8)}_package.zip`),

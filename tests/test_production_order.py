@@ -212,6 +212,7 @@ def test_bad_orders_are_refused(env):
 
 def test_a_changed_file_refuses_the_package(env):
     o = order(env, ["pt_shaft"]).json()
+    assert env["client"].post(f"{URL}/orders/{o['order']['id']}/ordered", headers=env["engineer"], json={}).status_code == 200      # a placed order keeps what was ordered
     put_file("f_pdf_shaft_new", b"x")
     path = store.read_uploaded_file(DIE, CONFIG, "f_pdf_shaft")
     path.write_bytes(path.read_bytes() + b"changed")
@@ -228,7 +229,7 @@ def test_placing_writes_procurement_once_and_only_then(env):
     assert rows["pt_shaft"]["supplier"] == "Generic Machining Ltd" and rows["pt_shaft"]["ordered_on"] == "2026-12-01" and rows["pt_shaft"]["lead_time_days"] == 9
     assert rows["pt_cover"]["qty_ordered"] == 20
     assert c.post(f"{URL}/orders/{o['id']}/placed", headers=h, json={}).status_code == 409
-    assert c.get(f"{URL}/orders/{o['id']}", headers=h).json()["status"] == "placed"
+    assert c.get(f"{URL}/orders/{o['id']}", headers=h).json()["status"] == "ordered"
     assert c.post(f"{URL}/orders/{o['id']}/placed", headers=h, json={"ordered_on": "not a date"}).status_code in (409, 422)
     audit = [json.loads(x) for x in store.audit_path(DIE, CONFIG).read_text().splitlines()]
     assert len([a for a in audit if a["entity"] == "order_procurement"]) == 2
@@ -268,7 +269,7 @@ def test_a_non_admin_editor_sees_and_orders_from_the_tied_companies_only(env):
     assert order(env, ["pt_shaft"], supplier=env["maker"]).status_code == 200
     from motor_ai_sim.directory import service
     assert not service.get_company(env["untied"])["documents"] or len(service.get_company(env["untied"])["documents"]) == 1   # only the admin's order wrote there
-    assert [d["number"] for d in service.get_company(env["maker"])["documents"]][0].startswith("DRAFT-")
+    assert [d["number"] for d in service.get_company(env["maker"])["documents"]][0].startswith("PO-")
     assert c.get(f"{URL}/order/suppliers", headers=env["oem_nda"]).status_code == 403 and c.get(f"{URL}/order/suppliers", headers=env["non_member"]).status_code == 404
 
 
@@ -283,7 +284,7 @@ def test_a_draft_order_can_be_discarded_and_a_placed_one_cannot(env):
     assert c.post(f"{URL}/orders/{o['id']}/placed", headers=h, json={}).status_code == 409
     p = order(env, ["pt_cover"]).json()["order"]
     assert c.post(f"{URL}/orders/{p['id']}/placed", headers=h, json={}).status_code == 200
-    assert c.post(f"{URL}/orders/{p['id']}/discard", headers=h).status_code == 409
+    assert c.post(f"{URL}/orders/{p['id']}/discard", headers=h).json()["detail"]["code"] == "reason_required"          # an ordered order needs a reason
     assert c.post(f"{URL}/orders/{o['id']}/discard", headers=env["oem_nda"]).status_code == 403
     assert c.post(f"{URL}/orders/{o['id']}/discard", headers=env["non_member"]).status_code == 404
     assert [a for a in (json.loads(x) for x in store.audit_path(DIE, CONFIG).read_text().splitlines()) if a["entity"] == "order" and a["snapshot"].get("status") == "cancelled"]
@@ -449,3 +450,227 @@ def test_an_editor_can_untie_a_company_and_an_order_made_keeps_its_supplier(env)
     assert c.delete(f"{URL}/order/suppliers/{sup['id']}", headers=h).status_code == 404
     assert c.delete(f"{URL}/order/suppliers/{env['supplier']}", headers=h).status_code == 404               # tied by procurement, not in the own list
     assert order(env, ["pt_shaft"], supplier=sup["id"]).status_code == 422
+
+
+# ── the Orders tab: numbers, motors + spares, edit, delete, paid, received, cancel, prices ──
+
+def mk(env, ids=("pt_shaft",), **extra):
+    body = {"supplier_id": env["supplier"], "items": [{"part_id": i} for i in ids], **extra}
+    r = env["client"].post(f"{URL}/order", headers=env["engineer"], json=body)
+    assert r.status_code == 200, r.text
+    return r.json()["order"]
+
+
+def get(env, oid, who="engineer"):
+    return env["client"].get(f"{URL}/orders/{oid}", headers=env[who]).json()
+
+
+def test_numbers_are_readable_unique_and_never_reused(env):
+    c, h = env["client"], env["engineer"]
+    a, b = mk(env), mk(env)
+    year = a["created_at"][:4]
+    assert a["number"] == f"PO-{year}-001" and b["number"] == f"PO-{year}-002"
+    assert c.delete(f"{URL}/orders/{b['id']}", headers=h).status_code == 200
+    n = mk(env)
+    assert n["number"] == f"PO-{year}-003"                                                     # 002 is not reused
+    doc = json.loads(json.dumps(store.load_file(DIE, CONFIG, "orders.json")))
+    assert doc["deleted"][0]["number"] == f"PO-{year}-002"
+
+
+def test_motors_and_spares_total_and_the_excel_and_procurement_row(env):
+    o = mk(env, ["pt_shaft", "pt_cover"], motors=3)
+    # the BOM has 2 per motor: 3 motors -> 6; one spare of the shaft -> 7
+    r = env["client"].patch(f"{URL}/orders/{o['id']}", headers=env["engineer"], json={"items": [{"part_id": "pt_shaft", "spares": 1}, {"part_id": "pt_cover"}]})
+    assert r.status_code == 200, r.text
+    lines = {ln["part_id"]: ln for ln in r.json()["lines"]}
+    assert (lines["pt_shaft"]["qty_per_motor"], lines["pt_shaft"]["motors"], lines["pt_shaft"]["spares"], lines["pt_shaft"]["qty"]) == (2, 3, 1, 7)
+    assert lines["pt_cover"]["qty"] == 6 and lines["pt_cover"]["production"] == {"die": DIE, "config": CONFIG}
+    rows = xlsx_cells(env, o["id"])
+    head = next(x for x in rows if x and x[0] and str(x[0]).startswith("No."))
+    shaft = next(x for x in rows if x and x[1] and "shaft" in str(x[1]).lower())
+    got = {k: shaft[head.index(k)] for k in ("Per motor 每台", "Motors 台数", "Spares 备品", "Total 合计")}
+    assert got == {"Per motor 每台": 2, "Motors 台数": 3, "Spares 备品": 1, "Total 合计": 7}
+    assert env["client"].post(f"{URL}/orders/{o['id']}/ordered", headers=env["engineer"], json={"ordered_on": "2026-12-02"}).status_code == 200
+    prow = {x["part_id"]: x for x in store.load_file(DIE, CONFIG, "procurement.json")["rows"]}
+    assert prow["pt_shaft"]["qty_ordered"] == 7 and prow["pt_cover"]["qty_ordered"] == 6 and prow["pt_shaft"]["po_number"] == o["number"]
+
+
+def test_changing_the_motors_keeps_spares_and_marks_a_hand_edited_total(env):
+    c, h = env["client"], env["engineer"]
+    o = mk(env, ["pt_shaft", "pt_cover"], motors=3)
+    c.patch(f"{URL}/orders/{o['id']}", headers=h, json={"items": [{"part_id": "pt_shaft", "spares": 1}, {"part_id": "pt_cover", "qty": 10}]})
+    r = c.patch(f"{URL}/orders/{o['id']}", headers=h, json={"motors": 4}).json()
+    by = {ln["part_id"]: ln for ln in r["lines"]}
+    assert by["pt_shaft"]["qty"] == 9 and by["pt_shaft"]["spares"] == 1 and by["pt_shaft"]["qty_edited"] is False        # 4 x 2 + 1
+    assert by["pt_cover"]["qty"] == 10 and by["pt_cover"]["qty_edited"] is True and by["pt_cover"]["qty_computed"] == 8       # hand-edited stays, computed beside it
+    r = c.patch(f"{URL}/orders/{o['id']}", headers=h, json={"motors": 6}).json()
+    cover = next(ln for ln in r["lines"] if ln["part_id"] == "pt_cover")
+    assert cover["qty"] == 10 and cover["qty_edited"] is True and cover["qty_computed"] == 12
+    r = c.patch(f"{URL}/orders/{o['id']}", headers=h, json={"motors": 5}).json()                                            # computed now equals the typed total
+    assert next(ln for ln in r["lines"] if ln["part_id"] == "pt_cover")["qty_edited"] is False
+    assert c.patch(f"{URL}/orders/{o['id']}", headers=h, json={"motors": 0}).status_code == 422
+
+
+def test_a_draft_is_editable_and_a_placed_order_is_read_only_except_notes(env):
+    c, h = env["client"], env["engineer"]
+    o = mk(env, ["pt_shaft"])
+    r = c.patch(f"{URL}/orders/{o['id']}", headers=h, json={"items": [{"part_id": "pt_cover"}, {"part_id": "pt_lam"}], "supplier_id": env["maker"], "notes": "rush"})
+    assert r.status_code == 200 and [ln["part_id"] for ln in r.json()["lines"]] == ["pt_cover", "pt_lam"] and r.json()["supplier"]["id"] == env["maker"] and r.json()["notes"] == "rush"
+    from motor_ai_sim.directory import service
+    assert [d["status"] for d in service.get_company(env["supplier"])["documents"]] == ["cancelled"]            # the old PO draft is cancelled, a new one is open
+    assert [d["status"] for d in service.get_company(env["maker"])["documents"]] == ["open"]
+    assert c.post(f"{URL}/orders/{o['id']}/ordered", headers=h, json={}).status_code == 200
+    assert c.patch(f"{URL}/orders/{o['id']}", headers=h, json={"items": [{"part_id": "pt_cover"}]}).status_code == 409
+    assert c.patch(f"{URL}/orders/{o['id']}", headers=h, json={"motors": 2}).status_code == 409
+    assert c.patch(f"{URL}/orders/{o['id']}", headers=h, json={"notes": "paid by wire, ref 7"}).json()["notes"] == "paid by wire, ref 7"
+
+
+def test_a_draft_package_follows_the_current_files_an_ordered_one_does_not(env):
+    c, h = env["client"], env["engineer"]
+    o = mk(env)
+    path = store.read_uploaded_file(DIE, CONFIG, "f_pdf_shaft")
+    path.write_bytes(path.read_bytes() + b"-new")
+    assert c.get(f"{URL}/orders/{o['id']}/package.zip", headers=h).status_code == 200                       # re-made from the current file, hash recorded again
+    assert c.get(f"{URL}/orders/{o['id']}", headers=h).json()["lines"][0]["files"]["pdf"][0]["sha256"] == __import__("hashlib").sha256(path.read_bytes()).hexdigest()
+    c.post(f"{URL}/orders/{o['id']}/ordered", headers=h, json={})
+    path.write_bytes(path.read_bytes() + b"-again")
+    assert c.get(f"{URL}/orders/{o['id']}/package.zip", headers=h).status_code == 409
+
+
+def test_delete_only_a_draft(env):
+    c, h = env["client"], env["engineer"]
+    d, p = mk(env), mk(env, ["pt_cover"])
+    c.post(f"{URL}/orders/{p['id']}/ordered", headers=h, json={})
+    r = c.delete(f"{URL}/orders/{p['id']}", headers=h)
+    assert r.status_code == 409 and "cancel" in r.json()["detail"]["message"].lower()
+    assert c.delete(f"{URL}/orders/{d['id']}", headers=h).status_code == 200
+    assert [x["id"] for x in c.get(f"{URL}/orders", headers=h).json()["orders"]] == [p["id"]]
+    from motor_ai_sim.directory import service
+    assert [x["status"] for x in service.get_company(env["supplier"])["documents"]] == ["cancelled", "open"]
+    audit = [json.loads(x) for x in store.audit_path(DIE, CONFIG).read_text().splitlines()]
+    assert [a for a in audit if a["action"] == "delete" and a["entity"] == "order" and a["entity_id"] == d["id"]]
+    assert c.delete(f"{URL}/orders/{d['id']}", headers=h).status_code == 404
+
+
+def test_paid_is_a_status_mark_with_the_price_right_and_no_bank_data(env, monkeypatch):
+    c, h = env["client"], env["engineer"]
+    o = mk(env)
+    assert c.post(f"{URL}/orders/{o['id']}/paid", headers=h, json={}).status_code == 409                          # only from ordered
+    c.post(f"{URL}/orders/{o['id']}/ordered", headers=h, json={})
+    assert c.post(f"{URL}/orders/{o['id']}/paid", headers=h, json={"reference": "IBAN: DE89370400440532013000"}).status_code == 422
+    assert c.post(f"{URL}/orders/{o['id']}/paid", headers=h, json={"iban": "x"}).status_code == 422
+    from motor_ai_sim.production import access
+    real = access.can_edit_costs
+    monkeypatch.setattr(access, "can_edit_costs", lambda user, production: user.get("email") != ENGINEER and real(user, production))
+    assert c.post(f"{URL}/orders/{o['id']}/paid", headers=h, json={}).status_code == 403                           # an editor without the price right
+    monkeypatch.setattr(access, "can_edit_costs", real)
+    r = c.post(f"{URL}/orders/{o['id']}/paid", headers=h, json={"paid_on": "2026-12-05", "reference": "wire 123"})
+    assert r.status_code == 200 and r.json()["status"] == "paid" and r.json()["paid_on"] == "2026-12-05" and r.json()["payment_reference"] == "wire 123"
+    assert [x["status"] for x in r.json()["history"]] == ["draft", "ordered", "paid"] and r.json()["history"][-1]["by"] == ENGINEER
+    assert c.post(f"{URL}/orders/{o['id']}/paid", headers=h, json={}).status_code == 409
+    assert c.post(f"{URL}/orders/{o['id']}/paid", headers=env["oem_nda"], json={}).status_code == 403
+
+
+def test_receipts_go_into_the_procurement_row_partly_then_fully(env):
+    c, h = env["client"], env["engineer"]
+    o = mk(env, ["pt_shaft"], motors=5)                                                                           # 10 pieces
+    assert c.post(f"{URL}/orders/{o['id']}/receive", headers=h, json={"part_id": "pt_shaft", "qty": 1}).status_code == 409        # not ordered yet
+    c.post(f"{URL}/orders/{o['id']}/ordered", headers=h, json={"ordered_on": "2026-12-01"})
+    r = c.post(f"{URL}/orders/{o['id']}/receive", headers=h, json={"part_id": "pt_shaft", "qty": 4, "date": "2026-12-10", "note": "first lot"})
+    assert r.status_code == 200 and r.json()["lines"][0]["received"] == 4
+    prow = {x["part_id"]: x for x in store.load_file(DIE, CONFIG, "procurement.json")["rows"]}["pt_shaft"]
+    assert [(x["qty"], x["date"]) for x in prow["receipts"]] == [(4.0, "2026-12-10")]                           # the procurement row's own receipts: one truth
+    assert c.post(f"{URL}/orders/{o['id']}/receive", headers=h, json={"part_id": "pt_shaft", "qty": 7, "date": "2026-12-11"}).json()["detail"]["code"] == "over_received"
+    assert c.post(f"{URL}/orders/{o['id']}/receive", headers=h, json={"part_id": "pt_shaft", "qty": 0}).status_code == 422
+    assert c.post(f"{URL}/orders/{o['id']}/receive", headers=h, json={"part_id": "pt_cover", "qty": 1}).status_code == 422
+    assert c.post(f"{URL}/orders/{o['id']}/receive", headers=h, json={"part_id": "pt_shaft", "qty": 6, "date": "2026-11-01"}).status_code == 422   # before the order date
+    r = c.post(f"{URL}/orders/{o['id']}/receive", headers=h, json={"part_id": "pt_shaft", "qty": 6, "date": "2026-12-12"})
+    assert r.json()["lines"][0]["received"] == 10
+
+
+def test_cancel_an_ordered_order_needs_a_reason_and_keeps_the_procurement_rows(env):
+    c, h = env["client"], env["engineer"]
+    o = mk(env)
+    c.post(f"{URL}/orders/{o['id']}/ordered", headers=h, json={"ordered_on": "2026-12-01"})
+    assert c.post(f"{URL}/orders/{o['id']}/cancel", headers=h, json={}).json()["detail"]["code"] == "reason_required"
+    r = c.post(f"{URL}/orders/{o['id']}/cancel", headers=h, json={"reason": "supplier cannot deliver"})
+    assert r.status_code == 200 and r.json()["order"]["status"] == "cancelled" and r.json()["order"]["cancel_reason"] == "supplier cannot deliver"
+    prow = {x["part_id"]: x for x in store.load_file(DIE, CONFIG, "procurement.json")["rows"]}["pt_shaft"]
+    assert prow["supplier"] == "Generic Machining Ltd" and prow["ordered_on"] == "2026-12-01"                    # no silent rollback
+    assert c.delete(f"{URL}/orders/{o['id']}", headers=h).status_code == 409
+    assert c.patch(f"{URL}/orders/{o['id']}", headers=h, json={"notes": "x"}).status_code == 409
+    assert c.post(f"{URL}/orders/{o['id']}/cancel", headers=h, json={"reason": "again"}).status_code == 409
+
+
+def test_prices_are_their_own_file_returned_only_with_the_price_right_and_never_in_the_downloads(env, monkeypatch):
+    c, h = env["client"], env["engineer"]
+    o = mk(env, ["pt_shaft", "pt_cover"])
+    r = c.put(f"{URL}/orders/{o['id']}/prices", headers=h, json={"lines": {"pt_shaft": {"unit_price": 12.5, "currency": "EUR"}, "pt_cover": {"unit_price": 3, "currency": "USD"}}})
+    assert r.status_code == 200 and r.json()["totals"] == {"EUR": 250.0, "USD": 60.0}
+    for bad in ({"pt_shaft": {"unit_price": -1, "currency": "EUR"}}, {"pt_shaft": {"unit_price": 1, "currency": "JPY"}}, {"pt_nope": {"unit_price": 1, "currency": "EUR"}}):
+        assert c.put(f"{URL}/orders/{o['id']}/prices", headers=h, json={"lines": bad}).status_code == 422
+    stored = json.dumps(store.load_file(DIE, CONFIG, "orders.json"))
+    assert "12.5" not in stored and "unit_price" not in stored                                                       # not among the order's public fields
+    assert "12.5" in json.dumps(store.load_file(DIE, CONFIG, "order_prices.json"))
+    from motor_ai_sim.production import access
+    real = access.can_edit_costs
+    monkeypatch.setattr(access, "can_edit_costs", lambda user, production: user.get("email") != ENGINEER and real(user, production))
+    plain = c.get(f"{URL}/orders/{o['id']}", headers=h).json()                                                       # an editor without the price right
+    assert "totals" not in plain and all("price" not in ln for ln in plain["lines"]) and "12.5" not in json.dumps(plain)
+    assert c.put(f"{URL}/orders/{o['id']}/prices", headers=h, json={"lines": {}}).status_code == 403
+    monkeypatch.setattr(access, "can_edit_costs", real)
+    cells = " ".join(str(x).lower() for row in xlsx_cells(env, o["id"]) for x in row if x is not None)
+    assert "12.5" not in cells and "price" not in cells and "eur" not in cells
+    z = c.get(f"{URL}/orders/{o['id']}/package.zip", headers=h)
+    assert b"12.5" not in z.content
+    assert c.get(f"{URL}/orders/{o['id']}/order.xlsx", headers=env["oem_nda"]).status_code == 403
+
+
+def test_attachments_are_price_restricted_documents_and_fill_prices_from_an_invoice(env):
+    c, h = env["client"], env["engineer"]
+    o = mk(env, ["pt_shaft"])
+    inv = c.post(f"{URL}/orders/{o['id']}/attachments", headers=h, data={"kind": "invoice"}, files={"file": ("pi.pdf", b"%PDF-1.4 pi")})
+    assert inv.status_code == 200, inv.text
+    doc_id = inv.json()["attachments"][0]["doc_id"]
+    row = next(d for d in store.load_file(DIE, CONFIG, "documents.json")["documents"] if d["id"] == doc_id)
+    assert row["internal"] is True and row["price_restricted"] is True and row["kind"] == "invoice" and row["order_id"] == o["id"]
+    assert doc_id not in [d["id"] for d in c.get(f"{URL}/documents", headers=env["oem_nda"]).json()["documents"]]       # the factory never lists it
+    store.save_file(DIE, CONFIG, "invoices.json", {"proposals": [{"id": "inv_x", "doc_id": doc_id, "status": "ready", "lines": [
+        {"part_id": "pt_shaft", "piece_price": 7.5, "currency": "CNY"}, {"part_id": "pt_other", "piece_price": 1, "currency": "CNY"}]}]})
+    r = c.post(f"{URL}/orders/{o['id']}/prices/from-invoice", headers=h, json={"doc_id": doc_id})
+    assert r.status_code == 200 and r.json()["lines"][0]["price"]["unit_price"] == 7.5 and r.json()["lines"][0]["price"]["source"] == "invoice"
+    assert c.post(f"{URL}/orders/{o['id']}/prices/from-invoice", headers=h, json={"doc_id": "doc_none"}).status_code == 422
+    proof = c.post(f"{URL}/orders/{o['id']}/attachments", headers=h, data={"kind": "payment_proof"}, files={"file": ("proof.pdf", b"%PDF-1.4 proof")}).json()
+    pid = [a for a in proof["attachments"] if a["kind"] == "payment_proof"][0]["doc_id"]
+    c.post(f"{URL}/orders/{o['id']}/ordered", headers=h, json={})
+    paid = c.post(f"{URL}/orders/{o['id']}/paid", headers=h, json={"proof_doc_id": pid}).json()
+    assert paid["payment_proof"] == pid
+    assert c.post(f"{URL}/orders/{o['id']}/attachments", headers=env["oem_nda"], data={"kind": "other"}, files={"file": ("x.pdf", b"x")}).status_code == 403
+    assert c.post(f"{URL}/orders/{o['id']}/attachments", headers=h, data={"kind": "bogus"}, files={"file": ("x.pdf", b"x")}).status_code == 400
+
+
+def test_the_orders_list_and_the_role_matrix(env):
+    c, h = env["client"], env["engineer"]
+    mk(env, ["pt_shaft", "pt_mag"], motors=2)
+    rows = c.get(f"{URL}/orders", headers=h).json()["orders"]
+    assert rows[0]["number"].startswith("PO-") and rows[0]["lines"] == 2 and rows[0]["motors"] == 2 and rows[0]["pieces"] == 8
+    assert rows[0]["categories"] == {"cnc": 1, "magnet": 1} and rows[0]["supplier"]["name"] == "Generic Machining Ltd" and rows[0]["created_by"] == ENGINEER
+    oid = rows[0]["id"]
+    for who, code in (("oem_nda", 403), ("oem_no_nda", 403), ("non_member", 404)):
+        for call in (lambda: c.get(f"{URL}/orders", headers=env[who]), lambda: c.get(f"{URL}/orders/{oid}", headers=env[who]),
+                     lambda: c.patch(f"{URL}/orders/{oid}", headers=env[who], json={"notes": "x"}), lambda: c.delete(f"{URL}/orders/{oid}", headers=env[who]),
+                     lambda: c.post(f"{URL}/orders/{oid}/ordered", headers=env[who], json={}), lambda: c.post(f"{URL}/orders/{oid}/receive", headers=env[who], json={}),
+                     lambda: c.put(f"{URL}/orders/{oid}/prices", headers=env[who], json={})):
+            assert call().status_code == code, who
+
+
+def test_an_order_made_before_the_numbers_existed_is_read_as_before(env):
+    legacy = {"id": "ord_old", "created_at": "2026-11-30T10:00:00Z", "created_by": ENGINEER, "list": "", "status": "placed", "supplier": {"id": env["supplier"], "name": "Generic Machining Ltd"},
+              "lines": [{"part_id": "pt_shaft", "position": 1, "name": {"en": "Rotor shaft", "zh": ""}, "category": "cnc", "material": {"en": "", "zh": ""}, "spec": {"en": "", "zh": ""},
+                         "coating": {"en": "", "zh": ""}, "magnetisation": "", "revision": "B", "qty": 20, "files": {"pdf": [], "step": [], "dxf": []}}],
+              "po": None, "placed_at": None, "placed_by": None, "placed_on": "2026-12-01"}
+    store.save_file(DIE, CONFIG, "orders.json", {"orders": [legacy]})
+    o = env["client"].get(f"{URL}/orders/ord_old", headers=env["engineer"]).json()
+    assert o["status"] == "ordered" and o["number"] == "PO-2026-001" and o["lines"][0]["qty"] == 20 and o["lines"][0]["qty_per_motor"] == 20
+    assert env["client"].get(f"{URL}/orders/ord_old/order.xlsx", headers=env["engineer"]).status_code == 200
+    assert mk(env)["number"] == "PO-2026-002" or mk(env)["number"].startswith("PO-")

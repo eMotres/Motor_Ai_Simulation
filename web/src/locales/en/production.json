@@ -53,7 +53,8 @@
     "tooling": "Tooling",
     "tests": "Tests",
     "certification": "Certification",
-    "checklist": "Checklist"
+    "checklist": "Checklist",
+    "orders": "Orders"
   },
   "checklist": {
     "tip": "The mass-production checklist is generated from this production: assembly steps, process requirements and test limits, parts, open discussion and missing certification evidence. Only the status and the evidence of an item are kept here; an item whose requirement changed returns to To confirm.",
@@ -1009,7 +1010,7 @@
     "make": "Make order",
     "nothingPicked": "Tick the parts to order, or pick a whole category.",
     "qty": "Quantity",
-    "made": "Order for {supplier} recorded (draft PO {number}). The draft PO is kept in the Directory, which only administrators can read: note its number.",
+    "made": "Order for {supplier} recorded (order {number}). The draft PO is kept in the Directory, which only administrators can read: note its number.",
     "excel": "Excel list",
     "zip": "ZIP of drawings and models ({count} files)",
     "noZip": "No ZIP: the chosen parts have no drawings or models.",
@@ -1034,6 +1035,73 @@
       "contact": "Contact person",
       "email": "E-mail",
       "phone": "Phone"
+    }
+  },
+  "orders": {
+    "tip": "The orders made from the BOM. A draft can be edited and deleted; ordering it writes the manufacturer, the date and the quantity into the ordering status; paid is a status mark only (nothing is paid here); a placed order is never deleted, only cancelled with a reason. Prices are visible only to those with the price right and are never in the files sent to the manufacturer.",
+    "none": "No orders yet. Select parts in the BOM and press Order.",
+    "open": "Open order",
+    "openInBom": "Open its parts in the BOM",
+    "zip": "ZIP of drawings and models",
+    "motors": "Motors",
+    "motorsShown": "For {n} motors",
+    "saveLines": "Save positions",
+    "markOrdered": "Mark as ordered",
+    "markPaid": "Mark as paid",
+    "cancel": "Cancel order",
+    "delete": "Delete draft",
+    "deleteConfirm": "Delete the draft {number}? Its PO draft is cancelled; the number is not reused.",
+    "confirm": "Confirm",
+    "perMotor": "Per motor",
+    "spares": "Spares",
+    "total": "Total",
+    "edited": "edited; computed {computed}",
+    "editedTip": "The total was typed by hand and differs from motors x per motor + spares; it is not overwritten when the motors change.",
+    "received": "Received",
+    "receive": "Receive",
+    "receiveQty": "Received quantity",
+    "unitPrice": "Unit price",
+    "savePrices": "Save prices",
+    "fromInvoice": "Fill from invoice",
+    "totals": "Totals",
+    "pricesTip": "Prices of this order: only for those who may edit prices; never in the Excel or the ZIP.",
+    "notes": "Notes",
+    "attachments": "Attachments",
+    "attach": "Attach file",
+    "reference": "Payment reference",
+    "proof": "Payment proof",
+    "paidOn": "Paid on",
+    "reason": "Reason",
+    "orderedNote": "Writes the manufacturer, the order date, the total quantity and the order number into the ordering status of the parts.",
+    "paidNote": "Only a status mark: nothing is paid here and no bank data is kept.",
+    "cancelNote": "The order stays in the list as cancelled with this reason. What it wrote into the ordering status stays as it is.",
+    "cancelDraftNote": "The draft is cancelled and stays in the list.",
+    "cancelledNote": "Cancelled: {reason}",
+    "status": {
+      "draft": "Draft",
+      "ordered": "Ordered",
+      "paid": "Paid",
+      "cancelled": "Cancelled"
+    },
+    "col": {
+      "number": "Order",
+      "supplier": "Manufacturer",
+      "date": "Date",
+      "positions": "Positions",
+      "pieces": "Pieces",
+      "categories": "Categories",
+      "status": "Status",
+      "by": "Made by"
+    },
+    "kind": {
+      "invoice": "Manufacturer's invoice",
+      "payment_proof": "Payment proof",
+      "other": "Other"
+    },
+    "dialog": {
+      "ordered": "Mark as ordered",
+      "paid": "Mark as paid",
+      "cancel": "Cancel order"
     }
   }
 }

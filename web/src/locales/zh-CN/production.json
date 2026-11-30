@@ -374,7 +374,16 @@
       "superseded": "已被新文件取代。仅供参考，请勿据此制造。",
       "select": "此文件所属的主题。自动：根据零件、装配步骤和文件类型判断。"
     },
-    "linkInvalid": "此链接无效：文件列表为空、过长或格式错误。"
+    "linkInvalid": "此链接无效：文件列表为空、过长或格式错误。",
+    "asInvoice": "这是发票",
+    "asInvoiceTip": "文件将作为发票保存：仅可编辑价格的人可见，服务器代理可读取其中的价格和交期并生成建议（BOM > 发票）。",
+    "markInvoice": "标记为发票",
+    "markInvoiceTip": "将此文件保存为发票：不可编辑价格的人看不到它。",
+    "invoiceChip": "发票",
+    "invoiceChipTip": "仅可编辑价格的人可见",
+    "sendInvoice": "发送发票",
+    "sendInvoiceTip": "向我们发送您的发票（PDF、表格或照片）。发送后不会显示在此列表中。",
+    "invoiceReceived": "已收到发票：{name}"
   },
   "unread": {
     "tip": "{count} 条未读消息",

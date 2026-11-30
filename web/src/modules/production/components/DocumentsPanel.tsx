@@ -1,6 +1,6 @@
 /** Documents: upload (owner/engineer/admin) and traced download (every member). */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Box, Button, Chip, CircularProgress, InputAdornment, MenuItem, Paper, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from '@mui/material';
+import { Box, Button, Checkbox, Chip, FormControlLabel, CircularProgress, InputAdornment, MenuItem, Paper, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from '@mui/material';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import { useTranslation } from 'react-i18next';
@@ -97,8 +97,27 @@ const DocumentsPanel: React.FC<{
   // every file is its own row with bytes sent and a progress bar; two at a time, the rest wait as "queued" (owner 2026-11-26)
   const partRef = useRef(partId);
   partRef.current = partId;
+  // an invoice (owner 2026-11-30): stored internal and price-restricted; read for prices only by who may edit the costs
+  const [asInvoice, setAsInvoice] = useState(false);
+  const invoiceRef = useRef(false);
+  invoiceRef.current = asInvoice;
+  const invoiceInput = useRef<HTMLInputElement>(null);
+  const [invoiceBusy, setInvoiceBusy] = useState(false);
+  const [invoiceDone, setInvoiceDone] = useState<string | null>(null);
+  // the factory has no Documents upload; it sends its invoice here and gets a plain receipt (the invoice is not listed for it afterwards)
+  const sendInvoice = async (files: FileList | null) => {
+    const f = files?.[0];
+    if (invoiceInput.current) invoiceInput.current.value = '';
+    if (!f) return;
+    setInvoiceBusy(true); setErr(null); setInvoiceDone(null);
+    try {
+      await productionApi.uploadDocument(ctx.die, ctx.config, f, null, null, undefined, undefined, 'invoice');
+      setInvoiceDone(t('docs.invoiceReceived', { name: f.name }));
+    } catch (e) { setErr(t('failed', { reason: e instanceof Error ? e.message : String(e) })); }
+    finally { setInvoiceBusy(false); }
+  };
   const uploads = useUploadQueue<DocumentRec>({
-    send: (file, tx) => productionApi.uploadDocument(ctx.die, ctx.config, file, partRef.current || null, null, undefined, tx),
+    send: (file, tx) => productionApi.uploadDocument(ctx.die, ctx.config, file, partRef.current || null, null, undefined, tx, invoiceRef.current ? 'invoice' : undefined),
     onFileDone: () => ctx.reload(),
     errorText: (e) => (e instanceof Error ? e.message : String(e)),
   });
@@ -145,6 +164,19 @@ const DocumentsPanel: React.FC<{
           <input ref={fileRef} type="file" multiple hidden onChange={(e) => upload(e.target.files)} />
           <Button size="small" variant="contained" sx={{ textTransform: 'none' }} onClick={() => fileRef.current?.click()}>{t('docs.upload')}</Button>
           <HelpTip title={t('docs.uploadTip')} />
+          <FormControlLabel sx={{ m: 0 }} label={<Typography sx={{ fontSize: 12.5 }}>{t('docs.asInvoice')}</Typography>}
+            control={<Checkbox size="small" checked={asInvoice} onChange={(e) => setAsInvoice(e.target.checked)} inputProps={{ 'data-testid': 'docs-as-invoice' } as React.InputHTMLAttributes<HTMLInputElement>} />} />
+          <HelpTip title={t('docs.asInvoiceTip')} />
+          {err && <Typography role="alert" sx={{ fontSize: 11, color: '#f87171' }}>{err}</Typography>}
+        </Box>
+      )}
+      {!ctx.canEdit && ctx.role === 'oem' && (
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1.5, flexWrap: 'wrap' }}>
+          <input ref={invoiceInput} type="file" hidden accept=".pdf,.xlsx,.xlsm,.png,.jpg,.jpeg,.webp,.gif" onChange={(e) => void sendInvoice(e.target.files)} />
+          <Button size="small" variant="contained" disabled={invoiceBusy} sx={{ textTransform: 'none' }} data-testid="docs-send-invoice"
+            startIcon={invoiceBusy ? <CircularProgress size={14} color="inherit" /> : undefined} onClick={() => invoiceInput.current?.click()}>{t('docs.sendInvoice')}</Button>
+          <HelpTip title={t('docs.sendInvoiceTip')} />
+          {invoiceDone && <Typography role="status" data-testid="docs-invoice-received" sx={{ fontSize: 12.5, color: '#10b981' }}>{invoiceDone}</Typography>}
           {err && <Typography role="alert" sx={{ fontSize: 11, color: '#f87171' }}>{err}</Typography>}
         </Box>
       )}
@@ -285,6 +317,14 @@ const DocumentsPanel: React.FC<{
                     </TableCell>
                     <TableCell sx={{ color: 'var(--text-3)' }}>{d.uploaded_at.slice(0, 10)}</TableCell>
                     <TableCell align="right">
+                      {d.kind === 'invoice' && <Chip size="small" label={t('docs.invoiceChip')} title={t('docs.invoiceChipTip')} data-testid="doc-invoice" sx={{ mr: 0.5, height: 18, fontSize: 10 }} />}
+                      {ctx.canEdit && d.kind !== 'invoice' && !d.section && (
+                        <Button size="small" data-testid="doc-mark-invoice" title={t('docs.markInvoiceTip')} sx={{ textTransform: 'none', fontSize: 11 }}
+                          onClick={() => void productionApi.updateDocument(ctx.die, ctx.config, d.id, { kind: 'invoice' })
+                            .then(() => ctx.reload()).catch((e) => setErr(t('failed', { reason: String(e) })))}>
+                          {t('docs.markInvoice')}
+                        </Button>
+                      )}
                       <Button size="small" sx={{ textTransform: 'none', fontSize: 11 }}
                         onClick={() => void downloadFile(ctx.die, ctx.config, d.file_id, d.name).catch((e) => setErr(t('failed', { reason: String(e) })))}>
                         {t('docs.download')}

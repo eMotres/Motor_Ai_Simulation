@@ -374,7 +374,16 @@
       "superseded": "Replaced by a newer file. Kept for reference; do not build to them.",
       "select": "The topic this file is listed under. Auto picks it from the part, the assembly steps and the file type."
     },
-    "linkInvalid": "This link is not valid: its document list is empty, too long or malformed."
+    "linkInvalid": "This link is not valid: its document list is empty, too long or malformed.",
+    "asInvoice": "This is an invoice",
+    "asInvoiceTip": "The file is stored as an invoice: only those who may edit prices see it, and the server agent can read prices and lead times from it into a proposal (BOM > Invoice).",
+    "markInvoice": "Mark as invoice",
+    "markInvoiceTip": "Store this file as an invoice: it is hidden from everybody who may not edit prices.",
+    "invoiceChip": "Invoice",
+    "invoiceChipTip": "Visible only to those who may edit prices",
+    "sendInvoice": "Send invoice",
+    "sendInvoiceTip": "Send your invoice (PDF, spreadsheet or photo) to us. It is not shown in this list afterwards.",
+    "invoiceReceived": "Invoice received: {name}"
   },
   "unread": {
     "tip": "{count} unread messages",

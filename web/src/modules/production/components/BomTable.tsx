@@ -175,8 +175,9 @@ const BomTable: React.FC<BomTableProps> = ({
   const tooling = ctx.list === 'tooling';
   const hasCostAccess = canViewCosts(ctx.role, shareCostsWithOem, ctx.canOrder) || rows.some((r) => r.unit_price !== undefined);
   const canEdit = ctx.canEdit && canEditCosts(ctx.role) && ctx.canOrder;          // costs, categories, ordering: the orders and prices right
+  const canPick = ctx.canOrder && (ctx.canEdit || ctx.role === 'oem');           // ticking parts for an order: also the factory's named member (he edits nothing else here)
   // the margin and price rows: the factory sees the costs (when shared) but never our margin or selling price
-  const showPrice = canViewPrice(ctx.role);
+  const showPrice = canViewPrice(ctx.role, ctx.costView);
 
   const [draftRows, setDraftRows] = useState<BomRow[]>(rows);
   const [costRows, setCostRows] = useState<CostRow[]>([]);
@@ -213,9 +214,11 @@ const BomTable: React.FC<BomTableProps> = ({
       loadSuggestions(); onPartChanged?.(); ctx.reload();
     } catch (e) { setMsg(e instanceof Error ? e.message : String(e)); } finally { setApplying(null); }
   };
-  const loadCats = useCallback(() => { if (canEditRef.current) void productionApi.categories(ctx.die, ctx.config).then(setCats).catch(() => setCats(null)); }, [ctx.die, ctx.config]);
+  const loadCats = useCallback(() => { if (canPickRef.current) void productionApi.categories(ctx.die, ctx.config).then(setCats).catch(() => setCats(null)); }, [ctx.die, ctx.config]);
   const canEditRef = useRef(false);
+  const canPickRef = useRef(false);
   canEditRef.current = ctx.canEdit && canEditCosts(ctx.role) && ctx.canOrder;
+  canPickRef.current = canPick;
   useEffect(() => { loadCats(); }, [loadCats, parts]);
   const catLang: 'en' | 'zh' = ui === 'zh' ? 'zh' : 'en';
   const catLabel = (id: string) => { const c = categoryById(cats, id); return c ? (catLang === 'zh' ? c.zh : c.en) : ''; };
@@ -584,7 +587,7 @@ const BomTable: React.FC<BomTableProps> = ({
         </Box>
       )}
 
-      {canEdit && cats && (
+      {canPick && cats && (
         <>
           <CategoryBar ctx={ctx} data={cats} partIds={draftRows.map((r) => r.part_id)} picked={picked} onToggleCategory={(id) => update((o) => withPicked(o, toggleCategory(o.picked, cats, draftRows.map((r) => r.part_id), id)))} names={Object.fromEntries(parts.map((x) => [x.id, x.name[catLang] || x.name.en || x.name.zh || x.id]))} lang={catLang} onChanged={() => { loadCats(); onPartChanged?.(); }}/>
           <Dialog open={confirmClear !== null} onClose={() => setConfirmClear(null)} maxWidth="xs" data-testid="order-clear-confirm">

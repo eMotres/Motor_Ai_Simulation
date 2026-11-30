@@ -40,7 +40,7 @@ export const CategoryBar: React.FC<{ ctx: ProdCtx; data: CategoriesData; partIds
             icon={<span aria-hidden="true" style={{ width: 9, height: 9, borderRadius: 2, background: c.colour, display: 'inline-block', marginLeft: 8 }} />}
             label={`${labelOf(c, lang)} · ${counts.get(c.id) ?? 0}`} sx={{ height: 22, fontSize: 11.5 }} />
         ))}
-        {proposals.length > 0 && (
+        {ctx.canEdit && proposals.length > 0 && (
           <Tooltip title={t('categories.acceptTip')}>
             <Button size="small" sx={{ textTransform: 'none', fontSize: 11.5 }} data-testid="category-accept" onClick={() => void accept()}>{t('categories.accept', { count: proposals.length })}</Button>
           </Tooltip>

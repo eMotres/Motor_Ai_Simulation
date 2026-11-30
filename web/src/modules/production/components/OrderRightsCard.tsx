@@ -1,6 +1,7 @@
-// Who may create / change orders and see prices (owner 2026-11-30): the right "orders and prices" of the engineers of a production.  The production owner and the
-// admins hold it without being listed; an engineer holds it when checked here.  In `legacy` mode every engineer still has it (nothing changed yet); an admin
-// switches the production to `explicit` once the holders are named (the dry run `GET /api/admin/production/rights-migration` lists who would lose it).
+// Who may create / change orders and see purchase prices (owner 2026-11-30: «OEM имеет права для заказов», «Инженер только для просмотра»): the right "orders and prices"
+// is NAMED here for the factory's (OEM) members of a production - never by role.  The production owner and the admins hold it without being listed.  In `legacy` mode
+// every engineer still has it too (nothing changed yet); an admin switches the production to `explicit` (engineers view only) once the holders are named (the dry run
+// `GET /api/admin/production/rights-migration` lists who would lose or gain what).
 import React, { useState } from 'react';
 import { Alert, Box, Checkbox, FormControlLabel, MenuItem, Paper, TextField, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
@@ -13,7 +14,7 @@ const OrderRightsCard: React.FC<{ prod: Production; ctx: ProdCtx; onChanged: () 
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const mode = prod.order_rights ?? 'legacy';
-  const engineers = prod.members.filter((m) => m.role === 'engineer');
+  const factory = prod.members.filter((m) => m.role === 'oem');
   const run = async (fn: () => Promise<unknown>) => {
     setBusy(true); setErr(null);
     try { await fn(); onChanged(); } catch (e) { setErr(t('failed', { reason: e instanceof Error ? e.message : String(e) })); } finally { setBusy(false); }
@@ -33,8 +34,8 @@ const OrderRightsCard: React.FC<{ prod: Production; ctx: ProdCtx; onChanged: () 
       </Box>
       {err && <Alert severity="error" sx={{ fontSize: 12.5 }}>{err}</Alert>}
       {mode === 'legacy' && <Typography sx={{ fontSize: 12.5, color: '#b45309' }}>{t('rights.legacyNow')}</Typography>}
-      {engineers.length === 0 && <Typography sx={{ fontSize: 12.5, color: 'var(--text-3)' }}>{t('rights.noEngineers')}</Typography>}
-      {engineers.map((m) => {
+      {factory.length === 0 && <Typography sx={{ fontSize: 12.5, color: 'var(--text-3)' }}>{t('rights.noFactory')}</Typography>}
+      {factory.map((m) => {
         const held = (m.rights ?? []).includes('orders_prices');
         return (
           <FormControlLabel key={m.email} sx={{ m: 0 }} label={<Typography sx={{ fontSize: 12.5 }}>{m.email}</Typography>}

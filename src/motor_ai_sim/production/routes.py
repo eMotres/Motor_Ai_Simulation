@@ -331,7 +331,7 @@ def get_production(request: Request, die: str, config: str):
         # a member of the project that links this motor: the header only, read-only (project_link)
         return {**_with_product_revision(project_link.viewer_header(production)), "access": "project",
                 "project_id": viewer["project_id"]}
-    return {**_with_product_revision(production), "can_order_and_price": access.can_order_and_price(user, production)}
+    return {**_with_product_revision(production), "can_order_and_price": access.can_order_and_price(user, production), "cost_view": access.cost_view(user, production)}
 
 
 # ── shared links: who may open a production's page, and how a stranger asks ─────
@@ -652,8 +652,9 @@ def export_bom_xlsx(request: Request, die: str, config: str):
 
 @router.put("/{die}/{config}/members/{email}/rights")
 async def set_member_rights(request: Request, die: str, config: str, email: str):
-    """``{"rights": ["orders_prices"]}`` for ONE engineer of the production: granted or withdrawn by the production's owner or an admin (audited).  The owner and
-    the admins have the right without being listed; other roles cannot hold one."""
+    """``{"rights": ["orders_prices"]}`` for ONE member of the production - the factory's (OEM) member the owner names (an engineer only as a named exception):
+    granted or withdrawn by the production's owner or an admin (audited).  The owner and the admins have the right without being listed; the right is never given
+    by role."""
     user, production = access.require_member_with_full_view(request, die, config)
     if not (access.is_admin(user) or access.is_member(str(user.get("email") or ""), production) == "owner"):
         raise HTTPException(status_code=403, detail="Only the production owner or an admin grants rights.")
@@ -663,8 +664,8 @@ async def set_member_rights(request: Request, die: str, config: str, email: str)
         raise HTTPException(status_code=422, detail="rights: a list of %s." % ", ".join(models.MEMBER_RIGHTS))
     target = email.strip().lower()
     role = access.is_member(target, production)
-    if role != "engineer":
-        raise HTTPException(status_code=422, detail="Only an engineer of the production is granted a right (the owner and the admins have it already).")
+    if role not in ("oem", "engineer"):
+        raise HTTPException(status_code=422, detail="Only a member of the production who is not its owner is granted a right (the owner and the admins have it already).")
     rights = models.clean_rights(raw, role)
 
     def put(d):
@@ -797,7 +798,7 @@ def get_costs(request: Request, die: str, config: str):
 
 @router.put("/{die}/{config}/costs")
 async def save_costs(request: Request, die: str, config: str):
-    user, production = require_editor_with_full_view(request, die, config)
+    user, production = require_member_with_full_view(request, die, config)
     from motor_ai_sim.production import access
     if not access.can_edit_costs(user, production):
         raise HTTPException(status_code=403, detail="Editor access required")
@@ -810,6 +811,8 @@ async def save_costs(request: Request, die: str, config: str):
         raise HTTPException(status_code=422, detail=str(exc))
     for extra in costs["extras"]:
         extra["name"] = models.ensure_translated(extra["name"])
+    if access.cost_view(user, production) != access.COST_VIEW_FULL:        # the holder of the orders right (the factory's member) keeps our margin as it is stored: he never sets it
+        costs["margin_pct"] = float((store.load_file(die, config, _costs_file(_list_name(request))) or {}).get("margin_pct") or 0.0)
 
     # a row the user saved unchanged keeps its price source (the cost sheet does not send it); a price typed over it drops it
     kept = {r.get("part_id"): r for r in (store.load_file(die, config, _costs_file(list_name)) or {}).get("rows", []) if isinstance(r, dict)}
@@ -1052,8 +1055,7 @@ def _process_document_context(die: str, config: str, lang: str):
 def _process_step_images(die: str, config: str, user: dict, production: dict,
                          parts: list[dict], steps: list[dict]) -> dict[int, list[dict]]:
     """Resolve only authorized, existing image IDs associated with process steps."""
-    can_see_internal = _sees_internal(user, production)
-    blocked_ids = set() if can_see_internal else _internal_file_ids(die, config)
+    blocked_ids = _blocked_file_ids(user, production, die, config)
     docs = (store.load_file(die, config, "documents.json") or {}).get("documents", [])
     docs = [d for d in docs if isinstance(d, dict)]
     # A document row is authoritative for selection, even if a part also repeats
@@ -1241,13 +1243,35 @@ def _internal_file_ids(die: str, config: str) -> set:
             if d.get("internal")}
 
 
+def _is_order_document(d: dict) -> bool:
+    """An invoice or another document attached to an order: internal and price-restricted, written by the orders routes (``order_id`` / ``kind``)."""
+    return bool(d.get("order_id") or d.get("kind") in ("invoice", "order_document"))
+
+
+def _hidden_doc(user: dict, production: dict, d: dict) -> bool:
+    """Is this document hidden from this caller?  Internal documents are ours and are hidden from the factory (an OEM member) - except the order documents
+    (invoices, payment proofs, order attachments) for the member who holds the orders right: he handles those orders and must see their papers."""
+    if not d.get("internal") or _sees_internal(user, production):
+        return False
+    from motor_ai_sim.production import access
+    return not (_is_order_document(d) and access.can_order_and_price(user, production))
+
+
+def _blocked_file_ids(user: dict, production: dict, die: str, config: str) -> set:
+    """The file ids this caller may not read (the internal documents hidden from him, see :func:`_hidden_doc`)."""
+    if _sees_internal(user, production):
+        return set()
+    docs = (store.load_file(die, config, "documents.json") or {}).get("documents", [])
+    return {d.get("file_id") for d in docs if isinstance(d, dict) and _hidden_doc(user, production, d)}
+
+
 def _file_download_allowed(file_id: str, die: str, config: str, user: dict, production: dict,
                            blocked_file_ids: Optional[set] = None) -> bool:
     """Shared per-file rule for direct and bundled downloads."""
     if not store.valid_file_id(file_id):
         return False
     if blocked_file_ids is None:
-        blocked_file_ids = set() if _sees_internal(user, production) else _internal_file_ids(die, config)
+        blocked_file_ids = _blocked_file_ids(user, production, die, config)
     return file_id not in blocked_file_ids
 
 
@@ -1258,7 +1282,7 @@ def list_documents(request: Request, die: str, config: str):
     if viewer is not None:
         return dict(data, documents=project_link.visible_documents(data.get("documents", [])))
     if not _sees_internal(user, production):
-        data = dict(data, documents=[d for d in data.get("documents", []) if not d.get("internal")])
+        data = dict(data, documents=[d for d in data.get("documents", []) if not _hidden_doc(user, production, d)])
     return data
 
 

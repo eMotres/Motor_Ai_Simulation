@@ -27,9 +27,9 @@ router = APIRouter(prefix="/api/production", tags=["production"])
 
 
 def _editor(request: Request, die: str, config: str) -> tuple[dict, dict]:
-    """The READER of the orders: every owner / engineer / admin of the production (the list, the detail without prices, the Excel / ZIP, the layout picture, a goods
+    """The READER of the orders: every owner / engineer / admin of the production and the holder of the orders right (the list, the detail without prices, the Excel / ZIP, the layout picture, a goods
     receipt).  Anything that creates or changes an order, a manufacturer or a price goes through ``_writer`` (the orders and prices right)."""
-    return access.require_editor_with_full_view(request, die, config)
+    return access.require_orders_reader(request, die, config)
 
 
 def _writer(request: Request, die: str, config: str) -> tuple[dict, dict]:

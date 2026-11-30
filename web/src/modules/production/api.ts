@@ -309,6 +309,10 @@ export const productionApi = {
   removeSupplier: async (die: string, config: string, id: string) => (await call<{ suppliers: SupplierRec[] }>('DELETE', `${base(die, config)}/order/suppliers/${enc(id)}`)).suppliers,
   makeOrder: (die: string, config: string, supplierId: string, items: Array<{ part_id: string; qty?: number; spares?: number }>, list?: 'tooling', motors?: number) =>
     call<{ order: { id: string } } & OrderSummary>('POST', `${base(die, config)}/order${lq(list)}`, { supplier_id: supplierId, items, ...(motors ? { motors } : {}) }),
+  setMemberRights: (die: string, config: string, email: string, rights: string[]) =>
+    call<{ email: string; rights: string[] }>('PUT', `${base(die, config)}/members/${enc(email)}/rights`, { rights }),
+  setOrderRightsMode: (die: string, config: string, mode: 'legacy' | 'explicit') =>
+    call<{ order_rights: string }>('PUT', `${adminBase(die, config)}/order-rights`, { mode }),
   orders: async (die: string, config: string) => (await call<{ orders: OrderSummary[] }>('GET', `${base(die, config)}/orders`)).orders,
   orderPlaced: (die: string, config: string, id: string, orderedOn?: string) =>
     call<{ order: OrderSummary }>('POST', `${base(die, config)}/orders/${enc(id)}/placed`, orderedOn ? { ordered_on: orderedOn } : {}),

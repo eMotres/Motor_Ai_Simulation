@@ -130,8 +130,10 @@ export function sortByBom<T extends { id: string }>(parts: readonly T[], rows: r
 
 // -- Costs ----------------------------------------------------------------------------------------------------------------
 
-export const canViewCosts = (role: CallerRole, shareWithOem = false): boolean =>
-  role === 'owner' || role === 'engineer' || role === 'admin' || (role === 'oem' && shareWithOem);
+/** The factory sees costs only when shared; the owner / engineer / admin only with the orders and prices right (``canOrder``, the server's own answer;
+ *  a production still in `legacy` mode answers true for every engineer). */
+export const canViewCosts = (role: CallerRole, shareWithOem = false, canOrder = true): boolean =>
+  ((role === 'owner' || role === 'engineer' || role === 'admin') && canOrder) || (role === 'oem' && shareWithOem);
 
 export const canEditCosts = (role: CallerRole): boolean =>
   role === 'owner' || role === 'engineer' || role === 'admin';

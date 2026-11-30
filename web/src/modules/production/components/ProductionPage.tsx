@@ -28,6 +28,7 @@ import { shortTitle } from '../../../lib/stripContext.ts';
 import { useTabContextStore } from '../../../stores/tabContextStore';
 import { pageAddress } from '../pageAddress';
 import OrdersPanel from './OrdersPanel';
+import OrderRightsCard from './OrderRightsCard';
 import { isProductionLinkPath, parseProductionLink, type ProductionLink } from '../../../lib/productionLink';
 import { isAppLinkPath, parseAppLink } from '../../../lib/appLink';
 import { useHistoryLevel } from '../../../lib/historyLevels';
@@ -178,7 +179,7 @@ const ProductionPage: React.FC<{ die: string; config: string; onBack: () => void
     }
   }, [die, config, stripTitle, stripRev]);
   const ctx = useMemo(() => ({
-    die, config, role, email, uiLang: ui, canEdit: canEditRole(role), productType: prod?.product_type ?? 'motor',
+    die, config, role, email, uiLang: ui, canEdit: canEditRole(role), canOrder: canEditRole(role) && (prod?.can_order_and_price ?? true), productType: prod?.product_type ?? 'motor',
     reload: () => { void reload(); },
   }), [die, config, role, email, ui, reload, prod?.product_type]);
   // the separate tooling / fixtures order list (owner 2026-10-19): same table, ?list=tooling
@@ -264,7 +265,8 @@ const ProductionPage: React.FC<{ die: string; config: string; onBack: () => void
               />
             </>
           )}
-          {tab === 'orders' && ctx.canEdit && <OrdersPanel ctx={ctx} openId={orderSel} onOpen={setOrderSel} onShowInBom={showPartsInBom} onChanged={reload} />}
+          {tab === 'orders' && ctx.canEdit && <><OrdersPanel ctx={ctx} openId={orderSel} onOpen={setOrderSel} onShowInBom={showPartsInBom} onChanged={reload} />
+            {orderSel === null && (ctx.role === 'owner' || ctx.role === 'admin') && <OrderRightsCard prod={prod} ctx={ctx} onChanged={reload} />}</>}
           {tab === '3d' && <Model3DTab ctx={ctx} parts={data.parts} selection={modelSel} onSelect={setModelSel} />}
           {tab === 'tooling' && (
             <>

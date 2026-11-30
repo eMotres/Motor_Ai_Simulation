@@ -179,6 +179,24 @@ async def order_placed(request: Request, die: str, config: str, order_id: str):
     return {"order": O.summary(placed), "changes": changes}
 
 
+@router.post("/{die}/{config}/orders/{order_id}/revert")
+async def revert_order(request: Request, die: str, config: str, order_id: str):
+    """Ordered -> Draft, for a MISTAKEN "ordered" (not paid, nothing received): body ``{"reason"}`` (required).  Puts the procurement fields that the "ordered" step
+    wrote back from the values recorded at that step; refuses (409) when one of those rows was changed since, naming the parts."""
+    user, production = _editor(request, die, config)
+    _price_right(user, production)                                 # the orders and prices right: whoever may place an order may take it back
+    body = await _json(request)
+    try:
+        reverted, restored = await run_in_threadpool(_flow, F.revert_to_draft, die, config, order_id, R._email(user), (body or {}).get("reason") if isinstance(body, dict) else None)
+    except HTTPException:
+        raise
+    for r in restored:
+        R._audit(R._email(user), die, config, "update", "order_procurement", r["part_id"], {"order_id": order_id, "reverted": True, "restored": r["restored"], "removed_row": r["removed_row"]})
+    R._audit(R._email(user), die, config, "update", "order", order_id, {"status": "draft", "reverted_from": "ordered", "number": reverted.get("number"), "reason": (reverted.get("history") or [{}])[-1].get("reason")})
+    R._touch(die, config)
+    return F.public(die, config, reverted, access.can_edit_costs(user, production))
+
+
 @router.patch("/{die}/{config}/orders/{order_id}")
 async def edit_order(request: Request, die: str, config: str, order_id: str):
     """A draft: ``items`` (positions with ``part_id``, ``spares``, ``qty``), ``motors``, ``supplier_id``, ``notes``.  Later: ``notes`` only."""

@@ -69,10 +69,11 @@ const BomOrder: React.FC<{ ctx: ProdCtx; parts: Part[]; rows: BomRow[]; picked: 
           <TextField select size="small" label={t('order.supplier')} value={supplier} onChange={(e) => setSupplier(e.target.value)} sx={{ minWidth: 260 }} data-testid="order-supplier"
             disabled={!!made} required error={tried && !supplier} InputLabelProps={{ shrink: true }} SelectProps={{ displayEmpty: true }}>
             <MenuItem value="">—</MenuItem>
+            <MenuItem value="none" data-testid="order-supplier-none">{t('order.supplierNone')}</MenuItem>
             {suppliers.map((s) => <MenuItem key={s.id} value={s.id}>{s.name}</MenuItem>)}
           </TextField>
           {!made && <Button size="small" sx={{ textTransform: 'none' }} data-testid="order-add-supplier" onClick={() => setAdding(true)}>{t('order.addSupplier')}</Button>}
-          {!made && suppliers.find((s) => s.id === supplier)?.own && (
+          {!made && supplier !== 'none' && suppliers.find((s) => s.id === supplier)?.own && (
             <Button size="small" sx={{ textTransform: 'none' }} data-testid="order-remove-supplier" title={t('order.removeSupplierTip')}
               onClick={() => run(async () => { setSuppliers(await productionApi.removeSupplier(ctx.die, ctx.config, supplier)); setSupplier(''); })}>{t('order.removeSupplier')}</Button>
           )}
@@ -128,7 +129,7 @@ const BomOrder: React.FC<{ ctx: ProdCtx; parts: Part[]; rows: BomRow[]; picked: 
         )}
         {made && (
           <Box data-testid="order-result" sx={{ display: 'flex', flexDirection: 'column', gap: 0.75 }}>
-            <Alert severity="success" sx={{ fontSize: 12.5 }} action={onOpenOrder ? <Button size="small" data-testid="order-open" onClick={() => onOpenOrder(made.id)}>{t('orders.open')}</Button> : undefined}>{t('order.made', { supplier: made.supplier.name, number: made.number })}</Alert>
+            <Alert severity="success" sx={{ fontSize: 12.5 }} action={onOpenOrder ? <Button size="small" data-testid="order-open" onClick={() => onOpenOrder(made.id)}>{t('orders.open')}</Button> : undefined}>{t('order.made', { supplier: made.supplier.name || t('orders.supplierNone'), number: made.number })}</Alert>
             <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', alignItems: 'center' }}>
               <Button size="small" variant="outlined" sx={{ textTransform: 'none' }} data-testid="order-xlsx" onClick={() => run(() => productionApi.downloadOrderXlsx(ctx.die, ctx.config, made.id))}>{t('order.excel')}</Button>
               {made.has_package

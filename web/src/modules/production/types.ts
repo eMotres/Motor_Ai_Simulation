@@ -538,7 +538,7 @@ export interface CategoriesData { categories: PartCategory[]; parts: Record<stri
 export interface SupplierRec { id: string; name: string; roles: string[]; own?: boolean }
 export interface SupplierForm { legal_name: string; local_name?: string; country?: string; city?: string; contact_person?: string; email?: string; phone?: string; role: 'supplier' | 'oem_producer' }
 export type OrderStatus = 'draft' | 'ordered' | 'paid' | 'cancelled';
-export interface OrderSummary { id: string; number: string; created_at: string; created_by: string; list: string; status: OrderStatus; supplier: { id: string; name: string };
+export interface OrderSummary { id: string; number: string; created_at: string; created_by: string; list: string; status: OrderStatus; supplier: { id: string | null; name: string };
   po: { company_id: string; doc_id: string; number: string } | null; motors: number; placed_at: string | null; placed_on: string | null; paid_on?: string | null;
   cancel_reason?: string | null; lines: number; pieces: number; categories: Record<string, number>; files: number; has_package: boolean }
 export interface OrderLine { part_id: string; position: number; name: { en: string; zh: string }; category: string; qty_per_motor: number; motors: number; spares: number;

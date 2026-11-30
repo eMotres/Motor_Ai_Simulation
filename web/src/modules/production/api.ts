@@ -312,6 +312,7 @@ export const productionApi = {
   orders: async (die: string, config: string) => (await call<{ orders: OrderSummary[] }>('GET', `${base(die, config)}/orders`)).orders,
   orderPlaced: (die: string, config: string, id: string, orderedOn?: string) =>
     call<{ order: OrderSummary }>('POST', `${base(die, config)}/orders/${enc(id)}/placed`, orderedOn ? { ordered_on: orderedOn } : {}),
+  revertOrder: (die: string, config: string, id: string, reason: string) => call<OrderDetail>('POST', `${base(die, config)}/orders/${enc(id)}/revert`, { reason }),
   order: (die: string, config: string, id: string) => call<OrderDetail>('GET', `${base(die, config)}/orders/${enc(id)}`),
   editOrder: (die: string, config: string, id: string, patch: { items?: Array<{ part_id: string; qty?: number; spares?: number }>; motors?: number; supplier_id?: string; notes?: string }) =>
     call<OrderDetail>('PATCH', `${base(die, config)}/orders/${enc(id)}`, patch),

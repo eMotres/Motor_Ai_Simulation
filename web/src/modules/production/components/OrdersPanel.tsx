@@ -10,16 +10,20 @@ import {
 } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import HistoryIcon from '@mui/icons-material/History';
+import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
+import UndoIcon from '@mui/icons-material/Undo';
 import HelpTip from '../../../components/common/HelpTip';
 import { todayLocal } from '../../../lib/today';
 import NestingPreview from './NestingPreview';
+import OrderAddPicker, { type AddData } from './OrderAddPicker';
+import { initEdit, isDirty, missingParts, payload, removePart, saveProblem, summarise, totalOf, undoRemove, type EditState } from '../orderEdit';
 import { productionApi } from '../api';
 import type { ApplyToBom, NestingSettings, OrderDetail, OrderLine, OrderStatus, OrderSummary, ProdCtx, SupplierRec } from '../types';
 
 const STATUS_COLOR: Record<OrderStatus, 'default' | 'info' | 'success' | 'error'> = { draft: 'default', ordered: 'info', paid: 'success', cancelled: 'error' };
 const CURRENCIES = ['CNY', 'EUR', 'USD'];
 
-const OrdersPanel: React.FC<{ ctx: ProdCtx; openId: string | null; onOpen: (id: string | null) => void; onShowInBom: (partIds: string[]) => void; onChanged: () => void }> = ({ ctx, openId, onOpen, onShowInBom, onChanged }) => {
+const OrdersPanel: React.FC<{ ctx: ProdCtx; openId: string | null; onOpen: (id: string | null) => void; onShowInBom: (partIds: string[]) => void; onChanged: () => void; onDirty?: (dirty: boolean) => void }> = ({ ctx, openId, onOpen, onShowInBom, onChanged, onDirty }) => {
   const { t } = useTranslation('production');
   const [list, setList] = useState<OrderSummary[] | null>(null);
   const [detail, setDetail] = useState<OrderDetail | null>(null);
@@ -76,16 +80,19 @@ const OrdersPanel: React.FC<{ ctx: ProdCtx; openId: string | null; onOpen: (id: 
       </Box>
     );
   }
-  return <OrderView ctx={ctx} order={detail} lang={lang} busy={busy} err={err} run={run} onBack={() => onOpen(null)} onShowInBom={onShowInBom} />;
+  return <OrderView ctx={ctx} order={detail} lang={lang} busy={busy} err={err} run={run} onBack={() => onOpen(null)} onShowInBom={onShowInBom} onDirty={onDirty} />;
 };
 
 const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' | 'zh'; busy: boolean; err: string | null;
-  run: (fn: () => Promise<unknown>, back?: boolean) => Promise<unknown>; onBack: () => void; onShowInBom: (ids: string[]) => void }> = ({ ctx, order, lang, busy, err, run, onBack, onShowInBom }) => {
+  run: (fn: () => Promise<unknown>, back?: boolean) => Promise<unknown>; onBack: () => void; onShowInBom: (ids: string[]) => void; onDirty?: (dirty: boolean) => void }> = ({ ctx, order, lang, busy, err, run, onBack, onShowInBom, onDirty }) => {
   const { t } = useTranslation('production');
   const [suppliers, setSuppliers] = useState<SupplierRec[]>([]);
-  const [motors, setMotors] = useState('');
-  const [spares, setSpares] = useState<Record<string, string>>({});
-  const [totals, setTotals] = useState<Record<string, string>>({});
+  const [edit, setEdit] = useState<EditState>({ motors: '', supplier: 'none', spares: {}, totals: {}, added: [], removed: [] });   // the working copy of the draft's positions (orderEdit.ts)
+  const [picker, setPicker] = useState(false);
+  const [addData, setAddData] = useState<AddData | null>(null);
+  const [addErr, setAddErr] = useState('');
+  const [lastRefusal, setLastRefusal] = useState(false);
+  const [savedNote, setSavedNote] = useState(false);
   const [notes, setNotes] = useState('');
   const [recv, setRecv] = useState<Record<string, string>>({});
   const [dialog, setDialog] = useState<null | 'ordered' | 'paid' | 'cancel' | 'revert'>(null);
@@ -102,9 +109,7 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
   const [attachKind, setAttachKind] = useState<'invoice' | 'payment_proof' | 'other'>('invoice');
   useEffect(() => {
     if (!order) return;
-    setMotors(String(order.motors)); setNotes(order.notes ?? ''); setNest(order.nesting_settings ?? null);
-    setSpares(Object.fromEntries(order.lines.map((l) => [l.part_id, String(l.spares)])));
-    setTotals(Object.fromEntries(order.lines.map((l) => [l.part_id, String(l.qty)])));
+    setEdit(initEdit(order)); setNotes(order.notes ?? ''); setNest(order.nesting_settings ?? null); setLastRefusal(false);
     setPrices(Object.fromEntries(order.lines.map((l) => [l.part_id, { unit_price: l.price ? String(l.price.unit_price) : '', currency: l.price?.currency ?? 'CNY' }])));
   }, [order]);
   useEffect(() => { void productionApi.suppliers(ctx.die, ctx.config).then(setSuppliers).catch(() => undefined); }, [ctx.die, ctx.config]);
@@ -116,6 +121,14 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
     return () => window.clearTimeout(h);
   }, [pending, order]);                                                  // eslint-disable-line react-hooks/exhaustive-deps
   const hasPrices = useMemo(() => !!order && order.totals !== undefined, [order]);
+  const dirty = !!order && order.status === 'draft' && isDirty(order, edit);
+  useEffect(() => { onDirty?.(dirty); return () => onDirty?.(false); }, [dirty]);                  // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {                                                                         // leaving the page with unsaved changes asks first
+    if (!dirty) return undefined;
+    const h = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', h);
+    return () => window.removeEventListener('beforeunload', h);
+  }, [dirty]);
   if (!order) return <Typography sx={{ fontSize: 13, color: 'var(--text-3)' }}>{err ?? t('loading')}</Typography>;
   const draft = order.status === 'draft';
   const open = order.status === 'ordered' || order.status === 'paid';
@@ -123,16 +136,25 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
   const writer = ctx.canOrder;                                  // creating / changing orders and prices is the orders and prices right (an engineer without it reads)
   const draftEdit = draft && writer;
   const nameOf = (l: OrderLine) => l.name[lang] || l.name.en || l.name.zh || l.part_id;
-  const saveLines = () => run(() => productionApi.editOrder(ctx.die, ctx.config, id, {
-    motors: Number(motors),
-    items: order.lines.map((l) => {
-      const typed = Number(totals[l.part_id]);
-      const sp = Number(spares[l.part_id] || 0);
-      const computed = Number(motors) * l.qty_per_motor + sp;
-      return { part_id: l.part_id, spares: sp, ...(Number.isFinite(typed) && typed !== computed && (l.qty_edited || typed !== l.qty) ? { qty: typed } : {}) };
-    }),
-  }));
-  const removeLine = (pid: string) => run(() => productionApi.editOrder(ctx.die, ctx.config, id, { items: order.lines.filter((l) => l.part_id !== pid).map((l) => ({ part_id: l.part_id, spares: l.spares, ...(l.qty_edited ? { qty: l.qty } : {}) })) }));
+  const motors = edit.motors;
+  const problem = saveProblem(order, edit);
+  const sum = summarise(order, edit);
+  const saveChanges = () => run(async () => { await productionApi.editOrder(ctx.die, ctx.config, id, payload(order, edit)); setSavedNote(true); });
+  const leave = () => { if (dirty && !window.confirm(t('orders.unsavedLeave'))) return; onBack(); };
+  const openPicker = () => {
+    setPicker(true);
+    if (addData) return;
+    setAddErr('');
+    const list = order.list ? ('tooling' as const) : undefined;
+    void Promise.all([productionApi.bom(ctx.die, ctx.config, list), productionApi.parts(ctx.die, ctx.config), productionApi.categories(ctx.die, ctx.config)])
+      .then(([rows, ps, cats]) => setAddData({ bom: rows.map((r) => ({ part_id: r.part_id, qty_per_motor: r.qty_per_motor })), parts: Object.fromEntries(ps.map((p) => [p.id, p])), cats }))
+      .catch((e) => setAddErr(t('failed', { reason: e instanceof Error ? e.message : String(e) })));
+  };
+  const extra = (pid: string) => ({ name: addData?.parts[pid]?.name, per: addData?.bom.find((r) => r.part_id === pid)?.qty_per_motor ?? 0 });
+  const remove = (pid: string) => { const r = removePart(order, edit, pid); setEdit(r.state); setLastRefusal(r.refused === 'last'); };
+  const addable = addData ? missingParts(addData.bom, addData.cats, order, edit).length : null;
+  const sumText = [sum.added ? t('orders.sum.added', { count: sum.added }) : '', sum.removed ? t('orders.sum.removed', { count: sum.removed }) : '', sum.quantities ? t('orders.sum.quantities', { count: sum.quantities }) : '',
+    sum.motors ? t('orders.sum.motors') : '', sum.supplier ? t('orders.sum.supplier') : ''].filter(Boolean).join(', ');
   const invoices = order.attachments.filter((a) => a.kind === 'invoice');
   const priceNow = (l: OrderLine) => ({ unit_price: l.price ? String(l.price.unit_price) : '', currency: l.price?.currency ?? 'CNY' });
   const pricesChanged = order.lines.some((l) => { const p = prices[l.part_id]; return !!p && Number(p.unit_price) > 0 && (p.unit_price !== priceNow(l).unit_price || p.currency !== priceNow(l).currency); });
@@ -141,7 +163,7 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
   return (
     <Box data-testid="order-detail" sx={{ display: 'flex', flexDirection: 'column', gap: 1.25 }}>
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
-        <Button size="small" variant="outlined" sx={btn} data-testid="orders-all" onClick={onBack}>← {t('orders.all')}</Button>
+        <Button size="small" variant="outlined" sx={btn} data-testid="orders-all" onClick={leave}>← {t('orders.all')}</Button>
         <Typography sx={{ fontSize: 15, fontWeight: 800 }}>{order.number}</Typography>
         <Chip size="small" color={STATUS_COLOR[order.status]} label={t(`orders.status.${order.status}`)} data-testid="order-status" />
         <Typography sx={{ fontSize: 13 }}>{order.supplier.name || t('orders.supplierNone')}</Typography>
@@ -155,15 +177,16 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
       {order.status === 'cancelled' && <Alert severity="warning" sx={{ fontSize: 12.5 }}>{t('orders.cancelledNote', { reason: order.cancel_reason || '—' })}</Alert>}
       <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', alignItems: 'center' }}>
         {draftEdit && <>
-          <TextField size="small" label={t('orders.motors')} value={motors} onChange={(e) => setMotors(e.target.value)} sx={{ width: 90 }} inputProps={{ 'data-testid': 'order-motors' }} />
-          <TextField select size="small" label={t('order.supplier')} value={order.supplier.id ?? 'none'} sx={{ minWidth: 240 }} InputLabelProps={{ shrink: true }}
-            onChange={(e) => void run(() => productionApi.editOrder(ctx.die, ctx.config, id, { supplier_id: String(e.target.value) }))}>
+          <TextField size="small" label={t('orders.motors')} value={motors} onChange={(e) => setEdit({ ...edit, motors: e.target.value })} sx={{ width: 90 }} inputProps={{ 'data-testid': 'order-motors' }} />
+          <TextField select size="small" label={t('order.supplier')} value={edit.supplier} sx={{ minWidth: 240 }} InputLabelProps={{ shrink: true }}
+            onChange={(e) => setEdit({ ...edit, supplier: String(e.target.value) })}>
             <MenuItem value="none">{t('order.supplierNone')}</MenuItem>
             {suppliers.map((s) => <MenuItem key={s.id} value={s.id}>{s.name}</MenuItem>)}
           </TextField>
-          <Button size="small" variant="outlined" disabled={busy} sx={btn} data-testid="order-save-lines" onClick={() => void saveLines()}>{t('orders.saveLines')}</Button>
-          <Tooltip title={order.supplier.id ? '' : t('orders.needSupplier')}><span>
-            <Button size="small" variant="contained" disabled={busy || !order.supplier.id} sx={btn} data-testid="order-mark-ordered" onClick={() => { setDay(todayLocal()); setDialog('ordered'); }}>{t('orders.markOrdered')}</Button>
+          <Button size="small" variant="outlined" disabled={busy || addable === 0} sx={btn} data-testid="order-add-position" onClick={openPicker}>{t('orders.add.button')}</Button>
+          <Button size="small" variant="contained" color="secondary" disabled={busy || !dirty || problem !== null} sx={btn} data-testid="order-save-lines" onClick={() => void saveChanges()}>{t('orders.saveChanges')}</Button>
+          <Tooltip title={dirty ? t('orders.saveFirst') : order.supplier.id ? '' : t('orders.needSupplier')}><span>
+            <Button size="small" variant="contained" disabled={busy || !order.supplier.id || dirty} sx={btn} data-testid="order-mark-ordered" onClick={() => { setDay(todayLocal()); setDialog('ordered'); }}>{t('orders.markOrdered')}</Button>
           </span></Tooltip>
           <Button size="small" color="warning" disabled={busy} sx={btn} data-testid="order-delete"
             onClick={() => { if (window.confirm(t('orders.deleteConfirm', { number: order.number }))) void run(() => productionApi.deleteOrder(ctx.die, ctx.config, id), true); }}>{t('orders.delete')}</Button>
@@ -174,6 +197,12 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
         {!draft && <Typography sx={{ fontSize: 12, color: 'var(--text-3)' }}>{t('orders.motorsShown', { n: order.motors })}</Typography>}
         {open && <TextField size="small" type="date" label={t('orders.receivedOn')} value={recvDay} onChange={(e) => setRecvDay(e.target.value)} InputLabelProps={{ shrink: true }} sx={{ width: 160 }} inputProps={{ 'data-testid': 'order-received-on' }} />}
       </Box>
+      {draftEdit && dirty && <Alert severity="info" sx={{ fontSize: 12.5 }} data-testid="order-change-summary">{t('orders.sum.line', { what: sumText })}{problem ? ` · ${t(`orders.problem.${problem}`)}` : ''}</Alert>}
+      {draftEdit && lastRefusal && <Alert severity="warning" sx={{ fontSize: 12.5 }} onClose={() => setLastRefusal(false)} data-testid="order-last-refused">{t('orders.removeLast')}</Alert>}
+      {draftEdit && !dirty && savedNote && <Alert severity="success" sx={{ fontSize: 12.5 }} onClose={() => setSavedNote(false)} data-testid="order-saved-note">{t('orders.savedNote')}</Alert>}
+      {draft && !writer && <Typography sx={{ fontSize: 12, color: 'var(--text-3)' }}>{t('orders.positionsNoRight')}</Typography>}
+      {order.status === 'ordered' && <Typography sx={{ fontSize: 12, color: 'var(--text-3)' }} data-testid="order-positions-locked">{writer ? t('orders.positionsLockedRevert') : t('orders.positionsLocked')}</Typography>}
+      {(order.status === 'paid' || order.status === 'cancelled') && <Typography sx={{ fontSize: 12, color: 'var(--text-3)' }} data-testid="order-positions-locked">{t('orders.positionsLocked')}</Typography>}
       <Paper variant="outlined" sx={{ bgcolor: 'var(--panel-2)', overflow: 'auto' }}>
         <Table size="small" sx={{ '& td, & th': { fontSize: 12.5, borderColor: 'var(--line-soft)', py: 0.4 } }}>
           <TableHead><TableRow>
@@ -184,15 +213,15 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
             {draftEdit && <TableCell />}
           </TableRow></TableHead>
           <TableBody>
-            {order.lines.map((l) => (
-              <TableRow key={l.part_id} data-testid="order-line">
+            {order.lines.map((l) => { const gone = edit.removed.includes(l.part_id); return (
+              <TableRow key={l.part_id} data-testid="order-line" data-removed={gone ? 'true' : undefined} sx={gone ? { opacity: 0.55, '& td:not(:last-child)': { textDecoration: 'line-through' } } : undefined}>
                 <TableCell>{l.position}</TableCell>
                 <TableCell>{nameOf(l)}</TableCell>
                 <TableCell>{l.qty_per_motor}</TableCell>
                 <TableCell>{draftEdit ? motors : l.motors}</TableCell>
-                <TableCell>{draftEdit ? <TextField size="small" value={spares[l.part_id] ?? ''} onChange={(e) => setSpares({ ...spares, [l.part_id]: e.target.value })} sx={{ width: 70 }} inputProps={{ 'aria-label': t('orders.spares') }} /> : l.spares}</TableCell>
+                <TableCell>{draftEdit ? <TextField size="small" value={edit.spares[l.part_id] ?? ''} disabled={gone} onChange={(e) => setEdit({ ...edit, spares: { ...edit.spares, [l.part_id]: e.target.value } })} sx={{ width: 70 }} inputProps={{ 'aria-label': t('orders.spares') }} /> : l.spares}</TableCell>
                 <TableCell>
-                  {draftEdit ? <TextField size="small" value={totals[l.part_id] ?? ''} onChange={(e) => setTotals({ ...totals, [l.part_id]: e.target.value })} sx={{ width: 80 }} inputProps={{ 'aria-label': t('orders.total') }} /> : l.qty}
+                  {draftEdit ? <TextField size="small" value={edit.totals[l.part_id] ?? ''} disabled={gone} onChange={(e) => setEdit({ ...edit, totals: { ...edit.totals, [l.part_id]: e.target.value } })} sx={{ width: 80 }} inputProps={{ 'aria-label': t('orders.total') }} /> : l.qty}
                   {l.qty_edited && <Chip size="small" color="warning" label={t('orders.edited', { computed: l.qty_computed })} title={t('orders.editedTip')} sx={{ ml: 0.5, height: 18, fontSize: 10 }} data-testid="order-edited" />}
                 </TableCell>
                 {open && <TableCell>
@@ -218,12 +247,27 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
                     )}
                   </Box>
                 </TableCell>}
-                {draftEdit && <TableCell><Button size="small" sx={{ ...btn, minWidth: 0 }} disabled={busy || order.lines.length < 2} onClick={() => void removeLine(l.part_id)}>×</Button></TableCell>}
+                {draftEdit && <TableCell sx={{ whiteSpace: 'nowrap' }}>{gone
+                  ? <Button size="small" sx={btn} startIcon={<UndoIcon sx={{ fontSize: 16 }} />} disabled={busy} data-testid="order-line-undo" onClick={() => setEdit(undoRemove(edit, l.part_id))}>{t('orders.undo')}</Button>
+                  : <Button size="small" sx={btn} color="inherit" startIcon={<DeleteOutlineIcon sx={{ fontSize: 16 }} />} disabled={busy} data-testid="order-line-remove" aria-label={t('orders.removeLine', { name: nameOf(l) })} onClick={() => remove(l.part_id)}>{t('orders.remove')}</Button>}</TableCell>}
               </TableRow>
-            ))}
+            ); })}
+            {draftEdit && edit.added.map((pid, i) => { const x = extra(pid); const sp = Number(edit.spares[pid] || 0); return (
+              <TableRow key={`new-${pid}`} data-testid="order-line-new">
+                <TableCell>{order.lines.length + i + 1}</TableCell>
+                <TableCell>{(x.name && (x.name[lang] || x.name.en || x.name.zh)) || pid} <Chip size="small" color="info" label={t('orders.new')} sx={{ ml: 0.5, height: 18, fontSize: 10 }} /></TableCell>
+                <TableCell>{x.per}</TableCell>
+                <TableCell>{motors}</TableCell>
+                <TableCell><TextField size="small" value={edit.spares[pid] ?? ''} onChange={(e) => setEdit({ ...edit, spares: { ...edit.spares, [pid]: e.target.value } })} sx={{ width: 70 }} inputProps={{ 'aria-label': t('orders.spares') }} /></TableCell>
+                <TableCell>{Number.isFinite(sp) ? totalOf(x.per, Number(motors) || 0, sp, !!order.list) : '—'}</TableCell>
+                {hasPrices && <TableCell />}
+                <TableCell><Button size="small" sx={btn} color="inherit" startIcon={<DeleteOutlineIcon sx={{ fontSize: 16 }} />} disabled={busy} data-testid="order-line-remove" onClick={() => remove(pid)}>{t('orders.remove')}</Button></TableCell>
+              </TableRow>
+            ); })}
           </TableBody>
         </Table>
       </Paper>
+      {draftEdit && <OrderAddPicker open={picker} onClose={() => setPicker(false)} data={addData} error={addErr} order={order} edit={edit} setEdit={setEdit} lang={lang} />}
       {hasPrices && order.status !== 'cancelled' && (
         <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap' }} data-testid="order-prices">
           {pricesChanged && !draft && <TextField size="small" label={t('orders.priceReason')} value={priceReason} onChange={(e) => setPriceReason(e.target.value)} sx={{ minWidth: 240 }}

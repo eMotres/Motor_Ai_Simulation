@@ -25,7 +25,7 @@ test('the menu asks before it changes the state and says what the state does', (
 
 test('the Orders tab, clicked again or entered from another tab, shows the list; opening a created order still lands on it', () => {
   assert.match(page, /onReselect=\{\(v\) => \{ if \(v === 'orders'\) setOrderSel\(null\); \}\}/);
-  assert.match(page, /onChange=\{\(v\) => \{ if \(v === 'orders'\) setOrderSel\(null\); setTab\(v\); \}\}/);
+  assert.match(page, /onChange=\{\(v\) => \{ if \(v !== 'orders' && ordersDirty\.current && !window\.confirm\(t\('orders\.unsavedLeave'\)\)\) return; if \(v === 'orders'\) setOrderSel\(null\); setTab\(v\); \}\}/);   // leaving with unsaved position changes asks first
   assert.match(page, /onOpenOrder=\{\(id\) => \{ setOrderSel\(id\); setTab\('orders'\); \}\}/);          // not through the tab handler
   const sub = read('../../../components/common/SubTabs.tsx');
   assert.match(sub, /onReselect/);

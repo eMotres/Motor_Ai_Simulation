@@ -110,6 +110,7 @@ const ProductionPage: React.FC<{ die: string; config: string; onBack: () => void
   const [modelSel, setModelSel] = useState<Model3DSelection>(() => (!linkProp && initialTab === '3d' ? modelSelectionOf(itemId) : { stepId: null, partId: null }));
   const showStepIn3D = (id: string) => { setModelSel({ stepId: id, partId: null }); setTab('3d'); };
   const [orderSel, setOrderSel] = useState<string | null>(null);
+  const ordersDirty = React.useRef(false);                                            // a draft order has unsaved position changes: leaving the Orders tab asks first
   // "open its parts in the BOM": the BOM reads ?part= when it opens, so the first part of the order is selected there
   const showPartsInBom = (ids: string[]) => {
     try { const u = new URL(window.location.href); if (ids[0]) u.searchParams.set('part', ids[0]); window.history.replaceState(null, '', u); } catch { /* the address bar is a convenience */ }
@@ -220,7 +221,7 @@ const ProductionPage: React.FC<{ die: string; config: string; onBack: () => void
               <IconButton size="small" aria-label={backLabel ?? t('back')} data-testid="production-back" onClick={onBack} sx={{ flexShrink: 0 }}><ArrowBackIcon sx={{ fontSize: 18 }} /></IconButton>
             </Tooltip>
             <Box sx={{ minWidth: 0, flex: 1 }}>
-              <SubTabs value={tab} onChange={(v) => { if (v === 'orders') setOrderSel(null); setTab(v); }} onReselect={(v) => { if (v === 'orders') setOrderSel(null); }} ariaLabel={t('title')}
+              <SubTabs value={tab} onChange={(v) => { if (v !== 'orders' && ordersDirty.current && !window.confirm(t('orders.unsavedLeave'))) return; if (v === 'orders') setOrderSel(null); setTab(v); }} onReselect={(v) => { if (v === 'orders') setOrderSel(null); }} ariaLabel={t('title')}
                 items={visibleTabs.map((id) => ({ id, label: id === 'changes' && toAck > 0 ? `${t('tabs.changes')} (${toAck})` : id === 'discussion' && unreadDiscussion > 0 ? `${t('tabs.discussion')} (${unreadDiscussion})` : id === 'orders' && ordersOpen > 0 ? `${t('tabs.orders')} (${ordersOpen})` : t(`tabs.${id}`) }))} />
             </Box>
           </Box>
@@ -265,7 +266,7 @@ const ProductionPage: React.FC<{ die: string; config: string; onBack: () => void
               />
             </>
           )}
-          {tab === 'orders' && ctx.canEdit && <><OrdersPanel ctx={ctx} openId={orderSel} onOpen={setOrderSel} onShowInBom={showPartsInBom} onChanged={reload} />
+          {tab === 'orders' && ctx.canEdit && <><OrdersPanel ctx={ctx} openId={orderSel} onOpen={setOrderSel} onShowInBom={showPartsInBom} onChanged={reload} onDirty={(d) => { ordersDirty.current = d; }} />
             {orderSel === null && (ctx.role === 'owner' || ctx.role === 'admin') && <OrderRightsCard prod={prod} ctx={ctx} onChanged={reload} />}</>}
           {tab === '3d' && <Model3DTab ctx={ctx} parts={data.parts} selection={modelSel} onSelect={setModelSel} />}
           {tab === 'tooling' && (

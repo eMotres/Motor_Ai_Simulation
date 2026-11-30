@@ -1159,7 +1159,46 @@
     "applySkip": {
       "not_in_bom": "not in the BOM",
       "no_quantity_per_motor": "no quantity per motor in the BOM"
-    }
+    },
+    "add": {
+      "button": "Add position",
+      "title": "Add positions to {number}",
+      "none": "Every orderable part of this list is already in the order.",
+      "chip": "{category} · {count}",
+      "search": "Search by name",
+      "perMotor": "{n} per motor",
+      "total": "{n} in total",
+      "one": "Add",
+      "selected": "Add selected ({count})",
+      "done": "Done",
+      "nothingFound": "Nothing found."
+    },
+    "saveChanges": "Save changes",
+    "saveFirst": "Save the changes to the positions first.",
+    "sum": {
+      "line": "Will change: {what}",
+      "added": "+{count} positions",
+      "removed": "-{count} removed",
+      "quantities": "{count} quantities",
+      "motors": "motors",
+      "supplier": "manufacturer"
+    },
+    "problem": {
+      "motors": "the number of motors must be a whole number from 1",
+      "qty": "a quantity must be a whole number from 1",
+      "spares": "spares must be a whole number from 0",
+      "empty": "the order would be empty"
+    },
+    "removeLast": "The last position cannot be removed: delete the draft instead.",
+    "savedNote": "Saved. The package files follow the new positions; the nesting is made again (its status is below).",
+    "positionsNoRight": "Positions of an order are changed by those with the orders right.",
+    "positionsLockedRevert": "Positions cannot be changed in an order that was placed. Revert it to draft to change positions.",
+    "positionsLocked": "Positions cannot be changed in this order.",
+    "undo": "Undo",
+    "remove": "Remove",
+    "removeLine": "Remove {name}",
+    "new": "new",
+    "unsavedLeave": "This order has unsaved changes. Leave without saving them?"
   },
   "rights": {
     "title": "Orders and prices",

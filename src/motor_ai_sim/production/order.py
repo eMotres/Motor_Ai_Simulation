@@ -66,7 +66,8 @@ def tied_company_ids(production: dict, rows: list, die: str = "", config: str = 
 # ── the manufacturers an editor adds (owner 2026-11-30) ──────────────────────
 
 SUPPLIERS_FILE = "order_suppliers.json"
-MAX_CREATED_PER_DAY = 10
+MAX_CREATED_PER_DAY = 10           # name lookups per production per day (every attempt counts, not only creations)
+MAX_ATTEMPTS_PER_USER_PER_DAY = 20  # the same, per person across productions
 _FIELD_LIMIT = 120
 
 
@@ -81,6 +82,42 @@ def _clean(v: Any) -> str:
 
 def _key(name: Any) -> str:
     return " ".join(str(name or "").split()).lower()
+
+
+def _count_attempt(die: str, config: str, who: str, is_admin: bool, name: str) -> None:
+    """The name lookup of the add form tells a non-admin whether a company exists (created / tied / not enabled), so it is an oracle on the
+    admin-only Directory.  Every attempt that reaches it is counted - one cap per production per day and one per person per day across
+    productions - and refused with 429 over the cap (the route writes each attempt, with its outcome and the typed name, to the audit)."""
+    if is_admin:
+        return
+    from motor_ai_sim import json_store
+    from motor_ai_sim.directory import store as DS
+    today = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
+    now = models._now()
+    path = DS.directory_root() / "order_add_attempts.json"
+    state: dict = {}
+
+    def person(doc):
+        rows = [r for r in doc.get("attempts", []) if str(r.get("at", ""))[:10] == today]       # older days are dropped
+        mine = [r for r in rows if r.get("by") == who]
+        if len(mine) >= MAX_ATTEMPTS_PER_USER_PER_DAY:
+            state["over"] = True
+        else:
+            rows.append({"at": now, "by": who, "production": "%s/%s" % (die, config)})
+        return {"attempts": rows}
+    json_store.mutate_json(path, person, default={"attempts": []})
+    if state.get("over"):
+        raise OrderError("daily_cap", "Too many attempts today; ask an administrator.", status=429)
+
+    def production(d):
+        rows = [r for r in d.get("attempts", []) if str(r.get("at", ""))[:10] == today]
+        state["over"] = len(rows) >= MAX_CREATED_PER_DAY
+        if not state["over"]:
+            rows.append({"at": now, "by": who, "name": name})
+        d["attempts"] = rows
+    store.mutate_file(die, config, SUPPLIERS_FILE, production)
+    if state["over"]:
+        raise OrderError("daily_cap", "Too many attempts today for this production; ask an administrator.", status=429)
 
 
 def add_supplier(die: str, config: str, who: str, is_admin: bool, body: Any) -> tuple[dict, bool]:
@@ -101,6 +138,7 @@ def add_supplier(die: str, config: str, who: str, is_admin: bool, body: Any) -> 
     role = str(body.get("role") or "supplier")
     if role not in SUPPLIER_ROLES:
         raise OrderError("bad_form", "The role is a manufacturer (oem_producer) or a supplier.")
+    _count_attempt(die, config, who, is_admin, legal)            # every attempt that reaches the name lookup counts, whatever its outcome
     local = _clean(body.get("local_name"))
     wanted = {_key(legal)} | ({_key(local)} if local else set())
     existing = next((c for c in DS.load_companies() if {_key(c.get("legal_name")), _key(c.get("local_name"))} & wanted - {""}), None)
@@ -111,10 +149,6 @@ def add_supplier(die: str, config: str, who: str, is_admin: bool, body: Any) -> 
         company_id, roles = str(existing["id"]), [r for r in existing.get("roles") or [] if r in SUPPLIER_ROLES]
         DS.append_audit(who, "company.tied_to_production", "company", company_id, {"production": "%s/%s" % (die, config)})
     else:
-        today = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
-        made = [c for c in (store.load_file(die, config, SUPPLIERS_FILE) or {}).get("created", []) if str(c.get("at", ""))[:10] == today]
-        if not is_admin and len(made) >= MAX_CREATED_PER_DAY:
-            raise OrderError("daily_cap", "At most %d manufacturers can be added per production per day; ask an administrator." % MAX_CREATED_PER_DAY, status=429)
         contact = ", ".join(x for x in (_clean(body.get("contact_person")), _clean(body.get("email"))) if x)
         notes = "Added from the order of production %s / %s by %s.%s" % (die, config, who, (" Contact: " + contact) if contact else "")
         address = ", ".join(x for x in (_clean(body.get("city")), _clean(body.get("country"))) if x)

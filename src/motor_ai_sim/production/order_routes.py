@@ -181,12 +181,15 @@ async def add_supplier(request: Request, die: str, config: str):
         body = await request.json()
     except ValueError:
         body = None
+    typed = str(body.get("legal_name") or "")[:120] if isinstance(body, dict) else ""
     try:
         supplier, created = await run_in_threadpool(O.add_supplier, die, config, R._email(user), access.is_admin(user), body)
     except O.OrderError as exc:
+        if exc.code in ("not_enabled", "daily_cap"):                  # a probe is visible: every refused lookup is audited with the typed name
+            R._audit(R._email(user), die, config, "update", "order_supplier_attempt", "-", {"name": typed, "outcome": exc.code})
         raise _fail(exc)
     R._audit(R._email(user), die, config, "create" if created else "update", "order_supplier", supplier["id"],
-             {"name": supplier["name"], "roles": supplier["roles"], "created": created})
+             {"name": supplier["name"], "roles": supplier["roles"], "created": created, "outcome": "created" if created else "tied"})
     return {"supplier": supplier, "created": created}
 
 

@@ -394,13 +394,37 @@ def test_the_form_is_validated_like_the_directory(env):
     assert len(long["supplier"]["name"]) == 120                                                         # the length limit
 
 
-def test_the_daily_cap_applies_to_non_admins_only(env):
-    for i in range(10):
-        assert add(env, legal_name="Cap Co %d" % i, local_name="").status_code == 200
-    r = add(env, legal_name="Cap Co 11", local_name="")
+def test_every_lookup_counts_against_the_cap_so_probing_is_not_free(env):
+    from motor_ai_sim.directory import service
+    for i in range(10):                                                    # tied, not enabled, repeated: all count
+        name = ["generic machining ltd", "Generic Customer Ltd", "Untied Foundry Ltd"][i % 3]
+        r = add(env, legal_name=name, local_name="")
+        assert r.status_code in (200, 422), (i, r.text)
+    r = add(env, legal_name="Brand New Co", local_name="")                     # a name that would be CREATED
     assert r.status_code == 429 and r.json()["detail"]["code"] == "daily_cap"
-    assert add(env, who="admin", legal_name="Admin Co", local_name="").status_code == 200
-    assert add(env, legal_name="Cap Co 0", local_name="").status_code == 200                           # a tie is not a creation
+    assert not [x for x in service.list_companies() if x["legal_name"] == "Brand New Co"]
+    assert add(env, who="admin", legal_name="Admin Co", local_name="").status_code == 200                 # admins are not capped
+    audit = [json.loads(x) for x in store.audit_path(DIE, CONFIG).read_text().splitlines()]
+    probes = [a for a in audit if a["entity"] == "order_supplier_attempt"]
+    assert [p["snapshot"]["outcome"] for p in probes].count("not_enabled") >= 3 and probes[-1]["snapshot"] == {"name": "Brand New Co", "outcome": "daily_cap"}
+    assert all("name" in p["snapshot"] for p in probes)
+    assert [a for a in audit if a["entity"] == "order_supplier" and a["snapshot"].get("outcome") == "tied"]
+
+
+def test_a_person_has_one_cap_across_productions(env):
+    c = env["client"]
+    for k in ("L21", "L22"):
+        assert c.post(f"/api/admin/production/{DIE}/{k}", headers=env["admin"], json={"title": {"en": k, "zh": k, "src_lang": "en"}, "order_quantity": 1,
+                      "members": [{"email": ENGINEER, "role": "engineer"}]}).status_code in (200, 201)
+    seen = 0
+    for k in (CONFIG, "L21", "L22"):
+        for i in range(9):
+            r = c.post(f"/api/production/{DIE}/{k}/order/suppliers", headers=env["engineer"], json={"legal_name": "Probe %s %d" % (k, i), "role": "supplier"})
+            seen += r.status_code == 200
+            if r.status_code == 429:
+                break
+    assert seen == 20                                                          # the 21st lookup of this person is refused, whichever production
+    assert c.post(f"/api/production/{DIE}/{CONFIG}/order/suppliers", headers=env["customer_eng"], json={"legal_name": "Other Person Co", "role": "supplier"}).status_code == 200
 
 
 def test_role_matrix_for_adding_and_the_admin_list_is_unchanged(env):

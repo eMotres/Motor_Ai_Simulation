@@ -1436,6 +1436,11 @@ def chat(request: Request, body: dict = Body(default={}),
     ctx = (support_context.sanitize_context({k: raw_ctx[k] for k in ("ui_context", "lang") if k in raw_ctx}, "anon") if anon
            else support_context.sanitize_context(raw_ctx, role))
     sp = build_system_prompt(role, anon=anon, context=ctx, authorization=authorization)
+    if not anon:                                             # inside a production: orders help + the asker's server-checked rights (names never forwarded)
+        pp = place.get("production") if isinstance(place.get("production"), dict) else {}
+        if isinstance(pp.get("die"), str) and isinstance(pp.get("config"), str):
+            from motor_ai_sim.production import help_agent as _HA
+            sp += _HA.block_for(request, pp["die"][:120], pp["config"][:120], lang)
     sp += "\n\n" + web_search_note(web) + ("\n\n" + E.render_for_model(est) if est else "")
     try:
         ans = provider_answer(messages, sp, web_search=web)

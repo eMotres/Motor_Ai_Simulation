@@ -46,13 +46,16 @@ MAX_IMAGE_BYTES = 5 * 1024 * 1024
 MAX_TEXT_CHARS = 60000
 MAX_BOM_ROWS = 400
 MAX_LINES = 300
-MAX_PROPOSALS_PER_DOCUMENT = 5
 MAX_PRICE = 1e9
 MAX_LEAD_DAYS = 730
 
 IMAGE_TYPES = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "webp": "image/webp", "gif": "image/gif"}
 INVOICES_FILE = "invoices.json"
-FLAGS = ("review", "ambiguous", "qty_mismatch")
+FLAGS = ("review", "ambiguous", "qty_mismatch", "no_qty")
+#: A line claimed by a confirm that never finished (a crash) counts as pending again after this long; the rewrite is idempotent.
+APPLYING_STALE_S = 300
+#: Reads of one invoice document per rolling day (every stored proposal counts, discarded and failed ones too: the cap protects the key).
+MAX_READS_PER_DOCUMENT_PER_DAY = 5
 
 SYSTEM_PROMPT = (
     "You read ONE supplier invoice (it may be in Chinese, English or both) for an electric-motor production and match its lines to the "
@@ -100,6 +103,7 @@ def bom_catalog(die: str, config: str, bom_file: str, order_qty: int, per_motor_
         total = int(row.get("order_total") or 0) or (per_motor * max(0, int(order_qty or 0)) if per_motor_total else per_motor)
         out.append({"part_id": pid, "name_en": en, "name_zh": zh, "spec": str(part.get("spec") or "")[:120],
                     "material": str(part.get("material") or "")[:80], "qty": total})
+        out[-1]["_per_motor"] = per_motor                                  # for the price conversion; never sent to the model
     return out
 
 
@@ -185,7 +189,7 @@ def file_content(data: bytes, name: str) -> dict:
 
 
 def build_payload(block: dict, catalog: list[dict]) -> dict:
-    bom = "\n".join(json.dumps(r, ensure_ascii=False) for r in catalog)
+    bom = "\n".join(json.dumps({k: v for k, v in r.items() if not k.startswith("_")}, ensure_ascii=False) for r in catalog)
     intro = {"type": "text", "text": "BOM rows (one JSON object per line; part_id is what you may answer with):\n" + bom +
              "\n\nThe invoice follows. Answer with the JSON object only."}
     return {"model": model(), "max_tokens": MAX_TOKENS, "system": SYSTEM_PROMPT,
@@ -270,9 +274,21 @@ def _lead(v: Any) -> Optional[int]:
     return int(x)
 
 
-def parse_answer(text: str, catalog: list[dict]) -> dict:
+def stored_price(piece: Optional[float], per_motor: int, tooling: bool) -> Optional[float]:
+    """The value ``costs.json`` keeps for an invoice PIECE price.  Motor list: ``unit_price`` is the price of the line PER MOTOR
+    (piece price x quantity per motor, as ``compute_cost_summary`` adds it once per row); tooling list: the price of one piece."""
+    if piece is None:
+        return None
+    if tooling:
+        return piece
+    return round(piece * per_motor, 6) if per_motor > 0 else None
+
+
+def parse_answer(text: str, catalog: list[dict], tooling: bool = False) -> dict:
     """``{"invoice_date", "lines": [...], "unmatched": [...]}`` from the model's text.  A line becomes a proposal line only with a
-    part id of this BOM and a usable price or lead time; every other line is listed in ``unmatched`` with the reason."""
+    part id of this BOM and a usable price or lead time; every other line is listed in ``unmatched`` with the reason.  A proposal
+    line carries the invoice PIECE price, the quantity per motor of the BOM row and the value that would be stored (``unit_price``);
+    a motor-list row without a quantity per motor gets ``unit_price: None`` and the flag ``no_qty`` (reviewed, never applied silently)."""
     obj = _json_object(text)
     by_id = {r["part_id"]: r for r in catalog}
     invoice_date = _date(obj.get("invoice_date"))
@@ -316,10 +332,15 @@ def parse_answer(text: str, catalog: list[dict]) -> dict:
         flags = []
         if raw.get("match_basis") != "part_number":
             flags.append("review")
+        per_motor = int(by_id[pid].get("_per_motor") or 0)
+        keep = stored_price(price, per_motor, tooling)
+        if price is not None and keep is None:
+            flags.append("no_qty")
         expected = by_id[pid]["qty"]
         if qty is not None and expected and abs(qty - expected) > 1e-9:
             flags.append("qty_mismatch")
-        lines.append({"part_id": pid, "unit_price": price, "currency": cur, "lead_time_days": lead,
+        lines.append({"part_id": pid, "piece_price": price, "qty_per_motor": per_motor, "price_basis": "per_piece" if tooling else "per_motor",
+                      "unit_price": keep, "currency": cur, "lead_time_days": lead,
                       "ordered_on": invoice_date if lead is not None else None,
                       "qty_invoice": qty, "qty_expected": expected, "flags": flags, "source": source})
     counts: dict[str, int] = {}
@@ -354,8 +375,18 @@ def list_proposals(die: str, config: str) -> list[dict]:
     return [p for p in (store.load_file(die, config, INVOICES_FILE) or {}).get("proposals", []) if isinstance(p, dict)]
 
 
-def get_proposal(die: str, config: str, proposal_id: str) -> Optional[dict]:
-    return next((p for p in list_proposals(die, config) if p.get("id") == proposal_id), None)
+def _stale(ln: dict, now: float) -> bool:
+    return ln.get("status") == "applying" and now - float(ln.get("claimed_ts") or 0) > APPLYING_STALE_S
+
+
+def get_proposal(die: str, config: str, proposal_id: str, now: Optional[float] = None) -> Optional[dict]:
+    """The stored proposal; a line stuck in ``applying`` (a confirm that died) is shown as ``pending`` again."""
+    import time
+    t = time.time() if now is None else now
+    for p in list_proposals(die, config):
+        if p.get("id") == proposal_id:
+            return dict(p, lines=[dict(ln, status="pending") if _stale(ln, t) else ln for ln in p.get("lines") or []])
+    return None
 
 
 def summary(p: dict) -> dict:
@@ -369,9 +400,10 @@ def summary(p: dict) -> dict:
 def create_proposal(die: str, config: str, doc: dict, who: str, list_name: str, bom_file: str, order_qty: int,
                     http_post: Optional[Callable[[dict, float], dict]] = None) -> dict:
     """Read one invoice document and store the PROPOSAL (changes nothing else).  A failed read is stored too, with its status."""
-    existing = [p for p in list_proposals(die, config) if p.get("doc_id") == doc.get("id")]
-    if len(existing) >= MAX_PROPOSALS_PER_DOCUMENT:
-        raise InvoiceError("too_many_reads", "this invoice was read %d times already; discard or confirm a proposal" % len(existing))
+    day_ago = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    recent = [p for p in list_proposals(die, config) if p.get("doc_id") == doc.get("id") and str(p.get("created_at") or "") >= day_ago]
+    if len(recent) >= MAX_READS_PER_DOCUMENT_PER_DAY:
+        raise InvoiceError("too_many_reads", "this invoice was read %d times in the last 24 hours; try again later" % len(recent))
     path = store.read_uploaded_file(die, config, str(doc.get("file_id") or ""))
     if path is None:
         raise InvoiceError("file_missing", "the invoice file is not on disk")
@@ -384,7 +416,7 @@ def create_proposal(die: str, config: str, doc: dict, who: str, list_name: str, 
         if not catalog:
             raise InvoiceError("empty_bom", "this BOM list has no rows to match against")
         block = file_content(path.read_bytes(), str(doc.get("name") or ""))
-        answer = parse_answer(ask_model(build_payload(block, catalog), http_post), catalog)
+        answer = parse_answer(ask_model(build_payload(block, catalog), http_post), catalog, tooling=bool(list_name))
         record.update(status="ready", **answer)
     except InvoiceError as exc:
         record["error"] = exc.code
@@ -408,26 +440,48 @@ def discard_proposal(die: str, config: str, proposal_id: str, who: str) -> Optio
 
 # ── confirmation ─────────────────────────────────────────────────────────────
 
-def _checked_edit(line: dict, edit: dict, valid_ids: set) -> dict:
-    """The values to apply for one line: the proposal's, overridden by the reviewer's correction, all re-validated."""
-    out = {"part_id": line["part_id"], "unit_price": line.get("unit_price"), "currency": line.get("currency"),
-           "lead_time_days": line.get("lead_time_days"), "ordered_on": line.get("ordered_on")}
+def _checked_edit(line: dict, edit: dict, qty_by_part: dict, tooling: bool) -> dict:
+    """The values to apply for one line: the proposal's, overridden by the reviewer's correction, all re-validated.
+
+    Two price corrections exist and say what they are: ``piece_price`` (the invoice's price per piece; the stored value is derived from
+    the CURRENT quantity per motor of the BOM row) and ``unit_price`` (the value to store as it is: per motor on the motor list, per
+    piece on the tooling list).  Sending both is refused.  The invoice piece price is kept for the audit."""
+    lid = line["line_id"]
+    out = {"part_id": line["part_id"], "unit_price": line.get("unit_price"), "piece_price": line.get("piece_price"),
+           "currency": line.get("currency"), "lead_time_days": line.get("lead_time_days"), "ordered_on": line.get("ordered_on")}
     if "part_id" in edit:
-        if edit["part_id"] not in valid_ids:
-            raise ValueError("%s: part_id is not in this BOM" % line["line_id"])
+        if edit["part_id"] not in qty_by_part:
+            raise ValueError("%s: part_id is not in this BOM" % lid)
         out["part_id"] = edit["part_id"]
+    if "piece_price" in edit and "unit_price" in edit:
+        raise ValueError("%s: send piece_price or unit_price, not both" % lid)
     if "unit_price" in edit:
         if edit["unit_price"] is None:
             out["unit_price"] = None
         else:
             price = _num(edit["unit_price"])
             if price is None or not (0 < price < MAX_PRICE):
-                raise ValueError("%s: unit_price must be a number above 0" % line["line_id"])
+                raise ValueError("%s: unit_price must be a number above 0" % lid)
             out["unit_price"] = price
+    else:
+        if "piece_price" in edit:
+            if edit["piece_price"] is None:
+                out["piece_price"] = None
+            else:
+                piece = _num(edit["piece_price"])
+                if piece is None or not (0 < piece < MAX_PRICE):
+                    raise ValueError("%s: piece_price must be a number above 0" % lid)
+                out["piece_price"] = piece
+        out["qty_per_motor"] = qty_by_part[out["part_id"]]
+        out["unit_price"] = stored_price(out["piece_price"], out["qty_per_motor"], tooling)
+        if "piece_price" in edit and out["piece_price"] is not None and out["unit_price"] is None:
+            raise ValueError("%s: the BOM row has no quantity per motor, so the piece price cannot be converted; send unit_price "
+                             "(the price per motor) instead" % lid)
+    out.setdefault("qty_per_motor", qty_by_part[out["part_id"]])
     if "currency" in edit:
         code = _text(edit["currency"], 8).upper()
         if code not in models.CURRENCIES:
-            raise ValueError("%s: currency must be one of %s" % (line["line_id"], ", ".join(models.CURRENCIES)))
+            raise ValueError("%s: currency must be one of %s" % (lid, ", ".join(models.CURRENCIES)))
         out["currency"] = code
     if "lead_time_days" in edit:
         if edit["lead_time_days"] is None:
@@ -435,16 +489,16 @@ def _checked_edit(line: dict, edit: dict, valid_ids: set) -> dict:
         else:
             lead = _lead(edit["lead_time_days"])
             if lead is None:
-                raise ValueError("%s: lead_time_days must be a whole number of days, 0 to %d" % (line["line_id"], MAX_LEAD_DAYS))
+                raise ValueError("%s: lead_time_days must be a whole number of days, 0 to %d" % (lid, MAX_LEAD_DAYS))
             out["lead_time_days"] = lead
     if "ordered_on" in edit:
         out["ordered_on"] = None if edit["ordered_on"] is None else _date(edit["ordered_on"])
         if edit["ordered_on"] is not None and out["ordered_on"] is None:
-            raise ValueError("%s: ordered_on must be a date YYYY-MM-DD" % line["line_id"])
+            raise ValueError("%s: ordered_on must be a date YYYY-MM-DD" % lid)
     if out["unit_price"] is not None and out["currency"] not in models.CURRENCIES:
-        raise ValueError("%s: a price needs a currency (%s)" % (line["line_id"], ", ".join(models.CURRENCIES)))
+        raise ValueError("%s: a price needs a currency (%s)" % (lid, ", ".join(models.CURRENCIES)))
     if out["unit_price"] is None and out["lead_time_days"] is None:
-        raise ValueError("%s: nothing to apply" % line["line_id"])
+        raise ValueError("%s: nothing to apply" % lid)
     return out
 
 
@@ -463,7 +517,7 @@ def confirm(die: str, config: str, proposal_id: str, who: str, selection: Any, n
         raise RuntimeError("the invoice document changed or is gone; read it again")
     if not isinstance(selection, dict):
         raise ValueError("a JSON object is expected")
-    lines = {ln["line_id"]: ln for ln in prop.get("lines", []) if ln.get("status") == "pending"}
+    lines = {ln["line_id"]: ln for ln in prop.get("lines", []) if ln.get("status") == "pending"}      # a stale "applying" shows as pending
     if selection.get("all") is True:
         edits = {lid: {} for lid in lines}
     else:
@@ -479,12 +533,12 @@ def confirm(die: str, config: str, proposal_id: str, who: str, selection: Any, n
         raise ValueError("no pending lines")
     list_name = str(prop.get("list") or "")
     bom_rows = (store.load_file(die, config, "bom_tooling.json" if list_name else "bom.json") or {}).get("rows", [])
-    valid_ids = {str(r.get("part_id")) for r in bom_rows if isinstance(r, dict)}
+    qty_by_part = {str(r.get("part_id")): max(0, int(r.get("qty_per_motor") or 0)) for r in bom_rows if isinstance(r, dict)}
     checked: dict[str, dict] = {}
     for lid, edit in edits.items():
-        if lines[lid]["part_id"] not in valid_ids:
+        if lines[lid]["part_id"] not in qty_by_part:
             raise ValueError("%s: the part left the BOM" % lid)
-        checked[lid] = _checked_edit(lines[lid], edit, valid_ids)
+        checked[lid] = _checked_edit(lines[lid], edit, qty_by_part, bool(list_name))
     targets = [c["part_id"] for c in checked.values()]
     if len(set(targets)) != len(targets):
         raise ValueError("two chosen lines point at the same part; choose one of them")
@@ -494,12 +548,14 @@ def confirm(die: str, config: str, proposal_id: str, who: str, selection: Any, n
     stamp = now or models._now()
     claimed: list[str] = []
 
-    def claim(d):                                                       # a second confirm of the same line finds it no longer pending
+    import time
+
+    def claim(d):                       # a second confirm of the same line finds it applying; a crashed one (stale) is taken over
         for p in d.get("proposals", []):
             if p.get("id") == proposal_id and p.get("status") == "ready":
                 for ln in p.get("lines", []):
-                    if ln["line_id"] in checked and ln.get("status") == "pending":
-                        ln["status"] = "applying"
+                    if ln["line_id"] in checked and (ln.get("status") == "pending" or _stale(ln, time.time())):
+                        ln["status"], ln["claimed_ts"] = "applying", time.time()
                         claimed.append(ln["line_id"])
     store.mutate_file(die, config, INVOICES_FILE, claim)
     if sorted(claimed) != sorted(checked):
@@ -523,7 +579,8 @@ def confirm(die: str, config: str, proposal_id: str, who: str, selection: Any, n
                     rows[idx] = new
                 changes.append({"part_id": c["part_id"], "what": "price",
                                 "old": {"unit_price": (old or {}).get("unit_price"), "currency": (old or {}).get("currency")},
-                                "new": {"unit_price": c["unit_price"], "currency": c["currency"]}})
+                                "new": {"unit_price": c["unit_price"], "currency": c["currency"], "piece_price": c["piece_price"],
+                                        "qty_per_motor": c["qty_per_motor"], "basis": "per_piece" if list_name else "per_motor"}})
         store.mutate_file(die, config, cost_file, put_costs)
 
         def put_procurement(d):
@@ -559,7 +616,7 @@ def confirm(die: str, config: str, proposal_id: str, who: str, selection: Any, n
                     ln["status"] = "applied"
                     ln["applied"] = checked[ln["line_id"]]
                     ln["applied_by"], ln["applied_at"] = who, stamp
-            if not any(ln.get("status") == "pending" for ln in p.get("lines", [])):
+            if all(ln.get("status") == "applied" for ln in p.get("lines", [])):
                 p["status"], p["confirmed_by"], p["confirmed_at"] = "confirmed", who, stamp
     store.mutate_file(die, config, INVOICES_FILE, finish)
     return {"proposal": get_proposal(die, config, proposal_id), "changes": changes,

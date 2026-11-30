@@ -934,10 +934,13 @@
     "col": {
       "part": "零件",
       "source": "发票行",
-      "price": "单价",
+      "price": "单件价格（发票）",
       "currency": "币种",
       "lead": "交期（天）",
-      "flags": "检查"
+      "flags": "检查",
+      "qty": "每台数量",
+      "storedMotor": "每台价格（存储）",
+      "storedPiece": "单件价格（存储）"
     },
     "status": {
       "ready": "待确认",
@@ -948,7 +951,8 @@
     "flag": {
       "review": "按名称匹配：请核对",
       "ambiguous": "此零件有多行",
-      "qty_mismatch": "数量不同（清单：{expected}）"
+      "qty_mismatch": "数量不同（清单：{expected}）",
+      "no_qty": "无每台数量：价格未换算"
     },
     "reason": {
       "no_match": "清单中无此零件",

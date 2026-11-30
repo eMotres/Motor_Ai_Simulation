@@ -934,10 +934,13 @@
     "col": {
       "part": "Part",
       "source": "Invoice line",
-      "price": "Unit price",
+      "price": "Piece price (invoice)",
       "currency": "Currency",
       "lead": "Lead time, days",
-      "flags": "Check"
+      "flags": "Check",
+      "qty": "Qty / motor",
+      "storedMotor": "Price / motor (stored)",
+      "storedPiece": "Price / piece (stored)"
     },
     "status": {
       "ready": "Open",
@@ -948,7 +951,8 @@
     "flag": {
       "review": "Matched by name: check",
       "ambiguous": "Several lines for this part",
-      "qty_mismatch": "Quantity differs (list: {expected})"
+      "qty_mismatch": "Quantity differs (list: {expected})",
+      "no_qty": "No quantity per motor: price not converted"
     },
     "reason": {
       "no_match": "No part of the list",

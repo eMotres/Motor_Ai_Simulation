@@ -136,8 +136,9 @@ def test_read_builds_a_proposal_and_changes_nothing(env, model_sees):
     assert prop["status"] == "ready" and prop["sha256"] == hashlib.sha256(make_xlsx()).hexdigest()
     ln = {x["part_id"]: x for x in prop["lines"]}
     a, b = ln[env["ids"][0]], ln[env["ids"][1]]
-    assert (a["unit_price"], a["currency"], a["lead_time_days"], a["flags"]) == (7.5, "CNY", 21, [])             # RMB is CNY
-    assert (b["unit_price"], b["currency"], b["lead_time_days"]) == (1.25, "USD", 30)                              # from the dates
+    assert (a["piece_price"], a["qty_per_motor"], a["unit_price"], a["price_basis"]) == (7.5, 2, 15.0, "per_motor")   # piece x qty per motor
+    assert (a["currency"], a["lead_time_days"], a["flags"]) == ("CNY", 21, [])                                      # RMB is CNY
+    assert (b["piece_price"], b["unit_price"], b["currency"], b["lead_time_days"]) == (1.25, 2.5, "USD", 30)       # lead from the dates
     assert set(b["flags"]) == {"review", "qty_mismatch"} and a["source"]["text"].startswith("定子铁芯")
     assert {n: json.dumps(store.load_file(DIE, CONFIG, n), sort_keys=True) for n in before} == before
     payload = model_sees[0]
@@ -166,7 +167,7 @@ def test_parse_drops_everything_outside_the_schema(env):
     assert set(kept) == {ids[2], ids[8], ids[9]}
     assert kept[ids[2]]["source"]["text"] == "<img src=x onerror=alert(1)>" and kept[ids[2]]["currency"] == "EUR"   # data, never HTML
     assert {x["part_id"] for x in out["lines"] if "ambiguous" in x["flags"]} == {ids[8]}
-    assert kept[ids[9]]["unit_price"] == 1.0 and kept[ids[9]]["lead_time_days"] == 5 and out["invoice_date"] is None
+    assert kept[ids[9]]["piece_price"] == 1.0 and kept[ids[9]]["unit_price"] == 2.0 and kept[ids[9]]["lead_time_days"] == 5 and out["invoice_date"] is None
     assert [u["reason"] for u in out["unmatched"]] == ["unknown_part", "nothing_to_apply", "unsupported_currency", "nothing_to_apply",
                                                       "nothing_to_apply", "no_currency", "no_match"]
     with pytest.raises(invoice.InvoiceError):
@@ -226,7 +227,7 @@ def test_confirm_all_merges_into_costs_and_procurement_with_audit(env, model_see
     assert r.status_code == 200, r.text
     ids = env["ids"]
     costs = {x["part_id"]: x for x in store.load_file(DIE, CONFIG, "costs.json")["rows"]}
-    assert costs[ids[0]]["unit_price"] == 7.5 and costs[ids[0]]["note"] == "old note" and costs[ids[1]]["currency"] == "USD"
+    assert costs[ids[0]]["unit_price"] == 15.0 and costs[ids[0]]["note"] == "old note" and costs[ids[1]]["currency"] == "USD"   # per MOTOR: 7.5 x 2
     proc = {x["part_id"]: x for x in store.load_file(DIE, CONFIG, "procurement.json")["rows"]}
     assert proc[ids[0]]["lead_time_days"] == 21 and proc[ids[0]]["supplier"] == "Supplier A"                       # merged, not replaced
     assert proc[ids[0]]["ordered_on"] == "2026-11-20" and proc[ids[1]]["lead_time_days"] == 30
@@ -235,7 +236,7 @@ def test_confirm_all_merges_into_costs_and_procurement_with_audit(env, model_see
     audit = [json.loads(x) for x in store.audit_path(DIE, CONFIG).read_text().splitlines()]
     price = [a for a in audit if a["entity"] == "invoice_price" and a["entity_id"] == ids[0]][0]
     assert price["who"] == ENGINEER and price["snapshot"]["old"] == {"unit_price": 5.0, "currency": "CNY"}
-    assert price["snapshot"]["new"] == {"unit_price": 7.5, "currency": "CNY"}
+    assert price["snapshot"]["new"] == {"unit_price": 15.0, "currency": "CNY", "piece_price": 7.5, "qty_per_motor": 2, "basis": "per_motor"}
     assert price["snapshot"]["doc_id"] == prop["doc_id"] and price["snapshot"]["sha256"] == prop["sha256"]
     # the timeline reads the same procurement rows
     assert env["client"].get(f"{URL}/procurement", headers=env["engineer"]).status_code == 200
@@ -248,12 +249,12 @@ def test_confirm_per_line_with_correction_and_nothing_written_on_a_bad_value(env
     ids = env["ids"]
     c, h = env["client"], env["engineer"]
     bad = c.post(f"{URL}/invoices/{prop['id']}/confirm", headers=h,
-                 json={"lines": [{"line_id": "l1", "unit_price": 7.0}, {"line_id": "l2", "currency": "JPY"}]})
+                 json={"lines": [{"line_id": "l1", "piece_price": 7.0}, {"line_id": "l2", "currency": "JPY"}]})
     assert bad.status_code == 422
     assert store.load_file(DIE, CONFIG, "costs.json")["rows"][0]["unit_price"] == 5.0
-    for body in ({"lines": [{"line_id": "l1", "part_id": "pt_99"}]}, {"lines": [{"line_id": "l1", "unit_price": -1}]},
+    for body in ({"lines": [{"line_id": "l1", "part_id": "pt_99"}]}, {"lines": [{"line_id": "l1", "piece_price": -1}]},
                  {"lines": [{"line_id": "l9"}]}, {"lines": []}, {}, {"lines": [{"line_id": "l1"}, {"line_id": "l1"}]},
-                 {"lines": [{"line_id": "l1", "lead_time_days": 5000}]}, {"lines": [{"line_id": "l1", "ordered_on": "x"}]}):
+                 {"lines": [{"line_id": "l1", "lead_time_days": 5000}]}, {"lines": [{"line_id": "l1", "piece_price": 1, "unit_price": 2}]}, {"lines": [{"line_id": "l1", "ordered_on": "x"}]}):
         assert c.post(f"{URL}/invoices/{prop['id']}/confirm", headers=h, json=body).status_code == 422, body
     ok = c.post(f"{URL}/invoices/{prop['id']}/confirm", headers=h,
                 json={"lines": [{"line_id": "l2", "unit_price": 1.3, "part_id": ids[7], "ordered_on": None}]})
@@ -316,3 +317,135 @@ def test_costs_and_invoice_audience_are_the_same(env):
     for email, role in ((ADMIN, "admin"), (ENGINEER, "engineer"), (CUSTOMER_ENG, "user"), (OEM_NDA, "oem"), (NON_MEMBER, "oem")):
         user = {"email": email, "role": role}
         assert access.can_edit_costs(user, prod) == (email in (ADMIN, ENGINEER, CUSTOMER_ENG))
+
+
+# ── price units, recovery, cap, digest ──────────────────────────────────────
+
+def _cny(ids, *pieces):
+    return [{"line_no": i + 1, "description": "line %d" % i, "part_id": ids[i], "match_basis": "part_number", "qty": 1, "unit_price": p,
+             "currency": "CNY", "lead_time_days": 7} for i, p in enumerate(pieces)]
+
+
+def test_motor_list_stores_price_per_motor_and_the_summary_adds_it_once(env, monkeypatch):
+    ids = env["ids"]
+    store.save_file(DIE, CONFIG, "costs.json", {"rows": [], "extras": [], "margin_pct": 0.0})
+    rows = store.load_file(DIE, CONFIG, "bom.json")
+    rows["rows"][1]["qty_per_motor"] = 28
+    rows["rows"][2]["qty_per_motor"] = 1
+    store.save_file(DIE, CONFIG, "bom.json", rows)
+    monkeypatch.setattr(invoice, "_post", lambda p, t: answer(_cny(ids, 7.5, 1.25, 40)))
+    prop = _proposal(env, None)
+    by = {x["part_id"]: x for x in prop["lines"]}
+    assert (by[ids[1]]["piece_price"], by[ids[1]]["qty_per_motor"], by[ids[1]]["unit_price"]) == (1.25, 28, 35.0)
+    r = env["client"].post(f"{URL}/invoices/{prop['id']}/confirm", headers=env["engineer"], json={"all": True})
+    assert r.status_code == 200, r.text
+    costs = env["client"].get(f"{URL}/costs", headers=env["engineer"]).json()
+    assert {x["part_id"]: x["unit_price"] for x in costs["rows"] if x["unit_price"] is not None} == {ids[0]: 15.0, ids[1]: 35.0, ids[2]: 40.0}
+    assert costs["summary"]["parts_subtotal"] == 90.0 and costs["summary"]["order_parts_total"] == 900.0       # 10 motors
+    audit = [json.loads(x) for x in store.audit_path(DIE, CONFIG).read_text().splitlines()]
+    mag = [a for a in audit if a["entity"] == "invoice_price" and a["entity_id"] == ids[1]][0]["snapshot"]["new"]
+    assert (mag["piece_price"], mag["qty_per_motor"], mag["unit_price"]) == (1.25, 28, 35.0)
+
+
+def test_a_corrected_piece_price_is_converted_and_an_explicit_unit_price_is_stored_as_given(env, monkeypatch):
+    ids = env["ids"]
+    monkeypatch.setattr(invoice, "_post", lambda p, t: answer(_cny(ids, 7.5, 1.25)))
+    prop = _proposal(env, None)
+    r = env["client"].post(f"{URL}/invoices/{prop['id']}/confirm", headers=env["engineer"],
+                           json={"lines": [{"line_id": "l1", "piece_price": 8}, {"line_id": "l2", "unit_price": 9.9}]})
+    assert r.status_code == 200, r.text
+    costs = {x["part_id"]: x["unit_price"] for x in store.load_file(DIE, CONFIG, "costs.json")["rows"]}
+    assert costs[ids[0]] == 16.0 and costs[ids[1]] == 9.9
+
+
+def test_tooling_list_stores_the_piece_price(env, monkeypatch):
+    ids = env["ids"]
+    store.save_file(DIE, CONFIG, "bom_tooling.json", {"rows": [{"part_id": ids[0], "qty_per_motor": 4, "order_total": 4}]})
+    store.save_file(DIE, CONFIG, "costs_tooling.json", {"rows": [], "extras": [], "margin_pct": 0.0})
+    monkeypatch.setattr(invoice, "_post", lambda p, t: answer(_cny(ids, 12.5)))
+    doc = upload(env).json()
+    prop = env["client"].post(f"{URL}/invoices/{doc['id']}/read?list=tooling", headers=env["engineer"]).json()
+    assert prop["lines"][0]["unit_price"] == 12.5 and prop["lines"][0]["price_basis"] == "per_piece"
+    assert env["client"].post(f"{URL}/invoices/{prop['id']}/confirm", headers=env["engineer"], json={"all": True}).status_code == 200
+    assert store.load_file(DIE, CONFIG, "costs_tooling.json")["rows"][0]["unit_price"] == 12.5
+    assert store.load_file(DIE, CONFIG, "costs.json")["rows"][0]["unit_price"] == 5.0                              # the motor list is untouched
+    summary = env["client"].get(f"{URL}/costs?list=tooling", headers=env["engineer"]).json()["summary"]
+    assert summary["parts_subtotal"] == 50.0                                                                        # 12.5 x 4 pieces
+
+
+def test_missing_quantity_per_motor_goes_to_review_and_is_not_applied(env, monkeypatch):
+    ids = env["ids"]
+    rows = store.load_file(DIE, CONFIG, "bom.json")
+    rows["rows"][3]["qty_per_motor"] = 0
+    del rows["rows"][4]["qty_per_motor"]
+    store.save_file(DIE, CONFIG, "bom.json", rows)
+    monkeypatch.setattr(invoice, "_post", lambda p, t: answer(_cny(ids, 7.5, 1, 1, 3.0, 4.0)))
+    prop = _proposal(env, None)
+    by = {x["part_id"]: x for x in prop["lines"]}
+    for pid in (ids[3], ids[4]):
+        assert by[pid]["unit_price"] is None and "no_qty" in by[pid]["flags"] and by[pid]["piece_price"] is not None
+    c, h = env["client"], env["engineer"]
+    assert c.post(f"{URL}/invoices/{prop['id']}/confirm", headers=h, json={"lines": [{"line_id": by[ids[3]]["line_id"], "lead_time_days": None}]}).status_code == 422
+    assert c.post(f"{URL}/invoices/{prop['id']}/confirm", headers=h, json={"lines": [{"line_id": by[ids[3]]["line_id"], "piece_price": 5}]}).status_code == 422
+    r = c.post(f"{URL}/invoices/{prop['id']}/confirm", headers=h, json={"all": True})                              # the lead time still applies, the price does not
+    assert r.status_code == 200
+    costs = {x["part_id"] for x in store.load_file(DIE, CONFIG, "costs.json")["rows"]}
+    assert ids[3] not in costs and ids[4] not in costs
+    assert {x["part_id"]: x["lead_time_days"] for x in store.load_file(DIE, CONFIG, "procurement.json")["rows"]}[ids[3]] == 7
+
+
+def test_a_line_stuck_in_applying_is_pending_again_and_confirm_is_idempotent(env, model_sees):
+    prop = _proposal(env, model_sees)
+    import time
+
+    def stick(d):
+        for p in d["proposals"]:
+            for ln in p["lines"]:
+                ln["status"], ln["claimed_ts"] = "applying", time.time() - 10         # a fresh claim: another confirm is working
+    store.mutate_file(DIE, CONFIG, "invoices.json", stick)
+    c, h = env["client"], env["engineer"]
+    assert c.post(f"{URL}/invoices/{prop['id']}/confirm", headers=h, json={"all": True}).status_code == 422
+    assert c.get(f"{URL}/invoices/{prop['id']}", headers=h).json()["lines"][0]["status"] == "applying"
+
+    def age(d):
+        for p in d["proposals"]:
+            for ln in p["lines"]:
+                ln["claimed_ts"] = time.time() - invoice.APPLYING_STALE_S - 5     # the confirm died
+    store.mutate_file(DIE, CONFIG, "invoices.json", age)
+    assert c.get(f"{URL}/invoices/{prop['id']}", headers=h).json()["lines"][0]["status"] == "pending"
+    store.save_file(DIE, CONFIG, "costs.json", {"rows": [{"part_id": env["ids"][0], "unit_price": 15.0, "currency": "CNY", "note": None}],
+                                                "extras": [], "margin_pct": 0.0})                                 # half-written before the crash
+    assert c.post(f"{URL}/invoices/{prop['id']}/confirm", headers=h, json={"all": True}).status_code == 200
+    done = c.get(f"{URL}/invoices/{prop['id']}", headers=h).json()
+    assert done["status"] == "confirmed" and {x["status"] for x in done["lines"]} == {"applied"}
+    assert [x["part_id"] for x in store.load_file(DIE, CONFIG, "costs.json")["rows"]].count(env["ids"][0]) == 1
+
+
+def test_read_cap_is_per_document_per_day_and_counts_every_stored_proposal(env, model_sees):
+    doc = upload(env).json()
+    for _ in range(invoice.MAX_READS_PER_DOCUMENT_PER_DAY):
+        assert read(env, doc["id"]).status_code == 200
+    r = read(env, doc["id"])
+    assert r.status_code == 429 and r.json()["detail"]["code"] == "too_many_reads" and "24 hours" in r.json()["detail"]["message"]
+    for p in env["client"].get(f"{URL}/invoices", headers=env["engineer"]).json()["proposals"]:
+        env["client"].post(f"{URL}/invoices/{p['id']}/discard", headers=env["engineer"])
+    assert read(env, doc["id"]).status_code == 429                                                                  # discarding does not reset it
+
+    def yesterday(d):
+        for p in d["proposals"]:
+            p["created_at"] = "2020-01-01T00:00:00Z"
+    store.mutate_file(DIE, CONFIG, "invoices.json", yesterday)
+    assert read(env, doc["id"]).status_code == 200
+
+
+def test_digest_names_an_invoice_only_for_who_has_the_price_right(env):
+    from motor_ai_sim.digest import build as DB, collect as C
+    doc = upload(env, name="quote-for-secret-customer.xlsx").json()
+    store.append_audit(DIE, CONFIG, models.audit_entry(OEM_NDA, "create", "document", doc["id"], {"doc": doc}))
+    items = [i for i in C.collect_production({"die": DIE, "config": CONFIG}, 0, 4e9) if i.kind == "document"]
+    assert items, "the invoice upload is reported"
+    assert all("secret" not in (i.en + i.zh) and "xlsx" not in (i.en + i.zh) for i in items)
+    group = DB.Group(scope="s", kind="production", record={"share_costs_with_oem": True, "members": []}, title_en="t", title_zh="t")
+    for role, sees in (("owner", True), ("engineer", True), ("oem", False)):
+        caps = group.caps(role)
+        assert all(i.requires <= caps for i in items) == sees, role

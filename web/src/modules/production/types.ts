@@ -352,11 +352,17 @@ export interface DocumentRec {
   price_restricted?: boolean;
 }
 
-export type InvoiceFlag = 'review' | 'ambiguous' | 'qty_mismatch';
+export type InvoiceFlag = 'review' | 'ambiguous' | 'qty_mismatch' | 'no_qty';
 export interface InvoiceLine {
   line_id: string;
   part_id: string;
+  /** the invoice's price PER PIECE */
+  piece_price: number | null;
+  /** quantity per motor of the BOM row */
+  qty_per_motor: number;
+  /** what is stored: per motor on the motor list (piece price x quantity), per piece on the tooling list; null = cannot be converted */
   unit_price: number | null;
+  price_basis: 'per_motor' | 'per_piece';
   currency: string | null;
   lead_time_days: number | null;
   ordered_on: string | null;
@@ -383,7 +389,8 @@ export interface InvoiceProposal extends Omit<InvoiceProposalSummary, 'lines' | 
   unmatched: InvoiceUnmatched[];
 }
 /** a reviewer's correction of one proposal line before it is confirmed */
-export interface InvoiceEdit { line_id: string; unit_price?: number | null; currency?: string; lead_time_days?: number | null; ordered_on?: string | null; part_id?: string }
+/** `piece_price`: the invoice's price per piece (stored value derived); `unit_price`: the value to store as it is (per motor on the motor list) - never both */
+export interface InvoiceEdit { line_id: string; piece_price?: number | null; unit_price?: number | null; currency?: string; lead_time_days?: number | null; ordered_on?: string | null; part_id?: string }
 
 export interface Attachment { file_id: string; name: string }
 

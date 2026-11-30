@@ -43,8 +43,8 @@ const BomInvoice: React.FC<{ ctx: ProdCtx; parts: Part[]; hasUnsavedEdits: boole
   const show = (p: InvoiceProposal) => {
     setProp(p);
     setDraft(Object.fromEntries(p.lines.filter((l) => l.status === 'pending').map((l) => [l.line_id, {
-      price: l.unit_price == null ? '' : String(l.unit_price), currency: l.currency ?? 'CNY',
-      lead: l.lead_time_days == null ? '' : String(l.lead_time_days), on: !l.flags.includes('ambiguous') && !l.flags.includes('review'),
+      price: l.piece_price == null ? '' : String(l.piece_price), currency: l.currency ?? 'CNY',
+      lead: l.lead_time_days == null ? '' : String(l.lead_time_days), on: !l.flags.some((f) => f !== 'qty_mismatch'),
     }])));
   };
   const run = async (fn: () => Promise<void>) => { setBusy(true); setErr(null); try { await fn(); } catch (e) { fail(e); } finally { setBusy(false); } };
@@ -62,7 +62,7 @@ const BomInvoice: React.FC<{ ctx: ProdCtx; parts: Part[]; hasUnsavedEdits: boole
   const edit = (l: InvoiceLine): InvoiceEdit => {
     const d = draft[l.line_id];
     const e: InvoiceEdit = { line_id: l.line_id };
-    if (d.price.trim() !== String(l.unit_price ?? '')) e.unit_price = d.price.trim() === '' ? null : Number(d.price);
+    if (d.price.trim() !== String(l.piece_price ?? '')) e.piece_price = d.price.trim() === '' ? null : Number(d.price);
     if (d.currency !== (l.currency ?? 'CNY')) e.currency = d.currency;
     if (d.lead.trim() !== String(l.lead_time_days ?? '')) e.lead_time_days = d.lead.trim() === '' ? null : Number(d.lead);
     return e;
@@ -121,6 +121,8 @@ const BomInvoice: React.FC<{ ctx: ProdCtx; parts: Part[]; hasUnsavedEdits: boole
                     <TableCell>{t('invoice.col.part')}</TableCell>
                     <TableCell>{t('invoice.col.source')}</TableCell>
                     <TableCell sx={{ width: 110 }}>{t('invoice.col.price')}</TableCell>
+                    <TableCell sx={{ width: 70 }}>{t('invoice.col.qty')}</TableCell>
+                    <TableCell sx={{ width: 110 }}>{t(ctx.list ? 'invoice.col.storedPiece' : 'invoice.col.storedMotor')}</TableCell>
                     <TableCell sx={{ width: 90 }}>{t('invoice.col.currency')}</TableCell>
                     <TableCell sx={{ width: 90 }}>{t('invoice.col.lead')}</TableCell>
                     <TableCell>{t('invoice.col.flags')}</TableCell>
@@ -135,7 +137,14 @@ const BomInvoice: React.FC<{ ctx: ProdCtx; parts: Part[]; hasUnsavedEdits: boole
                         <TableCell>{!done && <Checkbox size="small" checked={d.on} onChange={(e) => setDraft({ ...draft, [l.line_id]: { ...d, on: e.target.checked } })} />}</TableCell>
                         <TableCell>{partName(l.part_id)}</TableCell>
                         <TableCell>{l.source.line_no}. {l.source.text}{l.qty_invoice != null ? ` ×${l.qty_invoice}` : ''}</TableCell>
-                        <TableCell>{done ? l.unit_price : <TextField size="small" value={d.price} onChange={(e) => setDraft({ ...draft, [l.line_id]: { ...d, price: e.target.value } })} />}</TableCell>
+                        <TableCell>{done ? l.piece_price : <TextField size="small" value={d.price} onChange={(e) => setDraft({ ...draft, [l.line_id]: { ...d, price: e.target.value } })} />}</TableCell>
+                        <TableCell>{l.qty_per_motor || '—'}</TableCell>
+                        <TableCell>{(() => {
+                          const piece = done ? l.piece_price : (d.price.trim() === '' ? null : Number(d.price));
+                          if (piece == null || !Number.isFinite(piece)) return '—';
+                          if (ctx.list) return piece;
+                          return l.qty_per_motor > 0 ? Math.round(piece * l.qty_per_motor * 1e6) / 1e6 : '—';
+                        })()}</TableCell>
                         <TableCell>{done ? l.currency : (
                           <Select size="small" value={d.currency} onChange={(e) => setDraft({ ...draft, [l.line_id]: { ...d, currency: String(e.target.value) } })}>
                             {currencyOptions(d.currency).map((c) => <MenuItem key={c} value={c}>{c}</MenuItem>)}

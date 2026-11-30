@@ -133,7 +133,7 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
   return (
     <Box data-testid="order-detail" sx={{ display: 'flex', flexDirection: 'column', gap: 1.25 }}>
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
-        <Button size="small" sx={btn} onClick={onBack}>← {t('tabs.orders')}</Button>
+        <Button size="small" variant="outlined" sx={btn} data-testid="orders-all" onClick={onBack}>← {t('orders.all')}</Button>
         <Typography sx={{ fontSize: 15, fontWeight: 800 }}>{order.number}</Typography>
         <Chip size="small" color={STATUS_COLOR[order.status]} label={t(`orders.status.${order.status}`)} data-testid="order-status" />
         <Typography sx={{ fontSize: 13 }}>{order.supplier.name}</Typography>

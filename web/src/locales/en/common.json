@@ -808,7 +808,23 @@
     "setTip": "Set by {by} on {at}. Reason: {reason}. Only our side sees this; the customer and the factory see the object as before.",
     "defaultTip": "Shown from the status. Parked and archived objects are hidden from the lists, never changed; they stay hidden until set back to Active.",
     "wokeTip": "{count} hidden objects with activity since they were hidden",
-    "wokeRowTip": "Activity since it was hidden. It stays here until set back to Active."
+    "wokeRowTip": "Activity since it was hidden. It stays here until set back to Active.",
+    "menu": "Visibility",
+    "confirmTitle": {
+      "active": "Set back to Active?",
+      "parked": "Park this?",
+      "archived": "Archive this?"
+    },
+    "confirmText": {
+      "active": "It shows in the Active lists again.",
+      "parked": "It disappears from our Active lists and stays hidden until it is set back to Active. Nothing is changed or deleted, and the customer and the factory see it as before. New activity only shows as a count on the Parked list; it never comes back by itself.",
+      "archived": "It disappears from our Active lists and stays hidden until it is set back to Active. Nothing is changed or deleted, and the customer and the factory see it as before. New activity only shows as a count on the Archived list; it never comes back by itself."
+    },
+    "confirmDo": {
+      "active": "Set Active",
+      "parked": "Park",
+      "archived": "Archive"
+    }
   },
   "overview": {
     "title": "Overview",

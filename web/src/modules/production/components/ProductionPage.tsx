@@ -35,7 +35,7 @@ import { useUIStore } from '../../../stores/uiStore';
 import DigestSettings from '../../../components/digest/DigestSettings';
 import MotorDesignation from '../../../components/common/MotorDesignation';
 import { ProductionLifecycleChip } from '../../../components/common/ProductionLifecycle';
-import { DisplayStateControl } from '../../../components/common/DisplayStateControl';
+import { DisplayStateMenu } from '../../../components/common/DisplayStateControl';
 import { productionStateKey } from '../../../lib/displayState';
 import { displayStateApi, useDisplayStates } from '../../../lib/displayStateApi';
 import { productionUnreadKey } from '../../../lib/unreadMessages';
@@ -190,7 +190,7 @@ const ProductionPage: React.FC<{ die: string; config: string; onBack: () => void
   }, [prod, ctx.canEdit, die, config]);
   const toolingPartIds = useMemo(() => data.toolingBom.map((r) => r.part_id), [data.toolingBom]);
   const visibleTabs = visibleProductionTabs(TABS, role, data.toolingBom.length);
-  const toAck = prod ? unackedRevisions(data.revisions, email).length : 0;
+  const toAck = prod && canAckRole(ctx.role) ? unackedRevisions(data.revisions, email).length : 0;          // only who builds (factory, engineers, the owner) has anything to acknowledge
 
   return (
     <Box>
@@ -201,7 +201,7 @@ const ProductionPage: React.FC<{ die: string; config: string; onBack: () => void
           <>
             <Chip size="small" label={t('parts.revision', { rev: prod.current_revision })} sx={{ height: 18, fontSize: 10.5, fontWeight: 700, bgcolor: 'var(--panel)', color: 'var(--text-2)' }} />
             <Chip size="small" label={t(`status.${prod.status}`)} sx={{ height: 18, fontSize: 10.5, fontWeight: 700, bgcolor: 'var(--panel)', color: 'var(--text-2)' }} />
-            {displayStates && <DisplayStateControl rec={displayStates.productions[productionStateKey(die, config)]}
+            {displayStates && <DisplayStateMenu rec={displayStates.productions[productionStateKey(die, config)]}
               onChange={async (next, reason) => { try { await displayStateApi.set({ kind: 'production', die, config }, next, reason); } finally { reloadDisplayStates(); } }} />}
             {role && <Chip size="small" label={t(`role.${role}`)} sx={{ height: 18, fontSize: 10.5, fontWeight: 700, bgcolor: 'var(--panel)', color: 'var(--text-3)' }} />}
             <Box sx={{ minWidth: 0 }}><BilingualText value={prod.title} size={13} canConfirm={ctx.canEdit} die={die} config={config}
@@ -219,7 +219,7 @@ const ProductionPage: React.FC<{ die: string; config: string; onBack: () => void
               <IconButton size="small" aria-label={backLabel ?? t('back')} data-testid="production-back" onClick={onBack} sx={{ flexShrink: 0 }}><ArrowBackIcon sx={{ fontSize: 18 }} /></IconButton>
             </Tooltip>
             <Box sx={{ minWidth: 0, flex: 1 }}>
-              <SubTabs value={tab} onChange={setTab} ariaLabel={t('title')}
+              <SubTabs value={tab} onChange={(v) => { if (v === 'orders') setOrderSel(null); setTab(v); }} onReselect={(v) => { if (v === 'orders') setOrderSel(null); }} ariaLabel={t('title')}
                 items={visibleTabs.map((id) => ({ id, label: id === 'changes' && toAck > 0 ? `${t('tabs.changes')} (${toAck})` : id === 'discussion' && unreadDiscussion > 0 ? `${t('tabs.discussion')} (${unreadDiscussion})` : id === 'orders' && ordersOpen > 0 ? `${t('tabs.orders')} (${ordersOpen})` : t(`tabs.${id}`) }))} />
             </Box>
           </Box>

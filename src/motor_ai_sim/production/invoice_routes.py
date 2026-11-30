@@ -6,7 +6,7 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 
-from motor_ai_sim.production import access, invoice, models, store
+from motor_ai_sim.production import access, invoice, invoice_assist, models, store
 from motor_ai_sim.production import routes as R
 
 router = APIRouter(prefix="/api/production", tags=["production"])
@@ -87,3 +87,41 @@ def discard_invoice(request: Request, die: str, config: str, proposal_id: str):
         raise HTTPException(status_code=404, detail="Proposal not found or not open")
     R._audit(R._email(user), die, config, "update", "invoice_proposal", proposal_id, {"status": "discarded"})
     return prop
+
+
+@router.post("/{die}/{config}/invoices/{doc_id}/assist")
+async def assist_invoice(request: Request, die: str, config: str, doc_id: str):
+    """The help assistant's one step (owner 2026-11-30): read the invoice document, confirm the SAFE lines through the same confirm, answer what was read /
+    set / left (production/invoice_assist.py).  Same right as every invoice route; a doubtful line is returned as a question, never written."""
+    user, production = _price_editor(request, die, config)
+    doc = invoice.invoice_document(die, config, doc_id)
+    if doc is None or doc.get("archived"):
+        raise HTTPException(status_code=404, detail="Invoice document not found")
+    list_name = R._list_name(request)
+    try:
+        rep = await run_in_threadpool(invoice_assist.run, die, config, doc, R._email(user), list_name, R._bom_file(list_name),
+                                      R._list_order_qty(production, list_name))
+    except invoice.InvoiceError as exc:
+        raise HTTPException(status_code=_STATUS.get(exc.code, 422), detail={"code": exc.code, "message": str(exc)})
+    R._audit(R._email(user), die, config, "create", "invoice_proposal", rep["proposal_id"], {"doc_id": doc_id, "via": "assistant", "status": rep["status"]})
+    for ch in rep.pop("changes", []):
+        R._audit(R._email(user), die, config, "update", "invoice_" + ch["what"], ch["part_id"],
+                 {"old": ch["old"], "new": ch["new"], **(rep.get("audit") or {}), "via": "assistant"})
+    if rep["applied"]:
+        R._touch(die, config)
+    return rep
+
+
+@router.post("/{die}/{config}/invoices/{proposal_id}/undo")
+async def undo_invoice(request: Request, die: str, config: str, proposal_id: str):
+    """Give back what this proposal's confirms changed (old prices and lead times from the history of the proposal); a row edited since is left."""
+    user, _production = _price_editor(request, die, config)
+    try:
+        done = await run_in_threadpool(invoice_assist.undo, die, config, proposal_id, R._email(user))
+    except LookupError:
+        raise HTTPException(status_code=404, detail="Proposal not found")
+    for r in done["restored"]:
+        R._audit(R._email(user), die, config, "update", "invoice_undo_" + r["what"], r["part_id"], {"restored": r, "proposal_id": proposal_id})
+    if done["restored"]:
+        R._touch(die, config)
+    return done

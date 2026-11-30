@@ -574,13 +574,19 @@ def designation_stamp(die: str) -> Optional[str]:
 
 def _take_refuses(die: str, cfg: str) -> Optional[str]:
     """The take rule for a filing into the SHARED catalogue ledger (owner 2026-11-30): another account's take on this motor, or a required take nobody holds, means
-    the result is not filed (``takes.system_write_refusal``).  Nothing is checked for a caller's own workspace ledger.  Never raises."""
+    the result is not filed (``takes.system_write_refusal_info``) - and the request SAYS so: the refusal goes to ``run_recording.note_not_recorded``, which the
+    answer carries as ``recorded: false`` + ``not_recorded``.  Nothing is checked for a caller's own workspace ledger.  Never raises."""
     try:
         shared = _FORCED_STORE.get() is not None or store_path() == shared_store_path()
         if not shared:
             return None
         from motor_ai_sim import takes as _tk
-        return _tk.system_write_refusal(str(die), str(cfg))
+        info = _tk.system_write_refusal_info(str(die), str(cfg))
+        if info is None:
+            return None
+        from motor_ai_sim import run_recording as _rr
+        _rr.note_not_recorded(info)
+        return info["code"] + ": " + info["message"]
     except Exception:                                       # noqa: BLE001 - a registry hiccup never fails a solve
         return None
 

@@ -566,6 +566,9 @@ install_web_api_key_middleware(app, allowed_origins=_ALLOWED_ORIGINS)
 # Idle-session context (owner 2026-10-20): which request is user activity, and X-Auth-Reason on an idle-closed token.
 from motor_ai_sim.session_activity import SessionContextMiddleware as _SessionContextMiddleware
 app.add_middleware(_SessionContextMiddleware)
+# A filing the take rule refused is said in the answer (recorded: false + not_recorded), never silent (owner 2026-11-30).
+from motor_ai_sim.not_recorded import NotRecordedMiddleware as _NotRecordedMiddleware
+app.add_middleware(_NotRecordedMiddleware)
 
 
 # (There is no FEM worker pool to warm any more.  It existed to hide the

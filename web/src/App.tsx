@@ -68,6 +68,7 @@ import { useRememberedView } from './lib/useRememberedView';
 import { resolveSchemasRoute } from './lib/schemasRoute';
 import { isGearsRoute } from './lib/gearsRoute';
 import RefusedNotice from './components/common/RefusedNotice';
+import NotRecordedNotice from './components/common/NotRecordedNotice';
 import { hasOwnConfigureChoice } from './components/compare/configureChoice';
 import { consumeOpenInConfigure } from './lib/landingMotors';
 import { useServerLocale } from './i18n/persist';
@@ -904,6 +905,7 @@ function App() {
       </Box>
       {/* Floating help/feedback — available to every user, on every tab */}
       <RefusedNotice />
+      <NotRecordedNotice />
       <SupportWidget />
       {/* Consent bar + GA4 (lib/analytics.ts): loads only after mount, idle and Accept; never for China */}
       <AnalyticsConsent />

@@ -1109,5 +1109,9 @@
     "replace": "Replace my work and take",
     "held": "Taken",
     "release": "Release"
+  },
+  "notRecorded": {
+    "take_required": "Result not stored: take the motor first",
+    "held_by": "Result not stored: the motor is held by {holder}"
   }
 }

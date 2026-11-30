@@ -54,7 +54,8 @@ from contextlib import contextmanager
 from contextvars import ContextVar, Token
 from typing import Iterator, Optional
 
-__all__ = ["recording", "suppressed", "suppress", "restore", "no_record", "suppress_kinds", "restore_kinds", "kind_suppressed"]
+__all__ = ["recording", "suppressed", "suppress", "restore", "no_record", "suppress_kinds", "restore_kinds", "kind_suppressed",
+           "begin_not_recorded", "end_not_recorded", "note_not_recorded", "not_recorded"]
 
 # True = this solve IS the active duty's answer and may be filed under it.
 # Default True: every path that does not say otherwise keeps today's behaviour,
@@ -125,3 +126,34 @@ def restore_kinds(token: Optional[Token]) -> None:
             _KINDS.reset(token)
         except ValueError:      # a token from another context - nothing to undo
             _KINDS.set(frozenset())
+# ── a filing that was REFUSED is said, never silent ───────────────────────────────────────────────────────────────────────────────────────────────
+#
+# ``duty_results.record`` does not raise (a solve that produced an answer is a success), so a result the take rule refuses used to vanish: the solve answered, a warning
+# went to the log and the caller believed it was stored.  The request carries a list (set by ``not_recorded.NotRecordedMiddleware``, the same list object in every
+# thread / queued job copied from the request); a refused filing appends ``{code, message, holder, ...}`` to it and the middleware puts ``recorded: false`` and
+# ``not_recorded`` into the answer and an ``X-Not-Recorded`` header on it (the editor shows the line from the header).
+_NOT_RECORDED: "ContextVar[Optional[list]]" = ContextVar("motor_ai_sim_not_recorded", default=None)
+
+
+def begin_not_recorded() -> Token:
+    """A fresh list for this request (the middleware calls it)."""
+    return _NOT_RECORDED.set([])
+
+
+def end_not_recorded(token: Optional[Token]) -> None:
+    if token is not None:
+        try:
+            _NOT_RECORDED.reset(token)
+        except ValueError:
+            _NOT_RECORDED.set(None)
+
+
+def note_not_recorded(info: dict) -> None:
+    """Say that a filing of this request was refused (a no-op outside a request: a script, a test, a queue worker with no request list)."""
+    lst = _NOT_RECORDED.get()
+    if lst is not None and info not in lst:
+        lst.append(dict(info))
+
+
+def not_recorded() -> list:
+    return list(_NOT_RECORDED.get() or [])

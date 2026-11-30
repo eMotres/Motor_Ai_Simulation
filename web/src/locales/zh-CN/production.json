@@ -1140,6 +1140,7 @@
         "layout": "排版"
       }
     },
-    "receivedOn": "收货日期"
+    "receivedOn": "收货日期",
+    "all": "全部订单"
   }
 }

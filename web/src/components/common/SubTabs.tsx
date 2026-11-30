@@ -35,12 +35,14 @@ interface Props<T extends string> {
   value: T;
   items: readonly SubTabItem<T>[];
   onChange: (id: T) => void;
+  /** A click on the tab that is already open (MUI's onChange does not fire for it): e.g. the Orders tab returns to its list. */
+  onReselect?: (id: T) => void;
   ariaLabel: string;
   testId?: string;
   sx?: SxProps<Theme>;
 }
 
-function SubTabs<T extends string>({ value, items, onChange, ariaLabel, testId, sx }: Props<T>): React.ReactElement {
+function SubTabs<T extends string>({ value, items, onChange, onReselect, ariaLabel, testId, sx }: Props<T>): React.ReactElement {
   // MUI warns (and draws no indicator) for a value that is not a tab: an unknown value shows no selection instead.
   const known = items.some((i) => i.id === value);
   return (
@@ -62,6 +64,7 @@ function SubTabs<T extends string>({ value, items, onChange, ariaLabel, testId, 
           disabled={i.disabled}
           data-testid={i.testId}
           label={i.tip ? <Tooltip title={i.tip}><span>{i.label}</span></Tooltip> : i.label}
+          onClick={onReselect && i.id === value ? () => onReselect(i.id) : undefined}
           sx={SUB_TAB_SX}
         />
       ))}

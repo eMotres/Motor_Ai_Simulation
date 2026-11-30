@@ -32,9 +32,14 @@ export const sortRevisions = (revs: readonly Revision[]): Revision[] =>
 export const hasAcked = (rev: Revision, email: string): boolean =>
   rev.acknowledgements.some((a) => a.email.toLowerCase() === email.toLowerCase());
 
-/** Revisions this account still has to acknowledge, oldest first. */
+/** The account that published a revision wrote the change: it counts as acknowledged at publish time (owner 2026-11-30: the banner "read what changed and
+ *  acknowledge it before you build" was shown to the owner on every tab of a production he had published himself). */
+export const isPublisher = (rev: Revision, email: string): boolean =>
+  !!rev.author_email && rev.author_email.toLowerCase() === (email || '').toLowerCase();
+
+/** Revisions this account still has to acknowledge, oldest first (its own publications excluded). */
 export const unackedRevisions = (revs: readonly Revision[], email: string): Revision[] =>
-  sortRevisions(revs).reverse().filter((r) => !hasAcked(r, email));
+  sortRevisions(revs).reverse().filter((r) => !hasAcked(r, email) && !isPublisher(r, email));
 
 // -- bilingual text -----------------------------------------------------------------------------------------------------
 

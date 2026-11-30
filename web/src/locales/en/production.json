@@ -1140,6 +1140,7 @@
         "layout": "Layout"
       }
     },
-    "receivedOn": "Received on"
+    "receivedOn": "Received on",
+    "all": "All orders"
   }
 }

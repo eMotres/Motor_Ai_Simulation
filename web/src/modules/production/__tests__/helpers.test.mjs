@@ -33,6 +33,17 @@ t('unacknowledged revisions of one account, oldest first, e-mail case ignored', 
   assert.equal(H.hasAcked(revs[0], 'a@b.com'), true);
 });
 
+t('the account that published a revision counts as having acknowledged it (no banner for the publisher)', () => {
+  const revs = [
+    { number: '1.1', author_email: 'Owner@x.com', acknowledgements: [] },
+    { number: '1.2', author_email: 'owner@x.com', acknowledgements: [] },
+    { number: '1.3', author_email: 'other@x.com', acknowledgements: [] },
+  ];
+  assert.deepEqual(H.unackedRevisions(revs, 'owner@x.com').map((r) => r.number), ['1.3']);       // the owner published 1.1 and 1.2
+  assert.deepEqual(H.unackedRevisions(revs, 'factory@x.com').map((r) => r.number), ['1.1', '1.2', '1.3']);   // the people who build still have all three
+  assert.deepEqual(H.unackedRevisions([{ number: '1.1', acknowledgements: [] }], 'a@b.com').map((r) => r.number), ['1.1']);   // no author recorded: nothing is assumed
+});
+
 t('content language follows the interface language', () => {
   assert.equal(H.contentLang('zh-CN'), 'zh');
   assert.equal(H.contentLang('en'), 'en');

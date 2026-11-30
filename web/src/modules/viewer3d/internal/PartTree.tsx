@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { ancestorKeys } from './treeState';
 import { useTranslation } from 'react-i18next';
 
 export interface PartTreeProps {
@@ -19,6 +20,23 @@ const PartTree: React.FC<PartTreeProps> = ({ nodes, hiddenKeys, onToggle, select
   const { t } = useTranslation('geometry');
   const [collapsed, setCollapsed] = useState(defaultCollapsed);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  // a row selected from OUTSIDE the tree (a body picked in the viewer): the branches on its way open - only those, nothing else changes - and the row
+  // scrolls into view inside the tree's own scroll box (nearest: no jump of the page)
+  const box = useRef<HTMLDivElement>(null);
+  const reveal = useRef<string | null>(null);
+  useEffect(() => {
+    if (!selectedKey) { reveal.current = null; return; }
+    const way = ancestorKeys(nodes, selectedKey);
+    if (!way) return;
+    reveal.current = selectedKey;
+    const closed = way.filter((k) => !(expanded[k] ?? !!findNode(nodes, k)?.defaultExpanded));
+    if (closed.length) setExpanded((s) => ({ ...s, ...Object.fromEntries(closed.map((k) => [k, true])) }));
+  }, [selectedKey, nodes]);                                                   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!reveal.current || !box.current) return;
+    const el = Array.from(box.current.querySelectorAll<HTMLElement>('[data-row-key]')).find((e) => e.dataset.rowKey === reveal.current);
+    if (el) { reveal.current = null; el.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }); }
+  }, [selectedKey, expanded, nodes, collapsed]);
   // a host that offers "only this" (production 3D tab) wants every name readable: wrapped, with the full name as the tooltip; the others keep one clipped line
   const labelStyle: React.CSSProperties = actions
     ? { flex: 1, minWidth: 0, color: 'var(--text-1)', fontSize: 11, whiteSpace: 'normal', overflowWrap: 'anywhere', lineHeight: 1.25 }
@@ -30,7 +48,7 @@ const PartTree: React.FC<PartTreeProps> = ({ nodes, hiddenKeys, onToggle, select
     const visible = !concealedByParent && !hiddenKeys.has(node.key);
     const absent = node.present === false;
     return <React.Fragment key={node.key}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 4, minHeight: 25, padding: '2px 6px 2px 4px', paddingLeft: 4 + depth * 9,
+      <div data-row-key={node.key} style={{ display: 'flex', alignItems: 'center', gap: 4, minHeight: 25, padding: '2px 6px 2px 4px', paddingLeft: 4 + depth * 9,
         opacity: visible ? 1 : 0.48, background: selectedKey === node.key ? 'rgba(96,165,250,.10)' : undefined }}>
         {hasChildren ? <button type="button" aria-label={t(open ? 'assemblyCollapse' : 'assemblyExpand')} onClick={() => setExpanded((s) => ({ ...s, [node.key]: !open }))}
           style={{ width: 13, padding: 0, border: 0, background: 'none', color: 'var(--text-4)', fontSize: 9, cursor: 'pointer' }}>{open ? '▼' : '▶'}</button> : <span style={{ width: 13 }} />}
@@ -55,11 +73,20 @@ const PartTree: React.FC<PartTreeProps> = ({ nodes, hiddenKeys, onToggle, select
       <button type="button" data-testid="tree-show-all" onClick={actions.onShowAll} style={actionStyle}>{actions.showAll}</button>
       <button type="button" data-testid="tree-isolate" disabled={!actions.canIsolate} onClick={actions.onIsolate} style={{ ...actionStyle, opacity: actions.canIsolate ? 1 : 0.45, cursor: actions.canIsolate ? 'pointer' : 'default' }}>{actions.isolate}</button>
     </div>}
-    {!collapsed && <div style={{ padding: '3px 0 4px', maxHeight: rowsMaxHeight, overflowY: 'auto' }}>{render(nodes, 0)}</div>}
+    {!collapsed && <div ref={box} style={{ padding: '3px 0 4px', maxHeight: rowsMaxHeight, overflowY: 'auto' }}>{render(nodes, 0)}</div>}
   </div>;
 };
 
 const actionStyle: React.CSSProperties = { padding: '2px 8px', fontSize: 11, color: 'var(--text-1)', background: 'none', border: '1px solid var(--line)', borderRadius: 4, cursor: 'pointer' };
+
+const findNode = (rows: PartTreeProps['nodes'], key: string): PartTreeProps['nodes'][number] | null => {
+  for (const r of rows) {
+    if (r.key === key) return r;
+    const n = r.children ? findNode(r.children, key) : null;
+    if (n) return n;
+  }
+  return null;
+};
 
 const OnlyIcon = () => <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3" fill="currentColor"/></svg>;
 

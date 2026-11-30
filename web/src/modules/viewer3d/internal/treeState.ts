@@ -53,3 +53,24 @@ export function isolateHiddenKeys(rows: Nodes, key: string): Set<string> | null 
   walk(rows, [], false);
   return found ? new Set([...all].filter((k) => !keep.has(k))) : null;
 }
+
+/** The keys of the rows on the way to the row that holds scene node `sceneName`: its ancestors first, the row itself last; `null` when no row holds it.
+ *  The deepest row wins, like `selectedKeyForScene`. */
+export function pathToScene(rows: Nodes, sceneName: string): string[] | null {
+  for (const row of rows) {
+    const nested = row.children ? pathToScene(row.children, sceneName) : null;
+    if (nested) return [row.key, ...nested];
+    if (row.sceneNames?.includes(sceneName)) return [row.key];
+  }
+  return null;
+}
+
+/** The ancestors of the row `key` (outermost first, the row itself not included), `null` when the row is unknown. */
+export function ancestorKeys(rows: Nodes, key: string): string[] | null {
+  for (const row of rows) {
+    if (row.key === key) return [];
+    const nested = row.children ? ancestorKeys(row.children, key) : null;
+    if (nested) return [row.key, ...nested];
+  }
+  return null;
+}

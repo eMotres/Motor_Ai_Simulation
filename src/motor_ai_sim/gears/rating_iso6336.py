@@ -732,6 +732,8 @@ def rate_pair_iso6336(
                 thin_rim_unsupported = True
                 m_flags.append("rim_thickness_below_iso6336_3_scope")
                 m_missing.append("FEA_thin_rim_bending_verification")
+            elif spec.bore_diameter_mm is not None and not spec.is_internal and spec.rim_thickness_mm < 1.2 * h_t:
+                m_flags.append("bored_rim_thin_Y_B_applied")        # a BORED external gear whose wall under the root is under 1.2 x tooth height: the rim factor Y_B > 1 is in the rating, said
 
         if spec.is_internal:
             y_f, y_s, q_s = _internal_rack_approx_yf_ys(spec)

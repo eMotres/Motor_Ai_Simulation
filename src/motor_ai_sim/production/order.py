@@ -45,8 +45,35 @@ def suppliers() -> list[dict]:
     return sorted(out, key=lambda c: c["name"].lower())
 
 
-def supplier(company_id: str) -> dict:
-    found = next((s for s in suppliers() if s["id"] == company_id), None)
+def tied_company_ids(production: dict, rows: list) -> set:
+    """The Directory companies tied to THIS production: the companies (confirmed affiliations) of its members with role oem, and the companies
+    that the supplier names already in its procurement rows resolve to (exact legal or local name, ignoring case)."""
+    from motor_ai_sim.directory import service
+    ids: set = set()
+    emails = {str(m.get("email") or "").strip().lower() for m in (production or {}).get("members") or [] if isinstance(m, dict) and m.get("role") == "oem"}
+    if emails:
+        people = {p["id"] for e in emails for p in [service.find_person_by_email(e)] if p}
+        ids |= {a.get("company_id") for a in service.list_affiliations() if a.get("person_id") in people and a.get("status") == "confirmed"}
+    names = {str(r.get("supplier") or "").strip().lower() for r in rows if isinstance(r, dict)} - {""}
+    if names:
+        for c in service.list_companies():
+            if {str(c.get("legal_name") or "").strip().lower(), str(c.get("local_name") or "").strip().lower()} & names:
+                ids.add(c.get("id"))
+    return {i for i in ids if i}
+
+
+def allowed_suppliers(user_is_admin: bool, production: dict, die: str, config: str) -> list[dict]:
+    """What the caller may order from.  A global admin: every manufacturer / supplier of the Directory (which only admins can read otherwise).  Any
+    other editor: only the companies tied to this production - nothing else of the Directory is shown or can be written to."""
+    everyone = suppliers()
+    if user_is_admin:
+        return everyone
+    tied = tied_company_ids(production, (store.load_file(die, config, "procurement.json") or {}).get("rows", []))
+    return [c for c in everyone if c["id"] in tied]
+
+
+def supplier(company_id: str, allowed: Optional[list] = None) -> dict:
+    found = next((s for s in (suppliers() if allowed is None else allowed) if s["id"] == company_id), None)
     if found is None:
         raise OrderError("unknown_supplier", "Choose a manufacturer or supplier of the Directory.")
     return found
@@ -117,13 +144,14 @@ def default_qty(row: dict, order_qty: int, tooling: bool) -> int:
     return int(row.get("order_total") or 0) or per * max(0, int(order_qty or 0))
 
 
-def make_order(die: str, config: str, who: str, list_name: str, bom_file: str, company_id: str, items: Any, order_qty: int) -> dict:
+def make_order(die: str, config: str, who: str, list_name: str, bom_file: str, company_id: str, items: Any, order_qty: int,
+               allowed: Optional[list] = None) -> dict:
     """Validate, record the order and its PO draft; returns the stored order.  Raises ``OrderError``."""
     if not isinstance(items, list) or not items:
         raise OrderError("no_items", "Choose at least one part.")
     if len(items) > MAX_LINES:
         raise OrderError("too_many_items", "At most %d parts in one order." % MAX_LINES)
-    company = supplier(str(company_id or ""))
+    company = supplier(str(company_id or ""), allowed)          # an id outside the caller's set reads exactly like an unknown one
     rows = [r for r in (store.load_file(die, config, bom_file) or {}).get("rows", []) if isinstance(r, dict)]
     position = {str(r.get("part_id")): i + 1 for i, r in enumerate(rows)}
     by_row = {str(r.get("part_id")): r for r in rows}
@@ -184,7 +212,7 @@ def get_order(die: str, config: str, order_id: str) -> Optional[dict]:
 def summary(o: dict) -> dict:
     lines = o.get("lines") or []
     files = sum(len(v) for ln in lines for v in (ln.get("files") or {}).values())
-    return {**{k: o.get(k) for k in ("id", "created_at", "created_by", "list", "status", "supplier", "po", "placed_at", "placed_by", "placed_on")},
+    return {**{k: o.get(k) for k in ("id", "created_at", "created_by", "list", "status", "supplier", "po", "placed_at", "placed_by", "placed_on", "cancelled_at")},
             "lines": len(lines), "files": files, "has_package": files > 0}
 
 
@@ -304,3 +332,24 @@ def build_zip(files: list[dict], dest: Path) -> int:
         for f in files:
             zf.write(f["path"], f["arcname"])
     return dest.stat().st_size
+
+
+def cancel_order(die: str, config: str, order_id: str, who: str) -> dict:
+    """Discard a draft order: the order and its PO draft in the Directory are marked cancelled (nothing is deleted).  ``OrderError`` 409 when it
+    was placed already, 404 when unknown."""
+    order = get_order(die, config, order_id)
+    if order is None:
+        raise OrderError("not_found", "Order not found.", status=404)
+    if order.get("status") != "draft":
+        raise OrderError("not_draft", "Only a draft order can be discarded.", status=409)
+    po = order.get("po") or {}
+    if po.get("company_id") and po.get("doc_id"):
+        from motor_ai_sim.directory import service
+        service.update_document(po["company_id"], po["doc_id"], {"status": "cancelled"}, actor=who)
+
+    def done(d):
+        for o in d.get("orders", []):
+            if o.get("id") == order_id:
+                o["status"], o["cancelled_at"], o["cancelled_by"] = "cancelled", models._now(), who
+    store.mutate_file(die, config, ORDERS_FILE, done)
+    return get_order(die, config, order_id)

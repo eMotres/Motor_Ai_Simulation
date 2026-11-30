@@ -45,8 +45,10 @@ def get_categories(request: Request, die: str, config: str):
 
 @router.get("/{die}/{config}/order/suppliers")
 def get_suppliers(request: Request, die: str, config: str):
-    _editor(request, die, config)
-    return {"suppliers": O.suppliers()}
+    """A global admin: every manufacturer / supplier of the Directory.  Any other editor: only the companies tied to this production (the Directory
+    itself is admin-only; an order must not widen who reads its supplier list)."""
+    user, production = _editor(request, die, config)
+    return {"suppliers": O.allowed_suppliers(access.is_admin(user), production, die, config)}
 
 
 @router.post("/{die}/{config}/order")
@@ -61,9 +63,10 @@ async def make_order(request: Request, die: str, config: str):
     if not isinstance(body, dict):
         raise HTTPException(status_code=422, detail="A JSON object is expected.")
     list_name = R._list_name(request)
+    allowed = await run_in_threadpool(O.allowed_suppliers, access.is_admin(user), production, die, config)
     try:
         created = await run_in_threadpool(O.make_order, die, config, R._email(user), list_name, R._bom_file(list_name), body.get("supplier_id"),
-                                          body.get("items"), R._list_order_qty(production, list_name))
+                                          body.get("items"), R._list_order_qty(production, list_name), allowed)
     except O.OrderError as exc:
         raise _fail(exc)
     R._audit(R._email(user), die, config, "create", "order", created["id"],
@@ -154,3 +157,15 @@ async def order_placed(request: Request, die: str, config: str, order_id: str):
     R._audit(R._email(user), die, config, "update", "order", order_id, {"status": "placed", "placed_on": placed["placed_on"]})
     R._touch(die, config)
     return {"order": placed, "changes": changes}
+
+
+@router.post("/{die}/{config}/orders/{order_id}/discard")
+async def discard_order(request: Request, die: str, config: str, order_id: str):
+    """Discard a draft order (a trial package): the order and its PO draft are marked cancelled, not deleted.  Editors only; audited."""
+    user, _production = _editor(request, die, config)
+    try:
+        cancelled = await run_in_threadpool(O.cancel_order, die, config, order_id, R._email(user))
+    except O.OrderError as exc:
+        raise _fail(exc)
+    R._audit(R._email(user), die, config, "update", "order", order_id, {"status": "cancelled", "po": cancelled.get("po")})
+    return {"order": O.summary(cancelled)}

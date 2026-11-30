@@ -31,9 +31,13 @@ def env(prod_env, tmp_path, monkeypatch):  # noqa: F811
     from motor_ai_sim.directory import service
     sup = service.create_company({"legal_name": "Generic Machining Ltd", "roles": ["supplier"]})
     cust = service.create_company({"legal_name": "Generic Customer Ltd", "roles": ["customer"]})
+    untied = service.create_company({"legal_name": "Untied Foundry Ltd", "roles": ["supplier"]})
+    maker = service.create_company({"legal_name": "Generic Maker Ltd", "roles": ["oem_producer"]})
+    person = service.create_person({"name": "Factory Contact", "emails": [OEM_NDA]})
+    service.create_affiliation(maker["id"], person["id"], status="confirmed")
     U.create_user(CUSTOMER_ENG, "password-cust", role="user", name="Customer side")
     prod_env["customer_eng"] = {"Authorization": f"Bearer {U.issue_token(CUSTOMER_ENG)}"}
-    prod_env["supplier"], prod_env["customer_company"] = sup["id"], cust["id"]
+    prod_env["supplier"], prod_env["customer_company"], prod_env["untied"], prod_env["maker"] = sup["id"], cust["id"], untied["id"], maker["id"]
     c = prod_env["client"]
     members = [{"email": ENGINEER, "role": "engineer"}, {"email": CUSTOMER_ENG, "role": "engineer"}, {"email": OEM_NDA, "role": "oem"}, {"email": OEM_NO_NDA, "role": "oem"}]
     assert c.post(f"/api/admin/production/{DIE}/{CONFIG}", headers=prod_env["admin"],
@@ -63,7 +67,8 @@ def env(prod_env, tmp_path, monkeypatch):  # noqa: F811
             {"id": "doc_old", "file_id": "f_old_pdf", "name": "[superseded] old.pdf", "part_id": "pt_cover", "status": "superseded", "uploaded_at": "2026-10-01T00:00:00Z"},
             {"id": "doc_int", "file_id": "f_internal", "name": "internal.pdf", "part_id": "pt_cover", "internal": True, "uploaded_at": "2026-11-02T00:00:00Z"}]
     store.save_file(DIE, CONFIG, "documents.json", {"documents": docs})
-    store.save_file(DIE, CONFIG, "procurement.json", {"rows": [{"part_id": "pt_shaft", "supplier": "Old Supplier", "lead_time_days": 9}]})
+    store.save_file(DIE, CONFIG, "procurement.json", {"rows": [{"part_id": "pt_shaft", "supplier": "Old Supplier", "lead_time_days": 9},
+                                                                  {"part_id": "pt_cover", "supplier": "generic machining ltd", "lead_time_days": 5}]})
     return prod_env
 
 
@@ -194,6 +199,7 @@ def test_quantities_default_to_motors_times_quantity_and_can_be_edited(env):
 def test_bad_orders_are_refused(env):
     c, h = env["client"], env["engineer"]
     assert order(env, ["pt_shaft"], supplier=env["customer_company"]).status_code == 422          # a customer is not a manufacturer
+    assert order(env, ["pt_shaft"], supplier=env["untied"]).status_code == 422                     # not tied to this production
     assert order(env, ["pt_shaft"], supplier="nope").status_code == 422
     assert order(env, []).status_code == 422
     assert order(env, ["pt_missing"]).status_code == 422
@@ -245,3 +251,39 @@ def test_role_matrix(env):
     assert ok[:7] == [200] * 7 and ok[7] in (200, 409)
     # the production's engineer (global engineer) and a global "user" with the production role engineer pass the SAME check as every design edit
     assert codes("engineer")[:7] == [200] * 7 and codes("customer_eng")[:7] == [200] * 7
+
+
+def test_a_non_admin_editor_sees_and_orders_from_the_tied_companies_only(env):
+    c = env["client"]
+
+    def names(who):
+        return sorted(x["name"] for x in c.get(f"{URL}/order/suppliers", headers=env[who]).json()["suppliers"])
+    assert names("admin") == ["Generic Machining Ltd", "Generic Maker Ltd", "Untied Foundry Ltd"]          # the whole list, as the Directory shows it
+    assert names("engineer") == ["Generic Machining Ltd", "Generic Maker Ltd"]                              # a procurement name + an oem member's company
+    assert names("customer_eng") == ["Generic Machining Ltd", "Generic Maker Ltd"]
+    bad = order(env, ["pt_shaft"], supplier=env["untied"])
+    unknown = order(env, ["pt_shaft"], supplier="no-such-company")
+    assert bad.status_code == unknown.status_code == 422 and bad.json() == unknown.json()                   # no existence leak
+    assert order(env, ["pt_shaft"], supplier=env["untied"], who="admin").status_code == 200                # an admin may order from any
+    assert order(env, ["pt_shaft"], supplier=env["maker"]).status_code == 200
+    from motor_ai_sim.directory import service
+    assert not service.get_company(env["untied"])["documents"] or len(service.get_company(env["untied"])["documents"]) == 1   # only the admin's order wrote there
+    assert [d["number"] for d in service.get_company(env["maker"])["documents"]][0].startswith("DRAFT-")
+    assert c.get(f"{URL}/order/suppliers", headers=env["oem_nda"]).status_code == 403 and c.get(f"{URL}/order/suppliers", headers=env["non_member"]).status_code == 404
+
+
+def test_a_draft_order_can_be_discarded_and_a_placed_one_cannot(env):
+    c, h = env["client"], env["engineer"]
+    o = order(env, ["pt_shaft"]).json()["order"]
+    from motor_ai_sim.directory import service
+    r = c.post(f"{URL}/orders/{o['id']}/discard", headers=h)
+    assert r.status_code == 200 and r.json()["order"]["status"] == "cancelled"
+    assert service.get_company(env["supplier"])["documents"][0]["status"] == "cancelled"                  # marked, not deleted
+    assert c.post(f"{URL}/orders/{o['id']}/discard", headers=h).status_code == 409
+    assert c.post(f"{URL}/orders/{o['id']}/placed", headers=h, json={}).status_code == 409
+    p = order(env, ["pt_cover"]).json()["order"]
+    assert c.post(f"{URL}/orders/{p['id']}/placed", headers=h, json={}).status_code == 200
+    assert c.post(f"{URL}/orders/{p['id']}/discard", headers=h).status_code == 409
+    assert c.post(f"{URL}/orders/{o['id']}/discard", headers=env["oem_nda"]).status_code == 403
+    assert c.post(f"{URL}/orders/{o['id']}/discard", headers=env["non_member"]).status_code == 404
+    assert [a for a in (json.loads(x) for x in store.audit_path(DIE, CONFIG).read_text().splitlines()) if a["entity"] == "order" and a["snapshot"].get("status") == "cancelled"]

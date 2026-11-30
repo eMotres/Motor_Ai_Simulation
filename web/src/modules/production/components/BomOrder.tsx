@@ -74,12 +74,14 @@ const BomOrder: React.FC<{ ctx: ProdCtx; parts: Part[]; rows: BomRow[]; picked: 
                 ? <Button size="small" variant="outlined" sx={{ textTransform: 'none' }} data-testid="order-zip" onClick={() => run(() => productionApi.downloadOrderZip(ctx.die, ctx.config, made.id))}>{t('order.zip', { count: made.files })}</Button>
                 : <Typography sx={{ fontSize: 12, color: 'var(--text-3)' }} data-testid="order-no-zip">{t('order.noZip')}</Typography>}
             </Box>
-            {made.status === 'draft' ? (
+            {made.status === 'cancelled' ? <Typography sx={{ fontSize: 12.5, color: 'var(--text-3)' }}>{t('order.discardTip')}</Typography> : made.status === 'draft' ? (
               <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
                 <TextField size="small" type="date" label={t('order.placedOn')} value={day} onChange={(e) => setDay(e.target.value)} InputLabelProps={{ shrink: true }} sx={{ width: 170 }} />
                 <Button size="small" variant="contained" sx={{ textTransform: 'none' }} data-testid="order-placed"
                   onClick={() => run(async () => { const r = await productionApi.orderPlaced(ctx.die, ctx.config, made.id, day || undefined); setMade({ ...made, ...r.order }); onDone(); })}>{t('order.placed')}</Button>
                 <HelpTip title={t('order.placedTip')} />
+                <Button size="small" color="warning" sx={{ textTransform: 'none' }} data-testid="order-discard" title={t('order.discardTip')}
+                  onClick={() => run(async () => { const r = await productionApi.discardOrder(ctx.die, ctx.config, made.id); setMade({ ...made, ...r.order }); })}>{t('order.discard')}</Button>
               </Box>
             ) : <Typography sx={{ fontSize: 12.5, color: '#10b981' }}>{t('order.placedDone', { day: made.placed_on ?? '' })}</Typography>}
           </Box>

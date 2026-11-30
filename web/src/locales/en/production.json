@@ -1007,13 +1007,15 @@
     "make": "Make order",
     "nothingPicked": "Tick the parts to order, or pick a whole category.",
     "qty": "Quantity",
-    "made": "Order for {supplier} recorded (draft {number}).",
+    "made": "Order for {supplier} recorded (draft PO {number}). The draft PO is kept in the Directory, which only administrators can read: note its number.",
     "excel": "Excel list",
     "zip": "ZIP of drawings and models ({count} files)",
     "noZip": "No ZIP: the chosen parts have no drawings or models.",
     "placedOn": "Placed on",
     "placed": "Order placed",
     "placedTip": "Writes the manufacturer and the date into the ordering status of the ordered parts.",
-    "placedDone": "Order placed on {day}."
+    "placedDone": "Order placed on {day}.",
+    "discard": "Discard order",
+    "discardTip": "Marks the order and its draft PO cancelled (nothing is deleted)."
   }
 }

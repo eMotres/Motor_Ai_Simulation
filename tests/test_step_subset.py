@@ -129,7 +129,7 @@ def test_subset_has_exactly_the_chosen_bodies(tmp_path, coloured):
     _assembly(src, coloured)
     step_glb.convert_in_process(str(src), str(glb))
     converter, bodies = SS.glb_bodies(SS.read_glb_doc(glb))
-    assert converter == ("v3" if coloured else "v1") and len(bodies) == 4
+    assert converter == (step_glb.VERSION if coloured else "v1") and len(bodies) == 4
     names = ["Part_2", "Part_4"]
     info = SS.build_in_process(str(src), str(out), converter, SS.indices_for(names, bodies))
     assert info["bodies"] == 2
@@ -168,3 +168,55 @@ def test_a_body_with_faces_of_two_colours_keeps_both(tmp_path):
     SS.build_in_process(str(src), str(out), converter, SS.indices_for(["Part_1"], bodies))
     after = step_glb.convert_in_process(str(out), str(back))
     assert after["solids"] == 1 and after["colours"] == 2 and before["colours"] >= 2
+
+
+def _nested(path):
+    top = cq.Assembly(name="Top")
+    rotor = cq.Assembly(name="Rotor")
+    for k in range(3):
+        rotor.add(cq.Workplane().box(4, 4, 4).translate((10 * k, 0, 0)), name="Magnet_%d" % (k + 1), color=cq.Color(0.6, 0.6, 0.6))
+    stator = cq.Assembly(name="Stator")
+    stator.add(cq.Workplane().box(6, 6, 6).translate((0, 20, 0)), name="Core", color=cq.Color(0.2, 0.2, 0.8))
+    inner = cq.Assembly(name="Windings")
+    for k in range(2):
+        inner.add(cq.Workplane().box(2, 2, 2).translate((8 * k, 40, 0)), name="Coil_%d" % (k + 1), color=cq.Color(0.9, 0.5, 0.1))
+    stator.add(inner, name="Windings")
+    top.add(rotor, name="Rotor")
+    top.add(stator, name="Stator")
+    top.add(cq.Workplane().box(3, 3, 3).translate((0, -20, 0)), name="Bolt", color=cq.Color(0.3, 0.3, 0.3))
+    top.save(str(path))
+
+
+def test_the_glb_carries_the_assembly_path_and_the_view_without_names_has_none(tmp_path):
+    src, glb = tmp_path / "n.step", tmp_path / "n.glb"
+    _nested(src)
+    step_glb.convert_in_process(str(src), str(glb))
+    doc = SS.read_glb_doc(glb)
+    by_label = {n["extras"].get("label"): n["extras"].get("path") for n in doc["nodes"] if "mesh" in n}
+    assert by_label["Magnet_1"][-1:] == ["Rotor"] and by_label["Coil_2"][-2:] == ["Stator", "Windings"] and by_label["Bolt"] == by_label["Magnet_1"][:-1]
+    plain = step_glb.without_labels(glb.read_bytes())
+    assert all("path" not in n.get("extras", {}) and "label" not in n.get("extras", {}) for n in SS.read_glb_doc(_write(tmp_path / "p.glb", plain))["nodes"])
+
+
+def _write(path, data):
+    path.write_bytes(data)
+    return path
+
+
+def test_the_subset_keeps_the_chosen_bodies_under_their_assemblies_and_drops_the_empty_ones(tmp_path):
+    src, glb, out = tmp_path / "n.step", tmp_path / "n.glb", tmp_path / "s.step"
+    _nested(src)
+    step_glb.convert_in_process(str(src), str(glb))
+    doc = SS.read_glb_doc(glb)
+    converter, bodies = SS.glb_bodies(doc)
+    label = {n["name"]: n["extras"]["label"] for n in doc["nodes"] if "mesh" in n}
+    chosen = [n for n, l in label.items() if l in ("Magnet_1", "Magnet_3", "Coil_2")]
+    assert len(chosen) == 3
+    SS.build_in_process(str(src), str(out), converter, SS.indices_for(chosen, bodies))
+    got = step_glb.coloured_solids(str(out), with_paths=True)
+    assert len(got) == 3
+    paths = sorted((e[2], tuple(e[3][-2:] if "Windings" in e[3] else e[3][-1:])) for e in got)
+    assert paths == [("Coil_2", ("Stator", "Windings")), ("Magnet_1", ("Rotor",)), ("Magnet_3", ("Rotor",))]
+    flat = {n for e in got for n in e[3]}
+    assert "Bolt" not in {e[2] for e in got} and flat >= {"Rotor", "Stator", "Windings"}
+    assert len(_bodies(out)) == 3

@@ -46,7 +46,7 @@ from typing import Optional
 log = logging.getLogger(__name__)
 
 #: bump when the writer or the tessellation changes: cached views of an older version are not read
-VERSION = "v3"                              # v2: STEP colours (a file without colours converts exactly as v1); v3: part names (extras.label)
+VERSION = "v4"                              # v2: STEP colours (a file without colours converts exactly as v1); v3: part names (extras.label); v4: assembly path (extras.path)
 #: what the GLB of a STEP without colours names as its converter: that path IS the v1 conversion, byte for byte
 PLAIN_VERSION = "v1"
 #: a STEP over this size is refused for the viewer (the download stays available)
@@ -194,7 +194,9 @@ def build_coloured_glb(parts: list[tuple], palette: list) -> bytes:
         offset += len(data)
         return len(views) - 1
 
-    for i, (name, prims, label) in enumerate(parts):
+    for i, part in enumerate(parts):
+        name, prims, label = part[:3]
+        path = part[3] if len(part) > 3 else None
         primitives = []
         for pos, nrm, idx, mat in prims:
             pos = np.ascontiguousarray(pos, dtype="<f4")
@@ -212,6 +214,8 @@ def build_coloured_glb(parts: list[tuple], palette: list) -> bytes:
         extras = {"family": name, "explode": 0}
         if label:
             extras["label"] = label
+        if path:
+            extras["path"] = list(path)                     # the names of the assemblies above the part, outermost first
         nodes.append({"name": name, "mesh": i, "extras": extras})
 
     blob = b"".join(bin_parts)
@@ -275,7 +279,7 @@ def _rgb(style):
 
 
 #: names OCCT makes up itself for an unnamed instance: not a component name
-_GENERATED_NAME = re.compile(r"^(=>\[.*\]|NAUO\d+|\d+(:\d+)+|SOLID|COMPOUND|SHELL|Open CASCADE STEP translator.*)$", re.IGNORECASE)
+_GENERATED_NAME = re.compile(r"^(=>\[.*\]|NAUO\d+|\d+(:\d+)*|SOLID|COMPOUND|SHELL|Open CASCADE STEP translator.*)$", re.IGNORECASE)
 _LABEL_MAX = 120
 #: a raw name longer than this is not even read out of the document
 _RAW_NAME_MAX = 1024
@@ -328,9 +332,11 @@ def without_labels(glb: bytes) -> bytes:
     doc = json.loads(glb[20:20 + size])
     found = False
     for node in doc.get("nodes", []):
-        if isinstance(node.get("extras"), dict) and "label" in node["extras"]:
-            del node["extras"]["label"]
-            found = True
+        if isinstance(node.get("extras"), dict):
+            for key in ("label", "path"):
+                if key in node["extras"]:
+                    del node["extras"][key]
+                    found = True
     if not found:
         return glb
     js = json.dumps(doc, separators=(",", ":")).encode("utf-8")
@@ -343,9 +349,29 @@ def _too_many(what: str, limit: int) -> "StepConversionError":
     return StepConversionError("This assembly is too large for the 3-D view (more than %s %s); download the STEP instead." % ("{:,}".format(limit), what), status=413)
 
 
-def coloured_solids(step_path: str):
+def leaf_paths(doc) -> list:
+    """The assembly path of every leaf of the document, in the order of ``coloured_solids``' leaves: the names of the assemblies above it,
+    outermost first.  Read with a second walk over ALL nodes (the leaf walk does not visit assemblies); both walks visit the leaves in the
+    same order."""
+    from OCP.XCAFPrs import XCAFPrs_DocumentExplorer, XCAFPrs_DocumentExplorerFlags_None
+    out, stack = [], []
+    explorer = XCAFPrs_DocumentExplorer(doc, XCAFPrs_DocumentExplorerFlags_None)
+    while explorer.More():
+        node = explorer.Current()
+        depth = explorer.CurrentDepth()
+        del stack[depth:]
+        if node.IsAssembly:
+            stack.append(_component_name(node))
+        else:
+            out.append([n for n in stack if n])
+        explorer.Next()
+    return out
+
+
+def coloured_solids(step_path: str, with_paths: bool = False):
     """``[(solid, [(face, rgb), ...], component name), ...]`` in the document's order, solids and faces already placed, ``rgb`` =
-    linear RGB or None per face; None when the document holds no colour at all.  Raises on a reader failure (the caller falls back)."""
+    linear RGB or None per face; None when the document holds no colour at all.  With ``with_paths`` every entry has a fourth item, the
+    assembly path of its leaf (``leaf_paths``).  Raises on a reader failure (the caller falls back)."""
     import cadquery as cq
     from OCP.IFSelect import IFSelect_RetDone
     from OCP.STEPCAFControl import STEPCAFControl_Reader
@@ -368,6 +394,7 @@ def coloured_solids(step_path: str):
         raise RuntimeError("STEPCAFControl_Reader could not read the file")
     shape_tool = XCAFDoc_DocumentTool.ShapeTool_s(doc.Main())
     out, any_colour, leaves = [], False, 0
+    paths = leaf_paths(doc) if with_paths else []
     explorer = XCAFPrs_DocumentExplorer(doc, XCAFPrs_DocumentExplorerFlags_OnlyLeafNodes)
     while explorer.More():
         node = explorer.Current()
@@ -379,6 +406,7 @@ def coloured_solids(step_path: str):
         shape = shape_tool.GetShape_s(node.RefLabel)              # in the part's own frame; node.Location places it
         own = _rgb(node.Style)                                    # the leaf's colour, the assembly's inherited when it has none
         component = _component_name(node)
+        path = paths[leaves - 1] if with_paths and leaves - 1 < len(paths) else []
         styles = XCAFPrs_IndexedDataMapOfShapeStyle()
         XCAFPrs.CollectStyleSettings_s(node.RefLabel, TopLoc_Location(), styles)
 
@@ -406,7 +434,8 @@ def coloured_solids(step_path: str):
             any_colour = any_colour or any(c is not None for _f, c in coloured)
             if len(out) >= MAX_PARTS:
                 raise _too_many("parts", MAX_PARTS)
-            out.append((cq.Solid(solid.Moved(node.Location)), coloured, component))
+            out.append((cq.Solid(solid.Moved(node.Location)), coloured, component, path) if with_paths
+                       else (cq.Solid(solid.Moved(node.Location)), coloured, component))
             solids.Next()
         if not found and not shape.IsNull():                      # a surface-only part: its faces as one body, as the plain path does
             faces, coloured = TopExp_Explorer(shape, TopAbs_FACE), []
@@ -415,7 +444,8 @@ def coloured_solids(step_path: str):
                 faces.Next()
             if coloured:
                 any_colour = any_colour or any(c is not None for _f, c in coloured)
-                out.append((cq.Shape.cast(shape.Moved(node.Location)), coloured, component))
+                out.append((cq.Shape.cast(shape.Moved(node.Location)), coloured, component, path) if with_paths
+                           else (cq.Shape.cast(shape.Moved(node.Location)), coloured, component))
         explorer.Next()
     return out if any_colour else None
 
@@ -425,16 +455,16 @@ def _convert_coloured(step_path: str):
     import cadquery as cq
     import numpy as np
 
-    found = coloured_solids(step_path)
+    found = coloured_solids(step_path, with_paths=True)
     if not found:
         return None
-    bb = cq.Compound.makeCompound([s for s, _f, _n in found]).BoundingBox()
+    bb = cq.Compound.makeCompound([e[0] for e in found]).BoundingBox()
     diag = max(bb.DiagonalLength, 1e-3)
     tol = min(0.2, max(0.002, diag * 0.0005))                    # the same tessellation as the plain path
     palette: list = [None]
     index: dict = {}
     parts, triangles = [], 0
-    for i, (_solid, faces, component) in enumerate(found, 1):
+    for i, (_solid, faces, component, path) in enumerate(found, 1):
         groups: dict = {}
         for face, rgb in faces:
             verts, tris = face.tessellate(tol, 0.1)
@@ -456,11 +486,14 @@ def _convert_coloured(step_path: str):
                 raise _too_many("triangles", MAX_TRIANGLES)
             prims.append((pos, nrm, idx, mat))
         if prims:
-            parts.append(("Part_%d" % i if len(found) > 1 else "Part", prims, component))
+            parts.append(("Part_%d" % i if len(found) > 1 else "Part", prims, component, path))
     if not parts:
         raise StepConversionError("The STEP file has no solid geometry.")
-    labels = bounded_labels([component for _name, _prims, component in parts])
-    parts = [(name, prims, label) for (name, prims, _c), label in zip(parts, labels)]
+    # the names of the components and of the assemblies above them share ONE budget: over it the view has neither
+    texts = [component + "".join(path) for _name, _prims, component, path in parts]
+    kept = bounded_labels(texts)
+    named = any(kept) or not any(texts)
+    parts = [(name, prims, component if named else "", path if named else []) for name, prims, component, path in parts]
     info = {"solids": len(parts), "triangles": triangles, "colours": len(palette) - 1,
             "bbox_mm": [round(bb.xlen, 3), round(bb.ylen, 3), round(bb.zlen, 3)]}
     return build_coloured_glb(parts, palette), info

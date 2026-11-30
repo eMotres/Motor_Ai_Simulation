@@ -10,6 +10,8 @@ export interface PartGroup {
   explode: number;
   /** the component name from the CAD file (GLB extras.label); a display name, not unique */
   label?: string;
+  /** the names of the assemblies above the part, outermost first (GLB extras.path of an imported STEP) */
+  path?: string[];
   children?: string[];
   colour?: string;
   explodeDirection?: Vec3;

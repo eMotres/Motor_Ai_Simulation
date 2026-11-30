@@ -61,3 +61,24 @@ test('many middle-sized groups: the instance rows of the whole tree are bounded 
   assert.ok(150 <= MAX_INSTANCES && rowCount(tree) <= 100 + MAX_INSTANCE_ROWS);
   assert.equal(new Set(every(tree)).size, 15000);
 });
+
+test('parts that know their assemblies get a tree that follows them; the assembly row switches everything below it', () => {
+  const p = (name, label, path) => ({ ...g(name, label), path });
+  const parts = [p('Part_1', 'Magnet:1', ['Rotor']), p('Part_2', 'Magnet:2', ['Rotor']), p('Part_3', 'Coil:1', ['Stator', 'Windings']),
+    p('Part_4', 'Core:1', ['Stator']), p('Part_5', 'Bolt:1', [])];
+  const rows = modelTree(parts, false);
+  assert.deepEqual(rows.map((r) => r.label), ['Rotor (2)', 'Stator (2)', 'Bolt']);
+  const stator = rows[1];
+  assert.deepEqual(stator.children.map((r) => r.label), ['Windings (1)', 'Core']);
+  assert.deepEqual(stator.sceneNames, []);
+  assert.deepEqual(rows[0].children.map((r) => r.label), ['Magnet (2)']);
+  const keys = [];
+  const walk = (list) => list.forEach((r) => { keys.push(r.key); if (r.children) walk(r.children); });
+  walk(rows);
+  assert.equal(new Set(keys).size, keys.length);
+  // the same component name in two assemblies stays two rows with two keys
+  const twice = modelTree([p('A', 'Screw:1', ['X']), p('B', 'Screw:2', ['X']), p('C', 'Screw:3', ['Y']), p('D', 'Screw:4', ['Y'])], false);
+  assert.notEqual(twice[0].children[0].key, twice[1].children[0].key);
+  // no paths: the flat tree as before
+  assert.deepEqual(modelTree(assembly, false).map((r) => r.key).slice(0, 2), ['part:Part_1', 'part:Part_2']);
+});

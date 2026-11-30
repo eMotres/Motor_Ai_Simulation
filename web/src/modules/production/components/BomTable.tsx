@@ -38,7 +38,7 @@ import PartName from './PartName';
 import BomExcel from './BomExcel';
 import BomInvoice from './BomInvoice';
 import BomOrder from './BomOrder';
-import { CategoryBar, CategoryCell, CoatingCell, categoryById, categoryOf, partsInCategory } from './BomCategories';
+import { CategoryBar, CoatingCell, categoryById, categoryOf, toggleCategory } from './BomCategories';
 import { useContentLang } from './BilingualText';
 import { ExtraDetailPanel, PartDetailPanel } from './PartCard';
 import { AssemblyGraph } from './AssemblyGraph';
@@ -183,7 +183,6 @@ const BomTable: React.FC<BomTableProps> = ({
   const [msg, setMsg] = useState<string | null>(null);
   // categories, the category filter and the Order mode (owner 2026-11-30): editors only, the server refuses the routes to anybody else
   const [cats, setCats] = useState<CategoriesData | null>(null);
-  const [catFilter, setCatFilter] = useState<string | null>(null);
   const [orderOn, setOrderOn] = useState(false);
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
   const loadCats = useCallback(() => { if (canEditRef.current) void productionApi.categories(ctx.die, ctx.config).then(setCats).catch(() => setCats(null)); }, [ctx.die, ctx.config]);
@@ -191,6 +190,9 @@ const BomTable: React.FC<BomTableProps> = ({
   canEditRef.current = ctx.canEdit && canEditCosts(ctx.role);
   useEffect(() => { loadCats(); }, [loadCats, parts]);
   const catLang: 'en' | 'zh' = ui === 'zh' ? 'zh' : 'en';
+  const catLabel = (id: string) => { const c = categoryById(cats, id); return c ? (catLang === 'zh' ? c.zh : c.en) : ''; };
+  // the row's tint in the category colour: a light mix that keeps the text contrast in both themes (the left bar and the legend carry the name)
+  const catTint = (partId: string) => { const c = cats ? categoryById(cats, categoryOf(cats, partId).id) : undefined; return c && c.id !== 'other' ? `color-mix(in srgb, ${c.colour} 9%, transparent)` : undefined; };
 
   // Selected part or extra for the bottom detail panel + deep linking
   const [selectedPartId, setSelectedPartId] = useState<string | null>(() => {
@@ -556,9 +558,8 @@ const BomTable: React.FC<BomTableProps> = ({
 
       {canEdit && cats && (
         <>
-          <CategoryBar ctx={ctx} data={cats} partIds={draftRows.map((r) => r.part_id)} names={Object.fromEntries(parts.map((x) => [x.id, x.name[catLang] || x.name.en || x.name.zh || x.id]))} filter={catFilter} onFilter={setCatFilter} orderOn={orderOn}
-            onOrder={(on) => { setOrderOn(on); if (!on) setPicked(new Set()); }} lang={catLang} onChanged={() => { loadCats(); onPartChanged?.(); }}
-            onPickCategory={(id) => setPicked((s0) => new Set([...s0, ...partsInCategory(cats, draftRows.map((r) => r.part_id), id)]))} />
+          <CategoryBar ctx={ctx} data={cats} partIds={draftRows.map((r) => r.part_id)} picked={picked} onToggleCategory={(id) => { setOrderOn(true); setPicked((s0) => toggleCategory(s0, cats, draftRows.map((r) => r.part_id), id)); }} names={Object.fromEntries(parts.map((x) => [x.id, x.name[catLang] || x.name.en || x.name.zh || x.id]))} orderOn={orderOn}
+            onOrder={(on) => { setOrderOn(on); if (!on) setPicked(new Set()); }} lang={catLang} onChanged={() => { loadCats(); onPartChanged?.(); }}/>
           {orderOn && <BomOrder ctx={ctx} parts={parts} rows={draftRows} picked={picked} orderQuantity={orderQuantity} lang={catLang}
             onUnpick={(id) => setPicked((s0) => { const n = new Set(s0); n.delete(id); return n; })} onDone={() => { onPartChanged?.(); ctx.reload(); }} />}
         </>
@@ -609,7 +610,6 @@ const BomTable: React.FC<BomTableProps> = ({
           </TableHead>
           <TableBody>
             {draftRows.map((r, i) => {
-              if (catFilter && categoryOf(cats, r.part_id).id !== catFilter) return null;
               const p = byId.get(r.part_id);
               const crow = costMap.get(r.part_id);
               const proc = procMap.get(r.part_id) || r.procurement;
@@ -635,9 +635,11 @@ const BomTable: React.FC<BomTableProps> = ({
                   key={r.part_id}
                   hover
                   data-category={categoryOf(cats, r.part_id).id}
+                  title={cats ? (catLabel(categoryOf(cats, r.part_id).id) || undefined) : undefined}
+                  aria-label={cats ? catLabel(categoryOf(cats, r.part_id).id) || undefined : undefined}
                   onClick={() => handleRowClick(r.part_id)}
                   sx={{
-                    bgcolor: isSelected ? 'rgba(59, 130, 246, 0.08)' : undefined,
+                    bgcolor: isSelected ? 'rgba(59, 130, 246, 0.08)' : catTint(r.part_id),
                     cursor: 'pointer',
                     '&:hover': { bgcolor: isSelected ? 'rgba(59, 130, 246, 0.14) !important' : undefined },
                   }}
@@ -659,10 +661,7 @@ const BomTable: React.FC<BomTableProps> = ({
                       )}
                     </Box>
                   </TableCell>
-                  <TableCell sx={{ color: 'var(--text-2)' }}>
-                    {p ? t(`parts.kindValue.${p.kind}`) : ''}
-                    {p && cats && <CategoryCell ctx={ctx} part={p} data={cats} lang={catLang} onChanged={() => { loadCats(); onPartChanged?.(); }} onError={(e) => setMsg(e)} />}
-                  </TableCell>
+                  <TableCell sx={{ color: 'var(--text-2)' }}>{p ? t(`parts.kindValue.${p.kind}`) : ''}</TableCell>
                   <TableCell align="right" onClick={(e) => e.stopPropagation()}>
                     {canEdit ? (
                       <TextField
@@ -1088,6 +1087,8 @@ const BomTable: React.FC<BomTableProps> = ({
             allParts={parts}
             costRow={costMap.get(selectedPart.id)}
             procurementLine={procMap.get(selectedPart.id)}
+            categories={cats}
+            onCategoryChanged={loadCats}
             documents={documents}
             threads={threads}
             onCostChange={(partId, price, cur, nt) => {

@@ -69,6 +69,17 @@ function nestedRows(groups: readonly PartGroup[], otherLabel: string, prefix: st
 
 const countParts = (n: AssemblyNode): number => n.parts.length + [...n.assemblies.values()].reduce((a, c) => a + countParts(c), 0);
 
+/** The instance rows of one group.  Bodies that carry the SAME component name (a STEP often names every coil alike) get a running number, the
+ *  order in the model, so a row can be found again; the tooltip carries the node id. */
+function numbered(list: readonly PartGroup[]): PartTreeProps['nodes'] {
+  const counts = new Map<string, number>();
+  for (const g of list) { const k = g.label ?? g.name; counts.set(k, (counts.get(k) ?? 0) + 1); }
+  return list.map((g, i) => {
+    const base = g.label ?? g.name;
+    return { key: `part:${g.name}`, label: (counts.get(base) ?? 0) > 1 ? `${base} #${i + 1}` : base, hint: `${base} · ${g.name}`, colour: g.colour, sceneNames: [g.name] };
+  });
+}
+
 function rowsOf(groups: readonly PartGroup[], otherLabel: string, scope: string, limits: TreeLimits): PartTreeProps['nodes'] {
   const rows = new Map<string, PartGroup[]>();
   for (const g of groups) {
@@ -90,7 +101,7 @@ function rowsOf(groups: readonly PartGroup[], otherLabel: string, scope: string,
     }
     instanceRows += list.length;
     out.push({ key: `group:${at}${name}`, label, colour: list[0].colour, sceneNames: [],
-      children: list.map((g) => ({ key: `part:${g.name}`, label: g.label ?? g.name, colour: g.colour, sceneNames: [g.name] })) });
+      children: numbered(list) });
   }
   if (rest.length) out.push({ key: `group:${at}\u0000rest`, label: `${otherLabel} (${rest.length})`, sceneNames: rest });
   return out;

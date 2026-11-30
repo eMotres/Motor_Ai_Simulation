@@ -25,8 +25,10 @@ import PartName from './PartName';
 import { downloadFile, fileObjectUrl, openFileInNewWindow, productionApi } from '../api';
 import { DocPreview } from './FilePreview';
 import PartStepView from './PartStepView';
+import { CategoryField } from './BomCategories';
 import { canEditProcurement, currentPartStepId, currentPdfDrawings, DEFAULT_CURRENCY, displayText, formatMoney, formatReceiptTime, getStatusColor, makeBilingual, partFamilies } from '../helpers';
 import type {
+  CategoriesData,
   CostRow,
   DocumentRec,
   DrawingFile,
@@ -115,6 +117,9 @@ export interface PartDetailPanelProps {
   onClose?: () => void;
   /** "Show in 3D": the page opens the 3D tab on this part */
   onShowIn3D?: (partId: string) => void;
+  /** BOM categories (editors only, from the server): the category of this part is set here, not in the table */
+  categories?: CategoriesData | null;
+  onCategoryChanged?: () => void;
 }
 
 export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
@@ -131,6 +136,8 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
   onChanged,
   onClose,
   onShowIn3D,
+  categories = null,
+  onCategoryChanged,
 }) => {
   const { t } = useTranslation('production');
   const ui = useContentLang();
@@ -724,6 +731,8 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
           </Box>
         )}
       </Box>
+
+      {categories && ctx.canEdit && <CategoryField ctx={ctx} part={part} data={categories} lang={ui === 'zh' ? 'zh' : 'en'} onChanged={() => { onCategoryChanged?.(); onChanged(); }} onError={setPdfError} />}
 
       {/* Drawings & 3D Downloads */}
       <Divider sx={{ my: 1.5 }} />

@@ -1035,6 +1035,13 @@
       "contact": "联系人",
       "email": "电子邮件",
       "phone": "电话"
+    },
+    "why": {
+      "nothing_picked": "请至少勾选一个零件。",
+      "no_supplier": "请选择制造商。",
+      "bad_motors": "电机数必须是大于 0 的整数。",
+      "bad_qty": "每个数量必须是大于 0 的整数。",
+      "bad_spares": "备品必须是不小于 0 的整数。"
     }
   },
   "orders": {

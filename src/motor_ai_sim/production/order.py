@@ -356,7 +356,14 @@ def make_order(die: str, config: str, who: str, list_name: str, bom_file: str, c
         order["number"] = next_number(d)
         d.setdefault("orders", []).append(order)
     store.mutate_file(die, config, ORDERS_FILE, add)
-    order["po"] = _po_draft(die, config, who, order)
+    try:
+        order["po"] = _po_draft(die, config, who, order)
+    except (ValueError, KeyError, OSError) as exc:             # the Directory refused the PO draft: no order is left behind and the person gets the reason, not a 500
+        def drop(d):
+            d["orders"] = [o for o in d.get("orders", []) if o.get("id") != order["id"]]
+            d["counter"] = max(0, int(d.get("counter") or 0) - 1)
+        store.mutate_file(die, config, ORDERS_FILE, drop)
+        raise OrderError("po_failed", "The draft purchase order could not be saved in the Directory: %s" % str(exc)[:200], status=502) from None
 
     def keep_po(d):
         for o in d.get("orders", []):
@@ -508,6 +515,14 @@ def build_xlsx(order: dict, production_title: str = "") -> bytes:
     return out.getvalue()
 
 
+def zip_label(name: str) -> str:
+    """A part name as a folder / file stem of the ZIP: a slash or a backslash INSIDE the name becomes ``-`` (the text before it is kept - ``Shaft / hub``
+    is ``Shaft - hub``, not ``hub``), the characters a file system refuses are dropped, trailing dots and spaces are cut."""
+    from motor_ai_sim.production import routes as R
+    flat = " ".join(str(name or "").replace("\\", "/").replace("/", " - ").split()).replace(" -  - ", " - ")
+    return R._zip_component(flat, "part")
+
+
 def package_files(die: str, config: str, order: dict) -> list[dict]:
     """The files of the package in ZIP order: ``{"arcname", "path", "file_id", "name", "sha256", "part_id"}``.  ``OrderError`` 409 when a file
     is gone or changed since the order was made."""
@@ -517,7 +532,7 @@ def package_files(die: str, config: str, order: dict) -> list[dict]:
     label = {"pdf": "drawing", "step": "model", "dxf": "cut"}
     for ln in order["lines"]:
         part = ln["name"]["en"] or ln["name"]["zh"] or ln["part_id"]
-        stem = "%02d_%s" % (ln["position"], R._zip_component(part, "part"))
+        stem = "%02d_%s" % (ln["position"], zip_label(part))
         for kind in ("pdf", "step", "dxf"):
             for f in (ln.get("files") or {}).get(kind, []):
                 path = store.read_uploaded_file(die, config, f["file_id"])

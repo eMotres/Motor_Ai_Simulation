@@ -8,6 +8,7 @@ import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, 
 import { useTranslation } from 'react-i18next';
 import HelpTip from '../../../components/common/HelpTip';
 import { productionApi } from '../api';
+import { orderReason, preselectSupplier } from '../orderReadiness';
 import type { BomRow, OrderSummary, Part, ProdCtx, SupplierForm, SupplierRec } from '../types';
 
 export const defaultQty = (row: BomRow, orderQuantity: number, tooling: boolean): number =>
@@ -25,6 +26,7 @@ const BomOrder: React.FC<{ ctx: ProdCtx; parts: Part[]; rows: BomRow[]; picked: 
     const [err, setErr] = useState<string | null>(null);
     const [made, setMade] = useState<OrderSummary | null>(null);
     const [adding, setAdding] = useState(false);
+    const [tried, setTried] = useState(false);          // the person pressed the disabled button: the missing field is shown in red
     const [form, setForm] = useState<SupplierForm>({ legal_name: '', role: 'supplier' });
     const reloadSuppliers = () => productionApi.suppliers(ctx.die, ctx.config).then(setSuppliers);
     const saveSupplier = async () => {
@@ -37,18 +39,24 @@ const BomOrder: React.FC<{ ctx: ProdCtx; parts: Part[]; rows: BomRow[]; picked: 
     };
     const [day, setDay] = useState('');
     const tooling = ctx.list === 'tooling';
-    useEffect(() => { void productionApi.suppliers(ctx.die, ctx.config).then(setSuppliers).catch((e) => setErr(String(e))); }, [ctx.die, ctx.config]);
+    useEffect(() => {
+      void productionApi.suppliers(ctx.die, ctx.config).then((list) => { setSuppliers(list); setSupplier((cur) => preselectSupplier(list, cur)); })
+        .catch((e) => setErr(t('failed', { reason: e instanceof Error ? e.message : String(e) })));
+    }, [ctx.die, ctx.config]);                                          // eslint-disable-line react-hooks/exhaustive-deps
     const lines = rows.filter((r) => picked.has(r.part_id));
     const nameOf = (id: string) => { const p = parts.find((x) => x.id === id); return p ? (p.name[lang] || p.name.en || p.name.zh || id) : id; };
     const sparesOf = (r: BomRow) => Number(spares[r.part_id] || 0);
     const computed = (r: BomRow) => (tooling ? Math.max(0, r.qty_per_motor) : Math.max(0, r.qty_per_motor) * (Number(motors) || 0)) + sparesOf(r);
     const qtyOf = (r: BomRow) => qty[r.part_id] ?? String(computed(r));
     const motorsOk = Number.isInteger(Number(motors)) && Number(motors) > 0;
-    const valid = motorsOk && lines.length > 0 && !!supplier && lines.every((r) => { const n = Number(qtyOf(r)); return Number.isInteger(n) && n > 0 && Number.isInteger(sparesOf(r)) && sparesOf(r) >= 0; });
+    const reason = orderReason({ picked: lines.length, supplier, motorsOk,
+      qtysOk: lines.every((r) => { const n = Number(qtyOf(r)); return Number.isInteger(n) && n > 0; }),
+      sparesOk: lines.every((r) => Number.isInteger(sparesOf(r)) && sparesOf(r) >= 0) });
+    const valid = reason === null;
     const fail = (e: unknown) => setErr(t('failed', { reason: e instanceof Error ? e.message : String(e) }));
     const make = async () => {
       setBusy(true); setErr(null);
-      try { setMade(await productionApi.makeOrder(ctx.die, ctx.config, supplier, lines.map((r) => ({ part_id: r.part_id, spares: sparesOf(r), ...(qty[r.part_id] !== undefined && Number(qty[r.part_id]) !== computed(r) ? { qty: Number(qty[r.part_id]) } : {}) })), ctx.list, tooling ? undefined : Number(motors))); }
+      try { const created = await productionApi.makeOrder(ctx.die, ctx.config, supplier, lines.map((r) => ({ part_id: r.part_id, spares: sparesOf(r), ...(qty[r.part_id] !== undefined && Number(qty[r.part_id]) !== computed(r) ? { qty: Number(qty[r.part_id]) } : {}) })), ctx.list, tooling ? undefined : Number(motors)); setMade(created); onDone(); }       // the Orders tab count is read again
       catch (e) { fail(e); } finally { setBusy(false); }
     };
     const run = (fn: () => Promise<unknown>) => { setErr(null); void fn().catch(fail); };
@@ -58,7 +66,7 @@ const BomOrder: React.FC<{ ctx: ProdCtx; parts: Part[]; rows: BomRow[]; picked: 
           <Typography sx={{ fontSize: 13, fontWeight: 700 }}>{t('order.title')}</Typography>
           <HelpTip title={t('order.tip')} />
           <TextField select size="small" label={t('order.supplier')} value={supplier} onChange={(e) => setSupplier(e.target.value)} sx={{ minWidth: 260 }} data-testid="order-supplier"
-            disabled={!!made} InputLabelProps={{ shrink: true }} SelectProps={{ displayEmpty: true }}>
+            disabled={!!made} required error={tried && !supplier} InputLabelProps={{ shrink: true }} SelectProps={{ displayEmpty: true }}>
             <MenuItem value="">—</MenuItem>
             {suppliers.map((s) => <MenuItem key={s.id} value={s.id}>{s.name}</MenuItem>)}
           </TextField>
@@ -68,7 +76,12 @@ const BomOrder: React.FC<{ ctx: ProdCtx; parts: Part[]; rows: BomRow[]; picked: 
               onClick={() => run(async () => { setSuppliers(await productionApi.removeSupplier(ctx.die, ctx.config, supplier)); setSupplier(''); })}>{t('order.removeSupplier')}</Button>
           )}
           {!tooling && <TextField size="small" label={t('orders.motors')} value={motors} onChange={(e) => { setMotors(e.target.value); setQty({}); }} disabled={!!made} error={!motorsOk} sx={{ width: 90 }} inputProps={{ 'data-testid': 'order-motors-new' }} />}
-          {!made && <Button size="small" variant="contained" disabled={!valid || busy} sx={{ textTransform: 'none' }} data-testid="order-make" onClick={() => void make()}>{t('order.make')}</Button>}
+          {!made && (
+            <span onClick={() => { if (!valid) setTried(true); }} style={{ display: 'inline-flex' }}>
+              <Button size="small" variant="contained" disabled={!valid || busy} sx={{ textTransform: 'none' }} data-testid="order-make" onClick={() => void make()}>{t('order.make')}</Button>
+            </span>
+          )}
+          {!made && reason && <Typography role="status" data-testid="order-why" sx={{ fontSize: 12.5, color: '#b45309' }}>{t(`order.why.${reason}`)}</Typography>}
         </Box>
         {err && <Alert severity="error" sx={{ fontSize: 12.5 }}>{err}</Alert>}
         <Dialog open={adding} onClose={busy ? undefined : () => setAdding(false)} maxWidth="xs" fullWidth>

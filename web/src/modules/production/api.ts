@@ -4,7 +4,7 @@ import { xhrPost, type XhrUploadOptions } from '../../lib/uploadXhr';
 import { errorInfo, productionDocumentsZipPath, supersededPrompt, productionProcessDocumentFilename, productionProcessDocumentPath, productionZipFilename, safeFileName, unwrapList } from './helpers';
 import type {
   AssemblyProcessView, AssemblyStep, AssemblyTree, Bilingual, BomImportPlan, BomRow, CostRow, CostsData, CertStatus, DocumentRec, ExtraCost, Member, MemberRole, Part, PartFiles, ProcessSection, Production, Proposal, Revision, RevisionPreview, SupersedePair,
-  ProductionAccess, CategoriesData, OrderDetail, OrderSummary, SupplierForm, SupplierRec, InvoiceEdit, InvoiceProposal, InvoiceProposalSummary, Thread, TranslationRef, Lang, ProcurementData, ProcurementLine, ScheduleData, ScheduleBaseline, TimelineData,
+  ProductionAccess, CategoriesData, NestingSettings, OrderDetail, OrderSummary, SupplierForm, SupplierRec, InvoiceEdit, InvoiceProposal, InvoiceProposalSummary, Thread, TranslationRef, Lang, ProcurementData, ProcurementLine, ScheduleData, ScheduleBaseline, TimelineData,
 } from './types';
 
 const API = (import.meta.env.VITE_API_URL ?? 'http://localhost:8001') as string;
@@ -327,6 +327,9 @@ export const productionApi = {
     f.append('kind', kind);
     return call<OrderDetail>('POST', `${base(die, config)}/orders/${enc(id)}/attachments`, f);
   },
+  setNestingSettings: (die: string, config: string, id: string, settings: Partial<NestingSettings>) =>
+    call<OrderDetail>('PUT', `${base(die, config)}/orders/${enc(id)}/nesting`, settings),
+  runNesting: (die: string, config: string, id: string) => call<OrderDetail>('POST', `${base(die, config)}/orders/${enc(id)}/nesting/run`, {}),
   setOrderPrices: (die: string, config: string, id: string, lines: Record<string, { unit_price: number; currency: string }>) =>
     call<OrderDetail>('PUT', `${base(die, config)}/orders/${enc(id)}/prices`, { lines }),
   orderPricesFromInvoice: (die: string, config: string, id: string, docId: string) =>

@@ -6,12 +6,12 @@
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Paper, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography,
+  Alert, Box, Button, Chip, FormControlLabel, Switch, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Paper, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography,
 } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import HelpTip from '../../../components/common/HelpTip';
 import { productionApi } from '../api';
-import type { OrderDetail, OrderLine, OrderStatus, OrderSummary, ProdCtx, SupplierRec } from '../types';
+import type { NestingSettings, OrderDetail, OrderLine, OrderStatus, OrderSummary, ProdCtx, SupplierRec } from '../types';
 
 const STATUS_COLOR: Record<OrderStatus, 'default' | 'info' | 'success' | 'error'> = { draft: 'default', ordered: 'info', paid: 'success', cancelled: 'error' };
 const CURRENCIES = ['CNY', 'EUR', 'USD'];
@@ -92,15 +92,23 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
   const [proof, setProof] = useState('');
   const [prices, setPrices] = useState<Record<string, { unit_price: string; currency: string }>>({});
   const file = useRef<HTMLInputElement>(null);
+  const [nest, setNest] = useState<NestingSettings | null>(null);
   const [attachKind, setAttachKind] = useState<'invoice' | 'payment_proof' | 'other'>('invoice');
   useEffect(() => {
     if (!order) return;
-    setMotors(String(order.motors)); setNotes(order.notes ?? '');
+    setMotors(String(order.motors)); setNotes(order.notes ?? ''); setNest(order.nesting_settings ?? null);
     setSpares(Object.fromEntries(order.lines.map((l) => [l.part_id, String(l.spares)])));
     setTotals(Object.fromEntries(order.lines.map((l) => [l.part_id, String(l.qty)])));
     setPrices(Object.fromEntries(order.lines.map((l) => [l.part_id, { unit_price: l.price ? String(l.price.unit_price) : '', currency: l.price?.currency ?? 'CNY' }])));
   }, [order]);
   useEffect(() => { void productionApi.suppliers(ctx.die, ctx.config).then(setSuppliers).catch(() => undefined); }, [ctx.die, ctx.config]);
+  // a nesting that is queued or running is read again every few seconds until it is ready (it is made in the background)
+  const pending = order?.nesting?.status === 'queued' || order?.nesting?.status === 'running';
+  useEffect(() => {
+    if (!pending || !order) return undefined;
+    const h = window.setTimeout(() => { void run(async () => undefined); }, 4000);
+    return () => window.clearTimeout(h);
+  }, [pending, order]);                                                  // eslint-disable-line react-hooks/exhaustive-deps
   const hasPrices = useMemo(() => !!order && order.totals !== undefined, [order]);
   if (!order) return <Typography sx={{ fontSize: 13, color: 'var(--text-3)' }}>{err ?? t('loading')}</Typography>;
   const draft = order.status === 'draft';
@@ -207,6 +215,42 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
           {order.totals && Object.keys(order.totals).length > 0 && <Typography sx={{ fontSize: 12.5 }}>{t('orders.totals')}: {Object.entries(order.totals).map(([c, v]) => `${v} ${c}`).join(' · ')}</Typography>}
           <HelpTip title={t('orders.pricesTip')} />
         </Box>
+      )}
+      {order.nesting && (
+        <Paper variant="outlined" data-testid="order-nesting" sx={{ bgcolor: 'var(--panel-2)', p: 1.25, display: 'flex', flexDirection: 'column', gap: 0.75 }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+            <Typography sx={{ fontSize: 13, fontWeight: 700 }}>{t('orders.nesting.title')}</Typography>
+            <Chip size="small" color={order.nesting.status === 'ready' ? 'success' : order.nesting.status === 'failed' || order.nesting.status === 'blocked' ? 'warning' : 'info'}
+              label={t(`orders.nesting.status.${order.nesting.status}`)} data-testid="nesting-status" />
+            <HelpTip title={t('orders.nesting.tip')} />
+            <Button size="small" variant="outlined" disabled={busy || order.status === 'cancelled'} sx={btn} data-testid="nesting-run" onClick={() => void run(() => productionApi.runNesting(ctx.die, ctx.config, id))}>{t('orders.nesting.run')}</Button>
+          </Box>
+          {order.nesting.error && <Alert severity="warning" sx={{ fontSize: 12 }}>{order.nesting.error.message}</Alert>}
+          {order.nesting.blocked.map((b) => <Alert key={b.part_id} severity="warning" sx={{ fontSize: 12 }} data-testid="nesting-blocked">{b.message}</Alert>)}
+          {order.nesting.held.map((h) => <Typography key={h.key} sx={{ fontSize: 12, color: 'var(--text-3)' }}>{t('orders.nesting.held', { material: h.material, thickness: h.thickness_mm })}</Typography>)}
+          {order.nesting.failed.map((f) => <Alert key={f.key} severity="warning" sx={{ fontSize: 12 }}>{f.key}: {f.message}</Alert>)}
+          {order.nesting.groups.length > 0 && (
+            <Table size="small" sx={{ '& td, & th': { fontSize: 12.5, borderColor: 'var(--line-soft)', py: 0.3 } }}>
+              <TableHead><TableRow>{['material', 'thickness', 'sheet', 'utilisation', 'gap', 'parts'].map((k) => <TableCell key={k}>{t(`orders.nesting.col.${k}`)}</TableCell>)}</TableRow></TableHead>
+              <TableBody>
+                {order.nesting.groups.map((g) => (
+                  <TableRow key={g.key} data-testid="nesting-group">
+                    <TableCell>{g.material}</TableCell><TableCell>{g.thickness_mm} mm</TableCell><TableCell>{g.width_mm} × {g.length_mm} mm</TableCell>
+                    <TableCell>{(100 * g.utilisation).toFixed(1)} %</TableCell><TableCell>{g.gap_mm} mm</TableCell><TableCell>{g.parts}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+          {draft && nest && (
+            <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
+              <TextField size="small" label={t('orders.nesting.width')} value={nest.default_width_mm} onChange={(e) => setNest({ ...nest, default_width_mm: Number(e.target.value) })} sx={{ width: 120 }} inputProps={{ 'data-testid': 'nesting-width' }} />
+              <TextField size="small" label={t('orders.nesting.gap')} value={nest.gap_mm} onChange={(e) => setNest({ ...nest, gap_mm: Number(e.target.value) })} sx={{ width: 100 }} />
+              <FormControlLabel sx={{ m: 0 }} label={<Typography sx={{ fontSize: 12.5 }}>{t('orders.nesting.mirror')}</Typography>} control={<Switch size="small" checked={nest.mirror} onChange={(e) => setNest({ ...nest, mirror: e.target.checked })} />} />
+              <Button size="small" variant="outlined" disabled={busy} sx={btn} data-testid="nesting-save" onClick={() => void run(() => productionApi.setNestingSettings(ctx.die, ctx.config, id, nest))}>{t('orders.nesting.save')}</Button>
+            </Box>
+          )}
+        </Paper>
       )}
       <Box sx={{ display: 'flex', gap: 1, alignItems: 'flex-start', flexWrap: 'wrap' }}>
         <TextField size="small" multiline minRows={2} label={t('orders.notes')} value={notes} onChange={(e) => setNotes(e.target.value)} sx={{ flex: 1, minWidth: 260 }} disabled={order.status === 'cancelled'} />

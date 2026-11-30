@@ -1,5 +1,5 @@
 """BOM "Order" mode (owner 2026-11-30): choose parts, choose the manufacturer, make an order package - an Excel list of positions and a ZIP
-with the current drawings and 3-D models (and the DXF of laminations, copper plates and magnets, for laser cutting).
+with the current drawings and 3-D models (and the DXF of laminations, copper plates and magnets, - the contours for the die maker, the laser and the magnet supplier).
 
 A package is a DOWNLOAD only: nothing is sent to anyone.  It holds no price.  Making one records an order (``orders.json``) and a PO draft
 in the Directory (commercial document kind PO, status open, no amounts); the production's procurement rows get the supplier and the order date
@@ -499,6 +499,26 @@ def build_xlsx(order: dict, production_title: str = "") -> bytes:
     for row in ws.iter_rows(min_row=6):
         for cell in row:
             cell.alignment = Alignment(wrap_text=True, vertical="top")
+    nest = order.get("nesting")
+    if nest:                                                   # one line per nesting (owner 2026-11-30): sheet, used length, utilisation, gap, parts
+        wn = wb.create_sheet("Nesting 套料")
+        wn.append(["Laser nesting 激光套料", "Status 状态", {"ready": "ready 就绪", "queued": "queued 排队", "running": "running 进行中", "failed": "failed 失败", "blocked": "blocked 受阻"}.get(nest.get("status"), str(nest.get("status")))])
+        wn.append([])
+        wn.append(["Material 材料", "Thickness 厚度 mm", "Sheet width 板宽 mm", "Used length 用料长度 mm", "Utilisation 利用率 %", "Gap 间隙 mm", "Parts 件数", "DXF"])
+        for c in wn[3]:
+            c.font = Font(bold=True)
+            c.fill = PatternFill("solid", fgColor="E5E7EB")
+        for g in nest.get("groups") or []:
+            wn.append([g["material"], g["thickness_mm"], g["width_mm"], g["length_mm"], round(100.0 * g["utilisation"], 1), g["gap_mm"], g["parts"], g["files"]["dxf"]["name"]])
+        for h in nest.get("held") or []:
+            wn.append([h["material"], h["thickness_mm"], "", "", "", "", "", "held 暂缓: " + "; ".join(h["reasons"])[:300]])
+        for f in nest.get("failed") or []:
+            wn.append([f["key"], "", "", "", "", "", "", "failed 失败: " + f["message"][:200]])
+        for b in nest.get("blocked") or []:
+            wn.append([b["name"], "", "", "", "", "", "", "blocked 受阻: " + b["message"][:200]])
+        for col, width in zip("ABCDEFGH", (28, 14, 14, 16, 14, 12, 10, 60)):
+            wn.column_dimensions[col].width = width
+        force_text_cells(wn)
     for col, width in zip("ABCDEFGHIJKLMNO", (8, 34, 24, 22, 22, 18, 10, 9, 9, 10, 10, 34, 30, 30, 40)):
         ws.column_dimensions[col].width = width
     ws.freeze_panes = "A6"
@@ -527,7 +547,8 @@ def package_files(die: str, config: str, order: dict) -> list[dict]:
                 base = "%s_%s%s" % (stem, label[kind] + (("_rev" + ln["revision"]) if kind == "pdf" and ln["revision"] else ""), ext)
                 arc = R._unique_zip_name(stem, base, used)
                 out.append({"arcname": arc, "path": path, "file_id": f["file_id"], "name": f["name"], "sha256": f["sha256"], "part_id": ln["part_id"]})
-    return out
+    from motor_ai_sim.production import order_nesting
+    return out + order_nesting.package_entries(die, config, order)                   # a READY laser nesting rides in the same ZIP
 
 
 def build_zip(files: list[dict], dest: Path) -> int:

@@ -14,11 +14,11 @@ from typing import Optional
 #: also carries the DXF files of the part (laser cutting).
 CATEGORIES: tuple[dict, ...] = (
     {"id": "cnc", "en": "CNC parts", "zh": "数控加工件", "colour": "#2563eb", "dxf": False},
-    {"id": "lamination", "en": "Lamination", "zh": "叠片", "colour": "#7c3aed", "dxf": True},
+    {"id": "lamination", "en": "Lamination", "zh": "叠片", "colour": "#7c3aed", "dxf": True, "laser": False},
     {"id": "magnet", "en": "Magnets", "zh": "磁钢", "colour": "#dc2626", "dxf": True},
     {"id": "coil", "en": "Coils", "zh": "线圈", "colour": "#ea580c", "dxf": False},
-    {"id": "copper_plate", "en": "Copper plates", "zh": "铜板", "colour": "#b45309", "dxf": True},
-    {"id": "fr4_insulation", "en": "FR4 insulation", "zh": "FR4 绝缘件", "colour": "#16a34a", "dxf": False},
+    {"id": "copper_plate", "en": "Copper plates", "zh": "铜板", "colour": "#b45309", "dxf": True, "laser": True},
+    {"id": "fr4_insulation", "en": "FR4 insulation", "zh": "FR4 绝缘件", "colour": "#16a34a", "dxf": True, "laser": True},
     {"id": "fastener", "en": "Bolts and fasteners", "zh": "螺栓紧固件", "colour": "#64748b", "dxf": False},
     {"id": "other", "en": "Everything else", "zh": "其他", "colour": "#9ca3af", "dxf": False},
 )
@@ -44,6 +44,12 @@ def normalize(value) -> Optional[str]:
 
 def wants_dxf(category: Optional[str]) -> bool:
     return any(c["id"] == category and c["dxf"] for c in CATEGORIES)
+
+
+def is_laser(category: Optional[str]) -> bool:
+    """A flat part that is laser cut from sheet (copper plate, FR4 insulation): its DXFs are nested on a sheet when the order has any.  Laminations are not
+    laser cut: their DXF goes into the package as it is."""
+    return any(c["id"] == category and c.get("laser") for c in CATEGORIES)
 
 
 # What a proposal reads (owner / coordinator 2026-11-30, after the first run on real data): the NAME and the MATERIAL of the part, never its

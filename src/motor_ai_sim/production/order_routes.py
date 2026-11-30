@@ -20,7 +20,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
 
-from motor_ai_sim.production import access, categories, models, order as O, order_flow as F, store
+from motor_ai_sim.production import access, categories, models, order as O, order_flow as F, order_nesting as NS, store
 from motor_ai_sim.production import routes as R
 
 router = APIRouter(prefix="/api/production", tags=["production"])
@@ -73,6 +73,7 @@ async def make_order(request: Request, die: str, config: str):
              {"number": created["number"], "motors": created["motors"], "supplier": created["supplier"], "po": created["po"],
               "lines": [{"part_id": ln["part_id"], "qty": ln["qty"], "spares": ln["spares"], "edited": ln["qty_edited"]} for ln in created["lines"]]})
     R._touch(die, config)
+    await run_in_threadpool(NS.schedule, die, config, created["id"])                  # laser parts: the nesting is made in the background
     return {"order": created, **O.summary(created)}
 
 
@@ -99,6 +100,7 @@ def _order(request: Request, die: str, config: str, order_id: str) -> tuple[dict
         raise HTTPException(status_code=404, detail="Order not found")
     if found["status"] == "draft":                                          # a draft's package is made from the CURRENT files, the hashes recorded again
         found = F.refresh_files(die, config, order_id, found.get("list") or "", R._bom_file(found.get("list") or ""))
+    found["nesting"] = NS.status(die, config, order_id)
     return user, production, found
 
 
@@ -191,6 +193,8 @@ async def edit_order(request: Request, die: str, config: str, order_id: str):
                                       R._list_order_qty(production, list_name), allowed)
     R._audit(R._email(user), die, config, "update", "order", order_id, {"edited": sorted(k for k in (body or {}) if k in ("items", "motors", "supplier_id", "notes")),
                                                                        "number": updated.get("number"), "status": updated["status"]})
+    if {"items", "motors"} & set(body or {}):
+        await run_in_threadpool(NS.schedule, die, config, order_id)                   # the quantities changed: nest again (the cache answers an unchanged set)
     return F.public(die, config, updated, access.can_edit_costs(user, production))
 
 
@@ -311,3 +315,40 @@ def remove_supplier(request: Request, die: str, config: str, company_id: str):
         raise HTTPException(status_code=404, detail="This company is not in the production's own list.")
     R._audit(R._email(user), die, config, "update", "order_supplier", company_id, {"removed": True})
     return {"suppliers": O.allowed_suppliers(access.is_admin(user), production, die, config)}
+
+
+@router.put("/{die}/{config}/orders/{order_id}/nesting")
+async def order_nesting_settings(request: Request, die: str, config: str, order_id: str):
+    """The laser nesting settings of a DRAFT order: ``default_width_mm`` (500), ``sheet_width_mm`` {group: width}, ``gap_mm`` (1), ``mirror`` (true),
+    Starts a new nesting."""
+    user, _production = _editor(request, die, config)
+    body = await _json(request)
+    order = O.get_order(die, config, order_id)
+    if order is None:
+        raise HTTPException(status_code=404, detail="Order not found")
+    if order["status"] != "draft":
+        raise HTTPException(status_code=409, detail={"code": "read_only", "message": "The nesting settings are changed in a draft."})
+    try:
+        settings = NS.normalize_settings(body, NS.settings_of(order))
+    except NS.SettingsError as exc:
+        raise HTTPException(status_code=422, detail={"code": "bad_settings", "message": str(exc)})
+
+    def save(d):
+        for o in d.get("orders", []):
+            if o.get("id") == order_id:
+                o["nesting_settings"] = settings
+    store.mutate_file(die, config, O.ORDERS_FILE, save)
+    R._audit(R._email(user), die, config, "update", "order_nesting", order_id, {"settings": settings})
+    await run_in_threadpool(NS.schedule, die, config, order_id)
+    return F.public(die, config, O.get_order(die, config, order_id), access.can_edit_costs(user, _production))
+
+
+@router.post("/{die}/{config}/orders/{order_id}/nesting/run")
+async def order_nesting_run(request: Request, die: str, config: str, order_id: str):
+    """Make the nesting again (for example after a DXF or a thickness changed); the cache answers an unchanged set."""
+    user, production = _editor(request, die, config)
+    if O.get_order(die, config, order_id) is None:
+        raise HTTPException(status_code=404, detail="Order not found")
+    await run_in_threadpool(NS.schedule, die, config, order_id, True)
+    R._audit(R._email(user), die, config, "update", "order_nesting", order_id, {"run": True})
+    return F.public(die, config, O.get_order(die, config, order_id), access.can_edit_costs(user, production))

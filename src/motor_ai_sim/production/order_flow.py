@@ -283,6 +283,9 @@ def public(die: str, config: str, order: dict, with_prices: bool) -> dict:
     """The order as the Orders tab shows it: every line with what is received (read from the procurement rows); the prices and the totals per
     currency ONLY when ``with_prices`` (the caller passes ``can_edit_costs``)."""
     out = dict(order)
+    from motor_ai_sim.production import order_nesting
+    out["nesting"] = order_nesting.status(die, config, order["id"])
+    out["nesting_settings"] = order_nesting.settings_of(order)
     got = received_by_part(die, config, {ln["part_id"] for ln in order["lines"]})
     out["lines"] = [{**ln, "received": got.get(ln["part_id"], 0.0)} for ln in order["lines"]]
     if not with_prices:

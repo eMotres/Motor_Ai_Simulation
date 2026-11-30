@@ -68,6 +68,11 @@ export const CategoryField: React.FC<{ ctx: ProdCtx; part: Part; data: Categorie
         <MenuItem value="">—</MenuItem>
         {data.categories.map((c) => <MenuItem key={c.id} value={c.id}>{labelOf(c, lang)}</MenuItem>)}
       </TextField>
+      {!info.assembly && ['copper_plate', 'fr4_insulation'].includes(info.effective) && (
+        <TextField size="small" label={t('categories.thickness')} defaultValue={part.thickness_mm ?? ''} key={`${part.id}:${part.thickness_mm ?? ''}`} sx={{ width: 130 }} InputLabelProps={{ shrink: true }}
+          inputProps={{ 'data-testid': 'part-thickness', inputMode: 'decimal' }}
+          onBlur={(e) => { const v = e.target.value.trim().replace(',', '.'); if (v !== String(part.thickness_mm ?? '')) void productionApi.updatePart(ctx.die, ctx.config, part.id, { thickness_mm: v === '' ? null : Number(v) }).then(onChanged).catch((er) => onError(String(er))); }} />
+      )}
       {!stored && !info.assembly && info.reason && proposed && (
         <>
           <Typography sx={{ fontSize: 12, fontStyle: 'italic', color: 'var(--text-3)' }} title={info.reason}>{t('categories.proposal')}: {labelOf(proposed, lang)}</Typography>

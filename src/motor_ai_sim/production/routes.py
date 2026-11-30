@@ -461,6 +461,17 @@ async def update_part(request: Request, die: str, config: str, part_id: str):
                         updated["coating"] = pair
                     else:
                         updated.pop("coating", None)
+                if "thickness_mm" in body:
+                    try:
+                        thickness = float(body["thickness_mm"]) if body["thickness_mm"] not in (None, "") else None
+                    except (TypeError, ValueError):
+                        raise HTTPException(status_code=422, detail="thickness_mm: a number above 0 (mm) or empty")
+                    if thickness is None:
+                        updated.pop("thickness_mm", None)
+                    elif 0 < thickness <= 100:
+                        updated["thickness_mm"] = round(thickness, 4)
+                    else:
+                        raise HTTPException(status_code=422, detail="thickness_mm: a number above 0 and up to 100 (mm)")
                 if "magnetisation" in body:
                     text = str(body["magnetisation"] or "").strip()[:200]
                     if text:

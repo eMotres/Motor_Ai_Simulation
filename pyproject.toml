@@ -47,6 +47,7 @@ dependencies = [
     "python-multipart>=0.0.9",
     "httpx>=0.24",
     "shapely>=2.0",
+    "ezdxf>=1.1",
     "scikit-fem>=10",
     "gmsh>=4.13",
     "netgen-mesher==6.2.2607",   # default CDT backend (LGPL-2.1), pinned

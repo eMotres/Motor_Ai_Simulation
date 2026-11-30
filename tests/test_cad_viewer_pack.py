@@ -239,3 +239,15 @@ def test_every_build_writes_the_viewer_copies_into_its_manifest():
     src = inspect.getsource(build.build)
     assert "viewer_pack.pack_dir(work, mid)" in src and "names += viewer_pack.produced(vpack)" in src and 'm["viewer_pack"] = vpack' in src
     assert "--no-viewer-pack" in inspect.getsource(build.main)
+
+
+def test_the_box_problem_says_which_case_and_by_how_much():
+    box = lambda lo, hi: (lo, hi)                                              # noqa: E731
+    src = {"A": [box((0, 0, 0), (1, 1, 1))], "B": [box((0, 0, 0), (1, 1, 1))], "C": [box((0, 0, 0), (1, 1, 1)), box((2, 2, 2), (3, 3, 3))]}
+    dst = {"B": [box((0, 0, 0), (1, 1, 1.3))], "C": [box((0, 0, 0), (3, 3, 3))]}
+    got = V.box_problems(src, dst)
+    assert got == ["A: no box in the packed file (1 in the source)", "B: moved 0.300 mm", "C: 1 boxes in the packed file, 2 in the source"]
+    # an imported model's body: the colour primitives may be merged; the box of the whole mesh is what counts
+    assert V.box_problems({"C": src["C"]}, dst, union=True) == []
+    assert V.box_problems({"B": src["B"]}, dst, union=True) == ["B: moved 0.300 mm"]
+    assert V.box_problems({"A": src["A"]}, dst, union=True) == ["A: no box in the packed file (1 in the source)"]

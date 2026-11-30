@@ -38,7 +38,7 @@ import PartName from './PartName';
 import BomExcel from './BomExcel';
 import BomInvoice from './BomInvoice';
 import BomOrder from './BomOrder';
-import { afterChip, afterCreate, answerClose, focusOrderPanel, pressClose, pressOrder, readSelection, selectionKey, writeSelection, type OrderModeState } from '../orderMode';
+import { afterCreate, answerClear, panelOpen, pressClear, readSelection, selectionKey, withPicked, writeSelection, type OrderSelection } from '../orderMode';
 import { CategoryBar, CoatingCell, categoryById, categoryOf, toggleCategory } from './BomCategories';
 import { useContentLang } from './BilingualText';
 import { ExtraDetailPanel, PartDetailPanel } from './PartCard';
@@ -190,20 +190,14 @@ const BomTable: React.FC<BomTableProps> = ({
   // The Order mode and its ticked rows are remembered for the session (modules/production/orderMode.ts): a sort, a part card or another production tab
   // does not lose them; a reload clears them.
   const selKey = selectionKey(ctx.die, ctx.config, ctx.list ?? 'motor');
-  const [box, setBox] = useState<{ key: string; s: OrderModeState }>(() => ({ key: selKey, s: readSelection(selKey) }));
-  const ord: OrderModeState = box.key === selKey ? box.s : readSelection(selKey);
-  const update = (f: (s: OrderModeState) => OrderModeState) => setBox((b) => { const s = f(b.key === selKey ? b.s : readSelection(selKey)); writeSelection(selKey, s); return { key: selKey, s }; });
-  const orderOn = ord.on;
+  const [box, setBox] = useState<{ key: string; s: OrderSelection }>(() => ({ key: selKey, s: readSelection(selKey) }));
+  const ord: OrderSelection = box.key === selKey ? box.s : readSelection(selKey);
+  const update = (f: (s: OrderSelection) => OrderSelection) => setBox((b) => { const s = f(b.key === selKey ? b.s : readSelection(selKey)); writeSelection(selKey, s); return { key: selKey, s }; });
   const picked = ord.picked;
-  const setPicked = (f: ReadonlySet<string> | ((s0: ReadonlySet<string>) => ReadonlySet<string>)) => update((o) => ({ ...o, picked: typeof f === 'function' ? f(o.picked) : f }));
-  const [confirmClose, setConfirmClose] = useState<number | null>(null);          // "Discard the selection of N parts?"
-  const orderBoxRef = useRef<HTMLDivElement | null>(null);
-  const pressOrderButton = () => {
-    const r = pressOrder(ord);
-    update(() => r.state);
-    if (r.go !== 'stay') window.setTimeout(() => focusOrderPanel(orderBoxRef.current), 0);          // the panel is there after this render
-  };
-  const pressCloseButton = () => { const r = pressClose(ord); if (r.confirm !== null) setConfirmClose(r.confirm); else update(() => r.state); };
+  const orderOpen = panelOpen(ord);                                                // the panel exists exactly while something is ticked
+  const setPicked = (f: ReadonlySet<string> | ((s0: ReadonlySet<string>) => ReadonlySet<string>)) => update((o) => withPicked(o, typeof f === 'function' ? f(o.picked) : f));
+  const [confirmClear, setConfirmClear] = useState<number | null>(null);          // "Clear the selection of N parts?"
+  const pressClearButton = () => { const r = pressClear(ord); if (r.confirm !== null) setConfirmClear(r.confirm); else update(() => r.state); };
   const loadCats = useCallback(() => { if (canEditRef.current) void productionApi.categories(ctx.die, ctx.config).then(setCats).catch(() => setCats(null)); }, [ctx.die, ctx.config]);
   const canEditRef = useRef(false);
   canEditRef.current = ctx.canEdit && canEditCosts(ctx.role);
@@ -577,19 +571,18 @@ const BomTable: React.FC<BomTableProps> = ({
 
       {canEdit && cats && (
         <>
-          <CategoryBar ctx={ctx} data={cats} partIds={draftRows.map((r) => r.part_id)} picked={picked} onToggleCategory={(id) => update((o) => afterChip(o, toggleCategory(o.picked, cats, draftRows.map((r) => r.part_id), id)))} names={Object.fromEntries(parts.map((x) => [x.id, x.name[catLang] || x.name.en || x.name.zh || x.id]))} orderOn={orderOn}
-            onOrder={pressOrderButton} onClose={pressCloseButton} lang={catLang} onChanged={() => { loadCats(); onPartChanged?.(); }}/>
-          <Dialog open={confirmClose !== null} onClose={() => setConfirmClose(null)} maxWidth="xs" data-testid="order-close-confirm">
-            <DialogTitle sx={{ fontSize: 15 }}>{t('order.closeConfirm', { count: confirmClose ?? 0 })}</DialogTitle>
+          <CategoryBar ctx={ctx} data={cats} partIds={draftRows.map((r) => r.part_id)} picked={picked} onToggleCategory={(id) => update((o) => withPicked(o, toggleCategory(o.picked, cats, draftRows.map((r) => r.part_id), id)))} names={Object.fromEntries(parts.map((x) => [x.id, x.name[catLang] || x.name.en || x.name.zh || x.id]))} lang={catLang} onChanged={() => { loadCats(); onPartChanged?.(); }}/>
+          <Dialog open={confirmClear !== null} onClose={() => setConfirmClear(null)} maxWidth="xs" data-testid="order-clear-confirm">
+            <DialogTitle sx={{ fontSize: 15 }}>{t('order.clearConfirm', { count: confirmClear ?? 0 })}</DialogTitle>
             <DialogActions>
-              <Button size="small" sx={{ textTransform: 'none' }} onClick={() => setConfirmClose(null)}>{t('order.closeKeep')}</Button>
-              <Button size="small" color="warning" variant="contained" sx={{ textTransform: 'none' }} data-testid="order-close-discard"
-                onClick={() => { update((o) => answerClose(o, true)); setConfirmClose(null); }}>{t('order.closeDiscard')}</Button>
+              <Button size="small" sx={{ textTransform: 'none' }} onClick={() => setConfirmClear(null)}>{t('order.clearKeep')}</Button>
+              <Button size="small" color="warning" variant="contained" sx={{ textTransform: 'none' }} data-testid="order-clear-yes"
+                onClick={() => { update((o) => answerClear(o, true)); setConfirmClear(null); }}>{t('order.clearDo')}</Button>
             </DialogActions>
           </Dialog>
-          {orderOn && <div ref={orderBoxRef}><BomOrder ctx={ctx} parts={parts} rows={draftRows} picked={picked} orderQuantity={orderQuantity} lang={catLang}
+          {orderOpen && <BomOrder ctx={ctx} parts={parts} rows={draftRows} picked={picked} orderQuantity={orderQuantity} lang={catLang}
             onUnpick={(id) => setPicked((s0) => { const n = new Set(s0); n.delete(id); return n; })} onDone={() => { onPartChanged?.(); ctx.reload(); }} onOpenOrder={onOpenOrder}
-            onCreated={(orderId) => { update((o) => afterCreate(o).state); onOpenOrder?.(orderId); }} /></div>}
+            onClear={pressClearButton} onCreated={(orderId) => { update((o) => afterCreate(o).state); onOpenOrder?.(orderId); }} />}
         </>
       )}
 
@@ -609,7 +602,7 @@ const BomTable: React.FC<BomTableProps> = ({
           [NARROW]: { minWidth: 720, '& thead th': { position: 'static' } } }}>
           <TableHead>
             <TableRow sx={{ bgcolor: 'var(--panel)' }}>
-              <TableCell sx={{ width: 40 }}>#</TableCell>
+              <TableCell sx={{ width: cats ? 62 : 40 }}>#</TableCell>
               <TableCell>{t('col.title')}</TableCell>
               <TableCell>{t('parts.kind')}</TableCell>
               <TableCell align="right">{t('parts.qty')}</TableCell>
@@ -674,9 +667,9 @@ const BomTable: React.FC<BomTableProps> = ({
                 >
                   {/* materials (parts) and works (extras) differ by colour only; the columns are the same (owner 2026-10-17); the marker takes the category's colour */}
                   <TableCell sx={{ color: 'var(--text-4)', borderLeft: `3px solid ${cats ? (categoryById(cats, categoryOf(cats, r.part_id).id)?.colour ?? '#3b82f6') : '#3b82f6'}` }}
-                    onClick={orderOn ? (e) => e.stopPropagation() : undefined}>
-                    {orderOn && cats ? <Checkbox size="small" sx={{ p: 0 }} disabled={!!cats.parts[r.part_id]?.assembly} checked={picked.has(r.part_id)} data-testid="order-pick" inputProps={{ 'aria-label': t('order.pick') }}
-                      onChange={(e) => setPicked((s0) => { const n = new Set(s0); if (e.target.checked) n.add(r.part_id); else n.delete(r.part_id); return n; })} /> : i + 1}
+                    onClick={cats ? (e) => e.stopPropagation() : undefined}>
+                    {cats ? <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}><Checkbox size="small" sx={{ p: 0 }} disabled={!!cats.parts[r.part_id]?.assembly} checked={picked.has(r.part_id)} data-testid="order-pick" inputProps={{ 'aria-label': t('order.pick') }}
+                      onChange={(e) => setPicked((s0) => { const n = new Set(s0); if (e.target.checked) n.add(r.part_id); else n.delete(r.part_id); return n; })} /><span>{i + 1}</span></Box> : i + 1}
                   </TableCell>
                   <TableCell>
                     <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>

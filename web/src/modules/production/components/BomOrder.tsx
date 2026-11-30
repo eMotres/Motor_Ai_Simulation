@@ -14,8 +14,8 @@ import type { BomRow, OrderSummary, Part, ProdCtx, SupplierForm, SupplierRec } f
 export const defaultQty = (row: BomRow, orderQuantity: number, tooling: boolean): number =>
   tooling ? Math.max(0, row.qty_per_motor) : (row.order_total || Math.max(0, row.qty_per_motor) * Math.max(0, orderQuantity));
 
-const BomOrder: React.FC<{ ctx: ProdCtx; parts: Part[]; rows: BomRow[]; picked: ReadonlySet<string>; orderQuantity: number; lang: 'en' | 'zh'; onUnpick: (id: string) => void; onDone: () => void; onCreated?: (orderId: string) => void; onOpenOrder?: (id: string) => void }> =
-  ({ ctx, parts, rows, picked, orderQuantity, lang, onUnpick, onDone, onCreated, onOpenOrder }) => {
+const BomOrder: React.FC<{ ctx: ProdCtx; parts: Part[]; rows: BomRow[]; picked: ReadonlySet<string>; orderQuantity: number; lang: 'en' | 'zh'; onUnpick: (id: string) => void; onDone: () => void; onCreated?: (orderId: string) => void; onClear: () => void; onOpenOrder?: (id: string) => void }> =
+  ({ ctx, parts, rows, picked, orderQuantity, lang, onUnpick, onDone, onCreated, onClear, onOpenOrder }) => {
     const { t } = useTranslation('production');
     const [suppliers, setSuppliers] = useState<SupplierRec[]>([]);
     const [supplier, setSupplier] = useState('');
@@ -82,6 +82,7 @@ const BomOrder: React.FC<{ ctx: ProdCtx; parts: Part[]; rows: BomRow[]; picked: 
             </span>
           )}
           {!made && reason && <Typography role="status" data-testid="order-why" sx={{ fontSize: 12.5, color: '#b45309' }}>{t(`order.why.${reason}`)}</Typography>}
+          {!made && <Button size="small" sx={{ textTransform: 'none', color: 'var(--text-3)', ml: 'auto' }} data-testid="order-clear" onClick={onClear}>{t('order.clear')}</Button>}
         </Box>
         {err && <Alert severity="error" sx={{ fontSize: 12.5 }}>{err}</Alert>}
         <Dialog open={adding} onClose={busy ? undefined : () => setAdding(false)} maxWidth="xs" fullWidth>

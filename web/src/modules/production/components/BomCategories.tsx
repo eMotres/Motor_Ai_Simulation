@@ -18,8 +18,8 @@ const labelOf = (c: PartCategory | undefined, lang: 'en' | 'zh'): string => (c ?
 /** The legend: one chip per category (colour dot + name + count).  A click TICKS the rows of that category (the full list stays; a second click
  *  unticks them; several categories add up); the ticked rows are what the Order uses. */
 export const CategoryBar: React.FC<{ ctx: ProdCtx; data: CategoriesData; partIds: string[]; names: Record<string, string>; picked: ReadonlySet<string>; onToggleCategory: (id: string) => void;
-  orderOn: boolean; onOrder: () => void; onClose: () => void; onChanged: () => void; lang: 'en' | 'zh' }> =
-  ({ ctx, data, partIds, names, picked, onToggleCategory, orderOn, onOrder, onClose, onChanged, lang }) => {
+  onChanged: () => void; lang: 'en' | 'zh' }> =
+  ({ ctx, data, partIds, names, picked, onToggleCategory, onChanged, lang }) => {
     const { t } = useTranslation('production');
     const counts = new Map<string, number>();
     for (const pid of partIds) counts.set(categoryOf(data, pid).id, (counts.get(categoryOf(data, pid).id) ?? 0) + 1);
@@ -46,9 +46,6 @@ export const CategoryBar: React.FC<{ ctx: ProdCtx; data: CategoriesData; partIds
           </Tooltip>
         )}
         <Box sx={{ flex: 1 }} />
-        {/* never a button whose effect is to discard the selection: "Order" opens the mode or goes ON with the ticked parts; leaving it is the quiet "Close" */}
-        <Button size="small" variant={orderOn ? 'contained' : 'outlined'} sx={{ textTransform: 'none', fontSize: 12 }} data-testid="order-mode" onClick={onOrder}>{t('order.mode')}</Button>
-        {orderOn && <Button size="small" sx={{ textTransform: 'none', fontSize: 12, color: 'var(--text-3)' }} data-testid="order-close" onClick={onClose}>{t('order.close')}</Button>}
         <HelpTip title={t('categories.tip')} />
       </Box>
     );

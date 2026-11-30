@@ -66,7 +66,7 @@ def update_order(die: str, config: str, order_id: str, who: str, patch: Any, lis
             items = [{"part_id": ln["part_id"], "spares": ln.get("spares", 0), **({"qty": ln["qty"]} if ln.get("qty_edited") else {})} for ln in order["lines"]]
         new_lines = O.build_lines(die, config, list_name, bom_file, items, new_motors)
         if "supplier_id" in patch:
-            new_supplier = O.supplier(str(patch["supplier_id"] or ""), allowed)
+            new_supplier = O.chosen_supplier(patch["supplier_id"], allowed)
 
     def apply(o):
         if notes is not None:
@@ -78,9 +78,10 @@ def update_order(die: str, config: str, order_id: str, who: str, patch: Any, lis
     updated = _mutate(die, config, order_id, apply)
     if structural:
         po = updated.get("po") or {}
-        if new_supplier is not None and po.get("company_id") and po["company_id"] != new_supplier["id"]:
-            service.update_document(po["company_id"], po["doc_id"], {"status": "cancelled"}, actor=who)    # the old PO draft stays, cancelled
-            fresh = O._po_draft(die, config, who, updated)
+        if new_supplier is not None and po.get("company_id") != new_supplier["id"]:
+            if po.get("company_id") and po.get("doc_id"):
+                service.update_document(po["company_id"], po["doc_id"], {"status": "cancelled"}, actor=who)    # the old PO draft stays, cancelled
+            fresh = O._po_draft(die, config, who, updated) if new_supplier["id"] else None                  # "not chosen yet": no PO draft until one is set
             def put_po(o):
                 o["po"] = fresh
             updated = _mutate(die, config, order_id, put_po)
@@ -279,10 +280,103 @@ def prices_from_invoice(die: str, config: str, order_id: str, who: str, doc_id: 
 
 # ── what a caller gets ───────────────────────────────────────────────────────
 
+# ── revert a mistaken "ordered" ──────────────────────────────────────────────
+
+def _record_from_audit(die: str, config: str, order: dict) -> list[dict]:
+    """For an order placed before ``placed_changes`` existed: what the step wrote is in the audit (``order_procurement`` entries: old / new of the supplier, the
+    order date and the quantity).  The order number the step put into the row is taken back only where the row still holds THIS order's number; the
+    "updated by / at" stamps cannot be restored (they stay)."""
+    import json
+    path = store.audit_path(die, config)
+    out: dict[str, dict] = {}
+    if not path.is_file():
+        return []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        snap = e.get("snapshot") or {}
+        if e.get("entity") != "order_procurement" or snap.get("order_id") != order["id"] or snap.get("reverted"):
+            continue
+        new, old = dict(snap.get("new") or {}), dict(snap.get("old") or {})
+        number = order.get("number") or ""
+        out[str(e.get("entity_id"))] = {"part_id": str(e.get("entity_id")), "existed": True, "fields": ["supplier", "ordered_on", "qty_ordered", "po_number"],
+                                        "old": {**old, "po_number": None}, "new": {**new, "po_number": number}}
+    return [w for w in out.values() if w["part_id"] in {ln["part_id"] for ln in order["lines"]}]
+
+def revert_to_draft(die: str, config: str, order_id: str, who: str, reason: Any) -> tuple[dict, list[dict]]:
+    """``ordered`` -> ``draft`` for an order placed by mistake (not paid, nothing received): the procurement fields the "ordered" step wrote are put back from
+    the values recorded at that step (an exact undo), the order returns to a draft that can be edited or deleted as usual.  Refused (409, nothing changed)
+    when a row was changed since by something else - the answer lists which parts - and for an order that was paid, received or placed before the undo
+    record existed.  Returns ``(order, [{part_id, restored}])``."""
+    why = " ".join(str(reason or "").split())[:300]
+    if not why:
+        raise O.OrderError("reason_required", "Say why the order is taken back to a draft.", status=422)
+    order = _find(die, config, order_id)
+    if order["status"] != "ordered":
+        raise O.OrderError("not_revertable", "Only an order that is ordered (not paid, not cancelled) goes back to a draft.", status=409)
+    written = order.get("placed_changes")
+    if not isinstance(written, list) or not written:
+        written = _record_from_audit(die, config, order)           # an order placed before the undo record existed: rebuilt from the audit of that step
+    if not written:
+        raise O.OrderError("no_undo_record", "No record of what the 'ordered' step wrote was found; cancel the order with a reason instead.", status=409)
+    got = received_by_part(die, config, {w["part_id"] for w in written})
+    if any(v > 0 for v in got.values()):
+        raise O.OrderError("received", "Goods were received against this order; it cannot go back to a draft.", status=409)
+    rows = (store.load_file(die, config, "procurement.json") or {}).get("rows", [])
+    by_part = {r.get("part_id"): r for r in rows if isinstance(r, dict)}
+    def unchanged(w):                              # the whole row as the step left it (a record rebuilt from the audit knows only some fields)
+        cur = by_part.get(w["part_id"])
+        if cur is None:
+            return False
+        if isinstance(w.get("new_row"), dict):
+            return cur == w["new_row"]
+        return all(cur.get(k) == w["new"].get(k) for k in (w.get("fields") or O.PLACED_FIELDS))
+    changed = [w["part_id"] for w in written if not unchanged(w)]
+    if changed:
+        raise O.OrderError("rows_changed", "These procurement rows were changed after the order was placed: %s. Nothing was reverted." % ", ".join(changed), status=409)
+    restored: list[dict] = []
+
+    def put(d):
+        keep = []
+        index = {w["part_id"]: w for w in written}
+        for r in d.get("rows", []):
+            w = index.get(r.get("part_id")) if isinstance(r, dict) else None
+            if w is None:
+                keep.append(r)
+                continue
+            restored.append({"part_id": w["part_id"], "restored": w["old"], "removed_row": not w["existed"]})
+            if not w["existed"]:
+                continue                                          # the row did not exist before the step: it goes again
+            if isinstance(w.get("new_row"), dict):                # the exact undo: the row as it was, or gone when the step created it
+                if w.get("old_row") is not None:
+                    keep.append(dict(w["old_row"]))
+                continue
+            row = dict(r)
+            for k in (w.get("fields") or O.PLACED_FIELDS):
+                if w["old"].get(k) is None:
+                    row.pop(k, None)
+                else:
+                    row[k] = w["old"][k]
+            keep.append(models.normalize_procurement_line(row) | {k: row[k] for k in ("updated_by", "updated_at") if k in row and k not in (w.get("fields") or ())})
+        d["rows"] = keep
+    store.mutate_file(die, config, "procurement.json", put)
+    stamp = models._now()
+
+    def back(o):
+        o["status"] = "draft"
+        o["placed_at"], o["placed_by"], o["placed_on"] = None, None, None
+        o.pop("placed_changes", None)
+        o.setdefault("history", []).append({"status": "draft", "at": stamp, "by": who, "reverted_from": "ordered", "reason": why})
+    return _mutate(die, config, order_id, back), restored
+
+
 def public(die: str, config: str, order: dict, with_prices: bool) -> dict:
     """The order as the Orders tab shows it: every line with what is received (read from the procurement rows); the prices and the totals per
     currency ONLY when ``with_prices`` (the caller passes ``can_edit_costs``)."""
     out = dict(order)
+    out.pop("placed_changes", None)                      # the undo record is internal
     from motor_ai_sim.production import order_nesting
     out["nesting"] = order_nesting.status(die, config, order["id"])
     out["nesting_settings"] = order_nesting.settings_of(order)

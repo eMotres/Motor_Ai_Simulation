@@ -1046,7 +1046,8 @@
     "clear": "Clear selection",
     "clearConfirm": "Clear the selection of {count} parts?",
     "clearKeep": "Keep it",
-    "clearDo": "Clear"
+    "clearDo": "Clear",
+    "supplierNone": "Not chosen yet – save as draft"
   },
   "orders": {
     "tip": "The orders made from the BOM. A draft can be edited and deleted; ordering it writes the manufacturer, the date and the quantity into the ordering status; paid is a status mark only (nothing is paid here); a placed order is never deleted, only cancelled with a reason. Prices are visible only to those with the price right and are never in the files sent to the manufacturer.",
@@ -1112,7 +1113,8 @@
     "dialog": {
       "ordered": "Mark as ordered",
       "paid": "Mark as paid",
-      "cancel": "Cancel order"
+      "cancel": "Cancel order",
+      "revert": "Revert to draft"
     },
     "nesting": {
       "title": "Laser nesting",
@@ -1141,6 +1143,10 @@
       }
     },
     "receivedOn": "Received on",
-    "all": "All orders"
+    "all": "All orders",
+    "supplierNone": "not chosen yet",
+    "needSupplier": "Choose the manufacturer first.",
+    "revert": "Revert to draft",
+    "revertNote": "For an order marked as ordered by mistake (not paid, nothing received): the procurement rows go back to what they were before, and the order becomes a draft again."
   }
 }

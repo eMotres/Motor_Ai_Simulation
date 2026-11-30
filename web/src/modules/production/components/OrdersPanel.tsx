@@ -6,7 +6,7 @@
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Alert, Box, Button, Chip, FormControlLabel, Switch, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Paper, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography,
+  Alert, Box, Button, Chip, Tooltip, FormControlLabel, Switch, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Paper, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography,
 } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import HelpTip from '../../../components/common/HelpTip';
@@ -59,7 +59,7 @@ const OrdersPanel: React.FC<{ ctx: ProdCtx; openId: string | null; onOpen: (id: 
                 {list.map((o) => (
                   <TableRow key={o.id} hover sx={{ cursor: 'pointer' }} data-testid="order-row" onClick={() => onOpen(o.id)}>
                     <TableCell sx={{ fontWeight: 700 }}>{o.number}</TableCell>
-                    <TableCell>{o.supplier.name}</TableCell>
+                    <TableCell>{o.supplier.name || t('orders.supplierNone')}</TableCell>
                     <TableCell>{o.created_at.slice(0, 10)}</TableCell>
                     <TableCell>{o.lines}</TableCell>
                     <TableCell>{o.pieces}</TableCell>
@@ -87,7 +87,7 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
   const [totals, setTotals] = useState<Record<string, string>>({});
   const [notes, setNotes] = useState('');
   const [recv, setRecv] = useState<Record<string, string>>({});
-  const [dialog, setDialog] = useState<null | 'ordered' | 'paid' | 'cancel'>(null);
+  const [dialog, setDialog] = useState<null | 'ordered' | 'paid' | 'cancel' | 'revert'>(null);
   const [day, setDay] = useState(() => todayLocal());          // "when it happened" dates open on today's local day (editable)
   const [recvDay, setRecvDay] = useState(() => todayLocal());     // the day of a receipt
   const [reference, setReference] = useState('');
@@ -136,7 +136,7 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
         <Button size="small" variant="outlined" sx={btn} data-testid="orders-all" onClick={onBack}>← {t('orders.all')}</Button>
         <Typography sx={{ fontSize: 15, fontWeight: 800 }}>{order.number}</Typography>
         <Chip size="small" color={STATUS_COLOR[order.status]} label={t(`orders.status.${order.status}`)} data-testid="order-status" />
-        <Typography sx={{ fontSize: 13 }}>{order.supplier.name}</Typography>
+        <Typography sx={{ fontSize: 13 }}>{order.supplier.name || t('orders.supplierNone')}</Typography>
         {order.po && <Typography sx={{ fontSize: 12, color: 'var(--text-3)' }}>PO {order.po.number}</Typography>}
         <Box sx={{ flex: 1 }} />
         <Button size="small" variant="outlined" sx={btn} data-testid="order-open-bom" onClick={() => onShowInBom(order.lines.map((l) => l.part_id))}>{t('orders.openInBom')}</Button>
@@ -148,16 +148,20 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
       <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', alignItems: 'center' }}>
         {draft && <>
           <TextField size="small" label={t('orders.motors')} value={motors} onChange={(e) => setMotors(e.target.value)} sx={{ width: 90 }} inputProps={{ 'data-testid': 'order-motors' }} />
-          <TextField select size="small" label={t('order.supplier')} value={order.supplier.id} sx={{ minWidth: 240 }} InputLabelProps={{ shrink: true }}
+          <TextField select size="small" label={t('order.supplier')} value={order.supplier.id ?? 'none'} sx={{ minWidth: 240 }} InputLabelProps={{ shrink: true }}
             onChange={(e) => void run(() => productionApi.editOrder(ctx.die, ctx.config, id, { supplier_id: String(e.target.value) }))}>
+            <MenuItem value="none">{t('order.supplierNone')}</MenuItem>
             {suppliers.map((s) => <MenuItem key={s.id} value={s.id}>{s.name}</MenuItem>)}
           </TextField>
           <Button size="small" variant="outlined" disabled={busy} sx={btn} data-testid="order-save-lines" onClick={() => void saveLines()}>{t('orders.saveLines')}</Button>
-          <Button size="small" variant="contained" disabled={busy} sx={btn} data-testid="order-mark-ordered" onClick={() => { setDay(todayLocal()); setDialog('ordered'); }}>{t('orders.markOrdered')}</Button>
+          <Tooltip title={order.supplier.id ? '' : t('orders.needSupplier')}><span>
+            <Button size="small" variant="contained" disabled={busy || !order.supplier.id} sx={btn} data-testid="order-mark-ordered" onClick={() => { setDay(todayLocal()); setDialog('ordered'); }}>{t('orders.markOrdered')}</Button>
+          </span></Tooltip>
           <Button size="small" color="warning" disabled={busy} sx={btn} data-testid="order-delete"
             onClick={() => { if (window.confirm(t('orders.deleteConfirm', { number: order.number }))) void run(() => productionApi.deleteOrder(ctx.die, ctx.config, id), true); }}>{t('orders.delete')}</Button>
         </>}
         {order.status === 'ordered' && <Button size="small" variant="contained" disabled={busy} sx={btn} data-testid="order-mark-paid" onClick={() => { setDay(todayLocal()); setReference(''); setProof(''); setDialog('paid'); }}>{t('orders.markPaid')}</Button>}
+        {order.status === 'ordered' && <Button size="small" variant="outlined" disabled={busy} sx={btn} data-testid="order-revert" onClick={() => { setReason(''); setDialog('revert'); }}>{t('orders.revert')}</Button>}
         {(draft || open) && <Button size="small" color="warning" variant="outlined" disabled={busy} sx={btn} data-testid="order-cancel" onClick={() => { setReason(''); setDialog('cancel'); }}>{t('orders.cancel')}</Button>}
         {!draft && <Typography sx={{ fontSize: 12, color: 'var(--text-3)' }}>{t('orders.motorsShown', { n: order.motors })}</Typography>}
         {open && <TextField size="small" type="date" label={t('orders.receivedOn')} value={recvDay} onChange={(e) => setRecvDay(e.target.value)} InputLabelProps={{ shrink: true }} sx={{ width: 160 }} inputProps={{ 'data-testid': 'order-received-on' }} />}
@@ -287,17 +291,20 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
               <MenuItem value="">—</MenuItem>
               {order.attachments.filter((a) => a.kind === 'payment_proof').map((a) => <MenuItem key={a.doc_id} value={a.doc_id}>{a.name}</MenuItem>)}
             </TextField></>}
+          {dialog === 'revert' && <><Typography sx={{ fontSize: 12.5 }}>{t('orders.revertNote')}</Typography>
+            <TextField size="small" label={t('orders.reason')} value={reason} onChange={(e) => setReason(e.target.value)} multiline minRows={2} inputProps={{ maxLength: 300, 'data-testid': 'order-revert-reason' }} /></>}
           {dialog === 'cancel' && <><Typography sx={{ fontSize: 12.5 }}>{draft ? t('orders.cancelDraftNote') : t('orders.cancelNote')}</Typography>
             <TextField size="small" label={t('orders.reason')} value={reason} onChange={(e) => setReason(e.target.value)} multiline minRows={2} inputProps={{ maxLength: 500, 'data-testid': 'order-cancel-reason' }} /></>}
         </DialogContent>
         <DialogActions>
           <Button size="small" disabled={busy} sx={btn} onClick={() => setDialog(null)}>{t('cancel')}</Button>
-          <Button size="small" variant="contained" sx={btn} data-testid="order-dialog-ok" disabled={busy || (dialog === 'cancel' && !draft && reason.trim().length < 3)}
+          <Button size="small" variant="contained" sx={btn} data-testid="order-dialog-ok" disabled={busy || ((dialog === 'cancel' && !draft) || dialog === 'revert') && reason.trim().length < 3}
             onClick={() => {
               const d = dialog; setDialog(null);
               if (d === 'ordered') void run(() => productionApi.orderPlaced(ctx.die, ctx.config, id, day || undefined));
               if (d === 'paid') void run(() => productionApi.payOrder(ctx.die, ctx.config, id, { ...(day ? { paid_on: day } : {}), reference, ...(proof ? { proof_doc_id: proof } : {}) }));
               if (d === 'cancel') void run(() => productionApi.cancelOrder(ctx.die, ctx.config, id, reason));
+              if (d === 'revert') void run(() => productionApi.revertOrder(ctx.die, ctx.config, id, reason));
             }}>{t('orders.confirm')}</Button>
         </DialogActions>
       </Dialog>

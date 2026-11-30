@@ -34,6 +34,17 @@ class OrderError(ValueError):
 
 # ── the Directory side ───────────────────────────────────────────────────────
 
+#: The deliberate choice "manufacturer: not chosen yet" (a draft the owner places himself later): the order has no manufacturer, no PO draft is written to the
+#: Directory, and it cannot be marked as ordered until one is chosen.
+NO_SUPPLIER = "none"
+
+
+def chosen_supplier(company_id: Any, allowed: Optional[list] = None) -> dict:
+    if str(company_id or "") == NO_SUPPLIER:
+        return {"id": None, "name": ""}
+    return supplier(str(company_id or ""), allowed)
+
+
 def suppliers() -> list[dict]:
     """The Directory companies an order can go to (manufacturers and suppliers): ``id`` and a display name only."""
     from motor_ai_sim.directory import service
@@ -344,7 +355,7 @@ def next_number(d: dict, year: Optional[int] = None) -> str:
 def make_order(die: str, config: str, who: str, list_name: str, bom_file: str, company_id: str, items: Any, order_qty: int,
                allowed: Optional[list] = None, motors: Any = None, notes: str = "") -> dict:
     """Validate, record the order and its PO draft; returns the stored order.  Raises ``OrderError``."""
-    company = supplier(str(company_id or ""), allowed)          # an id outside the caller's set reads exactly like an unknown one
+    company = chosen_supplier(company_id, allowed)              # an id outside the caller's set reads exactly like an unknown one
     n_motors = default_motors(order_qty, bool(list_name)) if motors is None else _whole(motors, 1, "The number of motors")
     lines = build_lines(die, config, list_name, bom_file, items, n_motors)
     order = {"id": models._new_id("ord"), "number": "", "created_at": models._now(), "created_by": who, "list": list_name, "status": "draft",
@@ -357,7 +368,7 @@ def make_order(die: str, config: str, who: str, list_name: str, bom_file: str, c
         d.setdefault("orders", []).append(order)
     store.mutate_file(die, config, ORDERS_FILE, add)
     try:
-        order["po"] = _po_draft(die, config, who, order)
+        order["po"] = _po_draft(die, config, who, order) if company["id"] else None            # no manufacturer yet: no PO draft until one is set
     except (ValueError, KeyError, OSError) as exc:             # the Directory refused the PO draft: no order is left behind and the person gets the reason, not a 500
         def drop(d):
             d["orders"] = [o for o in d.get("orders", []) if o.get("id") != order["id"]]
@@ -429,6 +440,10 @@ def summary(o: dict) -> dict:
             "lines": len(lines), "pieces": sum(int(ln.get("qty") or 0) for ln in lines), "categories": cats, "files": files, "has_package": files > 0}
 
 
+#: The procurement-row fields the "ordered" step writes (and a revert restores).
+PLACED_FIELDS = ("supplier", "ordered_on", "qty_ordered", "po_number", "updated_by", "updated_at")
+
+
 def mark_placed(die: str, config: str, order_id: str, who: str, ordered_on: Optional[str]) -> tuple[dict, list[dict]]:
     """The explicit "order placed" step: the supplier and the order date go to the procurement rows of the ordered parts (merged into the
     row, never replacing it).  Returns ``(order, [{part_id, old, new}])``.  ``OrderError`` 409 when it was placed already."""
@@ -437,10 +452,13 @@ def mark_placed(die: str, config: str, order_id: str, who: str, ordered_on: Opti
         raise OrderError("not_found", "Order not found.", status=404)
     if order.get("status") != "draft":
         raise OrderError("already_placed", "Only a draft can be marked as ordered.", status=409)
+    if not (order.get("supplier") or {}).get("id"):
+        raise OrderError("no_supplier", "Choose the manufacturer of this order before it is marked as ordered.", status=409)
     day = ordered_on or datetime.datetime.now(datetime.timezone.utc).date().isoformat()
     models.validate_iso_date(day, "ordered_on")
     stamp = models._now()
     changes: list[dict] = []
+    written: list[dict] = []
 
     def put(d):
         rows = d.setdefault("rows", [])
@@ -456,12 +474,17 @@ def mark_placed(die: str, config: str, order_id: str, who: str, ordered_on: Opti
                 rows[idx] = row
             changes.append({"part_id": ln["part_id"], "old": {k: old.get(k) for k in ("supplier", "ordered_on", "qty_ordered")},
                             "new": {k: row.get(k) for k in ("supplier", "ordered_on", "qty_ordered")}})
+            # what this step wrote, exactly, so that a mistaken "ordered" can be reverted to the byte (order_flow.revert_to_draft)
+            written.append({"part_id": ln["part_id"], "existed": idx is not None,
+                            "old": {k: old.get(k) for k in PLACED_FIELDS}, "new": {k: row.get(k) for k in PLACED_FIELDS},
+                            "old_row": dict(old) if idx is not None else None, "new_row": dict(row)})
     store.mutate_file(die, config, "procurement.json", put)
 
     def done(d):
         for o in d.get("orders", []):
             if o.get("id") == order_id:
                 o["status"], o["placed_at"], o["placed_by"], o["placed_on"] = "ordered", stamp, who, day
+                o["placed_changes"] = written
                 o.setdefault("history", []).append({"status": "ordered", "at": stamp, "by": who, "ordered_on": day})
     store.mutate_file(die, config, ORDERS_FILE, done)
     return get_order(die, config, order_id), changes
@@ -485,7 +508,7 @@ def build_xlsx(order: dict, production_title: str = "") -> bytes:
     ws = wb.active
     ws.title = "Order 订单"
     ws.append(["Order list 订货清单", production_title[:200]])
-    ws.append(["Manufacturer 制造商", order["supplier"]["name"]])
+    ws.append(["Manufacturer 制造商", order["supplier"]["name"] or "Not chosen yet 尚未选定"])
     ws.append(["Order no. 订单号", order.get("number") or order["id"], "Date 日期", str(order["created_at"])[:10], "Motors 台数", order.get("motors", 1)])
     ws.append([])
     head = ["No. 序号", "Part 零件", "Category 类别", "Material 材料", "Coating 涂层", "Magnetisation 充磁方向", "Per motor 每台", "Motors 台数", "Spares 备品", "Total 合计", "Revision 版本",

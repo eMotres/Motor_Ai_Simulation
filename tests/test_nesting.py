@@ -202,3 +202,38 @@ def test_the_worker_entry_point_runs_a_job(shapes, tmp_path):
         assert N.main([str(jp), str(out)]) == 3                                       # every group failed
     doc = json.loads(buf.getvalue())
     assert doc["error"]["code"] == "dxf_unreadable" and doc["failed"][0]["key"] == "copper|2" and doc["groups"] == []
+
+
+def test_chain_ends_that_agree_within_the_snap_close_even_across_a_rounding_boundary(tmp_path):
+    """Real exporter files (2026-11-30): a LINE-and-ARC contour whose neighbouring ends differ by ~6e-5 mm was reported as an open contour, because the
+    coordinates were rounded to a 0.001 mm grid and two ends straddling a rounding boundary landed on different points.  Pinned with a synthetic contour:
+    every joint is nudged by 0.0004 mm to the other side of x = 0.0005 / y = 0.0005 (and an arc crosses 0 / 360 degrees)."""
+    eps = 0.0004
+    import math
+
+    def build(m):
+        m.add_line((0.0005 - eps / 2, 0.0), (40.0, 0.0))
+        m.add_arc((40.0, 10.0), 10.0, -90.0, 90.0)                             # ends at (40, 0) and (40, 20): crosses 0 degrees
+        m.add_line((40.0 + 0.0003, 20.0 + 0.0002), (0.0005 + eps / 2, 20.0))
+        m.add_arc((0.0, 10.0), 10.0, 90.0, 270.0)                              # ends at (0, 20) and (0, 0)
+    s = N.read_shape(dxf(tmp_path / "joint.dxf", build))
+    assert abs(s.area - (40.0 * 20.0 + math.pi * 100.0)) < 1.0
+    far = dxf(tmp_path / "gap.dxf", lambda m: (m.add_line((0, 0), (40, 0)), m.add_line((40.0 + 0.01, 0), (40, 20)), m.add_line((40, 20), (0, 20)),
+                                               m.add_line((0, 20), (0, 0))))
+    with pytest.raises(N.NestError) as e:                                      # a real gap (0.01 mm > snap) is still an open contour
+        N.read_shape(far)
+    assert e.value.code == "open_contour"
+
+
+def test_a_failed_group_names_its_material_and_thickness_and_does_not_stop_the_others(tmp_path, capsys):
+    good = dxf(tmp_path / "good.dxf", rect(30, 20))
+    bad = dxf(tmp_path / "bad.dxf", lambda m: (m.add_line((0, 0), (40, 0)), m.add_line((40.5, 0), (40, 20)), m.add_line((40, 20), (0, 20)), m.add_line((0, 20), (0, 0))))
+    job = {"settings": {"default_width_mm": 300, "sheet_width_mm": {}, "gap_mm": 1.0, "mirror": False},
+           "groups": [{"key": "copper|0.4", "material": "copper", "thickness_mm": 0.4, "parts": [{"part_id": "p1", "name": "A", "dxf": str(bad), "qty": 2}]},
+                      {"key": "fr4|0.2", "material": "FR4", "thickness_mm": 0.2, "parts": [{"part_id": "p2", "name": "B", "dxf": str(good), "qty": 3}]}]}
+    (tmp_path / "job.json").write_text(json.dumps(job), encoding="utf-8")
+    assert N.main([str(tmp_path / "job.json"), str(tmp_path / "out")]) == 0
+    doc = json.loads(capsys.readouterr().out)
+    assert [g["key"] for g in doc["groups"]] == ["fr4|0.2"]
+    f = doc["failed"][0]
+    assert (f["key"], f["code"], f["material"], f["thickness_mm"]) == ("copper|0.4", "open_contour", "copper", 0.4)

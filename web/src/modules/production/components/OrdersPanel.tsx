@@ -228,7 +228,7 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
           {order.nesting.error && <Alert severity="warning" sx={{ fontSize: 12 }}>{order.nesting.error.message}</Alert>}
           {order.nesting.blocked.map((b) => <Alert key={b.part_id} severity="warning" sx={{ fontSize: 12 }} data-testid="nesting-blocked">{b.message}</Alert>)}
           {order.nesting.held.map((h) => <Typography key={h.key} sx={{ fontSize: 12, color: 'var(--text-3)' }}>{t('orders.nesting.held', { material: h.material, thickness: h.thickness_mm })}</Typography>)}
-          {order.nesting.failed.map((f) => <Alert key={f.key} severity="warning" sx={{ fontSize: 12 }}>{f.key}: {f.message}</Alert>)}
+          {order.nesting.failed.map((f) => <Alert key={f.key} severity="warning" sx={{ fontSize: 12 }} data-testid="nesting-failed">{f.material ? `${f.material}${f.thickness_mm != null ? ` · ${f.thickness_mm} mm` : ''}` : f.key}: {f.message}</Alert>)}
           {order.nesting.groups.length > 0 && (
             <Table size="small" sx={{ '& td, & th': { fontSize: 12.5, borderColor: 'var(--line-soft)', py: 0.3 } }}>
               <TableHead><TableRow>{['material', 'thickness', 'sheet', 'utilisation', 'gap', 'parts'].map((k) => <TableCell key={k}>{t(`orders.nesting.col.${k}`)}</TableCell>)}</TableRow></TableHead>

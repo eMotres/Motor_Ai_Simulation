@@ -56,6 +56,49 @@ class NestError(Exception):
 
 # ── reading a DXF ────────────────────────────────────────────────────────────
 
+def _snap_endpoints(lines: list) -> list:
+    """Move every chain end that lies within ``SNAP`` of another chain end onto the cluster's mean point, so entities that meet within the snap tolerance
+    meet EXACTLY (and polygonize closes the ring).  Rounding every coordinate to a ``SNAP`` grid instead does not do this: two ends 6e-5 mm apart that
+    straddle a rounding boundary land on different grid points and the contour stays open (real exporter files: arcs joined to lines)."""
+    from shapely.geometry import LineString
+    ends = []                                                        # (line index, 0 = first / -1 = last, x, y)
+    for i, ln in enumerate(lines):
+        c = list(ln.coords)
+        if len(c) < 2 or math.dist(c[0], c[-1]) <= SNAP:             # a ring entity closes itself
+            continue
+        ends.append((i, 0, c[0][0], c[0][1]))
+        ends.append((i, -1, c[-1][0], c[-1][1]))
+    parent = list(range(len(ends)))
+
+    def find(a):
+        while parent[a] != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+    cells: dict = {}
+    for k, (_i, _w, x, y) in enumerate(ends):
+        cx, cy = int(math.floor(x / SNAP)), int(math.floor(y / SNAP))
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                for j in cells.get((cx + dx, cy + dy), ()):
+                    if math.dist((x, y), (ends[j][2], ends[j][3])) <= SNAP:
+                        parent[find(k)] = find(j)
+        cells.setdefault((cx, cy), []).append(k)
+    groups: dict = {}
+    for k in range(len(ends)):
+        groups.setdefault(find(k), []).append(k)
+    coords = [list(ln.coords) for ln in lines]
+    for members in groups.values():
+        if len(members) < 2:
+            continue
+        mx = sum(ends[k][2] for k in members) / len(members)
+        my = sum(ends[k][3] for k in members) / len(members)
+        for k in members:
+            i, w = ends[k][0], ends[k][1]
+            coords[i][w] = (mx, my)
+    return [LineString(c) for c in coords]
+
+
 def read_shape(path: str | Path, label: str = "") -> "object":
     """The part outline of one DXF: a shapely Polygon (outer contour with holes), millimetres.  ``NestError`` for an unreadable or oversized file,
     no closed contour, an open contour, two outer contours, or an island inside a hole."""
@@ -93,7 +136,7 @@ def read_shape(path: str | Path, label: str = "") -> "object":
             lines.append(LineString(pts))
     if not lines:
         raise NestError("dxf_empty", "The DXF%s has no contour." % who)
-    merged = shapely.set_precision(unary_union(lines), SNAP)
+    merged = unary_union(_snap_endpoints(lines))
     faces, dangles, cuts, invalid = polygonize_full(merged)
     if (dangles is not None and not dangles.is_empty) or (cuts is not None and not cuts.is_empty) or (invalid is not None and not invalid.is_empty):
         raise NestError("open_contour", "The DXF%s has an open contour: every contour must be closed." % who)
@@ -383,7 +426,8 @@ def main(argv: Optional[list[str]] = None) -> int:
         try:
             results.append(run_group(group, job["settings"], out, deadline))
         except NestError as exc:
-            failed.append({"key": group["key"], "code": exc.code, "message": str(exc)})
+            failed.append({"key": group["key"], "code": exc.code, "message": str(exc), "material": group.get("material"),
+                           "thickness_mm": group.get("thickness_mm")})
     doc = {"groups": results, "failed": failed, "algorithm": ALGORITHM}
     if failed and not results:
         doc["error"] = {"code": failed[0]["code"], "message": failed[0]["message"]}

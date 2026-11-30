@@ -66,3 +66,10 @@ export function groupMassKg(tree: PartTreeData, groupId: string): number | null 
 export function orderedIds(tree: PartTreeData): string[] {
   return tree.groups.flatMap((g) => g.parts);
 }
+
+/** The gearbox's share of THE tree (GET /api/gears/part_tree): the groups that hold gearbox parts, the parts, and which part a member role of the assembly answer is. */
+export interface GearboxTreeData {
+  groups: Array<{ id: string; name: PartNames }>;
+  parts: Array<{ id: string; group: string; names: PartNames; role: string }>;
+  roles: Record<string, string>;
+}

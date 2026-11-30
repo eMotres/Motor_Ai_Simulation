@@ -343,6 +343,19 @@ async def order_nesting_settings(request: Request, die: str, config: str, order_
     return F.public(die, config, O.get_order(die, config, order_id), access.can_edit_costs(user, _production))
 
 
+@router.get("/{die}/{config}/orders/{order_id}/nesting/{index}/preview.png")
+async def order_nesting_preview(request: Request, die: str, config: str, order_id: str, index: int):
+    """The layout picture of one nesting group, to look at in the order (the same rights as the package: a production editor of the motor)."""
+    user, _production = _editor(request, die, config)
+    if O.get_order(die, config, order_id) is None:
+        raise HTTPException(status_code=404, detail="Order not found")
+    path = await run_in_threadpool(NS.preview_png, die, config, order_id, index)
+    if path is None:
+        raise HTTPException(status_code=404, detail="No preview")
+    R._audit(R._email(user), die, config, "view", "order_nesting_preview", order_id, {"group": index})
+    return Response(content=path.read_bytes(), media_type="image/png", headers={"Cache-Control": "private, no-store"})
+
+
 @router.post("/{die}/{config}/orders/{order_id}/nesting/run")
 async def order_nesting_run(request: Request, die: str, config: str, order_id: str):
     """Make the nesting again (for example after a DXF or a thickness changed); the cache answers an unchanged set."""

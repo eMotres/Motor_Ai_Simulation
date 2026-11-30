@@ -200,3 +200,30 @@ def test_laminations_are_not_nested_but_their_dxf_stays_in_the_zip(laser):
     names = zipfile.ZipFile(io.BytesIO(laser["client"].get(f"{URL}/orders/{oid}/package.zip", headers=laser["engineer"]).content)).namelist()
     assert any(n.endswith("_cut.dxf") for n in names) and not any(n.startswith("nesting/") for n in names)
     assert laser["client"].put(f"{URL}/orders/{oid}/nesting", headers=laser["engineer"], json={"include_lamination": True}).status_code == 200      # an unknown key is ignored
+
+
+def test_a_cached_result_never_outlives_the_code_and_a_failed_group_is_never_cached(laser, monkeypatch):
+    groups = [{"key": "copper|2", "parts": [{"part_id": "p", "dxf_sha256": "x", "qty": 1}]}]
+    settings = {"gap_mm": 1.0, "mirror": True, "sheet_width_mm": {}, "default_width_mm": 500.0}
+    k1 = NS.cache_key(groups, settings)
+    with monkeypatch.context() as m:                                                                  # (never monkeypatch.undo(): it drops the fixtures' patches too)
+        m.setattr(NS, "_CODE_VERSION", "another-build")                                               # a change of nesting.py is a new key
+        assert NS.cache_key(groups, settings) != k1
+    oid = order(laser, ["pt_cu_open", "pt_fr4"]).json()["order"]["id"]                                # copper fails (open contour), FR4 is made
+    n = detail(laser, oid)["nesting"]
+    assert n["status"] == "ready" and n["failed"] and not (NS._dir(DIE, CONFIG, n["key"]) / "result.json").exists()
+    ok = order(laser, ["pt_cu1", "pt_fr4"]).json()["order"]["id"]                                     # a complete success IS cached
+    n2 = detail(laser, ok)["nesting"]
+    assert n2["failed"] == [] and (NS._dir(DIE, CONFIG, n2["key"]) / "result.json").is_file()
+
+
+def test_the_layout_picture_of_a_group_is_served_with_the_package_rights(laser):
+    oid = order(laser, ["pt_cu1", "pt_fr4"]).json()["order"]["id"]
+    n = detail(laser, oid)["nesting"]
+    assert n["status"] == "ready"
+    r = laser["client"].get(f"{URL}/orders/{oid}/nesting/0/preview.png", headers=laser["engineer"])
+    assert r.status_code == 200 and r.headers["content-type"] == "image/png" and r.content[:8] == b"\x89PNG\r\n\x1a\n"
+    assert laser["client"].get(f"{URL}/orders/{oid}/nesting/9/preview.png", headers=laser["engineer"]).status_code == 404
+    assert laser["client"].get(f"{URL}/orders/nope/nesting/0/preview.png", headers=laser["engineer"]).status_code == 404
+    for who, code in (("oem_nda", 403), ("oem_no_nda", 403), ("non_member", 404)):
+        assert laser["client"].get(f"{URL}/orders/{oid}/nesting/0/preview.png", headers=laser[who]).status_code == code, who

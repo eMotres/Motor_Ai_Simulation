@@ -27,6 +27,19 @@ const TOKENS = {
 
 export type AppMode = PaletteMode;
 
+/** THE input style of the application (owner 2026-11-30: «окошки для ввода … должны быть одинаковый везде», the model is the min / max / step fields of the
+ *  sweep-range cards).  One setting here styles every MUI TextField / Select / OutlinedInput in both themes: a low field (12 px text, 4 px x 8 px
+ *  padding), the small label on the border, the theme's radius and focus ring.  A screen does NOT restyle a field (no `fontSize` / `padding` / `size="medium"`
+ *  on it - web/src/lib/__tests__/fieldStyle.test.mjs fails the production, admin and take screens that do); it only sets a width. */
+export const FIELD_STYLE = {
+  fontSize: 12,            // px of the text in the box; the label on the border keeps the theme's 12 px (0.75 x 16)
+  paddingY: 4,             // px
+  paddingX: 8,             // px
+  selectPaddingRight: 24,  // px, room for the arrow (a value is shown in full: give the select a width, not a smaller font)
+  menuFontSize: 12,        // px of the items of a select's list
+  menuItemMinHeight: 28,   // px
+} as const;
+
 const MODE_KEY = 'app.themeMode';
 
 export function loadThemeMode(): AppMode {
@@ -64,6 +77,36 @@ export function buildAppTheme(mode: AppMode): Theme {
     shape: { borderRadius: 8 },
     components: {
       MuiTextField: { defaultProps: { variant: 'outlined', size: 'small' } },
+      // The ONE input style (FIELD_STYLE).  The font size is set on the input element and NOT on the root, so the notch of the outline keeps matching the
+      // label (the notch is sized from the root font).
+      MuiOutlinedInput: {
+        styleOverrides: {
+          input: { fontSize: FIELD_STYLE.fontSize, padding: `${FIELD_STYLE.paddingY}px ${FIELD_STYLE.paddingX}px` },
+          inputMultiline: { padding: 0 },
+          multiline: { padding: `${FIELD_STYLE.paddingY}px ${FIELD_STYLE.paddingX}px` },
+          adornedStart: { paddingLeft: FIELD_STYLE.paddingX },
+          adornedEnd: { paddingRight: FIELD_STYLE.paddingX },
+        },
+      },
+      MuiInputLabel: {
+        styleOverrides: {
+          // a label that is not on the border yet (an empty field) is as small as the text it sits in
+          root: {
+            '&.MuiInputLabel-outlined.MuiInputLabel-sizeSmall:not(.MuiInputLabel-shrink)': {
+              fontSize: FIELD_STYLE.fontSize, transform: `translate(${FIELD_STYLE.paddingX + 1}px, ${FIELD_STYLE.paddingY + 3}px) scale(1)`,
+            },
+          },
+        },
+      },
+      MuiSelect: {
+        defaultProps: { size: 'small', MenuProps: { slotProps: { list: { dense: true } } } },
+        styleOverrides: {
+          select: { fontSize: FIELD_STYLE.fontSize, padding: `${FIELD_STYLE.paddingY}px ${FIELD_STYLE.selectPaddingRight}px ${FIELD_STYLE.paddingY}px ${FIELD_STYLE.paddingX}px`,
+                    '&.MuiSelect-select': { paddingRight: FIELD_STYLE.selectPaddingRight } },
+          icon: { fontSize: 18, right: 4 },
+        },
+      },
+      MuiMenuItem: { styleOverrides: { root: { '.MuiMenu-list.MuiList-dense &': { fontSize: FIELD_STYLE.menuFontSize, minHeight: FIELD_STYLE.menuItemMinHeight } } } },
       MuiSlider: { styleOverrides: { root: { color: t.brand } } },
       MuiAppBar: {
         styleOverrides: {

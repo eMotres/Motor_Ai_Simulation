@@ -31,7 +31,7 @@ function NumField({ label, name, value, error, onChange }: { label: string; name
       onFocus={() => setText(typeof value === 'number' ? String(round2(value)) : String(value))}
       onBlur={() => setText(null)}
       onChange={(e) => { setText(e.target.value); const n = parseNumber(e.target.value); if (n !== null) onChange(n); }}
-      inputProps={{ inputMode: 'decimal', 'aria-label': name }} InputLabelProps={{ sx: { fontSize: 12 } }} sx={{ '& input': { fontSize: 12 } }} />
+      inputProps={{ inputMode: 'decimal', 'aria-label': name }} InputLabelProps={{ sx: { fontSize: 12 } }} />
   );
 }
 
@@ -50,7 +50,7 @@ export function VariablesPanel({ rows, vector, onChange, onReset }: { rows: VarR
               const v = vector[r.name];
               if (r.options) {
                 return (
-                  <Select key={r.name} size="small" value={String(v)} onChange={(e) => onChange(r.name, e.target.value)} sx={{ fontSize: 12 }}
+                  <Select key={r.name} size="small" value={String(v)} onChange={(e) => onChange(r.name, e.target.value)}
                     renderValue={(x) => `${r.name.replace('airfoil_', '')}: ${x}`}>
                     {r.options.map((o) => <MenuItem key={String(o)} value={String(o)} sx={{ fontSize: 12 }}>{String(o)}</MenuItem>)}
                   </Select>

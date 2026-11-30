@@ -69,7 +69,7 @@ export function BigNumber({ label, unit, value, onChange, disabled, error, ariaL
         htmlInput: { 'aria-label': ariaLabel, inputMode: 'decimal', ...(big ? { className: 'input-large' } : {}) },
         input: { endAdornment: unit ? <InputAdornment position="end" sx={{ '& .MuiTypography-root': { fontSize: 12.5, color: 'var(--text-3)' } }}>{unit}</InputAdornment> : undefined },
       }}
-      sx={{ '& .MuiInputBase-root': { minHeight: big ? 52 : TOUCH, borderRadius: '10px' }, '& .MuiInputBase-input': { fontSize: big ? 20 : 16, fontWeight: 600, fontVariantNumeric: 'tabular-nums', pr: '4px' } }} />
+      sx={{ '& .MuiInputBase-root': { borderRadius: '10px' }, '& .MuiInputBase-input': { fontWeight: 600, fontVariantNumeric: 'tabular-nums', pr: '4px' } }} />
   </Box>;
 }
 
@@ -92,7 +92,7 @@ export function LinkedNumber({ label, unitSlot, value, onCommit, disabled, error
         else if (parsed !== 'partial') onCommit(parsed);
       }}
       slotProps={{ htmlInput: { 'aria-label': ariaLabel, inputMode: 'decimal', autoComplete: 'off', className: 'input-large' } }}
-      sx={{ '& .MuiInputBase-root': { minHeight: 48, borderRadius: '10px' }, '& .MuiInputBase-input': { fontSize: 18, fontWeight: 600, fontVariantNumeric: 'tabular-nums', px: 1.25 } }} />
+      sx={{ '& .MuiInputBase-root': { borderRadius: '10px' }, '& .MuiInputBase-input': { fontWeight: 600, fontVariantNumeric: 'tabular-nums', px: 1.25 } }} />
   </Box>;
 }
 

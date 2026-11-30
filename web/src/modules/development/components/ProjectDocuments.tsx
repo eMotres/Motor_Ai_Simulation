@@ -147,7 +147,7 @@ export default function ProjectDocuments({ projectId, language, t, onCoverChange
       {d.superseded && <Tooltip title={t('documents.supersededTip')}><Chip size="small" label={t('documents.superseded')} sx={{ ml: 0.5, height: 16, fontSize: 10 }} /></Tooltip>}
     </TableCell>
     <TableCell>{canEdit
-      ? <Select size="small" variant="standard" value={d.folder} onChange={(e) => void patch(d, { folder: e.target.value as DocumentFolder })} sx={{ fontSize: 12.5 }}>
+      ? <Select size="small" value={d.folder} onChange={(e) => void patch(d, { folder: e.target.value as DocumentFolder })}>
         {FOLDERS.map((f) => <MenuItem key={f} value={f}>{t(`documents.folders.${f}`)}</MenuItem>)}
       </Select>
       : t(`documents.folders.${d.folder}`)}</TableCell>
@@ -293,6 +293,6 @@ function RevisionField({ value, placeholder, onCommit }: { value: string; placeh
   const [text, setText] = useState(value);
   useEffect(() => setText(value), [value]);
   const commit = () => { const v = text.trim(); if (v !== value) onCommit(v); };
-  return <TextField size="small" variant="standard" value={text} placeholder={placeholder} inputProps={{ maxLength: 40, style: { fontSize: 12.5, width: 70 } }}
+  return <TextField size="small" value={text} placeholder={placeholder} inputProps={{ maxLength: 40, style: { width: 70 }}}
     onChange={(e) => setText(e.target.value)} onBlur={commit} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} />;
 }

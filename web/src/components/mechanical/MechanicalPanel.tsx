@@ -765,19 +765,19 @@ const MechanicalPanel: React.FC = () => {
                 value={cp.rpm !== null ? String(cp.rpm) : (rpm1.trim() === '' ? String(effectiveProofRpm(rpm1) || '') : rpm1)}
                 disabled={cp.rpm !== null}
                 onChange={(e) => setField('rpm1', e.target.value)}
-                sx={{ width: 110 }} inputProps={{ style: { fontSize: 12 } }}
+                sx={{ width: 110 }}
                 InputLabelProps={{ style: { fontSize: 12 } }} />
             </Tooltip>
           ) : (
             <>
               <Tooltip title="Rated speed. Defaults to the rpm set on the Electromagnetic tab — the operating point always comes from there.">
                 <TextField label="rpm" size="small" value={rpm} onChange={(e) => setField('rpm', e.target.value)}
-                  sx={{ width: 110 }} inputProps={{ style: { fontSize: 12 } }}
+                  sx={{ width: 110 }}
                   InputLabelProps={{ style: { fontSize: 12 } }} />
               </Tooltip>
               <Tooltip title="Overspeed factor for the proof case. Stress scales with the square of speed, so ×1.2 is +44 % stress.">
                 <TextField label="overspeed ×" size="small" value={osf} onChange={(e) => setField('osf', e.target.value)}
-                  sx={{ width: 105 }} inputProps={{ style: { fontSize: 12 } }}
+                  sx={{ width: 105 }}
                   InputLabelProps={{ style: { fontSize: 12 } }} />
               </Tooltip>
             </>
@@ -789,7 +789,7 @@ const MechanicalPanel: React.FC = () => {
           <Tooltip title="Which forces act. Centrifugal: ρω²r only, the bore free — the model this tab started as. Torque: the electromagnetic torque alone, applied as a uniform tangential traction τ = T/(2πr²L) on the rotor iron and magnet tops facing the air gap (never on the sleeve — a carbon band carries no EM force), and reacted at the SHAFT BORE, which is held tangentially and left free radially. Both: the machine. The same T is applied at every speed, standstill included — the torque is the machine's, not the speed's, and a stalled motor is the worst case for the friction path because there is no centrifugal clamp yet." slotProps={SELECT_TIP}>
             <Select size="small" value={loads}
               onChange={(e) => setField('loads', e.target.value as LoadsMode)}
-              sx={{ fontSize: 11, height: 30, minWidth: 110 }}>
+              sx={{ minWidth: 110 }}>
               {(['centrifugal', 'torque', 'both'] as LoadsMode[]).map((l) => (
                 <MenuItem key={l} value={l} sx={{ fontSize: 11 }}>{LOADS_LABEL[l]}</MenuItem>
               ))}
@@ -805,7 +805,7 @@ const MechanicalPanel: React.FC = () => {
                 value={cp.torque !== null ? (Math.round(cp.torque * 100) / 100).toString() : torque}
                 disabled={cp.torque !== null}
                 onChange={(e) => setField('torque', e.target.value)}
-                sx={{ width: 95 }} inputProps={{ style: { fontSize: 12 } }}
+                sx={{ width: 95 }}
                 InputLabelProps={{ style: { fontSize: 12 } }} />
             </Tooltip>
           )}
@@ -815,7 +815,7 @@ const MechanicalPanel: React.FC = () => {
           <Tooltip title={tx('pull.tooltip')} slotProps={SELECT_TIP}>
             <Select size="small" value={pull}
               onChange={(e) => setField('pull', e.target.value as PullMode)}
-              sx={{ fontSize: 11, height: 30, minWidth: 120 }}>
+              sx={{ minWidth: 120 }}>
               {(['none', 'em', 'uniform'] as PullMode[]).map((m) => (
                 <MenuItem key={m} value={m} sx={{ fontSize: 11 }}>{tx(`pull.${m}`)}</MenuItem>
               ))}
@@ -826,7 +826,7 @@ const MechanicalPanel: React.FC = () => {
               <TextField label={tx('pull.mpa')} size="small" value={pullMpa}
                 error={pullMpaError(pullMpa) !== null}
                 onChange={(e) => setField('pullMpa', e.target.value)}
-                sx={{ width: 80 }} inputProps={{ style: { fontSize: 12 } }}
+                sx={{ width: 80 }}
                 InputLabelProps={{ style: { fontSize: 12 } }} />
             </Tooltip>
           )}
@@ -836,7 +836,7 @@ const MechanicalPanel: React.FC = () => {
             <span>
               <TextField label="interference mm" size="small" value={interf} disabled={!hasSleeveGeo}
                 onChange={(e) => setField('interf', e.target.value)} sx={{ width: 130 }}
-                inputProps={{ style: { fontSize: 12 } }} InputLabelProps={{ style: { fontSize: 12 } }} />
+ InputLabelProps={{ style: { fontSize: 12 } }} />
             </span>
           </Tooltip>
           {/* ── the rotor temperature ─────────────────────────────────────
@@ -849,7 +849,7 @@ const MechanicalPanel: React.FC = () => {
               value={fromThermal && thermalTemps?.rotor.avg !== null ? fmt(thermalTemps?.rotor.avg, 0) : rotorTempC}
               disabled={fromThermal}
               onChange={(e) => setField('rotorTempC', e.target.value)}
-              sx={{ width: 92 }} inputProps={{ style: { fontSize: 12 } }}
+              sx={{ width: 92 }}
               InputLabelProps={{ style: { fontSize: 12 } }} />
           </Tooltip>
           {/* Where the temperatures come from (user 2026-09-07), and since
@@ -862,7 +862,7 @@ const MechanicalPanel: React.FC = () => {
             : 'Manual: the two fields. Thermal: not available — nothing has been solved on the Thermal tab yet.'}>
             <Select size="small" value={tempSource} disabled={coupled}
               onChange={(e) => { const v = e.target.value as 'manual' | 'thermal'; setField('tempSource', v); if (v === 'thermal') void st.refreshThermalTemps(); }}
-              sx={{ fontSize: 11, height: 30, minWidth: 118 }}>
+              sx={{ minWidth: 118 }}>
               <MenuItem value="manual" sx={{ fontSize: 11 }}>°C manual</MenuItem>
               <MenuItem value="thermal" sx={{ fontSize: 11 }} disabled={!thermalTemps}>°C from Thermal</MenuItem>
             </Select>
@@ -876,7 +876,7 @@ const MechanicalPanel: React.FC = () => {
                   value={fromThermal && thermalTemps?.sleeve.avg !== null ? fmt(thermalTemps?.sleeve.avg, 0) : sleeveTempC}
                   disabled={fromThermal}
                   onChange={(e) => setField('sleeveTempC', e.target.value)}
-                  sx={{ width: 96 }} inputProps={{ style: { fontSize: 12 } }}
+                  sx={{ width: 96 }}
                   InputLabelProps={{ style: { fontSize: 12 } }} />
               </span>
             </Tooltip>
@@ -1030,7 +1030,7 @@ const MechanicalPanel: React.FC = () => {
           <Tooltip title="Target element size, in mm. gmsh treats it as a maximum and refines further on curvature, so the edges it produces are at or below it — the line on the right reports what was actually built. Changing this does NOT rebuild: press Build mesh, or just Solve (which meshes at this size anyway).">
             <TextField label="mesh mm" size="small" value={meshMm}
               onChange={(e) => setField('meshMm', e.target.value)}
-              sx={{ width: 95 }} inputProps={{ style: { fontSize: 12 } }}
+              sx={{ width: 95 }}
               InputLabelProps={{ style: { fontSize: 12 } }} />
           </Tooltip>
           {/* ONE pole sector with cyclic-symmetry ties, as the user solves it
@@ -1043,7 +1043,7 @@ const MechanicalPanel: React.FC = () => {
             : 'The whole 360° rotor is solved — every pole meshed and solved separately, which is why the poles never come out exactly equal (a few per cent at 1.5 mm, more on the magnets). Pick the pole sector for exact periodicity and a much faster solve.'}>
             <Select size="small" value={st.symmetry}
               onChange={(e) => setField('symmetry', (e.target.value === 'sector' ? 'sector' : 'full'))}
-              sx={{ fontSize: 11, height: 30, minWidth: 118 }}>
+              sx={{ minWidth: 118 }}>
               <MenuItem value="full" sx={{ fontSize: 11 }}>full rotor</MenuItem>
               <MenuItem value="sector" sx={{ fontSize: 11 }}>1 pole sector</MenuItem>
             </Select>
@@ -1113,7 +1113,7 @@ const MechanicalPanel: React.FC = () => {
                 </Tooltip>
                 <Select size="small" value={contacts[pair].type}
                   onChange={(e) => setPair(pair, { type: e.target.value as ContactType })}
-                  sx={{ fontSize: 11, height: 26, minWidth: 96 }}>
+                  sx={{ minWidth: 96 }}>
                   <MenuItem value="separation" sx={{ fontSize: 11 }}>Separation</MenuItem>
                   <MenuItem value="bonded" sx={{ fontSize: 11 }}>Bonded</MenuItem>
                   <MenuItem value="sliding" sx={{ fontSize: 11 }}>Sliding</MenuItem>
@@ -1123,7 +1123,7 @@ const MechanicalPanel: React.FC = () => {
                     <TextField label="µ" size="small" value={String(contacts[pair].mu)}
                       disabled={contacts[pair].type !== 'separation'}
                       onChange={(e) => setPair(pair, { mu: Number(e.target.value) || 0 })}
-                      sx={{ width: 62 }} inputProps={{ style: { fontSize: 11 } }}
+                      sx={{ width: 62 }}
                       InputLabelProps={{ style: { fontSize: 11 } }} />
                   </span>
                 </Tooltip>

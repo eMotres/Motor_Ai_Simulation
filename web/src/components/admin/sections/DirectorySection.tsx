@@ -567,7 +567,7 @@ const DirectorySection: React.FC = () => {
           placeholder={t('directory.searchPlaceholder', { defaultValue: 'Search…' })}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          sx={{ width: 220, '& input': { fontSize: 12, py: 0.6 } }}
+          sx={{ width: 220 }}
         />
       </Box>
 

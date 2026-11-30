@@ -44,7 +44,7 @@ export default function ProjectQuote({ projectId, t }: Props) {
       <HelpTip title={t('customerQuote.tip')} />
       <Tooltip title={rates ? t('customerQuote.currencyTip', { date: rates.date ?? '' }) : t('customerQuote.noRates')}>
         <Select size="small" value={cur} onChange={(e) => setCurrency(String(e.target.value))} inputProps={{ 'aria-label': t('customerQuote.currency') }}
-          sx={{ minWidth: 84, fontSize: 13, '& .MuiSelect-select': { py: 0.5 } }}>
+          sx={{ minWidth: 84 }}>
           {quoteCurrencies(quote).map((c) => <MenuItem key={c} value={c}>{c}</MenuItem>)}
         </Select>
       </Tooltip>

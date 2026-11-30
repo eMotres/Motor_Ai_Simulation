@@ -262,7 +262,7 @@ const BearingsSection: React.FC<{ rpm: number }> = ({ rpm }) => {
         <Tooltip title={cardTip(brg.A)}>
           <Select size="small" displayEmpty value={names.includes(brg.A) ? brg.A : ''}
             onChange={(e) => setField('brg', { ...brg, A: String(e.target.value) })}
-            sx={{ fontSize: 11, height: 30, minWidth: 168 }}>
+            sx={{ minWidth: 168 }}>
             <MenuItem value="" sx={{ fontSize: 11 }}>bearing A — none</MenuItem>
             {names.map((n) => (
               <MenuItem key={n} value={n} sx={{ fontSize: 11 }}>{n}</MenuItem>
@@ -274,7 +274,7 @@ const BearingsSection: React.FC<{ rpm: number }> = ({ rpm }) => {
           : 'Bearing B. Leave empty for a symmetric shaft line — the same card is used at both ends.'}>
           <Select size="small" displayEmpty value={names.includes(brg.B) ? brg.B : ''}
             onChange={(e) => setField('brg', { ...brg, B: String(e.target.value) })}
-            sx={{ fontSize: 11, height: 30, minWidth: 168 }}>
+            sx={{ minWidth: 168 }}>
             <MenuItem value="" sx={{ fontSize: 11 }}>bearing B — same as A</MenuItem>
             {names.map((n) => (
               <MenuItem key={n} value={n} sx={{ fontSize: 11 }}>{n}</MenuItem>
@@ -290,7 +290,7 @@ const BearingsSection: React.FC<{ rpm: number }> = ({ rpm }) => {
           <Select size="small" value={brg.lubrication}
             onChange={(e) => setField('brg',
               { ...brg, lubrication: String(e.target.value) as Lubrication })}
-            sx={{ fontSize: 11, height: 30, minWidth: 92 }}>
+            sx={{ minWidth: 92 }}>
             <MenuItem value="grease" sx={{ fontSize: 11 }}>grease</MenuItem>
             <MenuItem value="oil_air" sx={{ fontSize: 11 }}>oil-air</MenuItem>
           </Select>
@@ -299,7 +299,7 @@ const BearingsSection: React.FC<{ rpm: number }> = ({ rpm }) => {
         <Tooltip title="Axial preload per bearing [N] — what an angular-contact pair is set up with. It raises the sliding term and, at speed, adds to the ball load. 0 for a plain deep-groove pair.">
           <TextField label="preload N" size="small" value={brg.preloadN}
             onChange={(e) => setField('brg', { ...brg, preloadN: e.target.value })}
-            sx={{ width: 92 }} inputProps={{ style: { fontSize: 11 } }}
+            sx={{ width: 92 }}
             InputLabelProps={{ style: { fontSize: 11 } }} />
         </Tooltip>
 
@@ -307,7 +307,7 @@ const BearingsSection: React.FC<{ rpm: number }> = ({ rpm }) => {
           <Select size="small" value={brg.tempSource}
             onChange={(e) => setField('brg',
               { ...brg, tempSource: String(e.target.value) as 'manual' | 'thermal' })}
-            sx={{ fontSize: 11, height: 30, minWidth: 116 }}>
+            sx={{ minWidth: 116 }}>
             <MenuItem value="manual" sx={{ fontSize: 11 }}>temp: manual</MenuItem>
             <MenuItem value="thermal" sx={{ fontSize: 11 }}>from Thermal</MenuItem>
           </Select>
@@ -317,7 +317,7 @@ const BearingsSection: React.FC<{ rpm: number }> = ({ rpm }) => {
           <Tooltip title="Bearing temperature [°C] the grease viscosity is interpolated at (Walther / ASTM D341 between the card's 40 and 100 °C points).">
             <TextField label="temp °C" size="small" value={brg.tempC}
               onChange={(e) => setField('brg', { ...brg, tempC: e.target.value })}
-              sx={{ width: 84 }} inputProps={{ style: { fontSize: 11 } }}
+              sx={{ width: 84 }}
               InputLabelProps={{ style: { fontSize: 11 } }} />
           </Tooltip>
         ) : (

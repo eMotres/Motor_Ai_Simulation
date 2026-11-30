@@ -411,7 +411,7 @@ export const TimelineView: React.FC<TimelineViewProps> = ({ ctx, prod }) => {
               size="small"
               value={zoom}
               onChange={(e) => setZoom(e.target.value as ZoomLevel)}
-              sx={{ width: 100, '& .MuiInputBase-input': { fontSize: 12, py: 0.3 } }}
+              sx={{ width: 100 }}
             >
               <MenuItem value="month">{t('timeline.zoomMonth', 'Month')}</MenuItem>
               <MenuItem value="week">{t('timeline.zoomWeek', 'Week')}</MenuItem>

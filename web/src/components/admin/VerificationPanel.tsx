@@ -218,7 +218,7 @@ const VerificationPanel: React.FC = () => {
         {CASE_STATUSES.map((s) => (
           <Chip key={s} size="small" label={`${t(`verification.status.${s}`)} ${counts[s] ?? 0}`} color={filter === s ? 'primary' : 'default'} onClick={() => setFilter(s)} sx={{ fontSize: 11 }} />
         ))}
-        <TextField select size="small" value={regionFilter} onChange={(e) => setRegionFilter(e.target.value as RegionFilter)} inputProps={{ 'aria-label': t('regions.region') }} sx={{ minWidth: 110, '& .MuiInputBase-input': { fontSize: 12, py: 0.6 } }}><MenuItem value="all" sx={{ fontSize: 12 }}>{t('regions.allRegions')}</MenuItem>{REGIONS.map((r) => <MenuItem key={r} value={r} sx={{ fontSize: 12 }}>{regionLabel(r)}</MenuItem>)}</TextField>
+        <TextField select size="small" value={regionFilter} onChange={(e) => setRegionFilter(e.target.value as RegionFilter)} inputProps={{ 'aria-label': t('regions.region') }} sx={{ minWidth: 110 }}><MenuItem value="all" sx={{ fontSize: 12 }}>{t('regions.allRegions')}</MenuItem>{REGIONS.map((r) => <MenuItem key={r} value={r} sx={{ fontSize: 12 }}>{regionLabel(r)}</MenuItem>)}</TextField>
         <Button size="small" onClick={() => void load()} sx={{ textTransform: 'none' }}>{t('verification.refresh')}</Button>
         <HelpTip title={t('verification.help')} />
       </Box>

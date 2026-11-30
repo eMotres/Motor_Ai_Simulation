@@ -64,7 +64,7 @@ const Num: React.FC<{
   <Tooltip title={tip} placement="top">
     <TextField label={label} size="small" value={value}
       onChange={(e) => onChange(e.target.value)} sx={{ width }}
-      inputProps={{ style: { fontSize: 11 } }}
+
       InputLabelProps={{ style: { fontSize: 11 } }} />
   </Tooltip>
 );
@@ -100,7 +100,7 @@ const ModeView: React.FC<{
     <>
       <Tooltip title="Which mode to draw. The table on the left selects the same thing — clicking a row and picking here are one state.">
         <Select size="small" value={sel} onChange={(e) => onSel(Number(e.target.value))}
-          sx={{ fontSize: 12, height: 30, minWidth: 120 }}>
+          sx={{ minWidth: 120 }}>
           {modal.modes.map((m, i) => (
             <MenuItem key={m.index} value={i} sx={{ fontSize: 12 }}>
               {i + 1} · {m.f_hz >= 1000 ? m.f_hz.toFixed(0) : m.f_hz.toFixed(1)} Hz
@@ -380,7 +380,7 @@ const ModalSection: React.FC<{ rpm: number }> = ({ rpm }) => {
       <Box sx={{ display: 'flex', gap: 1.25, alignItems: 'center', flexWrap: 'wrap', mb: 1 }}>
         <Tooltip title="Which body to solve. The rotor is the core + magnets + sleeve + shaft tube; the stator is the core with its teeth, with the winding copper added as non-structural mass on the slot walls.">
           <Select size="small" value={body} onChange={(e) => setField('body', e.target.value as ModalBody)}
-            sx={{ fontSize: 12, height: 30, minWidth: 96 }}>
+            sx={{ minWidth: 96 }}>
             <MenuItem value="rotor" sx={{ fontSize: 12 }}>rotor</MenuItem>
             <MenuItem value="stator" sx={{ fontSize: 12 }}>stator</MenuItem>
           </Select>
@@ -391,7 +391,7 @@ const ModalSection: React.FC<{ rpm: number }> = ({ rpm }) => {
           <span>
             <Select size="small" value={support} disabled={body === 'rotor'}
               onChange={(e) => setField('support', e.target.value as ModalSupport)}
-              sx={{ fontSize: 12, height: 30, minWidth: 96 }}>
+              sx={{ minWidth: 96 }}>
               <MenuItem value="free" sx={{ fontSize: 12 }}>free-free</MenuItem>
               <MenuItem value="pinned" sx={{ fontSize: 12 }}>OD pinned</MenuItem>
             </Select>

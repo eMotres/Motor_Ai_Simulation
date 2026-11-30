@@ -182,22 +182,22 @@ export default function DesignerPage() {
     <Box sx={{ p: 2, display: 'flex', flexDirection: 'column', gap: 1.25 }} data-testid="prop-designer">
       <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', alignItems: 'center' }}>
         <Tooltip title={t('propDesignDiameterTip')}>
-          <Select size="small" value={diameter} onChange={(e) => setDiameter(String(e.target.value))} sx={{ fontSize: 13 }} renderValue={(v) => `${t('propDesignDiameter')}: ${v}`} inputProps={{ 'aria-label': t('propDesignDiameter') }}>
+          <Select size="small" value={diameter} onChange={(e) => setDiameter(String(e.target.value))} renderValue={(v) => `${t('propDesignDiameter')}: ${v}`} inputProps={{ 'aria-label': t('propDesignDiameter') }}>
             {family.diameters_in.map((d) => <MenuItem key={d} value={String(d)}>{d}</MenuItem>)}
           </Select>
         </Tooltip>
         <Tooltip title={t('propDesignBladesTip')}>
-          <Select size="small" value={blades} onChange={(e) => setBlades(String(e.target.value))} sx={{ fontSize: 13 }} renderValue={(v) => `${t('propDesignBlades')}: ${v}`} inputProps={{ 'aria-label': t('propDesignBlades') }}>
+          <Select size="small" value={blades} onChange={(e) => setBlades(String(e.target.value))} renderValue={(v) => `${t('propDesignBlades')}: ${v}`} inputProps={{ 'aria-label': t('propDesignBlades') }}>
             {family.blades_options.map((b) => <MenuItem key={b} value={String(b)}>{b}</MenuItem>)}
           </Select>
         </Tooltip>
         <Tooltip title={t('propDesignMotorTip')}>
-          <Select size="small" value={op} onChange={(e) => setOp(String(e.target.value))} sx={{ fontSize: 13 }} renderValue={(v) => `${t('propDesignMotor')}: ${v}`} inputProps={{ 'aria-label': t('propDesignMotor') }}>
+          <Select size="small" value={op} onChange={(e) => setOp(String(e.target.value))} renderValue={(v) => `${t('propDesignMotor')}: ${v}`} inputProps={{ 'aria-label': t('propDesignMotor') }}>
             {Object.entries(family.operating_points).map(([k, o]) => <MenuItem key={k} value={k}>{`${o.config} · ${o.torque_limit_Nm} N·m`}</MenuItem>)}
           </Select>
         </Tooltip>
         <Tooltip title={t('propDesignPolarTip')}>
-          <Select size="small" value={polar} onChange={(e) => setPolar(String(e.target.value))} sx={{ fontSize: 13 }} renderValue={(v) => `${t('propDesignPolar')}: ${t(`propPolar_${v}`)}`} inputProps={{ 'aria-label': t('propDesignPolar') }} data-testid="prop-polar">
+          <Select size="small" value={polar} onChange={(e) => setPolar(String(e.target.value))} renderValue={(v) => `${t('propDesignPolar')}: ${t(`propPolar_${v}`)}`} inputProps={{ 'aria-label': t('propDesignPolar') }} data-testid="prop-polar">
             {(family.polar_sources ?? ['flatplate_model']).map((p) => <MenuItem key={p} value={p}>{t(`propPolar_${p}`)}</MenuItem>)}
           </Select>
         </Tooltip>
@@ -211,7 +211,7 @@ export default function DesignerPage() {
           <VariablesPanel rows={family.variables} vector={vector} onChange={onChange} onReset={() => setVector({ ...family.seed, diameter_in: Number(diameter), blades: Number(blades) })} />
           <Panel title={t('propSweep')} tip={t('propSweepTip')}>
             <Box sx={{ display: 'flex', gap: 0.75, flexWrap: 'wrap', alignItems: 'center' }}>
-              <Select size="small" value={sweepVar} onChange={(e) => setSweepVar(String(e.target.value))} sx={{ fontSize: 12, minWidth: 130 }} inputProps={{ 'aria-label': t('propSweepVar') }}>
+              <Select size="small" value={sweepVar} onChange={(e) => setSweepVar(String(e.target.value))} sx={{ minWidth: 130 }} inputProps={{ 'aria-label': t('propSweepVar') }}>
                 {numericVars.map((n) => <MenuItem key={n} value={n} sx={{ fontSize: 12 }}>{n}</MenuItem>)}
               </Select>
               <TextField size="small" label={t('propSweepLo')} value={sweepLo} onChange={(e) => setSweepLo(e.target.value)} sx={{ width: 80 }} />

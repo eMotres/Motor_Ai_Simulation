@@ -778,8 +778,7 @@ const FieldViewer: React.FC<FieldViewerProps> = ({
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
         <Tooltip title="Which quantity to draw. One picture, one camera — switching does not move the view." placement="top">
           <Select size="small" value={out?.id ?? ''} onChange={(e) => onSelect(String(e.target.value))}
-            sx={{ fontSize: 12, height: 30, minWidth: 140,
-              '& .MuiSelect-select': { py: 0.5 } }}>
+            sx={{ minWidth: 140 }}>
             {grouped.flatMap(([g, list]) => [
               ...(oneGroup ? [] : [
                 <ListSubheader key={`h-${g}`} sx={{ fontSize: 9, lineHeight: '18px',

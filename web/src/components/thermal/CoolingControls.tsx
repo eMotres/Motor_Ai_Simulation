@@ -63,7 +63,7 @@ const CoolingControls: React.FC<{ diameterMm?: number }> = ({ diameterMm }) => {
         <HelpTip title={tx('configure.coolingHelp')} />
       </Box>
       <TextField select size="small" fullWidth label={tx('configure.system')} value={sys} onChange={(e) => onSys(e.target.value)}
-        sx={{ mb: 1, '& .MuiSelect-select': { fontSize: 13 } }}>
+        sx={{ mb: 1 }}>
         {['Air', 'Water', 'Water-glycol', 'Oil'].map((o) => (
           <MenuItem key={o} value={o} sx={{ fontSize: 13 }}>{tx(SYS_KEY[o])}</MenuItem>
         ))}

@@ -146,7 +146,7 @@ const Model3DPanel: React.FC<Model3DPanelProps> = ({ only = null }) => {
     <Select size="small" fullWidth value={key} displayEmpty disabled={!models?.length}
       onChange={(e) => { pickedHere.current = true; setKey(String(e.target.value)); setPreparing(false); if (!only) wr(REMEMBER, String(e.target.value)); }}
       renderValue={(v) => (v ? modelLabel(models?.find((m) => modelKey(m) === v) ?? { die: '', config: '' }) : (openMotor ? `${openMotor.die} · ${openMotor.config}` : ''))}
-      sx={{ fontSize: 13 }}>
+>
       {(models ?? []).map((m) => <MenuItem key={modelKey(m)} value={modelKey(m)} sx={{ fontSize: 13 }}>{modelLabel(m)}</MenuItem>)}
     </Select>
   );

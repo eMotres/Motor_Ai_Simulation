@@ -946,7 +946,7 @@ const ComparePanel: React.FC = () => {
               broken (user report).  Wide field, whole name visible. */}
           <TextField value={editName} onChange={e => setEditName(e.target.value)} size="small" autoFocus
             onKeyDown={e => { if (e.key === 'Enter') commitRename(); if (e.key === 'Escape') setEditId(null); }}
-            inputProps={{ style: { fontSize: 12, padding: '2px 6px' } }}
+
             sx={{ width: 'min(380px, 60vw)' }} />
           <IconButton size="small" onClick={commitRename} sx={{ color: '#4ade80', p: 0.25 }}><CheckIcon sx={{ fontSize: 15 }} /></IconButton>
           <IconButton size="small" onClick={() => setEditId(null)} sx={{ color: 'var(--text-3)', p: 0.25 }}><CloseIcon sx={{ fontSize: 15 }} /></IconButton>
@@ -1113,8 +1113,7 @@ const ComparePanel: React.FC = () => {
                   {editId === s.id && (
                     <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.25, mt: 0.5 }}>
                       <TextField value={editName} onChange={e => setEditName(e.target.value)} size="small" autoFocus fullWidth
-                        onKeyDown={e => { if (e.key === 'Enter') commitRename(); if (e.key === 'Escape') setEditId(null); }}
-                        inputProps={{ style: { fontSize: 12, padding: '4px 6px' } }} />
+                        onKeyDown={e => { if (e.key === 'Enter') commitRename(); if (e.key === 'Escape') setEditId(null); }} />
                       <IconButton size="small" onClick={commitRename} sx={{ color: '#4ade80', p: 0.25 }}><CheckIcon sx={{ fontSize: 15 }} /></IconButton>
                       <IconButton size="small" onClick={() => setEditId(null)} sx={{ color: 'var(--text-3)', p: 0.25 }}><CloseIcon sx={{ fontSize: 15 }} /></IconButton>
                     </Box>

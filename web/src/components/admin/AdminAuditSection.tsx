@@ -33,8 +33,7 @@ const AdminAuditSection: React.FC = () => {
         <Typography sx={{ fontSize: 15, fontWeight: 800, color: 'var(--text-0)' }}>Admin audit</Typography>
         <Typography sx={{ fontSize: 11, color: 'var(--text-3)' }}>{shown.length} of {rows.length}</Typography>
         <Box sx={{ flex: 1 }} />
-        <TextField size="small" placeholder="filter" value={filter} onChange={(e) => setFilter(e.target.value)}
-          sx={{ '& input': { fontSize: 12, py: 0.5 } }} />
+        <TextField size="small" placeholder="filter" value={filter} onChange={(e) => setFilter(e.target.value)} />
       </Box>
       <Paper sx={{ ...PANEL, p: 0, overflow: 'auto', maxHeight: 420 }}>
         <Table size="small" stickyHeader sx={{

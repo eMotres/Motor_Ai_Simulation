@@ -81,7 +81,7 @@ export function MotorPicker({ motors, value, onChange }: { motors: MotorEntry[];
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.75 }} data-testid="mission-motor">
       <TextField size="small" label={t('propMissionMotorSearch')} value={query} onChange={(e) => setQuery(e.target.value)} inputProps={{ 'aria-label': t('propMissionMotorSearch') }}
         InputLabelProps={{ sx: { fontSize: 12 } }} />
-      <Select size="small" displayEmpty value={value} onChange={(e) => onChange(String(e.target.value))} sx={{ fontSize: 12 }} inputProps={{ 'aria-label': t('propMissionMotor') }}
+      <Select size="small" displayEmpty value={value} onChange={(e) => onChange(String(e.target.value))} inputProps={{ 'aria-label': t('propMissionMotor') }}
         renderValue={(v) => (v ? (chosen?.name ?? String(v)) : t('propMissionMotorPick'))} MenuProps={{ PaperProps: { sx: { maxHeight: 420 } } }}>
         {groups.length === 0 && <MenuItem disabled sx={{ fontSize: 12 }}>{t('propMissionMotorNone')}</MenuItem>}
         {groups.flatMap((g) => [

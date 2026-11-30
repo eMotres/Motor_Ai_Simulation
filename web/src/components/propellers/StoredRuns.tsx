@@ -43,10 +43,10 @@ export function StoredRunsPanel({ op, onLoad }: { op: string; onLoad: (v: Vector
   return (
     <Panel title={t('propStoredRuns')} tip={t('propStoredRunsTip')}>
       <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', alignItems: 'center', mb: 0.5 }} data-testid="prop-stored-runs">
-        <Select size="small" value={objective} onChange={(e) => setObjective(String(e.target.value))} sx={{ fontSize: 12 }} inputProps={{ 'aria-label': t('propOptObjectives') }}>
+        <Select size="small" value={objective} onChange={(e) => setObjective(String(e.target.value))} inputProps={{ 'aria-label': t('propOptObjectives') }}>
           {OBJ.map((o) => <MenuItem key={o} value={o} sx={{ fontSize: 12 }}>{t(`propOptObj_${o}`)}</MenuItem>)}
         </Select>
-        <Select size="small" value={blades} onChange={(e) => setBlades(String(e.target.value))} sx={{ fontSize: 12 }} renderValue={(v) => `${t('propDesignBlades')}: ${v === 'all' ? t('propRunsAll') : v}`}>
+        <Select size="small" value={blades} onChange={(e) => setBlades(String(e.target.value))} renderValue={(v) => `${t('propDesignBlades')}: ${v === 'all' ? t('propRunsAll') : v}`}>
           {['2', '3', 'all'].map((b) => <MenuItem key={b} value={b} sx={{ fontSize: 12 }}>{b === 'all' ? t('propRunsAll') : b}</MenuItem>)}
         </Select>
         <Button size="small" onClick={refresh}>{t('propRunsRefresh')}</Button>

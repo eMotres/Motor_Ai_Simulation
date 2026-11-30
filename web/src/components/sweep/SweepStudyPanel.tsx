@@ -1254,7 +1254,7 @@ const SweepStudyPanel: React.FC = () => {
         <FormControl size="small" sx={{ minWidth: 150 }}>
           <InputLabel sx={{ fontSize: 12 }}>connect along</InputLabel>
           <Select label="connect along" value={connectBy} onChange={e => setConnectBy(e.target.value as any)}
-            sx={{ fontSize: 12 }}>
+>
             <MenuItem value="current_a" sx={{ fontSize: 12 }}>current (curve per γ)</MenuItem>
             <MenuItem value="gamma_deg" sx={{ fontSize: 12 }}>γ (curve per current)</MenuItem>
           </Select>

@@ -190,7 +190,7 @@ const ProjectModel3D: React.FC<{ projectId: string; motors: ReadonlyArray<{ die:
             </ToggleButtonGroup>}
         <HelpTip title={t(source === 'generated' ? 'project.generatedTip' : 'project.uploadedTip')} />
         {source === 'uploaded' && live.length > 1 && (
-          <Select size="small" value={picked} onChange={(e) => setPicked(String(e.target.value))} sx={{ fontSize: 13, minWidth: 200 }} aria-label={t('project.revision')}>
+          <Select size="small" value={picked} onChange={(e) => setPicked(String(e.target.value))} sx={{ minWidth: 200 }} aria-label={t('project.revision')}>
             {live.map((m) => <MenuItem key={m.id} value={m.id} sx={{ fontSize: 13 }}>{m.revision} · {m.name}</MenuItem>)}
           </Select>
         )}

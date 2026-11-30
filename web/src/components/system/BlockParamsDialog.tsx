@@ -161,7 +161,7 @@ export default function BlockParamsDialog({
                   label={k}
                   value={v}
                   onChange={(e) => setParams((prev) => ({ ...prev, [k]: e.target.value }))}
-                  sx={{ flex: 1, '& .MuiInputBase-root': { fontSize: 13, height: 36 } }}
+                  sx={{ flex: 1 }}
                 />
                 <IconButton size="small" onClick={() => handleRemoveParam(k)} sx={{ color: 'text.secondary', '&:hover': { color: 'error.main' } }}>
                   <DeleteOutlineIcon sx={{ fontSize: 18 }} />
@@ -182,14 +182,14 @@ export default function BlockParamsDialog({
               placeholder="Name"
               value={newKey}
               onChange={(e) => setNewKey(e.target.value)}
-              sx={{ flex: 1, '& .MuiInputBase-root': { fontSize: 12, height: 32 } }}
+              sx={{ flex: 1 }}
             />
             <TextField
               size="small"
               placeholder="Value"
               value={newVal}
               onChange={(e) => setNewVal(e.target.value)}
-              sx={{ flex: 1, '& .MuiInputBase-root': { fontSize: 12, height: 32 } }}
+              sx={{ flex: 1 }}
             />
             <Button size="small" variant="outlined" startIcon={<AddIcon />} onClick={handleAddParam} disabled={!newKey.trim()} sx={{ height: 32, fontSize: 12 }}>
               Add

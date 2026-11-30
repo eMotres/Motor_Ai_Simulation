@@ -400,7 +400,7 @@ export default function CostEstimateWizard({ projectId, language, t, who, onShar
     <StepCard title={t('costEstimate.byIteration')} tip={t('costEstimate.totalTip')} action={<Tooltip title={t('costEstimate.displayCurrencyTip')}><Stack direction="row" spacing={0.75} alignItems="center">
       <Typography component="span" sx={{ fontSize: 12.5, color: 'var(--text-2)', whiteSpace: 'nowrap' }}>{t('costEstimate.displayCurrency')}</Typography>
       <Select size="small" value={estimate.settings.display_currency || defaultDisplayCurrency(lang, schema)} onChange={(e) => changeNow(setDisplayCurrency(estimate, String(e.target.value) === defaultDisplayCurrency(lang, schema) ? null : String(e.target.value)))}
-        inputProps={{ 'aria-label': t('costEstimate.displayCurrency') }} sx={{ minWidth: 96, '& .MuiSelect-select': { py: 0.5 } }}>
+        inputProps={{ 'aria-label': t('costEstimate.displayCurrency') }} sx={{ minWidth: 96 }}>
         {schema.currencies.map((c) => <MenuItem key={c} value={c}>{c}</MenuItem>)}
       </Select>
     </Stack></Tooltip>}>

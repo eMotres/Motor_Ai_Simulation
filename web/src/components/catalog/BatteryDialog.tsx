@@ -204,13 +204,13 @@ const BatteryDialog: React.FC<{
             <TextField size="small" label="Strings (parallel)" value={npar}
               onChange={(e) => { setNpar(e.target.value); setPh(p => ({ ...p, n_parallel: false })); }}
               helperText={ph.n_parallel ? (forceStore ? 'assumed — will be stored' : 'assumed — not saved') : ' '}
-              sx={{ width: 128, '& .MuiFormHelperText-root': { fontSize: 9.5, color: '#f59e0b', mx: 0 } }} />
+              sx={{ width: 128, '& .MuiFormHelperText-root': { color: '#f59e0b', mx: 0 } }} />
           </Tooltip>
           <Tooltip placement="top" title="DC internal resistance PER CELL. The pack's R is NS·r_int/NP and it is what lifts the bus while charging. The pre-filled figure is a datasheet-range placeholder for the chemistry, NOT a measurement of this pack — it also ignores wiring, fuse, connector and shunt resistance, which on a small pack are a real fraction of the cells' own. Replace it with the measured DC-IR.">
             <TextField size="small" label="r_int (mΩ/cell)" value={rint}
               onChange={(e) => { setRint(e.target.value); setPh(p => ({ ...p, r_int_mohm: false })); }}
               helperText={ph.r_int_mohm ? (forceStore ? 'placeholder — will be stored' : 'placeholder — not saved') : ' '}
-              sx={{ width: 128, '& .MuiFormHelperText-root': { fontSize: 9.5, color: '#f59e0b', mx: 0 } }} />
+              sx={{ width: 128, '& .MuiFormHelperText-root': { color: '#f59e0b', mx: 0 } }} />
           </Tooltip>
           <Tooltip placement="top" title="Capacity per string [Ah]. Only used to quote a C-rate — there is no honest guess for it from a voltage spec, so the pre-filled value is a bare placeholder.">
             <TextField size="small" label="Capacity (Ah)" value={cap}
@@ -223,13 +223,13 @@ const BatteryDialog: React.FC<{
                 }
               }}
               helperText={ph.capacity_ah ? (forceStore ? 'placeholder — will be stored' : 'placeholder — not saved') : ' '}
-              sx={{ width: 128, '& .MuiFormHelperText-root': { fontSize: 9.5, color: '#f59e0b', mx: 0 } }} />
+              sx={{ width: 128, '& .MuiFormHelperText-root': { color: '#f59e0b', mx: 0 } }} />
           </Tooltip>
           <Tooltip placement="top" title="Maximum charge current the pack will accept [A]. Defaults to 1 C of the capacity above. The charging card flags a run that exceeds it; it is not enforced on the solve — the machine makes what it makes, and clamping it silently would hide the problem.">
             <TextField size="small" label="I charge max (A)" value={ichg}
               onChange={(e) => { setIchg(e.target.value); setPh(p => ({ ...p, i_charge_max_a: false })); }}
               helperText={ph.i_charge_max_a ? (forceStore ? '1 C — will be stored' : '1 C — not saved') : ' '}
-              sx={{ width: 138, '& .MuiFormHelperText-root': { fontSize: 9.5, color: '#f59e0b', mx: 0 } }} />
+              sx={{ width: 138, '& .MuiFormHelperText-root': { color: '#f59e0b', mx: 0 } }} />
           </Tooltip>
         </Box>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mt: 1 }}>

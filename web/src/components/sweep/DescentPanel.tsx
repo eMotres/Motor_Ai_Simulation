@@ -614,12 +614,12 @@ const DescentPanel: React.FC<{ chartsOnly?: boolean }> = ({ chartsOnly = false }
           <Tooltip title="Descent iterations / CMA-ES generations." placement="top">
             <TextField label="iters" type="number" size="small" value={maxIters}
               onChange={e => setMaxIters(Math.max(1, Math.min(40, Math.round(+e.target.value) || 1)))}
-              inputProps={{ min: 1, max: 40, style: { fontSize: 11, padding: '3px 6px', width: 40 } }}
+              inputProps={{ min: 1, max: 40, style: { width: 40 }}}
               InputLabelProps={{ sx: { fontSize: 10 } }} />
           </Tooltip>
           <Tooltip title="FEM frames per electrical period — from the run settings above (edit them there)." placement="top">
             <TextField label="steps/T" type="number" size="small" value={steps} disabled
-              inputProps={{ style: { fontSize: 11, padding: '3px 6px', width: 40 } }}
+              inputProps={{ style: { width: 40 }}}
               InputLabelProps={{ sx: { fontSize: 10 } }} />
           </Tooltip>
         </Group>
@@ -635,7 +635,7 @@ const DescentPanel: React.FC<{ chartsOnly?: boolean }> = ({ chartsOnly = false }
           <Tooltip title={`Ripple suppression — starting penalty weight λ (ON by default = 25). Adds cost += λ·max(0, ripple% − limit%)/100 against the limit (${rippleMax.toFixed(1)}% from Operating points). With Auto-walk on, the backend ESCALATES λ (×2 per round, up to 16× this start) until ripple falls under the limit, and keeps optimizing while ripple is still over — so this start value only sets how gently it begins: ~25 soft, 100 aggressive. 0 = OFF (ripple only trimmed on the chart, never felt by the optimizer).`} placement="top">
             <TextField label="ripple λ" type="number" size="small" value={rippleLam}
               onChange={e => updRippleLam(+e.target.value)}
-              inputProps={{ min: 0, step: 5, style: { fontSize: 11, padding: '3px 6px', width: 44 } }}
+              inputProps={{ min: 0, step: 5, style: { width: 44 }}}
               InputLabelProps={{ sx: { fontSize: 10 } }}
               sx={rippleLam > 0 ? { '& .MuiOutlinedInput-notchedOutline': { borderColor: '#f59e0b' } } : undefined} />
           </Tooltip>
@@ -648,14 +648,14 @@ const DescentPanel: React.FC<{ chartsOnly?: boolean }> = ({ chartsOnly = false }
               <TextField label="ripple ≤ %" type="number" size="small"
                 value={+((sweepConfig.rippleThreshold ?? 0) * 100).toFixed(2)}
                 onChange={e => updateRippleThreshold(Math.max(0, (+e.target.value || 0)) / 100)}
-                inputProps={{ min: 0, step: 0.5, style: { fontSize: 11, padding: '3px 6px', width: 44 } }}
+                inputProps={{ min: 0, step: 0.5, style: { width: 44 }}}
                 InputLabelProps={{ sx: { fontSize: 10 } }} />
             </Tooltip>
           )}
           <Tooltip title={`Voltage-quality gate for sinusoidal FOC drives: line-to-line THD of the phase voltage (non-triplen harmonics 5/7/11/13… — triplens cancel in wye and are excluded). λ > 0 adds cost += λ·max(0, THD_LL% − limit%)/100, steering the optimizer toward a sinusoidal back-EMF: ~25 = soft, 100 = hard wall. 0 = report only. CIANO-S target: THD_LL < 5%.`} placement="top">
             <TextField label="THD λ" type="number" size="small" value={thdLam}
               onChange={e => updThdLam(+e.target.value)}
-              inputProps={{ min: 0, step: 5, style: { fontSize: 11, padding: '3px 6px', width: 44 } }}
+              inputProps={{ min: 0, step: 5, style: { width: 44 }}}
               InputLabelProps={{ sx: { fontSize: 10 } }}
               sx={thdLam > 0 ? { '& .MuiOutlinedInput-notchedOutline': { borderColor: '#22d3ee' } } : undefined} />
           </Tooltip>
@@ -663,7 +663,7 @@ const DescentPanel: React.FC<{ chartsOnly?: boolean }> = ({ chartsOnly = false }
             <Tooltip title="THD_LL limit [%] the penalty enforces." placement="top">
               <TextField label="THD ≤ %" type="number" size="small" value={thdMax}
                 onChange={e => updThdMax(+e.target.value)}
-                inputProps={{ min: 0, step: 0.5, style: { fontSize: 11, padding: '3px 6px', width: 44 } }}
+                inputProps={{ min: 0, step: 0.5, style: { width: 44 }}}
                 InputLabelProps={{ sx: { fontSize: 10 } }} />
             </Tooltip>
           )}
@@ -672,7 +672,7 @@ const DescentPanel: React.FC<{ chartsOnly?: boolean }> = ({ chartsOnly = false }
               <Tooltip title="The 2nd baseline sim runs at I·(1+this%). Larger = a longer baseline arm (steadier slope) but a bigger efficiency drop to span. 10% is a good default." placement="top">
                 <TextField label="+% I" type="number" size="small" value={currentBump}
                   onChange={e => setCurrentBump(Math.max(1, Math.min(50, Math.round(+e.target.value) || 10)))}
-                  inputProps={{ min: 1, max: 50, style: { fontSize: 11, padding: '3px 6px', width: 44 } }}
+                  inputProps={{ min: 1, max: 50, style: { width: 44 }}}
                   InputLabelProps={{ sx: { fontSize: 10 } }} />
               </Tooltip>
               <Tooltip title="Run the 2 baseline sims now (at I and +X% I) and draw the current-only line on the chart below — see the reference before launching the full optimization." placement="top">
@@ -692,13 +692,13 @@ const DescentPanel: React.FC<{ chartsOnly?: boolean }> = ({ chartsOnly = false }
               <Tooltip title="Efficiency weight (exponent on eff/eff₀)." placement="top">
                 <TextField label="w·eff" type="number" size="small" value={wEff}
                   onChange={e => setWEff(Math.max(0, +e.target.value || 0))}
-                  inputProps={{ min: 0, step: 0.5, style: { fontSize: 11, padding: '3px 6px', width: 40 } }}
+                  inputProps={{ min: 0, step: 0.5, style: { width: 40 }}}
                   InputLabelProps={{ sx: { fontSize: 10 } }} />
               </Tooltip>
               <Tooltip title="Torque-density weight (exponent on td/td₀). 0 = ignore mass." placement="top">
                 <TextField label="w·Nm/kg" type="number" size="small" value={wTd}
                   onChange={e => setWTd(Math.max(0, +e.target.value || 0))}
-                  inputProps={{ min: 0, step: 0.5, style: { fontSize: 11, padding: '3px 6px', width: 44 } }}
+                  inputProps={{ min: 0, step: 0.5, style: { width: 44 }}}
                   InputLabelProps={{ sx: { fontSize: 10 } }} />
               </Tooltip>
             </>
@@ -721,7 +721,7 @@ const DescentPanel: React.FC<{ chartsOnly?: boolean }> = ({ chartsOnly = false }
           {autoWalk && (
             <TextField label="max rounds" type="number" size="small" value={maxRounds}
               onChange={(e) => setMaxRounds(Math.max(1, Math.min(20, Number(e.target.value) || 1)))}
-              sx={{ width: 88 }} inputProps={{ min: 1, max: 20, style: { fontSize: 11 } }}
+              sx={{ width: 88 }} inputProps={{ min: 1, max: 20, }}
               InputLabelProps={{ style: { fontSize: 10 } }} />
           )}
         </Group>
@@ -991,11 +991,11 @@ const DescentPanel: React.FC<{ chartsOnly?: boolean }> = ({ chartsOnly = false }
                 <>
                   <TextField label="Y min" type="number" size="small" value={yMin}
                     onChange={e => setYMin(Math.min(yMax - 0.5, +e.target.value || 0))}
-                    sx={{ width: 62 }} inputProps={{ step: 0.5, style: { fontSize: 10, padding: '2px 4px' } }}
+                    sx={{ width: 62 }} inputProps={{ step: 0.5, }}
                     InputLabelProps={{ sx: { fontSize: 9 } }} />
                   <TextField label="Y max" type="number" size="small" value={yMax}
                     onChange={e => setYMax(Math.max(yMin + 0.5, +e.target.value || 100))}
-                    sx={{ width: 62 }} inputProps={{ step: 0.5, style: { fontSize: 10, padding: '2px 4px' } }}
+                    sx={{ width: 62 }} inputProps={{ step: 0.5, }}
                     InputLabelProps={{ sx: { fontSize: 9 } }} />
                 </>
               )}

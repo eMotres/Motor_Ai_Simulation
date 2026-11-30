@@ -155,7 +155,7 @@ export default function MissionPage() {
               <MField label={t('propMissionRotors')} tip={t('propMissionRotorsTip')} value={form.rotors} onChange={(v) => set('rotors', v)} width={80} error={fe('rotors')} />
               <MField label={t('propMissionBoardCap')} tip={t('propMissionBoardCapTip')} value={form.boardCap} onChange={(v) => set('boardCap', v)} width={140} error={fe('boardCap')} />
               {motor?.drives && motor.drives.length > 1 && (
-                <Select size="small" value={form.drive} onChange={(e) => set('drive', String(e.target.value))} sx={{ fontSize: 12 }} renderValue={(v) => `${t('propMissionDrive')}: ${v}`}>
+                <Select size="small" value={form.drive} onChange={(e) => set('drive', String(e.target.value))} renderValue={(v) => `${t('propMissionDrive')}: ${v}`}>
                   {motor.drives.map((d) => <MenuItem key={d} value={d} sx={{ fontSize: 12 }}>{d}</MenuItem>)}
                 </Select>
               )}
@@ -163,7 +163,7 @@ export default function MissionPage() {
           </Panel>
           <Panel title={t('propMissionKv')} tip={t('propMissionKvTip')}>
             <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', alignItems: 'flex-start' }}>
-              <Select size="small" value={form.kvMode} onChange={(e) => set('kvMode', e.target.value as MissionForm['kvMode'])} sx={{ fontSize: 12 }} renderValue={(v) => t(`propMissionKvMode_${v}`)}>
+              <Select size="small" value={form.kvMode} onChange={(e) => set('kvMode', e.target.value as MissionForm['kvMode'])} renderValue={(v) => t(`propMissionKvMode_${v}`)}>
                 {['free', 'as_built'].map((m) => <MenuItem key={m} value={m} sx={{ fontSize: 12 }}>{t(`propMissionKvMode_${m}`)}</MenuItem>)}
               </Select>
               <MField label={t('propMissionHeadroom')} tip={t('propMissionHeadroomTip')} value={form.headroom} onChange={(v) => set('headroom', v)} width={130} error={fe('headroom')} />
@@ -182,7 +182,7 @@ export default function MissionPage() {
           </Panel>
           <Panel title={t('propMissionBattery')} tip={t('propMissionBatteryTip')}>
             <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', alignItems: 'flex-start' }}>
-              <Select size="small" value={form.chemistry} onChange={(e) => set('chemistry', String(e.target.value))} sx={{ fontSize: 12 }} renderValue={(v) => opts.batteries[String(v)]?.label ?? String(v)}>
+              <Select size="small" value={form.chemistry} onChange={(e) => set('chemistry', String(e.target.value))} renderValue={(v) => opts.batteries[String(v)]?.label ?? String(v)}>
                 {Object.entries(opts.batteries).map(([k, b]) => <MenuItem key={k} value={k} sx={{ fontSize: 12 }}>{b.label}</MenuItem>)}
               </Select>
               <MField label={t('propMissionCells')} tip={t('propMissionCellsTip')} value={form.cells} onChange={(v) => set('cells', v)} width={80} error={fe('cells')} />
@@ -216,7 +216,7 @@ export default function MissionPage() {
               <MField label={t('propMissionTwCont')} tip={t('propMissionTwContTip')} value={form.twCont} onChange={(v) => set('twCont', v)} width={110} error={fe('twCont')} />
               <MField label={t('propMissionTwPeak')} tip={t('propMissionTwPeakTip')} value={form.twPeak} onChange={(v) => set('twPeak', v)} width={110} error={fe('twPeak')} />
               <MField label={t('propMissionTipMach')} value={form.tipMach} onChange={(v) => set('tipMach', v)} width={110} error={fe('tipMach')} />
-              <Select size="small" value={form.enduranceMode} onChange={(e) => set('enduranceMode', e.target.value as MissionForm['enduranceMode'])} sx={{ fontSize: 12 }}
+              <Select size="small" value={form.enduranceMode} onChange={(e) => set('enduranceMode', e.target.value as MissionForm['enduranceMode'])}
                 renderValue={(v) => `${t('propMissionEnduranceMode')}: ${t(`propMissionEnd_${v}`)}`}>
                 {['hover', 'best_speed'].map((m) => <MenuItem key={m} value={m} sx={{ fontSize: 12 }}>{t(`propMissionEnd_${m}`)}</MenuItem>)}
               </Select>
@@ -246,7 +246,7 @@ export default function MissionPage() {
           </Panel>
           <Panel title={t('propMissionObjective')} tip={t('propMissionObjectiveTip')}>
             <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
-              <Select size="small" value={form.objective} onChange={(e) => set('objective', e.target.value as MissionForm['objective'])} sx={{ fontSize: 12, minWidth: 220 }}
+              <Select size="small" value={form.objective} onChange={(e) => set('objective', e.target.value as MissionForm['objective'])} sx={{ minWidth: 220 }}
                 renderValue={(v) => t(`propMissionObj_${v}`)} inputProps={{ 'aria-label': t('propMissionObjective') }}>
                 {OBJECTIVES.map((o) => <MenuItem key={o} value={o} sx={{ fontSize: 12 }}>{t(`propMissionObj_${o}`)}</MenuItem>)}
               </Select>

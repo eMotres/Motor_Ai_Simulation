@@ -50,10 +50,9 @@ export function OrderMotorButton({ projectId, motor, canOrder, t, lang }: {
         <DialogContent>
           <Stack spacing={1.5} sx={{ pt: 0.5 }}>
             <TextField autoFocus size="small" type="number" label={t('order.quantity')} value={quantity} disabled={busy}
-              onChange={(e) => setQuantity(e.target.value)} error={qty == null} inputProps={{ min: 1, step: 1, inputMode: 'numeric', 'data-testid': 'order-quantity' }}
-              sx={{ '& input': { fontSize: 16, minHeight: 28 } }} />
+              onChange={(e) => setQuantity(e.target.value)} error={qty == null} inputProps={{ min: 1, step: 1, inputMode: 'numeric', 'data-testid': 'order-quantity' }} />
             <TextField size="small" multiline minRows={3} label={t('order.note')} value={note} disabled={busy}
-              onChange={(e) => setNote(e.target.value.slice(0, 2000))} inputProps={{ 'data-testid': 'order-note' }} sx={{ '& textarea': { fontSize: 16 } }} />
+              onChange={(e) => setNote(e.target.value.slice(0, 2000))} inputProps={{ 'data-testid': 'order-note' }} />
             <Typography sx={{ fontSize: 12.5, color: 'var(--text-2)' }}>{t('order.contact')}</Typography>
             {error && <Alert severity="error">{error}</Alert>}
           </Stack>

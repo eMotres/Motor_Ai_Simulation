@@ -2291,13 +2291,13 @@ const TransientCharts: React.FC<Props> = ({ gamma_deg = 0, I_phase_rms = 85, onS
               <TextField size="small" label="C_dc (µF)" type="number" value={cdcUF}
                 placeholder={String(vdcRows.typUF)}
                 onChange={(e) => setCdcUF(e.target.value)}
-                inputProps={{ min: 0, step: 10, style: { fontSize: 11, padding: '2px 6px', width: 64 } }}
+                inputProps={{ min: 0, step: 10, style: { width: 64 }}}
                 InputLabelProps={{ sx: { fontSize: 10 } }}
                 sx={{ ml: 1, '& .MuiOutlinedInput-notchedOutline': { borderColor: 'var(--line)' } }}/>
               <TextField size="small" label="L cable (µH)" type="number" value={lcUH}
                 placeholder={String(TYPICAL_L_UH)}
                 onChange={(e) => setLcUH(e.target.value)}
-                inputProps={{ min: 0, step: 0.5, style: { fontSize: 11, padding: '2px 6px', width: 56 } }}
+                inputProps={{ min: 0, step: 0.5, style: { width: 56 }}}
                 InputLabelProps={{ sx: { fontSize: 10 } }}
                 sx={{ ml: 0.5, '& .MuiOutlinedInput-notchedOutline': { borderColor: 'var(--line)' } }}/>
             </Typography>

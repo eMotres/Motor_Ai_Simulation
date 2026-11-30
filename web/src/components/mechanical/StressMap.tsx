@@ -117,7 +117,7 @@ const StressMap: React.FC<Props> = ({
       {!single && (
         <Tooltip title={'Which load case to read. Every quantity below is that case\'s field.'}>
           <Select size="small" value={caseName} onChange={(e) => onCase(e.target.value as CaseName)}
-            sx={{ fontSize: 12, height: 30 }}>
+>
             {cases.map((cn) => (
               <MenuItem key={cn} value={cn} sx={{ fontSize: 12 }}>
                 {`${cn} · ${Math.round(res.cases[cn].rpm).toLocaleString()} rpm`}
@@ -130,7 +130,7 @@ const StressMap: React.FC<Props> = ({
         <Tooltip title="Deformation is microns on a 100 mm part — at true scale the deformed shape is pixel-identical to the original, so it is drawn exaggerated. 'auto' sizes the factor so the largest displacement reads as 5 % of the rotor radius; type a number to fix it. The dashed outline is always the undeformed metal.">
           <TextField label="deform ×" size="small" value={exagg}
             onChange={(e) => onExagg(e.target.value)} sx={{ width: 90 }}
-            inputProps={{ style: { fontSize: 12 } }} InputLabelProps={{ style: { fontSize: 12 } }} />
+ InputLabelProps={{ style: { fontSize: 12 } }} />
         </Tooltip>
       )}
       <Tooltip title="Overlay the contact state on the map: green where the surfaces are still pressed together, red where they have opened, amber where the facet is partly open.">
@@ -146,10 +146,10 @@ const StressMap: React.FC<Props> = ({
             <Typography sx={lbl}>SF bands</Typography>
             <TextField label="low" size="small" value={sfLow} placeholder="auto"
               onChange={(e) => onSfLow(e.target.value)} sx={{ width: 72 }}
-              inputProps={{ style: { fontSize: 12 } }} InputLabelProps={{ style: { fontSize: 12 } }} />
+ InputLabelProps={{ style: { fontSize: 12 } }} />
             <TextField label="high" size="small" value={sfHigh} placeholder="auto"
               onChange={(e) => onSfHigh(e.target.value)} sx={{ width: 72 }}
-              inputProps={{ style: { fontSize: 12 } }} InputLabelProps={{ style: { fontSize: 12 } }} />
+ InputLabelProps={{ style: { fontSize: 12 } }} />
           </Box>
         </Tooltip>
       )}

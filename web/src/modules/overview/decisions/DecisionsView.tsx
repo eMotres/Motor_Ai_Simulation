@@ -103,7 +103,7 @@ const DecisionsView: React.FC<Props> = ({ projects, onChanged }) => {
         {sub === 'queue' && (
           <>
             <Select size="small" displayEmpty value={filters.project} onChange={(e) => { setFilters({ ...filters, project: String(e.target.value) }); setIndex(0); }}
-              inputProps={{ 'aria-label': t('ownerQueue.project') }} sx={{ fontSize: 12, minWidth: 150 }}>
+              inputProps={{ 'aria-label': t('ownerQueue.project') }} sx={{ minWidth: 150 }}>
               <MenuItem value="">{t('ownerQueue.allProjects')}</MenuItem>
               {hasUnassigned(open) && <MenuItem value={NO_PROJECT}>{t('ownerQueue.noProject')}</MenuItem>}
               {projectChoices(open).map((p) => <MenuItem key={p} value={p}>{title(p) || p}</MenuItem>)}
@@ -118,7 +118,7 @@ const DecisionsView: React.FC<Props> = ({ projects, onChanged }) => {
         {sub === 'history' && (
           <>
             <TextField size="small" label={t('ownerQueue.search')} value={q} onChange={(e) => setQ(e.target.value)} inputProps={{ 'data-testid': 'oq-search' }} />
-            <Select size="small" displayEmpty value={histProject} onChange={(e) => setHistProject(String(e.target.value))} inputProps={{ 'aria-label': t('ownerQueue.project') }} sx={{ fontSize: 12, minWidth: 150 }}>
+            <Select size="small" displayEmpty value={histProject} onChange={(e) => setHistProject(String(e.target.value))} inputProps={{ 'aria-label': t('ownerQueue.project') }} sx={{ minWidth: 150 }}>
               <MenuItem value="">{t('ownerQueue.allProjects')}</MenuItem>
               {Object.keys(projects).map((p) => <MenuItem key={p} value={p}>{projects[p].title}</MenuItem>)}
             </Select>

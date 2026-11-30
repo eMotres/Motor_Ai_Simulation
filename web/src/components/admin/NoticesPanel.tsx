@@ -21,7 +21,7 @@ const RolePick: React.FC<{ value: string[]; onChange: (v: string[]) => void }> =
   <Select multiple size="small" displayEmpty value={value}
     onChange={(e) => onChange(typeof e.target.value === 'string' ? e.target.value.split(',') : e.target.value)}
     renderValue={(v) => ((v as string[]).length ? (v as string[]).join(', ') : 'all roles')}
-    sx={{ fontSize: 12.5, minWidth: 140 }}>
+    sx={{ minWidth: 140 }}>
     {ROLES.map((t) => <MenuItem key={t} value={t} sx={{ fontSize: 12.5 }}>{t}</MenuItem>)}
   </Select>
 );
@@ -48,7 +48,7 @@ const NoticesPanel: React.FC = () => {
       <Box sx={{ display: 'flex', gap: 1, mb: 1, flexWrap: 'wrap' }}>
         <TextField size="small" label="Title" value={n.title} onChange={(e) => setN({ ...n, title: e.target.value })}
           inputProps={{ maxLength: 140 }} sx={{ flex: 2, minWidth: 220 }} />
-        <Select size="small" value={n.level} onChange={(e) => setN({ ...n, level: e.target.value })} sx={{ fontSize: 12.5 }}>
+        <Select size="small" value={n.level} onChange={(e) => setN({ ...n, level: e.target.value })}>
           {['info', 'warning', 'important'].map((l) => <MenuItem key={l} value={l} sx={{ fontSize: 12.5 }}>{l}</MenuItem>)}
         </Select>
         <RolePick value={n.roles} onChange={(roles) => setN({ ...n, roles })} />

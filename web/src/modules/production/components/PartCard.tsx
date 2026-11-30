@@ -428,7 +428,7 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
                 const num = val === '' ? null : Number(val);
                 onCostChange(part.id, num !== null && !isNaN(num) ? num : null, currency, note);
               }}
-              sx={{ width: 140, '& .MuiInputBase-input': { fontSize: 12.5 } }}
+              sx={{ width: 140 }}
             />
             <TextField
               select
@@ -436,7 +436,7 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
               label={t('bom.currency')}
               value={currency}
               onChange={(e) => onCostChange(part.id, unitPrice, e.target.value, note)}
-              sx={{ width: 90, '& .MuiInputBase-input': { fontSize: 12 } }}
+              sx={{ width: 90 }}
             >
               <MenuItem value="CNY">CNY</MenuItem>
               <MenuItem value="USD">USD</MenuItem>
@@ -448,7 +448,7 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
               value={note}
               placeholder="e.g. includes fasteners"
               onChange={(e) => onCostChange(part.id, unitPrice, currency, e.target.value)}
-              sx={{ flex: 1, minWidth: 160, '& .MuiInputBase-input': { fontSize: 12 } }}
+              sx={{ flex: 1, minWidth: 160 }}
             />
             {unitPrice !== null && (
               <Typography sx={{ fontSize: 12, color: 'var(--text-2)' }}>
@@ -513,7 +513,7 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
             value={procSupplier}
             disabled={!canProcure}
             onChange={(e) => setProcSupplier(e.target.value)}
-            sx={{ flex: 1.5, minWidth: 160, '& .MuiInputBase-input': { fontSize: 12.5 } }}
+            sx={{ flex: 1.5, minWidth: 160 }}
             placeholder="e.g. Baosteel / Guangdong Magnet"
           />
           <TextField
@@ -522,7 +522,7 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
             value={procPo}
             disabled={!canProcure}
             onChange={(e) => setProcPo(e.target.value)}
-            sx={{ flex: 1, minWidth: 130, '& .MuiInputBase-input': { fontSize: 12.5 } }}
+            sx={{ flex: 1, minWidth: 130 }}
             placeholder="e.g. PO-2026-088"
           />
           <TextField
@@ -532,7 +532,7 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
             value={procLeadDays}
             disabled={!canProcure}
             onChange={(e) => setProcLeadDays(e.target.value)}
-            sx={{ width: 120, '& .MuiInputBase-input': { fontSize: 12.5 } }}
+            sx={{ width: 120 }}
           />
           <TextField
             size="small"
@@ -542,7 +542,7 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
             disabled={!canProcure}
             onChange={(e) => setProcQtyOrdered(e.target.value)}
             placeholder={String((part.qty_per_motor || 1) * orderQuantity)}
-            sx={{ width: 150, '& .MuiInputBase-input': { fontSize: 12.5 } }}
+            sx={{ width: 150 }}
           />
         </Box>
 
@@ -555,7 +555,7 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
             value={procOrderedOn}
             disabled={!canProcure}
             onChange={(e) => setProcOrderedOn(e.target.value)}
-            sx={{ width: 140, '& .MuiInputBase-input': { fontSize: 12 } }}
+            sx={{ width: 140 }}
           />
           <TextField
             size="small"
@@ -565,7 +565,7 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
             value={procConfirmedOn}
             disabled={!canProcure}
             onChange={(e) => setProcConfirmedOn(e.target.value)}
-            sx={{ width: 150, '& .MuiInputBase-input': { fontSize: 12 } }}
+            sx={{ width: 150 }}
           />
           <TextField
             size="small"
@@ -574,7 +574,7 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
             value={procurementLine?.received_on ? formatReceiptTime(procurementLine.received_on) : ''}
             disabled
             placeholder={t('procurement.receivedPending', 'Empty until complete')}
-            sx={{ width: 175, '& .MuiInputBase-input': { fontSize: 12, color: procurementLine?.received_on ? '#10b981' : undefined } }}
+            sx={{ width: 175, '& .MuiInputBase-input': { color: procurementLine?.received_on ? '#10b981' : undefined } }}
           />
           <TextField
             size="small"
@@ -583,7 +583,7 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
             disabled={!canProcure}
             onChange={(e) => setProcNote(e.target.value)}
             placeholder="e.g. Includes express air freight"
-            sx={{ flex: 1, minWidth: 180, '& .MuiInputBase-input': { fontSize: 12 } }}
+            sx={{ flex: 1, minWidth: 180 }}
           />
         </Box>
 
@@ -674,7 +674,7 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
                 label={t('procurement.rcptTimestamp', 'Date & Time')}
                 value={rcptTime}
                 onChange={(e) => setRcptTime(e.target.value)}
-                sx={{ width: 195, '& .MuiInputBase-input': { fontSize: 12 } }}
+                sx={{ width: 195 }}
               />
               <TextField
                 size="small"
@@ -685,7 +685,7 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
                   setRcptQty(e.target.value);
                   if (!rcptAccepted) setRcptAccepted(e.target.value);
                 }}
-                sx={{ width: 100, '& .MuiInputBase-input': { fontSize: 12 } }}
+                sx={{ width: 100 }}
               />
               <TextField
                 size="small"
@@ -693,7 +693,7 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
                 label={t('procurement.rcptAccepted', 'Accepted')}
                 value={rcptAccepted}
                 onChange={(e) => setRcptAccepted(e.target.value)}
-                sx={{ width: 100, '& .MuiInputBase-input': { fontSize: 12 } }}
+                sx={{ width: 100 }}
               />
               <TextField
                 size="small"
@@ -701,7 +701,7 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
                 label={t('procurement.rcptRejected', 'Rejected')}
                 value={rcptRejected}
                 onChange={(e) => setRcptRejected(e.target.value)}
-                sx={{ width: 100, '& .MuiInputBase-input': { fontSize: 12 } }}
+                sx={{ width: 100 }}
               />
               <TextField
                 size="small"
@@ -709,7 +709,7 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
                 value={rcptInspector}
                 onChange={(e) => setRcptInspector(e.target.value)}
                 placeholder="QC Inspector"
-                sx={{ width: 130, '& .MuiInputBase-input': { fontSize: 12 } }}
+                sx={{ width: 130 }}
               />
               <TextField
                 size="small"
@@ -717,7 +717,7 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
                 value={rcptNote}
                 onChange={(e) => setRcptNote(e.target.value)}
                 placeholder="Pass / Scratches noted"
-                sx={{ flex: 1, minWidth: 160, '& .MuiInputBase-input': { fontSize: 12 } }}
+                sx={{ flex: 1, minWidth: 160 }}
               />
             </Box>
             <Box sx={{ display: 'flex', gap: 1, justifyContent: 'flex-end', mt: 0.5 }}>

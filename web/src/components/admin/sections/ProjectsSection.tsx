@@ -101,7 +101,7 @@ const ProjectsSection: React.FC = () => {
       {notice && <Typography sx={{ fontSize: 11, color: notice.startsWith('✓') ? '#34d399' : '#f87171' }}>{notice}</Typography>}
       <Box sx={{ flex: 1 }} />
       <TextField size="small" placeholder={t('projects.search')} value={search} onChange={(e) => setSearch(e.target.value)} />
-      <TextField select size="small" value={regionFilter} onChange={(e) => setRegionFilter(e.target.value as RegionFilter)} inputProps={{ 'aria-label': t('regions.region') }} sx={{ minWidth: 110, '& .MuiInputBase-input': { fontSize: 12, py: 0.6 } }}><MenuItem value="all" sx={{ fontSize: 12 }}>{t('regions.allRegions')}</MenuItem>{REGIONS.map((r) => <MenuItem key={r} value={r} sx={{ fontSize: 12 }}>{regionLabel(r)}</MenuItem>)}</TextField>
+      <TextField select size="small" value={regionFilter} onChange={(e) => setRegionFilter(e.target.value as RegionFilter)} inputProps={{ 'aria-label': t('regions.region') }} sx={{ minWidth: 110 }}><MenuItem value="all" sx={{ fontSize: 12 }}>{t('regions.allRegions')}</MenuItem>{REGIONS.map((r) => <MenuItem key={r} value={r} sx={{ fontSize: 12 }}>{regionLabel(r)}</MenuItem>)}</TextField>
       <Button size="small" startIcon={<RefreshIcon />} onClick={() => void load()} disabled={loading} sx={{ textTransform: 'none' }}>{t('projects.refresh')}</Button>
       <Button size="small" variant="contained" onClick={() => setCreateOpen(true)} sx={{ textTransform: 'none' }}>{t('projects.create')}</Button>
     </Box>
@@ -191,7 +191,6 @@ const ProjectDrawer: React.FC<{ project: ProjectRow; users: RegistryUser[]; onCl
           </Tooltip>
           {live ? <>
             <Tooltip title={td('motorStatus.tip')}><TextField select size="small" value={m.status === 'trial' ? 'trial' : 'current'} disabled={busy} aria-label={td('motorStatus.label')}
-              sx={{ '& .MuiSelect-select': { py: 0.3, fontSize: 11 } }}
               onChange={async (e) => { const status = e.target.value as 'current' | 'trial'; await act('/api/projects/' + enc(project.id) + '/motors/status', 'PATCH', { die: motorDie, config: m.config, status }, td('motorStatus.updated')); }}>{['current', 'trial'].map((status) => <MenuItem key={status} value={status}>{td(`motorStatus.${status}`)}</MenuItem>)}</TextField></Tooltip>
             <Tooltip title={m.recommended ? `${td('recommended.tip')} ${flagWho(m.recommended)}` : td('recommended.setTip')}><span><IconButton size="small" disabled={busy} aria-label={td('recommended.label')} aria-pressed={!!m.recommended}
               onClick={() => void flag('recommended', !m.recommended)} sx={{ color: m.recommended ? '#f59e0b' : 'var(--text-4)' }}>{m.recommended ? <StarIcon sx={{ fontSize: 17 }} /> : <StarBorderIcon sx={{ fontSize: 17 }} />}</IconButton></span></Tooltip>

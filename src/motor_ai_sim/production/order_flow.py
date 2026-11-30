@@ -233,14 +233,18 @@ def _prune_prices(die: str, config: str, order_id: str, keep: set) -> None:
 
 
 def set_prices(die: str, config: str, order_id: str, who: str, body: Any, source: str = "typed", doc_id: str = "") -> dict:
-    """``{"lines": {part_id: {"unit_price", "currency"}}}`` typed in.  A price is a number above 0 with a currency of the cost sheet."""
+    """``{"lines": {part_id: {"unit_price", "currency"}}, "reason"?}`` typed in.  A price is a number above 0 with a currency of the cost sheet.  Every CHANGE is
+    recorded on the price (``history``: who, when, old -> new, source, reason); once the order is placed (ordered / paid) a typed change needs a ``reason``
+    (422 ``reason_required``).  Writing the same price again changes nothing and records nothing."""
     order = _find(die, config, order_id)
     if order["status"] == "cancelled":
         raise O.OrderError("cancelled", "A cancelled order cannot get prices.", status=409)
     lines = (body or {}).get("lines") if isinstance(body, dict) else None
     if not isinstance(lines, dict) or not lines:
         raise O.OrderError("bad_form", "lines: {part_id: {unit_price, currency}} expected.")
+    reason = " ".join(str((body or {}).get("reason") or "").split())[:300] if isinstance(body, dict) else ""
     have = {ln["part_id"] for ln in order["lines"]}
+    prev = prices_of(die, config, order_id)
     clean = {}
     for pid, v in lines.items():
         if pid not in have or not isinstance(v, dict):
@@ -253,11 +257,21 @@ def set_prices(die: str, config: str, order_id: str, who: str, body: Any, source
         currency = str(v.get("currency") or "").strip().upper()
         if currency not in models.CURRENCIES:
             raise O.OrderError("bad_currency", "The currency is one of %s." % ", ".join(models.CURRENCIES))
-        clean[pid] = {"unit_price": float(price), "currency": currency, "source": source, "doc_id": doc_id or None, "by": who, "at": models._now()}
+        old = prev.get(pid) or {}
+        if old.get("unit_price") == float(price) and old.get("currency") == currency:
+            continue                                                      # the same price again: nothing changes, nothing is recorded
+        stamp = models._now()
+        entry = {"at": stamp, "by": who, "old": ({"unit_price": old.get("unit_price"), "currency": old.get("currency")} if old else None),
+                 "new": {"unit_price": float(price), "currency": currency}, "source": source, "reason": reason or ("from invoice" if source == "invoice" else "")}
+        clean[pid] = {"unit_price": float(price), "currency": currency, "source": source, "doc_id": doc_id or None, "by": who, "at": stamp,
+                      "history": [*(old.get("history") or []), entry]}
+    if clean and order["status"] != "draft" and source != "invoice" and not reason:
+        raise O.OrderError("reason_required", "The order is placed: say why its price changes.", status=422)
 
     def put(d):
         d.setdefault("orders", {}).setdefault(order_id, {}).update(clean)
-    store.mutate_file(die, config, PRICES_FILE, put)
+    if clean:
+        store.mutate_file(die, config, PRICES_FILE, put)
     return prices_of(die, config, order_id)
 
 
@@ -276,6 +290,59 @@ def prices_from_invoice(die: str, config: str, order_id: str, who: str, doc_id: 
     if not lines:
         raise O.OrderError("no_proposal", "The invoice has no price for the parts of this order.")
     return set_prices(die, config, order_id, who, {"lines": lines}, source="invoice", doc_id=doc_id)
+
+
+# ── apply the order's prices to the BOM ───────────────────────────────────────
+
+def apply_prices_to_bom(die: str, config: str, order_id: str, who: str, body: Any, dry_run: bool = False) -> dict:
+    """The explicit *Apply prices to the BOM* of a user with the price right: writes the BOM cost of each chosen line of the order (``parts``, default all with a
+    price) through ``costs_write.apply_piece_price`` - the same code as the invoice confirm: the motor list stores piece price x quantity per motor, the tooling list
+    the piece price - and stamps each row with ``price_source`` naming this order.  ``dry_run`` lists old -> new and writes nothing.  A part the BOM does not
+    list, or one with no quantity per motor on the motor list, is reported and not written."""
+    from motor_ai_sim.production import costs_write
+    order = _find(die, config, order_id)
+    if order["status"] == "cancelled":
+        raise O.OrderError("cancelled", "A cancelled order cannot be applied to the BOM.", status=409)
+    tooling = bool(order.get("list"))
+    prices = prices_of(die, config, order_id)
+    wanted = (body or {}).get("parts") if isinstance(body, dict) else None
+    if wanted is not None:
+        if not isinstance(wanted, list) or not wanted or any(not isinstance(x, str) for x in wanted):
+            raise O.OrderError("bad_form", "parts: a non-empty list of part ids, or leave it out for every priced line.")
+        unknown = [x for x in wanted if x not in prices]
+        if unknown:
+            raise O.OrderError("no_price", "These parts have no price in this order: %s." % ", ".join(unknown), status=422)
+    chosen = [pid for pid in (wanted if wanted is not None else [ln["part_id"] for ln in order["lines"]]) if pid in prices]
+    if not chosen:
+        raise O.OrderError("no_price", "The order has no price to apply.", status=422)
+    bom_rows = (store.load_file(die, config, "bom_tooling.json" if tooling else "bom.json") or {}).get("rows", [])
+    qty = {str(r.get("part_id")): max(0, int(r.get("qty_per_motor") or 0)) for r in bom_rows if isinstance(r, dict)}
+    cost_rows = {r.get("part_id"): r for r in (store.load_file(die, config, costs_write.cost_file(tooling)) or {}).get("rows", []) if isinstance(r, dict)}
+    items, plan, skipped, unchanged = [], [], [], []
+    for pid in chosen:
+        p = prices[pid]
+        if pid not in qty:
+            skipped.append({"part_id": pid, "why": "not_in_bom"})
+            continue
+        stored = costs_write.stored_price(p["unit_price"], qty[pid], tooling)
+        if stored is None:
+            skipped.append({"part_id": pid, "why": "no_quantity_per_motor"})
+            continue
+        cur = cost_rows.get(pid) or {}
+        if cur.get("unit_price") == stored and cur.get("currency") == p["currency"]:
+            unchanged.append(pid)
+            continue
+        items.append({"part_id": pid, "piece_price": p["unit_price"], "currency": p["currency"], "qty_per_motor": qty[pid]})
+        plan.append({"part_id": pid, "old": {"unit_price": cur.get("unit_price"), "currency": cur.get("currency")},
+                     "new": {"unit_price": stored, "currency": p["currency"], "piece_price": p["unit_price"], "qty_per_motor": qty[pid],
+                             "basis": "per_piece" if tooling else "per_motor"}})
+    out = {"order": {"id": order_id, "number": order.get("number")}, "list": order.get("list") or "", "dry_run": bool(dry_run), "changes": plan, "skipped": skipped, "unchanged": unchanged}
+    if dry_run or not items:
+        return out
+    source = {"kind": "order", "order_id": order_id, "number": order.get("number"), "status": order.get("status"), "placed_on": order.get("placed_on"),
+              "at": models._now(), "by": who}
+    out["changes"] = costs_write.apply_piece_price(die, config, tooling, items, source)
+    return out
 
 
 # ── what a caller gets ───────────────────────────────────────────────────────

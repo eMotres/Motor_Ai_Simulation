@@ -6,14 +6,15 @@
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Alert, Box, Button, Chip, Tooltip, FormControlLabel, Switch, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Paper, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography,
+  Alert, Box, Button, Chip, IconButton, Tooltip, FormControlLabel, Switch, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Paper, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography,
 } from '@mui/material';
 import { useTranslation } from 'react-i18next';
+import HistoryIcon from '@mui/icons-material/History';
 import HelpTip from '../../../components/common/HelpTip';
 import { todayLocal } from '../../../lib/today';
 import NestingPreview from './NestingPreview';
 import { productionApi } from '../api';
-import type { NestingSettings, OrderDetail, OrderLine, OrderStatus, OrderSummary, ProdCtx, SupplierRec } from '../types';
+import type { ApplyToBom, NestingSettings, OrderDetail, OrderLine, OrderStatus, OrderSummary, ProdCtx, SupplierRec } from '../types';
 
 const STATUS_COLOR: Record<OrderStatus, 'default' | 'info' | 'success' | 'error'> = { draft: 'default', ordered: 'info', paid: 'success', cancelled: 'error' };
 const CURRENCIES = ['CNY', 'EUR', 'USD'];
@@ -89,6 +90,8 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
   const [recv, setRecv] = useState<Record<string, string>>({});
   const [dialog, setDialog] = useState<null | 'ordered' | 'paid' | 'cancel' | 'revert'>(null);
   const [day, setDay] = useState(() => todayLocal());          // "when it happened" dates open on today's local day (editable)
+  const [priceReason, setPriceReason] = useState('');                 // why a PLACED order's price changes (recorded in the price history)
+  const [applyPlan, setApplyPlan] = useState<ApplyToBom | null>(null);   // the dry run of *Apply prices to the BOM*, shown before it is written
   const [recvDay, setRecvDay] = useState(() => todayLocal());     // the day of a receipt
   const [reference, setReference] = useState('');
   const [reason, setReason] = useState('');
@@ -131,6 +134,9 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
   }));
   const removeLine = (pid: string) => run(() => productionApi.editOrder(ctx.die, ctx.config, id, { items: order.lines.filter((l) => l.part_id !== pid).map((l) => ({ part_id: l.part_id, spares: l.spares, ...(l.qty_edited ? { qty: l.qty } : {}) })) }));
   const invoices = order.attachments.filter((a) => a.kind === 'invoice');
+  const priceNow = (l: OrderLine) => ({ unit_price: l.price ? String(l.price.unit_price) : '', currency: l.price?.currency ?? 'CNY' });
+  const pricesChanged = order.lines.some((l) => { const p = prices[l.part_id]; return !!p && Number(p.unit_price) > 0 && (p.unit_price !== priceNow(l).unit_price || p.currency !== priceNow(l).currency); });
+  const hasStoredPrice = order.lines.some((l) => !!l.price);
   const btn = { textTransform: 'none' as const };
   return (
     <Box data-testid="order-detail" sx={{ display: 'flex', flexDirection: 'column', gap: 1.25 }}>
@@ -205,6 +211,11 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
                     <TextField select size="small" value={prices[l.part_id]?.currency ?? 'CNY'} onChange={(e) => setPrices({ ...prices, [l.part_id]: { ...(prices[l.part_id] ?? { unit_price: '' }), currency: String(e.target.value) } })} sx={{ width: 78 }}>
                       {CURRENCIES.map((c) => <MenuItem key={c} value={c}>{c}</MenuItem>)}
                     </TextField>
+                    {(l.price?.history?.length ?? 0) > 0 && (
+                      <Tooltip title={<Box sx={{ fontSize: 11.5 }}>{(l.price?.history ?? []).map((h, i) => <div key={i}>{h.at.slice(0, 10)} · {h.by} · {h.old ? `${h.old.unit_price} ${h.old.currency}` : '—'} → {h.new.unit_price} {h.new.currency}{h.reason ? ` · ${h.reason}` : ''}</div>)}</Box>}>
+                        <IconButton size="small" aria-label={t('orders.priceHistory')} data-testid="order-price-history"><HistoryIcon sx={{ fontSize: 16 }} /></IconButton>
+                      </Tooltip>
+                    )}
                   </Box>
                 </TableCell>}
                 {draftEdit && <TableCell><Button size="small" sx={{ ...btn, minWidth: 0 }} disabled={busy || order.lines.length < 2} onClick={() => void removeLine(l.part_id)}>×</Button></TableCell>}
@@ -215,8 +226,12 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
       </Paper>
       {hasPrices && order.status !== 'cancelled' && (
         <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap' }} data-testid="order-prices">
-          <Button size="small" variant="outlined" disabled={busy} sx={btn} data-testid="order-save-prices"
-            onClick={() => void run(() => productionApi.setOrderPrices(ctx.die, ctx.config, id, Object.fromEntries(Object.entries(prices).filter(([, v]) => Number(v.unit_price) > 0).map(([k, v]) => [k, { unit_price: Number(v.unit_price), currency: v.currency }]))))}>{t('orders.savePrices')}</Button>
+          {pricesChanged && !draft && <TextField size="small" label={t('orders.priceReason')} value={priceReason} onChange={(e) => setPriceReason(e.target.value)} sx={{ minWidth: 240 }}
+            inputProps={{ maxLength: 300, 'data-testid': 'order-price-reason' }} />}
+          <Button size="small" variant="outlined" disabled={busy || !pricesChanged || (!draft && priceReason.trim().length < 3)} sx={btn} data-testid="order-save-prices"
+            onClick={() => void run(async () => { await productionApi.setOrderPrices(ctx.die, ctx.config, id, Object.fromEntries(Object.entries(prices).filter(([, v]) => Number(v.unit_price) > 0).map(([k, v]) => [k, { unit_price: Number(v.unit_price), currency: v.currency }])), priceReason.trim() || undefined); setPriceReason(''); })}>{t('orders.savePrices')}</Button>
+          <Button size="small" variant="outlined" disabled={busy || !hasStoredPrice} sx={btn} data-testid="order-apply-bom"
+            onClick={() => void run(async () => { setApplyPlan(await productionApi.applyPricesToBom(ctx.die, ctx.config, id, true)); })}>{t('orders.applyBom')}</Button>
           {invoices.length > 0 && <TextField select size="small" value="" label={t('orders.fromInvoice')} sx={{ minWidth: 220 }} InputLabelProps={{ shrink: true }} SelectProps={{ displayEmpty: true }}
             onChange={(e) => e.target.value && void run(() => productionApi.orderPricesFromInvoice(ctx.die, ctx.config, id, String(e.target.value)))}>
             <MenuItem value="">—</MenuItem>
@@ -281,6 +296,29 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
       <Box sx={{ fontSize: 11.5, color: 'var(--text-3)' }} data-testid="order-history">
         {order.history.map((h, i) => <span key={i}>{i ? ' → ' : ''}{t(`orders.status.${h.status}`, h.status)} ({h.at.slice(0, 10)}, {h.by}{h.reason ? `: ${h.reason}` : ''})</span>)}
       </Box>
+      <Dialog open={applyPlan !== null} onClose={busy ? undefined : () => setApplyPlan(null)} maxWidth="sm" fullWidth data-testid="order-apply-dialog">
+        <DialogTitle sx={{ fontSize: 15 }}>{t('orders.applyBom')}</DialogTitle>
+        <DialogContent sx={{ display: 'flex', flexDirection: 'column', gap: 1, pt: 1 }}>
+          {applyPlan && applyPlan.changes.length === 0 && <Typography sx={{ fontSize: 12.5 }}>{t('orders.applyNothing')}</Typography>}
+          {applyPlan && applyPlan.changes.length > 0 && (
+            <Table size="small" sx={{ '& td, & th': { fontSize: 12.5, py: 0.3 } }}>
+              <TableHead><TableRow><TableCell>{t('col.title')}</TableCell><TableCell>{t('orders.applyOld')}</TableCell><TableCell>{t('orders.applyNew')}</TableCell></TableRow></TableHead>
+              <TableBody>{applyPlan.changes.map((c) => {
+                const line = order.lines.find((l) => l.part_id === c.part_id);
+                return <TableRow key={c.part_id}><TableCell>{line ? nameOf(line) : c.part_id}</TableCell>
+                  <TableCell>{c.old.unit_price ?? '—'} {c.old.currency ?? ''}</TableCell><TableCell>{c.new.unit_price} {c.new.currency}</TableCell></TableRow>;
+              })}</TableBody>
+            </Table>
+          )}
+          {applyPlan && applyPlan.skipped.map((x) => <Alert key={x.part_id} severity="warning" sx={{ fontSize: 12 }}>{(order.lines.find((l) => l.part_id === x.part_id) ? nameOf(order.lines.find((l) => l.part_id === x.part_id)!) : x.part_id)}: {t(`orders.applySkip.${x.why}`)}</Alert>)}
+          {applyPlan && ctx.list !== 'tooling' && order.list !== 'tooling' && applyPlan.changes.length > 0 && <Typography sx={{ fontSize: 12, color: 'var(--text-3)' }}>{t('orders.applyBasis')}</Typography>}
+        </DialogContent>
+        <DialogActions>
+          <Button size="small" disabled={busy} sx={btn} onClick={() => setApplyPlan(null)}>{t('cancel')}</Button>
+          <Button size="small" variant="contained" sx={btn} data-testid="order-apply-confirm" disabled={busy || !applyPlan || applyPlan.changes.length === 0}
+            onClick={() => { setApplyPlan(null); void run(async () => { await productionApi.applyPricesToBom(ctx.die, ctx.config, id, false); }); }}>{t('orders.applyDo')}</Button>
+        </DialogActions>
+      </Dialog>
       <Dialog open={dialog !== null} onClose={busy ? undefined : () => setDialog(null)} maxWidth="xs" fullWidth>
         <DialogTitle sx={{ fontSize: 15 }}>{dialog ? t(`orders.dialog.${dialog}`) : ''}</DialogTitle>
         <DialogContent sx={{ display: 'flex', flexDirection: 'column', gap: 1.25, pt: 1 }}>

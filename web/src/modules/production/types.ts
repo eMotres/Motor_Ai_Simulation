@@ -549,7 +549,12 @@ export interface OrderSummary { id: string; number: string; created_at: string; 
   cancel_reason?: string | null; lines: number; pieces: number; categories: Record<string, number>; files: number; has_package: boolean }
 export interface OrderLine { part_id: string; position: number; name: { en: string; zh: string }; category: string; qty_per_motor: number; motors: number; spares: number;
   qty_computed: number; qty: number; qty_edited: boolean; received: number; production: { die: string; config: string };
-  price?: { unit_price: number; currency: string; source: string; doc_id: string | null } | null }
+  price?: { unit_price: number; currency: string; source: string; doc_id: string | null; by?: string; at?: string; history?: PriceChange[] } | null }
+/** One recorded change of an order price (who, when, old -> new, where from, why). */
+export interface PriceChange { at: string; by: string; old: { unit_price: number | null; currency: string | null } | null; new: { unit_price: number; currency: string }; source: string; reason: string }
+/** The answer of *Apply prices to the BOM* (a dry run lists the same, nothing written). */
+export interface ApplyToBom { order: { id: string; number: string }; list: string; dry_run: boolean; skipped: Array<{ part_id: string; why: string }>; unchanged: string[];
+  changes: Array<{ part_id: string; old: { unit_price: number | null; currency: string | null }; new: { unit_price: number; currency: string; piece_price?: number; qty_per_motor?: number; basis?: string } }> }
 export interface OrderAttachment { doc_id: string; kind: 'invoice' | 'payment_proof' | 'other'; name: string; at: string; by: string }
 export interface NestingGroup { key: string; material: string; thickness_mm: number; width_mm: number; length_mm: number; gap_mm: number; utilisation: number; parts: number;
   files: { dxf: { name: string }; png: { name: string } } }

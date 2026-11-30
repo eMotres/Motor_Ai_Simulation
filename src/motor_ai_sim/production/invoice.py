@@ -29,7 +29,7 @@ from io import BytesIO
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from motor_ai_sim.production import models, store
+from motor_ai_sim.production import costs_write, models, store
 
 log = logging.getLogger(__name__)
 
@@ -275,13 +275,8 @@ def _lead(v: Any) -> Optional[int]:
 
 
 def stored_price(piece: Optional[float], per_motor: int, tooling: bool) -> Optional[float]:
-    """The value ``costs.json`` keeps for an invoice PIECE price.  Motor list: ``unit_price`` is the price of the line PER MOTOR
-    (piece price x quantity per motor, as ``compute_cost_summary`` adds it once per row); tooling list: the price of one piece."""
-    if piece is None:
-        return None
-    if tooling:
-        return piece
-    return round(piece * per_motor, 6) if per_motor > 0 else None
+    """The value ``costs.json`` keeps for an invoice PIECE price (one implementation: ``costs_write.stored_price``)."""
+    return costs_write.stored_price(piece, per_motor, tooling)
 
 
 def parse_answer(text: str, catalog: list[dict], tooling: bool = False) -> dict:
@@ -561,27 +556,14 @@ def confirm(die: str, config: str, proposal_id: str, who: str, selection: Any, n
     if sorted(claimed) != sorted(checked):
         _release(die, config, proposal_id, claimed)
         raise RuntimeError("a chosen line was applied meanwhile; reload")
-    cost_file = "costs_tooling.json" if list_name else "costs.json"
     changes: list[dict] = []
     try:
-        def put_costs(d):
-            rows = d.setdefault("rows", [])
-            for c in checked.values():
-                if c["unit_price"] is None:
-                    continue
-                idx = next((i for i, r in enumerate(rows) if isinstance(r, dict) and r.get("part_id") == c["part_id"]), None)
-                old = dict(rows[idx]) if idx is not None else None
-                new = {**(old or {}), "part_id": c["part_id"], "unit_price": c["unit_price"], "currency": c["currency"]}
-                new.setdefault("note", None)
-                if idx is None:
-                    rows.append(new)
-                else:
-                    rows[idx] = new
-                changes.append({"part_id": c["part_id"], "what": "price",
-                                "old": {"unit_price": (old or {}).get("unit_price"), "currency": (old or {}).get("currency")},
-                                "new": {"unit_price": c["unit_price"], "currency": c["currency"], "piece_price": c["piece_price"],
-                                        "qty_per_motor": c["qty_per_motor"], "basis": "per_piece" if list_name else "per_motor"}})
-        store.mutate_file(die, config, cost_file, put_costs)
+        # the BOM cost rows: the ONE writer (costs_write), the row says where the price comes from (the invoice document and proposal)
+        changes.extend(costs_write.apply_cost_rows(die, config, bool(list_name), [
+            {"part_id": c["part_id"], "unit_price": c["unit_price"], "currency": c["currency"],
+             "source": {"kind": "invoice", "doc_id": prop.get("doc_id"), "proposal_id": proposal_id, "at": stamp, "by": who},
+             "extra": {"piece_price": c["piece_price"], "qty_per_motor": c["qty_per_motor"], "basis": "per_piece" if list_name else "per_motor"}}
+            for c in checked.values()]))
 
         def put_procurement(d):
             rows = d.setdefault("rows", [])

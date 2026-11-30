@@ -56,6 +56,7 @@ COMMERCIAL_COST_FIELDS = frozenset({
     "margin_pct", "margin", "price_per_motor", "order_price_total", "factory_price_per_motor",
     "markup", "markup_pct", "price", "selling_price", "sale_price",
     "quote", "quotes", "quote_id", "quote_total", "quoted_price",
+    "price_source",          # which order / invoice a BOM price came from: our commercial side, never the factory's
 })
 
 #: What a caller sees of the production's money: everything, the cost rows and cost totals only, or nothing at all.

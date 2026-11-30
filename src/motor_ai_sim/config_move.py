@@ -821,6 +821,28 @@ def step_cad(ctx: Ctx) -> None:
             ctx.undo.append(lambda a=old_p, b=raw, c=new_p: (_restore_bytes(a, b), _restore_bytes(c, None)))
 
 
+def step_optimization_runs(ctx: Ctx) -> None:
+    """The saved optimisation runs of the configuration (``optimization_runs/<cfg>/``, beside the die files) follow a rename or a move.  A copy does not carry them
+    (they describe what was computed on the original)."""
+    if ctx.copy:
+        return
+    from motor_ai_sim.optimization import run_store as RS
+    old_dir, new_dir = RS.runs_dir(ctx.src_dir, ctx.cfg), RS.runs_dir(ctx.dst_dir, ctx.new_cfg)
+    if not old_dir.is_dir() or _path_key(old_dir) == _path_key(new_dir):
+        return
+    if new_dir.exists() and any(new_dir.iterdir()):
+        raise MoveBlocked(f"die '{ctx.dst}' already has saved optimisation runs for '{ctx.new_cfg}'")
+    n = sum(1 for p in old_dir.glob("*.json"))
+    ctx.add("optimization_runs", old_dir, f"{n} saved run(s) move to '{new_dir}'")
+    if ctx.dry_run:
+        return
+    new_dir.parent.mkdir(parents=True, exist_ok=True)
+    if new_dir.exists():
+        new_dir.rmdir()
+    old_dir.rename(new_dir)
+    ctx.undo.append(lambda: new_dir.rename(old_dir))
+
+
 def step_manual(ctx: Ctx) -> None:
     """Deploy-managed, read-only-for-the-app stores that name the configuration or its source die."""
     def note(store: str, path: Any, action: str) -> None:
@@ -1067,7 +1089,7 @@ def step_config_archive(ctx: Ctx) -> None:
 # ── end configuration archive ──
 
 
-LOCAL_STEPS = (step_files, step_fields, step_duty_results, step_context, step_workspace_memory,
+LOCAL_STEPS = (step_files, step_optimization_runs, step_fields, step_duty_results, step_context, step_workspace_memory,
                step_catalog_cards)
 GLOBAL_STEPS = (step_grants, step_projects, step_cost_estimates, step_production, step_motor_tests,
                 step_motor_revisions, step_display_state, step_production_lifecycle, step_object_registry, step_cad,

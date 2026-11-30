@@ -305,6 +305,48 @@ def promote_take(take_id: str, req: PromoteRequest, _w: dict = Depends(_fam.requ
     return out
 
 
+class RenameRequest(BaseModel):
+    name: str
+    #: the configuration to rename; absent = the configuration of a configuration take
+    config: Optional[str] = None
+
+
+@router.post("/take/{take_id}/rename")
+def take_rename(take_id: str, req: RenameRequest, _w: dict = Depends(_fam.require_catalog_write)):
+    """Ask for a new NAME of a configuration as part of this take (owner 2026-11-30: «все должно быть записано по правилам»).  Nothing is renamed now: the name joins the
+    change list and the hash an approver approves, and the rename is executed by the save of the take (``/promote``), after the files and results, by the one executor
+    of a configuration rename (``config_move``: every store keyed by the pair follows, saved optimisation runs, production, CAD, projects, results, with a backup and
+    a rollback).  The holder only; a configuration take renames its own configuration, a whole-motor take any configuration of the die.  Answers the plan (dry run)."""
+    t = _active_take(take_id)
+    ident = _fam._who_ident(_w)
+    if t.get("holder") != ident:
+        raise HTTPException(403, detail={"code": "not_holder", "message": "Only the holder renames a configuration inside a take."})
+    cfg = _fam._check_name(req.config, "configuration") if req.config else str(t.get("config") or "")
+    if t.get("scope") != "die" and cfg != str(t.get("config")):
+        raise HTTPException(409, detail={"code": "not_covered", "message": "This take covers configuration '%s' only; take the whole motor to rename '%s'." % (t.get("config"), cfg)})
+    if not (_tk.dies_layer_dir(take_id) / str(t["die"]) / ("%s.yaml" % cfg)).is_file() and not (_tp._shared_die(str(t["die"])) / ("%s.yaml" % cfg)).is_file():
+        raise HTTPException(404, detail={"code": "not_found", "message": "No configuration '%s' in %s." % (cfg, t["die"])})
+    new = _fam.take_config_rename_check(str(t["die"]), cfg, req.name)
+    from motor_ai_sim import config_move as _cm
+    try:
+        plan = _fam.take_config_rename(str(t["die"]), cfg, new, ident, dry=True)
+    except _cm.MoveBlocked as exc:
+        raise HTTPException(409, detail={"code": "rename_refused", "message": str(exc)})
+    _tk.update(take_id, rename={"config": cfg, "to": new, "at": _tk._now(), "by": ident}, approval=None)
+    _tk.audit("rename_asked", ident, take=take_id, die=t["die"], config=cfg, to=new)
+    return {"rename": {"from": cfg, "to": new}, "plan": {"changes": plan.get("changes"), "manual": plan.get("manual")}, "needs_approval": True}
+
+
+@router.delete("/take/{take_id}/rename")
+def take_rename_clear(take_id: str, _w: dict = Depends(_fam.require_catalog_write)):
+    """Withdraw the asked rename (the approval of the old change list falls with it)."""
+    t = _active_take(take_id)
+    if t.get("holder") != _fam._who_ident(_w):
+        raise HTTPException(403, detail={"code": "not_holder", "message": "Only the holder withdraws a rename."})
+    _tk.update(take_id, rename=None, approval=None)
+    return {"rename": None}
+
+
 @router.post("/take/{take_id}/discard")
 def discard_take(take_id: str, _w: dict = Depends(_fam.require_catalog_write)):
     """Throw the working copy away (the holder, or an administrator): removes ``takes/<id>/`` only - the catalogue was never touched."""

@@ -571,7 +571,8 @@ def _refuse_while_taken(die: str, what: str) -> None:
     """Whole-die structure (rename, delete, retire, duplicate, move a configuration, rename a configuration) is not done inside a take: it would fork the motor's identity
     while the take is open.  Finish the take (save or discard) first."""
     if _die_in_take(die):
-        raise HTTPException(409, detail={"code": "die_is_taken", "message": "%s: '%s' is taken. Save or discard the take first - a motor's identity is not changed inside a take." % (what, die)})
+        raise HTTPException(409, detail={"code": "die_is_taken", "message": "%s: '%s' is taken. Save or discard the take first - a motor's identity is not changed inside a take."
+                                         % (what, die) + (" A configuration is renamed as part of the take: POST /api/take/<id>/rename, then the approval and the save." if "configuration" in what else "")})
 
 
 def _write_target(p: Path) -> Path:
@@ -3589,6 +3590,38 @@ def _lname_fix(name: str, stack) -> Optional[str]:
         return str(name)[:m.start(2)] + ("%g" % float(stack))
     except (TypeError, ValueError):
         return None
+
+
+def take_config_rename_check(die: str, cfg: str, new: str) -> str:
+    """The name a take may ask for, or an ``HTTPException``: a valid, different name that no other configuration of the catalogue die has (letter case ignored)."""
+    new = _check_name(new, "configuration")
+    if new == "die":
+        raise HTTPException(422, detail="'die' is reserved")
+    if new == cfg:
+        raise HTTPException(422, detail="the configuration already has this name")
+    if new.casefold() == cfg.casefold():
+        raise HTTPException(422, detail=f"'{new}' differs from '{cfg}' only in letter case; rename it to another name first, then to '{new}'")
+    sd = Path(str(_WS.shared_root())) / "dies" / str(die)
+    for p in sorted(sd.glob("*.yaml")):
+        if p.name != "die.yaml" and p.stem.casefold() == new.casefold():
+            raise HTTPException(409, detail=f"configuration '{p.stem}' already exists under die '{die}'")
+    return new
+
+
+def take_config_rename(die: str, cfg: str, new: str, actor: str, *, dry: bool) -> Dict[str, Any]:
+    """The rename a take asked for, executed by ``take_promote`` AFTER the take's files and results are in the catalogue (or, ``dry``, the plan of it).  The ONE executor
+    is ``config_move.run`` (every store keyed by the pair follows; transaction with rollback); this runs it against the SHARED catalogue die, outside the take layer.
+    Raises ``config_move.MoveBlocked`` (409 material) or whatever the transaction raised after its own rollback."""
+    import sys as _sys
+    from motor_ai_sim import config_move as _cm
+    from motor_ai_sim import takes as _tk
+    src_dir = Path(str(_WS.shared_root())) / "dies" / str(die)
+    tok = _tk.set_request_take_id("")                   # the rename reads and writes the catalogue, not the holder's working copy
+    try:
+        return _cm.run(_sys.modules[__name__], die, cfg, die, src_dir=src_dir, dst_dir=src_dir, dry_run=dry, copy=False, glob_scope=True,
+                       actor=actor, new_cfg=new)
+    finally:
+        _tk.reset_request_take_id(tok)
 
 
 class ConfigRename(BaseModel):

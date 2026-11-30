@@ -123,10 +123,13 @@ def change_list(take: dict) -> dict:
             violations.append({**ch, "code": why})
         else:
             ignored.append(ch)
+    rn = take.get("rename") if isinstance(take.get("rename"), dict) else None
+    if rn:                                                  # the new name is a change of the take: read and approved with the rest
+        keys.append({"file": "%s.yaml" % rn["config"], "group": "configuration", "path": "name (rename)", "before": rn["config"], "after": rn["to"], "design": True})
     design = any(r["design"] for r in keys)
-    h = hashlib.sha256(json.dumps({"take": tid, "files": [(f["file"], f["status"], f["after_sha"]) for f in files], "keys": [(k["file"], k["path"], k["before"], k["after"]) for k in keys]},
+    h = hashlib.sha256(json.dumps({"take": tid, "rename": rn and [rn["config"], rn["to"]], "files": [(f["file"], f["status"], f["after_sha"]) for f in files], "keys": [(k["file"], k["path"], k["before"], k["after"]) for k in keys]},
                                   sort_keys=True, default=str).encode("utf-8")).hexdigest()
-    return {"files": files, "ignored": ignored, "violations": violations, "keys": keys, "design": design, "class": "design" if design else "recompute", "hash": h}
+    return {"files": files, "ignored": ignored, "violations": violations, "keys": keys, "design": design, "class": "design" if design else "recompute", "hash": h, "rename": rn}
 
 
 # ── the results ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -277,6 +280,20 @@ def _promote_lock():
         yield
 
 
+def _rename_problem(take: dict, rn: dict) -> Optional[str]:
+    """Why the asked rename cannot be done on the catalogue now (None = it can): the configuration is covered by the take and still exists, the new name is free."""
+    cfg, new, die = str(rn.get("config")), str(rn.get("to")), str(take["die"])
+    if take.get("scope") != "die" and cfg != str(take.get("config")):
+        return "This take covers configuration '%s' only; it cannot rename '%s'." % (take.get("config"), cfg)
+    sd = _shared_die(die)
+    if not (sd / ("%s.yaml" % cfg)).is_file():
+        return "Configuration '%s' is not in the catalogue any more." % cfg
+    for p in sd.glob("*.yaml"):
+        if p.name != "die.yaml" and p.stem != cfg and p.stem.casefold() == new.casefold():
+            return "Configuration '%s' already exists under die '%s'." % (p.stem, die)
+    return None
+
+
 def plan(take: dict) -> dict:
     """Everything a promote would do, checked (no write): ``{cl, results, runs, problems}``.  ``problems`` are the refusals in the order they are raised."""
     from motor_ai_sim import duty_results as _dr
@@ -307,6 +324,11 @@ def plan(take: dict) -> dict:
         rd = _tk.dies_layer_dir(take["id"]) / die / "runs" / c
         if rd.is_dir():
             runs.extend((c, e.name) for e in sorted(rd.iterdir()))
+    rn = cl.get("rename")
+    if rn:
+        why = _rename_problem(take, rn)
+        if why:
+            problems.append(("rename_refused", why, {"rename": rn}))
     appr = take.get("approval") or {}
     if cl["design"] and appr.get("hash") != cl["hash"]:
         problems.append(("approval_required", "This take changes the design (%s). An approver reads the report and approves it first (POST /api/take/%s/approve)." %
@@ -319,7 +341,8 @@ def promote(take: dict, by: str, *, live_ok: bool, dry_run: bool = False) -> dic
     p = plan(take)
     if not live_ok:
         p["problems"].insert(0, ("target_not_live", "The machine loaded in this workspace is not the taken motor with the working copy: load it first.", {}))
-    summary = {"die": take["die"], "config": take.get("config"), "scope": take.get("scope"), "class": p["cl"]["class"], "hash": p["cl"]["hash"],
+    rn = p["cl"].get("rename")
+    summary = {"die": take["die"], "config": take.get("config"), "rename": rn and {"from": rn["config"], "to": rn["to"]}, "scope": take.get("scope"), "class": p["cl"]["class"], "hash": p["cl"]["hash"],
                "files": [{"file": f["file"], "status": f["status"]} for f in p["cl"]["files"]], "results": len(p["results"]), "runs": ["%s/%s" % r for r in p["runs"]]}
     if p["problems"]:
         code, msg, extra = p["problems"][0]
@@ -327,6 +350,14 @@ def promote(take: dict, by: str, *, live_ok: bool, dry_run: bool = False) -> dic
             return {"ok": False, "dry_run": True, "problems": [{"code": c, "message": m, **e} for c, m, e in p["problems"]], **summary}
         raise TakeError(code, msg, extra={**extra, "problems": [{"code": c, "message": m} for c, m, _ in p["problems"]]})
     if dry_run:
+        if rn:                                              # what the rename would touch (nothing is written): the plan of the one executor
+            from motor_ai_sim.routes import family as _fam
+            from motor_ai_sim import config_move as _cm
+            try:
+                pl = _fam.take_config_rename(str(take["die"]), rn["config"], rn["to"], by, dry=True)
+                summary["rename_plan"] = {"changes": pl.get("changes"), "manual": pl.get("manual")}
+            except _cm.MoveBlocked as exc:
+                return {"ok": False, "dry_run": True, "problems": [{"code": "rename_refused", "message": str(exc)}], **summary}
         return {"ok": True, "dry_run": True, "problems": [], **summary}
     with _promote_lock():
         again = plan(take)                                    # the checks again under the lock: nobody else promoted meanwhile
@@ -406,12 +437,21 @@ def _apply(take: dict, by: str, p: dict) -> dict:
         moved = sorted(r for r in set(before) | set(after) if before.get(r) != after.get(r) and not _allowed(r, die, files, p["runs"]))
         if moved:
             raise TakeError("post_check_failed", "A file outside this take changed during the save (%s); everything was rolled back." % ", ".join(moved[:5]), status=500, extra={"files": moved[:20]})
+        # 5. the asked rename, LAST (its own transaction; a failure undoes it and then everything above)
+        rn = cl.get("rename")
+        if rn:
+            from motor_ai_sim.routes import family as _fam
+            from motor_ai_sim import config_move as _cm
+            try:
+                renamed = _fam.take_config_rename(die, rn["config"], rn["to"], by, dry=False)
+            except _cm.MoveBlocked as exc:
+                raise TakeError("rename_refused", str(exc), status=409)
     except Exception:
         rollback("promote failed")
         raise
     _tk.close_saved(tid, by, summary={"files": files, "results": len(p["results"]), "older_sheet_marked": marked, "hash": cl["hash"]})
     _tk.discard_layer(tid)
-    return {"saved": True, "backups": backups, "older_sheet_marked": marked, "to_recompute": [{"config": c, "reason": "sheet changed"} for c in sorted({m["config"] for m in older_sheet_rows(die)})] if marked else []}
+    return {"saved": True, "renamed": ({"from": rn["config"], "to": rn["to"], "backup": renamed.get("backup"), "manual": renamed.get("manual")} if rn else None), "backups": backups, "older_sheet_marked": marked, "to_recompute": [{"config": c, "reason": "sheet changed"} for c in sorted({m["config"] for m in older_sheet_rows(die)})] if marked else []}
 
 
 def _merge_ledger(take: dict, p: dict, stamp: str, note: str, hist: Path, undo: list, backups: list) -> int:

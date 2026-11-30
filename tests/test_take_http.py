@@ -37,3 +37,18 @@ def test_the_server_sees_the_account_of_the_token_and_the_take_the_header_select
     assert u["request_take"] is None
     u = c.get("/api/takes", headers={**other, "X-Take-Id": t["id"]}).json()
     assert u["account"] == OTHER and u["request_take"] is None                                       # somebody else's id selects nothing
+
+
+def test_the_recompute_list_is_read_by_admins_and_agent_accounts_only(http):
+    from motor_ai_sim import agent_keys as K, users as U
+    c, owner, _other = http
+    U.create_agent_user("agent9@example.com")
+    agent_token, _ = K.create_key("agent9@example.com", "recompute list test", scopes=["web_api"])
+    U.create_user("plain@example.com", "password-plain", role="user", name="Plain")
+    tok = lambda e: {"Authorization": "Bearer " + U.issue_token(e)}                          # noqa: E731
+    url = "/api/takes/recompute?die=Generic%20Die%201"
+    assert c.get(url, headers=owner).status_code == 200
+    r = c.get(url, headers={"Authorization": "Bearer " + agent_token})
+    assert r.status_code == 200 and r.json()["rows"] == []                                    # read-only: an agent account reads the list
+    r = c.get(url, headers=tok("plain@example.com"))
+    assert r.status_code == 403 and r.json()["detail"]["code"] == "not_allowed"

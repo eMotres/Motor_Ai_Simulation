@@ -318,7 +318,17 @@ def discard_take(take_id: str, _w: dict = Depends(_fam.require_catalog_write)):
     return {"discarded": True, "take": _tk.view(t), "files_dropped": ch}
 
 
+def recompute_reader(authorization: Optional[str] = Header(default=None)) -> dict:
+    """READ access to the list of stale results: the admins and the agent accounts (a read only - no token is raised, no right is given)."""
+    from motor_ai_sim import users as _users
+    who = _fam._who_of_header(authorization)
+    ident = _fam._who_ident(who) or _auth.caller_identity(authorization).get("id", "")
+    if who.get("is_admin") or (ident and _users.is_agent(ident)):
+        return who
+    raise HTTPException(403, detail={"code": "not_allowed", "message": "The list of results to recompute is read by an agent account or an administrator."})
+
+
 @router.get("/takes/recompute")
-def recompute_list(die: str, _w: dict = Depends(_fam.require_catalog_write)):
+def recompute_list(die: str, _w: dict = Depends(recompute_reader)):
     """The stored results of a die that still carry ``older_sheet`` after a whole-motor save: what a full recompute (through the job queue) replaces."""
     return {"die": die, "rows": _tp.older_sheet_rows(die)}

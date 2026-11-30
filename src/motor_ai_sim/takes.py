@@ -230,3 +230,87 @@ def system_write_refusal(die: str, cfg: Optional[str]) -> Optional[str]:
     """The short text of :func:`system_write_refusal_info` (None when the write is allowed)."""
     info = system_write_refusal_info(die, cfg)
     return None if info is None else ("held_by %s (%s)" % (info["holder"], info["purpose"] or "no purpose") if info["code"] == "held_by" else "take_required")
+
+
+# ── the TAKE LAYER: which take a request works in, and where the holder's working copy lives (owner 2026-11-30) ──────────────────────────────────────────────────────
+#
+# Until the save, the catalogue and everything that reads it must look as before the take.  The holder's results are therefore filed into a LAYER of his own,
+# ``<shared root>/takes/<take id>/``, which only the holder's requests read on top of the catalogue - the same mechanism as a non-admin's workspace layer
+# (``duty_results`` reads the layers deepest first, the top one wins).  The layer is keyed by the TAKE ID, not by the account: two sessions of one account hold
+# two takes and work in two layers.
+
+import contextvars as _cv
+
+_REQ_TAKE_ID: "_cv.ContextVar[str]" = _cv.ContextVar("motor_ai_sim_request_take_id", default="")
+
+
+def set_request_take_id(value: str) -> "_cv.Token":
+    return _REQ_TAKE_ID.set(str(value or "").strip())
+
+
+def reset_request_take_id(token) -> None:
+    try:
+        _REQ_TAKE_ID.reset(token)
+    except ValueError:
+        _REQ_TAKE_ID.set("")
+
+
+class TakeContextMiddleware:
+    """Reads ``X-Take-Id`` once per request into a ContextVar (it rides into a queued job with the copied context, like the caller and the workspace)."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+        tid = ""
+        for k, v in scope.get("headers") or []:
+            if k.lower() == b"x-take-id":
+                tid = v.decode("latin-1").strip()
+                break
+        token = set_request_take_id(tid)
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            reset_request_take_id(token)
+
+
+def take_of_request() -> Optional[dict]:
+    """The take this request works in: the one named by ``X-Take-Id`` when it is an ACTIVE take held by the caller's account; with no header, the account's only
+    take; none otherwise (a header naming somebody else's take or an unknown id selects nothing, and with several takes and no header nothing is guessed)."""
+    ident = current_account()
+    if not ident:
+        return None
+    mine = [t for t in active() if t.get("holder") == ident]
+    if not mine:
+        return None
+    tid = _REQ_TAKE_ID.get()
+    if tid:
+        return next((t for t in mine if t.get("id") == tid), None)
+    return mine[0] if len(mine) == 1 else None
+
+
+def covers(t: dict, die: str, cfg: Optional[str]) -> bool:
+    return _covers(t, str(die), None if cfg is None else str(cfg))
+
+
+def layer_dir(take_id: str) -> Path:
+    from motor_ai_sim import workspace as _ws
+    return Path(str(_ws.shared_root())) / "takes" / str(take_id)
+
+
+def ledger_path(take_id: str) -> Path:
+    """The holder's working copy of the result ledger (same file format as the catalogue's ``.duty_results.json``)."""
+    return layer_dir(take_id) / ".duty_results.json"
+
+
+def discard_layer(take_id: str) -> bool:
+    """Drop the layer of a take (``takes/<id>/`` only: the catalogue was never touched, so nothing else is needed)."""
+    import shutil
+    d = layer_dir(take_id)
+    if d.is_dir():
+        shutil.rmtree(d, ignore_errors=True)
+        return True
+    return False

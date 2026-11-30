@@ -152,6 +152,8 @@ def take_motor(req: TakeRequest, authorization: str = Header(default=None), _w: 
         t = _tk.create(die, cfg, scope, ident, req.label or os.environ.get("MOTRES_TAKE_LABEL", ""), req.purpose, fp)
     except _tk.TakeError as e:
         raise _refuse(e)
+    from motor_ai_sim import duty_results as _dr
+    seeded = _dr.seed_take_ledger(t)                       # the holder's working copy of the stored results (his layer; everybody else keeps reading the catalogue)
     live = None
     kept = req.load and state["kind"] == "same" and bool(state["edited"])
     if req.load and not kept:
@@ -161,12 +163,13 @@ def take_motor(req: TakeRequest, authorization: str = Header(default=None), _w: 
             t["loaded"] = True
         except Exception as exc:                       # noqa: BLE001 - a take whose motor did not load is not kept
             _tk.release(t["id"], ident, True, "load failed: %s" % (getattr(exc, "detail", None) or exc))
+            _tk.discard_layer(t["id"])
             raise
     elif kept:
         # the workspace already holds THIS motor with edits: it stays as it is, and the edited keys are the starting working copy
         _tk.update(t["id"], loaded=True, working_keys=state["edited"])
         t["loaded"] = True
-    return {"take": _tk.view(t), "fingerprint": fp, "live": live, "kept_workspace": kept, "edited": state["edited"]}
+    return {"take": _tk.view(t), "fingerprint": fp, "live": live, "kept_workspace": kept, "edited": state["edited"], "layer": {"configurations_copied": seeded}}
 
 
 @router.get("/takes")
@@ -215,6 +218,7 @@ def release_take(take_id: str, reason: str = "", _w: dict = Depends(_fam.require
         t = _tk.release(take_id, _fam._who_ident(_w), bool(_w.get("is_admin")), reason)
     except _tk.TakeError as e:
         raise _refuse(e)
+    _tk.discard_layer(take_id)                                # a discard / an administrator's release: the holder's layer goes, the catalogue was never touched
     return {"released": _tk.view({**t, "status": "released"})}
 
 

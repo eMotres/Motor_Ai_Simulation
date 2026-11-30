@@ -77,6 +77,7 @@ number can always say which solver made it.
 """
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import logging
@@ -170,6 +171,55 @@ def using_store(path: Optional[Path]):
         _FORCED_STORE.reset(tok)
 
 
+def _holder_take(_ws: Any = None) -> Optional[Dict[str, Any]]:
+    """The take this request works in, where its writes would otherwise land in the SHARED ledger (a verified admin, a flat install): the holder's results go to
+    his take layer (``takes.ledger_path``) and his readers see it on top of the catalogue.  A non-admin account already writes to its own workspace ledger - that
+    IS its layer.  ``None`` outside a request / without a take.  Never raises."""
+    try:
+        if _ws is None:
+            from motor_ai_sim import workspace as _ws
+        if not (_ws.is_verified_admin_request() or not _ws.layering()):
+            return None
+        from motor_ai_sim import takes as _tk
+        return _tk.take_of_request()
+    except Exception:                                       # noqa: BLE001
+        return None
+
+
+@contextmanager
+def _filing_scope(die: str, cfg: str):
+    """Where a filing for (die, cfg) lands: in the holder's take layer when his take COVERS that motor, else exactly as before the take (the shared ledger for an
+    admin) - a motor the take does not hold is judged by the take rule alone (``_take_refuses``)."""
+    held = _holder_take()
+    if held is not None:
+        from motor_ai_sim import takes as _tk
+        if not _tk.covers(held, die, cfg):
+            with using_store(shared_store_path()):
+                yield
+            return
+    yield
+
+
+def _filed_in_scope(fn):
+    """Decorator for the writers keyed by (die, cfg): run them inside :func:`_filing_scope` (the body stays as it was)."""
+    @functools.wraps(fn)
+    def wrapper(die: str, cfg: str, *args: Any, **kw: Any):
+        with _filing_scope(die, cfg):
+            return fn(die, cfg, *args, **kw)
+    return wrapper
+
+
+def _on_shared_ledger(fn):
+    """Decorator for the renames / moves of a whole die or configuration: they act on the SHARED ledger whatever take layer the caller works in."""
+    @functools.wraps(fn)
+    def wrapper(*args: Any, **kw: Any):
+        if _holder_take() is None:
+            return fn(*args, **kw)
+        with using_store(shared_store_path()):
+            return fn(*args, **kw)
+    return wrapper
+
+
 def store_path() -> Path:
     """Store for this request identity: shared for verified admins, local otherwise."""
     _forced = _FORCED_STORE.get()
@@ -179,6 +229,10 @@ def store_path() -> Path:
         from motor_ai_sim import workspace as _ws
     except Exception:                                       # noqa: BLE001 — fail closed
         _ws = None
+    _held = _holder_take(_ws)
+    if _held is not None:                                   # the holder's working copy: his readers see it first, nobody else's do
+        from motor_ai_sim import takes as _tk
+        return _tk.ledger_path(_held["id"])
     if _ws is not None and _ws.is_verified_admin_request():
         if _ws.write_layer() == _ws.LAYER_PUBLISHED:
             raise ValueError(
@@ -591,6 +645,7 @@ def _take_refuses(die: str, cfg: str) -> Optional[str]:
         return None
 
 
+@_filed_in_scope
 def record(die: str, cfg: str, duty: str, kind: str,
            entry: Dict[str, Any]) -> bool:
     """Park one compact result under (die, configuration, duty).
@@ -637,6 +692,7 @@ def record(die: str, cfg: str, duty: str, kind: str,
         return False
 
 
+@_filed_in_scope
 def record_alt_carrier(die: str, cfg: str, duty: str, kind: str,
                        entry: Dict[str, Any]) -> bool:
     """Park one ALTERNATIVE CARRIER's answer beside the duty's main record.
@@ -927,6 +983,7 @@ def config_digest(die: str, cfg: str) -> Optional[tuple]:
         return None
 
 
+@_filed_in_scope
 def rename(die: str, cfg: str, old: str, new: str) -> bool:
     """Carry a duty's results to its NEW name, keeping every row.
 
@@ -980,6 +1037,7 @@ def has_die(die: str) -> bool:
     return bool(rows["results"] or rows["history"])
 
 
+@_on_shared_ledger
 def rename_die(old: str, new: str) -> bool:
     """Carry every row of a RENAMED die to its new name - the results and the per-kind history.
 
@@ -1027,6 +1085,7 @@ def config_rows(die: str, cfg: str) -> Dict[str, Any]:
     return out
 
 
+@_on_shared_ledger
 def move_config(die: str, cfg: str, new_die: str, *, copy: bool = False,
                 new_cfg: Optional[str] = None) -> bool:
     """Carry (or ``copy``) one configuration's rows - results and per-kind history - from
@@ -1063,6 +1122,7 @@ def move_config(die: str, cfg: str, new_die: str, *, copy: bool = False,
         return True
 
 
+@_filed_in_scope
 def forget(die: str, cfg: str, duty: Optional[str] = None) -> bool:
     """Drop a duty's results (or a whole configuration's) — used when the
     catalogue DELETES the duty they describe.  A rename carries them instead
@@ -2307,3 +2367,31 @@ def kinds_present(entry: Dict[str, Any]) -> List[str]:
                         "controller", "rotor_stress", "critical_speeds",
                         "modes")
             if isinstance((entry or {}).get(k), dict)]
+
+
+def seed_take_ledger(take: Dict[str, Any]) -> int:
+    """Create the holder's working copy at the moment of the take: the catalogue's stored rows (and their history) of the motor the take covers - one configuration, or
+    every configuration of the die for a whole-die take - copied into ``takes/<id>/.duty_results.json``.  Seeding keeps the holder's view COMPLETE (a layer merges per
+    duty, so a layer holding only the kinds he computed would hide the other kinds of that duty).  Returns the number of configurations copied.  Never raises."""
+    try:
+        from motor_ai_sim import takes as _tk
+        src = json.loads(shared_store_path().read_text(encoding="utf-8")) if shared_store_path().is_file() else {}
+        die, scope, cfg = str(take["die"]), take.get("scope"), str(take.get("config") or "")
+        out: Dict[str, Any] = {"results": {}, "history": {}}
+        n = 0
+        for block in ("results", "history"):
+            node = ((src.get(block) or {}).get(die)) or {}
+            for c, rows in node.items():
+                if scope == "die" or c == cfg:
+                    out[block].setdefault(die, {})[c] = json.loads(json.dumps(rows))
+                    if block == "results":
+                        n += 1
+        d = _tk.layer_dir(take["id"])
+        d.mkdir(parents=True, exist_ok=True)
+        tmp = d / ".duty_results.json.tmp"
+        tmp.write_text(json.dumps(out), encoding="utf-8")
+        os.replace(tmp, _tk.ledger_path(take["id"]))
+        return n
+    except Exception:                                       # noqa: BLE001 - a layer that cannot be seeded starts empty
+        log.warning("duty_results: could not seed the take layer of %s", take.get("id"), exc_info=True)
+        return 0

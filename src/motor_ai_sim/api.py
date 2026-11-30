@@ -569,6 +569,9 @@ app.add_middleware(_SessionContextMiddleware)
 # A filing the take rule refused is said in the answer (recorded: false + not_recorded), never silent (owner 2026-11-30).
 from motor_ai_sim.not_recorded import NotRecordedMiddleware as _NotRecordedMiddleware
 app.add_middleware(_NotRecordedMiddleware)
+# Which take a request works in (X-Take-Id -> a ContextVar): the holder's working layer (owner 2026-11-30).
+from motor_ai_sim.takes import TakeContextMiddleware as _TakeContextMiddleware
+app.add_middleware(_TakeContextMiddleware)
 
 
 # (There is no FEM worker pool to warm any more.  It existed to hide the

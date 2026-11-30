@@ -158,7 +158,7 @@ def _planetary(st: _Stage, nxt: Optional[_Stage], gap_mm: float, first: bool, la
     in_sec, out_sec = sp.input_shaft_section, sp.output_shaft_section
     d_in = in_sec.diameter_mm if in_sec is not None else max(3.0, 0.4 * (sun.outline.d_f_mm if sun.outline else sp.sun.m_n_mm * sp.sun.z))
     d_out = out_sec.diameter_mm if out_sec is not None else max(3.0, 0.5 * a_orb)
-    nsun = nxt.role("sun")[0] if (nxt is not None and nxt.role("sun")) else None
+    nsun = (nxt.role("sun") or [None])[0] if nxt is not None else None
     hub_d = d_out
     if nsun is not None and nsun.outline is not None and out_sec is None:
         hub_d = max(3.0, min(d_out, 0.8 * nsun.outline.d_f_mm))                                          # the hub must stay inside the next sun
@@ -225,8 +225,9 @@ def _planetary(st: _Stage, nxt: Optional[_Stage], gap_mm: float, first: bool, la
                            dims={"id": bd, "od": bD, "width": bB}, source="input_bearing", bearing=sp.input_bearing.name))
             caps["in"] = (zb0 - bB - 0.5, zb0 - 0.5, bD / 2.0)
     # ---- the carrier's hub to the next stage's sun, or the output shaft + output bearing of the last stage
-    if standard_topology and not last and nxt is not None:
-        nsun = nxt.role("sun")[0]
+    n_in = (nxt.role("sun") or nxt.role("gear1")) if nxt is not None else []                       # the next stage's input member: a sun, or a pair's first gear
+    if standard_topology and not last and n_in:
+        nsun = n_in[0]
         hub_derived = {} if out_sec is not None else {"diameter_mm": "0.5 x orbit radius, at least 3 mm, at most 0.8 x the next sun's root diameter (no output_shaft_section given)"}
         out.append(_mk(i, "carrier_hub", f"stage {i + 1} carrier hub to stage {i + 2} sun", "carrier_hub", _rect(0.0, hub_d / 2.0, 0.0, nsun.center_mm[2] - (z1 + t_plate)),
                        (0.0, 0.0, z1 + t_plate), speed=carrier_speed, dims={"od": hub_d, "length": nsun.center_mm[2] - (z1 + t_plate)}, derived=hub_derived,
@@ -249,59 +250,65 @@ def _planetary(st: _Stage, nxt: Optional[_Stage], gap_mm: float, first: bool, la
 # ------------------------------------------------------------------------------------------------------------------------ housing
 
 def _housing(stages: List[_Stage], caps: Dict[str, Any]) -> List[ConstructionMember]:
-    """ONE stepped tube round the ring(s) of every stage (the rings share one housing), with the flange and its bolts where ``ring_rim_fixation`` gives them."""
+    """The housing round the ring(s).  THE RING BLANK IS THE HOUSING over its own width (the ring gear is drawn out to its blank diameter), so nothing is stacked on top of it:
+    * without ``ring_rim_fixation`` the housing is only what joins the rings - thin sleeves in the gaps between stages and out to the bearing caps - never wider than the
+      ring blank (wall derived, marked);
+    * with it, the rim outside the ring ROOT is ``rim_thickness_mm``: where that is thicker than the blank, a tube from the blank out to it, plus the flange and its bolts.
+    Each end cap is an annulus the width of its bearing, from the bearing's outer diameter to the housing's."""
     out: List[ConstructionMember] = []
-    segs: List[Tuple[float, float, float, float]] = []                                   # (z_a, z_b, r_in, r_out)
-    derived: Dict[str, str] = {}
-    flange: Optional[Any] = None
-    flange_stage = 0
+    rings = []                                                           # (z_a, z_b, r_blank, r_root, spec, stage_idx)
     for st in stages:
         if not st.role("ring"):
             continue
         ring = st.role("ring")[0]
         o = ring.outline
-        r_in = (o.outer_diameter_mm / 2.0) if (o and o.outer_diameter_mm) else (o.d_f_mm / 2.0 + 2.5 * st.spec.ring.m_n_mm)
-        d_f = o.d_f_mm if o else 2 * r_in
-        fix = getattr(st.spec, "ring_rim_fixation", None)
-        if fix is not None:
-            wall = fix.rim_thickness_mm
-            flange, flange_stage = fix, st.idx
-        else:
-            wall = min(max(2.0, 0.03 * d_f), 6.0)
-            derived[f"stage{st.idx}.wall_mm"] = "0.03 x ring root diameter, between 2 and 6 mm (no ring_rim_fixation given)"
-        segs.append((ring.center_mm[2], ring.center_mm[2] + ring.face_width_mm, r_in, r_in + wall))
-    if not segs:
+        r_root = (o.d_f_mm / 2.0) if o else 0.0
+        r_blank = (o.outer_diameter_mm / 2.0) if (o and o.outer_diameter_mm) else r_root + 2.5 * st.spec.ring.m_n_mm
+        rings.append((ring.center_mm[2], ring.center_mm[2] + ring.face_width_mm, r_blank, r_root, st.spec, st.idx))
+    if not rings:
         return out
-    # a stepped profile: the outer path along the segments, the inner path back; between two stages the larger of the neighbours
-    segs.sort()
-    if "in" in caps:                                                    # the tube reaches the cap that holds the input bearing
-        segs.insert(0, (caps["in"][0], segs[0][0], segs[0][2], segs[0][3]))
+    rings.sort(key=lambda r: r[0])
+    flange: Optional[Any] = None
+    flange_ring = rings[0]
+    for za, zb, r_blank, r_root, sp, idx in rings:
+        fix = getattr(sp, "ring_rim_fixation", None)
+        if fix is None:
+            continue
+        r_rim = r_root + fix.rim_thickness_mm
+        if r_rim > r_blank + 1e-9:
+            out.append(_mk(idx, "housing_ring_rim", f"stage {idx + 1} ring rim", "housing", _rect(r_blank, r_rim, 0.0, zb - za), (0.0, 0.0, za),
+                           dims={"od": 2 * r_rim, "id": 2 * r_blank, "length": zb - za}, source="ring_rim_fixation"))
+        flange, flange_ring = fix, (za, zb, max(r_blank, r_rim), r_root, sp, idx)
+    # sleeves in the gaps between neighbouring rings and out to the caps: outer radius = the ring blank, wall derived
+    def sleeve(key: str, name: str, idx: int, z_a: float, z_b: float, r_out: float, d_f: float) -> None:
+        if z_b - z_a < 1e-6:
+            return
+        wall = min(max(2.0, 0.03 * d_f), 6.0, 0.5 * r_out)
+        out.append(_mk(idx, key, name, "housing", _rect(r_out - wall, r_out, 0.0, z_b - z_a), (0.0, 0.0, z_a), dims={"od": 2 * r_out, "id": 2 * (r_out - wall), "length": z_b - z_a},
+                       derived={"wall_mm": "0.03 x ring root diameter, between 2 mm and 6 mm, inside the ring blank (the ring blank is the housing over its own width)"},
+                       source="derived", flags=[]))
+    first, last = rings[0], rings[-1]
+    if "in" in caps:
+        sleeve("housing_in", "housing, input side", first[5], caps["in"][0], first[0], first[2], 2 * first[3])
+    for (a0, a1, ra, rra, _s, ia), (b0, b1, rb, rrb, _t, ib) in zip(rings, rings[1:]):
+        sleeve(f"housing_gap_{ia}", f"housing between stage {ia + 1} and stage {ib + 1}", ia, a1, b0, max(ra, rb), 2 * max(rra, rrb))
     if "out" in caps:
-        segs.append((segs[-1][1], caps["out"][1], segs[-1][2], segs[-1][3]))
-    za, zb = min(s[0] for s in segs), max(s[1] for s in segs)
-    outer: List[Point2D] = []
-    inner: List[Point2D] = []
-    for k, (a, b, ri, ro) in enumerate(segs):
-        outer += [(ro, a), (ro, b)]
-        inner += [(ri, a), (ri, b)]
-    poly = outer + list(reversed(inner))
-    out.append(_mk(0, "housing", "housing (ring tube)", "housing", poly, (0.0, 0.0, 0.0), dims={"od": 2 * max(s[3] for s in segs), "length": zb - za, "z_start": za},
-                   derived=derived, source="ring_rim_fixation" if flange is not None else "derived"))
+        sleeve("housing_out", "housing, output side", last[5], last[1], caps["out"][1], last[2], 2 * last[3])
     for side in ("in", "out"):
         if side in caps:
             z_a, z_b, r_hole = caps[side]
-            r_cap = segs[0][3] if side == "in" else segs[-1][3]
+            r_cap = first[2] if side == "in" else last[2]
             out.append(_mk(0, f"housing_cap_{side}", f"{'input' if side == 'in' else 'output'} bearing cap", "housing_cap", _rect(r_hole, r_cap, 0.0, z_b - z_a), (0.0, 0.0, z_a),
-                           dims={"od": 2 * r_cap, "id": 2 * r_hole, "thickness": z_b - z_a}, derived={"cap": "an annulus the width of the bearing, from the bearing's outer diameter to the housing's"},
+                           dims={"od": 2 * r_cap, "id": 2 * r_hole, "thickness": z_b - z_a}, derived={"cap": "an annulus the width of the bearing, from the bearing's outer diameter to the ring blank's"},
                            source=f"{side}put_bearing"))
     if flange is not None:
-        ring = next(st for st in stages if st.idx == flange_stage).role("ring")[0]
-        r_f = max(flange.bolt_circle_diameter_mm / 2.0 + 1.5 * flange.fastener_diameter_mm, ring.outline.outer_diameter_mm / 2.0 + flange.rim_thickness_mm if ring.outline and ring.outline.outer_diameter_mm else 0.0)
-        r_i = (ring.outline.outer_diameter_mm / 2.0) if ring.outline and ring.outline.outer_diameter_mm else 0.0
-        out.append(_mk(flange_stage, "housing_flange", "housing flange", "housing", _rect(r_i, r_f, 0.0, flange.flange_thickness_mm), (0.0, 0.0, ring.center_mm[2] + ring.face_width_mm),
-                       dims={"od": 2 * r_f, "thickness": flange.flange_thickness_mm}, source="ring_rim_fixation"))
-        out.append(_mk(flange_stage, "flange_bolts", f"flange {flange.fixation_kind}", "flange_bolt", _rect(0.0, flange.fastener_diameter_mm / 2.0, 0.0, flange.flange_thickness_mm + 2.0),
-                       (0.0, 0.0, ring.center_mm[2] + ring.face_width_mm), instances=flange.n_fasteners, orbit=flange.bolt_circle_diameter_mm / 2.0,
+        za, zb, r_f0, _r, sp, idx = flange_ring
+        r_f = max(flange.bolt_circle_diameter_mm / 2.0 + 1.5 * flange.fastener_diameter_mm, r_f0)
+        out.append(_mk(idx, "housing_flange", "housing flange", "housing", _rect(r_f0, r_f, 0.0, flange.flange_thickness_mm), (0.0, 0.0, zb),
+                       dims={"od": 2 * r_f, "thickness": flange.flange_thickness_mm}, source="ring_rim_fixation",
+                       flags=["flange_wider_than_ring_blank"] if r_f > r_f0 + 1e-9 else []))
+        out.append(_mk(idx, "flange_bolts", f"flange {flange.fixation_kind}", "flange_bolt", _rect(0.0, flange.fastener_diameter_mm / 2.0, 0.0, flange.flange_thickness_mm + 2.0),
+                       (0.0, 0.0, zb), instances=flange.n_fasteners, orbit=flange.bolt_circle_diameter_mm / 2.0,
                        dims={"od": flange.fastener_diameter_mm, "bolt_circle": flange.bolt_circle_diameter_mm}, source="ring_rim_fixation"))
     return out
 

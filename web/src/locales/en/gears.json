@@ -498,7 +498,8 @@
     },
     "flag": {
       "exceeds_stage_gap": "plate thicker than the stage gap",
-      "topology_shafts_not_modelled": "shafts of this drive layout not drawn"
+      "topology_shafts_not_modelled": "shafts of this drive layout not drawn",
+      "flange_wider_than_ring_blank": "flange wider than the ring blank"
     }
   }
 }

@@ -49,7 +49,7 @@ def test_the_construction_is_built_from_the_given_fields_and_survives_the_strict
                    ring_rim_fixation=RingRimFixationSpec(d_f_ring_mm=66.0, rim_thickness_mm=3.0, b_ring_mm=10.0, m_n_mm=1.0, n_fasteners=6, fastener_diameter_mm=3.0, bolt_circle_diameter_mm=74.0, flange_thickness_mm=4.0))
     resp, asm = assembly([st])
     by = {m.member_id: m for m in asm.construction}
-    assert {m.role for m in asm.construction} >= {"carrier_plate", "carrier_post", "planet_pin", "planet_bearing", "input_shaft", "input_bearing", "output_shaft", "output_bearing", "housing", "flange_bolt"}
+    assert {m.role for m in asm.construction} >= {"carrier_plate", "carrier_post", "planet_pin", "planet_bearing", "input_shaft", "input_bearing", "output_shaft", "output_bearing", "housing", "housing_cap", "flange_bolt"}
     a_orb = [m for m in asm.members if m.role == "planet"][0].orbital_radius_mm
     pins = by["stage0.planet_pins"]
     assert pins.instances == 3 and math.isclose(pins.instance_orbit_mm, a_orb) and pins.dims_mm["od"] == 4.0 and not pins.derived and pins.source == "carrier.pin_diameter_mm"
@@ -74,8 +74,7 @@ def test_every_default_is_marked_derived_and_says_its_rule():
     assert pins.dims_mm["od"] == 4.0 and pins.source == "planet_bearing.d_mm" and not pins.derived          # taken from the bearing bore, not invented
     plate = next(m for m in asm.construction if m.member_id.endswith("carrier_plate_back"))
     assert plate.derived and any("plate_thickness_mm" in f for f in plate.derived_fields)
-    housing = next(m for m in asm.construction if m.role == "housing")
-    assert housing.derived and any("ring root diameter" in f for f in housing.derived_fields)
+    assert not [m for m in asm.construction if m.role == "housing"]                  # one stage, no caps, no fixation: the ring blank IS the housing, nothing is stacked on it
     shaft = next(m for m in asm.construction if m.role == "input_shaft")
     assert shaft.derived and any("sun root diameter" in f for f in shaft.derived_fields)
 
@@ -92,7 +91,8 @@ def test_two_stages_share_one_housing_and_the_carrier_hub_drives_the_next_sun():
     s0 = planetary(0, planet_bearing=bearing("pb", 4.0, 9.0, 4.0), output_shaft_section=ShaftSectionSpec("o", 7.0))
     s1 = planetary(1, planet_bearing=bearing("pb", 4.0, 9.0, 4.0))
     _, asm = assembly([s0, s1])
-    assert [m.member_id for m in asm.construction if m.role == "housing"] == ["stage0.housing"]                  # ONE housing for both rings
+    gap = [m for m in asm.construction if m.role == "housing"]
+    assert [m.member_id for m in gap] == ["stage0.housing_gap_0"]                                                   # ONE housing for both rings: a sleeve between them
     hub = next(m for m in asm.construction if m.role == "carrier_hub")
     sun1 = [m for m in asm.members if m.role == "sun" and m.stage_index == 1][0]
     assert hub.stage_index == 0 and math.isclose(hub.center_mm[2] + hub.dims_mm["length"], sun1.center_mm[2])
@@ -152,3 +152,49 @@ def test_a_template_without_the_fields_gives_the_same_stage_as_before(client):
     assert r.status_code == 200
     st = r.json()["stages"][0]
     assert st["planet_pin"] is None and st["carrier"] is None and st["ring_rim_fixation"] is None
+
+
+def ring_blank_radius(asm, stage):
+    ring = next(m for m in asm.members if m.role == "ring" and m.stage_index == stage)
+    return ring.outline.outer_diameter_mm / 2.0
+
+
+def test_a_derived_housing_never_exceeds_the_ring_blank():
+    s0 = planetary(0, planet_bearing=bearing("pb", 4.0, 9.0, 4.0), input_bearing=bearing("ib", 5.0, 13.0, 4.0))
+    s1 = planetary(1, planet_bearing=bearing("pb", 4.0, 9.0, 4.0), output_bearing=bearing("ob", 8.0, 18.0, 5.0))
+    _, asm = assembly([s0, s1])
+    blank = max(ring_blank_radius(asm, 0), ring_blank_radius(asm, 1))
+    parts = [m for m in asm.construction if m.role in ("housing", "housing_cap")]
+    assert parts and all(max(r for r, _ in m.profile_mm) <= blank + 1e-9 for m in parts)
+    assert all(m.derived for m in parts if m.role == "housing")                                                     # the sleeve walls are derived, and say so
+    assert not [m for m in asm.construction if "flange" in m.member_id]
+
+
+def test_with_a_rim_fixation_the_rim_is_measured_from_the_ring_root_and_added_only_where_thicker():
+    thick = RingRimFixationSpec(d_f_ring_mm=66.0, rim_thickness_mm=6.0, b_ring_mm=10.0, m_n_mm=1.0, n_fasteners=6, fastener_diameter_mm=3.0, bolt_circle_diameter_mm=80.0, flange_thickness_mm=4.0)
+    _, asm = assembly([planetary(ring_rim_fixation=thick)])
+    ring = next(m for m in asm.members if m.role == "ring")
+    root = ring.outline.d_f_mm / 2.0
+    rim = next(m for m in asm.construction if m.member_id == "stage0.housing_ring_rim")
+    assert max(r for r, _ in rim.profile_mm) == pytest.approx(root + 6.0) and min(r for r, _ in rim.profile_mm) == pytest.approx(ring.outline.outer_diameter_mm / 2.0)
+    flange = next(m for m in asm.construction if m.member_id == "stage0.housing_flange")
+    assert "flange_wider_than_ring_blank" in flange.flags                                                           # said: the bolt circle makes the envelope wider than the ring
+    thin = RingRimFixationSpec(d_f_ring_mm=66.0, rim_thickness_mm=1.0, b_ring_mm=10.0, m_n_mm=1.0, bolt_circle_diameter_mm=60.0)
+    _, asm2 = assembly([planetary(ring_rim_fixation=thin)])
+    assert not [m for m in asm2.construction if m.member_id == "stage0.housing_ring_rim"]                           # the blank is already thicker than the rim: the ring is the housing
+
+
+def test_only_a_planet_bearing_counts_as_a_construction_field_and_nothing_else_of_the_answer_changes():
+    _, plain = assembly([planetary()])
+    _, with_bearing = assembly([planetary(planet_bearing=bearing("pb", 4.0, 9.0, 4.0))])
+    assert plain.construction is None and with_bearing.construction
+    a, b = plain.to_dict(), with_bearing.to_dict()
+    b.pop("construction"); b.pop("metric_availability"); a.pop("metric_availability")
+    assert a == b                                                                                                   # the toothed part of the answer is identical
+
+
+def test_a_planetary_stage_followed_by_a_pair_stage_has_a_hub_to_the_pairs_first_gear():
+    _, asm = assembly([planetary(0, planet_bearing=bearing("pb", 4.0, 9.0, 4.0)), PairStageSpec("p", gear(20), gear(40), stage_id="stage_p")])
+    hub = next(m for m in asm.construction if m.role == "carrier_hub")
+    g1 = next(m for m in asm.members if m.role == "gear1")
+    assert math.isclose(hub.center_mm[2] + hub.dims_mm["length"], g1.center_mm[2])

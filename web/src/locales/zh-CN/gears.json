@@ -498,7 +498,8 @@
     },
     "flag": {
       "exceeds_stage_gap": "板厚超过级间距",
-      "topology_shafts_not_modelled": "此传动布局的轴未绘制"
+      "topology_shafts_not_modelled": "此传动布局的轴未绘制",
+      "flange_wider_than_ring_blank": "法兰比齿圈毛坯宽"
     }
   }
 }

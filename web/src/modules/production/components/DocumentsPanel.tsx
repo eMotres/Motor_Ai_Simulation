@@ -99,8 +99,7 @@ const DocumentsPanel: React.FC<{
   partRef.current = partId;
   // an invoice (owner 2026-11-30): stored internal and price-restricted; read for prices only by who may edit the costs
   const [asInvoice, setAsInvoice] = useState(false);
-  const invoiceRef = useRef(false);
-  invoiceRef.current = asInvoice;
+  const invoiceFiles = useRef(new WeakSet<File>());      // the files picked while the box was ticked; the box is cleared after every pick
   const invoiceInput = useRef<HTMLInputElement>(null);
   const [invoiceBusy, setInvoiceBusy] = useState(false);
   const [invoiceDone, setInvoiceDone] = useState<string | null>(null);
@@ -117,14 +116,17 @@ const DocumentsPanel: React.FC<{
     finally { setInvoiceBusy(false); }
   };
   const uploads = useUploadQueue<DocumentRec>({
-    send: (file, tx) => productionApi.uploadDocument(ctx.die, ctx.config, file, partRef.current || null, null, undefined, tx, invoiceRef.current ? 'invoice' : undefined),
+    send: (file, tx) => productionApi.uploadDocument(ctx.die, ctx.config, file, partRef.current || null, null, undefined, tx, invoiceFiles.current.has(file) ? 'invoice' : undefined),
     onFileDone: () => ctx.reload(),
     errorText: (e) => (e instanceof Error ? e.message : String(e)),
   });
   const upload = (files: FileList | null) => {
     if (!files?.length) return;
     setErr(null);
-    const dup = uploads.add(Array.from(files));
+    const picked = Array.from(files);
+    if (asInvoice) for (const f of picked) invoiceFiles.current.add(f);
+    setAsInvoice(false);
+    const dup = uploads.add(picked);
     if (dup.length) setErr(t('docs.alreadyUploading', { name: dup.join(', ') }));
     if (fileRef.current) fileRef.current.value = '';
   };

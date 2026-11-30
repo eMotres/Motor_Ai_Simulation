@@ -447,6 +447,26 @@ async def update_part(request: Request, die: str, config: str, part_id: str):
                                 updated["parent_id"] = val
                         else:
                             updated[k] = body[k]
+                if "category" in body:                           # a chosen category; null takes it off (the proposal shows again)
+                    from motor_ai_sim.production import categories
+                    if body["category"] is None:
+                        updated.pop("category", None)
+                    elif categories.normalize(body["category"]):
+                        updated["category"] = categories.normalize(body["category"])
+                    else:
+                        raise HTTPException(status_code=422, detail="category: one of %s or null" % ", ".join(categories.known_ids()))
+                if "coating" in body:                            # free text, English and Chinese; empty takes it off
+                    pair = models._text_pair(body["coating"])
+                    if pair:
+                        updated["coating"] = pair
+                    else:
+                        updated.pop("coating", None)
+                if "magnetisation" in body:
+                    text = str(body["magnetisation"] or "").strip()[:200]
+                    if text:
+                        updated["magnetisation"] = text
+                    else:
+                        updated.pop("magnetisation", None)
                 if "material" in body or "material_i18n" in body:
                     mat_raw = body.get("material_i18n", body.get("material"))
                     mat_i18n = models.normalize_i18n_dict(mat_raw, default_zh=str(body.get("material") or ""))
@@ -1413,7 +1433,7 @@ def _authorized_file(request: Request, die: str, config: str, file_id: str):
 
 
 def _trace_file_read(request: Request, user: dict, die: str, config: str, file_id: str, name: str, data: bytes,
-                     kind: str = "production_file") -> None:
+                     kind: str = "production_file", extra: Optional[dict] = None) -> None:
     """Log one read of a production file in the traced model3d download log (who, company, NDA basis, sha256, IP) and in the production
     audit.  A log that cannot be written refuses the read (503), exactly as for a download."""
     import datetime
@@ -1435,11 +1455,11 @@ def _trace_file_read(request: Request, user: dict, die: str, config: str, file_i
                             nda=basis["type"] != "internal", nda_basis=basis, die=die, config=config,
                             motor_id="%s/%s" % (die, config), kind=kind, file=name, source_file=file_id,
                             sha256=M.sha256_bytes(data), bytes=len(data), ip=ip,
-                            user_agent=request.headers.get("user-agent", "")[:300]))
+                            user_agent=request.headers.get("user-agent", "")[:300], **(extra or {})))
     except OSError as ex:
         log.error("production: download log not writable (%s) - read refused", ex)
         raise HTTPException(status_code=503, detail="Download log unavailable; try again later.")
-    _audit(_email(user), die, config, "download" if kind == "production_file" else "view", "document", file_id, {"file": name})
+    _audit(_email(user), die, config, "download" if kind in ("production_file", "order_package") else "view", "document", file_id, {"file": name})
 
 
 def _superseded_document(die: str, config: str, file_id: str) -> Optional[dict]:

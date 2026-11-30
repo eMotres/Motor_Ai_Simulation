@@ -4,7 +4,7 @@ import { xhrPost, type XhrUploadOptions } from '../../lib/uploadXhr';
 import { errorInfo, productionDocumentsZipPath, supersededPrompt, productionProcessDocumentFilename, productionProcessDocumentPath, productionZipFilename, safeFileName, unwrapList } from './helpers';
 import type {
   AssemblyProcessView, AssemblyStep, AssemblyTree, Bilingual, BomImportPlan, BomRow, CostRow, CostsData, CertStatus, DocumentRec, ExtraCost, Member, MemberRole, Part, PartFiles, ProcessSection, Production, Proposal, Revision, RevisionPreview, SupersedePair,
-  ProductionAccess, InvoiceEdit, InvoiceProposal, InvoiceProposalSummary, Thread, TranslationRef, Lang, ProcurementData, ProcurementLine, ScheduleData, ScheduleBaseline, TimelineData,
+  ProductionAccess, CategoriesData, OrderSummary, SupplierRec, InvoiceEdit, InvoiceProposal, InvoiceProposalSummary, Thread, TranslationRef, Lang, ProcurementData, ProcurementLine, ScheduleData, ScheduleBaseline, TimelineData,
 } from './types';
 
 const API = (import.meta.env.VITE_API_URL ?? 'http://localhost:8001') as string;
@@ -196,6 +196,20 @@ export async function downloadModelStepSubset(die: string, config: string, nodes
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
+async function saveBlob(path: string, name: string): Promise<void> {
+  const r = await fetch(`${API}${path}`);
+  if (!r.ok) {
+    const j = await r.json().catch(() => null) as { detail?: { message?: string } | string } | null;
+    const d = j?.detail;
+    throw new ProductionApiError(r.status, null, typeof d === 'string' ? d : d?.message ?? `HTTP ${r.status}`);
+  }
+  const url = URL.createObjectURL(await r.blob());
+  const a = document.createElement('a');
+  a.href = url; a.download = safeFileName(name);
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
 export const productionApi = {
   // -- caller routes ---------------------------------------------------------------------------------------------------
   list: async (): Promise<Production[]> => unwrapList<Production>(await call('GET', '/api/production'), 'productions'),
@@ -286,6 +300,18 @@ export const productionApi = {
     call<{ proposal: InvoiceProposal }>('POST', `${base(die, config)}/invoices/${enc(id)}/confirm`, body),
   discardInvoice: (die: string, config: string, id: string) =>
     call<InvoiceProposal>('POST', `${base(die, config)}/invoices/${enc(id)}/discard`),
+
+  /** BOM part categories, coating and the Order mode (owner 2026-11-30): editors only. */
+  categories: (die: string, config: string) => call<CategoriesData>('GET', `${base(die, config)}/categories`),
+  suppliers: async (die: string, config: string) => (await call<{ suppliers: SupplierRec[] }>('GET', `${base(die, config)}/order/suppliers`)).suppliers,
+  makeOrder: (die: string, config: string, supplierId: string, items: Array<{ part_id: string; qty: number }>, list?: 'tooling') =>
+    call<{ order: { id: string } } & OrderSummary>('POST', `${base(die, config)}/order${lq(list)}`, { supplier_id: supplierId, items }),
+  orders: async (die: string, config: string) => (await call<{ orders: OrderSummary[] }>('GET', `${base(die, config)}/orders`)).orders,
+  orderPlaced: (die: string, config: string, id: string, orderedOn?: string) =>
+    call<{ order: OrderSummary }>('POST', `${base(die, config)}/orders/${enc(id)}/placed`, orderedOn ? { ordered_on: orderedOn } : {}),
+  discardOrder: (die: string, config: string, id: string) => call<{ order: OrderSummary }>('POST', `${base(die, config)}/orders/${enc(id)}/discard`, {}),
+  downloadOrderXlsx: (die: string, config: string, id: string) => saveBlob(`${base(die, config)}/orders/${enc(id)}/order.xlsx`, `order_${id.slice(-8)}.xlsx`),
+  downloadOrderZip: (die: string, config: string, id: string) => saveBlob(`${base(die, config)}/orders/${enc(id)}/package.zip`, `order_${id.slice(-8)}_package.zip`),
 
   threads: async (die: string, config: string) => unwrapList<Thread>(await call('GET', `${base(die, config)}/threads`), 'threads'),
   /** The caller has seen the thread up to message `upTo` (the server never moves the mark back). */

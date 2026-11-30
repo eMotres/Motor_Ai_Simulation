@@ -1,0 +1,355 @@
+"""BOM "Order" mode (owner 2026-11-30): choose parts, choose the manufacturer, make an order package - an Excel list of positions and a ZIP
+with the current drawings and 3-D models (and the DXF of laminations, copper plates and magnets, for laser cutting).
+
+A package is a DOWNLOAD only: nothing is sent to anyone.  It holds no price.  Making one records an order (``orders.json``) and a PO draft
+in the Directory (commercial document kind PO, status open, no amounts); the production's procurement rows get the supplier and the order date
+only in the separate "order placed" step.  The ZIP carries only current files (not superseded, not internal) that exist on disk; the order keeps
+their sha256 and a download is refused if a file changed since the order was made.  Rights and logging are in ``order_routes.py``."""
+from __future__ import annotations
+
+import datetime
+import hashlib
+import io
+import zipfile
+from pathlib import Path
+from typing import Any, Optional
+
+from motor_ai_sim.production import categories, models, store
+
+ORDERS_FILE = "orders.json"
+MAX_LINES = 500
+MAX_QTY = 10_000_000
+MAX_ZIP_BYTES = 256 * 1024 * 1024
+SUPPLIER_ROLES = ("oem_producer", "supplier")
+PDF_EXT, STEP_EXT, DXF_EXT = (".pdf",), (".step", ".stp"), (".dxf",)
+
+
+class OrderError(ValueError):
+    """A refusal with a stable ``code`` (HTTP 422 unless ``status`` says otherwise)."""
+
+    def __init__(self, code: str, message: str, status: int = 422):
+        super().__init__(message)
+        self.code, self.status = code, status
+
+
+# ── the Directory side ───────────────────────────────────────────────────────
+
+def suppliers() -> list[dict]:
+    """The Directory companies an order can go to (manufacturers and suppliers): ``id`` and a display name only."""
+    from motor_ai_sim.directory import service
+    out = []
+    for c in service.list_companies():
+        roles = [r for r in (c.get("roles") or []) if r in SUPPLIER_ROLES]
+        if roles:
+            out.append({"id": str(c.get("id")), "name": str(c.get("legal_name") or c.get("local_name") or c.get("id")), "roles": roles})
+    return sorted(out, key=lambda c: c["name"].lower())
+
+
+def tied_company_ids(production: dict, rows: list) -> set:
+    """The Directory companies tied to THIS production: the companies (confirmed affiliations) of its members with role oem, and the companies
+    that the supplier names already in its procurement rows resolve to (exact legal or local name, ignoring case)."""
+    from motor_ai_sim.directory import service
+    ids: set = set()
+    emails = {str(m.get("email") or "").strip().lower() for m in (production or {}).get("members") or [] if isinstance(m, dict) and m.get("role") == "oem"}
+    if emails:
+        people = {p["id"] for e in emails for p in [service.find_person_by_email(e)] if p}
+        ids |= {a.get("company_id") for a in service.list_affiliations() if a.get("person_id") in people and a.get("status") == "confirmed"}
+    names = {str(r.get("supplier") or "").strip().lower() for r in rows if isinstance(r, dict)} - {""}
+    if names:
+        for c in service.list_companies():
+            if {str(c.get("legal_name") or "").strip().lower(), str(c.get("local_name") or "").strip().lower()} & names:
+                ids.add(c.get("id"))
+    return {i for i in ids if i}
+
+
+def allowed_suppliers(user_is_admin: bool, production: dict, die: str, config: str) -> list[dict]:
+    """What the caller may order from.  A global admin: every manufacturer / supplier of the Directory (which only admins can read otherwise).  Any
+    other editor: only the companies tied to this production - nothing else of the Directory is shown or can be written to."""
+    everyone = suppliers()
+    if user_is_admin:
+        return everyone
+    tied = tied_company_ids(production, (store.load_file(die, config, "procurement.json") or {}).get("rows", []))
+    return [c for c in everyone if c["id"] in tied]
+
+
+def supplier(company_id: str, allowed: Optional[list] = None) -> dict:
+    found = next((s for s in (suppliers() if allowed is None else allowed) if s["id"] == company_id), None)
+    if found is None:
+        raise OrderError("unknown_supplier", "Choose a manufacturer or supplier of the Directory.")
+    return found
+
+
+# ── the files of a part ──────────────────────────────────────────────────────
+
+def _ext(name: Any) -> str:
+    return Path(str(name or "").lower()).suffix
+
+
+def part_files(die: str, config: str, part: dict, docs: list, category: Optional[str]) -> dict[str, list[dict]]:
+    """The CURRENT files of a part for an order: ``{"pdf": [...], "step": [...], "dxf": [...]}`` (``dxf`` only for a category that is laser cut).
+    Not superseded, not internal, not archived, and on disk.  The drawing PDF and the STEP are the newest one each; every DXF is kept."""
+    superseded = {str(d.get("file_id")) for d in docs if d.get("file_id") and models.is_superseded(d)}
+    internal = {str(d.get("file_id")) for d in docs if d.get("file_id") and d.get("internal")}
+    names = {str(d.get("file_id")): str(d.get("name") or "") for d in docs if d.get("file_id")}
+
+    def usable(file_id: Any, name: str) -> Optional[dict]:
+        fid = str(file_id or "")
+        if not fid or fid in superseded or fid in internal or not store.valid_file_id(fid) or models.is_superseded({"name": name}):
+            return None
+        path = store.read_uploaded_file(die, config, fid)
+        return {"file_id": fid, "name": name or fid, "path": path} if path is not None else None
+
+    out: dict[str, list[dict]] = {"pdf": [], "step": [], "dxf": []}
+    mine = sorted((d for d in docs if str(d.get("part_id") or "") == part.get("id") and not d.get("step_id") and not d.get("archived")
+                   and not d.get("internal")), key=lambda d: str(d.get("uploaded_at") or ""))
+    for d in part.get("drawing_files") or []:                                       # the part's own drawings: the last PDF is the current one
+        if isinstance(d, dict) and d.get("kind") == "pdf":
+            hit = usable(d.get("file_id"), str(d.get("name") or names.get(str(d.get("file_id"))) or ""))
+            if hit:
+                out["pdf"] = [hit]
+    if not out["pdf"]:
+        hits = [h for d in mine if _ext(d.get("name")) in PDF_EXT for h in [usable(d.get("file_id"), str(d.get("name") or ""))] if h]
+        out["pdf"] = hits[-1:]
+    step = part.get("optional_step")
+    if isinstance(step, dict) and step.get("file_id"):
+        hit = usable(step.get("file_id"), names.get(str(step.get("file_id"))) or "%s.step" % (part.get("id") or "part"))
+        out["step"] = [hit] if hit else []
+    if not out["step"]:
+        hits = [h for d in mine if _ext(d.get("name")) in STEP_EXT for h in [usable(d.get("file_id"), str(d.get("name") or ""))] if h]
+        out["step"] = hits[-1:]
+    if categories.wants_dxf(category):
+        out["dxf"] = [h for d in mine if _ext(d.get("name")) in DXF_EXT for h in [usable(d.get("file_id"), str(d.get("name") or ""))] if h]
+    return out
+
+
+def _sha(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for block in iter(lambda: fh.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+# ── making an order ──────────────────────────────────────────────────────────
+
+def _bilingual(v: Any) -> dict:
+    return {"en": str(v.get("en") or ""), "zh": str(v.get("zh") or "")} if isinstance(v, dict) else {"en": str(v or ""), "zh": ""}
+
+
+def default_qty(row: dict, order_qty: int, tooling: bool) -> int:
+    """Motors x quantity per motor (the BOM row's own order total when it has one); a tooling list is ordered as a whole."""
+    per = max(0, int(row.get("qty_per_motor") or 0))
+    if tooling:
+        return per
+    return int(row.get("order_total") or 0) or per * max(0, int(order_qty or 0))
+
+
+def make_order(die: str, config: str, who: str, list_name: str, bom_file: str, company_id: str, items: Any, order_qty: int,
+               allowed: Optional[list] = None) -> dict:
+    """Validate, record the order and its PO draft; returns the stored order.  Raises ``OrderError``."""
+    if not isinstance(items, list) or not items:
+        raise OrderError("no_items", "Choose at least one part.")
+    if len(items) > MAX_LINES:
+        raise OrderError("too_many_items", "At most %d parts in one order." % MAX_LINES)
+    company = supplier(str(company_id or ""), allowed)          # an id outside the caller's set reads exactly like an unknown one
+    rows = [r for r in (store.load_file(die, config, bom_file) or {}).get("rows", []) if isinstance(r, dict)]
+    position = {str(r.get("part_id")): i + 1 for i, r in enumerate(rows)}
+    by_row = {str(r.get("part_id")): r for r in rows}
+    parts = {str(p.get("id")): p for p in (store.load_file(die, config, "parts.json") or {}).get("parts", []) if isinstance(p, dict)}
+    docs = [d for d in (store.load_file(die, config, "documents.json") or {}).get("documents", []) if isinstance(d, dict)]
+    seen: set = set()
+    lines = []
+    for it in items:
+        pid = str(it.get("part_id") or "") if isinstance(it, dict) else ""
+        if pid not in by_row or pid not in parts:
+            raise OrderError("unknown_part", "A chosen part is not in this BOM list.")
+        if pid in seen:
+            raise OrderError("repeated_part", "A part is chosen twice.")
+        seen.add(pid)
+        raw_qty = it.get("qty")
+        qty = default_qty(by_row[pid], order_qty, bool(list_name)) if raw_qty is None else raw_qty
+        if isinstance(qty, bool) or not isinstance(qty, (int, float)) or qty != int(qty) or not 0 < qty <= MAX_QTY:
+            raise OrderError("bad_qty", "The quantity of a part must be a whole number above 0.")
+        part = parts[pid]
+        info = categories.describe(part)
+        files = part_files(die, config, part, docs, info["effective"])
+        lines.append({
+            "part_id": pid, "position": position[pid], "name": _bilingual(part.get("name")), "category": info["effective"],
+            "category_source": info["source"], "material": _bilingual(part.get("material_i18n") or part.get("material")),
+            "spec": _bilingual(part.get("spec_i18n") or part.get("spec")), "coating": _bilingual(part.get("coating")),
+            "magnetisation": str(part.get("magnetisation") or ""), "revision": str(part.get("revision") or ""), "qty": int(qty),
+            "files": {k: [{"file_id": f["file_id"], "name": f["name"], "sha256": _sha(f["path"])} for f in v] for k, v in files.items()},
+        })
+    lines.sort(key=lambda ln: ln["position"])
+    order = {"id": models._new_id("ord"), "created_at": models._now(), "created_by": who, "list": list_name, "status": "draft",
+             "supplier": {"id": company["id"], "name": company["name"]}, "lines": lines, "po": None, "placed_at": None, "placed_by": None,
+             "placed_on": None}
+    order["po"] = _po_draft(die, config, who, order)
+    store.mutate_file(die, config, ORDERS_FILE, lambda d: d.setdefault("orders", []).append(order))
+    return order
+
+
+def _po_draft(die: str, config: str, who: str, order: dict) -> dict:
+    """The PO draft in the Directory: kind PO, status open, the lines with their quantities and NO amounts."""
+    from motor_ai_sim.directory import service
+    doc = service.add_document(order["supplier"]["id"], {
+        "kind": "PO", "status": "open", "number": "DRAFT-" + order["id"][-8:], "currency": "EUR", "total": 0.0,
+        "lines": [{"description": "%s [%s]" % (ln["name"]["en"] or ln["name"]["zh"] or ln["part_id"], ln["part_id"]), "qty": ln["qty"],
+                   "unit_price": 0.0, "amount": 0.0} for ln in order["lines"]],
+        "terms": "Draft order from production %s / %s, order %s. No prices: the package is a download only." % (die, config, order["id"]),
+    }, actor=who)
+    return {"company_id": order["supplier"]["id"], "doc_id": doc["id"], "number": doc["number"]}
+
+
+def list_orders(die: str, config: str) -> list[dict]:
+    return [o for o in (store.load_file(die, config, ORDERS_FILE) or {}).get("orders", []) if isinstance(o, dict)]
+
+
+def get_order(die: str, config: str, order_id: str) -> Optional[dict]:
+    return next((o for o in list_orders(die, config) if o.get("id") == order_id), None)
+
+
+def summary(o: dict) -> dict:
+    lines = o.get("lines") or []
+    files = sum(len(v) for ln in lines for v in (ln.get("files") or {}).values())
+    return {**{k: o.get(k) for k in ("id", "created_at", "created_by", "list", "status", "supplier", "po", "placed_at", "placed_by", "placed_on", "cancelled_at")},
+            "lines": len(lines), "files": files, "has_package": files > 0}
+
+
+def mark_placed(die: str, config: str, order_id: str, who: str, ordered_on: Optional[str]) -> tuple[dict, list[dict]]:
+    """The explicit "order placed" step: the supplier and the order date go to the procurement rows of the ordered parts (merged into the
+    row, never replacing it).  Returns ``(order, [{part_id, old, new}])``.  ``OrderError`` 409 when it was placed already."""
+    order = get_order(die, config, order_id)
+    if order is None:
+        raise OrderError("not_found", "Order not found.", status=404)
+    if order.get("status") != "draft":
+        raise OrderError("already_placed", "This order is already marked as placed.", status=409)
+    day = ordered_on or datetime.datetime.now(datetime.timezone.utc).date().isoformat()
+    models.validate_iso_date(day, "ordered_on")
+    stamp = models._now()
+    changes: list[dict] = []
+
+    def put(d):
+        rows = d.setdefault("rows", [])
+        for ln in order["lines"]:
+            idx = next((i for i, r in enumerate(rows) if isinstance(r, dict) and r.get("part_id") == ln["part_id"]), None)
+            old = dict(rows[idx]) if idx is not None else {}
+            row = models.normalize_procurement_line({**old, "part_id": ln["part_id"], "supplier": order["supplier"]["name"], "ordered_on": day,
+                                                     "qty_ordered": ln["qty"]})
+            row["updated_by"], row["updated_at"] = who, stamp
+            if idx is None:
+                rows.append(row)
+            else:
+                rows[idx] = row
+            changes.append({"part_id": ln["part_id"], "old": {k: old.get(k) for k in ("supplier", "ordered_on", "qty_ordered")},
+                            "new": {k: row.get(k) for k in ("supplier", "ordered_on", "qty_ordered")}})
+    store.mutate_file(die, config, "procurement.json", put)
+
+    def done(d):
+        for o in d.get("orders", []):
+            if o.get("id") == order_id:
+                o["status"], o["placed_at"], o["placed_by"], o["placed_on"] = "placed", stamp, who, day
+    store.mutate_file(die, config, ORDERS_FILE, done)
+    return get_order(die, config, order_id), changes
+
+
+# ── the two downloads ────────────────────────────────────────────────────────
+
+def _both(pair: dict) -> str:
+    en, zh = pair.get("en", ""), pair.get("zh", "")
+    return en if en == zh or not zh else (zh if not en else "%s\n%s" % (en, zh))
+
+
+def build_xlsx(order: dict, production_title: str = "") -> bytes:
+    """The order list, bilingual (English / Chinese).  No price, cost or amount column or cell."""
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Font, PatternFill
+    from motor_ai_sim.spreadsheet_text import force_text_cells
+
+    cat = {c["id"]: c for c in categories.CATEGORIES}
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Order 订单"
+    ws.append(["Order list 订货清单", production_title[:200]])
+    ws.append(["Manufacturer 制造商", order["supplier"]["name"]])
+    ws.append(["Date 日期", str(order["created_at"])[:10], "Draft 草稿", order["id"]])
+    ws.append([])
+    head = ["No. 序号", "Part 零件", "Category 类别", "Material 材料", "Coating 涂层", "Magnetisation 充磁方向", "Qty 数量", "Revision 版本",
+            "Drawing 图纸", "STEP 3D模型", "DXF 切割文件", "Notes / spec 备注/规格"]
+    ws.append(head)
+    for c in ws[5]:
+        c.font = Font(bold=True)
+        c.fill = PatternFill("solid", fgColor="E5E7EB")
+        c.alignment = Alignment(wrap_text=True, vertical="top")
+    for ln in order["lines"]:
+        f = ln.get("files") or {}
+        c = cat.get(ln["category"]) or cat["other"]
+        pdf = "; ".join(x["name"] for x in f.get("pdf", []))
+        ws.append(["%02d" % ln["position"], _both(ln["name"]), "%s / %s" % (c["en"], c["zh"]), _both(ln["material"]), _both(ln["coating"]),
+                   ln.get("magnetisation", ""), ln["qty"], ln["revision"],
+                   ("%s (rev %s)" % (pdf, ln["revision"])) if pdf else "", "; ".join(x["name"] for x in f.get("step", [])),
+                   "; ".join(x["name"] for x in f.get("dxf", [])), _both(ln["spec"])])
+    for row in ws.iter_rows(min_row=6):
+        for cell in row:
+            cell.alignment = Alignment(wrap_text=True, vertical="top")
+    for col, width in zip("ABCDEFGHIJKL", (8, 34, 24, 22, 22, 18, 10, 10, 34, 30, 30, 40)):
+        ws.column_dimensions[col].width = width
+    ws.freeze_panes = "A6"
+    force_text_cells(ws)
+    out = io.BytesIO()
+    wb.save(out)
+    return out.getvalue()
+
+
+def package_files(die: str, config: str, order: dict) -> list[dict]:
+    """The files of the package in ZIP order: ``{"arcname", "path", "file_id", "name", "sha256", "part_id"}``.  ``OrderError`` 409 when a file
+    is gone or changed since the order was made."""
+    from motor_ai_sim.production import routes as R
+    used: set = set()
+    out = []
+    label = {"pdf": "drawing", "step": "model", "dxf": "cut"}
+    for ln in order["lines"]:
+        part = ln["name"]["en"] or ln["name"]["zh"] or ln["part_id"]
+        stem = "%02d_%s" % (ln["position"], R._zip_component(part, "part"))
+        for kind in ("pdf", "step", "dxf"):
+            for f in (ln.get("files") or {}).get(kind, []):
+                path = store.read_uploaded_file(die, config, f["file_id"])
+                if path is None or _sha(path) != f["sha256"]:
+                    raise OrderError("file_changed", "A file of this order changed or is gone since the order was made; make a new order.", status=409)
+                ext = Path(f["name"]).suffix.lower() or {"pdf": ".pdf", "step": ".step", "dxf": ".dxf"}[kind]
+                base = "%s_%s%s" % (stem, label[kind] + (("_rev" + ln["revision"]) if kind == "pdf" and ln["revision"] else ""), ext)
+                arc = R._unique_zip_name(stem, base, used)
+                out.append({"arcname": arc, "path": path, "file_id": f["file_id"], "name": f["name"], "sha256": f["sha256"], "part_id": ln["part_id"]})
+    return out
+
+
+def build_zip(files: list[dict], dest: Path) -> int:
+    """Write the package to ``dest``; ``OrderError`` 413 over the size limit.  Returns its size."""
+    total = sum(Path(f["path"]).stat().st_size for f in files)
+    if total > MAX_ZIP_BYTES:
+        raise OrderError("too_large", "The package is larger than %d MB; order fewer parts at a time." % (MAX_ZIP_BYTES // (1024 * 1024)), status=413)
+    with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as zf:
+        for f in files:
+            zf.write(f["path"], f["arcname"])
+    return dest.stat().st_size
+
+
+def cancel_order(die: str, config: str, order_id: str, who: str) -> dict:
+    """Discard a draft order: the order and its PO draft in the Directory are marked cancelled (nothing is deleted).  ``OrderError`` 409 when it
+    was placed already, 404 when unknown."""
+    order = get_order(die, config, order_id)
+    if order is None:
+        raise OrderError("not_found", "Order not found.", status=404)
+    if order.get("status") != "draft":
+        raise OrderError("not_draft", "Only a draft order can be discarded.", status=409)
+    po = order.get("po") or {}
+    if po.get("company_id") and po.get("doc_id"):
+        from motor_ai_sim.directory import service
+        service.update_document(po["company_id"], po["doc_id"], {"status": "cancelled"}, actor=who)
+
+    def done(d):
+        for o in d.get("orders", []):
+            if o.get("id") == order_id:
+                o["status"], o["cancelled_at"], o["cancelled_by"] = "cancelled", models._now(), who
+    store.mutate_file(die, config, ORDERS_FILE, done)
+    return get_order(die, config, order_id)

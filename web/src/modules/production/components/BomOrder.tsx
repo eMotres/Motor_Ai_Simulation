@@ -13,12 +13,14 @@ import type { BomRow, OrderSummary, Part, ProdCtx, SupplierForm, SupplierRec } f
 export const defaultQty = (row: BomRow, orderQuantity: number, tooling: boolean): number =>
   tooling ? Math.max(0, row.qty_per_motor) : (row.order_total || Math.max(0, row.qty_per_motor) * Math.max(0, orderQuantity));
 
-const BomOrder: React.FC<{ ctx: ProdCtx; parts: Part[]; rows: BomRow[]; picked: ReadonlySet<string>; orderQuantity: number; lang: 'en' | 'zh'; onUnpick: (id: string) => void; onDone: () => void }> =
-  ({ ctx, parts, rows, picked, orderQuantity, lang, onUnpick, onDone }) => {
+const BomOrder: React.FC<{ ctx: ProdCtx; parts: Part[]; rows: BomRow[]; picked: ReadonlySet<string>; orderQuantity: number; lang: 'en' | 'zh'; onUnpick: (id: string) => void; onDone: () => void; onOpenOrder?: (id: string) => void }> =
+  ({ ctx, parts, rows, picked, orderQuantity, lang, onUnpick, onDone, onOpenOrder }) => {
     const { t } = useTranslation('production');
     const [suppliers, setSuppliers] = useState<SupplierRec[]>([]);
     const [supplier, setSupplier] = useState('');
     const [qty, setQty] = useState<Record<string, string>>({});
+    const [spares, setSpares] = useState<Record<string, string>>({});
+    const [motors, setMotors] = useState(String(ctx.list === 'tooling' ? 1 : Math.max(1, orderQuantity)));
     const [busy, setBusy] = useState(false);
     const [err, setErr] = useState<string | null>(null);
     const [made, setMade] = useState<OrderSummary | null>(null);
@@ -38,12 +40,15 @@ const BomOrder: React.FC<{ ctx: ProdCtx; parts: Part[]; rows: BomRow[]; picked: 
     useEffect(() => { void productionApi.suppliers(ctx.die, ctx.config).then(setSuppliers).catch((e) => setErr(String(e))); }, [ctx.die, ctx.config]);
     const lines = rows.filter((r) => picked.has(r.part_id));
     const nameOf = (id: string) => { const p = parts.find((x) => x.id === id); return p ? (p.name[lang] || p.name.en || p.name.zh || id) : id; };
-    const qtyOf = (r: BomRow) => qty[r.part_id] ?? String(defaultQty(r, orderQuantity, tooling));
-    const valid = lines.length > 0 && !!supplier && lines.every((r) => { const n = Number(qtyOf(r)); return Number.isInteger(n) && n > 0; });
+    const sparesOf = (r: BomRow) => Number(spares[r.part_id] || 0);
+    const computed = (r: BomRow) => (tooling ? Math.max(0, r.qty_per_motor) : Math.max(0, r.qty_per_motor) * (Number(motors) || 0)) + sparesOf(r);
+    const qtyOf = (r: BomRow) => qty[r.part_id] ?? String(computed(r));
+    const motorsOk = Number.isInteger(Number(motors)) && Number(motors) > 0;
+    const valid = motorsOk && lines.length > 0 && !!supplier && lines.every((r) => { const n = Number(qtyOf(r)); return Number.isInteger(n) && n > 0 && Number.isInteger(sparesOf(r)) && sparesOf(r) >= 0; });
     const fail = (e: unknown) => setErr(t('failed', { reason: e instanceof Error ? e.message : String(e) }));
     const make = async () => {
       setBusy(true); setErr(null);
-      try { setMade(await productionApi.makeOrder(ctx.die, ctx.config, supplier, lines.map((r) => ({ part_id: r.part_id, qty: Number(qtyOf(r)) })), ctx.list)); }
+      try { setMade(await productionApi.makeOrder(ctx.die, ctx.config, supplier, lines.map((r) => ({ part_id: r.part_id, spares: sparesOf(r), ...(qty[r.part_id] !== undefined && Number(qty[r.part_id]) !== computed(r) ? { qty: Number(qty[r.part_id]) } : {}) })), ctx.list, tooling ? undefined : Number(motors))); }
       catch (e) { fail(e); } finally { setBusy(false); }
     };
     const run = (fn: () => Promise<unknown>) => { setErr(null); void fn().catch(fail); };
@@ -62,6 +67,7 @@ const BomOrder: React.FC<{ ctx: ProdCtx; parts: Part[]; rows: BomRow[]; picked: 
             <Button size="small" sx={{ textTransform: 'none' }} data-testid="order-remove-supplier" title={t('order.removeSupplierTip')}
               onClick={() => run(async () => { setSuppliers(await productionApi.removeSupplier(ctx.die, ctx.config, supplier)); setSupplier(''); })}>{t('order.removeSupplier')}</Button>
           )}
+          {!tooling && <TextField size="small" label={t('orders.motors')} value={motors} onChange={(e) => { setMotors(e.target.value); setQty({}); }} disabled={!!made} error={!motorsOk} sx={{ width: 90 }} inputProps={{ 'data-testid': 'order-motors-new' }} />}
           {!made && <Button size="small" variant="contained" disabled={!valid || busy} sx={{ textTransform: 'none' }} data-testid="order-make" onClick={() => void make()}>{t('order.make')}</Button>}
         </Box>
         {err && <Alert severity="error" sx={{ fontSize: 12.5 }}>{err}</Alert>}
@@ -91,11 +97,12 @@ const BomOrder: React.FC<{ ctx: ProdCtx; parts: Part[]; rows: BomRow[]; picked: 
         {lines.length === 0 && <Typography sx={{ fontSize: 12.5, color: 'var(--text-3)' }}>{t('order.nothingPicked')}</Typography>}
         {lines.length > 0 && (
           <Table size="small" sx={{ '& td, & th': { fontSize: 12.5, py: 0.4, borderColor: 'var(--line-soft)' } }}>
-            <TableHead><TableRow><TableCell>{t('col.title')}</TableCell><TableCell sx={{ width: 120 }}>{t('order.qty')}</TableCell><TableCell sx={{ width: 40 }} /></TableRow></TableHead>
+            <TableHead><TableRow><TableCell>{t('col.title')}</TableCell><TableCell sx={{ width: 90 }}>{t('orders.spares')}</TableCell><TableCell sx={{ width: 120 }}>{t('orders.total')}</TableCell><TableCell sx={{ width: 40 }} /></TableRow></TableHead>
             <TableBody>
               {lines.map((r) => (
                 <TableRow key={r.part_id}>
                   <TableCell>{nameOf(r.part_id)}</TableCell>
+                  <TableCell><TextField size="small" value={spares[r.part_id] ?? ''} placeholder="0" disabled={!!made} onChange={(e) => { setSpares((q) => ({ ...q, [r.part_id]: e.target.value })); setQty((q) => { const n = { ...q }; delete n[r.part_id]; return n; }); }} inputProps={{ 'aria-label': t('orders.spares') }} sx={{ width: 70, '& input': { fontSize: 12.5, py: 0.3 } }} /></TableCell>
                   <TableCell><TextField size="small" value={qtyOf(r)} disabled={!!made} error={!(Number.isInteger(Number(qtyOf(r))) && Number(qtyOf(r)) > 0)}
                     onChange={(e) => setQty((q) => ({ ...q, [r.part_id]: e.target.value }))} inputProps={{ 'aria-label': t('order.qty') }} sx={{ width: 100, '& input': { fontSize: 12.5, py: 0.3 } }} /></TableCell>
                   <TableCell>{!made && <Button size="small" sx={{ minWidth: 0, fontSize: 11 }} onClick={() => onUnpick(r.part_id)}>×</Button>}</TableCell>
@@ -106,7 +113,7 @@ const BomOrder: React.FC<{ ctx: ProdCtx; parts: Part[]; rows: BomRow[]; picked: 
         )}
         {made && (
           <Box data-testid="order-result" sx={{ display: 'flex', flexDirection: 'column', gap: 0.75 }}>
-            <Alert severity="success" sx={{ fontSize: 12.5 }}>{t('order.made', { supplier: made.supplier.name, number: made.po?.number ?? '' })}</Alert>
+            <Alert severity="success" sx={{ fontSize: 12.5 }} action={onOpenOrder ? <Button size="small" data-testid="order-open" onClick={() => onOpenOrder(made.id)}>{t('orders.open')}</Button> : undefined}>{t('order.made', { supplier: made.supplier.name, number: made.number })}</Alert>
             <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', alignItems: 'center' }}>
               <Button size="small" variant="outlined" sx={{ textTransform: 'none' }} data-testid="order-xlsx" onClick={() => run(() => productionApi.downloadOrderXlsx(ctx.die, ctx.config, made.id))}>{t('order.excel')}</Button>
               {made.has_package

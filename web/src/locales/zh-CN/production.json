@@ -53,7 +53,8 @@
     "tooling": "工装",
     "tests": "测试",
     "certification": "认证",
-    "checklist": "检查清单"
+    "checklist": "检查清单",
+    "orders": "订单"
   },
   "checklist": {
     "tip": "量产检查清单由本生产模块自动生成：装配工序、工艺要求与测试限值、零件、未决讨论和缺失的认证证据。此处只保存各项的状态和证据；要求变更的条目会回到“待确认”。",
@@ -1034,6 +1035,73 @@
       "contact": "联系人",
       "email": "电子邮件",
       "phone": "电话"
+    }
+  },
+  "orders": {
+    "tip": "由 BOM 生成的订单。草稿可编辑和删除；下单会把制造商、日期和数量写入采购状态；“已付款”仅是状态标记（此处不付款）；已下单的订单不会被删除，只能带原因取消。价格仅对有价格权限的人可见，且不会出现在发给制造商的文件中。",
+    "none": "还没有订单。在 BOM 中选择零件并点击“订货”。",
+    "open": "打开订单",
+    "openInBom": "在 BOM 中打开其零件",
+    "zip": "图纸和模型 ZIP",
+    "motors": "电机数",
+    "motorsShown": "{n} 台电机",
+    "saveLines": "保存明细",
+    "markOrdered": "标记为已下单",
+    "markPaid": "标记为已付款",
+    "cancel": "取消订单",
+    "delete": "删除草稿",
+    "deleteConfirm": "删除草稿 {number}？其采购订单草稿将被取消；编号不会重复使用。",
+    "confirm": "确认",
+    "perMotor": "每台",
+    "spares": "备品",
+    "total": "合计",
+    "edited": "已修改；计算值 {computed}",
+    "editedTip": "合计为手工输入，与 电机数 × 每台 + 备品 不同；电机数变化时不会被覆盖。",
+    "received": "已收货",
+    "receive": "收货",
+    "receiveQty": "收货数量",
+    "unitPrice": "单价",
+    "savePrices": "保存价格",
+    "fromInvoice": "从发票填入",
+    "totals": "合计金额",
+    "pricesTip": "本订单的价格：仅对可编辑价格的人可见；不会出现在 Excel 或 ZIP 中。",
+    "notes": "备注",
+    "attachments": "附件",
+    "attach": "添加文件",
+    "reference": "付款参考",
+    "proof": "付款凭证",
+    "paidOn": "付款日期",
+    "reason": "原因",
+    "orderedNote": "将制造商、下单日期、总数量和订单号写入零件的采购状态。",
+    "paidNote": "仅为状态标记：此处不付款，也不保存银行信息。",
+    "cancelNote": "订单将以已取消和此原因保留在列表中。它写入采购状态的内容保持不变。",
+    "cancelDraftNote": "草稿将被取消并保留在列表中。",
+    "cancelledNote": "已取消：{reason}",
+    "status": {
+      "draft": "草稿",
+      "ordered": "已下单",
+      "paid": "已付款",
+      "cancelled": "已取消"
+    },
+    "col": {
+      "number": "订单",
+      "supplier": "制造商",
+      "date": "日期",
+      "positions": "明细数",
+      "pieces": "件数",
+      "categories": "类别",
+      "status": "状态",
+      "by": "创建人"
+    },
+    "kind": {
+      "invoice": "制造商发票",
+      "payment_proof": "付款凭证",
+      "other": "其他"
+    },
+    "dialog": {
+      "ordered": "标记为已下单",
+      "paid": "标记为已付款",
+      "cancel": "取消订单"
     }
   }
 }

@@ -1,0 +1,259 @@
+/**
+ * The Orders tab (owner 2026-11-30): the orders made from the BOM, their statuses and what happens next.  For the production's editors only.
+ * Draft -> Ordered -> Paid, each an explicit button (the server audits who and when); Cancelled needs a reason once an order was placed; a draft
+ * can be edited and deleted.  Receipts are written into the procurement row.  Prices are shown only when the server sends them (the price right) and
+ * are never in the supplier's Excel / ZIP.
+ */
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Paper, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography,
+} from '@mui/material';
+import { useTranslation } from 'react-i18next';
+import HelpTip from '../../../components/common/HelpTip';
+import { productionApi } from '../api';
+import type { OrderDetail, OrderLine, OrderStatus, OrderSummary, ProdCtx, SupplierRec } from '../types';
+
+const STATUS_COLOR: Record<OrderStatus, 'default' | 'info' | 'success' | 'error'> = { draft: 'default', ordered: 'info', paid: 'success', cancelled: 'error' };
+const CURRENCIES = ['CNY', 'EUR', 'USD'];
+
+const OrdersPanel: React.FC<{ ctx: ProdCtx; openId: string | null; onOpen: (id: string | null) => void; onShowInBom: (partIds: string[]) => void; onChanged: () => void }> = ({ ctx, openId, onOpen, onShowInBom, onChanged }) => {
+  const { t } = useTranslation('production');
+  const [list, setList] = useState<OrderSummary[] | null>(null);
+  const [detail, setDetail] = useState<OrderDetail | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const lang: 'en' | 'zh' = ctx.uiLang === 'zh' ? 'zh' : 'en';
+  const fail = (e: unknown) => setErr(t('failed', { reason: e instanceof Error ? e.message : String(e) }));
+  const loadList = useCallback(() => productionApi.orders(ctx.die, ctx.config).then(setList).catch(fail), [ctx.die, ctx.config]);   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { void loadList(); }, [loadList]);
+  useEffect(() => {
+    setDetail(null);
+    if (openId) void productionApi.order(ctx.die, ctx.config, openId).then(setDetail).catch(fail);
+  }, [openId, ctx.die, ctx.config]);                                      // eslint-disable-line react-hooks/exhaustive-deps
+  const run = async (fn: () => Promise<OrderDetail | unknown>, back = false) => {
+    setBusy(true); setErr(null);
+    try {
+      const r = await fn();
+      if (back) onOpen(null);
+      else if (openId) setDetail(await productionApi.order(ctx.die, ctx.config, openId));
+      await loadList(); onChanged();
+      return r;
+    } catch (e) { fail(e); return null; } finally { setBusy(false); }
+  };
+
+  if (!openId) {
+    return (
+      <Box data-testid="orders-list" sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}><Typography sx={{ fontSize: 14, fontWeight: 700 }}>{t('tabs.orders')}</Typography><HelpTip title={t('orders.tip')} /></Box>
+        {err && <Alert severity="error" sx={{ fontSize: 12.5 }}>{err}</Alert>}
+        {list && list.length === 0 && <Typography sx={{ fontSize: 13, color: 'var(--text-3)' }}>{t('orders.none')}</Typography>}
+        {list && list.length > 0 && (
+          <Paper variant="outlined" sx={{ bgcolor: 'var(--panel-2)', overflow: 'auto' }}>
+            <Table size="small" sx={{ '& td, & th': { fontSize: 12.5, borderColor: 'var(--line-soft)' } }}>
+              <TableHead><TableRow>
+                {['number', 'supplier', 'date', 'positions', 'pieces', 'categories', 'status', 'by'].map((k) => <TableCell key={k}>{t(`orders.col.${k}`)}</TableCell>)}
+              </TableRow></TableHead>
+              <TableBody>
+                {list.map((o) => (
+                  <TableRow key={o.id} hover sx={{ cursor: 'pointer' }} data-testid="order-row" onClick={() => onOpen(o.id)}>
+                    <TableCell sx={{ fontWeight: 700 }}>{o.number}</TableCell>
+                    <TableCell>{o.supplier.name}</TableCell>
+                    <TableCell>{o.created_at.slice(0, 10)}</TableCell>
+                    <TableCell>{o.lines}</TableCell>
+                    <TableCell>{o.pieces}</TableCell>
+                    <TableCell>{Object.entries(o.categories).map(([c, n]) => <Chip key={c} size="small" label={`${c} ${n}`} sx={{ mr: 0.5, height: 18, fontSize: 10.5 }} />)}</TableCell>
+                    <TableCell><Chip size="small" color={STATUS_COLOR[o.status]} label={t(`orders.status.${o.status}`)} sx={{ height: 20, fontSize: 11 }} /></TableCell>
+                    <TableCell>{o.created_by}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </Paper>
+        )}
+      </Box>
+    );
+  }
+  return <OrderView ctx={ctx} order={detail} lang={lang} busy={busy} err={err} run={run} onBack={() => onOpen(null)} onShowInBom={onShowInBom} />;
+};
+
+const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' | 'zh'; busy: boolean; err: string | null;
+  run: (fn: () => Promise<unknown>, back?: boolean) => Promise<unknown>; onBack: () => void; onShowInBom: (ids: string[]) => void }> = ({ ctx, order, lang, busy, err, run, onBack, onShowInBom }) => {
+  const { t } = useTranslation('production');
+  const [suppliers, setSuppliers] = useState<SupplierRec[]>([]);
+  const [motors, setMotors] = useState('');
+  const [spares, setSpares] = useState<Record<string, string>>({});
+  const [totals, setTotals] = useState<Record<string, string>>({});
+  const [notes, setNotes] = useState('');
+  const [recv, setRecv] = useState<Record<string, string>>({});
+  const [dialog, setDialog] = useState<null | 'ordered' | 'paid' | 'cancel'>(null);
+  const [day, setDay] = useState('');
+  const [reference, setReference] = useState('');
+  const [reason, setReason] = useState('');
+  const [proof, setProof] = useState('');
+  const [prices, setPrices] = useState<Record<string, { unit_price: string; currency: string }>>({});
+  const file = useRef<HTMLInputElement>(null);
+  const [attachKind, setAttachKind] = useState<'invoice' | 'payment_proof' | 'other'>('invoice');
+  useEffect(() => {
+    if (!order) return;
+    setMotors(String(order.motors)); setNotes(order.notes ?? '');
+    setSpares(Object.fromEntries(order.lines.map((l) => [l.part_id, String(l.spares)])));
+    setTotals(Object.fromEntries(order.lines.map((l) => [l.part_id, String(l.qty)])));
+    setPrices(Object.fromEntries(order.lines.map((l) => [l.part_id, { unit_price: l.price ? String(l.price.unit_price) : '', currency: l.price?.currency ?? 'CNY' }])));
+  }, [order]);
+  useEffect(() => { void productionApi.suppliers(ctx.die, ctx.config).then(setSuppliers).catch(() => undefined); }, [ctx.die, ctx.config]);
+  const hasPrices = useMemo(() => !!order && order.totals !== undefined, [order]);
+  if (!order) return <Typography sx={{ fontSize: 13, color: 'var(--text-3)' }}>{err ?? t('loading')}</Typography>;
+  const draft = order.status === 'draft';
+  const open = order.status === 'ordered' || order.status === 'paid';
+  const id = order.id;
+  const nameOf = (l: OrderLine) => l.name[lang] || l.name.en || l.name.zh || l.part_id;
+  const saveLines = () => run(() => productionApi.editOrder(ctx.die, ctx.config, id, {
+    motors: Number(motors),
+    items: order.lines.map((l) => {
+      const typed = Number(totals[l.part_id]);
+      const sp = Number(spares[l.part_id] || 0);
+      const computed = Number(motors) * l.qty_per_motor + sp;
+      return { part_id: l.part_id, spares: sp, ...(Number.isFinite(typed) && typed !== computed && (l.qty_edited || typed !== l.qty) ? { qty: typed } : {}) };
+    }),
+  }));
+  const removeLine = (pid: string) => run(() => productionApi.editOrder(ctx.die, ctx.config, id, { items: order.lines.filter((l) => l.part_id !== pid).map((l) => ({ part_id: l.part_id, spares: l.spares, ...(l.qty_edited ? { qty: l.qty } : {}) })) }));
+  const invoices = order.attachments.filter((a) => a.kind === 'invoice');
+  const btn = { textTransform: 'none' as const };
+  return (
+    <Box data-testid="order-detail" sx={{ display: 'flex', flexDirection: 'column', gap: 1.25 }}>
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+        <Button size="small" sx={btn} onClick={onBack}>← {t('tabs.orders')}</Button>
+        <Typography sx={{ fontSize: 15, fontWeight: 800 }}>{order.number}</Typography>
+        <Chip size="small" color={STATUS_COLOR[order.status]} label={t(`orders.status.${order.status}`)} data-testid="order-status" />
+        <Typography sx={{ fontSize: 13 }}>{order.supplier.name}</Typography>
+        {order.po && <Typography sx={{ fontSize: 12, color: 'var(--text-3)' }}>PO {order.po.number}</Typography>}
+        <Box sx={{ flex: 1 }} />
+        <Button size="small" variant="outlined" sx={btn} data-testid="order-open-bom" onClick={() => onShowInBom(order.lines.map((l) => l.part_id))}>{t('orders.openInBom')}</Button>
+        <Button size="small" variant="outlined" sx={btn} onClick={() => void run(() => productionApi.downloadOrderXlsx(ctx.die, ctx.config, id))}>{t('order.excel')}</Button>
+        <Button size="small" variant="outlined" sx={btn} onClick={() => void run(() => productionApi.downloadOrderZip(ctx.die, ctx.config, id))}>{t('orders.zip')}</Button>
+      </Box>
+      {err && <Alert severity="error" sx={{ fontSize: 12.5 }}>{err}</Alert>}
+      {order.status === 'cancelled' && <Alert severity="warning" sx={{ fontSize: 12.5 }}>{t('orders.cancelledNote', { reason: order.cancel_reason || '—' })}</Alert>}
+      <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', alignItems: 'center' }}>
+        {draft && <>
+          <TextField size="small" label={t('orders.motors')} value={motors} onChange={(e) => setMotors(e.target.value)} sx={{ width: 90 }} inputProps={{ 'data-testid': 'order-motors' }} />
+          <TextField select size="small" label={t('order.supplier')} value={order.supplier.id} sx={{ minWidth: 240 }} InputLabelProps={{ shrink: true }}
+            onChange={(e) => void run(() => productionApi.editOrder(ctx.die, ctx.config, id, { supplier_id: String(e.target.value) }))}>
+            {suppliers.map((s) => <MenuItem key={s.id} value={s.id}>{s.name}</MenuItem>)}
+          </TextField>
+          <Button size="small" variant="outlined" disabled={busy} sx={btn} data-testid="order-save-lines" onClick={() => void saveLines()}>{t('orders.saveLines')}</Button>
+          <Button size="small" variant="contained" disabled={busy} sx={btn} data-testid="order-mark-ordered" onClick={() => { setDay(''); setDialog('ordered'); }}>{t('orders.markOrdered')}</Button>
+          <Button size="small" color="warning" disabled={busy} sx={btn} data-testid="order-delete"
+            onClick={() => { if (window.confirm(t('orders.deleteConfirm', { number: order.number }))) void run(() => productionApi.deleteOrder(ctx.die, ctx.config, id), true); }}>{t('orders.delete')}</Button>
+        </>}
+        {order.status === 'ordered' && <Button size="small" variant="contained" disabled={busy} sx={btn} data-testid="order-mark-paid" onClick={() => { setDay(''); setReference(''); setProof(''); setDialog('paid'); }}>{t('orders.markPaid')}</Button>}
+        {(draft || open) && <Button size="small" color="warning" variant="outlined" disabled={busy} sx={btn} data-testid="order-cancel" onClick={() => { setReason(''); setDialog('cancel'); }}>{t('orders.cancel')}</Button>}
+        {!draft && <Typography sx={{ fontSize: 12, color: 'var(--text-3)' }}>{t('orders.motorsShown', { n: order.motors })}</Typography>}
+      </Box>
+      <Paper variant="outlined" sx={{ bgcolor: 'var(--panel-2)', overflow: 'auto' }}>
+        <Table size="small" sx={{ '& td, & th': { fontSize: 12.5, borderColor: 'var(--line-soft)', py: 0.4 } }}>
+          <TableHead><TableRow>
+            <TableCell>#</TableCell><TableCell>{t('col.title')}</TableCell><TableCell>{t('orders.perMotor')}</TableCell><TableCell>{t('orders.motors')}</TableCell>
+            <TableCell>{t('orders.spares')}</TableCell><TableCell>{t('orders.total')}</TableCell>
+            {open && <TableCell>{t('orders.received')}</TableCell>}
+            {hasPrices && order.status !== 'cancelled' && <TableCell>{t('orders.unitPrice')}</TableCell>}
+            {draft && <TableCell />}
+          </TableRow></TableHead>
+          <TableBody>
+            {order.lines.map((l) => (
+              <TableRow key={l.part_id} data-testid="order-line">
+                <TableCell>{l.position}</TableCell>
+                <TableCell>{nameOf(l)}</TableCell>
+                <TableCell>{l.qty_per_motor}</TableCell>
+                <TableCell>{draft ? motors : l.motors}</TableCell>
+                <TableCell>{draft ? <TextField size="small" value={spares[l.part_id] ?? ''} onChange={(e) => setSpares({ ...spares, [l.part_id]: e.target.value })} sx={{ width: 70 }} inputProps={{ 'aria-label': t('orders.spares') }} /> : l.spares}</TableCell>
+                <TableCell>
+                  {draft ? <TextField size="small" value={totals[l.part_id] ?? ''} onChange={(e) => setTotals({ ...totals, [l.part_id]: e.target.value })} sx={{ width: 80 }} inputProps={{ 'aria-label': t('orders.total') }} /> : l.qty}
+                  {l.qty_edited && <Chip size="small" color="warning" label={t('orders.edited', { computed: l.qty_computed })} title={t('orders.editedTip')} sx={{ ml: 0.5, height: 18, fontSize: 10 }} data-testid="order-edited" />}
+                </TableCell>
+                {open && <TableCell>
+                  <Box sx={{ display: 'flex', gap: 0.5, alignItems: 'center' }}>
+                    <span>{l.received} / {l.qty}</span>
+                    {l.received < l.qty && <>
+                      <TextField size="small" placeholder="+" value={recv[l.part_id] ?? ''} onChange={(e) => setRecv({ ...recv, [l.part_id]: e.target.value })} sx={{ width: 64 }} inputProps={{ 'aria-label': t('orders.receiveQty') }} />
+                      <Button size="small" sx={{ ...btn, minWidth: 0 }} disabled={busy || !Number(recv[l.part_id])} data-testid="order-receive"
+                        onClick={() => void run(async () => { await productionApi.receiveOrder(ctx.die, ctx.config, id, { part_id: l.part_id, qty: Number(recv[l.part_id]) }); setRecv({ ...recv, [l.part_id]: '' }); })}>{t('orders.receive')}</Button>
+                    </>}
+                  </Box>
+                </TableCell>}
+                {hasPrices && order.status !== 'cancelled' && <TableCell>
+                  <Box sx={{ display: 'flex', gap: 0.5 }}>
+                    <TextField size="small" value={prices[l.part_id]?.unit_price ?? ''} onChange={(e) => setPrices({ ...prices, [l.part_id]: { ...(prices[l.part_id] ?? { currency: 'CNY' }), unit_price: e.target.value } })} sx={{ width: 84 }} inputProps={{ 'aria-label': t('orders.unitPrice') }} />
+                    <TextField select size="small" value={prices[l.part_id]?.currency ?? 'CNY'} onChange={(e) => setPrices({ ...prices, [l.part_id]: { ...(prices[l.part_id] ?? { unit_price: '' }), currency: String(e.target.value) } })} sx={{ width: 78 }}>
+                      {CURRENCIES.map((c) => <MenuItem key={c} value={c}>{c}</MenuItem>)}
+                    </TextField>
+                  </Box>
+                </TableCell>}
+                {draft && <TableCell><Button size="small" sx={{ ...btn, minWidth: 0 }} disabled={busy || order.lines.length < 2} onClick={() => void removeLine(l.part_id)}>×</Button></TableCell>}
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </Paper>
+      {hasPrices && order.status !== 'cancelled' && (
+        <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap' }} data-testid="order-prices">
+          <Button size="small" variant="outlined" disabled={busy} sx={btn} data-testid="order-save-prices"
+            onClick={() => void run(() => productionApi.setOrderPrices(ctx.die, ctx.config, id, Object.fromEntries(Object.entries(prices).filter(([, v]) => Number(v.unit_price) > 0).map(([k, v]) => [k, { unit_price: Number(v.unit_price), currency: v.currency }]))))}>{t('orders.savePrices')}</Button>
+          {invoices.length > 0 && <TextField select size="small" value="" label={t('orders.fromInvoice')} sx={{ minWidth: 220 }} InputLabelProps={{ shrink: true }} SelectProps={{ displayEmpty: true }}
+            onChange={(e) => e.target.value && void run(() => productionApi.orderPricesFromInvoice(ctx.die, ctx.config, id, String(e.target.value)))}>
+            <MenuItem value="">—</MenuItem>
+            {invoices.map((a) => <MenuItem key={a.doc_id} value={a.doc_id}>{a.name}</MenuItem>)}
+          </TextField>}
+          {order.totals && Object.keys(order.totals).length > 0 && <Typography sx={{ fontSize: 12.5 }}>{t('orders.totals')}: {Object.entries(order.totals).map(([c, v]) => `${v} ${c}`).join(' · ')}</Typography>}
+          <HelpTip title={t('orders.pricesTip')} />
+        </Box>
+      )}
+      <Box sx={{ display: 'flex', gap: 1, alignItems: 'flex-start', flexWrap: 'wrap' }}>
+        <TextField size="small" multiline minRows={2} label={t('orders.notes')} value={notes} onChange={(e) => setNotes(e.target.value)} sx={{ flex: 1, minWidth: 260 }} disabled={order.status === 'cancelled'} />
+        <Button size="small" variant="outlined" sx={btn} disabled={busy || notes === (order.notes ?? '') || order.status === 'cancelled'} onClick={() => void run(() => productionApi.editOrder(ctx.die, ctx.config, id, { notes }))}>{t('save')}</Button>
+      </Box>
+      {hasPrices && order.status !== 'cancelled' && (
+        <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
+          <Typography sx={{ fontSize: 12.5, fontWeight: 700 }}>{t('orders.attachments')}</Typography>
+          {order.attachments.map((a) => <Chip key={a.doc_id} size="small" label={`${t(`orders.kind.${a.kind}`)}: ${a.name}`} sx={{ height: 20, fontSize: 11 }} />)}
+          <TextField select size="small" value={attachKind} onChange={(e) => setAttachKind(e.target.value as typeof attachKind)} sx={{ width: 170 }}>
+            {(['invoice', 'payment_proof', 'other'] as const).map((k) => <MenuItem key={k} value={k}>{t(`orders.kind.${k}`)}</MenuItem>)}
+          </TextField>
+          <input ref={file} type="file" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void run(() => productionApi.attachToOrder(ctx.die, ctx.config, id, f, attachKind)); }} />
+          <Button size="small" variant="outlined" sx={btn} disabled={busy} data-testid="order-attach" onClick={() => file.current?.click()}>{t('orders.attach')}</Button>
+        </Box>
+      )}
+      <Box sx={{ fontSize: 11.5, color: 'var(--text-3)' }} data-testid="order-history">
+        {order.history.map((h, i) => <span key={i}>{i ? ' → ' : ''}{t(`orders.status.${h.status}`, h.status)} ({h.at.slice(0, 10)}, {h.by}{h.reason ? `: ${h.reason}` : ''})</span>)}
+      </Box>
+      <Dialog open={dialog !== null} onClose={busy ? undefined : () => setDialog(null)} maxWidth="xs" fullWidth>
+        <DialogTitle sx={{ fontSize: 15 }}>{dialog ? t(`orders.dialog.${dialog}`) : ''}</DialogTitle>
+        <DialogContent sx={{ display: 'flex', flexDirection: 'column', gap: 1.25, pt: 1 }}>
+          {dialog === 'ordered' && <><Typography sx={{ fontSize: 12.5 }}>{t('orders.orderedNote')}</Typography>
+            <TextField size="small" type="date" label={t('order.placedOn')} value={day} onChange={(e) => setDay(e.target.value)} InputLabelProps={{ shrink: true }} /></>}
+          {dialog === 'paid' && <><Typography sx={{ fontSize: 12.5 }}>{t('orders.paidNote')}</Typography>
+            <TextField size="small" type="date" label={t('orders.paidOn')} value={day} onChange={(e) => setDay(e.target.value)} InputLabelProps={{ shrink: true }} />
+            <TextField size="small" label={t('orders.reference')} value={reference} onChange={(e) => setReference(e.target.value)} inputProps={{ maxLength: 200 }} />
+            <TextField select size="small" label={t('orders.proof')} value={proof} onChange={(e) => setProof(e.target.value)} InputLabelProps={{ shrink: true }} SelectProps={{ displayEmpty: true }}>
+              <MenuItem value="">—</MenuItem>
+              {order.attachments.filter((a) => a.kind === 'payment_proof').map((a) => <MenuItem key={a.doc_id} value={a.doc_id}>{a.name}</MenuItem>)}
+            </TextField></>}
+          {dialog === 'cancel' && <><Typography sx={{ fontSize: 12.5 }}>{draft ? t('orders.cancelDraftNote') : t('orders.cancelNote')}</Typography>
+            <TextField size="small" label={t('orders.reason')} value={reason} onChange={(e) => setReason(e.target.value)} multiline minRows={2} inputProps={{ maxLength: 500, 'data-testid': 'order-cancel-reason' }} /></>}
+        </DialogContent>
+        <DialogActions>
+          <Button size="small" disabled={busy} sx={btn} onClick={() => setDialog(null)}>{t('cancel')}</Button>
+          <Button size="small" variant="contained" sx={btn} data-testid="order-dialog-ok" disabled={busy || (dialog === 'cancel' && !draft && reason.trim().length < 3)}
+            onClick={() => {
+              const d = dialog; setDialog(null);
+              if (d === 'ordered') void run(() => productionApi.orderPlaced(ctx.die, ctx.config, id, day || undefined));
+              if (d === 'paid') void run(() => productionApi.payOrder(ctx.die, ctx.config, id, { ...(day ? { paid_on: day } : {}), reference, ...(proof ? { proof_doc_id: proof } : {}) }));
+              if (d === 'cancel') void run(() => productionApi.cancelOrder(ctx.die, ctx.config, id, reason));
+            }}>{t('orders.confirm')}</Button>
+        </DialogActions>
+      </Dialog>
+    </Box>
+  );
+};
+
+export default OrdersPanel;

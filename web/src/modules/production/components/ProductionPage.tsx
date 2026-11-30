@@ -27,6 +27,7 @@ import { OPEN_PRODUCTION_EVENT, type OpenProductionDetail } from '../../../lib/o
 import { shortTitle } from '../../../lib/stripContext.ts';
 import { useTabContextStore } from '../../../stores/tabContextStore';
 import { pageAddress } from '../pageAddress';
+import OrdersPanel from './OrdersPanel';
 import { isProductionLinkPath, parseProductionLink, type ProductionLink } from '../../../lib/productionLink';
 import { isAppLinkPath, parseAppLink } from '../../../lib/appLink';
 import { useHistoryLevel } from '../../../lib/historyLevels';
@@ -46,7 +47,7 @@ import type {
 // 'process' merged into the Assembly tab (owner 2026-10-18): the graph on top, the process document below it
 // 'tests' (owner 2026-10-26): bench tests of this configuration against the simulation (modules/tests)
 // 'proposals' (owner 2026-11-15) is gone: Discussion and Changes stay.  An old link or remembered tab 'proposals' opens Discussion (see legacyTab).
-const TABS = ['bom', '3d', 'tooling', 'assembly', 'timeline', 'documents', 'certification', 'checklist', 'tests', 'discussion', 'changes'] as const;
+const TABS = ['bom', '3d', 'orders', 'tooling', 'assembly', 'timeline', 'documents', 'certification', 'checklist', 'tests', 'discussion', 'changes'] as const;
 type TabId = typeof TABS[number];
 
 // Where the user stopped (owner 2026-10-18): the open production and its sub-tab survive a page reload.  Browser
@@ -107,6 +108,12 @@ const ProductionPage: React.FC<{ die: string; config: string; onBack: () => void
   // while one is chosen the address bar carries it (pageAddress).
   const [modelSel, setModelSel] = useState<Model3DSelection>(() => (!linkProp && initialTab === '3d' ? modelSelectionOf(itemId) : { stepId: null, partId: null }));
   const showStepIn3D = (id: string) => { setModelSel({ stepId: id, partId: null }); setTab('3d'); };
+  const [orderSel, setOrderSel] = useState<string | null>(null);
+  // "open its parts in the BOM": the BOM reads ?part= when it opens, so the first part of the order is selected there
+  const showPartsInBom = (ids: string[]) => {
+    try { const u = new URL(window.location.href); if (ids[0]) u.searchParams.set('part', ids[0]); window.history.replaceState(null, '', u); } catch { /* the address bar is a convenience */ }
+    setTab('bom');
+  };
   const showPartIn3D = (id: string) => { setModelSel({ stepId: null, partId: id }); setTab('3d'); };
   // While the page was entered by a link its address stays that link (reload / copy from the bar both work); leaving the
   // Documents view or the link's filter returns the bar to the app root.
@@ -247,9 +254,11 @@ const ProductionPage: React.FC<{ die: string; config: string; onBack: () => void
                 threads={data.threads}
                 onPartChanged={reload}
                 onShowIn3D={showPartIn3D}
+                onOpenOrder={(id) => { setOrderSel(id); setTab('orders'); }}
               />
             </>
           )}
+          {tab === 'orders' && ctx.canEdit && <OrdersPanel ctx={ctx} openId={orderSel} onOpen={setOrderSel} onShowInBom={showPartsInBom} onChanged={reload} />}
           {tab === '3d' && <Model3DTab ctx={ctx} parts={data.parts} selection={modelSel} onSelect={setModelSel} />}
           {tab === 'tooling' && (
             <>

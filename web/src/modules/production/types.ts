@@ -535,5 +535,14 @@ export interface PartCategoryInfo { assembly?: boolean; category: string | null;
 export interface CategoriesData { categories: PartCategory[]; parts: Record<string, PartCategoryInfo> }
 export interface SupplierRec { id: string; name: string; roles: string[]; own?: boolean }
 export interface SupplierForm { legal_name: string; local_name?: string; country?: string; city?: string; contact_person?: string; email?: string; phone?: string; role: 'supplier' | 'oem_producer' }
-export interface OrderSummary { id: string; created_at: string; created_by: string; list: string; status: 'draft' | 'placed' | 'cancelled'; supplier: { id: string; name: string };
-  po: { company_id: string; doc_id: string; number: string } | null; placed_at: string | null; placed_on: string | null; lines: number; files: number; has_package: boolean }
+export type OrderStatus = 'draft' | 'ordered' | 'paid' | 'cancelled';
+export interface OrderSummary { id: string; number: string; created_at: string; created_by: string; list: string; status: OrderStatus; supplier: { id: string; name: string };
+  po: { company_id: string; doc_id: string; number: string } | null; motors: number; placed_at: string | null; placed_on: string | null; paid_on?: string | null;
+  cancel_reason?: string | null; lines: number; pieces: number; categories: Record<string, number>; files: number; has_package: boolean }
+export interface OrderLine { part_id: string; position: number; name: { en: string; zh: string }; category: string; qty_per_motor: number; motors: number; spares: number;
+  qty_computed: number; qty: number; qty_edited: boolean; received: number; production: { die: string; config: string };
+  price?: { unit_price: number; currency: string; source: string; doc_id: string | null } | null }
+export interface OrderAttachment { doc_id: string; kind: 'invoice' | 'payment_proof' | 'other'; name: string; at: string; by: string }
+export interface OrderDetail extends Omit<OrderSummary, 'lines' | 'pieces' | 'categories' | 'files' | 'has_package'> {
+  lines: OrderLine[]; notes: string; attachments: OrderAttachment[]; history: Array<{ status: string; at: string; by: string; reason?: string }>;
+  payment_reference?: string; payment_proof?: string | null; cancelled_at?: string; totals?: Record<string, number> }

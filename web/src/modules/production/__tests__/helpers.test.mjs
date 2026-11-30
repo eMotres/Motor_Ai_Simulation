@@ -621,3 +621,12 @@ test('currentPartStepId: the part\'s own current STEP, else none (a row without 
   assert.equal(H.currentPartStepId({ optional_step: { file_id: 's1' } }, [{ file_id: 's1', name: 'x.step', status: 'superseded' }]), null);
   assert.equal(H.currentPartStepId({ optional_step: { file_id: 's1' } }, [{ file_id: 's1', name: '[superseded] x.step' }]), null);
 });
+
+test('the Orders tab is for the production editors only', () => {
+  const tabs = ['bom', 'orders', 'documents'];
+  assert.deepEqual(H.visibleProductionTabs(tabs, 'owner', 0), tabs);
+  assert.deepEqual(H.visibleProductionTabs(tabs, 'engineer', 0), tabs);
+  assert.deepEqual(H.visibleProductionTabs(tabs, 'admin', 0), tabs);
+  assert.deepEqual(H.visibleProductionTabs(tabs, 'oem', 0), ['bom', 'documents']);
+  assert.deepEqual(H.visibleProductionTabs(tabs, 'viewer', 0), ['documents']);
+});

@@ -146,6 +146,8 @@ interface BomTableProps {
   onPartChanged?: () => void;
   /** "Show in 3D": the page opens the 3D tab on this part (the motor BOM only) */
   onShowIn3D?: (partId: string) => void;
+  /** after "Make order": open that order in the Orders tab */
+  onOpenOrder?: (orderId: string) => void;
   /** 'table' = the BOM tab; 'graph' = the Assembly tab (graph + the same detail panel), owner 2026-10-17 */
   view?: 'table' | 'graph';
 }
@@ -161,6 +163,7 @@ const BomTable: React.FC<BomTableProps> = ({
   view = 'table',
   onPartChanged,
   onShowIn3D,
+  onOpenOrder,
 }) => {
   const { t } = useTranslation('production');
   const ui = useContentLang();
@@ -561,7 +564,7 @@ const BomTable: React.FC<BomTableProps> = ({
           <CategoryBar ctx={ctx} data={cats} partIds={draftRows.map((r) => r.part_id)} picked={picked} onToggleCategory={(id) => { setOrderOn(true); setPicked((s0) => toggleCategory(s0, cats, draftRows.map((r) => r.part_id), id)); }} names={Object.fromEntries(parts.map((x) => [x.id, x.name[catLang] || x.name.en || x.name.zh || x.id]))} orderOn={orderOn}
             onOrder={(on) => { setOrderOn(on); if (!on) setPicked(new Set()); }} lang={catLang} onChanged={() => { loadCats(); onPartChanged?.(); }}/>
           {orderOn && <BomOrder ctx={ctx} parts={parts} rows={draftRows} picked={picked} orderQuantity={orderQuantity} lang={catLang}
-            onUnpick={(id) => setPicked((s0) => { const n = new Set(s0); n.delete(id); return n; })} onDone={() => { onPartChanged?.(); ctx.reload(); }} />}
+            onUnpick={(id) => setPicked((s0) => { const n = new Set(s0); n.delete(id); return n; })} onDone={() => { onPartChanged?.(); ctx.reload(); }} onOpenOrder={onOpenOrder} />}
         </>
       )}
 

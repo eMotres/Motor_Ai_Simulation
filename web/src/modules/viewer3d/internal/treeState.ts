@@ -35,3 +35,21 @@ export function selectedKeyForScene(rows: Nodes, sceneName: string): string | nu
   }
   return null;
 }
+
+/** The keys to hide so that only the row `key` (with everything inside it) and the rows it sits in are shown; `null` when the row is unknown. */
+export function isolateHiddenKeys(rows: Nodes, key: string): Set<string> | null {
+  const all = new Set<string>();
+  const keep = new Set<string>();
+  let found = false;
+  const walk = (nodes: Nodes, ancestors: string[], inside: boolean) => {
+    for (const row of nodes) {
+      all.add(row.key);
+      const here = inside || row.key === key;
+      if (row.key === key) { found = true; for (const a of ancestors) keep.add(a); }
+      if (here) keep.add(row.key);
+      if (row.children) walk(row.children, [...ancestors, row.key], here);
+    }
+  };
+  walk(rows, [], false);
+  return found ? new Set([...all].filter((k) => !keep.has(k))) : null;
+}

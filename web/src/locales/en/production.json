@@ -926,7 +926,11 @@
     "revision": "Model {rev}",
     "revisionTip": "Parameter hash {hash}",
     "download": "STEP",
-    "show": "Show in 3D"
+    "show": "Show in 3D",
+    "showAll": "Show all",
+    "isolate": "Isolate",
+    "downloadVisible": "STEP of shown parts ({count})",
+    "otherParts": "Other parts"
   },
   "invoice": {
     "open": "Invoice",

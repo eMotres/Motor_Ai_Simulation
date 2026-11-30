@@ -180,6 +180,22 @@ export async function downloadModelStep(die: string, config: string): Promise<vo
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
+/** The STEP of exactly the parts named (the node names of the model GLB): the same NDA gate as the whole model, logged with the subset. */
+export async function downloadModelStepSubset(die: string, config: string, nodes: string[]): Promise<void> {
+  const r = await fetch(`${API}/api/model3d/${enc(die)}/${enc(config)}/model.step/subset`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ nodes }),
+  });
+  if (!r.ok) {
+    const j = await r.json().catch(() => null) as { detail?: unknown } | null;
+    throw new ProductionApiError(r.status, null, typeof j?.detail === 'string' ? j.detail : `HTTP ${r.status}`);
+  }
+  const url = URL.createObjectURL(await r.blob());
+  const a = document.createElement('a');
+  a.href = url; a.download = safeFileName(`${die}_${config}_parts.step`);
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
 export const productionApi = {
   // -- caller routes ---------------------------------------------------------------------------------------------------
   list: async (): Promise<Production[]> => unwrapList<Production>(await call('GET', '/api/production'), 'productions'),

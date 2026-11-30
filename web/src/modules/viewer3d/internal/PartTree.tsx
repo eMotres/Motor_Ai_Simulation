@@ -11,9 +11,11 @@ export interface PartTreeProps {
   style?: React.CSSProperties;
   rowsMaxHeight?: number | string;
   defaultCollapsed?: boolean;
+  /** optional header actions (a host opts in): show every part again, or show only the selected row (and what is inside it) */
+  actions?: { showAll: string; isolate: string; onShowAll: () => void; onIsolate: () => void; canIsolate: boolean };
 }
 
-const PartTree: React.FC<PartTreeProps> = ({ nodes, hiddenKeys, onToggle, selectedKey, onSelect, title, style, rowsMaxHeight = 'calc(100vh - 120px)', defaultCollapsed = false }) => {
+const PartTree: React.FC<PartTreeProps> = ({ nodes, hiddenKeys, onToggle, selectedKey, onSelect, title, style, rowsMaxHeight = 'calc(100vh - 120px)', defaultCollapsed = false, actions }) => {
   const { t } = useTranslation('geometry');
   const [collapsed, setCollapsed] = useState(defaultCollapsed);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
@@ -43,9 +45,15 @@ const PartTree: React.FC<PartTreeProps> = ({ nodes, hiddenKeys, onToggle, select
     <button type="button" aria-expanded={!collapsed} onClick={() => setCollapsed((s) => !s)} style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 5, padding: '5px 8px', border: 0, borderBottom: collapsed ? 0 : '1px solid var(--line)', color: 'var(--text-0)', background: 'none', textAlign: 'left', cursor: 'pointer' }}>
       <span style={{ fontSize: 9, color: 'var(--text-4)' }}>{collapsed ? '▶' : '▼'}</span><span style={{ fontWeight: 600 }}>{title ?? t('assemblyTitle')}</span>
     </button>
+    {!collapsed && actions && <div style={{ display: 'flex', gap: 6, padding: '4px 8px', borderBottom: '1px solid var(--line)' }}>
+      <button type="button" data-testid="tree-show-all" onClick={actions.onShowAll} style={actionStyle}>{actions.showAll}</button>
+      <button type="button" data-testid="tree-isolate" disabled={!actions.canIsolate} onClick={actions.onIsolate} style={{ ...actionStyle, opacity: actions.canIsolate ? 1 : 0.45, cursor: actions.canIsolate ? 'pointer' : 'default' }}>{actions.isolate}</button>
+    </div>}
     {!collapsed && <div style={{ padding: '3px 0 4px', maxHeight: rowsMaxHeight, overflowY: 'auto' }}>{render(nodes, 0)}</div>}
   </div>;
 };
+
+const actionStyle: React.CSSProperties = { padding: '2px 8px', fontSize: 11, color: 'var(--text-1)', background: 'none', border: '1px solid var(--line)', borderRadius: 4, cursor: 'pointer' };
 
 const EyeOn = () => <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>;
 const EyeOff = () => <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></svg>;

@@ -22,7 +22,10 @@ FreeCAD file, owner 2026-10-13).
 from __future__ import annotations
 
 import datetime
+import hashlib
+import json
 import logging
+from pathlib import Path
 from typing import Optional
 
 from fastapi import APIRouter, Body, Depends, Header, HTTPException, Request
@@ -189,6 +192,79 @@ def get_step(die: str, config: str, request: Request, authorization: Optional[st
         M.log_download(dict(download_id=download_id, user=who["id"], email=who_for["email"], name=customer, role=who.get("role"),
                             company=who_for["company"], nda=basis["type"] != "internal", nda_basis=basis,
                             die=die, config=config, motor_id=e["motor_id"], kind="step", file=name,
+                            source_file=row["name"], source_sha256=row["sha256"], sha256=M.sha256_bytes(data), bytes=len(data),
+                            template=(m.get("template") or {}).get("version"), built_at=m.get("built_at"),
+                            param_hash=m.get("param_hash"), ip=ip, user_agent=request.headers.get("user-agent", "")[:300]))
+    except OSError as ex:
+        log.error("model3d: download log not writable (%s) - download refused", ex)
+        raise HTTPException(status_code=503, detail="Download log unavailable; try again later.")
+    return Response(content=data, media_type="model/step",
+                    headers={"Content-Disposition": 'attachment; filename="%s"' % name, "Cache-Control": "no-store"})
+
+
+#: the largest body of a "visible parts" request (5000 ids of at most 12 characters, with room for the JSON around them)
+SUBSET_MAX_BODY = 96 * 1024
+
+
+@router.post("/{die}/{config}/model.step/subset")
+async def post_step_subset(die: str, config: str, request: Request, authorization: Optional[str] = Header(default=None)):
+    """The STEP of exactly the bodies the caller names (``{"nodes": ["Part_12", ...]}``: the node names of ``model.glb``), built on the server from
+    the stored STEP (owner 2026-11-30: download the visible parts only).  The SAME gate as ``model.step`` (NDA account or the owner), the same
+    stamp, and the download log names the subset: the count, a hash of the sorted ids and the ids themselves up to 200.  Only a model that was
+    imported from a STEP has bodies that can be told apart; the ids are checked against the model (unknown -> 422), the request is bounded, and
+    the conversion runs in a child process at low priority.  The client never names a file."""
+    from fastapi.concurrency import run_in_threadpool
+    from motor_ai_sim.production import step_subset as SS
+    who, rec = _caller(authorization)
+    e = _entry_for(authorization, die, config)
+    if not M.can_download(who, rec):
+        raise HTTPException(status_code=403, detail=M.denial_detail(who, rec))
+    try:
+        declared = int(request.headers.get("content-length") or 0)
+    except ValueError:
+        declared = 0
+    raw = await request.body() if declared <= SUBSET_MAX_BODY else b""
+    if declared > SUBSET_MAX_BODY or len(raw) > SUBSET_MAX_BODY:
+        raise HTTPException(status_code=413, detail="The part list is too long.")
+    try:
+        body = json.loads(raw.decode("utf-8")) if raw else None
+    except (ValueError, UnicodeDecodeError):
+        body = None
+    if not isinstance(body, dict) or not isinstance(body.get("nodes"), list):
+        raise HTTPException(status_code=422, detail="Body {\"nodes\": [part ids]} expected.")
+    row, glb_row = M.file_row(e, "step"), M.file_row(e, "glb")
+    if row is None or glb_row is None:
+        raise HTTPException(status_code=404, detail="This model has not been built yet.")
+    try:
+        converter, bodies = SS.glb_bodies(SS.read_glb_doc(glb_row["path"]))
+        indices = SS.indices_for(body["nodes"], bodies)
+        built = await run_in_threadpool(SS.subset_step, Path(row["path"]), converter, indices)
+    except SS.SubsetError as ex:
+        raise HTTPException(status_code=ex.status, detail=ex.detail)
+    customer = M.customer_name(who, rec)
+    now = datetime.datetime.now(datetime.timezone.utc)
+    day = now.date()
+    m = e["manifest"]
+    ids_hash = hashlib.sha256(json.dumps(sorted(body["nodes"])).encode("utf-8")).hexdigest()
+    version = "template %s, built %s, param %s, subset %d of %d parts" % ((m.get("template") or {}).get("version", "?"), m.get("built_at", "?"),
+                                                                        (m.get("param_hash") or "")[:12], len(indices), len(bodies))
+    name = M.download_name(e["motor_id"] + "_subset", customer, day)
+    basis = M.nda_basis(who, rec)
+    who_for = M.recipient_of(who, rec, basis)
+    download_id = M.new_download_id(now)
+    stamp = M.build_stamp(download_id=download_id, motor_id=e["motor_id"], version=version, day=day, recipient=who_for, basis=basis)
+    data = M.stamp_step(built, filename=name, customer=customer, day=day, motor_id=e["motor_id"], version=version, stamp=stamp)
+    try:
+        from motor_ai_sim.client_ip import from_request
+        ip = from_request(request)
+    except Exception:                                       # noqa: BLE001
+        ip = "?"
+    try:
+        M.log_download(dict(download_id=download_id, user=who["id"], email=who_for["email"], name=customer, role=who.get("role"),
+                            company=who_for["company"], nda=basis["type"] != "internal", nda_basis=basis,
+                            die=die, config=config, motor_id=e["motor_id"], kind="step_subset", file=name,
+                            subset=dict(count=len(indices), of=len(bodies), ids_sha256=ids_hash,
+                                        ids=sorted(body["nodes"])[:200] if len(indices) <= 200 else None),
                             source_file=row["name"], source_sha256=row["sha256"], sha256=M.sha256_bytes(data), bytes=len(data),
                             template=(m.get("template") or {}).get("version"), built_at=m.get("built_at"),
                             param_hash=m.get("param_hash"), ip=ip, user_agent=request.headers.get("user-agent", "")[:300]))

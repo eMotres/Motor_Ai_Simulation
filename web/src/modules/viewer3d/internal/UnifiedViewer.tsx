@@ -9,7 +9,7 @@ import ViewerToolbar from './ViewerToolbar';
 import NavigationCube from './NavigationCube';
 import { controlsFor, treeStartsCollapsed, type ViewerToolbarSpec } from './toolbarSpec';
 import { buildActiveScene } from './activeScene';
-import { hiddenKeysByDefault, hiddenSceneNames, selectedKeyForScene, selectedSceneNames } from './treeState';
+import { hiddenKeysByDefault, hiddenSceneNames, isolateHiddenKeys, selectedKeyForScene, selectedSceneNames } from './treeState';
 
 export interface UnifiedViewerProps {
   sourceKey: string;
@@ -36,6 +36,10 @@ export interface UnifiedViewerProps {
   highlightFamilies?: readonly string[] | null;
   /** the explode slider's start value (0..1) after every load / reset; default 0 */
   defaultExplode?: number;
+  /** opt in to "Show all" / "Isolate" in the tree header (the host supplies the words) */
+  treeActions?: { showAll: string; isolate: string };
+  /** every scene node hidden right now (tree rows, host filters, `onlyFamilies`), reported when it changes - what a host needs to say "the visible parts" */
+  onHiddenNamesChange?: (names: ReadonlySet<string>) => void;
   /** a standard view the camera takes once per resetKey after the first load (default: what the viewer opens with) */
   initialView?: StandardView;
 }
@@ -96,6 +100,8 @@ const UnifiedViewer: React.FC<UnifiedViewerProps> = (p) => {
   }, [tree, hiddenKeys, loadedGroups, onlyKey, p.hiddenNames]);  // eslint-disable-line react-hooks/exhaustive-deps
   // the view frames what is shown: after the other parts are hidden, fit to the remaining one
   useEffect(() => { if (onlyKey && loadedGroups.length) { const h = window.setTimeout(() => canvas.current?.fit(), 60); return () => window.clearTimeout(h); } return undefined; }, [onlyKey, loadedGroups]);
+  const reportHidden = p.onHiddenNamesChange;
+  useEffect(() => { reportHidden?.(hiddenNodes); }, [hiddenNodes, reportHidden]);
   const lastFilter = useRef(p.hiddenNames ?? null);
   useEffect(() => {
     if (lastFilter.current === (p.hiddenNames ?? null)) return undefined;
@@ -134,6 +140,9 @@ const UnifiedViewer: React.FC<UnifiedViewerProps> = (p) => {
     if (p.selectedKey === undefined) setLocalSelected(next);
     p.onSelectedKeyChange?.(next);
   };
+  const treeActions = p.treeActions ? { showAll: p.treeActions.showAll, isolate: p.treeActions.isolate, canIsolate: !!selectedKey && isolateHiddenKeys(tree, selectedKey) !== null,
+    onShowAll: () => setHiddenKeys(new Set()),
+    onIsolate: () => { const keys = selectedKey ? isolateHiddenKeys(tree, selectedKey) : null; if (keys) setHiddenKeys(keys); } } : undefined;
   return <Box data-testid="unified-viewer" sx={{ display:'flex', flexDirection:'column', width:'100%', height:'100%', minHeight:0, minWidth:0, position:'relative' }}>
     <ViewerToolbar full={full} sceneReady={sceneReady} controls={controlSet} section={section} sectionRange={range} explode={explode} measure={measure} edges={edges} projection={projection} t={t}
       onView={onView} onFit={() => canvas.current?.fit()} onHome={onHome} onProjection={setProjection} onSection={changeSection} onExplode={setExplode}
@@ -145,7 +154,7 @@ const UnifiedViewer: React.FC<UnifiedViewerProps> = (p) => {
         onMeasure={(mm) => { setMeasuredMm(mm); p.onMeasure?.(mm); }} onCameraDirection={setCameraDirection} onCameraUp={setCameraUp} onSelect={onSelectName} onError={p.onError} />
       {sceneReady && <Box sx={{ position:'absolute', top:8, right:8, zIndex:6 }}><NavigationCube cameraDirection={cameraDirection} cameraUp={cameraUp} onView={onView} onHome={onHome} label={cubeLabel} title={t('cube.title')} homeLabel={t('home')} /></Box>}
       {full && sceneReady && tree.length > 0 && <PartTree nodes={tree} hiddenKeys={hiddenKeys} onToggle={(key) => setHiddenKeys((s) => { const n = new Set(s); if (n.has(key)) n.delete(key); else n.add(key); return n; })}
-        selectedKey={selectedKey} onSelect={onSelectRow} defaultCollapsed={treeStartsCollapsed(viewport)} style={{ maxWidth:'calc(100% - 136px)' }} rowsMaxHeight="calc(100% - 40px)" />}
+        selectedKey={selectedKey} onSelect={onSelectRow} defaultCollapsed={treeStartsCollapsed(viewport)} actions={treeActions} style={{ maxWidth:'calc(100% - 136px)' }} rowsMaxHeight="calc(100% - 40px)" />}
       {full && measure && <Box aria-live="polite" sx={{ position:'absolute', bottom:8, right:10, zIndex:5, px:1, py:.35, bgcolor:'var(--overlay)', border:'1px solid var(--line)', borderRadius:1, fontSize:11 }}>{measuredMm == null ? t('measureHint') : formatMm(measuredMm)}</Box>}
     </Box>
   </Box>;

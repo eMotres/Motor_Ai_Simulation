@@ -1035,6 +1035,13 @@
       "contact": "Contact person",
       "email": "E-mail",
       "phone": "Phone"
+    },
+    "why": {
+      "nothing_picked": "Tick at least one part.",
+      "no_supplier": "Choose a manufacturer.",
+      "bad_motors": "The number of motors must be a whole number above 0.",
+      "bad_qty": "Every quantity must be a whole number above 0.",
+      "bad_spares": "Spares must be a whole number, 0 or more."
     }
   },
   "orders": {

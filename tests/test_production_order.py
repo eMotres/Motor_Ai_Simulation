@@ -674,3 +674,51 @@ def test_an_order_made_before_the_numbers_existed_is_read_as_before(env):
     assert o["status"] == "ordered" and o["number"] == "PO-2026-001" and o["lines"][0]["qty"] == 20 and o["lines"][0]["qty_per_motor"] == 20
     assert env["client"].get(f"{URL}/orders/ord_old/order.xlsx", headers=env["engineer"]).status_code == 200
     assert mk(env)["number"] == "PO-2026-002" or mk(env)["number"].startswith("PO-")
+
+
+def test_a_directory_refusal_leaves_no_order_behind_and_answers_with_the_reason(env, monkeypatch):
+    from motor_ai_sim.directory import service
+    c = env["client"]
+
+    def refuse(*a, **k):
+        raise ValueError("Bank account or SWIFT details detected in text")
+    with monkeypatch.context() as mp:
+        mp.setattr(service, "add_document", refuse)
+        r = order(env, ["pt_shaft"])
+        assert r.status_code == 502 and r.json()["detail"]["code"] == "po_failed" and "Directory" in r.json()["detail"]["message"]
+        assert c.get(f"{URL}/orders", headers=env["engineer"]).json()["orders"] == []
+    ok = order(env, ["pt_shaft"])
+    assert ok.status_code == 200 and ok.json()["order"]["number"].endswith("-001")                         # the number was not used up
+
+
+def test_create_conditions_that_do_not_stop_an_order(env):
+    # a part with no files, a production with an order quantity of 1, a tooling-like single piece: none of them blocks "Make order"
+    parts = store.load_file(DIE, CONFIG, "parts.json")
+    parts["parts"][4]["drawing_files"] = []
+    store.save_file(DIE, CONFIG, "parts.json", parts)
+    r = order(env, ["pt_bolt"])
+    assert r.status_code == 200 and r.json()["has_package"] is False
+    prod = store.load_file(DIE, CONFIG, "production.json")
+    prod["order_quantity"] = 1
+    store.save_file(DIE, CONFIG, "production.json", prod)
+    r = env["client"].post(f"{URL}/order", headers=env["engineer"], json={"supplier_id": env["supplier"], "items": [{"part_id": "pt_shaft"}]})
+    assert r.status_code == 200 and r.json()["order"]["motors"] == 1 and r.json()["order"]["lines"][0]["qty"] == 2
+
+
+def test_part_names_become_safe_zip_stems_without_losing_the_text(env):
+    from motor_ai_sim.production import order as O
+    assert O.zip_label("Shaft / rotor hub, one piece") == "Shaft - rotor hub, one piece"
+    assert O.zip_label("Shaft/hub") == "Shaft - hub"
+    assert O.zip_label("A\\B") == "A - B"
+    assert O.zip_label("Cover: 6061 <top> \"x\" |y|?*") == "Cover 6061 top x y"
+    assert O.zip_label("Plate 3 mm. .  ") == "Plate 3 mm"
+    assert O.zip_label("..") == "part" and O.zip_label("") == "part"
+    assert "/" not in O.zip_label("../../etc/passwd") and "\\" not in O.zip_label("..\\..\\x")           # no path component survives
+    assert "/" not in O.zip_label("a/b/c") and "\\" not in O.zip_label("a\\b\\c")
+    # in a real package
+    parts = store.load_file(DIE, CONFIG, "parts.json")
+    parts["parts"][0]["name"] = {"en": "Shaft / rotor hub, one piece", "zh": "", "src_lang": "en"}
+    store.save_file(DIE, CONFIG, "parts.json", parts)
+    o = order(env, ["pt_shaft"]).json()["order"]
+    names = zipfile.ZipFile(io.BytesIO(env["client"].get(f"{URL}/orders/{o['id']}/package.zip", headers=env["engineer"]).content)).namelist()
+    assert all(n.startswith("01_Shaft - rotor hub, one piece/") for n in names), names

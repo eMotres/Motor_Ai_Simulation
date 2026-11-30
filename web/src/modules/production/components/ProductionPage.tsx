@@ -129,6 +129,7 @@ const ProductionPage: React.FC<{ die: string; config: string; onBack: () => void
   const [nda, setNda] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
+  const [ordersOpen, setOrdersOpen] = useState(0);
   const reload = useCallback(async () => {
     try {
       const p = await productionApi.get(die, config);
@@ -182,6 +183,11 @@ const ProductionPage: React.FC<{ die: string; config: string; onBack: () => void
   }), [die, config, role, email, ui, reload, prod?.product_type]);
   // the separate tooling / fixtures order list (owner 2026-10-19): same table, ?list=tooling
   const toolingCtx = useMemo(() => ({ ...ctx, list: 'tooling' as const }), [ctx]);
+  // the Orders tab shows how many orders are open (not cancelled); read again whenever the page reloads - a new order, a status change - for the editors only
+  useEffect(() => {
+    if (!prod || !ctx.canEdit || prod.access === 'project') return;
+    productionApi.orders(die, config).then((o) => setOrdersOpen(o.filter((x) => x.status !== 'cancelled').length)).catch(() => setOrdersOpen(0));
+  }, [prod, ctx.canEdit, die, config]);
   const toolingPartIds = useMemo(() => data.toolingBom.map((r) => r.part_id), [data.toolingBom]);
   const visibleTabs = visibleProductionTabs(TABS, role, data.toolingBom.length);
   const toAck = prod ? unackedRevisions(data.revisions, email).length : 0;
@@ -214,7 +220,7 @@ const ProductionPage: React.FC<{ die: string; config: string; onBack: () => void
             </Tooltip>
             <Box sx={{ minWidth: 0, flex: 1 }}>
               <SubTabs value={tab} onChange={setTab} ariaLabel={t('title')}
-                items={visibleTabs.map((id) => ({ id, label: id === 'changes' && toAck > 0 ? `${t('tabs.changes')} (${toAck})` : id === 'discussion' && unreadDiscussion > 0 ? `${t('tabs.discussion')} (${unreadDiscussion})` : t(`tabs.${id}`) }))} />
+                items={visibleTabs.map((id) => ({ id, label: id === 'changes' && toAck > 0 ? `${t('tabs.changes')} (${toAck})` : id === 'discussion' && unreadDiscussion > 0 ? `${t('tabs.discussion')} (${unreadDiscussion})` : id === 'orders' && ordersOpen > 0 ? `${t('tabs.orders')} (${ordersOpen})` : t(`tabs.${id}`) }))} />
             </Box>
           </Box>
         </HeaderTabs>

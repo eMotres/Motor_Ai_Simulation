@@ -129,7 +129,11 @@ def test_the_bom_is_marked_where_the_newest_placed_order_price_differs(env):
     c.post(f"{URL}/orders/{o3['id']}/ordered", headers=h, json={"ordered_on": "2026-11-10"})   # placed EARLIER than o2: not the newest
     assert suggestions(env)["pt_shaft"]["order"]["number"] == o2["number"]
     c.post(f"{URL}/orders/{o2['id']}/cancel", headers=h, json={"reason": "wrong supplier"})  # a cancelled order is not a suggestion
-    s = suggestions(env)["pt_shaft"]
-    assert s["order"]["number"] == o3["number"] or s["order"]["number"] == o1["number"]      # o1 (applied, equal) is silent; o3 is the newest placed that differs
-    assert s["order"]["number"] == o3["number"] and s["stored"] == 2.0
+    assert "pt_shaft" not in suggestions(env)                                                 # the newest placed order is now o1, whose price the BOM already holds
+    one = c.post(f"{URL}/orders/{o3['id']}/prices/apply-to-bom", headers=h, json={"parts": ["pt_shaft"]})        # an explicit apply of the older order's price
+    assert one.status_code == 200 and cost_row("pt_shaft")["unit_price"] == 2.0 and cost_row("pt_shaft")["price_source"]["number"] == o3["number"]
+    s = suggestions(env)["pt_shaft"]                                                          # now the BOM differs from the newest placed order again
+    assert s["order"]["number"] == o1["number"] and s["stored"] == 20.0 and s["bom"]["unit_price"] == 2.0
     assert c.get(f"{URL}/bom/price-suggestions", headers=env["oem_nda"]).status_code in (403, 404)       # not for the factory
+    tool = suggestions(env, tooling=True)                                                      # the tooling list has its own orders and BOM
+    assert tool == {}

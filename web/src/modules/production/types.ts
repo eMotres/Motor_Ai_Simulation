@@ -278,7 +278,13 @@ export interface CostRow {
   currency: string;
   note: string | null;
   line_total?: number | null;
+  /** where the price comes from, while the row still holds that price (an order or an invoice) */
+  price_source?: { kind: 'order' | 'invoice'; order_id?: string; number?: string; placed_on?: string | null; doc_id?: string; at?: string; by?: string } | null;
 }
+
+/** A part whose newest placed order price differs from the BOM's (price right only). `stored` is what the BOM would hold (per motor on the motor list). */
+export interface PriceSuggestion { order: { id: string; number: string; placed_on: string | null; status: string }; piece_price: number; currency: string; stored: number;
+  bom: { unit_price: number | null; currency: string | null } | null; others: Array<{ number: string; placed_on: string; piece_price: number; currency: string }> }
 
 export interface ExtraCost {
   id: string;

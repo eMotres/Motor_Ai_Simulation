@@ -1169,5 +1169,16 @@
     "explicit": "Only the checked members",
     "legacyNow": "Nothing is switched yet: every engineer still has the right. The owner names who keeps it; an admin then switches this production to the checked members only.",
     "noEngineers": "No engineers in this production."
+  },
+  "prices": {
+    "source": "Price from {number} ({date})",
+    "kind": {
+      "order": "an order",
+      "invoice": "an invoice"
+    },
+    "mark": "{number} has {order}, BOM has {bom}",
+    "markNone": "{number} has {order}, BOM has no price",
+    "apply": "Apply",
+    "others": "Older orders: {list}"
   }
 }

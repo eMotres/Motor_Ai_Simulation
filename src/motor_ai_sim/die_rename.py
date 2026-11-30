@@ -825,6 +825,19 @@ LINK_STEPS = ("step_grants", "step_die_access", "step_projects", "step_productio
               "step_display_state", "step_production_lifecycle", "step_motor_tests", "step_cad")
 
 
+def linked_stores(fam: Any, die: str, src_dir: Path) -> List[str]:
+    """The link stores that name ``die`` (projects, production, grants, revisions, tests, CAD ...), by a dry-run plan; ``[]`` = nothing names it.  Any
+    store that cannot be read RAISES (the caller treats doubt as 'linked')."""
+    probe = Ctx(fam=fam, old=die, new=die + "~probe", src_dir=src_dir, dst_dir=src_dir, dry_run=True, glob_scope=True, actor="take")
+    hit: List[str] = []
+    for name in LINK_STEPS:
+        n0 = len(probe.changes)
+        globals()[name](probe)
+        if len(probe.changes) > n0:
+            hit.append(name.replace("step_", ""))
+    return hit
+
+
 def _refuse_while_linked(fam: Any, old: str, new: str, src_dir: Path, dst_dir: Path, actor: str) -> None:
     """A die of one workspace is renamed inside the workspace only (``LOCAL_STEPS``).  Projects, production, revisions, tests,
     CAD and grants key their records by the die NAME and are not rewritten, so a rename would leave them pointing at a name

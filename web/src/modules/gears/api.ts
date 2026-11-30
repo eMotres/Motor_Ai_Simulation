@@ -2,6 +2,7 @@
 // Routes: POST template | evaluate | assembly | pose, GET catalogues.  Every POST answers the core's schema-v1 record;
 // a refused body answers 422 {"detail":{"error":"validation","errors":[{path,code,message}]}}, path being an RFC 6901 pointer.
 import type { DrivetrainRequest, DrivetrainResponse } from './drivetrain';
+import type { GearboxTreeData } from '../../lib/partTree';
 import type { BoxIndex, BoxList, BoxRecord, CataloguesAnswer, FieldError, GearboxResponse, PlainBody, RequestRecord } from './types';
 
 const API = (import.meta.env?.VITE_API_URL ?? 'http://localhost:8001') as string;
@@ -66,6 +67,9 @@ const q = (project: string | null | undefined, extra: Record<string, string | nu
   const text = p.toString();
   return text ? `?${text}` : '';
 };
+
+/** The gearbox's share of THE part tree (part ids, names, groups): one tree with the motor's. */
+export const partTreeApi = { get: (signal?: AbortSignal) => call<GearboxTreeData>('GET', '/part_tree', undefined, signal) };
 
 /** Saved gearbox records (/api/gears/boxes).  `project` is the scope: blank is the workspace. */
 export const boxesApi = {

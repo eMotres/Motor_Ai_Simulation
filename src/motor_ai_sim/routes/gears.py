@@ -239,6 +239,13 @@ def build_template(body: Dict[str, Any]) -> Dict[str, Any]:
     return GearboxRequest(stages, **kwargs).to_dict()
 
 
+@router.get("/part_tree")
+def part_tree(_staff: Dict[str, Any] = Depends(require_staff)) -> Dict[str, Any]:
+    """The gearbox's share of THE part tree (``motor_ai_sim.part_tree``): the one tree of the motor and the gearbox, so the Gears 3-D view and the whole-actuator view agree."""
+    from motor_ai_sim import part_tree as PT
+    return PT.gearbox_tree()
+
+
 @router.post("/template")
 def template(body: Any = Body(default=None), _staff: Dict[str, Any] = Depends(require_staff)) -> Dict[str, Any]:
     """Plain fields (an empty body gives the humanoid-joint default) -> complete canonical GearboxRequest record."""

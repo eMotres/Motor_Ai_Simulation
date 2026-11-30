@@ -531,7 +531,7 @@ export type ProductionAccess =
 
 /** Part categories of the BOM (owner 2026-11-30): the list is data from the server (`GET categories`). */
 export interface PartCategory { id: string; en: string; zh: string; colour: string; dxf: boolean }
-export interface PartCategoryInfo { category: string | null; proposed: string; reason: string | null; effective: string; source: 'manual' | 'proposal' | 'none'; coating_proposed: { en: string; zh: string } | null }
+export interface PartCategoryInfo { assembly?: boolean; category: string | null; proposed: string; reason: string | null; effective: string; source: 'manual' | 'proposal' | 'none'; coating_proposed: { en: string; zh: string } | null }
 export interface CategoriesData { categories: PartCategory[]; parts: Record<string, PartCategoryInfo> }
 export interface SupplierRec { id: string; name: string; roles: string[] }
 export interface OrderSummary { id: string; created_at: string; created_by: string; list: string; status: 'draft' | 'placed' | 'cancelled'; supplier: { id: string; name: string };

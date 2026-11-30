@@ -171,6 +171,8 @@ def make_order(die: str, config: str, who: str, list_name: str, bom_file: str, c
         if isinstance(qty, bool) or not isinstance(qty, (int, float)) or qty != int(qty) or not 0 < qty <= MAX_QTY:
             raise OrderError("bad_qty", "The quantity of a part must be a whole number above 0.")
         part = parts[pid]
+        if str(part.get("kind") or "") == "assembly":
+            raise OrderError("assembly_part", "An assembly is not ordered as a part; choose its parts.")
         info = categories.describe(part)
         files = part_files(die, config, part, docs, info["effective"])
         lines.append({

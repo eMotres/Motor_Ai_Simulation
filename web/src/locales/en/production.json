@@ -1133,7 +1133,8 @@
         "sheet": "Sheet used",
         "utilisation": "Utilisation",
         "gap": "Gap",
-        "parts": "Parts"
+        "parts": "Parts",
+        "layout": "Layout"
       }
     }
   }

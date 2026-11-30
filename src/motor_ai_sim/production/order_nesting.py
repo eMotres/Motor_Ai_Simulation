@@ -123,8 +123,20 @@ def plan(die: str, config: str, order: dict, settings: dict) -> dict:
     return {"groups": sorted(groups.values(), key=lambda g: g["key"]), "held": held, "blocked": blocked}
 
 
+def _code_version() -> str:
+    """A hash of the nesting module's own source: a cached result never outlives the code that made it (owner / coordinator 2026-11-30: after the reader fix
+    the first order still answered the OLD failure).  Every change of ``nesting.py`` - reader, packer, checks - is a new key."""
+    try:
+        return hashlib.sha256(Path(N.__file__).read_bytes()).hexdigest()[:16]
+    except OSError:
+        return "unknown-%s" % N.ALGORITHM
+
+
+_CODE_VERSION = _code_version()
+
+
 def cache_key(groups: list[dict], settings: dict) -> str:
-    body = {"algo": N.ALGORITHM, "gap": settings["gap_mm"], "mirror": settings["mirror"], "chord": N.CHORD_TOL,
+    body = {"algo": N.ALGORITHM, "code": _CODE_VERSION, "gap": settings["gap_mm"], "mirror": settings["mirror"], "chord": N.CHORD_TOL,
             "groups": [{"key": g["key"], "width": float(settings["sheet_width_mm"].get(g["key"], settings["default_width_mm"])),
                         "parts": sorted((p["part_id"], p["dxf_sha256"], p["qty"]) for p in g["parts"])} for g in groups]}
     return hashlib.sha256(json.dumps(body, sort_keys=True).encode("utf-8")).hexdigest()
@@ -179,8 +191,8 @@ def schedule(die: str, config: str, order_id: str, force: bool = False) -> Optio
         return rec
     key = cache_key(pl["groups"], settings)
     done = _dir(die, config, key) / "result.json"
-    if done.is_file() and not force:
-        cached = json.loads(done.read_text(encoding="utf-8"))
+    cached = json.loads(done.read_text(encoding="utf-8")) if done.is_file() and not force else None
+    if cached is not None and cached.get("groups") and not cached.get("failed"):       # a FAILED group is never served from the cache: it is tried again
         rec = {**base, "status": "ready" if cached["groups"] else "failed", "key": key, "groups": cached["groups"], "failed": cached.get("failed", []),
                "error": cached.get("error"), "finished_at": now}
         _put(die, config, order_id, rec)
@@ -213,8 +225,11 @@ def _run(die: str, config: str, order_id: str, key: str, groups: list[dict], set
             except (ValueError, IndexError):
                 log.warning("production nesting: no result (rc=%s): %s", p.returncode, (p.stderr or "")[-300:])
                 raise N.NestError("worker_failed", "The nesting worker failed.")
-        (out / "result.json").write_text(json.dumps(result), encoding="utf-8")
         ok = bool(result.get("groups"))
+        if ok and not result.get("failed"):                       # only a complete success is cached; a failure is retried at the next schedule
+            (out / "result.json").write_text(json.dumps(result), encoding="utf-8")
+        else:
+            (out / "result.json").unlink(missing_ok=True)
         _put(die, config, order_id, {**rec, "status": "ready" if ok else "failed", "groups": result.get("groups", []), "failed": result.get("failed", []),
                                      "error": result.get("error"), "finished_at": models._now()})
     except N.NestError as exc:
@@ -222,6 +237,16 @@ def _run(die: str, config: str, order_id: str, key: str, groups: list[dict], set
     except Exception as exc:                                              # noqa: BLE001 - a worker never crashes the API; the order shows a failed status
         log.warning("production nesting failed (%s)", type(exc).__name__)
         _put(die, config, order_id, {**rec, "status": "failed", "error": {"code": "worker_failed", "message": "The nesting worker failed."}, "finished_at": models._now()})
+
+
+def preview_png(die: str, config: str, order_id: str, index: int) -> Optional[Path]:
+    """The preview PNG of the ``index``-th group of a READY nesting (hash-checked), or None."""
+    rec = status(die, config, order_id)
+    if not rec or rec.get("status") != "ready" or not (0 <= index < len(rec.get("groups") or [])):
+        return None
+    f = rec["groups"][index]["files"]["png"]
+    path = _dir(die, config, rec["key"]) / f["name"]
+    return path if path.is_file() and N.sha256_of(path) == f["sha256"] else None
 
 
 def package_entries(die: str, config: str, order: dict) -> list[dict]:

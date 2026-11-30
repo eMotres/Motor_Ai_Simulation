@@ -10,6 +10,7 @@ import {
 } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import HelpTip from '../../../components/common/HelpTip';
+import NestingPreview from './NestingPreview';
 import { productionApi } from '../api';
 import type { NestingSettings, OrderDetail, OrderLine, OrderStatus, OrderSummary, ProdCtx, SupplierRec } from '../types';
 
@@ -231,12 +232,13 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
           {order.nesting.failed.map((f) => <Alert key={f.key} severity="warning" sx={{ fontSize: 12 }} data-testid="nesting-failed">{f.material ? `${f.material}${f.thickness_mm != null ? ` · ${f.thickness_mm} mm` : ''}` : f.key}: {f.message}</Alert>)}
           {order.nesting.groups.length > 0 && (
             <Table size="small" sx={{ '& td, & th': { fontSize: 12.5, borderColor: 'var(--line-soft)', py: 0.3 } }}>
-              <TableHead><TableRow>{['material', 'thickness', 'sheet', 'utilisation', 'gap', 'parts'].map((k) => <TableCell key={k}>{t(`orders.nesting.col.${k}`)}</TableCell>)}</TableRow></TableHead>
+              <TableHead><TableRow>{['material', 'thickness', 'sheet', 'utilisation', 'gap', 'parts', 'layout'].map((k) => <TableCell key={k}>{t(`orders.nesting.col.${k}`)}</TableCell>)}</TableRow></TableHead>
               <TableBody>
-                {order.nesting.groups.map((g) => (
+                {order.nesting.groups.map((g, gi) => (
                   <TableRow key={g.key} data-testid="nesting-group">
                     <TableCell>{g.material}</TableCell><TableCell>{g.thickness_mm} mm</TableCell><TableCell>{g.width_mm} × {g.length_mm} mm</TableCell>
                     <TableCell>{(100 * g.utilisation).toFixed(1)} %</TableCell><TableCell>{g.gap_mm} mm</TableCell><TableCell>{g.parts}</TableCell>
+                    <TableCell><NestingPreview die={ctx.die} config={ctx.config} orderId={id} index={gi} groupKey={`${order.nesting?.key ?? ''}|${g.key}`} label={`${g.material} ${g.thickness_mm} mm`} /></TableCell>
                   </TableRow>
                 ))}
               </TableBody>

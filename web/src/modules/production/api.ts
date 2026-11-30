@@ -329,6 +329,12 @@ export const productionApi = {
   },
   setNestingSettings: (die: string, config: string, id: string, settings: Partial<NestingSettings>) =>
     call<OrderDetail>('PUT', `${base(die, config)}/orders/${enc(id)}/nesting`, settings),
+  /** The layout picture (PNG) of one nesting group; the same rights as the package. */
+  nestingPreview: async (die: string, config: string, id: string, index: number): Promise<Blob> => {
+    const r = await fetch(`${API}${base(die, config)}/orders/${enc(id)}/nesting/${index}/preview.png`);
+    if (!r.ok) throw new ProductionApiError(r.status, null, `HTTP ${r.status}`);
+    return r.blob();
+  },
   runNesting: (die: string, config: string, id: string) => call<OrderDetail>('POST', `${base(die, config)}/orders/${enc(id)}/nesting/run`, {}),
   setOrderPrices: (die: string, config: string, id: string, lines: Record<string, { unit_price: number; currency: string }>) =>
     call<OrderDetail>('PUT', `${base(die, config)}/orders/${enc(id)}/prices`, { lines }),

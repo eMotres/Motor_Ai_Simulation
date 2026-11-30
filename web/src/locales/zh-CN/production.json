@@ -1133,7 +1133,8 @@
         "sheet": "用料",
         "utilisation": "利用率",
         "gap": "间隙",
-        "parts": "件数"
+        "parts": "件数",
+        "layout": "排版"
       }
     }
   }

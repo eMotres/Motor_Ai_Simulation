@@ -47,6 +47,8 @@ export interface DrawingFile { file_id: string; kind: 'pdf' | 'png'; name: strin
 export interface Part {
   /** chosen category id (BOM); missing = the proposal shows */
   category?: string | null;
+  /** sheet thickness in mm of a flat laser-cut part: the nesting groups by material + thickness */
+  thickness_mm?: number | null;
   /** coating, free text in both languages (anodizing, epoxy ...) */
   coating?: { en: string; zh: string } | string | null;
   /** magnetisation direction of a magnet, free text */
@@ -543,6 +545,12 @@ export interface OrderLine { part_id: string; position: number; name: { en: stri
   qty_computed: number; qty: number; qty_edited: boolean; received: number; production: { die: string; config: string };
   price?: { unit_price: number; currency: string; source: string; doc_id: string | null } | null }
 export interface OrderAttachment { doc_id: string; kind: 'invoice' | 'payment_proof' | 'other'; name: string; at: string; by: string }
+export interface NestingGroup { key: string; material: string; thickness_mm: number; width_mm: number; length_mm: number; gap_mm: number; utilisation: number; parts: number;
+  files: { dxf: { name: string }; png: { name: string } } }
+export interface NestingState { status: 'queued' | 'running' | 'ready' | 'failed' | 'blocked'; groups: NestingGroup[]; held: Array<{ key: string; material: string; thickness_mm: number; reasons: string[] }>;
+  blocked: Array<{ part_id: string; name: string; code: string; message: string }>; failed: Array<{ key: string; code: string; message: string }>; error: { code: string; message: string } | null }
+export interface NestingSettings { default_width_mm: number; sheet_width_mm: Record<string, number>; gap_mm: number; mirror: boolean }
 export interface OrderDetail extends Omit<OrderSummary, 'lines' | 'pieces' | 'categories' | 'files' | 'has_package'> {
   lines: OrderLine[]; notes: string; attachments: OrderAttachment[]; history: Array<{ status: string; at: string; by: string; reason?: string }>;
-  payment_reference?: string; payment_proof?: string | null; cancelled_at?: string; totals?: Record<string, number> }
+  payment_reference?: string; payment_proof?: string | null; cancelled_at?: string; totals?: Record<string, number>;
+  nesting?: NestingState | null; nesting_settings?: NestingSettings }

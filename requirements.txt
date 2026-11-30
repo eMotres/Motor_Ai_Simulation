@@ -10,6 +10,7 @@ httpx==0.28.1
 numpy==2.4.4
 scipy==1.17.1
 shapely==2.1.2
+ezdxf==1.4.5      # DXF read / write: the laser nesting of an order (production/nesting.py), the CAD import
 scikit-fem==12.0.1
 # gmsh (GPL-2.0-or-later) runs ONLY in the separate gmsh worker process
 # (motor_ai_sim.simulation.gmsh_worker_main, owner 2026-10-03): it is never

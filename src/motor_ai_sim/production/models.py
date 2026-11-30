@@ -272,6 +272,12 @@ def normalize_part(raw: dict, part_id: Optional[str] = None) -> dict:
     coating = _text_pair(raw.get("coating"))
     if coating:                                        # a coating and a magnetisation direction exist only when somebody wrote one
         out["coating"] = coating
+    try:                                               # the sheet thickness of a flat laser-cut part, mm (a nesting groups by material + thickness)
+        thickness = float(raw.get("thickness_mm")) if raw.get("thickness_mm") not in (None, "") else None
+    except (TypeError, ValueError):
+        thickness = None
+    if thickness is not None and 0 < thickness <= 100:
+        out["thickness_mm"] = round(thickness, 4)
     magnetisation = str(raw.get("magnetisation") or "").strip()[:200]
     if magnetisation:
         out["magnetisation"] = magnetisation

@@ -116,34 +116,18 @@ def _tree(doc):
                 materials=collections.Counter(mats), asset=(doc.get("asset") or {}).get("extras"))
 
 
-#: the converter of an imported STEP (production/step_glb.py): its bodies can have several primitives (one per colour of their faces)
-IMPORT_GENERATOR = "motor_ai_sim.production.step_glb"
-
-
-def _union(boxes):
-    lo = tuple(min(b[0][i] for b in boxes) for i in range(3))
-    hi = tuple(max(b[1][i] for b in boxes) for i in range(3))
-    return (lo, hi)
-
-
 def _delta(b1, b2):
     return max(abs(x - y) for x, y in zip(b1[0] + b1[1], b2[0] + b2[1]))
 
 
-def box_problems(src_boxes, dst_boxes, union=False):
+def box_problems(src_boxes, dst_boxes):
     """One text per mesh whose bounding box the packed file lost or moved, saying WHICH: ``Part_7: no box in the packed file (1 in the source)``,
-    ``Part_7: 2 boxes in the packed file, 1 in the source``, ``Part_7: moved 0.31 mm``.  A template model compares primitive by primitive
-    (sorted); with ``union`` (an imported STEP, whose gltfpack may merge or reorder the colour primitives of one body) it compares the box
-    of the whole mesh, which is what the viewer reads."""
+    ``Part_7: 2 boxes in the packed file, 1 in the source``, ``Part_7: moved 0.521 mm``."""
     out = []
     for name, bxs in src_boxes.items():
         got = sorted(dst_boxes.get(name) or [])
         if not got:
             out.append("%s: no box in the packed file (%d in the source)" % (name, len(bxs)))
-        elif union:
-            d = _delta(_union(bxs), _union(got))
-            if d > BBOX_TOL_MM:
-                out.append("%s: moved %.3f mm" % (name, d))
         elif len(got) != len(bxs):
             out.append("%s: %d boxes in the packed file, %d in the source" % (name, len(got), len(bxs)))
         else:
@@ -179,8 +163,7 @@ def check(src, dst):
         out.append("materials differ")
     if ta["asset"] != tb["asset"]:
         out.append("asset extras differ")
-    imported = (a.get("asset") or {}).get("generator") == IMPORT_GENERATOR
-    bad = box_problems(ta["boxes"], tb["boxes"], union=imported)
+    bad = box_problems(ta["boxes"], tb["boxes"])
     if bad:
         out.append("bounding box missing or moved by more than %.2f mm: %d meshes (%s)" % (BBOX_TOL_MM, len(bad), "; ".join(bad[:3])))
     if len(dst) >= len(src):

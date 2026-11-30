@@ -13,6 +13,31 @@ from .outline import AssemblyDescription, AssemblyPoseMember, build_chain_assemb
 CORE_VERSION = 'gear-core-r4'
 
 
+def _bored_stages(stages, bore):
+    """The stages the rating sees when a through bore is set (opt-in; the request's own stages are never changed): the sun of a planetary stage gets the wall the bore leaves under its
+    root circle as its rim (``rim_thickness_mm = (d_f - bore) / 2``, the ISO 6336-3 rim factor Y_B reads it) and the ``through_bore`` mark; a shaft section of the chain becomes
+    hollow (``inner_diameter_mm``).  A bore that does not fit a member leaves that member solid."""
+    if bore is None:
+        return stages
+    from dataclasses import replace
+    from .gearbox import PlanetaryStageSpec
+    from .geometry import analyze_pair
+    out = []
+    for st in stages:
+        if isinstance(st, PlanetaryStageSpec):
+            changes = {}
+            d_f = analyze_pair(st.sun, st.planet).gear1.d_f_mm
+            if bore < d_f - 1e-9 and st.sun.rim_thickness_mm is None:
+                changes['sun'] = replace(st.sun, bore_diameter_mm=st.sun.bore_diameter_mm or bore, rim_thickness_mm=0.5 * (d_f - bore), flags=list(st.sun.flags) + ['through_bore'])
+            for name in ('input_shaft_section', 'output_shaft_section'):
+                sec = getattr(st, name)
+                if sec is not None and sec.inner_diameter_mm is None and bore < sec.diameter_mm - 1e-9:
+                    changes[name] = replace(sec, inner_diameter_mm=bore)
+            st = replace(st, **changes) if changes else st
+        out.append(st)
+    return out
+
+
 def request_hash(request):
     """SHA-256 of the full canonical v1 request, including IDs and viewer options."""
     data = json.dumps(request.to_dict(), sort_keys=True, separators=(',', ':'), allow_nan=False)
@@ -110,7 +135,7 @@ class GearboxRequest(DictResultMixin):
         self.build_gearbox()  # Validate identities before storage or execution.
 
     def build_gearbox(self):
-        return Gearbox(self.stages,name=self.name,lubricant=self.lubricant,
+        return Gearbox(_bored_stages(self.stages, self.through_bore_mm),name=self.name,lubricant=self.lubricant,
                        housing_area_m2=self.housing_area_m2,h_conv_W_m2K=self.h_conv_W_m2K,
                        input_shaft_mm=self.input_shaft_mm,output_shaft_mm=self.output_shaft_mm)
 

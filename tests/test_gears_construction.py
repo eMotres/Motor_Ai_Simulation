@@ -236,7 +236,7 @@ def test_the_through_bore_goes_through_the_suns_the_shafts_the_hub_and_the_carri
 
 
 def test_a_bore_that_does_not_fit_a_member_is_flagged_and_that_member_stays_solid():
-    asm = bored_request(bore=25.0).execute().result
+    asm = bored_request(bore=25.0, s0={"input_shaft_section": ShaftSectionSpec("i", 10.0)}).execute().result
     sun = [m for m in asm.members if m.role == "sun"][0]
     assert sun.bore_mm is None and "bore_exceeds_member" in sun.flags                       # the sun root (19.5 mm) is smaller than the 25 mm bore: said, not hidden
     shaft = next(m for m in asm.construction if m.member_id == "stage0.input_shaft")
@@ -286,3 +286,100 @@ def test_the_next_stage_sun_cut_on_the_hub_is_marked_on_the_hub_and_ring_pins_ar
     assert "integral_with_next_sun" in hub.flags
     p = next(m for m in asm.construction if m.role == "flange_pin")
     assert p.instances == 4 and not [m for m in asm.construction if m.role == "flange_bolt"]
+
+
+# ---- C2: the core takes the bore into account (hollow DIN 743 sections, the sun's rim factor) and derived members keep a wall
+from motor_ai_sim.gears import rate_shaft_din743                                          # noqa: E402
+
+
+def test_a_hollow_shaft_section_is_rated_with_the_annulus_and_the_record_is_unchanged_without_a_bore():
+    solid = ShaftSectionSpec("s", 12.0)
+    hollow = ShaftSectionSpec("s", 12.0, inner_diameter_mm=7.0)
+    assert "inner_diameter_mm" not in solid.to_dict() and hollow.to_dict()["inner_diameter_mm"] == 7.0
+    assert ShaftSectionSpec.from_dict(hollow.to_dict()) == hollow
+    a = rate_shaft_din743(solid, torque_duty_Nm=10.0)
+    b = rate_shaft_din743(hollow, torque_duty_Nm=10.0)
+    w_t = math.pi * (12 ** 4 - 7 ** 4) / (16 * 12)
+    assert b.stress_summary["tau_ta_MPa"] == pytest.approx(10.0 * 1000 / w_t)
+    assert b.stress_summary["tau_ta_MPa"] > a.stress_summary["tau_ta_MPa"] and b.min_safety_factor < a.min_safety_factor
+    assert "hollow_section_annulus_moduli" in b.flags and b.applicability_evidence["wall_mm"] == 2.5
+    assert not [f for f in a.flags if "hollow" in f]
+    thin = rate_shaft_din743(ShaftSectionSpec("t", 12.0, inner_diameter_mm=11.0), torque_duty_Nm=1.0)
+    assert "thin_wall_hollow_shaft_DIN743_solid_notch_factors" in thin.flags                  # a 0.5 mm wall: said
+    for bad in (12.0, 0.0, -1.0):
+        with pytest.raises(ValueError):
+            ShaftSectionSpec("x", 12.0, inner_diameter_mm=bad)
+
+
+def robot_stage(i, m, z, b, **kw):
+    return PlanetaryStageSpec(f"s{i}", gear(z[0], m, b), gear(z[1], m, b), gear(z[2], m, b, is_internal=True), stage_id=f"stage_{i}", **kw)
+
+
+def min_sf(result):
+    vals = []
+    for st in result.stage_results:
+        for pr in st.pair_ratings.values():
+            for g in (pr.gear1_rating, pr.gear2_rating):
+                if g.S_F is not None:
+                    vals.append((g.member_name, g.S_F))
+    return dict(vals)
+
+
+def test_the_through_bore_gives_the_sun_the_wall_it_leaves_and_the_rating_reads_it():
+    base = [robot_stage(0, 0.5, (22, 44, 110), 4.0)]
+    req0 = GearboxRequest(base, operation="point", request_id="r")
+    d_f = 0.5 * (22 - 2.5)                                                                      # root diameter of m0.5 z22 (x = 0): 9.75 mm
+    sun_spec = PlanetaryStageSpec.from_dict(req0.to_dict()["stages"][0]).sun
+    assert sun_spec.rim_thickness_mm is None
+    r_solid = req0.execute().result
+    r_ok = GearboxRequest(base, operation="point", request_id="r", through_bore_mm=7.0).execute().result
+    r_thin = GearboxRequest(base, operation="point", request_id="r", through_bore_mm=8.2).execute().result
+    import json
+    text = lambda r: json.dumps(r.to_dict())                                                    # noqa: E731
+    assert "bored_rim_thin_Y_B_applied" not in text(r_solid) and "through_bore" not in text(r_solid)
+    assert "bored_rim_thin_Y_B_applied" not in text(r_ok)                                       # wall 1.375 = 1.22 x h_t: at the ISO 6336-3 limit, no penalty
+    assert "bored_rim_thin_Y_B_applied" in text(r_thin)                                         # wall 0.775 = 0.69 x h_t: Y_B applies, said
+    sf = lambda r: r.stage_results[0].pair_ratings["sun_planet"].gear1_rating.S_F               # the sun's bending safety   # noqa: E731
+    assert sf(r_ok) == pytest.approx(sf(r_solid)) and sf(r_thin) < sf(r_solid)                  # the thin rim lowers the sun's bending safety
+    assert d_f - 7.0 == pytest.approx(2.75)                                                     # (the sun's rim is half of this: 1.375 mm)
+
+
+def test_a_bore_wider_than_the_sun_root_leaves_the_rating_as_it_was():
+    base = [robot_stage(0, 0.5, (22, 44, 110), 4.0)]
+    a = GearboxRequest(base, operation="point", request_id="r").execute().result
+    b = GearboxRequest(base, operation="point", request_id="r", through_bore_mm=15.0).execute().result
+    assert min_sf(a) == min_sf(b)
+
+
+def test_a_bore_makes_the_given_shaft_sections_hollow_in_the_rating_only():
+    st = robot_stage(0, 0.8, (18, 36, 90), 7.5, input_shaft_section=ShaftSectionSpec("in", 12.0), output_shaft_section=ShaftSectionSpec("out", 7.0))
+    req = GearboxRequest([st], operation="point", request_id="r", through_bore_mm=7.0)
+    assert req.to_dict()["stages"][0]["input_shaft_section"].get("inner_diameter_mm") is None            # the request is stored as the user gave it
+    rated = req.build_gearbox().stages[0]
+    assert rated.input_shaft_section.inner_diameter_mm == 7.0                                             # what the DIN 743 check sees: hollow
+    assert rated.output_shaft_section.inner_diameter_mm is None                                           # a 7 mm shaft cannot hold a 7 mm bore: left solid
+    assert req.stages[0].input_shaft_section.inner_diameter_mm is None
+    none = GearboxRequest([st], operation="point", request_id="r").build_gearbox().stages[0]
+    assert none.input_shaft_section.inner_diameter_mm is None and none.sun.rim_thickness_mm is None       # no bore: the stages the rating sees are the request's own
+
+
+def test_derived_members_keep_a_wall_round_the_bore_and_an_integral_hub_is_the_next_sun_blank():
+    s0 = robot_stage(0, 0.5, (22, 44, 110), 4.0, planet_bearing=bearing("pb", 4.0, 9.0, 4.0))
+    s1 = robot_stage(1, 0.8, (18, 36, 90), 7.5, planet_bearing=bearing("pb", 4.0, 9.0, 4.0), input_joint="integral")
+    asm = GearboxRequest([s0, s1], operation="assembly", request_id="r", through_bore_mm=7.0).execute().result
+    by = {m.member_id: m for m in asm.construction}
+    shaft = by["stage0.input_shaft"]
+    assert shaft.dims_mm["od"] >= 7.0 + 3.0 and "thin_wall" not in shaft.flags and "bore_exceeds_member" not in shaft.flags       # derived shafts are lifted: bore + 2 x 1.5 mm
+    assert any("lifted to the bore" in f for f in shaft.derived_fields)
+    sun1 = [m for m in asm.members if m.role == "sun" and m.stage_index == 1][0]
+    hub = by["stage0.carrier_hub"]
+    assert hub.dims_mm["od"] == pytest.approx(sun1.outline.d_f_mm) and "integral_with_next_sun" in hub.flags       # the hub IS the sun blank
+    assert any("sun blank" in f for f in hub.derived_fields)
+
+
+def test_a_given_member_with_a_wall_under_one_millimetre_is_flagged_thin():
+    st = robot_stage(0, 0.5, (22, 44, 110), 4.0, output_shaft_section=ShaftSectionSpec("o", 7.8), input_shaft_section=ShaftSectionSpec("i", 12.0))
+    asm = GearboxRequest([st], operation="assembly", request_id="r", through_bore_mm=7.0).execute().result
+    out = next(m for m in asm.construction if m.role == "output_shaft")
+    assert "thin_wall" in out.flags                                                           # 0.4 mm wall: flagged, not hidden
+    assert "thin_wall" not in next(m for m in asm.construction if m.role == "input_shaft").flags      # a 2.5 mm wall is fine

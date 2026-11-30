@@ -77,13 +77,18 @@ def revolved_volume_mm3(profile: Sequence[Point2D]) -> float:
     return abs(2.0 * math.pi * rbar * area)
 
 
+#: the wall a derived member keeps round the bore (derived diameters are lifted to bore + 2 x this), and the wall under which a member is flagged ``thin_wall``
+DERIVED_WALL_MM = 1.5
+MIN_WALL_MM = 1.0
+
+
 def _bored(od: float, bore: Optional[float]) -> Tuple[float, List[str]]:
     """The inner radius a member of outer diameter ``od`` gets from the through bore, and the flag when the bore does not fit in it (the member is then left solid and says so)."""
     if bore is None:
         return 0.0, []
     if bore >= od - 1e-9:
         return 0.0, ["bore_exceeds_member"]
-    return bore / 2.0, []
+    return bore / 2.0, (["thin_wall"] if 0.5 * (od - bore) < MIN_WALL_MM - 1e-9 else [])
 
 
 class _Stage:
@@ -167,7 +172,14 @@ def _planetary(st: _Stage, nxt: Optional[_Stage], gap_mm: float, first: bool, la
     # ---- shafts
     in_sec, out_sec = sp.input_shaft_section, sp.output_shaft_section
     d_in = in_sec.diameter_mm if in_sec is not None else max(3.0, 0.4 * (sun.outline.d_f_mm if sun.outline else sp.sun.m_n_mm * sp.sun.z))
+    lifted: Dict[str, str] = {}
+    if bore is not None and in_sec is None and d_in < bore + 2 * DERIVED_WALL_MM:
+        d_in = bore + 2 * DERIVED_WALL_MM
+        lifted["input"] = f"lifted to the bore + 2 x {DERIVED_WALL_MM} mm wall (the through bore is given)"
     d_out = out_sec.diameter_mm if out_sec is not None else max(3.0, 0.5 * a_orb)
+    if bore is not None and out_sec is None and d_out < bore + 2 * DERIVED_WALL_MM:
+        d_out = bore + 2 * DERIVED_WALL_MM
+        lifted["output"] = f"lifted to the bore + 2 x {DERIVED_WALL_MM} mm wall (the through bore is given)"
     nsun = (nxt.role("sun") or [None])[0] if nxt is not None else None
     hub_d = d_out
     if nsun is not None and nsun.outline is not None and out_sec is None:
@@ -226,7 +238,7 @@ def _planetary(st: _Stage, nxt: Optional[_Stage], gap_mm: float, first: bool, la
     z_sun_start = z0
     if standard_topology and first:
         in_len = (sp.input_shaft_span_mm if sp.input_shaft_span_mm else 4.0 * d_in)
-        in_derived = {} if in_sec is not None else {"diameter_mm": "0.4 x sun root diameter, at least 3 mm (no input_shaft_section given)"}
+        in_derived = {} if in_sec is not None else {"diameter_mm": "0.4 x sun root diameter, at least 3 mm (no input_shaft_section given)" + ("; " + lifted["input"] if "input" in lifted else "")}
         if not sp.input_shaft_span_mm:
             in_derived["length_mm"] = "4 x shaft diameter (no input_shaft_span_mm given)"
         r_in_bore, in_bore_flags = _bored(d_in, bore)
@@ -244,6 +256,14 @@ def _planetary(st: _Stage, nxt: Optional[_Stage], gap_mm: float, first: bool, la
     if standard_topology and not last and n_in:
         nsun = n_in[0]
         hub_derived = {} if out_sec is not None else {"diameter_mm": "0.5 x orbit radius, at least 3 mm, at most 0.8 x the next sun's root diameter (no output_shaft_section given)"}
+        next_integral0 = getattr(nxt.spec, "input_joint", None) == "integral"
+        if out_sec is None and nsun.outline is not None:
+            if next_integral0:                                                                   # the hub IS the next sun's blank: its root diameter
+                hub_d = nsun.outline.d_f_mm
+                hub_derived = {"diameter_mm": "the next sun's root diameter (input_joint is integral: the hub is the sun blank)"}
+            elif bore is not None and hub_d < bore + 2 * DERIVED_WALL_MM:
+                hub_d = min(bore + 2 * DERIVED_WALL_MM, nsun.outline.d_f_mm)
+                hub_derived = {"diameter_mm": hub_derived["diameter_mm"] + f"; lifted to the bore + 2 x {DERIVED_WALL_MM} mm wall (the through bore is given)"}
         r_hub_bore, hub_bore_flags = _bored(hub_d, bore)
         next_integral = getattr(nxt.spec, "input_joint", None) == "integral"
         out.append(_mk(i, "carrier_hub", f"stage {i + 1} carrier hub to stage {i + 2} sun", "carrier_hub", _rect(r_hub_bore, hub_d / 2.0, 0.0, nsun.center_mm[2] - (z1 + t_plate)),
@@ -252,7 +272,7 @@ def _planetary(st: _Stage, nxt: Optional[_Stage], gap_mm: float, first: bool, la
                        flags=hub_bore_flags + (["integral_with_next_sun"] if next_integral else []) + (["integral_with_carrier"] if sp.output_joint == "integral" else [])))
     if standard_topology and last:
         out_len = (sp.output_shaft_span_mm if sp.output_shaft_span_mm else 1.5 * d_out)
-        out_derived = {} if out_sec is not None else {"diameter_mm": "0.5 x orbit radius, at least 3 mm (no output_shaft_section given)"}
+        out_derived = {} if out_sec is not None else {"diameter_mm": "0.5 x orbit radius, at least 3 mm (no output_shaft_section given)" + ("; " + lifted["output"] if "output" in lifted else "")}
         if not sp.output_shaft_span_mm:
             out_derived["length_mm"] = "1.5 x shaft diameter (no output_shaft_span_mm given)"
         r_out_bore, out_bore_flags = _bored(d_out, bore)

@@ -63,7 +63,7 @@ export function conversationId(): string {
 }
 
 /** Where the chat runs (owner 2026-11-11: ONE assistant): a project's Specification turns on the spec mode, `fill` its fill mode. */
-export interface AskPlace { projectId?: string; fill?: boolean }
+export interface AskPlace { projectId?: string; fill?: boolean; production?: { die: string; config: string } }
 
 /** Ask the in-app assistant. The backend proxies to the provider (key stays server-side);
  *  `context` is the sanitised session snapshot the model reads as hidden text. */
@@ -72,7 +72,8 @@ export async function askAssistant(messages: ChatMsg[], context?: Record<string,
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       messages: forServer(messages), ...(context ? { context } : {}), ...(lang ? { lang } : {}), ...(conversationId() ? { sid: conversationId() } : {}),
-      ...(place?.projectId ? { place: { project_id: place.projectId, view: 'specification' }, fill: place.fill !== false } : {}),
+      ...(place?.projectId ? { place: { project_id: place.projectId, view: 'specification' }, fill: place.fill !== false }
+        : place?.production ? { place: { production: place.production } } : {}),
     }),
   });
   let body: unknown = null;

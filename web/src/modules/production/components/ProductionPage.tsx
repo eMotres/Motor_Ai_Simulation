@@ -23,6 +23,7 @@ import { TimelineView } from './TimelineView';
 import TestsPanel from '../../tests/components/TestsPanel';
 import { downloadFile, fetchFileBlob, ProductionApiError, productionApi } from '../api';
 import { canAckRole, canEditRole, displayText, legacyTab, modelItemOf, modelSelectionOf, plainDocuments, productionRole, unackedFiles, unackedRevisions, VIEWER_TABS, visibleProductionTabs } from '../helpers';
+import { useAssistantPlace } from '../../../lib/assistantPlace';
 import { OPEN_PRODUCTION_EVENT, type OpenProductionDetail } from '../../../lib/openProduction';
 import { shortTitle } from '../../../lib/stripContext.ts';
 import { useTabContextStore } from '../../../stores/tabContextStore';
@@ -85,6 +86,8 @@ const ProductionPage: React.FC<{ die: string; config: string; onBack: () => void
   const ui = useContentLang();
   const { user, isAdmin, role: accountRole } = useAuth();
   const email = user?.email ?? '';
+  const setAssistantProduction = useAssistantPlace((s) => s.setProduction);
+  useEffect(() => { setAssistantProduction({ die, config }); return () => setAssistantProduction(null); }, [die, config, setAssistantProduction]);
   // Active / Parked / Archived (owner 2026-11-16): staff only, never shown to the factory
   const { states: displayStates, reload: reloadDisplayStates } = useDisplayStates(isAdmin || accountRole === 'engineer');
   const unreadCounts = useUnreadCounts();

@@ -1139,6 +1139,7 @@
         "parts": "Parts",
         "layout": "Layout"
       }
-    }
+    },
+    "receivedOn": "Received on"
   }
 }

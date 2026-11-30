@@ -80,3 +80,53 @@ t('a role the viewer does not know is grouped with the housing; an answer withou
   assert.deepEqual(C.buildConstructionParts({ members: [], outlines: {}, overall_ratio: 1 }, null, C.DEFAULT_VIEW), []);
   assert.deepEqual(C.partList(null, C.DEFAULT_VIEW), []);
 });
+
+// ── the part table with its eyes (the tree panel is off for now) ──────────────────────────────────────────────────────────────────────────────
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
+const planetGear = (name, stage, k) => ({ ...gear, name, member_id: name, role: 'planet', stage_index: stage, outline: { ...gear.outline, z: 20, m_n_mm: 0.5 }, orbital_radius_mm: 10 + k });
+const rich = {
+  members: [{ ...gear, name: 'stage0_s.sun', stage_index: 0, outline: { ...gear.outline, z: 22, m_n_mm: 0.5 } }, planetGear('stage0_s.planet_0', 0, 0), planetGear('stage0_s.planet_1', 0, 1), planetGear('stage0_s.planet_2', 0, 2), { ...gear, name: 'stage1_t.sun', stage_index: 1 }],
+  outlines: {}, overall_ratio: 3,
+  construction: [member({ member_id: 'stage0.planet_bearing_0', name: 'planet bearing', role: 'planet_bearing', instances: 3, instance_orbit_mm: 10, dims_mm: { id: 4, od: 9, width: 4 }, bearing_name: '618/8', derived: true, derived_fields: ['x: rule'] }),
+    member({ member_id: 'stage0.carrier_plate_back', name: 'plate' })],
+};
+
+t('the table has one row per part: the 3 planets are ONE row, a part with instances is ONE row, gears first', () => {
+  const rows = C.tableRows(rich, C.DEFAULT_VIEW);
+  assert.deepEqual(rows.map((r) => [r.id, r.count]), [['g:0|sun', 1], ['g:0|planet', 3], ['g:1|sun', 1], ['c:stage0.planet_bearing_0', 3], ['c:stage0.carrier_plate_back', 1]]);
+  assert.equal(rows[1].dims, 'z 20 x m 0.5 x b 10');
+  assert.deepEqual(rows[1].keys, ['stage0_s.planet_0', 'stage0_s.planet_1', 'stage0_s.planet_2']);
+  assert.deepEqual(rows[3].keys, ['stage0.planet_bearing_0#0', 'stage0.planet_bearing_0#1', 'stage0.planet_bearing_0#2']);
+  assert.equal(rows[3].selectKey, 'stage0.planet_bearing_0#0');                                // a tap on the row highlights the part
+  assert.equal(rows[3].derived, true); assert.deepEqual(rows[3].derived_fields, ['x: rule']);    // the derived mark stays in the row
+  assert.equal(rows[0].mass_kg, null); assert.equal(rows[4].mass_kg, 0.01);
+});
+
+t('an eye hides every instance of the row, a second press shows them, Show all clears the lot', () => {
+  const rows = C.tableRows(rich, C.DEFAULT_VIEW);
+  let hidden = C.toggleRow(new Set(), 'c:stage0.planet_bearing_0');
+  assert.deepEqual([...C.hiddenKeysOf(rows, hidden)].sort(), ['stage0.planet_bearing_0#0', 'stage0.planet_bearing_0#1', 'stage0.planet_bearing_0#2']);
+  hidden = C.toggleRow(hidden, 'g:0|planet');
+  assert.equal(C.hiddenKeysOf(rows, hidden).size, 6);                                          // 3 bearings + 3 planets
+  assert.ok(rows.every((r) => hidden.has(r.id) === (r.id === 'c:stage0.planet_bearing_0' || r.id === 'g:0|planet')));      // hidden rows stay in the table
+  hidden = C.toggleRow(hidden, 'c:stage0.planet_bearing_0');
+  assert.deepEqual([...C.hiddenKeysOf(rows, hidden)].sort(), ['stage0_s.planet_0', 'stage0_s.planet_1', 'stage0_s.planet_2']);
+  assert.equal(C.hiddenKeysOf(rows, new Set()).size, 0);                                       // Show all = an empty set
+  const before = new Set(['x']); C.toggleRow(before, 'y'); assert.deepEqual([...before], ['x']);  // never mutates
+});
+
+t('the tables of an answer without parts or without construction', () => {
+  assert.deepEqual(C.tableRows(null, C.DEFAULT_VIEW), []);
+  const plain = { members: rich.members, outlines: {}, overall_ratio: 1 };
+  assert.deepEqual(C.tableRows(plain, C.DEFAULT_VIEW).map((r) => r.kind), ['gear', 'gear', 'gear']);
+  assert.deepEqual(C.tableRows(rich, { ...C.DEFAULT_VIEW, master: false }).map((r) => r.kind), ['gear', 'gear', 'gear']);
+});
+
+t('the Gears 3-D view shows no part tree panel: no tree goes to the viewer, the eyes are in the table', () => {
+  const src = readFileSync(fileURLToPath(new URL('../components/AssemblyView.tsx', import.meta.url)), 'utf8');
+  assert.ok(!/\btree=\{/.test(src), 'no tree prop');
+  assert.ok(/hiddenNames=\{hiddenNames\}/.test(src));
+  assert.ok(/data-testid="gears-part-eye"/.test(src) && /data-testid="gears-show-all"/.test(src));
+});

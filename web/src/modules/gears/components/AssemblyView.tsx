@@ -1,14 +1,13 @@
 // 3-D assembly in the application's own viewer.  The rotation is computed here from the assembly's own speed ratios and orbit data
 // (pose.ts, the core's pose formula), so playing makes no server call.  Opens in the isometric view; the parts are hidden and shown in THE part tree (eye per part, per stage, per group).
 import { useEffect, useMemo, useState } from 'react';
-import { Box, Button, Chip, Slider, Table, TableBody, TableCell, TableHead, TableRow, Tooltip, Typography } from '@mui/material';
+import { Box, Button, Chip, IconButton, Slider, Table, TableBody, TableCell, TableHead, TableRow, Tooltip, Typography } from '@mui/material';
+import VisibilityIcon from '@mui/icons-material/Visibility';
+import VisibilityOffIcon from '@mui/icons-material/VisibilityOff';
 import { useTranslation } from 'react-i18next';
 import { UnifiedViewer } from '../../viewer3d';
 import { buildParts } from '../mesh';
-import { DEFAULT_VIEW, buildConstructionParts, dimsText, envelope, memberOfKey, partList, totalMassKg } from '../construction';
-import { buildTreeNodes } from '../partTreeNodes';
-import { partTreeApi } from '../api';
-import type { GearboxTreeData } from '../../../lib/partTree';
+import { DEFAULT_VIEW, buildConstructionParts, dimsText, envelope, hiddenKeysOf, memberOfKey, tableRows, toggleRow, totalMassKg } from '../construction';
 import { poseAt } from '../pose';
 import type { AssemblyResult } from '../types';
 import { Lbl } from './parts';
@@ -16,12 +15,11 @@ import { Lbl } from './parts';
 const MAX_ANGLE = 720;
 
 export default function AssemblyView({ assembly, sourceKey, busy }: { assembly: AssemblyResult | null; sourceKey: string; busy: boolean }) {
-  const { t, i18n } = useTranslation('gears');
+  const { t } = useTranslation('gears');
   const [angle, setAngle] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [picked, setPicked] = useState<string | null>(null);
-  const [treeData, setTreeData] = useState<GearboxTreeData | null>(null);          // the gearbox's share of THE part tree: ids, names and groups come from the server
-  useEffect(() => { const ctl = new AbortController(); partTreeApi.get(ctl.signal).then(setTreeData).catch(() => { if (!ctl.signal.aborted) setTreeData(null); }); return () => ctl.abort(); }, []);
+  const [hiddenRows, setHiddenRows] = useState<ReadonlySet<string>>(new Set());     // the eyes of the part table: per viewer session
 
   useEffect(() => {
     if (!playing) return undefined;
@@ -31,12 +29,11 @@ export default function AssemblyView({ assembly, sourceKey, busy }: { assembly: 
 
   const pose = useMemo(() => (assembly ? poseAt(assembly, angle) : null), [assembly, angle]);
   const hasConstruction = (assembly?.construction?.length ?? 0) > 0;
-  const view = DEFAULT_VIEW;                                                        // what to hide is the tree's business now (its eyes), not a row of toggles
+  const view = DEFAULT_VIEW;
   const parts = useMemo(() => (assembly ? [...buildParts(assembly, pose, new Set()), ...buildConstructionParts(assembly, pose, view, angle)] : null), [assembly, pose, view, angle]);
-  const list = useMemo(() => partList(assembly, view), [assembly, view]);
+  const rows = useMemo(() => tableRows(assembly, view), [assembly, view]);
+  const hiddenNames = useMemo(() => hiddenKeysOf(rows, hiddenRows), [rows, hiddenRows]);
   const env = useMemo(() => envelope(assembly, view), [assembly, view]);
-  const stageNames = useMemo(() => { const out: string[] = []; for (const m of assembly?.members ?? []) out[m.stage_index] = out[m.stage_index] ?? (m.name.match(/^stage\d+_(.*)\.[^.]+$/)?.[1] ?? ''); return out; }, [assembly]);
-  const nodes = useMemo(() => buildTreeNodes(assembly, treeData, i18n.language, view, t as never, stageNames), [assembly, treeData, i18n.language, view, t, stageNames]);
   const info = memberOfKey(assembly, picked);
   return (
     <Box data-testid="gears-assembly" sx={{ display: 'flex', flexDirection: 'column', gap: 1, minHeight: 0 }}>
@@ -52,7 +49,7 @@ export default function AssemblyView({ assembly, sourceKey, busy }: { assembly: 
         <Typography sx={{ fontSize: 12, color: 'var(--text-3)' }} data-testid="gears-envelope">{t('construction.envelope', { od: Math.round(env.od_mm * 10) / 10, length: Math.round(env.length_mm * 10) / 10 })}</Typography>
       )}
       <Box sx={{ height: 440, border: '1px solid var(--line)', borderRadius: 1, position: 'relative' }}>
-        <UnifiedViewer sourceKey={sourceKey} resetKey={sourceKey} activeParts={parts} toolbarSpec="full" initialView="iso" tree={nodes.length ? nodes : null} treeActions={{ showAll: t('construction.tree.showAll'), isolate: t('construction.tree.isolate') }}
+        <UnifiedViewer sourceKey={sourceKey} resetKey={sourceKey} activeParts={parts} toolbarSpec="full" initialView="iso" hiddenNames={hiddenNames}
           selectedKey={picked} onSelectedKeyChange={setPicked} contextLostText={t('viewerLost')} noViewText={t('noAssembly')} />
       </Box>
       {info && (
@@ -63,22 +60,38 @@ export default function AssemblyView({ assembly, sourceKey, busy }: { assembly: 
           {info.derived && <Tooltip title={info.derived_fields.join('\n')}><Chip size="small" color="warning" variant="outlined" label={t('construction.derived')} data-testid="gears-part-derived" sx={{ height: 20, fontSize: 11 }} /></Tooltip>}
         </Box>
       )}
-      {hasConstruction && list.length > 0 && (
+      {rows.length > 0 && (
         <Box data-testid="gears-part-list" sx={{ overflow: 'auto', maxHeight: 260 }}>
           <Table size="small" sx={{ '& td, & th': { fontSize: 12, py: 0.3 } }}>
-            <TableHead><TableRow>{['name', 'dims', 'count', 'mass'].map((k) => <TableCell key={k}>{t(`construction.col.${k}`)}</TableCell>)}<TableCell /></TableRow></TableHead>
+            <TableHead><TableRow>
+              <TableCell padding="checkbox">
+                <Tooltip title={t('construction.showAll')}><span>
+                  <IconButton size="small" disabled={hiddenRows.size === 0} aria-label={t('construction.showAll')} data-testid="gears-show-all" onClick={() => setHiddenRows(new Set())}><VisibilityIcon fontSize="small" /></IconButton>
+                </span></Tooltip>
+              </TableCell>
+              {['name', 'dims', 'count', 'mass'].map((k) => <TableCell key={k}>{t(`construction.col.${k}`)}</TableCell>)}<TableCell />
+            </TableRow></TableHead>
             <TableBody>
-              {list.map(({ member: m, dims, count }) => (
-                <TableRow key={m.member_id} hover selected={picked?.split('#')[0] === m.member_id} onClick={() => setPicked(count > 1 ? `${m.member_id}#0` : m.member_id)} sx={{ cursor: 'pointer' }} data-testid="gears-part-row">
-                  <TableCell>{m.name}{m.bearing_name ? ` (${m.bearing_name})` : ''}</TableCell>
-                  <TableCell>{dims}</TableCell><TableCell>{count}</TableCell><TableCell>{Math.round(m.mass_kg * 1e4) / 1e4} kg</TableCell>
-                  <TableCell>
-                    {m.derived && <Tooltip title={m.derived_fields.join('\n')}><Chip size="small" color="warning" variant="outlined" label={t('construction.derived')} sx={{ height: 18, fontSize: 10.5 }} /></Tooltip>}
-                    {m.flags.map((fl) => <Chip key={fl} size="small" color="warning" variant="outlined" label={t(`construction.flag.${fl}`, { defaultValue: fl })} sx={{ height: 18, fontSize: 10.5, ml: 0.5 }} />)}
-                  </TableCell>
-                </TableRow>
-              ))}
-              <TableRow><TableCell colSpan={3} sx={{ fontWeight: 600 }}>{t('construction.total')}</TableCell><TableCell colSpan={2} sx={{ fontWeight: 600 }}>{Math.round(totalMassKg(assembly, view) * 1e3) / 1e3} kg</TableCell></TableRow>
+              {rows.map((r) => {
+                const off = hiddenRows.has(r.id);
+                const label = r.kind === 'gear' ? `${t('construction.stageShort', { n: r.stage + 1 })} ${t(`role.${r.role}`, { defaultValue: r.role })}${r.count > 1 ? ` x${r.count}` : ''}` : r.name;
+                return (
+                  <TableRow key={r.id} hover selected={picked?.split('#')[0] === r.selectKey.split('#')[0]} onClick={() => setPicked(r.selectKey)} sx={{ cursor: 'pointer', opacity: off ? 0.45 : 1 }} data-testid="gears-part-row" data-hidden={off ? 'true' : undefined}>
+                    <TableCell padding="checkbox" onClick={(e) => e.stopPropagation()}>
+                      <IconButton size="small" aria-label={t(off ? 'construction.show' : 'construction.hide', { name: label })} aria-pressed={!off} data-testid="gears-part-eye" onClick={() => setHiddenRows(toggleRow(hiddenRows, r.id))}>
+                        {off ? <VisibilityOffIcon fontSize="small" /> : <VisibilityIcon fontSize="small" />}
+                      </IconButton>
+                    </TableCell>
+                    <TableCell>{label}{r.bearing_name ? ` (${r.bearing_name})` : ''}</TableCell>
+                    <TableCell>{r.dims}</TableCell><TableCell>{r.count}</TableCell><TableCell>{r.mass_kg === null ? '' : `${Math.round(r.mass_kg * 1e4) / 1e4} kg`}</TableCell>
+                    <TableCell>
+                      {r.derived && <Tooltip title={r.derived_fields.join('\n')}><Chip size="small" color="warning" variant="outlined" label={t('construction.derived')} sx={{ height: 18, fontSize: 10.5 }} /></Tooltip>}
+                      {r.flags.map((fl) => <Chip key={fl} size="small" color="warning" variant="outlined" label={t(`construction.flag.${fl}`, { defaultValue: fl })} sx={{ height: 18, fontSize: 10.5, ml: 0.5 }} />)}
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+              {hasConstruction && <TableRow><TableCell /><TableCell colSpan={3} sx={{ fontWeight: 600 }}>{t('construction.total')}</TableCell><TableCell colSpan={2} sx={{ fontWeight: 600 }}>{Math.round(totalMassKg(assembly, view) * 1e3) / 1e3} kg</TableCell></TableRow>}
             </TableBody>
           </Table>
         </Box>

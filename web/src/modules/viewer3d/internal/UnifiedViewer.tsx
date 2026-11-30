@@ -34,6 +34,8 @@ export interface UnifiedViewerProps {
   hiddenNames?: ReadonlySet<string> | null;
   /** with `onlyFamilies`: glow these families and ghost the rest of what is shown (an assembly step's own parts on the earlier ones) */
   highlightFamilies?: readonly string[] | null;
+  /** the tree panel's title (default: the motor's "Motor Assembly"); a host with another assembly names it */
+  treeTitle?: string;
   /** the explode slider's start value (0..1) after every load / reset; default 0 */
   defaultExplode?: number;
   /** opt in to "Show all" / "Isolate" in the tree header (the host supplies the words) */
@@ -164,7 +166,7 @@ const UnifiedViewer: React.FC<UnifiedViewerProps> = (p) => {
         contextLostText={p.contextLostText} simplifiedText={p.simplifiedText} simplifiedTip={p.simplifiedTip} noViewText={p.noViewText} onLoaded={loaded} onReady={setSceneReady}
         onMeasure={(mm) => { setMeasuredMm(mm); p.onMeasure?.(mm); }} onCameraDirection={setCameraDirection} onCameraUp={setCameraUp} onSelect={onSelectName} onError={p.onError} />
       {sceneReady && <Box sx={{ position:'absolute', top:8, right:8, zIndex:6 }}><NavigationCube cameraDirection={cameraDirection} cameraUp={cameraUp} onView={onView} onHome={onHome} label={cubeLabel} title={t('cube.title')} homeLabel={t('home')} /></Box>}
-      {full && sceneReady && tree.length > 0 && <PartTree nodes={tree} hiddenKeys={hiddenKeys} onToggle={(key) => setHiddenKeys((s) => { const n = new Set(s); if (n.has(key)) n.delete(key); else n.add(key); return n; })}
+      {full && sceneReady && tree.length > 0 && <PartTree nodes={tree} title={p.treeTitle} hiddenKeys={hiddenKeys} onToggle={(key) => setHiddenKeys((s) => { const n = new Set(s); if (n.has(key)) n.delete(key); else n.add(key); return n; })}
         selectedKey={selectedKey} onSelect={onSelectRow} defaultCollapsed={treeStartsCollapsed(viewport)} actions={treeActions} style={{ maxWidth:'calc(100% - 136px)' }} rowsMaxHeight="calc(100% - 40px)" />}
       {full && measure && <Box aria-live="polite" sx={{ position:'absolute', bottom:8, right:10, zIndex:5, px:1, py:.35, bgcolor:'var(--overlay)', border:'1px solid var(--line)', borderRadius:1, fontSize:11 }}>{measuredMm == null ? t('measureHint') : formatMm(measuredMm)}</Box>}
     </Box>

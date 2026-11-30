@@ -1109,7 +1109,16 @@
     "replace": "替换我的工作并领用",
     "held": "已领用",
     "release": "释放",
-    "discardConfirm": "放弃 {motor} 的工作副本?其中所有编辑和计算都会丢失;目录不会改变。"
+    "discardConfirm": "放弃 {motor} 的工作副本?其中所有编辑和计算都会丢失;目录不会改变。",
+    "report": "报告",
+    "reportTitle": "领用报告",
+    "classDesign": "设计更改:需要批准",
+    "classRecompute": "仅重新计算",
+    "approved": "已批准",
+    "nothingChanged": "尚无更改。",
+    "olderSheet": "保存将更改硅钢片:该定子的其他所有结果在重新计算前都会标记为“旧硅钢片”。",
+    "approve": "批准",
+    "save": "保存到电机"
   },
   "notRecorded": {
     "take_required": "结果未保存:请先领用该电机",

@@ -88,3 +88,34 @@ export function askTake(die: string, config: string): Promise<boolean> {
     try { window.dispatchEvent(new CustomEvent(TAKE_ASK_EVENT, { detail: { die, config, resolve } })); } catch { resolve(false); }
   });
 }
+
+export interface TakeReport {
+  class: 'design' | 'recompute'; hash: string; approved: boolean; needs_approval: boolean; older_sheet_after_save: boolean;
+  lines: string[]; violations: { file: string; code: string }[];
+}
+
+async function takeCall<T>(path: string, init?: RequestInit): Promise<T> {
+  const r = await fetch(`${API}${path}`, init);
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const e = new Error(refusalMessage(body, `HTTP ${r.status}`)) as Error & { code?: string };
+    e.code = refusalCode(body);
+    throw e;
+  }
+  return body as T;
+}
+
+const JSON_POST = (b: unknown): RequestInit => ({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) });
+
+/** GET /api/take/{id}/report: what the take changed, as the owner reads it (and what an approver approves: its `hash`). */
+export function fetchTakeReport(id: string): Promise<TakeReport> { return takeCall(`/api/take/${encodeURIComponent(id)}/report`); }
+
+/** POST /api/take/{id}/approve: an approver's yes for the change list with this hash. */
+export function approveTake(id: string, hash: string): Promise<unknown> { return takeCall(`/api/take/${encodeURIComponent(id)}/approve`, JSON_POST({ hash })); }
+
+/** POST /api/take/{id}/promote: save the take into the catalogue; the take is forgotten here when it was written. */
+export async function promoteTake(id: string, dryRun = false): Promise<{ ok: boolean }> {
+  const out = await takeCall<{ ok: boolean }>(`/api/take/${encodeURIComponent(id)}/promote`, JSON_POST({ dry_run: dryRun }));
+  if (out.ok && !dryRun) writeTake(null);
+  return out;
+}

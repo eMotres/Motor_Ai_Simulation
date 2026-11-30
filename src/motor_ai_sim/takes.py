@@ -162,6 +162,35 @@ def release(take_id: str, by: str, is_admin: bool, reason: str = "") -> dict:
     return out
 
 
+def audit(action: str, by: str, **detail: Any) -> None:
+    """One row in the registry's audit trail."""
+    def mutate(doc):
+        for k, v in _empty().items():
+            doc.setdefault(k, v)
+        _log(doc, by, action, **detail)
+    json_store.mutate_json(path(), mutate, default=_empty())
+
+
+def close_saved(take_id: str, by: str, summary: Optional[dict] = None) -> dict:
+    """The take was written into the catalogue (promote): it leaves ``active`` with status ``saved`` and what was written."""
+    out: dict = {}
+
+    def mutate(doc):
+        for k, v in _empty().items():
+            doc.setdefault(k, v)
+        t = next((x for x in doc["active"] if x.get("id") == take_id), None)
+        if t is None:
+            raise TakeError("not_found", "No such active take.", status=404)
+        doc["active"] = [x for x in doc["active"] if x.get("id") != take_id]
+        t = {**t, "status": "saved", "saved_at": _now(), "saved_by": by, "saved": summary or {}}
+        doc["closed"] = (doc.get("closed") or []) + [t]
+        del doc["closed"][:-KEEP_CLOSED]
+        _log(doc, by, "promote", take=take_id, die=t["die"], config=t["config"], **(summary or {}))
+        out.update(t)
+    json_store.mutate_json(path(), mutate, default=_empty())
+    return out
+
+
 def update(take_id: str, **fields: Any) -> None:
     """Change fields of an ACTIVE take (the fingerprint after the holder's own write, the ``loaded`` mark)."""
     def mutate(doc):
@@ -341,6 +370,10 @@ def seed_yaml_layer(take: dict) -> int:
             shutil.copy2(p, dst / p.name)
             base[p.name] = hashlib.sha256(p.read_bytes()).hexdigest()
             n += 1
+        tk = layer_dir(take["id"]) / "taken" / die                     # the baseline CONTENT (the manifest holds only hashes): the report shows before / after against it
+        tk.mkdir(parents=True, exist_ok=True)
+        for p in sorted(src.glob("*.yaml")):
+            shutil.copy2(p, tk / p.name)
         (layer_dir(take["id"]) / "manifest.json").write_text(json.dumps({"die": die, "scope": take.get("scope"), "config": take.get("config"), "baseline": base}), encoding="utf-8")
         return n
     except Exception:                                       # noqa: BLE001 - a layer that cannot be seeded is not used

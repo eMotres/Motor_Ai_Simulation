@@ -115,7 +115,7 @@ def test_the_seeded_copy_holds_every_yaml_of_the_die_and_a_baseline_of_hashes(la
 
 
 def test_whole_die_structure_is_refused_inside_a_take_but_a_configuration_edit_is_not(lab):
-    t = lab.take("owner@example.com")
+    t = lab.take("owner@example.com", scope="die")
     with lab.as_("owner@example.com", t["id"]):
         for what in (lambda: fam._refuse_while_taken(DIE, "Renaming a die"),):
             with pytest.raises(HTTPException) as e:
@@ -166,7 +166,7 @@ def test_discard_drops_the_copy_and_the_catalogue_files_were_never_touched(lab):
 
 
 def test_the_layer_says_what_the_holder_changed_against_the_baseline(lab):
-    t = lab.take("owner@example.com")
+    t = lab.take("owner@example.com", scope="die")
     assert takes.layer_changes(t["id"]) == []
     with lab.as_("owner@example.com", t["id"]):
         _save_duty(lab.who("owner@example.com", t["id"]))

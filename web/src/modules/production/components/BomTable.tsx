@@ -173,7 +173,7 @@ const BomTable: React.FC<BomTableProps> = ({
 
   // the tooling / fixtures list (owner 2026-10-19): same table, quantities are totals, the price is per piece and the line costs price x quantity
   const tooling = ctx.list === 'tooling';
-  const hasCostAccess = canViewCosts(ctx.role, shareCostsWithOem, ctx.canOrder) || rows.some((r) => r.unit_price !== undefined);
+  const hasCostAccess = (ctx.costView ? ctx.costView !== 'none' : canViewCosts(ctx.role, shareCostsWithOem, ctx.canOrder)) || rows.some((r) => r.unit_price !== undefined);   // the server's money view first: an engineer without the right still READS the purchase side
   const canEdit = ctx.canEdit && canEditCosts(ctx.role) && ctx.canOrder;          // costs, categories, ordering: the orders and prices right
   const canPick = ctx.canOrder && (ctx.canEdit || ctx.role === 'oem');           // ticking parts for an order: also the factory's named member (he edits nothing else here)
   // the margin and price rows: the factory sees the costs (when shared) but never our margin or selling price

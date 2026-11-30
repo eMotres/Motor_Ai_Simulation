@@ -17,7 +17,7 @@ _STATUS = {"not_configured": 503, "empty_bom": 422, "file_missing": 404, "too_ma
 def _price_editor(request: Request, die: str, config: str) -> tuple[dict, dict]:
     user, production = access.require_member_with_full_view(request, die, config)
     if not access.can_edit_costs(user, production):
-        raise HTTPException(status_code=403, detail="Editor access required")
+        raise HTTPException(status_code=403, detail={"code": "order_right_required", "message": "Invoices and prices need the orders and prices right of this production."})
     return user, production
 
 

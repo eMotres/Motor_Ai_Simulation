@@ -77,17 +77,23 @@ def full_cost_access(user: dict, production: dict) -> bool:
 
 
 def cost_view(user: dict, production: dict) -> str:
-    """The ONE rule for production money: admins, the production's owner (and legacy-mode engineers) see everything; a holder of the orders-and-prices right sees
-    the purchase side (cost rows, cost totals, price sources) without margin or selling price; the factory sees the cost rows and cost totals only, and only with
+    """The ONE rule for production money: admins, the production's owner (and legacy-mode engineers) see everything; a holder of the orders-and-prices right and an
+    engineer without it (read only) see the purchase side (cost rows, cost totals, price sources) without margin or selling price; the factory sees the cost rows and cost totals only, and only with
     ``share_costs_with_oem`` on; anybody else - a project "viewer" (project_link) included - sees no cost at all."""
     if full_cost_access(user, production):
         return COST_VIEW_FULL
-    if can_order_and_price(user, production):
-        return COST_VIEW_PURCHASE
+    if can_order_and_price(user, production) or is_member(str(user.get("email") or ""), production) in ("owner", "engineer"):
+        return COST_VIEW_PURCHASE                                    # an engineer without the right READS the purchase side (owner 2026-11-30: «показывать без права менять»)
     role = is_member(str(user.get("email") or ""), production)
     if role == "oem" and bool(production.get("share_costs_with_oem")):
         return COST_VIEW_COST_ONLY
     return COST_VIEW_NONE
+
+
+def can_see_order_prices(user: dict, production: dict) -> bool:
+    """Prices and totals inside an order: whoever has the full or the purchase money view (the right to change them is ``can_order_and_price``).  The factory's
+    shared cost-only view never includes the order prices."""
+    return cost_view(user, production) in (COST_VIEW_FULL, COST_VIEW_PURCHASE)
 
 
 def can_view_costs(user: dict, production: dict) -> bool:

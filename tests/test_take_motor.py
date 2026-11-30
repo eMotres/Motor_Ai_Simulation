@@ -255,3 +255,24 @@ def test_the_enforce_setting_is_admin_set_and_validated():
     assert rt.set_take_setting(rt.SettingRequest(name="enforce", value="all"), _a={"email": "owner@example.com"}) == {"settings": {"enforce": "all"}}
     with pytest.raises(HTTPException):
         rt.set_take_setting(rt.SettingRequest(name="enforce", value="nobody"), _a={"email": "owner@example.com"})
+
+
+def test_a_held_motor_is_still_read_and_computed_payload_only_by_everybody(monkeypatch):
+    """Batch / payload-only work is as free as today (owner 2026-11-30): the payload of a held motor is served to any account with access, and no read or
+    solve route reaches the take guard - ``_take_guard`` is called by ``_require_die_write`` and nowhere else."""
+    import pathlib
+    import re
+    _take(ME)
+    monkeypatch.setattr(fam, "_require_die_access", lambda *a, **k: {})
+    out = fam.payload(DIE, CFG, None, "Bearer other")                 # another account reads the held motor
+    assert out["die"] == DIE and out["geometry"]
+    src = pathlib.Path(fam.__file__).parents[1]
+    users = []
+    for f in src.rglob("*.py"):
+        if f.name in ("test_take_motor.py",):
+            continue
+        for n, line in enumerate(f.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+            if re.search(r"\b_take_guard\(", line) and "def _take_guard" not in line:
+                users.append((f.name, n))
+    assert [u[0] for u in users] == ["family.py"], users
+    assert len(users) == 1                                            # the one call, inside _require_die_write

@@ -28,8 +28,15 @@ class TakeRequest(BaseModel):
     label: str = ""
     #: ``config`` = this configuration only; ``die`` = the whole die (a change of the sheet blocks every configuration of it)
     scope: str = "config"
-    #: load the motor into the taker's workspace (default); False only records the take
+    #: load the motor into the taker's workspace (default).  False only records the take.  One behaviour for every account: see ``workspace_state``
     load: bool = True
+    #: the caller's explicit answer to 409 ``unsaved_work``: replace the machine (and its unsaved edits) that is live in the workspace
+    replace: bool = False
+
+
+class SettingRequest(BaseModel):
+    name: str
+    value: Any = None
 
 
 class LimitRequest(BaseModel):
@@ -39,6 +46,39 @@ class LimitRequest(BaseModel):
 
 def _refuse(e: _tk.TakeError):
     return HTTPException(e.status, detail={"code": e.code, "message": str(e), **e.extra})
+
+
+def _edited_keys(live_geo: Dict[str, Any], stored_geo: Dict[str, Any]) -> list:
+    out = []
+    for k, v in (live_geo or {}).items():
+        sv = (stored_geo or {}).get(k)
+        if v is None or sv is None:
+            continue
+        try:
+            if abs(float(v) - float(sv)) > 1e-9 * max(1.0, abs(float(sv))):
+                out.append(k)
+        except (TypeError, ValueError):
+            if v != sv:
+                out.append(k)
+    return sorted(out)
+
+
+def workspace_state(die: str, cfg: str, authorization: Optional[str]) -> Dict[str, Any]:
+    """What the taker's workspace holds, against the motor being taken: ``kind`` = ``empty`` | ``same`` | ``other``, and ``edited`` = the live geometry keys that
+    differ from the CATALOGUE copy of the machine the workspace's context names (conservative: a derived key that differs counts as an edit)."""
+    ctx = _fam._read_ctx() or {}
+    cd, cc = str(ctx.get("die") or ""), str(ctx.get("config") or "")
+    if not cd:
+        return {"kind": "empty", "edited": []}
+    kind = "same" if (cd, cc) == (die, cfg) else "other"
+    try:
+        stored = _fam.payload(cd, cc, None, authorization).get("geometry") or {}
+        live = _fam._plain(_fam._live_cfg().get("geometry")) or {}
+        edited = _edited_keys(live, stored)
+    except Exception:                                           # noqa: BLE001 - cannot tell = say there is something to lose
+        log.debug("take: workspace state unreadable", exc_info=True)
+        edited = ["?"]
+    return {"kind": kind, "edited": edited, "context": {"die": cd, "config": cc}}
 
 
 def _load_into_workspace(die: str, cfg: str, who: dict, authorization: Optional[str]) -> Dict[str, Any]:
@@ -77,14 +117,22 @@ def take_motor(req: TakeRequest, authorization: str = Header(default=None), _w: 
     _fam._require_die_access(die, authorization, cfg)
     if not _fam._die_file(die).is_file() or not _fam._cfg_file(die, cfg).is_file():
         raise HTTPException(404, detail="No such motor: %s / %s." % (die, cfg))
-    is_agent = _auth.solve_exempt_account(ident)
-    fp = _fam.catalog_fingerprint(die, cfg, req.scope if req.scope in ("config", "die") else "config")
+    scope = req.scope if req.scope in ("config", "die") else "config"
+    fp = _fam.catalog_fingerprint(die, cfg, scope)
+    # ONE behaviour for every account: the taken motor is loaded, EXCEPT that unsaved edits are never replaced silently.
+    state = workspace_state(die, cfg, authorization) if req.load else {"kind": "skipped", "edited": []}
+    if state["kind"] == "other" and state["edited"] and not req.replace:
+        raise HTTPException(409, detail={
+            "code": "unsaved_work", "context": state.get("context"), "edited": state["edited"][:20],
+            "message": "This workspace holds unsaved work on %s / %s. Save or discard it first, or send replace: true to load the taken motor over it."
+                       % (state["context"]["die"], state["context"]["config"])})
     try:
-        t = _tk.create(die, cfg, req.scope, ident, req.label, req.purpose, fp, is_agent)
+        t = _tk.create(die, cfg, scope, ident, req.label, req.purpose, fp)
     except _tk.TakeError as e:
         raise _refuse(e)
     live = None
-    if req.load:
+    kept = req.load and state["kind"] == "same" and bool(state["edited"])
+    if req.load and not kept:
         try:
             live = _load_into_workspace(die, cfg, _w, authorization)
             _tk.update(t["id"], loaded=True)
@@ -92,7 +140,11 @@ def take_motor(req: TakeRequest, authorization: str = Header(default=None), _w: 
         except Exception as exc:                       # noqa: BLE001 - a take whose motor did not load is not kept
             _tk.release(t["id"], ident, True, "load failed: %s" % (getattr(exc, "detail", None) or exc))
             raise
-    return {"take": _tk.view(t), "fingerprint": fp, "live": live}
+    elif kept:
+        # the workspace already holds THIS motor with edits: it stays as it is, and the edited keys are the starting working copy
+        _tk.update(t["id"], loaded=True, working_keys=state["edited"])
+        t["loaded"] = True
+    return {"take": _tk.view(t), "fingerprint": fp, "live": live, "kept_workspace": kept, "edited": state["edited"]}
 
 
 @router.get("/takes")
@@ -120,8 +172,17 @@ def release_take(take_id: str, reason: str = "", _w: dict = Depends(_fam.require
     return {"released": _tk.view({**t, "status": "released"})}
 
 
+@router.put("/takes/settings")
+def set_take_setting(req: SettingRequest, _a=Depends(_auth.require_admin)):
+    """The approver sets ``enforce`` (``agents`` | ``all``): whose writes into an existing catalogue motor need a take."""
+    if req.name != "enforce" or req.value not in ("agents", "all"):
+        raise HTTPException(422, detail="the only setting is 'enforce' = 'agents' | 'all'.")
+    who = str((_a or {}).get("email") or (_a or {}).get("uid") or "admin")
+    return {"settings": _tk.set_setting(req.name, req.value, who)}
+
+
 @router.put("/takes/limit")
 def set_take_limit(req: LimitRequest, _a=Depends(_auth.require_admin)):
-    """An administrator sets how many motors one account may hold at once (``limit`` null / 0 = back to the default: 1 for an agent account)."""
+    """An administrator sets how many motors one account may hold at once (``limit`` null / 0 = back to the default, 1)."""
     who = str((_a or {}).get("email") or (_a or {}).get("uid") or "admin")
     return {"limits": _tk.set_limit(req.account.strip().lower(), req.limit, who)}

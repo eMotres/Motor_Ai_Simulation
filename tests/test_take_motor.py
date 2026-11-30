@@ -27,9 +27,9 @@ def registry(tmp_path, monkeypatch, dies):
     return tmp_path / "takes.json"
 
 
-def _take(who=ME, die=DIE, cfg=CFG, scope="config", agent=False, purpose="recompute L100"):
+def _take(who=ME, die=DIE, cfg=CFG, scope="config", purpose="recompute L100"):
     fp = fam.catalog_fingerprint(die, cfg, scope)
-    return takes.create(die, cfg, scope, fam._who_ident(who), "US · test", purpose, fp, agent)
+    return takes.create(die, cfg, scope, fam._who_ident(who), "US · test", purpose, fp)
 
 
 def _write_duty(who, name="peak"):
@@ -96,24 +96,26 @@ def test_a_config_take_blocks_a_write_to_the_die_itself():
     assert _refused(fam._require_die_write, DIE, OTHER, None).detail["code"] == "held_by"
 
 
-def test_an_agent_account_needs_a_take_for_a_shared_motor_and_holds_one_motor(monkeypatch, dies):
+def test_the_take_rule_is_one_rule_for_every_account_and_the_limit_is_the_same(monkeypatch, dies):
     from motor_ai_sim import auth
     monkeypatch.setattr(auth, "solve_exempt_account", lambda e: e.startswith("agent"))
-    monkeypatch.setattr(fam, "_ws_layering", lambda: True)
-    monkeypatch.setattr(fam, "_die_layer", lambda d: fam._WS.LAYER_SHARED)
-    monkeypatch.setattr(fam, "_require_die_access", lambda *a, **k: {})
-    e = _refused(fam._require_die_write, DIE, ME, CFG)
+    e = _refused(fam._require_die_write, DIE, ME, CFG)                                                # a flat install: every write is a catalogue write
     assert e.status_code == 403 and e.detail["code"] == "take_required"
-    fam._require_die_write(DIE, {"user": {"email": "person@example.com"}, "is_admin": False}, CFG)   # a person needs no take
-    _take(ME, agent=True)
+    person = {"user": {"email": "person@example.com"}, "is_admin": False}
+    fam._require_die_write(DIE, person, CFG)                          # while the switch is on 'agents' a person needs no take
+    takes.set_setting("enforce", "all", "owner@example.com")           # the ONE switch: the same rule for every account
+    assert _refused(fam._require_die_write, DIE, person, CFG).detail["code"] == "take_required"
+    assert _refused(fam._require_die_write, DIE, ADMIN, CFG).detail["code"] == "take_required"
+    takes.set_setting("enforce", "agents", "owner@example.com")
+    _take(ME)
     fam._require_die_write(DIE, ME, CFG)                                                              # the holder passes
     _write(dies / "OTHER" / "die.yaml", {"name": "OTHER", "geometry": {}})
     _write(dies / "OTHER" / "X.yaml", _cfg_doc("X", die="OTHER"))
     with pytest.raises(takes.TakeError) as t:
-        _take(ME, die="OTHER", cfg="X", agent=True)
-    assert t.value.code == "take_limit"
+        _take(ME, die="OTHER", cfg="X")
+    assert t.value.code == "take_limit"                             # the default limit (1) is the same for every account
     takes.set_limit("agent1@example.com", 2, "owner@example.com")
-    _take(ME, die="OTHER", cfg="X", agent=True)
+    _take(ME, die="OTHER", cfg="X")
 
 
 def test_the_registry_survives_a_restart_and_a_take_changes_no_catalogue_file(dies, registry):
@@ -135,6 +137,7 @@ def _route(**kw):
 def test_the_route_records_the_take_and_a_failed_load_does_not_keep_it(monkeypatch):
     from motor_ai_sim.routes import takes as rt
     monkeypatch.setattr(fam, "_require_die_access", lambda *a, **k: {})
+    fam._ctx_file().unlink()                                          # an empty workspace: the take loads
     out = _route(load=False, purpose="check", label="US · x")
     assert out["take"]["holder"] == "agent1@example.com" and out["take"]["purpose"] == "check" and out["fingerprint"]
     assert [t["id"] for t in rt.list_takes(_w=ME)["takes"]] == [out["take"]["id"]]
@@ -153,6 +156,7 @@ def test_a_take_loads_the_motor_so_the_live_machine_is_the_catalogues(monkeypatc
     """After the take the live machine passes the #974 check for exactly this die / configuration."""
     from motor_ai_sim.routes import takes as rt
     monkeypatch.setattr(fam, "_require_die_access", lambda *a, **k: {})
+    fam._ctx_file().unlink()
     live = {}
 
     def load(die, cfg, who, authorization):
@@ -164,3 +168,90 @@ def test_a_take_loads_the_motor_so_the_live_machine_is_the_catalogues(monkeypatc
     monkeypatch.setattr(rt, "_load_into_workspace", load)
     out = _route()
     assert out["take"]["loaded"] is True and out["live"]["ok"] is True
+
+
+def test_a_non_granted_account_gets_the_old_404_for_a_held_die_exactly_as_for_a_free_one(monkeypatch):
+    monkeypatch.setattr(fam, "_ws_layering", lambda: True)
+
+    def no_access(die, authorization, cfg=None, style="file"):
+        raise HTTPException(404, detail="No such die.")
+    monkeypatch.setattr(fam, "_require_die_access", no_access)
+    free = _refused(fam._require_die_write, DIE, OTHER, CFG)
+    _take(ME)
+    held = _refused(fam._require_die_write, DIE, OTHER, CFG)
+    assert (free.status_code, free.detail) == (held.status_code, held.detail) == (404, "No such die.")
+
+
+def test_the_guard_applies_only_to_a_write_that_lands_in_the_shared_layer(monkeypatch):
+    """Layered: a verified admin always writes the shared die (even with a same-named copy in his workspace); every other account's save is in its
+    own workspace (in place, or a copy-on-write of a shared / published die) and is neither blocked by a take nor in need of one."""
+    from motor_ai_sim import auth
+    monkeypatch.setattr(fam, "_ws_layering", lambda: True)
+    monkeypatch.setattr(fam, "_require_die_access", lambda *a, **k: {})
+    monkeypatch.setattr(auth, "solve_exempt_account", lambda e: e.startswith("agent"))
+    for layer in (fam._WS.LAYER_SHARED, fam._WS.LAYER_PUBLISHED, fam._WS.LAYER_WORKSPACE):     # whatever layer the caller READS the die from
+        monkeypatch.setattr(fam, "_die_layer", lambda d, layer=layer: layer)
+        fam._require_die_write(DIE, OTHER, CFG)                       # an agent account: no take_required either
+    _take(ME)
+    for layer in (fam._WS.LAYER_SHARED, fam._WS.LAYER_PUBLISHED, fam._WS.LAYER_WORKSPACE):
+        monkeypatch.setattr(fam, "_die_layer", lambda d, layer=layer: layer)
+        fam._require_die_write(DIE, OTHER, CFG)                       # held in the catalogue; this write is the caller's own copy
+        assert _refused(fam._require_die_write, DIE, ADMIN, CFG).detail["code"] == "held_by"
+
+
+def test_two_holders_of_two_configurations_do_not_stale_each_other(dies):
+    _write(dies / DIE / "L200.yaml", _cfg_doc("L200"))
+    _take(ME)
+    _take(OTHER, cfg="L200")
+    _write_duty(ME)                                                    # an ordinary duty save writes the configuration yaml only
+    fam._require_die_write(DIE, OTHER, "L200")                         # B's fingerprint (die.yaml + L200) did not move
+    p = dies / DIE / "die.yaml"                                        # a die.yaml write by a holder refreshes every take of the die it passed
+    p.write_text(p.read_text(encoding="utf-8") + "\n# sheet edit\n", encoding="utf-8")
+    fam._take_refresh(p)
+    fam._require_die_write(DIE, OTHER, "L200")
+
+
+def _state(monkeypatch, ctx, live_geo):
+    from motor_ai_sim.routes import takes as rt
+    monkeypatch.setattr(fam, "_require_die_access", lambda *a, **k: {})
+    if ctx:
+        fam._ctx_file().write_text(json.dumps(ctx), encoding="utf-8")
+    else:
+        fam._ctx_file().unlink()
+    monkeypatch.setattr(fam, "_live_cfg", lambda: {"geometry": live_geo, "simulation": {}, "winding": {}, "materials": {}})
+    loaded = []
+    monkeypatch.setattr(rt, "_load_into_workspace", lambda *a, **k: loaded.append(1) or {"ok": True})
+    return rt, loaded
+
+
+def test_the_take_keeps_the_workspace_when_it_holds_this_motor_with_unsaved_edits(monkeypatch):
+    stored = fam.payload(DIE, CFG, None, None)["geometry"]
+    rt, loaded = _state(monkeypatch, {"die": DIE, "config": CFG}, dict(stored, air_gap=stored["air_gap"] + 0.1))
+    out = _route()
+    assert loaded == [] and out["kept_workspace"] is True and out["edited"] == ["air_gap"]
+    assert takes.active()[0]["working_keys"] == ["air_gap"]
+
+
+def test_the_take_refuses_another_machines_unsaved_work_unless_replace_is_sent(monkeypatch, dies):
+    _write(dies / "OTHER" / "die.yaml", {"name": "OTHER", "locked": False, "geometry": {"air_gap": 1.0, "stator_diameter": 100.0}})
+    _write(dies / "OTHER" / "X.yaml", _cfg_doc("X", die="OTHER"))
+    rt, loaded = _state(monkeypatch, {"die": "OTHER", "config": "X"}, {"air_gap": 1.5, "stator_diameter": 100.0})
+    e = _refused(_route)
+    assert e.status_code == 409 and e.detail["code"] == "unsaved_work" and e.detail["context"] == {"die": "OTHER", "config": "X"}
+    assert takes.active() == [] and loaded == []                      # nothing was taken, nothing replaced
+    _route(replace=True)
+    assert loaded == [1] and len(takes.active()) == 1
+
+
+def test_a_clean_or_empty_workspace_is_simply_loaded(monkeypatch):
+    stored = fam.payload(DIE, CFG, None, None)["geometry"]
+    rt, loaded = _state(monkeypatch, None, dict(stored))
+    out = _route()
+    assert loaded == [1] and out["kept_workspace"] is False
+
+
+def test_the_enforce_setting_is_admin_set_and_validated():
+    from motor_ai_sim.routes import takes as rt
+    assert rt.set_take_setting(rt.SettingRequest(name="enforce", value="all"), _a={"email": "owner@example.com"}) == {"settings": {"enforce": "all"}}
+    with pytest.raises(HTTPException):
+        rt.set_take_setting(rt.SettingRequest(name="enforce", value="nobody"), _a={"email": "owner@example.com"})

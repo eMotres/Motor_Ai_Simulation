@@ -7,7 +7,8 @@ the catalogue itself.  This module is the registry only - the routes, the loadin
 reads it are in ``routes/takes.py`` and ``routes/family.py``.
 
 * holder identity = the ACCOUNT (e-mail); ``label`` (the session's name) is informational;
-* an agent account (``kind: agent`` of the users store) may hold ``MAX_AGENT_TAKES`` motors at once unless an admin raised its limit (``limits``);
+* every account may hold ``DEFAULT_TAKE_LIMIT`` motors at once unless the approver raised its limit (``limits``) - one rule for people and agents;
+* ``settings.enforce`` = ``agents`` (default) | ``all``: whose writes into an existing catalogue motor need a take (one switch, one code path);
 * a die-level take covers every configuration of the die, a configuration-level take only its own;
 * a released take stays in ``closed`` (the last ``KEEP_CLOSED``) with who released it and why; every change is in ``audit``."""
 from __future__ import annotations
@@ -19,7 +20,7 @@ from typing import Any, Optional
 
 from motor_ai_sim import json_store
 
-MAX_AGENT_TAKES = 1
+DEFAULT_TAKE_LIMIT = 1      # motors one account may hold at once; the same for every account, raised per account by the approver
 KEEP_CLOSED = 200
 KEEP_AUDIT = 2000
 IDLE_REMINDER_HOURS = 24
@@ -43,7 +44,7 @@ def _now() -> str:
 
 
 def _empty() -> dict:
-    return {"active": [], "closed": [], "limits": {}, "audit": []}
+    return {"active": [], "closed": [], "limits": {}, "settings": {}, "audit": []}
 
 
 def read() -> dict:
@@ -64,6 +65,11 @@ def _covers(t: dict, die: str, cfg: Optional[str]) -> bool:
 def covering(die: str, cfg: Optional[str]) -> Optional[dict]:
     """The active take that holds ``die`` / ``cfg`` (a die-level take holds every configuration; ``cfg`` None = the die itself), or None."""
     return next((t for t in active() if _covers(t, die, cfg)), None)
+
+
+def covering_all(die: str, cfg: Optional[str]) -> list[dict]:
+    """Every active take that holds ``die`` / ``cfg`` (``cfg`` None = the die itself: every take on the die)."""
+    return [t for t in active() if _covers(t, die, cfg)]
 
 
 def of_holder(email: str) -> list[dict]:
@@ -87,15 +93,26 @@ def _log(doc: dict, who: str, action: str, **detail: Any) -> None:
     del doc["audit"][:-KEEP_AUDIT]
 
 
-def limit_for(doc: dict, email: str, is_agent: bool) -> Optional[int]:
-    """How many motors an account may hold: its admin-set limit, else ``MAX_AGENT_TAKES`` for an agent account, else unlimited (None)."""
+def limit_for(doc: dict, email: str) -> int:
+    """How many motors an account may hold: its approver-set limit, else ``DEFAULT_TAKE_LIMIT`` (the same for people and agents)."""
     n = (doc.get("limits") or {}).get(email)
-    if isinstance(n, int) and n >= 1:
-        return n
-    return MAX_AGENT_TAKES if is_agent else None
+    return n if isinstance(n, int) and n >= 1 else DEFAULT_TAKE_LIMIT
 
 
-def create(die: str, cfg: str, scope: str, holder: str, label: str, purpose: str, fingerprint: str, is_agent: bool) -> dict:
+def setting(name: str, default: Any = None) -> Any:
+    return (read().get("settings") or {}).get(name, default)
+
+
+def set_setting(name: str, value: Any, by: str) -> dict:
+    def mutate(doc):
+        for k, v in _empty().items():
+            doc.setdefault(k, v)
+        doc["settings"][name] = value
+        _log(doc, by, "setting", name=name, value=value)
+    return json_store.mutate_json(path(), mutate, default=_empty()).get("settings", {})
+
+
+def create(die: str, cfg: str, scope: str, holder: str, label: str, purpose: str, fingerprint: str) -> dict:
     """Record a take.  ``TakeError`` 409 ``held_by`` when the motor (or, for a die-level take, any configuration of the die) is held, 409
     ``take_limit`` when the account already holds as many motors as it may."""
     if scope not in ("config", "die"):
@@ -109,10 +126,10 @@ def create(die: str, cfg: str, scope: str, holder: str, label: str, purpose: str
         if clash is not None:
             raise TakeError("held_by", "This motor is held by %s since %s (%s)." % (clash["holder"], clash["taken_at"], clash.get("purpose") or "no purpose given"),
                             extra={"take": view(clash)})
-        lim = limit_for(doc, holder, is_agent)
+        lim = limit_for(doc, holder)
         mine = [t for t in doc["active"] if t.get("holder") == holder]
-        if lim is not None and len(mine) >= lim:
-            raise TakeError("take_limit", "This account already holds %d motor(s): %s. Release it first, or ask an administrator to raise the limit."
+        if len(mine) >= lim:
+            raise TakeError("take_limit", "This account already holds %d motor(s): %s. Release it first, or ask the approver to raise the limit."
                             % (len(mine), ", ".join("%s / %s" % (t["die"], t["config"]) for t in mine)), extra={"takes": [view(t) for t in mine]})
         t = {"id": "tk_" + secrets.token_urlsafe(9), "die": die, "config": cfg, "scope": scope, "holder": holder, "label": str(label or "")[:80],
              "purpose": " ".join(str(purpose or "").split())[:300], "taken_at": _now(), "status": "active", "fingerprint": fingerprint, "loaded": False}

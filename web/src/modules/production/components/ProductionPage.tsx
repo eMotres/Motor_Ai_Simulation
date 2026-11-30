@@ -180,7 +180,7 @@ const ProductionPage: React.FC<{ die: string; config: string; onBack: () => void
     }
   }, [die, config, stripTitle, stripRev]);
   const ctx = useMemo(() => ({
-    die, config, role, email, uiLang: ui, canEdit: canEditRole(role), canOrder: canEditRole(role) && (prod?.can_order_and_price ?? true), productType: prod?.product_type ?? 'motor',
+    die, config, role, email, uiLang: ui, canEdit: canEditRole(role), canOrder: (canEditRole(role) && (prod?.can_order_and_price ?? true)) || (role === 'oem' && !!prod?.can_order_and_price), costView: prod?.cost_view, productType: prod?.product_type ?? 'motor',
     reload: () => { void reload(); },
   }), [die, config, role, email, ui, reload, prod?.product_type]);
   // the separate tooling / fixtures order list (owner 2026-10-19): same table, ?list=tooling
@@ -191,7 +191,7 @@ const ProductionPage: React.FC<{ die: string; config: string; onBack: () => void
     productionApi.orders(die, config).then((o) => setOrdersOpen(o.filter((x) => x.status !== 'cancelled').length)).catch(() => setOrdersOpen(0));
   }, [prod, ctx.canEdit, die, config]);
   const toolingPartIds = useMemo(() => data.toolingBom.map((r) => r.part_id), [data.toolingBom]);
-  const visibleTabs = visibleProductionTabs(TABS, role, data.toolingBom.length);
+  const visibleTabs = visibleProductionTabs(TABS, role, data.toolingBom.length, role === 'oem' && !!prod?.can_order_and_price);
   const toAck = prod && canAckRole(ctx.role) ? unackedRevisions(data.revisions, email).length : 0;          // only who builds (factory, engineers, the owner) has anything to acknowledge
 
   return (
@@ -266,7 +266,7 @@ const ProductionPage: React.FC<{ die: string; config: string; onBack: () => void
               />
             </>
           )}
-          {tab === 'orders' && ctx.canEdit && <><OrdersPanel ctx={ctx} openId={orderSel} onOpen={setOrderSel} onShowInBom={showPartsInBom} onChanged={reload} onDirty={(d) => { ordersDirty.current = d; }} />
+          {tab === 'orders' && (ctx.canEdit || ctx.canOrder) && <><OrdersPanel ctx={ctx} openId={orderSel} onOpen={setOrderSel} onShowInBom={showPartsInBom} onChanged={reload} onDirty={(d) => { ordersDirty.current = d; }} />
             {orderSel === null && (ctx.role === 'owner' || ctx.role === 'admin') && <OrderRightsCard prod={prod} ctx={ctx} onChanged={reload} />}</>}
           {tab === '3d' && <Model3DTab ctx={ctx} parts={data.parts} selection={modelSel} onSelect={setModelSel} />}
           {tab === 'tooling' && (

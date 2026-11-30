@@ -130,17 +130,17 @@ export function sortByBom<T extends { id: string }>(parts: readonly T[], rows: r
 
 // -- Costs ----------------------------------------------------------------------------------------------------------------
 
-/** The factory sees costs only when shared; the owner / engineer / admin only with the orders and prices right (``canOrder``, the server's own answer;
- *  a production still in `legacy` mode answers true for every engineer). */
-export const canViewCosts = (role: CallerRole, shareWithOem = false, canOrder = true): boolean =>
-  ((role === 'owner' || role === 'engineer' || role === 'admin') && canOrder) || (role === 'oem' && shareWithOem);
+/** The factory sees costs when they are shared, or when its member holds the orders and prices right (``canOrder``, the server's own answer); the owner / engineer / admin
+ *  only with the right (a production still in `legacy` mode answers true for every engineer). */
+export const canViewCosts = (role: CallerRole, shareWithOem = false, canOrder?: boolean): boolean =>
+  ((role === 'owner' || role === 'engineer' || role === 'admin') && (canOrder ?? true)) || (role === 'oem' && (shareWithOem || canOrder === true));
 
 export const canEditCosts = (role: CallerRole): boolean =>
   role === 'owner' || role === 'engineer' || role === 'admin';
 
 /** Our margin and selling price: never the factory's (even with costs shared) nor a project viewer's (owner 2026-11-02). */
-export const canViewPrice = (role: CallerRole): boolean =>
-  role === 'owner' || role === 'engineer' || role === 'admin';
+export const canViewPrice = (role: CallerRole, costView?: string): boolean =>
+  costView !== undefined ? costView === 'full' : (role === 'owner' || role === 'engineer' || role === 'admin');
 
 // -- money ----------------------------------------------------------------------------------------------------------------
 
@@ -300,11 +300,11 @@ export function productionRole(prod: { members: readonly Member[]; access?: 'pro
 }
 
 /** Which of ``tabs`` the caller sees: a viewer only VIEWER_TABS; the tooling list only when it has rows or the caller edits it. */
-export function visibleProductionTabs<T extends string>(tabs: readonly T[], role: CallerRole, toolingRows: number): T[] {
+export function visibleProductionTabs<T extends string>(tabs: readonly T[], role: CallerRole, toolingRows: number, canOrder = false): T[] {
   // the certification tab is for members only; a project viewer never gets it (it is not in VIEWER_TABS)
   if (role === 'viewer') return tabs.filter((id) => (VIEWER_TABS as readonly string[]).includes(id));
-  // the Orders tab (owner 2026-11-30) is for the production's editors only: the factory never sees it
-  return tabs.filter((id) => (id !== 'tooling' || toolingRows > 0 || canEditRole(role)) && (id !== 'orders' || canEditRole(role)));
+  // the Orders tab (owner 2026-11-30) is for the production's editors and for the factory's member who holds the orders right; every other factory member never sees it
+  return tabs.filter((id) => (id !== 'tooling' || toolingRows > 0 || canEditRole(role)) && (id !== 'orders' || canEditRole(role) || (role === 'oem' && canOrder)));
 }
 
 /** Relative route shared by the production ZIP client and its contract tests. */

@@ -1202,12 +1202,12 @@
   },
   "rights": {
     "title": "Orders and prices",
-    "tip": "Who may create, change, place, pay and cancel orders and see or change any price. The production owner and the admins have it. Engineers see the orders and upload drawings; an engineer holds the right when checked here.",
+    "tip": "Who may create, change, place, pay and cancel orders and see or change purchase prices (never our margin or selling price). The production owner and the admins have it. It is given by name to a member of the factory (OEM) - not to every OEM member. Engineers only view: the orders, drawings and goods receipts.",
     "mode": "Applies to",
     "legacy": "Every engineer (as before)",
-    "explicit": "Only the checked members",
-    "legacyNow": "Nothing is switched yet: every engineer still has the right. The owner names who keeps it; an admin then switches this production to the checked members only.",
-    "noEngineers": "No engineers in this production."
+    "explicit": "Only the named members (engineers view only)",
+    "legacyNow": "Nothing is switched yet: every engineer still has the right. Name the factory members who hold it; an admin then switches this production to the named members only, and engineers view only.",
+    "noFactory": "No factory (OEM) members in this production."
   },
   "prices": {
     "source": "Price from {number} ({date})",

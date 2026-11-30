@@ -51,7 +51,7 @@ t('costs are seen with the orders and prices right, never by the role alone (the
   assert.equal(H.canViewCosts('admin', false, false), false);                    // the server answers true for an admin; the flag is what counts
   assert.equal(H.canViewCosts('engineer'), true);                                // an older server that sends no flag: as before
   assert.equal(H.canViewCosts('oem', true, false), true);
-  assert.equal(H.canViewCosts('oem', false, true), false);
+  assert.equal(H.canViewCosts('oem', false, true), true);
 });
 
 t('content language follows the interface language', () => {
@@ -650,4 +650,17 @@ test('the Orders tab is for the production editors only', () => {
   assert.deepEqual(H.visibleProductionTabs(tabs, 'admin', 0), tabs);
   assert.deepEqual(H.visibleProductionTabs(tabs, 'oem', 0), ['bom', 'documents']);
   assert.deepEqual(H.visibleProductionTabs(tabs, 'viewer', 0), ['documents']);
+});
+
+test('the factory\'s member holding the orders right sees the money and the Orders tab; margin only by the server\'s answer', () => {
+  assert.equal(H.canViewCosts('oem', false, true), true);
+  assert.equal(H.canViewCosts('oem', false, false), false);
+  assert.equal(H.canViewPrice('oem', 'purchase'), false);                       // never margin or selling price
+  assert.equal(H.canViewPrice('owner', 'full'), true);
+  assert.equal(H.canViewPrice('engineer', 'purchase'), false);                  // a named engineer: purchase side only
+  assert.equal(H.canViewPrice('engineer'), true);                               // an older server without the field: by role, as before
+  const tabs = ['bom', 'orders', 'documents'];
+  assert.deepEqual(H.visibleProductionTabs(tabs, 'oem', 0), ['bom', 'documents']);
+  assert.deepEqual(H.visibleProductionTabs(tabs, 'oem', 0, true), tabs);
+  assert.deepEqual(H.visibleProductionTabs(tabs, 'engineer', 0), tabs);
 });

@@ -192,10 +192,23 @@ def _caps(production: dict, mode: str, email: str, role: str) -> dict:
     return {"orders_and_prices": access.can_order_and_price(u, p), "cost_view": access.cost_view(u, p), "goods_receipt": access.can_receive_goods(u, p)}
 
 
+_COST_RANK = {"none": 0, "cost": 1, "purchase": 2, "full": 3}
+
+
+def _worse(now: dict, then: dict) -> list:
+    """What the member has now and would not have under the other mode (the orders-and-prices right, or a higher level of the cost view)."""
+    out = []
+    if now["orders_and_prices"] and not then["orders_and_prices"]:
+        out.append("orders_and_prices")
+    if _COST_RANK.get(now["cost_view"], 0) > _COST_RANK.get(then["cost_view"], 0):
+        out.append("cost_view")
+    return out
+
+
 @router.get("/rights-migration")
 def rights_migration(admin_user: dict = Depends(auth.require_admin)):
-    """READ-ONLY: for every production, its members with what each can do today (the production's own mode) and under ``explicit``, and who LOSES the orders and
-    prices right if it is switched.  Nothing is written."""
+    """READ-ONLY: for every production, its members with what each can do today (the production's own mode) and under ``explicit``, and who LOSES (engineers: the
+    right and the money view) or GAINS (nobody by role: a named OEM member already has the right in both modes) if it is switched.  Nothing is written."""
     out = []
     for rec in _production_list_admin():
         mode = models.order_rights_mode(rec)
@@ -205,11 +218,12 @@ def rights_migration(admin_user: dict = Depends(auth.require_admin)):
                 continue
             email, role = str(m.get("email") or ""), str(m.get("role") or "oem")
             now, then = _caps(rec, mode, email, role), _caps(rec, "explicit", email, role)
-            members.append({"email": email, "role": role, "rights": models.clean_rights(m.get("rights"), role), "now": now, "explicit": then,
-                            "loses": [k for k in ("orders_and_prices", "cost_view") if now[k] != then[k] and (now[k] is True or now[k] == "full")]})
+            members.append({"email": email, "role": role, "rights": models.clean_rights(m.get("rights"), role), "named": models.RIGHT_ORDERS_PRICES in models.clean_rights(m.get("rights"), role),
+                            "now": now, "explicit": then, "loses": _worse(now, then), "gains": _worse(then, now)})
         out.append({"die": rec.get("die"), "config": rec.get("config"), "title": (rec.get("title") or {}).get("en") if isinstance(rec.get("title"), dict) else None,
-                    "mode": mode, "members": members, "lose_count": sum(1 for x in members if x["loses"])})
-    return {"productions": out, "lose_total": sum(x["lose_count"] for x in out)}
+                    "mode": mode, "members": members, "lose_count": sum(1 for x in members if x["loses"]), "gain_count": sum(1 for x in members if x["gains"]),
+                    "holders_explicit": [x["email"] for x in members if x["explicit"]["orders_and_prices"]]})
+    return {"productions": out, "lose_total": sum(x["lose_count"] for x in out), "gain_total": sum(x["gain_count"] for x in out)}
 
 
 @router.put("/{die}/{config}/order-rights")

@@ -34,6 +34,8 @@ export interface Production {
   order_rights?: 'legacy' | 'explicit';
   /** the caller may create / change orders and see or change prices (server answer; absent on an older server) */
   can_order_and_price?: boolean;
+  /** what this caller sees of the money: full (margin and selling price too) | purchase (cost rows, totals and price sources) | cost | none */
+  cost_view?: 'full' | 'purchase' | 'cost' | 'none';
   /** what is produced: a motor (default) or electronics (the 800 V controller) */
   product_type?: 'motor' | 'electronics';
   members: Member[];
@@ -513,6 +515,8 @@ export interface ProdCtx {
   canEdit: boolean;
   /** may create / change orders and see prices: the owner, the admins and the members holding the right (lib: server flag `can_order_and_price`) */
   canOrder: boolean;
+  /** the server's answer for the money view; absent (an older server) = by role */
+  costView?: 'full' | 'purchase' | 'cost' | 'none';
   /** 'electronics' productions have no motor CAD model: no per-part 3-D view */
   productType?: 'motor' | 'electronics';
   /** 'tooling' = the separate tooling / fixtures order list next to the motor BOM (owner 2026-10-19); absent = the motor BOM */

@@ -201,7 +201,8 @@ def normalize_production(raw: dict, die: str, config: str) -> dict:
 
 
 #: Per-member rights of a production beyond the role (owner 2026-11-30).  ``orders_prices``: create / edit / place / pay / cancel / delete orders and everything about
-#: prices (order prices, the BOM's cost columns, invoices).  Only an owner or an engineer can hold one; the owner and the admins have it without being listed.
+#: purchase prices (order prices, the BOM's cost columns, invoices) - never margin or selling price.  The factory's (OEM) member the owner NAMES holds it; the owner and
+#: the admins have it without being listed; the data model can also name an engineer (an exception), the screen does not offer it.
 RIGHT_ORDERS_PRICES = "orders_prices"
 MEMBER_RIGHTS = (RIGHT_ORDERS_PRICES,)
 #: ``legacy``: the engineer role still implies the right (nothing changed at deploy); ``explicit``: only the owner, the admins and the members holding it.
@@ -209,8 +210,8 @@ ORDER_RIGHTS_MODES = ("legacy", "explicit")
 
 
 def clean_rights(raw: object, role: str) -> list:
-    """The rights of a member row: a list of known names, only for an owner / engineer; anything else is dropped."""
-    if role not in ("owner", "engineer") or not isinstance(raw, (list, tuple)):
+    """The rights of a member row: a list of known names, only for an owner / engineer / OEM member; anything else is dropped."""
+    if role not in ("owner", "engineer", "oem") or not isinstance(raw, (list, tuple)):
         return []
     return [r for r in MEMBER_RIGHTS if r in raw]
 

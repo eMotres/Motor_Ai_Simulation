@@ -82,7 +82,11 @@ def test_the_right_is_granted_by_the_owner_or_an_admin_and_audited(rights):
     assert order(rights, ["pt_shaft"]).status_code == 200                                      # now he may
     assert c.get(URL, headers=rights["engineer"]).json()["can_order_and_price"] is True
     assert order(rights, ["pt_cover"], who="customer_eng").status_code == 403                  # a customer-side engineer does not get it by role
-    assert c.put(f"{URL}/members/{OEM_NDA}/rights", headers=rights["owner"], json={"rights": ["orders_prices"]}).status_code == 422     # only engineers hold one
+    assert c.put(f"{URL}/members/{OWNER}/rights", headers=rights["admin"], json={"rights": ["orders_prices"]}).status_code == 422       # the owner has it already
+    assert c.put(f"{URL}/members/{OEM_NDA}/rights", headers=rights["owner"], json={"rights": ["orders_prices"]}).status_code == 200       # the factory's member the owner names
+    assert models.member_rights(OEM_NDA, prod(rights)) == ["orders_prices"] and access.can_order_and_price({"email": OEM_NDA, "role": "oem"}, prod(rights)) is True
+    assert c.put(f"{URL}/members/{OEM_NDA}/rights", headers=rights["owner"], json={"rights": []}).status_code == 200
+    assert access.can_order_and_price({"email": OEM_NDA, "role": "oem"}, prod(rights)) is False                                       # withdrawn: nothing by role
     assert c.put(f"{URL}/members/{OWNER}/rights", headers=rights["admin"], json={"rights": ["orders_prices"]}).status_code == 422       # the owner has it already
     audit = [e for e in store.read_audit(DIE, CONFIG) if e.get("entity") == "member_rights"] if hasattr(store, "read_audit") else None
     if audit is not None:
@@ -114,8 +118,12 @@ def test_cost_view_follows_the_right_and_never_the_role_in_explicit_mode(rights)
     assert access.cost_view({"email": OWNER, "role": "user"}, p) == access.COST_VIEW_FULL
     assert access.cost_view({"email": ADMIN, "role": "admin"}, p) == access.COST_VIEW_FULL
     rights["client"].put(f"{URL}/members/{ENGINEER}/rights", headers=rights["owner"], json={"rights": ["orders_prices"]})
-    assert access.cost_view(eng, prod(rights)) == access.COST_VIEW_FULL
+    assert access.cost_view(eng, prod(rights)) == access.COST_VIEW_PURCHASE                  # a named engineer (an exception) buys, never sees margin or selling price
     assert access.can_receive_goods(eng, p) is True                                           # a goods receipt stays with every engineer
+    oem = {"email": OEM_NDA, "role": "oem"}
+    assert access.cost_view(oem, prod(rights)) == access.COST_VIEW_NONE                       # the factory's member without the right: nothing
+    rights["client"].put(f"{URL}/members/{OEM_NDA}/rights", headers=rights["owner"], json={"rights": ["orders_prices"]})
+    assert access.cost_view(oem, prod(rights)) == access.COST_VIEW_PURCHASE and access.can_receive_goods(oem, prod(rights)) is True
 
 
 def test_the_migration_dry_run_lists_who_loses_and_writes_nothing(rights):
@@ -128,12 +136,16 @@ def test_the_migration_dry_run_lists_who_loses_and_writes_nothing(rights):
     assert row["mode"] == "legacy"
     by = {m["email"]: m for m in row["members"]}
     assert set(by[ENGINEER]["loses"]) == {"orders_and_prices", "cost_view"} and by[CUSTOMER_ENG]["loses"]
-    assert by[OWNER]["loses"] == [] and by[OEM_NDA]["loses"] == []
-    assert r.json()["lose_total"] >= 2
+    assert by[OWNER]["loses"] == [] and by[OEM_NDA]["loses"] == [] and by[OEM_NDA]["gains"] == [] and by[OEM_NDA]["named"] is False
+    assert r.json()["lose_total"] >= 2 and "gain_total" in r.json() and row["holders_explicit"] == [OWNER]
     assert store.load_file(DIE, CONFIG, "production.json") == before                          # nothing written
     c.put(f"{URL}/members/{ENGINEER}/rights", headers=rights["owner"], json={"rights": ["orders_prices"]})
+    c.put(f"{URL}/members/{OEM_NDA}/rights", headers=rights["owner"], json={"rights": ["orders_prices"]})
     row = next(p for p in c.get("/api/admin/production/rights-migration", headers=rights["admin"]).json()["productions"] if p["die"] == DIE)
-    assert {m["email"]: m for m in row["members"]}[ENGINEER]["loses"] == []                    # the named holder keeps it
+    by = {m["email"]: m for m in row["members"]}
+    assert by[ENGINEER]["loses"] == ["cost_view"]                                              # the named engineer keeps the right but loses the full money view (margin)
+    assert by[OEM_NDA]["named"] is True and by[OEM_NDA]["now"]["orders_and_prices"] is True and by[OEM_NDA]["loses"] == [] and by[OEM_NDA]["gains"] == []   # a named OEM member holds it in both modes
+    assert set(row["holders_explicit"]) == {OWNER, ENGINEER, OEM_NDA}
 
 
 def test_the_switch_is_admin_only_validated_and_reversible(rights):

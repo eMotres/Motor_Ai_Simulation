@@ -513,9 +513,10 @@ def _application_blocks_propeller(die: str, config: str,
 def _application_cooling_mode(options: Mapping[str, Any]) -> Optional[str]:
     """The outer cooling mode the application implies, ``None`` = no opinion."""
     app = options.get("application")
-    if app == "robot":
+    from motor_ai_sim.applications import LIQUID_APPS, ROBOTICS_APPS
+    if app in ROBOTICS_APPS:
         return "robotics"
-    if app in ("aviation", "marine"):
+    if app in LIQUID_APPS:
         return "liquid"
     return None
 

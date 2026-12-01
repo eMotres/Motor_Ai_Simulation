@@ -869,10 +869,13 @@
   "configureApplication": {
     "label": "应用",
     "tip": "该电机的用途。",
-    "propeller": "螺旋桨",
+    "propeller": "无人机",
     "robot": "机器人",
     "aviation": "航空",
-    "marine": "船舶"
+    "marine": "船舶",
+    "traction": "牵引",
+    "generator": "发电机",
+    "industrial": "工业"
   },
   "propLoad": {
     "title": "负载曲线",

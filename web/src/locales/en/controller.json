@@ -869,10 +869,13 @@
   "configureApplication": {
     "label": "Application",
     "tip": "What the machine is used for.",
-    "propeller": "Propeller",
-    "robot": "Robot",
+    "propeller": "Drone",
+    "robot": "Robotics",
     "aviation": "Aviation",
-    "marine": "Marine"
+    "marine": "Marine",
+    "traction": "Traction",
+    "generator": "Generator",
+    "industrial": "Industrial"
   },
   "propLoad": {
     "title": "Load chart",

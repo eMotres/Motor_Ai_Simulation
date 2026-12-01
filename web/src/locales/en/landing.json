@@ -22,7 +22,7 @@
     "ratedHint": "Rated point from saved 2-D FEM results. Mass is the full motor.",
     "massPartialHint": "Full mass is not available yet: this is the mass of the active parts.",
     "label": { "power": "Power", "torque": "Torque", "speed": "Speed", "mass": "Mass", "efficiency": "Efficiency" },
-    "app": { "propeller": "Propeller", "robot": "Robot", "aviation": "Aviation", "marine": "Marine" }
+    "app": { "propeller": "Drone", "robot": "Robotics", "aviation": "Aviation", "marine": "Marine", "traction": "Traction", "generator": "Generator", "industrial": "Industrial" }
   },
   "chain": {
     "label": "From idea to product",

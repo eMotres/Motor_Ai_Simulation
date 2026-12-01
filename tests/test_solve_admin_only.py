@@ -280,6 +280,8 @@ REVIEWED_NOT_A_SOLVE = {
     "GET /api/wires/stock": "catalog / library / settings / stored-state read; resolves a stored value, solves nothing",
     "GET /api/optimization/runs": "lists the stored optimisation runs of one motor (a file read behind the die / configuration gate); solves nothing",
     "GET /api/optimization/runs/{run_id}": "opens one stored optimisation run (a file read behind the die / configuration gate); solves nothing",
+    "POST /api/flight/run": "staff-only (require_staff, the Gears check): rigid-body flight on stored motor maps and propeller curves, no FEM, writes nothing, capped at 400k steps (seconds)",
+    "GET /api/flight/template": "staff-only (require_staff): a template document, computes nothing",
     "POST /api/gears/evaluate": "staff-only Gears page (require_staff), analytic, no FEM, milliseconds; deliberately NOT in the solve:engineer gate (engineers keep using Gears)",
     "POST /api/gears/assembly": "staff-only Gears page (require_staff), analytic, no FEM, milliseconds; deliberately NOT in the solve:engineer gate (engineers keep using Gears)",
     "POST /api/gears/pose": "staff-only Gears page (require_staff), analytic, no FEM, milliseconds; deliberately NOT in the solve:engineer gate (engineers keep using Gears)",
@@ -315,6 +317,7 @@ COMPUTE_MODULES = frozenset({
     "static3d", "kernel", "pipeline", "freecad", "fusion", "geometry", "system_graph", "design_agent", "compute_nodes", "cogging",
     "construction", "components", "report", "model3d", "catalog", "catalog_cards", "motor_view", "history", "jobs_api", "presets",
     "saved_sims", "sweep_config", "wire_stock",
+    "flight",                           # REVIEWED 2026-12-01: staff-only analytic flight run, both routes in REVIEWED_NOT_A_SOLVE
     "gears", "gears_drivetrain",        # REVIEWED 2026-11-26: staff-only analytic / saved-point reads, each route in REVIEWED_NOT_A_SOLVE
 })
 

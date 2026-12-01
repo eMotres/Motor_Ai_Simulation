@@ -1,0 +1,166 @@
+"""Flight S1: rigid-body invariants, hover trim, SE(3) recovery, motor limits, the S1 motor adapter and the API.  Closed-form
+propeller and linear motor; the S1 test uses the synthetic model of the mission tests.  Small steps counts: no sweeps."""
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import pytest
+
+from motor_ai_sim.flight import control as ctl
+from motor_ai_sim.flight import sim
+from motor_ai_sim.flight.models import FlightError
+from motor_ai_sim.flight.rotation import expm_so3, orthonormal_error
+
+PROP = {"kind": "power_law", "diameter_m": 0.2, "ct": 0.1, "cp": 0.05, "rpm_max": 14000.0}
+
+
+def _vehicle(**over):
+    v = {"frame": {"layout": "quad_x", "arm_m": 0.12, "mass_kg": 0.6, "inertia_kgm2": [0.004, 0.004, 0.007],
+                   "drag_area_m2": 0.0, "rotor_inertia_kgm2": 2.0e-6},
+         "motor": {"kind": "linear", "kt_Nm_A": 0.02, "r_ohm": 0.05, "i_max_A": 40.0, "rpm_max": 14000.0},
+         "propeller": PROP, "battery": {"chemistry": "lipo", "cells_s": 6, "capacity_ah": 5.0},
+         "controller": {"avionics_W": 0.0}}
+    for k, x in over.items():
+        v[k] = {**v.get(k, {}), **x} if isinstance(x, dict) else x
+    return v
+
+
+def _mission(**over):
+    m = {"duration_s": 1.0, "dt_s": 0.002, "trajectory": {"kind": "hover", "position": [0.0, 0.0, 1.0]}, "initial": {}}
+    for k, x in over.items():
+        m[k] = {**m.get(k, {}), **x} if isinstance(x, dict) else x
+    return m
+
+
+def test_expm_is_a_rotation():
+    r = expm_so3(np.array([0.3, -1.2, 2.0]))
+    assert orthonormal_error(r) < 1e-14 and abs(np.linalg.det(r) - 1) < 1e-14
+
+
+def test_hover_trim_matches_the_curve_and_stays():
+    out = sim.simulate(_vehicle(), _mission())
+    tr = out["summary"]["hover_trim"]
+    m = out["mass_kg"]
+    assert tr["thrust_N"] * 4 == pytest.approx(m * ctl.G0)
+    # T = ct rho n^2 D^4 at the reported rpm
+    from motor_ai_sim import propeller as pp
+    rho = pp.air_density(temp_c=15.0, altitude_m=0.0)
+    n = tr["rpm"] / 60.0
+    assert 0.1 * rho * n * n * 0.2 ** 4 == pytest.approx(tr["thrust_N"], rel=1e-9)
+    assert out["summary"]["pos_err_max_m"] < 1e-3 and out["summary"]["max_attitude_error_psi"] < 1e-6
+    assert max(out["series"]["rpm"][-1]) == pytest.approx(tr["rpm"], rel=1e-3)
+
+
+def test_torque_free_body_keeps_energy_and_rotation():
+    """No thrust, no motor torque, rotors free-wheeling at fixed speed: 1/2 W.J.W and |H| are constants (gyroscopic coupling)."""
+    veh = sim._prepare(sim.build_vehicle(_vehicle(propeller={**PROP, "ct": 1e-9, "cp": 1e-9})))
+    J = np.array([[0.004, 0, 0], [0, 0.005, 0], [0, 0, 0.007]])
+    veh["J"], veh["Jinv"] = J, np.linalg.inv(J)
+    n = veh["n"]
+    W = np.array([3.0, 1.0, 5.0])
+    y = np.concatenate([np.zeros(3), np.zeros(3), W, np.full(n, 500.0)])
+    R, dt = np.eye(3), 0.0005
+    e0 = 0.5 * W @ J @ W
+    for _ in range(2000):
+        k1, _a = sim._deriv(y, R, 20.0, veh, dt, np.zeros(n))
+        k1[3:6] = 0.0
+        # free-wheel: hold omega constant (the rotor torque balance is the test's input)
+        k1[9:] = 0.0
+        y2 = y + 0.5 * dt * k1
+        k2, _a = sim._deriv(y2, R, 20.0, veh, dt, np.zeros(n)); k2[9:] = 0.0; k2[3:6] = 0.0
+        y3 = y + 0.5 * dt * k2
+        k3, _a = sim._deriv(y3, R, 20.0, veh, dt, np.zeros(n)); k3[9:] = 0.0; k3[3:6] = 0.0
+        y4 = y + dt * k3
+        k4, _a = sim._deriv(y4, R, 20.0, veh, dt, np.zeros(n)); k4[9:] = 0.0; k4[3:6] = 0.0
+        wm = (y[6:9] + 2 * y2[6:9] + 2 * y3[6:9] + y4[6:9]) / 6
+        R = R @ expm_so3(dt * wm)
+        y = y + dt / 6 * (k1 + 2 * k2 + 2 * k3 + k4)
+    W1 = y[6:9]
+    assert 0.5 * W1 @ J @ W1 == pytest.approx(e0, rel=1e-6)
+    h0 = J @ W + sum(2e-6 * veh["spins"][i] * 500.0 * veh["axes"][i] for i in range(n))
+    h1 = R @ (J @ W1 + sum(2e-6 * veh["spins"][i] * 500.0 * veh["axes"][i] for i in range(n)))
+    assert np.linalg.norm(h1 - h0) < 1e-6 * max(np.linalg.norm(h0), 1.0)
+    assert orthonormal_error(R) < 1e-12
+
+
+def test_recovers_from_178_degrees_upside_down():
+    out = sim.simulate(_vehicle(), _mission(duration_s=2.5, initial={"tilt_deg": 178.0, "position": [0, 0, 50.0]},
+                                            trajectory={"kind": "hover", "position": [0.0, 0.0, 50.0]}))
+    s = out["series"]
+    assert s["tilt_deg"][0] == pytest.approx(178.0, abs=0.01)
+    assert s["tilt_deg"][-1] < 10.0 and out["summary"]["final_attitude_error_psi"] < 1e-3
+    assert out["summary"]["orthonormality_max"] < 1e-9
+
+
+def test_goto_tracks_the_reference():
+    out = sim.simulate(_vehicle(), _mission(duration_s=4.0, trajectory={"kind": "goto", "from": [0, 0, 1], "to": [1.0, 0.5, 1.5], "duration_s": 2.0}))
+    assert out["summary"]["final_pos_err_m"] < 0.02 and out["summary"]["pos_err_max_m"] < 0.2
+
+
+def test_saturation_is_reported_when_the_motor_cannot_follow():
+    weak = _vehicle(motor={"kt_Nm_A": 0.02, "r_ohm": 0.05, "i_max_A": 0.8})
+    out = sim.simulate(weak, _mission(duration_s=1.0, initial={"tilt_deg": 120.0, "position": [0, 0, 5.0]},
+                                      trajectory={"kind": "hover", "position": [0.0, 0.0, 5.0]}))
+    assert out["summary"]["torque_limited_steps"] > 0
+
+
+def test_battery_sags_and_energy_is_counted():
+    out = sim.simulate(_vehicle(), _mission(duration_s=2.0))
+    s = out["summary"]
+    assert s["min_bus_voltage_V"] < out["series"]["V_bus"][0] + 1e-9 and s["energy_Wh"] > 0
+    assert out["series"]["soc"][-1] < out["series"]["soc"][0]
+    # power drawn ~ mean power * time
+    assert s["energy_Wh"] == pytest.approx(s["mean_power_W"] * 2.0 / 3600.0, rel=0.02)
+
+
+def test_run_is_reproducible_and_states_its_step():
+    a = sim.simulate(_vehicle(), _mission(duration_s=0.5))
+    b = sim.simulate(_vehicle(), _mission(duration_s=0.5))
+    assert a["input_hash"] == b["input_hash"] and a["dt_s"] == 0.002 and a["series"]["x"] == b["series"]["x"]
+
+
+def test_placeholders_are_marked_never_data():
+    out = sim.simulate(_vehicle(), _mission(duration_s=0.1))
+    assert set(out["inputs_placeholder"]) == set(sim.FRAME_KEYS)
+    assert any("placeholder" in w for w in out["warnings"]) and any("static propeller data" in w for w in out["warnings"])
+    veh = _vehicle()
+    veh["frame_source"] = {"mass_kg": "measured"}
+    assert "mass_kg" not in sim.simulate(veh, _mission(duration_s=0.1))["inputs_placeholder"]
+
+
+@pytest.mark.parametrize("veh,mis,word", [
+    ({"frame": {}}, {"duration_s": 1.0}, "frame"),
+    (_vehicle(frame={"mass_kg": -1.0}), {"duration_s": 1.0}, "mass_kg"),
+    (_vehicle(), {"duration_s": 1.0, "dt_s": 0.5}, "dt_s"),
+    (_vehicle(), {"duration_s": 1e5}, "duration_s"),
+    (_vehicle(), {"duration_s": 1.0, "trajectory": {"kind": "loop"}}, "kind"),
+    (_vehicle(motor={"kind": "magic"}), {"duration_s": 1.0}, "motor.kind"),
+    (_vehicle(frame={"inertia_kgm2": [0.0, 1.0, 1.0]}), {"duration_s": 1.0}, "inertia"),
+])
+def test_bad_inputs_are_refused_with_the_field(veh, mis, word):
+    with pytest.raises(FlightError) as e:
+        sim.simulate(veh, mis)
+    assert word in str(e.value)
+
+
+def test_s1_motor_adapter_reads_the_stored_map():
+    from tests.test_propeller_mission import _raw
+    veh = _vehicle(motor={"kind": "s1_raw", "model": _raw(), "v_ref": 22.0})
+    out = sim.simulate(veh, _mission(duration_s=0.3, trajectory={"kind": "hover", "position": [0, 0, 1]}))
+    assert out["motor"]["kind"] == "s1" and "TEST DIE" in out["motor"]["source"] and out["motor"]["voltage_limit_modelled"] is True
+    assert out["summary"]["peak_phase_current_A"] > 0
+    nov = sim.simulate(_vehicle(motor={"kind": "s1_raw", "model": _raw()}), _mission(duration_s=0.1))
+    assert any("voltage limit not modelled" in w for w in nov["warnings"])
+
+
+def test_api_route_runs_and_refuses():
+    from fastapi.testclient import TestClient
+    from motor_ai_sim.api import app
+    c = TestClient(app)
+    t = c.get("/api/flight/template").json()
+    assert all(v == "placeholder" for v in t["vehicle"]["frame_source"].values())
+    r = c.post("/api/flight/run", json={"vehicle": _vehicle(), "mission": _mission(duration_s=0.2)})
+    assert r.status_code == 200 and r.json()["schema"] == "flight-run-1"
+    bad = c.post("/api/flight/run", json={"vehicle": {}, "mission": {}})
+    assert bad.status_code == 422

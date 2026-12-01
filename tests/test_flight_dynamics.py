@@ -269,3 +269,38 @@ def test_the_peak_current_never_includes_an_extrapolated_step():
     out = sim.simulate(_s1_vehicle(v_ref=22.0, ), _mission(duration_s=0.3))
     s = out["summary"]
     assert "peak_phase_current_extrapolated_A" in s and (s["peak_phase_current_extrapolated_A"] is None) == (s["map_extrapolated_steps"] == 0)
+
+
+def test_the_motor_source_is_readable_text_without_a_file_name():
+    from motor_ai_sim.flight.models import S1Motor
+    from tests.test_propeller_mission import _raw
+    raw = {**_raw(), "source": {"kind": "full v1 passport", "file": "passport_L12.json", "snapshot_sha256": "67f8abcdef0123", "store_variant": "si_48k"}}
+    m = S1Motor(raw, v_ref=22.0)
+    assert "passport_L12" not in m.source and "{" not in m.source and "full v1 passport" in m.source and "si_48k" in m.source and "#67f8abcd" in m.source
+
+
+def _own_vector():
+    from motor_ai_sim import propeller_design as pd
+    from motor_ai_sim import propeller_mission as pm
+    return pm.helix_vector(pd.seed_vector(pm.mission_design(), 12, 2), 12.0, 0.35, 1.0, 2)
+
+
+def test_a_blade_geometry_propeller_flies_in_axial_inflow_and_a_climb_needs_more_rpm():
+    from motor_ai_sim import propeller_axial as pa
+    from motor_ai_sim.flight.models import AxialPropeller
+    pr = AxialPropeller(_own_vector(), 1.225, 15.0)
+    om = 4000.0 * 2 * math.pi / 60.0
+    assert pr.inflow_modelled and pr.thrust(om, 0.0) > pr.thrust(om, 5.0) > 0                    # thrust falls with the inflow speed
+    ref = pa.axial_point(_own_vector(), 4000.0, 0.0, rho=1.225)
+    assert pr.thrust(om, 0.0) == pytest.approx(ref["thrust_N"], rel=0.03) and pr.torque(om, 0.0) == pytest.approx(ref["torque_Nm"], rel=0.03)
+    t = 0.5 * pr.thrust(om, 0.0)
+    assert pr.omega_for_thrust(t, 6.0) > pr.omega_for_thrust(t, 0.0)
+
+
+def test_a_climb_run_with_a_blade_propeller_states_the_axial_basis():
+    veh = _vehicle(propeller={"vector": _own_vector(), "rpm_max": 12000.0}, frame={"mass_kg": 0.3, "inertia_kgm2": [0.002, 0.002, 0.003], "arm_m": 0.1})
+    veh["propeller"] = {"vector": _own_vector(), "rpm_max": 12000.0}
+    out = sim.simulate(veh, _mission(duration_s=2.0, trajectory={"kind": "goto", "from": [0, 0, 1], "to": [0, 0, 4], "duration_s": 1.5}))
+    assert out["propeller"]["inflow_modelled"] is True and out["propeller"]["axial_only"] is True
+    assert any("AXIAL inflow only" in w for w in out["warnings"]) and not any("static propeller data" in w for w in out["warnings"])
+    assert out["summary"]["final_pos_err_m"] < 0.3

@@ -26,15 +26,15 @@ class PowerLawPropeller:
     def __init__(self, diameter_m: float, ct: float, cp: float, rho: float, rpm_max: float, label: str = "power-law"):
         self.D, self.ct, self.cp, self.rho, self.rpm_max, self.label = float(diameter_m), float(ct), float(cp), float(rho), float(rpm_max), label
 
-    def thrust(self, omega: float) -> float:
+    def thrust(self, omega: float, va: float = 0.0) -> float:
         n = abs(omega) / (2.0 * math.pi)
         return self.ct * self.rho * n * n * self.D ** 4
 
-    def torque(self, omega: float) -> float:
+    def torque(self, omega: float, va: float = 0.0) -> float:
         n = abs(omega) / (2.0 * math.pi)
         return self.cp * self.rho * n ** 3 * self.D ** 5 / (2.0 * math.pi * n) if n > 0 else 0.0
 
-    def omega_for_thrust(self, t_N: float) -> float:
+    def omega_for_thrust(self, t_N: float, va: float = 0.0) -> float:
         n = math.sqrt(max(t_N, 0.0) / (self.ct * self.rho * self.D ** 4))
         return 2.0 * math.pi * n
 
@@ -59,23 +59,109 @@ class CatalogPropeller(PowerLawPropeller):
         self.rpm_max = float(rpm_max) if rpm_max else top
         self.label = "catalogue:" + prop_id
 
-    def thrust(self, omega: float) -> float:
+    def thrust(self, omega: float, va: float = 0.0) -> float:
         return self._pp.thrust_N(self.prop, abs(omega) / RPM2RAD, self.rho)
 
-    def torque(self, omega: float) -> float:
+    def torque(self, omega: float, va: float = 0.0) -> float:
         return self._pp.torque_Nm(self.prop, abs(omega) / RPM2RAD, self.rho)
 
-    def omega_for_thrust(self, t_N: float) -> float:
+    def omega_for_thrust(self, t_N: float, va: float = 0.0) -> float:
         lo, hi = 0.0, max(self.rpm_max, 1.0) * RPM2RAD * 1.5
         if t_N <= 0:
             return 0.0
         for _ in range(60):
             mid = 0.5 * (lo + hi)
-            if self.thrust(mid) < t_N:
+            if self.thrust(mid, va) < t_N:
                 lo = mid
             else:
                 hi = mid
         return 0.5 * (lo + hi)
+
+
+class AxialPropeller(CatalogPropeller):
+    """A propeller WITH a blade geometry (own family or a propeller-2 entry): thrust and torque in axial inflow from ``propeller_axial`` (blade-element
+    momentum, ``bemt-1``), tabulated once over (rpm, advance ratio J) so that the flight step is interpolation only.  CT(J), CQ(J) are read at the
+    rotor's own rpm and J = Va / (n D); outside the table J is held at its edge (counted in ``edge_calls``).  Axial inflow ONLY (a climb): no edgewise
+    flow, no descent into the wake (negative inflow is clamped to zero by the caller and counted).  Validity: see ``propeller_axial.validity``."""
+    inflow_modelled = True
+    J_NODES = (0.0, 0.05, 0.10, 0.15, 0.20, 0.30, 0.40, 0.55)
+    RPM_FRACS = (0.2, 0.35, 0.5, 0.65, 0.8, 0.95, 1.1)
+
+    def __init__(self, prop_like: Any, rho: float, temp_c: float = 15.0, rpm_max: Optional[float] = None):
+        from motor_ai_sim import propeller_axial as pa
+        self._pa = pa
+        try:
+            self.prop = pa.resolve(prop_like)
+            val = pa.validity(prop_like if isinstance(prop_like, str) else self.prop)
+        except pa.AxialError as exc:
+            raise FlightError("propeller: %s" % exc)
+        if val["model"] != pa.MODEL_BEMT:
+            raise FlightError("propeller: %s has no blade geometry (axial inflow not modelled)" % self.prop.id)
+        self.id = str(self.prop.id)
+        self.D, self.rho = float(self.prop.diameter_m), float(rho)
+        self.validity = val
+        self.temp_c = float(temp_c)
+        a = pa._sound_speed(self.temp_c)
+        cap = val["tip_mach_limit"] * a / (math.pi * self.D) * 60.0 / 1.0           # rpm at which the static tip Mach number reaches the limit
+        self.rpm_max = float(rpm_max) if rpm_max else cap * 0.98
+        self.label = "axial:" + self.id
+        self.edge_calls = 0
+        self._rpms = [self.rpm_max * f for f in self.RPM_FRACS]
+        self._ct: List[List[float]] = []
+        self._cq: List[List[float]] = []
+        self.invalid_nodes = 0
+        for r in self._rpms:
+            n = r / 60.0
+            rct, rcq = [], []
+            for j in self.J_NODES:
+                try:
+                    pt = pa.axial_point(self.prop, r, j * n * self.D, rho=self.rho, temp_c=self.temp_c, tip_mach_limit=10.0)
+                except pa.AxialError as exc:
+                    raise FlightError("propeller: %s" % exc)
+                if not pt["valid"]:
+                    self.invalid_nodes += 1
+                rct.append(pt["thrust_N"] / (self.rho * n * n * self.D ** 4))
+                rcq.append(pt["torque_Nm"] / (self.rho * n * n * self.D ** 5))
+            self._ct.append(rct)
+            self._cq.append(rcq)
+        self.j_max_validated = float(val["J_max_validated"])
+        self.beyond_validated_calls = 0
+
+    @staticmethod
+    def _br(xs, x):
+        if x <= xs[0]:
+            return 0, 0.0
+        for k in range(len(xs) - 1):
+            if xs[k] <= x <= xs[k + 1]:
+                return k, (x - xs[k]) / (xs[k + 1] - xs[k])
+        return len(xs) - 2, 1.0
+
+    def _coeffs(self, omega: float, va: float):
+        rpm = abs(omega) / RPM2RAD
+        n = rpm / 60.0
+        J = max(va, 0.0) / (n * self.D) if n > 0 else self.J_NODES[-1]
+        if J > self.J_NODES[-1]:
+            self.edge_calls += 1
+            J = self.J_NODES[-1]
+        if J > self.j_max_validated:
+            self.beyond_validated_calls += 1
+        k, x = self._br(self._rpms, rpm)
+        j, y = self._br(self.J_NODES, J)
+        def bi(t):
+            return ((1 - x) * (1 - y) * t[k][j] + x * (1 - y) * t[k + 1][j] + (1 - x) * y * t[k][j + 1] + x * y * t[k + 1][j + 1])
+        return bi(self._ct), bi(self._cq), n
+
+    def thrust(self, omega: float, va: float = 0.0) -> float:
+        ct, _cq, n = self._coeffs(omega, va)
+        return ct * self.rho * n * n * self.D ** 4
+
+    def torque(self, omega: float, va: float = 0.0) -> float:
+        _ct, cq, n = self._coeffs(omega, va)
+        return cq * self.rho * n * n * self.D ** 5
+
+    def summary(self) -> Dict[str, Any]:
+        return {"kind": self.label, "diameter_m": self.D, "inflow_modelled": True, "rpm_max": self.rpm_max, "model": self.validity["model"],
+                "J_max_validated": self.j_max_validated, "table_nodes_invalid": self.invalid_nodes, "axial_only": True}
 
 
 # ------------------------------------------------------------------ motors
@@ -127,7 +213,14 @@ class S1Motor:
         ctx = pm.MotorCtx(raw, turns=int(w.get("turns") or 1), strip_mm=float(w.get("strip_thickness_mm") or 0.0), k=1.0, f=1.0,
                           drive_id=s1.SINE, board_cap_A=None, kv_shown=None)
         self.v_ref = float(v_ref) if v_ref else None
-        self.source = "S1 model of %s %s (%s)" % (m.get("die"), m.get("config"), m.get("source") or m.get("schema"))
+        src = m.get("source")
+        if isinstance(src, dict):                       # the exporter's provenance: kind and variant as text, a short hash for the tooltip, NEVER a file name
+            bits = [str(src.get("kind") or "").strip(), ("drive variant " + str(src["store_variant"])) if src.get("store_variant") else ""]
+            sha = str(src.get("snapshot_sha256") or "")[:8]
+            src_text = ", ".join(b for b in bits if b) + (" · #" + sha if sha else "")
+        else:
+            src_text = str(src or m.get("schema") or "")
+        self.source = "S1 model of %s %s (%s)" % (m.get("die"), m.get("config"), src_text)
         self.labels = list(m.get("labels") or [])
         est = raw.get("estimate")
         self.estimate_label = str(est.get("label")) if isinstance(est, dict) and est.get("label") else None       # a model built from a card or from stored duties

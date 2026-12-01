@@ -32,6 +32,15 @@ export default function FlightPage() {
     return () => ctl.abort();
   }, []);
   useEffect(() => () => abort.current?.abort(), []);
+  // a remembered selection that the picker now marks unusable (or no longer lists) is dropped, never flown by surprise
+  useEffect(() => {
+    if (!opts) return;
+    const m = opts.motors.find((x) => motorKey(x.die, x.config, x.card_id, x.kind) === motorKey(ed.die, ed.config, ed.cardId, ed.motorKind));
+    const badMotor = (ed.die || ed.config || ed.cardId) && (!m || !!m.unusable);
+    const badProp = ed.propId && !opts.propellers.some((p) => p.id === ed.propId);
+    if (badMotor || badProp) setEd({ ...ed, ...(badMotor ? { die: '', config: '', cardId: '', motorKind: '' } : {}), ...(badProp ? { propId: '' } : {}) });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [opts]);
 
   const set = <K extends keyof FlightEditor>(k: K, v: FlightEditor[K]) => setEd({ ...ed, [k]: v });
   const setSrc = (k: FrameKey, v: FrameSource) => setEd({ ...ed, src: { ...ed.src, [k]: v } });

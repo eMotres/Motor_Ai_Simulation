@@ -16,7 +16,7 @@ import ArchiveOutlinedIcon from '@mui/icons-material/ArchiveOutlined';
 import UnarchiveOutlinedIcon from '@mui/icons-material/UnarchiveOutlined';
 import { useTranslation } from 'react-i18next';
 import HelpTip from '../common/HelpTip';
-import { UnifiedViewer, type PartGroup } from '../../modules/viewer3d';
+import { UnifiedViewer, viewerFrameSx, type PartGroup } from '../../modules/viewer3d';
 import { filenameFromDisposition, formatBytes } from '../../lib/model3d';
 import Model3DPanel from './Model3DPanel';
 import { useRememberedView } from '../../lib/useRememberedView';
@@ -218,7 +218,7 @@ const ProjectModel3D: React.FC<{ projectId: string; motors: ReadonlyArray<{ die:
       {err && <Alert severity="error" onClose={() => setErr(null)} sx={{ fontSize: 12 }}>{err}</Alert>}
 
       {source === 'generated' && (list || err) && (   // not before the upload list is known: it may open on Uploaded
-        <Box sx={{ height: { xs: 420, md: 620 }, border: '1px solid var(--line-soft)', borderRadius: 1.5, overflow: 'hidden' }}>
+        <Box sx={{ ...viewerFrameSx, border: '1px solid var(--line-soft)', borderRadius: 1.5, overflow: 'hidden' }}>
           {linked.length === 0
             ? <Typography sx={{ p: 2, fontSize: 13, color: 'var(--text-3)' }}>{t('project.noLinkedMotor')}</Typography>
             : <Model3DPanel only={linked} />}
@@ -234,7 +234,7 @@ const ProjectModel3D: React.FC<{ projectId: string; motors: ReadonlyArray<{ die:
               </Typography>
             </Tooltip>
           )}
-          <Box sx={{ height: { xs: 420, md: 620 }, position: 'relative', border: '1px solid var(--line-soft)', borderRadius: 1.5, overflow: 'hidden' }}>
+          <Box sx={{ ...viewerFrameSx, position: 'relative', border: '1px solid var(--line-soft)', borderRadius: 1.5, overflow: 'hidden' }}>
             {shown
               ? <UnifiedViewer sourceKey={`project-model:${projectId}:${shown.id}:${shown.show_part_names ? 'names' : ''}`} resetKey={`project-model:${projectId}:${shown.id}`}
                   glbUrl={`${base(projectId)}/${enc(shown.id)}/model.glb`} toolbarSpec="full" tree={tree} hiddenNames={filtered}

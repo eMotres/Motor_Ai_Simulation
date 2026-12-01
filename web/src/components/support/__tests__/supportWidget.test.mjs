@@ -123,3 +123,10 @@ test('the namespace is registered, so the lazy loader finds support.json', () =>
   const core = read('i18n', 'core.ts');
   assert.match(core, /NAMESPACES = \[[^\]]*'support'[^\]]*\] as const/);
 });
+
+test('My tickets has a New ticket button that goes to Ask with the box focused (one path, no second form)', () => {
+  assert.match(widget, /data-testid="new-ticket"/);
+  assert.match(widget, /startNewTicket = \(\) => \{ setNewTicket\(true\); setTab\('ask'\); \}/);
+  assert.match(widget, /inputRef\.current\?\.focus\(\)/);
+  assert.match(widget, /newTicketPlaceholder/);
+});

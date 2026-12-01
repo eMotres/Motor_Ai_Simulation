@@ -72,6 +72,11 @@ const SupportWidget: React.FC = () => {
   const activeTab = useUIStore((s) => s.activeTab) as string;
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<'ask' | 'tickets'>('ask');
+  // "New ticket" in My tickets: back to Ask with the box focused and a prompt that says what to write
+  const [newTicket, setNewTicket] = useState(false);
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const startNewTicket = () => { setNewTicket(true); setTab('ask'); };
+  useEffect(() => { if (newTicket && tab === 'ask') window.setTimeout(() => inputRef.current?.focus(), 0); }, [newTicket, tab]);
 
   // chat + the ticket draft: one pure state (lib/supportFlow.ts)
   const [flow, setFlow] = useState<FlowState>(initialFlow);
@@ -198,7 +203,7 @@ const SupportWidget: React.FC = () => {
     const text = input.trim();
     if (!text || sending) return;
     const next = addUserMessage(flowRef.current, text);
-    setFlow(next); setInput(''); setSending(true); setFailed(false);
+    setFlow(next); setNewTicket(false); setInput(''); setSending(true); setFailed(false);
     try {
       await ask(next.msgs);
     } catch {
@@ -364,7 +369,7 @@ const SupportWidget: React.FC = () => {
             <TextField
               value={input} onChange={(e) => setInput(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void send(); } }}
-              placeholder={t('placeholder')} size="small" fullWidth multiline maxRows={4}
+              placeholder={newTicket ? t('newTicketPlaceholder') : t('placeholder')} inputRef={inputRef} size="small" fullWidth multiline maxRows={4}
               sx={{ '& .MuiInputBase-root': { bgcolor: 'var(--panel-2)' } }}
             />
             {canInvoice && (
@@ -386,6 +391,7 @@ const SupportWidget: React.FC = () => {
       {/* MY TICKETS */}
       {tab === 'tickets' && user && (
         <Box sx={{ flex: 1, overflowY: 'auto', p: 1.5 }}>
+          <Button size="small" variant="outlined" onClick={startNewTicket} data-testid="new-ticket" sx={{ mb: 1, textTransform: 'none' }}>{t('tickets.new')}</Button>
           {loadingTickets ? (
             <Box sx={{ display: 'flex', justifyContent: 'center', mt: 4 }}><CircularProgress size={22} /></Box>
           ) : ticketsFailed ? (

@@ -6,6 +6,7 @@
   "greeting": "Hi! Ask me anything about the app. If something is broken, missing or unclear, just tell me: I will prepare a ticket for the team, and you decide whether to send it.",
   "greetingVisitor": "Hi! Ask me about AeroStator. Sign-up is free and instant. For an order or a licence, tell me your name and work e-mail and I will pass them to the team.",
   "placeholder": "Ask about the app…",
+  "newTicketPlaceholder": "Describe the problem or idea…",
   "send": "Send message",
   "thinking": "Thinking…",
   "failed": "Sorry, I could not answer just now. Please try again, or write to support@aerostator.com.",
@@ -37,7 +38,8 @@
     "closed": "Closed"
   },
   "tickets": {
-    "empty": "No tickets yet. Tell me about a problem or an idea and I will prepare one.",
+    "new": "New ticket",
+    "empty": "No tickets yet. Press New ticket, or open Ask and describe a problem or an idea: I will prepare the ticket and you send it.",
     "loadFailed": "Could not load your tickets."
   },
   "geminiNotice": "Runs on Google Gemini. Google may use help-chat messages to improve its services. Do not enter confidential information.",

@@ -1,7 +1,8 @@
 {
   "vehicle": "Vehicle",
-  "motor": "Motor (stored S1 model)",
+  "motor": "Motor",
   "motorKind": { "estimate": "estimate from the card", "duties": "estimate from stored duties" },
+  "applicationNotSet": "application not set",
   "propeller": "Propeller",
   "vRef": "Map bus voltage",
   "vRefTip": "The bus voltage the stored motor map stands for. With it, the voltage limit of the real pack scales the speed range of the motor; without it, the voltage limit is not modelled and the run says so.",
@@ -53,6 +54,7 @@
     "posMax": "Position error, max",
     "vMin": "Lowest bus voltage",
     "iPhase": "Peak phase current",
+    "iPhaseExt": "Peak phase current, extrapolated (not a computed point)",
     "iBus": "Peak bus current",
     "energy": "Energy used",
     "power": "Mean power",

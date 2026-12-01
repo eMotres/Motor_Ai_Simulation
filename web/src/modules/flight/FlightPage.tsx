@@ -50,7 +50,8 @@ export default function FlightPage() {
   };
 
   const field = (k: keyof FlightEditor, label: string, unit?: string, tip?: string) => (
-    <TextField size="small" label={label} value={String(ed[k])} onChange={(e) => set(k, e.target.value as never)} error={!!bad[k]}
+    <TextField size="small" value={String(ed[k])} onChange={(e) => set(k, e.target.value as never)} error={!!bad[k]}
+      label={unit ? `${label}, ${unit}` : label}
       InputProps={{ endAdornment: tip ? <HelpTip title={tip} /> : undefined }} InputLabelProps={{ shrink: true }}
       inputProps={{ 'aria-label': label, 'data-unit': unit }} sx={{ minWidth: 0 }} />
   );
@@ -77,7 +78,7 @@ export default function FlightPage() {
         <TextField select size="small" label={t('motor')} value={ed.die || ed.config || ed.cardId ? motorKey(ed.die, ed.config, ed.cardId, ed.motorKind) : ''} error={!!bad.motor}
           onChange={(e) => { const m = (opts?.motors ?? []).find((x) => motorKey(x.die, x.config, x.card_id, x.kind) === String(e.target.value)); if (m) setEd({ ...ed, die: m.die ?? '', config: m.config ?? '', cardId: m.card_id ?? '', motorKind: m.kind }); }}
           InputLabelProps={{ shrink: true }}>
-          {(opts?.motors ?? []).map((m) => <MenuItem key={motorKey(m.die, m.config, m.card_id, m.kind)} value={motorKey(m.die, m.config, m.card_id, m.kind)}>{m.name}{m.kind !== 's1' ? ` · ${t(`motorKind.${m.kind}`)}` : ''}</MenuItem>)}
+          {(opts?.motors ?? []).map((m) => <MenuItem key={motorKey(m.die, m.config, m.card_id, m.kind)} value={motorKey(m.die, m.config, m.card_id, m.kind)} disabled={!!m.unusable}>{m.name}{m.kind !== 's1' ? ` · ${t(`motorKind.${m.kind}`)}` : ''}{m.application === null ? ` · ${t('applicationNotSet')}` : ''}{m.unusable ? ` — ${m.unusable}` : ''}</MenuItem>)}
         </TextField>
         <TextField select size="small" label={t('propeller')} value={ed.propId} error={!!bad.propId} onChange={(e) => set('propId', e.target.value)} InputLabelProps={{ shrink: true }}>
           {(opts?.propellers ?? []).map((p) => <MenuItem key={p.id} value={p.id}>{p.id} · {p.diameter_mm} mm</MenuItem>)}
@@ -90,7 +91,7 @@ export default function FlightPage() {
         </TextField>
         {row('arm_m', t('arm'), field('arm', t('arm'), 'm'))}
         {row('mass_kg', t('mass'), field('mass', t('mass'), 'kg'), t('massTip'))}
-        {row('inertia_kgm2', t('inertia'), <>{field('ixx', 'Ixx')}{field('iyy', 'Iyy')}{field('izz', 'Izz')}</>, t('inertiaTip'))}
+        {row('inertia_kgm2', t('inertia'), <>{field('ixx', 'Ixx', 'kg·m²')}{field('iyy', 'Iyy', 'kg·m²')}{field('izz', 'Izz', 'kg·m²')}</>, t('inertiaTip'))}
         {row('drag_area_m2', t('dragArea'), field('cda', t('dragArea'), 'm²'))}
         {row('rotor_inertia_kgm2', t('rotorInertia'), field('jr', t('rotorInertia'), 'kg·m²'), t('rotorInertiaTip'))}
         {holes.length > 0 && <Alert severity="warning" sx={{ py: 0 }} data-testid="placeholder-alert">{t('placeholderAlert', { n: holes.length })}</Alert>}
@@ -124,11 +125,11 @@ export default function FlightPage() {
         <Button variant="contained" onClick={() => void start()} disabled={busy || !opts} data-testid="flight-run" sx={{ textTransform: 'none' }}>
           {busy ? <CircularProgress size={18} /> : t('run')}
         </Button>
-        {error && <Alert severity="error" sx={{ py: 0 }} data-testid="flight-error">{error}</Alert>}
       </Paper>
 
       <Paper sx={{ p: 1.5, minWidth: 0 }}>
-        {!run && <Typography sx={{ color: 'var(--text-2)', fontSize: 13 }}>{t('noRun')}</Typography>}
+        {error && <Alert severity="error" sx={{ py: 0, mb: 1 }} data-testid="flight-error">{error}</Alert>}
+        {!run && !error && <Typography sx={{ color: 'var(--text-2)', fontSize: 13 }}>{t('noRun')}</Typography>}
         {run && s && (
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
             <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.75 }}>
@@ -139,7 +140,7 @@ export default function FlightPage() {
             <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 1 }} data-testid="flight-summary">
               {([
                 ['attMax', fmt(s.max_attitude_error_psi), 'Ψ'], ['posRms', fmt(s.pos_err_rms_m), 'm'], ['posMax', fmt(s.pos_err_max_m), 'm'],
-                ['vMin', fmt(s.min_bus_voltage_V), 'V'], ['iPhase', fmt(s.peak_phase_current_A), 'A'], ['iBus', fmt(s.peak_bus_current_A), 'A'],
+                ['vMin', fmt(s.min_bus_voltage_V), 'V'], ['iPhase', fmt(s.peak_phase_current_A), 'A'], ...(s.peak_phase_current_extrapolated_A ? [['iPhaseExt', fmt(s.peak_phase_current_extrapolated_A), 'A']] : []), ['iBus', fmt(s.peak_bus_current_A), 'A'],
                 ['energy', fmt(s.energy_Wh), 'Wh'], ['power', fmt(s.mean_power_W), 'W'], ['flightTime', fmt(s.flight_time_at_mean_power_min, 3), 'min'],
                 ['hoverRpm', fmt(s.hover_trim.rpm, 4), 'rpm'], ['satSteps', String(s.torque_limited_steps), `/ ${run.steps}`], ['allocSat', String(s.allocation_saturated_steps), `/ ${run.steps}`], ['mapExt', String(s.map_extrapolated_steps ?? 0), `/ ${run.steps}`],
               ] as [string, string, string][]).map(([k, v, u]) => (

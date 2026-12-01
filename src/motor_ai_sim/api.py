@@ -107,6 +107,7 @@ from motor_ai_sim.routes.controller_catalog import router as controller_catalog_
 from motor_ai_sim.routes.bearings import router as bearings_router
 from motor_ai_sim.routes.wire_stock import router as wire_stock_router
 from motor_ai_sim.routes.propellers import router as propellers_router
+from motor_ai_sim.routes.flight import router as flight_router
 from motor_ai_sim.routes.optimization import router as optimization_router
 from motor_ai_sim.routes.optimization_runs import router as optimization_runs_router
 from motor_ai_sim.routes.display_state import router as display_state_router
@@ -400,6 +401,7 @@ app.include_router(wire_stock_router)
 # /api/propellers — the propeller catalogue + slipstream cooling air (read-only,
 # closed-form; docs/PROPELLER_CATALOG_2026-10-05.md)
 app.include_router(propellers_router)
+app.include_router(flight_router)   # /api/flight/*: multirotor flight simulation (Simulation > Flight)
 # Gear and gearbox module, stage 2 (2026-11-26): /api/gears/* calculation routes, staff only, no storage
 from motor_ai_sim.routes.gears import router as gears_router
 app.include_router(gears_router)

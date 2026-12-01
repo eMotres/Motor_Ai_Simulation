@@ -7003,8 +7003,9 @@ def set_config_applications(die: str, cfg: str, req: ApplicationsPut,
     if not _w.get("is_admin"):
         raise HTTPException(403, detail="only an admin may change a configuration's applications")
     die, cfg = _check_name(die, "die"), _check_name(cfg, "configuration")
-    if _die_in_take(die):                          # the line is part of the die's files: a write under somebody's open take would make their promote refuse (catalog_changed)
-        raise HTTPException(409, detail={"code": "die_is_taken", "message": "Setting the applications of '%s/%s': '%s' is taken. Save or discard the take first (applications switch how a run is cooled, so inside a take it is a design change)." % (die, cfg, die)})
+    # The take rule of every catalogue write (``_take_guard`` through ``_require_die_write``): a motor somebody holds is written by its holder only, with the take id
+    # (the first version asked ``_die_in_take``, which only knows the take layer of the CALLER's own request, so a second account passed - found 2026-12-01).
+    _require_die_write(die, _w, cfg)
     try:
         apps = validate_applications(req.applications)
         if not apps:
@@ -7020,6 +7021,7 @@ def set_config_applications(die: str, cfg: str, req: ApplicationsPut,
     except ApplicationsError as exc:
         raise HTTPException(422, detail=str(exc))
     if backup:
+        _take_refresh(p)                           # the holder's own write moves the fingerprint of the take that covers this configuration
         actor = str((_w.get("user") or {}).get("email") or "local-dev").strip().lower()
         _AA.record(actor, "config.applications", f"{die}/{cfg}",
                    details={"from": old, "to": apps, "file": str(p)})

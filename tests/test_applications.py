@@ -369,13 +369,52 @@ def test_put_stores_the_alias_under_the_canonical_key(dies, granted, audit):
     assert _put(granted, "L12", ["traction", "generator"]).json()["applications"] == ["traction", "generator"]
 
 
-def test_put_refuses_while_a_take_holds_the_die(dies, granted, audit, monkeypatch):
-    from motor_ai_sim.routes import family as fam
+@pytest.fixture()
+def takes_file(tmp_path, monkeypatch):
+    from motor_ai_sim import takes
+    monkeypatch.setattr(takes, "path", lambda: tmp_path / "takes.json")
+    monkeypatch.delenv("MOTRES_TAKE_ENFORCE", raising=False)
+    return takes
+
+
+def _unchanged(dies):
+    return (dies / DIE / "L12.yaml").read_bytes(), not list((dies / DIE).glob("L12.yaml.bak-applications-*"))
+
+
+def test_put_refuses_while_another_account_holds_the_configuration(dies, granted, audit, takes_file):
+    """2026-12-01: the first guard asked the CALLER's own take layer, so an administrator who held nothing wrote straight through a colleague's take."""
     before = (dies / DIE / "L12.yaml").read_bytes()
-    monkeypatch.setattr(fam, "_die_in_take", lambda die: True)
+    t = takes_file.create(DIE, "L12", "config", "holder@example.com", "US · holder", "recompute", "fp")
     r = _put(granted, "L12", ["marine"])
-    assert r.status_code == 409 and r.json()["detail"]["code"] == "die_is_taken" and "Save or discard the take" in r.json()["detail"]["message"]
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "held_by", r.text
+    assert "holder@example.com" in r.json()["detail"]["message"] and r.json()["detail"]["take"]["id"] == t["id"]
     assert (dies / DIE / "L12.yaml").read_bytes() == before and not list((dies / DIE).glob("L12.yaml.bak-applications-*"))
+    assert not audit.exists() or "config.applications" not in audit.read_text("utf-8")
+
+
+def test_put_refuses_while_a_whole_motor_take_holds_any_configuration_of_the_die(dies, granted, audit, takes_file):
+    before = (dies / DIE / "L12.yaml").read_bytes()
+    takes_file.create(DIE, "L20", "die", "holder@example.com", "US · holder", "sheet", "fp")                 # held as a whole motor, through another configuration
+    r = _put(granted, "L12", ["marine"])
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "held_by"
+    assert (dies / DIE / "L12.yaml").read_bytes() == before
+
+
+def test_a_take_on_another_configuration_or_another_die_does_not_block_it(dies, granted, audit, takes_file):
+    takes_file.create(DIE, "L20", "config", "holder@example.com", "US · holder", "recompute", "fp")           # a configuration take holds L20 only
+    takes_file.create("Another Die", "L12", "die", "holder2@example.com", "US · other", "x", "fp")
+    assert _put(granted, "L12", ["marine"]).status_code == 200
+
+
+def test_the_holder_with_the_take_id_may_write_and_the_take_follows(dies, granted, audit, takes_file):
+    from motor_ai_sim.routes import family as fam
+    fp = fam.catalog_fingerprint(DIE, "L12", "config")
+    t = takes_file.create(DIE, "L12", "config", ADMIN, "US · me", "classify", fp)
+    r = client.put(f"/api/family/config/{DIE}/L12/applications", headers={**granted, "X-Take-Id": t["id"]}, json={"applications": ["marine"]})
+    assert r.status_code == 200, r.text
+    held = takes_file.covering(DIE, "L12")
+    assert held["fingerprint"] == fam.catalog_fingerprint(DIE, "L12", "config")                               # the holder's own write moved it: no catalog_changed afterwards
+    assert _put(granted, "L12", ["propeller"]).status_code == 409                                              # the same account without the id is refused too (one account, many sessions)
 
 
 def test_applications_stay_a_design_key_in_a_take():

@@ -804,7 +804,9 @@ const MeshPanel: React.FC = () => {
     const id = setTimeout(() => fetchFemMesh(), 450);
     return () => clearTimeout(id);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cfgLoaded, meshSizeMm, minSizeMm, normalDev, gapLayers, outerAirFactor,
+  // rotorAngle belongs here: with the Rebuild button gone (89a22205) this effect is the only thing that redraws the mesh, and the
+  // Rotor angle slider ("preview only") moved its number without ever redrawing (owner 2026-12-01: «это не работает в mesh»).
+  }, [cfgLoaded, meshSizeMm, minSizeMm, normalDev, gapLayers, outerAirFactor, rotorAngle,
       ironTemplate, geoMesh, structuredGap, componentMeshJson]);
 
   // ── Persist to config.yaml — user changes only ───────────────────────────

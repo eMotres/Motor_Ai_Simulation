@@ -22,7 +22,9 @@ from motor_ai_sim.flight.models import (RPM2RAD, CatalogPropeller, FlightError, 
 from motor_ai_sim.flight.rotation import expm_so3, hat, orthonormal_error, reorthonormalise
 
 MODEL_VERSION = "flight-1"
-MAX_STEPS = 400_000
+MAX_STEPS = 400_000                 # a batch job (minutes of CPU)
+#: the API worker's share: measured on us1 2026-12-01, 0.4-0.5 ms per step (1 cpu, container) -> 40 000 steps ~ 20 s
+API_MAX_STEPS = 40_000
 NOTE = ("Estimate: rigid body + static propeller curves + the stored motor map; no inflow / edgewise blade-element solution, "
         "no flight test.")
 FRAME_KEYS = ("mass_kg", "inertia_kgm2", "arm_m", "drag_area_m2", "rotor_inertia_kgm2")
@@ -189,15 +191,15 @@ def hover_trim(V) -> Dict[str, float]:
     return {"thrust_N": t, "omega_rad_s": om, "rpm": om / RPM2RAD, "torque_Nm": V["prop"].torque(om)}
 
 
-def simulate(veh_in: Any, mis_in: Any, *, log_points: int = 400) -> Dict[str, Any]:
+def simulate(veh_in: Any, mis_in: Any, *, log_points: int = 400, max_steps: int = MAX_STEPS) -> Dict[str, Any]:
     V = _prepare(build_vehicle(veh_in))
     if not isinstance(mis_in, dict):
         raise FlightError("mission must be an object")
     dt = _num(mis_in, "dt_s", "mission", lo=1e-4, hi=0.02, default=0.002)
     dur = _num(mis_in, "duration_s", "mission", lo=dt, hi=3600.0)
     n_steps = int(round(dur / dt))
-    if n_steps > MAX_STEPS:
-        raise FlightError("mission: %d steps exceed the limit %d (raise dt_s or shorten the flight)" % (n_steps, MAX_STEPS))
+    if n_steps > max_steps:
+        raise FlightError("mission: %d steps exceed the limit %d (raise dt_s or shorten the flight)" % (n_steps, max_steps))
     ref_fn = ms.build(mis_in.get("trajectory") or {})
     ini = mis_in.get("initial") or {}
     n, pack, prop, motor = V["n"], V["pack"], V["prop"], V["motor"]

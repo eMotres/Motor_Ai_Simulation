@@ -101,6 +101,7 @@ const ThermalPanel = lazy(watchChunkImport(() => import('./components/thermal/Th
 const ControllerPanel = lazy(watchChunkImport(() => import('./components/controller/ControllerPanel')));
 const SystemPanel = lazy(watchChunkImport(() => import('./components/system/SystemPanel')));
 const PropellersPanel = lazy(watchChunkImport(() => import('./components/propellers/PropellersPanel')));
+const FlightPage = lazy(watchChunkImport(() => import('./modules/flight/FlightPage')));
 const GearsPage = lazy(watchChunkImport(() => import('./modules/gears/GearsPage')));
 const SweepConfigPanel = lazy(watchChunkImport(() => import('./components/sweep/SweepConfigPanel')));
 const ComparePanel = lazy(watchChunkImport(() => import('./components/compare/ComparePanel')));
@@ -668,6 +669,9 @@ function App() {
     // simulation UI, the /api/gears routes are engineer/admin only.  showViewer false: no motor viewer / point bar for this page.
     { id: 'gears', label: 'Gears', order: 62, gate: TAB_GATES.gears, showViewer: false,
       render: () => <GearsPage /> },
+    // Flight (owner 2026-12-01): a member of the Simulations tab after Gears; staff with the simulation UI, /api/flight is engineer/admin only.
+    { id: 'flight', label: 'Flight', order: 62.5, gate: TAB_GATES.flight, showViewer: false,
+      render: () => <FlightPage /> },
     { id: 'sweep', label: 'Optimization', order: 60, panelId: 'optimization', gate: TAB_GATES.sweep, showViewer: false,
       render: () => <SweepConfigPanel /> },
     // Compare writes the SHARED saved-sims store and Cost studies run on the

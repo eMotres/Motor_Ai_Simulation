@@ -173,3 +173,59 @@ def test_api_route_runs_and_refuses():
     assert r.status_code == 200 and r.json()["schema"] == "flight-run-1"
     bad = c.post("/api/flight/run", json={"vehicle": {}, "mission": {}})
     assert bad.status_code == 422
+
+
+def _s1_vehicle(**mo):
+    from tests.test_propeller_mission import _raw
+    return _vehicle(motor={"kind": "s1_raw", "model": _raw(), **mo})
+
+
+def test_s1_map_never_returns_the_cap_as_a_computed_current():
+    """Inside the accepted S1 nodes the current is a computed value, down to a standstill; beyond them the call is counted and continued along the
+    last slope - never answered with the current cap."""
+    from motor_ai_sim.flight.models import S1Motor
+    from tests.test_propeller_mission import _raw
+    m = S1Motor(_raw(), v_ref=22.0)
+    assert m.nodes_refused > 0 and sum(m.refusals.values()) == m.nodes_refused and m.summary()["map_refusals"] == m.refusals      # the synthetic model refuses its hot corner
+    q_top = m._rows[0][-1][0]
+    for omega in (0.0, 5.0, 100.0):
+        for frac in (0.0, 0.3, 0.9, 1.0):
+            e = m.electrical(omega, frac * q_top, 22.0)
+            assert e["extrapolated"] is False and 0.0 <= e["I_phase_A"] < m.i_max, (omega, frac, e)
+            assert e["P_elec_W"] >= frac * q_top * omega - 1e-9
+    assert m.extrapolated_calls == 0
+    lo, hi = m.electrical(0.0, 0.01 * q_top, 22.0), m.electrical(0.0, 0.9 * q_top, 22.0)
+    assert hi["I_phase_A"] > lo["I_phase_A"] > 0                                         # the current follows the torque at a standstill
+    beyond = m.electrical(0.0, 3.0 * q_top, 22.0)
+    top = m.electrical(0.0, q_top, 22.0)
+    assert beyond["extrapolated"] is True and m.extrapolated_calls == 1
+    assert top["I_phase_A"] < beyond["I_phase_A"] <= m.i_max                              # continued along the slope, bounded by the cap, not equal to it by default
+    assert beyond["I_phase_A"] != m.i_max or 3.0 * q_top * (top["I_phase_A"] / q_top) >= m.i_max
+
+
+def test_the_run_reports_extrapolated_map_steps():
+    out = sim.simulate(_s1_vehicle(v_ref=22.0), _mission(duration_s=0.3))
+    assert "map_extrapolated_steps" in out["summary"] and out["summary"]["map_extrapolated_steps"] == 0
+    assert not any("extrapolated" in w for w in out["warnings"])
+    assert out["motor"]["regeneration_modelled"] is False
+
+
+def test_a_mission_motor_is_resolved_like_the_mission_tab_and_an_estimate_is_labelled(monkeypatch):
+    from motor_ai_sim import propeller_mission_api as pma
+    from motor_ai_sim.routes import flight as rf
+    from motor_ai_sim.routes import propellers as rp
+    from tests.test_propeller_mission import _raw
+    raw = {**_raw(), "estimate": {"label": "estimate from stored duties, not an S1 model"}}
+    seen = {}
+
+    def fake(cfg, cards, access):
+        seen.update(cfg["motor"])
+        return raw, {"kind": "duties", "name": "TEST DIE L1"}
+    monkeypatch.setattr(pma, "resolve_motor", fake)
+    monkeypatch.setattr(rp, "_mission_cards", lambda a: [])
+    monkeypatch.setattr(rp, "_mission_access", lambda a: {})
+    veh = rf._resolve_motor(_vehicle(motor={"kind": "mission", "die": "TEST DIE", "config": "L1", "motor_kind": "duties", "v_ref": 22.0}), None)
+    assert seen == {"die": "TEST DIE", "config": "L1", "source": "duties"} and veh["motor"]["kind"] == "s1_raw" and veh["motor"]["v_ref"] == 22.0
+    out = sim.simulate(veh, _mission(duration_s=0.2))
+    assert out["motor"]["estimate"] and any("motor model is an estimate" in w for w in out["warnings"])
+    assert rf._resolve_motor(_vehicle(), None)["motor"]["kind"] == "linear"                # other kinds pass untouched

@@ -35,10 +35,10 @@ if (P) {
   });
 
   test('a complete editor becomes the request; the source marks travel with it', () => {
-    const e = { ...P.defaultEditor(), die: 'D', config: 'C', propId: 'X', kind: 'goto', vRef: '22', src: { ...P.defaultEditor().src, mass_kg: 'measured' } };
+    const e = { ...P.defaultEditor(), die: 'D', config: 'C', motorKind: 'duties', propId: 'X', kind: 'goto', vRef: '22', src: { ...P.defaultEditor().src, mass_kg: 'measured' } };
     const b = P.toBody(e);
     assert.deepEqual(b.errors, {});
-    assert.deepEqual(b.vehicle.motor, { kind: 's1', die: 'D', config: 'C', v_ref: 22 });
+    assert.deepEqual(b.vehicle.motor, { kind: 'mission', die: 'D', config: 'C', motor_kind: 'duties', v_ref: 22 });
     assert.equal(b.vehicle.frame_source.mass_kg, 'measured');
     assert.deepEqual(b.vehicle.frame.inertia_kgm2, [0.004, 0.004, 0.007]);
     assert.equal(b.mission.trajectory.kind, 'goto');

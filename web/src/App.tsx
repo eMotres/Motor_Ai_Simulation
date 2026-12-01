@@ -67,6 +67,7 @@ import { oneOf } from './lib/viewMemory';
 import { useRememberedView } from './lib/useRememberedView';
 import { resolveSchemasRoute } from './lib/schemasRoute';
 import { isGearsRoute } from './lib/gearsRoute';
+import { isFlightRoute } from './lib/flightRoute';
 import RefusedNotice from './components/common/RefusedNotice';
 import NotRecordedNotice from './components/common/NotRecordedNotice';
 import { hasOwnConfigureChoice } from './components/compare/configureChoice';
@@ -276,6 +277,7 @@ function App() {
     if (route.redirected) window.history.replaceState(null, '', route.href);
     if (route.activeTab) setActiveTab(route.activeTab);
     else if (isGearsRoute(window.location.href)) setActiveTab('gears');   // direct link /gears (owner 2026-11-26)
+    else if (isFlightRoute(window.location.href)) setActiveTab('flight'); // direct link /flight (owner 2026-12-01)
   }, [setActiveTab]);
   const { user, isAdmin, role, enforced, defaultMotor, canSolve, resolved: authResolved } = useAuth();
   // Interface language (docs/I18N.md): adopt the signed-in user's stored choice.
@@ -504,7 +506,7 @@ function App() {
     if (!signedIn) return;
     try {
       const q = new URLSearchParams(window.location.search);
-      if (resolveSchemasRoute(window.location.href).activeTab === 'schemas' || isGearsRoute(window.location.href)) return;
+      if (resolveSchemasRoute(window.location.href).activeTab === 'schemas' || isGearsRoute(window.location.href) || isFlightRoute(window.location.href)) return;
       if (q.get('tab') === 'configure' || q.get('design')) setActiveTab('compare');
     } catch { /* ignore */ }
   // eslint-disable-next-line react-hooks/exhaustive-deps

@@ -1,6 +1,7 @@
 {
   "vehicle": "Vehicle",
   "motor": "Motor (stored S1 model)",
+  "motorKind": { "estimate": "estimate from the card", "duties": "estimate from stored duties" },
   "propeller": "Propeller",
   "vRef": "Map bus voltage",
   "vRefTip": "The bus voltage the stored motor map stands for. With it, the voltage limit of the real pack scales the speed range of the motor; without it, the voltage limit is not modelled and the run says so.",
@@ -58,6 +59,7 @@
     "flightTime": "Flight time at this power",
     "hoverRpm": "Hover speed",
     "satSteps": "Torque-limited steps",
+    "mapExt": "Motor-map extrapolated steps",
     "allocSat": "Thrust-limited steps"
   },
   "chart": {

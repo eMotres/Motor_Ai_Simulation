@@ -12,6 +12,8 @@ import FlightCharts from './FlightCharts';
 import { SOURCES, defaultEditor, placeholderKeys, toBody, validateEditor, type FlightEditor } from './plain';
 import type { FlightOptions, FlightRun, FrameKey, FrameSource } from './types';
 
+const motorKey = (die: string | null, config: string | null, card: string | null, kind: string | null) => [die ?? '', config ?? '', card ?? '', kind ?? ''].join('\u0001');
+
 const SRC_COLOR: Record<FrameSource, string> = { placeholder: '#f59e0b', measured: '#34d399', cad: '#38bdf8' };
 
 export default function FlightPage() {
@@ -72,10 +74,10 @@ export default function FlightPage() {
     <Box sx={{ p: 2, display: 'grid', gridTemplateColumns: { xs: '1fr', lg: '420px 1fr' }, gap: 2, alignItems: 'start' }} data-testid="flight-page">
       <Paper sx={{ p: 1.5, display: 'flex', flexDirection: 'column', gap: 1.25 }}>
         <Typography sx={{ fontWeight: 700, fontSize: 14 }}>{t('vehicle')}</Typography>
-        <TextField select size="small" label={t('motor')} value={ed.die && ed.config ? `${ed.die}\u0001${ed.config}` : ''} error={!!bad.motor}
-          onChange={(e) => { const [die, config] = String(e.target.value).split('\u0001'); setEd({ ...ed, die, config }); }}
+        <TextField select size="small" label={t('motor')} value={ed.die || ed.config || ed.cardId ? motorKey(ed.die, ed.config, ed.cardId, ed.motorKind) : ''} error={!!bad.motor}
+          onChange={(e) => { const m = (opts?.motors ?? []).find((x) => motorKey(x.die, x.config, x.card_id, x.kind) === String(e.target.value)); if (m) setEd({ ...ed, die: m.die ?? '', config: m.config ?? '', cardId: m.card_id ?? '', motorKind: m.kind }); }}
           InputLabelProps={{ shrink: true }}>
-          {(opts?.motors ?? []).map((m) => <MenuItem key={`${m.die}${m.config}`} value={`${m.die}\u0001${m.config}`}>{m.name}</MenuItem>)}
+          {(opts?.motors ?? []).map((m) => <MenuItem key={motorKey(m.die, m.config, m.card_id, m.kind)} value={motorKey(m.die, m.config, m.card_id, m.kind)}>{m.name}{m.kind !== 's1' ? ` · ${t(`motorKind.${m.kind}`)}` : ''}</MenuItem>)}
         </TextField>
         <TextField select size="small" label={t('propeller')} value={ed.propId} error={!!bad.propId} onChange={(e) => set('propId', e.target.value)} InputLabelProps={{ shrink: true }}>
           {(opts?.propellers ?? []).map((p) => <MenuItem key={p.id} value={p.id}>{p.id} · {p.diameter_mm} mm</MenuItem>)}
@@ -139,7 +141,7 @@ export default function FlightPage() {
                 ['attMax', fmt(s.max_attitude_error_psi), 'Ψ'], ['posRms', fmt(s.pos_err_rms_m), 'm'], ['posMax', fmt(s.pos_err_max_m), 'm'],
                 ['vMin', fmt(s.min_bus_voltage_V), 'V'], ['iPhase', fmt(s.peak_phase_current_A), 'A'], ['iBus', fmt(s.peak_bus_current_A), 'A'],
                 ['energy', fmt(s.energy_Wh), 'Wh'], ['power', fmt(s.mean_power_W), 'W'], ['flightTime', fmt(s.flight_time_at_mean_power_min, 3), 'min'],
-                ['hoverRpm', fmt(s.hover_trim.rpm, 4), 'rpm'], ['satSteps', String(s.torque_limited_steps), `/ ${run.steps}`], ['allocSat', String(s.allocation_saturated_steps), `/ ${run.steps}`],
+                ['hoverRpm', fmt(s.hover_trim.rpm, 4), 'rpm'], ['satSteps', String(s.torque_limited_steps), `/ ${run.steps}`], ['allocSat', String(s.allocation_saturated_steps), `/ ${run.steps}`], ['mapExt', String(s.map_extrapolated_steps ?? 0), `/ ${run.steps}`],
               ] as [string, string, string][]).map(([k, v, u]) => (
                 <Box key={k} sx={{ border: '1px solid var(--line-soft)', borderRadius: 1, px: 1, py: 0.5 }}>
                   <Typography sx={{ fontSize: 11, color: 'var(--text-3)' }}>{t(`tile.${k}`)}</Typography>

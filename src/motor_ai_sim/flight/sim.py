@@ -220,7 +220,7 @@ def simulate(veh_in: Any, mis_in: Any, *, log_points: int = 400, max_steps: int 
     series: Dict[str, List[Any]] = {k: [] for k in ("t", "psi", "pos_err_m", "x", "rpm", "I_phase_A", "P_elec_W", "Q_Nm", "torque_margin", "V_bus", "I_bus_A", "soc", "tilt_deg")}
     every = max(1, n_steps // max(1, log_points))
     stat = {"sat_alloc_steps": 0, "sat_torque_steps": 0, "max_psi": 0.0, "pos_sq": 0.0, "pos_max": 0.0, "v_min": 1e9, "i_phase_max": 0.0,
-            "i_bus_max": 0.0, "e_draw_J": 0.0, "pack_fail_t": None, "orth_max": 0.0, "rotor_sat_steps": [0] * n}
+            "i_bus_max": 0.0, "ext_steps": 0, "e_draw_J": 0.0, "pack_fail_t": None, "orth_max": 0.0, "rotor_sat_steps": [0] * n}
     st_pack = pack.state(0.0)
     for k in range(n_steps + 1):
         t = k * dt
@@ -248,6 +248,7 @@ def simulate(veh_in: Any, mis_in: Any, *, log_points: int = 400, max_steps: int 
         stat["pos_sq"] += pos_err ** 2
         stat["pos_max"] = max(stat["pos_max"], pos_err)
         stat["v_min"] = min(stat["v_min"], v_bus)
+        stat["ext_steps"] += 1 if any(e.get("extrapolated") for e in el) else 0
         stat["i_phase_max"] = max(stat["i_phase_max"], max(e["I_phase_A"] for e in el))
         stat["i_bus_max"] = max(stat["i_bus_max"], i_bus)
         stat["e_draw_J"] += (st_pack["P_draw_W"] if st_pack["ok"] else p_el) * dt
@@ -307,6 +308,10 @@ def simulate(veh_in: Any, mis_in: Any, *, log_points: int = 400, max_steps: int 
         warnings.append("placeholder frame inputs (not data): " + ", ".join(ph))
     if not motor.summary().get("voltage_limit_modelled", True):
         warnings.append("motor voltage limit not modelled (no v_ref for the S1 map)")
+    if motor.summary().get("estimate"):
+        warnings.append("motor model is an estimate (%s), not a stored S1 model" % motor.summary()["estimate"])
+    if stat["ext_steps"]:
+        warnings.append("the motor map was extrapolated in %d step(s): the current and power there are the nearest map value, not a computed point" % stat["ext_steps"])
     if stat["pack_fail_t"] is not None:
         warnings.append("the pack could not deliver the requested power from t = %.3f s" % stat["pack_fail_t"])
     summary = {
@@ -314,7 +319,7 @@ def simulate(veh_in: Any, mis_in: Any, *, log_points: int = 400, max_steps: int 
         "final_attitude_error_psi": series["psi"][-1], "final_pos_err_m": series["pos_err_m"][-1],
         "min_bus_voltage_V": stat["v_min"], "peak_phase_current_A": stat["i_phase_max"], "peak_bus_current_A": stat["i_bus_max"],
         "allocation_saturated_steps": stat["sat_alloc_steps"], "torque_limited_steps": stat["sat_torque_steps"],
-        "torque_limited_steps_per_rotor": stat["rotor_sat_steps"], "energy_Wh": stat["e_draw_J"] / 3600.0, "mean_power_W": p_mean,
+        "torque_limited_steps_per_rotor": stat["rotor_sat_steps"], "map_extrapolated_steps": stat["ext_steps"], "energy_Wh": stat["e_draw_J"] / 3600.0, "mean_power_W": p_mean,
         "flight_time_at_mean_power_min": usable_J / p_mean / 60.0 if p_mean > 0 else None,
         "soc_end": pack.soc(), "orthonormality_max": stat["orth_max"], "hover_trim": trim}
     return {"schema": "flight-run-1", "model": MODEL_VERSION, "note": NOTE, "dt_s": dt, "steps": n_steps, "integrator": "RK4, fixed step, attitude by exponential map",

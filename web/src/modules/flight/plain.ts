@@ -6,7 +6,7 @@ export type Layout = 'quad_x' | 'hex' | 'octo';
 export type TrajKind = 'hover' | 'goto' | 'helix';
 
 export interface FlightEditor {
-  die: string; config: string; vRef: string; propId: string;
+  die: string; config: string; cardId: string; motorKind: string; vRef: string; propId: string;
   layout: Layout; arm: string; mass: string; ixx: string; iyy: string; izz: string; cda: string; jr: string;
   src: Record<FrameKey, FrameSource>;
   chemistry: string; cells: string; ah: string; iBw: string; avionics: string;
@@ -16,7 +16,7 @@ export interface FlightEditor {
 
 /** Every number below is a PLACEHOLDER (a small generic multirotor); the page marks each frame value with its source. */
 export const defaultEditor = (): FlightEditor => ({
-  die: '', config: '', vRef: '', propId: '',
+  die: '', config: '', cardId: '', motorKind: '', vRef: '', propId: '',
   layout: 'quad_x', arm: '0.12', mass: '0.5', ixx: '0.004', iyy: '0.004', izz: '0.007', cda: '0.01', jr: '2e-6',
   src: { mass_kg: 'placeholder', inertia_kgm2: 'placeholder', arm_m: 'placeholder', drag_area_m2: 'placeholder', rotor_inertia_kgm2: 'placeholder' },
   chemistry: 'lipo', cells: '4', ah: '2', iBw: '1000', avionics: '5',
@@ -51,7 +51,7 @@ export function toBody(e: FlightEditor): Built {
     if (!Number.isFinite(v) || (lo !== undefined && v < lo)) errors[k] = 'bad';
     return v;
   };
-  if (!e.die || !e.config) errors.motor = 'missing';
+  if (!(e.die && e.config) && !e.cardId) errors.motor = 'missing';
   if (!e.propId) errors.propId = 'missing';
   const mass = get('mass', 1e-6); const arm = get('arm', 1e-3); const ixx = get('ixx', 1e-9); const iyy = get('iyy', 1e-9); const izz = get('izz', 1e-9);
   const cda = get('cda', 0); const jr = get('jr', 1e-12); const cells = get('cells', 1); const ah = get('ah', 1e-3);
@@ -66,7 +66,9 @@ export function toBody(e: FlightEditor): Built {
   }
   if (e.vRef.trim() !== '' && !(num(e.vRef) > 0)) errors.vRef = 'bad';
   if (Object.keys(errors).length) return { errors };
-  const motor: Record<string, unknown> = { kind: 's1', die: e.die, config: e.config };
+  // the server resolves it exactly as the Mission tab does: a stored S1 model, an estimate from the card, or one from the stored duties
+  const motor: Record<string, unknown> = { kind: 'mission', die: e.die, config: e.config, motor_kind: e.motorKind };
+  if (e.cardId) motor.card_id = e.cardId;
   if (e.vRef.trim() !== '') motor.v_ref = num(e.vRef);
   return {
     errors,

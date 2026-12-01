@@ -4,7 +4,7 @@ export const FRAME_KEYS = ['mass_kg', 'inertia_kgm2', 'arm_m', 'drag_area_m2', '
 export type FrameKey = typeof FRAME_KEYS[number];
 
 export interface FlightOptions {
-  motors: { die: string; config: string; name: string; I_max_A: number | null }[];
+  motors: { die: string | null; config: string | null; card_id: string | null; name: string; kind: 's1' | 'estimate' | 'duties'; label: string | null; I_max_A: number | null }[];
   propellers: { id: string; model: string; diameter_mm: number }[];
   chemistries: Record<string, { label: string; v_nom: number; v_min: number; v_max: number }>;
   max_steps: number; frame_keys: string[]; model: string; note: string;
@@ -18,7 +18,7 @@ export interface FlightSeries {
 export interface FlightSummary {
   max_attitude_error_psi: number; pos_err_rms_m: number; pos_err_max_m: number; final_attitude_error_psi: number; final_pos_err_m: number;
   min_bus_voltage_V: number; peak_phase_current_A: number; peak_bus_current_A: number; allocation_saturated_steps: number;
-  torque_limited_steps: number; torque_limited_steps_per_rotor: number[]; energy_Wh: number; mean_power_W: number;
+  torque_limited_steps: number; map_extrapolated_steps: number; torque_limited_steps_per_rotor: number[]; energy_Wh: number; mean_power_W: number;
   flight_time_at_mean_power_min: number | null; soc_end: number; orthonormality_max: number;
   hover_trim: { thrust_N: number; omega_rad_s: number; rpm: number; torque_Nm: number };
 }

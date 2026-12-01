@@ -93,20 +93,26 @@ class LinearMotor:
     def electrical(self, omega: float, q_Nm: float, v_bus: float) -> Dict[str, float]:
         i = abs(q_Nm) / self.kt
         p = q_Nm * omega + self.R * i * i
-        return {"I_phase_A": i, "P_elec_W": p if p > 0 else 0.0, "P_loss_W": self.R * i * i}
+        return {"I_phase_A": i, "P_elec_W": p if p > 0 else 0.0, "P_loss_W": self.R * i * i, "extrapolated": False}
 
     def summary(self) -> Dict[str, Any]:
         return {"kind": "linear", "source": self.source, "I_max_A": self.i_max, "rpm_max": self.rpm_max, "voltage_limit_modelled": True}
 
 
 class S1Motor:
-    """The stored S1 model of a motor, tabulated once (torque x speed -> current, electrical power) so that the flight step is
+    """The stored S1 model of a motor, tabulated once (speed rows x torque nodes -> current, losses) so that the flight step is
     interpolation only.  The S1 map is a steady-state map: the torque dynamics are the current-loop lag of the vehicle model.
+
+    Each speed row has its OWN torque nodes from 0 to 0.9999 of the largest torque the motor makes at that speed, so every node is a real
+    S1 point (``propeller_mission.MotorCtx.point``); a node the S1 refuses is left out.  Below the first row the current and the losses
+    are held at the first row's (the speed is a few percent of the top).  Anything outside the map (torque above what the row can make,
+    no node usable) is NOT hidden: the call is answered by the nearest map value and counted in ``extrapolated_calls`` (the run reports
+    ``map_extrapolated_steps``); the current is never replaced by the cap.
 
     ``v_ref`` is the bus voltage the map stands for; the bus voltage of the flight scales the speed axis (back-EMF ~ speed), the
     standard flux-weakening scaling.  Without a ``v_ref`` the voltage limit is NOT modelled and the summary says so."""
 
-    def __init__(self, raw: Mapping[str, Any], ambient_c: float = 25.0, v_ref: Optional[float] = None, n_rpm: int = 17, n_q: int = 17):
+    def __init__(self, raw: Mapping[str, Any], ambient_c: float = 25.0, v_ref: Optional[float] = None, n_rpm: int = 16, n_q: int = 17):
         from motor_ai_sim import propeller_s1 as s1
         from motor_ai_sim import propeller_mission as pm
         try:
@@ -123,25 +129,35 @@ class S1Motor:
         self.v_ref = float(v_ref) if v_ref else None
         self.source = "S1 model of %s %s (%s)" % (m.get("die"), m.get("config"), m.get("source") or m.get("schema"))
         self.labels = list(m.get("labels") or [])
-        self._rpm = [self.rpm_max * k / (n_rpm - 1) for k in range(n_rpm)]
+        est = raw.get("estimate")
+        self.estimate_label = str(est.get("label")) if isinstance(est, dict) and est.get("label") else None       # a model built from a card or from stored duties
+        if self.estimate_label:
+            self.source = "%s %s: %s" % (m.get("die") or "", m.get("config") or "", self.estimate_label)
+            self.labels = self.labels + [self.estimate_label]
+        self.extrapolated_calls = 0
+        self.nodes_refused = 0
+        self.refusals: Dict[str, int] = {}
+        self._rpm = [self.rpm_max * (k + 1) / n_rpm for k in range(n_rpm)]
         self._tmax = [self._max_torque_rpm(r) for r in self._rpm]
-        qtop = max(self._tmax)
-        self._q = [qtop * k / (n_q - 1) for k in range(n_q)]
-        self._p: List[List[Optional[Tuple[float, float]]]] = []
-        for r in self._rpm:
-            row: List[Optional[Tuple[float, float]]] = []
-            for q in self._q:
-                if r <= 0 or q > self._tmax[self._rpm.index(r)] * 0.9999:
-                    row.append(None)
-                    continue
+        self._rows: List[List[Tuple[float, float, float]]] = []          # per row: (torque, current, losses)
+        for r, tm in zip(self._rpm, self._tmax):
+            row: List[Tuple[float, float, float]] = []
+            for j in range(n_q):
+                q = 0.9999 * tm * j / (n_q - 1)
                 p = ctx.point(r, q, 1.0, self.ambient_c, None)
-                row.append((float(p["current_A"]), float(p["P_elec_W"])) if p.get("ok") else None)
-            self._p.append(row)
+                if not p.get("ok"):
+                    self.nodes_refused += 1
+                    why = str(p.get("state") or "refused")
+                    self.refusals[why] = self.refusals.get(why, 0) + 1
+                    continue
+                w_r = r * RPM2RAD
+                row.append((q, float(p["current_A"]), max(float(p["P_elec_W"]) - q * w_r, 0.0)))
+            self._rows.append(row)
+        if not any(self._rows):
+            raise FlightError("motor model: the S1 model gave no usable point (every node was refused)")
 
     def _max_torque_rpm(self, rpm: float) -> float:
         s1, m = self.s1, self.m
-        if rpm <= 0:
-            return max((s1.em_torque(m, float(m["grid"]["rpm"][0]), i, self.ambient_c) or 0.0) for i in m["grid"]["I_A"])
         best = 0.0
         for i in [float(x) for x in m["grid"]["I_A"]] + [self.i_max]:
             if i <= self.i_max:
@@ -151,12 +167,12 @@ class S1Motor:
         return best
 
     @staticmethod
-    def _interp(xs, x):
+    def _bracket(xs, x):
         if x <= xs[0]:
             return 0, 0.0
         for k in range(len(xs) - 1):
             if xs[k] <= x <= xs[k + 1]:
-                return k, (x - xs[k]) / (xs[k + 1] - xs[k])
+                return k, (x - xs[k]) / (xs[k + 1] - xs[k]) if xs[k + 1] > xs[k] else 0.0
         return len(xs) - 2, 1.0
 
     def _scaled_rpm(self, omega: float, v_bus: float) -> float:
@@ -167,31 +183,60 @@ class S1Motor:
 
     def max_torque(self, omega: float, v_bus: float) -> float:
         r = self._scaled_rpm(omega, v_bus)
-        k, x = self._interp(self._rpm, r)
+        if r <= self._rpm[0]:
+            return self._tmax[0]
+        k, x = self._bracket(self._rpm, r)
         return self._tmax[k] + x * (self._tmax[k + 1] - self._tmax[k])
 
-    def electrical(self, omega: float, q_Nm: float, v_bus: float) -> Dict[str, float]:
+    def _row_at(self, k: int, q: float) -> Optional[Tuple[float, float, bool]]:
+        """(current, losses, clamped) of row k at torque q; q above the row's top node is clamped to it (``clamped``)."""
+        row = self._rows[k]
+        if not row:
+            return None
+        if q >= row[-1][0]:
+            q_top, i_top, l_top = row[-1]
+            if q <= q_top * 1.001 or len(row) < 2:
+                return i_top, l_top, q > q_top * 1.001
+            slope = (i_top - row[-2][1]) / max(q_top - row[-2][0], 1e-12)            # beyond the last point S1 accepts at this speed: continue the line
+            i = min(i_top + slope * (q - q_top), self.i_max)
+            return i, l_top * (i / i_top) ** 2 if i_top > 0 else l_top, True
+        qs = [c[0] for c in row]
+        j, y = self._bracket(qs, q)
+        a, b = row[j], row[min(j + 1, len(row) - 1)]
+        return a[1] + y * (b[1] - a[1]), a[2] + y * (b[2] - a[2]), False
+
+    def electrical(self, omega: float, q_Nm: float, v_bus: float) -> Dict[str, Any]:
         r = self._scaled_rpm(omega, v_bus)
-        q = min(abs(q_Nm), self._q[-1])
-        k, x = self._interp(self._rpm, r)
-        j, y = self._interp(self._q, q)
-        pts = [(k, j, (1 - x) * (1 - y)), (k + 1, j, x * (1 - y)), (k, j + 1, (1 - x) * y), (k + 1, j + 1, x * y)]
-        i = p = wsum = 0.0
-        for a, b, wt in pts:
-            c = self._p[a][b]
-            if c is None or wt <= 0:
-                continue
-            i += wt * c[0]
-            p += wt * c[1]
-            wsum += wt
-        if wsum <= 0:                                           # outside the tabulated feasible cells: refuse nothing, bound by the cap
-            return {"I_phase_A": self.i_max, "P_elec_W": abs(q_Nm * omega) * 1.3, "P_loss_W": 0.0}
-        i, p = i / wsum, p / wsum
-        return {"I_phase_A": i, "P_elec_W": p if q_Nm >= 0 else 0.0, "P_loss_W": max(p - abs(q_Nm * omega), 0.0)}
+        q = abs(q_Nm)
+        if r <= self._rpm[0]:
+            ks, x = [0], 0.0
+        else:
+            k, x = self._bracket(self._rpm, r)
+            ks = [k, k + 1]
+        vals = [self._row_at(k, q) for k in ks]
+        vals = [v for v in vals if v is not None]
+        ext = False
+        if not vals:                                            # no row had a usable node: counted, and the current is the cap only as a stated bound
+            self.extrapolated_calls += 1
+            return {"I_phase_A": self.i_max, "P_elec_W": abs(q_Nm * omega), "P_loss_W": 0.0, "extrapolated": True}
+        if len(vals) == 2:
+            i = vals[0][0] + x * (vals[1][0] - vals[0][0])
+            loss = vals[0][1] + x * (vals[1][1] - vals[0][1])
+            ext = vals[0][2] or vals[1][2]
+        else:
+            i, loss, ext = vals[0]
+        if q > max(self.max_torque(omega, v_bus), 1e-12) * 1.001:
+            ext = True
+        if ext:
+            self.extrapolated_calls += 1
+        p = q_Nm * omega + loss
+        return {"I_phase_A": i, "P_elec_W": p if p > 0 else 0.0, "P_loss_W": loss, "extrapolated": ext}
 
     def summary(self) -> Dict[str, Any]:
         return {"kind": "s1", "source": self.source, "labels": self.labels, "I_max_A": self.i_max, "rpm_max": self.rpm_max,
-                "voltage_limit_modelled": self.v_ref is not None, "map_ambient_c": self.ambient_c}
+                "voltage_limit_modelled": self.v_ref is not None, "map_ambient_c": self.ambient_c,
+                "map_nodes_refused": self.nodes_refused, "map_refusals": dict(self.refusals), "regeneration_modelled": False,
+                "estimate": self.estimate_label}
 
 
 # ------------------------------------------------------------------ battery

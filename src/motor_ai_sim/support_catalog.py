@@ -268,7 +268,8 @@ def _battery(c: Dict[str, Any]) -> Optional[str]:
 
 _APP_WORDS = {"propeller": "propeller (drone) motor, cooled by its propeller's slipstream",
               "robot": "robot-joint motor (still-air cooling)",
-              "aviation": "aviation motor", "marine": "marine motor"}
+              "aviation": "aviation motor", "marine": "marine motor", "traction": "traction motor",
+              "generator": "generator", "industrial": "industrial motor (still-air cooling)"}
 
 
 def _application(c: Dict[str, Any]) -> Optional[str]:

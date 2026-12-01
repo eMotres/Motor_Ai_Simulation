@@ -197,6 +197,8 @@ def present_motor(die: str, config: str, headline: str, propeller_id: Optional[s
 
 # ── schemas for the model ────────────────────────────────────────────────────
 
+from motor_ai_sim.applications import APPLICATIONS as _APPLICATIONS  # noqa: E402
+
 _NUM = {"type": "number"}
 
 TOOL_SPECS: List[Dict[str, Any]] = [
@@ -205,9 +207,9 @@ TOOL_SPECS: List[Dict[str, Any]] = [
                     "slots/poles, magnet, battery voltage range, saved duties and - for propeller motors - the "
                     "propellers each one may drive.  Start here.",
      "input_schema": {"type": "object", "properties": {
-         "application": {"type": "string", "enum": ["any", "propeller", "robot", "aviation", "marine"],
+         "application": {"type": "string", "enum": ["any", *_APPLICATIONS],
                          "description": "filter: propeller (drones, air-cooled by the propeller), robot (joints), "
-                                        "aviation / marine (liquid-cooled drives)"},
+                                        "aviation / marine / traction (liquid-cooled drives), generator, industrial"},
          "max_diameter_mm": _NUM, "max_mass_kg": _NUM}}},
     {"name": "list_propellers",
      "description": "Propeller catalogue: vendor, model, diameter and pitch in inches, blades, mass, tested rpm "

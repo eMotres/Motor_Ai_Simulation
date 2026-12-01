@@ -7003,6 +7003,8 @@ def set_config_applications(die: str, cfg: str, req: ApplicationsPut,
     if not _w.get("is_admin"):
         raise HTTPException(403, detail="only an admin may change a configuration's applications")
     die, cfg = _check_name(die, "die"), _check_name(cfg, "configuration")
+    if _die_in_take(die):                          # the line is part of the die's files: a write under somebody's open take would make their promote refuse (catalog_changed)
+        raise HTTPException(409, detail={"code": "die_is_taken", "message": "Setting the applications of '%s/%s': '%s' is taken. Save or discard the take first (applications switch how a run is cooled, so inside a take it is a design change)." % (die, cfg, die)})
     try:
         apps = validate_applications(req.applications)
         if not apps:

@@ -6,7 +6,9 @@
 // Pure, imports types only: web/src/lib/__tests__/applications.test.mjs imports this file.
 import type { CoolingInfo } from './configuratorPropeller';
 
-export const APPLICATIONS = ['propeller', 'robot', 'aviation', 'marine'] as const;
+// The stored keys: propeller is shown as "Drone" and robot as "Robotics" (owner 2026-12-01); the server also accepts `drone` / `robotics` as input aliases.
+// traction / generator / industrial are new (2026-12-01): traction and generator have no propeller block, industrial has the robotics cooling mode.
+export const APPLICATIONS = ['propeller', 'robot', 'aviation', 'marine', 'traction', 'generator', 'industrial'] as const;
 export type Application = typeof APPLICATIONS[number];
 export type ApplicationFilter = 'all' | Application;
 
@@ -37,15 +39,15 @@ export const propellerOffered = (selected: Application | null): boolean =>
 
 /** The cooling block with the application applied (the same rule as the server's
  *  `applications.restrict_cooling`; the server already applies the default application, this
- *  re-applies it for the application the user switched to).  A robot keeps the robotics mode;
- *  aviation and marine have neither a propeller nor the robotics block.  The registry file is
+ *  re-applies it for the application the user switched to).  A robot or an industrial motor keeps the robotics mode;
+ *  aviation, marine, traction and generator have neither a propeller nor the robotics block.  The registry file is
  *  not touched: switching back restores the propeller. */
 export function coolingForApplication(c: CoolingInfo | null | undefined,
                                       selected: Application | null): CoolingInfo | null | undefined {
   if (!c || propellerOffered(selected)) return c;
   const opts = Array.isArray(c.cooling_options) ? c.cooling_options : null;
   const kept = opts ? opts.filter((o) => o !== 'propeller_air') : null;
-  if (kept && selected === 'robot' && !kept.includes('robotics')) kept.push('robotics');
+  if (kept && (selected === 'robot' || selected === 'industrial') && !kept.includes('robotics')) kept.push('robotics');
   return {
     ...c,
     cooling_options: kept && kept.length ? kept : null,

@@ -613,6 +613,7 @@ def get_bom(request: Request, die: str, config: str):
         costs.get("extras", []),
         costs.get("margin_pct", 0.0),
         order_qty,
+        assembly=None if list_name else costs.get("assembly_cost"),
     )
     return access.costs_for_caller(user, production, {
         "rows": enriched_rows,
@@ -641,9 +642,11 @@ def export_bom_xlsx(request: Request, die: str, config: str):
     """The list as Excel, for editors: it carries the prices and imports back unchanged.  With no rows yet it is the empty template."""
     user, _production = require_editor_with_full_view(request, die, config)
     list_name = _list_name(request)
+    costs_doc = store.load_file(die, config, _costs_file(list_name)) or {}
+    asm = None if list_name or not access.can_view_costs(user, _production) else models.normalize_assembly_cost(costs_doc.get("assembly_cost"))
     data = bom_xlsx.build_workbook(store.load_file(die, config, "parts.json").get("parts", []),
                                    store.load_file(die, config, _bom_file(list_name)).get("rows", []),
-                                   store.load_file(die, config, _costs_file(list_name)).get("rows", []), list_name)
+                                   costs_doc.get("rows", []), list_name, assembly=asm, order_qty=_list_order_qty(_production, list_name))
     _audit(_email(user), die, config, "download", "bom_xlsx", "bom" + (":" + list_name if list_name else ""), {})
     name = f"{die}_{config}_{list_name or 'BOM'}.xlsx"
     return Response(content=data, media_type=bom_xlsx.XLSX_MEDIA_TYPE,
@@ -787,10 +790,12 @@ def get_costs(request: Request, die: str, config: str):
         costs.get("extras", []),
         costs.get("margin_pct", 0.0),
         order_qty,
+        assembly=None if list_name else costs.get("assembly_cost"),
     )
     return access.costs_for_caller(user, production, {
         "rows": rows_out,
         "extras": costs.get("extras", []),
+        "assembly_cost": None if list_name else models.normalize_assembly_cost(costs.get("assembly_cost")),
         "margin_pct": float(costs.get("margin_pct", 0.0)),
         "summary": summary,
     })
@@ -811,6 +816,9 @@ async def save_costs(request: Request, die: str, config: str):
         raise HTTPException(status_code=422, detail=str(exc))
     for extra in costs["extras"]:
         extra["name"] = models.ensure_translated(extra["name"])
+    stored_before = store.load_file(die, config, _costs_file(list_name)) or {}
+    if list_name or not isinstance(body, dict) or "assembly_cost" not in body:
+        costs["assembly_cost"] = None if list_name else models.normalize_assembly_cost(stored_before.get("assembly_cost"))   # an older client / the tooling list never wipes it
     if access.cost_view(user, production) != access.COST_VIEW_FULL:        # the holder of the orders right (the factory's member) keeps our margin as it is stored: he never sets it
         costs["margin_pct"] = float((store.load_file(die, config, _costs_file(_list_name(request))) or {}).get("margin_pct") or 0.0)
 
@@ -834,11 +842,47 @@ async def save_costs(request: Request, die: str, config: str):
         costs["extras"],
         costs["margin_pct"],
         order_qty,
+        assembly=costs.get("assembly_cost"),
     )
     return access.costs_for_caller(user, production, {
         **costs,
         "summary": summary,
     })
+
+
+@router.put("/{die}/{config}/assembly-cost")
+async def save_assembly_cost(request: Request, die: str, config: str):
+    """The production's ONE assembly cost per motor (owner 2026-12-01): ``{"amount": 38.5, "currency": "CNY", "note": "..."}``; ``{"amount": null}`` clears it.
+    Whoever may change prices (the holder of the orders-and-prices right, the owner, an admin) writes it, with the same 403 as a BOM price; the change is audited
+    with the value before and after.  It is a purchase-side number: the factory's cost-only view shows it as a cost, the margin and the selling price stay hidden."""
+    user, production = require_member_with_full_view(request, die, config)
+    from motor_ai_sim.production import access
+    if not access.can_edit_costs(user, production):
+        raise HTTPException(status_code=403, detail={"code": "order_right_required", "message": "Changing prices needs the orders and prices right of this production."})
+    body = await _json_or_form(request)
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=422, detail="assembly cost: an object {amount, currency, note} is expected")
+    stored = store.load_file(die, config, "costs.json") or {}
+    if not body.get("currency"):                      # the sheet's own currency: the one most of its priced rows use, else the default
+        seen = [str(r.get("currency")) for r in stored.get("rows") or [] if isinstance(r, dict) and r.get("unit_price") is not None and r.get("currency")]
+        body = {**body, "currency": max(set(seen), key=seen.count) if seen else models.DEFAULT_CURRENCY}
+    try:
+        new = models.normalize_assembly_cost(body, strict=True)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    before = models.normalize_assembly_cost(stored.get("assembly_cost"))
+
+    def put(d):
+        d["assembly_cost"] = new
+    store.mutate_file(die, config, "costs.json", put)
+    _touch(die, config)
+    _audit(_email(user), die, config, "update", "assembly_cost", "assembly_cost", {"before": before, "after": new})
+    costs = store.load_file(die, config, "costs.json") or {}
+    bom_rows = store.load_file(die, config, "bom.json").get("rows", [])
+    order_qty = _list_order_qty(production, "")
+    summary = models.compute_cost_summary(bom_rows, _price_rows("", bom_rows, costs.get("rows", [])), costs.get("extras", []), costs.get("margin_pct", 0.0),
+                                          order_qty, assembly=new)
+    return access.costs_for_caller(user, production, {"assembly_cost": new, "summary": summary})
 
 
 # ── procurement & project timeline ───────────────────────────────────────────

@@ -288,6 +288,9 @@ export interface CostRow {
 export interface PriceSuggestion { order: { id: string; number: string; placed_on: string | null; status: string }; piece_price: number; currency: string; stored: number;
   bom: { unit_price: number | null; currency: string | null } | null; others: Array<{ number: string; placed_on: string; piece_price: number; currency: string }> }
 
+/** The production's ONE assembly cost per motor (owner 2026-12-01); null / absent = nothing entered. */
+export interface AssemblyCost { amount: number; currency: string; note?: string | null }
+
 export interface ExtraCost {
   id: string;
   name: Bilingual;
@@ -302,10 +305,12 @@ export interface CurrencyTotals {
   currency: string;
   parts_subtotal: number;
   extra_subtotal: number;
+  assembly_subtotal?: number;
   cost_per_motor: number;
   price_per_motor: number;
   order_parts_total: number;
   order_extra_total: number;
+  order_assembly_total?: number;
   order_cost_total: number;
   order_price_total: number;
 }
@@ -324,6 +329,7 @@ export interface CostSummary {
 export interface CostsData {
   rows: CostRow[];
   extras: ExtraCost[];
+  assembly_cost?: AssemblyCost | null;
   /** absent for the factory: it sees costs (when shared), never our margin */
   margin_pct?: number;
   summary: CostSummary;

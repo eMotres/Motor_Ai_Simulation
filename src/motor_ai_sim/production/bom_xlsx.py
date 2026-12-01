@@ -489,7 +489,7 @@ def public_plan(plan: dict) -> dict:
     return {**plan, "rows": rows}
 
 
-def build_workbook(parts: list, bom_rows: list, cost_rows: list, list_name: str) -> bytes:
+def build_workbook(parts: list, bom_rows: list, cost_rows: list, list_name: str, assembly: Optional[dict] = None, order_qty: int = 0) -> bytes:
     """The list as a file that imports back unchanged; with no rows yet it is the empty template."""
     from openpyxl import Workbook
     from openpyxl.styles import Font
@@ -524,6 +524,15 @@ def build_workbook(parts: list, bom_rows: list, cost_rows: list, list_name: str)
     ws.freeze_panes = "A2"
     from motor_ai_sim.spreadsheet_text import force_text_cells
     force_text_cells(ws)                      # names, materials, notes are user text: text it stays, never a formula
+    if assembly:                              # the production's assembly cost on a sheet of its own: the import reads the first sheet with a BOM header only
+        wa = wb.create_sheet("Assembly cost")
+        wa.append(["Assembly cost / motor", "Currency", "Order quantity", "Assembly cost / order", "Note"])
+        for cell in wa[1]:
+            cell.font = Font(bold=True)
+        wa.append([assembly["amount"], assembly["currency"], order_qty, round(float(assembly["amount"]) * order_qty, 2), assembly.get("note") or None])
+        for column, width in zip("ABCDE", (22, 10, 15, 22, 40)):
+            wa.column_dimensions[column].width = width
+        force_text_cells(wa)
     buffer = io.BytesIO()
     wb.save(buffer)
     return buffer.getvalue()

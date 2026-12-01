@@ -247,6 +247,10 @@ export const productionApi = {
   saveCosts: (die: string, config: string, data: { rows: CostRow[]; extras: ExtraCost[]; margin_pct: number }, list?: 'tooling') =>
     call<CostsData>('PUT', `${base(die, config)}/costs${lq(list)}`, data),
 
+  /** The ONE assembly cost per motor; `{ amount: null }` clears it.  403 order_right_required without the orders and prices right. */
+  saveAssemblyCost: (die: string, config: string, data: { amount: number | null; currency?: string; note?: string | null }) =>
+    call<{ assembly_cost: AssemblyCost | null; summary: CostSummary }>('PUT', `${base(die, config)}/assembly-cost`, data),
+
   procurement: (die: string, config: string, list?: 'tooling') => call<ProcurementData>('GET', `${base(die, config)}/procurement${lq(list)}`),
   saveProcurementLine: (die: string, config: string, partId: string, line: Partial<ProcurementLine>) =>
     call<{ row: ProcurementLine }>('PUT', `${base(die, config)}/procurement/${enc(partId)}`, line),

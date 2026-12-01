@@ -623,6 +623,26 @@ def normalize_extra_cost(raw: dict, *, strict: bool = False) -> dict:
     }
 
 
+def normalize_assembly_cost(raw: Any, *, strict: bool = False) -> Optional[dict]:
+    """The ONE assembly-cost entry of a production (owner 2026-12-01, entered by the OEM): the cost of assembling one motor, kept apart from the
+    BOM prices and from the free extra lines.  ``None`` = nothing entered (a missing amount is not a zero)."""
+    if not isinstance(raw, dict) or raw.get("amount") is None or str(raw.get("amount")).strip() == "":
+        return None
+    try:
+        amount = float(raw.get("amount"))
+    except (ValueError, TypeError):
+        if strict:
+            raise ValueError("assembly cost: the amount must be a number")
+        return None
+    if not (amount >= 0.0) or amount == float("inf"):
+        if strict:
+            raise ValueError("assembly cost: the amount must be zero or more")
+        return None
+    note = raw.get("note")
+    return {"amount": round(amount, 4), "currency": normalize_currency(raw.get("currency"), strict=strict),
+            "note": str(note).strip()[:300] if note not in (None, "") and str(note).strip() else None}
+
+
 def normalize_costs(raw: dict, *, strict: bool = True) -> dict:
     """A cost sheet as it is SAVED: every line's currency is checked (``ValueError`` on an unknown code)."""
     if not isinstance(raw, dict):
@@ -648,11 +668,13 @@ def normalize_costs(raw: dict, *, strict: bool = True) -> dict:
         "rows": norm_rows,
         "extras": norm_extras,
         "margin_pct": margin_pct,
+        "assembly_cost": normalize_assembly_cost(raw.get("assembly_cost"), strict=strict),
     }
 
 
 def compute_cost_summary(bom_rows: list[dict], cost_rows: list[dict], extras: list[dict],
-                         margin_pct: float, order_quantity: int, parts: Optional[list[dict]] = None) -> dict:
+                         margin_pct: float, order_quantity: int, parts: Optional[list[dict]] = None,
+                         assembly: Optional[dict] = None) -> dict:
     """Totals of a cost sheet, PER CURRENCY: CNY, EUR and USD are never added into one number (there is no exchange rate
     here).  All lines in one currency: the flat totals as before (+ ``currency``, ``mixed_currency: False`` and a one-entry
     ``by_currency``).  Several currencies: ``mixed_currency: True``, the flat money totals ``None`` and the amounts in
@@ -688,23 +710,31 @@ def compute_cost_summary(bom_rows: list[dict], cost_rows: list[dict], extras: li
             cur = normalize_currency(e.get("currency"))
             extra_by[cur] = extra_by.get(cur, 0.0) + float(e.get("amount") or 0.0)
 
+    assembly_by: dict[str, float] = {}
+    asm = normalize_assembly_cost(assembly)
+    if asm and asm["amount"] > 0:
+        assembly_by[asm["currency"]] = asm["amount"]
+
     order = {c: i for i, c in enumerate(CURRENCIES)}
-    currencies = sorted(set(parts_by) | set(extra_by), key=lambda c: (order.get(c, len(order)), c)) or [DEFAULT_CURRENCY]
+    currencies = sorted(set(parts_by) | set(extra_by) | set(assembly_by), key=lambda c: (order.get(c, len(order)), c)) or [DEFAULT_CURRENCY]
     price_factor = 1.0 - (margin_pct / 100.0)
     by_currency = []
     for cur in currencies:
         parts_subtotal = parts_by.get(cur, 0.0)
         extra_subtotal = extra_by.get(cur, 0.0)
-        cost_per_motor = parts_subtotal + extra_subtotal
+        assembly_subtotal = assembly_by.get(cur, 0.0)
+        cost_per_motor = parts_subtotal + extra_subtotal + assembly_subtotal
         price_per_motor = (cost_per_motor / price_factor) if price_factor > 0 else cost_per_motor
         by_currency.append({
             "currency": cur,
             "parts_subtotal": round(parts_subtotal, 2),
             "extra_subtotal": round(extra_subtotal, 2),
+            "assembly_subtotal": round(assembly_subtotal, 2),
             "cost_per_motor": round(cost_per_motor, 2),
             "price_per_motor": round(price_per_motor, 2),
             "order_parts_total": round(parts_subtotal * order_quantity, 2),
             "order_extra_total": round(extra_subtotal * order_quantity, 2),
+            "order_assembly_total": round(assembly_subtotal * order_quantity, 2),
             "order_cost_total": round(cost_per_motor * order_quantity, 2),
             "order_price_total": round(price_per_motor * order_quantity, 2),
         })
@@ -717,8 +747,8 @@ def compute_cost_summary(bom_rows: list[dict], cost_rows: list[dict], extras: li
         warnings.append("Prices are in several currencies (%s); totals are per currency and never added together."
                         % ", ".join(currencies))
 
-    money_keys = ("parts_subtotal", "extra_subtotal", "cost_per_motor", "price_per_motor", "order_parts_total",
-                  "order_extra_total", "order_cost_total", "order_price_total")
+    money_keys = ("parts_subtotal", "extra_subtotal", "assembly_subtotal", "cost_per_motor", "price_per_motor", "order_parts_total",
+                  "order_extra_total", "order_assembly_total", "order_cost_total", "order_price_total")
     out = {k: (None if mixed else by_currency[0][k]) for k in money_keys}
     out.update({
         "margin_pct": round(margin_pct, 2),
@@ -730,8 +760,8 @@ def compute_cost_summary(bom_rows: list[dict], cost_rows: list[dict], extras: li
         "by_currency": by_currency,
     })
     # the documented key order (cost lines first, then margin and price) for readers of the JSON
-    keys = ("parts_subtotal", "extra_subtotal", "cost_per_motor", "margin_pct", "price_per_motor", "order_quantity",
-            "order_parts_total", "order_extra_total", "order_cost_total", "order_price_total", "missing_prices_count",
+    keys = ("parts_subtotal", "extra_subtotal", "assembly_subtotal", "cost_per_motor", "margin_pct", "price_per_motor", "order_quantity",
+            "order_parts_total", "order_extra_total", "order_assembly_total", "order_cost_total", "order_price_total", "missing_prices_count",
             "warnings", "currency", "mixed_currency", "by_currency")
     return {k: out[k] for k in keys}
 

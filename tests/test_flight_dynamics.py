@@ -154,12 +154,21 @@ def test_s1_motor_adapter_reads_the_stored_map():
     assert any("voltage limit not modelled" in w for w in nov["warnings"])
 
 
+def test_api_caps_the_run_to_what_a_worker_can_hold():
+    from fastapi.testclient import TestClient
+    from motor_ai_sim.api import app
+    r = TestClient(app).post("/api/flight/run", json={"vehicle": _vehicle(), "mission": _mission(duration_s=100.0, dt_s=0.002)})
+    assert r.status_code == 422 and "exceed the limit 40000" in r.json()["detail"]
+
+
 def test_api_route_runs_and_refuses():
     from fastapi.testclient import TestClient
     from motor_ai_sim.api import app
     c = TestClient(app)
     t = c.get("/api/flight/template").json()
     assert all(v == "placeholder" for v in t["vehicle"]["frame_source"].values())
+    o = c.get("/api/flight/options")
+    assert o.status_code == 200 and {"motors", "propellers", "chemistries", "max_steps"} <= set(o.json())
     r = c.post("/api/flight/run", json={"vehicle": _vehicle(), "mission": _mission(duration_s=0.2)})
     assert r.status_code == 200 and r.json()["schema"] == "flight-run-1"
     bad = c.post("/api/flight/run", json={"vehicle": {}, "mission": {}})

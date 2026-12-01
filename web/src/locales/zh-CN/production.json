@@ -229,6 +229,8 @@
     "summaryTitle": "成本汇总",
     "partsSubtotal": "物料小计",
     "extraSubtotal": "额外费用小计",
+    "unitPriceTip": "此行每台电机的成本：单件价格乘以每台用量。",
+    "marginTip": "我方在每台成本上的利润率；售价等于成本除以（1 减利润率）。工厂看不到。",
     "assemblyCost": "装配费用",
     "assemblyCostTip": "装配一台电机的费用，由工厂（或所有者）填写。它是单独的一项成本：计入每台成本，并乘以订单数量。每次修改都会记录操作人以及修改前后的数值。",
     "assemblyNote": "备注",

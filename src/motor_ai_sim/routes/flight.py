@@ -41,8 +41,11 @@ def get_options(authorization: Optional[str] = Header(default=None), _staff: Dic
     from motor_ai_sim import propeller_mission as pm
     from motor_ai_sim import propeller_mission_api as pma
     from motor_ai_sim.routes import propellers as rp
-    motors = [{"die": m["die"], "config": m["config"], "name": m["name"], "I_max_A": m.get("I_max_A")}
-              for m in pma.motor_entries(rp._mission_cards(authorization), rp._mission_access(authorization)) if m.get("kind") == pm.KIND_S1]
+    # every motor the Mission tab can fly: a stored S1 model, a model estimated from the catalogue card, or one estimated from the stored duties
+    motors = [{"die": m.get("die"), "config": m.get("config"), "card_id": m.get("id"), "name": m["name"], "kind": m["kind"], "label": m.get("label"),
+               "I_max_A": m.get("I_max_A")}
+              for m in pma.motor_entries(rp._mission_cards(authorization), rp._mission_access(authorization))
+              if m.get("kind") in (pm.KIND_S1, pm.KIND_ESTIMATE, pm.KIND_DUTIES) and not m.get("reason")]
     props = [{"id": p.id, "model": p.model, "diameter_mm": round(p.diameter_m * 1000.0, 1)} for p in pp.list_propellers() if p.selectable]
     return {"motors": motors, "propellers": props, "chemistries": pm.CHEMISTRIES, "max_steps": sim.API_MAX_STEPS,
             "frame_keys": list(sim.FRAME_KEYS), "model": sim.MODEL_VERSION, "note": sim.NOTE}
@@ -53,9 +56,30 @@ def get_template(_staff: Dict[str, Any] = Depends(require_staff)) -> Dict[str, A
     return template()
 
 
-@router.post("/run")
-def run(body: Dict[str, Any] = Body(...), _staff: Dict[str, Any] = Depends(require_staff)) -> Dict[str, Any]:
+def _resolve_motor(vehicle: Any, authorization: Optional[str]) -> Any:
+    """``motor: {kind: "mission", die, config, card_id?, source?}`` -> the model the Mission tab would use for it (S1 / estimate / duties), with the
+    caller's visibility; the run then carries its label.  Other motor kinds pass as they are."""
+    if not isinstance(vehicle, dict) or not isinstance(vehicle.get("motor"), dict) or vehicle["motor"].get("kind") != "mission":
+        return vehicle
+    from motor_ai_sim import propeller_mission as pm
+    from motor_ai_sim import propeller_mission_api as pma
+    from motor_ai_sim.routes import propellers as rp
+    mo = vehicle["motor"]
+    pick = {"card_id": mo.get("card_id")} if mo.get("card_id") else {"die": str(mo.get("die") or ""), "config": str(mo.get("config") or "")}
+    if mo.get("source") == "duties" or mo.get("motor_kind") == pm.KIND_DUTIES:
+        pick["source"] = "duties"
     try:
+        raw, info = pma.resolve_motor({"motor": pick}, rp._mission_cards(authorization), rp._mission_access(authorization))
+    except pm.MissionError as exc:
+        raise FlightError("motor: %s" % exc)
+    new = {k: v for k, v in mo.items() if k in ("v_ref",)}
+    return {**vehicle, "motor": {"kind": "s1_raw", "model": raw, "model_kind": info.get("kind"), "name": info.get("name"), **new}}
+
+
+@router.post("/run")
+def run(body: Dict[str, Any] = Body(...), authorization: Optional[str] = Header(default=None), _staff: Dict[str, Any] = Depends(require_staff)) -> Dict[str, Any]:
+    try:
+        body = {**body, "vehicle": _resolve_motor(body.get("vehicle"), authorization)}
         return sim.simulate(body.get("vehicle"), body.get("mission"), max_steps=sim.API_MAX_STEPS)
     except FlightError as exc:
         raise HTTPException(status_code=422, detail=str(exc))

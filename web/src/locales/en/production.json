@@ -229,6 +229,8 @@
     "summaryTitle": "Cost summary",
     "partsSubtotal": "Parts subtotal",
     "extraSubtotal": "Extra costs subtotal",
+    "unitPriceTip": "The cost of this line PER MOTOR: the price of one piece times the quantity per motor.",
+    "marginTip": "Our margin on the cost per motor; the selling price is the cost divided by one minus the margin. Never shown to the factory.",
     "assemblyCost": "Assembly cost",
     "assemblyCostTip": "The cost of assembling ONE motor, entered by the factory (or the owner). It is a cost line of its own: it is added to the cost per motor and multiplied by the order quantity. Every change is recorded with who, the old and the new value.",
     "assemblyNote": "Note",

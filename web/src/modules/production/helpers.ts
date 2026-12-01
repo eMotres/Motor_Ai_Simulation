@@ -199,6 +199,7 @@ export function calcCostSummary(
   extras: readonly ExtraCost[],
   marginPct = 0,
   orderQuantity = 0,
+  assembly: { amount: number; currency?: string } | null = null,
 ): CostSummary {
   const qty = Math.max(0, Number.isFinite(orderQuantity) ? orderQuantity : 0);
   const margin = Math.max(0, Math.min(99.99, Number.isFinite(marginPct) ? marginPct : 0));
@@ -207,6 +208,8 @@ export function calcCostSummary(
   // Amounts are summed per currency only: CNY and EUR are never added into one number.
   const parts = new Map<string, number>();
   const extra = new Map<string, number>();
+  const asm = new Map<string, number>();
+  if (assembly && Number.isFinite(assembly.amount) && assembly.amount > 0) asm.set(assembly.currency || DEFAULT_CURRENCY, assembly.amount);
   let missingPricesCount = 0;
 
   for (const br of bomRows) {
@@ -225,7 +228,7 @@ export function calcCostSummary(
     extra.set(cur, (extra.get(cur) ?? 0) + (Number.isFinite(e.amount) ? Math.max(0, e.amount) : 0));
   }
 
-  const currencies = [...new Set([...parts.keys(), ...extra.keys()])].sort(compareCurrencies);
+  const currencies = [...new Set([...parts.keys(), ...extra.keys(), ...asm.keys()])].sort(compareCurrencies);
   if (currencies.length === 0) currencies.push(DEFAULT_CURRENCY);
 
   const priceFactor = 1 - margin / 100;
@@ -233,16 +236,19 @@ export function calcCostSummary(
   const by_currency: CurrencyTotals[] = currencies.map((currency) => {
     const partsSubtotal = parts.get(currency) ?? 0;
     const extraSubtotal = extra.get(currency) ?? 0;
-    const costPerMotor = partsSubtotal + extraSubtotal;
+    const assemblySubtotal = asm.get(currency) ?? 0;
+    const costPerMotor = partsSubtotal + extraSubtotal + assemblySubtotal;
     const pricePerMotor = priceFactor > 0 ? costPerMotor / priceFactor : costPerMotor;
     return {
       currency,
       parts_subtotal: round2(partsSubtotal),
       extra_subtotal: round2(extraSubtotal),
+      assembly_subtotal: round2(assemblySubtotal),
       cost_per_motor: round2(costPerMotor),
       price_per_motor: round2(pricePerMotor),
       order_parts_total: round2(partsSubtotal * qty),
       order_extra_total: round2(extraSubtotal * qty),
+      order_assembly_total: round2(assemblySubtotal * qty),
       order_cost_total: round2(costPerMotor * qty),
       order_price_total: round2(pricePerMotor * qty),
     };

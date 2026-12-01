@@ -19,6 +19,7 @@ import {
   InputAdornment,
   MenuItem,
   Paper,
+  Select,
   Table,
   TableBody,
   TableCell,
@@ -71,6 +72,7 @@ import type {
   CurrencyTotals,
   DocumentRec,
   ExtraCost,
+  AssemblyCost,
   Part,
   ProcurementData,
   ProcurementLine,
@@ -175,6 +177,7 @@ const BomTable: React.FC<BomTableProps> = ({
   const tooling = ctx.list === 'tooling';
   const hasCostAccess = (ctx.costView ? ctx.costView !== 'none' : canViewCosts(ctx.role, shareCostsWithOem, ctx.canOrder)) || rows.some((r) => r.unit_price !== undefined);   // the server's money view first: an engineer without the right still READS the purchase side
   const canEdit = ctx.canEdit && canEditCosts(ctx.role) && ctx.canOrder;          // costs, categories, ordering: the orders and prices right
+  const canAssembly = ctx.canOrder && !tooling;             // the assembly cost: the right to change prices, so the factory's named member too (owner 2026-12-01)
   const canPick = ctx.canOrder && (ctx.canEdit || ctx.role === 'oem');           // ticking parts for an order: also the factory's named member (he edits nothing else here)
   // the margin and price rows: the factory sees the costs (when shared) but never our margin or selling price
   const showPrice = canViewPrice(ctx.role, ctx.costView);
@@ -184,6 +187,12 @@ const BomTable: React.FC<BomTableProps> = ({
   const [suggestions, setSuggestions] = useState<Record<string, PriceSuggestion>>({});          // marks: a newer order price differs from the BOM's (price right only)
   const [applying, setApplying] = useState<string | null>(null);
   const [extras, setExtras] = useState<ExtraCost[]>([]);
+  // the ONE assembly cost per motor (owner 2026-12-01): its own entry, saved on its own (PUT /assembly-cost), motor list only
+  const [asmAmount, setAsmAmount] = useState('');
+  const [asmCurrency, setAsmCurrency] = useState(DEFAULT_CURRENCY);
+  const [asmNote, setAsmNote] = useState('');
+  const [asmSaved, setAsmSaved] = useState<AssemblyCost | null>(null);
+  const [asmBusy, setAsmBusy] = useState(false);
   const [marginPct, setMarginPct] = useState<number>(0);
   const [initialCosts, setInitialCosts] = useState<CostsData | null>(null);
 
@@ -309,6 +318,8 @@ const BomTable: React.FC<BomTableProps> = ({
         setInitialCosts(data);
         setCostRows(data.rows || []);
         setExtras(data.extras || []);
+        const ac = data.assembly_cost ?? null;
+        setAsmSaved(ac); setAsmAmount(ac ? String(ac.amount) : ''); setAsmCurrency(ac?.currency || DEFAULT_CURRENCY); setAsmNote(ac?.note || '');
         setMarginPct(data.margin_pct || 0);
       })
       .catch(() => {
@@ -362,8 +373,23 @@ const BomTable: React.FC<BomTableProps> = ({
 
   // Recalculate summary in real-time
   const summary = useMemo(() => {
-    return calcCostSummary(draftRows, priceRows, extras, marginPct, orderQuantity);
-  }, [draftRows, priceRows, extras, marginPct, orderQuantity]);
+    const a = asmAmount.trim() === '' || tooling ? null : Number(asmAmount);
+    return calcCostSummary(draftRows, priceRows, extras, marginPct, orderQuantity, a !== null && Number.isFinite(a) ? { amount: a, currency: asmCurrency } : null);
+  }, [draftRows, priceRows, extras, marginPct, orderQuantity, asmAmount, asmCurrency, tooling]);
+
+  const asmDirty = (asmSaved ? String(asmSaved.amount) : '') !== asmAmount.trim() || (asmSaved?.currency || DEFAULT_CURRENCY) !== asmCurrency || (asmSaved?.note || '') !== asmNote.trim();
+  const saveAssembly = async () => {
+    const raw = asmAmount.trim();
+    const amount = raw === '' ? null : Number(raw);
+    if (amount !== null && (!Number.isFinite(amount) || amount < 0)) { setMsg(t('costs.assemblyBad')); return; }
+    setAsmBusy(true); setMsg(null);
+    try {
+      const r = await productionApi.saveAssemblyCost(ctx.die, ctx.config, { amount, currency: asmCurrency, note: asmNote.trim() || null });
+      const ac = r.assembly_cost ?? null;
+      setAsmSaved(ac); setAsmAmount(ac ? String(ac.amount) : ''); setAsmCurrency(ac?.currency || asmCurrency); setAsmNote(ac?.note || '');
+      setMsg(t('costs.assemblySaved')); setTimeout(() => setMsg(null), 3000);
+    } catch (e) { setMsg(e instanceof Error ? e.message : String(e)); } finally { setAsmBusy(false); }
+  };
 
   // Totals per currency: "325.00 CNY", or "CNY 1 234.00 · EUR 56.00" when currencies are mixed (never one summed number)
   const totalsText = (pick: (c: CurrencyTotals) => number) =>
@@ -1030,6 +1056,38 @@ const BomTable: React.FC<BomTableProps> = ({
                       {totalsText((c) => c.order_extra_total)}
                     </TableCell>
                     <TableCell sx={{ color: 'var(--text-2)' }}>{summaryCurrencies}</TableCell>
+                    <TableCell colSpan={3} sx={{ color: 'var(--text-4)' }}>—</TableCell>
+                  </TableRow>
+                )}
+
+                {/* Assembly cost: the production's ONE entry per motor, entered by the factory's named member (owner 2026-12-01) */}
+                {!tooling && (canAssembly || asmSaved) && (
+                  <TableRow sx={{ bgcolor: 'var(--panel)' }} data-testid="assembly-cost-row">
+                    <TableCell colSpan={9} sx={{ fontWeight: 600, color: 'var(--text-1)', pl: 2 }}>
+                      <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flexWrap: 'wrap' }}>
+                        <span>{t('costs.assemblyCost')}</span>
+                        <HelpTip title={t('costs.assemblyCostTip')} />
+                        {canAssembly ? (
+                          <>
+                            <TextField size="small" type="number" value={asmAmount} onChange={(e) => setAsmAmount(e.target.value)} onBlur={() => { if (asmDirty) void saveAssembly(); }}
+                              onKeyDown={(e) => { if (e.key === 'Enter' && asmDirty) void saveAssembly(); }} disabled={asmBusy}
+                              inputProps={{ min: 0, step: 'any', 'aria-label': t('costs.assemblyCost'), 'data-testid': 'assembly-amount' }} sx={{ width: 110, ml: 1, '& .MuiInputBase-input': { textAlign: 'right' } }} />
+                            <Select size="small" value={asmCurrency} onChange={(e) => setAsmCurrency(String(e.target.value))} disabled={asmBusy} sx={{ width: 84 }}>
+                              {currencyOptions(asmCurrency).map((c) => <MenuItem key={c} value={c}>{c}</MenuItem>)}
+                            </Select>
+                            <TextField size="small" value={asmNote} onChange={(e) => setAsmNote(e.target.value)} onBlur={() => { if (asmDirty) void saveAssembly(); }} disabled={asmBusy}
+                              placeholder={t('costs.assemblyNote')} inputProps={{ maxLength: 300, 'aria-label': t('costs.assemblyNote') }} sx={{ minWidth: 160, flex: 1 }} />
+                          </>
+                        ) : asmSaved?.note ? <HelpTip title={asmSaved.note} /> : null}
+                      </Box>
+                    </TableCell>
+                    <TableCell align="right" sx={{ fontWeight: 600, color: 'var(--text-0)', whiteSpace: mixedCurrencies ? 'normal' : 'nowrap' }}>
+                      {totalsText((c) => c.assembly_subtotal ?? 0)}
+                    </TableCell>
+                    <TableCell align="right" sx={{ fontWeight: 600, color: 'var(--text-0)', whiteSpace: mixedCurrencies ? 'normal' : 'nowrap' }}>
+                      {totalsText((c) => c.order_assembly_total ?? 0)}
+                    </TableCell>
+                    <TableCell sx={{ color: 'var(--text-2)' }}>{asmAmount.trim() === '' ? '' : asmCurrency}</TableCell>
                     <TableCell colSpan={3} sx={{ color: 'var(--text-4)' }}>—</TableCell>
                   </TableRow>
                 )}

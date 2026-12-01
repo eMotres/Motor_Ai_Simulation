@@ -664,3 +664,17 @@ test('the factory\'s member holding the orders right sees the money and the Orde
   assert.deepEqual(H.visibleProductionTabs(tabs, 'oem', 0, true), tabs);
   assert.deepEqual(H.visibleProductionTabs(tabs, 'engineer', 0), tabs);
 });
+
+test('calcCostSummary: the assembly cost is one line per motor, times the quantity, inside the cost per motor', () => {
+  const bom = [{ part_id: 'a', unit_price: 100, currency: 'CNY', qty_per_motor: 1 }];
+  const c = H.calcCostSummary(bom, [], [], 0, 10, { amount: 38.5, currency: 'CNY' }).by_currency[0];
+  assert.equal(c.assembly_subtotal, 38.5);
+  assert.equal(c.order_assembly_total, 385);
+  assert.equal(c.cost_per_motor, 138.5);
+  assert.equal(c.order_cost_total, 1385);
+  const none = H.calcCostSummary(bom, [], [], 0, 10).by_currency[0];
+  assert.equal(none.assembly_subtotal, 0);
+  assert.equal(none.cost_per_motor, 100);
+  const eur = H.calcCostSummary(bom, [], [], 0, 1, { amount: 5, currency: 'EUR' });
+  assert.deepEqual(eur.by_currency.map((x) => x.currency), ['CNY', 'EUR']);        // never added across currencies
+});

@@ -215,6 +215,7 @@ export class ModelViewer {
   private makeControls(camera: PerspectiveCamera | OrthographicCamera): FreeOrbitControls {
     const c = new FreeOrbitControls(camera, this.renderer.domElement);
     c.addEventListener('change', () => { this.invalidate(); this.reportCameraDirection(); });
+    c.addEventListener('start', () => { this.pristine = false; });
     return c;
   }
 
@@ -415,7 +416,13 @@ export class ModelViewer {
 
   sectionRange(axis: Axis): { min: number; max: number } { return sectionRange(this.box, axis); }
 
+  /** true from a fit until the user moves the camera; the size the last fit was made for */
+  private pristine = false;
+  private fitW = 1;
+  private fitH = 1;
+
   fit(): void {
+    this.pristine = true; this.fitW = Math.max(1, this.host.clientWidth); this.fitH = Math.max(1, this.host.clientHeight);
     const visible = new Box3();
     this.root?.updateMatrixWorld(true);
     this.root?.traverse((o) => {
@@ -565,6 +572,9 @@ export class ModelViewer {
       this.camera.top = halfH; this.camera.bottom = -halfH;
     }
     this.camera.updateProjectionMatrix();
+    // a window that changed size (a taller frame, a resized browser) re-fits the model while the user has not moved the camera since the last fit,
+    // so the model keeps filling the height (owner 2026-12-01); once he orbits / pans / zooms his view is left alone
+    if (this.pristine && this.root && (Math.abs(w - this.fitW) > 0.02 * this.fitW || Math.abs(h - this.fitH) > 0.02 * this.fitH)) this.fit();
     this.invalidate();
   }
 

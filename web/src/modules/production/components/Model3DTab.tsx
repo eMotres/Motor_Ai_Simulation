@@ -11,7 +11,7 @@ import { Alert, Box, Button, Chip, CircularProgress, MenuItem, TextField, Typogr
 import DownloadIcon from '@mui/icons-material/Download';
 import { useTranslation } from 'react-i18next';
 import HelpTip from '../../../components/common/HelpTip';
-import { UnifiedViewer, type PartGroup } from '../../viewer3d';
+import { UnifiedViewer, viewerFrameSx, type PartGroup } from '../../viewer3d';
 import { useContentLang } from './BilingualText';
 import { downloadModelStep, downloadModelStepSubset, productionApi } from '../api';
 import { FULL_LIMITS, modelTree } from '../../../components/model3d/projectModelTree';
@@ -115,7 +115,7 @@ export const Model3DView: React.FC<Model3DViewProps> = ({ ctx, steps, parts, sel
       {!full ? (
         <Alert severity="warning" sx={{ fontSize: 12.5, alignItems: 'center' }} data-testid="model3d-nda">{t('nda.required')} <HelpTip title={t('nda.requiredTip')} /></Alert>
       ) : (
-        <Box sx={{ height: { xs: 420, md: 640 }, border: '1px solid var(--line-soft)', borderRadius: 1.5, overflow: 'hidden', bgcolor: 'var(--panel-2)', position: 'relative' }}>
+        <Box sx={{ ...viewerFrameSx, border: '1px solid var(--line-soft)', borderRadius: 1.5, overflow: 'hidden', bgcolor: 'var(--panel-2)', position: 'relative' }}>
           {view.noParts ? (
             <Typography sx={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', textAlign: 'center', px: 3, fontSize: 13, color: 'var(--text-2)' }}>
               {t('process.model3dNone')}

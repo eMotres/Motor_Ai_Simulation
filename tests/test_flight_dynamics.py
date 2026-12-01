@@ -229,3 +229,43 @@ def test_a_mission_motor_is_resolved_like_the_mission_tab_and_an_estimate_is_lab
     out = sim.simulate(veh, _mission(duration_s=0.2))
     assert out["motor"]["estimate"] and any("motor model is an estimate" in w for w in out["warnings"])
     assert rf._resolve_motor(_vehicle(), None)["motor"]["kind"] == "linear"                # other kinds pass untouched
+
+
+def test_options_leave_out_other_applications_grey_what_a_run_refuses_and_never_guess(monkeypatch):
+    from motor_ai_sim import duty_results as dr
+    from motor_ai_sim import propeller_mission_api as pma
+    from motor_ai_sim.routes import family as fam
+    from motor_ai_sim.routes import flight as rf
+    from motor_ai_sim.routes import propellers as rp
+    rows = [{"die": "A", "config": "c1", "id": None, "name": "A c1", "kind": "s1"}, {"die": "B", "config": "c2", "id": None, "name": "B c2", "kind": "s1"},
+            {"die": "C", "config": "c3", "id": None, "name": "C c3", "kind": "duties"}, {"die": None, "config": None, "id": "card1", "name": "card", "kind": "estimate",
+                                                                                        "reason": "no Kv (no-load EMF) in the stored passport"},
+            {"die": "D", "config": "c4", "id": None, "name": "D c4", "kind": "duties"}]
+    docs = {("A", "c1"): {"applications": ["propeller"]}, ("B", "c2"): {"applications": ["robot"]}, ("C", "c3"): {}, ("D", "c4"): {"applications": ["propeller"]}}
+    monkeypatch.setattr(pma, "motor_entries", lambda cards, access: rows)
+    monkeypatch.setattr(rp, "_mission_cards", lambda a: [])
+    monkeypatch.setattr(rp, "_mission_access", lambda a: {})
+    monkeypatch.setattr(fam, "config_doc", lambda die, cfg: docs.get((die, cfg)))
+    monkeypatch.setattr(dr, "get", lambda die, cfg: {} if die == "C" else {"x": {}})
+    out = rf.get_options(None, {})
+    names = [m["name"] for m in out["motors"]]
+    assert names == ["A c1", "D c4", "C c3", "card"]                                   # the propeller ones first, the unclassified ones after; the robot one is out
+    by = {m["name"]: m for m in out["motors"]}
+    assert by["A c1"]["application"] == "propeller" and by["C c3"]["application"] is None and by["A c1"]["unusable"] is None
+    assert by["C c3"]["unusable"] == "no stored duties for this configuration"
+    assert by["D c4"]["unusable"] and "fewer than two stored coupled duties" in by["D c4"]["unusable"]     # the run's own refusal, shown before the run
+    assert by["card"]["unusable"] == "no Kv (no-load EMF) in the stored passport"
+    assert out["motor_filter"] == {"field": "configuration applications", "propeller": 2, "not_set": 2, "left_out": 1}
+
+
+def test_the_peak_current_never_includes_an_extrapolated_step():
+    from motor_ai_sim.flight.models import S1Motor
+    from tests.test_propeller_mission import _raw
+    m = S1Motor(_raw(), v_ref=22.0)
+    q_top = m._rows[0][-1][0]
+    ok = m.electrical(0.0, q_top, 22.0)
+    ext = m.electrical(0.0, 4.0 * q_top, 22.0)
+    assert ok["extrapolated"] is False and ext["extrapolated"] is True
+    out = sim.simulate(_s1_vehicle(v_ref=22.0, ), _mission(duration_s=0.3))
+    s = out["summary"]
+    assert "peak_phase_current_extrapolated_A" in s and (s["peak_phase_current_extrapolated_A"] is None) == (s["map_extrapolated_steps"] == 0)

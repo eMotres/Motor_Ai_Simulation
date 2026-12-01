@@ -42,13 +42,39 @@ def get_options(authorization: Optional[str] = Header(default=None), _staff: Dic
     from motor_ai_sim import propeller_mission_api as pma
     from motor_ai_sim.routes import propellers as rp
     # every motor the Mission tab can fly: a stored S1 model, a model estimated from the catalogue card, or one estimated from the stored duties
+    from motor_ai_sim.applications import config_applications
+    from motor_ai_sim.routes import family as fam
+
+    def application(m: Dict[str, Any]) -> Optional[str]:
+        """The classification of the motor's configuration: its ``applications`` list (the existing field that says what a configuration is FOR).
+        ``"propeller"`` = a drone motor, ``"other"`` = it lists other applications only, ``None`` = not set (or no configuration behind the entry).
+        Never guessed from a name.  A future catalog-wide class field is read here first when it exists."""
+        if not (m.get("die") and m.get("config")):
+            return None
+        apps = config_applications(fam.config_doc(str(m["die"]), str(m["config"])))[0]
+        return None if not apps else ("propeller" if "propeller" in apps else "other")
+
+    def problem(m: Dict[str, Any]) -> Optional[str]:
+        """Why a run would refuse this motor (the same conditions the run checks), so the picker can grey it with the reason."""
+        if m.get("reason"):
+            return str(m["reason"])
+        if m.get("kind") == pm.KIND_DUTIES:
+            from motor_ai_sim import duty_results as dr
+            duties = dr.get(m["die"], m["config"])
+            return pm.duties_problem(pm.duty_points(duties)) if duties else "no stored duties for this configuration"
+        return None
+
+    rows = [m for m in pma.motor_entries(rp._mission_cards(authorization), rp._mission_access(authorization))
+            if m.get("kind") in (pm.KIND_S1, pm.KIND_ESTIMATE, pm.KIND_DUTIES)]
+    apps = [application(m) for m in rows]
+    keep = [(m, a) for m, a in zip(rows, apps) if a != "other"]                # only a configuration that lists other applications and not propeller is left out
+    keep.sort(key=lambda x: (x[1] != "propeller", str(x[0].get("name") or "").casefold()))
     motors = [{"die": m.get("die"), "config": m.get("config"), "card_id": m.get("id"), "name": m["name"], "kind": m["kind"], "label": m.get("label"),
-               "I_max_A": m.get("I_max_A")}
-              for m in pma.motor_entries(rp._mission_cards(authorization), rp._mission_access(authorization))
-              if m.get("kind") in (pm.KIND_S1, pm.KIND_ESTIMATE, pm.KIND_DUTIES) and not m.get("reason")]
+               "I_max_A": m.get("I_max_A"), "application": a, "unusable": problem(m)} for m, a in keep]
     props = [{"id": p.id, "model": p.model, "diameter_mm": round(p.diameter_m * 1000.0, 1)} for p in pp.list_propellers() if p.selectable]
     return {"motors": motors, "propellers": props, "chemistries": pm.CHEMISTRIES, "max_steps": sim.API_MAX_STEPS,
-            "frame_keys": list(sim.FRAME_KEYS), "model": sim.MODEL_VERSION, "note": sim.NOTE}
+            "frame_keys": list(sim.FRAME_KEYS),
+            "motor_filter": {"field": "configuration applications", "propeller": apps.count("propeller"), "not_set": apps.count(None), "left_out": apps.count("other")}, "model": sim.MODEL_VERSION, "note": sim.NOTE}
 
 
 @router.get("/template")

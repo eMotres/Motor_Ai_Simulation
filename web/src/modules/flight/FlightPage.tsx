@@ -1,7 +1,7 @@
 /** Flight (Simulation menu): a multirotor of OUR motor, propeller and pack flown by the geometric SE(3) controller.
  *  Staff only (the routes are).  The page computes nothing: it sends the vehicle and the mission to /api/flight/run and plots the answer.
  *  Frame numbers carry a source; a placeholder is shown as such and is never presented as data. */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Box, Button, Chip, CircularProgress, MenuItem, Paper, TextField, Tooltip, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 
@@ -10,7 +10,7 @@ import { useRememberedView } from '../../lib/useRememberedView';
 import { flightApi } from './api';
 import FlightCharts from './FlightCharts';
 import { SOURCES, defaultEditor, placeholderKeys, toBody, validateEditor, type FlightEditor } from './plain';
-import type { FlightOptions, FlightRun, FrameKey, FrameSource } from './types';
+import type { BatchState, FlightOptions, FlightRun, FrameKey, FrameSource } from './types';
 
 const motorKey = (die: string | null, config: string | null, card: string | null, kind: string | null) => [die ?? '', config ?? '', card ?? '', kind ?? ''].join('\u0001');
 
@@ -25,6 +25,7 @@ export default function FlightPage() {
   const [error, setError] = useState<string | null>(null);
   const [bad, setBad] = useState<Record<string, string>>({});
   const abort = useRef<AbortController | null>(null);
+  const [batch, setBatch] = useState<BatchState | null>(null);          // a mission over the request cap: a queue job, polled
 
   useEffect(() => {
     const ctl = new AbortController();
@@ -32,10 +33,35 @@ export default function FlightPage() {
     return () => ctl.abort();
   }, []);
   useEffect(() => () => abort.current?.abort(), []);
+  // a remembered selection that the picker now marks unusable (or no longer lists) is dropped, never flown by surprise
+  useEffect(() => {
+    if (!opts) return;
+    const m = opts.motors.find((x) => motorKey(x.die, x.config, x.card_id, x.kind) === motorKey(ed.die, ed.config, ed.cardId, ed.motorKind));
+    const badMotor = (ed.die || ed.config || ed.cardId) && (!m || !!m.unusable);
+    const badProp = ed.propId && !opts.propellers.some((p) => p.id === ed.propId);
+    if (badMotor || badProp) setEd({ ...ed, ...(badMotor ? { die: '', config: '', cardId: '', motorKind: '' } : {}), ...(badProp ? { propId: '' } : {}) });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [opts]);
 
   const set = <K extends keyof FlightEditor>(k: K, v: FlightEditor[K]) => setEd({ ...ed, [k]: v });
   const setSrc = (k: FrameKey, v: FrameSource) => setEd({ ...ed, src: { ...ed.src, [k]: v } });
   const holes = useMemo(() => placeholderKeys(ed), [ed]);
+
+  useEffect(() => {
+    if (!batch || !['queued', 'running'].includes(batch.status)) return;
+    const id = setInterval(() => {
+      flightApi.batch(batch.run_id).then((b) => {
+        setBatch(b);
+        if (b.status === 'done' && b.run) { setRun(b.run); setBusy(false); }
+        else if (b.status === 'failed' || b.status === 'interrupted') { setError(b.error ?? t(`batch.${b.status}`)); setBusy(false); }
+        else if (b.status === 'stopped') setBusy(false);
+      }).catch((e) => { setError(e instanceof Error ? e.message : String(e)); setBusy(false); });
+    }, 2000);
+    return () => clearInterval(id);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [batch?.run_id, batch?.status]);
+
+  const stopBatch = useCallback(() => { if (batch) void flightApi.stopBatch(batch.run_id).catch(() => undefined); }, [batch]);
 
   const start = async () => {
     const built = toBody(ed);
@@ -43,10 +69,20 @@ export default function FlightPage() {
     if (!built.vehicle) { setError(t('invalid')); return; }
     abort.current?.abort();
     const ctl = new AbortController(); abort.current = ctl;
-    setBusy(true); setError(null);
-    try { setRun(await flightApi.run(built.vehicle, built.mission, ctl.signal)); }
+    setBusy(true); setError(null); setBatch(null);
+    const steps = Math.round(Number(ed.duration) / Number(ed.dt));
+    let queued = false;
+    try {
+      if (opts && steps > opts.max_steps) {           // too long for a request: submit it to the queue and poll
+        const r = await flightApi.startBatch(built.vehicle, built.mission);
+        setBatch({ run_id: r.run_id, status: r.status as BatchState['status'], total: r.total, position: r.position });
+        queued = true;
+        return;
+      }
+      setRun(await flightApi.run(built.vehicle, built.mission, ctl.signal));
+    }
     catch (e) { if ((e as { name?: string })?.name !== 'AbortError') setError(e instanceof Error ? e.message : String(e)); }
-    finally { setBusy(false); }
+    finally { if (!queued) setBusy(false); }
   };
 
   const field = (k: keyof FlightEditor, label: string, unit?: string, tip?: string) => (
@@ -128,8 +164,14 @@ export default function FlightPage() {
       </Paper>
 
       <Paper sx={{ p: 1.5, minWidth: 0 }}>
+        {batch && (batch.status === 'queued' || batch.status === 'running') && (
+          <Alert severity="info" sx={{ py: 0, mb: 1 }} data-testid="flight-batch" action={<Button size="small" onClick={stopBatch}>{t('batch.stop')}</Button>}>
+            {batch.status === 'queued' ? t('batch.queued', { position: batch.position ?? 0 }) : t('batch.running', { done: batch.done ?? 0, total: batch.total ?? 0 })}
+          </Alert>
+        )}
+        {batch?.status === 'stopped' && <Alert severity="warning" sx={{ py: 0, mb: 1 }}>{t('batch.stopped')}</Alert>}
         {error && <Alert severity="error" sx={{ py: 0, mb: 1 }} data-testid="flight-error">{error}</Alert>}
-        {!run && !error && <Typography sx={{ color: 'var(--text-2)', fontSize: 13 }}>{t('noRun')}</Typography>}
+        {!run && !error && !batch && <Typography sx={{ color: 'var(--text-2)', fontSize: 13 }}>{t('noRun')}</Typography>}
         {run && s && (
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
             <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.75 }}>

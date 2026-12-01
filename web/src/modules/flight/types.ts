@@ -29,3 +29,6 @@ export interface FlightRun {
   propeller: { kind: string; inflow_modelled: boolean };
   inputs_placeholder: string[]; warnings: string[]; summary: FlightSummary; series: FlightSeries;
 }
+
+/** A mission over the request cap runs as a queue job: its state while it waits / runs, then the stored run. */
+export interface BatchState { run_id: string; status: 'queued' | 'running' | 'done' | 'stopped' | 'failed' | 'interrupted'; done?: number; total?: number; steps?: number; position?: number; error?: string; run?: FlightRun }

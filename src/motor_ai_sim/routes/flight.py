@@ -109,3 +109,55 @@ def run(body: Dict[str, Any] = Body(...), authorization: Optional[str] = Header(
         return sim.simulate(body.get("vehicle"), body.get("mission"), max_steps=sim.API_MAX_STEPS)
     except FlightError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
+
+
+# ---- batch runs: a mission longer than the request cap is a job of the queue (kind ``flight``) ----------------------------------------------------
+
+def _runs_call(fn, *a, **kw):
+    from motor_ai_sim import jobs as _jobs
+    from motor_ai_sim.flight import runs
+    try:
+        return fn(*a, **kw)
+    except runs.RunProblem as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.detail)
+    except FlightError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    except (_jobs.ComputeNotHere, _jobs.WorkerDraining) as exc:
+        raise HTTPException(status_code=503, detail=str(exc), headers={"Retry-After": "30"})
+    except _jobs.JobCancelled:
+        raise HTTPException(status_code=499, detail="the run was stopped while it waited in the queue")
+
+
+@router.post("/runs")
+def start_batch_run(body: Dict[str, Any] = Body(...), authorization: Optional[str] = Header(default=None), _staff: Dict[str, Any] = Depends(require_staff)) -> Dict[str, Any]:
+    """Submit a mission of up to ``sim.MAX_STEPS`` steps as a job; poll ``GET /runs/{id}``."""
+    from motor_ai_sim.flight import runs
+
+    def go():
+        veh = _resolve_motor(body.get("vehicle"), authorization)
+        return runs.start_run(veh, body.get("mission"))
+    return _runs_call(go)
+
+
+@router.get("/runs")
+def list_batch_runs(_staff: Dict[str, Any] = Depends(require_staff)) -> Dict[str, Any]:
+    from motor_ai_sim.flight import runs
+    return _runs_call(runs.list_runs)
+
+
+@router.get("/runs/{run_id}")
+def get_batch_run(run_id: str, _staff: Dict[str, Any] = Depends(require_staff)) -> Dict[str, Any]:
+    from motor_ai_sim.flight import runs
+    return _runs_call(runs.get_run, run_id)
+
+
+@router.post("/runs/{run_id}/stop")
+def stop_batch_run(run_id: str, _staff: Dict[str, Any] = Depends(require_staff)) -> Dict[str, Any]:
+    from motor_ai_sim.flight import runs
+    return _runs_call(runs.stop_run, run_id)
+
+
+@router.delete("/runs/{run_id}")
+def delete_batch_run(run_id: str, _staff: Dict[str, Any] = Depends(require_staff)) -> Dict[str, Any]:
+    from motor_ai_sim.flight import runs
+    return _runs_call(runs.delete_run, run_id)

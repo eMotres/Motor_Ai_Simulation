@@ -1,14 +1,21 @@
 {
   "vehicle": "飞行器",
   "motor": "电机",
-  "motorKind": { "estimate": "由卡片估算", "duties": "由已存工况估算" },
+  "motorKind": {
+    "estimate": "由卡片估算",
+    "duties": "由已存工况估算"
+  },
   "applicationNotSet": "用途未设置",
   "propeller": "螺旋桨",
   "vRef": "模型母线电压",
   "vRefTip": "已存电机图谱对应的母线电压。给定后，实际电池的电压限制会按比例缩放电机的转速范围；不给定则不模拟电压限制，运行结果会注明。",
   "frame": "机架",
   "layout": "旋翼布局",
-  "layoutName": { "quad_x": "四旋翼 X 型（4）", "hex": "六旋翼（6）", "octo": "八旋翼（8）" },
+  "layoutName": {
+    "quad_x": "四旋翼 X 型（4）",
+    "hex": "六旋翼（6）",
+    "octo": "八旋翼（8）"
+  },
   "arm": "机臂长度",
   "mass": "不含电池质量",
   "massTip": "机架、电机、螺旋桨和电子设备，不含电池。电池质量来自下方的电池参数。",
@@ -17,7 +24,11 @@
   "dragArea": "阻力面积",
   "rotorInertia": "旋翼与螺旋桨转动惯量",
   "rotorInertiaTip": "单个旋翼连同螺旋桨绕轴的转动惯量：决定旋翼变速的快慢和陀螺耦合。",
-  "source": { "placeholder": "占位值", "measured": "实测", "cad": "三维模型" },
+  "source": {
+    "placeholder": "占位值",
+    "measured": "实测",
+    "cad": "三维模型"
+  },
   "placeholderAlert": "{n} 项机架数值是占位值，不是数据。知道真实值后请修改来源。",
   "battery": "电池",
   "chemistry": "电芯类型",
@@ -29,7 +40,11 @@
   "avionics": "航电功耗",
   "mission": "任务",
   "trajectory": "轨迹",
-  "trajectoryName": { "hover": "悬停", "goto": "飞往一点", "helix": "螺旋线" },
+  "trajectoryName": {
+    "hover": "悬停",
+    "goto": "飞往一点",
+    "helix": "螺旋线"
+  },
   "duration": "时长",
   "step": "时间步长",
   "stepTip": "积分器的固定步长。一次运行最多 {max} 步；更长的飞行需要批处理任务。",
@@ -71,5 +86,13 @@
     "current": "相电流",
     "bus": "母线电压与电流",
     "margin": "转矩裕量"
+  },
+  "batch": {
+    "stop": "停止",
+    "queued": "正在队列中等待（第 {position} 位）。",
+    "running": "作为批处理任务运行：{done} / {total} 步。",
+    "stopped": "运行已停止。",
+    "failed": "批处理运行失败。",
+    "interrupted": "批处理运行被中断（服务器重启）。请重新飞行。"
   }
 }

@@ -18,15 +18,15 @@ import numpy as np
 
 from motor_ai_sim.flight import control as ctl
 from motor_ai_sim.flight import mission as ms
-from motor_ai_sim.flight.models import (RPM2RAD, CatalogPropeller, FlightError, LinearMotor, Pack, PowerLawPropeller, S1Motor)
+from motor_ai_sim.flight.models import (RPM2RAD, AxialPropeller, CatalogPropeller, FlightError, LinearMotor, Pack, PowerLawPropeller, S1Motor)
 from motor_ai_sim.flight.rotation import expm_so3, hat, orthonormal_error, reorthonormalise
 
 MODEL_VERSION = "flight-1"
 MAX_STEPS = 400_000                 # a batch job (minutes of CPU)
 #: the API worker's share: measured on us1 2026-12-01, 0.4-0.5 ms per step (1 cpu, container) -> 40 000 steps ~ 20 s
 API_MAX_STEPS = 40_000
-NOTE = ("Estimate: rigid body + static propeller curves + the stored motor map; no inflow / edgewise blade-element solution, "
-        "no flight test.")
+NOTE = ("Estimate: rigid body + propeller curves (static, or axial inflow for a propeller with a blade geometry) + the stored motor map; no edgewise "
+        "blade-element solution, no flight test.")
 FRAME_KEYS = ("mass_kg", "inertia_kgm2", "arm_m", "drag_area_m2", "rotor_inertia_kgm2")
 
 
@@ -114,9 +114,22 @@ def build_vehicle(veh_in: Any) -> Dict[str, Any]:
         prop = PowerLawPropeller(_num(pr, "diameter_m", "propeller", lo=1e-3), _num(pr, "ct", "propeller", lo=1e-9), _num(pr, "cp", "propeller", lo=1e-9),
                                  rho, _num(pr, "rpm_max", "propeller", lo=1.0))
     else:
-        if not pr.get("id"):
-            raise FlightError("vehicle.propeller needs an id of the propeller module (or kind power_law)")
-        prop = CatalogPropeller(str(pr["id"]), rho, pr.get("rpm_max"))
+        if not (pr.get("id") or isinstance(pr.get("vector"), dict)):
+            raise FlightError("vehicle.propeller needs an id of the propeller module, an own-family vector, or kind power_law")
+        env_t = float(env.get("temp_c", 15.0))
+        prop = None
+        if pr.get("axial", True):                            # a propeller with a blade geometry flies in axial inflow (propeller_axial); the others stay static
+            from motor_ai_sim import propeller_axial as pa
+            try:
+                like = pr["vector"] if isinstance(pr.get("vector"), dict) else str(pr["id"])
+                if pa.validity(like)["model"] == pa.MODEL_BEMT:
+                    prop = AxialPropeller(like, rho, env_t, pr.get("rpm_max"))
+            except pa.AxialError as exc:
+                raise FlightError("propeller: %s" % exc)
+        if prop is None:
+            if not pr.get("id"):
+                raise FlightError("vehicle.propeller: an own-family vector needs axial inflow (a blade geometry)")
+            prop = CatalogPropeller(str(pr["id"]), rho, pr.get("rpm_max"))
     # motor
     mo = veh.get("motor") or {}
     kind = str(mo.get("kind") or "s1")
@@ -159,8 +172,9 @@ def _deriv(y, R, v_bus, V, dt_unused, q_motor):
     x, v, W = y[0:3], y[3:6], y[6:9]
     om = y[9:9 + n]
     prop, motor, rot, j_r, tau = V["prop"], V["motor"], V["rotors"], V["j_r"], V["tau"]
-    thrust = np.array([prop.thrust(o) for o in om])
-    qp = np.array([prop.torque(o) for o in om])
+    va = V["inflow"](v, R) if prop.inflow_modelled else [0.0] * n
+    thrust = np.array([prop.thrust(o, a) for o, a in zip(om, va)])
+    qp = np.array([prop.torque(o, a) for o, a in zip(om, va)])
     qmax = np.array([motor.max_torque(o, v_bus) for o in om])
     qlo = -V["drive"]["brake_fraction"] * qmax
     q_eff = np.minimum(np.maximum(q_motor, qlo), qmax)
@@ -182,6 +196,8 @@ def _prepare(V):
     V["spins"] = [float(r["spin"]) for r in V["rotors"]]
     V["Jinv"] = np.linalg.inv(V["J"])
     V["cda"] = float(V["veh"]["frame"].get("drag_area_m2", 0.0))
+    axes = V["axes"]
+    V["inflow"] = lambda v, R: [max(float(v @ (R @ a)), 0.0) for a in axes]          # climb speed along the thrust axis; a descent is clamped (not modelled)
     return V
 
 
@@ -191,7 +207,21 @@ def hover_trim(V) -> Dict[str, float]:
     return {"thrust_N": t, "omega_rad_s": om, "rpm": om / RPM2RAD, "torque_Nm": V["prop"].torque(om)}
 
 
-def simulate(veh_in: Any, mis_in: Any, *, log_points: int = 400, max_steps: int = MAX_STEPS) -> Dict[str, Any]:
+class FlightStopped(Exception):
+    """The run was stopped from outside (a batch run cancelled in the queue)."""
+
+
+def mission_steps(mis_in: Any) -> int:
+    """Number of fixed steps a mission asks for (the same arithmetic as ``simulate``); refuses a bad step or duration."""
+    if not isinstance(mis_in, dict):
+        raise FlightError("mission must be an object")
+    dt = _num(mis_in, "dt_s", "mission", lo=1e-4, hi=0.02, default=0.002)
+    dur = _num(mis_in, "duration_s", "mission", lo=dt, hi=3600.0)
+    return int(round(dur / dt))
+
+
+def simulate(veh_in: Any, mis_in: Any, *, log_points: int = 400, max_steps: int = MAX_STEPS,
+             progress: Optional[Any] = None, should_stop: Optional[Any] = None) -> Dict[str, Any]:
     V = _prepare(build_vehicle(veh_in))
     if not isinstance(mis_in, dict):
         raise FlightError("mission must be an object")
@@ -220,7 +250,7 @@ def simulate(veh_in: Any, mis_in: Any, *, log_points: int = 400, max_steps: int 
     series: Dict[str, List[Any]] = {k: [] for k in ("t", "psi", "pos_err_m", "x", "rpm", "I_phase_A", "P_elec_W", "Q_Nm", "torque_margin", "V_bus", "I_bus_A", "soc", "tilt_deg")}
     every = max(1, n_steps // max(1, log_points))
     stat = {"sat_alloc_steps": 0, "sat_torque_steps": 0, "max_psi": 0.0, "pos_sq": 0.0, "pos_max": 0.0, "v_min": 1e9, "i_phase_max": 0.0,
-            "i_bus_max": 0.0, "ext_steps": 0, "i_phase_ext_max": 0.0, "e_draw_J": 0.0, "pack_fail_t": None, "orth_max": 0.0, "rotor_sat_steps": [0] * n}
+            "i_bus_max": 0.0, "ext_steps": 0, "descent_steps": 0, "edgewise_steps": 0, "i_phase_ext_max": 0.0, "e_draw_J": 0.0, "pack_fail_t": None, "orth_max": 0.0, "rotor_sat_steps": [0] * n}
     st_pack = pack.state(0.0)
     for k in range(n_steps + 1):
         t = k * dt
@@ -230,9 +260,16 @@ def simulate(veh_in: Any, mis_in: Any, *, log_points: int = 400, max_steps: int 
         u = ctl.control(t, x, v, R, W, ref, V["mass"], V["J"], V["gains"], f_min=V["drive"]["min_collective_frac"] * V["mass"] * ctl.G0,
                       pos_force_cap_frac=V["drive"]["pos_force_cap_frac"])
         thr, sat_a = ctl.allocate(np.concatenate([[u["f"]], u["M"]]), A, t_max)
-        om_cmd = np.array([min(prop.omega_for_thrust(tt), prop.rpm_max * RPM2RAD if prop.rpm_max else 1e9) for tt in thr])
+        va_raw = [float(v @ (R @ a)) for a in V["axes"]]
+        va = V["inflow"](v, R) if prop.inflow_modelled else [0.0] * n
+        if prop.inflow_modelled:
+            stat["descent_steps"] += 1 if min(va_raw) < -0.5 else 0
+            om_ref = max(float(np.max(om)), 1e-6)
+            v_perp = max(float(np.linalg.norm(v - (v @ (R @ a)) * (R @ a))) for a in V["axes"])
+            stat["edgewise_steps"] += 1 if v_perp / (om_ref * prop.D / 2.0) > 0.1 else 0
+        om_cmd = np.array([min(prop.omega_for_thrust(tt, a), prop.rpm_max * RPM2RAD if prop.rpm_max else 1e9) for tt, a in zip(thr, va)])
         v_bus = st_pack["V_V"] if st_pack["ok"] else pack.v_open(pack.soc())
-        qp = np.array([prop.torque(o) for o in om])
+        qp = np.array([prop.torque(o, a) for o, a in zip(om, va)])
         cmd_q = qp + kw * (om_cmd - om)
         # electrical side of this step (held over the step)
         qmax = np.array([motor.max_torque(o, v_bus) for o in om])
@@ -274,6 +311,11 @@ def simulate(veh_in: Any, mis_in: Any, *, log_points: int = 400, max_steps: int 
             series["tilt_deg"].append(math.degrees(math.acos(max(-1.0, min(1.0, float((R @ ctl.E3)[2]))))))
         if k == n_steps:
             break
+        if k % 500 == 0:
+            if should_stop is not None and should_stop():
+                raise FlightStopped()
+            if progress is not None:
+                progress(k, n_steps)
         # RK4
         pack.energy_J += (st_pack["P_draw_W"] if st_pack["ok"] else p_el) * dt
         qlo_s = -V["drive"]["brake_fraction"] * qmax
@@ -302,8 +344,18 @@ def simulate(veh_in: Any, mis_in: Any, *, log_points: int = 400, max_steps: int 
     steps = n_steps + 1
     p_mean = stat["e_draw_J"] / (steps * dt)
     usable_J = V["pack"].n["E_usable_Wh"] * 3600.0
-    warnings = ["static propeller data: thrust and torque are static curves, no axial-inflow term (forward flight is an estimate)"] \
+    warnings = ["static propeller data: thrust and torque are static curves, no axial-inflow term (a climb and forward flight are estimates)"] \
         if not prop.inflow_modelled else []
+    if prop.inflow_modelled:
+        warnings.append("propeller in AXIAL inflow only (blade-element model): no edgewise flow, no descent into the wake")
+        if stat["edgewise_steps"]:
+            warnings.append("the vehicle moved sideways fast enough for edgewise flow (advance ratio above 0.1) in %d step(s): not modelled" % stat["edgewise_steps"])
+        if stat["descent_steps"]:
+            warnings.append("descent through the rotor in %d step(s): the inflow was taken as zero (not modelled)" % stat["descent_steps"])
+        if getattr(prop, "beyond_validated_calls", 0):
+            warnings.append("advance ratio above the validated range (%.2f) in %d call(s)" % (prop.j_max_validated, prop.beyond_validated_calls))
+        if getattr(prop, "invalid_nodes", 0):
+            warnings.append("%d node(s) of the propeller table are outside the blade-element model's basis" % prop.invalid_nodes)
     ph = [k for k in FRAME_KEYS if V["veh"]["frame_source"][k] == "placeholder"]
     if ph:
         warnings.append("placeholder frame inputs (not data): " + ", ".join(ph))
@@ -320,7 +372,7 @@ def simulate(veh_in: Any, mis_in: Any, *, log_points: int = 400, max_steps: int 
         "final_attitude_error_psi": series["psi"][-1], "final_pos_err_m": series["pos_err_m"][-1],
         "min_bus_voltage_V": stat["v_min"], "peak_phase_current_A": stat["i_phase_max"], "peak_phase_current_extrapolated_A": stat["i_phase_ext_max"] or None, "peak_bus_current_A": stat["i_bus_max"],
         "allocation_saturated_steps": stat["sat_alloc_steps"], "torque_limited_steps": stat["sat_torque_steps"],
-        "torque_limited_steps_per_rotor": stat["rotor_sat_steps"], "map_extrapolated_steps": stat["ext_steps"], "energy_Wh": stat["e_draw_J"] / 3600.0, "mean_power_W": p_mean,
+        "torque_limited_steps_per_rotor": stat["rotor_sat_steps"], "axial_descent_steps": stat["descent_steps"], "edgewise_steps": stat["edgewise_steps"], "map_extrapolated_steps": stat["ext_steps"], "energy_Wh": stat["e_draw_J"] / 3600.0, "mean_power_W": p_mean,
         "flight_time_at_mean_power_min": usable_J / p_mean / 60.0 if p_mean > 0 else None,
         "soc_end": pack.soc(), "orthonormality_max": stat["orth_max"], "hover_trim": trim}
     return {"schema": "flight-run-1", "model": MODEL_VERSION, "note": NOTE, "dt_s": dt, "steps": n_steps, "integrator": "RK4, fixed step, attitude by exponential map",

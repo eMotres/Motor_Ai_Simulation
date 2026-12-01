@@ -1,5 +1,5 @@
 // /api/flight calls (staff only; auth headers come from the global fetch wrapper).
-import type { FlightOptions, FlightRun } from './types';
+import type { BatchState, FlightOptions, FlightRun } from './types';
 
 const API = (import.meta.env?.VITE_API_URL ?? 'http://localhost:8001') as string;
 const BASE = `${String(API).replace(/\/$/, '')}/api/flight`;
@@ -23,5 +23,8 @@ async function call<T>(method: 'GET' | 'POST', path: string, body?: unknown, sig
 
 export const flightApi = {
   options: (signal?: AbortSignal) => call<FlightOptions>('GET', '/options', undefined, signal),
+  startBatch: (vehicle: unknown, mission: unknown) => call<{ run_id: string; status: string; total: number; position: number }>('POST', '/runs', { vehicle, mission }),
+  batch: (id: string, signal?: AbortSignal) => call<BatchState>('GET', `/runs/${encodeURIComponent(id)}`, undefined, signal),
+  stopBatch: (id: string) => call<{ status: string }>('POST', `/runs/${encodeURIComponent(id)}/stop`, {}),
   run: (vehicle: unknown, mission: unknown, signal?: AbortSignal) => call<FlightRun>('POST', '/run', { vehicle, mission }, signal),
 };

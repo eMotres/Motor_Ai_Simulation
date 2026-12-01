@@ -207,7 +207,21 @@ def hover_trim(V) -> Dict[str, float]:
     return {"thrust_N": t, "omega_rad_s": om, "rpm": om / RPM2RAD, "torque_Nm": V["prop"].torque(om)}
 
 
-def simulate(veh_in: Any, mis_in: Any, *, log_points: int = 400, max_steps: int = MAX_STEPS) -> Dict[str, Any]:
+class FlightStopped(Exception):
+    """The run was stopped from outside (a batch run cancelled in the queue)."""
+
+
+def mission_steps(mis_in: Any) -> int:
+    """Number of fixed steps a mission asks for (the same arithmetic as ``simulate``); refuses a bad step or duration."""
+    if not isinstance(mis_in, dict):
+        raise FlightError("mission must be an object")
+    dt = _num(mis_in, "dt_s", "mission", lo=1e-4, hi=0.02, default=0.002)
+    dur = _num(mis_in, "duration_s", "mission", lo=dt, hi=3600.0)
+    return int(round(dur / dt))
+
+
+def simulate(veh_in: Any, mis_in: Any, *, log_points: int = 400, max_steps: int = MAX_STEPS,
+             progress: Optional[Any] = None, should_stop: Optional[Any] = None) -> Dict[str, Any]:
     V = _prepare(build_vehicle(veh_in))
     if not isinstance(mis_in, dict):
         raise FlightError("mission must be an object")
@@ -297,6 +311,11 @@ def simulate(veh_in: Any, mis_in: Any, *, log_points: int = 400, max_steps: int 
             series["tilt_deg"].append(math.degrees(math.acos(max(-1.0, min(1.0, float((R @ ctl.E3)[2]))))))
         if k == n_steps:
             break
+        if k % 500 == 0:
+            if should_stop is not None and should_stop():
+                raise FlightStopped()
+            if progress is not None:
+                progress(k, n_steps)
         # RK4
         pack.energy_J += (st_pack["P_draw_W"] if st_pack["ok"] else p_el) * dt
         qlo_s = -V["drive"]["brake_fraction"] * qmax

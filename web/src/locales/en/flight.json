@@ -1,14 +1,21 @@
 {
   "vehicle": "Vehicle",
   "motor": "Motor",
-  "motorKind": { "estimate": "estimate from the card", "duties": "estimate from stored duties" },
+  "motorKind": {
+    "estimate": "estimate from the card",
+    "duties": "estimate from stored duties"
+  },
   "applicationNotSet": "application not set",
   "propeller": "Propeller",
   "vRef": "Map bus voltage",
   "vRefTip": "The bus voltage the stored motor map stands for. With it, the voltage limit of the real pack scales the speed range of the motor; without it, the voltage limit is not modelled and the run says so.",
   "frame": "Frame",
   "layout": "Rotor layout",
-  "layoutName": { "quad_x": "Quad X (4)", "hex": "Hexa (6)", "octo": "Octo (8)" },
+  "layoutName": {
+    "quad_x": "Quad X (4)",
+    "hex": "Hexa (6)",
+    "octo": "Octo (8)"
+  },
   "arm": "Arm length",
   "mass": "Mass without pack",
   "massTip": "Frame, motors, propellers and electronics without the battery. The pack mass comes from the battery below.",
@@ -17,7 +24,11 @@
   "dragArea": "Drag area",
   "rotorInertia": "Rotor + propeller inertia",
   "rotorInertiaTip": "One rotor with its propeller about the shaft: it sets how fast a rotor can change speed and the gyroscopic coupling.",
-  "source": { "placeholder": "Placeholder", "measured": "Measured", "cad": "CAD" },
+  "source": {
+    "placeholder": "Placeholder",
+    "measured": "Measured",
+    "cad": "CAD"
+  },
   "placeholderAlert": "{n} frame value(s) are placeholders, not data. Set the source when you know them.",
   "battery": "Battery",
   "chemistry": "Chemistry",
@@ -29,7 +40,11 @@
   "avionics": "Avionics power",
   "mission": "Mission",
   "trajectory": "Trajectory",
-  "trajectoryName": { "hover": "Hover", "goto": "Go to a point", "helix": "Helix" },
+  "trajectoryName": {
+    "hover": "Hover",
+    "goto": "Go to a point",
+    "helix": "Helix"
+  },
   "duration": "Duration",
   "step": "Time step",
   "stepTip": "Fixed step of the integrator. A run is limited to {max} steps; longer flights need a batch job.",
@@ -71,5 +86,13 @@
     "current": "Phase current",
     "bus": "Bus voltage and current",
     "margin": "Torque margin"
+  },
+  "batch": {
+    "stop": "Stop",
+    "queued": "Waiting in the queue (position {position}).",
+    "running": "Running as a batch job: {done} of {total} steps.",
+    "stopped": "The run was stopped.",
+    "failed": "The batch run failed.",
+    "interrupted": "The batch run was interrupted (the server restarted). Fly again."
   }
 }

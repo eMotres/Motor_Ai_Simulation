@@ -304,3 +304,32 @@ def test_a_climb_run_with_a_blade_propeller_states_the_axial_basis():
     assert out["propeller"]["inflow_modelled"] is True and out["propeller"]["axial_only"] is True
     assert any("AXIAL inflow only" in w for w in out["warnings"]) and not any("static propeller data" in w for w in out["warnings"])
     assert out["summary"]["final_pos_err_m"] < 0.3
+
+
+def test_a_long_mission_is_a_queue_job_with_the_same_result_shape(monkeypatch, tmp_path):
+    from motor_ai_sim import workspace
+    from motor_ai_sim.flight import runs
+    monkeypatch.setattr(workspace, "root", lambda: tmp_path)
+    out = runs.start_run(_vehicle(), _mission(duration_s=0.4), background=False)
+    assert out["run_id"].startswith("flt-") and out["total"] == 200
+    done = runs.get_run(out["run_id"])
+    assert done["status"] == "done" and done["run"]["schema"] == "flight-run-1" and done["run"]["steps"] == 200
+    assert [r["run_id"] for r in runs.list_runs()["runs"]] == [out["run_id"]]
+    assert runs.delete_run(out["run_id"])["deleted"] is True
+    with pytest.raises(runs.RunProblem):
+        runs.get_run(out["run_id"])
+    with pytest.raises(runs.RunProblem):
+        runs.get_run("../etc")
+    with pytest.raises(runs.RunProblem) as e:
+        runs.start_run(_vehicle(), _mission(duration_s=3000.0, dt_s=0.0001))
+    assert e.value.status == 422
+
+
+def test_a_stopped_batch_run_is_stored_as_stopped(monkeypatch, tmp_path):
+    from motor_ai_sim import jobs
+    from motor_ai_sim import workspace
+    from motor_ai_sim.flight import runs
+    monkeypatch.setattr(workspace, "root", lambda: tmp_path)
+    monkeypatch.setattr(jobs, "is_cancelled", lambda rid: True)
+    out = runs.start_run(_vehicle(), _mission(duration_s=3.0), background=False)
+    assert runs.get_run(out["run_id"])["status"] == "stopped"

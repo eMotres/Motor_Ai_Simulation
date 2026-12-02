@@ -26,7 +26,7 @@ import { downloadFile, fileObjectUrl, openFileInNewWindow, productionApi } from 
 import { DocPreview } from './FilePreview';
 import PartStepView from './PartStepView';
 import { CategoryField } from './BomCategories';
-import { canEditProcurement, currentPartStepId, currentPdfDrawings, partFileWarnings, DEFAULT_CURRENCY, displayText, formatMoney, formatReceiptTime, getStatusColor, makeBilingual, partFamilies } from '../helpers';
+import { canEditProcurement, currentPartStepId, currentPdfDrawings, partFileWarnings, viewFileTitle, DEFAULT_CURRENCY, displayText, formatMoney, formatReceiptTime, getStatusColor, makeBilingual, partFamilies } from '../helpers';
 import type {
   CategoriesData,
   CostRow,
@@ -784,12 +784,12 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
           {pdfDrawings.length > 0 && (
             <Box data-testid="part-pdf-previews" sx={{ display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 }}>
               {pdfDrawings.map((d) => (
-                <DocPreview key={d.file_id} ctx={ctx} doc={{ file_id: d.file_id, name: d.name || t('parts.download') }} onError={setPdfError} />
+                <DocPreview key={d.file_id} ctx={ctx} doc={{ file_id: d.file_id, name: viewFileTitle(d.file_id, part, documents, t('parts.download')) }} onError={setPdfError} />
               ))}
               {pdfError && <Typography role="alert" sx={{ fontSize: 11, color: '#f87171' }}>{t('failed', { reason: pdfError })}</Typography>}
             </Box>
           )}
-          {ownStepId && <PartStepView ctx={ctx} fileId={ownStepId} title={part.name.en || part.name.zh || part.id} />}
+          {ownStepId && <PartStepView ctx={ctx} fileId={ownStepId} title={viewFileTitle(ownStepId, part, documents, part.name.en || part.name.zh || part.id)} />}
         </Box>
       )}
 

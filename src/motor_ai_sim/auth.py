@@ -256,6 +256,27 @@ def agent_optimise_route(method: str, path: str) -> bool:
             and path not in _AGENT_OPTIMISE_EXCLUDED)
 
 
+#: The three admin-tier routes that put a taken motor into the caller's OWN workspace (load machine, assign materials, operating point): what the take itself
+#: does in-process (``routes.takes._load_into_workspace``).  An agent account meets them as an engineer, and only while it names an active take it holds
+#: (owner 2026-12-02: agent1..4 go the whole way of a motor change under their own take).  Exact paths: nothing else under the same prefixes opens.
+_AGENT_TAKE_ROUTES = frozenset({("PUT", "/api/geometry/load"), ("PATCH", "/api/materials"), ("PATCH", "/api/simulation/config")})
+
+
+def agent_take_route(method: str, path: str, email: str, take_id: str) -> bool:
+    """Is this one of ``_AGENT_TAKE_ROUTES``, called by an agent account (registry ``kind: agent``, not disabled) that holds the ACTIVE take ``take_id`` (the
+    ``X-Take-Id`` of the request)?  No take, somebody else's take, a released take: False, and the route stays admin."""
+    if (method, path) not in _AGENT_TAKE_ROUTES or not take_id:
+        return False
+    ident = (email or "").strip().lower()
+    if not ident or not solve_exempt_account(ident):
+        return False
+    try:
+        from motor_ai_sim import takes as _tk
+        return any(t.get("holder") == ident and t.get("id") == take_id for t in _tk.active())
+    except Exception:                       # noqa: BLE001 - fail closed
+        return False
+
+
 def principal_is_admin(email: str) -> bool:
     """Is the account behind an MCP agent key an admin?  The same definition ``_is_admin_caller`` gives a web session (the
     unconfigured local backend is the admin too)."""
@@ -1183,6 +1204,10 @@ class RoleGateMiddleware(BaseHTTPMiddleware):
                 elif (need == "admin" and user is not None and agent_optimise_route(request.method, path)
                         and solve_exempt_account(str(user.get("email") or user.get("uid") or ""))):
                     need = "engineer"               # an agent account running an optimisation (owner 2026-11-29)
+                elif (need == "admin" and user is not None
+                        and agent_take_route(request.method, path, str(user.get("email") or user.get("uid") or ""),
+                                             (request.headers.get("x-take-id") or "").strip())):
+                    need = "engineer"               # an agent account loading its own take into its own workspace (owner 2026-12-02)
                 if need is not None:
                     role = user["role"] if user else "anon"
                     if _ROLE_RANK.get(role, -1) < _ROLE_RANK[need]:

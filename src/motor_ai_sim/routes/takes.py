@@ -155,7 +155,8 @@ def take_motor(req: TakeRequest, authorization: str = Header(default=None), _w: 
         raise _refuse(e)
     from motor_ai_sim import duty_results as _dr
     seeded = _dr.seed_take_ledger(t)                       # the holder's working copy of the stored results (his layer; everybody else keeps reading the catalogue)
-    files = _tk.seed_yaml_layer(t) if (_w.get("is_admin") and _w.get("user")) else 0      # ... and of the die files: an admin's saves would otherwise land in the shared die
+    # ... and of the die files: an admin's saves would otherwise land in the shared die, an agent account's in a workspace copy the take never sees
+    files = _tk.seed_yaml_layer(t) if ((_w.get("is_admin") and _w.get("user")) or _auth.solve_exempt_account(ident)) else 0
     live = None
     kept = req.load and state["kind"] == "same" and bool(state["edited"])
     if req.load and not kept:

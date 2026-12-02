@@ -225,6 +225,20 @@ def _in_scope(die: str, config: str) -> bool:
     return _SCOPE.get() == (die, config)
 
 
+_RELINK: contextvars.ContextVar = contextvars.ContextVar("production_relink_scope", default=None)
+
+
+@contextlib.contextmanager
+def relink_scope(die: str, config: str):
+    """Inside the move of a part's drawing / model LINK from an archived file to its current replacement document (owner 2026-12-02): the part's link may leave a
+    released file.  The released file itself, its bytes and its document row stay; only the part's pointer moves, and the revisions keep the file ids they released."""
+    token = _RELINK.set((die, config))
+    try:
+        yield
+    finally:
+        _RELINK.reset(token)
+
+
 _RENAME: contextvars.ContextVar = contextvars.ContextVar("production_rename_scope", default=None)
 
 
@@ -322,7 +336,7 @@ def _check_change(die: str, config: str, name: str, before: list, after: list) -
             n = now.get(p.get("id"))
             if n is None:
                 raise ReleasedFileError(label, rel[mine[0]], "removed")
-            if not _in_scope(die, config):
+            if not _in_scope(die, config) and _RELINK.get() != (die, config):
                 missing = [f for f in mine if f not in _part_file_ids(n)]
                 if missing:
                     raise ReleasedFileError(label, rel[missing[0]], "replaced or removed")

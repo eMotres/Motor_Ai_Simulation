@@ -948,6 +948,43 @@ def mark_stale_files(part: dict, stale: set) -> dict:
     return out
 
 
+def current_part_documents(part_id: Any, docs: Any, include_internal: bool = True) -> list:
+    """The current documents tagged with a part, oldest first: not archived, not replaced, no assembly-step picture, no invoice / order paper / certification file;
+    the factory (``include_internal`` False) gets the non-internal ones only."""
+    out = [d for d in (docs or []) if isinstance(d, dict) and str(d.get("part_id") or "") == str(part_id) and d.get("file_id") and not d.get("step_id")
+           and not is_stale_doc(d) and not d.get("kind") and not d.get("order_id") and not is_certification(d) and (include_internal or not d.get("internal"))]
+    return sorted(out, key=lambda d: str(d.get("uploaded_at") or ""))
+
+
+def _doc_ext(d: dict) -> str:
+    n = str(d.get("name") or "")
+    return n.rsplit(".", 1)[-1].lower() if "." in n else ""
+
+
+def replacement_file(part_id: Any, docs: Any, kind: str, include_internal: bool = True) -> Optional[dict]:
+    """THE source of a part's drawing (``kind`` ``pdf``) or model (``step``) when its own link is missing or stale: the newest current document of the part with
+    that extension.  ``None`` when there is none."""
+    exts = ("pdf",) if kind == "pdf" else ("step", "stp")
+    hits = sorted((d for d in current_part_documents(part_id, docs, include_internal) if _doc_ext(d) in exts), key=lambda d: (not d.get("internal"), str(d.get("uploaded_at") or "")))
+    return hits[-1] if hits else None        # a factory-visible file before an internal one (editors and the factory name the same file), then the newest
+
+
+def resolve_part_files(part: dict, docs: Any, stale: set, include_internal: bool = True) -> dict:
+    """The part as the pages read it: ``mark_stale_files`` plus, where the part's OWN link to a drawing (pdf) or to its model is missing or stale, the current
+    document of the part (``replacement_file``) as an entry marked ``from_document``.  Computed on every read, never stored."""
+    out = mark_stale_files(part, stale)
+    if not any(f.get("kind") == "pdf" and not f.get("stale") for f in out["drawing_files"]):
+        d = replacement_file(part.get("id"), docs, "pdf", include_internal)
+        if d is not None:
+            out["drawing_files"] = [*out["drawing_files"], {"file_id": str(d["file_id"]), "kind": "pdf", "name": str(d.get("name") or ""), "from_document": True}]
+    step = out.get("optional_step")
+    if not (isinstance(step, dict) and step.get("file_id") and not step.get("stale")):
+        d = replacement_file(part.get("id"), docs, "step", include_internal)
+        if d is not None:
+            out["optional_step"] = {"file_id": str(d["file_id"]), "name": str(d.get("name") or ""), "from_document": True}
+    return out
+
+
 def bilingual_has_text(c: Any) -> bool:
     """A change line with some text in some language."""
     return isinstance(c, dict) and any(str(c.get(k) or "").strip() for k in ("en", "zh"))

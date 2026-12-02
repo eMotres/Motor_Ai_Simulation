@@ -396,10 +396,11 @@ def request_access(request: Request, die: str, config: str):
 
 @router.get("/{die}/{config}/parts")
 def list_parts(request: Request, die: str, config: str):
-    require_member_with_full_view(request, die, config)
+    user, production = require_member_with_full_view(request, die, config)
     data = store.load_file(die, config, "parts.json")
-    stale = models.stale_file_ids((store.load_file(die, config, "documents.json") or {}).get("documents"))
-    return dict(data, parts=[models.mark_stale_files(p, stale) if isinstance(p, dict) else p for p in data.get("parts", [])])
+    docs = (store.load_file(die, config, "documents.json") or {}).get("documents", [])
+    stale, internal_ok = models.stale_file_ids(docs), _sees_internal(user, production)
+    return dict(data, parts=[models.resolve_part_files(p, docs, stale, internal_ok) if isinstance(p, dict) else p for p in data.get("parts", [])])
 
 
 @router.post("/{die}/{config}/parts")
@@ -1458,6 +1459,80 @@ def _sync_part_file_name(die: str, config: str, file_id: Any, name: str) -> None
     store.mutate_file(die, config, "parts.json", mut)
 
 
+def _relink_changes(parts: list, docs: list) -> list:
+    """What moving the parts' stale links to their current documents would change: ``[{part_id, what, from, to}]`` (``what`` = ``drawing`` | ``model``).  A link
+    is stale when its file is archived or replaced; the replacement is the newest current, factory-visible document of the part with that kind of file
+    (``models.replacement_file``).  No replacement: the link is left as it is."""
+    stale = models.stale_file_ids(docs)
+    out: list = []
+    for p in parts:
+        if not isinstance(p, dict):
+            continue
+        pid = str(p.get("id"))
+        have = {str(f.get("file_id")) for f in p.get("drawing_files") or [] if isinstance(f, dict)}
+        for f in p.get("drawing_files") or []:
+            if isinstance(f, dict) and f.get("kind") == "pdf" and str(f.get("file_id")) in stale:
+                rep = models.replacement_file(pid, docs, "pdf", include_internal=False)
+                if rep is not None:
+                    out.append({"part_id": pid, "what": "drawing", "from": f.get("name"), "to": rep.get("name"), "from_id": f.get("file_id"), "to_id": rep["file_id"], "have": str(rep["file_id"]) in have})
+        step = p.get("optional_step")
+        if isinstance(step, dict) and str(step.get("file_id")) in stale:
+            rep = models.replacement_file(pid, docs, "step", include_internal=False)
+            if rep is not None:
+                out.append({"part_id": pid, "what": "model", "from": step.get("name") or step.get("file_id"), "to": rep.get("name"), "from_id": step.get("file_id"), "to_id": rep["file_id"], "have": False})
+    return out
+
+
+def _relink_parts(die: str, config: str, apply: bool = True) -> list:
+    """Move the stale links of the parts (a drawing, the model) to the current replacement documents (owner 2026-12-02: after the old files are archived the
+    preview must show the new ones).  For a RELEASED file this moves the part's pointer only (``store.relink_scope``): the file, its bytes and its document row stay
+    and the revisions keep the file ids they released.  Returns what was (or would be) changed."""
+    docs = (store.load_file(die, config, "documents.json") or {}).get("documents", [])
+    changes = _relink_changes((store.load_file(die, config, "parts.json") or {}).get("parts", []), docs)
+    if not (apply and changes):
+        return changes
+    by = {(c["part_id"], c["what"], c["from_id"]): c for c in changes}
+
+    def mut(d):
+        for p in d.get("parts", []):
+            if not isinstance(p, dict):
+                continue
+            pid = str(p.get("id"))
+            files = []
+            for f in p.get("drawing_files") or []:
+                c = by.get((pid, "drawing", f.get("file_id"))) if isinstance(f, dict) else None
+                if c is None:
+                    files.append(f)
+                elif not c["have"]:
+                    files.append({**f, "file_id": c["to_id"], "name": c["to"]})
+                # else: the replacement is already linked - the stale link just goes
+            p["drawing_files"] = files
+            step = p.get("optional_step")
+            c = by.get((pid, "model", step.get("file_id"))) if isinstance(step, dict) else None
+            if c is not None:
+                p["optional_step"] = {"file_id": c["to_id"], "name": c["to"]}
+    with store.relink_scope(die, config):
+        store.mutate_file(die, config, "parts.json", mut)
+    return changes
+
+
+@router.post("/{die}/{config}/parts/relink")
+async def relink_parts(request: Request, die: str, config: str):
+    """Editors: move the drawing / model links of the parts that point at archived or replaced files to the part's current documents.  A dry run unless
+    ``{"apply": true}``.  Nothing is deleted; the old files stay in the Archive."""
+    user, _production = require_editor_with_full_view(request, die, config)
+    try:
+        body = await request.json()
+    except ValueError:
+        body = {}
+    apply = isinstance(body, dict) and body.get("apply") is True
+    changes = _relink_parts(die, config, apply)
+    if apply and changes:
+        _audit(_email(user), die, config, "update", "parts", "relink", {"changes": [{k: c[k] for k in ("part_id", "what", "from", "to")} for c in changes]})
+        _touch(die, config)
+    return {"applied": bool(apply and changes), "count": len(changes), "changes": [{k: c[k] for k in ("part_id", "what", "from", "to")} for c in changes]}
+
+
 _ARCHIVE_CLASS = {"pdf": "pdf", "step": "3d", "stp": "3d", "dxf": "dxf"}
 
 
@@ -1497,6 +1572,9 @@ async def archive_replaced_documents(request: Request, die: str, config: str):
         store.mutate_file(die, config, "documents.json", mut)
         for p in plan:
             _audit(_email(user), die, config, "update", "document", str(p["doc_id"]), {"archived": True, "reason": "older file, replaced by %s" % p["replaced_by"]})
+        relinked = _relink_parts(die, config)                   # a part that pointed at an archived file now points at its replacement
+        if relinked:
+            _audit(_email(user), die, config, "update", "parts", "relink", {"changes": [{k: c[k] for k in ("part_id", "what", "from", "to")} for c in relinked]})
         _touch(die, config)
     return {"applied": bool(apply and plan), "count": len(plan), "documents": plan}
 
@@ -1533,6 +1611,10 @@ async def archive_document(request: Request, die: str, config: str, doc_id: str)
     if not found:
         raise HTTPException(status_code=404, detail="Document not found")
     _audit(_email(user), die, config, "update", "document", doc_id, {"archived": not restore, "reason": reason})
+    if not restore:
+        relinked = _relink_parts(die, config)                   # a part that pointed at this file now points at its current replacement document
+        if relinked:
+            _audit(_email(user), die, config, "update", "parts", "relink", {"changes": [{k: c[k] for k in ("part_id", "what", "from", "to")} for c in relinked]})
     _touch(die, config)
     return found["doc"]
 
@@ -1827,11 +1909,12 @@ def _part_files(die: str, config: str, user: dict, production: dict, list_name: 
                 return
             found[fid] = {"file_id": fid, "name": nm or fid, "kind": kind}
 
-        for d in (models.mark_stale_files(part, sup_ids).get("drawing_files") or []):
+        rpart = models.resolve_part_files(part, docs, sup_ids, _sees_internal(user, production))       # one source: the part's own link, else its current document
+        for d in (rpart.get("drawing_files") or []):
             if isinstance(d, dict) and not d.get("stale"):      # the part's current drawings (archived / replaced ones are stale)
                 add(d.get("file_id"), d.get("name"), "pdf" if d.get("kind") == "pdf" else None)
-        step = part.get("optional_step")
-        if isinstance(step, dict):
+        step = rpart.get("optional_step")
+        if isinstance(step, dict) and not step.get("stale"):
             add(step.get("file_id"), step.get("name"), "step")
         for d in docs:
             if str(d.get("part_id") or "") == pid and not d.get("step_id"):
@@ -1996,13 +2079,14 @@ def _archive_candidates(die: str, config: str, user: dict, production: dict) -> 
         part_name_value = part.get("name")
         part_name = (str(part_name_value.get("en") or part_name_value.get("zh") or "")
                      if isinstance(part_name_value, dict) else str(part_name_value or ""))
-        for index, drawing in enumerate(models.mark_stale_files(part, superseded_ids).get("drawing_files", []) or [], 1):
+        rpart = models.resolve_part_files(part, docs, superseded_ids, can_see_internal)
+        for index, drawing in enumerate(rpart.get("drawing_files", []) or [], 1):
             if isinstance(drawing, dict) and not drawing.get("stale"):
                 suffix = ".pdf" if drawing.get("kind") == "pdf" else ".png"
                 fallback = "%s drawing %d%s" % (_zip_component(part_name, "Part"), index, suffix)
                 add(drawing.get("file_id"), drawing.get("name") or fallback, "drawings")
-        optional = part.get("optional_step")
-        if isinstance(optional, dict):
+        optional = rpart.get("optional_step")
+        if isinstance(optional, dict) and not optional.get("stale"):
             add(optional.get("file_id"), optional.get("name") or "%s optional step.step" % _zip_component(part_name, "Part"), "drawings")
     return list(candidates.values())
 

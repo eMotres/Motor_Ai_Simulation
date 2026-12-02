@@ -412,6 +412,9 @@
     "archiveReplaced": "归档已被替换的文件",
     "archiveNothing": "没有被现行文件替换的内部文件。",
     "archiveReplacedConfirm": "同一零件的现行文件已替换以下 {{count}} 个内部文件，将移入归档（不会删除）：",
+    "rename": "重命名",
+    "renameTip": "只更改文件名（及下载时的文件名），在所有显示该文件的位置同步更新。文件内容和扩展名不变。",
+    "renamePrompt": "新文件名（扩展名不变）：",
     "archiveTip": "把误传的文件移出列表。不会删除任何内容：文件保留，原因会被记录。",
     "archiveReason": "为什么要归档此文件？"
   },

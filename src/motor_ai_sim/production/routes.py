@@ -1471,8 +1471,8 @@ def _relink_changes(parts: list, docs: list) -> list:
         pid = str(p.get("id"))
         have = {str(f.get("file_id")) for f in p.get("drawing_files") or [] if isinstance(f, dict)}
         for f in p.get("drawing_files") or []:
-            if isinstance(f, dict) and f.get("kind") == "pdf" and str(f.get("file_id")) in stale:
-                rep = models.replacement_file(pid, docs, "pdf", include_internal=False)
+            if isinstance(f, dict) and str(f.get("file_id")) in stale:
+                rep = models.replacement_file(pid, docs, models.file_ext(f.get("name")) or ("pdf" if f.get("kind") == "pdf" else "png"), include_internal=False)
                 if rep is not None:
                     out.append({"part_id": pid, "what": "drawing", "from": f.get("name"), "to": rep.get("name"), "from_id": f.get("file_id"), "to_id": rep["file_id"], "have": str(rep["file_id"]) in have})
         step = p.get("optional_step")
@@ -1503,7 +1503,7 @@ def _relink_parts(die: str, config: str, apply: bool = True) -> list:
                 c = by.get((pid, "drawing", f.get("file_id"))) if isinstance(f, dict) else None
                 if c is None:
                     files.append(f)
-                elif not c["have"]:
+                elif not c["have"] and c["to_id"] not in {x.get("file_id") for x in files}:
                     files.append({**f, "file_id": c["to_id"], "name": c["to"]})
                 # else: the replacement is already linked - the stale link just goes
             p["drawing_files"] = files

@@ -151,13 +151,37 @@ def _covered_configs(take: dict, *docs: dict) -> List[str]:
     return sorted(out)
 
 
+#: Blocks of a stored row that hold bookkeeping or whole curves, not the numbers an owner reads
+_HEADLINE_SKIP = frozenset({"solver", "designation", "geometry_fingerprint", "history", "alt_carriers", "reference_sine", "fp2"})
+HEADLINE_MAX = 16
+
+
+def _scalars(d: dict, prefix: str, depth: int, out: Dict[str, Any]) -> None:
+    for k, v in d.items():
+        name = prefix + str(k)
+        if str(k) in _HEADLINE_SKIP or str(k).endswith("_at"):
+            continue
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            out[name] = v
+        elif isinstance(v, dict) and depth > 0:
+            _scalars(v, name + ".", depth - 1, out)
+
+
+def _rank(name: str) -> tuple:
+    low = name.lower()
+    hit = [i for i, w in enumerate(_HEADLINE_FIRST) if w in low]
+    return (min(hit) if hit else len(_HEADLINE_FIRST), name.count("."), name)
+
+
 def headline(entry: Any) -> Dict[str, Any]:
-    """The numbers an owner reads first from a stored result row (top-level scalars; the ones named torque / efficiency / ripple / loss ... first), at most 10."""
+    """The numbers an owner reads first from a stored result row: the scalars of the row and of its blocks (``em.torque_Nm``, ``point.rpm``, the temperatures of a
+    ``limited`` block ... two levels deep; a stored coupled row keeps its numbers in such blocks), torque / efficiency / ripple / loss / power / temperature first,
+    at most ``HEADLINE_MAX``.  Dotted names say which block."""
     if not isinstance(entry, dict):
         return {}
-    nums = {k: v for k, v in entry.items() if isinstance(v, (int, float)) and not isinstance(v, bool) and not str(k).endswith("_at")}
-    order = sorted(nums, key=lambda k: (0 if any(w in str(k).lower() for w in _HEADLINE_FIRST) else 1, str(k)))
-    return {k: nums[k] for k in order[:10]}
+    nums: Dict[str, Any] = {}
+    _scalars(entry, "", 2, nums)
+    return {k: nums[k] for k in sorted(nums, key=_rank)[:HEADLINE_MAX]}
 
 
 def results_diff(take: dict) -> List[dict]:

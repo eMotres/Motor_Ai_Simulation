@@ -26,7 +26,7 @@ import { downloadFile, fileObjectUrl, openFileInNewWindow, productionApi } from 
 import { DocPreview } from './FilePreview';
 import PartStepView from './PartStepView';
 import { CategoryField } from './BomCategories';
-import { canEditProcurement, currentPartStepId, currentPdfDrawings, fileNameIssues, extraCurrentFiles, DEFAULT_CURRENCY, displayText, formatMoney, formatReceiptTime, getStatusColor, makeBilingual, partFamilies } from '../helpers';
+import { canEditProcurement, currentPartStepId, currentPdfDrawings, partFileWarnings, DEFAULT_CURRENCY, displayText, formatMoney, formatReceiptTime, getStatusColor, makeBilingual, partFamilies } from '../helpers';
 import type {
   CategoriesData,
   CostRow,
@@ -741,8 +741,7 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
       </Typography>
 
       {ctx.canEdit && (() => {
-        const bad = fileNameIssues(part, documents);
-        const extra = extraCurrentFiles(part, documents);
+        const { issues: bad, extra } = partFileWarnings(part, allParts, documents);
         return bad.length || extra ? (
           <Alert severity="warning" data-testid="file-name-issues" sx={{ mb: 1, fontSize: 12 }}>
             {bad.map((i) => <Box key={i.code}>{t(`parts.nameCheck.${i.code}`, { files: i.files.join(', '), part: part.name.en || part.id })}</Box>)}

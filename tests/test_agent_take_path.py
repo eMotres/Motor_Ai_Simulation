@@ -1,0 +1,222 @@
+"""An agent account (agent1..4, registry ``kind: agent``, role engineer, never admin) goes the WHOLE way of a motor change under its own take, without the owner's
+account (owner 2026-12-02): take -> set -> report -> the owner's approval -> promote.  Over the real stack (key -> middleware -> route).  Generic fixtures only."""
+from __future__ import annotations
+
+import json
+
+import pytest
+import yaml
+from fastapi.testclient import TestClient
+
+from motor_ai_sim import duty_results as dr
+from motor_ai_sim import takes
+from motor_ai_sim import workspace as W
+
+DIE, CFG = "Generic Die 1", "L50"
+OWNER, AGENT, AGENT2, ENG = "owner@example.com", "agent7@example.com", "agent8@example.com", "engineer@example.com"
+GEO = {"stator_diameter": 100.0, "num_slots": 12, "num_poles": 14, "core_thickness": 6.5, "slot_height": 19.3, "air_gap": 1.0, "magnet_height": 5.0,
+       "rotor_house_height": 4.0, "tooth_width": 9.0, "slot_width": 7.74, "motor_length": 50}
+CAD = {"thermal_path": {"rotor_face_open_fraction": 0.4}, "A": {"card": "6001"}, "temp_c": 40.0}      # the CAD basis a caller without the NDA never keeps in a workspace
+DUTY = {"name": "rated", "mode": "motor", "current_arms": 55.0, "rpm": 2000.0, "gamma_deg": 0.0}
+GATED = (("PUT", "/api/geometry/load"), ("PATCH", "/api/materials"), ("PATCH", "/api/simulation/config"))
+
+
+@pytest.fixture()
+def stack(tmp_path, monkeypatch):
+    from motor_ai_sim import agent_keys as K, auth, users as U
+    from motor_ai_sim.api import app
+    from motor_ai_sim.routes import family
+    monkeypatch.setattr(U, "_USERS_FILE", tmp_path / "users.json")
+    monkeypatch.setenv("AUTH_SECRET", "test-secret-agent-take-path-1234")
+    monkeypatch.setenv(W.ENV_WORKSPACES_ROOT, str(tmp_path / "workspaces"))
+    monkeypatch.setenv(W.ENV_SHARED_ROOT, str(tmp_path / "shared"))
+    monkeypatch.delenv("MOTRES_TAKE_ENFORCE", raising=False)
+    monkeypatch.setattr(takes, "path", lambda: tmp_path / "takes.json")
+    monkeypatch.setattr(auth, "_ADMIN_EMAILS", {OWNER})
+    monkeypatch.setattr(auth, "AUTH_ENFORCE", False)
+    monkeypatch.setattr(family, "_live_parts", lambda: {})
+    monkeypatch.setattr(family, "_autolink_new_config", lambda *a, **k: None)
+    monkeypatch.setattr(family, "live_target_problems", lambda d, c: {"ok": True, "context": None, "diffs": []})
+    monkeypatch.setattr(family, "_require_die_access", lambda die, authorization, cfg=None, *a, **k: None)
+    U.create_user(OWNER, "password-owner", role="admin", name="Owner")
+    U.create_user(ENG, "password-eng", role="engineer", name="Engineer")
+    U.create_agent_user(AGENT, role="engineer")
+    U.create_agent_user(AGENT2, role="engineer")
+    d = tmp_path / "shared" / "dies" / DIE
+    d.mkdir(parents=True)
+    (d / "die.yaml").write_text(yaml.safe_dump({"name": DIE, "locked": False, "geometry": dict(GEO)}, sort_keys=False), encoding="utf-8")
+    (d / f"{CFG}.yaml").write_text(yaml.safe_dump({"name": CFG, "die": DIE, "role": "motor", "locked": False, "geometry_overrides": {"motor_length": 50}, "winding": {"connection": "4S"},
+                                                    "materials": {"magnet": "N52UH"}, "bearings": CAD,
+                                                    "duties": [{"name": "peak", "mode": "motor", "current_arms": 40.0, "rpm": 3000.0, "gamma_deg": 10.0}]}, sort_keys=False), encoding="utf-8")
+    (tmp_path / "shared" / ".duty_results.json").write_text(json.dumps({"version": dr.VERSION, "results": {DIE: {CFG: {"peak": {"coupled": {"computed_at": "2026-11-01T10:00:00", "torque_nm": 5.0, "efficiency_pct": 90.0}}}}}, "history": {}}), encoding="utf-8")
+    keys = {e: K.create_key(e, "agent take path test", scopes=["web_api"])[0] for e in (AGENT, AGENT2)}
+    c = TestClient(app)
+    c.shared = d
+    c.agent = lambda e=AGENT, **x: {"Authorization": "Bearer " + keys[e], **x}                        # noqa: E731
+    c.owner = lambda **x: {"Authorization": "Bearer " + U.issue_token(OWNER), **x}                      # noqa: E731
+    c.eng = lambda **x: {"Authorization": "Bearer " + U.issue_token(ENG), **x}                          # noqa: E731
+    c.bytes = lambda: {p.name: p.read_bytes() for p in sorted(d.glob("*.yaml"))}
+    return c
+
+
+def _take(c, who=None, **kw):
+    r = c.post("/api/take", json={"die": DIE, "config": CFG, "load": False, "purpose": "agent recompute", **kw}, headers=who or c.agent())
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def _gate_refused(r):
+    return r.status_code == 403 and isinstance(r.json(), dict) and r.json().get("required_role") == "admin"
+
+
+def _call(c, method, path, headers):
+    return c.request(method, path, headers=headers, json={"rpm": 1000.0} if path.endswith("/config") else {"geometry": {}, "winding": {}} if path.endswith("/load") else {"part": "magnet", "material": "N52UH"})
+
+
+# ── a) the three routes of the load, under the account's own take ───────────────────────────────────────────────────────────────────────────────────────────
+
+def test_an_agent_without_a_take_is_refused_on_the_three_routes(stack):
+    c = stack
+    for m, p in GATED:
+        assert _gate_refused(_call(c, m, p, c.agent())), (m, p)
+        assert _gate_refused(_call(c, m, p, c.agent(**{"X-Take-Id": "tk_unknown"}))), (m, p)         # a header naming nothing selects nothing
+
+
+def test_an_agent_under_its_own_take_passes_the_three_routes(stack):
+    c = stack
+    tid = _take(c)["take"]["id"]
+    for m, p in GATED:
+        assert not _gate_refused(_call(c, m, p, c.agent(**{"X-Take-Id": tid}))), (m, p)
+    r = _call(c, "PATCH", "/api/simulation/config", c.agent(**{"X-Take-Id": tid}))
+    assert r.status_code == 200, r.text
+
+
+def test_another_accounts_take_id_does_not_open_them(stack):
+    c = stack
+    other = _take(c, c.agent(AGENT2))["take"]["id"]                                                     # agent8 holds it; agent7 sends its id
+    for m, p in GATED:
+        assert _gate_refused(_call(c, m, p, c.agent(AGENT, **{"X-Take-Id": other}))), (m, p)
+    own = takes.create("Other Die", "A", "config", AGENT, "x", "x", "fp")
+    assert not _gate_refused(_call(c, "PATCH", "/api/simulation/config", c.agent(AGENT, **{"X-Take-Id": own["id"]})))      # control: the account's own id does
+
+
+def test_a_released_take_closes_them_again(stack):
+    c = stack
+    tid = _take(c)["take"]["id"]
+    assert c.delete(f"/api/take/{tid}", headers=c.agent()).status_code == 200
+    for m, p in GATED:
+        assert _gate_refused(_call(c, m, p, c.agent(**{"X-Take-Id": tid}))), (m, p)
+
+
+def test_a_plain_engineer_with_a_take_stays_closed_and_nothing_else_opens_for_the_agent(stack, monkeypatch):
+    from motor_ai_sim import auth
+    monkeypatch.setattr(auth, "AUTH_ENFORCE", True)                                                     # a session token meets the gate only while it is enforced (a key always does)
+    c = stack
+    t = takes.create("Another Die", "A", "config", ENG, "x", "x", "fp")
+    for m, p in GATED:
+        assert _gate_refused(_call(c, m, p, c.eng(**{"X-Take-Id": t["id"]}))), (m, p)                    # the exception is the agent accounts', not every engineer's
+    tid = _take(c)["take"]["id"]
+    h = c.agent(**{"X-Take-Id": tid})
+    assert _gate_refused(c.put("/api/geometry", json={}, headers=h))                                     # other routes of the same prefixes stay admin
+    assert _gate_refused(c.patch("/api/mesh/config", json={}, headers=h))
+    assert _gate_refused(c.post("/api/geometry/reset", json={}, headers=h))
+    assert _gate_refused(c.patch("/api/materials/global", json={}, headers=h)) or c.patch("/api/materials/global", json={}, headers=h).status_code in (404, 405)
+
+
+# ── b) the take layer of an agent account: files, duties, results ────────────────────────────────────────────────────────────────────────────────────────────
+
+def test_the_take_of_an_agent_seeds_the_die_files_into_its_layer(stack):
+    c = stack
+    body = _take(c)
+    assert body["layer"]["files_copied"] == 2 and body["layer"]["configurations_copied"] >= 1                 # die.yaml + the configuration; the stored results
+    assert sorted(p.name for p in (takes.dies_layer_dir(body["take"]["id"]) / DIE).glob("*.yaml")) == ["L50.yaml", "die.yaml"]
+
+
+def test_the_agents_duty_save_lands_in_its_layer_and_the_catalogue_stays_as_before(stack):
+    c = stack
+    before = c.bytes()
+    tid = _take(c)["take"]["id"]
+    mine = c.agent(**{"X-Take-Id": tid})
+    r = c.post("/api/family/duty", json={"die": DIE, "config": CFG, "duty": DUTY}, headers=mine)
+    assert r.status_code == 200, r.text
+    assert c.bytes() == before                                                                          # the shared die folder is byte-for-byte what it was
+    layer = yaml.safe_load((takes.dies_layer_dir(tid) / DIE / f"{CFG}.yaml").read_text(encoding="utf-8"))
+    assert [d["name"] for d in layer["duties"]] == ["peak", "rated"]
+    assert layer["bearings"] == CAD                                                                     # the CAD basis is NOT scrubbed out of the working copy that a promote writes back
+    # everybody else - another account, the same account without the id - reads the catalogue
+    assert '"rated"' not in json.dumps(c.get("/api/family/tree", headers=c.owner()).json())
+    assert '"rated"' not in json.dumps(c.get("/api/family/tree", headers=c.agent()).json())
+    assert '"rated"' in json.dumps(c.get("/api/family/tree", headers=mine).json())
+    # no workspace copy of the die was made on the side
+    assert not list((W.workspaces_root() or W.process_workspace().root).glob("*/dies/%s" % DIE))
+
+
+def test_the_agents_stored_result_goes_to_its_layer_and_the_report_sees_it(stack):
+    c = stack
+    tid = _take(c)["take"]["id"]
+    with W.use_workspace(W.workspace_for_identity(AGENT)), W.use_caller({"id": AGENT, "is_admin": False, "role": "engineer", "solve_exempt": True}):
+        tok = takes.set_request_take_id(tid)
+        try:
+            assert dr.record(DIE, CFG, "peak", "coupled", {"computed_at": "2026-12-02T10:00:00", "torque_nm": 5.5, "efficiency_pct": 92.0}) is True
+        finally:
+            takes.reset_request_take_id(tok)
+    shared = json.loads((c.shared.parent.parent / ".duty_results.json").read_text(encoding="utf-8"))
+    assert shared["results"][DIE][CFG]["peak"]["coupled"]["torque_nm"] == 5.0                            # the catalogue's row is untouched
+    rep = c.get(f"/api/take/{tid}/report", headers=c.agent()).json()
+    assert [r["after"]["torque_nm"] for r in rep["results"]] == [5.5] and rep["class"] == "recompute"
+
+
+def test_a_workspace_save_of_an_agent_without_a_take_is_still_scrubbed(stack):
+    c = stack
+    r = c.post("/api/family/duty", json={"die": DIE, "config": CFG, "duty": DUTY}, headers=c.agent())
+    assert r.status_code == 200, r.text                                                                 # as before: a copy in its own workspace, with no CAD basis
+    copies = list((W.workspaces_root()).glob("*/dies/%s/%s.yaml" % (DIE, CFG)))
+    assert len(copies) == 1 and "thermal_path" not in copies[0].read_text(encoding="utf-8")
+
+
+# ── c) approval and promote ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+def test_the_whole_way_take_set_report_approve_promote(stack):
+    c = stack
+    tid = _take(c)["take"]["id"]
+    mine = c.agent(**{"X-Take-Id": tid})
+    assert c.post("/api/family/duty", json={"die": DIE, "config": CFG, "duty": DUTY}, headers=mine).status_code == 200
+    rep = c.get(f"/api/take/{tid}/report", headers=mine).json()
+    assert rep["class"] == "design" and rep["needs_approval"] and not rep["approved"]
+    # the agent neither approves its own change nor saves it before the owner's yes
+    assert c.post(f"/api/take/{tid}/approve", json={"hash": rep["hash"]}, headers=mine).status_code == 403
+    r = c.post(f"/api/take/{tid}/promote", json={}, headers=mine)
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "approval_required"
+    # another account (even the owner) does not promote the agent's take: the holder only
+    r = c.post(f"/api/take/{tid}/promote", json={}, headers=c.owner())
+    assert r.status_code == 403 and r.json()["detail"]["code"] == "not_holder"
+    assert c.post(f"/api/take/{tid}/approve", json={"hash": rep["hash"]}, headers=c.owner()).status_code == 200
+    r = c.post(f"/api/take/{tid}/promote", json={}, headers=mine)
+    assert r.status_code == 200, r.text
+    saved = yaml.safe_load((c.shared / f"{CFG}.yaml").read_text(encoding="utf-8"))
+    assert [d["name"] for d in saved["duties"]] == ["peak", "rated"] and saved["bearings"] == CAD       # the catalogue now holds the change, CAD basis intact
+    assert not [t for t in takes.active() if t["id"] == tid]
+
+
+def test_an_approval_of_a_changed_list_does_not_carry_over_and_a_foreign_id_cannot_promote(stack):
+    c = stack
+    tid = _take(c)["take"]["id"]
+    mine = c.agent(**{"X-Take-Id": tid})
+    c.post("/api/family/duty", json={"die": DIE, "config": CFG, "duty": DUTY}, headers=mine)
+    rep = c.get(f"/api/take/{tid}/report", headers=mine).json()
+    assert c.post(f"/api/take/{tid}/approve", json={"hash": rep["hash"]}, headers=c.owner()).status_code == 200
+    c.post("/api/family/duty", json={"die": DIE, "config": CFG, "duty": {**DUTY, "name": "second"}}, headers=mine)     # the list changed after the yes
+    r = c.post(f"/api/take/{tid}/promote", json={}, headers=mine)
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "approval_required"
+    r = c.post(f"/api/take/{tid}/promote", json={}, headers=c.agent(AGENT2, **{"X-Take-Id": tid}))
+    assert r.status_code == 403 and r.json()["detail"]["code"] == "not_holder"
+
+
+def test_an_agent_write_with_another_accounts_take_id_does_not_reach_that_layer(stack):
+    c = stack
+    other = _take(c, c.agent(AGENT2))["take"]["id"]                                                      # agent8 holds the motor
+    before = c.bytes()
+    r = c.post("/api/family/duty", json={"die": DIE, "config": CFG, "duty": DUTY}, headers=c.agent(AGENT, **{"X-Take-Id": other}))
+    assert r.status_code == 200, r.text                                                                 # the id selects nothing: a copy in agent7's own workspace, as before
+    assert c.bytes() == before
+    assert "rated" not in (takes.dies_layer_dir(other) / DIE / f"{CFG}.yaml").read_text(encoding="utf-8")

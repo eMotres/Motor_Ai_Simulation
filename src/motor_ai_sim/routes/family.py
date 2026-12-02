@@ -1125,7 +1125,7 @@ def _save_yaml(p: Path, d: dict, history_note: Optional[str] = None) -> None:
             _in_ws = _classify_die_dir(p.parent)[0] == _WS.LAYER_WORKSPACE
         except Exception:                         # noqa: BLE001 — fail closed
             _in_ws = True
-        if _in_ws:
+        if _in_ws and not _in_take_layer(p):                # a take layer is the holder's working copy of the shared documents: scrubbing it would be promoted over the catalogue
             from motor_ai_sim import construction_privacy as _cp
             if not _cp.caller_may_keep_construction():
                 d = _cp.redact(d)

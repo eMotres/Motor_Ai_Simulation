@@ -173,13 +173,13 @@ def using_store(path: Optional[Path]):
 
 
 def _holder_take(_ws: Any = None) -> Optional[Dict[str, Any]]:
-    """The take this request works in, where its writes would otherwise land in the SHARED ledger (a verified admin, a flat install): the holder's results go to
-    his take layer (``takes.ledger_path``) and his readers see it on top of the catalogue.  A non-admin account already writes to its own workspace ledger - that
-    IS its layer.  ``None`` outside a request / without a take.  Never raises."""
+    """The take this request works in, where its writes would otherwise land in the SHARED ledger (a verified admin, a flat install) or in a workspace ledger the
+    take never sees (an agent account): the holder's results go to his take layer (``takes.ledger_path``) and his readers see it on top of the catalogue.  Any other
+    non-admin account already writes to its own workspace ledger - that IS its layer.  ``None`` outside a request / without a take.  Never raises."""
     try:
         if _ws is None:
             from motor_ai_sim import workspace as _ws
-        if not (_ws.is_verified_admin_request() or not _ws.layering()):
+        if not (_ws.uses_take_layer() or not _ws.layering()):
             return None
         from motor_ai_sim import takes as _tk
         return _tk.take_of_request()
@@ -249,7 +249,7 @@ def _store_write_lock():
     with _STORE_LOCK:
         try:
             from motor_ai_sim import workspace as _ws
-            shared_admin = _ws.is_verified_admin_request() or _FORCED_STORE.get() is not None
+            shared_admin = _ws.is_verified_admin_request() or _FORCED_STORE.get() is not None or _holder_take(_ws) is not None
         except Exception:                                   # noqa: BLE001
             shared_admin = False
         if not shared_admin:

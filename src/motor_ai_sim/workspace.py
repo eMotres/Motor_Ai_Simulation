@@ -1009,12 +1009,13 @@ def layers(prefer_shared: Optional[bool] = None) -> list:
 def take_dies_dir() -> Optional[Path]:
     """The ``dies/`` folder of the TAKE LAYER this request works in (owner 2026-11-30: until the save, the catalogue looks as before the take), or ``None``.
 
-    Only a verified admin's request has one (its writes would otherwise land in the shared catalogue; a non-admin account's own workspace already IS its layer),
+    Only a verified admin's request and an agent account's have one (an administrator's writes would otherwise land in the shared catalogue; an agent account's in a
+    workspace copy the take never sees; any other non-admin account's own workspace already IS its layer),
     only when the request names an ACTIVE take of its own account by ``X-Take-Id`` (``takes.take_of_request``), and only once the take has been seeded
     (``takes.seed_yaml_layer``).  It holds the die folder(s) the take covers - the YAML documents, not the stored runs - and is classified as a workspace layer, so
     every reader that already reads ``layers()`` sees the holder's copy first.  Never raises."""
     try:
-        if not (layering() and is_verified_admin_request()):
+        if not (layering() and uses_take_layer()):
             return None
         from motor_ai_sim import takes as _tk
         t = _tk.take_of_request()
@@ -1270,6 +1271,30 @@ def is_verified_admin_request() -> bool:
         return False
     return bool(ident and ident not in (ADMIN_OWNER, ANON_OWNER)
                 and who.get("is_admin"))
+
+
+def is_agent_request() -> bool:
+    """True for a verified MOTRES agent account (registry ``kind: agent``; ``auth.caller_identity`` marks it ``solve_exempt``) in the current request context.
+
+    An agent account is never an admin, yet it goes the whole way of a motor change under its own take (owner 2026-12-02): its take layer is a working copy
+    like an administrator's, and the shared catalogue is still written only by the promote of the take."""
+    if not layering():
+        return False
+    who = _CALLER.get()
+    if not isinstance(who, dict) or who.get("is_admin") or not who.get("solve_exempt"):
+        return False
+    try:
+        from motor_ai_sim.auth import ADMIN_OWNER, ANON_OWNER
+    except Exception:  # noqa: BLE001 - fail closed
+        return False
+    ident = str(who.get("id") or "").strip()
+    return bool(ident and ident not in (ADMIN_OWNER, ANON_OWNER))
+
+
+def uses_take_layer() -> bool:
+    """May this request work in a take layer (``X-Take-Id``)?  A verified administrator and an agent account: their saves would otherwise land in the shared
+    catalogue (an administrator) or in a private workspace copy that the take, its report and its promote never see (an agent account)."""
+    return is_verified_admin_request() or is_agent_request()
 
 
 def is_admin(identity=None) -> bool:

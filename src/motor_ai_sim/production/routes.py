@@ -1787,7 +1787,7 @@ def _part_files(die: str, config: str, user: dict, production: dict, list_name: 
             found[fid] = {"file_id": fid, "name": nm or fid, "kind": kind}
 
         for d in (models.mark_stale_files(part, sup_ids).get("drawing_files") or []):
-            if isinstance(d, dict) and not d.get("stale"):      # the last current drawing of each kind
+            if isinstance(d, dict) and not d.get("stale"):      # the part's current drawings (archived / replaced ones are stale)
                 add(d.get("file_id"), d.get("name"), "pdf" if d.get("kind") == "pdf" else None)
         step = part.get("optional_step")
         if isinstance(step, dict):

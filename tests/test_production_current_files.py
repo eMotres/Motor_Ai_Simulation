@@ -73,16 +73,16 @@ def test_the_archive_is_for_editors_and_the_factory_never_sees_it(team):
     assert c.get(f"{URL}/documents?view=archive", headers=who(team)["stranger"]).status_code == 404
 
 
-def test_a_part_shows_one_drawing_and_one_model(team):
+def test_only_archived_or_replaced_files_are_stale_nothing_is_hidden_by_order(team):
     _seed()
-    _set_part("pt_shaft", drawing_files=[{"file_id": "f_old_pdf", "kind": "pdf", "name": "shaft_revB.pdf"}, {"file_id": "f_arch_pdf", "kind": "pdf", "name": "a.pdf"},
-                                         {"file_id": "f_cur_pdf", "kind": "pdf", "name": "c.pdf"}], optional_step={"file_id": "f_arch_pdf"})
+    _set_part("pt_shaft", drawing_files=[{"file_id": "f_cur_pdf", "kind": "pdf", "name": "drawing.pdf"}, {"file_id": "f_old_pdf", "kind": "png", "name": "calc_q1.png"},
+                                         {"file_id": "f_arch_pdf", "kind": "pdf", "name": "old.pdf"}], optional_step={"file_id": "f_arch_pdf"})
     for who_ in ("owner", "oem"):
         parts = {p["id"]: p for p in team["client"].get(f"{URL}/parts", headers=who(team)[who_]).json()["parts"]}
         shaft = parts["pt_shaft"]
-        assert [f["file_id"] for f in shaft["drawing_files"] if not f.get("stale")] == ["f_cur_pdf"], who_      # the last non-archived pdf only
+        assert {f["file_id"]: bool(f.get("stale")) for f in shaft["drawing_files"]} == {"f_cur_pdf": False, "f_old_pdf": False, "f_arch_pdf": True}, who_   # the drawing AND the calculation picture stay
         assert shaft["optional_step"]["stale"] is True                                                       # its model file is archived
-        assert "stale" not in parts["pt_cover"].get("optional_step", {})
+        assert "stale" not in (parts["pt_cover"].get("optional_step") or {})
 
 
 def test_the_factory_file_names_and_the_package_carry_current_files_only(team):
@@ -122,7 +122,7 @@ def test_models_stale_rules():
     assert not models.is_stale_doc({"status": "superseded", "step_id": "s1"}) and models.is_stale_doc({"archived": True, "step_id": "s1"})
     p = {"drawing_files": [{"file_id": "a", "kind": "pdf"}, {"file_id": "b", "kind": "pdf"}, {"file_id": "c", "kind": "png"}], "optional_step": {"file_id": "s"}}
     m = models.mark_stale_files(p, set())
-    assert [bool(f.get("stale")) for f in m["drawing_files"]] == [True, False, False] and "stale" not in m["optional_step"]
+    assert [bool(f.get("stale")) for f in m["drawing_files"]] == [False, False, False] and "stale" not in m["optional_step"]
     assert p["drawing_files"][0].get("stale") is None                                                       # the stored part is not changed
     m = models.mark_stale_files(p, {"b", "s"})
     assert [bool(f.get("stale")) for f in m["drawing_files"]] == [False, True, False] and m["optional_step"]["stale"] is True

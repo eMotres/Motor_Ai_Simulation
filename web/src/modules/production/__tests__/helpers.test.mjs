@@ -700,7 +700,17 @@ t('the file-name standard Part_Motor_kind_rev.ext: a warning, never a rename', (
   assert.deepEqual(codes(part({ name: { en: 'Rotor holder1' }, optional_step: { file_id: 's2', name: 'other.step' } }), []), ['part', 'kind', 'pair']);
 });
 
-t('a stale drawing or model is not current: one drawing, one model', () => {
+t('more than one current drawing or model is a warning; a drawing plus a calculation picture hides nothing', () => {
+  const part = (extra = {}) => ({ id: 'p1', drawing_files: [{ file_id: 'a', kind: 'pdf', name: 'a.pdf' }, { file_id: 'q', kind: 'png', name: 'fem_q1.png' }], optional_step: null, ...extra });
+  const doc = (file_id, name, extra = {}) => ({ file_id, name, part_id: 'p1', ...extra });
+  assert.equal(H.extraCurrentFiles(part(), []), null);                                                         // one pdf and a png: fine
+  assert.deepEqual(H.extraCurrentFiles(part(), [doc('b', 'b.pdf')]), { drawings: ['a.pdf', 'b.pdf'], models: [] });
+  assert.equal(H.extraCurrentFiles(part(), [doc('b', 'calc.pdf', { topic: 'tests' })]), null);                 // another document by topic
+  assert.equal(H.extraCurrentFiles(part(), [doc('b', 'b.pdf', { status: 'superseded' }), doc('c', 'c.pdf', { internal: true })]), null);
+  assert.deepEqual(H.extraCurrentFiles(part(), [doc('s1', 'x.step'), doc('s2', 'y.stp')]), { drawings: [], models: ['x.step', 'y.stp'] });
+});
+
+t('a stale drawing or model is not current', () => {
   const pdfs = [{ file_id: 'a', kind: 'pdf', name: 'a.pdf', stale: true }, { file_id: 'b', kind: 'pdf', name: 'b.pdf' }];
   assert.deepEqual(H.currentPdfDrawings(pdfs, []).map((d) => d.file_id), ['b']);
   assert.equal(H.currentPartStepId({ optional_step: { file_id: 's', stale: true } }, []), null);

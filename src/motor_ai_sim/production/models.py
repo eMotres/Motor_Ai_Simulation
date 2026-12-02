@@ -937,16 +937,11 @@ def stale_file_ids(docs: Any) -> set:
 
 
 def mark_stale_files(part: dict, stale: set) -> dict:
-    """The part as the pages read it: every ``drawing_files`` entry and the ``optional_step`` carry ``stale: true`` when the file is archived / superseded, and of
-    the rest only the LAST drawing of each kind (pdf, png) is current - one drawing, one model (owner 2026-12-02).  Computed on every read, never stored."""
+    """The part as the pages read it: every ``drawing_files`` entry and the ``optional_step`` carry ``stale: true`` when the file is archived or replaced - and
+    ONLY then.  Nothing is hidden by order or by kind: a second picture of a part may be a calculation, not an older drawing (the editor's card warns when a part
+    has more than one current drawing or model).  Computed on every read, never stored."""
     out = dict(part)
-    files = [dict(f) for f in part.get("drawing_files") or [] if isinstance(f, dict)]
-    for kind in ("pdf", "png"):
-        live = [f for f in files if f.get("kind") == kind and str(f.get("file_id")) not in stale]
-        for f in files:
-            if f.get("kind") == kind and (str(f.get("file_id")) in stale or (live and f is not live[-1])):
-                f["stale"] = True
-    out["drawing_files"] = files
+    out["drawing_files"] = [({**f, "stale": True} if str(f.get("file_id")) in stale else dict(f)) for f in part.get("drawing_files") or [] if isinstance(f, dict)]
     step = part.get("optional_step")
     if isinstance(step, dict) and str(step.get("file_id")) in stale:
         out["optional_step"] = {**step, "stale": True}

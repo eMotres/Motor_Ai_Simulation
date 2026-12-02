@@ -133,6 +133,10 @@
     "noDrawings": "No drawing attached.",
     "download": "Download",
     "partStep": "Part STEP",
+    "extraCurrent": {
+      "drawings": "More than one current drawing (PDF): {{files}}. Keep one; archive the rest or file them as another document (topic).",
+      "models": "More than one current 3D model (STEP): {{files}}. Keep one; archive the rest."
+    },
     "nameCheck": {
       "part": "File names start with the part name \"{{part}}\" (spaces as underscores): {{files}}. Nothing was renamed.",
       "kind": "File name = Part_Motor_kind_rev.ext, kind 3d (step), drawing (pdf), flat (dxf) or nesting (dxf, png), and it must fit the extension: {{files}}.",

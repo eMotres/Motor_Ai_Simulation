@@ -132,6 +132,10 @@
     "drawings": "图纸",
     "noDrawings": "未附图纸。",
     "download": "下载",
+    "extraCurrent": {
+      "drawings": "该零件有多份现行图纸（PDF）：{{files}}。请只保留一份；其余归档，或归为其他文档（主题）。",
+      "models": "该零件有多个现行 3D 模型（STEP）：{{files}}。请只保留一个，其余归档。"
+    },
     "nameCheck": {
       "part": "文件名必须以零件名“{{part}}”开头（空格改为下划线）：{{files}}。未自动改名。",
       "kind": "文件名 = 零件_电机_类型_版本.扩展名；类型为 3d (step)、drawing (pdf)、flat (dxf) 或 nesting (dxf, png)，且必须与扩展名一致：{{files}}。",

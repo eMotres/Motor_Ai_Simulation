@@ -961,27 +961,53 @@ def _doc_ext(d: dict) -> str:
     return n.rsplit(".", 1)[-1].lower() if "." in n else ""
 
 
+def file_ext(name: Any) -> str:
+    """The lower-case extension of a file name, no dot (``""`` when there is none)."""
+    n = str(name or "")
+    return n.rsplit(".", 1)[-1].lower() if "." in n else ""
+
+
+_EXT_ALIASES = {"stp": "step"}
+
+
 def replacement_file(part_id: Any, docs: Any, kind: str, include_internal: bool = True) -> Optional[dict]:
-    """THE source of a part's drawing (``kind`` ``pdf``) or model (``step``) when its own link is missing or stale: the newest current document of the part with
-    that extension.  ``None`` when there is none."""
-    exts = ("pdf",) if kind == "pdf" else ("step", "stp")
-    hits = sorted((d for d in current_part_documents(part_id, docs, include_internal) if _doc_ext(d) in exts), key=lambda d: (not d.get("internal"), str(d.get("uploaded_at") or "")))
+    """THE source of a part's file when its own link is missing or stale: the newest current document of the part with the same extension.  ``kind`` is
+    ``pdf`` or ``step`` (``stp`` too), or any other extension (``dxf``, ``png`` ...).  ``None`` when there is none."""
+    want = _EXT_ALIASES.get(str(kind).lower(), str(kind).lower())
+    hits = sorted((d for d in current_part_documents(part_id, docs, include_internal) if _EXT_ALIASES.get(_doc_ext(d), _doc_ext(d)) == want),
+                  key=lambda d: (not d.get("internal"), str(d.get("uploaded_at") or "")))
     return hits[-1] if hits else None        # a factory-visible file before an internal one (editors and the factory name the same file), then the newest
 
 
 def resolve_part_files(part: dict, docs: Any, stale: set, include_internal: bool = True) -> dict:
-    """The part as the pages read it: ``mark_stale_files`` plus, where the part's OWN link to a drawing (pdf) or to its model is missing or stale, the current
-    document of the part (``replacement_file``) as an entry marked ``from_document``.  Computed on every read, never stored."""
+    """The part as the pages read it: ``mark_stale_files`` plus, where the part's OWN link to a drawing file or to its model is missing or stale, the current
+    document of the part with the same extension (``replacement_file``) as an entry marked ``from_document``.  A stale ``drawing_files`` entry of any kind
+    (pdf, dxf, png ...) is replaced this way; a pdf drawing is also added when the part has none.  The factory (``include_internal`` False) never gets a stale
+    link nor an internal document.  Computed on every read, never stored."""
     out = mark_stale_files(part, stale)
-    if not any(f.get("kind") == "pdf" and not f.get("stale") for f in out["drawing_files"]):
+    files, have = [], {str(f.get("file_id")) for f in out["drawing_files"]}
+    for f in out["drawing_files"]:
+        if not f.get("stale"):
+            files.append(f)
+            continue
+        d = replacement_file(part.get("id"), docs, file_ext(f.get("name")) or ("pdf" if f.get("kind") == "pdf" else "png"), include_internal)
+        if d is not None and str(d["file_id"]) not in have:
+            have.add(str(d["file_id"]))
+            files.append({"file_id": str(d["file_id"]), "kind": f.get("kind") or "png", "name": str(d.get("name") or ""), "from_document": True})
+        if include_internal:
+            files.append(f)                 # an editor still sees the stale link (flagged); the factory never does
+    out["drawing_files"] = files
+    if not any(f.get("kind") == "pdf" and not f.get("stale") for f in files):
         d = replacement_file(part.get("id"), docs, "pdf", include_internal)
-        if d is not None:
-            out["drawing_files"] = [*out["drawing_files"], {"file_id": str(d["file_id"]), "kind": "pdf", "name": str(d.get("name") or ""), "from_document": True}]
+        if d is not None and str(d["file_id"]) not in have:
+            out["drawing_files"] = [*files, {"file_id": str(d["file_id"]), "kind": "pdf", "name": str(d.get("name") or ""), "from_document": True}]
     step = out.get("optional_step")
     if not (isinstance(step, dict) and step.get("file_id") and not step.get("stale")):
         d = replacement_file(part.get("id"), docs, "step", include_internal)
         if d is not None:
             out["optional_step"] = {"file_id": str(d["file_id"]), "name": str(d.get("name") or ""), "from_document": True}
+        elif not include_internal and isinstance(step, dict):
+            out["optional_step"] = None
     return out
 
 

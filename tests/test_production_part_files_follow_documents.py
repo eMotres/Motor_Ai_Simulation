@@ -67,7 +67,7 @@ def test_the_factory_is_never_pointed_at_an_internal_document(team):
     store.mutate_file(DIE, CONFIG, "documents.json", lambda d: [x.update(internal=True) for x in d["documents"] if x["id"] in ("d_new_pdf", "d_new_stp")] and None)
     store.mutate_file(DIE, CONFIG, "documents.json", lambda d: [x.update(archived=True) for x in d["documents"] if x["id"] in ("d_old_pdf", "d_old_stp")] and None)
     s = _shaft(team, "oem")
-    assert not [f for f in s["drawing_files"] if not f.get("stale")] and s["optional_step"]["file_id"] == OLD_STP and s["optional_step"].get("stale")
+    assert s["drawing_files"] == [] and s["optional_step"] is None                      # nothing current it may see; the stale links are not shown to it at all
     assert [f["file_id"] for f in _shaft(team, "owner")["drawing_files"] if not f.get("stale")] == [NEW_PDF]      # the editor still sees it
 
 

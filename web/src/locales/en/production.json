@@ -133,7 +133,12 @@
     "noDrawings": "No drawing attached.",
     "download": "Download",
     "partStep": "Part STEP",
-    "nameMismatch": "The drawing and the STEP of this part must have the same file name. No partner for: PDF {{pdf}}; STEP {{step}}. Nothing was renamed.",
+    "nameCheck": {
+      "part": "File names start with the part name \"{{part}}\" (spaces as underscores): {{files}}. Nothing was renamed.",
+      "kind": "File name = Part_Motor_kind_rev.ext, kind 3d (step), drawing (pdf), flat (dxf) or nesting (dxf, png), and it must fit the extension: {{files}}.",
+      "motor": "The motor part of the file names differs between the files of this part: {{files}}.",
+      "pair": "The PDF and the STEP must agree on part, motor and revision (only the kind differs): {{files}}."
+    },
     "deleteConfirm": "Delete this part?",
     "writeLang": "Write in",
     "linkedDocs": "Linked documents",

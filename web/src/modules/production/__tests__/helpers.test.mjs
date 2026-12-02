@@ -679,15 +679,23 @@ test('calcCostSummary: the assembly cost is one line per motor, times the quanti
   assert.deepEqual(eur.by_currency.map((x) => x.currency), ['CNY', 'EUR']);        // never added across currencies
 });
 
-t('drawing and STEP of one part must share a base name: a warning, never a rename', () => {
-  const part = (extra = {}) => ({ id: 'p1', drawing_files: [{ file_id: 'f1', kind: 'pdf', name: 'Shaft_40_v2.pdf' }], optional_step: null, ...extra });
+t('the file-name standard Part_Motor_kind_rev.ext: a warning, never a rename', () => {
+  const part = (extra = {}) => ({ id: 'p1', name: { en: 'Rotor holder1' }, drawing_files: [{ file_id: 'f1', kind: 'pdf', name: 'Rotor_holder1_CILN28_200_65_drawing_revC.pdf' }], optional_step: null, ...extra });
   const doc = (file_id, name, extra = {}) => ({ file_id, name, part_id: 'p1', ...extra });
-  assert.equal(H.fileStem('dir/Shaft_40_v1.3.PDF'), 'shaft_40');
-  assert.equal(H.pdfStepMismatch(part(), []), null);                                                      // no STEP: nothing to compare
-  assert.equal(H.pdfStepMismatch(part(), [doc('s1', 'shaft_40_v3.step')]), null);                         // same stem, other version and extension
-  assert.deepEqual(H.pdfStepMismatch(part(), [doc('s1', 'shaft_41.stp')]), { pdf: ['Shaft_40_v2.pdf'], step: ['shaft_41.stp'] });
-  assert.deepEqual(H.pdfStepMismatch(part({ optional_step: { file_id: 's2', name: 'other.step' } }), []), { pdf: ['Shaft_40_v2.pdf'], step: ['other.step'] });
-  assert.equal(H.pdfStepMismatch(part({ optional_step: { file_id: 's2' } }), []), null);                  // a STEP with no known name is not compared
-  assert.equal(H.pdfStepMismatch(part(), [doc('s1', 'shaft_41.stp', { status: 'superseded' })]), null);   // the superseded is left out
-  assert.equal(H.pdfStepMismatch(part(), [doc('s1', 'shaft_41.stp', { part_id: 'p2' })]), null);          // another part's file
+  const codes = (p, d) => H.fileNameIssues(p, d).map((i) => i.code);
+  assert.deepEqual(H.parseFileName('Core_CILN28_200_65_flat_revC.dxf'), { name: 'Core_CILN28_200_65_flat_revC.dxf', ext: 'dxf', base: 'Core_CILN28_200_65_flat_revC', kind: 'flat', rev: 'revC', head: 'Core_CILN28_200_65' });
+  assert.equal(H.parseFileName('Bolt_M3_CILN28_200_65_3d.step').rev, null);                               // a bought part may have no revision
+  assert.deepEqual(H.fileNameIssues(part(), []), []);
+  assert.deepEqual(H.fileNameIssues(part(), [doc('s1', 'Rotor_holder1_CILN28_200_65_3d_revC.step')]), []);   // kind differs, the rest agrees
+  assert.deepEqual(codes(part(), [doc('s1', 'Rotor_holder1_CILN28_200_65_3d_revB.step')]), ['pair']);        // another revision
+  assert.deepEqual(codes(part(), [doc('s1', 'Rotor_holder2_CILN28_200_65_3d_revC.step')]), ['part', 'pair']);  // not the BOM name
+  assert.deepEqual(codes(part(), [doc('s1', 'Rotor_holder1_CILN28_200_65_drawing_revC.step')]), ['kind']);   // kind does not fit the extension
+  assert.deepEqual(codes(part(), [doc('s1', 'rotor_holder1_CILN28_200_65_3d_revC.step')]), ['part', 'pair']); // letter for letter
+  assert.deepEqual(codes(part(), [doc('s1', 'Rotor_holder1_old.step')]), ['kind', 'pair']);                 // no kind in the name
+  assert.deepEqual(codes(part(), [doc('s1', 'Rotor_holder1_CILN28_150_35_3d_revC.step')]), ['motor', 'pair']);  // the middle part differs
+  assert.deepEqual(H.fileNameIssues(part(), [doc('s1', 'junk.step', { internal: true })]), []);              // hidden from the factory: not checked
+  assert.deepEqual(H.fileNameIssues(part(), [doc('s1', 'junk.step', { status: 'superseded' })]), []);       // superseded: not checked
+  assert.deepEqual(H.fileNameIssues(part(), [doc('s1', 'junk.step', { part_id: 'p2' })]), []);              // another part's file
+  assert.deepEqual(H.fileNameIssues(part({ optional_step: { file_id: 's2' } }), []), []);                    // a STEP with no known name
+  assert.deepEqual(codes(part({ name: { en: 'Rotor holder1' }, optional_step: { file_id: 's2', name: 'other.step' } }), []), ['part', 'kind', 'pair']);
 });

@@ -412,6 +412,9 @@
     "archiveReplaced": "Archive replaced files",
     "archiveNothing": "No internal file is replaced by a current one.",
     "archiveReplacedConfirm": "{{count}} internal files that a current file of the same part replaces go to the archive (nothing is deleted):",
+    "rename": "Rename",
+    "renameTip": "Changes only the name of the file (and the name it downloads with), here and wherever it is shown. The file itself and its extension stay.",
+    "renamePrompt": "New file name (the extension stays):",
     "archiveTip": "Takes a wrongly uploaded document out of the lists. Nothing is deleted: the file stays, the reason is kept.",
     "archiveReason": "Why is this document archived?"
   },

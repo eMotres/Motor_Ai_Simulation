@@ -225,6 +225,19 @@ def _in_scope(die: str, config: str) -> bool:
     return _SCOPE.get() == (die, config)
 
 
+_RENAME: contextvars.ContextVar = contextvars.ContextVar("production_rename_scope", default=None)
+
+
+@contextlib.contextmanager
+def rename_scope(die: str, config: str):
+    """Inside an editor's rename of a document (owner 2026-12-02): the NAME of a released file may change - its file id and its bytes stay protected."""
+    token = _RENAME.set((die, config))
+    try:
+        yield
+    finally:
+        _RENAME.reset(token)
+
+
 def _ext(name: Any) -> str:
     return PurePosixPath(str(name or "").replace(chr(92), "/")).suffix.lstrip(".").lower()
 
@@ -294,7 +307,7 @@ def _check_change(die: str, config: str, name: str, before: list, after: list) -
                 raise ReleasedFileError(str(d.get("name")), rev, "removed")
             if n.get("file_id") != d.get("file_id"):
                 raise ReleasedFileError(str(d.get("name")), rev, "replaced")
-            if n.get("name") != d.get("name"):
+            if n.get("name") != d.get("name") and _RENAME.get() != (die, config):
                 raise ReleasedFileError(str(d.get("name")), rev, "renamed")
             archived = (n.get("status") == "superseded" and d.get("status") != "superseded") or (n.get("archived_at") and not d.get("archived_at"))
             if archived and not _in_scope(die, config):

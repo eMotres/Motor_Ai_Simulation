@@ -323,6 +323,13 @@ const DocumentsPanel: React.FC<{
                     <TableCell align="right">
                       {d.kind === 'invoice' && <Chip size="small" label={t('docs.invoiceChip')} title={t('docs.invoiceChipTip')} data-testid="doc-invoice" sx={{ mr: 0.5, height: 18, fontSize: 10 }} />}
                       {ctx.canEdit && (
+                        <Button size="small" data-testid="doc-rename" title={t('docs.renameTip')} sx={{ textTransform: 'none', fontSize: 11 }}
+                          onClick={() => { const next = window.prompt(t('docs.renamePrompt'), d.name); if (next && next.trim() && next.trim() !== d.name) void productionApi.updateDocument(ctx.die, ctx.config, d.id, { name: next.trim() })
+                            .then(() => ctx.reload()).catch((e) => setErr(t('failed', { reason: String(e) }))); }}>
+                          {t('docs.rename')}
+                        </Button>
+                      )}
+                      {ctx.canEdit && (
                         <Button size="small" data-testid="doc-archive" title={t('docs.archiveTip')} sx={{ textTransform: 'none', fontSize: 11 }}
                           onClick={() => { const reason = window.prompt(t('docs.archiveReason'), ''); if (reason && reason.trim().length >= 3) void productionApi.archiveDocument(ctx.die, ctx.config, d.id, { reason: reason.trim() })
                             .then(() => ctx.reload()).catch((e) => setErr(t('failed', { reason: String(e) }))); }}>

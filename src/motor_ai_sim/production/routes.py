@@ -1357,8 +1357,9 @@ async def patch_document(request: Request, die: str, config: str, doc_id: str):
     :data:`models.DOCUMENT_TOPICS`, or ``null`` to go back to the derived topic) files it under a topic of the Documents tab."""
     user, _production = require_editor_with_full_view(request, die, config)
     body = await request.json()
-    if not isinstance(body, dict) or not any(k in body for k in ("internal", "section", "group", "cert_status", "topic", "kind")):
-        raise HTTPException(status_code=400, detail="internal, section, group, cert_status, topic or kind expected")
+    if not isinstance(body, dict) or not any(k in body for k in ("internal", "section", "group", "cert_status", "topic", "kind", "name")):
+        raise HTTPException(status_code=400, detail="name, internal, section, group, cert_status, topic or kind expected")
+    new_name = _clean_file_name(body["name"]) if "name" in body else None
     if body.get("kind") not in (None, "invoice"):                                          # null takes the invoice mark off
         raise HTTPException(status_code=422, detail="kind: 'invoice' or null expected")
     if "topic" in body and body["topic"] is not None and body["topic"] not in models.DOCUMENT_TOPICS:     # null clears; "" is refused
@@ -1375,6 +1376,13 @@ async def patch_document(request: Request, die: str, config: str, doc_id: str):
         for doc in d.get("documents", []):
             if doc.get("id") != doc_id:
                 continue
+            if new_name is not None and new_name != doc.get("name"):
+                old = str(doc.get("name") or "")
+                if PurePosixPath(new_name.lower()).suffix != PurePosixPath(old.lower()).suffix:
+                    raise HTTPException(status_code=422, detail={"code": "extension_changed", "message": "name: the extension stays '%s' - only the name changes." % (PurePosixPath(old).suffix or "(none)")})
+                doc["previous_names"] = ([*(doc.get("previous_names") or []), old])[-20:]
+                doc["name"] = new_name
+                found["rename"] = {"from": old, "to": new_name, "file_id": doc.get("file_id")}
             if "kind" in body:
                 if body["kind"] == "invoice":
                     if models.is_certification(doc):
@@ -1409,12 +1417,45 @@ async def patch_document(request: Request, die: str, config: str, doc_id: str):
             elif "group" in body or body.get("cert_status"):
                 raise HTTPException(status_code=422, detail="group and cert_status belong to a certification document")
             found["doc"] = doc
-    store.mutate_file(die, config, "documents.json", mut)
+    with store.rename_scope(die, config):
+        store.mutate_file(die, config, "documents.json", mut)
     if not found:
         raise HTTPException(status_code=404, detail="Document not found")
+    if found.get("rename"):
+        _sync_part_file_name(die, config, found["rename"]["file_id"], found["rename"]["to"])
     _audit(_email(user), die, config, "update", "document", doc_id,
-           {k: body[k] for k in ("internal", "section", "group", "cert_status", "topic", "kind") if k in body})
+           {**{k: body[k] for k in ("internal", "section", "group", "cert_status", "topic", "kind") if k in body}, **({"rename": {"from": found["rename"]["from"], "to": found["rename"]["to"]}} if found.get("rename") else {})})
+    if found.get("rename"):
+        _touch(die, config)
     return found["doc"]
+
+
+def _clean_file_name(value: Any) -> str:
+    """A file name as typed: no folder, no control characters or ``<>:"|?*``, at most 180 characters, never empty."""
+    name = str(value or "").replace("\\", "/").split("/")[-1]
+    name = "".join(c for c in name if unicodedata.category(c) != "Cc" and c not in '<>:"|?*').strip()[:180].strip()
+    if not name or name.startswith(".") or not PurePosixPath(name).suffix:
+        raise HTTPException(status_code=422, detail={"code": "bad_name", "message": "name: a file name with its extension."})
+    return name
+
+
+def _sync_part_file_name(die: str, config: str, file_id: Any, name: str) -> None:
+    """The name is copied into the part that points at the file (``drawing_files`` and ``optional_step``): the same file, the same name everywhere."""
+    fid = str(file_id or "")
+    if not fid:
+        return
+
+    def mut(d):
+        for p in d.get("parts", []):
+            if not isinstance(p, dict):
+                continue
+            for f in p.get("drawing_files") or []:
+                if isinstance(f, dict) and str(f.get("file_id")) == fid:
+                    f["name"] = name
+            step = p.get("optional_step")
+            if isinstance(step, dict) and str(step.get("file_id")) == fid:
+                step["name"] = name
+    store.mutate_file(die, config, "parts.json", mut)
 
 
 _ARCHIVE_CLASS = {"pdf": "pdf", "step": "3d", "stp": "3d", "dxf": "dxf"}
@@ -1962,7 +2003,7 @@ def _archive_candidates(die: str, config: str, user: dict, production: dict) -> 
                 add(drawing.get("file_id"), drawing.get("name") or fallback, "drawings")
         optional = part.get("optional_step")
         if isinstance(optional, dict):
-            add(optional.get("file_id"), "%s optional step.step" % _zip_component(part_name, "Part"), "drawings")
+            add(optional.get("file_id"), optional.get("name") or "%s optional step.step" % _zip_component(part_name, "Part"), "drawings")
     return list(candidates.values())
 
 

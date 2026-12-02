@@ -373,6 +373,8 @@ export interface DocumentRec {
   superseded_by?: { doc_id: string; name: string; version: string | null; revision: string };
   archived_at?: string;
   archived?: boolean;
+  /** earlier names of the same file (a rename keeps the old name here) */
+  previous_names?: string[];
   archive_reason?: string;
   /** the topic an editor filed the document under (Documents tab); missing = derived (documentTopics.topicOf) */
   topic?: 'process' | 'drawings' | 'tooling' | 'tests' | 'packaging' | 'photos' | 'general';

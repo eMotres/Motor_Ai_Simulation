@@ -81,7 +81,7 @@ def test_only_archived_or_replaced_files_are_stale_nothing_is_hidden_by_order(te
         parts = {p["id"]: p for p in team["client"].get(f"{URL}/parts", headers=who(team)[who_]).json()["parts"]}
         shaft = parts["pt_shaft"]
         assert {f["file_id"]: bool(f.get("stale")) for f in shaft["drawing_files"]} == {"f_cur_pdf": False, "f_old_pdf": False, "f_arch_pdf": True}, who_   # the drawing AND the calculation picture stay
-        assert shaft["optional_step"]["stale"] is True                                                       # its model file is archived
+        assert shaft["optional_step"]["file_id"] == "f_cur_step" and shaft["optional_step"]["from_document"] is True     # its own model file is archived: the current STEP document stands in
         assert "stale" not in (parts["pt_cover"].get("optional_step") or {})
 
 

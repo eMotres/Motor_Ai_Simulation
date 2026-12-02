@@ -69,7 +69,7 @@ export interface Part {
   spec_i18n?: Record<Lang, string>;
   description: Bilingual;
   drawing_files: DrawingFile[];
-  optional_step: { file_id: string } | null;
+  optional_step: { file_id: string; name?: string } | null;
   revision: string;
   parent_id?: string | null;
 }

@@ -445,6 +445,8 @@ async def update_part(request: Request, die: str, config: str, part_id: str):
                             val = str(body[k]).strip() if body[k] is not None and str(body[k]).strip() else None
                             if val != part_id:
                                 updated["parent_id"] = val
+                        elif k == "optional_step":
+                            updated[k] = models.normalize_part({"optional_step": body[k]}).get("optional_step")      # {file_id, name?} only
                         else:
                             updated[k] = body[k]
                 if "category" in body:                           # a chosen category; null takes it off (the proposal shows again)

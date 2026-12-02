@@ -26,7 +26,7 @@ import { downloadFile, fileObjectUrl, openFileInNewWindow, productionApi } from 
 import { DocPreview } from './FilePreview';
 import PartStepView from './PartStepView';
 import { CategoryField } from './BomCategories';
-import { canEditProcurement, currentPartStepId, currentPdfDrawings, DEFAULT_CURRENCY, displayText, formatMoney, formatReceiptTime, getStatusColor, makeBilingual, partFamilies } from '../helpers';
+import { canEditProcurement, currentPartStepId, currentPdfDrawings, pdfStepMismatch, DEFAULT_CURRENCY, displayText, formatMoney, formatReceiptTime, getStatusColor, makeBilingual, partFamilies } from '../helpers';
 import type {
   CategoriesData,
   CostRow,
@@ -739,6 +739,15 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
       <Typography sx={{ fontSize: 12, fontWeight: 700, color: 'var(--text-2)', mb: 0.75 }}>
         {t('tabs.documents')} & {t('parts.drawings')}
       </Typography>
+
+      {ctx.canEdit && (() => {
+        const bad = pdfStepMismatch(part, documents);
+        return bad ? (
+          <Alert severity="warning" data-testid="pdf-step-names" sx={{ mb: 1, fontSize: 12 }}>
+            {t('parts.nameMismatch', { pdf: bad.pdf.join(', ') || '—', step: bad.step.join(', ') || '—' })}
+          </Alert>
+        ) : null;
+      })()}
 
       {/* PDF downloads first and prominent */}
       {part.drawing_files.filter((d) => d.kind === 'pdf').length > 0 && (

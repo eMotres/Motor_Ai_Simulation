@@ -267,6 +267,8 @@ def normalize_part(raw: dict, part_id: Optional[str] = None) -> dict:
     optional_step = raw.get("optional_step")
     if isinstance(optional_step, dict) and optional_step.get("file_id"):
         optional_step = {"file_id": str(optional_step["file_id"])}
+        if str(raw["optional_step"].get("name") or "").strip():                 # the STEP's own file name, for the drawing / STEP name check
+            optional_step["name"] = str(raw["optional_step"]["name"]).strip()
     else:
         optional_step = None
 

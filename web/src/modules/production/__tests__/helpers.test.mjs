@@ -678,3 +678,16 @@ test('calcCostSummary: the assembly cost is one line per motor, times the quanti
   const eur = H.calcCostSummary(bom, [], [], 0, 1, { amount: 5, currency: 'EUR' });
   assert.deepEqual(eur.by_currency.map((x) => x.currency), ['CNY', 'EUR']);        // never added across currencies
 });
+
+t('drawing and STEP of one part must share a base name: a warning, never a rename', () => {
+  const part = (extra = {}) => ({ id: 'p1', drawing_files: [{ file_id: 'f1', kind: 'pdf', name: 'Shaft_40_v2.pdf' }], optional_step: null, ...extra });
+  const doc = (file_id, name, extra = {}) => ({ file_id, name, part_id: 'p1', ...extra });
+  assert.equal(H.fileStem('dir/Shaft_40_v1.3.PDF'), 'shaft_40');
+  assert.equal(H.pdfStepMismatch(part(), []), null);                                                      // no STEP: nothing to compare
+  assert.equal(H.pdfStepMismatch(part(), [doc('s1', 'shaft_40_v3.step')]), null);                         // same stem, other version and extension
+  assert.deepEqual(H.pdfStepMismatch(part(), [doc('s1', 'shaft_41.stp')]), { pdf: ['Shaft_40_v2.pdf'], step: ['shaft_41.stp'] });
+  assert.deepEqual(H.pdfStepMismatch(part({ optional_step: { file_id: 's2', name: 'other.step' } }), []), { pdf: ['Shaft_40_v2.pdf'], step: ['other.step'] });
+  assert.equal(H.pdfStepMismatch(part({ optional_step: { file_id: 's2' } }), []), null);                  // a STEP with no known name is not compared
+  assert.equal(H.pdfStepMismatch(part(), [doc('s1', 'shaft_41.stp', { status: 'superseded' })]), null);   // the superseded is left out
+  assert.equal(H.pdfStepMismatch(part(), [doc('s1', 'shaft_41.stp', { part_id: 'p2' })]), null);          // another part's file
+});

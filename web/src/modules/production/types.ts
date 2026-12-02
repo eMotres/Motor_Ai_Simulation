@@ -48,7 +48,8 @@ export interface Production {
   members_without_nda?: string[];
 }
 
-export interface DrawingFile { file_id: string; kind: 'pdf' | 'png'; name: string }
+/** `stale` (set by the server on every read): archived, replaced, or not the last drawing of its kind - not shown as current */
+export interface DrawingFile { file_id: string; kind: 'pdf' | 'png'; name: string; stale?: boolean }
 
 export interface Part {
   /** chosen category id (BOM); missing = the proposal shows */
@@ -69,7 +70,7 @@ export interface Part {
   spec_i18n?: Record<Lang, string>;
   description: Bilingual;
   drawing_files: DrawingFile[];
-  optional_step: { file_id: string; name?: string } | null;
+  optional_step: { file_id: string; name?: string; stale?: boolean } | null;
   revision: string;
   parent_id?: string | null;
 }
@@ -371,6 +372,8 @@ export interface DocumentRec {
   status?: 'superseded';
   superseded_by?: { doc_id: string; name: string; version: string | null; revision: string };
   archived_at?: string;
+  archived?: boolean;
+  archive_reason?: string;
   /** the topic an editor filed the document under (Documents tab); missing = derived (documentTopics.topicOf) */
   topic?: 'process' | 'drawings' | 'tooling' | 'tests' | 'packaging' | 'photos' | 'general';
   /** `invoice`: a factory invoice - internal and price-restricted, read only by who may edit the costs */

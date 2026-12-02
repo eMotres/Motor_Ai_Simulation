@@ -14,6 +14,7 @@ import {
   canShareLink, documentsForLink, latestUploadDay, productionLinkUrl, validDay, type ProductionLink,
 } from '../../../lib/productionLink';
 import { DEFAULT_CLOSED, DOCUMENT_TOPICS, groupDocuments, isDocumentTopic, stepChipLabel, stepsOfDocuments, topicContext, topicOf, validClosedGroups, type TopicGroup } from '../documentTopics';
+import DocumentsArchive from './DocumentsArchive';
 import UploadRows from '../../../components/common/UploadRows';
 import { useUploadQueue } from '../../../lib/useUploadQueue';
 import { useRememberedView } from '../../../lib/useRememberedView';
@@ -197,6 +198,7 @@ const DocumentsPanel: React.FC<{
           <HelpTip title={t('docs.copyTip')} />
         </Box>
       )}
+      {ctx.canEdit && <DocumentsArchive ctx={ctx} />}
       {link?.invalidIds && (
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1.25, flexWrap: 'wrap' }}>
           <Typography role="alert" data-testid="docs-link-invalid" sx={{ fontSize: 12.5, color: '#f87171' }}>{t('docs.linkInvalid')}</Typography>

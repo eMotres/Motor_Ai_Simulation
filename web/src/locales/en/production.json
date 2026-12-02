@@ -133,6 +133,10 @@
     "noDrawings": "No drawing attached.",
     "download": "Download",
     "partStep": "Part STEP",
+    "extraCurrent": {
+      "drawings": "More than one current drawing (PDF): {{files}}. Keep one; archive the rest or file them as another document (topic).",
+      "models": "More than one current 3D model (STEP): {{files}}. Keep one; archive the rest."
+    },
     "nameCheck": {
       "part": "File names start with the part name \"{{part}}\" (spaces as underscores): {{files}}. Nothing was renamed.",
       "kind": "File name = Part_Motor_kind_rev.ext, kind 3d (step), drawing (pdf), flat (dxf) or nesting (dxf, png), and it must fit the extension: {{files}}.",
@@ -401,6 +405,13 @@
     "sendInvoiceTip": "Send your invoice (PDF, spreadsheet or photo) to us. It is not shown in this list afterwards.",
     "invoiceReceived": "Invoice received: {name}",
     "archive": "Archive",
+    "archiveShow": "Archive",
+    "archiveHide": "Hide the archive",
+    "archiveEmpty": "The archive is empty.",
+    "archiveRestore": "Restore",
+    "archiveReplaced": "Archive replaced files",
+    "archiveNothing": "No internal file is replaced by a current one.",
+    "archiveReplacedConfirm": "{{count}} internal files that a current file of the same part replaces go to the archive (nothing is deleted):",
     "archiveTip": "Takes a wrongly uploaded document out of the lists. Nothing is deleted: the file stays, the reason is kept.",
     "archiveReason": "Why is this document archived?"
   },

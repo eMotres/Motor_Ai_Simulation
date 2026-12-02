@@ -26,7 +26,7 @@ import { downloadFile, fileObjectUrl, openFileInNewWindow, productionApi } from 
 import { DocPreview } from './FilePreview';
 import PartStepView from './PartStepView';
 import { CategoryField } from './BomCategories';
-import { canEditProcurement, currentPartStepId, currentPdfDrawings, fileNameIssues, DEFAULT_CURRENCY, displayText, formatMoney, formatReceiptTime, getStatusColor, makeBilingual, partFamilies } from '../helpers';
+import { canEditProcurement, currentPartStepId, currentPdfDrawings, fileNameIssues, extraCurrentFiles, DEFAULT_CURRENCY, displayText, formatMoney, formatReceiptTime, getStatusColor, makeBilingual, partFamilies } from '../helpers';
 import type {
   CategoriesData,
   CostRow,
@@ -742,17 +742,20 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
 
       {ctx.canEdit && (() => {
         const bad = fileNameIssues(part, documents);
-        return bad.length ? (
+        const extra = extraCurrentFiles(part, documents);
+        return bad.length || extra ? (
           <Alert severity="warning" data-testid="file-name-issues" sx={{ mb: 1, fontSize: 12 }}>
             {bad.map((i) => <Box key={i.code}>{t(`parts.nameCheck.${i.code}`, { files: i.files.join(', '), part: part.name.en || part.id })}</Box>)}
+            {extra && extra.drawings.length > 0 && <Box data-testid="extra-drawings">{t('parts.extraCurrent.drawings', { files: extra.drawings.join(', ') })}</Box>}
+            {extra && extra.models.length > 0 && <Box data-testid="extra-models">{t('parts.extraCurrent.models', { files: extra.models.join(', ') })}</Box>}
           </Alert>
         ) : null;
       })()}
 
       {/* PDF downloads first and prominent */}
-      {part.drawing_files.filter((d) => d.kind === 'pdf').length > 0 && (
+      {part.drawing_files.filter((d) => d.kind === 'pdf' && !d.stale).length > 0 && (
         <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', mb: 1.5 }}>
-          {part.drawing_files.filter((d) => d.kind === 'pdf').map((d) => (
+          {part.drawing_files.filter((d) => d.kind === 'pdf' && !d.stale).map((d) => (
             <Button
               key={d.file_id}
               variant="contained"
@@ -794,20 +797,20 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
       {/* the drawings; the part's 3-D view lives in the 3D tab (owner 2026-11-25) */}
       <Box sx={{ display: 'flex', gap: 2, alignItems: 'flex-start', flexWrap: 'wrap' }}>
         <Box sx={{ flex: '1 1 480px', minWidth: 0 }}>
-          {part.drawing_files.filter((d) => d.kind === 'png').map((d) => {
+          {part.drawing_files.filter((d) => d.kind === 'png' && !d.stale).map((d) => {
             // a click on the picture opens the drawing full screen: its PDF (same name) when there is one, else the PNG
             const stem = d.name.replace(/\.png$/i, '');
             const pdf = part.drawing_files.find((x) => x.kind === 'pdf' && x.name.replace(/\.pdf$/i, '') === stem);
             return <InlineDrawing key={d.file_id} ctx={ctx} d={d} pdf={pdf} />;
           })}
-          {part.drawing_files.length === 0 && (
+          {part.drawing_files.filter((d) => !d.stale).length === 0 && (
             <Typography sx={{ fontSize: 11.5, color: 'var(--text-4)', mb: 1 }}>{t('parts.noDrawings')}</Typography>
           )}
         </Box>
       </Box>
 
       <Box sx={{ display: 'flex', gap: 1.5, flexWrap: 'wrap', mt: 1 }}>
-        {part.optional_step && (
+        {part.optional_step && !part.optional_step.stale && (
           <Button
             size="small"
             variant="outlined"

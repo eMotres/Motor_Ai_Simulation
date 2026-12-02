@@ -856,14 +856,14 @@ export function replaceableDocs<T extends { internal?: boolean; status?: string;
 export function currentPdfDrawings<D extends { file_id: string; name?: string; kind?: string }>(
   drawings: readonly D[], documents: readonly { file_id: string; name?: string; status?: string }[] = []): D[] {
   const old = new Set(documents.filter((d) => d.status === 'superseded' || /^\[superseded/i.test(d.name ?? '')).map((d) => d.file_id));
-  return drawings.filter((d) => d.kind === 'pdf' && !old.has(d.file_id) && !/^\[superseded/i.test(d.name ?? ''));
+  return drawings.filter((d) => d.kind === 'pdf' && !(d as { stale?: boolean }).stale && !old.has(d.file_id) && !/^\[superseded/i.test(d.name ?? ''));
 }
 
 /** The file id of the part's own STEP when it is current (not the file of a superseded document), else null: only then the opened BOM row shows
  *  the part's own 3-D view.  No STEP, no viewer. */
-export function currentPartStepId(part: { optional_step?: { file_id?: string } | null }, documents: readonly { file_id: string; name?: string; status?: string }[] = []): string | null {
+export function currentPartStepId(part: { optional_step?: { file_id?: string; stale?: boolean } | null }, documents: readonly { file_id: string; name?: string; status?: string }[] = []): string | null {
   const id = part.optional_step?.file_id;
-  if (!id) return null;
+  if (!id || part.optional_step?.stale) return null;
   const old = documents.some((d) => d.file_id === id && (d.status === 'superseded' || /^\[superseded/i.test(d.name ?? '')));
   return old ? null : id;
 }
@@ -935,6 +935,29 @@ export function fileNameIssues(
     add('pair', [...pdf.filter((f) => !sk.has(key(f))), ...step.filter((f) => !pk.has(key(f)))]);
   }
   return issues;
+}
+
+/** Owner 2026-12-02: one drawing, one 3D model per part.  The current PDF drawings (the part's own plus the documents tagged with it as drawings: a document filed
+ *  under another topic is "another document") and the current STEP files, when there is more than one of a kind.  Nothing is hidden by order or by kind; this
+ *  only feeds a warning.  ``null`` = at most one of each. */
+export function extraCurrentFiles(
+  part: { id: string; drawing_files?: readonly { file_id: string; name?: string; kind?: string; stale?: boolean }[]; optional_step?: { file_id?: string; name?: string; stale?: boolean } | null },
+  documents: readonly { file_id: string; name?: string; status?: string; part_id?: string | null; step_id?: string | null; internal?: boolean; topic?: string | null }[] = [],
+): { drawings: string[]; models: string[] } | null {
+  const drawings = new Map<string, string>();
+  const models = new Map<string, string>();
+  const live = (d: { name?: string; status?: string }) => d.status !== 'superseded' && !/^\[superseded/i.test(d.name ?? '');
+  for (const d of currentPdfDrawings(part.drawing_files ?? [], documents)) drawings.set(d.file_id, d.name ?? d.file_id);
+  for (const d of documents) {
+    if (d.part_id !== part.id || d.step_id || d.internal || !live(d) || (d.topic && d.topic !== 'drawings')) continue;
+    const e = extOf(d.name ?? '');
+    if (e === 'pdf') drawings.set(d.file_id, d.name ?? d.file_id);
+    else if (e === 'step' || e === 'stp') models.set(d.file_id, d.name ?? d.file_id);
+  }
+  const own = part.optional_step;
+  if (own?.file_id && currentPartStepId(part, documents)) models.set(own.file_id, own.name || documents.find((d) => d.file_id === own.file_id)?.name || own.file_id);
+  return drawings.size > 1 || models.size > 1
+    ? { drawings: drawings.size > 1 ? [...drawings.values()] : [], models: models.size > 1 ? [...models.values()] : [] } : null;
 }
 
 /** One line per recipient of a published alert: who, role and what happened to the mail. */

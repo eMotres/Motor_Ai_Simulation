@@ -88,7 +88,7 @@ export async function fetchFileBlob(die: string, config: string, fileId: string,
   return new Blob(parts);
 }
 
-/** The BOM or tooling list as Excel (editors): with no rows yet it is the empty template. */
+/** The BOM or tooling list as Excel: an editor's file carries the prices (with no rows yet it is the empty template); a factory member's has none. */
 export async function downloadBomXlsx(die: string, config: string, list?: 'tooling'): Promise<void> {
   const r = await fetch(`${API}${base(die, config)}/bom.xlsx${lq(list)}`);
   if (!r.ok) throw new ProductionApiError(r.status, null, `HTTP ${r.status}`);

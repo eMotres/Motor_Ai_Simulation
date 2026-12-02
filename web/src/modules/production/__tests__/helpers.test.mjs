@@ -699,3 +699,10 @@ t('the file-name standard Part_Motor_kind_rev.ext: a warning, never a rename', (
   assert.deepEqual(H.fileNameIssues(part({ optional_step: { file_id: 's2' } }), []), []);                    // a STEP with no known name
   assert.deepEqual(codes(part({ name: { en: 'Rotor holder1' }, optional_step: { file_id: 's2', name: 'other.step' } }), []), ['part', 'kind', 'pair']);
 });
+
+t('a stale drawing or model is not current: one drawing, one model', () => {
+  const pdfs = [{ file_id: 'a', kind: 'pdf', name: 'a.pdf', stale: true }, { file_id: 'b', kind: 'pdf', name: 'b.pdf' }];
+  assert.deepEqual(H.currentPdfDrawings(pdfs, []).map((d) => d.file_id), ['b']);
+  assert.equal(H.currentPartStepId({ optional_step: { file_id: 's', stale: true } }, []), null);
+  assert.equal(H.currentPartStepId({ optional_step: { file_id: 's' } }, []), 's');
+});

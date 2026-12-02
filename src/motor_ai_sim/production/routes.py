@@ -397,7 +397,9 @@ def request_access(request: Request, die: str, config: str):
 @router.get("/{die}/{config}/parts")
 def list_parts(request: Request, die: str, config: str):
     require_member_with_full_view(request, die, config)
-    return store.load_file(die, config, "parts.json")
+    data = store.load_file(die, config, "parts.json")
+    stale = models.stale_file_ids((store.load_file(die, config, "documents.json") or {}).get("documents"))
+    return dict(data, parts=[models.mark_stale_files(p, stale) if isinstance(p, dict) else p for p in data.get("parts", [])])
 
 
 @router.post("/{die}/{config}/parts")
@@ -1120,7 +1122,7 @@ def _process_step_images(die: str, config: str, user: dict, production: dict,
     document_file_ids = {str(d.get("file_id")) for d in docs if d.get("file_id")}
     docs = [d for d in docs if _file_download_allowed(
         str(d.get("file_id") or ""), die, config, user, production, blocked_ids)]
-    superseded_file_ids = {str(d.get("file_id")) for d in docs if d.get("file_id") and models.is_superseded(d)}
+    superseded_file_ids = models.stale_file_ids(docs)
     part_by_id = {str(p.get("id")): p for p in parts if isinstance(p, dict) and p.get("id")}
     out: dict[int, list[dict]] = {}
 
@@ -1152,7 +1154,7 @@ def _process_step_images(die: str, config: str, user: dict, production: dict,
         # Step photos are a separate view, so retain only their explicit step link.
         for doc in docs:
             name = doc.get("name") or doc.get("filename")
-            if models.is_superseded(doc):
+            if models.is_superseded(doc) or doc.get("archived"):
                 continue
             is_step_photo = doc.get("step_id") == step.get("id")
             is_current_step_doc = (not doc.get("step_id") and
@@ -1335,8 +1337,12 @@ def _file_download_allowed(file_id: str, die: str, config: str, user: dict, prod
 def list_documents(request: Request, die: str, config: str):
     user, production, _role, viewer = access.require_reader(request, die, config)
     data = store.load_file(die, config, "documents.json") or {"documents": []}
-    if request.query_params.get("archived") != "1":                    # a document archived by hand (a wrong upload) leaves the lists; the file and the row stay
-        data = dict(data, documents=[d for d in data.get("documents", []) if not d.get("archived")])
+    if request.query_params.get("view") == "archive":                  # the Archive: what is no longer current - editors only, the factory never sees it
+        if viewer is not None or not access.can_edit(str(user.get("email") or ""), production, access.is_admin(user)):
+            raise HTTPException(status_code=403, detail={"code": "editor_required", "message": "The archive is for editors."})
+        return dict(data, documents=[d for d in data.get("documents", []) if models.is_stale_doc(d)])
+    if request.query_params.get("archived") != "1":                    # ONLY the current files, for everybody: not archived, not replaced (owner 2026-12-02); the file and the row stay
+        data = dict(data, documents=[d for d in data.get("documents", []) if not models.is_stale_doc(d)])
     if viewer is not None:
         return dict(data, documents=project_link.visible_documents(data.get("documents", [])))
     if not _sees_internal(user, production):
@@ -1409,6 +1415,49 @@ async def patch_document(request: Request, die: str, config: str, doc_id: str):
     _audit(_email(user), die, config, "update", "document", doc_id,
            {k: body[k] for k in ("internal", "section", "group", "cert_status", "topic", "kind") if k in body})
     return found["doc"]
+
+
+_ARCHIVE_CLASS = {"pdf": "pdf", "step": "3d", "stp": "3d", "dxf": "dxf"}
+
+
+@router.post("/{die}/{config}/documents/archive-replaced")
+async def archive_replaced_documents(request: Request, die: str, config: str):
+    """One-off clean-up for editors (owner 2026-12-02): every INTERNAL file of a part that a current, factory-visible file of the same part and the same kind of file
+    (pdf / 3d = step, stp / dxf) replaces goes to the Archive.  Body ``{"apply": true}`` does it; without it (the default) it only lists what it would do.  Internal
+    documents with no replacement, invoices, order papers, certification files and assembly-step pictures are never touched.  Nothing is deleted."""
+    user, _production = require_editor_with_full_view(request, die, config)
+    try:
+        body = await request.json()
+    except ValueError:
+        body = {}
+    apply = isinstance(body, dict) and body.get("apply") is True
+    docs = [d for d in (store.load_file(die, config, "documents.json") or {}).get("documents", []) if isinstance(d, dict)]
+
+    def klass(d: dict) -> Optional[str]:
+        return _ARCHIVE_CLASS.get(PurePosixPath(str(d.get("name") or "").lower()).suffix.lstrip("."))
+
+    plan: list = []
+    for d in docs:
+        if (not d.get("internal") or not d.get("part_id") or d.get("step_id") or d.get("kind") or d.get("order_id") or models.is_certification(d)
+                or models.is_stale_doc(d) or klass(d) is None):
+            continue
+        keep = [c for c in docs if c is not d and c.get("part_id") == d.get("part_id") and not c.get("internal") and not c.get("step_id")
+                and not models.is_stale_doc(c) and klass(c) == klass(d)]
+        if keep:
+            plan.append({"doc_id": d.get("id"), "part_id": d.get("part_id"), "name": d.get("name"), "replaced_by": keep[-1].get("name")})
+    if apply and plan:
+        by = {p["doc_id"]: p for p in plan}
+
+        def mut(data):
+            for doc in data.get("documents", []):
+                p = by.get(doc.get("id"))
+                if p:
+                    doc.update(archived=True, archived_at=_now(), archived_by=_email(user), archive_reason=("older file, replaced by %s" % p["replaced_by"])[:300])
+        store.mutate_file(die, config, "documents.json", mut)
+        for p in plan:
+            _audit(_email(user), die, config, "update", "document", str(p["doc_id"]), {"archived": True, "reason": "older file, replaced by %s" % p["replaced_by"]})
+        _touch(die, config)
+    return {"applied": bool(apply and plan), "count": len(plan), "documents": plan}
 
 
 @router.post("/{die}/{config}/documents/{doc_id}/archive")
@@ -1716,7 +1765,7 @@ def _part_files(die: str, config: str, user: dict, production: dict, list_name: 
     parts = {str(p.get("id")): p for p in (store.load_file(die, config, "parts.json") or {}).get("parts", []) if isinstance(p, dict)}
     docs = [d for d in (store.load_file(die, config, "documents.json") or {}).get("documents", []) if isinstance(d, dict)]
     blocked = set() if _sees_internal(user, production) else _internal_file_ids(die, config)
-    sup_ids = {str(d.get("file_id")) for d in docs if d.get("file_id") and models.is_superseded(d)}
+    sup_ids = models.stale_file_ids(docs)                  # archived or replaced: not a current file
     out: list[dict] = []
     for row in bom_rows:
         pid = str(row.get("part_id") or "")
@@ -1737,8 +1786,8 @@ def _part_files(die: str, config: str, user: dict, production: dict, list_name: 
                 return
             found[fid] = {"file_id": fid, "name": nm or fid, "kind": kind}
 
-        for d in part.get("drawing_files") or []:
-            if isinstance(d, dict):
+        for d in (models.mark_stale_files(part, sup_ids).get("drawing_files") or []):
+            if isinstance(d, dict) and not d.get("stale"):      # the last current drawing of each kind
                 add(d.get("file_id"), d.get("name"), "pdf" if d.get("kind") == "pdf" else None)
         step = part.get("optional_step")
         if isinstance(step, dict):
@@ -1881,7 +1930,7 @@ def _archive_candidates(die: str, config: str, user: dict, production: dict) -> 
             candidates[file_id] = {"file_id": file_id, "name": str(name or file_id), "folder": folder}
 
     docs = (store.load_file(die, config, "documents.json") or {}).get("documents", [])
-    superseded_ids = {str(d.get("file_id")) for d in docs if d.get("file_id") and models.is_superseded(d)}      # a replaced file is not bundled
+    superseded_ids = models.stale_file_ids(docs)      # a replaced or archived file is not bundled
     blocked_file_ids = blocked_file_ids | superseded_ids
     for doc in docs:
         if isinstance(doc, dict):
@@ -1906,8 +1955,8 @@ def _archive_candidates(die: str, config: str, user: dict, production: dict) -> 
         part_name_value = part.get("name")
         part_name = (str(part_name_value.get("en") or part_name_value.get("zh") or "")
                      if isinstance(part_name_value, dict) else str(part_name_value or ""))
-        for index, drawing in enumerate(part.get("drawing_files", []) or [], 1):
-            if isinstance(drawing, dict):
+        for index, drawing in enumerate(models.mark_stale_files(part, superseded_ids).get("drawing_files", []) or [], 1):
+            if isinstance(drawing, dict) and not drawing.get("stale"):
                 suffix = ".pdf" if drawing.get("kind") == "pdf" else ".png"
                 fallback = "%s drawing %d%s" % (_zip_component(part_name, "Part"), index, suffix)
                 add(drawing.get("file_id"), drawing.get("name") or fallback, "drawings")

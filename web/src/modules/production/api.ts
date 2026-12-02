@@ -293,6 +293,14 @@ export const productionApi = {
     return r.body as DocumentRec;
   },
 
+  /** The Archive (editors only): the documents that are replaced or archived. */
+  documentsArchive: async (die: string, config: string) => unwrapList<DocumentRec>(await call('GET', `${base(die, config)}/documents?view=archive`), 'documents'),
+
+  /** One-off clean-up: the internal files a current file of the same part replaces go to the Archive; without `apply` it only lists them. */
+  archiveReplaced: (die: string, config: string, apply: boolean) =>
+    call<{ applied: boolean; count: number; documents: Array<{ doc_id: string; part_id: string; name: string; replaced_by: string }> }>(
+      'POST', `${base(die, config)}/documents/archive-replaced`, { apply }),
+
   /** Take a wrongly uploaded document out of the lists (reason required; the file and the row stay; `restore` brings it back). */
   archiveDocument: (die: string, config: string, docId: string, body: { reason: string } | { restore: true }) =>
     call<DocumentRec>('POST', `${base(die, config)}/documents/${enc(docId)}/archive`, body),

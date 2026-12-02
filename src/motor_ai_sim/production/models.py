@@ -921,6 +921,38 @@ def is_superseded(doc: Any) -> bool:
     return bool(_LEGACY_SUPERSEDED.match(str(doc.get("name") or doc.get("filename") or "")))
 
 
+def is_stale_doc(doc: Any) -> bool:
+    """A document that is no longer current: archived by hand, or replaced in a published revision.  (An assembly-step picture is never stale by the revision
+    rule: the process still points at it.)"""
+    if not isinstance(doc, dict):
+        return False
+    if doc.get("archived"):
+        return True
+    return is_superseded(doc) and not doc.get("step_id")
+
+
+def stale_file_ids(docs: Any) -> set:
+    """The ids of the files of every stale document row."""
+    return {str(d.get("file_id")) for d in (docs or []) if isinstance(d, dict) and d.get("file_id") and is_stale_doc(d)}
+
+
+def mark_stale_files(part: dict, stale: set) -> dict:
+    """The part as the pages read it: every ``drawing_files`` entry and the ``optional_step`` carry ``stale: true`` when the file is archived / superseded, and of
+    the rest only the LAST drawing of each kind (pdf, png) is current - one drawing, one model (owner 2026-12-02).  Computed on every read, never stored."""
+    out = dict(part)
+    files = [dict(f) for f in part.get("drawing_files") or [] if isinstance(f, dict)]
+    for kind in ("pdf", "png"):
+        live = [f for f in files if f.get("kind") == kind and str(f.get("file_id")) not in stale]
+        for f in files:
+            if f.get("kind") == kind and (str(f.get("file_id")) in stale or (live and f is not live[-1])):
+                f["stale"] = True
+    out["drawing_files"] = files
+    step = part.get("optional_step")
+    if isinstance(step, dict) and str(step.get("file_id")) in stale:
+        out["optional_step"] = {**step, "stale": True}
+    return out
+
+
 def bilingual_has_text(c: Any) -> bool:
     """A change line with some text in some language."""
     return isinstance(c, dict) and any(str(c.get(k) or "").strip() for k in ("en", "zh"))

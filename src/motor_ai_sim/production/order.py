@@ -224,7 +224,7 @@ def _ext(name: Any) -> str:
 def part_files(die: str, config: str, part: dict, docs: list, category: Optional[str]) -> dict[str, list[dict]]:
     """The CURRENT files of a part for an order: ``{"pdf": [...], "step": [...], "dxf": [...]}`` (``dxf`` only for a category that is laser cut).
     Not superseded, not internal, not archived, and on disk.  The drawing PDF and the STEP are the newest one each; every DXF is kept."""
-    superseded = {str(d.get("file_id")) for d in docs if d.get("file_id") and models.is_superseded(d)}
+    superseded = models.stale_file_ids(docs)                                        # replaced or archived: not current
     internal = {str(d.get("file_id")) for d in docs if d.get("file_id") and d.get("internal")}
     names = {str(d.get("file_id")): str(d.get("name") or "") for d in docs if d.get("file_id")}
 

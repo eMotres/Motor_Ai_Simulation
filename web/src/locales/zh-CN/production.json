@@ -401,6 +401,13 @@
     "sendInvoiceTip": "向我们发送您的发票（PDF、表格或照片）。发送后不会显示在此列表中。",
     "invoiceReceived": "已收到发票：{name}",
     "archive": "归档",
+    "archiveShow": "归档",
+    "archiveHide": "隐藏归档",
+    "archiveEmpty": "归档为空。",
+    "archiveRestore": "恢复",
+    "archiveReplaced": "归档已被替换的文件",
+    "archiveNothing": "没有被现行文件替换的内部文件。",
+    "archiveReplacedConfirm": "同一零件的现行文件已替换以下 {{count}} 个内部文件，将移入归档（不会删除）：",
     "archiveTip": "把误传的文件移出列表。不会删除任何内容：文件保留，原因会被记录。",
     "archiveReason": "为什么要归档此文件？"
   },

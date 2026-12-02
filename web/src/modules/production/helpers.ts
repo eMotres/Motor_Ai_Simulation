@@ -868,6 +868,40 @@ export function currentPartStepId(part: { optional_step?: { file_id?: string } |
   return old ? null : id;
 }
 
+/** A file name without its folder, extension and version tail (``Shaft_40_v1.3.PDF`` -> ``shaft_40``): what a drawing and its STEP must share. */
+export const fileStem = (name: string): string =>
+  (name || '').replace(/^.*[\\/]/, '').replace(/\.[^.]+$/, '').replace(/[_\-\s]v\d+(\.\d+)*$/i, '').trim().toLowerCase();
+
+/** Owner 2026-12-02: «название чертежей и деталей должны быть конечно одинаковыми».  The PDF drawings and the STEP files of one part (its own and the
+ *  documents tagged with it, the superseded left out) must carry the same base name.  ``null`` = nothing to say (no PDF or no STEP, or every name has its
+ *  partner); else the file names that have no partner.  A warning only: nothing is renamed. */
+export function pdfStepMismatch(
+  part: { id: string; drawing_files?: readonly { file_id: string; name?: string; kind?: string }[]; optional_step?: { file_id?: string; name?: string } | null },
+  documents: readonly { file_id: string; name?: string; status?: string; part_id?: string | null; step_id?: string | null }[] = [],
+): { pdf: string[]; step: string[] } | null {
+  const live = (n?: string, status?: string) => status !== 'superseded' && !/^\[superseded/i.test(n ?? '');
+  const docs = documents.filter((d) => d.part_id === part.id && !d.step_id && live(d.name, d.status));
+  const pdf = new Map<string, string>();
+  const step = new Map<string, string>();
+  for (const d of currentPdfDrawings(part.drawing_files ?? [], documents)) if (d.name) pdf.set(d.file_id, d.name);
+  for (const d of docs) {
+    const e = extOf(d.name ?? '');
+    if (e === 'pdf') pdf.set(d.file_id, d.name!);
+    else if (e === 'step' || e === 'stp') step.set(d.file_id, d.name!);
+  }
+  const own = part.optional_step;
+  if (own?.file_id && currentPartStepId(part, documents)) {
+    const n = own.name || documents.find((d) => d.file_id === own.file_id)?.name;
+    if (n) step.set(own.file_id, n);                       // a STEP whose name nobody knows is not compared
+  }
+  if (pdf.size === 0 || step.size === 0) return null;
+  const stems = (m: Map<string, string>) => new Set([...m.values()].map(fileStem));
+  const ps = stems(pdf), ss = stems(step);
+  const lonely = (m: Map<string, string>, other: Set<string>) => [...new Set([...m.values()].filter((n) => !other.has(fileStem(n))))];
+  const out = { pdf: lonely(pdf, ss), step: lonely(step, ps) };
+  return out.pdf.length || out.step.length ? out : null;
+}
+
 /** One line per recipient of a published alert: who, role and what happened to the mail. */
 export function alertSummary(alert: { recipients: ReadonlyArray<{ mail: string }> } | undefined): { total: number; sent: number; failed: number; notConfigured: number } {
   const rec = alert?.recipients ?? [];

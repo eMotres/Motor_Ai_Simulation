@@ -132,6 +132,7 @@
     "drawings": "图纸",
     "noDrawings": "未附图纸。",
     "download": "下载",
+    "nameMismatch": "该零件的图纸和 STEP 文件名必须一致。没有对应文件：PDF {{pdf}}；STEP {{step}}。未自动改名。",
     "partStep": "零件 STEP",
     "deleteConfirm": "删除此零件？",
     "writeLang": "书写语言",

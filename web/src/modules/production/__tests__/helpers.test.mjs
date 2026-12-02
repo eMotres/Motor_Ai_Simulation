@@ -716,3 +716,18 @@ t('a stale drawing or model is not current', () => {
   assert.equal(H.currentPartStepId({ optional_step: { file_id: 's', stale: true } }, []), null);
   assert.equal(H.currentPartStepId({ optional_step: { file_id: 's' } }, []), 's');
 });
+
+t('the name warnings speak only in a production where the standard is already applied', () => {
+  const part = (extra = {}) => ({ id: 'p1', name: { en: 'Coil' }, drawing_files: [{ file_id: 'a', kind: 'pdf', name: 'coil_CIANO14_40_2026-10-17.pdf' }, { file_id: 'q', kind: 'png', name: 'coil_tests_2026-10-19.png' }], optional_step: null, ...extra });
+  const doc = (file_id, name, extra = {}) => ({ file_id, name, part_id: 'p1', ...extra });
+  const oldDocs = [doc('b', 'coil_second.pdf')];                                                             // old names, two pdfs: nothing to say
+  assert.equal(H.standardApplied([part()], oldDocs), false);
+  assert.deepEqual(H.partFileWarnings(part(), [part()], oldDocs), { issues: [], extra: null });
+  const newDocs = [doc('s', 'Coil_CIANO28_200_65_3d_revC.step'), doc('b', 'coil_second.pdf')];                  // the standard is in use: both checks speak
+  assert.equal(H.standardApplied([part()], newDocs), true);
+  const w = H.partFileWarnings(part(), [part()], newDocs);
+  assert.ok(w.issues.length > 0 && w.extra && w.extra.drawings.length === 2);
+  assert.equal(H.standardApplied([part({ optional_step: { file_id: 's', name: 'Coil_X_3d.step' } })], []), true);   // a part's own STEP counts
+  assert.equal(H.standardApplied([part()], [doc('s', 'Coil_X_3d_revA.step', { internal: true })]), false);       // not visible to the factory
+  assert.equal(H.standardApplied([part()], [doc('s', 'Coil_X_3d_revA.step', { archived: true }), doc('t', 'Coil_X_3d_revA.step', { status: 'superseded' })]), false);
+});

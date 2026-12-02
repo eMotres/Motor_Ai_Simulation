@@ -960,6 +960,28 @@ export function extraCurrentFiles(
     ? { drawings: drawings.size > 1 ? [...drawings.values()] : [], models: models.size > 1 ? [...models.values()] : [] } : null;
 }
 
+/** Owner 2026-12-02: «Старые производства не меняем, только новый с новыми файлами».  The name checks speak only in a production where the standard is already in
+ *  use: at least one file the factory can see (a current, non-internal document, a part's current drawing or STEP with a known name) ends in ``_3d`` / ``_drawing`` /
+ *  ``_flat`` / ``_nesting`` (+ revision).  No such file: the production keeps its old names and the cards stay silent. */
+export function standardApplied(
+  parts: readonly { drawing_files?: readonly { name?: string; stale?: boolean }[]; optional_step?: { name?: string; stale?: boolean } | null }[],
+  documents: readonly { name?: string; status?: string; internal?: boolean; archived?: boolean; step_id?: string | null }[] = [],
+): boolean {
+  const named = (n?: string) => !!n && parseFileName(n).kind !== null;
+  if (documents.some((d) => !d.internal && !d.archived && !d.step_id && d.status !== 'superseded' && !/^\[superseded/i.test(d.name ?? '') && named(d.name))) return true;
+  return parts.some((p) => (p.drawing_files ?? []).some((f) => !f.stale && named(f.name)) || (!!p.optional_step && !p.optional_step.stale && named(p.optional_step.name)));
+}
+
+/** What the part card warns about: the name checks and the "more than one current drawing / model" check - both only where the standard is applied. */
+export function partFileWarnings(
+  part: Parameters<typeof fileNameIssues>[0] & Parameters<typeof extraCurrentFiles>[0],
+  allParts: Parameters<typeof standardApplied>[0],
+  documents: Parameters<typeof fileNameIssues>[1] & Parameters<typeof extraCurrentFiles>[1] = [],
+): { issues: NameIssue[]; extra: ReturnType<typeof extraCurrentFiles> } {
+  if (!standardApplied([...allParts, part], documents)) return { issues: [], extra: null };
+  return { issues: fileNameIssues(part, documents), extra: extraCurrentFiles(part, documents) };
+}
+
 /** One line per recipient of a published alert: who, role and what happened to the mail. */
 export function alertSummary(alert: { recipients: ReadonlyArray<{ mail: string }> } | undefined): { total: number; sent: number; failed: number; notConfigured: number } {
   const rec = alert?.recipients ?? [];

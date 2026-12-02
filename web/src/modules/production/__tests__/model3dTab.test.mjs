@@ -15,6 +15,7 @@ const out = join(tmp, 'bundle.mjs');
 const rel = (p) => resolve(src, p).split('\\').join('/');
 writeFileSync(join(tmp, 'viewerStub.jsx'), `
 import React from 'react';
+export const viewerFrameSx = {};
 export const UnifiedViewer = (p) => React.createElement('div', { 'data-viewer': '1', 'data-glb': p.glbUrl, 'data-only': p.onlyFamilies ? p.onlyFamilies.join(',') : 'ALL',
   'data-highlight': p.highlightFamilies ? p.highlightFamilies.join(',') : '', 'data-explode': String(p.defaultExplode ?? 0) });
 `);

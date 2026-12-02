@@ -175,6 +175,7 @@
   "bomExcel": {
     "upload": "上传 Excel",
     "download": "下载 Excel",
+    "downloadFactory": "下载 BOM（Excel）",
     "tip": "上传 .xlsx：必须有零件名称列和数量列。按 ID 或完全相同的名称匹配零件；文件中没有的零件保留，空白单元格保留原值。",
     "saveFirst": "请先保存您的修改。",
     "title": "上传 {name}",
@@ -203,6 +204,7 @@
       "note": "备注"
     },
     "error": {
+      "factory_file": "这是工厂下载的文件（不含价格），不能上传。请下载编辑用的 Excel。",
       "not_xlsx": "这不是 .xlsx 文件。请先将旧的 .xls 文件另存为 .xlsx。",
       "file_too_large": "文件过大（最大 10 MB）。",
       "too_many_rows": "行数过多（最多 2000 行）。",

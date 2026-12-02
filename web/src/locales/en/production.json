@@ -175,6 +175,7 @@
   "bomExcel": {
     "upload": "Upload Excel",
     "download": "Download Excel",
+    "downloadFactory": "Download BOM (Excel)",
     "tip": "Upload .xlsx: name and quantity columns are required. Parts match by ID or exact name; parts not in the file stay, blank cells keep their values.",
     "saveFirst": "Save your edits first.",
     "title": "Upload {name}",
@@ -203,6 +204,7 @@
       "note": "Note"
     },
     "error": {
+      "factory_file": "This is the factory's download (no prices): it cannot be uploaded. Download the editor's Excel instead.",
       "not_xlsx": "This is not an .xlsx file. Save an old .xls file as .xlsx first.",
       "file_too_large": "The file is too large (10 MB at most).",
       "too_many_rows": "Too many rows (2000 at most).",

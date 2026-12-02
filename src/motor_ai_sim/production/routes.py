@@ -639,9 +639,19 @@ async def save_bom(request: Request, die: str, config: str):
 
 @router.get("/{die}/{config}/bom.xlsx")
 def export_bom_xlsx(request: Request, die: str, config: str):
-    """The list as Excel, for editors: it carries the prices and imports back unchanged.  With no rows yet it is the empty template."""
-    user, _production = require_editor_with_full_view(request, die, config)
+    """The list as Excel.  Editors: the prices included, and it imports back unchanged (with no rows yet it is the empty template).  The factory (a member who
+    is not an editor, behind the NDA gate): the rows it sees on screen with the file names of the drawing and the STEP, in English and Chinese, and no price
+    of any kind (owner 2026-12-02)."""
+    user, _production = require_member_with_full_view(request, die, config)
     list_name = _list_name(request)
+    if not access.can_edit(str(user.get("email") or ""), _production, access.is_admin(user)):
+        files = {o["part_id"]: o["files"] for o in _part_files(die, config, user, _production, list_name)}
+        data = bom_xlsx.build_factory_workbook(store.load_file(die, config, "parts.json").get("parts", []),
+                                               store.load_file(die, config, _bom_file(list_name)).get("rows", []), files, list_name)
+        _audit(_email(user), die, config, "download", "bom_xlsx_factory", "bom" + (":" + list_name if list_name else ""), {})
+        name = f"{die}_{config}_{list_name or 'BOM'}_factory.xlsx"
+        return Response(content=data, media_type=bom_xlsx.XLSX_MEDIA_TYPE,
+                        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}"})
     costs_doc = store.load_file(die, config, _costs_file(list_name)) or {}
     asm = None if list_name or not access.can_view_costs(user, _production) else models.normalize_assembly_cost(costs_doc.get("assembly_cost"))
     data = bom_xlsx.build_workbook(store.load_file(die, config, "parts.json").get("parts", []),

@@ -33,6 +33,9 @@ TRANSLATE_THREADS = 6
 
 XLSX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
+#: the one sheet of the factory's download (``build_factory_workbook``); an import that meets it refuses the file (``factory_file``)
+FACTORY_SHEET = "BOM (factory)"
+
 _HEADER_ALIASES = {
     "part_id": ("partid", "零件id"),
     "name": ("part", "partname", "name", "item", "itemname", "component", "零件", "零件名称", "名称", "物料", "物料名称", "部件",
@@ -165,6 +168,9 @@ def parse_workbook(data: bytes) -> dict:
         wb = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
     except Exception:                                       # noqa: BLE001 - whatever the zip holds, it is not a workbook we can read
         return _empty_parse("not_xlsx")
+    if FACTORY_SHEET in wb.sheetnames:                      # the factory's download: no prices, not an editing file
+        wb.close()
+        return _empty_parse("factory_file")
     try:
         for ws in wb.worksheets:
             rows = []
@@ -533,6 +539,54 @@ def build_workbook(parts: list, bom_rows: list, cost_rows: list, list_name: str,
         for column, width in zip("ABCDE", (22, 10, 15, 22, 40)):
             wa.column_dimensions[column].width = width
         force_text_cells(wa)
+    buffer = io.BytesIO()
+    wb.save(buffer)
+    return buffer.getvalue()
+
+
+def build_factory_workbook(parts: list, bom_rows: list, part_files: dict, list_name: str = "") -> bytes:
+    """The list as the factory reads it on screen (owner 2026-12-02): the part, material, specification, quantity per motor and in the order, category and the
+    file names of the drawing and the STEP, in English and Chinese.  NO price of any kind - the book is built from the BOM rows and the parts only, never from the
+    costs - and it does not import back (``FACTORY_SHEET``).  ``part_files`` = ``{part_id: [{name, kind}]}`` of what the caller may download."""
+    from openpyxl import Workbook
+    from openpyxl.styles import Font
+    from motor_ai_sim.production import categories
+
+    labels = {c["id"]: c for c in categories.CATEGORIES}
+    wb = Workbook()
+    ws = wb.active
+    ws.title = FACTORY_SHEET
+    ws.append(["Part ID 零件ID", "Name (EN)", "Name (ZH) 名称", "Category 类别", "Type 类型", "Material (EN)", "Material (ZH) 材料", "Specification (EN)",
+               "Specification (ZH) 规格", "Per motor 每台数量", "Order total 订单总数", "Drawing file 图纸文件", "STEP file STEP文件"])
+    for cell in ws[1]:
+        cell.font = Font(bold=True)
+    by_id = {str(p.get("id")): p for p in parts if isinstance(p, dict)}
+    for row in bom_rows:
+        if not isinstance(row, dict):
+            continue
+        pid = str(row.get("part_id"))
+        part = by_id.get(pid)
+        if part is None:
+            continue
+        name = part.get("name") or {}
+        material = part.get("material_i18n") or {}
+        spec = part.get("spec_i18n") or {}
+        cat = labels.get(categories.normalize(part.get("category")) or "")
+        files = part_files.get(pid) or []
+        ws.append([
+            pid, name.get("en") or None, name.get("zh") or None,
+            ("%s %s" % (cat["en"], cat["zh"])) if cat else None, part.get("kind"),
+            material.get("en") or None, material.get("zh") or part.get("material") or None,
+            spec.get("en") or None, spec.get("zh") or part.get("spec") or None,
+            int(row.get("qty_per_motor") or 1), int(row.get("order_total") or 0),
+            "; ".join(f["name"] for f in files if f.get("kind") in ("pdf", "image")) or None,
+            "; ".join(f["name"] for f in files if f.get("kind") == "step") or None,
+        ])
+    for column, width in zip("ABCDEFGHIJKLM", (18, 30, 22, 26, 12, 24, 24, 28, 28, 12, 12, 34, 34)):
+        ws.column_dimensions[column].width = width
+    ws.freeze_panes = "A2"
+    from motor_ai_sim.spreadsheet_text import force_text_cells
+    force_text_cells(ws)
     buffer = io.BytesIO()
     wb.save(buffer)
     return buffer.getvalue()

@@ -44,7 +44,7 @@ import { CategoryBar, CoatingCell, categoryById, categoryOf, toggleCategory } fr
 import { useContentLang } from './BilingualText';
 import { ExtraDetailPanel, PartDetailPanel } from './PartCard';
 import { AssemblyGraph } from './AssemblyGraph';
-import { productionApi } from '../api';
+import { downloadBomXlsx, productionApi } from '../api';
 import {
   buildAssemblyTree,
   calcCostSummary,
@@ -604,6 +604,15 @@ const BomTable: React.FC<BomTableProps> = ({
 
       {view === 'table' && (
         <>
+      {/* The factory's download: the rows it sees here, with the drawing and STEP file names, no prices (owner 2026-12-02) */}
+      {!ctx.canEdit && (
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+          <Button size="small" data-testid="bom-download-factory" sx={{ textTransform: 'none' }}
+            onClick={() => { void downloadBomXlsx(ctx.die, ctx.config, ctx.list).catch((e) => setMsg(e instanceof Error ? e.message : String(e))); }}>
+            {t('bomExcel.downloadFactory')}
+          </Button>
+        </Box>
+      )}
       {/* Add Part bar for editors */}
       {canEdit && (
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>

@@ -731,3 +731,12 @@ t('the name warnings speak only in a production where the standard is already ap
   assert.equal(H.standardApplied([part()], [doc('s', 'Coil_X_3d_revA.step', { internal: true })]), false);       // not visible to the factory
   assert.equal(H.standardApplied([part()], [doc('s', 'Coil_X_3d_revA.step', { archived: true }), doc('t', 'Coil_X_3d_revA.step', { status: 'superseded' })]), false);
 });
+
+t('the title of a 3-D / drawing window is the name of the file it draws', () => {
+  const part = { drawing_files: [{ file_id: 'p1', name: 'Rotor_holder1_CILN28_200_65_drawing_revC.pdf' }, { file_id: 'p2' }], optional_step: { file_id: 's1', name: 'Rotor_holder1_CILN28_200_65_3d_revC.step' } };
+  assert.equal(H.viewFileTitle('s1', part, [], 'Rotor holder1'), 'Rotor_holder1_CILN28_200_65_3d_revC.step');
+  assert.equal(H.viewFileTitle('p1', part, [], 'x'), 'Rotor_holder1_CILN28_200_65_drawing_revC.pdf');
+  assert.equal(H.viewFileTitle('p2', part, [{ file_id: 'p2', name: 'from_document.pdf' }], 'x'), 'from_document.pdf');      // a link without a name: the document row
+  assert.equal(H.viewFileTitle('s1', { optional_step: { file_id: 's1' } }, [{ file_id: 's1', name: 'doc.step' }], 'Rotor holder1'), 'doc.step');
+  assert.equal(H.viewFileTitle('s1', { optional_step: { file_id: 's1' } }, [], 'Rotor holder1'), 'Rotor holder1');         // nobody knows: the part's name, as before
+});

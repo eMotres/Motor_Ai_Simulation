@@ -982,6 +982,19 @@ export function partFileWarnings(
   return { issues: fileNameIssues(part, documents), extra: extraCurrentFiles(part, documents) };
 }
 
+/** The file name of the file a part's view draws (owner 2026-12-02: the title of the 3-D and drawing windows is the name of the STEP / PDF, not only the part's).
+ *  The part as the server resolved it (``resolve_part_files``: its own link, else its current document) carries the name; a link with no name takes it from the
+ *  document row of the same file; ``fallback`` (the part's name) when nobody knows it. */
+export function viewFileTitle(
+  fileId: string,
+  part: { drawing_files?: readonly { file_id: string; name?: string }[]; optional_step?: { file_id?: string; name?: string } | null },
+  documents: readonly { file_id: string; name?: string }[] = [],
+  fallback = '',
+): string {
+  const own = part.optional_step?.file_id === fileId ? part.optional_step?.name : (part.drawing_files ?? []).find((f) => f.file_id === fileId)?.name;
+  return own || documents.find((d) => d.file_id === fileId)?.name || fallback;
+}
+
 /** One line per recipient of a published alert: who, role and what happened to the mail. */
 export function alertSummary(alert: { recipients: ReadonlyArray<{ mail: string }> } | undefined): { total: number; sent: number; failed: number; notConfigured: number } {
   const rec = alert?.recipients ?? [];

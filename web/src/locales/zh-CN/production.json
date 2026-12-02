@@ -132,7 +132,12 @@
     "drawings": "图纸",
     "noDrawings": "未附图纸。",
     "download": "下载",
-    "nameMismatch": "该零件的图纸和 STEP 文件名必须一致。没有对应文件：PDF {{pdf}}；STEP {{step}}。未自动改名。",
+    "nameCheck": {
+      "part": "文件名必须以零件名“{{part}}”开头（空格改为下划线）：{{files}}。未自动改名。",
+      "kind": "文件名 = 零件_电机_类型_版本.扩展名；类型为 3d (step)、drawing (pdf)、flat (dxf) 或 nesting (dxf, png)，且必须与扩展名一致：{{files}}。",
+      "motor": "该零件的各文件名中电机部分不一致：{{files}}。",
+      "pair": "PDF 与 STEP 的零件、电机和版本必须一致（仅类型不同）：{{files}}。"
+    },
     "partStep": "零件 STEP",
     "deleteConfirm": "删除此零件？",
     "writeLang": "书写语言",

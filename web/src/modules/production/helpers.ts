@@ -868,38 +868,73 @@ export function currentPartStepId(part: { optional_step?: { file_id?: string } |
   return old ? null : id;
 }
 
-/** A file name without its folder, extension and version tail (``Shaft_40_v1.3.PDF`` -> ``shaft_40``): what a drawing and its STEP must share. */
-export const fileStem = (name: string): string =>
-  (name || '').replace(/^.*[\\/]/, '').replace(/\.[^.]+$/, '').replace(/[_\-\s]v\d+(\.\d+)*$/i, '').trim().toLowerCase();
+/** The production file-name standard (owner 2026-12-02): ``<Part>_<Motor>_<kind>_<rev>.<ext>``, e.g. ``Rotor_holder1_CILN28_200_65_drawing_revC.pdf``.  ``Part`` is
+ *  the BOM name (EN) with its spaces turned into underscores, ``Motor`` the short motor name likewise, ``kind`` one of the closed list below (with the extensions
+ *  it may have), ``rev`` ``revA`` ... and absent on a bought part.  No date in the name. */
+export const FILE_KINDS: Readonly<Record<string, readonly string[]>> = { '3d': ['step', 'stp'], drawing: ['pdf'], flat: ['dxf'], nesting: ['dxf', 'png'] };
+const KIND_TAIL = /_(3d|drawing|flat|nesting)(?:_(rev[A-Za-z0-9]+))?$/;
 
-/** Owner 2026-12-02: «название чертежей и деталей должны быть конечно одинаковыми».  The PDF drawings and the STEP files of one part (its own and the
- *  documents tagged with it, the superseded left out) must carry the same base name.  ``null`` = nothing to say (no PDF or no STEP, or every name has its
- *  partner); else the file names that have no partner.  A warning only: nothing is renamed. */
-export function pdfStepMismatch(
+export interface ParsedFileName { name: string; ext: string; base: string; kind: string | null; rev: string | null; head: string }
+
+/** A file name split at its kind: ``head`` = everything before ``_<kind>[_<rev>]`` (part and motor), ``kind`` null when the name carries none. */
+export function parseFileName(name: string): ParsedFileName {
+  const file = (name || '').replace(/^.*[\\/]/, '');
+  const dot = file.lastIndexOf('.');
+  const ext = dot > 0 ? file.slice(dot + 1).toLowerCase() : '';
+  const base = dot > 0 ? file.slice(0, dot) : file;
+  const m = KIND_TAIL.exec(base);
+  return { name: file, ext, base, kind: m ? m[1] : null, rev: m ? m[2] ?? null : null, head: m ? base.slice(0, m.index) : base };
+}
+
+export type NameIssueCode = 'part' | 'kind' | 'motor' | 'pair';
+export interface NameIssue { code: NameIssueCode; files: string[] }
+
+/** The files of one part the factory can see and the standard applies to: its own PDF drawings and STEP plus the documents tagged with it; internal, step
+ *  pictures and superseded files are not checked, and a STEP whose name nobody knows is not either. */
+function visibleFileNames(
   part: { id: string; drawing_files?: readonly { file_id: string; name?: string; kind?: string }[]; optional_step?: { file_id?: string; name?: string } | null },
-  documents: readonly { file_id: string; name?: string; status?: string; part_id?: string | null; step_id?: string | null }[] = [],
-): { pdf: string[]; step: string[] } | null {
+  documents: readonly { file_id: string; name?: string; status?: string; part_id?: string | null; step_id?: string | null; internal?: boolean }[],
+): string[] {
   const live = (n?: string, status?: string) => status !== 'superseded' && !/^\[superseded/i.test(n ?? '');
-  const docs = documents.filter((d) => d.part_id === part.id && !d.step_id && live(d.name, d.status));
-  const pdf = new Map<string, string>();
-  const step = new Map<string, string>();
-  for (const d of currentPdfDrawings(part.drawing_files ?? [], documents)) if (d.name) pdf.set(d.file_id, d.name);
-  for (const d of docs) {
-    const e = extOf(d.name ?? '');
-    if (e === 'pdf') pdf.set(d.file_id, d.name!);
-    else if (e === 'step' || e === 'stp') step.set(d.file_id, d.name!);
+  const names = new Map<string, string>();
+  const hidden = new Set(documents.filter((d) => d.internal).map((d) => d.file_id));
+  for (const d of currentPdfDrawings(part.drawing_files ?? [], documents)) if (d.name && !hidden.has(d.file_id)) names.set(d.file_id, d.name);
+  for (const d of documents) {
+    if (d.part_id === part.id && !d.step_id && !d.internal && d.name && live(d.name, d.status)) names.set(d.file_id, d.name);
   }
   const own = part.optional_step;
-  if (own?.file_id && currentPartStepId(part, documents)) {
+  if (own?.file_id && !hidden.has(own.file_id) && currentPartStepId(part, documents)) {
     const n = own.name || documents.find((d) => d.file_id === own.file_id)?.name;
-    if (n) step.set(own.file_id, n);                       // a STEP whose name nobody knows is not compared
+    if (n) names.set(own.file_id, n);
   }
-  if (pdf.size === 0 || step.size === 0) return null;
-  const stems = (m: Map<string, string>) => new Set([...m.values()].map(fileStem));
-  const ps = stems(pdf), ss = stems(step);
-  const lonely = (m: Map<string, string>, other: Set<string>) => [...new Set([...m.values()].filter((n) => !other.has(fileStem(n))))];
-  const out = { pdf: lonely(pdf, ss), step: lonely(step, ps) };
-  return out.pdf.length || out.step.length ? out : null;
+  return [...new Set(names.values())];
+}
+
+/** Does this part's set of files keep the standard?  A warning only, nothing is renamed.  (a) the name starts with the BOM name of the part (spaces as
+ *  underscores, letter for letter); (b) the kind in the name fits the extension; (c) the motor part is the same in every file of the part, and the PDF and the STEP
+ *  agree on part + motor + revision (the kind left out of the comparison).  The motor name is never derived from the die: the middle part only has to agree. */
+export function fileNameIssues(
+  part: { id: string; name?: { en?: string }; drawing_files?: readonly { file_id: string; name?: string; kind?: string }[]; optional_step?: { file_id?: string; name?: string } | null },
+  documents: readonly { file_id: string; name?: string; status?: string; part_id?: string | null; step_id?: string | null; internal?: boolean }[] = [],
+): NameIssue[] {
+  const files = visibleFileNames(part, documents).map(parseFileName);
+  if (files.length === 0) return [];
+  const token = (part.name?.en ?? '').trim().replace(/\s+/g, '_');
+  const issues: NameIssue[] = [];
+  const add = (code: NameIssueCode, list: ParsedFileName[]) => { if (list.length) issues.push({ code, files: list.map((f) => f.name) }); };
+  const starts = (f: ParsedFileName) => f.head === token || f.head.startsWith(token + '_');
+  if (token) add('part', files.filter((f) => !starts(f)));
+  add('kind', files.filter((f) => f.kind === null || !FILE_KINDS[f.kind].includes(f.ext)));
+  const motorOf = (f: ParsedFileName) => (token && f.kind !== null && starts(f) ? f.head.slice(token.length).replace(/^_/, '') : null);
+  const motors = new Set(files.map(motorOf).filter((m): m is string => m !== null));
+  if (motors.size > 1) add('motor', files.filter((f) => motorOf(f) !== null));
+  const key = (f: ParsedFileName) => `${f.head}|${f.rev ?? ''}`;
+  const pdf = files.filter((f) => f.ext === 'pdf'), step = files.filter((f) => f.ext === 'step' || f.ext === 'stp');
+  if (pdf.length && step.length) {
+    const pk = new Set(pdf.map(key)), sk = new Set(step.map(key));
+    add('pair', [...pdf.filter((f) => !sk.has(key(f))), ...step.filter((f) => !pk.has(key(f)))]);
+  }
+  return issues;
 }
 
 /** One line per recipient of a published alert: who, role and what happened to the mail. */

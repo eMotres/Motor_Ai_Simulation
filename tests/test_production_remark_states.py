@@ -1,4 +1,4 @@
-"""A top-level Discussion message is a remark with a state (owner 2026-12-03): open (the default, so every older message), accepted, fixed (optionally in a revision),
+"""A top-level Discussion message is a remark with a state (owner 2026-12-03): open (the default, so every older message), fixed (optionally in a revision),
 rejected (the reason is required), answered.  Editors set any state, the author may reopen, others and viewers change nothing; an answer and its state change are one
 write; every change is a system line and an audit row.  Generic fixtures only."""
 from __future__ import annotations
@@ -38,13 +38,13 @@ def test_an_older_message_is_an_open_remark_and_counts_as_open(team):
 
 def test_editors_set_any_state_and_every_change_is_a_system_line_and_an_audit_row(team):
     tid, mid = _remark(team)
-    assert _state(team, tid, mid, "owner", "accepted").status_code == 200
+    assert _state(team, tid, mid, "owner", "fixed").status_code == 200
     r = _state(team, tid, mid, "engineer", "answered")
     assert r.status_code == 200
     msgs = _msgs(team, tid)
     assert msgs[0]["state"] == "answered" and msgs[0]["state_by"]
     lines = [m for m in msgs if m.get("system")]
-    assert [(m["state_change"]["from"], m["state_change"]["to"], m["reply_to"]) for m in lines] == [("open", "accepted", mid), ("accepted", "answered", mid)]
+    assert [(m["state_change"]["from"], m["state_change"]["to"], m["reply_to"]) for m in lines] == [("open", "fixed", mid), ("fixed", "answered", mid)]
     audit = [json.loads(x) for x in store.audit_path(DIE, CONFIG).read_text(encoding="utf-8").splitlines()]
     assert sum(1 for a in audit if a.get("entity") == "remark_state") == 2
     assert _state(team, tid, mid, "owner", "answered").status_code == 200 and len([m for m in _msgs(team, tid) if m.get("system")]) == 2      # no change, no line
@@ -54,7 +54,7 @@ def test_fixed_may_name_a_revision_of_this_production_only(team):
     tid, mid = _remark(team)
     store.save_file(DIE, CONFIG, "revisions.json", {"revisions": [{"number": "1.3", "date": "2026-12-01T00:00:00Z"}]})
     assert _state(team, tid, mid, "owner", "fixed", fixed_in="9.9").status_code == 422
-    assert _state(team, tid, mid, "owner", "accepted", fixed_in="1.3").status_code == 422
+    assert _state(team, tid, mid, "owner", "answered", fixed_in="1.3").status_code == 422
     assert _state(team, tid, mid, "owner", "fixed", fixed_in="1.3").status_code == 200
     m = _msgs(team, tid)[0]
     assert m["state"] == "fixed" and m["fixed_in"] == "1.3"
@@ -78,7 +78,7 @@ def test_rejected_needs_the_reason_and_the_answer_with_the_state_is_one_write(te
 def test_the_author_may_reopen_but_nobody_else_and_not_a_viewer_state(team):
     tid, mid = _remark(team, "oem")
     _state(team, tid, mid, "owner", "fixed")
-    assert _state(team, tid, mid, "oem", "accepted").status_code == 403                                    # the author cannot close their own remark
+    assert _state(team, tid, mid, "oem", "answered").status_code == 403                                    # the author cannot close their own remark
     assert _state(team, tid, mid, "holder", "open").status_code == 403                                     # another factory member cannot reopen it
     assert _state(team, tid, mid, "stranger", "open").status_code == 404                                   # not a member at all
     assert _state(team, tid, mid, "oem", "open").status_code == 200
@@ -91,8 +91,8 @@ def test_an_answer_to_an_answer_changes_the_state_of_its_remark_and_a_system_lin
     tid, mid = _remark(team)
     c = team["client"]
     first = c.post(f"{URL}/threads/{tid}/messages", headers=who(team)["owner"], json={"text": REASON, "src_lang": "en", "reply_to": mid}).json()["messages"][-1]["id"]
-    assert c.post(f"{URL}/threads/{tid}/messages", headers=who(team)["owner"], json={"text": TEXT, "src_lang": "en", "reply_to": first, "state": "accepted"}).status_code == 200
-    assert _msgs(team, tid)[0]["state"] == "accepted"
+    assert c.post(f"{URL}/threads/{tid}/messages", headers=who(team)["owner"], json={"text": TEXT, "src_lang": "en", "reply_to": first, "state": "answered"}).status_code == 200
+    assert _msgs(team, tid)[0]["state"] == "answered"
     line = next(m for m in _msgs(team, tid) if m.get("system"))
     assert _state(team, tid, line["id"], "owner", "fixed").status_code == 404                              # only a remark has a state
 
@@ -105,3 +105,14 @@ def test_an_old_revision_notice_without_the_flag_is_no_remark(team):
     assert remarks.open_count(store.load_file(DIE, CONFIG, "threads.json")["threads"]) == 1                 # the person's message only
     assert _state(team, "th_old_0001", "msg_old_0001", "owner", "fixed").status_code == 404                  # a notice has no state
     assert _state(team, "th_old_0001", "msg_old_0002", "owner", "fixed").status_code == 200
+
+
+def test_accepted_is_gone_and_a_stored_one_reads_as_open(team):
+    tid, mid = _remark(team)
+    assert "accepted" not in remarks.STATES
+    assert _state(team, tid, mid, "owner", "accepted").status_code == 422
+    r = team["client"].post(f"{URL}/threads/{tid}/messages", headers=who(team)["owner"], json={"text": TEXT, "src_lang": "en", "reply_to": mid, "state": "accepted"})
+    assert r.status_code == 422 and [m["id"] for m in _msgs(team, tid)] == [mid]
+    store.mutate_file(DIE, CONFIG, "threads.json", lambda d: [m.update(state="accepted") for t in d["threads"] for m in t["messages"] if m["id"] == mid] and None)
+    assert remarks.state_of(_msgs(team, tid)[0]) == "open"
+    assert remarks.open_count(store.load_file(DIE, CONFIG, "threads.json")["threads"]) == 1

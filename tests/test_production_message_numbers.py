@@ -31,7 +31,7 @@ def test_numbers_run_through_all_threads_and_answers_and_notices_have_none(team)
     assert [a["number"], b["number"], c["number"]] == [1, 2, 3]                       # one sequence for the whole production
     answer = _post(team, "owner", general, reply_to=a["id"])
     assert "number" not in answer
-    team["client"].put(f"{URL}/threads/{general}/messages/{a['id']}/state", headers=who(team)["owner"], json={"state": "accepted"})
+    team["client"].put(f"{URL}/threads/{general}/messages/{a['id']}/state", headers=who(team)["owner"], json={"state": "answered"})
     msgs = next(t for t in team["client"].get(f"{URL}/threads", headers=who(team)["owner"]).json()["threads"] if t["id"] == general)["messages"]
     assert all("number" not in m for m in msgs if m.get("system") or m.get("reply_to"))
     assert remarks.item_label(msgs, a["id"]) == "1" and remarks.item_label(msgs, answer["id"]) == "1.1"

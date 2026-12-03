@@ -453,7 +453,7 @@ export interface Message {
   /** a notice written by the application (a published revision); absent on older notices - see `isSystemMessage` */
   system?: boolean;
   /** a remark's state (top-level messages only); absent = open - see `remarkState` */
-  state?: 'open' | 'accepted' | 'fixed' | 'rejected' | 'answered';
+  state?: 'open' | 'fixed' | 'rejected' | 'answered';
   state_by?: string;
   state_at?: string;
   /** the revision the remark was fixed in (state fixed) */

@@ -1136,7 +1136,9 @@ export function messageSignature(threads: readonly { id: string; messages: reado
 
 // ── Remarks: states and answers nested under their remark (owner 2026-12-03) ─
 
-export const REMARK_STATES = ['open', 'accepted', 'fixed', 'rejected', 'answered'] as const;
+/** The states, in ONE list (owner 2026-12-03: "accepted" dropped; removing another is a one-line change here and in the server's `remarks.STATES`).  The quick
+ *  buttons and the colours follow it; a stored value outside it reads as open. */
+export const REMARK_STATES = ['open', 'fixed', 'rejected', 'answered'] as const;
 export type RemarkState = typeof REMARK_STATES[number];
 
 type RemarkMessage = { id: string; created_at: string; reply_to?: string; system?: boolean; state?: string; text?: { en?: string } };

@@ -445,14 +445,12 @@
     "openFull": "查看原图",
     "state": {
       "open": "未处理",
-      "accepted": "已接受",
       "fixed": "已修复",
       "rejected": "不同意",
       "answered": "已答复"
     },
     "quick": {
       "fixed": "已修复",
-      "accepted": "接受",
       "rejected": "不同意",
       "answered": "已答复"
     },

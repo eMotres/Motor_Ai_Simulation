@@ -586,7 +586,9 @@
     "summary": "Readiness: {received} / {total} parts ({pct}%) · {late} late · {assemblyStatus}",
     "readyForAssembly": "Ready for assembly",
     "notReadyForAssembly": "Not ready for assembly",
-    "warningsTitle": "Assembly schedule warnings"
+    "warningsTitle": "Assembly schedule warnings",
+    "receivedShort": "Received {received}/{needed}",
+    "receiptsCount": "{count, plural, one {# receipt} other {# receipts}}"
   },
   "timeline": {
     "title": "Project schedule & procurement timeline",

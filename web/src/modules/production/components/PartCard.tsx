@@ -122,6 +122,22 @@ export interface PartDetailPanelProps {
   onCategoryChanged?: () => void;
 }
 
+/** A collapsed section of the part panel: one line with the title and a short state, opened on click. */
+const PartSection: React.FC<{ title: string; summary: string; testId: string; children: React.ReactNode }> = ({ title, summary, testId, children }) => {
+  const [open, setOpen] = useState(false);
+  return (
+    <Box data-testid={testId} sx={{ borderTop: '1px solid var(--line-soft)', mt: 1.5, pt: 0.75 }}>
+      <Box component="button" type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)}
+        sx={{ all: 'unset', boxSizing: 'border-box', width: '100%', display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap', cursor: 'pointer', py: 0.5 }}>
+        <Box component="span" aria-hidden="true" sx={{ width: 12, color: 'var(--text-3)' }}>{open ? '▾' : '▸'}</Box>
+        <Typography component="span" sx={{ fontSize: 12.5, fontWeight: 700, color: 'var(--text-1)' }}>{title}</Typography>
+        {!open && <Typography component="span" sx={{ fontSize: 11.5, color: 'var(--text-3)' }}>{summary}</Typography>}
+      </Box>
+      {open && <Box sx={{ mt: 0.75 }}>{children}</Box>}
+    </Box>
+  );
+};
+
 export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
   part,
   ctx,
@@ -410,328 +426,6 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
         </>
       )}
 
-      {/* Editor Price & Cost Controls */}
-      {ctx.canEdit && onCostChange && (
-        <Box sx={{ my: 1.5, p: 1.25, bgcolor: 'var(--panel)', borderRadius: 1 }}>
-          <Typography sx={{ fontSize: 12, fontWeight: 700, color: 'var(--text-1)', mb: 1 }}>
-            {t('costs.summaryTitle')}
-          </Typography>
-          <Box sx={{ display: 'flex', gap: 1.5, flexWrap: 'wrap', alignItems: 'center' }}>
-            <TextField
-              size="small"
-              type="number"
-              label={`${t('bom.unitPrice')} (${currency})`}
-              value={unitPrice !== null ? unitPrice : ''}
-              placeholder={t('costs.missing')}
-              onChange={(e) => {
-                const val = e.target.value.trim();
-                const num = val === '' ? null : Number(val);
-                onCostChange(part.id, num !== null && !isNaN(num) ? num : null, currency, note);
-              }}
-              sx={{ width: 140 }}
-            />
-            <TextField
-              select
-              size="small"
-              label={t('bom.currency')}
-              value={currency}
-              onChange={(e) => onCostChange(part.id, unitPrice, e.target.value, note)}
-              sx={{ width: 90 }}
-            >
-              <MenuItem value="CNY">CNY</MenuItem>
-              <MenuItem value="USD">USD</MenuItem>
-              <MenuItem value="EUR">EUR</MenuItem>
-            </TextField>
-            <TextField
-              size="small"
-              label={t('bom.note')}
-              value={note}
-              placeholder="e.g. includes fasteners"
-              onChange={(e) => onCostChange(part.id, unitPrice, currency, e.target.value)}
-              sx={{ flex: 1, minWidth: 160 }}
-            />
-            {unitPrice !== null && (
-              <Typography sx={{ fontSize: 12, color: 'var(--text-2)' }}>
-                {t('bom.lineTotal', { count: orderQuantity })}: {formatMoney(unitPrice * orderQuantity, currency)}
-              </Typography>
-            )}
-          </Box>
-        </Box>
-      )}
-
-      {/* Procurement & Quality Inspection Block */}
-      <Divider sx={{ my: 1.5 }} />
-      <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1, flexWrap: 'wrap', gap: 1 }}>
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-          <Typography sx={{ fontSize: 13, fontWeight: 700, color: 'var(--text-1)' }}>
-            {t('procurement.blockTitle', 'Procurement & Incoming Inspection')}
-          </Typography>
-          {procurementLine?.status && (
-            <Chip
-              size="small"
-              label={t(`procurement.statusValue.${procurementLine.status}`, procurementLine.status)}
-              sx={{
-                height: 20,
-                fontSize: 10.5,
-                fontWeight: 600,
-                bgcolor: getStatusColor(procurementLine.status).bg,
-                color: getStatusColor(procurementLine.status).text,
-                border: `1px solid ${getStatusColor(procurementLine.status).border}`,
-              }}
-            />
-          )}
-          {procurementLine?.has_quality_issue && (
-            <Chip
-              size="small"
-              label={t('procurement.qualityIssue', 'Quality Issue (Rejections)')}
-              sx={{ height: 20, fontSize: 10.5, fontWeight: 600, bgcolor: 'rgba(239, 68, 68, 0.15)', color: '#ef4444', border: '1px solid rgba(239, 68, 68, 0.4)' }}
-            />
-          )}
-        </Box>
-
-        {canProcure && (
-          <Button
-            size="small"
-            variant="contained"
-            disabled={procBusy}
-            onClick={() => void saveProcurement()}
-            sx={{ textTransform: 'none', fontSize: 12, height: 26 }}
-          >
-            {procBusy ? t('saving') : t('procurement.saveLine', 'Save Procurement')}
-          </Button>
-        )}
-      </Box>
-
-      {procMsg && <Alert severity="success" sx={{ mb: 1, py: 0.25, fontSize: 12 }}>{procMsg}</Alert>}
-
-      {/* Procurement PO Fields */}
-      <Box sx={{ p: 1.5, bgcolor: 'var(--panel)', borderRadius: 1.5, mb: 1.5, display: 'flex', flexDirection: 'column', gap: 1.5 }}>
-        <Box sx={{ display: 'flex', gap: 1.5, flexWrap: 'wrap' }}>
-          <TextField
-            size="small"
-            label={t('procurement.supplier', 'Supplier')}
-            value={procSupplier}
-            disabled={!canProcure}
-            onChange={(e) => setProcSupplier(e.target.value)}
-            sx={{ flex: 1.5, minWidth: 160 }}
-            placeholder="e.g. Baosteel / Guangdong Magnet"
-          />
-          <TextField
-            size="small"
-            label={t('procurement.poNumber', 'PO Number')}
-            value={procPo}
-            disabled={!canProcure}
-            onChange={(e) => setProcPo(e.target.value)}
-            sx={{ flex: 1, minWidth: 130 }}
-            placeholder="e.g. PO-2026-088"
-          />
-          <TextField
-            size="small"
-            type="number"
-            label={t('procurement.leadTimeDays', 'Lead Time (days)')}
-            value={procLeadDays}
-            disabled={!canProcure}
-            onChange={(e) => setProcLeadDays(e.target.value)}
-            sx={{ width: 120 }}
-          />
-          <TextField
-            size="small"
-            type="number"
-            label={t('procurement.qtyOrdered', 'Qty Ordered (override)')}
-            value={procQtyOrdered}
-            disabled={!canProcure}
-            onChange={(e) => setProcQtyOrdered(e.target.value)}
-            placeholder={String((part.qty_per_motor || 1) * orderQuantity)}
-            sx={{ width: 150 }}
-          />
-        </Box>
-
-        <Box sx={{ display: 'flex', gap: 1.5, flexWrap: 'wrap' }}>
-          <TextField
-            size="small"
-            type="date"
-            InputLabelProps={{ shrink: true }}
-            label={t('procurement.orderedOn', 'Ordered Date')}
-            value={procOrderedOn}
-            disabled={!canProcure}
-            onChange={(e) => setProcOrderedOn(e.target.value)}
-            sx={{ width: 140 }}
-          />
-          <TextField
-            size="small"
-            type="date"
-            InputLabelProps={{ shrink: true }}
-            label={t('procurement.confirmedOn', 'Supplier Promised')}
-            value={procConfirmedOn}
-            disabled={!canProcure}
-            onChange={(e) => setProcConfirmedOn(e.target.value)}
-            sx={{ width: 150 }}
-          />
-          <TextField
-            size="small"
-            InputLabelProps={{ shrink: true }}
-            label={t('procurement.colReceived', 'Received')}
-            value={procurementLine?.received_on ? formatReceiptTime(procurementLine.received_on) : ''}
-            disabled
-            placeholder={t('procurement.receivedPending', 'Empty until complete')}
-            sx={{ width: 175, '& .MuiInputBase-input': { color: procurementLine?.received_on ? '#10b981' : undefined } }}
-          />
-          <TextField
-            size="small"
-            label={t('procurement.note', 'Procurement Note')}
-            value={procNote}
-            disabled={!canProcure}
-            onChange={(e) => setProcNote(e.target.value)}
-            placeholder="e.g. Includes express air freight"
-            sx={{ flex: 1, minWidth: 180 }}
-          />
-        </Box>
-
-        {/* Derived Dates info */}
-        <Box sx={{ display: 'flex', gap: 2, flexWrap: 'wrap', pt: 0.5, fontSize: 11.5, color: 'var(--text-3)' }}>
-          {procurementLine?.need_by && (
-            <span>
-              {t('procurement.needBy', 'Need By (Assembly)')}: <strong style={{ color: 'var(--text-1)' }}>{procurementLine.need_by}</strong>
-            </span>
-          )}
-          {procurementLine?.order_by && (
-            <span>
-              {t('procurement.orderBy', 'MRP Order By')}: <strong style={{ color: procurementLine.is_to_order ? '#f97316' : 'var(--text-1)' }}>{procurementLine.order_by}</strong>
-            </span>
-          )}
-          {procurementLine?.expected_arrival && (
-            <span>
-              {t('procurement.expectedArrival', 'Expected Arrival')}: <strong style={{ color: procurementLine.is_late ? '#ef4444' : procurementLine.is_at_risk ? '#f59e0b' : 'var(--text-1)' }}>{procurementLine.expected_arrival}</strong>
-            </span>
-          )}
-          <span>
-            {t('procurement.receivedSummary', 'Received')}: <strong style={{ color: procurementLine?.status === 'received' ? '#10b981' : 'var(--text-1)' }}>{procurementLine?.received_qty ?? 0} / {procurementLine?.qty_needed ?? ((part.qty_per_motor || 1) * orderQuantity)}</strong>
-          </span>
-        </Box>
-      </Box>
-
-      {/* Incoming Inspection & Receipts Table */}
-      <Box sx={{ mb: 1.5 }}>
-        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 0.75 }}>
-          <Typography sx={{ fontSize: 12, fontWeight: 700, color: 'var(--text-2)' }}>
-            {t('procurement.receiptsTitle', 'Goods Receipts & Incoming Inspection (Partial Deliveries)')}
-          </Typography>
-          {canProcure && !showAddReceipt && (
-            <Button
-              size="small"
-              onClick={() => setShowAddReceipt(true)}
-              sx={{ textTransform: 'none', fontSize: 11.5, py: 0.2 }}
-            >
-              + {t('procurement.addReceipt', 'Record Incoming Receipt')}
-            </Button>
-          )}
-        </Box>
-
-        {receipts.length > 0 ? (
-          <Box sx={{ border: '1px solid var(--line-soft)', borderRadius: 1, overflow: 'hidden', mb: 1 }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 11.5 }}>
-              <thead>
-                <tr style={{ background: 'var(--panel)', color: 'var(--text-3)', textAlign: 'left' }}>
-                  <th style={{ padding: '6px 10px' }}>{t('procurement.rcptTimestamp', 'Date & Time')}</th>
-                  <th style={{ padding: '6px 10px', textAlign: 'right' }}>{t('procurement.rcptQty', 'Delivered')}</th>
-                  <th style={{ padding: '6px 10px', textAlign: 'right' }}>{t('procurement.rcptAccepted', 'Accepted')}</th>
-                  <th style={{ padding: '6px 10px', textAlign: 'right' }}>{t('procurement.rcptRejected', 'Rejected')}</th>
-                  <th style={{ padding: '6px 10px' }}>{t('procurement.rcptInspector', 'Inspector')}</th>
-                  <th style={{ padding: '6px 10px' }}>{t('procurement.rcptNote', 'Inspection Note')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {receipts.map((rcpt, idx) => (
-                  <tr key={idx} style={{ borderTop: '1px solid var(--line-soft)' }}>
-                    <td style={{ padding: '5px 10px', whiteSpace: 'nowrap' }}>{formatReceiptTime(rcpt.timestamp || rcpt.date)}</td>
-                    <td style={{ padding: '5px 10px', textAlign: 'right' }}>{rcpt.qty}</td>
-                    <td style={{ padding: '5px 10px', textAlign: 'right', color: '#10b981', fontWeight: 600 }}>{rcpt.accepted}</td>
-                    <td style={{ padding: '5px 10px', textAlign: 'right', color: rcpt.rejected > 0 ? '#ef4444' : 'var(--text-4)' }}>{rcpt.rejected}</td>
-                    <td style={{ padding: '5px 10px', color: 'var(--text-3)' }}>{rcpt.inspector || '—'}</td>
-                    <td style={{ padding: '5px 10px', color: 'var(--text-3)' }}>{rcpt.note || '—'}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </Box>
-        ) : (
-          <Typography sx={{ fontSize: 11.5, color: 'var(--text-4)', mb: 1 }}>
-            {t('procurement.noReceipts', 'No receipts recorded yet.')}
-          </Typography>
-        )}
-
-        {/* Add Receipt Sub-form */}
-        {showAddReceipt && canProcure && (
-          <Box sx={{ p: 1.5, bgcolor: 'var(--panel)', border: '1px solid var(--line-soft)', borderRadius: 1.5, mb: 1, display: 'flex', flexDirection: 'column', gap: 1 }}>
-            <Typography sx={{ fontSize: 11.5, fontWeight: 700, color: '#38bdf8' }}>
-              {t('procurement.recordInspection', 'New Incoming Goods Receipt')}
-            </Typography>
-            <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
-              <TextField
-                size="small"
-                type="datetime-local"
-                InputLabelProps={{ shrink: true }}
-                label={t('procurement.rcptTimestamp', 'Date & Time')}
-                value={rcptTime}
-                onChange={(e) => setRcptTime(e.target.value)}
-                sx={{ width: 195 }}
-              />
-              <TextField
-                size="small"
-                type="number"
-                label={t('procurement.rcptQty', 'Total Qty')}
-                value={rcptQty}
-                onChange={(e) => {
-                  setRcptQty(e.target.value);
-                  if (!rcptAccepted) setRcptAccepted(e.target.value);
-                }}
-                sx={{ width: 100 }}
-              />
-              <TextField
-                size="small"
-                type="number"
-                label={t('procurement.rcptAccepted', 'Accepted')}
-                value={rcptAccepted}
-                onChange={(e) => setRcptAccepted(e.target.value)}
-                sx={{ width: 100 }}
-              />
-              <TextField
-                size="small"
-                type="number"
-                label={t('procurement.rcptRejected', 'Rejected')}
-                value={rcptRejected}
-                onChange={(e) => setRcptRejected(e.target.value)}
-                sx={{ width: 100 }}
-              />
-              <TextField
-                size="small"
-                label={t('procurement.rcptInspector', 'Inspector')}
-                value={rcptInspector}
-                onChange={(e) => setRcptInspector(e.target.value)}
-                placeholder="QC Inspector"
-                sx={{ width: 130 }}
-              />
-              <TextField
-                size="small"
-                label={t('procurement.rcptNote', 'Inspection Note')}
-                value={rcptNote}
-                onChange={(e) => setRcptNote(e.target.value)}
-                placeholder="Pass / Scratches noted"
-                sx={{ flex: 1, minWidth: 160 }}
-              />
-            </Box>
-            <Box sx={{ display: 'flex', gap: 1, justifyContent: 'flex-end', mt: 0.5 }}>
-              <Button size="small" onClick={() => setShowAddReceipt(false)} sx={{ textTransform: 'none', fontSize: 11.5 }}>
-                {t('cancel')}
-              </Button>
-              <Button size="small" variant="contained" onClick={handleRecordReceipt} sx={{ textTransform: 'none', fontSize: 11.5 }}>
-                {t('procurement.confirmReceipt', 'Save Receipt & Inspection')}
-              </Button>
-            </Box>
-          </Box>
-        )}
-      </Box>
-
       {categories && ctx.canEdit && <CategoryField ctx={ctx} part={part} data={categories} lang={ui === 'zh' ? 'zh' : 'en'} onChanged={() => { onCategoryChanged?.(); onChanged(); }} onError={setPdfError} />}
 
       {/* Drawings & 3D Downloads */}
@@ -873,6 +567,331 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
           {t('parts.noThreads', 'No discussions for this part.')}
         </Typography>
       )}
+
+      {/* Cost, procurement and receipts come after the drawings and files, each collapsed to one line (owner 2026-12-03) */}
+      {ctx.canEdit && onCostChange && (
+        <PartSection key={`${part.id}-section-cost`} testId="section-cost" title={t('costs.summaryTitle')} summary={unitPrice !== null ? formatMoney(unitPrice, currency) : t('costs.missing')}>
+          <Box sx={{ my: 1.5, p: 1.25, bgcolor: 'var(--panel)', borderRadius: 1 }}>
+            <Box sx={{ display: 'flex', gap: 1.5, flexWrap: 'wrap', alignItems: 'center' }}>
+              <TextField
+                size="small"
+                type="number"
+                label={`${t('bom.unitPrice')} (${currency})`}
+                value={unitPrice !== null ? unitPrice : ''}
+                placeholder={t('costs.missing')}
+                onChange={(e) => {
+                  const val = e.target.value.trim();
+                  const num = val === '' ? null : Number(val);
+                  onCostChange(part.id, num !== null && !isNaN(num) ? num : null, currency, note);
+                }}
+                sx={{ width: 140 }}
+              />
+              <TextField
+                select
+                size="small"
+                label={t('bom.currency')}
+                value={currency}
+                onChange={(e) => onCostChange(part.id, unitPrice, e.target.value, note)}
+                sx={{ width: 90 }}
+              >
+                <MenuItem value="CNY">CNY</MenuItem>
+                <MenuItem value="USD">USD</MenuItem>
+                <MenuItem value="EUR">EUR</MenuItem>
+              </TextField>
+              <TextField
+                size="small"
+                label={t('bom.note')}
+                value={note}
+                placeholder="e.g. includes fasteners"
+                onChange={(e) => onCostChange(part.id, unitPrice, currency, e.target.value)}
+                sx={{ flex: 1, minWidth: 160 }}
+              />
+              {unitPrice !== null && (
+                <Typography sx={{ fontSize: 12, color: 'var(--text-2)' }}>
+                  {t('bom.lineTotal', { count: orderQuantity })}: {formatMoney(unitPrice * orderQuantity, currency)}
+                </Typography>
+              )}
+            </Box>
+          </Box>
+        </PartSection>
+      )}
+      <PartSection key={`${part.id}-section-procurement`} testId="section-procurement" title={t('procurement.blockTitle', 'Procurement & Incoming Inspection')}
+        summary={[t(`procurement.statusValue.${procurementLine?.status || 'not_ordered'}`, procurementLine?.status || 'not_ordered'),
+          t('procurement.receivedShort', { received: procurementLine?.received_qty ?? 0, needed: procurementLine?.qty_needed ?? ((part.qty_per_motor || 1) * orderQuantity) })].join(' · ')}>
+        {/* Procurement & Quality Inspection Block */}
+        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1, flexWrap: 'wrap', gap: 1 }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+            <Typography sx={{ fontSize: 13, fontWeight: 700, color: 'var(--text-1)' }}>
+              {t('procurement.blockTitle', 'Procurement & Incoming Inspection')}
+            </Typography>
+            {procurementLine?.status && (
+              <Chip
+                size="small"
+                label={t(`procurement.statusValue.${procurementLine.status}`, procurementLine.status)}
+                sx={{
+                  height: 20,
+                  fontSize: 10.5,
+                  fontWeight: 600,
+                  bgcolor: getStatusColor(procurementLine.status).bg,
+                  color: getStatusColor(procurementLine.status).text,
+                  border: `1px solid ${getStatusColor(procurementLine.status).border}`,
+                }}
+              />
+            )}
+            {procurementLine?.has_quality_issue && (
+              <Chip
+                size="small"
+                label={t('procurement.qualityIssue', 'Quality Issue (Rejections)')}
+                sx={{ height: 20, fontSize: 10.5, fontWeight: 600, bgcolor: 'rgba(239, 68, 68, 0.15)', color: '#ef4444', border: '1px solid rgba(239, 68, 68, 0.4)' }}
+              />
+            )}
+          </Box>
+
+          {canProcure && (
+            <Button
+              size="small"
+              variant="contained"
+              disabled={procBusy}
+              onClick={() => void saveProcurement()}
+              sx={{ textTransform: 'none', fontSize: 12, height: 26 }}
+            >
+              {procBusy ? t('saving') : t('procurement.saveLine', 'Save Procurement')}
+            </Button>
+          )}
+        </Box>
+
+        {procMsg && <Alert severity="success" sx={{ mb: 1, py: 0.25, fontSize: 12 }}>{procMsg}</Alert>}
+
+        {/* Procurement PO Fields */}
+        <Box sx={{ p: 1.5, bgcolor: 'var(--panel)', borderRadius: 1.5, mb: 1.5, display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+          <Box sx={{ display: 'flex', gap: 1.5, flexWrap: 'wrap' }}>
+            <TextField
+              size="small"
+              label={t('procurement.supplier', 'Supplier')}
+              value={procSupplier}
+              disabled={!canProcure}
+              onChange={(e) => setProcSupplier(e.target.value)}
+              sx={{ flex: 1.5, minWidth: 160 }}
+              placeholder="e.g. Baosteel / Guangdong Magnet"
+            />
+            <TextField
+              size="small"
+              label={t('procurement.poNumber', 'PO Number')}
+              value={procPo}
+              disabled={!canProcure}
+              onChange={(e) => setProcPo(e.target.value)}
+              sx={{ flex: 1, minWidth: 130 }}
+              placeholder="e.g. PO-2026-088"
+            />
+            <TextField
+              size="small"
+              type="number"
+              label={t('procurement.leadTimeDays', 'Lead Time (days)')}
+              value={procLeadDays}
+              disabled={!canProcure}
+              onChange={(e) => setProcLeadDays(e.target.value)}
+              sx={{ width: 120 }}
+            />
+            <TextField
+              size="small"
+              type="number"
+              label={t('procurement.qtyOrdered', 'Qty Ordered (override)')}
+              value={procQtyOrdered}
+              disabled={!canProcure}
+              onChange={(e) => setProcQtyOrdered(e.target.value)}
+              placeholder={String((part.qty_per_motor || 1) * orderQuantity)}
+              sx={{ width: 150 }}
+            />
+          </Box>
+
+          <Box sx={{ display: 'flex', gap: 1.5, flexWrap: 'wrap' }}>
+            <TextField
+              size="small"
+              type="date"
+              InputLabelProps={{ shrink: true }}
+              label={t('procurement.orderedOn', 'Ordered Date')}
+              value={procOrderedOn}
+              disabled={!canProcure}
+              onChange={(e) => setProcOrderedOn(e.target.value)}
+              sx={{ width: 140 }}
+            />
+            <TextField
+              size="small"
+              type="date"
+              InputLabelProps={{ shrink: true }}
+              label={t('procurement.confirmedOn', 'Supplier Promised')}
+              value={procConfirmedOn}
+              disabled={!canProcure}
+              onChange={(e) => setProcConfirmedOn(e.target.value)}
+              sx={{ width: 150 }}
+            />
+            <TextField
+              size="small"
+              InputLabelProps={{ shrink: true }}
+              label={t('procurement.colReceived', 'Received')}
+              value={procurementLine?.received_on ? formatReceiptTime(procurementLine.received_on) : ''}
+              disabled
+              placeholder={t('procurement.receivedPending', 'Empty until complete')}
+              sx={{ width: 175, '& .MuiInputBase-input': { color: procurementLine?.received_on ? '#10b981' : undefined } }}
+            />
+            <TextField
+              size="small"
+              label={t('procurement.note', 'Procurement Note')}
+              value={procNote}
+              disabled={!canProcure}
+              onChange={(e) => setProcNote(e.target.value)}
+              placeholder="e.g. Includes express air freight"
+              sx={{ flex: 1, minWidth: 180 }}
+            />
+          </Box>
+
+          {/* Derived Dates info */}
+          <Box sx={{ display: 'flex', gap: 2, flexWrap: 'wrap', pt: 0.5, fontSize: 11.5, color: 'var(--text-3)' }}>
+            {procurementLine?.need_by && (
+              <span>
+                {t('procurement.needBy', 'Need By (Assembly)')}: <strong style={{ color: 'var(--text-1)' }}>{procurementLine.need_by}</strong>
+              </span>
+            )}
+            {procurementLine?.order_by && (
+              <span>
+                {t('procurement.orderBy', 'MRP Order By')}: <strong style={{ color: procurementLine.is_to_order ? '#f97316' : 'var(--text-1)' }}>{procurementLine.order_by}</strong>
+              </span>
+            )}
+            {procurementLine?.expected_arrival && (
+              <span>
+                {t('procurement.expectedArrival', 'Expected Arrival')}: <strong style={{ color: procurementLine.is_late ? '#ef4444' : procurementLine.is_at_risk ? '#f59e0b' : 'var(--text-1)' }}>{procurementLine.expected_arrival}</strong>
+              </span>
+            )}
+            <span>
+              {t('procurement.receivedSummary', 'Received')}: <strong style={{ color: procurementLine?.status === 'received' ? '#10b981' : 'var(--text-1)' }}>{procurementLine?.received_qty ?? 0} / {procurementLine?.qty_needed ?? ((part.qty_per_motor || 1) * orderQuantity)}</strong>
+            </span>
+          </Box>
+        </Box>
+      </PartSection>
+      <PartSection key={`${part.id}-section-receipts`} testId="section-receipts" title={t('procurement.receiptsTitle', 'Goods Receipts & Incoming Inspection (Partial Deliveries)')}
+        summary={receipts.length ? t('procurement.receiptsCount', { count: receipts.length }) : t('procurement.noReceipts', 'No receipts recorded yet.')}>
+        {/* Incoming Inspection & Receipts Table */}
+        <Box sx={{ mb: 1.5 }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 0.75 }}>
+            <Typography sx={{ fontSize: 12, fontWeight: 700, color: 'var(--text-2)' }}>
+              {t('procurement.receiptsTitle', 'Goods Receipts & Incoming Inspection (Partial Deliveries)')}
+            </Typography>
+            {canProcure && !showAddReceipt && (
+              <Button
+                size="small"
+                onClick={() => setShowAddReceipt(true)}
+                sx={{ textTransform: 'none', fontSize: 11.5, py: 0.2 }}
+              >
+                + {t('procurement.addReceipt', 'Record Incoming Receipt')}
+              </Button>
+            )}
+          </Box>
+
+          {receipts.length > 0 ? (
+            <Box sx={{ border: '1px solid var(--line-soft)', borderRadius: 1, overflow: 'hidden', mb: 1 }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 11.5 }}>
+                <thead>
+                  <tr style={{ background: 'var(--panel)', color: 'var(--text-3)', textAlign: 'left' }}>
+                    <th style={{ padding: '6px 10px' }}>{t('procurement.rcptTimestamp', 'Date & Time')}</th>
+                    <th style={{ padding: '6px 10px', textAlign: 'right' }}>{t('procurement.rcptQty', 'Delivered')}</th>
+                    <th style={{ padding: '6px 10px', textAlign: 'right' }}>{t('procurement.rcptAccepted', 'Accepted')}</th>
+                    <th style={{ padding: '6px 10px', textAlign: 'right' }}>{t('procurement.rcptRejected', 'Rejected')}</th>
+                    <th style={{ padding: '6px 10px' }}>{t('procurement.rcptInspector', 'Inspector')}</th>
+                    <th style={{ padding: '6px 10px' }}>{t('procurement.rcptNote', 'Inspection Note')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {receipts.map((rcpt, idx) => (
+                    <tr key={idx} style={{ borderTop: '1px solid var(--line-soft)' }}>
+                      <td style={{ padding: '5px 10px', whiteSpace: 'nowrap' }}>{formatReceiptTime(rcpt.timestamp || rcpt.date)}</td>
+                      <td style={{ padding: '5px 10px', textAlign: 'right' }}>{rcpt.qty}</td>
+                      <td style={{ padding: '5px 10px', textAlign: 'right', color: '#10b981', fontWeight: 600 }}>{rcpt.accepted}</td>
+                      <td style={{ padding: '5px 10px', textAlign: 'right', color: rcpt.rejected > 0 ? '#ef4444' : 'var(--text-4)' }}>{rcpt.rejected}</td>
+                      <td style={{ padding: '5px 10px', color: 'var(--text-3)' }}>{rcpt.inspector || '—'}</td>
+                      <td style={{ padding: '5px 10px', color: 'var(--text-3)' }}>{rcpt.note || '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </Box>
+          ) : (
+            <Typography sx={{ fontSize: 11.5, color: 'var(--text-4)', mb: 1 }}>
+              {t('procurement.noReceipts', 'No receipts recorded yet.')}
+            </Typography>
+          )}
+
+          {/* Add Receipt Sub-form */}
+          {showAddReceipt && canProcure && (
+            <Box sx={{ p: 1.5, bgcolor: 'var(--panel)', border: '1px solid var(--line-soft)', borderRadius: 1.5, mb: 1, display: 'flex', flexDirection: 'column', gap: 1 }}>
+              <Typography sx={{ fontSize: 11.5, fontWeight: 700, color: '#38bdf8' }}>
+                {t('procurement.recordInspection', 'New Incoming Goods Receipt')}
+              </Typography>
+              <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
+                <TextField
+                  size="small"
+                  type="datetime-local"
+                  InputLabelProps={{ shrink: true }}
+                  label={t('procurement.rcptTimestamp', 'Date & Time')}
+                  value={rcptTime}
+                  onChange={(e) => setRcptTime(e.target.value)}
+                  sx={{ width: 195 }}
+                />
+                <TextField
+                  size="small"
+                  type="number"
+                  label={t('procurement.rcptQty', 'Total Qty')}
+                  value={rcptQty}
+                  onChange={(e) => {
+                    setRcptQty(e.target.value);
+                    if (!rcptAccepted) setRcptAccepted(e.target.value);
+                  }}
+                  sx={{ width: 100 }}
+                />
+                <TextField
+                  size="small"
+                  type="number"
+                  label={t('procurement.rcptAccepted', 'Accepted')}
+                  value={rcptAccepted}
+                  onChange={(e) => setRcptAccepted(e.target.value)}
+                  sx={{ width: 100 }}
+                />
+                <TextField
+                  size="small"
+                  type="number"
+                  label={t('procurement.rcptRejected', 'Rejected')}
+                  value={rcptRejected}
+                  onChange={(e) => setRcptRejected(e.target.value)}
+                  sx={{ width: 100 }}
+                />
+                <TextField
+                  size="small"
+                  label={t('procurement.rcptInspector', 'Inspector')}
+                  value={rcptInspector}
+                  onChange={(e) => setRcptInspector(e.target.value)}
+                  placeholder="QC Inspector"
+                  sx={{ width: 130 }}
+                />
+                <TextField
+                  size="small"
+                  label={t('procurement.rcptNote', 'Inspection Note')}
+                  value={rcptNote}
+                  onChange={(e) => setRcptNote(e.target.value)}
+                  placeholder="Pass / Scratches noted"
+                  sx={{ flex: 1, minWidth: 160 }}
+                />
+              </Box>
+              <Box sx={{ display: 'flex', gap: 1, justifyContent: 'flex-end', mt: 0.5 }}>
+                <Button size="small" onClick={() => setShowAddReceipt(false)} sx={{ textTransform: 'none', fontSize: 11.5 }}>
+                  {t('cancel')}
+                </Button>
+                <Button size="small" variant="contained" onClick={handleRecordReceipt} sx={{ textTransform: 'none', fontSize: 11.5 }}>
+                  {t('procurement.confirmReceipt', 'Save Receipt & Inspection')}
+                </Button>
+              </Box>
+            </Box>
+          )}
+        </Box>
+      </PartSection>
 
       {err && <Alert severity="error" sx={{ mt: 1.5, fontSize: 12 }}>{err}</Alert>}
     </Paper>

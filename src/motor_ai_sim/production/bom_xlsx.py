@@ -544,6 +544,26 @@ def build_workbook(parts: list, bom_rows: list, cost_rows: list, list_name: str,
     return buffer.getvalue()
 
 
+def _append_factory_rows(ws, rows: list, by_id: dict, part_files: dict, labels: dict, categories) -> None:
+    for row in rows:
+        pid = str(row.get("part_id"))
+        part = by_id[pid]
+        name = part.get("name") or {}
+        material = part.get("material_i18n") or {}
+        spec = part.get("spec_i18n") or {}
+        cat = labels.get(categories.normalize(part.get("category")) or "")
+        files = part_files.get(pid) or []
+        ws.append([
+            pid, name.get("en") or None, name.get("zh") or None,
+            ("%s %s" % (cat["en"], cat["zh"])) if cat else None, part.get("kind"),
+            material.get("en") or None, material.get("zh") or part.get("material") or None,
+            spec.get("en") or None, spec.get("zh") or part.get("spec") or None,
+            int(row.get("qty_per_motor") or 1), int(row.get("order_total") or 0),
+            "; ".join(f["name"] for f in files if f.get("kind") in ("pdf", "image")) or None,
+            "; ".join(f["name"] for f in files if f.get("kind") == "step") or None,
+        ])
+
+
 def build_factory_workbook(parts: list, bom_rows: list, part_files: dict, list_name: str = "") -> bytes:
     """The list as the factory reads it on screen (owner 2026-12-02): the part, material, specification, quantity per motor and in the order, category and the
     file names of the drawing and the STEP, in English and Chinese.  NO price of any kind - the book is built from the BOM rows and the parts only, never from the
@@ -561,27 +581,20 @@ def build_factory_workbook(parts: list, bom_rows: list, part_files: dict, list_n
     for cell in ws[1]:
         cell.font = Font(bold=True)
     by_id = {str(p.get("id")): p for p in parts if isinstance(p, dict)}
+    # grouped as on screen: by the stored category, groups in the category list's order, the list order kept inside a group, a header row with the count;
+    # with no category chosen on any part the sheet stays flat
+    groups: dict = {}
     for row in bom_rows:
-        if not isinstance(row, dict):
-            continue
-        pid = str(row.get("part_id"))
-        part = by_id.get(pid)
-        if part is None:
-            continue
-        name = part.get("name") or {}
-        material = part.get("material_i18n") or {}
-        spec = part.get("spec_i18n") or {}
-        cat = labels.get(categories.normalize(part.get("category")) or "")
-        files = part_files.get(pid) or []
-        ws.append([
-            pid, name.get("en") or None, name.get("zh") or None,
-            ("%s %s" % (cat["en"], cat["zh"])) if cat else None, part.get("kind"),
-            material.get("en") or None, material.get("zh") or part.get("material") or None,
-            spec.get("en") or None, spec.get("zh") or part.get("spec") or None,
-            int(row.get("qty_per_motor") or 1), int(row.get("order_total") or 0),
-            "; ".join(f["name"] for f in files if f.get("kind") in ("pdf", "image")) or None,
-            "; ".join(f["name"] for f in files if f.get("kind") == "step") or None,
-        ])
+        part = by_id.get(str(row.get("part_id"))) if isinstance(row, dict) else None
+        if part is not None:
+            groups.setdefault(categories.normalize(part.get("category")) or categories.DEFAULT_CATEGORY, []).append(row)
+    grouped = any(cid != categories.DEFAULT_CATEGORY for cid in groups)
+    for cid in [c["id"] for c in categories.CATEGORIES if c["id"] in groups]:
+        if grouped:
+            ws.append(["%s %s (%d)" % (labels[cid]["en"], labels[cid]["zh"], len(groups[cid]))])
+            for cell in ws[ws.max_row]:
+                cell.font = Font(bold=True)
+        _append_factory_rows(ws, groups[cid], by_id, part_files, labels, categories)
     for column, width in zip("ABCDEFGHIJKLM", (18, 30, 22, 26, 12, 24, 24, 28, 28, 12, 12, 34, 34)):
         ws.column_dimensions[column].width = width
     ws.freeze_panes = "A2"

@@ -73,3 +73,23 @@ def test_the_factory_file_does_not_import_back(team):
     assert parsed["rows"] == [] and parsed["errors"] == [{"row": 0, "code": "factory_file", "value": ""}]
     up = team["client"].post(f"{URL}/bom/import", headers=team["owner"], files={"file": ("f.xlsx", r.content, bom_xlsx.XLSX_MEDIA_TYPE)})
     assert up.status_code in (200, 422) and "factory_file" in up.text
+
+
+def _parts(*cats):
+    return [{"id": f"p{i}", "name": {"en": f"Part {i}", "zh": f"零件{i}"}, "kind": "made", **({"category": c} if c else {})} for i, c in enumerate(cats)]
+
+
+def _rows(n):
+    return [{"part_id": f"p{i}", "qty_per_motor": 1, "order_total": 10} for i in range(n)]
+
+
+def test_the_factory_sheet_is_grouped_by_category_with_a_count_and_keeps_the_list_order():
+    parts = _parts("fastener", "cnc", None, "cnc")
+    wb = load_workbook(io.BytesIO(bom_xlsx.build_factory_workbook(parts, _rows(4), {})))
+    rows = [r for r in wb.worksheets[0].iter_rows(values_only=True)]
+    assert [r[0] for r in rows[1:]] == ["CNC parts 数控加工件 (2)", "p1", "p3", "Bolts and fasteners 螺栓紧固件 (1)", "p0", "Everything else 其他 (1)", "p2"]
+
+
+def test_with_no_category_chosen_the_factory_sheet_stays_flat():
+    wb = load_workbook(io.BytesIO(bom_xlsx.build_factory_workbook(_parts(None, None), _rows(2), {})))
+    assert [r[0] for r in wb.worksheets[0].iter_rows(values_only=True)][1:] == ["p0", "p1"]

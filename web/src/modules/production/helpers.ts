@@ -1249,3 +1249,20 @@ export function linkifyRefs(text: string, known: ReadonlySet<string>): TextPiece
   if (last < text.length) out.push({ text: text.slice(last) });
   return out.length ? out : [{ text }];
 }
+
+/** The part categories of the BOM in the order the server lists them (``categories.CATEGORIES``); a part with no stored category, or one that left the list, is `other`. */
+export const BOM_GROUP_ORDER = ['cnc', 'lamination', 'magnet', 'coil', 'copper_plate', 'fr4_insulation', 'fastener', 'other'] as const;
+
+/** BOM rows grouped by the stored category of their part: groups in `BOM_GROUP_ORDER`, empty groups left out, the order inside a group as in the list.
+ *  `index` is the row's place in the whole list, so the numbering on screen does not restart in each group. */
+export function groupBomRows<R extends { part_id: string }>(rows: R[], categoryOfPart: (partId: string) => string | null | undefined): Array<{ id: string; items: Array<{ row: R; index: number }> }> {
+  const known = new Set<string>(BOM_GROUP_ORDER);
+  const by = new Map<string, Array<{ row: R; index: number }>>();
+  rows.forEach((row, index) => {
+    const c = categoryOfPart(row.part_id) ?? '';
+    const id = known.has(c) ? c : 'other';
+    if (!by.has(id)) by.set(id, []);
+    by.get(id)!.push({ row, index });
+  });
+  return BOM_GROUP_ORDER.filter((id) => by.has(id)).map((id) => ({ id, items: by.get(id)! }));
+}

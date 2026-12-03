@@ -867,3 +867,13 @@ t('numbers: "#7" in a text becomes a mention only when item 7 exists and is not 
   assert.deepEqual(H.linkifyRefs('#7', known), [{ text: '#7', ref: '7' }]);
   assert.deepEqual(H.linkifyRefs('#7 ', new Set()), [{ text: '#7 ' }]);
 });
+
+t('BOM rows group by the stored category: fixed order, empty groups dropped, list order kept inside, numbering by list position', () => {
+    const rows = ['a', 'b', 'c', 'd', 'e'].map((part_id) => ({ part_id }));
+    const cat = { a: 'fastener', b: 'cnc', c: null, d: 'gone', e: 'cnc' };
+    const g = H.groupBomRows(rows, (id) => cat[id]);
+    assert.deepEqual(g.map((x) => x.id), ['cnc', 'fastener', 'other']);
+    assert.deepEqual(g[0].items.map((x) => [x.row.part_id, x.index]), [['b', 1], ['e', 4]]);
+    assert.deepEqual(g[2].items.map((x) => x.row.part_id), ['c', 'd']);                 // no category and an id that left the list read as other
+    assert.deepEqual(H.groupBomRows([], () => null), []);
+});

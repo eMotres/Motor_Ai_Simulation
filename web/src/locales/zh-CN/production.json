@@ -167,7 +167,18 @@
     "unitPriceTooling": "单价",
     "unitPriceToolingTip": "单件价格；单项合计 = 单价 × 数量。",
     "lineTotalTooling": "单项合计（数量 × 单价）",
-    "toolingTip": "工装/夹具订购清单：数量为总数，价格不乘以电机台数；价格的查看权限与电机物料清单相同。"
+    "toolingTip": "工装/夹具订购清单：数量为总数，价格不乘以电机台数；价格的查看权限与电机物料清单相同。",
+    "groupHeader": "{label}（{count}）",
+    "group": {
+      "cnc": "数控加工件",
+      "lamination": "叠片",
+      "magnet": "磁钢",
+      "coil": "线圈",
+      "copper_plate": "铜板",
+      "fr4_insulation": "FR4 绝缘件",
+      "fastener": "螺栓紧固件",
+      "other": "其他"
+    }
   },
   "toolingFiles": {
     "title": "图纸与三维",

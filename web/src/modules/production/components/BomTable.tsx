@@ -59,6 +59,7 @@ import {
   formatReceiptTime,
   formatShortDate,
   getStatusColor,
+  groupBomRows,
   orderTotal,
   partFamilies,
   withQty,
@@ -230,6 +231,9 @@ const BomTable: React.FC<BomTableProps> = ({
   canPickRef.current = canPick;
   useEffect(() => { loadCats(); }, [loadCats, parts]);
   const catLang: 'en' | 'zh' = ui === 'zh' ? 'zh' : 'en';
+  // grouped by the stored category of the part (a part without one reads as "other"); with no category chosen anywhere the list stays flat
+  const bomGroups = useMemo(() => groupBomRows(draftRows, (id) => byId.get(id)?.category), [draftRows, byId]);
+  const showGroups = bomGroups.some((g) => g.id !== 'other');
   const catLabel = (id: string) => { const c = categoryById(cats, id); return c ? (catLang === 'zh' ? c.zh : c.en) : ''; };
   // the row's tint in the category colour: a light mix that keeps the text contrast in both themes (the left bar and the legend carry the name)
   const catTint = (partId: string) => { const c = cats ? categoryById(cats, categoryOf(cats, partId).id) : undefined; return c && c.id !== 'other' ? `color-mix(in srgb, ${c.colour} 9%, transparent)` : undefined; };
@@ -683,7 +687,13 @@ const BomTable: React.FC<BomTableProps> = ({
             </TableRow>
           </TableHead>
           <TableBody>
-            {draftRows.map((r, i) => {
+            {bomGroups.flatMap((g) => [
+              showGroups ? (
+                <TableRow key={`group-${g.id}`} data-testid="bom-group" sx={{ bgcolor: 'var(--panel)' }}>
+                  <TableCell colSpan={12 + (hasCostAccess ? 4 : 0)} sx={{ fontWeight: 600 }}>{t('bom.groupHeader', { label: t(`bom.group.${g.id}`), count: g.items.length })}</TableCell>
+                </TableRow>
+              ) : null,
+              ...g.items.map(({ row: r, index: i }) => {
               const p = byId.get(r.part_id);
               const crow = costMap.get(r.part_id);
               const proc = procMap.get(r.part_id) || r.procurement;
@@ -871,7 +881,7 @@ const BomTable: React.FC<BomTableProps> = ({
                   <TableCell sx={{ color: 'var(--text-2)' }}>{p ? <CoatingCell ctx={ctx} part={p} data={cats} lang={catLang} canEdit={canEdit && !!cats} onChanged={() => { loadCats(); onPartChanged?.(); }} onError={(e) => setMsg(e)} /> : '—'}</TableCell>
                 </TableRow>
               );
-            })}
+            })])}
 
             {/* Extras Rows (Works, packaging, shipping, labour, etc. in same style) */}
             {hasCostAccess && extras.map((extra, extraIdx) => {

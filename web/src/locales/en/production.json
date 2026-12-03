@@ -167,7 +167,18 @@
     "unitPriceTooling": "Unit price",
     "unitPriceToolingTip": "Price of one piece; the line costs price x quantity.",
     "lineTotalTooling": "Line total (qty x price)",
-    "toolingTip": "Tooling / fixtures order list: quantities are totals, no price is multiplied by the number of motors; prices follow the same access rule as the motor BOM."
+    "toolingTip": "Tooling / fixtures order list: quantities are totals, no price is multiplied by the number of motors; prices follow the same access rule as the motor BOM.",
+    "groupHeader": "{label} ({count})",
+    "group": {
+      "cnc": "CNC parts",
+      "lamination": "Lamination",
+      "magnet": "Magnets",
+      "coil": "Coils",
+      "copper_plate": "Copper plates",
+      "fr4_insulation": "FR4 insulation",
+      "fastener": "Bolts and fasteners",
+      "other": "Everything else"
+    }
   },
   "toolingFiles": {
     "title": "Drawings and 3-D",

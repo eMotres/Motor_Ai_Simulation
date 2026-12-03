@@ -72,3 +72,53 @@ def apply_state(thread: dict, remark: dict, new: str, actor: str, fixed_in: Opti
     bil = models.normalize_bilingual({"en": en, "zh": zh, "src_lang": "en", "status": {"en": "confirmed", "zh": "confirmed"}})
     return models.normalize_message({"author_email": actor, "src_lang": "en", "text": bil, "system": True, "reply_to": remark["id"],
                                      "state_change": {"from": old, "to": new, **({"fixed_in": fixed} if fixed else {})}})
+
+
+# ── numbers (owner 2026-12-03) ───────────────────────────────────────────────
+# Every remark has a permanent number in its production, running through ALL its threads (general and per part): #1, #2, ... in the order they were written.  The
+# number is written into the message, under the lock of threads.json, and never changes or comes back.  A remark written before numbers existed gets its number
+# the first time the threads are read or written (``assign_numbers``, by created_at); notices and answers have none (an answer is #7.1, #7.2 ... under its remark).
+
+def _remark_rows(doc: dict) -> list:
+    rows = []
+    for ti, t in enumerate((doc or {}).get("threads") or []):
+        if isinstance(t, dict):
+            for mi, m in enumerate(t.get("messages") or []):
+                if is_remark(m):
+                    rows.append((str(m.get("created_at") or ""), ti, mi, m))
+    return sorted(rows, key=lambda r: r[:3])
+
+
+def _top_number(doc: dict) -> int:
+    return max((int(m.get("number") or 0) for _, _, _, m in _remark_rows(doc) if isinstance(m.get("number"), int)), default=0)
+
+
+def assign_numbers(doc: dict) -> bool:
+    """Number the remarks that have none, oldest first, after the highest number in use.  True when something was written; a second pass writes nothing."""
+    top, changed = _top_number(doc), False
+    for _, _, _, m in _remark_rows(doc):
+        if not isinstance(m.get("number"), int) or m["number"] < 1:
+            top += 1
+            m["number"], changed = top, True
+    return changed
+
+
+def next_number(doc: dict) -> int:
+    return _top_number(doc) + 1
+
+
+def item_label(messages: list, message_id: str) -> Optional[str]:
+    """``"7"`` for remark #7, ``"7.2"`` for its second answer; a state line is labelled by its remark; ``None`` for an unnumbered remark or an unknown id."""
+    root = root_of(messages, message_id)
+    if root is None or not isinstance(root.get("number"), int):
+        return None
+    if root.get("id") == message_id:
+        return str(root["number"])
+    target = next((m for m in messages if isinstance(m, dict) and m.get("id") == message_id), None)
+    if target is None or is_system(target):
+        return str(root["number"])
+    answers = [m for m in messages if isinstance(m, dict) and m is not root and not is_system(m) and (root_of(messages, m.get("id")) or {}).get("id") == root.get("id")]
+    for i, m in enumerate(answers, 1):
+        if m.get("id") == message_id:
+            return f"{root['number']}.{i}"
+    return str(root["number"])

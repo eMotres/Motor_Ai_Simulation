@@ -600,8 +600,11 @@ def collect_production(production: dict, start: float, end: float) -> list[Item]
             msg = next((m for m in (threads.get(tid) or {}).get("messages", []) if isinstance(m, dict) and m.get("id") == eid), {})
             t_en, t_zh = bilingual(msg.get("text"))
             who_en, who_zh = _name(str(msg.get("author_email") or ev.get("who") or ""), "A team member", "团队成员")
-            items.append(Item("message", ts, f"New message from {who_en}: {t_en}", f"{who_zh} 的新留言：{t_zh}",
-                              link("discussion", item=tid) if tid else link("discussion"), frozenset(), key=f"msg:{eid}"))
+            from motor_ai_sim.production import remarks as RM
+            label = RM.item_label((threads.get(tid) or {}).get("messages", []), eid)           # "7" or "7.2": the link opens that remark (owner 2026-12-03)
+            tag_en, tag_zh = (f" #{label}", f" #{label}") if label else ("", "")
+            items.append(Item("message", ts, f"New message{tag_en} from {who_en}: {t_en}", f"{who_zh} 的新留言{tag_zh}：{t_zh}",
+                              link("discussion", item=label) if label else link("discussion"), frozenset(), key=f"msg:{eid}"))
         elif action == "create" and entity == "proposal":
             p = snap.get("proposal") if isinstance(snap.get("proposal"), dict) else proposals.get(eid) or {}
             t_en, t_zh = bilingual(p.get("text"))

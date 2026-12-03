@@ -153,7 +153,18 @@ const DiscussionPanel: React.FC<{ threads: Thread[]; parts: Part[]; ctx: ProdCtx
   const listRef = useRef<HTMLDivElement>(null);
   const rowRefs = useRef(new Map<string, HTMLElement>());
   const atBottom = useRef(true);       // the reader is at the end of the list: a late image or a new message keeps it there
-  const stickToEnd = () => { const box = listRef.current; if (box && atBottom.current) box.scrollTop = box.scrollHeight; };
+  // A numbered link (?item=, a #7 mention, a quote) pins its target to the TOP of the list for a few seconds: images above it load late and change the heights, and
+  // the pin puts the target back each time (and keeps every "stay at the end" rule quiet).  The reader's own wheel / touch / key / drag ends the pin.
+  const pin = useRef<{ id: string; until: number } | null>(null);
+  const alignPin = (): boolean => {
+    const p = pin.current, box = listRef.current;
+    if (!p || !box) return false;
+    if (Date.now() > p.until) { pin.current = null; return false; }
+    const el = rowRefs.current.get(p.id);
+    if (el) box.scrollTop = topOf(box, el);
+    return true;
+  };
+  const stickToEnd = () => { if (alignPin()) return; const box = listRef.current; if (box && atBottom.current) box.scrollTop = box.scrollHeight; };
   // Unread messages (owner 2026-10-28): `markedIds` = ones already reported read, `shown` = the highlight of the open thread
   const [markedIds, setMarkedIds] = useState<ReadonlySet<string>>(new Set());
   const [shown, setShown] = useState<ReadonlySet<string>>(new Set());
@@ -176,7 +187,7 @@ const DiscussionPanel: React.FC<{ threads: Thread[]; parts: Part[]; ctx: ProdCtx
   useEffect(() => { if (focusItem && focused.current !== focusItem && findItem(threads, focusItem)) { focused.current = focusItem; openItem(focusItem); } },       // eslint-disable-line react-hooks/exhaustive-deps
     [focusItem, threads]);
   useEffect(() => {
-    if (!pendingJump) return;
+    if (!pendingJump) { alignPin(); return; }                                // any later render (a poll, an unfolded remark) keeps the pinned item at the top
     const el = rowRefs.current.get(pendingJump);
     if (el && thread?.messages.some((m) => m.id === pendingJump)) { setPendingJump(null); window.setTimeout(() => jumpTo(pendingJump), 0); }
   });
@@ -197,6 +208,7 @@ const DiscussionPanel: React.FC<{ threads: Thread[]; parts: Part[]; ctx: ProdCtx
   const openItem = (label: string) => {
     const hit = findItem(threads, label);
     if (!hit) return;
+    pin.current = { id: hit.messageId, until: Date.now() + 10_000 };          // set at once: the effects of this render must not scroll to the end
     setSel(hit.threadKey);
     setExpanded((cur) => new Set(cur).add(hit.rootId));
     setOnlyOpen(false);
@@ -248,6 +260,7 @@ const DiscussionPanel: React.FC<{ threads: Thread[]; parts: Part[]; ctx: ProdCtx
   useEffect(() => {
     const box = listRef.current;
     if (!box || !thread) { openedFor.current = ''; lastCount.current = 0; return; }
+    if (pin.current) { openedFor.current = thread.id; lastCount.current = thread.messages.length; return; }      // a link decides where the list stands
     if (openedFor.current !== thread.id) {
       openedFor.current = thread.id; lastCount.current = thread.messages.length;
       const firstUnread = thread.messages.find((m) => shown.has(m.id));
@@ -272,8 +285,10 @@ const DiscussionPanel: React.FC<{ threads: Thread[]; parts: Part[]; ctx: ProdCtx
   const jumpTo = (id: string) => {
     const el = rowRefs.current.get(id), box = listRef.current;
     if (!el || !box) return;
-    box.scrollTo({ top: topOf(box, el), behavior: 'smooth' });
-    el.animate([{ outline: '2px solid var(--mui-palette-primary-main, #1976d2)' }, { outline: '2px solid transparent' }], { duration: 1500 });
+    pin.current = { id, until: Date.now() + 10_000 };
+    atBottom.current = false;
+    box.scrollTop = topOf(box, el);                                           // at once, not smooth: a smooth scroll is cut short by the layout changes of late images
+    el.animate([{ outline: '2px solid var(--mui-palette-primary-main, #1976d2)' }, { outline: '2px solid transparent' }], { duration: 2500 });
   };
   const fmtTime = (iso: string) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? iso.slice(11, 16) : d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }); };
   const fmtDay = (iso: string) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? iso.slice(0, 10) : d.toLocaleDateString(undefined, { weekday: 'short', year: 'numeric', month: 'short', day: 'numeric' }); };
@@ -445,7 +460,7 @@ const DiscussionPanel: React.FC<{ threads: Thread[]; parts: Part[]; ctx: ProdCtx
         </Box>
       )}
       {/* the list scrolls inside the panel; the composer below stays in view */}
-      <Box ref={listRef} onScroll={(e) => { const b = e.currentTarget; atBottom.current = b.scrollHeight - b.scrollTop - b.clientHeight < 160; }}
+      <Box ref={listRef} onWheel={() => { pin.current = null; }} onTouchStart={() => { pin.current = null; }} onPointerDown={() => { pin.current = null; }} onKeyDown={() => { pin.current = null; }} onScroll={(e) => { const b = e.currentTarget; atBottom.current = b.scrollHeight - b.scrollTop - b.clientHeight < 160; }}
         sx={{ display: 'flex', flexDirection: 'column', gap: 0.75, overflowY: 'auto', height: { xs: 'calc(100dvh - 380px)', sm: 'min(62vh, 620px)' }, minHeight: 240, p: { xs: 0.75, sm: 1.25 },
           bgcolor: 'var(--panel-2)', border: '1px solid var(--line-soft)', borderRadius: 1.5 }}>
         {sorted.length === 0 && <Typography sx={{ fontSize: 13, color: 'var(--text-4)' }}>{t('discussion.none')}</Typography>}

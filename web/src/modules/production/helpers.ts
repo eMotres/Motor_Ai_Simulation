@@ -1081,16 +1081,17 @@ export function isSystemMessage(m: Pick<ChatMessage, 'system' | 'text'>): boolea
 export const isImageName = (name: string): boolean => /\.(png|jpe?g|gif|webp)$/i.test(name);
 
 /** The name to show above a bubble (owner 2026-12-03): the name of the ACCOUNT (what the person typed at registration, or Google's profile name; the server
- *  answers it in `names`), else the part of the address before the @ split into capitalised words.  The role is the member's role in the production. */
+ *  answers it in `names`), else the address - the whole address for a reader who sees addresses anyway (`showAddress`), otherwise the part before the @ split into capitalised words.  The role is the member's role in the production. */
 export function chatAuthor(
   email: string,
   members: readonly { email: string; role: string }[] = [],
   names: Readonly<Record<string, { name?: string }>> = {},
+  showAddress = false,
 ): { name: string; role: string | null; named: boolean } {
   const low = email.toLowerCase();
   const set = (names[low]?.name ?? '').trim();
   const fallback = (email.split('@')[0] ?? '').split(/[._-]+/).filter(Boolean).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ') || email;
-  return { name: set || fallback, role: members.find((m) => m.email.toLowerCase() === low)?.role ?? null, named: !!set };
+  return { name: set || (showAddress ? email : fallback), role: members.find((m) => m.email.toLowerCase() === low)?.role ?? null, named: !!set };
 }
 
 /** The local calendar day of a timestamp (the reader's time zone), `YYYY-MM-DD`. */

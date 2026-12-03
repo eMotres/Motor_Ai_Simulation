@@ -1,5 +1,4 @@
-"""The account name is mandatory (owner 2026-12-03): sign-up refuses an empty name or an address, Google fills the name from the profile, an admin cannot create or
-invite a new account without one, an existing account without a name is flagged ``needsName`` and sets it itself; an agent account is never asked.  Fictional
+"""The account name is mandatory (owner 2026-12-03): sign-up refuses an empty name or an address, Google fills the name from the profile, an admin may still create or invite one without, an existing account without a name is flagged ``needsName`` and sets it itself; an agent account is never asked.  Fictional
 names only."""
 from __future__ import annotations
 
@@ -72,17 +71,16 @@ def test_an_agent_account_is_never_asked_for_a_name(env):
     assert U.fill_name_if_missing("agent.one@example.com", "Robot") is False
 
 
-def test_an_admin_cannot_create_or_invite_a_new_account_without_a_name(env):
+def test_an_admin_may_create_or_invite_an_account_without_a_name(env):
     h = _admin_h()
     base = {"email": "made.by.admin@example.com", "password": "password-made", "role": "user"}
-    assert client.post("/api/auth/users", headers=h, json={**base, "name": ""}).status_code == 422
-    assert client.post("/api/auth/users", headers=h, json={**base, "name": "made.by.admin@example.com"}).status_code == 422
-    assert client.post("/api/auth/users", headers=h, json={**base, "name": "Ola Berg"}).status_code == 200
+    assert client.post("/api/auth/users", headers=h, json={**base, "name": ""}).status_code == 200      # optional again (owner 2026-12-03)
+    assert env["U"].public_user("made.by.admin@example.com")["needs_name"] is True                      # flagged, never blocked
     inv = {"email": "invited@example.com", "role": "user", "motors": []}
-    assert client.post("/api/admin/invite", headers=h, json=inv).status_code == 422
-    assert client.post("/api/admin/invite", headers=h, json={**inv, "name": "Kai Moen"}).status_code == 200
-    assert client.post("/api/admin/invite", headers=h, json=inv).status_code == 200      # a re-invite keeps the stored name
-    assert env["U"].get_user("invited@example.com")["name"] == "Kai Moen"
+    assert client.post("/api/admin/invite", headers=h, json=inv).status_code == 200
+    assert client.post("/api/admin/invite", headers=h, json={**inv, "email": "invited2@example.com", "name": "Kai Moen"}).status_code == 200
+    assert env["U"].get_user("invited2@example.com")["name"] == "Kai Moen"
+    assert client.post("/api/admin/invite", headers=h, json=inv).status_code == 200                      # a re-invite keeps what is stored
 
 
 def test_one_rule_cleans_a_person_name():

@@ -586,7 +586,9 @@
     "summary": "齐套率：{received} / {total} 种物料 ({pct}%) · {late} 项延期 · {assemblyStatus}",
     "readyForAssembly": "具备装配条件",
     "notReadyForAssembly": "未具备装配条件",
-    "warningsTitle": "装配排程冲突警告"
+    "warningsTitle": "装配排程冲突警告",
+    "receivedShort": "已到货 {received}/{needed}",
+    "receiptsCount": "{count} 条到货记录"
   },
   "timeline": {
     "title": "项目排程与采购时间线",

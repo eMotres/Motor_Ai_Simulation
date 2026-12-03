@@ -1080,21 +1080,17 @@ export function isSystemMessage(m: Pick<ChatMessage, 'system' | 'text'>): boolea
 
 export const isImageName = (name: string): boolean => /\.(png|jpe?g|gif|webp)$/i.test(name);
 
-/** The name to show above a bubble (owner 2026-12-03: real names): the name set for the member in this production, else the name the server resolved from the
- *  account (`names`), else the part of the address before the @ split into capitalised words.  A Chinese reader gets `name_zh` where there is one.  The role is
- *  the member's role in the production. */
+/** The name to show above a bubble (owner 2026-12-03): the name of the ACCOUNT (what the person typed at registration, or Google's profile name; the server
+ *  answers it in `names`), else the part of the address before the @ split into capitalised words.  The role is the member's role in the production. */
 export function chatAuthor(
   email: string,
-  members: readonly { email: string; role: string; name?: string; name_zh?: string }[] = [],
-  names: Readonly<Record<string, { name?: string; name_zh?: string }>> = {},
-  lang: 'en' | 'zh' = 'en',
+  members: readonly { email: string; role: string }[] = [],
+  names: Readonly<Record<string, { name?: string }>> = {},
 ): { name: string; role: string | null; named: boolean } {
   const low = email.toLowerCase();
-  const member = members.find((m) => m.email.toLowerCase() === low);
-  const pick = (n?: { name?: string; name_zh?: string }) => ((lang === 'zh' ? n?.name_zh || n?.name : n?.name || n?.name_zh) ?? '').trim();
-  const set = pick(member) || pick(names[low]);
+  const set = (names[low]?.name ?? '').trim();
   const fallback = (email.split('@')[0] ?? '').split(/[._-]+/).filter(Boolean).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ') || email;
-  return { name: set || fallback, role: member?.role ?? null, named: !!set };
+  return { name: set || fallback, role: members.find((m) => m.email.toLowerCase() === low)?.role ?? null, named: !!set };
 }
 
 /** The local calendar day of a timestamp (the reader's time zone), `YYYY-MM-DD`. */
@@ -1163,10 +1159,10 @@ export function groupRemarks<M extends RemarkMessage>(messages: readonly M[]): C
   for (const m of sorted) {
     const root = rootOf(m);
     if (root === m) {
-      if (m.system) { out.push({ kind: 'notice', message: m }); continue; }
+      if (isSystemMessage({ system: m.system, text: { en: m.text?.en } })) { out.push({ kind: 'notice', message: m }); continue; }
       const g = { kind: 'remark' as const, remark: m, replies: [] as M[] };
       groups.set(m.id, g); out.push(g);
-    } else if (root.system) out.push({ kind: 'notice', message: m });
+    } else if (isSystemMessage({ system: root.system, text: { en: root.text?.en } })) out.push({ kind: 'notice', message: m });
     else groups.get(root.id)?.replies.push(m);
   }
   return out;

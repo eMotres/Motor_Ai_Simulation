@@ -222,17 +222,7 @@ def _member_row(m: dict) -> dict:
     rights = clean_rights(m.get("rights"), role)
     if rights:
         row["rights"] = rights
-    for key in ("name", "name_zh"):                    # the person's name in this production (owner 2026-12-03): shown in the Discussion; optional
-        val = clean_person_name(m.get(key))
-        if val:
-            row[key] = val
     return row
-
-
-def clean_person_name(raw: Any) -> str:
-    """A person's name for display: trimmed, one line, at most 80 characters; an address (anything with ``@``) is not a name."""
-    s = " ".join(str(raw or "").split())[:80]
-    return "" if "@" in s else s
 
 
 def _unique_members(members: list) -> list:

@@ -12,6 +12,7 @@ import {
 } from '../lib/localAuth';
 import LoginDialog from '../components/auth/LoginDialog';
 import IdleSignedOutNotice from '../components/auth/IdleSignedOutNotice';
+import NameDialog from '../components/auth/NameDialog';
 import { pendingEmailLink, requestedAuthMode } from '../lib/localAuth';
 import { meFailureAction, meResponseUsable, meRetryDelayMs } from '../lib/authFallback';
 import { addressAfterSignIn, isAppLinkPath, rememberReturnTo, takeReturnTo } from '../lib/appLink';
@@ -80,6 +81,10 @@ export interface AuthState {
    *  consent page through the sign-up and its confirmation mail. */
   signIn: (opts?: SignInOptions) => Promise<void>;
   logout: () => Promise<void>;
+  /** The account has no usable name (empty, or its address): the app asks for it before going on (owner 2026-12-03). */
+  needsName: boolean;
+  /** Set the signed-in person's own name (PATCH /api/me/name); rejects with the server's text. */
+  setMyName: (name: string) => Promise<void>;
   /** Our backend token (null if signed out). */
   getToken: () => Promise<string | null>;
 }
@@ -87,7 +92,7 @@ export interface AuthState {
 const AuthCtx = createContext<AuthState>({
   user: null, loading: false, enabled: true, role: 'anon', isAdmin: false, enforced: false,
   defaultMotor: null, canSolve: true, supportProvider: 'none', resolved: false,
-  signIn: async () => {}, logout: async () => {}, getToken: async () => null,
+  signIn: async () => {}, logout: async () => {}, needsName: false, setMyName: async () => {}, getToken: async () => null,
 });
 
 export const useAuth = () => useContext(AuthCtx);
@@ -134,6 +139,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [defaultMotor, setDefaultMotor] = useState<{ die: string; config: string } | null>(null);
   const [supportProvider, setSupportProvider] = useState<'gemini' | 'anthropic' | 'none'>('none');
   const [canSolve, setCanSolve] = useState<boolean>(true);
+  const [needsName, setNeedsName] = useState<boolean>(false);
   // Flipped by the first /api/me answer we actually APPLY — never by the
   // store-busy or provisional paths, both of which come back in a moment.
   const [resolved, setResolved] = useState<boolean>(false);
@@ -210,6 +216,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setDefaultMotor(j.defaultMotor && j.defaultMotor.die && j.defaultMotor.config
         ? { die: String(j.defaultMotor.die), config: String(j.defaultMotor.config) } : null);
       setCanSolve(j.canSolve !== false);
+      setNeedsName(Boolean(j.email) && j.needsName === true);
+      if (j.email && typeof j.name === 'string' && j.name) setUser((u) => (u && u.displayName !== j.name ? { ...u, displayName: j.name } : u));
       setSupportProvider(j.supportProvider === 'gemini' || j.supportProvider === 'anthropic' ? j.supportProvider : 'none');
       setResolved(true);
       setSessionRole({ isAdmin: Boolean(j.isAdmin), enforced: Boolean(j.enforced) });
@@ -309,13 +317,29 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     void loadRole();
   }, [loadRole]);
 
+  const setMyName = useCallback(async (name: string) => {
+    const r = await fetch(`${API}/api/me/name`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) });
+    if (!r.ok) {
+      let detail = `HTTP ${r.status}`;
+      try { const j = await r.json(); if (typeof j?.detail === 'string') detail = j.detail; } catch { /* keep the status */ }
+      throw new Error(detail);
+    }
+    const j = await r.json();
+    const saved = String(j.name ?? name);
+    setNeedsName(false);
+    setUser((u) => (u ? { ...u, displayName: saved } : u));
+    const stored = getStoredUser(); const token = getStoredToken();
+    if (stored && token) storeSession(token, { ...stored, name: saved });
+  }, []);
+
   const getToken = useCallback(async () => getStoredToken(), []);
 
   return (
-    <AuthCtx.Provider value={{ user, loading, enabled: true, role, isAdmin, enforced, defaultMotor, canSolve, supportProvider, resolved, signIn, logout, getToken }}>
+    <AuthCtx.Provider value={{ user, loading, enabled: true, role, isAdmin, enforced, defaultMotor, canSolve, supportProvider, resolved, signIn, logout, needsName, setMyName, getToken }}>
       {children}
       <LoginDialog open={loginOpen} onClose={() => setLoginOpen(false)} onSignedIn={onSignedIn}
         initialMode={loginOpts.mode} initialTab={loginOpts.tab} returnTo={loginOpts.returnTo} />
+      <NameDialog open={Boolean(user) && needsName} required onSave={setMyName} onSignOut={() => { void logout(); }} />
       <IdleSignedOutNotice open={idleClosed && !user} onClose={() => setIdleClosed(false)}
         onSignIn={() => { setIdleClosed(false); void signIn(); }} />
       <Snackbar open={storeBusy} anchorOrigin={{ vertical: 'bottom', horizontal: 'left' }}>

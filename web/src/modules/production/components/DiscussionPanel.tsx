@@ -240,11 +240,11 @@ const DiscussionPanel: React.FC<{ threads: Thread[]; parts: Part[]; ctx: ProdCtx
   const setRef = (id: string) => (el: HTMLElement | null) => { if (el) rowRefs.current.set(id, el); else rowRefs.current.delete(id); };
   const quoteBox = (m: Message | undefined, own: boolean, onClick?: () => void) => (
     <Box onClick={onClick} sx={{ borderLeft: '3px solid var(--mui-palette-primary-main, #1976d2)', bgcolor: own ? 'rgba(255,255,255,0.12)' : 'var(--panel)', borderRadius: 0.75, px: 0.9, py: 0.4, mb: 0.5, cursor: onClick ? 'pointer' : 'default', minWidth: 0 }}>
-      <Typography sx={{ fontSize: 11, fontWeight: 600, color: 'var(--text-3)' }}>{m ? chatAuthor(m.author_email, members, thread?.names, ui).name : t('discussion.quoteGone')}</Typography>
+      <Typography sx={{ fontSize: 11, fontWeight: 600, color: 'var(--text-3)' }}>{m ? chatAuthor(m.author_email, members, thread?.names).name : t('discussion.quoteGone')}</Typography>
       <Typography sx={{ fontSize: 12, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', color: 'var(--text-2)' }}>{m ? replyQuote(m, ui) : ''}</Typography>
     </Box>
   );
-  const nameOf = (email: string) => chatAuthor(email, members, thread?.names, ui).name;
+  const nameOf = (email: string) => chatAuthor(email, members, thread?.names).name;
   const stateChip = (m: Message) => {
     const st = remarkState(m);
     return <Chip size="small" color={STATE_COLOR[st]} variant={st === 'open' ? 'outlined' : 'filled'} label={t(`discussion.state.${st}`)} sx={{ height: 20, fontSize: 11 }} />;
@@ -253,7 +253,7 @@ const DiscussionPanel: React.FC<{ threads: Thread[]; parts: Part[]; ctx: ProdCtx
   /** One message as a bubble: own on the right, others on the left; `nested` = an answer under its remark. */
   const bubble = (m: Message, nested: boolean, rootId: string) => {
     const own = m.author_email.toLowerCase() === ctx.email.toLowerCase();
-    const who = chatAuthor(m.author_email, members, thread?.names, ui);
+    const who = chatAuthor(m.author_email, members, thread?.names);
     const quoted = !nested && m.reply_to ? byId.get(m.reply_to) : undefined;
     const images = m.attachments.filter((a) => isImageName(a.name)), others = m.attachments.filter((a) => !isImageName(a.name));
     return (

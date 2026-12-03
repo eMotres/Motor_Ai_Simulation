@@ -426,7 +426,7 @@ def register(req: RegisterReq, request: Request):
         U.check_password_policy(req.password, email)
     except U.PasswordPolicyError as e:
         raise HTTPException(422, detail=str(e))
-    if not (req.name or "").strip():
+    if not U.clean_person_name(req.name, email):               # empty, or the address itself
         raise HTTPException(422, detail="enter your name")
     _require_terms(req)
     _check_domain(email)
@@ -443,7 +443,7 @@ def register(req: RegisterReq, request: Request):
     topics = _comm_prefs_ticked(req.comm_prefs)
     E.SIGNUP_IP.hit(ip)
     may_mail = _mail_allowed(email, ip)
-    outcome = U.register_self(email, req.password, req.name.strip())
+    outcome = U.register_self(email, req.password, U.clean_person_name(req.name, email))
     S.record_event("register", email=email, reason=outcome, ip=ip,
                    path="/api/auth/register")
     if outcome == "created" and req.lang:
@@ -1088,6 +1088,7 @@ def google_login(req: GoogleReq, request: Request):
     # of the mailbox verifies a pending password account (and discards its
     # unproven password — see users.link_google).
     U.link_google(email)
+    U.fill_name_if_missing(email, claims.get("name") or "")        # a new account takes the profile name; an old one without a name gets it now
     token = _start_session(email, method="google", request=request)
     if first_sign_in:
         try:
@@ -1202,9 +1203,11 @@ def project_limit_set(email: str, req: ProjectLimitReq, _admin: dict = Depends(r
 @router.post("/users")
 def users_create(req: CreateReq, _admin: dict = Depends(require_admin)):
     _AA.record(_AA.actor_of(_admin), "user.create", str(req.email), subject=str(req.email), details={"role": req.role})
+    if not U.clean_person_name(req.name, req.email):
+        raise HTTPException(422, detail="enter the person's name")
     try:
         return {"ok": True, "user": U.create_user(req.email, req.password,
-                                                  role=req.role, name=req.name)}
+                                                  role=req.role, name=U.clean_person_name(req.name, req.email))}
     except ValueError as e:
         raise HTTPException(422, detail=str(e))
 

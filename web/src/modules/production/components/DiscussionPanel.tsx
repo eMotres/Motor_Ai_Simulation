@@ -6,10 +6,11 @@ import { useTranslation } from 'react-i18next';
 import BilingualText, { useContentLang } from './BilingualText';
 import HelpTip from '../../../components/common/HelpTip';
 import { downloadFile, fetchFileBlob, productionApi } from '../api';
-import { activeThreads, allowedStates, chatAuthor, enterSends, groupRemarks, localDayKey, groupView, initialThreadKey, isClosedState, isImageName, isSystemMessage, makeBilingual, messageSignature, remarkCounts, remarkState, replyQuote, threadChoices } from '../helpers';
+import { activeThreads, allowedStates, chatAuthor, enterSends, findItem, groupRemarks, itemLabels, localDayKey, groupView, initialThreadKey, isClosedState, isImageName, isSystemMessage, makeBilingual, messageSignature, remarkCounts, remarkState, replyQuote, threadChoices } from '../helpers';
 import type { RemarkState } from '../helpers';
 import { accumulateHighlight, refreshUnread, unreadLabel } from '../../../lib/unreadMessages';
 import { pageVisible } from '../../../lib/pageVisible';
+import { appLinkPath } from '../../../lib/appLink';
 import type { Attachment, Lang, Member, Message, Part, ProdCtx, Thread } from '../types';
 
 const POLL_MS = 15_000;      // new messages while the tab is visible: one small list request per 15 s, nothing while the page is hidden
@@ -136,7 +137,7 @@ const Composer: React.FC<{
   );
 };
 
-const DiscussionPanel: React.FC<{ threads: Thread[]; parts: Part[]; ctx: ProdCtx; members?: Member[]; revisions?: string[] }> = ({ threads: loaded, parts, ctx, members = [], revisions = [] }) => {
+const DiscussionPanel: React.FC<{ threads: Thread[]; parts: Part[]; ctx: ProdCtx; members?: Member[]; revisions?: string[]; focusItem?: string }> = ({ threads: loaded, parts, ctx, members = [], revisions = [], focusItem }) => {
   const { t } = useTranslation('production');
   const ui = useContentLang();
   // the page's list, replaced by a newer one when the poll (or our own post) brought new messages
@@ -166,9 +167,45 @@ const DiscussionPanel: React.FC<{ threads: Thread[]; parts: Part[]; ctx: ProdCtx
   const [onlyOpen, setOnlyOpen] = useState(false);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [replying, setReplying] = useState<{ rootId: string; state?: RemarkState } | null>(null);
-  useEffect(() => { setReplying(null); setExpanded(new Set()); }, [sel]);
+  useEffect(() => { setReplying(null); if (!pendingJump) setExpanded(new Set()); }, [sel]);       // eslint-disable-line react-hooks/exhaustive-deps
+  const focused = useRef('');
+  useEffect(() => { if (focusItem && focused.current !== focusItem && findItem(threads, focusItem)) { focused.current = focusItem; openItem(focusItem); } },       // eslint-disable-line react-hooks/exhaustive-deps
+    [focusItem, threads]);
+  useEffect(() => {
+    if (!pendingJump) return;
+    const el = rowRefs.current.get(pendingJump);
+    if (el && thread?.messages.some((m) => m.id === pendingJump)) { setPendingJump(null); window.setTimeout(() => jumpTo(pendingJump), 0); }
+  });
   const byId = useMemo(() => new Map((thread?.messages ?? []).map((m) => [m.id, m])), [thread]);
   const sorted = thread?.messages ?? [];
+  const labels = useMemo(() => itemLabels(thread?.messages ?? []), [thread]);
+  // every numbered item the reader can see, in all threads: the targets of "#7" mentions and of ?item= links
+  const items = useMemo(() => {
+    const out = new Map<string, Message>();
+    for (const th of threads) { const lab = itemLabels(th.messages); for (const m of th.messages) { const l = lab.get(m.id); if (l && !m.system) out.set(l, m); } }
+    return out;
+  }, [threads]);
+  const refs = useMemo(() => ({ known: new Set(items.keys()), onOpen: (l: string) => openItem(l), preview: (l: string) => replyQuote(items.get(l), ui, 3, 200) }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [items, ui]);
+  const [pendingJump, setPendingJump] = useState<string | null>(null);
+  /** Open a numbered item: its thread, its remark unfolded, scrolled to and highlighted (links and "#7" mentions). */
+  const openItem = (label: string) => {
+    const hit = findItem(threads, label);
+    if (!hit) return;
+    setSel(hit.threadKey);
+    setExpanded((cur) => new Set(cur).add(hit.rootId));
+    setOnlyOpen(false);
+    setPendingJump(hit.messageId);
+  };
+  const copyLink = (label: string) => {
+    const path = appLinkPath({ kind: 'production', die: ctx.die, config: ctx.config, tab: 'discussion', item: label });
+    if (!path) return;
+    const url = `${window.location.origin}${path}`;
+    void (navigator.clipboard?.writeText(url) ?? Promise.reject(new Error('no clipboard'))).then(() => setCopied(label)).catch(() => { window.prompt(t('discussion.copyLink'), url); });
+  };
+  const [copied, setCopied] = useState<string | null>(null);
+  useEffect(() => { if (!copied) return undefined; const id = window.setTimeout(() => setCopied(null), 1800); return () => window.clearTimeout(id); }, [copied]);
 
   useEffect(() => { const on = () => setVisibleTick((n) => n + 1); document.addEventListener('visibilitychange', on); return () => document.removeEventListener('visibilitychange', on); }, []);
   // live update: ask for the list while the tab is visible; only a changed list replaces the state
@@ -240,7 +277,7 @@ const DiscussionPanel: React.FC<{ threads: Thread[]; parts: Part[]; ctx: ProdCtx
   const setRef = (id: string) => (el: HTMLElement | null) => { if (el) rowRefs.current.set(id, el); else rowRefs.current.delete(id); };
   const quoteBox = (m: Message | undefined, own: boolean, onClick?: () => void) => (
     <Box onClick={onClick} sx={{ borderLeft: '3px solid var(--mui-palette-primary-main, #1976d2)', bgcolor: own ? 'rgba(255,255,255,0.12)' : 'var(--panel)', borderRadius: 0.75, px: 0.9, py: 0.4, mb: 0.5, cursor: onClick ? 'pointer' : 'default', minWidth: 0 }}>
-      <Typography sx={{ fontSize: 11, fontWeight: 600, color: 'var(--text-3)' }}>{m ? chatAuthor(m.author_email, members, thread?.names, !viewer).name : t('discussion.quoteGone')}</Typography>
+      <Typography sx={{ fontSize: 11, fontWeight: 600, color: 'var(--text-3)' }}>{m && labels.get(m.id) ? `#${labels.get(m.id)} ` : ''}{m ? chatAuthor(m.author_email, members, thread?.names, !viewer).name : t('discussion.quoteGone')}</Typography>
       <Typography sx={{ fontSize: 12, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', color: 'var(--text-2)' }}>{m ? replyQuote(m, ui) : ''}</Typography>
     </Box>
   );
@@ -249,6 +286,14 @@ const DiscussionPanel: React.FC<{ threads: Thread[]; parts: Part[]; ctx: ProdCtx
     const st = remarkState(m);
     return <Chip size="small" color={STATE_COLOR[st]} variant={st === 'open' ? 'outlined' : 'filled'} label={t(`discussion.state.${st}`)} sx={{ height: 20, fontSize: 11 }} />;
   };
+
+  const numberChip = (label: string | undefined) => (label ? (
+    <Tooltip title={copied === label ? t('discussion.linkCopied') : t('discussion.copyLink')}>
+      <Box component="span" role="button" tabIndex={0} onClick={(e: React.MouseEvent) => { e.stopPropagation(); copyLink(label); }}
+        onKeyDown={(e: React.KeyboardEvent) => { if (e.key === 'Enter' || e.key === ' ') { e.stopPropagation(); copyLink(label); } }}
+        sx={{ fontWeight: 700, color: 'var(--mui-palette-primary-main, #1976d2)', cursor: 'pointer', mr: 0.5, '&:hover': { textDecoration: 'underline' } }}>#{label}</Box>
+    </Tooltip>
+  ) : null);
 
   /** One message as a bubble: own on the right, others on the left; `nested` = an answer under its remark. */
   const bubble = (m: Message, nested: boolean, rootId: string) => {
@@ -260,13 +305,13 @@ const DiscussionPanel: React.FC<{ threads: Thread[]; parts: Part[]; ctx: ProdCtx
       <Box key={m.id} ref={setRef(m.id)}
         sx={{ alignSelf: own ? 'flex-end' : 'flex-start', maxWidth: { xs: '100%', sm: '85%' }, width: images.length ? { xs: '100%', sm: '85%' } : undefined, minWidth: 0, display: 'flex', flexDirection: 'column', alignItems: own ? 'flex-end' : 'flex-start', '&:hover .reply-btn': { opacity: 1 } }}>
         <Typography sx={{ fontSize: 11, color: 'var(--text-3)', mb: 0.25, px: 0.5 }}>
-          <Tooltip title={viewer ? '' : m.author_email}><b>{own ? t('discussion.you') : who.name}</b></Tooltip>{who.role ? ` · ${roleLabel(who.role)}` : ''} · {fmtTime(m.created_at)}
+          {numberChip(labels.get(m.id))}<Tooltip title={viewer ? '' : m.author_email}><b>{own ? t('discussion.you') : who.name}</b></Tooltip>{who.role ? ` · ${roleLabel(who.role)}` : ''} · {fmtTime(m.created_at)}
           {shown.has(m.id) && <Chip size="small" color="primary" label={t('unread.new')} sx={{ ml: 0.75, height: 15, fontSize: 9.5 }} />}
         </Typography>
         <Box sx={{ bgcolor: own ? 'var(--mui-palette-primary-main, #1976d2)' : 'var(--panel)', color: own ? '#fff' : 'inherit', border: own ? 'none' : '1px solid var(--line-soft)',
           alignSelf: images.length ? 'stretch' : undefined, borderRadius: 2, borderTopRightRadius: own ? 0.5 : 2, borderTopLeftRadius: own ? 2 : 0.5, px: 1.25, py: 0.75, minWidth: 0, maxWidth: '100%', overflowWrap: 'anywhere' }}>
           {quoted !== undefined || (!nested && m.reply_to) ? quoteBox(quoted, own, quoted ? () => jumpTo(quoted.id) : undefined) : null}
-          <BilingualText chat value={m.text} canConfirm={ctx.canEdit} die={ctx.die} config={ctx.config}
+          <BilingualText chat refs={refs} value={m.text} canConfirm={ctx.canEdit} die={ctx.die} config={ctx.config}
             tref={{ entity: 'thread', entity_id: thread!.id, field: 'text', message_id: m.id }} onChanged={ctx.reload} />
           {images.length > 0 && (
             <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.75, mt: 0.5 }}>
@@ -293,7 +338,7 @@ const DiscussionPanel: React.FC<{ threads: Thread[]; parts: Part[]; ctx: ProdCtx
     const c = m.state_change;
     return (
       <Box key={m.id} ref={setRef(m.id)} sx={{ alignSelf: 'center', textAlign: 'center', color: 'var(--text-3)', fontSize: 11.5, py: 0.15 }}>
-        {nameOf(m.author_email)} · {c ? `${t(`discussion.state.${c.from || 'open'}`)} → ${t(`discussion.state.${c.to}`)}${c.fixed_in ? ` (${t('discussion.revision', { rev: c.fixed_in })})` : ''}` : ''} · {fmtTime(m.created_at)}
+        {labels.get(m.id) ? `#${labels.get(m.id)}: ` : ''}{nameOf(m.author_email)} · {c ? `${t(`discussion.state.${c.from || 'open'}`)} → ${t(`discussion.state.${c.to}`)}${c.fixed_in ? ` (${t('discussion.revision', { rev: c.fixed_in })})` : ''}` : ''} · {fmtTime(m.created_at)}
       </Box>
     );
   };
@@ -321,7 +366,7 @@ const DiscussionPanel: React.FC<{ threads: Thread[]; parts: Part[]; ctx: ProdCtx
           onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') setExpanded((cur) => new Set(cur).add(rem.id)); }}
           sx={{ display: 'flex', alignItems: 'center', gap: 1, px: 1, py: 0.5, border: '1px solid var(--line-soft)', borderRadius: 1.5, bgcolor: 'var(--panel)', cursor: 'pointer', minWidth: 0 }}>
           {stateChip(rem)}
-          <Typography sx={{ fontSize: 12, fontWeight: 600, flex: '0 0 auto' }}>{nameOf(rem.author_email)}</Typography>
+          <Typography sx={{ fontSize: 12, fontWeight: 600, flex: '0 0 auto' }}>{labels.get(rem.id) ? `#${labels.get(rem.id)} ` : ''}{nameOf(rem.author_email)}</Typography>
           <Typography noWrap sx={{ fontSize: 12, color: 'var(--text-2)', flex: 1, minWidth: 0 }}>{replyQuote(rem, ui, 1, 90)}</Typography>
           {g.replies.some((r) => !r.state_change) && <Typography sx={{ fontSize: 11, color: 'var(--text-3)' }}>{g.replies.filter((r) => !r.state_change).length}</Typography>}
         </Box>);

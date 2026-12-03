@@ -2,9 +2,9 @@
  * One bilingual text, shown in the reader's language.  Only chat messages carry a switch to the author's original.
  */
 import React, { useState } from 'react';
-import { Box, Button, MenuItem, TextField, Typography } from '@mui/material';
+import { Box, Button, MenuItem, TextField, Tooltip, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
-import { contentLang, displayText } from '../helpers';
+import { contentLang, displayText, linkifyRefs } from '../helpers';
 import type { Bilingual, Lang, TranslationRef } from '../types';
 
 export const useContentLang = (): Lang => {
@@ -21,7 +21,9 @@ const BilingualText: React.FC<{
   chat?: boolean;
   // kept for callers; translation is automatic and not confirmed in the UI any more
   canConfirm?: boolean; die?: string; config?: string; tref?: TranslationRef; onChanged?: () => void;
-}> = ({ value, bold, size = 13, chat }) => {
+  /** chat messages: "#7" mentions of items the reader can see become links (`known` = their labels) */
+  refs?: { known: ReadonlySet<string>; onOpen: (label: string) => void; preview: (label: string) => string };
+}> = ({ value, bold, size = 13, chat, refs }) => {
   const { t } = useTranslation('production');
   const ui = useContentLang();
   const [original, setOriginal] = useState(false);
@@ -29,7 +31,11 @@ const BilingualText: React.FC<{
   const shown = displayText(value, ui, chat ? original : false);
   const text = (
     <Typography sx={{ fontSize: size, fontWeight: bold ? 700 : 400, color: 'var(--text-1)', whiteSpace: 'pre-wrap', wordBreak: 'break-word', minWidth: 0 }}>
-      {shown.text || '—'}
+      {refs && shown.text ? linkifyRefs(shown.text, refs.known).map((p, i) => (p.ref ? (
+        <Tooltip key={i} title={refs.preview(p.ref)}>
+          <Box component="a" href={`?item=${p.ref}`} onClick={(e: React.MouseEvent) => { e.preventDefault(); refs.onOpen(p.ref as string); }} sx={{ color: 'inherit', fontWeight: 600, textDecoration: 'underline', cursor: 'pointer' }}>{p.text}</Box>
+        </Tooltip>
+      ) : <React.Fragment key={i}>{p.text}</React.Fragment>)) : (shown.text || '—')}
     </Typography>
   );
   const bilingual = !!value.en.trim() && !!value.zh.trim();

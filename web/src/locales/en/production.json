@@ -466,7 +466,9 @@
     "stateLabel": "State",
     "noStateChange": "No change",
     "fixedIn": "Fixed in",
-    "revision": "Revision {rev}"
+    "revision": "Revision {rev}",
+    "copyLink": "Copy link",
+    "linkCopied": "Link copied"
   },
   "proposals": {
     "none": "No proposals.",

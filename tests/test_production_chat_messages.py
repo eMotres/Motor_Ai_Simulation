@@ -51,3 +51,26 @@ def test_the_normalizer_marks_only_a_true_system_flag():
     assert models.normalize_message({"text": TEXT, "system": True})["system"] is True
     assert "system" not in models.normalize_message({"text": TEXT, "system": "yes"})
     assert models.normalize_message({"text": TEXT, "reply_to": "m1"})["reply_to"] == "m1"
+
+
+def _multipart(team, who_, thread_id, files):
+    import json as _json
+    return team["client"].post(f"{URL}/threads/{thread_id}/messages", headers=who(team)[who_],
+                               data={"text": _json.dumps(TEXT), "src_lang": "en"}, files=[("files", f) for f in files])
+
+
+def test_every_picked_file_is_attached_once_and_in_order(team):
+    th = _thread(team)
+    r = _multipart(team, "owner", th["id"], [("a.png", b"\x89PNG-one", "image/png"), ("b.png", b"\x89PNG-two", "image/png"), ("c.pdf", b"%PDF-three", "application/pdf")])
+    assert r.status_code == 200, r.text
+    att = r.json()["messages"][-1]["attachments"]
+    assert [a["name"] for a in att] == ["a.png", "b.png", "c.pdf"]
+    assert len({a["file_id"] for a in att}) == 3
+
+
+def test_a_failed_file_is_named_and_nothing_is_posted(team):
+    th = _thread(team)
+    r = _multipart(team, "owner", th["id"], [("good.png", b"\x89PNG-one", "image/png"), ("empty.png", b"", "image/png")])
+    assert r.status_code == 400 and "empty.png" in r.json()["detail"]
+    listed = team["client"].get(f"{URL}/threads", headers=who(team)["owner"]).json()["threads"]
+    assert next(t for t in listed if t["id"] == th["id"])["messages"] == []

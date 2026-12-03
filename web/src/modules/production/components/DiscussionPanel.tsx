@@ -103,7 +103,9 @@ const Composer: React.FC<{
     setFiles((cur) => [...cur, ...imgs.map((f, i) => new File([f], f.name && f.name !== 'image.png' ? f.name : `pasted_${Date.now()}_${i + 1}.${(f.type.split('/')[1] || 'png').replace('jpeg', 'jpg')}`, { type: f.type }))]);
   };
   return (
-    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.75 }}>
+    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.75 }}
+      onDragOver={(e) => { if (e.dataTransfer?.types?.includes('Files')) e.preventDefault(); }}
+      onDrop={(e) => { const dropped = Array.from(e.dataTransfer?.files ?? []); if (!dropped.length) return; e.preventDefault(); setFiles((cur) => [...cur, ...dropped]); }}>
       {files.length > 0 && (
         <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap' }}>
           {files.map((f, i) => <Chip key={`${f.name}_${i}`} size="small" label={f.name} onDelete={() => setFiles((cur) => cur.filter((_, j) => j !== i))} sx={{ maxWidth: '100%' }} />)}

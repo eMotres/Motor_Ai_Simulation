@@ -2423,13 +2423,15 @@ async def post_message(request: Request, die: str, config: str, thread_id: str):
         src_lang = str(form.get("src_lang") or "en")
         reply_to = str(form.get("reply_to") or "") or None
         new_state, fixed_in = str(form.get("state") or "") or None, str(form.get("fixed_in") or "") or None
-        for key in form:
-            val = form[key]
-            if key == "files" and hasattr(val, "read"):
-                if val.file.read(1):
-                    val.file.seek(0)
-                    file_id = await _store_upload(user, die, config, val)
-                    attachments.append({"file_id": file_id, "name": str(val.filename or "attachment")})
+        for val in form.getlist("files"):                   # every picked file, not the last value of the key
+            if not hasattr(val, "read"):
+                continue
+            name = str(val.filename or "attachment")
+            try:
+                file_id = await _store_upload(user, die, config, val)
+            except HTTPException as exc:                    # name the file; the message is not posted half-attached
+                raise HTTPException(status_code=exc.status_code, detail="%s: %s" % (name, exc.detail))
+            attachments.append({"file_id": file_id, "name": name})
     else:
         body = await _json_or_form(request)
         if isinstance(body, dict):

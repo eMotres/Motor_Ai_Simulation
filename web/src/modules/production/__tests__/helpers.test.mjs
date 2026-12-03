@@ -807,7 +807,7 @@ t('remarks: an older message is open; the counter counts open remarks of all', (
   const msgs = [m('1'), m('2', { state: 'fixed' }), m('3', { state: 'rejected' }), m('4', { state: 'accepted' }), m('5', { system: true }), m('6', { reply_to: '1' })];
   assert.equal(H.remarkState(msgs[0]), 'open');
   assert.equal(H.remarkState({ state: 'nonsense' }), 'open');
-  assert.deepEqual(H.remarkCounts(msgs), { open: 1, total: 4 });                      // accepted is not finished, but it is not "open" either
+  assert.deepEqual(H.remarkCounts(msgs), { open: 2, total: 4 });                      // the dropped "accepted" reads as open
 });
 
 t('remarks: finished remarks fold to a line unless opened by a click or holding something new; "only open" hides them', () => {
@@ -818,12 +818,12 @@ t('remarks: finished remarks fold to a line unless opened by a click or holding 
   assert.equal(H.groupView(rem('fixed'), { onlyOpen: false, expanded: new Set(['r']), unread: none }), 'full');
   assert.equal(H.groupView(rem('answered'), { onlyOpen: false, expanded: none, unread: new Set(['a']) }), 'full');
   assert.equal(H.groupView(rem('rejected'), { onlyOpen: true, expanded: none, unread: none }), 'hidden');
-  assert.equal(H.groupView(rem('accepted'), { onlyOpen: true, expanded: none, unread: none }), 'full');
+  assert.equal(H.groupView(rem('accepted'), { onlyOpen: true, expanded: none, unread: none }), 'full');      // outside the list = open
   assert.equal(H.groupView({ kind: 'notice', message: { id: 'n', created_at: 'z' } }, { onlyOpen: true, expanded: none, unread: none }), 'hidden');
 });
 
 t('remarks: editors may set any other state, the author only reopens a remark that is not open', () => {
-  assert.deepEqual(H.allowedStates({ editor: true, author: false, current: 'open' }), ['accepted', 'fixed', 'rejected', 'answered']);
+  assert.deepEqual(H.allowedStates({ editor: true, author: false, current: 'open' }), ['fixed', 'rejected', 'answered']);
   assert.deepEqual(H.allowedStates({ editor: false, author: true, current: 'fixed' }), ['open']);
   assert.deepEqual(H.allowedStates({ editor: false, author: true, current: 'open' }), []);
   assert.deepEqual(H.allowedStates({ editor: false, author: false, current: 'fixed' }), []);

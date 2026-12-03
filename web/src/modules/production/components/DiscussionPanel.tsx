@@ -7,11 +7,15 @@ import BilingualText, { useContentLang } from './BilingualText';
 import HelpTip from '../../../components/common/HelpTip';
 import { downloadFile, fetchFileBlob, productionApi } from '../api';
 import { activeThreads, allowedStates, chatAuthor, enterSends, findItem, groupRemarks, itemLabels, localDayKey, groupView, initialThreadKey, isClosedState, isImageName, isSystemMessage, makeBilingual, messageSignature, remarkCounts, remarkState, replyQuote, threadChoices } from '../helpers';
+import { REMARK_STATES } from '../helpers';
 import type { RemarkState } from '../helpers';
 import { accumulateHighlight, refreshUnread, unreadLabel } from '../../../lib/unreadMessages';
 import { pageVisible } from '../../../lib/pageVisible';
 import { appLinkPath } from '../../../lib/appLink';
 import type { Attachment, Lang, Member, Message, Part, ProdCtx, Thread } from '../types';
+
+/** The scroll position that puts `el` at the TOP of the list box with a small margin (measured on screen: the offsets of the nested boxes do not share a parent). */
+const topOf = (box: HTMLElement, el: HTMLElement): number => Math.max(0, box.scrollTop + el.getBoundingClientRect().top - box.getBoundingClientRect().top - 8);
 
 const POLL_MS = 15_000;      // new messages while the tab is visible: one small list request per 15 s, nothing while the page is hidden
 
@@ -57,7 +61,7 @@ const ImageAttachment: React.FC<{ a: Attachment; die: string; config: string; on
   );
 };
 
-const STATE_COLOR: Record<RemarkState, 'warning' | 'info' | 'success' | 'error' | 'default'> = { open: 'warning', accepted: 'info', fixed: 'success', rejected: 'error', answered: 'default' };
+const STATE_COLOR: Record<RemarkState, 'warning' | 'info' | 'success' | 'error' | 'default'> = { open: 'warning', fixed: 'success', rejected: 'error', answered: 'default' };
 
 /** The message box: the pinned one starts a new remark; an inline one (under a remark) answers it and may set its state in the same request. */
 const Composer: React.FC<{
@@ -248,7 +252,7 @@ const DiscussionPanel: React.FC<{ threads: Thread[]; parts: Part[]; ctx: ProdCtx
       openedFor.current = thread.id; lastCount.current = thread.messages.length;
       const firstUnread = thread.messages.find((m) => shown.has(m.id));
       const el = firstUnread ? rowRefs.current.get(firstUnread.id) : null;
-      if (el) box.scrollTop = Math.max(0, el.offsetTop - box.offsetTop - 8); else box.scrollTop = box.scrollHeight;
+      if (el) box.scrollTop = topOf(box, el); else box.scrollTop = box.scrollHeight;
       return;
     }
     if (thread.messages.length > lastCount.current && box.scrollHeight - box.scrollTop - box.clientHeight < 160) box.scrollTop = box.scrollHeight;
@@ -268,7 +272,7 @@ const DiscussionPanel: React.FC<{ threads: Thread[]; parts: Part[]; ctx: ProdCtx
   const jumpTo = (id: string) => {
     const el = rowRefs.current.get(id), box = listRef.current;
     if (!el || !box) return;
-    box.scrollTo({ top: Math.max(0, el.offsetTop - box.offsetTop - 8), behavior: 'smooth' });
+    box.scrollTo({ top: topOf(box, el), behavior: 'smooth' });
     el.animate([{ outline: '2px solid var(--mui-palette-primary-main, #1976d2)' }, { outline: '2px solid transparent' }], { duration: 1500 });
   };
   const fmtTime = (iso: string) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? iso.slice(11, 16) : d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }); };
@@ -381,7 +385,7 @@ const DiscussionPanel: React.FC<{ threads: Thread[]; parts: Part[]; ctx: ProdCtx
           {st !== 'open' && rem.state_by && <Typography sx={{ fontSize: 11, color: 'var(--text-3)' }}>{nameOf(rem.state_by)}{rem.state_at ? ` · ${fmtDay(rem.state_at)} ${fmtTime(rem.state_at)}` : ''}</Typography>}
           {isClosedState(st) && <Button size="small" sx={{ textTransform: 'none', fontSize: 11, minWidth: 0, py: 0 }} onClick={() => setExpanded((cur) => { const n = new Set(cur); n.delete(rem.id); return n; })}>{t('discussion.fold')}</Button>}
           {!viewer && <Button size="small" sx={{ textTransform: 'none', fontSize: 11, minWidth: 0, py: 0 }} onClick={() => setReplying({ rootId: rem.id })}>{t('discussion.reply')}</Button>}
-          {editor && !viewer && (['fixed', 'accepted', 'rejected', 'answered'] as RemarkState[]).filter((s) => allowed.includes(s)).map((s) => (
+          {editor && !viewer && REMARK_STATES.filter((s) => s !== 'open' && allowed.includes(s)).map((s) => (
             <Button key={s} size="small" variant="outlined" color={STATE_COLOR[s] === 'default' ? 'inherit' : STATE_COLOR[s]} sx={{ textTransform: 'none', fontSize: 11, minWidth: 0, py: 0, px: 0.9 }}
               onClick={() => setReplying({ rootId: rem.id, state: s })}>{t(`discussion.quick.${s}`)}</Button>
           ))}

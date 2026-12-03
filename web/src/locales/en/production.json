@@ -445,14 +445,12 @@
     "openFull": "Open full size",
     "state": {
       "open": "Open",
-      "accepted": "Accepted",
       "fixed": "Fixed",
       "rejected": "Not agreed",
       "answered": "Answered"
     },
     "quick": {
       "fixed": "Fixed",
-      "accepted": "Accepted",
       "rejected": "Disagree",
       "answered": "Answered"
     },

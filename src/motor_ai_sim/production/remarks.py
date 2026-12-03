@@ -8,7 +8,8 @@ from typing import Any, Optional
 
 from motor_ai_sim.production import models
 
-STATES = ("open", "accepted", "fixed", "rejected", "answered")
+#: The states, in ONE list (owner 2026-12-03: "accepted" dropped; one more can go the same way).  A stored value outside it reads as open.
+STATES = ("open", "fixed", "rejected", "answered")
 
 
 def state_of(message: dict) -> str:

@@ -22,7 +22,7 @@ import ToolingFiles from './ToolingFiles';
 import { TimelineView } from './TimelineView';
 import TestsPanel from '../../tests/components/TestsPanel';
 import { downloadFile, fetchFileBlob, ProductionApiError, productionApi } from '../api';
-import { canAckRole, canEditRole, displayText, legacyTab, modelItemOf, modelSelectionOf, plainDocuments, productionRole, unackedFiles, unackedRevisions, VIEWER_TABS, visibleProductionTabs } from '../helpers';
+import { canAckRole, canEditRole, displayText, legacyTab, modelItemOf, modelSelectionOf, plainDocuments, productionRole, remarkCounts, unackedFiles, unackedRevisions, VIEWER_TABS, visibleProductionTabs } from '../helpers';
 import { useAssistantPlace } from '../../../lib/assistantPlace';
 import { OPEN_PRODUCTION_EVENT, type OpenProductionDetail } from '../../../lib/openProduction';
 import { shortTitle } from '../../../lib/stripContext.ts';
@@ -95,6 +95,7 @@ const ProductionPage: React.FC<{ die: string; config: string; onBack: () => void
   const unreadDiscussion = unreadCounts?.productions[productionUnreadKey(die, config)] ?? 0;
   const [prod, setProd] = useState<Production | null>(null);
   const [data, setData] = useState<Data>(EMPTY);
+  const openRemarks = (data?.threads ?? []).reduce((n, th) => n + remarkCounts(th.messages).open, 0);       // beside the unread count, never instead of it
   // a shared link (since= / ids=) opens the Documents sub-tab; "Clear" / "Show all" drops its filter for this visit
   const [link, setLink] = useState<ProductionLink | null>(linkProp);
   const [tab, setTabState] = useState<TabId>(() => {
@@ -226,7 +227,7 @@ const ProductionPage: React.FC<{ die: string; config: string; onBack: () => void
             </Tooltip>
             <Box sx={{ minWidth: 0, flex: 1 }}>
               <SubTabs value={tab} onChange={(v) => { if (v !== 'orders' && ordersDirty.current && !window.confirm(t('orders.unsavedLeave'))) return; if (v === 'orders') setOrderSel(null); setTab(v); }} onReselect={(v) => { if (v === 'orders') setOrderSel(null); }} ariaLabel={t('title')}
-                items={visibleTabs.map((id) => ({ id, label: id === 'changes' && toAck > 0 ? `${t('tabs.changes')} (${toAck})` : id === 'discussion' && unreadDiscussion > 0 ? `${t('tabs.discussion')} (${unreadDiscussion})` : id === 'orders' && ordersOpen > 0 ? `${t('tabs.orders')} (${ordersOpen})` : t(`tabs.${id}`) }))} />
+                items={visibleTabs.map((id) => ({ id, label: id === 'changes' && toAck > 0 ? `${t('tabs.changes')} (${toAck})` : id === 'discussion' && (unreadDiscussion > 0 || openRemarks > 0) ? `${t('tabs.discussion')} (${[unreadDiscussion > 0 ? String(unreadDiscussion) : '', openRemarks > 0 ? t('discussion.openShort', { count: openRemarks }) : ''].filter(Boolean).join(' · ')})` : id === 'orders' && ordersOpen > 0 ? `${t('tabs.orders')} (${ordersOpen})` : t(`tabs.${id}`) }))} />
             </Box>
           </Box>
         </HeaderTabs>
@@ -301,7 +302,7 @@ const ProductionPage: React.FC<{ die: string; config: string; onBack: () => void
           {tab === 'tests' && <TestsPanel die={die} config={config} source={{ kind: 'production' }}
             onOpenDocument={(fileId, name) => { void downloadFile(die, config, fileId, name).catch((e) => setErr(String(e))); }}
             onLoadDocument={(fileId, onProgress) => fetchFileBlob(die, config, fileId, onProgress)} />}
-          {tab === 'discussion' && <DiscussionPanel threads={data.threads} parts={data.parts} ctx={ctx} members={prod.members} />}
+          {tab === 'discussion' && <DiscussionPanel threads={data.threads} parts={data.parts} ctx={ctx} members={prod.members} revisions={data.revisions.map((r) => r.number)} />}
           {tab === 'discussion' && ctx.canEdit && <MemberNamesCard members={prod.members} ctx={ctx} onChanged={reload} />}
           {tab === 'discussion' && ctx.canEdit && <LegacyProposals proposals={data.proposals} parts={data.parts} />}
           {tab === 'changes' && <ChangesPanel revisions={data.revisions} currentRevision={prod.current_revision} ctx={ctx} members={prod.members} />}

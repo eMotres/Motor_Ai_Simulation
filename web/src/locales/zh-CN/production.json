@@ -442,7 +442,31 @@
     "cancelReply": "取消",
     "you": "我",
     "quoteGone": "找不到该消息",
-    "openFull": "查看原图"
+    "openFull": "查看原图",
+    "state": {
+      "open": "未处理",
+      "accepted": "已接受",
+      "fixed": "已修复",
+      "rejected": "不同意",
+      "answered": "已答复"
+    },
+    "quick": {
+      "fixed": "已修复",
+      "accepted": "接受",
+      "rejected": "不同意",
+      "answered": "已答复"
+    },
+    "reopen": "重新打开",
+    "fold": "折叠",
+    "openOf": "未处理 {{open}} / 共 {{total}}",
+    "openShort": "{{count}} 项未处理",
+    "onlyOpen": "仅未处理",
+    "reasonRequired": "不同意时必须填写理由。",
+    "reason": "理由",
+    "stateLabel": "状态",
+    "noStateChange": "不更改",
+    "fixedIn": "修复于",
+    "revision": "版本 {{rev}}"
   },
   "proposals": {
     "none": "暂无建议。",

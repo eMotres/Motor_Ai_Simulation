@@ -23,7 +23,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response, StreamingResponse
 
 from motor_ai_sim import auth, model3d, users
-from motor_ai_sim.production import bom_xlsx, costs_write, store, models, access, unread, project_link, revision_alert
+from motor_ai_sim.production import bom_xlsx, costs_write, store, models, access, unread, project_link, revision_alert, remarks
 from motor_ai_sim.production.access import (
     require_member, require_member_with_full_view,
     require_editor, require_editor_with_full_view,
@@ -178,14 +178,17 @@ def list_productions(request: Request):
     for rec in rows:
         if rec.get("access") == "project":
             rec["unread_messages"] = 0                       # a viewer's list carries no thread counts
+            rec["open_remarks"] = 0
             continue
         # a badge never breaks the list; an OEM member without the NDA cannot open the threads, so sees no count either
         try:
             can_open = access.full_view_denial(request, user, rec) is None
             rec["unread_messages"] = unread.production_count(rec["die"], rec["config"], email, started) if can_open else 0
+            rec["open_remarks"] = remarks.open_count(store.load_file(rec["die"], rec["config"], "threads.json").get("threads", [])) if can_open else 0
         except Exception:                                   # noqa: BLE001
             log.warning("unread count failed for %s/%s", rec.get("die"), rec.get("config"), exc_info=True)
             rec["unread_messages"] = 0
+            rec["open_remarks"] = 0
     return {"productions": rows}
 
 
@@ -2433,6 +2436,8 @@ async def post_message(request: Request, die: str, config: str, thread_id: str):
     attachments: list[dict] = []
     src_lang = "en"
     reply_to: Optional[str] = None
+    new_state: Optional[str] = None
+    fixed_in: Optional[str] = None
 
     content_type = request.headers.get("content-type") or ""
     if "multipart/form-data" in content_type:
@@ -2447,6 +2452,7 @@ async def post_message(request: Request, die: str, config: str, thread_id: str):
                 text = None
         src_lang = str(form.get("src_lang") or "en")
         reply_to = str(form.get("reply_to") or "") or None
+        new_state, fixed_in = str(form.get("state") or "") or None, str(form.get("fixed_in") or "") or None
         for key in form:
             val = form[key]
             if key == "files" and hasattr(val, "read"):
@@ -2460,9 +2466,18 @@ async def post_message(request: Request, die: str, config: str, thread_id: str):
             text = body.get("text")
             src_lang = str(body.get("src_lang") or "en")
             reply_to = str(body.get("reply_to") or "") or None
+            new_state, fixed_in = str(body.get("state") or "") or None, str(body.get("fixed_in") or "") or None
 
     if not isinstance(text, dict):
         raise HTTPException(status_code=400, detail="Message text required")
+    if new_state is not None:
+        if new_state not in remarks.STATES:
+            raise HTTPException(status_code=422, detail="state: one of %s" % ", ".join(remarks.STATES))
+        if not reply_to:
+            raise HTTPException(status_code=422, detail="state: a state is set with an answer to a remark (reply_to)")
+        if new_state == "rejected" and not any(str(text.get(k) or "").strip() for k in ("en", "zh")):
+            raise HTTPException(status_code=422, detail="reason_required: a rejected remark needs the reason in the answer")
+        _check_fixed_in(die, config, new_state, fixed_in)
 
     message = models.normalize_message({
         "author_email": _email(user),
@@ -2478,13 +2493,70 @@ async def post_message(request: Request, die: str, config: str, thread_id: str):
             if isinstance(t, dict) and t.get("id") == thread_id:
                 if reply_to and not any(isinstance(m, dict) and m.get("id") == reply_to for m in t.get("messages", [])):
                     raise HTTPException(status_code=422, detail="reply_to: no such message in this thread")
+                notice = None
+                if new_state is not None:                   # the answer and the new state of its remark are one write
+                    remark = remarks.root_of(t.get("messages", []), reply_to)
+                    if remark is None or not remarks.is_remark(remark):
+                        raise HTTPException(status_code=422, detail="reply_to: not an answer to a remark")
+                    if not remarks.may_set(new_state, is_editor=access.can_edit(_email(user), _production, _is_admin(user)), actor=_email(user), remark=remark):
+                        raise HTTPException(status_code=403, detail="Only the production's editors set a remark's state; its author may reopen it.")
+                    notice = remarks.apply_state(t, remark, new_state, _email(user), fixed_in)
                 t.setdefault("messages", []).append(message)
+                if notice is not None:
+                    t["messages"].append(notice)
                 return
         raise HTTPException(status_code=404, detail="Thread not found")
 
     store.mutate_file(die, config, "threads.json", mut)
     _touch(die, config)
     _audit(_email(user), die, config, "create", "thread_message", message["id"], {"thread_id": thread_id})
+    return _find_thread(die, config, thread_id)
+
+
+def _check_fixed_in(die: str, config: str, state: str, fixed_in: Optional[str]) -> None:
+    """``fixed_in`` names a revision of this production and goes with the state ``fixed`` only."""
+    if not fixed_in:
+        return
+    if state != "fixed":
+        raise HTTPException(status_code=422, detail="fixed_in: only with the state fixed")
+    if fixed_in not in {str(r.get("number")) for r in store.load_file(die, config, "revisions.json").get("revisions", []) if isinstance(r, dict)}:
+        raise HTTPException(status_code=422, detail="fixed_in: no such revision")
+
+
+@router.put("/{die}/{config}/threads/{thread_id}/messages/{message_id}/state")
+async def set_remark_state(request: Request, die: str, config: str, thread_id: str, message_id: str):
+    """``{"state": "open|accepted|fixed|rejected|answered", "fixed_in": "<revision>"?}`` without a text.  Editors set any state except ``rejected`` (that one needs the
+    reason: send it as an answer with ``state``); the author of the remark may reopen it.  Writes a system line under the remark and an audit row."""
+    user, production = require_member_with_full_view(request, die, config)
+    body = await request.json()
+    new = str((body or {}).get("state") or "") if isinstance(body, dict) else ""
+    fixed_in = str(body.get("fixed_in") or "") or None
+    if new not in remarks.STATES:
+        raise HTTPException(status_code=422, detail="state: one of %s" % ", ".join(remarks.STATES))
+    if new == "rejected":
+        raise HTTPException(status_code=422, detail="reason_required: a rejected remark needs the reason in the answer")
+    _check_fixed_in(die, config, new, fixed_in)
+    actor, done = _email(user), {}
+
+    def mut(d):
+        for t in d.get("threads", []):
+            if isinstance(t, dict) and t.get("id") == thread_id:
+                remark = next((m for m in t.get("messages", []) if isinstance(m, dict) and m.get("id") == message_id), None)
+                if remark is None or not remarks.is_remark(remark):
+                    raise HTTPException(status_code=404, detail="Remark not found")
+                if not remarks.may_set(new, is_editor=access.can_edit(actor, production, _is_admin(user)), actor=actor, remark=remark):
+                    raise HTTPException(status_code=403, detail="Only the production's editors set a remark's state; its author may reopen it.")
+                notice = remarks.apply_state(t, remark, new, actor, fixed_in)
+                if notice is not None:
+                    t["messages"].append(notice)
+                    done["change"], done["notice"] = notice["state_change"], notice["id"]
+                return
+        raise HTTPException(status_code=404, detail="Thread not found")
+    store.mutate_file(die, config, "threads.json", mut)
+    if done:
+        _touch(die, config)
+        _audit(actor, die, config, "update", "remark_state", message_id, {"thread_id": thread_id, **done["change"]})
+        _audit(actor, die, config, "create", "thread_message", done["notice"], {"thread_id": thread_id})      # the digest reads the thread messages
     return _find_thread(die, config, thread_id)
 
 

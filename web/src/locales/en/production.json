@@ -442,7 +442,31 @@
     "cancelReply": "Cancel",
     "you": "You",
     "quoteGone": "Message not found",
-    "openFull": "Open full size"
+    "openFull": "Open full size",
+    "state": {
+      "open": "Open",
+      "accepted": "Accepted",
+      "fixed": "Fixed",
+      "rejected": "Not agreed",
+      "answered": "Answered"
+    },
+    "quick": {
+      "fixed": "Fixed",
+      "accepted": "Accepted",
+      "rejected": "Disagree",
+      "answered": "Answered"
+    },
+    "reopen": "Reopen",
+    "fold": "Fold",
+    "openOf": "Open {{open}} of {{total}}",
+    "openShort": "{{count}} open",
+    "onlyOpen": "Only open",
+    "reasonRequired": "A reason is required when you disagree.",
+    "reason": "Reason",
+    "stateLabel": "State",
+    "noStateChange": "No change",
+    "fixedIn": "Fixed in",
+    "revision": "Revision {{rev}}"
   },
   "proposals": {
     "none": "No proposals.",

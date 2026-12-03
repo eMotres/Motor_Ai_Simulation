@@ -27,6 +27,8 @@ export interface Production {
   current_revision: string;
   /** unread discussion messages of the caller, all threads (list answer only) */
   unread_messages?: number;
+  /** remarks of the Discussion that are still open (list answer only) */
+  open_remarks?: number;
   /** the PRODUCT revision of the motor (Rev A, Rev B ...; the level above this production's own revisions); absent when none */
   product_revision?: { rev: string; label?: string; lineage?: string; latest?: boolean; frozen?: boolean } | null;
   share_costs_with_oem?: boolean;
@@ -448,6 +450,14 @@ export interface Message {
   reply_to?: string;
   /** a notice written by the application (a published revision); absent on older notices - see `isSystemMessage` */
   system?: boolean;
+  /** a remark's state (top-level messages only); absent = open - see `remarkState` */
+  state?: 'open' | 'accepted' | 'fixed' | 'rejected' | 'answered';
+  state_by?: string;
+  state_at?: string;
+  /** the revision the remark was fixed in (state fixed) */
+  fixed_in?: string;
+  /** a system line written by a state change */
+  state_change?: { from?: string; to: string; fixed_in?: string };
 }
 
 export interface Thread {

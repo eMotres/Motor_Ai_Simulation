@@ -1136,3 +1136,59 @@ export function enterSends(e: { key: string; shiftKey?: boolean; isComposing?: b
 export function messageSignature(threads: readonly { id: string; messages: readonly { id: string; text?: unknown }[] }[]): string {
   return threads.map((t) => `${t.id}:${t.messages.length}:${t.messages[t.messages.length - 1]?.id ?? ''}:${JSON.stringify(t.messages[t.messages.length - 1]?.text ?? '').length}`).join('|');
 }
+
+// ── Remarks: states and answers nested under their remark (owner 2026-12-03) ─
+
+export const REMARK_STATES = ['open', 'accepted', 'fixed', 'rejected', 'answered'] as const;
+export type RemarkState = typeof REMARK_STATES[number];
+
+type RemarkMessage = { id: string; created_at: string; reply_to?: string; system?: boolean; state?: string; text?: { en?: string } };
+
+export const remarkState = (m: { state?: string }): RemarkState => ((REMARK_STATES as readonly string[]).includes(m.state ?? '') ? m.state as RemarkState : 'open');
+
+/** fixed, rejected and answered remarks are finished: shown folded to one line until clicked. */
+export const isClosedState = (s: RemarkState): boolean => s === 'fixed' || s === 'rejected' || s === 'answered';
+
+export type ChatGroup<M> = { kind: 'remark'; remark: M; replies: M[] } | { kind: 'notice'; message: M };
+
+/** The thread as remarks with their answers under them, oldest first.  A top-level person's message is a remark; every message that answers it (directly or an answer
+ *  to an answer) and the system lines of its state changes go under it in time order; a top-level application notice stays alone; an answer whose original is
+ *  missing is a remark of its own. */
+export function groupRemarks<M extends RemarkMessage>(messages: readonly M[]): ChatGroup<M>[] {
+  const sorted = [...messages].sort((a, b) => a.created_at.localeCompare(b.created_at));
+  const byId = new Map(sorted.map((m) => [m.id, m]));
+  const rootOf = (m: M): M => { let cur = m; const seen = new Set<string>(); while (cur.reply_to && byId.has(cur.reply_to) && !seen.has(cur.id)) { seen.add(cur.id); cur = byId.get(cur.reply_to) as M; } return cur; };
+  const groups = new Map<string, { kind: 'remark'; remark: M; replies: M[] }>();
+  const out: ChatGroup<M>[] = [];
+  for (const m of sorted) {
+    const root = rootOf(m);
+    if (root === m) {
+      if (m.system) { out.push({ kind: 'notice', message: m }); continue; }
+      const g = { kind: 'remark' as const, remark: m, replies: [] as M[] };
+      groups.set(m.id, g); out.push(g);
+    } else if (root.system) out.push({ kind: 'notice', message: m });
+    else groups.get(root.id)?.replies.push(m);
+  }
+  return out;
+}
+
+/** Open remarks and all remarks of a thread (the counter "open N of M"). */
+export function remarkCounts(messages: readonly RemarkMessage[]): { open: number; total: number } {
+  const g = groupRemarks(messages).filter((x): x is { kind: 'remark'; remark: RemarkMessage; replies: RemarkMessage[] } => x.kind === 'remark');
+  return { open: g.filter((x) => remarkState(x.remark) === 'open').length, total: g.length };
+}
+
+/** What the list shows of a group: hidden by the "only open" filter, folded to one line (finished, not opened by a click, nothing new in it), or complete. */
+export function groupView(g: ChatGroup<RemarkMessage>, opts: { onlyOpen: boolean; expanded: ReadonlySet<string>; unread: ReadonlySet<string> }): 'hidden' | 'folded' | 'full' {
+  if (g.kind === 'notice') return opts.onlyOpen ? 'hidden' : 'full';
+  const st = remarkState(g.remark);
+  if (opts.onlyOpen && isClosedState(st)) return 'hidden';
+  if (!isClosedState(st) || opts.expanded.has(g.remark.id)) return 'full';
+  return [g.remark, ...g.replies].some((m) => opts.unread.has(m.id)) ? 'full' : 'folded';
+}
+
+/** The states the caller may choose for a remark: editors any; the author of the remark only "open" (reopen), and only when it is not open now. */
+export function allowedStates(opts: { editor: boolean; author: boolean; current: RemarkState }): RemarkState[] {
+  if (opts.editor) return REMARK_STATES.filter((s) => s !== opts.current);
+  return opts.author && opts.current !== 'open' ? ['open'] : [];
+}

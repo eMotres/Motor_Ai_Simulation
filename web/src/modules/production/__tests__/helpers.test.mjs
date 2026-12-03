@@ -793,3 +793,40 @@ t('chat: the name comes from the member, else the account, else the address; a C
   assert.equal(H.chatAuthor('c@example.com', [], names).name, 'Account C');                                // not a listed member (a viewer): the server's map
   assert.deepEqual(H.chatAuthor('12345@example.com', members, names), { name: '12345', role: null, named: false });   // nothing known: the address part, as before
 });
+
+t('remarks: answers nest under their remark, notices stay alone, an orphan answer is a remark', () => {
+  const m = (id, at, extra = {}) => ({ id, created_at: at, ...extra });
+  const g = H.groupRemarks([
+    m('r2', '2026-12-03T02:00:00Z'), m('a1', '2026-12-03T03:00:00Z', { reply_to: 'r1' }), m('r1', '2026-12-03T01:00:00Z'),
+    m('a2', '2026-12-03T04:00:00Z', { reply_to: 'a1' }), m('n1', '2026-12-03T00:30:00Z', { system: true }), m('s1', '2026-12-03T05:00:00Z', { system: true, reply_to: 'r1' }),
+    m('lost', '2026-12-03T06:00:00Z', { reply_to: 'gone' }),
+  ]);
+  assert.deepEqual(g.map((x) => (x.kind === 'notice' ? `notice:${x.message.id}` : `${x.remark.id}[${x.replies.map((r) => r.id).join(',')}]`)), ['notice:n1', 'r1[a1,a2,s1]', 'r2[]', 'lost[]']);
+});
+
+t('remarks: an older message is open; the counter counts open remarks of all', () => {
+  const m = (id, extra = {}) => ({ id, created_at: `2026-12-03T0${id}:00:00Z`, ...extra });
+  const msgs = [m('1'), m('2', { state: 'fixed' }), m('3', { state: 'rejected' }), m('4', { state: 'accepted' }), m('5', { system: true }), m('6', { reply_to: '1' })];
+  assert.equal(H.remarkState(msgs[0]), 'open');
+  assert.equal(H.remarkState({ state: 'nonsense' }), 'open');
+  assert.deepEqual(H.remarkCounts(msgs), { open: 1, total: 4 });                      // accepted is not finished, but it is not "open" either
+});
+
+t('remarks: finished remarks fold to a line unless opened by a click or holding something new; "only open" hides them', () => {
+  const rem = (state) => ({ kind: 'remark', remark: { id: 'r', created_at: 'x', state }, replies: [{ id: 'a', created_at: 'y', reply_to: 'r' }] });
+  const none = new Set();
+  assert.equal(H.groupView(rem('open'), { onlyOpen: false, expanded: none, unread: none }), 'full');
+  assert.equal(H.groupView(rem('fixed'), { onlyOpen: false, expanded: none, unread: none }), 'folded');
+  assert.equal(H.groupView(rem('fixed'), { onlyOpen: false, expanded: new Set(['r']), unread: none }), 'full');
+  assert.equal(H.groupView(rem('answered'), { onlyOpen: false, expanded: none, unread: new Set(['a']) }), 'full');
+  assert.equal(H.groupView(rem('rejected'), { onlyOpen: true, expanded: none, unread: none }), 'hidden');
+  assert.equal(H.groupView(rem('accepted'), { onlyOpen: true, expanded: none, unread: none }), 'full');
+  assert.equal(H.groupView({ kind: 'notice', message: { id: 'n', created_at: 'z' } }, { onlyOpen: true, expanded: none, unread: none }), 'hidden');
+});
+
+t('remarks: editors may set any other state, the author only reopens a remark that is not open', () => {
+  assert.deepEqual(H.allowedStates({ editor: true, author: false, current: 'open' }), ['accepted', 'fixed', 'rejected', 'answered']);
+  assert.deepEqual(H.allowedStates({ editor: false, author: true, current: 'fixed' }), ['open']);
+  assert.deepEqual(H.allowedStates({ editor: false, author: true, current: 'open' }), []);
+  assert.deepEqual(H.allowedStates({ editor: false, author: false, current: 'fixed' }), []);
+});

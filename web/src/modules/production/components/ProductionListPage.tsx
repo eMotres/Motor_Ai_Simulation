@@ -82,7 +82,7 @@ const ProductionListPage: React.FC<{ onOpen: (p: Production) => void }> = ({ onO
             return (
               <Paper key={`${p.die}/${p.config}`} tabIndex={0} onClick={() => onOpen(p)} onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onOpen(p); } }}
                 sx={{ position: 'relative', p: 1.8, minHeight: motor ? 118 : undefined, cursor: 'pointer', bgcolor: 'var(--panel-2)', border: '1px solid var(--line-soft)', '&:hover': { borderColor: 'primary.main' } }}>
-                <Typography sx={{ fontWeight: 700, color: 'var(--text-0)' }}>{p.die} / {p.config}<RevisionLabel rev={p.product_revision?.rev} /><UnreadBadge count={unread} /></Typography>
+                <Typography sx={{ fontWeight: 700, color: 'var(--text-0)' }}>{p.die} / {p.config}<RevisionLabel rev={p.product_revision?.rev} /><UnreadBadge count={unread} />{p.open_remarks ? <Chip size="small" color="warning" variant="outlined" label={t('discussion.openShort', { count: p.open_remarks })} sx={{ ml: 0.75, height: 16, fontSize: 10 }} /> : null}</Typography>
                 {displayStates && <Box sx={{ mt: 0.5 }} onClick={(e) => e.stopPropagation()}>{stateExtra(p)}</Box>}
                 <Box sx={{ pr: motor ? 9 : 0 }}>   {/* keeps the text clear of the picture in the corner */}
                   <Box sx={{ mt: 0.5 }}><BilingualText value={p.title} size={12} /></Box>
@@ -120,7 +120,7 @@ const ProductionListPage: React.FC<{ onOpen: (p: Production) => void }> = ({ onO
                 const unread = unreadOf(p);
                 return (
                   <TableRow key={`${p.die}/${p.config}`} hover tabIndex={0} sx={{ cursor: 'pointer' }} onClick={() => onOpen(p)} onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onOpen(p); } }}>
-                    <TableCell sx={{ color: 'var(--text-0)', fontWeight: 600 }}>{p.die} / {p.config}<RevisionLabel rev={p.product_revision?.rev} /><UnreadBadge count={unread} />{stateExtra(p)}</TableCell>
+                    <TableCell sx={{ color: 'var(--text-0)', fontWeight: 600 }}>{p.die} / {p.config}<RevisionLabel rev={p.product_revision?.rev} /><UnreadBadge count={unread} />{p.open_remarks ? <Chip size="small" color="warning" variant="outlined" label={t('discussion.openShort', { count: p.open_remarks })} sx={{ ml: 0.75, height: 16, fontSize: 10 }} /> : null}{stateExtra(p)}</TableCell>
                     <TableCell><BilingualText value={p.title} size={12.5} /></TableCell>
                     <TableCell align="right">{p.order_quantity}</TableCell>
                     <TableCell align="center">{p.current_revision}</TableCell>

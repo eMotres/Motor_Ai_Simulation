@@ -876,6 +876,9 @@ def normalize_message(raw: dict) -> dict:
         out["reply_to"] = str(raw["reply_to"])[:60]         # the id of the message in the same thread this one answers (absent on older messages)
     if raw.get("system") is True:
         out["system"] = True                                # a notice the application wrote (a published revision), shown as a system line
+    sc = raw.get("state_change")
+    if isinstance(sc, dict) and sc.get("to"):
+        out["state_change"] = {k: str(sc[k])[:40] for k in ("from", "to", "fixed_in") if sc.get(k)}      # a change of a remark's state (see remarks.py)
     return out
 
 

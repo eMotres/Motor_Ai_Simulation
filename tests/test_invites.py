@@ -181,7 +181,7 @@ def _sign_in(google, email: str) -> dict:
 
 def _invite(env, email=GUEST, role="user", motors=None, note="", expect=200):
     r = client.post("/api/admin/invite", headers=env["admin"], json={
-        "email": email, "role": role, "name": "Invited Person",
+        "email": email, "role": role,
         "motors": [DIE] if motors is None else motors, "note": note})
     assert r.status_code == expect, r.text
     return r

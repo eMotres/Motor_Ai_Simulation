@@ -767,8 +767,6 @@ def invite(body: dict = Body(default={}),
                   or (isinstance(motors, dict) and bool(motors.get("all"))))
     dies = [] if all_motors else _check_dies(
         motors.get("dies") if isinstance(motors, dict) else motors)
-    if U.get_user(email) is None and not U.clean_person_name(body.get("name"), email):
-        raise HTTPException(status_code=422, detail="enter the person's name")        # a new account needs one; a re-invite keeps the stored name
     try:
         user = U.invite_user(email, role=role, name=U.clean_person_name(body.get("name"), email),
                              by=str(admin_user.get("email") or "") or "admin",

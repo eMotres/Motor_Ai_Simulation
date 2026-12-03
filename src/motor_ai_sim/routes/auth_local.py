@@ -1203,9 +1203,7 @@ def project_limit_set(email: str, req: ProjectLimitReq, _admin: dict = Depends(r
 @router.post("/users")
 def users_create(req: CreateReq, _admin: dict = Depends(require_admin)):
     _AA.record(_AA.actor_of(_admin), "user.create", str(req.email), subject=str(req.email), details={"role": req.role})
-    if not U.clean_person_name(req.name, req.email):
-        raise HTTPException(422, detail="enter the person's name")
-    try:
+    try:                                                      # the name is optional here: an account without one is shown by its address
         return {"ok": True, "user": U.create_user(req.email, req.password,
                                                   role=req.role, name=U.clean_person_name(req.name, req.email))}
     except ValueError as e:

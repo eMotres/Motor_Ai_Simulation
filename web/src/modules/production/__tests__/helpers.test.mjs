@@ -789,6 +789,7 @@ t('chat: the name is the account\'s, else the address part', () => {
   assert.deepEqual(H.chatAuthor('A@Example.com', members, names), { name: 'Account A', role: 'oem', named: true });
   assert.equal(H.chatAuthor('c@example.com', [], { 'c@example.com': { name: 'Account C' } }).name, 'Account C');       // not a listed member (a viewer): the server's map
   assert.deepEqual(H.chatAuthor('12345@example.com', members, names), { name: '12345', role: null, named: false });   // nothing known: the address part
+  assert.equal(H.chatAuthor('12345@example.com', members, names, true).name, '12345@example.com');                     // a reader who sees addresses anyway: the address
 });
 
 t('remarks: answers nest under their remark, notices stay alone, an orphan answer is a remark', () => {

@@ -12,7 +12,6 @@ import {
 } from '../lib/localAuth';
 import LoginDialog from '../components/auth/LoginDialog';
 import IdleSignedOutNotice from '../components/auth/IdleSignedOutNotice';
-import NameDialog from '../components/auth/NameDialog';
 import { pendingEmailLink, requestedAuthMode } from '../lib/localAuth';
 import { meFailureAction, meResponseUsable, meRetryDelayMs } from '../lib/authFallback';
 import { addressAfterSignIn, isAppLinkPath, rememberReturnTo, takeReturnTo } from '../lib/appLink';
@@ -81,7 +80,7 @@ export interface AuthState {
    *  consent page through the sign-up and its confirmation mail. */
   signIn: (opts?: SignInOptions) => Promise<void>;
   logout: () => Promise<void>;
-  /** The account has no usable name (empty, or its address): the app asks for it before going on (owner 2026-12-03). */
+  /** The account has no usable name (empty, or its address).  Informational only: nothing blocks or pops up on it (owner 2026-12-03); the name is set in the account menu. */
   needsName: boolean;
   /** Set the signed-in person's own name (PATCH /api/me/name); rejects with the server's text. */
   setMyName: (name: string) => Promise<void>;
@@ -339,7 +338,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       {children}
       <LoginDialog open={loginOpen} onClose={() => setLoginOpen(false)} onSignedIn={onSignedIn}
         initialMode={loginOpts.mode} initialTab={loginOpts.tab} returnTo={loginOpts.returnTo} />
-      <NameDialog open={Boolean(user) && needsName} required onSave={setMyName} onSignOut={() => { void logout(); }} />
       <IdleSignedOutNotice open={idleClosed && !user} onClose={() => setIdleClosed(false)}
         onSignIn={() => { setIdleClosed(false); void signIn(); }} />
       <Snackbar open={storeBusy} anchorOrigin={{ vertical: 'bottom', horizontal: 'left' }}>

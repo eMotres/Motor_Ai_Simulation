@@ -1468,6 +1468,17 @@ def account_info(authorization: Optional[str], *, ip: str = "",
         out["supportProvider"] = _support.effective_provider()
     except Exception:  # noqa: BLE001 - the help chat is optional; /api/me must never fail for it
         out["supportProvider"] = "none"
+    # A person's account without a usable name is asked for it after sign-in (never an agent account).
+    out["needsName"] = False
+    out["name"] = ""
+    if user is not None and user.get("email"):
+        try:
+            from motor_ai_sim import users as _u
+            _rec = _u.get_user(user["email"])
+            out["needsName"] = _u.needs_name(_rec, str(user["email"]).strip().lower())
+            out["name"] = str((_rec or {}).get("name") or "")
+        except Exception:                                   # noqa: BLE001
+            pass
     # The motor Configure opens on for this account (admin-chosen, validated
     # against the grants by users.normalize_grants); null when none is set.
     out["defaultMotor"] = None

@@ -133,14 +133,14 @@
     "noDrawings": "未附图纸。",
     "download": "下载",
     "extraCurrent": {
-      "drawings": "该零件有多份现行图纸（PDF）：{{files}}。请只保留一份；其余归档，或归为其他文档（主题）。",
-      "models": "该零件有多个现行 3D 模型（STEP）：{{files}}。请只保留一个，其余归档。"
+      "drawings": "该零件有多份现行图纸（PDF）：{files}。请只保留一份；其余归档，或归为其他文档（主题）。",
+      "models": "该零件有多个现行 3D 模型（STEP）：{files}。请只保留一个，其余归档。"
     },
     "nameCheck": {
-      "part": "文件名必须以零件名“{{part}}”开头（空格改为下划线）：{{files}}。未自动改名。",
-      "kind": "文件名 = 零件_电机_类型_版本.扩展名；类型为 3d (step)、drawing (pdf)、flat (dxf) 或 nesting (dxf, png)，且必须与扩展名一致：{{files}}。",
-      "motor": "该零件的各文件名中电机部分不一致：{{files}}。",
-      "pair": "PDF 与 STEP 的零件、电机和版本必须一致（仅类型不同）：{{files}}。"
+      "part": "文件名必须以零件名“{part}”开头（空格改为下划线）：{files}。未自动改名。",
+      "kind": "文件名 = 零件_电机_类型_版本.扩展名；类型为 3d (step)、drawing (pdf)、flat (dxf) 或 nesting (dxf, png)，且必须与扩展名一致：{files}。",
+      "motor": "该零件的各文件名中电机部分不一致：{files}。",
+      "pair": "PDF 与 STEP 的零件、电机和版本必须一致（仅类型不同）：{files}。"
     },
     "partStep": "零件 STEP",
     "deleteConfirm": "删除此零件？",
@@ -411,7 +411,7 @@
     "archiveRestore": "恢复",
     "archiveReplaced": "归档已被替换的文件",
     "archiveNothing": "没有被现行文件替换的内部文件。",
-    "archiveReplacedConfirm": "同一零件的现行文件已替换以下 {{count}} 个内部文件，将移入归档（不会删除）：",
+    "archiveReplacedConfirm": "同一零件的现行文件已替换以下 {count} 个内部文件，将移入归档（不会删除）：",
     "rename": "重命名",
     "renameTip": "只更改文件名（及下载时的文件名），在所有显示该文件的位置同步更新。文件内容和扩展名不变。",
     "renamePrompt": "新文件名（扩展名不变）：",
@@ -458,15 +458,15 @@
     },
     "reopen": "重新打开",
     "fold": "折叠",
-    "openOf": "未处理 {{open}} / 共 {{total}}",
-    "openShort": "{{count}} 项未处理",
+    "openOf": "未处理 {open} / 共 {total}",
+    "openShort": "{count} 项未处理",
     "onlyOpen": "仅未处理",
     "reasonRequired": "不同意时必须填写理由。",
     "reason": "理由",
     "stateLabel": "状态",
     "noStateChange": "不更改",
     "fixedIn": "修复于",
-    "revision": "版本 {{rev}}"
+    "revision": "版本 {rev}"
   },
   "proposals": {
     "none": "暂无建议。",
@@ -1280,11 +1280,5 @@
     "markNone": "{number} 为 {order},BOM 暂无价格",
     "apply": "应用",
     "others": "更早的订单:{list}"
-  },
-  "members": {
-    "title": "参与人员",
-    "name": "姓名",
-    "nameZh": "姓名（中文）",
-    "tip": "显示在讨论中此人消息上方的名字。留空则使用账号名称，再否则使用地址的前半部分。地址只在鼠标悬停于名字时显示。"
   }
 }

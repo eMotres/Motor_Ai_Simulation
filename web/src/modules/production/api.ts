@@ -387,9 +387,6 @@ export const productionApi = {
   /** a remark's state without a text (editors: any but rejected; the author: reopen) */
   setRemarkState: (die: string, config: string, threadId: string, messageId: string, state: string, fixedIn?: string) =>
     call<Thread>('PUT', `${base(die, config)}/threads/${enc(threadId)}/messages/${enc(messageId)}/state`, { state, ...(fixedIn ? { fixed_in: fixedIn } : {}) }),
-  /** editors: the name the Discussion shows for a member (an empty text removes it) */
-  setMemberName: (die: string, config: string, email: string, name: string, nameZh: string) =>
-    call<{ email: string; name?: string; name_zh?: string }>('PUT', `${base(die, config)}/members/${enc(email)}/name`, { name, name_zh: nameZh }),
   postMessage: (die: string, config: string, threadId: string, text: Bilingual, files: File[], replyTo?: string, state?: { state: string; fixedIn?: string }) => {
     const path = `${base(die, config)}/threads/${enc(threadId)}/messages`;
     if (!files.length) return call<Thread>('POST', path, { text, src_lang: text.src_lang, ...(replyTo ? { reply_to: replyTo } : {}), ...(state ? { state: state.state, ...(state.fixedIn ? { fixed_in: state.fixedIn } : {}) } : {}) });

@@ -783,15 +783,12 @@ t('chat: the signature changes only when a message arrives or the last one chang
   assert.notEqual(H.messageSignature(th(['1'], 'a')), H.messageSignature(th(['1'], 'a longer text')));
 });
 
-t('chat: the name comes from the member, else the account, else the address; a Chinese reader gets the Chinese name', () => {
-  const members = [{ email: 'a@example.com', role: 'oem', name: 'Zhang Wei', name_zh: '张伟' }, { email: 'b@example.com', role: 'oem' }];
-  const names = { 'a@example.com': { name: 'Account A' }, 'b@example.com': { name: 'Account B', name_zh: '账号B' }, 'c@example.com': { name: 'Account C' } };
-  assert.equal(H.chatAuthor('A@Example.com', members, names).name, 'Zhang Wei');                         // the member's own name beats the account's
-  assert.equal(H.chatAuthor('a@example.com', members, names, 'zh').name, '张伟');
-  assert.equal(H.chatAuthor('b@example.com', members, names).name, 'Account B');                            // no member name: the account's
-  assert.equal(H.chatAuthor('b@example.com', members, names, 'zh').name, '账号B');
-  assert.equal(H.chatAuthor('c@example.com', [], names).name, 'Account C');                                // not a listed member (a viewer): the server's map
-  assert.deepEqual(H.chatAuthor('12345@example.com', members, names), { name: '12345', role: null, named: false });   // nothing known: the address part, as before
+t('chat: the name is the account\'s, else the address part', () => {
+  const members = [{ email: 'a@example.com', role: 'oem' }];
+  const names = { 'a@example.com': { name: 'Account A' } };
+  assert.deepEqual(H.chatAuthor('A@Example.com', members, names), { name: 'Account A', role: 'oem', named: true });
+  assert.equal(H.chatAuthor('c@example.com', [], { 'c@example.com': { name: 'Account C' } }).name, 'Account C');       // not a listed member (a viewer): the server's map
+  assert.deepEqual(H.chatAuthor('12345@example.com', members, names), { name: '12345', role: null, named: false });   // nothing known: the address part
 });
 
 t('remarks: answers nest under their remark, notices stay alone, an orphan answer is a remark', () => {
@@ -829,4 +826,12 @@ t('remarks: editors may set any other state, the author only reopens a remark th
   assert.deepEqual(H.allowedStates({ editor: false, author: true, current: 'fixed' }), ['open']);
   assert.deepEqual(H.allowedStates({ editor: false, author: true, current: 'open' }), []);
   assert.deepEqual(H.allowedStates({ editor: false, author: false, current: 'fixed' }), []);
+});
+
+t('remarks: an old revision notice without the flag is a notice, not a remark, and is not counted', () => {
+  const m = (id, at, extra = {}) => ({ id, created_at: at, ...extra });
+  const old = m('old', '2026-11-30T10:00:00Z', { text: { en: 'Revision 1.1 was published - action required: acknowledge it in the Changes tab.' } });
+  const person = m('p1', '2026-12-01T10:00:00Z', { text: { en: 'Please check the radius' } });
+  assert.deepEqual(H.groupRemarks([person, old]).map((g) => g.kind), ['notice', 'remark']);
+  assert.deepEqual(H.remarkCounts([old, person]), { open: 1, total: 1 });
 });

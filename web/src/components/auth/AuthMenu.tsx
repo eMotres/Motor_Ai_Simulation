@@ -4,6 +4,8 @@ import LogoutIcon from '@mui/icons-material/Logout';
 import DevicesIcon from '@mui/icons-material/Devices';
 import { useAuth } from '../../contexts/AuthContext';
 import SessionsDialog from './SessionsDialog';
+import NameDialog from './NameDialog';
+import BadgeIcon from '@mui/icons-material/Badge';
 import AgentKeysDialog from './AgentKeysDialog';
 import AccountDataDialog from './AccountDataDialog';
 import DataSharingDialog from './DataSharingDialog';
@@ -31,11 +33,12 @@ import { OPEN_COMPUTE_NODES_EVENT, computeNodesReachable } from '../../lib/acces
  * AuthButton.tsx and loaded lazily, so the signed-out landing does not download any of it.
  */
 const AuthMenu: React.FC = () => {
-  const { user, role, canSolve, logout } = useAuth();
+  const { user, role, canSolve, logout, setMyName } = useAuth();
   const { t } = useTranslation('common');
   const analyticsState = useAnalyticsState();
   const [anchor, setAnchor] = React.useState<HTMLElement | null>(null);
   const [sessionsOpen, setSessionsOpen] = React.useState(false);
+  const [nameOpen, setNameOpen] = React.useState(false);
   const [agentsOpen, setAgentsOpen] = React.useState(false);
   const [notifOpen, setNotifOpen] = React.useState(false);
   const [dataOpen, setDataOpen] = React.useState(false);
@@ -89,6 +92,11 @@ const AuthMenu: React.FC = () => {
       <Menu anchorEl={anchor} open={Boolean(anchor)} onClose={() => setAnchor(null)}>
         <MenuItem disabled sx={{ fontSize: 11, opacity: '0.7 !important' }}>{user.email}</MenuItem>
         <Divider />
+        <MenuItem sx={{ fontSize: 12.5 }}
+          onClick={() => { setAnchor(null); setNameOpen(true); }}>
+          <ListItemIcon><BadgeIcon sx={{ fontSize: 16 }} /></ListItemIcon>
+          {t('name.menu')}
+        </MenuItem>
         <MenuItem sx={{ fontSize: 12.5 }}
           onClick={() => { setAnchor(null); setSessionsOpen(true); }}>
           <ListItemIcon><DevicesIcon sx={{ fontSize: 16 }} /></ListItemIcon>
@@ -148,6 +156,7 @@ const AuthMenu: React.FC = () => {
       <NotificationsDialog open={notifOpen}
         onClose={() => { setNotifOpen(false); setNoticeKey((k) => k + 1); }}
         onRead={() => setNoticeKey((k) => k + 1)} />
+      <NameDialog key={nameOpen ? 'open' : 'closed'} open={nameOpen} current={user.displayName && user.displayName !== user.email ? user.displayName : ''} onSave={setMyName} onClose={() => setNameOpen(false)} />
       <SessionsDialog open={sessionsOpen} onClose={() => setSessionsOpen(false)}
         onSignedOut={() => { void logout(); }} />
       <AgentKeysDialog open={agentsOpen} onClose={() => setAgentsOpen(false)} />

@@ -134,14 +134,14 @@
     "download": "Download",
     "partStep": "Part STEP",
     "extraCurrent": {
-      "drawings": "More than one current drawing (PDF): {{files}}. Keep one; archive the rest or file them as another document (topic).",
-      "models": "More than one current 3D model (STEP): {{files}}. Keep one; archive the rest."
+      "drawings": "More than one current drawing (PDF): {files}. Keep one; archive the rest or file them as another document (topic).",
+      "models": "More than one current 3D model (STEP): {files}. Keep one; archive the rest."
     },
     "nameCheck": {
-      "part": "File names start with the part name \"{{part}}\" (spaces as underscores): {{files}}. Nothing was renamed.",
-      "kind": "File name = Part_Motor_kind_rev.ext, kind 3d (step), drawing (pdf), flat (dxf) or nesting (dxf, png), and it must fit the extension: {{files}}.",
-      "motor": "The motor part of the file names differs between the files of this part: {{files}}.",
-      "pair": "The PDF and the STEP must agree on part, motor and revision (only the kind differs): {{files}}."
+      "part": "File names start with the part name \"{part}\" (spaces as underscores): {files}. Nothing was renamed.",
+      "kind": "File name = Part_Motor_kind_rev.ext, kind 3d (step), drawing (pdf), flat (dxf) or nesting (dxf, png), and it must fit the extension: {files}.",
+      "motor": "The motor part of the file names differs between the files of this part: {files}.",
+      "pair": "The PDF and the STEP must agree on part, motor and revision (only the kind differs): {files}."
     },
     "deleteConfirm": "Delete this part?",
     "writeLang": "Write in",
@@ -411,7 +411,7 @@
     "archiveRestore": "Restore",
     "archiveReplaced": "Archive replaced files",
     "archiveNothing": "No internal file is replaced by a current one.",
-    "archiveReplacedConfirm": "{{count}} internal files that a current file of the same part replaces go to the archive (nothing is deleted):",
+    "archiveReplacedConfirm": "{count} internal files that a current file of the same part replaces go to the archive (nothing is deleted):",
     "rename": "Rename",
     "renameTip": "Changes only the name of the file (and the name it downloads with), here and wherever it is shown. The file itself and its extension stay.",
     "renamePrompt": "New file name (the extension stays):",
@@ -458,15 +458,15 @@
     },
     "reopen": "Reopen",
     "fold": "Fold",
-    "openOf": "Open {{open}} of {{total}}",
-    "openShort": "{{count}} open",
+    "openOf": "Open {open} of {total}",
+    "openShort": "{count} open",
     "onlyOpen": "Only open",
     "reasonRequired": "A reason is required when you disagree.",
     "reason": "Reason",
     "stateLabel": "State",
     "noStateChange": "No change",
     "fixedIn": "Fixed in",
-    "revision": "Revision {{rev}}"
+    "revision": "Revision {rev}"
   },
   "proposals": {
     "none": "No proposals.",
@@ -1280,11 +1280,5 @@
     "markNone": "{number} has {order}, BOM has no price",
     "apply": "Apply",
     "others": "Older orders: {list}"
-  },
-  "members": {
-    "title": "Participants",
-    "name": "Name",
-    "nameZh": "Name (Chinese)",
-    "tip": "The name shown above this person's messages in the Discussion. Left empty, the name of the account is used, else the first part of the address. The address itself shows only when hovering over the name."
   }
 }

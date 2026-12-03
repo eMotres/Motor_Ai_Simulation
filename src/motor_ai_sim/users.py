@@ -373,6 +373,22 @@ def _verify_pw(rec: Optional[dict], password: str) -> bool:
     return hmac.compare_digest(calc, str(rec.get("pw_hash") or ""))
 
 
+def clean_person_name(raw, email: str = "") -> str:
+    """A person's name for display, one rule everywhere (accounts, production members): trimmed, one line, at most 80 characters; an address is not a name
+    (anything with ``@``, or the account's own address)."""
+    s = " ".join(str(raw or "").split())[:80]
+    if "@" in s or (email and s.lower() == str(email).strip().lower()):
+        return ""
+    return s
+
+
+def needs_name(rec: Optional[dict], email: str = "") -> bool:
+    """True for a person's account (not an agent) that has no usable name: empty, or the address itself."""
+    if not rec or rec.get("kind") == "agent":
+        return False
+    return not clean_person_name(rec.get("name"), email)
+
+
 def is_verified(rec: Optional[dict]) -> bool:
     """Absent key = a pre-2026-09-28 account = verified (read-compatible)."""
     return bool(rec) and rec.get("email_verified", True) is not False
@@ -684,7 +700,7 @@ def register_self(email: str, password: str, name: str = "") -> str:
             if rec.get("kind") == "agent":
                 return "exists_verified"
             return "exists_verified" if is_verified(rec) else "exists_unverified"
-        rec = {"role": "user", "name": str(name or "")[:120],
+        rec = {"role": "user", "name": clean_person_name(name, email),
                "disabled": False,
                "created": time.strftime("%Y-%m-%dT%H:%M:%S"),
                "email_verified": False, "has_password": True,
@@ -927,6 +943,7 @@ def public_user(email: str) -> dict:
     return {"email": _norm(email), "role": role,
             "kind": "agent" if u.get("kind") == "agent" else "user",
             "name": u.get("name", ""), "disabled": bool(u.get("disabled")),
+            "needs_name": needs_name(u, _norm(email)),
             "created": u.get("created"),
             # monthly CPU-hour allowance (None = not set); stored only, no job is blocked by it
             "sim_quota_cpu_h_month": _quota_of(u),
@@ -1745,3 +1762,37 @@ def resolve_local_token(token: str) -> Optional[dict]:
     """Back-compat shim: `verify_token(...).user` or None.  New code should
     call `verify_token` and act on the REASON."""
     return verify_token(token).user
+
+
+def set_own_name(email: str, name: str) -> dict:
+    """The person sets their own name (the "What is your name?" window, the account menu).  An empty name or an address is refused; an agent has no such name."""
+    email = _norm(email)
+    clean = clean_person_name(name, email)
+    if not clean:
+        raise ValueError("enter your name")
+    with _LOCK:
+        users = _load()
+        rec = users.get(email)
+        if rec is None:
+            raise KeyError(email)
+        if rec.get("kind") == "agent":
+            raise PermissionError("agent account")
+        rec["name"] = clean
+        _save(users)
+    return public_user(email)
+
+
+def fill_name_if_missing(email: str, name: str) -> bool:
+    """Write ``name`` (the profile name Google gave) into an account that has none; an account that has one keeps it.  True when it wrote."""
+    email = _norm(email)
+    clean = clean_person_name(name, email)
+    if not clean:
+        return False
+    with _LOCK:
+        users = _load()
+        rec = users.get(email)
+        if rec is None or not needs_name(rec, email):
+            return False
+        rec["name"] = clean
+        _save(users)
+    return True

@@ -1123,5 +1123,13 @@
   "notRecorded": {
     "take_required": "Result not stored: take the motor first",
     "held_by": "Result not stored: the motor is held by {holder}"
+  },
+  "name": {
+    "title": "What is your name?",
+    "lead": "Your name is shown to the other people in a production's discussion and on your messages. You can change it later in the account menu.",
+    "label": "Your name",
+    "save": "Save",
+    "cancel": "Cancel",
+    "menu": "Change name"
   }
 }

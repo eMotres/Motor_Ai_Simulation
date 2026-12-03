@@ -740,3 +740,45 @@ t('the title of a 3-D / drawing window is the name of the file it draws', () => 
   assert.equal(H.viewFileTitle('s1', { optional_step: { file_id: 's1' } }, [{ file_id: 's1', name: 'doc.step' }], 'Rotor holder1'), 'doc.step');
   assert.equal(H.viewFileTitle('s1', { optional_step: { file_id: 's1' } }, [], 'Rotor holder1'), 'Rotor holder1');         // nobody knows: the part's name, as before
 });
+
+t('chat: the application notices are system lines, old and new', () => {
+  assert.equal(H.isSystemMessage({ system: true, text: { en: 'x' } }), true);
+  assert.equal(H.isSystemMessage({ text: { en: 'Revision 1.2 was published - action required' } }), true);        // an older notice has no flag
+  assert.equal(H.isSystemMessage({ text: { en: 'Please check Revision 1.2 was published' } }), false);
+});
+
+t('chat: image attachments, author name and role', () => {
+  assert.ok(H.isImageName('Shot.PNG') && H.isImageName('a.jpeg') && !H.isImageName('a.pdf') && !H.isImageName('a.png.step'));
+  const members = [{ email: 'Anna.Lee@example.com', role: 'engineer' }];
+  assert.deepEqual(H.chatAuthor('anna.lee@example.com', members), { name: 'Anna Lee', role: 'engineer' });
+  assert.deepEqual(H.chatAuthor('li_wei@example.com', members), { name: 'Li Wei', role: null });
+});
+
+t('chat: a day row before the first message of every local day, oldest first', () => {
+  const m = (id, at) => ({ id, created_at: at });
+  const rows = H.chatRows([m('b', '2026-12-03T10:00:00Z'), m('a', '2026-12-02T10:00:00Z'), m('c', '2026-12-03T11:00:00Z')]);
+  assert.deepEqual(rows.map((r) => (r.kind === 'day' ? 'day' : r.message.id)), ['day', 'a', 'day', 'b', 'c']);
+  assert.deepEqual(H.chatRows([]), []);
+});
+
+t('chat: the quote of a reply is the first lines, shortened; the reader\'s language first', () => {
+  const m = { text: { en: 'Line one\n\nLine two\nLine three', zh: '第一行' } };
+  assert.equal(H.replyQuote(m, 'en'), 'Line one\nLine two');
+  assert.equal(H.replyQuote(m, 'zh'), '第一行');
+  assert.equal(H.replyQuote({ text: { en: 'x'.repeat(300), zh: '' } }, 'zh').length, 140);
+  assert.equal(H.replyQuote(undefined, 'en'), '');
+});
+
+t('chat: Enter sends, Shift+Enter and an input method composition do not', () => {
+  assert.equal(H.enterSends({ key: 'Enter' }), true);
+  assert.equal(H.enterSends({ key: 'Enter', shiftKey: true }), false);
+  assert.equal(H.enterSends({ key: 'Enter', isComposing: true }), false);
+  assert.equal(H.enterSends({ key: 'a' }), false);
+});
+
+t('chat: the signature changes only when a message arrives or the last one changes', () => {
+  const th = (ids, text = 'a') => [{ id: 't', messages: ids.map((id) => ({ id, text })) }];
+  assert.equal(H.messageSignature(th(['1', '2'])), H.messageSignature(th(['1', '2'])));
+  assert.notEqual(H.messageSignature(th(['1', '2'])), H.messageSignature(th(['1', '2', '3'])));
+  assert.notEqual(H.messageSignature(th(['1'], 'a')), H.messageSignature(th(['1'], 'a longer text')));
+});

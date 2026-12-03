@@ -444,6 +444,10 @@ export interface Message {
   text: Bilingual;
   attachments: Attachment[];
   created_at: string;
+  /** the id of the message of the same thread this one answers; absent on older messages */
+  reply_to?: string;
+  /** a notice written by the application (a published revision); absent on older notices - see `isSystemMessage` */
+  system?: boolean;
 }
 
 export interface Thread {

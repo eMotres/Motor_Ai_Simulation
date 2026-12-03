@@ -2382,6 +2382,7 @@ async def post_message(request: Request, die: str, config: str, thread_id: str):
     text: Optional[dict] = None
     attachments: list[dict] = []
     src_lang = "en"
+    reply_to: Optional[str] = None
 
     content_type = request.headers.get("content-type") or ""
     if "multipart/form-data" in content_type:
@@ -2395,6 +2396,7 @@ async def post_message(request: Request, die: str, config: str, thread_id: str):
             except Exception:                               # noqa: BLE001
                 text = None
         src_lang = str(form.get("src_lang") or "en")
+        reply_to = str(form.get("reply_to") or "") or None
         for key in form:
             val = form[key]
             if key == "files" and hasattr(val, "read"):
@@ -2407,6 +2409,7 @@ async def post_message(request: Request, die: str, config: str, thread_id: str):
         if isinstance(body, dict):
             text = body.get("text")
             src_lang = str(body.get("src_lang") or "en")
+            reply_to = str(body.get("reply_to") or "") or None
 
     if not isinstance(text, dict):
         raise HTTPException(status_code=400, detail="Message text required")
@@ -2416,12 +2419,15 @@ async def post_message(request: Request, die: str, config: str, thread_id: str):
         "src_lang": src_lang,
         "text": text,
         "attachments": attachments,
+        "reply_to": reply_to,
     })
     message["text"] = models.ensure_translated(message["text"])
 
     def mut(d):
         for t in d.setdefault("threads", []):
             if isinstance(t, dict) and t.get("id") == thread_id:
+                if reply_to and not any(isinstance(m, dict) and m.get("id") == reply_to for m in t.get("messages", [])):
+                    raise HTTPException(status_code=422, detail="reply_to: no such message in this thread")
                 t.setdefault("messages", []).append(message)
                 return
         raise HTTPException(status_code=404, detail="Thread not found")

@@ -1068,3 +1068,61 @@ export function certificationGroups(docs: readonly DocumentRec[]): { group: stri
     .sort(([a], [b]) => (a === '' ? 1 : b === '' ? -1 : a.localeCompare(b)))
     .map(([group, list]) => ({ group, docs: list.sort((x, y) => y.uploaded_at.localeCompare(x.uploaded_at)) }));
 }
+
+// ── Discussion as a group chat (owner 2026-12-03) ────────────────────────────
+
+type ChatMessage = { id: string; author_email: string; created_at: string; text: { en?: string; zh?: string; src_lang?: string }; system?: boolean; reply_to?: string; attachments?: readonly { file_id: string; name: string }[] };
+
+/** The application's own notice (a published revision), not a person's message: flagged `system`, or - an older notice - its text. */
+export function isSystemMessage(m: Pick<ChatMessage, 'system' | 'text'>): boolean {
+  return m.system === true || /^Revision \S+ was published/i.test(m.text?.en ?? '');
+}
+
+export const isImageName = (name: string): boolean => /\.(png|jpe?g|gif|webp)$/i.test(name);
+
+/** The name to show above a bubble: the part of the address before the @, words split at . _ - and capitalised; the role from the production's members. */
+export function chatAuthor(email: string, members: readonly { email: string; role: string }[] = []): { name: string; role: string | null } {
+  const low = email.toLowerCase();
+  const name = (email.split('@')[0] ?? '').split(/[._-]+/).filter(Boolean).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ') || email;
+  return { name, role: members.find((m) => m.email.toLowerCase() === low)?.role ?? null };
+}
+
+/** The local calendar day of a timestamp (the reader's time zone), `YYYY-MM-DD`. */
+export function localDayKey(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso.slice(0, 10);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+export type ChatRow<M> = { kind: 'day'; key: string; at: string } | { kind: 'message'; message: M };
+
+/** The messages oldest first with a day row before the first message of every local day. */
+export function chatRows<M extends { id: string; created_at: string }>(messages: readonly M[]): ChatRow<M>[] {
+  const sorted = [...messages].sort((a, b) => a.created_at.localeCompare(b.created_at));
+  const out: ChatRow<M>[] = [];
+  let day = '';
+  for (const m of sorted) {
+    const k = localDayKey(m.created_at);
+    if (k !== day) { day = k; out.push({ kind: 'day', key: k, at: m.created_at }); }
+    out.push({ kind: 'message', message: m });
+  }
+  return out;
+}
+
+/** The first lines of the message a reply answers, in the reader's language (the original when that language is empty). */
+export function replyQuote(m: Pick<ChatMessage, 'text'> | undefined, lang: 'en' | 'zh', maxLines = 2, maxChars = 140): string {
+  if (!m) return '';
+  const raw = (m.text?.[lang] || m.text?.en || m.text?.zh || '').trim();
+  const lines = raw.split(/\r?\n/).filter((l) => l.trim()).slice(0, maxLines).join('\n');
+  return lines.length > maxChars ? `${lines.slice(0, maxChars - 1).trimEnd()}…` : lines;
+}
+
+/** Enter sends, Shift+Enter breaks the line; never while an input method (Chinese, Japanese) is composing. */
+export function enterSends(e: { key: string; shiftKey?: boolean; isComposing?: boolean; ctrlKey?: boolean; altKey?: boolean; metaKey?: boolean }): boolean {
+  return e.key === 'Enter' && !e.shiftKey && !e.isComposing && !e.ctrlKey && !e.altKey && !e.metaKey;
+}
+
+/** The ids of the messages of all threads, to tell whether a poll brought something new. */
+export function messageSignature(threads: readonly { id: string; messages: readonly { id: string; text?: unknown }[] }[]): string {
+  return threads.map((t) => `${t.id}:${t.messages.length}:${t.messages[t.messages.length - 1]?.id ?? ''}:${JSON.stringify(t.messages[t.messages.length - 1]?.text ?? '').length}`).join('|');
+}

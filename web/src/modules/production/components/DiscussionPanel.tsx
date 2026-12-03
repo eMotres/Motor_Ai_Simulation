@@ -1,30 +1,64 @@
-/** Discussion: a general thread and one thread per part; messages carry attachments and the original/translation toggle. */
+/** Discussion as a group chat (owner 2026-12-03): a general thread and one thread per part; bubbles (own right, others left) with name and role, day dividers, image
+ *  thumbnails, replies, a pinned composer, live polling; messages keep their attachments and the original/translation toggle. */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Box, Button, Chip, Divider, MenuItem, Paper, TextField, Tooltip, Typography } from '@mui/material';
+import { Box, Button, Chip, Dialog, Divider, MenuItem, TextField, Tooltip, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import BilingualText, { BilingualInput, useContentLang } from './BilingualText';
 import HelpTip from '../../../components/common/HelpTip';
-import { downloadFile, productionApi } from '../api';
-import { activeThreads, initialThreadKey, makeBilingual, threadChoices } from '../helpers';
-import { accumulateHighlight, firstUnreadIndex, refreshUnread, unreadLabel } from '../../../lib/unreadMessages';
+import { downloadFile, fetchFileBlob, productionApi } from '../api';
+import { activeThreads, chatAuthor, chatRows, enterSends, initialThreadKey, isImageName, isSystemMessage, makeBilingual, messageSignature, replyQuote, threadChoices } from '../helpers';
+import { accumulateHighlight, refreshUnread, unreadLabel } from '../../../lib/unreadMessages';
 import { pageVisible } from '../../../lib/pageVisible';
-import type { Lang, Part, ProdCtx, Thread } from '../types';
+import type { Attachment, Lang, Member, Message, Part, ProdCtx, Thread } from '../types';
 
-const PANEL = { bgcolor: 'var(--panel-2)', border: '1px solid var(--line-soft)', borderRadius: 1.5 } as const;
+const POLL_MS = 15_000;      // new messages while the tab is visible: one small list request per 15 s, nothing while the page is hidden
 
 const badge = (n: number) => (n > 0 ? <Chip size="small" color="primary" label={unreadLabel(n)} sx={{ ml: 1, height: 16, fontSize: 10 }} /> : null);
 
-const DiscussionPanel: React.FC<{ threads: Thread[]; parts: Part[]; ctx: ProdCtx }> = ({ threads, parts, ctx }) => {
+/** An image attachment as a thumbnail (the same file route and rights as a download); a click opens it at full size. */
+const ImageAttachment: React.FC<{ a: Attachment; die: string; config: string }> = ({ a, die, config }) => {
+  const { t } = useTranslation('production');
+  const [url, setUrl] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    let made: string | null = null, live = true;
+    fetchFileBlob(die, config, a.file_id).then((b) => { if (!live) return; made = URL.createObjectURL(b); setUrl(made); }).catch(() => { if (live) setFailed(true); });
+    return () => { live = false; if (made) URL.revokeObjectURL(made); };
+  }, [die, config, a.file_id]);
+  if (failed) return <Button size="small" sx={{ textTransform: 'none', fontSize: 11, p: 0, minWidth: 0 }} onClick={() => void downloadFile(die, config, a.file_id, a.name)}>{a.name}</Button>;
+  return (
+    <>
+      <Tooltip title={`${a.name} · ${t('discussion.openFull')}`}>
+        <Box component="button" type="button" onClick={() => url && setOpen(true)} aria-label={a.name}
+          sx={{ p: 0, border: '1px solid var(--line-soft)', borderRadius: 1, bgcolor: 'var(--panel)', cursor: url ? 'zoom-in' : 'default', overflow: 'hidden', display: 'block', width: 160, maxWidth: '100%', minHeight: 48 }}>
+          {url && <Box component="img" src={url} alt={a.name} sx={{ display: 'block', width: '100%', maxHeight: 160, objectFit: 'cover' }} />}
+        </Box>
+      </Tooltip>
+      <Dialog open={open} onClose={() => setOpen(false)} maxWidth={false} PaperProps={{ sx: { m: 1, maxWidth: '96vw', maxHeight: '96vh', bgcolor: 'var(--panel)' } }}>
+        {url && <Box component="img" src={url} alt={a.name} onClick={() => setOpen(false)} sx={{ display: 'block', maxWidth: '96vw', maxHeight: '96vh', objectFit: 'contain', cursor: 'zoom-out' }} />}
+      </Dialog>
+    </>
+  );
+};
+
+const DiscussionPanel: React.FC<{ threads: Thread[]; parts: Part[]; ctx: ProdCtx; members?: Member[] }> = ({ threads: loaded, parts, ctx, members = [] }) => {
   const { t } = useTranslation('production');
   const ui = useContentLang();
+  // the page's list, replaced by a newer one when the poll (or our own post) brought new messages
+  const [threads, setThreads] = useState<Thread[]>(loaded);
+  useEffect(() => { setThreads(loaded); }, [loaded]);
   // '' = general, else part id; opens on the thread with unread messages, else the newest one (owner 2026-10-28)
-  const [sel, setSel] = useState<string>(() => initialThreadKey(threads));
+  const [sel, setSel] = useState<string>(() => initialThreadKey(loaded));
   const [text, setText] = useState('');
   const [lang, setLang] = useState<Lang>(ui);
   const [files, setFiles] = useState<File[]>([]);
+  const [replyTo, setReplyTo] = useState<Message | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const rowRefs = useRef(new Map<string, HTMLElement>());
   // Unread messages (owner 2026-10-28): `markedIds` = ones already reported read, `shown` = the highlight of the open thread
   const [markedIds, setMarkedIds] = useState<ReadonlySet<string>>(new Set());
   const [shown, setShown] = useState<ReadonlySet<string>>(new Set());
@@ -37,9 +71,26 @@ const DiscussionPanel: React.FC<{ threads: Thread[]; parts: Part[]; ctx: ProdCtx
   const viewer = ctx.role === 'viewer';
   const choices = useMemo(() => threadChoices(threads, parts, viewer), [threads, parts, viewer]);
   const partName = (id: string) => choices.find((c) => c.key === id)?.label ?? id;
-  const sorted = useMemo(() => [...(thread?.messages ?? [])].sort((a, b) => a.created_at.localeCompare(b.created_at)), [thread]);
+  const rows = useMemo(() => chatRows(thread?.messages ?? []), [thread]);
+  const byId = useMemo(() => new Map((thread?.messages ?? []).map((m) => [m.id, m])), [thread]);
+  const sorted = useMemo(() => rows.flatMap((r) => (r.kind === 'message' ? [r.message] : [])), [rows]);
 
   useEffect(() => { const on = () => setVisibleTick((n) => n + 1); document.addEventListener('visibilitychange', on); return () => document.removeEventListener('visibilitychange', on); }, []);
+  // live update: ask for the list while the tab is visible; only a changed list replaces the state
+  useEffect(() => {
+    let stop = false;
+    const tick = async () => {
+      if (stop || !pageVisible()) return;
+      try {
+        const next = await productionApi.threads(ctx.die, ctx.config);
+        if (!stop) setThreads((cur) => (messageSignature(cur) === messageSignature(next) ? cur : next));
+      } catch { /* the next tick tries again */ }
+    };
+    const id = window.setInterval(() => { void tick(); }, POLL_MS);
+    if (visibleTick) void tick();
+    return () => { stop = true; window.clearInterval(id); };
+  }, [ctx.die, ctx.config, visibleTick]);
+
   const unreadOf = (th?: Thread | null) => (th?.unread_ids ?? []).filter((id) => !markedIds.has(id));
   // Showing a thread marks it read on the server (never while the page is hidden); the highlight stays until the thread is left.
   useEffect(() => {
@@ -55,17 +106,58 @@ const DiscussionPanel: React.FC<{ threads: Thread[]; parts: Part[]; ctx: ProdCtx
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [thread, markedIds, visibleTick, ctx.die, ctx.config]);
 
+  // The list opens on the first unread message, else at the end; a new message scrolls to the end only when the reader was already there.
+  const openedFor = useRef('');
+  const lastCount = useRef(0);
+  useEffect(() => {
+    const box = listRef.current;
+    if (!box || !thread) { openedFor.current = ''; lastCount.current = 0; return; }
+    if (openedFor.current !== thread.id) {
+      openedFor.current = thread.id; lastCount.current = thread.messages.length;
+      const firstUnread = thread.messages.find((m) => shown.has(m.id));
+      const el = firstUnread ? rowRefs.current.get(firstUnread.id) : null;
+      if (el) box.scrollTop = Math.max(0, el.offsetTop - box.offsetTop - 8); else box.scrollTop = box.scrollHeight;
+      return;
+    }
+    if (thread.messages.length > lastCount.current && box.scrollHeight - box.scrollTop - box.clientHeight < 160) box.scrollTop = box.scrollHeight;
+    lastCount.current = thread.messages.length;
+  }, [thread, shown]);
+  useEffect(() => { setReplyTo(null); }, [sel]);
+
   const send = async () => {
-    if (!text.trim()) return;
+    if (!text.trim() || busy) return;
     setBusy(true); setErr(null);
     try {
       const th = thread ?? await productionApi.createThread(ctx.die, ctx.config, sel || null);
-      await productionApi.postMessage(ctx.die, ctx.config, th.id, makeBilingual(text, lang), files);
-      setText(''); setFiles([]); if (fileRef.current) fileRef.current.value = '';
+      const back = await productionApi.postMessage(ctx.die, ctx.config, th.id, makeBilingual(text, lang), files, replyTo?.id);
+      setThreads((cur) => (cur.some((x) => x.id === back.id) ? cur.map((x) => (x.id === back.id ? { ...x, messages: back.messages } : x)) : [...cur, back]));
+      setText(''); setFiles([]); setReplyTo(null); if (fileRef.current) fileRef.current.value = '';
+      if (listRef.current) { const box = listRef.current; window.setTimeout(() => { box.scrollTop = box.scrollHeight; }, 0); }
       ctx.reload();
     } catch (e) { setErr(t('failed', { reason: e instanceof Error ? e.message : String(e) })); }
     finally { setBusy(false); }
   };
+  const onPaste = (e: React.ClipboardEvent) => {
+    const imgs = Array.from(e.clipboardData?.items ?? []).filter((i) => i.kind === 'file' && i.type.startsWith('image/')).map((i) => i.getAsFile()).filter((f): f is File => !!f);
+    if (!imgs.length) return;
+    e.preventDefault();
+    setFiles((cur) => [...cur, ...imgs.map((f, i) => new File([f], f.name && f.name !== 'image.png' ? f.name : `pasted_${Date.now()}_${i + 1}.${(f.type.split('/')[1] || 'png').replace('jpeg', 'jpg')}`, { type: f.type }))]);
+  };
+  const jumpTo = (id: string) => {
+    const el = rowRefs.current.get(id), box = listRef.current;
+    if (!el || !box) return;
+    box.scrollTo({ top: Math.max(0, el.offsetTop - box.offsetTop - 8), behavior: 'smooth' });
+    el.animate([{ outline: '2px solid var(--mui-palette-primary-main, #1976d2)' }, { outline: '2px solid transparent' }], { duration: 1500 });
+  };
+  const fmtTime = (iso: string) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? iso.slice(11, 16) : d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }); };
+  const fmtDay = (iso: string) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? iso.slice(0, 10) : d.toLocaleDateString(undefined, { weekday: 'short', year: 'numeric', month: 'short', day: 'numeric' }); };
+  const roleLabel = (r: string | null) => (r ? t(`role.${r}`, { defaultValue: r }) : '');
+  const quoteBox = (m: Message | undefined, own: boolean, onClick?: () => void) => (
+    <Box onClick={onClick} sx={{ borderLeft: '3px solid var(--mui-palette-primary-main, #1976d2)', bgcolor: own ? 'rgba(255,255,255,0.12)' : 'var(--panel)', borderRadius: 0.75, px: 0.9, py: 0.4, mb: 0.5, cursor: onClick ? 'pointer' : 'default', minWidth: 0 }}>
+      <Typography sx={{ fontSize: 11, fontWeight: 600, color: 'var(--text-3)' }}>{m ? chatAuthor(m.author_email, members).name : t('discussion.quoteGone')}</Typography>
+      <Typography sx={{ fontSize: 12, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', color: 'var(--text-2)' }}>{m ? replyQuote(m, ui) : ''}</Typography>
+    </Box>
+  );
 
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.25 }}>
@@ -99,30 +191,89 @@ const DiscussionPanel: React.FC<{ threads: Thread[]; parts: Part[]; ctx: ProdCtx
           })}
         </Box>
       )}
-      {sorted.length === 0 && <Typography sx={{ fontSize: 13, color: 'var(--text-4)' }}>{t('discussion.none')}</Typography>}
-      {sorted.map((m, i) => (
-        <React.Fragment key={m.id}>
-        {i === firstUnreadIndex(sorted, shown) && <Divider sx={{ fontSize: 10.5 }}><Chip size="small" color="primary" label={t('unread.new')} sx={{ height: 16, fontSize: 10 }} /></Divider>}
-        <Paper sx={{ ...PANEL, p: 1.25, borderLeft: shown.has(m.id) ? '3px solid var(--mui-palette-primary-main, #1976d2)' : m.author_email.toLowerCase() === ctx.email.toLowerCase() ? '3px solid #2563eb' : undefined }}>
-          <Typography sx={{ fontSize: 11, color: 'var(--text-3)', mb: 0.25 }}>{m.author_email} · {m.created_at.slice(0, 16).replace('T', ' ')}</Typography>
-          <BilingualText chat value={m.text} canConfirm={ctx.canEdit} die={ctx.die} config={ctx.config}
-            tref={{ entity: 'thread', entity_id: thread!.id, field: 'text', message_id: m.id }} onChanged={ctx.reload} />
-          {m.attachments.length > 0 && (
-            <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', mt: 0.5 }}>
-              {m.attachments.map((a) => (
-                <Button key={a.file_id} size="small" sx={{ textTransform: 'none', fontSize: 11, p: 0, minWidth: 0 }}
-                  onClick={() => void downloadFile(ctx.die, ctx.config, a.file_id, a.name)}>{a.name}</Button>
-              ))}
-            </Box>
-          )}
-        </Paper>
-        </React.Fragment>
-      ))}
+      {/* the list scrolls inside the panel; the composer below stays in view */}
+      <Box ref={listRef} sx={{ display: 'flex', flexDirection: 'column', gap: 0.75, overflowY: 'auto', height: { xs: 'calc(100dvh - 380px)', sm: 'min(62vh, 620px)' }, minHeight: 240, p: { xs: 0.75, sm: 1.25 },
+        bgcolor: 'var(--panel-2)', border: '1px solid var(--line-soft)', borderRadius: 1.5 }}>
+        {sorted.length === 0 && <Typography sx={{ fontSize: 13, color: 'var(--text-4)' }}>{t('discussion.none')}</Typography>}
+        {rows.map((r) => {
+          if (r.kind === 'day') return <Divider key={`day_${r.key}`} sx={{ fontSize: 11, color: 'var(--text-3)', my: 0.5 }}>{fmtDay(r.at)}</Divider>;
+          const m = r.message;
+          const i = sorted.indexOf(m);
+          const unreadMark = i === sorted.findIndex((x) => shown.has(x.id)) && shown.has(m.id)
+            ? <Divider key={`new_${m.id}`} sx={{ fontSize: 10.5 }}><Chip size="small" color="primary" label={t('unread.new')} sx={{ height: 16, fontSize: 10 }} /></Divider> : null;
+          if (isSystemMessage(m)) {
+            return (
+              <React.Fragment key={m.id}>{unreadMark}
+                <Box ref={(el: HTMLElement | null) => { if (el) rowRefs.current.set(m.id, el); else rowRefs.current.delete(m.id); }} sx={{ alignSelf: 'center', maxWidth: '92%', textAlign: 'center', color: 'var(--text-3)', fontSize: 11.5, py: 0.25 }}>
+                  <BilingualText value={m.text} size={11.5} /> <Box component="span" sx={{ opacity: 0.7 }}>· {fmtTime(m.created_at)}</Box>
+                </Box>
+              </React.Fragment>
+            );
+          }
+          const own = m.author_email.toLowerCase() === ctx.email.toLowerCase();
+          const who = chatAuthor(m.author_email, members);
+          const quoted = m.reply_to ? byId.get(m.reply_to) : undefined;
+          const images = m.attachments.filter((a) => isImageName(a.name)), others = m.attachments.filter((a) => !isImageName(a.name));
+          return (
+            <React.Fragment key={m.id}>{unreadMark}
+              <Box ref={(el: HTMLElement | null) => { if (el) rowRefs.current.set(m.id, el); else rowRefs.current.delete(m.id); }}
+                sx={{ alignSelf: own ? 'flex-end' : 'flex-start', maxWidth: { xs: '92%', sm: '78%' }, minWidth: 0, display: 'flex', flexDirection: 'column', alignItems: own ? 'flex-end' : 'flex-start', '&:hover .reply-btn': { opacity: 1 } }}>
+                <Typography sx={{ fontSize: 11, color: 'var(--text-3)', mb: 0.25, px: 0.5 }}>
+                  <b>{own ? t('discussion.you') : who.name}</b>{who.role ? ` · ${roleLabel(who.role)}` : ''} · {fmtTime(m.created_at)}
+                </Typography>
+                <Box sx={{ bgcolor: own ? 'var(--mui-palette-primary-main, #1976d2)' : 'var(--panel)', color: own ? '#fff' : 'inherit', border: own ? 'none' : '1px solid var(--line-soft)',
+                  borderRadius: 2, borderTopRightRadius: own ? 0.5 : 2, borderTopLeftRadius: own ? 2 : 0.5, px: 1.25, py: 0.75, minWidth: 0, maxWidth: '100%', overflowWrap: 'anywhere',
+                  outlineOffset: 1, boxShadow: shown.has(m.id) ? '0 0 0 2px var(--mui-palette-primary-light, #64b5f6)' : undefined }}>
+                  {m.reply_to && quoteBox(quoted, own, quoted ? () => jumpTo(quoted.id) : undefined)}
+                  <BilingualText chat value={m.text} canConfirm={ctx.canEdit} die={ctx.die} config={ctx.config}
+                    tref={{ entity: 'thread', entity_id: thread!.id, field: 'text', message_id: m.id }} onChanged={ctx.reload} />
+                  {images.length > 0 && (
+                    <Box sx={{ display: 'flex', gap: 0.75, flexWrap: 'wrap', mt: 0.5 }}>
+                      {images.map((a) => <ImageAttachment key={a.file_id} a={a} die={ctx.die} config={ctx.config} />)}
+                    </Box>
+                  )}
+                  {others.length > 0 && (
+                    <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', mt: 0.5 }}>
+                      {others.map((a) => (
+                        <Button key={a.file_id} size="small" sx={{ textTransform: 'none', fontSize: 11, p: 0, minWidth: 0, color: own ? '#fff' : undefined, textDecoration: 'underline' }}
+                          onClick={() => void downloadFile(ctx.die, ctx.config, a.file_id, a.name)}>{a.name}</Button>
+                      ))}
+                    </Box>
+                  )}
+                </Box>
+                {!viewer && (
+                  <Button className="reply-btn" size="small" onClick={() => setReplyTo(m)}
+                    sx={{ textTransform: 'none', fontSize: 11, minWidth: 0, py: 0, px: 0.5, color: 'var(--text-3)', opacity: { xs: 1, sm: 0.35 }, '&:focus-visible': { opacity: 1 } }}>{t('discussion.reply')}</Button>
+                )}
+              </Box>
+            </React.Fragment>
+          );
+        })}
+      </Box>
       {err && viewer && <Typography sx={{ fontSize: 11, color: '#f87171' }}>{err}</Typography>}
       {!viewer && <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.75 }}>
-        <BilingualInput label={t('discussion.write')} value={text} lang={lang} multiline onChange={(v, l) => { setText(v); setLang(l); }} />
+        {replyTo && (
+          <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 1 }}>
+            <Box sx={{ flex: 1, minWidth: 0 }}>{quoteBox(replyTo, false)}</Box>
+            <Button size="small" sx={{ textTransform: 'none' }} onClick={() => setReplyTo(null)}>{t('discussion.cancelReply')}</Button>
+          </Box>
+        )}
+        {files.length > 0 && (
+          <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap' }}>
+            {files.map((f, i) => <Chip key={`${f.name}_${i}`} size="small" label={f.name} onDelete={() => setFiles((cur) => cur.filter((_, j) => j !== i))} sx={{ maxWidth: '100%' }} />)}
+          </Box>
+        )}
+        <Box sx={{ display: 'flex', gap: 1, alignItems: 'flex-start' }}>
+          <TextField size="small" fullWidth multiline minRows={1} maxRows={6} label={t('discussion.write')} value={text}
+            onChange={(e) => setText(e.target.value)} onPaste={onPaste}
+            onKeyDown={(e) => { if (enterSends({ key: e.key, shiftKey: e.shiftKey, isComposing: e.nativeEvent.isComposing, ctrlKey: e.ctrlKey, altKey: e.altKey, metaKey: e.metaKey })) { e.preventDefault(); void send(); } }} />
+          <TextField select size="small" value={lang} onChange={(e) => setLang(e.target.value as Lang)} sx={{ width: 96 }}>
+            <MenuItem value="en">{t('bilingual.lang.en')}</MenuItem>
+            <MenuItem value="zh">{t('bilingual.lang.zh')}</MenuItem>
+          </TextField>
+        </Box>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-          <input ref={fileRef} type="file" multiple hidden onChange={(e) => setFiles(Array.from(e.target.files ?? []))} />
+          <input ref={fileRef} type="file" multiple hidden onChange={(e) => { const picked = Array.from(e.target.files ?? []); if (picked.length) setFiles((cur) => [...cur, ...picked]); e.target.value = ''; }} />
           <Button size="small" sx={{ textTransform: 'none' }} onClick={() => fileRef.current?.click()}>{t('discussion.attach')}{files.length ? ` (${files.length})` : ''}</Button>
           <Button size="small" variant="contained" disabled={busy || !text.trim()} sx={{ textTransform: 'none' }} onClick={() => void send()}>{t('discussion.send')}</Button>
           {err && <Typography sx={{ fontSize: 11, color: '#f87171' }}>{err}</Typography>}

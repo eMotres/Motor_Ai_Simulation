@@ -384,12 +384,13 @@ export const productionApi = {
   createThread: (die: string, config: string, partId: string | null) =>
     call<Thread>('POST', `${base(die, config)}/threads`, { part_id: partId }),
   /** multipart (text JSON + files) when there are attachments, plain JSON otherwise */
-  postMessage: (die: string, config: string, threadId: string, text: Bilingual, files: File[]) => {
+  postMessage: (die: string, config: string, threadId: string, text: Bilingual, files: File[], replyTo?: string) => {
     const path = `${base(die, config)}/threads/${enc(threadId)}/messages`;
-    if (!files.length) return call<Thread>('POST', path, { text, src_lang: text.src_lang });
+    if (!files.length) return call<Thread>('POST', path, { text, src_lang: text.src_lang, ...(replyTo ? { reply_to: replyTo } : {}) });
     const f = new FormData();
     f.append('text', JSON.stringify(text));
     f.append('src_lang', text.src_lang);
+    if (replyTo) f.append('reply_to', replyTo);
     files.forEach((x) => f.append('files', x, x.name));
     return call<Thread>('POST', path, f);
   },

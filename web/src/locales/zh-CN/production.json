@@ -433,11 +433,16 @@
     "forPart": "话题所属零件",
     "thread": "话题",
     "writeLang": "书写语言",
-    "tip": "请用您的语言书写；对方阅读机器翻译，直至成员确认。",
+    "tip": "请用您的语言书写；在成员确认之前，对方看到的是机器翻译。Enter 发送，Shift+Enter 换行；按 Ctrl+V 可粘贴图片作为附件。",
     "viewerTip": "团队向项目开放的讨论。只读。",
     "customerVisible": "项目可见",
     "factoryOnly": "仅工厂",
-    "customerVisibleTip": "点击将此讨论向关联此电机的项目成员开放，或再次设为仅工厂可见。"
+    "customerVisibleTip": "点击将此讨论向关联此电机的项目成员开放，或再次设为仅工厂可见。",
+    "reply": "回复",
+    "cancelReply": "取消",
+    "you": "我",
+    "quoteGone": "找不到该消息",
+    "openFull": "查看原图"
   },
   "proposals": {
     "none": "暂无建议。",

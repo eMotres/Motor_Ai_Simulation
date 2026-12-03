@@ -604,7 +604,7 @@ def collect_production(production: dict, start: float, end: float) -> list[Item]
             label = RM.item_label((threads.get(tid) or {}).get("messages", []), eid)           # "7" or "7.2": the link opens that remark (owner 2026-12-03)
             tag_en, tag_zh = (f" #{label}", f" #{label}") if label else ("", "")
             items.append(Item("message", ts, f"New message{tag_en} from {who_en}: {t_en}", f"{who_zh} 的新留言{tag_zh}：{t_zh}",
-                              link("discussion", item=label) if label else link("discussion"), frozenset(), key=f"msg:{eid}"))
+                              link("discussion", item=label or tid) if (label or tid) else link("discussion"), frozenset(), key=f"msg:{eid}"))
         elif action == "create" and entity == "proposal":
             p = snap.get("proposal") if isinstance(snap.get("proposal"), dict) else proposals.get(eid) or {}
             t_en, t_zh = bilingual(p.get("text"))

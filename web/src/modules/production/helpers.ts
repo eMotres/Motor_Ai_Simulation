@@ -1189,3 +1189,61 @@ export function allowedStates(opts: { editor: boolean; author: boolean; current:
   if (opts.editor) return REMARK_STATES.filter((s) => s !== opts.current);
   return opts.author && opts.current !== 'open' ? ['open'] : [];
 }
+
+// ── Message numbers: #7, #7.2, links and mentions (owner 2026-12-03) ─────────
+
+type NumberedMessage = { id: string; created_at: string; number?: number; reply_to?: string; system?: boolean; text?: { en?: string } };
+
+/** The label of every message of one thread: a remark "7", its answers "7.1", "7.2" in order, a state line the label of its remark; an unnumbered remark and a
+ *  notice have none. */
+export function itemLabels(messages: readonly NumberedMessage[]): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const g of groupRemarks(messages as NumberedMessage[])) {
+    if (g.kind !== 'remark' || typeof g.remark.number !== 'number') continue;
+    out.set(g.remark.id, String(g.remark.number));
+    let i = 0;
+    for (const r of g.replies) out.set(r.id, isSystemMessage({ system: r.system, text: { en: r.text?.en } }) ? String(g.remark.number) : `${g.remark.number}.${++i}`);
+  }
+  return out;
+}
+
+/** "7" -> {7}, "7.2" -> {7, 2}; anything else (a thread id of an older link) -> null. */
+export function parseItem(raw: string | null | undefined): { number: number; reply?: number } | null {
+  const m = /^(\d{1,6})(?:\.(\d{1,4}))?$/.exec(String(raw ?? ''));
+  return m ? { number: Number(m[1]), ...(m[2] ? { reply: Number(m[2]) } : {}) } : null;
+}
+
+/** Where a label lives among the threads: the thread (its part id or ''), the message and its remark.  null when the reader's threads do not hold it. */
+export function findItem(threads: readonly { id: string; part_id: string | null; messages: readonly NumberedMessage[] }[], raw: string | null | undefined):
+  { threadKey: string; messageId: string; rootId: string } | null {
+  if (!parseItem(raw)) return null;
+  for (const th of threads) {
+    const labels = itemLabels(th.messages);
+    for (const m of th.messages) {
+      if (labels.get(m.id) !== raw || (m.system)) continue;
+      let root: NumberedMessage = m; const byId = new Map(th.messages.map((x) => [x.id, x]));
+      while (root.reply_to && byId.has(root.reply_to)) root = byId.get(root.reply_to) as NumberedMessage;
+      return { threadKey: th.part_id ?? '', messageId: m.id, rootId: root.id };
+    }
+  }
+  return null;
+}
+
+export type TextPiece = { text: string; ref?: string };
+
+/** The text split at "#7" / "#7.2" mentions that name an existing item (`known` = the labels the reader can see); the rest stays plain.  A "#" glued to a
+ *  word ("C#7", "&#7;") is not a mention. */
+export function linkifyRefs(text: string, known: ReadonlySet<string>): TextPiece[] {
+  const out: TextPiece[] = [];
+  let last = 0;
+  const re = /#(\d{1,6}(?:\.\d{1,4})?)(?![\w.]*\w)/g;
+  for (let m = re.exec(text); m; m = re.exec(text)) {
+    const before = m.index > 0 ? text[m.index - 1] : ' ';
+    if (/[\w&#]/.test(before) || !known.has(m[1])) continue;
+    if (m.index > last) out.push({ text: text.slice(last, m.index) });
+    out.push({ text: m[0], ref: m[1] });
+    last = m.index + m[0].length;
+  }
+  if (last < text.length) out.push({ text: text.slice(last) });
+  return out.length ? out : [{ text }];
+}

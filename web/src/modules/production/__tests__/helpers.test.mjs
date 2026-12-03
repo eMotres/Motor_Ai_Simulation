@@ -836,3 +836,34 @@ t('remarks: an old revision notice without the flag is a notice, not a remark, a
   assert.deepEqual(H.groupRemarks([person, old]).map((g) => g.kind), ['notice', 'remark']);
   assert.deepEqual(H.remarkCounts([old, person]), { open: 1, total: 1 });
 });
+
+t('numbers: a remark is #n, its answers #n.1, #n.2, a state line carries its remark\'s label, a notice none', () => {
+  const m = (id, at, extra = {}) => ({ id, created_at: at, ...extra });
+  const labels = H.itemLabels([m('r7', '2026-12-03T01:00:00Z', { number: 7 }), m('a1', '2026-12-03T02:00:00Z', { reply_to: 'r7' }), m('s1', '2026-12-03T03:00:00Z', { reply_to: 'r7', system: true }),
+    m('a2', '2026-12-03T04:00:00Z', { reply_to: 'a1' }), m('n', '2026-12-03T00:00:00Z', { system: true }), m('old', '2026-12-03T05:00:00Z')]);
+  assert.deepEqual([...labels.entries()], [['r7', '7'], ['a1', '7.1'], ['s1', '7'], ['a2', '7.2']]);
+});
+
+t('numbers: ?item= is read as 7 or 7.2 and found across the threads the reader has; an unknown or hidden one is null', () => {
+  assert.deepEqual(H.parseItem('7'), { number: 7 });
+  assert.deepEqual(H.parseItem('7.2'), { number: 7, reply: 2 });
+  assert.equal(H.parseItem('th_1'), null);
+  assert.equal(H.parseItem('7.'), null);
+  const threads = [
+    { id: 'g', part_id: null, messages: [{ id: 'r1', created_at: '1', number: 1 }] },
+    { id: 'p', part_id: 'pt_a', messages: [{ id: 'r2', created_at: '2', number: 2 }, { id: 'a', created_at: '3', reply_to: 'r2' }] },
+  ];
+  assert.deepEqual(H.findItem(threads, '2.1'), { threadKey: 'pt_a', messageId: 'a', rootId: 'r2' });
+  assert.deepEqual(H.findItem(threads, '1'), { threadKey: '', messageId: 'r1', rootId: 'r1' });
+  assert.equal(H.findItem(threads, '9'), null);                                           // a thread the reader cannot see is simply not in the list
+  assert.equal(H.findItem([threads[0]], '2'), null);
+});
+
+t('numbers: "#7" in a text becomes a mention only when item 7 exists and is not glued to a word', () => {
+  const known = new Set(['7', '7.2']);
+  assert.deepEqual(H.linkifyRefs('See #7 and #7.2, not #8 or C#7.', known), [
+    { text: 'See ' }, { text: '#7', ref: '7' }, { text: ' and ' }, { text: '#7.2', ref: '7.2' }, { text: ', not #8 or C#7.' }]);
+  assert.deepEqual(H.linkifyRefs('no mention', known), [{ text: 'no mention' }]);
+  assert.deepEqual(H.linkifyRefs('#7', known), [{ text: '#7', ref: '7' }]);
+  assert.deepEqual(H.linkifyRefs('#7 ', new Set()), [{ text: '#7 ' }]);
+});

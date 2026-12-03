@@ -45,13 +45,14 @@ def test_concurrent_writes_never_share_a_number(team):
 
     def go():
         try:
-            results.append(_post(team, "oem", tid)["number"])
+            team["client"].post(f"{URL}/threads/{tid}/messages", headers=who(team)["oem"], json={"text": TEXT, "src_lang": "en"})
         except Exception as e:                                  # noqa: BLE001
             errors.append(e)
     ts = [threading.Thread(target=go) for _ in range(8)]
     [t.start() for t in ts]
     [t.join() for t in ts]
-    assert not errors and sorted(results) == list(range(1, 9))
+    stored = next(t for t in store.load_file(DIE, CONFIG, "threads.json")["threads"] if t["id"] == tid)["messages"]
+    assert not errors and sorted(m["number"] for m in stored) == list(range(1, 9))          # the reply of a request shows the thread, not its own message: read the file
 
 
 def _old(i, at, **kw):

@@ -1080,11 +1080,21 @@ export function isSystemMessage(m: Pick<ChatMessage, 'system' | 'text'>): boolea
 
 export const isImageName = (name: string): boolean => /\.(png|jpe?g|gif|webp)$/i.test(name);
 
-/** The name to show above a bubble: the part of the address before the @, words split at . _ - and capitalised; the role from the production's members. */
-export function chatAuthor(email: string, members: readonly { email: string; role: string }[] = []): { name: string; role: string | null } {
+/** The name to show above a bubble (owner 2026-12-03: real names): the name set for the member in this production, else the name the server resolved from the
+ *  account (`names`), else the part of the address before the @ split into capitalised words.  A Chinese reader gets `name_zh` where there is one.  The role is
+ *  the member's role in the production. */
+export function chatAuthor(
+  email: string,
+  members: readonly { email: string; role: string; name?: string; name_zh?: string }[] = [],
+  names: Readonly<Record<string, { name?: string; name_zh?: string }>> = {},
+  lang: 'en' | 'zh' = 'en',
+): { name: string; role: string | null; named: boolean } {
   const low = email.toLowerCase();
-  const name = (email.split('@')[0] ?? '').split(/[._-]+/).filter(Boolean).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ') || email;
-  return { name, role: members.find((m) => m.email.toLowerCase() === low)?.role ?? null };
+  const member = members.find((m) => m.email.toLowerCase() === low);
+  const pick = (n?: { name?: string; name_zh?: string }) => ((lang === 'zh' ? n?.name_zh || n?.name : n?.name || n?.name_zh) ?? '').trim();
+  const set = pick(member) || pick(names[low]);
+  const fallback = (email.split('@')[0] ?? '').split(/[._-]+/).filter(Boolean).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ') || email;
+  return { name: set || fallback, role: member?.role ?? null, named: !!set };
 }
 
 /** The local calendar day of a timestamp (the reader's time zone), `YYYY-MM-DD`. */

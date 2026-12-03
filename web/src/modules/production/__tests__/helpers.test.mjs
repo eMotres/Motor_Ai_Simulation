@@ -750,8 +750,8 @@ t('chat: the application notices are system lines, old and new', () => {
 t('chat: image attachments, author name and role', () => {
   assert.ok(H.isImageName('Shot.PNG') && H.isImageName('a.jpeg') && !H.isImageName('a.pdf') && !H.isImageName('a.png.step'));
   const members = [{ email: 'Anna.Lee@example.com', role: 'engineer' }];
-  assert.deepEqual(H.chatAuthor('anna.lee@example.com', members), { name: 'Anna Lee', role: 'engineer' });
-  assert.deepEqual(H.chatAuthor('li_wei@example.com', members), { name: 'Li Wei', role: null });
+  assert.deepEqual(H.chatAuthor('anna.lee@example.com', members), { name: 'Anna Lee', role: 'engineer', named: false });
+  assert.deepEqual(H.chatAuthor('li_wei@example.com', members), { name: 'Li Wei', role: null, named: false });
 });
 
 t('chat: a day row before the first message of every local day, oldest first', () => {
@@ -781,4 +781,15 @@ t('chat: the signature changes only when a message arrives or the last one chang
   assert.equal(H.messageSignature(th(['1', '2'])), H.messageSignature(th(['1', '2'])));
   assert.notEqual(H.messageSignature(th(['1', '2'])), H.messageSignature(th(['1', '2', '3'])));
   assert.notEqual(H.messageSignature(th(['1'], 'a')), H.messageSignature(th(['1'], 'a longer text')));
+});
+
+t('chat: the name comes from the member, else the account, else the address; a Chinese reader gets the Chinese name', () => {
+  const members = [{ email: 'a@example.com', role: 'oem', name: 'Zhang Wei', name_zh: '张伟' }, { email: 'b@example.com', role: 'oem' }];
+  const names = { 'a@example.com': { name: 'Account A' }, 'b@example.com': { name: 'Account B', name_zh: '账号B' }, 'c@example.com': { name: 'Account C' } };
+  assert.equal(H.chatAuthor('A@Example.com', members, names).name, 'Zhang Wei');                         // the member's own name beats the account's
+  assert.equal(H.chatAuthor('a@example.com', members, names, 'zh').name, '张伟');
+  assert.equal(H.chatAuthor('b@example.com', members, names).name, 'Account B');                            // no member name: the account's
+  assert.equal(H.chatAuthor('b@example.com', members, names, 'zh').name, '账号B');
+  assert.equal(H.chatAuthor('c@example.com', [], names).name, 'Account C');                                // not a listed member (a viewer): the server's map
+  assert.deepEqual(H.chatAuthor('12345@example.com', members, names), { name: '12345', role: null, named: false });   // nothing known: the address part, as before
 });

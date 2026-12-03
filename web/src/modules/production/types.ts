@@ -16,7 +16,7 @@ export type MemberRole = 'owner' | 'engineer' | 'oem';
  *  development project that links this motor: read-only documents, customer-visible discussions and tests, owner 2026-11-02). */
 export type CallerRole = MemberRole | 'admin' | 'viewer' | null;
 
-export interface Member { email: string; role: MemberRole; /** per-member rights beyond the role (owner 2026-11-30): 'orders_prices' */ rights?: string[] }
+export interface Member { email: string; role: MemberRole; /** the person's name in this production (owner 2026-12-03), EN and ZH; absent = the account's name, else the address */ name?: string; name_zh?: string; /** per-member rights beyond the role (owner 2026-11-30): 'orders_prices' */ rights?: string[] }
 
 export interface Production {
   die: string;
@@ -459,6 +459,8 @@ export interface Thread {
   customer_visible?: boolean;
   /** a project viewer's list only: the name of the thread's part (a viewer gets no parts list) */
   part_name?: Bilingual | null;
+  /** the people's names for the authors of this thread (list answer only): the member's name here, else the account's display name */
+  names?: Record<string, { name: string; name_zh?: string }>;
   /** the caller's unread messages in this thread: their number and ids (list answer only; owner 2026-10-28) */
   unread?: number;
   unread_ids?: string[];

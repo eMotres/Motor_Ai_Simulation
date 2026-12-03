@@ -1256,5 +1256,11 @@
     "markNone": "{number} has {order}, BOM has no price",
     "apply": "Apply",
     "others": "Older orders: {list}"
+  },
+  "members": {
+    "title": "Participants",
+    "name": "Name",
+    "nameZh": "Name (Chinese)",
+    "tip": "The name shown above this person's messages in the Discussion. Left empty, the name of the account is used, else the first part of the address. The address itself shows only when hovering over the name."
   }
 }

@@ -128,9 +128,12 @@ async def admin_set_members(request: Request, die: str, config: str, admin_user:
 
     def put(d):
         # a row that does not mention ``rights`` keeps the rights it has (an older client that sends only email + role must not strip them silently)
-        have = {str(m.get("email") or "").strip().lower(): m.get("rights") for m in d.get("members") or [] if isinstance(m, dict)}
-        rows = [{**m, "rights": have.get(str(m.get("email") or "").strip().lower())} if isinstance(m, dict) and "rights" not in m and have.get(str(m.get("email") or "").strip().lower()) else m
-                for m in (incoming if isinstance(incoming, list) else [])]
+        have = {str(m.get("email") or "").strip().lower(): m for m in d.get("members") or [] if isinstance(m, dict)}
+        rows = []
+        for m in (incoming if isinstance(incoming, list) else []):
+            old = have.get(str(m.get("email") or "").strip().lower(), {}) if isinstance(m, dict) else {}
+            # the names are kept the same way
+            rows.append({**m, **{k: old[k] for k in ("rights", "name", "name_zh") if k not in m and old.get(k)}} if isinstance(m, dict) else m)
         d.update({"members": models.normalize_members(rows), "updated_at": models._now()})
     store.mutate_file(die, config, "production.json", put)
     members = (load_production(die, config) or {}).get("members") or []

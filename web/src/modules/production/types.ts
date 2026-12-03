@@ -448,6 +448,8 @@ export interface Message {
   created_at: string;
   /** the id of the message of the same thread this one answers; absent on older messages */
   reply_to?: string;
+  /** the permanent number of a remark in its production (#7); absent on answers and notices - see `itemLabels` */
+  number?: number;
   /** a notice written by the application (a published revision); absent on older notices - see `isSystemMessage` */
   system?: boolean;
   /** a remark's state (top-level messages only); absent = open - see `remarkState` */

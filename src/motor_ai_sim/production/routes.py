@@ -2298,6 +2298,11 @@ def author_names(emails: Any) -> dict:
 @router.get("/{die}/{config}/threads")
 def list_threads(request: Request, die: str, config: str):
     user, _production, _role, viewer = access.require_reader(request, die, config)
+    try:                                                    # remarks of an older production get their numbers once (saved); a failure never breaks the list
+        if remarks.assign_numbers(store.load_file(die, config, "threads.json")):
+            store.mutate_file(die, config, "threads.json", lambda d: remarks.assign_numbers(d) and None)       # the mutator must not return a value
+    except Exception:                                       # noqa: BLE001
+        log.warning("numbering the remarks of %s/%s failed", die, config, exc_info=True)
     # each thread carries ``unread`` (count) and ``unread_ids`` (the messages to highlight) for the caller
     threads = unread.threads_with_unread(die, config, _email(user))
     if viewer is not None:
@@ -2458,6 +2463,9 @@ async def post_message(request: Request, die: str, config: str, thread_id: str):
             if isinstance(t, dict) and t.get("id") == thread_id:
                 if reply_to and not any(isinstance(m, dict) and m.get("id") == reply_to for m in t.get("messages", [])):
                     raise HTTPException(status_code=422, detail="reply_to: no such message in this thread")
+                remarks.assign_numbers(d)                   # remarks written before numbers existed get theirs now (one-off, saved with this write)
+                if remarks.is_remark(message):
+                    message["number"] = remarks.next_number(d)     # under the lock of threads.json: two writers never get the same number
                 notice = None
                 if new_state is not None:                   # the answer and the new state of its remark are one write
                     remark = remarks.root_of(t.get("messages", []), reply_to)

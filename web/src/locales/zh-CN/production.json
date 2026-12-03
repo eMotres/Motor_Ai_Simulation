@@ -466,7 +466,9 @@
     "stateLabel": "状态",
     "noStateChange": "不更改",
     "fixedIn": "修复于",
-    "revision": "版本 {rev}"
+    "revision": "版本 {rev}",
+    "copyLink": "复制链接",
+    "linkCopied": "链接已复制"
   },
   "proposals": {
     "none": "暂无建议。",

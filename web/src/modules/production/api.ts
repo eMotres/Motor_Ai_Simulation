@@ -384,6 +384,9 @@ export const productionApi = {
   createThread: (die: string, config: string, partId: string | null) =>
     call<Thread>('POST', `${base(die, config)}/threads`, { part_id: partId }),
   /** multipart (text JSON + files) when there are attachments, plain JSON otherwise */
+  /** editors: the name the Discussion shows for a member (an empty text removes it) */
+  setMemberName: (die: string, config: string, email: string, name: string, nameZh: string) =>
+    call<{ email: string; name?: string; name_zh?: string }>('PUT', `${base(die, config)}/members/${enc(email)}/name`, { name, name_zh: nameZh }),
   postMessage: (die: string, config: string, threadId: string, text: Bilingual, files: File[], replyTo?: string) => {
     const path = `${base(die, config)}/threads/${enc(threadId)}/messages`;
     if (!files.length) return call<Thread>('POST', path, { text, src_lang: text.src_lang, ...(replyTo ? { reply_to: replyTo } : {}) });

@@ -2279,6 +2279,54 @@ def download_documents_zip(request: Request, die: str, config: str, lang: str = 
 
 # ── threads / messages ───────────────────────────────────────────────────────
 
+def _account_name(email: str) -> str:
+    """The display name of an account; empty when it has none or when the stored "name" is the address itself."""
+    rec = users.get_user(email) if email else None
+    name = models.clean_person_name((rec or {}).get("name"))
+    return "" if email and email.lower() in name.lower() else name
+
+
+def author_names(production: dict, emails: Any) -> dict:
+    """``{email: {"name", "name_zh"?}}`` for the given authors, in the order: the name set for the member in this production, the display name of the account;
+    nothing for a person with neither (the page then shows the part of the address before the @).  Only the asked addresses are answered."""
+    members = {str(m.get("email") or "").strip().lower(): m for m in (production or {}).get("members") or [] if isinstance(m, dict)}
+    out: dict = {}
+    for e in sorted({str(x or "").strip().lower() for x in emails if x}):
+        m = members.get(e) or {}
+        name, zh = models.clean_person_name(m.get("name")), models.clean_person_name(m.get("name_zh"))
+        name = name or _account_name(e)
+        if name or zh:
+            out[e] = {"name": name or zh, **({"name_zh": zh} if zh else {})}
+    return out
+
+
+@router.put("/{die}/{config}/members/{email}/name")
+async def set_member_name(request: Request, die: str, config: str, email: str):
+    """``{"name": "...", "name_zh": "..."}`` for ONE member: the name the Discussion shows instead of the address (editors and the owner; audited).  An empty
+    value removes it."""
+    user, production = require_editor_with_full_view(request, die, config)
+    target = email.strip().lower()
+    if access.is_member(target, production) is None:
+        raise HTTPException(status_code=404, detail="Not a member of this production.")
+    body = await request.json()
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=422, detail="name: a text expected")
+    new = {k: models.clean_person_name(body.get(k)) for k in ("name", "name_zh") if k in body}
+
+    def put(d):
+        for m in d.get("members") or []:
+            if isinstance(m, dict) and str(m.get("email") or "").strip().lower() == target:
+                for k, v in new.items():
+                    if v:
+                        m[k] = v
+                    else:
+                        m.pop(k, None)
+        d["updated_at"] = models._now()
+    store.mutate_file(die, config, "production.json", put)
+    _audit(_email(user), die, config, "update", "member_name", target, {"name": new})
+    return {"email": target, **new}
+
+
 @router.get("/{die}/{config}/threads")
 def list_threads(request: Request, die: str, config: str):
     user, _production, _role, viewer = access.require_reader(request, die, config)
@@ -2291,6 +2339,8 @@ def list_threads(request: Request, die: str, config: str):
         names = {p.get("id"): p.get("name") for p in store.load_file(die, config, "parts.json").get("parts", [])
                  if isinstance(p, dict)}
         threads = [{**t, "part_name": names.get(t.get("part_id"))} if t.get("part_id") else t for t in threads]
+    # the people's names for the authors of the threads returned (a viewer: of the visible threads only - the addresses are the ones its messages already carry)
+    threads = [{**t, "names": author_names(_production, [m.get("author_email") for m in t.get("messages") or [] if isinstance(m, dict)])} for t in threads]
     return {"threads": threads}
 
 

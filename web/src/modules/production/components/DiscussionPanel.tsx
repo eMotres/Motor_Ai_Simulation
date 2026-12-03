@@ -15,24 +15,37 @@ const POLL_MS = 15_000;      // new messages while the tab is visible: one small
 
 const badge = (n: number) => (n > 0 ? <Chip size="small" color="primary" label={unreadLabel(n)} sx={{ ml: 1, height: 16, fontSize: 10 }} /> : null);
 
-/** An image attachment as a thumbnail (the same file route and rights as a download); a click opens it at full size. */
-const ImageAttachment: React.FC<{ a: Attachment; die: string; config: string }> = ({ a, die, config }) => {
+/** An image attachment shown whole (owner 2026-12-03: a factory screenshot with dimensions must be readable): the full width of the bubble, never cropped, at most
+ *  420 px high on a desktop.  Loaded only when it comes near the view (a long thread does not pull every file at once); the space is reserved until then.  A click
+ *  opens it at full size.  Same file route and rights as a download. */
+const ImageAttachment: React.FC<{ a: Attachment; die: string; config: string; onLoaded?: () => void }> = ({ a, die, config, onLoaded }) => {
   const { t } = useTranslation('production');
+  const host = useRef<HTMLDivElement>(null);
+  const [near, setNear] = useState(false);
   const [url, setUrl] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   const [open, setOpen] = useState(false);
   useEffect(() => {
+    const el = host.current;
+    if (!el || near) return;
+    if (typeof IntersectionObserver === 'undefined') { setNear(true); return; }
+    const io = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) { setNear(true); io.disconnect(); } }, { rootMargin: '400px' });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [near]);
+  useEffect(() => {
+    if (!near) return;
     let made: string | null = null, live = true;
     fetchFileBlob(die, config, a.file_id).then((b) => { if (!live) return; made = URL.createObjectURL(b); setUrl(made); }).catch(() => { if (live) setFailed(true); });
     return () => { live = false; if (made) URL.revokeObjectURL(made); };
-  }, [die, config, a.file_id]);
+  }, [near, die, config, a.file_id]);
   if (failed) return <Button size="small" sx={{ textTransform: 'none', fontSize: 11, p: 0, minWidth: 0 }} onClick={() => void downloadFile(die, config, a.file_id, a.name)}>{a.name}</Button>;
   return (
     <>
       <Tooltip title={`${a.name} · ${t('discussion.openFull')}`}>
-        <Box component="button" type="button" onClick={() => url && setOpen(true)} aria-label={a.name}
-          sx={{ p: 0, border: '1px solid var(--line-soft)', borderRadius: 1, bgcolor: 'var(--panel)', cursor: url ? 'zoom-in' : 'default', overflow: 'hidden', display: 'block', width: 160, maxWidth: '100%', minHeight: 48 }}>
-          {url && <Box component="img" src={url} alt={a.name} sx={{ display: 'block', width: '100%', maxHeight: 160, objectFit: 'cover' }} />}
+        <Box ref={host} component="button" type="button" onClick={() => url && setOpen(true)} aria-label={a.name}
+          sx={{ p: 0, border: '1px solid var(--line-soft)', borderRadius: 1, bgcolor: 'var(--panel)', cursor: url ? 'zoom-in' : 'default', overflow: 'hidden', display: 'block', width: '100%', minHeight: url ? 0 : 200 }}>
+          {url && <Box component="img" src={url} alt={a.name} onLoad={onLoaded} sx={{ display: 'block', width: '100%', height: 'auto', maxHeight: { xs: 'none', sm: 420 }, objectFit: 'contain' }} />}
         </Box>
       </Tooltip>
       <Dialog open={open} onClose={() => setOpen(false)} maxWidth={false} PaperProps={{ sx: { m: 1, maxWidth: '96vw', maxHeight: '96vh', bgcolor: 'var(--panel)' } }}>
@@ -59,6 +72,8 @@ const DiscussionPanel: React.FC<{ threads: Thread[]; parts: Part[]; ctx: ProdCtx
   const fileRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const rowRefs = useRef(new Map<string, HTMLElement>());
+  const atBottom = useRef(true);       // the reader is at the end of the list: a late image or a new message keeps it there
+  const stickToEnd = () => { const box = listRef.current; if (box && atBottom.current) box.scrollTop = box.scrollHeight; };
   // Unread messages (owner 2026-10-28): `markedIds` = ones already reported read, `shown` = the highlight of the open thread
   const [markedIds, setMarkedIds] = useState<ReadonlySet<string>>(new Set());
   const [shown, setShown] = useState<ReadonlySet<string>>(new Set());
@@ -154,7 +169,7 @@ const DiscussionPanel: React.FC<{ threads: Thread[]; parts: Part[]; ctx: ProdCtx
   const roleLabel = (r: string | null) => (r ? t(`role.${r}`, { defaultValue: r }) : '');
   const quoteBox = (m: Message | undefined, own: boolean, onClick?: () => void) => (
     <Box onClick={onClick} sx={{ borderLeft: '3px solid var(--mui-palette-primary-main, #1976d2)', bgcolor: own ? 'rgba(255,255,255,0.12)' : 'var(--panel)', borderRadius: 0.75, px: 0.9, py: 0.4, mb: 0.5, cursor: onClick ? 'pointer' : 'default', minWidth: 0 }}>
-      <Typography sx={{ fontSize: 11, fontWeight: 600, color: 'var(--text-3)' }}>{m ? chatAuthor(m.author_email, members).name : t('discussion.quoteGone')}</Typography>
+      <Typography sx={{ fontSize: 11, fontWeight: 600, color: 'var(--text-3)' }}>{m ? chatAuthor(m.author_email, members, thread?.names, ui).name : t('discussion.quoteGone')}</Typography>
       <Typography sx={{ fontSize: 12, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', color: 'var(--text-2)' }}>{m ? replyQuote(m, ui) : ''}</Typography>
     </Box>
   );
@@ -192,7 +207,7 @@ const DiscussionPanel: React.FC<{ threads: Thread[]; parts: Part[]; ctx: ProdCtx
         </Box>
       )}
       {/* the list scrolls inside the panel; the composer below stays in view */}
-      <Box ref={listRef} sx={{ display: 'flex', flexDirection: 'column', gap: 0.75, overflowY: 'auto', height: { xs: 'calc(100dvh - 380px)', sm: 'min(62vh, 620px)' }, minHeight: 240, p: { xs: 0.75, sm: 1.25 },
+      <Box ref={listRef} onScroll={(e) => { const b = e.currentTarget; atBottom.current = b.scrollHeight - b.scrollTop - b.clientHeight < 160; }} sx={{ display: 'flex', flexDirection: 'column', gap: 0.75, overflowY: 'auto', height: { xs: 'calc(100dvh - 380px)', sm: 'min(62vh, 620px)' }, minHeight: 240, p: { xs: 0.75, sm: 1.25 },
         bgcolor: 'var(--panel-2)', border: '1px solid var(--line-soft)', borderRadius: 1.5 }}>
         {sorted.length === 0 && <Typography sx={{ fontSize: 13, color: 'var(--text-4)' }}>{t('discussion.none')}</Typography>}
         {rows.map((r) => {
@@ -211,25 +226,25 @@ const DiscussionPanel: React.FC<{ threads: Thread[]; parts: Part[]; ctx: ProdCtx
             );
           }
           const own = m.author_email.toLowerCase() === ctx.email.toLowerCase();
-          const who = chatAuthor(m.author_email, members);
+          const who = chatAuthor(m.author_email, members, thread?.names, ui);
           const quoted = m.reply_to ? byId.get(m.reply_to) : undefined;
           const images = m.attachments.filter((a) => isImageName(a.name)), others = m.attachments.filter((a) => !isImageName(a.name));
           return (
             <React.Fragment key={m.id}>{unreadMark}
               <Box ref={(el: HTMLElement | null) => { if (el) rowRefs.current.set(m.id, el); else rowRefs.current.delete(m.id); }}
-                sx={{ alignSelf: own ? 'flex-end' : 'flex-start', maxWidth: { xs: '92%', sm: '78%' }, minWidth: 0, display: 'flex', flexDirection: 'column', alignItems: own ? 'flex-end' : 'flex-start', '&:hover .reply-btn': { opacity: 1 } }}>
+                sx={{ alignSelf: own ? 'flex-end' : 'flex-start', maxWidth: { xs: '92%', sm: '78%' }, width: images.length ? { xs: '92%', sm: '78%' } : undefined, minWidth: 0, display: 'flex', flexDirection: 'column', alignItems: own ? 'flex-end' : 'flex-start', '&:hover .reply-btn': { opacity: 1 } }}>
                 <Typography sx={{ fontSize: 11, color: 'var(--text-3)', mb: 0.25, px: 0.5 }}>
-                  <b>{own ? t('discussion.you') : who.name}</b>{who.role ? ` · ${roleLabel(who.role)}` : ''} · {fmtTime(m.created_at)}
+                  <Tooltip title={viewer ? '' : m.author_email}><b>{own ? t('discussion.you') : who.name}</b></Tooltip>{who.role ? ` · ${roleLabel(who.role)}` : ''} · {fmtTime(m.created_at)}
                 </Typography>
                 <Box sx={{ bgcolor: own ? 'var(--mui-palette-primary-main, #1976d2)' : 'var(--panel)', color: own ? '#fff' : 'inherit', border: own ? 'none' : '1px solid var(--line-soft)',
-                  borderRadius: 2, borderTopRightRadius: own ? 0.5 : 2, borderTopLeftRadius: own ? 2 : 0.5, px: 1.25, py: 0.75, minWidth: 0, maxWidth: '100%', overflowWrap: 'anywhere',
+                  alignSelf: images.length ? 'stretch' : undefined, borderRadius: 2, borderTopRightRadius: own ? 0.5 : 2, borderTopLeftRadius: own ? 2 : 0.5, px: 1.25, py: 0.75, minWidth: 0, maxWidth: '100%', overflowWrap: 'anywhere',
                   outlineOffset: 1, boxShadow: shown.has(m.id) ? '0 0 0 2px var(--mui-palette-primary-light, #64b5f6)' : undefined }}>
                   {m.reply_to && quoteBox(quoted, own, quoted ? () => jumpTo(quoted.id) : undefined)}
                   <BilingualText chat value={m.text} canConfirm={ctx.canEdit} die={ctx.die} config={ctx.config}
                     tref={{ entity: 'thread', entity_id: thread!.id, field: 'text', message_id: m.id }} onChanged={ctx.reload} />
                   {images.length > 0 && (
-                    <Box sx={{ display: 'flex', gap: 0.75, flexWrap: 'wrap', mt: 0.5 }}>
-                      {images.map((a) => <ImageAttachment key={a.file_id} a={a} die={ctx.die} config={ctx.config} />)}
+                    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.75, mt: 0.5 }}>
+                      {images.map((a) => <ImageAttachment key={a.file_id} a={a} die={ctx.die} config={ctx.config} onLoaded={stickToEnd} />)}
                     </Box>
                   )}
                   {others.length > 0 && (

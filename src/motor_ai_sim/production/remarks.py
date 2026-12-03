@@ -3,6 +3,7 @@
 also written into the thread as a system line (``state_change``) under the remark."""
 from __future__ import annotations
 
+import re
 from typing import Any, Optional
 
 from motor_ai_sim.production import models
@@ -15,9 +16,23 @@ def state_of(message: dict) -> str:
     return s if s in STATES else "open"
 
 
+_OLD_NOTICE = re.compile(r"^Revision \S+ was published", re.IGNORECASE)
+
+
+def is_system(message: Any) -> bool:
+    """A notice the application wrote: flagged ``system``, or - a revision notice written before the flag existed - recognised by its English text (the same rule
+    as the web's ``isSystemMessage``)."""
+    if not isinstance(message, dict):
+        return False
+    if message.get("system") is True:
+        return True
+    text = message.get("text")
+    return bool(isinstance(text, dict) and _OLD_NOTICE.match(str(text.get("en") or "")))
+
+
 def is_remark(message: Any) -> bool:
     """A person's top-level message (not an answer, not a notice written by the application)."""
-    return isinstance(message, dict) and not message.get("reply_to") and message.get("system") is not True and bool(message.get("id"))
+    return isinstance(message, dict) and not message.get("reply_to") and not is_system(message) and bool(message.get("id"))
 
 
 def root_of(messages: list, message_id: str) -> Optional[dict]:

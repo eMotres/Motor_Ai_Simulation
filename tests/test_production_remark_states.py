@@ -95,3 +95,13 @@ def test_an_answer_to_an_answer_changes_the_state_of_its_remark_and_a_system_lin
     assert _msgs(team, tid)[0]["state"] == "accepted"
     line = next(m for m in _msgs(team, tid) if m.get("system"))
     assert _state(team, tid, line["id"], "owner", "fixed").status_code == 404                              # only a remark has a state
+
+
+def test_an_old_revision_notice_without_the_flag_is_no_remark(team):
+    store.save_file(DIE, CONFIG, "threads.json", {"threads": [{"id": "th_old_0001", "part_id": None, "created_at": "2026-11-30T00:00:00Z", "messages": [
+        {"id": "msg_old_0001", "author_email": "x@example.com", "src_lang": "en", "created_at": "2026-11-30T00:00:00Z", "attachments": [],
+         "text": {"en": "Revision 1.1 was published - action required: acknowledge it in the Changes tab.", "zh": "版本 1.1 已发布", "src_lang": "en"}},
+        {"id": "msg_old_0002", "author_email": "y@example.com", "src_lang": "en", "created_at": "2026-12-01T00:00:00Z", "attachments": [], "text": TEXT}]}]})
+    assert remarks.open_count(store.load_file(DIE, CONFIG, "threads.json")["threads"]) == 1                 # the person's message only
+    assert _state(team, "th_old_0001", "msg_old_0001", "owner", "fixed").status_code == 404                  # a notice has no state
+    assert _state(team, "th_old_0001", "msg_old_0002", "owner", "fixed").status_code == 200

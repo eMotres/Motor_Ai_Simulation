@@ -854,7 +854,7 @@ def normalize_message(raw: dict) -> dict:
     attachments = [{"file_id": str(a.get("file_id") or ""),
                     "name": str(a.get("name") or "")}
                    for a in attachments if isinstance(a, dict) and a.get("file_id")]
-    return {
+    out = {
         "id": _new_id("msg"),
         "author_email": str(raw.get("author_email") or ""),
         "src_lang": src_lang,
@@ -862,6 +862,11 @@ def normalize_message(raw: dict) -> dict:
         "attachments": attachments,
         "created_at": _now(),
     }
+    if raw.get("reply_to"):
+        out["reply_to"] = str(raw["reply_to"])[:60]         # the id of the message in the same thread this one answers (absent on older messages)
+    if raw.get("system") is True:
+        out["system"] = True                                # a notice the application wrote (a published revision), shown as a system line
+    return out
 
 
 def normalize_thread(raw: dict, thread_id: Optional[str] = None) -> dict:

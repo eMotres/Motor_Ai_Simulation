@@ -130,7 +130,7 @@ def _post_discussion(die: str, config: str, author: str, alert: dict, revision: 
     en = f"Revision {n} was published - action required: acknowledge it in the Changes tab. {alert['link']}"
     zh = f"版本 {n} 已发布 - 需要操作：请在“变更”页确认。{alert['link']}"
     bil = models.normalize_bilingual({"en": en, "zh": zh, "src_lang": "en", "status": {"en": "confirmed", "zh": "confirmed"}})
-    msg = models.normalize_message({"author_email": author, "src_lang": "en", "text": bil})
+    msg = models.normalize_message({"author_email": author, "src_lang": "en", "text": bil, "system": True})
     made: Dict[str, Any] = {}
 
     def mut(d):

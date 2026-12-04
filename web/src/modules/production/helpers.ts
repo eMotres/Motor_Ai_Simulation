@@ -1307,3 +1307,9 @@ export function changeNames(groups: readonly { name: string; count: number }[] |
 export function changedNodes(c: Pick<ModelChanges, 'changed' | 'added'> | null | undefined): string[] {
   return c ? [...c.changed, ...c.added] : [];
 }
+
+/** Where to scroll a container so that an element's top lands just under the sticky bar (owner 2026-12-05: the part card opened far below the BOM table and the click
+ *  looked like nothing happened).  Positions are viewport coordinates (``getBoundingClientRect().top``); the result is the container's new ``scrollTop``, never negative. */
+export function scrollTargetTop(elTop: number, containerTop: number, containerScrollTop: number, offset = 56): number {
+  return Math.max(0, Math.round(elTop - containerTop + containerScrollTop - offset));
+}

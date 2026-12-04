@@ -96,6 +96,7 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
   const [lastRefusal, setLastRefusal] = useState(false);
   const [savedNote, setSavedNote] = useState(false);
   const [notes, setNotes] = useState('');
+  const [supplierNote, setSupplierNote] = useState('');
   const [recv, setRecv] = useState<Record<string, string>>({});
   const [dialog, setDialog] = useState<null | 'ordered' | 'paid' | 'cancel' | 'revert'>(null);
   const [day, setDay] = useState(() => todayLocal());          // "when it happened" dates open on today's local day (editable)
@@ -112,7 +113,7 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
   const [attachKind, setAttachKind] = useState<'invoice' | 'payment_proof' | 'other'>('invoice');
   useEffect(() => {
     if (!order) return;
-    setEdit(initEdit(order)); setNotes(order.notes ?? ''); setNest(order.nesting_settings ?? null); setLastRefusal(false);
+    setEdit(initEdit(order)); setNotes(order.notes ?? ''); setSupplierNote(order.supplier_note ?? ''); setNest(order.nesting_settings ?? null); setLastRefusal(false);
     setPrices(Object.fromEntries(order.lines.map((l) => [l.part_id, { unit_price: l.price ? String(l.price.unit_price) : '', currency: l.price?.currency ?? 'CNY' }])));
   }, [order]);
   useEffect(() => { void productionApi.suppliers(ctx.die, ctx.config).then(setSuppliers).catch(() => undefined); }, [ctx.die, ctx.config]);
@@ -333,7 +334,11 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
         </Paper>
       )}
       <Box sx={{ display: 'flex', gap: 1, alignItems: 'flex-start', flexWrap: 'wrap' }}>
-        <TextField size="small" multiline minRows={2} label={t('orders.notes')} value={notes} onChange={(e) => setNotes(e.target.value)} sx={{ flex: 1, minWidth: 260 }} disabled={order.status === 'cancelled'} />
+        <TextField size="small" multiline minRows={2} label={t('orders.supplierNote')} value={supplierNote} onChange={(e) => setSupplierNote(e.target.value)} sx={{ flex: 1, minWidth: 260 }} disabled={order.status === 'cancelled'} inputProps={{ 'data-testid': 'order-supplier-note' }} />
+        <Button size="small" variant="outlined" sx={btn} disabled={busy || supplierNote === (order.supplier_note ?? '') || order.status === 'cancelled'} onClick={() => void run(() => productionApi.editOrder(ctx.die, ctx.config, id, { supplier_note: supplierNote }))}>{t('save')}</Button>
+      </Box>
+      <Box sx={{ display: 'flex', gap: 1, alignItems: 'flex-start', flexWrap: 'wrap' }}>
+        <TextField size="small" multiline minRows={2} label={t('orders.notes')} value={notes} onChange={(e) => setNotes(e.target.value)} sx={{ flex: 1, minWidth: 260 }} disabled={order.status === 'cancelled'} inputProps={{ 'data-testid': 'order-internal-note' }} />
         <Button size="small" variant="outlined" sx={btn} disabled={busy || notes === (order.notes ?? '') || order.status === 'cancelled'} onClick={() => void run(() => productionApi.editOrder(ctx.die, ctx.config, id, { notes }))}>{t('save')}</Button>
       </Box>
       {hasPrices && order.status !== 'cancelled' && (

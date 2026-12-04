@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const loc = (lang) => JSON.parse(readFileSync(resolve(here, '..', '..', '..', 'locales', lang, 'production.json'), 'utf8')).orders;
-const REASONS = ['no_supplier', 'no_supplier_email', 'cancelled', 'no_lines', 'not_configured'];     // order_send.preview "disabled"
+const REASONS = ['no_supplier', 'cancelled', 'no_lines', 'not_configured'];     // order_send.preview "disabled"
 const RESULTS = ['sent', 'failed', 'not_configured'];
 
 test('the send dialog has every string in English and Chinese, with the same placeholders', () => {
@@ -20,6 +20,13 @@ test('the send dialog has every string in English and Chinese, with the same pla
   for (const k of Object.keys(en.send)) {
     if (typeof en.send[k] === 'string') { assert.ok(zh.send[k], `zh ${k}`); assert.equal(ph(zh.send[k]), ph(en.send[k]), k); assert.ok(!/\{\{/.test(en.send[k] + zh.send[k]), 'single braces'); }
   }
+});
+
+test('the To field and the two notes have their strings', () => {
+  const en = loc('en'), zh = loc('zh-CN');
+  for (const k of ['toMissing', 'saveAddress']) { assert.ok(en.send[k] && zh.send[k], k); }
+  assert.ok(en.supplierNote && zh.supplierNote && en.notes && zh.notes);
+  assert.notEqual(en.supplierNote, en.notes);
 });
 
 test('the dialog shows sizes in KB or MB', async () => {

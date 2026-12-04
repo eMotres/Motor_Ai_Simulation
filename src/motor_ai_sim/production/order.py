@@ -168,8 +168,9 @@ def add_supplier(die: str, config: str, who: str, is_admin: bool, body: Any) -> 
                                           "phone": _clean(body.get("phone")), "roles": [role], "notes": notes[:600]}, actor=who)
         company_id, roles, created = company["id"], [role], True
         mail = re.fullmatch(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}", _clean(body.get("email")))
-        if mail:                                                   # the address the order mail goes to (production/order_send.py reads company.email)
-            service.update_company(company_id, {"email": mail.group(0).lower()}, actor=who)
+        extra_fields = {**({"email": mail.group(0).lower()} if mail else {}), **({"contact_person": _clean(body.get("contact_person"))[:80]} if _clean(body.get("contact_person")) else {})}
+        if extra_fields:                                           # the address the order mail goes to and the name of its greeting (production/order_send.py)
+            service.update_company(company_id, extra_fields, actor=who)
 
         def flag(comps):
             for c in comps:
@@ -362,13 +363,13 @@ def next_number(d: dict, year: Optional[int] = None) -> str:
 
 
 def make_order(die: str, config: str, who: str, list_name: str, bom_file: str, company_id: str, items: Any, order_qty: int,
-               allowed: Optional[list] = None, motors: Any = None, notes: str = "") -> dict:
+               allowed: Optional[list] = None, motors: Any = None, notes: str = "", supplier_note: str = "") -> dict:
     """Validate, record the order and its PO draft; returns the stored order.  Raises ``OrderError``."""
     company = chosen_supplier(company_id, allowed)              # an id outside the caller's set reads exactly like an unknown one
     n_motors = default_motors(order_qty, bool(list_name)) if motors is None else _whole(motors, 1, "The number of motors")
     lines = build_lines(die, config, list_name, bom_file, items, n_motors)
     order = {"id": models._new_id("ord"), "number": "", "created_at": models._now(), "created_by": who, "list": list_name, "status": "draft",
-             "motors": n_motors, "notes": str(notes or "")[:2000], "supplier": {"id": company["id"], "name": company["name"]}, "lines": lines,
+             "motors": n_motors, "notes": str(notes or "")[:2000], "supplier_note": str(supplier_note or "")[:2000], "supplier": {"id": company["id"], "name": company["name"]}, "lines": lines,
              "po": None, "history": [{"status": "draft", "at": models._now(), "by": who}], "attachments": [],
              "placed_at": None, "placed_by": None, "placed_on": None}
 
@@ -413,7 +414,8 @@ def _normal(o: dict) -> dict:
     out = dict(o)
     out["status"] = STATUS_ALIASES.get(out.get("status"), out.get("status"))
     out.setdefault("motors", 1)
-    out.setdefault("notes", "")
+    out.setdefault("notes", "")                       # the INTERNAL note: never leaves the app
+    out.setdefault("supplier_note", "")               # the note TO the supplier: goes into the order sheet and the mail
     out.setdefault("history", [])
     out.setdefault("attachments", [])
     out["lines"] = [{"qty_per_motor": ln.get("qty", 0), "spares": 0, "qty_computed": ln.get("qty", 0), "qty_edited": False, "motors": 1,
@@ -527,11 +529,14 @@ def build_xlsx(order: dict, production_title: str = "", product_type: str = "mot
     ws.append(["Order list 订货清单", production_title[:200]])
     ws.append(["Manufacturer 制造商", order["supplier"]["name"] or "Not chosen yet 尚未选定"])
     ws.append(["Order no. 订单号", order.get("number") or order["id"], "Date 日期", str(order["created_at"])[:10], words["head_total"], order.get("motors", 1)])
+    if str(order.get("supplier_note") or "").strip():
+        ws.append(["Note to supplier 给供应商的备注", str(order["supplier_note"]).strip()])
     ws.append([])
     head = ["No. 序号", "Part 零件", "Category 类别", "Material 材料", "Coating 涂层", "Magnetisation 充磁方向", words["head_per"], words["head_total"], "Spares 备品", "Total 合计", "Revision 版本",
             "Drawing 图纸", "STEP 3D模型", "DXF 切割文件", "Notes / spec 备注/规格"]
     ws.append(head)
-    for c in ws[5]:
+    head_row = ws.max_row                                       # 5, or 6 when the order has a note to the supplier
+    for c in ws[head_row]:
         c.font = Font(bold=True)
         c.fill = PatternFill("solid", fgColor="E5E7EB")
         c.alignment = Alignment(wrap_text=True, vertical="top")
@@ -543,7 +548,7 @@ def build_xlsx(order: dict, production_title: str = "", product_type: str = "mot
                    ln.get("magnetisation", ""), ln.get("qty_per_motor", ""), ln.get("motors", ""), ln.get("spares", 0), ln["qty"], ln["revision"],
                    ("%s (rev %s)" % (pdf, ln["revision"])) if pdf else "", "; ".join(x["name"] for x in f.get("step", [])),
                    "; ".join(x["name"] for x in f.get("dxf", [])), _both(ln["spec"])])
-    for row in ws.iter_rows(min_row=6):
+    for row in ws.iter_rows(min_row=head_row + 1):
         for cell in row:
             cell.alignment = Alignment(wrap_text=True, vertical="top")
     nest = order.get("nesting")
@@ -568,7 +573,7 @@ def build_xlsx(order: dict, production_title: str = "", product_type: str = "mot
         force_text_cells(wn)
     for col, width in zip("ABCDEFGHIJKLMNO", (22, 34, 24, 22, 22, 18, 10, 9, 9, 10, 10, 34, 30, 30, 40)):
         ws.column_dimensions[col].width = width
-    ws.freeze_panes = "A6"
+    ws.freeze_panes = "A%d" % (head_row + 1)
     force_text_cells(ws)
     out = io.BytesIO()
     wb.save(out)

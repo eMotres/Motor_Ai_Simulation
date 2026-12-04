@@ -32,9 +32,11 @@ def test_the_sheet_and_the_words_follow_the_product_kind_and_column_a_fits_its_l
     flat = " ".join(str(c.value) for row in ctrl.iter_rows() for c in row if c.value)
     assert "Units 套数" in flat and "Per unit 每套" in flat and "Motors" not in flat and "Per motor" not in flat
     assert ctrl.column_dimensions["A"].width >= len("Manufacturer 制造商")                       # the label is not cut
-    assert OS.default_subject(o, DIE, CONFIG, "electronics").endswith("units") and OS.default_subject(o, DIE, CONFIG).endswith("motors")
+    sub_motor, sub_ctrl = OS.default_subject(o, DIE, CONFIG), OS.default_subject(o, DIE, CONFIG, "electronics")
+    assert sub_motor.endswith("motors") and sub_ctrl == "%s - %s / %s" % (o["number"], DIE, CONFIG)       # a count of motors only for a motor: nothing but PO + production otherwise
     body = OS.default_body(o, DIE, CONFIG, "me@x.example", "attachment", product_type="electronics")
-    assert " units" in body and "套" in body and "motors" not in body and "台电机" not in body
+    assert "motors" not in body and "台电机" not in body and " units" not in body
+    assert "motors" in OS.default_body(o, DIE, CONFIG, "me@x.example", "attachment")
 
 
 def test_the_mail_of_a_controller_production_says_units(env, monkeypatch):
@@ -45,7 +47,7 @@ def test_the_mail_of_a_controller_production_says_units(env, monkeypatch):
     store.save_file(DIE, CONFIG, "production.json", prod)
     oid = _draft(env)
     p = env["client"].get(f"{URL}/orders/{oid}/send/preview", headers=env["engineer"]).json()
-    assert p["subject"].endswith(" units") and "units" in p["body"] and "motors" not in p["body"]
+    assert p["subject"] == "%s - %s / %s" % (O.get_order(DIE, CONFIG, oid)["number"], DIE, CONFIG) and "motors" not in p["body"] and "units" not in p["body"]
 
 
 def test_link_mode_with_a_real_package_over_the_relay_limit_downloads_through_the_closed_door(env, monkeypatch):

@@ -63,10 +63,11 @@ def test_the_preview_shows_what_would_go_and_sends_nothing(env, smtp):
     assert smtp.msgs == []                                                                           # a preview never sends
 
 
-def test_send_is_disabled_with_a_reason_without_an_address_without_smtp_and_for_a_cancelled_order(env, monkeypatch):
+def test_send_needs_a_typed_address_when_the_record_has_none_and_is_disabled_without_smtp(env, monkeypatch):
     no_mail = _draft(env, email=None)
     monkeypatch.setattr(auth_email, "smtp_configured", lambda: True)
-    assert _preview(env, no_mail).json()["disabled"] == ["no_supplier_email"]
+    pv = _preview(env, no_mail).json()
+    assert pv["to"] is None and pv["to_missing"] is True and pv["disabled"] == []                    # no address: the person types one in To (the dialog asks for it)
     monkeypatch.setattr(auth_email, "smtp_configured", lambda: False)
     with_mail = _draft(env, ids=("pt_bolt",))
     assert _preview(env, with_mail).json()["disabled"] == ["not_configured"]
@@ -141,3 +142,44 @@ def test_a_failed_send_is_recorded_as_failed(env, monkeypatch):
     assert rec["result"] == "failed"
     assert _preview(env, oid).json()["previous_sends"] == []                                            # only a real send counts as sent
     assert _send(env, oid).status_code == 200                                                           # so a failed one may simply be repeated
+
+
+def test_a_typed_address_sends_and_can_be_saved_to_the_supplier_record(env, smtp):
+    from motor_ai_sim.directory import service
+    oid = _draft(env, email=None)
+    r = _send(env, oid)
+    assert r.status_code == 422 and r.json()["detail"]["code"] == "no_recipient" and smtp.msgs == []
+    assert _send(env, oid, to="not an address").json()["detail"]["code"] == "bad_address"
+    ok = _send(env, oid, to="Typed@Maker.example", save_address=True)
+    assert ok.status_code == 200, ok.text
+    rec = ok.json()
+    assert rec["to"] == "typed@maker.example" and smtp.msgs[0]["To"] == "typed@maker.example" and rec["address_saved"] in (True, False)
+    if rec["address_saved"]:
+        assert service.get_company(env["supplier"])["email"] == "typed@maker.example"
+    # a one-off address that is not saved leaves the record as it was
+    oid2 = _draft(env, ids=("pt_bolt",), email="record@maker.example")
+    r2 = _send(env, oid2, to="other@maker.example")
+    assert r2.status_code == 200 and r2.json()["to"] == "other@maker.example" and r2.json()["address_saved"] is False
+    assert service.get_company(env["supplier"])["email"] != "other@maker.example"
+
+
+def test_the_default_text_has_a_greeting_and_a_signature_in_both_languages_and_only_the_supplier_note(env, smtp):
+    from motor_ai_sim.directory import service
+    service.update_company(env["supplier"], {"contact_person": "Ms Example"})
+    oid = _draft(env)
+    r = env["client"].patch(f"{URL}/orders/{oid}", headers=env["engineer"], json={"notes": "INTERNAL ONLY", "supplier_note": "Pack the plates flat."})
+    assert r.status_code == 200, r.text
+    p = _preview(env, oid).json()
+    assert p["body"].startswith("Dear Ms Example,") and "Ms Example 您好：" in p["body"]                 # the name when the record has one, in both languages
+    assert "Best regards" not in p["body"] and "confirm this order" not in p["body"]                  # the rest of the template is as it was: no extra sentence, no signature
+    assert "Pack the plates flat." in p["body"] and "INTERNAL ONLY" not in p["body"]
+    no_contact = _draft(env, ids=("pt_bolt",))
+    service.update_company(env["supplier"], {"contact_person": ""})
+    nb = _preview(env, no_contact).json()["body"]
+    assert nb.startswith("Hello,") and "\n您好：" in nb and "Dear" not in nb
+    from motor_ai_sim.production import order as O
+    sheet = O.build_xlsx(O.get_order(DIE, CONFIG, oid))
+    from openpyxl import load_workbook
+    import io
+    cells = [str(c.value) for row in load_workbook(io.BytesIO(sheet)).active.iter_rows() for c in row if c.value]
+    assert "Pack the plates flat." in cells and "INTERNAL ONLY" not in cells

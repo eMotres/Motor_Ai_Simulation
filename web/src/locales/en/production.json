@@ -1167,7 +1167,7 @@
     "fromInvoice": "Fill from invoice",
     "totals": "Totals",
     "pricesTip": "Prices of this order: only for those who may edit prices; never in the Excel or the ZIP.",
-    "notes": "Notes",
+    "notes": "Internal note (never leaves the app)",
     "attachments": "Attachments",
     "attach": "Attach file",
     "reference": "Payment reference",
@@ -1317,13 +1317,15 @@
       },
       "disabled": {
         "no_supplier": "The order has no supplier yet.",
-        "no_supplier_email": "The supplier record has no e-mail address. Add it in the Directory.",
         "cancelled": "The order is cancelled.",
         "no_lines": "The order has no lines.",
         "not_configured": "This server cannot send mail."
       },
-      "close": "Close"
-    }
+      "close": "Close",
+      "toMissing": "Type the supplier's e-mail address",
+      "saveAddress": "Save this address to the supplier record"
+    },
+    "supplierNote": "Note to the supplier (goes into the order sheet and the mail)"
   },
   "rights": {
     "title": "Orders and prices",

@@ -51,7 +51,8 @@ def swap(parts_doc: dict, repl: Dict[str, dict]) -> List[dict]:
             if new["file_id"] in have:
                 changes.append({"part_id": pid, "what": "drawing", "from": f.get("name") or f.get("file_id"), "to": new.get("name"), "action": "dropped"})
             else:
-                kept.append({**f, "file_id": new["file_id"], "name": new.get("name") or f.get("name")})
+                nm = new.get("name") or f.get("name")
+                kept.append({**f, "file_id": new["file_id"], "name": nm, "kind": models.link_kind(nm, f.get("kind"))})       # the kind follows the NEW file, not the old link
                 changes.append({"part_id": pid, "what": "drawing", "from": f.get("name") or f.get("file_id"), "to": new.get("name"), "action": "replaced"})
         if "drawing_files" in p or kept != files:
             p["drawing_files"] = kept

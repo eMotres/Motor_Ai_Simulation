@@ -103,3 +103,13 @@ def test_a_chain_of_replacements_ends_at_the_latest_file():
             {"files": {"superseded": [{"file_id": "b", "replaced_by": {"file_id": "c", "name": "c.pdf"}}]}}]
     r = superseded_links.replacements(revs)
     assert r["a"]["file_id"] == "c" and r["b"]["file_id"] == "c"
+
+
+def test_a_swapped_link_takes_its_kind_from_the_new_file_not_the_old_link():
+    """Live case (revision 1.5): the old DXF link was stored as kind png; the link the swap writes must be dxf."""
+    doc = {"parts": [{"id": "p1", "drawing_files": [{"file_id": "old", "name": "Board_X_flat_revA.dxf", "kind": "png"}], "optional_step": None}]}
+    superseded_links.swap(doc, {"old": {"file_id": "new", "name": "Board_X_flat_revB.dxf"}})
+    assert doc["parts"][0]["drawing_files"] == [{"file_id": "new", "name": "Board_X_flat_revB.dxf", "kind": "dxf"}]
+    pdf = {"parts": [{"id": "p1", "drawing_files": [{"file_id": "old", "name": "B_drawing_revA.pdf", "kind": "png"}], "optional_step": None}]}
+    superseded_links.swap(pdf, {"old": {"file_id": "new", "name": "B_drawing_revB.pdf"}})
+    assert pdf["parts"][0]["drawing_files"][0]["kind"] == "pdf"

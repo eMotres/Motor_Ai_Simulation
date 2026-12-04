@@ -26,7 +26,7 @@ import { downloadFile, fileObjectUrl, openFileInNewWindow, productionApi } from 
 import { DocPreview } from './FilePreview';
 import PartStepView from './PartStepView';
 import { CategoryField } from './BomCategories';
-import { canEditProcurement, currentPartStepId, currentPdfDrawings, partFileWarnings, viewFileTitle, DEFAULT_CURRENCY, displayText, formatMoney, formatReceiptTime, getStatusColor, makeBilingual, partFamilies } from '../helpers';
+import { canEditProcurement, currentPartStepId, fileKindLabelKey, currentPdfDrawings, partFileWarnings, viewFileTitle, DEFAULT_CURRENCY, displayText, formatMoney, formatReceiptTime, getStatusColor, makeBilingual, partFamilies } from '../helpers';
 import type {
   CategoriesData,
   CostRow,
@@ -487,6 +487,18 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
         </Box>
       )}
 
+      {/* the cutting files (DXF), each labelled by its kind: one current file per kind (owner 2026-12-04) */}
+      {part.drawing_files.some((d) => d.kind === 'dxf' && !d.stale) && (
+        <Box data-testid="part-dxf-files" sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', mb: 1.5 }}>
+          {part.drawing_files.filter((d) => d.kind === 'dxf' && !d.stale).map((d) => (
+            <Button key={d.file_id} size="small" variant="outlined" sx={{ textTransform: 'none', fontSize: 12 }}
+              onClick={() => void downloadFile(ctx.die, ctx.config, d.file_id, d.name)}>
+              {t(`parts.fileKind.${fileKindLabelKey(d.name)}`)} · {d.name || t('parts.download')}
+            </Button>
+          ))}
+        </Box>
+      )}
+
       {/* the drawings; the part's 3-D view lives in the 3D tab (owner 2026-11-25) */}
       <Box sx={{ display: 'flex', gap: 2, alignItems: 'flex-start', flexWrap: 'wrap' }}>
         <Box sx={{ flex: '1 1 480px', minWidth: 0 }}>
@@ -494,7 +506,12 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
             // a click on the picture opens the drawing full screen: its PDF (same name) when there is one, else the PNG
             const stem = d.name.replace(/\.png$/i, '');
             const pdf = part.drawing_files.find((x) => x.kind === 'pdf' && x.name.replace(/\.pdf$/i, '') === stem);
-            return <InlineDrawing key={d.file_id} ctx={ctx} d={d} pdf={pdf} />;
+            return (
+              <Box key={d.file_id}>
+                <Chip size="small" label={t(`parts.fileKind.${fileKindLabelKey(d.name)}`)} sx={{ ...CHIP, mb: 0.5 }} />
+                <InlineDrawing ctx={ctx} d={d} pdf={pdf} />
+              </Box>
+            );
           })}
           {part.drawing_files.filter((d) => !d.stale).length === 0 && (
             <Typography sx={{ fontSize: 11.5, color: 'var(--text-4)', mb: 1 }}>{t('parts.noDrawings')}</Typography>

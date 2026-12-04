@@ -1,10 +1,11 @@
-"""A part must not keep linking a file that a published revision superseded (owner 2026-12-04).
+"""A part links ONE current file per kind, and never a file a published revision superseded (owner 2026-12-04: "always leave only one drawing, no ambiguities").
 
 ``swap`` is the one rule: every drawing / STEP link of a part that points at a superseded file leaves the part; when the replacing file is not linked yet it takes
 the place.  The publish of a revision applies it to the files it supersedes; ``repair`` applies it once to what older publishes left behind.  Only the part's pointer
 moves: the file, its bytes, its document row and the revision record that names it stay."""
 from __future__ import annotations
 
+import copy
 from typing import Any, Dict, List, Optional
 
 from motor_ai_sim.production import models, store
@@ -62,24 +63,100 @@ def swap(parts_doc: dict, repl: Dict[str, dict]) -> List[dict]:
     return changes
 
 
+def archive_replaced(die: str, config: str, pairs: list) -> None:
+    """``pairs`` = ``[(old link, new link)]``: the document of every old link goes to the Archive ("replaced by <new name>"), kept and never deleted.  A file of a
+    published revision is not touched here: it is replaced through a revision."""
+    released = store.released_files(die, config)
+    by_old = {str(old.get("file_id")): new for old, new in pairs if str(old.get("file_id")) not in released}
+    if not by_old:
+        return
+
+    def mark(d):
+        for doc in d.get("documents", []):
+            new = by_old.get(str(doc.get("file_id"))) if isinstance(doc, dict) else None
+            if new is not None and not models.is_stale_doc(doc):
+                doc["status"], doc["archived_at"] = "superseded", models._now()
+                doc["superseded_by"] = {"file_id": new.get("file_id"), "name": new.get("name"), "reason": "replaced by %s" % new.get("name")}
+
+    store.mutate_file(die, config, "documents.json", mark)
+
+
+def plan(parts_doc: dict, docs: list, repl: Dict[str, dict], released: Dict[str, str]) -> tuple:
+    """Bring the links of every part to the rule, IN PLACE.  Returns ``(changes, replaced_pairs)``; a change is ``{part_id, what, from, to, action, reason?}`` with
+    action ``replaced`` / ``dropped`` (a superseded file, see ``swap``), ``fix_kind`` (the link kind follows the file), ``drop_stale`` (its document is archived or
+    gone), ``drop_duplicate`` (a newer file of the same kind keeps the place) or ``needs_decision`` (nothing changes: two files of one kind with no clear newest, or
+    a released file with no document row).  ``replaced_pairs`` = the (old, keeper) links whose documents the apply archives."""
+    changes = swap(parts_doc, repl)
+    rows: Dict[str, List[dict]] = {}
+    for d in docs:
+        if isinstance(d, dict) and d.get("file_id"):
+            rows.setdefault(str(d["file_id"]), []).append(d)
+    pairs: list = []
+    for p in parts_doc.get("parts") or []:
+        if not isinstance(p, dict):
+            continue
+        pid, name_of = str(p.get("id")), (lambda f: f.get("name") or f.get("file_id"))
+        keep: list = []
+        for f in p.get("drawing_files") or []:
+            fid = str(f.get("file_id"))
+            live = [d for d in rows.get(fid, []) if not models.is_stale_doc(d)]
+            if not live:
+                if not rows.get(fid) and fid in released:
+                    changes.append({"part_id": pid, "what": "drawing", "from": name_of(f), "to": None, "action": "needs_decision", "reason": "released file with no document row"})
+                else:
+                    changes.append({"part_id": pid, "what": "drawing", "from": name_of(f), "to": None, "action": "drop_stale",
+                                    "reason": "its document is archived" if rows.get(fid) else "no live document"})
+                    continue
+            kind = models.link_kind(f.get("name"), f.get("kind"))
+            if kind != f.get("kind"):
+                changes.append({"part_id": pid, "what": "drawing", "from": name_of(f), "to": kind, "action": "fix_kind", "reason": "kind %s -> %s" % (f.get("kind"), kind)})
+                f["kind"] = kind
+            keep.append(f)
+        slots: Dict[str, list] = {}
+        for f in keep:
+            slots.setdefault(models.file_slot(f.get("name")), []).append(f)
+        drop: set = set()
+        for slot, group in slots.items():
+            if len(group) < 2:
+                continue
+            when = lambda f: max((str(d.get("uploaded_at") or "") for d in rows.get(str(f.get("file_id")), [])), default="")
+            ranked = sorted(group, key=when)
+            if when(ranked[-1]) and when(ranked[-1]) != when(ranked[-2]):
+                for old in ranked[:-1]:
+                    drop.add(id(old))
+                    pairs.append((old, ranked[-1]))
+                    changes.append({"part_id": pid, "what": "drawing", "from": name_of(old), "to": name_of(ranked[-1]), "action": "drop_duplicate", "reason": "newer %s file" % slot})
+            else:
+                for f in group:
+                    changes.append({"part_id": pid, "what": "drawing", "from": name_of(f), "to": None, "action": "needs_decision", "reason": "%d files of kind %s, no clear newest" % (len(group), slot)})
+        if "drawing_files" in p:
+            p["drawing_files"] = [f for f in keep if id(f) not in drop]
+    return changes, pairs
+
+
 def repair(die: str, config: str, apply: bool = False, who: str = "system/repair") -> List[dict]:
-    """The parts of one production that still link a superseded file.  A dry run unless ``apply``; a real run writes one audit entry."""
-    repl = replacements((store.load_file(die, config, "revisions.json") or {}).get("revisions"))
-    if not repl:
-        return []
+    """The parts of one production whose links break the rule.  A dry run unless ``apply``; a real run writes one audit entry."""
+    revisions = (store.load_file(die, config, "revisions.json") or {}).get("revisions")
+    docs = (store.load_file(die, config, "documents.json") or {}).get("documents") or []
+    released = store.released_files(die, config)
     parts = store.load_file(die, config, "parts.json") or {}
-    probe = {"parts": [dict(p) for p in parts.get("parts") or [] if isinstance(p, dict)]}
-    changes = swap(probe, repl)
-    if not (apply and changes):
+    probe = copy.deepcopy({"parts": [p for p in parts.get("parts") or [] if isinstance(p, dict)]})
+    changes, _pairs = plan(probe, docs, replacements(revisions), released)
+    if not (apply and [c for c in changes if c["action"] != "needs_decision"]):
         return changes
     done: List[dict] = []
+    pairs_done: list = []
 
     def mut(d):
-        done[:] = swap(d, replacements((store.load_file(die, config, "revisions.json") or {}).get("revisions")))
+        got, pr = plan(d, docs, replacements(revisions), released)
+        done[:] = got
+        pairs_done[:] = pr
 
     with store.relink_scope(die, config):
         store.mutate_file(die, config, "parts.json", mut)
-    if done:
+    if pairs_done:
+        archive_replaced(die, config, pairs_done)
+    if [c for c in done if c["action"] != "needs_decision"]:
         store.append_audit(die, config, models.audit_entry(who, "update", "parts", "superseded_links", {"changes": done}))
     return done
 

@@ -501,12 +501,18 @@ async def update_part(request: Request, die: str, config: str, part_id: str):
                 if "description" in body:
                     updated["description"] = models.ensure_translated(models.normalize_bilingual(body["description"]))
                 if "drawing_files" in body:
-                    updated["drawing_files"] = models.normalize_part({"drawing_files": body["drawing_files"]}).get("drawing_files", [])
+                    links = models.normalize_part({"drawing_files": body["drawing_files"]}).get("drawing_files", [])
+                    # ONE current file per slot (owner 2026-12-04): the newest link of a kind replaces the earlier one
+                    updated["drawing_files"], replaced = models.one_per_slot(links)
+                    replaced_links[:] = [(r, next(k for k in updated["drawing_files"] if models.file_slot(k.get("name")) == models.file_slot(r.get("name")))) for r in replaced]
                 parts[i] = updated
                 return
         raise HTTPException(status_code=404, detail="Part not found")
 
+    replaced_links: list = []
     store.mutate_file(die, config, "parts.json", mut)
+    if replaced_links:
+        superseded_links.archive_replaced(die, config, replaced_links)
     _touch(die, config)
     _audit(_email(user), die, config, "update", "part", part_id, {"patch": body})
     parts = store.load_file(die, config, "parts.json").get("parts", [])

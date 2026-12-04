@@ -31,7 +31,7 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { I18nextProvider } from 'react-i18next';
 import appI18n from '${rel('i18n/index.ts')}';
-import ProjectBackButton, { BACK_BUTTON_HEIGHT } from '${rel('modules/development/components/ProjectBackButton.tsx')}';
+import BackToListButton, { BACK_BUTTON_HEIGHT } from '${rel('components/common/BackToListButton.tsx')}';
 export { SUB_TAB_HEIGHT } from '${rel('components/common/SubTabs.tsx')}';
 // the Projects tab's own page module: bundled here so the test fails if the page no longer builds with the button
 export { default as DevelopmentPage } from '${rel('modules/development/components/DevelopmentPage.tsx')}';
@@ -40,7 +40,7 @@ export const i18n = appI18n;
 export const renderBack = (lang) => {
   const t = appI18n.getFixedT(lang, 'development');
   return renderToStaticMarkup(React.createElement(I18nextProvider, { i18n: appI18n },
-    React.createElement(ProjectBackButton, { label: t('back'), tip: t('backTip'), onClick: () => undefined })));
+    React.createElement(BackToListButton, { testId: 'project-back', label: t('back'), tip: t('backTip'), onClick: () => undefined })));
 };
 `);
 await build({
@@ -76,7 +76,7 @@ for (const [lang, label, tip] of [['en', 'All projects', 'Back to the project li
 
 test('the button is as tall as a sub-tab and has a visible keyboard focus ring', () => {
   assert.equal(m.BACK_BUTTON_HEIGHT, m.SUB_TAB_HEIGHT);
-  const btn = readFileSync(resolve(src, 'modules/development/components/ProjectBackButton.tsx'), 'utf8');
+  const btn = readFileSync(resolve(src, 'components/common/BackToListButton.tsx'), 'utf8');
   assert.match(btn, /'&\.Mui-focusVisible': \{ outline: '2px solid'/);
   assert.match(btn, /flexShrink: 0, whiteSpace: 'nowrap', mr: 1\.5/, 'never shrinks or wraps, a clear gap before the tabs');
 });
@@ -85,7 +85,7 @@ test('Projects tab: in the open-project header the button stands before the proj
   const page = readFileSync(resolve(src, 'modules/development/components/DevelopmentPage.tsx'), 'utf8');
   const block = page.slice(page.indexOf('<HeaderTabs tab="development">'), page.indexOf('</HeaderTabs>'));
   assert.ok(block.length > 0);
-  const back = block.indexOf("<ProjectBackButton label={tr('back')} tip={tr('backTip')} onClick={() => void backToList()} />");
+  const back = block.indexOf('<BackToListButton testId="project-back" label={tr(\'back\')} tip={tr(\'backTip\')} onClick={() => void backToList()} />');
   assert.ok(back > 0, 'the button is in the header row');
   assert.ok(back < block.indexOf('<SubTabs'), 'before the tabs');
   assert.ok(!/data-testid="project-back"/.test(page), 'no second, icon-only project-back left in the page');
@@ -96,14 +96,14 @@ test('Projects tab: in the open-project header the button stands before the proj
 test('Projects tab: exactly ONE return to the project list, for every role and every project tab', () => {
   const page = readFileSync(resolve(src, 'modules/development/components/DevelopmentPage.tsx'), 'utf8');
   assert.equal((page.match(/onClick=\{\(\) => void backToList\(\)\}/g) || []).length, 1, 'one control calls backToList');
-  assert.equal((page.match(/<ProjectBackButton\b/g) || []).length, 1);
+  assert.equal((page.match(/<BackToListButton\b/g) || []).length, 1);
   assert.ok(!page.includes('ArrowBackIcon'), 'no other arrow in the page');
   assert.ok(!page.includes("{tr('back')}</Button>"), 'the body text button is gone');
   // the title row now starts with the title itself: no empty slot left before it
   assert.ok(page.includes("<Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1.5, flexWrap: 'wrap' }}><Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flex: 1"));
   // the header button is not behind a role or a tab: it sits in <HeaderTabs> outside every view / role condition
   const block = page.slice(page.indexOf('<HeaderTabs tab="development">'), page.indexOf('<SubTabs'));
-  assert.ok(!/&&\s*<ProjectBackButton|\?\s*<ProjectBackButton/.test(block), 'not conditional');
+  assert.ok(!/&&\s*<BackToListButton|\?\s*<BackToListButton/.test(block), 'not conditional');
 });
 
 // Width budget of the open-project header row (PanelHeader: px 3 each side, gap 8, the panel label, then the tabs slot with the
@@ -129,3 +129,13 @@ for (const width of [1280, 1920]) {
     });
   }
 }
+
+// owner 2026-12-04: one way back for every record opened from a list - the module pages use the shared component, no private arrow is left
+test('Production, the order detail and the verification case use the shared back button; no bare arrow link is left', () => {
+  const read = (f) => readFileSync(resolve(src, f), 'utf8');
+  const prod = read('modules/production/components/ProductionPage.tsx');
+  assert.equal((prod.match(/<BackToListButton\b/g) || []).length, 1, 'one way back in the production header, the duplicate "← All productions" link is gone');
+  assert.ok(!prod.includes('ArrowBackIcon') && !prod.includes('← '), 'no bare arrow in the page');
+  assert.ok(read('modules/production/components/OrdersPanel.tsx').includes('<BackToListButton testId="orders-all"'));
+  assert.ok(read('components/admin/VerificationPanel.tsx').includes('<BackToListButton testId="verification-back"'));
+});

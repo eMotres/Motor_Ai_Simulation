@@ -30,5 +30,5 @@ test('the Orders tab, clicked again or entered from another tab, shows the list;
   const sub = read('../../../components/common/SubTabs.tsx');
   assert.match(sub, /onReselect/);
   const orders = read('../components/OrdersPanel.tsx');
-  assert.match(orders, /data-testid="orders-all"/);
+  assert.match(orders, /testId="orders-all"/);
 });

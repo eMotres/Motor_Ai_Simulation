@@ -2782,8 +2782,40 @@ def _tag_stator(V, T, polys, r_out_iron):
     return tags
 
 
-def _tag_rotor(V, T, polys, r_shaft):
-    """int16 per-triangle DOM tag for the rotor half."""
+def _periodic_in_magnet(V, T, in_mag, span: float, n_cells: int):
+    """The magnet membership of the triangles made pole-periodic (owner 2026-12-05, the open-top ferrite rotor).
+
+    The rotor half is ONE pole-pitch cell copied ``n_cells`` times, so its triangles are exact images of the cell's.  The CAD magnet polygons,
+    though, are not exact images of each other (OCC boolean noise on the open-top corners: 22 or 23 vertices, up to 33 um apart), so a triangle
+    whose centroid lies within a few um of an outline can be "inside" the magnet in one pole and "outside" in its image.  One magnet then
+    carries one triangle more than its neighbours (4986 = 4 x 997 + 998), the demag period relabel finds that element without an image
+    ("not pole-pair periodic") and the time-periodic shortcut is refused.
+
+    The cell the mesh was built on is the first one, so ITS membership is the one the mesh follows: every triangle takes the membership of its
+    image in the first cell.  Returns ``in_mag`` unchanged when the mesh is not an exact copy (an image farther than 1e-6 mm), when there is
+    one cell only, or when the membership was periodic already - every other rotor is untouched, bit for bit."""
+    if n_cells < 2 or span <= 0.0 or len(T) == 0:
+        return in_mag
+    from scipy.spatial import cKDTree
+    C = (V[T[:, 0]] + V[T[:, 1]] + V[T[:, 2]]) / 3.0
+    th = np.mod(np.arctan2(C[:, 1], C[:, 0]), 2.0 * math.pi)
+    k = np.minimum(np.floor(th / span + 1e-9).astype(np.int64), n_cells - 1)
+    first = np.where(k == 0)[0]
+    if first.size == 0 or first.size * n_cells != len(T):
+        return in_mag
+    a = -k * span
+    cs, sn = np.cos(a), np.sin(a)
+    Z = np.column_stack([cs * C[:, 0] - sn * C[:, 1], sn * C[:, 0] + cs * C[:, 1]])
+    d, j = cKDTree(C[first]).query(Z)
+    if float(d.max()) > 1e-6:
+        return in_mag
+    new = in_mag[first][j]
+    return in_mag if np.array_equal(new, in_mag) else new
+
+
+def _tag_rotor(V, T, polys, r_shaft, cell=None):
+    """int16 per-triangle DOM tag for the rotor half.  ``cell`` = ``(span, n_cells)`` of the pole-pitch cell the half was tiled from (the tiled
+    path), which makes the magnet membership pole-periodic (``_periodic_in_magnet``)."""
     from shapely import contains_xy
     from scipy.spatial import cKDTree
     parts = [g for g in getattr(polys["rotor"], "geoms", [polys["rotor"]])
@@ -2815,6 +2847,8 @@ def _tag_rotor(V, T, polys, r_shaft):
         in_mag = np.zeros(len(T), bool)
         for mg, _pol in mags:
             in_mag |= contains_xy(mg, cx, cy)
+        if cell is not None:
+            in_mag = _periodic_in_magnet(V, T, in_mag, float(cell[0]), int(cell[1]))
         idx = np.where(in_mag)[0]
         if len(idx):
             ref = np.array([[mg.centroid.x, mg.centroid.y] for mg, _ in mags])
@@ -2955,6 +2989,7 @@ def geo_mesh_halves(p: Dict, polys: Dict, outer_air_factor: float = 1.2,
             log.info("geo tile: coil crosses the θ=0 ray — whole-wedge fallback")
             _tile = False
     Vs = None
+    _rotor_cell = None                                   # (span, copies) of the tiled rotor cell: the magnet tags follow it
     if _tile:
         try:
             _span_s = 2.0 * math.pi / _n_pairs           # 2 slot pitches
@@ -2972,6 +3007,7 @@ def geo_mesh_halves(p: Dict, polys: Dict, outer_air_factor: float = 1.2,
                                           r_sleeve_in=r_sleeve_in,
                                           skin=skin_layers)
             Vr, Tr = _tile_cells(Vcr, Tcr, _span_r, _n_poles // _ns)
+            _rotor_cell = (_span_r, _n_poles // _ns)
             log.info("geo tile: stator %d x pair-cell(%dtri) = %dtri, rotor "
                      "%d x cell(%dtri) = %dtri (1/%d)", _n_pairs // _ns,
                      len(Tc), len(Ts), _n_poles // _ns, len(Tcr), len(Tr), _ns)
@@ -2989,6 +3025,7 @@ def geo_mesh_halves(p: Dict, polys: Dict, outer_air_factor: float = 1.2,
                 raise
             log.warning("geo tile failed (%s) — whole-wedge fallback", _te)
             Vs = None
+            _rotor_cell = None
     if Vs is None:
         if _ns > 1:                                    # 1/N wedge
             span = 2.0 * math.pi / _ns
@@ -3056,7 +3093,7 @@ def geo_mesh_halves(p: Dict, polys: Dict, outer_air_factor: float = 1.2,
     Vr, Tr = _prune(Vr, Tr)
 
     tags_s = _tag_stator(Vs, Ts, polys, r_out_iron)
-    tags_r = _tag_rotor(Vr, Tr, polys, r_sh)
+    tags_r = _tag_rotor(Vr, Tr, polys, r_sh, cell=_rotor_cell)
 
     mesh_s = MeshTri(np.ascontiguousarray(Vs.T) * 1e-3, np.ascontiguousarray(Ts.T))
     mesh_r = MeshTri(np.ascontiguousarray(Vr.T) * 1e-3, np.ascontiguousarray(Tr.T))

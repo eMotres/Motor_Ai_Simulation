@@ -4,7 +4,7 @@ import { xhrPost, type XhrUploadOptions } from '../../lib/uploadXhr';
 import { errorInfo, productionDocumentsZipPath, supersededPrompt, productionProcessDocumentFilename, productionProcessDocumentPath, productionZipFilename, safeFileName, unwrapList } from './helpers';
 import type {
   AssemblyProcessView, AssemblyStep, AssemblyTree, Bilingual, BomImportPlan, BomRow, CostRow, CostsData, CertStatus, DocumentRec, ExtraCost, Member, MemberRole, Part, PartFiles, ProcessSection, Production, Proposal, Revision, RevisionPreview, SupersedePair,
-  ProductionAccess, CategoriesData, NestingSettings, OrderDetail, OrderSummary, SupplierForm, SupplierRec, InvoiceEdit, InvoiceAssistReport, InvoiceUndoResult, InvoiceProposal, InvoiceProposalSummary, Thread, TranslationRef, Lang, ProcurementData, ProcurementLine, ScheduleData, ScheduleBaseline, TimelineData, ApplyToBom, PriceSuggestion } from './types';
+  ProductionAccess, CategoriesData, NestingSettings, OrderDetail, OrderSummary, SupplierForm, SupplierRec, InvoiceEdit, InvoiceAssistReport, InvoiceUndoResult, InvoiceProposal, InvoiceProposalSummary, Thread, TranslationRef, Lang, ProcurementData, ProcurementLine, ScheduleData, ScheduleBaseline, TimelineData, ApplyToBom, PriceSuggestion, OrderSendPreview, OrderSendRecord } from './types';
 
 const API = (import.meta.env.VITE_API_URL ?? 'http://localhost:8001') as string;
 
@@ -346,6 +346,9 @@ export const productionApi = {
     call<OrderDetail>('POST', `${base(die, config)}/orders/${enc(id)}/paid`, body),
   receiveOrder: (die: string, config: string, id: string, body: { part_id: string; qty: number; date?: string; note?: string }) =>
     call<OrderDetail>('POST', `${base(die, config)}/orders/${enc(id)}/receive`, body),
+  orderSendPreview: (die: string, config: string, id: string) => call<OrderSendPreview>('GET', `${base(die, config)}/orders/${enc(id)}/send/preview`),
+  sendOrderMail: (die: string, config: string, id: string, body: { cc: string[]; subject: string; body: string; confirm_resend?: boolean }) =>
+    call<OrderSendRecord>('POST', `${base(die, config)}/orders/${enc(id)}/send`, body),
   attachToOrder: (die: string, config: string, id: string, file: File, kind: 'invoice' | 'payment_proof' | 'other') => {
     const f = new FormData();
     f.append('file', file, file.name);

@@ -619,3 +619,14 @@ export interface OrderDetail extends Omit<OrderSummary, 'lines' | 'pieces' | 'ca
   lines: OrderLine[]; notes: string; attachments: OrderAttachment[]; history: Array<{ status: string; at: string; by: string; reason?: string }>;
   payment_reference?: string; payment_proof?: string | null; cancelled_at?: string; totals?: Record<string, number>;
   nesting?: NestingState | null; nesting_settings?: NestingSettings }
+
+/** What "Send to supplier" would send (``GET /orders/{id}/send/preview``): nothing has left yet. */
+export interface OrderSendPreview {
+  to: string | null; cc: string[]; reply_to: string; subject: string; body: string;
+  files: Array<{ name: string; bytes: number; kind: 'order_sheet' | 'package'; sha256?: string; contains?: string[] }>;
+  mode: 'attachment' | 'link' | 'none'; limit_bytes: number; link_days: number;
+  prices: { included: boolean; line_en: string; line_zh: string };
+  previous_sends: Array<{ at: string; by: string; to: string; result: string; sha256: string | null; mode: string }>;
+  disabled: string[]; can_send: boolean;
+}
+export interface OrderSendRecord { at: string; by: string; to: string; cc: string[]; subject: string; mode: string; result: 'sent' | 'failed' | 'not_configured'; sha256: string | null; files: string[] }

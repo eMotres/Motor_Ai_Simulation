@@ -16,6 +16,7 @@ import UndoIcon from '@mui/icons-material/Undo';
 import HelpTip from '../../../components/common/HelpTip';
 import { todayLocal } from '../../../lib/today';
 import NestingPreview from './NestingPreview';
+import OrderSendDialog from './OrderSendDialog';
 import OrderAddPicker, { type AddData } from './OrderAddPicker';
 import { initEdit, isDirty, missingParts, payload, removePart, saveProblem, summarise, totalOf, undoRemove, type EditState } from '../orderEdit';
 import { productionApi } from '../api';
@@ -98,6 +99,7 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
   const [recv, setRecv] = useState<Record<string, string>>({});
   const [dialog, setDialog] = useState<null | 'ordered' | 'paid' | 'cancel' | 'revert'>(null);
   const [day, setDay] = useState(() => todayLocal());          // "when it happened" dates open on today's local day (editable)
+  const [sendOpen, setSendOpen] = useState(false);
   const [priceReason, setPriceReason] = useState('');                 // why a PLACED order's price changes (recorded in the price history)
   const [applyPlan, setApplyPlan] = useState<ApplyToBom | null>(null);   // the dry run of *Apply prices to the BOM*, shown before it is written
   const [recvDay, setRecvDay] = useState(() => todayLocal());     // the day of a receipt
@@ -173,6 +175,9 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
         <Button size="small" variant="outlined" sx={btn} data-testid="order-open-bom" onClick={() => onShowInBom(order.lines.map((l) => l.part_id))}>{t('orders.openInBom')}</Button>
         <Button size="small" variant="outlined" sx={btn} onClick={() => void run(() => productionApi.downloadOrderXlsx(ctx.die, ctx.config, id))}>{t('order.excel')}</Button>
         <Button size="small" variant="outlined" sx={btn} onClick={() => void run(() => productionApi.downloadOrderZip(ctx.die, ctx.config, id))}>{t('orders.zip')}</Button>
+        {writer && order.status !== 'cancelled' && (
+          <Button size="small" variant="contained" color="secondary" sx={btn} disabled={busy || dirty} data-testid="order-send" onClick={() => setSendOpen(true)}>{t('orders.send.button')}</Button>
+        )}
       </Box>
       {err && <Alert severity="error" sx={{ fontSize: 12.5 }}>{err}</Alert>}
       {order.status === 'cancelled' && <Alert severity="warning" sx={{ fontSize: 12.5 }}>{t('orders.cancelledNote', { reason: order.cancel_reason || '—' })}</Alert>}
@@ -345,6 +350,7 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
       <Box sx={{ fontSize: 11.5, color: 'var(--text-3)' }} data-testid="order-history">
         {order.history.map((h, i) => <span key={i}>{i ? ' → ' : ''}{t(`orders.status.${h.status}`, h.status)} ({h.at.slice(0, 10)}, {h.by}{h.reason ? `: ${h.reason}` : ''})</span>)}
       </Box>
+      <OrderSendDialog ctx={ctx} orderId={id} open={sendOpen} onClose={() => setSendOpen(false)} onSent={() => void run(async () => undefined)} />
       <Dialog open={applyPlan !== null} onClose={busy ? undefined : () => setApplyPlan(null)} maxWidth="sm" fullWidth data-testid="order-apply-dialog">
         <DialogTitle sx={{ fontSize: 15 }}>{t('orders.applyBom')}</DialogTitle>
         <DialogContent sx={{ display: 'flex', flexDirection: 'column', gap: 1, pt: 1 }}>

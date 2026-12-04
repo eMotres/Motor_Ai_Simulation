@@ -1183,7 +1183,8 @@
       "draft": "草稿",
       "ordered": "已下单",
       "paid": "已付款",
-      "cancelled": "已取消"
+      "cancelled": "已取消",
+      "sent_to_supplier": "已发送给供应商"
     },
     "col": {
       "number": "订单",
@@ -1288,7 +1289,41 @@
     "remove": "删除",
     "removeLine": "删除 {name}",
     "new": "新",
-    "unsavedLeave": "此订单有未保存的更改。不保存就离开吗?"
+    "unsavedLeave": "此订单有未保存的更改。不保存就离开吗?",
+    "send": {
+      "button": "发送给供应商",
+      "title": "将订单发送给供应商",
+      "to": "收件人",
+      "cc": "抄送（可编辑）",
+      "replyTo": "回复至",
+      "subject": "主题",
+      "body": "正文（可编辑）",
+      "files": "附件",
+      "filesLink": "文件",
+      "asLink": "以下载链接发送，{days} 天内有效，无需登录",
+      "contains": "资料包含 {count} 个文件（图纸、模型、切割文件；仅当前版本）。",
+      "pricesNo": "不含价格：订单表和资料包只含文件和数量。",
+      "pricesYes": "资料包含价格。",
+      "modeAttach": "资料包作为附件发送（不超过 {limit}）。",
+      "modeLink": "资料包超过 {limit}：邮件附下载链接，不附文件。",
+      "previous": "已于 {at} 由 {by} 发送给 {to}。",
+      "confirmAgain": "再次点击按钮以重新发送。",
+      "send": "发送",
+      "sendAgain": "再次发送",
+      "result": {
+        "sent": "已发送给 {to}。",
+        "failed": "邮件发送失败，{to} 未收到。",
+        "not_configured": "此服务器无法发送邮件，未发送任何内容。"
+      },
+      "disabled": {
+        "no_supplier": "订单尚未选择供应商。",
+        "no_supplier_email": "供应商记录没有电子邮件地址，请在通讯录中补充。",
+        "cancelled": "订单已取消。",
+        "no_lines": "订单没有明细行。",
+        "not_configured": "此服务器无法发送邮件。"
+      },
+      "close": "关闭"
+    }
   },
   "rights": {
     "title": "订单与价格",

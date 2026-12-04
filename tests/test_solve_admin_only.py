@@ -205,6 +205,7 @@ REVIEWED_NOT_A_SOLVE = {
     "GET /api/model3d/{die}/{config}/simplified.json": "stored 3-D model files and listings (NDA rules apply)",
     "GET /api/model3d/{die}/{config}/simplified.step": "stored 3-D model files and listings (NDA rules apply)",
     "GET /api/model3d/{die}/{config}/simplified_view.glb": "stored 3-D model files and listings (NDA rules apply)",
+    "GET /api/model3d/{die}/{config}/changes.json": "the stored change list between two versions of the 3-D model (a JSON file written at install time; same gate as the full model)",
     "GET /api/motor-view/{die}/{cfg}": "reads the stored results of a motor",
     "GET /api/motor-view/{die}/{cfg}/{duty}/field/{kind}": "reads the stored results of a motor",
     "GET /api/nodes": "compute-node management or the node agent's own bearer (job submit is a solve route)",

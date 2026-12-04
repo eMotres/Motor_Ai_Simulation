@@ -1,0 +1,143 @@
+"""Send an order with its documents to the manufacturer by e-mail (owner 2026-12-04): the preview shows exactly what would go, Send is disabled with a reason,
+the package is attached or (over the limit) linked, the send is recorded with the order, and nothing leaves a server without SMTP.  A fake mailer replaces SEND: no real
+mail, generic addresses only."""
+from __future__ import annotations
+
+import hashlib
+import json
+import time
+
+import pytest
+
+from motor_ai_sim import auth_email
+from motor_ai_sim.production import order_send as OS, store
+from tests.test_production_order import CONFIG, DIE, URL, env, order, part, put_file  # noqa: F401
+from tests.test_production_access import ADMIN, OEM_NDA, prod_env  # noqa: F401
+
+TO = "orders@maker.example"
+
+
+class FakeMail:
+    def __init__(self, result="sent"):
+        self.msgs, self.result = [], result
+
+    def __call__(self, msg):
+        self.msgs.append(msg)
+        return self.result
+
+
+@pytest.fixture()
+def smtp(monkeypatch):
+    mail = FakeMail()
+    monkeypatch.setattr(auth_email, "smtp_configured", lambda: True)
+    monkeypatch.setattr(OS, "SEND", mail)
+    return mail
+
+
+def _draft(env, ids=("pt_shaft", "pt_cover"), email=TO):
+    from motor_ai_sim.directory import service
+    if email:
+        service.update_company(env["supplier"], {"email": email})
+    r = order(env, list(ids))
+    assert r.status_code == 200, r.text
+    return r.json()["order"]["id"]
+
+
+def _preview(env, oid, who="engineer"):
+    return env["client"].get(f"{URL}/orders/{oid}/send/preview", headers=env[who])
+
+
+def _send(env, oid, who="engineer", **body):
+    return env["client"].post(f"{URL}/orders/{oid}/send", headers=env[who], json=body)
+
+
+def test_the_preview_shows_what_would_go_and_sends_nothing(env, smtp):
+    oid = _draft(env)
+    p = _preview(env, oid).json()
+    assert p["to"] == TO and p["can_send"] is True and p["disabled"] == []
+    assert p["reply_to"] in p["cc"] and p["subject"].endswith("- 10 motors") and DIE in p["subject"] and CONFIG in p["subject"]
+    assert [f["kind"] for f in p["files"]] == ["order_sheet", "package"] and all(f["bytes"] > 0 for f in p["files"])
+    assert p["files"][1]["sha256"] and any(name.endswith(".pdf") for name in p["files"][1]["contains"])
+    assert p["mode"] == "attachment" and p["prices"]["included"] is False and "No prices" in p["prices"]["line_en"] and p["prices"]["line_zh"]
+    assert "Rotor shaft" in p["body"] and "转子轴" in p["body"] and p["previous_sends"] == []         # English and Chinese, the lines with quantities
+    assert smtp.msgs == []                                                                           # a preview never sends
+
+
+def test_send_is_disabled_with_a_reason_without_an_address_without_smtp_and_for_a_cancelled_order(env, monkeypatch):
+    no_mail = _draft(env, email=None)
+    monkeypatch.setattr(auth_email, "smtp_configured", lambda: True)
+    assert _preview(env, no_mail).json()["disabled"] == ["no_supplier_email"]
+    monkeypatch.setattr(auth_email, "smtp_configured", lambda: False)
+    with_mail = _draft(env, ids=("pt_bolt",))
+    assert _preview(env, with_mail).json()["disabled"] == ["not_configured"]
+    mail = FakeMail()
+    monkeypatch.setattr(OS, "SEND", mail)
+    r = _send(env, with_mail)
+    assert r.status_code == 422 and r.json()["detail"]["code"] == "cannot_send" and mail.msgs == []      # no SMTP: nothing is handed to the mailer
+
+
+def test_the_package_is_attached_under_the_limit_and_the_send_is_recorded_with_the_order(env, smtp):
+    oid = _draft(env)
+    r = _send(env, oid, cc=["boss@maker.example", "not an address"], subject="My subject", body="My own text")
+    assert r.status_code == 200, r.text
+    rec = r.json()
+    assert rec["result"] == "sent" and rec["mode"] == "attachment" and rec["to"] == TO and rec["subject"] == "My subject" and rec["body"] == "My own text"
+    assert rec["cc"] == ["boss@maker.example"] and rec["sha256"] and rec["files"][0].endswith(".xlsx")
+    msg = smtp.msgs[0]
+    assert msg["To"] == TO and msg["Cc"] == "boss@maker.example" and msg["Reply-To"] == rec["by"] and msg["Subject"] == "My subject"
+    names = [part_.get_filename() for part_ in msg.iter_attachments()]
+    assert names[0].endswith(".xlsx") and names[1].endswith("_package.zip")
+    zip_bytes = [part_ for part_ in msg.iter_attachments()][1].get_content()
+    assert hashlib.sha256(zip_bytes).hexdigest() == rec["sha256"]                                       # the attachment is the package the record names
+    o = next(x for x in store.load_file(DIE, CONFIG, "orders.json")["orders"] if x["id"] == oid)
+    assert o["status"] == "draft" and o["sends"][0]["body"] == "My own text"                             # the state does not change by itself; the text is kept
+    assert o["history"][-1]["status"] == "sent_to_supplier" and o["history"][-1]["to"] == TO and o["history"][-1]["result"] == "sent" and o["history"][-1]["sha256"] == rec["sha256"]
+
+
+def test_sending_twice_asks_to_confirm_and_shows_the_previous_send(env, smtp):
+    oid = _draft(env)
+    assert _send(env, oid).status_code == 200
+    again = _send(env, oid)
+    assert again.status_code == 409 and again.json()["detail"]["code"] == "already_sent" and len(smtp.msgs) == 1
+    assert len(_preview(env, oid).json()["previous_sends"]) == 1
+    assert _send(env, oid, confirm_resend=True).status_code == 200 and len(smtp.msgs) == 2
+
+
+def test_over_the_limit_the_mail_carries_a_link_to_the_same_zip_that_expires_and_is_logged(env, smtp, monkeypatch):
+    monkeypatch.setattr(OS, "ATTACH_MAX_BYTES", 100)
+    oid = _draft(env)
+    assert _preview(env, oid).json()["mode"] == "link"
+    rec = _send(env, oid).json()
+    assert rec["mode"] == "link" and rec["link_expires"]
+    msg = smtp.msgs[0]
+    assert [p_.get_filename() for p_ in msg.iter_attachments()] == [rec["files"][0]]                  # the order sheet only
+    body = msg.get_body().get_content()
+    token = body.split("/api/order-links/")[1].split()[0].strip()
+    got = env["client"].get(f"/api/order-links/{token}")                                                # no login header
+    assert got.status_code == 200 and hashlib.sha256(got.content).hexdigest() == rec["sha256"]
+    meta_path = next(store.path_for(DIE, CONFIG).glob("order_links/*.json"))
+    assert len(json.loads(meta_path.read_text())["downloads"]) == 1                                     # logged
+    assert env["client"].get("/api/order-links/" + "x" * 43).status_code == 404
+    meta = json.loads(meta_path.read_text())
+    meta["expires"] = time.time() - 1
+    meta_path.write_text(json.dumps(meta))
+    assert env["client"].get(f"/api/order-links/{token}").status_code == 404                           # expired
+    assert not list(store.path_for(DIE, CONFIG).glob("order_links/*.zip"))                              # and the copy is removed
+
+
+def test_only_who_may_place_the_order_can_preview_or_send(env, smtp):
+    oid = _draft(env)
+    for who in ("oem_nda", "non_member"):
+        assert _preview(env, oid, who).status_code in (403, 404)
+        assert _send(env, oid, who).status_code in (403, 404)
+    assert smtp.msgs == []
+
+
+def test_a_failed_send_is_recorded_as_failed(env, monkeypatch):
+    monkeypatch.setattr(auth_email, "smtp_configured", lambda: True)
+    monkeypatch.setattr(OS, "SEND", FakeMail(result="failed"))
+    oid = _draft(env)
+    rec = _send(env, oid).json()
+    assert rec["result"] == "failed"
+    assert _preview(env, oid).json()["previous_sends"] == []                                            # only a real send counts as sent
+    assert _send(env, oid).status_code == 200                                                           # so a failed one may simply be repeated

@@ -20,7 +20,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
 
-from motor_ai_sim.production import access, categories, models, order as O, order_flow as F, order_nesting as NS, store
+from motor_ai_sim.production import access, categories, models, order as O, order_flow as F, order_nesting as NS, order_send as OS, store
 from motor_ai_sim.production import routes as R
 
 router = APIRouter(prefix="/api/production", tags=["production"])
@@ -414,3 +414,57 @@ async def order_nesting_run(request: Request, die: str, config: str, order_id: s
     await run_in_threadpool(NS.schedule, die, config, order_id, True)
     R._audit(R._email(user), die, config, "update", "order_nesting", order_id, {"run": True})
     return F.public(die, config, O.get_order(die, config, order_id), access.can_see_order_prices(user, production))
+
+
+# ── send the order to the manufacturer by e-mail (owner 2026-12-04; production/order_send.py) ─────────────────────────────────────────────
+
+@router.get("/{die}/{config}/orders/{order_id}/send/preview")
+async def order_send_preview(request: Request, die: str, config: str, order_id: str):
+    """What Send would send, exactly: To, CC, Reply-To, subject, body, the files with their sizes, prices yes / no, attachment or link, the earlier sends, and why Send is
+    disabled.  Nothing is sent.  Only who may place the order."""
+    user, production = _writer(request, die, config)
+    found = O.get_order(die, config, order_id)
+    if found is None:
+        raise HTTPException(status_code=404, detail="Order not found")
+    try:
+        return await run_in_threadpool(OS.preview, die, config, found, user, production)
+    except O.OrderError as exc:
+        raise _fail(exc)
+
+
+@router.post("/{die}/{config}/orders/{order_id}/send")
+async def order_send(request: Request, die: str, config: str, order_id: str):
+    """Send the mail the preview showed.  Body ``{"cc": [...], "subject", "body", "confirm_resend"?}`` (the person's edits).  The answer is the stored record; the order's
+    state does not change.  409 ``already_sent`` until ``confirm_resend`` is true."""
+    user, production = _writer(request, die, config)
+    found = O.get_order(die, config, order_id)
+    if found is None:
+        raise HTTPException(status_code=404, detail="Order not found")
+    body = await _json(request)
+    body = body if isinstance(body, dict) else {}
+    try:
+        record = await run_in_threadpool(OS.send, die, config, found, user, production, cc=body.get("cc"), subject=body.get("subject"), body=body.get("body"),
+                                         confirm_resend=body.get("confirm_resend") is True)
+    except OS.SendError as exc:
+        raise HTTPException(status_code=exc.status, detail={"code": exc.code, "message": str(exc)})
+    except O.OrderError as exc:
+        raise _fail(exc)
+    R._audit(R._email(user), die, config, "send", "order_mail", order_id, {"to": record["to"], "cc": record["cc"], "result": record["result"], "sha256": record["sha256"],
+                                                                         "mode": record["mode"], "files": record["files"]})
+    R._touch(die, config)
+    return record
+
+
+link_router = APIRouter(prefix="/api/order-links", tags=["production"])
+
+
+@link_router.get("/{token}")
+async def order_link_download(request: Request, token: str):
+    """The package of a sent order for the supplier: no login, an unguessable token, 14 days, every download logged.  Anything else is a plain 404."""
+    found = OS.find_link(token)
+    opened = OS.open_link(found[0], found[1], token, request.client.host if request.client else "") if found else None
+    if opened is None:
+        raise HTTPException(status_code=404, detail="This link is not valid (any more).")
+    R._audit("supplier-link", found[0], found[1], "download", "order_link", str(opened["meta"].get("order_id")), {"sha256": opened["meta"].get("sha256")})
+    return Response(content=opened["path"].read_bytes(), media_type="application/zip", headers={
+        "Content-Disposition": "attachment; filename=\"%s\"" % "".join(c if c.isascii() and c.isprintable() and c not in '"\\' else "_" for c in opened["name"]), "Cache-Control": "no-store"})

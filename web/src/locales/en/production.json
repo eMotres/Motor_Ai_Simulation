@@ -1183,7 +1183,8 @@
       "draft": "Draft",
       "ordered": "Ordered",
       "paid": "Paid",
-      "cancelled": "Cancelled"
+      "cancelled": "Cancelled",
+      "sent_to_supplier": "Sent to supplier"
     },
     "col": {
       "number": "Order",
@@ -1288,7 +1289,41 @@
     "remove": "Remove",
     "removeLine": "Remove {name}",
     "new": "new",
-    "unsavedLeave": "This order has unsaved changes. Leave without saving them?"
+    "unsavedLeave": "This order has unsaved changes. Leave without saving them?",
+    "send": {
+      "button": "Send to supplier",
+      "title": "Send the order to the supplier",
+      "to": "To",
+      "cc": "CC (editable)",
+      "replyTo": "Reply-To",
+      "subject": "Subject",
+      "body": "Text (editable)",
+      "files": "Attached files",
+      "filesLink": "Files",
+      "asLink": "sent as a download link, valid {days} days, no login",
+      "contains": "The package holds {count} files (drawings, models, cutting files; current revision only).",
+      "pricesNo": "No prices: the order sheet and the package carry files and quantities only.",
+      "pricesYes": "The package carries prices.",
+      "modeAttach": "The package is attached (up to {limit}).",
+      "modeLink": "The package is over {limit}: the mail carries a download link instead of the file.",
+      "previous": "Already sent {at} by {by} to {to}.",
+      "confirmAgain": "Press the button again to send it once more.",
+      "send": "Send",
+      "sendAgain": "Send again",
+      "result": {
+        "sent": "Sent to {to}.",
+        "failed": "The mail could not be sent. Nothing reached {to}.",
+        "not_configured": "This server cannot send mail. Nothing was sent."
+      },
+      "disabled": {
+        "no_supplier": "The order has no supplier yet.",
+        "no_supplier_email": "The supplier record has no e-mail address. Add it in the Directory.",
+        "cancelled": "The order is cancelled.",
+        "no_lines": "The order has no lines.",
+        "not_configured": "This server cannot send mail."
+      },
+      "close": "Close"
+    }
   },
   "rights": {
     "title": "Orders and prices",

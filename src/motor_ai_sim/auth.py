@@ -179,7 +179,12 @@ _OWNER_QUEUE_AGENT_PATH = re.compile(
     r"^/api/owner-queue/agent/(items|items/[A-Za-z0-9_-]+|items/[A-Za-z0-9_-]+/withdraw|priority)$")
 
 
-def anonymous_allowed(path: str) -> bool:
+#: The package of a sent order (production/order_send.py): the unguessable token in the path IS the credential (14 days, every download logged).  GET only, nothing else
+#: under /api/order-links/, so a supplier without a login can open the link in a mail (owner 2026-12-05).
+_ORDER_LINK_PATH = re.compile(r"^/api/order-links/[A-Za-z0-9_-]{20,80}$")
+
+
+def anonymous_allowed(path: str, method: str = "GET") -> bool:
     """May a caller WITHOUT credentials reach `path` when the exhibit is closed?
 
     Everything outside /api passes: the SPA's own HTML/JS/CSS is served by nginx
@@ -197,6 +202,9 @@ def anonymous_allowed(path: str) -> bool:
     # owner queue agents: own oq_ bearer, checked in routes/owner_queue
     if _OWNER_QUEUE_AGENT_PATH.fullmatch(p):
         return True
+    # a sent order's package link: the token is the credential, and only a read (GET / HEAD) is let through
+    if _ORDER_LINK_PATH.fullmatch(p):
+        return str(method or "").upper() in ("GET", "HEAD")
     return any(p == pfx or p.startswith(pfx + "/") for pfx in _ANON_OK_PREFIXES)
 
 # ── SOLVE_ADMIN_ONLY — who may START a calculation? ──────────────────────────
@@ -1176,7 +1184,7 @@ class RoleGateMiddleware(BaseHTTPMiddleware):
         path = request.url.path
         is_agent_key = (path == "/api" or path.startswith("/api/")) and _is_agent_key_header(_authz)
         if request.method != "OPTIONS" and (is_agent_key or not _deploy_loopback(request)):
-            closed = not public_exhibit() and not anonymous_allowed(path)
+            closed = not public_exhibit() and not anonymous_allowed(path, request.method)
             need = required_role(request.method, path) if (AUTH_ENFORCE or is_agent_key) else None
             if is_agent_key or closed or need is not None:
                 user = resolve_user(

@@ -59,3 +59,14 @@ def test_the_existing_magnet_cards_are_untouched():
     assert {"N52UH", "N45EH", "F45SH", "F52SH"} <= names
     n = M.get_material("magnet", "N52UH")
     assert (n.Br, n.mu_rec, n.alpha_br_pct_per_k, n.max_working_temp_c) == (1.43, 1.05, -0.12, 180.0)
+
+
+def test_the_card_has_a_poisson_ratio_with_its_named_source_so_the_rotor_stress_runs():
+    c = card()
+    assert c.poisson_ratio == 0.28 and c.youngs_modulus_gpa == 150
+    import yaml
+    from pathlib import Path
+    lib = yaml.safe_load((Path(__file__).resolve().parent.parent / "config" / "materials_library.yaml").read_text(encoding="utf-8"))["magnet"]["Ferrite_F45"]
+    src = {s["id"]: s for s in lib["sources"]}
+    assert lib["prov"]["poisson_ratio"]["src"] == "sdm_ferrite" and "SDM Magnetics" in src["sdm_ferrite"]["doc"] and src["sdm_ferrite"]["url"].startswith("https://sdmmagnets.com/")
+    assert lib["prov"]["poisson_ratio"].get("verify") is True and "GENERIC" in src["sdm_ferrite"]["doc"]              # said plainly: not a grade value

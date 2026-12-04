@@ -3145,6 +3145,7 @@ magnet:
     # -- provenance: ONE named manufacturer sheet; every magnetic and mechanical number below is printed in it (read 2026-12-05) --
     sources:
       - {"id": "goudsmit_f45", "doc": "Goudsmit Magnetics, 'Goudsmit ferrite grade system' (13 pages, issue date 22-8-2025), grade F45 anisotropic (page 2 table, page 11 technical datasheet): Br min 440 mT, HcB min 318 kA/m, HcJ min 347 kA/m, (BH)max min 36.6 kJ/m3, TK(Br) -0.18 %/C (min typ), TK(HcJ) +0.20 %/C (min typ), Tmax 225 C, mu_r typ 1.1; density typ 4700-5100 kg/m3, Young's modulus typ 120-180 GPa, compressive typ 680-900 MPa, tensile typ 20-50 MPa, resistivity typ > 1e4 uOhm m, specific heat typ 500-900 J/kg K, conductivity typ 2-10 W/m K, CTE parallel typ 7-16 and perpendicular typ 7-15 1e-6/K", "url": "https://www.goudsmitmagnetics.com/uploads/pdf/ferrite_grades_available_at_goudsmit_20250822_4120.pdf", "read": "2026-12-05"}
+      - {"id": "sdm_ferrite", "doc": "SDM Magnetics Co., Ltd., 'Physical Properties of Ferrite Magnets' page, table 'Ferrite Physical Properties Chart' (page footer: Copyright 2026): Poisson's ratio 0.28, modulus of elasticity 1.8 x 10^11 Pa, density 4.9-5.1 g/cm3 - a GENERIC hard-ferrite (ceramic) magnet chart, not a grade datasheet; the same 0.28 and 1.8e11 Pa are quoted for ferrite on Eclipse Magnetics' 'Ferrite & Ceramic' datasheet (found by search, not read verbatim)", "url": "https://sdmmagnets.com/ferrite-magnets/physical-properties-of-ferrite-magnets/", "read": "2026-12-05"}
     prov:
       Br: {"type": "datasheet", "src": "goudsmit_f45", "note": "440 mT is the sheet's MINIMUM at 20 C (typical is higher: the card is conservative)"}
       Hc: {"type": "derived", "src": "goudsmit_f45", "note": "Br/(mu0*mu_rec) = 318 kA/m = the sheet's HcB min 318 kA/m: the sheet is self-consistent with mu_r 1.1"}
@@ -3163,7 +3164,8 @@ magnet:
       specific_heat: {"type": "datasheet", "src": "goudsmit_f45", "note": "typ 500-900 J/kg K: 700 is the midpoint of the printed range", "verify": true}
       cte_ppm_k_1: {"type": "datasheet", "src": "goudsmit_f45", "note": "parallel to the magnetisation, typ 7-16: 11.5 is the midpoint", "verify": true}
       cte_ppm_k_2: {"type": "datasheet", "src": "goudsmit_f45", "note": "perpendicular, typ 7-15: 11 is the midpoint", "verify": true}
-    source_note: "Sintered hard ferrite (SrFe12O19), anisotropic, rare-earth free. ONE manufacturer sheet (Goudsmit F45, 22-8-2025). Y35 (Chinese GB class) was not found with a published demagnetisation datasheet; F45 is the common high-HcJ grade of that sheet and the one whose printed Br, HcB and mu_r agree with each other. The sheet's values are MINIMA at 20 C. The sheet gives no Poisson ratio: the field is left out, not guessed."
+      poisson_ratio: {"type": "datasheet", "src": "sdm_ferrite", "note": "0.28: the printed value of a GENERIC hard-ferrite chart (the Goudsmit sheet has none); not a grade-specific measurement", "verify": true}
+    source_note: "Sintered hard ferrite (SrFe12O19), anisotropic, rare-earth free. ONE manufacturer sheet (Goudsmit F45, 22-8-2025). Y35 (Chinese GB class) was not found with a published demagnetisation datasheet; F45 is the common high-HcJ grade of that sheet and the one whose printed Br, HcB and mu_r agree with each other. The sheet's values are MINIMA at 20 C. The Goudsmit sheet gives no Poisson ratio: 0.28 is the printed value of a generic hard-ferrite chart (SDM Magnetics, see sources)."
     description: "Sintered hard ferrite F45 (Goudsmit grade system, anisotropic, Tmax 225 C) - 20 C card.  COLD IS THE DEMAGNETISATION-CRITICAL POINT: HcJ has a POSITIVE temperature coefficient (+0.20 %/K), so the knee moves toward the operating point as the magnet cools (-40 C: HcJ 305 kA/m while Br rises to 0.49 T)."
     # Opt-in card (owner 2026-12-04, rare-earth-free traction project): nothing existing uses it.  Quoted at 20 C like every card; the magnet
     # temperature is a Simulation input (-60 C and up are accepted) and the card is DERIVED there: Br(T) = Br (1 - 0.0018 dT), HcJ(T) = HcJ (1 + 0.0020 dT).
@@ -3182,6 +3184,7 @@ magnet:
     sigma: 100   # S/m  upper bound from rho > 1e4 uOhm m
     density: 4900
     youngs_modulus_gpa: 150
+    poisson_ratio: 0.28   # generic hard-ferrite chart (SDM Magnetics), see prov
     cte_ppm_k_1: 11.5
     cte_ppm_k_2: 11.0
     tensile_strength_mpa: 20

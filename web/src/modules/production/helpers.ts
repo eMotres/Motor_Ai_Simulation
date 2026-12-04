@@ -1266,3 +1266,14 @@ export function groupBomRows<R extends { part_id: string }>(rows: R[], categoryO
   });
   return BOM_GROUP_ORDER.filter((id) => by.has(id)).map((id) => ({ id, items: by.get(id)! }));
 }
+
+/** How a part's file link is labelled next to the drawing (owner 2026-12-04: one current file per kind): the key of ``parts.fileKind.*`` from the file's name kind
+ *  and extension - ``nesting`` / ``flat`` / ``dxf`` for a cutting file, ``preview`` for a picture, ``drawing`` for a PDF, ``model`` for a STEP. */
+export function fileKindLabelKey(name: string): 'drawing' | 'model' | 'nesting' | 'flat' | 'dxf' | 'preview' | 'other' {
+  const { ext, kind } = parseFileName(name);
+  if (ext === 'pdf') return 'drawing';
+  if (ext === 'step' || ext === 'stp') return 'model';
+  if (ext === 'dxf') return kind === 'nesting' || kind === 'flat' ? kind : 'dxf';
+  if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'].includes(ext)) return 'preview';
+  return 'other';
+}

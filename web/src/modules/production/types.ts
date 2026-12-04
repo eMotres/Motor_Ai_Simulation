@@ -51,7 +51,7 @@ export interface Production {
 }
 
 /** `stale` (set by the server on every read): archived, replaced, or not the last drawing of its kind - not shown as current */
-export interface DrawingFile { file_id: string; kind: 'pdf' | 'png'; name: string; stale?: boolean }
+export interface DrawingFile { file_id: string; kind: 'pdf' | 'png' | 'dxf'; name: string; stale?: boolean }
 
 export interface Part {
   /** chosen category id (BOM); missing = the proposal shows */

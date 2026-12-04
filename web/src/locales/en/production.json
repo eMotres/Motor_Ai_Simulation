@@ -148,7 +148,16 @@
     "linkedDocs": "Linked documents",
     "noLinkedDocs": "No linked documents.",
     "noThreads": "No discussions for this part.",
-    "openFull": "Open full screen"
+    "openFull": "Open full screen",
+    "fileKind": {
+      "drawing": "Drawing",
+      "model": "3-D model",
+      "nesting": "Nesting DXF",
+      "flat": "Flat DXF",
+      "dxf": "DXF",
+      "preview": "Preview",
+      "other": "File"
+    }
   },
   "bom": {
     "none": "No BOM rows.",

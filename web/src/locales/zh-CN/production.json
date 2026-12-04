@@ -148,7 +148,16 @@
     "linkedDocs": "关联文档",
     "noLinkedDocs": "暂无关联文档。",
     "noThreads": "暂无针对此零件的研讨。",
-    "openFull": "全屏打开"
+    "openFull": "全屏打开",
+    "fileKind": {
+      "drawing": "图纸",
+      "model": "3D 模型",
+      "nesting": "排样 DXF",
+      "flat": "展开 DXF",
+      "dxf": "DXF",
+      "preview": "预览",
+      "other": "文件"
+    }
   },
   "bom": {
     "none": "暂无物料清单行。",

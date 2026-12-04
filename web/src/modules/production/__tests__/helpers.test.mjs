@@ -877,3 +877,14 @@ t('BOM rows group by the stored category: fixed order, empty groups dropped, lis
     assert.deepEqual(g[2].items.map((x) => x.row.part_id), ['c', 'd']);                 // no category and an id that left the list read as other
     assert.deepEqual(H.groupBomRows([], () => null), []);
 });
+
+t('a part file link is labelled by the kind of the file: drawing, model, nesting / flat DXF, preview', () => {
+    const k = H.fileKindLabelKey;
+    assert.equal(k('Rotor_holder1_CILN28_200_65_drawing_revA.pdf'), 'drawing');
+    assert.equal(k('PCB_x_nesting_revA.dxf'), 'nesting');
+    assert.equal(k('PCB_x_flat_revB.DXF'), 'flat');
+    assert.equal(k('cut.dxf'), 'dxf');
+    assert.equal(k('PCB_x_nesting_revA.png'), 'preview');
+    assert.equal(k('x_3d_revA.step'), 'model');
+    assert.equal(k('notes.txt'), 'other');
+});

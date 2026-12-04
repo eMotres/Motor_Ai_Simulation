@@ -255,13 +255,71 @@ def normalize_members(raw: list) -> list:
     return _unique_members(members)
 
 
+_IMAGE_EXT = frozenset({"png", "jpg", "jpeg", "gif", "webp", "bmp"})
+_NAME_KIND = re.compile(r"_(3d|drawing|flat|nesting)(?:_(rev[A-Za-z0-9.]+))?(?:_(sheet\d+))?$")
+_KIND_EXT = {"3d": ("step", "stp"), "drawing": ("pdf",), "flat": ("dxf",), "nesting": ("dxf",)}
+
+
+def name_kind(name: Any) -> Optional[str]:
+    """The kind a file name carries in the production file-name standard ``<Part>_<Motor>_<kind>_<rev>[_sheetN].<ext>`` (``3d``, ``drawing``, ``flat``,
+    ``nesting``), or None.  (Web mirror: helpers.ts ``parseFileName``.)"""
+    m = _std(name)
+    return m.group(1) if m else None
+
+
+def _std(name: Any):
+    n = str(name or "").replace(chr(92), "/").rsplit("/", 1)[-1]
+    return _NAME_KIND.search(n.rsplit(".", 1)[0] if "." in n else n)
+
+
+def link_kind(name: Any, stored: Any = None) -> str:
+    """The kind of a part's file link, from the FILE (owner 2026-12-04): ``pdf``, ``dxf`` or ``png`` (any picture), by the extension of its name - never from what the
+    uploader picked.  A link without a name keeps its stored kind (``pdf`` or ``png``)."""
+    ext = file_ext(name)
+    if ext == "pdf" or ext == "dxf":
+        return ext
+    if ext:
+        return "png"
+    return str(stored) if str(stored) in ("pdf", "dxf") else "png"
+
+
+def file_slot(name: Any) -> Optional[str]:
+    """The place of a file among the files of one part, ONLY for a file whose name keeps the standard: the kind (``drawing`` / ``3d`` / ``flat`` / ``nesting``) with the
+    extension that kind may have, ``_preview`` added for the picture of a kind, and a ``_sheetN`` suffix making its own slot.  A part holds ONE current file per slot
+    (owner 2026-12-04).  A name outside the standard has NO slot (None): such a file is never replaced, hidden or dropped because of another one."""
+    m, ext = _std(name), file_ext(name)
+    if not m:
+        return None
+    kind, sheet = m.group(1), m.group(3)
+    if ext in _KIND_EXT[kind]:
+        slot = kind
+    elif ext in _IMAGE_EXT and kind in ("drawing", "flat", "nesting"):
+        slot = "%s_preview" % kind
+    else:
+        return None
+    return "%s_%s" % (slot, sheet) if sheet else slot
+
+
+def one_per_slot(files: Any) -> tuple:
+    """``(kept, dropped)`` of a part's file links: of every slot the LAST link stays (the newest one was added last), the others are dropped; a link with no slot
+    (a name outside the standard) always stays; the order of the kept links is the order they had."""
+    files = [f for f in files or [] if isinstance(f, dict)]
+    last: dict = {}
+    for i, f in enumerate(files):
+        slot = file_slot(f.get("name"))
+        if slot is not None:
+            last[slot] = i
+    keep = set(last.values())
+    return [f for i, f in enumerate(files) if file_slot(f.get("name")) is None or i in keep], [f for i, f in enumerate(files) if file_slot(f.get("name")) is not None and i not in keep]
+
+
 def normalize_part(raw: dict, part_id: Optional[str] = None) -> dict:
     if not isinstance(raw, dict):
         raw = {}
     drawing_files = raw.get("drawing_files") or []
     drawing_files = [{
         "file_id": str(df.get("file_id") or ""),
-        "kind": "pdf" if str(df.get("kind")) == "pdf" else "png",
+        "kind": link_kind(df.get("name"), df.get("kind")),
         "name": str(df.get("name") or ""),
     } for df in drawing_files if isinstance(df, dict) and df.get("file_id")]
     optional_step = raw.get("optional_step")
@@ -987,6 +1045,23 @@ def replacement_file(part_id: Any, docs: Any, kind: str, include_internal: bool 
     return hits[-1] if hits else None        # a factory-visible file before an internal one (editors and the factory name the same file), then the newest
 
 
+def _newest_per_slot(files: list, docs: Any) -> list:
+    """The part as every page reads it shows ONE current file per standard slot (owner 2026-12-04): of several current links of one slot a link is hidden only when
+    its document was uploaded EARLIER than the document of another link of that slot.  A link with no slot (a name outside the standard) or with no document row is
+    never hidden; stale links stay (editors see them flagged)."""
+    when = {str(d.get("file_id")): str(d.get("uploaded_at") or "") for d in (docs or []) if isinstance(d, dict) and d.get("file_id")}
+    newest: dict = {}
+    for f in files:
+        slot = file_slot(f.get("name"))
+        t = when.get(str(f.get("file_id")), "")
+        if slot is not None and not f.get("stale") and t and t > newest.get(slot, ""):
+            newest[slot] = t
+    def hidden(f):
+        slot, t = file_slot(f.get("name")), when.get(str(f.get("file_id")), "")
+        return slot is not None and not f.get("stale") and bool(t) and t < newest.get(slot, "")
+    return [f for f in files if not hidden(f)]
+
+
 def resolve_part_files(part: dict, docs: Any, stale: set, include_internal: bool = True) -> dict:
     """The part as the pages read it: ``mark_stale_files`` plus, where the part's OWN link to a drawing file or to its model is missing or stale, the current
     document of the part with the same extension (``replacement_file``) as an entry marked ``from_document``.  A stale ``drawing_files`` entry of any kind
@@ -1004,7 +1079,8 @@ def resolve_part_files(part: dict, docs: Any, stale: set, include_internal: bool
             files.append({"file_id": str(d["file_id"]), "kind": f.get("kind") or "png", "name": str(d.get("name") or ""), "from_document": True})
         if include_internal:
             files.append(f)                 # an editor still sees the stale link (flagged); the factory never does
-    out["drawing_files"] = files
+    out["drawing_files"] = _newest_per_slot(files, docs)
+    files = out["drawing_files"]
     if not any(f.get("kind") == "pdf" and not f.get("stale") for f in files):
         d = replacement_file(part.get("id"), docs, "pdf", include_internal)
         if d is not None and str(d["file_id"]) not in have:

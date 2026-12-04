@@ -10,6 +10,7 @@ from __future__ import annotations
 import datetime
 import hashlib
 import io
+import re
 import zipfile
 from pathlib import Path
 from typing import Any, Optional
@@ -166,6 +167,9 @@ def add_supplier(die: str, config: str, who: str, is_admin: bool, body: Any) -> 
         company = service.create_company({"legal_name": legal, "local_name": local, "country": _clean(body.get("country"))[:2], "address": address,
                                           "phone": _clean(body.get("phone")), "roles": [role], "notes": notes[:600]}, actor=who)
         company_id, roles, created = company["id"], [role], True
+        mail = re.fullmatch(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}", _clean(body.get("email")))
+        if mail:                                                   # the address the order mail goes to (production/order_send.py reads company.email)
+            service.update_company(company_id, {"email": mail.group(0).lower()}, actor=who)
 
         def flag(comps):
             for c in comps:

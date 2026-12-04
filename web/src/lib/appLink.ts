@@ -193,3 +193,8 @@ export function takeBareAtLoad(module: 'development' | 'production'): boolean {
   bareAtLoad[module] = false;
   return was;
 }
+
+/** Like `takeBareAtLoad`, but it does not use the flag up: a page that may be mounted more than once while the page loads (the lazy Production tab is built, dropped
+ *  and built again around sign-in) asks every time and calls `clearBareAtLoad` itself once the reader has chosen something. */
+export const peekBareAtLoad = (module: 'development' | 'production'): boolean => bareAtLoad[module];
+export const clearBareAtLoad = (module: 'development' | 'production'): void => { bareAtLoad[module] = false; };

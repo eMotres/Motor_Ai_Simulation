@@ -5,6 +5,7 @@ web/src/modules/production/api.ts.
 """
 from __future__ import annotations
 
+import copy
 import logging
 import os
 import secrets
@@ -2780,7 +2781,12 @@ def _publish_revision(die: str, config: str, user: dict, summary: dict, changes:
     """Publish a revision.  Unless ``notify`` is False (tests of the bookkeeping only) the alert goes into the Discussion at once and the
     revision waits for the members' daily digest (owner 2026-11-19); only ``urgent`` ("urgent: mail now", default off) mails every member
     now (owner 2026-11-15 rule kept for a released drawing change).  The record is stored on the revision and in the audit.
-    Marks the files it supersedes (kept, archived).  Server-side scripts and bulk tools publish through this function too."""
+    Marks the files it supersedes (kept, archived).  Server-side scripts and bulk tools publish through this function too.
+
+    ALL OR NOTHING (owner 2026-12-04, after 1.6 of a live production was half written): everything is checked first (the pairs, the change line); the files
+    are archived and the parts relinked, then the revision record and the current revision are written; if any of those writes fails, every file written so far
+    is put back and the error is raised - no revision record is left behind.  Once the record exists nothing after it can fail the call: the alert is best effort
+    (a failed alert is logged and audited, ``finish_publish`` completes it)."""
     existing = store.load_file(die, config, "revisions.json").get("revisions", [])
     number = models.next_revision_number(existing)
     _require_change_line(changes, supersedes or [])
@@ -2792,26 +2798,63 @@ def _publish_revision(die: str, config: str, user: dict, summary: dict, changes:
         "changes": changes,
         "files": files,
     })
-    store.mutate_file(die, config, "revisions.json", lambda d: d.setdefault("revisions", []).append(revision))
-    store.mutate_file(die, config, "production.json", lambda d: d.update({"current_revision": number, "updated_at": _now()}))
-    if files["superseded"]:
-        _mark_superseded(die, config, files["superseded"], number)
-    _touch(die, config)
-    _audit(_email(user), die, config, "publish_revision", "revision", number, {"revision": revision})
+    snapshots = {name: copy.deepcopy(store.load_file(die, config, name)) for name in ("documents.json", "parts.json", "production.json")}
+    try:
+        if files["superseded"]:
+            _mark_superseded(die, config, files["superseded"], number)
+        store.mutate_file(die, config, "revisions.json", lambda d: d.setdefault("revisions", []).append(revision))
+        store.mutate_file(die, config, "production.json", lambda d: d.update({"current_revision": number, "updated_at": _now()}))
+    except BaseException:
+        _roll_back_publish(die, config, number, snapshots)
+        raise
+    try:
+        _touch(die, config)
+        _audit(_email(user), die, config, "publish_revision", "revision", number, {"revision": revision})
+    except Exception as exc:                                  # noqa: BLE001 - the record exists: never fail the call now
+        logging.getLogger(__name__).warning("publish %s: touch / audit failed: %s", number, exc)
     if notify:
-        production = store.load_file(die, config, "production.json")
-        alert = revision_alert.deliver(die, config, production, revision, _email(user), urgent=urgent)
-        def attach(d):                                   # returns None: json_store would take a return value as the new file content
-            for r in d.get("revisions", []):
-                if isinstance(r, dict) and str(r.get("number")) == number:
-                    r["alert"] = alert
-
-        store.mutate_file(die, config, "revisions.json", attach)
-        _audit(_email(user), die, config, "revision_alert", "revision", number,
-               {"recipients": alert["recipients"], "subject": alert["subject"], "thread_id": alert.get("thread_id"),
-                "mode": alert.get("mode")})
-        revision = {**revision, "alert": alert}
+        try:
+            alert = _deliver_alert(die, config, number, revision, _email(user), urgent)
+            revision = {**revision, "alert": alert}
+        except Exception as exc:                              # noqa: BLE001
+            logging.getLogger(__name__).warning("publish %s: alert failed: %s", number, exc)
     return revision
+
+
+def _deliver_alert(die: str, config: str, number: str, revision: dict, author: str, urgent: bool) -> dict:
+    """The standard alert of a published revision: the Discussion line, the digest (or the urgent mail), the record on the revision and its audit entry."""
+    production = store.load_file(die, config, "production.json")
+    alert = revision_alert.deliver(die, config, production, revision, author, urgent=urgent)
+
+    def attach(d):                                   # returns None: json_store would take a return value as the new file content
+        for r in d.get("revisions", []):
+            if isinstance(r, dict) and str(r.get("number")) == number:
+                r["alert"] = alert
+
+    store.mutate_file(die, config, "revisions.json", attach)
+    _audit(author, die, config, "revision_alert", "revision", number,
+           {"recipients": alert["recipients"], "subject": alert["subject"], "thread_id": alert.get("thread_id"), "mode": alert.get("mode")})
+    return alert
+
+
+def _roll_back_publish(die: str, config: str, number: str, snapshots: dict) -> None:
+    """Put the files of a failed publish back: the documents and parts as they were, the revision record taken out, the current revision as before.  Best effort per
+    file (a failure here is logged, the original error is the one raised)."""
+    log = logging.getLogger(__name__)
+
+    def drop_record(d):
+        d["revisions"] = [r for r in d.get("revisions", []) if not (isinstance(r, dict) and str(r.get("number")) == number)]
+
+    try:
+        store.mutate_file(die, config, "revisions.json", drop_record)
+    except Exception as exc:                                  # noqa: BLE001
+        log.error("rollback of %s: revision record: %s", number, exc)
+    with store.revision_scope(die, config), store.relink_scope(die, config):
+        for name in ("documents.json", "parts.json", "production.json"):
+            try:
+                store.save_file(die, config, name, snapshots[name])
+            except Exception as exc:                          # noqa: BLE001
+                log.error("rollback of %s: %s: %s", number, name, exc)
 
 
 def _mark_superseded(die: str, config: str, rows: list, number: str) -> None:
@@ -2843,7 +2886,10 @@ def _mark_superseded(die: str, config: str, rows: list, number: str) -> None:
         store.mutate_file(die, config, "documents.json", mark)
         repl = {str(r["file_id"]): {"file_id": str(r["replaced_by"]["file_id"]), "name": r["replaced_by"].get("name")} for r in rows if r.get("file_id") and r.get("replaced_by")}
         if repl and (store.load_file(die, config, "parts.json") or {}).get("parts"):   # no part keeps linking a file this revision supersedes (document pairs as well as a part's own file)
-            store.mutate_file(die, config, "parts.json", lambda d: superseded_links.swap(d, repl) and None)
+            def swap_links(d):
+                superseded_links.swap(d, repl)               # returns None: a returned value (even an empty list) would become the new content of parts.json
+
+            store.mutate_file(die, config, "parts.json", swap_links)
 
 
 def _publish_revision_from_proposal(die: str, config: str, user: dict, proposal: dict) -> str:

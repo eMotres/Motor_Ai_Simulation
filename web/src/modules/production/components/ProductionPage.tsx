@@ -31,7 +31,7 @@ import { pageAddress } from '../pageAddress';
 import OrdersPanel from './OrdersPanel';
 import OrderRightsCard from './OrderRightsCard';
 import { isProductionLinkPath, parseProductionLink, type ProductionLink } from '../../../lib/productionLink';
-import { isAppLinkPath, parseAppLink } from '../../../lib/appLink';
+import { isAppLinkPath, parseAppLink, takeBareAtLoad } from '../../../lib/appLink';
 import { useHistoryLevel } from '../../../lib/historyLevels';
 import { useUIStore } from '../../../stores/uiStore';
 import DigestSettings from '../../../components/digest/DigestSettings';
@@ -317,6 +317,7 @@ export const ProductionTab: React.FC = () => {
   const [sel, setSelState] = useState<{ die: string; config: string } | null>(() => {
     if (entry) return { die: entry.die, config: entry.config };
     if (appEntry) return { die: appEntry.die, config: appEntry.config };
+    if (takeBareAtLoad('production')) return null;                   // the address was /production: the list shows (the URL wins, owner 2026-12-04)
     const v = readStore<{ die?: unknown; config?: unknown }>(LAST_KEY);
     return v && typeof v.die === 'string' && typeof v.config === 'string' ? { die: v.die, config: v.config } : null;
   });

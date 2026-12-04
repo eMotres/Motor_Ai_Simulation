@@ -60,7 +60,7 @@ import { useModulePanels } from './modules/moduleTabs';
 import { useTranslation } from 'react-i18next';
 import { useApiReady } from './contexts/AuthContext';
 import { parseAdminLink } from './lib/adminLink';
-import { parseAppLink } from './lib/appLink';
+import { bareModule, parseAppLink } from './lib/appLink';
 import { computeHintApplies, developmentVisible, gateOpen, hasSimulationUI, isStandardUser, landingTabForUser, productionVisible, tabAllowed, TAB_GATES } from './lib/accessUi';
 import { barEntries, isSimulationTab, barValue, simulationsTarget, SIMULATIONS_BAR_ID, SIMULATION_TAB_IDS } from './lib/simulationsMenu';
 import { oneOf } from './lib/viewMemory';
@@ -328,6 +328,18 @@ function App() {
   }, [authResolved, signedIn, producer, developmentAllowed, setActiveTab]);
   // The owner's daily report links to Admin sections (/?tab=admin&section=digests&draft=...): open the Admin tab once the account is
   // known to be an admin; AdminPanel reads the section and DigestsSection the draft from the address bar.
+  // A bare /projects or /production in the address bar names its module: the URL beats the restored last tab (owner 2026-12-04); the module shows its list
+  // (DevelopmentPage and ProductionTab read the same address and skip their remembered project / production)
+  const bareRoute = useRef(bareModule(window.location.pathname, window.location.search));
+  useEffect(() => {
+    const m = bareRoute.current;
+    if (!m || !authResolved || !signedIn) return;
+    if (m === 'production' ? !producer : !developmentAllowed) return;
+    bareRoute.current = null;
+    deepLinkApplied.current = true;
+    setActiveTab(m as never);
+    try { window.history.replaceState(window.history.state, '', '/'); } catch { /* no history */ }       // used up, like a deep link: a later reload restores as usual
+  }, [authResolved, signedIn, producer, developmentAllowed, setActiveTab]);
   const adminLink = useRef(parseAdminLink(window.location.search));
   useEffect(() => {
     if (!adminLink.current || !authResolved || !signedIn || !isAdmin) return;

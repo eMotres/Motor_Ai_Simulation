@@ -173,3 +173,23 @@ export function addressAfterSignIn(currentPathname: string, currentSearch: strin
   if (parseAppLink(currentPathname, currentSearch)) return null;     // the link is still in the bar: nothing to restore
   return safeReturnTarget(remembered);
 }
+
+/** The module a BARE module address names (owner 2026-12-04: "the URL wins"): `/projects` and `/production` (also `/zh-cn/projects`, a trailing slash) with nothing after
+ *  them.  Such an address shows that module's LIST: the restored last place (the open tab, the open project, the open production) applies only to the bare root `/`.
+ *  `/projects?new=spec` is a link of its own (see `parseAppLink`) and is not bare.  A longer path (`/projects/<id>`, `/production/<die>/<config>`) is a deep link. */
+export function bareModule(pathname: string, search = ''): 'development' | 'production' | null {
+  if (typeof pathname !== 'string') return null;
+  if (/^(\/zh-cn)?\/projects\/?$/i.test(pathname)) return new URLSearchParams(search).get('new') === 'spec' ? null : 'development';
+  if (/^\/production\/?$/i.test(pathname)) return 'production';
+  return null;
+}
+
+/** The bare module address this page load was opened with, read once when the page starts (the address bar is reset to `/` after it is used).  A module's own
+ *  restore of "where I was" asks `takeBareAtLoad(module)` first: true once when the load named that module's list, so the list shows and nothing is restored. */
+const bareAtLoad: { development: boolean; production: boolean } = { development: false, production: false };
+try { const m = typeof window !== 'undefined' ? bareModule(window.location.pathname, window.location.search) : null; if (m) bareAtLoad[m] = true; } catch { /* no window */ }
+export function takeBareAtLoad(module: 'development' | 'production'): boolean {
+  const was = bareAtLoad[module];
+  bareAtLoad[module] = false;
+  return was;
+}

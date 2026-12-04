@@ -79,7 +79,7 @@ import { shownStatus } from '../projectStage';
   import { audienceBlockedReason, choiceFor, fixedAudience, isInternal, reconcileChoice, replyPayload, type AudienceChoice } from '../internalMessage';
   import { MessageAudience } from './MessageAudience';
   import { developmentViewScope, parseDevelopmentView, restorableView, type DevelopmentView } from '../viewState';
-  import { appLinkPath, newProjectIntent, parseAppLink, type AppLink } from '../../../lib/appLink';
+  import { appLinkPath, newProjectIntent, parseAppLink, takeBareAtLoad, type AppLink } from '../../../lib/appLink';
   import DigestSettings from '../../../components/digest/DigestSettings';
   import { PROJECT_TYPES, projectTypeOf, setProjectType, type ProjectType } from '../projectType';
   import ControllerSpecForm from './ControllerSpecForm';
@@ -329,6 +329,7 @@ export default function DevelopmentPage() {
     const identity = user?.email;
     if (!identity || loading || selected || viewRestoredFor.current === identity) return;
     viewRestoredFor.current = identity;
+    if (takeBareAtLoad('development')) return;           // the address was /projects: the list shows, the remembered project does not open (the URL wins, owner 2026-12-04)
     let linkPending = false;
     try { linkPending = !!sessionStorage.getItem('development.openProject'); } catch { /* storage blocked */ }
     const saved = readView(developmentViewScope(identity), parseDevelopmentView);

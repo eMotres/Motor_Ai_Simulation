@@ -128,3 +128,16 @@ t('a poisoned or foreign remembered value is never followed', () => {
   assert.equal(L.takeReturnTo(blocked), null);
   assert.equal(L.takeReturnTo(null), null);
 });
+
+t('a bare /projects or /production names its module and nothing else does (the URL beats the restored place, owner 2026-12-04)', () => {
+  assert.equal(L.bareModule('/projects'), 'development');
+  assert.equal(L.bareModule('/projects/'), 'development');
+  assert.equal(L.bareModule('/zh-cn/projects'), 'development');
+  assert.equal(L.bareModule('/production'), 'production');
+  assert.equal(L.bareModule('/production/'), 'production');
+  assert.equal(L.bareModule('/projects', '?new=spec'), null);                  // that is the new-project link
+  assert.equal(L.bareModule('/'), null);                                       // the bare root is where the restored place applies
+  assert.equal(L.bareModule('/projects/my-project'), null);                    // a deep link names its own target
+  assert.equal(L.bareModule(`${PROD}/bom`), null);
+  assert.equal(L.bareModule('/production/x/y/zz'), null);
+});

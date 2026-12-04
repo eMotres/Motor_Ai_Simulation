@@ -23,7 +23,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response, StreamingResponse
 
 from motor_ai_sim import auth, model3d, users
-from motor_ai_sim.production import bom_xlsx, costs_write, store, models, access, unread, project_link, revision_alert, remarks
+from motor_ai_sim.production import bom_xlsx, costs_write, store, models, access, unread, project_link, revision_alert, remarks, superseded_links
 from motor_ai_sim.production.access import (
     require_member, require_member_with_full_view,
     require_editor, require_editor_with_full_view,
@@ -2835,21 +2835,9 @@ def _mark_superseded(die: str, config: str, rows: list, number: str) -> None:
                     doc.update({"status": "superseded", "archived_at": _now(), "superseded_by": {**r["replaced_by"], "revision": number}})
                     d.setdefault("documents", []).append(doc)
         store.mutate_file(die, config, "documents.json", mark)
-        if part_rows:
-            by_part: dict = {}
-            for r in part_rows:
-                by_part.setdefault(r["part_id"], []).append(r)
-
-            def swap(d):
-                for p in d.get("parts", []):
-                    for r in by_part.get(p.get("id") if isinstance(p, dict) else None, []):
-                        for df in p.get("drawing_files") or []:
-                            if isinstance(df, dict) and str(df.get("file_id")) == r["file_id"]:
-                                df["file_id"], df["name"] = r["replaced_by"]["file_id"], r["replaced_by"]["name"]
-                        step = p.get("optional_step")
-                        if isinstance(step, dict) and str(step.get("file_id")) == r["file_id"]:
-                            step["file_id"] = r["replaced_by"]["file_id"]
-            store.mutate_file(die, config, "parts.json", swap)
+        repl = {str(r["file_id"]): {"file_id": str(r["replaced_by"]["file_id"]), "name": r["replaced_by"].get("name")} for r in rows if r.get("file_id") and r.get("replaced_by")}
+        if repl and (store.load_file(die, config, "parts.json") or {}).get("parts"):   # no part keeps linking a file this revision supersedes (document pairs as well as a part's own file)
+            store.mutate_file(die, config, "parts.json", lambda d: superseded_links.swap(d, repl) and None)
 
 
 def _publish_revision_from_proposal(die: str, config: str, user: dict, proposal: dict) -> str:

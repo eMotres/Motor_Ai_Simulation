@@ -337,7 +337,9 @@ def _check_change(die: str, config: str, name: str, before: list, after: list) -
             if n is None:
                 raise ReleasedFileError(label, rel[mine[0]], "removed")
             if not _in_scope(die, config) and _RELINK.get() != (die, config):
-                missing = [f for f in mine if f not in _part_file_ids(n)]
+                from motor_ai_sim.production import superseded_links
+                gone = superseded_links.superseded_file_ids(die, config)            # a file a later published revision superseded may leave the part
+                missing = [f for f in mine if f not in _part_file_ids(n) and f not in gone]
                 if missing:
                     raise ReleasedFileError(label, rel[missing[0]], "replaced or removed")
 

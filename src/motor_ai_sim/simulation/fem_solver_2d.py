@@ -15035,6 +15035,9 @@ def _fem_transient_sliding_band_once(
             "loss_pct": round(100.0 * (1.0 - _kept), 3),
             "area_derated_pct": round(100.0 * float(
                 np.sum(_ar_mag[_brm < 0.999]) / _wsum), 2),
+            # the share of the magnet AREA whose Br factor fell below 0.99 (owner 2026-12-05, the Descent's demag limit): a number, not a log line
+            "area_below_099_pct": round(100.0 * float(
+                np.sum(_ar_mag[_brm < 0.99]) / _wsum), 3),
             "br_corner": _demag_corner_diag(
                 half["r"]["mesh"], _mag_idx, _brm, _ar_mag,
                 getattr(_dmst, "mags", [])),

@@ -792,7 +792,9 @@ def run_one(overrides: Dict[str, float], current_a: float, steps: int,
                                      .get("psi_pm_probe_skipped", False)),
         # Opt-in (the Sweep's "Cogging pp" on a demag-on sweep): the irreversible magnet loss of THIS
         # loaded point, % of the Br volume (solver `demag_summary.loss_pct`).  Absent otherwise.
-        **({"demag_loss_pct": (d.get("demag_summary") or {}).get("loss_pct")}
+        **({"demag_loss_pct": (d.get("demag_summary") or {}).get("loss_pct"),
+            # the share of the magnet area with Br factor < 0.99 at this eval's magnet temperature (the Descent's demag_max_pct reads it)
+            "demag_share_pct": (d.get("demag_summary") or {}).get("area_below_099_pct")}
            if report_demag_loss else {}),
         # What a no-load run REALLY solved (the solver may snap the steps); absent otherwise,
         # so every loaded point's payload is what it always was.

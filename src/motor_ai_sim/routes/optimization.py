@@ -1717,7 +1717,7 @@ def _subprocess_eval(overrides: Dict[str, float], current_a: float, steps: int,
                           else {"connection": str(connection)}),
                        # opt-in unexcited no-load eval (Sweep "Cogging pp"); absent otherwise
                        **({"no_load": True} if no_load else {}),
-                       **({"report_demag_loss": True} if report_demag_loss else {})})
+                       **({"report_demag_loss": True} if _reports_demag(report_demag_loss) else {})})
     import time as _t_eval
     # What this eval was solved WITH -- provenance for the eval log (schema 2).
     _solve_meta = {
@@ -4924,6 +4924,11 @@ class DescentRequest(BaseModel):
     sf_min: float = Field(0.0, ge=0.0, le=100.0)
     mech_rpm: float = Field(0.0, ge=0.0, le=1.0e6)
     mech_mesh_mm: float = Field(1.0, gt=0.1, le=10.0)
+    # Opt-in HARD limit on the demagnetisation (owner 2026-12-05, the ferrite traction project: a ferrite loses 16-20 % of its magnet area at
+    # load).  demag_max_pct > 0: the share of the magnet AREA whose Br factor fell below 0.99 at the eval's magnet temperature
+    # (``demag_share_pct`` of the eval) must not exceed it, else the design is infeasible like j_max / v_ll.  Needs the run's demag ON
+    # (Simulation preset / the machine's simulation.demag): refused otherwise.  0 = off (the run is exactly as before).
+    demag_max_pct: float = Field(0.0, ge=0.0, le=100.0)
     # See OptRequest.allow_new_lamination.
     allow_new_lamination: bool = False
     # Opt-in: the MTPA pre-sweep solves its angles with THIS run's eval
@@ -5027,6 +5032,8 @@ def _msum(m: Dict[str, Any]) -> Dict[str, Any]:
             if k in m} if "cogging_pp_Nm" in m else {}),
         # The rotor safety factor of an opt-in mechanics-limit run (absent otherwise).
         **({k: m.get(k) for k in ("rotor_sf", "rotor_sf_rpm", "rotor_sf_error") if k in m} if "rotor_sf" in m else {}),
+        # The demag share of the magnet area (Br factor < 0.99) of a demag-limit run (absent otherwise).
+        **({"demag_share_pct": m.get("demag_share_pct")} if "demag_share_pct" in m else {}),
     }
 
 
@@ -5077,7 +5084,8 @@ def _pt(out: Dict[str, Any], kind: str):
                                  else "preliminary"),
             # Only in a run that measures cogging (absent otherwise: the point is unchanged).
             **({"cogging_pp": r.get("cogging_pp_Nm")} if "cogging_pp_Nm" in r else {}),
-            **({"rotor_sf": r.get("rotor_sf")} if "rotor_sf" in r else {})}
+            **({"rotor_sf": r.get("rotor_sf")} if "rotor_sf" in r else {}),
+            **({"demag_share_pct": r.get("demag_share_pct")} if "demag_share_pct" in r else {})}
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -5193,9 +5201,17 @@ _HARD_LIMIT_COST = 1000.0
 _COG_LIMIT = {"max": 0.0, "steps": 0}
 # Opt-in rotor mechanics limit (same per-run-global pattern): sf_min 0 = off.
 _MECH_LIMIT = {"sf_min": 0.0, "rpm": 0.0, "mesh_mm": 1.0}
+# Opt-in demagnetisation limit (same per-run-global pattern): max_pct 0 = off.
+_DEMAG_LIMIT = {"max_pct": 0.0}
+
+
+def _reports_demag(asked: bool) -> bool:
+    """Does an eval report its demag numbers (``demag_loss_pct``, ``demag_share_pct``)?  When the caller asks, or the run carries a demag limit."""
+    return bool(asked) or float(_DEMAG_LIMIT["max_pct"]) > 0.0
 
 
 def _reset_run_limits() -> None:
+    _DEMAG_LIMIT.update(max_pct=0.0)
     _RUN_LIMITS.update(mode="", eff_min=0.0, j_max=0.0, vll_max=0.0)
     _COG_LIMIT.update(max=0.0, steps=0)
     _MECH_LIMIT.update(sf_min=0.0, rpm=0.0, mesh_mm=1.0)
@@ -5329,7 +5345,8 @@ def _limit_violation(m: Dict[str, Any]) -> float:
             + _over("J_coil_A_per_mm2", _RUN_LIMITS["j_max"], False)
             + _over("V_line_peak_V", _RUN_LIMITS["vll_max"], False)
             + _over("cogging_pp_Nm", _COG_LIMIT["max"], False)
-            + _over("rotor_sf", _MECH_LIMIT["sf_min"], True))
+            + _over("rotor_sf", _MECH_LIMIT["sf_min"], True)
+            + _over("demag_share_pct", _DEMAG_LIMIT["max_pct"], False))
 
 
 def _defined_ripple_pct(metrics: Dict[str, Any]) -> Optional[float]:
@@ -5492,7 +5509,8 @@ def _point_as_metrics(pt: Dict[str, Any]) -> Dict[str, Any]:
             "efficiency": pt.get("eff"), "T_ripple_pct": pt.get("ripple"),
             "V_peak": pt.get("v_peak"), "THD_LL_pct": pt.get("thd"),
             **({"cogging_pp_Nm": pt.get("cogging_pp")} if "cogging_pp" in pt else {}),
-            **({"rotor_sf": pt.get("rotor_sf")} if "rotor_sf" in pt else {})}
+            **({"rotor_sf": pt.get("rotor_sf")} if "rotor_sf" in pt else {}),
+            **({"demag_share_pct": pt.get("demag_share_pct")} if "demag_share_pct" in pt else {})}
 
 
 def _finalize_standard_shortlist(
@@ -6827,6 +6845,10 @@ def prepare_descent(req: DescentRequest) -> Dict[str, Any]:
             if _obj == "min_cogging" or float(req.cogging_max_nm) > 0.0 else None)
     _mech = ({"sf_min": float(req.sf_min), "rpm": float(req.mech_rpm), "mesh_mm": float(req.mech_mesh_mm)}
              if float(req.sf_min) > 0.0 else None)
+    _dmg = {"max_pct": float(req.demag_max_pct)} if float(req.demag_max_pct) > 0.0 else None
+    if _dmg and not _effective_demag(None):
+        raise HTTPException(status_code=422, detail="demag_max_pct needs the run's demagnetisation ON (the Simulation preset or simulation.demag): "
+                                                    "without it no eval reports a demag share and every design would count as broken")
     kwargs = {"iron_template": bool(getattr(req, "iron_template", True)),
                 "geo_mesh": bool(getattr(req, "geo_mesh", True)),
                 "element_order": int(getattr(req, "element_order", 2) or 2)}
@@ -6854,12 +6876,16 @@ def prepare_descent(req: DescentRequest) -> Dict[str, Any]:
     if _mech:                                                                    # absent unless asked
         init_state["mech_limit"] = dict(_mech)
         response["mech_limit"] = dict(_mech)
+    if _dmg:                                                                     # absent unless asked
+        init_state["demag_limit"] = dict(_dmg)
+        response["demag_limit"] = dict(_dmg)
     return {"var_specs": var_specs, "dropped": dropped, "worker": worker,
             "args": args, "kwargs": kwargs, "init_state": init_state,
             "ripple_pen0": _rp0, "thd_pen": (_thd_lam, _thd_max),
             "run_limits": _lim,
             **({"cogging_limit": _cog} if _cog else {}),
             **({"mech_limit": _mech} if _mech else {}),
+            **({"demag_limit": _dmg} if _dmg else {}),
             "response": response}
 
 
@@ -6875,6 +6901,7 @@ def begin_descent_state(plan: Dict[str, Any]) -> None:
     _RUN_LIMITS.update(plan.get("run_limits") or {"mode": "", "eff_min": 0.0, "j_max": 0.0, "vll_max": 0.0})
     _COG_LIMIT.update(plan.get("cogging_limit") or {"max": 0.0, "steps": 0})   # an older run's never stays
     _MECH_LIMIT.update(plan.get("mech_limit") or {"sf_min": 0.0, "rpm": 0.0, "mesh_mm": 1.0})
+    _DEMAG_LIMIT.update(plan.get("demag_limit") or {"max_pct": 0.0})
     with _descent_lock:
         _descent_external[0] = False   # this process owns the flag now
         _descent_state.update(plan["init_state"])

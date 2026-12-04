@@ -428,7 +428,12 @@ def run_descent(O, body: Dict[str, Any], *, frozen: List[str] = (),
         O._refuse_die_defining(req)
     except Exception as e:  # noqa: BLE001 - the route's 422
         raise Refused(str(getattr(e, "detail", e)))
-    plan = O.prepare_descent(req)
+    try:
+        plan = O.prepare_descent(req)
+    except Exception as e:  # noqa: BLE001 - the route's 422 (e.g. demag_max_pct without demag)
+        if getattr(e, "status_code", None) == 422:
+            raise Refused(str(getattr(e, "detail", e)))
+        raise
     if plan["dropped"]:
         raise Refused("variables the app would drop: " + "; ".join(
             f"{d['name']} ({d['reason']})" for d in plan["dropped"]))

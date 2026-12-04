@@ -2719,11 +2719,11 @@ def _revision_files(die: str, config: str, existing: list, supersedes: list, *, 
     old_docs = {r["doc_id"] for r in sup_rows if r.get("doc_id")}
     new_rows = [{"doc_id": d.get("id"), "file_id": d.get("file_id"), "name": d.get("name"), "version": models.file_version(d.get("name")),
                  "part_id": d.get("part_id")}
-                for d in docs if not d.get("internal") and not models.is_superseded(d)
+                for d in docs if not d.get("internal") and not models.is_stale_doc(d)           # an archived or replaced document never enters a revision
                 and (not last or str(d.get("uploaded_at") or "") > last) and d.get("id") not in old_docs]
     new_rows += [{"doc_id": None, "file_id": r["replaced_by"]["file_id"], "name": r["replaced_by"]["name"], "version": r["replaced_by"]["version"],
                   "part_id": r["part_id"]} for r in sup_rows if not r.get("doc_id")]
-    released = [d.get("id") for d in docs if not d.get("internal")]
+    released = [d.get("id") for d in docs if not d.get("internal") and not models.is_stale_doc(d)]
     return {"new": new_rows, "superseded": sup_rows, "released": released,
             "released_files": sorted(store.current_protected_file_ids(die, config) | {r["replaced_by"]["file_id"] for r in sup_rows if not r.get("doc_id")})}
 

@@ -292,3 +292,22 @@ def test_publishing_without_urgent_mails_nobody_and_the_record_says_the_digest_c
     with production() as mail:
         rev = publish(urgent=True)
         assert rev["alert"]["mode"] == "urgent" and len(mail.sent) == 4
+
+
+def test_an_archived_or_replaced_document_never_enters_files_new_or_released():
+    """Live case (1.7): a wrong upload, archived after upload, was listed beside the real new file and the alert showed the name twice."""
+    wrong = dict(doc(3, "Part_X_drawing_revC.pdf", uploaded="2999-01-01T00:00:00"), archived=True, archived_at="2999-01-02T00:00:00", archive_reason="wrong upload")
+    real = doc(4, "Part_X_drawing_revC_v2.pdf", uploaded="2999-01-03T00:00:00")
+    old = dict(doc(5, "Part_X_drawing_revA.pdf"), status="superseded", archived_at="2026-11-02T00:00:00")
+    with production(docs=[doc(1, "Part_X_drawing_revA.pdf"), old, wrong, real]) as mail:
+        first = publish(notify=False)
+        again = publish(notify=False)
+        for rev in (first, again):
+            assert "doc_3" not in rev["files"]["released"] and "doc_5" not in rev["files"]["released"] and "doc_4" in rev["files"]["released"]
+        assert [f["name"] for f in first["files"]["new"]] == ["Part_X_drawing_revA.pdf", "Part_X_drawing_revC_v2.pdf"]      # the first revision: every CURRENT file, once
+        assert all(f["name"] != "Part_X_drawing_revC.pdf" for f in first["files"]["new"])
+        # a later upload that is archived before the next revision stays out too
+        late = dict(doc(6, "Part_X_3d_revC.step", uploaded="2999-02-01T00:00:00"), archived=True)
+        store.mutate_file(DIE, CFG, "documents.json", lambda d: d["documents"].append(late))
+        third = publish(notify=False)
+        assert all(f["doc_id"] != "doc_6" for f in third["files"]["new"]) and "doc_6" not in third["files"]["released"]       # (the 2999 upload dates of this test stay "after the last revision")

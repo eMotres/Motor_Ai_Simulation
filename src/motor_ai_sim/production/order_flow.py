@@ -57,6 +57,7 @@ def update_order(die: str, config: str, order_id: str, who: str, patch: Any, lis
     if structural and order["status"] != "draft":
         raise O.OrderError("read_only", "An order that was already placed can only get notes, attachments and receipts.", status=409)
     notes = str(patch["notes"])[:2000] if "notes" in patch else None
+    supplier_note = str(patch["supplier_note"])[:2000] if "supplier_note" in patch else None
     new_lines, new_motors, new_supplier = None, None, None
     if structural:
         new_motors = order["motors"] if "motors" not in patch else O._whole(patch["motors"], 1, "The number of motors")
@@ -71,6 +72,8 @@ def update_order(die: str, config: str, order_id: str, who: str, patch: Any, lis
     def apply(o):
         if notes is not None:
             o["notes"] = notes
+        if supplier_note is not None:
+            o["supplier_note"] = supplier_note
         if new_lines is not None:
             o["lines"], o["motors"] = new_lines, new_motors
         if new_supplier is not None:
@@ -119,7 +122,12 @@ def delete_order(die: str, config: str, order_id: str, who: str) -> dict:
 
     def drop(d):
         d["orders"] = [o for o in d.get("orders", []) if o.get("id") != order_id]
-        d.setdefault("deleted", []).append({"id": order_id, "number": order.get("number"), "at": models._now(), "by": who, "lines": len(order["lines"])})
+        entry = {"id": order_id, "number": order.get("number"), "at": models._now(), "by": who, "lines": len(order["lines"])}
+        tail = str(order.get("number") or "").rsplit("-", 1)[-1]
+        if tail.isdigit() and int(tail) == int(d.get("counter") or 0) and not order.get("placed_at"):
+            d["counter"] = int(d["counter"]) - 1                  # the last number issued and never placed: given back (the record of the deletion stays)
+            entry["returned"] = True
+        d.setdefault("deleted", []).append(entry)
     store.mutate_file(die, config, O.ORDERS_FILE, drop)
     _prune_prices(die, config, order_id, set())
     return {"id": order_id, "number": order.get("number")}

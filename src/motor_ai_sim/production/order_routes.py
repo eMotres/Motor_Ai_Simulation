@@ -72,7 +72,7 @@ async def make_order(request: Request, die: str, config: str):
     allowed = await run_in_threadpool(O.allowed_suppliers, access.is_admin(user), production, die, config)
     try:
         created = await run_in_threadpool(O.make_order, die, config, R._email(user), list_name, R._bom_file(list_name), body.get("supplier_id"),
-                                          body.get("items"), R._list_order_qty(production, list_name), allowed, body.get("motors"), body.get("notes") or "")
+                                          body.get("items"), R._list_order_qty(production, list_name), allowed, body.get("motors"), body.get("notes") or "", body.get("supplier_note") or "")
     except O.OrderError as exc:
         raise _fail(exc)
     R._audit(R._email(user), die, config, "create", "order", created["id"],
@@ -118,7 +118,7 @@ def _attachment(data: bytes, name: str, media: str) -> Response:
 @router.get("/{die}/{config}/orders/{order_id}/order.xlsx")
 def download_order_xlsx(request: Request, die: str, config: str, order_id: str):
     user, production, found = _order(request, die, config, order_id)
-    data = O.build_xlsx(found, str((production.get("title") or {}).get("en") or "") if isinstance(production.get("title"), dict) else "")
+    data = O.build_xlsx(found, str((production.get("title") or {}).get("en") or "") if isinstance(production.get("title"), dict) else "", models.product_type_of(production))
     R._audit(R._email(user), die, config, "download", "order_xlsx", order_id, {"supplier": found["supplier"], "lines": len(found["lines"])})
     return _attachment(data, "%s.xlsx" % (found.get("number") or order_id[-8:]), O_XLSX)
 
@@ -215,7 +215,7 @@ async def edit_order(request: Request, die: str, config: str, order_id: str):
     allowed = await run_in_threadpool(O.allowed_suppliers, access.is_admin(user), production, die, config)
     updated = await run_in_threadpool(_flow, F.update_order, die, config, order_id, R._email(user), body, list_name, R._bom_file(list_name),
                                       R._list_order_qty(production, list_name), allowed)
-    R._audit(R._email(user), die, config, "update", "order", order_id, {"edited": sorted(k for k in (body or {}) if k in ("items", "motors", "supplier_id", "notes")),
+    R._audit(R._email(user), die, config, "update", "order", order_id, {"edited": sorted(k for k in (body or {}) if k in ("items", "motors", "supplier_id", "notes", "supplier_note")),
                                                                        "number": updated.get("number"), "status": updated["status"]})
     if {"items", "motors"} & set(body or {}):
         await run_in_threadpool(NS.schedule, die, config, order_id)                   # the quantities changed: nest again (the cache answers an unchanged set)
@@ -443,8 +443,10 @@ async def order_send(request: Request, die: str, config: str, order_id: str):
     body = await _json(request)
     body = body if isinstance(body, dict) else {}
     try:
+        tied = {s["id"] for s in O.allowed_suppliers(access.is_admin(user), production, die, config)}
         record = await run_in_threadpool(OS.send, die, config, found, user, production, cc=body.get("cc"), subject=body.get("subject"), body=body.get("body"),
-                                         confirm_resend=body.get("confirm_resend") is True)
+                                         confirm_resend=body.get("confirm_resend") is True, to=body.get("to"), save_address=body.get("save_address") is True,
+                                         may_save_address=str((found.get("supplier") or {}).get("id") or "") in tied)
     except OS.SendError as exc:
         raise HTTPException(status_code=exc.status, detail={"code": exc.code, "message": str(exc)})
     except O.OrderError as exc:

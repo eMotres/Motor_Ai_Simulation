@@ -338,7 +338,7 @@ export const productionApi = {
     call<{ order: OrderSummary }>('POST', `${base(die, config)}/orders/${enc(id)}/placed`, orderedOn ? { ordered_on: orderedOn } : {}),
   revertOrder: (die: string, config: string, id: string, reason: string) => call<OrderDetail>('POST', `${base(die, config)}/orders/${enc(id)}/revert`, { reason }),
   order: (die: string, config: string, id: string) => call<OrderDetail>('GET', `${base(die, config)}/orders/${enc(id)}`),
-  editOrder: (die: string, config: string, id: string, patch: { items?: Array<{ part_id: string; qty?: number; spares?: number }>; motors?: number; supplier_id?: string; notes?: string }) =>
+  editOrder: (die: string, config: string, id: string, patch: { items?: Array<{ part_id: string; qty?: number; spares?: number }>; motors?: number; supplier_id?: string; notes?: string; supplier_note?: string }) =>
     call<OrderDetail>('PATCH', `${base(die, config)}/orders/${enc(id)}`, patch),
   deleteOrder: (die: string, config: string, id: string) => call<{ deleted: { id: string } }>('DELETE', `${base(die, config)}/orders/${enc(id)}`),
   cancelOrder: (die: string, config: string, id: string, reason: string) => call<{ order: OrderSummary }>('POST', `${base(die, config)}/orders/${enc(id)}/cancel`, { reason }),
@@ -347,7 +347,7 @@ export const productionApi = {
   receiveOrder: (die: string, config: string, id: string, body: { part_id: string; qty: number; date?: string; note?: string }) =>
     call<OrderDetail>('POST', `${base(die, config)}/orders/${enc(id)}/receive`, body),
   orderSendPreview: (die: string, config: string, id: string) => call<OrderSendPreview>('GET', `${base(die, config)}/orders/${enc(id)}/send/preview`),
-  sendOrderMail: (die: string, config: string, id: string, body: { cc: string[]; subject: string; body: string; confirm_resend?: boolean }) =>
+  sendOrderMail: (die: string, config: string, id: string, body: { to?: string; save_address?: boolean; cc: string[]; subject: string; body: string; confirm_resend?: boolean }) =>
     call<OrderSendRecord>('POST', `${base(die, config)}/orders/${enc(id)}/send`, body),
   attachToOrder: (die: string, config: string, id: string, file: File, kind: 'invoice' | 'payment_proof' | 'other') => {
     const f = new FormData();

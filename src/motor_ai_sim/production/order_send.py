@@ -70,6 +70,27 @@ def supplier_email(company_id: str) -> Optional[str]:
     return None
 
 
+_CONTACT = re.compile(r"Contact:\s*([^,@\n]+?)\s*(?:,|$|\n)")
+
+
+def supplier_contact(company_id: str) -> Optional[str]:
+    """The contact person of a supplier record for the greeting: its ``contact_person`` field, else the name in the "Contact: <name>, <address>" line the order form wrote
+    into the notes.  None when the record names nobody."""
+    from motor_ai_sim.directory import service
+    c = service.get_company(company_id) if company_id else None
+    if not isinstance(c, dict):
+        return None
+    name = " ".join(str(c.get("contact_person") or "").split())
+    if not name:
+        m = _CONTACT.search(str(c.get("notes") or ""))
+        name = " ".join(m.group(1).split()) if m else ""
+    return name[:80] or None
+
+
+def sender_name(user: dict) -> str:
+    return " ".join(str(user.get("name") or user.get("display_name") or "").split())[:80] or str(user.get("email") or "").strip().lower()
+
+
 def default_cc(production: dict, sender: str) -> List[str]:
     """The sender first, then the owners of the production (the editable default of the CC line); no agent account, no duplicate."""
     from motor_ai_sim import users as _users
@@ -92,8 +113,9 @@ def clean_addresses(raw: Any) -> List[str]:
 
 # ── the text ─────────────────────────────────────────────────────────────────
 
-def default_subject(order: dict, die: str, config: str) -> str:
-    return "%s - %s / %s - %s motors" % (order.get("number") or order["id"][-8:], die, config, order.get("motors", 1))
+def default_subject(order: dict, die: str, config: str, product_type: str = "motor") -> str:
+    head = "%s - %s / %s" % (order.get("number") or order["id"][-8:], die, config)
+    return "%s - %s %s" % (head, order.get("motors", 1), O.unit_words(product_type)["en"]) if product_type == "motor" else head        # a count of "motors" only for a motor
 
 
 def _line(ln: dict) -> str:
@@ -102,21 +124,24 @@ def _line(ln: dict) -> str:
     return "%02d  %s%s  x %s" % (ln["position"], name, (" / " + zh) if zh and zh != name else "", ln["qty"])
 
 
-def default_body(order: dict, die: str, config: str, sender: str, mode: str, link: Optional[str] = None, expires: Optional[str] = None) -> str:
+def default_body(order: dict, die: str, config: str, sender: str, mode: str, link: Optional[str] = None, expires: Optional[str] = None, product_type: str = "motor",
+                 contact: Optional[str] = None, sender_label: Optional[str] = None) -> str:
     """The fixed template, English then Chinese, facts only; editable in the preview before sending."""
     number = order.get("number") or order["id"][-8:]
     lines = "\n".join(_line(ln) for ln in order["lines"])
-    notes = str(order.get("notes") or "").strip()
+    notes = str(order.get("supplier_note") or "").strip()                    # the note TO the supplier; the internal note never goes into the mail
     if mode == "link":
         files_en = "The drawings, models and cutting files are NOT attached (too large). Download them here (no login needed, valid until %s):\n%s" % (expires, link)
         files_zh = "图纸、模型和切割文件因文件过大未作为附件发送。请在此下载（无需登录，有效期至 %s）：\n%s" % (expires, link)
     else:
         files_en = "Attached: the order sheet (%s.xlsx) and the package of drawings, models and cutting files (%s_package.zip)." % (number, number)
         files_zh = "附件：订单表（%s.xlsx）和图纸、模型、切割文件资料包（%s_package.zip）。" % (number, number)
-    en = "Order %s - %s / %s - %s motors\n\n%s\n\nLines:\n%s\n%s\n%s\n\nPlease answer to %s." % (
-        number, die, config, order.get("motors", 1), files_en, lines, ("\nNotes: " + notes) if notes else "", PRICE_LINE["en"], sender)
-    zh = "订单 %s - %s / %s - %s 台电机\n\n%s\n\n清单：\n%s\n%s\n%s\n\n请回复至 %s。" % (
-        number, die, config, order.get("motors", 1), files_zh, lines, ("\n备注：" + notes) if notes else "", PRICE_LINE["zh"], sender)
+    count_en = (" - %s %s" % (order.get("motors", 1), O.unit_words(product_type)["en"])) if product_type == "motor" else ""     # no "N motors" for a controller or a board
+    count_zh = (" - %s %s" % (order.get("motors", 1), O.unit_words(product_type)["zh"])) if product_type == "motor" else ""
+    en = ("%s\n\nOrder %s - %s / %s" + count_en + "\n\n%s\n\nLines:\n%s\n%s\n%s\n\nPlease answer to %s.") % (
+        ("Dear %s," % contact) if contact else "Hello,", number, die, config, files_en, lines, ("\nNotes: " + notes) if notes else "", PRICE_LINE["en"], sender)
+    zh = ("%s\n\n订单 %s - %s / %s" + count_zh + "\n\n%s\n\n清单：\n%s\n%s\n%s\n\n请回复至 %s。") % (
+        ("%s 您好：" % contact) if contact else "您好：", number, die, config, files_zh, lines, ("\n备注：" + notes) if notes else "", PRICE_LINE["zh"], sender)
     return en + "\n\n--------\n\n" + zh
 
 
@@ -125,7 +150,7 @@ def default_body(order: dict, die: str, config: str, sender: str, mode: str, lin
 def _build(die: str, config: str, order: dict, production: dict) -> Dict[str, Any]:
     """The order sheet and the package, as the order's own downloads build them.  ``zip_path`` is a temp file the caller removes."""
     title = str((production.get("title") or {}).get("en") or "") if isinstance(production.get("title"), dict) else ""
-    xlsx = O.build_xlsx(order, title)
+    xlsx = O.build_xlsx(order, title, models.product_type_of(production))
     files = O.package_files(die, config, order)
     zip_path, zip_bytes, zip_sha = None, 0, None
     if files:
@@ -160,8 +185,7 @@ def preview(die: str, config: str, order: dict, user: dict, production: dict) ->
     reasons: List[str] = []
     if not (order.get("supplier") or {}).get("id"):
         reasons.append("no_supplier")
-    elif not to:
-        reasons.append("no_supplier_email")
+
     if order.get("status") == "cancelled":
         reasons.append("cancelled")
     if not order.get("lines"):
@@ -179,8 +203,9 @@ def preview(die: str, config: str, order: dict, user: dict, production: dict) ->
         link_note = "https://<server>/api/order-links/<token>" if mode == "link" else None
         expires = time.strftime("%Y-%m-%d", time.gmtime(time.time() + LINK_DAYS * 86400))
         return {
-            "to": to, "cc": default_cc(production, sender), "reply_to": sender, "subject": default_subject(order, die, config),
-            "body": default_body(order, die, config, sender, mode, link_note, expires),
+            "to": to, "to_missing": not to, "can_save_address": bool(order.get("supplier", {}).get("id")), "cc": default_cc(production, sender), "reply_to": sender, "subject": default_subject(order, die, config, models.product_type_of(production)),
+            "body": default_body(order, die, config, sender, mode, link_note, expires, models.product_type_of(production),
+                                 supplier_contact(str((order.get("supplier") or {}).get("id") or "")), sender_name(user)),
             "files": files, "mode": mode, "limit_bytes": attach_limit(), "link_days": LINK_DAYS,
             "prices": {"included": False, **{"line_" + k: v for k, v in PRICE_LINE.items()}},
             "previous_sends": [{k: s.get(k) for k in ("at", "by", "to", "result", "sha256", "mode")} for s in previous_sends(order)],
@@ -264,7 +289,8 @@ class SendError(Exception):
         self.code, self.status = code, status
 
 
-def send(die: str, config: str, order: dict, user: dict, production: dict, *, cc: Any, subject: str, body: str, confirm_resend: bool = False) -> Dict[str, Any]:
+def send(die: str, config: str, order: dict, user: dict, production: dict, *, cc: Any, subject: str, body: str, confirm_resend: bool = False,
+         to: Any = None, save_address: bool = False, may_save_address: bool = False) -> Dict[str, Any]:
     """Build the mail exactly as the preview shows it (with the person's edits of CC, subject and body), hand it to ``SEND`` and record it with the order."""
     p = preview(die, config, order, user, production)
     if p["disabled"]:
@@ -274,7 +300,19 @@ def send(die: str, config: str, order: dict, user: dict, production: dict, *, cc
     subject = " ".join(str(subject or "").split())[:200] or p["subject"]
     body = str(body or "").strip() or p["body"]
     sender = p["reply_to"]
-    cc_list = [a for a in clean_addresses(cc) if a != p["to"]]
+    typed = (clean_addresses(to) or [None])[0] if str(to or "").strip() else None
+    if str(to or "").strip() and not typed:
+        raise SendError("bad_address", "The address in To is not a valid e-mail address.")
+    to_addr = typed or p["to"]
+    if not to_addr:
+        raise SendError("no_recipient", "Type the supplier's e-mail address in To.")
+    saved = False
+    if save_address and typed and typed != p["to"] and may_save_address:           # the typed address goes into the supplier record (only for a supplier tied to this production)
+        from motor_ai_sim.directory import service
+        service.update_company(str(order["supplier"]["id"]), {"email": typed}, actor=sender)
+        saved = True
+    p["to"] = to_addr
+    cc_list = [a for a in clean_addresses(cc) if a != to_addr]
     built = _build(die, config, order, production)
     number = order.get("number") or order["id"][-8:]
     mode = _mode(built)
@@ -300,7 +338,7 @@ def send(die: str, config: str, order: dict, user: dict, production: dict, *, cc
         if mode == "attachment":
             msg.add_attachment(built["zip_path"].read_bytes(), maintype="application", subtype="zip", filename="%s_package.zip" % number)
         result = SEND(msg)
-        record = {"at": models._now(), "by": sender, "to": p["to"], "cc": cc_list, "reply_to": sender, "subject": subject, "body": body, "mode": mode,
+        record = {"at": models._now(), "by": sender, "to": p["to"], "address_saved": saved, "cc": cc_list, "reply_to": sender, "subject": subject, "body": body, "mode": mode,
                   "result": result, "sha256": built["zip_sha256"], "files": [f["name"] for f in p["files"]],
                   "package_files": [{"arcname": f["arcname"], "name": f["name"], "sha256": f["sha256"]} for f in built["files"]]}
         if link:

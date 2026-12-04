@@ -119,3 +119,29 @@ def test_the_change_list_route_and_the_model_list(tmp_path, cad_root, monkeypatc
     assert M.model_info(e)["compare"] == {"from": "v52", "to": "v53", "changed_n": 1, "added_n": 0, "removed_n": 0}
     (cfg / "m1_changes.json").unlink()
     assert "compare" not in M.model_info(M.find("DIE X", "L1", cad_root))                     # no file, no toggle
+
+
+def test_the_manifest_keeps_the_document_row_note_and_template_name_and_takes_the_hash_of_the_source(tmp_path, cad_root):
+    from motor_ai_sim.production import install_model as I
+    cfg = cad_root / "DIE X" / "L1"
+    (cfg / "manifest.json").write_text(json.dumps({"motor_id": "m1", "param_hash": "OLDHASH", "template": {"name": "fusion-import", "version": "v52"},
+                                                    "source": {"system": "Fusion", "document": "CILN28 200 L65", "version": "v52", "row": "G2-L65-17t", "note": "kept note"}}))
+    v53 = _step(tmp_path / "v53.step", [("Base", (0, 0, 0), (20, 20, 5))])
+    out = I.install("DIE X", "L1", str(v53), version="Fusion CILN28 200 L65 v53", source_file="v53.step", root=cad_root)
+    m = json.loads((cfg / "manifest.json").read_text())
+    assert m["source"]["document"] == "CILN28 200 L65" and m["source"]["version"] == "v53" and m["source"]["row"] == "G2-L65-17t" and m["source"]["note"] == "kept note"
+    assert m["template"]["name"] == "fusion-import" and m["template"]["version"] == "Fusion CILN28 200 L65 v53"
+    assert m["param_hash"] == out["source"]["sha256"] != "OLDHASH"                           # the new model is never named by the old hash
+    I.install("DIE X", "L1", str(v53), version="Fusion CILN28 200 L65 v54", source_file="v54.step", document="Other doc", row="R2", note="n2", root=cad_root)
+    m = json.loads((cfg / "manifest.json").read_text())
+    assert (m["source"]["document"], m["source"]["row"], m["source"]["note"], m["source"]["version"]) == ("Other doc", "R2", "n2", "v54")
+
+
+def test_the_backup_does_not_copy_previous_again_and_the_cli_takes_a_root(tmp_path, cad_root, capsys):
+    from motor_ai_sim.production import install_model as I
+    v = _step(tmp_path / "v.step", [("Base", (0, 0, 0), (20, 20, 5))])
+    I.main(["DIE X", "L1", str(v), "--version", "A B v1", "--source-file", "v.step", "--motor-id", "m1", "--root", str(cad_root)])
+    I.main(["DIE X", "L1", str(v), "--version", "A B v2", "--source-file", "v.step", "--root", str(cad_root)])
+    third = I.install("DIE X", "L1", str(v), version="A B v3", source_file="v.step", root=cad_root)
+    assert (cad_root / "DIE X" / "L1" / "previous").is_dir()
+    assert not (Path(third["backup"]) / "previous").exists()

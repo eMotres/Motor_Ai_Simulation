@@ -66,11 +66,22 @@ def _uses_colour_path(step: str) -> bool:
     return bool(kinds & step_glb.COLOUR_ENTITIES) and not (kinds & step_glb.EXTERNAL_ENTITIES)
 
 
-def _source_block(version: str, source_file: str, system: Optional[str], sha: str, size: int) -> dict:
+def _source_block(version: str, source_file: str, old: dict, sha: str, size: int, *, system: Optional[str] = None, document: Optional[str] = None,
+                  row: Optional[str] = None, note: Optional[str] = None) -> dict:
+    """``source`` of the manifest.  What the options do not give is kept from the manifest being replaced (its document, row and note); the version string
+    ``"<system> <document...> <version>"`` fills the rest: ``Fusion CILN28 200 L65 v53`` = system Fusion, document CILN28 200 L65, version v53."""
+    old = old if isinstance(old, dict) else {}
     words = version.split()
     last = words[-1] if words else version
-    return {"system": system or (words[0] if words else ""), "document": version, "version": last if re.fullmatch(r"v?\d[\w.]*", last) else version,
-            "row": None, "file": source_file, "sha256": sha, "bytes": size}
+    versioned = bool(words) and re.fullmatch(r"v?\d[\w.]*", last) is not None and len(words) >= 3
+    out = dict(old)
+    out.update(system=system or (words[0] if words else old.get("system") or ""),
+               document=document or old.get("document") or (" ".join(words[1:-1]) if versioned else version),
+               version=last if re.fullmatch(r"v?\d[\w.]*", last) else version,
+               row=row if row is not None else old.get("row"), file=source_file, sha256=sha, bytes=size)
+    if note is not None:
+        out["note"] = note
+    return out
 
 
 def plan(die: str, config: str, step: Path, version: str, source_file: str, root: Path, motor_id: Optional[str], today: datetime.date) -> Dict[str, Any]:
@@ -86,8 +97,8 @@ def plan(die: str, config: str, step: Path, version: str, source_file: str, root
 
 
 def install(die: str, config: str, step_path: str, *, version: str, source_file: str, label: Optional[str] = None, previous_step: Optional[str] = None,
-            packed: Optional[str] = None, motor_id: Optional[str] = None, system: Optional[str] = None, dry_run: bool = False,
-            root: Optional[Path] = None, today: Optional[datetime.date] = None) -> Dict[str, Any]:
+            packed: Optional[str] = None, motor_id: Optional[str] = None, system: Optional[str] = None, document: Optional[str] = None, row: Optional[str] = None,
+            note: Optional[str] = None, dry_run: bool = False, root: Optional[Path] = None, today: Optional[datetime.date] = None) -> Dict[str, Any]:
     from motor_ai_sim.cad import manifest as mf, viewer_pack as vp
     root = Path(root) if root else model3d.cad_root()
     step = Path(step_path)
@@ -140,9 +151,12 @@ def install(die: str, config: str, step_path: str, *, version: str, source_file:
         names = [mid + "_full.glb", mid + "_active.step", mid + "_solids.json"] + ([mid + "_changes.json"] if compare_block else []) + vp.produced(pack)
         manifest = {k: v for k, v in old_manifest.items() if k != "compare"}
         manifest.update(schema=SCHEMA, kind="imported", die=die, config=config, motor_id=mid, cad_variant="full",
-                        template={"name": "imported", "version": version, "sha256": None},
+                        template={**(old_manifest.get("template") if isinstance(old_manifest.get("template"), dict) else {}),
+                                  "name": (old_manifest.get("template") or {}).get("name") or "imported", "version": version},
+                        param_hash=p["source"]["sha256"],            # the identity of the model the stamp, the download log and the revision label name: the source STEP's sha256
                         built_at=datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
-                        source=_source_block(version, source_file, system, p["source"]["sha256"], p["source"]["bytes"]),
+                        source=_source_block(version, source_file, old_manifest.get("source"), p["source"]["sha256"], p["source"]["bytes"],
+                                             system=system, document=document, row=row, note=note),
                         conversion={"solids": info.get("solids"), "triangles": info.get("triangles"), "colours": info.get("colours", 0), "bbox_mm": info.get("bbox_mm")},
                         files={**{k: v for k, v in (old_manifest.get("files") or {}).items() if not k.endswith((".meshopt.glb", "_changes.json"))}, **mf.file_rows(str(stage), names)},
                         viewer_pack=pack)
@@ -158,7 +172,7 @@ def install(die: str, config: str, step_path: str, *, version: str, source_file:
         while backup.exists():
             n += 1
             backup = Path(p["backup"] + "-%d" % n)
-        shutil.copytree(cfg, backup, ignore=shutil.ignore_patterns(".stage-*", ".building-*"))
+        shutil.copytree(cfg, backup, ignore=shutil.ignore_patterns(".stage-*", ".building-*", "previous", "previous.new"))       # previous/ is its own earlier backup
         # 5. the active set -> previous/ (the older previous/ goes)
         prev_new = cfg / "previous.new"
         shutil.rmtree(prev_new, ignore_errors=True)
@@ -198,11 +212,15 @@ def main(argv=None) -> int:
     ap.add_argument("--previous-step", help="the STEP of the version being replaced, to build its solids list once")
     ap.add_argument("--packed", help="a ready viewer copy (made in the CAD image) when gltfpack is not in this image")
     ap.add_argument("--motor-id")
-    ap.add_argument("--system")
+    ap.add_argument("--system", help="the CAD system (default: the first word of --version)")
+    ap.add_argument("--document", help="the CAD document (default: the one of the manifest being replaced, else the words between the first and the last of --version)")
+    ap.add_argument("--row", help="the row / variant of the document (default: the one of the manifest being replaced)")
+    ap.add_argument("--note", help="a note for the manifest's source block")
+    ap.add_argument("--root", help="the cad root to work in (default: <shared>/cad); a scratch copy for a trial run")
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args(argv)
     out = install(a.die, a.config, a.step, version=a.version, source_file=a.source_file, label=a.label, previous_step=a.previous_step, packed=a.packed,
-                  motor_id=a.motor_id, system=a.system, dry_run=a.dry_run)
+                  motor_id=a.motor_id, system=a.system, document=a.document, row=a.row, note=a.note, dry_run=a.dry_run, root=Path(a.root) if a.root else None)
     print(json.dumps(out, indent=1, ensure_ascii=False, default=str))
     return 0
 

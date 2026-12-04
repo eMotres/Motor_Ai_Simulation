@@ -1014,7 +1014,12 @@
     "showAll": "Show all",
     "isolate": "Isolate",
     "downloadVisible": "STEP of shown parts ({count})",
-    "otherParts": "Other parts"
+    "otherParts": "Other parts",
+    "changesToggle": "Changed in {version}",
+    "changesSummary": "Against {from}: {changed} changed · {added} added · {removed} removed",
+    "changesChanged": "Changed: {names}",
+    "changesAdded": "Added: {names}",
+    "changesRemoved": "Removed: {names}"
   },
   "invoice": {
     "open": "Invoice",

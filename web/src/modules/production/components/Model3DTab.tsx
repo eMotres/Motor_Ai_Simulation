@@ -15,7 +15,7 @@ import { UnifiedViewer, viewerFrameSx, type PartGroup } from '../../viewer3d';
 import { useContentLang } from './BilingualText';
 import { downloadModelStep, downloadModelStepSubset, productionApi } from '../api';
 import { FULL_LIMITS, modelTree } from '../../../components/model3d/projectModelTree';
-import { displayText, modelRevisionLabel, modelViewFamilies } from '../helpers';
+import { changedNodes, changeNames, displayText, modelRevisionLabel, modelViewFamilies, type ModelChanges } from '../helpers';
 import type { AssemblyStep, Part, ProdCtx } from '../types';
 
 const API = (import.meta.env.VITE_API_URL ?? 'http://localhost:8001') as string;
@@ -31,6 +31,8 @@ const glbFor = (source: ModelSource, die: string, config: string): string => {
 export interface ModelListEntry {
   die: string; config: string; view?: 'full' | 'simplified' | 'none'; step_available?: boolean;
   version?: { template?: string | null; built_at?: string | null; param_hash?: string };
+  /** set only when the model was installed with a change list against the previous version */
+  compare?: { from?: string; to?: string; changed_n?: number; added_n?: number; removed_n?: number };
 }
 /** What /api/model3d/models said about THIS motor: 'loading', 'none' (no model), or the entry with the caller's download right. */
 export type ModelState = 'loading' | 'none' | { entry: ModelListEntry; canDownload: boolean };
@@ -49,10 +51,13 @@ export interface Model3DViewProps {
   onDownloadSubset?: (nodes: string[]) => void;
   downloadError?: string | null;
   source?: ModelSource;
+  /** the change list against the previous model version; the toggle shows when there is one */
+  changes?: ModelChanges | null;
 }
 
 /** The presentational tab (no fetching), so a render test can drive every state. */
-export const Model3DView: React.FC<Model3DViewProps> = ({ ctx, steps, parts, selection, onSelect, state, onDownload, onDownloadSubset, downloadError, source = 'model' }) => {
+export const Model3DView: React.FC<Model3DViewProps> = ({ ctx, steps, parts, selection, onSelect, state, onDownload, onDownloadSubset, downloadError, source = 'model', changes = null }) => {
+  const [showChanges, setShowChanges] = useState(false);
   const { t } = useTranslation('production');
   const ui = useContentLang();
   const [loaded, setLoaded] = useState<ReadonlySet<string> | null>(null);
@@ -79,6 +84,7 @@ export const Model3DView: React.FC<Model3DViewProps> = ({ ctx, steps, parts, sel
   const legendKey = view.legend === 'own' ? 'process.model3dOwn' : view.legend === 'ghost' ? 'process.model3dGhost' : view.legend === 'upTo' ? 'process.model3dUpTo' : null;
   const full = entry.view === undefined || entry.view === 'full';
   const glb = glbFor(source, ctx.die, ctx.config);
+  const lit = showChanges && changes && !view.only ? changedNodes(changes) : null;          // the whole model only: a step or a part has its own highlight
 
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.25 }} data-testid="model3d-tab">
@@ -100,6 +106,12 @@ export const Model3DView: React.FC<Model3DViewProps> = ({ ctx, steps, parts, sel
             {t('tab3d.revision', { rev: rev.label })}{rev.hash && <HelpTip title={t('tab3d.revisionTip', { hash: rev.hash })} />}
           </Typography>
         )}
+        {changes && !view.only && (
+          <Button size="small" variant={showChanges ? 'contained' : 'outlined'} data-testid="model3d-changes-toggle" aria-pressed={showChanges}
+            onClick={() => setShowChanges((v) => !v)} sx={{ textTransform: 'none' }}>
+            {t('tab3d.changesToggle', { version: changes.to })}
+          </Button>
+        )}
         {canDownload && entry.step_available !== false && onDownloadSubset && tree !== null && !view.only && shownNames.length > 0 && shownNames.length < groups.length && (
           <Button size="small" variant="outlined" startIcon={<DownloadIcon sx={{ fontSize: 16 }} />} onClick={() => onDownloadSubset(shownNames)} data-testid="model3d-download-visible" sx={{ textTransform: 'none', ml: 'auto' }}>
             {t('tab3d.downloadVisible', { count: shownNames.length })}
@@ -112,6 +124,14 @@ export const Model3DView: React.FC<Model3DViewProps> = ({ ctx, steps, parts, sel
         )}
       </Box>
       {downloadError && <Typography sx={{ fontSize: 12, color: '#f87171' }}>{downloadError}</Typography>}
+      {changes && showChanges && !view.only && (
+        <Box data-testid="model3d-changes" sx={{ fontSize: 12.5, color: 'var(--text-1)', display: 'flex', flexDirection: 'column', gap: 0.25 }}>
+          <Typography sx={{ fontSize: 12.5, fontWeight: 600 }}>{t('tab3d.changesSummary', { from: changes.from, changed: changes.counts.changed, added: changes.counts.added, removed: changes.counts.removed })}</Typography>
+          {changes.changed_names.length > 0 && <Typography sx={{ fontSize: 12.5 }}>{t('tab3d.changesChanged', { names: changeNames(changes.changed_names) })}</Typography>}
+          {changes.added_names.length > 0 && <Typography sx={{ fontSize: 12.5 }}>{t('tab3d.changesAdded', { names: changeNames(changes.added_names) })}</Typography>}
+          {changes.removed_names.length > 0 && <Typography sx={{ fontSize: 12.5 }}>{t('tab3d.changesRemoved', { names: changeNames(changes.removed_names) })}</Typography>}
+        </Box>
+      )}
       {!full ? (
         <Alert severity="warning" sx={{ fontSize: 12.5, alignItems: 'center' }} data-testid="model3d-nda">{t('nda.required')} <HelpTip title={t('nda.requiredTip')} /></Alert>
       ) : (
@@ -123,8 +143,8 @@ export const Model3DView: React.FC<Model3DViewProps> = ({ ctx, steps, parts, sel
           ) : (
             <>
               <UnifiedViewer sourceKey={`production:${ctx.die}:${ctx.config}`}
-                resetKey={`production:${ctx.die}:${ctx.config}:${source}:${part ? `part:${part.id}` : stepId ? `step:${stepId}` : 'all'}:${shown.join('|')}:${(view.highlight ?? []).join('|')}`}
-                glbUrl={glb} toolbarSpec="full" tree={view.only ? null : tree} onlyFamilies={view.only} highlightFamilies={view.highlight}
+                resetKey={`production:${ctx.die}:${ctx.config}:${source}:${part ? `part:${part.id}` : stepId ? `step:${stepId}` : 'all'}:${shown.join('|')}:${(view.highlight ?? []).join('|')}:${lit ? 'changes' : ''}`}
+                glbUrl={glb} toolbarSpec="full" tree={view.only ? null : tree} onlyFamilies={view.only} highlightFamilies={lit ?? view.highlight}
                 defaultExplode={view.explode} onLoaded={onLoaded} onHiddenNamesChange={setHidden}
                 treeActions={{ showAll: t('tab3d.showAll'), isolate: t('tab3d.isolate') }} contextLostText={t('process.model3dLost')} noViewText="" />
               {missing && (
@@ -146,6 +166,7 @@ const Model3DTab: React.FC<{ ctx: ProdCtx; parts: Part[]; selection: Model3DSele
   const [steps, setSteps] = useState<AssemblyStep[]>([]);
   const [state, setState] = useState<ModelState>('loading');
   const [dlErr, setDlErr] = useState<string | null>(null);
+  const [changes, setChanges] = useState<ModelChanges | null>(null);
 
   useEffect(() => {
     let live = true;
@@ -168,6 +189,16 @@ const Model3DTab: React.FC<{ ctx: ProdCtx; parts: Part[]; selection: Model3DSele
     return () => { live = false; };
   }, [ctx.die, ctx.config]);
 
+  // the change list is fetched only when the model says it has one (manifest.compare), and only for who may see the full model
+  const hasCompare = state !== 'loading' && state !== 'none' && !!state.entry.compare;
+  useEffect(() => {
+    let live = true;
+    setChanges(null);
+    if (!hasCompare) return undefined;
+    fetch(`${API}/api/model3d/${enc(ctx.die)}/${enc(ctx.config)}/changes.json`).then((r) => (r.ok ? r.json() : null)).then((j) => { if (live && j && Array.isArray(j.changed)) setChanges(j as ModelChanges); }).catch(() => { /* no list: no toggle */ });
+    return () => { live = false; };
+  }, [hasCompare, ctx.die, ctx.config]);
+
   const download = () => {
     setDlErr(null);
     void downloadModelStep(ctx.die, ctx.config).catch((e) => setDlErr(t('failed', { reason: e instanceof Error ? e.message : String(e) })));
@@ -176,7 +207,7 @@ const Model3DTab: React.FC<{ ctx: ProdCtx; parts: Part[]; selection: Model3DSele
     setDlErr(null);
     void downloadModelStepSubset(ctx.die, ctx.config, nodes).catch((e) => setDlErr(t('failed', { reason: e instanceof Error ? e.message : String(e) })));
   };
-  return <Model3DView ctx={ctx} steps={steps} parts={parts} selection={selection} onSelect={onSelect} state={state} onDownload={download} onDownloadSubset={downloadSubset} downloadError={dlErr} />;
+  return <Model3DView ctx={ctx} steps={steps} parts={parts} selection={selection} onSelect={onSelect} state={state} onDownload={download} onDownloadSubset={downloadSubset} downloadError={dlErr} changes={changes} />;
 };
 
 export default Model3DTab;

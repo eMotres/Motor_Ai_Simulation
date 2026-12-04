@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Optional
 
 from fastapi import APIRouter, Body, Depends, Header, HTTPException, Request
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
 
 from motor_ai_sim import model3d as M
 from motor_ai_sim.auth import ANON_OWNER, caller_identity, require_admin
@@ -145,6 +145,23 @@ def get_glb(die: str, config: str, request: Request, authorization: Optional[str
     if row is None:
         raise HTTPException(status_code=404, detail="This model has not been built yet.")
     return _serve_view(request, row)
+
+
+@router.get("/{die}/{config}/changes.json")
+def get_changes(die: str, config: str, request: Request, authorization: Optional[str] = Header(default=None)):
+    """What changed against the previous version of the full model (the solids to highlight and their names): the same gate as the full model itself.
+    404 when the model was installed without a previous version to compare with."""
+    _caller(authorization)
+    e = _entry_for(authorization, die, config)
+    require_full_view(authorization)
+    row = M.file_row(e, "changes")
+    if row is None:
+        raise HTTPException(status_code=404, detail="No change list for this model.")
+    try:
+        doc = json.loads(Path(row["path"]).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise HTTPException(status_code=404, detail="No change list for this model.")
+    return JSONResponse(doc, headers={"Cache-Control": VIEW_CACHE_CONTROL})
 
 
 @router.get("/{die}/{config}/simplified_view.glb")

@@ -888,3 +888,10 @@ t('a part file link is labelled by the kind of the file: drawing, model, nesting
     assert.equal(k('x_3d_revA.step'), 'model');
     assert.equal(k('notes.txt'), 'other');
 });
+
+t('the change list of a model version: names grouped with a count, the nodes to light up are the changed and the added ones', () => {
+    assert.equal(H.changeNames([{ name: 'FR4 disc', count: 4 }, { name: 'Coil', count: 1 }]), 'FR4 disc ×4, Coil');
+    assert.equal(H.changeNames(undefined), '');
+    assert.deepEqual(H.changedNodes({ changed: ['Part_2', 'Part_3'], added: ['Part_9'] }), ['Part_2', 'Part_3', 'Part_9']);
+    assert.deepEqual(H.changedNodes(null), []);
+});

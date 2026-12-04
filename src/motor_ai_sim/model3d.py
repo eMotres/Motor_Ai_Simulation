@@ -45,7 +45,9 @@ _SUFFIX = {"glb": "_full.glb", "step": "_active.step",
            # the SIMPLIFIED model (owner 2026-10-15): envelope only, no NDA, written by cad/fc_scripts/export_simplified.py
            "simplified_step": "_simplified.step", "simplified_glb": "_simplified.glb", "simplified_json": "_simplified.json",
            # the compressed viewer copies (owner 2026-10-20, load time): same node tree, meshopt-compressed (cad/viewer_pack.py)
-           "glb_view": "_full.meshopt.glb", "simplified_glb_view": "_simplified.meshopt.glb"}
+           "glb_view": "_full.meshopt.glb", "simplified_glb_view": "_simplified.meshopt.glb",
+           # what changed against the previous version of the model (owner 2026-12-04, production/model_compare.py, written by production/install_model.py)
+           "changes": "_changes.json"}
 
 #: the viewer copy of a canonical GLB kind
 _VIEW_OF = {"glb": "glb_view", "simplified_glb": "simplified_glb_view"}
@@ -160,7 +162,9 @@ def model_info(entry: dict) -> dict:
     m = entry["manifest"]
     glb, step = file_row(entry, "glb"), file_row(entry, "step")
     s_step, s_glb = file_row(entry, "simplified_step"), file_row(entry, "simplified_glb")
-    return dict(die=entry["die"], config=entry["config"], motor_id=entry["motor_id"],
+    cmp_ = m.get("compare") if isinstance(m.get("compare"), dict) and file_row(entry, "changes") else None
+    extra = dict(compare={k: cmp_.get(k) for k in ("from", "to", "changed_n", "added_n", "removed_n")}) if cmp_ else {}          # only when a change list is installed
+    return dict(die=entry["die"], config=entry["config"], motor_id=entry["motor_id"], **extra,
                 assembly=m.get("cad_variant") or "full",              # "full" | "frameless" (no envelope / simplified variants are served)
                 available=bool(glb), glb_bytes=glb and glb["bytes"], glb_sha256=glb and glb["sha256"],
                 step_available=bool(step), step_bytes=step and step["bytes"],

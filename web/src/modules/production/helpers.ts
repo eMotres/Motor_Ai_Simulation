@@ -1277,3 +1277,20 @@ export function fileKindLabelKey(name: string): 'drawing' | 'model' | 'nesting' 
   if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'].includes(ext)) return 'preview';
   return 'other';
 }
+
+/** The change list of a model version against the previous one (``<motor>_changes.json``, written by production/install_model.py). */
+export interface ModelChanges {
+  from: string; to: string; changed: string[]; added: string[];
+  changed_names: { name: string; count: number }[]; added_names: { name: string; count: number }[]; removed_names: { name: string; count: number }[];
+  counts: { changed: number; added: number; removed: number; unchanged: number };
+}
+
+/** "FR4 disc ×4, Coil" - the names of a change list, a repeated solid counted once. */
+export function changeNames(groups: readonly { name: string; count: number }[] | undefined): string {
+  return (groups ?? []).map((g) => (g.count > 1 ? `${g.name} ×${g.count}` : g.name)).join(', ');
+}
+
+/** The nodes of the model to light up for a change list: the changed and the added solids (the removed ones are not in the new model). */
+export function changedNodes(c: Pick<ModelChanges, 'changed' | 'added'> | null | undefined): string[] {
+  return c ? [...c.changed, ...c.added] : [];
+}

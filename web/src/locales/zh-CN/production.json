@@ -1014,7 +1014,12 @@
     "showAll": "全部显示",
     "isolate": "仅显示所选",
     "downloadVisible": "所显示零件的 STEP（{count}）",
-    "otherParts": "其他零件"
+    "otherParts": "其他零件",
+    "changesToggle": "{version} 中的变更",
+    "changesSummary": "相对 {from}：变更 {changed} · 新增 {added} · 移除 {removed}",
+    "changesChanged": "变更：{names}",
+    "changesAdded": "新增：{names}",
+    "changesRemoved": "移除：{names}"
   },
   "invoice": {
     "open": "发票",

@@ -375,7 +375,7 @@ def leaf_paths(doc) -> list:
     return out
 
 
-def coloured_solids(step_path: str, with_paths: bool = False):
+def coloured_solids(step_path: str, with_paths: bool = False, always: bool = False):
     """``[(solid, [(face, rgb), ...], component name), ...]`` in the document's order, solids and faces already placed, ``rgb`` =
     linear RGB or None per face; None when the document holds no colour at all.  With ``with_paths`` every entry has a fourth item, the
     assembly path of its leaf (``leaf_paths``).  Raises on a reader failure (the caller falls back)."""
@@ -454,7 +454,7 @@ def coloured_solids(step_path: str, with_paths: bool = False):
                 out.append((cq.Shape.cast(shape.Moved(node.Location)), coloured, component, path) if with_paths
                            else (cq.Shape.cast(shape.Moved(node.Location)), coloured, component))
         explorer.Next()
-    return out if any_colour else None
+    return out if (any_colour or always) else None            # ``always``: the solids with their names even when the document names no colour (the compare list)
 
 
 def _convert_coloured(step_path: str):

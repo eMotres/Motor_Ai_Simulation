@@ -1513,7 +1513,7 @@ def _relink_parts(die: str, config: str, apply: bool = True) -> list:
                 if c is None:
                     files.append(f)
                 elif not c["have"] and c["to_id"] not in {x.get("file_id") for x in files}:
-                    files.append({**f, "file_id": c["to_id"], "name": c["to"]})
+                    files.append({**f, "file_id": c["to_id"], "name": c["to"], "kind": models.link_kind(c["to"], f.get("kind"))})
                 # else: the replacement is already linked - the stale link just goes
             p["drawing_files"] = files
             step = p.get("optional_step")

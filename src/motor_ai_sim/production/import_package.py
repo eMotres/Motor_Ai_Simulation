@@ -488,7 +488,7 @@ def import_package(package_path: Path, die: str, config: str,
                 is_pdf = found_file.suffix.lower() == ".pdf"
                 drawing_entry = {
                     "file_id": file_id,
-                    "kind": "pdf" if is_pdf else "png",
+                    "kind": models.link_kind(found_file.name, "pdf" if is_pdf else "png"),
                     "name": found_file.name,
                 }
                 # Check not already added

@@ -54,3 +54,16 @@ def test_the_former_cards_of_a_shared_file_are_compared_with_the_derived_20c_car
     assert "N52UH_150C" in text and "-> N52UH @ 150 C" in text and "Br -0.990 %" in text and "only in shared: N52UH_150C" in text
     assert D.main(["--shared", str(shared_path), "--json"]) == 0 and "former_magnet_cards" in json.loads(capsys.readouterr().out)
     assert D.main(["--shared", str(tmp_path / "missing.yaml")]) == 0 and "no shared library" in capsys.readouterr().out
+
+
+def test_an_extra_former_card_can_be_asked_for_before_it_is_in_the_map(tmp_path, capsys):
+    from motor_ai_sim import materials as M
+    repo = D.load(ROOT / "config" / "materials_library.yaml")
+    derived = M.get_material("magnet", "F52SH").at_temperature(150.0)
+    shared = {c: dict(v) for c, v in repo.items()}
+    shared["magnet"]["ZZ_TEST_150C"] = {"Br": float(derived.Br), "Hc": derived.Hc, "mu_rec": 1.05, "temperature_c": 150.0, "bh_curve": [list(p) for p in derived.bh_curve]}
+    path = tmp_path / "shared.yaml"
+    path.write_text(yaml.safe_dump(shared), encoding="utf-8")
+    assert D.main(["--shared", str(path), "--former", "ZZ_TEST_150C=F52SH@150"]) == 0
+    text = capsys.readouterr().out
+    assert "ZZ_TEST_150C" in text and "-> F52SH @ 150 C" in text and "Br +0.000 %" in text

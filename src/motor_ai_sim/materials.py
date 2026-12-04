@@ -1047,6 +1047,11 @@ LEGACY_MAGNET_CARDS: Dict[str, Tuple[str, float]] = {
     "F52SH_30C": ("F52SH", 30.0),
     "F52SH_80C": ("F52SH", 80.0),
     "F52SH_120C": ("F52SH", 120.0),
+    # Two 150 C names the live library held but the repo never had (a production report of 2026-11-13 assigned F52SH_150C; 10 catalog files and 30
+    # workspace files hold one of them): 150 C is the SH class limit, so a typed 150 C is allowed.  A library CARD of that name still wins over
+    # this alias (get_material), so adding them changes nothing while the shared library holds them.
+    "F45SH_150C": ("F45SH", 150.0),
+    "F52SH_150C": ("F52SH", 150.0),
 }
 
 

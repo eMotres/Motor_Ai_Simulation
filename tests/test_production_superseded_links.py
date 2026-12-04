@@ -85,7 +85,7 @@ def test_the_repair_lists_in_a_dry_run_changes_on_apply_audits_once_and_is_idemp
         before = _part()
         dry = superseded_links.repair_all(apply=False)
         assert len(dry) == 1 and dry[0]["die"] == DIE and dry[0]["config"] == CFG
-        assert {(c["what"], c["action"]) for c in dry[0]["changes"]} == {("drawing", "dropped"), ("model", "replaced")}
+        assert {(c["what"], c["action"]) for c in dry[0]["changes"] if c["action"] not in superseded_links.INFO} == {("drawing", "dropped"), ("model", "replaced")}
         assert _part() == before                                                         # a dry run writes nothing
         done = superseded_links.repair_all(apply=True)
         assert done == dry or [c["changes"] for c in done] == [c["changes"] for c in dry]
@@ -94,7 +94,8 @@ def test_the_repair_lists_in_a_dry_run_changes_on_apply_audits_once_and_is_idemp
         import json
         audit = [json.loads(l) for l in store.audit_path(DIE, CFG).read_text(encoding="utf-8").splitlines() if "superseded_links" in l]
         assert len(audit) == 1 and audit[0]["action"] == "update"
-        assert superseded_links.repair_all(apply=True) == [] and superseded_links.repair_all(apply=False) == []
+        todo = lambda rows: [c for r in rows for c in r["changes"] if c["action"] not in superseded_links.INFO]            # noqa: E731
+        assert todo(superseded_links.repair_all(apply=True)) == [] and todo(superseded_links.repair_all(apply=False)) == []
 
 
 def test_a_chain_of_replacements_ends_at_the_latest_file():

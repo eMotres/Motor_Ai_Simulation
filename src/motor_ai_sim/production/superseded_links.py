@@ -81,11 +81,16 @@ def archive_replaced(die: str, config: str, pairs: list) -> None:
     store.mutate_file(die, config, "documents.json", mark)
 
 
+#: actions that only inform: the apply writes nothing for them
+INFO = frozenset({"needs_decision", "not_by_standard", "no_document"})
+
+
 def plan(parts_doc: dict, docs: list, repl: Dict[str, dict], released: Dict[str, str]) -> tuple:
     """Bring the links of every part to the rule, IN PLACE.  Returns ``(changes, replaced_pairs)``; a change is ``{part_id, what, from, to, action, reason?}`` with
-    action ``replaced`` / ``dropped`` (a superseded file, see ``swap``), ``fix_kind`` (the link kind follows the file), ``drop_stale`` (its document is archived or
-    gone), ``drop_duplicate`` (a newer file of the same kind keeps the place) or ``needs_decision`` (nothing changes: two files of one kind with no clear newest, or
-    a released file with no document row).  ``replaced_pairs`` = the (old, keeper) links whose documents the apply archives."""
+    action ``replaced`` / ``dropped`` (a superseded file, see ``swap``), ``fix_kind`` (the link kind follows the file), ``drop_stale`` (its document row exists and is
+    archived), ``drop_duplicate`` (a newer file of the same STANDARD slot keeps the place), and the informational ``needs_decision`` (two files of one slot with no
+    clear newest), ``no_document`` (a link with no document row at all) and ``not_by_standard`` (a name outside the file-name standard: never replaced, hidden or
+    dropped).  ``replaced_pairs`` = the (old, keeper) links whose documents the apply archives."""
     changes = swap(parts_doc, repl)
     rows: Dict[str, List[dict]] = {}
     for d in docs:
@@ -99,36 +104,39 @@ def plan(parts_doc: dict, docs: list, repl: Dict[str, dict], released: Dict[str,
         keep: list = []
         for f in p.get("drawing_files") or []:
             fid = str(f.get("file_id"))
-            live = [d for d in rows.get(fid, []) if not models.is_stale_doc(d)]
-            if not live:
-                if not rows.get(fid) and fid in released:
-                    changes.append({"part_id": pid, "what": "drawing", "from": name_of(f), "to": None, "action": "needs_decision", "reason": "released file with no document row"})
-                else:
-                    changes.append({"part_id": pid, "what": "drawing", "from": name_of(f), "to": None, "action": "drop_stale",
-                                    "reason": "its document is archived" if rows.get(fid) else "no live document"})
-                    continue
+            if not rows.get(fid):
+                changes.append({"part_id": pid, "what": "drawing", "from": name_of(f), "to": None, "action": "no_document", "reason": "no document row"})
+            elif all(models.is_stale_doc(d) for d in rows[fid]):
+                changes.append({"part_id": pid, "what": "drawing", "from": name_of(f), "to": None, "action": "drop_stale", "reason": "its document is archived"})
+                continue
             kind = models.link_kind(f.get("name"), f.get("kind"))
             if kind != f.get("kind"):
                 changes.append({"part_id": pid, "what": "drawing", "from": name_of(f), "to": kind, "action": "fix_kind", "reason": "kind %s -> %s" % (f.get("kind"), kind)})
                 f["kind"] = kind
+            if models.file_slot(f.get("name")) is None:
+                changes.append({"part_id": pid, "what": "drawing", "from": name_of(f), "to": None, "action": "not_by_standard", "reason": "name outside the file-name standard"})
             keep.append(f)
         slots: Dict[str, list] = {}
         for f in keep:
-            slots.setdefault(models.file_slot(f.get("name")), []).append(f)
+            slot = models.file_slot(f.get("name"))
+            if slot is not None:
+                slots.setdefault(slot, []).append(f)
         drop: set = set()
         for slot, group in slots.items():
             if len(group) < 2:
                 continue
             when = lambda f: max((str(d.get("uploaded_at") or "") for d in rows.get(str(f.get("file_id")), [])), default="")
             ranked = sorted(group, key=when)
-            if when(ranked[-1]) and when(ranked[-1]) != when(ranked[-2]):
+            if when(ranked[-2]) and when(ranked[-1]) != when(ranked[-2]):
                 for old in ranked[:-1]:
+                    if not when(old):
+                        continue
                     drop.add(id(old))
                     pairs.append((old, ranked[-1]))
                     changes.append({"part_id": pid, "what": "drawing", "from": name_of(old), "to": name_of(ranked[-1]), "action": "drop_duplicate", "reason": "newer %s file" % slot})
             else:
                 for f in group:
-                    changes.append({"part_id": pid, "what": "drawing", "from": name_of(f), "to": None, "action": "needs_decision", "reason": "%d files of kind %s, no clear newest" % (len(group), slot)})
+                    changes.append({"part_id": pid, "what": "drawing", "from": name_of(f), "to": None, "action": "needs_decision", "reason": "%d files of slot %s, no clear newest" % (len(group), slot)})
         if "drawing_files" in p:
             p["drawing_files"] = [f for f in keep if id(f) not in drop]
     return changes, pairs
@@ -142,7 +150,7 @@ def repair(die: str, config: str, apply: bool = False, who: str = "system/repair
     parts = store.load_file(die, config, "parts.json") or {}
     probe = copy.deepcopy({"parts": [p for p in parts.get("parts") or [] if isinstance(p, dict)]})
     changes, _pairs = plan(probe, docs, replacements(revisions), released)
-    if not (apply and [c for c in changes if c["action"] != "needs_decision"]):
+    if not (apply and [c for c in changes if c["action"] not in INFO]):
         return changes
     done: List[dict] = []
     pairs_done: list = []
@@ -156,7 +164,7 @@ def repair(die: str, config: str, apply: bool = False, who: str = "system/repair
         store.mutate_file(die, config, "parts.json", mut)
     if pairs_done:
         archive_replaced(die, config, pairs_done)
-    if [c for c in done if c["action"] != "needs_decision"]:
+    if [c for c in done if c["action"] not in INFO]:
         store.append_audit(die, config, models.audit_entry(who, "update", "parts", "superseded_links", {"changes": done}))
     return done
 

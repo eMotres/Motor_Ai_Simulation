@@ -256,16 +256,20 @@ def normalize_members(raw: list) -> list:
 
 
 _IMAGE_EXT = frozenset({"png", "jpg", "jpeg", "gif", "webp", "bmp"})
-_NAME_KIND = re.compile(r"_(3d|drawing|flat|nesting)(?:_(rev[A-Za-z0-9]+))?$")
+_NAME_KIND = re.compile(r"_(3d|drawing|flat|nesting)(?:_(rev[A-Za-z0-9.]+))?(?:_(sheet\d+))?$")
+_KIND_EXT = {"3d": ("step", "stp"), "drawing": ("pdf",), "flat": ("dxf",), "nesting": ("dxf",)}
 
 
 def name_kind(name: Any) -> Optional[str]:
-    """The kind a file name carries in the production file-name standard ``<Part>_<Motor>_<kind>_<rev>.<ext>`` (``3d``, ``drawing``, ``flat``, ``nesting``), or None.
-    (Web mirror: helpers.ts ``parseFileName``.)"""
-    n = str(name or "").replace(chr(92), "/").rsplit("/", 1)[-1]
-    stem = n.rsplit(".", 1)[0] if "." in n else n
-    m = _NAME_KIND.search(stem)
+    """The kind a file name carries in the production file-name standard ``<Part>_<Motor>_<kind>_<rev>[_sheetN].<ext>`` (``3d``, ``drawing``, ``flat``,
+    ``nesting``), or None.  (Web mirror: helpers.ts ``parseFileName``.)"""
+    m = _std(name)
     return m.group(1) if m else None
+
+
+def _std(name: Any):
+    n = str(name or "").replace(chr(92), "/").rsplit("/", 1)[-1]
+    return _NAME_KIND.search(n.rsplit(".", 1)[0] if "." in n else n)
 
 
 def link_kind(name: Any, stored: Any = None) -> str:
@@ -279,31 +283,34 @@ def link_kind(name: Any, stored: Any = None) -> str:
     return str(stored) if str(stored) in ("pdf", "dxf") else "png"
 
 
-def file_slot(name: Any) -> str:
-    """The place of a file among the files of one part: a part holds ONE current file per slot (owner 2026-12-04, "one drawing, no ambiguities").  Slots: ``drawing``
-    (a PDF), ``3d`` (STEP), ``flat`` / ``nesting`` (the DXF of that name kind, plain ``dxf`` without one), the same name kind + ``_preview`` for its picture
-    (``nesting_preview``), ``picture`` for an image whose name carries no kind, ``other:<ext>`` for anything else."""
-    ext, kind = file_ext(name), name_kind(name)
-    if ext == "pdf":
-        return "drawing"
-    if ext in ("step", "stp"):
-        return "3d"
-    if ext == "dxf":
-        return kind if kind in ("flat", "nesting") else "dxf"
-    if ext in _IMAGE_EXT:
-        return "%s_preview" % kind if kind in ("drawing", "flat", "nesting") else "picture"
-    return "other:%s" % ext
+def file_slot(name: Any) -> Optional[str]:
+    """The place of a file among the files of one part, ONLY for a file whose name keeps the standard: the kind (``drawing`` / ``3d`` / ``flat`` / ``nesting``) with the
+    extension that kind may have, ``_preview`` added for the picture of a kind, and a ``_sheetN`` suffix making its own slot.  A part holds ONE current file per slot
+    (owner 2026-12-04).  A name outside the standard has NO slot (None): such a file is never replaced, hidden or dropped because of another one."""
+    m, ext = _std(name), file_ext(name)
+    if not m:
+        return None
+    kind, sheet = m.group(1), m.group(3)
+    if ext in _KIND_EXT[kind]:
+        slot = kind
+    elif ext in _IMAGE_EXT and kind in ("drawing", "flat", "nesting"):
+        slot = "%s_preview" % kind
+    else:
+        return None
+    return "%s_%s" % (slot, sheet) if sheet else slot
 
 
 def one_per_slot(files: Any) -> tuple:
-    """``(kept, dropped)`` of a part's file links: of every slot the LAST link stays (the newest one was added last), the others are dropped; the order of the kept
-    links is the order they had."""
+    """``(kept, dropped)`` of a part's file links: of every slot the LAST link stays (the newest one was added last), the others are dropped; a link with no slot
+    (a name outside the standard) always stays; the order of the kept links is the order they had."""
     files = [f for f in files or [] if isinstance(f, dict)]
     last: dict = {}
     for i, f in enumerate(files):
-        last[file_slot(f.get("name"))] = i
+        slot = file_slot(f.get("name"))
+        if slot is not None:
+            last[slot] = i
     keep = set(last.values())
-    return [f for i, f in enumerate(files) if i in keep], [f for i, f in enumerate(files) if i not in keep]
+    return [f for i, f in enumerate(files) if file_slot(f.get("name")) is None or i in keep], [f for i, f in enumerate(files) if file_slot(f.get("name")) is not None and i not in keep]
 
 
 def normalize_part(raw: dict, part_id: Optional[str] = None) -> dict:
@@ -1039,19 +1046,20 @@ def replacement_file(part_id: Any, docs: Any, kind: str, include_internal: bool 
 
 
 def _newest_per_slot(files: list, docs: Any) -> list:
-    """The part as every page reads it shows ONE current file per slot (owner 2026-12-04): of several current links of one kind the one whose document was uploaded
-    last (a link without a document row counts as oldest, the later link wins a tie); stale links stay (editors see them flagged)."""
+    """The part as every page reads it shows ONE current file per standard slot (owner 2026-12-04): of several current links of one slot a link is hidden only when
+    its document was uploaded EARLIER than the document of another link of that slot.  A link with no slot (a name outside the standard) or with no document row is
+    never hidden; stale links stay (editors see them flagged)."""
     when = {str(d.get("file_id")): str(d.get("uploaded_at") or "") for d in (docs or []) if isinstance(d, dict) and d.get("file_id")}
-    best: dict = {}
-    for i, f in enumerate(files):
-        if f.get("stale"):
-            continue
+    newest: dict = {}
+    for f in files:
         slot = file_slot(f.get("name"))
-        key = (when.get(str(f.get("file_id")), ""), i)
-        if slot not in best or key >= best[slot][0]:
-            best[slot] = (key, i)
-    keep = {v[1] for v in best.values()}
-    return [f for i, f in enumerate(files) if f.get("stale") or i in keep]
+        t = when.get(str(f.get("file_id")), "")
+        if slot is not None and not f.get("stale") and t and t > newest.get(slot, ""):
+            newest[slot] = t
+    def hidden(f):
+        slot, t = file_slot(f.get("name")), when.get(str(f.get("file_id")), "")
+        return slot is not None and not f.get("stale") and bool(t) and t < newest.get(slot, "")
+    return [f for f in files if not hidden(f)]
 
 
 def resolve_part_files(part: dict, docs: Any, stale: set, include_internal: bool = True) -> dict:

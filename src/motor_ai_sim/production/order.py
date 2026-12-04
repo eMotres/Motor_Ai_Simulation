@@ -353,9 +353,11 @@ def build_lines(die: str, config: str, list_name: str, bom_file: str, items: Any
 
 def next_number(d: dict, year: Optional[int] = None) -> str:
     """The readable number of the next order of a production: ``PO-<year>-<running number>``, unique and never reused (the counter is kept in the
-    file even when an order is deleted)."""
+    file even when an order is deleted) - except the number of a DRAFT that was never placed and was the last one issued, which is given back
+    (``order_flow.delete_order``)."""
     numbered = len([o for o in d.get("orders", []) if isinstance(o, dict) and o.get("number")])
-    d["counter"] = max(int(d.get("counter") or 0), numbered + len(d.get("deleted", []))) + 1
+    kept = len([x for x in d.get("deleted", []) if isinstance(x, dict) and not x.get("returned")])           # a number given back is free again
+    d["counter"] = max(int(d.get("counter") or 0), numbered + kept) + 1
     return "PO-%d-%03d" % (year or datetime.datetime.now(datetime.timezone.utc).year, d["counter"])
 
 
@@ -504,8 +506,16 @@ def _both(pair: dict) -> str:
     return en if en == zh or not zh else (zh if not en else "%s\n%s" % (en, zh))
 
 
-def build_xlsx(order: dict, production_title: str = "") -> bytes:
+def unit_words(product_type: str = "motor") -> dict:
+    """What an order counts: motors for a motor production, neutral "units 套" for any other product (a controller, an electronics board): the order sheet and the mail use these."""
+    if product_type == "motor":
+        return {"en": "motors", "zh": "台电机", "head_total": "Motors 台数", "head_per": "Per motor 每台"}
+    return {"en": "units", "zh": "套", "head_total": "Units 套数", "head_per": "Per unit 每套"}
+
+
+def build_xlsx(order: dict, production_title: str = "", product_type: str = "motor") -> bytes:
     """The order list, bilingual (English / Chinese).  No price, cost or amount column or cell."""
+    words = unit_words(product_type)
     from openpyxl import Workbook
     from openpyxl.styles import Alignment, Font, PatternFill
     from motor_ai_sim.spreadsheet_text import force_text_cells
@@ -516,9 +526,9 @@ def build_xlsx(order: dict, production_title: str = "") -> bytes:
     ws.title = "Order 订单"
     ws.append(["Order list 订货清单", production_title[:200]])
     ws.append(["Manufacturer 制造商", order["supplier"]["name"] or "Not chosen yet 尚未选定"])
-    ws.append(["Order no. 订单号", order.get("number") or order["id"], "Date 日期", str(order["created_at"])[:10], "Motors 台数", order.get("motors", 1)])
+    ws.append(["Order no. 订单号", order.get("number") or order["id"], "Date 日期", str(order["created_at"])[:10], words["head_total"], order.get("motors", 1)])
     ws.append([])
-    head = ["No. 序号", "Part 零件", "Category 类别", "Material 材料", "Coating 涂层", "Magnetisation 充磁方向", "Per motor 每台", "Motors 台数", "Spares 备品", "Total 合计", "Revision 版本",
+    head = ["No. 序号", "Part 零件", "Category 类别", "Material 材料", "Coating 涂层", "Magnetisation 充磁方向", words["head_per"], words["head_total"], "Spares 备品", "Total 合计", "Revision 版本",
             "Drawing 图纸", "STEP 3D模型", "DXF 切割文件", "Notes / spec 备注/规格"]
     ws.append(head)
     for c in ws[5]:
@@ -556,7 +566,7 @@ def build_xlsx(order: dict, production_title: str = "") -> bytes:
         for col, width in zip("ABCDEFGH", (28, 14, 14, 16, 14, 12, 10, 60)):
             wn.column_dimensions[col].width = width
         force_text_cells(wn)
-    for col, width in zip("ABCDEFGHIJKLMNO", (8, 34, 24, 22, 22, 18, 10, 9, 9, 10, 10, 34, 30, 30, 40)):
+    for col, width in zip("ABCDEFGHIJKLMNO", (22, 34, 24, 22, 22, 18, 10, 9, 9, 10, 10, 34, 30, 30, 40)):
         ws.column_dimensions[col].width = width
     ws.freeze_panes = "A6"
     force_text_cells(ws)

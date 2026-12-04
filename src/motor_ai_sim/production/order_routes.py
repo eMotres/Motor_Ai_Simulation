@@ -118,7 +118,7 @@ def _attachment(data: bytes, name: str, media: str) -> Response:
 @router.get("/{die}/{config}/orders/{order_id}/order.xlsx")
 def download_order_xlsx(request: Request, die: str, config: str, order_id: str):
     user, production, found = _order(request, die, config, order_id)
-    data = O.build_xlsx(found, str((production.get("title") or {}).get("en") or "") if isinstance(production.get("title"), dict) else "")
+    data = O.build_xlsx(found, str((production.get("title") or {}).get("en") or "") if isinstance(production.get("title"), dict) else "", models.product_type_of(production))
     R._audit(R._email(user), die, config, "download", "order_xlsx", order_id, {"supplier": found["supplier"], "lines": len(found["lines"])})
     return _attachment(data, "%s.xlsx" % (found.get("number") or order_id[-8:]), O_XLSX)
 

@@ -465,16 +465,21 @@ def get(env, oid, who="engineer"):
     return env["client"].get(f"{URL}/orders/{oid}", headers=env[who]).json()
 
 
-def test_numbers_are_readable_unique_and_never_reused(env):
+def test_numbers_are_readable_unique_and_a_number_is_reused_only_when_a_never_placed_draft_was_the_last_issued(env):
     c, h = env["client"], env["engineer"]
     a, b = mk(env), mk(env)
     year = a["created_at"][:4]
     assert a["number"] == f"PO-{year}-001" and b["number"] == f"PO-{year}-002"
     assert c.delete(f"{URL}/orders/{b['id']}", headers=h).status_code == 200
     n = mk(env)
-    assert n["number"] == f"PO-{year}-003"                                                     # 002 is not reused
+    assert n["number"] == f"PO-{year}-002"                                                     # the last issued, never placed: its number is given back
+    d = mk(env)
+    assert d["number"] == f"PO-{year}-003"
+    assert c.delete(f"{URL}/orders/{n['id']}", headers=h).status_code == 200                   # 002 is NOT the last any more (003 exists)
+    e = mk(env)
+    assert e["number"] == f"PO-{year}-004"                                                     # so 002 stays unused
     doc = json.loads(json.dumps(store.load_file(DIE, CONFIG, "orders.json")))
-    assert doc["deleted"][0]["number"] == f"PO-{year}-002"
+    assert [(x["number"], bool(x.get("returned"))) for x in doc["deleted"]] == [(f"PO-{year}-002", True), (f"PO-{year}-002", False)]   # both deletions are on record
 
 
 def test_motors_and_spares_total_and_the_excel_and_procurement_row(env):

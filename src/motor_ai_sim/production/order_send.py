@@ -92,8 +92,8 @@ def clean_addresses(raw: Any) -> List[str]:
 
 # ── the text ─────────────────────────────────────────────────────────────────
 
-def default_subject(order: dict, die: str, config: str) -> str:
-    return "%s - %s / %s - %s motors" % (order.get("number") or order["id"][-8:], die, config, order.get("motors", 1))
+def default_subject(order: dict, die: str, config: str, product_type: str = "motor") -> str:
+    return "%s - %s / %s - %s %s" % (order.get("number") or order["id"][-8:], die, config, order.get("motors", 1), O.unit_words(product_type)["en"])
 
 
 def _line(ln: dict) -> str:
@@ -102,7 +102,7 @@ def _line(ln: dict) -> str:
     return "%02d  %s%s  x %s" % (ln["position"], name, (" / " + zh) if zh and zh != name else "", ln["qty"])
 
 
-def default_body(order: dict, die: str, config: str, sender: str, mode: str, link: Optional[str] = None, expires: Optional[str] = None) -> str:
+def default_body(order: dict, die: str, config: str, sender: str, mode: str, link: Optional[str] = None, expires: Optional[str] = None, product_type: str = "motor") -> str:
     """The fixed template, English then Chinese, facts only; editable in the preview before sending."""
     number = order.get("number") or order["id"][-8:]
     lines = "\n".join(_line(ln) for ln in order["lines"])
@@ -113,9 +113,10 @@ def default_body(order: dict, die: str, config: str, sender: str, mode: str, lin
     else:
         files_en = "Attached: the order sheet (%s.xlsx) and the package of drawings, models and cutting files (%s_package.zip)." % (number, number)
         files_zh = "附件：订单表（%s.xlsx）和图纸、模型、切割文件资料包（%s_package.zip）。" % (number, number)
-    en = "Order %s - %s / %s - %s motors\n\n%s\n\nLines:\n%s\n%s\n%s\n\nPlease answer to %s." % (
+    unit = O.unit_words(product_type)
+    en = ("Order %s - %s / %s - %s " + unit["en"] + "\n\n%s\n\nLines:\n%s\n%s\n%s\n\nPlease answer to %s.") % (
         number, die, config, order.get("motors", 1), files_en, lines, ("\nNotes: " + notes) if notes else "", PRICE_LINE["en"], sender)
-    zh = "订单 %s - %s / %s - %s 台电机\n\n%s\n\n清单：\n%s\n%s\n%s\n\n请回复至 %s。" % (
+    zh = ("订单 %s - %s / %s - %s " + unit["zh"] + "\n\n%s\n\n清单：\n%s\n%s\n%s\n\n请回复至 %s。") % (
         number, die, config, order.get("motors", 1), files_zh, lines, ("\n备注：" + notes) if notes else "", PRICE_LINE["zh"], sender)
     return en + "\n\n--------\n\n" + zh
 
@@ -125,7 +126,7 @@ def default_body(order: dict, die: str, config: str, sender: str, mode: str, lin
 def _build(die: str, config: str, order: dict, production: dict) -> Dict[str, Any]:
     """The order sheet and the package, as the order's own downloads build them.  ``zip_path`` is a temp file the caller removes."""
     title = str((production.get("title") or {}).get("en") or "") if isinstance(production.get("title"), dict) else ""
-    xlsx = O.build_xlsx(order, title)
+    xlsx = O.build_xlsx(order, title, models.product_type_of(production))
     files = O.package_files(die, config, order)
     zip_path, zip_bytes, zip_sha = None, 0, None
     if files:
@@ -179,8 +180,8 @@ def preview(die: str, config: str, order: dict, user: dict, production: dict) ->
         link_note = "https://<server>/api/order-links/<token>" if mode == "link" else None
         expires = time.strftime("%Y-%m-%d", time.gmtime(time.time() + LINK_DAYS * 86400))
         return {
-            "to": to, "cc": default_cc(production, sender), "reply_to": sender, "subject": default_subject(order, die, config),
-            "body": default_body(order, die, config, sender, mode, link_note, expires),
+            "to": to, "cc": default_cc(production, sender), "reply_to": sender, "subject": default_subject(order, die, config, models.product_type_of(production)),
+            "body": default_body(order, die, config, sender, mode, link_note, expires, models.product_type_of(production)),
             "files": files, "mode": mode, "limit_bytes": attach_limit(), "link_days": LINK_DAYS,
             "prices": {"included": False, **{"line_" + k: v for k, v in PRICE_LINE.items()}},
             "previous_sends": [{k: s.get(k) for k in ("at", "by", "to", "result", "sha256", "mode")} for s in previous_sends(order)],

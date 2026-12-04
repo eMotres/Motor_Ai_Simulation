@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, Box, Button, Chip, CircularProgress, IconButton, Tooltip, Typography } from '@mui/material';
-import ArrowBackIcon from '@mui/icons-material/ArrowBack';
+import { Alert, Box, Button, Chip, CircularProgress, Typography } from '@mui/material';
+import BackToListButton from '../../../components/common/BackToListButton';
 import SubTabs from '../../../components/common/SubTabs';
 import { HeaderTabs } from '../../../components/common/PanelHeader';
 import { useTranslation } from 'react-i18next';
@@ -201,7 +201,6 @@ const ProductionPage: React.FC<{ die: string; config: string; onBack: () => void
   return (
     <Box>
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, mb: 1.5, flexWrap: 'wrap' }}>
-        <Button size="small" onClick={onBack} sx={{ textTransform: 'none', fontSize: 12, color: 'var(--text-2)' }}>← {backLabel ?? t('back')}</Button>
         <Typography sx={{ fontSize: 16, fontWeight: 800, color: 'var(--text-0)' }}>{die} / {config}<RevisionLabel rev={prod?.product_revision?.rev} />{prod && prod.product_type !== 'electronics' && <MotorDesignation die={die} config={config} />}{prod && <ProductionLifecycleChip die={die} config={config} isAdmin={isAdmin} />}</Typography>
         {prod && (
           <>
@@ -221,9 +220,7 @@ const ProductionPage: React.FC<{ die: string; config: string; onBack: () => void
         <HeaderTabs tab="production">
           {/* the way out stays in the fixed menu (owner 2026-11-06): on a phone the link above scrolls away with the page */}
           <Box sx={{ display: 'flex', alignItems: 'center', minWidth: 0 }}>
-            <Tooltip title={backLabel ?? t('back')}>
-              <IconButton size="small" aria-label={backLabel ?? t('back')} data-testid="production-back" onClick={onBack} sx={{ flexShrink: 0 }}><ArrowBackIcon sx={{ fontSize: 18 }} /></IconButton>
-            </Tooltip>
+            <BackToListButton testId="production-back" label={backLabel ?? t('back')} onClick={onBack} />
             <Box sx={{ minWidth: 0, flex: 1 }}>
               <SubTabs value={tab} onChange={(v) => { if (v !== 'orders' && ordersDirty.current && !window.confirm(t('orders.unsavedLeave'))) return; if (v === 'orders') setOrderSel(null); setTab(v); }} onReselect={(v) => { if (v === 'orders') setOrderSel(null); }} ariaLabel={t('title')}
                 items={visibleTabs.map((id) => ({ id, label: id === 'changes' && toAck > 0 ? `${t('tabs.changes')} (${toAck})` : id === 'discussion' && (unreadDiscussion > 0 || openRemarks > 0) ? `${t('tabs.discussion')} (${[unreadDiscussion > 0 ? String(unreadDiscussion) : '', openRemarks > 0 ? t('discussion.openShort', { count: openRemarks }) : ''].filter(Boolean).join(' · ')})` : id === 'orders' && ordersOpen > 0 ? `${t('tabs.orders')} (${ordersOpen})` : t(`tabs.${id}`) }))} />

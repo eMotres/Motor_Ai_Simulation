@@ -19,7 +19,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
   import ViewModeToggle, { useViewMode } from '../../../components/common/ViewModeToggle';
   import { VIEW_MODE_KEYS } from '../../../lib/viewMode';
   import ProjectOverview from './ProjectOverview';
-  import ProjectBackButton from './ProjectBackButton';
+  import BackToListButton from '../../../components/common/BackToListButton';
   import { DisplayStateRowControl, DisplayStateFilter, WokeBadge } from '../../../components/common/DisplayStateControl';
   import { activityAfter, filterCounts, filterRows, stateOf, type DisplayFilter, type DisplayState } from '../../../lib/displayState';
   import { displayStateApi, useDisplayStates } from '../../../lib/displayStateApi';
@@ -808,7 +808,7 @@ export default function DevelopmentPage() {
     <HeaderTabs tab="development">
       {/* the ONE way back to the project list (owner 2026-11-18: "leave one"): in the fixed header row, so it never scrolls away */}
       <Box sx={{ display: 'flex', alignItems: 'center', minWidth: 0 }}>
-      <ProjectBackButton label={tr('back')} tip={tr('backTip')} onClick={() => void backToList()} />
+      <BackToListButton testId="project-back" label={tr('back')} tip={tr('backTip')} onClick={() => void backToList()} />
       <Box sx={{ minWidth: 0, flex: 1 }}>
       <SubTabs value={view} onChange={(v) => void openTab(v)} ariaLabel={selected.title} items={[
         { id: 'specification', label: tr('tabs.specification') },

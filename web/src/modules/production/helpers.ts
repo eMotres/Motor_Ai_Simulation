@@ -790,7 +790,8 @@ export function modelSelectionOf(item: string | null | undefined): { stepId: str
 /** The revision / date label of a built model, from /api/model3d/models `version` (template version, build time, parameter hash). */
 export function modelRevisionLabel(v: { template?: string | null; built_at?: string | null; param_hash?: string } | null | undefined): { label: string; hash: string } {
   const day = (v?.built_at ?? '').slice(0, 10);
-  const label = [v?.template ? `v${v.template}` : '', day].filter(Boolean).join(' · ');
+  // a built model's template version is a number ("1.2" -> "v1.2"); an installed one names its whole version ("Fusion CILN28 200 L65 v53"): no prefix then
+  const label = [v?.template ? (/^\d/.test(v.template) ? `v${v.template}` : v.template) : '', day].filter(Boolean).join(' · ');
   return { label, hash: v?.param_hash ?? '' };
 }
 

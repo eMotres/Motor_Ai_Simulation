@@ -908,3 +908,9 @@ t('a BOM row ordered per order: a fixed quantity, not multiplied by the motors; 
       [{ part_id: 'a', unit_price: 300, currency: 'CNY' }, { part_id: 'b', unit_price: 10, currency: 'CNY' }], [], 0, 10);
     assert.equal(s.by_currency[0].cost_per_motor, 40);          // 300 / 10 motors + 10
 });
+
+t('the model revision label: a number gets its v, an installed model names its whole version', () => {
+    assert.equal(H.modelRevisionLabel({ template: '1.2', built_at: '2026-12-04T10:00:00' }).label, 'v1.2 · 2026-12-04');
+    assert.equal(H.modelRevisionLabel({ template: 'Fusion CILN28 200 L65 v53', built_at: '2026-12-04T10:00:00' }).label, 'Fusion CILN28 200 L65 v53 · 2026-12-04');
+    assert.equal(H.modelRevisionLabel(null).label, '');
+});

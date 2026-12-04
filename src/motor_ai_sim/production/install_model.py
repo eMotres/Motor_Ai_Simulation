@@ -84,13 +84,25 @@ def _source_block(version: str, source_file: str, old: dict, sha: str, size: int
     return out
 
 
+def version_label(manifest: dict) -> str:
+    """The name of the model version a manifest describes: ``<system> <document> <version>`` of its source ("Fusion CILN28 200 L65 v52"), else its template version,
+    else ``previous``.  (The source's document alone names the CAD document, not the version.)"""
+    src = manifest.get("source") if isinstance(manifest.get("source"), dict) else {}
+    words = [str(src.get(k)) for k in ("system", "document", "version") if src.get(k)]
+    if len(words) >= 2:
+        return " ".join(words)
+    tpl = manifest.get("template") if isinstance(manifest.get("template"), dict) else {}
+    return str(tpl.get("version") or "") or "previous"
+
+
 def plan(die: str, config: str, step: Path, version: str, source_file: str, root: Path, motor_id: Optional[str], today: datetime.date) -> Dict[str, Any]:
     cfg = root / die / config
     old = _read_json(cfg / "manifest.json")
     mid = motor_id or old.get("motor_id")
     if not mid:
         raise SystemExit("no manifest in %s: give --motor-id" % cfg)
-    backup = root.parent / ("cad_backup_%s_%s_%s_%s" % (_slug(die), _slug(config), _slug(version), today.strftime("%Y%m%d")))
+    # the dated copy holds the OLD model: it is named after the version being replaced
+    backup = root.parent / ("cad_backup_%s_%s_%s_%s" % (_slug(die), _slug(config), _slug(version_label(old) if old else "none"), today.strftime("%Y%m%d")))
     return {"dir": str(cfg), "motor_id": mid, "source": {"file": source_file, "sha256": _sha256(step), "bytes": step.stat().st_size},
             "backup": str(backup), "previous": str(cfg / "previous"), "replaces": sorted(n for n in os.listdir(cfg) if (cfg / n).is_file()) if cfg.is_dir() else [],
             "writes": [mid + s for s in SET] + [mid + "_active.step", mid + "_changes.json", "manifest.json"]}
@@ -109,11 +121,15 @@ def install(die: str, config: str, step_path: str, *, version: str, source_file:
     if dry_run:
         return {"dry_run": True, **p}
     cfg, mid = Path(p["dir"]), p["motor_id"]
-    cfg.mkdir(parents=True, exist_ok=True)
     old_manifest = _read_json(cfg / "manifest.json")
     stage = cfg / (".stage-%d" % os.getpid())
-    shutil.rmtree(stage, ignore_errors=True)
-    stage.mkdir()
+    try:
+        cfg.mkdir(parents=True, exist_ok=True)
+        shutil.rmtree(stage, ignore_errors=True)
+        stage.mkdir()
+    except PermissionError:
+        raise SystemExit("cannot write in %s (running as %s): the folder must belong to the user that runs this command (a copy made as root needs chown)"
+                         % (cfg, os.environ.get("USER") or os.getuid()))
     try:
         # 2. the model and the solids list of the new version
         info = step_glb.convert_in_process(str(step), str(stage / (mid + "_full.glb")))
@@ -135,7 +151,7 @@ def install(die: str, config: str, step_path: str, *, version: str, source_file:
             pack = {"ok": False, "tool": "", "args": " ".join(vp.TOOL_ARGS), "files": {}, "skipped": {},
                     "message": "gltfpack not found in this image (it is built into the motres-cad image): the viewer gets the canonical GLB; give --packed <file> or run the command in the CAD image"}
         # 6. the compare against the previous solids
-        prev_rows, prev_version = None, (old_manifest.get("source") or {}).get("document") or (old_manifest.get("template") or {}).get("version") or "previous"
+        prev_rows, prev_version = None, version_label(old_manifest)
         if previous_step:
             prev_rows = model_compare.solid_rows(previous_step, coloured=_uses_colour_path(previous_step))
         else:

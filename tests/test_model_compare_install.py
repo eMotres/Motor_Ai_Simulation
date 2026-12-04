@@ -145,3 +145,26 @@ def test_the_backup_does_not_copy_previous_again_and_the_cli_takes_a_root(tmp_pa
     third = I.install("DIE X", "L1", str(v), version="A B v3", source_file="v.step", root=cad_root)
     assert (cad_root / "DIE X" / "L1" / "previous").is_dir()
     assert not (Path(third["backup"]) / "previous").exists()
+
+
+def test_the_compare_from_label_and_the_backup_name_use_the_version_being_replaced(tmp_path, cad_root):
+    from motor_ai_sim.production import install_model as I
+    cfg = cad_root / "DIE X" / "L1"
+    (cfg / "manifest.json").write_text(json.dumps({"motor_id": "m1", "source": {"system": "Fusion", "document": "CILN28 200 L65", "version": "v52"}}))
+    assert I.version_label(json.loads((cfg / "manifest.json").read_text())) == "Fusion CILN28 200 L65 v52"
+    assert I.version_label({"template": {"version": "1.2"}}) == "1.2" and I.version_label({}) == "previous"
+    v52 = _step(tmp_path / "a.step", [("Base", (0, 0, 0), (20, 20, 5)), ("Disc", (0, 0, 10), (8, 8, 2))])
+    v53 = _step(tmp_path / "b.step", [("Base", (0, 0, 0), (20, 20, 5)), ("Disc", (0, 0, 10), (8, 8, 3))])
+    out = I.install("DIE X", "L1", str(v53), version="Fusion CILN28 200 L65 v53", source_file="b.step", previous_step=str(v52), root=cad_root)
+    assert out["compare"]["from"] == "Fusion CILN28 200 L65 v52" and out["compare"]["to"] == "Fusion CILN28 200 L65 v53"
+    assert "Fusion-CILN28-200-L65-v52" in out["backup"] and "v53" not in out["backup"]
+
+
+def test_an_unwritable_folder_gives_a_message_naming_it(tmp_path, cad_root, monkeypatch):
+    from motor_ai_sim.production import install_model as I
+    v = _step(tmp_path / "v.step", [("Base", (0, 0, 0), (20, 20, 5))])
+    def deny(self, *a, **k):
+        raise PermissionError(13, "denied")
+    monkeypatch.setattr(Path, "mkdir", deny)
+    with pytest.raises(SystemExit, match="L1"):
+        I.install("DIE X", "L1", str(v), version="A B v1", source_file="v.step", motor_id="m1", root=cad_root)

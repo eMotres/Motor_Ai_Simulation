@@ -2307,7 +2307,10 @@ def list_threads(request: Request, die: str, config: str):
     user, _production, _role, viewer = access.require_reader(request, die, config)
     try:                                                    # remarks of an older production get their numbers once (saved); a failure never breaks the list
         if remarks.assign_numbers(store.load_file(die, config, "threads.json")):
-            store.mutate_file(die, config, "threads.json", lambda d: remarks.assign_numbers(d) and None)       # the mutator must not return a value
+            def number_them(d):
+                remarks.assign_numbers(d)                   # returns a bool: a returned value would become the new content of threads.json
+
+            store.mutate_file(die, config, "threads.json", number_them)
     except Exception:                                       # noqa: BLE001
         log.warning("numbering the remarks of %s/%s failed", die, config, exc_info=True)
     # each thread carries ``unread`` (count) and ``unread_ids`` (the messages to highlight) for the caller

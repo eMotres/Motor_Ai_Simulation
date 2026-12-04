@@ -103,7 +103,27 @@ def mutate_file(die: str, config: str, name: str, mutator: Any) -> Any:
     p.parent.mkdir(parents=True, exist_ok=True)
     if name in _GUARDED:
         mutator = _guarded_mutator(die, config, name, mutator)
-    return json_store.mutate_json(p, mutator)
+    return json_store.mutate_json(p, _checked_mutator(name, mutator))
+
+
+class MutatorReturnError(TypeError):
+    """A mutator of ``mutate_file`` returned a value that cannot be the document: ``json_store`` takes a returned value as the NEW content of the file, so a stray return
+    (a list of changes, ``x and None`` with an empty ``x``) would have emptied it.  A mutator edits in place and returns None, or returns the whole document."""
+
+
+def _checked_mutator(name: str, mutator: Any):
+    root = _DEFAULTS.get(name, {})
+
+    def wrapped(d):
+        out = mutator(d)
+        if out is None or out is d:
+            return out
+        if not isinstance(out, dict) or any(k not in out for k in (root if isinstance(root, dict) else ())):
+            raise MutatorReturnError(
+                "mutate_file(%s): the mutator returned %s, which is not the document (a %s with %s); return None after editing in place, or the whole document"
+                % (name, type(out).__name__, type(root).__name__, ", ".join(sorted(root)) or "any keys"))
+        return out
+    return wrapped
 
 
 def append_audit(die: str, config: str, entry: dict) -> None:

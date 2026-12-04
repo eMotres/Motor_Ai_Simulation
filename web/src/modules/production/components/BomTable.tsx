@@ -62,6 +62,7 @@ import {
   groupBomRows,
   orderTotal,
   partFamilies,
+  scrollTargetTop,
   withPerOrder,
   withQty,
 } from '../helpers';
@@ -249,6 +250,34 @@ const BomTable: React.FC<BomTableProps> = ({
     }
   });
   const [selectedExtraId, setSelectedExtraId] = useState<string | null>(null);
+
+  // A part is selected (a row click, ?part= in the address, "open in BOM"): its card sits BELOW the whole table, so it is brought to the top of the visible area under
+  // the sticky bar once it has mounted - also when the selection moves from one part to another; closing it (the X) brings the row it came from back into view.
+  const cardRef = useRef<HTMLDivElement | null>(null);
+  const shownCard = useRef<string | null>(null);
+  const scrollInto = (el: Element | null, offset: number) => {
+    if (!el) return;
+    let box: HTMLElement | null = (el as HTMLElement).parentElement;
+    while (box && !/(auto|scroll)/.test(getComputedStyle(box).overflowY)) box = box.parentElement;
+    const top = (el as HTMLElement).getBoundingClientRect().top;
+    if (box) box.scrollTo({ top: scrollTargetTop(top, box.getBoundingClientRect().top, box.scrollTop, offset) });
+    else window.scrollTo({ top: Math.max(0, top + window.scrollY - offset) });
+  };
+  const cardPartId = selectedPartId && byId.has(selectedPartId) ? selectedPartId : null;
+  useEffect(() => {
+    const was = shownCard.current;
+    shownCard.current = cardPartId;
+    if (cardPartId && cardPartId !== was) {
+      const id = window.requestAnimationFrame(() => scrollInto(cardRef.current, 56));         // after the card has mounted
+      return () => window.cancelAnimationFrame(id);
+    }
+    if (!cardPartId && was) {
+      const row = document.querySelector(`[data-part-row="${CSS.escape(was)}"]`);
+      const id = window.requestAnimationFrame(() => scrollInto(row, 96));                    // the X: back to the row that opened it
+      return () => window.cancelAnimationFrame(id);
+    }
+    return undefined;
+  }, [cardPartId]);
 
   const handleRowClick = (partId: string) => {
     const next = selectedPartId === partId ? null : partId;
@@ -720,6 +749,7 @@ const BomTable: React.FC<BomTableProps> = ({
                   key={r.part_id}
                   hover
                   data-category={categoryOf(cats, r.part_id).id}
+                  data-part-row={r.part_id}
                   title={cats ? (catLabel(categoryOf(cats, r.part_id).id) || undefined) : undefined}
                   aria-label={cats ? catLabel(categoryOf(cats, r.part_id).id) || undefined : undefined}
                   onClick={() => handleRowClick(r.part_id)}
@@ -1211,7 +1241,7 @@ const BomTable: React.FC<BomTableProps> = ({
 
       {/* Part Detail Panel (rendered below BOM table when a part row/node is clicked) */}
       {selectedPart && (
-        <Box sx={{ mt: 1.5 }}>
+        <Box ref={cardRef} data-testid="part-card" sx={{ mt: 1.5 }}>
           <PartDetailPanel
             part={selectedPart}
             ctx={ctx}

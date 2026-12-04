@@ -914,3 +914,10 @@ t('the model revision label: a number gets its v, an installed model names its w
     assert.equal(H.modelRevisionLabel({ template: 'Fusion CILN28 200 L65 v53', built_at: '2026-12-04T10:00:00' }).label, 'Fusion CILN28 200 L65 v53 · 2026-12-04');
     assert.equal(H.modelRevisionLabel(null).label, '');
 });
+
+t('the scroll target of a part card: its top lands under the sticky bar, never above the start of the page', () => {
+    assert.equal(H.scrollTargetTop(5948, 40, 0, 56), 5852);                          // a card far below the table, the container not scrolled
+    assert.equal(H.scrollTargetTop(120, 40, 900, 56), 924);                          // a container scrolled down: the element's offset in the content
+    assert.equal(H.scrollTargetTop(60, 40, 0, 56), 0);                               // already near the top: no negative scroll
+    assert.equal(H.scrollTargetTop(-300, 40, 1000, 56), 604);                        // a card above the view scrolls the container back up
+});

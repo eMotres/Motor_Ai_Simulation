@@ -29,3 +29,14 @@ t('Production: a load at /production shows the list, once, and leaves Projects a
 t('the bare root and a deep link do not ask for a list: the restored place (or the link) applies', () => {
   for (const m of [root, deep]) { assert.equal(m.takeBareAtLoad('development'), false); assert.equal(m.takeBareAtLoad('production'), false); }
 });
+
+// owner screen check 2026-12-04: /production still opened the last production - the lazy Production tab is mounted more than once while the page loads, and the
+// first mount used the flag up.  The production restore must ask without using it up, and stop only when the reader has chosen.
+t('Production: every mount of the page during the load sees the bare address; choosing a production ends it', async () => {
+  const m = await load('/production', '', 'production-mounts');
+  assert.equal(m.peekBareAtLoad('production'), true);
+  assert.equal(m.peekBareAtLoad('production'), true);            // the second mount of the same load
+  assert.equal(m.peekBareAtLoad('development'), false);
+  m.clearBareAtLoad('production');
+  assert.equal(m.peekBareAtLoad('production'), false);
+});

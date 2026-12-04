@@ -187,7 +187,9 @@
       "fr4_insulation": "FR4 绝缘件",
       "fastener": "螺栓紧固件",
       "other": "其他"
-    }
+    },
+    "perOrder": "每订单",
+    "perOrderTip": "按订单而不是按每台电机订购（原材料：一张板料可供整批使用）。数字是整个订单的数量；本行价格即该数量的价格。"
   },
   "toolingFiles": {
     "title": "图纸与三维",

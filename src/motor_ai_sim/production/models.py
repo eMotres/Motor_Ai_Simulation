@@ -613,12 +613,25 @@ def normalize_bom_rows(raw: list, part_ids: set) -> list:
         pid = str(r.get("part_id") or "")
         if pid not in part_ids:
             continue
+        if r.get("per_order") is True:                 # ordered per ORDER, not per motor (raw sheet material): a fixed quantity, never multiplied by the motors
+            fixed = max(1, int(r.get("fixed_qty") or r.get("order_total") or 1))
+            out.append({"part_id": pid, "qty_per_motor": 0, "order_total": fixed, "per_order": True, "fixed_qty": fixed})
+            continue
         out.append({
             "part_id": pid,
             "qty_per_motor": max(0, int(r.get("qty_per_motor") or 1)),
             "order_total": max(0, int(r.get("order_total") or 0)),
         })
     return out
+
+
+def is_per_order(row: Any) -> bool:
+    """A BOM row marked "per order" (owner 2026-12-04): its quantity is fixed for the whole order and does not follow the number of motors."""
+    return isinstance(row, dict) and row.get("per_order") is True
+
+
+def fixed_qty(row: Any) -> int:
+    return max(1, int(row.get("fixed_qty") or row.get("order_total") or 1)) if is_per_order(row) else 0
 
 
 #: Currencies a cost line may carry (ISO 4217).  Amounts are never converted here: there is no exchange rate in the
@@ -763,7 +776,10 @@ def compute_cost_summary(bom_rows: list[dict], cost_rows: list[dict], extras: li
             missing_prices_count += 1
         else:
             cur = normalize_currency(crow.get("currency"))
-            parts_by[cur] = parts_by.get(cur, 0.0) + float(crow["unit_price"])
+            price = float(crow["unit_price"])
+            if is_per_order(br) and order_quantity > 0:       # a per-order line is the price of the whole order's quantity: per motor it is that over the motors
+                price /= order_quantity
+            parts_by[cur] = parts_by.get(cur, 0.0) + price
 
     for e in extras:
         if isinstance(e, dict):

@@ -120,7 +120,18 @@ export const orderTotal = (qtyPerMotor: number, orderQuantity: number): number =
 
 /** Change a row's per-motor quantity and keep its order total in step with the production's order quantity. */
 export const withQty = (rows: readonly BomRow[], partId: string, qty: number, orderQuantity: number): BomRow[] =>
-  rows.map((r) => (r.part_id === partId ? { ...r, qty_per_motor: qty, order_total: orderTotal(qty, orderQuantity) } : r));
+  rows.map((r) => (r.part_id !== partId ? r
+    : r.per_order ? { ...r, fixed_qty: Math.max(1, qty), order_total: Math.max(1, qty) }          // a per-order row: the fixed quantity of the whole order
+      : { ...r, qty_per_motor: qty, order_total: orderTotal(qty, orderQuantity) }));
+
+/** Mark a row "per order" (its quantity is fixed for the whole order, not per motor) or take the mark off (back to 1 per motor). */
+export const withPerOrder = (rows: readonly BomRow[], partId: string, on: boolean, orderQuantity: number): BomRow[] =>
+  rows.map((r) => {
+    if (r.part_id !== partId || !!r.per_order === on) return r;
+    if (on) { const fixed = Math.max(1, r.order_total || 1); return { ...r, per_order: true, fixed_qty: fixed, qty_per_motor: 0, order_total: fixed }; }
+    const { per_order: _p, fixed_qty: _f, ...rest } = r;
+    return { ...rest, qty_per_motor: 1, order_total: orderTotal(1, orderQuantity) };
+  });
 
 /** Parts in BOM order first, then the rest. */
 export function sortByBom<T extends { id: string }>(parts: readonly T[], rows: readonly BomRow[]): T[] {
@@ -217,7 +228,8 @@ export function calcCostSummary(
     const p = cr ? cr.unit_price : br.unit_price;
     if (p !== null && p !== undefined && Number.isFinite(p)) {
       const cur = (cr?.currency || br.currency || DEFAULT_CURRENCY);
-      parts.set(cur, (parts.get(cur) ?? 0) + p);
+      // a per-order line is the price of the whole order's quantity: per motor it is that over the motors (the line as it is when there is no order quantity)
+      parts.set(cur, (parts.get(cur) ?? 0) + (br.per_order && qty > 0 ? p / qty : p));
     } else {
       missingPricesCount += 1;
     }

@@ -35,6 +35,8 @@ XLSX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.s
 
 #: the one sheet of the factory's download (``build_factory_workbook``); an import that meets it refuses the file (``factory_file``)
 FACTORY_SHEET = "BOM (factory)"
+#: what the "per motor" column of the factory sheet says for a row that is ordered per order, not per motor (owner 2026-12-04)
+PER_ORDER_TEXT = "per order 每订单"
 
 _HEADER_ALIASES = {
     "part_id": ("partid", "零件id"),
@@ -335,7 +337,7 @@ def _new_row(row: dict, label: str, list_name: str) -> dict:
 
 
 def _existing_row(row: dict, part: dict, bom_row: Optional[dict], cost: Optional[dict], list_name: str) -> dict:
-    stored_qty = int((bom_row or {}).get("qty_per_motor") or part.get("qty_per_motor") or 1)
+    stored_qty = models.fixed_qty(bom_row) if models.is_per_order(bom_row) else int((bom_row or {}).get("qty_per_motor") or part.get("qty_per_motor") or 1)
     qty = row["qty"] if row["qty"] is not None else stored_qty
     changes: list = []
     values: dict = {}
@@ -461,7 +463,10 @@ def apply_to_bom(bom_doc: dict, plan: dict, order_qty: int) -> None:
         if row["add_row"] and row["part_id"] not in by_id:
             rows.append({"part_id": row["part_id"], "qty_per_motor": values["qty"], "order_total": values["qty"] * order_qty})
         elif "qty" in values and row["part_id"] in by_id:
-            by_id[row["part_id"]].update(qty_per_motor=values["qty"], order_total=values["qty"] * order_qty)
+            if models.is_per_order(by_id[row["part_id"]]):                     # a per-order row: the file's number is its fixed quantity
+                by_id[row["part_id"]].update(qty_per_motor=0, fixed_qty=values["qty"], order_total=values["qty"])
+            else:
+                by_id[row["part_id"]].update(qty_per_motor=values["qty"], order_total=values["qty"] * order_qty)
 
 
 def apply_to_costs(costs_doc: dict, plan: dict) -> None:
@@ -520,7 +525,7 @@ def build_workbook(parts: list, bom_rows: list, cost_rows: list, list_name: str,
         spec = part.get("spec_i18n") or {}
         cost = costs.get(pid) or {}
         ws.append([
-            pid, name.get("en") or None, name.get("zh") or None, part.get("kind"), int(row.get("qty_per_motor") or 1),
+            pid, name.get("en") or None, name.get("zh") or None, part.get("kind"), models.fixed_qty(row) if models.is_per_order(row) else int(row.get("qty_per_motor") or 1),
             material.get("en") or material.get("zh") or part.get("material") or None,
             spec.get("en") or spec.get("zh") or part.get("spec") or None,
             cost.get("unit_price"), cost.get("currency") if cost.get("unit_price") is not None else None, cost.get("note") or None,
@@ -558,7 +563,7 @@ def _append_factory_rows(ws, rows: list, by_id: dict, part_files: dict, labels: 
             ("%s %s" % (cat["en"], cat["zh"])) if cat else None, part.get("kind"),
             material.get("en") or None, material.get("zh") or part.get("material") or None,
             spec.get("en") or None, spec.get("zh") or part.get("spec") or None,
-            int(row.get("qty_per_motor") or 1), int(row.get("order_total") or 0),
+            PER_ORDER_TEXT if models.is_per_order(row) else int(row.get("qty_per_motor") or 1), int(row.get("order_total") or 0),
             "; ".join(f["name"] for f in files if f.get("kind") in ("pdf", "image")) or None,
             "; ".join(f["name"] for f in files if f.get("kind") == "step") or None,
         ])

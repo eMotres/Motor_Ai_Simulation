@@ -895,3 +895,16 @@ t('the change list of a model version: names grouped with a count, the nodes to 
     assert.deepEqual(H.changedNodes({ changed: ['Part_2', 'Part_3'], added: ['Part_9'] }), ['Part_2', 'Part_3', 'Part_9']);
     assert.deepEqual(H.changedNodes(null), []);
 });
+
+t('a BOM row ordered per order: a fixed quantity, not multiplied by the motors; marking and unmarking; the roll-up divides the line by the motors', () => {
+    const rows = [{ part_id: 'a', qty_per_motor: 3, order_total: 30 }, { part_id: 'b', qty_per_motor: 1, order_total: 10 }];
+    const on = H.withPerOrder(rows, 'a', true, 10);
+    assert.deepEqual(on[0], { part_id: 'a', per_order: true, fixed_qty: 30, qty_per_motor: 0, order_total: 30 });
+    assert.equal(on[1], rows[1]);                                                          // the other rows are the same objects
+    assert.deepEqual(H.withQty(on, 'a', 3, 10)[0], { part_id: 'a', per_order: true, fixed_qty: 3, qty_per_motor: 0, order_total: 3 });
+    assert.deepEqual(H.withPerOrder(H.withQty(on, 'a', 3, 10), 'a', false, 10)[0], { part_id: 'a', qty_per_motor: 1, order_total: 10 });
+    assert.equal(H.withPerOrder(rows, 'a', false, 10)[0], rows[0]);                          // already per motor: untouched
+    const s = H.calcCostSummary([{ part_id: 'a', qty_per_motor: 0, order_total: 3, per_order: true, fixed_qty: 3 }, { part_id: 'b', qty_per_motor: 1, order_total: 10 }],
+      [{ part_id: 'a', unit_price: 300, currency: 'CNY' }, { part_id: 'b', unit_price: 10, currency: 'CNY' }], [], 0, 10);
+    assert.equal(s.by_currency[0].cost_per_motor, 40);          // 300 / 10 motors + 10
+});

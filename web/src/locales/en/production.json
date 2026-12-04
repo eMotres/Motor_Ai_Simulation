@@ -187,7 +187,9 @@
       "fr4_insulation": "FR4 insulation",
       "fastener": "Bolts and fasteners",
       "other": "Everything else"
-    }
+    },
+    "perOrder": "per order",
+    "perOrderTip": "Ordered per order, not per motor (raw material: one sheet covers the batch). The number is the quantity of the whole order; the price of this line is the price of that quantity."
   },
   "toolingFiles": {
     "title": "Drawings and 3-D",

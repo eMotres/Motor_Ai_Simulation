@@ -101,6 +101,9 @@ export interface BomRow {
   part_id: string;
   qty_per_motor: number;
   order_total: number;
+  /** ordered per ORDER (raw sheet material): `fixed_qty` for the whole order, not multiplied by the motors; `qty_per_motor` is 0 */
+  per_order?: boolean;
+  fixed_qty?: number;
   unit_price?: number | null;
   currency?: string;
   note?: string | null;

@@ -62,6 +62,7 @@ import {
   groupBomRows,
   orderTotal,
   partFamilies,
+  withPerOrder,
   withQty,
 } from '../helpers';
 import type {
@@ -405,7 +406,7 @@ const BomTable: React.FC<BomTableProps> = ({
   const dirty = useMemo(() => {
     const bomChanged = draftRows.some((r, i) => {
       const orig = rows[i];
-      return !orig || orig.qty_per_motor !== r.qty_per_motor;
+      return !orig || orig.qty_per_motor !== r.qty_per_motor || !!orig.per_order !== !!r.per_order || (orig.fixed_qty ?? 0) !== (r.fixed_qty ?? 0);
     });
     if (!hasCostAccess) return bomChanged;
 
@@ -547,7 +548,7 @@ const BomTable: React.FC<BomTableProps> = ({
     setBusy(true);
     setMsg(null);
     try {
-      const bomChanged = draftRows.some((r, i) => !rows[i] || rows[i].qty_per_motor !== r.qty_per_motor);
+      const bomChanged = draftRows.some((r, i) => !rows[i] || rows[i].qty_per_motor !== r.qty_per_motor || !!rows[i].per_order !== !!r.per_order || (rows[i].fixed_qty ?? 0) !== (r.fixed_qty ?? 0));
       if (bomChanged) {
         await productionApi.saveBom(ctx.die, ctx.config, draftRows, ctx.list);
       }
@@ -708,7 +709,7 @@ const BomTable: React.FC<BomTableProps> = ({
               const unitPrice = crow?.unit_price !== undefined ? crow.unit_price : (r.unit_price ?? null);
               const currency = crow?.currency || r.currency || DEFAULT_CURRENCY;
               const note = crow?.note !== undefined ? crow.note : (r.note || '');
-              const lineTotal = unitPrice !== null && !isNaN(unitPrice) ? unitPrice * (tooling ? r.qty_per_motor : orderQuantity) : null;
+              const lineTotal = unitPrice !== null && !isNaN(unitPrice) ? unitPrice * (r.per_order ? 1 : tooling ? r.qty_per_motor : orderQuantity) : null;
               const isSelected = selectedPartId === r.part_id;
 
               const mat = p?.material_i18n ? (p.material_i18n[ui] || p.material_i18n.zh || p.material) : p?.material;
@@ -748,17 +749,23 @@ const BomTable: React.FC<BomTableProps> = ({
                   <TableCell sx={{ color: 'var(--text-2)' }}>{p ? t(`parts.kindValue.${p.kind}`) : ''}</TableCell>
                   <TableCell align="right" onClick={(e) => e.stopPropagation()}>
                     {canEdit ? (
-                      <TextField
-                        size="small"
-                        value={r.qty_per_motor}
-                        sx={{ width: 65, '& .MuiInputBase-input': { textAlign: 'right' } }}
-                        onChange={(e) => setDraftRows((d) => withQty(d, r.part_id, Number(e.target.value) || 0, orderQuantity))}
-                      />
+                      <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5 }}>
+                        <Tooltip title={t('bom.perOrderTip')}>
+                          <Checkbox size="small" sx={{ p: 0.25 }} checked={!!r.per_order} data-testid="bom-per-order" inputProps={{ 'aria-label': t('bom.perOrder') }}
+                            onChange={(e) => setDraftRows((d) => withPerOrder(d, r.part_id, e.target.checked, orderQuantity))} />
+                        </Tooltip>
+                        <TextField
+                          size="small"
+                          value={r.per_order ? (r.fixed_qty ?? r.order_total) : r.qty_per_motor}
+                          sx={{ width: 65, '& .MuiInputBase-input': { textAlign: 'right' } }}
+                          onChange={(e) => setDraftRows((d) => withQty(d, r.part_id, Number(e.target.value) || 0, orderQuantity))}
+                        />
+                      </Box>
                     ) : (
-                      r.qty_per_motor
+                      r.per_order ? <span data-testid="bom-per-order-text">{t('bom.perOrder')}</span> : r.qty_per_motor
                     )}
                   </TableCell>
-                  <TableCell align="right">{canEdit ? orderTotal(r.qty_per_motor, orderQuantity) : r.order_total}</TableCell>
+                  <TableCell align="right">{r.per_order ? (r.fixed_qty ?? r.order_total) : canEdit ? orderTotal(r.qty_per_motor, orderQuantity) : r.order_total}</TableCell>
 
                   {/* Procurement Columns */}
                   <TableCell>

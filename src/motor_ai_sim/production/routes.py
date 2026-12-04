@@ -70,7 +70,7 @@ def _price_rows(list_name: str, bom_rows: list, cost_rows: list) -> list:
     order quantity).  Tooling list: ``unit_price`` is the price of ONE piece, the line costs price x quantity, and the order quantity is 1."""
     if not list_name:
         return cost_rows
-    qty = {str(b.get("part_id")): max(0, int(b.get("qty_per_motor") or 1)) for b in bom_rows if isinstance(b, dict)}
+    qty = {str(b.get("part_id")): (1 if models.is_per_order(b) else max(0, int(b.get("qty_per_motor") or 1))) for b in bom_rows if isinstance(b, dict)}
     out = []
     for r in cost_rows:
         r2 = dict(r) if isinstance(r, dict) else r
@@ -585,8 +585,9 @@ def get_bom(request: Request, die: str, config: str):
         cleaned = [
             {
                 "part_id": str(r.get("part_id") or ""),
-                "qty_per_motor": max(0, int(r.get("qty_per_motor") or 1)),
+                "qty_per_motor": max(0, int(r.get("qty_per_motor") or 1)) if not models.is_per_order(r) else 0,
                 "order_total": max(0, int(r.get("order_total") or 0)),
+                **({"per_order": True, "fixed_qty": models.fixed_qty(r)} if models.is_per_order(r) else {}),
             }
             for r in rows if isinstance(r, dict)
         ]
@@ -601,17 +602,19 @@ def get_bom(request: Request, die: str, config: str):
         if not isinstance(r, dict):
             continue
         pid = str(r.get("part_id") or "")
+        per_order = models.is_per_order(r)
         row_dict = {
             "part_id": pid,
-            "qty_per_motor": max(0, int(r.get("qty_per_motor") or 1)),
+            "qty_per_motor": max(0, int(r.get("qty_per_motor") or 1)) if not per_order else 0,
             "order_total": max(0, int(r.get("order_total") or 0)),
+            **({"per_order": True, "fixed_qty": models.fixed_qty(r)} if per_order else {}),
         }
         crow = cost_map.get(pid)
         if crow and crow.get("unit_price") is not None:
             try:
                 up = float(crow["unit_price"])
                 row_dict["unit_price"] = up
-                row_dict["line_total"] = round(up * (row_dict["qty_per_motor"] if list_name else order_qty), 2)
+                row_dict["line_total"] = round(up if per_order else up * (row_dict["qty_per_motor"] if list_name else order_qty), 2)    # a per-order price is the whole line
             except (ValueError, TypeError):
                 row_dict["unit_price"] = None
                 row_dict["line_total"] = None

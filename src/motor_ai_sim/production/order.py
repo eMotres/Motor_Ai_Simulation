@@ -274,6 +274,8 @@ def _bilingual(v: Any) -> dict:
 
 def default_qty(row: dict, order_qty: int, tooling: bool) -> int:
     """Motors x quantity per motor (the BOM row's own order total when it has one); a tooling list is ordered as a whole."""
+    if models.is_per_order(row):
+        return models.fixed_qty(row)                  # a "per order" row: its fixed quantity, whatever the number of motors
     per = max(0, int(row.get("qty_per_motor") or 0))
     if tooling:
         return per
@@ -316,9 +318,10 @@ def build_lines(die: str, config: str, list_name: str, bom_file: str, items: Any
         part = parts[pid]
         if str(part.get("kind") or "") == "assembly":
             raise OrderError("assembly_part", "An assembly is not ordered as a part; choose its parts.")
+        per_order = models.is_per_order(by_row[pid])
         per = max(0, int(by_row[pid].get("qty_per_motor") or 0))
         n_motors = int((line_motors or {}).get(pid, motors))
-        computed = per if list_name else per * n_motors
+        computed = models.fixed_qty(by_row[pid]) if per_order else (per if list_name else per * n_motors)
         spares = _whole(it.get("spares", 0), 0, "The spares") if it.get("spares") not in (None, "") else 0
         total = computed + spares
         edited = False
@@ -337,7 +340,7 @@ def build_lines(die: str, config: str, list_name: str, bom_file: str, items: Any
             "category": info["effective"], "category_source": info["source"], "material": _bilingual(part.get("material_i18n") or part.get("material")),
             "spec": _bilingual(part.get("spec_i18n") or part.get("spec")), "coating": _bilingual(part.get("coating")),
             "magnetisation": str(part.get("magnetisation") or ""), "revision": str(part.get("revision") or ""),
-            "qty_per_motor": per, "motors": n_motors, "spares": spares, "qty_computed": computed + spares, "qty": total, "qty_edited": edited,
+            "qty_per_motor": per, **({"per_order": True} if per_order else {}), "motors": n_motors, "spares": spares, "qty_computed": computed + spares, "qty": total, "qty_edited": edited,
             "files": {k: [{"file_id": f["file_id"], "name": f["name"], "sha256": _sha(f["path"])} for f in v] for k, v in files.items()},
         })
     lines.sort(key=lambda ln: ln["position"])

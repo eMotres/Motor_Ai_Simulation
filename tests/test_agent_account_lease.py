@@ -85,3 +85,45 @@ def test_after_the_command_the_open_takes_are_recorded_for_the_session_and_forgo
     A.record_holds("agent1", "s1", [])
     assert "agent1" not in json.loads(A.STATE.read_text())["holds"]
     A.record_holds("agent1", "s1", None)                      # the site did not answer: the record stays as it is
+
+
+def test_a_take_whose_own_label_or_purpose_is_the_session_is_this_sessions_even_without_a_record(A):
+    """The run that held the account was killed with SIGKILL: nothing was recorded, the site still lists the take."""
+    t = take("agent1")
+    t["label"] = "US · ferrite"
+    assert lease(A, "US · ferrite", [t])[0] == "agent1"
+    t2 = take("agent1")
+    t2["purpose"] = "us ·  FERRITE"                           # case and blanks do not matter
+    assert lease(A, "US · ferrite", [t2])[0] == "agent1"
+    got, said = lease(A, "another", [t])
+    assert got == "agent2" and any("skipped agent1" in s for s in said)
+
+
+def test_an_account_with_a_take_of_this_session_and_one_of_another_is_not_this_sessions(A):
+    mine = dict(take("agent1"), label="s1")
+    other = dict(take("agent1", tid="tk_2"), label="s2")
+    assert lease(A, "s1", [mine, other])[0] == "agent2"
+
+
+def test_sigterm_records_the_open_takes_before_the_run_ends(A, tmp_path):
+    """agent-account run, SIGTERM while the command runs: the holds record is written (the child is stopped, exit 143)."""
+    import os, signal, subprocess, sys, textwrap
+    home = tmp_path / "home"
+    (home / ".config/motres/agent_keys").mkdir(parents=True)
+    (home / ".config/motres/agent_keys/agent1.key").write_text("emk_test\n")
+    runner = tmp_path / "runner.py"
+    runner.write_text(textwrap.dedent('''
+        import importlib.util, json, sys, time, os
+        spec = importlib.util.spec_from_file_location("agent_account", sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+        m.site_takes = lambda api=None: [{"id": "tk_1", "holder": "agent1@motresres.com", "die": "D", "config": "C", "label": "s-term"}]
+        sys.argv = ["agent-account", "run", "--session", "s-term", "--", sys.executable, "-c", "import time; time.sleep(60)"]
+        sys.exit(m.main())
+    '''))
+    script = str(ROOT / "scripts" / "agents" / "agent_account.py")
+    p = subprocess.Popen([sys.executable, str(runner), script], env=dict(os.environ, HOME=str(home)), stderr=subprocess.PIPE, text=True)
+    assert "running as agent1" in p.stderr.readline()          # printed once the signal handlers are in
+    time.sleep(0.3)
+    p.send_signal(signal.SIGTERM)
+    assert p.wait(timeout=20) == 128 + signal.SIGTERM
+    st = json.loads((home / "jobs/agent_accounts/leases.json").read_text())
+    assert st["holds"]["agent1"]["session"] == "s-term" and st["holds"]["agent1"]["takes"] == ["tk_1"] and "agent1" not in {k for k in st if k.startswith("agent") and k != "holds"}

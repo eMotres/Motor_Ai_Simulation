@@ -15,6 +15,9 @@
  */
 import { useMotorStore } from '../stores/motorStore';
 import { clearActiveDuty, clearDutyMaterialsKeys, setActiveDuty } from './dutySettings';
+import { heldTakeOf } from './takes';
+import { heldText, HeldError } from './heldText';
+import { nsT } from '../i18n/nsT';
 import {
   applyDutyLocal, fetchDutyPayload, leaveForDuty, type LocalApplyResult,
 } from './dutyLocalApply';
@@ -145,9 +148,13 @@ export async function applyDutyEverywhere(die: string, cfg: string, duty: string
       if (!ar.ok) {
         let why = `HTTP ${ar.status}`;
         try {
-          const dt = (await ar.json()).detail;
+          const body = await ar.json();
+          const dt = body.detail;
           why = (dt && typeof dt === 'object' ? dt.message : dt) ?? why;
-        } catch { /* no body */ }
+          // a motor held by somebody's take: said in words, and the page says it kept the previous motor (owner 2026-12-05)
+          const held = heldTakeOf(body);
+          if (held) throw new HeldError(heldText(nsT('motors'), held));
+        } catch (e) { if (e instanceof HeldError) throw e; /* no body */ }
         const authHint = (ar.status === 401 || ar.status === 403)
           ? ' — sign in again and retry' : '';
         throw new Error(`cannot activate ${die} / ${cfg}: ${why}${authHint}`);

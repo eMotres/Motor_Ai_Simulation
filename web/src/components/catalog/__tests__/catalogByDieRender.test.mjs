@@ -328,3 +328,20 @@ for (const [lng, words] of [['en', 'No computed points yet'], ['zh-CN', '尚无�
     assert.ok(!busy.includes('data-loadable'), busy);
   });
 }
+
+// owner 2026-12-05: a motor some account's take holds says so on its row (a lock chip with the label; the tooltip says who, since when, why)
+for (const [lng, heldWord] of [['en', 'Held by'], ['zh-CN', '由']]) {
+  test(`${lng}: a held motor carries a lock chip with the take's label, a die-level take marks every motor of the die`, async () => {
+    const i18n = m.makeI18n(lng); await ready(i18n);
+    const take = { id: 'tk_1', die: 'CILN28', config: 'G2-L40', scope: 'config', holder: 'agent1@example.test', label: 'US · ferrite', purpose: 'recompute', taken_at: '2026-12-05T07:00:00Z' };
+    const html = decode(m.render(i18n, { dies, isAdmin: true, overview, takes: [take] }));
+    assert.equal((html.match(/data-testid="by-die-held"/g) || []).length, 1, html);               // only that motor
+    assert.ok(html.includes('US · ferrite'), html);
+    assert.ok(html.includes(`${heldWord} US · ferrite (agent1@example.test)`) || (html.includes(heldWord) && html.includes('agent1@example.test') && html.includes('recompute')), html);
+    const die = decode(m.render(i18n, { dies, isAdmin: true, overview, takes: [{ ...take, scope: 'die', config: '' }] }));
+    assert.equal((die.match(/data-testid="by-die-held"/g) || []).length, 1, 'the die CILN28 holds one motor in this fixture; the other die is not held');
+    const none = decode(m.render(i18n, { dies, isAdmin: true, overview, takes: [] }));
+    assert.ok(!none.includes('by-die-held'), none);
+    assert.ok(!/held\.text|held\./.test(html), 'no raw key');
+  });
+}

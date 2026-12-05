@@ -395,5 +395,10 @@
     "open": "Open",
     "restore": "Restore",
     "reasonRequired": "A reason is required"
+  },
+  "held": {
+    "text": "Held by {who} since {since} — {purpose}; it opens when released.",
+    "noPurpose": "no purpose given",
+    "kept": "The motor that was loaded before is still loaded."
   }
 }

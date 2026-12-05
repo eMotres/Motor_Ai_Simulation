@@ -72,6 +72,17 @@ def _open_takes(takes, acc):
     return [t for t in (takes or []) if str(t.get("holder") or "").lower() == f"{acc}@{DOMAIN}"]
 
 
+def _norm(x):
+    return " ".join(str(x or "").split()).lower()
+
+
+def _is_session_take(t, session):
+    """A take is this session's when its own label or purpose IS the session name (the session writes it when it takes the motor): that holds even when the
+    run that held the account died without recording it (SIGKILL)."""
+    s = _norm(session)
+    return bool(s) and s in (_norm(t.get("label")), _norm(t.get("purpose")))
+
+
 def _take_name(t):
     return "%s / %s" % (t.get("die"), t.get("config"))
 
@@ -100,7 +111,7 @@ def acquire(session, ttl_s, pid, takes=None, say=None):
                 h = holds.get(a) or {}
                 if not open_:
                     clean.append(a)
-                elif h.get("session") == session:
+                elif h.get("session") == session or all(_is_session_take(t, session) for t in open_):
                     mine.append(a)
                 else:
                     other.append((a, open_, h.get("session")))
@@ -182,8 +193,23 @@ def main():
         env = dict(os.environ, MOTRES_API=os.environ.get("MOTRES_API", "https://aerostator.com"),
                    MOTRES_AGENT_ACCOUNT=f"{acc}@motresres.com",
                    MOTRES_AGENT_KEY=(KEYDIR / f"{acc}.key").read_text().strip())
-        print(f"agent-account: running as {acc}@motresres.com", file=sys.stderr)
-        return subprocess.call(argv, env=env)
+        child = None
+
+        def _end(signum, _frame):
+            # SIGTERM / SIGHUP: pass it on, then leave through the ``finally`` below so the open takes are recorded (SIGKILL cannot be caught:
+            # that case is covered by the take's own label / purpose, see _is_session_take)
+            try:
+                if child is not None:
+                    child.send_signal(signum)
+            except Exception:
+                pass
+            raise SystemExit(128 + signum)
+        import signal as _sg
+        for _s in (_sg.SIGTERM, _sg.SIGHUP):
+            _sg.signal(_s, _end)
+        print(f"agent-account: running as {acc}@motresres.com", file=sys.stderr, flush=True)
+        child = subprocess.Popen(argv, env=env)
+        return child.wait()
     finally:
         record_holds(acc, a.session, site_takes())
         release(acc, pid); _log("release", acc, a.session, pid)

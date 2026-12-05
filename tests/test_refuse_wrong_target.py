@@ -17,7 +17,7 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from motor_ai_sim.routes import family as fam
-from tests.test_duty_save_lamination_move import CFG, DIE, LIVE_GEO, MATS, _bytes, _ctx, _names, dies  # noqa: F401
+from tests.test_duty_save_lamination_move import CFG, DIE, GEO, LIVE_GEO, MATS, WIRE, _bytes, _ctx, _names, dies  # noqa: F401
 
 
 def _live(monkeypatch, **geo):
@@ -102,3 +102,31 @@ def test_the_mechanics_solves_that_name_a_configuration_refuse_the_same_way(clie
     for path in ("/api/mechanical/rotor_stress", "/api/mechanical/modes", "/api/mechanical/critical_speeds"):
         r = client.get(path, params={"die": DIE, "config": CFG})
         assert r.status_code == 409 and r.json()["detail"]["code"] == "target_not_live", (path, r.text)
+
+WIRE_ONLY = dict(GEO)
+
+
+# ── the same pocket from another wire stack is not another lamination (owner 2026-12-05, 72-turn recompute) ─────────────────────────────
+def test_a_wire_stack_with_the_same_pocket_but_another_stored_slot_width_is_the_live_target(dies, monkeypatch):
+    """Die: wire 7.0 / spacing 0.2 / liner 0.17, stored slot_width 7.74 (pocket 7.54).  Six strips with spacing 0.1 are sized so the pocket is the die's
+    7.54 while the derived slot_width is 7.64: only the derived copy differs, the iron is the same."""
+    # pocket = 6w + 5*2*0.1 + 2*0.17 + 0.1 = 7.54
+    w = (7.54 - 0.34 - 0.1 - 5 * 2 * 0.1) / 6
+    ov = {"wire_width": w, "wire_spacing_x": 0.1, "wire_split": 6}
+    c = fam._load_yaml(fam._cfg_file(DIE, CFG), "configuration")
+    c["geometry_overrides"] = dict(c["geometry_overrides"], **ov)
+    fam._cfg_file(DIE, CFG).write_text(__import__("yaml").safe_dump(c), encoding="utf-8")
+    from motor_ai_sim.geometry.motor_geometry import derived_geometry
+    sw = derived_geometry(dict(LIVE_GEO, **ov))["slot_width"]
+    assert abs(sw - 7.74) > 0.01                                 # the derived copy really differs (7.54 + 0.1 vs 7.74)
+    assert fam.die_shape_diffs({**fam._load_yaml(fam._die_file(DIE), "die")["geometry"], **c["geometry_overrides"]}, dict(LIVE_GEO, **ov)) == []
+    _live(monkeypatch, slot_width=sw, **ov)
+    assert fam.live_target_problems(DIE, CFG)["ok"] is True
+
+
+def test_a_stale_stored_slot_width_in_the_die_is_still_refused(dies, monkeypatch):
+    d = fam._load_yaml(fam._die_file(DIE), "die")
+    d["geometry"]["slot_width"] = 9.99
+    fam._die_file(DIE).write_text(__import__("yaml").safe_dump(d), encoding="utf-8")
+    _live(monkeypatch, **WIRE_ONLY)                          # the live machine is the die's own stack: only the stored copy of the die is off
+    assert fam.live_target_problems(DIE, CFG)["ok"] is False

@@ -4022,6 +4022,23 @@ def _die_level_diffs(die: str, motor_ov: dict, geo: dict) -> tuple:
     return diffs, die_geo
 
 
+def _derived_slot_only(sh: Optional[list], die_geo: dict) -> bool:
+    """True when the die-level differences are only the slot the configuration's own wire stack derives: the shape differences ``sh`` are the pocket alone,
+    or NONE at all (the same pocket from another wire stack, so only the derived ``slot_width`` copy differs).  The empty answer counts only when the die's
+    stored ``slot_width`` agrees with the die's own stack - a stale derived copy in die.yaml is still refused.  ``sh`` None = could not tell = False."""
+    if sh is None or not all(x["key"] in POCKET_WIDTH_KEYS for x in sh):
+        return False
+    if sh:
+        return True
+    try:
+        from motor_ai_sim.geometry.motor_geometry import derived_geometry
+        want = derived_geometry(dict(die_geo)).get("slot_width")
+        have = die_geo.get("slot_width")
+        return want is not None and isinstance(have, (int, float)) and abs(float(want) - float(have)) <= 1e-4
+    except Exception:                                      # noqa: BLE001 - cannot tell = keep the verdict
+        return False
+
+
 def live_target_problems(die: str, cfg: str) -> dict:
     """Is the machine LOADED in this workspace the catalogue's ``die`` / ``cfg``?  ``{"ok": bool, "context": {die, config} | None, "diffs": [...]}``.
     NOT ok when the active context names another configuration, or when the live geometry differs from the die in a die-level key (the lamination
@@ -4040,8 +4057,10 @@ def live_target_problems(die: str, cfg: str) -> dict:
             try:
                 sh = die_shape_diffs({**die_geo, **_motor_key_overrides(c)}, geo)
             except Exception:                              # noqa: BLE001 - cannot tell = keep the verdict
-                sh = []
-            if sh and all(x["key"] in POCKET_WIDTH_KEYS for x in sh):
+                sh = None
+            # an EMPTY list is an answer too: no input and no built pocket differs, so what is left is the derived `slot_width` copy
+            # (the same pocket from another wire stack: 3.34 -> 3.304292 for a 3.240 pocket)
+            if _derived_slot_only(sh, die_geo):
                 diffs = []                                 # the slot the configuration's own wire stack derives is not another die
         problems.extend(diffs)
     except HTTPException:
@@ -4270,12 +4289,12 @@ def _upsert_duty(req: DutyCreate, _w: dict, *, may_move: bool = True, check_targ
                 try:
                     _sh = die_shape_diffs({**_die_geo, **_motor_ov}, geo)
                 except Exception:                          # noqa: BLE001 - cannot tell = keep the old verdict
-                    _sh = []
-                if _sh and all(x["key"] in POCKET_WIDTH_KEYS for x in _sh):
+                    _sh = None
+                if _derived_slot_only(_sh, _die_geo):
                     log.info("family: duty save '%s/%s/%s': the live machine differs from the die only by the "
                              "pocket width its own wire stack derives (%s) - saved into this configuration, "
                              "no die is created", die, cfg, dname,
-                             "; ".join(f"{x['die']} → {x['live']}" for x in _sh))
+                             "; ".join(f"{x['die']} → {x['live']}" for x in _sh) or "same pocket, other stored slot_width")
                     _die_diffs = []
             _diffs.extend(_die_diffs)
             # ANOTHER LAMINATION IS ANOTHER DIE (owner 2026-10-30, after three

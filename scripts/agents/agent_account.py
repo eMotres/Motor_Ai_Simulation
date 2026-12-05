@@ -1,0 +1,192 @@
+#!/usr/bin/env python3
+"""agent-account: lease one of the shared site accounts agent1..agent4 for a computation (owner 2026-11-29).
+
+  agent-account run [--session NAME] [--ttl-min N] [--wait-min N] -- <command ...>
+      leases a free account, runs <command> with MOTRES_API=https://aerostator.com and MOTRES_AGENT_KEY=<key>
+      in ITS environment only, releases the account when the command ends (also on error / Ctrl-C).
+  agent-account status        who holds which account, since when
+  agent-account release NAME  free a stuck lease (only your own session, or one past its TTL)
+
+Keys: ~/.config/motres/agent_keys/agentN.key (one line, put there by the OWNER; never print, copy or log them).
+If every account is busy longer than --wait-min (default 10), exit 75: use a batch job (motres-agent-job) instead.
+
+TAKES (owner 2026-12-05, bug reported by US . ferrite): an account may hold only a few motors at the site (take_limit), and a take outlives the lease that
+made it.  So a free account whose open takes belong to ANOTHER session is NOT leased (the new session would be stuck with 409 take_limit): the tool asks the site
+(GET /api/takes) and skips it, preferring an account that already holds takes of THIS session, then an account with none.  After the command it records which
+open takes the account holds for the session (leases.json "holds").  It says which account it gave and which it skipped, and why.  Without an answer
+from the site the old rule (first free account) applies, with a warning.
+"""
+import argparse, fcntl, json, os, subprocess, sys, time
+from pathlib import Path
+
+ACCOUNTS = ["agent1", "agent2", "agent3", "agent4"]
+DOMAIN = "motresres.com"
+KEYDIR = Path.home() / ".config/motres/agent_keys"
+STATE = Path.home() / "jobs/agent_accounts/leases.json"
+LOCK = STATE.with_suffix(".lock")
+LOG = STATE.parent / "lease_log.tsv"
+
+def _locked(fn):
+    STATE.parent.mkdir(parents=True, exist_ok=True)
+    with open(LOCK, "a+") as lk:
+        fcntl.flock(lk, fcntl.LOCK_EX)
+        try:
+            st = json.loads(STATE.read_text()) if STATE.exists() else {}
+        except Exception:
+            st = {}
+        out = fn(st)
+        tmp = STATE.with_suffix(".tmp"); tmp.write_text(json.dumps(st, indent=1)); os.replace(tmp, STATE)
+        return out
+
+def _alive(lease):
+    if time.time() > lease.get("until", 0):
+        return False
+    try:
+        os.kill(int(lease.get("pid", 0)), 0); return True
+    except Exception:
+        return False
+
+def _log(*f):
+    with open(LOG, "a") as fh:
+        fh.write("\t".join([time.strftime("%Y-%m-%dT%H:%M:%S")] + [str(x) for x in f]) + "\n")
+
+def site_takes(api=None):
+    """The open takes of the site as ``[{holder, die, config, ...}]``, asked with the first key found (the list is open to every account), or None when the
+    site does not answer.  Never prints or logs a key."""
+    import urllib.request
+    api = (api or os.environ.get("MOTRES_API") or "https://aerostator.com").rstrip("/")
+    for a in ACCOUNTS:
+        kf = KEYDIR / f"{a}.key"
+        if not kf.exists():
+            continue
+        try:
+            req = urllib.request.Request(api + "/api/takes", headers={"Authorization": "Bearer " + kf.read_text().strip()})
+            with urllib.request.urlopen(req, timeout=15) as r:
+                return list((json.loads(r.read().decode("utf-8")) or {}).get("takes") or [])
+        except Exception:
+            continue
+    return None
+
+
+def _open_takes(takes, acc):
+    return [t for t in (takes or []) if str(t.get("holder") or "").lower() == f"{acc}@{DOMAIN}"]
+
+
+def _take_name(t):
+    return "%s / %s" % (t.get("die"), t.get("config"))
+
+
+def acquire(session, ttl_s, pid, takes=None, say=None):
+    """Lease a free account.  ``takes`` = the site's open takes (None = unknown: the first free account, as before).  Preference: an account that already holds
+    takes of THIS session, then one with no open take; an account whose takes belong to another session is skipped (``say`` is told why)."""
+    say = say or (lambda msg: None)
+    def f(st):
+        holds = st.setdefault("holds", {})
+        order = []
+        for a in ACCOUNTS:
+            if not (KEYDIR / f"{a}.key").exists():
+                continue
+            l = st.get(a)
+            if l and _alive(l):
+                continue
+            order.append(a)
+        if takes is None:
+            say("agent-account: the site's takes are not readable now: leasing the first free account")
+            pick = order[:1]
+        else:
+            mine, clean, other = [], [], []
+            for a in order:
+                open_ = _open_takes(takes, a)
+                h = holds.get(a) or {}
+                if not open_:
+                    clean.append(a)
+                elif h.get("session") == session:
+                    mine.append(a)
+                else:
+                    other.append((a, open_, h.get("session")))
+            for a, open_, who in other:
+                say("agent-account: skipped %s: it holds %s (%s)" % (a, ", ".join(_take_name(t) for t in open_), ("a take of session %r" % who) if who else "a take of another session"))
+            pick = (mine + clean)[:1]
+        if not pick:
+            return None
+        a = pick[0]
+        st[a] = {"session": session, "pid": pid, "since": time.time(), "until": time.time() + ttl_s}
+        return a
+    return _locked(f)
+
+
+def record_holds(acc, session, takes):
+    """After the command: the open takes the account holds belong to this session (or the record goes when it holds none)."""
+    def f(st):
+        holds = st.setdefault("holds", {})
+        open_ = _open_takes(takes, acc) if takes is not None else None
+        if open_ is None:
+            return
+        if open_:
+            holds[acc] = {"session": session, "takes": [t.get("id") for t in open_], "at": time.time()}
+        else:
+            holds.pop(acc, None)
+    _locked(f)
+
+def release(acc, pid=None):
+    def f(st):
+        l = st.get(acc)
+        if l and (pid is None or l.get("pid") == pid):
+            st.pop(acc, None)
+    _locked(f)
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    r = sub.add_parser("run"); r.add_argument("--session", default=os.environ.get("AGENT_SESSION", "unknown"))
+    r.add_argument("--ttl-min", type=float, default=180); r.add_argument("--wait-min", type=float, default=10)
+    r.add_argument("argv", nargs=argparse.REMAINDER)
+    sub.add_parser("status")
+    rl = sub.add_parser("release"); rl.add_argument("name")
+    a = ap.parse_args()
+    if a.cmd == "status":
+        st = _locked(lambda s: dict(s))
+        for acc in ACCOUNTS:
+            kf = KEYDIR / f"{acc}.key"
+            key = ("key ok" if kf.exists() and kf.read_text().strip().startswith("emk_") else "NO KEY (owner has not placed it, or the file is empty)")
+            l = st.get(acc)
+            h = (st.get("holds") or {}).get(acc)
+            if h and not l:
+                busy = "free (holds takes of session %r)" % h.get("session")
+                print(f"{acc}: {busy}; {key}")
+                continue
+            if l:
+                since = time.strftime("%H:%M", time.localtime(l["since"]))
+                busy = "BUSY %s pid %s since %s%s" % (l["session"], l["pid"], since, "" if _alive(l) else " (stale)")
+            else:
+                busy = "free"
+            print(f"{acc}: {busy}; {key}")
+        return 0
+    if a.cmd == "release":
+        release(a.name); _log("release-manual", a.name); return 0
+    argv = a.argv[1:] if a.argv[:1] == ["--"] else a.argv
+    if not argv:
+        print("agent-account run: give a command after --", file=sys.stderr); return 2
+    deadline = time.time() + a.wait_min * 60
+    pid = os.getpid()
+    acc = None
+    while acc is None:
+        acc = acquire(a.session, a.ttl_min * 60, pid, takes=site_takes(), say=lambda m: print(m, file=sys.stderr))
+        if acc is None:
+            if time.time() > deadline:
+                print("agent-account: all site accounts busy (or no keys placed) -> use a batch job", file=sys.stderr)
+                return 75
+            time.sleep(20)
+    _log("lease", acc, a.session, pid)
+    try:
+        env = dict(os.environ, MOTRES_API=os.environ.get("MOTRES_API", "https://aerostator.com"),
+                   MOTRES_AGENT_ACCOUNT=f"{acc}@motresres.com",
+                   MOTRES_AGENT_KEY=(KEYDIR / f"{acc}.key").read_text().strip())
+        print(f"agent-account: running as {acc}@motresres.com", file=sys.stderr)
+        return subprocess.call(argv, env=env)
+    finally:
+        record_holds(acc, a.session, site_takes())
+        release(acc, pid); _log("release", acc, a.session, pid)
+
+if __name__ == "__main__":
+    sys.exit(main())

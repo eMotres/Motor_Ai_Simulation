@@ -820,8 +820,8 @@ const FamilyCatalog: React.FC<{
   //    lib/dutyApply.applyDutyEverywhere since 2026-09-20, shared with the
   //    header strip's "discard live changes and reload ▶" offer on a released
   //    context, so both entry points run the very same apply.
-  const applyDuty = async (die: string, cfg: string, duty: string) => {
-    const label = `${cfg} / ${duty}`;
+  const applyDuty = async (die: string, cfg: string, duty: string | null) => {
+    const label = duty ? `${cfg} / ${duty}` : cfg;
     setBusy(label); setMsg(null);
     // The view opens AT ONCE (owner 2026-10-13: the load takes seconds, the click must not
     // wait for it): the owner lands on the Geometry tab, a standard account (Motors +
@@ -901,7 +901,8 @@ const FamilyCatalog: React.FC<{
     };
   };
   const byDieActions: ByDieActions = {
-    load: (die, cfg) => { const r = ratedOf(die, cfg); if (r?.duty) void applyDuty(die, cfg, r.duty); },
+    // a motor with no stored duty still loads (its geometry, winding and materials), with no operating point
+    load: (die, cfg) => { if (ratedOf(die, cfg)) void applyDuty(die, cfg, ratedOf(die, cfg)?.duty ?? null); },
     renameDie, toggleDieLock: (n) => { const d = dieOf(n); if (d) toggleDieLock(d); },
     dieHistory: (n) => setHistOf({ die: n, config: null }), duplicateDie: (n) => void duplicateDie(n),
     addConfig: createCfg, deleteDie: (n) => { const d = dieOf(n); if (d) deleteDie(d); },

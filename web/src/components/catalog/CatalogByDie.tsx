@@ -294,7 +294,8 @@ const CatalogByDie: React.FC<Props> = ({ dies, thumbs, rated, active, isAdmin, c
     const tipText = [nameTipBase, nameTip?.(m.die, m.config) ?? ''].filter(Boolean).join(' · ');
     const extra = cells?.(m.die, m.config);
     const projects = m.projects.map((p) => p.title).join(', ');
-    const canLoad = !busy && !!r?.duty;
+    const canLoad = !busy && !!r;                          // a motor with no stored duty loads too (geometry, winding, materials; no operating point)
+    const noPoints = !r?.duty && !m.values;                // nothing computed yet: said in words instead of a row of dashes
     return (
       <Box key={`${m.die}/${m.config}`} data-testid="by-die-motor" data-old={m.old ? 'true' : undefined}
         data-loadable={canLoad ? 'true' : undefined} onClick={canLoad ? rowClick(m) : undefined}
@@ -315,7 +316,9 @@ const CatalogByDie: React.FC<Props> = ({ dies, thumbs, rated, active, isAdmin, c
                 sx={{ p: 0.15, color: 'var(--text-4)' }}><HelpOutlineIcon sx={{ fontSize: 13 }} /></IconButton>
             )}
           </Box>
-          {COLS.map((c) => cell(c.key, m))}
+          {noPoints
+            ? <Box component="span" data-testid="by-die-no-points" sx={{ gridColumn: '2 / -1', color: 'var(--text-4)', whiteSpace: 'nowrap' }}>{t('byDie.noPoints')}</Box>
+            : COLS.map((c) => cell(c.key, m))}
         </Box>
         {/* 3: the row actions, right after the characteristics (owner 2026-11-17: "they are not clickable"; at the far right
             end of a 1974 px row the ▶ went unnoticed or off-screen): always on the first line, at 1280 px too */}

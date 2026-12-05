@@ -43,10 +43,10 @@ export function subscribeFamilyLoad(fn: () => void): () => void {
 }
 
 /** A load starts: returns its token (pass it to finish / fail). */
-export function beginFamilyLoad(die: string, config: string, duty: string): number {
+export function beginFamilyLoad(die: string, config: string, duty: string | null): number {
   seq += 1; owner = seq;
-  cur = { status: 'loading', die, config, duty, message: '' };
-  target = { die, config, duty };
+  cur = { status: 'loading', die, config, duty: duty ?? '', message: '' };   // no duty (a motor with no stored point): the name is die / config
+  target = { die, config, duty: duty ?? '' };
   emit();
   return owner;
 }

@@ -276,6 +276,7 @@
     "oldArchiveTip": "点击归档此副本",
     "production": "生产 {rev}",
     "computed": "已计算",
+    "noPoints": "尚无计算点",
     "loadTip": "以默认工况加载此电机",
     "motorMenu": "电机操作",
     "motors": "{n} 台电机",

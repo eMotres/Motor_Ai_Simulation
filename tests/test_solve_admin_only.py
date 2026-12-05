@@ -317,6 +317,7 @@ DATA_MODULES = frozenset({
     "config_archive",                   # archive / restore one configuration: a sidecar history + audit row, admin only - computes nothing
     "owner_queue",                      # the owner's question queue: agent items in, owner answers out, only records - computes nothing
     "designation",                      # the standard motor name read off the stored parameters - computes nothing
+    "certification",                    # the project's certification form and the standards list it chooses from - computes nothing
 })
 #: Router modules that can compute: every route in them is admin-only or reviewed above.
 COMPUTE_MODULES = frozenset({

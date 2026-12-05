@@ -517,6 +517,9 @@ from motor_ai_sim.development.project_model3d import router as development_model
 app.include_router(development_model3d_router)   # /api/projects/{id}/model3d: the uploaded STEP of the project, tab "3D model" (owner 2026-11-22)
 from motor_ai_sim.development.project_contract import router as development_contract_router
 app.include_router(development_contract_router)   # /api/projects/{id}/contract: section "Contract", owner + staff + sees_prices (owner 2026-11-22)
+from motor_ai_sim.development.certification import router as development_certification_router, standards_router as certification_standards_router
+app.include_router(development_certification_router)   # /api/projects/{id}/certification: what safety testing and certification the customer needs (owner 2026-12-05)
+app.include_router(certification_standards_router)      # /api/certification/standards: the list the form chooses from, admin-editable
 from motor_ai_sim.development.project_contract import scheme_router as contract_scheme_router
 app.include_router(contract_scheme_router)   # /api/contract-scheme: the staff scheme in the shared store (admins, 2026-11-22)
 from motor_ai_sim.development.contract_templates import router as contract_templates_router

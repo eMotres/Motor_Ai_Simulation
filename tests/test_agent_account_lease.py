@@ -1,0 +1,87 @@
+"""``agent-account`` leases a site account that does NOT hold a take of another session (owner 2026-12-05, reported by US . ferrite: agent1 was leased while it held a
+take of another session, and the new session got 409 take_limit).  The lease is tested with the site's list of takes handed in; keys and state are temp files."""
+from __future__ import annotations
+
+import importlib.util
+import json
+import time
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+@pytest.fixture()
+def A(tmp_path, monkeypatch):
+    spec = importlib.util.spec_from_file_location("agent_account", ROOT / "scripts" / "agents" / "agent_account.py")
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    keys = tmp_path / "keys"
+    keys.mkdir()
+    for a in m.ACCOUNTS:
+        (keys / f"{a}.key").write_text("emk_test\n")
+    monkeypatch.setattr(m, "KEYDIR", keys)
+    monkeypatch.setattr(m, "STATE", tmp_path / "leases.json")
+    monkeypatch.setattr(m, "LOCK", tmp_path / "leases.lock")
+    monkeypatch.setattr(m, "LOG", tmp_path / "lease_log.tsv")
+    return m
+
+
+def take(acc, die="CIANO28 80 ff3e", cfg="L8-F450-FL", tid="tk_1"):
+    return {"id": tid, "holder": f"{acc}@motresres.com", "die": die, "config": cfg}
+
+
+def lease(A, session, takes, said=None):
+    said = [] if said is None else said
+    got = A.acquire(session, 600, 4242, takes=takes, say=said.append)
+    if got:
+        A.release(got)
+    return got, said
+
+
+def test_a_free_account_with_no_open_take_is_leased_first_as_before(A):
+    assert lease(A, "s1", [])[0] == "agent1"
+    assert lease(A, "s1", [take("agent3")])[0] == "agent1"
+
+
+def test_an_account_that_holds_a_take_of_another_session_is_skipped_and_the_tool_says_which_and_why(A):
+    A._locked(lambda st: st.setdefault("holds", {}).update({"agent1": {"session": "ferrite-A", "takes": ["tk_1"]}}))
+    got, said = lease(A, "ferrite-B", [take("agent1")])
+    assert got == "agent2"
+    assert any("skipped agent1" in s and "CIANO28 80 ff3e / L8-F450-FL" in s and "ferrite-A" in s for s in said)
+
+
+def test_a_take_nobody_recorded_counts_as_another_sessions(A):
+    got, said = lease(A, "s2", [take("agent1"), take("agent2", tid="tk_2")])
+    assert got == "agent3" and sum("skipped" in s for s in said) == 2
+
+
+def test_a_session_gets_back_the_account_that_holds_its_own_take_even_when_another_is_clean(A):
+    A._locked(lambda st: st.setdefault("holds", {}).update({"agent2": {"session": "s9", "takes": ["tk_2"]}}))
+    assert lease(A, "s9", [take("agent2", tid="tk_2")])[0] == "agent2"
+
+
+def test_all_accounts_holding_takes_of_others_means_none_is_leased(A):
+    takes = [take(a, tid="tk_" + a) for a in A.ACCOUNTS]
+    got, said = lease(A, "late", takes)
+    assert got is None and len(said) == 4
+
+
+def test_without_an_answer_from_the_site_the_first_free_account_is_leased_with_a_warning(A):
+    got, said = lease(A, "s1", None)
+    assert got == "agent1" and any("not readable" in s for s in said)
+
+
+def test_a_busy_lease_is_still_skipped(A):
+    A._locked(lambda st: st.update({"agent1": {"session": "x", "pid": __import__("os").getpid(), "since": time.time(), "until": time.time() + 600}}))
+    assert lease(A, "s1", [])[0] == "agent2"
+
+
+def test_after_the_command_the_open_takes_are_recorded_for_the_session_and_forgotten_when_released(A):
+    A.record_holds("agent1", "s1", [take("agent1"), take("agent2", tid="tk_2")])
+    st = json.loads(A.STATE.read_text())
+    assert st["holds"]["agent1"]["session"] == "s1" and st["holds"]["agent1"]["takes"] == ["tk_1"] and "agent2" not in st["holds"]
+    A.record_holds("agent1", "s1", [])
+    assert "agent1" not in json.loads(A.STATE.read_text())["holds"]
+    A.record_holds("agent1", "s1", None)                      # the site did not answer: the record stays as it is

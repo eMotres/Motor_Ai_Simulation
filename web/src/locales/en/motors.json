@@ -276,6 +276,7 @@
     "oldArchiveTip": "click to archive this copy",
     "production": "production {rev}",
     "computed": "computed",
+    "noPoints": "No computed points yet",
     "loadTip": "Load this motor at its default mode",
     "motorMenu": "Motor actions",
     "motors": "{n, plural, one {# motor} other {# motors}}",

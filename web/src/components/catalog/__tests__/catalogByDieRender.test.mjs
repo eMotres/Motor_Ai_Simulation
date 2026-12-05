@@ -304,3 +304,27 @@ for (const [lng, tipPart] of [['en', 'the same application'], ['zh-CN', '同一�
     assert.ok(!html.includes('data-testid="by-die-newest-locked"'), html);    // the robot is alone in its group: nothing to mark
   });
 }
+
+// owner 2026-12-05: a motor with no stored duty (new, or every duty removed) opened nothing - the row was not clickable and ▶ was
+// disabled.  It loads the motor (geometry, winding, materials) with no operating point and says so in words instead of dashes.
+for (const [lng, words] of [['en', 'No computed points yet'], ['zh-CN', '尚无计算点']]) {
+  test(`${lng}: a motor with no stored duty is loadable and says "${words}" instead of a row of dashes`, async () => {
+    const i18n = m.makeI18n(lng); await ready(i18n);
+    const bare = [{ name: 'CIANOFA10 200', slots: 12, poles: 10, stator_diameter: 200, layer: 'shared',
+      configs: [{ name: 'L155', designation: 'CIANOFA10 200_155 12F0SY', designation_complete: true, family: 'CIANOFA10', beside: {}, duties: [] }] }];
+    const none = { duty: null, power_kw: null, torque_nm: null, mass_kg: null };
+    const html = decode(m.render(i18n, { dies: bare, isAdmin: true, overview: null, rated: () => none }));
+    assert.ok(html.includes('data-loadable="true"'), html);                                  // the row is clickable
+    const play = html.match(/<button[^>]*data-testid="by-die-load"[^>]*>/);
+    assert.ok(play && !/disabled/.test(play[0]), play && play[0]);                           // ▶ is enabled
+    assert.ok(html.includes(words) && html.includes('data-testid="by-die-no-points"'), html);
+    assert.ok(!html.includes('data-testid="by-die-v-power"'), html);                         // no dash cells
+  });
+  test(`${lng}: a motor that is not in the list at all (no button) is still not loadable, and a busy page disables the row`, async () => {
+    const i18n = m.makeI18n(lng); await ready(i18n);
+    const html = decode(m.render(i18n, { dies, isAdmin: true, overview, rated: () => null }));
+    assert.ok(!html.includes('data-loadable'), html);
+    const busy = decode(m.render(i18n, { dies, isAdmin: true, overview, busy: true }));
+    assert.ok(!busy.includes('data-loadable'), busy);
+  });
+}

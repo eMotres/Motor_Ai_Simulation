@@ -147,7 +147,8 @@ test('the catalog has no duty rows or duty controls any more; motors load their 
   assert.doesNotMatch(fam, /Box component="table"/);
   assert.doesNotMatch(fam, /＋ duty/);
   // the motor row's ▶ loads the configuration's default mode (one catalog, 2026-11-17)
-  assert.match(fam, /load: \(die, cfg\) => \{ const r = ratedOf\(die, cfg\); if \(r\?\.duty\) void applyDuty\(die, cfg, r\.duty\); \}/);
+  // (2026-12-05: a motor with no stored duty loads too, with no operating point)
+  assert.match(fam, /load: \(die, cfg\) => \{ if \(ratedOf\(die, cfg\)\) void applyDuty\(die, cfg, ratedOf\(die, cfg\)\?\.duty \?\? null\); \}/);
   // the report-pictures choice is read from the key the switcher writes
   assert.match(fam, /report\.pictures:\$\{die\}\/\$\{cfg\}/);
   assert.match(read('../../../lib/dutyOps.ts'), /`report\.pictures:\$\{die\}\/\$\{cfg\}`/);

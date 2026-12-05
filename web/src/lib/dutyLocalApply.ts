@@ -20,7 +20,7 @@ import {
   rememberDieSettings, restoreDieMeshSettings, restoreDieSettings,
 } from './dieSettings';
 import {
-  activeDuty, clearDutyMaterialsKeys, dutyKey, rememberDutyOp, restoreDutyOp,
+  activeDuty, clearActiveDuty, clearDutyMaterialsKeys, dutyKey, rememberDutyOp, restoreDutyOp,
   setActiveDuty, ASSIGN_KEY,
 } from './dutySettings';
 import {
@@ -146,7 +146,7 @@ export function coupledTempsForNewMachine(duty: DutyEntry | null | undefined):
  *  field through to its duty's overlay as it is typed, so this only catches
  *  points written by something else (a Compare apply, a descent restore), but
  *  it is what makes A → B → A exact. */
-export function leaveForDuty(die: string, cfg: string, duty: string): OutgoingRef {
+export function leaveForDuty(die: string, cfg: string, duty: string | null): OutgoingRef {
   let lastDie: string | null = null;
   try {
     lastDie = localStorage.getItem('family.lastDie');
@@ -166,9 +166,10 @@ export function leaveForDuty(die: string, cfg: string, duty: string): OutgoingRe
 
 /** The apply payload — geometry, winding, materials and the duty's point. */
 export async function fetchDutyPayload(die: string, cfg: string,
-                                       duty: string): Promise<DutyPayload> {
+                                       duty: string | null): Promise<DutyPayload> {
+  // no duty (a motor with no stored point yet): the payload route describes the configuration alone
   const r = await fetch(`${API}/api/family/payload/${encodeURIComponent(die)}/`
-    + `${encodeURIComponent(cfg)}?duty=${encodeURIComponent(duty)}`);
+    + `${encodeURIComponent(cfg)}${duty ? `?duty=${encodeURIComponent(duty)}` : ''}`);
   if (!r.ok) {
     let detail = `HTTP ${r.status}`;
     try { detail = (await r.json()).detail ?? detail; } catch { /* no body */ }
@@ -234,7 +235,7 @@ async function persistMeshBlock(): Promise<void> {
   } catch { /* the server block is a convenience for the next boot; the panel is right already */ }
 }
 
-export async function applyDutyLocal(die: string, cfg: string, duty: string,
+export async function applyDutyLocal(die: string, cfg: string, duty: string | null,
                                      p: DutyPayload,
                                      prev: OutgoingRef | null,
                                      persistMesh = false,
@@ -245,7 +246,7 @@ export async function applyDutyLocal(die: string, cfg: string, duty: string,
   // than after the last one).  The catalog claims it earlier still, before its
   // server writes; both calls are idempotent.
   const opKey = dutyKey(die, cfg, duty);
-  try { setActiveDuty(die, cfg, duty); } catch { /* quota */ }
+  try { if (duty) setActiveDuty(die, cfg, duty); else clearActiveDuty(); } catch { /* quota */ }   // no duty: nothing is edited under a duty name
   // The MATERIALS are per-duty too, and their default is "the machine's own" —
   // an ABSENT key, not a value.  Cleared here, before this duty's snapshot and
   // its overlay get to state their own: without the clear, a duty that never
@@ -352,7 +353,7 @@ export async function applyDutyLocal(die: string, cfg: string, duty: string,
   // IS, and the user's un-saved edit in the cycle editor is newer and outranks
   // it.  A duty with no block writes none — a continuous point, which is what
   // every duty saved before the cycle existed was assumed to be.
-  applyDutyCycleBlock(die, cfg, duty, dd.duty_cycle);
+  if (duty) applyDutyCycleBlock(die, cfg, duty, dd.duty_cycle);
   // ── THIS duty's own operating point, last word ──────────────────────────────
   // Everything above states the point as the CATALOG has it: the payload's
   // I/rpm/γ/mode, then the snapshot the duty was solved with.  On top of that
@@ -402,6 +403,7 @@ export async function applyDutyLocal(die: string, cfg: string, duty: string,
   let stored: StoredRun[] = [];
   let primaryRun: StoredRun | null = null;
   try {
+    if (!duty) throw new Error('no duty: no stored runs');   // caught below: nothing stored, the stored-run state is cleared
     const got = await fetchDutyRuns(die, cfg, duty);
     if (!isStillCurrent()) return { machineChanged: changed, message: 'saved machine restored' };
     stored = got.runs;

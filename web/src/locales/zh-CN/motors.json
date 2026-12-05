@@ -395,5 +395,10 @@
     "open": "打开",
     "restore": "恢复",
     "reasonRequired": "必须填写原因"
+  },
+  "held": {
+    "text": "由 {who} 持有,自 {since} 起 —— {purpose};释放后即可打开。",
+    "noPurpose": "未说明用途",
+    "kept": "之前加载的电机仍保持加载。"
   }
 }

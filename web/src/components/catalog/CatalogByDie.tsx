@@ -5,6 +5,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Box, Chip, Divider, IconButton, Menu, MenuItem, Popover, Tooltip, Typography } from '@mui/material';
 import ArrowDropDownIcon from '@mui/icons-material/ArrowDropDown';
+import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
 import HelpOutlineIcon from '@mui/icons-material/HelpOutline';
 import MoreVertIcon from '@mui/icons-material/MoreVert';
 import PlayArrowIcon from '@mui/icons-material/PlayArrow';
@@ -15,6 +16,8 @@ import { activeView, applyFilters, buildByDie, oldInActive, restrictTo, stageKey
   type StateFilter } from '../../lib/catalogByDie';
 import { useCatalogFilterStore } from '../../stores/catalogFilterStore';
 import { displayStateApi } from '../../lib/displayStateApi';
+import { TAKE_CHANGED_EVENT, takeCovering, type HeldTake } from '../../lib/takes';
+import { heldText } from '../../lib/heldText';
 import { appLinkPath } from '../../lib/appLink';
 import { ownerQueueApi } from '../../modules/overview/decisions/ownerQueueApi';
 import { parseDesignation, SEGMENTS } from '../../lib/motorDesignation';
@@ -50,6 +53,8 @@ interface Props {
   overview?: ByDieOverview | null;
   /** for the tests: the running work given instead of fetched (`/api/catalog/jobs`, admins) */
   jobs?: JobsAnswer | null;
+  /** for the tests: the open takes given instead of fetched (`/api/takes`, every signed-in account) */
+  takes?: HeldTake[] | null;
   /** the non-numeric cells and the cogging of a motor (what the list view showed and this table keeps), from FamilyCatalog */
   cells?: (die: string, config: string) => RowCells | null;
   dieExtras?: (die: string) => React.ReactNode;
@@ -143,7 +148,7 @@ const fmt = (v: number | null | undefined, d = 1) => (v === null || v === undefi
 const small = { fontSize: 11.5, color: 'var(--text-3)' };
 
 const CatalogByDie: React.FC<Props> = ({ dies, thumbs, rated, active, isAdmin, canWrite, standardUser, busy, actions, overview: given,
-  cells: cellsOf, dieExtras, nameTip, jobs: givenJobs, highlighted, allDies }) => {
+  cells: cellsOf, dieExtras, nameTip, jobs: givenJobs, takes: givenTakes, highlighted, allDies }) => {
   const { t } = useTranslation(['motors', 'common', 'development']);
   // per render: does this row's die block mix two shaft-power conventions (filled by sortBlock, read by cell)
   const convMixed = new Map<MotorRow, boolean>();
@@ -172,6 +177,18 @@ const CatalogByDie: React.FC<Props> = ({ dies, thumbs, rated, active, isAdmin, c
     const id = window.setInterval(() => { if (typeof document === 'undefined' || document.visibilityState === 'visible') void pull(); }, JOBS_POLL_MS);
     return () => { alive = false; window.clearInterval(id); };
   }, [isAdmin, givenJobs]);
+  // the motors some account's take holds (owner 2026-12-05: a held motor says so on its row, with who and since when)
+  const [takes, setTakes] = useState<HeldTake[] | null>(givenTakes ?? null);
+  useEffect(() => {
+    if (givenTakes !== undefined) return;
+    let alive = true;
+    const pull = () => fetch(`${API}/api/takes`, { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null))
+      .then((a) => { if (alive && a && Array.isArray(a.takes)) setTakes(a.takes as HeldTake[]); }).catch(() => { /* no mark */ });
+    void pull();
+    const id = window.setInterval(() => { if (typeof document === 'undefined' || document.visibilityState === 'visible') void pull(); }, JOBS_POLL_MS);
+    window.addEventListener(TAKE_CHANGED_EVENT, pull);
+    return () => { alive = false; window.clearInterval(id); window.removeEventListener(TAKE_CHANGED_EVENT, pull); };
+  }, [givenTakes]);
   const cells = cellsOf;
   useEffect(() => {
     if (given !== undefined || !isAdmin) return;           // the Overview is admin-only (route-gated): nobody else asks
@@ -348,6 +365,15 @@ const CatalogByDie: React.FC<Props> = ({ dies, thumbs, rated, active, isAdmin, c
                     deleteIcon: <ArrowDropDownIcon data-testid="by-die-old-open" /> } : {})} sx={markChip} />
               </Tooltip>
             )}
+            {(() => {
+              const held = takeCovering(takes, m.die, m.config);
+              return held ? (
+                <Tooltip title={heldText(t as never, held, false)}>
+                  <Chip size="small" variant="outlined" icon={<LockOutlinedIcon sx={{ fontSize: '12px !important' }} />} label={held.label || held.holder}
+                    data-testid="by-die-held" sx={markChip} />
+                </Tooltip>
+              ) : null;
+            })()}
             {m.newestLocked && (
               <Tooltip title={`${t('byDie.newestLocked')}: ${t('byDie.newestLockedTip')}`}>
                 <Chip size="small" variant="outlined" label={t('byDie.newestShort')} data-testid="by-die-newest-locked" sx={markChip} />

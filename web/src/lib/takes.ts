@@ -44,6 +44,28 @@ export function takeHeaderFor(_method: string, storage: TakeStorage | null = def
   return t ? { [TAKE_HEADER]: t.id } : {};
 }
 
+/** A take as GET /api/takes lists it (what the held-motor wording needs). */
+export interface HeldTake { id: string; die: string; config: string; scope?: string; holder: string; label?: string | null; purpose?: string | null; taken_at?: string | null }
+
+/** Who holds it, in words: "label (holder)" or the holder alone. */
+export function heldWho(t: Pick<HeldTake, 'holder' | 'label'>): string {
+  const label = String(t.label ?? '').trim();
+  return label ? `${label} (${t.holder})` : String(t.holder ?? '');
+}
+
+/** The take that holds motor die / config: its own configuration, or a die-level take over the die; null when none. */
+export function takeCovering(takes: readonly HeldTake[] | null | undefined, die: string, config: string): HeldTake | null {
+  return (takes ?? []).find((t) => t.die === die && (t.scope === 'die' || t.config === config)) ?? null;
+}
+
+/** The take inside a refused answer (`{detail: {code: 'held_by', take}}`), or null. */
+export function heldTakeOf(body: unknown): HeldTake | null {
+  const d = body && typeof body === 'object' ? (body as { detail?: unknown }).detail : undefined;
+  if (!d || typeof d !== 'object' || (d as { code?: unknown }).code !== 'held_by') return null;
+  const t = (d as { take?: unknown }).take;
+  return t && typeof t === 'object' && typeof (t as { holder?: unknown }).holder === 'string' ? (t as HeldTake) : null;
+}
+
 /** After the editor's Save into a take: open the take report (what changed, approve, *Save into the motor*).  Nothing happens without a take. */
 export function openTakeReportIfHeld(storage: TakeStorage | null = defaultStorage(), target: { dispatchEvent(e: Event): boolean } | null = typeof window !== 'undefined' ? window : null): boolean {
   if (!readTake(storage) || !target) return false;

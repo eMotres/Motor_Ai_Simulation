@@ -194,6 +194,15 @@ def list_takes(_w: dict = Depends(_fam.require_catalog_write)):
     return out
 
 
+@router.get("/takes/workspace")
+def my_workspace(authorization: Optional[str] = Header(default=None), _w: dict = Depends(_fam.require_catalog_write)):
+    """What THIS account's workspace holds that a take would refuse to replace (409 ``unsaved_work``): the machine in the workspace and its edited keys.
+    Read-only; ``unsaved`` is False for an empty workspace or one without edits.  Lets a launcher choose a clean account before a session takes a motor."""
+    st = workspace_state("", "", authorization)
+    ctx = st.get("context") or {}
+    return {"unsaved": bool(st["edited"]), "context": {"die": ctx.get("die"), "config": ctx.get("config")} if ctx else None, "edited": st["edited"][:20]}
+
+
 @router.get("/take/{take_id}")
 def get_take(take_id: str, _w: dict = Depends(_fam.require_catalog_write)):
     t = next((x for x in _tk.active() if x.get("id") == take_id), None)

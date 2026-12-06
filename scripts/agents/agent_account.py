@@ -15,6 +15,11 @@ made it.  So a free account whose open takes belong to ANOTHER session is NOT le
 (GET /api/takes) and skips it, preferring an account that already holds takes of THIS session, then an account with none.  After the command it records which
 open takes the account holds for the session (leases.json "holds").  It says which account it gave and which it skipped, and why.  Without an answer
 from the site the old rule (first free account) applies, with a warning.
+
+UNSAVED WORK (owner 2026-12-06, coordinator): an account's shared workspace can still hold unsaved edits of a finished session; the next POST /api/take then
+meets 409 unsaved_work.  So the tool asks the site (GET /api/takes/workspace, with that account's own key) and prefers an account with a CLEAN workspace.  When
+only dirty ones are free it leases one anyway and says which machine and which keys are left over (``status`` shows them too); it never discards anything.
+Without an answer for an account (older site, no network) that account counts as clean.
 """
 import argparse, fcntl, json, os, subprocess, sys, time
 from pathlib import Path
@@ -68,6 +73,33 @@ def site_takes(api=None):
     return None
 
 
+def workspace_leftovers(api=None, accounts=None):
+    """``{account: {"die", "config", "edited"}}`` for every account whose workspace holds unsaved edits (asked with that account's own key); an account that is
+    clean or does not answer is left out.  Never prints or logs a key."""
+    import urllib.request
+    api = (api or os.environ.get("MOTRES_API") or "https://aerostator.com").rstrip("/")
+    out = {}
+    for a in (accounts or ACCOUNTS):
+        kf = KEYDIR / f"{a}.key"
+        if not kf.exists():
+            continue
+        try:
+            req = urllib.request.Request(api + "/api/takes/workspace", headers={"Authorization": "Bearer " + kf.read_text().strip()})
+            with urllib.request.urlopen(req, timeout=15) as r:
+                d = json.loads(r.read().decode("utf-8")) or {}
+        except Exception:
+            continue
+        if d.get("unsaved"):
+            c = d.get("context") or {}
+            out[a] = {"die": c.get("die"), "config": c.get("config"), "edited": list(d.get("edited") or [])}
+    return out
+
+
+def _leftover_text(info):
+    keys = ", ".join(str(k) for k in (info.get("edited") or [])[:6])
+    return "unsaved edits on %s / %s (%s)" % (info.get("die"), info.get("config"), keys or "?")
+
+
 def _open_takes(takes, acc):
     return [t for t in (takes or []) if str(t.get("holder") or "").lower() == f"{acc}@{DOMAIN}"]
 
@@ -87,10 +119,13 @@ def _take_name(t):
     return "%s / %s" % (t.get("die"), t.get("config"))
 
 
-def acquire(session, ttl_s, pid, takes=None, say=None):
+def acquire(session, ttl_s, pid, takes=None, say=None, dirty=None):
     """Lease a free account.  ``takes`` = the site's open takes (None = unknown: the first free account, as before).  Preference: an account that already holds
-    takes of THIS session, then one with no open take; an account whose takes belong to another session is skipped (``say`` is told why)."""
+    takes of THIS session, then one with no open take; an account whose takes belong to another session is skipped (``say`` is told why).
+    ``dirty`` = ``workspace_leftovers()`` (None = unknown): inside those two groups an account with a clean workspace goes first; a dirty one is leased only when
+    nothing else is free, and ``say`` names what it holds (nothing is discarded)."""
     say = say or (lambda msg: None)
+    dirty = dirty or {}
     def f(st):
         holds = st.setdefault("holds", {})
         order = []
@@ -117,10 +152,13 @@ def acquire(session, ttl_s, pid, takes=None, say=None):
                     other.append((a, open_, h.get("session")))
             for a, open_, who in other:
                 say("agent-account: skipped %s: it holds %s (%s)" % (a, ", ".join(_take_name(t) for t in open_), ("a take of session %r" % who) if who else "a take of another session"))
-            pick = (mine + clean)[:1]
+            pick = ([x for x in mine + clean if x not in dirty] + [x for x in mine + clean if x in dirty])[:1]
         if not pick:
             return None
         a = pick[0]
+        if a in dirty:
+            say("agent-account: %s has %s left by an earlier session; no clean account is free. A take will answer 409 unsaved_work: save or discard it, "
+                "or send replace: true if you mean to drop it." % (a, _leftover_text(dirty[a])))
         st[a] = {"session": session, "pid": pid, "since": time.time(), "until": time.time() + ttl_s}
         return a
     return _locked(f)
@@ -157,11 +195,14 @@ def main():
     a = ap.parse_args()
     if a.cmd == "status":
         st = _locked(lambda s: dict(s))
+        left = workspace_leftovers()
         for acc in ACCOUNTS:
             kf = KEYDIR / f"{acc}.key"
             key = ("key ok" if kf.exists() and kf.read_text().strip().startswith("emk_") else "NO KEY (owner has not placed it, or the file is empty)")
             l = st.get(acc)
             h = (st.get("holds") or {}).get(acc)
+            if acc in left:
+                key += "; " + _leftover_text(left[acc])
             if h and not l:
                 busy = "free (holds takes of session %r)" % h.get("session")
                 print(f"{acc}: {busy}; {key}")
@@ -182,7 +223,7 @@ def main():
     pid = os.getpid()
     acc = None
     while acc is None:
-        acc = acquire(a.session, a.ttl_min * 60, pid, takes=site_takes(), say=lambda m: print(m, file=sys.stderr))
+        acc = acquire(a.session, a.ttl_min * 60, pid, takes=site_takes(), say=lambda m: print(m, file=sys.stderr), dirty=workspace_leftovers())
         if acc is None:
             if time.time() > deadline:
                 print("agent-account: all site accounts busy (or no keys placed) -> use a batch job", file=sys.stderr)

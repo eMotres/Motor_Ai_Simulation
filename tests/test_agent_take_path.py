@@ -220,3 +220,11 @@ def test_an_agent_write_with_another_accounts_take_id_does_not_reach_that_layer(
     assert r.status_code == 200, r.text                                                                 # the id selects nothing: a copy in agent7's own workspace, as before
     assert c.bytes() == before
     assert "rated" not in (takes.dies_layer_dir(other) / DIE / f"{CFG}.yaml").read_text(encoding="utf-8")
+
+
+# ── c) what the workspace holds that a take would refuse to replace ─────────────────────────────────────────────────────────────────────────────────────────
+
+def test_the_workspace_probe_is_clean_for_a_fresh_account_and_reads_open_to_an_agent(stack):
+    r = stack.get("/api/takes/workspace", headers=stack.agent())
+    assert r.status_code == 200, r.text
+    assert r.json() == {"unsaved": False, "context": None, "edited": []} or r.json()["unsaved"] is False

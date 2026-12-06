@@ -160,11 +160,19 @@ def test_an_unknown_workspace_counts_as_clean(A):
     assert lease_d(A, "s1", [], {})[0] == "agent1"
 
 
-def test_the_session_own_account_still_wins_among_clean_ones_and_a_dirty_own_account_comes_after_a_clean_free_one(A):
-    A._locked(lambda st: st.setdefault("holds", {}).update({"agent2": {"session": "s1", "takes": ["tk_1"]}}))
-    t = [take("agent2")]
-    assert lease_d(A, "s1", t, {})[0] == "agent2"
-    assert lease_d(A, "s1", t, {"agent2": LEFT})[0] == "agent1"
+def test_the_account_holding_the_sessions_takes_comes_first_even_when_its_workspace_is_dirty(A):
+    A._locked(lambda st: st.setdefault("holds", {}).update({"agent3": {"session": "s1", "takes": ["tk_1"]}}))
+    t = [take("agent3")]
+    assert lease_d(A, "s1", t, {})[0] == "agent3"
+    got, said = lease_d(A, "s1", t, {"agent3": LEFT})                            # dirty or not: a take is read by its holder's account only
+    assert got == "agent3" and len(said) == 1 and "agent3" in said[0]
+    assert lease_d(A, "s1", t, {"agent1": LEFT, "agent2": LEFT})[0] == "agent3"
+
+
+def test_without_takes_of_its_own_a_clean_account_goes_before_a_dirty_one_and_the_dirty_one_is_last(A):
+    t = [take("agent3", tid="tk_x")]                                               # another session's take: agent3 is skipped
+    A._locked(lambda st: st.setdefault("holds", {}).update({"agent3": {"session": "other", "takes": ["tk_x"]}}))
+    assert lease_d(A, "s1", t, {"agent1": LEFT})[0] == "agent2"
 
 
 def test_leftovers_ask_each_account_with_its_own_key_and_skip_clean_and_silent_ones(A, monkeypatch):

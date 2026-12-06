@@ -4006,6 +4006,7 @@ def _with_slot_warning(out: dict, cfg_doc: dict) -> dict:
 def _die_level_diffs(die: str, motor_ov: dict, geo: dict) -> tuple:
     """``(diffs, die_geo)``: the DIE-level geometry keys (the stamped lamination) in which the machine ``geo`` differs from ``die`` (the
     configuration's own motor-key overrides applied to the die first).  Empty when the machine is the die; unreadable die = no diffs."""
+    from motor_ai_sim.geometry.motor_geometry import ALL_DERIVED_GEOMETRY_NAMES
     diffs: list = []
     die_geo: dict = {}
     try:
@@ -4016,7 +4017,8 @@ def _die_level_diffs(die: str, motor_ov: dict, geo: dict) -> tuple:
             dv = motor_ov.get(k, dv)               # a motor key: die + the configuration's override
             lv = geo.get(k)
             if isinstance(lv, (int, float)) and abs(float(dv) - float(lv)) > 1e-6:
-                diffs.append("die %s: %s → %s" % (k, dv, lv))
+                # a derived key (slot_width ...) is never a change the die would be written with: it follows the wire stack, and the line says so
+                diffs.append("die %s%s: %s → %s" % (k, " (derived from the wire stack)" if k in ALL_DERIVED_GEOMETRY_NAMES else "", dv, lv))
     except HTTPException:
         pass
     return diffs, die_geo
@@ -7426,6 +7428,10 @@ class DieGeometryPatch(BaseModel):
     allow_config_misfit: bool = False     # a configuration whose own free keys do not fit the new sheet is warned, not refused
 
 
+#: The wire-stack keys that cut the coil POCKET (``pocket_width``): the die's stamp carries them, a configuration overrides them, and a die-sheet edit may move them
+#: (the stored ``slot_width`` is derived from them and follows).  The other free keys (wire_height, turns, parallel, omit, stack length ...) stay configuration keys.
+_SHEET_WIRE_KEYS = ("wire_width", "wire_split", "wire_spacing_x", "insulation_thickness")
+
 #: The geometry FLAGS a die's sheet edit takes, as booleans (``stator_outer_notches``; stored only when OFF, absent = on).
 _SHEET_FLAG_KEYS = ("stator_outer_notches",)
 
@@ -7440,7 +7446,7 @@ def _die_sheet_keys_refusals(keys: Dict[str, Any], die_geo: dict) -> list:
             if isinstance(v, bool):
                 continue
             why = "a flag: send true or false"
-        elif k in FREE_GEO_KEYS:
+        elif k in FREE_GEO_KEYS and k not in _SHEET_WIRE_KEYS:
             why = "a configuration key (set it on the configuration)"
         elif k in MOTOR_GEO_KEYS:
             why = "a motor key (PATCH /config/{die}/{cfg}/motor_keys)"
@@ -7532,6 +7538,8 @@ def patch_die_geometry(die: str, req: DieGeometryPatch, dry_run: bool = False,
     before = {k: (_notches_on(die_geo) if k in flags else die_geo.get(k)) for k in changed}
     after = {k: (_notches_on(new_geo) if k in flags else new_geo.get(k)) for k in changed}
     derived = sorted(k for k in new_geo if k not in changed and new_geo.get(k) != die_geo.get(k))
+    derived_values = {k: {"before": die_geo.get(k), "after": new_geo.get(k)} for k in derived}      # what the edit moved besides the sent keys, as DERIVED values
+    pocket = {"before": _built_slot_width(die_geo), "after": _built_slot_width(new_geo)}
     d2 = dict(d, geometry=new_geo)
     # the die's own sheet, then every configuration on it (die sheet + its overrides)
     # The die's own stamp carries the wire stack of the moment it was cut; a configuration overrides it, so a die WITH
@@ -7567,7 +7575,7 @@ def patch_die_geometry(die: str, req: DieGeometryPatch, dry_run: bool = False,
         if errs_new and not req.allow_config_misfit:
             refused[name] = errs_new
     out = {"ok": True, "dry_run": dry, "die": die, "changed": changed, "before": before, "after": after,
-           "derived_changed": derived, "validation": {"die": die_new, "configurations": per_cfg},
+           "derived_changed": derived, "derived_values": derived_values, "pocket_width": pocket, "validation": {"die": die_new, "configurations": per_cfg},
            "configurations": per_cfg, "thumb_regenerated": False}
     if (die_new or refused) and not dry:
         raise HTTPException(422, detail={"message": "the new sheet does not fit", "die": die_new, "configurations": refused})

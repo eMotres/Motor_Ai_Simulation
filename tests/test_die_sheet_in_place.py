@@ -129,7 +129,7 @@ def test_locked_die_409_and_non_admin_403(cat):
 
 
 @pytest.mark.parametrize("key,val", [
-    ("motor_length", 90), ("wire_width", 3.0),                 # FREE (configuration) keys
+    ("motor_length", 90), ("wire_height", 3.0),                # FREE (configuration) keys that do not cut the pocket
     ("magnet_fill_up", 0.5),                                   # MOTOR key
     ("stator_diameter", 160.0), ("num_poles_per_segment", 8),  # identity keys
     ("num_slots", 24), ("slot_width", 7.0),                    # derived keys
@@ -247,3 +247,52 @@ def test_free_keys_refusals_and_lock(cat):
     assert e.value.status_code == 409
     _write(cat / DIE / "L100.yaml", c)
     assert _files(cat) == before
+
+
+# ── the wire keys that cut the coil pocket belong to the die's sheet too ─────────────────────────────────────────────────────────────────────────────────────
+
+def test_the_pocket_keys_are_taken_and_the_derived_slot_follows(cat):
+    d = _yaml(cat / DIE / "die.yaml")
+    d["geometry"]["slot_width"] = 4.0 + 2 * 0.1 + 2 * 0.2                          # the stored derived copy, as a real die carries it
+    _write(cat / DIE / "die.yaml", d)
+    out = _patch({"wire_width": 4.2, "wire_spacing_x": 0.15}, dry=True)
+    assert out["ok"] and sorted(out["changed"]) == ["wire_spacing_x", "wire_width"]
+    assert "slot_width" in out["derived_changed"]
+    assert out["pocket_width"]["before"] == pytest.approx(fam._built_slot_width(GEO))
+    assert out["pocket_width"]["after"] == pytest.approx(fam._built_slot_width(dict(GEO, wire_width=4.2, wire_spacing_x=0.15)))
+    assert out["derived_values"]["slot_width"]["before"] == pytest.approx(4.6)
+    assert out["derived_values"]["slot_width"]["after"] == pytest.approx(4.2 + 2 * 0.15 + 2 * GEO["insulation_thickness"])
+    w = _patch({"wire_width": 4.2, "wire_spacing_x": 0.15})
+    assert w["ok"]
+    assert _yaml(cat / DIE / "die.yaml")["geometry"]["slot_width"] == pytest.approx(4.2 + 2 * 0.15 + 2 * GEO["insulation_thickness"])
+
+
+def test_wire_split_and_insulation_are_taken_when_the_die_stores_them(cat):
+    d = _yaml(cat / DIE / "die.yaml")
+    d["geometry"]["wire_split"] = 2
+    _write(cat / DIE / "die.yaml", d)
+    out = _patch({"wire_split": 1, "insulation_thickness": 0.25}, dry=True)
+    assert out["ok"] and sorted(out["changed"]) == ["insulation_thickness", "wire_split"]
+    assert out["pocket_width"]["after"] != out["pocket_width"]["before"]
+
+
+def test_the_other_free_keys_stay_configuration_keys(cat):
+    for k in ("wire_height", "num_wires_per_slot", "motor_length"):
+        with pytest.raises(HTTPException) as e:
+            _patch({k: 3})
+        assert e.value.status_code == 422 and "configuration key" in str(e.value.detail)
+
+
+def test_a_pocket_key_the_die_does_not_store_is_refused(cat):
+    with pytest.raises(HTTPException) as e:
+        _patch({"wire_split": 2})
+    assert e.value.status_code == 422 and "not stored" in str(e.value.detail)
+
+
+def test_a_derived_die_difference_is_named_as_derived_in_the_live_target_line(cat):
+    d = _yaml(cat / DIE / "die.yaml")
+    d["geometry"]["slot_width"] = 8.98
+    _write(cat / DIE / "die.yaml", d)
+    diffs, _g = fam._die_level_diffs(DIE, {}, dict(d["geometry"], slot_width=9.74, tooth_width=12.0))
+    assert "die slot_width (derived from the wire stack): 8.98 → 9.74" in diffs
+    assert "die tooth_width: 11.3 → 12.0" in diffs                              # an input key keeps its plain line

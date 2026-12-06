@@ -126,3 +126,92 @@ def test_the_call_goes_through_the_apps_route_hook_with_the_geometry_and_one_cen
     assert seen["overspeed_factor"] == 1.0 and seen["field"] is False and seen["interference_mm"] == 0.0
     import json
     assert json.loads(seen["geo"]) == {"magnet_fill_down": 0.9, "rotor_hole": 0.87}
+
+
+# ── the opt-in time cap on that one solve (owner request 2026-12-06, ferrite spoke rotor: a magnet that is not retained took 25-47 min) ──────────────
+
+def test_the_time_cap_is_off_by_default_and_needs_sf_min():
+    req = _req(sf_min=2.0, mech_rpm=14000.0)
+    assert req.mech_timeout_s == 0.0
+    plan = O.prepare_descent(req)
+    assert plan["mech_limit"] == {"sf_min": 2.0, "rpm": 14000.0, "mesh_mm": 1.0}            # no cap: the plan is what it was
+    with pytest.raises(ValidationError):
+        _req(mech_timeout_s=60.0)                                                            # a cap on a check that is not asked for
+    with pytest.raises(ValidationError):
+        _req(sf_min=2.0, mech_rpm=14000.0, mech_timeout_s=-1.0)
+
+
+def test_the_plan_carries_the_cap_and_the_next_run_does_not_inherit_it():
+    plan = O.prepare_descent(_req(sf_min=2.0, mech_rpm=14000.0, mech_timeout_s=120.0))
+    assert plan["mech_limit"] == {"sf_min": 2.0, "rpm": 14000.0, "mesh_mm": 1.0, "timeout_s": 120.0}
+    assert plan["response"]["mech_limit"] == plan["init_state"]["mech_limit"] == plan["mech_limit"]
+    O.begin_descent_state(plan)
+    assert O._MECH_LIMIT["timeout_s"] == 120.0
+    O.begin_descent_state(O.prepare_descent(_req(sf_min=2.0, mech_rpm=14000.0)))             # a run without the cap
+    assert O._MECH_LIMIT["timeout_s"] == 0.0
+    O.begin_descent_state(O.prepare_descent(_req()))
+    assert O._MECH_LIMIT["timeout_s"] == 0.0
+
+
+def _slow_solve(seconds):
+    """A stand-in for the contact iteration: it checks for a stop between iterations, as the real loops do."""
+    import time
+    from motor_ai_sim import jobs
+    t0 = time.monotonic()
+    while time.monotonic() - t0 < seconds:
+        jobs.check_cancelled()
+        time.sleep(0.01)
+    return {"cases": {"14000": {"sf_min": 2.5}}}
+
+
+def test_a_solve_over_the_cap_fails_like_a_rotor_that_is_not_retained(monkeypatch):
+    from motor_ai_sim.routes import mechanical as M
+    monkeypatch.setattr(M, "run_rotor_stress_at", lambda *_a, **_k: _slow_solve(30.0))
+    import time
+    t0 = time.monotonic()
+    r = O._rotor_sf_of({"magnet_fill_down": 0.9}, 14000.0, 1.0, 0.2)
+    assert time.monotonic() - t0 < 5.0                                       # stopped at its next check, not after the 30 s
+    assert r["sf"] == 0.0 and "timeout" in r["error"]
+    O._MECH_LIMIT.update(sf_min=2.0, rpm=14000.0)
+    assert O._limit_violation({"rotor_sf": r["sf"]}) == 1.0                  # never feasible, the same verdict as not retained
+
+
+def test_without_a_cap_or_under_it_the_solve_is_untouched(monkeypatch):
+    from motor_ai_sim.routes import mechanical as M
+    monkeypatch.setattr(M, "run_rotor_stress_at", lambda *_a, **_k: _slow_solve(0.05))
+    assert O._rotor_sf_of({}, 14000.0, 1.0) == {"sf": 2.5, "error": None}                    # the default argument: no cap
+    assert O._rotor_sf_of({}, 14000.0, 1.0, 0.0) == {"sf": 2.5, "error": None}
+    assert O._rotor_sf_of({}, 14000.0, 1.0, 60.0) == {"sf": 2.5, "error": None}              # finished well inside it
+
+
+def test_the_cap_reaches_only_the_thread_that_set_it():
+    from motor_ai_sim import jobs
+    seen = {}
+
+    def other():
+        try:
+            jobs.check_cancelled()
+            seen["other"] = "ran"
+        except BaseException as exc:                                         # noqa: BLE001
+            seen["other"] = type(exc).__name__
+
+    import time
+    with jobs.time_limit(0.01):
+        time.sleep(0.05)
+        t = threading.Thread(target=other)
+        t.start()
+        t.join()
+        with pytest.raises(jobs.JobTimedOut):
+            jobs.check_cancelled()
+    assert seen["other"] == "ran"
+    jobs.check_cancelled()                                                   # outside the block: no cap, nothing raised
+    with jobs.time_limit(0):
+        jobs.check_cancelled()
+    with jobs.time_limit(None):
+        jobs.check_cancelled()
+
+
+def test_a_cap_is_not_an_ordinary_exception():
+    """The ``except Exception`` guards around a solve must not turn the cap into a plain failure."""
+    from motor_ai_sim import jobs
+    assert not issubclass(jobs.JobTimedOut, Exception) and issubclass(jobs.JobTimedOut, BaseException)

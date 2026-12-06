@@ -31,7 +31,9 @@ log = logging.getLogger(__name__)
 
 #: Top-level keys of a die / configuration document that are bookkeeping, not design: a change of ONLY these does not make a take a design change.  Every other key is
 #: design (conservative: an unknown key needs the approval).
-BOOKKEEPING_KEYS = frozenset({"thumb_svg", "thumb_tag", "updated_at", "modified_at", "last_saved"})
+#: ``cogging`` is the computed cogging result stored beside the duties (build_sig, computed_at, pkpk_Nm, waveform, runtime_s, solver ...): a recompute rewrites it and it
+#: sets no design target.  The ``duties`` block (targets, currents) stays design.
+BOOKKEEPING_KEYS = frozenset({"thumb_svg", "thumb_tag", "updated_at", "modified_at", "last_saved", "cogging"})
 
 #: What a stored result row is summarised by in the report (the numbers an owner looks at first).
 _HEADLINE_FIRST = ("torque", "eff", "ripple", "loss", "power", "temp", "mass", "rpm", "current", "t_max", "sf")

@@ -286,3 +286,34 @@ def test_only_the_holder_promotes_and_reads_the_report(lab):
         with pytest.raises(HTTPException) as e:
             rt.promote_take(t["id"], rt.PromoteRequest(), _w=lab.who(B))
         assert e.value.status_code == 403 and _code(e) == "not_holder"
+
+
+def _write_layer_cfg(t, edit, cfg=CFG):
+    p = takes.dies_layer_dir(t["id"]) / DIE / f"{cfg}.yaml"
+    d = yaml.safe_load(p.read_text(encoding="utf-8"))
+    edit(d)
+    p.write_text(yaml.safe_dump(d, sort_keys=False), encoding="utf-8")
+
+
+COGGING = {"build_sig": "abc123", "computed_at": "2026-12-06T10:00:00", "pkpk_Nm": 0.12, "waveform": [0.0, 0.05, -0.05], "runtime_s": 41.0,
+           "solver": {"code_version": "x1"}}
+
+
+def test_a_pure_cogging_recompute_is_not_a_design_change(lab):
+    t = lab.take(A)
+    _write_layer_cfg(t, lambda d: d.update(cogging=dict(COGGING)))
+    rep = tp.report(takes.active()[0])
+    assert rep["class"] == "recompute" and rep["needs_approval"] is False
+    assert any(k["path"].startswith("cogging") and k["design"] is False for k in rep["keys"])
+    t2 = takes.active()[0]
+    out = _promote(lab, t2)
+    assert out["ok"] and out["saved"]
+    assert yaml.safe_load((lab.shared / f"{CFG}.yaml").read_text(encoding="utf-8"))["cogging"]["pkpk_Nm"] == 0.12
+
+
+def test_a_cogging_rewrite_next_to_a_duty_target_change_is_still_design(lab):
+    t = lab.take(A)
+    _write_layer_cfg(t, lambda d: (d.update(cogging=dict(COGGING)), d["duties"][0].update(current_arms=41.0)))
+    rep = tp.report(takes.active()[0])
+    assert rep["class"] == "design" and rep["needs_approval"]
+    assert [k["path"] for k in rep["keys"] if k["design"]] == ["duties"]

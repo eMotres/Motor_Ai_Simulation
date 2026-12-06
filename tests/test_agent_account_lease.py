@@ -127,3 +127,62 @@ def test_sigterm_records_the_open_takes_before_the_run_ends(A, tmp_path):
     assert p.wait(timeout=20) == 128 + signal.SIGTERM
     st = json.loads((home / "jobs/agent_accounts/leases.json").read_text())
     assert st["holds"]["agent1"]["session"] == "s-term" and st["holds"]["agent1"]["takes"] == ["tk_1"] and "agent1" not in {k for k in st if k.startswith("agent") and k != "holds"}
+
+
+# ── unsaved work left in a workspace (owner 2026-12-06) ────────────────────────────────────────────────────────────────────────────────────────────────────
+
+LEFT = {"die": "Generic Die 1", "config": "L155", "edited": ["air_gap", "tooth_width"]}
+
+
+def lease_d(A, session, takes, dirty):
+    said = []
+    got = A.acquire(session, 600, 4242, takes=takes, say=said.append, dirty=dirty)
+    if got:
+        A.release(got)
+    return got, said
+
+
+def test_an_account_with_a_clean_workspace_is_preferred_to_a_dirty_one(A):
+    got, said = lease_d(A, "s1", [], {"agent1": LEFT})
+    assert got == "agent2" and not said
+
+
+def test_a_dirty_account_is_leased_only_when_nothing_clean_is_free_and_the_leftover_is_named(A):
+    A._locked(lambda st: st.update({a: {"session": "x", "pid": 1, "since": 0, "until": 9e12} for a in ("agent2", "agent3", "agent4")}))
+    A._alive = lambda l: True
+    got, said = lease_d(A, "s1", [], {"agent1": LEFT})
+    assert got == "agent1"
+    assert len(said) == 1 and "Generic Die 1 / L155" in said[0] and "air_gap" in said[0] and "409 unsaved_work" in said[0]
+
+
+def test_an_unknown_workspace_counts_as_clean(A):
+    assert lease_d(A, "s1", [], None)[0] == "agent1"
+    assert lease_d(A, "s1", [], {})[0] == "agent1"
+
+
+def test_the_session_own_account_still_wins_among_clean_ones_and_a_dirty_own_account_comes_after_a_clean_free_one(A):
+    A._locked(lambda st: st.setdefault("holds", {}).update({"agent2": {"session": "s1", "takes": ["tk_1"]}}))
+    t = [take("agent2")]
+    assert lease_d(A, "s1", t, {})[0] == "agent2"
+    assert lease_d(A, "s1", t, {"agent2": LEFT})[0] == "agent1"
+
+
+def test_leftovers_ask_each_account_with_its_own_key_and_skip_clean_and_silent_ones(A, monkeypatch):
+    import io, urllib.request
+    seen = []
+
+    class R(io.BytesIO):
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+
+    def fake(req, timeout=0):
+        seen.append(req.get_header("Authorization"))
+        if len(seen) == 1:
+            return R(b'{"unsaved": true, "context": {"die": "D", "config": "C"}, "edited": ["air_gap"]}')
+        if len(seen) == 2:
+            return R(b'{"unsaved": false, "context": null, "edited": []}')
+        raise OSError("down")
+    monkeypatch.setattr(urllib.request, "urlopen", fake)
+    got = A.workspace_leftovers(api="http://x")
+    assert got == {"agent1": {"die": "D", "config": "C", "edited": ["air_gap"]}}
+    assert len(seen) == 4

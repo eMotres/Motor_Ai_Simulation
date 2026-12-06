@@ -4924,6 +4924,11 @@ class DescentRequest(BaseModel):
     sf_min: float = Field(0.0, ge=0.0, le=100.0)
     mech_rpm: float = Field(0.0, ge=0.0, le=1.0e6)
     mech_mesh_mm: float = Field(1.0, gt=0.1, le=10.0)
+    # Opt-in wall-clock cap on that ONE rotor_stress solve per candidate [s] (owner request 2026-12-06, the ferrite spoke rotor: a magnet that is not
+    # retained took 25-47 min before "not retained" instead of 9-40 s, and the whole descent waited).  > 0: a solve still running after this long stops
+    # at its next contact iteration and the candidate counts as failed, exactly like a rotor that is not retained (``rotor_sf`` 0, ``rotor_sf_error``
+    # says "timeout").  Needs sf_min.  0 = off (the run is exactly as before).
+    mech_timeout_s: float = Field(0.0, ge=0.0, le=86400.0)
     # Opt-in HARD limit on the demagnetisation (owner 2026-12-05, the ferrite traction project: a ferrite loses 16-20 % of its magnet area at
     # load).  demag_max_pct > 0: the share of the magnet AREA whose Br factor fell below 0.99 at the eval's magnet temperature
     # (``demag_share_pct`` of the eval) must not exceed it, else the design is infeasible like j_max / v_ll.  Needs the run's demag ON
@@ -4959,6 +4964,8 @@ class DescentRequest(BaseModel):
     def _rotor_sf_needs_a_speed(self):
         if float(self.sf_min) > 0.0 and not float(self.mech_rpm) > 0.0:
             raise ValueError("sf_min needs mech_rpm: the speed the rotor safety factor is checked at")
+        if float(self.mech_timeout_s) > 0.0 and not float(self.sf_min) > 0.0:
+            raise ValueError("mech_timeout_s caps the rotor stress check: it needs sf_min")
         return self
 
 
@@ -5200,7 +5207,7 @@ _HARD_LIMIT_COST = 1000.0
 # max 0 = no cap.  Set together with _RUN_LIMITS by begin_descent_state, cleared with it.
 _COG_LIMIT = {"max": 0.0, "steps": 0}
 # Opt-in rotor mechanics limit (same per-run-global pattern): sf_min 0 = off.
-_MECH_LIMIT = {"sf_min": 0.0, "rpm": 0.0, "mesh_mm": 1.0}
+_MECH_LIMIT = {"sf_min": 0.0, "rpm": 0.0, "mesh_mm": 1.0, "timeout_s": 0.0}
 # Opt-in demagnetisation limit (same per-run-global pattern): max_pct 0 = off.
 _DEMAG_LIMIT = {"max_pct": 0.0}
 
@@ -5214,7 +5221,7 @@ def _reset_run_limits() -> None:
     _DEMAG_LIMIT.update(max_pct=0.0)
     _RUN_LIMITS.update(mode="", eff_min=0.0, j_max=0.0, vll_max=0.0)
     _COG_LIMIT.update(max=0.0, steps=0)
-    _MECH_LIMIT.update(sf_min=0.0, rpm=0.0, mesh_mm=1.0)
+    _MECH_LIMIT.update(sf_min=0.0, rpm=0.0, mesh_mm=1.0, timeout_s=0.0)
 
 
 def _cogging_on() -> bool:
@@ -5282,17 +5289,19 @@ def _rotor_sf_on() -> bool:
     return float(_MECH_LIMIT["sf_min"]) > 0.0 and float(_MECH_LIMIT["rpm"]) > 0.0
 
 
-def _rotor_sf_of(dd: Dict[str, float], rpm: float, mesh_mm: float) -> Dict[str, Any]:
+def _rotor_sf_of(dd: Dict[str, float], rpm: float, mesh_mm: float, timeout_s: float = 0.0) -> Dict[str, Any]:
     """The averaged rotor safety factor of geometry ``dd`` at ``rpm`` by the app's own rotor_stress route (one case,
     centrifugal, 20 C, no sleeve fit).  ``{"sf": float | None, "error": str | None}``: a rotor that cannot be meshed, is not
     retained, or any failure gives ``sf`` None (or 0 for not retained) and an error, never a pass."""
     import json as _json
+    from motor_ai_sim import jobs as _jobs
     try:
         from motor_ai_sim.routes import mechanical as _mech
         from motor_ai_sim.simulation.mechanical import rotor_stress as _rsm
-        out = _mech.run_rotor_stress_at(
-            {}, rpm=float(rpm), cases="single", loads="centrifugal", overspeed_factor=1.0, interference_mm=0.0,
-            mesh_size_mm=float(mesh_mm), order=2, field=False, geo=_json.dumps({k: float(v) for k, v in dd.items()}))
+        with _jobs.time_limit(timeout_s):                     # 0 = no cap: the same call as before
+            out = _mech.run_rotor_stress_at(
+                {}, rpm=float(rpm), cases="single", loads="centrifugal", overspeed_factor=1.0, interference_mm=0.0,
+                mesh_size_mm=float(mesh_mm), order=2, field=False, geo=_json.dumps({k: float(v) for k, v in dd.items()}))
         case = next(iter((out.get("cases") or {}).values()), None)
         if not isinstance(case, dict):
             return {"sf": None, "error": "rotor stress gave no case"}
@@ -5303,6 +5312,8 @@ def _rotor_sf_of(dd: Dict[str, float], rpm: float, mesh_mm: float) -> Dict[str, 
         if sf is None or not math.isfinite(sf):
             return {"sf": None, "error": "rotor stress gave no finite safety factor"}
         return {"sf": sf, "error": None}
+    except _jobs.JobTimedOut:                     # over the opt-in cap: failed like a rotor that is not retained, never feasible
+        return {"sf": 0.0, "error": "rotor stress timeout after %d s" % int(timeout_s)}
     except Exception as exc:                      # noqa: BLE001 - an unmeshable rotor is a failed candidate
         return {"sf": None, "error": "rotor stress failed: %s" % (str(exc)[:200] or type(exc).__name__)}
 
@@ -5318,7 +5329,9 @@ def _attach_rotor_sf(o: Dict[str, Any], dd: Dict[str, float], memo: Dict[tuple, 
     with lock:
         rec = memo.get(key)
     if rec is None:
-        rec = _rotor_sf_of(geo, float(_MECH_LIMIT["rpm"]), float(_MECH_LIMIT["mesh_mm"]))
+        _cap = float(_MECH_LIMIT.get("timeout_s", 0.0))
+        rec = (_rotor_sf_of(geo, float(_MECH_LIMIT["rpm"]), float(_MECH_LIMIT["mesh_mm"]), _cap) if _cap > 0.0
+               else _rotor_sf_of(geo, float(_MECH_LIMIT["rpm"]), float(_MECH_LIMIT["mesh_mm"])))   # no cap: the call exactly as before
         with lock:
             memo[key] = rec
     o["res"]["rotor_sf"] = rec["sf"]
@@ -6843,7 +6856,8 @@ def prepare_descent(req: DescentRequest) -> Dict[str, Any]:
             "j_max": float(req.j_max_a_mm2), "vll_max": float(req.v_ll_peak_max_v)}
     _cog = ({"max": float(req.cogging_max_nm), "steps": int(req.cogging_steps_per_period)}
             if _obj == "min_cogging" or float(req.cogging_max_nm) > 0.0 else None)
-    _mech = ({"sf_min": float(req.sf_min), "rpm": float(req.mech_rpm), "mesh_mm": float(req.mech_mesh_mm)}
+    _mech = ({"sf_min": float(req.sf_min), "rpm": float(req.mech_rpm), "mesh_mm": float(req.mech_mesh_mm),
+              **({"timeout_s": float(req.mech_timeout_s)} if float(req.mech_timeout_s) > 0.0 else {})}
              if float(req.sf_min) > 0.0 else None)
     _dmg = {"max_pct": float(req.demag_max_pct)} if float(req.demag_max_pct) > 0.0 else None
     if _dmg and not _effective_demag(None):
@@ -6900,7 +6914,7 @@ def begin_descent_state(plan: Dict[str, Any]) -> None:
     _THD_PEN["lam"], _THD_PEN["max"] = plan["thd_pen"]
     _RUN_LIMITS.update(plan.get("run_limits") or {"mode": "", "eff_min": 0.0, "j_max": 0.0, "vll_max": 0.0})
     _COG_LIMIT.update(plan.get("cogging_limit") or {"max": 0.0, "steps": 0})   # an older run's never stays
-    _MECH_LIMIT.update(plan.get("mech_limit") or {"sf_min": 0.0, "rpm": 0.0, "mesh_mm": 1.0})
+    _MECH_LIMIT.update({"timeout_s": 0.0, **(plan.get("mech_limit") or {"sf_min": 0.0, "rpm": 0.0, "mesh_mm": 1.0})})
     _DEMAG_LIMIT.update(plan.get("demag_limit") or {"max_pct": 0.0})
     with _descent_lock:
         _descent_external[0] = False   # this process owns the flag now

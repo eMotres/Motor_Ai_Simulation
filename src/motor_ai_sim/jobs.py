@@ -106,7 +106,7 @@ __all__ = [
     "RedisQueue", "JobCancelled", "JobAccepted", "NotOwner",
     "queue", "reset_queue", "run_job", "admit", "queued",
     "cancel_run", "is_cancelled", "clear_cancelled", "current_run_id",
-    "check_cancelled", "ComputeNotHere", "WorkerDraining", "set_draining", "is_draining",
+    "check_cancelled", "time_limit", "JobTimedOut", "ComputeNotHere", "WorkerDraining", "set_draining", "is_draining",
     "recover_stale_records", "live_targets", "schedule", "server_load", "recent_failures",
     "current_owner", "current_role", "priority_for",
     "new_run_id", "async_mode", "store_path",
@@ -1480,6 +1480,30 @@ def is_cancelled(run_id: str) -> bool:
     return bool(getter(run_id)) if getter is not None else False
 
 
+#: An opt-in wall-clock cap on one long solve (``time_limit``): the monotonic time after which ``check_cancelled`` raises ``JobTimedOut``.  None = no cap (every
+#: existing caller).  A ContextVar, so a cap set in one worker thread reaches only the loops that thread runs.
+_DEADLINE: ContextVar[Optional[float]] = ContextVar("job_deadline", default=None)
+
+
+class JobTimedOut(BaseException):
+    """The solve ran past its ``time_limit``.  ``BaseException`` for the reason ``JobCancelled`` is: the ``except Exception`` guards around a solve must not
+    turn a cap into an ordinary failure; the caller that set the cap catches it."""
+
+
+@contextmanager
+def time_limit(seconds: Optional[float]) -> Iterator[None]:
+    """Cap the loops that call ``check_cancelled`` inside this block at ``seconds`` of wall clock (they stop at their next check, not in the middle of one
+    linear solve).  0 / None = no cap, the block is exactly as without it."""
+    if not seconds or float(seconds) <= 0.0:
+        yield
+        return
+    token = _DEADLINE.set(time.monotonic() + float(seconds))
+    try:
+        yield
+    finally:
+        _DEADLINE.reset(token)
+
+
 def check_cancelled(run_id: Optional[str] = None) -> None:
     """Raise :class:`JobCancelled` if THIS job (or ``run_id``) was asked to stop.
 
@@ -1489,6 +1513,9 @@ def check_cancelled(run_id: Optional[str] = None) -> None:
     (owner 2026-09-25: Stop must stop every phase, not only the frame march).
     Outside a job, with no id given, it does nothing.
     """
+    deadline = _DEADLINE.get()
+    if deadline is not None and time.monotonic() > deadline:
+        raise JobTimedOut("time limit")
     rid = run_id if run_id is not None else current_run_id()
     if rid and is_cancelled(rid):
         raise JobCancelled(str(rid))

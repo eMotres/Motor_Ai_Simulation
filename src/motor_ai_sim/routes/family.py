@@ -7474,6 +7474,17 @@ def _sheet_errors(geo: dict) -> list:
     return errs
 
 
+def _agent_holds_die_take(die: str, who: dict) -> bool:
+    """Does this caller - an agent account (registry ``kind: agent``) - hold, and name in ``X-Take-Id``, an ACTIVE take of scope ``die`` on THIS die?  The one
+    non-admin way to change a die's sheet (the take layer is the holder's working copy; approve and promote stay the owner's).  Anything else: False."""
+    from motor_ai_sim import takes as _tk
+    ident = _who_ident(who)
+    if not ident or not _auth.solve_exempt_account(ident):
+        return False
+    tid = str((who or {}).get("take_id") or "")
+    return bool(tid) and any(t.get("holder") == ident and t.get("id") == tid and t.get("die") == die and t.get("scope") == "die" for t in _tk.active())
+
+
 @router.patch("/die/{die}/geometry")
 def patch_die_geometry(die: str, req: DieGeometryPatch, dry_run: bool = False,
                        _w: dict = Depends(require_catalog_write)):
@@ -7489,9 +7500,9 @@ def patch_die_geometry(die: str, req: DieGeometryPatch, dry_run: bool = False,
     ``die.geometry`` in the admin audit."""
     from motor_ai_sim import admin_audit as _AA
     from motor_ai_sim.geometry.motor_geometry import refresh_derived_geometry
-    if not _w.get("is_admin"):
-        raise HTTPException(403, detail="only an admin may change a die's sheet")
     die = _check_name(die, "die")
+    if not (_w.get("is_admin") or _agent_holds_die_take(die, _w)):
+        raise HTTPException(403, detail="only an admin may change a die's sheet")
     _require_die_write(die, _w)
     _require_writable_die(die)
     dfile = _die_file(die)

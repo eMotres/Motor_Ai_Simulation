@@ -7376,9 +7376,9 @@ def patch_config_motor_keys(die: str, cfg: str, req: MotorKeysPatch, dry_run: bo
     "computed on an older build" (``results_stale``).  A LOCKED configuration is refused (409).  The previous values
     are kept in the admin audit entry (``config.motor_keys``)."""
     from motor_ai_sim import admin_audit as _AA
-    if not _w.get("is_admin"):
-        raise HTTPException(403, detail="only an admin may set a configuration's motor keys")
     die, cfg = _check_name(die, "die"), _check_name(cfg, "configuration")
+    if not (_w.get("is_admin") or _agent_holds_take_covering(die, cfg, _w)):
+        raise HTTPException(403, detail="only an admin may set a configuration's motor keys")
     _require_die_write(die, _w, cfg)
     bad = sorted(k for k in (req.keys or {}) if k not in MOTOR_GEO_KEYS)
     if bad:
@@ -7403,7 +7403,7 @@ def patch_config_motor_keys(die: str, cfg: str, req: MotorKeysPatch, dry_run: bo
     c2 = dict(c, geometry_overrides=ov)
     after = _motor_key_overrides(c2)
     changed = sorted(k for k in MOTOR_GEO_KEYS if before.get(k) != after.get(k))
-    if changed and c.get("locked") is True:
+    if changed and c.get("locked") is True and not _inside_own_take(die, cfg):
         raise HTTPException(409, detail=f"configuration '{die}/{cfg}' is locked: unlock it to change its motor keys")
     has_results = any(isinstance(x, dict) and (x.get("result") or x.get("summary") or x.get("runs"))
                       for x in (c.get("duties") or []))
@@ -7507,6 +7507,27 @@ def _agent_holds_die_take(die: str, who: dict) -> bool:
     return bool(tid) and any(t.get("holder") == ident and t.get("id") == tid and t.get("die") == die and t.get("scope") == "die" for t in _tk.active())
 
 
+def _agent_holds_take_covering(die: str, cfg: str, who: dict) -> bool:
+    """Like :func:`_agent_holds_die_take`, but a take of scope ``config`` on THIS configuration counts too (a configuration take covers its own configuration)."""
+    from motor_ai_sim import takes as _tk
+    ident = _who_ident(who)
+    if not ident or not _auth.solve_exempt_account(ident):
+        return False
+    tid = str((who or {}).get("take_id") or "")
+    return bool(tid) and any(t.get("holder") == ident and t.get("id") == tid and _tk.covers(t, die, cfg) for t in _tk.active())
+
+
+def _inside_own_take(die: str, cfg: Optional[str] = None) -> bool:
+    """Does THIS request work inside an active take of the caller that covers ``die`` / ``cfg`` (``cfg`` None = the die's sheet: a whole-motor take only), with the die
+    resolved into the take's layer?  A lock guards what the catalogue holds: inside such a take the write goes to the layer only, and the owner's approve guards the
+    promote, so the lock does not stop the holder's own edit."""
+    from motor_ai_sim import takes as _tk
+    t = _tk.take_of_request()
+    if t is None or t.get("die") != die or not _die_in_take(die):
+        return False
+    return t.get("scope") == "die" if cfg is None else _tk.covers(t, die, cfg)
+
+
 @router.patch("/die/{die}/geometry")
 def patch_die_geometry(die: str, req: DieGeometryPatch, dry_run: bool = False,
                        _w: dict = Depends(require_catalog_write)):
@@ -7549,7 +7570,7 @@ def patch_die_geometry(die: str, req: DieGeometryPatch, dry_run: bool = False,
         else:
             new_geo[k] = False
     new_geo = refresh_derived_geometry(new_geo)
-    if changed and bool(d.get("locked", True)):
+    if changed and bool(d.get("locked", True)) and not _inside_own_take(die):
         raise HTTPException(409, detail=f"die '{die}' is locked: unlock it first to change its sheet")
     before = {k: (_notches_on(die_geo) if k in flags else die_geo.get(k)) for k in changed}
     after = {k: (_notches_on(new_geo) if k in flags else new_geo.get(k)) for k in changed}

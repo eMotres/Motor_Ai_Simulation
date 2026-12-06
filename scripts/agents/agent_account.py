@@ -122,8 +122,8 @@ def _take_name(t):
 def acquire(session, ttl_s, pid, takes=None, say=None, dirty=None):
     """Lease a free account.  ``takes`` = the site's open takes (None = unknown: the first free account, as before).  Preference: an account that already holds
     takes of THIS session, then one with no open take; an account whose takes belong to another session is skipped (``say`` is told why).
-    ``dirty`` = ``workspace_leftovers()`` (None = unknown): inside those two groups an account with a clean workspace goes first; a dirty one is leased only when
-    nothing else is free, and ``say`` names what it holds (nothing is discarded)."""
+    ``dirty`` = ``workspace_leftovers()`` (None = unknown): the account holding this session's takes always comes first (dirty or not: only the holder's account can read
+    its takes); among the accounts without takes a clean workspace goes first, a dirty one is leased only when nothing else is free, and ``say`` names what it holds."""
     say = say or (lambda msg: None)
     dirty = dirty or {}
     def f(st):
@@ -152,7 +152,8 @@ def acquire(session, ttl_s, pid, takes=None, say=None, dirty=None):
                     other.append((a, open_, h.get("session")))
             for a, open_, who in other:
                 say("agent-account: skipped %s: it holds %s (%s)" % (a, ", ".join(_take_name(t) for t in open_), ("a take of session %r" % who) if who else "a take of another session"))
-            pick = ([x for x in mine + clean if x not in dirty] + [x for x in mine + clean if x in dirty])[:1]
+            # the account that holds this session's takes comes first, dirty or not (a take is read and written by its holder's account only); then a clean one; a dirty one last
+            pick = (mine + [x for x in clean if x not in dirty] + [x for x in clean if x in dirty])[:1]
         if not pick:
             return None
         a = pick[0]

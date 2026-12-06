@@ -7436,9 +7436,10 @@ _SHEET_WIRE_KEYS = ("wire_width", "wire_split", "wire_spacing_x", "insulation_th
 _SHEET_FLAG_KEYS = ("stator_outer_notches",)
 
 
-def _die_sheet_keys_refusals(keys: Dict[str, Any], die_geo: dict) -> list:
+def _die_sheet_keys_refusals(keys: Dict[str, Any], die_geo: dict, allow_poles: bool = False) -> list:
     """``[{key, reason}]`` for every sent key a die's sheet edit does not take: a configuration (FREE), motor, derived or
-    identity key, a key the die does not store, or a value that is not a number like the stored one."""
+    identity key, a key the die does not store, or a value that is not a number like the stored one.  ``allow_poles``: the caller holds the die's whole-motor
+    take, so ``num_poles_per_segment`` (the one identity key a die is changed in place by) is taken when it is a whole number that keeps the pole count even."""
     from motor_ai_sim.geometry.motor_geometry import ALL_DERIVED_GEOMETRY_NAMES, UNUSED_GEOMETRY_KEYS
     out = []
     for k, v in (keys or {}).items():
@@ -7450,6 +7451,13 @@ def _die_sheet_keys_refusals(keys: Dict[str, Any], die_geo: dict) -> list:
             why = "a configuration key (set it on the configuration)"
         elif k in MOTOR_GEO_KEYS:
             why = "a motor key (PATCH /config/{die}/{cfg}/motor_keys)"
+        elif k == "num_poles_per_segment" and allow_poles:
+            seg = die_geo.get("num_seg")
+            ok = (isinstance(v, (int, float)) and not isinstance(v, bool) and v == v and float(v) == int(v) and int(v) >= 1
+                  and isinstance(seg, (int, float)) and not isinstance(seg, bool) and (int(v) * int(seg)) % 2 == 0 and int(v) * int(seg) >= 2)
+            if ok and k in die_geo:
+                continue
+            why = "the poles per segment must be a whole number >= 1 that keeps the pole count even" if k in die_geo else "not stored in this die's sheet"
         elif k in DIE_IDENTITY_KEYS:
             why = "an identity key: a different value is a different lamination, i.e. a new die"
         elif k in ALL_DERIVED_GEOMETRY_NAMES or k in ("num_slots", "num_poles"):
@@ -7478,6 +7486,14 @@ def _sheet_errors(geo: dict) -> list:
     if sm:
         errs.append({"field": str(sm.get("field") or "slot"), "message": str(sm.get("message") or "")})
     return errs
+
+
+def _holds_die_take_here(die: str) -> bool:
+    """Does THIS request work inside an active whole-motor (scope ``die``) take of ``die`` held by the caller (``X-Take-Id``), with the die resolved into the take's
+    layer?  The one case a die's pole count is changed in place: the write lands in the layer and never in the catalogue before the owner's approve and the promote."""
+    from motor_ai_sim import takes as _tk
+    t = _tk.take_of_request()
+    return bool(t is not None and t.get("scope") == "die" and t.get("die") == die and _die_in_take(die))
 
 
 def _agent_holds_die_take(die: str, who: dict) -> bool:
@@ -7516,7 +7532,7 @@ def patch_die_geometry(die: str, req: DieGeometryPatch, dry_run: bool = False,
     if not req.keys:
         raise HTTPException(422, detail="send the keys to change")
     die_geo = dict(d.get("geometry") or {})
-    bad = _die_sheet_keys_refusals(req.keys, die_geo)
+    bad = _die_sheet_keys_refusals(req.keys, die_geo, allow_poles=_holds_die_take_here(die))
     if bad:
         raise HTTPException(422, detail={"message": "keys a die's sheet edit does not take: "
                                          + ", ".join(b["key"] for b in bad), "keys": bad})
@@ -7574,7 +7590,12 @@ def patch_die_geometry(die: str, req: DieGeometryPatch, dry_run: bool = False,
                          "outcome": "refused" if errs_new and not req.allow_config_misfit else ("warning" if errs_new else "ok")}
         if errs_new and not req.allow_config_misfit:
             refused[name] = errs_new
-    out = {"ok": True, "dry_run": dry, "die": die, "changed": changed, "before": before, "after": after,
+    identity = {}
+    if "num_poles_per_segment" in changed:                  # the pole count is the die's identity: said in its own field, old -> new
+        seg = int(float(die_geo.get("num_seg") or 1))
+        identity = {"poles": {"before": seg * int(float(before["num_poles_per_segment"])), "after": seg * int(float(after["num_poles_per_segment"]))},
+                    "num_poles_per_segment": {"before": before["num_poles_per_segment"], "after": after["num_poles_per_segment"]}}
+    out = {"ok": True, "dry_run": dry, "die": die, "changed": changed, "before": before, "after": after, **({"identity_changed": identity} if identity else {}),
            "derived_changed": derived, "derived_values": derived_values, "pocket_width": pocket, "validation": {"die": die_new, "configurations": per_cfg},
            "configurations": per_cfg, "thumb_regenerated": False}
     if (die_new or refused) and not dry:

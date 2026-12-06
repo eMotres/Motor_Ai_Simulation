@@ -86,3 +86,47 @@ def test_the_die_lock_route_follows_the_same_take(stack):
     tid = _take(c)
     r = c.patch(f"/api/family/die/{DIE}/lock", json={"locked": True}, headers=c.agent(**{"X-Take-Id": tid}))
     assert r.status_code == 200, r.text
+
+
+# ── the pole count (an identity key) is changed in place only under the die's whole-motor take ──────────────────────────────────────────────────────────
+
+def _segmented(c):
+    import yaml
+    d = yaml.safe_load((c.shared / "die.yaml").read_text(encoding="utf-8"))
+    d["geometry"].update({"num_seg": 2, "num_slots_per_segment": 6, "num_poles_per_segment": 5, "num_poles": 10, "num_slots": 12})
+    (c.shared / "die.yaml").write_text(yaml.safe_dump(d, sort_keys=False), encoding="utf-8")
+
+
+POLES = {"keys": {"num_poles_per_segment": 7}, "dry_run": True}
+
+
+def test_an_agent_with_the_die_take_changes_the_pole_count_in_its_layer_only(stack):
+    c = stack
+    _segmented(c)
+    before = c.bytes()
+    tid = _take(c)
+    r = _patch(c, c.agent(**{"X-Take-Id": tid}), body={"keys": {"num_poles_per_segment": 7}})
+    assert r.status_code == 200, r.text
+    assert r.json()["identity_changed"]["poles"] == {"before": 10, "after": 14}
+    assert c.bytes() == before
+    rep = c.get(f"/api/take/{tid}/report", headers=c.agent(**{"X-Take-Id": tid})).json()
+    assert rep["class"] == "design" and rep["identity"][0]["poles"] == {"before": 10, "after": 14}
+
+
+def test_the_pole_count_is_refused_without_the_die_take(stack):
+    c = stack
+    _segmented(c)
+    assert _patch(c, c.agent(), body=POLES).status_code == 403                         # an agent without a take
+    r = _patch(c, c.owner(), body=POLES)                                               # the admin without a take: the identity key is still a new die
+    assert r.status_code == 422 and "identity" in str(r.json())
+    tid = _take(c, scope="config")
+    assert _patch(c, c.agent(**{"X-Take-Id": tid}), body=POLES).status_code == 403     # a configuration take does not open the sheet
+
+
+def test_the_other_identity_keys_stay_refused_even_under_the_die_take(stack):
+    c = stack
+    _segmented(c)
+    tid = _take(c)
+    for k, v in (("num_seg", 3), ("stator_diameter", 120.0), ("num_slots_per_segment", 4)):
+        r = _patch(c, c.agent(**{"X-Take-Id": tid}), body={"keys": {k: v}, "dry_run": True})
+        assert r.status_code == 422 and k in str(r.json()), k

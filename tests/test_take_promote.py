@@ -317,3 +317,73 @@ def test_a_cogging_rewrite_next_to_a_duty_target_change_is_still_design(lab):
     rep = tp.report(takes.active()[0])
     assert rep["class"] == "design" and rep["needs_approval"]
     assert [k["path"] for k in rep["keys"] if k["design"]] == ["duties"]
+
+
+# ── the pole count of a die changed in place, under its whole-motor take ──────────────────────────────────────────────────────────────────────────────────
+
+def _segmented(lab, pps=5):
+    d = yaml.safe_load((lab.shared / "die.yaml").read_text(encoding="utf-8"))
+    d["geometry"].update({"num_seg": 2, "num_slots_per_segment": 6, "num_poles_per_segment": pps, "num_poles": 2 * pps, "num_slots": 12})
+    (lab.shared / "die.yaml").write_text(yaml.safe_dump(d, sort_keys=False), encoding="utf-8")
+
+
+def _sheet(lab, t, keys, dry=False):
+    with lab.as_(t["holder"], t["id"]):
+        return fam.patch_die_geometry(lab.die, fam.DieGeometryPatch(keys=keys, dry_run=dry), _w=lab.who(t["holder"], t["id"]))
+
+
+def test_the_pole_count_is_changed_in_the_layer_the_report_names_it_and_the_save_marks_every_result(lab, monkeypatch):
+    lab.die = DIE
+    monkeypatch.setattr(fam, "_require_writable_die", lambda *_a, **_k: None)
+    _segmented(lab)
+    d = yaml.safe_load((lab.shared / "die.yaml").read_text(encoding="utf-8"))
+    d["locked"] = False
+    (lab.shared / "die.yaml").write_text(yaml.safe_dump(d, sort_keys=False), encoding="utf-8")
+    before = lab.bytes_of()
+    t = lab.take(A, scope="die")
+    out = _sheet(lab, t, {"num_poles_per_segment": 7})
+    assert out["ok"] and out["changed"] == ["num_poles_per_segment"] and out["identity_changed"]["poles"] == {"before": 10, "after": 14}
+    assert lab.bytes_of() == before                                                   # nothing reached the catalogue
+    layer = yaml.safe_load((takes.dies_layer_dir(t["id"]) / DIE / "die.yaml").read_text(encoding="utf-8"))["geometry"]
+    assert layer["num_poles_per_segment"] == 7 and layer["num_poles"] == 14
+    t = takes.active()[0]
+    rep = tp.report(t)
+    assert rep["class"] == "design" and rep["needs_approval"]
+    assert rep["identity"] == [{"key": "num_poles_per_segment", "before": 5, "after": 7, "poles": {"before": 10, "after": 14}}]
+    assert rep["lines"][0] == "IDENTITY: num_poles_per_segment 5 -> 7 (poles 10 -> 14)"
+    with pytest.raises(HTTPException) as e:
+        _promote(lab, t)
+    assert _code(e) == "approval_required"
+    tp.approve(t, "approver@example.com", rep["hash"])
+    out = _promote(lab, takes.active()[0])
+    assert out["ok"] and out["saved"] and out["older_sheet_marked"] == 2                # every stored result of the die, both configurations
+    assert yaml.safe_load((lab.shared / "die.yaml").read_text(encoding="utf-8"))["geometry"]["num_poles_per_segment"] == 7
+    assert {r["config"] for r in tp.older_sheet_rows(DIE)} == {CFG, OTHER_CFG}
+
+
+def test_the_pole_count_and_the_rename_of_a_configuration_go_in_one_take(lab, monkeypatch):
+    monkeypatch.setattr(fam, "_require_writable_die", lambda *_a, **_k: None)
+    _segmented(lab)
+    d = yaml.safe_load((lab.shared / "die.yaml").read_text(encoding="utf-8"))
+    d["locked"] = False
+    (lab.shared / "die.yaml").write_text(yaml.safe_dump(d, sort_keys=False), encoding="utf-8")
+    t = lab.take(A, scope="die")
+    lab.die = DIE
+    _sheet(lab, t, {"num_poles_per_segment": 7})
+    with lab.as_(A, t["id"]):
+        r = rt.take_rename(t["id"], rt.RenameRequest(name="L51", config=CFG), _w=lab.who(A, t["id"]))
+    assert r["rename"] == {"from": CFG, "to": "L51"}
+    t = takes.active()[0]
+    rep = tp.report(t)
+    assert rep["identity"][0]["poles"] == {"before": 10, "after": 14} and any(k["path"] == "name (rename)" for k in rep["keys"])
+
+
+def test_the_other_identity_keys_and_odd_values_stay_refused(lab, monkeypatch):
+    lab.die = DIE
+    monkeypatch.setattr(fam, "_require_writable_die", lambda *_a, **_k: None)
+    _segmented(lab)
+    t = lab.take(A, scope="die")
+    for bad in ({"num_seg": 3}, {"stator_diameter": 120.0}, {"num_slots_per_segment": 4}, {"num_poles_per_segment": 6.5}, {"num_poles_per_segment": 0}, {"num_poles_per_segment": True}):
+        with pytest.raises(HTTPException) as e:
+            _sheet(lab, t, bad, dry=True)
+        assert e.value.status_code == 422, bad

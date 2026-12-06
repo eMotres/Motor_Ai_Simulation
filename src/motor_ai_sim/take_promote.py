@@ -129,9 +129,30 @@ def change_list(take: dict) -> dict:
     if rn:                                                  # the new name is a change of the take: read and approved with the rest
         keys.append({"file": "%s.yaml" % rn["config"], "group": "configuration", "path": "name (rename)", "before": rn["config"], "after": rn["to"], "design": True})
     design = any(r["design"] for r in keys)
+    identity = _identity_changes(keys, cur)
     h = hashlib.sha256(json.dumps({"take": tid, "rename": rn and [rn["config"], rn["to"]], "files": [(f["file"], f["status"], f["after_sha"]) for f in files], "keys": [(k["file"], k["path"], k["before"], k["after"]) for k in keys]},
                                   sort_keys=True, default=str).encode("utf-8")).hexdigest()
-    return {"files": files, "ignored": ignored, "violations": violations, "keys": keys, "design": design, "class": "design" if design else "recompute", "hash": h, "rename": rn}
+    return {"files": files, "ignored": ignored, "violations": violations, "keys": keys, "design": design, "class": "design" if design else "recompute", "hash": h, "rename": rn, "identity": identity}
+
+
+_IDENTITY_KEYS = ("stator_diameter", "num_seg", "num_slots_per_segment", "num_poles_per_segment")
+
+
+def _identity_changes(keys: list, layer_die_dir: Path) -> list:
+    """The die's IDENTITY keys the change list moves (``die.yaml`` ``geometry.<key>``), as ``[{key, before, after}]``; a change of ``num_poles_per_segment`` also
+    carries the pole count (``poles``: segments x poles per segment, old -> new).  Empty when the lamination keeps its identity."""
+    out = []
+    for r in keys:
+        if r["file"] == "die.yaml" and r["path"].startswith("geometry.") and r["path"][9:] in _IDENTITY_KEYS and r["before"] != r["after"]:
+            out.append({"key": r["path"][9:], "before": r["before"], "after": r["after"]})
+    pp = next((x for x in out if x["key"] == "num_poles_per_segment"), None)
+    if pp is not None:
+        try:
+            seg = int(float((_load(layer_die_dir / "die.yaml").get("geometry") or {}).get("num_seg")))
+            pp["poles"] = {"before": seg * int(float(pp["before"])), "after": seg * int(float(pp["after"]))}
+        except (TypeError, ValueError):
+            pass
+    return out
 
 
 # ── the results ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -230,9 +251,11 @@ def report(take: dict) -> dict:
         lines.append("%s: %s  %s -> %s" % (k["group"], ("%s / %s" % (k["file"], k["path"])) if k["path"] else k["file"], _short(k["before"]), _short(k["after"])))
     for r in res:
         lines.append("result %s / %s / %s (%s): %s -> %s" % (r["config"], r["duty"], r["kind"], r["status"], _short(r["before"]), _short(r["after"])))
+    for i in cl["identity"]:
+        lines.insert(0, "IDENTITY: %s %s -> %s" % (i["key"], i["before"], i["after"]) + ((" (poles %s -> %s)" % (i["poles"]["before"], i["poles"]["after"])) if i.get("poles") else ""))
     for v in cl["violations"]:
         lines.append("REFUSED %s (%s): %s" % (v["file"], v["status"], "the whole motor must be taken for a die-level change" if v["code"] == "needs_whole_motor_take" else "another configuration is not covered by this take"))
-    return {"take": _tk.view(take), "class": cl["class"], "hash": cl["hash"], "files": cl["files"], "ignored": cl["ignored"], "violations": cl["violations"], "keys": cl["keys"],
+    return {"take": _tk.view(take), "class": cl["class"], "hash": cl["hash"], "files": cl["files"], "ignored": cl["ignored"], "violations": cl["violations"], "keys": cl["keys"], "identity": cl["identity"],
             "results": res, "approved": bool(approval and approval.get("hash") == cl["hash"]), "approval": approval, "lines": lines,
             "needs_approval": cl["design"], "older_sheet_after_save": bool(take.get("scope") == "die" and cl["design"] and any(f["file"] == "die.yaml" for f in cl["files"]))}
 

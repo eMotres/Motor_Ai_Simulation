@@ -9481,6 +9481,24 @@ def _build_transient_summary(
     return _summary_out
 
 
+def _payload_is_another_machine(geo_override: dict) -> bool:
+    """True unless the request's geometry fingerprints as the loaded machine (unknown prints count as another machine).
+
+    The stack length alone does not make another machine here: the holders, bearings ... around the active parts stay, and
+    the run brings its own active mass, so ``motor_length`` is left out of the comparison."""
+    try:
+        geo = dict(geo_override)
+        if "motor_length" in geo:
+            _g, glive = _geometry_snapshot()
+            _live_len = (glive or {}).get("motor_length", (_g or {}).get("motor_length"))
+            if _live_len is not None:
+                geo["motor_length"] = _live_len
+        live, mine = _geometry_fingerprint(None), _geometry_fingerprint(geo)
+        return not (live != "nofp" and mine != "nofp" and _geo_fp_module().same(live, mine, geo))
+    except Exception:                                           # noqa: BLE001
+        return True
+
+
 def _stamp_full_mass(summary: dict, *, T: float, p_mech: float, p_cu_dc: float, p_loss: float,
                      t_km: Optional[float] = None, geo_override: Optional[dict] = None) -> None:
     """Add the FULL motor mass of the simulated geometry and the per-mass figures divided by it to ``summary`` (additive: the
@@ -9492,9 +9510,10 @@ def _stamp_full_mass(summary: dict, *, T: float, p_mech: float, p_cu_dc: float, 
     CAD bill of materials: ``mass_partial = True`` and no full-mass key - the surfaces then print the active mass labelled
     "Active mass (no CAD build)".
 
-    A request that carries its own geometry (``geo_override``) may be for a machine other than the loaded one: the label
-    ``mass_basis`` ("die / config") would then name the loaded machine, not the geometry that was solved, so it is left
-    out (the masses themselves are unchanged)."""
+    A request that carries its own geometry (``geo_override``) that is NOT the loaded machine's geometry is for another
+    machine: the holders, bearings ... of the loaded die / configuration are not its parts, so it gets ``mass_partial = True``,
+    no full-mass key and no ``mass_basis`` label (``mass_total_kg``, the active mass of the solved geometry, stays).  A payload
+    that equals the loaded geometry is stamped as before."""
     import math as _m
     try:
         from motor_ai_sim.modules import motor_mass as _mm
@@ -9504,7 +9523,12 @@ def _stamp_full_mass(summary: dict, *, T: float, p_mech: float, p_cu_dc: float, 
         if ctx is None:
             ctx = _fam._read_ctx() or {}
         die, cfg = str(ctx.get("die") or ""), str(ctx.get("config") or "")
-        if die and cfg:
+        if geo_override and _payload_is_another_machine(geo_override):
+            for _k in _mm._FULL_STAMP_KEYS:
+                summary.pop(_k, None)
+            summary.update(mass_partial=True, mass_partial_reason="the request carries its own geometry: the parts around "
+                           "the active mass of the loaded die / configuration are not this machine's")
+        elif die and cfg:
             _mm.stamp_run_summary(
                 summary, die, cfg,
                 raw={"T_em_avg_Nm": T, "P_mech_W": p_mech, "P_loss_total_W": p_loss,
@@ -9512,7 +9536,5 @@ def _stamp_full_mass(summary: dict, *, T: float, p_mech: float, p_cu_dc: float, 
                                      if p_cu_dc > 1e-9 and (T if t_km is None else t_km) > 0 else None)})
         else:
             summary.update(mass_partial=True, mass_partial_reason="no die / configuration is loaded")
-        if geo_override:
-            summary.pop("mass_basis", None)
     except Exception as exc:                                    # noqa: BLE001 - a mass hiccup never fails a run
         summary.update(mass_partial=True, mass_partial_reason="the full mass could not be read (%s)" % exc)

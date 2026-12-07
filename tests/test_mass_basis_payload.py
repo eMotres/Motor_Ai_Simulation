@@ -44,3 +44,11 @@ def test_fingerprint_helper_treats_a_changed_geometry_as_another_machine(monkeyp
     assert sim._payload_is_another_machine({"x": 1}) is True
     monkeypatch.setattr(sim, "_geometry_fingerprint", lambda g=None: "fp-a")
     assert sim._payload_is_another_machine({"x": 1}) is False
+
+
+def test_a_stack_length_change_alone_keeps_the_full_mass(monkeypatch):
+    monkeypatch.setattr(sim, "_geometry_snapshot", lambda: ({}, {"motor_length": 50.0, "stator_diameter": 200.0}))
+    monkeypatch.setattr(sim, "_geometry_fingerprint",
+                        lambda g=None: "fp:%s:%s" % ((g or {}).get("motor_length", 50.0), (g or {}).get("stator_diameter", 200.0)))
+    assert sim._payload_is_another_machine({"motor_length": 75.0, "stator_diameter": 200.0}) is False
+    assert sim._payload_is_another_machine({"motor_length": 75.0, "stator_diameter": 205.0}) is True

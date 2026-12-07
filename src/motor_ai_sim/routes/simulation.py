@@ -9482,10 +9482,19 @@ def _build_transient_summary(
 
 
 def _payload_is_another_machine(geo_override: dict) -> bool:
-    """True unless the request's geometry fingerprints as the loaded machine (unknown prints count as another machine)."""
+    """True unless the request's geometry fingerprints as the loaded machine (unknown prints count as another machine).
+
+    The stack length alone does not make another machine here: the holders, bearings ... around the active parts stay, and
+    the run brings its own active mass, so ``motor_length`` is left out of the comparison."""
     try:
-        live, mine = _geometry_fingerprint(None), _geometry_fingerprint(geo_override)
-        return not (live != "nofp" and mine != "nofp" and _geo_fp_module().same(live, mine, geo_override))
+        geo = dict(geo_override)
+        if "motor_length" in geo:
+            _g, glive = _geometry_snapshot()
+            _live_len = (glive or {}).get("motor_length", (_g or {}).get("motor_length"))
+            if _live_len is not None:
+                geo["motor_length"] = _live_len
+        live, mine = _geometry_fingerprint(None), _geometry_fingerprint(geo)
+        return not (live != "nofp" and mine != "nofp" and _geo_fp_module().same(live, mine, geo))
     except Exception:                                           # noqa: BLE001
         return True
 

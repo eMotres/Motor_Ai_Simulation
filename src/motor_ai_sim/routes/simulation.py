@@ -25,6 +25,7 @@ from pydantic import BaseModel, Field
 # Field-view solves: dedupe concurrent twins, cap how many run at once, and
 # say out loud what is running (see motor_ai_sim/field_jobs.py).
 from motor_ai_sim import jobs as _JOBS
+from motor_ai_sim.json_finite import finite_answer as _finite_answer
 from motor_ai_sim import progress as _PROG
 from motor_ai_sim import progress_stages as _PSTG
 from sys import exc_info as _sys_exc_info
@@ -4924,6 +4925,7 @@ def typed_magnet_temp_refusal(magnet_temp_c: Any,
               skip=lambda kw: bool(kw.get("ledger_probe") or kw.get("restore")),
               body_keys=("current_a", "rpm", "steps", "n_periods", "gamma_deg",
                          "drive", "n_sectors", "demag", "rotor_eddy"))
+@_finite_answer
 def get_fem_transient(
     n_steps_per_period: Optional[int] = None,  # FEM solves per electrical period;
                                           #   omitted = 72 with eddy on, 60 without

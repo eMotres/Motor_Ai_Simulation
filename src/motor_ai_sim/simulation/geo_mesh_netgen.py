@@ -70,6 +70,10 @@ NETGEN_VALIDATED = "6.2.2607"
 # gmsh's element count, 0.5 the same count as gmsh (0.97-1.03x) with a better
 # worst angle, 1.0 fewer elements but rotor slivers (0.9 deg on L12).
 _GRADING = 0.5
+# Interior interface segments are partitioned by their LOCAL feature size (growth in mm per mm away from a narrow spot), not by their narrowest spot over
+# their whole length.  SB_NETGEN_GRADED_INTERFACE=0 restores the uniform partition (A/B comparisons).
+_GRADE_INTERFACES = os.environ.get("SB_NETGEN_GRADED_INTERFACE", "1").lower() not in ("0", "false")
+_GROWTH_G = 0.5
 _LOCK = threading.Lock()
 
 
@@ -102,6 +106,54 @@ def netgen_version() -> Optional[str]:
         return str(getattr(netgen, "__version__", "?"))
     except Exception:  # noqa: BLE001
         return None
+
+
+def _graded_partition(P0, P1, h_side, lines, tree, skip_ids, K, growth, seg_len, frozen):
+    """Normalized partition (parameters in (0, 1)) of ONE interior interface segment, graded by the LOCAL feature size.
+
+    The uniform partition of the whole segment used the size of its narrowest spot (K x the distance to the nearest foreign segment): a 21 mm tooth wall that
+    passes 0.12 mm from a winding patch for 1 mm was cut every 0.3 mm over its whole length, and the empty slot below the coil showed a dense band of sliver
+    triangles down both walls.  Here the size at a point is the segment rule of ``geo_mesh_gmsh._segment_sizes`` taken at the point's OWN nearest foreign segment
+    (min(length, K x distance), never finer than a frozen segment facing it), capped by the adjacent faces' targets ``h_side``, then grown away from a narrow spot
+    by ``growth`` (mm per mm) and integrated into nodes.  Never finer than the uniform partition; where the distance is constant it IS that partition, so a short
+    or evenly spaced segment keeps exactly its old nodes."""
+    from shapely.geometry import Point
+    P0 = np.asarray(P0, float)
+    P1 = np.asarray(P1, float)
+    Ls = float(np.hypot(*(P1 - P0)))
+    cap = min(Ls, h_side)
+    m = int(min(400, max(8, math.ceil(Ls / max(0.25 * min(cap, 1.0), 1e-3)))))
+    ds = Ls / m
+    sm = np.arange(m + 1) * ds
+    h = np.full(m + 1, cap)
+    r = cap / K
+    for i in range(m + 1):
+        pt = Point(P0 + (P1 - P0) * (i / m))
+        d, near = np.inf, -1
+        for c in tree.query(pt.buffer(r)):
+            c = int(c)
+            if c in skip_ids:
+                continue
+            dc = float(pt.distance(lines[c]))
+            if dc < d:
+                d, near = dc, c
+        if near >= 0:
+            hl = min(Ls, K * d)
+            if frozen[near]:
+                hl = min(Ls, max(hl, float(seg_len[near])))
+            h[i] = min(cap, max(hl, 1e-4))
+    for i in range(1, m + 1):                       # growth envelope, forward and back
+        h[i] = min(h[i], h[i - 1] + growth * ds)
+    for i in range(m - 1, -1, -1):
+        h[i] = min(h[i], h[i + 1] + growth * ds)
+    inv = 0.5 * (1.0 / h[:-1] + 1.0 / h[1:]) * ds      # elements along the segment: integral of ds / h
+    cum = np.concatenate([[0.0], np.cumsum(inv)])
+    n = max(1, int(math.ceil(cum[-1] - 1e-9)))
+    if n == 1:
+        return np.array([], float)
+    t = np.interp(cum[-1] * np.arange(1, n) / n, cum, sm) / Ls
+    uniform = np.arange(1, n) / n
+    return uniform if np.allclose(t, uniform, atol=1e-9) else t         # evenly spaced: bit-identical to the uniform partition
 
 
 def triangulate_netgen(V, S, area: float, hole_pts=None, regions=None,
@@ -253,14 +305,34 @@ def triangulate_netgen(V, S, area: float, hole_pts=None, regions=None,
                     F.maxh = float(tgt[i])
                 occ_faces.append(F)
                 kept.append(i)
-            # 1-D mesh fixed here: boundary segments whole, interfaces uniform
+            # 1-D mesh fixed here: boundary segments whole, interfaces graded by the local feature size
             npiece = 0
+            _lines = _tree = _share = None
+            if _GRADE_INTERFACES and not size_by_edge:
+                import shapely
+                from shapely.geometry import LineString
+                _lines = [LineString([V[a], V[b]]) for a, b in S]
+                _tree = shapely.STRtree(_lines)
+                _share = {}
+                for _k, (_a, _b) in enumerate(S):
+                    _share.setdefault(int(_a), []).append(_k)
+                    _share.setdefault(int(_b), []).append(_k)
+                _share = {i: _share.get(i, []) for i in range(nV)}
             for k, e in ed.items():
                 n = 1
+                part = None
                 if not frozen[k] and not fixed[k]:
                     h = min([float(h_seg[k])] + side_tgt.get(k, []))
                     n = max(1, int(math.ceil(L[k] / h - 1e-9)))
-                e.partition = np.array([j / n for j in range(1, n)], float)
+                    if _GRADE_INTERFACES and not size_by_edge and n > 3:
+                        part = _graded_partition(
+                            V[S[k, 0]], V[S[k, 1]], min(side_tgt.get(k, [np.inf])), _lines, _tree,
+                            {k} | set(_share[int(S[k, 0])]) | set(_share[int(S[k, 1])]),
+                            K, _GROWTH_G, L, frozen)
+                        n = len(part) + 1
+                if part is None:
+                    part = np.array([j / n for j in range(1, n)], float)
+                e.partition = part
                 npiece += n
             # dangling segments and free vertices inside a kept face: glued
             # in as internal edges/vertices (Triangle and gmsh keep them too)

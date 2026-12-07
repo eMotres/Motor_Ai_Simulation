@@ -198,6 +198,25 @@ def test_the_whole_way_take_set_report_approve_promote(stack):
     assert not [t for t in takes.active() if t["id"] == tid]
 
 
+def test_promote_honours_dry_run_in_the_query_and_never_saves_for_real_on_it(stack):
+    c = stack
+    tid = _take(c)["take"]["id"]
+    mine = c.agent(**{"X-Take-Id": tid})
+    c.post("/api/family/duty", json={"die": DIE, "config": CFG, "duty": DUTY}, headers=mine)
+    rep = c.get(f"/api/take/{tid}/report", headers=mine).json()
+    assert c.post(f"/api/take/{tid}/approve", json={"hash": rep["hash"]}, headers=c.owner()).status_code == 200
+    before = (c.shared / f"{CFG}.yaml").read_bytes()
+    for q in ("1", "true"):
+        r = c.post(f"/api/take/{tid}/promote?dry_run={q}", json={}, headers=mine)
+        assert r.status_code == 200, r.text
+        assert (c.shared / f"{CFG}.yaml").read_bytes() == before and [t for t in takes.active() if t["id"] == tid]
+    r = c.post(f"/api/take/{tid}/promote?dry_run=maybe", json={}, headers=mine)
+    assert r.status_code == 400 and r.json()["detail"]["code"] == "bad_dry_run"
+    assert (c.shared / f"{CFG}.yaml").read_bytes() == before
+    r = c.post(f"/api/take/{tid}/promote?dry_run=0", json={}, headers=mine)                              # an explicit no is a real save
+    assert r.status_code == 200 and (c.shared / f"{CFG}.yaml").read_bytes() != before
+
+
 def test_an_approval_of_a_changed_list_does_not_carry_over_and_a_foreign_id_cannot_promote(stack):
     c = stack
     tid = _take(c)["take"]["id"]

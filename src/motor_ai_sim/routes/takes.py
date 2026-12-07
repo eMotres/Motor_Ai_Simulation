@@ -299,17 +299,25 @@ def approve_take(take_id: str, req: ApproveRequest, _a=Depends(require_approver)
 
 
 @router.post("/take/{take_id}/promote")
-def promote_take(take_id: str, req: PromoteRequest, _w: dict = Depends(_fam.require_catalog_write)):
+def promote_take(take_id: str, req: PromoteRequest, dry_run: Optional[str] = None, _w: dict = Depends(_fam.require_catalog_write)):
     """Save the take into the catalogue: its holder only.  Writes only what the take covers and only the files that differ from the seed, after a history backup, atomically
     with a post-check; ``dry_run`` answers what it would do and what refuses it.  Refusals: ``not_holder``, ``needs_whole_motor_take`` / ``not_covered``, ``catalog_changed``,
-    ``target_not_live``, ``approval_required``, ``post_check_failed`` (everything rolled back)."""
+    ``target_not_live``, ``approval_required``, ``post_check_failed`` (everything rolled back).  ``dry_run`` is read from the JSON body AND from the query (``?dry_run=1``, like the die rename route): either one asks
+    for a dry run, so a dry run asked in the query can never save for real; a query value that is not a yes/no word is a 400."""
     t = _active_take(take_id)
     ident = _fam._who_ident(_w)
     if t.get("holder") != ident:
         raise HTTPException(403, detail={"code": "not_holder", "message": "Only the holder saves a take into the catalogue."})
+    dry = bool(req.dry_run)
+    if dry_run is not None:
+        word = dry_run.strip().lower()
+        if word in ("1", "true", "yes", "on"):
+            dry = True
+        elif word not in ("0", "false", "no", "off", ""):
+            raise HTTPException(400, detail={"code": "bad_dry_run", "message": "dry_run in the query must be 1/true or 0/false."})
     live = _fam.live_target_problems(t["die"], t["config"])
     try:
-        out = _tp.promote(t, ident, live_ok=bool(live["ok"]), dry_run=req.dry_run)
+        out = _tp.promote(t, ident, live_ok=bool(live["ok"]), dry_run=dry)
     except _tk.TakeError as e:
         raise _refuse(e)
     return out

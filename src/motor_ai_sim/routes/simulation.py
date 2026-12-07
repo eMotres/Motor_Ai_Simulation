@@ -9477,12 +9477,12 @@ def _build_transient_summary(
     # its own active mass and never reads the loaded configuration.
     if not skip_psi_pm_probe:
         _stamp_full_mass(_summary_out, T=_Tpm, p_mech=_Pmech, p_cu_dc=_Pcu_dc, p_loss=_ploss,
-                         t_km=_Tq)
+                         t_km=_Tq, geo_override=geo_override)
     return _summary_out
 
 
 def _stamp_full_mass(summary: dict, *, T: float, p_mech: float, p_cu_dc: float, p_loss: float,
-                     t_km: Optional[float] = None) -> None:
+                     t_km: Optional[float] = None, geo_override: Optional[dict] = None) -> None:
     """Add the FULL motor mass of the simulated geometry and the per-mass figures divided by it to ``summary`` (additive: the
     run's own ``mass_total_kg`` = EM parts + shaft tube and the active per-mass figures stay what the optimizer and every
     stored Compare point were built on).
@@ -9490,7 +9490,11 @@ def _stamp_full_mass(summary: dict, *, T: float, p_mech: float, p_cu_dc: float, 
     The non-active parts (holders, rings, bearings, screws, board ...) come from the SERVER's ``mass_summary`` of the loaded
     die / configuration and do not change with the electromagnetic geometry.  Nothing loaded, or a configuration without a
     CAD bill of materials: ``mass_partial = True`` and no full-mass key - the surfaces then print the active mass labelled
-    "Active mass (no CAD build)"."""
+    "Active mass (no CAD build)".
+
+    A request that carries its own geometry (``geo_override``) may be for a machine other than the loaded one: the label
+    ``mass_basis`` ("die / config") would then name the loaded machine, not the geometry that was solved, so it is left
+    out (the masses themselves are unchanged)."""
     import math as _m
     try:
         from motor_ai_sim.modules import motor_mass as _mm
@@ -9508,5 +9512,7 @@ def _stamp_full_mass(summary: dict, *, T: float, p_mech: float, p_cu_dc: float, 
                                      if p_cu_dc > 1e-9 and (T if t_km is None else t_km) > 0 else None)})
         else:
             summary.update(mass_partial=True, mass_partial_reason="no die / configuration is loaded")
+        if geo_override:
+            summary.pop("mass_basis", None)
     except Exception as exc:                                    # noqa: BLE001 - a mass hiccup never fails a run
         summary.update(mass_partial=True, mass_partial_reason="the full mass could not be read (%s)" % exc)

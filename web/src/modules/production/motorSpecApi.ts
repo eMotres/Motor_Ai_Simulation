@@ -8,7 +8,7 @@ const enc = encodeURIComponent;
 const path = (die: string, config: string) => `/api/production/${enc(die)}/${enc(config)}/motor_spec`;
 
 export interface SpecRow { key: string; en: string; zh: string; unit: string; value: number | string | null; value_zh?: string; status?: 'not_reached' | 'not_solved'; status_en?: string; status_zh?: string }
-export interface SpecSection { id: 'peak' | 'optimal' | 'data'; title: { en: string; zh: string } | null; rows: SpecRow[] }
+export interface SpecSection { id: 'peak' | 'optimal' | 'data'; title: { en: string; zh: string }; rows: SpecRow[] }
 export interface SpecDuty { name: string; saved_at: string | null; duty_class: string | null; build_sig: string | null; older_build: boolean; steps_per_period: number | null; low_steps: boolean }
 export interface MotorSpec {
   die: string; config: string; designation: string; revision: string; generated_at: string; per_mass_basis: 'full' | 'active'; min_steps: number;

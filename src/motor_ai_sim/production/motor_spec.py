@@ -55,8 +55,8 @@ DUTY_KEYS = ("power_W", "torque_Nm", "speed_rpm", "efficiency_pct", "v_min_V", "
 DATA_KEYS = ("active_mass_kg", "max_speed_rpm", "stack_mm", "poles", "slots", "cooling", "turns", "wires_parallel",
              "wire_height_mm", "wire_width_mm", "phase_section_mm2", "ripple_pct", "kv_rpm_V")
 
-#: the sections of the sheet; the motor data has no title
-SECTION_TITLES = {"peak": ("Peak", "峰值"), "optimal": ("Optimal", "最优")}
+#: the three named parts of the sheet (a blank row sits before the second and the third)
+SECTION_TITLES = {"peak": ("Peak", "峰值"), "optimal": ("Optimal (continuous)", "最佳（连续）"), "data": ("Motor data", "电机数据")}
 MOTOR_LABEL = ("Motor", "电机")
 
 #: words a text value may carry (``status`` of a row) -> (English, Chinese)
@@ -247,7 +247,7 @@ def build_table(*, die: str, config: str, die_doc: Mapping[str, Any], cfg_doc: M
     sections = [
         {"id": "peak", "title": dict(zip(("en", "zh"), SECTION_TITLES["peak"])), "rows": block(peak)["rows"]},
         {"id": "optimal", "title": dict(zip(("en", "zh"), SECTION_TITLES["optimal"])), "rows": block(rated)["rows"]},
-        {"id": "data", "title": None, "rows": data_rows},
+        {"id": "data", "title": dict(zip(("en", "zh"), SECTION_TITLES["data"])), "rows": data_rows},
     ]
     duties = {"peak": block(peak)["duty"], "optimal": block(rated)["duty"]}
     return {"die": die, "config": config, "per_mass_basis": per_mass_basis, "sections": sections, "duties": duties,

@@ -1135,5 +1135,6 @@
     "save": "Save",
     "cancel": "Cancel",
     "menu": "Change name"
-  }
+  },
+  "contextFollow": { "moved": "{from} was renamed to {to}. The open motor now follows it.", "gone": "{from} is no longer in the catalog. No motor is selected." }
 }

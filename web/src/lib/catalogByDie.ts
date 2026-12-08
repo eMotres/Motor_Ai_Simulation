@@ -150,6 +150,11 @@ export function markOld(rows: MotorRow[]): void {
   }
 }
 
+/** A die named "<another die of its sheet> <suffix>" is a personal copy made by Apply / save-as ("CILNFA14 200 vadim" beside "CILNFA14 200"): its
+ *  configurations are not motors of the original's card, the copy keeps a card of its own (named as the copy). */
+export const isPersonalCopy = (name: string, sheetNames: readonly string[] | undefined): boolean =>
+  !!sheetNames && sheetNames.some((other) => other !== name && name.length > other.length + 1 && name.startsWith(`${other} `));
+
 /** Which record of a sheet represents it: a locked shared one first, then any locked one, then the oldest, then by name. */
 export function memberOrder(a: ByDieDie, z: ByDieDie): number {
   const r = (d: ByDieDie) => (d.locked ? (d.layer === 'shared' ? 0 : 1) : 2);
@@ -191,8 +196,10 @@ export function buildByDie(dies: ByDieDie[], overview: ByDieOverview | null, opt
   // regroup by sheet: the motors of every record of one sheet under ONE header; a configuration that overrides a sheet key
   // goes under the header of its own sheet; a die without motors keeps a header of its own
   const bySheet = new Map<string, DieBlock>();
+  const namesOfSheet = new Map<string, string[]>();
+  for (const { d, motors, sheets } of perDie) for (const k of motors.length ? sheets : []) namesOfSheet.set(k, [...(namesOfSheet.get(k) ?? []), d.name]);
   for (const { d, motors, sheets } of perDie) {
-    const keys = motors.length ? sheets : [`die:${d.name}`];
+    const keys = (motors.length ? sheets : [`die:${d.name}`]).map((k) => (isPersonalCopy(d.name, namesOfSheet.get(k)) ? `die:${d.name}` : k));
     keys.forEach((k, i) => {
       const b = bySheet.get(k) ?? { die: d, members: [], sheet: k, motors: [] };
       if (!b.members.includes(d)) b.members.push(d);

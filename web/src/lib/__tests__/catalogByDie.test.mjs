@@ -1,7 +1,7 @@
 // node --test: the Motors catalog by die (owner 2026-11-17) - grouping and the current / old rule (lib/catalogByDie.ts).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildByDie, familyOf, ratedPoint, segmentationText } from '../catalogByDie.ts';
+import { buildByDie, familyOf, isPersonalCopy, ratedPoint, segmentationText } from '../catalogByDie.ts';
 
 const cfg = (name, designation, extra = {}) => ({ name, designation, designation_complete: !String(designation ?? '?').includes('?'),
   family: designation ? designation.split('_')[0] : undefined, beside: { steel: 'NO20', magnet: 'N52' }, ...extra });
@@ -268,4 +268,17 @@ test('records of one stamped sheet share ONE block; the locked shared record rep
   assert.equal(g.blocks.length, 4);
   // an older server without sheet ids: one block per stored record, as before
   assert.equal(buildByDie(dies, null).flatMap((x) => x.blocks).length, dies.length);
+});
+
+test('a personal copy "<die> <user>" of the same sheet is not counted under the original\'s card (the #1102 class)', () => {
+  const s = (name, designation) => cfg(name, designation, { sheet_id: 'sheet:x' });
+  const g = buildByDie([
+    { name: 'CILNFA14 200', created: '2026-11-01', locked: true, layer: 'shared', stator_diameter: 200, configs: [s('L150', 'CILNFA14 200_150 7F2PD')] },
+    { name: 'CILNFA14 200 vadim', created: '2026-12-08', stator_diameter: 200, configs: [s('L155', 'CILNFA14 200_155 10F2PD')] },
+  ], null);
+  const blocks = g.flatMap((x) => x.blocks);
+  assert.deepEqual(blocks.map((b) => [b.die.name, b.motors.map((m) => m.config)]).sort((a, z) => a[0].localeCompare(z[0])), [['CILNFA14 200', ['L150']], ['CILNFA14 200 vadim', ['L155']]]);
+  assert.equal(isPersonalCopy('CILNFA14 200 vadim', ['CILNFA14 200', 'CILNFA14 200 vadim']), true);
+  assert.equal(isPersonalCopy('CILNFA14 200', ['CILNFA14 200', 'CILNFA14 200 vadim']), false);
+  assert.equal(isPersonalCopy('CILNFA14 2000', ['CILNFA14 200', 'CILNFA14 2000']), false);
 });

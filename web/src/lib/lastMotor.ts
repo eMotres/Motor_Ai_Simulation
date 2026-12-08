@@ -62,6 +62,12 @@ export function writeLocalLastMotor(email: string | null | undefined,
   catch { /* local persistence is a convenience */ }
 }
 
+export function clearLocalLastMotor(email: string | null | undefined): void {
+  const key = localContextKey(email);
+  if (!key) return;
+  try { localStorage.removeItem(key); } catch { /* local persistence is a convenience */ }
+}
+
 export function setLastMotorState(next: LastMotorState): void {
   current = next;
   if (next.status === 'loaded') clearFamilyTarget();      // the record names the loaded motor now: it is authoritative

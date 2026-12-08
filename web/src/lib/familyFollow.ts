@@ -108,6 +108,11 @@ export function rememberAppliedContext(die: string, config: string,
   } catch { /* quota — the follower then re-seeds from the next poll */ }
 }
 
+/** Forget the applied context (the configuration it names is gone). */
+export function clearAppliedContext(): void {
+  try { localStorage.removeItem(KEY); } catch { /* nothing to clear */ }
+}
+
 /** The context went RELEASED while this browser held a duty. */
 export function markContextReleased(): void {
   const a = readAppliedContext();

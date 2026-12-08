@@ -602,8 +602,10 @@ test('files of an unacknowledged revision are marked until it is acknowledged', 
 test('the page banner and the file chip are wired and their strings exist in both locales', async () => {
   const { readFileSync } = await import('node:fs');
   const src = (p) => readFileSync(new URL(p, import.meta.url), 'utf8');
-  assert.match(src('../components/ProductionPage.tsx'), /data-testid="production-ack-banner"/);
-  assert.match(src('../components/ProductionPage.tsx'), /toAck > 0 && canAckRole\(ctx\.role\) && tab !== 'changes'/);
+  // the page banner is the FACTORY's (owner 2026-12-08): the OEM role only, see factoryAck.test.mjs
+  assert.match(src('../components/FactoryAckBanner.tsx'), /data-testid="production-ack-banner"/);
+  assert.match(src('../components/ProductionPage.tsx'), /factoryAckRole\(ctx\.role\)/);
+  assert.match(src('../components/ProductionPage.tsx'), /toAck > 0 && tab !== 'changes'/);
   assert.match(src('../components/DocumentsPanel.tsx'), /data-testid="doc-unacked"/);
   assert.match(src('../components/ChangesPanel.tsx'), /data-testid="rev-ack-status"/);
   const rd = (l) => JSON.parse(src(`../../../locales/${l}/production.json`));

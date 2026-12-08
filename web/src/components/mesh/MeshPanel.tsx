@@ -78,7 +78,6 @@ const WEBGL_OK = (() => {
     return !!(c.getContext('webgl2') || c.getContext('webgl'));
   } catch { return false; }
 })();
-import Viewcube from '../viewer3d/Viewcube';
 import { narrowSplitColumn, narrowSplitOuter } from '../../lib/narrowLayout';
 
 const API = import.meta.env.VITE_API_URL ?? 'http://localhost:8001';
@@ -1474,8 +1473,6 @@ const MeshPanel: React.FC = () => {
                   </Typography>
                 </Box>
               )}
-              {/* Orientation cube + XYZ axes — same component as Geometry */}
-              <Viewcube/>
               {/* Help text overlay */}
               <Box sx={{ position: 'absolute', left: 8, bottom: 8, zIndex: 4,
                 bgcolor: 'var(--overlay)', px: 1, py: 0.5, borderRadius: 1,

@@ -1893,11 +1893,15 @@ def _subprocess_eval(overrides: Dict[str, float], current_a: float, steps: int,
                 # never data.
                 # A cogging screen (opt-in) solves points at ZERO current:
                 # their mean torque is ~0, so a ripple PERCENT is undefined
-                # and can be any size - not a broken postprocess.
+                # and can be any size - not a broken postprocess.  No current
+                # means no output power either: efficiency is undefined and
+                # reported as 0.0 - that is not a broken postprocess (2026-12-08:
+                # every Sweep "Cogging pp" no-load solve was rejected on it).
+                _no_load = abs(float(current_a)) == 0.0
                 _bad = _nonphysical_result(
                     _res.get("res"),
-                    skip=(("T_ripple_pct",) if not ripple_pct_gate
-                          and abs(float(current_a)) == 0.0 else ()))
+                    skip=((("T_ripple_pct",) if not ripple_pct_gate else ())
+                          + ("efficiency",)) if _no_load else ())
                 if _bad:
                     log.warning("eval REJECTED (non-physical result): %s | "
                                 "I=%.3g A gamma=%.3g deg overrides=%s",

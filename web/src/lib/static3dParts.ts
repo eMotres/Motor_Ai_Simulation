@@ -69,7 +69,7 @@ function bandRgb(t: number): [number, number, number] {
 function surfacePart(r: SurfaceRegion, i: Static3DInput, copies: ReturnType<typeof sectorCopies>): ActiveMeshPart {
   const colourOf = (sign: number) => partColor(r.name, r.kind, (r.polarity ?? 1) * sign);
   const isAir = r.name === 'air';
-  const base = { key: `region:${r.name}`, family: 'region', colour: colourOf(1), opacity: isAir ? 0.25 : 1,
+  const base = { key: `region:${r.name}`, family: 'region', colour: colourOf(1), opacity: isAir ? 0.25 : 1, ...(isAir ? { noFit: true } : {}),
     wire: i.wireframe ? { colour: '#e2e8f0', opacity: 0.22 } : undefined, instances: instancesOf(copies, scale0(i) ? undefined : colourOf) };
   const scale = i.scale;
   if (!scale) return { ...base, vertices: r.positions, faces: indexTriples(r.indices), emissive: 0.35 };
@@ -232,7 +232,7 @@ function gridPart(radiusMm: number): ActiveMeshPart {
     positions.push(v, -half, z, v, half, z, -half, v, z, half, v, z);
     for (let k = 0; k < 4; k += 1) colours.push(c.r, c.g, c.b);
   }
-  return { key: 'grid', family: 'grid', colour: '#33415a', vertices: [], segments: { positions, colours } };
+  return { key: 'grid', family: 'grid', colour: '#33415a', vertices: [], segments: { positions, colours }, noFit: true };
 }
 
 // ---- the whole scene -------------------------------------------------------------------------------------------------------
@@ -247,7 +247,26 @@ export function static3dParts(i: Static3DInput): ActiveMeshPart[] {
   return parts;
 }
 
-/** Tree rows: one per drawn part, named by `label(key, region)` (a region's own name when it has no translated one). */
-export function static3dTree(parts: readonly ActiveMeshPart[], label: (key: string) => string): PartTreeProps['nodes'] {
-  return parts.map((p) => ({ key: p.key, label: p.key.startsWith('region:') ? p.key.slice('region:'.length) : label(p.key), colour: p.colour, sceneNames: [p.key] }));
+/** The tree of the static views in the Materials tree's names and order: Stator core, Winding (the conductors), Rotor core, Magnets > Magnet n N|S, Shaft; what
+ *  only this view draws (air, end-turn band, magnetisation arrows, B vectors, grid) follows.  `name(id, vars)` is the host's translation. */
+export function static3dTree(parts: readonly ActiveMeshPart[], name: (id: string, vars?: Record<string, string | number>) => string): PartTreeProps['nodes'] {
+  const row = (p: ActiveMeshPart, label: string): PartTreeProps['nodes'][number] => ({ key: p.key, label, colour: p.colour, sceneNames: [p.key] });
+  const region = (p: ActiveMeshPart) => p.key.slice('region:'.length);
+  const regions = parts.filter((p) => p.key.startsWith('region:'));
+  const magnets = regions.filter((p) => /^magnet/.test(region(p)));
+  const out: PartTreeProps['nodes'] = [];
+  const known = (names: string[], id: string) => regions.filter((p) => names.includes(region(p))).map((p) => row(p, name(id)));
+  out.push(...known(['stator'], 'stator'));
+  const coils = parts.find((p) => p.key === 'coils');
+  if (coils) out.push(row(coils, name('winding')));
+  out.push(...known(['rotor'], 'rotor'));
+  if (magnets.length) {
+    const children = magnets.map((p, i) => ({ ...row(p, name('magnet', { n: Number(/(\d+)$/.exec(region(p))?.[1] ?? i) + 1, pole: p.colour === PART_COLORS.magnetN ? 'N' : 'S' })) }));
+    out.push({ key: 'group:magnets', label: name('magnets'), colour: children[0].colour, sceneNames: [], children });
+  }
+  out.push(...known(['shaft'], 'shaft'));
+  const named = new Set(['stator', 'rotor', 'shaft']);
+  for (const p of regions) if (!named.has(region(p)) && !/^magnet/.test(region(p))) out.push(row(p, region(p) === 'air' ? name('air') : region(p)));
+  for (const p of parts.filter((x) => !x.key.startsWith('region:') && x.key !== 'coils')) out.push(row(p, name(p.key)));
+  return out;
 }

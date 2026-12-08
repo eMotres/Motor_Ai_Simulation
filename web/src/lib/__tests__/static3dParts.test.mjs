@@ -59,8 +59,11 @@ test('switches: wireframe, vectors and grid become parts or styles, and the tree
   const grid = parts.find((p) => p.key === 'grid');
   assert.equal(grid.segments.positions.length / 3, grid.segments.colours.length / 3);
   assert.equal(grid.instances, undefined);                                       // the grid is not repeated with the sector
-  const rows = static3dTree(parts, (k) => `<${k}>`);
-  assert.deepEqual(rows.map((r) => r.label), ['stator', 'magnet_1', 'air', '<vectors>', '<grid>']);
+  const rows = static3dTree(parts, (id, v) => `<${id}${v ? JSON.stringify(v) : ''}>`);
+  assert.deepEqual(rows.map((r) => r.label), ['<stator>', '<magnets>', '<air>', '<vectors>', '<grid>']);
+  assert.deepEqual(rows[1].children.map((r) => r.label), ['<magnet{"n":2,"pole":"N"}>']);
+  assert.equal(parts.find((p) => p.key === 'region:air').noFit, true);               // the air round the machine and the grid are drawn, never framed
+  assert.equal(grid.noFit, true);
 });
 
 test('Fields with no solve draws the geometry: solids and conductors, no field colours', () => {
@@ -76,4 +79,15 @@ test('Fields with no solve draws the geometry: solids and conductors, no field c
   assert.deepEqual(parts.map((p) => p.key), ['region:stator', 'region:magnet_0', 'coils', 'arrows']);
   assert.ok(parts.every((p) => p.vertices.length > 0 && !p.vertexColours && !p.band));
   assert.equal(parts.find((p) => p.key === 'coils').opacity, 0.95);                 // no mesh on screen: the copper is opaque as in the geometry view
+});
+
+test('the tree reads like the Materials tree: Stator core, Winding, Rotor core, Magnets > Magnet n N|S, Shaft, then what only this view draws', () => {
+  const region = (name, kind, polarity = null) => ({ name, kind, polarity, positions: [0, 0, 0, 1, 0, 0, 0, 1, 0], indices: [0, 1, 2], values: null, values_node: null });
+  const surfaces = { regions: ['shaft', 'magnet_0', 'magnet_1', 'rotor', 'stator', 'air'].map((n) => region(n, n.startsWith('magnet') ? 'magnet' : 'iron', n === 'magnet_1' ? -1 : 1)) };
+  const parts = static3dParts({ ...base, surface: surfaces, showGrid: true });
+  const rows = static3dTree(parts, (id, v) => (v ? `${id} ${v.n} ${v.pole}` : id));
+  assert.deepEqual(rows.map((r) => r.label), ['stator', 'rotor', 'magnets', 'shaft', 'air', 'grid']);
+  assert.deepEqual(rows[2].children.map((r) => r.label), ['magnet 1 N', 'magnet 2 S']);
+  assert.deepEqual(rows[2].sceneNames, []);
+  assert.ok(rows.every((r) => r.colour));
 });

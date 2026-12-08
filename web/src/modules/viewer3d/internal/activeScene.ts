@@ -26,6 +26,8 @@ export interface ActiveMeshPart {
   instances?: Array<{ rotationZ?: number; mirrorZ?: boolean; colour?: string }>;
   /** line segments with an optional colour per point (x,y,z and r,g,b triples): arrows of a vector field, a grid.  A part with `segments` and no triangles is just those lines. */
   segments?: { positions: number[]; colours?: number[] };
+  /** the part is drawn but the view does not frame it (the air around a machine, a reference grid): Fit and Home frame the other parts */
+  noFit?: boolean;
 }
 export interface ActiveScene { root: Object3D; groups: PartGroup[]; box: Box; key: string }
 
@@ -99,6 +101,7 @@ export function buildActiveScene(parts: readonly ActiveMeshPart[], key: string):
     const name = part.key.startsWith('coil_') ? `coil:${Number(part.key.slice(5))}`
       : part.key.startsWith('magnet_') ? `magnet:${Number(part.key.slice(7))}` : part.key;
     const node = new Group(); node.name = name;
+    if (part.noFit) node.userData.noFit = true;
     root.add(node);
     const lines = segmentsOf(part);
     if (lines) node.add(lines);

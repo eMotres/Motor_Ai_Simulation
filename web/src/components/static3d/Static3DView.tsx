@@ -13,7 +13,7 @@ const Static3DView: React.FC<Static3DInput & { sourceKey: string }> = ({ sourceK
   // every prop the picture depends on is in the input; a switch rebuilds the parts under the same key and the camera stays
   const parts = useMemo(() => static3dParts(input), [input.geom, input.surface, input.scale, input.vectors, input.wireframe, input.showCoils, input.showEndTurns,   // eslint-disable-line react-hooks/exhaustive-deps
     input.showMagnetArrows, input.fullRing, input.mirrorZ, input.modelledHalfOnly, input.sectorDeg, input.nSectors, input.antiperiodic, input.radiusMm, input.showGrid, input.smooth]);
-  const tree = useMemo(() => static3dTree(parts, (key) => t(`static3d.${key}`)), [parts, t]);
+  const tree = useMemo(() => static3dTree(parts, (id, vars) => t(`static3d.${id}`, vars)), [parts, t]);
   return <UnifiedViewer sourceKey={sourceKey} resetKey={sourceKey} activeParts={parts} toolbarSpec="field" tree={tree} keepView
     treeTitle={t('static3d.title')} contextLostText={t('contextLost')} noViewText="" />;
 };

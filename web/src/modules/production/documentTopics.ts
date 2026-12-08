@@ -12,7 +12,7 @@
 import type { AssemblyStep, Bilingual, DocumentRec } from './types';
 
 /** The topics of the Documents tab, in the order they are shown.  Server mirror: `models.DOCUMENT_TOPICS`. */
-export const DOCUMENT_TOPICS = ['process', 'drawings', 'tooling', 'tests', 'packaging', 'photos', 'general'] as const;
+export const DOCUMENT_TOPICS = ['process', 'drawings', 'tooling', 'tests', 'packaging', 'photos', 'pcb', 'general'] as const;
 export type DocumentTopic = typeof DOCUMENT_TOPICS[number];
 /** The groups on screen: the topics, then ONE group of superseded files at the bottom (never stored as a topic). */
 export const TOPIC_GROUPS = [...DOCUMENT_TOPICS, 'superseded'] as const;
@@ -27,6 +27,8 @@ const TESTS = /(?<![a-z])(test|measure|inspection|calibrat|protocol|hipot|backem
 // names of assembly material (real data 2026-11-24): `assembly_*` pictures, the `production_package*` data package, and a magnet / winding /
 // coil / stator / rotor `*_layout` sheet.  They are Process & assembly even when they are linked to a part, and `package` here is not packaging.
 const ASSEMBLY_NAME = /^(assembly[_ -]|production[_ -]package)|(?<![a-z])(magnet|winding|coil|stator|rotor)[_ -]?layout/i;
+// the circuit board (owner 2026-12-08): Gerber / KiCad files, `*_pcb*` names, `.kicad_pcb` / `.kicad_pro` / `.gbr` files
+const PCB = /(?<![a-z])(gerber|kicad)|_pcb|\.(kicad_pcb|kicad_pro|gbr)$/i;
 const PROCESS = /(?<![a-z])(process|procedure|instruction|sop|sequence)|工艺|装配流程|作业指导/i;
 
 /** THE superseded rule (server mirror: `models.is_superseded`).  A file is superseded when
@@ -86,7 +88,7 @@ const partText = (ctx: TopicContext, d: DocumentRec): string => {
 
 /** The topic a document is filed under, WITHOUT the superseded group (see `groupOf`): the stored `topic` first, else derived from what
  *  is known, in this order: a step picture -> Photos; a part of the tooling list -> Tooling; an assembly-material name (`assembly_*`,
- *  `production_package*`, `*_layout`) -> Process; packaging / label by the part's or the
+ *  `production_package*`, `*_layout`) -> Process; a circuit-board file (Gerber / KiCad / `_pcb` / .gbr) -> PCB; packaging / label by the part's or the
  *  file's name -> Packaging; named by a check step, or a test / measurement name -> Tests; named by an operation step -> Process;
  *  a CAD / drawing file type -> Drawings; a picture -> Drawings when it belongs to a part, else Photos; a PDF of a part -> Drawings;
  *  a process-like name -> Process; else General. */
@@ -97,6 +99,7 @@ export function topicOf(d: DocumentRec, ctx: TopicContext): DocumentTopic {
   if (d.step_id) return 'photos';
   if (d.part_id && ctx.toolingPartIds.has(d.part_id)) return 'tooling';
   if (ASSEMBLY_NAME.test(d.name)) return 'process';
+  if (PCB.test(d.name)) return 'pcb';
   if (PACKAGING.test(partText(ctx, d)) || PACKAGING.test(d.name)) return 'packaging';
   const kinds = ctx.namedBy.get(d.id);
   if (kinds?.has('check') || TESTS.test(d.name)) return 'tests';

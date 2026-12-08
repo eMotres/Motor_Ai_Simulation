@@ -70,7 +70,7 @@ t('a step link in the address bar: /assembly?item=<step id> round-trips and open
 
 // -- the topic ------------------------------------------------------------------------------------------------------------------
 t('topic order and the superseded group at the bottom', () => {
-  assert.deepEqual([...D.TOPIC_GROUPS], ['process', 'drawings', 'tooling', 'tests', 'packaging', 'photos', 'general', 'superseded']);
+  assert.deepEqual([...D.TOPIC_GROUPS], ['process', 'drawings', 'tooling', 'tests', 'packaging', 'photos', 'pcb', 'general', 'superseded']);
   const docs = [doc('z.pdf', { status: 'superseded' }), doc('misc.txt'), doc('[superseded] a.step'), doc('IMG_1.jpg')];
   assert.deepEqual(D.groupDocuments(docs, ctxOf()).map((g) => [g.group, g.docs.length]), [['photos', 1], ['general', 1], ['superseded', 2]]);
 });
@@ -236,4 +236,17 @@ t('REAL DATA 2026-11-24: names that the first rules misfiled', () => {
   assert.equal(topic('label_layout.pdf'), 'packaging');                                            // only magnet/winding/coil/stator/rotor layouts are assembly
   assert.equal(topic('assembly_jig.jpg', { part_id: 'p_jig' }), 'tooling');                        // a tooling part wins
   assert.equal(topic('microscope_notes.txt'), 'general');
+});
+
+// -- the PCB group (owner 2026-12-08) -------------------------------------------------------------------------------------------
+t('PCB: Gerber / KiCad / _pcb names and .kicad_pcb .kicad_pro .gbr files are filed under PCB; a stored topic still wins', () => {
+  const ctx = ctxOf();
+  for (const name of ['phase_board_gerber.zip', 'Board_KiCad.zip', 'phase_pcb_v2.pdf', 'board.kicad_pcb', 'board.kicad_pro', 'top.gbr']) {
+    assert.equal(D.topicOf(doc(name), ctx), 'pcb', name);
+  }
+  for (const name of ['pcb.pdf', 'stator.pdf', 'latest_test.pdf']) assert.notEqual(D.topicOf(doc(name), ctx), 'pcb', name);
+  assert.equal(D.topicOf(doc('assembly_gerber_notes.png'), ctx), 'process');          // the assembly-material rule keeps priority
+  assert.equal(D.topicOf(doc('top.gbr', { topic: 'general' }), ctx), 'general');
+  assert.equal(D.topicOf(doc('notes.pdf', { topic: 'pcb' }), ctx), 'pcb');
+  assert.ok(D.DOCUMENT_TOPICS.includes('pcb') && D.TOPIC_GROUPS.indexOf('pcb') < D.TOPIC_GROUPS.indexOf('general'));
 });

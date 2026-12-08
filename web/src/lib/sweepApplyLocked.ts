@@ -9,11 +9,12 @@
  * "did nothing".
  *
  * A locked die is not edited: a different lamination is a different die.  Apply
- * therefore takes the same road a duty save takes since #514 - release the
- * locked context, write the point, keep it as a NEW die (backend
- * `POST /api/family/save_as_new_die`: "<base> <your suffix> <n>", unlocked, with
- * one configuration and one duty at the applied operating point) - and says so.
- * The locked die is never written.
+ * therefore releases the locked context and writes the point onto the machine on
+ * screen - a workspace DRAFT - and says so.  It never makes a die by itself
+ * (owner 2026-11-12: "do not create a new die without explicitly saving it";
+ * 2026-12-08: an archived "<die> vadim" copy came back after such an Apply): to
+ * keep the point as a die the user presses "Save as new die" in the header strip
+ * and names it.  The locked die is never written.
  *
  * Pure (no React, no fetch) so `node --test` pins the rules.
  */
@@ -31,7 +32,7 @@ export interface FamilyCtxLike {
 }
 
 export type LockedApplyPlan =
-  | { kind: 'new-die'; from: string; config: string; duty: string }
+  | { kind: 'draft'; from: string }
   | { kind: 'blocked'; text: string };
 
 /** "tooth_width: locked by die 'X'; cut_width: ..." - the server's own words. */
@@ -46,17 +47,16 @@ const names = (refused: ReadonlyArray<RefusedField>): string =>
 /**
  * What to do after `PUT /api/geometry` refused a picked point.
  *
- * - the active configuration is locked and the user may write the catalog and no
- *   sweep is running -> keep the point as a NEW die;
- * - a sweep is running -> blocked: a new die is another machine, and the running
- *   sweep stops the moment the loaded machine changes (machine binding, #496);
- * - the user may not write the catalog -> blocked, and says who can;
+ * - the active configuration is locked and no sweep is running -> the point is
+ *   applied as a workspace draft on the machine on screen (no die is made);
+ * - a sweep is running -> blocked: releasing the loaded machine would stop the
+ *   running sweep (machine binding, #496);
  * - anything else (not a lock) -> blocked with the server's own reason.
  */
 export function planLockedApply(
   ctx: FamilyCtxLike | null | undefined,
   refused: ReadonlyArray<RefusedField> | null | undefined,
-  opts: { sweepRunning: boolean; canWrite: boolean },
+  opts: { sweepRunning: boolean },
 ): LockedApplyPlan {
   const why = refusedText(refused);
   const locked = !!ctx?.active && !!ctx.die && (ctx.die_locked === true || ctx.config_locked === true);
@@ -66,16 +66,14 @@ export function planLockedApply(
   const where = `${ctx!.die}${ctx!.config ? ` / ${ctx!.config}` : ''}`;
   const lead = `${where} is locked, so ${names(refused ?? [])} cannot change on it`;
   if (opts.sweepRunning) {
-    return { kind: 'blocked', text: `${lead}; a different lamination is kept as a new die, and loading another machine `
+    return { kind: 'blocked', text: `${lead}; a different lamination is another machine, and releasing the loaded one `
       + 'would stop the sweep that is still running. Stop the sweep, then Apply again.' };
   }
-  if (!opts.canWrite) {
-    return { kind: 'blocked', text: `${lead}; only a user who may write the motor catalog can keep it as a new die.` };
-  }
-  return { kind: 'new-die', from: where, config: String(ctx!.config ?? ''), duty: String(ctx!.duty ?? '') };
+  return { kind: 'draft', from: where };
 }
 
-/** The line after a point landed on a new die. */
-export function newDieNotice(from: string, die: string, config: string, duty: string): string {
-  return `${from} is locked - the point is applied on a NEW die '${die}' (${config} / ${duty}); ${from} is untouched.`;
+/** The line after a point landed on the machine on screen as a draft. */
+export function draftNotice(from: string): string {
+  return `${from} is locked - the point is applied to the machine on screen as a draft; ${from} is untouched. `
+    + 'Use "Save as new die" in the header strip to keep it as a die.';
 }

@@ -6646,7 +6646,7 @@ def reattach(req: Reattach, _w: dict = Depends(require_catalog_write)):
 
 
 class SaveAsNewDie(BaseModel):
-    name: Optional[str] = None           # the new die's name; absent = "<family base> <your suffix> <n>"
+    name: Optional[str] = None           # the new die's name: REQUIRED (a die is never made under a name the server picked)
     config: Optional[str] = None         # default: the released configuration's name
     duty: Optional[str] = None           # default: the released duty's name, else "rated"
     mode: Optional[str] = None           # "motor" | "generator"; default: the live Simulation mode
@@ -6670,9 +6670,12 @@ def save_as_new_die(req: SaveAsNewDie, _w: dict = Depends(require_catalog_write)
     config; it only writes the new die's folder and the context file.
     """
     rel = released_state() or {}
-    name = _caller_die_name(_check_name(req.name or _default_die_name(rel.get("released_from") or _active_die_name(),
-                                                                      _w.get("authorization")), "die"),
-                            _w.get("authorization"))
+    # A die is made only on an explicit request that NAMES it (owner 2026-11-12, again 2026-12-08: an archived "<die> vadim" copy was
+    # re-created by an Apply that sent no name).  The dialogs propose a name (GET /die_name) and send what the user confirmed.
+    if not str(req.name or "").strip():
+        raise HTTPException(422, detail={"code": "new_die_requires_name",
+                                         "message": "a die is saved only under a name given with the request: name it, then save"})
+    name = _caller_die_name(_check_name(str(req.name).strip(), "die"), _w.get("authorization"))
     if req.mode is not None and req.mode not in ("motor", "generator"):
         raise HTTPException(422, detail="mode must be 'motor' or 'generator'")
     if _die_file(name).exists() or (_ws_layering() and _ws_resolve_die_dir(name) is not None):

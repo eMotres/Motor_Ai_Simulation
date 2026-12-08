@@ -110,3 +110,30 @@ def test_nobody_but_the_holder_sees_the_take_until_the_save(stack):
     assert "5.5" in json.dumps(c.get(f"/api/family/duty_results/{DIE}/{CFG}", headers=other).json())
     body = json.dumps(c.get("/api/projects/alpha/motors", headers=c.hdr(CUST)).json())
     assert '"duties": ["peak", "rated"]' in body and '"torque_nm": 5.5' in body                        # after the save the project page shows the saved motor
+
+
+def test_only_the_approver_sees_the_approve_rights_and_the_row_carries_the_approval(stack):
+    c = stack
+    takes.set_setting("approvers", [OWNER], OWNER)                      # the owner is the approver (rule 2026-11-30); without the list every admin is one
+    # an agent-like account (OTHER is an admin who is NOT an approver) holds the take; the owner (approver) reads and approves it
+    r = c.post("/api/take", json={"die": DIE, "config": CFG, "load": False, "purpose": "recompute"}, headers=c.hdr(OTHER))
+    assert r.status_code == 200, r.text
+    tid = r.json()["take"]["id"]
+    mine = c.hdr(OTHER, **{"X-Take-Id": tid})
+    assert c.post("/api/family/duty", json={"die": DIE, "config": CFG, "duty": {"name": "rated", "mode": "motor", "current_arms": 55.0, "rpm": 2000.0, "gamma_deg": 0.0}}, headers=mine).status_code == 200
+    # the list tells who may manage: the approver yes (the web shows Report / Approve only then), the other admin no
+    assert c.get("/api/takes", headers=c.hdr(OWNER)).json()["can_manage"] is True
+    assert c.get("/api/takes", headers=c.hdr(OTHER)).json()["can_manage"] is False
+    rep = c.get(f"/api/take/{tid}/report", headers=c.hdr(OWNER))
+    assert rep.status_code == 200 and rep.json()["needs_approval"] and not rep.json()["approved"]
+    digest = rep.json()["hash"]
+    # a non-approver, with or without the right hash, gets 403; a customer too
+    assert c.post(f"/api/take/{tid}/approve", json={"hash": digest}, headers=c.hdr(OTHER)).status_code == 403
+    assert c.post(f"/api/take/{tid}/approve", json={"hash": digest}, headers=c.hdr(CUST)).status_code == 403
+    assert c.get(f"/api/take/{tid}/report", headers=c.hdr(CUST)).status_code in (401, 403)
+    # a stale hash is refused, the right one approves, and the list row says who and when
+    assert c.post(f"/api/take/{tid}/approve", json={"hash": "0" * 64}, headers=c.hdr(OWNER)).status_code == 409
+    assert c.post(f"/api/take/{tid}/approve", json={"hash": digest}, headers=c.hdr(OWNER)).status_code == 200
+    row = next(t for t in c.get("/api/takes", headers=c.hdr(OWNER)).json()["takes"] if t["id"] == tid)
+    assert row["approval"]["by"] == OWNER and row["approval"]["at"] and "hash" not in row["approval"]
+    assert c.get(f"/api/take/{tid}/report", headers=c.hdr(OWNER)).json()["approved"] is True

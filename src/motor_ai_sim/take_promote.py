@@ -177,6 +177,7 @@ def _covered_configs(take: dict, *docs: dict) -> List[str]:
 #: Blocks of a stored row that hold bookkeeping or whole curves, not the numbers an owner reads
 _HEADLINE_SKIP = frozenset({"solver", "designation", "geometry_fingerprint", "history", "alt_carriers", "reference_sine", "fp2"})
 HEADLINE_MAX = 16
+_APPROVER_KEYS = (("efficiency",), ("shaft",), ("total_loss", "loss"), ("v_line_peak",), ("ripple",), ("current_dens", "j_rms", "j_max", "j_phase"))
 
 
 def _scalars(d: dict, prefix: str, depth: int, out: Dict[str, Any]) -> None:
@@ -204,7 +205,15 @@ def headline(entry: Any) -> Dict[str, Any]:
         return {}
     nums: Dict[str, Any] = {}
     _scalars(entry, "", 2, nums)
-    return {k: nums[k] for k in sorted(nums, key=_rank)[:HEADLINE_MAX]}
+    out = {k: nums[k] for k in sorted(nums, key=_rank)[:HEADLINE_MAX]}
+    # the numbers an approver reads (owner 2026-12-08): efficiency, shaft torque, loss, V line peak, ripple, J - one each, added when the cut above dropped them
+    for words in _APPROVER_KEYS:
+        if any(any(w in k.lower() for w in words) for k in out):
+            continue
+        hit = next((k for k in sorted(nums, key=_rank) if any(w in k.lower() for w in words)), None)
+        if hit is not None:
+            out[hit] = nums[hit]
+    return out
 
 
 def results_diff(take: dict) -> List[dict]:

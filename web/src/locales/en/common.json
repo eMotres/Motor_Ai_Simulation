@@ -1118,7 +1118,11 @@
     "nothingChanged": "Nothing has changed yet.",
     "olderSheet": "Saving changes the sheet: every other result of this die is marked \"older sheet\" until it is recomputed.",
     "approve": "Approve",
-    "save": "Save into the motor"
+    "save": "Save into the motor",
+    "approvedBy": "approved by {who}, {at}",
+    "num": {"efficiency": "Efficiency", "shaft": "Shaft torque", "loss": "Loss", "vline": "V line peak", "ripple": "Ripple", "j": "J"},
+    "resultCol": "Result",
+    "approveFailed": "Approval failed"
   },
   "notRecorded": {
     "take_required": "Result not stored: take the motor first",

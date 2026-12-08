@@ -2,6 +2,7 @@
 import React, { useEffect, useState } from 'react';
 import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Tooltip, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
+import TakeReportView from './TakeReportView';
 import { approveTake, fetchTakeReport, promoteTake, readTake, releaseTake, TAKE_CHANGED_EVENT, TAKE_REPORT_EVENT, type StoredTake, type TakeReport } from '../../lib/takes';
 
 const TakeChip: React.FC = () => {
@@ -46,14 +47,7 @@ const TakeChip: React.FC = () => {
         <DialogTitle>{t('take.reportTitle', { defaultValue: 'Take report' })}: {take.die} / {take.config}</DialogTitle>
         <DialogContent>
           {err && <Alert severity="error" sx={{ mb: 1 }}>{err}</Alert>}
-          {rep && (
-            <Box sx={{ fontSize: 13 }}>
-              <Typography sx={{ fontWeight: 600, mb: 1 }}>{rep.class === 'design' ? t('take.classDesign', { defaultValue: 'Design change: needs an approval' }) : t('take.classRecompute', { defaultValue: 'Recompute only' })}{rep.approved ? ` - ${t('take.approved', { defaultValue: 'approved' })}` : ''}</Typography>
-              {rep.lines.length === 0 && <Typography>{t('take.nothingChanged', { defaultValue: 'Nothing has changed yet.' })}</Typography>}
-              {rep.lines.map((l, i) => <Typography key={i} sx={{ fontFamily: 'monospace', fontSize: 12 }}>{l}</Typography>)}
-              {rep.older_sheet_after_save && <Alert severity="warning" sx={{ mt: 1 }}>{t('take.olderSheet', { defaultValue: 'Saving changes the sheet: every other result of this die is marked "older sheet" until it is recomputed.' })}</Alert>}
-            </Box>
-          )}
+          {rep && <TakeReportView rep={rep} />}
         </DialogContent>
         <DialogActions>
           {rep?.needs_approval && !rep.approved && <Button onClick={() => void approve()}>{t('take.approve', { defaultValue: 'Approve' })}</Button>}

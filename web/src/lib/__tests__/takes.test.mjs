@@ -48,3 +48,30 @@ test('the editor\'s Save opens the take report only while a take is held', () =>
   assert.deepEqual(seen, [TAKE_REPORT_EVENT]);
   assert.equal(openTakeReportIfHeld(s, null), false);
 });
+
+import { approveTake, canApproveTake, headlineKey, APPROVER_NUMBERS } from '../takes.ts';
+
+test('the approve button shows for an approver only, while the take needs an approval and has none', () => {
+  const need = { needs_approval: true, approved: false };
+  assert.equal(canApproveTake({ can_manage: true }, need), true);
+  assert.equal(canApproveTake({ can_manage: false }, need), false);
+  assert.equal(canApproveTake(null, need), false);
+  assert.equal(canApproveTake({ can_manage: true }, { needs_approval: true, approved: true }), false);
+  assert.equal(canApproveTake({ can_manage: true }, { needs_approval: false, approved: false }), false);
+  assert.equal(canApproveTake({ can_manage: true }, null), false);
+});
+
+test('approving sends the report hash to the take', async () => {
+  const calls = [];
+  globalThis.fetch = async (url, init) => { calls.push([String(url), init]); return { ok: true, json: async () => ({ approval: {} }) }; };
+  await approveTake('tk_1', 'abc123');
+  assert.match(calls[0][0], /\/api\/take\/tk_1\/approve$/);
+  assert.equal(calls[0][1].method, 'POST');
+  assert.deepEqual(JSON.parse(calls[0][1].body), { hash: 'abc123' });
+});
+
+test('the approver numbers are found by their words', () => {
+  const b = { 'numbers.T_shaft_Nm': 5, 'numbers.efficiency': 91, 'em.total_loss_W': 300 };
+  assert.equal(headlineKey(b, APPROVER_NUMBERS.find((n) => n.id === 'shaft').words), 'numbers.T_shaft_Nm');
+  assert.equal(headlineKey(b, APPROVER_NUMBERS.find((n) => n.id === 'vline').words), '');
+});

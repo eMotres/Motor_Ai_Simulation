@@ -56,3 +56,11 @@ def test_the_report_lines_carry_the_numbers_for_changed_added_and_removed_rows(t
     assert by[("new", "added")]["after"]["em.efficiency_pct"] == 93.0 and by[("new", "added")]["before"] == {}
     line = next(ln for ln in rep["lines"] if "peak" in ln and "result" in ln)
     assert "em.torque_Nm" in line and "5.5" in line and "5.0" in line
+
+
+def test_headline_keeps_the_numbers_an_approver_reads_even_when_the_cut_would_drop_them():
+    row = {"numbers": {**{f"torque_{i}": float(i) for i in range(20)}, "efficiency": 91.0, "T_shaft_Nm": 5.2, "total_loss_W": 310.0,
+                       "V_line_peak_solved_V": 48.0, "T_ripple_pct": 4.1, "current_density_Arms_mm2": 6.2}}
+    h = tp.headline(row)
+    for key in ("numbers.efficiency", "numbers.T_shaft_Nm", "numbers.total_loss_W", "numbers.V_line_peak_solved_V", "numbers.T_ripple_pct", "numbers.current_density_Arms_mm2"):
+        assert key in h, (key, sorted(h))

@@ -23,8 +23,7 @@ import HelpTip from '../common/HelpTip';
 import SubTabs, { type SubTabItem } from '../common/SubTabs';
 import { HeaderTabs } from '../common/PanelHeader';
 import { N_BANDS, bandColor } from '../simulation/fieldView';
-import Viewcube from '../viewer3d/Viewcube';
-import Static3DScene from './Static3DScene';
+import Static3DView from './Static3DView';
 import {
   cancelSolve, fetchField, fetchGeometry, fetchMachine, fetchMesh,
   fetchSolveProgress, quote, startSolve,
@@ -392,7 +391,8 @@ const Static3DPanel: React.FC = () => {
             current as a source field (curl T = J), so there is no conductor
             region to colour.  Drawn translucent beside a field map, and the
             note under the view says so. */}
-        <Static3DScene
+        <Static3DView
+          sourceKey={`static3d:${panel}:${radius}`}
           geom={geom}
           surface={shown}
           scale={scale}
@@ -410,7 +410,6 @@ const Static3DPanel: React.FC = () => {
           radiusMm={radius}
           showGrid={showGrid}
         />
-        <Viewcube />
         {busy && (
           <Box sx={{
             position: 'absolute', inset: 0, display: 'flex', alignItems: 'center',

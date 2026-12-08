@@ -46,6 +46,8 @@ export interface UnifiedViewerProps {
   treeActions?: { showAll: string; isolate: string };
   /** every scene node hidden right now (tree rows, host filters, `onlyFamilies`), reported when it changes - what a host needs to say "the visible parts" */
   onHiddenNamesChange?: (names: ReadonlySet<string>) => void;
+  /** with `activeParts`: a scene rebuilt under the same sourceKey keeps the camera (a panel switch changed what is drawn, the machine is the same) */
+  keepView?: boolean;
   /** a standard view the camera takes once per resetKey after the first load (default: what the viewer opens with) */
   initialView?: StandardView;
 }
@@ -168,7 +170,7 @@ const UnifiedViewer: React.FC<UnifiedViewerProps> = (p) => {
       onMeasure={(v) => { setMeasure(v); if (!v) setMeasuredMm(null); }} onEdges={setEdges} />
     {p.hostExtras}
     <Box sx={{ flex:1, minHeight:0, minWidth:0, position:'relative' }}>
-      <ModelCanvas ref={canvas} sourceKey={p.sourceKey} glbUrl={p.glbUrl} objectScene={objectScene} tools={tools} fullAccess={full} highlight={highlight} hiddenNodes={hiddenNodes}
+      <ModelCanvas ref={canvas} keepView={p.keepView} sourceKey={p.sourceKey} glbUrl={p.glbUrl} objectScene={objectScene} tools={tools} fullAccess={full} highlight={highlight} hiddenNodes={hiddenNodes}
         contextLostText={p.contextLostText} simplifiedText={p.simplifiedText} simplifiedTip={p.simplifiedTip} noViewText={p.noViewText} onLoaded={loaded} onReady={setSceneReady}
         onMeasure={(mm) => { setMeasuredMm(mm); p.onMeasure?.(mm); }} onCameraDirection={setCameraDirection} onCameraUp={setCameraUp} onSelect={onSelectName} onError={p.onError} />
       {sceneReady && <Box sx={{ position:'absolute', top:8, right:8, zIndex:6 }}><NavigationCube cameraDirection={cameraDirection} cameraUp={cameraUp} onView={onView} onHome={onHome} label={cubeLabel} title={t('cube.title')} homeLabel={t('home')} /></Box>}

@@ -14,7 +14,7 @@ import ChangesPanel from './ChangesPanel';
 import DiscussionPanel from './DiscussionPanel';
 import CertificationPanel from './CertificationPanel';
 import ChecklistPanel from './ChecklistPanel';
-import MotorSpecTable, { useSpecOpen } from './MotorSpecTable';
+import SpecificationTab from './SpecificationTab';
 import DocumentsPanel from './DocumentsPanel';
 import Model3DTab, { type Model3DSelection } from './Model3DTab';
 import ProductionListPage from './ProductionListPage';
@@ -50,7 +50,7 @@ import type {
 // 'process' merged into the Assembly tab (owner 2026-10-18): the graph on top, the process document below it
 // 'tests' (owner 2026-10-26): bench tests of this configuration against the simulation (modules/tests)
 // 'proposals' (owner 2026-11-15) is gone: Discussion and Changes stay.  An old link or remembered tab 'proposals' opens Discussion (see legacyTab).
-const TABS = ['bom', '3d', 'orders', 'tooling', 'assembly', 'timeline', 'documents', 'certification', 'checklist', 'tests', 'discussion', 'changes'] as const;
+const TABS = ['bom', '3d', 'specification', 'orders', 'tooling', 'assembly', 'timeline', 'documents', 'certification', 'checklist', 'tests', 'discussion', 'changes'] as const;
 type TabId = typeof TABS[number];
 
 // Where the user stopped (owner 2026-10-18): the open production and its sub-tab survive a page reload.  Browser
@@ -106,7 +106,6 @@ const ProductionPage: React.FC<{ die: string; config: string; onBack: () => void
     return k && (TABS as readonly string[]).includes(k) ? (k as TabId) : 'bom';
   });
   const setTab = (v: TabId) => { setTabState(v); writeStore(TAB_KEY(die, config), v); };
-  const [specOpen, setSpecOpen] = useSpecOpen(die, config);                            // the Specification table above the tabs (owner 2026-12-08)
   // The selected assembly step: from the link (/production/<die>/<config>/assembly?item=<step id>), a click on a step chip in Documents,
   // or a click on the graph.  While the Assembly tab shows one, the address bar carries its link, so a reload and a copy both keep it.
   const [stepSel, setStepSel] = useState<string | null>(() => (!linkProp && initialTab === 'assembly' && itemId ? itemId : null));
@@ -197,7 +196,8 @@ const ProductionPage: React.FC<{ die: string; config: string; onBack: () => void
     productionApi.orders(die, config).then((o) => setOrdersOpen(o.filter((x) => x.status !== 'cancelled').length)).catch(() => setOrdersOpen(0));
   }, [prod, ctx.canEdit, die, config]);
   const toolingPartIds = useMemo(() => data.toolingBom.map((r) => r.part_id), [data.toolingBom]);
-  const visibleTabs = visibleProductionTabs(TABS, role, data.toolingBom.length, role === 'oem' && !!prod?.can_order_and_price);
+  // the specification table is the motor's: an electronics production has none
+  const visibleTabs = visibleProductionTabs(TABS, role, data.toolingBom.length, role === 'oem' && !!prod?.can_order_and_price).filter((id) => id !== 'specification' || prod?.product_type !== 'electronics');
   const toAck = prod && canAckRole(ctx.role) ? unackedRevisions(data.revisions, email).length : 0;          // only who builds (factory, engineers, the owner) has anything to acknowledge
 
   return (
@@ -211,7 +211,6 @@ const ProductionPage: React.FC<{ die: string; config: string; onBack: () => void
             {displayStates && <DisplayStateMenu rec={displayStates.productions[productionStateKey(die, config)]}
               onChange={async (next, reason) => { try { await displayStateApi.set({ kind: 'production', die, config }, next, reason); } finally { reloadDisplayStates(); } }} />}
             {role && <Chip size="small" label={t(`role.${role}`)} sx={{ height: 18, fontSize: 10.5, fontWeight: 700, bgcolor: 'var(--panel)', color: 'var(--text-3)' }} />}
-            {prod.access !== 'project' && <Button size="small" variant={specOpen ? 'contained' : 'outlined'} onClick={() => setSpecOpen(!specOpen)} sx={{ textTransform: 'none', py: 0, minHeight: 22, fontSize: 11.5 }} data-testid="production-spec-button">{t('spec.show')}</Button>}
             <Box sx={{ minWidth: 0 }}><BilingualText value={prod.title} size={13} canConfirm={ctx.canEdit} die={die} config={config}
               tref={{ entity: 'production', entity_id: `${die}/${config}`, field: 'title' }} onChanged={ctx.reload} /></Box>
           </>
@@ -242,7 +241,6 @@ const ProductionPage: React.FC<{ die: string; config: string; onBack: () => void
 
       {prod && !loading && (
         <>
-          {prod.access !== 'project' && <MotorSpecTable die={die} config={config} open={specOpen} onClose={() => setSpecOpen(false)} />}
           {/* until the revision is acknowledged this stays on every tab (owner 2026-11-15: nobody read the drawing change) */}
           {toAck > 0 && canAckRole(ctx.role) && tab !== 'changes' && (
             <Alert severity="warning" sx={{ fontSize: 12.5, alignItems: 'center', mb: 1 }} data-testid="production-ack-banner"
@@ -298,6 +296,7 @@ const ProductionPage: React.FC<{ die: string; config: string; onBack: () => void
           {tab === 'documents' && <DocumentsPanel documents={plainDocuments(data.documents)} parts={data.parts} ctx={ctx} sections={data.process} link={link} onLinkChange={setLink} unackedFiles={unackedFiles(data.revisions, ctx.email)}
             toolingPartIds={toolingPartIds} onOpenStep={openStep} />}
           {tab === 'certification' && <CertificationPanel documents={data.documents} ctx={ctx} />}
+          {tab === 'specification' && <SpecificationTab die={die} config={config} />}
           {tab === 'checklist' && <ChecklistPanel ctx={ctx} documents={data.documents} />}
           {tab === 'tests' && <TestsPanel die={die} config={config} source={{ kind: 'production' }}
             onOpenDocument={(fileId, name) => { void downloadFile(die, config, fileId, name).catch((e) => setErr(String(e))); }}

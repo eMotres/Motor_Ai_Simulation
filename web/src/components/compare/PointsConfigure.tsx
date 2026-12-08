@@ -61,13 +61,17 @@ interface Props {
   view: MotorView;
   /** the duty the load made current (the mode switch opens on it when it has a stored point) */
   loadedDuty: string | null;
+  /** The view of ONE motor shown on its own, outside the Motors / project flow (the production's Specification tab, owner 2026-12-08):
+   *  no project focus, no project links or steps, and the stored maps come from `fetchField` (a route the page's own gate admits). */
+  standalone?: { fetchField: (die: string, config: string, duty: string, kind: FieldKind) => Promise<StoredField> };
 }
 
-const PointsConfigure: React.FC<Props> = ({ view, loadedDuty }) => {
+const PointsConfigure: React.FC<Props> = ({ view, loadedDuty, standalone }) => {
   const { t } = useTranslation('development');
   useTranslation('controller');                       // lazy-loads the Configure labels the tiles borrow
   const setActiveTab = useUIStore((s) => s.setActiveTab);
-  const focus = useProjectFocusStore((s) => s.focus);
+  const storeFocus = useProjectFocusStore((s) => s.focus);
+  const focus = standalone ? null : storeFocus;
   const { isAdmin, role } = useAuth();
   const staff = isAdmin || role === 'engineer';
   // the project's variants with their staff marks (recommended / report reviewed), keyed like the step variants
@@ -83,7 +87,7 @@ const PointsConfigure: React.FC<Props> = ({ view, loadedDuty }) => {
   const [backAnchor, setBackAnchor] = useState<HTMLElement | null>(null);
   useEffect(() => {
     setLinkedProjects([]);
-    if (focus) return;
+    if (focus || standalone) return;
     let cancelled = false;
     developmentApi.list()
       .then((list) => { if (!cancelled) setLinkedProjects(projectsOfMotor(list, view.die, view.config, (view as { canonical_die?: string }).canonical_die)); })
@@ -165,7 +169,7 @@ const PointsConfigure: React.FC<Props> = ({ view, loadedDuty }) => {
     setField({ key, value: null, error: '' });
     const request = focus && stepIndex >= 0
       ? developmentApi.motorField(focus.id, view.die, view.config, current.duty, activeKind, true)
-      : fetchMotorField(view.die, view.config, current.duty, activeKind);
+      : (standalone?.fetchField ?? fetchMotorField)(view.die, view.config, current.duty, activeKind);
     request
       .then((value) => { if (!cancelled) { cache.current.set(key, value); setField({ key, value, error: '' }); } })
       .catch((e) => { if (!cancelled) setField({ key, value: null, error: isNotComputed(e) ? '' : (e instanceof Error ? e.message : String(e)), missing: isNotComputed(e) }); });

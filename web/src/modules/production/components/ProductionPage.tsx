@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, Box, Button, Chip, CircularProgress, Typography } from '@mui/material';
+import { Alert, Box, Chip, CircularProgress, Typography } from '@mui/material';
 import BackToListButton from '../../../components/common/BackToListButton';
 import SubTabs from '../../../components/common/SubTabs';
 import { HeaderTabs } from '../../../components/common/PanelHeader';
@@ -15,6 +15,8 @@ import DiscussionPanel from './DiscussionPanel';
 import CertificationPanel from './CertificationPanel';
 import ChecklistPanel from './ChecklistPanel';
 import SpecificationTab from './SpecificationTab';
+import FactoryAckBanner from './FactoryAckBanner';
+import { factoryAckRole } from '../factoryAck';
 import DocumentsPanel from './DocumentsPanel';
 import Model3DTab, { type Model3DSelection } from './Model3DTab';
 import ProductionListPage from './ProductionListPage';
@@ -23,7 +25,7 @@ import ToolingFiles from './ToolingFiles';
 import { TimelineView } from './TimelineView';
 import TestsPanel from '../../tests/components/TestsPanel';
 import { downloadFile, fetchFileBlob, ProductionApiError, productionApi } from '../api';
-import { canAckRole, canEditRole, displayText, legacyTab, modelItemOf, modelSelectionOf, plainDocuments, productionRole, remarkCounts, unackedFiles, unackedRevisions, VIEWER_TABS, visibleProductionTabs } from '../helpers';
+import { canEditRole, displayText, legacyTab, modelItemOf, modelSelectionOf, plainDocuments, productionRole, remarkCounts, unackedFiles, unackedRevisions, VIEWER_TABS, visibleProductionTabs } from '../helpers';
 import { useAssistantPlace } from '../../../lib/assistantPlace';
 import { OPEN_PRODUCTION_EVENT, type OpenProductionDetail } from '../../../lib/openProduction';
 import { shortTitle } from '../../../lib/stripContext.ts';
@@ -198,7 +200,9 @@ const ProductionPage: React.FC<{ die: string; config: string; onBack: () => void
   const toolingPartIds = useMemo(() => data.toolingBom.map((r) => r.part_id), [data.toolingBom]);
   // the specification table is the motor's: an electronics production has none
   const visibleTabs = visibleProductionTabs(TABS, role, data.toolingBom.length, role === 'oem' && !!prod?.can_order_and_price).filter((id) => id !== 'specification' || prod?.product_type !== 'electronics');
-  const toAck = prod && canAckRole(ctx.role) ? unackedRevisions(data.revisions, email).length : 0;          // only who builds (factory, engineers, the owner) has anything to acknowledge
+  // only the FACTORY has anything to acknowledge here (owner 2026-12-08): the owner, the engineers and the admins publish the revisions themselves
+  const ackPending = prod && factoryAckRole(ctx.role) ? unackedRevisions(data.revisions, email) : [];
+  const toAck = ackPending.length;
 
   return (
     <Box>
@@ -242,11 +246,8 @@ const ProductionPage: React.FC<{ die: string; config: string; onBack: () => void
       {prod && !loading && (
         <>
           {/* until the revision is acknowledged this stays on every tab (owner 2026-11-15: nobody read the drawing change) */}
-          {toAck > 0 && canAckRole(ctx.role) && tab !== 'changes' && (
-            <Alert severity="warning" sx={{ fontSize: 12.5, alignItems: 'center', mb: 1 }} data-testid="production-ack-banner"
-              action={<Button size="small" color="inherit" sx={{ textTransform: 'none' }} onClick={() => setTab('changes')}>{t('changes.open')}</Button>}>
-              {t('changes.pageBanner', { count: toAck })}
-            </Alert>
+          {toAck > 0 && tab !== 'changes' && (
+            <FactoryAckBanner die={die} config={config} pending={ackPending} onOpenChanges={() => setTab('changes')} onDone={() => { void ctx.reload(); }} />
           )}
 
           {tab === 'bom' && (

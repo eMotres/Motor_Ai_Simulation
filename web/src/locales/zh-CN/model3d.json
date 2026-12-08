@@ -151,5 +151,5 @@
     "noLive": "没有当前模型；打开“显示已归档”即可恢复。"
   },
   "meshDomains": {"title": "网格区域", "air": "空气", "stator": "定子", "winding": "绕组", "airGap": "气隙", "magnetN": "磁钢 N", "rotor": "转子", "shaft": "轴", "motionBand": "运动带", "outerAir": "外部空气", "magnetS": "磁钢 S", "other": "其他"},
-  "static3d": {"title": "部件", "coils": "导体", "endTurns": "端部绕组带", "arrows": "磁化方向", "arrowsReversed": "磁化方向（反向副本）", "vectors": "B 矢量", "grid": "网格"}
+  "static3d": {"title": "部件", "coils": "导体", "endTurns": "端部绕组带", "arrows": "磁化方向", "arrowsReversed": "磁化方向（反向副本）", "vectors": "B 矢量", "grid": "网格", "stator": "定子铁芯", "winding": "绕组", "rotor": "转子铁芯", "magnets": "磁钢", "magnet": "磁钢 {n} {pole}", "shaft": "轴", "air": "空气"}
 }

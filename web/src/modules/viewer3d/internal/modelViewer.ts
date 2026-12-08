@@ -425,13 +425,17 @@ export class ModelViewer {
   fit(): void {
     this.pristine = true; this.fitW = Math.max(1, this.host.clientWidth); this.fitH = Math.max(1, this.host.clientHeight);
     const visible = new Box3();
+    const framed = new Box3();                 // the same without the parts that are not framed (the air round a machine, a grid)
     this.root?.updateMatrixWorld(true);
     this.root?.traverse((o) => {
       const m = o as Mesh;
       if (!m.isMesh) return;
-      for (let n: Object3D | null = m; n; n = n.parent) if (!n.visible) return;
+      let skipped = false;
+      for (let n: Object3D | null = m; n; n = n.parent) { if (!n.visible) return; if (n.userData.noFit) skipped = true; }
       visible.expandByObject(m);
+      if (!skipped) framed.expandByObject(m);
     });
+    if (!framed.isEmpty()) visible.copy(framed);
     const b = visible.isEmpty() ? new Box3(new Vector3(...this.box.min), new Vector3(...this.box.max)) : visible;
     const c = b.getCenter(new Vector3());
     const halfW = Math.max(1, (b.max.x - b.min.x) / 2);

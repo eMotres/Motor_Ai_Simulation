@@ -121,7 +121,26 @@ export function askTake(die: string, config: string): Promise<boolean> {
 export interface TakeReport {
   class: 'design' | 'recompute'; hash: string; approved: boolean; needs_approval: boolean; older_sheet_after_save: boolean;
   lines: string[]; violations: { file: string; code: string }[];
+  results?: TakeResultRow[]; approval?: { by: string; at: string; hash: string } | null;
 }
+
+/** One stored duty result that this take changed: the headline numbers before and after (dotted names say which block). */
+export interface TakeResultRow { config: string; duty: string; kind: string; status: string; before: Record<string, number>; after: Record<string, number> }
+
+/** The numbers an approver reads, in order: efficiency, shaft torque, loss, V line peak, ripple, J. */
+export const APPROVER_NUMBERS: { id: string; words: string[] }[] = [
+  { id: 'efficiency', words: ['efficiency'] }, { id: 'shaft', words: ['shaft'] }, { id: 'loss', words: ['total_loss', 'loss'] },
+  { id: 'vline', words: ['v_line_peak'] }, { id: 'ripple', words: ['ripple'] }, { id: 'j', words: ['current_dens', 'j_rms', 'j_max', 'j_phase'] },
+];
+
+/** The first key of a headline block that carries one of the words (case-insensitive), or ''. */
+export function headlineKey(block: Record<string, number> | undefined, words: string[]): string {
+  return Object.keys(block ?? {}).find((k) => words.some((w) => k.toLowerCase().includes(w))) ?? '';
+}
+
+/** Whether an account may approve: the list endpoint says so (`can_manage`), never a guess from the name. */
+export const canApproveTake = (view: { can_manage?: boolean } | null | undefined, rep: Pick<TakeReport, 'needs_approval' | 'approved'> | null | undefined): boolean =>
+  !!view?.can_manage && !!rep && rep.needs_approval && !rep.approved;
 
 async function takeCall<T>(path: string, init?: RequestInit): Promise<T> {
   const r = await fetch(`${API}${path}`, init);

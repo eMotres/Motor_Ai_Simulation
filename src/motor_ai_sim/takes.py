@@ -79,6 +79,9 @@ def of_holder(email: str) -> list[dict]:
 def view(t: dict) -> dict:
     """A take as the routes show it (age and the idle reminder flag included)."""
     out = {k: t.get(k) for k in ("id", "die", "config", "scope", "holder", "label", "purpose", "taken_at", "status", "loaded", "rename")}
+    ap = t.get("approval")
+    if isinstance(ap, dict) and ap.get("by"):                    # who approved and when; the hash stays in the report (it says whether the approval still holds)
+        out["approval"] = {"by": ap.get("by"), "at": ap.get("at")}
     try:
         age = (datetime.datetime.now(datetime.timezone.utc) - datetime.datetime.strptime(t["taken_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc))
         out["age_hours"] = round(age.total_seconds() / 3600.0, 1)

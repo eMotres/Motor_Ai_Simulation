@@ -1118,7 +1118,11 @@
     "nothingChanged": "尚无更改。",
     "olderSheet": "保存将更改硅钢片:该定子的其他所有结果在重新计算前都会标记为“旧硅钢片”。",
     "approve": "批准",
-    "save": "保存到电机"
+    "save": "保存到电机",
+    "approvedBy": "{who} 于 {at} 批准",
+    "num": {"efficiency": "效率", "shaft": "轴转矩", "loss": "损耗", "vline": "线电压峰值", "ripple": "脉动", "j": "电流密度 J"},
+    "resultCol": "结果",
+    "approveFailed": "批准失败"
   },
   "notRecorded": {
     "take_required": "结果未保存:请先领用该电机",

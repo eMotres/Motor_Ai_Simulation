@@ -29,17 +29,17 @@ test('every host of the viewer passes one of the two toolbar specs; none draws a
     for (const at of [...src.matchAll(/<UnifiedViewer\b/g)].map((x) => x.index)) {
       const m = /toolbarSpec=(?:"([^"]*)"|\{)/.exec(src.slice(at, at + 2500));
       assert.ok(m, `${f}: UnifiedViewer without toolbarSpec`);
-      if (m[1] !== undefined) assert.ok(['full', 'simplified', 'plane'].includes(m[1]), `${f}: toolbarSpec "${m[1]}"`);
+      if (m[1] !== undefined) assert.ok(['full', 'simplified', 'field'].includes(m[1]), `${f}: toolbarSpec "${m[1]}"`);
     }
     assert.doesNotMatch(src, /<\w*ViewerToolbar\b|<ToggleButtonGroup[^>]*projection/i, `${f}: its own viewer toolbar`);
   }
 });
 
-test('a flat scene gets the same row without the controls that need a third dimension', () => {
-  const plane = controlsFor('plane');
-  assert.deepEqual(plane, [...controlsFor('simplified'), 'tree']);
-  for (const gone of ['section', 'explode', 'measure']) assert.ok(!plane.includes(gone), gone);
-  assert.deepEqual(controlsFor('full').filter((c) => plane.includes(c)), plane);          // never a control of its own: a subset of the full row, in its order
+test('a mesh or field scene gets the same row without section, exploded view and measure', () => {
+  const field = controlsFor('field');
+  assert.deepEqual(field, [...controlsFor('simplified'), 'tree']);
+  for (const gone of ['section', 'explode', 'measure']) assert.ok(!field.includes(gone), gone);
+  assert.deepEqual(controlsFor('full').filter((c) => field.includes(c)), field);          // never a control of its own: a subset of the full row, in its order
 });
 
 test('one viewer renders one navigation cube: the viewer draws its own and no host adds the old overlay cube', async () => {
@@ -52,7 +52,7 @@ test('one viewer renders one navigation cube: the viewer draws its own and no ho
   const walk = (d) => { for (const n of readdirSync(d)) { const p = join(d, n); if (statSync(p).isDirectory()) { if (n !== '__tests__' && n !== 'tests') walk(p); } else if (p.endsWith('.tsx')) files.push(p); } };
   walk(root);
   // a file that mounts the shared viewer, directly or through the mesh view, must not mount the old overlay cube beside it
-  const hosts = files.filter((f) => /<(UnifiedViewer|FemMeshView)\b/.test(readFileSync(f, 'utf8')) || /MeshPanel\.tsx$/.test(f));
+  const hosts = files.filter((f) => /<(UnifiedViewer|FemMeshView|Static3DView)\b/.test(readFileSync(f, 'utf8')) || /(MeshPanel|Static3DPanel)\.tsx$/.test(f));
   assert.ok(hosts.length >= 8);
   for (const f of hosts) assert.doesNotMatch(readFileSync(f, 'utf8'), /<Viewcube\b/, `${f} mounts a second cube`);
 });

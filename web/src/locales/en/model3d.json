@@ -150,5 +150,6 @@
     "noLinkedMotor": "No motor is linked to this project yet.",
     "noLive": "No current model; switch on Show archived to restore one."
   },
-  "meshDomains": {"title": "Mesh domains", "air": "Air", "stator": "Stator", "winding": "Winding", "airGap": "Air gap", "magnetN": "Magnet N", "rotor": "Rotor", "shaft": "Shaft", "motionBand": "Motion band", "outerAir": "Outer air", "magnetS": "Magnet S", "other": "Other"}
+  "meshDomains": {"title": "Mesh domains", "air": "Air", "stator": "Stator", "winding": "Winding", "airGap": "Air gap", "magnetN": "Magnet N", "rotor": "Rotor", "shaft": "Shaft", "motionBand": "Motion band", "outerAir": "Outer air", "magnetS": "Magnet S", "other": "Other"},
+  "static3d": {"title": "Parts", "coils": "Conductors", "endTurns": "End-turn band", "arrows": "Magnetisation", "arrowsReversed": "Magnetisation (reversed copies)", "vectors": "B vectors", "grid": "Grid"}
 }

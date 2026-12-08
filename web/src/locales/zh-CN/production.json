@@ -1346,5 +1346,19 @@
     "markNone": "{number} 为 {order},BOM 暂无价格",
     "apply": "应用",
     "others": "更早的订单:{list}"
+  },
+  "spec": {
+    "title": "规格",
+    "download": "下载表格",
+    "openConfigure": "在 Configure 中打开",
+    "hide": "收起",
+    "show": "规格",
+    "olderBuild": "旧版本",
+    "olderBuildTip": "基于该电机的旧版本计算：表格取自已存结果，重新计算该工况即可更新。",
+    "lowSteps": "{n} 步",
+    "lowStepsTip": "每个电气周期少于 {n} 步：不是最终工况。",
+    "stepsUnknown": "步数未知",
+    "noDuty": "无已存工况",
+    "activeMassOnly": "仅含有效部件：该电机的整机质量未知。"
   }
 }

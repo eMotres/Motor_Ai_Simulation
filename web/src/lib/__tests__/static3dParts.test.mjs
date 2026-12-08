@@ -62,3 +62,18 @@ test('switches: wireframe, vectors and grid become parts or styles, and the tree
   const rows = static3dTree(parts, (k) => `<${k}>`);
   assert.deepEqual(rows.map((r) => r.label), ['stator', 'magnet_1', 'air', '<vectors>', '<grid>']);
 });
+
+test('Fields with no solve draws the geometry: solids and conductors, no field colours', () => {
+  const ring = (r) => Array.from({ length: 12 }, (_, i) => [r * Math.cos((i / 12) * 2 * Math.PI), r * Math.sin((i / 12) * 2 * Math.PI)]);
+  const geom = {
+    regions: [{ name: 'stator', kind: 'iron', polarity: null, centroid_mm: null, M_dir_deg: null, parts: [{ outer: ring(30), holes: [ring(20)] }] },
+      { name: 'magnet_0', kind: 'magnet', polarity: 1, centroid_mm: [22, 0], M_dir_deg: 90, parts: [{ outer: ring(3).map(([x, y]) => [x + 22, y]), holes: [] }] }],
+    coils: { sides: [{ index: 0, parts: [{ outer: ring(2).map(([x, y]) => [x + 25, y]), holes: [] }] }], end_turn_band_mm: 2 },
+    extrusion: { z_lo_mm: -6, z_hi_mm: 6, modelled_z_lo_mm: 0, modelled_z_hi_mm: 6 },
+    machine: { stator_od_mm: 60, rotor_od_mm: 40, stator_bore_mm: 41 },
+  };
+  const parts = static3dParts({ ...base, geom, surface: null, scale: null, showCoils: true, showMagnetArrows: true });
+  assert.deepEqual(parts.map((p) => p.key), ['region:stator', 'region:magnet_0', 'coils', 'arrows']);
+  assert.ok(parts.every((p) => p.vertices.length > 0 && !p.vertexColours && !p.band));
+  assert.equal(parts.find((p) => p.key === 'coils').opacity, 0.95);                 // no mesh on screen: the copper is opaque as in the geometry view
+});

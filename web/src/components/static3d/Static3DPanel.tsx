@@ -158,6 +158,10 @@ const Static3DPanel: React.FC = () => {
     if (panel === 'geometry' && !geom) loadGeometry();
     if (panel === 'mesh') loadMesh();
     if (panel === 'fields') loadField();
+    // Fields with no solve yet shows the machine's geometry (the view has nothing else to draw), and the conductors and magnet arrows travel beside a
+    // field too: the geometry is needed here even when the Geometry panel was never opened.  Not through `begin()`: that would make the field's
+    // own answer look stale.
+    if (panel !== 'geometry' && !geom) fetchGeometry(PRESET, MATERIALS).then(setGeom).catch(() => undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [panel, fidelity, cutZ, cutTheta, showAir, nonlinear, quantity, showVectors]);
 

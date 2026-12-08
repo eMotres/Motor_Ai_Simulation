@@ -14,6 +14,7 @@ import ChangesPanel from './ChangesPanel';
 import DiscussionPanel from './DiscussionPanel';
 import CertificationPanel from './CertificationPanel';
 import ChecklistPanel from './ChecklistPanel';
+import MotorSpecTable, { useSpecOpen } from './MotorSpecTable';
 import DocumentsPanel from './DocumentsPanel';
 import Model3DTab, { type Model3DSelection } from './Model3DTab';
 import ProductionListPage from './ProductionListPage';
@@ -105,6 +106,7 @@ const ProductionPage: React.FC<{ die: string; config: string; onBack: () => void
     return k && (TABS as readonly string[]).includes(k) ? (k as TabId) : 'bom';
   });
   const setTab = (v: TabId) => { setTabState(v); writeStore(TAB_KEY(die, config), v); };
+  const [specOpen, setSpecOpen] = useSpecOpen(die, config);                            // the Specification table above the tabs (owner 2026-12-08)
   // The selected assembly step: from the link (/production/<die>/<config>/assembly?item=<step id>), a click on a step chip in Documents,
   // or a click on the graph.  While the Assembly tab shows one, the address bar carries its link, so a reload and a copy both keep it.
   const [stepSel, setStepSel] = useState<string | null>(() => (!linkProp && initialTab === 'assembly' && itemId ? itemId : null));
@@ -209,6 +211,7 @@ const ProductionPage: React.FC<{ die: string; config: string; onBack: () => void
             {displayStates && <DisplayStateMenu rec={displayStates.productions[productionStateKey(die, config)]}
               onChange={async (next, reason) => { try { await displayStateApi.set({ kind: 'production', die, config }, next, reason); } finally { reloadDisplayStates(); } }} />}
             {role && <Chip size="small" label={t(`role.${role}`)} sx={{ height: 18, fontSize: 10.5, fontWeight: 700, bgcolor: 'var(--panel)', color: 'var(--text-3)' }} />}
+            {prod.access !== 'project' && <Button size="small" variant={specOpen ? 'contained' : 'outlined'} onClick={() => setSpecOpen(!specOpen)} sx={{ textTransform: 'none', py: 0, minHeight: 22, fontSize: 11.5 }} data-testid="production-spec-button">{t('spec.show')}</Button>}
             <Box sx={{ minWidth: 0 }}><BilingualText value={prod.title} size={13} canConfirm={ctx.canEdit} die={die} config={config}
               tref={{ entity: 'production', entity_id: `${die}/${config}`, field: 'title' }} onChanged={ctx.reload} /></Box>
           </>
@@ -239,6 +242,7 @@ const ProductionPage: React.FC<{ die: string; config: string; onBack: () => void
 
       {prod && !loading && (
         <>
+          {prod.access !== 'project' && <MotorSpecTable die={die} config={config} open={specOpen} onClose={() => setSpecOpen(false)} />}
           {/* until the revision is acknowledged this stays on every tab (owner 2026-11-15: nobody read the drawing change) */}
           {toAck > 0 && canAckRole(ctx.role) && tab !== 'changes' && (
             <Alert severity="warning" sx={{ fontSize: 12.5, alignItems: 'center', mb: 1 }} data-testid="production-ack-banner"

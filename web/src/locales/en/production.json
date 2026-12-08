@@ -1346,5 +1346,19 @@
     "markNone": "{number} has {order}, BOM has no price",
     "apply": "Apply",
     "others": "Older orders: {list}"
+  },
+  "spec": {
+    "title": "Specification",
+    "download": "Download table",
+    "openConfigure": "Open in Configure",
+    "hide": "Hide",
+    "show": "Specification",
+    "olderBuild": "Older build",
+    "olderBuildTip": "Computed on an older build of this motor: the table follows the stored results, run the duty again to refresh it.",
+    "lowSteps": "{n} steps",
+    "lowStepsTip": "Solved below {n} steps per electrical period: not a final point.",
+    "stepsUnknown": "Steps unknown",
+    "noDuty": "No stored duty",
+    "activeMassOnly": "Active parts only: the full motor mass is not known for this motor."
   }
 }

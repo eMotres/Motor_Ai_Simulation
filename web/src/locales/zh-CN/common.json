@@ -1135,5 +1135,6 @@
     "save": "保存",
     "cancel": "取消",
     "menu": "修改姓名"
-  }
+  },
+  "contextFollow": { "moved": "{from} 已重命名为 {to}，当前打开的电机已跟随。", "gone": "{from} 已不在目录中，当前未选择电机。" }
 }

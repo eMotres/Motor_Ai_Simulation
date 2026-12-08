@@ -2970,6 +2970,20 @@ def tree(response: Response, authorization: str = Header(default=None)):
                            full_construction=may_see_full_construction(authorization))
 
 
+@router.get("/config_successor")
+def config_successor(die: str, config: str, authorization: str = Header(default=None)):
+    """Where a configuration went after a finished rename / move (``{"to": {"die", "config"}}``, ``{"to": null}`` when nothing names it).
+
+    A browser that remembers a configuration (the last motor, the applied context, the operating context) asks this when the tree no longer
+    lists it, so it follows the rename instead of showing a motor that is gone.  Names only; the caller's own tree decides what it may open."""
+    catalog_access(authorization)
+    _segment_or_422(die, "die")
+    _segment_or_422(config, "configuration")
+    from motor_ai_sim import config_move as _cm
+    from motor_ai_sim.workspace import root as _ws_root
+    return {"to": _cm.successor([_dies_dir().parent, Path(str(_ws_root()))], die, config)}
+
+
 @router.get("/thumbs")
 def tree_thumbs(authorization: str = Header(default=None), if_none_match: str = Header(default=None)):
     """The cross-section drawings of the dies the tree lists for THIS caller: ``{"thumbs": {die: svg}}``.

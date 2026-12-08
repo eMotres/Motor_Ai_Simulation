@@ -1261,3 +1261,36 @@ def _write_manifest(ctx: Ctx, *, status: str, error: Optional[str] = None) -> No
         }, indent=1, ensure_ascii=False, default=str), encoding="utf-8")
     except OSError:
         log.warning("config move: manifest not written to %s", ctx.backup_dir, exc_info=True)
+
+
+def successor(roots: List[Path], die: str, cfg: str, *, max_hops: int = 8) -> Optional[Dict[str, str]]:
+    """Where a configuration went when it was RENAMED or MOVED (the manifests under ``<root>/.config_moves/``), following a chain of such moves
+    (L155 -> L150 -> L151); ``None`` when no finished move names it.  A copy leaves the original in place, so it is never a successor.  Read-only."""
+    moves: Dict[str, tuple] = {}
+    for root in roots:
+        base = Path(root) / ".config_moves"
+        try:
+            folders = sorted(p for p in base.iterdir() if p.is_dir())
+        except OSError:
+            continue
+        for folder in folders:
+            try:
+                m = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if not isinstance(m, dict) or m.get("status") != "done" or m.get("mode") not in ("rename", "move"):
+                continue
+            src, dst = str(m.get("from") or ""), str(m.get("to") or "")
+            if "/" in src and "/" in dst:
+                moves[src.casefold()] = (folder.name, dst)        # the folder name starts with the stamp: the later move of one key wins
+    key, seen = f"{die}/{cfg}", set()
+    out: Optional[Dict[str, str]] = None
+    for _ in range(max_hops):
+        hit = moves.get(key.casefold())
+        if not hit or key.casefold() in seen:
+            break
+        seen.add(key.casefold())
+        key = hit[1]
+        d, _sep, c = key.partition("/")
+        out = {"die": d, "config": c}
+    return out

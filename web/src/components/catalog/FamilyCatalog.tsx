@@ -60,6 +60,7 @@ import ApplicationEditor from '../admin/ApplicationEditor';
 import { cleanApplications, diesOfDiameter, filterDiesByApplication, type ApplicationFilter } from '../../lib/applications';
 import { getFamilyLoad, subscribeFamilyLoad } from '../../lib/familyLoad';
 import { useLastMotorState } from '../../lib/lastMotor';
+import { announceContextNotices, followRenamedContexts } from '../../lib/contextFollow';
 import { isConfigHighlighted, isConfigRecommended, isDieHighlighted } from '../../modules/development/projectFocus';
 import { useProjectHighlightStore } from '../../stores/projectHighlightStore';
 import type { DutyClassInfo } from '../../lib/dutyClass';
@@ -348,6 +349,7 @@ const FamilyCatalog: React.FC<{
     try {
       const t = await fetchFamilyTree({ fresh });
       setDies((t.dies as Die[]) || []);
+      void followRenamedContexts((t.dies as Die[]) || []).then(announceContextNotices);
       void fetchDieThumbs().then(setThumbs);
       // The server's can_write = "may write a copy into MY workspace" (true for every
       // registered account); the UI's = may write the SHARED config (admin / local dev).

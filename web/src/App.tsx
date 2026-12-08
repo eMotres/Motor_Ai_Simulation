@@ -69,6 +69,7 @@ import { resolveSchemasRoute } from './lib/schemasRoute';
 import { isGearsRoute } from './lib/gearsRoute';
 import { isFlightRoute } from './lib/flightRoute';
 import RefusedNotice from './components/common/RefusedNotice';
+import ContextFollowNotice from './components/common/ContextFollowNotice';
 import NotRecordedNotice from './components/common/NotRecordedNotice';
 import { hasOwnConfigureChoice } from './components/compare/configureChoice';
 import { consumeOpenInConfigure } from './lib/landingMotors';
@@ -923,6 +924,7 @@ function App() {
       </Box>
       {/* Floating help/feedback — available to every user, on every tab */}
       <RefusedNotice />
+      <ContextFollowNotice />
       <NotRecordedNotice />
       <SupportWidget />
       {/* Consent bar + GA4 (lib/analytics.ts): loads only after mount, idle and Accept; never for China */}

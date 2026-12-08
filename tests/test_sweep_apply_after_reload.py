@@ -152,16 +152,14 @@ def test_the_panel_does_not_switch_apply_off_while_a_sweep_runs():
     assert "disabled={applying}" in button and "running" not in button
 
 
-def test_a_locked_configuration_sends_the_point_to_a_new_die_not_to_silence():
-    """Owner 2026-10-30: PUT /api/geometry answered 423 (locked die) twice and
-    Apply 'did nothing'.  The panel now plans the refusal (new die / blocked with
-    the reason) and keeps the point through save_as_new_die."""
+def test_a_locked_configuration_applies_the_point_as_a_draft_and_makes_no_die():
+    """Owner 2026-10-30: PUT /api/geometry answered 423 (locked die) twice and Apply 'did nothing'.  The panel plans the refusal (draft /
+    blocked with the reason) and says so.  Owner 2026-12-08: it never makes a die by itself - an archived "<die> vadim" copy came back after
+    such an Apply; "Save as new die" in the header strip (which asks for a name) is the way to keep the point."""
     src = PANEL.read_text(encoding="utf-8")
     body = src.split("const applyPoint = async", 1)[1].split("// kU converts", 1)[0]
     assert "planLockedApply(" in body and "releaseFamilyContext(" in body
-    assert "/api/family/save_as_new_die" in body
-    # the point is written BEFORE the new die is minted from the machine on screen
-    assert body.index("updateGeometryViaApi(p.overrides)") < body.index("/api/family/save_as_new_die")
+    assert "save_as_new_die" not in body and "draftNotice(" in body
     assert body.index("/api/optimization/scan/apply_point") < body.index("updateGeometryViaApi")
     # a refusal is shown with its reason, never swallowed
     assert "if (plan.kind === 'blocked') throw new Error(plan.text)" in body

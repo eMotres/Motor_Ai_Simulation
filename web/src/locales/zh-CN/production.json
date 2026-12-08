@@ -54,7 +54,8 @@
     "tests": "测试",
     "certification": "认证",
     "checklist": "检查清单",
-    "orders": "订单"
+    "orders": "订单",
+    "specification": "规格"
   },
   "checklist": {
     "tip": "量产检查清单由本生产模块自动生成：装配工序、工艺要求与测试限值、零件、未决讨论和缺失的认证证据。此处只保存各项的状态和证据；要求变更的条目会回到“待确认”。",
@@ -1348,17 +1349,10 @@
     "others": "更早的订单:{list}"
   },
   "spec": {
-    "title": "规格",
     "download": "下载表格",
-    "openConfigure": "在 Configure 中打开",
-    "hide": "收起",
-    "show": "规格",
-    "olderBuild": "旧版本",
-    "olderBuildTip": "基于该电机的旧版本计算：表格取自已存结果，重新计算该工况即可更新。",
-    "lowSteps": "{n} 步",
-    "lowStepsTip": "每个电气周期少于 {n} 步：不是最终工况。",
-    "stepsUnknown": "步数未知",
-    "noDuty": "无已存工况",
-    "activeMassOnly": "仅含有效部件：该电机的整机质量未知。"
+    "viewConfigure": "与 Configure 相同",
+    "viewTable": "表格",
+    "viewTip": "与 Configure 相同：该电机的已存工况点，只读。表格：工厂规格表，由同一批已存结果生成。",
+    "noPoints": "该电机还没有已存工况点。"
   }
 }

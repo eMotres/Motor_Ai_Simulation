@@ -1,13 +1,13 @@
 """THE MOTOR SPECIFICATION TABLE of a production (owner 2026-12-08: the factory asked for "a motor specification table").
 
 Generated from the catalog motor the production is linked to (``die`` / ``config``), never typed and never uploaded:
-three blocks - the PEAK point, the continuous (rated) point and the motor data - read from the stored duties and the
+one vertical table in the factory's own layout - the Peak point, the Optimal (continuous, rated) point and the motor data - read from the stored duties and the
 configuration, the same numbers the datasheet carries.  No prices.  Every label is English with its Chinese mirror, so the
 page and the Excel export read in either language.
 
 Which duty is which (no duty is invented):
 
-* ``rated``: a continuous duty - the duty named ``rated...`` unless its stored coupled record says short-time and the
+* ``optimal`` (the rated duty): a continuous duty - the duty named ``rated...`` unless its stored coupled record says short-time and the
   configuration has a continuous one (``duty_class.prefer_continuous``); else the first duty named ``continuous`` /
   ``nominal`` / ``optimal``; else the first duty the coupled record classifies as continuous.  None otherwise.
 * ``peak``: the duty named ``peak...`` (the first one); else None.
@@ -23,31 +23,31 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 FINAL_MIN_STEPS = 96
 
-#: key -> (English, Chinese, unit, decimals)
+#: key -> (English, Chinese, unit, decimals).  The wording and the order are the factory's own sheet (owner 2026-12-08); the unit is part of the label.
 LABELS: Dict[str, Tuple[str, str, str, int]] = {
-    "power_W": ("Power", "功率", "W", 0),
-    "torque_Nm": ("Torque", "扭矩", "N·m", 2),
-    "speed_rpm": ("Speed", "转速", "rpm", 0),
-    "efficiency_pct": ("Efficiency", "效率", "%", 1),
-    "v_min_V": ("Minimal battery voltage", "最低电池电压", "V", 1),
-    "i_phase_A": ("Phase current rms", "相电流（有效值）", "A", 1),
-    "power_per_mass_kW_kg": ("Power per mass", "功率质量比", "kW/kg", 2),
-    "torque_per_mass_Nm_kg": ("Torque per mass", "扭矩质量比", "N·m/kg", 2),
-    "loss_W": ("Losses", "损耗", "W", 1),
-    "j_A_mm2": ("Phase current density", "相电流密度", "A_rms/mm²", 1),
-    "active_mass_kg": ("Active material mass", "有效材料质量", "kg", 3),
-    "max_speed_rpm": ("Max speed", "最高转速", "rpm", 0),
-    "stack_mm": ("Lamination (stack) length", "叠片（铁芯）长度", "mm", 1),
-    "poles": ("Poles", "极数", "", 0),
-    "slots": ("Slots", "槽数", "", 0),
+    "power_W": ("Power (W)", "功率 (W)", "W", 0),
+    "torque_Nm": ("Torque (Nm)", "扭矩 (Nm)", "Nm", 2),
+    "speed_rpm": ("Rotation speed (rpm)", "转速 (rpm)", "rpm", 0),
+    "efficiency_pct": ("Efficiency (%)", "效率 (%)", "%", 1),
+    "v_min_V": ("Minimal Battery Voltage (V)", "最低电池电压 (V)", "V", 1),
+    "i_phase_A": ("Phase Current RMS (A)", "相电流有效值 (A)", "A", 1),
+    "power_per_mass_kW_kg": ("Power per mass (kW/kg)", "功率质量比 (kW/kg)", "kW/kg", 2),
+    "torque_per_mass_Nm_kg": ("Torque per mass (Nm/kg)", "扭矩质量比 (Nm/kg)", "Nm/kg", 2),
+    "loss_W": ("Losses (W)", "损耗 (W)", "W", 1),
+    "j_A_mm2": ("Phase current density (Arms/mm^2)", "相电流密度 (Arms/mm^2)", "Arms/mm^2", 1),
+    "active_mass_kg": ("Motor Active material Mass (kg)", "电机有效材料质量 (kg)", "kg", 3),
+    "max_speed_rpm": ("Max Rotation Speed (rpm)", "最高转速 (rpm)", "rpm", 0),
+    "stack_mm": ("Lamination length (mm)", "叠片长度 (mm)", "mm", 1),
+    "poles": ("Number of poles", "极数", "", 0),
+    "slots": ("Number of slots", "槽数", "", 0),
     "cooling": ("Cooling system", "冷却方式", "", 0),
     "turns": ("Wire turns", "绕组匝数", "", 0),
-    "wires_parallel": ("Wires in parallel", "并联线数", "", 0),
-    "wire_height_mm": ("Wire height", "线高", "mm", 3),
-    "wire_width_mm": ("Wire width", "线宽", "mm", 3),
-    "phase_section_mm2": ("Phase cross-section", "相截面积", "mm²", 2),
-    "ripple_pct": ("Torque ripple (continuous)", "转矩脉动（连续工况）", "%", 1),
-    "kv_rpm_V": ("Kv", "转速常数 Kv", "rpm/V", 1),
+    "wires_parallel": ("Wire in parallel", "并绕线数", "", 0),
+    "wire_height_mm": ("Wire height (mm)", "线高 (mm)", "mm", 3),
+    "wire_width_mm": ("Wire width (mm)", "线宽 (mm)", "mm", 3),
+    "phase_section_mm2": ("Phase cross section (mm^2)", "相截面积 (mm^2)", "mm^2", 2),
+    "ripple_pct": ("Torque Pulsation (Continuous) (%)", "转矩脉动（连续工况）(%)", "%", 1),
+    "kv_rpm_V": ("Motor velocity constant KV (rpm/V)", "电机转速常数 KV (rpm/V)", "rpm/V", 1),
 }
 
 DUTY_KEYS = ("power_W", "torque_Nm", "speed_rpm", "efficiency_pct", "v_min_V", "i_phase_A", "power_per_mass_kW_kg",
@@ -55,11 +55,9 @@ DUTY_KEYS = ("power_W", "torque_Nm", "speed_rpm", "efficiency_pct", "v_min_V", "
 DATA_KEYS = ("active_mass_kg", "max_speed_rpm", "stack_mm", "poles", "slots", "cooling", "turns", "wires_parallel",
              "wire_height_mm", "wire_width_mm", "phase_section_mm2", "ripple_pct", "kv_rpm_V")
 
-BLOCKS = {
-    "peak": ("PEAK point", "峰值工况"),
-    "rated": ("Continuous (rated) point", "连续（额定）工况"),
-    "data": ("Motor data", "电机数据"),
-}
+#: the sections of the sheet; the motor data has no title
+SECTION_TITLES = {"peak": ("Peak", "峰值"), "optimal": ("Optimal", "最优")}
+MOTOR_LABEL = ("Motor", "电机")
 
 #: words a text value may carry (``status`` of a row) -> (English, Chinese)
 STATUS_WORDS = {
@@ -246,7 +244,38 @@ def build_table(*, die: str, config: str, die_doc: Mapping[str, Any], cfg_doc: M
         _row("ripple_pct", _f(rip.get("value"))),
         _row("kv_rpm_V", kv),
     ]
-    return {"die": die, "config": config, "per_mass_basis": per_mass_basis,
-            "blocks": {"peak": block(peak), "rated": block(rated), "data": {"rows": data_rows}},
-            "block_titles": {k: {"en": v[0], "zh": v[1]} for k, v in BLOCKS.items()},
-            "min_steps": FINAL_MIN_STEPS}
+    sections = [
+        {"id": "peak", "title": dict(zip(("en", "zh"), SECTION_TITLES["peak"])), "rows": block(peak)["rows"]},
+        {"id": "optimal", "title": dict(zip(("en", "zh"), SECTION_TITLES["optimal"])), "rows": block(rated)["rows"]},
+        {"id": "data", "title": None, "rows": data_rows},
+    ]
+    duties = {"peak": block(peak)["duty"], "optimal": block(rated)["duty"]}
+    return {"die": die, "config": config, "per_mass_basis": per_mass_basis, "sections": sections, "duties": duties,
+            "motor_label": dict(zip(("en", "zh"), MOTOR_LABEL)), "min_steps": FINAL_MIN_STEPS}
+
+
+def build_notes(table: Mapping[str, Any]) -> List[Dict[str, str]]:
+    """The notes that go under the table (English and Chinese): a missing duty, a duty on an older build, a duty solved below the
+    final step count, per-mass figures on the active mass.  Empty when there is nothing to say."""
+    out: List[Dict[str, str]] = []
+    for sec in ("peak", "optimal"):
+        en_name, zh_name = SECTION_TITLES[sec]
+        duty = (table.get("duties") or {}).get(sec)
+        if not duty:
+            out.append({"en": "%s: no stored duty of this kind." % en_name, "zh": "%s：没有此类已存工况。" % zh_name})
+            continue
+        if duty.get("older_build"):
+            out.append({"en": "%s (duty %s): computed on an older build of this motor." % (en_name, duty["name"]),
+                        "zh": "%s（工况 %s）：基于该电机的旧版本计算。" % (zh_name, duty["name"])})
+        if duty.get("low_steps"):
+            n = duty.get("steps_per_period")
+            minimum = table.get("min_steps") or FINAL_MIN_STEPS
+            out.append({
+                "en": "%s (duty %s): solved at %s steps per electrical period; a final point needs %d or more." % (
+                    en_name, duty["name"], n if n else "an unknown number of", minimum),
+                "zh": "%s（工况 %s）：每个电气周期 %s 步；最终工况需要 %d 步或以上。" % (
+                    zh_name, duty["name"], n if n else "未知", minimum)})
+    if table.get("per_mass_basis") == "active":
+        out.append({"en": "Power per mass and Torque per mass use the active mass: the full motor mass is not known for this motor.",
+                    "zh": "功率质量比和扭矩质量比按有效部件质量计算：该电机的整机质量未知。"})
+    return out

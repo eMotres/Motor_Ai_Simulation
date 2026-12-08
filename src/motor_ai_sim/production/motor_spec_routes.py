@@ -48,30 +48,56 @@ def _table(die: str, config: str, production: dict) -> Dict[str, Any]:
         table["designation"] = motor_designation.for_motor(die, config).get("designation") or ""
     except Exception:                                           # noqa: BLE001
         table["designation"] = ""
+    table["notes"] = motor_spec.build_notes(table)
     table["revision"] = str((production or {}).get("current_revision") or "1.0")
     table["generated_at"] = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
     return table
 
 
-def _configure_open(request: Request, die: str, config: str) -> bool:
-    """May this account open the catalog motor in Configure?  The catalog's own rule (a grant, a published die or a public configuration): a production
-    membership gives no catalog access, so the factory's account may not."""
+def _catalog_motor(die: str, config: str):
+    """``(cfg_path, cfg_doc)`` of the production's own catalog motor.  The production link is the permission for this ONE motor: the catalog grants are not
+    asked here (the caller already passed the production gate), and only the die / configuration of the URL is read."""
+    import yaml
+    from pathlib import Path
     from motor_ai_sim.routes import family
     try:
-        family._require_die_access(die, request.headers.get("authorization"), config)
-        return True
+        path = Path(str(family._cfg_file(family._check_name(die, "die"), family._check_name(config, "configuration"))))
     except HTTPException:
-        return False
-    except Exception:                                           # noqa: BLE001 - unknown: no link
-        return False
+        raise HTTPException(status_code=404, detail="The catalog motor of this production was not found.")
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="The catalog motor of this production was not found.")
+    doc = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    return path, doc if isinstance(doc, dict) else {}
+
+
+@router.get("/{die}/{config}/motor_view")
+def get_motor_view(request: Request, die: str, config: str, response: Response):
+    """What is STORED for the production's motor, in the shape the Configure page reads (``/api/motor-view``), read only."""
+    access.require_member_with_full_view(request, die, config)
+    from motor_ai_sim.development import motors
+    response.headers["Cache-Control"] = "no-store"
+    path, doc = _catalog_motor(die, config)
+    return motors.motor_view_for(die, config, path, doc, request.headers.get("authorization"))
+
+
+@router.get("/{die}/{config}/motor_view/{duty}/field/{kind}")
+def get_motor_view_field(request: Request, die: str, config: str, duty: str, kind: str, response: Response):
+    access.require_member_with_full_view(request, die, config)
+    from motor_ai_sim.development import motor_view
+    response.headers["Cache-Control"] = "no-store"
+    _path, doc = _catalog_motor(die, config)
+    if duty not in {str(d.get("name")) for d in doc.get("duties", []) if isinstance(d, dict)}:
+        raise HTTPException(status_code=404, detail="Duty not found")
+    payload = motor_view.field_payload(die, config, duty, kind)
+    if payload is None:
+        raise HTTPException(status_code=404, detail="Not computed")
+    return motor_view.with_build_verdict(payload, die, doc, duty)
 
 
 @router.get("/{die}/{config}/motor_spec")
 def get_motor_spec(request: Request, die: str, config: str):
     _user, production = access.require_member_with_full_view(request, die, config)
-    table = _table(die, config, production)
-    table["configure_open"] = _configure_open(request, die, config)
-    return table
+    return _table(die, config, production)
 
 
 @router.get("/{die}/{config}/motor_spec.xlsx")

@@ -54,7 +54,8 @@
     "tests": "Tests",
     "certification": "Certification",
     "checklist": "Checklist",
-    "orders": "Orders"
+    "orders": "Orders",
+    "specification": "Specification"
   },
   "checklist": {
     "tip": "The mass-production checklist is generated from this production: assembly steps, process requirements and test limits, parts, open discussion and missing certification evidence. Only the status and the evidence of an item are kept here; an item whose requirement changed returns to To confirm.",
@@ -1348,17 +1349,10 @@
     "others": "Older orders: {list}"
   },
   "spec": {
-    "title": "Specification",
     "download": "Download table",
-    "openConfigure": "Open in Configure",
-    "hide": "Hide",
-    "show": "Specification",
-    "olderBuild": "Older build",
-    "olderBuildTip": "Computed on an older build of this motor: the table follows the stored results, run the duty again to refresh it.",
-    "lowSteps": "{n} steps",
-    "lowStepsTip": "Solved below {n} steps per electrical period: not a final point.",
-    "stepsUnknown": "Steps unknown",
-    "noDuty": "No stored duty",
-    "activeMassOnly": "Active parts only: the full motor mass is not known for this motor."
+    "viewConfigure": "As in Configure",
+    "viewTable": "Table",
+    "viewTip": "As in Configure: the stored points of this motor, read only. Table: the factory's specification sheet, generated from the same stored results.",
+    "noPoints": "This motor has no stored duty point yet."
   }
 }

@@ -51,8 +51,10 @@ def build_workbook(table: Dict[str, Any]) -> bytes:
     ws.append(["Revision / 版本", "%s (%s)" % (table.get("revision"), table.get("generated_at"))])
     for cell in ws[1]:
         cell.font = Font(bold=True, size=12)
-    for section in table["sections"]:
+    for index, section in enumerate(table["sections"]):
         title = section.get("title")
+        if index:
+            ws.append([])                    # the factory's sheet has a blank row between its parts
         if title:
             ws.append([_both(title["en"], title["zh"]), None])
             for cell in ws[ws.max_row]:

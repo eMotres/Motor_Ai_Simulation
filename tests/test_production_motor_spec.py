@@ -37,7 +37,7 @@ def _vals(section):
 
 def test_the_sheet_has_the_factorys_sections_labels_and_order():
     t = _table()
-    assert [(x["id"], (x["title"] or {}).get("en")) for x in t["sections"]] == [("peak", "Peak"), ("optimal", "Optimal"), ("data", None)]
+    assert [(x["id"], (x["title"] or {}).get("en")) for x in t["sections"]] == [("peak", "Peak"), ("optimal", "Optimal (continuous)"), ("data", "Motor data")]
     ten = ["Power (W)", "Torque (Nm)", "Rotation speed (rpm)", "Efficiency (%)", "Minimal Battery Voltage (V)", "Phase Current RMS (A)",
            "Power per mass (kW/kg)", "Torque per mass (Nm/kg)", "Losses (W)", "Phase current density (Arms/mm^2)"]
     assert [r["en"] for r in _sec(t, "peak")["rows"]] == ten and [r["en"] for r in _sec(t, "optimal")["rows"]] == ten
@@ -45,7 +45,7 @@ def test_the_sheet_has_the_factorys_sections_labels_and_order():
         "Motor Active material Mass (kg)", "Max Rotation Speed (rpm)", "Lamination length (mm)", "Number of poles", "Number of slots",
         "Cooling system", "Wire turns", "Wire in parallel", "Wire height (mm)", "Wire width (mm)", "Phase cross section (mm^2)",
         "Torque Pulsation (Continuous) (%)", "Motor velocity constant KV (rpm/V)"]
-    assert all(r["zh"] for x in t["sections"] for r in x["rows"]) and t["sections"][0]["title"]["zh"] == "峰值"
+    assert all(r["zh"] for x in t["sections"] for r in x["rows"]) and [x["title"]["zh"] for x in t["sections"]] == ["峰值", "最佳（连续）", "电机数据"]
 
 
 def test_peak_and_optimal_come_from_the_named_duties():
@@ -103,9 +103,13 @@ def test_xlsx_is_one_vertical_table_in_the_factorys_layout():
     rows = [(r[0].value, r[1].value) for r in ws.iter_rows(max_col=2)]
     assert rows[0] == ("Motor / 电机", "DESIG") and rows[2] == ("Peak / 峰值", None)
     labels = [a for a, _b in rows]
-    assert labels.index("Optimal / 最优") == 13 and labels[3] == "Power (W) / 功率 (W)" and rows[3][1] == 1170
-    assert labels[14] == "Power (W) / 功率 (W)" and labels[24] == "Motor Active material Mass (kg) / 电机有效材料质量 (kg)"
-    assert labels[36] == "Motor velocity constant KV (rpm/V) / 电机转速常数 KV (rpm/V)" and rows[24][1] == 0.095
+    assert labels[3] == "Power (W) / 功率 (W)" and rows[3][1] == 1170
+    # a blank row before the second and before the third part, each part titled in the same way
+    assert labels[13] is None and labels[14] == "Optimal (continuous) / 最佳（连续）" and labels[15] == "Power (W) / 功率 (W)"
+    assert labels[25] is None and labels[26] == "Motor data / 电机数据" and labels[27] == "Motor Active material Mass (kg) / 电机有效材料质量 (kg)"
+    assert rows[27][1] == 0.095 and labels[39] == "Motor velocity constant KV (rpm/V) / 电机转速常数 KV (rpm/V)"
+    fills = {ws.cell(row=r, column=1).fill.fgColor.rgb for r in (3, 15, 27)}
+    assert len(fills) == 1 and all(ws.cell(row=r, column=1).font.bold for r in (3, 15, 27))
     text = "\n".join(str(v) for r in rows for v in r if v is not None)
     assert "price" not in text.lower() and "价" not in text
     assert motor_spec_xlsx.file_name(t) == "Motor_specification_T_1_L12_spec_rev1.2.xlsx"

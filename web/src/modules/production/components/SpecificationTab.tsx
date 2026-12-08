@@ -32,8 +32,9 @@ const SpecTable: React.FC<{ spec: MotorSpec }> = ({ spec }) => {
             <Box component="td" sx={{ ...CELL, fontWeight: 800, color: 'var(--text-0)' }}>{spec.motor_label[lang]}</Box>
             <Box component="td" sx={{ ...CELL, fontWeight: 800, color: 'var(--text-0)', textAlign: 'right' }}>{spec.designation || `${spec.die} / ${spec.config}`}</Box>
           </Box>
-          {spec.sections.map((section) => (
+          {spec.sections.map((section, index) => (
             <React.Fragment key={section.id}>
+              {index > 0 && <Box component="tr" aria-hidden data-testid="spec-spacer"><Box component="td" colSpan={2} sx={{ height: 28, p: 0 }} /></Box>}
               {section.title && (
                 <Box component="tr">
                   <Box component="td" colSpan={2} sx={{ ...CELL, fontWeight: 800, bgcolor: 'var(--panel)', color: 'var(--text-0)' }}>{section.title[lang]}</Box>

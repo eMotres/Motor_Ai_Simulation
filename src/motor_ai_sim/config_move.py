@@ -88,6 +88,10 @@ class MoveBlocked(Exception):
     """The move must not start (HTTP 409 in the route): the message says why."""
 
 
+class MoveIncomplete(RuntimeError):
+    """The steps ran but the configuration file is not at its destination: everything was undone."""
+
+
 @dataclass
 class Ctx:
     fam: Any                       # routes.family
@@ -1205,6 +1209,18 @@ def _run_locked(fam: Any, die: str, cfg: str, dst: str, *, src_dir: Path, dst_di
         _write_manifest(ctx, status="rolled back" if not failures else "rollback incomplete", error=repr(exc))
         raise
     if not dry_run:
+        # "done" only with the file in place: a save redirected somewhere else (a workspace copy of a shared die) would leave the die without the configuration
+        # once the source is moved to the backup folder (2026-12-08: a rename after a take promote lost L155 / L150)
+        target = ctx.dst_dir / f"{ctx.new_cfg}.yaml"
+        if not target.is_file():
+            exc = MoveIncomplete(f"the configuration file '{target.name}' is not in '{ctx.dst_dir}' after the move; nothing was changed")
+            for undo in reversed(ctx.undo):
+                try:
+                    undo()
+                except Exception:                           # noqa: BLE001
+                    log.exception("config move: undo after a missing target failed")
+            _write_manifest(ctx, status="rolled back", error=repr(exc))
+            raise exc
         _write_manifest(ctx, status="done")
         for line in ctx.after:
             try:

@@ -3630,10 +3630,14 @@ def take_config_rename(die: str, cfg: str, new: str, actor: str, *, dry: bool) -
     from motor_ai_sim import takes as _tk
     src_dir = Path(str(_WS.shared_root())) / "dies" / str(die)
     tok = _tk.set_request_take_id("")                   # the rename reads and writes the catalogue, not the holder's working copy
+    # ... and writes it IN PLACE: the holder is usually an agent account, whose plain save of a shared die is redirected into its own workspace (copy-on-write) - the
+    # renamed file landed there, the source went to the backup folder and the catalogue die lost the configuration (2026-12-08).  The approved take save is the permission.
+    ptok = _IN_PLACE_PARENT.set(str(src_dir.parent))
     try:
         return _cm.run(_sys.modules[__name__], die, cfg, die, src_dir=src_dir, dst_dir=src_dir, dry_run=dry, copy=False, glob_scope=True,
                        actor=actor, new_cfg=new)
     finally:
+        _IN_PLACE_PARENT.reset(ptok)
         _tk.reset_request_take_id(tok)
 
 

@@ -247,3 +247,34 @@ def test_the_workspace_probe_is_clean_for_a_fresh_account_and_reads_open_to_an_a
     r = stack.get("/api/takes/workspace", headers=stack.agent())
     assert r.status_code == 200, r.text
     assert r.json() == {"unsaved": False, "context": None, "edited": []} or r.json()["unsaved"] is False
+
+
+def test_a_rename_asked_by_an_agent_holder_leaves_the_new_file_in_the_shared_catalogue(stack):
+    """The rename runs inside the agent's own request: it must write the catalogue die in place (not a copy-on-write workspace copy) and must not report 'done' without the new file."""
+    c = stack
+    new = "L50-16t"
+    tid = _take(c)["take"]["id"]
+    mine = c.agent(**{"X-Take-Id": tid})
+    assert c.post(f"/api/take/{tid}/rename", json={"name": new}, headers=mine).status_code == 200
+    rep = c.get(f"/api/take/{tid}/report", headers=mine).json()
+    assert c.post(f"/api/take/{tid}/approve", json={"hash": rep["hash"]}, headers=c.owner()).status_code == 200
+    r = c.post(f"/api/take/{tid}/promote", json={}, headers=mine)
+    assert r.status_code == 200, r.text
+    assert r.json()["renamed"]["to"] == new
+    assert (c.shared / f"{new}.yaml").is_file() and not (c.shared / f"{CFG}.yaml").exists()
+    assert yaml.safe_load((c.shared / f"{new}.yaml").read_text(encoding="utf-8"))["name"] == new
+    import glob
+    manifest = json.loads(open(sorted(glob.glob(str(c.shared.parent.parent / ".config_moves" / "*")))[-1] + "/manifest.json", encoding="utf-8").read())
+    assert manifest["status"] == "done"
+
+
+def test_a_rename_whose_target_file_did_not_land_is_rolled_back_not_done(stack, monkeypatch):
+    from motor_ai_sim import config_move as cm
+    from motor_ai_sim.routes import family
+    c = stack
+    real = family._save_yaml
+    monkeypatch.setattr(family, "_save_yaml", lambda p, d, *a, **k: None if p.name == "L50-16t.yaml" else real(p, d, *a, **k))     # a save that goes nowhere
+    import pytest
+    with pytest.raises(cm.MoveIncomplete):
+        cm.run(family, DIE, CFG, DIE, src_dir=c.shared, dst_dir=c.shared, dry_run=False, copy=False, glob_scope=True, actor="x", new_cfg="L50-16t")
+    assert (c.shared / f"{CFG}.yaml").is_file() and not (c.shared / "L50-16t.yaml").exists()

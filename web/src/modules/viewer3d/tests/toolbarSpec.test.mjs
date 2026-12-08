@@ -41,3 +41,18 @@ test('a flat scene gets the same row without the controls that need a third dime
   for (const gone of ['section', 'explode', 'measure']) assert.ok(!plane.includes(gone), gone);
   assert.deepEqual(controlsFor('full').filter((c) => plane.includes(c)), plane);          // never a control of its own: a subset of the full row, in its order
 });
+
+test('one viewer renders one navigation cube: the viewer draws its own and no host adds the old overlay cube', async () => {
+  const { readFileSync, readdirSync, statSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const root = new URL('../../..', import.meta.url).pathname;
+  const viewer = readFileSync(join(root, 'modules/viewer3d/internal/UnifiedViewer.tsx'), 'utf8');
+  assert.equal((viewer.match(/<NavigationCube\b/g) ?? []).length, 1);
+  const files = [];
+  const walk = (d) => { for (const n of readdirSync(d)) { const p = join(d, n); if (statSync(p).isDirectory()) { if (n !== '__tests__' && n !== 'tests') walk(p); } else if (p.endsWith('.tsx')) files.push(p); } };
+  walk(root);
+  // a file that mounts the shared viewer, directly or through the mesh view, must not mount the old overlay cube beside it
+  const hosts = files.filter((f) => /<(UnifiedViewer|FemMeshView)\b/.test(readFileSync(f, 'utf8')) || /MeshPanel\.tsx$/.test(f));
+  assert.ok(hosts.length >= 8);
+  for (const f of hosts) assert.doesNotMatch(readFileSync(f, 'utf8'), /<Viewcube\b/, `${f} mounts a second cube`);
+});

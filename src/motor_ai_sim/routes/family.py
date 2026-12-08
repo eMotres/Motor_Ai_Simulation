@@ -2980,8 +2980,11 @@ def config_successor(die: str, config: str, authorization: str = Header(default=
     _segment_or_422(die, "die")
     _segment_or_422(config, "configuration")
     from motor_ai_sim import config_move as _cm
-    from motor_ai_sim.workspace import root as _ws_root
-    return {"to": _cm.successor([_dies_dir().parent, Path(str(_ws_root()))], die, config)}
+    from motor_ai_sim.workspace import root as _ws_root, shared_root as _shared_root
+    # a move writes its manifest at <die folder>/../.. : the SHARED root for a shared die (not the process dies dir's parent, which on the server is the identity
+    # folder), the caller's workspace root for a workspace die
+    roots = [Path(str(_shared_root())), Path(str(_ws_root())), _dies_dir().parent]
+    return {"to": _cm.successor(roots, die, config)}
 
 
 @router.get("/thumbs")

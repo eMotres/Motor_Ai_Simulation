@@ -30,12 +30,14 @@ def test_an_editor_sets_and_clears_the_topic_audited_and_visibility_stays(prod_e
     r = c.patch(url, headers=prod_env["engineer"], json={"topic": "tests", "internal": False})
     assert r.json()["topic"] == "tests" and r.json()["internal"] is False
     assert internal["id"] in {d["id"] for d in c.get(BASE, headers=prod_env["oem_nda"]).json()["documents"]}
+    r = c.patch(url, headers=prod_env["engineer"], json={"topic": "pcb"})            # the circuit-board group (owner 2026-12-08)
+    assert r.status_code == 200 and r.json()["topic"] == "pcb"
     r = c.patch(url, headers=prod_env["engineer"], json={"topic": None})
     assert r.status_code == 200 and "topic" not in r.json()
     # the audit trail names the change
     rows = [json.loads(x) for x in store.audit_path(DIE, CONFIG).read_text(encoding="utf-8").splitlines() if x.strip()]
     topics = [x for x in rows if x.get("entity") == "document" and x.get("entity_id") == internal["id"] and "topic" in (x.get("snapshot") or {})]
-    assert [x["snapshot"]["topic"] for x in topics] == ["tooling", "tests", None]
+    assert [x["snapshot"]["topic"] for x in topics] == ["tooling", "tests", "pcb", None]
 
 
 def test_a_bad_topic_is_refused_and_the_factory_cannot_set_one(prod_env):

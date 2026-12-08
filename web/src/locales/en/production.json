@@ -402,6 +402,7 @@
       "tests": "Tests & measurements",
       "packaging": "Packaging & labels",
       "photos": "Photos",
+      "pcb": "PCB",
       "general": "General",
       "superseded": "Superseded"
     },
@@ -412,6 +413,7 @@
       "tests": "Test sheets, measurements and files named by a check step.",
       "packaging": "Packaging, labels and stickers.",
       "photos": "Pictures that belong to no part, and pictures posted to a step.",
+      "pcb": "Circuit board files: Gerber, KiCad and other PCB files.",
       "general": "Everything else.",
       "superseded": "Replaced by a newer file. Kept for reference; do not build to them.",
       "select": "The topic this file is listed under. Auto picks it from the part, the assembly steps and the file type."

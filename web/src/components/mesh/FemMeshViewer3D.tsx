@@ -11,7 +11,7 @@ import React, { useEffect, useMemo, useRef } from 'react';
 import { Canvas, useThree } from '@react-three/fiber';
 import { guardCanvas } from '../viewer3d/webglGuard';
 import { OrbitControls, OrthographicCamera, Grid } from '@react-three/drei';
-import { ViewcubeNavigation, CameraSync } from '../viewer3d/MotorScene';
+import { ViewcubeNavigation, CameraSync } from '../viewer3d/ViewNavigation';
 import * as THREE from 'three';
 
 export interface FemMeshPayload {

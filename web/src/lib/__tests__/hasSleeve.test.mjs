@@ -31,11 +31,8 @@ test('materials list row: the sleeve row exists only with a sleeve, however the 
   assert.deepEqual(withSleevePart(parts, sleeve, 1.2).map((p) => p.key), ['stator_core', 'magnet', 'sleeve']);
 });
 
-test('wiring: the materials panel and the Compare mechanical row ask the helper, not the assignment', () => {
+test('wiring: the Compare mechanical row asks the helper, not the assignment', () => {
   const src = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
-  const panel = src('../../components/materials/MotorAssignmentPanel.tsx');
-  assert.match(panel, /withSleevePart\(PARTS, SLEEVE_PART, sleeveT\)/);
-  assert.doesNotMatch(panel, /sleeveAssigned/);
   const rows = src('../../components/compare/resultRows.ts');
   assert.match(rows, /if \(withSleeve\) put\(out, 'sleeve_mat'/);
   assert.match(rows, /if \(withSleeve\) \{\s*put\(out, 'sleeve_c'/);

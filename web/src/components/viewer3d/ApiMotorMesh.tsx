@@ -68,7 +68,7 @@ interface MaterialProps {
 // ─── Shared fetch hook ───────────────────────────────────────────────────────
 // All mesh components call this — only ONE network request is made per geometry
 // change (subsequent calls within the same render cycle reuse the in-flight promise).
-// Exported so ComponentTree can read coil/magnet counts without extra fetches.
+// Exported so a tree can read coil/magnet counts without extra fetches.
 
 const meshCache = new Map<string, AllMeshData>();
 let inflightRequest: Promise<AllMeshData> | null = null;

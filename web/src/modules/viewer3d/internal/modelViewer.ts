@@ -356,7 +356,7 @@ export class ModelViewer {
     this.edgeLines ??= [];
     const [mat] = this.edgeMaterials();
     const meshes: Mesh[] = [];
-    this.root.traverse((o) => { if ((o as Mesh).isMesh) meshes.push(o as Mesh); });
+    this.root.traverse((o) => { if ((o as Mesh).isMesh && !o.userData.ownEdges) meshes.push(o as Mesh); });
     const root = this.root;
     this.edgeJob = runSliced(meshes, (m) => {
       const line = new LineSegments(new EdgesGeometry(m.geometry, EDGE_ANGLE_DEG), this.edgeMatFor(m, mat));
@@ -379,6 +379,7 @@ export class ModelViewer {
     this.edgesOn = on;
     if (on) this.buildEdges();
     for (const l of this.edgeLines ?? []) l.visible = on;
+    this.root?.traverse((o) => { if (o.userData.edgeLine) o.visible = on; });      // the lines a scene brings itself (a mesh's triangle edges and outlines)
   }
 
   /** Highlight the nodes in `names` (selected part): they glow, every other node is dimmed; an empty set restores the model. */

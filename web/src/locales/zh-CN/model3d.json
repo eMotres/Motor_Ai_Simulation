@@ -149,5 +149,6 @@
     "noUpload": "本项目尚未上传模型。",
     "noLinkedMotor": "本项目尚未关联电机。",
     "noLive": "没有当前模型；打开“显示已归档”即可恢复。"
-  }
+  },
+  "meshDomains": {"title": "网格区域", "air": "空气", "stator": "定子", "winding": "绕组", "airGap": "气隙", "magnetN": "磁钢 N", "rotor": "转子", "shaft": "轴", "motionBand": "运动带", "outerAir": "外部空气", "magnetS": "磁钢 S", "other": "其他"}
 }

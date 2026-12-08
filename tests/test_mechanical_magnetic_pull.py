@@ -1236,7 +1236,7 @@ def test_h_f2_across_the_centrifugal_magnetic_crossover(outer_rotor):
     assert "not retained" in m_lo["verdict"]
     assert outer_rotor[4000.0]["retention"]["status"] == "fail"
     assert m_hi["load_direction"] == "outward"
-    assert m_hi["verdict"].startswith("pocket bottom / shoulder (iron)")
+    assert m_hi["verdict"].startswith("pocket top lips / shoulder (iron)")
     assert outer_rotor[8000.0]["retention"]["status"] == "pass"
     for row in m_hi["by_magnet"]:
         assert abs(row["balance_residual_n_per_m"]) < 0.02 * row["load_n_per_m"]
@@ -1447,7 +1447,7 @@ def test_h_retention_unit_signed_balance():
                          present, area, rho, cen, w, pull_n_per_m=-1e4,
                          pull_per_tri=pull_tri)
     assert held["load_direction"] == "outward"
-    assert held["verdict"] == "pocket bottom / shoulder (iron)"
+    assert held["verdict"] == "pocket top lips / shoulder (iron)"
     assert held["by_magnet"][0]["balance_residual_n_per_m"] == pytest.approx(
         0.0, abs=1e-6 * load)
 
@@ -1781,3 +1781,11 @@ def test_j_r3_a_record_without_rotor_solids_is_refused():
                        match=r"no rotor solids.*re-run the duty"):
         mpl.pull_load(mesh, part, mpl.PullSpec("em", field=fld), order=2,
                       cut_angles=())
+
+
+def test_radial_faces_label_follows_the_load_direction():
+    """An outward load is held by the faces above the magnet, an inward one by the bottom."""
+    from motor_ai_sim.simulation.mechanical import rotor_stress as rs
+    assert rs._radial_faces_label("outward") == "pocket top lips / shoulder (iron)"  # noqa: SLF001
+    assert rs._radial_faces_label("inward") == "pocket bottom (iron)"  # noqa: SLF001
+    assert "bottom" in rs._radial_faces_label("mixed")  # noqa: SLF001

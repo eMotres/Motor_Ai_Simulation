@@ -2141,7 +2141,8 @@ def _retention(cs, sol, forces: Dict[str, Any], present: Dict[str, np.ndarray],
         carried = {k: -v for k, v in carried.items()}
     share = {k: v / abs(load) for k, v in carried.items()}
     best = max(carried, key=lambda kk: carried[kk])
-    label = {"pocket_radial_faces": "pocket bottom / shoulder (iron)",
+    label = {"pocket_radial_faces": _radial_faces_label(
+                 "inward" if load < 0.0 else "outward"),
              "pocket_side_walls": "pocket side walls (wedge)",
              "sleeve": "the sleeve"}[best]
     if carried[best] <= 0.05 * abs(load):
@@ -2154,6 +2155,22 @@ def _retention(cs, sol, forces: Dict[str, Any], present: Dict[str, np.ndarray],
         "seated": list(seat_mag),
         **pull_keys,
     }
+
+
+def _radial_faces_label(direction: str) -> str:
+    """Name the radial pocket faces by the side of the magnet they are on.
+
+    With separation contacts a face can only push, so an OUTWARD load is held
+    by the faces above the magnet (the lips / the shoulder under the outer
+    bridge) and an INWARD one by the faces below it (the pocket bottom).
+    Calling both "pocket bottom" named the wrong face for a spoke magnet that
+    seats on its top lips.
+    """
+    if direction == "inward":
+        return "pocket bottom (iron)"
+    if direction == "mixed":
+        return "pocket lips / bottom (iron)"
+    return "pocket top lips / shoulder (iron)"
 
 
 #: A magnet whose radial load (centrifugal + magnetic pull) is below this, N
@@ -2273,7 +2290,8 @@ def _retention_signed(cs, sol, mm: np.ndarray, area: np.ndarray,
                 "verdict": with_seating("not loaded (standstill)")}
     share = {k: v / abs_load for k, v in carried.items()}
     best = max(carried, key=lambda kk: carried[kk])
-    label = {"pocket_radial_faces": "pocket bottom / shoulder (iron)",
+    label = {"pocket_radial_faces": _radial_faces_label(
+                 next(iter(dirs)) if len(dirs) == 1 else "mixed"),
              "pocket_side_walls": "pocket side walls (wedge)",
              "sleeve": "the sleeve"}[best]
     if not_held:

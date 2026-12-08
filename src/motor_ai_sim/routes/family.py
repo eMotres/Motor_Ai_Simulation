@@ -6361,6 +6361,50 @@ def _cancel_jobs_here(jobs: List[Dict[str, Any]], wait_s: float = 10.0) -> List[
     return [j for j in _jobs_running_here() if j["run_id"] in {x["run_id"] for x in jobs}]
 
 
+def _solved_free_diffs(c: dict, geometry: Dict[str, Any]) -> list:
+    """The free keys (stack, wire, turns ...) on which the SOLVED geometry differs from the configuration's own overrides, ``["key: stored -> solved"]``."""
+    stored = c.get("geometry_overrides") or {}
+    out = []
+    for k in FREE_GEO_KEYS:
+        sv, lv = stored.get(k), (geometry or {}).get(k)
+        if lv is None:
+            continue
+        try:
+            same = sv is not None and abs(float(sv) - float(lv)) <= 1e-9
+        except (TypeError, ValueError):
+            same = sv == lv
+        if sv is None and k not in stored:
+            continue                                             # the configuration states nothing for this key: the die's value stands
+        if not same:
+            out.append("%s: %s -> %s" % (k, sv, lv))
+    return out
+
+
+def _solved_build_sig(die_doc: dict, c: dict, geometry: Dict[str, Any]) -> str:
+    """The build signature of the machine a run was SOLVED on: the configuration with its free keys read from the solved geometry.  Equal to ``_build_sig`` of the configuration
+    when the solved machine is the configuration's own (the stamp then reads valid); a run solved on other free keys stamps another sig and reads "computed on an older build"
+    (2026-12-08: the stamp was the configuration file's sig whatever machine had been solved)."""
+    ov = dict(c.get("geometry_overrides") or {})
+    for item in _solved_free_diffs(c, geometry):
+        k = item.split(":", 1)[0]
+        ov[k] = geometry[k]                                      # only a key that really differs: 150 and 150.0 are one machine
+    return _build_sig(die_doc, dict(c, geometry_overrides=ov))
+
+
+def take_solved_geometry_problem(die: str, cfg: str) -> Optional[str]:
+    """Why a result solved on the LIVE machine must not be filed into this take's configuration: the live machine's free keys differ from the configuration's stored ones
+    (the take does not carry them).  ``None`` when they agree or cannot be read - a check that cannot tell never refuses."""
+    try:
+        live = _plain(_live_cfg().get("geometry")) or {}
+        c = _load_yaml(_cfg_file(die, cfg), "configuration")
+        diffs = _solved_free_diffs(c, live)
+        return ("the machine solved differs from configuration '%s/%s' in %s: set these keys in the take first (PATCH /api/family/config/%s/%s/free_keys) "
+                "or load the configuration's own build" % (die, cfg, "; ".join(diffs[:6]), die, cfg)) if diffs else None
+    except Exception:                                            # noqa: BLE001
+        log.debug("family: solved-geometry check could not read the machines", exc_info=True)
+        return None
+
+
 def note_duty_solved_build(geometry: Dict[str, Any], source: str) -> bool:
     """Stamp the loaded duty with the build a recorded run was JUST solved on.
 
@@ -6392,7 +6436,7 @@ def note_duty_solved_build(geometry: Dict[str, Any], source: str) -> bool:
             return False
         entry["solved_on"] = {
             "_geoSig": sig,
-            "build_sig": _build_sig(_die_doc_for_sig(die), c),
+            "build_sig": _solved_build_sig(_die_doc_for_sig(die), c, geometry),
             "at": datetime.now().isoformat(timespec="seconds"),
             "source": str(source),
         }
@@ -7672,9 +7716,11 @@ def patch_config_free_keys(die: str, cfg: str, req: ConfigFreeKeysPatch, dry_run
     The previous values go to the admin audit (``config.free_keys``).  ``dry_run`` (body or ``?dry_run=1``) writes nothing."""
     from motor_ai_sim import admin_audit as _AA
     from motor_ai_sim.geometry.motor_geometry import refresh_derived_geometry, stator_outer_notches as _notches_on
-    if not _w.get("is_admin"):
-        raise HTTPException(403, detail="only an admin may set a configuration's free keys")
     die, cfg = _check_name(die, "die"), _check_name(cfg, "configuration")
+    # an admin writes the catalogue; the HOLDER of a take writes his own working copy of the die (the take layer: ``_save_yaml`` writes there, never the shared die) -
+    # the change is a key of the take, read in its report as before -> after and approved with it before a promote carries it into the configuration
+    if not _w.get("is_admin") and not _die_in_take(die):
+        raise HTTPException(403, detail="only an admin, or the holder of a take on this motor, may set a configuration's free keys")
     _require_die_write(die, _w, cfg)
     sent = dict(req.keys or {})
     if not sent:

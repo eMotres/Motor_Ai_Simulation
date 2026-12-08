@@ -646,6 +646,28 @@ def _take_refuses(die: str, cfg: str) -> Optional[str]:
         return None
 
 
+def _solved_geometry_refuses(die: str, cfg: str, entry: Any) -> Optional[str]:
+    """A result of the LIVE machine is not filed into a take's configuration whose stored free keys differ from that machine (2026-12-08: results computed at another stack
+    / wire / turns than the configuration said were promoted into it).  Only inside a take, only for a run whose own geometry print IS the live machine's (a run with a
+    ``geo`` override is another machine on purpose); the holder sets the keys in the take first, and the take carries them.  Never raises."""
+    try:
+        from motor_ai_sim import takes as _tk
+        if _tk.take_of_request() is None or not isinstance(entry, dict) or not entry.get("geometry_fingerprint"):
+            return None
+        from motor_ai_sim.routes import simulation as _sim
+        if not _sim._geo_fp_module().same(entry["geometry_fingerprint"], _sim._geometry_fingerprint()):
+            return None
+        from motor_ai_sim.routes import family as _fam
+        msg = _fam.take_solved_geometry_problem(str(die), str(cfg))
+        if msg:
+            from motor_ai_sim import run_recording as _rr
+            _rr.note_not_recorded({"code": "solved_geometry_differs", "message": msg})
+            return "solved_geometry_differs: " + msg
+    except Exception:                                       # noqa: BLE001 - a check that cannot tell never refuses
+        log.debug("duty_results: solved-geometry check skipped", exc_info=True)
+    return None
+
+
 @_filed_in_scope
 def record(die: str, cfg: str, duty: str, kind: str,
            entry: Dict[str, Any]) -> bool:
@@ -665,7 +687,7 @@ def record(die: str, cfg: str, duty: str, kind: str,
             return False
         if not (die and cfg and duty) or kind not in KINDS:
             return False
-        why = _take_refuses(die, cfg)
+        why = _take_refuses(die, cfg) or _solved_geometry_refuses(die, cfg, entry)
         if why:
             log.warning("duty_results: %s of %s/%s/%s not filed: %s", kind, die, cfg, duty, why)
             return False

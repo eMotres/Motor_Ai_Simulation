@@ -58,7 +58,7 @@ const WIRE_CELL_OPTIONS: { v: number; label: string }[] = [
   { v: 2,   label: '2h' },
 ];
 import SaveIcon from '@mui/icons-material/Save';
-import FemMeshViewer3D from './FemMeshViewer3D';
+import FemMeshView from './FemMeshView';
 import FemMeshViewer2D from './FemMeshViewer2D';
 import { syncActiveMotor } from '../common/motorSettings';
 import HelpTip from '../common/HelpTip';
@@ -1460,11 +1460,7 @@ const MeshPanel: React.FC = () => {
                   measures, leaving the canvas stuck at the 300×150 default. */}
               <Box sx={{ position: 'absolute', inset: 0 }}>
                 {WEBGL_OK ? (
-                  <FemMeshViewer3D payload={femMesh as any}
-                    showFill
-                    showWire
-                    showOutlines
-                    showGrid/>
+                  <FemMeshView payload={femMesh as any}/>
                 ) : (
                   <FemMeshViewer2D payload={femMesh as any} showWire/>
                 )}

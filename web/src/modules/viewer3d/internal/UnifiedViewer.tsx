@@ -8,14 +8,14 @@ import ModelCanvas, { type ModelCanvasHandle, type ObjectSceneAdapter } from './
 import ViewerToolbar from './ViewerToolbar';
 import NavigationCube from './NavigationCube';
 import { controlsFor, treeStartsCollapsed, type ViewerToolbarSpec } from './toolbarSpec';
-import { buildActiveScene } from './activeScene';
+import { buildActiveScene, type ActiveMeshPart } from './activeScene';
 import { hiddenKeysByDefault, hiddenSceneNames, isolateHiddenKeys, selectedKeyForScene, selectedSceneNames } from './treeState';
 
 export interface UnifiedViewerProps {
   sourceKey: string;
   resetKey: string;
   glbUrl?: string | null;
-  activeParts?: Array<{ key: string; family: string; colour: string; vertices: number[] | number[][]; faces?: number[][]; opacity?: number }> | null;
+  activeParts?: ActiveMeshPart[] | null;
   toolbarSpec: ViewerToolbarSpec;
   tree?: PartTreeProps['nodes'] | null;
   selectedKey?: string | null;
@@ -172,7 +172,7 @@ const UnifiedViewer: React.FC<UnifiedViewerProps> = (p) => {
         contextLostText={p.contextLostText} simplifiedText={p.simplifiedText} simplifiedTip={p.simplifiedTip} noViewText={p.noViewText} onLoaded={loaded} onReady={setSceneReady}
         onMeasure={(mm) => { setMeasuredMm(mm); p.onMeasure?.(mm); }} onCameraDirection={setCameraDirection} onCameraUp={setCameraUp} onSelect={onSelectName} onError={p.onError} />
       {sceneReady && <Box sx={{ position:'absolute', top:8, right:8, zIndex:6 }}><NavigationCube cameraDirection={cameraDirection} cameraUp={cameraUp} onView={onView} onHome={onHome} label={cubeLabel} title={t('cube.title')} homeLabel={t('home')} /></Box>}
-      {full && sceneReady && tree.length > 0 && <PartTree nodes={tree} title={p.treeTitle} hiddenKeys={hiddenKeys} onToggle={(key) => setHiddenKeys((s) => { const n = new Set(s); if (n.has(key)) n.delete(key); else n.add(key); return n; })}
+      {controlSet.has('tree') && sceneReady && tree.length > 0 && <PartTree nodes={tree} title={p.treeTitle} hiddenKeys={hiddenKeys} onToggle={(key) => setHiddenKeys((s) => { const n = new Set(s); if (n.has(key)) n.delete(key); else n.add(key); return n; })}
         selectedKey={selectedKey} onSelect={onSelectRow} defaultCollapsed={treeStartsCollapsed(viewport)} actions={treeActions} style={{ maxWidth:'calc(100% - 136px)' }} rowsMaxHeight="calc(100% - 40px)" />}
       {full && measure && <Box aria-live="polite" sx={{ position:'absolute', bottom:8, right:10, zIndex:5, px:1, py:.35, bgcolor:'var(--overlay)', border:'1px solid var(--line)', borderRadius:1, fontSize:11 }}>{measuredMm == null ? t('measureHint') : formatMm(measuredMm)}</Box>}
     </Box>

@@ -29,8 +29,15 @@ test('every host of the viewer passes one of the two toolbar specs; none draws a
     for (const at of [...src.matchAll(/<UnifiedViewer\b/g)].map((x) => x.index)) {
       const m = /toolbarSpec=(?:"([^"]*)"|\{)/.exec(src.slice(at, at + 2500));
       assert.ok(m, `${f}: UnifiedViewer without toolbarSpec`);
-      if (m[1] !== undefined) assert.ok(['full', 'simplified'].includes(m[1]), `${f}: toolbarSpec "${m[1]}"`);
+      if (m[1] !== undefined) assert.ok(['full', 'simplified', 'plane'].includes(m[1]), `${f}: toolbarSpec "${m[1]}"`);
     }
     assert.doesNotMatch(src, /<\w*ViewerToolbar\b|<ToggleButtonGroup[^>]*projection/i, `${f}: its own viewer toolbar`);
   }
+});
+
+test('a flat scene gets the same row without the controls that need a third dimension', () => {
+  const plane = controlsFor('plane');
+  assert.deepEqual(plane, [...controlsFor('simplified'), 'tree']);
+  for (const gone of ['section', 'explode', 'measure']) assert.ok(!plane.includes(gone), gone);
+  assert.deepEqual(controlsFor('full').filter((c) => plane.includes(c)), plane);          // never a control of its own: a subset of the full row, in its order
 });

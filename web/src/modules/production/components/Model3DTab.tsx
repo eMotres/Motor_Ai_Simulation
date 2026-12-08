@@ -14,6 +14,7 @@ import HelpTip from '../../../components/common/HelpTip';
 import { UnifiedViewer, viewerFrameSx, type PartGroup } from '../../viewer3d';
 import { useContentLang } from './BilingualText';
 import { downloadModelStep, downloadModelStepSubset, productionApi } from '../api';
+import { categoryLabeller } from '../../../lib/cadCategories';
 import { FULL_LIMITS, modelTree } from '../../../components/model3d/projectModelTree';
 import { changedNodes, changeNames, displayText, modelRevisionLabel, modelViewFamilies, type ModelChanges } from '../helpers';
 import type { AssemblyStep, Part, ProdCtx } from '../types';
@@ -58,14 +59,14 @@ export interface Model3DViewProps {
 /** The presentational tab (no fetching), so a render test can drive every state. */
 export const Model3DView: React.FC<Model3DViewProps> = ({ ctx, steps, parts, selection, onSelect, state, onDownload, onDownloadSubset, downloadError, source = 'model', changes = null }) => {
   const [showChanges, setShowChanges] = useState(false);
-  const { t } = useTranslation('production');
+  const { t, i18n } = useTranslation('production');
   const ui = useContentLang();
   const [loaded, setLoaded] = useState<ReadonlySet<string> | null>(null);
   const [groups, setGroups] = useState<PartGroup[]>([]);
   const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
   const onLoaded = useCallback((r: { groups: PartGroup[] }) => { setLoaded(new Set(r.groups.map((g) => g.family))); setGroups(r.groups); }, []);
   // the parts tree of a model whose bodies carry component names (an imported STEP); one with no names has no tree, as before
-  const tree = useMemo(() => modelTree(groups, false, t('tab3d.otherParts'), FULL_LIMITS), [groups, t]);
+  const tree = useMemo(() => modelTree(groups, false, t('tab3d.otherParts'), FULL_LIMITS, categoryLabeller(i18n.language)), [groups, t, i18n.language]);
   const shownNames = useMemo(() => groups.filter((g) => !hidden.has(g.name)).map((g) => g.name), [groups, hidden]);
   const part = useMemo(() => parts.find((p) => p.id === selection.partId) ?? null, [parts, selection.partId]);
   // a saved link may name a step that is not loaded yet or is gone: only a loaded step is honoured, anything else reads as All

@@ -22,6 +22,7 @@ import Model3DPanel from './Model3DPanel';
 import { useRememberedView } from '../../lib/useRememberedView';
 import { bool, oneOf, readView, writeView } from '../../lib/viewMemory';
 import { openingSource, sourceScope, type ModelSource } from './projectModelSource';
+import { categoryLabeller } from '../../lib/cadCategories';
 import { hasFrameless, modelTree, notFrameless } from './projectModelTree';
 
 const API = ((import.meta.env.VITE_API_URL ?? 'http://localhost:8001') as string).replace(/\/$/, '');
@@ -82,7 +83,7 @@ const UploadDialog: React.FC<{ open: boolean; busy: boolean; onClose: () => void
   };
 
 const ProjectModel3D: React.FC<{ projectId: string; motors: ReadonlyArray<{ die: string; config: string }>; language?: string; controller?: boolean }> = ({ projectId, motors, language, controller = false }) => {
-  const { t, ready } = useTranslation('model3d');
+  const { t, ready, i18n } = useTranslation('model3d');
   // remembered across reloads (owner rule: every page remembers where the user was): per project the source chosen and the revision
   // picked, and Show archived; a picked revision that has gone (archived, not visible) falls back to the latest.  With no choice made
   // in this project the tab opens on Uploaded when an uploaded model exists (owner 2026-11-23); a controller project has no Generated.
@@ -133,7 +134,7 @@ const ProjectModel3D: React.FC<{ projectId: string; motors: ReadonlyArray<{ die:
   const groups = useMemo(() => (shown && loaded.id === shown.id ? loaded.groups : []), [loaded, shown]);
   const canFrameless = useMemo(() => hasFrameless(groups), [groups]);
   const framelessOn = frameless && canFrameless;
-  const tree = useMemo(() => modelTree(groups, framelessOn, t('project.otherParts')), [groups, framelessOn, t]);
+  const tree = useMemo(() => modelTree(groups, framelessOn, t('project.otherParts'), undefined, categoryLabeller(i18n.language)), [groups, framelessOn, t, i18n.language]);
   const filtered = useMemo(() => (framelessOn ? notFrameless(groups) : null), [groups, framelessOn]);
   const staff = !!list?.can_upload;
   const date = (iso: string) => { try { return new Date(iso).toLocaleDateString(language || undefined); } catch { return iso.slice(0, 10); } };

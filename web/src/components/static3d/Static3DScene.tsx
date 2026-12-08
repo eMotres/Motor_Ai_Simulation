@@ -21,7 +21,7 @@ import { Canvas, useThree } from '@react-three/fiber';
 import { guardCanvas } from '../viewer3d/webglGuard';
 import { OrbitControls, OrthographicCamera, Grid } from '@react-three/drei';
 import * as THREE from 'three';
-import { ViewcubeNavigation, CameraSync } from '../viewer3d/MotorScene';
+import { ViewcubeNavigation, CameraSync } from '../viewer3d/ViewNavigation';
 import { PART_COLORS } from '../../lib/partColors';
 import { jet01, bandColor, N_BANDS, BAND_VERT, BAND_FRAG } from '../simulation/fieldView';
 import type { GeometryPayload, SurfacePayload, SurfaceRegion } from './api';

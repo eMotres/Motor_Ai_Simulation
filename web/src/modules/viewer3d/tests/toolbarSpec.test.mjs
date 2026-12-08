@@ -14,3 +14,23 @@ test('shared tree begins collapsed below the viewer breakpoint', () => {
   assert.equal(treeStartsCollapsed(899), true);
   assert.equal(treeStartsCollapsed(900), false);
 });
+
+test('every host of the viewer passes one of the two toolbar specs; none draws a toolbar of its own', async () => {
+  const { readFileSync, readdirSync, statSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const root = new URL('../../..', import.meta.url).pathname;
+  const files = [];
+  const walk = (d) => { for (const n of readdirSync(d)) { const p = join(d, n); if (statSync(p).isDirectory()) { if (n !== '__tests__' && n !== 'tests') walk(p); } else if (p.endsWith('.tsx')) files.push(p); } };
+  walk(root);
+  const hosts = files.filter((f) => !f.includes('/modules/viewer3d/') && /<UnifiedViewer\b/.test(readFileSync(f, 'utf8')));
+  assert.ok(hosts.length >= 8, `hosts found: ${hosts.length}`);
+  for (const f of hosts) {
+    const src = readFileSync(f, 'utf8');
+    for (const at of [...src.matchAll(/<UnifiedViewer\b/g)].map((x) => x.index)) {
+      const m = /toolbarSpec=(?:"([^"]*)"|\{)/.exec(src.slice(at, at + 2500));
+      assert.ok(m, `${f}: UnifiedViewer without toolbarSpec`);
+      if (m[1] !== undefined) assert.ok(['full', 'simplified'].includes(m[1]), `${f}: toolbarSpec "${m[1]}"`);
+    }
+    assert.doesNotMatch(src, /<\w*ViewerToolbar\b|<ToggleButtonGroup[^>]*projection/i, `${f}: its own viewer toolbar`);
+  }
+});

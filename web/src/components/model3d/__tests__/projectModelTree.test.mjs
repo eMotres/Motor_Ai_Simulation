@@ -26,12 +26,29 @@ test('the button is offered only when it changes something', () => {
   assert.equal(hasFrameless([g('Part_1'), g('Part_2')]), false); // a file without names
 });
 
-test('tree: one row per component, instances nested, the other parts removed in the frameless view', () => {
+test('tree: the groups of the Materials tab, a single body is its own row, repeated bodies are counted and nested', () => {
   const full = modelTree(assembly, false);
-  assert.equal(full.find((r) => r.label === 'Magnet (2)').children.length, 2);
-  assert.ok(full.some((r) => r.label === 'Stator holder'));
-  assert.deepEqual(modelTree(assembly, true).map((r) => r.label), ['Core', 'Rotor', 'Magnet (2)', 'Coil', 'Ring']);
+  assert.deepEqual(full.map((r) => r.label), ['Stator', 'Winding', 'Rotor', 'Magnets (2)', 'Shaft', 'Housing & holders', 'Bearings', 'Fasteners']);
+  const magnets = full.find((r) => r.label.startsWith('Magnets'));
+  assert.equal(magnets.label, 'Magnets (2)');
+  assert.deepEqual(magnets.children.map((r) => r.label), ['Magnet 1', 'Magnet 43']);
+  assert.equal(full.find((r) => r.label === 'Stator').children, undefined);                    // one body: the group is the row
+  assert.deepEqual(modelTree(assembly, true).map((r) => r.label), ['Stator', 'Winding', 'Rotor', 'Magnets (2)', 'Housing & holders']);
   assert.equal(modelTree([g('Part_1'), g('Part_2')], false), null);
+  assert.deepEqual(modelTree(assembly, false, '…', undefined, (id) => `<${id}>`).map((r) => r.label).slice(0, 2), ['<stator>', '<winding>']);
+});
+
+test('a CAD file of 82 flat solids reads as groups, never as one flat list', () => {
+  const solids = [g('c', 'Core001'), g('r', 'Rotor001'), g('x', 'Mystery part'),
+    ...Array.from({ length: 22 }, (_, i) => g(`m${i}`, `Magnet${String(i + 28).padStart(3, '0')}`)),
+    ...Array.from({ length: 18 }, (_, i) => g(`k${i}`, `Coil${i + 1}`)),
+    ...Array.from({ length: 6 }, (_, i) => g(`b${i}`, `Bolt_${i + 1}`))];
+  const rows = modelTree(solids, false, 'Other parts');
+  assert.deepEqual(rows.map((r) => r.label), ['Stator', 'Winding (18)', 'Rotor', 'Magnets (22)', 'Fasteners (6)', 'Other']);
+  assert.equal(rows[3].children[0].label, 'Magnet 28');
+  assert.equal(rows[1].children[0].label, 'Coil 1');
+  assert.equal(rows[5].sceneNames[0], 'x');
+  assert.ok(rows.every((r) => r.colour));
 });
 
 const every = (rows) => rows.flatMap((r) => [...(r.sceneNames ?? []), ...every(r.children ?? [])]);
@@ -43,15 +60,17 @@ test('20 000 instances of one component: one row, no quadratic copy, every part 
   const tree = modelTree(many, false);
   assert.ok(performance.now() - t0 < 250, `grouping took ${performance.now() - t0} ms`);
   assert.equal(tree.length, 1);
-  assert.equal(tree[0].children, undefined);
+  assert.equal(tree[0].children, undefined);                                                    // over the budget: the group row switches them all
   assert.equal(every(tree).length, 20000);
 });
 
 test('20 000 different components: a bounded number of rows, the rest in one row', () => {
   const many = Array.from({ length: 20000 }, (_x, i) => g(`Part_${i}`, `c${i}x`));
   const tree = modelTree(many, false, 'Other');
-  assert.equal(tree.length, MAX_ROWS + 1);
-  assert.equal(tree.at(-1).label, `Other (${20000 - MAX_ROWS})`);
+  assert.equal(tree.length, 1);
+  assert.equal(tree[0].label, 'Other');
+  assert.equal(tree[0].children.length, MAX_ROWS + 1);
+  assert.equal(tree[0].children.at(-1).label, `Other (${20000 - MAX_ROWS})`);
   assert.equal(new Set(every(tree)).size, 20000);
 });
 
@@ -62,42 +81,32 @@ test('many middle-sized groups: the instance rows of the whole tree are bounded 
   assert.equal(new Set(every(tree)).size, 15000);
 });
 
-test('parts that know their assemblies get a tree that follows them; the assembly row switches everything below it', () => {
+test('the assemblies a STEP nests its parts in do not make rows: the groups are the structure, every key is unique', () => {
   const p = (name, label, path) => ({ ...g(name, label), path });
-  const parts = [p('Part_1', 'Magnet:1', ['Rotor']), p('Part_2', 'Magnet:2', ['Rotor']), p('Part_3', 'Coil:1', ['Stator', 'Windings']),
-    p('Part_4', 'Core:1', ['Stator']), p('Part_5', 'Bolt:1', [])];
-  const rows = modelTree(parts, false);
-  assert.deepEqual(rows.map((r) => r.label), ['Rotor (2)', 'Stator (2)', 'Bolt']);
-  const stator = rows[1];
-  assert.deepEqual(stator.children.map((r) => r.label), ['Windings (1)', 'Core']);
-  assert.deepEqual(stator.sceneNames, []);
-  assert.deepEqual(rows[0].children.map((r) => r.label), ['Magnet (2)']);
+  const rows = modelTree([p('Part_1', 'Magnet:1', ['Rotor']), p('Part_2', 'Magnet:2', ['Rotor']), p('Part_3', 'Coil:1', ['Stator', 'Windings']),
+    p('Part_4', 'Core:1', ['Stator']), p('Part_5', 'Bolt:1', [])], false);
+  assert.deepEqual(rows.map((r) => r.label), ['Stator', 'Winding', 'Magnets (2)', 'Fasteners']);
   const keys = [];
   const walk = (list) => list.forEach((r) => { keys.push(r.key); if (r.children) walk(r.children); });
   walk(rows);
   assert.equal(new Set(keys).size, keys.length);
-  // the same component name in two assemblies stays two rows with two keys
-  const twice = modelTree([p('A', 'Screw:1', ['X']), p('B', 'Screw:2', ['X']), p('C', 'Screw:3', ['Y']), p('D', 'Screw:4', ['Y'])], false);
-  assert.notEqual(twice[0].children[0].key, twice[1].children[0].key);
-  // no paths: the flat tree as before
-  assert.deepEqual(modelTree(assembly, false).map((r) => r.key).slice(0, 2), ['part:Part_1', 'part:Part_2']);
 });
 
 test('full limits: every part is a row of its own down to the single body, however many there are', () => {
-  const many = Array.from({ length: 3000 }, (_, i) => ({ name: `P${i}`, family: `P${i}`, explode: 0, label: `Screw:${i + 1}`, path: ['Fasteners'] }));
+  const many = Array.from({ length: 3000 }, (_, i) => ({ name: `P${i}`, family: `P${i}`, explode: 0, label: `Screw:${i + 1}` }));
   const flat = modelTree(many, false);
-  assert.equal(flat[0].children[0].children, undefined);                                        // over the default budget: one row that switches them all
+  assert.equal(flat[0].children, undefined);                                                    // over the default budget: one row that switches them all
   const full = modelTree(many, false, '…', FULL_LIMITS);
-  assert.equal(full[0].children.length, 1);
-  assert.equal(full[0].children[0].children.length, 3000);
-  assert.deepEqual(full[0].children[0].children[7].sceneNames, ['P7']);
+  assert.equal(full[0].children.length, 3000);
+  assert.deepEqual(full[0].children[7].sceneNames, ['P7']);
+  assert.equal(full[0].children[7].label, 'Screw 8');
 });
 
-test('bodies that share one component name get a running number in model order, with the node id as the tooltip', () => {
-  const p = (name) => ({ name, family: name, explode: 0, label: 'Coil:1', path: ['Winding'] });
-  const rows = modelTree([p('Part_10'), p('Part_11'), p('Part_12')], false)[0].children[0].children;
-  assert.deepEqual(rows.map((r) => r.label), ['Coil:1 #1', 'Coil:1 #2', 'Coil:1 #3']);
-  assert.equal(rows[1].hint, 'Coil:1 · Part_11');
-  const distinct = modelTree([{ ...p('A'), label: 'Coil:1' }, { ...p('B'), label: 'Coil:2' }], false)[0].children[0].children;
-  assert.deepEqual(distinct.map((r) => r.label), ['Coil:1', 'Coil:2']);
+test('instances take the number of their CAD name; names that repeat get a running number, the node id is the tooltip', () => {
+  const p = (name, label) => ({ name, family: name, explode: 0, label });
+  const same = modelTree([p('Part_10', 'Coil:1'), p('Part_11', 'Coil:1'), p('Part_12', 'Coil:1')], false)[0].children;
+  assert.deepEqual(same.map((r) => r.label), ['Coil 1', 'Coil 2', 'Coil 3']);
+  assert.equal(same[1].hint, 'Coil:1 · Part_11');
+  const distinct = modelTree([p('A', 'Coil:5'), p('B', 'Coil:9')], false)[0].children;
+  assert.deepEqual(distinct.map((r) => r.label), ['Coil 5', 'Coil 9']);
 });

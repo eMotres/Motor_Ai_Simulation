@@ -7565,6 +7565,12 @@ def _sleeve_hoop(geo_cfg: dict, rpm: float) -> Optional[dict]:
         return None               # sink a summary
 
 
+def _winding_row_name(conductor_card: Optional[str]) -> str:
+    """The label of the winding row of the mass table: it follows the conductor material ("Copper windings (Cu)" for copper, "Aluminium windings (Al)" for an aluminium
+    card).  The part is identified by this PREFIX downstream (``thermal_capacities._NAME_PREFIX``, the BOM comparison), which accept both."""
+    return "Aluminium windings (Al)" if "alumin" in str(conductor_card or "").lower() else "Copper windings (Cu)"
+
+
 def _compute_masses(p, geo_cfg: dict, k_end: float = 0.0) -> dict:
     """Calculate mass of each motor component.
 
@@ -7637,7 +7643,7 @@ def _compute_masses(p, geo_cfg: dict, k_end: float = 0.0) -> dict:
                  "electrical steel", _rho["steel"], m["V_stator"], m["stator"],
                  f"CAD section {m['A_stator']*1e6:.0f} mm² × stack"
                  + _lam.format(m["k_f_stator"])),
-            _row("slot", "Copper windings (Cu)", _mat["slot"] or "copper",
+            _row("slot", _winding_row_name(_mat["slot"]), _mat["slot"] or "copper",
                  _rho["cu"], m["V_cu"], m["cu"],
                  f"measured copper section {m['A_cu']*1e6:.0f} mm² × stack × k_end {m['k_end']:.3f}"),
             _row("magnet", f"Magnets ({_mat['magnet'] or 'PM'})", "NdFeB",

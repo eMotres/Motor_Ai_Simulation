@@ -19,6 +19,7 @@ config exists here, so nothing already working can be broken by this layer.
 """
 from __future__ import annotations
 
+import math
 import sys
 import contextvars
 import hashlib
@@ -209,7 +210,8 @@ def optional_die_diffs(die_geo: Optional[dict], live_geo: Optional[dict]) -> lis
         dv, lv = optional_die_value(k, d), optional_die_value(k, lv_geo)
         if dv is None and lv is None:
             continue
-        if dv is None or lv is None or abs(float(dv) - float(lv)) > 1e-6 * max(1.0, abs(float(dv))):
+        if dv is None or lv is None or (float(dv) != float(lv) and not (math.isfinite(float(dv)) and math.isfinite(float(lv)))) \
+                or (math.isfinite(float(dv)) and math.isfinite(float(lv)) and abs(float(dv) - float(lv)) > 1e-6 * max(1.0, abs(float(dv)))):
             out.append({"key": k, "label": _DIE_KEY_LABELS.get(k, k.replace("_", " ")),
                         "die": _optional_word(k, dv), "live": _optional_word(k, lv)})
     return out
@@ -6028,6 +6030,15 @@ def _machine_sig(die_geo: dict, geo: Optional[dict]) -> str:
     items = []
     for k in sorted(die_geo or {}):
         v = geo.get(k)
+        if k in OPTIONAL_DIE_KEYS:
+            # the value the BUILDER reads, whatever the spelling (1, True, "1", 1.0 sign alike; 1e-12 is a flat magnet): the key keeps its sorted place, so a numeric
+            # spelling signs exactly as the earlier function did
+            if v is None or (isinstance(v, str) and not v.strip()):
+                continue                                  # the live machine does not state it: not signed, as before
+            ov = optional_die_value(k, geo)
+            if ov is not None and math.isfinite(float(ov)):
+                items.append([k, round(float(ov), 5)])
+            continue
         if k in FREE_GEO_KEYS or k in ALL_DERIVED_GEOMETRY_NAMES or isinstance(v, bool) or not isinstance(v, (int, float)):
             continue
         items.append([k, round(float(v), 5)])
@@ -6038,7 +6049,7 @@ def _machine_sig(die_geo: dict, geo: Optional[dict]) -> str:
         if k in signed:
             continue
         ov = optional_die_value(k, geo)
-        if ov is not None and (k == "wire_bore_margin" or ov != 0.0):
+        if ov is not None and math.isfinite(float(ov)) and (k == "wire_bore_margin" or ov != 0.0):
             items.append([k, round(float(ov), 5)])
     return hashlib.sha1(_json.dumps(items).encode()).hexdigest()[:20] if items else ""
 

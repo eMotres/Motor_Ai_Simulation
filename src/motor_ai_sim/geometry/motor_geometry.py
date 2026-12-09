@@ -145,12 +145,13 @@ def describes_whole_lamination(g: Optional[Dict[str, Any]]) -> bool:
 
 
 def merge_outer_notches(merged: Dict[str, Any],
-                        override: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+                        override: Optional[Dict[str, Any]], force: bool = False) -> Dict[str, Any]:
     """After ``merged = {**base, **override}``: a whole-lamination override that
     is silent on the flag is a notched stator, whatever ``base`` said.  In place;
-    returns ``merged``."""
+    returns ``merged``.  ``force``: the caller KNOWS it is a whole machine (the
+    explicit load), so the six-field completeness guess is not asked."""
     if (override and STATOR_OUTER_NOTCHES not in override
-            and describes_whole_lamination(override)):
+            and (force or describes_whole_lamination(override))):
         merged.pop(STATOR_OUTER_NOTCHES, None)
     return merged
 
@@ -166,9 +167,12 @@ WHOLE_LOAD_ABSENT_KEYS = ("wire_bore_margin",)
 WHOLE_PRESET_ABSENT_KEYS = WHOLE_LOAD_ABSENT_KEYS + ("magnet_flat", "magnet_pocket_clearance", "wire_omit", "k_end_by_turns")
 
 
-def merge_whole_load_absent(merged: Dict[str, Any], override: Optional[Dict[str, Any]], keys: tuple = WHOLE_LOAD_ABSENT_KEYS) -> Dict[str, Any]:
-    """After ``merged = {**base, **override}``: a whole-lamination override silent on one of ``keys`` drops the base's value.  In place; returns ``merged``."""
-    if override and describes_whole_lamination(override):
+def merge_whole_load_absent(merged: Dict[str, Any], override: Optional[Dict[str, Any]], keys: tuple = WHOLE_LOAD_ABSENT_KEYS,
+                            force: bool = False) -> Dict[str, Any]:
+    """After ``merged = {**base, **override}``: a whole-lamination override silent on one of ``keys`` drops the base's value.  In place; returns ``merged``.
+    ``force``: the caller KNOWS it is a whole machine (the explicit ``/load`` route, the sandbox builders, which are fed a full ``/payload``); a sparse die that
+    omits ``tooth2_width`` / ``cut_width`` is still a whole load, and the six-field completeness guess is not asked."""
+    if override is not None and (force or (override and describes_whole_lamination(override))):
         for k in keys:
             if k not in override:
                 merged.pop(k, None)

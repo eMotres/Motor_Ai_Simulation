@@ -306,3 +306,69 @@ def test_configuration_keys_are_not_optional_die_keys():
         assert k in fam.FREE_GEO_KEYS and k not in getattr(fam, "OPTIONAL_DIE_KEYS", ())
     # switching the OD notches never makes another lamination
     assert fam.die_shape_diffs(GEO, dict(GEO, stator_outer_notches=False)) == []
+
+
+# ── review of #1137: signature spellings, non-finite values ────────────────────────────────────────────────────────────────────
+
+def _legacy_machine_sig(die_geo, geo):
+    """the function of the first head of #1137 (numeric spellings only), verbatim"""
+    import hashlib, json
+    from motor_ai_sim.geometry.motor_geometry import ALL_DERIVED_GEOMETRY_NAMES
+    if not geo:
+        return ""
+    items = []
+    for k in sorted(die_geo or {}):
+        v = geo.get(k)
+        if k in fam.FREE_GEO_KEYS or k in ALL_DERIVED_GEOMETRY_NAMES or isinstance(v, bool) or not isinstance(v, (int, float)):
+            continue
+        items.append([k, round(float(v), 5)])
+    signed = {it[0] for it in items}
+    for k in fam.OPTIONAL_DIE_KEYS:
+        if k in signed:
+            continue
+        ov = fam.optional_die_value(k, geo)
+        if ov is not None and (k == "wire_bore_margin" or ov != 0.0):
+            items.append([k, round(float(ov), 5)])
+    return hashlib.sha1(json.dumps(items).encode()).hexdigest()[:20] if items else ""
+
+
+BASE_DIE = {"stator_diameter": 80.0, "air_gap": 0.6, "magnet_height": 4.0, "magnet_flat": 0.0, "magnet_pocket_clearance": 0.0, "sleeve_thickness": 0.0}
+
+
+@pytest.mark.parametrize("key,spellings", [("magnet_flat", [1, 1.0, True, "1", " 1 "]), ("magnet_pocket_clearance", [0.04, "0.04", " 0.04"]), ("sleeve_thickness", [0.2, "0.2"])])
+def test_every_spelling_of_one_value_signs_alike(key, spellings):
+    for die in (BASE_DIE, {k: v for k, v in BASE_DIE.items() if k != key}):               # the die carries the key, or it does not
+        sigs = {fam._machine_sig(die, {**BASE_DIE, key: s}) for s in spellings}
+        assert len(sigs) == 1, (key, die.keys(), sigs)
+
+
+def test_a_value_the_builder_draws_as_on_signs_as_on():
+    assert fam._machine_sig(BASE_DIE, {**BASE_DIE, "magnet_flat": 1e-12}) != fam._machine_sig(BASE_DIE, {**BASE_DIE, "magnet_flat": 0})
+    assert fam._machine_sig(BASE_DIE, {**BASE_DIE, "magnet_flat": 1e-12}) == fam._machine_sig(BASE_DIE, {**BASE_DIE, "magnet_flat": 1})
+
+
+def test_numeric_spellings_sign_exactly_as_the_first_head_did_so_a_recorded_signature_still_matches():
+    cases = [(BASE_DIE, BASE_DIE), (BASE_DIE, {**BASE_DIE, "magnet_flat": 1}), (BASE_DIE, {**BASE_DIE, "magnet_pocket_clearance": 0.04, "sleeve_thickness": 0.2}),
+             ({k: v for k, v in BASE_DIE.items() if k != "magnet_flat"}, {**BASE_DIE, "magnet_flat": 1}),
+             ({k: v for k, v in BASE_DIE.items() if k != "magnet_flat"}, {k: v for k, v in BASE_DIE.items() if k != "magnet_flat"}),
+             ({**BASE_DIE, "wire_bore_margin": 0.042}, {**BASE_DIE, "wire_bore_margin": 0.042}), ({**BASE_DIE, "wire_bore_margin": 0.042}, BASE_DIE)]
+    for die, live in cases:
+        assert fam._machine_sig(die, live) == _legacy_machine_sig(die, live), (die, live)
+
+
+@pytest.mark.parametrize("key", ["magnet_pocket_clearance", "wire_bore_margin", "sleeve_thickness"])
+def test_a_non_finite_value_is_a_difference_not_a_blind_spot(key):
+    for bad in ("inf", float("inf"), "nan"):
+        assert fam.optional_die_diffs({key: bad}, {key: 0.042}), (key, bad)
+        assert fam.optional_die_diffs({key: 0.042}, {key: bad}), (key, bad)
+    assert not fam.optional_die_diffs({key: float("inf")}, {key: float("inf")})            # the very same value is the same machine
+    assert isinstance(fam._machine_sig({key: 0.1, "stator_diameter": 80.0}, {key: "inf", "stator_diameter": 80.0}), str)
+
+
+@pytest.mark.parametrize("key", ["magnet_pocket_clearance", "wire_bore_margin", "sleeve_thickness", "magnet_flat"])
+@pytest.mark.parametrize("bad", ["inf", "-inf", "nan", "Infinity"])
+def test_a_non_finite_string_is_refused_at_the_geometry_put(key, bad):
+    from fastapi.testclient import TestClient
+    from motor_ai_sim.api import app
+    r = TestClient(app).put("/api/geometry", json={key: bad})
+    assert r.status_code in (400, 422), (key, bad, r.status_code, r.text[:200])

@@ -201,14 +201,14 @@ def load_machine(body: MachineLoadModel, request: Request = None):
         if err:
             raise HTTPException(status_code=400, detail=err)
     with WINDING_LOCK:
-        result = _update_geometry(upd, request, reconcile_winding=False)
+        result = _update_geometry(upd, request, reconcile_winding=False, whole=True)     # the explicit load KNOWS it is a whole machine: no completeness guess
         _apply_winding_patch(WindingConfigPatch(**w))
     return result
 
 
 def _update_geometry(update: GeometryUpdateModel, request: Request = None, *,
                      reconcile_winding: bool = True, allow_die_transition: bool = True,
-                     allow_new_die: bool = False):
+                     allow_new_die: bool = False, whole: bool = False):
     # ── Input guard 1: the NAME has to be a parameter this server knows ──────
     # An unknown key was accepted twice over and applied zero times: the live
     # geometry object got the attribute, the YAML writer (`if key in
@@ -308,7 +308,7 @@ def _update_geometry(update: GeometryUpdateModel, request: Request = None, *,
             clear_simulation_caches(reason="geometry changed (PUT /api/geometry)")
         except Exception:
             pass
-        params = update_current_geometry(**update.model_dump())
+        params = update_current_geometry(_whole=whole, **update.model_dump())
 
         # Persist changes to YAML so they survive server restarts
         config_path = Path(str(_resolve_cfg_path()))
@@ -333,9 +333,9 @@ def _update_geometry(update: GeometryUpdateModel, request: Request = None, *,
         # is a NOTCHED stator: the previous machine's `false` must not survive.
         from motor_ai_sim.geometry.motor_geometry import (
             canonical_outer_notches, merge_outer_notches, merge_whole_load_absent)
-        merge_outer_notches(geometry_section, _submitted_raw)
+        merge_outer_notches(geometry_section, _submitted_raw, force=whole)
         canonical_outer_notches(geometry_section)
-        merge_whole_load_absent(geometry_section, _submitted_raw)       # same rule for the bore margin: a whole-machine load silent on it drops the previous one
+        merge_whole_load_absent(geometry_section, _submitted_raw, force=whole)       # same rule for the bore margin: a whole-machine load silent on it drops the previous one
         # Recompute the DERIVED raw fields that shadow the formulas.  The YAML
         # stores both num_seg/num_*_per_segment AND flattened num_poles/
         # num_slots/angle_* — the solver path reads the flattened ones, so a

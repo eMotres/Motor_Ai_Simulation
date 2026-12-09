@@ -4178,27 +4178,73 @@ def live_target_problems(die: str, cfg: str) -> dict:
     return {"ok": not problems, "context": ({"die": cd, "config": cc} if cd else None), "diffs": problems}
 
 
+#: The machine inputs a result stamp must STATE (finite) before it may certify "solved on this machine": the stator and the airgap / magnet height.  A stamp without them
+#: ("x:1", a stamp with a nan) proves nothing and falls to the no-stamp rule.
+_STAMP_NEEDS = ("stator_diameter", "core_thickness", "slot_height", "tooth_width", "tooth2_width", "cut_width", "air_gap", "magnet_height")
+
+
+def _usable_stamp(sig: Optional[dict]) -> bool:
+    return bool(sig) and all(math.isfinite(v) for v in sig.values()) and all(k in sig for k in _STAMP_NEEDS)
+
+
+def _result_stamp_diffs(effective: dict, sig: dict) -> list:
+    """How the machine a result STAMP names differs from the destination's EFFECTIVE build (die + the configuration's overrides, motor keys and free keys), as lines.
+    A field the stamp does not state is not stated (an older stamp that predates a key): it is not proof of another machine."""
+    from motor_ai_sim.geometry.motor_geometry import optional_value
+    out = []
+    for x in die_shape_diffs(effective, sig):              # the lamination, the optional die keys, the built pocket from the effective wire stack
+        if x["key"] in OPTIONAL_DIE_KEYS and x["key"] not in sig:
+            continue
+        out.append("%s %s → %s" % (x["key"], x["die"], x["live"]))
+    for k in FREE_GEO_KEYS:                                # stack length, turns, the wire stack: the configuration's own build
+        if k == "stator_outer_notches" or k not in sig:
+            continue
+        try:
+            if k in ("wire_omit", "k_end_by_turns"):
+                a, b = optional_value(k, effective), optional_value(k, sig)
+                same = a == b
+            else:
+                a, b = effective.get(k), sig[k]
+                if not isinstance(a, (int, float)) or isinstance(a, bool):
+                    continue
+                same = abs(float(a) - float(b)) <= 1e-6 * max(1.0, abs(float(a)))
+        except (TypeError, ValueError):
+            continue
+        if not same:
+            out.append("%s %s → %s" % (k, a, b))
+    return out
+
+
 def _check_result_destination(die: str, cfg: str, geo_sig: Optional[str], what: str) -> None:
     """A finished run's numbers are filed under ``die`` / ``cfg``: they must have been solved on THAT machine (2026-12-09, review of #1137: a result recorded
     while the live machine differed in an optional die key was filed under the locked die).
 
-    * The run states the machine it was solved on (its ``_geoSig`` stamp): its die-level keys (the lamination, the optional die keys) are compared with the
-      destination's die + the configuration's motor keys; a difference is 409 ``result_machine_mismatch`` naming the keys.  The LIVE machine does not matter
-      (the stamp says what was solved, wherever it is loaded now).
-    * No stamp (an API caller): a result cannot be verified; for a LOCKED die outside a take the live machine must be the destination (``require_live_target``),
-      as for a duty save from the live machine.  An unlocked die and every take keep what they did."""
+    * The run states the machine it was solved on (its ``_geoSig`` stamp; usable = finite and stating the stator, ``air_gap`` and ``magnet_height``): it is compared
+      with the destination's EFFECTIVE build (die + the configuration's overrides: lamination, optional die keys, the pocket the wire stack builds, stack length, turns,
+      wire).  A difference is 409 ``result_machine_mismatch`` naming the keys.  The LIVE machine does not matter.  A destination or stamp that cannot be compared is
+      409 ``result_provenance_unreadable`` (an exception is not evidence that the machine matches).  Runs inside takes as well.
+    * No usable stamp (an API caller, a stamp that states too little): a result cannot be verified; for a LOCKED die outside a take the live machine must be the
+      destination (``require_live_target``), as for a duty save from the live machine.  An unlocked die and every take keep what they did."""
     from motor_ai_sim.report import _parse_geo_sig
     sig = _parse_geo_sig(geo_sig)
-    if sig is not None:
+    if _usable_stamp(sig):
         try:
             c = _load_yaml(_cfg_file(die, cfg), "configuration")
-            die_geo = _load_yaml(_die_file(die), "die").get("geometry") or {}
-            diffs = [("%s %s → %s" % (x["key"], x["die"], x["live"])) for x in die_shape_diffs({**die_geo, **_motor_key_overrides(c)}, sig)]
+            die_geo = _load_yaml(_die_file(die), "die").get("geometry")
+            ov = c.get("geometry_overrides") or {}
+            if not isinstance(die_geo, dict) or not isinstance(ov, dict):
+                raise TypeError("the destination's geometry is not a mapping")
+            effective = {**die_geo, **{k: v for k, v in ov.items() if v is not None}}
+            diffs = _result_stamp_diffs(effective, sig)
         except HTTPException:
             raise
-        except Exception:                                  # noqa: BLE001 - a stamp that cannot be read is not proof of another machine
-            log.debug("family: result provenance could not be compared", exc_info=True)
-            return
+        except Exception as exc:                           # noqa: BLE001 - an uncomparable destination is a refusal, not a pass
+            log.warning("family: result provenance of %s/%s could not be compared: %s", die, cfg, type(exc).__name__)
+            raise HTTPException(409, detail={
+                "code": "result_provenance_unreadable",
+                "message": "%s names %s / %s, but the destination's machine could not be compared with the run's stamp (%s). It is not filed."
+                           % (what, die, cfg, type(exc).__name__),
+                "target": {"die": die, "config": cfg}})
         if diffs:
             raise HTTPException(409, detail={
                 "code": "result_machine_mismatch",
@@ -4238,7 +4284,9 @@ def _upsert_duty(req: DutyCreate, _w: dict, *, may_move: bool = True, check_targ
     _require_die_write(die, _w, cfg)
     if check_target and req.duty.from_current:
         require_live_target(die, cfg, "a duty save from the live machine")
-    elif check_target and (getattr(req.duty, "result", None) or req.duty.summary):
+    elif getattr(req.duty, "result", None) or req.duty.summary:
+        # a result / summary is a claim about the machine; checked against THIS destination whatever allow_move says (a move only happens for a save from the live machine,
+        # above; this branch never moves)
         _check_result_destination(die, cfg, (req.duty.summary or {}).get("_geoSig"), "a duty save that carries a result")
     p = _cfg_file(die, cfg)
     _cc_fix = None          # set when this save writes a healed n_coils_per_phase into the configuration

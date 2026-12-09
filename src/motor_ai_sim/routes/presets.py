@@ -686,6 +686,19 @@ def _geo_sig(geometry: dict) -> str:
         # Same rule in the browser (geoSig.ts).
         if g.get("stator_outer_notches") is False:
             items["stator_outer_notches"] = 0
+        # an optional key stored in a spelling the numeric filter drops ("0", true, "0.04": accepted by the geometry route) is stamped as the number the BUILDER reads
+        # (the registry reader), so a stamp never omits a value the machine has
+        from motor_ai_sim.geometry.motor_geometry import OPTIONAL_KEYS
+        import math as _m
+        for e in OPTIONAL_KEYS:
+            if e.scope == "flag" or e.name not in g or e.name in items:
+                continue
+            try:
+                rv = e.read(g)
+            except Exception:                              # noqa: BLE001 - an unreadable value is left out, as before
+                continue
+            if rv is not None and _m.isfinite(float(rv)):
+                items[e.name] = float(rv)
         return "|".join(f"{k}:{_fmt_num(v)}" for k, v in sorted(items.items()))
     except Exception:
         return ""

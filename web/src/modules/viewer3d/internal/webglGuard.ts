@@ -11,7 +11,7 @@
  * viewer's name and the time.
  */
 import type { RootState } from '@react-three/fiber';
-import { diagNote } from '../../lib/diag';
+import { diagNote } from '../../../lib/diag';
 
 export function guardCanvas(label: string) {
   return (state: RootState) => {

@@ -1,5 +1,5 @@
 /**
- * FieldViewer — ONE picture, ONE menu, ONE colour bar, for every 2-D field map
+ * FieldMapViewer — ONE picture, ONE menu, ONE colour bar, for every 2-D field map
  * in the app: electromagnetic, thermal, mechanical and modal.
  *
  * User 2026-09-06, on the Mechanical tab (three static canvases side by side,
@@ -58,11 +58,11 @@ import {
   Typography,
 } from '@mui/material';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import { guardCanvas } from '../viewer3d/webglGuard';
+import { guardCanvas } from './webglGuard';
 import { OrthographicCamera } from '@react-three/drei';
 import * as THREE from 'three';
 
-import { jet01 } from '../simulation/fieldView';
+import { jet01 } from './fieldColour';
 import {
   GROUP_ORDER, PART_GROUP_ORDER, buildEdgeGeometry, extremaOf, jetPalette,
   loopsToSegments, partsOf, restrictToParts,
@@ -74,7 +74,7 @@ import type {
 // (user 2026-09-06: "use the same tree we already have, so everything is
 // universal").  There it is bound to the global visibility
 // store; here to the parts of the picture below.
-import { PartTree, type PartTreeProps } from '../../modules/viewer3d';
+import PartTree, { type PartTreeProps } from './PartTree';
 
 /** Viewer preference, remembered across sessions.  Both toggles are OFF by
  *  default: the plain picture is what the user asked to be able to come back to
@@ -608,7 +608,7 @@ const ColourBar: React.FC<{ out: FieldOutput; height: number }> = ({ out, height
 
 /* ── the viewer ───────────────────────────────────────────────────────────── */
 
-export interface FieldViewerProps {
+export interface FieldMapViewerProps {
   /** every quantity this host can show; entries with `geometry: null` are
    *  menu-only stubs (nothing solved for them yet) */
   outputs: FieldOutput[];
@@ -632,7 +632,7 @@ export interface FieldViewerProps {
   fitKey?: string;
 }
 
-const FieldViewer: React.FC<FieldViewerProps> = ({
+const FieldMapViewer: React.FC<FieldMapViewerProps> = ({
   outputs, selected, onSelect, height = 460, controls, actions,
   contextLabel, contextTip, contextColor, busy, busyNote, error, placeholder,
   fitKey,
@@ -969,4 +969,4 @@ const FieldViewer: React.FC<FieldViewerProps> = ({
   );
 };
 
-export default FieldViewer;
+export default FieldMapViewer;

@@ -28,7 +28,7 @@ import {
 
 import { isStale, useMechanicalStore } from '../../stores/mechanicalStore';
 import { useMotorStore } from '../../stores/motorStore';
-import FieldViewer from '../common/FieldViewer';
+import { FieldMapViewer as FieldViewer } from '../../modules/viewer3d';
 import { SolveTimer, solvedIn } from './SolveTimer';
 import { modeOutputs } from './fieldAdapters';
 import { fmt } from './api';

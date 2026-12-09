@@ -17,7 +17,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Box, Paper, Typography, Button, Tooltip } from '@mui/material';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import HelpTip from '../common/HelpTip';
-import FieldViewer from '../common/FieldViewer';
+import { FieldMapViewer as FieldViewer } from '../../modules/viewer3d';
 import { outputStub } from '../common/fieldOutput';
 import type { FieldOutput } from '../common/fieldOutput';
 

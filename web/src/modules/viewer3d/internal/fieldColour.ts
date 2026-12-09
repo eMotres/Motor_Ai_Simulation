@@ -1,5 +1,5 @@
 // The colours of a solved field on a surface: a normalised value 0..1 -> a band -> RGB, the same ramp and the same band-centre rule as the field maps'
-// shader (components/simulation/fieldView.ts BAND_FRAG), so a field painted through `ActiveMeshPart.vertexColours` reads exactly like the map beside it.
+// shader (BAND_FRAG below), so a field painted through `ActiveMeshPart.vertexColours` reads exactly like the map beside it.
 // The host owns the value -> 0..1 mapping (linear, log, rank, fixed edges: its FieldScale); the module owns what a 0..1 value looks like.
 
 export type Rgb = [number, number, number];
@@ -20,6 +20,26 @@ export function fieldRgb(t: number, bands: number): Rgb {
   return jet(bands > 0.5 ? (Math.floor(x * bands) + 0.5) / bands : x);
 }
 
+/** Classic commercial FEM rainbow (blue → cyan → green → yellow → red). */
+export function jet01(t: number): [number, number, number] {
+  const x = Math.max(0, Math.min(1, t));
+  return [
+    Math.max(0, Math.min(1, 1.5 - Math.abs(4 * x - 3))) * 255,
+    Math.max(0, Math.min(1, 1.5 - Math.abs(4 * x - 2))) * 255,
+    Math.max(0, Math.min(1, 1.5 - Math.abs(4 * x - 1))) * 255,
+  ];
+}
+/** Colour of band k of n — the legend's swatch, and exactly what the shader
+ *  paints inside that band (band CENTRE, same formula). */
+export function bandColor(k: number, n: number): [number, number, number] {
+  return jet01((Math.min(Math.max(k, 0), n - 1) + 0.5) / n);
+}
+
+/** Number of colour bands.  ONE value for every view — "all charts the same"
+ *  was the request, and a plot whose band count changes with the quantity is
+ *  a plot you cannot compare with the one beside it. */
+export const N_BANDS = 11;
+
 /** Flat r,g,b triples for `vertexColours`: one per normalised value (NaN draws as the lowest band). */
 export function fieldVertexColours(normalised: ArrayLike<number>, bands: number): number[] {
   const out = new Array<number>(normalised.length * 3);
@@ -30,8 +50,7 @@ export function fieldVertexColours(normalised: ArrayLike<number>, bands: number)
   return out;
 }
 
-// The shader of the field maps (band per pixel + an iso-line on every band edge); an exact copy of components/simulation/fieldView.ts BAND_VERT / BAND_FRAG,
-// held equal by fieldColour.test.mjs until the field maps (stage 4) take it from here.
+// The shader of the field maps (band per pixel + an iso-line on every band edge); since stage 4 this is the only copy (components/simulation/fieldView.ts re-exports it).
 export const BAND_VERT = `
   attribute float aVal;
   varying float vVal;

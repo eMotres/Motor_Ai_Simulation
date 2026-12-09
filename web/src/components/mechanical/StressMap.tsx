@@ -23,7 +23,7 @@ import {
   Box, Checkbox, FormControlLabel, MenuItem, Select, TextField, Tooltip, Typography,
 } from '@mui/material';
 
-import FieldViewer from '../common/FieldViewer';
+import { FieldMapViewer as FieldViewer } from '../../modules/viewer3d';
 import { outputStub } from '../common/fieldOutput';
 import type { FieldOutput } from '../common/fieldOutput';
 import { solvedIn } from './SolveTimer';

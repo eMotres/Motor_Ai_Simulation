@@ -18,19 +18,26 @@ import { runInNewContext } from 'node:vm';
 
 const require = createRequire(import.meta.url);
 const ts = require('typescript');
-const src = readFileSync(new URL('../fieldView.ts', import.meta.url), 'utf8');
-const js = ts.transpileModule(src, {
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
-}).outputText;
 const THREE = {
   BufferGeometry: class { setAttribute() {} },
   BufferAttribute: class { constructor(a, n) { this.array = a; this.itemSize = n; } },
 };
-const mod = { exports: {} };
-runInNewContext(js, {
-  module: mod, exports: mod.exports, console,
-  require: (name) => { if (name === 'three') return THREE; throw new Error(name); },
-});
+// the colour and scale helpers live in modules/viewer3d since stage 4: the module index is served from its two pure files
+const load = (url, requireOf) => {
+  const js = ts.transpileModule(readFileSync(new URL(url, import.meta.url), 'utf8'), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+  }).outputText;
+  const m = { exports: {} };
+  runInNewContext(js, { module: m, exports: m.exports, console, require: requireOf });
+  return m.exports;
+};
+const colour = load('../../../modules/viewer3d/internal/fieldColour.ts', (n) => { throw new Error(n); });
+const scale = load('../../../modules/viewer3d/internal/fieldScale.ts', (n) => { if (n === './fieldColour.ts') return colour; throw new Error(n); });
+const mod = { exports: load('../fieldView.ts', (name) => {
+  if (name === 'three') return THREE;
+  if (name === '../../modules/viewer3d') return { ...colour, ...scale };
+  throw new Error(name);
+}) };
 const { emOutputs, normaliser, LOSS_GAMMA } = mod.exports;
 
 // One triangle per element, own vertices: nodal averaging cannot mix classes.

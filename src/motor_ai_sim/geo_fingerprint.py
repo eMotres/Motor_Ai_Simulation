@@ -35,7 +35,6 @@ ABSENT_MEANS: Dict[str, Any] = {
     "k_end_by_turns": 0,       # the layer-count end-turn rule of the stored machines
     "magnet_flat": 0,          # the arc-topped magnet of the stored machines
     "magnet_pocket_clearance": 0.0,   # the pocket is the magnet
-    "rotor_rib_root_fillet_r": 0.0,   # the sharp rib-root corners of every stored machine (2026-12-09)
 }
 
 #: Keys added to the geometry AFTER the 2026-10-20 baseline (PR-D / PR-E of the CIANO10 12_40 series, 2026-11-15).  At their
@@ -44,7 +43,11 @@ POST_BASELINE_KEYS = ("wire_omit", "k_end_by_turns", "magnet_flat", "magnet_pock
 
 #: The default of every post-baseline key: ``ABSENT_MEANS`` where the application fills one, else "unset" (None / blank):
 #: ``wire_bore_margin`` (schema key of 2026-11-15, absent / blank = the insulation thickness) is never filled in.
-DEFAULT_OF: Dict[str, Any] = {**ABSENT_MEANS, "wire_bore_margin": None}
+DEFAULT_OF: Dict[str, Any] = {**ABSENT_MEANS, "wire_bore_margin": None, "rotor_rib_root_fillet_r": None}
+
+#: Keys whose every value up to 1e-4 is "off" (the builder skips them): ``rotor_rib_root_fillet_r`` (2026-12-09).  They are NOT in ``ABSENT_MEANS`` on purpose:
+#: nothing may fill them into a stored configuration, or the legacy 49-key print of every stored machine would change.
+NON_POSITIVE_IS_DEFAULT = frozenset({"rotor_rib_root_fillet_r"})
 
 #: Every other key the live geometry object may carry that is NOT in the 2026-10-20 baseline and is NOT dropped at its default:
 #: register a new key in ``POST_BASELINE_KEYS`` (it then must have an ``ABSENT_MEANS`` default) or here, never silently.
@@ -69,6 +72,11 @@ def _is_default(key: str, value: Any) -> bool:
     """``value`` is what an absent ``key`` means (None / blank = unset = the default)."""
     if value is None or (isinstance(value, str) and not value.strip()):
         return True
+    if key in NON_POSITIVE_IS_DEFAULT:
+        try:
+            return float(value) <= 1e-4
+        except (TypeError, ValueError):
+            return False
     want = DEFAULT_OF[key]
     if want is None:
         return False

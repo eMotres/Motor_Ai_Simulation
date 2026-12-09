@@ -14,7 +14,7 @@ from motor_ai_sim.cadquery_geometry import CadQueryMotor, _rib_root_fillet_r
 from tests.test_magnet_flat import G
 
 KEY = "rotor_rib_root_fillet_r"
-R = 0.05
+R = 0.15
 
 
 def _motor(**ov):
@@ -69,23 +69,97 @@ def test_the_mesh_builder_rounds_the_same_rotor():
     assert area(m1) > area(m0) + 1e-6
 
 
-def test_the_key_is_registered_everywhere_a_new_geometry_key_must_be():
-    from motor_ai_sim import die_sheet, report
-    from motor_ai_sim.geometry_validation import _NON_NEGATIVE_MM
-    from motor_ai_sim.routes._validation import SCHEMA_FALLBACK
-    assert GF.ABSENT_MEANS[KEY] == 0.0 and KEY in GF.POST_BASELINE_KEYS and KEY in GF.DEFAULT_OF
-    assert die_sheet.DEFAULTS[KEY] == 0.0 and report._GEO_SIG_ABSENT_MEANS[KEY] == 0.0 and KEY in _NON_NEGATIVE_MM
-    s = SCHEMA_FALLBACK[KEY]
-    assert s["min"] == 0.0 and s["unit"] == "mm" and s["unset_ok"] is True
+def _union(polys):
+    return unary_union(list(polys))
 
 
-def test_the_default_value_does_not_move_the_fingerprint_of_any_stored_die():
+def test_finding_1_segmented_magnets_conserve_material_and_stay_disjoint_from_the_iron():
+    ov = {"magnet_lamination_tan": 0.11}
+    base, P = _polys(**ov), _polys(**{**ov, KEY: 0.5})
+    gain = P["rotor"].area - base["rotor"].area
+    lost = _union(_mags(base)).area - _union(_mags(P)).area
+    assert gain > 1e-3 and lost == pytest.approx(gain, rel=0.02)                   # what the iron gains the magnets lose, nothing more (was 0.92 lost for 0.47 gained)
+    assert P["rotor"].intersection(_union(_mags(P))).area < 1e-4
+    air = _union(_mags(base)).union(base["rotor"]).difference(_union(_mags(P)).union(P["rotor"])).area
+    assert air < 1e-3                                                                # no new air
+
+
+def test_finding_2_the_original_iron_is_never_removed():
+    for ov in ({"magnet_down_height": 0.2}, {}, {"magnet_fill_down": 0.85}, {"rotor_fill_r": 0.2}):
+        base, P = _polys(**ov), _polys(**{**ov, KEY: 0.5})
+        assert base["rotor"].difference(P["rotor"]).area < 1e-9, ov
+
+
+def test_finding_3_the_mass_caches_see_the_radius():
+    from motor_ai_sim import masses
+    masses._AREA_CACHE.clear()
+    a = masses.cad_areas_m2(dict(G))
+    b = masses.cad_areas_m2({**G, KEY: 0.5})
+    c = masses.cad_areas_m2({**G, KEY: 0.0})
+    assert b["rotor"] > a["rotor"] and b["magnet"] < a["magnet"]
+    assert c == a                                                                    # absent and 0 are one machine (one cache entry)
+    assert masses._area_key(dict(G)) == masses._area_key({**G, KEY: 0.0}) == masses._area_key({**G, KEY: None}) == masses._area_key({**G, KEY: 1e-6})
+
+
+def test_finding_4_the_default_changes_no_stored_hash():
+    from motor_ai_sim import die_sheet
+    from motor_ai_sim.routes import family
+    assert KEY not in GF.ABSENT_MEANS and KEY not in family._ABSENT_MEANS            # nothing fills the key into a stored configuration: the legacy 49-key print is the one of the build before
+    assert KEY in GF.POST_BASELINE_KEYS
+    assert die_sheet.sheet_id({"stator_diameter": 12}) == "sheet:fcd2f6ac36e720b5"   # the value of the build before the key (reviewer's probe)
     dies = Path(__file__).resolve().parents[1] / "config" / "dies"
     seen = 0
+    import yaml
     for f in sorted(dies.glob("*/die.yaml")):
-        import yaml
         geo = (yaml.safe_load(f.read_text(encoding="utf-8")) or {}).get("geometry") or {}
-        assert GF.canonical_geometry({**geo, KEY: 0.0}) == GF.canonical_geometry(geo), f.parent.name
-        assert GF.canonical_geometry({**geo, KEY: 0.5}) != GF.canonical_geometry(geo), f.parent.name      # a real value is part of the machine
+        for v in (0.0, None, "", 1e-6, -1.0):
+            assert GF.canonical_geometry({**geo, KEY: v}) == GF.canonical_geometry(geo), (f.parent.name, v)
+            assert die_sheet.sheet_id({**geo, KEY: v}) == die_sheet.sheet_id(geo), (f.parent.name, v)
+        assert GF.canonical_geometry({**geo, KEY: 0.5}) != GF.canonical_geometry(geo)     # a real value is part of the machine
+        assert die_sheet.sheet_id({**geo, KEY: 0.5}) != die_sheet.sheet_id(geo)
         seen += 1
     assert seen >= 1
+
+
+def test_finding_5_a_pocket_clearance_is_never_consumed():
+    from motor_ai_sim.geometry_validation import validate_parameter_values
+    ov = {"magnet_pocket_clearance": 0.04, KEY: 0.2}
+    errs = validate_parameter_values({**G, **ov})
+    assert any(e.get("field") == KEY or e.get("key") == KEY for e in errs), errs      # the combination is refused by name
+    base, P = _polys(magnet_pocket_clearance=0.04), _polys(**ov)                      # and the builders keep the sharp rotor and the clearance
+    assert P["rotor"].wkt == base["rotor"].wkt and [m.wkt for m in _mags(P)] == [m.wkt for m in _mags(base)]
+
+
+def test_finding_6_a_larger_radius_is_clipped_not_switched_off():
+    areas = [_polys(**{KEY: r})["rotor"].area for r in (0.15, 0.5, 1.0, 5.0)]
+    assert areas[0] < areas[1] <= areas[2] + 1e-9 <= areas[3] + 2e-9, areas        # a radius beyond the room the corner has is clipped to it, never refused
+    assert areas[2] > _polys()["rotor"].area + 1e-3
+
+
+def test_finding_7_both_builders_draw_the_same_partition():
+    from shapely.geometry import Polygon
+
+    def _mesh_polys(mesh, name):
+        v, f = mesh[name]["vertices"], mesh[name]["faces"]
+        return _union(Polygon([v[a][:2], v[b][:2], v[c][:2]]) for a, b, c in f)
+    m = _motor(**{KEY: R})
+    P, M = m.get_2d_polygons(rotor_angle_deg=0.0), m.get_2d_mesh_data()
+    rot = _mesh_polys(M, "rotor_core")
+    assert P["rotor"].symmetric_difference(rot).area < 0.01 * (P["rotor"].area - _polys()["rotor"].area) + 1e-6 or P["rotor"].symmetric_difference(rot).area < 1e-3
+    gain = P["rotor"].area - _polys()["rotor"].area
+    lost = sum(x.area for x in _mags(_polys())) - sum(x.area for x in _mags(P))
+    assert gain == pytest.approx(lost, rel=5e-3)                                      # the conservation claim, at a radius the 0.05 mm weld does not eat
+
+
+def test_finding_8_the_native_viewer_swaps_rotor_and_magnets_together():
+    src = (Path(__file__).resolve().parents[1] / "src" / "motor_ai_sim" / "routes" / "geometry.py").read_text(encoding="utf-8")
+    assert "rotor_rib_root_fillet_r" in src and "magnet_" in src[src.index("rotor_rib_root_fillet_r"):src.index("rotor_rib_root_fillet_r") + 2500]
+
+
+def test_the_key_is_registered_where_a_new_geometry_key_must_be():
+    from motor_ai_sim import report
+    from motor_ai_sim.geometry_validation import _NON_NEGATIVE_MM
+    from motor_ai_sim.routes._validation import SCHEMA_FALLBACK
+    assert KEY in GF.DEFAULT_OF and KEY in GF.NON_POSITIVE_IS_DEFAULT and report._GEO_SIG_ABSENT_MEANS[KEY] == 0.0 and KEY in _NON_NEGATIVE_MM
+    s = SCHEMA_FALLBACK[KEY]
+    assert s["min"] == 0.0 and s["unit"] == "mm" and s["unset_ok"] is True

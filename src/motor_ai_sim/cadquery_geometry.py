@@ -2044,41 +2044,60 @@ def _rib_root_fillet_r(p) -> float:
     return v if v > 1e-4 else 0.0
 
 
-def _round_rib_roots(rotor_poly, hole_polys, r, scale_mm=_DEFAULT_SCALE_MM):
+def _round_rib_roots(rotor_poly, hole_polys, mags, r, scale_mm=_DEFAULT_SCALE_MM):
     """Round the rib-root corners of the rotor iron: the corners at the INNER end of the magnet pockets, where the thin iron rib between two neighbouring pockets
     meets the hub ring.  They are concave corners of the iron (the pocket's own corners), so the fillet ADDS iron inside the pocket.
 
-    Returns ``(new_rotor_poly, added)`` - ``added`` is the iron the fillet put into the pockets (the caller cuts it out of the magnets, which would otherwise overlap
-    the iron by the corner) - or ``None`` when the rounding is not safe: the fillet core clamps the radius to the room it has, and the result is kept only if it is
-    valid, grew (by at most the area of the pockets), kept the piece count and left no sharp corner it was meant to round unchanged by accident.  Same guard as
-    ``rotor_fill_r``: never break the geometry, keep the sharp rotor."""
+    ``mags`` are the WHOLE magnet polygons (before any in-plane segmentation).  Returns ``(new_rotor, new_mags)`` or ``None`` when the rounding is not safe.
+
+    The partition is conserved by construction: the new iron is ``fillet ∩ pockets − rotor`` (it can only fill pocket corners, and the original iron is never touched, so
+    a convex corner the fillet core would round is simply not taken), the new rotor is the old rotor plus that, and each magnet loses exactly the part of it that the new
+    iron covers.  The result is kept only if it is valid, kept the piece count and the rotor and the magnets do not overlap; the radius shrinks to the room a corner has
+    (the fillet core clamps it), it never switches the step off.  Same philosophy as ``rotor_fill_r``: never break the geometry, keep the sharp rotor."""
     from shapely.ops import unary_union
     holes = [h for h in hole_polys if h is not None and not h.is_empty]
     if not holes or r <= 0.0:
         return None
-    # the inner end of a pocket = every corner within `band` of the innermost pocket radius (the end of a spoke pocket is an arc about the axis, or a short chord)
+
     def _npoly(g):
         return len(g.geoms) if g.geom_type == 'MultiPolygon' else (0 if g.is_empty else 1)
     try:
         import shapely
-        r_in = min(hypot(float(x), float(y)) for h in holes for x, y in shapely.get_coordinates(h))
-        band = max(3.0 * r, 0.03 * r_in)
+        coords = [(float(x), float(y)) for h in holes for x, y in shapely.get_coordinates(h)]
+        radii = [hypot(x, y) for x, y in coords]
+        r_in, r_out = min(radii), max(radii)
+        # the inner end of a pocket = the corners within `band` of the innermost pocket radius (the end of a spoke pocket is an arc about the axis, or a short
+        # chord).  The band does not follow the radius asked for (that made a large radius select the outer corners): at most a quarter of the pocket's length.
+        band = max(0.03 * r_in, min(3.0 * r, 0.25 * (r_out - r_in)))
 
-        def _sel(radii, P):
-            return radii <= r_in + band
+        def _sel(rad, P):
+            return rad <= r_in + band
 
         f = _fillet_ring_corners(rotor_poly, r, _sel, scale_mm=scale_mm)
         if not f.is_valid:
             f = f.buffer(0)
-        if f.is_empty or not f.is_valid or _npoly(f) != _npoly(rotor_poly):
+        if f.is_empty:
+            print(f"rotor_rib_root_fillet_r={r:.2f} rejected: empty fillet -- keeping sharp rib roots")
             return None
-        added = f.difference(rotor_poly)
         pockets = unary_union(holes)
-        if (f.area < rotor_poly.area - 1e-9 or added.area <= 1e-12
-                or added.area > pockets.area
-                or added.difference(pockets.buffer(1e-6)).area > 1e-6):      # the new iron lies inside the pockets, nowhere else
+        added = f.intersection(pockets).difference(rotor_poly)
+        if added.is_empty or added.area <= 1e-12 or added.area > pockets.area:
+            print(f"rotor_rib_root_fillet_r={r:.2f} rejected: nothing to add inside the pockets (added {added.area:.3e} mm2) -- keeping sharp rib roots")
             return None
-        return f, added
+        # the pieces share their boundary with the rotor only to the last bit: overlap them by 0.1 um so the union is ONE iron and the magnets are cut by the same shape
+        added = added.buffer(1e-4 * 1e-3, join_style=2)
+        new_rotor = unary_union([rotor_poly, added])
+        if not new_rotor.is_valid:
+            new_rotor = new_rotor.buffer(0)
+        if new_rotor.is_empty or not new_rotor.is_valid or _npoly(new_rotor) != _npoly(rotor_poly):
+            print(f"rotor_rib_root_fillet_r={r:.2f} rejected: pieces {_npoly(rotor_poly)}->{_npoly(new_rotor)} valid={new_rotor.is_valid} -- keeping sharp rib roots")
+            return None
+        new_mags = [_cut_out(m, added) for m in mags]
+        _ov = new_rotor.intersection(unary_union(new_mags)).area
+        if _ov > 1e-6:
+            print(f"rotor_rib_root_fillet_r={r:.2f} rejected: iron/magnet overlap {_ov:.3e} mm2 -- keeping sharp rib roots")
+            return None
+        return new_rotor, new_mags
     except Exception as _e:                       # noqa: BLE001 - never break the geometry
         print(f"rotor_rib_root_fillet_r={r:.2f} failed ({_e}) -- keeping sharp rib roots")
         return None
@@ -3451,11 +3470,12 @@ class CadQueryMotor:
                 print(f"rotor_fill_r (mesh) failed ({_e}) -- keeping sharp rotor")
         # Round the rib roots (rotor_rib_root_fillet_r, opt-in; see get_2d_polygons)
         _rrf = _rib_root_fillet_r(self.parameters)
-        if _rrf > 0.0:
-            _rr = _round_rib_roots(rotor_poly, hole_polys, _rrf, scale_mm)
+        if _rrf > 0.0 and _pocket_clearance(self.parameters) > 0.0:
+            print("rotor_rib_root_fillet_r needs magnet_pocket_clearance = 0 (the clearance ring is not consumed) -- keeping sharp rib roots")
+        elif _rrf > 0.0:
+            _rr = _round_rib_roots(rotor_poly, hole_polys, mag_rot_polys, _rrf, scale_mm)
             if _rr is not None:
-                rotor_poly, _rr_added = _rr
-                mag_rot_polys = [_cut_out(_mp, _rr_added) for _mp in mag_rot_polys]
+                rotor_poly, mag_rot_polys = _rr
         rotor_poly = _sanitize_geom(rotor_poly, scale_mm, "mesh.rotor")
         r = _tri(rotor_poly, z=Z_ROTOR)
         if r: result['rotor_core'] = r
@@ -4023,9 +4043,7 @@ class CadQueryMotor:
         # consumer: the rotor POCKETS above (hole_polys) keep the FULL magnet
         # outline, and the air bands below subtract the union of the pieces,
         # which equals the solid magnet region (zero-width cuts).
-        _seg_mm = float(p.get('magnet_lamination_tan', 0.0) or 0.0)
-        if _seg_mm > 0.1:
-            mag_polys = self._laminate_magnets(mag_polys, _seg_mm, num_poles)
+        # (the segmentation itself runs below, after the rib-root rounding: the rounding cuts the WHOLE magnets, never the pieces)
 
         # Rotor = annulus rotor_or..rotor_ir minus union(all holes).
         # Using shapely difference avoids the invalid-polygon problem
@@ -4112,11 +4130,17 @@ class CadQueryMotor:
         # The corners at the inner end of the pockets, where the rib between two pockets meets the hub.  The fillet adds iron into the
         # pocket corners, so the magnets lose exactly that corner (the iron is never allowed to overlap a magnet).
         _rrf = _rib_root_fillet_r(p)
-        if _rrf > 0.0:
-            _rr = _round_rib_roots(rotor_poly, hole_polys, _rrf, scale_mm)
+        if _rrf > 0.0 and _pocket_clearance(p) > 0.0:
+            print("rotor_rib_root_fillet_r needs magnet_pocket_clearance = 0 (the clearance ring is not consumed) -- keeping sharp rib roots")
+        elif _rrf > 0.0:
+            _rr = _round_rib_roots(rotor_poly, hole_polys, [_mp for _mp, _pol in mag_polys], _rrf, scale_mm)
             if _rr is not None:
-                rotor_poly, _rr_added = _rr
-                mag_polys = [(_cut_out(_mp, _rr_added), _pol) for _mp, _pol in mag_polys]
+                rotor_poly, _rr_mags = _rr
+                mag_polys = [(_m, _pol) for _m, (_mp, _pol) in zip(_rr_mags, mag_polys)]
+        # In-plane magnet segmentation (magnet_lamination_tan, mm; 0 = off), on the final whole magnets - see the note at the pole loop.
+        _seg_mm = float(p.get('magnet_lamination_tan', 0.0) or 0.0)
+        if _seg_mm > 0.1:
+            mag_polys = self._laminate_magnets(mag_polys, _seg_mm, num_poles)
 
         # Shaft
         shaft_poly = SPoly(_circle(rotor_ir), [_circle(shaft_r)])

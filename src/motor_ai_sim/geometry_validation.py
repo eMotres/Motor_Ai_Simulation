@@ -1709,6 +1709,13 @@ def validate_parameter_values(geo: Dict[str, Any]) -> List[Dict[str, Any]]:
             _err("magnet_flat", geo.get("magnet_flat"),
                  "magnet_flat = 1 needs rotor_hole < 1: the straight-sided pocket of rotor_hole >= 1 is built on the "
                  "arc-topped magnet. Set rotor_hole below 1 or magnet_flat to 0.")
+    # ── the rib-root fillet does not consume the magnet pocket clearance ──────────
+    _rrf = _num(geo.get("rotor_rib_root_fillet_r"))
+    _clr = _num(geo.get("magnet_pocket_clearance"))
+    if _rrf is not None and _rrf > 1e-4 and _clr is not None and _clr > 0.0:
+        _err("rotor_rib_root_fillet_r", geo.get("rotor_rib_root_fillet_r"),
+             "rotor_rib_root_fillet_r needs magnet_pocket_clearance = 0: the fillet fills the pocket corner and would eat the clearance ring. "
+             "Set magnet_pocket_clearance to 0 or the fillet radius to 0.")
     _split_fit = split_width_error(geo)
     if _split_fit is not None and _split_fit[0] == "wire_split":
         _fld, _msg, _bound = _split_fit

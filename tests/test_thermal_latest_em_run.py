@@ -276,6 +276,24 @@ def test_a_geometry_input_difference_is_refused_by_name(client, run_store,
     assert "slot_height" in d["reason"]
 
 
+@pytest.mark.parametrize("over,name", [({"magnet_flat": 1}, "magnet_flat"), ({"magnet_pocket_clearance": 0.04}, "magnet_pocket_clearance"),
+                                       ({"wire_bore_margin": 0.05}, "wire_bore_margin"), ({"stator_outer_notches": False}, "stator_outer_notches")])
+def test_a_difference_in_an_optional_key_the_run_did_not_carry_is_refused_by_name(client, run_store, no_em_solve, over, name):
+    """2026-12-09 (identity audit): the run was stored without these keys (absent = default); the same machine with one of them set is another machine.
+    ``_machine_diff`` used to compare only the keys both sides carry and served the stale loss map."""
+    r = _field(client, geo=_geo(**over))
+    assert r.status_code == 422, r.text[:300]
+    d = _detail(r)
+    assert d["em_refusal"] == "different_machine"
+    assert name in d["reason"]
+
+
+def test_an_optional_key_at_its_default_is_not_a_different_machine(client, run_store, no_em_solve):
+    r = _field(client, geo=_geo(magnet_flat=0, magnet_pocket_clearance=0.0))
+    assert r.status_code == 200, r.text[:600]
+    assert r.json()["em_run"]["run_id"] == RUN_ID
+
+
 def test_a_material_difference_is_refused_by_name(client, run_store,
                                                   no_em_solve):
     from motor_ai_sim.config import get_material_assignments

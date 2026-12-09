@@ -6054,6 +6054,57 @@ def _machine_sig(die_geo: dict, geo: Optional[dict]) -> str:
     return hashlib.sha1(_json.dumps(items).encode()).hexdigest()[:20] if items else ""
 
 
+def _machine_sig_legacy_v0(die_geo: dict, geo: Optional[dict]) -> str:
+    """LEGACY signature, VERBATIM: ``_machine_sig`` as it was before the optional die keys were compared (the base of 2026-12-09, deployed).  A context file written by that
+    build carries this form.  Kept ONLY to recognise such a context at the continuation guard (``_sig_matches``); the canonical ``_machine_sig`` is what is recorded now.
+    May be deleted 30 days after the deploy of the build that introduced ``_machine_sig_legacy_v1`` / the canonical form: by then every active context has been re-recorded
+    (a context file is rewritten by the owner's next save)."""
+    if not geo:
+        return ""
+    from motor_ai_sim.geometry.motor_geometry import ALL_DERIVED_GEOMETRY_NAMES
+    import hashlib
+    import json as _json
+    items = []
+    for k in sorted(die_geo or {}):
+        v = geo.get(k)
+        if k in FREE_GEO_KEYS or k in ALL_DERIVED_GEOMETRY_NAMES or isinstance(v, bool) or not isinstance(v, (int, float)):
+            continue
+        items.append([k, round(float(v), 5)])
+    return hashlib.sha1(_json.dumps(items).encode()).hexdigest()[:20] if items else ""
+
+
+def _machine_sig_legacy_v1(die_geo: dict, geo: Optional[dict]) -> str:
+    """LEGACY signature, VERBATIM: the first head of the optional-die-key comparison (numeric spellings only, optional keys appended when ON / set).  Never deployed to
+    production as far as is known; kept so that a context written by that head is recognised too.  Same deletion note as ``_machine_sig_legacy_v0``."""
+    if not geo:
+        return ""
+    from motor_ai_sim.geometry.motor_geometry import ALL_DERIVED_GEOMETRY_NAMES
+    import hashlib
+    import json as _json
+    items = []
+    for k in sorted(die_geo or {}):
+        v = geo.get(k)
+        if k in FREE_GEO_KEYS or k in ALL_DERIVED_GEOMETRY_NAMES or isinstance(v, bool) or not isinstance(v, (int, float)):
+            continue
+        items.append([k, round(float(v), 5)])
+    signed = {it[0] for it in items}
+    for k in OPTIONAL_DIE_KEYS:
+        if k in signed:
+            continue
+        ov = optional_die_value(k, geo)
+        if ov is not None and (k == "wire_bore_margin" or ov != 0.0):
+            items.append([k, round(float(ov), 5)])
+    return hashlib.sha1(_json.dumps(items).encode()).hexdigest()[:20] if items else ""
+
+
+def _sig_matches(recorded: Any, die_geo: dict, geo: Optional[dict]) -> bool:
+    """Is the context's ``recorded`` signature the machine ``geo``?  The canonical form first; a context recorded by an EARLIER build (v0 = the base, v1 = the first head)
+    is recognised through the legacy functions for the same machine, so the owner's first save after a deploy is not skipped as foreign."""
+    if not recorded:
+        return False
+    return recorded == _machine_sig(die_geo, geo) or recorded in (_machine_sig_legacy_v1(die_geo, geo), _machine_sig_legacy_v0(die_geo, geo))
+
+
 def _record_machine_sig(die: str, cfg: str, sig: str) -> None:
     """Remember, in the context file, the live machine this die's own saves left (see ``sync_active_die_geometry``): the next save whose pre-save
     machine is exactly that is an edit of it, even when the sheet never followed.  Only for the context that is still the active one."""
@@ -6292,8 +6343,10 @@ def sync_active_die_geometry(saved_geo: dict,
         # The machine on screen is exactly the one this context's own last save left (recorded below), so this save is an edit of it, not a stranger:
         # an edit the sheet did not follow (a take, an earlier skip) must not make every later save "foreign" for good (2026-12-09).  A context that was
         # switched since carries no signature, and a refused stranger never records one.
-        if _foreign and ctx.get("machine_sig") and ctx.get("machine_sig") == _machine_sig(d.get("geometry") or {}, prev_geo):
+        if _foreign and _sig_matches(ctx.get("machine_sig"), d.get("geometry") or {}, prev_geo):
             _via_sig, _foreign = True, []
+            if ctx.get("machine_sig") != _machine_sig(d.get("geometry") or {}, prev_geo):             # recorded by an earlier build: re-record in the canonical form
+                _record_machine_sig(die, str(ctx.get("config") or ""), _machine_sig(d.get("geometry") or {}, prev_geo))
         if _foreign:
             log.warning(
                 "family: REFUSED to sync die '%s' — the machine being saved "

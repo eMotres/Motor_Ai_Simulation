@@ -49,6 +49,8 @@ import { dutyEfficiencyPct } from '../../lib/dutyEfficiency';
 import { dutyLabel, isShortTime, type DutyClassInfo } from '../../lib/dutyClass';
 import { suggestDieName } from '../../lib/dieNames';
 import { buildClashOf, movedLine, movedSave, type BuildClash } from '../../lib/buildClash';
+import { SaveRefusedError, type SaveRefusal } from '../../lib/saveRefusal';
+import SaveRefusedDialog from './SaveRefusedDialog';
 import { fetchDesignation } from './MotorDesignation';
 
 const API = import.meta.env.VITE_API_URL ?? 'http://localhost:8001';
@@ -157,6 +159,9 @@ const ActiveFamilyStrip: React.FC = () => {
   // cross-section (another lamination, e.g. a wider slot), which no
   // configuration of this die can carry (lib/buildClash).
   const [buildClash, setBuildClash] = useState<BuildClash>(null);
+  // the last save of the editor was refused: the dialog (closed by the user) and the "not saved" state of the button that outlives it
+  const [refused, setRefused] = useState<SaveRefusal | null>(null);
+  const [saveFailed, setSaveFailed] = useState(false);
   const [askCfg, setAskCfg] = useState<TextPromptState | null>(null);
   // The RELEASED-context offers (2026-09-20): a new die's name, a new
   // configuration's name, or the "discard and reload" confirmation.
@@ -359,7 +364,7 @@ const ActiveFamilyStrip: React.FC = () => {
     const tDuty = String(target?.duty || ctx?.duty || '');
     const targetConfig = String(target?.config || ctx?.config || '');
     if (!tDie || !tDuty || !targetConfig) return 'no duty is loaded';
-    setBusy(true); setMsg(null);
+    setBusy(true); setMsg(null); setSaveFailed(false);
     // null = saved; text = why not (the load guard's "Save and load" reads it)
     let outcome: string | null = null;
     try {
@@ -588,7 +593,7 @@ const ActiveFamilyStrip: React.FC = () => {
           r = await postDuty();
           if (!r.ok) dj = (await r.json().catch(() => ({}))).detail;
         }
-        if (!r.ok) throw new Error(typeof dj === 'string' ? dj : (dj?.message ?? `HTTP ${r.status}`));
+        if (!r.ok) throw new SaveRefusedError(r.status, dj);
       }
       // The save may have AUTO-RENAMED the configuration (M1-L200 -> M1-L220
       // when the stack changed) — the result recording must follow the NEW
@@ -789,7 +794,7 @@ const ActiveFamilyStrip: React.FC = () => {
         .find((w: any) => w?.code === 'slot_width_differs_from_die');
       setMsg(`✓ saved to ${tDie} / ${cfgName} / ${tDuty}${extra}${where}`
         + (slotWarn ? ` — ⚠ ${slotMismatchLine(slotWarn)}` : ''));
-      setBuildClash(null);
+      setBuildClash(null); setSaveFailed(false);
       // The run is in the duty now: nothing finished on screen is unsaved any more
       // (lib/unsavedWork - what the load guard asks about).
       if (runMatches) markRunsSaved();
@@ -798,6 +803,8 @@ const ActiveFamilyStrip: React.FC = () => {
       const m = String(e?.message ?? e);
       outcome = m;
       setMsg(`✗ ${m}`);
+      setSaveFailed(true);
+      if (e instanceof SaveRefusedError && !e.refusal.quiet) setRefused(e.refusal);   // a refused save is a dialog, not only a line of text
       // A BUILD clash is not a dead end — it means "this is a different
       // product".  Offer the one legal way forward right here (user
       // 2026-08-25, third time hitting the wall: "this problem happened before,
@@ -1256,15 +1263,16 @@ const ActiveFamilyStrip: React.FC = () => {
       )}
       {ctx.can_write && ctx.duty && (
         <Button size="small" variant="outlined" disabled={busy} onClick={() => void save()}
-          color={buildClash ? 'error' : 'primary'}
+          color={buildClash || saveFailed ? 'error' : 'primary'}
           sx={{ textTransform: 'none', fontSize: 11, py: 0, minHeight: 22 }}>
           {busy ? <CircularProgress size={11} />
-            : buildClash ? `✗ Save to ${ctx.duty} — not saved` : `💾 Save to ${ctx.duty}`}
+            : buildClash || saveFailed ? `✗ Save to ${ctx.duty} — not saved` : `💾 Save to ${ctx.duty}`}
         </Button>
       )}
       <TextPromptDialog state={askCfg} onClose={() => setAskCfg(null)} />
       <TextPromptDialog state={askDie} onClose={() => setAskDie(null)} />
       <ConfirmDialog state={askSwitch} onClose={() => setAskSwitch(null)} />
+      <SaveRefusedDialog refusal={refused} onClose={() => setRefused(null)} />
     </Box>
   );
 };

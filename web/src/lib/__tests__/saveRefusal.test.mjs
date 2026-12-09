@@ -72,7 +72,7 @@ test('the continuous-point save, the new point and the geometry store use the sa
 });
 
 test('the editor Save files a run result together with the stamp of the machine it was solved on (the server refuses another machine)', () => {
-  const src = read('components/common/ActiveFamilyStrip.tsx');
+  const src = readFileSync(new URL('../../components/common/ActiveFamilyStrip.tsx', import.meta.url), 'utf8');
   const call = src.slice(src.indexOf('/api/family/duty_result'), src.indexOf('/api/family/duty_run'));
   assert.ok(/geo_sig:\s*s\._geoSig/.test(call), 'duty_result carries geo_sig');
 });

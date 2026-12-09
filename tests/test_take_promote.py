@@ -387,3 +387,19 @@ def test_the_other_identity_keys_and_odd_values_stay_refused(lab, monkeypatch):
         with pytest.raises(HTTPException) as e:
             _sheet(lab, t, bad, dry=True)
         assert e.value.status_code == 422, bad
+
+
+def test_a_duty_solved_with_another_material_than_its_configuration_names_is_warned_in_the_report(lab):
+    t = lab.take(A)
+    with lab.as_(t["holder"], t["id"]):                                              # the duty carries its own pick; the save is not "from the current machine"
+        spec = fam.DutySpec(name="rated", mode="motor", current_arms=55.0, rpm=2000.0, gamma_deg=0.0, materials={"magnet": "N48H"})
+        fam.upsert_duty(fam.DutyCreate(die=DIE, config=CFG, duty=spec), _w=lab.who(t["holder"], t["id"]))
+    rep = tp.report(takes.active()[0])
+    assert rep["warnings"] == [{"file": "%s.yaml" % CFG, "config": CFG, "duty": "rated", "key": "magnet", "duty_value": "N48H", "config_value": "N52UH"}]
+    assert rep["lines"][0].startswith("WARNING: L50 / duty rated was solved with magnet N48H, the configuration still names N52UH")
+    assert not any(k["path"].startswith("materials") for k in rep["keys"])           # the configuration itself did not change: that is the point
+    same = lab.take(B, cfg=OTHER_CFG)
+    with lab.as_(same["holder"], same["id"]):                                        # a pick equal to the configuration's: nothing to warn about
+        spec = fam.DutySpec(name="rated", mode="motor", current_arms=55.0, rpm=2000.0, gamma_deg=0.0, materials={"magnet": "N52UH"})
+        fam.upsert_duty(fam.DutyCreate(die=DIE, config=OTHER_CFG, duty=spec), _w=lab.who(B, same["id"]))
+    assert tp.report([x for x in takes.active() if x["id"] == same["id"]][0])["warnings"] == []

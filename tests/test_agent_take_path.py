@@ -336,3 +336,44 @@ def test_a_new_configuration_with_other_wire_goes_the_whole_way_inside_a_whole_m
     new = yaml.safe_load(made[0].read_text(encoding="utf-8"))
     assert new["geometry_overrides"]["num_wires_per_slot"] == 25
     assert sorted(p.name for p in c.shared.parent.iterdir()) == [DIE]                                   # no die was created
+
+# ── d) a material assigned inside a take lands in the layer's configuration (2026-12-09: promoted L150 kept its old magnet next to duties solved with the new one) ──
+
+def _mat(c, h, material="N48H"):
+    return c.patch("/api/materials", json={"part": "magnet", "material": material}, headers=h)
+
+
+def test_a_material_assigned_inside_a_take_lands_in_the_layer_configuration_and_the_report_names_it(stack, monkeypatch):
+    from motor_ai_sim import take_promote as tp
+    from motor_ai_sim.routes import family
+    monkeypatch.setattr(family, "_read_ctx", lambda: {"die": DIE, "config": CFG})                       # the machine the holder loaded
+    c = stack
+    before = c.bytes()
+    tid = _take(c)["take"]["id"]
+    h = c.agent(**{"X-Take-Id": tid})
+    r = _mat(c, h)
+    assert r.status_code == 200, r.text
+    assert r.json()["take_config"] == {"die": DIE, "config": CFG, "part": "magnet", "before": "N52UH", "after": "N48H"}
+    layer = yaml.safe_load((takes.dies_layer_dir(tid) / DIE / f"{CFG}.yaml").read_text(encoding="utf-8"))
+    assert layer["materials"]["magnet"] == "N48H"
+    assert c.bytes() == before                                                                          # the catalogue is the owner's until the promote
+    rep = tp.report(next(t for t in takes.active() if t["id"] == tid))
+    assert rep["class"] == "design" and rep["needs_approval"]
+    assert [(k["group"], k["path"], k["before"], k["after"]) for k in rep["keys"]] == [("materials", "materials.magnet", "N52UH", "N48H")]
+
+
+def test_a_material_assigned_without_a_take_or_into_a_locked_configuration_does_not_touch_the_catalogue(stack, monkeypatch):
+    from motor_ai_sim.routes import family
+    monkeypatch.setattr(family, "_read_ctx", lambda: {"die": DIE, "config": CFG})
+    c = stack
+    before = c.bytes()
+    r = _mat(c, c.agent(**{"X-Take-Id": "tk_unknown"}))
+    assert r.status_code in (200, 403) and "take_config" not in r.text
+    assert c.bytes() == before
+    tid = _take(c)["take"]["id"]
+    lay = takes.dies_layer_dir(tid) / DIE / f"{CFG}.yaml"
+    doc = yaml.safe_load(lay.read_text(encoding="utf-8")); doc["locked"] = True
+    lay.write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8")
+    r = _mat(c, c.agent(**{"X-Take-Id": tid}))
+    assert r.status_code == 409 and "locked" in r.text, r.text
+    assert yaml.safe_load(lay.read_text(encoding="utf-8"))["materials"]["magnet"] == "N52UH"

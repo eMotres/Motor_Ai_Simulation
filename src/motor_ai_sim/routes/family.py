@@ -5046,6 +5046,40 @@ def _read_ctx() -> Optional[dict]:
         return None
 
 
+def take_material_target(part: str) -> Optional[Path]:
+    """The configuration file of the take layer that a material assignment of THIS request belongs to, or ``None`` (no take, or nothing loaded inside its cover).
+
+    ``PATCH /api/materials`` changes the caller's live machine only.  A holder working in a take loaded that machine from one configuration of the taken die, and the
+    assignment is a property of THAT configuration (a duty save from the live machine would adopt it, one that is not "from current" does not): so the same request
+    writes it into the layer's file, the promote carries it, and the report shows it as a ``configuration`` key line.  A locked configuration is canon: 409, nothing written."""
+    from motor_ai_sim import takes as _tk
+    take = _tk.take_of_request()
+    if not take or part not in _SAVED_MATERIAL_KEYS:
+        return None
+    ctx = _read_ctx() or {}
+    die, cfg = str(take.get("die") or ""), str(ctx.get("config") or "")
+    if not die or str(ctx.get("die") or "") != die or not cfg or not _tk.covers(take, die, cfg):
+        return None
+    p = _cfg_file(die, cfg)
+    if not p.is_file():
+        return None
+    if _load_yaml(p, "configuration").get("locked") is True:
+        raise HTTPException(409, detail={"code": "config_locked", "message": f"configuration '{die}/{cfg}' is locked: the material is not changed (unlock it inside the take first)"})
+    return p
+
+
+def take_write_material(p: Path, part: str, material: str) -> dict:
+    """Write one material assignment into the configuration file ``take_material_target`` found; ``{die, config, part, before, after}``."""
+    c = _load_yaml(p, "configuration")
+    mats = dict(c.get("materials") or {})
+    before = mats.get(part)
+    mats[part] = material
+    c["materials"] = mats
+    _save_yaml(p, c)
+    log.info("family: take layer '%s' material %s: %s -> %s", p.stem, part, before, material)
+    return {"die": p.parent.name, "config": p.stem, "part": part, "before": before, "after": material}
+
+
 def release_context(reason: str, by: Optional[str] = None) -> Optional[str]:
     """No die is active any more.  ONE writer for the released state — used by
     /deactivate (Compare, My motors), the die identity guard (a foreign machine

@@ -20,6 +20,8 @@ import json
 import logging
 import os
 import shutil
+
+import yaml
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -250,6 +252,31 @@ def older_sheet_rows(die: str) -> List[dict]:
     return out
 
 
+def material_warnings(take: dict, files: list) -> list:
+    """Duties the holder saved in his copy whose OWN material picks (``duties[].materials``, what the solve ran with) differ from the configuration's ``materials``.
+
+    A duty save that is not "from the current machine" stores the duty's materials but leaves the configuration's assignment alone (only an explicit configuration save or a
+    save from the live machine adopts them), so a promote can carry results solved with one magnet next to a configuration that still names another: the next recompute of
+    the catalogue configuration would use the old one.  Warning only (not part of the approval hash): ``[{file, config, duty, key, duty_value, config_value}]``."""
+    out: list = []
+    cur = _tk.dies_layer_dir(take["id"]) / str(take["die"])
+    for f in files:
+        name = f["file"]
+        if f.get("status") == "removed" or name == "die.yaml" or not name.endswith(".yaml"):
+            continue
+        try:
+            doc = yaml.safe_load((cur / name).read_text(encoding="utf-8")) or {}
+        except Exception:                                   # noqa: BLE001 - an unreadable file is the change list's business, not a warning's
+            continue
+        mats = doc.get("materials") if isinstance(doc.get("materials"), dict) else {}
+        for d in doc.get("duties") or []:
+            dm = d.get("materials") if isinstance(d, dict) and isinstance(d.get("materials"), dict) else {}
+            for k, v in sorted(dm.items()):
+                if v and mats.get(k) and v != mats.get(k):
+                    out.append({"file": name, "config": doc.get("name") or name[:-5], "duty": d.get("name"), "key": k, "duty_value": v, "config_value": mats.get(k)})
+    return out
+
+
 def report(take: dict) -> dict:
     """What the owner reads in the app, and what the approver approves (its ``hash``)."""
     cl = change_list(take)
@@ -260,11 +287,14 @@ def report(take: dict) -> dict:
         lines.append("%s: %s  %s -> %s" % (k["group"], ("%s / %s" % (k["file"], k["path"])) if k["path"] else k["file"], _short(k["before"]), _short(k["after"])))
     for r in res:
         lines.append("result %s / %s / %s (%s): %s -> %s" % (r["config"], r["duty"], r["kind"], r["status"], _short(r["before"]), _short(r["after"])))
+    warnings = material_warnings(take, cl["files"])
+    for w in warnings:
+        lines.insert(0, "WARNING: %s / duty %s was solved with %s %s, the configuration still names %s - a recompute of the catalogue configuration would use %s" % (w["config"], w["duty"], w["key"], w["duty_value"], w["config_value"], w["config_value"]))
     for i in cl["identity"]:
         lines.insert(0, "IDENTITY: %s %s -> %s" % (i["key"], i["before"], i["after"]) + ((" (poles %s -> %s)" % (i["poles"]["before"], i["poles"]["after"])) if i.get("poles") else ""))
     for v in cl["violations"]:
         lines.append("REFUSED %s (%s): %s" % (v["file"], v["status"], "the whole motor must be taken for a die-level change" if v["code"] == "needs_whole_motor_take" else "another configuration is not covered by this take"))
-    return {"take": _tk.view(take), "class": cl["class"], "hash": cl["hash"], "files": cl["files"], "ignored": cl["ignored"], "violations": cl["violations"], "keys": cl["keys"], "identity": cl["identity"],
+    return {"take": _tk.view(take), "class": cl["class"], "hash": cl["hash"], "files": cl["files"], "ignored": cl["ignored"], "violations": cl["violations"], "keys": cl["keys"], "identity": cl["identity"], "warnings": warnings,
             "results": res, "approved": bool(approval and approval.get("hash") == cl["hash"]), "approval": approval, "lines": lines,
             "needs_approval": cl["design"], "older_sheet_after_save": bool(take.get("scope") == "die" and cl["design"] and any(f["file"] == "die.yaml" for f in cl["files"]))}
 

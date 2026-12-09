@@ -370,6 +370,8 @@ def test_user_activity_from_the_real_stores(o):
     S_.record_event("login", email=ANNA, ip="203.0.113.9")
     S_.record_event("login", email=ANNA, ip="203.0.113.9")
     S_.record_event("reject", email=BOB, reason="idle_timeout")
+    S_.record_event("reject", email=BOB, reason="expired")
+    S_.record_event("reject", email="idle.only@example.com", reason="idle_timeout")
     ACT.record_beat(ANNA, "sid-anna-0001", "configure", now - 200)
     ACT.record_beat(ANNA, "sid-anna-0001", "configure", now - 150)
     JU.record({"run_id": "r1", "ts_start": now - 90, "ts_end": now - 60, "user": ANNA, "client": "web", "kind": "em_transient",
@@ -385,7 +387,10 @@ def test_user_activity_from_the_real_stores(o):
     assert a["downloads"].get("reports") == 1
     assert any("run failed" in e for e in a["errors"])
     b = next(r for r in rows if r["email"] == BOB)
-    assert any("idle_timeout" in e for e in b["errors"])
+    # an idle sign-out is not an error: it is counted on its own, and alone it does not list a user
+    assert b["errors"] == ["sign-in refused (expired)"] and b["idle_closed"] == 1
+    assert "signed out after idling x1" in B.activity_line(b) and "idle_timeout" not in B.activity_line(b)
+    assert not any(r["email"] == "idle.only@example.com" for r in rows)
     assert B.activity_line(a).startswith(f"{ANNA}")
 
 

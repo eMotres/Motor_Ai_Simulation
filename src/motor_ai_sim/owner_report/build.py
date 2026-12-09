@@ -247,6 +247,8 @@ def activity_line(a: dict) -> str:
         parts.append("downloads: " + _kv_text(a["downloads"]))
     if a.get("assistant"):
         parts.append(f"assistant {a['assistant']}")
+    if a.get("idle_closed"):
+        parts.append(f"signed out after idling x{int(a['idle_closed'])}")
     if a.get("errors"):
         parts.append("errors: " + "; ".join(str(e) for e in a["errors"][:5]))
     return f"{a.get('email', '?')}" + (f" ({a['name']})" if a.get("name") else "") + f" {_side(a.get('side', '')).strip()} - " \

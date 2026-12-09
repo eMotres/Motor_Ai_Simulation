@@ -265,7 +265,8 @@ def _utc_days(start: float, end: float) -> list:
 
 def user_activity(start: float, end: float) -> list:
     acc: dict = defaultdict(lambda: {"logins": 0, "ips": [], "active_s": 0.0, "sessions": 0, "tabs": Counter(), "runs": 0,
-                                     "failed": 0, "run_kinds": Counter(), "downloads": Counter(), "assistant": 0, "errors": []})
+                                     "failed": 0, "run_kinds": Counter(), "downloads": Counter(), "assistant": 0, "errors": [],
+                                     "idle_closed": 0})
     # sign-ins and refused tokens
     try:
         from motor_ai_sim import sessions as S
@@ -281,6 +282,9 @@ def user_activity(start: float, end: float) -> list:
                 a["logins"] += 1
                 if ev.get("ip") and ev["ip"] not in a["ips"]:
                     a["ips"].append(ev["ip"])
+            elif ev.get("event") == "reject" and ev.get("reason") == "idle_timeout":
+                # not an error: the session was closed after the idle limit and an open page asked once more
+                acc[who]["idle_closed"] += 1
             elif ev.get("event") == "reject":
                 acc[who]["errors"].append(f"sign-in refused ({ev.get('reason') or '?'})")
     except Exception as exc:                                 # noqa: BLE001
@@ -370,7 +374,7 @@ def user_activity(start: float, end: float) -> list:
             "active_s": a["active_s"], "sessions": a["sessions"],
             "tabs": [{"tab": k, "seconds": v} for k, v in a["tabs"].most_common(4) if v > 0],
             "runs": a["runs"], "failed": a["failed"], "run_kinds": dict(a["run_kinds"].most_common()),
-            "downloads": dict(a["downloads"]), "assistant": a["assistant"],
+            "downloads": dict(a["downloads"]), "assistant": a["assistant"], "idle_closed": a["idle_closed"],
             "errors": [f"{e} x{n}" if n > 1 else e for e, n in Counter(a["errors"]).most_common(5)],
         })
     out.sort(key=lambda r: (-r["active_s"], r["email"]))

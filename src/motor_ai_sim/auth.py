@@ -265,9 +265,11 @@ def agent_optimise_route(method: str, path: str) -> bool:
 
 
 #: The three admin-tier routes that put a taken motor into the caller's OWN workspace (load machine, assign materials, operating point): what the take itself
-#: does in-process (``routes.takes._load_into_workspace``).  An agent account meets them as an engineer, and only while it names an active take it holds
+#: does in-process (``routes.takes._load_into_workspace``), and the geometry write of the loaded machine (``PUT /api/geometry``: the keys of a configuration, e.g.
+#: turns, wire, insulation; it never creates a die for an agent - ``routes.geometry.update_geometry`` refuses ``allow_new_die`` - and the sheet sync stays behind
+#: the take guards).  An agent account meets them as an engineer, and only while it names an active take it holds
 #: (owner 2026-12-02: agent1..4 go the whole way of a motor change under their own take).  Exact paths: nothing else under the same prefixes opens.
-_AGENT_TAKE_ROUTES = frozenset({("PUT", "/api/geometry/load"), ("PATCH", "/api/materials"), ("PATCH", "/api/simulation/config")})
+_AGENT_TAKE_ROUTES = frozenset({("PUT", "/api/geometry/load"), ("PUT", "/api/geometry"), ("PATCH", "/api/materials"), ("PATCH", "/api/simulation/config")})
 
 
 def agent_take_route(method: str, path: str, email: str, take_id: str) -> bool:

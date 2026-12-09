@@ -413,3 +413,40 @@ def test_merge_machine_reset_modes_come_from_the_registry():
     assert MG.reset_keys(None) == ()
     with pytest.raises(ValueError):
         MG.reset_keys("bogus")
+
+
+# ── review of #1144 (Astra): an explicit null names the notch flag at the mapper, says nothing at update_current_geometry ──────────────────────────────
+
+def _whole_die_patch():
+    from motor_ai_sim.geometry.motor_geometry import WHOLE_MACHINE_KEYS
+    return {k: 1.0 for k in WHOLE_MACHINE_KEYS}
+
+
+def test_the_mapper_keeps_the_base_notch_flag_for_a_whole_patch_with_an_explicit_null():
+    from motor_ai_sim.geometry.motor_geometry import merge_machine
+    base = {**_whole_die_patch(), "stator_outer_notches": False}
+    patch = {**_whole_die_patch(), "stator_outer_notches": None}
+    # the mapper's call: the RAW patch goes to the notch rule, so a null NAMES the flag and the base's survives (the old mapper's behaviour; on a77c1a31 the key was dropped = notches ON)
+    assert merge_machine(base, patch, keep_none=False, reset="builder", null_names_notch=True)["stator_outer_notches"] is False
+    # update_current_geometry / the PUT writer: the None-filtered patch, a whole lamination silent on the flag is notched (as before)
+    assert "stator_outer_notches" not in merge_machine(base, patch, keep_none=False, reset="load")
+    # merge_geo_override / the preset writer (keep_none=True): the null replaces the value, as the plain update always did
+    assert merge_machine(base, patch, keep_none=True, reset=None)["stator_outer_notches"] is None
+    # and without a null the whole lamination silent on the flag is notched at every site
+    assert "stator_outer_notches" not in merge_machine(base, _whole_die_patch(), keep_none=False, reset="builder", null_names_notch=True)
+
+
+def test_the_cad_mapper_itself_keeps_the_flag(monkeypatch):
+    import copy
+    from motor_ai_sim import config as CFG
+    from motor_ai_sim.cadquery_geometry import CadQueryMotor
+    base = {**_whole_die_patch(), "stator_outer_notches": False}
+
+    class _P:
+        def to_dict(self):
+            return dict(base)
+    monkeypatch.setattr(CFG, "get_geometry_params", lambda *a, **k: _P())
+    m = CadQueryMotor.__new__(CadQueryMotor)
+    m.parameters = {}
+    mapped = m._map_api_to_cadquery(copy.deepcopy({**_whole_die_patch(), "stator_outer_notches": None}))
+    assert mapped.get("stator_outer_notches") is False

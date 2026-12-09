@@ -101,3 +101,15 @@ def test_the_list_is_read_with_the_leased_agent_key_and_refused_without_one(jobs
 def test_no_address_and_no_key_in_the_source():
     text = (Path(rd.__file__)).read_text(encoding="utf-8")
     assert "@" not in text.replace("@dataclass", "") and "emk_" not in text
+
+
+def test_the_plan_and_the_dry_run_name_why_each_configuration_is_stale(jobs, capsys):
+    rows = [{"config": "L60", "duty": "peak", "kind": "coupled", "reason": "older_sheet", "older_sheet": {}},
+            {"config": "L50", "duty": "peak", "kind": "duty result", "reason": "older_build", "stored_build_sig": "x"},
+            {"config": "L50", "duty": "rated", "kind": "duty result", "reason": "older_build", "stored_build_sig": "y"}]
+    assert [(j["config"], j["reasons"]) for j in rd.plan(rows)] == [("L50", ["older_build"]), ("L60", ["older_sheet"])]
+    assert [j["reasons"] for j in rd.plan(ROWS)] == [["older_sheet"], ["older_sheet"]]                  # rows of the old shape read as older_sheet
+    run = Fake()
+    assert rd.main(["Generic Die 1", "--rows-file", rows_file(jobs, rows)], run) == 0
+    out = capsys.readouterr().out
+    assert "why: older_build" in out and "why: older_sheet" in out and "3 stored result(s) of 2 configuration(s) are stale" in out

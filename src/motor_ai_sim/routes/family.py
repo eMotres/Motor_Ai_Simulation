@@ -5885,9 +5885,13 @@ def _move_duty_save(die: str, cfg: str, duty: str, live_geo: dict, live_build: d
     return out
 
 
-def _is_foreign_save(die_doc: dict, prev_geo: Optional[dict]) -> List[str]:
+def _is_foreign_save(die_doc: dict, prev_geo: Optional[dict], overrides: Optional[dict] = None) -> List[str]:
     """Die-level keys on which the PRE-save live machine differs from ``die_doc``'s snapshot
-    (the "stranger guard", 2026-08-24); empty = the save follows an edit of this die's own machine."""
+    (the "stranger guard", 2026-08-24); empty = the save follows an edit of this die's own machine.
+
+    ``overrides``: the active configuration's own motor-key overrides (``_motor_key_overrides``).  The machine of a configuration IS the die
+    with those keys replaced (the duty save reads it so), so the pre-save live machine is compared with that, not with the bare sheet
+    (2026-12-09: L150 overrides magnet_fill_down, so every save of it read as a stranger and the die could never follow)."""
     foreign: List[str] = []
     if not prev_geo:
         return foreign
@@ -5900,6 +5904,7 @@ def _is_foreign_save(die_doc: dict, prev_geo: Optional[dict]) -> List[str]:
                 or not is_compared_geometry_input(k, _die_g, prev_geo)):
             continue
         pv = prev_geo.get(k)
+        dv = (overrides or {}).get(k, dv)
         if isinstance(pv, (int, float)) and abs(float(dv) - float(pv)) > 1e-6:
             foreign.append(k)
     return foreign
@@ -5936,7 +5941,11 @@ def preview_die_transition(saved_geo: dict, prev_geo: Optional[dict] = None) -> 
     diffs = die_identity_diffs(_die_prev, geo)
     reason, others, find = "die_identity", [], _matching_die
     if not diffs:
-        if _is_foreign_save(d, prev_geo):
+        try:
+            _ov = _motor_key_overrides(_load_yaml(_cfg_file(die, str(ctx.get("config") or "")), "configuration"))
+        except HTTPException:
+            _ov = {}
+        if _is_foreign_save(d, prev_geo, _ov):
             return None
         diffs = die_shape_diffs(_die_prev, geo)
         if not diffs:
@@ -6111,8 +6120,12 @@ def sync_active_die_geometry(saved_geo: dict,
     # context race — a stale debounced PUT landing right after a die switch —
     # and adopting it is exactly how the ripple-optimized 150 was destroyed
     # (incident 2026-08-24).  Refuse loudly instead.
+    try:
+        _cfg_ov = _motor_key_overrides(_load_yaml(_cfg_file(die, str(ctx.get("config") or "")), "configuration"))
+    except HTTPException:
+        _cfg_ov = {}
     if prev_geo:
-        _foreign = _is_foreign_save(d, prev_geo)
+        _foreign = _is_foreign_save(d, prev_geo, _cfg_ov)
         if _foreign:
             log.warning(
                 "family: REFUSED to sync die '%s' — the machine being saved "
@@ -6137,6 +6150,10 @@ def sync_active_die_geometry(saved_geo: dict,
             new_geo[k] = _die_prev[k]
         else:
             new_geo.pop(k, None)
+    # a motor key the configuration overrides and the save left at that override is not an edit of the sheet: the die keeps its own value
+    for k, ov in _cfg_ov.items():
+        if k in _die_prev and isinstance(new_geo.get(k), (int, float)) and abs(float(new_geo[k]) - float(ov)) < 1e-9:
+            new_geo[k] = _die_prev[k]
     # ── A die shared with other configurations is not this edit's to rewrite ──
     # (owner 2026-10-30, see `_transition_config_to_own_die`).  Compared on the
     # live machine itself (`geo`, wire keys included) so a configuration whose

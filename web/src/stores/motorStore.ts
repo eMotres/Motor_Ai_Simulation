@@ -1,3 +1,4 @@
+import { noteDieSync } from '../lib/dieSyncNote';
 import { sweepContentKey, isRealEdit, mayPush } from '../lib/sweepSync';
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
@@ -608,6 +609,7 @@ export const useMotorStore = create<MotorState>()(
             throw new Error(`HTTP error! status: ${response.status}`);
           }
           const data = await response.json();
+          noteDieSync(data?.die_sync_skipped);       // the "Not saved" dialog names why the sheet did not follow
           const viewMode = get().viewMode;
           // A knob the backend had to pull back to its feasibility bound (a
           // winding that will not fit the slot, …) comes back under

@@ -155,6 +155,21 @@ def merge_outer_notches(merged: Dict[str, Any],
     return merged
 
 
+#: Optional keys that `/payload` does NOT fill (absent = the builder's own rule), so a catalogue machine that does not name them reaches a load as a dict that is
+#: silent on them: ``wire_bore_margin`` (absent = the liner-thickness rule).  A whole-machine load silent on one of them is a machine WITHOUT it - the previous
+#: machine's value must not survive (``CadQueryMotor._map_api_to_cadquery`` already applies the same rule to the builder's input).
+WHOLE_LOAD_ABSENT_KEYS = ("wire_bore_margin",)
+
+
+def merge_whole_load_absent(merged: Dict[str, Any], override: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """After ``merged = {**base, **override}``: a whole-lamination override silent on a ``WHOLE_LOAD_ABSENT_KEYS`` key drops the base's value.  In place; returns ``merged``."""
+    if override and describes_whole_lamination(override):
+        for k in WHOLE_LOAD_ABSENT_KEYS:
+            if k not in override:
+                merged.pop(k, None)
+    return merged
+
+
 def canonical_outer_notches(g: Dict[str, Any]) -> Dict[str, Any]:
     """Put the flag in its canonical stored form IN PLACE and return ``g``:
     absent when the notches are on, ``False`` when they are off."""

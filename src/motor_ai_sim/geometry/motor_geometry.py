@@ -166,6 +166,46 @@ def canonical_outer_notches(g: Dict[str, Any]) -> Dict[str, Any]:
     return g
 
 
+#: ``rotor_rib_root_fillet_r`` [mm] (2026-12-09), the opt-in rounding of the rotor's rib roots.  ONE definition of "off": absent, None, "", 0, "0", a word, a
+#: negative number, anything up to 1e-4 and anything unreadable all MEAN off, and the canonical form of "off" is the key ABSENT (like ``stator_outer_notches`` ON), so a
+#: stored machine, its fingerprints (legacy and canonical), its sheet id and its caches are what they were before the key existed, whatever spelling of "off" reached
+#: the system.  A numeric string ("0.5") is the number it spells.  Every site that lets a geometry in goes through ``canonical_rib_root_fillet`` (the live object, the
+#: config block on save, the hashes) and ``merge_rib_root_fillet`` (a whole-machine load must not inherit the previous machine's radius).
+RIB_ROOT_FILLET = "rotor_rib_root_fillet_r"
+RIB_ROOT_FILLET_OFF_MM = 1e-4
+
+
+def rib_root_fillet_r(g: Optional[Dict[str, Any]]) -> float:
+    """The radius [mm] of a geometry dict: 0.0 when off (see ``RIB_ROOT_FILLET``)."""
+    v = (g or {}).get(RIB_ROOT_FILLET)
+    if v is None or isinstance(v, bool):
+        return 0.0
+    try:
+        f = float(v.strip() if isinstance(v, str) else v)
+    except (TypeError, ValueError):
+        return 0.0
+    return f if (f == f and f > RIB_ROOT_FILLET_OFF_MM) else 0.0
+
+
+def canonical_rib_root_fillet(g: Dict[str, Any]) -> Dict[str, Any]:
+    """The key in its canonical form IN PLACE (absent when off, the float when on); returns ``g``."""
+    if RIB_ROOT_FILLET in g:
+        r = rib_root_fillet_r(g)
+        if r > 0.0:
+            g[RIB_ROOT_FILLET] = r
+        else:
+            g.pop(RIB_ROOT_FILLET, None)
+    return g
+
+
+def merge_rib_root_fillet(merged: Dict[str, Any], override: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """After ``merged = {**base, **override}``: a whole-lamination override silent on the key is a machine WITHOUT the fillet, whatever ``base`` said (the previous
+    machine's radius must not survive a catalogue load).  A partial override (a sweep candidate) inherits it.  In place; returns ``merged``."""
+    if override and RIB_ROOT_FILLET not in override and describes_whole_lamination(override):
+        merged.pop(RIB_ROOT_FILLET, None)
+    return canonical_rib_root_fillet(merged)
+
+
 def pocket_width(geo: Optional[Dict[str, Any]]) -> Optional[float]:
     """The coil pocket the builders actually CUT into the lamination [mm]; None when an input is missing.
 
@@ -463,6 +503,7 @@ class MotorGeometryParams:
         # (absent = on), so the live object's dict — and every hash over it —
         # is what it was before the flag existed.
         geometry_config = canonical_outer_notches(dict(geometry_config))
+        geometry_config = canonical_rib_root_fillet(geometry_config)
         # Store all geometry parameters as attributes (dynamic!)
         for key, value in geometry_config.items():
             # Only convert numeric values to float; keep strings as-is

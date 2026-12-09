@@ -325,9 +325,11 @@ def _update_geometry(update: GeometryUpdateModel, request: Request = None, *,
         # A whole-machine save (a catalogue load) that is silent on the flag
         # is a NOTCHED stator: the previous machine's `false` must not survive.
         from motor_ai_sim.geometry.motor_geometry import (
-            canonical_outer_notches, merge_outer_notches)
+            canonical_outer_notches, canonical_rib_root_fillet, merge_outer_notches, merge_rib_root_fillet)
         merge_outer_notches(geometry_section, _submitted_raw)
         canonical_outer_notches(geometry_section)
+        merge_rib_root_fillet(geometry_section, _submitted_raw)       # a whole-machine save silent on the key drops the previous machine's radius
+        canonical_rib_root_fillet(geometry_section)
         # Recompute the DERIVED raw fields that shadow the formulas.  The YAML
         # stores both num_seg/num_*_per_segment AND flattened num_poles/
         # num_slots/angle_* — the solver path reads the flattened ones, so a
@@ -1277,20 +1279,34 @@ def get_geometry_mesh(geo: Optional[str] = None, request: Request = None):
                 _rfr = float(params_dict.get('rotor_fill_r', 0.0) or 0.0)
             except Exception:
                 _rfr = 0.0
-            if _rfr > 1e-4:
+            # rotor_rib_root_fillet_r (opt-in) lives in the 2-D builders only and moves the MAGNETS with the rotor (the fillet fills a magnet corner):
+            # the viewer then swaps the rotor AND every magnet to the extruded 2-D parts together, never the rotor alone.
+            try:
+                _rrr = float(params_dict.get('rotor_rib_root_fillet_r', 0.0) or 0.0)
+            except Exception:
+                _rrr = 0.0
+            if _rfr > 1e-4 or _rrr > 1e-4:
                 try:
                     _w = float(params_dict.get('motor_length') or 45.0)
-                    _rc = motor.get_extruded_mesh_data().get('rotor_core')
-                    if _rc and _rc.get('vertices'):
-                        _v = _rc['vertices']
+                    _ext = motor.get_extruded_mesh_data()
+
+                    def _shifted(_part):
+                        _v = _part['vertices']
                         if _v and isinstance(_v[0], (list, tuple)):
                             _nv = [[float(x), float(y), float(z) + _w] for (x, y, z) in _v]
                         else:                       # flat [x,y,z,x,y,z,...]
                             _nv = [float(c) for c in _v]
                             for _i in range(2, len(_nv), 3):
                                 _nv[_i] += _w
-                        _rc2 = dict(_rc); _rc2['vertices'] = _nv
-                        data['rotor_core'] = _rc2
+                        _p2 = dict(_part); _p2['vertices'] = _nv
+                        return _p2
+                    _rc = _ext.get('rotor_core')
+                    if _rc and _rc.get('vertices'):
+                        data['rotor_core'] = _shifted(_rc)
+                    if _rrr > 1e-4:
+                        for _name, _mg in _ext.items():
+                            if _name.startswith('magnet_') and _name in data and _mg and _mg.get('vertices'):
+                                data[_name] = _shifted(_mg)
                 except Exception as _e:
                     print(f"rotor_core extruded-fillet override skipped: {_e}")
 

@@ -39,11 +39,15 @@ ABSENT_MEANS: Dict[str, Any] = {
 
 #: Keys added to the geometry AFTER the 2026-10-20 baseline (PR-D / PR-E of the CIANO10 12_40 series, 2026-11-15).  At their
 #: default (``ABSENT_MEANS``) they are left out of the canonical fingerprint; a non-default value is part of the machine.
-POST_BASELINE_KEYS = ("wire_omit", "k_end_by_turns", "magnet_flat", "magnet_pocket_clearance", "wire_bore_margin")
+POST_BASELINE_KEYS = ("wire_omit", "k_end_by_turns", "magnet_flat", "magnet_pocket_clearance", "wire_bore_margin", "rotor_rib_root_fillet_r")
 
 #: The default of every post-baseline key: ``ABSENT_MEANS`` where the application fills one, else "unset" (None / blank):
 #: ``wire_bore_margin`` (schema key of 2026-11-15, absent / blank = the insulation thickness) is never filled in.
-DEFAULT_OF: Dict[str, Any] = {**ABSENT_MEANS, "wire_bore_margin": None}
+DEFAULT_OF: Dict[str, Any] = {**ABSENT_MEANS, "wire_bore_margin": None, "rotor_rib_root_fillet_r": None}
+
+#: Keys whose every value up to 1e-4 is "off" (the builder skips them): ``rotor_rib_root_fillet_r`` (2026-12-09).  They are NOT in ``ABSENT_MEANS`` on purpose:
+#: nothing may fill them into a stored configuration, or the legacy 49-key print of every stored machine would change.
+NON_POSITIVE_IS_DEFAULT = frozenset({"rotor_rib_root_fillet_r"})
 
 #: Every other key the live geometry object may carry that is NOT in the 2026-10-20 baseline and is NOT dropped at its default:
 #: register a new key in ``POST_BASELINE_KEYS`` (it then must have an ``ABSENT_MEANS`` default) or here, never silently.
@@ -68,6 +72,11 @@ def _is_default(key: str, value: Any) -> bool:
     """``value`` is what an absent ``key`` means (None / blank = unset = the default)."""
     if value is None or (isinstance(value, str) and not value.strip()):
         return True
+    if key in NON_POSITIVE_IS_DEFAULT:
+        try:
+            return float(value) <= 1e-4
+        except (TypeError, ValueError):
+            return False
     want = DEFAULT_OF[key]
     if want is None:
         return False
@@ -77,11 +86,20 @@ def _is_default(key: str, value: Any) -> bool:
         return False
 
 
+def normalise_off_keys(geo: Optional[Mapping[str, Any]]) -> Optional[Dict[str, Any]]:
+    """A copy with the opt-in keys of ``NON_POSITIVE_IS_DEFAULT`` in their canonical form (absent when off, the number when on).  Applied by BOTH prints, so the writer's
+    legacy49 print of a machine does not depend on how "off" was spelled (absent, 0, "", "0", None ...)."""
+    if geo is None:
+        return None
+    from motor_ai_sim.geometry.motor_geometry import canonical_rib_root_fillet
+    return canonical_rib_root_fillet(dict(geo))
+
+
 def canonical_geometry(geo: Optional[Mapping[str, Any]]) -> Optional[Dict[str, Any]]:
     """A copy of the geometry dict without the post-baseline keys that sit at their default; ``None`` stays ``None``."""
     if geo is None:
         return None
-    return {k: v for k, v in dict(geo).items() if not (k in POST_BASELINE_KEYS and _is_default(k, v))}
+    return {k: v for k, v in (normalise_off_keys(geo) or {}).items() if not (k in POST_BASELINE_KEYS and _is_default(k, v))}
 
 
 #: Staged rollout (review of PR #891, 2026-11-26).  During a deploy the API and the worker may run different builds for a few

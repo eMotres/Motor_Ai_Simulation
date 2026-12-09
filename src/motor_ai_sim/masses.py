@@ -370,7 +370,19 @@ _AREA_KEYS = (
     # section differs by the notch area.  Keyed through `_area_key`, which
     # reads absence as on, so every existing key is unchanged.
     "stator_outer_notches",
+    # opt-in rounding of the rotor's rib roots: keyed through `_area_key_component` (absent / <= 1e-4 = off = None, like every machine before it)
+    "rotor_rib_root_fillet_r",
 )
+
+
+def _area_key_component(geo: Dict[str, Any], k: str):
+    if k == "rotor_rib_root_fillet_r":
+        try:
+            v = float(geo.get(k) or 0.0)
+        except (TypeError, ValueError):
+            return None
+        return v if v > 1e-4 else None
+    return _area_key_val(geo.get(k))
 
 
 def _area_key(geo: Dict[str, Any]) -> tuple:
@@ -386,7 +398,7 @@ def _area_key(geo: Dict[str, Any]) -> tuple:
                 continue
             out.append((k, False))
             continue
-        out.append((k, _area_key_val(geo.get(k))))
+        out.append((k, _area_key_component(geo, k)))
     return tuple(out)
 
 
@@ -639,7 +651,7 @@ def rotor_inertia_kg_m2(p: Any, geo: Dict[str, Any],
     # Memoised by the same geometry key the AREA cache uses: the polar moments
     # are pure geometry (densities/k_f are applied after), and the summary now
     # rebuilds on cache hits — without this every hit would pay a CAD build.
-    _jkey = tuple((k, _area_key_val(geo.get(k))) for k in _AREA_KEYS)
+    _jkey = tuple((k, _area_key_component(geo, k)) for k in _AREA_KEYS)
     if _jkey in _POLAR_CACHE:
         jp_rotor, jp_mag, jp_shaft, jp_sleeve = (
             _POLAR_CACHE[_jkey] or (None, None, None, 0.0))

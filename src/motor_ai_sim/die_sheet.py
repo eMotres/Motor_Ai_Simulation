@@ -49,6 +49,11 @@ def sheet_of(geometry: Mapping[str, Any]) -> Dict[str, Any]:
     for k, d in DEFAULTS.items():
         if out.get(k) in (None, "", 0.0):
             out[k] = d
+    from motor_ai_sim.geometry.motor_geometry import RIB_ROOT_FILLET, rib_root_fillet_r
+    r = rib_root_fillet_r(geometry)                  # the one definition of "off" (a numeric string is its number); absent when off
+    out.pop(RIB_ROOT_FILLET, None)
+    if r > 0.0:
+        out[RIB_ROOT_FILLET] = _canon(r)
     return {k: v for k, v in out.items() if v is not None}
 
 

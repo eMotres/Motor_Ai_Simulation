@@ -161,10 +161,15 @@ def merge_outer_notches(merged: Dict[str, Any],
 WHOLE_LOAD_ABSENT_KEYS = ("wire_bore_margin",)
 
 
-def merge_whole_load_absent(merged: Dict[str, Any], override: Optional[Dict[str, Any]]) -> Dict[str, Any]:
-    """After ``merged = {**base, **override}``: a whole-lamination override silent on a ``WHOLE_LOAD_ABSENT_KEYS`` key drops the base's value.  In place; returns ``merged``."""
+#: A stored PRESET (a seed preset, a preset saved before 2026-11-15, a classic-catalogue motor) is a whole machine that is silent on every optional key it predates: it
+#: also drops the keys `/payload` would have filled with their defaults (absent = the builder's own default, so dropping is the same machine, bit for bit).
+WHOLE_PRESET_ABSENT_KEYS = WHOLE_LOAD_ABSENT_KEYS + ("magnet_flat", "magnet_pocket_clearance", "wire_omit", "k_end_by_turns")
+
+
+def merge_whole_load_absent(merged: Dict[str, Any], override: Optional[Dict[str, Any]], keys: tuple = WHOLE_LOAD_ABSENT_KEYS) -> Dict[str, Any]:
+    """After ``merged = {**base, **override}``: a whole-lamination override silent on one of ``keys`` drops the base's value.  In place; returns ``merged``."""
     if override and describes_whole_lamination(override):
-        for k in WHOLE_LOAD_ABSENT_KEYS:
+        for k in keys:
             if k not in override:
                 merged.pop(k, None)
     return merged

@@ -26,8 +26,6 @@ DERIVED_KEYS = frozenset({"stator_outer_radius", "stator_inner_radius", "num_slo
 IGNORED_KEYS = frozenset({"magnet_top", "shaft_diameter", "wire_split_series", "wire_bore_margin"})
 #: opt-in keys whose absent value is the builder's own default (cadquery_geometry._magnet_flat / _pocket_clearance)
 DEFAULTS: Mapping[str, Any] = {"magnet_flat": 0.0, "magnet_pocket_clearance": 0.0}
-#: opt-in sheet key that is simply absent when off (<= 1e-4): the sheet id of every stored die stays what it was
-OFF_WHEN_NOT_POSITIVE = ("rotor_rib_root_fillet_r",)
 
 
 def _free_keys() -> frozenset:
@@ -51,9 +49,11 @@ def sheet_of(geometry: Mapping[str, Any]) -> Dict[str, Any]:
     for k, d in DEFAULTS.items():
         if out.get(k) in (None, "", 0.0):
             out[k] = d
-    for k in OFF_WHEN_NOT_POSITIVE:
-        if not isinstance(out.get(k), float) or out[k] <= 1e-4:
-            out.pop(k, None)
+    from motor_ai_sim.geometry.motor_geometry import RIB_ROOT_FILLET, rib_root_fillet_r
+    r = rib_root_fillet_r(geometry)                  # the one definition of "off" (a numeric string is its number); absent when off
+    out.pop(RIB_ROOT_FILLET, None)
+    if r > 0.0:
+        out[RIB_ROOT_FILLET] = _canon(r)
     return {k: v for k, v in out.items() if v is not None}
 
 

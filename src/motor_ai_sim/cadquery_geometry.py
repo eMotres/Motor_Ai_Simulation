@@ -2037,11 +2037,8 @@ def _round_corners_vertex(poly, r, ang_min_deg=8.0, ang_max_deg=168.0,
 def _rib_root_fillet_r(p) -> float:
     """``geometry.rotor_rib_root_fillet_r`` [mm]: the radius of the rounding at the rib roots of the rotor (opt-in; absent / 0 / negative = the sharp corners of every stored
     machine, the builders skip the whole step)."""
-    try:
-        v = float(p.get('rotor_rib_root_fillet_r', 0.0) or 0.0) if p else 0.0
-    except (TypeError, ValueError):
-        return 0.0
-    return v if v > 1e-4 else 0.0
+    from motor_ai_sim.geometry.motor_geometry import rib_root_fillet_r
+    return rib_root_fillet_r(p)
 
 
 def _round_rib_roots(rotor_poly, hole_polys, mags, r, scale_mm=_DEFAULT_SCALE_MM):

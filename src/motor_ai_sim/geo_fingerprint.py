@@ -86,11 +86,20 @@ def _is_default(key: str, value: Any) -> bool:
         return False
 
 
+def normalise_off_keys(geo: Optional[Mapping[str, Any]]) -> Optional[Dict[str, Any]]:
+    """A copy with the opt-in keys of ``NON_POSITIVE_IS_DEFAULT`` in their canonical form (absent when off, the number when on).  Applied by BOTH prints, so the writer's
+    legacy49 print of a machine does not depend on how "off" was spelled (absent, 0, "", "0", None ...)."""
+    if geo is None:
+        return None
+    from motor_ai_sim.geometry.motor_geometry import canonical_rib_root_fillet
+    return canonical_rib_root_fillet(dict(geo))
+
+
 def canonical_geometry(geo: Optional[Mapping[str, Any]]) -> Optional[Dict[str, Any]]:
     """A copy of the geometry dict without the post-baseline keys that sit at their default; ``None`` stays ``None``."""
     if geo is None:
         return None
-    return {k: v for k, v in dict(geo).items() if not (k in POST_BASELINE_KEYS and _is_default(k, v))}
+    return {k: v for k, v in (normalise_off_keys(geo) or {}).items() if not (k in POST_BASELINE_KEYS and _is_default(k, v))}
 
 
 #: Staged rollout (review of PR #891, 2026-11-26).  During a deploy the API and the worker may run different builds for a few

@@ -251,7 +251,8 @@ def merge_geo_override(base: dict, override) -> dict:
     fixture stays bare).
     """
     from motor_ai_sim.geometry.motor_geometry import (derived_geometry,
-                                                      merge_outer_notches)
+                                                      merge_outer_notches,
+                                                      merge_rib_root_fillet)
 
     base = base or {}
     g = dict(base)
@@ -260,6 +261,7 @@ def merge_geo_override(base: dict, override) -> dict:
         # a whole-lamination override silent on the OD notches IS notched — the
         # base machine's `stator_outer_notches: false` must not survive onto it
         merge_outer_notches(g, override)
+        merge_rib_root_fillet(g, override)
 
     def _seg_product(d: dict, per_key: str):
         s = d.get("num_seg")

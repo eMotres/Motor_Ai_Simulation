@@ -163,3 +163,61 @@ def test_the_key_is_registered_where_a_new_geometry_key_must_be():
     assert KEY in GF.DEFAULT_OF and KEY in GF.NON_POSITIVE_IS_DEFAULT and report._GEO_SIG_ABSENT_MEANS[KEY] == 0.0 and KEY in _NON_NEGATIVE_MM
     s = SCHEMA_FALLBACK[KEY]
     assert s["min"] == 0.0 and s["unit"] == "mm" and s["unset_ok"] is True
+
+
+# ── the identity design (third review): ONE definition of "off", normalised where a geometry enters the system and where it is hashed ───────────────────────────────
+
+OFF = (None, "", 0, 0.0, "0", "0.0", " ", "off", -1.0, 1e-6, "abc", False)
+
+
+def test_finding_4_every_spelling_of_off_hashes_like_the_absent_key_in_both_prints():
+    import yaml
+    from motor_ai_sim.routes import simulation as S
+    dies = Path(__file__).resolve().parents[1] / "config" / "dies"
+    seen = 0
+    for f in sorted(dies.glob("*/die.yaml")):
+        geo = (yaml.safe_load(f.read_text(encoding="utf-8")) or {}).get("geometry") or {}
+        for canonical in (False, True):                                               # False = the WRITER's legacy print (WRITE_CANONICAL is off)
+            ref = S._geometry_fingerprint_impl(None, canonical, (dict(geo), dict(geo)))
+            for v in OFF:
+                snap = ({**geo, KEY: v}, {**geo, KEY: v})
+                assert S._geometry_fingerprint_impl(None, canonical, snap) == ref, (f.parent.name, canonical, v)
+            on = S._geometry_fingerprint_impl(None, canonical, ({**geo, KEY: 0.5}, {**geo, KEY: 0.5}))
+            assert on != ref
+            assert S._geometry_fingerprint_impl(None, canonical, ({**geo, KEY: "0.5"}, {**geo, KEY: " 0.5 "})) == on        # finding 10 on the print
+        seen += 1
+    assert seen >= 1
+
+
+def test_finding_9_loading_a_machine_without_the_key_drops_the_previous_machines_radius():
+    from motor_ai_sim.services import geometry_service as GS
+    previous = GS._geom_get()
+    try:
+        GS.update_current_geometry(**{**G, KEY: 0.5})
+        live = GS.get_current_geometry().to_dict()
+        assert live[KEY] == 0.5
+        GS.update_current_geometry(**G)                                               # the whole-machine load of a stored machine that never had the key
+        live = GS.get_current_geometry().to_dict()
+        assert KEY not in live
+        m = CadQueryMotor()
+        m.set_parameters(dict(live))
+        assert m.get_2d_polygons(rotor_angle_deg=0.0)["rotor"].wkt == _polys()["rotor"].wkt
+        GS.update_current_geometry(**{**G, KEY: 0.5})
+        GS.update_current_geometry(num_wires_per_slot=3)                              # a PARTIAL edit (a sweep candidate) inherits it like any key
+        assert GS.get_current_geometry().to_dict()[KEY] == 0.5
+        GS.update_current_geometry(**{**G, KEY: "0"})                                 # an explicit off is the absent key
+        assert KEY not in GS.get_current_geometry().to_dict()
+    finally:
+        GS._geom_set(previous)
+
+
+def test_finding_10_a_numeric_string_is_the_number_it_spells_everywhere():
+    from motor_ai_sim import die_sheet
+    assert _polys(**{KEY: "0.5"})["rotor"].wkt == _polys(**{KEY: 0.5})["rotor"].wkt
+    assert die_sheet.sheet_id({**G, KEY: "0.5"}) == die_sheet.sheet_id({**G, KEY: 0.5}) != die_sheet.sheet_id(G)
+    assert GF.canonical_geometry({**G, KEY: "0.5"}) == GF.canonical_geometry({**G, KEY: 0.5})
+    for v in OFF:
+        assert die_sheet.sheet_id({**G, KEY: v}) == die_sheet.sheet_id(G), v
+        assert GF.canonical_geometry({**G, KEY: v}) == GF.canonical_geometry(G), v
+    from motor_ai_sim import masses
+    assert masses._area_key({**G, KEY: "0.5"}) == masses._area_key({**G, KEY: 0.5}) != masses._area_key(G)

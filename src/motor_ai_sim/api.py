@@ -1182,7 +1182,10 @@ def get_full_config(geo: Optional[str] = None):
                 _o = _json.loads(geo)
                 if isinstance(_o, dict) and _o:
                     _ov = _o
-                    geo_dict = {**geo_dict, **_o}
+                    # the optional keys as the solver's merge (merge_geo_override) resolves them: a whole lamination silent on the
+                    # notch flag is notched (merge_machine; no registry key is reset for an inferred override, as before)
+                    from motor_ai_sim.geometry.motor_geometry import merge_machine as _mm_full
+                    geo_dict = _mm_full(geo_dict, _o, keep_none=True, reset=None)
             except Exception:
                 pass
         # Geometry-derived end-winding factor: the mean turn of the tooth coil built by

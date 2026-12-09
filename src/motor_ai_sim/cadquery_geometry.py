@@ -2223,31 +2223,19 @@ class CadQueryMotor:
         except Exception as e:
             raise RuntimeError(f"Failed to load config: {e}")
         
-        # Start with config params as defaults
-        mapped = config_params.copy()
-        
-        # Override with any API params that are provided
-        # This allows runtime overrides while keeping config as source of truth
-        for key, value in api_params.items():
-            if value is not None:
-                mapped[key] = value
-        # A whole-lamination override that is silent on `stator_outer_notches`
-        # is a NOTCHED stator (an ON die never stores the key): the config's
-        # flag must not leak onto it (the config-leak family, see merge_geo_override).
-        from motor_ai_sim.geometry.motor_geometry import merge_outer_notches
-        merge_outer_notches(mapped, api_params)
-        # The OPTIONAL keys (absent = the builder's own rule: wire_bore_margin, wire_omit, k_end_by_turns,
-        # magnet_flat, magnet_pocket_clearance): a config-level value must not leak onto an override that
-        # describes ANOTHER whole lamination and is silent on them (the same config-leak family as the notch
-        # flag above).  A PARTIAL override (a sweep / descent candidate: the swept keys only) is the loaded
-        # machine with those keys replaced, so it inherits them: dropping them solved a flat-magnet die with
-        # arc-topped magnets (BUG_sweep_magnet_flat.md).
-        from motor_ai_sim.geometry.motor_geometry import describes_whole_lamination
-        if describes_whole_lamination(api_params):
-            for _k in ('wire_bore_margin', 'wire_omit', 'k_end_by_turns',
-                       'magnet_flat', 'magnet_pocket_clearance'):
-                if api_params.get(_k) is None:
-                    mapped.pop(_k, None)
+        # Start with config params as defaults; override with any API params that are provided (a None value says
+        # nothing).  This allows runtime overrides while keeping config as source of truth.  WHICH optional keys of
+        # the config survive is decided by ``merge_machine`` (the one place; reset mode 'builder'):
+        #  * a whole-lamination override silent on `stator_outer_notches` is a NOTCHED stator (an ON die never
+        #    stores the key): the config's flag must not leak onto it (six-field rule, as before);
+        #  * the OPTIONAL keys of the registry's builder set (wire_bore_margin, wire_omit, k_end_by_turns,
+        #    magnet_flat, magnet_pocket_clearance): a config-level value must not leak onto an override that
+        #    describes ANOTHER whole machine (all ``WHOLE_MACHINE_KEYS``) and is silent on them.  A PARTIAL override
+        #    (a sweep / descent candidate: the swept keys only, six stator fields included) is the loaded machine
+        #    with those keys replaced, so it inherits them: dropping them solved a flat-magnet die with arc-topped
+        #    magnets (BUG_sweep_magnet_flat.md) and a margin die without its margin (identity step 2, F12).
+        from motor_ai_sim.geometry.motor_geometry import merge_machine
+        mapped = merge_machine(config_params, api_params, keep_none=False, reset="builder")
         
         # Pole/slot COUNT is defined by the geometry's magnets/slots: num_poles and
         # num_slots are AUTHORITATIVE.  The segment view (num_seg × *_per_segment) is

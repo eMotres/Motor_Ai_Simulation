@@ -1616,6 +1616,11 @@ def validate_parameter_values(geo: Dict[str, Any]) -> List[Dict[str, Any]]:
         if v is None or not isinstance(v, (int, float, str)):
             continue
         if isinstance(v, str):
+            try:                          # a numeric-looking string must be a finite number ("inf" / "nan" are not)
+                if not math.isfinite(float(v)):
+                    _err(k, v, "{} is not a finite number.".format(k))
+            except ValueError:
+                pass
             continue                      # string params (material names, …)
         if k in _BOOLEAN_KEYS:
             continue                      # a flag, not a dimension (none today)

@@ -345,7 +345,10 @@ def _enrich_card_entry(entry: dict, geo: dict, sim: dict, met: dict) -> None:
             # merge_geo_override, not a dict-update: the preset supplies
             # primaries, the config supplies the DERIVED fields, and a plain
             # merge would mass a preset against the active design's counts.
-            _gcfg = _mgo(dict(_gc().get("geometry", {})), geo)
+            # the machine ``apply_preset`` would write: a whole preset (six stator fields) drops the live machine's optional keys it does not name
+            from motor_ai_sim.geometry.motor_geometry import describes_whole_lamination as _dwl
+            _live_geo = dict(_gc().get("geometry", {}))
+            _gcfg = _mgo(_live_geo, geo, whole=True, reset="preset") if _dwl(geo) else _mgo(_live_geo, geo)
             mass = float(_cm(_p, _gcfg, k_end=0.0)["total"])
         except Exception:
             mass = None
@@ -821,13 +824,11 @@ def apply_preset(preset_id: str,
     # is gated here.
     # The machine that WILL be written: the live block with the preset over it.  A whole preset (it states a whole lamination) does not inherit the optional keys
     # of the machine that was on screen (flat magnet, pocket clearance, notches off, bore margin, ...) - it is validated and written as the machine it describes.
+    # ``merge_machine`` decides (reset mode 'preset'); a preset is whole when it states a whole LAMINATION (the six stator fields) - the rule this
+    # path has always used - and a partial preset inherits every key.  A None value replaces, as the plain update always did.
     def _resolved(geo_sec: dict) -> dict:
-        from motor_ai_sim.geometry.motor_geometry import (
-            WHOLE_PRESET_ABSENT_KEYS, canonical_outer_notches, merge_outer_notches, merge_whole_load_absent)
-        out = dict(geo_sec)
-        out.update(geometry)
-        merge_outer_notches(out, geometry)
-        merge_whole_load_absent(out, geometry, WHOLE_PRESET_ABSENT_KEYS)
+        from motor_ai_sim.geometry.motor_geometry import canonical_outer_notches, describes_whole_lamination, merge_machine
+        out = merge_machine(geo_sec, geometry, whole=describes_whole_lamination(geometry), keep_none=True, reset="preset")
         return canonical_outer_notches(out)
     if geometry:
         from motor_ai_sim.routes.geometry import check_geometry_submission

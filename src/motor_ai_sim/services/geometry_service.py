@@ -107,19 +107,16 @@ def get_current_geometry(reload: bool = False) -> MotorGeometryParams:
     return current
 
 
-def update_current_geometry(**kwargs) -> MotorGeometryParams:
+def update_current_geometry(_whole=None, **kwargs) -> MotorGeometryParams:
+    """Apply ``kwargs`` over the live machine.  ``_whole``: True = the caller KNOWS this is a whole machine (``PUT /api/geometry/load``),
+    False = a partial edit (the clamp fix), None = infer.  The optional keys are decided by ``merge_machine`` (the one place): a whole
+    machine silent on the bore margin has none, a whole lamination silent on `stator_outer_notches` is notched, a partial edit (a sweep
+    candidate's six stator fields included) inherits them.  A None value says nothing, except for a registry key whose canonical off
+    is ABSENT (``canonicalise_off``), which it turns off."""
     current = get_current_geometry()
 
-    update_dict = current.to_dict()
-    for key, value in kwargs.items():
-        if value is not None:
-            update_dict[key] = value
-    # A whole-lamination update silent on `stator_outer_notches` is a notched
-    # stator (the key is stored only when off): the previous machine's flag
-    # must not survive a catalogue load.
-    from motor_ai_sim.geometry.motor_geometry import merge_outer_notches, merge_whole_load_absent
-    merge_outer_notches(update_dict, {k: v for k, v in kwargs.items() if v is not None})
-    merge_whole_load_absent(update_dict, {k: v for k, v in kwargs.items() if v is not None})    # a catalogue load silent on the bore margin has none
+    from motor_ai_sim.geometry.motor_geometry import merge_machine
+    update_dict = merge_machine(current.to_dict(), kwargs, whole=_whole, keep_none=False, reset="load")
 
     geometry_config = {
         k: v for k, v in update_dict.items()

@@ -6088,7 +6088,10 @@ def get_fem_transient(
         from motor_ai_sim.config import get_config as _gc_gate
         _gate_geo = dict((_gc_gate().get("geometry", {})) or {})
         if _geo_ov:
-            _gate_geo = {**_gate_geo, **_geo_ov}
+            # the machine the SOLVER builds (fem_solver_2d merges the same override with merge_geo_override): a plain merge validated
+            # another machine (stale derived fields; a whole lamination's notch flag)
+            from motor_ai_sim.simulation.geometry_2d import merge_geo_override as _mgo_gate
+            _gate_geo = _mgo_gate(_gate_geo, dict(_geo_ov))
         _gate = _vgeo(_gate_geo)
     except HTTPException:
         raise

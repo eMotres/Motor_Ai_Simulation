@@ -663,7 +663,7 @@ def generate_passport(
     try:
         from motor_ai_sim.masses import compute_masses as _compute_masses
         from motor_ai_sim.simulation.geometry_2d import merge_geo_override as _merge_mass_geo, params_from_config as _mass_params
-        _mass_geo = _merge_mass_geo(dict(cfg.get("geometry") or {}), g)
+        _mass_geo = _merge_mass_geo(dict(cfg.get("geometry") or {}), g, whole=True)   # g is the passport's whole machine
         _mass = _compute_masses(_mass_params(geo_override=g), _mass_geo,
                                 k_end=(_k_used if _k_used >= 1.0 else 0.0),
                                 materials=_mmats)

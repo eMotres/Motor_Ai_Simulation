@@ -390,5 +390,8 @@ def recompute_reader(authorization: Optional[str] = Header(default=None)) -> dic
 
 @router.get("/takes/recompute")
 def recompute_list(die: str, _w: dict = Depends(recompute_reader)):
-    """The stored results of a die that still carry ``older_sheet`` after a whole-motor save: what a full recompute (through the job queue) replaces."""
-    return {"die": die, "rows": _tp.older_sheet_rows(die)}
+    """The stored results of a die a full recompute (through the job queue) replaces, each row naming WHY (``reason``): ``older_sheet`` (a whole-motor save changed the sheet and
+    marked the row) and ``older_build`` (the result was solved on another build than the configuration's current one: an admin's sheet write, a wire or material change; no mark is set,
+    the build stamp says it).  Both kinds are listed (2026-12-09: a die key changed through the admin route left every duty stale and this list empty)."""
+    rows = [{**r, "reason": "older_sheet"} for r in _tp.older_sheet_rows(die)]
+    return {"die": die, "rows": rows + _tp.stale_build_rows(die)}

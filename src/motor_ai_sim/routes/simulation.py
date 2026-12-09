@@ -262,8 +262,13 @@ def _current_geom_hash_and_params(geo: Optional[str] = None):
         from motor_ai_sim.services.geometry_service import get_current_geometry
         pd = get_current_geometry().to_dict()
         if ov:
-            pd = {**pd, **ov}
-        h = hashlib.md5(json.dumps(pd, sort_keys=True, default=str).encode()).hexdigest()[:12]
+            # The ONE merge (``merge_machine``), with the raw-update semantics this cache has always built
+            # (``keep_none``, no reset, ``whole=False`` = no notch inference): for every key that exists today the
+            # dict is ``{**pd, **ov}`` byte for byte; an explicit off of a canonicalised key turns it off.
+            from motor_ai_sim.geometry.motor_geometry import merge_machine as _mm
+            pd = _mm(pd, ov, whole=False, keep_none=True, reset=None)
+        from motor_ai_sim.geometry.motor_geometry import identity_view as _iv
+        h = hashlib.md5(json.dumps(_iv(pd), sort_keys=True, default=str).encode()).hexdigest()[:12]
         return h, pd
     except Exception:
         return None, None
@@ -1346,6 +1351,11 @@ def _geo_ov_for_key(geo_ov) -> object:
     """
     if not geo_ov:
         return None
+    from motor_ai_sim.geometry.motor_geometry import identity_patch as _ip
+
+    def _differs():
+        # the override's own tuple, in its identity form (the identity on every key that exists today)
+        return tuple(sorted(_ip(geo_ov).items()))
     try:
         try:
             from motor_ai_sim.services.geometry_service import (
@@ -1362,13 +1372,36 @@ def _geo_ov_for_key(geo_ov) -> object:
                 # values the backend computed, so an exact compare fails on the
                 # last bit of e.g. 8.899999999999999.
                 if abs(float(_v) - float(_cfg_geo[_k])) > 1e-6:
-                    return tuple(sorted(geo_ov.items()))
+                    return _differs()
             except (TypeError, ValueError):
                 if _v != _cfg_geo[_k]:
-                    return tuple(sorted(geo_ov.items()))
+                    return _differs()
+        # The loop above sees only keys the live machine CARRIES, so an optional key the live machine lacks (a flat
+        # magnet, a pocket clearance, a bore margin over a machine without one; the OD notches a whole override is
+        # silent on) slipped through as "the config machine" (review finding 11).  Every registered optional key is
+        # compared on the RESOLVED machine, read the way the builder reads it.
+        if _optional_keys_differ(_cfg_geo, geo_ov):
+            return _differs()
         return None               # override == the live machine
     except Exception:
-        return tuple(sorted(geo_ov.items()))
+        return _differs()
+
+
+def _optional_keys_differ(live: dict, geo_ov: dict) -> bool:
+    """Does ``geo_ov`` applied over ``live`` (the solver's merge rule: ``keep_none``, no reset, the notch inference)
+    change what the builder reads for any registered optional key?  A key whose reader refuses the value (an invalid
+    ``wire_omit`` mask) is compared on its raw value."""
+    from motor_ai_sim.geometry.motor_geometry import (OPTIONAL_KEYS, merge_machine,
+                                                      optional_value)
+    resolved = merge_machine(live, geo_ov, whole=None, keep_none=True, reset=None)
+    for e in OPTIONAL_KEYS:
+        try:
+            if optional_value(e.name, resolved) != optional_value(e.name, live):
+                return True
+        except (TypeError, ValueError):
+            if resolved.get(e.name) != live.get(e.name):
+                return True
+    return False
 
 
 def _get_request_materials_safe():
@@ -1501,6 +1534,11 @@ def _config_physics_fingerprint(*, with_request_materials: bool) -> str:
             _d["glive"] = _gcg().to_dict()
         except Exception:
             _d["glive"] = None
+        # the ONE normaliser of optional keys (the identity on every key that exists today)
+        from motor_ai_sim.geometry.motor_geometry import identity_view as _iv
+        for _gk in ("g", "glive"):
+            if isinstance(_d.get(_gk), dict):
+                _d[_gk] = _iv(_d[_gk])
         if with_request_materials:
             # NORMALISED, not verbatim: an override that names exactly the
             # config's own materials and states is the same machine as no
@@ -1598,6 +1636,13 @@ def _geometry_fingerprint_impl(geo_override: Optional[dict] = None, canonical: b
         _GF = _geo_fp_module()
         _canon = _GF.canonical_geometry if canonical else (lambda g: g)
         _g, _glive = snapshot if snapshot is not None else _geometry_snapshot()
+        # The ONE normaliser of optional keys first (``identity_view``: the identity on every key that exists
+        # today, so both prints stay byte-identical; a canonicalised key's off spellings read as absent).
+        from motor_ai_sim.geometry.motor_geometry import identity_patch as _ip, identity_view as _iv
+        if isinstance(_g, dict):
+            _g = _iv(_g)
+        if isinstance(_glive, dict):
+            _glive = _iv(_glive)
         _d = {"g": _canon(_g)}
         _d["glive"] = None if _glive is None else _canon(dict(_glive) if canonical else _glive)
         if geo_override:
@@ -1633,7 +1678,7 @@ def _geometry_fingerprint_impl(geo_override: Optional[dict] = None, canonical: b
                 if _merged != _d["glive"]:
                     _d["glive"] = _merged
             except Exception:
-                _d["ov"] = dict(sorted(_canon(dict(geo_override)).items()))
+                _d["ov"] = dict(sorted(_canon(_ip(geo_override)).items()))
         return _hl.md5(_jl.dumps(_d, sort_keys=True,
                                  default=str).encode()).hexdigest()[:16]
     except Exception:

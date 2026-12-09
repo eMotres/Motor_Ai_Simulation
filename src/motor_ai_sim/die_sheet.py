@@ -44,8 +44,10 @@ def _canon(v: Any) -> Any:
 
 def sheet_of(geometry: Mapping[str, Any]) -> Dict[str, Any]:
     """The sheet keys of an effective geometry (die geometry with the configuration's overrides on top), canonical."""
+    from motor_ai_sim.geometry.motor_geometry import identity_view
     skip = _free_keys() | MOTOR_KEYS | DERIVED_KEYS | IGNORED_KEYS
-    out = {k: _canon(v) for k, v in (geometry or {}).items() if k not in skip and v is not None}
+    # the ONE normaliser of optional keys first (the identity on every key that exists today)
+    out = {k: _canon(v) for k, v in identity_view(dict(geometry or {})).items() if k not in skip and v is not None}
     for k, d in DEFAULTS.items():
         if out.get(k) in (None, "", 0.0):
             out[k] = d

@@ -385,7 +385,9 @@ def _fmt_num(v):
 def geo_sig(geometry):
     """The machine's ``_geoSig``: ``key:value|...`` over the numeric geometry fields sorted by key - the SAME
     construction as routes.presets._geo_sig and the frontend's geoSignature (a test pins the equality)."""
-    return "|".join("%s:%s" % (k, _fmt_num(v)) for k, v in sorted((geometry or {}).items())
+    from motor_ai_sim.geometry.motor_geometry import identity_view
+    # the ONE normaliser of optional keys first (the identity on every key that exists today)
+    return "|".join("%s:%s" % (k, _fmt_num(v)) for k, v in sorted(identity_view(geometry).items())
                     if isinstance(v, (int, float)) and not isinstance(v, bool))
 
 
@@ -538,7 +540,8 @@ def clearance_rows(values, reference=None):
 
 def parameter_fingerprint(eff, mp):
     """What the CAD depends on: the primary geometry rows + materials + winding.  Same store values -> same hash."""
-    rows = {k: v for k, _f, v, _u, _d in primary_rows(eff["geometry"], mp)}
+    from motor_ai_sim.geometry.motor_geometry import identity_view
+    rows = {k: v for k, _f, v, _u, _d in primary_rows(identity_view(eff["geometry"]), mp)}
     ov = clean_cad_overrides(eff.get("cad_overrides"))
     what = dict(rows=rows, materials=eff["materials"], winding=eff["winding"])
     if ov:                                                      # unchanged hash for a motor without CAD-only edits

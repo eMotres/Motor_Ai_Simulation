@@ -588,7 +588,10 @@ def main(argv: Optional[List[str]] = None) -> int:
         say(f"REFUSED: {e}")
         return 2
     say("preset: %s v%s%s" % (preset_rec['name'], preset_rec['version'], ' (custom)' if preset_rec['custom'] else ''))
-    machine_fp = hashlib.sha256(json.dumps(cfg, sort_keys=True, default=str)
+    from motor_ai_sim.geometry.motor_geometry import identity_view as _iv
+    # the ONE normaliser of optional keys on the geometry block (the identity on every key that exists today)
+    _cfg_fp = dict(cfg, geometry=_iv(cfg["geometry"])) if isinstance(cfg, dict) and isinstance(cfg.get("geometry"), dict) else cfg
+    machine_fp = hashlib.sha256(json.dumps(_cfg_fp, sort_keys=True, default=str)
                                 .encode()).hexdigest()[:16]
     code_fp = code_fingerprint()
     stamp = state / ".headless_machine.json"

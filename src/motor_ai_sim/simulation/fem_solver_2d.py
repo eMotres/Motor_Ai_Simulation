@@ -1112,7 +1112,9 @@ def _daxis_geo_fingerprint(geo) -> str:
         # them re-calibrated the axis — 24 no-load frames — after the user
         # thickened the shaft wall ("why recalibrate it, when I only
         # increased the shaft thickness?", 2026-09-07).
-        _g = {k: v for k, v in dict(geo or {}).items()
+        from motor_ai_sim.geometry.motor_geometry import identity_view as _iv
+        # the ONE normaliser of optional keys first (the identity on every key that exists today)
+        _g = {k: v for k, v in _iv(geo).items()
               if k not in _DAXIS_INERT_KEYS}
         return _hl.md5(_jl.dumps(_g, sort_keys=True,
                                  default=str).encode()).hexdigest()[:16]
@@ -3174,7 +3176,9 @@ def _geo_fingerprint(geo: dict) -> str:
     """
     try:
         import hashlib as _hl
-        items = sorted((str(_k), float(_v)) for _k, _v in (geo or {}).items()
+        from motor_ai_sim.geometry.motor_geometry import identity_view as _iv
+        # the ONE normaliser of optional keys first (the identity on every key that exists today)
+        items = sorted((str(_k), float(_v)) for _k, _v in _iv(geo).items()
                        if isinstance(_v, (int, float, bool)))
         return _hl.sha1(";".join("%s=%.6g" % _it for _it in items)
                         .encode("utf-8")).hexdigest()[:16]

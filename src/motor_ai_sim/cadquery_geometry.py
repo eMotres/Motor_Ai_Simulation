@@ -2170,7 +2170,10 @@ _POLY_SIDE_ATTRS = ("_slot_cut_x_mm", "_slot_cut_x_max_mm", "_coils_overflow",
 
 
 def _poly_cache_key(parameters: Dict, rotor_angle_deg: float) -> str:
-    blob = _json_poly.dumps(parameters, sort_keys=True, default=repr)
+    from motor_ai_sim.geometry.motor_geometry import identity_view
+    # the ONE normaliser of optional keys (the identity on every key that exists today)
+    blob = _json_poly.dumps(identity_view(parameters) if isinstance(parameters, dict) else parameters,
+                            sort_keys=True, default=repr)
     h = _hashlib_poly.blake2b(blob.encode("utf-8"), digest_size=20)
     h.update(repr(float(rotor_angle_deg)).encode("ascii"))
     return h.hexdigest()
@@ -2362,7 +2365,9 @@ class CadQueryMotor:
         
     def get_parameter_hash(self) -> str:
         """Get hash of current parameters for caching."""
-        param_str = json.dumps(self.parameters, sort_keys=True)
+        from motor_ai_sim.geometry.motor_geometry import identity_view
+        # the ONE normaliser of optional keys (the identity on every key that exists today)
+        param_str = json.dumps(identity_view(self.parameters), sort_keys=True)
         return hashlib.sha256(param_str.encode()).hexdigest()[:16]
     
     def build_all(self) -> Dict:

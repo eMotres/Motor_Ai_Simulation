@@ -1592,9 +1592,19 @@ def _build_sig_of(die_doc: dict, cfg_doc: dict, materials: dict) -> str:
     """The hash behind :func:`_build_sig`, over an explicit materials map."""
     import hashlib
     import json as _json
+    from motor_ai_sim.geometry.motor_geometry import identity_patch, identity_view
+    # The ONE normaliser of optional keys (the identity on every key that exists today, so every stamp stays as it
+    # was): the die sheet is a whole machine; the configuration's overrides are a PATCH over it, where an explicit off
+    # still says something (``identity_patch``).
+    _geo = die_doc.get("geometry") or {}
+    _ov = cfg_doc.get("geometry_overrides") or {}
+    if isinstance(_geo, dict):
+        _geo = identity_view(_geo)
+    if isinstance(_ov, dict):
+        _ov = identity_patch(_ov, _geo if isinstance(_geo, dict) else None)
     src = {
-        "geo": die_doc.get("geometry") or {},
-        "ov": cfg_doc.get("geometry_overrides") or {},
+        "geo": _geo,
+        "ov": _ov,
         "winding": cfg_doc.get("winding") or {},
         "materials": materials or {},
         # Per-part accounting states (included / reference / excluded).  A
@@ -6563,7 +6573,38 @@ def duty_geometry_diff(die_doc: dict, cfg_doc: dict,
         if _sv != _lv:
             out.append({"key": STATOR_OUTER_NOTCHES, "scope": "winding",
                         "live": _lv, "duty": _sv})
+    out.extend(_optional_key_diffs(saved, live, {x["key"] for x in out}))
     return out
+
+
+def _optional_key_diffs(saved: Dict[str, Any], live: Dict[str, Any], seen: set) -> List[Dict[str, Any]]:
+    """The registered OPTIONAL keys (flat magnet, pocket clearance, sleeve, bore margin, omitted wires, end-turn rule)
+    on which the duty's saved machine differs from ``live``, read the way the builder reads them with ABSENT = the
+    key's default (the union of keys, not only the keys both sides carry): a stamp written before a flat magnet
+    existed is an arc-magnet machine, not "says nothing".  ``seen``: keys already reported by the numeric loop.  The
+    OD-notch flag keeps its own rule above (an older stamp's silence on it says nothing)."""
+    from motor_ai_sim.geometry.motor_geometry import (OPTIONAL_KEYS, STATOR_OUTER_NOTCHES,
+                                                      optional_value)
+
+    def _shown(v):
+        return (1.0 if v else 0.0) if isinstance(v, bool) else v
+    rows: List[Dict[str, Any]] = []
+    for e in OPTIONAL_KEYS:
+        if e.name == STATOR_OUTER_NOTCHES or e.name in seen:
+            continue
+        if e.name not in saved and e.name not in live:
+            continue
+        try:
+            sv, lv = optional_value(e.name, saved), optional_value(e.name, live)
+        except (TypeError, ValueError):                          # an unreadable value (an invalid mask) is not judged here
+            continue
+        if sv == lv:
+            continue
+        if isinstance(sv, float) and isinstance(lv, float) and abs(lv - sv) <= 1e-6 * max(1.0, abs(lv)):
+            continue
+        rows.append({"key": e.name, "scope": "winding" if e.name in WINDING_GEO_KEYS else "die",
+                     "live": _shown(lv), "duty": _shown(sv)})
+    return rows
 
 
 def _blocking(diffs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -6714,9 +6755,11 @@ def note_duty_solved_build(geometry: Dict[str, Any], source: str) -> bool:
     """
     try:
         from motor_ai_sim.routes.presets import _geo_sig
+        from motor_ai_sim.geometry.motor_geometry import identity_view
         ctx = _read_ctx() or {}
         die, cfg, duty = ctx.get("die"), ctx.get("config"), ctx.get("duty")
-        sig = _geo_sig(geometry or {})
+        geometry = identity_view(geometry)        # the solved machine, whole: the identity on every key that exists today
+        sig = _geo_sig(geometry)
         if not (die and cfg and duty and sig):
             return False
         p = _cfg_file(die, cfg)

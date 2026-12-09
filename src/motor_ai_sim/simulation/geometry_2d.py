@@ -201,7 +201,9 @@ def geometry_fingerprint_v2(geo, materials=None, winding=None) -> str:
     """
     import hashlib as _hl
     import json as _jl
-    payload = {"g": _fp2_clean(geo)}
+    from motor_ai_sim.geometry.motor_geometry import identity_view
+    # the ONE normaliser of optional keys first (the identity on every key that exists today)
+    payload = {"g": _fp2_clean(identity_view(geo) if isinstance(geo, dict) else geo)}
     if materials:
         payload["m"] = _fp2_clean(materials)
     if winding:

@@ -158,7 +158,9 @@ def _machine_fingerprint(geo: dict, materials: Dict[str, str]) -> str:
     for the same reason — a cache key must track what was solved, not what
     happened to be on screen.
     """
-    payload = {"geo": dict(geo or {}), "mat": dict(sorted((materials or {}).items()))}
+    from motor_ai_sim.geometry.motor_geometry import identity_view
+    # the ONE normaliser of optional keys (the identity on every key that exists today)
+    payload = {"geo": identity_view(geo), "mat": dict(sorted((materials or {}).items()))}
     # An EXCLUDED part is solved as air, so it is a different machine — it must
     # not share a fingerprint (nor a cached Stage-A k_flux) with the one that
     # still has the part.  Absent (every part included) the key is untouched,

@@ -376,8 +376,30 @@ def canonical_optional(geo: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def identity_view(geo: Optional[Dict[str, Any]]) -> Dict[str, Any]:
-    """A canonical COPY of ``geo`` for hashing and comparison (``canonical_optional`` on a copy)."""
+    """A canonical COPY of a whole machine ``geo`` for hashing and comparison (``canonical_optional`` on a copy).
+    For a PATCH (an override over another machine) use ``identity_patch``: there an explicit off is not "absent"."""
     return canonical_optional(dict(geo or {}))
+
+
+def identity_patch(patch: Optional[Dict[str, Any]], base: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """A canonical COPY of a PATCH (an override applied over ``base``) for hashing and comparison.
+
+    Unlike ``identity_view`` (a whole machine, where an explicit off IS absent), an explicit off in a patch turns the
+    key off over the base, so it must not hash like "no override".  For every ``canonicalise_off`` entry the patch names:
+    an off spelling becomes ``None`` (one spelling of "turn it off"), an on value becomes what the reader returns (a
+    numeric string becomes its number); with ``base`` given, an entry that does not change the base's reading is dropped
+    (a no-op, the same as not naming it).  Every other key, and every key that existed before the registry, is copied
+    as it is: the identity on today's data."""
+    out = dict(patch or {})
+    for e in OPTIONAL_KEYS:
+        if not e.canonicalise_off or e.name not in out:
+            continue
+        val = e.read({e.name: out[e.name]})
+        if base is not None and val == e.read(base):
+            out.pop(e.name, None)
+        else:
+            out[e.name] = None if val == e.absent else val
+    return out
 
 
 def merge_machine(base: Optional[Dict[str, Any]], patch: Optional[Dict[str, Any]], *,

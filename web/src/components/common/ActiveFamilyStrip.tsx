@@ -1272,7 +1272,8 @@ const ActiveFamilyStrip: React.FC = () => {
       <TextPromptDialog state={askCfg} onClose={() => setAskCfg(null)} />
       <TextPromptDialog state={askDie} onClose={() => setAskDie(null)} />
       <ConfirmDialog state={askSwitch} onClose={() => setAskSwitch(null)} />
-      <SaveRefusedDialog refusal={refused} onClose={() => setRefused(null)} />
+      <SaveRefusedDialog refusal={refused} onClose={() => setRefused(null)} canWriteSheet={!!ctx?.can_write && canWriteServer()}
+        onSheetWritten={() => { setMsg('✓ sheet written, saving again…'); void save(); }} />
     </Box>
   );
 };

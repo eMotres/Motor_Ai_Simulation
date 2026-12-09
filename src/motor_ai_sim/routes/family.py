@@ -965,6 +965,22 @@ def catalog_fingerprint(die: str, cfg: str, scope: str = "config") -> str:
     return h.hexdigest()
 
 
+def catalog_design_sig(die: str, cfg: str) -> str:
+    """The DESIGN of a stored motor (the die sheet, the configuration's overrides, materials, winding, part states), as a short hash: it changes when somebody changes the
+    motor, not when a duty or a result is saved (``catalog_fingerprint`` hashes the whole file).  The context file carries the value of the moment the motor was
+    activated, so a later take can tell that the workspace still holds an OLDER version of the motor than the catalogue's (2026-12-09)."""
+    import hashlib
+    import json as _json
+    d = (Path(str(_WS.shared_root())) / "dies" / str(die) if _ws_layering() else None)
+    if d is None or not (d / "die.yaml").is_file():
+        d = (_ws_resolve_die_dir(str(die), prefer_shared=True) if _ws_layering() else None) or _die_dir(die)
+    die_doc = yaml.safe_load((d / "die.yaml").read_text(encoding="utf-8")) or {}
+    cfg_doc = yaml.safe_load((d / f"{_segment_or_422(cfg, 'configuration')}.yaml").read_text(encoding="utf-8")) or {}
+    design = {"die": die_doc.get("geometry") or {}, "overrides": cfg_doc.get("geometry_overrides") or {}, "materials": cfg_doc.get("materials") or {},
+              "winding": cfg_doc.get("winding") or {}, "parts": cfg_doc.get("parts") or {}}
+    return hashlib.sha1(_json.dumps(design, sort_keys=True, default=str).encode("utf-8")).hexdigest()[:20]
+
+
 def _who_of_header(authorization: Optional[str]) -> dict:
     """The ``who`` mapping of a route that has no ``require_catalog_write`` dependency (an old signature): account and admin-ness from the header."""
     ident = _auth.caller_identity(authorization)
@@ -6792,9 +6808,14 @@ def activate(req: Activate, _w: dict = Depends(require_catalog_write)):
                  ", ".join(f"{x['key']} {x['duty']}→{x['live']}"
                            for x in _blocking(diffs)[:6]))
     import json
+    try:
+        _design_sig = catalog_design_sig(die, cfg)           # which version of the motor this workspace is loading (a later take compares it)
+    except Exception:                                        # noqa: BLE001 - the sig is bookkeeping, never a reason to refuse a load
+        _design_sig = None
     _ctx_file().write_text(
         json.dumps({"die": die, "config": cfg, "duty": req.duty,
-                    "at": datetime.now().isoformat(timespec="seconds")}),
+                    "at": datetime.now().isoformat(timespec="seconds"),
+                    **({"design_sig": _design_sig} if _design_sig else {})}),
         encoding="utf-8")
     # The duty's MESH fidelity block goes to the server's `mesh:` config too
     # (2026-09-09).  A browser adopts that block ONCE at boot

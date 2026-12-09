@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""One call after a WHOLE-MOTOR save: queue the recompute of every configuration of the die that still carries the ``older_sheet`` mark (owner 2026-11-30).
+"""One call after a change of a die: queue the recompute of every configuration of the die whose stored results are stale - marked ``older_sheet`` by a whole-motor save (owner 2026-11-30) or solved on an older build (a sheet write through the admin route, a wire / material change; ``reason: older_build``).
 
     recompute-die "<die>"                       # dry run: the list and the jobs it would queue (nothing is created)
     recompute-die "<die>" --apply --recipe R.py # create ~/jobs/recompute-<die>-<config>/ and `motres-agent-job submit` it, one job per configuration
@@ -18,7 +18,7 @@ When a row of the older sheet is replaced the mark goes with it (the server file
 
     python3 recipe.py --die "<die>" --config "<config>" --stale stale.json --out result.json
 
-``stale.json`` = ``[{"config", "duty", "kind", "older_sheet": {...}}]`` of that configuration; the recipe exits 0 when every row was recomputed and saved.
+``stale.json`` = ``[{"config", "duty", "kind", "reason": "older_sheet" | "older_build", "older_sheet": {...} | "stored_build_sig": ...}]`` of that configuration; the recipe exits 0 when every row was recomputed and saved.
 Priority ``background`` (nobody waits for it); the size of a job is ``--cpus`` / ``--mem`` (default 4 / 12)."""
 from __future__ import annotations
 
@@ -44,7 +44,8 @@ def plan(rows: List[dict]) -> List[dict]:
     by: Dict[str, List[dict]] = {}
     for r in rows:
         by.setdefault(str(r["config"]), []).append(r)
-    return [{"config": c, "rows": rs, "duties": sorted({x["duty"] for x in rs}), "kinds": sorted({x["kind"] for x in rs})} for c, rs in sorted(by.items())]
+    return [{"config": c, "rows": rs, "duties": sorted({x["duty"] for x in rs}), "kinds": sorted({x["kind"] for x in rs}),
+             "reasons": sorted({str(x.get("reason") or "older_sheet") for x in rs})} for c, rs in sorted(by.items())]
 
 
 def job_tag(die: str, config: str) -> str:
@@ -103,11 +104,12 @@ def main(argv: Optional[List[str]] = None, run: Runner = _run) -> int:
     rows = json.loads(Path(a.rows_file).read_text(encoding="utf-8")) if a.rows_file else fetch_rows(a.die)
     jobs = plan(rows)
     if not jobs:
-        print("nothing to recompute: %s has no result marked 'older sheet'." % a.die)
+        print("nothing to recompute: %s has no result marked 'older sheet' and none solved on an older build." % a.die)
         return 0
-    print("%s: %d stored result(s) of %d configuration(s) are marked 'older sheet':" % (a.die, len(rows), len(jobs)))
+    print("%s: %d stored result(s) of %d configuration(s) are stale:" % (a.die, len(rows), len(jobs)))
     for j in jobs:
-        print("  %-30s %2d rows  duties: %s  kinds: %s  -> job %s (%d cpus, %d GB, background)" % (j["config"], len(j["rows"]), ", ".join(j["duties"]), ", ".join(j["kinds"]), job_tag(a.die, j["config"]), a.cpus, a.mem))
+        print("  %-30s %2d rows  duties: %s  kinds: %s  why: %s  -> job %s (%d cpus, %d GB, background)" % (j["config"], len(j["rows"]), ", ".join(j["duties"]), ", ".join(j["kinds"]),
+              ", ".join(j["reasons"]), job_tag(a.die, j["config"]), a.cpus, a.mem))
     if not a.apply:
         print("dry run: nothing created. Add --apply --recipe <file> to queue one job per configuration.")
         return 0

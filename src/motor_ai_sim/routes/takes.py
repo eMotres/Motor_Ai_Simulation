@@ -98,7 +98,13 @@ def workspace_state(die: str, cfg: str, authorization: Optional[str]) -> Dict[st
     except Exception:                                           # noqa: BLE001 - cannot tell = say there is something to lose
         log.debug("take: workspace state unreadable", exc_info=True)
         edited = ["?"]
-    return {"kind": kind, "edited": edited, "context": {"die": cd, "config": cc}}
+    stale = False
+    if kind == "same" and ctx.get("design_sig"):
+        try:                                                    # the motor was changed in the catalogue since this workspace loaded it
+            stale = str(ctx["design_sig"]) != _fam.catalog_design_sig(die, cfg)
+        except Exception:                                       # noqa: BLE001 - cannot tell = not stale (the old behaviour)
+            stale = False
+    return {"kind": kind, "edited": edited, "context": {"die": cd, "config": cc}, "stale": stale}
 
 
 def _load_into_workspace(die: str, cfg: str, who: dict, authorization: Optional[str]) -> Dict[str, Any]:
@@ -149,6 +155,14 @@ def take_motor(req: TakeRequest, authorization: str = Header(default=None), _w: 
             "code": "unsaved_work", "context": state.get("context"), "edited": state["edited"][:20],
             "message": "This workspace holds unsaved work on %s / %s. Save or discard it first, or send replace: true to load the taken motor over it."
                        % (state["context"]["die"], state["context"]["config"])})
+    # The workspace holds THIS motor, but an OLDER version of it than the catalogue's (the die or the configuration was changed since it was loaded): what differs from the
+    # catalogue is not the taker's edits.  replace: true reloads the catalogue's motor; without it the answer says so instead of keeping the old values as "edits".
+    stale = bool(state.get("stale")) and bool(state["edited"])
+    if stale and not req.replace:
+        raise HTTPException(409, detail={
+            "code": "workspace_older_than_catalogue", "context": state.get("context"), "edited": state["edited"][:20],
+            "message": "This workspace holds an OLDER version of %s / %s than the catalogue (the motor was changed after it was loaded here): the differing keys are "
+                       "not your edits. Send replace: true to reload the motor from the catalogue (anything you changed here is lost)." % (die, cfg)})
     try:
         t = _tk.create(die, cfg, scope, ident, req.label or os.environ.get("MOTRES_TAKE_LABEL", ""), req.purpose, fp)
     except _tk.TakeError as e:
@@ -158,7 +172,7 @@ def take_motor(req: TakeRequest, authorization: str = Header(default=None), _w: 
     # ... and of the die files: an admin's saves would otherwise land in the shared die, an agent account's in a workspace copy the take never sees
     files = _tk.seed_yaml_layer(t) if ((_w.get("is_admin") and _w.get("user")) or _auth.solve_exempt_account(ident)) else 0
     live = None
-    kept = req.load and state["kind"] == "same" and bool(state["edited"])
+    kept = req.load and state["kind"] == "same" and bool(state["edited"]) and not stale
     if req.load and not kept:
         rtok = _tk.set_request_take_id(t["id"])            # the load works INSIDE the take: what it writes (the die sync of the loaded geometry) lands in the layer
         try:
@@ -390,5 +404,8 @@ def recompute_reader(authorization: Optional[str] = Header(default=None)) -> dic
 
 @router.get("/takes/recompute")
 def recompute_list(die: str, _w: dict = Depends(recompute_reader)):
-    """The stored results of a die that still carry ``older_sheet`` after a whole-motor save: what a full recompute (through the job queue) replaces."""
-    return {"die": die, "rows": _tp.older_sheet_rows(die)}
+    """The stored results of a die a full recompute (through the job queue) replaces, each row naming WHY (``reason``): ``older_sheet`` (a whole-motor save changed the sheet and
+    marked the row) and ``older_build`` (the result was solved on another build than the configuration's current one: an admin's sheet write, a wire or material change; no mark is set,
+    the build stamp says it).  Both kinds are listed (2026-12-09: a die key changed through the admin route left every duty stale and this list empty)."""
+    rows = [{**r, "reason": "older_sheet"} for r in _tp.older_sheet_rows(die)]
+    return {"die": die, "rows": rows + _tp.stale_build_rows(die)}

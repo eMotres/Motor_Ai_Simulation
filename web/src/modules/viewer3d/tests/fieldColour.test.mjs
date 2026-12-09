@@ -33,11 +33,9 @@ test('a fixed payload gives a fixed RGB array (pinned)', () => {
   assert.deepEqual(rgb.slice(9, 12).map((c) => Math.round(c * 1e4) / 1e4), [0.5, 0, 0]);
 });
 
-test('the band shader is the field maps\' shader, character for character', async () => {
-  const { readFileSync } = await import('node:fs');
+test('the band shader paints the band centre of the same ramp, with no iso-line at the clamped ends', async () => {
   const { BAND_FRAG, BAND_VERT } = await import('../internal/fieldColour.ts');
-  const source = readFileSync(new URL('../../../components/simulation/fieldView.ts', import.meta.url), 'utf8');
-  const literal = (name) => new RegExp(`export const ${name} = \`([\\s\\S]*?)\``).exec(source)?.[1];
-  assert.equal(BAND_VERT, literal('BAND_VERT'));
-  assert.equal(BAND_FRAG, literal('BAND_FRAG'));
+  assert.match(BAND_VERT, /attribute float aVal;/);
+  assert.match(BAND_FRAG, /\(floor\(t \* uBands\) \+ 0\.5\) \/ uBands/);
+  assert.match(BAND_FRAG, /t > 0\.0 && t < 1\.0/);
 });

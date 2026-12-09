@@ -47,7 +47,7 @@ import { Html, OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
 import { Box, Paper, Switch, Tooltip, Typography } from '@mui/material';
 
-import { guardCanvas } from '../viewer3d/webglGuard';
+import { guardCanvas } from '../../modules/viewer3d';
 import { PART_COLORS } from '../../lib/partColors';
 import { TIP_PROPS } from './HelpTip';
 import {

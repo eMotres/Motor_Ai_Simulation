@@ -15,7 +15,7 @@ Dependencies:
 import math
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Callable, Dict, List, Optional, Union
 
 import numpy as np
 
@@ -145,12 +145,14 @@ def describes_whole_lamination(g: Optional[Dict[str, Any]]) -> bool:
 
 
 def merge_outer_notches(merged: Dict[str, Any],
-                        override: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+                        override: Optional[Dict[str, Any]],
+                        force: bool = False) -> Dict[str, Any]:
     """After ``merged = {**base, **override}``: a whole-lamination override that
     is silent on the flag is a notched stator, whatever ``base`` said.  In place;
-    returns ``merged``."""
+    returns ``merged``.  ``force=True``: the caller KNOWS the override is a whole
+    machine (the six-field inference is skipped)."""
     if (override and STATOR_OUTER_NOTCHES not in override
-            and describes_whole_lamination(override)):
+            and (force or describes_whole_lamination(override))):
         merged.pop(STATOR_OUTER_NOTCHES, None)
     return merged
 
@@ -166,9 +168,11 @@ WHOLE_LOAD_ABSENT_KEYS = ("wire_bore_margin",)
 WHOLE_PRESET_ABSENT_KEYS = WHOLE_LOAD_ABSENT_KEYS + ("magnet_flat", "magnet_pocket_clearance", "wire_omit", "k_end_by_turns")
 
 
-def merge_whole_load_absent(merged: Dict[str, Any], override: Optional[Dict[str, Any]], keys: tuple = WHOLE_LOAD_ABSENT_KEYS) -> Dict[str, Any]:
-    """After ``merged = {**base, **override}``: a whole-lamination override silent on one of ``keys`` drops the base's value.  In place; returns ``merged``."""
-    if override and describes_whole_lamination(override):
+def merge_whole_load_absent(merged: Dict[str, Any], override: Optional[Dict[str, Any]], keys: tuple = WHOLE_LOAD_ABSENT_KEYS,
+                            force: bool = False) -> Dict[str, Any]:
+    """After ``merged = {**base, **override}``: a whole-lamination override silent on one of ``keys`` drops the base's value.  In place; returns ``merged``.
+    ``force=True``: the caller KNOWS the override is a whole machine (the six-field inference is skipped)."""
+    if override and (force or describes_whole_lamination(override)):
         for k in keys:
             if k not in override:
                 merged.pop(k, None)
@@ -184,6 +188,214 @@ def canonical_outer_notches(g: Dict[str, Any]) -> Dict[str, Any]:
         else:
             g[STATOR_OUTER_NOTCHES] = False
     return g
+
+
+# ---------------------------------------------------------------------------
+# The registry of OPTIONAL geometry keys (identity refactor, step 1: a library;
+# no caller uses it yet).  An optional key is one a stored machine may not carry
+# at all; what its absence means, how the builder reads it and how a merge of a
+# whole machine treats it are stated ONCE here.  A new key is ONE entry.
+# ---------------------------------------------------------------------------
+
+#: The builder inputs a dict must ALL carry (non-None) to describe a whole
+#: machine rather than a partial edit (a sweep candidate's few knobs, a six-field
+#: stator delta).  Stronger than ``describes_whole_lamination`` (six stator
+#: fields), which stays as it is for its existing callers.
+WHOLE_MACHINE_KEYS = (
+    "stator_diameter", "core_thickness", "slot_height", "tooth_width", "tooth2_width", "cut_width",
+    "air_gap", "magnet_height", "rotor_house_height", "shaft_height",
+    "num_seg", "num_slots_per_segment", "num_poles_per_segment",
+    "motor_length", "num_wires_per_slot", "wire_width", "wire_height", "insulation_thickness",
+)
+
+
+def describes_whole_machine(g: Optional[Dict[str, Any]]) -> bool:
+    """Does ``g`` carry every builder input of ``WHOLE_MACHINE_KEYS`` (a None value counts as missing)?  Extra keys are ignored."""
+    g = g or {}
+    return all(g.get(k) is not None for k in WHOLE_MACHINE_KEYS)
+
+
+@dataclass(frozen=True)
+class OptionalKey:
+    """One optional geometry key.
+
+    * ``scope``: ``'die'`` (lamination / sheet), ``'config'`` (configuration option) or ``'flag'`` (a boolean option stored only when off).
+    * ``absent``: what an ABSENT key means, in the reader's terms (``read({}) == absent``).
+    * ``read``: the pure reader, exactly what the builder reads (``read(geo) -> value``).
+    * ``reset_on_whole_load``: a whole-machine patch silent on the key drops the base's value (``merge_machine``).
+    * ``reset_on_whole_preset``: the same for a whole stored PRESET (``WHOLE_PRESET_ABSENT_KEYS``; not applied by ``merge_machine``).
+    * ``canonicalise_off``: the canonical stored form of "off" is ABSENT (an explicit off is dropped, a numeric string becomes its
+      number).  MUST stay False for every key that existed before the registry: stored dies carry explicit defaults
+      (``magnet_flat: 0.0``) and the legacy fingerprint and sheet ids include them.  Only a NEW key may set it."""
+    name: str
+    scope: str
+    absent: Any
+    read: Callable[[Optional[Dict[str, Any]]], Any]
+    reset_on_whole_load: bool = False
+    reset_on_whole_preset: bool = False
+    canonicalise_off: bool = False
+
+    def is_off(self, geo: Optional[Dict[str, Any]]) -> bool:
+        """Does ``geo`` read as the key's ABSENT meaning?"""
+        return self.read(geo) == self.absent
+
+
+def _read_magnet_flat(g: Optional[Dict[str, Any]]) -> bool:
+    # = cadquery_geometry._magnet_flat: absent / None / '' / 0 / unusable = False; any other number (inf included) or True = on
+    raw = g.get("magnet_flat") if g else None
+    if raw is None or raw == "" or isinstance(raw, bool):
+        return bool(raw)
+    try:
+        f = float(raw)
+    except (TypeError, ValueError):
+        return False
+    return f == f and f != 0.0
+
+
+def _read_pocket_clearance(g: Optional[Dict[str, Any]]) -> float:
+    # = cadquery_geometry._pocket_clearance: absent / None / '' / <= 0 / NaN / unusable = 0.0 (True reads 1.0, inf reads inf, as the builder does)
+    try:
+        v = float(g.get("magnet_pocket_clearance", 0.0) or 0.0) if g else 0.0
+    except (TypeError, ValueError):
+        return 0.0
+    return v if (v == v and v > 0.0) else 0.0
+
+
+def _read_sleeve_thickness(g: Optional[Dict[str, Any]]) -> float:
+    # = cadquery_geometry._sleeve_thickness: absent / None / '' / <= 0 / non-finite / unusable = 0.0
+    try:
+        t = float(g.get("sleeve_thickness", 0.0) or 0.0) if g else 0.0
+    except (TypeError, ValueError):
+        return 0.0
+    return t if (math.isfinite(t) and t > 0.0) else 0.0
+
+
+def _read_wire_bore_margin(g: Optional[Dict[str, Any]]) -> Optional[float]:
+    # = winding.wire_bore_margin_mm: absent / None / '' / bool / NaN / negative / unusable = None; an explicit 0 is a legal value
+    raw = dict(g or {}).get("wire_bore_margin")
+    if raw is None or raw == "" or isinstance(raw, bool):
+        return None
+    try:
+        v = float(raw)
+    except (TypeError, ValueError):
+        return None
+    if v != v or v < 0.0:
+        return None
+    return v
+
+
+def _read_wire_omit(g: Optional[Dict[str, Any]]) -> int:
+    # = winding._wire_omit_int (what wire_omit_positions / the builder read): absent / None / '' / bool = 0; RAISES ValueError on an invalid mask
+    from motor_ai_sim.winding import WIRE_OMIT_COLS, WIRE_OMIT_MAX_ROWS
+    raw = dict(g or {}).get("wire_omit")
+    if raw is None or raw == "" or isinstance(raw, bool):
+        return 0
+    try:
+        f = float(raw)
+    except (TypeError, ValueError):
+        raise ValueError(f"wire_omit must be a non-negative integer; got {raw!r}")
+    if f != f or math.isinf(f):
+        raise ValueError(f"wire_omit must be a non-negative integer; got {raw!r}")
+    n = int(round(f))
+    if n < 0 or abs(f - n) > 1e-9 or n >= (1 << (WIRE_OMIT_COLS * WIRE_OMIT_MAX_ROWS)):
+        raise ValueError(f"wire_omit must be a non-negative integer below 2**{WIRE_OMIT_COLS * WIRE_OMIT_MAX_ROWS}; got {raw!r}")
+    return n
+
+
+def _read_k_end_by_turns(g: Optional[Dict[str, Any]]) -> bool:
+    # = winding.k_end_by_turns: absent / None / '' / 0 / NaN / unusable = False; True or any other number = on
+    raw = dict(g or {}).get("k_end_by_turns")
+    if raw is None or raw == "" or isinstance(raw, bool):
+        return bool(raw)
+    try:
+        return float(raw) != 0.0 and float(raw) == float(raw)
+    except (TypeError, ValueError):
+        return False
+
+
+#: THE registry.  Order is not significant.
+OPTIONAL_KEYS = (
+    OptionalKey("wire_bore_margin", "die", None, _read_wire_bore_margin,
+                reset_on_whole_load=True, reset_on_whole_preset=True),
+    OptionalKey("magnet_flat", "die", False, _read_magnet_flat, reset_on_whole_preset=True),
+    OptionalKey("magnet_pocket_clearance", "die", 0.0, _read_pocket_clearance, reset_on_whole_preset=True),
+    OptionalKey("sleeve_thickness", "die", 0.0, _read_sleeve_thickness),
+    OptionalKey("wire_omit", "config", 0, _read_wire_omit, reset_on_whole_preset=True),
+    OptionalKey("k_end_by_turns", "config", False, _read_k_end_by_turns, reset_on_whole_preset=True),
+    # absent = ON, stored only as False (canonical_outer_notches); its whole-load rule is the six-field one of merge_outer_notches
+    OptionalKey(STATOR_OUTER_NOTCHES, "flag", True, stator_outer_notches),
+)
+
+
+def _entry(key: str) -> OptionalKey:
+    for e in OPTIONAL_KEYS:
+        if e.name == key:
+            return e
+    raise KeyError(f"{key!r} is not a registered optional geometry key")
+
+
+def registry_keys(scope: Optional[str] = None) -> tuple:
+    """The names of the registered optional keys (of one ``scope`` when given)."""
+    return tuple(e.name for e in OPTIONAL_KEYS if scope is None or e.scope == scope)
+
+
+def optional_value(key: str, geo: Optional[Dict[str, Any]]) -> Any:
+    """What the builder reads for the registered optional ``key`` in ``geo`` (KeyError for an unregistered key)."""
+    return _entry(key).read(geo)
+
+
+def canonical_optional(geo: Dict[str, Any]) -> Dict[str, Any]:
+    """The canonical stored form of the optional keys, IN PLACE; returns ``geo``.
+
+    Only entries with ``canonicalise_off`` are touched: an explicit off (any spelling) is dropped, an on value is stored as
+    what the reader returns (a numeric string becomes its number).  For every key that existed before the registry this is
+    the identity (their explicit defaults are part of stored identities)."""
+    for e in OPTIONAL_KEYS:
+        if e.canonicalise_off and e.name in geo:
+            if e.is_off(geo):
+                geo.pop(e.name, None)
+            else:
+                geo[e.name] = e.read(geo)
+    return geo
+
+
+def identity_view(geo: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """A canonical COPY of ``geo`` for hashing and comparison (``canonical_optional`` on a copy)."""
+    return canonical_optional(dict(geo or {}))
+
+
+def merge_machine(base: Optional[Dict[str, Any]], patch: Optional[Dict[str, Any]], *,
+                  whole: Optional[bool] = None, keep_none: bool = False) -> Dict[str, Any]:
+    """The machine that results when ``patch`` is applied over ``base`` (a NEW dict; the inputs are not mutated).
+
+    * ``keep_none=False``: a None value in ``patch`` says nothing (the base value stands) and counts as absent below.
+      ``keep_none=True``: ``g.update(patch)`` as ``simulation.geometry_2d.merge_geo_override`` does (a None value replaces).
+    * ``whole``: True = the caller knows ``patch`` is a whole machine; False = never; None = ``describes_whole_machine(patch)``.
+      For a whole patch, every registry key with ``reset_on_whole_load`` that the patch is silent on is DROPPED (the base's
+      value must not survive onto another machine).
+    * The notch flag keeps its existing rule (``merge_outer_notches``: six-field inference when ``whole`` is None, forced
+      when True, never when False).
+    * An entry with ``canonicalise_off``: an explicit off in the patch (None included) turns the key off.
+    * ``canonical_optional`` at the end (the identity for every pre-registry key).
+
+    Derived fields (counts, radii, angles) are NOT recomputed here: that stays with ``merge_geo_override``."""
+    base = dict(base or {})
+    raw = dict(patch or {})
+    eff = raw if keep_none else {k: v for k, v in raw.items() if v is not None}
+    merged = {**base, **eff}
+    if not raw:
+        return canonical_optional(merged)
+    is_whole = describes_whole_machine(raw) if whole is None else bool(whole)
+    for e in OPTIONAL_KEYS:
+        if e.name == STATOR_OUTER_NOTCHES:
+            continue
+        if e.reset_on_whole_load and is_whole and e.name not in eff:
+            merged.pop(e.name, None)
+        if e.canonicalise_off and e.name in raw and e.is_off(raw):
+            merged.pop(e.name, None)
+    if whole is not False:
+        merge_outer_notches(merged, eff, force=(whole is True))
+    return canonical_optional(merged)
 
 
 def pocket_width(geo: Optional[Dict[str, Any]]) -> Optional[float]:

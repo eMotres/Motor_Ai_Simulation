@@ -765,6 +765,8 @@ def update_material(assignment: MaterialAssignment):
             status_code=400,
             detail=f"Unknown part '{assignment.part}'. Valid: {sorted(_ASSIGNABLE_PARTS)}"
         )
+    from motor_ai_sim.routes import family as _fam
+    _take_cfg = _fam.take_material_target(assignment.part)          # inside a take the assignment also goes into the layer's configuration (409 when it is locked: before anything is written)
     try:
         content = _config_path().read_text(encoding="utf-8")
         new_content, replaced = _set_material_in_yaml(content, assignment.part, assignment.material)
@@ -783,7 +785,10 @@ def update_material(assignment: MaterialAssignment):
             clear_simulation_caches(reason="material assignment changed")
         except Exception:
             pass
-        return {"status": "ok", "assignments": get_material_assignments(reload=True)}
+        out = {"status": "ok", "assignments": get_material_assignments(reload=True)}
+        if _take_cfg is not None:
+            out["take_config"] = _fam.take_write_material(_take_cfg, assignment.part, assignment.material)
+        return out
     except HTTPException:
         raise
     except Exception as e:

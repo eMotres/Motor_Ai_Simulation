@@ -31,6 +31,8 @@ has budgets (parts, nesting depth, triangles: refused with a message; total size
 """
 from __future__ import annotations
 
+import gzip
+import hashlib
 import json
 import logging
 import os
@@ -644,6 +646,72 @@ def _glb_with_labels(step_path: Path, file_id: str, cache_dir: Path, timeout: in
         except OSError as ex:
             log.warning("production: view cache not writable (%s); served from memory", ex)
         return data
+
+
+def view_etag(step_path: Path, file_id: str, *, labels: bool, gzipped: bool) -> str:
+    """The validator of one served view: the converter version, the file id, the STEP's size and mtime, the label variant and the content
+    coding.  The two label variants never share one (a customer-side reader cannot be handed the staff variant from a cache), and the
+    plain and the gzip body differ as a strong validator must.  Computed WITHOUT building or reading the GLB, so a 304 is cheap."""
+    st = step_path.stat()
+    raw = "%s|%s|%d|%d|%s|%s" % (VERSION, file_id, st.st_size, st.st_mtime_ns, "labels" if labels else "nolabels", "gz" if gzipped else "id")
+    return '"%s"' % hashlib.sha1(raw.encode()).hexdigest()[:24]
+
+
+def etag_matches(header: Optional[str], etag: str) -> bool:
+    """``If-None-Match`` against our strong tag (a weak copy of it, as a proxy may send, counts; ``*`` too)."""
+    if not header:
+        return False
+    for part in header.split(","):
+        part = part.strip()
+        if part == "*" or part == etag or (part.startswith("W/") and part[2:] == etag):
+            return True
+    return False
+
+
+def wants_gzip(accept_encoding: Optional[str]) -> bool:
+    for part in (accept_encoding or "").split(","):
+        token, _, params = part.strip().partition(";")
+        if token.strip().lower() == "gzip":
+            return params.replace(" ", "").lower() != "q=0"
+    return False
+
+
+def view_body(step_path: Path, file_id: str, cache_dir: Path, *, labels: bool, gzipped: bool, timeout: int = TIMEOUT_S) -> bytes:
+    """The bytes to send: the GLB, or its gzip copy.  The gzip copy of each label variant is made once and kept next to the cached GLB
+    (``<id>.<version>.<labels|nolabels>.glb.gz``), so a request costs a file read, not a compression."""
+    if not gzipped:
+        return glb_for_step(step_path, file_id, cache_dir, timeout, labels=labels)
+    packed = cache_dir / ("%s.%s.%s.glb.gz" % (file_id, VERSION, "labels" if labels else "nolabels"))
+    try:
+        if packed.is_file() and packed.stat().st_size > 0 and packed.stat().st_mtime >= step_path.stat().st_mtime:
+            return packed.read_bytes()
+    except OSError:
+        pass
+    data = gzip.compress(glb_for_step(step_path, file_id, cache_dir, timeout, labels=labels), compresslevel=6, mtime=0)
+    try:
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        part = cache_dir / (".%s.%s.gz.tmp" % (file_id, os.getpid()))
+        part.write_bytes(data)
+        os.replace(part, packed)
+    except OSError as ex:
+        log.warning("production: view cache not writable (%s); gzip served from memory", ex)
+    return data
+
+
+def view_response(request, step_path: Path, file_id: str, cache_dir: Path, *, labels: bool):
+    """The reply of a model.glb route, AFTER the caller's access check: 304 on a matching ``If-None-Match``, else the GLB (gzip when the
+    browser accepts it).  ``private, no-cache``: a browser may keep it but asks again on every open, and the server checks access each
+    time before the validator is looked at.  The labels variant is part of the validator, never of a shared cache."""
+    from fastapi.responses import Response
+    gzipped = wants_gzip(request.headers.get("accept-encoding"))
+    tag = view_etag(step_path, file_id, labels=labels, gzipped=gzipped)
+    headers = {"Cache-Control": "private, no-cache", "ETag": tag, "Vary": "Accept-Encoding"}
+    if etag_matches(request.headers.get("if-none-match"), tag):
+        return Response(status_code=304, headers=headers)
+    body = view_body(step_path, file_id, cache_dir, labels=labels, gzipped=gzipped)
+    if gzipped:
+        headers["Content-Encoding"] = "gzip"
+    return Response(content=body, media_type="model/gltf-binary", headers=headers)
 
 
 def main(argv: Optional[list[str]] = None) -> int:

@@ -6,6 +6,7 @@ web/src/modules/production/api.ts.
 from __future__ import annotations
 
 import copy
+import functools
 import logging
 import os
 import secrets
@@ -1881,10 +1882,9 @@ async def step_file_view(request: Request, die: str, config: str, file_id: str):
     await run_in_threadpool(_trace_file_read, request, user, die, config, file_id, name, path.read_bytes(), "production_step_view")
     cache_dir = store.path_for(die, config) / "viewcache"
     try:
-        glb = await run_in_threadpool(step_glb.glb_for_step, path, file_id, cache_dir)
+        return await run_in_threadpool(functools.partial(step_glb.view_response, request, path, file_id, cache_dir, labels=False))
     except step_glb.StepConversionError as ex:
         raise HTTPException(status_code=ex.status, detail=ex.detail)
-    return Response(content=glb, media_type="model/gltf-binary", headers={"Cache-Control": "no-store"})
 
 
 #: file kinds the part-files view knows, by extension (anything else stays a plain document in the Documents tab)

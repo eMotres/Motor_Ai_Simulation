@@ -128,15 +128,17 @@ def test_step_view_converts_once_caches_and_is_traced(prod, stub_converter, tmp_
     c, fid = prod["client"], prod["docs"]["step"]["file_id"]
     r = c.get(f"{BASE}/files/{fid}/model.glb", headers=prod["engineer"])
     assert r.status_code == 200, r.text
-    assert r.headers["content-type"] == "model/gltf-binary" and r.headers["cache-control"] == "no-store"
+    assert r.headers["content-type"] == "model/gltf-binary" and r.headers["cache-control"] == "private, no-cache" and r.headers["etag"]
     assert r.content[:4] == b"glTF" and struct.unpack_from("<I", r.content, 8)[0] == len(r.content)
     cached = list(prod["root"].rglob("viewcache/*.glb"))
     assert len(cached) == 1 and cached[0].read_bytes() == r.content
     assert stub_converter == [fid]
     r2 = c.get(f"{BASE}/files/{fid}/model.glb", headers=prod["oem_nda"])
     assert r2.status_code == 200 and r2.content == r.content and stub_converter == [fid]      # the cache served it
+    assert c.get(f"{BASE}/files/{fid}/model.glb", headers={**prod["engineer"], "If-None-Match": r.headers["etag"]}).status_code == 304
+    assert c.get(f"{BASE}/files/{fid}/model.glb", headers={"If-None-Match": r.headers["etag"]}).status_code in (401, 403)       # the tag opens nothing without the access check
     rows = [json.loads(x) for x in log.read_text(encoding="utf-8").splitlines() if x.strip()]
-    assert [x["kind"] for x in rows] == ["production_step_view", "production_step_view"]
+    assert [x["kind"] for x in rows][:2] == ["production_step_view", "production_step_view"]
     assert rows[0]["file"] == "press_base.step" and rows[0]["user"] == ENGINEER.lower() and rows[0]["sha256"]
     assert rows[1]["user"] == OEM_NDA.lower()
 

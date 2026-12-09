@@ -5975,6 +5975,15 @@ def _release_instead_of_new_die(die: str, ctx: dict, diffs: list, reason: str,
     return None
 
 
+def _sync_skipped(report: Optional[dict], reason: str, text: str) -> None:
+    """Why the die sheet did NOT follow a geometry save: logged and given back in ``report['skipped']`` (the geometry PUT returns it as
+    ``die_sync_skipped``).  Every silent early return of the sync used to leave no trace (2026-12-09: an unlocked die did not follow a sweep point
+    and nothing said why)."""
+    log.info("family: die sheet not updated (%s): %s", reason, text)
+    if isinstance(report, dict):
+        report.setdefault("skipped", {"reason": reason, "message": text})
+
+
 def sync_active_die_geometry(saved_geo: dict,
                              prev_geo: Optional[dict] = None, *,
                              allow_transition: bool = True,
@@ -6013,13 +6022,16 @@ def sync_active_die_geometry(saved_geo: dict,
     """
     ctx = _read_ctx()
     if not ctx:
+        _sync_skipped(report, "no_context", "no motor is loaded in this workspace")
         return None
     die = str(ctx.get("die") or "")
     try:
         d = _load_yaml(_die_file(die), "die")
     except HTTPException:
+        _sync_skipped(report, "die_missing", "the loaded die '%s' is not in the catalog" % die)
         return None                        # stale context — die is gone
     if bool(d.get("locked", True)):
+        _sync_skipped(report, "locked", "die '%s' is locked: its sheet is canon" % die)
         return None
     # The take rule (owner 2026-11-30): this sync writes the ACTIVE die's die.yaml without passing ``_require_die_write``.  Where it would land in the shared
     # catalogue and another account holds the die (or a take is required and nobody holds it) the live machine stays as edited and the die is NOT written.
@@ -6032,11 +6044,13 @@ def sync_active_die_geometry(saved_geo: dict,
                 report.setdefault("take_refused", ("%s %s" % (_info["code"], _info.get("holder") or "")).strip())
             from motor_ai_sim import run_recording as _rr
             _rr.note_not_recorded({**_info, "message": _info["message"].replace("Result not stored", "Die not updated")})
+            _sync_skipped(report, "take", _info["message"].replace("Result not stored", "Die not updated"))
             return None
     if _die_in_take(die):
         allow_transition = False        # a take never mints another die: a lamination change inside a take needs a whole-motor take (owner 2026-11-30: no pile of copies)
     geo = {k: v for k, v in dict(saved_geo or {}).items() if v is not None}
     if not geo:
+        _sync_skipped(report, "no_geometry", "the saved machine carries no geometry")
         return None
     # ── The identity guard (unconditional) ───────────────────────────────────
     # A die's DIAMETER and slot/pole topology never change by editing — they
@@ -6105,6 +6119,8 @@ def sync_active_die_geometry(saved_geo: dict,
                 "did not originate from this die (pre-save live differs in: "
                 "%s). The die snapshot is untouched.",
                 die, ", ".join(sorted(_foreign)[:8]))
+            _sync_skipped(report, "foreign_machine", "the machine before this edit was not die '%s' (differs in %s)"
+                          % (die, ", ".join(sorted(_foreign)[:8])))
             return None
     # ── Config-level keys never reach die.yaml ───────────────────────────────
     # Stack length and the whole wire stack (FREE_GEO_KEYS) belong to the
@@ -6152,6 +6168,7 @@ def sync_active_die_geometry(saved_geo: dict,
                                "diffs": _diff_words(_shape)})
             return (out or {}).get("die")
     if new_geo == _die_prev:
+        _sync_skipped(report, "unchanged", "nothing die-level differs from the sheet of die '%s'" % die)
         return None                        # nothing die-level changed
     geo = new_geo
     d["geometry"] = geo

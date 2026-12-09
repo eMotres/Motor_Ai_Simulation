@@ -457,7 +457,9 @@ def _update_geometry(update: GeometryUpdateModel, request: Request = None, *,
             log.warning("geometry PUT: active-die snapshot sync failed: %s", _se)
         # Said in the response, never silent: the die this edit created / switched to (2026-11-09,
         # a wire_split edit minted a shared die nobody asked for).
+        _skipped = _transition.pop("skipped", None)        # why the sheet did not follow (family._sync_skipped), never a transition
         result["die_transition"] = dict(_transition) if _transition else None
+        result["die_sync_skipped"] = _skipped
 
         # ── The winding connection follows the slot count ───────────────────
         # A user's segment / slots-per-segment edit moves the coils per phase;

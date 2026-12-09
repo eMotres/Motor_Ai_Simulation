@@ -44,7 +44,7 @@ class GeometryUpdateModel(BaseModel):
     model_config = ConfigDict(extra="allow")
 
 
-def check_geometry_submission(submitted_raw: dict) -> "dict[str, list]":
+def check_geometry_submission(submitted_raw: dict, base: "dict | None" = None) -> "dict[str, list]":
     """Every content guard ``PUT /api/geometry`` refuses a write with —
     unknown fields, the schema's own min/max, and unusable/impossible
     derived values (a bore or rotor radius that comes out <= 0, a winding
@@ -69,6 +69,9 @@ def check_geometry_submission(submitted_raw: dict) -> "dict[str, list]":
     wrong.  Iterate ``("unknown geometry field", "geometry parameter out of
     range", "invalid geometry parameter value")`` for the order a real write
     raises in (fails on the first non-empty one).
+
+    ``base`` is the machine the submission lands on; None = the live object.  A caller that REPLACES the machine (applying a preset) passes the base it will
+    really write, so the check does not see the previous machine's optional keys the write is about to drop.
     """
     out: "dict[str, list]" = {}
     unknown = check_unknown_geometry_keys(submitted_raw)
@@ -79,7 +82,7 @@ def check_geometry_submission(submitted_raw: dict) -> "dict[str, list]":
         out["geometry parameter out of range"] = out_of_range
     try:
         from motor_ai_sim.geometry_validation import validate_parameter_values
-        merged = {**get_current_geometry().to_dict(), **submitted_raw}
+        merged = {**(get_current_geometry().to_dict() if base is None else base), **submitted_raw}
         bad = [r for r in validate_parameter_values(merged)
                if r.get("kind") == "derived" or r.get("field") in submitted_raw]
     except HTTPException:

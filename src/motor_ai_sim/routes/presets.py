@@ -819,9 +819,24 @@ def apply_preset(preset_id: str,
     # the Motors list) is untouched and must never crash on a bad one — only
     # APPLY, which is the one call that actually changes the live machine,
     # is gated here.
+    # The machine that WILL be written: the live block with the preset over it.  A whole preset (it states a whole lamination) does not inherit the optional keys
+    # of the machine that was on screen (flat magnet, pocket clearance, notches off, bore margin, ...) - it is validated and written as the machine it describes.
+    def _resolved(geo_sec: dict) -> dict:
+        from motor_ai_sim.geometry.motor_geometry import (
+            WHOLE_PRESET_ABSENT_KEYS, canonical_outer_notches, merge_outer_notches, merge_whole_load_absent)
+        out = dict(geo_sec)
+        out.update(geometry)
+        merge_outer_notches(out, geometry)
+        merge_whole_load_absent(out, geometry, WHOLE_PRESET_ABSENT_KEYS)
+        return canonical_outer_notches(out)
     if geometry:
         from motor_ai_sim.routes.geometry import check_geometry_submission
-        _checks = check_geometry_submission(dict(geometry))
+        try:
+            from motor_ai_sim.services.geometry_service import get_current_geometry
+            _base = _resolved(dict(get_current_geometry().to_dict() or {}))
+        except Exception:                                          # noqa: BLE001 - the check then judges the preset against the live object, as before
+            _base = None
+        _checks = check_geometry_submission(dict(geometry), base=_base)
         _invalid: list = []
         for _records in _checks.values():
             _invalid.extend(_records)
@@ -833,8 +848,9 @@ def apply_preset(preset_id: str,
     try:
         config = yaml.safe_load(_config_path().read_text(encoding="utf-8"))
         geo_sec = config.setdefault("geometry", {})
-        for k, v in geometry.items():
-            geo_sec[k] = v
+        _written = _resolved(geo_sec)
+        geo_sec.clear()
+        geo_sec.update(_written)
         sim_sec = config.setdefault("simulation", {})
         for k, v in simulation.items():
             sim_sec[k] = v

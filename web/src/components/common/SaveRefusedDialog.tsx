@@ -24,6 +24,9 @@ const SaveRefusedDialog: React.FC<{ refusal: SaveRefusal | null; onClose: () => 
                 {refusal.diffs.map((x) => <li key={x}>{x}</li>)}
               </Box>
             )}
+            {refusal.syncNote && (
+              <Typography data-testid="save-refused-sync" sx={{ color: 'var(--text-1)', fontSize: 13 }}>{t('saveRefused.sync', { reason: refusal.syncNote })}</Typography>
+            )}
             {refusal.kind !== 'other' && (
               <Typography sx={{ color: 'var(--text-1)', fontSize: 13 }}>{t('saveRefused.next')}</Typography>
             )}

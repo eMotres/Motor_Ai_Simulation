@@ -5,6 +5,7 @@
  *  configuration 'X' (a; b) — ...").  The dialog says what happened in our own words (the backend's text offers "Save as new die", which
  *  is not a way this screen offers); every other refusal is shown by its own message.  Pure. */
 import { clashDiffs } from './buildClash.ts';
+import { lastDieSyncNote } from './dieSyncNote.ts';
 
 export type SaveRefusalKind = 'newDie' | 'build' | 'other';
 
@@ -16,6 +17,8 @@ export interface SaveRefusal {
   diffs: string[];
   /** The backend's own text, shown for `other`. */
   message: string;
+  /** Why the die sheet did not follow the last geometry edit (empty when it did). */
+  syncNote: string;
   /** A refusal that needs no dialog: the user cancelled the take question himself. */
   quiet: boolean;
 }
@@ -28,17 +31,17 @@ export function diffLine(raw: string): string {
   return m ? `${m[1]}: ${m[2]} -> ${m[3]}` : String(raw).trim();
 }
 
-export function saveRefusalOf(status: number, detail: unknown): SaveRefusal {
+export function saveRefusalOf(status: number, detail: unknown, syncNote: string = lastDieSyncNote()): SaveRefusal {
   const d = detail && typeof detail === 'object' ? (detail as Record<string, unknown>) : null;
   const message = typeof detail === 'string' ? detail : String(d?.message ?? `HTTP ${status}`);
   if (d?.code === NEW_DIE_CODE) {
     const diffs = Array.isArray(d.diffs) ? d.diffs.map((x) => diffLine(String(x))) : [];
-    return { kind: 'newDie', die: String(d.from_die ?? ''), diffs, message, quiet: false };
+    return { kind: 'newDie', die: String(d.from_die ?? ''), diffs, message, syncNote, quiet: false };
   }
   if (message.includes('build differs from configuration') || message.includes('cannot carry its own geometry')) {
-    return { kind: 'build', die: '', diffs: clashDiffs(message).map(diffLine), message, quiet: false };
+    return { kind: 'build', die: '', diffs: clashDiffs(message).map(diffLine), message, syncNote, quiet: false };
   }
-  return { kind: 'other', die: '', diffs: [], message, quiet: d?.code === 'take_required' };
+  return { kind: 'other', die: '', diffs: [], message, syncNote, quiet: d?.code === 'take_required' };
 }
 
 /** The line the strip keeps after the dialog is closed. */

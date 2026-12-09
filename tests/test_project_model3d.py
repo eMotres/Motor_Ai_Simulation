@@ -343,7 +343,7 @@ def test_component_names_reach_the_customer_only_where_staff_switched_them_on(cl
 
     def asked(who):
         client.names.clear()
-        assert client.get(glb, headers=hdr(who)).status_code == 200
+        assert client.get(glb, headers={**hdr(who), "Accept-Encoding": "identity"}).status_code == 200      # the gzip copy is cached, the plain read asks the converter
         return client.names[-1]
 
     assert asked("t-customer") is False and asked("t-owner") is False and asked("t-staff") is True
@@ -362,3 +362,50 @@ def test_component_names_reach_the_customer_only_where_staff_switched_them_on(cl
 def test_only_an_explicit_true_publishes_names_of_a_stored_row(stored):
     row = {"id": "x"} if stored is None else {"id": "x", "show_part_names": stored}
     assert PM._names_shown(row) is False
+
+
+def test_the_view_is_private_revalidated_and_answers_304_only_after_the_access_check(client):
+    row = upload(client, visible_to_customer="true").json()
+    glb = "%s/%s/model.glb" % (URL, row["id"])
+    r = client.get(glb, headers=hdr("t-customer"))
+    tag = r.headers["etag"]
+    assert r.status_code == 200 and r.headers["cache-control"] == "private, no-cache" and "Accept-Encoding" in r.headers["vary"]
+    assert r.content == b"glTF-fake"                                          # gzip is undone by the client, the bytes are the GLB
+    again = client.get(glb, headers={**hdr("t-customer"), "If-None-Match": tag})
+    assert again.status_code == 304 and again.content == b"" and again.headers["etag"] == tag
+    assert client.get(glb, headers={**hdr("t-customer"), "If-None-Match": 'W/' + tag}).status_code == 304      # a proxy's weak copy
+    assert client.get(glb, headers={**hdr("t-customer"), "If-None-Match": '"other"'}).status_code == 200
+    assert client.get(glb, headers={"If-None-Match": tag}).status_code == 401                                   # no sign-in: no 304
+    client.patch("%s/%s" % (URL, row["id"]), headers=hdr("t-staff"), json={"visible_to_customer": False})
+    assert client.get(glb, headers={**hdr("t-customer"), "If-None-Match": tag}).status_code == 404            # the tag opens nothing
+
+
+def test_the_label_variants_and_the_codings_never_share_a_validator(client):
+    row = upload(client, visible_to_customer="true").json()
+    glb = "%s/%s/model.glb" % (URL, row["id"])
+    customer = client.get(glb, headers=hdr("t-customer")).headers["etag"]
+    staff = client.get(glb, headers=hdr("t-staff")).headers["etag"]
+    assert customer != staff                                                   # staff see the names, the customer does not
+    assert client.get(glb, headers={**hdr("t-customer"), "If-None-Match": staff}).status_code == 200
+    client.patch("%s/%s" % (URL, row["id"]), headers=hdr("t-staff"), json={"show_part_names": True})
+    assert client.get(glb, headers={**hdr("t-customer"), "If-None-Match": customer}).status_code == 200       # names on: the old tag is stale
+    plain = client.get(glb, headers={**hdr("t-customer"), "Accept-Encoding": "identity"})
+    assert plain.status_code == 200 and "content-encoding" not in plain.headers and plain.headers["etag"] != client.get(glb, headers=hdr("t-customer")).headers["etag"]
+
+
+def test_the_gzip_copy_is_made_once_and_served_as_gzip(client, tmp_path):
+    row = upload(client, visible_to_customer="true").json()
+    glb = "%s/%s/model.glb" % (URL, row["id"])
+    r = client.get(glb, headers={**hdr("t-customer"), "Accept-Encoding": "gzip"})
+    assert r.headers["content-encoding"] == "gzip" and r.content == b"glTF-fake"
+    packed = list((tmp_path / "projects" / "proj1").rglob("*.nolabels.glb.gz"))
+    assert len(packed) == 1
+    first = packed[0].stat().st_mtime_ns
+    client.get(glb, headers={**hdr("t-customer"), "Accept-Encoding": "gzip"})
+    assert packed[0].stat().st_mtime_ns == first
+
+
+def test_the_header_parsers():
+    tag = '"abc"'
+    assert step_glb.etag_matches('"x", "abc"', tag) and step_glb.etag_matches("*", tag) and not step_glb.etag_matches(None, tag)
+    assert step_glb.wants_gzip("br, gzip;q=0.5") and not step_glb.wants_gzip("gzip;q=0") and not step_glb.wants_gzip("identity") and not step_glb.wants_gzip(None)

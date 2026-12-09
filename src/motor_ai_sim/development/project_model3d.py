@@ -407,11 +407,10 @@ async def model_view(request: Request, project_id: str, model_id: str):
     await run_in_threadpool(_trace, request, user, project_id, row, "project_model3d_view")
     try:
         # the component names (supplier names, part numbers) reach the customer side only where staff published them for this row
-        glb = await run_in_threadpool(functools.partial(step_glb.glb_for_step, path, model_id, store.path_for(project_id) / VIEW_CACHE_DIR,
-                                                        labels=staff or _names_shown(row)))
+        return await run_in_threadpool(functools.partial(step_glb.view_response, request, path, model_id, store.path_for(project_id) / VIEW_CACHE_DIR,
+                                                         labels=staff or _names_shown(row)))
     except step_glb.StepConversionError as ex:
         raise HTTPException(status_code=ex.status, detail=ex.detail)
-    return Response(content=glb, media_type="model/gltf-binary", headers={"Cache-Control": "no-store"})
 
 
 @router.get("/{project_id}/model3d/{model_id}/download")

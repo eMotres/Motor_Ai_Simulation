@@ -2522,6 +2522,8 @@ class DutyResult(BaseModel):
     config: str
     duty: str
     result: dict
+    # The machine the numbers were solved on, as the run's own `_geoSig` stamp (the summary's): checked against the destination's die (``_check_result_destination``).
+    geo_sig: Optional[str] = None
     # Same rule as DutySpec.drive: a `current` run (or the first run this duty
     # ever got) owns the headline numbers the catalog shows; every other
     # excitation is recorded under `runs[<drive>]` and leaves them alone.
@@ -4160,6 +4162,43 @@ def live_target_problems(die: str, cfg: str) -> dict:
     return {"ok": not problems, "context": ({"die": cd, "config": cc} if cd else None), "diffs": problems}
 
 
+def _check_result_destination(die: str, cfg: str, geo_sig: Optional[str], what: str) -> None:
+    """A finished run's numbers are filed under ``die`` / ``cfg``: they must have been solved on THAT machine (2026-12-09, review of #1137: a result recorded
+    while the live machine differed in an optional die key was filed under the locked die).
+
+    * The run states the machine it was solved on (its ``_geoSig`` stamp): its die-level keys (the lamination, the optional die keys) are compared with the
+      destination's die + the configuration's motor keys; a difference is 409 ``result_machine_mismatch`` naming the keys.  The LIVE machine does not matter
+      (the stamp says what was solved, wherever it is loaded now).
+    * No stamp (an API caller): a result cannot be verified; for a LOCKED die outside a take the live machine must be the destination (``require_live_target``),
+      as for a duty save from the live machine.  An unlocked die and every take keep what they did."""
+    from motor_ai_sim.report import _parse_geo_sig
+    sig = _parse_geo_sig(geo_sig)
+    if sig is not None:
+        try:
+            c = _load_yaml(_cfg_file(die, cfg), "configuration")
+            die_geo = _load_yaml(_die_file(die), "die").get("geometry") or {}
+            diffs = [("%s %s → %s" % (x["key"], x["die"], x["live"])) for x in die_shape_diffs({**die_geo, **_motor_key_overrides(c)}, sig)]
+        except HTTPException:
+            raise
+        except Exception:                                  # noqa: BLE001 - a stamp that cannot be read is not proof of another machine
+            log.debug("family: result provenance could not be compared", exc_info=True)
+            return
+        if diffs:
+            raise HTTPException(409, detail={
+                "code": "result_machine_mismatch",
+                "message": "%s names %s / %s, but the run was solved on another machine (%s). It is not filed; save it into the configuration it was solved on."
+                           % (what, die, cfg, "; ".join(diffs[:6])),
+                "target": {"die": die, "config": cfg}, "diffs": diffs})
+        return
+    from motor_ai_sim import takes as _tk
+    try:
+        locked = _load_yaml(_die_file(die), "die").get("locked") is True
+    except HTTPException:
+        raise
+    if locked and _tk.take_of_request() is None:
+        require_live_target(die, cfg, what)
+
+
 def require_live_target(die: str, cfg: str, what: str) -> None:
     """409 ``target_not_live`` when the request NAMES a configuration that is not the live machine (see :func:`live_target_problems`).  An explicit
     target is never silently re-routed or solved on another machine; the answer names the differences."""
@@ -4183,6 +4222,8 @@ def _upsert_duty(req: DutyCreate, _w: dict, *, may_move: bool = True, check_targ
     _require_die_write(die, _w, cfg)
     if check_target and req.duty.from_current:
         require_live_target(die, cfg, "a duty save from the live machine")
+    elif check_target and (getattr(req.duty, "result", None) or req.duty.summary):
+        _check_result_destination(die, cfg, (req.duty.summary or {}).get("_geoSig"), "a duty save that carries a result")
     p = _cfg_file(die, cfg)
     _cc_fix = None          # set when this save writes a healed n_coils_per_phase into the configuration
     _cc_old = None          # the count the configuration held before (its stamps were made with it)
@@ -4610,6 +4651,7 @@ def record_duty_result(req: DutyResult, _w: dict = Depends(require_catalog_write
                   if x.get("name") == req.duty), None)
     if found is None:
         raise HTTPException(404, detail=f"duty '{req.duty}' not found in {die}/{cfg}")
+    _check_result_destination(die, cfg, req.geo_sig, "a duty result")
     res = {}
     for k in _RESULT_KEYS:
         v = req.result.get(k)
@@ -4679,6 +4721,7 @@ def record_duty_run(req: DutyRunSave, _w: dict = Depends(require_catalog_write))
                   if x.get("name") == req.duty), None)
     if entry is None:
         raise HTTPException(404, detail=f"duty '{req.duty}' not found in {die}/{cfg}")
+    _check_result_destination(die, cfg, (req.summary or {}).get("_geoSig"), "a duty run")
     if req.payload is not None:
         import json as _json
         n = len(_json.dumps(req.payload, default=str).encode("utf-8"))

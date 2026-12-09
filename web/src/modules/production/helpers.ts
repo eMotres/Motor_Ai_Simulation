@@ -149,6 +149,10 @@ export const canViewCosts = (role: CallerRole, shareWithOem = false, canOrder?: 
 export const canEditCosts = (role: CallerRole): boolean =>
   role === 'owner' || role === 'engineer' || role === 'admin';
 
+/** Who types the prices (PUT /costs, /assembly-cost, /orders/{id}/prices): whoever holds the orders and prices right, the factory's named member included; the server asks for that right only. */
+export const canEditPrices = (role: CallerRole, canEditRole: boolean, canOrder: boolean): boolean =>
+  canOrder && ((canEditRole && canEditCosts(role)) || role === 'oem');
+
 /** Our margin and selling price: never the factory's (even with costs shared) nor a project viewer's (owner 2026-11-02). */
 export const canViewPrice = (role: CallerRole, costView?: string): boolean =>
   costView !== undefined ? costView === 'full' : (role === 'owner' || role === 'engineer' || role === 'admin');

@@ -49,6 +49,7 @@ import {
   buildAssemblyTree,
   calcCostSummary,
   canEditCosts,
+  canEditPrices,
   canViewPrice,
   canViewCosts,
   currencyOptions,
@@ -180,6 +181,7 @@ const BomTable: React.FC<BomTableProps> = ({
   const tooling = ctx.list === 'tooling';
   const hasCostAccess = (ctx.costView ? ctx.costView !== 'none' : canViewCosts(ctx.role, shareCostsWithOem, ctx.canOrder)) || rows.some((r) => r.unit_price !== undefined);   // the server's money view first: an engineer without the right still READS the purchase side
   const canEdit = ctx.canEdit && canEditCosts(ctx.role) && ctx.canOrder;          // costs, categories, ordering: the orders and prices right
+  const canPrice = canEditPrices(ctx.role, ctx.canEdit, ctx.canOrder);   // the cost cells and their save: also the factory's named member with the orders and prices right (the server checks only that right)
   const canAssembly = ctx.canOrder && !tooling;             // the assembly cost: the right to change prices, so the factory's named member too (owner 2026-12-01)
   const canPick = ctx.canOrder && (ctx.canEdit || ctx.role === 'oem');           // ticking parts for an order: also the factory's named member (he edits nothing else here)
   // the margin and price rows: the factory sees the costs (when shared) but never our margin or selling price
@@ -433,7 +435,7 @@ const BomTable: React.FC<BomTableProps> = ({
 
   // Check if anything has changed
   const dirty = useMemo(() => {
-    const bomChanged = draftRows.some((r, i) => {
+    const bomChanged = canEdit && draftRows.some((r, i) => {
       const orig = rows[i];
       return !orig || orig.qty_per_motor !== r.qty_per_motor || !!orig.per_order !== !!r.per_order || (orig.fixed_qty ?? 0) !== (r.fixed_qty ?? 0);
     });
@@ -577,7 +579,7 @@ const BomTable: React.FC<BomTableProps> = ({
     setBusy(true);
     setMsg(null);
     try {
-      const bomChanged = draftRows.some((r, i) => !rows[i] || rows[i].qty_per_motor !== r.qty_per_motor || !!rows[i].per_order !== !!r.per_order || (rows[i].fixed_qty ?? 0) !== (r.fixed_qty ?? 0));
+      const bomChanged = canEdit && draftRows.some((r, i) => !rows[i] || rows[i].qty_per_motor !== r.qty_per_motor || !!rows[i].per_order !== !!r.per_order || (rows[i].fixed_qty ?? 0) !== (r.fixed_qty ?? 0));
       if (bomChanged) {
         await productionApi.saveBom(ctx.die, ctx.config, draftRows, ctx.list);
       }
@@ -837,7 +839,7 @@ const BomTable: React.FC<BomTableProps> = ({
                   {hasCostAccess && (
                     <>
                       <TableCell align="right" onClick={(e) => e.stopPropagation()}>
-                        {canEdit ? (
+                        {canPrice ? (
                           <Tooltip title={costMap.get(r.part_id)?.price_source ? t('prices.source', { number: costMap.get(r.part_id)?.price_source?.number ?? t(`prices.kind.${costMap.get(r.part_id)?.price_source?.kind ?? 'order'}`), date: (costMap.get(r.part_id)?.price_source?.placed_on || costMap.get(r.part_id)?.price_source?.at || '').slice(0, 10) }) : ''}><span>
                           <TextField
                             size="small"
@@ -883,7 +885,7 @@ const BomTable: React.FC<BomTableProps> = ({
                         {formatMoney(lineTotal, currency)}
                       </TableCell>
                       <TableCell onClick={(e) => e.stopPropagation()}>
-                        {canEdit ? (
+                        {canPrice ? (
                           <TextField
                             select
                             size="small"
@@ -898,7 +900,7 @@ const BomTable: React.FC<BomTableProps> = ({
                         )}
                       </TableCell>
                       <TableCell sx={{ color: 'var(--text-2)' }} onClick={(e) => e.stopPropagation()}>
-                        {canEdit ? (
+                        {canPrice ? (
                           <TextField
                             size="small"
                             value={note || ''}
@@ -939,9 +941,9 @@ const BomTable: React.FC<BomTableProps> = ({
                   }}
                 >
                   <TableCell sx={{ color: 'var(--text-4)', borderLeft: '3px solid #f59e0b' }}>{draftRows.length + extraIdx + 1}</TableCell>
-                  <TableCell onClick={(e) => canEdit && e.stopPropagation()}>
+                  <TableCell onClick={(e) => canPrice && e.stopPropagation()}>
                     {/* the same look as a part name (editable in place, no underline) */}
-                    {canEdit ? (
+                    {canPrice ? (
                       <TextField
                         size="small"
                         value={extraName}
@@ -957,7 +959,7 @@ const BomTable: React.FC<BomTableProps> = ({
                   </TableCell>
                   <TableCell sx={{ color: '#b45309', whiteSpace: 'nowrap' }}>{t('extras.kind', 'Work')}</TableCell>
                   <TableCell align="right">
-                    {canEdit ? (
+                    {canPrice ? (
                       <TextField size="small" value={1} disabled
                         sx={{ width: 65, '& .MuiInputBase-input': { textAlign: 'right' } }} />
                     ) : 1}
@@ -968,7 +970,7 @@ const BomTable: React.FC<BomTableProps> = ({
                   <TableCell sx={{ color: 'var(--text-4)' }}>—</TableCell>
                   <TableCell align="right" sx={{ color: 'var(--text-4)' }}>—</TableCell>
                   <TableCell align="right" onClick={(e) => e.stopPropagation()}>
-                    {canEdit ? (
+                    {canPrice ? (
                       <TextField
                         size="small"
                         type="number"
@@ -991,7 +993,7 @@ const BomTable: React.FC<BomTableProps> = ({
                     {formatMoney(extraOrderTotal, extraCur)}
                   </TableCell>
                   <TableCell onClick={(e) => e.stopPropagation()}>
-                    {canEdit ? (
+                    {canPrice ? (
                       <TextField
                         select
                         size="small"
@@ -1006,7 +1008,7 @@ const BomTable: React.FC<BomTableProps> = ({
                     )}
                   </TableCell>
                   <TableCell sx={{ color: 'var(--text-2)' }} onClick={(e) => e.stopPropagation()}>
-                    {canEdit ? (
+                    {canPrice ? (
                       <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
                         <TextField
                           size="small"
@@ -1031,7 +1033,7 @@ const BomTable: React.FC<BomTableProps> = ({
             })}
 
             {/* Inline Add Extra Row for editors */}
-            {canEdit && hasCostAccess && (
+            {canPrice && hasCostAccess && (
               <TableRow sx={{ bgcolor: 'rgba(56, 189, 248, 0.03)' }}>
                 <TableCell sx={{ color: 'var(--text-4)' }}>+</TableCell>
                 <TableCell colSpan={14}>
@@ -1172,7 +1174,7 @@ const BomTable: React.FC<BomTableProps> = ({
                     </Box>
                   </TableCell>
                   <TableCell align="right">
-                    {canEdit ? (
+                    {canPrice ? (
                       <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5, justifyContent: 'flex-end' }}>
                         <TextField
                           size="small"
@@ -1212,7 +1214,7 @@ const BomTable: React.FC<BomTableProps> = ({
       </Paper>
 
       {/* Editor Save Controls */}
-      {canEdit && (
+      {canPrice && (
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
           <Button
             size="small"

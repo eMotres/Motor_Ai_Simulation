@@ -189,6 +189,13 @@ t('costs: permissions and summary calculation including margin and warnings', ()
   assert.equal(H.canEditCosts('admin'), true);
   assert.equal(H.canEditCosts('oem'), false);
 
+  // prices: the right decides, the factory's named member included; an engineer without it and a viewer never
+  assert.equal(H.canEditPrices('oem', false, true), true);
+  assert.equal(H.canEditPrices('oem', false, false), false);
+  assert.equal(H.canEditPrices('owner', true, true), true);
+  assert.equal(H.canEditPrices('engineer', true, false), false);
+  assert.equal(H.canEditPrices('viewer', false, true), false);
+
   // margin and selling price: never the factory's, even with costs shared, nor a project viewer's
   assert.equal(H.canViewPrice('owner'), true);
   assert.equal(H.canViewPrice('engineer'), true);

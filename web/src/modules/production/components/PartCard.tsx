@@ -26,7 +26,7 @@ import { downloadFile, fileObjectUrl, openFileInNewWindow, productionApi } from 
 import { DocPreview } from './FilePreview';
 import PartStepView from './PartStepView';
 import { CategoryField } from './BomCategories';
-import { canEditProcurement, currentPartStepId, fileKindLabelKey, currentPdfDrawings, partFileWarnings, viewFileTitle, DEFAULT_CURRENCY, displayText, formatMoney, formatReceiptTime, getStatusColor, makeBilingual, partFamilies } from '../helpers';
+import { canEditPrices, canEditProcurement, currentPartStepId, fileKindLabelKey, currentPdfDrawings, partFileWarnings, viewFileTitle, DEFAULT_CURRENCY, displayText, formatMoney, formatReceiptTime, getStatusColor, makeBilingual, partFamilies } from '../helpers';
 import type {
   CategoriesData,
   CostRow,
@@ -586,7 +586,7 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
       )}
 
       {/* Cost, procurement and receipts come after the drawings and files, each collapsed to one line (owner 2026-12-03) */}
-      {ctx.canEdit && onCostChange && (
+      {canEditPrices(ctx.role, ctx.canEdit, ctx.canOrder) && onCostChange && (
         <PartSection key={`${part.id}-section-cost`} testId="section-cost" title={t('costs.summaryTitle')} summary={unitPrice !== null ? formatMoney(unitPrice, currency) : t('costs.missing')}>
           <Box sx={{ my: 1.5, p: 1.25, bgcolor: 'var(--panel)', borderRadius: 1 }}>
             <Box sx={{ display: 'flex', gap: 1.5, flexWrap: 'wrap', alignItems: 'center' }}>

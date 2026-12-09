@@ -48,7 +48,7 @@ test('the strip opens the dialog on a refusal, keeps the "not saved" state and t
   assert.match(strip, /buildClash \|\| saveFailed \? `✗ Save to/);
   for (const lang of ['en', 'zh-CN']) {
     const c = JSON.parse(readFileSync(new URL(`../../locales/${lang}/common.json`, import.meta.url), 'utf8'));
-    assert.deepEqual(Object.keys(c.saveRefused).sort(), ['build', 'close', 'newDie', 'next', 'other', 'sync', 'title']);
+    assert.deepEqual(Object.keys(c.saveRefused).sort(), ['build', 'close', 'newDie', 'next', 'other', 'sheetButton', 'sheetDropped', 'sheetFailed', 'sheetLocked', 'sheetNo', 'sheetPlan', 'sheetShared', 'sync', 'title']);
     assert.ok(c.saveRefused.newDie.includes('{die}') && !/new die/i.test(c.saveRefused.next));
   }
 });

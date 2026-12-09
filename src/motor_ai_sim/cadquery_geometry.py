@@ -2235,7 +2235,7 @@ class CadQueryMotor:
         #    with those keys replaced, so it inherits them: dropping them solved a flat-magnet die with arc-topped
         #    magnets (BUG_sweep_magnet_flat.md) and a margin die without its margin (identity step 2, F12).
         from motor_ai_sim.geometry.motor_geometry import merge_machine
-        mapped = merge_machine(config_params, api_params, keep_none=False, reset="builder")
+        mapped = merge_machine(config_params, api_params, keep_none=False, reset="builder", null_names_notch=True)   # the old mapper handed the RAW patch to the notch rule: an explicit null names the flag
         
         # Pole/slot COUNT is defined by the geometry's magnets/slots: num_poles and
         # num_slots are AUTHORITATIVE.  The segment view (num_seg × *_per_segment) is

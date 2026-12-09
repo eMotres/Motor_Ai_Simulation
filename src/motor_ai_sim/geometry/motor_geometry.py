@@ -381,7 +381,8 @@ def identity_view(geo: Optional[Dict[str, Any]]) -> Dict[str, Any]:
 
 
 def merge_machine(base: Optional[Dict[str, Any]], patch: Optional[Dict[str, Any]], *,
-                  whole: Optional[bool] = None, keep_none: bool = False, reset: Optional[str] = "load") -> Dict[str, Any]:
+                  whole: Optional[bool] = None, keep_none: bool = False, reset: Optional[str] = "load",
+                  null_names_notch: Optional[bool] = None) -> Dict[str, Any]:
     """The machine that results when ``patch`` is applied over ``base`` (a NEW dict; the inputs are not mutated).
 
     * ``keep_none=False``: a None value in ``patch`` says nothing (the base value stands) and counts as absent below.
@@ -393,7 +394,9 @@ def merge_machine(base: Optional[Dict[str, Any]], patch: Optional[Dict[str, Any]
       (``reset_on_whole_preset``, a stored preset), ``'builder'`` (``reset_on_whole_builder``, the CAD builder's input) or None
       (no registry key; the per-request ``geo=`` merge ``merge_geo_override`` uses it unless its caller says ``whole=True``).
     * The notch flag keeps its existing rule (``merge_outer_notches``: six-field inference when ``whole`` is None, forced
-      when True, never when False).
+      when True, never when False).  ``null_names_notch``: whether an explicit ``stator_outer_notches: None`` in the patch NAMES the flag (the base's
+      flag then survives: the CAD mapper, ``merge_geo_override``, the preset writer hand the RAW patch to the rule) or says nothing (the flag is
+      dropped by a whole lamination: ``update_current_geometry`` and the PUT writer hand it the None-filtered patch).  Default = ``keep_none``.
     * An entry with ``canonicalise_off``: an explicit off in the patch (None included) turns the key off.
     * ``canonical_optional`` at the end (the identity for every pre-registry key).
 
@@ -415,7 +418,7 @@ def merge_machine(base: Optional[Dict[str, Any]], patch: Optional[Dict[str, Any]
         if e.canonicalise_off and e.name in raw and e.is_off(raw):
             merged.pop(e.name, None)
     if whole is not False:
-        merge_outer_notches(merged, eff, force=(whole is True))
+        merge_outer_notches(merged, raw if (keep_none if null_names_notch is None else null_names_notch) else eff, force=(whole is True))
     return canonical_optional(merged)
 
 

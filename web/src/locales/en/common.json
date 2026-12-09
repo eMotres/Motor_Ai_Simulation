@@ -1136,5 +1136,6 @@
     "cancel": "Cancel",
     "menu": "Change name"
   },
-  "contextFollow": { "moved": "{from} was renamed to {to}. The open motor now follows it.", "gone": "{from} is no longer in the catalog. No motor is selected." }
+  "contextFollow": { "moved": "{from} was renamed to {to}. The open motor now follows it.", "gone": "{from} is no longer in the catalog. No motor is selected." },
+  "saveRefused": {"title": "Not saved", "newDie": "The machine on screen is another lamination than die {die}. Nothing was written.", "build": "The machine on screen is not the build of this configuration. Nothing was written.", "other": "The save did not go through: {reason}", "next": "A change of the sheet is made by the structure session after the owner's yes. To go on with this motor, load the configuration's own build back.", "close": "Close"}
 }

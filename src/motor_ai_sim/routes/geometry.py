@@ -329,9 +329,10 @@ def _update_geometry(update: GeometryUpdateModel, request: Request = None, *,
         # A whole-machine save (a catalogue load) that is silent on the flag
         # is a NOTCHED stator: the previous machine's `false` must not survive.
         from motor_ai_sim.geometry.motor_geometry import (
-            canonical_outer_notches, merge_outer_notches)
+            canonical_outer_notches, merge_outer_notches, merge_whole_load_absent)
         merge_outer_notches(geometry_section, _submitted_raw)
         canonical_outer_notches(geometry_section)
+        merge_whole_load_absent(geometry_section, _submitted_raw)       # same rule for the bore margin: a whole-machine load silent on it drops the previous one
         # Recompute the DERIVED raw fields that shadow the formulas.  The YAML
         # stores both num_seg/num_*_per_segment AND flattened num_poles/
         # num_slots/angle_* — the solver path reads the flattened ones, so a

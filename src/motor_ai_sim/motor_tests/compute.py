@@ -133,6 +133,11 @@ def _config_doc(pay: Dict[str, Any], point: Dict[str, Any], ref: Optional[Dict[s
     tpl = tpl if isinstance(tpl, dict) else {}
     geo = dict(tpl.get("geometry") or {})
     geo.update(pay.get("geometry") or {})
+    # the template is the USER's live machine: what the catalogue payload does not name (notches off, a bore margin) must not leak into the test point
+    from motor_ai_sim.geometry.motor_geometry import canonical_outer_notches, merge_outer_notches, merge_whole_load_absent
+    merge_outer_notches(geo, pay.get("geometry") or {})
+    merge_whole_load_absent(geo, pay.get("geometry") or {})
+    canonical_outer_notches(geo)
     wind = dict(tpl.get("winding") or {})
     wind.update(pay.get("winding") or {})
     mats = dict(pay.get("materials") or tpl.get("materials") or {})

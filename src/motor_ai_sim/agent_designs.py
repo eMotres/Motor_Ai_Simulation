@@ -963,6 +963,11 @@ def build_sandbox_config(d: Dict[str, Any], ws) -> Path:
     pay = _payload(b["die"], b["config"], b["duty"])
     geo = dict(tpl.get("geometry") or {})
     geo.update(pay.get("geometry") or {})
+    # the template is the USER's live machine: what the catalogue payload does not name (notches off, a bore margin) must not leak into the draft
+    from motor_ai_sim.geometry.motor_geometry import canonical_outer_notches, merge_outer_notches, merge_whole_load_absent
+    merge_outer_notches(geo, pay.get("geometry") or {})
+    merge_whole_load_absent(geo, pay.get("geometry") or {})
+    canonical_outer_notches(geo)
     geo["motor_length"] = float(pr["stack_mm"])
     n0 = internal.get("base_conductors")
     n1 = internal.get("conductors")

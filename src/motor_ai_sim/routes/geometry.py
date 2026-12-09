@@ -154,6 +154,10 @@ def update_geometry(update: GeometryUpdateModel, request: Request = None,
         if allow_new_die is None:
             allow_new_die = _nd_flag
     new_die_ok = allow_new_die is not None and str(allow_new_die).strip().lower() in ("1", "true", "yes", "on")
+    if new_die_ok and request is not None:
+        from motor_ai_sim.auth import solve_exempt_account
+        if solve_exempt_account(str(caller_identity(request.headers.get("authorization")).get("id") or "")):
+            raise HTTPException(403, detail="an agent account never creates a die: the owner saves a new die explicitly")
     allow = True if allow_die_transition is None else (
         str(allow_die_transition).strip().lower() not in ("0", "false", "no", "off"))
     return _update_geometry(update, request, reconcile_winding=True, allow_die_transition=allow,

@@ -5910,6 +5910,39 @@ def _is_foreign_save(die_doc: dict, prev_geo: Optional[dict], overrides: Optiona
     return foreign
 
 
+def _machine_sig(die_geo: dict, geo: Optional[dict]) -> str:
+    """A signature of the DIE-level inputs of the machine ``geo`` (the keys the die sheet carries, minus the winding / free keys and the derived
+    copies), rounded like the guard compares.  Empty = nothing to sign."""
+    if not geo:
+        return ""
+    from motor_ai_sim.geometry.motor_geometry import ALL_DERIVED_GEOMETRY_NAMES
+    import hashlib
+    import json as _json
+    items = []
+    for k in sorted(die_geo or {}):
+        v = geo.get(k)
+        if k in FREE_GEO_KEYS or k in ALL_DERIVED_GEOMETRY_NAMES or isinstance(v, bool) or not isinstance(v, (int, float)):
+            continue
+        items.append([k, round(float(v), 5)])
+    return hashlib.sha1(_json.dumps(items).encode()).hexdigest()[:20] if items else ""
+
+
+def _record_machine_sig(die: str, cfg: str, sig: str) -> None:
+    """Remember, in the context file, the live machine this die's own saves left (see ``sync_active_die_geometry``): the next save whose pre-save
+    machine is exactly that is an edit of it, even when the sheet never followed.  Only for the context that is still the active one."""
+    if not sig:
+        return
+    ctx = _read_ctx()
+    if not ctx or ctx.get("die") != die or ctx.get("config") != cfg or ctx.get("machine_sig") == sig:
+        return
+    import json as _json
+    ctx["machine_sig"] = sig
+    try:
+        _ctx_file().write_text(_json.dumps(ctx), encoding="utf-8")
+    except OSError as ex:
+        log.warning("family: could not record the machine signature of '%s/%s': %s", die, cfg, ex)
+
+
 def _diff_words(diffs: list) -> List[str]:
     return [f"{x['key']} {x['die']} \u2192 {x['live']}" for x in diffs]
 
@@ -6054,6 +6087,8 @@ def sync_active_die_geometry(saved_geo: dict,
             from motor_ai_sim import run_recording as _rr
             _rr.note_not_recorded({**_info, "message": _info["message"].replace("Result not stored", "Die not updated")})
             _sync_skipped(report, "take", _info["message"].replace("Result not stored", "Die not updated"))
+            # the holder's own later save is the intended path: the machine left on screen is still this die's, so the next edit is no stranger
+            _record_machine_sig(die, str(ctx.get("config") or ""), _machine_sig(d.get("geometry") or {}, {k: v for k, v in dict(saved_geo or {}).items() if v is not None}))
             return None
     if _die_in_take(die):
         allow_transition = False        # a take never mints another die: a lamination change inside a take needs a whole-motor take (owner 2026-11-30: no pile of copies)
@@ -6124,8 +6159,14 @@ def sync_active_die_geometry(saved_geo: dict,
         _cfg_ov = _motor_key_overrides(_load_yaml(_cfg_file(die, str(ctx.get("config") or "")), "configuration"))
     except HTTPException:
         _cfg_ov = {}
+    _via_sig = False
     if prev_geo:
         _foreign = _is_foreign_save(d, prev_geo, _cfg_ov)
+        # The machine on screen is exactly the one this context's own last save left (recorded below), so this save is an edit of it, not a stranger:
+        # an edit the sheet did not follow (a take, an earlier skip) must not make every later save "foreign" for good (2026-12-09).  A context that was
+        # switched since carries no signature, and a refused stranger never records one.
+        if _foreign and ctx.get("machine_sig") and ctx.get("machine_sig") == _machine_sig(d.get("geometry") or {}, prev_geo):
+            _via_sig, _foreign = True, []
         if _foreign:
             log.warning(
                 "family: REFUSED to sync die '%s' — the machine being saved "
@@ -6144,6 +6185,7 @@ def sync_active_die_geometry(saved_geo: dict,
     # here with wire_width 2 / 6 wires / motor_length 10).  The die keeps its
     # own values for them; only die-level keys follow the live edit.
     _die_prev = dict(d.get("geometry") or {})
+    saved_live = dict(geo)                     # the machine as saved, before the configuration's own keys are put back
     new_geo = dict(geo)
     for k in FREE_GEO_KEYS:
         if k in _die_prev:
@@ -6186,6 +6228,7 @@ def sync_active_die_geometry(saved_geo: dict,
             return (out or {}).get("die")
     if new_geo == _die_prev:
         _sync_skipped(report, "unchanged", "nothing die-level differs from the sheet of die '%s'" % die)
+        _record_machine_sig(die, str(ctx.get("config") or ""), _machine_sig(_die_prev, saved_live))
         return None                        # nothing die-level changed
     geo = new_geo
     d["geometry"] = geo
@@ -6199,6 +6242,10 @@ def sync_active_die_geometry(saved_geo: dict,
     _save_yaml(_die_file(die), d)
     log.info("family: die '%s' geometry snapshot synced from the live save "
              "(%d keys, Ø %s mm)", die, len(geo), geo.get("stator_diameter"))
+    if _via_sig:
+        log.info("family: die '%s' sheet changed by an edit of the machine its context left (not the sheet): keys written: %s",
+                 die, ", ".join(sorted(k for k in geo if _die_prev.get(k) != geo.get(k))) or "-")
+    _record_machine_sig(die, str(ctx.get("config") or ""), _machine_sig(geo, saved_live))
     return die
 
 

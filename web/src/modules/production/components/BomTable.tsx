@@ -714,7 +714,6 @@ const BomTable: React.FC<BomTableProps> = ({
                 </>
               )}
               <TableCell>{t('bom.material')}</TableCell>
-              <TableCell>{t('bom.spec')}</TableCell>
               <TableCell>{t('categories.coating')}</TableCell>
             </TableRow>
           </TableHead>
@@ -722,7 +721,7 @@ const BomTable: React.FC<BomTableProps> = ({
             {bomGroups.flatMap((g) => [
               showGroups ? (
                 <TableRow key={`group-${g.id}`} data-testid="bom-group" sx={{ bgcolor: 'var(--panel)' }}>
-                  <TableCell colSpan={12 + (hasCostAccess ? 4 : 0)} sx={{ fontWeight: 600 }}>{t('bom.groupHeader', { label: t(`bom.group.${g.id}`), count: g.items.length })}</TableCell>
+                  <TableCell colSpan={11 + (hasCostAccess ? 4 : 0)} sx={{ fontWeight: 600 }}>{t('bom.groupHeader', { label: t(`bom.group.${g.id}`), count: g.items.length })}</TableCell>
                 </TableRow>
               ) : null,
               ...g.items.map(({ row: r, index: i }) => {
@@ -744,7 +743,6 @@ const BomTable: React.FC<BomTableProps> = ({
               const isSelected = selectedPartId === r.part_id;
 
               const mat = p?.material_i18n ? (p.material_i18n[ui] || p.material_i18n.zh || p.material) : p?.material;
-              const spc = p?.spec_i18n ? (p.spec_i18n[ui] || p.spec_i18n.zh || p.spec) : p?.spec;
 
               return (
                 <TableRow
@@ -916,7 +914,6 @@ const BomTable: React.FC<BomTableProps> = ({
                   )}
 
                   <TableCell sx={{ color: 'var(--text-2)' }}>{mat || '—'}</TableCell>
-                  <TableCell sx={{ color: 'var(--text-2)' }}>{spc || '—'}</TableCell>
                   <TableCell sx={{ color: 'var(--text-2)' }}>{p ? <CoatingCell ctx={ctx} part={p} data={cats} lang={catLang} canEdit={canEdit && !!cats} onChanged={() => { loadCats(); onPartChanged?.(); }} onError={(e) => setMsg(e)} /> : '—'}</TableCell>
                 </TableRow>
               );
@@ -1036,7 +1033,7 @@ const BomTable: React.FC<BomTableProps> = ({
             {canPrice && hasCostAccess && (
               <TableRow sx={{ bgcolor: 'rgba(56, 189, 248, 0.03)' }}>
                 <TableCell sx={{ color: 'var(--text-4)' }}>+</TableCell>
-                <TableCell colSpan={14}>
+                <TableCell colSpan={13}>
                   <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
                     <Button
                       size="small"
@@ -1078,7 +1075,7 @@ const BomTable: React.FC<BomTableProps> = ({
               <>
                 {summary.missing_prices_count > 0 && (
                   <TableRow sx={{ bgcolor: 'rgba(245, 158, 11, 0.06)' }}>
-                    <TableCell colSpan={15}>
+                    <TableCell colSpan={14}>
                       <Alert severity="warning" sx={{ py: 0.25, fontSize: 12 }}>
                         {t('costs.missingWarning', { count: summary.missing_prices_count })}
                       </Alert>
@@ -1098,7 +1095,7 @@ const BomTable: React.FC<BomTableProps> = ({
                     {totalsText((c) => c.order_parts_total)}
                   </TableCell>
                   <TableCell sx={{ color: 'var(--text-2)' }}>{summaryCurrencies}</TableCell>
-                  <TableCell colSpan={3} sx={{ color: 'var(--text-4)' }}>—</TableCell>
+                  <TableCell colSpan={2} sx={{ color: 'var(--text-4)' }}>—</TableCell>
                 </TableRow>
 
                 {/* Extra Subtotal (if extras present) */}
@@ -1114,7 +1111,7 @@ const BomTable: React.FC<BomTableProps> = ({
                       {totalsText((c) => c.order_extra_total)}
                     </TableCell>
                     <TableCell sx={{ color: 'var(--text-2)' }}>{summaryCurrencies}</TableCell>
-                    <TableCell colSpan={3} sx={{ color: 'var(--text-4)' }}>—</TableCell>
+                    <TableCell colSpan={2} sx={{ color: 'var(--text-4)' }}>—</TableCell>
                   </TableRow>
                 )}
 
@@ -1146,7 +1143,7 @@ const BomTable: React.FC<BomTableProps> = ({
                       {totalsText((c) => c.order_assembly_total ?? 0)}
                     </TableCell>
                     <TableCell sx={{ color: 'var(--text-2)' }}>{asmAmount.trim() === '' ? '' : asmCurrency}</TableCell>
-                    <TableCell colSpan={3} sx={{ color: 'var(--text-4)' }}>—</TableCell>
+                    <TableCell colSpan={2} sx={{ color: 'var(--text-4)' }}>—</TableCell>
                   </TableRow>
                 )}
 
@@ -1162,7 +1159,7 @@ const BomTable: React.FC<BomTableProps> = ({
                     {totalsText((c) => c.order_cost_total)}
                   </TableCell>
                   <TableCell sx={{ color: 'var(--text-2)' }}>{summaryCurrencies}</TableCell>
-                  <TableCell colSpan={3} sx={{ color: 'var(--text-4)' }}>—</TableCell>
+                  <TableCell colSpan={2} sx={{ color: 'var(--text-4)' }}>—</TableCell>
                 </TableRow>
 
                 {/* Margin % */}
@@ -1190,7 +1187,7 @@ const BomTable: React.FC<BomTableProps> = ({
                     )}
                   </TableCell>
                   <TableCell align="right" sx={{ color: 'var(--text-4)' }}>—</TableCell>
-                  <TableCell colSpan={4} sx={{ color: 'var(--text-4)' }}>—</TableCell>
+                  <TableCell colSpan={3} sx={{ color: 'var(--text-4)' }}>—</TableCell>
                 </TableRow>}
 
                 {/* Price Per Motor */}
@@ -1205,7 +1202,7 @@ const BomTable: React.FC<BomTableProps> = ({
                     {totalsText((c) => c.order_price_total)}
                   </TableCell>
                   <TableCell sx={{ fontWeight: 700, color: '#34d399' }}>{summaryCurrencies}</TableCell>
-                  <TableCell colSpan={3} sx={{ color: 'var(--text-4)' }}>—</TableCell>
+                  <TableCell colSpan={2} sx={{ color: 'var(--text-4)' }}>—</TableCell>
                 </TableRow>}
               </>
             )}

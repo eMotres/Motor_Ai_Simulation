@@ -35,11 +35,12 @@ ABSENT_MEANS: Dict[str, Any] = {
     "k_end_by_turns": 0,       # the layer-count end-turn rule of the stored machines
     "magnet_flat": 0,          # the arc-topped magnet of the stored machines
     "magnet_pocket_clearance": 0.0,   # the pocket is the magnet
+    "rotor_rib_root_fillet_r": 0.0,   # the sharp rib-root corners of every stored machine (2026-12-09)
 }
 
 #: Keys added to the geometry AFTER the 2026-10-20 baseline (PR-D / PR-E of the CIANO10 12_40 series, 2026-11-15).  At their
 #: default (``ABSENT_MEANS``) they are left out of the canonical fingerprint; a non-default value is part of the machine.
-POST_BASELINE_KEYS = ("wire_omit", "k_end_by_turns", "magnet_flat", "magnet_pocket_clearance", "wire_bore_margin")
+POST_BASELINE_KEYS = ("wire_omit", "k_end_by_turns", "magnet_flat", "magnet_pocket_clearance", "wire_bore_margin", "rotor_rib_root_fillet_r")
 
 #: The default of every post-baseline key: ``ABSENT_MEANS`` where the application fills one, else "unset" (None / blank):
 #: ``wire_bore_margin`` (schema key of 2026-11-15, absent / blank = the insulation thickness) is never filled in.

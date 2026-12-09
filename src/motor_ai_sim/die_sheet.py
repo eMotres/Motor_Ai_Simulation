@@ -25,7 +25,7 @@ DERIVED_KEYS = frozenset({"stator_outer_radius", "stator_inner_radius", "num_slo
 #: no builder reads them (routes/_validation.RETIRED_GEOMETRY_KEYS), or they place the winding, not the sheet
 IGNORED_KEYS = frozenset({"magnet_top", "shaft_diameter", "wire_split_series", "wire_bore_margin"})
 #: opt-in keys whose absent value is the builder's own default (cadquery_geometry._magnet_flat / _pocket_clearance)
-DEFAULTS: Mapping[str, Any] = {"magnet_flat": 0.0, "magnet_pocket_clearance": 0.0}
+DEFAULTS: Mapping[str, Any] = {"magnet_flat": 0.0, "magnet_pocket_clearance": 0.0, "rotor_rib_root_fillet_r": 0.0}
 
 
 def _free_keys() -> frozenset:

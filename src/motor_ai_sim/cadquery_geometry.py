@@ -2034,6 +2034,69 @@ def _round_corners_vertex(poly, r, ang_min_deg=8.0, ang_max_deg=168.0,
     return _fillet_ring_corners(poly, r, _sel, ang_min_deg, ang_max_deg, scale_mm)
 
 
+def _rib_root_fillet_r(p) -> float:
+    """``geometry.rotor_rib_root_fillet_r`` [mm]: the radius of the rounding at the rib roots of the rotor (opt-in; absent / 0 / negative = the sharp corners of every stored
+    machine, the builders skip the whole step)."""
+    try:
+        v = float(p.get('rotor_rib_root_fillet_r', 0.0) or 0.0) if p else 0.0
+    except (TypeError, ValueError):
+        return 0.0
+    return v if v > 1e-4 else 0.0
+
+
+def _round_rib_roots(rotor_poly, hole_polys, r, scale_mm=_DEFAULT_SCALE_MM):
+    """Round the rib-root corners of the rotor iron: the corners at the INNER end of the magnet pockets, where the thin iron rib between two neighbouring pockets
+    meets the hub ring.  They are concave corners of the iron (the pocket's own corners), so the fillet ADDS iron inside the pocket.
+
+    Returns ``(new_rotor_poly, added)`` - ``added`` is the iron the fillet put into the pockets (the caller cuts it out of the magnets, which would otherwise overlap
+    the iron by the corner) - or ``None`` when the rounding is not safe: the fillet core clamps the radius to the room it has, and the result is kept only if it is
+    valid, grew (by at most the area of the pockets), kept the piece count and left no sharp corner it was meant to round unchanged by accident.  Same guard as
+    ``rotor_fill_r``: never break the geometry, keep the sharp rotor."""
+    from shapely.ops import unary_union
+    holes = [h for h in hole_polys if h is not None and not h.is_empty]
+    if not holes or r <= 0.0:
+        return None
+    # the inner end of a pocket = every corner within `band` of the innermost pocket radius (the end of a spoke pocket is an arc about the axis, or a short chord)
+    def _npoly(g):
+        return len(g.geoms) if g.geom_type == 'MultiPolygon' else (0 if g.is_empty else 1)
+    try:
+        import shapely
+        r_in = min(hypot(float(x), float(y)) for h in holes for x, y in shapely.get_coordinates(h))
+        band = max(3.0 * r, 0.03 * r_in)
+
+        def _sel(radii, P):
+            return radii <= r_in + band
+
+        f = _fillet_ring_corners(rotor_poly, r, _sel, scale_mm=scale_mm)
+        if not f.is_valid:
+            f = f.buffer(0)
+        if f.is_empty or not f.is_valid or _npoly(f) != _npoly(rotor_poly):
+            return None
+        added = f.difference(rotor_poly)
+        pockets = unary_union(holes)
+        if (f.area < rotor_poly.area - 1e-9 or added.area <= 1e-12
+                or added.area > pockets.area
+                or added.difference(pockets.buffer(1e-6)).area > 1e-6):      # the new iron lies inside the pockets, nowhere else
+            return None
+        return f, added
+    except Exception as _e:                       # noqa: BLE001 - never break the geometry
+        print(f"rotor_rib_root_fillet_r={r:.2f} failed ({_e}) -- keeping sharp rib roots")
+        return None
+
+
+def _cut_out(poly, added):
+    """``poly`` without the iron ``added`` (a magnet corner the rib-root fillet filled): the largest valid piece, the original if nothing sensible is left."""
+    try:
+        g = poly.difference(added)
+        if not g.is_valid:
+            g = g.buffer(0)
+        if getattr(g, 'geoms', None) is not None:
+            g = max(g.geoms, key=lambda q: q.area, default=None)
+        return g if g is not None and not g.is_empty and g.geom_type == 'Polygon' else poly
+    except Exception:                               # noqa: BLE001
+        return poly
+
+
 def _tool_covers(tool, parts, rel: float = 1e-7) -> bool:
     """True when ``tool`` is a faithful union of ``parts``.
 
@@ -2237,7 +2300,7 @@ class CadQueryMotor:
         from motor_ai_sim.geometry.motor_geometry import merge_outer_notches
         merge_outer_notches(mapped, api_params)
         # The OPTIONAL keys (absent = the builder's own rule: wire_bore_margin, wire_omit, k_end_by_turns,
-        # magnet_flat, magnet_pocket_clearance): a config-level value must not leak onto an override that
+        # magnet_flat, magnet_pocket_clearance, rotor_rib_root_fillet_r): a config-level value must not leak onto an override that
         # describes ANOTHER whole lamination and is silent on them (the same config-leak family as the notch
         # flag above).  A PARTIAL override (a sweep / descent candidate: the swept keys only) is the loaded
         # machine with those keys replaced, so it inherits them: dropping them solved a flat-magnet die with
@@ -2245,7 +2308,7 @@ class CadQueryMotor:
         from motor_ai_sim.geometry.motor_geometry import describes_whole_lamination
         if describes_whole_lamination(api_params):
             for _k in ('wire_bore_margin', 'wire_omit', 'k_end_by_turns',
-                       'magnet_flat', 'magnet_pocket_clearance'):
+                       'magnet_flat', 'magnet_pocket_clearance', 'rotor_rib_root_fillet_r'):
                 if api_params.get(_k) is None:
                     mapped.pop(_k, None)
         
@@ -2367,7 +2430,7 @@ class CadQueryMotor:
             updated.pop('wire_omit', None)
         if 'k_end_by_turns' not in mapped_params:
             updated.pop('k_end_by_turns', None)
-        for _k in ('magnet_flat', 'magnet_pocket_clearance'):
+        for _k in ('magnet_flat', 'magnet_pocket_clearance', 'rotor_rib_root_fillet_r'):
             if _k not in mapped_params:
                 updated.pop(_k, None)
         self.parameters = updated
@@ -3386,6 +3449,13 @@ class CadQueryMotor:
                         rotor_poly = _f
             except Exception as _e:
                 print(f"rotor_fill_r (mesh) failed ({_e}) -- keeping sharp rotor")
+        # Round the rib roots (rotor_rib_root_fillet_r, opt-in; see get_2d_polygons)
+        _rrf = _rib_root_fillet_r(self.parameters)
+        if _rrf > 0.0:
+            _rr = _round_rib_roots(rotor_poly, hole_polys, _rrf, scale_mm)
+            if _rr is not None:
+                rotor_poly, _rr_added = _rr
+                mag_rot_polys = [_cut_out(_mp, _rr_added) for _mp in mag_rot_polys]
         rotor_poly = _sanitize_geom(rotor_poly, scale_mm, "mesh.rotor")
         r = _tri(rotor_poly, z=Z_ROTOR)
         if r: result['rotor_core'] = r
@@ -4037,6 +4107,16 @@ class CadQueryMotor:
                           f"pieces {_npoly(rotor_poly)}->{_npoly(_f)} -- keeping sharp rotor")
             except Exception as _e:
                 print(f"rotor_fill_r failed ({_e}) -- keeping sharp rotor")
+
+        # ── Round the rib roots (rotor_rib_root_fillet_r, opt-in; 0 / absent = skipped) ──
+        # The corners at the inner end of the pockets, where the rib between two pockets meets the hub.  The fillet adds iron into the
+        # pocket corners, so the magnets lose exactly that corner (the iron is never allowed to overlap a magnet).
+        _rrf = _rib_root_fillet_r(p)
+        if _rrf > 0.0:
+            _rr = _round_rib_roots(rotor_poly, hole_polys, _rrf, scale_mm)
+            if _rr is not None:
+                rotor_poly, _rr_added = _rr
+                mag_polys = [(_cut_out(_mp, _rr_added), _pol) for _mp, _pol in mag_polys]
 
         # Shaft
         shaft_poly = SPoly(_circle(rotor_ir), [_circle(shaft_r)])

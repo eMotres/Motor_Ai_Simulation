@@ -2880,11 +2880,20 @@ def _machine_diff(run_fields: Dict[str, Any], record: Optional[Dict[str, Any]],
 
     rg, cg = dict(record.get("geometry") or {}), dict(current.get("geometry") or {})
     geo_d = []
-    for k in sorted(set(rg) & set(cg)):
+    # A key stored on ONE side only is a different machine when its value is not what an absent key means (the live object omits the OD-notch flag when the notches
+    # are on and the optional keys when they are not set): `magnet_flat 1` vs a record without the key, notches off vs a record without the flag, a bore margin vs none.
+    from motor_ai_sim.geo_fingerprint import ABSENT_MEANS as _ABSENT
+    _absent = {**_ABSENT, "stator_outer_notches": True, "wire_bore_margin": None}
+    for k in sorted(set(rg) | set(cg)):
         if not is_compared_geometry_input(k, rg, cg):
             continue
-        if _values_differ(rg.get(k), cg.get(k)):
-            geo_d.append("%s: run %s, now %s" % (k, rg.get(k), cg.get(k)))
+        if k not in rg or k not in cg:
+            if k not in _absent:
+                continue                                  # not an optional key: judged only where both sides carry it, as before
+        a = rg[k] if k in rg else _absent[k]
+        b = cg[k] if k in cg else _absent[k]
+        if _values_differ(a, b):
+            geo_d.append("%s: run %s, now %s" % (k, a if k in rg else "absent (%s)" % (_absent[k],), b if k in cg else "absent (%s)" % (_absent[k],)))
     if geo_d:
         out["geometry"] = geo_d
 

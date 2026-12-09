@@ -153,6 +153,68 @@ def die_identity_diffs(die_geo: dict, live_geo: dict) -> list:
     return out
 
 
+#: OPTIONAL die keys: lamination / rotor keys that many stored dies legitimately do NOT carry (they were added after most
+#: dies were stored, and an absent key is the machine every older die was built as).  The "same machine as the die?"
+#: comparators below used to loop over the keys the die carries (or the keys both sides carry), so adding or removing
+#: one of these on the live machine was invisible to them: the shared-die guard did not fire and a duty save filed the
+#: live machine under a die it is not.  Each key is compared through the ONE reader its builder uses, so a missing key,
+#: an explicit default and an unusable spelling compare equal exactly when they build the same machine:
+#:   * ``magnet_flat``             cadquery_geometry._magnet_flat: absent / None / '' / 0 / unusable = off; any other
+#:                                 number (or ``True``) = on.  Read as 0 / 1.
+#:   * ``magnet_pocket_clearance`` cadquery_geometry._pocket_clearance: absent / None / '' / <= 0 / unusable = 0.
+#:   * ``sleeve_thickness``        cadquery_geometry._sleeve_thickness: absent / None / '' / <= 0 / unusable = 0.
+#:   * ``wire_bore_margin``        winding.wire_bore_margin_mm: absent / None / '' / bool / negative / unusable = UNSET
+#:                                 (None, the pre-key rule); an explicit 0 is a LEGAL different value (the stack touches
+#:                                 the bore), so ``0`` against an absent key IS a difference.
+#: Numeric strings read as their number in all four (the builders' ``float()``).  ``wire_omit`` / ``k_end_by_turns``
+#: are configuration keys (FREE_GEO_KEYS) and ``stator_outer_notches`` is one too: none of them is a die key.
+OPTIONAL_DIE_KEYS = ("magnet_flat", "magnet_pocket_clearance", "sleeve_thickness", "wire_bore_margin")
+
+
+def optional_die_value(key: str, geo: Optional[dict]) -> Optional[float]:
+    """The value the builder reads for the optional die key ``key`` in ``geo`` (see ``OPTIONAL_DIE_KEYS``); None only
+    for an unset ``wire_bore_margin``."""
+    g = dict(geo or {})
+    if key == "wire_bore_margin":
+        from motor_ai_sim.winding import wire_bore_margin_mm
+        return wire_bore_margin_mm(g)
+    from motor_ai_sim import cadquery_geometry as _cq
+    if key == "magnet_flat":
+        return 1.0 if _cq._magnet_flat(g) else 0.0
+    if key == "magnet_pocket_clearance":
+        return float(_cq._pocket_clearance(g))
+    if key == "sleeve_thickness":
+        return float(_cq._sleeve_thickness(g))
+    raise KeyError(key)
+
+
+def _optional_word(key: str, v: Optional[float]) -> Any:
+    """How a read optional value is shown in a difference line ("magnet_flat 0 → 1", "wire_bore_margin unset → 0.05")."""
+    if v is None:
+        return "unset"
+    if key == "magnet_flat":
+        return int(v)
+    return round(float(v), 6)
+
+
+def optional_die_diffs(die_geo: Optional[dict], live_geo: Optional[dict]) -> list:
+    """``[{key, label, die, live}]`` for every OPTIONAL die key (``OPTIONAL_DIE_KEYS``) on which ``live_geo`` builds
+    another machine than ``die_geo``.  The union of the keys on either side is compared, a missing key read as what an
+    absent key means; a key neither side names is not compared.  Pure."""
+    d, lv_geo = dict(die_geo or {}), dict(live_geo or {})
+    out = []
+    for k in OPTIONAL_DIE_KEYS:
+        if k not in d and k not in lv_geo:
+            continue
+        dv, lv = optional_die_value(k, d), optional_die_value(k, lv_geo)
+        if dv is None and lv is None:
+            continue
+        if dv is None or lv is None or abs(float(dv) - float(lv)) > 1e-6 * max(1.0, abs(float(dv))):
+            out.append({"key": k, "label": _DIE_KEY_LABELS.get(k, k.replace("_", " ")),
+                        "die": _optional_word(k, dv), "live": _optional_word(k, lv)})
+    return out
+
+
 def die_defining_variables(names) -> list:
     """The subset of ``names`` that are die identity keys, in list order."""
     return [str(n) for n in (names or []) if str(n) in DIE_IDENTITY_KEYS]
@@ -4033,13 +4095,16 @@ def _die_level_diffs(die: str, motor_ov: dict, geo: dict) -> tuple:
     try:
         die_geo = (_load_yaml(_die_file(die), "die").get("geometry") or {})
         for k, dv in die_geo.items():
-            if k in FREE_GEO_KEYS or not isinstance(dv, (int, float)):
+            if k in FREE_GEO_KEYS or k in OPTIONAL_DIE_KEYS or not isinstance(dv, (int, float)):
                 continue
             dv = motor_ov.get(k, dv)               # a motor key: die + the configuration's override
             lv = geo.get(k)
             if isinstance(lv, (int, float)) and abs(float(dv) - float(lv)) > 1e-6:
                 # a derived key (slot_width ...) is never a change the die would be written with: it follows the wire stack, and the line says so
                 diffs.append("die %s%s: %s → %s" % (k, " (derived from the wire stack)" if k in ALL_DERIVED_GEOMETRY_NAMES else "", dv, lv))
+        # the optional die keys: present on EITHER side, a missing one read as what an absent key means
+        for x in optional_die_diffs(die_geo, geo):
+            diffs.append("die %s: %s → %s" % (x["key"], x["die"], x["live"]))
     except HTTPException:
         pass
     return diffs, die_geo
@@ -5140,10 +5205,13 @@ def _live_matches_config(die_geo: dict, cfg: Optional[str], die: str, live_geo: 
     stored = dict(die_geo)
     stored.update(c.get("geometry_overrides") or {})
     for k, v in stored.items():
-        if isinstance(v, (dict, list)) or k not in live_geo:
+        if isinstance(v, (dict, list)) or k not in live_geo or k in OPTIONAL_DIE_KEYS:
             continue
         if not _same_value(v, live_geo[k]):
             return False
+    # the optional die keys are compared on the union: a key only the live machine carries (a flat magnet) IS a difference
+    if optional_die_diffs(stored, live_geo):
+        return False
     return True
 
 
@@ -5713,13 +5781,16 @@ def die_shape_diffs(die_geo: dict, live_geo: dict) -> list:
     out = []
     for k in sorted(die_geo):
         dv, lv = die_geo.get(k), live_geo.get(k)
-        if (k in FREE_GEO_KEYS or not is_compared_geometry_input(k, die_geo, live_geo)
+        if (k in FREE_GEO_KEYS or k in OPTIONAL_DIE_KEYS or not is_compared_geometry_input(k, die_geo, live_geo)
                 or not isinstance(dv, (int, float)) or isinstance(dv, bool)
                 or not isinstance(lv, (int, float)) or isinstance(lv, bool)):
             continue
         if abs(float(dv) - float(lv)) > 1e-6 * max(1.0, abs(float(dv))):
             out.append({"key": k, "label": _DIE_KEY_LABELS.get(k, k.replace("_", " ")),
                         "die": dv, "live": lv})
+    # the optional die keys (flat magnet, pocket clearance, sleeve, bore margin): present on EITHER side, so adding one to
+    # (or removing one from) a die that does not carry it is another lamination too
+    out.extend(optional_die_diffs(die_geo, live_geo))
     dsw, lsw = _built_slot_width(die_geo), _built_slot_width(live_geo)
     # the same tolerance as the slot warning: stacks that differ by a rounding micron are one pocket
     if dsw is not None and lsw is not None and abs(dsw - lsw) > SLOT_MISMATCH_WARN_MM:
@@ -5934,13 +6005,15 @@ def _is_foreign_save(die_doc: dict, prev_geo: Optional[dict], overrides: Optiona
     # (2026-09-30, motor_geometry.is_compared_geometry_input)
     from motor_ai_sim.geometry.motor_geometry import is_compared_geometry_input
     for k, dv in _die_g.items():
-        if (k in FREE_GEO_KEYS or not isinstance(dv, (int, float))
+        if (k in FREE_GEO_KEYS or k in OPTIONAL_DIE_KEYS or not isinstance(dv, (int, float))
                 or not is_compared_geometry_input(k, _die_g, prev_geo)):
             continue
         pv = prev_geo.get(k)
         dv = (overrides or {}).get(k, dv)
         if isinstance(pv, (int, float)) and abs(float(dv) - float(pv)) > 1e-6:
             foreign.append(k)
+    # the optional die keys on the union of both sides (a pre-save machine with a flat magnet the die does not have is a stranger)
+    foreign.extend(x["key"] for x in optional_die_diffs(_die_g, prev_geo))
     return foreign
 
 
@@ -5958,6 +6031,15 @@ def _machine_sig(die_geo: dict, geo: Optional[dict]) -> str:
         if k in FREE_GEO_KEYS or k in ALL_DERIVED_GEOMETRY_NAMES or isinstance(v, bool) or not isinstance(v, (int, float)):
             continue
         items.append([k, round(float(v), 5)])
+    # an optional die key the loop above did not sign (the die does not carry it, or the machine spells it otherwise) joins the
+    # signature only when it is ON / set, so a machine with every optional key off signs exactly as before
+    signed = {it[0] for it in items}
+    for k in OPTIONAL_DIE_KEYS:
+        if k in signed:
+            continue
+        ov = optional_die_value(k, geo)
+        if ov is not None and (k == "wire_bore_margin" or ov != 0.0):
+            items.append([k, round(float(ov), 5)])
     return hashlib.sha1(_json.dumps(items).encode()).hexdigest()[:20] if items else ""
 
 

@@ -101,3 +101,41 @@ def test_a_payload_that_names_the_keys_keeps_them_in_the_sandboxes(tmp_path, mon
     MC._config_doc(pay, {"current_arms": 30.0, "rpm": 3000.0, "gamma_deg": 0.0}, None, ws)
     g = yaml.safe_load(ws.config_file.read_text(encoding="utf-8"))["geometry"]
     assert g["wire_bore_margin"] == 0.02 and g["stator_outer_notches"] is False
+
+
+# ── a SPARSE die is still a whole machine for the explicit load (review of #1137, finding 1) ───────────────────────────────────
+
+def _sparse_body():
+    b = _whole_body()
+    for k in ("tooth2_width", "cut_width", "wire_bore_margin"):       # a stored die that omits what a payload usually fills
+        b["geometry"].pop(k, None)
+    return b
+
+
+def test_a_sparse_die_loaded_through_the_load_route_drops_the_previous_margin_and_notch_flag(live_with_optional_keys):
+    client = TestClient(app)
+    r = client.put("/api/geometry/load", json=_sparse_body())
+    assert r.status_code == 200, r.text
+    on_disk = yaml.safe_load(live_with_optional_keys.read_text(encoding="utf-8"))["geometry"]
+    assert "wire_bore_margin" not in on_disk and "stator_outer_notches" not in on_disk
+    live = client.get("/api/geometry").json()
+    assert not live.get("wire_bore_margin") and live.get("stator_outer_notches", True) is not False
+
+
+def test_a_partial_edit_through_the_plain_put_still_inherits_them_whatever_it_carries(live_with_optional_keys):
+    client = TestClient(app)
+    assert client.put("/api/geometry", json={"wire_height": 0.6, "air_gap": 0.7}).status_code == 200
+    assert yaml.safe_load(live_with_optional_keys.read_text(encoding="utf-8"))["geometry"]["wire_bore_margin"] == 0.05
+
+
+def test_the_sandboxes_treat_a_sparse_payload_as_whole(tmp_path, monkeypatch):
+    from motor_ai_sim import agent_designs as AD
+    pay = _template_with_live_keys(tmp_path, monkeypatch)
+    for k in ("tooth2_width", "cut_width"):
+        pay["geometry"].pop(k)
+    monkeypatch.setattr(AD, "_payload", lambda die, cfg, duty: pay)
+    ws = types.SimpleNamespace(config_file=tmp_path / "sbs" / "motor_config.yaml")
+    AD.build_sandbox_config({"id": "d", "base": {"die": "Generic Die 1", "config": "C1", "duty": "rated"},
+                             "params": {"stack_mm": 12, "speed_rpm": 3000, "current_a_rms": 30, "gamma_deg": 0}, "internal": {}}, ws)
+    g = yaml.safe_load(ws.config_file.read_text(encoding="utf-8"))["geometry"]
+    assert "wire_bore_margin" not in g and "stator_outer_notches" not in g

@@ -1,0 +1,333 @@
+# Power-device card - Infineon FS01MR08A8MA2C, HybridPACK Drive G2 CoolSiC 750 V (six-pack)
+# Transcribed from the public datasheet (url below). Nothing invented: unpublished = null. basis: table = exact, figure = read off a curve.
+# Units: V, A, ohm, mOhm, degC, K/W, nC, pF, uJ.
+part: FS01MR08A8MA2C
+manufacturer: Infineon
+family: HybridPACK Drive G2 CoolSiC 750 V (six-pack)
+technology: sic_mosfet
+package: HPD-G2
+package_common_name: HybridPACK Drive G2 (pin-fin, direct liquid cooled six-pack)
+package_size_mm:
+  source: Datasheet Figure 2 (Package outlines) - NOT transcribed
+  length_mm: null
+  width_mm: null
+  height_mm: null
+  note: the outline drawing in the datasheet was not transcribed into numbers; null is NOT zero
+footprint:
+  package_outline_id: HPD-G2 (datasheet Figure 2, Package outlines)
+  outline_source: Datasheet section 7 'Package outlines', Figure 2 (and the following outline pages)
+  land_pattern_ref: null
+  land_pattern_note: 'a press-fit power module: no PCB land pattern; the PCB carries the PressFIT signal-pin hole pattern of the outline drawing,
+    not transcribed here'
+  body_height_mm: null
+  body_height_source: not transcribed from the outline drawing (Figure 2)
+  top_tab_mm: null
+  top_tab_note: 'no top cooling tab: the module is cooled through its pin-fin base plate (direct liquid cooling)'
+  compatibility_group: hpd_g2
+  compatibility_basis: 'Infineon HybridPACK Drive G2: one outline family (same cooler screw pattern, HV terminals and G2 signal-pin rows) per
+    the datasheet outline drawings; MOTRES HPD controller drawing check (2026-12-02/03, G2 only)'
+cooling: direct_liquid_pinfin
+topology_note: Six-pack (3 half bridges, T1..T6) in one module. ONE card = ONE switch position (T1..T6 are identical); every current, R_DS(on),
+  energy and R_th below is PER SWITCH, as printed in the datasheet.
+weight_g: 760
+datasheet_revision: 1.00, 2025-07-08
+datasheet_url: https://www.infineon.com/assets/row/public/documents/10/49/infineon-fs01mr08a8ma2c-datasheet-en.pdf
+transcribed: 2026-12-09 by US · ferrite (Claude Opus 5.5) from the public datasheet PDF; figures read off at 200 dpi
+ratings:
+  source: Datasheet Table 2 and Table 4 (MOSFET maximum rated values); T_vj,op from Table 6
+  v_dss_V: 750
+  i_d_continuous:
+  - t_case_c: 65
+    i_a: 620
+    basis: table
+    note: I_D,nom at V_GS = 18 V, T_vj,max 175 degC; the datasheet temperature is the COOLING FLUID T_f (direct liquid cooled pin-fin), not a
+      case
+  i_d_pulsed_A: 1240
+  i_terminal_rms_A: 900
+  t_j_max_c: 175
+  t_j_overload_c: 200
+  t_j_overload_note: extended operation, 100 h cumulated over life time
+  v_gs_static_V:
+    min: -5
+    max: 19
+  v_gs_transient_V:
+    min: -10
+    max: 23
+  short_circuit:
+    i_sc_A: 10000
+    t_sc_us: 1.2
+    conditions: V_DD 470 V, V_GS -5/18 V, T_vj 200 degC (datasheet MOSFET characteristic table)
+gate:
+  source: Datasheet Table 5 (recommended) and Table 6 (characteristic values)
+  v_gs_on_recommended_V:
+    min: 15
+    max: 18
+  v_gs_off_recommended_V:
+    min: -5
+    max: -5
+  v_gs_th_V:
+    min: 3.2
+    typ: 3.9
+    max: 4.55
+    at_t_j_c: 25
+    note: I_D = 200 mA, V_GS = V_DS
+  q_g_nC: 1500
+  q_g_note: V_DS 750 V, V_GS -5/18 V
+  q_gd_nC: null
+  r_g_internal_ohm: 0.53
+  l_sigma_nH: 6.5
+  l_sigma_note: null
+  l_s_module_nH: 8.0
+  r_lead_terminal_chip_mohm: 0.64
+r_ds_on:
+  source: Datasheet Table 6 (R_DS,on at I_D = 620 A, T_vj 25/125/175/200 degC); all points are TABLE values
+  measured_at_i_d_A: 620
+  curves:
+  - v_gs_on_V: 18
+    points:
+    - t_j_c: 25
+      r_mohm: 1.03
+      basis: table
+    - t_j_c: 125
+      r_mohm: 1.45
+      basis: table
+    - t_j_c: 175
+      r_mohm: 1.8
+      basis: table
+    - t_j_c: 200
+      r_mohm: 2.0
+      basis: table
+  - v_gs_on_V: 15
+    points:
+    - t_j_c: 25
+      r_mohm: 1.28
+      basis: table
+    - t_j_c: 125
+      r_mohm: 1.65
+      basis: table
+    - t_j_c: 175
+      r_mohm: 1.99
+      basis: table
+    - t_j_c: 200
+      r_mohm: 2.21
+      basis: table
+capacitance:
+  source: Datasheet MOSFET characteristic table, f = 1 MHz, V_DS 470 V, T_vj 25 degC
+  at_v_ds_V: 470
+  c_iss_pF: 43000
+  c_oss_pF: 2850
+  c_rss_pF: 250
+  e_oss_uJ: 1250
+switching:
+  source: Datasheet Table 6 (E_on/E_off at I_D = 620 A, V_DS 470 V, T_vj 25/125/175/200 degC) and Table 8 (E_rec); current dependence from the
+    figures E = f(I_D) (p.10) and E_rec = f(I_SD) (p.12)
+  v_dd_ref_V: 470
+  i_d_ref_A: 620
+  r_g_ext_ref_ohm: 10.5
+  r_g_note: 'The datasheet measures E_on (and E_rec) at R_G,on = 10.5 ohm and E_off at R_G,off = 4.2 ohm, V_GS -5/18 V, L_sigma 6.5 nH. The card
+    holds ONE reference R_G, so no R_G slope is given: the energies are used as printed (no rescale).'
+  scaling:
+    voltage_rule: 'E(V_dc) = E(470 V) * (V_dc / 470)^1.0 - first-order rule; ASSUMPTION: this datasheet gives no V_DD sweep.'
+    current_rule: Linear interpolation between the points of `curves`, linear extrapolation outside them.
+    temperature_rule: Linear interpolation between the 25 degC and 175 degC curve sets.
+  times_ns:
+    source: Datasheet MOSFET characteristic table, I_D 620 A
+    t_j_25:
+      td_on: 128
+      tr: 108
+      td_off: 318
+      tf: 53
+    t_j_175:
+      td_on: 99
+      tr: 101
+      td_off: 352
+      tf: 58
+  curves:
+  - v_gs_off_V: -5
+    t_j_c: 175
+    e_on_uJ:
+      basis: figure
+      tolerance_pct: 10
+      points:
+      - - 62
+        - 4000
+      - - 310
+        - 14000
+      - - 620
+        - 26300
+      - - 930
+        - 39000
+      - - 1240
+        - 54000
+      figure: datasheet p.10, E = f(I_D), 470 V, R_G 10.5 ohm
+      anchor_i_d_A: 620
+      anchor_source: Datasheet Table 6, e_on at T_vj = 175 degC = 26.3 mJ
+    e_off_uJ:
+      basis: figure
+      tolerance_pct: 10
+      points:
+      - - 62
+        - 1000
+      - - 310
+        - 9500
+      - - 620
+        - 24300
+      - - 930
+        - 42000
+      - - 1240
+        - 65000
+      figure: datasheet p.10, E = f(I_D), 470 V, R_G 4.2 ohm
+      anchor_i_d_A: 620
+      anchor_source: Datasheet Table 6, e_off at T_vj = 175 degC = 24.3 mJ
+    e_fr_uJ:
+      basis: figure
+      tolerance_pct: 15
+      points:
+      - - 62
+        - 150
+      - - 310
+        - 420
+      - - 620
+        - 770
+      - - 930
+        - 1070
+      - - 1240
+        - 1280
+      figure: datasheet p.12, E_rec = f(I_SD), 470 V, R_G 10.5 ohm
+      anchor_i_d_A: 620
+      anchor_source: Datasheet Table 8, e_rec at T_vj = 175 degC = 0.77 mJ
+  - v_gs_off_V: -5
+    t_j_c: 25
+    e_on_uJ:
+      basis: figure
+      tolerance_pct: 10
+      points:
+      - - 62
+        - 3500
+      - - 310
+        - 13000
+      - - 620
+        - 27600
+      - - 930
+        - 40000
+      - - 1240
+        - 54000
+      figure: datasheet p.10, E = f(I_D), 470 V, R_G 10.5 ohm
+      anchor_i_d_A: 620
+      anchor_source: Datasheet Table 6, e_on at T_vj = 25 degC = 27.6 mJ
+    e_off_uJ:
+      basis: figure
+      tolerance_pct: 10
+      points:
+      - - 62
+        - 1000
+      - - 310
+        - 9000
+      - - 620
+        - 22900
+      - - 930
+        - 40000
+      - - 1240
+        - 62000
+      figure: datasheet p.10, E = f(I_D), 470 V, R_G 4.2 ohm
+      anchor_i_d_A: 620
+      anchor_source: Datasheet Table 6, e_off at T_vj = 25 degC = 22.9 mJ
+    e_fr_uJ:
+      basis: figure
+      tolerance_pct: 15
+      points:
+      - - 62
+        - 130
+      - - 310
+        - 220
+      - - 620
+        - 310
+      - - 930
+        - 370
+      - - 1240
+        - 420
+      figure: datasheet p.12, E_rec = f(I_SD), 470 V, R_G 10.5 ohm
+      anchor_i_d_A: 620
+      anchor_source: Datasheet Table 8, e_rec at T_vj = 25 degC = 0.31 mJ
+third_quadrant:
+  source: Datasheet Table 7 and Table 8 (body diode); curve = figure I_F,S = f(V_SD), V_GS = -5 V (p.11)
+  i_sd_continuous:
+  - t_case_c: 65
+    i_a: 193
+    basis: table
+    note: fluid temperature T_f, V_GS -5 V
+  i_sm_A: 1240
+  v_sd_at_620A:
+  - t_j_c: 25
+    v: 4.64
+    basis: table
+    v_max: 6.73
+  - t_j_c: 125
+    v: 4.25
+    basis: table
+  - t_j_c: 175
+    v: 4.09
+    basis: table
+  - t_j_c: 200
+    v: 4.04
+    basis: table
+  q_fr_uC:
+    t_j_25: 2.2
+    t_j_175: 5.0
+  i_frm_A:
+    t_j_25: 117
+    t_j_175: 152
+  curves:
+  - v_gs_off_V: -5
+    t_j_c: 175
+    basis: figure
+    tolerance_pct: 12
+    points:
+    - - 2.5
+      - 10
+    - - 3.0
+      - 80
+    - - 3.5
+      - 250
+    - - 4.09
+      - 620
+    - - 4.5
+      - 930
+    - - 4.75
+      - 1240
+  - v_gs_off_V: -5
+    t_j_c: 25
+    basis: figure
+    tolerance_pct: 12
+    points:
+    - - 3.0
+      - 20
+    - - 3.5
+      - 120
+    - - 4.0
+      - 330
+    - - 4.64
+      - 620
+    - - 5.1
+      - 930
+    - - 5.55
+      - 1240
+  channel_on_note: With the gate ON the reverse current flows in the channel (V = I * R_DS(on)); the body-diode curves apply only during dead
+    time.
+thermal:
+  source: Datasheet Table 6 (R_th,j-f per MOSFET, 50 % water / 50 % glycol, 10 dm3/min, T_f 60 degC) and the Z_th figure (p.11)
+  r_th_jc_k_w:
+    typ: 0.107
+  r_th_jc_note: 'JUNCTION TO COOLING FLUID (R_th,j-f), not junction-case: the module is direct liquid cooled; no separate case / TIM'
+  z_th_foster:
+    r_k_w:
+    - 0.0119
+    - 0.0422
+    - 0.0377
+    - 0.0149
+    tau_s:
+    - 0.00543
+    - 0.0424
+    - 0.308
+    - 1.274
+    basis: table (inset of the Z_th figure)

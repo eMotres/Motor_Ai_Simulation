@@ -504,6 +504,13 @@ def _fmt_projects(start: float, end: float) -> list:
         except Exception as exc:                             # noqa: BLE001 - one broken project must not hide the others
             log.warning("owner_report: project %s unreadable (%s)", pid, exc)
     try:
+        from motor_ai_sim.development import owner_decision_mail as ODM
+        waiting = [B.Line(ts, text, RP.project_path(pid) or "", "", "customer") for ts, text, pid in ODM.report_lines(end)]
+        if waiting:
+            blocks.append(B.Block("Drafts with the key numbers, not submitted", waiting))
+    except Exception as exc:                                 # noqa: BLE001 - never hides the rest of the section
+        log.warning("owner_report: unsubmitted drafts unreadable (%s)", exc)
+    try:
         from motor_ai_sim import platform_agreement as PA
         agree = []
         for r in PA.read_records(10_000):

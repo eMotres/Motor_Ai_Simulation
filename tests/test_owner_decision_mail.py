@@ -110,3 +110,85 @@ def test_a_failing_mail_never_blocks_the_submit_or_the_project(env, monkeypatch)
     pid = routes.create_project_for({"email": CUST, "role": "customer"}, {"customer_org": "Org"})["id"]
     _save(pid, _sample_draft(), 1)
     assert routes.submit_spec_for(user, pid, 1)["version"]["version"] == 1
+
+
+# ── a draft with the key numbers that is still not submitted (owner 2026-12-10) ───────────────────────────────────────────────
+
+import time as _time
+
+
+def _customer_project(sent_env):
+    return routes.create_project_for({"email": CUST, "role": "customer"}, {"customer_org": "Org"})["id"]
+
+
+def _draft_at(pid, draft, hours_ago):
+    iso = _time.strftime("%Y-%m-%dT%H:%M:%S+00:00", _time.gmtime(_time.time() - hours_ago * 3600))
+    store.save_json(pid, "draft.json", {"draft": draft, "revision": 3, "schema_version": 2, "version": None, "updated_at": iso})
+
+
+def test_a_stale_unsubmitted_draft_with_key_numbers_mails_the_owner_once(env):
+    sent = env
+    pid = _customer_project(sent)
+    sent.clear()
+    _draft_at(pid, _sample_draft(), hours_ago=5)
+    assert ODM.send_unsubmitted() == [] and _mine(sent) == []                       # not stale yet
+    _draft_at(pid, _sample_draft(), hours_ago=30)
+    assert ODM.send_unsubmitted() == [pid]
+    (to, subject, body, kw), = _mine(sent)
+    assert to == OWNER and kw["kind"] == "owner-decision"
+    assert subject.startswith("[AeroStator] DECISION: specification NOT SUBMITTED - start the calculation?")
+    assert "NO specification is submitted" in body and "did not change for 30 h" in body
+    assert "Continuous: 0.6 N·m at 2000 rpm, continuous" in body and "Size envelope: 90 x 40 mm" in body
+    assert f"https://app.example.test/projects/{pid}/specification" in body and "3) Not now" in body
+    for banned in ("1234", "777", "eur", "secret note", "price", "budget", "cost", "quote"):
+        assert banned not in body.lower()
+    assert ODM.send_unsubmitted() == [] and len(_mine(sent)) == 1                    # once for this content
+    d = _sample_draft()
+    d["fields"]["additional_requirements"] = {"status": "filled", "value": "another note"}
+    _draft_at(pid, d, hours_ago=30)
+    assert ODM.send_unsubmitted() == []                                              # a free-text change is not material
+    d["fields"]["1_6"] = {"status": "filled", "value": {"maximum_rpm": 3500}}
+    _draft_at(pid, d, hours_ago=2)
+    assert ODM.send_unsubmitted() == []                                              # material, but not stale again yet
+    _draft_at(pid, d, hours_ago=26)
+    assert ODM.send_unsubmitted() == [pid] and len(_mine(sent)) == 2
+
+
+def test_what_is_not_a_candidate_sends_nothing(env):
+    sent = env
+    pid = _customer_project(sent)
+    sent.clear()
+    from tests.test_development_core import _all_unknown_draft
+    _draft_at(pid, _all_unknown_draft(), hours_ago=99)                                # no application, no operating point
+    assert ODM.send_unsubmitted() == []
+    _draft_at(pid, _sample_draft(), hours_ago=99)
+    store.mutate_project(pid, lambda p: p.update(owner_engineer="eng@example.test"))   # an engineer took it over
+    assert ODM.send_unsubmitted() == []
+    store.mutate_project(pid, lambda p: p.update(owner_engineer=""))
+    store.mutate_project(pid, lambda p: p.update(status="closed"))
+    assert ODM.send_unsubmitted() == []
+    store.mutate_project(pid, lambda p: p.update(status="spec"))
+    store.save_json(pid, "spec/index.json", {"versions": [{"version": 1}]})          # submitted once: this path is not for it
+    assert ODM.send_unsubmitted() == [] and _mine(sent) == []
+
+
+def test_a_failed_send_is_retried_and_the_report_has_a_line_per_draft(env, monkeypatch):
+    sent = env
+    pid = _customer_project(sent)
+    sent.clear()
+    _draft_at(pid, _sample_draft(), hours_ago=40)
+    lines = ODM.report_lines()
+    assert len(lines) == 1 and lines[0][2] == pid and "NOT submitted" in lines[0][1] and "decision mail due" in lines[0][1]
+    ok = auth_email.send
+    monkeypatch.setattr(auth_email, "send", lambda *a, **k: False)
+    assert ODM.send_unsubmitted() == []                                                # not recorded: due again next run
+    monkeypatch.setattr(auth_email, "send", ok)
+    assert ODM.send_unsubmitted() == [pid]
+    assert "decision mail sent" in ODM.report_lines()[0][1]
+
+
+def test_the_daily_run_hook_never_raises(env, monkeypatch):
+    from motor_ai_sim.owner_report import run as R
+    assert R.send_unsubmitted_decisions(_time.time()) == ""
+    monkeypatch.setattr(ODM, "send_unsubmitted", lambda now=None, hours=24.0: (_ for _ in ()).throw(RuntimeError("boom")))
+    assert "could not be sent" in R.send_unsubmitted_decisions(_time.time())

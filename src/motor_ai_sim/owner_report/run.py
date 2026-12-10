@@ -44,6 +44,18 @@ def send_revision_reminders(now: float) -> str:
         return f"revision reminders could not be sent: {type(exc).__name__}: {str(exc)[:160]}"
 
 
+def send_unsubmitted_decisions(now: float) -> str:
+    """One decision mail To the owner for every customer draft with the key numbers that stays unsubmitted (development.owner_decision_mail);
+    returns an error text for the report ("" when fine).  Part of the scheduled run only."""
+    try:
+        from motor_ai_sim.development import owner_decision_mail as ODM
+        ODM.send_unsubmitted(now)
+        return ""
+    except Exception as exc:                                 # noqa: BLE001 - a mail problem never stops the report
+        log.warning("owner_report: unsubmitted-draft mails failed (%s: %s)", type(exc).__name__, exc)
+        return f"unsubmitted-draft mails could not be sent: {type(exc).__name__}: {str(exc)[:160]}"
+
+
 def build_report(date: Optional[str] = None, *, now: Optional[float] = None, make_drafts: bool = False,
                  sources: Optional[B.Sources] = None, extra_errors: Optional[list] = None) -> B.Report:
     from motor_ai_sim import auth_email as E
@@ -145,9 +157,10 @@ def run_daily(*, now: Optional[float] = None, date: Optional[str] = None, force:
         if st.get("last_sent_date") == date and not force:
             return {"status": "already_sent", "date": date, "sent_at": st.get("sent_at")}
         reminder_err = send_revision_reminders(now) if make_drafts and send_digests else ""
+        draft_err = send_unsubmitted_decisions(now) if make_drafts and send_digests else ""
         rows, err = (make_digest_drafts(now, send=send_digests) if make_drafts else ([], ""))
         queue_notice(new_draft_ids(rows, sent_by_run=send_digests))
-        rep = build_report(date, now=now, make_drafts=False, sources=sources, extra_errors=[e for e in (err, reminder_err) if e] or None)
+        rep = build_report(date, now=now, make_drafts=False, sources=sources, extra_errors=[e for e in (err, reminder_err, draft_err) if e] or None)
         res = S.send_report(rep, deliver=deliver)
         if not res["sent"]:
             return {"status": "failed", "date": date, "error": res["error"], "to": res["to"], "report": rep}

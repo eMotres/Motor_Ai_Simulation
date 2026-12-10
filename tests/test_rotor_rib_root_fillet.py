@@ -395,3 +395,12 @@ def test_no_reader_of_geometry_overrides_drops_null_values_by_hand():
                     and re.search(r"for k, v in", " ".join(lines[i:i + 2])):
                 hits.append(f"{f.relative_to(REPO)}:{i + 1}")
     assert hits == [], hits
+
+
+def test_the_key_is_not_an_optimizer_variable():
+    from motor_ai_sim import optimizable_set as OS
+    from motor_ai_sim.routes._validation import SCHEMA_FALLBACK
+    assert SCHEMA_FALLBACK["rotor_rib_root_fillet_r"].get("optimizable") is False
+    assert "rotor_rib_root_fillet_r" not in OS.universe(SCHEMA_FALLBACK)
+    assert "rotor_rib_root_fillet_r" not in OS.describe([], SCHEMA_FALLBACK)["optimizable"]
+    assert "magnet_pocket_clearance" in OS.universe(SCHEMA_FALLBACK)          # the rest of the set is untouched

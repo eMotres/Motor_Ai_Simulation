@@ -2050,7 +2050,10 @@ def _round_rib_roots(rotor_poly, hole_polys, mags, r, scale_mm=_DEFAULT_SCALE_MM
     The partition is conserved by construction: the new iron is ``fillet ∩ pockets − rotor`` (it can only fill pocket corners, and the original iron is never touched, so
     a convex corner the fillet core would round is simply not taken), the new rotor is the old rotor plus that, and each magnet loses exactly the part of it that the new
     iron covers.  The result is kept only if it is valid, kept the piece count and the rotor and the magnets do not overlap; the radius shrinks to the room a corner has
-    (the fillet core clamps it), it never switches the step off.  Same philosophy as ``rotor_fill_r``: never break the geometry, keep the sharp rotor."""
+    (the fillet core clamps it), it never switches the step off.  Same philosophy as ``rotor_fill_r``: never break the geometry, keep the sharp rotor.
+
+    KNOWN LIMIT (2026-12-10, measured in the identity-step-5 job): at a SMALL radius (0.5 mm) on the 400 and 500 mm laminations, 24-42 % of the added iron
+    (5-7.5 mm2 per machine) is 7-14 um strips along the pocket sides; not at 1.5 mm or on smaller machines.  Review before using small radii there."""
     from shapely.ops import unary_union
     holes = [h for h in hole_polys if h is not None and not h.is_empty]
     if not holes or r <= 0.0:

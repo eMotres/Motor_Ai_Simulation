@@ -399,7 +399,7 @@ SCHEMA_FALLBACK: Dict[str, dict] = {
     # the hub).  Absent / 0 = the sharp corners of every stored machine.
     "rotor_rib_root_fillet_r": {
         "label": "Rib root fillet", "unit": "mm", "type": "float",
-        "min": 0.0, "max": 5.0, "step": 0.1, "group": "rotor", "unset_ok": True,
+        "min": 0.0, "max": 5.0, "step": 0.1, "group": "rotor", "unset_ok": True, "optimizable": False,
         "description": (
             "radius of the rounding at the rib roots of the rotor: the corners at the inner end of the magnet pockets, where the iron rib between two "
             "pockets meets the hub ring. The fillet adds iron there (the magnet loses the same corner), lowers the stress peak of the rib and shrinks "

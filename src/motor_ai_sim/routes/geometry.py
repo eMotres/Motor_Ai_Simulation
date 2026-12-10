@@ -797,8 +797,10 @@ def get_geometry_schema():
                 "options": list(meta.get("options") or []),
                 "default": meta.get("default"),
                 # a FLAG is never a sweep / optimizer variable
+                # (a schema entry may say ``"optimizable": False``: a die / sheet key, never a picker variable)
                 "optimizable": bool((allow_all or name in whitelist_set)
-                                    and meta.get("type") != "bool"),
+                                    and meta.get("type") != "bool"
+                                    and meta.get("optimizable", True) is not False),
                 "hidden": bool(meta.get("hidden", False)),
                 **({"allowed_by": _allowed_by} if name == "num_poles_per_segment" else {}),
             }

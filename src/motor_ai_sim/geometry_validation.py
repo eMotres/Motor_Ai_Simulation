@@ -1508,7 +1508,7 @@ _NON_NEGATIVE_MM = (
     "insulation_thickness", "wire_spacing_x", "wire_spacing_y",
     # absent = the liner thickness (winding.wire_bore_margin_mm); 0 is a legal bore-side margin
     "wire_bore_margin",
-    "magnet_pocket_clearance",
+    "magnet_pocket_clearance", "rotor_rib_root_fillet_r",
     "magnet_up_gap", "stator_fillet_r", "stator_fillet_r1", "rotor_fill_r",
     # 0 = no radial foot: the magnet is the plain trapezoid from its
     # fill_down corners at the bottom to its fill_up corners at the top — the
@@ -1714,6 +1714,15 @@ def validate_parameter_values(geo: Dict[str, Any]) -> List[Dict[str, Any]]:
             _err("magnet_flat", geo.get("magnet_flat"),
                  "magnet_flat = 1 needs rotor_hole < 1: the straight-sided pocket of rotor_hole >= 1 is built on the "
                  "arc-topped magnet. Set rotor_hole below 1 or magnet_flat to 0.")
+    # ── the rib-root fillet does not consume the magnet pocket clearance ──────────
+    # both read by the registry's ONE reader per key (what the builders read: a bool / word fillet is off, not 1 mm)
+    from motor_ai_sim.geometry.motor_geometry import RIB_ROOT_FILLET, optional_value
+    if optional_value(RIB_ROOT_FILLET, geo) > 0.0 and optional_value("magnet_pocket_clearance", geo) > 0.0:
+        # reported on BOTH keys: a write is judged on the fields it touches, and either one can be the edit that makes the pair
+        _msg_rrf = ("rotor_rib_root_fillet_r needs magnet_pocket_clearance = 0: the fillet fills the pocket corner and would eat the "
+                    "clearance ring. Set magnet_pocket_clearance to 0 or the fillet radius to 0.")
+        _err("rotor_rib_root_fillet_r", geo.get("rotor_rib_root_fillet_r"), _msg_rrf)
+        _err("magnet_pocket_clearance", geo.get("magnet_pocket_clearance"), _msg_rrf)
     _split_fit = split_width_error(geo)
     if _split_fit is not None and _split_fit[0] == "wire_split":
         _fld, _msg, _bound = _split_fit

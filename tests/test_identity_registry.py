@@ -43,6 +43,7 @@ def _builder_readers():
         "wire_omit": winding._wire_omit_int,
         "k_end_by_turns": winding.k_end_by_turns,
         STATOR_OUTER_NOTCHES: mg.stator_outer_notches,
+        "rotor_rib_root_fillet_r": cq._rib_root_fillet_r,          # identity step 5: the builders call the registry reader
     }
 
 
@@ -60,12 +61,14 @@ def test_registry_shape():
     names = registry_keys()
     assert len(names) == len(set(names))
     assert set(names) == {"wire_bore_margin", "magnet_flat", "magnet_pocket_clearance", "sleeve_thickness", "wire_omit",
-                          "k_end_by_turns", STATOR_OUTER_NOTCHES}
-    assert set(registry_keys("die")) == {"wire_bore_margin", "magnet_flat", "magnet_pocket_clearance", "sleeve_thickness"}
+                          "k_end_by_turns", STATOR_OUTER_NOTCHES, "rotor_rib_root_fillet_r"}
+    assert set(registry_keys("die")) == {"wire_bore_margin", "magnet_flat", "magnet_pocket_clearance", "sleeve_thickness",
+                                         "rotor_rib_root_fillet_r"}
     assert set(registry_keys("config")) == {"wire_omit", "k_end_by_turns"}
     assert registry_keys("flag") == (STATOR_OUTER_NOTCHES,)
-    # every pre-registry key keeps its explicit spellings (stored identities include them)
-    assert not any(e.canonicalise_off for e in OPTIONAL_KEYS)
+    # every pre-registry key keeps its explicit spellings (stored identities include them); only the key born on the
+    # registry (identity step 5) stores off as ABSENT
+    assert [e.name for e in OPTIONAL_KEYS if e.canonicalise_off] == ["rotor_rib_root_fillet_r"]
     assert tuple(e.name for e in OPTIONAL_KEYS if e.reset_on_whole_load) == WHOLE_LOAD_ABSENT_KEYS
     assert {e.name for e in OPTIONAL_KEYS if e.reset_on_whole_preset} == set(WHOLE_PRESET_ABSENT_KEYS)
     with pytest.raises(KeyError):
@@ -224,6 +227,8 @@ def test_force_on_the_existing_helpers_is_additive():
 
 def test_canonical_is_identity_for_every_existing_key_and_spelling():
     for e in OPTIONAL_KEYS:
+        if e.canonicalise_off:                                     # a key born on the registry (step 5): pinned in its own test file
+            continue
         for s in SPELLINGS:
             if s is _ABSENT:
                 continue

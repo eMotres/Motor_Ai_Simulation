@@ -68,9 +68,17 @@ def schema_names(schema: Dict[str, Any]) -> List[str]:
     return [str(n) for n in schema]
 
 
+def _not_optimizable(meta: Any) -> bool:
+    """A schema entry that says ``"optimizable": False`` (a die / sheet key such as ``rotor_rib_root_fillet_r``) is never a variable."""
+    try:
+        return dict(meta).get("optimizable", True) is False
+    except (TypeError, ValueError):
+        return False
+
+
 def universe(schema: Dict[str, Any]) -> List[str]:
     """The parameters that CAN vary: numeric schema entries (a word-valued knob is never a sweep variable)."""
-    return [str(n) for n, m in schema.items() if not _is_string_param(m)]
+    return [str(n) for n, m in schema.items() if not _is_string_param(m) and not _not_optimizable(m)]
 
 
 def describe(stored: Optional[Iterable[Any]], schema: Dict[str, Any]) -> Dict[str, Any]:

@@ -403,6 +403,10 @@ def _optional_key_components(geo: Dict[str, Any]) -> list:
     for e in OPTIONAL_KEYS:
         if e.name in _AREA_KEYS:
             continue
+        # a key whose off is stored ABSENT (``canonicalise_off``: rotor_rib_root_fillet_r) enters only when it is on, so the key of
+        # every machine without it is the tuple it was before the key existed
+        if e.canonicalise_off and e.is_off(geo or {}):
+            continue
         try:
             v = optional_value(e.name, geo)
             out.append((e.name, (float(v) if isinstance(v, bool) else v)))

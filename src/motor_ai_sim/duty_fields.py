@@ -661,6 +661,18 @@ _PACKERS = {"em": pack_em, "thermal": pack_thermal,
 # ---------------------------------------------------------------------------
 
 
+def _commit_section(die: str, cfg: str, target: Path, explicit_root: bool = False):
+    """The as-built protection lock around a write beside a CATALOGUE configuration (``config_as_built.ordered_lock``); nothing for a workspace copy."""
+    import contextlib
+    try:
+        from motor_ai_sim import config_as_built as _cab
+        if _cab.bypassed() or not (explicit_root or _cab.catalog_target(target)):
+            return contextlib.nullcontext()
+        return _cab.ordered_lock()
+    except Exception:                                       # noqa: BLE001
+        return contextlib.nullcontext()
+
+
 def _as_built_refuses(die: str, cfg: str, target: Path, *, explicit_root: bool = False) -> bool:
     """An AS-BUILT configuration is read only (``config_as_built``): no field or warm state is filed beside it in the catalogue (the shared
     dies, a take layer, a flat install, or an explicit ``root`` - the refile of a sandboxed run into the real catalogue).  A caller's own
@@ -742,7 +754,11 @@ def save(die: str, cfg: str, duty: str, kind: str, payload: Dict[str, Any],
         # numpy appends .npz to a path that has no suffix; it does not here,
         # but be explicit rather than depend on that.
         written = tmp if tmp.exists() else tmp.with_name(tmp.name + ".npz")
-        os.replace(written, p)
+        with _commit_section(die, cfg, p, bool(root)):                # the check and the commit: one critical section with the mark
+            if _as_built_refuses(die, cfg, p, explicit_root=bool(root)):
+                written.unlink(missing_ok=True)
+                return None
+            os.replace(written, p)
         log.info("duty_fields: %s field of '%s/%s/%s' stored (%d B)",
                  kind, die, cfg, duty, p.stat().st_size)
         return str(p)
@@ -1100,15 +1116,16 @@ def save_warm_active(pub: Optional[Dict[str, Any]]) -> Optional[str]:
             return None
         from motor_ai_sim.simulation import warm_library as _wl
         _wp = warm_path(ctx[0], ctx[1], ctx[2])
-        if _as_built_refuses(ctx[0], ctx[1], _wp):
-            return None
-        out = _wl.store_at(
-            _wp, pub["wc"],
-            key=pub["key"], op=pub["op"], origin=pub["origin"],
-            br_repro_op=pub.get("br_repro_op") or "",
-            demag_history=pub.get("demag_history"),
-            extra_meta=pub.get("extra_meta"))
-        return str(out) if out else None
+        with _commit_section(ctx[0], ctx[1], _wp):                   # the check and the commit: one critical section with the mark
+            if _as_built_refuses(ctx[0], ctx[1], _wp):
+                return None
+            out = _wl.store_at(
+                _wp, pub["wc"],
+                key=pub["key"], op=pub["op"], origin=pub["origin"],
+                br_repro_op=pub.get("br_repro_op") or "",
+                demag_history=pub.get("demag_history"),
+                extra_meta=pub.get("extra_meta"))
+            return str(out) if out else None
     except Exception as exc:                                # noqa: BLE001
         log.info("duty_fields: could not store the warm state (%s)", exc)
         return None

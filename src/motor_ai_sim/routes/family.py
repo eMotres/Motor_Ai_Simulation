@@ -23,6 +23,7 @@ import math
 import sys
 import contextvars
 import hashlib
+import contextlib
 import logging
 import re
 from datetime import datetime
@@ -1093,14 +1094,23 @@ def _without_lock_flag(doc: Any) -> Any:
     return {k: v for k, v in doc.items() if k != "locked"} if isinstance(doc, dict) else doc
 
 
+@contextlib.contextmanager
 def _as_built_commit_lock(p: Path):
-    """The as-built lock for a write into the catalogue (``config_as_built.lock``: reentrant, cross-process); nothing for a workspace copy."""
-    import contextlib
+    """The protection lock (in its global order: archive lifecycle lock first, then the as-built lock) for a write into the CATALOGUE; nothing for a
+    workspace copy.  FAIL CLOSED: when the inter-process lock cannot be taken the write is refused (503), never committed without exclusion."""
+    from motor_ai_sim import config_as_built as _cab
+    if not _cab.catalog_target(p):
+        yield
+        return
+    cm = _cab.ordered_lock()
     try:
-        from motor_ai_sim import config_as_built as _cab
-        return _cab.lock() if _cab.catalog_target(p) else contextlib.nullcontext()
-    except Exception:                                       # noqa: BLE001 - a lock hiccup never loses a save
-        return contextlib.nullcontext()
+        cm.__enter__()
+    except _cab.ProtectionLockUnavailable as exc:
+        raise HTTPException(503, detail={"code": "as_built_unavailable", "message": str(exc)})
+    try:
+        yield
+    finally:
+        cm.__exit__(None, None, None)
 
 
 def _as_built_guard(p: Path, d: Any) -> None:
@@ -8064,6 +8074,7 @@ def patch_die_geometry(die: str, req: DieGeometryPatch, dry_run: bool = False,
     cfg_files = [f for f in sorted(_die_dir(die).glob("*.yaml")) if f.name != "die.yaml"]
     die_new = ([e for e in _sheet_errors(new_geo) if e not in _sheet_errors(die_geo)]
                if changed and not cfg_files else [])
+    _resolved: Dict[str, tuple] = {}
     per_cfg: Dict[str, Any] = {}
     refused = {}
     for f in cfg_files:
@@ -8086,8 +8097,8 @@ def patch_die_geometry(die: str, req: DieGeometryPatch, dry_run: bool = False,
         except Exception:                                   # noqa: BLE001
             has_cog = False
         from motor_ai_sim import config_as_built as _cab_r
+        _resolved[name] = (_cab_r.resolved_build_sig(d, c, die, name), _cab_r.resolved_build_sig(d2, c, die, name))     # internal: never part of the response
         per_cfg[name] = {"build_sig_before": _build_sig(d, c), "build_sig_after": _build_sig(d2, c),
-                         "resolved_before": _cab_r.resolved_build_sig(d, c, die, name), "resolved_after": _cab_r.resolved_build_sig(d2, c, die, name),
                          "stale_duties": stale if changed else [], "cogging_stale": bool(has_cog and changed),
                          "validation": errs_new,
                          "outcome": "refused" if errs_new and not req.allow_config_misfit else ("warning" if errs_new else "ok")}
@@ -8111,7 +8122,7 @@ def patch_die_geometry(die: str, req: DieGeometryPatch, dry_run: bool = False,
         raise HTTPException(503, detail={"code": "as_built_unavailable",
                                          "message": f"the as-built store cannot be read ({exc}); the die sheet is not changed"})
     _alters = sorted(n for n in _built for k, v in per_cfg.items()
-                     if _cab._same(k, n) and v["resolved_before"] != v["resolved_after"])
+                     if _cab._same(k, n) and _resolved.get(k, ("", ""))[0] != _resolved.get(k, ("", ""))[1])
     if _alters:
         if not dry:
             raise HTTPException(409, detail={"code": _cab.CODE_SHEET, "configs": _alters, "die": die,

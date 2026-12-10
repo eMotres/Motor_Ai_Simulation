@@ -238,6 +238,37 @@ def protected_path(p: Any) -> bool:
     return False
 
 
+def protected_pair(die: Any, cfg: Any, near: Any) -> bool:
+    """Is the configuration ``die`` / ``cfg`` of the catalogue that ``near`` (any path inside or beside its tree) belongs to as built, or unknown?
+    For maintenance scripts that name a configuration by record, not by file (passports, results).  A missing die or configuration name is not protected."""
+    if not die or not cfg:
+        return False
+    return protected_path(Path(str(near)).resolve().parent / str(die) / (str(cfg) + ".yaml"))
+
+
+def die_sheet_moves_protected(die_yaml: Any, new_die_doc: Dict[str, Any]) -> list:
+    """For the maintenance SCRIPTS: the protected (as-built or unknown) configurations of the die beside ``die_yaml`` whose RESOLVED build the proposed die
+    document would change (names; ``[]`` when none).  The current die document is read from disk; an unreadable one counts as moving every protected
+    configuration (fail closed).  Review of #1151, P1-4: an authoritative sheet update must not move a protected build."""
+    import yaml
+    path = Path(str(die_yaml))
+    moved = []
+    try:
+        old_die = yaml.safe_load(path.read_text(encoding="utf-8")) or {} if path.is_file() else {}
+    except Exception:                                   # noqa: BLE001
+        old_die = None
+    for f in sorted(path.parent.glob("*.yaml")):
+        if f.name == "die.yaml" or not protected_path(f):
+            continue
+        try:
+            cdoc = yaml.safe_load(f.read_text(encoding="utf-8")) or {}
+            if old_die is None or resolved_build_sig(old_die, cdoc, path.parent.name, f.stem) != resolved_build_sig(new_die_doc, cdoc, path.parent.name, f.stem):
+                moved.append(f.stem)
+        except Exception:                               # noqa: BLE001
+            moved.append(f.stem)
+    return moved
+
+
 # ── the bypass and the refusal ───────────────────────────────────────────────────────────────────────────────────────
 
 _ALLOW: "contextvars.ContextVar[bool]" = contextvars.ContextVar("config_as_built_allow_write", default=False)
@@ -318,9 +349,17 @@ def resolved_build(die_doc: Dict[str, Any], cfg_doc: Dict[str, Any], die: str = 
     geo = identity_view(refresh_derived_geometry(geo))
     coil = _cb.coil_parameters(geo, die=die or "-", config=config or "-", cad_overrides=cfg_doc.get("cad_overrides") or {},
                                coil_overrides=cfg_doc.get("coil_overrides") or {})
+    geo = {k: v for k, v in geo.items() if k not in _cb.COIL_KEYS}      # the coil dimensions are described ONCE, below, by their final precedence
     return {"geometry": geo, "coil": {k: round(float(coil[k]), 6) for k in _cb.COIL_KEYS}, "winding": cfg_doc.get("winding") or {},
             "materials": cfg_doc.get("materials") or {}, "parts": cfg_doc.get("parts") or {}, "cad_overrides": cfg_doc.get("cad_overrides") or {},
             "part_materials": effective_part_materials(die_doc)}
+
+
+def merge_for_pin(die_doc: Dict[str, Any], cfg_doc: Dict[str, Any]) -> Dict[str, Any]:
+    """The resolved geometry of a configuration as ``coil_build`` bills it (nothing removed): what a pin freezes."""
+    from motor_ai_sim.geometry.motor_geometry import identity_view, merge_machine, refresh_derived_geometry
+    geo = merge_machine((die_doc or {}).get("geometry") or {}, (cfg_doc or {}).get("geometry_overrides") or {}, whole=False, keep_none=False)
+    return identity_view(refresh_derived_geometry(geo))
 
 
 def resolved_build_sig(die_doc: Dict[str, Any], cfg_doc: Dict[str, Any], die: str = "", config: str = "") -> str:
@@ -330,8 +369,62 @@ def resolved_build_sig(die_doc: Dict[str, Any], cfg_doc: Dict[str, Any], die: st
 
 # ── set / clear ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
-def lock():
-    return json_store.lock_for(store_path())
+class ProtectionLockUnavailable(Exception):
+    """The inter-process lock of the protection could not be taken: nothing may be committed (FAIL CLOSED, review of #1151 finding 12)."""
+
+
+class _StrictLock:
+    """The protection lock: the generic ``file_lock.StoreLock`` (reentrant, one thread lock per path, an ``flock`` on a sidecar file when the deployment
+    has several processes - ``roles.multi_process``) but FAIL CLOSED: where the generic lock logs and goes on without the process lock after its timeout
+    (or an error), this one raises :class:`ProtectionLockUnavailable`.  A protection transaction is never committed without exclusion.  Windows (no
+    ``fcntl``) is a single-process platform: the thread lock is the whole lock there."""
+
+    def __init__(self, path_fn):
+        from motor_ai_sim.file_lock import StoreLock
+        self._lk = StoreLock(path_fn)
+
+    def acquire(self, blocking: bool = True, timeout: float = -1) -> bool:
+        from motor_ai_sim import file_lock as _fl
+        ok = self._lk.acquire(blocking, timeout)
+        if ok:
+            core = self._lk._held.stack[-1]
+            if getattr(core.local, "depth", 0) == 1 and _fl._enabled() and getattr(core.local, "fd", None) is None:
+                self._lk.release()
+                raise ProtectionLockUnavailable("the inter-process lock of the as-built protection could not be taken; nothing was committed")
+        return ok
+
+    def release(self) -> None:
+        self._lk.release()
+
+    def __enter__(self) -> "_StrictLock":
+        self.acquire()
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.release()
+
+
+_STRICT: Dict[str, _StrictLock] = {}
+
+
+def lock() -> _StrictLock:
+    """THE protection lock (reentrant, cross-process, fail closed).  Global order of the catalogue locks: the archive lifecycle lock (``config_archive``)
+    FIRST, then this one, then any store's own lock - use :func:`ordered_lock` for a transaction that needs both."""
+    key = str(store_path().resolve())
+    lk = _STRICT.get(key)
+    if lk is None:
+        lk = _STRICT[key] = _StrictLock(lambda k=key: k)
+    return lk
+
+
+@contextlib.contextmanager
+def ordered_lock() -> Iterator[None]:
+    """The archive lifecycle lock, then the protection lock: the one order every catalogue transaction takes them in (a die rename and a configuration
+    move already hold the archive lock first; a take promotion, a mark, a pin and every catalogue commit now do too - review of #1151 finding 11)."""
+    from motor_ai_sim import config_archive as _CA
+    with _CA.lifecycle_lock():
+        with lock():
+            yield
 
 
 def _mutate(fn) -> Dict[str, Any]:

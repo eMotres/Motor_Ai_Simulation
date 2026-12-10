@@ -667,3 +667,196 @@ def test_p2_8_the_spec_config_rename_step_never_overwrites_a_concurrent_producti
     CM.step_production_spec_config(ctx)
     d = json.loads(path.read_text())
     assert d["spec_config"] == "renamed" and d["marker"] == "concurrent production edit"
+
+
+# ── review of #1151, round 2 (Astra, head af269a4c) ─────────────────────────────────────────────────────────────────────────────
+
+def test_r2_9_the_pin_in_put_writes_nothing_when_the_mark_is_refused_or_fails(env, monkeypatch):
+    before = _cfg_bytes(env)
+    r = client.put(f"/api/config-as-built/{DIE}/{OLDCFG}", headers=env["admin"], json={"as_built": True, "reason": "x", "pin": True})
+    assert r.status_code == 200 and _cfg_bytes(env) != before                    # a fresh pin + mark works
+    pinned = _cfg_bytes(env)
+    r = client.put(f"/api/config-as-built/{DIE}/{OLDCFG}", headers=env["admin"], json={"as_built": True, "reason": "again", "pin": True})
+    assert r.status_code == 409 and _code(r) == "already_as_built" and _cfg_bytes(env) == pinned            # already built: nothing is pinned or written
+    # a damaged store refuses BEFORE the pin is planned
+    CAB.store_path().write_text("{ broken", encoding="utf-8")
+    before = _cfg_bytes(env, cfg=NEWCFG)
+    r = client.put(f"/api/config-as-built/{DIE}/{NEWCFG}", headers=env["admin"], json={"as_built": True, "reason": "x", "pin": True})
+    assert r.status_code == 503 and _cfg_bytes(env, cfg=NEWCFG) == before
+
+
+def test_r2_9_a_failed_mark_puts_the_pinned_configuration_back(env, monkeypatch):
+    before = _cfg_bytes(env, cfg=NEWCFG)
+
+    def boom(*a, **k):
+        raise OSError("disk full")
+    monkeypatch.setattr(CAB, "set_as_built", boom)
+    from fastapi.testclient import TestClient
+    from motor_ai_sim.api import app
+    r = TestClient(app, raise_server_exceptions=False).put(f"/api/config-as-built/{DIE}/{NEWCFG}", headers=env["admin"],
+                                                           json={"as_built": True, "reason": "x", "pin": True})
+    assert r.status_code == 500 and _cfg_bytes(env, cfg=NEWCFG) == before and not CAB.is_as_built(DIE, NEWCFG)
+
+
+def test_r2_12_the_protection_lock_fails_closed_when_the_process_lock_cannot_be_taken(env, monkeypatch):
+    from motor_ai_sim import file_lock as FL
+    before = _cfg_bytes(env, cfg=NEWCFG)
+    monkeypatch.setattr(FL, "_enabled", lambda: True)
+    monkeypatch.setattr(FL.StoreLock, "_flock", lambda self: None)                 # the flock is busy for good: the generic lock would go on without it
+    r = client.patch(f"/api/family/config/{DIE}/{NEWCFG}/limits", headers=env["admin"], json={"winding_c": 177})
+    assert r.status_code == 503 and _code(r) == "as_built_unavailable" and _cfg_bytes(env, cfg=NEWCFG) == before
+    assert _put(env, cfg=NEWCFG).status_code == 503 and not CAB.is_as_built(DIE, NEWCFG)
+
+
+def test_r2_11_the_catalogue_locks_are_taken_in_one_order(env):
+    """archive lifecycle lock FIRST, then the protection lock: a die rename (archive -> as-built) and a promotion / mark / write (ordered_lock) never cycle"""
+    import threading
+    import time
+    from motor_ai_sim import config_archive as CA
+    done = []
+
+    def rename_like():                                                         # holds the archive lock, then wants the protection lock
+        with CA.lifecycle_lock():
+            time.sleep(0.3)
+            with CAB.lock():
+                done.append("rename")
+
+    def promote_like():                                                        # the new promotion / mark / commit order
+        time.sleep(0.1)
+        with CAB.ordered_lock():
+            done.append("promote")
+    ts = [threading.Thread(target=rename_like), threading.Thread(target=promote_like)]
+    [t.start() for t in ts]
+    [t.join(5) for t in ts]
+    assert sorted(done) == ["promote", "rename"] and not any(t.is_alive() for t in ts)       # both finished: no cycle
+    import inspect
+    from motor_ai_sim import take_promote as TP
+    assert "_cab.ordered_lock()" in inspect.getsource(TP.promote)
+
+
+def test_r2_7_a_result_cannot_commit_after_the_mark_succeeds(env, monkeypatch):
+    import threading
+    from motor_ai_sim import duty_results as DR
+    paused, release, marked = threading.Event(), threading.Event(), threading.Event()
+    real = DR._write_all
+
+    def slow(doc):
+        paused.set()
+        assert release.wait(10)
+        return real(doc)
+    monkeypatch.setattr(DR, "_write_all", slow)
+    out = {}
+
+    def writer():
+        with DR.using_store(DR.shared_store_path()):
+            out["ok"] = DR.record(DIE, OLDCFG, "rated", "coupled", {"marker": "result", "computed_at": "t"})
+
+    def marker():
+        with CAB.ordered_lock(), CAB.writes_allowed():
+            CAB.set_as_built(DIE, OLDCFG, by=ADMIN, reason="race")
+        marked.set()
+    w = threading.Thread(target=writer)
+    w.start()
+    assert paused.wait(10)
+    m = threading.Thread(target=marker)
+    m.start()
+    assert not marked.wait(0.7), "the mark was granted while a result sat between its check and its commit"
+    release.set()
+    w.join(10)
+    m.join(10)
+    assert out["ok"] is True and marked.is_set() and CAB.is_as_built(DIE, OLDCFG)
+    monkeypatch.setattr(DR, "_write_all", real)
+    with DR.using_store(DR.shared_store_path()):
+        assert DR.record(DIE, OLDCFG, "rated", "pwm", {"marker": "after", "computed_at": "t"}) is False        # now it is refused
+
+
+def test_r2_4_a_die_sheet_update_by_script_cannot_move_a_protected_build(env, tmp_path):
+    import importlib.util
+    import sys
+    _pin_magnet_height(env)
+    _put(env)
+    die_yaml = _shared(env) / DIE / "die.yaml"
+    doc = yaml.safe_load(die_yaml.read_text())
+    pinned_change = {**doc, "geometry": {**doc["geometry"], "magnet_height": 1.7}}
+    unpinned_change = {**doc, "geometry": {**doc["geometry"], "stator_diameter": float(doc["geometry"]["stator_diameter"]) + 0.5}}
+    assert CAB.die_sheet_moves_protected(die_yaml, pinned_change) == []
+    assert CAB.die_sheet_moves_protected(die_yaml, unpinned_change) == [OLDCFG]
+    spec = importlib.util.spec_from_file_location("promote_admin_catalog", Path(__file__).resolve().parent.parent / "scripts" / "promote_admin_catalog.py")
+    pa = importlib.util.module_from_spec(spec)
+    sys.modules["promote_admin_catalog"] = pa
+    spec.loader.exec_module(pa)
+    src = tmp_path / "newdie.yaml"
+    src.write_text(yaml.safe_dump(unpinned_change), encoding="utf-8")
+    before = die_yaml.read_bytes()
+    with pytest.raises(ValueError) as exc:
+        pa.apply_plan([pa.PlannedFile(src, die_yaml, None, "authoritative sheet update")], env["srv"] / "shared")
+    assert "AS-BUILT" in str(exc.value) and die_yaml.read_bytes() == before
+
+
+def test_r2_5_the_other_maintenance_writers_refuse_an_as_built_configuration(env, tmp_path, monkeypatch):
+    import importlib.util
+    import sys
+    _put(env)
+    scripts = Path(__file__).resolve().parent.parent / "scripts"
+
+    def load(name):
+        spec = importlib.util.spec_from_file_location(name, scripts / (name + ".py"))
+        m = importlib.util.module_from_spec(spec)
+        sys.modules[name] = m
+        spec.loader.exec_module(m)
+        return m
+    cfg_file = _shared(env) / DIE / f"{OLDCFG}.yaml"
+    before = cfg_file.read_bytes()
+    sa = load("set_applications")
+    monkeypatch.setattr(sa, "RULES", {DIE: (["propeller"], None)})
+    assert sa.run([_shared(env)], True) in (0, 1)
+    assert cfg_file.read_bytes() == before                                         # the as-built one is untouched (the other configuration may be set)
+    mw = load("migrate_to_workspaces")
+    plan = mw.Plan()
+    plan.ops.append(("copy", tmp_path / "x.yaml", cfg_file))
+    (tmp_path / "x.yaml").write_text("geometry_overrides: {motor_length: 60}\n", encoding="utf-8")
+    with pytest.raises(ValueError) as exc:
+        plan.run()
+    assert "AS-BUILT" in str(exc.value) and cfg_file.read_bytes() == before
+    for name in ("rebuild_pwm_loss_parts", "rebuild_inverter_losses"):
+        m = load(name)
+        store = _shared(env) / "passports"
+        assert m._as_built_record({"die": DIE, "config": OLDCFG}, store / DIE / "x.json") is True
+        assert m._as_built_record({"die": DIE, "config": NEWCFG}, store / "other" / "y.json") is False
+    mm = load("migrate_magnet_cards_20c")
+    assert mm._as_built(cfg_file) is True and mm._as_built(_shared(env) / DIE / f"{NEWCFG}.yaml") is False
+
+
+def test_r2_1_a_die_coil_key_under_a_matching_coil_pin_is_no_change(env):
+    from fastapi import HTTPException
+    _write_cfg(env, OLDCFG, lambda d: d.update({"coil_overrides": {"wire_beng_r": 2.4}}))
+    p = _shared(env) / DIE / "die.yaml"
+    doc = yaml.safe_load(p.read_text())
+    _seam_write(env, {**doc, "geometry": {**doc["geometry"], "wire_beng_r": 2.4}})
+    _put(env)
+    doc = yaml.safe_load(p.read_text())
+    _seam_write(env, {**doc, "geometry": {**doc["geometry"], "wire_beng_r": 3.0}})        # the pin decides: the effective coil is the same
+    assert yaml.safe_load(p.read_text())["geometry"]["wire_beng_r"] == 3.0
+
+
+def test_r2_10_the_pin_freezes_the_lead_rule_and_a_later_rule_change_does_not_move_it(env, monkeypatch):
+    from motor_ai_sim import coil_build as CB
+    r = client.put(f"/api/config-as-built/{DIE}/{OLDCFG}", headers=env["admin"], json={"as_built": True, "reason": "x", "pin": True})
+    assert r.status_code == 200 and "coil_lead_total" in r.json()["pinned"]
+    d = yaml.safe_load((_shared(env) / DIE / "die.yaml").read_text())
+    c = yaml.safe_load((_shared(env) / DIE / f"{OLDCFG}.yaml").read_text())
+    before = CAB.resolved_build_sig(d, c, DIE, OLDCFG)
+    monkeypatch.setattr(CB, "LEAD_STUB_MIN_MM", CB.LEAD_STUB_MIN_MM + 5.0)           # a future change of the lead rule
+    assert CAB.resolved_build_sig(d, c, DIE, OLDCFG) == before                       # the pinned configuration does not move
+    c2 = yaml.safe_load((_shared(env) / DIE / f"{NEWCFG}.yaml").read_text())
+    monkeypatch.setattr(CB, "LEAD_STUB_MIN_MM", CB.LEAD_STUB_MIN_MM - 5.0)
+    unpinned_before = CAB.resolved_build_sig(d, c2, DIE, NEWCFG)
+    monkeypatch.setattr(CB, "LEAD_STUB_MIN_MM", CB.LEAD_STUB_MIN_MM + 5.0)
+    assert CAB.resolved_build_sig(d, c2, DIE, NEWCFG) != unpinned_before             # (control: an unpinned configuration follows the rule)
+
+
+
+def test_r2_13_the_dry_run_of_an_unmarked_die_gains_no_fields(env):
+    r = client.patch(f"/api/family/die/{DIE}/geometry", headers=env["admin"], json={"keys": {"magnet_height": 1.5}, "dry_run": True, "allow_config_misfit": True})
+    assert r.status_code == 200, r.text
+    assert "resolved_before" not in json.dumps(r.json()) and "resolved_after" not in json.dumps(r.json())

@@ -483,6 +483,16 @@ def _as_built_target(dest: Path) -> bool:
         return False
 
 
+def _die_sheet_moves_protected(dest: Path, new_doc: Any) -> list:
+    """Protected configurations of the die at ``dest`` (``die.yaml``) whose resolved build the proposed die document would change."""
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+        from motor_ai_sim import config_as_built
+        return config_as_built.die_sheet_moves_protected(dest, new_doc if isinstance(new_doc, dict) else {})
+    except ImportError:
+        return []
+
+
 def build_plan(email: str, admin_emails: Iterable[str], workspaces_root: Path,
                shared_root: Path, *, die_names: set[str] | None = None,
                authoritative_dies: set[str] | None = None
@@ -551,6 +561,7 @@ def build_plan(email: str, admin_emails: Iterable[str], workspaces_root: Path,
             conflicts.append(f"shared die destination is unsafe: {target_die}")
             continue
         die_actions: list[PlannedFile] = []
+        die_complete_blocked = False
         authoritative = source_die.name in authorized_dies
         target_die_doc_path = target_die / "die.yaml"
         if target_die_doc_path.is_file():
@@ -572,6 +583,13 @@ def build_plan(email: str, admin_emails: Iterable[str], workspaces_root: Path,
             if eligible_die:
                 die_actions.append(PlannedFile(source_die / "die.yaml", target_die_doc_path, None, reason))
 
+        for _act in list(die_actions):                       # a sheet update must not move the build of an as-built configuration of that die (review of #1151, P1-4)
+            if _act.destination == target_die_doc_path and _act.source is not None:
+                _moved = _die_sheet_moves_protected(target_die_doc_path, _read_yaml(_act.source))
+                if _moved:
+                    conflicts.append(f"the die sheet would change the build of AS-BUILT configuration(s) {', '.join(_moved)} of {source_die.name}; no files promoted")
+                    die_actions.remove(_act)
+                    die_complete_blocked = True
         cfg_docs: dict[str, dict[str, Any]] = {}
         eligible_configs: set[str] = set()
         anchors_by_config: dict[str, list[dict[str, Any]]] = {}
@@ -645,6 +663,8 @@ def build_plan(email: str, admin_emails: Iterable[str], workspaces_root: Path,
                 config_actions = [a for a in config_actions if a.source != source_cfg_path]
                 evidence_actions = [a for a in evidence_actions if a.source not in evidence]
 
+        if die_complete_blocked:
+            die_complete = False
         if not die_complete or not eligible_configs:
             warnings.append(
                 f"motor left unchanged because its complete catalog copy is not promotable: {source_die.name}")
@@ -714,6 +734,11 @@ def apply_plan(files: list[PlannedFile], shared_root: Path) -> Path | None:
             staged.append((item, stage))
         for item, stage in staged:
             dest = item.destination
+            if dest.name == "die.yaml":
+                _new = _read_yaml(item.source) if item.source is not None else None
+                _moved = _die_sheet_moves_protected(dest, _new) if _new is not None else []
+                if _moved:
+                    raise ValueError(f"the die sheet would change the build of AS-BUILT configuration(s) {', '.join(_moved)} (read only): {dest}")
             if _as_built_target(dest):                        # re-checked at APPLY time (the plan may be old): nothing of an as-built configuration is replaced
                 raise ValueError(f"shared destination is an AS-BUILT configuration (read only): {dest}")
             if not _safe_destination(dest, shared_root):

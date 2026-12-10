@@ -509,7 +509,7 @@ def promote(take: dict, by: str, *, live_ok: bool, dry_run: bool = False) -> dic
                 return {"ok": False, "dry_run": True, "problems": [{"code": "rename_refused", "message": str(exc)}], **summary}
         return {"ok": True, "dry_run": True, "problems": [], **summary}
     from motor_ai_sim import config_as_built as _cab
-    with _promote_lock(), _cab.lock():                        # + the as-built lock the marking route takes: a mark cannot slip between the check and the commit
+    with _promote_lock(), _cab.ordered_lock():                # + the archive and as-built locks in THEIR order (a rename inside the promotion takes the archive lock): a mark cannot slip between the check and the commit
         again = plan(take)                                    # the checks again under the lock: nobody else promoted meanwhile
         if again["problems"]:
             code, msg, extra = again["problems"][0]

@@ -448,29 +448,30 @@ def refile(sandbox: Any, die: str, cfg: str, duty: str, *,
     if not sb.is_dir():
         raise RefileError("no such sandbox: %s" % sb)
     from motor_ai_sim import config_as_built as _cab
-    if not _cab.bypassed() and _cab.is_as_built(str(die), str(cfg)):
-        raise RefileError(_cab.message(str(die), str(cfg)))         # nothing is filed into an as-built configuration
-    mass = assert_mass(die, cfg, duty, dies_dir) if check_mass else None
-    fields = refile_fields(sandbox, die, cfg, duty, dies_dir=dies_dir,
-                           kinds=field_kinds, allow_repack=allow_repack)
-    if config_dir is not None:
-        store = Path(str(config_dir)) / ".duty_results.json"
-    else:
-        from motor_ai_sim import duty_results as dr
-        store = dr.store_path()
-    rows = refile_results(sandbox, die, cfg, duty, store=store,
-                          kinds=result_kinds, provenance=provenance)
-    out = {"die": str(die), "config": str(cfg), "duty": str(duty),
-           "sandbox": str(sb), "mass_total_kg": mass,
-           "fields": fields, "results": rows}
-    log.info("duty_refile: %s/%s/%s <- %s: fields %s%s; rows %s",
-             die, cfg, duty, sb,
-             ", ".join("%s (%s)" % (k, v["how"])
-                       for k, v in sorted(fields["written"].items())) or "none",
-             (" — missing " + ", ".join(fields["missing"])
-              if fields["missing"] else ""),
-             ", ".join(rows["merged"]) or "none")
-    return out
+    with _cab.ordered_lock():                                 # the check and the filing are one critical section with the mark (review of #1151)
+        if not _cab.bypassed() and _cab.is_as_built(str(die), str(cfg)):
+            raise RefileError(_cab.message(str(die), str(cfg)))         # nothing is filed into an as-built configuration
+        mass = assert_mass(die, cfg, duty, dies_dir) if check_mass else None
+        fields = refile_fields(sandbox, die, cfg, duty, dies_dir=dies_dir,
+                               kinds=field_kinds, allow_repack=allow_repack)
+        if config_dir is not None:
+            store = Path(str(config_dir)) / ".duty_results.json"
+        else:
+            from motor_ai_sim import duty_results as dr
+            store = dr.store_path()
+        rows = refile_results(sandbox, die, cfg, duty, store=store,
+                              kinds=result_kinds, provenance=provenance)
+        out = {"die": str(die), "config": str(cfg), "duty": str(duty),
+               "sandbox": str(sb), "mass_total_kg": mass,
+               "fields": fields, "results": rows}
+        log.info("duty_refile: %s/%s/%s <- %s: fields %s%s; rows %s",
+                 die, cfg, duty, sb,
+                 ", ".join("%s (%s)" % (k, v["how"])
+                           for k, v in sorted(fields["written"].items())) or "none",
+                 (" — missing " + ", ".join(fields["missing"])
+                  if fields["missing"] else ""),
+                 ", ".join(rows["merged"]) or "none")
+        return out
 
 
 def artefact_set(die: str, cfg: str, duty: str, *,

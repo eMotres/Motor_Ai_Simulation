@@ -66,38 +66,11 @@ def as_built_state(die: str, cfg: str, w: dict = Depends(F.require_catalog_write
         raise _unavailable(exc)
 
 
-@router.put("/{die}/{cfg}")
-def put_as_built(die: str, cfg: str, req: AsBuiltRequest, w: dict = Depends(F.require_catalog_write)):
-    from motor_ai_sim import admin_audit as _AA
-    by = _admin(w)
-    reason = " ".join(str(req.reason or "").split())
-    if not reason:
-        raise HTTPException(422, detail="a reason is required")
-    with CAB.lock(), CAB.writes_allowed():                  # the one bypass of the write guard: this route and its history row
-        die, cfg = _RCA._existing(die, cfg)
-        try:
-            if req.as_built:
-                if req.pin:
-                    _pin(die, cfg, by)                              # first, atomically with the mark (same lock): a refusal marks nothing
-                try:
-                    rec = CAB.set_as_built(die, cfg, by=by, reason=reason)
-                except ValueError as exc:
-                    raise HTTPException(409, detail={"code": "already_as_built", "message": str(exc)})
-            else:
-                if not CAB.clear_as_built(die, cfg, by=by, reason=reason):
-                    raise HTTPException(404, detail=f"'{die}/{cfg}' is not as built")
-                rec = None
-        except CAB.AsBuiltUnavailable as exc:
-            raise _unavailable(exc)
-    _AA.record(by, "config.as_built" if req.as_built else "config.as_built_clear", f"{die}/{cfg}", details={"reason": reason})
-    log.warning("config_as_built: '%s/%s' %s by %s (%s)", die, cfg, "set" if req.as_built else "cleared", by, reason)
-    return {"ok": True, "die": die, "config": cfg, "as_built": rec}
-
-
-def _pin(die: str, cfg: str, by: str) -> dict:
-    """Write the die's values the configuration does not state into its ``geometry_overrides`` (and its effective coil dimensions into
-    ``coil_overrides``), in ONE save, after proving the RESOLVED build is identical; refuses (409) otherwise and writes nothing.  Caller holds the
-    as-built lock and its bypass.  Returns what was pinned."""
+def _plan_pin(die: str, cfg: str) -> tuple:
+    """``(new configuration document or None, what is pinned)`` - computed, NOT written.  The die's values the configuration does not state go into its
+    ``geometry_overrides`` (the die's own typed coil values and its effective lead dimension included), its effective bend radius / overhang into
+    ``coil_overrides``.  The RESOLVED build must be identical or this refuses (409).  Only what the die STATES is pinned: a sheet default the die never
+    stated, and the mechanical part materials (no per-configuration consumer), stay protected by the guard itself (a change is refused)."""
     from motor_ai_sim import coil_build as CB
     from motor_ai_sim.geometry.motor_geometry import is_compared_geometry_input
     d = F._load_yaml(F._die_file(die), "die")
@@ -110,22 +83,83 @@ def _pin(die: str, cfg: str, by: str) -> dict:
             continue
         ov[k] = v
         pinned[k] = v
-    new = dict(c)
-    new["geometry_overrides"] = ov
-    coil_before = CB.coil_parameters(CAB.resolved_build(d, c, die, cfg)["geometry"], die=die, config=cfg,
-                                     cad_overrides=c.get("cad_overrides") or {}, coil_overrides=c.get("coil_overrides") or {})
+    full = CAB.merge_for_pin(d, {**c, "geometry_overrides": ov})
+    coil_before = CB.coil_parameters(full, die=die, config=cfg, cad_overrides=c.get("cad_overrides") or {}, coil_overrides=c.get("coil_overrides") or {})
+    if ov.get("coil_lead_total") is None:                      # the lead rule's result is frozen as a typed value (a later change of the rule cannot move it)
+        ov["coil_lead_total"] = round(float(coil_before["coil_lead_total"]), 6)
+        pinned["coil_lead_total"] = ov["coil_lead_total"]
     co = dict(c.get("coil_overrides") or {})
     for k in CB.CONFIG_COIL_KEYS:
         if co.get(k) is None:
             co[k] = round(float(coil_before[k]), 6)
             pinned["coil_overrides." + k] = co[k]
+    if not pinned:
+        return None, {}
+    new = dict(c)
+    new["geometry_overrides"] = ov
     new["coil_overrides"] = co
     if CAB.resolved_build_sig(d, new, die, cfg) != before:
         raise HTTPException(409, detail={"code": "pin_would_change_the_build",
                                          "message": "pinning the resolved values would change the built configuration; nothing was written"})
-    if pinned:
-        F._save_yaml(F._cfg_file(die, cfg), new, history_note="pinned")
-    return pinned
+    return new, pinned
+
+
+def _write_pin(die: str, cfg: str, new: dict) -> bytes:
+    """Write the planned pin (caller holds the ordered lock and the bypass); returns the OLD bytes for a rollback."""
+    p = F._cfg_file(die, cfg)
+    old = p.read_bytes()
+    F._save_yaml(p, new, history_note="pinned")
+    return old
+
+
+def _restore(die: str, cfg: str, old: bytes) -> None:
+    import os
+    p = F._cfg_file(die, cfg)
+    tmp = p.with_suffix(".rollback")
+    tmp.write_bytes(old)
+    os.replace(tmp, p)
+
+
+@router.put("/{die}/{cfg}")
+def put_as_built(die: str, cfg: str, req: AsBuiltRequest, w: dict = Depends(F.require_catalog_write)):
+    from motor_ai_sim import admin_audit as _AA
+    by = _admin(w)
+    reason = " ".join(str(req.reason or "").split())
+    if not reason:
+        raise HTTPException(422, detail="a reason is required")
+    pinned: dict = {}
+    try:
+        with CAB.ordered_lock(), CAB.writes_allowed():          # the one bypass of the write guard: this route and its history row
+            die, cfg = _RCA._existing(die, cfg)
+            try:
+                rec = None
+                if req.as_built:
+                    state = CAB.record(die, cfg)                # a damaged / lost store refuses here (503), BEFORE anything is written
+                    if state is not None:
+                        raise HTTPException(409, detail={"code": "already_as_built", "message": f"'{die}/{cfg}' is as built already"})
+                    old = None
+                    new = None
+                    if req.pin:
+                        new, pinned = _plan_pin(die, cfg)       # computed first: a refusal writes nothing
+                        if new is not None:
+                            old = _write_pin(die, cfg, new)
+                    try:
+                        rec = CAB.set_as_built(die, cfg, by=by, reason=reason)
+                    except BaseException:
+                        if old is not None:                     # the mark failed: the configuration goes back to the bytes it had
+                            _restore(die, cfg, old)
+                        raise
+                else:
+                    if not CAB.clear_as_built(die, cfg, by=by, reason=reason):
+                        raise HTTPException(404, detail=f"'{die}/{cfg}' is not as built")
+            except CAB.AsBuiltUnavailable as exc:
+                raise _unavailable(exc)
+    except CAB.ProtectionLockUnavailable as exc:
+        raise HTTPException(503, detail={"code": "as_built_unavailable", "message": str(exc)})
+    _AA.record(by, "config.as_built" if req.as_built else "config.as_built_clear", f"{die}/{cfg}",
+               details={"reason": reason, **({"pinned": sorted(pinned)} if pinned else {})})
+    log.warning("config_as_built: '%s/%s' %s by %s (%s)", die, cfg, "set" if req.as_built else "cleared", by, reason)
+    return {"ok": True, "die": die, "config": cfg, "as_built": rec, **({"pinned": sorted(pinned)} if pinned else {})}
 
 
 @router.post("/{die}/{cfg}/pin")
@@ -135,12 +169,17 @@ def pin_as_built(die: str, cfg: str, req: PinRequest, w: dict = Depends(F.requir
     reason = " ".join(str(req.reason or "").split())
     if not reason:
         raise HTTPException(422, detail="a reason is required")
-    with CAB.lock(), CAB.writes_allowed():
-        die, cfg = _RCA._existing(die, cfg)
-        try:
-            CAB.record(die, cfg)                                    # a damaged store refuses (503)
-        except CAB.AsBuiltUnavailable as exc:
-            raise _unavailable(exc)
-        pinned = _pin(die, cfg, by)
+    try:
+        with CAB.ordered_lock(), CAB.writes_allowed():
+            die, cfg = _RCA._existing(die, cfg)
+            try:
+                CAB.record(die, cfg)                                # a damaged / lost store refuses (503) before anything is planned
+            except CAB.AsBuiltUnavailable as exc:
+                raise _unavailable(exc)
+            new, pinned = _plan_pin(die, cfg)
+            if new is not None:
+                _write_pin(die, cfg, new)
+    except CAB.ProtectionLockUnavailable as exc:
+        raise HTTPException(503, detail={"code": "as_built_unavailable", "message": str(exc)})
     _AA.record(by, "config.as_built_pin", f"{die}/{cfg}", details={"reason": reason, "keys": sorted(pinned)})
     return {"ok": True, "die": die, "config": cfg, "pinned": sorted(pinned)}

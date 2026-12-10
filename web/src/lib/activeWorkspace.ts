@@ -55,9 +55,10 @@ export async function saveActiveWorkspace(uid: string, geometry: Record<string, 
 /** Apply a loaded workspace to backend + store so the user resumes their design. */
 export async function applyActiveWorkspace(ws: ActiveWorkspace): Promise<void> {
   const st = useMotorStore.getState() as unknown as {
-    updateGeometryViaApi?: (p: Record<string, number>) => Promise<void>;
+    updateGeometryViaApi?: (p: Record<string, number>, opts?: { whole?: boolean }) => Promise<unknown>;
   };
-  if (st.updateGeometryViaApi) await st.updateGeometryViaApi(ws.geometry);
+  // the saved workspace is the whole store machine: what it is silent on does not survive from the machine on screen
+  if (st.updateGeometryViaApi) await st.updateGeometryViaApi(ws.geometry, { whole: true });
 }
 
 // ── Debounced auto-save ──────────────────────────────────────────────────────

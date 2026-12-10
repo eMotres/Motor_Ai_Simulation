@@ -234,7 +234,7 @@ export async function applyDutyEverywhere(die: string, cfg: string, duty: string
       // point into the panel's localStorage below, the materials into the
       // local assignment overlay (sent as ?mat=), and the strip shows the
       // copied die/config/duty from local context.
-      await updateGeometryViaApi(p.geometry);   // local-mode merge, no PUT
+      await updateGeometryViaApi(p.geometry, { whole: true });   // local-mode merge, no PUT; a whole machine, as /load
       try {
         const cur = JSON.parse(localStorage.getItem('mat.assign.local') || '{}');
         for (const [part, mat] of Object.entries(p.materials ?? {})) {

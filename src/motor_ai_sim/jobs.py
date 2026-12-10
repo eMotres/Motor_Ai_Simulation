@@ -239,6 +239,9 @@ class JobRecord:
     #: The machine this run is FOR - ``{"die", "config"[, "duty"]}`` or ``{}`` (``run_target``: what the request named, else
     #: the workspace's loaded context).  Written once at registration; the project "live activity" reads it.
     target: Dict[str, str] = field(default_factory=dict)
+    #: True when ``target`` is what the REQUEST named (a ``die`` / ``config`` in its body or query), False when it was only copied from the workspace's
+    #: loaded context at registration: the first is an explicit machine, the second a guess (``coil_build.context_with_source``).
+    target_named: bool = False
     #: Results of this run the take rule REFUSED to file (``run_recording.note_not_recorded``): ``[{code: take_required | held_by, message, holder, ...}]``.
     #: A parked (202) run answers long after its request is gone, so the refusal rides on the run's own record (``GET /api/jobs/{id}`` says it too).
     not_recorded: List[Dict[str, Any]] = field(default_factory=list)
@@ -1190,7 +1193,7 @@ def make_record(kind: str, *, priority: Priority = Priority.DUTY,
                      ws_id=ws.id, owner=str(owner) or current_owner(),
                      kind=str(kind), priority=int(prio),
                      body=dict(body or {}), queued_at=time.time(),
-                     target=_RT.resolve(target))
+                     target=_RT.resolve(target), target_named=bool(_RT.clean(target) if target else False))
 
 
 def run_job(kind: str, work: Callable[[], Any], *,

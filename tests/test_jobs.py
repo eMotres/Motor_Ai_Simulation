@@ -603,3 +603,21 @@ def test_the_worker_count_follows_the_cores(monkeypatch):
     assert J.default_workers() == 1                  # never zero
     monkeypatch.setenv(J.ENV_WORKERS, "7")
     assert J.default_workers() == 7
+
+
+def test_a_rollback_safe_job_file_never_carries_target_named_and_unknown_fields_load():
+    """review of #1149 (R2.3): ``target_named`` is a property of the live record; the file stays readable by code that does not know it, and
+    a row with a field this code does not know still loads"""
+    ws = _ws("a@x.com")
+    with WS.use_workspace(ws), WS.use_caller({"id": "a@x.com"}):
+        rec = J.make_record("duty", priority=J.Priority.DUTY, run_id="named-1", target={"die": "D", "config": "C"})
+        assert rec.target_named is True
+        J.queue().submit(rec, lambda: None, block=True)
+        path = J.store_path()
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        assert [r["run_id"] for r in raw["jobs"]] == ["named-1"]
+        assert "target_named" not in raw["jobs"][0] and raw["jobs"][0]["target"] == {"die": "D", "config": "C"}
+        raw["jobs"][0]["field_from_newer_code"] = 1
+        path.write_text(json.dumps(raw), encoding="utf-8")
+        J.reset_queue(J.InProcessQueue(workers=2))
+        assert [r.run_id for r in J.queue().list_for_owner("a@x.com")] == ["named-1"]

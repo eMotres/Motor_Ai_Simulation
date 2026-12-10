@@ -92,6 +92,7 @@ from collections import OrderedDict
 from contextlib import contextmanager
 import contextvars
 from contextvars import ContextVar
+import dataclasses
 from dataclasses import asdict, dataclass, field
 from enum import IntEnum
 from pathlib import Path
@@ -1017,7 +1018,9 @@ class InProcessQueue(JobQueue):
         if not self._persist:
             return
         with self._cv:
-            rows = [r.to_json() for r in self._records.values()
+            # ``target_named`` is a property of the LIVE record (coil_build reads it inside the running job): it is not written, so a rollback to code
+            # that does not know the field still reads every row (review of #1149)
+            rows = [{k: v for k, v in r.to_json().items() if k != "target_named"} for r in self._records.values()
                     if r.ws_id == ws_id][-KEEP_RECORDS:]
             root = self._roots.get(ws_id)
         try:
@@ -1046,7 +1049,8 @@ class InProcessQueue(JobQueue):
             try:
                 row = dict(row)
                 row.pop("seq", None)
-                rec = JobRecord(**row)
+                known = {f.name for f in dataclasses.fields(JobRecord)}
+                rec = JobRecord(**{k: v for k, v in row.items() if k in known})      # a row written by newer code keeps loading
             except TypeError:
                 continue
             if rec.state in (JobState.RUNNING, JobState.QUEUED):

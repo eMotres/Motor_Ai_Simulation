@@ -460,3 +460,55 @@ def test_two_named_configurations_never_share_a_memo_entry_through_the_route(die
         assert len(solver) == n + 1, "a sibling with another coil was served MOTOR's memo entry"
     finally:
         sim._TRANSIENT_MEMO.reset(tok)
+
+
+@pytest.mark.parametrize("stored, billed, same", [("10", "100", False), ("10", "10", True), (10.0, "10", True), ("x", "100", False)])
+def test_a_typed_coil_key_is_compared_as_it_is_applied(dies, monkeypatch, stored, billed, same):
+    """review of #1149 (R2.1): a numeric string typed in the geometry is a number for the guard AND for the application"""
+    d = _yaml(dies / DIE / "die.yaml")
+    d["geometry"]["coil_lead_total"] = stored
+    _write(dies / DIE / "die.yaml", d)
+    _ctx(monkeypatch, DIE, MOTOR)
+    c = coil_build.coil_parameters(_foreign(coil_lead_total=billed))
+    if same:
+        assert c["config_keys"] and "context_mismatch" not in c
+    else:
+        assert c["config_keys"] == [] and "coil_lead_total" in c["context_mismatch"]
+    if billed == "100":
+        assert c["coil_lead_total"] == 100.0                                           # applied exactly as compared
+
+
+def test_typed_values_are_normalised_once():
+    tv = coil_build.typed_coil_values
+    assert tv({"coil_lead_total": "10", "wire_beng_r": True, "coil_straight_extra": float("nan")}) == {"coil_lead_total": 10.0}
+    assert tv({"coil_lead_total": "x", "wire_beng_r": None}) == {} and tv(None) == {}
+    assert coil_build.effective_inputs({"coil_lead_total": "10"})["coil_lead_total"] == 10.0
+
+
+def test_the_pool_child_bills_the_machine_the_parent_resolved(dies, monkeypatch):
+    """review of #1149 (R2.2): a solve-pool child has no job registry or workspace file of the parent's; the parent's RESOLVED machine and its trust
+    travel through ``solve_pool.capture_context`` and ``solve_pool_child._apply_context`` and are billed there"""
+    import contextlib
+    from motor_ai_sim import run_target, solve_pool, solve_pool_child
+    other = dict(GEO, wire_beng_r=4.2, motor_length=150.0, tooth_width=6.0)           # not the named machine's geometry: trust is what applies the edits
+    monkeypatch.setattr(run_target, "job_machine", lambda: {"die": DIE, "config": MOTOR})
+    monkeypatch.setattr(run_target, "job_machine_named", lambda: True)
+    coil_build.clear_cache()
+    parent = coil_build.coil_parameters(other)
+    assert parent["config_keys"] == ["wire_beng_r", "coil_straight_extra"]
+    ctx = solve_pool.capture_context()
+    assert ctx["vars"]["motor_ai_sim.coil_build:_carried"] == {"machine": {"die": DIE, "config": MOTOR}, "source": "job"}
+    # the child: a bare interpreter - no job registry, a workspace that is another motor
+    monkeypatch.setattr(run_target, "job_machine", lambda: None)
+    monkeypatch.setattr(run_target, "active", lambda: {"die": "OTHER DIE", "config": "L150"})
+    coil_build.clear_cache()
+    assert coil_build.coil_parameters(other)["config_keys"] == []                      # without the transfer the child bills the rule
+    tok = coil_build._carried.set(None)
+    try:
+        with contextlib.ExitStack() as stack:
+            solve_pool_child._apply_context(ctx, stack)
+        child = coil_build.coil_parameters(other)
+        assert child["config_keys"] == parent["config_keys"] and child["coil_straight_extra"] == parent["coil_straight_extra"]
+        assert end_winding_factor(P(150), other) == pytest.approx(end_winding_factor(P(150), other, die=DIE, config=MOTOR), rel=1e-12)
+    finally:
+        coil_build._carried.reset(tok)

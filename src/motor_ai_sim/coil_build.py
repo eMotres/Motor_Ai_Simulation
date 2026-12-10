@@ -112,6 +112,17 @@ def machine_scope(die: Optional[str], config: Optional[str], cfg_doc: Optional[M
 
 
 # ── which machine (for its cad_overrides / coil_overrides) ─────────────────────────────────────────────────────────────────
+#: ``(machine, source)`` a solve pool child inherits from its parent (``solve_pool.capture_context``): the child has no job registry or workspace file of
+#: the parent's, so the parent's RESOLVED machine and its trust ride along and are read first (review of #1149, R2.2)
+_carried: "contextvars.ContextVar[Optional[Any]]" = contextvars.ContextVar("coil_build_carried", default=None)
+
+
+def carry() -> Dict[str, Any]:
+    """What ``solve_pool.capture_context`` hands a child: the resolved machine and its source (the scope, with its blocks, travels as its own variable)."""
+    machine, source = context_with_source()
+    return {"machine": dict(machine), "source": source}
+
+
 def context_with_source() -> Tuple[Dict[str, str], str]:
     """``(machine, source)`` the caller's solve is for.  ``source``: ``"scope"`` (an enclosing :func:`machine_scope`: the caller NAMED it),
     ``"job"`` (a registered job whose request named the machine), ``"job_context"`` (a registered job whose target was only copied from the
@@ -121,6 +132,9 @@ def context_with_source() -> Tuple[Dict[str, str], str]:
     scoped = _scope.get()
     if scoped is not None:
         return {k: scoped[k] for k in ("die", "config") if k in scoped}, "scope"
+    carried = _carried.get()
+    if isinstance(carried, dict) and carried.get("source") in ("job", "job_context", "workspace"):
+        return dict(carried.get("machine") or {}), str(carried["source"])
     try:
         from motor_ai_sim import run_target
         found = run_target.job_machine()
@@ -285,10 +299,24 @@ def effective_inputs(geo: Optional[Mapping[str, Any]]) -> Dict[str, float]:
            "wire_width": _g(g, "wire_width", 2.5), "wire_height": g.get("wire_height", 0.0),
            "stator_diameter": D, "core_thickness": _g(g, "core_thickness", 0.06 * D), "slot_height": _g(g, "slot_height", 0.1 * D),
            "slots": float(g.get("num_slots") or (g.get("num_seg", 0.0) * g.get("num_slots_per_segment", 0.0)) or 12.0)}
+    out.update(typed_coil_values(geo))
+    return out
+
+
+def typed_coil_values(geo: Optional[Mapping[str, Any]]) -> Dict[str, float]:
+    """The coil keys a die's geometry TYPES (``COIL_KEYS``), normalised ONCE: a finite number or a numeric string, never a boolean; anything else is not
+    typed.  The guard compares this and :func:`coil_parameters` applies this (review of #1149: a numeric string was applied but not compared)."""
+    out: Dict[str, float] = {}
     for k in COIL_KEYS:
         v = (geo or {}).get(k)
-        if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(float(v)):
-            out[k] = float(v)
+        if v is None or isinstance(v, bool):
+            continue
+        try:
+            f = float(v)
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(f):
+            out[k] = f
     return out
 
 
@@ -375,9 +403,10 @@ def coil_parameters(geo: Optional[Mapping[str, Any]], die: Optional[str] = None,
         out = coil_rule(geo, cad_overrides)
     except Exception:                                   # noqa: BLE001 - an unreadable cad_overrides block never stops k_end
         out = coil_rule(geo, None)
-    typed = [k for k in COIL_KEYS if (geo or {}).get(k) is not None]
+    _typed = typed_coil_values(geo)
+    typed = [k for k in COIL_KEYS if k in _typed]
     for k in typed:
-        out[k] = float((geo or {})[k])
+        out[k] = _typed[k]
     out["typed"] = typed
     if typed:
         out["source"] = "geometry keys %s typed per die; the rest from the %s" % (", ".join(typed), out["source"])

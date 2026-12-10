@@ -174,9 +174,11 @@ def _config_blocks(die: str, config: str) -> Dict[str, dict]:
     return out
 
 
-#: the geometry a coil is built from: ``coil_rule``'s inputs (the template's own Params) - a configuration's coil / lead edits are
+#: the geometry a coil is built from: EVERY geometry key ``coil_rule`` reads (tooth, insulation, spacing, stack, stator diameter for the overhang,
+#: wire width / height for the bend and the edge / flat rule, the slot count for the lead run; ``num_slots`` itself is derived from the last two) - a configuration's coil / lead edits are
 #: edits OF THAT machine, so they are applied only to a geometry that agrees with it on these
-_COIL_INPUT_KEYS = ("tooth_width", "insulation_thickness", "wire_spacing_x", "motor_length", "stator_diameter")
+_COIL_INPUT_KEYS = ("tooth_width", "insulation_thickness", "wire_spacing_x", "motor_length", "stator_diameter",
+                    "wire_width", "wire_height", "num_seg", "num_slots_per_segment")
 _geo_cache: Dict[Tuple[str, str], Tuple[float, Dict[str, Any]]] = {}
 
 

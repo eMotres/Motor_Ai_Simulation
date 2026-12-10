@@ -306,3 +306,41 @@ def test_the_solver_summary_echoes_the_coil_it_billed(dies, monkeypatch):
     assert _end_winding_coil_note(dict(GEO, wire_beng_r=4.2, motor_length=150.0), 0.0)["context_mismatch"] == ["motor_length"]
     assert _end_winding_coil_note(dict(GEO, wire_beng_r=4.2, motor_length=40.0), 0.0)["config"] == MOTOR
     assert _end_winding_coil_note(GEO, 1.6) is None                                    # a pinned k_end has no coil source
+
+
+def _named_run(monkeypatch, named, workspace):
+    """What a job registered with a named machine sees: the run's target is the machine the request named, whatever workspace is loaded."""
+    from motor_ai_sim import run_target
+    monkeypatch.setattr(run_target, "job_machine", lambda: dict(named) if named else None)
+    monkeypatch.setattr(run_target, "active", lambda: dict(workspace) if workspace else {})
+    monkeypatch.setattr(coil_build, "_CTX_TTL_S", 0.0)
+    coil_build.clear_cache()
+
+
+def test_the_reported_case_a_named_solve_gives_the_configurations_coil_in_any_workspace(dies, monkeypatch):
+    """One geometry (the motor's), solved by two accounts: one with the motor loaded, one with another motor, one with nothing."""
+    mine = dict(GEO, wire_beng_r=4.2, motor_length=40.0)                              # the motor's machine: die sheet + its overrides
+    named = {"die": DIE, "config": MOTOR}
+    ks, cs = [], []
+    for ws in ({"die": DIE, "config": MOTOR}, {"die": "OTHER DIE", "config": "L150"}, None):
+        _named_run(monkeypatch, named, ws)
+        cs.append(coil_build.coil_parameters(mine))
+        ks.append(end_winding_factor(P(40), mine))
+    assert ks[0] == pytest.approx(ks[1], rel=1e-12) == pytest.approx(ks[2], rel=1e-12)
+    assert all(c["config_keys"] == ["wire_beng_r", "coil_straight_extra"] and c["config"] == MOTOR for c in cs)
+    assert ks[0] == pytest.approx(end_winding_factor(P(40), mine, die=DIE, config=MOTOR), rel=1e-12)
+    # the same geometry UNNAMED still depends on the workspace by design: only a workspace that is the machine applies its edits
+    from motor_ai_sim import run_target
+    monkeypatch.setattr(run_target, "job_machine", lambda: None)
+    monkeypatch.setattr(run_target, "active", lambda: {"die": "OTHER DIE", "config": "L150"})
+    coil_build.clear_cache()
+    assert coil_build.coil_parameters(mine)["config_keys"] == []
+
+
+def test_the_transient_route_accepts_the_machine_it_solves_for():
+    import inspect
+    from motor_ai_sim import run_target
+    from motor_ai_sim.routes import simulation
+    sig = inspect.signature(simulation.get_fem_transient.__wrapped__ if hasattr(simulation.get_fem_transient, "__wrapped__") else simulation.get_fem_transient)
+    assert "die" in sig.parameters and "config" in sig.parameters and sig.parameters["die"].default is None
+    assert run_target.from_call({"die": DIE, "config": MOTOR}) == {"die": DIE, "config": MOTOR}

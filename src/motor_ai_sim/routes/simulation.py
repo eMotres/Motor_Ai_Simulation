@@ -5179,6 +5179,9 @@ def get_fem_transient(
                                           #   the parameter a user-copied motor solved with the
                                           #   SHARED config's materials and reported the numbers
                                           #   as the user's own.
+    die:            Optional[str] = None, # ← the catalogue machine this geometry BELONGS to (with ``config``): names the run's
+    config:         Optional[str] = None, #   target (``run_target.from_call``), so the auto end-winding factor bills THAT configuration's
+                                          #   coil edits in any workspace.  Nothing else reads them; omitted = the loaded context, as before.
 ):
     """Transient FEM analysis — runs N solves per electrical period and
     returns time-resolved T(t), losses(t) and V_phase(t).

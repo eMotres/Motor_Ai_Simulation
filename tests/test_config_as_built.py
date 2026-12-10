@@ -459,3 +459,211 @@ def test_the_recompute_list_names_an_as_built_row_apart_and_lists_the_rest_as_be
     _put(env)
     j = client.get(path, headers=env["admin"]).json()
     assert [x["config"] for x in j["rows"]] == [NEWCFG] and [x["config"] for x in j["as_built_skipped"]] == [OLDCFG]
+
+
+# ── review of #1151 (Astra, head 6c311905): the P1s and the P2 ───────────────────────────────────────────────────────────────
+
+def _write_cfg(env, cfg, mutate):
+    p = _shared(env) / DIE / f"{cfg}.yaml"
+    d = yaml.safe_load(p.read_text())
+    mutate(d)
+    p.write_text(yaml.safe_dump(d, sort_keys=False), encoding="utf-8")
+
+
+def _pin_magnet_height(env, cfg=OLDCFG):
+    die = yaml.safe_load((_shared(env) / DIE / "die.yaml").read_text())
+    _write_cfg(env, cfg, lambda d: d.setdefault("geometry_overrides", {}).update({"magnet_height": die["geometry"]["magnet_height"]}))
+
+
+def test_p1_1_a_sheet_change_of_a_pinned_key_passes_an_unpinned_one_is_refused(env):
+    from fastapi import HTTPException
+    _pin_magnet_height(env)
+    _put(env)
+    p = _shared(env) / DIE / "die.yaml"
+    doc = yaml.safe_load(p.read_text())
+    _seam_write(env, {**doc, "geometry": {**doc["geometry"], "magnet_height": 1.7}})              # the configuration pins it: the resolved build is the same
+    assert yaml.safe_load(p.read_text())["geometry"]["magnet_height"] == 1.7
+    before = p.read_bytes()
+    doc = yaml.safe_load(p.read_text())
+    with pytest.raises(HTTPException) as exc:                                                    # a key it does NOT pin moves the build
+        _seam_write(env, {**doc, "geometry": {**doc["geometry"], "stator_diameter": float(doc["geometry"]["stator_diameter"]) + 0.5}})
+    assert exc.value.status_code == 409 and exc.value.detail["code"] == CAB.CODE_SHEET
+    assert p.read_bytes() == before
+
+
+def test_p1_1_the_pin_route_pins_atomically_and_proves_the_build_unchanged(env):
+    from fastapi import HTTPException
+    die_geo = yaml.safe_load((_shared(env) / DIE / "die.yaml").read_text())["geometry"]
+    before = yaml.safe_load((_shared(env) / DIE / f"{OLDCFG}.yaml").read_text())
+    r = client.put(f"/api/config-as-built/{DIE}/{OLDCFG}", headers=env["admin"], json={"as_built": True, "reason": "built, pinned", "pin": True})
+    assert r.status_code == 200, r.text
+    cfg = yaml.safe_load((_shared(env) / DIE / f"{OLDCFG}.yaml").read_text())
+    pinned = cfg["geometry_overrides"]
+    assert all(pinned.get(k) == v for k, v in die_geo.items() if k in ("magnet_height", "stator_diameter", "num_slots"))
+    assert cfg["coil_overrides"] and CAB.resolved_build_sig(yaml.safe_load((_shared(env) / DIE / "die.yaml").read_text()), cfg, DIE, OLDCFG) \
+        == CAB.resolved_build_sig(yaml.safe_load((_shared(env) / DIE / "die.yaml").read_text()), before, DIE, OLDCFG)
+    p = _shared(env) / DIE / "die.yaml"
+    doc = yaml.safe_load(p.read_text())
+    _seam_write(env, {**doc, "geometry": {**doc["geometry"], "stator_diameter": float(doc["geometry"]["stator_diameter"]) + 0.5}})   # now every die key is pinned
+    assert CAB.is_as_built(DIE, OLDCFG)
+    # pinning an already marked configuration is the same operation (a new die key added later is pinned too), admin only
+    assert client.post(f"/api/config-as-built/{DIE}/{OLDCFG}/pin", headers=env["a"], json={"reason": "x"}).status_code == 403
+    r = client.post(f"/api/config-as-built/{DIE}/{OLDCFG}/pin", headers=env["admin"], json={"reason": "again"})
+    assert r.status_code == 200 and r.json()["pinned"] == []
+
+
+def test_p1_2_an_inherited_part_material_cannot_change_while_built(env):
+    from fastapi import HTTPException
+    from motor_ai_sim import part_materials as pm
+    parts = pm.mechanical_parts()
+    key = next(iter(parts))
+    default = parts[key]["material"]
+    other = next(m for m in (c["id"] for c in pm.choices()) if m != default)
+    p = _shared(env) / DIE / "die.yaml"
+    doc = yaml.safe_load(p.read_text())
+    _seam_write(env, {**doc, "part_materials": {key: other}})                                      # before marking: free
+    _put(env)
+    doc = yaml.safe_load(p.read_text())
+    before = p.read_bytes()
+    with pytest.raises(HTTPException) as exc:                                                      # removing it falls back to the default: the build changes
+        _seam_write(env, {k: v for k, v in doc.items() if k != "part_materials"})
+    assert exc.value.status_code == 409 and exc.value.detail["code"] == CAB.CODE_SHEET
+    assert p.read_bytes() == before
+    _seam_write(env, {**doc, "part_materials": {key: other}, "locked": True})                      # same effective materials: allowed
+
+
+def test_p1_3_a_refused_coupled_record_changes_nothing_in_the_ledger_graft_included(env):
+    from motor_ai_sim import duty_results as DR
+    _put(env)
+    with DR.using_store(DR.shared_store_path()):
+        import json as _json
+        doc = {"version": 1, "results": {DIE: {OLDCFG: {"rated": {"coupled": {"mode": "steady", "marker": "old"}}}}}}
+        DR._write_all(doc)
+        before = DR.shared_store_path().read_bytes()
+        ok = DR._graft_limit_blocks((DIE, OLDCFG, "rated"), {"continuous_rating": {"torque_nm": 123.0}, "computed_at": "t"})
+        assert ok is False
+        assert DR.shared_store_path().read_bytes() == before
+        DR._write_all(doc)
+        assert DR.note_coupled({"computed_at": "t", "coupling": {"solve_to": "continuous", "mode": "limited",
+                                                                   "continuous_rating": {"torque_nm": 123.0}}}, ) in (True, False)
+        assert "continuous_rating" not in DR.get(DIE, OLDCFG)["rated"]["coupled"]
+
+
+def test_p1_4_p1_5_the_maintenance_scripts_refuse_an_as_built_configuration(env, tmp_path):
+    import importlib.util
+    root = env["srv"]
+    _put(env)
+    cfg_file = _shared(env) / DIE / f"{OLDCFG}.yaml"
+    other_file = _shared(env) / DIE / f"{NEWCFG}.yaml"
+    assert CAB.protected_path(cfg_file) is True and CAB.protected_path(other_file) is False
+    assert CAB.protected_path(_shared(env) / DIE / "die.yaml") is False
+    # recompute_k_end
+    spec = importlib.util.spec_from_file_location("recompute_k_end", Path(__file__).resolve().parent.parent / "scripts" / "recompute_k_end.py")
+    rk = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(rk)
+    before = cfg_file.read_bytes()
+    rep = rk.run(root, apply=True, only_die=DIE)
+    assert [e["config"] for e in rep.get("skipped_as_built", [])] == [OLDCFG] and cfg_file.read_bytes() == before and str(cfg_file) not in rep["written"]
+    # promote_admin_catalog: nothing of an as-built configuration is replaced at APPLY time
+    spec = importlib.util.spec_from_file_location("promote_admin_catalog", Path(__file__).resolve().parent.parent / "scripts" / "promote_admin_catalog.py")
+    pa = importlib.util.module_from_spec(spec)
+    import sys
+    sys.modules["promote_admin_catalog"] = pa                                      # a dataclass module must be registered before it runs
+    spec.loader.exec_module(pa)
+    with pytest.raises(ValueError) as exc:
+        pa.apply_plan([pa.PlannedFile(None, cfg_file, b"geometry_overrides: {motor_length: 60}\n", "x")], env["srv"] / "shared")
+    assert "AS-BUILT" in str(exc.value) and cfg_file.read_bytes() == before
+    # a damaged or lost sidecar protects everything
+    CAB.store_path().write_text("{ broken", encoding="utf-8")
+    assert CAB.protected_path(other_file) is True
+
+
+def test_p1_6_a_lost_sidecar_does_not_unlock_the_marked_configurations(env):
+    _put(env)
+    path = CAB.store_path()
+    marker = path.with_name("config_as_built.initialised")
+    assert marker.exists()
+    path.unlink()
+    before = _cfg_bytes(env)
+    r = client.patch(f"/api/family/config/{DIE}/{OLDCFG}/limits", headers=env["admin"], json={"winding_c": 150})
+    assert r.status_code == 409 and _code(r) == CAB.CODE and _cfg_bytes(env) == before          # fail closed
+    assert _put(env, cfg=NEWCFG).status_code == 503 and not path.exists()                         # never re-created over a lost history
+    marker.unlink()                                                                                # the administrator's explicit recovery
+    r = client.patch(f"/api/family/config/{DIE}/{OLDCFG}/limits", headers=env["admin"], json={"winding_c": 150})
+    assert r.status_code == 200
+    # a catalogue that never used the protection is not affected
+    assert not CAB.is_as_built(DIE, NEWCFG)
+
+
+def test_p1_7_a_mark_cannot_slip_between_a_writes_check_and_its_commit(env, monkeypatch):
+    import threading
+    from motor_ai_sim.routes import family as fam
+    paused, release, marked = threading.Event(), threading.Event(), threading.Event()
+    real = fam._replace_with_retry
+
+    def slow(tmp, p):
+        if p.name == f"{OLDCFG}.yaml":
+            paused.set()                                                                           # after the guard, before the commit
+            assert release.wait(10)
+        return real(tmp, p)
+    monkeypatch.setattr(fam, "_replace_with_retry", slow)
+    errors = []
+
+    def writer():
+        try:
+            doc = yaml.safe_load((_shared(env) / DIE / f"{OLDCFG}.yaml").read_text())
+            doc["limits"] = {"winding_c": 155.0}
+            tok = fam._IN_PLACE_PARENT.set(str(_shared(env)))
+            try:
+                fam._save_yaml(_shared(env) / DIE / f"{OLDCFG}.yaml", doc)
+            finally:
+                fam._IN_PLACE_PARENT.reset(tok)
+        except Exception as exc:                                                                   # noqa: BLE001
+            errors.append(exc)
+
+    def marker():
+        with CAB.lock(), CAB.writes_allowed():
+            CAB.set_as_built(DIE, OLDCFG, by=ADMIN, reason="race")
+        marked.set()
+    w = threading.Thread(target=writer)
+    w.start()
+    assert paused.wait(10)
+    m = threading.Thread(target=marker)
+    m.start()
+    assert not marked.wait(0.7), "the mark was granted while a write sat between its check and its commit"
+    release.set()
+    w.join(10)
+    m.join(10)
+    assert marked.is_set() and not errors
+    assert yaml.safe_load((_shared(env) / DIE / f"{OLDCFG}.yaml").read_text())["limits"] == {"winding_c": 155.0}   # the write finished first, the mark after
+    assert CAB.is_as_built(DIE, OLDCFG)
+
+
+def test_p2_8_the_spec_config_rename_step_never_overwrites_a_concurrent_production_edit(env, monkeypatch):
+    from motor_ai_sim import config_move as CM, json_store
+    from motor_ai_sim.production import spec_config as SC
+    path = _production(env, OLDCFG, spec=NEWCFG)
+    real_lock = json_store.lock_for
+
+    class _Edit:
+        def __init__(self, lk, p):
+            self.lk, self.p = lk, p
+
+        def __enter__(self):
+            if Path(self.p) == path and not getattr(_Edit, "done", False):
+                _Edit.done = True                                                                  # an edit that completes just before this step gets the lock
+                d = json.loads(path.read_text())
+                d["marker"] = "concurrent production edit"
+                path.write_text(json.dumps(d), encoding="utf-8")
+            return self.lk.__enter__()
+
+        def __exit__(self, *a):
+            return self.lk.__exit__(*a)
+    monkeypatch.setattr(json_store, "lock_for", lambda p: _Edit(real_lock(p), p))
+    ctx = type("Ctx", (), {})()
+    ctx.die, ctx.cfg, ctx.new_cfg, ctx.copy, ctx.renaming, ctx.dry_run, ctx.undo = DIE, NEWCFG, "renamed", False, True, False, []
+    ctx.add = lambda *a, **k: None
+    ctx.backup = lambda *a, **k: None
+    CM.step_production_spec_config(ctx)
+    d = json.loads(path.read_text())
+    assert d["spec_config"] == "renamed" and d["marker"] == "concurrent production edit"

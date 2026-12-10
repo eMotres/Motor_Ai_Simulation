@@ -473,6 +473,16 @@ def _result_rows(source_store: Path, die_doc: dict[str, Any], cfg_docs: dict[str
     return out
 
 
+def _as_built_target(dest: Path) -> bool:
+    """Is the shared configuration file ``dest`` as built (or is that unknown)?  Read straight from the sidecar beside the shared tree."""
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+        from motor_ai_sim import config_as_built
+        return bool(config_as_built.protected_path(dest))
+    except ImportError:
+        return False
+
+
 def build_plan(email: str, admin_emails: Iterable[str], workspaces_root: Path,
                shared_root: Path, *, die_names: set[str] | None = None,
                authoritative_dies: set[str] | None = None
@@ -575,6 +585,9 @@ def build_plan(email: str, admin_emails: Iterable[str], workspaces_root: Path,
                 die_complete = False
                 continue
             cfg_name = source_cfg_path.stem
+            if _as_built_target(target_die / source_cfg_path.name):
+                warnings.append(f"skipped: the shared configuration is AS BUILT (read only): {source_die.name}/{cfg_name}")
+                continue
             try:
                 cfg = _read_yaml(source_cfg_path)
             except Exception as exc:
@@ -701,6 +714,8 @@ def apply_plan(files: list[PlannedFile], shared_root: Path) -> Path | None:
             staged.append((item, stage))
         for item, stage in staged:
             dest = item.destination
+            if _as_built_target(dest):                        # re-checked at APPLY time (the plan may be old): nothing of an as-built configuration is replaced
+                raise ValueError(f"shared destination is an AS-BUILT configuration (read only): {dest}")
             if not _safe_destination(dest, shared_root):
                 raise ValueError(f"shared destination changed since planning: {dest}")
             dest.parent.mkdir(parents=True, exist_ok=True)

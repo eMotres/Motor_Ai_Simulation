@@ -780,21 +780,23 @@ def step_production_spec_config(ctx: Ctx) -> None:
     if not die_dir.is_dir():
         return
     for f in sorted(die_dir.glob("*/production.json")):
-        raw = _read_bytes(f)
-        try:
-            doc = SC.strict_doc(raw)
-            n = SC.follow_rename_in(doc, ctx.die, ctx.cfg, ctx.new_cfg)
-        except HTTPException as exc:
-            raise MoveBlocked(f"production record {f.parent.name}: {exc.detail}") from exc
-        if not n:
-            continue
-        ctx.add("production", f, f"specification configuration -> '{ctx.new_cfg}'")
-        if ctx.dry_run:
-            continue
-        ctx.backup(f, raw)
+        # the record's own lock FIRST: the version that is read, validated, backed up and written is ONE version, so a production edit that completes
+        # while this step runs is never overwritten by an older copy (review of #1151, P2-8)
         with json_store.lock_for(f):
+            raw = _read_bytes(f)
+            try:
+                doc = SC.strict_doc(raw)
+                n = SC.follow_rename_in(doc, ctx.die, ctx.cfg, ctx.new_cfg)
+            except HTTPException as exc:
+                raise MoveBlocked(f"production record {f.parent.name}: {exc.detail}") from exc
+            if not n:
+                continue
+            ctx.add("production", f, f"specification configuration -> '{ctx.new_cfg}'")
+            if ctx.dry_run:
+                continue
+            ctx.backup(f, raw)
             json_store.atomic_write_json(f, doc, indent=2)
-        ctx.undo.append(lambda p=f, b=raw: _restore_bytes(p, b))
+            ctx.undo.append(lambda p=f, b=raw: _restore_bytes(p, b))
 
 
 def step_motor_tests(ctx: Ctx) -> None:

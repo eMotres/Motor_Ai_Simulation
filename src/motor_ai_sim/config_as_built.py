@@ -47,6 +47,17 @@ def store_path() -> Path:
     return registry_root() / "config_as_built.json"
 
 
+def _marker() -> Path:
+    """Written the first time a configuration is marked (before the store): its presence says this catalogue HAS used the protection, so a missing
+    store is a LOSS (fail closed), never a first start (review of #1151, P1-6).  Removing it is the administrator's explicit recovery."""
+    return store_path().with_name("config_as_built.initialised")
+
+
+def _lost_store() -> "AsBuiltUnavailable":
+    return AsBuiltUnavailable("config_as_built.json is missing although this catalogue has marked configurations as built (%s exists): the protection "
+                              "state was lost; restore the file from backup, or - to accept an empty state - remove that marker file" % _marker().name)
+
+
 def _empty() -> Dict[str, Any]:
     return {"version": 1, "configs": {}, "history": []}
 
@@ -85,6 +96,8 @@ def load() -> Dict[str, Any]:
     """The store; an ABSENT file is an empty store, a damaged one raises :class:`AsBuiltUnavailable`."""
     path = store_path()
     if not path.exists():
+        if _marker().exists():
+            raise _lost_store()
         return _empty()
     try:
         raw = path.read_text(encoding="utf-8")
@@ -104,6 +117,8 @@ def _configs() -> Dict[str, Dict[str, str]]:
         st = path.stat()
         sig = (str(path), st.st_mtime_ns, st.st_size)
     except FileNotFoundError:
+        if _marker().exists():
+            raise _lost_store()
         return {}
     except OSError as exc:
         raise AsBuiltUnavailable(f"config_as_built.json not reachable: {exc}") from exc
@@ -194,6 +209,35 @@ def history(die: str, cfg: str) -> List[Dict[str, Any]]:
     return [h for h in load().get("history") or [] if isinstance(h, dict) and h.get("key") == k]
 
 
+def protected_path(p: Any) -> bool:
+    """Is the configuration file ``<...>/dies/<die>/<cfg>.yaml`` as built (or is that unknown)?  For the maintenance SCRIPTS, which write configuration
+    files directly and run outside the application: the sidecar is looked for beside the data tree (``<root>/shared/object_registry``, ``<root>/object_registry``,
+    ``MOTRES_OBJECT_REGISTRY_ROOT``), read straight from disk.  FAIL CLOSED: a sidecar that cannot be read, or is gone while its marker exists, protects
+    everything (review of #1151, P1-5).  ``die.yaml`` and files that are not configurations are not protected here."""
+    import os
+    path = Path(str(p)).resolve()
+    if path.name == "die.yaml" or path.suffix != ".yaml":
+        return False
+    die, cfg = path.parent.name, path.stem
+    roots = []
+    env = (os.environ.get("MOTRES_OBJECT_REGISTRY_ROOT") or "").strip()
+    if env:
+        roots.append(Path(env))
+    for anc in list(path.parents)[:6]:
+        roots += [anc / "shared" / "object_registry", anc / "object_registry"]
+    for root in roots:
+        f, m = root / "config_as_built.json", root / "config_as_built.initialised"
+        if f.is_file():
+            try:
+                doc = json.loads(f.read_text(encoding="utf-8"))
+                return _find(_validate(doc)["configs"], die, cfg) is not None
+            except Exception:                           # noqa: BLE001 - unreadable = protected
+                return True
+        if m.exists():
+            return True
+    return False
+
+
 # ── the bypass and the refusal ───────────────────────────────────────────────────────────────────────────────────────
 
 _ALLOW: "contextvars.ContextVar[bool]" = contextvars.ContextVar("config_as_built_allow_write", default=False)
@@ -249,6 +293,41 @@ def catalog_target(path: Any) -> bool:
         return True
 
 
+# ── the RESOLVED build: what the guard compares (review of #1151, P1-1 / P1-2) ─────────────────────────────────────────────────────
+
+def effective_part_materials(die_doc: Dict[str, Any]) -> Dict[str, Any]:
+    """The material of every non-active (mechanical) part as the build uses it: the die's own choice, else the documented default."""
+    pm = dict((die_doc or {}).get("part_materials") or {})
+    try:
+        from motor_ai_sim import part_materials as _pm
+        defaults = {k: (v or {}).get("material") for k, v in _pm.mechanical_parts().items()}
+    except Exception:                                   # noqa: BLE001 - cannot read the defaults: the die's own choices still decide
+        defaults = {}
+    return {k: (pm.get(k) or defaults.get(k)) for k in sorted(set(defaults) | set(pm))}
+
+
+def resolved_build(die_doc: Dict[str, Any], cfg_doc: Dict[str, Any], die: str = "", config: str = "") -> Dict[str, Any]:
+    """The canonical RESOLVED physical build of a configuration: the machine the consumers build (die sheet + the configuration's pins, nulls say
+    nothing, derived fields recomputed from the effective primaries), the three effective coil dimensions, the winding, the active materials, the
+    per-part accounting, the CAD-only edits and the effective mechanical part materials.  A die sheet change of a key the configuration PINS leaves it
+    unchanged (the build signature of a result stamp hashes the die and the pins separately and cannot say that)."""
+    from motor_ai_sim import coil_build as _cb
+    from motor_ai_sim.geometry.motor_geometry import identity_view, merge_machine, refresh_derived_geometry
+    cfg_doc = cfg_doc or {}
+    geo = merge_machine((die_doc or {}).get("geometry") or {}, cfg_doc.get("geometry_overrides") or {}, whole=False, keep_none=False)
+    geo = identity_view(refresh_derived_geometry(geo))
+    coil = _cb.coil_parameters(geo, die=die or "-", config=config or "-", cad_overrides=cfg_doc.get("cad_overrides") or {},
+                               coil_overrides=cfg_doc.get("coil_overrides") or {})
+    return {"geometry": geo, "coil": {k: round(float(coil[k]), 6) for k in _cb.COIL_KEYS}, "winding": cfg_doc.get("winding") or {},
+            "materials": cfg_doc.get("materials") or {}, "parts": cfg_doc.get("parts") or {}, "cad_overrides": cfg_doc.get("cad_overrides") or {},
+            "part_materials": effective_part_materials(die_doc)}
+
+
+def resolved_build_sig(die_doc: Dict[str, Any], cfg_doc: Dict[str, Any], die: str = "", config: str = "") -> str:
+    import hashlib
+    return hashlib.sha1(json.dumps(resolved_build(die_doc, cfg_doc, die, config), sort_keys=True, default=str).encode("utf-8")).hexdigest()[:16]
+
+
 # ── set / clear ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
 def lock():
@@ -266,6 +345,7 @@ def _mutate(fn) -> Dict[str, Any]:
         if len(data["history"]) > HISTORY_MAX:
             del data["history"][: len(data["history"]) - HISTORY_MAX]
         data["generation"] = int(data.get("generation") or 0) + 1
+        _marker().touch()                                   # BEFORE the store: a crash in between leaves "used", never "never used"
         json_store.atomic_write_json(path, data)
     return out
 

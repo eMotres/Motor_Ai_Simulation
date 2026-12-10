@@ -1093,6 +1093,16 @@ def _without_lock_flag(doc: Any) -> Any:
     return {k: v for k, v in doc.items() if k != "locked"} if isinstance(doc, dict) else doc
 
 
+def _as_built_commit_lock(p: Path):
+    """The as-built lock for a write into the catalogue (``config_as_built.lock``: reentrant, cross-process); nothing for a workspace copy."""
+    import contextlib
+    try:
+        from motor_ai_sim import config_as_built as _cab
+        return _cab.lock() if _cab.catalog_target(p) else contextlib.nullcontext()
+    except Exception:                                       # noqa: BLE001 - a lock hiccup never loses a save
+        return contextlib.nullcontext()
+
+
 def _as_built_guard(p: Path, d: Any) -> None:
     """The as-built guard of THE writer (``_save_yaml``), on the path the document is really written to.
 
@@ -1129,7 +1139,7 @@ def _as_built_guard(p: Path, d: Any) -> None:
         if not f.is_file():
             continue
         cdoc = yaml.safe_load(f.read_text(encoding="utf-8")) or {}
-        if _build_sig(old_die, cdoc) != _build_sig(d, cdoc):
+        if _cab.resolved_build_sig(old_die, cdoc, die, c) != _cab.resolved_build_sig(d, cdoc, die, c):
             moved.append(c)
     if moved:
         raise HTTPException(409, detail={"code": _cab.CODE_SHEET, "configs": moved, "die": die,
@@ -1308,46 +1318,48 @@ def _save_yaml(p: Path, d: dict, history_note: Optional[str] = None) -> None:
                     d[_gk] = refresh_derived_geometry(d[_gk])
     except Exception:   # noqa: BLE001 — a refresh hiccup must never lose a save
         log.exception("derived-geometry refresh before save failed (save proceeds)")
-    # An AS-BUILT configuration is read only, and its die's sheet may not change its build (config_as_built)
-    _as_built_guard(p, d)
-    tmp = p.with_suffix(".tmp")
-    with open(tmp, "w", encoding="utf-8") as f:
-        yaml.safe_dump(d, f, sort_keys=False, allow_unicode=True)
-    if _in_take_layer(p):                                  # a CONFIGURATION take changes its configuration only (a die-level key needs the whole motor)
+    # An AS-BUILT configuration is read only, and its die's sheet may not change its build (config_as_built).  The check and the commit are ONE
+    # critical section under the as-built lock the marking route takes too (review of #1151, P1-7): a mark cannot slip in between them.
+    with _as_built_commit_lock(p):
+        _as_built_guard(p, d)
+        tmp = p.with_suffix(".tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
+            yaml.safe_dump(d, f, sort_keys=False, allow_unicode=True)
+        if _in_take_layer(p):                                  # a CONFIGURATION take changes its configuration only (a die-level key needs the whole motor)
+            try:
+                _take_scope_check(p, tmp)
+            except HTTPException:
+                tmp.unlink(missing_ok=True)
+                raise
+        # ── Catalog history ──────────────────────────────────────────────────────
+        # config/dies is NOT under git, and the ripple-optimized 150 was only
+        # recoverable through an optimizer side-effect (incident 2026-08-24).
+        # Every overwrite that CHANGES a file first snapshots the old version into
+        # .history/<die>/<file>.<stamp>.yaml (30 newest kept).  Best-effort: a
+        # history hiccup must never fail the save itself.
         try:
-            _take_scope_check(p, tmp)
-        except HTTPException:
-            tmp.unlink(missing_ok=True)
-            raise
-    # ── Catalog history ──────────────────────────────────────────────────────
-    # config/dies is NOT under git, and the ripple-optimized 150 was only
-    # recoverable through an optimizer side-effect (incident 2026-08-24).
-    # Every overwrite that CHANGES a file first snapshots the old version into
-    # .history/<die>/<file>.<stamp>.yaml (30 newest kept).  Best-effort: a
-    # history hiccup must never fail the save itself.
-    try:
-        if p.exists():
-            old = p.read_bytes()
-            if _scrub_old:
-                # nor in the history snapshot of the version it replaces
-                from motor_ai_sim import construction_privacy as _cp
-                try:
-                    old = _cp.scrub_bytes(p.name, old) or old
-                except ValueError:
-                    old = b""
-            if old and old != tmp.read_bytes():
-                from datetime import datetime as _dt
-                hdir = p.parent.parent / ".history" / p.parent.name
-                hdir.mkdir(parents=True, exist_ok=True)
-                stamp = _dt.now().strftime("%Y%m%d-%H%M%S")
-                _hn = f".{history_note}" if history_note else ""     # "<stem>.<stamp>[.note].yaml"
-                (hdir / f"{p.stem}.{stamp}{_hn}.yaml").write_bytes(old)
-                snaps = sorted(hdir.glob(f"{p.stem}.*.yaml"))
-                for s in snaps[:-30]:
-                    s.unlink()
-    except Exception:   # noqa: BLE001
-        log.exception("catalog history snapshot failed (save proceeds)")
-    _replace_with_retry(tmp, p)
+            if p.exists():
+                old = p.read_bytes()
+                if _scrub_old:
+                    # nor in the history snapshot of the version it replaces
+                    from motor_ai_sim import construction_privacy as _cp
+                    try:
+                        old = _cp.scrub_bytes(p.name, old) or old
+                    except ValueError:
+                        old = b""
+                if old and old != tmp.read_bytes():
+                    from datetime import datetime as _dt
+                    hdir = p.parent.parent / ".history" / p.parent.name
+                    hdir.mkdir(parents=True, exist_ok=True)
+                    stamp = _dt.now().strftime("%Y%m%d-%H%M%S")
+                    _hn = f".{history_note}" if history_note else ""     # "<stem>.<stamp>[.note].yaml"
+                    (hdir / f"{p.stem}.{stamp}{_hn}.yaml").write_bytes(old)
+                    snaps = sorted(hdir.glob(f"{p.stem}.*.yaml"))
+                    for s in snaps[:-30]:
+                        s.unlink()
+        except Exception:   # noqa: BLE001
+            log.exception("catalog history snapshot failed (save proceeds)")
+        _replace_with_retry(tmp, p)
     _take_refresh(p)
 
 
@@ -8073,7 +8085,9 @@ def patch_die_geometry(die: str, req: DieGeometryPatch, dry_run: bool = False,
             has_cog = _cg.block_of(c) is not None
         except Exception:                                   # noqa: BLE001
             has_cog = False
+        from motor_ai_sim import config_as_built as _cab_r
         per_cfg[name] = {"build_sig_before": _build_sig(d, c), "build_sig_after": _build_sig(d2, c),
+                         "resolved_before": _cab_r.resolved_build_sig(d, c, die, name), "resolved_after": _cab_r.resolved_build_sig(d2, c, die, name),
                          "stale_duties": stale if changed else [], "cogging_stale": bool(has_cog and changed),
                          "validation": errs_new,
                          "outcome": "refused" if errs_new and not req.allow_config_misfit else ("warning" if errs_new else "ok")}
@@ -8097,7 +8111,7 @@ def patch_die_geometry(die: str, req: DieGeometryPatch, dry_run: bool = False,
         raise HTTPException(503, detail={"code": "as_built_unavailable",
                                          "message": f"the as-built store cannot be read ({exc}); the die sheet is not changed"})
     _alters = sorted(n for n in _built for k, v in per_cfg.items()
-                     if _cab._same(k, n) and v["build_sig_before"] != v["build_sig_after"])
+                     if _cab._same(k, n) and v["resolved_before"] != v["resolved_after"])
     if _alters:
         if not dry:
             raise HTTPException(409, detail={"code": _cab.CODE_SHEET, "configs": _alters, "die": die,

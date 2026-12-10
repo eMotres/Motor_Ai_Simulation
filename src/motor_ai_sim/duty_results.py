@@ -2199,6 +2199,8 @@ def note_coupled(out: Dict[str, Any], *, alt_carrier: bool = False) -> bool:
     # limit state - the search is mirrored there as before; with a point result in place only the S1 / S2 blocks (a
     # rating, a time) are grafted onto it, never the temperatures.
     ok = record(*ctx, "coupled_limit", e)
+    if not ok:
+        return False                                        # a refused record (as built, take rule) changes NOTHING in the ledger, grafts included
     cur = (get(ctx[0], ctx[1]).get(ctx[2]) or {}).get("coupled")
     if cur is None or is_limit_search(cur):
         return record(*ctx, "coupled", e) and ok
@@ -2211,6 +2213,8 @@ def _graft_limit_blocks(ctx: Tuple[str, str, str], limit_entry: Dict[str, Any]) 
         from motor_ai_sim import run_recording as _rr
         if _rr.suppressed():
             return False
+        if _as_built_refuses(ctx[0], ctx[1]) or _take_refuses(ctx[0], ctx[1]):
+            return False                                    # the graft is a ledger write like any other (review of #1151, P1-3)
         blocks = {k: limit_entry[k] for k in ("continuous_rating", "time_to_limit")
                   if isinstance(limit_entry.get(k), dict) and limit_entry[k]}
         if not blocks:

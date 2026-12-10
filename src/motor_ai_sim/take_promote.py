@@ -432,7 +432,8 @@ def _as_built_problems(take: dict, cl: dict, res: List[dict], runs: List[Tuple[s
         try:
             old_die, new_die = (_load(sd / "die.yaml") or {}), (_load(layer / "die.yaml") or {})
             moved = [c for c in built if (sd / ("%s.yaml" % c)).is_file()
-                     and _fam._build_sig(old_die, _load(sd / ("%s.yaml" % c)) or {}) != _fam._build_sig(new_die, _load(sd / ("%s.yaml" % c)) or {})]
+                     and _cab.resolved_build_sig(old_die, _load(sd / ("%s.yaml" % c)) or {}, die, c)
+                     != _cab.resolved_build_sig(new_die, _load(sd / ("%s.yaml" % c)) or {}, die, c)]
         except Exception:                                   # noqa: BLE001 - cannot tell: refuse
             moved = list(built)
         if moved:
@@ -507,7 +508,8 @@ def promote(take: dict, by: str, *, live_ok: bool, dry_run: bool = False) -> dic
             except _cm.MoveBlocked as exc:
                 return {"ok": False, "dry_run": True, "problems": [{"code": "rename_refused", "message": str(exc)}], **summary}
         return {"ok": True, "dry_run": True, "problems": [], **summary}
-    with _promote_lock():
+    from motor_ai_sim import config_as_built as _cab
+    with _promote_lock(), _cab.lock():                        # + the as-built lock the marking route takes: a mark cannot slip between the check and the commit
         again = plan(take)                                    # the checks again under the lock: nobody else promoted meanwhile
         if again["problems"]:
             code, msg, extra = again["problems"][0]

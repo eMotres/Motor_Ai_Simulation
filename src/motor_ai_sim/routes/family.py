@@ -4016,9 +4016,11 @@ def _config_build_check(src_dir: Path, dst_dir: Path, cfg_doc: dict) -> Dict[str
     duties whose saved build differs from what loading them on the target would build."""
     sd = _load_yaml(src_dir / "die.yaml", "die")
     td = _load_yaml(dst_dir / "die.yaml", "die")
-    ov = {k: v for k, v in (cfg_doc.get("geometry_overrides") or {}).items() if v is not None}
-    src_eff = dict(sd.get("geometry") or {}, **ov)
-    dst_eff = dict(td.get("geometry") or {}, **ov)
+    # the overrides are a PATCH over each die (a null override says nothing; an off of a key whose off is stored ABSENT turns the die's key off)
+    from motor_ai_sim.geometry.motor_geometry import merge_machine
+    ov = dict(cfg_doc.get("geometry_overrides") or {})
+    src_eff = merge_machine(sd.get("geometry") or {}, ov, whole=False, keep_none=False, reset=None)
+    dst_eff = merge_machine(td.get("geometry") or {}, ov, whole=False, keep_none=False, reset=None)
     stale = {}
     for d in (cfg_doc.get("duties") or []):
         if isinstance(d, dict) and d.get("name"):
@@ -6571,9 +6573,10 @@ def duty_geometry_diff(die_doc: dict, cfg_doc: dict,
     saved = duty_saved_geometry(duty)
     if not saved:
         return []
-    live = dict((die_doc or {}).get("geometry") or {})
-    live.update({k: v for k, v in ((cfg_doc or {}).get("geometry_overrides") or {}).items()
-                 if v is not None})
+    # the overrides are a PATCH over the die (a null says nothing; an off of a canonicalised key turns the die's key off)
+    from motor_ai_sim.geometry.motor_geometry import merge_machine
+    live = merge_machine((die_doc or {}).get("geometry") or {}, (cfg_doc or {}).get("geometry_overrides") or {},
+                         whole=False, keep_none=False, reset=None)
     die_keys = set((die_doc or {}).get("geometry") or {}) - set(FREE_GEO_KEYS)
     out: List[Dict[str, Any]] = []
     for k in sorted(set(saved) & set(live)):
@@ -7650,8 +7653,9 @@ def _config_coil_view(die: str, cfg: str, die_doc: dict, c: dict) -> Dict[str, A
         from motor_ai_sim.masses import cad_coil_dimensions
         from motor_ai_sim.modules.motor_mass import _default_config_doc
         from motor_ai_sim.simulation.geometry_2d import merge_geo_override, params_from_config
-        geo = dict(die_geo)
-        geo.update({k: v for k, v in (c.get("geometry_overrides") or {}).items() if v is not None})
+        from motor_ai_sim.geometry.motor_geometry import merge_machine
+        # the overrides are a PATCH over the die (a null says nothing; an off of a canonicalised key turns the die's key off)
+        geo = merge_machine(die_geo, c.get("geometry_overrides") or {}, whole=False, keep_none=False, reset=None)
         p = params_from_config(geo_override=geo)
         g = merge_geo_override(dict(_default_config_doc().get("geometry") or {}), geo, whole=True)   # a stored machine (die + overrides)
         # the same scope the catalog mass uses (modules.motor_mass): THIS configuration's file
@@ -8627,7 +8631,9 @@ def geometry_lock_check(update: dict) -> Optional[dict]:
     die_geo = d.get("geometry") or {}
     ov = c.get("geometry_overrides") or {}
     from motor_ai_sim.geometry.motor_geometry import is_compared_geometry_input
-    _canon_geo = {**die_geo, **{k: v for k, v in ov.items() if v is not None}}
+    from motor_ai_sim.geometry.motor_geometry import merge_machine
+    # the overrides are a PATCH over the die (a null says nothing; an off of a canonicalised key turns the die's key off)
+    _canon_geo = merge_machine(die_geo, ov, whole=False, keep_none=False, reset=None)
     _after = {**_canon_geo, **update}
     bad = []
     for k, v in update.items():
@@ -8922,11 +8928,14 @@ def payload(die: str, cfg: str, duty: Optional[str] = None,
     _require_die_access(die, authorization, cfg)
     d = _load_yaml(_die_file(die), "die")
     c = _load_yaml(_cfg_file(die, cfg), "configuration")
-    geo = dict(d.get("geometry") or {})
     # A null override is an override that says nothing — the die's value stands
-    # (older saves wrote `wire_parallel: null` for "not set").
-    geo.update({k: v for k, v in (c.get("geometry_overrides") or {}).items()
-                if v is not None})
+    # (older saves wrote `wire_parallel: null` for "not set").  The overrides are a
+    # PATCH over the die (``merge_machine``, never whole): an off of a key whose off
+    # is stored ABSENT (registry ``canonicalise_off``, stored as null) turns the
+    # die's key off.
+    from motor_ai_sim.geometry.motor_geometry import merge_machine as _merge_machine
+    geo = _merge_machine(d.get("geometry") or {}, c.get("geometry_overrides") or {},
+                         whole=False, keep_none=False, reset=None)
     # A key the die never carried is a key the frontend's PUT leaves at the
     # PREVIOUS machine's value — PUT /api/geometry merges over what is loaded.
     # Eleven of thirteen dies predate `sleeve_thickness`, so loading any of

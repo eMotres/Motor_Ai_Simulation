@@ -161,8 +161,10 @@ def resolve_end3d(die_doc: Dict[str, Any], cfg_doc: Dict[str, Any]) -> Optional[
     ``routes.simulation._end3d_lookup``, which also adds the measured k_T).  None when there is no passport."""
     from motor_ai_sim.routes import family
     from motor_ai_sim.routes.simulation import _end3d_lookup, _geometry_fingerprint
-    geo = dict((die_doc or {}).get("geometry") or {})
-    geo.update({k: v for k, v in ((cfg_doc or {}).get("geometry_overrides") or {}).items() if v is not None})
+    from motor_ai_sim.geometry.motor_geometry import merge_machine
+    # the overrides are a PATCH over the die (a null says nothing; an off of a canonicalised key turns the die's key off)
+    geo = merge_machine((die_doc or {}).get("geometry") or {}, (cfg_doc or {}).get("geometry_overrides") or {},
+                        whole=False, keep_none=False, reset=None)
     for k, v in family._ABSENT_MEANS.items():
         if geo.get(k) is None:
             geo[k] = v

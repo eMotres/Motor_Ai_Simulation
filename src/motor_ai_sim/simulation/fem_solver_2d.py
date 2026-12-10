@@ -3158,6 +3158,19 @@ def _seed_from_previous() -> bool:
     return _os_sb.environ.get("SB_SEED_FROM_PREVIOUS") == "1"
 
 
+
+def _end_winding_coil_note(geo, pinned) -> "dict | None":
+    """``{"source", "die", "config", "config_keys", "context_mismatch"}`` of the coil the AUTO end-winding factor was billed at, ``None``
+    when k_end was given (> 0) or cannot be told.  Never raises."""
+    try:
+        if pinned and float(pinned) > 0.0:
+            return None
+        from motor_ai_sim.coil_build import coil_parameters
+        c = coil_parameters(geo)
+        return {k: c.get(k, [] if k == "context_mismatch" else None) for k in ("source", "die", "config", "config_keys", "context_mismatch")}
+    except Exception:                                   # noqa: BLE001 - a note never fails a solve
+        return None
+
 def _geo_fingerprint(geo: dict) -> str:
     """A short, stable hash of the MERGED geometry a run solved.
 
@@ -15729,6 +15742,9 @@ def _fem_transient_sliding_band_once(
         "picard_fallback_frames": list(_pic_fallback),
         "coil_temp_C": float(coil_temp_c),
         "end_winding_factor": float(_k_end_used),
+        # which coil the auto k_end was billed at (a pinned end_winding_factor > 0 is not auto: None) - the configuration whose coil edits
+        # applied, or why none did (a loaded context that is another machine)
+        "end_winding_coil": _end_winding_coil_note(geo, end_winding_factor),
         # Drive mode: "current" (imposed sinusoidal I) or "voltage" (imposed
         # sinusoidal V — the currents above are the machine's own response).
         "drive": _drv_name,

@@ -90,6 +90,7 @@ _scope: "contextvars.ContextVar[Optional[Dict[str, str]]]" = contextvars.Context
 def clear_cache() -> None:
     _ctx_cache.clear()
     _ovr_cache.clear()
+    _geo_cache.clear()
 
 
 @contextlib.contextmanager
@@ -171,6 +172,60 @@ def _config_blocks(die: str, config: str) -> Dict[str, dict]:
         out = empty
     _ovr_cache[key] = (now, out)
     return out
+
+
+#: the geometry a coil is built from: ``coil_rule``'s inputs (the template's own Params) - a configuration's coil / lead edits are
+#: edits OF THAT machine, so they are applied only to a geometry that agrees with it on these
+_COIL_INPUT_KEYS = ("tooth_width", "insulation_thickness", "wire_spacing_x", "motor_length", "stator_diameter")
+_geo_cache: Dict[Tuple[str, str], Tuple[float, Dict[str, Any]]] = {}
+
+
+def _machine_inputs(die: str, config: str) -> Dict[str, Any]:
+    """The coil-relevant geometry of the stored machine ``die`` / ``config`` (die sheet + the configuration's overrides, nulls say
+    nothing); ``{}`` when it cannot be read."""
+    key = (die, config)
+    now = time.monotonic()
+    hit = _geo_cache.get(key)
+    if hit is not None and now - hit[0] < _CTX_TTL_S:
+        return hit[1]
+    out: Dict[str, Any] = {}
+    try:
+        from motor_ai_sim.routes.family import _die_file, _load_yaml, config_doc
+        geo = dict((_load_yaml(_die_file(die), "die").get("geometry")) or {})
+        geo.update({k: v for k, v in ((config_doc(die, config) or {}).get("geometry_overrides") or {}).items() if v is not None})
+        out = {k: geo[k] for k in (*_COIL_INPUT_KEYS, *COIL_KEYS) if geo.get(k) is not None}
+    except Exception:                                   # noqa: BLE001 - an unreadable store means "cannot tell": the edits apply as before
+        out = {}
+    _geo_cache[key] = (now, out)
+    return out
+
+
+def _foreign_inputs(geo: Optional[Mapping[str, Any]], die: str, config: str) -> list:
+    """Coil inputs on which the geometry being billed differs from the stored machine ``die`` / ``config`` (names, sorted); ``[]`` when
+    they agree or either side cannot be read.  A key the billed geometry lacks reads as the template default (``_BASE_INPUTS``)."""
+    if not geo or not die or not config:
+        return []
+    mine = _machine_inputs(die, config)
+    if not mine:
+        return []
+    bad = []
+    for k in (*_COIL_INPUT_KEYS, *COIL_KEYS):
+        a = (geo or {}).get(k)
+        b = mine.get(k)
+        if a is None:
+            a = _BASE_INPUTS.get(k)
+        if b is None:
+            b = _BASE_INPUTS.get(k)
+        try:
+            if a is None or b is None:
+                if (a is None) != (b is None) and k in COIL_KEYS:
+                    bad.append(k)
+                continue
+            if abs(float(a) - float(b)) > 1e-6 * max(1.0, abs(float(b))):
+                bad.append(k)
+        except (TypeError, ValueError):
+            continue
+    return sorted(bad)
 
 
 def config_cad_overrides(die: str, config: str) -> dict:
@@ -302,14 +357,25 @@ def coil_parameters(geo: Optional[Mapping[str, Any]], die: Optional[str] = None,
 
     ``die`` / ``config`` (default: the caller's machine, :func:`context_machine`) select that configuration's ``cad_overrides``
     (lead edits) and ``coil_overrides`` (bend radius, straight overhang); a block passed explicitly wins.  Never raises."""
+    foreign: list = []
     if die is None:
         ctx = context_machine()
         die, config = ctx.get("die"), (config or ctx.get("config"))
+        # The loaded context is the machine the workspace has open, not necessarily the one being billed (a request with its own
+        # ``geo=`` for another machine: 2026-12-10, k_end 1.6025 against 1.6203 for the same geometry in two workspaces).  Its coil / lead
+        # edits belong to THAT machine: they apply only to a geometry that agrees with it on the coil's inputs.
+        scoped = _scope.get()
+        if not (scoped and scoped.get("blocks") is not None):
+            foreign = _foreign_inputs(geo, str(die or ""), str(config or ""))
     die = str(die or "")
     config = str(config or "")
-    if cad_overrides is None:
-        cad_overrides = config_cad_overrides(die, config)
-    own = clean_coil_overrides(coil_overrides) if coil_overrides is not None else config_coil_overrides(die, config)
+    if foreign:
+        cad_overrides = {} if cad_overrides is None else cad_overrides
+        own = clean_coil_overrides(coil_overrides) if coil_overrides is not None else {}
+    else:
+        if cad_overrides is None:
+            cad_overrides = config_cad_overrides(die, config)
+        own = clean_coil_overrides(coil_overrides) if coil_overrides is not None else config_coil_overrides(die, config)
     try:
         out = coil_rule(geo, cad_overrides)
     except Exception:                                   # noqa: BLE001 - an unreadable cad_overrides block never stops k_end
@@ -327,6 +393,11 @@ def coil_parameters(geo: Optional[Mapping[str, Any]], die: Optional[str] = None,
     if cfg_keys:
         out["source"] = "configuration '%s' sets %s; %s" % (
             config, ", ".join("%s = %g mm" % (k, own[k]) for k in cfg_keys), out["source"])
-    out["die"] = die or None
-    out["config"] = config or None
+    if foreign:
+        out["source"] = "the loaded configuration '%s' is another machine (differs in %s): its coil and lead edits are not applied; %s" % (
+            config, ", ".join(foreign), out["source"])
+    if foreign:
+        out["context_mismatch"] = foreign             # only when there is one: the answer of every other call keeps its shape
+    out["die"] = (die or None) if not foreign else None
+    out["config"] = (config or None) if not foreign else None
     return out

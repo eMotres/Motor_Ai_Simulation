@@ -257,3 +257,52 @@ def test_the_fusion_import_without_a_loaded_configuration_says_so(dies, monkeypa
     assert out["coil"]["applied"] == {} and "no configuration is loaded" in out["coil"]["not_applied"]
     for name in (MOTOR, GEN1, GEN2):
         assert _yaml(dies / DIE / f"{name}.yaml").get("coil_overrides") in (None, {"wire_beng_r": 2.0, "coil_straight_extra": 6.0})
+
+
+# ── the loaded context is not the machine being billed (2026-12-10: k_end 1.6025 vs 1.6203 for one geometry in two workspaces) ──
+def _ctx(monkeypatch, die, config):
+    monkeypatch.setattr(coil_build, "context_machine", lambda: {"die": die, "config": config} if die else {})
+    coil_build.clear_cache()
+
+
+def test_the_same_geometry_gives_the_same_k_end_in_any_workspace(dies, monkeypatch):
+    other = dict(GEO, wire_beng_r=4.2, motor_length=150.0, tooth_width=6.0)        # a geometry that is NOT the loaded motor's
+    ks = []
+    for die, cfg in ((DIE, MOTOR), (DIE, GEN1), (None, None)):                       # three workspaces: on the motor, on a sibling, on nothing
+        _ctx(monkeypatch, die, cfg)
+        ks.append(end_winding_factor(P(150), other))
+    assert ks[0] == pytest.approx(ks[1], rel=1e-12) == pytest.approx(ks[2], rel=1e-12)
+    _ctx(monkeypatch, DIE, MOTOR)
+    c = coil_build.coil_parameters(other)
+    assert c["config_keys"] == [] and c["config"] is None
+    assert c["context_mismatch"] == ["motor_length", "tooth_width"]
+    assert "another machine" in c["source"] and "motor_length" in c["source"]
+
+
+def test_the_loaded_machine_itself_still_gets_its_own_coil(dies, monkeypatch):
+    mine = dict(GEO, wire_beng_r=4.2, motor_length=40.0)                              # = the die sheet + the motor's overrides
+    _ctx(monkeypatch, DIE, MOTOR)
+    c = coil_build.coil_parameters(mine)
+    assert c["config_keys"] == ["wire_beng_r", "coil_straight_extra"] and c["config"] == MOTOR and "context_mismatch" not in c
+    assert end_winding_factor(P(40), mine) == pytest.approx(end_winding_factor(P(40), mine, die=DIE, config=MOTOR), rel=1e-12)
+    # a sibling on the same sheet has no coil edits of its own: the loaded motor's are not applied to it
+    _ctx(monkeypatch, DIE, GEN1)
+    assert coil_build.coil_parameters(mine)["config_keys"] == []
+
+
+def test_a_named_machine_and_a_scope_are_trusted_as_before(dies, monkeypatch):
+    other = dict(GEO, wire_beng_r=4.2, motor_length=150.0)
+    _ctx(monkeypatch, None, None)
+    named = coil_build.coil_parameters(other, die=DIE, config=MOTOR)                  # the caller NAMES the machine: its edits apply
+    assert named["config_keys"] == ["wire_beng_r", "coil_straight_extra"]
+    _ctx(monkeypatch, DIE, MOTOR)                                                    # (inside a scope the context is the scope's machine)
+    with coil_build.machine_scope(DIE, MOTOR, {"coil_overrides": {"wire_beng_r": 2.0}}):
+        assert coil_build.coil_parameters(other)["config_keys"] == ["wire_beng_r"]
+
+
+def test_the_solver_summary_echoes_the_coil_it_billed(dies, monkeypatch):
+    from motor_ai_sim.simulation.fem_solver_2d import _end_winding_coil_note
+    _ctx(monkeypatch, DIE, MOTOR)
+    assert _end_winding_coil_note(dict(GEO, wire_beng_r=4.2, motor_length=150.0), 0.0)["context_mismatch"] == ["motor_length"]
+    assert _end_winding_coil_note(dict(GEO, wire_beng_r=4.2, motor_length=40.0), 0.0)["config"] == MOTOR
+    assert _end_winding_coil_note(GEO, 1.6) is None                                    # a pinned k_end has no coil source

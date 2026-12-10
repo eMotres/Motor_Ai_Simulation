@@ -48,7 +48,9 @@ class SkfemMesh2D:
             from motor_ai_sim.cadquery_geometry import CadQueryMotor
             geo = dict(get_config()["geometry"])
             if params:
-                geo.update(params)
+                # merge_machine: the optional keys as the solver's merge resolves them (a whole lamination silent on the notch flag is notched)
+                from motor_ai_sim.geometry.motor_geometry import merge_machine
+                geo = merge_machine(geo, params, keep_none=True, reset=None)
             motor = CadQueryMotor(); motor.set_parameters(geo)
             polys = motor.get_2d_polygons(rotor_angle_deg)
             source = "config"

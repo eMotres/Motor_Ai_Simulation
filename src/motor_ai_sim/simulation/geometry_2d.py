@@ -210,7 +210,7 @@ def geometry_fingerprint_v2(geo, materials=None, winding=None) -> str:
                              default=str).encode()).hexdigest()[:16]
 
 
-def merge_geo_override(base: dict, override) -> dict:
+def merge_geo_override(base: dict, override, *, whole=None, reset="auto") -> dict:
     """Merge a per-request geometry override into the base geometry so that the
     slot/pole COUNTS always describe the motor the CAD actually meshes.
 
@@ -249,17 +249,25 @@ def merge_geo_override(base: dict, override) -> dict:
     Only keys already present are refreshed: the merge's job is to make the dict
     describe one motor, not to grow fields its consumers never asked for (a bare
     fixture stays bare).
+
+    Which OPTIONAL keys survive is decided by ``geometry.motor_geometry.merge_machine``
+    (the one place; ``keep_none=True``: a None value in ``override`` replaces, as
+    ``g.update`` always did).  ``whole``: None = infer (the notch flag keeps its
+    six-field rule: a whole-lamination override silent on the OD notches IS notched);
+    True = the caller KNOWS ``override`` is a whole stored machine (die + overrides, a
+    stored preset): the base's optional keys the override is silent on are dropped
+    too (``reset``); False = a partial edit (a sweep candidate), nothing is reset.
+    ``reset``: the ``merge_machine`` reset mode; "auto" = 'load' when ``whole`` is
+    True, else None (no registry key: what this merge has always done for an
+    inferred override, so a ``geo=`` whole override over the live machine keeps
+    today's output byte for byte).
     """
-    from motor_ai_sim.geometry.motor_geometry import (derived_geometry,
-                                                      merge_outer_notches)
+    from motor_ai_sim.geometry.motor_geometry import derived_geometry, merge_machine
 
     base = base or {}
-    g = dict(base)
-    if override:
-        g.update({k: v for k, v in override.items()})
-        # a whole-lamination override silent on the OD notches IS notched — the
-        # base machine's `stator_outer_notches: false` must not survive onto it
-        merge_outer_notches(g, override)
+    if reset == "auto":
+        reset = "load" if whole is True else None
+    g = merge_machine(base, override, whole=whole, keep_none=True, reset=reset) if override else dict(base)
 
     def _seg_product(d: dict, per_key: str):
         s = d.get("num_seg")

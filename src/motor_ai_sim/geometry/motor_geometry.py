@@ -156,22 +156,16 @@ def merge_outer_notches(merged: Dict[str, Any],
     return merged
 
 
-#: Optional keys that `/payload` does NOT fill (absent = the builder's own rule), so a catalogue machine that does not name them reaches a load as a dict that is
-#: silent on them: ``wire_bore_margin`` (absent = the liner-thickness rule).  A whole-machine load silent on one of them is a machine WITHOUT it - the previous
-#: machine's value must not survive (``CadQueryMotor._map_api_to_cadquery`` already applies the same rule to the builder's input).
-WHOLE_LOAD_ABSENT_KEYS = ("wire_bore_margin",)
+# ``WHOLE_LOAD_ABSENT_KEYS`` / ``WHOLE_PRESET_ABSENT_KEYS`` (the keys a whole machine LOAD / a whole stored PRESET silent on them drops) are defined below
+# the registry, derived from its ``reset_on_whole_load`` / ``reset_on_whole_preset`` flags.
 
 
-#: A stored PRESET (a seed preset, a preset saved before 2026-11-15, a classic-catalogue motor) is a whole machine that is silent on every optional key it predates: it
-#: also drops the keys `/payload` would have filled with their defaults (absent = the builder's own default, so dropping is the same machine, bit for bit).
-WHOLE_PRESET_ABSENT_KEYS = WHOLE_LOAD_ABSENT_KEYS + ("magnet_flat", "magnet_pocket_clearance", "wire_omit", "k_end_by_turns")
-
-
-def merge_whole_load_absent(merged: Dict[str, Any], override: Optional[Dict[str, Any]], keys: tuple = WHOLE_LOAD_ABSENT_KEYS,
+def merge_whole_load_absent(merged: Dict[str, Any], override: Optional[Dict[str, Any]], keys: Optional[tuple] = None,
                             force: bool = False) -> Dict[str, Any]:
-    """After ``merged = {**base, **override}``: a whole-lamination override silent on one of ``keys`` drops the base's value.  In place; returns ``merged``.
-    ``force``: the caller KNOWS it is a whole machine (the explicit ``/load`` route, the sandbox builders, which are fed a full ``/payload``); a sparse die that
-    omits ``tooth2_width`` / ``cut_width`` is still a whole load, and the six-field completeness guess is not asked."""
+    """After ``merged = {**base, **override}``: a whole-lamination override silent on one of ``keys`` (None = ``WHOLE_LOAD_ABSENT_KEYS``) drops the base's
+    value.  In place; returns ``merged``.  ``force``: the caller KNOWS it is a whole machine (a sparse die that omits ``tooth2_width`` / ``cut_width`` is still a whole load;
+    the six-field completeness guess is not asked).  No caller in ``src`` uses it since identity step 2 (``merge_machine`` decides); kept for scripts and tests."""
+    keys = WHOLE_LOAD_ABSENT_KEYS if keys is None else keys
     if override is not None and (force or (override and describes_whole_lamination(override))):
         for k in keys:
             if k not in override:
@@ -223,7 +217,8 @@ class OptionalKey:
     * ``absent``: what an ABSENT key means, in the reader's terms (``read({}) == absent``).
     * ``read``: the pure reader, exactly what the builder reads (``read(geo) -> value``).
     * ``reset_on_whole_load``: a whole-machine patch silent on the key drops the base's value (``merge_machine``).
-    * ``reset_on_whole_preset``: the same for a whole stored PRESET (``WHOLE_PRESET_ABSENT_KEYS``; not applied by ``merge_machine``).
+    * ``reset_on_whole_preset``: the same for a whole stored PRESET (``WHOLE_PRESET_ABSENT_KEYS``; ``merge_machine(reset='preset')``).
+    * ``reset_on_whole_builder``: the same for the CAD builder's input (``CadQueryMotor._map_api_to_cadquery``; ``merge_machine(reset='builder')``).
     * ``canonicalise_off``: the canonical stored form of "off" is ABSENT (an explicit off is dropped, a numeric string becomes its
       number).  MUST stay False for every key that existed before the registry: stored dies carry explicit defaults
       (``magnet_flat: 0.0``) and the legacy fingerprint and sheet ids include them.  Only a NEW key may set it."""
@@ -233,6 +228,7 @@ class OptionalKey:
     read: Callable[[Optional[Dict[str, Any]]], Any]
     reset_on_whole_load: bool = False
     reset_on_whole_preset: bool = False
+    reset_on_whole_builder: bool = False
     canonicalise_off: bool = False
 
     def is_off(self, geo: Optional[Dict[str, Any]]) -> bool:
@@ -313,18 +309,38 @@ def _read_k_end_by_turns(g: Optional[Dict[str, Any]]) -> bool:
         return False
 
 
-#: THE registry.  Order is not significant.
+#: THE registry.  Order is not significant for a merge; ``registry_keys('die')`` is the order of ``routes.family.OPTIONAL_DIE_KEYS``
+#: (difference lines are listed in it), so the four die keys stay in this order.
 OPTIONAL_KEYS = (
-    OptionalKey("wire_bore_margin", "die", None, _read_wire_bore_margin,
-                reset_on_whole_load=True, reset_on_whole_preset=True),
-    OptionalKey("magnet_flat", "die", False, _read_magnet_flat, reset_on_whole_preset=True),
-    OptionalKey("magnet_pocket_clearance", "die", 0.0, _read_pocket_clearance, reset_on_whole_preset=True),
+    OptionalKey("magnet_flat", "die", False, _read_magnet_flat, reset_on_whole_preset=True, reset_on_whole_builder=True),
+    OptionalKey("magnet_pocket_clearance", "die", 0.0, _read_pocket_clearance, reset_on_whole_preset=True, reset_on_whole_builder=True),
     OptionalKey("sleeve_thickness", "die", 0.0, _read_sleeve_thickness),
-    OptionalKey("wire_omit", "config", 0, _read_wire_omit, reset_on_whole_preset=True),
-    OptionalKey("k_end_by_turns", "config", False, _read_k_end_by_turns, reset_on_whole_preset=True),
+    OptionalKey("wire_bore_margin", "die", None, _read_wire_bore_margin,
+                reset_on_whole_load=True, reset_on_whole_preset=True, reset_on_whole_builder=True),
+    OptionalKey("wire_omit", "config", 0, _read_wire_omit, reset_on_whole_preset=True, reset_on_whole_builder=True),
+    OptionalKey("k_end_by_turns", "config", False, _read_k_end_by_turns, reset_on_whole_preset=True, reset_on_whole_builder=True),
     # absent = ON, stored only as False (canonical_outer_notches); its whole-load rule is the six-field one of merge_outer_notches
     OptionalKey(STATOR_OUTER_NOTCHES, "flag", True, stator_outer_notches),
 )
+
+#: The registry flag each ``merge_machine(reset=...)`` mode reads (None = no registry key is reset; the notch rule still applies).
+_RESET_FLAGS = {"load": "reset_on_whole_load", "preset": "reset_on_whole_preset", "builder": "reset_on_whole_builder", None: None}
+
+# The two legacy names, now DERIVED from the registry flags (one source; same members and order as before).
+#: A whole-machine LOAD silent on one of these drops the previous machine's value: ``wire_bore_margin`` (absent = the liner-thickness rule; `/payload` does
+#: not fill it).
+WHOLE_LOAD_ABSENT_KEYS = tuple(e.name for e in OPTIONAL_KEYS if e.reset_on_whole_load)
+#: A stored PRESET (a seed preset, a preset saved before 2026-11-15, a classic-catalogue motor) is a whole machine silent on every optional key it predates: it
+#: also drops the keys `/payload` would have filled with their defaults (absent = the builder's own default, so dropping is the same machine, bit for bit).
+WHOLE_PRESET_ABSENT_KEYS = tuple(e.name for e in OPTIONAL_KEYS if e.reset_on_whole_preset)
+
+
+def reset_keys(reset: Optional[str] = "load") -> tuple:
+    """The registry keys a whole patch silent on them drops, for one ``merge_machine`` ``reset`` mode."""
+    if reset not in _RESET_FLAGS:
+        raise ValueError(f"unknown merge reset mode {reset!r}; one of {sorted(k for k in _RESET_FLAGS if k)} or None")
+    flag = _RESET_FLAGS[reset]
+    return tuple(e.name for e in OPTIONAL_KEYS if flag and getattr(e, flag))
 
 
 def _entry(key: str) -> OptionalKey:
@@ -365,16 +381,23 @@ def identity_view(geo: Optional[Dict[str, Any]]) -> Dict[str, Any]:
 
 
 def merge_machine(base: Optional[Dict[str, Any]], patch: Optional[Dict[str, Any]], *,
-                  whole: Optional[bool] = None, keep_none: bool = False) -> Dict[str, Any]:
+                  whole: Optional[bool] = None, keep_none: bool = False, reset: Optional[str] = "load",
+                  null_names_notch: Optional[bool] = None) -> Dict[str, Any]:
     """The machine that results when ``patch`` is applied over ``base`` (a NEW dict; the inputs are not mutated).
 
     * ``keep_none=False``: a None value in ``patch`` says nothing (the base value stands) and counts as absent below.
       ``keep_none=True``: ``g.update(patch)`` as ``simulation.geometry_2d.merge_geo_override`` does (a None value replaces).
-    * ``whole``: True = the caller knows ``patch`` is a whole machine; False = never; None = ``describes_whole_machine(patch)``.
-      For a whole patch, every registry key with ``reset_on_whole_load`` that the patch is silent on is DROPPED (the base's
+    * ``whole``: True = the caller knows ``patch`` is a whole machine; False = never (a partial edit: the base's optional keys survive); None = the
+      legacy rule, ``describes_whole_lamination(patch)`` (the six stator fields) or ``describes_whole_machine(patch)``.
+      For a whole patch, every registry key of the ``reset`` mode that the patch is silent on is DROPPED (the base's
       value must not survive onto another machine).
+    * ``reset``: which keys a whole patch resets - ``'load'`` (default: ``reset_on_whole_load``, a machine load), ``'preset'``
+      (``reset_on_whole_preset``, a stored preset), ``'builder'`` (``reset_on_whole_builder``, the CAD builder's input) or None
+      (no registry key; the per-request ``geo=`` merge ``merge_geo_override`` uses it unless its caller says ``whole=True``).
     * The notch flag keeps its existing rule (``merge_outer_notches``: six-field inference when ``whole`` is None, forced
-      when True, never when False).
+      when True, never when False).  ``null_names_notch``: whether an explicit ``stator_outer_notches: None`` in the patch NAMES the flag (the base's
+      flag then survives: the CAD mapper, ``merge_geo_override``, the preset writer hand the RAW patch to the rule) or says nothing (the flag is
+      dropped by a whole lamination: ``update_current_geometry`` and the PUT writer hand it the None-filtered patch).  Default = ``keep_none``.
     * An entry with ``canonicalise_off``: an explicit off in the patch (None included) turns the key off.
     * ``canonical_optional`` at the end (the identity for every pre-registry key).
 
@@ -383,18 +406,24 @@ def merge_machine(base: Optional[Dict[str, Any]], patch: Optional[Dict[str, Any]
     raw = dict(patch or {})
     eff = raw if keep_none else {k: v for k, v in raw.items() if v is not None}
     merged = {**base, **eff}
-    if not raw:
+    if not raw and whole is not True:
         return canonical_optional(merged)
-    is_whole = describes_whole_machine(raw) if whole is None else bool(whole)
+    # (an EMPTY patch the caller calls whole still resets the reset keys, as ``merge_whole_load_absent(force=True)`` did; the notch needs a non-empty one)
+    # ``whole=None`` (the caller does not say) keeps the rule every merge had before the registry: a patch that states the whole LAMINATION (the six
+    # stator fields) or all of ``WHOLE_MACHINE_KEYS`` is a whole machine.  The stricter 18-key reading ("a six-field stator patch is a partial edit and
+    # inherits the previous machine's optional keys", finding F12) is held until the callers that know they edit PARTIALLY say ``whole=False``
+    # (review of #1144: a catalogue load of a stored machine with 15 of the 18 inputs goes through the plain PUT and must not inherit the previous motor's keys).
+    is_whole = (describes_whole_machine(raw) or describes_whole_lamination(raw)) if whole is None else bool(whole)
+    resets = reset_keys(reset)
     for e in OPTIONAL_KEYS:
         if e.name == STATOR_OUTER_NOTCHES:
             continue
-        if e.reset_on_whole_load and is_whole and e.name not in eff:
+        if e.name in resets and is_whole and e.name not in eff:
             merged.pop(e.name, None)
         if e.canonicalise_off and e.name in raw and e.is_off(raw):
             merged.pop(e.name, None)
     if whole is not False:
-        merge_outer_notches(merged, eff, force=(whole is True))
+        merge_outer_notches(merged, raw if (keep_none if null_names_notch is None else null_names_notch) else eff, force=(whole is True))
     return canonical_optional(merged)
 
 

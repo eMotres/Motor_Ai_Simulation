@@ -386,7 +386,7 @@ def _passport_copper_mass(card: Optional[dict], passport: dict) -> Optional[floa
                 return None
             set_request_materials({"assignment": assigned, "materials": own_materials, "parts": own_parts})
             p = params_from_config(geo_override=geo)
-            g = merge_geo_override(dict(cfg_doc.get("geometry") or {}), geo)
+            g = merge_geo_override(dict(cfg_doc.get("geometry") or {}), geo, whole=True)   # a stored machine (die + overrides)
             k_end = 1.0 / (1.0 - e)
             mass = compute_masses(p, g, k_end=k_end, materials=assigned)
         finally:

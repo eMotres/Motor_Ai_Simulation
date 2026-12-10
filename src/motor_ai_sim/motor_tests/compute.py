@@ -131,12 +131,10 @@ def _config_doc(pay: Dict[str, Any], point: Dict[str, Any], ref: Optional[Dict[s
     src = Path(str(_wsm.config_file()))
     tpl = yaml.safe_load(src.read_text(encoding="utf-8")) if src.is_file() else {}
     tpl = tpl if isinstance(tpl, dict) else {}
-    geo = dict(tpl.get("geometry") or {})
-    geo.update(pay.get("geometry") or {})
-    # the template is the USER's live machine: what the catalogue payload does not name (notches off, a bore margin) must not leak into the test point
-    from motor_ai_sim.geometry.motor_geometry import canonical_outer_notches, merge_outer_notches, merge_whole_load_absent
-    merge_outer_notches(geo, pay.get("geometry") or {}, force=True)          # a catalogue /payload is a whole machine whatever fields a sparse die carries
-    merge_whole_load_absent(geo, pay.get("geometry") or {}, force=True)
+    # the template is the USER's live machine: what the catalogue payload (a WHOLE stored machine) does not name (notches off, a bore margin) must not
+    # leak into the test point (``merge_machine``, whole=True; a None value replaces, as the plain update always did)
+    from motor_ai_sim.geometry.motor_geometry import canonical_outer_notches, merge_machine
+    geo = merge_machine(dict(tpl.get("geometry") or {}), pay.get("geometry") or {}, whole=True, keep_none=True, reset="load")
     canonical_outer_notches(geo)
     wind = dict(tpl.get("winding") or {})
     wind.update(pay.get("winding") or {})

@@ -216,7 +216,12 @@ def run_one(overrides: Dict[str, float], current_a: float, steps: int,
     from motor_ai_sim.config import get_config
 
     cfg = get_config()
-    geo = {**dict(cfg.get("geometry", {})), **overrides}
+    # The candidate over the loaded machine through ``merge_geo_override`` (derived fields recomputed from the merged primaries, the optional keys
+    # by ``merge_machine``), not a plain dict merge: the checks below must judge the machine the solver builds, and the solver merges the SAME
+    # candidate (it travels as ``geo=``, below) with ``merge_geo_override`` and its default inference.  So the default here too: a candidate
+    # inherits every registry key (the bore margin, a flat magnet, ...); the notch flag keeps its six-field rule on both sides.
+    from motor_ai_sim.simulation.geometry_2d import merge_geo_override as _mgo_cand
+    geo = _mgo_cand(dict(cfg.get("geometry", {})), dict(overrides or {}))
 
     # Geometry feasibility (winding fits the slot, …).  This used to CLAMP the
     # violating knob and solve the bound instead — which meant the caller got a

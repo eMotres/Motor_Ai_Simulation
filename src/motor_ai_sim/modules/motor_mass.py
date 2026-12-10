@@ -166,7 +166,7 @@ def app_motor_mass(die: str, config: str, *, dies_dir: Optional[os.PathLike] = N
         from motor_ai_sim.masses import compute_masses
         from motor_ai_sim.simulation.geometry_2d import merge_geo_override, params_from_config
         p = params_from_config(geo_override=geo)
-        g = merge_geo_override(dict(cfg_doc.get("geometry") or {}), geo)
+        g = merge_geo_override(dict(cfg_doc.get("geometry") or {}), geo, whole=True)   # a stored machine: the live config's optional keys do not survive
         # k_end of THIS configuration's coil (its lead edits and coil_overrides), never the loaded machine's
         with machine_scope(die, config, cy):
             m = compute_masses(p, g, k_end=0.0, materials=assigned)

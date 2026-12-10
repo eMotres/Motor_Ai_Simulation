@@ -201,21 +201,23 @@ def load_machine(body: MachineLoadModel, request: Request = None):
         if err:
             raise HTTPException(status_code=400, detail=err)
     with WINDING_LOCK:
-        result = _update_geometry(upd, request, reconcile_winding=False, whole=True)     # the explicit load KNOWS it is a whole machine: no completeness guess
+        result = _update_geometry(upd, request, reconcile_winding=False, whole=True)   # a whole machine: the live one's optional keys do not survive
         _apply_winding_patch(WindingConfigPatch(**w))
     return result
 
 
 def _update_geometry(update: GeometryUpdateModel, request: Request = None, *,
                      reconcile_winding: bool = True, allow_die_transition: bool = True,
-                     allow_new_die: bool = False, whole: bool = False):
+                     allow_new_die: bool = False, whole: "bool | None" = None):
+    """``whole``: True = the body IS a whole machine (``/load``), None = infer (``merge_machine``)."""
     # ── Input guard 1: the NAME has to be a parameter this server knows ──────
     # An unknown key was accepted twice over and applied zero times: the live
     # geometry object got the attribute, the YAML writer (`if key in
     # geometry_section`) dropped it, and the next restart silently reverted the
     # "saved" edit.  A typo therefore looked like it worked, and the process and
     # the file disagreed in between.  422 with the nearest real name.
-    _submitted_raw = {k: v for k, v in update.model_dump().items() if v is not None}
+    _submitted_all = dict(update.model_dump())                       # None kept: merge_machine reads an explicit off of a canonicalised key
+    _submitted_raw = {k: v for k, v in _submitted_all.items() if v is not None}
     # The machine as it stands BEFORE this save — the die-sync's stranger
     # guard compares against it to tell "an edit of this die's machine" from
     # "a foreign machine landing after a die switch" (see
@@ -240,7 +242,14 @@ def _update_geometry(update: GeometryUpdateModel, request: Request = None, *,
     # same verdict and message a real write would refuse with, instead of
     # only finding out after the write was attempted.  This route still fails
     # FAST, in the same order, on the first non-empty one.
-    _checks = check_geometry_submission(_submitted_raw)
+    # The machine this write RESOLVES to (``merge_machine``, the one rule the live update and the YAML writer below apply): the validator and
+    # the die-transition preview judge THAT machine, not the previous machine's optional keys under the submitted ones (a whole load drops them).
+    from motor_ai_sim.geometry.motor_geometry import merge_machine
+    try:
+        _resolved = merge_machine(get_current_geometry().to_dict(), _submitted_all, whole=whole, reset="load")
+    except Exception:   # noqa: BLE001 - the check then judges the submission over the live object, as before
+        _resolved = None
+    _checks = check_geometry_submission(_submitted_raw, base=_resolved)
     for _err_name in ("unknown geometry field", "geometry parameter out of range",
                       "invalid geometry parameter value"):
         if _err_name in _checks:
@@ -271,7 +280,7 @@ def _update_geometry(update: GeometryUpdateModel, request: Request = None, *,
             from motor_ai_sim.config import get_config as _gc_pre
             from motor_ai_sim.geometry.motor_geometry import refresh_derived_geometry as _refresh_pre
             from motor_ai_sim.routes.family import preview_die_transition
-            _prospective = _refresh_pre({**dict(_gc_pre().get("geometry", {}) or {}), **_submitted_raw})
+            _prospective = _refresh_pre(merge_machine(dict(_gc_pre().get("geometry", {}) or {}), _submitted_all, whole=whole, reset="load"))
             _would = preview_die_transition(_prospective, prev_geo=_prev_geo)
         except HTTPException:
             raise
@@ -322,20 +331,20 @@ def _update_geometry(update: GeometryUpdateModel, request: Request = None, *,
         # existed) is known and must be creatable, or the Geometry tab accepts
         # the edit and the next reload silently reverts it.
         from motor_ai_sim.routes._validation import SCHEMA_FALLBACK
-        for key, value in update.model_dump().items():
-            if value is not None and (key in geometry_section
-                                      or key in SCHEMA_FALLBACK):
-                geometry_section[key] = value
+        # The SAME merge as the live object (``merge_machine``): a whole-machine save (a catalogue load) silent on the notch flag is a NOTCHED
+        # stator and one silent on the bore margin has none (the previous machine's values must not survive); a partial edit inherits them.
+        # Only keys the block already has (or the server owns, SCHEMA_FALLBACK) are written.
+        _section_keys = set(geometry_section)
+        _merged_section = merge_machine(geometry_section, _submitted_all, whole=whole, reset="load")
+        for key in [k for k in _merged_section if k not in _section_keys and k not in SCHEMA_FALLBACK]:
+            _merged_section.pop(key, None)
+        geometry_section.clear()
+        geometry_section.update(_merged_section)
         # The notch flag is stored only when OFF (absent = on), so saving a
         # notched machine writes the block it always wrote and every hash over
         # it (`_geometry_fingerprint`, the passports) stays what it was.
-        # A whole-machine save (a catalogue load) that is silent on the flag
-        # is a NOTCHED stator: the previous machine's `false` must not survive.
-        from motor_ai_sim.geometry.motor_geometry import (
-            canonical_outer_notches, merge_outer_notches, merge_whole_load_absent)
-        merge_outer_notches(geometry_section, _submitted_raw, force=whole)
+        from motor_ai_sim.geometry.motor_geometry import canonical_outer_notches
         canonical_outer_notches(geometry_section)
-        merge_whole_load_absent(geometry_section, _submitted_raw, force=whole)       # same rule for the bore margin: a whole-machine load silent on it drops the previous one
         # Recompute the DERIVED raw fields that shadow the formulas.  The YAML
         # stores both num_seg/num_*_per_segment AND flattened num_poles/
         # num_slots/angle_* — the solver path reads the flattened ones, so a
@@ -418,7 +427,7 @@ def _update_geometry(update: GeometryUpdateModel, request: Request = None, *,
             _clamped, applied = _clamp_geo(full_geo)
             if applied:
                 fixes = {a["target"]: _clamped[a["target"]] for a in applied}
-                params = update_current_geometry(**fixes)
+                params = update_current_geometry(_whole=False, **fixes)
                 with open(config_path, "r", encoding="utf-8") as f:
                     config = yaml.safe_load(f)
                 gs = config.setdefault("geometry", {})

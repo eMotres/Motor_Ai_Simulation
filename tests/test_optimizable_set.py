@@ -86,8 +86,11 @@ def test_an_empty_list_is_said_to_mean_all_allowed(cfg):
     # and the schema route (the Geometry table) agrees: everything is optimizable
     sch = client.get("/api/geometry/schema").json()["parameters"]
     # (a FLAG - type bool, e.g. stator_outer_notches - is never a sweep / optimizer variable: the route says so)
-    assert all(p["optimizable"] for p in sch if p["type"] != "bool")
-    assert all(not p["optimizable"] for p in sch if p["type"] == "bool")
+    # (and an entry the schema itself marks ``optimizable: false`` - a die / sheet key such as rotor_rib_root_fillet_r)
+    from motor_ai_sim.routes._validation import SCHEMA_FALLBACK
+    declared_off = {n for n, m in SCHEMA_FALLBACK.items() if m.get("optimizable", True) is False}
+    assert all(p["optimizable"] for p in sch if p["type"] != "bool" and p["name"] not in declared_off)
+    assert all(not p["optimizable"] for p in sch if p["type"] == "bool" or p["name"] in declared_off)
 
 
 def test_a_missing_key_reads_the_same_as_an_empty_one(cfg):

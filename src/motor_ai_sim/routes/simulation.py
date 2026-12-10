@@ -5224,6 +5224,9 @@ def get_fem_transient(
                                           #   the parameter a user-copied motor solved with the
                                           #   SHARED config's materials and reported the numbers
                                           #   as the user's own.
+    die:            Optional[str] = None, # ← the catalogue machine this geometry BELONGS to (with ``config``): names the run's
+    config:         Optional[str] = None, #   target (``run_target.from_call``), so the auto end-winding factor bills THAT configuration's
+                                          #   coil edits in any workspace.  Nothing else reads them; omitted = the loaded context, as before.
 ):
     """Transient FEM analysis — runs N solves per electrical period and
     returns time-resolved T(t), losses(t) and V_phase(t).
@@ -5905,6 +5908,19 @@ def get_fem_transient(
         _mseg = None
     if _mseg is not None:
         _sb_key_fields["magnet_segmentation"] = ("mseg", _mseg)
+    # THE COIL an AUTO end-winding factor is billed at (review of #1149): a named configuration's coil / lead edits change k_end, so two configurations
+    # of one geometry must never share an entry.  Only when a configuration's edit applies - every other machine keeps the key it always had.
+    if float(end_winding_factor) <= 0.0:
+        try:
+            from motor_ai_sim.coil_build import coil_identity as _coil_id, coil_parameters as _coil_par
+            from motor_ai_sim.config import get_config as _get_cfg_c
+            _geo_c = dict((_get_cfg_c().get("geometry") or {}))
+            _geo_c.update(_geo_ov or {})
+            _cid = _coil_id(_coil_par(_geo_c))
+        except Exception:  # noqa: BLE001 - the key never fails a run
+            _cid = None
+        if _cid is not None:
+            _sb_key_fields["coil_identity"] = _cid
     _sb_key = tuple(_sb_key_fields.values())
     # Key of the field snapshot this run's last frame belongs under — built ONCE
     # here and used both to store it after the solve and to tell a cache hit
@@ -9393,6 +9409,7 @@ def _build_transient_summary(
         "slip_nodes_per_period": int(sbres.get("slip_nodes_per_period", 0) or 0),
         "coil_temp_C":  round(float(sbres.get("coil_temp_C", coil_temp_c)), 1),
         "end_winding_factor": round(float(sbres.get("end_winding_factor", 0.0)), 2),
+        **({"end_winding_coil": sbres["end_winding_coil"]} if isinstance(sbres.get("end_winding_coil"), dict) else {}),
         "mass_total_kg": round(_m_tot, 3),
         "mass_active_kg": round(_m_active, 3),
         "mass_area_source": _masses.get("area_source", ""),

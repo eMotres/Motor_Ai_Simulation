@@ -35,6 +35,7 @@ HISTORY_MAX = 2000
 #: the refusal codes in words (the API detail; the web translates the codes itself)
 REFUSAL_TEXT = {"project_link": "a project links it (unlink it there first)",
                 "production": "it has a Production record",
+                "spec_config": "a production's specification is built from it (change its spec configuration first)",
                 "running_job": "a job is running or queued for it"}
 
 _CACHE: Dict[str, Any] = {"sig": None, "keys": frozenset()}
@@ -316,6 +317,29 @@ def _productions_strict(die: str, cfg: str) -> List[dict]:
     return [{"die": die, "config": cfg}] if f.exists() else []
 
 
+def _spec_users_strict(die: str, cfg: str) -> List[str]:
+    """The productions of ``die`` whose ``spec_config`` names ``cfg`` (a production's specification is built from it): ``<die>/<as-built>``.
+    A record that cannot be read is skipped (the archive of ITS OWN configuration is refused anyway: a Production record of any state)."""
+    from motor_ai_sim.production import store as _prs
+    root = _prs.production_root()
+    out: List[str] = []
+    d = root / _prs.path_for(die, "x").parent.name
+    if not d.is_dir():
+        return out
+    for c in sorted(p for p in d.iterdir() if p.is_dir() and not p.name.startswith(".")):
+        f = c / "production.json"
+        if not f.is_file():
+            continue
+        try:
+            rec = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError, UnicodeDecodeError):
+            continue          # a damaged record names no spec configuration we can read; its own readers fail closed (503)
+        spec = rec.get("spec_config") if isinstance(rec, dict) else None
+        if isinstance(spec, str) and same_name(spec, cfg):
+            out.append(f"{die}/{rec.get('config') or c.name}")
+    return out
+
+
 class Archived(Exception):
     """The configuration is archived (or its state is unknown): it is not linked, and no production is made of it."""
 
@@ -361,6 +385,9 @@ def refusals(die: str, cfg: str, *, projects: Optional[List[dict]] = None, produ
     if prod:
         out.append({"code": "production", "names": prod})
     # a job of another configuration of the die does not hold this one; a job that names no configuration holds the die
+    spec_users = _spec_users_strict(die, cfg)
+    if spec_users:
+        out.append({"code": "spec_config", "names": sorted(spec_users)})
     running = sorted({j["where"] for j in jobs if same_name(j.get("die"), die) and (not j.get("config") or same_name(j.get("config"), cfg))})
     if running:
         out.append({"code": "running_job", "names": running})

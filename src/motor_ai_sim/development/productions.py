@@ -88,6 +88,9 @@ def _entry(user: dict, project: dict, link: dict) -> Optional[Dict[str, Any]]:
         "access": "none" if role is None else ("project" if role == project_link.VIEWER else "member"),
         "role": role,
     }
+    spec = production.get("spec_config")
+    if isinstance(spec, str) and spec and spec != p_cfg:      # the configuration the specification shows ("current"); the link stays as built
+        out["spec_config"] = spec
     try:
         from motor_ai_sim import motor_revisions
         info = motor_revisions.label_for(p_die, p_cfg)

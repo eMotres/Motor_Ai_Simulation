@@ -55,7 +55,9 @@ class AeroStatorGeometry2D:
         cfg = get_config()
         geo = dict(cfg["geometry"])
         if params:
-            geo.update(params)
+            # merge_machine: the optional keys as the solver's merge resolves them (a whole lamination silent on the notch flag is notched)
+            from motor_ai_sim.geometry.motor_geometry import merge_machine
+            geo = merge_machine(geo, params, keep_none=True, reset=None)
         mats = cfg.get("materials", {}) or {}
 
         t0 = time.time()

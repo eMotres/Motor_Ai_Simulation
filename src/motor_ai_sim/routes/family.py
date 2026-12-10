@@ -169,24 +169,23 @@ def die_identity_diffs(die_geo: dict, live_geo: dict) -> list:
 #:                                 the bore), so ``0`` against an absent key IS a difference.
 #: Numeric strings read as their number in all four (the builders' ``float()``).  ``wire_omit`` / ``k_end_by_turns``
 #: are configuration keys (FREE_GEO_KEYS) and ``stator_outer_notches`` is one too: none of them is a die key.
-OPTIONAL_DIE_KEYS = ("magnet_flat", "magnet_pocket_clearance", "sleeve_thickness", "wire_bore_margin")
+from motor_ai_sim.geometry.motor_geometry import registry_keys as _registry_keys
+
+#: = the registry's die keys (``geometry.motor_geometry.OPTIONAL_KEYS``, scope 'die'), in this order.
+OPTIONAL_DIE_KEYS = _registry_keys("die")
 
 
 def optional_die_value(key: str, geo: Optional[dict]) -> Optional[float]:
     """The value the builder reads for the optional die key ``key`` in ``geo`` (see ``OPTIONAL_DIE_KEYS``); None only
-    for an unset ``wire_bore_margin``."""
-    g = dict(geo or {})
-    if key == "wire_bore_margin":
-        from motor_ai_sim.winding import wire_bore_margin_mm
-        return wire_bore_margin_mm(g)
-    from motor_ai_sim import cadquery_geometry as _cq
+    for an unset ``wire_bore_margin``.  A thin call into the registry's ONE reader per key
+    (``geometry.motor_geometry.optional_value``); ``magnet_flat`` is read as 0 / 1."""
+    if key not in OPTIONAL_DIE_KEYS:
+        raise KeyError(key)
+    from motor_ai_sim.geometry.motor_geometry import optional_value
+    v = optional_value(key, dict(geo or {}))
     if key == "magnet_flat":
-        return 1.0 if _cq._magnet_flat(g) else 0.0
-    if key == "magnet_pocket_clearance":
-        return float(_cq._pocket_clearance(g))
-    if key == "sleeve_thickness":
-        return float(_cq._sleeve_thickness(g))
-    raise KeyError(key)
+        return 1.0 if v else 0.0
+    return None if v is None else float(v)
 
 
 def _optional_word(key: str, v: Optional[float]) -> Any:
@@ -7574,7 +7573,7 @@ def _config_coil_view(die: str, cfg: str, die_doc: dict, c: dict) -> Dict[str, A
         geo = dict(die_geo)
         geo.update({k: v for k, v in (c.get("geometry_overrides") or {}).items() if v is not None})
         p = params_from_config(geo_override=geo)
-        g = merge_geo_override(dict(_default_config_doc().get("geometry") or {}), geo)
+        g = merge_geo_override(dict(_default_config_doc().get("geometry") or {}), geo, whole=True)   # a stored machine (die + overrides)
         # the same scope the catalog mass uses (modules.motor_mass): THIS configuration's file
         with _cb.machine_scope(die, cfg, c):
             dims = cad_coil_dimensions(p, g)

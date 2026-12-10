@@ -5,6 +5,7 @@ import SubTabs from '../../../components/common/SubTabs';
 import { HeaderTabs } from '../../../components/common/PanelHeader';
 import { useTranslation } from 'react-i18next';
 import HelpTip from '../../../components/common/HelpTip';
+import AsBuiltChip from '../../../components/common/AsBuiltChip';
 import { RevisionLabel } from '../../../components/common/MotorRevisionText';
 import { useAuth } from '../../../contexts/AuthContext';
 import AssemblyProcess from './AssemblyProcess';
@@ -210,6 +211,7 @@ const ProductionPage: React.FC<{ die: string; config: string; onBack: () => void
         <Typography sx={{ fontSize: 16, fontWeight: 800, color: 'var(--text-0)' }}>{die} / {config}<RevisionLabel rev={prod?.product_revision?.rev} />{prod && prod.product_type !== 'electronics' && <MotorDesignation die={die} config={config} />}{prod && <ProductionLifecycleChip die={die} config={config} isAdmin={isAdmin} />}</Typography>
         {prod && (
           <>
+            <AsBuiltChip asBuilt={prod.as_built} testId="production-as-built" />
             {prod.spec_config && prod.spec_config !== config && <Tooltip title={t('spec.tip', { spec: prod.spec_config, built: config })}>
               <Chip size="small" color="info" variant="outlined" label={t('spec.chip', { spec: prod.spec_config })} sx={{ height: 18, fontSize: 10.5, fontWeight: 700 }} />
             </Tooltip>}

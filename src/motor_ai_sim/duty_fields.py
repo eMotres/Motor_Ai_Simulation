@@ -661,6 +661,20 @@ _PACKERS = {"em": pack_em, "thermal": pack_thermal,
 # ---------------------------------------------------------------------------
 
 
+def _as_built_refuses(die: str, cfg: str, target: Path, *, explicit_root: bool = False) -> bool:
+    """An AS-BUILT configuration is read only (``config_as_built``): no field or warm state is filed beside it in the catalogue (the shared
+    dies, a take layer, a flat install, or an explicit ``root`` - the refile of a sandboxed run into the real catalogue).  A caller's own
+    workspace copy is not checked.  Never raises."""
+    try:
+        from motor_ai_sim import config_as_built as _cab
+        if _cab.bypassed() or not (explicit_root or _cab.catalog_target(target)) or not _cab.is_as_built(str(die), str(cfg)):
+            return False
+        log.warning("duty_fields: %s/%s is as built and read only - nothing filed at %s", die, cfg, target)
+        return True
+    except Exception:                                       # noqa: BLE001
+        return False
+
+
 def save(die: str, cfg: str, duty: str, kind: str, payload: Dict[str, Any],
          *, geometry_fingerprint: Optional[str] = None,
          computed_at: Optional[str] = None,
@@ -679,6 +693,8 @@ def save(die: str, cfg: str, duty: str, kind: str, payload: Dict[str, Any],
     """
     try:
         if not (die and cfg and duty) or kind not in _PACKERS:
+            return None
+        if _as_built_refuses(die, cfg, fields_dir(die, cfg, duty, root=root), explicit_root=bool(root)):
             return None
         packed = _PACKERS[kind](payload)
         if not packed or not packed.get("arrays"):
@@ -1083,8 +1099,11 @@ def save_warm_active(pub: Optional[Dict[str, Any]]) -> Optional[str]:
             log.debug("duty_fields: no active duty — warm state not stored")
             return None
         from motor_ai_sim.simulation import warm_library as _wl
+        _wp = warm_path(ctx[0], ctx[1], ctx[2])
+        if _as_built_refuses(ctx[0], ctx[1], _wp):
+            return None
         out = _wl.store_at(
-            warm_path(ctx[0], ctx[1], ctx[2]), pub["wc"],
+            _wp, pub["wc"],
             key=pub["key"], op=pub["op"], origin=pub["origin"],
             br_repro_op=pub.get("br_repro_op") or "",
             demag_history=pub.get("demag_history"),

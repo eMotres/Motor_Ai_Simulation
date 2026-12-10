@@ -1066,6 +1066,77 @@ def _take_guard(die: str, who: dict, cfg: Optional[str]) -> None:
                            % (t["die"], t.get("config") or "-")})
 
 
+def _refuse_as_built(die: str, cfg: Optional[str], who: dict) -> None:
+    """409 ``config_as_built`` when this caller's write of ``<die>/<cfg>`` would land in the catalogue (a flat install, a verified admin, a
+    take layer that is promoted over it) and the configuration is AS BUILT (``config_as_built``).  A non-admin's save lands in its own
+    workspace copy and stays allowed - that is "load it into your workspace".  Called BEFORE any side write of a route (run sidecars,
+    ledgers); ``_save_yaml`` checks the file again (:func:`_as_built_guard`)."""
+    if not cfg:
+        return
+    if _write_lands_in_shared_layer(who) or _die_in_take(str(die)):
+        from motor_ai_sim import config_as_built as _cab
+        _cab.refuse(str(die), str(cfg))
+
+
+def catalog_has_as_built(die: str) -> bool:
+    """Does ``die`` hold an as-built configuration (or is that unknown: a damaged store counts as yes)?"""
+    from motor_ai_sim import config_as_built as _cab
+    if _cab.bypassed():
+        return False
+    try:
+        return bool(_cab.configs_of(str(die)))
+    except _cab.AsBuiltUnavailable:
+        return True
+
+
+def _without_lock_flag(doc: Any) -> Any:
+    return {k: v for k, v in doc.items() if k != "locked"} if isinstance(doc, dict) else doc
+
+
+def _as_built_guard(p: Path, d: Any) -> None:
+    """The as-built guard of THE writer (``_save_yaml``), on the path the document is really written to.
+
+    * a configuration file of an as-built configuration: 409 ``config_as_built`` - unless the write changes nothing but the edit-lock flag
+      ``locked`` (a different, older mechanism: locking a built motor changes nothing it is made of);
+    * ``die.yaml``: 409 ``would_alter_as_built`` (``configs``) when the new sheet changes the build signature of an as-built configuration of
+      the die; a write that leaves every as-built build identical passes.  A damaged store refuses (503 ``as_built_unavailable``).
+    Outside the catalogue (a workspace or published copy) and inside ``config_as_built.writes_allowed`` nothing is checked."""
+    from motor_ai_sim import config_as_built as _cab
+    if _cab.bypassed() or not _cab.catalog_target(p):
+        return
+    die = p.parent.name
+    if p.name != "die.yaml":
+        if not _cab.is_as_built(die, p.stem):
+            return
+        try:
+            old = yaml.safe_load(p.read_text(encoding="utf-8")) if p.is_file() else None
+        except Exception:                                   # noqa: BLE001 - cannot compare: refuse
+            old = None
+        if isinstance(old, dict) and isinstance(d, dict) and _without_lock_flag(old) == _without_lock_flag(d):
+            return
+        raise HTTPException(409, detail=_cab.detail(die, p.stem))
+    try:
+        built = _cab.configs_of(die)
+    except _cab.AsBuiltUnavailable as exc:
+        raise HTTPException(503, detail={"code": "as_built_unavailable",
+                                         "message": f"the as-built store cannot be read ({exc}); the die sheet is not changed"})
+    if not built or not p.is_file() or not isinstance(d, dict):
+        return
+    old_die = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+    moved = []
+    for c in built:
+        f = p.parent / f"{c}.yaml"
+        if not f.is_file():
+            continue
+        cdoc = yaml.safe_load(f.read_text(encoding="utf-8")) or {}
+        if _build_sig(old_die, cdoc) != _build_sig(d, cdoc):
+            moved.append(c)
+    if moved:
+        raise HTTPException(409, detail={"code": _cab.CODE_SHEET, "configs": moved, "die": die,
+                                         "message": f"this change of die '{die}' would change the build of the as-built "
+                                                    f"configuration(s) {', '.join(moved)}, which are read only"})
+
+
 def _take_refresh(p: Path) -> None:
     """After a write of a catalogue yaml: when a take covers that die, its fingerprint follows the holder's own write."""
     try:
@@ -1237,6 +1308,8 @@ def _save_yaml(p: Path, d: dict, history_note: Optional[str] = None) -> None:
                     d[_gk] = refresh_derived_geometry(d[_gk])
     except Exception:   # noqa: BLE001 — a refresh hiccup must never lose a save
         log.exception("derived-geometry refresh before save failed (save proceeds)")
+    # An AS-BUILT configuration is read only, and its die's sheet may not change its build (config_as_built)
+    _as_built_guard(p, d)
     tmp = p.with_suffix(".tmp")
     with open(tmp, "w", encoding="utf-8") as f:
         yaml.safe_dump(d, f, sort_keys=False, allow_unicode=True)
@@ -3022,8 +3095,14 @@ def _tree_dies(_acc: dict, *, heads_only: bool = False) -> tuple:
         # listed, not counted (config_count / cards below are computed from
         # what is left).  The caller's own workspace copy is theirs (layering
         # on), whatever the file says.
+        # AS BUILT (config_as_built): ``as_built`` on a COPY of the cached row - who / why for an admin, the date for everybody; a die of
+        # another layer (a workspace or published copy) is never as built
+        _ab_layer = (not _ws_layering()) or _layer == _WS.LAYER_SHARED
+        from motor_ai_sim import config_as_built as _cab
         for cf in _visible:
-            cfgs.append(_config_row(dd, _die_name, cf, _caller_key, _dr_die))
+            _row = _config_row(dd, _die_name, cf, _caller_key, _dr_die)
+            _ab = _cab.view(_die_name, cf.stem, full=bool(_acc.get("is_admin"))) if _ab_layer else None
+            cfgs.append({**_row, "as_built": _ab} if _ab else _row)       # absent = not as built: every other row is as before
         out.append({
             "name": _die_name,
             # Which layer answered, and whose work it is — the web tab that
@@ -3347,6 +3426,21 @@ def _require_verified_admin(_w: dict) -> str:
     return str((_w.get("user") or {}).get("email") or "").strip().lower()
 
 
+def _refuse_retire_as_built(die: str) -> None:
+    """An as-built configuration stays VISIBLE (config_as_built): its die is not retired (409 ``config_as_built``)."""
+    from motor_ai_sim import config_as_built as _cab
+    if _cab.bypassed():
+        return
+    try:
+        built = _cab.configs_of(die)
+    except _cab.AsBuiltUnavailable:
+        built = ["*"]
+    if built:
+        raise HTTPException(409, detail={"code": _cab.CODE, "die": die, "configs": built,
+                                         "message": f"die '{die}' holds as-built configuration(s) {', '.join(built)}, which stay "
+                                                    "visible; clear their as-built state first"})
+
+
 def _shared_die_dir(die: str) -> Path:
     return Path(str(_WS.shared_root())) / "dies" / str(die)
 
@@ -3400,6 +3494,7 @@ def retire_die(die: str, req: DieRetire,
         raise HTTPException(404, detail=f"'{die}' is not a shared catalog die")
     from motor_ai_sim import motor_revisions as _mr
     _mr.refuse_delete_die(die)             # retiring hides the die for everybody: not while it holds a product revision
+    _refuse_retire_as_built(die)           # nor while an as-built configuration of it must stay visible
     if str(req.confirm or "").strip() != die:
         raise HTTPException(422, detail=(
             f"repeat the die name '{die}' to confirm retiring it for all users"))
@@ -3757,6 +3852,7 @@ def _config_rename(die: str, cfg: str, name: str, *, dry: bool, _w: dict) -> Dic
     die, cfg = _check_name(die, "die"), _check_name(cfg, "configuration")
     new = _check_name(name, "configuration")
     _require_die_write(die, _w, cfg, "pair")
+    _refuse_as_built(die, cfg, _w)                   # an as-built configuration is read only (config_as_built)
     _refuse_while_taken(die, 'Renaming a configuration')
     if new == "die":
         raise HTTPException(422, detail="'die' is reserved")
@@ -3932,6 +4028,7 @@ def duplicate_config(die: str, cfg: str, req: ConfigDuplicate,
     if not src.is_file():
         raise HTTPException(404, detail=f"configuration '{die}/{cfg}' not found")
     new = _caller_config_name(die, new, _w.get("authorization"))
+    _refuse_as_built(die, new, _w)                   # never a copy OVER an as-built configuration
     dst = _cfg_file(die, new)
     if dst.exists() and config_allowed(catalog_access(_w.get("authorization")), die, new):
         raise HTTPException(409, detail=f"configuration '{new}' already exists "
@@ -4013,6 +4110,8 @@ def move_config(die: str, cfg: str, req: ConfigMove, dry_run: bool = False,
     mode = str(req.mode or "move").strip().lower()
     if mode not in ("move", "copy"):
         raise HTTPException(422, detail="mode must be 'move' or 'copy'")
+    if mode == "move":
+        _refuse_as_built(die, cfg, _w)               # an as-built configuration keeps its die; a COPY of it is a new configuration
     if dst == die:
         raise HTTPException(422, detail="the target die is the configuration's own die")
     dry = bool(dry_run or req.dry_run)
@@ -4065,6 +4164,7 @@ def move_config(die: str, cfg: str, req: ConfigMove, dry_run: bool = False,
 def delete_config(die: str, cfg: str, _w: dict = Depends(require_catalog_write)):
     die, cfg = _check_name(die, "die"), _check_name(cfg, "configuration")
     _require_die_write(die, _w, cfg, "pair")
+    _refuse_as_built(die, cfg, _w)                   # an as-built configuration is read only (config_as_built)
     p = _cfg_file(die, cfg)
     if not p.is_file():
         raise HTTPException(404, detail=f"configuration '{die}/{cfg}' not found")
@@ -4197,6 +4297,7 @@ def _upsert_duty(req: DutyCreate, _w: dict, *, may_move: bool = True, check_targ
     cfg = _check_name(req.config, "configuration")
     dname = _check_name(req.duty.name, "duty")
     _require_die_write(die, _w, cfg)
+    _refuse_as_built(die, cfg, _w)                   # an as-built configuration is read only (config_as_built)
     if check_target and req.duty.from_current:
         require_live_target(die, cfg, "a duty save from the live machine")
     p = _cfg_file(die, cfg)
@@ -4620,6 +4721,7 @@ def record_duty_result(req: DutyResult, _w: dict = Depends(require_catalog_write
     die = _check_name(req.die, "die")
     cfg = _check_name(req.config, "configuration")
     _require_die_write(die, _w, cfg)
+    _refuse_as_built(die, cfg, _w)                   # an as-built configuration is read only (config_as_built)
     p = _cfg_file(die, cfg)
     c = _load_yaml(p, "configuration")
     found = next((x for x in (c.get("duties") or [])
@@ -4688,6 +4790,7 @@ def record_duty_run(req: DutyRunSave, _w: dict = Depends(require_catalog_write))
     die = _check_name(req.die, "die")
     cfg = _check_name(req.config, "configuration")
     _require_die_write(die, _w, cfg)
+    _refuse_as_built(die, cfg, _w)                   # an as-built configuration is read only (config_as_built)
     drive = _run_drive(req.drive)
     p = _cfg_file(die, cfg)
     c = _load_yaml(p, "configuration")
@@ -4840,6 +4943,7 @@ def duplicate_duty(die: str, cfg: str, duty: str, req: DutyDuplicate,
     saved_at stamp is fresh, marking when the copy was made."""
     die, cfg = _check_name(die, "die"), _check_name(cfg, "configuration")
     _require_die_write(die, _w, cfg)
+    _refuse_as_built(die, cfg, _w)                   # an as-built configuration is read only (config_as_built)
     new = _delookalike_duty_name(str(req.name or "").strip())
     if not new:
         raise HTTPException(422, detail="give the copy a name")
@@ -4901,6 +5005,7 @@ def save_continuous_point(die: str, cfg: str, duty: str,
     cfg = _check_name(cfg, "configuration")
     duty = _check_name(duty, "duty")
     _require_die_write(die, _w, cfg)
+    _refuse_as_built(die, cfg, _w)                   # an as-built configuration is read only (config_as_built)
     req = req or ContinuousPointSave()
     p = _cfg_file(die, cfg)
     c = _load_yaml(p, "configuration")
@@ -4990,6 +5095,7 @@ def rename_duty(die: str, cfg: str, duty: str, req: DutyDuplicate,
     would throw the recorded result away."""
     die, cfg = _check_name(die, "die"), _check_name(cfg, "configuration")
     _require_die_write(die, _w, cfg)
+    _refuse_as_built(die, cfg, _w)                   # an as-built configuration is read only (config_as_built)
     new = _delookalike_duty_name(str(req.name or "").strip())
     if not new:
         raise HTTPException(422, detail="give the duty a name")
@@ -5059,6 +5165,7 @@ def rename_duty(die: str, cfg: str, duty: str, req: DutyDuplicate,
 def delete_duty(die: str, cfg: str, duty: str, _w: dict = Depends(require_catalog_write)):
     die, cfg = _check_name(die, "die"), _check_name(cfg, "configuration")
     _require_die_write(die, _w, cfg)
+    _refuse_as_built(die, cfg, _w)                   # an as-built configuration is read only (config_as_built)
     p = _cfg_file(die, cfg)
     c = _load_yaml(p, "configuration")
     before = c.get("duties") or []
@@ -6269,6 +6376,11 @@ def sync_active_die_geometry(saved_geo: dict,
     if bool(d.get("locked", True)):
         _sync_skipped(report, "locked", "die '%s' is locked: its sheet is canon" % die)
         return None
+    # An AS-BUILT configuration of this die (config_as_built): the live machine stays as edited (computing in the workspace is allowed),
+    # the catalogue die is not synced and no configuration moves; saving goes through "save as a new configuration".
+    if (_WS.is_verified_admin_request() or not _ws_layering()) and catalog_has_as_built(die):
+        _sync_skipped(report, "as_built", "die '%s' holds an as-built configuration: its sheet is not updated from the live machine" % die)
+        return None
     # The take rule (owner 2026-11-30): this sync writes the ACTIVE die's die.yaml without passing ``_require_die_write``.  Where it would land in the shared
     # catalogue and another account holds the die (or a take is required and nobody holds it) the live machine stays as edited and the die is NOT written.
     if _WS.is_verified_admin_request() or not _ws_layering():
@@ -7346,6 +7458,7 @@ def set_default_duty(die: str, cfg: str, req: DefaultDutyPatch,
     (owner 2026-10-13).  Must name an existing duty."""
     die, cfg = _check_name(die, "die"), _check_name(cfg, "configuration")
     _require_die_write(die, _w, cfg)
+    _refuse_as_built(die, cfg, _w)                   # an as-built configuration is read only (config_as_built)
     c = _load_yaml(_cfg_file(die, cfg), "configuration")
     name = str(req.duty or "").strip()
     if not any(isinstance(d, dict) and d.get("name") == name
@@ -7377,6 +7490,7 @@ def set_config_applications(die: str, cfg: str, req: ApplicationsPut,
     # The take rule of every catalogue write (``_take_guard`` through ``_require_die_write``): a motor somebody holds is written by its holder only, with the take id
     # (the first version asked ``_die_in_take``, which only knows the take layer of the CALLER's own request, so a second account passed - found 2026-12-01).
     _require_die_write(die, _w, cfg)
+    _refuse_as_built(die, cfg, _w)                   # an as-built configuration is read only (config_as_built)
     try:
         apps = validate_applications(req.applications)
         if not apps:
@@ -7435,6 +7549,7 @@ def set_battery(die: str, cfg: str, req: BatteryPatch,
     number that says whether the pack will accept what the machine can make."""
     die, cfg = _check_name(die, "die"), _check_name(cfg, "configuration")
     _require_die_write(die, _w, cfg)
+    _refuse_as_built(die, cfg, _w)                   # an as-built configuration is read only (config_as_built)
     if not (req.cells >= 1):
         raise HTTPException(422, detail=f"cell count must be >= 1, got {req.cells}")
     if not (req.v_cell_max >= req.v_cell_min > 0):
@@ -7511,6 +7626,7 @@ def set_limits(die: str, cfg: str, req: LimitsPatch,
     from motor_ai_sim import winding_limit as _wl
     die, cfg = _check_name(die, "die"), _check_name(cfg, "configuration")
     _require_die_write(die, _w, cfg)
+    _refuse_as_built(die, cfg, _w)                   # an as-built configuration is read only (config_as_built)
     sent = set(getattr(req, "model_fields_set", None) or getattr(req, "__fields_set__", None) or ())
     v, why = _wl.validate(req.winding_c) if "winding_c" in sent else (None, None)
     if why:
@@ -7686,6 +7802,7 @@ def patch_config_coil(die: str, cfg: str, req: CoilPatch, _w: dict = Depends(req
     keep theirs."""
     die, cfg = _check_name(die, "die"), _check_name(cfg, "configuration")
     _require_die_write(die, _w, cfg)
+    _refuse_as_built(die, cfg, _w)                   # an as-built configuration is read only (config_as_built)
     sent = set(getattr(req, "model_fields_set", None) or getattr(req, "__fields_set__", None) or ())
     return set_config_coil(die, cfg, {k: getattr(req, k) for k in sent}, source="form")
 
@@ -7730,6 +7847,7 @@ def patch_config_motor_keys(die: str, cfg: str, req: MotorKeysPatch, dry_run: bo
     if not (_w.get("is_admin") or _agent_holds_take_covering(die, cfg, _w)):
         raise HTTPException(403, detail="only an admin may set a configuration's motor keys")
     _require_die_write(die, _w, cfg)
+    _refuse_as_built(die, cfg, _w)                   # an as-built configuration is read only (config_as_built)
     bad = sorted(k for k in (req.keys or {}) if k not in MOTOR_GEO_KEYS)
     if bad:
         raise HTTPException(422, detail=("not a motor key: %s (allowed: %s)"
@@ -7971,6 +8089,22 @@ def patch_die_geometry(die: str, req: DieGeometryPatch, dry_run: bool = False,
            "configurations": per_cfg, "thumb_regenerated": False}
     if (die_new or refused) and not dry:
         raise HTTPException(422, detail={"message": "the new sheet does not fit", "die": die_new, "configurations": refused})
+    # an AS-BUILT configuration keeps its build: a sheet change that moves its build signature is refused (config_as_built)
+    from motor_ai_sim import config_as_built as _cab
+    try:
+        _built = _cab.configs_of(die) if changed else []
+    except _cab.AsBuiltUnavailable as exc:
+        raise HTTPException(503, detail={"code": "as_built_unavailable",
+                                         "message": f"the as-built store cannot be read ({exc}); the die sheet is not changed"})
+    _alters = sorted(n for n in _built for k, v in per_cfg.items()
+                     if _cab._same(k, n) and v["build_sig_before"] != v["build_sig_after"])
+    if _alters:
+        if not dry:
+            raise HTTPException(409, detail={"code": _cab.CODE_SHEET, "configs": _alters, "die": die,
+                                             "message": f"this change of die '{die}' would change the build of the as-built "
+                                                        f"configuration(s) {', '.join(_alters)}, which are read only"})
+        out["ok"] = False
+        out[_cab.CODE_SHEET] = _alters
     if die_new or refused:
         out["ok"] = False
     if dry or not changed:
@@ -8021,6 +8155,7 @@ def patch_config_free_keys(die: str, cfg: str, req: ConfigFreeKeysPatch, dry_run
     if not _w.get("is_admin") and not _die_in_take(die):
         raise HTTPException(403, detail="only an admin, or the holder of a take on this motor, may set a configuration's free keys")
     _require_die_write(die, _w, cfg)
+    _refuse_as_built(die, cfg, _w)                   # an as-built configuration is read only (config_as_built)
     sent = dict(req.keys or {})
     if not sent:
         raise HTTPException(422, detail="send the keys to change")
@@ -8102,6 +8237,7 @@ def set_cad_mass(die: str, cfg: str, req: CadMassPut,
         raise HTTPException(403, detail="only an admin may state a configuration's CAD mass")
     die, cfg = _check_name(die, "die"), _check_name(cfg, "configuration")
     _require_die_write(die, _w, cfg)
+    _refuse_as_built(die, cfg, _w)                   # an as-built configuration is read only (config_as_built)
     if req.grams is None:
         val = None
     else:
@@ -8242,6 +8378,7 @@ def set_controller(die: str, cfg: str, req: ControllerPatch,
     """
     die, cfg = _check_name(die, "die"), _check_name(cfg, "configuration")
     _require_die_write(die, _w, cfg)
+    _refuse_as_built(die, cfg, _w)                   # an as-built configuration is read only (config_as_built)
     if not (int(req.devices_parallel) >= 1):
         raise HTTPException(422, detail=(
             f"controller.devices_parallel must be at least 1, got "
@@ -8398,6 +8535,7 @@ def set_bearings(die: str, cfg: str, req: BearingsPatch,
     """
     die, cfg = _check_name(die, "die"), _check_name(cfg, "configuration")
     _require_die_write(die, _w, cfg)
+    _refuse_as_built(die, cfg, _w)                   # an as-built configuration is read only (config_as_built)
 
     lub = (req.lubrication or "grease").strip()
     if lub not in ("grease", "oil_air"):

@@ -550,12 +550,23 @@ def step_production(ctx: Ctx) -> None:
     ctx.add("production", old_dir,
             f"folder moves to '{new_dir.name}'" if moving else "records keep their folder"
             + f"; {len(productions)} production(s)")
+    from motor_ai_sim.production import spec_config as SC
+
+    def _mutate(rel: Path, doc: Any) -> int:
+        # the die field, and - in production.json - a history row saying that the specification configuration followed the die
+        n = walk_replace(doc, ctx.old, ctx.new)
+        if rel.name == "production.json":
+            try:
+                n += SC.note_die_rename_in(doc, ctx.old, ctx.new)
+            except Exception:                               # noqa: BLE001 - a malformed value is reported by its readers (503)
+                pass
+        return n
     for rel, raw in originals.items():
         try:
             doc = json.loads((raw or b"{}").decode("utf-8"))
         except (ValueError, UnicodeDecodeError):
             continue
-        if walk_replace(doc, ctx.old, ctx.new):
+        if _mutate(rel, doc):
             ctx.add("production", old_dir / rel, "die field")
     if ctx.dry_run:
         return
@@ -571,7 +582,7 @@ def step_production(ctx: Ctx) -> None:
             doc = json.loads((raw or b"{}").decode("utf-8"))
         except (ValueError, UnicodeDecodeError):
             continue
-        if walk_replace(doc, ctx.old, ctx.new):
+        if _mutate(rel, doc):
             json_store.atomic_write_json(p, doc)
             ctx.undo.append(lambda p=p, b=raw: _restore_bytes(p, b))
     for cfg_slug in productions:
@@ -654,6 +665,17 @@ def step_config_archive(ctx: Ctx) -> None:
     from motor_ai_sim import config_archive as CA
     CA.rename_step(ctx, ctx.old, ctx.new, blocked=RenameBlocked)     # under the archive's lock, with its own undo
 # ── end configuration archive ──
+
+
+# ── as built (config_as_built): the keys follow the die name, the same two steps as the archive ──
+def step_as_built_publish(ctx: Ctx) -> None:
+    from motor_ai_sim import config_as_built as CAB
+    CAB.publish_step(ctx, ctx.old, ctx.new, blocked=RenameBlocked)
+
+
+def step_as_built(ctx: Ctx) -> None:
+    from motor_ai_sim import config_as_built as CAB
+    CAB.rename_step(ctx, ctx.old, ctx.new, blocked=RenameBlocked)
 
 
 def step_tombstone(ctx: Ctx) -> None:
@@ -818,6 +840,8 @@ GLOBAL_STEPS = (step_grants, step_die_access, step_projects, step_production, st
                 step_manual)
 #: configuration archive (coordinator 2026-11-22; round 3 of #820): the new name archived first, the old name dropped last
 ARCHIVE_STEPS = (step_config_archive_publish, step_config_archive)
+#: the as-built keys (config_as_built): published first, the old names dropped last
+AS_BUILT_STEPS = (step_as_built_publish, step_as_built)
 
 
 #: the shared-catalog stores that name a die: a WORKSPACE rename does not rewrite them, so it is refused while any names the die
@@ -892,7 +916,7 @@ def _run_locked(fam: Any, old: str, new: str, *, src_dir: Path, dst_dir: Path, d
               glob_scope=glob_scope, actor=actor)
     steps = LOCAL_STEPS + (GLOBAL_STEPS if glob_scope else ())
     if glob_scope:
-        steps = (ARCHIVE_STEPS[0],) + steps + (ARCHIVE_STEPS[1],)
+        steps = (ARCHIVE_STEPS[0], AS_BUILT_STEPS[0]) + steps + (AS_BUILT_STEPS[1], ARCHIVE_STEPS[1])
     if refuse_links and not glob_scope:
         steps = steps + (step_object_registry,)                  # the ids are kept: the locator follows (review of #728)
         _refuse_while_linked(fam, old, new, src_dir, dst_dir, actor)    # a workspace rename does not carry the shared stores
@@ -900,10 +924,13 @@ def _run_locked(fam: Any, old: str, new: str, *, src_dir: Path, dst_dir: Path, d
     tok = None
     if not glob_scope and hasattr(fam, "_IN_PLACE_PARENT"):
         tok = fam._IN_PLACE_PARENT.set(str(src_dir.parent))   # a workspace die is re-saved where it is, admin or not
+    from motor_ai_sim import config_as_built as CAB
     try:
-        for step in steps:
-            step(ctx)
-            done += 1
+        # the die rename re-saves every configuration under the new die name (the back-reference): an as-built one too, its keys follow
+        with CAB.writes_allowed():
+            for step in steps:
+                step(ctx)
+                done += 1
     except BaseException as exc:
         # Roll back everything that was applied, newest first.
         failures = []

@@ -110,7 +110,7 @@ def _production_list_for(email: str, is_admin: bool) -> list[dict]:
             if not isinstance(rec, dict) or not rec.get("die"):
                 continue
             if is_admin or models.is_member(email, rec) is not None:
-                out.append(_with_product_revision(spec_config.public(rec)))
+                out.append(_with_as_built(_with_product_revision(spec_config.public(rec)), {"email": email, "role": "admin"} if is_admin else None))
     return out
 
 
@@ -142,6 +142,15 @@ def _project_productions_for(email: str, have: set) -> list[dict]:
             out.append({**_with_product_revision(project_link.viewer_header(rec)), "access": "project",
                         "project_id": str(project.get("id") or "")})
     return out
+
+
+def _with_as_built(rec: dict, user: Optional[dict]) -> dict:
+    """The production header says whether its motor is the AS-BUILT, read-only configuration (``config_as_built``): the date for every
+    reader, who and why for a global admin.  No key when it is not."""
+    from motor_ai_sim import config_as_built as _cab
+    full = bool(user) and access.is_admin(user)
+    ab = _cab.view(str(rec.get("die") or ""), str(rec.get("config") or ""), full=full)
+    return {**rec, "as_built": ab} if ab else rec          # absent = not as built: the header is as before
 
 
 def _with_product_revision(rec: dict) -> dict:
@@ -334,9 +343,9 @@ def get_production(request: Request, die: str, config: str):
     user, production, role, viewer = access.require_reader(request, die, config)
     if viewer is not None:
         # a member of the project that links this motor: the header only, read-only (project_link)
-        return {**_with_product_revision(project_link.viewer_header(production)), "access": "project",
+        return {**_with_as_built(_with_product_revision(project_link.viewer_header(production)), None), "access": "project",
                 "project_id": viewer["project_id"]}
-    return {**_with_product_revision(spec_config.public(production)), "can_order_and_price": access.can_order_and_price(user, production), "cost_view": access.cost_view(user, production)}
+    return {**_with_as_built(_with_product_revision(spec_config.public(production)), user), "can_order_and_price": access.can_order_and_price(user, production), "cost_view": access.cost_view(user, production)}
 
 
 # ── shared links: who may open a production's page, and how a stranger asks ─────

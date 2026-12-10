@@ -259,6 +259,7 @@ def put_cad_params(die: str, cfg: str, req: CadParamsPut, _w: dict = Depends(fam
     die = fam._check_name(die, "die")
     cfg = fam._check_name(cfg, "configuration")
     fam._require_die_write(die, _w, cfg)
+    fam._refuse_as_built(die, cfg, _w)              # an as-built configuration (and its CAD) is read only
     fam._load_yaml(fam._cfg_file(die, cfg), "configuration")       # 404 for a missing one first, like a hidden one
     require_full_construction(_w.get("authorization"))              # F8: a save answers with the whole table
     return _change(die, cfg, _w, req.values, bearing_set="bearing_card" in req.model_fields_set,
@@ -315,6 +316,7 @@ async def import_cad_params(die: str, cfg: str, dry_run: int = Query(1), file: U
     die = fam._check_name(die, "die")
     cfg = fam._check_name(cfg, "configuration")
     fam._require_die_write(die, _w, cfg)
+    fam._refuse_as_built(die, cfg, _w)              # an as-built configuration (and its CAD) is read only
     saved = CP.clean_overrides(fam._load_yaml(fam._cfg_file(die, cfg), "configuration").get(CP.OVERRIDES_KEY))   # 404 first, like a missing one
     require_full_construction(_w.get("authorization"))              # F8: before the upload is even read
     data = await file.read()
@@ -340,6 +342,7 @@ def request_cad_rebuild(die: str, cfg: str, _w: dict = Depends(fam.require_catal
     die = fam._check_name(die, "die")
     cfg = fam._check_name(cfg, "configuration")
     fam._require_die_write(die, _w, cfg)
+    fam._refuse_as_built(die, cfg, _w)              # an as-built configuration (and its CAD) is read only
     cfile = fam._cfg_file(die, cfg)
     ov = CP.clean_overrides(fam._load_yaml(cfile, "configuration").get(CP.OVERRIDES_KEY))
     require_full_construction(_w.get("authorization"))              # F8: the full model is built for NDA accounts only

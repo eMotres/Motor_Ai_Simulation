@@ -127,6 +127,7 @@ def run_cogging(req: CoggingRun, authorization: str = Header(default=None), x_ta
         if req.save:
             who = _F.require_catalog_write(authorization, x_take_id)          # the take id rides on: a held motor is saved by its holder only
             _F._require_die_write(req.die, who, req.config)
+            _F._refuse_as_built(req.die, req.config, who)     # nothing is saved on an as-built configuration
         die_doc, cfg_doc, die, cfg = _docs(req.die, req.config)
         machine = C.machine_from_config(die_doc, cfg_doc, {"mesh_size_mm": req.mesh_size_mm})
         ct, _src, basis = C.continuous_torque(cfg_doc, _stored(die, cfg))
@@ -176,6 +177,7 @@ def save_cogging(die: str, cfg: str, req: CoggingSave, _w: dict = Depends(_F.req
     """File a finished run on the configuration (it replaces the previous block)."""
     die, cfg = _F._check_name(die, "die"), _F._check_name(cfg, "configuration")
     _F._require_die_write(die, _w, cfg)
+    _F._refuse_as_built(die, cfg, _w)
     _docs(die, cfg)                      # a configuration that is not there answers first (same 404 as a hidden one)
     with _RECENT_LOCK:
         entry = _RECENT.get(req.cogging_id)

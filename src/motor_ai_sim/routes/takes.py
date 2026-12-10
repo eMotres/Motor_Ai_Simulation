@@ -147,6 +147,11 @@ def take_motor(req: TakeRequest, authorization: str = Header(default=None), _w: 
     if not _fam._die_file(die).is_file() or not _fam._cfg_file(die, cfg).is_file():
         raise HTTPException(404, detail="No such motor: %s / %s." % (die, cfg))
     scope = req.scope if req.scope in ("config", "die") else "config"
+    if scope == "config":
+        # an AS-BUILT configuration is read only: it is not taken (load it into the workspace and save as a new configuration);
+        # a whole-motor take of its die is allowed, and its save refuses whatever would change it (take_promote.plan)
+        from motor_ai_sim import config_as_built as _cab
+        _cab.refuse(die, cfg)
     fp = _fam.catalog_fingerprint(die, cfg, scope)
     # ONE behaviour for every account: the taken motor is loaded, EXCEPT that unsaved edits are never replaced silently.
     state = workspace_state(die, cfg, authorization) if req.load else {"kind": "skipped", "edited": []}
@@ -407,5 +412,11 @@ def recompute_list(die: str, _w: dict = Depends(recompute_reader)):
     """The stored results of a die a full recompute (through the job queue) replaces, each row naming WHY (``reason``): ``older_sheet`` (a whole-motor save changed the sheet and
     marked the row) and ``older_build`` (the result was solved on another build than the configuration's current one: an admin's sheet write, a wire or material change; no mark is set,
     the build stamp says it).  Both kinds are listed (2026-12-09: a die key changed through the admin route left every duty stale and this list empty)."""
-    rows = [{**r, "reason": "older_sheet"} for r in _tp.older_sheet_rows(die)]
-    return {"die": die, "rows": rows + _tp.stale_build_rows(die)}
+    rows = [{**r, "reason": "older_sheet"} for r in _tp.older_sheet_rows(die)] + _tp.stale_build_rows(die)
+    # an AS-BUILT configuration is not recomputed into the catalogue (its save would be refused): listed apart, never as work to do
+    from motor_ai_sim import config_as_built as _cab
+    built = [r for r in rows if _cab.is_as_built(die, str(r.get("config") or ""))]
+    out = {"die": die, "rows": [r for r in rows if r not in built]}
+    if built:
+        out["as_built_skipped"] = built
+    return out

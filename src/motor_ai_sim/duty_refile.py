@@ -447,6 +447,9 @@ def refile(sandbox: Any, die: str, cfg: str, duty: str, *,
     sb = Path(str(sandbox))
     if not sb.is_dir():
         raise RefileError("no such sandbox: %s" % sb)
+    from motor_ai_sim import config_as_built as _cab
+    if not _cab.bypassed() and _cab.is_as_built(str(die), str(cfg)):
+        raise RefileError(_cab.message(str(die), str(cfg)))         # nothing is filed into an as-built configuration
     mass = assert_mass(die, cfg, duty, dies_dir) if check_mass else None
     fields = refile_fields(sandbox, die, cfg, duty, dies_dir=dies_dir,
                            kinds=field_kinds, allow_repack=allow_repack)

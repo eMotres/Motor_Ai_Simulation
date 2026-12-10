@@ -47,6 +47,7 @@ import { fetchDieThumbs, fetchFamilyTree, peekFamilyTree, SIGN_IN_NOTE } from '.
 import { pageVisible } from '../../lib/pageVisible';
 import { useTranslation } from 'react-i18next';
 import ArchivedConfigs from './ArchivedConfigs';
+import AsBuiltChip, { type AsBuilt } from '../common/AsBuiltChip';
 import { configArchiveApi, type ArchivedConfig } from '../../lib/configArchiveApi';
 import { nsT } from '../../i18n/nsT';
 import { coggingDigits, coggingTipText, coggingValue, type CoggingView } from '../../lib/coggingTile';
@@ -178,6 +179,8 @@ interface Cfg {
   duties: Duty[];
   /** date of this configuration's FULL passport card (v1 record), null = none */
   card_date?: string | null;
+  /** built: visible, read only (server config_as_built); absent = not as built */
+  as_built?: AsBuilt | null;
 }
 interface Die {
   name: string; locked: boolean; created?: string;
@@ -884,6 +887,7 @@ const FamilyCatalog: React.FC<{
       coggingTip: cog !== null ? `${coggingTipText(c.cogging, txc)} (${cog.toFixed(coggingDigits(cog))} N·m)` : txc('configure.cogging'),
       marks: (
         <>
+          <AsBuiltChip asBuilt={c.as_built} />
           {mark && <Tooltip title={tx('projectFocus.configTip')}><Box component="span" data-testid="project-focus-mark" sx={{ color: '#f59e0b', fontSize: 12 }}>{mark}</Box></Tooltip>}
           {isPointsOnly(c) && (
             <Tooltip title={tx('pointsOnlyTip')}><Chip size="small" data-testid="points-only-badge" label={tx('pointsOnly')} sx={{ height: 18, fontSize: 10, color: 'var(--text-3)' }} /></Tooltip>

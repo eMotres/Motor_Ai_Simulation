@@ -646,6 +646,28 @@ def _take_refuses(die: str, cfg: str) -> Optional[str]:
         return None
 
 
+def _as_built_refuses(die: str, cfg: str) -> Optional[str]:
+    """An AS-BUILT configuration is read only (``config_as_built``): no result is filed for it into the CATALOGUE's ledger (the shared one,
+    a forced one, a take layer's, or the one ledger of a flat install) - and the request SAYS so (``run_recording.note_not_recorded``).  A
+    caller's own workspace ledger is its own and is not checked.  Never raises; a store that cannot be read refuses (fail closed)."""
+    try:
+        from motor_ai_sim import config_as_built as _cab
+        if _cab.bypassed():
+            return None
+        from motor_ai_sim import workspace as _ws
+        catalog = ((not _ws.layering()) or _FORCED_STORE.get() is not None or store_path() == shared_store_path()
+                   or _holder_take(_ws) is not None)
+        if not catalog or not _cab.is_as_built(str(die), str(cfg)):
+            return None
+        info = {"code": _cab.CODE, "message": _cab.message(str(die), str(cfg))}
+        from motor_ai_sim import run_recording as _rr
+        _rr.note_not_recorded(info)
+        return info["code"] + ": " + info["message"]
+    except Exception:                                       # noqa: BLE001 - a hiccup of the check never fails a solve
+        log.debug("duty_results: as-built check skipped", exc_info=True)
+        return None
+
+
 def _solved_geometry_refuses(die: str, cfg: str, entry: Any) -> Optional[str]:
     """A result of the LIVE machine is not filed into a take's configuration whose stored free keys differ from that machine (2026-12-08: results computed at another stack
     / wire / turns than the configuration said were promoted into it).  Only inside a take, only for a run whose own geometry print IS the live machine's (a run with a
@@ -687,7 +709,7 @@ def record(die: str, cfg: str, duty: str, kind: str,
             return False
         if not (die and cfg and duty) or kind not in KINDS:
             return False
-        why = _take_refuses(die, cfg) or _solved_geometry_refuses(die, cfg, entry)
+        why = _as_built_refuses(die, cfg) or _take_refuses(die, cfg) or _solved_geometry_refuses(die, cfg, entry)
         if why:
             log.warning("duty_results: %s of %s/%s/%s not filed: %s", kind, die, cfg, duty, why)
             return False
@@ -739,7 +761,7 @@ def record_alt_carrier(die: str, cfg: str, duty: str, kind: str,
             log.warning("duty_results: an alternative carrier needs "
                         "inverter.f_carrier_hz — not recorded")
             return False
-        why = _take_refuses(die, cfg)
+        why = _as_built_refuses(die, cfg) or _take_refuses(die, cfg)
         if why:
             log.warning("duty_results: %s (alt carrier) of %s/%s/%s not filed: %s", kind, die, cfg, duty, why)
             return False

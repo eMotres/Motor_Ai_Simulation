@@ -2362,6 +2362,9 @@ def compact_em_run(sbres: Dict[str, Any]) -> Dict[str, Any]:
             if (res.get(k) is not None or summary.get(k) is not None)
             and isinstance(res.get(k) if res.get(k) is not None else summary.get(k), (str, int, float))}
     pr = res.get("preset") if isinstance(res.get("preset"), dict) else None
+    # the coil an AUTO end-winding factor was billed at (one resolution: the solver's snapshot), kept with the numbers it explains
+    cl = res.get("end_winding_coil") if isinstance(res.get("end_winding_coil"), dict) else (
+        summary.get("end_winding_coil") if isinstance(summary.get("end_winding_coil"), dict) else None)
     return {
         "computed_at": res.get("computed_at") or summary.get("computed_at"),
         "geometry_fingerprint": res.get("geo_fingerprint"),
@@ -2369,6 +2372,8 @@ def compact_em_run(sbres: Dict[str, Any]) -> Dict[str, Any]:
         "numbers": nums,
         **({"text": text} if text else {}),
         **({"shaft_context": shaft_context} if shaft_context else {}),
+        **({"end_winding_coil": {k: cl.get(k) for k in ("source", "die", "config", "config_keys", "context_mismatch", "wire_beng_r",
+                                                          "coil_straight_extra", "coil_lead_total", "resolution", "k_end")}} if cl else {}),
         # the mesh preset the run was solved with (mesh_presets.record), only when the request named one
         **({"preset": {k: pr.get(k) for k in ("name", "version", "custom", "overridden", "effective", "changed")}} if pr else {}),
     }

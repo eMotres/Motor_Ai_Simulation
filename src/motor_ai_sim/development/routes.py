@@ -618,6 +618,8 @@ def create_project_for(user: dict, body: dict, *, audit_details: dict | None = N
                        ({} if staff else {"self_service": True}) | dict(audit_details or {})
                        | ({PT.KEY: PT.CONTROLLER} if PT.of(project) == PT.CONTROLLER else {}))
     _notify_staff("New customer project", project_id, user)
+    from motor_ai_sim.development import owner_decision_mail      # the owner's own decision mail (owner 2026-12-10); never raises
+    owner_decision_mail.project_created(user, project_id, project)
     return project
 
 
@@ -1136,6 +1138,9 @@ def submit_spec_for(user: dict, project_id: str, raw_revision: Any, *, audit_det
         # the owner-queue decision (owner 2026-11-25): every new version, customer or staff; never raises
         from motor_ai_sim import owner_queue_events
         owner_queue_events.spec_submitted(user, project_id, submitted["version"], store.get_project(project_id) or {})
+        # one mail addressed To the owner, reading as a decision (owner 2026-12-10); never raises
+        from motor_ai_sim.development import owner_decision_mail
+        owner_decision_mail.spec_submitted(user, project_id, submitted["version"], store.get_project(project_id) or {})
     return submitted
 
 

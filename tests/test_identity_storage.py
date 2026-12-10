@@ -316,14 +316,19 @@ def _six(g):
 
 
 def test_put_whole_marker_drops_the_keys_the_body_is_silent_on(live):
-    """A Compare row / private motor / resumed workspace is a whole machine: ``?whole=1`` applies the /load rule even when
-    the body does not restate every builder input; without the marker the same body is a partial edit and inherits."""
+    """A Compare row / private motor / resumed workspace is a whole machine: ``?whole=1`` applies the /load rule even when the body does not
+    restate every builder input; ``?whole=0`` is a partial edit and inherits (F12); without the marker the legacy rule stays (the six stator
+    fields = a whole lamination, held at #1144)."""
     base = live({"wire_bore_margin": 0.05, "stator_outer_notches": False})
     client = TestClient(_app())
-    r = client.put("/api/geometry", json=_six(base))
+    r = client.put("/api/geometry?whole=0", json=_six(base))
     assert r.status_code == 200, r.text
     g = yaml.safe_load(_cfg().read_text(encoding="utf-8"))["geometry"]
-    assert g["wire_bore_margin"] == 0.05                                    # inferred partial: inherits (step 2)
+    assert g["wire_bore_margin"] == 0.05                                    # marked partial: inherits
+    base = live({"wire_bore_margin": 0.05, "stator_outer_notches": False})
+    r = client.put("/api/geometry", json=_six(base))
+    assert r.status_code == 200, r.text
+    assert "wire_bore_margin" not in yaml.safe_load(_cfg().read_text(encoding="utf-8"))["geometry"]      # unmarked: the legacy rule
     base = live({"wire_bore_margin": 0.05, "stator_outer_notches": False})
     r = client.put("/api/geometry?whole=1", json=_six(base))
     assert r.status_code == 200, r.text

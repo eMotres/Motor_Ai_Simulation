@@ -179,7 +179,7 @@ export async function applyDutyEverywhere(die: string, cfg: string, duty: string
         } : {}),
       } : undefined;
       const stop = loadStopReason(die, cfg,
-        await updateGeometryViaApi(p.geometry, { winding: windingForLoad }));
+        await updateGeometryViaApi(p.geometry, { winding: windingForLoad, whole: true }));   // a stored machine is a whole machine, with or without a winding connection
       if (stop) throw new Error(stop);
       // 2b) the build's materials — a configuration is a physical product;
       //     loading it must load what it is made of.  EVERY part the payload

@@ -409,7 +409,8 @@ def merge_machine(base: Optional[Dict[str, Any]], patch: Optional[Dict[str, Any]
 
     * ``keep_none=False``: a None value in ``patch`` says nothing (the base value stands) and counts as absent below.
       ``keep_none=True``: ``g.update(patch)`` as ``simulation.geometry_2d.merge_geo_override`` does (a None value replaces).
-    * ``whole``: True = the caller knows ``patch`` is a whole machine; False = never; None = ``describes_whole_machine(patch)``.
+    * ``whole``: True = the caller knows ``patch`` is a whole machine; False = never (a partial edit: the base's optional keys survive); None = the
+      legacy rule, ``describes_whole_lamination(patch)`` (the six stator fields) or ``describes_whole_machine(patch)``.
       For a whole patch, every registry key of the ``reset`` mode that the patch is silent on is DROPPED (the base's
       value must not survive onto another machine).
     * ``reset``: which keys a whole patch resets - ``'load'`` (default: ``reset_on_whole_load``, a machine load), ``'preset'``
@@ -430,7 +431,11 @@ def merge_machine(base: Optional[Dict[str, Any]], patch: Optional[Dict[str, Any]
     if not raw and whole is not True:
         return canonical_optional(merged)
     # (an EMPTY patch the caller calls whole still resets the reset keys, as ``merge_whole_load_absent(force=True)`` did; the notch needs a non-empty one)
-    is_whole = describes_whole_machine(raw) if whole is None else bool(whole)
+    # ``whole=None`` (the caller does not say) keeps the rule every merge had before the registry: a patch that states the whole LAMINATION (the six
+    # stator fields) or all of ``WHOLE_MACHINE_KEYS`` is a whole machine.  The stricter 18-key reading ("a six-field stator patch is a partial edit and
+    # inherits the previous machine's optional keys", finding F12) is held until the callers that know they edit PARTIALLY say ``whole=False``
+    # (review of #1144: a catalogue load of a stored machine with 15 of the 18 inputs goes through the plain PUT and must not inherit the previous motor's keys).
+    is_whole = (describes_whole_machine(raw) or describes_whole_lamination(raw)) if whole is None else bool(whole)
     resets = reset_keys(reset)
     for e in OPTIONAL_KEYS:
         if e.name == STATOR_OUTER_NOTCHES:

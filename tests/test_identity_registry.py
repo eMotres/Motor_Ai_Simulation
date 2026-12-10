@@ -183,14 +183,14 @@ def test_partial_patch_inherits_every_optional_key():
     assert merge_machine(None, None) == {}
 
 
-def test_six_field_delta_inherits_the_bore_margin_notch_keeps_its_six_field_rule():
-    # a six-field stator delta (a sweep candidate) is NOT a whole machine for the strong predicate: it inherits the margin;
-    # the notch flag keeps today's six-field rule in this step
+def test_six_field_delta_is_a_whole_lamination_unless_marked_partial():
+    # F12 held (review of #1144): the legacy rule - six stator fields = a whole lamination - until a caller says whole=False
     base = _whole(wire_bore_margin=0.05, **{STATOR_OUTER_NOTCHES: False})
     six = {k: 2.0 for k in ("stator_diameter", "core_thickness", "slot_height", "tooth_width", "tooth2_width", "cut_width")}
     got = merge_machine(base, six)
-    assert got["wire_bore_margin"] == 0.05
-    assert STATOR_OUTER_NOTCHES not in got
+    assert "wire_bore_margin" not in got and STATOR_OUTER_NOTCHES not in got
+    marked = merge_machine(base, six, whole=False)
+    assert marked["wire_bore_margin"] == 0.05 and marked[STATOR_OUTER_NOTCHES] is False
 
 
 def test_whole_true_false_override_the_inference():

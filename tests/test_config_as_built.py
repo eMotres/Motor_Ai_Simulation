@@ -390,3 +390,72 @@ def test_spec_config_follows_a_die_rename(env):
     assert row["by"] == "system" and row["old"] == row["new"] == OLDCFG and f"{DIE}/{OLDCFG} -> NEWDIE 12_40 b/{OLDCFG}" in row["reason"]
     other = json.loads((PS.path_for("NEWDIE 12_40 b", OLDCFG) / "production.json").read_text())
     assert other == {**plain_doc, "die": "NEWDIE 12_40 b"}                     # no spec config: only the die field followed
+
+
+# ── the guards that had no test of their own (coordinator 2026-12-10) ────────────────────────────────────────────────
+
+def test_the_refile_of_a_sandbox_run_refuses_an_as_built_configuration(env, tmp_path):
+    from motor_ai_sim import duty_refile as DRF
+    sb = tmp_path / "sandbox"
+    sb.mkdir()
+    _put(env)
+    with pytest.raises(DRF.RefileError) as e:
+        DRF.refile(sb, DIE, OLDCFG, "rated", dies_dir=_shared(env), check_mass=False)
+    assert "as built and read only" in str(e.value)
+    try:                                                                         # another configuration is not stopped by THIS guard
+        DRF.refile(sb, DIE, NEWCFG, "rated", dies_dir=_shared(env), check_mass=False)
+    except Exception as exc:                                                     # noqa: BLE001 - it may fail for its own reasons (an empty sandbox)
+        assert "as built" not in str(exc)
+
+
+def test_the_construction_and_cogging_saves_refuse_it_and_the_bytes_stay(env):
+    _put(env)
+    before = _cfg_bytes(env)
+    for method, path, body in (
+            ("put", f"/api/family/config/{DIE}/{OLDCFG}/cad_params", {"values": {}}),
+            ("post", f"/api/family/config/{DIE}/{OLDCFG}/cad_rebuild", None),
+            ("put", f"/api/simulation/cogging/{DIE}/{OLDCFG}", {"cogging_id": "none"})):
+        kw = {"json": body} if body is not None else {}
+        r = getattr(client, method)(path, headers=env["admin"], **kw)
+        assert r.status_code == 409 and _code(r) == CAB.CODE, (path, r.status_code, r.text)
+    r = client.post("/api/simulation/cogging/run", headers=env["admin"], json={"die": DIE, "config": OLDCFG, "save": True})
+    assert r.status_code == 409 and _code(r) == CAB.CODE, r.text                # refused BEFORE any solve
+    assert _cfg_bytes(env) == before
+    r = client.put(f"/api/family/config/{DIE}/{NEWCFG}/cad_params", headers=env["admin"], json={"values": {}})
+    assert _code(r) != CAB.CODE                                                  # a configuration that is not as built is not stopped by this guard
+
+
+def test_the_die_sync_of_a_live_geometry_edit_is_skipped_while_the_die_holds_one(env, monkeypatch):
+    from motor_ai_sim.routes import family as F
+    ddoc = _shared(env) / DIE / "die.yaml"
+    d = yaml.safe_load(ddoc.read_text(encoding="utf-8"))
+    d["locked"] = False
+    ddoc.write_text(yaml.safe_dump(d, sort_keys=False), encoding="utf-8")
+    monkeypatch.setattr(F, "_read_ctx", lambda: {"die": DIE, "config": OLDCFG})
+    monkeypatch.setattr(F._WS, "is_verified_admin_request", lambda: True)
+    live = dict(d["geometry"], air_gap=float(d["geometry"].get("air_gap", 0.5)) + 0.05)
+    before = ddoc.read_bytes()
+    rep: dict = {}
+    assert F.catalog_has_as_built(DIE) is False
+    _put(env)
+    assert F.catalog_has_as_built(DIE) is True and F.catalog_has_as_built(OTHER) is False
+    assert F.sync_active_die_geometry(live, None, report=rep) is None
+    assert ddoc.read_bytes() == before and "as_built" in str(rep)
+    with CAB.writes_allowed():
+        assert F.catalog_has_as_built(DIE) is False                             # the one bypass
+
+
+def test_the_recompute_list_names_an_as_built_row_apart_and_lists_the_rest_as_before(env, monkeypatch):
+    from motor_ai_sim import take_promote as TP
+    from motor_ai_sim.routes import takes as T
+    rows = [{"config": OLDCFG, "duty": "rated"}, {"config": NEWCFG, "duty": "rated"}]
+    monkeypatch.setattr(TP, "older_sheet_rows", lambda die: [dict(r) for r in rows])
+    monkeypatch.setattr(TP, "stale_build_rows", lambda die: [])
+    path = next(rt.path for rt in T.router.routes if getattr(rt, "endpoint", None) is T.recompute_list)
+    path = f"{path}?die={DIE}"
+    r = client.get(path, headers=env["admin"])
+    assert r.status_code == 200, r.text
+    assert [x["config"] for x in r.json()["rows"]] == [OLDCFG, NEWCFG] and "as_built_skipped" not in r.json()
+    _put(env)
+    j = client.get(path, headers=env["admin"]).json()
+    assert [x["config"] for x in j["rows"]] == [NEWCFG] and [x["config"] for x in j["as_built_skipped"]] == [OLDCFG]

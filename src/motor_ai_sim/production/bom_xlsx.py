@@ -500,7 +500,27 @@ def public_plan(plan: dict) -> dict:
     return {**plan, "rows": rows}
 
 
-def build_workbook(parts: list, bom_rows: list, cost_rows: list, list_name: str, assembly: Optional[dict] = None, order_qty: int = 0) -> bytes:
+def _spec_sheet(wb, spec: Optional[dict]) -> None:
+    """A last sheet naming the specification configuration when it is not the as-built one (``spec_config``); nothing otherwise.  It has
+    no BOM header, so the import (first sheet with a BOM header) never reads it."""
+    if not spec:
+        return
+    from openpyxl.styles import Font
+    from motor_ai_sim.spreadsheet_text import force_text_cells
+    ws = wb.create_sheet(SPEC_SHEET)
+    ws.append(["Specification / 规格", "%s / %s" % (spec["label"]["en"], spec["label"]["zh"])])
+    ws.cell(row=1, column=1).font = Font(bold=True)
+    ws.column_dimensions["A"].width = 24
+    ws.column_dimensions["B"].width = 90
+    force_text_cells(ws)
+
+
+#: the sheet ``_spec_sheet`` adds
+SPEC_SHEET = "Motor 电机"
+
+
+def build_workbook(parts: list, bom_rows: list, cost_rows: list, list_name: str, assembly: Optional[dict] = None, order_qty: int = 0,
+                   spec_block: Optional[dict] = None) -> bytes:
     """The list as a file that imports back unchanged; with no rows yet it is the empty template."""
     from openpyxl import Workbook
     from openpyxl.styles import Font
@@ -544,6 +564,7 @@ def build_workbook(parts: list, bom_rows: list, cost_rows: list, list_name: str,
         for column, width in zip("ABCDE", (22, 10, 15, 22, 40)):
             wa.column_dimensions[column].width = width
         force_text_cells(wa)
+    _spec_sheet(wb, spec_block)
     buffer = io.BytesIO()
     wb.save(buffer)
     return buffer.getvalue()
@@ -569,7 +590,7 @@ def _append_factory_rows(ws, rows: list, by_id: dict, part_files: dict, labels: 
         ])
 
 
-def build_factory_workbook(parts: list, bom_rows: list, part_files: dict, list_name: str = "") -> bytes:
+def build_factory_workbook(parts: list, bom_rows: list, part_files: dict, list_name: str = "", spec_block: Optional[dict] = None) -> bytes:
     """The list as the factory reads it on screen (owner 2026-12-02): the part, material, specification, quantity per motor and in the order, category and the
     file names of the drawing and the STEP, in English and Chinese.  NO price of any kind - the book is built from the BOM rows and the parts only, never from the
     costs - and it does not import back (``FACTORY_SHEET``).  ``part_files`` = ``{part_id: [{name, kind}]}`` of what the caller may download."""
@@ -605,6 +626,7 @@ def build_factory_workbook(parts: list, bom_rows: list, part_files: dict, list_n
     ws.freeze_panes = "A2"
     from motor_ai_sim.spreadsheet_text import force_text_cells
     force_text_cells(ws)
+    _spec_sheet(wb, spec_block)
     buffer = io.BytesIO()
     wb.save(buffer)
     return buffer.getvalue()

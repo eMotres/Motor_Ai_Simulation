@@ -9,17 +9,22 @@ import datetime
 from typing import Any, Dict
 from urllib.parse import quote
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
 
-from motor_ai_sim.production import access, models, motor_spec, motor_spec_xlsx, store
+from motor_ai_sim import auth
+from motor_ai_sim.production import access, models, motor_spec, motor_spec_xlsx, spec_config, store
 
 router = APIRouter(prefix="/api/production", tags=["production"])
 
 
 def _table(die: str, config: str, production: dict) -> Dict[str, Any]:
+    """The table of the production's SPECIFICATION configuration (``spec_config.spec_motor``; the URL's own by default).  ``config`` is the
+    as-built configuration of the URL; when the shown one differs the table carries ``spec`` (and the Excel file a line) naming both."""
     from motor_ai_sim import cogging, duty_results
     from motor_ai_sim.routes import family
+    as_built = config
+    die, config = spec_config.spec_motor(production, die, config)
     try:
         die_doc = family._load_yaml(family._die_file(die), "die")
         cfg_doc = family._load_yaml(family._cfg_file(die, config), "configuration")
@@ -51,6 +56,9 @@ def _table(die: str, config: str, production: dict) -> Dict[str, Any]:
     table["notes"] = motor_spec.build_notes(table)
     table["revision"] = str((production or {}).get("current_revision") or "1.0")
     table["generated_at"] = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+    spec = spec_config.spec_block(die, as_built, config)
+    if spec is not None:
+        table["spec"] = spec
     return table
 
 
@@ -73,25 +81,31 @@ def _catalog_motor(die: str, config: str):
 @router.get("/{die}/{config}/motor_view")
 def get_motor_view(request: Request, die: str, config: str, response: Response):
     """What is STORED for the production's motor, in the shape the Configure page reads (``/api/motor-view``), read only."""
-    access.require_member_with_full_view(request, die, config)
+    _user, production = access.require_member_with_full_view(request, die, config)
     from motor_ai_sim.development import motors
     response.headers["Cache-Control"] = "no-store"
-    path, doc = _catalog_motor(die, config)
-    return motors.motor_view_for(die, config, path, doc, request.headers.get("authorization"))
+    sdie, scfg = spec_config.spec_motor(production, die, config)
+    path, doc = _catalog_motor(sdie, scfg)
+    view = motors.motor_view_for(sdie, scfg, path, doc, request.headers.get("authorization"))
+    spec = spec_config.spec_block(sdie, config, scfg)
+    if spec is not None and isinstance(view, dict):
+        view["spec"] = spec
+    return view
 
 
 @router.get("/{die}/{config}/motor_view/{duty}/field/{kind}")
 def get_motor_view_field(request: Request, die: str, config: str, duty: str, kind: str, response: Response):
-    access.require_member_with_full_view(request, die, config)
+    _user, production = access.require_member_with_full_view(request, die, config)
     from motor_ai_sim.development import motor_view
     response.headers["Cache-Control"] = "no-store"
-    _path, doc = _catalog_motor(die, config)
+    sdie, scfg = spec_config.spec_motor(production, die, config)
+    _path, doc = _catalog_motor(sdie, scfg)
     if duty not in {str(d.get("name")) for d in doc.get("duties", []) if isinstance(d, dict)}:
         raise HTTPException(status_code=404, detail="Duty not found")
-    payload = motor_view.field_payload(die, config, duty, kind)
+    payload = motor_view.field_payload(sdie, scfg, duty, kind)
     if payload is None:
         raise HTTPException(status_code=404, detail="Not computed")
-    return motor_view.with_build_verdict(payload, die, doc, duty)
+    return motor_view.with_build_verdict(payload, sdie, doc, duty)
 
 
 @router.get("/{die}/{config}/motor_spec")
@@ -109,3 +123,42 @@ def get_motor_spec_xlsx(request: Request, die: str, config: str):
         str(user.get("email") or "").strip().lower(), "download", "motor_spec_xlsx", "motor_spec", {}))
     return Response(content=data, media_type=motor_spec_xlsx.XLSX_MEDIA_TYPE,
                     headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(motor_spec_xlsx.file_name(table))}"})
+
+
+# ── which configuration the specification shows (spec_config; admin only to set) ─────────────────────────────────────────────
+
+@router.get("/{die}/{config}/spec_config")
+def get_spec_config(request: Request, die: str, config: str):
+    """The stored spec configuration (null = the URL's own), the one shown now, and - for editors and admins - the history of changes."""
+    user, production = access.require_member_with_full_view(request, die, config)
+    value = spec_config.stored_value(production)
+    out: Dict[str, Any] = {"die": die, "as_built": config, "spec_config": value, "current": value or config}
+    if access.can_edit(str(user.get("email") or ""), production, access.is_admin(user)):
+        out["history"] = spec_config.history(production)
+    return out
+
+
+@router.put("/{die}/{config}/spec_config")
+async def put_spec_config(request: Request, die: str, config: str, admin_user: dict = Depends(auth.require_admin)):
+    """Body ``{config: <configuration of the same die> | null, reason}``.  Admin only; refuses another die's, a missing or an archived
+    configuration; the value and its history row are one write; the audit log gets the change."""
+    if access.load_production(die, config) is None:
+        raise HTTPException(status_code=404, detail="Production not found.")
+    try:
+        body = await request.json()
+    except ValueError:
+        body = None
+    if not isinstance(body, dict) or "config" not in body:
+        raise HTTPException(status_code=422, detail="Body {config: <name> | null, reason} expected.")
+    target = body.get("config")
+    if isinstance(target, dict):                         # {die, config}: only the production's own die is accepted
+        if str(target.get("die") or die) != die:
+            raise HTTPException(status_code=422, detail="The specification configuration must be a configuration of die '%s'." % die)
+        target = target.get("config")
+    if body.get("die") not in (None, "", die):
+        raise HTTPException(status_code=422, detail="The specification configuration must be a configuration of die '%s'." % die)
+    who = str(admin_user.get("email") or "").strip().lower()
+    done = spec_config.set_spec_config(die, config, target, by=who, reason=str(body.get("reason") or ""))
+    store.append_audit(die, config, models.audit_entry(who, "update", "spec_config", f"{die}/{config}",
+                                                       {"from": done["old"], "to": done["spec_config"], "reason": done["row"]["reason"]}))
+    return {"die": die, "as_built": config, "spec_config": done["spec_config"], "current": done["spec_config"] or config, "row": done["row"]}

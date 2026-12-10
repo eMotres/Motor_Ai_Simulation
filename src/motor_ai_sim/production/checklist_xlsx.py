@@ -101,6 +101,8 @@ def build_workbook(data: dict, production_title: Any = None, generated_at: str =
     ws3 = wb.create_sheet("Legend & stats 说明与统计")
     title = _both(production_title) if production_title else "%s / %s" % (data["die"], data["config"])
     ws3.append(["Production / 生产", "%s (%s / %s)" % (title, data["die"], data["config"])])
+    if data.get("spec"):                  # the specification configuration is not the as-built one (spec_config)
+        ws3.append(["Specification / 规格", "%s\n%s" % (data["spec"]["label"]["en"], data["spec"]["label"]["zh"])])
     ws3.append(["Revision / 版本", "%s%s" % (rev["number"], " (%s)" % rev["date"] if rev.get("date") else "")])
     ws3.append(["Generated / 生成时间", generated_at or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")])
     ws3.append(["Note / 说明", "Generated from the production module. Change requirements and statuses in the system, not in this file. "

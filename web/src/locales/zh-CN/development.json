@@ -1216,7 +1216,9 @@
       "load": "负载"
     },
     "readiness": "零件 {received}/{total}（{pct} %），延误 {late}",
-    "readinessTip": "已到货的装配零件。"
+    "readinessTip": "已到货的装配零件。",
+    "spec": "规格：{spec}",
+    "specTip": "规格：{spec}（当前）；实际制造：{built}。"
   },
   "customerQuote": {
     "nextUnit": "下一台",

@@ -1355,6 +1355,8 @@
     "viewConfigure": "As in Configure",
     "viewTable": "Table",
     "viewTip": "As in Configure: the stored points of this motor, read only. Table: the factory's specification sheet, generated from the same stored results.",
-    "noPoints": "This motor has no stored duty point yet."
+    "noPoints": "This motor has no stored duty point yet.",
+    "chip": "Spec: {spec}",
+    "tip": "Spec: {spec} (current); as built: {built}. The specification, the motor view and the generated files show {spec}; this production stays on {built}."
   }
 }

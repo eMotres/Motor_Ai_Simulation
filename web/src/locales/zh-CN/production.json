@@ -1355,6 +1355,8 @@
     "viewConfigure": "与 Configure 相同",
     "viewTable": "表格",
     "viewTip": "与 Configure 相同：该电机的已存工况点，只读。表格：工厂规格表，由同一批已存结果生成。",
-    "noPoints": "该电机还没有已存工况点。"
+    "noPoints": "该电机还没有已存工况点。",
+    "chip": "规格：{spec}",
+    "tip": "规格：{spec}（当前）；实际制造：{built}。规格表、电机视图和生成的文件显示 {spec}；本生产仍按 {built}。"
   }
 }

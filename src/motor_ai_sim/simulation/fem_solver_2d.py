@@ -3158,6 +3158,7 @@ def _seed_from_previous() -> bool:
     return _os_sb.environ.get("SB_SEED_FROM_PREVIOUS") == "1"
 
 
+
 def _geo_fingerprint(geo: dict) -> str:
     """A short, stable hash of the MERGED geometry a run solved.
 
@@ -5806,9 +5807,14 @@ def _fem_transient_sliding_band_once(
     # docs/SOLVER_TRIALS_2026-07-30.md).  R_phase stays derived from P_cu so the
     # R·I voltage drop is temperature-consistent — no hard-coded resistance.
     _cu_area_m2 = coil_copper_area_total_m2(polys)
+    # An AUTO end-winding factor is resolved ONCE (coil_build.solve_snapshot): the number billed below, the one the voltage-drive loss bills and
+    # the coil named in the summary are the same resolution (review of #1149: a note read later could disagree with the billed k).
+    from motor_ai_sim.coil_build import solve_snapshot as _coil_snapshot
+    _coil_snap = _coil_snapshot(p, geo, end_winding_factor)
+    _ewf_billed = _coil_snap["k"] if _coil_snap else end_winding_factor
     P_cu, _k_end_used, R_phase = copper_loss_W(
         p, geo, float(I_phase_rms), n_parallel,
-        coil_temp_c=coil_temp_c, end_winding_factor=end_winding_factor,
+        coil_temp_c=coil_temp_c, end_winding_factor=_ewf_billed,
         copper_area_m2=_cu_area_m2)
     # UNEQUAL SETS.  Set s (half the paths: resistance 2·R_phase) carries
     # a_s·I/2, so the winding's I²R is 3·I²·R_phase·(a1² + a2²)/2.  R_phase
@@ -13732,7 +13738,7 @@ def _fem_transient_sliding_band_once(
         _P_cu_old = float(P_cu)
         P_cu, _k_end_used, _R_solved, _I_ph_solved = _vdrive_copper_loss(
             p, geo, _IA, _IB, _IC, n_parallel, coil_temp_c,
-            end_winding_factor, copper_area_m2=_cu_area_m2)
+            _ewf_billed, copper_area_m2=_cu_area_m2)
         P_cu = float(P_cu) * _six_k_cu       # unequal sets: see copper_loss_W above
         # The rms TERMINAL phase current this run actually carried.  Under an
         # imposed voltage the current is the answer, so `I_phase_rms` in the
@@ -15729,6 +15735,9 @@ def _fem_transient_sliding_band_once(
         "picard_fallback_frames": list(_pic_fallback),
         "coil_temp_C": float(coil_temp_c),
         "end_winding_factor": float(_k_end_used),
+        # which coil the auto k_end was billed at (a pinned end_winding_factor > 0 is not auto: None) - the configuration whose coil edits
+        # applied, or why none did (a loaded context that is another machine)
+        "end_winding_coil": (_coil_snap["note"] if _coil_snap else None),
         # Drive mode: "current" (imposed sinusoidal I) or "voltage" (imposed
         # sinusoidal V — the currents above are the machine's own response).
         "drive": _drv_name,

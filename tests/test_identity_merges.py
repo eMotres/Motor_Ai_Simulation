@@ -174,10 +174,10 @@ def test_f12_merge_geo_override_six_field_delta_inherits(live):
     assert got["stator_outer_notches"] is False and got["wire_bore_margin"] == 0.05
 
 
-def test_f12_builder_fed_the_raw_override_inherits(live):
-    """``CadQueryMotor.set_parameters(<raw geo= override>)`` is what routes/simulation.py (field route, transient d-axis motor) and
-    fem_solver_2d (the solve's own CAD) call with the optimiser's candidate; the merged route (merge_geo_override first, then the
-    builder) must build the SAME optional keys."""
+def test_f12_builder_fed_the_raw_override_is_held_at_the_legacy_rule(live):
+    """F12 is HELD (review of #1144): ``CadQueryMotor.set_parameters(<raw six-field override>)`` keeps the rule it always had - a patch that states the
+    whole lamination is a whole machine and the previous machine's optional keys do not survive onto it - until the callers that know they edit
+    PARTIALLY say so (``whole=False``).  The merged route (merge_geo_override first) keeps inheriting, as before."""
     from motor_ai_sim.cadquery_geometry import CadQueryMotor
     from motor_ai_sim.simulation.geometry_2d import merge_geo_override
     base = live(LIVE_EXTRA)
@@ -187,7 +187,8 @@ def test_f12_builder_fed_the_raw_override_inherits(live):
     merged = CadQueryMotor()
     merged.set_parameters(merge_geo_override(base, delta))
     for k in ("wire_bore_margin", "magnet_flat"):
-        assert raw.parameters.get(k) == merged.parameters.get(k) == LIVE_EXTRA[k], k
+        assert not raw.parameters.get(k), k
+        assert merged.parameters.get(k) == LIVE_EXTRA[k], k
     assert "stator_outer_notches" not in raw.parameters                          # six-field notch rule, unchanged
 
 
@@ -212,21 +213,41 @@ def test_f12_refine_preliminary_inherits(live, monkeypatch):
     assert seen == merge_geo_override(dict(get_config()["geometry"]), _six_delta(base))     # the machine the solver merges
 
 
-def test_f12_update_current_geometry_six_field_partial_inherits(live):
+def test_f12_update_current_geometry_six_field_partial_is_held_unless_marked_partial(live):
     from motor_ai_sim.services.geometry_service import get_current_geometry, update_current_geometry
     base = live(LIVE_EXTRA)
     get_current_geometry()
-    new = update_current_geometry(**_six_delta(base)).to_dict()
-    assert new.get("wire_bore_margin") == 0.05 and new.get("magnet_flat") == 1
+    legacy = update_current_geometry(**_six_delta(base)).to_dict()                # unmarked: the rule it always had (review of #1144)
+    assert not legacy.get("wire_bore_margin") and legacy.get("magnet_flat") == 1          # the load reset keys are the ones it always reset (the margin)
+    live(LIVE_EXTRA)
+    get_current_geometry()
+    marked = update_current_geometry(_whole=False, **_six_delta(base)).to_dict()  # a caller that KNOWS it edits partially
+    assert marked.get("wire_bore_margin") == 0.05 and marked.get("magnet_flat") == 1
 
 
-def test_f12_put_six_field_partial_keeps_the_margin_on_disk(live):
+def test_f12_put_six_field_partial_is_held_at_the_legacy_rule_on_disk(live):
     base = live(LIVE_EXTRA)
     r = TestClient(app).put("/api/geometry", json=_six_delta(base))
     assert r.status_code == 200, r.text
     g = _disk_geo()
-    assert g["wire_bore_margin"] == 0.05 and g["magnet_flat"] == 1
+    assert not g.get("wire_bore_margin") and g.get("magnet_flat") == 1             # as on the base: a plain PUT of the six stator fields resets the margin
     assert "stator_outer_notches" not in g                                        # six-field notch rule, unchanged
+
+
+def test_a_catalogue_load_without_a_winding_connection_does_not_inherit_the_previous_motors_keys(live):
+    """review of #1144 (P1): the web's catalogue branch sends a plain PUT /api/geometry when the stored machine has no winding connection; a stored
+    machine states the lamination and most - not always all 18 - builder inputs.  It must not inherit the previous motor's wire_bore_margin."""
+    base = live(LIVE_EXTRA)
+    body = {k: v for k, v in _numeric(base).items() if k not in ("wire_bore_margin", "magnet_flat")}
+    dropped = [k for k in MG.WHOLE_MACHINE_KEYS if k not in MG._WHOLE_LAMINATION_KEYS and k in body][:3]
+    assert len(dropped) == 3
+    for k in dropped:
+        body.pop(k)
+    assert not MG.describes_whole_machine(body) and MG.describes_whole_lamination(body)           # 15 of the 18
+    r = TestClient(app).put("/api/geometry", json=body)
+    assert r.status_code == 200, r.text
+    g = _disk_geo()
+    assert not g.get("wire_bore_margin")
 
 
 # --- F9: a whole load drops the previous machine's values ------------------------------------------------------------------
@@ -312,8 +333,12 @@ def test_callers_inherit_partial_and_reset_whole(payload_index):
     assert MG.describes_whole_machine(pay)
     # sweep / optimiser candidates
     for cand in (_six_delta(pay), {**_six_delta(pay), "wire_height": pay["wire_height"]}, {"tooth_width": pay["tooth_width"], "air_gap": pay["air_gap"]}):
-        for g in (merge_geo_override(live_geo, cand), MG.merge_machine(live_geo, cand), MG.merge_machine(live_geo, cand, reset="builder")):
+        for g in (merge_geo_override(live_geo, cand), MG.merge_machine(live_geo, cand, whole=False), MG.merge_machine(live_geo, cand, whole=False, reset="builder")):
             assert g["wire_bore_margin"] == 0.05 and g["magnet_flat"] == 1 and g["magnet_pocket_clearance"] == 0.3, cand
+    # the unmarked merge keeps the legacy rule: a patch with the six stator fields is a whole lamination (F12 held, review of #1144)
+    assert not MG.merge_machine(live_geo, _six_delta(pay)).get("wire_bore_margin")
+    g = MG.merge_machine(live_geo, {"tooth_width": pay["tooth_width"], "air_gap": pay["air_gap"]})
+    assert g["wire_bore_margin"] == 0.05 and g["magnet_flat"] == 1 and g["magnet_pocket_clearance"] == 0.3
     # the stored machine (die + overrides + ABSENT_MEANS fill) as a whole: callers that KNOW it
     g = merge_geo_override(live_geo, pay, whole=True)
     assert "wire_bore_margin" not in g and "stator_outer_notches" not in g and g["magnet_flat"] == pay["magnet_flat"]

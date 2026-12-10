@@ -115,7 +115,7 @@ export function canonicalOptional(g: Geo): Geo {
 }
 
 export interface MergeOptions {
-  /** true = the caller KNOWS the patch is a whole machine; false = never; null/undefined = infer (`describesWholeMachine`). */
+  /** true = the caller KNOWS the patch is a whole machine; false = never; null/undefined = infer (`describesWholeMachine` or `describesWholeLamination`). */
   whole?: boolean | null;
   /** false (default, the server's PUT): a null value says nothing.  true: a null value replaces (`merge_geo_override`). */
   keepNone?: boolean;
@@ -141,7 +141,8 @@ export function mergeMachine<T extends object>(base: T | null | undefined, patch
   for (const [k, v] of Object.entries(raw)) if (keepNone || v !== null) eff[k] = v;
   const merged: Geo = { ...b, ...eff };
   if (Object.keys(raw).length === 0 && whole !== true) return canonicalOptional(merged) as T;
-  const isWhole = whole === null ? describesWholeMachine(raw) : whole;
+  // null = the legacy rule (held F12, review of #1144): the six stator fields or all 18 builder inputs = a whole machine
+  const isWhole = whole === null ? (describesWholeMachine(raw) || describesWholeLamination(raw)) : whole;
   const resets = resetKeys(reset);
   for (const e of OPTIONAL_KEYS) {
     if (e.name === STATOR_OUTER_NOTCHES) continue;

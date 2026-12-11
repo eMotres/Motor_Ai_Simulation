@@ -58,11 +58,11 @@ def _pct(new: Optional[float], old: Optional[float]) -> Optional[float]:
     return None if new is None or not old else round(100.0 * (new - old) / old, 4)
 
 
-def former_magnet_cards(repo_magnets: Dict[str, Any], shared_magnets: Dict[str, Any]) -> List[Dict[str, Any]]:
+def former_magnet_cards(repo_magnets: Dict[str, Any], shared_magnets: Dict[str, Any], extra: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
     """For each former ``<grade>_<T>C`` card the shared file holds: what the repo's grade card derived at T gives against it (Br, HcJ = the solver's knee, Hc), the differences in %."""
     from motor_ai_sim import materials as M
     rows = []
-    for name, (grade, temp) in sorted(M.LEGACY_MAGNET_CARDS.items()):
+    for name, (grade, temp) in sorted({**M.LEGACY_MAGNET_CARDS, **(extra or {})}.items()):
         row: Dict[str, Any] = {"former_card": name, "grade": grade, "temperature_c": temp, "in_shared": name in shared_magnets, "grade_in_repo": grade in repo_magnets}
         if name in shared_magnets and grade in repo_magnets:
             live = M._parse_magnet(name, shared_magnets[name])
@@ -78,10 +78,10 @@ def former_magnet_cards(repo_magnets: Dict[str, Any], shared_magnets: Dict[str, 
     return rows
 
 
-def report(repo_path: Path, shared_path: Path) -> Dict[str, Any]:
+def report(repo_path: Path, shared_path: Path, extra: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     repo, shared = load(repo_path), load(shared_path)
     out: Dict[str, Any] = {"repo": str(repo_path), "shared": str(shared_path), "categories": {c: compare_cards(repo[c], shared[c]) for c in CATEGORIES}}
-    out["former_magnet_cards"] = former_magnet_cards(repo["magnet"], shared["magnet"])
+    out["former_magnet_cards"] = former_magnet_cards(repo["magnet"], shared["magnet"], extra)
     return out
 
 
@@ -110,6 +110,8 @@ def main(argv: List[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--repo", default=str(root / "config" / "materials_library.yaml"))
     ap.add_argument("--shared", help="the live library (default: <shared root>/materials_library.yaml)")
+    ap.add_argument("--former", action="append", default=[], metavar="NAME=GRADE@T",
+                    help="compare one more former card, e.g. F52SH_150C=F52SH@150 (the repeatable way to ask before a name is in materials.LEGACY_MAGNET_CARDS)")
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
     shared = a.shared
@@ -119,7 +121,12 @@ def main(argv: List[str]) -> int:
     if not Path(shared).is_file():
         print("no shared library at %s: the app reads the repo's copy" % shared)
         return 0
-    r = report(Path(a.repo), Path(shared))
+    extra: Dict[str, Any] = {}
+    for spec in a.former:
+        name, _, rest = spec.partition("=")
+        grade, _, temp = rest.partition("@")
+        extra[name.strip()] = (grade.strip(), float(temp))
+    r = report(Path(a.repo), Path(shared), extra)
     print(json.dumps(r, indent=1, ensure_ascii=False) if a.json else render(r))
     return 0
 

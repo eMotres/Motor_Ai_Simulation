@@ -389,7 +389,28 @@ def _area_key(geo: Dict[str, Any]) -> tuple:
             out.append((k, False))
             continue
         out.append((k, _area_key_val(geo.get(k))))
+    out.extend(_optional_key_components(geo))
     return tuple(out)
+
+
+def _optional_key_components(geo: Dict[str, Any]) -> list:
+    """The cache-key components of the registered OPTIONAL geometry keys that ``_AREA_KEYS`` does not list (flat
+    magnet, pocket clearance, bore margin, omitted wires, end-turn rule; a later key by its registry entry alone).
+    Each enters as what the BUILDER reads (``motor_geometry.optional_value``), so two machines that differ only in one
+    of them never share a section or a polar moment, an absent key and its explicit default are one entry, and a bool
+    never aliases a number the reader reads otherwise.  A value the reader refuses (an invalid ``wire_omit`` mask)
+    enters as its raw spelling."""
+    from motor_ai_sim.geometry.motor_geometry import OPTIONAL_KEYS, optional_value
+    out = []
+    for e in OPTIONAL_KEYS:
+        if e.name in _AREA_KEYS:
+            continue
+        try:
+            v = optional_value(e.name, geo)
+            out.append((e.name, (float(v) if isinstance(v, bool) else v)))
+        except (TypeError, ValueError):
+            out.append((e.name, ("raw", repr((geo or {}).get(e.name)))))
+    return out
 
 
 def _area_key_val(v):
@@ -641,7 +662,8 @@ def rotor_inertia_kg_m2(p: Any, geo: Dict[str, Any],
     # Memoised by the same geometry key the AREA cache uses: the polar moments
     # are pure geometry (densities/k_f are applied after), and the summary now
     # rebuilds on cache hits — without this every hit would pay a CAD build.
-    _jkey = tuple((k, _area_key_val(geo.get(k))) for k in _AREA_KEYS)
+    _jkey = (tuple((k, _area_key_val(geo.get(k))) for k in _AREA_KEYS)
+             + tuple(_optional_key_components(geo)))
     if _jkey in _POLAR_CACHE:
         jp_rotor, jp_mag, jp_shaft, jp_sleeve = (
             _POLAR_CACHE[_jkey] or (None, None, None, 0.0))

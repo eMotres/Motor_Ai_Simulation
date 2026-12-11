@@ -85,6 +85,10 @@ import math
 from dataclasses import dataclass, field, replace
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
+import logging
+
+log = logging.getLogger(__name__)
+
 from motor_ai_sim.thermal_capacities import NODES
 
 
@@ -1451,6 +1455,18 @@ def network_from_steady(thermal_result: Mapping[str, Any], *,
                if abs(dt) < float(merge_tol_k)
                else "the wrong sign: mean-to-mean is not the driving "
                     "temperature difference across this interface")
+        if key == "m_r" and not unresolved and not allow_merge:
+            # THE MAGNET ROOT IS NEVER WEAKER THAN ITS CLOSED FORM (2026-12-11, a ferrite rotor: 0.145 W of magnet eddy loss over a 1.2 K difference of
+            # the two means fitted 0.12 W/K, three hundred times below k·A/(h/2); the magnets then lagged the rotor by 136 K for hours).  The only watts the
+            # map sends across this interface are the magnet's OWN loss: they cannot say how well the magnet is coupled to the iron it sits in, and the
+            # 1 K between the means is a gradient inside one hot body, not a drop across a joint.  A fit not far below the closed form (a bond line takes a
+            # factor 2-3 off it, not 20) and any fit above it stand.
+            _ph = _physical("m_r")
+            if _ph is not None and fit < float(_ph["G_W_per_K"]) / M_R_FIT_FLOOR_RATIO:
+                unresolved = True
+                why = ("%.0f times weaker (%.4f W/K) than the closed form of the magnet root (%.3f W/K): the only watts that cross this interface in the map "
+                       "are the magnet's own %.3f W, which cannot say how well the magnet is coupled to the iron it sits in"
+                       % (float(_ph["G_W_per_K"]) / fit, fit, float(_ph["G_W_per_K"]), p_w))
         if not unresolved:
             G[key] = fit
             links[key] = {
@@ -2050,33 +2066,62 @@ def _trapz(t: Sequence[float], y: Sequence[float]) -> float:
                      for i in range(1, len(t))))
 
 
+#: a fitted magnet-root conductance more than this many times below the closed form is refused (a bond line takes 2-3 off the closed form, not 20)
+M_R_FIT_FLOOR_RATIO = 20.0
+
+#: a march that ran out of chunks counts as settled when its last chunk moved no node by more than this (K)
+SETTLED_TOL_K = 0.05
+
+
 def steady_state(segment: Segment, network: Network, caps: Mapping[str, Any],
                  *, T0: Optional[Mapping[str, float]] = None,
                  tol_k: float = 1e-3, max_chunks: int = 40,
                  ) -> Dict[str, float]:
-    """Where this operating point SETTLES — the network's own S1 answer.
+    """Where this operating point SETTLES — the network's own S1 answer (see :func:`steady_state_checked`; this one answers the state alone and
+    logs a warning when the march did not settle)."""
+    state, ok = steady_state_checked(segment, network, caps, T0=T0, tol_k=tol_k, max_chunks=max_chunks)
+    if not ok:
+        log.warning("thermal_duty_cycle.steady_state: the network did not settle within %d chunks (tol %.3g K): the state is the last one marched to",
+                    max_chunks, tol_k)
+    return state
+
+
+def steady_state_checked(segment: Segment, network: Network, caps: Mapping[str, Any],
+                         *, T0: Optional[Mapping[str, float]] = None,
+                         tol_k: float = 1e-3, max_chunks: int = 40,
+                         ) -> Tuple[Dict[str, float], bool]:
+    """``(state, settled)``: where this operating point SETTLES, and whether the march really got there.
 
     Integrated rather than solved algebraically: the housing and end-face films
     depend on the wall temperature, so the steady state is a nonlinear system
     and marching to it is both shorter and safer than a Newton solve nobody
-    would trust at first sight.  Chunks of ~2τ until nothing moves by ``tol_k``.
+    would trust at first sight.  Chunks of ~2τ until nothing moves by ``tol_k``;
+    τ is the slower of the whole machine against the room and the slowest NODE
+    on its internal links (:func:`_slow_time_constant`: a magnet on a weak root
+    has its own, far longer, time constant).  ``settled`` is False when the
+    chunks ran out first - the state is then NOT an equilibrium.
     """
     C = merged_capacities(caps, network)
-    tau = _time_constant(network, C)
+    tau = max(_time_constant(network, C), _slow_time_constant(network, C))
     state = dict(T0 or {})
     prof = Profile("S1", (replace(segment, t_s=max(2.0 * tau, 1.0)),),
                    cycle_s=max(2.0 * tau, 1.0),
                    t_start_c=(network.t_ambient_c if not state else None))
     last: Optional[Dict[str, float]] = None
+    delta = float("inf")
     for _ in range(max(int(max_chunks), 2)):
         tr = integrate_profile(prof, network, caps, state or None, n_cycles=1,
                                samples_per_segment=12)
         end = tr.final_state()
-        if last is not None and max(abs(end[n] - last[n]) for n in NODES) < tol_k:
-            return {n: float(end[n]) for n in NODES}
+        if last is not None:
+            delta = max(abs(end[n] - last[n]) for n in NODES)
+            if delta < tol_k:
+                return {n: float(end[n]) for n in NODES}, True
         last = dict(end)
         state = dict(end)
-    return {n: float(last[n]) for n in NODES}      # type: ignore[index]
+    # the chunks ran out: still SETTLED when the last chunk moved nothing that matters (the film coefficients make the march noisy at the 1e-3 K level
+    # the exit test asks for); a node that is still on its way (a magnet on a weak root moved tens of K per chunk) is NOT
+    return {n: float(last[n]) for n in NODES}, bool(delta < SETTLED_TOL_K)      # type: ignore[index]
 
 
 # ---------------------------------------------------------------------------
@@ -2483,6 +2528,29 @@ def time_to_limits(segment: Segment, network: Network, caps: Mapping[str, Any],
             blk["asymptote_c"] = (round(end_c, 2) if out["settled"] else None)
         out["targets"][str(label)] = blk
     return out
+
+
+def _slow_time_constant(network: Network, C: Mapping[str, float]) -> float:
+    """The slowest CLUSTER of nodes: for every proper subset ``S`` of the nodes, ``ΣC_S / (the conductance that crosses its boundary)``.  A leaf node on a
+    weak link (the magnets on their root: ``C/G``) and a cluster that is cold-bridged to the rest through one link (rotor + magnets behind the air gap:
+    ``(C_r + C_m)/G_rs``) have time constants ``_time_constant`` (the whole machine against the room) does not see.  Only the conductances the network
+    carries by name are counted at a boundary (the internal links and the rotor's / stator's own ground paths): a missing one makes the estimate LONGER
+    (conservative: only the integration horizon depends on it)."""
+    nodes = [n for n in NODES if float(C.get(n) or 0.0) > 0.0]
+    ground = {"rotor": ("r_bore", "r_shaft", "r_bearings", "r_channels"), "stator": ("s_mount", "s_holders"), "magnet": ("m_channels",)}
+    worst = 0.0
+    k = len(nodes)
+    for mask in range(1, (1 << k) - 1):
+        S = {nodes[i] for i in range(k) if mask >> i & 1}
+        cut = 0.0
+        for a, b, key in _PAIRS:
+            if (a in S) != (b in S):
+                cut += float(network.G.get(key) or 0.0)
+        for n in S:
+            cut += sum(float(network.G.get(g) or 0.0) for g in ground.get(n, ()))
+        if cut > 0.0:
+            worst = max(worst, sum(float(C[n]) for n in S) / cut)
+    return worst
 
 
 def _time_constant(network: Network, C: Mapping[str, float]) -> float:

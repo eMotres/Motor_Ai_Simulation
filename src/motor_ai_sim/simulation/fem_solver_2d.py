@@ -93,11 +93,13 @@ from motor_ai_sim.simulation.sb_domains import (  # noqa: F401  (re-export)
 # lookups, winding helpers).  Pure functions, no solver state — re-exported so
 # existing imports off fem_solver_2d keep working.
 from motor_ai_sim.simulation.demag import MagnetDemag as _MagnetDemag
+from motor_ai_sim.simulation.field_balance import field_energy_diagnostic as _field_energy_diagnostic
 from motor_ai_sim.simulation.drive import (
     Excitation as _Excitation,
     park as _park_dq,
     inverse_park as _ipark_dq,
     aitken_flux_anchor as _aitken_flux_anchor,
+    branch_resistance_ohm as _branch_resistance_ohm,
 )
 from motor_ai_sim.simulation.dc_orbit import (
     DcOrbitSolve as _DcOrbitSolve,
@@ -5827,6 +5829,9 @@ def _fem_transient_sliding_band_once(
     if _six_scale is not None:
         P_cu = float(P_cu) * _six_k_cu
         R_phase = float(R_phase) * _six_k_cu
+    # Circuit current and flux are per parallel path; keep terminal-equivalent
+    # resistance above for reporting and convert only after unequal-set scaling.
+    R_branch = _branch_resistance_ohm(R_phase, n_parallel)
     # NOMINAL section = every STRIP's rectangle.  A strip is wire_width ×
     # wire_height and there are num_wires × wire_split of them per slot, so the
     # copper the parameters describe grows with the split exactly as the drawn
@@ -8307,7 +8312,7 @@ def _fem_transient_sliding_band_once(
     # the source so a hand-written one is scaled by the voltage it actually
     # applies rather than by an argument it never used.
     _drv = _P2Drive(
-        p2=_p2, psi=_psi2, f_mag=f_mag2, Pa=_Pa2, Pb=_Pb2, R_phase=R_phase,
+        p2=_p2, psi=_psi2, f_mag=f_mag2, Pa=_Pa2, Pb=_Pb2, R_phase=R_branch,
         v_phase_peak=float(getattr(_src, "v_phase_peak", None) or v_phase_peak),
         n_dof=N2, pic_tol=_PIC_TOL2, dt=dt, log=log,
         ed_con=(_ed_con if eddy else None), G=_G2, Msig=_Msig2, Msd=_Msd2,
@@ -8364,8 +8369,8 @@ def _fem_transient_sliding_band_once(
                                -((_Laa + _Lba) * _iqA + (_Lab + _Lbb) * _iqB),
                                _thal)
             _Vd, _Vq = _park(_V0['A'], _V0['B'], _V0['C'], _thal)
-            _Mdq = np.array([[R_phase - _w * _Lqd, -_w * _Lqq],
-                             [_w * _Ldd, R_phase + _w * _Ldq]])
+            _Mdq = np.array([[R_branch - _w * _Lqd, -_w * _Lqq],
+                             [_w * _Ldd, R_branch + _w * _Ldq]])
             try:
                 _idq = np.linalg.solve(
                     _Mdq, np.array([_Vd, _Vq - _w * _psi_pm_d]))
@@ -8410,7 +8415,7 @@ def _fem_transient_sliding_band_once(
         # THE CONTROLLER'S CURRENT LOOP (owner 2026-09-29): a closed-loop
         # bridge source is tuned on the inductances just measured here.
         if hasattr(_src, "configure_current_loop"):
-            _src.configure_current_loop(R_phase=float(R_phase),
+            _src.configure_current_loop(R_phase=float(R_branch),
                                         L_d=float(_Ldd), L_q=float(_Lqq))
         # ── SETTLE ADAPTED TO THIS MACHINE'S L/R (user 2026-09-02) ──────
         # The PWM settle used to be a flat 2 periods, validated on a machine
@@ -8426,9 +8431,9 @@ def _fem_transient_sliding_band_once(
         # pinned 10-period march (its Aitken anchoring already handles long τ,
         # and every regression number was produced with it) — and an EXPLICIT
         # SB_V_SETTLE_PERIODS turns the rule off for everyone.
-        if _settle.adaptive_tau_mult is not None and R_phase > 0:
+        if _settle.adaptive_tau_mult is not None and R_branch > 0:
             _tau_mult = float(_settle.adaptive_tau_mult)
-            _tau_e = max(float(_Ldd), float(_Lqq)) / float(R_phase)
+            _tau_e = max(float(_Ldd), float(_Lqq)) / float(R_branch)
             _T_e = 1.0 / max(float(f_elec), 1e-9)
             _need = int(_m.ceil(_tau_mult * _tau_e / _T_e))
             _sp_pwm = int(min(_settle.periods_cap,
@@ -8456,7 +8461,7 @@ def _fem_transient_sliding_band_once(
         if _settle.dc_orbit_solve and _dc_win:
             _dc_starts = {int(_k0): int(_k1) for _k1, _k0 in _dc_win.items()}
             _dc_verify_k = max(_dc_win)
-            _dc_orbit = _DcOrbitSolve(R_phase=float(R_phase),
+            _dc_orbit = _DcOrbitSolve(R_phase=float(R_branch),
                                       correcting=bool(_settle.dc_orbit_correct))
             log.info("P2 vdrive DC-orbit solve: %d whole settling period(s), "
                      "%s", len(_dc_win),
@@ -14671,8 +14676,6 @@ def _fem_transient_sliding_band_once(
     T_ripple_pp = (float(np.ptp(np.asarray(_T2, float))) if _T2 else 0.0)
     _omega_m2 = 2.0 * math.pi * rpm / 60.0
     P_airgap_avg2 = float(Tavg * _omega_m2)
-    P_mech_avg2 = P_airgap_avg2 - (P_fe_avg2 + P_mag_avg2 + P_shaft_avg2
-                                   + P_sleeve_avg2)
     # Terminal (winding) voltage V = R·i + dψ/dt, per STEP, exactly as the
     # time integration sees it (`_step_voltage_series`): the Crank–Nicolson
     # circuit row R·(i_k + i_{k−1})/2 + (ψ_k − ψ_{k−1})/Δt_k, i.e. the EXACT
@@ -14692,7 +14695,7 @@ def _fem_transient_sliding_band_once(
     def _vser(psi, cur, j):
         _pv = (None if _pre_frame is None
                else (_pre_frame["psi"][j], _pre_frame["I"][j]))
-        return _step_voltage_series(psi, cur, R_phase, _dts_v, _pv)
+        return _step_voltage_series(psi, cur, R_branch, _dts_v, _pv)
     if _psiA:
         (_vA, _iAm), (_vB, _iBm), (_vC, _iCm) = (
             _vser(_psiA, _IA, 0), _vser(_psiB, _IB, 1), _vser(_psiC, _IC, 2))
@@ -14710,41 +14713,48 @@ def _fem_transient_sliding_band_once(
         _pw_v = (_vA * _iAm + _vB * _iBm + _vC * _iCm)
         P_elec_in2 = float(np.sum(_pw_v * _dts_v) / np.sum(_dts_v)) \
             * float(n_parallel)
-        _P_R2 = float(np.sum(R_phase * (_iAm ** 2 + _iBm ** 2 + _iCm ** 2)
+        _P_R2 = float(np.sum(R_branch * (_iAm ** 2 + _iBm ** 2 + _iCm ** 2)
                              * _dts_v) / np.sum(_dts_v)) * float(n_parallel)
     else:
         P_elec_in2 = 0.0
         _P_R2 = 0.0
     _ang = [(k / n_total) * period_mech * n_periods for k in range(n_total)]
     _V_ang = [a - 0.5 * period_mech * n_periods / max(n_total, 1) for a in _ang]
-    # POWER BALANCE of the field, from the SAME terminal quantities: what the
-    # winding put into the field (P_in minus the R·i² it burned itself) against
-    # the air-gap power T·ω plus every loss the field solve itself dissipated
-    # (coupled eddy: copper AC, magnet, shaft, sleeve).  The post-processed
-    # iron loss is NOT in the field (laminated iron is σ = 0 in the solve), so
-    # it is not in this balance.  Its residual is the discretisation's.
-    _p_eddy_solved = ((float(P_cu_ac_avg2) if eddy else 0.0)
-                      + ((float(np.mean(_ed_mag)) + float(np.mean(_ed_sh))
-                          + (float(np.mean(_ed_sl)) if _ed_sl else 0.0))
-                         if (eddy and rotor_eddy and _ed_mag) else 0.0))
-    _p_em_in2 = float(P_elec_in2 - _P_R2)
-    _p_gap_bal = float(Tavg * _omega_m2)
+    # Keep the raw field residual independent of the shared shaft balance:
+    # compare terminal power minus winding resistance against signed rotor work
+    # and losses actually solved in the field. Stator-side torque has its
+    # embedded copper/rotor terms removed in the rotor-work conversion. Core
+    # loss is post-processed and is outside this residual.
+    _field_balance = _field_energy_diagnostic(
+        torque_nm=Tavg, rpm=rpm, torque_method=_torque_method,
+        eddy_coupled=bool(eddy), rotor_eddy_solved=bool(rotor_eddy),
+        p_fe_w=P_fe_avg2, p_mag_w=P_mag_avg2, p_shaft_w=P_shaft_avg2,
+        p_sleeve_w=P_sleeve_avg2, p_cu_ac_solved_w=P_cu_ac_avg2,
+        p_loss_w=P_loss_avg2, p_elec_raw_w=P_elec_in2, p_winding_r_w=_P_R2)
+    P_mech_avg2 = float(_field_balance["P_mech_balance_W"])
+    _p_eddy_solved = float(_field_balance["P_field_solved_loss_W"])
+    _p_em_in2 = float(_field_balance["P_field_in_W"])
+    _p_gap_bal = float(_field_balance["P_airgap_W"])
     _power_balance = {
         "P_in_W": float(P_elec_in2),
         "P_winding_R_W": float(_P_R2),
         "P_field_in_W": _p_em_in2,
         "P_airgap_W": _p_gap_bal,
-        "P_field_solved_loss_W": float(_p_eddy_solved),
-        "residual_W": float(_p_em_in2 - _p_gap_bal - _p_eddy_solved),
-        "residual_rel": (float((_p_em_in2 - _p_gap_bal - _p_eddy_solved)
-                               / abs(P_elec_in2)) if abs(P_elec_in2) > 0 else None),
-        "note": ("P_field_in = P_in − R·⟨ī²⟩ (winding power into the field); "
-                 "balance against T_mean·ω + the field's own solved eddy "
-                 "losses. Post-processed iron loss is outside the field."),
+        "P_rotor_work_W": float(_field_balance["P_rotor_work_W"]),
+        "P_field_solved_loss_W": _p_eddy_solved,
+        "residual_W": float(_field_balance["residual_W"]),
+        "residual_rel": _field_balance["residual_rel"],
+        "torque_method": _field_balance["torque_method"],
+        "torque_side": _field_balance["torque_side"],
+        "boundary": _field_balance["boundary"],
+        "note": ("Raw terminal power minus winding resistance is compared with "
+                 "signed rotor work and only solved field eddy losses; "
+                 "post-processed core loss is outside this residual."),
     }
-    log.info("P2 power balance | P_in %.4g W = R·i² %.4g + field %.4g; field "
-             "vs T·ω %.4g + solved eddy %.4g -> residual %.4g W (%s)",
-             P_elec_in2, _P_R2, _p_em_in2, _p_gap_bal, _p_eddy_solved,
+    log.info("P2 power balance | P_in %.4g W = R*i^2 %.4g + field %.4g; field "
+             "vs rotor work %.4g + solved eddy %.4g -> residual %.4g W (%s)",
+             P_elec_in2, _P_R2, _p_em_in2,
+             _field_balance["P_rotor_work_W"], _p_eddy_solved,
              _power_balance["residual_W"],
              ("%.3g %%" % (100.0 * _power_balance["residual_rel"])
               if _power_balance["residual_rel"] is not None else "n/a"))
@@ -14861,10 +14871,10 @@ def _fem_transient_sliding_band_once(
                 _Eh = _h * _w_e * float(_Fz[_m]) / math.sqrt(2.0)   # V rms
                 if _Eh <= 0.0:
                     continue
-                _Rh = float(R_phase) + _Rac1 * (_h ** 2)
+                _Rh = float(n_parallel) * (float(R_phase) + _Rac1 * (_h ** 2))
                 _Zh = math.hypot(_Rh, _h * _w_e * _L0)
                 _Ih = _Eh / max(_Zh, 1e-12)
-                _Ph = 3.0 * _Ih * _Ih * _Rh
+                _Ph = 3.0 * _Ih * _Ih * _Rh * float(n_parallel)
                 _P_circ += _Ph
                 _circ_rows.append({"harmonic": round(_h, 4),
                                    "E_rms_V": round(_Eh, 2),
@@ -15648,6 +15658,10 @@ def _fem_transient_sliding_band_once(
         "P_fe_rotor_open_window_diagnostic": P_fe_rotor_open_window_diag,
         "P_loss_total_avg_W": round(float(P_loss_avg2), 3),
         "P_airgap_W": P_airgap_avg2, "P_mech_avg_W": P_mech_avg2,
+        "P_mech_balance_torque_method": _field_balance["torque_method"],
+        "P_mech_balance_torque_side": _field_balance["torque_side"],
+        "P_mech_balance_boundary": _field_balance["boundary"],
+        "P_rotor_work_W": _field_balance["P_rotor_work_W"],
         "P_elec_in_W": P_elec_in2,               # ⟨Σ v·i⟩ (0 at no-load)
         # TERMINAL CONNECTION.  `connection` above groups a phase's coils
         # (series/parallel); this is how the three phases meet at the box.
@@ -15675,7 +15689,9 @@ def _fem_transient_sliding_band_once(
             "at the operating point, rotor-angle averaged; R at h.f "
             "extrapolated from the solved AC extra as h^2 (proximity), which "
             "is the loosest step in it."),
-        "R_phase_ohm": R_phase, "n_slip_nodes": int(Nring),
+        "R_phase_ohm": R_phase,
+        "parallel_circuit_basis": "branch_current_resistance_v1",
+        "R_branch_ohm": R_branch, "n_slip_nodes": int(Nring),
         # The CONNECTION's parallel paths, as the label says them.
         "n_parallel": int(n_parallel_conn),
         # …and the numbers that say what the coil actually is.  The slot holds

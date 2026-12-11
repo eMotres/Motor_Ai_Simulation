@@ -1978,7 +1978,7 @@ def _sine_cmp_values(em: Dict[str, Any]) -> Dict[str, Optional[float]]:
     out["P_cu_ac_W"] = (None if (dc is None or cu is None)
                         else max(cu - dc, 0.0))
     eta = _num(s.get("efficiency_shaft"))
-    if eta is None:
+    if eta is None and s.get("mechanical_loss_complete") is not False:
         eta = _num(s.get("efficiency"))
     out["eta_shaft_pct"] = None if eta is None else 100.0 * eta
     return out
@@ -2413,12 +2413,14 @@ def _pwm_final_passes(body: Dict[str, Any], *, cooling: Dict[str, Any],
                               code="pwm_rotor_window_open")
             em_k = dict(em_k, summary=_pwmf.apply_to_summary(
                 em_k.get("summary") or {}, _sel))
-            if (_sel.get("factor") or 1.0) != 1.0:
-                from motor_ai_sim.simulation.sb_domains import DOM_ROTOR
-                _map = _pwmf.scale_map_rotor_iron(_map, _sel,
-                                                  rotor_tag=DOM_ROTOR)
-                _src = dict(_src, rotor_iron=_map.get("rotor_iron_selection"))
-                log.warning("coupled: PWM pass %d — %s", k, _sel.get("reason"))
+            from motor_ai_sim.simulation.sb_domains import DOM_ROTOR
+            _map = _pwmf.scale_map_rotor_iron(_map, _sel,
+                                              rotor_tag=DOM_ROTOR)
+            if _map.get("rotor_iron_selection") is not None:
+                _src = dict(_src, rotor_iron=_map["rotor_iron_selection"])
+            if (_sel.get("factor") is not None
+                    and float(_sel["factor"]) != 1.0):
+                log.warning("coupled: PWM pass %d - %s", k, _sel.get("reason"))
         except HTTPException as exc:
             ctl.restore(st)
             _ml.BEARING_TEMP_C.reset(tok)
@@ -3526,6 +3528,53 @@ def _duty_controller_record() -> Dict[str, Any]:
         return {}
 
 
+def _controller_terminals(body: Dict[str, Any]) -> Tuple[Optional[Dict[str, Any]], str]:
+    """Freeze terminal losses from this request or its run-target machine."""
+    from motor_ai_sim import run_target
+    from motor_ai_sim.terminals import validate_terminals
+
+    if "terminals" in body:
+        block, source = body.get("terminals"), "request"
+    else:
+        target = run_target.job_machine()
+        if target is None:
+            target = run_target.from_call({"body": body}) or run_target.active()
+        if not target:
+            return None, "not_stated"
+        from motor_ai_sim.routes import family
+        try:
+            die = family._check_name(target.get("die"), "die")
+            cfg = family._check_name(target.get("config"), "configuration")
+            document = family._load_yaml(family._cfg_file(die, cfg),
+                                         "configuration")
+        except Exception as exc:
+            raise HTTPException(status_code=422,
+                                detail="Could not resolve terminal configuration") from exc
+        block = document.get("terminals") if isinstance(document, dict) else None
+        source = "run_target_configuration" if block is not None else "not_stated"
+    try:
+        info = validate_terminals(block)
+    except (ArithmeticError, AttributeError, TypeError, ValueError) as exc:
+        raise HTTPException(status_code=422,
+                            detail="Invalid terminals configuration") from exc
+    if not info.get("stated"):
+        return None, "not_stated"
+    try:
+        for key in ("lead_length_mm", "lead_area_mm2", "lead_awg", "board_mohm",
+                    "lead_resistance_20_ohm", "board_ohm",
+                    "delta_R_phase_20_ohm", "delta_R_line_line_20_ohm"):
+            value = info.get(key)
+            if value is not None and not math.isfinite(float(value)):
+                raise ValueError("non-finite terminal value")
+        lead_temp = block.get("lead_temp_c")
+        if lead_temp is not None and not math.isfinite(float(lead_temp)):
+            raise ValueError("non-finite lead temperature")
+    except (ArithmeticError, AttributeError, TypeError, ValueError) as exc:
+        raise HTTPException(status_code=422,
+                            detail="Invalid terminals configuration") from exc
+    return dict(block), source
+
+
 class _ControllerLoop:
     """The controller half of a ``drive: "inverter"`` run, pass by pass.
 
@@ -3537,12 +3586,17 @@ class _ControllerLoop:
 
     def __init__(self, cfg: Dict[str, Any], *, inverter: Dict[str, Any],
                  star_delta: str, rpm: float, pole_pairs: int,
-                 i_leg_seed_A: float = 0.0):
+                 i_leg_seed_A: float = 0.0,
+                 terminals_block: Optional[Dict[str, Any]] = None,
+                 terminals_source: str = "not_stated"):
         from motor_ai_sim.inverter.coupling import fit_device_drop
         from motor_ai_sim.inverter.devices import get_device
 
         self.cfg = dict(cfg)
         self.inverter = inverter
+        self.terminals_block = (dict(terminals_block)
+                                if isinstance(terminals_block, dict) else None)
+        self.terminals_source = str(terminals_source or "not_stated")
         self.star_delta = str(star_delta or "star").lower()
         self.rpm = float(rpm)
         self.pole_pairs = int(pole_pairs)
@@ -3670,6 +3724,7 @@ class _ControllerLoop:
         req = self._solve_request(em)
         if req is None:
             return None
+        terminal_accounting = req.pop("_terminal_accounting", None)
         try:
             out = solve_controller(req)
         except ControllerRefusal as exc:
@@ -3681,6 +3736,27 @@ class _ControllerLoop:
             log.warning("coupled: controller solve refused on pass %d: %s",
                         it, exc)
             return None
+        if isinstance(terminal_accounting, dict):
+            out = dict(out)
+            out["terminal_accounting"] = terminal_accounting
+            efficiency = dict(out.get("efficiency") or {})
+            efficiency["basis"] = terminal_accounting["basis"]
+            if terminal_accounting.get("P_leads_board_W", 0.0) > 0.0:
+                note = ("Bridge AC includes external lead and phase-board loss; "
+                        "terminal heat is outside motor and device losses.")
+                prior = efficiency.get("note")
+                efficiency["note"] = (str(prior) + " " + note
+                                      if prior else note)
+            if terminal_accounting.get("mechanical_loss_complete") is False:
+                efficiency["note"] = (
+                    "Shaft efficiency is unavailable because bearing loss is "
+                    "unknown.")
+                if terminal_accounting.get("P_leads_board_W", 0.0) > 0.0:
+                    efficiency["note"] += (
+                        " External terminal loss is included at the bridge "
+                        "boundary; terminal heat is outside motor and device "
+                        "losses.")
+            out["efficiency"] = efficiency
         self.solve = out
         t_new = float((out.get("thermal") or {}).get("t_j_max_c")
                       or self.t_j_c)
@@ -3724,8 +3800,12 @@ class _ControllerLoop:
         ``motor_config.yaml`` and nothing is re-derived from a nameplate.
         """
         s = em.get("summary") or {}
-        i_ph = em.get("I_phase_rms_solved_A") or s.get("I1_phase_rms_A")
-        eta = s.get("efficiency_shaft")
+        i_ph = em.get("I_phase_rms_solved_A")
+        if i_ph is None:
+            i_ph = s.get("I1_phase_rms_A")
+        incomplete_mech = s.get("mechanical_loss_complete") is False
+        eta = (s.get("efficiency") if incomplete_mech
+               else s.get("efficiency_shaft"))
         if eta is None:
             # A machine that names no bearings has no shaft efficiency (its
             # mechanical loss is UNKNOWN, not zero) — and the controller was
@@ -3740,7 +3820,14 @@ class _ControllerLoop:
                     "no bearings on this machine, so the AC power the devices "
                     "are solved at uses the electromagnetic efficiency (the "
                     "mechanical loss is unknown, not zero)")
-        p_loss = s.get("P_loss_total_incl_mech_W") or s.get("P_loss_total_W")
+        p_loss = (s.get("P_loss_total_W") if incomplete_mech else
+                  (s.get("P_loss_total_incl_mech_W") or s.get("P_loss_total_W")))
+        if incomplete_mech and s.get("P_windage_W") is not None:
+            if not getattr(self, "_mech_incomplete_noted", False):
+                self._mech_incomplete_noted = True
+                self.warnings.append(
+                    "known windage is stored, but bearing loss is unknown; "
+                    "the device solve uses electromagnetic power and efficiency")
         if not i_ph or not p_loss:
             return None
         try:
@@ -3773,6 +3860,70 @@ class _ControllerLoop:
             p_ac = _other if _gen else (_other + p_loss)
         if p_ac is None or not (p_ac > 0.0):
             return None
+        p_ac_winding = p_ac
+        terminals = getattr(self, "terminals_block", None)
+        try:
+            from motor_ai_sim.terminals import terminal_loss_W, validate_terminals
+            terminal_info = validate_terminals(terminals)
+            stated_terminals = bool(terminal_info.get("stated"))
+            blk = terminals if stated_terminals else None
+            terminal_resistance = float(
+                terminal_info.get("delta_R_phase_20_ohm") or 0.0)
+            if not stated_terminals or terminal_resistance == 0.0:
+                terminal_parts = {
+                    "P_leads_board_total_W": 0.0,
+                    "P_leads_W": 0.0,
+                    "P_board_W": 0.0,
+                }
+                t_lead, t_source = None, "not_applicable"
+            else:
+                t_source = "terminals.lead_temp_c"
+                if blk.get("lead_temp_c") is not None:
+                    t_lead = float(blk["lead_temp_c"])
+                else:
+                    t_source = "run coil temperature"
+                    coil_temp = s.get("coil_temp_C")
+                    if coil_temp is None:
+                        coil_temp = s.get("coil_temp_c")
+                    if coil_temp is None:
+                        t_lead, t_source = 20.0, "20 C default"
+                    else:
+                        try:
+                            t_lead = float(coil_temp)
+                        except (TypeError, ValueError):
+                            t_lead, t_source = 20.0, "20 C default"
+                if not math.isfinite(t_lead):
+                    return None
+                terminal_parts = terminal_loss_W(i_ph, blk, t_lead)
+        except (AttributeError, TypeError, ValueError):
+            return None
+        p_terminal = float(terminal_parts.get("P_leads_board_total_W") or 0.0)
+        if (not math.isfinite(p_terminal) or p_terminal < 0.0
+                or not math.isfinite(i_ph) or i_ph < 0.0):
+            return None
+        p_shaft = (p_ac_winding + p_loss if direction == "generator"
+                   else p_ac_winding - p_loss)
+        if p_terminal > 0.0:
+            p_ac = (p_ac_winding - p_terminal if direction == "generator"
+                    else p_ac_winding + p_terminal)
+            if p_ac <= 0.0:
+                return None
+            if not incomplete_mech and p_shaft > 0.0:
+                eta_f = (p_ac / p_shaft if direction == "generator"
+                         else p_shaft / p_ac)
+        terminal_accounting = {
+            "basis": ("bridge_ac_external_terminals_v1" if p_terminal > 0.0
+                      else "bridge_ac_winding_only_v1"),
+            "source": getattr(self, "terminals_source", "not_stated"),
+            "P_winding_ac_W": p_ac_winding,
+            "P_leads_W": float(terminal_parts.get("P_leads_W") or 0.0),
+            "P_board_W": float(terminal_parts.get("P_board_W") or 0.0),
+            "P_leads_board_W": p_terminal,
+            "P_bridge_ac_W": p_ac,
+            "temperature_C": t_lead,
+            "temperature_source": t_source,
+            "mechanical_loss_complete": s.get("mechanical_loss_complete"),
+        }
         pwm = em.get("pwm") if isinstance(em.get("pwm"), dict) else {}
         if not pwm:
             exc = em.get("excitation")
@@ -3816,9 +3967,13 @@ class _ControllerLoop:
             "r_th_jc_k_w": cfg.get("r_th_jc_k_w"),
             "i_phase_rms_A": i_ph,
             "p_ac_W": p_ac,
+            "_terminal_accounting": terminal_accounting,
             "f_elec_hz": f_el,
             "rpm": self.rpm,
-            "efficiency_shaft": eta_f,
+            "efficiency_shaft": (None if incomplete_mech else eta_f),
+            "_efficiency_shaft_note": (
+                "shaft efficiency is unavailable because bearing loss is unknown"
+                if incomplete_mech else None),
             "t_j_start_c": self.t_j_c,
             "power_direction": direction,
         }
@@ -6059,6 +6214,7 @@ def _run(body: Dict[str, Any],
     ctl: Optional["_ControllerLoop"] = None
     if drive == "inverter":
         _ctl_cfg = _controller_settings(body, rpm=rpm_eff, inverter=inverter)
+        _terminals, _terminals_source = _controller_terminals(body)
         _ctl_sd = str(body.get("star_delta") or "").strip().lower()
         if not _ctl_sd:
             from motor_ai_sim.routes.simulation import (
@@ -6066,7 +6222,9 @@ def _run(body: Dict[str, Any],
             _ctl_sd = _esd2(None)
         ctl = _ControllerLoop(_ctl_cfg, inverter=inverter, star_delta=_ctl_sd,
                               rpm=rpm_eff, pole_pairs=_pole_pairs(body),
-                              i_leg_seed_A=_f(body, "I_phase_rms", 0.0))
+                              i_leg_seed_A=_f(body, "I_phase_rms", 0.0),
+                              terminals_block=_terminals,
+                              terminals_source=_terminals_source)
         # the duty's mode: the bridge's direction only when a pass carries
         # no power flow of its own (`_pwmf.bridge_power_direction`)
         ctl.body_mode = body.get("mode")
@@ -8021,7 +8179,8 @@ def _run(body: Dict[str, Any],
     _mech_top: Dict[str, Any] = {}
     for _k in ("bearing_temp_c", "bearing_temp_source", "bearing_temp_note",
                "P_bearings_W", "P_windage_W", "P_mech_extra_W",
-               "P_loss_total_incl_mech_W", "efficiency_shaft"):
+               "P_loss_total_incl_mech_W", "efficiency_shaft",
+               "mechanical_loss_complete", "mechanical_loss_note"):
         if _last_summary.get(_k) is not None:
             _mech_top[_k] = _last_summary[_k]
     # The note is written ONLY when the last run really was billed at a fed-back

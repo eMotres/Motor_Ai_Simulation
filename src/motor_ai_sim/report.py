@@ -674,11 +674,13 @@ def _bearing_losses(assign: Dict[str, Any], geo: Dict[str, Any],
     try:
         from motor_ai_sim import bearings as brg
         from motor_ai_sim import mech_losses as ml
+        stored = ml.from_summary(summary)
+        if isinstance(summary, dict) and summary.get("mechanical_loss_complete") is False:
+            return stored
         if not brg.has_bearings(assign):
             return None
         if not (rpm and rpm > 0):
             return None
-        stored = ml.from_summary(summary)
         # Only when it is the SAME operating point: the friction is a function of
         # speed, and pasting a 3 000 rpm bearing loss onto a 23 000 rpm duty
         # would be the wrong number with a provenance stamp on it.
@@ -10316,7 +10318,15 @@ def shaft_view(em: Dict[str, Any], brg: Optional[Dict[str, Any]],
     if _sc:
         k = None
     loss = _numf(_g(em, "P_loss_total_W"))
-    x = _numf((brg or {}).get("P_mech_extra_W")) if (brg and brg.get("has_bearings", True)) else None
+    incomplete = (em.get("mechanical_loss_complete") is False
+                  or (brg or {}).get("mechanical_loss_complete") is False)
+    if incomplete:
+        x = _numf(em.get("P_mech_extra_W"))
+        if x is None:
+            x = _numf((brg or {}).get("P_mech_extra_W"))
+    else:
+        x = (_numf((brg or {}).get("P_mech_extra_W"))
+             if (brg and brg.get("has_bearings", True)) else None)
     gen = str(mode or _g(em, "op_mode") or "").lower().startswith("gen")
     out: Dict[str, Optional[float]] = {"k": k, "P_rotor_W": None, "P_shaft_W": None,
                                        "P_elec_W": None, "eta_em": None,
@@ -10335,7 +10345,7 @@ def shaft_view(em: Dict[str, Any], brg: Optional[Dict[str, Any]],
         ps = (pr + x) if gen else max(0.0, pr - x)
         out["P_shaft_W"] = ps
         pe = out["P_elec_W"]
-        if pe is not None:
+        if pe is not None and not incomplete:
             out["eta_shaft"] = ((pe / ps) if gen else (ps / pe)) if ps > 0 and pe > 0 else None
     return out
 
@@ -14514,10 +14524,15 @@ def pwm_sine_shaft_eta(col: Dict[str, Any],
     # column's shaft efficiency with the slower duty's windage in it.  Same
     # order `coupled_compare_rows` uses: the duty's own coupled record, then its
     # own saved summary, then the machine-level model.
-    x = _numf((((col.get("res") or {}).get("coupled")) or {}).get("P_mech_extra_W"))
+    coupled = (((col.get("res") or {}).get("coupled")) or {})
+    x = _numf(coupled.get("P_mech_extra_W"))
     if x is None:
         x = _numf(em.get("P_mech_extra_W"))
-    b = ({"has_bearings": True, "P_mech_extra_W": x} if x is not None else brg)
+    incomplete = (em.get("mechanical_loss_complete") is False
+                  or coupled.get("mechanical_loss_complete") is False)
+    b = ({"has_bearings": not incomplete,
+          "mechanical_loss_complete": not incomplete,
+          "P_mech_extra_W": x} if x is not None else brg)
     sv = shaft_view(em, b, (col.get("d") or {}).get("mode"))
     return sv.get("eta_shaft")
 
@@ -15150,9 +15165,15 @@ def _cpl_shaft_view(col: Dict[str, Any], rec: Any,
         _t, _n = _numf(em.get("T_em_avg_Nm")), _numf(em.get("rpm"))
         if _t is not None and _n:
             em["P_mech_W"] = abs(_t) * 2.0 * math.pi * float(_n) / 60.0
+    incomplete = ((rec or {}).get("mechanical_loss_complete") is False
+                  or em.get("mechanical_loss_complete") is False)
     x = _numf((rec or {}).get("P_mech_extra_W"))
-    brg = {"has_bearings": True, "P_mech_extra_W": x} if x is not None else None
-    return shaft_view(em, brg, (col.get("d") or {}).get("mode"))
+    brg = ({"has_bearings": not incomplete,
+            "mechanical_loss_complete": not incomplete,
+            "P_mech_extra_W": x} if x is not None else None)
+    em_view = {**em, "mechanical_loss_complete": False,
+               "P_mech_extra_W": x} if incomplete else em
+    return shaft_view(em_view, brg, (col.get("d") or {}).get("mode"))
 
 
 #: WHAT THE TWO COLUMNS WERE SOLVED AT (MJ-4, audit v6).  The sinusoid runs at
@@ -20997,11 +21018,20 @@ def coupled_compare_rows(cols: List[Dict[str, Any]]
         # the loop's own solve-time figure otherwise.
         cb = _c(c) or {}
         x = _numf(cb.get("P_mech_extra_W"))
-        if isinstance(c.get("em"), dict) and c["em"] and x is not None:
-            sv = shaft_view(c["em"], {"has_bearings": True, "P_mech_extra_W": x},
-                            (c.get("d") or {}).get("mode"))
+        em = c.get("em") if isinstance(c.get("em"), dict) else {}
+        incomplete = (cb.get("mechanical_loss_complete") is False
+                      or em.get("mechanical_loss_complete") is False)
+        if em and x is not None:
+            em_view = {**em, "mechanical_loss_complete": False,
+                       "P_mech_extra_W": x} if incomplete else em
+            sv = shaft_view(em_view, {
+                "has_bearings": not incomplete,
+                "mechanical_loss_complete": not incomplete,
+                "P_mech_extra_W": x}, (c.get("d") or {}).get("mode"))
             if sv["eta_shaft"] is not None:
                 return 100.0 * sv["eta_shaft"]
+        if incomplete:
+            return None
         v = cb.get("efficiency_shaft")
         if v is None:
             return None

@@ -83,6 +83,46 @@ def _g(duty: Dict[str, Any], *paths: str, default: Any = None) -> Any:
     return default
 
 
+def efficiency_basis_wording(duties: List[Dict[str, Any]], role: str,
+                             has_bearings: bool) -> str:
+    """Describe the saved efficiency convention without blending run bases."""
+    marked_motor = marked_generator = legacy = False
+    incomplete = complete = stored_windage = False
+    for duty in duties:
+        summary = duty.get("summary") if isinstance(duty.get("summary"), dict) else {}
+        mode = str(duty.get("mode") or role).lower()
+        is_generator = mode.startswith("gen")
+        marked = summary.get("shaft_convention") == "fe_on_shaft_k3d_v1"
+        if marked and is_generator:
+            marked_generator = True
+        elif marked:
+            marked_motor = True
+        else:
+            legacy = True
+        duty_incomplete = summary.get("mechanical_loss_complete") is False or not has_bearings
+        incomplete = incomplete or duty_incomplete
+        complete = complete or (has_bearings and not duty_incomplete)
+        if duty_incomplete and summary.get("P_windage_W") is not None:
+            stored_windage = True
+
+    parts = []
+    if marked_motor:
+        parts.append("marked motor duties: pre-bearing shaft output / winding electrical input")
+    if marked_generator:
+        parts.append("marked generator duties: winding electrical output / pre-bearing shaft input")
+    if legacy:
+        parts.append("legacy duties: earlier all-losses-on-electrical-side efficiency; no shaft-side conversion")
+    text = "; ".join(parts) or "efficiency basis unavailable"
+    if incomplete:
+        if stored_windage:
+            text += ". For duties with incomplete mechanical data, stored windage is shown where available, bearing loss is unknown, and shaft/coupling efficiency is unavailable"
+        else:
+            text += ". For duties with incomplete mechanical data, bearing and windage losses are unavailable and shaft/coupling efficiency is unavailable"
+    if complete:
+        text += ". Separate shaft efficiency includes bearing and windage losses where the saved mechanical-loss data are complete"
+    return text
+
+
 def pick_limit_speed(mech_by_duty: Dict[str, Dict[str, Any]]
                      ) -> Optional[Dict[str, Any]]:
     """The machine's `limit_speed` block, from ANY duty's stored rotor-stress
@@ -1097,6 +1137,10 @@ def build_datasheet(*, die: str, cfg: str, die_doc: Dict[str, Any],
     except Exception:                            # noqa: BLE001 — no library, no rows
         _brg_mod, _has_brg = None, False
 
+    _has_stored_windage = any(
+        isinstance(d.get("summary"), dict)
+        and d["summary"].get("P_windage_W") is not None for d in duties)
+
     _mech_cache: Dict[int, Optional[Dict[str, Any]]] = {}
 
     def _rotating_mass_kg(d: Dict[str, Any]) -> float:
@@ -1139,8 +1183,6 @@ def build_datasheet(*, die: str, cfg: str, die_doc: Dict[str, Any],
         recomputation stays the fallback for duties saved before this, and for a
         duty whose speed is not the stored run's.
         """
-        if not _has_brg:
-            return None
         key = id(d)
         if key in _mech_cache:
             return _mech_cache[key]
@@ -1149,8 +1191,13 @@ def build_datasheet(*, die: str, cfg: str, die_doc: Dict[str, Any],
             rpm = float(_g(d, "rpm") or 0.0)
             if rpm > 0:
                 from motor_ai_sim import mech_losses as _ml
-                stored = _ml.from_summary(d.get("summary"))
-                if stored and abs(float(stored.get("rpm") or 0.0) - rpm) <= 0.5:
+                summary = d.get("summary")
+                stored = _ml.from_summary(summary)
+                if isinstance(summary, dict) and summary.get("mechanical_loss_complete") is False:
+                    out = stored
+                elif not _has_brg:
+                    out = None
+                elif stored and abs(float(stored.get("rpm") or 0.0) - rpm) <= 0.5:
                     out = stored
                 else:
                     t_c = _brg_assign.get("temp_c")
@@ -1165,15 +1212,21 @@ def build_datasheet(*, die: str, cfg: str, die_doc: Dict[str, Any],
 
     def _p_bearings(d: Dict[str, Any]) -> Optional[float]:
         m = _mech(d)
-        return None if not m else float(m.get("P_bearings_W") or 0.0)
+        if not m or m.get("mechanical_loss_complete") is False:
+            return None
+        return float(m.get("P_bearings_W") or 0.0)
 
     def _p_windage(d: Dict[str, Any]) -> Optional[float]:
         m = _mech(d)
-        return None if not m else float(m.get("P_windage_W") or 0.0)
+        if not m or m.get("P_windage_W") is None:
+            return None
+        return float(m["P_windage_W"])
 
-    def _p_extra(d: Dict[str, Any]) -> float:
+    def _p_extra(d: Dict[str, Any]) -> Optional[float]:
         m = _mech(d)
-        return 0.0 if not m else float(m.get("P_mech_extra_W") or 0.0)
+        if not m or m.get("P_mech_extra_W") is None:
+            return None
+        return float(m["P_mech_extra_W"])
 
     def _eta_shaft(d: Dict[str, Any]) -> Optional[float]:
         """Efficiency AT THE SHAFT: the electromagnetic one with the mechanical
@@ -1184,7 +1237,9 @@ def build_datasheet(*, die: str, cfg: str, die_doc: Dict[str, Any],
         ``x = P_mech_extra / P_mech``.  Deliberately DERIVED from the row above
         rather than recomputed from a loss sum: the two must never disagree.
         """
-        if not _has_brg:
+        summary = d.get("summary") if isinstance(d.get("summary"), dict) else {}
+        if (summary.get("mechanical_loss_complete") is False
+                or not _has_brg):
             return None
         eta = _g(d, "result.efficiency_pct")
         p_mech = _g(d, "summary.P_mech_W")
@@ -1301,17 +1356,15 @@ def build_datasheet(*, die: str, cfg: str, die_doc: Dict[str, Any],
     row("Electrical frequency (Hz)",
         [(float(_g(d, "rpm") or 0) / 60.0 * poles / 2) if poles else None for d in duties],
         "speed × pole pairs — what the controller and the iron see", 1)
+    _eff_basis_note = efficiency_basis_wording(duties, role, _has_brg)
     row("Efficiency (%)", [_g(d, "result.efficiency_pct") for d in duties],
-        "electromagnetic: rotor power / (rotor power + the copper, iron and "
-        "magnet losses below)"
-        + (" — the mechanical losses are in the row beneath" if _has_brg else
-           "; bearing and windage losses are NOT included"), 2, bold=True)
+        _eff_basis_note, 2, bold=True)
     if _has_brg:
         row("Shaft efficiency (%)", [_eta_shaft(d) for d in duties],
-            "the same number with the BEARING and WINDAGE losses put where they "
-            "sit — between the rotor and the coupling. This is what a dynamometer "
-            "on the shaft reads. Analytic (SKF frictional-moment model + windage), "
-            "not FEM", 2, bold=True)
+            "bearing and windage losses are applied between rotor and coupling; "
+            "this is the shaft reading. Values are available only where the "
+            "saved mechanical-loss data are complete. Analytic, not FEM",
+            2, bold=True)
     if _has_ctrl:
         row("Inverter efficiency (%)",
             [((_ctrl(d).get("efficiency") or {}).get("inverter") or None) and
@@ -1325,8 +1378,10 @@ def build_datasheet(*, die: str, cfg: str, die_doc: Dict[str, Any],
             [((_ctrl(d).get("efficiency") or {}).get("wall_to_shaft") or None) and
              float((_ctrl(d).get("efficiency") or {})["wall_to_shaft"]) * 100.0
              for d in duties],
-            "inverter efficiency × the shaft efficiency above — DC link in, "
-            "shaft out, the whole drive", 2, bold=True)
+            "stored DC-link-to-shaft efficiency (shaft-to-DC-link for "
+            "generators), including external lead and board loss when recorded; "
+            "unavailable when mechanical loss is explicitly incomplete",
+            2, bold=True)
         row("Inverter loss (W)",
             [((_ctrl(d).get("losses") or {}).get("total_W")) for d in duties],
             "every switch of every bridge, at the junction temperature the "
@@ -1626,28 +1681,36 @@ def build_datasheet(*, die: str, cfg: str, die_doc: Dict[str, Any],
             "the shaft torque FEM verified at the continuous current above — "
             "absent, never a linear estimate, on a duty whose rating was not "
             "confirmed", 3)
-    # ── MECHANICAL, when the machine says which bearings it has ─────────────
-    if _has_brg:
-        _cards = [str((( _brg_assign.get(e) or {}).get("card") or ""))
-                  for e in ("A", "B")]
-        _cards = [c for c in _cards if c]
-        _lub = str(_brg_assign.get("lubrication") or "grease").replace("_", "-")
-        row("Bearing loss (W)", [_p_bearings(d) for d in duties],
-            f"both bearings ({' + '.join(_cards) or 'assigned pair'}, {_lub}) by "
-            "the SKF frictional-moment model: rolling + sliding + seal drag, at "
-            "the rotor's own weight plus the stated preload. ANALYTIC, not FEM. "
-            "Unbalanced magnetic pull, coupling side loads and any shaft seal are "
-            "NOT included", 1)
+    # Mechanical loss rows, using the completeness stamped on each run.
+    if _has_brg or _has_stored_windage:
+        if _has_brg:
+            _cards = [str(((_brg_assign.get(e) or {}).get("card") or ""))
+                      for e in ("A", "B")]
+            _cards = [c for c in _cards if c]
+            _lub = str(_brg_assign.get("lubrication") or "grease").replace("_", "-")
+            row("Bearing loss (W)", [_p_bearings(d) for d in duties],
+                f"both bearings ({' + '.join(_cards) or 'assigned pair'}, {_lub}) by "
+                "the SKF frictional-moment model: rolling + sliding + seal drag, at "
+                "the rotor's own weight plus the stated preload. ANALYTIC, not FEM. "
+                "Unbalanced magnetic pull, coupling side loads and any shaft seal are "
+                "NOT included", 1)
         row("Windage (W)", [_p_windage(d) for d in duties],
             "air drag on the rotor: gap Couette friction plus the two end faces "
             "as rotating discs, at the mechanical clearance (stator bore minus "
             "the rotor OD including any sleeve). ANALYTIC, not FEM", 2)
+
+        def _total_with_mechanical(d: Dict[str, Any]) -> Optional[float]:
+            mech = _mech(d)
+            base_loss = _g(d, "result.loss_w", "summary.P_loss_total_W")
+            if (not mech or mech.get("mechanical_loss_complete") is False
+                    or base_loss is None or _p_extra(d) is None):
+                return None
+            return float(base_loss) + float(_p_extra(d))
+
         row("Total losses incl. mechanical (W)",
-            [(None if _g(d, "result.loss_w", "summary.P_loss_total_W") is None
-              else float(_g(d, "result.loss_w", "summary.P_loss_total_W"))
-              + _p_extra(d)) for d in duties],
-            "everything above: copper, iron, magnets and solid parts, bearings "
-            "and windage — the whole loss picture of the assembled machine",
+            [_total_with_mechanical(d) for d in duties],
+            "copper, iron, magnets, solid parts and complete mechanical losses; "
+            "unknown bearing loss leaves this total unavailable",
             1, bold=True)
     blank()
 
@@ -2388,20 +2451,7 @@ def build_datasheet(*, die: str, cfg: str, die_doc: Dict[str, Any],
          "Average electromagnetic torque, energy (flux-linkage) method, with the "
          "3-D end-effect factor applied. It is the torque at the rotor, before "
          "bearing friction."),
-        ("Efficiency",
-         "Rotor power divided by rotor power plus the copper, iron and magnet "
-         "losses listed."
-         + (" SHAFT EFFICIENCY beside it is the same number with the bearing "
-            "and windage losses taken off, which is what a dynamometer on the "
-            "shaft reads. Those two come from the SKF frictional-moment model "
-            "and an analytic windage estimate for the bearings this machine is "
-            "built with — analytic, not FEM. Unbalanced magnetic pull, coupling "
-            "side loads and any seal on the shaft itself are not modelled."
-            if _has_brg else
-            " Bearing and windage losses belong to the assembled machine and "
-            "are not included — this machine has no bearings assigned. Set them "
-            "in Mechanical -> Shaft & bearings and they will be computed and "
-            "shown here.")),
+        ("Efficiency", _eff_basis_note),
         ("Copper loss",
          "I²R at the stated coil temperature plus proximity loss driven by the "
          "rotating magnet field. The second part barely depends on current and "

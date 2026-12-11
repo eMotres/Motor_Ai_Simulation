@@ -149,6 +149,10 @@ def loss_rows(recs, st) -> Dict[float, List[Dict[str, Any]]]:
         row = {"rpm": float(p["rpm"]), "I": float(p["I"]), "gamma": p["gamma"]}
         for g in ("P_cu_dc_W",) + LS.GROUPS:
             row[g] = r.get(g)
+        for key in LS.BALANCE_CONTEXT_FIELDS:
+            row[key] = r.get(key)
+        row.update({key: r.get(key) for key in (
+            "P_cu_ac_solve_W", "P_fe_W", "P_mag_W", "P_shaft_W", "P_sleeve_W")})
         rows.setdefault(round(float(p["I"]), 6), []).append(row)
     return rows
 
@@ -159,13 +163,21 @@ def loss_point_block(recs, jid, mech: Mapping[str, Any]) -> Dict[str, Any]:
     rpm = float(rec["kw"]["rpm"])
     P_em = float(r["P_loss_total_W"])
     Pm = mech.get("P_W") if mech else None
-    eff = LS.efficiency_shaft(float(r["T_avg_Nm"]), rpm, P_em, float(Pm or 0.0))
+    balance_context = {
+        **{key: r.get(key) for key in LS.BALANCE_CONTEXT_FIELDS},
+        **{key: r.get(key) for key in (
+            "P_cu_ac_solve_W", "P_fe_W", "P_mag_W", "P_shaft_W", "P_sleeve_W")},
+    }
+    eff = LS.efficiency_shaft(float(r["T_avg_Nm"]), rpm, P_em,
+                              float(Pm or 0.0), balance_context=balance_context)
     ds = r.get("demag_summary") or {}
     return {
         "id": jid, "rpm": rpm, "I_rms": float(rec["kw"]["I_phase_rms"]),
         "gamma": float(rec["kw"]["gamma_deg"]), "i_d": r.get("i_d_A"), "i_q": r.get("i_q_A"),
         "T_Nm": r.get("T_avg_Nm"), "T_ripple_pct": r.get("T_ripple_pct"),
         "torque_method": r.get("torque_method"),
+        "shaft_convention": r.get("shaft_convention"),
+        "op_mode": r.get("op_mode"), "shaft_k3d": r.get("shaft_k3d"),
         "groups_W": {g: r.get(g) for g in ("P_cu_dc_W", "P_cu_ac_W", "P_fe_stator_W",
                                            "P_fe_rotor_W", "P_mag_W", "P_shaft_W",
                                            "P_sleeve_W", "P_cu_circulating_W")},
@@ -419,7 +431,13 @@ def build_record(od: Path, snap: Mapping[str, Any], st: Mapping[str, Any], *,
     k_pk = k_state_at(n_pk, I_pk)
     T_pk_for_eta = (T_pk_map * k_pk) if (T_pk_map is not None and k_pk) else None
     eff_pk = (LS.efficiency_shaft(T_pk_for_eta, n_pk, pk_loss["P_total_W"],
-                                  float(mech_pk.get("P_W") or 0.0))
+                                  float(mech_pk.get("P_W") or 0.0),
+                                  balance_context={**(pk_loss.get("balance_context") or {}),
+                                      "P_fe_W": sum(float(pk_loss["groups"].get(x) or 0.0)
+                                                    for x in ("P_fe_stator_W", "P_fe_rotor_W")),
+                                      "P_mag_W": pk_loss["groups"].get("P_mag_W"),
+                                      "P_shaft_W": pk_loss["groups"].get("P_shaft_W"),
+                                      "P_sleeve_W": pk_loss["groups"].get("P_sleeve_W")})
               if (T_pk_for_eta is not None and pk_loss.get("P_total_W")) else None)
     T_rated_map = float(m1["T_fem_vertex"])
     g_r, how_r = hm.operating_gamma(I0, n0, R_hot, vl_t)
@@ -432,6 +450,16 @@ def build_record(od: Path, snap: Mapping[str, Any], st: Mapping[str, Any], *,
     cog_h = float(hnl_full.get("T_ripple_pp_Nm") or 0.0)
     labels_cold = list(STAGE1_LABELS) + ["COLD 20 °C magnets and winding"]
     labels_hot = list(STAGE1_LABELS) + ["HOT: magnets %.1f °C, winding %.1f °C" % (T_hot_m, T_hot_c)]
+    shaft_formula = (
+        "Core and rotor losses on the shaft side; coupling losses deducted"
+        if rated_blk and rated_blk["efficiency"].get("basis") == "fe_on_shaft_k3d_v1"
+        else "Legacy passport v1: T_operating·ω − P_mech"
+    )
+    peak_shaft_formula = (
+        "Core and rotor losses on the shaft side; coupling losses deducted"
+        if eff_pk and eff_pk.get("basis") == "fe_on_shaft_k3d_v1"
+        else "Legacy passport v1: T_operating·ω − P_mech"
+    )
     card = {
         "rated_point": {
             "rpm": n0, "I_rms": I0, "gamma_op": g_r, "gamma_mode": how_r,
@@ -444,7 +472,8 @@ def build_record(od: Path, snap: Mapping[str, Any], st: Mapping[str, Any], *,
                                    "steady state (Coulomb)",
                                    rated_id, labels_hot),
             "P_shaft_W": _val(rated_blk and rated_blk["efficiency"]["P_shaft_W"], "W",
-                              "T_operating·w − P_mech", rated_id, labels_hot),
+                              shaft_formula, rated_id, labels_hot),
+            "shaft_power_basis": (rated_blk and rated_blk["efficiency"].get("basis")),
             "P_loss_em_W": _val(rated_blk and rated_blk["P_loss_em_W"], "W",
                                 "loss-grid FEM total (Cu DC+AC, iron, magnet, shaft)",
                                 rated_id, labels_hot),
@@ -479,10 +508,12 @@ def build_record(od: Path, snap: Mapping[str, Any], st: Mapping[str, Any], *,
                                 "loss-trajectory interpolation (per-group n^k, linear in I)",
                                 [], labels_hot, notes=pk_loss.get("notes")),
             "P_mech_W": _val(mech_pk.get("P_W"), "W", "analytic", [], labels_hot),
-            "P_shaft_W": _val(eff_pk and eff_pk["P_shaft_W"], "W", "T_operating·w − P_mech", [],
+            "P_shaft_W": _val(eff_pk and eff_pk["P_shaft_W"], "W",
+                              peak_shaft_formula, [],
                               labels_hot),
+            "shaft_power_basis": (eff_pk and eff_pk.get("basis")),
             "eta_shaft": _val(eff_pk and eff_pk["eta_shaft"], "-",
-                              "operating torque + interpolated losses", [], labels_hot),
+                              "shared shaft balance at the coupling", [], labels_hot),
         },
         "constants_cold": {
             "psi_PM_Wb": _val(psi_pm_c, "Wb phase peak", "cold no-load psi_d (fundamental frame)",

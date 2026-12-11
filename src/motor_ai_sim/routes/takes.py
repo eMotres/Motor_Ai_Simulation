@@ -358,6 +358,9 @@ def take_rename(take_id: str, req: RenameRequest, _w: dict = Depends(_fam.requir
         raise HTTPException(409, detail={"code": "not_covered", "message": "This take covers configuration '%s' only; take the whole motor to rename '%s'." % (t.get("config"), cfg)})
     if not (_tk.dies_layer_dir(take_id) / str(t["die"]) / ("%s.yaml" % cfg)).is_file() and not (_tp._shared_die(str(t["die"])) / ("%s.yaml" % cfg)).is_file():
         raise HTTPException(404, detail={"code": "not_found", "message": "No configuration '%s' in %s." % (cfg, t["die"])})
+    if not (_tp._shared_die(str(t["die"])) / ("%s.yaml" % cfg)).is_file():
+        # a configuration that exists only in this take's layer is not in the catalogue yet: the rename executor works on catalogue configurations
+        raise HTTPException(409, detail={"code": "new_in_this_take", "message": "'%s' is new in this take (not in the catalogue yet): create it under its final name - inside a take the name is kept as asked - or rename it after the save." % cfg})
     new = _fam.take_config_rename_check(str(t["die"]), cfg, req.name)
     from motor_ai_sim import config_move as _cm
     try:

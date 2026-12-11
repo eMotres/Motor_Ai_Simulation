@@ -174,3 +174,30 @@ def test_the_layer_says_what_the_holder_changed_against_the_baseline(lab):
     (takes.dies_layer_dir(t["id"]) / DIE / "L60.yaml").unlink()
     got = {(c["file"], c["status"]) for c in takes.layer_changes(t["id"])}
     assert got == {("L50.yaml", "changed"), ("L70.yaml", "added"), ("L60.yaml", "removed")}          # die.yaml untouched: not listed
+
+
+# ── 2026-12-11 (US · ferrite): a configuration created inside a take keeps its name, and a rename of a layer-only one says why it is refused ────────────
+
+def test_inside_a_take_of_the_die_a_new_configuration_keeps_the_requested_name(lab, monkeypatch):
+    monkeypatch.setattr(fam, "catalog_access", lambda *a, **k: {"is_admin": False})
+    monkeypatch.setattr(fam, "_ws_layering", lambda: True)
+    t = lab.take("agent@example.com", scope="die")
+    with lab.as_("agent@example.com", t["id"]):
+        assert fam._caller_config_name(DIE, "L65", None) == "L65"                      # in the take: as asked
+        out = fam.duplicate_config(DIE, CFG, fam.ConfigDuplicate(name="L65"), lab.who("agent@example.com", t["id"]))
+        assert out["config"] == "L65"
+        assert (takes.dies_layer_dir(t["id"]) / DIE / "L65.yaml").is_file() and not (lab.shared / "L65.yaml").exists()      # addressable in the layer, the catalogue untouched
+        assert fam._load_yaml(fam._cfg_file(DIE, "L65"), "configuration")["name"] == "L65"
+    with lab.as_("agent@example.com", ""):                                             # outside a take the suffix rule is what it was
+        monkeypatch.setattr(fam, "_src_die_dir", lambda die: lab.shared)
+        assert fam._caller_config_name(DIE, "L65", None) != "L65"
+
+
+def test_the_rename_of_a_configuration_that_exists_only_in_the_take_layer_is_refused_with_its_reason(lab):
+    from motor_ai_sim.routes import takes as RT
+    t = lab.take("owner@example.com", scope="die")
+    with lab.as_("owner@example.com", t["id"]):
+        fam.duplicate_config(DIE, CFG, fam.ConfigDuplicate(name="L65"), lab.who("owner@example.com", t["id"]))
+        with pytest.raises(HTTPException) as exc:
+            RT.take_rename(t["id"], RT.RenameRequest(name="L66", config="L65"), lab.who("owner@example.com", t["id"]))
+    assert exc.value.status_code == 409 and exc.value.detail["code"] == "new_in_this_take"

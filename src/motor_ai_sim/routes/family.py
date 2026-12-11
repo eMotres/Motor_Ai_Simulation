@@ -5438,6 +5438,13 @@ def _caller_config_name(die: str, requested: str, authorization: Optional[str] =
     ``"fast"`` -> ``"fast vadim"``, ``"fast vadim"`` stays.  ALWAYS, not only on a clash: an answer that changed only for a
     taken name would tell the caller the name is taken.  A die wholly the caller's own has nothing behind it and keeps the
     requested name, and so does an admin, whose writes land in the catalog and who sees every name in it."""
+    # INSIDE A TAKE of this die the holder names the configuration as it will be in the catalogue: the take layer holds a copy of the WHOLE die (every name the
+    # catalogue has is there, so a clash is refused), and the promotion writes into the shared die, where a suffix that guards against configurations the caller
+    # cannot see has no job (2026-12-11, US · ferrite: "L65" became "L65 agent" and the take could not rename it).
+    from motor_ai_sim import takes as _tk
+    _t = _tk.take_of_request()
+    if _t is not None and str(_t.get("die")) == str(die) and _die_in_take(die):
+        return requested
     acc = catalog_access(authorization)
     src = _src_die_dir(die) if _ws_layering() and not acc.get("is_admin") else None
     if src is None:

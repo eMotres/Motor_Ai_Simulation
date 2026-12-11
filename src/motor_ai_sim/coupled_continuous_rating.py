@@ -106,6 +106,9 @@ MAX_MAP_PASSES = 4
 #: The search window on ``s``.  The top is a machine pulling eight times its
 #: reference current, which no real cooling reaches from a duty point; the floor
 #: is a machine at a thousandth of it, which is "the iron and the magnets alone".
+#: how far the magnet node may stand from the rotor node at the rating, against the same gap in the 2-D map (K)
+MAGNET_ROTOR_COHERENCE_K = 15.0
+
 S_MAX = 8.0
 S_MIN = 1e-3
 
@@ -916,6 +919,7 @@ def _search_scale(loss: Mapping[str, Any], p_cu_ref_w: float,
     """
     n_eval = 0
     cache: Dict[float, Tuple[Dict[str, float], List[Dict[str, Any]]]] = {}
+    settled: Dict[float, bool] = {}
 
     def evaluate(s: float):
         nonlocal n_eval
@@ -923,9 +927,13 @@ def _search_scale(loss: Mapping[str, Any], p_cu_ref_w: float,
         if key not in cache:
             n_eval += 1
             seg = _segment_at(loss, p_cu_ref_w, key, duty)
-            state = tdc.steady_state(seg, network, caps)
+            state, ok = tdc.steady_state_checked(seg, network, caps)
+            settled[key] = bool(ok)
             cache[key] = (state, _judge(state, limits, network))
         return cache[key]
+
+    def is_settled(s: float) -> bool:
+        return settled.get(round(float(s), 9), True)
 
     def over(s: float) -> float:
         return _worst(evaluate(s)[1])[0]
@@ -940,7 +948,7 @@ def _search_scale(loss: Mapping[str, Any], p_cu_ref_w: float,
         w = _held_watts(loss, s_min)
         p_held = sum(w.values())
         row = next(r for r in lo_rows if r["part"] == part)
-        return {"feasible": False, "s": None, "n_evaluations": n_eval,
+        return {"feasible": False, "s": None, "n_evaluations": n_eval, "settled": is_settled(s_min),
                 "limiting_part": part, "state_c": lo_state, "parts": lo_rows,
                 "held_W": round(p_held, 3),
                 "note": ("this cooling cannot hold even the losses that do NOT "
@@ -959,7 +967,7 @@ def _search_scale(loss: Mapping[str, Any], p_cu_ref_w: float,
     capped = over(hi) < -tol_k
     if capped:
         state, rows = evaluate(hi)
-        return {"feasible": True, "s": hi, "n_evaluations": n_eval,
+        return {"feasible": True, "s": hi, "n_evaluations": n_eval, "settled": is_settled(hi),
                 "limiting_part": None, "state_c": state, "parts": rows,
                 "capped": True,
                 "note": ("no part reaches its limit at %g× the reference current, "
@@ -982,7 +990,7 @@ def _search_scale(loss: Mapping[str, Any], p_cu_ref_w: float,
     s_star = 0.5 * (lo + hi)
     state, rows = evaluate(s_star)
     resid, part = _worst(rows)
-    return {"feasible": True, "s": float(s_star), "n_evaluations": n_eval,
+    return {"feasible": True, "s": float(s_star), "n_evaluations": n_eval, "settled": is_settled(s_star),
             "limiting_part": part, "state_c": state, "parts": rows,
             "residual_K": float(resid),
             "note": ("the %s sits on its limit within %.2f K at %.4f× the "
@@ -1175,6 +1183,7 @@ def rate(*, thermal_result: Mapping[str, Any],
     loss: Mapping[str, Any] = loss0
     converged = False
     non_monotone = False
+    unsettled = False
 
     for k in range(max(int(max_map_passes), 1)):
         net = tdc.network_from_steady(
@@ -1219,6 +1228,28 @@ def rate(*, thermal_result: Mapping[str, Any],
         search = _search_scale(loss, p_cu_ref_w, net, caps, judged, duty,
                                s_max=s_max, tol_k=tol_k)
         s_star = _num(search.get("s"))
+        # THE MAGNET MUST STAY WITH ITS ROTOR: the magnets sit in the iron whose temperature the map solved, so the gap between the two nodes at the rating
+        # cannot be far from the gap between their MAPPED means (the held watts and the copper scale, the coupling does not).  A node that has come apart
+        # from its rotor is a network that did not settle or a link that is not a conductance (2026-12-11: ferrite magnets 136 K under their rotor).
+        try:
+            _st = search.get("state_c") or {}
+            _cm = cur_map.get("components") or {}
+            _d_map = float((_cm.get("magnet") or {}).get("avg")) - float((_cm.get("rotor") or {}).get("avg"))
+            _d_now = float(_st["magnet"]) - float(_st["rotor"])
+            if abs(_d_now - _d_map) > MAGNET_ROTOR_COHERENCE_K and not unsettled:
+                unsettled = True
+                notes.append(
+                    "THE NETWORK DID NOT SETTLE: at the rating the magnet node is %.1f K from the rotor node (%.1f K in the map), so the magnet-to-rotor "
+                    "coupling is not a coupling the map supports; the magnet temperature judged here and used by the final electromagnetic pass is not "
+                    "that of the machine.  This is NOT a rating" % (_d_now, _d_map))
+        except (KeyError, TypeError, ValueError):
+            pass
+        if search.get("settled") is False and not unsettled:
+            unsettled = True
+            notes.append(
+                "THE NETWORK DID NOT SETTLE: the march to the steady state ran out of chunks before every node stopped moving, so a node (usually the "
+                "magnets on a weak root) is still on its way to its equilibrium and the temperatures judged here - and the magnet temperature of the "
+                "final electromagnetic pass - are not those of a machine at rest.  This is NOT a rating")
         passes.append({
             "pass": k,
             "s": (None if s_star is None else round(s_star, 5)),
@@ -1305,7 +1336,7 @@ def rate(*, thermal_result: Mapping[str, Any],
         "feasible": bool(search.get("feasible")),
         "n_thermal_fem_solves": n_maps,
         "converged": bool(converged),
-        "trustworthy": not non_monotone,
+        "trustworthy": not (non_monotone or unsettled),
         "passes": passes,
         "judged": [p.part for p in judged],
         "limits_c": {p.part: round(float(p.limit_c), 2) for p in judged},
@@ -1555,7 +1586,7 @@ def headline(block: Optional[Mapping[str, Any]]) -> str:
         # block can carry a pass's own ordinary fit note in `note` at the same
         # time as a specific "why untrustworthy" line in `notes`.
         why = next((n for n in (b.get("notes") or ())
-                    if n.startswith("THE 2-D") or n.startswith("CONTRADICTS")),
+                    if n.startswith("THE 2-D") or n.startswith("CONTRADICTS") or n.startswith("THE NETWORK DID NOT SETTLE")),
                    None) or b.get("note") or "the map could not be iterated"
         return "NOT A RATING — %s" % why
     # A route may attach the estimate before it runs the real S1 check.  Keep

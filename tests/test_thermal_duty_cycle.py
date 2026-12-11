@@ -873,3 +873,60 @@ def test_the_route_pulls_the_requested_duty_not_the_calibration_one():
     src = {"kind": "S2", "t_on_s": 60}
     cycle_block_for_duty(src, "takeoff")
     assert "duty" not in src            # the caller's block is not mutated
+
+
+# ── 2026-12-11 (US · ferrite): a magnet on a weak root must not stay at its start temperature ───────────────────────────────────────────────────────
+
+FERRITE_GEO = {"stator_diameter": 200.0, "motor_length": 150.0, "num_seg": 1, "num_slots_per_segment": 24, "rotor_outer_radius": 72.5,
+               "stator_inner_radius": 73.2, "air_gap": 0.65, "sleeve_thickness": 0.0, "magnet_height": 12.0}
+FERRITE_MAP = {"components": {"winding": {"max": 190.0, "avg": 177.7}, "stator": {"max": 130.0, "avg": 128.2}, "rotor": {"max": 200.0, "avg": 192.4},
+                              "magnet": {"max": 199.4, "avg": 193.6}},
+               "cooling": {"outer": {"mode": "manual", "h_conv": 40.0, "t_sink_c": 40.0, "area_m2": 0.25, "heat_removed_W": 13000.0},
+                           "heat_budget": {"losses_W": 13000.0, "housing_W": 12690.0, "bore_W": 0.0, "gap_W": 307.96, "shaft_ends_W": 0.0,
+                                           "coil_W": 12262.0, "residual_pct": 0.0},
+                           "mech_losses": {"P_bearings_W": 0.0, "P_windage_gap_W": 0.0, "shaft_ends_open": False}},
+               "P_cu_exact_W": 12262.559, "P_mag_eddy_W": 0.145, "ambient_temp": 40.0, "T_max": 200.0, "k_magnet": 4.0}
+FERRITE_CAPS = {"winding": 6000.0, "stator": 30000.0, "rotor": 22000.0, "magnet": 9000.0}
+FERRITE_LOSS = {"winding": 12262.559, "stator": 618.054, "rotor": 307.959, "magnet": 0.145}
+
+
+def _ferrite_net():
+    return dc.network_from_steady(FERRITE_MAP, mount_g_w_per_k=0.0, t_ambient_c=40.0, emissivity=0.9, geometry=FERRITE_GEO, d_housing_m=0.2,
+                                  calibration_duty="rated")
+
+
+def test_a_tiny_magnet_loss_over_a_small_difference_of_means_does_not_fit_the_magnet_root():
+    """0.145 W over 1.2 K fitted 0.12 W/K - 300 times below the closed form; the fit is refused and the magnet root keeps its physical conductance"""
+    net = _ferrite_net()
+    assert net.link_kinds()["m_r"] == "physical"
+    assert net.G["m_r"] == pytest.approx(net.links["m_r"]["G_W_per_K"]) and 5.0 < net.G["m_r"] < 200.0                  # tens of W/K, not 0.12
+    assert "times weaker" in " ".join(net.notes)
+
+
+def test_the_s1_state_of_a_heavy_magnet_settles_with_its_rotor_and_a_stuck_march_says_so(monkeypatch):
+    net = _ferrite_net()
+    seg = dc.Segment("continuous", t_s=1.0, losses=dict(FERRITE_LOSS), coil_ref_c=129.8, rpm=0.0)
+    state, ok = dc.steady_state_checked(seg, net, FERRITE_CAPS)
+    assert ok and abs(state["magnet"] - state["rotor"]) < 2.0, state                  # on this build the magnet follows the rotor (was 100 vs 212 C)
+    # the old failure, made visible: with a weak link and the horizon of the whole machine alone (what it used to be) the march does NOT settle, and the
+    # checked call says so - the magnet is still on its way up while the rotor is at its level
+    weak = _ferrite_net()
+    weak.G["m_r"] = 0.12
+    assert dc._slow_time_constant(weak, dc.merged_capacities(FERRITE_CAPS, weak)) > 50_000.0                      # the magnet's own time constant, C / G
+    monkeypatch.setattr(dc, "_slow_time_constant", lambda *a, **k: 0.0)
+    state2, ok2 = dc.steady_state_checked(seg, weak, FERRITE_CAPS)
+    assert ok2 is False and state2["rotor"] - state2["magnet"] > 50.0, state2
+
+
+def test_the_ledger_check_script_lists_a_rating_whose_magnet_node_hangs_below_its_map():
+    import importlib.util
+    from pathlib import Path
+    spec = importlib.util.spec_from_file_location("check_s1_magnet_node", Path(__file__).resolve().parent.parent / "scripts" / "check_s1_magnet_node.py")
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    bad = {"node_means_c": {"magnet": 57.55}, "network": {"map_means_c": {"magnet": 193.6}, "link_kinds": {"m_r": "calibrated"}}}
+    good = {"node_means_c": {"magnet": 195.0}, "network": {"map_means_c": {"magnet": 193.6}, "link_kinds": {"m_r": "physical"}}}
+    doc = {"results": {"D": {"C": {"rated": {"coupled": {"continuous_rating": bad}}, "peak": {"coupled": {"continuous_rating": good}}}}}}
+    hits = m.scan(doc)
+    assert len(hits) == 1 and hits[0]["gap_k"] == 136.1 and hits[0]["m_r"] == "calibrated" and "rated" in hits[0]["path"]
+    assert m.scan({"x": [good]}) == []

@@ -79,7 +79,7 @@ const MyMotorsPanel: React.FC = () => {
       // Same client-side apply as an ordinary user's ▶ on a shared duty:
       // local geometry merge (rides as ?geo=), materials overlay (?mat=),
       // operating point into the panel's persisted values.
-      await updateGeometryViaApi(p.geometry);
+      await updateGeometryViaApi(p.geometry, { whole: true });   // a whole machine (the server's /load rule)
       try {
         const cur = JSON.parse(localStorage.getItem('mat.assign.local') || '{}');
         for (const part of ['magnet', 'stator_core', 'rotor_core']) {

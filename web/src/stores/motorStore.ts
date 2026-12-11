@@ -5,6 +5,7 @@ import { persist } from 'zustand/middleware';
 import { syncActiveMotor } from '../components/common/motorSettings';
 import { setGeoGetter } from '../lib/apiAuth';
 import { geoOverrideBody } from '../lib/geometryFlag';
+import { mergeMachine } from '../lib/mergeMachine';
 import { canWriteServer, getStoredUser } from '../lib/localAuth';
 import { autoSaveAppliedDesign } from '../lib/appliedAutoSave';
 import type { AppliedSaveResult, ApplyMode } from '../lib/appliedAutoSave';
@@ -40,6 +41,15 @@ import { invertedRangeNames } from '../lib/optVarRanges';
 import { nsT } from '../i18n/nsT';
 
 const API_BASE_URL = import.meta.env.VITE_API_URL ?? 'http://localhost:8001';
+
+export { mergeMachine };
+
+/** The whole marker of a PUT /api/geometry (a QUERY parameter: an older server ignores it and infers, as before).
+ *  A load with its winding goes to /load, which is whole by itself. */
+function wholeQuery(opts?: { winding?: Record<string, unknown>; whole?: boolean }): string {
+  if (opts?.winding || opts?.whole === undefined) return '';
+  return `?whole=${opts.whole ? 1 : 0}`;
+}
 const storedIdentity = () => (getStoredUser()?.email ?? '').trim().toLowerCase();
 
 // Restore the eval parameters a descent run used into the Simulation tab's sources,
@@ -199,7 +209,9 @@ interface MotorState {
 
   // Actions
   setGeometryUpdating: (v: boolean) => void;
-  updateGeometry: (params: Partial<MotorGeometryParams>) => void;
+  // `opts.whole`: the params ARE a whole machine (true), never (false), or infer (absent) - the server's merge rule
+  // (lib/mergeMachine.ts = geometry.motor_geometry.merge_machine).
+  updateGeometry: (params: Partial<MotorGeometryParams>, opts?: { whole?: boolean }) => void;
   updateMaterials: (materials: Partial<MaterialAssignments>) => void;
   updateMeshSettings: (settings: Partial<MeshSettings>) => void;
   setViewMode: (mode: ViewMode) => void;
@@ -221,8 +233,12 @@ interface MotorState {
   // with the geometry (PUT /api/geometry/load) and the server writes both as
   // one change, so the previous machine's winding is never validated against
   // the incoming slot count.
+  //
+  // `opts.whole` marks a whole-machine apply that has no winding (a Compare row, a private motor, a resumed
+  // workspace, a duty applied locally): the PUT carries `?whole=1` and the local copy merges as the server does, so
+  // the previous machine's optional keys the apply is silent on do not survive it.
   updateGeometryViaApi: (params: Partial<MotorGeometryParams>,
-                         opts?: { winding?: Record<string, unknown> }) => Promise<GeometryApplyOutcome>;
+                         opts?: { winding?: Record<string, unknown>; whole?: boolean }) => Promise<GeometryApplyOutcome>;
   resetGeometryViaApi: () => Promise<void>;
   fetchFullConfigFromApi: () => Promise<void>;
   
@@ -352,8 +368,10 @@ export const useMotorStore = create<MotorState>()(
       setGeometryUpdating: (v) => set({ isGeometryUpdating: v }),
 
       // Local Actions
-      updateGeometry: (params) => set((state) => ({
-        geometry: { ...state.geometry, ...params } as MotorGeometryParams,
+      // The ONE merge (lib/mergeMachine.ts, the server's merge_machine): a partial edit is the plain spread it always
+      // was; a whole machine drops the optional keys it is silent on, as the server's PUT does.
+      updateGeometry: (params, opts) => set((state) => ({
+        geometry: mergeMachine(state.geometry, params, { whole: opts?.whole }) as MotorGeometryParams,
       })),
       
       updateMaterials: (materials) => set((state) => ({
@@ -500,7 +518,9 @@ export const useMotorStore = create<MotorState>()(
         // happens at compute time server-side.
         if (!canWriteServer()) {
           set((s) => ({
-            geometry: { ...(s.geometry as Record<string, unknown>), ...params } as MotorGeometryParams,
+            // the same merge the server's PUT applies (a load with its winding is a whole machine, as /load says)
+            geometry: mergeMachine(s.geometry, params,
+              { whole: opts?.whole ?? (opts?.winding ? true : undefined) }) as MotorGeometryParams,
             geometryParamErrors: null,
             isLoading: false,
             isGeometryUpdating: true,
@@ -513,7 +533,7 @@ export const useMotorStore = create<MotorState>()(
         set({ isLoading: true, isGeometryUpdating: true, error: null });
         try {
           const response = await fetch(
-            `${API_BASE_URL}/api/geometry${opts?.winding ? '/load' : ''}`, {
+            `${API_BASE_URL}/api/geometry${opts?.winding ? '/load' : ''}${wholeQuery(opts)}`, {
               method: 'PUT',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify(opts?.winding
@@ -676,7 +696,7 @@ export const useMotorStore = create<MotorState>()(
             // longer on screen — stale next to the fresh local apply below.
             geometryParamErrors: null,
           });
-          get().updateGeometry(params);
+          get().updateGeometry(params, { whole: opts?.whole ?? (opts?.winding ? true : undefined) });
           return geometryApplyOutcome(0, Object.keys(params), null);
         }
       },

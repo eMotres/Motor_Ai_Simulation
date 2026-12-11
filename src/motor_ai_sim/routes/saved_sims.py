@@ -18,7 +18,7 @@ import json
 import threading
 import time
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
@@ -109,6 +109,14 @@ def bucket_for(request: Request) -> str:
     return _bucket(request)
 
 
+def _canonical_params(params: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """A snapshot's params with off spelled one way (identity refactor step 4).  The params are a WHOLE machine's flat
+    geometry beside the run settings, so a canonicalised optional geometry key's off is ABSENT (``canonical_optional``
+    touches only those keys; the identity on every key that exists today)."""
+    from motor_ai_sim.geometry.motor_geometry import canonical_optional
+    return canonical_optional(dict(params or {}))
+
+
 def append_sim(bucket: str, name: str, params: Dict[str, Any],
                results: Dict[str, Any]) -> Dict[str, Any]:
     """Append a snapshot to ``bucket``'s library and return the stored entry.
@@ -124,7 +132,7 @@ def append_sim(bucket: str, name: str, params: Dict[str, Any],
             "id": sid,
             "name": (name or "untitled").strip()[:80] or "untitled",
             "created": time.strftime("%Y-%m-%d %H:%M:%S"),
-            "params": params or {},
+            "params": _canonical_params(params),
             "results": results or {},
         }
         items.insert(0, entry)
@@ -195,7 +203,7 @@ def save_sim(req: SaveSimRequest, request: Request):
             "id": sid,
             "name": (req.name or "untitled").strip()[:80] or "untitled",
             "created": time.strftime("%Y-%m-%d %H:%M:%S"),
-            "params": req.params or {},
+            "params": _canonical_params(req.params),
             "results": req.results or {},
             "source": _active_source(),           # which configuration it was made from: an archived one's snapshots follow it
         }

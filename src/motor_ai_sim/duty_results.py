@@ -646,6 +646,44 @@ def _take_refuses(die: str, cfg: str) -> Optional[str]:
         return None
 
 
+def _as_built_section(die: str, cfg: str):
+    """The as-built protection lock (``config_as_built.ordered_lock``) around a result commit into the CATALOGUE's ledger - the check and the write are
+    one critical section with the marking route (review of #1151, P1-7); nothing for a caller's own workspace ledger or when protection is bypassed."""
+    import contextlib
+    try:
+        from motor_ai_sim import config_as_built as _cab
+        if _cab.bypassed():
+            return contextlib.nullcontext()
+        from motor_ai_sim import workspace as _ws
+        catalog = ((not _ws.layering()) or _FORCED_STORE.get() is not None or store_path() == shared_store_path()
+                   or _holder_take(_ws) is not None)
+        return _cab.ordered_lock() if catalog else contextlib.nullcontext()
+    except Exception:                                       # noqa: BLE001 - cannot place it: no lock (the check itself still refuses)
+        return contextlib.nullcontext()
+
+
+def _as_built_refuses(die: str, cfg: str) -> Optional[str]:
+    """An AS-BUILT configuration is read only (``config_as_built``): no result is filed for it into the CATALOGUE's ledger (the shared one,
+    a forced one, a take layer's, or the one ledger of a flat install) - and the request SAYS so (``run_recording.note_not_recorded``).  A
+    caller's own workspace ledger is its own and is not checked.  Never raises; a store that cannot be read refuses (fail closed)."""
+    try:
+        from motor_ai_sim import config_as_built as _cab
+        if _cab.bypassed():
+            return None
+        from motor_ai_sim import workspace as _ws
+        catalog = ((not _ws.layering()) or _FORCED_STORE.get() is not None or store_path() == shared_store_path()
+                   or _holder_take(_ws) is not None)
+        if not catalog or not _cab.is_as_built(str(die), str(cfg)):
+            return None
+        info = {"code": _cab.CODE, "message": _cab.message(str(die), str(cfg))}
+        from motor_ai_sim import run_recording as _rr
+        _rr.note_not_recorded(info)
+        return info["code"] + ": " + info["message"]
+    except Exception:                                       # noqa: BLE001 - a hiccup of the check never fails a solve
+        log.debug("duty_results: as-built check skipped", exc_info=True)
+        return None
+
+
 def _solved_geometry_refuses(die: str, cfg: str, entry: Any) -> Optional[str]:
     """A result of the LIVE machine is not filed into a take's configuration whose stored free keys differ from that machine (2026-12-08: results computed at another stack
     / wire / turns than the configuration said were promoted into it).  Only inside a take, only for a run whose own geometry print IS the live machine's (a run with a
@@ -687,28 +725,29 @@ def record(die: str, cfg: str, duty: str, kind: str,
             return False
         if not (die and cfg and duty) or kind not in KINDS:
             return False
-        why = _take_refuses(die, cfg) or _solved_geometry_refuses(die, cfg, entry)
-        if why:
-            log.warning("duty_results: %s of %s/%s/%s not filed: %s", kind, die, cfg, duty, why)
-            return False
-        with _store_write_lock():
-            doc = read_all()
-            res = doc.setdefault("results", {})
-            node = (res.setdefault(str(die), {})
-                       .setdefault(str(cfg), {})
-                       .setdefault(str(duty), {}))
-            e = dict(entry or {})
-            e["kind"] = kind
-            e.setdefault("recorded_at", _now())
-            _stamp = solver_stamp()
-            if _stamp:
-                e.setdefault("solver", _stamp)
-            if "designation" not in e:
-                e["designation"] = designation_stamp(die)
-            e = _carry_excitation_blocks(kind, e, node.get(kind))
-            _keep_previous(doc, str(die), str(cfg), str(duty), kind, node.get(kind), e)
-            node[kind] = e
-            return _write_all(doc)
+        with _as_built_section(die, cfg):                       # the check and the commit are ONE critical section with the mark
+            why = _as_built_refuses(die, cfg) or _take_refuses(die, cfg) or _solved_geometry_refuses(die, cfg, entry)
+            if why:
+                log.warning("duty_results: %s of %s/%s/%s not filed: %s", kind, die, cfg, duty, why)
+                return False
+            with _store_write_lock():
+                doc = read_all()
+                res = doc.setdefault("results", {})
+                node = (res.setdefault(str(die), {})
+                           .setdefault(str(cfg), {})
+                           .setdefault(str(duty), {}))
+                e = dict(entry or {})
+                e["kind"] = kind
+                e.setdefault("recorded_at", _now())
+                _stamp = solver_stamp()
+                if _stamp:
+                    e.setdefault("solver", _stamp)
+                if "designation" not in e:
+                    e["designation"] = designation_stamp(die)
+                e = _carry_excitation_blocks(kind, e, node.get(kind))
+                _keep_previous(doc, str(die), str(cfg), str(duty), kind, node.get(kind), e)
+                node[kind] = e
+                return _write_all(doc)
     except Exception as exc:                                # noqa: BLE001
         log.warning("duty_results: could not record %s for %s/%s/%s (%s)",
                     kind, die, cfg, duty, exc)
@@ -739,27 +778,28 @@ def record_alt_carrier(die: str, cfg: str, duty: str, kind: str,
             log.warning("duty_results: an alternative carrier needs "
                         "inverter.f_carrier_hz — not recorded")
             return False
-        why = _take_refuses(die, cfg)
-        if why:
-            log.warning("duty_results: %s (alt carrier) of %s/%s/%s not filed: %s", kind, die, cfg, duty, why)
-            return False
-        with _store_write_lock():
-            doc = read_all()
-            node = (((doc.get("results") or {}).get(str(die)) or {})
-                    .get(str(cfg)) or {}).get(str(duty))
-            main = (node or {}).get(kind)
-            if not isinstance(node, dict) or not isinstance(main, dict):
+        with _as_built_section(die, cfg):                       # the check and the commit are ONE critical section with the mark
+            why = _as_built_refuses(die, cfg) or _take_refuses(die, cfg)
+            if why:
+                log.warning("duty_results: %s (alt carrier) of %s/%s/%s not filed: %s", kind, die, cfg, duty, why)
                 return False
-            e = _flat(dict(entry or {}))
-            e["kind"] = kind
-            e.setdefault("recorded_at", _now())
-            if "designation" not in e:
-                e["designation"] = designation_stamp(die)
-            alts = [a for a in (main.get("alt_carriers") or [])
-                    if isinstance(a, dict) and _entry_carrier(a) != f]
-            alts.append(e)
-            main["alt_carriers"] = alts[-ALT_CARRIERS_MAX:]
-            return _write_all(doc)
+            with _store_write_lock():
+                doc = read_all()
+                node = (((doc.get("results") or {}).get(str(die)) or {})
+                        .get(str(cfg)) or {}).get(str(duty))
+                main = (node or {}).get(kind)
+                if not isinstance(node, dict) or not isinstance(main, dict):
+                    return False
+                e = _flat(dict(entry or {}))
+                e["kind"] = kind
+                e.setdefault("recorded_at", _now())
+                if "designation" not in e:
+                    e["designation"] = designation_stamp(die)
+                alts = [a for a in (main.get("alt_carriers") or [])
+                        if isinstance(a, dict) and _entry_carrier(a) != f]
+                alts.append(e)
+                main["alt_carriers"] = alts[-ALT_CARRIERS_MAX:]
+                return _write_all(doc)
     except Exception as exc:                                # noqa: BLE001
         log.warning("duty_results: could not record the %s Hz carrier for "
                     "%s/%s/%s (%s)", f if 'f' in dir() else "?",
@@ -2177,6 +2217,8 @@ def note_coupled(out: Dict[str, Any], *, alt_carrier: bool = False) -> bool:
     # limit state - the search is mirrored there as before; with a point result in place only the S1 / S2 blocks (a
     # rating, a time) are grafted onto it, never the temperatures.
     ok = record(*ctx, "coupled_limit", e)
+    if not ok:
+        return False                                        # a refused record (as built, take rule) changes NOTHING in the ledger, grafts included
     cur = (get(ctx[0], ctx[1]).get(ctx[2]) or {}).get("coupled")
     if cur is None or is_limit_search(cur):
         return record(*ctx, "coupled", e) and ok
@@ -2189,19 +2231,22 @@ def _graft_limit_blocks(ctx: Tuple[str, str, str], limit_entry: Dict[str, Any]) 
         from motor_ai_sim import run_recording as _rr
         if _rr.suppressed():
             return False
-        blocks = {k: limit_entry[k] for k in ("continuous_rating", "time_to_limit")
-                  if isinstance(limit_entry.get(k), dict) and limit_entry[k]}
-        if not blocks:
-            return True
-        with _store_write_lock():
-            doc = read_all()
-            node = ((doc.get("results") or {}).get(ctx[0]) or {}).get(ctx[1], {}).get(ctx[2], {})
-            row = node.get("coupled") if isinstance(node, dict) else None
-            if not isinstance(row, dict):
-                return False
-            row.update(blocks)
-            row["limit_blocks_from"] = {"kind": "coupled_limit", "computed_at": limit_entry.get("computed_at")}
-            return _write_all(doc)
+        with _as_built_section(ctx[0], ctx[1]):                       # the check and the commit are ONE critical section with the mark
+            if _as_built_refuses(ctx[0], ctx[1]) or _take_refuses(ctx[0], ctx[1]):
+                return False                                    # the graft is a ledger write like any other (review of #1151, P1-3)
+            blocks = {k: limit_entry[k] for k in ("continuous_rating", "time_to_limit")
+                      if isinstance(limit_entry.get(k), dict) and limit_entry[k]}
+            if not blocks:
+                return True
+            with _store_write_lock():
+                doc = read_all()
+                node = ((doc.get("results") or {}).get(ctx[0]) or {}).get(ctx[1], {}).get(ctx[2], {})
+                row = node.get("coupled") if isinstance(node, dict) else None
+                if not isinstance(row, dict):
+                    return False
+                row.update(blocks)
+                row["limit_blocks_from"] = {"kind": "coupled_limit", "computed_at": limit_entry.get("computed_at")}
+                return _write_all(doc)
     except Exception as exc:                                # noqa: BLE001
         log.warning("duty_results: could not graft the limit blocks (%s)", exc)
         return False

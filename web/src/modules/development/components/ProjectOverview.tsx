@@ -9,6 +9,7 @@ import { NARROW } from '../../../lib/narrowLayout';
 import type { ProjectSummary } from '../types';
 import { shownStatus } from '../projectStage';
 import ProjectCover from './ProjectCover';
+import AsBuiltChip from '../../../components/common/AsBuiltChip';
 import type { ViewMode } from '../../../lib/viewMode';
 import { groupByType, projectTypeOf, type ProjectType } from '../projectType';
 
@@ -131,6 +132,8 @@ const ProjectGroup: React.FC<ProjectOverviewProps & { type: ProjectType }> = ({ 
             </Box>
             <Box sx={{ pr: corner ? 9 : 0 }}>   {/* keeps the text clear of the picture in the corner */}
               <Typography sx={{ color: 'var(--text-3)', fontSize: 12, mt: 0.5 }}>{p.customer_org}</Typography>
+              {(() => { const built = (p.linked_motors ?? []).filter((m) => m?.as_built).slice(-1)[0];   // the linked motor that is built
+                return built ? <Box sx={{ mt: 0.5 }}><AsBuiltChip asBuilt={built.as_built} testId="project-card-as-built" /></Box> : null; })()}
               {rowExtra && <Box sx={{ mt: 0.75 }}>{rowExtra(p)}</Box>}
               {/* with a picture in the corner the label and the bar stack (owner 2026-10-28: side by side the bar shrank to a stub) */}
               {projectTypeOf(p) === 'motor' && <Box sx={{ mt: 1.2, display: 'flex', flexDirection: corner ? 'column' : 'row', alignItems: corner ? 'stretch' : 'center', gap: corner ? 0.5 : 1 }}>

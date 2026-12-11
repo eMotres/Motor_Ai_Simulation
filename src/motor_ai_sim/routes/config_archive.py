@@ -108,6 +108,10 @@ def archive_config(die: str, cfg: str, req: ArchiveRequest, w: dict = Depends(F.
         try:
             if f"{die}/{cfg}" in CA.archived_keys():
                 raise ApiError(409, "config.already_archived", f"'{die}/{cfg}' is archived already", params={"die": die, "config": cfg})
+            from motor_ai_sim import config_as_built as _cab
+            if _cab.is_as_built(die, cfg):                 # an as-built configuration stays VISIBLE (config_as_built)
+                raise ApiError(409, _cab.CODE, f"'{die}/{cfg}' is as built and stays visible; clear its as-built state first",
+                               params={"die": die, "config": cfg})
             refusals = CA.refusals(die, cfg)
         except ApiError:
             raise

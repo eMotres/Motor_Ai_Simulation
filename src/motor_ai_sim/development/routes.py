@@ -154,6 +154,14 @@ def _summary(project: dict, user: dict) -> dict:
         projection.pop("project_motor_grants", None)
         projection.pop("grant_removal_candidates", None)
     projection["can_edit"] = bool(engineer)
+    # AS BUILT (config_as_built): each linked motor says whether it is the built, read-only configuration - who / why for staff only
+    from motor_ai_sim import config_as_built as _cab
+    if projection.get("linked_motors"):
+        _rows = []
+        for m in projection["linked_motors"]:
+            _ab = _cab.view(str(m.get("die") or ""), str(m.get("config") or ""), full=access.is_engineer(user)) if isinstance(m, dict) else None
+            _rows.append({**m, "as_built": _ab} if _ab else m)          # absent = not as built: the entry is as before
+        projection["linked_motors"] = _rows
     projection["can_edit_spec"] = access.can_edit_spec(user, project)
     projection["can_manage_prices"] = access.can_manage_prices(user, project)        # the capability the price switches follow
     projection["can_post_internal"] = access.is_staff(user)                          # the capability of the "Internal (staff only)" switch

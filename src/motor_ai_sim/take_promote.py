@@ -407,6 +407,41 @@ def _rename_problem(take: dict, rn: dict) -> Optional[str]:
     return None
 
 
+def _as_built_problems(take: dict, cl: dict, res: List[dict], runs: List[Tuple[str, str]]) -> list:
+    """What an AS-BUILT configuration of the die refuses in this save (``config_as_built``): its file, its results, its runs or a rename of
+    it (``config_as_built``), or a die sheet that changes its build signature (``would_alter_as_built``).  A damaged store refuses
+    everything (fail closed)."""
+    from motor_ai_sim import config_as_built as _cab
+    from motor_ai_sim.routes import family as _fam
+    die = str(take["die"])
+    try:
+        built = _cab.configs_of(die)
+    except _cab.AsBuiltUnavailable as exc:
+        return [(_cab.CODE, "The as-built store cannot be read (%s); nothing is saved." % exc, {})]
+    if not built:
+        return []
+    is_b = lambda c: any(_cab._same(c, b) for b in built)                       # noqa: E731
+    hit = sorted({Path(f["file"]).stem for f in cl["files"] if f["file"] != "die.yaml" and is_b(Path(f["file"]).stem)}
+                 | {str(r["config"]) for r in res if is_b(r["config"])} | {c for c, _n in runs if is_b(c)}
+                 | ({str((cl.get("rename") or {}).get("config"))} if cl.get("rename") and is_b((cl.get("rename") or {}).get("config")) else set()))
+    out = []
+    if hit:
+        out.append((_cab.CODE, "; ".join(_cab.message(die, c) for c in hit), {"configs": hit}))
+    if any(f["file"] == "die.yaml" for f in cl["files"]):
+        sd, layer = _shared_die(die), _tk.dies_layer_dir(take["id"]) / die
+        try:
+            old_die, new_die = (_load(sd / "die.yaml") or {}), (_load(layer / "die.yaml") or {})
+            moved = [c for c in built if (sd / ("%s.yaml" % c)).is_file()
+                     and _cab.resolved_build_sig(old_die, _load(sd / ("%s.yaml" % c)) or {}, die, c)
+                     != _cab.resolved_build_sig(new_die, _load(sd / ("%s.yaml" % c)) or {}, die, c)]
+        except Exception:                                   # noqa: BLE001 - cannot tell: refuse
+            moved = list(built)
+        if moved:
+            out.append((_cab.CODE_SHEET, "This save changes the die sheet and so the build of the as-built configuration(s) %s, which are read only."
+                        % ", ".join(moved), {"configs": moved}))
+    return out
+
+
 def plan(take: dict) -> dict:
     """Everything a promote would do, checked (no write): ``{cl, results, runs, problems}``.  ``problems`` are the refusals in the order they are raised."""
     from motor_ai_sim import duty_results as _dr
@@ -442,6 +477,7 @@ def plan(take: dict) -> dict:
         why = _rename_problem(take, rn)
         if why:
             problems.append(("rename_refused", why, {"rename": rn}))
+    problems.extend(_as_built_problems(take, cl, res, runs))
     appr = take.get("approval") or {}
     if cl["design"] and appr.get("hash") != cl["hash"]:
         problems.append(("approval_required", "This take changes the design (%s). An approver reads the report and approves it first (POST /api/take/%s/approve)." %
@@ -472,7 +508,8 @@ def promote(take: dict, by: str, *, live_ok: bool, dry_run: bool = False) -> dic
             except _cm.MoveBlocked as exc:
                 return {"ok": False, "dry_run": True, "problems": [{"code": "rename_refused", "message": str(exc)}], **summary}
         return {"ok": True, "dry_run": True, "problems": [], **summary}
-    with _promote_lock():
+    from motor_ai_sim import config_as_built as _cab
+    with _promote_lock(), _cab.ordered_lock():                # + the archive and as-built locks in THEIR order (a rename inside the promotion takes the archive lock): a mark cannot slip between the check and the commit
         again = plan(take)                                    # the checks again under the lock: nobody else promoted meanwhile
         if again["problems"]:
             code, msg, extra = again["problems"][0]
@@ -600,7 +637,10 @@ def _merge_ledger(take: dict, p: dict, stamp: str, note: str, hist: Path, undo: 
                     if h is not None:
                         hs.setdefault(c, {})[d] = copy.deepcopy(h)
             if sheet_changed:
+                from motor_ai_sim import config_as_built as _cab
                 for c, duties in res.items():
+                    if _cab.is_as_built(die, c):
+                        continue
                     for d, kinds in (duties or {}).items():
                         for k, e in (kinds or {}).items():
                             if isinstance(e, dict) and (c, d, k) not in touched:

@@ -219,6 +219,10 @@ def run(root: Path, apply: bool = False, only_die: Optional[str] = None) -> Dict
         die, cfg = p.parent.name, p.stem
         if only_die and die != only_die:
             continue
+        from motor_ai_sim import config_as_built as _cab
+        if _cab.protected_path(p):                          # AS BUILT (or unknown): read only, never rewritten by a script (review of #1151, P1-5)
+            report.setdefault("skipped_as_built", []).append({"file": str(p), "die": die, "config": cfg})
+            continue
         try:
             raw = p.read_bytes()
             cfg_doc = yaml.safe_load(raw.decode("utf-8")) or {}
@@ -238,6 +242,7 @@ def run(root: Path, apply: bool = False, only_die: Optional[str] = None) -> Dict
         if (die, cfg) in frozen:
             report["skipped_frozen"].append(entry)
             continue
+
         report["configs"].append(entry)
         if not changed or not apply:
             continue

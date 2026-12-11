@@ -761,6 +761,44 @@ def step_production(ctx: Ctx) -> None:
                             "actor": ctx.actor or "system", "time": stamp}))
 
 
+def step_production_spec_config(ctx: Ctx) -> None:
+    """The productions of the die whose specification is read from this configuration (``spec_config`` in ``production.json``, any
+    production of the die - also the renamed configuration's own, already moved by :func:`step_production`) name the NEW name, with a
+    ``system`` history row in the same write.  A rename only: a move to another die is refused before any step
+    (:func:`preflight`, ``spec_config.move_refusal``); a copy changes nothing.  A record that cannot be read refuses (fail closed)."""
+    if ctx.copy or not ctx.renaming:
+        return
+    from fastapi import HTTPException
+    from motor_ai_sim import json_store
+    from motor_ai_sim.production import spec_config as SC
+    from motor_ai_sim.production import store as PR
+    try:
+        root = PR.production_root()
+    except Exception:                                       # noqa: BLE001
+        return
+    die_dir = root / PR._safe_slug(ctx.die)
+    if not die_dir.is_dir():
+        return
+    for f in sorted(die_dir.glob("*/production.json")):
+        # the record's own lock FIRST: the version that is read, validated, backed up and written is ONE version, so a production edit that completes
+        # while this step runs is never overwritten by an older copy (review of #1151, P2-8)
+        with json_store.lock_for(f):
+            raw = _read_bytes(f)
+            try:
+                doc = SC.strict_doc(raw)
+                n = SC.follow_rename_in(doc, ctx.die, ctx.cfg, ctx.new_cfg)
+            except HTTPException as exc:
+                raise MoveBlocked(f"production record {f.parent.name}: {exc.detail}") from exc
+            if not n:
+                continue
+            ctx.add("production", f, f"specification configuration -> '{ctx.new_cfg}'")
+            if ctx.dry_run:
+                continue
+            ctx.backup(f, raw)
+            json_store.atomic_write_json(f, doc, indent=2)
+            ctx.undo.append(lambda p=f, b=raw: _restore_bytes(p, b))
+
+
 def step_motor_tests(ctx: Ctx) -> None:
     from motor_ai_sim.motor_tests import store as MT
     from motor_ai_sim.production.store import _safe_slug as slug
@@ -1095,7 +1133,7 @@ def step_config_archive(ctx: Ctx) -> None:
 
 LOCAL_STEPS = (step_files, step_optimization_runs, step_fields, step_duty_results, step_context, step_workspace_memory,
                step_catalog_cards)
-GLOBAL_STEPS = (step_grants, step_projects, step_cost_estimates, step_production, step_motor_tests,
+GLOBAL_STEPS = (step_grants, step_projects, step_cost_estimates, step_production, step_production_spec_config, step_motor_tests,
                 step_motor_revisions, step_display_state, step_production_lifecycle, step_object_registry, step_cad,
                 step_manual)
 #: configuration archive (coordinator 2026-11-22; round 3 of #820): the new name archived first, the old name dropped LAST,
@@ -1107,6 +1145,23 @@ def preflight(fam: Any, die: str, cfg: str, dst: str, *, copy: bool, new_cfg: st
               glob_scope: bool = True) -> None:
     """What refuses a move / rename before any step looks at the stores (MoveBlocked = 409)."""
     renaming = bool(new_cfg) and new_cfg != cfg
+    if not copy and glob_scope:
+        # an AS-BUILT configuration keeps its name and its die (config_as_built)
+        from motor_ai_sim import config_as_built as CAB
+        if not CAB.bypassed() and CAB.is_as_built(die, cfg):
+            raise MoveBlocked(CAB.message(die, cfg))
+        # a production's specification configuration belongs to the same die: it follows a rename, never a move
+        if not renaming and dst != die:
+            from fastapi import HTTPException
+            from motor_ai_sim.production import spec_config as SC
+            try:
+                why = SC.move_refusal(die, cfg)
+            except HTTPException as exc:
+                why = str(exc.detail)
+            except Exception:                               # noqa: BLE001 - the production store cannot be read: refuse
+                why = "the production records cannot be read"
+            if why:
+                raise MoveBlocked(f"'{die}/{cfg}' is not moved: {why}")
     if renaming:
         _refuse_revision_rename(die, cfg, glob_scope)
     elif not copy:

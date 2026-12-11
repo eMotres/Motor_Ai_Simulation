@@ -154,3 +154,78 @@ def set_spec_config(die: str, config: str, new: Optional[str], *, by: str, reaso
             doc["updated_at"] = row["at"]
             json_store.atomic_write_json(path, doc, indent=2)
     return {"spec_config": stored, "old": old, "row": row}
+
+
+# ── a configuration RENAME / MOVE and a die RENAME: the spec configuration follows (coordinator 2026-12-10) ─────────────
+
+def _follow_row(old: Optional[str], new: Optional[str], what: str) -> Dict[str, Any]:
+    return {"by": "system", "at": models._now(), "reason": ("configuration renamed/moved: %s" % what)[:REASON_MAX], "old": old, "new": new}
+
+
+def _append(doc: Dict[str, Any], row: Dict[str, Any]) -> None:
+    doc[HISTORY_FIELD] = (history(doc) + [row])[-HISTORY_MAX:]
+
+
+def follow_rename_in(doc: Any, die: str, old_cfg: str, new_cfg: str) -> int:
+    """A configuration of ``die`` was RENAMED ``old_cfg`` -> ``new_cfg``: a production record (of that die) whose ``spec_config`` names it is
+    retargeted, with its history row.  Returns how many values changed (0 = not this record).  Raises 503 for a value of the wrong type."""
+    from motor_ai_sim import config_archive
+    if not isinstance(doc, dict) or not config_archive.same_name(doc.get("die"), die):
+        return 0
+    value = stored_value(doc)
+    if value is None or not config_archive.same_name(value, old_cfg):
+        return 0
+    doc[FIELD] = new_cfg
+    _append(doc, _follow_row(value, new_cfg, "%s/%s -> %s/%s" % (die, old_cfg, die, new_cfg)))
+    return 1
+
+
+def note_die_rename_in(doc: Any, old_die: str, new_die: str) -> int:
+    """The die was RENAMED: ``spec_config`` names a configuration of the same die, so its VALUE stays; the trail says the key followed
+    (one history row).  Returns 1 when a row was added."""
+    from motor_ai_sim import config_archive
+    if not isinstance(doc, dict) or not (config_archive.same_name(doc.get("die"), old_die) or config_archive.same_name(doc.get("die"), new_die)):
+        return 0
+    value = stored_value(doc)
+    if value is None:
+        return 0
+    _append(doc, _follow_row(value, value, "%s/%s -> %s/%s" % (old_die, value, new_die, value)))
+    return 1
+
+
+def strict_doc(raw: Optional[bytes]) -> Dict[str, Any]:
+    """A ``production.json`` read strictly (503 when it is not a readable production record)."""
+    try:
+        doc = json.loads((raw or b"").decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        raise _unreadable()
+    if not isinstance(doc, dict) or not doc.get("die"):
+        raise _unreadable()
+    return doc
+
+
+def move_refusal(die: str, cfg: str) -> Optional[str]:
+    """Why ``<die>/<cfg>`` cannot MOVE to another die now (None = it can): a spec configuration names a configuration of the SAME die, so it
+    cannot follow a move.  Another production of the die reads its specification from it, or its own production reads it from a configuration
+    that stays behind.  A production record that cannot be read refuses (fail closed)."""
+    from motor_ai_sim import config_archive
+    root = store.production_root()
+    die_dir = root / store._safe_slug(die)
+    if not die_dir.is_dir():
+        return None
+    for f in sorted(die_dir.glob("*/production.json")):
+        try:
+            doc = strict_doc(f.read_bytes())
+            value = stored_value(doc)
+        except (OSError, HTTPException):
+            return "the production record %s cannot be read; its specification configuration is unknown" % f.parent.name
+        if not config_archive.same_name(doc.get("die"), die) or value is None:
+            continue
+        own = config_archive.same_name(doc.get("config"), cfg)
+        if own:
+            return ("the production of '%s/%s' reads its specification from '%s', which stays in die '%s'; clear its specification "
+                    "configuration first" % (die, cfg, value, die))
+        if config_archive.same_name(value, cfg):
+            return ("the production of '%s/%s' reads its specification from '%s'; a specification configuration belongs to the same die, "
+                    "so set another one there first" % (die, doc.get("config"), cfg))
+    return None

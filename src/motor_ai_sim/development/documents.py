@@ -330,8 +330,10 @@ def _flag(value: Any) -> bool:
 
 @router.post("/{project_id}/documents")
 async def upload_document(request: Request, project_id: str):
-    """One file per request (``file``), with optional ``folder`` (kicad | fabrication | bom | 3d | docs; guessed from the name when
-    omitted), ``revision`` and ``internal``."""
+    """One file per request (``file``), with optional ``folder`` (kicad | fabrication | bom | 3d | docs | calculations; guessed from the name when
+    omitted), ``revision`` and ``internal``.  ``replaces=<document id>`` files the upload as the NEW REVISION of that document in one call: the old
+    row is archived in the same write (the file and its audit rows stay), and the new row inherits its folder, ``internal`` and
+    ``price_restricted`` unless the form says otherwise - a living document (owner 2026-11-29) shows only its current revision."""
     user, project, role, staff_flag = _context(request, project_id, edit=True)
     try:
         declared = int(request.headers.get("content-length") or 0)
@@ -350,6 +352,13 @@ async def upload_document(request: Request, project_id: str):
     folder = str(folder).strip().lower() if folder else None
     if folder and folder not in models.DOCUMENT_FOLDERS:
         raise HTTPException(status_code=422, detail="folder must be one of: " + ", ".join(models.DOCUMENT_FOLDERS))
+    replaces = str(form.get("replaces") or "").strip()
+    old_row: dict[str, Any] | None = None
+    if replaces:       # the document being replaced must be one this caller may list, and still live
+        old_row = _find(project_id, replaces, staff_flag, prices=_prices(user, project, staff_flag))
+        folder = folder or str(old_row.get("folder") or "") or None
+        if not restricted and old_row.get("price_restricted"):
+            restricted = True                 # a replacement never loosens the old row's restrictions
     try:
         revision = models.clean_document_label(form.get("revision") or "", _REVISION_MAX, "revision")
     except ValueError as exc:
@@ -375,12 +384,24 @@ async def upload_document(request: Request, project_id: str):
         if str(exc) == "empty":
             raise HTTPException(status_code=400, detail="Empty file")
         raise HTTPException(status_code=400, detail="Invalid upload")
+    internal = staff_flag and _flag(form.get("internal"))
+    if old_row is not None and old_row.get("internal") and "internal" not in form:
+        internal = True                       # inherited; only staff can see an internal row, so only staff get here
     row = models.normalize_document(file_id, _email(user), str(uploaded.filename or "unnamed"), folder=folder, revision=revision,
-                                    internal=staff_flag and _flag(form.get("internal")), price_restricted=restricted, size=size, sha256=sha256,
+                                    internal=internal, price_restricted=restricted, size=size, sha256=sha256,
                                     content_type=str(getattr(uploaded, "content_type", "") or ""))
+    replaced: dict[str, Any] = {}
+
     def add(doc: dict) -> None:
+        if replaces:
+            old = next((r for r in doc.setdefault("documents", []) if r.get("id") == replaces and not r.get("archived")), None)
+            if old is None:                                 # archived or replaced by somebody else meanwhile
+                raise HTTPException(status_code=409, detail="The document to replace is no longer current")
+            old["archived"], old["archived_at"], old["archived_by"] = True, models.now(), _email(user)
+            replaced["row"] = dict(old)
+            _queue(doc, user, "document.archive", old, {"replaced_by": row["id"]})
         doc.setdefault("documents", []).append(row)         # the row carries the restriction chosen with the upload: one write
-        _queue(doc, user, "document.upload", row)
+        _queue(doc, user, "document.upload", row, {"replaces": replaces} if replaces else None)
 
     try:
         store.mutate_json(project_id, store.DOCUMENTS_JSON, add, default={"documents": []})
@@ -388,7 +409,14 @@ async def upload_document(request: Request, project_id: str):
         # the row is the index of the file: without it the bytes are unreachable, so do not keep them
         (store.documents_file_dir(project_id) / file_id).unlink(missing_ok=True)
         raise
-    _flush(project_id)
+    if replaced:
+        try:
+            clear_cover(project_id, user, replaces, "document replaced by a new revision")
+        finally:
+            _flush(project_id)
+        _release_check(project_id, user, "its last document was replaced")
+    else:
+        _flush(project_id)
     return _public(row, True)
 
 
@@ -551,7 +579,7 @@ def _zip_names(rows: list[dict]) -> list[tuple[dict, str]]:
 @router.get("/{project_id}/documents.zip")
 def download_documents_zip(request: Request, project_id: str, revision: str | None = None):
     """One release (``revision=<label>``; ``revision=`` = the unlabelled group) or, for MOTRES staff only, every group, in one ZIP
-    (folders kicad / fabrication / bom / 3d / docs + MANIFEST.txt).  A customer-side member gets the current release only."""
+    (folders kicad / fabrication / bom / 3d / docs / calculations + MANIFEST.txt).  A customer-side member gets the current release only."""
     from motor_ai_sim.production.routes import _TempFileStreamingResponse
     user, project, _role, staff = _context(request, project_id)
     rows = _visible(store.load_documents(project_id), staff, prices=_prices(user, project, staff))

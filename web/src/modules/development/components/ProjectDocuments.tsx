@@ -21,7 +21,7 @@ import UploadRows from '../../../components/common/UploadRows';
 import { useUploadQueue } from '../../../lib/useUploadQueue';
 import { formatBytes, isCoverImage, MAX_DOCUMENT_BYTES } from '../documentsModel';
 
-const FOLDERS: DocumentFolder[] = ['kicad', 'fabrication', 'bom', '3d', 'docs'];
+const FOLDERS: DocumentFolder[] = ['kicad', 'fabrication', 'bom', '3d', 'docs', 'calculations'];
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 interface Props {

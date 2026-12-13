@@ -199,7 +199,7 @@ def test_the_stand_is_saved_as_an_other_project_with_its_checks(other_env):
     assert got["kind"] == "other" and got["completeness"] == {"answered": 4, "total": 4, "missing": []}
     assert [x["no"] for x in got["fields"]["requirements"]] == ["R1", "R4", "R13"]          # the order as typed
     msgs = {(ch["field"], ch.get("row"), ch["message"]) for ch in got["checks"]}
-    assert ("acceptance_tests", 0, "no requirement row numbered R7") in msgs
+    assert ("acceptance_tests", 0, "no requirement, safety, interface or constraint row numbered R7") in msgs
     assert ("requirements", None, "1 row(s) still open") in msgs
     assert ("open_questions", None, "1 question(s) not answered") in msgs
     assert (other_env["root"] / "stand" / "other_spec.json").exists()
@@ -219,3 +219,6 @@ def test_other_checks_name_a_number_used_twice_and_a_must_without_verification()
     assert (1, "the number r1 is used twice (also row 1)") in msgs
     with pytest.raises(ValueError, match="choices"):
         TS.normalize("other", {"requirements": [{"no": "R1", "priority": "urgent"}]})
+    proved = TS.normalize("other", {"requirements": [{"no": "R24", "parameter": "throttle"}], "safety": [{"no": "S1", "item": "E-stop"}],
+                                    "acceptance_tests": [{"no": "A6", "test": "E-stop", "requirements": "S1, R24"}]})
+    assert not [c for c in TS.checks("other", proved) if c["field"] == "acceptance_tests"]          # a safety item may be proved

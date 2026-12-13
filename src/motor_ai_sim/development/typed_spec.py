@@ -293,11 +293,13 @@ def _other_checks(v: dict) -> list[dict]:
             ids[no.casefold()] = i
         if r.get("priority") == "must" and not r.get("verification"):
             out.append({"field": "requirements", "row": i, "level": "warning", "message": "a must requirement without a verification"})
+    # a test may prove a requirement, a safety item, an interface or a constraint (A6 -> S1, R24: US · thruststand 2026-12-13)
+    provable = set(ids) | {(r.get("no") or "").strip().casefold() for t in ("safety", "interfaces", "constraints") for r in v.get(t) or []}
     for i, r in enumerate(v.get("acceptance_tests") or []):
         named = [x.strip() for x in (r.get("requirements") or "").replace(";", ",").split(",") if x.strip()]
-        stray = [x for x in named if x.casefold() not in ids]
+        stray = [x for x in named if x.casefold() not in provable]
         if stray:
-            out.append({"field": "acceptance_tests", "row": i, "level": "warning", "message": f"no requirement row numbered {', '.join(stray)}"})
+            out.append({"field": "acceptance_tests", "row": i, "level": "warning", "message": f"no requirement, safety, interface or constraint row numbered {', '.join(stray)}"})
     for table in _OPEN_TABLES:
         n = sum(1 for r in v.get(table) or [] if r.get("status") == "open")
         if n:

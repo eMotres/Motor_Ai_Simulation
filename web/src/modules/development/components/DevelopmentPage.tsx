@@ -85,6 +85,7 @@ import { shownStatus } from '../projectStage';
   import DigestSettings from '../../../components/digest/DigestSettings';
   import { PROJECT_TYPES, projectTypeOf, setProjectType, type ProjectType } from '../projectType';
   import ProjectTypeIcon from './ProjectTypeIcon';
+  import TypedSpecForm from './TypedSpecForm';
   import ControllerSpecForm from './ControllerSpecForm';
 const ProjectModel3D = lazyModel3d(watchModel3dChunk(() => import('../../../components/model3d/ProjectModel3D')));   // tab "3D model" (owner 2026-11-22): the viewer loads when the tab opens
 const ProjectCertification = lazyContract(watchContractChunk(() => import('../../../components/certification/ProjectCertification')));   // loads when the tab opens
@@ -838,7 +839,8 @@ export default function DevelopmentPage() {
     </HeaderTabs>
     {view === 'specification' && selected && isMotorProject && <ProjectStatusBar data={activity} t={tr} />}
     {view === 'specification' && isController && <ControllerSpecForm key={selected.id} projectId={selected.id} lang={lang} ct={ct} memoryScope={user?.email ? `${developmentViewScope(user.email)}.controllerStep.${selected.id}` : null} />}
-    {view === 'specification' && !isMotorProject && !isController && <Alert severity="info" data-testid="spec-follows" icon={<ProjectTypeIcon type={projectKind} size={20} />}>{ct(`specFollows.${projectKind}`)}</Alert>}
+    {view === 'specification' && projectKind === 'propeller' && <TypedSpecForm key={selected.id} projectId={selected.id} lang={lang} ct={ct} memoryScope={user?.email ? `${developmentViewScope(user.email)}.typedSpecStep.${selected.id}` : null} />}
+    {view === 'specification' && projectKind === 'other' && <Alert severity="info" data-testid="spec-follows" icon={<ProjectTypeIcon type={projectKind} size={20} />}>{ct(`specFollows.${projectKind}`)}</Alert>}
     {view === 'specification' && isMotorProject && <Box sx={{ minWidth: 0 }}>
       {!schema || !spec || !selected ? <CircularProgress size={18} /> : <SpecView key={selected.id} mode={specView.mode ?? 'wizard'} onOpenWizard={specView.openWizard} onRevealField={revealField} memoryScope={user?.email ? `${developmentViewScope(user.email)}.optional.${selected.id}` : null}
         project={selected} step={step} onStep={showCard} completeness={completeness} saving={saving} saveError={saveError}

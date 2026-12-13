@@ -91,7 +91,30 @@
     "all": "All"
   },
   "specFollows": {
-    "propeller": "The propeller specification form is being built. It will appear here.",
     "other": "The flexible specification form for this project is being built. It will appear here."
+  },
+  "typedSpec": {
+    "tipEdit": "The requirements of this project, step by step. Fields marked * are the ones the design needs; the checks under the tabs come from the last save. Save records what changed.",
+    "tipRead": "The specification of this project. Only the project owner and admins change it.",
+    "required": "Required {answered}/{total}",
+    "requiredTip": "Fields marked * answered. A missing one never blocks a save.",
+    "missing": "Missing",
+    "yes": "Yes",
+    "no": "No",
+    "default": "Default: {v}",
+    "print": "Print the specification",
+    "conflict": "Somebody saved this specification in the meantime. Your values are still in the form; reload to see the saved ones (your unsaved values are then discarded).",
+    "moveUp": "Move up",
+    "moveDown": "Move down",
+    "row": "row {n}",
+    "addHover": "Add hover point",
+    "atLeast": "At least {limit}",
+    "atMost": "At most {limit}",
+    "whole": "A whole number",
+    "rows": {
+      "added": "{n} added",
+      "removed": "{n} removed",
+      "edited": "{n} edited"
+    }
   }
 }

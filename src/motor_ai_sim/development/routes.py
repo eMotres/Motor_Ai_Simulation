@@ -879,6 +879,79 @@ async def put_controller_spec(request: Request, project_id: str):
     return _controller_authors({**doc, "fields": fields, "changed": [c["field"] for c in out["changes"]]}, user)
 
 
+def _typed_kind(project: dict) -> str:
+    """The data-file specification of a propeller / other project (``typed_spec``); 404 for every other type."""
+    from motor_ai_sim.development import project_type as PT
+    from motor_ai_sim.development import typed_spec as TS
+    kind = PT.of(project)
+    if kind not in TS.KINDS:
+        raise HTTPException(status_code=404, detail="This project has no propeller or other specification")
+    return kind
+
+
+def _typed_answer(kind: str, doc: dict, values: dict) -> dict:
+    from motor_ai_sim.development import typed_spec as TS
+    return {**doc, "kind": kind, "fields": values, "checks": TS.checks(kind, values), "completeness": TS.completeness(kind, values)}
+
+
+@router.get("/{project_id}/type-spec")
+def get_type_spec(request: Request, project_id: str):
+    """The specification of a propeller or other project (owner 2026-12-13): the answers, the schema, the cross-field checks, what
+    is answered of the required fields and the last changes (newest first)."""
+    from motor_ai_sim.development import typed_spec as TS
+    user, project, _ = _readable_project(request, project_id)
+    kind = _typed_kind(project)
+    doc = store.load_json(project_id, TS.file_name(kind), None) or TS.empty(kind)
+    path = store.path_for(project_id) / TS.history_name(kind)
+    history = []
+    if path.is_file():
+        for line in path.read_text(encoding="utf-8").splitlines()[-50:]:
+            try:
+                history.append(json.loads(line))
+            except ValueError:
+                continue
+    return _controller_authors({**_typed_answer(kind, doc, TS.stored(kind, doc.get("fields"))), "schema": TS.schema(kind),
+                                "history": history[::-1], "can_edit": access.can_edit_spec(user, project)}, user)
+
+
+@router.put("/{project_id}/type-spec")
+async def put_type_spec(request: Request, project_id: str):
+    """Save the whole ``fields`` map at ``revision`` (409 when somebody saved in between), the project owner and admins only (the
+    rule of every specification); the change is recorded field by field in the history and the audit."""
+    from motor_ai_sim.development import typed_spec as TS
+    user, project, _ = _readable_project(request, project_id)
+    kind = _typed_kind(project)
+    if not access.can_edit_spec(user, project):
+        raise HTTPException(status_code=403, detail="Only the project owner or an admin can edit the specification")
+    body = await request.json()
+    if not isinstance(body, dict) or set(body) - {"fields", "revision"}:
+        raise HTTPException(status_code=400, detail="Expected {fields, revision}")
+    try:
+        values = TS.normalize(kind, body.get("fields"))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    expected = body.get("revision")
+    out: dict = {}
+
+    def edit(doc):
+        if not doc:
+            doc.update(TS.empty(kind))
+        if not isinstance(expected, int) or isinstance(expected, bool) or expected != int(doc.get("revision") or 0):
+            raise HTTPException(status_code=409, detail={"message": "The specification changed; reload it", "revision": doc.get("revision") or 0})
+        out["changes"] = TS.changes(kind, TS.stored(kind, doc.get("fields")), values)
+        if not out["changes"]:
+            return
+        doc.update(fields=values, revision=int(doc.get("revision") or 0) + 1, updated_at=models.now(), updated_by=_email(user),
+                   schema_version=TS.schema(kind)["schema_version"])
+    doc = store.mutate_json(project_id, TS.file_name(kind), edit, default={})
+    if out["changes"]:
+        store.append_jsonl(project_id, TS.history_name(kind), {"revision": doc["revision"], "at": doc["updated_at"], "by": _email(user),
+                                                               "changes": out["changes"]})
+        store.append_audit(project_id, _email(user), "update", f"{kind}_spec", f"{kind}_spec",
+                           {"revision": doc["revision"], "fields": [c["field"] for c in out["changes"]]})
+    return _controller_authors({**_typed_answer(kind, doc, values), "changed": [c["field"] for c in out["changes"]]}, user)
+
+
 @router.get("/{project_id}/controller-sim")
 def get_controller_sim(request: Request, project_id: str):
     """The board revisions and test results of a controller project (Controller sim tab); every project member reads them."""

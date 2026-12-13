@@ -1,4 +1,4 @@
-// The data-file specification of a PROPELLER (and later an OTHER) project (owner 2026-12-13): the schema lives on the server
+// The data-file specification of a PROPELLER or an OTHER project (owner 2026-12-13): the schema lives on the server
 // (`<kind>_schema.json`, server module typed_spec.py); this module is the pure part of the form - which fields a step shows, reading
 // and writing one answer, the table rows, inches beside mm and the printable sheet.
 import { localized, parseNumber, type Lang } from './controllerSpec.ts';
@@ -101,6 +101,24 @@ export function answerText(field: TsField | TsColumn, v: unknown, lang: string, 
     case 'number': return `${v}${unit}${(field as TsField).inch ? ` (${inches(v)})` : ''}`;
     default: return String(v);
   }
+}
+
+/** What one recorded change says, line by line: "before → after" for a value; for a table the rows added, removed and, per edited
+ *  row, the cells that changed ("3 · Value: 100 → 110"). */
+export function changeLines(change: TsChange, field: TsField | undefined, lang: string, yesNo: [string, string]): string[] {
+  if (!field) return [];
+  const show = (f: TsField | TsColumn, v: unknown) => answerText(f, v, lang, yesNo) || '—';
+  if (field.kind !== 'rows') return [`${show(field, change.before)} → ${show(field, change.after)}`];
+  const before = rowsOf(change.before), after = rowsOf(change.after), cols = field.columns ?? [];
+  const out: string[] = [];
+  for (let i = 0; i < Math.max(before.length, after.length); i++) {
+    const b = before[i], a = after[i];
+    const tag = String((a ?? b)?.no ?? '') || String(i + 1);
+    if (!b) { out.push(`+ ${tag}: ${cols.map((c) => answerText(c, a[c.id], lang, yesNo)).filter(Boolean).join(' · ')}`); continue; }
+    if (!a) { out.push(`− ${tag}: ${cols.map((c) => answerText(c, b[c.id], lang, yesNo)).filter(Boolean).join(' · ')}`); continue; }
+    for (const c of cols) if (JSON.stringify(b[c.id] ?? null) !== JSON.stringify(a[c.id] ?? null)) out.push(`${tag} · ${localized(c.label, lang)}: ${show(c, b[c.id])} → ${show(c, a[c.id])}`);
+  }
+  return out;
 }
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string));

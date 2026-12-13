@@ -19,7 +19,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Callable
 
-KINDS = ("propeller",)                  # "other" joins with its schema (PR 3)
+KINDS = ("propeller", "other")
 _TEXT_MAX = {"text": 200, "longtext": 4000}
 _LIST_MAX = 30
 _ROWS_MAX = 100
@@ -275,4 +275,39 @@ def _propeller_checks(v: dict) -> list[dict]:
     return out
 
 
-CHECKS: dict[str, Callable[[dict], list[dict]]] = {"propeller": _propeller_checks}
+# ── other (the flexible specification; worked example: our thrust stand, US · thruststand) ──────────────────────────────────────
+
+_OPEN_TABLES = ("requirements", "interfaces", "constraints", "safety", "acceptance_tests")
+
+
+def _other_checks(v: dict) -> list[dict]:
+    out: list[dict] = []
+    ids: dict[str, int] = {}
+    for i, r in enumerate(v.get("requirements") or []):
+        no = (r.get("no") or "").strip()
+        if not no:
+            continue
+        if no.casefold() in ids:
+            out.append({"field": "requirements", "row": i, "level": "warning", "message": f"the number {no} is used twice (also row {ids[no.casefold()] + 1})"})
+        else:
+            ids[no.casefold()] = i
+        if r.get("priority") == "must" and not r.get("verification"):
+            out.append({"field": "requirements", "row": i, "level": "warning", "message": "a must requirement without a verification"})
+    # a test may prove a requirement, a safety item, an interface or a constraint (A6 -> S1, R24: US · thruststand 2026-12-13)
+    provable = set(ids) | {(r.get("no") or "").strip().casefold() for t in ("safety", "interfaces", "constraints") for r in v.get(t) or []}
+    for i, r in enumerate(v.get("acceptance_tests") or []):
+        named = [x.strip() for x in (r.get("requirements") or "").replace(";", ",").split(",") if x.strip()]
+        stray = [x for x in named if x.casefold() not in provable]
+        if stray:
+            out.append({"field": "acceptance_tests", "row": i, "level": "warning", "message": f"no requirement, safety, interface or constraint row numbered {', '.join(stray)}"})
+    for table in _OPEN_TABLES:
+        n = sum(1 for r in v.get(table) or [] if r.get("status") == "open")
+        if n:
+            out.append({"field": table, "level": "info", "open": n, "message": f"{n} row(s) still open"})
+    q = sum(1 for r in v.get("open_questions") or [] if r.get("state") != "answered")
+    if q:
+        out.append({"field": "open_questions", "level": "info", "open": q, "message": f"{q} question(s) not answered"})
+    return out
+
+
+CHECKS: dict[str, Callable[[dict], list[dict]]] = {"propeller": _propeller_checks, "other": _other_checks}

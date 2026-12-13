@@ -40,12 +40,11 @@ test('four groups in the fixed order, and the type filter shows one type or all'
   assert.deepEqual(filterByType(rows, 'motor').map((p) => p.id), ['m1']);
 });
 
-test('every type has its label and its group heading, Other its placeholder in EN and zh-CN', async () => {
+test('every type has its label and its group heading in EN and zh-CN', async () => {
   const { readFileSync } = await import('node:fs');
   for (const lang of ['en', 'zh-CN']) {
     const d = JSON.parse(readFileSync(new URL(`../../../locales/${lang}/controllerProject.json`, import.meta.url), 'utf8'));
     for (const t of PROJECT_TYPES) { assert.ok(d.type[t], `${lang} type.${t}`); assert.ok(d.group[t], `${lang} group.${t}`); }
-    assert.ok(d.specFollows.other, `${lang} specFollows.other`);
     assert.ok(d.filter.all);
   }
 });

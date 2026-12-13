@@ -90,9 +90,6 @@
   "filter": {
     "all": "All"
   },
-  "specFollows": {
-    "other": "The flexible specification form for this project is being built. It will appear here."
-  },
   "typedSpec": {
     "tipEdit": "The requirements of this project, step by step. Fields marked * are the ones the design needs; the checks under the tabs come from the last save. Save records what changed.",
     "tipRead": "The specification of this project. Only the project owner and admins change it.",
@@ -115,6 +112,8 @@
       "added": "{n} added",
       "removed": "{n} removed",
       "edited": "{n} edited"
-    }
+    },
+    "showChanges": "Show",
+    "hideChanges": "Hide"
   }
 }

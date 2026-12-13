@@ -154,3 +154,68 @@ def test_changes_name_the_rows_added_removed_and_edited():
     b = [{"name": "hover", "thrust_N": 6.0}, {"name": "cruise", "thrust_N": 3.0}]
     ch = TS.changes("propeller", {"design_points": a}, {"design_points": b})
     assert ch == [{"field": "design_points", "before": a, "after": b, "rows": {"added": 1, "removed": 0, "edited": 1}}]
+
+
+# ── Other: the flexible specification (worked example: our thrust stand) ───────────────────────────────────────────────────────
+
+STAND = {"title": "Propeller thrust / torque / electrical power test stand, 25 kgf", "deliverable_type": "rig",
+         "purpose": "Measure static thrust, shaft torque, speed and electrical power of a motor + propeller + controller at the same time.",
+         "requirements": [
+             {"no": "R1", "group": "Mechanics", "parameter": "Thrust range", "value": "0 … 245", "unit": "N", "priority": "must", "verification": "test", "status": "decided"},
+             {"no": "R4", "group": "Mechanics", "parameter": "Motor mount", "value": "3 × M3 on bolt circle 20", "unit": "mm", "priority": "must", "verification": "inspection", "status": "open"},
+             {"no": "R13", "group": "Electrical", "parameter": "Further ranges", "value": "400 / 800 V", "priority": "should", "verification": "calc_test"}],
+         "interfaces": [{"no": "I7", "kind": "mechanical", "interface": "Motor", "detail": "adapter plate"}],
+         "acceptance_tests": [{"no": "A1", "test": "Thrust calibration with weights", "pass": "error within the cell class (OPEN)", "requirements": "R1, R7", "status": "open"}],
+         "open_questions": [{"no": "Q1", "question": "Bolt circle of CIANO14 40", "who": "owner", "state": "open"}],
+         "documents": [{"name": "Production pack R09 + M1", "ref": "project pack, 2026-12-13"}]}
+
+
+@pytest.fixture
+def other_env(env):
+    assert env["c"].post("/api/projects", headers=H, json={"id": "stand", "title": "Stand", "customer_org": "MOTRES", "project_type": "other"}).status_code == 200
+    return env
+
+
+def test_the_other_schema_is_bilingual_and_has_the_tables_of_the_brief():
+    s = TS.schema("other")
+    assert [sec["id"] for sec in s["sections"]] == ["header", "requirements", "interfaces", "constraints", "safety", "acceptance", "questions", "documents"]
+    f = TS.fields("other")
+    assert [c["id"] for c in f["requirements"]["columns"]] == ["no", "group", "parameter", "value", "unit", "tolerance", "priority", "verification", "source", "note", "status"]
+    assert {o["value"] for o in next(c for c in f["requirements"]["columns"] if c["id"] == "priority")["options"]} == {"must", "should", "nice"}
+    assert {fid for fid, x in f.items() if x.get("required")} == {"title", "deliverable_type", "purpose", "requirements"}
+    for sec in s["sections"]:
+        assert sec["title"]["zh-CN"]
+        for x in sec["fields"]:
+            assert x["label"]["zh-CN"] and all(c["label"]["zh-CN"] for c in x.get("columns") or [])
+            assert all(o["label"]["zh-CN"] for c in x.get("columns") or [] for o in c.get("options") or [])
+    assert not any("price" in json.dumps(x).lower() and "no prices" not in json.dumps(x).lower() for x in f.values())
+
+
+def test_the_stand_is_saved_as_an_other_project_with_its_checks(other_env):
+    c = other_env["c"]
+    r = c.put("/api/projects/stand/type-spec", headers=H, json={"fields": STAND, "revision": 0})
+    assert r.status_code == 200, r.text
+    got = r.json()
+    assert got["kind"] == "other" and got["completeness"] == {"answered": 4, "total": 4, "missing": []}
+    assert [x["no"] for x in got["fields"]["requirements"]] == ["R1", "R4", "R13"]          # the order as typed
+    msgs = {(ch["field"], ch.get("row"), ch["message"]) for ch in got["checks"]}
+    assert ("acceptance_tests", 0, "no requirement row numbered R7") in msgs
+    assert ("requirements", None, "1 row(s) still open") in msgs
+    assert ("open_questions", None, "1 question(s) not answered") in msgs
+    assert (other_env["root"] / "stand" / "other_spec.json").exists()
+    assert not (other_env["root"] / "stand" / "propeller_spec.json").exists()
+    # reorder two rows: one change, the rows named as edited
+    moved = {**STAND, "requirements": [STAND["requirements"][1], STAND["requirements"][0], STAND["requirements"][2]]}
+    r = c.put("/api/projects/stand/type-spec", headers=H, json={"fields": moved, "revision": 1})
+    assert r.status_code == 200 and r.json()["changed"] == ["requirements"]
+    hist = c.get("/api/projects/stand/type-spec", headers=H).json()["history"]
+    assert hist[0]["changes"][0]["rows"] == {"added": 0, "removed": 0, "edited": 2}
+
+
+def test_other_checks_name_a_number_used_twice_and_a_must_without_verification():
+    v = TS.normalize("other", {"requirements": [{"no": "R1", "parameter": "a", "priority": "must"}, {"no": "r1", "parameter": "b", "verification": "test"}]})
+    msgs = [(c["row"], c["message"]) for c in TS.checks("other", v) if "row" in c]
+    assert (0, "a must requirement without a verification") in msgs
+    assert (1, "the number r1 is used twice (also row 1)") in msgs
+    with pytest.raises(ValueError, match="choices"):
+        TS.normalize("other", {"requirements": [{"no": "R1", "priority": "urgent"}]})

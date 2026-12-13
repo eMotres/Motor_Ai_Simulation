@@ -57,3 +57,13 @@ test('the printed sheet lists the answered fields with tables and escapes every 
   assert.match(html, /<title>P &lt;1&gt;<\/title>/);
   assert.ok(!html.includes('2. Geometry limits'));                 // a step with no answer is left out
 });
+
+test('a recorded change reads as before -> after, and a table change names the added row and the edited cells', async () => {
+  const { changeLines } = await import('../typedSpec.ts');
+  const other = JSON.parse(readFileSync(new URL('../../../../../src/motor_ai_sim/development/other_schema.json', import.meta.url), 'utf8'));
+  const req = other.sections.flatMap((s) => s.fields).find((f) => f.id === 'requirements');
+  const before = [{ no: 'R1', parameter: 'Thrust range', value: '0 … 245', priority: 'must' }];
+  const after = [{ no: 'R1', parameter: 'Thrust range', value: '0 … 300', priority: 'must' }, { no: 'R2', parameter: 'Torque range', value: '0 … 20' }];
+  assert.deepEqual(changeLines({ field: 'requirements', before, after }, req, 'en', ['Yes', 'No']), ['R1 · Value or range: 0 … 245 → 0 … 300', '+ R2: R2 · Torque range · 0 … 20']);
+  assert.deepEqual(changeLines({ field: 'ducted', before: null, after: true }, field('ducted'), 'en', ['Yes', 'No']), ['— → Yes']);
+});

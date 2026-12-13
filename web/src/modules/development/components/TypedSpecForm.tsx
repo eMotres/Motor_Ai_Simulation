@@ -1,4 +1,5 @@
-// The specification of a PROPELLER project (owner 2026-12-13; fields from US · propeller), drawn from the server's data-file schema
+// The specification of a PROPELLER project (owner 2026-12-13; fields from US · propeller) or an OTHER project (the flexible one:
+// requirement, interface, acceptance-test and open-question tables; worked example our thrust stand), drawn from the server's data-file schema
 // (typed_spec.py): one tab per step, typed inputs with the schema's hard limits, tables whose rows are added, removed and reordered,
 // the server's cross-field checks beside the step they concern, inches beside mm, a printable sheet and the change history.  The
 // project owner and admins edit (`can_edit`), every other member reads.  No assistant, no submit flow: an internal form.
@@ -12,7 +13,7 @@ import PrintOutlinedIcon from '@mui/icons-material/PrintOutlined';
 import HelpTip from '../../../components/common/HelpTip';
 import { readView, writeView } from '../../../lib/viewMemory';
 import {
-  addRow, checksFor, inches, localized, moveRow, outOfRange, parseNumber, printHtml, removeRow, rowsOf, shown, typedSpecApi, withValue,
+  addRow, changeLines, checksFor, inches, localized, moveRow, outOfRange, parseNumber, printHtml, removeRow, rowsOf, shown, typedSpecApi, withValue,
   type TsCheck, type TsColumn, type TsField, type TsSpec, type TsValues,
 } from '../typedSpec';
 
@@ -28,6 +29,7 @@ export default function TypedSpecForm({ projectId, lang, ct, memoryScope }: Prop
   const [error, setError] = useState('');
   const [conflict, setConflict] = useState(false);
   const [step, setStep] = useState(0);
+  const [openRev, setOpenRev] = useState<number | null>(null);   // the history entry whose changes are shown in full
   const edits = useRef(0);                               // an edit typed while a save is in flight is not lost
 
   useEffect(() => {
@@ -79,7 +81,8 @@ export default function TypedSpecForm({ projectId, lang, ct, memoryScope }: Prop
     w.focus();
     w.print();
   };
-  const labelOf = (id: string) => { const f = schema.sections.flatMap((s) => s.fields).find((x) => x.id === id); return f ? localized(f.label, lang) : id; };
+  const fieldOf = (id: string) => schema.sections.flatMap((s) => s.fields).find((x) => x.id === id);
+  const labelOf = (id: string) => { const f = fieldOf(id); return f ? localized(f.label, lang) : id; };
   const stepChecks = section.fields.flatMap((f) => spec.checks.filter((c) => c.field === f.id));
   const missing = new Set(spec.completeness.missing);
 
@@ -115,8 +118,15 @@ export default function TypedSpecForm({ projectId, lang, ct, memoryScope }: Prop
     {spec.history.length > 0 && <Paper variant="outlined" sx={{ p: 1.5, mt: 1.5 }} data-testid="typed-spec-history">
       <Typography sx={{ fontSize: 13, fontWeight: 700, mb: 0.5 }}>{ct('spec.history')}</Typography>
       {spec.history.slice(0, 20).map((h) => <Box key={h.revision} sx={{ py: 0.4, borderBottom: '1px solid var(--line-soft)' }}>
-        <Typography sx={{ fontSize: 12 }}>{ct('spec.revision', { n: h.revision })} · {new Date(h.at).toLocaleString()} · {h.by}</Typography>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+          <Typography sx={{ fontSize: 12, flex: 1 }}>{ct('spec.revision', { n: h.revision })} · {new Date(h.at).toLocaleString()} · {h.by}</Typography>
+          <Button size="small" data-testid={`typed-spec-history-${h.revision}`} onClick={() => setOpenRev(openRev === h.revision ? null : h.revision)}>{ct(openRev === h.revision ? 'typedSpec.hideChanges' : 'typedSpec.showChanges')}</Button>
+        </Box>
         <Typography sx={{ fontSize: 12, color: 'var(--text-2)' }}>{h.changes.map((c) => labelOf(c.field) + (c.rows ? ` (${rowsText(c.rows, ct)})` : '')).join('; ')}</Typography>
+        {openRev === h.revision && <Box sx={{ pl: 1.5, py: 0.5 }}>{h.changes.map((c) => <Box key={c.field} sx={{ mb: 0.5 }}>
+          <Typography sx={{ fontSize: 12, fontWeight: 700 }}>{labelOf(c.field)}</Typography>
+          {changeLines(c, fieldOf(c.field), lang, yesNo).map((line, i) => <Typography key={i} sx={{ fontSize: 12, fontFamily: 'monospace', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{line}</Typography>)}
+        </Box>)}</Box>}
       </Box>)}
     </Paper>}
   </Box>;

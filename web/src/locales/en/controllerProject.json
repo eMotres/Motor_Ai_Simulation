@@ -3,12 +3,14 @@
     "label": "Project type",
     "motor": "Motor",
     "controller": "Controller",
-    "createTip": "Motor: the motor specification and Motors & results. Controller: the controller specification, for internal controller work. Only an admin changes the type later.",
+    "createTip": "Motor: the motor specification and Motors & results. Controller: the controller specification. Propeller: the propeller specification. Other: a flexible specification for a rig, fixture, board, tool or service. Every type but Motor is internal for now. Only an admin changes the type later.",
     "switchTip": "Switches the specification form and the results tab of this project. The data of the other form is kept.",
     "confirmTitle": "Make this a {type} project?",
     "confirmBody": "The project shows the specification form and the results tab of this type. Nothing stored is deleted; switching back shows the earlier form again.",
     "confirm": "Change type",
-    "cancel": "Cancel"
+    "cancel": "Cancel",
+    "propeller": "Propeller",
+    "other": "Other"
   },
   "spec": {
     "tipEdit": "The requirements to this controller. Every number has its requirement and its source; the model and measured results are entered in the Controller sim tab. Save records what changed.",
@@ -37,7 +39,9 @@
   },
   "group": {
     "motor": "Motors",
-    "controller": "Controllers"
+    "controller": "Controllers",
+    "propeller": "Propellers",
+    "other": "Other"
   },
   "col": {
     "state": "State"
@@ -82,5 +86,12 @@
       "pass": "Pass",
       "fail": "Fail"
     }
+  },
+  "filter": {
+    "all": "All"
+  },
+  "specFollows": {
+    "propeller": "The propeller specification form is being built. It will appear here.",
+    "other": "The flexible specification form for this project is being built. It will appear here."
   }
 }

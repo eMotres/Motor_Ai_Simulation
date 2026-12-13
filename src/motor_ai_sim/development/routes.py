@@ -560,7 +560,7 @@ def create_project_for(user: dict, body: dict, *, audit_details: dict | None = N
     ``spec_order.create_order``): the stored project record.  Raises ``HTTPException`` (428 agreement, 429 limit, 422, 409)."""
     staff = access.is_engineer(user)
     from motor_ai_sim.development import project_type as PT
-    try:  # the project type: staff choose it here (a customer's project is a motor project; controllers are internal)
+    try:  # the project type: staff choose it here (a customer's project is a motor project; the other types are internal)
         kind = PT.parse(body.get(PT.KEY)) if staff and not auto_named else None
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
@@ -608,7 +608,7 @@ def create_project_for(user: dict, body: dict, *, audit_details: dict | None = N
     # the audit row is what the owner's daily report lists ("project created by the customer")
     store.append_audit(project_id, _email(user), "create", "project", project_id,
                        ({} if staff else {"self_service": True}) | dict(audit_details or {})
-                       | ({PT.KEY: PT.CONTROLLER} if PT.of(project) == PT.CONTROLLER else {}))
+                       | ({} if PT.is_motor(project) else {PT.KEY: PT.of(project)}))
     _notify_staff("New customer project", project_id, user)
     from motor_ai_sim.development import owner_decision_mail      # the owner's own decision mail (owner 2026-12-10); never raises
     owner_decision_mail.project_created(user, project_id, project)

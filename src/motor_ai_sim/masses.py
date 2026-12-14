@@ -364,6 +364,7 @@ _AREA_KEYS = (
     "num_wires_per_slot", "motor_length", "air_gap",
     "magnet_height", "magnet_fill_up", "magnet_fill_down", "magnet_fill_radius",
     "magnet_flat", "magnet_pocket_clearance", "magnet_width", "magnet_chamfer", "pocket_corner_r",
+    "pocket_follows_chamfer",
     "magnet_up_gap", "magnet_down_height", "magnet_lamination_tan",
     "rotor_house_height", "rotor_hole", "rotor_fill_r", "shaft_height",
     # The retaining ring's own section, and it also moves the mechanical gap —

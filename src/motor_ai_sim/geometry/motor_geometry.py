@@ -293,6 +293,20 @@ def _read_pocket_corner_r(g: Optional[Dict[str, Any]]) -> Optional[float]:
     return v if (math.isfinite(v) and v >= 0.0) else None
 
 
+def _read_pocket_follows_chamfer(g: Optional[Dict[str, Any]]) -> float:
+    # = cadquery_geometry._rect_pocket_follows: 1.0 = the block magnet's pocket follows its chamfered outline (owner 2026-12-14:
+    # "the rotor must repeat the magnet's shape"), 0.0 = off; read like magnet_flat (absent / None / '' / 0 / unusable = off, True
+    # or any other number = on), stored as the number 1.0.  Read only when magnet_width is on.
+    raw = g.get("pocket_follows_chamfer") if g else None
+    if raw is None or raw == "" or isinstance(raw, bool):
+        return 1.0 if raw else 0.0
+    try:
+        f = float(raw)
+    except (TypeError, ValueError):
+        return 0.0
+    return 1.0 if (f == f and f != 0.0) else 0.0
+
+
 def _read_sleeve_thickness(g: Optional[Dict[str, Any]]) -> float:
     # = cadquery_geometry._sleeve_thickness: absent / None / '' / <= 0 / non-finite / unusable = 0.0
     try:
@@ -364,6 +378,9 @@ OPTIONAL_KEYS = (
     OptionalKey("magnet_chamfer", "die", 0.0, _read_magnet_chamfer,
                 reset_on_whole_load=True, reset_on_whole_preset=True, reset_on_whole_builder=True, canonicalise_off=True),
     OptionalKey("pocket_corner_r", "die", None, _read_pocket_corner_r,
+                reset_on_whole_load=True, reset_on_whole_preset=True, reset_on_whole_builder=True, canonicalise_off=True),
+    # the block pocket that follows the magnet's chamfers (owner 2026-12-14, TASK_rect_pocket_follows_chamfer.md): a NEW key, off = absent
+    OptionalKey("pocket_follows_chamfer", "die", 0.0, _read_pocket_follows_chamfer,
                 reset_on_whole_load=True, reset_on_whole_preset=True, reset_on_whole_builder=True, canonicalise_off=True),
 )
 

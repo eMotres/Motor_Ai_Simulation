@@ -400,6 +400,14 @@ SCHEMA_FALLBACK: Dict[str, dict] = {
             "45° chamfer on the four long edges of the block magnet (magnet_width > 0), mm; typical 0.5-1.0. "
             "0 / blank = sharp"),
     },
+    "pocket_follows_chamfer": {
+        "label": "Block pocket follows the chamfer", "unit": "", "type": "float",
+        "min": 0.0, "max": 1.0, "step": 1.0, "group": "rotor", "unset_ok": True,
+        "description": (
+            "1 = the block magnet's rotor pocket is the magnet's own chamfered outline offset by magnet_pocket_clearance "
+            "(0 = line-to-line, no air at the chamfers); pocket_corner_r is then not used. 0 / blank = the sharp block "
+            "pocket with rounded corners"),
+    },
     "pocket_corner_r": {
         "label": "Block pocket corner radius", "unit": "mm", "type": "float",
         "min": 0.0, "max": 5.0, "step": 0.05, "group": "rotor", "unset_ok": True,

@@ -894,14 +894,28 @@ def _rect_magnet_poly(pts, p: Dict):
     return _chamfer_quad_poly([pts[0], pts[2], pts[3], pts[5]], _magnet_rect(p)[1])
 
 
+def _rect_pocket_follows(p: Dict) -> bool:
+    """``geometry.pocket_follows_chamfer`` on (owner 2026-12-14: "the magnet and the rotor without a gap, the rotor must repeat the
+    magnet's shape"): the block pocket is the CHAMFERED block offset by the clearance, not the sharp block with rounded corners."""
+    from motor_ai_sim.geometry.motor_geometry import optional_value
+    return optional_value("pocket_follows_chamfer", p) > 0.0
+
+
 def _rect_pocket_poly(pts, p: Dict, scale_mm: float):
     """The rotor pocket of the rectangular magnet: the SHARP block (not the chamfered one) offset outward by
     ``magnet_pocket_clearance``, its four corners rounded with ``pocket_corner_r`` (the stamping tool's radius).  The air
     between the magnet's chamfer and the rounded corner, and the clearance ring, are pocket air.  The arc nodes keep the
-    builder's min-chord floor (diameter / 2000) so the weld cannot merge them."""
+    builder's min-chord floor (diameter / 2000) so the weld cannot merge them.
+
+    With ``pocket_follows_chamfer`` on, the pocket is the magnet's own chamfered outline offset by the clearance (mitre: the
+    gap is the clearance on every face, chamfers included; clearance 0 = the magnet outline itself, no air at all) and
+    ``pocket_corner_r`` is not used: a radius on its obtuse corners would cut into a line-to-line magnet."""
     from shapely.geometry import Polygon as _SP
     q = [pts[0], pts[2], pts[3], pts[5]]
     clr = _pocket_clearance(p)
+    if _rect_pocket_follows(p):
+        mp = _chamfer_quad_poly(q, _magnet_rect(p)[1])
+        return mp.buffer(clr, join_style=2) if clr > 0.0 else mp
     if clr > 0.0:
         q = [(float(x), float(y)) for x, y in list(_SP(q).buffer(clr, join_style=2).exterior.coords)[:-1]]
     r = _magnet_rect(p)[2]
@@ -2446,7 +2460,8 @@ class CadQueryMotor:
             updated.pop('wire_omit', None)
         if 'k_end_by_turns' not in mapped_params:
             updated.pop('k_end_by_turns', None)
-        for _k in ('magnet_flat', 'magnet_pocket_clearance', 'magnet_width', 'magnet_chamfer', 'pocket_corner_r'):
+        for _k in ('magnet_flat', 'magnet_pocket_clearance', 'magnet_width', 'magnet_chamfer', 'pocket_corner_r',
+                   'pocket_follows_chamfer'):
             if _k not in mapped_params:
                 updated.pop(_k, None)
         self.parameters = updated

@@ -200,9 +200,10 @@ def _machine_geometry(die: str, config: str) -> Optional[Dict[str, Any]]:
     try:
         from motor_ai_sim.routes.family import _die_file, _load_yaml, config_doc
         geo = dict((_load_yaml(_die_file(die), "die").get("geometry")) or {})
-        ov = (config_doc(die, config) or {}).get("geometry_overrides") or {}
-        geo.update({k: v for k, v in ov.items() if v is not None})
-        return geo
+        from motor_ai_sim.geometry.motor_geometry import merge_machine
+        # the ONE merge of a die and its overrides (a null of a key stored ABSENT when off turns it off)
+        return merge_machine(geo, (config_doc(die, config) or {}).get("geometry_overrides") or {},
+                             whole=False, keep_none=False, reset=None)
     except Exception:                                   # noqa: BLE001 - unreadable = unknown, never "the same"
         return None
 

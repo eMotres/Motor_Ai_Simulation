@@ -218,7 +218,8 @@ def test_mechanics_places_the_block_in_its_pocket():
 
 def test_the_rib_root_fillet_is_not_applied_to_the_block_pocket():
     from motor_ai_sim.geometry_validation import validate_parameter_values
-    fields = {b["field"] for b in validate_parameter_values({**G, **RECT, "magnet_pocket_clearance": 0, "rotor_rib_root_fillet_r": 1.0})}
+    blk = {**RECT, "magnet_pocket_clearance": 0}
+    fields = {b["field"] for b in validate_parameter_values({**G, **blk, "rotor_rib_root_fillet_r": 1.0})}
     assert {"rotor_rib_root_fillet_r", "magnet_width"} <= fields
-    plain, fil = _built(**RECT, magnet_pocket_clearance=0), _built(**RECT, magnet_pocket_clearance=0, rotor_rib_root_fillet_r=1.0)
+    plain, fil = _built(**blk), _built(**blk, rotor_rib_root_fillet_r=1.0)
     assert _plain(plain["rotor"]).equals(_plain(fil["rotor"]))

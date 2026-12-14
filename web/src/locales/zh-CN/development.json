@@ -626,6 +626,7 @@
   "writeMessage": "编写项目消息",
   "send": "发送",
   "noEmail": "消息保存在项目中；暂未启用电子邮件发送。",
+  "threadMoved": "本项目的讨论已迁移。",
   "invite": "邀请成员",
   "email": "帐户电子邮件",
   "seesPrices": "可查看价格",

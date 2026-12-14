@@ -18,7 +18,10 @@ import json
 from typing import Any, Dict, Mapping, Optional
 
 #: the motor's, not the sheet's (owner rule 2026-11-17): magnet fill, magnet segmentation, the liner
-MOTOR_KEYS = frozenset({"magnet_fill_down", "magnet_fill_up", "magnet_fill_radius", "magnet_lamination", "sleeve_thickness"})
+MOTOR_KEYS = frozenset({"magnet_fill_down", "magnet_fill_up", "magnet_fill_radius", "magnet_lamination", "sleeve_thickness",
+                        # the block magnet's chamfer: the pocket is the sharp block with its own corner radius, so the chamfer
+                        # never moves the lamination (magnet_width and pocket_corner_r do: sheet keys)
+                        "magnet_chamfer"})
 #: computed from the inputs (cadquery_geometry / derived_geometry): compared through their inputs
 DERIVED_KEYS = frozenset({"stator_outer_radius", "stator_inner_radius", "num_slots", "num_poles", "angle_slot", "angle_pole",
                           "slot_pitch", "pole_pitch", "rotor_outer_radius", "rotor_inner_radius", "slot_width"})

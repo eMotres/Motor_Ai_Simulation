@@ -31,6 +31,8 @@ export interface Production {
   open_remarks?: number;
   /** the PRODUCT revision of the motor (Rev A, Rev B ...; the level above this production's own revisions); absent when none */
   product_revision?: { rev: string; label?: string; lineage?: string; latest?: boolean; frozen?: boolean } | null;
+  /** the configuration of the same die the specification shows ("current"); absent = the as-built `config` of the URL */
+  spec_config?: string | null;
   share_costs_with_oem?: boolean;
   /** 'legacy': the engineer role still implies the orders and prices right; 'explicit': only the owner, the admins and the members holding it */
   order_rights?: 'legacy' | 'explicit';

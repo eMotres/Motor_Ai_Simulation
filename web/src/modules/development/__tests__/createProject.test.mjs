@@ -33,4 +33,6 @@ test('staff may create a controller project; a motor project posts what it poste
   assert.deepEqual(createPayload(true, { title: 'A', org: 'Acme', id: '', type: 'controller' }), { title: 'A', customer_org: 'Acme', project_type: 'controller' });
   assert.deepEqual(createPayload(true, { title: 'A', org: 'Acme', id: '', type: 'motor' }), { title: 'A', customer_org: 'Acme' });
   assert.deepEqual(createPayload(false, { title: 'A', org: 'Acme', id: '', type: 'controller' }), { customer_org: 'Acme' });
+  assert.deepEqual(createPayload(true, { title: 'S', org: 'Us', id: '', type: 'other' }), { title: 'S', customer_org: 'Us', project_type: 'other' });
+  assert.deepEqual(createPayload(false, { title: 'S', org: 'Us', id: '', type: 'propeller' }), { customer_org: 'Us' });
 });

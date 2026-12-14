@@ -105,3 +105,68 @@ def test_the_type_helpers():
     rec = {"project_type": "controller"}
     PT.apply(rec, "motor")
     assert rec == {}
+
+
+# ── Propeller and Other (owner 2026-12-13) ─────────────────────────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("kind", ["propeller", "other"])
+def test_staff_create_a_propeller_or_other_project(env, kind):
+    r = env["client"].post("/api/projects", headers=H, json={"id": kind[:3], "title": "T", "customer_org": "Org", "project_type": kind})
+    assert r.status_code == 200, r.text
+    assert r.json()["project_type"] == kind
+    assert store.get_project(kind[:3])["project_type"] == kind
+    assert [r["details"] for r in _audit(env, kind[:3]) if r["action"] == "create"] == [{"project_type": kind}]
+
+
+@pytest.mark.parametrize("kind", ["propeller", "other"])
+def test_a_customer_cannot_create_a_propeller_or_other_project(env, monkeypatch, kind):
+    from motor_ai_sim.development import routes as R
+    monkeypatch.setattr(R, "_require_data_agreement", lambda user: None)
+    monkeypatch.setattr(R.platform_agreement, "require_accepted", lambda user: None)
+    env["who"].update(email="customer@example.test", role="user")
+    r = env["client"].post("/api/projects", headers=H, json={"title": "T", "customer_org": "O", "project_type": kind})
+    assert r.status_code == 200, r.text
+    assert "project_type" not in store.get_project(r.json()["id"])
+
+
+def test_an_admin_moves_a_project_through_every_type_and_back(env):
+    c = env["client"]
+    assert c.post("/api/projects", headers=H, json={"id": "p", "title": "T", "customer_org": "O"}).status_code == 200
+    before = store.get_project("p")
+    assert c.patch("/api/projects/p", headers=H, json={"project_type": "propeller"}).status_code == 403   # an engineer
+    env["who"].update(email="admin@example.test", role="admin")
+    path = ["propeller", "other", "controller", "motor"]
+    for kind in path:
+        r = c.patch("/api/projects/p", headers=H, json={"project_type": kind})
+        assert r.status_code == 200, r.text
+        assert r.json().get("project_type", "motor") == kind
+    after = store.get_project("p")
+    assert {k: v for k, v in after.items() if k != "updated_at"} == {k: v for k, v in before.items() if k != "updated_at"}
+    rows = [r["details"]["project_type"] for r in _audit(env, "p") if r["action"] == "update"]
+    assert rows == [{"from": a, "to": b} for a, b in zip(["motor"] + path[:-1], path)]
+
+
+def test_the_new_type_helpers():
+    assert PT.TYPES == ("motor", "controller", "propeller", "other")
+    for kind in ("propeller", "other"):
+        assert PT.of({"project_type": kind}) == kind and not PT.is_motor({"project_type": kind})
+        assert PT.parse(kind.upper()) == kind
+        rec = {}
+        PT.apply(rec, kind)
+        assert rec == {"project_type": kind}
+    assert PT.of({"project_type": "pump"}) == "motor" and PT.is_motor({}) and PT.is_motor({"project_type": "pump"})
+
+
+@pytest.mark.parametrize("kind", ["controller", "propeller", "other"])
+def test_a_project_that_is_not_a_motor_has_no_assistant_no_contract_and_no_order_tools(env, kind):
+    from motor_ai_sim.development import project_contract, spec_assistant, spec_order
+    owner = {"email": "eng@example.test", "role": "engineer"}
+    assert env["client"].post("/api/projects", headers=H, json={"id": "q", "title": "T", "customer_org": "O", "project_type": kind}).status_code == 200
+    project = store.get_project("q")
+    assert spec_assistant.may_use(owner, project) is False
+    assert project_contract.may_read(owner, project) is False
+    with pytest.raises(spec_order.OrderError):
+        spec_order._own_project(owner, "q")
+    motor = dict(project)
+    motor.pop("project_type")
+    assert spec_assistant.may_use(owner, motor) is True

@@ -112,29 +112,45 @@ def machine_scope(die: Optional[str], config: Optional[str], cfg_doc: Optional[M
 
 
 # ── which machine (for its cad_overrides / coil_overrides) ─────────────────────────────────────────────────────────────────
-def context_machine() -> Dict[str, str]:
-    """``{"die", "config"}`` the caller's solve is for: an enclosing :func:`machine_scope`, else the job's registered machine,
-    else the workspace's loaded context, else the ``.family_context.json`` next to the config file this process reads (an
-    optimizer eval subprocess has no workspace, only ``MOTOR_AI_SIM_CONFIG``).  ``{}`` when nothing names one."""
+#: ``(machine, source)`` a solve pool child inherits from its parent (``solve_pool.capture_context``): the child has no job registry or workspace file of
+#: the parent's, so the parent's RESOLVED machine and its trust ride along and are read first (review of #1149, R2.2)
+_carried: "contextvars.ContextVar[Optional[Any]]" = contextvars.ContextVar("coil_build_carried", default=None)
+
+
+def carry() -> Dict[str, Any]:
+    """What ``solve_pool.capture_context`` hands a child: the resolved machine and its source (the scope, with its blocks, travels as its own variable)."""
+    machine, source = context_with_source()
+    return {"machine": dict(machine), "source": source}
+
+
+def context_with_source() -> Tuple[Dict[str, str], str]:
+    """``(machine, source)`` the caller's solve is for.  ``source``: ``"scope"`` (an enclosing :func:`machine_scope`: the caller NAMED it),
+    ``"job"`` (a registered job whose request named the machine), ``"job_context"`` (a registered job whose target was only copied from the
+    workspace's loaded context at registration), ``"workspace"`` (the loaded context read now).  A job registered with NO machine answers
+    ``{}`` and never adopts a workspace loaded later (review of #1149); outside a job the workspace's ``.family_context.json`` (next to the
+    config file this process reads) answers.  ``{}`` when nothing names one."""
     scoped = _scope.get()
     if scoped is not None:
-        return {k: scoped[k] for k in ("die", "config") if k in scoped}
+        return {k: scoped[k] for k in ("die", "config") if k in scoped}, "scope"
+    carried = _carried.get()
+    if isinstance(carried, dict) and carried.get("source") in ("job", "job_context", "workspace"):
+        return dict(carried.get("machine") or {}), str(carried["source"])
     try:
         from motor_ai_sim import run_target
-        found = run_target.run_machine()
-        if found:
-            return found
+        found = run_target.job_machine()
+        if found is not None:
+            return dict(found), ("job" if (found and run_target.job_machine_named()) else "job_context")
     except Exception:                                   # noqa: BLE001 - attribution never fails a solve
         pass
     try:
         from motor_ai_sim.config import config_path
         path = str(config_path().parent / ".family_context.json")
     except Exception:                                   # noqa: BLE001
-        return {}
+        return {}, "workspace"
     now = time.monotonic()
     hit = _ctx_cache.get(path)
     if hit is not None and now - hit[0] < _CTX_TTL_S:
-        return hit[1]
+        return hit[1], "workspace"
     ctx: Dict[str, str] = {}
     try:
         with open(path, encoding="utf-8") as fh:
@@ -144,7 +160,12 @@ def context_machine() -> Dict[str, str]:
     except Exception:                                   # noqa: BLE001 - no context is the ordinary case
         ctx = {}
     _ctx_cache[path] = (now, ctx)
-    return ctx
+    return ctx, "workspace"
+
+
+def context_machine() -> Dict[str, str]:
+    """``{"die", "config"}`` the caller's solve is for (:func:`context_with_source`); ``{}`` when nothing names one."""
+    return context_with_source()[0]
 
 
 def _config_blocks(die: str, config: str) -> Dict[str, dict]:
@@ -171,6 +192,32 @@ def _config_blocks(die: str, config: str) -> Dict[str, dict]:
         out = empty
     _ovr_cache[key] = (now, out)
     return out
+
+
+def _machine_geometry(die: str, config: str) -> Optional[Dict[str, Any]]:
+    """The stored machine ``die`` / ``config`` (die sheet + the configuration's geometry overrides, nulls say nothing), read from the files NOW (no
+    cache: a geometry write must be seen by the next solve); ``None`` when it cannot be read."""
+    try:
+        from motor_ai_sim.routes.family import _die_file, _load_yaml, config_doc
+        geo = dict((_load_yaml(_die_file(die), "die").get("geometry")) or {})
+        ov = (config_doc(die, config) or {}).get("geometry_overrides") or {}
+        geo.update({k: v for k, v in ov.items() if v is not None})
+        return geo
+    except Exception:                                   # noqa: BLE001 - unreadable = unknown, never "the same"
+        return None
+
+
+def _foreign_inputs(geo: Optional[Mapping[str, Any]], die: str, config: str) -> Optional[list]:
+    """The coil inputs (:func:`effective_inputs`) on which the geometry being billed differs from the stored machine ``die`` / ``config``, sorted;
+    ``[]`` = they agree; ``None`` = the stored machine cannot be read, so ownership is NOT established (the caller refuses the edits)."""
+    if not die or not config:
+        return None
+    mine = _machine_geometry(die, config)
+    if mine is None:
+        return None
+    a, b = effective_inputs(geo), effective_inputs(mine)
+    return sorted(k for k in sorted(set(a) | set(b))
+                  if k not in a or k not in b or abs(a[k] - b[k]) > 1e-6 * max(1.0, abs(b[k])))
 
 
 def config_cad_overrides(die: str, config: str) -> dict:
@@ -224,7 +271,7 @@ def _store():
 def _numeric_geo(geo: Optional[Mapping[str, Any]]) -> Dict[str, float]:
     out: Dict[str, float] = {}
     for k, v in (geo or {}).items():
-        if isinstance(v, (int, float)) and not isinstance(v, bool):
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(float(v)):
             out[str(k)] = float(v)
     return out
 
@@ -239,20 +286,51 @@ def _lead_overrides(cad_overrides: Optional[Mapping[str, Any]]) -> Dict[str, flo
     return {k: float(ovr[k]) for k in ("coil_lead_ext", "coil_lead_len") if k in ovr}
 
 
+def effective_inputs(geo: Optional[Mapping[str, Any]]) -> Dict[str, float]:
+    """THE normalised record of every geometry value :func:`coil_rule` consumes, after the rule's own defaults (``_g``: a missing, non-positive,
+    non-finite or non-numeric value reads as the default; a boolean is not a number).  :func:`coil_rule` and the ownership guard
+    (:func:`_foreign_inputs`) both read THIS record, so they can never disagree about what a spelling means (review of #1149).  Includes the
+    typed coil keys a die's geometry carries (they win over the rule)."""
+    g = _numeric_geo(geo)
+    D = _g(g, "stator_diameter", 40.0)
+    out = {"tooth_width": _g(g, "tooth_width", _BASE_INPUTS["tooth_width"]),
+           "insulation_thickness": g.get("insulation_thickness", _BASE_INPUTS["insulation_thickness"]),
+           "wire_spacing_x": g.get("wire_spacing_x", _BASE_INPUTS["wire_spacing_x"]),
+           "wire_width": _g(g, "wire_width", 2.5), "wire_height": g.get("wire_height", 0.0),
+           "stator_diameter": D, "core_thickness": _g(g, "core_thickness", 0.06 * D), "slot_height": _g(g, "slot_height", 0.1 * D),
+           "slots": float(g.get("num_slots") or (g.get("num_seg", 0.0) * g.get("num_slots_per_segment", 0.0)) or 12.0)}
+    out.update(typed_coil_values(geo))
+    return out
+
+
+def typed_coil_values(geo: Optional[Mapping[str, Any]]) -> Dict[str, float]:
+    """The coil keys a die's geometry TYPES (``COIL_KEYS``), normalised ONCE: a finite number or a numeric string, never a boolean; anything else is not
+    typed.  The guard compares this and :func:`coil_parameters` applies this (review of #1149: a numeric string was applied but not compared)."""
+    out: Dict[str, float] = {}
+    for k in COIL_KEYS:
+        v = (geo or {}).get(k)
+        if v is None or isinstance(v, bool):
+            continue
+        try:
+            f = float(v)
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(f):
+            out[k] = f
+    return out
+
+
 def coil_rule(geo: Optional[Mapping[str, Any]], cad_overrides: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
     """Bend radius, straight overhang and leads [mm] of the tooth coil by the ONE rule (module docstring)."""
-    g = _numeric_geo(geo)
-    tw = _g(g, "tooth_width", _BASE_INPUTS["tooth_width"])
-    ins = g.get("insulation_thickness", _BASE_INPUTS["insulation_thickness"])
-    sx = g.get("wire_spacing_x", _BASE_INPUTS["wire_spacing_x"])
-    ww = _g(g, "wire_width", 2.5)
-    D = _g(g, "stator_diameter", 40.0)
+    e = effective_inputs(geo)
+    tw, ins, sx, ww, D = e["tooth_width"], e["insulation_thickness"], e["wire_spacing_x"], e["wire_width"], e["stator_diameter"]
+    g = {"wire_height": e["wire_height"]}
     x1 = tw / 2.0 + ins + sx / 2.0                     # inner side of a straight leg (masses.cad_coil_length)
     rb = min(K_BEND * ww, x1)
     per_end = max(OVERHANG_MIN_MM, OVERHANG_PER_D * D)
     # coil's mean radius: the middle of the slot of an inner-rotor stator (design_eval.build_params radii)
-    r_mid = D / 2.0 - _g(g, "core_thickness", 0.06 * D) - _g(g, "slot_height", 0.1 * D) / 2.0
-    q = g.get("num_slots") or (g.get("num_seg", 0.0) * g.get("num_slots_per_segment", 0.0)) or 12.0
+    r_mid = D / 2.0 - e["core_thickness"] - e["slot_height"] / 2.0
+    q = e["slots"]
     ext = math.pi * max(r_mid, 0.25 * D) / float(q)     # half a slot pitch = 2·pi·r / Q / 2
     stub = max(LEAD_STUB_MIN_MM, LEAD_STUB_PER_WIDTH * ww)
     lo = _lead_overrides(cad_overrides)
@@ -302,21 +380,33 @@ def coil_parameters(geo: Optional[Mapping[str, Any]], die: Optional[str] = None,
 
     ``die`` / ``config`` (default: the caller's machine, :func:`context_machine`) select that configuration's ``cad_overrides``
     (lead edits) and ``coil_overrides`` (bend radius, straight overhang); a block passed explicitly wins.  Never raises."""
+    foreign: Optional[list] = []
     if die is None:
-        ctx = context_machine()
+        ctx, source = context_with_source()
         die, config = ctx.get("die"), (config or ctx.get("config"))
+        # An EXPLICIT name (a machine_scope, a job whose request named the machine) is trusted.  A machine only INFERRED from the workspace's
+        # loaded context is not necessarily the one being billed (a request with its own ``geo=`` for another machine: 2026-12-10, k_end 1.6025
+        # against 1.6203 for one geometry in two workspaces): its coil / lead edits apply only to a geometry that agrees with it on EVERY input
+        # the rule reads (:func:`effective_inputs`); when that cannot be established, they do not apply.
+        if source in ("workspace", "job_context") and (die or config):
+            foreign = _foreign_inputs(geo, str(die or ""), str(config or ""))
     die = str(die or "")
     config = str(config or "")
-    if cad_overrides is None:
-        cad_overrides = config_cad_overrides(die, config)
-    own = clean_coil_overrides(coil_overrides) if coil_overrides is not None else config_coil_overrides(die, config)
+    if foreign is None or foreign:
+        cad_overrides = {} if cad_overrides is None else cad_overrides
+        own = clean_coil_overrides(coil_overrides) if coil_overrides is not None else {}
+    else:
+        if cad_overrides is None:
+            cad_overrides = config_cad_overrides(die, config)
+        own = clean_coil_overrides(coil_overrides) if coil_overrides is not None else config_coil_overrides(die, config)
     try:
         out = coil_rule(geo, cad_overrides)
     except Exception:                                   # noqa: BLE001 - an unreadable cad_overrides block never stops k_end
         out = coil_rule(geo, None)
-    typed = [k for k in COIL_KEYS if (geo or {}).get(k) is not None]
+    _typed = typed_coil_values(geo)
+    typed = [k for k in COIL_KEYS if k in _typed]
     for k in typed:
-        out[k] = float((geo or {})[k])
+        out[k] = _typed[k]
     out["typed"] = typed
     if typed:
         out["source"] = "geometry keys %s typed per die; the rest from the %s" % (", ".join(typed), out["source"])
@@ -327,6 +417,46 @@ def coil_parameters(geo: Optional[Mapping[str, Any]], die: Optional[str] = None,
     if cfg_keys:
         out["source"] = "configuration '%s' sets %s; %s" % (
             config, ", ".join("%s = %g mm" % (k, own[k]) for k in cfg_keys), out["source"])
-    out["die"] = die or None
-    out["config"] = config or None
+    if foreign is None:
+        out["source"] = "the loaded configuration '%s' cannot be read, so it is not known to be this machine: its coil and lead edits are not applied; %s" % (
+            config, out["source"])
+        out["context_mismatch"] = ["unknown"]
+    elif foreign:
+        out["source"] = "the loaded configuration '%s' is another machine (differs in %s): its coil and lead edits are not applied; %s" % (
+            config, ", ".join(foreign), out["source"])
+        out["context_mismatch"] = foreign             # only when there is one: the answer of every other call keeps its shape
+    out["die"] = (die or None) if not foreign and foreign is not None else None
+    out["config"] = (config or None) if not foreign and foreign is not None else None
     return out
+
+
+#: the version of the resolution rules above; part of :func:`coil_identity` so an entry cached under another rule is never served
+RESOLUTION_VERSION = "coil-v2"
+
+
+def coil_identity(coil: Mapping[str, Any]) -> Optional[tuple]:
+    """The cache identity of a resolved coil (:func:`coil_parameters`): ``None`` when no configuration edit applied (``config_keys`` empty and no
+    lead edit) - the key of every machine without such edits stays what it always was - else ``(version, die, config, the resolved mm values)``."""
+    if not coil or not (coil.get("config_keys") or coil.get("cad_overrides")):
+        return None
+    return (RESOLUTION_VERSION, coil.get("die"), coil.get("config"),
+            tuple(round(float(coil[k]), 4) for k in COIL_KEYS))
+
+
+def solve_snapshot(p: Any, geo: Optional[Mapping[str, Any]], pinned: Any) -> Optional[Dict[str, Any]]:
+    """What a solve with an AUTO end-winding factor bills and reports, resolved ONCE: ``{"k", "note"}`` (``note`` = source, die, config, config_keys,
+    context_mismatch, the resolved wire_beng_r / coil_straight_extra / coil_lead_total, the resolution version and k).  ``None`` for a pinned
+    k_end (> 0) or when it cannot be told.  Never raises."""
+    try:
+        if pinned and float(pinned) > 0.0:
+            return None
+        from motor_ai_sim.masses import end_winding_factor
+        coil = coil_parameters(geo)
+        k = float(end_winding_factor(p, geo, coil=coil))
+        note = {k_: coil.get(k_) for k_ in ("source", "die", "config", "config_keys")}
+        note["context_mismatch"] = list(coil.get("context_mismatch") or [])
+        note.update({k_: round(float(coil[k_]), 4) for k_ in COIL_KEYS})
+        note.update(resolution=RESOLUTION_VERSION, k_end=round(k, 6))
+        return {"k": k, "note": note}
+    except Exception:                                   # noqa: BLE001 - a note never fails a solve
+        return None

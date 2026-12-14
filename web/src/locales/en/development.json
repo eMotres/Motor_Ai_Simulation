@@ -1216,7 +1216,9 @@
       "load": "Loads"
     },
     "readiness": "Parts {received}/{total} ({pct} %), late {late}",
-    "readinessTip": "Parts received for assembly."
+    "readinessTip": "Parts received for assembly.",
+    "spec": "Spec: {spec}",
+    "specTip": "Spec: {spec} (current); as built: {built}."
   },
   "customerQuote": {
     "nextUnit": "Next unit",

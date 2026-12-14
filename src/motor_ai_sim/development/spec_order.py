@@ -100,8 +100,8 @@ def _own_project(user: dict, project_id: str) -> dict:
     pid = str(project_id or "").strip().lower()
     project = store.get_project(pid) if store.valid_id(pid) else None
     from motor_ai_sim.development import project_type as PT
-    if project is None or access.membership(_email(user), project) is None or PT.of(project) == PT.CONTROLLER:
-        # a controller project is internal (coordinator 2026-11-23): never reachable through the MCP order tools
+    if project is None or access.membership(_email(user), project) is None or not PT.is_motor(project):
+        # a project of any other type is internal (coordinator 2026-11-23, 2026-12-13): never reachable through the MCP order tools
         raise OrderError(f"project '{project_id}' not found among your projects (get_order_status lists them)")
     return project
 
@@ -934,7 +934,7 @@ def order_status(user: dict, project_id: Any = None, lang: Any = "en") -> dict:
     for pid in store.membership_projects(_email(user)):
         project = store.get_project(pid)
         from motor_ai_sim.development import project_type as PT
-        if project and access.membership(_email(user), project) is not None and PT.of(project) != PT.CONTROLLER:
+        if project and access.membership(_email(user), project) is not None and PT.is_motor(project):
             rows.append(_row(user, project, lang))
     rows.sort(key=lambda r: str(r.get("updated_at") or ""), reverse=True)
     return {"projects": rows[:MAX_PROJECTS_LISTED], "count": len(rows),

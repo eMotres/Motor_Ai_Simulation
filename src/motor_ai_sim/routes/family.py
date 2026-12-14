@@ -3910,6 +3910,153 @@ def duplicate_die(die: str, req: DieDuplicate,
     return {"ok": True, "die": new, "configs": cfgs}
 
 
+class TemplateRef(BaseModel):
+    die: str
+    config: str
+
+
+class GeometryConfigSpec(BaseModel):
+    name: str
+    template: TemplateRef                       # winding, controller and role come from here; NOT its overrides or duties
+    overrides: Dict[str, Any] = {}              # the configuration's ONLY geometry_overrides (FREE / MOTOR keys)
+    materials: Optional[Dict[str, str]] = None  # replaces the template's materials block when sent
+    winding: Dict[str, Any] = {}                # merged over the template's winding block
+
+
+class DieFromGeometry(BaseModel):
+    name: str
+    geometry: Dict[str, Any]                    # the sheet's INPUT keys; derived keys are computed, never sent
+    config: GeometryConfigSpec
+    dry_run: bool = False
+
+
+def _die_from_geometry_refusals(geo: Dict[str, Any], known: set) -> list:
+    """``[{key, reason}]`` for every sent sheet key a new die does not take: derived, unknown, or not a number."""
+    from motor_ai_sim.geometry.motor_geometry import ALL_DERIVED_GEOMETRY_NAMES
+    out = []
+    for k, v in (geo or {}).items():
+        if k in ALL_DERIVED_GEOMETRY_NAMES:
+            why = "a derived key (it follows its inputs)"
+        elif k not in known:
+            why = "not a geometry key"
+        elif k in _SHEET_FLAG_KEYS:
+            if v is False:
+                continue
+            why = "a flag: send false, or leave it out for on"
+        elif not (isinstance(v, (int, float)) and not isinstance(v, bool) and v == v and abs(float(v)) != float("inf")):
+            why = f"not a number ({v!r})"
+        else:
+            continue
+        out.append({"key": k, "reason": why})
+    for k in DIE_IDENTITY_KEYS:
+        if k not in (geo or {}):
+            out.append({"key": k, "reason": "an identity key is required"})
+    return out
+
+
+def _override_refusals(ov: Dict[str, Any]) -> list:
+    out = []
+    for k, v in (ov or {}).items():
+        if k not in FREE_GEO_KEYS and k not in MOTOR_GEO_KEYS:
+            out.append({"key": k, "reason": "not a configuration key (FREE or MOTOR keys only)"})
+        elif k in _SHEET_FLAG_KEYS:
+            if v is not False:
+                out.append({"key": k, "reason": "a flag: send false, or leave it out for on"})
+        elif not (isinstance(v, (int, float)) and not isinstance(v, bool) and v == v and abs(float(v)) != float("inf")):
+            out.append({"key": k, "reason": f"not a number ({v!r})"})
+    return out
+
+
+@router.post("/die_from_geometry")
+def create_die_from_geometry(req: DieFromGeometry, dry_run: bool = False,
+                             _w: dict = Depends(require_catalog_write)):
+    """Admin: create a die and ONE configuration from an explicit sheet (coordinator 2026-12-14, the rect-magnet die).
+
+    The live machine and the editor context are neither read nor written.  The die stores the sent input keys plus the
+    derived keys they define, starts UNLOCKED, and goes to the shared catalog for a verified admin.  The configuration
+    takes ``winding`` (merged with the sent one), ``controller`` and ``role`` from the template configuration, the sent
+    ``materials`` (else the template's) and ONLY the sent ``overrides``: the template's overrides, duties, results and
+    runs are not copied, and no project is linked.  Everything is validated before anything is written (422);
+    ``dry_run`` (body or ``?dry_run=1``) answers the same document and writes nothing.  The write records
+    ``die.create_from_geometry`` in the admin audit."""
+    from motor_ai_sim import admin_audit as _AA
+    from motor_ai_sim.geometry.motor_geometry import fresh_derived_values, registry_keys
+    from motor_ai_sim.routes._validation import geometry_schema_meta
+    from motor_ai_sim.winding import slot_pole_counts, with_derived_coil_count
+    if not _w.get("is_admin") or (_ws_layering() and not _WS.is_verified_admin_request()):
+        raise HTTPException(403, detail="only a verified admin may create a die from a sheet")
+    name = _check_name(req.name, "die")
+    cfg_name = _check_name(req.config.name, "configuration")
+    if cfg_name == "die":
+        raise HTTPException(422, detail="'die' is reserved")
+    t_die = _check_name(req.config.template.die, "die")
+    t_cfg = _check_name(req.config.template.config, "configuration")
+    t_file = _cfg_file(t_die, t_cfg)
+    if not _die_file(t_die).is_file() or not t_file.is_file() \
+            or not may_see_config_file(catalog_access(_w.get("authorization")), t_die, t_cfg, t_file):
+        raise HTTPException(404, detail=f"template configuration '{t_die}/{t_cfg}' not found")
+    t_die_doc = _load_yaml(_die_file(t_die), "die")
+    t_doc = _load_yaml(t_file, "configuration")
+    if _die_file(name).exists():
+        raise HTTPException(409, detail=f"die '{name}' already exists")
+    dst_dir = _admin_shared_die_dir(name, source_dir=_die_dir(name)) if _WS.is_verified_admin_request() else _die_dir(name)
+    if (dst_dir / "die.yaml").exists():
+        raise HTTPException(409, detail=f"die '{name}' already exists")
+
+    known = set(geometry_schema_meta()) | set(registry_keys()) | set((t_die_doc.get("geometry") or {}).keys())
+    sheet = dict(req.geometry or {})
+    ov = dict(req.config.overrides or {})
+    bad = _die_from_geometry_refusals(sheet, known)
+    bad_ov = _override_refusals(ov)
+    if bad or bad_ov:
+        raise HTTPException(422, detail={"message": "keys a new die does not take: "
+                                         + ", ".join(b["key"] for b in bad + bad_ov),
+                                         "geometry": bad, "overrides": bad_ov})
+    geo = dict(sheet, **fresh_derived_values(sheet))
+    fixed_name = _lname_fix(cfg_name, {**geo, **ov}.get("motor_length"))
+    if fixed_name:
+        raise HTTPException(422, detail=f"configuration '{cfg_name}' names a stack the overrides do not give "
+                                        f"(motor_length {({**geo, **ov}).get('motor_length')}): call it '{fixed_name}'")
+    errors = _sheet_errors({**geo, **ov})
+
+    winding = dict(t_doc.get("winding") or {}, **dict(req.config.winding or {}))
+    winding, coil_fix = with_derived_coil_count(winding, slot_pole_counts({**geo, **ov})[0])
+    now = datetime.now().isoformat(timespec="seconds")
+    origin = {"template_die": t_die, "template_config": t_cfg, "origin": "geometry_payload", "at": now}
+    die_doc = {"name": name, "locked": False, "created": now, "created_by": _who_ident(_w),
+               "daxis_deg": t_die_doc.get("daxis_deg"), "created_from": origin, "geometry": geo}
+    cfg_doc = {"name": cfg_name, "die": name, "role": t_doc.get("role") or "motor", "created": now,
+               "geometry_overrides": ov, "winding": winding,
+               "materials": dict(req.config.materials) if req.config.materials is not None
+               else dict(t_doc.get("materials") or {}),
+               **({"controller": t_doc["controller"]} if t_doc.get("controller") is not None else {}),
+               "created_from": origin, "duties": []}
+    repick = _repick_config_winding(cfg_doc, {**geo, **ov}, f"new configuration '{name}/{cfg_name}'", die_doc)
+    out = {"ok": not errors, "dry_run": bool(dry_run or req.dry_run), "die": name, "config": cfg_name,
+           "folder": str(dst_dir), "validation": errors, "die_doc": die_doc, "config_doc": cfg_doc,
+           **({"coil_count_corrected": {"from": coil_fix, "to": winding.get("n_coils_per_phase")}} if coil_fix is not None else {}),
+           **({"winding_repicked": repick} if repick else {})}
+    if errors and not out["dry_run"]:
+        raise HTTPException(422, detail={"message": "the sheet does not validate", "validation": errors})
+    if out["dry_run"]:
+        return out
+    try:
+        from motor_ai_sim.routes.presets import _gen_thumb_svg
+        die_doc["thumb_svg"] = _gen_thumb_svg({**geo, **ov})
+    except Exception:                                       # noqa: BLE001 - cosmetic: the card falls back to a schematic
+        die_doc["thumb_svg"] = None
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    _save_yaml(dst_dir / "die.yaml", die_doc)
+    _save_yaml(dst_dir / f"{cfg_name}.yaml", cfg_doc)
+    actor = str((_w.get("user") or {}).get("email") or "local-dev").strip().lower()
+    _AA.record(actor, "die.create_from_geometry", name,
+               details={"config": cfg_name, "template": f"{t_die}/{t_cfg}", "keys": sorted(sheet), "overrides": ov})
+    log.info("family: die '%s' with configuration '%s' created from a sheet (%d keys; template %s/%s)",
+             name, cfg_name, len(sheet), t_die, t_cfg)
+    out["thumb"] = bool(die_doc.get("thumb_svg"))
+    return out
+
+
 class ConfigDuplicate(BaseModel):
     name: str                       # the copy's name
 

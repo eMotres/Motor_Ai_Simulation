@@ -567,7 +567,7 @@ const ComparePanel: React.FC = () => {
       // die was active (2026-09-01 22:33: G2-L40 written over the 85 mm die).
       const { releaseFamilyContext } = await import('../../lib/familyContext');
       await releaseFamilyContext(`Compare apply: ${s.name}`);
-      await updateGeometryViaApi(geo as any);
+      await updateGeometryViaApi(geo as any, { whole: true });   // a whole machine: `?whole=1`, the server's /load rule
       // MATERIALS — a design is its geometry AND what it is made of. Applying the
       // shape alone would re-check a Fe16N2 result against whatever magnet is
       // currently assigned, with nothing on screen to say so. Points saved before

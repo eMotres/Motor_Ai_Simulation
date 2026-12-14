@@ -137,8 +137,14 @@ def get_geometry():
 @router.put("")
 def update_geometry(update: GeometryUpdateModel, request: Request = None,
                     allow_die_transition: Optional[bool] = None,
-                    allow_new_die: Optional[bool] = None):
+                    allow_new_die: Optional[bool] = None,
+                    whole: Optional[bool] = None):
     """A user's own geometry edit (and the Fusion / FreeCAD imports).
+
+    ``whole`` (QUERY parameter only, identity refactor step 4): ``?whole=1`` = the body IS a whole machine (a Compare row,
+    a private motor, a resumed workspace, a duty applied without its winding), so the optional keys it is silent on are
+    dropped exactly as ``/load`` drops them; ``?whole=0`` = a partial edit; absent = inferred (``merge_machine``).  Only a
+    query parameter: an older server ignores it (and infers, as before), while a body key would be refused as unknown.
 
     ``allow_die_transition`` (body flag or query parameter, default true = the interactive behaviour):
     an edit that changes the die's lamination moves the active configuration onto another die
@@ -164,7 +170,7 @@ def update_geometry(update: GeometryUpdateModel, request: Request = None,
     allow = True if allow_die_transition is None else (
         str(allow_die_transition).strip().lower() not in ("0", "false", "no", "off"))
     return _update_geometry(update, request, reconcile_winding=True, allow_die_transition=allow,
-                            allow_new_die=new_die_ok)
+                            allow_new_die=new_die_ok, whole=whole)
 
 
 class MachineLoadModel(BaseModel):
@@ -433,6 +439,9 @@ def _update_geometry(update: GeometryUpdateModel, request: Request = None, *,
                 gs = config.setdefault("geometry", {})
                 for k, v in fixes.items():
                     gs[k] = v
+                # off spelled one way on disk, as the main write above (``merge_machine`` ends in it); the identity today
+                from motor_ai_sim.geometry.motor_geometry import canonical_optional as _canon_opt
+                _canon_opt(gs)
                 with open(config_path, "w", encoding="utf-8") as f:
                     yaml.dump(config, f, allow_unicode=True,
                               default_flow_style=False, sort_keys=False)

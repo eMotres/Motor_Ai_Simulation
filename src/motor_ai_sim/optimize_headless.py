@@ -140,7 +140,9 @@ def _refresh_derived(cfg: Dict[str, Any]) -> Dict[str, Any]:
             g["num_slots"] = int(g["num_seg"] * g["num_slots_per_segment"])
         if "num_poles_per_segment" in g:
             g["num_poles"] = int(g["num_seg"] * g["num_poles_per_segment"])
-    cfg["geometry"] = refresh_derived_geometry(g)
+    # off spelled one way in the run's motor_config.yaml (identity refactor step 4): the identity on every key that exists today
+    from motor_ai_sim.geometry.motor_geometry import canonical_optional
+    cfg["geometry"] = canonical_optional(refresh_derived_geometry(g))
     return cfg
 
 

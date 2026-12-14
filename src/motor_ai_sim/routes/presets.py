@@ -618,6 +618,11 @@ def _put_preset(pid: str, preset: dict) -> dict:
     ask "is this still the machine I think it is?" instead of assuming.
     """
     preset = dict(preset)
+    # off spelled one way in the store (identity refactor step 4): a preset's geometry is a whole machine, so a canonicalised
+    # optional key's off is ABSENT (``canonical_optional``; the identity on every key that exists today)
+    if isinstance(preset.get("geometry"), dict):
+        from motor_ai_sim.geometry.motor_geometry import canonical_optional
+        preset["geometry"] = canonical_optional(dict(preset["geometry"]))
     preset["geo_sig"] = _geo_sig(preset.get("geometry") or {})
     preset["updated_at"] = _dt.datetime.now().isoformat(timespec="seconds")
     preset["saved_at"] = _now_utc_iso()
@@ -1356,7 +1361,10 @@ def save_motor_settings(preset_id: str, patch: SettingsPatch,
         if not p:
             return
         if patch.geometry is not None:
-            p["geometry"] = {**(p.get("geometry") or {}), **patch.geometry}
+            # a patch over the stored whole machine; the result is stored with off spelled one way (``canonical_optional``:
+            # an explicit off of a canonicalised key, null included, leaves it ABSENT; the identity today)
+            from motor_ai_sim.geometry.motor_geometry import canonical_optional
+            p["geometry"] = canonical_optional({**(p.get("geometry") or {}), **patch.geometry})
         if patch.mesh is not None:
             p["mesh"] = {**(p.get("mesh") or {}), **patch.mesh}
         if patch.simulation is not None:

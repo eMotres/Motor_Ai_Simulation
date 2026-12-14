@@ -189,9 +189,17 @@ def parse_geo_override(geo: Optional[str], *, field: str = "geo") -> Optional[di
         return None                      # `{}` = "no overrides", not an error
     bad: List[Dict[str, Any]] = []
     clean: Dict[str, Any] = {}
+    from motor_ai_sim.geometry.motor_geometry import OPTIONAL_KEYS, identity_patch
+    from motor_ai_sim.geometry.motor_geometry import _FALSE_WORDS as _OFF_WORDS
+    _canon = {e.name for e in OPTIONAL_KEYS if e.canonicalise_off}
     for k, v in ov.items():
         name = str(k)
         if isinstance(v, bool):
+            clean[name] = v
+            continue
+        # A canonicalised optional key may also say OFF in a PATCH: null, "" or an off word ("off", "false", "none", ...);
+        # ``identity_patch`` below turns every spelling into the one wire form (off = null, on = the reader's number).
+        if name in _canon and (v is None or (isinstance(v, str) and v.strip().lower() in _OFF_WORDS)):
             clean[name] = v
             continue
         try:
@@ -211,6 +219,10 @@ def parse_geo_override(geo: Optional[str], *, field: str = "geo") -> Optional[di
     if bad:
         raise reject(f"malformed {field}= override — your geometry was "
                      f"not applied", bad)
+    # The ONE wire spelling of the optional keys (identity refactor step 4): a canonicalised key's numeric string becomes its
+    # number and every off spelling becomes null, so no raw ``geo=`` consumer sees "0.5", a bool or a word.  The identity on
+    # every key that exists today (no registry entry has ``canonicalise_off``).
+    clean = identity_patch(clean)
     # The DERIVED counts follow the override's own primaries.  An override that
     # says `num_seg × num_slots_per_segment` but not `num_slots` was merged over
     # the loaded machine's dict, whose `num_slots` is authoritative for the

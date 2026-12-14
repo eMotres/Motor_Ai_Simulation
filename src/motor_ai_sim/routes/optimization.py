@@ -9646,6 +9646,9 @@ def _auto_compare_point(bucket: str, name: str, plan: Dict[str, Any],
     geo = {k: v for k, v in (cfg.get("geometry") or {}).items()
            if isinstance(v, (int, float)) and not isinstance(v, bool)}
     geo.update({k: float(v) for k, v in (result["best"]["overrides"] or {}).items()})
+    # the row is a whole machine: off spelled one way before it is signed and stored (identity refactor step 4; the identity today)
+    from motor_ai_sim.geometry.motor_geometry import canonical_optional
+    canonical_optional(geo)
     sig = _geo_signature(geo)
     op = plan["operating_point"]
     ev = plan["eval"]

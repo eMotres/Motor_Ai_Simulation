@@ -1236,6 +1236,16 @@ def _save_yaml(p: Path, d: dict, history_note: Optional[str] = None) -> None:
                     d[_gk] = refresh_derived_geometry(d[_gk])
     except Exception:   # noqa: BLE001 — a refresh hiccup must never lose a save
         log.exception("derived-geometry refresh before save failed (save proceeds)")
+    # An optional key's OFF is spelled ONE way on disk (identity refactor step 4): a whole machine (the die's
+    # ``geometry``, a duty's ``geometry`` snapshot) stores off as ABSENT (``canonical_optional``); a configuration's
+    # ``geometry_overrides`` is a PATCH over its die, where off is ``None`` and a no-op over the die is dropped
+    # (``identity_patch``).  Only registry entries with ``canonicalise_off`` are touched; there is none today, so every
+    # stored document keeps its bytes.
+    try:
+        if isinstance(d, dict):
+            _canonical_geometry_document(p, d)
+    except Exception:   # noqa: BLE001 — never lose a save over the spelling
+        log.exception("optional-key canonicalisation before save failed (save proceeds)")
     tmp = p.with_suffix(".tmp")
     with open(tmp, "w", encoding="utf-8") as f:
         yaml.safe_dump(d, f, sort_keys=False, allow_unicode=True)
@@ -1275,6 +1285,33 @@ def _save_yaml(p: Path, d: dict, history_note: Optional[str] = None) -> None:
         log.exception("catalog history snapshot failed (save proceeds)")
     _replace_with_retry(tmp, p)
     _take_refresh(p)
+
+
+def _canonical_geometry_document(p: Path, d: dict) -> dict:
+    """The canonical spelling of the optional geometry keys of a family document, IN PLACE (``_save_yaml``); returns ``d``.
+
+    ``geometry`` and every ``duties[*].geometry`` are whole machines: ``identity_view``.  ``geometry_overrides`` is a patch
+    over the die: ``identity_patch`` over the die's geometry when this is a configuration whose die document is beside it
+    (read only when the overrides name a canonicalised key), else without a base.  New dicts are assigned; a dict without a
+    canonicalised key comes back equal, key order included."""
+    from motor_ai_sim.geometry.motor_geometry import OPTIONAL_KEYS, identity_patch, identity_view
+    canon = {e.name for e in OPTIONAL_KEYS if e.canonicalise_off}
+    if isinstance(d.get("geometry"), dict):
+        d["geometry"] = identity_view(d["geometry"])
+    ov = d.get("geometry_overrides")
+    if isinstance(ov, dict):
+        base = None
+        if canon & set(ov) and p.name != "die.yaml":
+            try:
+                _dd = yaml.safe_load((p.parent / "die.yaml").read_text(encoding="utf-8")) or {}
+                base = _dd.get("geometry") if isinstance(_dd.get("geometry"), dict) else None
+            except Exception:   # noqa: BLE001 — no die beside it: the patch keeps its no-ops
+                base = None
+        d["geometry_overrides"] = identity_patch(ov, base)
+    for duty in (d.get("duties") or []) if isinstance(d.get("duties"), list) else []:
+        if isinstance(duty, dict) and isinstance(duty.get("geometry"), dict):
+            duty["geometry"] = identity_view(duty["geometry"])
+    return d
 
 
 def _replace_with_retry(tmp: Path, p: Path) -> None:

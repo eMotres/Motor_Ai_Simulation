@@ -1,8 +1,9 @@
 """A production seen through the development project that links its motor (owner 2026-11-02).
 
 "The motor's production is linked to the project, and a project can have several motors (M1, G1, G2)."  There is no
-manual production <-> project link: a production ``<die>/<config>`` belongs to the project whose ``linked_motors`` hold
-that same die/config (the motor index of the Development module allows one project per motor).
+manual production <-> project link for a motor: a production ``<die>/<config>`` belongs to the project whose ``linked_motors``
+hold that same die/config (the motor index of the Development module allows one project per motor).  A production that is
+not a catalog motor is linked by hand (``linked_productions``, development.productions; one project per production).
 
 A project MEMBER (project role ``owner`` / ``engineer`` / ``customer``) gets a derived, read-only production role
 ``"viewer"``.  It is derived at request time from the project as it is NOW - no grant is written - so unlinking the
@@ -40,8 +41,11 @@ def _same_motor(a_die: Any, a_cfg: Any, b_die: Any, b_cfg: Any) -> bool:
 
 
 def is_linked(project: Optional[dict], die: str, config: str) -> bool:
+    """The project links ``die/config``: as a motor (``linked_motors``) or, for a production that is not a catalog motor, by
+    hand (``linked_productions``, owner 2026-12-14: the thrust stand's control unit, meters and stand)."""
+    p = project or {}
     return any(isinstance(m, dict) and _same_motor(m.get("die"), m.get("config"), die, config)
-               for m in (project or {}).get("linked_motors") or [])
+               for m in list(p.get("linked_motors") or []) + list(p.get("linked_productions") or []))
 
 
 def linking_project(die: str, config: str) -> Optional[dict]:

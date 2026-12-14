@@ -1,0 +1,1388 @@
+{
+ "schema_version": 1,
+ "kind": "propeller",
+ "title": {
+  "en": "Propeller specification",
+  "zh-CN": "螺旋桨规格书"
+ },
+ "sections": [
+  {
+   "id": "application",
+   "title": {
+    "en": "1. Application",
+    "zh-CN": "1. 应用"
+   },
+   "fields": [
+    {
+     "id": "application",
+     "label": {
+      "en": "Application",
+      "zh-CN": "应用"
+     },
+     "kind": "choice",
+     "tip": {
+      "en": "Marine switches the fluid to water (step 4).",
+      "zh-CN": "船用会将流体切换为水（第 4 步）。"
+     },
+     "required": true,
+     "options": [
+      {
+       "value": "drone",
+       "label": {
+        "en": "Drone (multirotor)",
+        "zh-CN": "无人机（多旋翼）"
+       }
+      },
+      {
+       "value": "fixed_wing",
+       "label": {
+        "en": "Fixed-wing aircraft",
+        "zh-CN": "固定翼飞机"
+       }
+      },
+      {
+       "value": "vtol",
+       "label": {
+        "en": "VTOL (hover + cruise)",
+        "zh-CN": "垂直起降（悬停 + 巡航）"
+       }
+      },
+      {
+       "value": "marine",
+       "label": {
+        "en": "Marine (water)",
+        "zh-CN": "船用（水中）"
+       }
+      },
+      {
+       "value": "fan",
+       "label": {
+        "en": "Fan or ducted fan",
+        "zh-CN": "风扇或涵道风扇"
+       }
+      },
+      {
+       "value": "other",
+       "label": {
+        "en": "Other",
+        "zh-CN": "其他"
+       }
+      }
+     ]
+    },
+    {
+     "id": "vehicle_mass_kg",
+     "label": {
+      "en": "Vehicle mass (all-up)",
+      "zh-CN": "整机质量（起飞总质量）"
+     },
+     "kind": "number",
+     "tip": {
+      "en": "With the rotor count it gives the hover thrust per rotor when no thrust point is given.",
+      "zh-CN": "与旋翼数量一起，在未给出推力工况时给出每个旋翼的悬停推力。"
+     },
+     "unit": "kg",
+     "min": 0.1,
+     "max": 500
+    },
+    {
+     "id": "rotor_count",
+     "label": {
+      "en": "Rotor count",
+      "zh-CN": "旋翼数量"
+     },
+     "kind": "number",
+     "min": 1,
+     "max": 16,
+     "integer": true
+    },
+    {
+     "id": "ducted",
+     "label": {
+      "en": "Ducted",
+      "zh-CN": "涵道"
+     },
+     "kind": "bool",
+     "required": true,
+     "default": false
+    },
+    {
+     "id": "duct_inner_diameter_mm",
+     "label": {
+      "en": "Duct inner diameter",
+      "zh-CN": "涵道内径"
+     },
+     "kind": "number",
+     "unit": "mm",
+     "min": 10,
+     "max": 3000,
+     "show_if": {
+      "field": "ducted",
+      "equals": true
+     }
+    },
+    {
+     "id": "tip_clearance_mm",
+     "label": {
+      "en": "Tip clearance",
+      "zh-CN": "桨尖间隙"
+     },
+     "kind": "number",
+     "unit": "mm",
+     "min": 0,
+     "max": 100,
+     "show_if": {
+      "field": "ducted",
+      "equals": true
+     }
+    },
+    {
+     "id": "configuration",
+     "label": {
+      "en": "Configuration",
+      "zh-CN": "布局"
+     },
+     "kind": "choice",
+     "options": [
+      {
+       "value": "single",
+       "label": {
+        "en": "Single",
+        "zh-CN": "单桨"
+       }
+      },
+      {
+       "value": "coaxial",
+       "label": {
+        "en": "Coaxial pair",
+        "zh-CN": "共轴双桨"
+       }
+      },
+      {
+       "value": "pusher",
+       "label": {
+        "en": "Pusher",
+        "zh-CN": "推进式"
+       }
+      },
+      {
+       "value": "tractor",
+       "label": {
+        "en": "Tractor",
+        "zh-CN": "拉进式"
+       }
+      }
+     ]
+    },
+    {
+     "id": "coaxial_spacing_mm",
+     "label": {
+      "en": "Coaxial spacing",
+      "zh-CN": "共轴间距"
+     },
+     "kind": "number",
+     "unit": "mm",
+     "min": 0,
+     "max": 2000,
+     "show_if": {
+      "field": "configuration",
+      "equals": "coaxial"
+     }
+    }
+   ]
+  },
+  {
+   "id": "geometry",
+   "title": {
+    "en": "2. Geometry limits",
+    "zh-CN": "2. 几何限制"
+   },
+   "fields": [
+    {
+     "id": "diameter_max_mm",
+     "label": {
+      "en": "Largest diameter",
+      "zh-CN": "最大直径"
+     },
+     "kind": "number",
+     "tip": {
+      "en": "From the frame or the ground clearance.",
+      "zh-CN": "由机架或离地间隙决定。"
+     },
+     "unit": "mm",
+     "min": 50,
+     "max": 2000,
+     "required": true,
+     "inch": true
+    },
+    {
+     "id": "diameter_min_mm",
+     "label": {
+      "en": "Smallest diameter",
+      "zh-CN": "最小直径"
+     },
+     "kind": "number",
+     "unit": "mm",
+     "min": 10,
+     "max": 2000,
+     "inch": true
+    },
+    {
+     "id": "blade_count",
+     "label": {
+      "en": "Blade count",
+      "zh-CN": "桨叶数"
+     },
+     "kind": "choice",
+     "required": true,
+     "default": "2",
+     "options": [
+      {
+       "value": "2",
+       "label": {
+        "en": "2",
+        "zh-CN": "2"
+       }
+      },
+      {
+       "value": "3",
+       "label": {
+        "en": "3",
+        "zh-CN": "3"
+       }
+      },
+      {
+       "value": "4",
+       "label": {
+        "en": "4",
+        "zh-CN": "4"
+       }
+      },
+      {
+       "value": "5",
+       "label": {
+        "en": "5",
+        "zh-CN": "5"
+       }
+      },
+      {
+       "value": "6",
+       "label": {
+        "en": "6",
+        "zh-CN": "6"
+       }
+      },
+      {
+       "value": "free",
+       "label": {
+        "en": "Free (we choose)",
+        "zh-CN": "不限（由我们选择）"
+       }
+      }
+     ]
+    },
+    {
+     "id": "pitch_mode",
+     "label": {
+      "en": "Pitch",
+      "zh-CN": "螺距"
+     },
+     "kind": "choice",
+     "default": "free",
+     "options": [
+      {
+       "value": "free",
+       "label": {
+        "en": "Free (the design point decides)",
+        "zh-CN": "不限（由设计工况决定）"
+       }
+      },
+      {
+       "value": "p_over_d",
+       "label": {
+        "en": "Pitch ratio P/D",
+        "zh-CN": "螺距比 P/D"
+       }
+      },
+      {
+       "value": "pitch_mm",
+       "label": {
+        "en": "Pitch",
+        "zh-CN": "螺距值"
+       }
+      }
+     ]
+    },
+    {
+     "id": "p_over_d",
+     "label": {
+      "en": "Pitch ratio P/D",
+      "zh-CN": "螺距比 P/D"
+     },
+     "kind": "number",
+     "min": 0.2,
+     "max": 1.5,
+     "show_if": {
+      "field": "pitch_mode",
+      "equals": "p_over_d"
+     }
+    },
+    {
+     "id": "pitch_mm",
+     "label": {
+      "en": "Pitch",
+      "zh-CN": "螺距"
+     },
+     "kind": "number",
+     "unit": "mm",
+     "min": 10,
+     "max": 3000,
+     "inch": true,
+     "show_if": {
+      "field": "pitch_mode",
+      "equals": "pitch_mm"
+     }
+    },
+    {
+     "id": "rotation",
+     "label": {
+      "en": "Rotation (seen from the thrust side)",
+      "zh-CN": "旋向（从推力侧看）"
+     },
+     "kind": "choice",
+     "required": true,
+     "options": [
+      {
+       "value": "cw",
+       "label": {
+        "en": "CW",
+        "zh-CN": "顺时针"
+       }
+      },
+      {
+       "value": "ccw",
+       "label": {
+        "en": "CCW",
+        "zh-CN": "逆时针"
+       }
+      },
+      {
+       "value": "pair",
+       "label": {
+        "en": "Both (matched pair)",
+        "zh-CN": "两种（配对）"
+       }
+      }
+     ]
+    },
+    {
+     "id": "folding",
+     "label": {
+      "en": "Folding",
+      "zh-CN": "折叠"
+     },
+     "kind": "choice",
+     "default": "fixed",
+     "options": [
+      {
+       "value": "fixed",
+       "label": {
+        "en": "Fixed",
+        "zh-CN": "固定"
+       }
+      },
+      {
+       "value": "folding",
+       "label": {
+        "en": "Folding",
+        "zh-CN": "折叠"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "points",
+   "title": {
+    "en": "3. Design points",
+    "zh-CN": "3. 设计工况"
+   },
+   "fields": [
+    {
+     "id": "design_points",
+     "label": {
+      "en": "Design points",
+      "zh-CN": "设计工况"
+     },
+     "kind": "rows",
+     "tip": {
+      "en": "Per row ONE demand (thrust or shaft power) and its conditions; rpm empty = free. Our model is validated up to an advance ratio J = V/(nD) of 0.35: a cruise row above it is accepted and flagged on the result.",
+      "zh-CN": "每行给出一个需求（推力或轴功率）及其条件；转速为空表示不限。我们的模型在进距比 J = V/(nD) 不超过 0.35 时经过验证：高于此值的巡航工况可以填写，结果中会标注。"
+     },
+     "required": true,
+     "max_rows": 6,
+     "columns": [
+      {
+       "id": "name",
+       "label": {
+        "en": "Point",
+        "zh-CN": "工况"
+       },
+       "kind": "choice",
+       "options": [
+        {
+         "value": "hover",
+         "label": {
+          "en": "Hover",
+          "zh-CN": "悬停"
+         }
+        },
+        {
+         "value": "climb",
+         "label": {
+          "en": "Climb",
+          "zh-CN": "爬升"
+         }
+        },
+        {
+         "value": "cruise",
+         "label": {
+          "en": "Cruise",
+          "zh-CN": "巡航"
+         }
+        },
+        {
+         "value": "max_thrust",
+         "label": {
+          "en": "Max thrust",
+          "zh-CN": "最大推力"
+         }
+        },
+        {
+         "value": "static",
+         "label": {
+          "en": "Static",
+          "zh-CN": "静态"
+         }
+        },
+        {
+         "value": "custom",
+         "label": {
+          "en": "Custom",
+          "zh-CN": "自定义"
+         }
+        }
+       ]
+      },
+      {
+       "id": "label",
+       "label": {
+        "en": "Name",
+        "zh-CN": "名称"
+       },
+       "kind": "text"
+      },
+      {
+       "id": "thrust_N",
+       "label": {
+        "en": "Thrust",
+        "zh-CN": "推力"
+       },
+       "kind": "number",
+       "unit": "N",
+       "min": 0.1,
+       "max": 20000
+      },
+      {
+       "id": "shaft_power_W",
+       "label": {
+        "en": "Shaft power",
+        "zh-CN": "轴功率"
+       },
+       "kind": "number",
+       "unit": "W",
+       "min": 0,
+       "max": 1000000
+      },
+      {
+       "id": "rpm",
+       "label": {
+        "en": "Speed",
+        "zh-CN": "转速"
+       },
+       "kind": "number",
+       "unit": "rpm",
+       "min": 500,
+       "max": 40000
+      },
+      {
+       "id": "rpm_max",
+       "label": {
+        "en": "Max speed",
+        "zh-CN": "最高转速"
+       },
+       "kind": "number",
+       "unit": "rpm",
+       "min": 500,
+       "max": 40000
+      },
+      {
+       "id": "airspeed_ms",
+       "label": {
+        "en": "Airspeed (axial)",
+        "zh-CN": "轴向来流速度"
+       },
+       "kind": "number",
+       "unit": "m/s",
+       "min": 0,
+       "max": 80
+      },
+      {
+       "id": "altitude_m",
+       "label": {
+        "en": "Altitude",
+        "zh-CN": "海拔"
+       },
+       "kind": "number",
+       "unit": "m",
+       "min": -500,
+       "max": 15000
+      },
+      {
+       "id": "density_kgm3",
+       "label": {
+        "en": "Density",
+        "zh-CN": "密度"
+       },
+       "kind": "number",
+       "unit": "kg/m³",
+       "min": 0.1,
+       "max": 1100
+      },
+      {
+       "id": "temperature_C",
+       "label": {
+        "en": "Temperature",
+        "zh-CN": "温度"
+       },
+       "kind": "number",
+       "unit": "°C",
+       "min": -60,
+       "max": 80
+      },
+      {
+       "id": "duty_pct",
+       "label": {
+        "en": "Share of time",
+        "zh-CN": "时间占比"
+       },
+       "kind": "number",
+       "unit": "%",
+       "min": 0,
+       "max": 100
+      },
+      {
+       "id": "priority",
+       "label": {
+        "en": "Priority",
+        "zh-CN": "优先级"
+       },
+       "kind": "choice",
+       "options": [
+        {
+         "value": "main",
+         "label": {
+          "en": "Main (optimised for)",
+          "zh-CN": "主要（按此优化）"
+         }
+        },
+        {
+         "value": "check",
+         "label": {
+          "en": "Check (must pass)",
+          "zh-CN": "校核（须满足）"
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "fluid",
+   "title": {
+    "en": "4. Fluid and environment",
+    "zh-CN": "4. 流体与环境"
+   },
+   "fields": [
+    {
+     "id": "fluid",
+     "label": {
+      "en": "Fluid",
+      "zh-CN": "流体"
+     },
+     "kind": "choice",
+     "tip": {
+      "en": "Follows the application; air 1.225, sea water 1025, fresh water 998 kg/m³ when no density is given.",
+      "zh-CN": "随应用而定；未给出密度时空气 1.225、海水 1025、淡水 998 kg/m³。"
+     },
+     "required": true,
+     "options": [
+      {
+       "value": "air",
+       "label": {
+        "en": "Air",
+        "zh-CN": "空气"
+       }
+      },
+      {
+       "value": "sea_water",
+       "label": {
+        "en": "Sea water",
+        "zh-CN": "海水"
+       }
+      },
+      {
+       "value": "fresh_water",
+       "label": {
+        "en": "Fresh water",
+        "zh-CN": "淡水"
+       }
+      }
+     ]
+    },
+    {
+     "id": "ambient_temp_C",
+     "label": {
+      "en": "Ambient temperature",
+      "zh-CN": "环境温度"
+     },
+     "kind": "range",
+     "unit": "°C",
+     "min": -60,
+     "max": 80
+    },
+    {
+     "id": "humidity",
+     "label": {
+      "en": "Rain / spray",
+      "zh-CN": "雨水 / 飞溅"
+     },
+     "kind": "choice",
+     "options": [
+      {
+       "value": "none",
+       "label": {
+        "en": "None",
+        "zh-CN": "无"
+       }
+      },
+      {
+       "value": "rain",
+       "label": {
+        "en": "Rain",
+        "zh-CN": "雨水"
+       }
+      },
+      {
+       "value": "spray",
+       "label": {
+        "en": "Spray",
+        "zh-CN": "飞溅"
+       }
+      }
+     ]
+    },
+    {
+     "id": "salt",
+     "label": {
+      "en": "Salt exposure",
+      "zh-CN": "盐雾"
+     },
+     "kind": "bool"
+    },
+    {
+     "id": "uv",
+     "label": {
+      "en": "UV / outdoor",
+      "zh-CN": "紫外线 / 户外"
+     },
+     "kind": "bool"
+    },
+    {
+     "id": "sand_dust",
+     "label": {
+      "en": "Sand / dust",
+      "zh-CN": "沙尘"
+     },
+     "kind": "bool"
+    },
+    {
+     "id": "shaft_depth_m",
+     "label": {
+      "en": "Shaft depth (cavitation margin)",
+      "zh-CN": "轴深（空化裕度）"
+     },
+     "kind": "number",
+     "unit": "m",
+     "min": 0,
+     "max": 100,
+     "show_if": {
+      "field": "fluid",
+      "in": [
+       "sea_water",
+       "fresh_water"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "motor",
+   "title": {
+    "en": "5. Motor and drive",
+    "zh-CN": "5. 电机与驱动"
+   },
+   "fields": [
+    {
+     "id": "motor_link",
+     "label": {
+      "en": "Motor",
+      "zh-CN": "电机"
+     },
+     "kind": "text",
+     "tip": {
+      "en": "A project motor or a catalogue motor (die / configuration), or 'customer's own'. With a linked motor its Kv, current and voltage are the ones used.",
+      "zh-CN": "项目电机或目录电机（冲片 / 配置），或“客户自有”。关联电机时使用其 Kv、电流和电压。"
+     }
+    },
+    {
+     "id": "motor_kv",
+     "label": {
+      "en": "Motor Kv",
+      "zh-CN": "电机 Kv"
+     },
+     "kind": "number",
+     "unit": "rpm/V",
+     "min": 1,
+     "max": 10000
+    },
+    {
+     "id": "supply_voltage_nom_V",
+     "label": {
+      "en": "Supply voltage, nominal",
+      "zh-CN": "供电电压（额定）"
+     },
+     "kind": "number",
+     "unit": "V",
+     "min": 1,
+     "max": 1500
+    },
+    {
+     "id": "supply_voltage_min_V",
+     "label": {
+      "en": "Supply voltage, empty battery",
+      "zh-CN": "供电电压（电池耗尽）"
+     },
+     "kind": "number",
+     "unit": "V",
+     "min": 1,
+     "max": 1500
+    },
+    {
+     "id": "motor_max_power_W",
+     "label": {
+      "en": "Motor max power",
+      "zh-CN": "电机最大功率"
+     },
+     "kind": "number",
+     "unit": "W",
+     "min": 1,
+     "max": 1000000
+    },
+    {
+     "id": "rpm_max",
+     "label": {
+      "en": "Max speed (motor or structure)",
+      "zh-CN": "最高转速（电机或结构）"
+     },
+     "kind": "number",
+     "unit": "rpm",
+     "min": 500,
+     "max": 40000
+    },
+    {
+     "id": "tip_mach_max",
+     "label": {
+      "en": "Max tip Mach",
+      "zh-CN": "最大桨尖马赫数"
+     },
+     "kind": "number",
+     "min": 0.2,
+     "max": 0.95,
+     "default": 0.7,
+     "show_if": {
+      "field": "fluid",
+      "not_in": [
+       "sea_water",
+       "fresh_water"
+      ]
+     }
+    },
+    {
+     "id": "tip_speed_max_ms",
+     "label": {
+      "en": "Max tip speed",
+      "zh-CN": "最大桨尖速度"
+     },
+     "kind": "number",
+     "unit": "m/s",
+     "min": 1,
+     "max": 100,
+     "show_if": {
+      "field": "fluid",
+      "in": [
+       "sea_water",
+       "fresh_water"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "hub",
+   "title": {
+    "en": "6. Hub and mounting",
+    "zh-CN": "6. 桨毂与安装"
+   },
+   "fields": [
+    {
+     "id": "mount_type",
+     "label": {
+      "en": "Mounting",
+      "zh-CN": "安装方式"
+     },
+     "kind": "choice",
+     "required": true,
+     "options": [
+      {
+       "value": "shaft_bore",
+       "label": {
+        "en": "Shaft bore",
+        "zh-CN": "轴孔"
+       }
+      },
+      {
+       "value": "bolt_pattern",
+       "label": {
+        "en": "Bolt pattern (flange)",
+        "zh-CN": "螺栓孔（法兰）"
+       }
+      },
+      {
+       "value": "adapter",
+       "label": {
+        "en": "Prop adapter",
+        "zh-CN": "桨夹 / 适配器"
+       }
+      },
+      {
+       "value": "collet",
+       "label": {
+        "en": "Collet",
+        "zh-CN": "夹头"
+       }
+      },
+      {
+       "value": "drawing",
+       "label": {
+        "en": "Customer drawing",
+        "zh-CN": "客户图纸"
+       }
+      }
+     ]
+    },
+    {
+     "id": "shaft_bore_mm",
+     "label": {
+      "en": "Shaft bore",
+      "zh-CN": "轴孔直径"
+     },
+     "kind": "number",
+     "unit": "mm",
+     "min": 1,
+     "max": 100
+    },
+    {
+     "id": "bolt_circle_mm",
+     "label": {
+      "en": "Bolt circle",
+      "zh-CN": "螺栓分布圆"
+     },
+     "kind": "number",
+     "unit": "mm",
+     "min": 1,
+     "max": 500
+    },
+    {
+     "id": "bolt_count",
+     "label": {
+      "en": "Bolt count",
+      "zh-CN": "螺栓数量"
+     },
+     "kind": "number",
+     "min": 1,
+     "max": 24,
+     "integer": true
+    },
+    {
+     "id": "bolt_size",
+     "label": {
+      "en": "Bolt size",
+      "zh-CN": "螺栓规格"
+     },
+     "kind": "text",
+     "tip": {
+      "en": "For example M3.",
+      "zh-CN": "例如 M3。"
+     }
+    },
+    {
+     "id": "hub_thickness_max_mm",
+     "label": {
+      "en": "Max hub thickness",
+      "zh-CN": "最大桨毂厚度"
+     },
+     "kind": "number",
+     "unit": "mm",
+     "min": 1,
+     "max": 500
+    },
+    {
+     "id": "hub_diameter_max_mm",
+     "label": {
+      "en": "Max hub diameter",
+      "zh-CN": "最大桨毂直径"
+     },
+     "kind": "number",
+     "unit": "mm",
+     "min": 1,
+     "max": 1000
+    },
+    {
+     "id": "spinner",
+     "label": {
+      "en": "Spinner",
+      "zh-CN": "整流罩"
+     },
+     "kind": "bool"
+    },
+    {
+     "id": "interface_drawing",
+     "label": {
+      "en": "Interface drawing",
+      "zh-CN": "接口图纸"
+     },
+     "kind": "text",
+     "tip": {
+      "en": "The name of the drawing in the project Documents.",
+      "zh-CN": "项目文档中的图纸名称。"
+     }
+    }
+   ]
+  },
+  {
+   "id": "limits",
+   "title": {
+    "en": "7. Limits and targets",
+    "zh-CN": "7. 限制与目标"
+   },
+   "fields": [
+    {
+     "id": "mass_max_g",
+     "label": {
+      "en": "Max mass per propeller",
+      "zh-CN": "单个螺旋桨最大质量"
+     },
+     "kind": "number",
+     "unit": "g",
+     "min": 0.1,
+     "max": 100000
+    },
+    {
+     "id": "inertia_max_kgm2",
+     "label": {
+      "en": "Max inertia",
+      "zh-CN": "最大转动惯量"
+     },
+     "kind": "number",
+     "tip": {
+      "en": "Matters for the control response of a multirotor.",
+      "zh-CN": "影响多旋翼的控制响应。"
+     },
+     "unit": "kg·m²",
+     "min": 0,
+     "max": 1000
+    },
+    {
+     "id": "noise_limit_dba",
+     "label": {
+      "en": "Noise limit",
+      "zh-CN": "噪声限值"
+     },
+     "kind": "number",
+     "tip": {
+      "en": "At the distance below. We compute the tip speed only; the acoustic level is not modelled yet.",
+      "zh-CN": "在下方距离处。我们只计算桨尖速度；声压级尚未建模。"
+     },
+     "unit": "dB(A)",
+     "min": 0,
+     "max": 200
+    },
+    {
+     "id": "noise_distance_m",
+     "label": {
+      "en": "Noise measured at",
+      "zh-CN": "噪声测量距离"
+     },
+     "kind": "number",
+     "unit": "m",
+     "min": 0.1,
+     "max": 1000
+    },
+    {
+     "id": "noise_lower_is_better",
+     "label": {
+      "en": "Noise: lower is better",
+      "zh-CN": "噪声：越低越好"
+     },
+     "kind": "bool"
+    },
+    {
+     "id": "efficiency_metric",
+     "label": {
+      "en": "Efficiency target as",
+      "zh-CN": "效率目标类型"
+     },
+     "kind": "choice",
+     "options": [
+      {
+       "value": "g_per_w_hover",
+       "label": {
+        "en": "g/W at hover",
+        "zh-CN": "悬停时 g/W"
+       }
+      },
+      {
+       "value": "figure_of_merit",
+       "label": {
+        "en": "Figure of merit",
+        "zh-CN": "品质因数"
+       }
+      },
+      {
+       "value": "eta_cruise",
+       "label": {
+        "en": "Efficiency at cruise",
+        "zh-CN": "巡航效率"
+       }
+      }
+     ]
+    },
+    {
+     "id": "efficiency_target",
+     "label": {
+      "en": "Efficiency target",
+      "zh-CN": "效率目标"
+     },
+     "kind": "number",
+     "tip": {
+      "en": "A target, not a guarantee in the first iteration.",
+      "zh-CN": "这是目标，第一轮迭代不作保证。"
+     },
+     "min": 0,
+     "max": 100
+    },
+    {
+     "id": "balance_grade",
+     "label": {
+      "en": "Balance grade",
+      "zh-CN": "平衡等级"
+     },
+     "kind": "choice",
+     "options": [
+      {
+       "value": "G16",
+       "label": {
+        "en": "G16",
+        "zh-CN": "G16"
+       }
+      },
+      {
+       "value": "G6.3",
+       "label": {
+        "en": "G6.3",
+        "zh-CN": "G6.3"
+       }
+      },
+      {
+       "value": "G2.5",
+       "label": {
+        "en": "G2.5",
+        "zh-CN": "G2.5"
+       }
+      },
+      {
+       "value": "G1",
+       "label": {
+        "en": "G1",
+        "zh-CN": "G1"
+       }
+      }
+     ]
+    },
+    {
+     "id": "safety_factor_min",
+     "label": {
+      "en": "Min safety factor (root stress at max speed)",
+      "zh-CN": "最小安全系数（最高转速下根部应力）"
+     },
+     "kind": "number",
+     "min": 1,
+     "max": 10,
+     "default": 2
+    }
+   ]
+  },
+  {
+   "id": "material",
+   "title": {
+    "en": "8. Material and process",
+    "zh-CN": "8. 材料与工艺"
+   },
+   "fields": [
+    {
+     "id": "material",
+     "label": {
+      "en": "Material",
+      "zh-CN": "材料"
+     },
+     "kind": "choice",
+     "options": [
+      {
+       "value": "carbon_fibre",
+       "label": {
+        "en": "Carbon fibre",
+        "zh-CN": "碳纤维"
+       }
+      },
+      {
+       "value": "glass_fibre",
+       "label": {
+        "en": "Glass fibre",
+        "zh-CN": "玻璃纤维"
+       }
+      },
+      {
+       "value": "pa_cf",
+       "label": {
+        "en": "PA-CF (printed or moulded)",
+        "zh-CN": "PA-CF（打印或模压）"
+       }
+      },
+      {
+       "value": "pa",
+       "label": {
+        "en": "PA",
+        "zh-CN": "PA"
+       }
+      },
+      {
+       "value": "wood",
+       "label": {
+        "en": "Wood",
+        "zh-CN": "木材"
+       }
+      },
+      {
+       "value": "aluminium",
+       "label": {
+        "en": "Aluminium",
+        "zh-CN": "铝"
+       }
+      },
+      {
+       "value": "no_preference",
+       "label": {
+        "en": "No preference",
+        "zh-CN": "无偏好"
+       }
+      }
+     ]
+    },
+    {
+     "id": "process",
+     "label": {
+      "en": "Process",
+      "zh-CN": "工艺"
+     },
+     "kind": "choice",
+     "options": [
+      {
+       "value": "moulded",
+       "label": {
+        "en": "Moulded",
+        "zh-CN": "模压"
+       }
+      },
+      {
+       "value": "cnc",
+       "label": {
+        "en": "CNC",
+        "zh-CN": "数控加工"
+       }
+      },
+      {
+       "value": "printed",
+       "label": {
+        "en": "3-D printed",
+        "zh-CN": "3D 打印"
+       }
+      },
+      {
+       "value": "no_preference",
+       "label": {
+        "en": "No preference",
+        "zh-CN": "无偏好"
+       }
+      }
+     ]
+    },
+    {
+     "id": "surface_finish",
+     "label": {
+      "en": "Surface finish / colour",
+      "zh-CN": "表面处理 / 颜色"
+     },
+     "kind": "text"
+    }
+   ]
+  },
+  {
+   "id": "quantity",
+   "title": {
+    "en": "9. Quantity, standards, documents",
+    "zh-CN": "9. 数量、标准、文件"
+   },
+   "fields": [
+    {
+     "id": "quantity_samples",
+     "label": {
+      "en": "Samples",
+      "zh-CN": "样品数量"
+     },
+     "kind": "number",
+     "tip": {
+      "en": "Pairs when CW + CCW.",
+      "zh-CN": "顺逆配对时按对计。"
+     },
+     "unit": "pcs",
+     "min": 1,
+     "max": 100000,
+     "integer": true
+    },
+    {
+     "id": "quantity_series",
+     "label": {
+      "en": "Series per year",
+      "zh-CN": "年批量"
+     },
+     "kind": "number",
+     "unit": "pcs",
+     "min": 1,
+     "max": 100000000,
+     "integer": true
+    },
+    {
+     "id": "standards",
+     "label": {
+      "en": "Standards",
+      "zh-CN": "标准"
+     },
+     "kind": "list",
+     "tip": {
+      "en": "For example ISO 21940 (balance), a marine class.",
+      "zh-CN": "例如 ISO 21940（平衡）、船级社规范。"
+     }
+    },
+    {
+     "id": "test_requirement",
+     "label": {
+      "en": "Test",
+      "zh-CN": "测试"
+     },
+     "kind": "choice",
+     "options": [
+      {
+       "value": "static_stand",
+       "label": {
+        "en": "Static thrust stand",
+        "zh-CN": "静态推力台"
+       }
+      },
+      {
+       "value": "wind_tunnel",
+       "label": {
+        "en": "Wind tunnel",
+        "zh-CN": "风洞"
+       }
+      },
+      {
+       "value": "none",
+       "label": {
+        "en": "None",
+        "zh-CN": "无"
+       }
+      }
+     ]
+    },
+    {
+     "id": "documents",
+     "label": {
+      "en": "Documents",
+      "zh-CN": "文件"
+     },
+     "kind": "rows",
+     "columns": [
+      {
+       "id": "name",
+       "label": {
+        "en": "Document",
+        "zh-CN": "文件"
+       },
+       "kind": "text"
+      },
+      {
+       "id": "ref",
+       "label": {
+        "en": "Where",
+        "zh-CN": "位置"
+       },
+       "kind": "text"
+      }
+     ]
+    },
+    {
+     "id": "notes",
+     "label": {
+      "en": "Notes",
+      "zh-CN": "备注"
+     },
+     "kind": "longtext"
+    }
+   ]
+  }
+ ]
+}

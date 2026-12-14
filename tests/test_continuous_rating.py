@@ -885,3 +885,30 @@ def test_a_missed_verification_says_by_how_much():
                                   "I_cont_A_rms": 24.0, "verified": False,
                                   "miss_K": 6.2}}
     assert ccr.headline(block).endswith("(estimate, real pass +6.2 K)")
+
+
+# ── 2026-12-11 (US · ferrite): a rating whose network did not settle is NOT A RATING ────────────────────────────────────────────────────────────────
+
+def _ferrite_search(net, monkeypatch=None):
+    from tests.test_thermal_duty_cycle import FERRITE_CAPS, FERRITE_LOSS
+    loss = {**FERRITE_LOSS, "winding": 12262.559, "coil_ref_c": 129.8, "rpm": 0.0, "notes": [], "total_W": sum(FERRITE_LOSS.values())}
+    return ccr._search_scale(loss, 12262.559, net, FERRITE_CAPS, [_limit("winding", "winding", 180.0), _limit("magnet", "magnet", 225.0)], "t")
+
+
+def test_the_search_reports_whether_its_network_settled_and_the_magnet_follows_its_rotor():
+    from tests.test_thermal_duty_cycle import _ferrite_net
+    got = _ferrite_search(_ferrite_net())
+    assert got["feasible"] is True and got["settled"] is True
+    st = got["state_c"]
+    assert abs(st["magnet"] - st["rotor"]) < 2.0, st                     # on a machine with a strong root the magnet is at its rotor's temperature
+
+
+def test_a_weak_root_with_the_old_horizon_is_reported_as_unsettled(monkeypatch):
+    from tests.test_thermal_duty_cycle import _ferrite_net
+    weak = _ferrite_net()
+    weak.G["m_r"] = 0.12                                                  # what the fit used to produce
+    monkeypatch.setattr(dc, "_slow_time_constant", lambda *a, **k: 0.0)  # and the horizon of the whole machine alone
+    got = _ferrite_search(weak)
+    assert got["settled"] is False
+    assert got["state_c"]["rotor"] - got["state_c"]["magnet"] > 50.0      # the magnet node hangs far below its rotor (ferrite cont5000: 57 vs 193 C)
+    assert ccr.headline({"trustworthy": False, "feasible": True, "notes": ["THE NETWORK DID NOT SETTLE: x"], "note": "y"}).startswith("NOT A RATING — THE NETWORK DID NOT SETTLE")

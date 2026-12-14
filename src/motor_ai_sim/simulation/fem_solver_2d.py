@@ -419,6 +419,8 @@ _DAXIS_SYMMETRIC_KEYS = frozenset({
     "rotor_outer_radius", "rotor_inner_radius", "rotor_house_height",
     "rotor_hole", "rotor_fill_r", "magnet_height", "magnet_down_height",
     "magnet_fill_down", "magnet_fill_up", "magnet_fill_radius",
+    # the block magnet is drawn ±x about its axis too (cadquery_geometry._magnet_rect)
+    "magnet_width", "magnet_chamfer", "pocket_corner_r",
     "magnet_up_gap", "magnet_lamination", "shaft_height", "shaft_diameter",
     "sleeve_thickness",
     # 2-D solve: the stack length never enters the cross-section

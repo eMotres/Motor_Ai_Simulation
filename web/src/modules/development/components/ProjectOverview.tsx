@@ -10,7 +10,11 @@ import type { ProjectSummary } from '../types';
 import { shownStatus } from '../projectStage';
 import ProjectCover from './ProjectCover';
 import type { ViewMode } from '../../../lib/viewMode';
-import { groupByType, projectTypeOf, type ProjectType } from '../projectType';
+import { filterByType, groupByType, projectTypeOf, TYPE_FILTERS, type ProjectType, type TypeFilter } from '../projectType';
+import ProjectTypeIcon from './ProjectTypeIcon';
+import { useRememberedView } from '../../../lib/useRememberedView';
+import { oneOf } from '../../../lib/viewMemory';
+import { developmentViewScope } from '../viewState';
 
 export interface ProjectOverviewProps {
   projects: ProjectSummary[];
@@ -52,15 +56,29 @@ const Bar: React.FC<{ filled: number; total: number }> = ({ filled, total }) => 
   </Box>
 );
 
-/** Two groups, Motors and Controllers (owner 2026-11-23: "split the projects into two categories ... and align everything, even
- *  tables"): a heading each, an empty group shows nothing; in the list every group is the same fixed-column table, so the state
- *  switch and every other column sit at the same x in all rows of both groups. */
+/** The groups, Motors, Controllers, Propellers, Other (owner 2026-11-23: "split the projects into two categories ... and align everything, even
+ *  tables"; 2026-12-13: four types): a heading with the type's icon each, an empty group shows nothing; in the list every group is the same
+ *  fixed-column table, so the state switch and every other column sit at the same x in all rows of every group.  With more than one type in
+ *  the list a filter row shows one type or all (remembered per account). */
 const ProjectOverview: React.FC<ProjectOverviewProps> = (props) => {
-  const groups = groupByType(props.projects);
-  return <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>{groups.map((g) => <Box key={g.type} data-testid={`project-group-${g.type}`}>
-    <Typography component="h2" sx={{ fontSize: 13, fontWeight: 800, color: 'var(--text-1)', mb: 0.75 }}>{props.t(`group.${g.type}`, { ns: 'controllerProject' })}</Typography>
-    <ProjectGroup {...props} projects={g.projects} type={g.type} />
-  </Box>)}</Box>;
+  const [filter, setFilter] = useRememberedView<TypeFilter>(`${developmentViewScope(props.email || 'anon')}.typeFilter`, 'all', oneOf(TYPE_FILTERS));
+  const all = groupByType(props.projects);
+  const shown = all.length > 1 ? filter : 'all';            // one type only: no filter row, everything shown
+  const groups = groupByType(filterByType(props.projects, shown));
+  const tp = (key: string, opts?: Record<string, unknown>) => props.t(key, { ns: 'controllerProject', ...opts });
+  return <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+    {all.length > 1 && <Box data-testid="project-type-filter" sx={{ display: 'flex', gap: 0.75, flexWrap: 'wrap', alignItems: 'center' }}>
+      {TYPE_FILTERS.filter((f) => f === 'all' || all.some((g) => g.type === f)).map((f) => {
+        const n = f === 'all' ? props.projects.length : (all.find((g) => g.type === f)?.projects.length ?? 0);
+        return <Chip key={f} size="small" data-testid={`project-type-filter-${f}`} clickable color={shown === f ? 'primary' : 'default'} variant={shown === f ? 'filled' : 'outlined'}
+          icon={f === 'all' ? undefined : <ProjectTypeIcon type={f} size={15} />} label={`${tp(f === 'all' ? 'filter.all' : `group.${f}`)} ${n}`} onClick={() => setFilter(f)} />;
+      })}
+    </Box>}
+    {groups.map((g) => <Box key={g.type} data-testid={`project-group-${g.type}`}>
+      <Typography component="h2" sx={{ display: 'flex', alignItems: 'center', gap: 0.75, fontSize: 13, fontWeight: 800, color: 'var(--text-1)', mb: 0.75 }}><ProjectTypeIcon type={g.type} size={17} />{tp(`group.${g.type}`)}</Typography>
+      <ProjectGroup {...props} projects={g.projects} type={g.type} />
+    </Box>)}
+  </Box>;
 };
 
 const ProjectGroup: React.FC<ProjectOverviewProps & { type: ProjectType }> = ({ projects, mode, unread, email, language, onOpen, t, rowExtra, type }) => {

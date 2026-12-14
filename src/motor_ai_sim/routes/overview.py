@@ -149,7 +149,9 @@ def build(projects: List[dict], productions: List[dict], registry: Dict[str, Any
         pid = str(p.get("id") or "")
         if not pid:
             continue
-        linked = [m for m in p.get("linked_motors") or [] if isinstance(m, dict) and m.get("die") and m.get("config")]
+        # its motors and the productions linked by hand (boards, assemblies: 2026-12-14) - both are the project's items
+        linked = [m for m in list(p.get("linked_motors") or []) + list(p.get("linked_productions") or [])
+                  if isinstance(m, dict) and m.get("die") and m.get("config")]
         sub = p.get("spec_submitted") if isinstance(p.get("spec_submitted"), dict) else None
         proj_rows[pid] = {
             "id": pid, "title": str(p.get("title") or ""), "customer_org": str(p.get("customer_org") or ""),

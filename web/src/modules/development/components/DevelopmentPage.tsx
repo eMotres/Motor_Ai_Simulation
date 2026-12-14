@@ -183,8 +183,10 @@ export default function DevelopmentPage() {
   const [catalog, setCatalog] = useState<CatalogController[]>([]);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [messages, setMessages] = useState<ProjectThreadMessage[]>([]);
-  // the productions of the linked motors (owner 2026-11-02): derived on the server from linked_motors, never linked by hand
+  // the productions of the linked motors (owner 2026-11-02: derived on the server from linked_motors) and the board / assembly
+  // productions linked by hand (owner 2026-12-14)
   const [productions, setProductions] = useState<ProjectProductionEntry[]>([]);
+  const [productionsRev, setProductionsRev] = useState(0);
   useEffect(() => {
     const id = selected?.id;
     setProductions([]);
@@ -192,7 +194,7 @@ export default function DevelopmentPage() {
     let live = true;
     void developmentApi.productions(id).then((rows) => { if (live) setProductions(rows); }).catch(() => { /* no production view */ });
     return () => { live = false; };
-  }, [selected?.id]);
+  }, [selected?.id, productionsRev]);
   const [message, setMessage] = useState('');
   const [messageFieldRef, setMessageFieldRef] = useState('');
   const [reviewField, setReviewField] = useState('');
@@ -826,7 +828,7 @@ export default function DevelopmentPage() {
         { id: 'messages', label: projectUnread(selected) > 0 ? <Tooltip title={tr('unread.tip', { count: projectUnread(selected) })}><span>{tr('tabs.messages')} <Chip size="small" color="primary" label={unreadLabel(projectUnread(selected))} sx={{ height: 16, fontSize: 10, ml: 0.5 }} /></span></Tooltip> : tr('tabs.messages') },
         { id: 'documents' as const, label: tr('tabs.documents') },
         { id: 'model3d' as const, label: <ProjectModel3DTabLabel /> },   // the SAME viewer as Configure (owner 2026-11-22)
-        ...(hasProductionView(productions) ? [{ id: 'production' as const, label: tr('tabs.production') }] : []),
+        ...(hasProductionView(productions) || (canManageProjectMotors && !isMotorProject) ? [{ id: 'production' as const, label: tr('tabs.production') }] : []),
         // the quote an admin shared (owner 2026-11-03): read-only, for the project's members (the server decides who may read it)
         ...(selected.quote_shared ? [{ id: 'quote' as const, label: tr('tabs.quote') }] : []),
         // ADMIN ONLY (owner 2026-11-02): the project cost estimate; never for the customer, a viewer, the factory or an agent
@@ -904,7 +906,8 @@ export default function DevelopmentPage() {
     {view === 'model3d' && <Model3DSuspense fallback={<CircularProgress size={18} />}><ProjectModel3D projectId={selected.id} controller={isController} motors={[...motors.filter((m) => m.kind !== 'history' && m.recommended), ...motors.filter((m) => m.kind !== 'history' && !m.recommended)]} language={i18n.language} /></Model3DSuspense>}
     {view === 'certification' && certificationVisible && <ContractSuspense fallback={<CircularProgress size={18} />}><ProjectCertification projectId={selected.id} isAdmin={isAdmin} /></ContractSuspense>}
     {view === 'contract' && contractVisible && <ContractSuspense fallback={<CircularProgress size={18} />}><ProjectContract projectId={selected.id} isAdmin={isAdmin} /></ContractSuspense>}
-    {view === 'production' && <ProjectProductions projectId={selected.id} entries={productions} language={i18n.language} t={tr} />}
+    {view === 'production' && <ProjectProductions projectId={selected.id} entries={productions} language={i18n.language} t={tr}
+      canLink={canManageProjectMotors} onChanged={() => setProductionsRev((n) => n + 1)} />}
     {view === 'quote' && selected.quote_shared && <ProjectQuote key={selected.id} projectId={selected.id} t={tr} />}
     {view === 'cost' && isAdmin && <CostEstimateWizard key={selected.id} projectId={selected.id} language={i18n.language} t={tr} who={user?.email ?? 'admin'}
       onShared={(value) => setSelected((cur) => (cur && cur.id === selected.id ? { ...cur, quote_shared: value } : cur))} />}

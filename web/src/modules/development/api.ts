@@ -3,7 +3,7 @@ import { serverErrorText } from '../../lib/uploadQueue';
 import type { CatalogController } from './controllerCatalog';
 import { parseActivity } from './stageBarModel';
 import { finalComparison } from '../../lib/resultsPanel';
-import type { ProjectProductionEntry } from './projectProductions';
+import type { LinkableProduction, ProjectProductionEntry } from './projectProductions';
 import type { CostEstimate, CostEstimateAnswer, CostSnapshot, CostSuggestions } from './costEstimate';
 import type { OrderRequest } from './orderRequests';
 import type { ExistingSize } from './odSizes';
@@ -141,6 +141,10 @@ export const developmentApi = {
   snapshots: async (id: string) => (await call<{ snapshots: ProjectSnapshot[] }>('GET', `${p(id)}/snapshots`)).snapshots,
   /** The productions of the project's linked motors, as the caller may see them (owner 2026-11-02; projectProductions.ts). */
   productions: async (id: string) => (await call<{ productions: ProjectProductionEntry[] }>('GET', `${p(id)}/productions`)).productions ?? [],
+  /** Productions that are not catalog motors (boards, assemblies) and that the caller may link here (owner 2026-12-14). */
+  linkableProductions: async (id: string) => (await call<{ productions: LinkableProduction[] }>('GET', `${p(id)}/productions/linkable`)).productions ?? [],
+  linkProduction: (id: string, die: string, config: string) => call<unknown>('POST', `${p(id)}/productions/link`, { die, config }),
+  unlinkProduction: (id: string, die: string, config: string) => call<unknown>('DELETE', `${p(id)}/productions/link?die=${enc(die)}&config=${enc(config)}`),
   /** The public existing sizes the specification form offers (owner 2026-11-25), closest to the preferred diameter first. */
   existingSizes: (id: string, q: { preferredMin?: number; preferredMax?: number; max?: number } = {}) => {
     const qs = [['preferred_min_mm', q.preferredMin], ['preferred_max_mm', q.preferredMax], ['max_mm', q.max]].filter(([, v]) => typeof v === 'number' && Number.isFinite(v) && (v as number) > 0).map(([k, v]) => `${k}=${v}`).join('&');

@@ -311,7 +311,8 @@ def plan(doc: Dict[str, Any], catalog: Dict[str, Dict[str, Any]], projects: List
         pid = str(p["id"])
         prj = ensure("project", "projects", pid, title=str(p.get("title") or ""))
         statuses: Dict[Tuple[str, str], set] = {}
-        for m in p.get("linked_motors") or []:
+        # the motors it links, and the productions that are not catalog motors linked by hand (2026-12-14)
+        for m in list(p.get("linked_motors") or []) + list(p.get("linked_productions") or []):
             if isinstance(m, dict) and m.get("die") and m.get("config"):
                 statuses.setdefault((str(m["die"]), str(m["config"])), set()).add(str(m.get("status") or "current"))
         linked = set(statuses)

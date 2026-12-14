@@ -680,7 +680,8 @@ def _geo_sig(geometry: dict) -> str:
     which matters when the question is "why does this card show that torque?".
     """
     try:
-        g = dict(geometry or {})
+        from motor_ai_sim.geometry.motor_geometry import identity_view
+        g = identity_view(geometry)      # the ONE normaliser of optional keys (the identity on every key that exists today)
         items = {k: v for k, v in g.items()
                  if isinstance(v, (int, float)) and not isinstance(v, bool)}
         # The OD-notch FLAG is the one bool that is a different machine: it is

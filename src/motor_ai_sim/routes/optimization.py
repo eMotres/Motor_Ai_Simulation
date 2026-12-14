@@ -291,7 +291,8 @@ def _config_fingerprint(exclude_geo_keys=()) -> str:
         # The stamp, the machine-now check and the eval cache key all pass
         # the swept names here, so a point's key depends on ITS override
         # value and not on whatever base happens to be in the file.
-        _geo_fp = dict(cfg.get("geometry") or {})
+        from motor_ai_sim.geometry.motor_geometry import identity_view as _iv
+        _geo_fp = _iv(cfg.get("geometry"))     # the ONE normaliser of optional keys (the identity on today's keys)
         for _k in (exclude_geo_keys or ()):
             _geo_fp.pop(str(_k), None)
         phys = {"geometry": _geo_fp, "winding": wind_res,
@@ -408,6 +409,18 @@ def _eval_cache_key(overrides: Dict[str, float], current_a: float, steps: int,
     in the key but in ``ov``, so they are never dropped as no-ops."""
     if sampling_purpose not in ("standard", "optimization", "cogging_quality"):
         raise ValueError("invalid sampling_purpose")
+    # The ONE normaliser of optional keys: the candidate is a PATCH over the live geometry (``identity_patch``: the
+    # identity on every key that exists today; a canonicalised key's off spellings are one value, and none at all
+    # when the live machine reads the same).
+    from motor_ai_sim.geometry.motor_geometry import OPTIONAL_KEYS as _OK, identity_patch as _ip
+    _canon_keys = {e.name for e in _OK if e.canonicalise_off}
+    try:
+        _live_geo = dict(get_config().get("geometry") or {})
+    except Exception:  # noqa: BLE001 — a key must never fail on a config hiccup
+        _live_geo = None
+    # (a key ``cfg_fp`` was computed without is never a no-op: it is normalised without the live base)
+    _ov_id = _ip({k: v for k, v in (overrides or {}).items() if k not in fp_excludes}, _live_geo)
+    _ov_id.update(_ip({k: v for k, v in (overrides or {}).items() if k in fp_excludes}))
     payload = {
         # Key-format version.  Bumped when the MEANING of a component changes:
         # v2 = end_winding_factor is now honored by refine_proc (it used to be
@@ -460,7 +473,9 @@ def _eval_cache_key(overrides: Dict[str, float], current_a: float, steps: int,
         # served the first's torque and voltage (server, 2026-10-30, M1-L220-R3:
         # six 1400 rpm points identical, 104.509 / 103.467 / 101.615 N·m and
         # 425.88 / 421.98 / 418.05 V at both 16 and 17 turns).
-        "ov": {k: round(float(v), 6) for k, v in sorted(overrides.items())
+        # (None = an explicit off of a canonicalised key, from ``identity_patch``; a raw None of any other key still raises)
+        "ov": {k: (None if v is None and k in _canon_keys else round(float(v), 6))
+               for k, v in sorted(_ov_id.items())
                if k in fp_excludes or not _override_is_noop(k, v)},
         "I": round(float(current_a), 4), "steps": int(steps),
         "ct": round(float(coil_temp_c), 2), "np": round(float(n_periods), 5),

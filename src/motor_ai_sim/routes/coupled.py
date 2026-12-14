@@ -862,9 +862,12 @@ def _note_solved_build(body: Dict[str, Any]) -> bool:
         from motor_ai_sim.config import get_config
         from motor_ai_sim.routes import family as _fam
         from motor_ai_sim.routes._validation import parse_geo_override
-        g = dict((get_config().get("geometry") or {}))
-        g.update(parse_geo_override(body.get("geo")) or {})
-        return _fam.note_duty_solved_build(g, "coupled")
+        from motor_ai_sim.geometry.motor_geometry import identity_view, merge_machine
+        # The machine the solver builds (``merge_geo_override``'s optional-key rule: ``keep_none``, no reset, the notch
+        # inference), through the ONE normaliser; derived fields are left as the config states them (as before).
+        g = merge_machine(dict((get_config().get("geometry") or {})),
+                          parse_geo_override(body.get("geo")) or {}, keep_none=True, reset=None)
+        return _fam.note_duty_solved_build(identity_view(g), "coupled")
     except Exception:  # noqa: BLE001 — bookkeeping never fails a solve
         log.debug("coupled: solved-build stamp not written", exc_info=True)
         return False

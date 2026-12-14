@@ -10,14 +10,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 
-from motor_ai_sim import platform_agreement, users
+from motor_ai_sim import auth, platform_agreement, users
 from motor_ai_sim.development import access, models, self_service, spec_proposals, store, unread
 from motor_ai_sim.development.motors import _metric_projection
 from motor_ai_sim.development.quote_routes import quote_shared
 from motor_ai_sim.development.timeline_routes import timeline_ready
-from motor_ai_sim.development import thread_audit
+from motor_ai_sim.development import thread_audit, thread_moved
 from motor_ai_sim.development.project_uploads import flush_events, queue_event
 
 log = logging.getLogger(__name__)
@@ -163,6 +163,9 @@ def _summary(project: dict, user: dict) -> dict:
     projection["timeline_ready"] = timeline_ready(user, project)
     projection["completeness"] = models.completeness(draft.get("draft", {}))
     projection["spec_submitted"] = _spec_submitted(project["id"])
+    moved = thread_moved.moved_to(project)
+    if moved is not None:                # the cut-over freeze: only then the key, and only the link
+        projection[thread_moved.KEY] = {"url": moved}
     if access.is_staff(user):            # the legacy internal notes field (kept as the migration backup; the page shows them as thread messages) are MOTRES staff's: a customer who owns the project never gets them (owner 2026-11-06)
         projection["notes"] = project.get("notes", "")
     # Only expose the current caller's member record to customers.
@@ -1357,6 +1360,9 @@ async def mark_thread_read(request: Request, project_id: str):
 @router.post("/{project_id}/thread")
 async def post_thread(request: Request, project_id: str):
     user, project, _ = _readable_project(request, project_id)
+    moved = thread_moved.moved_to(project)
+    if moved is not None:
+        raise HTTPException(status_code=409, detail=thread_moved.refusal(moved))
     body = await request.json()
     text = str(body.get("text") or "").strip() if isinstance(body, dict) else ""
     if not text or len(text) > 10000:
@@ -1421,6 +1427,9 @@ async def resolve_thread_message(request: Request, project_id: str, message_id: 
         raise HTTPException(status_code=404, detail="Thread message not found")
     if not access.can_edit_spec(user, project):
         raise HTTPException(status_code=403, detail="Verified project member access required to resolve discussion")
+    moved = thread_moved.moved_to(project)
+    if moved is not None:
+        raise HTTPException(status_code=409, detail=thread_moved.refusal(moved))
     body = await request.json()
     if not isinstance(body, dict) or not isinstance(body.get("resolved"), bool):
         raise HTTPException(status_code=422, detail="resolved boolean required")
@@ -1437,6 +1446,36 @@ async def resolve_thread_message(request: Request, project_id: str, message_id: 
     store.append_jsonl(project_id, "thread.jsonl", event)
     thread_audit.flush(project_id)
     return {"id": message_id, "resolved": body["resolved"], "resolved_at": event["created_at"]}
+
+
+@router.put("/{project_id}/thread/moved")
+async def set_thread_moved(request: Request, project_id: str, admin_user: dict = Depends(auth.require_admin)):
+    """Freeze this project's thread for the cut-over: posts and resolves refuse with the link, the page shows it.  Global admin."""
+    if store.get_project(project_id) is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+    body = await request.json()
+    try:
+        url = thread_moved.valid_url(body.get("url") if isinstance(body, dict) else None)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    value = {"url": url, "at": models.now()}
+    store.mutate_project(project_id, lambda p: p.__setitem__(thread_moved.KEY, value))
+    store.append_audit(project_id, _email(admin_user), "update", "thread_moved", project_id, {"url": url})
+    return value
+
+
+@router.delete("/{project_id}/thread/moved")
+def clear_thread_moved(project_id: str, admin_user: dict = Depends(auth.require_admin)):
+    """Lift this project's freeze (the rollback); the global link, when set, still applies."""
+    project = store.get_project(project_id)
+    if project is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+    if thread_moved.KEY not in project:
+        raise HTTPException(status_code=404, detail="Thread is not marked as moved")
+    removed = {}
+    store.mutate_project(project_id, lambda p: removed.update(p.pop(thread_moved.KEY, None) or {}))
+    store.append_audit(project_id, _email(admin_user), "delete", "thread_moved", project_id, {"url": removed.get("url")})
+    return {"thread_moved": None, "frozen_globally": thread_moved.moved_to({}) is not None}
 
 
 def _release_member_grants(project: dict, project_id: str, email: str, reason: str, actor: str) -> None:

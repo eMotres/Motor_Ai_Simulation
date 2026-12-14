@@ -768,7 +768,7 @@ const BomTable: React.FC<BomTableProps> = ({
                   <TableCell>
                     <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
                       {p ? <PartName name={p.name} /> : <span style={{ color: 'var(--text-4)' }}>{t('bom.unknownPart')}</span>}
-                      {p && onShowIn3D && !tooling && ctx.productType !== 'electronics' && partFamilies(p.name.en || '').length > 0 && (
+                      {p && onShowIn3D && !tooling && (ctx.productType ?? 'motor') === 'motor' && partFamilies(p.name.en || '').length > 0 && (
                         <Tooltip title={t('tab3d.show')}>
                           <IconButton size="small" aria-label={t('tab3d.show')} data-testid="bom-show-in-3d" sx={{ p: 0.25 }}
                             onClick={(e) => { e.stopPropagation(); onShowIn3D(p.id); }}><ViewInArIcon sx={{ fontSize: 16 }} /></IconButton>

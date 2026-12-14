@@ -41,7 +41,7 @@ export interface Production {
   /** what this caller sees of the money: full (margin and selling price too) | purchase (cost rows, totals and price sources) | cost | none */
   cost_view?: 'full' | 'purchase' | 'cost' | 'none';
   /** what is produced: a motor (default) or electronics (the 800 V controller) */
-  product_type?: 'motor' | 'electronics';
+  product_type?: 'motor' | 'electronics' | 'assembly';
   members: Member[];
   created_at: string;
   updated_at: string;
@@ -563,8 +563,8 @@ export interface ProdCtx {
   canOrder: boolean;
   /** the server's answer for the money view; absent (an older server) = by role */
   costView?: 'full' | 'purchase' | 'cost' | 'none';
-  /** 'electronics' productions have no motor CAD model: no per-part 3-D view */
-  productType?: 'motor' | 'electronics';
+  /** 'electronics' and 'assembly' productions have no motor CAD model: no per-part 3-D view */
+  productType?: 'motor' | 'electronics' | 'assembly';
   /** 'tooling' = the separate tooling / fixtures order list next to the motor BOM (owner 2026-10-19); absent = the motor BOM */
   list?: 'tooling';
   reload: () => void;
@@ -586,7 +586,9 @@ export interface AssemblyStep {
   note: Bilingual | null;
   parts_resolved?: Array<{ id: string; name: Bilingual }>;
 }
-export interface AssemblyProcessView { default: boolean; steps: AssemblyStep[] }
+export interface AssemblyProcessTemplate { id: string; title: Bilingual }
+/** ``templates`` / ``default_template``: what an editor may start the process from (GET only, owner 2026-12-14) */
+export interface AssemblyProcessView { default: boolean; steps: AssemblyStep[]; templates?: AssemblyProcessTemplate[]; default_template?: string }
 
 /** GET /api/production/{die}/{config}/access - the answer behind a shared documents link. */
 export type ProductionAccess =

@@ -29,6 +29,7 @@ test('a production shows the picture of its die; the label is die / config', () 
 
 test('controllers, unknown dies and a tree that is not read give no picture', () => {
   assert.equal(productionCardMotor({ die: 'CILN28', config: 'G2-L40', product_type: 'electronics' }, index), null);
+  assert.equal(productionCardMotor({ die: 'CILN28', config: 'G2-L40', product_type: 'assembly' }, index), null);      // a test stand
   assert.equal(productionCardMotor({ die: 'Controller 60-80V', config: 'R43' }, index), null);
   assert.equal(productionCardMotor({ die: 'CILN28', config: 'G2-L40' }, null), null);
 });

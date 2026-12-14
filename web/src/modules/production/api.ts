@@ -267,6 +267,8 @@ export const productionApi = {
     call<AssemblyProcessView>('GET', `${base(die, config)}/assembly_process`),
   saveAssemblyProcess: async (die: string, config: string, steps: AssemblyStep[]): Promise<AssemblyProcessView> =>
     call<AssemblyProcessView>('PUT', `${base(die, config)}/assembly_process`, { steps }),
+  applyAssemblyTemplate: async (die: string, config: string, template: string, replace: boolean): Promise<AssemblyProcessView> =>
+    call<AssemblyProcessView>('POST', `${base(die, config)}/assembly_process/template`, { template, replace }),
   process: async (die: string, config: string) => unwrapList<ProcessSection>(await call('GET', `${base(die, config)}/process`), 'sections'),
   saveProcess: (die: string, config: string, sections: ProcessSection[]) =>
     call<unknown>('PUT', `${base(die, config)}/process`, { sections }),

@@ -123,8 +123,8 @@ def build(projects: List[dict], productions: List[dict], registry: Dict[str, Any
                 "analysis_controllers": sorted(l["to"].split(":", 1)[1] for l in idx.links_from.get(iid or "", [])
                                                if l.get("kind") == "analysis_controller"),
             }
-        if kind == "board":
-            cur["kind"] = "board"
+        if kind in ("board", "assembly"):
+            cur["kind"] = kind
         return cur
 
     prod_rows: Dict[str, Dict[str, Any]] = {}
@@ -141,7 +141,7 @@ def build(projects: List[dict], productions: List[dict], registry: Dict[str, Any
             "display": DS.effective("production", DS.object_key("production", die=die, config=cfg), rec.get("status"), states),
         }
         prod_rows[key]["lifecycle"] = PL.state_of(die, cfg, lifecycle if lifecycle is not None else {})["state"]
-        item(die, cfg, "board" if rec.get("product_type") == "electronics" else "")["productions"].append(key)
+        item(die, cfg, {"electronics": "board", "assembly": "assembly"}.get(rec.get("product_type"), ""))["productions"].append(key)
 
     proj_rows: Dict[str, Dict[str, Any]] = {}
     offered: set = set()

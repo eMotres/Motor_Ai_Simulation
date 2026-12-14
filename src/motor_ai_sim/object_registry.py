@@ -284,18 +284,22 @@ def plan(doc: Dict[str, Any], catalog: Dict[str, Dict[str, Any]], projects: List
     for group in _case_collisions(catalog):
         review.append({"code": "case_collision", "where": "catalog", "names": group})
 
-    # productions; an electronics production defines its own platform family and board item
+    # productions; an electronics production defines its own platform family and board item, an assembly production (a test
+    # stand, 2026-12-14) its own platform family and assembly item
     for rec in productions:
         die, cfg = str(rec["die"]), str(rec["config"])
         prd = ensure("production", "production", f"{die}/{cfg}", die=die, config=cfg,
                      product_type=str(rec.get("product_type") or "motor"))
         iid = item_of.get((die, cfg))
-        if rec.get("product_type") == "electronics":
+        if rec.get("product_type") in ("electronics", "assembly"):
             if iid is not None:
-                review.append({"code": "electronics_and_catalog", "where": f"{die}/{cfg}"})
+                review.append({"code": "electronics_and_catalog" if rec.get("product_type") == "electronics" else "assembly_and_catalog",
+                               "where": f"{die}/{cfg}"})
             else:
                 fam = ensure("family", "production", die, family_kind="platform", name=die)
-                iid = ensure("item", "production", f"{die}/{cfg}", item_kind="board", family=fam, die=die, config=cfg)
+                iid = ensure("item", "production", f"{die}/{cfg}",
+                             item_kind="board" if rec.get("product_type") == "electronics" else "assembly",
+                             family=fam, die=die, config=cfg)
                 item_of[(die, cfg)] = iid
         if iid is None:
             review.append({"code": "production_without_item", "where": f"{die}/{cfg}", "production": prd})

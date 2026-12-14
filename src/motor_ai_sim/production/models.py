@@ -168,8 +168,11 @@ def _norm_member_role(role: str) -> str:
     return role if role in MEMBER_ROLES else "oem"
 
 
-PRODUCT_TYPES = ("motor", "electronics")
-ROOT_NAMES = {"motor": {"en": "Motor", "zh": "电机整机"}, "electronics": {"en": "Assembly", "zh": "整机"}}
+#: what a production makes: a motor, electronics (the 800 V controller, a meter in a box) or a mechanical ASSEMBLY (a test stand:
+#: frame, cells, purchased parts - owner 2026-12-14, the thrust stand); everything that is not a motor has no motor sub-assemblies
+PRODUCT_TYPES = ("motor", "electronics", "assembly")
+ROOT_NAMES = {"motor": {"en": "Motor", "zh": "电机整机"}, "electronics": {"en": "Assembly", "zh": "整机"},
+              "assembly": {"en": "Assembly", "zh": "整机"}}
 
 
 def product_type_of(production: Optional[dict]) -> str:
@@ -192,7 +195,7 @@ def normalize_production(raw: dict, die: str, config: str) -> dict:
         "current_revision": str(raw.get("current_revision") or "1.0"),
         "share_costs_with_oem": bool(raw.get("share_costs_with_oem", False)),
         "order_rights": raw.get("order_rights") if raw.get("order_rights") in ORDER_RIGHTS_MODES else "legacy",
-        # what is produced (owner 2026-10-18: the 800 V controller is produced here too): a motor or electronics
+        # what is produced (owner 2026-10-18: the 800 V controller is produced here too): a motor, electronics or an assembly
         "product_type": raw.get("product_type") if raw.get("product_type") in PRODUCT_TYPES else "motor",
         "members": members,
         "created_at": str(raw.get("created_at") or _now()),

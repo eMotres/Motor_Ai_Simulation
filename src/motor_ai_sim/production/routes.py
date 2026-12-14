@@ -3059,8 +3059,10 @@ def get_assembly_process(request: Request, die: str, config: str):
     from motor_ai_sim.production import process_steps as PS
     access.require_member_with_full_view(request, die, config)          # the same NDA / full-view gate as the neighbouring reads
     parts = store.load_file(die, config, "parts.json").get("parts") or []
-    return PS.view(store.load_file(die, config, "assembly_process.json"), parts,
-                   models.product_type_of(access.load_production(die, config)))
+    ptype = models.product_type_of(access.load_production(die, config))
+    # the templates the editor may start from (owner 2026-12-14) and the one shown while nothing is saved
+    return dict(PS.view(store.load_file(die, config, "assembly_process.json"), parts, ptype),
+                templates=PS.templates(), default_template=PS.DEFAULT_TEMPLATE.get(ptype, "motor"))
 
 
 @router.put("/{die}/{config}/assembly_process")
@@ -3076,5 +3078,26 @@ async def save_assembly_process(request: Request, die: str, config: str):
     store.save_file(die, config, "assembly_process.json", {"steps": steps})
     _audit(_email(user), die, config, "update", "assembly_process", "steps",
            {"from": len(old.get("steps") or []), "to": len(steps)})
+    parts = store.load_file(die, config, "parts.json").get("parts") or []
+    return PS.view({"steps": steps}, parts)
+
+
+@router.post("/{die}/{config}/assembly_process/template")
+async def apply_assembly_process_template(request: Request, die: str, config: str):
+    """Start the process from a template (owner 2026-12-14: a board-in-a-box or a stand must not begin from the controller's steps).
+    Body ``{template, replace}``: the template's steps become the saved steps; saved steps are kept (409) unless ``replace`` is true."""
+    from motor_ai_sim.production import process_steps as PS
+    user, _prod = access.require_editor(request, die, config)
+    body = await _json_or_form(request)
+    template = str((body or {}).get("template") or "")
+    if template not in PS.TEMPLATES:
+        raise HTTPException(status_code=422, detail="template must be one of " + ", ".join(PS.TEMPLATES))
+    old = store.load_file(die, config, "assembly_process.json")
+    if (old or {}).get("steps") and not bool((body or {}).get("replace")):
+        raise HTTPException(status_code=409, detail="this production already has saved steps; send replace: true to overwrite them")
+    steps = PS.validate_steps(PS.template_steps(template))
+    store.save_file(die, config, "assembly_process.json", {"steps": steps})
+    _audit(_email(user), die, config, "update", "assembly_process", "template",
+           {"template": template, "from": len((old or {}).get("steps") or []), "to": len(steps)})
     parts = store.load_file(die, config, "parts.json").get("parts") or []
     return PS.view({"steps": steps}, parts)

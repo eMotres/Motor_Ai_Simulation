@@ -1265,6 +1265,10 @@ def rotor_unit_blocks(p: Dict, density: float = 1.0) -> List[Tuple]:
     there — the same reason the magnet BOTTOM is explicitly flattened below,
     only in the other direction.
     """
+    from motor_ai_sim.geometry.motor_geometry import optional_value
+    if optional_value("magnet_width", p) > 0.0:
+        raise ValueError("magnet_width (rectangular block magnet): the template rotor wedge is built on the arc-topped "
+                         "spoke magnet; solve the full ring (geo mesh)")
     R_o = float(p["rotor_outer_radius"]); R_i = float(p["rotor_inner_radius"])
     house = float(p["rotor_house_height"]); pole = 360.0 / int(p["num_poles"])
     r_mag0 = R_i + house                       # magnet bottom radius

@@ -214,3 +214,12 @@ def test_mechanics_places_the_block_in_its_pocket():
     assert out is not polys and len(out["magnets"]) == 14
     seat0 = _plain(out["magnets"][0])
     assert seat0.area > _plain(polys["magnets"][0]).area
+
+
+def test_the_rib_root_fillet_is_not_applied_to_the_block_pocket():
+    from motor_ai_sim.geometry_validation import validate_parameter_values
+    blk = {**RECT, "magnet_pocket_clearance": 0}
+    fields = {b["field"] for b in validate_parameter_values({**G, **blk, "rotor_rib_root_fillet_r": 1.0})}
+    assert {"rotor_rib_root_fillet_r", "magnet_width"} <= fields
+    plain, fil = _built(**blk), _built(**blk, rotor_rib_root_fillet_r=1.0)
+    assert _plain(plain["rotor"]).equals(_plain(fil["rotor"]))

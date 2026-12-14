@@ -194,8 +194,10 @@ def build_table(*, die: str, config: str, die_doc: Mapping[str, Any], cfg_doc: M
     from motor_ai_sim.winding import turns_per_coil, wire_parallel_from_geo
 
     coupled = coupled or {}
-    geo = dict(die_doc.get("geometry") or {})
-    geo.update({k: v for k, v in (cfg_doc.get("geometry_overrides") or {}).items() if v is not None})
+    from motor_ai_sim.geometry.motor_geometry import merge_machine
+    # the overrides are a PATCH over the die (a null says nothing; an off of a canonicalised key turns the die's key off)
+    geo = merge_machine(die_doc.get("geometry") or {}, cfg_doc.get("geometry_overrides") or {},
+                        whole=False, keep_none=False, reset=None)
     wind = cfg_doc.get("winding") or {}
     duties = [d for d in (cfg_doc.get("duties") or []) if isinstance(d, Mapping) and not is_test_duty(d)
               and _computed(d, coupled)]

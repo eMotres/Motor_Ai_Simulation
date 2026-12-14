@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { mergeMachine, OPTIONAL_KEYS, describesWholeMachine } from '../mergeMachine.ts';
+import { mergeMachine, OPTIONAL_KEYS, describesWholeMachine, readRibRootFilletR, RIB_ROOT_FILLET } from '../mergeMachine.ts';
 
 const fixture = JSON.parse(readFileSync(new URL('./fixtures/mergeMachineCases.json', import.meta.url), 'utf8'));
 const src = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
@@ -89,4 +89,20 @@ test('the four whole applies without a winding carry the marker', () => {
   assert.match(src('../activeWorkspace.ts'), /updateGeometryViaApi\(ws\.geometry, \{ whole: true \}\)/);
   assert.match(src('../../components/compare/ComparePanel.tsx'), /updateGeometryViaApi\(geo as any, \{ whole: true \}\)/);
   assert.match(src('../../components/catalog/MyMotorsPanel.tsx'), /updateGeometryViaApi\(p\.geometry, \{ whole: true \}\)/);
+});
+
+// the rib-root fillet reader, the same table as tests/test_rotor_rib_root_fillet.py::test_the_web_mirror_reads_the_fillet_as_python_does
+test('the rib-root fillet: every off spelling reads 0, a number or numeric string is its number', () => {
+  const offs = [null, undefined, '', ' ', 0, '0', '0.0', 'off', 'false', 'abc', -1, 1e-6, 1e-4, false, true, NaN, Infinity, 'inf', 'nan'];
+  for (const v of offs) assert.equal(readRibRootFilletR({ [RIB_ROOT_FILLET]: v }), 0, String(v));
+  for (const [v, want] of [[0.5, 0.5], ['0.5', 0.5], [' 0.5 ', 0.5], ['1e0', 1], [2, 2]]) {
+    assert.equal(readRibRootFilletR({ [RIB_ROOT_FILLET]: v }), want, String(v));
+  }
+  const whole = Object.fromEntries(['stator_diameter', 'core_thickness', 'slot_height', 'tooth_width', 'tooth2_width', 'cut_width',
+    'air_gap', 'magnet_height', 'rotor_house_height', 'shaft_height', 'num_seg', 'num_slots_per_segment', 'num_poles_per_segment',
+    'motor_length', 'num_wires_per_slot', 'wire_width', 'wire_height', 'insulation_thickness'].map((k) => [k, 1]));
+  assert.equal(RIB_ROOT_FILLET in mergeMachine({ ...whole, [RIB_ROOT_FILLET]: 0.5 }, whole), false);        // a whole load silent on it: no fillet
+  assert.equal(mergeMachine({ ...whole, [RIB_ROOT_FILLET]: 0.5 }, { tooth_width: 2 })[RIB_ROOT_FILLET], 0.5); // a partial edit inherits it
+  assert.equal(RIB_ROOT_FILLET in mergeMachine({ ...whole, [RIB_ROOT_FILLET]: 0.5 }, { [RIB_ROOT_FILLET]: 'off' }), false);
+  assert.equal(mergeMachine(whole, { [RIB_ROOT_FILLET]: '0.7' })[RIB_ROOT_FILLET], 0.7);
 });

@@ -40,6 +40,24 @@ export interface OptionalKeyEntry {
   read?: (g: Record<string, unknown>) => unknown;
 }
 
+/** The rotor rib-root fillet radius [mm] (`motor_geometry.RIB_ROOT_FILLET`): off = absent. */
+export const RIB_ROOT_FILLET = 'rotor_rib_root_fillet_r';
+
+/** `motor_geometry._read_rib_root_fillet_r`: absent / null / bool / word / non-finite / <= 1e-4 = 0; a numeric string is its number. */
+export function readRibRootFilletR(g: Record<string, unknown> | null | undefined): number {
+  const raw = g?.[RIB_ROOT_FILLET];
+  if (raw === null || raw === undefined || typeof raw === 'boolean') return 0;
+  let f: number;
+  if (typeof raw === 'number') f = raw;
+  else if (typeof raw === 'string') {
+    const t = raw.trim();
+    // a decimal / exponent spelling is its number (Python float()); '', a word, inf and nan are off
+    if (!/^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(t)) return 0;
+    f = Number(t);
+  } else return 0;
+  return Number.isFinite(f) && f > 1e-4 ? f : 0;
+}
+
 /** Python `float(raw)` for a stored spelling: a number, or a decimal / exponent string; null for anything else (bool, word, ''). */
 function pyFloat(raw: unknown): number | null {
   if (raw === null || raw === undefined || typeof raw === 'boolean') return null;
@@ -81,6 +99,8 @@ export const OPTIONAL_KEYS: readonly OptionalKeyEntry[] = [
     absent: 0, read: readPositiveMm('magnet_chamfer') },
   { name: 'pocket_corner_r', scope: 'die', resetOnWholeLoad: true, resetOnWholePreset: true, resetOnWholeBuilder: true, canonicaliseOff: true,
     absent: null, read: readPocketCornerR },
+  { name: 'rotor_rib_root_fillet_r', scope: 'die', resetOnWholeLoad: true, resetOnWholePreset: true, resetOnWholeBuilder: true, canonicaliseOff: true,
+    absent: 0, read: readRibRootFilletR },
 ];
 
 const RESET_FLAG: Record<string, keyof OptionalKeyEntry> = {

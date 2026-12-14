@@ -40,6 +40,31 @@ export interface OptionalKeyEntry {
   read?: (g: Record<string, unknown>) => unknown;
 }
 
+/** Python `float(raw)` for a stored spelling: a number, or a decimal / exponent string; null for anything else (bool, word, ''). */
+function pyFloat(raw: unknown): number | null {
+  if (raw === null || raw === undefined || typeof raw === 'boolean') return null;
+  if (typeof raw === 'number') return raw;
+  if (typeof raw !== 'string') return null;
+  const t = raw.trim();
+  if (/^[+-]?(inf|infinity)$/i.test(t)) return t.startsWith('-') ? -Infinity : Infinity;
+  if (/^[+-]?nan$/i.test(t)) return NaN;
+  return /^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(t) ? Number(t) : null;
+}
+
+/** `motor_geometry._read_positive_mm` (magnet_width, magnet_chamfer): absent / null / '' / bool / <= 0 / non-finite / a word = 0. */
+function readPositiveMm(key: string) {
+  return (g: Record<string, unknown> | null | undefined): number => {
+    const f = pyFloat(g?.[key]);
+    return f !== null && Number.isFinite(f) && f > 0 ? f : 0;
+  };
+}
+
+/** `motor_geometry._read_pocket_corner_r`: absent / null / '' / bool / NaN / negative / a word = null (the builder's 0.5); 0 is a value. */
+export function readPocketCornerR(g: Record<string, unknown> | null | undefined): number | null {
+  const f = pyFloat(g?.['pocket_corner_r']);
+  return f !== null && Number.isFinite(f) && f >= 0 ? f : null;
+}
+
 /** THE registry mirror (same order as `motor_geometry.OPTIONAL_KEYS`). */
 export const OPTIONAL_KEYS: readonly OptionalKeyEntry[] = [
   { name: 'magnet_flat', scope: 'die', resetOnWholeLoad: false, resetOnWholePreset: true, resetOnWholeBuilder: true, canonicaliseOff: false },
@@ -49,6 +74,13 @@ export const OPTIONAL_KEYS: readonly OptionalKeyEntry[] = [
   { name: 'wire_omit', scope: 'config', resetOnWholeLoad: false, resetOnWholePreset: true, resetOnWholeBuilder: true, canonicaliseOff: false },
   { name: 'k_end_by_turns', scope: 'config', resetOnWholeLoad: false, resetOnWholePreset: true, resetOnWholeBuilder: true, canonicaliseOff: false },
   { name: STATOR_OUTER_NOTCHES, scope: 'flag', resetOnWholeLoad: false, resetOnWholePreset: false, resetOnWholeBuilder: false, canonicaliseOff: false },
+  // the rectangular block magnet (2026-12-14, #1159): off is stored ABSENT
+  { name: 'magnet_width', scope: 'die', resetOnWholeLoad: true, resetOnWholePreset: true, resetOnWholeBuilder: true, canonicaliseOff: true,
+    absent: 0, read: readPositiveMm('magnet_width') },
+  { name: 'magnet_chamfer', scope: 'die', resetOnWholeLoad: true, resetOnWholePreset: true, resetOnWholeBuilder: true, canonicaliseOff: true,
+    absent: 0, read: readPositiveMm('magnet_chamfer') },
+  { name: 'pocket_corner_r', scope: 'die', resetOnWholeLoad: true, resetOnWholePreset: true, resetOnWholeBuilder: true, canonicaliseOff: true,
+    absent: null, read: readPocketCornerR },
 ];
 
 const RESET_FLAG: Record<string, keyof OptionalKeyEntry> = {

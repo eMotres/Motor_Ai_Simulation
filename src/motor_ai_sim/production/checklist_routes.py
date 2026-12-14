@@ -11,7 +11,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response
 
-from motor_ai_sim.production import access, checklist, checklist_xlsx, models, store
+from motor_ai_sim.production import access, checklist, checklist_xlsx, models, spec_config, store
 
 router = APIRouter(prefix="/api/production", tags=["production"])
 
@@ -25,6 +25,14 @@ def _internal_ok(user: dict, production: dict) -> bool:
     return access.is_admin(user) or models.is_member(_email(user), production) != "oem"
 
 
+def _with_spec(data: dict, production: dict, die: str, config: str) -> dict:
+    """The checklist names the specification configuration when it is not the as-built one (``spec_config``); no key otherwise."""
+    spec = spec_config.block_for(production, die, config)
+    if spec is not None:
+        data["spec"] = spec
+    return data
+
+
 def _can_write(user: dict, production: dict) -> bool:
     return access.is_admin(user) or models.is_member(_email(user), production) in ("owner", "engineer", "oem")
 
@@ -32,7 +40,7 @@ def _can_write(user: dict, production: dict) -> bool:
 @router.get("/{die}/{config}/checklist")
 def get_checklist(request: Request, die: str, config: str):
     user, production = access.require_member_with_full_view(request, die, config)
-    data = checklist.build(die, config, include_internal=_internal_ok(user, production))
+    data = _with_spec(checklist.build(die, config, include_internal=_internal_ok(user, production)), production, die, config)
     data["can_edit"] = _can_write(user, production)
     data["statuses"] = list(checklist.STATUSES)
     return data
@@ -66,7 +74,7 @@ async def put_checklist_status(request: Request, die: str, config: str):
 def export_checklist_xlsx(request: Request, die: str, config: str):
     """The checklist as Excel (EN + 中文): an export only, there is no upload that changes requirements."""
     user, production = access.require_member_with_full_view(request, die, config)
-    data = checklist.build(die, config, include_internal=_internal_ok(user, production))
+    data = _with_spec(checklist.build(die, config, include_internal=_internal_ok(user, production)), production, die, config)
     payload = checklist_xlsx.build_workbook(data, production.get("title"))
     store.append_audit(die, config, models.audit_entry(_email(user), "download", "checklist_xlsx", "checklist", {}))
     name = f"{die}_{config}_checklist.xlsx"

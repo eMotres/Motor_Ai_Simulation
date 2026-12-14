@@ -257,6 +257,42 @@ def _read_pocket_clearance(g: Optional[Dict[str, Any]]) -> float:
     return v if (v == v and v > 0.0) else 0.0
 
 
+def _read_positive_mm(key: str, g: Optional[Dict[str, Any]]) -> float:
+    # absent / None / '' / bool / <= 0 / non-finite / unusable = 0.0
+    raw = g.get(key) if g else None
+    if raw is None or raw == "" or isinstance(raw, bool):
+        return 0.0
+    try:
+        v = float(raw)
+    except (TypeError, ValueError):
+        return 0.0
+    return v if (math.isfinite(v) and v > 0.0) else 0.0
+
+
+def _read_magnet_width(g: Optional[Dict[str, Any]]) -> float:
+    # = cadquery_geometry._magnet_rect: > 0 = the rectangular block magnet of this tangential width [mm] (owner 2026-12-14); 0 = off
+    return _read_positive_mm("magnet_width", g)
+
+
+def _read_magnet_chamfer(g: Optional[Dict[str, Any]]) -> float:
+    # the 45° chamfer [mm] on the four long edges of the rectangular magnet; 0 = sharp.  Read only when magnet_width is on.
+    return _read_positive_mm("magnet_chamfer", g)
+
+
+def _read_pocket_corner_r(g: Optional[Dict[str, Any]]) -> Optional[float]:
+    # the inside corner radius [mm] of the rectangular magnet's pocket; absent / None / '' / bool / NaN / negative = None (the
+    # builder's default, cadquery_geometry.POCKET_CORNER_R_DEFAULT); an explicit 0 is a legal value (sharp).  Read only when
+    # magnet_width is on.
+    raw = g.get("pocket_corner_r") if g else None
+    if raw is None or raw == "" or isinstance(raw, bool):
+        return None
+    try:
+        v = float(raw)
+    except (TypeError, ValueError):
+        return None
+    return v if (math.isfinite(v) and v >= 0.0) else None
+
+
 def _read_sleeve_thickness(g: Optional[Dict[str, Any]]) -> float:
     # = cadquery_geometry._sleeve_thickness: absent / None / '' / <= 0 / non-finite / unusable = 0.0
     try:
@@ -343,6 +379,14 @@ OPTIONAL_KEYS = (
     OptionalKey("k_end_by_turns", "config", False, _read_k_end_by_turns, reset_on_whole_preset=True, reset_on_whole_builder=True),
     # absent = ON, stored only as False (canonical_outer_notches); its whole-load rule is the six-field one of merge_outer_notches
     OptionalKey(STATOR_OUTER_NOTCHES, "flag", True, stator_outer_notches),
+    # the rectangular block magnet with 45° chamfers (owner 2026-12-14, TASK_rect_magnet_chamfer.md): NEW keys, so their "off"
+    # is stored as absent (no stored record carries them)
+    OptionalKey("magnet_width", "die", 0.0, _read_magnet_width,
+                reset_on_whole_load=True, reset_on_whole_preset=True, reset_on_whole_builder=True, canonicalise_off=True),
+    OptionalKey("magnet_chamfer", "die", 0.0, _read_magnet_chamfer,
+                reset_on_whole_load=True, reset_on_whole_preset=True, reset_on_whole_builder=True, canonicalise_off=True),
+    OptionalKey("pocket_corner_r", "die", None, _read_pocket_corner_r,
+                reset_on_whole_load=True, reset_on_whole_preset=True, reset_on_whole_builder=True, canonicalise_off=True),
     # the first key born on the registry: off = ABSENT everywhere; a whole machine silent on it has no fillet (like the margin,
     # `/payload` never fills it)
     OptionalKey(RIB_ROOT_FILLET, "die", 0.0, _read_rib_root_fillet_r,

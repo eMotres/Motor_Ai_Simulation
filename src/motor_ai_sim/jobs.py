@@ -92,6 +92,7 @@ from collections import OrderedDict
 from contextlib import contextmanager
 import contextvars
 from contextvars import ContextVar
+import dataclasses
 from dataclasses import asdict, dataclass, field
 from enum import IntEnum
 from pathlib import Path
@@ -239,6 +240,9 @@ class JobRecord:
     #: The machine this run is FOR - ``{"die", "config"[, "duty"]}`` or ``{}`` (``run_target``: what the request named, else
     #: the workspace's loaded context).  Written once at registration; the project "live activity" reads it.
     target: Dict[str, str] = field(default_factory=dict)
+    #: True when ``target`` is what the REQUEST named (a ``die`` / ``config`` in its body or query), False when it was only copied from the workspace's
+    #: loaded context at registration: the first is an explicit machine, the second a guess (``coil_build.context_with_source``).
+    target_named: bool = False
     #: Results of this run the take rule REFUSED to file (``run_recording.note_not_recorded``): ``[{code: take_required | held_by, message, holder, ...}]``.
     #: A parked (202) run answers long after its request is gone, so the refusal rides on the run's own record (``GET /api/jobs/{id}`` says it too).
     not_recorded: List[Dict[str, Any]] = field(default_factory=list)
@@ -1014,7 +1018,9 @@ class InProcessQueue(JobQueue):
         if not self._persist:
             return
         with self._cv:
-            rows = [r.to_json() for r in self._records.values()
+            # ``target_named`` is a property of the LIVE record (coil_build reads it inside the running job): it is not written, so a rollback to code
+            # that does not know the field still reads every row (review of #1149)
+            rows = [{k: v for k, v in r.to_json().items() if k != "target_named"} for r in self._records.values()
                     if r.ws_id == ws_id][-KEEP_RECORDS:]
             root = self._roots.get(ws_id)
         try:
@@ -1043,7 +1049,8 @@ class InProcessQueue(JobQueue):
             try:
                 row = dict(row)
                 row.pop("seq", None)
-                rec = JobRecord(**row)
+                known = {f.name for f in dataclasses.fields(JobRecord)}
+                rec = JobRecord(**{k: v for k, v in row.items() if k in known})      # a row written by newer code keeps loading
             except TypeError:
                 continue
             if rec.state in (JobState.RUNNING, JobState.QUEUED):
@@ -1190,7 +1197,7 @@ def make_record(kind: str, *, priority: Priority = Priority.DUTY,
                      ws_id=ws.id, owner=str(owner) or current_owner(),
                      kind=str(kind), priority=int(prio),
                      body=dict(body or {}), queued_at=time.time(),
-                     target=_RT.resolve(target))
+                     target=_RT.resolve(target), target_named=bool(_RT.clean(target) if target else False))
 
 
 def run_job(kind: str, work: Callable[[], Any], *,

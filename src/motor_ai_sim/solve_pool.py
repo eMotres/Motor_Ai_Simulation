@@ -1260,6 +1260,7 @@ CARRIED_VARS: Tuple[Tuple[str, str], ...] = (
     ("motor_ai_sim.simulation.fem_solver_2d", "_NO_WARM_CACHE_CTX"),
     ("motor_ai_sim.simulation.fem_solver_2d", "_WANT_WARM_PUBLISH_CTX"),
     ("motor_ai_sim.run_recording", "_RECORD"),
+    ("motor_ai_sim.coil_build", "_scope"),
 )
 
 
@@ -1325,6 +1326,10 @@ def capture_context() -> Dict[str, Any]:
             continue
         with contextlib.suppress(LookupError):
             vars_["%s:%s" % (mod_name, attr)] = var.get()
+    # the coil's machine, RESOLVED here where the job registry and the workspace are (its trust rides with it: coil_build.carry)
+    with contextlib.suppress(Exception):
+        from motor_ai_sim import coil_build as _cb
+        vars_["motor_ai_sim.coil_build:_carried"] = _cb.carry()
     ctx["vars"] = vars_
     gm = sys.modules.get("motor_ai_sim.simulation.geo_mesh")
     if gm is not None:

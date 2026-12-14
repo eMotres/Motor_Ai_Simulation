@@ -421,6 +421,7 @@ def _same(a, b):
 def test_optional_die_value_is_the_registry_reader(key):
     from motor_ai_sim.routes import family as fam
     assert fam.OPTIONAL_DIE_KEYS == ("magnet_flat", "magnet_pocket_clearance", "sleeve_thickness", "wire_bore_margin",
+                                     "magnet_width", "magnet_chamfer", "pocket_corner_r",
                                      "rotor_rib_root_fillet_r")       # the step-5 key appended by its registry entry alone
     assert fam.OPTIONAL_DIE_KEYS == MG.registry_keys("die")
     cases = [{}] + [{key: v} for v in SPELLINGS]
@@ -432,11 +433,12 @@ def test_optional_die_value_is_the_registry_reader(key):
 
 
 def test_merge_machine_reset_modes_come_from_the_registry():
-    assert MG.reset_keys("load") == MG.WHOLE_LOAD_ABSENT_KEYS == ("wire_bore_margin", "rotor_rib_root_fillet_r")
+    rect = ("magnet_width", "magnet_chamfer", "pocket_corner_r")      # the block magnet (2026-12-14): never filled, so every whole patch resets it
+    assert MG.reset_keys("load") == MG.WHOLE_LOAD_ABSENT_KEYS == ("wire_bore_margin",) + rect + ("rotor_rib_root_fillet_r",)
     assert set(MG.reset_keys("preset")) == set(MG.WHOLE_PRESET_ABSENT_KEYS) == {
-        "wire_bore_margin", "magnet_flat", "magnet_pocket_clearance", "wire_omit", "k_end_by_turns", "rotor_rib_root_fillet_r"}
+        "wire_bore_margin", "magnet_flat", "magnet_pocket_clearance", "wire_omit", "k_end_by_turns", "rotor_rib_root_fillet_r", *rect}
     assert set(MG.reset_keys("builder")) == {"wire_bore_margin", "magnet_flat", "magnet_pocket_clearance", "wire_omit", "k_end_by_turns",
-                                             "rotor_rib_root_fillet_r"}
+                                             "rotor_rib_root_fillet_r", *rect}
     assert MG.reset_keys(None) == ()
     with pytest.raises(ValueError):
         MG.reset_keys("bogus")

@@ -42,11 +42,16 @@ ABSENT_MEANS: Dict[str, Any] = {
 #: ``rotor_rib_root_fillet_r`` (2026-12-10) is registered with ``canonicalise_off`` (``geometry.motor_geometry.OPTIONAL_KEYS``): every
 #: print takes ``identity_view`` first, so an off spelling never reaches this module (off = ABSENT); its default is "unset".
 POST_BASELINE_KEYS = ("wire_omit", "k_end_by_turns", "magnet_flat", "magnet_pocket_clearance", "wire_bore_margin",
+                      # the rectangular block magnet (2026-12-14): stored only when on (motor_geometry.OPTIONAL_KEYS
+                      # canonicalise_off), never filled in
+                      "magnet_width", "magnet_chamfer", "pocket_corner_r",
                       "rotor_rib_root_fillet_r")
 
 #: The default of every post-baseline key: ``ABSENT_MEANS`` where the application fills one, else "unset" (None / blank):
 #: ``wire_bore_margin`` (schema key of 2026-11-15, absent / blank = the insulation thickness) is never filled in.
-DEFAULT_OF: Dict[str, Any] = {**ABSENT_MEANS, "wire_bore_margin": None, "rotor_rib_root_fillet_r": None}
+DEFAULT_OF: Dict[str, Any] = {**ABSENT_MEANS, "wire_bore_margin": None,
+                              "magnet_width": 0.0, "magnet_chamfer": 0.0, "pocket_corner_r": None,
+                              "rotor_rib_root_fillet_r": None}
 
 #: Every other key the live geometry object may carry that is NOT in the 2026-10-20 baseline and is NOT dropped at its default:
 #: register a new key in ``POST_BASELINE_KEYS`` (it then must have an ``ABSENT_MEANS`` default) or here, never silently.

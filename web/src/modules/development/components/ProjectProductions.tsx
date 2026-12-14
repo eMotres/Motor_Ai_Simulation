@@ -31,6 +31,9 @@ export default function ProjectProductions({ projectId, entries, language, t }: 
         <Stack direction="row" alignItems="center" spacing={1} flexWrap="wrap" useFlexGap>
           <Typography sx={{ fontSize: 13, fontWeight: 700, color: 'var(--text-0)', overflowWrap: 'anywhere' }}>{b.die} / {b.config}{b.productRevision ? ` · ${b.productRevision}` : ''}</Typography>
           <Typography sx={{ fontSize: 12.5, color: 'var(--text-1)', flex: '1 1 200px', minWidth: 0, overflowWrap: 'anywhere' }}>{b.title}</Typography>
+          {b.specConfig && <Tooltip title={t('productionView.specTip', { spec: b.specConfig, built: b.config })}>
+            <Chip size="small" color="info" variant="outlined" label={t('productionView.spec', { spec: b.specConfig })} sx={{ height: 18, fontSize: 10.5 }} />
+          </Tooltip>}
           <Chip size="small" label={t('productionView.revision', { rev: b.revision })} sx={{ height: 18, fontSize: 10.5 }} />
           <Chip size="small" label={t(`productionView.status.${b.status}`, { defaultValue: b.status })} sx={{ height: 18, fontSize: 10.5 }} />
           {b.canOpen && <Tooltip title={t('productionView.openTip')}><Button size="small" onClick={() => openProduction(b.die, b.config, 'development')}>{t('productionView.open')}</Button></Tooltip>}

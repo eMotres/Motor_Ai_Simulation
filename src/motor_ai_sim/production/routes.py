@@ -25,7 +25,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response, StreamingResponse
 
 from motor_ai_sim import auth, model3d, users
-from motor_ai_sim.production import bom_xlsx, costs_write, store, models, access, unread, project_link, revision_alert, remarks, superseded_links
+from motor_ai_sim.production import bom_xlsx, costs_write, store, models, access, unread, project_link, revision_alert, remarks, superseded_links, spec_config
 from motor_ai_sim.production.access import (
     require_member, require_member_with_full_view,
     require_editor, require_editor_with_full_view,
@@ -110,7 +110,7 @@ def _production_list_for(email: str, is_admin: bool) -> list[dict]:
             if not isinstance(rec, dict) or not rec.get("die"):
                 continue
             if is_admin or models.is_member(email, rec) is not None:
-                out.append(_with_product_revision(rec))
+                out.append(_with_product_revision(spec_config.public(rec)))
     return out
 
 
@@ -336,7 +336,7 @@ def get_production(request: Request, die: str, config: str):
         # a member of the project that links this motor: the header only, read-only (project_link)
         return {**_with_product_revision(project_link.viewer_header(production)), "access": "project",
                 "project_id": viewer["project_id"]}
-    return {**_with_product_revision(production), "can_order_and_price": access.can_order_and_price(user, production), "cost_view": access.cost_view(user, production)}
+    return {**_with_product_revision(spec_config.public(production)), "can_order_and_price": access.can_order_and_price(user, production), "cost_view": access.cost_view(user, production)}
 
 
 # ── shared links: who may open a production's page, and how a stranger asks ─────
@@ -592,7 +592,7 @@ def get_bom(request: Request, die: str, config: str):
             }
             for r in rows if isinstance(r, dict)
         ]
-        return {"rows": cleaned}
+        return _with_spec({"rows": cleaned}, production, die, config)
 
     costs = store.load_file(die, config, _costs_file(list_name))
     cost_map = {r["part_id"]: r for r in costs.get("rows", []) if isinstance(r, dict) and r.get("part_id")}
@@ -634,11 +634,19 @@ def get_bom(request: Request, die: str, config: str):
         order_qty,
         assembly=None if list_name else costs.get("assembly_cost"),
     )
-    return access.costs_for_caller(user, production, {
+    return _with_spec(access.costs_for_caller(user, production, {
         "rows": enriched_rows,
         "costs": costs,
         "summary": summary,
-    })
+    }), production, die, config)
+
+
+def _with_spec(out: dict, production: dict, die: str, config: str) -> dict:
+    """The BOM names the specification configuration when it is not the as-built one (``spec_config``); no key otherwise."""
+    spec = spec_config.block_for(production, die, config)
+    if spec is not None and isinstance(out, dict):
+        out["spec"] = spec
+    return out
 
 
 @router.put("/{die}/{config}/bom")
@@ -666,7 +674,8 @@ def export_bom_xlsx(request: Request, die: str, config: str):
     if not access.can_edit(str(user.get("email") or ""), _production, access.is_admin(user)):
         files = {o["part_id"]: o["files"] for o in _part_files(die, config, user, _production, list_name)}
         data = bom_xlsx.build_factory_workbook(store.load_file(die, config, "parts.json").get("parts", []),
-                                               store.load_file(die, config, _bom_file(list_name)).get("rows", []), files, list_name)
+                                               store.load_file(die, config, _bom_file(list_name)).get("rows", []), files, list_name,
+                                               spec_block=spec_config.block_for(_production, die, config))
         _audit(_email(user), die, config, "download", "bom_xlsx_factory", "bom" + (":" + list_name if list_name else ""), {})
         name = f"{die}_{config}_{list_name or 'BOM'}_factory.xlsx"
         return Response(content=data, media_type=bom_xlsx.XLSX_MEDIA_TYPE,
@@ -675,7 +684,8 @@ def export_bom_xlsx(request: Request, die: str, config: str):
     asm = None if list_name or not access.can_view_costs(user, _production) else models.normalize_assembly_cost(costs_doc.get("assembly_cost"))
     data = bom_xlsx.build_workbook(store.load_file(die, config, "parts.json").get("parts", []),
                                    store.load_file(die, config, _bom_file(list_name)).get("rows", []),
-                                   costs_doc.get("rows", []), list_name, assembly=asm, order_qty=_list_order_qty(_production, list_name))
+                                   costs_doc.get("rows", []), list_name, assembly=asm, order_qty=_list_order_qty(_production, list_name),
+                                   spec_block=spec_config.block_for(_production, die, config))
     _audit(_email(user), die, config, "download", "bom_xlsx", "bom" + (":" + list_name if list_name else ""), {})
     name = f"{die}_{config}_{list_name or 'BOM'}.xlsx"
     return Response(content=data, media_type=bom_xlsx.XLSX_MEDIA_TYPE,

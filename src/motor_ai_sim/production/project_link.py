@@ -126,7 +126,8 @@ def viewer_file_ids(die: str, config: str) -> set:
 
 
 def viewer_header(production: dict) -> dict:
-    """The production record as a viewer receives it: no member list (the factory's accounts) and no cost flag."""
-    out = {k: v for k, v in production.items() if k not in ("members", "share_costs_with_oem")}
+    """The production record as a viewer receives it: no member list (the factory's accounts), no cost flag and no history of the
+    specification configuration (``spec_config`` itself stays: the project card shows current + as built)."""
+    out = {k: v for k, v in production.items() if k not in ("members", "share_costs_with_oem", "spec_config_history")}
     out["members"] = []
     return out

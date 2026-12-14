@@ -283,13 +283,13 @@ _CAUSES: Dict[str, List[str]] = {
     "magnet_overlaps_rotor": [
         "magnet_height", "magnet_fill_up", "magnet_fill_down",
         "magnet_down_height", "magnet_up_gap", "rotor_house_height",
-        "magnet_fill_radius"],
+        "magnet_fill_radius", "magnet_width", "magnet_chamfer", "pocket_corner_r"],
     "magnet_overlaps_shaft": [
         "rotor_house_height", "magnet_down_height", "shaft_height",
         "magnet_height"],
     "magnet_overlaps_magnet": [
         "magnet_fill_down", "magnet_fill_up", "magnet_down_height",
-        "num_poles_per_segment", "num_seg"],
+        "magnet_width", "num_poles_per_segment", "num_seg"],
     "magnet_overlaps_stator": [
         "air_gap", "magnet_up_gap", "magnet_height"],
     "magnet_outside_rotor": [
@@ -505,6 +505,100 @@ def rotor_hole_gap_error(geo: Dict[str, Any]) -> Optional[Tuple[str, str, str]]:
             "the magnet's corners would have ZERO radial thickness there. Set "
             "rotor_hole >= 1 (the straight-sided pocket, no rectangle) or give "
             "the bridge a thickness with magnet_up_gap > 0.".format(hole))
+
+
+#: the rotor_hole opening must leave at least this much of the block magnet under the iron lip on each side [mm]: the lip holds
+#: the block radially (TASK_rect_magnet_chamfer.md: a ferrite block wedged on a thinner overlap cracks)
+RECT_LIP_MIN_MM = 1.0
+
+
+def rect_magnet_figures(geo: Dict[str, Any]) -> Optional[Dict[str, float]]:
+    """The checked figures of the RECTANGULAR block magnet (``magnet_width`` > 0, ``cadquery_geometry._magnet_rect``), or None
+    when the key is off or a radius cannot be derived (a partial edit).  Pole frame, magnet axis on +y; all mm:
+
+    * ``length`` = magnet_height − magnet_up_gap (radial), ``width``, ``chamfer``, ``corner_r`` (the pocket's, default applied);
+    * ``corner_r_max`` = 1.707 · chamfer (an inside fillet larger than this hits the chamfer: the block would not sit flat);
+    * ``opening`` = the rotor_hole opening at the OD (its existing meaning: rotor_hole x the top fill angle, here derived from
+      the width), ``lip`` = (width − opening) / 2, the block's overlap under the iron on each side, and ``lip_flat`` =
+      (width − 2·chamfer − opening) / 2, the part of it that is the block's FLAT top face (the rest is the chamfer slope).
+      Reported, not refused: at lip_flat <= 0 the rotor stress solve showed both a magnet that runs away (c 1.5 / R1.5) and
+      one held by the chamfer on the pocket corner (c 1.5 / R2.5), so the mechanics decides;
+    * ``web`` = the iron between the bottom corners of two neighbouring pockets (clearance and corner radius included; the
+      closest point lies on the corner arc, so with r = 0 it is the sharp corner);
+    * ``od_margin`` = rotor OD radius − the radius of the pocket's top corner (sharp, clearance included);
+    * ``fill_down`` / ``fill_up`` = the fill values the builder derives for the block (``cadquery_geometry._rect_magnet_params``):
+      the die's own stored fill values are not read, so a record should carry these."""
+    from math import atan2, cos, hypot, pi, sin
+    from motor_ai_sim.geometry.motor_geometry import derived_geometry, optional_value
+    w = optional_value("magnet_width", geo)
+    if not (w > 0.0):
+        return None
+    g = dict(geo)
+    g.update(derived_geometry(g))
+    ro, ri, hh = _num(g.get("rotor_outer_radius")), _num(g.get("rotor_inner_radius")), _num(g.get("rotor_house_height"))
+    n_p = _num(g.get("num_poles"))
+    if n_p is None and _num(g.get("num_seg")) and _num(g.get("num_poles_per_segment")):
+        n_p = _num(g.get("num_seg")) * _num(g.get("num_poles_per_segment"))
+    if None in (ro, ri, hh) or not n_p:
+        return None
+    gap = _num(g.get("magnet_up_gap")) or 0.0
+    hole = _num(g.get("rotor_hole"))
+    clr = optional_value("magnet_pocket_clearance", g)
+    c = optional_value("magnet_chamfer", g)
+    r = optional_value("pocket_corner_r", g)
+    from motor_ai_sim.cadquery_geometry import POCKET_CORNER_R_DEFAULT, POCKET_R_PER_CHAMFER
+    r = POCKET_CORNER_R_DEFAULT if r is None else r
+    r_bot, r_top = ri + hh, ro - gap
+    pitch = 2.0 * pi / n_p
+    h = pitch / 2.0
+    out = {"width": w, "length": r_top - r_bot, "chamfer": c, "corner_r": r, "corner_r_max": POCKET_R_PER_CHAMFER * c,
+           "web": 2.0 * ((r_bot - clr + r) * sin(h) - (w / 2.0 + clr - r) * cos(h) - r),
+           "od_margin": ro - hypot(w / 2.0 + clr, r_top + clr),
+           "fill_down": 2.0 * atan2(w / 2.0, r_bot) / pitch, "fill_up": 2.0 * atan2(w / 2.0, r_top) / pitch}
+    if hole is not None and hole < 1.0 - 1e-9 and r_top > 0.0:
+        fu = 2.0 * atan2(w / 2.0, r_top) / pitch
+        out["opening"] = 2.0 * ro * sin(pitch * fu * hole / 2.0)
+        out["lip"] = (w - out["opening"]) / 2.0
+        out["lip_flat"] = out["lip"] - c
+    return out
+
+
+def rect_magnet_errors(geo: Dict[str, Any]) -> List[Tuple[str, str, Dict[str, float]]]:
+    """``[(field, message, extra)]`` for a rectangular block magnet that cannot be built or held; empty when the key is off."""
+    from motor_ai_sim.geometry.motor_geometry import optional_value
+    if not (optional_value("magnet_width", geo) > 0.0):
+        return []
+    errs: List[Tuple[str, str, Dict[str, float]]] = []
+    hole = _num(geo.get("rotor_hole"))
+    if hole is not None and hole >= 1.0 - 1e-9:
+        errs.append(("rotor_hole", "magnet_width (the block magnet) needs rotor_hole < 1: the straight-sided pocket of "
+                     "rotor_hole >= 1 is built on the arc-topped magnet. Set rotor_hole below 1 or magnet_width to 0.", {"max": 1.0}))
+    f = rect_magnet_figures(geo)
+    if f is None:
+        return errs
+    if f["length"] <= 0.0:
+        errs.append(("magnet_height", "the block magnet has no radial length: magnet_height {:g} must exceed magnet_up_gap."
+                     .format(_num(geo.get("magnet_height")) or 0.0), {}))
+        return errs
+    c_max = 0.5 * min(f["width"], f["length"])
+    if f["chamfer"] >= c_max:
+        errs.append(("magnet_chamfer", "magnet_chamfer {:g} mm leaves no flat face on the {:g} x {:g} mm block (limit {:g} mm)."
+                     .format(f["chamfer"], f["width"], f["length"], c_max), {"max": c_max}))
+    if f["corner_r"] > f["corner_r_max"] + 1e-9:
+        errs.append(("pocket_corner_r", "pocket_corner_r {:g} mm is larger than the {:g} mm chamfer allows ({:.3f} mm = 1.707 x "
+                     "chamfer): the block would rest on the pocket's corner radius instead of its flat walls."
+                     .format(f["corner_r"], f["chamfer"], f["corner_r_max"]), {"max": f["corner_r_max"]}))
+    if "lip" in f and f["lip"] < RECT_LIP_MIN_MM - 1e-9:
+        errs.append(("rotor_hole", "the rotor_hole opening ({:.3f} mm at the OD) leaves {:.3f} mm of the {:g} mm block under the "
+                     "iron lip on each side; at least {:g} mm is needed to hold it.".format(
+                         f["opening"], f["lip"], f["width"], RECT_LIP_MIN_MM), {}))
+    if f["web"] <= 0.0:
+        errs.append(("magnet_width", "neighbouring block pockets overlap at their bottom corners (iron web {:.3f} mm): make the "
+                     "block narrower or move it outward.".format(f["web"]), {}))
+    if f["od_margin"] <= 0.0:
+        errs.append(("magnet_width", "the block pocket's top corners reach past the rotor OD by {:.3f} mm: make the block "
+                     "narrower or increase magnet_up_gap.".format(-f["od_margin"]), {}))
+    return errs
 
 
 def slot_cut_limits(geo: Dict[str, Any]) -> Optional[Tuple[float, float, int]]:
@@ -1509,6 +1603,8 @@ _NON_NEGATIVE_MM = (
     # absent = the liner thickness (winding.wire_bore_margin_mm); 0 is a legal bore-side margin
     "wire_bore_margin",
     "magnet_pocket_clearance", "rotor_rib_root_fillet_r",
+    # the block magnet (0 / absent = off, sharp, default radius)
+    "magnet_width", "magnet_chamfer", "pocket_corner_r",
     "magnet_up_gap", "stator_fillet_r", "stator_fillet_r1", "rotor_fill_r",
     # 0 = no radial foot: the magnet is the plain trapezoid from its
     # fill_down corners at the bottom to its fill_up corners at the top — the
@@ -1723,6 +1819,14 @@ def validate_parameter_values(geo: Dict[str, Any]) -> List[Dict[str, Any]]:
                     "clearance ring. Set magnet_pocket_clearance to 0 or the fillet radius to 0.")
         _err("rotor_rib_root_fillet_r", geo.get("rotor_rib_root_fillet_r"), _msg_rrf)
         _err("magnet_pocket_clearance", geo.get("magnet_pocket_clearance"), _msg_rrf)
+    if optional_value(RIB_ROOT_FILLET, geo) > 0.0 and optional_value("magnet_width", geo) > 0.0:
+        _msg_rrb = ("rotor_rib_root_fillet_r is not used with the block magnet (magnet_width > 0): its pocket corners are rounded by "
+                    "pocket_corner_r. Set the fillet radius to 0.")
+        _err("rotor_rib_root_fillet_r", geo.get("rotor_rib_root_fillet_r"), _msg_rrb)
+        _err("magnet_width", geo.get("magnet_width"), _msg_rrb)
+    # ── the rectangular block magnet: buildable, held, pockets apart ─────────
+    for _fld, _msg, _extra in rect_magnet_errors(geo):
+        _err(_fld, geo.get(_fld), _msg, **_extra)
     _split_fit = split_width_error(geo)
     if _split_fit is not None and _split_fit[0] == "wire_split":
         _fld, _msg, _bound = _split_fit

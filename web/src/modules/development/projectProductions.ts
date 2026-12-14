@@ -17,6 +17,8 @@ export interface ProjectProductionEntry {
   access: 'member' | 'project' | 'none';
   role: string | null;
   product_revision?: { rev: string; label?: string } | null;
+  /** the configuration the production's specification shows when it is not the as-built `config` (absent otherwise) */
+  spec_config?: string;
   documents?: number;
   discussions?: number;
   tests?: { count: number; by_kind: Record<string, number> };
@@ -30,6 +32,8 @@ export interface ProductionBlock {
   title: string;
   revision: string;
   productRevision: string;
+  /** the configuration the specification shows ("current"), '' when it is the as-built one */
+  specConfig: string;
   status: string;
   canOpen: boolean;
   /** [label key, value] chips in a fixed order; a count the caller may not see is absent, never 0 */
@@ -69,6 +73,7 @@ export function productionBlocks(entries: readonly ProjectProductionEntry[] | nu
       title: pickTitle(e.title, lang) || `${e.die} / ${e.config}`,
       revision: String(e.revision ?? ''),
       productRevision: String(e.product_revision?.rev ?? ''),
+      specConfig: e.spec_config && e.spec_config !== e.config ? String(e.spec_config) : '',
       status: String(e.status ?? 'active'),
       canOpen: e.access === 'member' || e.access === 'project',
       counts, testKinds: kinds,

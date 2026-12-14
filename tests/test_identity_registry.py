@@ -44,6 +44,10 @@ def _builder_readers():
         "k_end_by_turns": winding.k_end_by_turns,
         STATOR_OUTER_NOTCHES: mg.stator_outer_notches,
         "rotor_rib_root_fillet_r": cq._rib_root_fillet_r,          # identity step 5: the builders call the registry reader
+        # the block magnet: cadquery_geometry._magnet_rect reads these through the registry itself
+        "magnet_width": lambda g: (cq._magnet_rect(g) or (0.0,))[0],
+        "magnet_chamfer": mg._read_magnet_chamfer,
+        "pocket_corner_r": mg._read_pocket_corner_r,
     }
 
 
@@ -60,15 +64,16 @@ def test_registry_reader_equals_builder_reader(key):
 def test_registry_shape():
     names = registry_keys()
     assert len(names) == len(set(names))
+    rect = {"magnet_width", "magnet_chamfer", "pocket_corner_r"}
     assert set(names) == {"wire_bore_margin", "magnet_flat", "magnet_pocket_clearance", "sleeve_thickness", "wire_omit",
-                          "k_end_by_turns", STATOR_OUTER_NOTCHES, "rotor_rib_root_fillet_r"}
+                          "k_end_by_turns", STATOR_OUTER_NOTCHES, "rotor_rib_root_fillet_r"} | rect
     assert set(registry_keys("die")) == {"wire_bore_margin", "magnet_flat", "magnet_pocket_clearance", "sleeve_thickness",
-                                         "rotor_rib_root_fillet_r"}
+                                         "rotor_rib_root_fillet_r"} | rect
     assert set(registry_keys("config")) == {"wire_omit", "k_end_by_turns"}
     assert registry_keys("flag") == (STATOR_OUTER_NOTCHES,)
-    # every pre-registry key keeps its explicit spellings (stored identities include them); only the key born on the
-    # registry (identity step 5) stores off as ABSENT
-    assert [e.name for e in OPTIONAL_KEYS if e.canonicalise_off] == ["rotor_rib_root_fillet_r"]
+    # every pre-registry key keeps its explicit spellings (stored identities include them); only the keys born on the
+    # registry (the block magnet 2026-12-14, the rib-root fillet of identity step 5) store off as ABSENT
+    assert {e.name for e in OPTIONAL_KEYS if e.canonicalise_off} == rect | {"rotor_rib_root_fillet_r"}
     assert tuple(e.name for e in OPTIONAL_KEYS if e.reset_on_whole_load) == WHOLE_LOAD_ABSENT_KEYS
     assert {e.name for e in OPTIONAL_KEYS if e.reset_on_whole_preset} == set(WHOLE_PRESET_ABSENT_KEYS)
     with pytest.raises(KeyError):
@@ -227,7 +232,7 @@ def test_force_on_the_existing_helpers_is_additive():
 
 def test_canonical_is_identity_for_every_existing_key_and_spelling():
     for e in OPTIONAL_KEYS:
-        if e.canonicalise_off:                                     # a key born on the registry (step 5): pinned in its own test file
+        if e.canonicalise_off:                                     # keys born on the registry: test_new_keys_store_off_as_absent
             continue
         for s in SPELLINGS:
             if s is _ABSENT:
@@ -240,6 +245,20 @@ def test_canonical_is_identity_for_every_existing_key_and_spelling():
     for pay in _stored_payloads():
         assert identity_view(pay) == pay
     assert identity_view(None) == {}
+
+
+def test_new_keys_store_off_as_absent():
+    for e in OPTIONAL_KEYS:
+        if not e.canonicalise_off:
+            continue
+        for s in SPELLINGS:
+            if s is _ABSENT:
+                continue
+            view = identity_view({e.name: s, "tooth_width": 2.0})
+            if e.is_off({e.name: s}):
+                assert view == {"tooth_width": 2.0}, (e.name, s)
+            else:
+                assert view == {e.name: e.read({e.name: s}), "tooth_width": 2.0}, (e.name, s)
 
 
 def _same(a, b):

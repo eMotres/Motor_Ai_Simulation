@@ -833,6 +833,7 @@
     "projects": "项目",
     "motor": "电机",
     "board": "电路板",
+    "boardOrAssembly": "电路板 / 装配",
     "project": "项目",
     "production": "生产",
     "worksWith": "配套",

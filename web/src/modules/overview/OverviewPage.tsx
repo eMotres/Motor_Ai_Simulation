@@ -134,7 +134,7 @@ const OverviewPage: React.FC = () => {
     <Paper sx={{ bgcolor: 'var(--panel-2)', border: '1px solid var(--line-soft)', borderRadius: 1.5, overflow: 'auto', mb: 2 }}>
       <Table size="small" sx={tableSx} data-testid={`overview-${kind}`}>
         <TableHead><TableRow>
-          <TableCell>{t(kind === 'motors' ? 'overview.motor' : 'overview.board')}</TableCell>
+          <TableCell>{t(kind === 'motors' ? 'overview.motor' : (families.some((f) => f.rows.some((r) => r.item.kind === 'assembly')) ? 'overview.boardOrAssembly' : 'overview.board'))}</TableCell>
           <TableCell>{t('overview.project')}</TableCell><TableCell>{t('overview.production')}</TableCell>
           {withWorks && <TableCell>{t('overview.worksWith')}</TableCell>}
         </TableRow></TableHead>

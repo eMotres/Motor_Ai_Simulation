@@ -8,7 +8,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import ProcessView from './ProcessView';
 import { DocPreview } from './FilePreview';
 import {
-  Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Paper, TextField, Typography,
+  Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Paper, TextField, Tooltip, Typography,
 } from '@mui/material';
 import { Background, Handle, Panel, Position, ReactFlow, ReactFlowProvider, useNodesInitialized, useReactFlow, useStore } from '@xyflow/react';
 import type { Edge, Node, NodeProps } from '@xyflow/react';
@@ -20,7 +20,7 @@ import { useContentLang } from './BilingualText';
 import { displayText, extOf, IMAGE_EXT } from '../helpers';
 import { downloadFile, fileObjectUrl, openFileInNewWindow, productionApi } from '../api';
 import { isSupersededDoc, STEP_DOCS_MAX, stepDocsOf } from '../documentTopics';
-import type { AssemblyStep, Bilingual, DocumentRec, Part, ProcessSection, ProdCtx } from '../types';
+import type { AssemblyProcessTemplate, AssemblyStep, Bilingual, DocumentRec, Part, ProcessSection, ProdCtx } from '../types';
 
 const W = 230;
 const H = 74;
@@ -240,9 +240,15 @@ export const AssemblyProcess: React.FC<{ ctx: ProdCtx; parts: Part[]; sections?:
   const setSel = (id: string | null) => { if (onStepChange) onStepChange(id); else setLocalSel(id); };
   const [edit, setEdit] = useState<AssemblyStep | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  // start from a template (owner 2026-12-14): a board in a box or a stand must not begin from the controller's steps
+  const [templates, setTemplates] = useState<AssemblyProcessTemplate[]>([]);
+  const [isDefault, setIsDefault] = useState(true);
+  const [tpl, setTpl] = useState('');
 
   const load = useCallback(() => {
-    productionApi.assemblyProcess(ctx.die, ctx.config).then((v) => setSteps(v.steps)).catch((e) => setErr(String(e)));
+    productionApi.assemblyProcess(ctx.die, ctx.config).then((v) => {
+      setSteps(v.steps); setIsDefault(!!v.default); setTemplates(v.templates ?? []); setTpl((cur) => cur || v.default_template || '');
+    }).catch((e) => setErr(String(e)));
   }, [ctx.die, ctx.config]);
   useEffect(load, [load]);
 
@@ -261,7 +267,15 @@ export const AssemblyProcess: React.FC<{ ctx: ProdCtx; parts: Part[]; sections?:
     try {
       const strip = next.map(({ parts_resolved: _r, ...s }) => s);    // eslint-disable-line @typescript-eslint/no-unused-vars
       const v = await productionApi.saveAssemblyProcess(ctx.die, ctx.config, strip as AssemblyStep[]);
-      setSteps(v.steps); setErr(null);
+      setSteps(v.steps); setIsDefault(false); setErr(null);
+    } catch (e) { setErr(String(e)); }
+  };
+  const applyTemplate = async () => {
+    if (!tpl) return;
+    if (!isDefault && !window.confirm(t('process.templateReplaceConfirm'))) return;
+    try {
+      const v = await productionApi.applyAssemblyTemplate(ctx.die, ctx.config, tpl, !isDefault);
+      setSteps(v.steps); setIsDefault(false); setSel(null); setErr(null);
     } catch (e) { setErr(String(e)); }
   };
   const addAfter = () => {
@@ -276,6 +290,18 @@ export const AssemblyProcess: React.FC<{ ctx: ProdCtx; parts: Part[]; sections?:
         <Chip size="small" label={t('process.operation', 'Operation')} sx={{ bgcolor: COLORS.operation.bg, border: `1px solid ${COLORS.operation.border}` }} />
         <Chip size="small" label={t('process.check', 'Check')} sx={{ bgcolor: COLORS.check.bg, border: `1px solid ${COLORS.check.border}` }} />
         {ctx.canEdit && <Button size="small" variant="outlined" onClick={addAfter} sx={{ textTransform: 'none' }}>+ {t('process.addStep', 'Add step')}</Button>}
+        {ctx.canEdit && templates.length > 0 && (
+          <Tooltip title={t('process.templateTip')}>
+            <TextField select size="small" label={t('process.template')} value={tpl} onChange={(e) => setTpl(e.target.value)}
+              sx={{ minWidth: 220 }} data-testid="process-template">
+              {templates.map((x) => <MenuItem key={x.id} value={x.id}>{displayText(x.title, ui).text}</MenuItem>)}
+            </TextField>
+          </Tooltip>
+        )}
+        {ctx.canEdit && templates.length > 0 && (
+          <Button size="small" variant="outlined" disabled={!tpl} onClick={() => void applyTemplate()} sx={{ textTransform: 'none' }}
+            data-testid="process-template-apply">{t('process.templateApply')}</Button>
+        )}
         {err && <Typography sx={{ fontSize: 12, color: '#f87171' }}>{err}</Typography>}
       </Box>
       <Paper sx={{ height: 420, bgcolor: 'var(--panel-2)', border: '1px solid var(--line-soft)', borderRadius: 1.5, overflow: 'hidden' }}>
@@ -293,7 +319,7 @@ export const AssemblyProcess: React.FC<{ ctx: ProdCtx; parts: Part[]; sections?:
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1 }}>
             <Typography sx={{ fontSize: 15, fontWeight: 800 }}>{cur.n}. {titleOf(cur)}</Typography>
             <Chip size="small" label={t(`process.${cur.kind}`, cur.kind)} sx={{ bgcolor: COLORS[cur.kind].bg }} />
-            {onShowIn3D && ctx.productType !== 'electronics' && (
+            {onShowIn3D && (ctx.productType ?? 'motor') === 'motor' && (
               <Button size="small" startIcon={<ViewInArIcon sx={{ fontSize: 16 }} />} data-testid="show-in-3d" onClick={() => onShowIn3D(cur.id)}
                 sx={{ textTransform: 'none' }}>{t('tab3d.show')}</Button>
             )}

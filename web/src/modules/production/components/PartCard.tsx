@@ -530,7 +530,7 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
             {t('parts.partStep')}
           </Button>
         )}
-        {onShowIn3D && ctx.productType !== 'electronics' && partFamilies(part.name.en || '').length > 0 && (
+        {onShowIn3D && (ctx.productType ?? 'motor') === 'motor' && partFamilies(part.name.en || '').length > 0 && (
           <Button size="small" variant="outlined" startIcon={<ViewInArIcon sx={{ fontSize: 16 }} />} data-testid="show-in-3d"
             sx={{ textTransform: 'none', fontSize: 11, py: 0.25 }} onClick={() => onShowIn3D(part.id)}>
             {t('tab3d.show')}

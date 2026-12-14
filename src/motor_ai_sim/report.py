@@ -4613,7 +4613,7 @@ _GEO_SIG_ABSENT_MEANS: Dict[str, float] = {
     "sleeve_thickness": 0.0, "wire_parallel": 1.0, "wire_split": 1.0, "wire_omit": 0.0, "k_end_by_turns": 0.0,
     "magnet_flat": 0.0, "magnet_pocket_clearance": 0.0,
     # the block magnet (2026-12-14); pocket_corner_r is not here: absent means the builder's 0.5 mm, never stamped as 0
-    "magnet_width": 0.0, "magnet_chamfer": 0.0,
+    "magnet_width": 0.0, "magnet_chamfer": 0.0, "pocket_follows_chamfer": 0.0,
     # stamped only when the stator OD notches are OFF (`:0`); absent = on
     "stator_outer_notches": 1.0,
 }

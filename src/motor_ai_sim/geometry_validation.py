@@ -283,7 +283,7 @@ _CAUSES: Dict[str, List[str]] = {
     "magnet_overlaps_rotor": [
         "magnet_height", "magnet_fill_up", "magnet_fill_down",
         "magnet_down_height", "magnet_up_gap", "rotor_house_height",
-        "magnet_fill_radius", "magnet_width", "magnet_chamfer", "pocket_corner_r"],
+        "magnet_fill_radius", "magnet_width", "magnet_chamfer", "pocket_corner_r", "pocket_follows_chamfer"],
     "magnet_overlaps_shaft": [
         "rotor_house_height", "magnet_down_height", "shaft_height",
         "magnet_height"],
@@ -526,6 +526,8 @@ def rect_magnet_figures(geo: Dict[str, Any]) -> Optional[Dict[str, float]]:
     * ``web`` = the iron between the bottom corners of two neighbouring pockets (clearance and corner radius included; the
       closest point lies on the corner arc, so with r = 0 it is the sharp corner);
     * ``od_margin`` = rotor OD radius − the radius of the pocket's top corner (sharp, clearance included);
+    * with ``pocket_follows_chamfer`` on (``follows`` = 1.0) the pocket is the chamfered block offset by the clearance: ``web`` and
+      ``od_margin`` are taken from that outline's corners and ``corner_r`` is 0 (``pocket_corner_r`` is not used, not checked);
     * ``fill_down`` / ``fill_up`` = the fill values the builder derives for the block (``cadquery_geometry._rect_magnet_params``):
       the die's own stored fill values are not read, so a record should carry these."""
     from math import atan2, cos, hypot, pi, sin
@@ -555,11 +557,33 @@ def rect_magnet_figures(geo: Dict[str, Any]) -> Optional[Dict[str, float]]:
            "web": 2.0 * ((r_bot - clr + r) * sin(h) - (w / 2.0 + clr - r) * cos(h) - r),
            "od_margin": ro - hypot(w / 2.0 + clr, r_top + clr),
            "fill_down": 2.0 * atan2(w / 2.0, r_bot) / pitch, "fill_up": 2.0 * atan2(w / 2.0, r_top) / pitch}
+    if optional_value("pocket_follows_chamfer", g) > 0.0:
+        corners = _chamfered_pocket_corners(w / 2.0, r_bot, r_top, c, clr)
+        out.update(follows=1.0, corner_r=0.0,
+                   web=2.0 * min(y * sin(h) - x * cos(h) for x, y in corners),
+                   od_margin=ro - max(hypot(x, y) for x, y in corners))
     if hole is not None and hole < 1.0 - 1e-9 and r_top > 0.0:
         fu = 2.0 * atan2(w / 2.0, r_top) / pitch
         out["opening"] = 2.0 * ro * sin(pitch * fu * hole / 2.0)
         out["lip"] = (w - out["opening"]) / 2.0
         out["lip_flat"] = out["lip"] - c
+    return out
+
+
+def _chamfered_pocket_corners(hw: float, r_bot: float, r_top: float, c: float, clr: float) -> List[Tuple[float, float]]:
+    """The +x half corners of the chamfered block (half width ``hw``, edges at ``r_bot`` / ``r_top``, 45° chamfer ``c``) offset
+    outward by ``clr`` with mitre corners: the follow-the-chamfer pocket (``cadquery_geometry._rect_pocket_poly``).  Pole frame."""
+    from math import sqrt
+    if c > 0.0:
+        pts = [(hw - c, r_bot), (hw, r_bot + c), (hw, r_top - c), (hw - c, r_top)]
+        normals = [(0.0, -1.0), (1.0 / sqrt(2.0), -1.0 / sqrt(2.0)), (1.0, 0.0), (1.0 / sqrt(2.0), 1.0 / sqrt(2.0)), (0.0, 1.0)]
+    else:
+        pts = [(hw, r_bot), (hw, r_top)]
+        normals = [(0.0, -1.0), (1.0, 0.0), (0.0, 1.0)]
+    out = []
+    for (x, y), n1, n2 in zip(pts, normals, normals[1:]):
+        k = clr / (1.0 + n1[0] * n2[0] + n1[1] * n2[1])
+        out.append((x + k * (n1[0] + n2[0]), y + k * (n1[1] + n2[1])))
     return out
 
 
@@ -584,7 +608,7 @@ def rect_magnet_errors(geo: Dict[str, Any]) -> List[Tuple[str, str, Dict[str, fl
     if f["chamfer"] >= c_max:
         errs.append(("magnet_chamfer", "magnet_chamfer {:g} mm leaves no flat face on the {:g} x {:g} mm block (limit {:g} mm)."
                      .format(f["chamfer"], f["width"], f["length"], c_max), {"max": c_max}))
-    if f["corner_r"] > f["corner_r_max"] + 1e-9:
+    if not f.get("follows") and f["corner_r"] > f["corner_r_max"] + 1e-9:
         errs.append(("pocket_corner_r", "pocket_corner_r {:g} mm is larger than the {:g} mm chamfer allows ({:.3f} mm = 1.707 x "
                      "chamfer): the block would rest on the pocket's corner radius instead of its flat walls."
                      .format(f["corner_r"], f["chamfer"], f["corner_r_max"]), {"max": f["corner_r_max"]}))

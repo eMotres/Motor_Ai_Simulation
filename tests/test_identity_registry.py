@@ -47,6 +47,7 @@ def _builder_readers():
         "magnet_width": lambda g: (cq._magnet_rect(g) or (0.0,))[0],
         "magnet_chamfer": mg._read_magnet_chamfer,
         "pocket_corner_r": mg._read_pocket_corner_r,
+        "pocket_follows_chamfer": lambda g: 1.0 if cq._rect_pocket_follows(g) else 0.0,
     }
 
 
@@ -63,7 +64,7 @@ def test_registry_reader_equals_builder_reader(key):
 def test_registry_shape():
     names = registry_keys()
     assert len(names) == len(set(names))
-    rect = {"magnet_width", "magnet_chamfer", "pocket_corner_r"}
+    rect = {"magnet_width", "magnet_chamfer", "pocket_corner_r", "pocket_follows_chamfer"}
     assert set(names) == {"wire_bore_margin", "magnet_flat", "magnet_pocket_clearance", "sleeve_thickness", "wire_omit",
                           "k_end_by_turns", STATOR_OUTER_NOTCHES} | rect
     assert set(registry_keys("die")) == {"wire_bore_margin", "magnet_flat", "magnet_pocket_clearance", "sleeve_thickness"} | rect

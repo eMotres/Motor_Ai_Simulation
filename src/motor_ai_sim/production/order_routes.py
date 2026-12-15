@@ -151,6 +151,72 @@ async def download_order_zip(request: Request, die: str, config: str, order_id: 
     return _attachment(data, "%s_package.zip" % (found.get("number") or order_id[-8:]), "application/zip")
 
 
+# ── one order line on its own (owner 2026-12-15: «мне нужно отдельно чертежи и степ-файлы на эти позиции») ───────────────────────────
+
+def _line(request: Request, die: str, config: str, order_id: str, part_id: str) -> tuple[dict, dict, dict, dict, list]:
+    """(user, production, order, line, files) of one line, read only (nothing of the order is written, also for a draft).  ``files`` = the
+    part's CURRENT drawing (PDF) and STEP, one per kind, by the same resolver as the Parts tab (``routes._part_files``: superseded and
+    archived files left out, internal ones hidden by the caller's own rule)."""
+    user, production = _editor(request, die, config)
+    found = O.get_order(die, config, order_id)
+    if found is None:
+        raise HTTPException(status_code=404, detail="Order not found")
+    line = next((ln for ln in found.get("lines") or [] if str(ln.get("part_id")) == part_id), None)
+    if line is None:
+        raise HTTPException(status_code=404, detail="Order line not found")
+    per_part = {o["part_id"]: o["files"] for o in R._part_files(die, config, user, production, found.get("list") or "")}
+    files, seen = [], set()
+    for f in per_part.get(part_id) or []:
+        if f.get("kind") in ("pdf", "step") and f["kind"] not in seen:
+            seen.add(f["kind"])
+            files.append(f)
+    return user, production, found, line, files
+
+
+@router.get("/{die}/{config}/orders/{order_id}/lines/{part_id}")
+def get_order_line(request: Request, die: str, config: str, order_id: str, part_id: str):
+    """One line of an order: the part's name, revision and quantity as ordered, and its current drawing and STEP."""
+    _user, _production, found, line, files = _line(request, die, config, order_id, part_id)
+    return {"order_id": order_id, "number": found.get("number"), "status": found.get("status"), "part_id": part_id,
+            "position": line.get("position"), "name": line.get("name"), "revision": line.get("revision"),
+            "qty_per_motor": line.get("qty_per_motor"), "motors": line.get("motors"), "spares": line.get("spares"), "qty": line.get("qty"),
+            "files": files}
+
+
+@router.get("/{die}/{config}/orders/{order_id}/lines/{part_id}/package.zip")
+async def download_order_line_zip(request: Request, die: str, config: str, order_id: str, part_id: str):
+    """The ZIP of one line: its current drawing and STEP, named like the order package.  404 when the part has no such file."""
+    user, _production, found, line, files = _line(request, die, config, order_id, part_id)
+    if not files:
+        raise HTTPException(status_code=404, detail="This position has no drawing or model.")
+    import io
+    import zipfile
+    part = (line.get("name") or {}).get("en") or (line.get("name") or {}).get("zh") or part_id
+    stem = "%02d_%s" % (int(line.get("position") or 0), O.zip_label(part))
+    label = {"pdf": "drawing", "step": "model"}
+    used: set = set()
+    buf = io.BytesIO()
+    read = []
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for f in files:
+            path = store.read_uploaded_file(die, config, f["file_id"])
+            if path is None:
+                continue
+            ext = __import__("pathlib").Path(f["name"]).suffix.lower() or {"pdf": ".pdf", "step": ".step"}[f["kind"]]
+            rev = line.get("revision")
+            arc = R._unique_zip_name(stem, "%s_%s%s" % (stem, label[f["kind"]] + (("_rev" + rev) if f["kind"] == "pdf" and rev else ""), ext), used)
+            data = path.read_bytes()
+            zf.writestr(arc, data)
+            read.append((f, arc, data))
+    if not read:
+        raise HTTPException(status_code=404, detail="This position has no drawing or model.")
+    extra = {"supplier": found.get("supplier"), "order_id": order_id, "part_id": part_id}
+    for f, arc, data in read:
+        await run_in_threadpool(R._trace_file_read, request, user, die, config, f["file_id"], arc, data, "order_line_package", extra)
+    R._audit(R._email(user), die, config, "download", "order_line_package", order_id, {"part_id": part_id, "files": [f["file_id"] for f, _a, _d in read]})
+    return _attachment(buf.getvalue(), "%s_%s.zip" % (found.get("number") or order_id[-8:], stem), "application/zip")
+
+
 def _flow(fn, *args):
     try:
         return fn(*args)

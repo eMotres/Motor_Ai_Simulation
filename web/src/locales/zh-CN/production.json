@@ -1332,7 +1332,11 @@
       "toMissing": "请输入供应商的电子邮件地址",
       "saveAddress": "将此地址保存到供应商记录"
     },
-    "supplierNote": "给供应商的备注（写入订单表和邮件）"
+    "supplierNote": "给供应商的备注（写入订单表和邮件）",
+    "lineZip": "下载此项",
+    "lineQty": "每台 {per} × {motors} 台 + 备件 {spares} = {total}",
+    "lineNoFiles": "该零件没有当前图纸或 STEP。",
+    "openLineTip": "打开此项：图纸和 STEP"
   },
   "rights": {
     "title": "订单与价格",

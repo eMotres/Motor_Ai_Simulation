@@ -116,7 +116,9 @@ def _production_list_for(email: str, is_admin: bool) -> list[dict]:
 
 def _project_productions_for(email: str, have: set) -> list[dict]:
     """The productions of the motors linked to the projects ``email`` is a member of (``project_link``): read-only,
-    marked ``access: "project"``, without the member list and the cost flag."""
+    marked ``access: "project"``, without the member list and the cost flag.  Our staff only: a customer-side member gets none."""
+    if not project_link.is_staff_account(email):
+        return []
     try:
         from motor_ai_sim.development import store as DS
         projects = DS.list_projects()
@@ -124,7 +126,7 @@ def _project_productions_for(email: str, have: set) -> list[dict]:
         return []
     out = []
     for project in projects:
-        if project_link.project_role(email, project) is None:
+        if project_link.viewer_role(email, project) is None:
             continue
         for link in project.get("linked_motors") or []:
             if not isinstance(link, dict):

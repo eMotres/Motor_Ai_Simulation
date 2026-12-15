@@ -195,25 +195,24 @@ def _get(client, who, q="?die=die&config=opt1"):
 
 def test_project_view_engineers_and_owner_always_customer_only_behind_the_flag(project):
     client, store = project
-    for who in ("engineer", "owner"):
-        r = _get(client, who)
-        assert r.status_code == 200 and r.json()["can"] == {"add": False, "edit": False, "settings": False}
-        if who == "engineer":                                       # the model comparison is ours (owner 2026-11-12)
-            row = r.json()["compare"]["test_a"]["groups"][0]["rows"][0]
-            assert row["model"] == pytest.approx(16.0)             # 2 x 8 mOhm at 20 C, read from the yaml summary
-        else:
-            assert "compare" not in r.json()
+    r = _get(client, "engineer")
+    assert r.status_code == 200 and r.json()["can"] == {"add": False, "edit": False, "settings": False}
+    row = r.json()["compare"]["test_a"]["groups"][0]["rows"][0]     # the model comparison is ours (owner 2026-11-12)
+    assert row["model"] == pytest.approx(16.0)                 # 2 x 8 mOhm at 20 C, read from the yaml summary
+    # the project role "owner" does not make staff (owner 2026-12-15): the customer's owner is behind the flag too
+    assert _get(client, "owner").status_code == 404
     assert _get(client, "customer").status_code == 404
     assert _get(client, "stranger").status_code == 404
     assert _get(client, "customer", "").json() == {"motors": []}
     MTS.mutate("die", "opt1", lambda d: d["settings"].update(tests_visible_to_customer=True))
     r = _get(client, "customer")
     assert r.status_code == 200 and [t["id"] for t in r.json()["tests"]] == ["test_a"]
+    assert _get(client, "owner").status_code == 200 and "compare" not in _get(client, "owner").json()
     assert "documents" not in r.json()                              # production files stay in Production
     assert _get(client, "customer", "").json()["motors"] == [
         {"die": "die", "config": "opt1", "count": 1, "visible_to_customer": True}]
     audit = store._file("alpha", "audit.jsonl").read_text(encoding="utf-8")
-    assert audit.count("motor.tests.read") == 1                      # the customer's read, not the engineers'
+    assert audit.count("motor.tests.read") == 3                      # the customer's and the owner's reads, not the engineers'
 
 
 def test_project_index_applies_the_detail_gate_to_every_motor(project):
@@ -307,9 +306,8 @@ def test_project_route_hides_note_and_model_from_outsiders_but_not_from_global_e
     eng = _get(client, "engineer")
     assert eng.status_code == 200
     assert eng.json()["tests"][0]["note_internal"] == INTERNAL and "compare" in eng.json() and "model" in eng.json()
+    MTS.mutate("die", "opt1", lambda d: d["settings"].update(tests_visible_to_customer=True))
     for who in ("owner", "customer"):
-        if who == "customer":
-            MTS.mutate("die", "opt1", lambda d: d["settings"].update(tests_visible_to_customer=True))
         r = _get(client, who)
         assert r.status_code == 200, r.text
         body = r.json()

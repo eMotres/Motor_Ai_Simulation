@@ -5,8 +5,13 @@ manual production <-> project link for a motor: a production ``<die>/<config>`` 
 hold that same die/config (the motor index of the Development module allows one project per motor).  A production that is
 not a catalog motor is linked by hand (``linked_productions``, development.productions; one project per production).
 
-A project MEMBER (project role ``owner`` / ``engineer`` / ``customer``) gets a derived, read-only production role
-``"viewer"``.  It is derived at request time from the project as it is NOW - no grant is written - so unlinking the
+A project MEMBER (project role ``owner`` / ``engineer`` / ``customer``) WHO IS OUR STAFF gets a derived, read-only production role
+``"viewer"`` (owner 2026-12-15: «аня не должна видеть производство вообще только time line»; 2026-10-28 «клиент видит только
+таймлайн»).  Staff is decided by the GLOBAL account (``development.access._staff_account``: an enabled account whose global role is
+admin or engineer, an ADMIN_EMAILS address counting as admin; never a factory account, never an agent account, never a project role -
+a customer is the project "owner" and his people are project "engineers").  Any other project member gets nothing derived: the
+Production tab, the project's production entries and every production route stay closed (404), and the customer follows the work
+on the project timeline only (``development.timeline``, which reads the production's readiness itself).  It is derived at request time from the project as it is NOW - no grant is written - so unlinking the
 motor or removing the member removes it at once.  What a viewer may open is decided by the routes:
 
 * the production header (title, revisions, status), never its member list or the cost-sharing flag;
@@ -88,10 +93,26 @@ def project_role(email: str, project: Optional[dict]) -> Optional[str]:
     return role if role in MEMBER_ROLES else None
 
 
-def viewer_context(email: str, die: str, config: str) -> Optional[Dict[str, Any]]:
-    """``{"project_id", "project_role"}`` when ``email`` is a member of the project that links ``die/config``, else None."""
-    project = linking_project(die, config)
+def is_staff_account(email: str) -> bool:
+    """Our staff by the global account, never by a project role (see the module doc)."""
+    from motor_ai_sim.development import access as DA
+    return DA._staff_account(str(email or ""))
+
+
+def viewer_role(email: str, project: Optional[dict]) -> Optional[str]:
+    """The project role that derives the read-only production ``viewer``: the member's project role when the account is our staff,
+    else None (a customer-side member gets no production access at all)."""
     role = project_role(email, project)
+    return role if role is not None and is_staff_account(email) else None
+
+
+def viewer_context(email: str, die: str, config: str) -> Optional[Dict[str, Any]]:
+    """``{"project_id", "project_role"}`` when ``email`` is our staff and a member of the project that links ``die/config``, else
+    None."""
+    if not is_staff_account(email):
+        return None
+    project = linking_project(die, config)
+    role = viewer_role(email, project)
     if role is None:
         return None
     return {"project_id": str(project.get("id") or ""), "project_role": role}

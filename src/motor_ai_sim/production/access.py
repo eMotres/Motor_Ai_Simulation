@@ -111,15 +111,35 @@ def _strip_commercial(value, keep: frozenset = frozenset()):
     return value
 
 
+#: what a price copied from a supplier quote (``price_source`` kind "offer") never shows to a caller without the orders-and-prices right:
+#: which supplier, which quote, who copied it.  The price itself follows the cost view as every purchase price does.
+OFFER_IDENTITY = frozenset({"supplier", "offer_id", "by"})
+
+
+def _strip_offer_identity(value):
+    if isinstance(value, dict):
+        out = {}
+        for k, v in value.items():
+            if k == "price_source" and isinstance(v, dict) and v.get("kind") == "offer":
+                out[k] = {kk: vv for kk, vv in v.items() if kk not in OFFER_IDENTITY}
+            else:
+                out[k] = _strip_offer_identity(v)
+        return out
+    if isinstance(value, list):
+        return [_strip_offer_identity(v) for v in value]
+    return value
+
+
 def costs_for_caller(user: dict, production: dict, payload: dict) -> dict:
     """Filter a response that carries costs (``/bom``, ``/costs``, a cost summary) for the caller: as it is for a full
     view, without any commercial field (recursively) for the factory, and empty for anybody else (fail closed - the
     routes refuse or strip earlier, this is the belt)."""
     level = cost_view(user, production)
     if level == COST_VIEW_FULL:
-        return payload
+        return payload if can_order_and_price(user, production) else _strip_offer_identity(payload)
     if level == COST_VIEW_PURCHASE:
-        return _strip_commercial(payload, PURCHASE_KEEPS)
+        out = _strip_commercial(payload, PURCHASE_KEEPS)
+        return out if can_order_and_price(user, production) else _strip_offer_identity(out)
     if level == COST_VIEW_COST_ONLY:
         return _strip_commercial(payload)
     return {}

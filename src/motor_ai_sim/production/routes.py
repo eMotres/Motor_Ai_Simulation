@@ -1387,6 +1387,9 @@ def _file_download_allowed(file_id: str, die: str, config: str, user: dict, prod
     """Shared per-file rule for direct and bundled downloads."""
     if not store.valid_file_id(file_id):
         return False
+    from motor_ai_sim.production import offers
+    if file_id in offers.quotation_file_ids(die, config):
+        return False                                        # a supplier's quotation: only through the offers routes, never a production file
     sc = scope.for_request(user, production, die, config)
     if sc is not None and not sc.has_file(file_id):
         return False                                        # a category-scoped supplier: only the files of his parts (scope.py)

@@ -13,6 +13,7 @@ COMPANY when the account has a confirmed Directory affiliation (two people of on
 from __future__ import annotations
 
 import datetime as _dt
+import math
 import re
 import secrets
 from typing import Any, Dict, List, Optional
@@ -56,20 +57,29 @@ def supplier_label(key: str) -> str:
     return ident
 
 
-def _num(v: Any, what: str, *, integer: bool = False, minimum: float = 0.0, strict: bool = False) -> Optional[float]:
+#: upper bounds of the numbers of a quote (a value above is a typo or an attack, never a price)
+MAX_QTY, MAX_PRICE, MAX_DAYS = 10_000_000, 1e9, 3650
+
+
+def _num(v: Any, what: str, *, integer: bool = False, minimum: float = 0.0, strict: bool = False, maximum: float = MAX_PRICE) -> Optional[float]:
+    """A finite number in [minimum, maximum] (``strict``: above minimum), or None for empty; ``ValueError`` for NaN, an infinity (also a
+    literal like 1e400), -0 where above zero is needed, a bool, text or a value out of range."""
     if v is None or v == "":
         return None
     if isinstance(v, bool):
         raise ValueError("%s: a number" % what)
     try:
-        x = int(v) if integer and float(v) == int(float(v)) else float(v)
-    except (TypeError, ValueError):
+        f = float(v)
+    except (TypeError, ValueError, OverflowError):
         raise ValueError("%s: a number" % what)
-    if integer and not isinstance(x, int):
+    if not math.isfinite(f):
+        raise ValueError("%s: a finite number" % what)
+    if integer and f != int(f):
         raise ValueError("%s: a whole number" % what)
-    if x < minimum or (strict and x <= minimum):
-        raise ValueError("%s: %s %g" % (what, "above" if strict else "at least", minimum))
-    return x
+    x = int(f) if integer else f
+    if x < minimum or (strict and x <= minimum) or x > maximum:
+        raise ValueError("%s: %s %g and at most %g" % (what, "above" if strict else "at least", minimum, maximum))
+    return 0.0 if x == 0 and not integer else x
 
 
 def clean(body: Any) -> Dict[str, Any]:
@@ -83,7 +93,7 @@ def clean(body: Any) -> Dict[str, Any]:
     for i, b in enumerate(raw):
         if not isinstance(b, dict):
             raise ValueError("breaks[%d]: {qty, unit_price}" % i)
-        qty = _num(b.get("qty"), "breaks[%d].qty" % i, integer=True, minimum=1)
+        qty = _num(b.get("qty"), "breaks[%d].qty" % i, integer=True, minimum=1, maximum=MAX_QTY)
         price = _num(b.get("unit_price"), "breaks[%d].unit_price" % i, strict=True)
         if qty is None or price is None:
             raise ValueError("breaks[%d]: qty and unit_price are required" % i)
@@ -108,8 +118,8 @@ def clean(body: Any) -> Dict[str, Any]:
     note = " ".join("".join(c if c.isprintable() or c == "\n" else " " for c in (note or "")).split(" ")).strip()
     if len(note) > NOTE_MAX:
         raise ValueError("note: at most %d characters" % NOTE_MAX)
-    lead = _num(body.get("lead_time_days"), "lead_time_days", integer=True)
-    moq = _num(body.get("moq"), "moq", integer=True, minimum=1)
+    lead = _num(body.get("lead_time_days"), "lead_time_days", integer=True, maximum=MAX_DAYS)
+    moq = _num(body.get("moq"), "moq", integer=True, minimum=1, maximum=MAX_QTY)
     nre = _num(body.get("tooling_nre"), "tooling_nre")
     return {"breaks": breaks, "currency": currency, "lead_time_days": None if lead is None else int(lead),
             "moq": None if moq is None else int(moq), "tooling_nre": None if nre is None else round(float(nre), 2),
@@ -188,6 +198,7 @@ def set_file(die: str, config: str, part_id: str, key: str, who: str, file_id: s
             if isinstance(o, dict) and o.get("part_id") == part_id and o.get("supplier_key") == key:
                 before = o.get("file")
                 o["file"] = {"file_id": file_id, "name": name}
+                d.setdefault("file_ids", []).append(file_id)        # the class register: kept also after a replacement or a delete
                 o["updated_at"], o["updated_by"] = models._now(), who
                 d.setdefault("log", []).append({"at": o["updated_at"], "by": who, "action": "file", "offer_id": o.get("id"), "part_id": part_id,
                                                 "supplier_key": key, "old": before, "new": o["file"]})
@@ -196,6 +207,22 @@ def set_file(die: str, config: str, part_id: str, key: str, who: str, file_id: s
 
     store.mutate_file(die, config, FILE, mut)
     return out or None
+
+
+def quotation_file_ids(die: str, config: str) -> set:
+    """Every file ever uploaded as a quotation of this production (current, replaced and of deleted quotes): a class of its own in the
+    common file rule (``routes._file_download_allowed``) - served ONLY by the offers routes to its supplier and to the prices right."""
+    d = store.load_file(die, config, FILE) or {}
+    ids = {str(x) for x in d.get("file_ids") or []}
+    for o in d.get("offers") or []:
+        if isinstance(o, dict) and isinstance(o.get("file"), dict) and o["file"].get("file_id"):
+            ids.add(str(o["file"]["file_id"]))
+    for row in d.get("log") or []:
+        for k in ("old", "new"):
+            v = row.get(k) if isinstance(row, dict) else None
+            if isinstance(v, dict) and v.get("file_id"):
+                ids.add(str(v["file_id"]))
+    return ids
 
 
 def supplier_view(offer: dict) -> Dict[str, Any]:

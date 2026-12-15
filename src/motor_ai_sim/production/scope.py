@@ -224,9 +224,11 @@ class Scope:
                             own(f.get("file_id"), f.get("part_id"))
                             if isinstance(f.get("replaced_by"), dict):
                                 own(f["replaced_by"].get("file_id"), f.get("part_id"))      # nested: the replacement of that row
+            from motor_ai_sim.production import offers
+            quotations = offers.quotation_file_ids(self.die, self.config)
             mine: Set[str] = set()
             for fid, who in owners.items():
-                if fid in internal:
+                if fid in internal or fid in quotations:
                     continue
                 if who <= self.part_ids or fid in granted:
                     mine.add(fid)

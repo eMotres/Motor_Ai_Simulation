@@ -99,11 +99,14 @@ async def upload_my_offer_file(request: Request, die: str, config: str, part_id:
     return offers.supplier_view(rec or {})
 
 
-def _file_response(die: str, config: str, f: Optional[dict]) -> Response:
+def _file_response(die: str, config: str, f: Optional[dict], request: Optional[Request] = None, user: Optional[dict] = None) -> Response:
     path = store.read_uploaded_file(die, config, str((f or {}).get("file_id") or ""))
     if path is None:
         raise HTTPException(status_code=404, detail="File not found")
     name = str((f or {}).get("name") or "quotation")
+    if request is not None and user is not None:              # traced like every production file read (download log + audit)
+        from motor_ai_sim.production.routes import _trace_file_read
+        _trace_file_read(request, user, die, config, str(f["file_id"]), name, path.read_bytes(), "offer_file")
     safe = re.sub(r"[^A-Za-z0-9_.\-]+", "_", name) or "quotation"
     return Response(content=path.read_bytes(), media_type="application/octet-stream",
                     headers={"Content-Disposition": "attachment; filename=\"%s\"; filename*=UTF-8''%s" % (safe, quote(name)), "Cache-Control": "no-store"})
@@ -115,7 +118,7 @@ def my_offer_file(request: Request, die: str, config: str, part_id: str):
     o = next((o for o in offers.mine(die, config, offers.supplier_key(_email(user))) if o.get("part_id") == part_id), None)
     if not sc.has_part(part_id) or o is None:
         raise scope.not_found()
-    return _file_response(die, config, o.get("file"))
+    return _file_response(die, config, o.get("file"), request, user)
 
 
 # ── our side ────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -164,7 +167,7 @@ def offer_file(request: Request, die: str, config: str, offer_id: str):
     o = next((o for o in offers.load(die, config)["offers"] if o.get("id") == offer_id), None)
     if o is None:
         raise HTTPException(status_code=404, detail="Quote not found")
-    return _file_response(die, config, o.get("file"))
+    return _file_response(die, config, o.get("file"), request, user)
 
 
 @router.post("/{die}/{config}/offers/{offer_id}/copy-to-costs")
@@ -280,7 +283,10 @@ def my_parts_zip(request: Request, die: Optional[str] = None, config: Optional[s
                     arc = "%s/%d_%s" % (folder, k, nm)
                     k += 1
                 used.add(arc.lower())
-                zf.writestr(arc, path.read_bytes())
+                data = path.read_bytes()
+                zf.writestr(arc, data)
+                from motor_ai_sim.production.routes import _trace_file_read
+                _trace_file_read(request, user, d, c, fid, arc, data, "my_parts_zip")      # one traced line per file, like the other zips
                 n += 1
             store.append_audit(d, c, models.audit_entry(email, "download", "my_parts_zip", "%s/%s" % (d, c), {}))
     if n == 0:

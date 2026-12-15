@@ -124,6 +124,7 @@ _EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[A-Za-z]{2,}")
 #: what a scoped supplier reads instead of another person's address (owner 2026-12-15: he does not learn who else is in the production)
 LABEL_STAFF, LABEL_FACTORY, LABEL_SUPPLIER = "MOTRES engineer", "Factory", "Supplier"
 NEUTRAL_SUMMARY = {"en": "Changes to your parts", "zh": "您的零件有变更"}
+NEUTRAL_FIXED = {"en": "Marked fixed", "zh": "已标记为已修复", "src_lang": "en", "status": {"en": "confirmed", "zh": "confirmed"}}
 
 
 class Scope:
@@ -288,19 +289,37 @@ class Scope:
         return out
 
 
+    @property
+    def visible_revisions(self) -> Set[str]:
+        """Numbers of the revisions that touch his parts (the only ones he may see or name)."""
+        if getattr(self, "_visible_revs", None) is None:
+            revs = (store.load_file(self.die, self.config, "revisions.json") or {}).get("revisions") or []
+            self._visible_revs = {str(r.get("number")) for r in revs if isinstance(r, dict) and self.revision_touches(r)}
+        return self._visible_revs
+
+    def _message_view(self, m: dict) -> dict:
+        out = {k: v for k, v in m.items() if k != "number"}     # production-wide remark numbers count hidden remarks: left out
+        out["attachments"] = [a for a in (m.get("attachments") or []) if isinstance(a, dict) and self.has_file(a.get("file_id"))]
+        if out.get("fixed_in") and str(out["fixed_in"]) not in self.visible_revisions:
+            out.pop("fixed_in")                                 # a revision of hidden parts only: "fixed", without its number
+        sc = out.get("state_change") if isinstance(out.get("state_change"), dict) else None
+        if sc and sc.get("fixed_in") and str(sc["fixed_in"]) not in self.visible_revisions:
+            out["state_change"] = {k: v for k, v in sc.items() if k != "fixed_in"}
+            out["text"] = dict(NEUTRAL_FIXED)                   # the generated notice names the revision: a neutral one instead
+        return out
+
     def thread_view(self, t: dict) -> dict:
         """A thread of his part with the attachments he may not download left out (applied before the role labels)."""
         out = dict(t)
-        # the remark numbers run over the whole production: they would count the remarks of parts he does not see, so they are left out
-        out["messages"] = [{**{k: v for k, v in m.items() if k != "number"},
-                            "attachments": [a for a in (m.get("attachments") or []) if isinstance(a, dict) and self.has_file(a.get("file_id"))]}
-                           if isinstance(m, dict) else m for m in t.get("messages") or []]
+        out["messages"] = [self._message_view(m) if isinstance(m, dict) else m for m in t.get("messages") or []]
         return out
 
     def doc_view(self, d: dict, production: Optional[dict], me: str) -> dict:
         """A document row as he reads it: the replacement only when its file is his (else no replacement and no archive text, which may
         describe it), and other people as role labels."""
-        out = dict(d)
+        out = {k: v for k, v in d.items() if k != "step_id"}   # an assembly step is never his
+        if out.get("part_id") and not self.has_part(out["part_id"]):
+            out.pop("part_id")                                  # a row admitted through a share: no hidden part named
         by = out.get("superseded_by") if isinstance(out.get("superseded_by"), dict) else None
         if by is not None and not self.has_file(by.get("file_id")):
             out.pop("superseded_by", None)

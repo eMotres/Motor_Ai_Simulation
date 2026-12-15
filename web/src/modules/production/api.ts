@@ -437,8 +437,9 @@ export const productionApi = {
     return call<ScopePreview>('GET', `${adminBase(die, config)}/scope-preview${q ? `?${q}` : ''}`);
   },
   /** share ONE file with suppliers of these part categories (null / [] takes the share off) */
-  shareFile: (die: string, config: string, fileId: string, categories: string[] | null) =>
-    call<{ file_id: string; categories: string[] }>('PUT', `${base(die, config)}/files/${enc(fileId)}/share`, { categories }),
+  /** ``add`` true: ADD these categories to what is in force (the per-member "Share with him"); false: replace it (null / [] clears) */
+  shareFile: (die: string, config: string, fileId: string, categories: string[] | null, add = false) =>
+    call<{ file_id: string; categories: string[] }>('PUT', `${base(die, config)}/files/${enc(fileId)}/share`, add ? { categories, add: true } : { categories }),
   adminRemoveMember: (die: string, config: string, email: string) =>
     call<unknown>('DELETE', `${adminBase(die, config)}/members/${enc(email)}`),
   setShareCosts: (die: string, config: string, share: boolean) =>

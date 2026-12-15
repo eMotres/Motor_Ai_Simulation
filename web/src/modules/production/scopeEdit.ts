@@ -1,17 +1,41 @@
-// "Parts he sees" of a factory member (owner 2026-12-15): three states, never mixed up - All (null, chosen explicitly), a list of part
-// categories, and no part ([]).  Pure, so the admin drawer's decisions are tested without a browser.
+// "Parts he sees" of a factory member (owner 2026-12-15): three states, never mixed up - All (the whole production), a list of part
+// categories, and no part.  The PARENT keeps the editing state (mode, chosen ids, touched), so the screen always shows what is sent:
+// choosing "Only these categories" opens the picker even while the list is still empty, and an empty list then blocks Save / Add
+// ("choose at least one category") instead of sending anything ambiguous.  An untouched Save writes nothing.  Pure, so it is tested
+// without a browser.
 
 export type ScopeMode = 'all' | 'list' | 'none';
+export interface ScopeState { mode: ScopeMode; cats: string[]; touched: boolean }
 
-/** The editor's mode for a stored value: null = All; [] = no part; a list = those categories (unknown ids included: they read as none). */
-export const modeOf = (value: unknown): ScopeMode => (value === null || value === undefined ? 'all' : Array.isArray(value) && value.length === 0 ? 'none' : 'list');
+/** A stored id as shown and compared: trimmed, lower case ("CNC " is ``cnc``). */
+export const normId = (x: unknown): string => String(x).trim().toLowerCase();
 
-/** What a mode change sends: All = null, no part = [], a list keeps the KNOWN ids of the current value. */
-export const valueForMode = (mode: ScopeMode, current: unknown, known: readonly string[]): string[] | null =>
-  mode === 'all' ? null : mode === 'none' ? [] : (Array.isArray(current) ? current : []).filter((id): id is string => typeof id === 'string' && known.includes(id));
+/** A member's stored ``categories``: null = All; a list (a legacy scalar is a one-item list: restricted, never All). */
+export const storedList = (raw: unknown): string[] | null =>
+  raw === null || raw === undefined ? null : (Array.isArray(raw) ? raw : [raw]).map(normId);
 
-/** Does Save change anything?  An unchanged Save never writes (an empty or legacy scope never turns into All by itself). */
-export const scopeChanged = (next: string[] | null, stored: unknown): boolean => JSON.stringify(next) !== JSON.stringify(stored ?? null);
+/** The editing state of a stored value (untouched). */
+export const initScope = (raw: unknown): ScopeState => {
+  const l = storedList(raw);
+  return l === null ? { mode: 'all', cats: [], touched: false } : { mode: l.length ? 'list' : 'none', cats: l, touched: false };
+};
 
-/** What an invitation sends for the value the editor SHOWS: All = no key (the whole production), no part = [], a list = the list. */
-export const categoriesToSend = (value: string[] | null): string[] | undefined => (value === null ? undefined : value);
+/** A mode was chosen: "Only these categories" keeps the KNOWN ids already chosen (possibly none: the picker opens empty). */
+export const chooseMode = (s: ScopeState, mode: ScopeMode, known: readonly string[]): ScopeState =>
+  ({ mode, cats: mode === 'list' ? s.cats.filter((id) => known.includes(id)) : [], touched: true });
+
+/** The picker changed: the mode stays "Only these categories", also when the last id was removed. */
+export const chooseCats = (_s: ScopeState, cats: string[]): ScopeState => ({ mode: 'list', cats, touched: true });
+
+/** Save / Add is blocked while "Only these categories" has none chosen. */
+export const scopeBlocked = (s: ScopeState): boolean => s.mode === 'list' && s.cats.length === 0;
+
+/** The value the state stands for: All = null, no part = [], a list = the ids. */
+export const valueOf = (s: ScopeState): string[] | null => (s.mode === 'all' ? null : s.mode === 'none' ? [] : s.cats);
+
+/** What an INVITATION sends: All = no key (the whole production), no part = [], a list = the list. */
+export const inviteCategories = (s: ScopeState): string[] | undefined => (s.mode === 'all' ? undefined : s.mode === 'none' ? [] : s.cats);
+
+/** What a SAVE of an existing member writes: nothing when untouched; else the value (null = All, chosen explicitly). */
+export const editWrite = (s: ScopeState): { write: false } | { write: true; categories: string[] | null } =>
+  (s.touched ? { write: true, categories: valueOf(s) } : { write: false });

@@ -1436,15 +1436,19 @@ async def share_file(request: Request, die: str, config: str, file_id: str):
     if new and any(d.get("file_id") == file_id and d.get("internal") for d in docs):
         raise HTTPException(status_code=422, detail="An internal document is not shared with suppliers.")     # clearing one is always allowed
     legacy = sorted({str(c) for d in docs if d.get("file_id") == file_id and isinstance(d.get("for_categories"), list) for c in d["for_categories"]})
+    additive = bool((body or {}).get("add")) if isinstance(body, dict) else False
     seen: dict = {}
 
     def put(d):
         files = d.setdefault("files", {})
         seen["old"] = list(files[file_id]) if file_id in files else legacy      # what was in force: the file share, else the legacy row mark
-        files[file_id] = new                                                   # authoritative, also when empty: a legacy mark never revives
+        # "add": the per-member "Share with him" adds his categories to what is in force; a plain write replaces it (also with [] = clear)
+        final = [c for c in categories.known_ids() if c in set(seen["old"]) | set(new)] if additive else new
+        files[file_id] = final                                                 # authoritative, also when empty: a legacy mark never revives
+        seen["new"] = final
     store.mutate_file(die, config, scope.SHARES_FILE, put)
-    _audit(_email(user), die, config, "update", "file_share", file_id, {"effective_old": seen.get("old"), "effective_new": new})
-    return {"file_id": file_id, "categories": new}
+    _audit(_email(user), die, config, "update", "file_share", file_id, {"effective_old": seen.get("old"), "effective_new": seen.get("new")})
+    return {"file_id": file_id, "categories": seen.get("new")}
 
 
 @router.patch("/{die}/{config}/documents/{doc_id}")
@@ -2602,7 +2606,7 @@ async def post_message(request: Request, die: str, config: str, thread_id: str):
             raise HTTPException(status_code=422, detail="state: a state is set with an answer to a remark (reply_to)")
         if new_state == "rejected" and not any(str(text.get(k) or "").strip() for k in ("en", "zh")):
             raise HTTPException(status_code=422, detail="reason_required: a rejected remark needs the reason in the answer")
-        _check_fixed_in(die, config, new_state, fixed_in)
+        # the revision named in fixed_in is checked AFTER the caller is authorised (below, as in the state route)
 
     message = models.normalize_message({
         "author_email": _email(user),
@@ -2628,6 +2632,10 @@ async def post_message(request: Request, die: str, config: str, thread_id: str):
                         raise HTTPException(status_code=422, detail="reply_to: not an answer to a remark")
                     if not remarks.may_set(new_state, is_editor=access.can_edit(_email(user), _production, _is_admin(user)), actor=_email(user), remark=remark):
                         raise HTTPException(status_code=403, detail="Only the production's editors set a remark's state; its author may reopen it.")
+                    sc_m = scope.for_request(user, _production, die, config)
+                    if sc_m is not None and fixed_in and fixed_in not in sc_m.visible_revisions:
+                        raise scope.not_found()             # a scoped supplier names only a revision that touches his parts
+                    _check_fixed_in(die, config, new_state, fixed_in)
                     notice = remarks.apply_state(t, remark, new_state, _email(user), fixed_in)
                 t.setdefault("messages", []).append(message)
                 if notice is not None:

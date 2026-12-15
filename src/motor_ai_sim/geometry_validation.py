@@ -283,7 +283,8 @@ _CAUSES: Dict[str, List[str]] = {
     "magnet_overlaps_rotor": [
         "magnet_height", "magnet_fill_up", "magnet_fill_down",
         "magnet_down_height", "magnet_up_gap", "rotor_house_height",
-        "magnet_fill_radius", "magnet_width", "magnet_chamfer", "pocket_corner_r", "pocket_follows_chamfer"],
+        "magnet_fill_radius", "magnet_width", "magnet_chamfer", "pocket_corner_r", "pocket_follows_chamfer",
+        "magnet_heel", "magnet_chamfer_bottom"],
     "magnet_overlaps_shaft": [
         "rotor_house_height", "magnet_down_height", "shaft_height",
         "magnet_height"],
@@ -557,7 +558,10 @@ def rect_magnet_figures(geo: Dict[str, Any]) -> Optional[Dict[str, float]]:
            "web": 2.0 * ((r_bot - clr + r) * sin(h) - (w / 2.0 + clr - r) * cos(h) - r),
            "od_margin": ro - hypot(w / 2.0 + clr, r_top + clr),
            "fill_down": 2.0 * atan2(w / 2.0, r_bot) / pitch, "fill_up": 2.0 * atan2(w / 2.0, r_top) / pitch}
-    if optional_value("pocket_follows_chamfer", g) > 0.0:
+    heel = _heel_figures(g, w, r_bot, r_top, ro, int(n_p), c, r, clr)
+    if heel is not None:
+        out.update(heel)
+    elif optional_value("pocket_follows_chamfer", g) > 0.0:
         corners = _chamfered_pocket_corners(w / 2.0, r_bot, r_top, c, clr)
         out.update(follows=1.0, corner_r=0.0,
                    web=2.0 * min(y * sin(h) - x * cos(h) for x, y in corners),
@@ -567,6 +571,54 @@ def rect_magnet_figures(geo: Dict[str, Any]) -> Optional[Dict[str, float]]:
         out["opening"] = 2.0 * ro * sin(pitch * fu * hole / 2.0)
         out["lip"] = (w - out["opening"]) / 2.0
         out["lip_flat"] = out["lip"] - c
+    return out
+
+
+def _heel_figures(g: Dict[str, Any], w: float, r_bot: float, r_top: float, ro: float, n_poles: int, c: float, r: float,
+                  clr: float) -> Optional[Dict[str, float]]:
+    """The figures of the block magnet WITH THE HEEL (``magnet_heel``, ``cadquery_geometry._magnet_heel``) that differ from the
+    plain block, or None when the heel is off.  Taken from the builder's own outline and pocket (no second construction):
+
+    * ``heel`` = 1.0, ``fill_down`` = the stored value (it places the bottom corners), ``width_bottom`` = the bottom edge, ``knee_r``
+      = w / (2·sin(fill_down half-angle)) where the sides become parallel, ``down_height`` = knee_r − r_b (derived, not read),
+      ``knee_y`` = the knee's distance on the centre line, ``chamfer_bottom`` (default applied), ``corner_r_max`` = 1.707 ·
+      min(chamfer, chamfer_bottom): the same pocket radius rounds the top and the bottom corners;
+    * ``web`` / ``od_margin`` from the pocket polygon (clearance, corner radius or followed chamfers included);
+    * ``build_error`` when the outline cannot be drawn (the bottom already as wide as magnet_width, or the knee at the top)."""
+    from math import atan2, cos, hypot, pi, sin, tan
+    from motor_ai_sim.geometry.motor_geometry import optional_value
+    if not (optional_value("magnet_heel", g) > 0.0):
+        return None
+    from motor_ai_sim.cadquery_geometry import (MAGNET_CHAMFER_BOTTOM_DEFAULT, POCKET_R_PER_CHAMFER, _heel_pocket_poly,
+                                                _magnet_side_local)
+    cb = optional_value("magnet_chamfer_bottom", g)
+    cb = MAGNET_CHAMFER_BOTTOM_DEFAULT if cb is None else cb
+    fd = _num(g.get("magnet_fill_down"))
+    if fd is None:
+        return None
+    pitch = 2.0 * pi / n_poles
+    a = pitch * fd / 2.0
+    out: Dict[str, float] = {"heel": 1.0, "fill_down": fd, "chamfer_bottom": cb, "width_bottom": 2.0 * r_bot * tan(a),
+                             "corner_r_max": POCKET_R_PER_CHAMFER * min(c, cb)}
+    if 0.0 < a:
+        out.update(knee_r=w / (2.0 * sin(a)), knee_y=w / (2.0 * tan(a)))
+        out["down_height"] = out["knee_r"] - r_bot
+    try:
+        p4, k, cc = _magnet_side_local(ro, r_bot, n_poles, fd, 2.0 * atan2(w / 2.0, r_top) / pitch, 0.0, ro - r_top,
+                                       flat=True, heel_half_w=w / 2.0)
+    except ValueError as e:
+        out["build_error"] = str(e)
+        return out
+    pts = [p4, k, cc, (-cc[0], cc[1]), (-k[0], k[1]), (-p4[0], p4[1])]
+    pocket = _heel_pocket_poly(pts, {**g, "pocket_corner_r": r}, 2.0 * ro)
+    h = pitch / 2.0
+    verts = [(x, y) for x, y in list(pocket.exterior.coords)[:-1]]
+    out["web"] = 2.0 * min(y * sin(h) - x * cos(h) for x, y in verts if x >= 0.0)
+    out["od_margin"] = ro - max(hypot(x, y) for x, y in verts)
+    out["side_bottom"] = hypot(k[0] - p4[0], k[1] - p4[1])
+    out["side_top"] = cc[1] - k[1]
+    if optional_value("pocket_follows_chamfer", g) > 0.0:
+        out.update(follows=1.0, corner_r=0.0)
     return out
 
 
@@ -604,14 +656,26 @@ def rect_magnet_errors(geo: Dict[str, Any]) -> List[Tuple[str, str, Dict[str, fl
         errs.append(("magnet_height", "the block magnet has no radial length: magnet_height {:g} must exceed magnet_up_gap."
                      .format(_num(geo.get("magnet_height")) or 0.0), {}))
         return errs
+    if f.get("build_error"):
+        errs.append(("magnet_width", f["build_error"], {}))
+        return errs
     c_max = 0.5 * min(f["width"], f["length"])
+    if f.get("heel"):
+        # the heel: the top chamfer lives on the parallel part, the bottom one on the bottom edge and the tapered side
+        c_max = min(0.5 * f["width"], f["side_top"])
+        cb_max = 0.5 * min(f["width_bottom"], f["side_bottom"])
+        if f["chamfer_bottom"] >= cb_max:
+            errs.append(("magnet_chamfer_bottom", "magnet_chamfer_bottom {:g} mm leaves no flat face at the bottom of the heel "
+                         "magnet (bottom {:.3f} mm wide, tapered side {:.3f} mm; limit {:.3f} mm).".format(
+                             f["chamfer_bottom"], f["width_bottom"], f["side_bottom"], cb_max), {"max": cb_max}))
     if f["chamfer"] >= c_max:
         errs.append(("magnet_chamfer", "magnet_chamfer {:g} mm leaves no flat face on the {:g} x {:g} mm block (limit {:g} mm)."
                      .format(f["chamfer"], f["width"], f["length"], c_max), {"max": c_max}))
     if not f.get("follows") and f["corner_r"] > f["corner_r_max"] + 1e-9:
+        smallest = min(f["chamfer"], f["chamfer_bottom"]) if f.get("heel") else f["chamfer"]
         errs.append(("pocket_corner_r", "pocket_corner_r {:g} mm is larger than the {:g} mm chamfer allows ({:.3f} mm = 1.707 x "
                      "chamfer): the block would rest on the pocket's corner radius instead of its flat walls."
-                     .format(f["corner_r"], f["chamfer"], f["corner_r_max"]), {"max": f["corner_r_max"]}))
+                     .format(f["corner_r"], smallest, f["corner_r_max"]), {"max": f["corner_r_max"]}))
     if "lip" in f and f["lip"] < RECT_LIP_MIN_MM - 1e-9:
         errs.append(("rotor_hole", "the rotor_hole opening ({:.3f} mm at the OD) leaves {:.3f} mm of the {:g} mm block under the "
                      "iron lip on each side; at least {:g} mm is needed to hold it.".format(

@@ -126,7 +126,8 @@ _SPEC_KEYS = {"name", "scale", "const", "ignore"}
 #: optional geometry keys a die may not carry yet (the server owns their schema): importable although absent from the live geometry
 _OPTIONAL_KEYS = frozenset({"wire_bore_margin", "wire_omit", "k_end_by_turns",
                             # the rectangular block magnet (2026-12-14)
-                            "magnet_width", "magnet_chamfer", "pocket_corner_r", "pocket_follows_chamfer"})
+                            "magnet_width", "magnet_chamfer", "pocket_corner_r", "pocket_follows_chamfer",
+                            "magnet_heel", "magnet_chamfer_bottom"})
 
 
 def _map_doc() -> Dict[str, Any]:

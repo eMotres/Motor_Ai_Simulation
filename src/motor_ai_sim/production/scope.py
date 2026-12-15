@@ -51,6 +51,12 @@ SCOPED_ROUTES: FrozenSet[tuple] = frozenset({
     ("GET", "/{die}/{config}/checklist"),
     ("PUT", "/{die}/{config}/checklist"),
     ("GET", "/{die}/{config}/checklist.xlsx"),
+    # his own quotes (offers_routes.py)
+    ("GET", "/{die}/{config}/offers/mine"),
+    ("PUT", "/{die}/{config}/offers/mine/{part_id}"),
+    ("DELETE", "/{die}/{config}/offers/mine/{part_id}"),
+    ("POST", "/{die}/{config}/offers/mine/{part_id}/file"),
+    ("GET", "/{die}/{config}/offers/mine/{part_id}/file"),
 })
 
 
@@ -218,9 +224,11 @@ class Scope:
                             own(f.get("file_id"), f.get("part_id"))
                             if isinstance(f.get("replaced_by"), dict):
                                 own(f["replaced_by"].get("file_id"), f.get("part_id"))      # nested: the replacement of that row
+            from motor_ai_sim.production import offers
+            quotations = offers.quotation_file_ids(self.die, self.config)
             mine: Set[str] = set()
             for fid, who in owners.items():
-                if fid in internal:
+                if fid in internal or fid in quotations:
                     continue
                 if who <= self.part_ids or fid in granted:
                     mine.add(fid)

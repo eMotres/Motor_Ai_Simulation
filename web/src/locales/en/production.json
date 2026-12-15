@@ -55,7 +55,8 @@
     "certification": "Certification",
     "checklist": "Checklist",
     "orders": "Orders",
-    "specification": "Specification"
+    "specification": "Specification",
+    "quotes": "Quotes"
   },
   "checklist": {
     "tip": "The mass-production checklist is generated from this production: assembly steps, process requirements and test limits, parts, open discussion and missing certification evidence. Only the status and the evidence of an item are kept here; an item whose requirement changed returns to To confirm.",
@@ -1382,6 +1383,56 @@
       "save": "Save",
       "cancel": "Cancel",
       "winding": "Winding connection"
+    }
+  },
+  "quotes": {
+    "title": "Supplier quotes",
+    "ourTip": "Every supplier's quote per part, side by side: unit price per quantity break, lead time, MOQ, tooling and validity. Copy to cost writes the price of the break that fits the order quantity into the part's cost row, with this quote as its source.",
+    "stateOnlyTip": "Whether each part is quoted. Prices are shown to the production owner, admins and the holder of the orders right.",
+    "none": "No quote yet.",
+    "mine": "My quotes",
+    "mineTip": "Your price for each of your parts: unit price per quantity, currency, lead time, minimum order, tooling and how long the quote is valid. Only you and MOTRES see it.",
+    "qty": "Quantity",
+    "unitPrice": "Unit price",
+    "addBreak": "Add a quantity",
+    "removeBreak": "Remove",
+    "currency": "Currency",
+    "leadDays": "Lead time (days)",
+    "leadShort": "{d} days",
+    "moq": "MOQ",
+    "nre": "Tooling / NRE",
+    "validUntil": "Valid until",
+    "note": "Note",
+    "save": "Save",
+    "attach": "Attach quotation",
+    "file": "Quotation",
+    "delete": "Delete",
+    "deleteConfirm": "Delete this quote?",
+    "edit": "Edit",
+    "enter": "Enter price",
+    "qtyLine": "{per} per motor · {total} total",
+    "copy": "Copy to cost",
+    "copyTip": "Writes the unit price for {qty} pieces into this part's cost row",
+    "copied": "Copied into the cost row",
+    "state": {
+      "not_quoted": "Not quoted",
+      "quoted": "Quoted",
+      "expired": "Expired"
+    }
+  },
+  "myParts": {
+    "title": "My parts",
+    "tip": "Your parts in every production you work on: drawings, STEP and documents, quantities and your quote state. Download all files of a production in one zip.",
+    "downloadAll": "Download all",
+    "downloadAllProductions": "Download all productions",
+    "ndaRequired": "NDA required",
+    "col": {
+      "part": "Part",
+      "material": "Material",
+      "finish": "Finish",
+      "qty": "Quantity",
+      "files": "Files",
+      "quote": "Quote"
     }
   }
 }

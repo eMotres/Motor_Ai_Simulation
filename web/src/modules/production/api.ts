@@ -4,7 +4,8 @@ import { xhrPost, type XhrUploadOptions } from '../../lib/uploadXhr';
 import { errorInfo, productionDocumentsZipPath, supersededPrompt, productionProcessDocumentFilename, productionProcessDocumentPath, productionZipFilename, safeFileName, unwrapList } from './helpers';
 import type {
   AssemblyProcessView, AssemblyStep, AssemblyTree, Bilingual, BomImportPlan, BomRow, CostRow, CostsData, CertStatus, DocumentRec, ExtraCost, Member, MemberRole, Part, PartFiles, ProcessSection, Production, Proposal, Revision, RevisionPreview, SupersedePair,
-  ProductionAccess, CategoriesData, NestingSettings, OrderDetail, OrderSummary, SupplierForm, SupplierRec, InvoiceEdit, InvoiceAssistReport, InvoiceUndoResult, InvoiceProposal, InvoiceProposalSummary, Thread, TranslationRef, Lang, ProcurementData, ProcurementLine, ScheduleData, ScheduleBaseline, TimelineData, ApplyToBom, PriceSuggestion, OrderSendPreview, OrderSendRecord, OrderLineFiles, ScopePreview } from './types';
+  ProductionAccess, CategoriesData, NestingSettings, OrderDetail, OrderSummary, SupplierForm, SupplierRec, InvoiceEdit, InvoiceAssistReport, InvoiceUndoResult, InvoiceProposal, InvoiceProposalSummary, Thread, TranslationRef, Lang, ProcurementData, ProcurementLine, ScheduleData, ScheduleBaseline, TimelineData, ApplyToBom, PriceSuggestion, OrderSendPreview, OrderSendRecord, ScopePreview, MyQuotes, MyQuote, QuoteValues, OurQuotes, MyPartsProduction,
+  OrderLineFiles } from './types';
 
 const API = (import.meta.env.VITE_API_URL ?? 'http://localhost:8001') as string;
 
@@ -445,6 +446,35 @@ export const productionApi = {
     call<{ file_id: string; categories: string[] }>('PUT', `${base(die, config)}/files/${enc(fileId)}/share`, add ? { categories, add: true } : { categories }),
   adminRemoveMember: (die: string, config: string, email: string) =>
     call<unknown>('DELETE', `${adminBase(die, config)}/members/${enc(email)}`),
+  // supplier quotes (owner 2026-12-15): the scoped supplier's own, and our side-by-side view
+  myQuotes: (die: string, config: string) => call<MyQuotes>('GET', `${base(die, config)}/offers/mine`),
+  putMyQuote: (die: string, config: string, partId: string, values: QuoteValues) => call<MyQuote>('PUT', `${base(die, config)}/offers/mine/${enc(partId)}`, values),
+  deleteMyQuote: (die: string, config: string, partId: string) => call<unknown>('DELETE', `${base(die, config)}/offers/mine/${enc(partId)}`),
+  uploadMyQuoteFile: (die: string, config: string, partId: string, file: File) => {
+    const fd = new FormData(); fd.append('file', file);
+    return call<MyQuote>('POST', `${base(die, config)}/offers/mine/${enc(partId)}/file`, fd);
+  },
+  ourQuotes: (die: string, config: string) => call<OurQuotes>('GET', `${base(die, config)}/offers`),
+  copyQuoteToCosts: (die: string, config: string, offerId: string, qty: number) =>
+    call<{ changes: unknown[] }>('POST', `${base(die, config)}/offers/${enc(offerId)}/copy-to-costs`, { qty }),
+  myParts: async (): Promise<MyPartsProduction[]> => unwrapList<MyPartsProduction>(await call('GET', '/api/production/my-parts'), 'productions'),
   setShareCosts: (die: string, config: string, share: boolean) =>
     call<{ share_costs_with_oem: boolean }>('PUT', `${adminBase(die, config)}/share_costs`, { share_costs_with_oem: share }),
 };
+
+/** A file behind a production route that is not a production document (a quotation file, the My parts zip): fetched with the session,
+ *  saved under its own name. */
+export async function downloadUrl(path: string, name: string): Promise<void> {
+  const r = await fetch(`${API}${path}`);
+  if (!r.ok) throw new ProductionApiError(r.status, null, `HTTP ${r.status}`);
+  const url = URL.createObjectURL(await r.blob());
+  const a = document.createElement('a');
+  a.href = url; a.download = safeFileName(name);
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+export const quoteFilePath = (die: string, config: string, partId: string | null, offerId?: string): string =>
+  partId ? `${base(die, config)}/offers/mine/${enc(partId)}/file` : `${base(die, config)}/offers/${enc(offerId ?? '')}/file`;
+export const myPartsZipPath = (die?: string, config?: string): string =>
+  die && config ? `/api/production/my-parts.zip?die=${enc(die)}&config=${enc(config)}` : '/api/production/my-parts.zip';

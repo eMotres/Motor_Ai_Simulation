@@ -63,6 +63,8 @@ export interface Production {
   updated_at: string;
   /** 'project' = the caller reads this production through the project that links its motor (no member list, read-only) */
   access?: 'project';
+  /** set for a factory member limited to part categories (owner 2026-12-15): he sees only those parts */
+  scope?: { categories: string[] };
   project_id?: string;
   /** admin list only: members without a signed NDA (when the server reports it) */
   members_without_nda?: string[];
@@ -650,6 +652,23 @@ export interface OrderSendPreview {
   disabled: string[]; can_send: boolean;
 }
 export interface OrderSendRecord { at: string; by: string; to: string; cc: string[]; subject: string; mode: string; result: 'sent' | 'failed' | 'not_configured'; sha256: string | null; files: string[] }
+
+// ── supplier quotes (owner 2026-12-15, TASK_oem_category_scope_and_quotes PR B) ─────────────────────────────────────────────
+
+export type QuoteState = 'not_quoted' | 'quoted' | 'expired';
+export interface QuoteBreak { qty: number; unit_price: number }
+export interface QuoteValues { breaks: QuoteBreak[]; currency: string; lead_time_days: number | null; moq: number | null; tooling_nre: number | null;
+  valid_until: string | null; note: string }
+export interface MyQuote extends QuoteValues { id: string; part_id: string; file?: { file_id: string; name: string } | null; updated_at?: string; state: QuoteState }
+export interface QuotePart { id: string; name: Bilingual | string; number?: string | null; revision?: string | null; material?: Bilingual | string | null;
+  finish?: Bilingual | string | null; qty_per_motor: number | null; order_total: number | null }
+export interface MyQuotes { currencies: string[]; order_quantity: number; parts: Array<QuotePart & { offer: MyQuote | null; state: QuoteState }> }
+export interface OurQuote extends MyQuote { supplier: string; created_by?: string; updated_by?: string }
+export interface OurQuotes { prices: boolean; parts: Array<{ part_id: string; name: Bilingual | string; state: QuoteState; offers?: OurQuote[]; count?: number }>;
+  log?: Array<{ at: string; by: string; action: string; offer_id: string; part_id: string }> }
+export interface MyPartsProduction { die: string; config: string; title: Bilingual; order_quantity: number; current_revision: string;
+  nda: { ok: boolean; message?: string | null };
+  parts?: Array<QuotePart & { files: Array<{ file_id: string; name: string; kind?: string }>; state: QuoteState }> }
 
 /** One order line on its own (owner 2026-12-15): what was ordered and the part's CURRENT drawing and STEP (one per kind). */
 export interface OrderLineFiles {

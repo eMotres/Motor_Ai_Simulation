@@ -10,6 +10,7 @@ import { VIEW_MODE_KEYS } from '../../../lib/viewMode';
 import { RevisionLabel } from '../../../components/common/MotorRevisionText';
 import { useAuth } from '../../../contexts/AuthContext';
 import BilingualText from './BilingualText';
+import MyParts from './MyParts';
 import { productionApi } from '../api';
 import { productionRole } from '../helpers';
 import { productionUnreadKey, unreadFor } from '../../../lib/unreadMessages';
@@ -67,6 +68,8 @@ const ProductionListPage: React.FC<{ onOpen: (p: Production) => void }> = ({ onO
       </HeaderRight>
       {loading && <Box sx={{ display: 'flex', gap: 1.5, color: 'var(--text-3)', py: 3 }}><CircularProgress size={18} /><Typography sx={{ fontSize: 13 }}>{t('loading')}</Typography></Box>}
       {err && <Typography sx={{ fontSize: 12, color: '#f87171' }}>{err}</Typography>}
+      {/* a supplier limited to part categories: his parts of every production first (owner 2026-12-15) */}
+      {items?.some((p) => p.scope) && <MyParts onOpen={(die, config) => { const p = items.find((x) => x.die === die && x.config === config); if (p) onOpen(p); }} />}
       {!loading && !err && items && items.length === 0 && (
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
           <Typography sx={{ fontSize: 13, color: 'var(--text-4)' }}>{t('none')}</Typography>

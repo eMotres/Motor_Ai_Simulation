@@ -15,6 +15,7 @@ import DiscussionPanel from './DiscussionPanel';
 import CertificationPanel from './CertificationPanel';
 import ChecklistPanel from './ChecklistPanel';
 import SpecificationTab from './SpecificationTab';
+import { OurQuotesPanel, SupplierQuotes } from './QuotesPanel';
 import FactoryAckBanner from './FactoryAckBanner';
 import { factoryAckRole } from '../factoryAck';
 import DocumentsPanel from './DocumentsPanel';
@@ -52,8 +53,11 @@ import type {
 // 'process' merged into the Assembly tab (owner 2026-10-18): the graph on top, the process document below it
 // 'tests' (owner 2026-10-26): bench tests of this configuration against the simulation (modules/tests)
 // 'proposals' (owner 2026-11-15) is gone: Discussion and Changes stay.  An old link or remembered tab 'proposals' opens Discussion (see legacyTab).
-const TABS = ['bom', '3d', 'specification', 'orders', 'tooling', 'assembly', 'timeline', 'documents', 'certification', 'checklist', 'tests', 'discussion', 'changes'] as const;
+// 'quotes' (owner 2026-12-15): supplier quotes - the category-scoped supplier enters his own, our side compares them (QuotesPanel)
+const TABS = ['bom', '3d', 'specification', 'orders', 'quotes', 'tooling', 'assembly', 'timeline', 'documents', 'certification', 'checklist', 'tests', 'discussion', 'changes'] as const;
 type TabId = typeof TABS[number];
+/** what a factory member limited to part categories (a CNC supplier) opens: his parts, their files and threads, and his quotes */
+const SCOPED_TABS: readonly TabId[] = ['bom', 'quotes', 'documents', 'checklist', 'discussion', 'changes'];
 
 // Where the user stopped (owner 2026-10-18): the open production and its sub-tab survive a page reload.  Browser
 // storage only (a per-viewer convenience); every access guarded, a missing or stale entry falls back to the list.
@@ -153,7 +157,7 @@ const ProductionPage: React.FC<{ die: string; config: string; onBack: () => void
       }
       const [parts, bom, toolingBom, process, documents, threads, proposals, revisions] = await Promise.all([
         productionApi.parts(die, config), productionApi.bom(die, config), productionApi.bom(die, config, 'tooling').catch(() => [] as BomRow[]),
-        productionApi.process(die, config),
+        p.scope ? Promise.resolve([] as ProcessSection[]) : productionApi.process(die, config),          // a scoped supplier has no process
         productionApi.documents(die, config), productionApi.threads(die, config), productionApi.proposals(die, config),
         productionApi.revisions(die, config),
       ]);
@@ -199,7 +203,13 @@ const ProductionPage: React.FC<{ die: string; config: string; onBack: () => void
   }, [prod, ctx.canEdit, die, config]);
   const toolingPartIds = useMemo(() => data.toolingBom.map((r) => r.part_id), [data.toolingBom]);
   // the specification table is the motor's: an electronics production has none
-  const visibleTabs = visibleProductionTabs(TABS, role, data.toolingBom.length, role === 'oem' && !!prod?.can_order_and_price).filter((id) => id !== 'specification' || prod?.product_type !== 'electronics');
+  const visibleTabs = (prod?.scope
+    ? TABS.filter((id) => SCOPED_TABS.includes(id))
+    : visibleProductionTabs(TABS, role, data.toolingBom.length, role === 'oem' && !!prod?.can_order_and_price)
+      .filter((id) => id !== 'quotes' || canEditRole(role) || (role === 'oem' && !!prod?.can_order_and_price)))
+    .filter((id) => id !== 'specification' || prod?.product_type !== 'electronics');
+  // a remembered tab this caller no longer has (a scoped supplier) falls back to the first one he has
+  useEffect(() => { if (prod && visibleTabs.length && !visibleTabs.includes(tab)) setTabState(visibleTabs[0]); }, [prod, tab, visibleTabs]);
   // only the FACTORY has anything to acknowledge here (owner 2026-12-08): the owner, the engineers and the admins publish the revisions themselves
   const ackPending = prod && factoryAckRole(ctx.role) ? unackedRevisions(data.revisions, email) : [];
   const toAck = ackPending.length;
@@ -301,6 +311,9 @@ const ProductionPage: React.FC<{ die: string; config: string; onBack: () => void
             toolingPartIds={toolingPartIds} onOpenStep={openStep} />}
           {tab === 'certification' && <CertificationPanel documents={data.documents} ctx={ctx} />}
           {tab === 'specification' && <SpecificationTab die={die} config={config} />}
+          {tab === 'quotes' && (prod.scope
+            ? <SupplierQuotes die={die} config={config} />
+            : <OurQuotesPanel die={die} config={config} bom={data.bom} orderQuantity={prod.order_quantity} />)}
           {tab === 'checklist' && <ChecklistPanel ctx={ctx} documents={data.documents} />}
           {tab === 'tests' && <TestsPanel die={die} config={config} source={{ kind: 'production' }}
             onOpenDocument={(fileId, name) => { void downloadFile(die, config, fileId, name).catch((e) => setErr(String(e))); }}

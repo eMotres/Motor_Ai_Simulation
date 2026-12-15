@@ -55,7 +55,8 @@
     "certification": "认证",
     "checklist": "检查清单",
     "orders": "订单",
-    "specification": "规格"
+    "specification": "规格",
+    "quotes": "报价"
   },
   "checklist": {
     "tip": "量产检查清单由本生产模块自动生成：装配工序、工艺要求与测试限值、零件、未决讨论和缺失的认证证据。此处只保存各项的状态和证据；要求变更的条目会回到“待确认”。",
@@ -1382,6 +1383,56 @@
       "save": "保存",
       "cancel": "取消",
       "winding": "绕组连接"
+    }
+  },
+  "quotes": {
+    "title": "供应商报价",
+    "ourTip": "每个零件所有供应商的报价并排显示：各数量档的单价、交期、最小起订量、模具费和有效期。“复制到成本”会把适合订单数量的档位单价写入该零件的成本行，并记录来源为此报价。",
+    "stateOnlyTip": "各零件是否已报价。价格仅对生产负责人、管理员和持有订单权限的人显示。",
+    "none": "尚无报价。",
+    "mine": "我的报价",
+    "mineTip": "为您的每个零件填写价格：各数量的单价、币种、交期、最小起订量、模具费以及报价有效期。只有您和 MOTRES 能看到。",
+    "qty": "数量",
+    "unitPrice": "单价",
+    "addBreak": "添加数量档",
+    "removeBreak": "删除",
+    "currency": "币种",
+    "leadDays": "交期（天）",
+    "leadShort": "{d} 天",
+    "moq": "最小起订量",
+    "nre": "模具费 / NRE",
+    "validUntil": "有效期至",
+    "note": "备注",
+    "save": "保存",
+    "attach": "上传报价单",
+    "file": "报价单",
+    "delete": "删除",
+    "deleteConfirm": "删除此报价？",
+    "edit": "修改",
+    "enter": "填写价格",
+    "qtyLine": "每台 {per} · 共 {total}",
+    "copy": "复制到成本",
+    "copyTip": "将 {qty} 件的单价写入该零件的成本行",
+    "copied": "已复制到成本行",
+    "state": {
+      "not_quoted": "未报价",
+      "quoted": "已报价",
+      "expired": "已过期"
+    }
+  },
+  "myParts": {
+    "title": "我的零件",
+    "tip": "您参与的所有生产中的零件：图纸、STEP 和文件、数量以及您的报价状态。可将一个生产的全部文件打包下载。",
+    "downloadAll": "全部下载",
+    "downloadAllProductions": "下载全部生产",
+    "ndaRequired": "需要签署 NDA",
+    "col": {
+      "part": "零件",
+      "material": "材料",
+      "finish": "表面处理",
+      "qty": "数量",
+      "files": "文件",
+      "quote": "报价"
     }
   }
 }

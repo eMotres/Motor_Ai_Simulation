@@ -4,7 +4,7 @@ import { xhrPost, type XhrUploadOptions } from '../../lib/uploadXhr';
 import { errorInfo, productionDocumentsZipPath, supersededPrompt, productionProcessDocumentFilename, productionProcessDocumentPath, productionZipFilename, safeFileName, unwrapList } from './helpers';
 import type {
   AssemblyProcessView, AssemblyStep, AssemblyTree, Bilingual, BomImportPlan, BomRow, CostRow, CostsData, CertStatus, DocumentRec, ExtraCost, Member, MemberRole, Part, PartFiles, ProcessSection, Production, Proposal, Revision, RevisionPreview, SupersedePair,
-  ProductionAccess, CategoriesData, NestingSettings, OrderDetail, OrderSummary, SupplierForm, SupplierRec, InvoiceEdit, InvoiceAssistReport, InvoiceUndoResult, InvoiceProposal, InvoiceProposalSummary, Thread, TranslationRef, Lang, ProcurementData, ProcurementLine, ScheduleData, ScheduleBaseline, TimelineData, ApplyToBom, PriceSuggestion, OrderSendPreview, OrderSendRecord, OrderLineFiles } from './types';
+  ProductionAccess, CategoriesData, NestingSettings, OrderDetail, OrderSummary, SupplierForm, SupplierRec, InvoiceEdit, InvoiceAssistReport, InvoiceUndoResult, InvoiceProposal, InvoiceProposalSummary, Thread, TranslationRef, Lang, ProcurementData, ProcurementLine, ScheduleData, ScheduleBaseline, TimelineData, ApplyToBom, PriceSuggestion, OrderSendPreview, OrderSendRecord, OrderLineFiles, ScopePreview } from './types';
 
 const API = (import.meta.env.VITE_API_URL ?? 'http://localhost:8001') as string;
 
@@ -432,8 +432,17 @@ export const productionApi = {
   adminDelete: (die: string, config: string) => call<unknown>('DELETE', adminBase(die, config)),
   adminSetMembers: (die: string, config: string, members: Member[]) =>
     call<unknown>('PUT', `${adminBase(die, config)}/members`, { members }),
-  adminAddMember: (die: string, config: string, email: string, role: MemberRole) =>
-    call<unknown>('POST', `${adminBase(die, config)}/members`, { email, role }),
+  adminAddMember: (die: string, config: string, email: string, role: MemberRole, categories?: string[] | null) =>
+    call<unknown>('POST', `${adminBase(die, config)}/members`, categories === undefined ? { email, role } : { email, role, categories }),
+  /** ``categories`` null = All (the whole production), [] = no part, ids = those (three states, never mixed up) */
+  adminScopePreview: (die: string, config: string, categories: string[] | null, email?: string) => {
+    const q = [categories === null ? '' : `categories=${enc(categories.join(','))}`, email ? `email=${enc(email)}` : ''].filter(Boolean).join('&');
+    return call<ScopePreview>('GET', `${adminBase(die, config)}/scope-preview${q ? `?${q}` : ''}`);
+  },
+  /** share ONE file with suppliers of these part categories (null / [] takes the share off) */
+  /** ``add`` true: ADD these categories to what is in force (the per-member "Share with him"); false: replace it (null / [] clears) */
+  shareFile: (die: string, config: string, fileId: string, categories: string[] | null, add = false) =>
+    call<{ file_id: string; categories: string[] }>('PUT', `${base(die, config)}/files/${enc(fileId)}/share`, add ? { categories, add: true } : { categories }),
   adminRemoveMember: (die: string, config: string, email: string) =>
     call<unknown>('DELETE', `${adminBase(die, config)}/members/${enc(email)}`),
   setShareCosts: (die: string, config: string, share: boolean) =>

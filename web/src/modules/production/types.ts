@@ -16,7 +16,23 @@ export type MemberRole = 'owner' | 'engineer' | 'oem';
  *  development project that links this motor: read-only documents, customer-visible discussions and tests, owner 2026-11-02). */
 export type CallerRole = MemberRole | 'admin' | 'viewer' | null;
 
-export interface Member { email: string; role: MemberRole; /** per-member rights beyond the role (owner 2026-11-30): 'orders_prices' */ rights?: string[] }
+export interface Member { email: string; role: MemberRole; /** per-member rights beyond the role (owner 2026-11-30): 'orders_prices' */ rights?: string[];
+  /** an oem member limited to these part categories (owner 2026-12-15); absent = the whole production */ categories?: string[] }
+
+/** What a member limited to part categories would see (admin preview, before inviting). */
+export interface ScopePreview {
+  categories: string[]; whole_production?: boolean; choices: Array<{ id: string; en: string; zh: string }>;
+  parts?: Array<{ id: string; name: Bilingual | string; number?: string | null; category: string | null }>;
+  files?: Array<{ file_id: string; name: string; part_id: string | null }>;
+  part_count?: number; file_count?: number;
+  /** parts only PROPOSED in these categories (no confirmed category): hidden from him until an editor confirms */
+  unconfirmed?: Array<{ id: string; name: Bilingual | string }>;
+  /** files of his parts that are also linked to a part or place outside his scope: hidden from him unless shared with his category */
+  shared_hidden?: Array<{ file_id: string; name: string; part_id: string | null }>;
+  /** the member's stored value as it is, and its ids that are not known any more (to repair: a list or no part, never All) */
+  current_raw?: unknown; current_unknown?: string[];
+  current?: string[] | null; gains?: { parts: string[]; files: string[] }; loses?: { parts: string[]; files: string[] };
+}
 
 export interface Production {
   die: string;

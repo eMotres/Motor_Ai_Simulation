@@ -82,6 +82,9 @@ def cost_view(user: dict, production: dict) -> str:
     ``share_costs_with_oem`` on; anybody else - a project "viewer" (project_link) included - sees no cost at all."""
     if full_cost_access(user, production):
         return COST_VIEW_FULL
+    from motor_ai_sim.production import scope
+    if scope.is_scoped(user, production):
+        return COST_VIEW_NONE                                       # a category-scoped supplier sees no money of ours, whatever the flags
     if can_order_and_price(user, production) or is_member(str(user.get("email") or ""), production) in ("owner", "engineer"):
         return COST_VIEW_PURCHASE                                    # an engineer without the right READS the purchase side (owner 2026-11-30: «показывать без права менять»)
     role = is_member(str(user.get("email") or ""), production)
@@ -136,6 +139,9 @@ def can_order_and_price(user: dict, production: dict) -> bool:
         return True
     if role == "engineer" and models.order_rights_mode(production) == "legacy":
         return True
+    from motor_ai_sim.production import scope
+    if scope.is_scoped(user, production):
+        return False                                                # a category-scoped supplier never holds the price right (his quotes are separate)
     if role in ("engineer", "oem"):
         return models.RIGHT_ORDERS_PRICES in models.member_rights(email, production)
     return False
@@ -177,6 +183,8 @@ def require_member(request: Request, die: str, config: str) -> tuple[dict, dict]
     admin_flag = bool(user.get("role") == "admin")
     if not admin_flag and is_member(user["email"], production) is None:
         raise HTTPException(status_code=404, detail="Production not found.")
+    from motor_ai_sim.production import scope
+    scope.gate(request, user, production)                       # a category-scoped supplier: only the routes open to him, else 404
     return user, production
 
 
@@ -216,6 +224,8 @@ def require_reader(request: Request, die: str, config: str) -> tuple[dict, dict,
     email = str(user.get("email") or "")
     role = is_member(email, production)
     if role is not None:
+        from motor_ai_sim.production import scope
+        scope.gate(request, user, production)
         denial = None if is_admin(user) else full_view_denial(request, user, production)
         if denial is not None:
             raise HTTPException(status_code=403, detail=denial, headers={"code": "nda_required"})

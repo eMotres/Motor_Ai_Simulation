@@ -148,6 +148,8 @@ def _post_discussion(die: str, config: str, author: str, alert: dict, revision: 
 
 #: the ``mail`` status of a recipient whose notice waits for the daily digest
 DIGEST_STATUS = "digest"
+#: the ``mail`` status of a category-scoped supplier whose parts the revision does not touch: nothing is sent to him
+OUT_OF_SCOPE = "not_his_parts"
 
 
 def deliver(die: str, config: str, production: dict, revision: dict, author: str, urgent: bool = False) -> Dict[str, Any]:
@@ -155,12 +157,22 @@ def deliver(die: str, config: str, production: dict, revision: dict, author: str
     members' next daily digest carries it (``mail`` = ``digest``).  Returns the record stored on the revision (``mode`` = urgent | digest)."""
     a = build(die, config, production, revision)
     rows = []
+    from motor_ai_sim.production import scope
     for r in a["recipients"]:
-        if not urgent:
+        cats = scope.member_categories(r["email"], production)
+        body = a["body"]
+        if cats is not None:
+            # a category-scoped supplier (scope.py): only a revision that touches his parts, with only their lines and files
+            sc = scope.cached(die, config, cats)
+            if not sc.revision_touches(revision):
+                rows.append({"email": r["email"], "role": r["role"], "mail": OUT_OF_SCOPE})
+                continue
+            body = build(die, config, production, sc.revision(revision, r["email"]))["body"]
+        if not urgent and cats is None:                            # he gets no daily digest, so his (reduced) notice is mailed now
             rows.append({"email": r["email"], "role": r["role"], "mail": DIGEST_STATUS})
             continue
         try:
-            status = SEND(r["email"], a["subject"], a["body"])
+            status = SEND(r["email"], a["subject"], body)
         except Exception as exc:                                   # noqa: BLE001 - one bad address must not stop the others
             log.warning("revision alert to %s failed: %s", r["email"], type(exc).__name__)
             status = "failed"

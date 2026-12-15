@@ -28,3 +28,21 @@ t('mode changes: All sends null, no part sends [], a list keeps only known ids',
   assert.deepEqual(S.valueForMode('none', ['cnc'], known), []);
   assert.deepEqual(S.valueForMode('list', ['cnc', 'retired_id'], known), ['cnc']);
 });
+
+t('two invitations in a row: what the editor shows is what is sent (the value is reset to All after each invite)', () => {
+  // the drawer: value -> shown mode (modeOf) and sent categories (categoriesToSend); after an invite the value is null again
+  let value = [];                                                 // first factory: "No parts"
+  assert.equal(S.modeOf(value), 'none');
+  assert.deepEqual(S.categoriesToSend(value), []);
+  value = null;                                                   // invited: reset
+  assert.equal(S.modeOf(value), 'all');                           // the screen now says All ...
+  assert.equal(S.categoriesToSend(value), undefined);             // ... and All (no key) is what the second invite sends
+  value = ['cnc'];
+  assert.equal(S.modeOf(value), 'list');
+  assert.deepEqual(S.categoriesToSend(value), ['cnc']);
+});
+
+t('a legacy scalar value is restricted and repairable, never All', () => {
+  assert.equal(S.modeOf('retired'), 'list');
+  assert.deepEqual(S.valueForMode('list', 'retired', ['cnc']), []);
+});

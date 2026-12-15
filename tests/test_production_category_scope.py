@@ -587,3 +587,47 @@ def test_r8_read_answer_counts_his_threads_only(env):
                                                        for t in d["threads"]] and None)
     r = client.post(P + "/threads/th_c/read", headers=h[SUP], json={})
     assert r.status_code == 200 and r.json()["unread"] == 0                     # th_m and th_g are not his: not counted
+
+
+# ── independent review, round 3 (Q3 - Q5; Q1 / Q2 / Q6 are web: scopeEdit.test.mjs, tsc, the build) ─────────────────────────────
+
+def test_q3_the_file_share_is_authoritative_over_the_legacy_mark(env):
+    from motor_ai_sim.production import store
+    client, h = env
+    _extra()                                                                    # doc_grant: legacy for_categories ["cnc"]
+    assert client.get(P + "/files/" + GRANT, headers=h[SUP]).status_code == 200
+    r = client.put(P + "/files/" + GRANT + "/share", headers=h[ENG], json={"categories": None})
+    assert r.status_code == 200 and r.json()["categories"] == []
+    assert client.get(P + "/files/" + GRANT, headers=h[SUP]).status_code == 404           # the legacy mark does not revive it
+    audit = [json.loads(x) for x in store.audit_path(D, C).read_text(encoding="utf-8").splitlines()]
+    row = [a for a in audit if a.get("entity") == "file_share"][-1]["snapshot"]
+    assert row["effective_old"] == ["cnc"] and row["effective_new"] == []
+    # clearing a share of an internal file is allowed; setting one is not
+    assert client.put(P + "/files/" + F["CncInt"] + "/share", headers=h[ENG], json={"categories": None}).status_code == 200
+    assert client.put(P + "/files/" + F["CncInt"] + "/share", headers=h[ENG], json={"categories": ["cnc"]}).status_code == 422
+
+
+def test_q4_a_shared_general_document_is_in_his_list_and_zip(env):
+    client, h = env
+    assert client.put(P + "/files/" + F["Genrl"] + "/share", headers=h[ENG], json={"categories": ["cnc"]}).status_code == 200
+    docs = client.get(P + "/documents", headers=h[SUP]).json()["documents"]
+    assert "doc_g" in [d["id"] for d in docs] and "uploader_email" not in next(d for d in docs if d["id"] == "doc_g")
+    zf = zipfile.ZipFile(io.BytesIO(client.get(P + "/documents.zip", headers=h[SUP]).content))
+    blob = b"".join(zf.read(n) for n in zf.namelist())
+    assert F["Genrl"].encode() in blob
+
+
+def test_q5_no_global_remark_numbers_and_authorise_before_fixed_in(env):
+    from motor_ai_sim.production import store
+
+    def remark(d):
+        for t in d["threads"]:
+            if t["id"] == "th_c":
+                t["messages"][0].update(kind="remark", number=7, state="open")
+    store.mutate_file(D, C, "threads.json", remark)
+    client, h = env
+    th = next(t for t in client.get(P + "/threads", headers=h[SUP]).json()["threads"] if t["id"] == "th_c")
+    assert all("number" not in m for m in th["messages"])
+    url = P + "/threads/th_c/messages/m1/state"
+    # not the author, not an editor: refused before the revision is looked at (403, not 422 for an unknown revision)
+    assert client.put(url, headers=h[SUP], json={"state": "fixed", "fixed_in": "9.9"}).status_code == 403

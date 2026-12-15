@@ -164,14 +164,25 @@ class Scope:
     def has_thread(self, thread_id: Any) -> bool:
         return str(thread_id or "") in self.thread_ids
 
+    def _shares(self) -> Dict[str, List[str]]:
+        if getattr(self, "_shares_cache", None) is None:
+            raw = (store.load_file(self.die, self.config, SHARES_FILE) or {}).get("files") or {}
+            self._shares_cache = {str(fid): [str(c) for c in cats] for fid, cats in raw.items() if isinstance(cats, list)}
+        return self._shares_cache
+
     def _granted(self, d: dict) -> bool:
+        """A document row shared with his category.  The FILE-level share (``file_shares.json``) is authoritative: once an editor set or
+        cleared it, the legacy row mark ``for_categories`` is not read for that file any more."""
+        shares = self._shares()
+        fid = str(d.get("file_id") or "")
+        if fid in shares:
+            return bool(self.categories & set(shares[fid]))
         marked = d.get("for_categories")
         return isinstance(marked, list) and bool(self.categories & {str(x) for x in marked})
 
     def _shared_files(self) -> Set[str]:
         """The files an editor shared with one of his categories (``file_shares.json``: ``{file_id: [category ids]}``, ``share_file``)."""
-        raw = (store.load_file(self.die, self.config, SHARES_FILE) or {}).get("files") or {}
-        return {str(fid) for fid, cats in raw.items() if isinstance(cats, list) and self.categories & {str(c) for c in cats}}
+        return {fid for fid, cats in self._shares().items() if self.categories & set(cats)}
 
     @property
     def file_ids(self) -> Set[str]:
@@ -230,8 +241,9 @@ class Scope:
 
     def doc_visible(self, d: dict) -> bool:
         """A document row he may see: of his part (or shared with his category), not internal, and its file is his."""
-        if d.get("internal") or not (self.has_part(d.get("part_id")) or self._granted(d)):
-            return False
+        if d.get("internal") or not (self.has_part(d.get("part_id")) or self._granted(d)
+                                     or str(d.get("file_id") or "") in self._shared_files()):
+            return False                                        # a General row of a file shared with his category is his too
         return self.has_file(d.get("file_id"))
 
     def has_file(self, file_id: Any) -> bool:
@@ -285,7 +297,9 @@ class Scope:
     def thread_view(self, t: dict) -> dict:
         """A thread of his part with the attachments he may not download left out (applied before the role labels)."""
         out = dict(t)
-        out["messages"] = [{**m, "attachments": [a for a in (m.get("attachments") or []) if isinstance(a, dict) and self.has_file(a.get("file_id"))]}
+        # the remark numbers run over the whole production: they would count the remarks of parts he does not see, so they are left out
+        out["messages"] = [{**{k: v for k, v in m.items() if k != "number"},
+                            "attachments": [a for a in (m.get("attachments") or []) if isinstance(a, dict) and self.has_file(a.get("file_id"))]}
                            if isinstance(m, dict) else m for m in t.get("messages") or []]
         return out
 

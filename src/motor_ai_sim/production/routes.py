@@ -1431,21 +1431,19 @@ async def share_file(request: Request, die: str, config: str, file_id: str):
     raw = (body or {}).get("categories") if isinstance(body, dict) else None
     if raw is not None and (not isinstance(raw, list) or any(categories.normalize(str(c).strip().lower()) is None for c in raw)):
         raise HTTPException(status_code=422, detail="categories: a list of %s, or null" % ", ".join(categories.known_ids()))
-    if any(isinstance(d, dict) and d.get("file_id") == file_id and d.get("internal")
-           for d in (store.load_file(die, config, "documents.json") or {}).get("documents") or []):
-        raise HTTPException(status_code=422, detail="An internal document is not shared with suppliers.")
+    docs = [d for d in (store.load_file(die, config, "documents.json") or {}).get("documents") or [] if isinstance(d, dict)]
     new = [c for c in categories.known_ids() if c in {categories.normalize(str(x).strip().lower()) for x in (raw or [])}]
+    if new and any(d.get("file_id") == file_id and d.get("internal") for d in docs):
+        raise HTTPException(status_code=422, detail="An internal document is not shared with suppliers.")     # clearing one is always allowed
+    legacy = sorted({str(c) for d in docs if d.get("file_id") == file_id and isinstance(d.get("for_categories"), list) for c in d["for_categories"]})
     seen: dict = {}
 
     def put(d):
         files = d.setdefault("files", {})
-        seen["old"] = list(files.get(file_id) or [])
-        if new:
-            files[file_id] = new
-        else:
-            files.pop(file_id, None)
+        seen["old"] = list(files[file_id]) if file_id in files else legacy      # what was in force: the file share, else the legacy row mark
+        files[file_id] = new                                                   # authoritative, also when empty: a legacy mark never revives
     store.mutate_file(die, config, scope.SHARES_FILE, put)
-    _audit(_email(user), die, config, "update", "file_share", file_id, {"old": seen.get("old"), "new": new})
+    _audit(_email(user), die, config, "update", "file_share", file_id, {"effective_old": seen.get("old"), "effective_new": new})
     return {"file_id": file_id, "categories": new}
 
 
@@ -2666,8 +2664,19 @@ async def set_remark_state(request: Request, die: str, config: str, thread_id: s
         raise HTTPException(status_code=422, detail="state: one of %s" % ", ".join(remarks.STATES))
     if new == "rejected":
         raise HTTPException(status_code=422, detail="reason_required: a rejected remark needs the reason in the answer")
-    _check_fixed_in(die, config, new, fixed_in)
     actor, done = _email(user), {}
+    # authorise BEFORE validating the revision named in fixed_in (a refused caller learns nothing about the revisions)
+    pre = next((m for t in store.load_file(die, config, "threads.json").get("threads", []) if isinstance(t, dict) and t.get("id") == thread_id
+                for m in t.get("messages", []) if isinstance(m, dict) and m.get("id") == message_id), None)
+    if pre is None or not remarks.is_remark(pre):
+        raise HTTPException(status_code=404, detail="Remark not found")
+    if not remarks.may_set(new, is_editor=access.can_edit(actor, production, _is_admin(user)), actor=actor, remark=pre):
+        raise HTTPException(status_code=403, detail="Only the production's editors set a remark's state; its author may reopen it.")
+    sc = scope.for_request(user, production, die, config)
+    if sc is not None and fixed_in and not any(isinstance(r, dict) and str(r.get("number")) == fixed_in and sc.revision_touches(r)
+                                               for r in store.load_file(die, config, "revisions.json").get("revisions", [])):
+        raise scope.not_found()                             # a scoped supplier names only a revision that touches his parts
+    _check_fixed_in(die, config, new, fixed_in)
 
     def mut(d):
         for t in d.get("threads", []):

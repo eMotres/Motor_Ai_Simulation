@@ -12,3 +12,6 @@ export const valueForMode = (mode: ScopeMode, current: unknown, known: readonly 
 
 /** Does Save change anything?  An unchanged Save never writes (an empty or legacy scope never turns into All by itself). */
 export const scopeChanged = (next: string[] | null, stored: unknown): boolean => JSON.stringify(next) !== JSON.stringify(stored ?? null);
+
+/** What an invitation sends for the value the editor SHOWS: All = no key (the whole production), no part = [], a list = the list. */
+export const categoriesToSend = (value: string[] | null): string[] | undefined => (value === null ? undefined : value);

@@ -6,7 +6,7 @@ hold that same die/config (the motor index of the Development module allows one 
 not a catalog motor is linked by hand (``linked_productions``, development.productions; one project per production).
 
 A project MEMBER (project role ``owner`` / ``engineer`` / ``customer``) WHO IS OUR STAFF gets a derived, read-only production role
-``"viewer"`` (owner 2026-12-15: «аня не должна видеть производство вообще только time line»; 2026-10-28 «клиент видит только
+``"viewer"`` (owner 2026-12-15: the customer must not see the production at all, only the timeline; 2026-10-28 «клиент видит только
 таймлайн»).  Staff is decided by the GLOBAL account (``development.access._staff_account``: an enabled account whose global role is
 admin or engineer, an ADMIN_EMAILS address counting as admin; never a factory account, never an agent account, never a project role -
 a customer is the project "owner" and his people are project "engineers").  Any other project member gets nothing derived: the

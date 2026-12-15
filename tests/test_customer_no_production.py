@@ -1,5 +1,5 @@
-"""Customers see only the project timeline, never the production (owner 2026-12-15: «аня не должна видеть производство вообще только
-time line», then «тоесть все этапы и готовность»; earlier rule 2026-10-28 «клиент видит только таймлайн»).
+"""Customers see only the project timeline, never the production (owner 2026-12-15: the customer must not see the production at all, only
+the timeline, then «тоесть все этапы и готовность»; earlier rule 2026-10-28 «клиент видит только таймлайн»).
 
 Pinned: a project member who is not our staff - the customer as project "owner", his people as project "engineer", a project
 "customer" - gets no derived production access: no entry in the project's productions, nothing in the production list, 404 on every

@@ -337,7 +337,8 @@
       "repair": "The stored setting has unknown categories ({ids}): he sees no part. Choose the categories again or No parts.",
       "repairTip": "Kept as stored until you choose: it never falls back to the whole production.",
       "share": "Share with him",
-      "shareTip": "Share this one file with suppliers of {cats}: they can then download it. Shown with the effect: it moves into the list of files he sees."
+      "shareTip": "Share this one file with suppliers of {cats}: they can then download it. Shown with the effect: it moves into the list of files he sees.",
+      "chooseOne": "Choose at least one category."
     }
   },
   "directory": {

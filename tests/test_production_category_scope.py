@@ -631,3 +631,44 @@ def test_q5_no_global_remark_numbers_and_authorise_before_fixed_in(env):
     url = P + "/threads/th_c/messages/m1/state"
     # not the author, not an editor: refused before the revision is looked at (403, not 422 for an unknown revision)
     assert client.put(url, headers=h[SUP], json={"state": "fixed", "fixed_in": "9.9"}).status_code == 403
+
+
+# ── independent review, round 4 (N2, N3, N5; N1 / N4 are web: scopeEdit.test.mjs) ─────────────────────────────────────────────────
+
+def test_n2_a_shared_row_names_no_hidden_part_and_no_step(env):
+    from motor_ai_sim.production import store
+    client, h = env
+    store.mutate_file(D, C, "documents.json", lambda d: [x.update(part_id="pt_mag", step_id="st_rotor") for x in d["documents"] if x["id"] == "doc_g"] and None)
+    assert client.put(P + "/files/" + F["Genrl"] + "/share", headers=h[ENG], json={"categories": ["cnc"]}).status_code == 200
+    row = next(d for d in client.get(P + "/documents", headers=h[SUP]).json()["documents"] if d["id"] == "doc_g")
+    assert "part_id" not in row and "step_id" not in row
+
+
+def test_n3_post_authorises_before_fixed_in_and_hidden_revisions_are_neutral(env):
+    from motor_ai_sim.production import store
+    client, h = env
+
+    def remark(d):
+        for t in d["threads"]:
+            if t["id"] == "th_c":
+                t["messages"][0].update(kind="remark", number=7, state="fixed", fixed_in="1.2")      # 1.2 touches only the magnet
+                t["messages"].append({"id": "n1", "author_email": ENG, "system": True, "reply_to": "m1",
+                                      "text": {"en": "Fixed in revision 1.2", "zh": "已在版本 1.2 修复"},
+                                      "state_change": {"from": "open", "to": "fixed", "fixed_in": "1.2"}})
+    store.mutate_file(D, C, "threads.json", remark)
+    th = next(t for t in client.get(P + "/threads", headers=h[SUP]).json()["threads"] if t["id"] == "th_c")
+    assert "fixed_in" not in th["messages"][0] and "1.2" not in json.dumps(th)
+    notice = next(m for m in th["messages"] if m["id"] == "n1")
+    assert notice["text"]["en"] == "Marked fixed" and "fixed_in" not in notice["state_change"]
+    # an answer with a state: refused (not an editor, not the author) before the revision is looked at
+    r = client.post(P + "/threads/th_c/messages", headers=h[SUP], json={"text": {"en": "done", "zh": "好"}, "reply_to": "m1",
+                                                                       "state": "fixed", "fixed_in": "9.9"})
+    assert r.status_code == 403
+
+
+def test_n5_share_with_him_adds_to_the_grant(env):
+    client, h = env
+    url = P + "/files/" + F["Genrl"] + "/share"
+    assert client.put(url, headers=h[ENG], json={"categories": ["magnet"]}).json()["categories"] == ["magnet"]
+    assert client.put(url, headers=h[ENG], json={"categories": ["cnc"], "add": True}).json()["categories"] == ["cnc", "magnet"]
+    assert client.put(url, headers=h[ENG], json={"categories": ["cnc"]}).json()["categories"] == ["cnc"]        # a plain write replaces

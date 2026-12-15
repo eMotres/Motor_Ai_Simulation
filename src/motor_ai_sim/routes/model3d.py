@@ -46,6 +46,11 @@ def _caller(authorization: Optional[str]) -> tuple[dict, dict]:
         raise HTTPException(status_code=401, detail="Sign in to open the 3D models.")
     from motor_ai_sim import users as U
     rec = U.get_user(who["id"]) or {}
+    if not who.get("is_admin"):
+        # a factory member limited to part categories (production/scope.py) never gets the whole motor model, whatever the catalog grants
+        from motor_ai_sim.production import scope as PSC
+        if PSC.productions_of(str(who.get("id") or "")):
+            raise HTTPException(status_code=404, detail="No 3D model for this motor.")
     return who, rec
 
 
@@ -68,6 +73,10 @@ def require_full_view(authorization: Optional[str]) -> tuple[dict, dict]:
 
 def _entry_for(authorization: Optional[str], die: str, config: str) -> dict:
     from motor_ai_sim import motor_access as MA
+    from motor_ai_sim.production import scope as PSC
+    who = caller_identity(authorization)
+    if not who.get("is_admin") and PSC.productions_of(str(who.get("id") or "")):
+        raise HTTPException(status_code=404, detail="No 3D model for this motor.")      # a category-scoped supplier (production/scope.py)
     e = M.find(die, config)
     # 404 for "not granted" and "not built" alike: the list does not reveal motors the caller may not see.
     # A PRIVATE configuration of a visible die is "not granted" too (motor_access.may_see_config).

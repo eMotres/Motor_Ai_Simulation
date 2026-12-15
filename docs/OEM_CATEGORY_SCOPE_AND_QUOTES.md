@@ -65,7 +65,7 @@ Each has a recommendation; "yes" to all of them is a complete answer.
 
 - **Member field.** A member row may carry `categories: ["cnc", ...]`, only for role `oem`. Absent means the whole production, exactly as
   today. `models._member_row` / `normalize_members` keep the field. The admin member routes carry it the way they carry `rights`.
-  (`admin_add_member` today drops `rights` for oem; that is fixed in passing.)
+ 
 - **Rule functions:**
   - `access.part_scope(user, production) -> None | frozenset[str]` (None = unscoped; admins, owners and engineers always None);
   - `access.visible_part_ids(user, production, parts) -> None | set` (stored category in scope);

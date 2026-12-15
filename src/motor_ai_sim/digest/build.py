@@ -111,7 +111,10 @@ def production_group(production: dict) -> Group:
     t_en, t_zh = C.bilingual(production.get("title"))
     t_en = safe_text(t_en, safe_text(f"{die} / {config}", "production"))
     t_zh = safe_text(t_zh, t_en)
-    return Group(DS.production_scope(die, config), "production", production, t_en, t_zh, _members(production),
+    # a factory member limited to part categories gets no production digest (its text is one for all recipients; production/scope.py)
+    from motor_ai_sim.production import scope as PSC
+    members = [(e, role) for e, role in _members(production) if PSC.member_categories(e, production) is None]
+    return Group(DS.production_scope(die, config), "production", production, t_en, t_zh, members,
                  str(production.get("status") or "active") == "active", RP.production_path(die, config))
 
 

@@ -11,7 +11,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response
 
-from motor_ai_sim.production import access, checklist, checklist_xlsx, models, spec_config, store
+from motor_ai_sim.production import access, checklist, checklist_xlsx, models, scope, spec_config, store
 
 router = APIRouter(prefix="/api/production", tags=["production"])
 
@@ -33,6 +33,15 @@ def _with_spec(data: dict, production: dict, die: str, config: str) -> dict:
     return data
 
 
+def _scoped(data: dict, user: dict, production: dict, die: str, config: str) -> dict:
+    """A category-scoped supplier (``scope.py``): the items of his parts only (``part:<id>``), their counts recomputed; no spec block."""
+    sc = scope.for_request(user, production, die, config)
+    if sc is None:
+        return data
+    items = [it for it in data.get("items") or [] if str(it.get("key") or "").startswith("part:") and sc.has_part(str(it["key"])[5:])]
+    return {k: v for k, v in data.items() if k != "spec"} | {"items": items, "stats": checklist.stats(items)}
+
+
 def _can_write(user: dict, production: dict) -> bool:
     return access.is_admin(user) or models.is_member(_email(user), production) in ("owner", "engineer", "oem")
 
@@ -40,7 +49,8 @@ def _can_write(user: dict, production: dict) -> bool:
 @router.get("/{die}/{config}/checklist")
 def get_checklist(request: Request, die: str, config: str):
     user, production = access.require_member_with_full_view(request, die, config)
-    data = _with_spec(checklist.build(die, config, include_internal=_internal_ok(user, production)), production, die, config)
+    data = _scoped(_with_spec(checklist.build(die, config, include_internal=_internal_ok(user, production)), production, die, config),
+                   user, production, die, config)
     data["can_edit"] = _can_write(user, production)
     data["statuses"] = list(checklist.STATUSES)
     return data
@@ -58,6 +68,14 @@ async def put_checklist_status(request: Request, die: str, config: str):
         body = None
     try:
         update = checklist.validate_update(body)
+        sc = scope.for_request(user, production, die, config)
+        if sc is not None:
+            key, ev = str(update.get("key") or ""), update.get("evidence") or {}
+            docs = {str(d.get("id")): d for d in (store.load_file(die, config, "documents.json") or {}).get("documents") or [] if isinstance(d, dict)}
+            if not (key.startswith("part:") and sc.has_part(key[5:])):
+                raise ValueError("unknown_item")
+            if update.get("has_evidence") and ev.get("doc_id") and not (str(ev["doc_id"]) in docs and sc.doc_visible(docs[str(ev["doc_id"])])):
+                raise ValueError("unknown_document")
         done = checklist.set_status(die, config, _email(user), update, include_internal=_internal_ok(user, production))
     except ValueError as e:
         reason = str(e)
@@ -74,7 +92,8 @@ async def put_checklist_status(request: Request, die: str, config: str):
 def export_checklist_xlsx(request: Request, die: str, config: str):
     """The checklist as Excel (EN + 中文): an export only, there is no upload that changes requirements."""
     user, production = access.require_member_with_full_view(request, die, config)
-    data = _with_spec(checklist.build(die, config, include_internal=_internal_ok(user, production)), production, die, config)
+    data = _scoped(_with_spec(checklist.build(die, config, include_internal=_internal_ok(user, production)), production, die, config),
+                   user, production, die, config)
     payload = checklist_xlsx.build_workbook(data, production.get("title"))
     store.append_audit(die, config, models.audit_entry(_email(user), "download", "checklist_xlsx", "checklist", {}))
     name = f"{die}_{config}_checklist.xlsx"

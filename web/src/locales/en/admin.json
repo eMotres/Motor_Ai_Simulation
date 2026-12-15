@@ -314,7 +314,20 @@
     "removed": "Removed {email}",
     "delete": "Delete production",
     "deleteConfirm": "Delete this production and its members list? Files stay on disk.",
-    "deleted": "Production deleted"
+    "deleted": "Production deleted",
+    "scope": {
+      "field": "Parts he sees",
+      "all": "All parts",
+      "tip": "Limit this factory member to part categories: he then sees, downloads and discusses only the parts whose confirmed category is chosen, with their drawings, STEP and documents; nothing else of the production, no prices, no other member. Empty = the whole production.",
+      "sees": "He sees {parts} parts and {files} files",
+      "unconfirmed": "Only proposed, hidden from him ({n})",
+      "unconfirmedTip": "These parts match the category only by the proposal from their name or material. Confirm the category in the BOM to show them to him.",
+      "gains": "He gains",
+      "loses": "He loses",
+      "save": "Save",
+      "cancel": "Cancel",
+      "saved": "Parts he sees saved"
+    }
   },
   "directory": {
     "title": "Companies & people",

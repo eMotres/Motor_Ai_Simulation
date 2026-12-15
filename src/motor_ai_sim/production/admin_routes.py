@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 
 from motor_ai_sim import auth, users
 from motor_ai_sim.production import MEMBER_ROLES, access, models, store
+from motor_ai_sim.production import categories as part_categories
 from motor_ai_sim.production.access import _is_admin, load_production
 
 router = APIRouter(prefix="/api/admin/production", tags=["admin-production"])
@@ -132,7 +133,7 @@ async def admin_set_members(request: Request, die: str, config: str, admin_user:
         rows = []
         for m in (incoming if isinstance(incoming, list) else []):
             old = have.get(str(m.get("email") or "").strip().lower(), {}) if isinstance(m, dict) else {}
-            rows.append({**m, **{k: old[k] for k in ("rights",) if k not in m and old.get(k)}} if isinstance(m, dict) else m)
+            rows.append({**m, **{k: old[k] for k in ("rights", "categories") if k not in m and old.get(k)}} if isinstance(m, dict) else m)
         d.update({"members": models.normalize_members(rows), "updated_at": models._now()})
     store.mutate_file(die, config, "production.json", put)
     members = (load_production(die, config) or {}).get("members") or []
@@ -153,21 +154,62 @@ async def admin_add_member(request: Request, die: str, config: str, admin_user: 
         raise HTTPException(status_code=400, detail="email required")
     if role not in MEMBER_ROLES:
         raise HTTPException(status_code=400, detail="invalid role")
+    # "Parts he sees" (scope.py): ``categories`` = a list of category ids for an oem member, [] / null = the whole production; absent = unchanged
+    from motor_ai_sim.production import scope
+    if "categories" in body:
+        raw = body.get("categories")
+        if raw is not None and (not isinstance(raw, list) or any(c not in part_categories.known_ids() for c in raw)):
+            raise HTTPException(status_code=422, detail="categories: a list of %s, or null" % ", ".join(part_categories.known_ids()))
+        if raw and role != "oem":
+            raise HTTPException(status_code=422, detail="Only a factory (oem) member is limited to part categories.")
+    seen: dict = {}
 
     def mut(d):
         members = list(d.get("members") or [])
         old_row = next((m for m in members if m.get("email") == email), None)
+        seen["old"] = scope.clean_categories((old_row or {}).get("categories"), str((old_row or {}).get("role") or ""))
         members = [m for m in members if m.get("email") != email]
         row = {"email": email, "role": role}
         if old_row and old_row.get("rights") and role in ("owner", "engineer"):
             row["rights"] = models.clean_rights(old_row.get("rights"), role)
+        cats = scope.clean_categories(body.get("categories") if "categories" in body else (old_row or {}).get("categories"), role)
+        if cats:
+            row["categories"] = cats
+            row.pop("rights", None)                             # a scoped supplier never holds the orders-and-prices right
+        seen["new"] = cats
         members.append(row)
         d["members"] = models._unique_members(members)
         d["updated_at"] = models._now()
 
     store.mutate_file(die, config, "production.json", mut)
-    store.append_audit(die, config, models.audit_entry(_email(admin_user), "update", "members", email, {"role": role}))
+    snap = {"role": role}
+    if seen.get("old") != seen.get("new"):
+        snap["categories"] = {"old": seen.get("old"), "new": seen.get("new")}
+    store.append_audit(die, config, models.audit_entry(_email(admin_user), "update", "members", email, snap))
     return {}
+
+
+@router.get("/{die}/{config}/scope-preview")
+def admin_scope_preview(die: str, config: str, categories: str = "", email: str = "", admin_user: dict = Depends(auth.require_admin)):
+    """What a factory member limited to ``categories`` (comma separated ids) would see in this production: the exact parts and files,
+    and the parts of those categories that are only PROPOSED (not confirmed, so hidden from him).  With ``email`` of a member: also what he
+    gains and loses against his current setting.  Read only."""
+    from motor_ai_sim.production import scope
+    production = load_production(die, config)
+    if production is None:
+        raise HTTPException(status_code=404, detail="Production not found")
+    cats = [c for c in categories.split(",") if c in part_categories.known_ids()] if categories else []
+    out = scope.preview(die, config, cats) if cats else {"categories": [], "whole_production": True}
+    out["choices"] = [{"id": c["id"], "en": c["en"], "zh": c["zh"]} for c in part_categories.CATEGORIES]
+    if email:
+        cur = scope.member_categories(email, production)
+        if cur is not None and cats:
+            before, after = scope.preview(die, config, cur), out
+            ids = lambda pv, k: {x.get("id") if k == "parts" else x.get("file_id") for x in pv[k]}       # noqa: E731
+            out["gains"] = {k: sorted(ids(after, k) - ids(before, k)) for k in ("parts", "files")}
+            out["loses"] = {k: sorted(ids(before, k) - ids(after, k)) for k in ("parts", "files")}
+        out["current"] = sorted(cur) if cur is not None else None
+    return out
 
 
 @router.delete("/{die}/{config}/members/{email}")

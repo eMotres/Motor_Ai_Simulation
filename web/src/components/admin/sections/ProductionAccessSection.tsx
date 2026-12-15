@@ -2,6 +2,8 @@
  * Admin · Production access — one row per die / configuration: whether it has a production, who the members are
  * (owner / engineer / OEM producer). Click a row for a drawer: create the production, add or remove members
  * (registered accounts, role per member). An OEM member without a signed NDA gets a warning chip.
+ * "Parts he sees" (owner 2026-12-15): an OEM member can be limited to part categories (a CNC supplier sees only CNC parts); the drawer
+ * shows the EXACT parts and files he would see before he is invited or the setting is changed, and what he gains or loses.
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -14,7 +16,7 @@ import { useTranslation } from 'react-i18next';
 import HelpTip from '../../common/HelpTip';
 import { productionApi } from '../../../modules/production/api';
 import { makeBilingual, memberLabel, oemWithoutNda, productionKey } from '../../../modules/production/helpers';
-import type { MemberRole, Production } from '../../../modules/production/types';
+import type { Bilingual, MemberRole, Production, ScopePreview } from '../../../modules/production/types';
 
 const API = (import.meta.env.VITE_API_URL ?? 'http://localhost:8001') as string;
 const PANEL = { bgcolor: 'var(--panel-2)', border: '1px solid var(--line-soft)', borderRadius: 1.5 } as const;
@@ -140,9 +142,11 @@ const ProductionDrawer: React.FC<{
   const [qty, setQty] = useState('100');
   const [email, setEmail] = useState<string | null>(null);
   const [role, setRole] = useState<MemberRole>('oem');
+  const [addCats, setAddCats] = useState<string[]>([]);
+  const [editScope, setEditScope] = useState<{ email: string; cats: string[] } | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  useEffect(() => { setTitle(''); setQty('100'); setEmail(null); setRole('oem'); setErr(null); }, [row?.die, row?.config]);
+  useEffect(() => { setTitle(''); setQty('100'); setEmail(null); setRole('oem'); setAddCats([]); setEditScope(null); setErr(null); }, [row?.die, row?.config]);
 
   const act = async (fn: () => Promise<unknown>, okMsg: string) => {
     setBusy(true); setErr(null);
@@ -174,6 +178,12 @@ const ProductionDrawer: React.FC<{
                 <Box key={m.email} sx={{ display: 'flex', alignItems: 'center', gap: 1, py: 0.25 }}>
                   <Typography sx={{ fontSize: 12.5, flex: 1, color: 'var(--text-1)' }}>{m.email}</Typography>
                   <Chip size="small" label={t(`production.role.${m.role}`)} sx={{ ...CHIP_SX, color: ROLE_COLOR[m.role], bgcolor: `${ROLE_COLOR[m.role]}1f` }} />
+                  {m.role === 'oem' && (
+                    <Tooltip title={t('production.scope.tip')}>
+                      <Chip size="small" clickable data-testid={`scope-chip-${m.email}`} onClick={() => setEditScope({ email: m.email, cats: m.categories ?? [] })}
+                        label={m.categories?.length ? m.categories.join(', ') : t('production.scope.all')} sx={{ ...CHIP_SX, color: 'var(--text-2)', bgcolor: 'var(--panel-2)' }} />
+                    </Tooltip>
+                  )}
                   {m.role === 'oem' && oemWithoutNda(p).some((e) => e.toLowerCase() === m.email.toLowerCase()) && (
                     <Tooltip title={t('production.noNdaOne')}><Chip size="small" label={t('production.noNdaShort')} sx={{ ...CHIP_SX, color: WARN, bgcolor: `${WARN}1f` }} /></Tooltip>
                   )}
@@ -183,6 +193,21 @@ const ProductionDrawer: React.FC<{
                   </IconButton>
                 </Box>
               ))}
+              {editScope && (
+                <Box sx={{ ...PANEL, p: 1.25, mt: 1 }} data-testid="scope-edit">
+                  <Typography sx={{ fontSize: 12, fontWeight: 700, color: 'var(--text-1)', mb: 0.5 }}>{editScope.email}</Typography>
+                  <ScopeEditor die={row.die} config={row.config} email={editScope.email} value={editScope.cats}
+                    onChange={(cats) => setEditScope({ ...editScope, cats })} />
+                  <Box sx={{ display: 'flex', gap: 1, mt: 1 }}>
+                    <Button size="small" variant="contained" disabled={busy} sx={{ textTransform: 'none' }} data-testid="scope-save"
+                      onClick={() => void act(async () => {
+                        await productionApi.adminAddMember(row.die, row.config, editScope.email, 'oem', editScope.cats.length ? editScope.cats : null);
+                        setEditScope(null);
+                      }, t('production.scope.saved'))}>{t('production.scope.save')}</Button>
+                    <Button size="small" sx={{ textTransform: 'none' }} onClick={() => setEditScope(null)}>{t('production.scope.cancel')}</Button>
+                  </Box>
+                </Box>
+              )}
               <Divider sx={{ my: 2, borderColor: 'var(--line-soft)' }} />
               <Typography sx={{ fontSize: 11, color: 'var(--text-3)', fontWeight: 700, textTransform: 'uppercase', mb: 1 }}>{t('production.addMember')}</Typography>
               <Autocomplete size="small" options={users.map((u) => u.email).filter((e) => !taken.has(e.toLowerCase()))} value={email}
@@ -190,8 +215,12 @@ const ProductionDrawer: React.FC<{
               <TextField select size="small" fullWidth label={t('production.roleField')} value={role} onChange={(e) => setRole(e.target.value as MemberRole)} sx={{ mt: 1, mb: 1.5 }}>
                 {ROLES.map((r) => <MenuItem key={r} value={r}>{t(`production.role.${r}`)}</MenuItem>)}
               </TextField>
-              <Button size="small" variant="contained" disabled={busy || !email} sx={{ textTransform: 'none' }}
-                onClick={() => void act(async () => { await productionApi.adminAddMember(row.die, row.config, email!, role); setEmail(null); }, t('production.added'))}>
+              {role === 'oem' && <ScopeEditor die={row.die} config={row.config} value={addCats} onChange={setAddCats} />}
+              <Button size="small" variant="contained" disabled={busy || !email} sx={{ textTransform: 'none', mt: 1 }} data-testid="add-member"
+                onClick={() => void act(async () => {
+                  await productionApi.adminAddMember(row.die, row.config, email!, role, role === 'oem' && addCats.length ? addCats : undefined);
+                  setEmail(null); setAddCats([]);
+                }, t('production.added'))}>
                 {t('production.add')}
               </Button>
               <Divider sx={{ my: 2, borderColor: 'var(--line-soft)' }} />
@@ -205,6 +234,63 @@ const ProductionDrawer: React.FC<{
         </>
       )}
     </Drawer>
+  );
+};
+
+const nameOf = (n: Bilingual | string | undefined, lang: string): string =>
+  typeof n === 'string' ? n : (lang.startsWith('zh') ? n?.zh || n?.en : n?.en || n?.zh) ?? '';
+
+/** "Parts he sees": all, or a set of part categories, with the exact parts and files such a member would see (server preview). */
+const ScopeEditor: React.FC<{ die: string; config: string; email?: string; value: string[]; onChange: (cats: string[]) => void }> = ({ die, config, email, value, onChange }) => {
+  const { t, i18n } = useTranslation('admin');
+  const lang = i18n.language || 'en';
+  const [pv, setPv] = useState<ScopePreview | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const key = value.join(',');
+  useEffect(() => {
+    let alive = true;
+    setErr(null);
+    void productionApi.adminScopePreview(die, config, value, email).then((r) => { if (alive) setPv(r); })
+      .catch((e) => { if (alive) setErr(e instanceof Error ? e.message : String(e)); });
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [die, config, email, key]);
+  const choices = pv?.choices ?? [];
+  const label = (id: string) => { const c = choices.find((x) => x.id === id); return c ? (lang.startsWith('zh') ? c.zh : c.en) : id; };
+  const fileName = (id: string) => pv?.files?.find((f) => f.file_id === id)?.name ?? id;
+  const partName = (id: string) => nameOf(pv?.parts?.find((p) => p.id === id)?.name, lang) || id;
+  return (
+    <Box sx={{ mt: 1 }} data-testid="scope-editor">
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+        <Autocomplete multiple size="small" fullWidth options={choices.map((c) => c.id)} value={value} getOptionLabel={label}
+          onChange={(_, v) => onChange(v)}
+          renderInput={(params) => <TextField {...params} label={t('production.scope.field')} placeholder={value.length ? '' : t('production.scope.all')} />} />
+        <HelpTip title={t('production.scope.tip')} />
+      </Box>
+      {err && <Typography sx={{ fontSize: 11, color: '#f87171', mt: 0.5 }}>{err}</Typography>}
+      {value.length > 0 && pv && !pv.whole_production && (
+        <Box sx={{ ...PANEL, p: 1, mt: 0.75, maxHeight: 260, overflow: 'auto' }} data-testid="scope-preview">
+          <Typography sx={{ fontSize: 12, fontWeight: 700, color: 'var(--text-1)' }}>
+            {t('production.scope.sees', { parts: pv.part_count ?? 0, files: pv.file_count ?? 0 })}
+          </Typography>
+          {(pv.parts ?? []).map((p) => <Typography key={p.id} sx={{ fontSize: 12, color: 'var(--text-1)' }}>{nameOf(p.name, lang)}{p.number ? ` · ${p.number}` : ''}</Typography>)}
+          {(pv.files ?? []).map((f) => <Typography key={f.file_id} sx={{ fontSize: 11.5, color: 'var(--text-2)', pl: 1.5 }}>{f.name}</Typography>)}
+          {(pv.unconfirmed ?? []).length > 0 && (
+            <Tooltip title={t('production.scope.unconfirmedTip')}>
+              <Typography sx={{ fontSize: 12, fontWeight: 700, color: '#d97706', mt: 0.75 }}>
+                {t('production.scope.unconfirmed', { n: pv.unconfirmed!.length })}: {pv.unconfirmed!.map((p) => nameOf(p.name, lang)).join(', ')}
+              </Typography>
+            </Tooltip>
+          )}
+          {pv.gains && (pv.gains.parts.length + pv.gains.files.length > 0) && (
+            <Typography sx={{ fontSize: 12, color: '#16a34a', mt: 0.75 }}>{t('production.scope.gains')}: {[...pv.gains.parts.map(partName), ...pv.gains.files.map(fileName)].join(', ')}</Typography>
+          )}
+          {pv.loses && (pv.loses.parts.length + pv.loses.files.length > 0) && (
+            <Typography sx={{ fontSize: 12, color: '#dc2626', mt: 0.5 }}>{t('production.scope.loses')}: {[...pv.loses.parts, ...pv.loses.files].join(', ')}</Typography>
+          )}
+        </Box>
+      )}
+    </Box>
   );
 };
 

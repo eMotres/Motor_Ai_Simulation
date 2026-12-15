@@ -26,6 +26,7 @@ from fastapi.responses import Response, StreamingResponse
 
 from motor_ai_sim import auth, model3d, users
 from motor_ai_sim.production import bom_xlsx, costs_write, store, models, access, unread, project_link, revision_alert, remarks, superseded_links, spec_config
+from motor_ai_sim.production import scope
 from motor_ai_sim.production.access import (
     require_member, require_member_with_full_view,
     require_editor, require_editor_with_full_view,
@@ -184,6 +185,18 @@ def list_productions(request: Request):
             rec["unread_messages"] = 0                       # a viewer's list carries no thread counts
             rec["open_remarks"] = 0
             continue
+        if not _is_admin(user) and scope.member_categories(email, rec) is not None:
+            # a category-scoped supplier: the production itself and his own row, counts of his parts' threads only (scope.py)
+            sc = scope.cached(rec["die"], rec["config"], scope.member_categories(email, rec))
+            try:
+                can_open = access.full_view_denial(request, user, rec) is None
+                mine = sc.threads(unread.threads_with_unread(rec["die"], rec["config"], email)) if can_open else []
+            except Exception:                               # noqa: BLE001
+                mine = []
+            head = scope.header(rec, email)
+            rec.clear()
+            rec.update(head, unread_messages=sum(int(t.get("unread") or 0) for t in mine), open_remarks=remarks.open_count(mine))
+            continue
         # a badge never breaks the list; an OEM member without the NDA cannot open the threads, so sees no count either
         try:
             can_open = access.full_view_denial(request, user, rec) is None
@@ -307,6 +320,8 @@ def get_die_timeline(request: Request, die: str, today: Optional[str] = None):
         role = models.is_member(caller_email, prod)
         if not is_admin and role is None:
             continue
+        if not is_admin and scope.member_categories(caller_email, prod) is not None:
+            continue                                        # a category-scoped supplier gets no die timeline (every part, every row)
         if role == "oem" and not is_admin:
             identity = auth.caller_identity(request.headers.get("authorization"))
             rec = access._user_rec(identity.get("id") or "")
@@ -338,6 +353,8 @@ def get_production(request: Request, die: str, config: str):
         # a member of the project that links this motor: the header only, read-only (project_link)
         return {**_with_product_revision(project_link.viewer_header(production)), "access": "project",
                 "project_id": viewer["project_id"]}
+    if scope.is_scoped(user, production):
+        return scope.header(_with_product_revision(spec_config.public(production)), _email(user))
     return {**_with_product_revision(spec_config.public(production)), "can_order_and_price": access.can_order_and_price(user, production), "cost_view": access.cost_view(user, production)}
 
 
@@ -367,8 +384,11 @@ def my_access(request: Request, die: str, config: str):
     admin = access.is_admin(user)
     role = models.is_member(_email(user), production) if production else None
     if production is not None and (admin or role is not None):
-        return {"access": "member", "role": role or "admin",
-                "can_share": bool(admin or role == "owner"), "factory": role == "oem" and not admin}
+        out = {"access": "member", "role": role or "admin",
+               "can_share": bool(admin or role == "owner"), "factory": role == "oem" and not admin}
+        if not admin and scope.member_categories(_email(user), production) is not None:
+            out["scope"] = {"categories": sorted(scope.member_categories(_email(user), production))}
+        return out
     if production is not None and project_link.viewer_context(_email(user), die, config) is not None:
         # a member of the project that links this motor reads the production (no share, no factory view)
         return {"access": "member", "role": project_link.VIEWER, "can_share": False, "factory": False}
@@ -407,7 +427,11 @@ def list_parts(request: Request, die: str, config: str):
     data = store.load_file(die, config, "parts.json")
     docs = (store.load_file(die, config, "documents.json") or {}).get("documents", [])
     stale, internal_ok = models.stale_file_ids(docs), _sees_internal(user, production)
-    return dict(data, parts=[models.resolve_part_files(p, docs, stale, internal_ok) if isinstance(p, dict) else p for p in data.get("parts", [])])
+    sc = scope.for_request(user, production, die, config)
+    parts = data.get("parts", []) if sc is None else sc.rows(data.get("parts", []), "id")
+    if sc is not None:
+        docs = [d for d in docs if isinstance(d, dict) and sc.doc_visible(d)]
+    return dict(data, parts=[models.resolve_part_files(p, docs, stale, internal_ok) if isinstance(p, dict) else p for p in parts])
 
 
 @router.post("/{die}/{config}/parts")
@@ -583,6 +607,9 @@ def get_bom(request: Request, die: str, config: str):
     bom_data = store.load_file(die, config, _bom_file(list_name))
     rows = list(bom_data.get("rows", []))
     from motor_ai_sim.production import access
+    sc = scope.for_request(user, production, die, config)
+    if sc is not None:
+        rows = sc.rows(rows)                                # a category-scoped supplier: the lines of his parts only, never a cost
     if not access.can_view_costs(user, production):
         # OEM members do not receive cost fields at all (strip them server-side)
         cleaned = [
@@ -675,8 +702,12 @@ def export_bom_xlsx(request: Request, die: str, config: str):
     list_name = _list_name(request)
     if not access.can_edit(str(user.get("email") or ""), _production, access.is_admin(user)):
         files = {o["part_id"]: o["files"] for o in _part_files(die, config, user, _production, list_name)}
-        data = bom_xlsx.build_factory_workbook(store.load_file(die, config, "parts.json").get("parts", []),
-                                               store.load_file(die, config, _bom_file(list_name)).get("rows", []), files, list_name,
+        x_parts = store.load_file(die, config, "parts.json").get("parts", [])
+        x_rows = store.load_file(die, config, _bom_file(list_name)).get("rows", [])
+        sc = scope.for_request(user, _production, die, config)
+        if sc is not None:                                  # a category-scoped supplier: his parts only
+            x_parts, x_rows = sc.rows(x_parts, "id"), sc.rows(x_rows)
+        data = bom_xlsx.build_factory_workbook(x_parts, x_rows, files, list_name,
                                                spec_block=spec_config.block_for(_production, die, config))
         _audit(_email(user), die, config, "download", "bom_xlsx_factory", "bom" + (":" + list_name if list_name else ""), {})
         name = f"{die}_{config}_{list_name or 'BOM'}_factory.xlsx"
@@ -1355,6 +1386,9 @@ def _file_download_allowed(file_id: str, die: str, config: str, user: dict, prod
     """Shared per-file rule for direct and bundled downloads."""
     if not store.valid_file_id(file_id):
         return False
+    sc = scope.for_request(user, production, die, config)
+    if sc is not None and not sc.has_file(file_id):
+        return False                                        # a category-scoped supplier: only the files of his parts (scope.py)
     if blocked_file_ids is None:
         blocked_file_ids = _blocked_file_ids(user, production, die, config)
     return file_id not in blocked_file_ids
@@ -1374,6 +1408,11 @@ def list_documents(request: Request, die: str, config: str):
         return dict(data, documents=project_link.visible_documents(data.get("documents", [])))
     if not _sees_internal(user, production):
         data = dict(data, documents=[d for d in data.get("documents", []) if not _hidden_doc(user, production, d)])
+    sc = scope.for_request(user, production, die, config)
+    if sc is not None:
+        me = _email(user)                                   # he does not learn who else uploads (scope.py): the uploader only on his own rows
+        data = dict(data, documents=[d if str(d.get("uploader_email") or "").lower() == me else {k: v for k, v in d.items() if k != "uploader_email"}
+                                     for d in data.get("documents", []) if isinstance(d, dict) and sc.doc_visible(d)])
     return data
 
 
@@ -1743,10 +1782,13 @@ async def upload_document(request: Request, die: str, config: str):
     uploaded = form.get("file")
     if uploaded is None or isinstance(uploaded, str):
         raise HTTPException(status_code=400, detail="No file uploaded")
-    file_id = await _store_upload(user, die, config, uploaded)
     part_id = form.get("part_id")
     if part_id and not isinstance(part_id, str):
         part_id = str(part_id)
+    sc = scope.for_request(user, _production, die, config)
+    if sc is not None and (not sc.has_part(part_id) or form.get("step_id") or form.get("section") or form.get("kind")):
+        raise scope.not_found()                             # a category-scoped supplier uploads to one of his parts, nothing else
+    file_id = await _store_upload(user, die, config, uploaded)
     step_id = form.get("step_id")
     step_id = str(step_id).strip()[:40] if step_id else None
     if step_id and not all(c.isalnum() or c in "-_" for c in step_id):
@@ -1961,7 +2003,9 @@ def get_part_files(request: Request, die: str, config: str):
     """Per part of the BOM list (``?list=tooling`` for the tooling order list): its drawings and STEP file, ready for the viewer
     (owner 2026-11-12: the Tooling tab shows them).  A STEP opens in 3-D at ``files/<file_id>/model.glb``."""
     user, production = access.require_member_with_full_view(request, die, config)
-    return {"parts": _part_files(die, config, user, production, _list_name(request))}
+    out = _part_files(die, config, user, production, _list_name(request))
+    sc = scope.for_request(user, production, die, config)
+    return {"parts": out if sc is None else sc.rows(out)}
 
 
 def _original_name(die: str, config: str, file_id: str) -> Optional[str]:
@@ -2064,6 +2108,10 @@ def _unique_zip_name(folder: str, name: str, used: set[str]) -> str:
     return path
 
 
+class _NoProcess(Exception):
+    """The ZIP of a category-scoped supplier carries no process document."""
+
+
 def _archive_candidates(die: str, config: str, user: dict, production: dict) -> list[dict]:
     """Resolve only files reachable from the module's existing downloadable views."""
     can_see_internal = _sees_internal(user, production)
@@ -2131,6 +2179,7 @@ def download_documents_zip(request: Request, die: str, config: str, lang: str = 
     user, production = require_member_with_full_view(request, die, config)
     revision = str(production.get("current_revision") or "1.0")
     candidates = _archive_candidates(die, config, user, production)
+    include_process = not scope.is_scoped(user, production)      # a category-scoped supplier: his parts' files only, no process document
     resolved: list[dict] = []
     missing: list[str] = []
     missing_seen: set[str] = set()
@@ -2165,19 +2214,26 @@ def download_documents_zip(request: Request, die: str, config: str, lang: str = 
     written_count = 0
     archive_bytes = 0
     try:
-        prod, parts, steps, _sections, process_html_text = _process_document_context(die, config, lang)
-        process_html = process_html_text.encode("utf-8")
+        process_html = b""
         process_payload_path: Optional[Path] = None
+        process_payload_size, process_payload_is_pdf, process_entry_name = 0, False, ""
         process_fallback_note = ""
+        if include_process:
+            prod, parts, steps, _sections, process_html_text = _process_document_context(die, config, lang)
+            process_html = process_html_text.encode("utf-8")
         from motor_ai_sim.production import process_pdf as PDF
         with tempfile.TemporaryDirectory(prefix="production-process-zip-") as work_dir:
-            process_payload_path = Path(work_dir) / "process.pdf"
+            process_payload_path = Path(work_dir) / "process.pdf" if include_process else None
             try:
+                if not include_process:
+                    raise _NoProcess()
                 images = _process_step_images(die, config, user, production, parts, steps)
                 PDF.render_process_pdf(process_html_text, process_payload_path, step_images=images, lang=lang)
                 process_payload_size = process_payload_path.stat().st_size
                 process_entry_name = "%s_%s_process_%s.pdf" % (die, config, lang)
                 process_payload_is_pdf = True
+            except _NoProcess:
+                pass
             except PDF.ProcessPdfUnavailable as exc:
                 process_payload_path = None
                 process_payload_size = len(process_html)
@@ -2213,8 +2269,10 @@ def download_documents_zip(request: Request, die: str, config: str, lang: str = 
                         if archive_name not in missing_seen:
                             missing.append(archive_name)
                             missing_seen.add(archive_name)
-                process_name = _unique_zip_name("process", process_entry_name, used)
-                if process_payload_is_pdf and process_payload_path is not None:
+                process_name = _unique_zip_name("process", process_entry_name, used) if include_process else ""
+                if not include_process:
+                    pass
+                elif process_payload_is_pdf and process_payload_path is not None:
                     process_entry_bytes = 0
                     with process_payload_path.open("rb") as source, zf.open(_Utf8ZipInfo(process_name), "w") as target:
                         while True:
@@ -2304,6 +2362,13 @@ def download_documents_zip(request: Request, die: str, config: str, lang: str = 
 
 # ── threads / messages ───────────────────────────────────────────────────────
 
+def _scoped_thread(user: dict, production: dict, die: str, config: str, thread_id: str) -> None:
+    """404 when a category-scoped supplier names a thread that is not one of his parts' threads."""
+    sc = scope.for_request(user, production, die, config)
+    if sc is not None and not sc.has_thread(thread_id):
+        raise scope.not_found()
+
+
 def author_names(emails: Any) -> dict:
     """``{email: {"name": ...}}`` for the given authors: the display name of the ACCOUNT (what the person typed when registering, or Google's profile name; owner
     2026-12-03 - no other source).  Nothing for an account with no usable name (the page then shows the part of the address before the @).  Only the asked
@@ -2330,6 +2395,9 @@ def list_threads(request: Request, die: str, config: str):
         log.warning("numbering the remarks of %s/%s failed", die, config, exc_info=True)
     # each thread carries ``unread`` (count) and ``unread_ids`` (the messages to highlight) for the caller
     threads = unread.threads_with_unread(die, config, _email(user))
+    sc = scope.for_request(user, _production, die, config) if viewer is None else None
+    if sc is not None:
+        threads = sc.threads(threads)                       # a category-scoped supplier: his parts' threads only
     if viewer is not None:
         # a project viewer reads only the threads an editor opened to the customer; the rest is factory-only
         threads = [t for t in threads if project_link.customer_visible_thread(t)]
@@ -2373,6 +2441,7 @@ async def mark_thread_read(request: Request, die: str, config: str, thread_id: s
     """The user has seen the thread up to message ``up_to`` (the newest when omitted).  Called by the page when the thread is
     shown - never by the list or the counts endpoints."""
     user, _production, _role, viewer = access.require_reader(request, die, config)
+    _scoped_thread(user, _production, die, config, thread_id)
     if viewer is not None and not any(t.get("id") == thread_id and project_link.customer_visible_thread(t)
                                       for t in store.load_file(die, config, "threads.json").get("threads", [])
                                       if isinstance(t, dict)):
@@ -2403,6 +2472,9 @@ async def create_thread(request: Request, die: str, config: str):
     user, _production = require_member_with_full_view(request, die, config)
     body = await _json_or_form(request)
     part_id = body.get("part_id") if isinstance(body, dict) else None
+    sc = scope.for_request(user, _production, die, config)
+    if sc is not None and not sc.has_part(part_id):
+        raise scope.not_found()                             # a category-scoped supplier opens threads on his parts only
     # one thread per part and one general: a page holding an old list reuses the thread instead of hiding messages in a second one
     made: dict = {}
 
@@ -2427,6 +2499,7 @@ async def create_thread(request: Request, die: str, config: str):
 @router.post("/{die}/{config}/threads/{thread_id}/messages")
 async def post_message(request: Request, die: str, config: str, thread_id: str):
     user, _production = require_member_with_full_view(request, die, config)
+    _scoped_thread(user, _production, die, config, thread_id)
     text: Optional[dict] = None
     attachments: list[dict] = []
     src_lang = "en"
@@ -2528,6 +2601,7 @@ async def set_remark_state(request: Request, die: str, config: str, thread_id: s
     """``{"state": "open|accepted|fixed|rejected|answered", "fixed_in": "<revision>"?}`` without a text.  Editors set any state except ``rejected`` (that one needs the
     reason: send it as an answer with ``state``); the author of the remark may reopen it.  Writes a system line under the remark and an audit row."""
     user, production = require_member_with_full_view(request, die, config)
+    _scoped_thread(user, production, die, config, thread_id)
     body = await request.json()
     new = str((body or {}).get("state") or "") if isinstance(body, dict) else ""
     fixed_in = str(body.get("fixed_in") or "") or None
@@ -2571,8 +2645,10 @@ def _find_thread(die: str, config: str, thread_id: str) -> dict:
 
 @router.get("/{die}/{config}/proposals")
 def list_proposals(request: Request, die: str, config: str):
-    require_member_with_full_view(request, die, config)
-    return store.load_file(die, config, "proposals.json")
+    user, production = require_member_with_full_view(request, die, config)
+    data = store.load_file(die, config, "proposals.json")
+    sc = scope.for_request(user, production, die, config)
+    return data if sc is None else dict(data, proposals=sc.rows(data.get("proposals") or []))
 
 
 @router.post("/{die}/{config}/proposals")
@@ -2583,6 +2659,9 @@ async def create_proposal(request: Request, die: str, config: str):
         raise HTTPException(status_code=404, detail="Production not found")
     body = await _json_or_form(request)
     part_id = body.get("part_id") if isinstance(body, dict) else None
+    sc = scope.for_request(user, production, die, config)
+    if sc is not None and not sc.has_part(part_id):
+        raise scope.not_found()
     text = body.get("text") if isinstance(body, dict) else {}
     if not isinstance(text, dict):
         raise HTTPException(status_code=400, detail="Proposal text required")
@@ -2648,8 +2727,12 @@ async def implement_proposal(request: Request, die: str, config: str, proposal_i
 
 @router.get("/{die}/{config}/revisions")
 def list_revisions(request: Request, die: str, config: str):
-    require_member_with_full_view(request, die, config)
-    return store.load_file(die, config, "revisions.json")
+    user, production = require_member_with_full_view(request, die, config)
+    data = store.load_file(die, config, "revisions.json")
+    sc = scope.for_request(user, production, die, config)
+    if sc is None:
+        return data
+    return {"revisions": [sc.revision(r, _email(user)) for r in data.get("revisions") or [] if isinstance(r, dict) and sc.revision_touches(r)]}
 
 
 def _revision_inputs(body: Any) -> tuple:
@@ -2773,6 +2856,10 @@ async def publish_revision(request: Request, die: str, config: str):
 @router.post("/{die}/{config}/revisions/{rev_number}/ack")
 async def ack_revision(request: Request, die: str, config: str, rev_number: str):
     user, _production = require_member_with_full_view(request, die, config)
+    sc = scope.for_request(user, _production, die, config)
+    if sc is not None and not any(isinstance(r, dict) and str(r.get("number")) == rev_number and sc.revision_touches(r)
+                                  for r in store.load_file(die, config, "revisions.json").get("revisions", [])):
+        raise scope.not_found()
 
     def mut(d):
         for r in d.setdefault("revisions", []):
@@ -2790,7 +2877,7 @@ async def ack_revision(request: Request, die: str, config: str, rev_number: str)
     revisions = store.load_file(die, config, "revisions.json").get("revisions", [])
     for r in revisions:
         if str(r.get("number")) == rev_number:
-            return r
+            return r if sc is None else sc.revision(r, _email(user))
     raise HTTPException(status_code=404, detail="Revision not found")
 
 

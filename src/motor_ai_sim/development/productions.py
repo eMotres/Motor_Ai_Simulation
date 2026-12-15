@@ -76,6 +76,9 @@ def _entry(user: dict, project: dict, link: dict) -> Optional[Dict[str, Any]]:
     proj_role = project_link.viewer_role(email, project)
     if prod_role is None and not admin and not project_link.is_staff_account(email):
         return None                                         # the customer side: no entry, no hint (timeline only)
+    from motor_ai_sim.production import scope as PSC
+    if not admin and PSC.member_categories(email, production) is not None:
+        return None                                         # a category-scoped supplier: his parts are in Production, no project counts
     if prod_role is not None:
         role = prod_role
     elif admin:

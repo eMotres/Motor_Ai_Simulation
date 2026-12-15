@@ -401,22 +401,6 @@ def build_sheet(*, die: str, config: str, cfg_doc: Mapping[str, Any], die_doc: M
     noload = sorted((r for r in (model.get("noload") or []) if _f(r.get("v_ll_peak")) and _f(r.get("rpm"))),
                     key=lambda r: abs(float(r["rpm"]) - float(n_test or 0)))
     nl = noload[0] if noload else None
-    if nl is None:
-        # no no-load duty stored: the no-load Kv a solved duty carries (the same no-load flux, 2-D, at that duty's magnet
-        # temperature) gives the FUNDAMENTAL; the waveform peak is then not known and the row says so
-        from motor_ai_sim.duty_kind import is_test_duty
-        kvs = []
-        for d in cfg_doc.get("duties") or []:
-            summ = d.get("summary") if isinstance(d, Mapping) and isinstance(d.get("summary"), Mapping) else None
-            kv2 = _f((summ or {}).get("KV_noload_rpm_per_V_line"))
-            if summ is None or is_test_duty(d) or not kv2 or kv2 <= 0:
-                continue
-            t = MC.summary_magnet_temp_c(dict(summ))
-            kvs.append((t is None, t if t is not None else 0.0, str(d.get("name")), kv2, t))
-        if kvs and n_test:
-            _u, _t, name, kv2, t = min(kvs)
-            nl = {"duty": name, "rpm": float(n_test), "v_ll_peak": None, "v_ll_rms": None, "v_ll_fund_peak": float(n_test) / kv2,
-                  "magnet_temp_c": t, "from_kv": True}
     emf_test = _bi("Back-EMF, line to line, leads open, at %s rpm" % (n_test or "—"), "反电动势（线间，引线开路），%s rpm" % (n_test or "—"))
     f_el = (n_test * poles / 120.0) if (n_test and poles) else None
     emf_method = _bi("drive the shaft from outside; oscilloscope on U-V, V-W, W-U; the motor at room temperature"
@@ -428,7 +412,8 @@ def build_sheet(*, die: str, config: str, cfg_doc: Mapping[str, Any], die_doc: M
                     "Kv = 转速 / 线间基波峰值电压；Kt = %.4f / Kv（每安培相电流有效值）%s" % (KT_TIMES_KV, "（三角形：按绕组电流 × √3）" if delta else ""))
     vp = None
     if nl is None:
-        miss = _missing("no stored no-load duty and no no-load Kv (back-EMF)", "无已存空载工况，也无空载 Kv（反电动势）")
+        # only a duty STORED as no-load counts (model_source.is_noload_duty): never a loaded duty, never a current threshold
+        miss = _missing("no no-load result stored (back-EMF)", "无已存空载结果（反电动势）")
     elif k is None:
         miss = _missing("no 3-D end-effect correction known for this motor (the 2-D voltage is not used)",
                         "该电机尚无三维端部效应修正（不使用二维电压）")
@@ -438,13 +423,11 @@ def build_sheet(*, die: str, config: str, cfg_doc: Mapping[str, Any], die_doc: M
         s = float(n_test) / float(nl["rpm"]) * br * k
         v1 = _f(nl.get("v_ll_fund_peak"))
         v1 = v1 * s if v1 else None
-        vp = float(nl["v_ll_peak"]) * s if _f(nl.get("v_ll_peak")) else v1      # from_kv: the fundamental stands for it
+        vp = float(nl["v_ll_peak"]) * s if _f(nl.get("v_ll_peak")) else v1
         vr = _f(nl.get("v_ll_rms"))
         vr = vr * s if vr else None
         e = float(lim["emf_tol"])
-        what_en = ("V peak of the fundamental (from the no-load Kv of duty %s; the waveform peak is not stored, a flat-topped "
-                   "wave peaks lower)" % nl["duty"]) if nl.get("from_kv") else "V peak"
-        what_zh = ("V 基波峰值（来自工况 %s 的空载 Kv；未存波形峰值，平顶波的峰值较低）" % nl["duty"]) if nl.get("from_kv") else "V 峰值"
+        what_en, what_zh = "V peak", "V 峰值"
         temp_en = ("magnets at %g °C (duty %s solved at %g °C, scaled by Br)" % (TEST_TEMP_C, nl["duty"], mag_t)) if mag_t is not None \
             else "magnet temperature of duty %s not stated" % nl["duty"]
         temp_zh = ("磁钢 %g °C（工况 %s 在 %g °C 计算，按 Br 换算）" % (TEST_TEMP_C, nl["duty"], mag_t)) if mag_t is not None \

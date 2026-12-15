@@ -23,8 +23,16 @@ log = logging.getLogger(__name__)
 
 _NOLOAD_NAME = re.compile(r"no[\s_-]?load|open[\s_-]?circuit|free[\s_-]?run|idle|emf", re.I)
 _STATOR_ONLY_NAME = re.compile(r"stator[\s_-]?only|no[\s_-]?rotor|without[\s_-]?rotor|rotor[\s_-]?out", re.I)
-#: A duty below this terminal current is a no-load point.
-NOLOAD_MAX_A = 0.5
+#: The terminal current a no-load point is STORED with (the duty API refuses 0 A; ``comparison.NOLOAD_CURRENT_A`` writes it).
+NOLOAD_STORED_A = 0.1
+
+
+def is_noload_duty(name: str, current: Optional[float]) -> bool:
+    """A no-load point: stored at zero current or at exactly the no-load placeholder current, or NAMED as one (no-load, open circuit,
+    free run, idle, EMF).  Never a current threshold (2026-12-15: a low-power generator duty at 0.3 A was read as no-load)."""
+    if current is not None and (current <= 0.0 or abs(current - NOLOAD_STORED_A) < 1e-6):
+        return True
+    return bool(_NOLOAD_NAME.search(name or ""))
 
 
 def _summary_numbers(duty: Dict[str, Any], stored: Dict[str, Any]) -> Tuple[Dict[str, Any], str]:
@@ -273,7 +281,9 @@ def from_docs(die_doc: Dict[str, Any], cfg_doc: Dict[str, Any], stored_by_duty: 
                 l_stator = l_stator or cand
             elif l_ref is None or (cur is not None and (l_ref.get("current") is None or cur < l_ref["current"])):
                 l_ref = cand
-        is_noload = (cur is not None and cur <= NOLOAD_MAX_A) or bool(_NOLOAD_NAME.search(name))
+        # the duty's own setting decides (the solved I_phase_rms of the placeholder 0.1 A may differ in the last digits)
+        set_cur = num(d.get("current_arms"))
+        is_noload = is_noload_duty(name, set_cur if set_cur is not None else cur)
         vpk = num(s.get("V_line_peak_V"))
         if is_noload and rpm and vpk:
             terms = s.get("P_core_terms") if isinstance(s.get("P_core_terms"), dict) else {}

@@ -107,16 +107,42 @@ def test_missing_values_are_shown_missing_never_defaulted():
     assert not any(w["en"].startswith("Open leads") for w in s["warnings"])
     s2 = _sheet(model=_model(noload=[], r_ref=None))
     r2 = _rows(s2)
-    assert "no-load Kv" in r2["emf"]["missing"]["en"] and "phase resistance" in r2["coil_r"]["missing"]["en"]
+    assert "no no-load result stored" in r2["emf"]["missing"]["en"] and "phase resistance" in r2["coil_r"]["missing"]["en"]
 
 
-def test_without_a_no_load_duty_the_no_load_kv_gives_the_fundamental():
+def test_without_a_no_load_result_the_emf_is_missing_never_a_loaded_duty():
+    """2026-12-15: a loaded duty's no-load Kv is not a no-load result; with none stored the sheet says so."""
     cfg = _cfg()
     cfg["duties"][0]["summary"] = {"KV_noload_rpm_per_V_line": 100.0, "magnet_temp_used_c": 100.0}
     r = _rows(_sheet(cfg=cfg, model=_model(noload=[])))
-    v1 = 2000 / 100.0 * (1.2 / 1.1) * 0.9                                    # 2-D fundamental at 100 °C -> 20 °C, x k
-    assert r["emf"]["value"] == pytest.approx(v1) and "fundamental (from the no-load Kv of duty rated" in r["emf"]["expected"]["en"]
-    assert r["kv_kt"]["value"] == pytest.approx(2000 / v1)
+    assert r["emf"]["value"] is None and "no no-load result stored" in r["emf"]["missing"]["en"] and "无已存空载结果" in r["emf"]["missing"]["zh"]
+    assert r["kv_kt"]["value"] is None and r["kv_kt"]["missing"]
+
+
+def test_low_power_motor_loaded_duty_is_not_no_load():
+    """A generator duty at 0.3 A (rated below 0.5 A) is a LOADED point: the no-load list takes only the stored no-load duty."""
+    from motor_ai_sim.motor_tests import model_source as MS
+    assert not MS.is_noload_duty("generator 1900", 0.3) and not MS.is_noload_duty("rated", 0.45)
+    assert MS.is_noload_duty("rated", 0.0) and MS.is_noload_duty("test 2000 rpm", 0.1) and MS.is_noload_duty("no-load 2000 rpm", 0.1)
+    assert MS.is_noload_duty("open circuit", None) and not MS.is_noload_duty("rated", None)
+    s = lambda name, rpm, cur, v: {"name": name, "rpm": rpm, "current_arms": cur,                                         # noqa: E731
+                                   "summary": {"V_line_peak_V": v, "I_phase_rms_A": cur, "magnet_temp_used_c": 20.0}}
+    cfg = {"winding": {"star_delta": "star"}, "duties": [s("generator", 1900, 0.3, 74.1), s("no load", 2000, 0.0, 75.0)]}
+    model = MS.from_docs({"geometry": {"num_slots": 12, "num_poles": 14}}, cfg, {}, {}, end3d=None)
+    assert [r["duty"] for r in model["noload"]] == ["no load"]
+    cfg_only_loaded = {"winding": {"star_delta": "star"}, "duties": [s("generator", 1900, 0.3, 74.1)]}
+    assert MS.from_docs({"geometry": {"num_slots": 12, "num_poles": 14}}, cfg_only_loaded, {}, {}, end3d=None)["noload"] == []
+
+
+def test_bench_point_current_classes():
+    from motor_ai_sim.motor_tests import comparison as CMP
+    assert CMP.gamma_for(None, 0.0)[1] == "no-load point" and CMP.gamma_for(None, 0.1)[1] == "no-load point"
+    model = {"duties": [{"name": "gen", "current": 0.3, "gamma_deg": -20.0}]}
+    assert CMP.gamma_for(model, 0.3) == (-20.0, "duty 'gen' (0.3 A)")           # a 0.3 A point copies the 0.3 A duty, not 0 deg
+    act = CMP._create_duty("D", "C", rpm=1900, current=0.3, model=model)["body"]["duty"]
+    assert act["name"] == "test 1900 rpm 0.3 A" and act["current_arms"] == 0.3
+    nl = CMP._create_duty("D", "C", rpm=2000, current=0.0, model=model)["body"]["duty"]
+    assert nl["name"] == "test 2000 rpm no-load" and nl["current_arms"] == 0.1 and nl["gamma_deg"] == 0.0
 
 
 def test_a_stale_or_coarse_source_duty_is_marked():

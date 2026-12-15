@@ -1358,9 +1358,19 @@
     "download": "下载表格",
     "viewConfigure": "与 Configure 相同",
     "viewTable": "表格",
-    "viewTip": "与 Configure 相同：该电机的已存工况点，只读。表格：工厂规格表，由同一批已存结果生成。",
+    "viewTip": "与 Configure 相同：该电机的已存工况点，只读。表格：工厂规格表，由同一批已存结果生成。 整机测试：工厂对每台电机的测试项目、预期值和工厂判定。",
     "noPoints": "该电机还没有已存工况点。",
     "chip": "规格：{spec}",
-    "tip": "规格：{spec}（当前）；实际制造：{built}。规格表、电机视图和生成的文件显示 {spec}；本生产仍按 {built}。"
+    "tip": "规格：{spec}（当前）；实际制造：{built}。规格表、电机视图和生成的文件显示 {spec}；本生产仍按 {built}。",
+    "viewTests": "整机测试",
+    "downloadTestsXlsx": "Excel",
+    "downloadTestsPdf": "PDF",
+    "tests": {
+      "no": "#",
+      "test": "项目",
+      "method": "方法",
+      "expected": "预期值",
+      "limit": "判定"
+    }
   }
 }

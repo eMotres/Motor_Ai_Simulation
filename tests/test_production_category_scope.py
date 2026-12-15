@@ -371,6 +371,7 @@ def _extra():
                 p["drawing_files"] = [{"file_id": F["CncInt"], "name": "Shaft_internal.pdf"}]
             if p["id"] == "pt_mag":
                 p["optional_step"] = {"file_id": SHARED, "name": "Common_M1_3d_revA.step"}
+                p["drawing_files"] = p.get("drawing_files", []) + [{"file_id": MAGNEW, "name": "Magnet secret rev B.pdf"}]   # the magnet's own file
         d["parts"].append({"id": "pt_asm", "name": {"en": "Rotor assembly", "zh": "转子组件"}, "kind": "assembly", "category": "cnc",
                            "drawing_files": [{"file_id": ASM, "name": "Rotor_M1_drawing_revA.pdf"}]})
     store.mutate_file(D, C, "parts.json", parts)
@@ -483,3 +484,106 @@ def test_f8_no_spec_block_and_f1_bulk_refuses_unknown_ids(env):
     assert client.put(f"/api/admin/production/{D}/{C}/members", headers=h[ADMIN], json={"members": bad}).status_code == 422
     assert client.post(f"/api/admin/production/{D}/{C}/members", headers=h[ADMIN],
                        json={"email": SUP, "role": "oem", "categories": ["unknown"]}).status_code == 422
+
+
+# ── independent review, round 2 (R1 - R8) ────────────────────────────────────────────────────────────────────────────────────
+
+def test_r1_preview_keeps_three_states(env):
+    client, h = env
+    base = f"/api/admin/production/{D}/{C}/scope-preview"
+    assert client.get(base, headers=h[ADMIN]).json()["whole_production"] is True                # absent = All
+    none = client.get(base + "?categories=", headers=h[ADMIN]).json()                            # present, empty = no part
+    assert none.get("whole_production") is not True and none["part_count"] == 0 and none["files"] == []
+    assert client.get(base + "?categories=CNC", headers=h[ADMIN]).json()["part_count"] == 2
+
+
+def test_r2_archived_rows_follow_the_file_rule(env):
+    client, h = env
+    _extra()
+    from motor_ai_sim.production import store
+    store.mutate_file(D, C, "documents.json", lambda d: [x.update(archived_by=ENG, archive_reason="replaced by Magnet secret rev B")
+                                                         for x in d["documents"] if x["id"] == "doc_cold"] and None)
+    rows = client.get(P + "/documents?archived=1", headers=h[SUP]).json()["documents"]
+    cold = next(x for x in rows if x["id"] == "doc_cold")
+    assert "superseded_by" not in cold and "archive_reason" not in cold and cold.get("archived_by") == "MOTRES engineer"
+    assert "Magnet secret" not in json.dumps(rows) and ENG not in json.dumps(rows)
+
+
+def test_r3_old_superseded_file_follows_the_file_rule(env):
+    from motor_ai_sim.production import store
+    client, h = env
+    store.mutate_file(D, C, "revisions.json", lambda d: d["revisions"].append({
+        "number": "1.4", "date": "2026-12-06T00:00:00Z", "summary": {"en": "x"}, "changes": [{"en": "y", "part_id": "pt_cnc1"}],
+        "files": {"new": [], "superseded": [{"file_id": F["CncInt"], "part_id": "pt_cnc1", "name": "Housing cost notes.pdf",
+                                             "replaced_by": {"file_id": F["CncDrw"], "name": "Housing_M1_drawing_revA.pdf"}}]},
+        "acknowledgements": []}) or None)
+    r = next(x for x in client.get(P + "/revisions", headers=h[SUP]).json()["revisions"] if x["number"] == "1.4")
+    assert r["files"]["superseded"] == [] and "cost notes" not in json.dumps(r)
+
+
+def test_r4_thread_attachments_follow_the_file_rule(env):
+    from motor_ai_sim.production import store
+    client, h = env
+
+    def attach(d):
+        for t in d["threads"]:
+            if t["id"] == "th_c":
+                t["messages"][0]["attachments"] = [{"file_id": F["CncDrw"], "name": "Housing.pdf"}, {"file_id": F["MagDrw"], "name": "Magnet.pdf"}]
+    store.mutate_file(D, C, "threads.json", attach)
+    th = next(t for t in client.get(P + "/threads", headers=h[SUP]).json()["threads"] if t["id"] == "th_c")
+    assert [a["file_id"] for a in th["messages"][0]["attachments"]] == [F["CncDrw"]]
+    ans = client.post(P + "/threads/th_c/messages", headers=h[SUP], json={"text": {"en": "ok", "zh": "好"}})
+    assert ans.status_code == 200 and F["MagDrw"] not in ans.text and "Magnet.pdf" not in ans.text
+
+
+def test_r5_a_nested_replacement_reference_counts(env):
+    from motor_ai_sim.production import store
+    client, h = env
+    assert client.get(P + "/files/" + F["CncDrw"], headers=h[SUP]).status_code == 200
+    store.mutate_file(D, C, "documents.json", lambda d: d["documents"].append(
+        {"id": "doc_mag_old", "file_id": F["Mag2"], "part_id": "pt_mag", "name": "Magnet old.pdf", "status": "superseded",
+         "superseded_by": {"file_id": F["CncDrw"], "name": "reused"}}) or None)
+    assert client.get(P + "/files/" + F["CncDrw"], headers=h[SUP]).status_code == 404           # also the replacement of a hidden part's row
+
+
+def test_r6_an_editor_shares_an_ambiguous_file(env):
+    from motor_ai_sim.production import store
+    client, h = env
+    store.mutate_file(D, C, "documents.json", lambda d: d["documents"].append(
+        {"id": "doc_gen_link", "file_id": F["CncDrw"], "part_id": None, "name": "Housing drawing (General)"}) or None)
+    assert client.get(P + "/files/" + F["CncDrw"], headers=h[SUP]).status_code == 404           # ambiguous: denied until shared
+    pv = client.get(f"/api/admin/production/{D}/{C}/scope-preview?categories=cnc", headers=h[ADMIN]).json()
+    assert F["CncDrw"] in {f["file_id"] for f in pv["shared_hidden"]}
+    url = P + "/files/" + F["CncDrw"] + "/share"
+    assert client.put(url, headers=h[OEM], json={"categories": ["cnc"]}).status_code == 403
+    assert client.put(url, headers=h[ENG], json={"categories": ["nope"]}).status_code == 422
+    assert client.put(P + "/files/" + F["CncInt"] + "/share", headers=h[ENG], json={"categories": ["cnc"]}).status_code == 422   # internal
+    assert client.put(url, headers=h[ENG], json={"categories": ["CNC"]}).json()["categories"] == ["cnc"]
+    assert client.get(P + "/files/" + F["CncDrw"], headers=h[SUP]).status_code == 200
+    assert any(json.loads(x).get("entity") == "file_share" for x in store.audit_path(D, C).read_text(encoding="utf-8").splitlines())
+    assert client.put(url, headers=h[ENG], json={"categories": None}).json()["categories"] == []
+    assert client.get(P + "/files/" + F["CncDrw"], headers=h[SUP]).status_code == 404
+
+
+def test_r7_bulk_write_keeps_an_untouched_legacy_value(env):
+    from motor_ai_sim.production import access
+    client, h = env
+    _set_raw(["retired_category"])
+    members = access.load_production(D, C)["members"]
+    url = f"/api/admin/production/{D}/{C}/members"
+    assert client.put(url, headers=h[ADMIN], json={"members": members}).status_code == 200            # untouched: accepted
+    row = next(m for m in access.load_production(D, C)["members"] if m["email"] == SUP)
+    assert row["categories"] == ["retired_category"] and client.get(P + "/parts", headers=h[SUP]).json()["parts"] == []
+    changed = [{**m, "categories": ["retired_category", "nope"]} if m["email"] == SUP else m for m in members]
+    assert client.put(url, headers=h[ADMIN], json={"members": changed}).status_code == 422             # a changed unknown id: refused
+    pv = client.get(f"/api/admin/production/{D}/{C}/scope-preview?categories=cnc&email={SUP}", headers=h[ADMIN]).json()
+    assert pv["current_unknown"] == ["retired_category"] and pv["current_raw"] == ["retired_category"]
+
+
+def test_r8_read_answer_counts_his_threads_only(env):
+    from motor_ai_sim.production import store
+    client, h = env
+    store.mutate_file(D, C, "threads.json", lambda d: [t["messages"].append({"id": "m9", "author_email": ENG, "text": {"en": "new"}})
+                                                       for t in d["threads"]] and None)
+    r = client.post(P + "/threads/th_c/read", headers=h[SUP], json={})
+    assert r.status_code == 200 and r.json()["unread"] == 0                     # th_m and th_g are not his: not counted

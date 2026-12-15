@@ -1411,10 +1411,42 @@ def list_documents(request: Request, die: str, config: str):
         data = dict(data, documents=[d for d in data.get("documents", []) if not _hidden_doc(user, production, d)])
     sc = scope.for_request(user, production, die, config)
     if sc is not None:
-        me = _email(user)                                   # he does not learn who else uploads (scope.py): the uploader only on his own rows
-        data = dict(data, documents=[d if str(d.get("uploader_email") or "").lower() == me else {k: v for k, v in d.items() if k != "uploader_email"}
+        # his rows only, each through the file rule (a replacement that is not his, other people as labels: scope.Scope.doc_view)
+        data = dict(data, documents=[sc.doc_view(d, production, _email(user))
                                      for d in data.get("documents", []) if isinstance(d, dict) and sc.doc_visible(d)])
     return data
+
+
+@router.put("/{die}/{config}/files/{file_id}/share")
+async def share_file(request: Request, die: str, config: str, file_id: str):
+    """Body ``{categories: [category ids] | null}``: share ONE file with suppliers limited to those part categories (scope.py), or take the
+    share off (null / []).  For a file their own parts use but that is also linked elsewhere (a General upload later linked, a historical
+    revision row without a part, a part shared by two categories): ambiguous files stay denied until an editor shares them here.  Editors
+    only; an internal document is never shared this way; the change is audited old -> new."""
+    from motor_ai_sim.production import categories
+    user, production = require_editor_with_full_view(request, die, config)
+    if not store.valid_file_id(file_id) or store.read_uploaded_file(die, config, file_id) is None:
+        raise HTTPException(status_code=404, detail="File not found")
+    body = await request.json()
+    raw = (body or {}).get("categories") if isinstance(body, dict) else None
+    if raw is not None and (not isinstance(raw, list) or any(categories.normalize(str(c).strip().lower()) is None for c in raw)):
+        raise HTTPException(status_code=422, detail="categories: a list of %s, or null" % ", ".join(categories.known_ids()))
+    if any(isinstance(d, dict) and d.get("file_id") == file_id and d.get("internal")
+           for d in (store.load_file(die, config, "documents.json") or {}).get("documents") or []):
+        raise HTTPException(status_code=422, detail="An internal document is not shared with suppliers.")
+    new = [c for c in categories.known_ids() if c in {categories.normalize(str(x).strip().lower()) for x in (raw or [])}]
+    seen: dict = {}
+
+    def put(d):
+        files = d.setdefault("files", {})
+        seen["old"] = list(files.get(file_id) or [])
+        if new:
+            files[file_id] = new
+        else:
+            files.pop(file_id, None)
+    store.mutate_file(die, config, scope.SHARES_FILE, put)
+    _audit(_email(user), die, config, "update", "file_share", file_id, {"old": seen.get("old"), "new": new})
+    return {"file_id": file_id, "categories": new}
 
 
 @router.patch("/{die}/{config}/documents/{doc_id}")
@@ -2370,6 +2402,14 @@ def download_documents_zip(request: Request, die: str, config: str, lang: str = 
 
 # ── threads / messages ───────────────────────────────────────────────────────
 
+def _thread_out(user: dict, production: dict, die: str, config: str, thread: Any) -> Any:
+    """A thread as a category-scoped supplier reads it: attachments through the file rule, then other people as role labels."""
+    sc = scope.for_request(user, production, die, config)
+    if sc is None or not isinstance(thread, dict):
+        return thread
+    return scope.people(sc.thread_view(thread), production, _email(user))
+
+
 def _people(user: dict, production: dict, value: Any) -> Any:
     """For a category-scoped supplier: other people's addresses become role labels (scope.people); unchanged for everybody else."""
     return scope.people(value, production, _email(user)) if scope.is_scoped(user, production) else value
@@ -2420,7 +2460,8 @@ def list_threads(request: Request, die: str, config: str):
         threads = [{**t, "part_name": names.get(t.get("part_id"))} if t.get("part_id") else t for t in threads]
     # the people's names for the authors of the threads returned (a viewer: of the visible threads only - the addresses are the ones its messages already carry)
     threads = [{**t, "names": author_names([m.get("author_email") for m in t.get("messages") or [] if isinstance(m, dict)])} for t in threads]
-    return {"threads": _people(user, _production, threads)}
+    sc = scope.for_request(user, _production, die, config) if viewer is None else None
+    return {"threads": [_thread_out(user, _production, die, config, t) for t in threads] if sc is not None else threads}
 
 
 @router.patch("/{die}/{config}/threads/{thread_id}")
@@ -2477,6 +2518,9 @@ async def mark_thread_read(request: Request, die: str, config: str, thread_id: s
         return {"last_read_id": last, "unread": sum(len(unread.thread_unread_ids(die, config, t, _email(user)))
                                                      for t in store.load_file(die, config, "threads.json").get("threads", [])
                                                      if project_link.customer_visible_thread(t))}
+    sc = scope.for_request(user, _production, die, config)
+    if sc is not None:                                      # a scoped supplier: the count of his parts' threads only
+        return {"last_read_id": last, "unread": sum(int(t.get("unread") or 0) for t in sc.threads(unread.threads_with_unread(die, config, _email(user))))}
     return {"last_read_id": last, "unread": unread.production_count(die, config, _email(user))}
 
 
@@ -2506,7 +2550,7 @@ async def create_thread(request: Request, die: str, config: str):
     if made.get("new"):
         _touch(die, config)
         _audit(_email(user), die, config, "create", "thread", thread["id"], {"thread": thread})
-    return _people(user, _production, thread)
+    return _thread_out(user, _production, die, config, thread)
 
 
 @router.post("/{die}/{config}/threads/{thread_id}/messages")
@@ -2596,7 +2640,7 @@ async def post_message(request: Request, die: str, config: str, thread_id: str):
     store.mutate_file(die, config, "threads.json", mut)
     _touch(die, config)
     _audit(_email(user), die, config, "create", "thread_message", message["id"], {"thread_id": thread_id})
-    return _people(user, _production, _find_thread(die, config, thread_id))
+    return _thread_out(user, _production, die, config, _find_thread(die, config, thread_id))
 
 
 def _check_fixed_in(die: str, config: str, state: str, fixed_in: Optional[str]) -> None:
@@ -2644,7 +2688,7 @@ async def set_remark_state(request: Request, die: str, config: str, thread_id: s
         _touch(die, config)
         _audit(actor, die, config, "update", "remark_state", message_id, {"thread_id": thread_id, **done["change"]})
         _audit(actor, die, config, "create", "thread_message", done["notice"], {"thread_id": thread_id})      # the digest reads the thread messages
-    return _people(user, production, _find_thread(die, config, thread_id))
+    return _thread_out(user, production, die, config, _find_thread(die, config, thread_id))
 
 
 def _find_thread(die: str, config: str, thread_id: str) -> dict:

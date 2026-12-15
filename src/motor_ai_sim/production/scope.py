@@ -115,6 +115,8 @@ def gate(request: Any, user: Optional[dict], production: Optional[dict]) -> None
         raise not_found()
 
 
+#: files an editor shared with part categories on purpose (``{"files": {file_id: [category ids]}}``), see ``routes.share_file``
+SHARES_FILE = "file_shares.json"
 #: the keys of a part a scoped supplier reads (an explicit projection: a new part field stays ours until it is listed here)
 PART_KEYS = ("id", "name", "kind", "qty_per_motor", "material", "spec", "material_i18n", "spec_i18n", "description", "revision", "category",
              "coating", "thickness_mm", "magnetisation", "number", "part_number")
@@ -160,6 +162,11 @@ class Scope:
         marked = d.get("for_categories")
         return isinstance(marked, list) and bool(self.categories & {str(x) for x in marked})
 
+    def _shared_files(self) -> Set[str]:
+        """The files an editor shared with one of his categories (``file_shares.json``: ``{file_id: [category ids]}``, ``share_file``)."""
+        raw = (store.load_file(self.die, self.config, SHARES_FILE) or {}).get("files") or {}
+        return {str(fid) for fid, cats in raw.items() if isinstance(cats, list) and self.categories & {str(c) for c in cats}}
+
     @property
     def file_ids(self) -> Set[str]:
         if self._file_ids is None:
@@ -176,9 +183,12 @@ class Scope:
                 if isinstance(p.get("optional_step"), dict):
                     own(p["optional_step"].get("file_id"), owner)
             docs = [d for d in (store.load_file(self.die, self.config, "documents.json") or {}).get("documents") or [] if isinstance(d, dict)]
-            internal, granted = set(), set()
+            internal, granted = set(), set(self._shared_files())
             for d in docs:
-                own(d.get("file_id"), "_step" if d.get("step_id") else d.get("part_id"))
+                owner = "_step" if d.get("step_id") else d.get("part_id")
+                own(d.get("file_id"), owner)
+                by = d.get("superseded_by") if isinstance(d.get("superseded_by"), dict) else {}
+                own(by.get("file_id"), owner)                   # a replacement belongs to the row it replaced too (nested reference)
                 if d.get("internal"):
                     internal.add(str(d.get("file_id")))
                 elif self._granted(d):
@@ -194,6 +204,8 @@ class Scope:
                     for f in files.get(key) or []:
                         if isinstance(f, dict):
                             own(f.get("file_id"), f.get("part_id"))
+                            if isinstance(f.get("replaced_by"), dict):
+                                own(f["replaced_by"].get("file_id"), f.get("part_id"))      # nested: the replacement of that row
             mine: Set[str] = set()
             for fid, who in owners.items():
                 if fid in internal:
@@ -253,6 +265,8 @@ class Scope:
         out_files: Dict[str, List[dict]] = {"new": [f for f in self.rows(files.get("new") or []) if self.has_file(f.get("file_id"))],
                                             "superseded": []}
         for f in self.rows(files.get("superseded") or []):
+            if not self.has_file(f.get("file_id")):
+                continue                                        # the OLD file follows the file rule too (internal now, or shared outside)
             by = f.get("replaced_by") if isinstance(f.get("replaced_by"), dict) else {}
             out_files["superseded"].append({**{k: v for k, v in f.items() if k != "replaced_by"},
                                             "replaced_by": by if by and self.has_file(by.get("file_id")) else None})
@@ -260,6 +274,26 @@ class Scope:
         out["acknowledgements"] = [a for a in (rev.get("acknowledgements") or [])
                                    if isinstance(a, dict) and str(a.get("email") or "").strip().lower() == email]
         return out
+
+
+    def thread_view(self, t: dict) -> dict:
+        """A thread of his part with the attachments he may not download left out (applied before the role labels)."""
+        out = dict(t)
+        out["messages"] = [{**m, "attachments": [a for a in (m.get("attachments") or []) if isinstance(a, dict) and self.has_file(a.get("file_id"))]}
+                           if isinstance(m, dict) else m for m in t.get("messages") or []]
+        return out
+
+    def doc_view(self, d: dict, production: Optional[dict], me: str) -> dict:
+        """A document row as he reads it: the replacement only when its file is his (else no replacement and no archive text, which may
+        describe it), and other people as role labels."""
+        out = dict(d)
+        by = out.get("superseded_by") if isinstance(out.get("superseded_by"), dict) else None
+        if by is not None and not self.has_file(by.get("file_id")):
+            out.pop("superseded_by", None)
+            out.pop("archive_reason", None)
+        if str(out.get("uploader_email") or "").strip().lower() != str(me or "").strip().lower():
+            out.pop("uploader_email", None)
+        return people(out, production, me)
 
 
 def label_for(email: str, production: Optional[dict]) -> str:
@@ -300,7 +334,7 @@ def scoped_for_motor(email: str, die: str, config: str) -> bool:
     return False
 
 
-_SOURCES = ("parts.json", "documents.json", "threads.json", "revisions.json")
+_SOURCES = ("parts.json", "documents.json", "threads.json", "revisions.json", "file_shares.json")
 _CACHE: Dict[tuple, Scope] = {}
 
 

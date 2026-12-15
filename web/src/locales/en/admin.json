@@ -331,7 +331,13 @@
       "noneTip": "Limited to part categories, but none of them is known: he sees no part. Choose the categories again, or remove the limit.",
       "shared": "Shared with other parts, hidden from him ({n})",
       "sharedTip": "These files are also linked to a part or place outside his categories (another part, an assembly step, the General thread), so he does not get them. Share a document with his category to give it to him.",
-      "freeTextTip": "He sees these parts and files. Free text he can read (part descriptions, messages in his parts' threads) may still mention other parts."
+      "freeTextTip": "He sees these parts and files. Free text he can read (part descriptions, messages in his parts' threads) may still mention other parts.",
+      "list": "Only these categories",
+      "categories": "Categories",
+      "repair": "The stored setting has unknown categories ({ids}): he sees no part. Choose the categories again or No parts.",
+      "repairTip": "Kept as stored until you choose: it never falls back to the whole production.",
+      "share": "Share with him",
+      "shareTip": "Share this one file with suppliers of {cats}: they can then download it. Shown with the effect: it moves into the list of files he sees."
     }
   },
   "directory": {

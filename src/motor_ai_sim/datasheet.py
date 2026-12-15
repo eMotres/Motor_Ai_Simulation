@@ -1773,11 +1773,13 @@ def build_datasheet(*, die: str, cfg: str, die_doc: Dict[str, Any],
         ("windings between the lines: V_line = V_winding, I_line = √3·I_winding"
          if _delta else
          "isolated neutral: V_line = √3·V_phase, I_line = I_phase"))
-    kv = next((_g(d, "result.kv_rpm_per_v", "summary.KV_noload_rpm_per_V_line")
-               for d in duties
-               if _g(d, "result.kv_rpm_per_v", "summary.KV_noload_rpm_per_V_line")), None)
+    # the 3-D corrected KV, corrected once (voltage_3d.kv: a stamped result as stored, a 2-D one / k)
+    _kvp = next((p for p in (_V3.kv(d, _k_now) for d in duties) if p["v"]), {"v": None, "basis": None})
+    kv = _kvp["v"]
     one("Motor constant KV (rpm/V)", kv,
-        "no-load: rpm per volt of line-peak back-EMF (the fundamental)", 1)
+        "no-load: rpm per volt of line-peak back-EMF (the fundamental)"
+        + ("; with the 3-D end-effect correction" if _kvp["basis"] == _V3.BASIS_3D
+           else "; 2-D, no 3-D end-effect correction is known" if _kvp["basis"] == _V3.BASIS_2D else ""), 1)
     from motor_ai_sim import kv_kt as _KK
     _kt_noload = _KK.kt_per_line_amp(float(kv)) if kv else None
     one("Torque constant Kt (N·m/A rms)", _kt_noload,

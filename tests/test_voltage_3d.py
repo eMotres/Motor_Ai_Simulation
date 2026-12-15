@@ -109,3 +109,40 @@ def test_motor_spec_and_mcp(k):
     assert next(r["value"] for r in rows if r["key"] == "v_min_V") == pytest.approx(90.0, abs=0.06)
     table = {"duties": {"peak": None, "optimal": {"name": "plain", "voltage_basis": "3d" if k else "2d"}}}
     assert any("Battery Voltage" in n["en"] for n in motor_spec.build_notes(table)) is (k is None)
+
+
+# ── Kv: the same stamp rule, Kv = rpm / V so the 3-D Kv is the 2-D one / k (follow-up, coordinator 2026-12-15) ──────────
+
+KV_STAMPED = {"name": "stamped", "rpm": 3000, "result": {"kv_rpm_per_v": 50.0, "end3d_k": 0.9, "kv_is_noload": 1},
+              "summary": {"KV_noload_rpm_per_V_line": 45.0}}
+KV_PLAIN = {"name": "plain", "rpm": 3000, "result": {"kv_rpm_per_v": 45.0, "kv_is_noload": 1}, "summary": {"KV_noload_rpm_per_V_line": 45.0}}
+KV_SUMMARY = {"name": "summary", "rpm": 3000, "summary": {"KV_noload_rpm_per_V_line": 45.0, "end3d": {"k_flux": 0.9}}}
+
+
+def test_kv_helper():
+    assert V.kv(KV_STAMPED, K_NOW)["v"] == 50.0 and V.kv(KV_STAMPED, K_NOW)["v_2d"] == pytest.approx(45.0)   # never divided again
+    assert V.kv(KV_PLAIN, K_NOW)["v"] == pytest.approx(45.0 / K_NOW) and V.kv(KV_PLAIN, K_NOW)["basis"] == "3d"
+    assert V.kv(KV_PLAIN, None) == {"v": 45.0, "v_2d": 45.0, "k": None, "basis": "2d", "source": "result", "noload": True}
+    assert V.kv(KV_SUMMARY, None)["v"] == pytest.approx(50.0) and V.kv(KV_SUMMARY)["noload"] is True
+    assert V.kv({}, K_NOW)["v"] is None
+
+
+@pytest.mark.parametrize("k", [K_NOW, None])
+def test_kv_in_every_reader(k_now, k):
+    from openpyxl import load_workbook
+    from motor_ai_sim import mcp_tools, support_catalog
+    from motor_ai_sim.datasheet import build_datasheet
+    from motor_ai_sim.kv_kt import KT_TIMES_KV
+    from motor_ai_sim.production import motor_spec
+    k_now["k"] = k
+    want = 45.0 / k if k else 45.0
+    ws = load_workbook(io.BytesIO(build_datasheet(die="D", cfg="C", die_doc=DIE_DOC, cfg_doc=_cfg(KV_PLAIN))))["Motor card"]
+    rows = {str(r[0].value): r[1].value for r in ws.iter_rows() if r[0].value}
+    assert float(rows["Motor constant KV (rpm/V)"]) == pytest.approx(want, abs=0.06)
+    t = motor_spec.build_table(die="D", config="C", die_doc=DIE_DOC, cfg_doc=_cfg(KV_PLAIN, {**KV_PLAIN, "name": "rated"}), k_flux=k)
+    kv_row = next(r for s in t["sections"] for r in s["rows"] if r["key"] == "kv_rpm_V")
+    assert kv_row["value"] == pytest.approx(want, abs=0.06)
+    served = {**KV_PLAIN, **({"v_ll_peak": {"v": 1.0, "basis": "3d", "k": k}} if k else {})}
+    text = support_catalog._kv_kt(served)
+    assert ("KV %s rpm/V" % support_catalog._n(want, 1)) in text and ("Kt %s" % support_catalog._n(KT_TIMES_KV / want, 3)) in text
+    assert support_catalog._kv_kt({**KV_STAMPED, "v_ll_peak": {"v": 1.0, "basis": "3d", "k": 0.9}}).startswith("KV 50 rpm/V")

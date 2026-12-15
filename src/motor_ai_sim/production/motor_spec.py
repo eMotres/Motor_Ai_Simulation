@@ -148,13 +148,15 @@ def _duty_meta(d: Mapping[str, Any], cls: Optional[Mapping[str, Any]], sigs: Seq
             "low_steps": steps is None or steps < FINAL_MIN_STEPS}
 
 
-def _duty_rows(d: Mapping[str, Any], mass_kg: Optional[float]) -> List[Dict[str, Any]]:
+def _duty_rows(d: Mapping[str, Any], mass_kg: Optional[float], k_flux: Optional[float] = None) -> List[Dict[str, Any]]:
+    from motor_ai_sim import voltage_3d
     p_w = _power_W(d)
     t = _f(_g(d, "torque_nm", "summary.T_em_avg_Nm"))
     vals = {
         "power_W": p_w, "torque_Nm": t, "speed_rpm": _f(d.get("rpm")),
         "efficiency_pct": _f(_g(d, "result.efficiency_pct")),
-        "v_min_V": _f(_g(d, "result.v_ll_peak_v", "summary.V_line_peak_V")),
+        # the 3-D corrected line peak, corrected once (voltage_3d); 2-D only when no factor is known (said in the notes)
+        "v_min_V": _f(voltage_3d.line_peak(d, k_flux)),
         "i_phase_A": _f(_g(d, "current_arms", "summary.I_phase_rms_A")),
         "power_per_mass_kW_kg": (p_w / 1000.0 / mass_kg) if (p_w and mass_kg) else None,
         "torque_per_mass_Nm_kg": (abs(t) / mass_kg) if (t and mass_kg) else None,
@@ -185,7 +187,8 @@ def _limit_speed(mech_by_duty: Optional[Mapping[str, Any]]) -> Tuple[Any, Option
 
 def build_table(*, die: str, config: str, die_doc: Mapping[str, Any], cfg_doc: Mapping[str, Any],
                 coupled: Optional[Mapping[str, Any]] = None, mech_by_duty: Optional[Mapping[str, Any]] = None,
-                mass_info: Optional[Mapping[str, Any]] = None, build_sigs: Sequence[str] = ()) -> Dict[str, Any]:
+                mass_info: Optional[Mapping[str, Any]] = None, build_sigs: Sequence[str] = (),
+                k_flux: Optional[float] = None) -> Dict[str, Any]:
     """The table as plain JSON.  ``coupled`` = ``{duty: stored coupled record}``; ``mass_info`` = ``{full_kg, active_kg,
     partial}`` of ``modules.motor_mass``; ``build_sigs`` = the configuration's current build stamps."""
     from motor_ai_sim import duty_class as _dcl
@@ -212,7 +215,10 @@ def build_table(*, die: str, config: str, die_doc: Mapping[str, Any], cfg_doc: M
             return {"duty": None, "rows": [_row(k, None) for k in DUTY_KEYS]}
         mass = float(mi["full_kg"]) if (full_ok and active_of(d)) else active_of(d)
         name = str(d.get("name") or "")
-        return {"duty": _duty_meta(d, classes.get(name), build_sigs), "rows": _duty_rows(d, mass)}
+        from motor_ai_sim import voltage_3d
+        meta = _duty_meta(d, classes.get(name), build_sigs)
+        meta["voltage_basis"] = voltage_3d.peak(d, k_flux)["basis"]
+        return {"duty": meta, "rows": _duty_rows(d, mass, k_flux)}
 
     try:
         wp = wire_parallel_from_geo(geo)
@@ -275,6 +281,9 @@ def build_notes(table: Mapping[str, Any]) -> List[Dict[str, str]]:
                     en_name, duty["name"], n if n else "an unknown number of", minimum),
                 "zh": "%s（工况 %s）：每个电气周期 %s 步；最终工况需要 %d 步或以上。" % (
                     zh_name, duty["name"], n if n else "未知", minimum)})
+    if any(((table.get("duties") or {}).get(sec) or {}).get("voltage_basis") == "2d" for sec in ("peak", "optimal")):
+        out.append({"en": "Minimal Battery Voltage: the 2-D value; no 3-D end-effect correction is known for this motor.",
+                    "zh": "最低电池电压：二维计算值；该电机尚无三维端部效应修正。"})
     if table.get("per_mass_basis") == "active":
         out.append({"en": "Power per mass and Torque per mass use the active mass: the full motor mass is not known for this motor.",
                     "zh": "功率质量比和扭矩质量比按有效部件质量计算：该电机的整机质量未知。"})

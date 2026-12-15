@@ -46,8 +46,10 @@ def _table(die: str, config: str, production: dict) -> Dict[str, Any]:
         sigs = cogging.current_build_sigs(die_doc, cfg_doc)
     except Exception:                                           # noqa: BLE001 - no signature: every stamp reads as older
         sigs = ()
+    from motor_ai_sim import voltage_3d
     table = motor_spec.build_table(die=die, config=config, die_doc=die_doc, cfg_doc=cfg_doc, coupled=coupled,
-                                   mech_by_duty=stored, mass_info=mass, build_sigs=sigs)
+                                   mech_by_duty=stored, mass_info=mass, build_sigs=sigs,
+                                   k_flux=voltage_3d.config_k_flux(die_doc, cfg_doc))
     try:
         from motor_ai_sim import motor_designation
         table["designation"] = motor_designation.for_motor(die, config).get("designation") or ""

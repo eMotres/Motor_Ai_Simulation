@@ -243,7 +243,8 @@ const CatalogByDie: React.FC<Props> = ({ dies, thumbs, rated, active, isAdmin, c
     if (key === 'ripple' && v?.ripple_low) return t('byDie.v.rippleLow', { steps: v.ripple_low.steps ?? '—', rows: v.ripple_low.gap_layers ?? '—' });
     if (key === 'volt') {
       return v?.voltage?.kind === 'battery'
-        ? t('byDie.v.battery', { min: v.voltage.min ?? '—', max: v.voltage.max ?? '—', cells: v.voltage.cells ?? '—' }) : t('byDie.v.vllPeak');
+        ? t('byDie.v.battery', { min: v.voltage.min ?? '—', max: v.voltage.max ?? '—', cells: v.voltage.cells ?? '—' })
+        : t(v?.voltage?.basis === '2d' ? 'byDie.v.vllPeak2d' : 'byDie.v.vllPeak');
     }
     if (key === 'cogging') return cells?.(m.die, m.config)?.coggingTip ?? t('byDie.v.cogging');
     if (key === 'power') return t('byDie.v.power', { duty: m.rated?.name ?? '' });

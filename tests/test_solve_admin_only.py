@@ -156,6 +156,7 @@ REVIEWED_NOT_A_SOLVE = {
     "POST /api/family/config/{die}/{cfg}/move": "catalog folder move / rename (worker route), CAD rebuild request (not physics); computes nothing",
     "POST /api/family/config/{die}/{cfg}/rename": "catalog folder move / rename (worker route), CAD rebuild request (not physics); computes nothing",
     "DELETE /api/family/die/{die}": "catalog folder move / rename (worker route), CAD rebuild request (not physics); computes nothing",
+    "PATCH /api/family/config/{die}/{cfg}/built_conductor": "a label of the configuration (round wire of the modelled copper area, built_conductor.py); computes nothing, admin / engineer only",
     "PATCH /api/family/die/{die}": "catalog folder move / rename (worker route), CAD rebuild request (not physics); computes nothing",
     "GET /api/family/die/{die}/part_tree": "catalog folder move / rename (worker route), CAD rebuild request (not physics); computes nothing",
     "GET /api/family/report/progress": "job list / progress / cancel / history of runs that already exist",

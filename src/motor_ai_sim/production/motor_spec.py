@@ -45,6 +45,8 @@ LABELS: Dict[str, Tuple[str, str, str, int]] = {
     "wires_parallel": ("Wire in parallel", "并绕线数", "", 0),
     "wire_height_mm": ("Wire height (mm)", "线高 (mm)", "mm", 3),
     "wire_width_mm": ("Wire width (mm)", "线宽 (mm)", "mm", 3),
+    # a motor BUILT with round wire of the modelled copper area (built_conductor): the bare diameter instead of width and height
+    "wire_diameter_mm": ("Wire diameter, round, bare (mm)", "圆线裸线直径 (mm)", "mm", 3),
     "phase_section_mm2": ("Phase cross section (mm^2)", "相截面积 (mm^2)", "mm^2", 2),
     "ripple_pct": ("Torque Pulsation (Continuous) (%)", "转矩脉动（连续工况）(%)", "%", 1),
     "kv_rpm_V": ("Motor velocity constant KV (rpm/V)", "电机转速常数 KV (rpm/V)", "rpm/V", 1),
@@ -227,6 +229,9 @@ def build_table(*, die: str, config: str, die_doc: Mapping[str, Any], cfg_doc: M
         wp, turns = 1, geo.get("num_wires_per_slot")
     n_par = int(float(wind.get("n_parallel") or 1))
     w, h = _f(geo.get("wire_width")), _f(geo.get("wire_height"))
+    from motor_ai_sim import built_conductor
+    built = built_conductor.read(cfg_doc, geo)
+    built = built if built and built.get("valid") else None
     ref = rated or peak
     from motor_ai_sim import voltage_3d
     # the 3-D corrected KV, corrected once (voltage_3d.kv), like the Minimal Battery Voltage above
@@ -245,8 +250,7 @@ def build_table(*, die: str, config: str, die_doc: Mapping[str, Any], cfg_doc: M
         cooling_row,
         _row("turns", _f(turns)),
         _row("wires_parallel", float(n_par * int(wp))),
-        _row("wire_height_mm", h),
-        _row("wire_width_mm", w),
+        *([_row("wire_diameter_mm", built["diameter_mm"])] if built else [_row("wire_height_mm", h), _row("wire_width_mm", w)]),
         _row("phase_section_mm2", (w * h * n_par * int(wp)) if (w and h) else None),
         _row("ripple_pct", _f(rip.get("value"))),
         _row("kv_rpm_V", kv),
@@ -258,13 +262,16 @@ def build_table(*, die: str, config: str, die_doc: Mapping[str, Any], cfg_doc: M
     ]
     duties = {"peak": block(peak)["duty"], "optimal": block(rated)["duty"]}
     return {"die": die, "config": config, "per_mass_basis": per_mass_basis, "sections": sections, "duties": duties,
-            "motor_label": dict(zip(("en", "zh"), MOTOR_LABEL)), "min_steps": FINAL_MIN_STEPS}
+            "motor_label": dict(zip(("en", "zh"), MOTOR_LABEL)), "min_steps": FINAL_MIN_STEPS,
+            **({"built_note": built_conductor.note(built)} if built else {})}
 
 
 def build_notes(table: Mapping[str, Any]) -> List[Dict[str, str]]:
     """The notes that go under the table (English and Chinese): a missing duty, a duty on an older build, a duty solved below the
     final step count, per-mass figures on the active mass.  Empty when there is nothing to say."""
     out: List[Dict[str, str]] = []
+    if table.get("built_note"):
+        out.append(dict(table["built_note"]))                  # what is built, and what it was computed with (built_conductor)
     for sec in ("peak", "optimal"):
         en_name, zh_name = SECTION_TITLES[sec]
         duty = (table.get("duties") or {}).get(sec)

@@ -127,6 +127,97 @@ def get_motor_spec_xlsx(request: Request, die: str, config: str):
                     headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(motor_spec_xlsx.file_name(table))}"})
 
 
+# ── the motor test sheet (owner 2026-12-15: the specification of every motor carries what the factory tests) ─────────────
+
+def _test_sheet(die: str, config: str, production: dict) -> Dict[str, Any]:
+    """The test sheet of the production's SPECIFICATION configuration, built at request time like the table (nothing stored).
+    404 for a production that is not a motor (a controller, an assembly, the thrust stand)."""
+    from motor_ai_sim import cogging, duty_results, materials
+    from motor_ai_sim.motor_tests import model_source
+    from motor_ai_sim.production import motor_test_sheet
+    from motor_ai_sim.routes import family
+    if models.product_type_of(production) != "motor":
+        raise HTTPException(status_code=404, detail="The motor test sheet applies to motor productions only.")
+    die, config = spec_config.spec_motor(production, die, config)
+    try:
+        die_doc = family._load_yaml(family._die_file(die), "die")
+        cfg_doc = family._load_yaml(family._cfg_file(die, config), "configuration")
+    except HTTPException:
+        raise HTTPException(status_code=404, detail="The catalog motor of this production was not found.")
+    try:
+        stored = duty_results.get(die, config) or {}
+    except Exception:                                           # noqa: BLE001 - no result store: the yaml duties still speak
+        stored = {}
+    try:
+        library = materials._load() or {}
+    except Exception:                                           # noqa: BLE001 - no magnet cards: no Br scaling, said on the sheet
+        library = {}
+    try:
+        end3d = model_source.resolve_end3d(die_doc, cfg_doc)
+    except Exception:                                           # noqa: BLE001 - no passport: EMF / Kv shown missing, never 2-D
+        end3d = None
+    model = model_source.from_docs(die_doc, cfg_doc, stored, library, end3d=end3d)
+    mass = None
+    try:
+        from motor_ai_sim.modules import motor_mass
+        fm = motor_mass.full_mass(die, config, dies_dir=family._die_dir(die).parent)
+        mass = {"full_kg": fm.total_kg, "active_kg": fm.active_kg, "partial": fm.partial}
+    except Exception:                                           # noqa: BLE001 - a mass hiccup leaves the active mass
+        mass = None
+    try:
+        sigs = cogging.current_build_sigs(die_doc, cfg_doc)
+    except Exception:                                           # noqa: BLE001 - no signature: every stamp reads as older
+        sigs = ()
+    table = motor_spec.build_table(die=die, config=config, die_doc=die_doc, cfg_doc=cfg_doc, mech_by_duty=stored, mass_info=mass,
+                                   build_sigs=sigs)
+    rated = (table.get("duties") or {}).get("optimal") or (table.get("duties") or {}).get("peak") or {}
+    rated_doc = next((d for d in (cfg_doc.get("duties") or []) if isinstance(d, dict) and d.get("name") == rated.get("name")), {})
+    try:
+        from motor_ai_sim import motor_designation
+        designation = motor_designation.for_motor(die, config).get("designation") or ""
+    except Exception:                                           # noqa: BLE001
+        designation = ""
+    sheet = motor_test_sheet.build_sheet(die=die, config=config, cfg_doc=cfg_doc, die_doc=die_doc, production=production,
+                                         model=model, build_sigs=sigs, mass_info=mass,
+                                         rated_rpm=rated_doc.get("rpm") if isinstance(rated_doc, dict) else None,
+                                         designation=designation)
+    sheet["revision"] = str((production or {}).get("current_revision") or "1.0")
+    sheet["generated_at"] = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+    return sheet
+
+
+@router.get("/{die}/{config}/motor_test_sheet")
+def get_motor_test_sheet(request: Request, die: str, config: str):
+    _user, production = access.require_member_with_full_view(request, die, config)
+    return _test_sheet(die, config, production)
+
+
+def _sheet_file(request: Request, die: str, config: str, kind: str) -> Response:
+    from motor_ai_sim.production import motor_test_sheet_export as X
+    user, production = access.require_member_with_full_view(request, die, config)
+    sheet = _test_sheet(die, config, production)
+    if kind == "pdf":
+        try:
+            data, media, name = X.build_pdf(sheet), X.PDF_MEDIA_TYPE, X.file_name(sheet, "pdf")
+        except Exception as exc:                                # noqa: BLE001 - no font / ReportLab: the Excel file still works
+            raise HTTPException(status_code=503, detail="The PDF of the test sheet cannot be made here: %s" % exc)
+    else:
+        data, media, name = X.build_workbook(sheet), X.XLSX_MEDIA_TYPE, X.file_name(sheet, "xlsx")
+    store.append_audit(die, config, models.audit_entry(
+        str(user.get("email") or "").strip().lower(), "download", "motor_test_sheet_" + kind, "motor_test_sheet", {}))
+    return Response(content=data, media_type=media, headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}"})
+
+
+@router.get("/{die}/{config}/motor_test_sheet.xlsx")
+def get_motor_test_sheet_xlsx(request: Request, die: str, config: str):
+    return _sheet_file(request, die, config, "xlsx")
+
+
+@router.get("/{die}/{config}/motor_test_sheet.pdf")
+def get_motor_test_sheet_pdf(request: Request, die: str, config: str):
+    return _sheet_file(request, die, config, "pdf")
+
+
 # ── which configuration the specification shows (spec_config; admin only to set) ─────────────────────────────────────────────
 
 @router.get("/{die}/{config}/spec_config")

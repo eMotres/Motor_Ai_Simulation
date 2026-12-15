@@ -168,6 +168,15 @@ def generate(die: str, config: str, *, include_internal: bool = True) -> dict:
             (PS.strip_number(title[0]), PS.strip_number(title[1])), req, "tests" if tests else "section", "factory",
             "section %s%s" % (s.get("id"), " / step %s" % step_no if step_no else ""), source_kind="section")
 
+    if models.product_type_of(production) == "motor":
+        # the motor test sheet of the specification (owner 2026-12-15): one item, so the factory's test record is tracked
+        # here and not in a second list; its text is fixed, so a status set once stays (revision_hash)
+        add("sheet:motor_tests", "tests", ("Motor test sheet (Specification tab)", "整机测试表（规格页）"),
+            ("Every motor tested as the motor test sheet says; the filled sheet, the oscilloscope pictures of the back-EMF "
+             "and the photos returned to MOTRES",
+             "每台电机按整机测试表测试；填写好的表格、反电动势示波器截图和照片发回 MOTRES"),
+            "tests", "factory", "specification / motor test sheet", source_kind="sheet")
+
     for p in parts:
         if p.get("kind") == "assembly":
             continue

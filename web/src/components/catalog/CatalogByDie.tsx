@@ -149,7 +149,7 @@ const small = { fontSize: 11.5, color: 'var(--text-3)' };
 
 const CatalogByDie: React.FC<Props> = ({ dies, thumbs, rated, active, isAdmin, canWrite, standardUser, busy, actions, overview: given,
   cells: cellsOf, dieExtras, nameTip, jobs: givenJobs, takes: givenTakes, highlighted, allDies }) => {
-  const { t } = useTranslation(['motors', 'common', 'development']);
+  const { t, i18n } = useTranslation(['motors', 'common', 'development']);
   // per render: does this row's die block mix two shaft-power conventions (filled by sortBlock, read by cell)
   const convMixed = new Map<MotorRow, boolean>();
   const [overview, setOverview] = useState<ByDieOverview | null>(given ?? null);
@@ -309,7 +309,8 @@ const CatalogByDie: React.FC<Props> = ({ dies, thumbs, rated, active, isAdmin, c
     const loaded = active?.die === m.die && active?.config === m.config;
     const nameTipBase = !m.named ? (isAdmin ? t('byDie.noNameTip') : '')
       : !m.complete ? t('byDie.incompleteTip', { missing: m.unknown.join(', ') }) : '';   // a named motor: no old name anywhere
-    const tipText = [nameTipBase, nameTip?.(m.die, m.config) ?? ''].filter(Boolean).join(' · ');
+    const builtTip = m.builtNote ? (i18n.language?.startsWith('zh') ? m.builtNote.zh : m.builtNote.en) : '';
+    const tipText = [nameTipBase, builtTip, nameTip?.(m.die, m.config) ?? ''].filter(Boolean).join(' · ');
     const extra = cells?.(m.die, m.config);
     const projects = m.projects.map((p) => p.title).join(', ');
     const canLoad = !busy && !!r;                          // a motor with no stored duty loads too (geometry, winding, materials; no operating point)

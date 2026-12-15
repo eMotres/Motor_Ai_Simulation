@@ -7857,6 +7857,55 @@ def patch_config_coil(die: str, cfg: str, req: CoilPatch, _w: dict = Depends(req
     return set_config_coil(die, cfg, {k: getattr(req, k) for k in sent}, source="form")
 
 
+class BuiltConductorPatch(BaseModel):
+    # shape "round" + the bare diameter in mm; shape null clears the marker.  Any: the checker says what is wrong in words.
+    shape: Optional[Any] = None
+    diameter_mm: Optional[Any] = None
+    reason: Optional[str] = None
+
+
+@router.patch("/config/{die}/{cfg}/built_conductor")
+def patch_config_built_conductor(die: str, cfg: str, req: BuiltConductorPatch, _w: dict = Depends(require_catalog_write)):
+    """Mark the configuration as BUILT with round wire of the modelled copper area (owner 2026-12-15, ``built_conductor``): a label for
+    the designation, the production specification, the test sheet and the catalog; the model, every result and every signature stay as
+    they are.  Refused (422, in words) unless the modelled conductor is rectangular and the round wire's area matches it within 1 %.
+    ``shape: null`` clears it.  Every change is a history row in the block (who, when, old -> new, reason) and a log line."""
+    from motor_ai_sim import built_conductor as _bc
+    die, cfg = _check_name(die, "die"), _check_name(cfg, "configuration")
+    user = _w.get("user") if isinstance(_w.get("user"), dict) else {}
+    if not (_w.get("is_admin") or str(user.get("role") or "").lower() in ("admin", "engineer")):
+        raise HTTPException(403, detail="The built conductor is set by an admin or an engineer.")
+    _require_die_write(die, _w, cfg)
+    d = _load_yaml(_die_file(die), "die")
+    cfile = _cfg_file(die, cfg)
+    c = _load_yaml(cfile, "configuration")
+    geo = dict(d.get("geometry") or {})
+    geo.update({k: v for k, v in (c.get("geometry_overrides") or {}).items() if v is not None})
+    old = c.get(_bc.KEY) if isinstance(c.get(_bc.KEY), dict) else None
+    if req.shape is None:
+        new = None
+    else:
+        try:
+            new = _bc.check(req.shape, req.diameter_mm, geo)
+        except ValueError as exc:
+            raise HTTPException(422, detail={"error": "built conductor refused", "reason": str(exc)})
+    old_v = {k: old.get(k) for k in ("shape", "diameter_mm")} if old else None
+    if old_v == new:
+        return {"ok": True, "changed": False, _bc.KEY: old_v}
+    who = str(user.get("email") or user.get("uid") or "")
+    row = {"at": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"), "by": who, "old": old_v, "new": new,
+           "reason": (req.reason or "").strip()[:300] or None}
+    history = list((old or {}).get("history") or []) + [row]
+    if new is None:
+        # cleared: the history stays with the configuration so the change is still visible
+        c[_bc.KEY] = {"shape": None, "history": history}
+    else:
+        c[_bc.KEY] = {**new, "set_by": who, "set_at": row["at"], "history": history}
+    _save_yaml(cfile, c)
+    log.info("family: built conductor of '%s/%s' by %s: %s -> %s", die, cfg, who, old_v, new)
+    return {"ok": True, "changed": True, _bc.KEY: new, "history": history}
+
+
 class MotorKeysPatch(BaseModel):
     # {key: value | null} over MOTOR_GEO_KEYS; null (or the die's own value) clears the override
     keys: Dict[str, Optional[Any]]

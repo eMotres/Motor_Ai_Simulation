@@ -52,7 +52,7 @@ def _table(die: str, config: str, production: dict) -> Dict[str, Any]:
                                    k_flux=voltage_3d.config_k_flux(die_doc, cfg_doc))
     try:
         from motor_ai_sim import motor_designation
-        table["designation"] = motor_designation.for_motor(die, config).get("designation") or ""
+        table["designation"] = motor_designation.display_designation(motor_designation.for_motor(die, config))
     except Exception:                                           # noqa: BLE001
         table["designation"] = ""
     table["notes"] = motor_spec.build_notes(table)
@@ -176,13 +176,17 @@ def _test_sheet(die: str, config: str, production: dict) -> Dict[str, Any]:
     rated_doc = next((d for d in (cfg_doc.get("duties") or []) if isinstance(d, dict) and d.get("name") == rated.get("name")), {})
     try:
         from motor_ai_sim import motor_designation
-        designation = motor_designation.for_motor(die, config).get("designation") or ""
+        d_out = motor_designation.for_motor(die, config)
+        designation = motor_designation.display_designation(d_out)
+        built_note = (d_out.get("built") or {}).get("note")
     except Exception:                                           # noqa: BLE001
-        designation = ""
+        designation, built_note = "", None
     sheet = motor_test_sheet.build_sheet(die=die, config=config, cfg_doc=cfg_doc, die_doc=die_doc, production=production,
                                          model=model, build_sigs=sigs, mass_info=mass,
                                          rated_rpm=rated_doc.get("rpm") if isinstance(rated_doc, dict) else None,
                                          designation=designation, settings=settings)
+    if built_note:                                              # built with round wire of the modelled area (built_conductor)
+        sheet["winding_lines"] = [built_note] + list(sheet.get("winding_lines") or [])
     sheet["revision"] = str((production or {}).get("current_revision") or "1.0")
     sheet["generated_at"] = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
     return sheet

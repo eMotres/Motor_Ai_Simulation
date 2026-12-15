@@ -4,7 +4,7 @@ import { xhrPost, type XhrUploadOptions } from '../../lib/uploadXhr';
 import { errorInfo, productionDocumentsZipPath, supersededPrompt, productionProcessDocumentFilename, productionProcessDocumentPath, productionZipFilename, safeFileName, unwrapList } from './helpers';
 import type {
   AssemblyProcessView, AssemblyStep, AssemblyTree, Bilingual, BomImportPlan, BomRow, CostRow, CostsData, CertStatus, DocumentRec, ExtraCost, Member, MemberRole, Part, PartFiles, ProcessSection, Production, Proposal, Revision, RevisionPreview, SupersedePair,
-  ProductionAccess, CategoriesData, NestingSettings, OrderDetail, OrderSummary, SupplierForm, SupplierRec, InvoiceEdit, InvoiceAssistReport, InvoiceUndoResult, InvoiceProposal, InvoiceProposalSummary, Thread, TranslationRef, Lang, ProcurementData, ProcurementLine, ScheduleData, ScheduleBaseline, TimelineData, ApplyToBom, PriceSuggestion, OrderSendPreview, OrderSendRecord, ScopePreview } from './types';
+  ProductionAccess, CategoriesData, NestingSettings, OrderDetail, OrderSummary, SupplierForm, SupplierRec, InvoiceEdit, InvoiceAssistReport, InvoiceUndoResult, InvoiceProposal, InvoiceProposalSummary, Thread, TranslationRef, Lang, ProcurementData, ProcurementLine, ScheduleData, ScheduleBaseline, TimelineData, ApplyToBom, PriceSuggestion, OrderSendPreview, OrderSendRecord, OrderLineFiles, ScopePreview } from './types';
 
 const API = (import.meta.env.VITE_API_URL ?? 'http://localhost:8001') as string;
 
@@ -378,6 +378,9 @@ export const productionApi = {
   discardOrder: (die: string, config: string, id: string) => call<{ order: OrderSummary }>('POST', `${base(die, config)}/orders/${enc(id)}/discard`, {}),
   downloadOrderXlsx: (die: string, config: string, id: string) => saveBlob(`${base(die, config)}/orders/${enc(id)}/order.xlsx`, `order_${id.slice(-8)}.xlsx`),
   downloadOrderZip: (die: string, config: string, id: string) => saveBlob(`${base(die, config)}/orders/${enc(id)}/package.zip`, `order_${id.slice(-8)}_package.zip`),
+  orderLine: (die: string, config: string, id: string, partId: string) => call<OrderLineFiles>('GET', `${base(die, config)}/orders/${enc(id)}/lines/${enc(partId)}`),
+  downloadOrderLineZip: (die: string, config: string, id: string, partId: string, name: string) =>
+    saveBlob(`${base(die, config)}/orders/${enc(id)}/lines/${enc(partId)}/package.zip`, name),
 
   threads: async (die: string, config: string) => unwrapList<Thread>(await call('GET', `${base(die, config)}/threads`), 'threads'),
   /** The caller has seen the thread up to message `upTo` (the server never moves the mark back). */

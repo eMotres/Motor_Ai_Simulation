@@ -17,6 +17,7 @@ import HelpTip from '../../../components/common/HelpTip';
 import { todayLocal } from '../../../lib/today';
 import NestingPreview from './NestingPreview';
 import OrderSendDialog from './OrderSendDialog';
+import OrderLineView from './OrderLineView';
 import OrderAddPicker, { type AddData } from './OrderAddPicker';
 import { initEdit, isDirty, missingParts, payload, removePart, saveProblem, summarise, totalOf, undoRemove, type EditState } from '../orderEdit';
 import { productionApi } from '../api';
@@ -32,6 +33,9 @@ const OrdersPanel: React.FC<{ ctx: ProdCtx; openId: string | null; onOpen: (id: 
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const lang: 'en' | 'zh' = ctx.uiLang === 'zh' ? 'zh' : 'en';
+  // one line of the open order on its own (owner 2026-12-15): its drawing and STEP; closed when another order opens
+  const [lineSel, setLineSel] = useState<string | null>(null);
+  useEffect(() => { setLineSel(null); }, [openId]);
   const fail = (e: unknown) => setErr(t('failed', { reason: e instanceof Error ? e.message : String(e) }));
   const loadList = useCallback(() => productionApi.orders(ctx.die, ctx.config).then(setList).catch(fail), [ctx.die, ctx.config]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { void loadList(); }, [loadList]);
@@ -82,11 +86,16 @@ const OrdersPanel: React.FC<{ ctx: ProdCtx; openId: string | null; onOpen: (id: 
       </Box>
     );
   }
-  return <OrderView ctx={ctx} order={detail} lang={lang} busy={busy} err={err} run={run} onBack={() => onOpen(null)} onShowInBom={onShowInBom} onDirty={onDirty} />;
+  if (lineSel && detail && detail.id === openId) {
+    return <OrderLineView ctx={ctx} orderId={detail.id} orderNumber={detail.number} partId={lineSel} lang={lang} onBack={() => setLineSel(null)} />;
+  }
+  return <OrderView ctx={ctx} order={detail} lang={lang} busy={busy} err={err} run={run} onBack={() => onOpen(null)} onShowInBom={onShowInBom} onDirty={onDirty} onOpenLine={setLineSel} />;
 };
 
 const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' | 'zh'; busy: boolean; err: string | null;
-  run: (fn: () => Promise<unknown>, back?: boolean) => Promise<unknown>; onBack: () => void; onShowInBom: (ids: string[]) => void; onDirty?: (dirty: boolean) => void }> = ({ ctx, order, lang, busy, err, run, onBack, onShowInBom, onDirty }) => {
+  run: (fn: () => Promise<unknown>, back?: boolean) => Promise<unknown>; onBack: () => void; onShowInBom: (ids: string[]) => void; onDirty?: (dirty: boolean) => void;
+  /** opens one line on its own (its drawing and STEP) */
+  onOpenLine?: (partId: string) => void }> = ({ ctx, order, lang, busy, err, run, onBack, onShowInBom, onDirty, onOpenLine }) => {
   const { t } = useTranslation('production');
   const [suppliers, setSuppliers] = useState<SupplierRec[]>([]);
   const [edit, setEdit] = useState<EditState>({ motors: '', supplier: 'none', spares: {}, totals: {}, added: [], removed: [] });   // the working copy of the draft's positions (orderEdit.ts)
@@ -223,7 +232,10 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
             {order.lines.map((l) => { const gone = edit.removed.includes(l.part_id); return (
               <TableRow key={l.part_id} data-testid="order-line" data-removed={gone ? 'true' : undefined} sx={gone ? { opacity: 0.55, '& td:not(:last-child)': { textDecoration: 'line-through' } } : undefined}>
                 <TableCell>{l.position}</TableCell>
-                <TableCell>{nameOf(l)}</TableCell>
+                <TableCell>{onOpenLine && !draftEdit && !gone
+                  ? <Tooltip title={t('orders.openLineTip')}><Button size="small" data-testid="order-line-open" onClick={() => onOpenLine(l.part_id)}
+                      sx={{ textTransform: 'none', p: 0, minWidth: 0, fontSize: 12.5, justifyContent: 'flex-start', textAlign: 'left' }}>{nameOf(l)}</Button></Tooltip>
+                  : nameOf(l)}</TableCell>
                 <TableCell>{l.qty_per_motor}</TableCell>
                 <TableCell>{draftEdit ? motors : l.motors}</TableCell>
                 <TableCell>{draftEdit ? <TextField size="small" value={edit.spares[l.part_id] ?? ''} disabled={gone} onChange={(e) => setEdit({ ...edit, spares: { ...edit.spares, [l.part_id]: e.target.value } })} sx={{ width: 70 }} inputProps={{ 'aria-label': t('orders.spares') }} /> : l.spares}</TableCell>

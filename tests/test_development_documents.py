@@ -271,3 +271,37 @@ def test_a_visible_document_still_changes_for_the_editor_and_the_reply_does_not_
     d = client.delete(url, headers=hdr("t-owner"))
     assert d.status_code == 200 and d.json()["archived"] is True and OWNER not in d.text
     assert client.patch(url, headers=hdr("t-owner"), json={"archived": False}).status_code == 404       # restore: staff only (2026-11-24)
+
+
+def test_calculations_folder_is_accepted(client):
+    r = upload(client, name="G2-L65-17t mechanics.pdf", folder="calculations")
+    assert r.status_code == 200 and r.json()["folder"] == "calculations"
+    assert "calculations" in client.get("/api/projects/ciano/documents", headers=hdr("t-owner")).json()["folders"]
+
+
+def test_replaces_archives_the_old_revision_in_one_call(client, tmp_path):
+    old = upload(client, name="G2 mechanics.pdf", folder="calculations", revision="r1").json()
+    new = upload(client, name="G2 mechanics.pdf", revision="r2", replaces=old["id"], data=b"second")
+    assert new.status_code == 200, new.text
+    row = new.json()
+    assert row["folder"] == "calculations" and row["revision"] == "r2" and row["id"] != old["id"]
+    listed = client.get("/api/projects/ciano/documents", headers=hdr("t-owner")).json()["documents"]
+    assert [d["id"] for d in listed] == [row["id"]]
+    staff = client.get("/api/projects/ciano/documents?archived=true", headers=hdr("t-admin")).json()["documents"]
+    assert {d["id"]: d["archived"] for d in staff}[old["id"]] is True
+    actions = audit_actions(tmp_path)
+    assert actions.count("document.archive") == 1 and actions.count("document.upload") == 2
+
+
+def test_replaces_refuses_unknown_archived_and_customer(client):
+    old = upload(client, name="a.pdf", folder="calculations").json()
+    assert upload(client, name="b.pdf", replaces="doc-nope").status_code == 404
+    assert upload(client, who="t-customer", name="b.pdf", replaces=old["id"]).status_code == 403
+    assert upload(client, name="b.pdf", replaces=old["id"]).status_code == 200
+    assert upload(client, name="c.pdf", replaces=old["id"]).status_code == 404       # already archived: not current
+
+
+def test_replacement_keeps_the_old_restrictions(client):
+    old = upload(client, who="t-admin", name="a.pdf", folder="calculations", internal="true").json()
+    new = upload(client, who="t-admin", name="a.pdf", replaces=old["id"]).json()
+    assert new["internal"] is True and new["folder"] == "calculations"

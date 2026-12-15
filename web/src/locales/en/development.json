@@ -393,7 +393,8 @@
       "fabrication": "Fabrication",
       "bom": "BOM",
       "3d": "3-D models",
-      "docs": "Drawings & docs"
+      "docs": "Drawings & docs",
+      "calculations": "Calculations"
     }
   },
   "tabs": {

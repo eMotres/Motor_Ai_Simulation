@@ -1360,7 +1360,7 @@ def validation_errors_for_mission(draft: dict) -> list[dict]:
 
 
 # ── project documents (production package: KiCad, fabrication, BOM, 3-D, drawings) ──────────────────────────────────
-DOCUMENT_FOLDERS = ("kicad", "fabrication", "bom", "3d", "docs")
+DOCUMENT_FOLDERS = ("kicad", "fabrication", "bom", "3d", "docs", "calculations")
 DOCUMENT_MAX_BYTES = 200 * 1024 * 1024
 _FABRICATION_HINT = re.compile(r"gerber|drill|excellon|pos|pick[-_ ]?and[-_ ]?place|placement|centroid|fabrication|fab|cpl|nc", re.I)
 _DOCUMENT_EXT_FOLDER = {

@@ -81,11 +81,12 @@ export const developmentApi = {
   /** Documents of a project (production package files): KiCad, fabrication, BOM, 3-D models, drawings. */
   documents: (id: string, archived = false) => call<ProjectDocumentList>('GET', `${p(id)}/documents${archived ? '?archived=true' : ''}`),
   /** With `progress` the file goes through XMLHttpRequest (bytes sent are reported, the request can be aborted); same errors as `call`. */
-  uploadDocument: async (id: string, file: File, o: { folder?: string; revision?: string; internal?: boolean; priceRestricted?: boolean } = {}, progress?: XhrUploadOptions) => {
+  uploadDocument: async (id: string, file: File, o: { folder?: string; revision?: string; internal?: boolean; priceRestricted?: boolean; replaces?: string } = {}, progress?: XhrUploadOptions) => {
     const form = new FormData();
     form.append('file', file, file.name);
     if (o.folder) form.append('folder', o.folder);
     if (o.revision) form.append('revision', o.revision);
+    if (o.replaces) form.append('replaces', o.replaces);
     if (o.internal) form.append('internal', 'true');
     if (o.priceRestricted) form.append('price_restricted', 'true');
     if (!progress) return call<ProjectDocument>('POST', `${p(id)}/documents`, form);

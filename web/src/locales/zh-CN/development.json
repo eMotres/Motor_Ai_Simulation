@@ -393,7 +393,8 @@
       "fabrication": "生产文件",
       "bom": "物料清单",
       "3d": "三维模型",
-      "docs": "图纸与文档"
+      "docs": "图纸与文档",
+      "calculations": "计算"
     }
   },
   "tabs": {

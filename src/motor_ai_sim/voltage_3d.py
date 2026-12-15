@@ -1,5 +1,5 @@
 """THE line-to-line peak voltage a reader is shown: the 3-D corrected one, corrected exactly once (owner 2026-12-15, relayed by
-the Flowtric session: «сделай все с поправками в 3d»; TASK_voltage_3d_everywhere.md).
+a project session: «сделай все с поправками в 3d»; TASK_voltage_3d_everywhere.md).
 
 A stored duty carries the line peak in two places with two possible meanings:
 

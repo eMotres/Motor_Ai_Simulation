@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
 
 from motor_ai_sim import auth
-from motor_ai_sim.production import access, models, motor_spec, motor_spec_xlsx, spec_config, store
+from motor_ai_sim.production import access, internal_text, models, motor_spec, motor_spec_xlsx, spec_config, store
 
 router = APIRouter(prefix="/api/production", tags=["production"])
 
@@ -82,7 +82,8 @@ def _catalog_motor(die: str, config: str):
 
 @router.get("/{die}/{config}/motor_view")
 def get_motor_view(request: Request, die: str, config: str, response: Response):
-    """What is STORED for the production's motor, in the shape the Configure page reads (``/api/motor-view``), read only."""
+    """What is STORED for the production's motor, in the shape the Configure page reads (``/api/motor-view``), read only.  The factory gets
+    it without our internal notes (``internal_text``)."""
     _user, production = access.require_member_with_full_view(request, die, config)
     from motor_ai_sim.development import motors
     response.headers["Cache-Control"] = "no-store"
@@ -92,7 +93,7 @@ def get_motor_view(request: Request, die: str, config: str, response: Response):
     spec = spec_config.spec_block(sdie, config, scfg)
     if spec is not None and isinstance(view, dict):
         view["spec"] = spec
-    return view
+    return internal_text.for_factory(_user, production, view)
 
 
 @router.get("/{die}/{config}/motor_view/{duty}/field/{kind}")
@@ -107,7 +108,7 @@ def get_motor_view_field(request: Request, die: str, config: str, duty: str, kin
     payload = motor_view.field_payload(sdie, scfg, duty, kind)
     if payload is None:
         raise HTTPException(status_code=404, detail="Not computed")
-    return motor_view.with_build_verdict(payload, sdie, doc, duty)
+    return internal_text.for_factory(_user, production, motor_view.with_build_verdict(payload, sdie, doc, duty))
 
 
 @router.get("/{die}/{config}/motor_spec")

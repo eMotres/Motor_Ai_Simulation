@@ -284,7 +284,7 @@
     "extraName": "Name",
     "amount": "Amount / motor",
     "formula": "Price = Cost / (1 - Margin %)",
-    "missingWarning": "{count} BOM item(s) have missing prices; subtotal is incomplete.",
+    "incomplete": "(incomplete)",
     "save": "Save costs"
   },
   "process": {

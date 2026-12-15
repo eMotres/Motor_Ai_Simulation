@@ -79,7 +79,7 @@ def _payload(die: str, config: str, *, can: Dict[str, bool], documents: Optional
                 "motor_mass": comparison.motor_mass(doc, {}),
                 **({"documents": documents} if documents is not None else {})}
     model = model_source.collect(model_die or die, config)
-    return {"die": die, "config": config, "settings": doc.get("settings") or {}, "can": can,
+    out = {"die": die, "config": config, "settings": doc.get("settings") or {}, "can": can,
             "tests": tests, "compare": comparison.compare_all(doc, model),
             "motor_mass": comparison.motor_mass(doc, model),
             "model": {"available": bool(model.get("available")), "duties": len(model.get("duties") or []),
@@ -87,6 +87,12 @@ def _payload(die: str, config: str, *, can: Dict[str, bool], documents: Optional
                       "magnet": (model.get("magnet") or {}).get("card"),
                       "has_bearings": bool(model.get("has_bearings")), "end3d": model.get("end3d")},
             "tips": TIPS, **({"documents": documents} if documents is not None else {})}
+    if not internal:
+        # the factory: no text copied from the passport or a stored duty into the comparison or the model block (production.internal_text)
+        from motor_ai_sim.production import internal_text
+        out["compare"] = internal_text.strip(out["compare"], keys=internal_text.PASSPORT_KEYS)[0]
+        out["model"] = internal_text.strip(out["model"], keys=internal_text.PASSPORT_KEYS)[0]
+    return out
 
 
 async def _body(request: Request) -> Any:

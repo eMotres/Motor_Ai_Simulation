@@ -126,6 +126,14 @@ async def admin_set_members(request: Request, die: str, config: str, admin_user:
         raise HTTPException(status_code=404, detail="Production not found")
     body = await request.json()
     incoming = body.get("members") if isinstance(body, dict) else []
+    # "Parts he sees": an unknown category id is REFUSED, never dropped (dropping one would widen or empty a scope silently)
+    for m in incoming if isinstance(incoming, list) else []:
+        raw = m.get("categories") if isinstance(m, dict) else None
+        if raw is not None and (not isinstance(raw, list) or any(part_categories.normalize(str(c).strip().lower()) is None for c in raw)):
+            raise HTTPException(status_code=422, detail="categories of %s: a list of %s ([] = no part), or null to remove the limit"
+                                % (m.get("email"), ", ".join(part_categories.known_ids())))
+        if raw is not None and str(m.get("role") or "oem") != "oem":
+            raise HTTPException(status_code=422, detail="Only a factory (oem) member is limited to part categories.")
 
     def put(d):
         # a row that does not mention ``rights`` keeps the rights it has (an older client that sends only email + role must not strip them silently)

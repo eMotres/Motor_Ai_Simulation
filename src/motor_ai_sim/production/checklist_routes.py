@@ -38,8 +38,22 @@ def _scoped(data: dict, user: dict, production: dict, die: str, config: str) -> 
     sc = scope.for_request(user, production, die, config)
     if sc is None:
         return data
-    items = [it for it in data.get("items") or [] if str(it.get("key") or "").startswith("part:") and sc.has_part(str(it["key"])[5:])]
+    items = [_item_view(it, sc, production, die, config, _email(user))
+             for it in data.get("items") or [] if str(it.get("key") or "").startswith("part:") and sc.has_part(str(it["key"])[5:])]
     return {k: v for k, v in data.items() if k != "spec"} | {"items": items, "stats": checklist.stats(items)}
+
+
+def _item_view(item: dict, sc, production: dict, die: str, config: str, me: str) -> dict:
+    """One checklist item for a scoped supplier: its evidence only when the evidence document is his (else none, note included), and
+    other people as role labels (scope.people)."""
+    out = dict(item)
+    ev = out.get("evidence") if isinstance(out.get("evidence"), dict) else None
+    if ev is not None:
+        docs = {str(d.get("id")): d for d in (store.load_file(die, config, "documents.json") or {}).get("documents") or [] if isinstance(d, dict)}
+        d = docs.get(str(ev.get("doc_id") or ""))
+        if not (d is not None and sc.doc_visible(d)):
+            out["evidence"] = None
+    return scope.people(out, production, me)
 
 
 def _can_write(user: dict, production: dict) -> bool:
@@ -85,7 +99,8 @@ async def put_checklist_status(request: Request, die: str, config: str):
     store.append_audit(die, config, models.audit_entry(
         _email(user), "update", "checklist", update["key"],
         {"from": done["before"], "to": update["status"], "evidence": update["evidence"] if update["has_evidence"] else None}))
-    return done["item"]
+    sc = scope.for_request(user, production, die, config)
+    return done["item"] if sc is None else _item_view(done["item"], sc, production, die, config, _email(user))
 
 
 @router.get("/{die}/{config}/checklist.xlsx")

@@ -18,6 +18,7 @@ ONE place decides, deny by default:
 Pure reads of the production's stored files; nothing is cached, so a category change of a part moves it in or out at once."""
 from __future__ import annotations
 
+import re
 from typing import Any, Dict, FrozenSet, Iterable, List, Optional, Set
 
 from fastapi import HTTPException
@@ -120,15 +121,32 @@ def gate(request: Any, user: Optional[dict], production: Optional[dict]) -> None
         raise not_found()
 
 
+#: the keys of a part a scoped supplier reads (an explicit projection: a new part field stays ours until it is listed here)
+PART_KEYS = ("id", "name", "kind", "qty_per_motor", "material", "spec", "material_i18n", "spec_i18n", "description", "revision", "category",
+             "coating", "thickness_mm", "magnetisation", "number", "part_number")
+_EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[A-Za-z]{2,}")
+#: what a scoped supplier reads instead of another person's address (owner 2026-12-15: he does not learn who else is in the production)
+LABEL_STAFF, LABEL_FACTORY, LABEL_SUPPLIER = "MOTRES engineer", "Factory", "Supplier"
+NEUTRAL_SUMMARY = {"en": "Changes to your parts", "zh": "您的零件有变更"}
+
+
 class Scope:
-    """What a scoped member reaches in ONE production, read from its stored files at construction."""
+    """What a scoped member reaches in ONE production, read from its stored files at construction.
+
+    Parts: those whose stored category is in his scope, never an assembly row.  Files (``file_ids``): a file is his only when EVERY place
+    that links it - a part's drawing / STEP, a document row, a thread attachment, a revision line - belongs to one of his parts, and no
+    document row marks it internal; a file also linked to a hidden part, to an assembly step, to the General thread or to nothing is not
+    his, unless an editor shared that document with his category (``for_categories``).  Such files are listed for the admin preview
+    (``shared_hidden``)."""
 
     def __init__(self, die: str, config: str, cats: FrozenSet[str]):
         self.die, self.config, self.categories = die, config, frozenset(cats)
-        self.parts: List[dict] = [p for p in (store.load_file(die, config, "parts.json").get("parts") or [])
-                                  if isinstance(p, dict) and C.normalize(p.get("category")) in self.categories]
+        self.all_parts: List[dict] = [p for p in (store.load_file(die, config, "parts.json").get("parts") or []) if isinstance(p, dict)]
+        self.parts: List[dict] = [p for p in self.all_parts
+                                  if p.get("kind") != "assembly" and C.normalize(p.get("category")) in self.categories]
         self.part_ids: Set[str] = {str(p.get("id")) for p in self.parts if p.get("id")}
         self._file_ids: Optional[Set[str]] = None
+        self._shared_hidden: Set[str] = set()
         self._thread_ids: Optional[Set[str]] = None
 
     def has_part(self, part_id: Any) -> bool:
@@ -144,43 +162,65 @@ class Scope:
     def has_thread(self, thread_id: Any) -> bool:
         return str(thread_id or "") in self.thread_ids
 
+    def _granted(self, d: dict) -> bool:
+        marked = d.get("for_categories")
+        return isinstance(marked, list) and bool(self.categories & {str(x) for x in marked})
+
     @property
     def file_ids(self) -> Set[str]:
-        """Every file he may download: his parts' linked drawings / STEP, the non-internal documents of his parts, the documents an editor
-        marked for one of his categories (``for_categories``), the attachments of his parts' threads and the files of his parts' revision lines."""
         if self._file_ids is None:
-            ids: Set[str] = set()
-            for p in self.parts:
+            owners: Dict[str, Set[str]] = {}
+
+            def own(fid: Any, owner: Any) -> None:
+                if fid:
+                    owners.setdefault(str(fid), set()).add(str(owner) if owner else "_none")
+            for p in self.all_parts:
+                owner = p.get("id") if p.get("kind") != "assembly" else "_assembly:%s" % p.get("id")
                 for f in p.get("drawing_files") or []:
-                    if isinstance(f, dict) and f.get("file_id"):
-                        ids.add(str(f["file_id"]))
-                step = p.get("optional_step")
-                if isinstance(step, dict) and step.get("file_id"):
-                    ids.add(str(step["file_id"]))
-            for d in (store.load_file(self.die, self.config, "documents.json") or {}).get("documents") or []:
-                if isinstance(d, dict) and d.get("file_id") and not d.get("internal") and self.doc_visible(d):
-                    ids.add(str(d["file_id"]))
+                    if isinstance(f, dict):
+                        own(f.get("file_id"), owner)
+                if isinstance(p.get("optional_step"), dict):
+                    own(p["optional_step"].get("file_id"), owner)
+            docs = [d for d in (store.load_file(self.die, self.config, "documents.json") or {}).get("documents") or [] if isinstance(d, dict)]
+            internal, granted = set(), set()
+            for d in docs:
+                own(d.get("file_id"), "_step" if d.get("step_id") else d.get("part_id"))
+                if d.get("internal"):
+                    internal.add(str(d.get("file_id")))
+                elif self._granted(d):
+                    granted.add(str(d.get("file_id")))
             for t in (store.load_file(self.die, self.config, "threads.json") or {}).get("threads") or []:
-                if isinstance(t, dict) and self.has_part(t.get("part_id")):
-                    for m in t.get("messages") or []:
-                        for a in (m.get("attachments") or []) if isinstance(m, dict) else []:
-                            if isinstance(a, dict) and a.get("file_id"):
-                                ids.add(str(a["file_id"]))
+                for m in (t.get("messages") or []) if isinstance(t, dict) else []:
+                    for a in (m.get("attachments") or []) if isinstance(m, dict) else []:
+                        if isinstance(a, dict):
+                            own(a.get("file_id"), t.get("part_id") or "_general")
             for rev in (store.load_file(self.die, self.config, "revisions.json") or {}).get("revisions") or []:
                 files = rev.get("files") if isinstance(rev, dict) and isinstance(rev.get("files"), dict) else {}
                 for key in ("new", "superseded"):
                     for f in files.get(key) or []:
-                        if isinstance(f, dict) and f.get("file_id") and self.has_part(f.get("part_id")):
-                            ids.add(str(f["file_id"]))
-            self._file_ids = ids
+                        if isinstance(f, dict):
+                            own(f.get("file_id"), f.get("part_id"))
+            mine: Set[str] = set()
+            for fid, who in owners.items():
+                if fid in internal:
+                    continue
+                if who <= self.part_ids or fid in granted:
+                    mine.add(fid)
+                elif who & self.part_ids:
+                    self._shared_hidden.add(fid)                # also linked to a part / place outside his scope: not his
+            self._file_ids = mine
         return self._file_ids
 
+    @property
+    def shared_hidden(self) -> Set[str]:
+        _ = self.file_ids
+        return self._shared_hidden
+
     def doc_visible(self, d: dict) -> bool:
-        """A document row he may see (internal ones are hidden by the caller's own rule as well)."""
-        if self.has_part(d.get("part_id")):
-            return True
-        marked = d.get("for_categories")
-        return isinstance(marked, list) and bool(self.categories & {str(x) for x in marked})
+        """A document row he may see: of his part (or shared with his category), not internal, and its file is his."""
+        if d.get("internal") or not (self.has_part(d.get("part_id")) or self._granted(d)):
+            return False
+        return self.has_file(d.get("file_id"))
 
     def has_file(self, file_id: Any) -> bool:
         return str(file_id or "") in self.file_ids
@@ -189,6 +229,16 @@ class Scope:
 
     def rows(self, rows: Iterable[Any], key: str = "part_id") -> List[dict]:
         return [r for r in rows if isinstance(r, dict) and self.has_part(r.get(key))]
+
+    def part_view(self, p: dict) -> Dict[str, Any]:
+        """One part as he reads it: :data:`PART_KEYS`, its file links through :meth:`has_file`, the parent only when it is his too."""
+        out = {k: p[k] for k in PART_KEYS if k in p}
+        out["drawing_files"] = [f for f in p.get("drawing_files") or [] if isinstance(f, dict) and self.has_file(f.get("file_id"))]
+        step = p.get("optional_step")
+        out["optional_step"] = step if isinstance(step, dict) and self.has_file(step.get("file_id")) else None
+        if self.has_part(p.get("parent_id")):
+            out["parent_id"] = p["parent_id"]
+        return out
 
     def threads(self, threads: Iterable[Any]) -> List[dict]:
         return [t for t in threads if isinstance(t, dict) and self.has_part(t.get("part_id"))]
@@ -200,14 +250,60 @@ class Scope:
         return any(isinstance(f, dict) and self.has_part(f.get("part_id")) for k in ("new", "superseded") for f in files.get(k) or [])
 
     def revision(self, rev: dict, email: str) -> dict:
-        """A revision reduced to his parts: its change lines and files of his parts, no list of who else acknowledged it."""
-        out = {k: rev[k] for k in ("number", "date", "summary") if k in rev}
+        """A revision reduced to his parts: a neutral summary (the published one is production-wide text), the change lines and files of
+        his parts, a replacement only when its file is his, and no list of who else acknowledged it."""
+        out = {k: rev[k] for k in ("number", "date") if k in rev}
+        out["summary"] = dict(NEUTRAL_SUMMARY)
         out["changes"] = self.rows(rev.get("changes") or [])
         files = rev.get("files") if isinstance(rev.get("files"), dict) else {}
-        out["files"] = {k: self.rows(files.get(k) or []) for k in ("new", "superseded")}
+        out_files: Dict[str, List[dict]] = {"new": [f for f in self.rows(files.get("new") or []) if self.has_file(f.get("file_id"))],
+                                            "superseded": []}
+        for f in self.rows(files.get("superseded") or []):
+            by = f.get("replaced_by") if isinstance(f.get("replaced_by"), dict) else {}
+            out_files["superseded"].append({**{k: v for k, v in f.items() if k != "replaced_by"},
+                                            "replaced_by": by if by and self.has_file(by.get("file_id")) else None})
+        out["files"] = out_files
         out["acknowledgements"] = [a for a in (rev.get("acknowledgements") or [])
                                    if isinstance(a, dict) and str(a.get("email") or "").strip().lower() == email]
         return out
+
+
+def label_for(email: str, production: Optional[dict]) -> str:
+    """The role label a scoped supplier reads for another person: our staff, the factory, or another supplier."""
+    e = str(email or "").strip().lower()
+    for m in (production or {}).get("members") or []:
+        if isinstance(m, dict) and str(m.get("email") or "").strip().lower() == e:
+            if m.get("role") != "oem":
+                return LABEL_STAFF
+            return LABEL_SUPPLIER if clean_categories(m.get("categories"), "oem") is not None else LABEL_FACTORY
+    return LABEL_STAFF
+
+
+def people(value: Any, production: Optional[dict], me: str) -> Any:
+    """``value`` with every e-mail address that is not ``me`` replaced by its role label, recursively; a ``names`` map keeps only ``me``."""
+    me = str(me or "").strip().lower()
+    if isinstance(value, dict):
+        out = {}
+        for k, v in value.items():
+            if k == "names" and isinstance(v, dict):
+                out[k] = {e: n for e, n in v.items() if str(e).lower() == me}
+                continue
+            out[k] = people(v, production, me)
+        return out
+    if isinstance(value, list):
+        return [people(v, production, me) for v in value]
+    if isinstance(value, str) and _EMAIL.search(value) and value.strip().lower() != me:
+        return _EMAIL.sub(lambda mm: mm.group(0) if mm.group(0).lower() == me else label_for(mm.group(0), production), value)
+    return value
+
+
+def scoped_for_motor(email: str, die: str, config: str) -> bool:
+    """Is ``email`` a category-scoped supplier of a production of THIS motor (its die / configuration, or its specification
+    configuration)?  The whole-motor model of that motor is refused to him; his other motors are not affected."""
+    for rec in productions_of(email):
+        if str(rec.get("die")) == str(die) and str(config) in {str(rec.get("config")), str(rec.get("spec_config") or "")}:
+            return True
+    return False
 
 
 _SOURCES = ("parts.json", "documents.json", "threads.json", "revisions.json")
@@ -268,15 +364,21 @@ def preview(die: str, config: str, cats: Iterable[str]) -> Dict[str, Any]:
         for f in list(p.get("drawing_files") or []) + ([p["optional_step"]] if isinstance(p.get("optional_step"), dict) else []):
             if isinstance(f, dict) and f.get("file_id"):
                 names[str(f["file_id"])] = str(f.get("name") or "")
-    files = sorted(({"file_id": fid, "name": names.get(fid) or str((docs.get(fid) or {}).get("name") or fid),
-                     "part_id": (docs.get(fid) or {}).get("part_id")} for fid in sc.file_ids), key=lambda x: (x["name"] or "").lower())
+    for p in sc.all_parts:                                         # names of the files shared with hidden parts too
+        for f in list(p.get("drawing_files") or []) + ([p["optional_step"]] if isinstance(p.get("optional_step"), dict) else []):
+            if isinstance(f, dict) and f.get("file_id"):
+                names.setdefault(str(f["file_id"]), str(f.get("name") or ""))
+    row = lambda fid: {"file_id": fid, "name": names.get(fid) or str((docs.get(fid) or {}).get("name") or fid),     # noqa: E731
+                       "part_id": (docs.get(fid) or {}).get("part_id")}
+    files = sorted((row(fid) for fid in sc.file_ids), key=lambda x: (x["name"] or "").lower())
+    shared = sorted((row(fid) for fid in sc.shared_hidden), key=lambda x: (x["name"] or "").lower())
     parts = [{"id": p.get("id"), "name": p.get("name"), "number": p.get("number") or p.get("part_number"), "category": C.normalize(p.get("category"))}
              for p in sc.parts]
     all_parts = [p for p in (store.load_file(die, config, "parts.json").get("parts") or []) if isinstance(p, dict) and p.get("kind") != "assembly"]
     hidden = [{"id": p.get("id"), "name": p.get("name")} for p in all_parts
               if not C.normalize(p.get("category")) and C.describe(p).get("effective") in sc.categories]
     return {"categories": sorted(sc.categories), "parts": parts, "files": files, "part_count": len(parts), "file_count": len(files),
-            "unconfirmed": hidden}
+            "unconfirmed": hidden, "shared_hidden": shared}
 
 
 def productions_of(email: str) -> List[Dict[str, Any]]:

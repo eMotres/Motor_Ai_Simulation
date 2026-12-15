@@ -328,7 +328,10 @@
       "cancel": "Cancel",
       "saved": "Parts he sees saved",
       "none": "No parts",
-      "noneTip": "Limited to part categories, but none of them is known: he sees no part. Choose the categories again, or remove the limit."
+      "noneTip": "Limited to part categories, but none of them is known: he sees no part. Choose the categories again, or remove the limit.",
+      "shared": "Shared with other parts, hidden from him ({n})",
+      "sharedTip": "These files are also linked to a part or place outside his categories (another part, an assembly step, the General thread), so he does not get them. Share a document with his category to give it to him.",
+      "freeTextTip": "He sees these parts and files. Free text he can read (part descriptions, messages in his parts' threads) may still mention other parts."
     }
   },
   "directory": {

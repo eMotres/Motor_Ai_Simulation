@@ -431,7 +431,8 @@ def list_parts(request: Request, die: str, config: str):
     parts = data.get("parts", []) if sc is None else sc.rows(data.get("parts", []), "id")
     if sc is not None:
         docs = [d for d in docs if isinstance(d, dict) and sc.doc_visible(d)]
-    return dict(data, parts=[models.resolve_part_files(p, docs, stale, internal_ok) if isinstance(p, dict) else p for p in parts])
+    out = [models.resolve_part_files(p, docs, stale, internal_ok) if isinstance(p, dict) else p for p in parts]
+    return dict(data, parts=out if sc is None else [sc.part_view(p) for p in out if isinstance(p, dict)])
 
 
 @router.post("/{die}/{config}/parts")
@@ -621,7 +622,7 @@ def get_bom(request: Request, die: str, config: str):
             }
             for r in rows if isinstance(r, dict)
         ]
-        return _with_spec({"rows": cleaned}, production, die, config)
+        return {"rows": cleaned} if sc is not None else _with_spec({"rows": cleaned}, production, die, config)
 
     costs = store.load_file(die, config, _costs_file(list_name))
     cost_map = {r["part_id"]: r for r in costs.get("rows", []) if isinstance(r, dict) and r.get("part_id")}
@@ -708,7 +709,7 @@ def export_bom_xlsx(request: Request, die: str, config: str):
         if sc is not None:                                  # a category-scoped supplier: his parts only
             x_parts, x_rows = sc.rows(x_parts, "id"), sc.rows(x_rows)
         data = bom_xlsx.build_factory_workbook(x_parts, x_rows, files, list_name,
-                                               spec_block=spec_config.block_for(_production, die, config))
+                                               spec_block=None if sc is not None else spec_config.block_for(_production, die, config))
         _audit(_email(user), die, config, "download", "bom_xlsx_factory", "bom" + (":" + list_name if list_name else ""), {})
         name = f"{die}_{config}_{list_name or 'BOM'}_factory.xlsx"
         return Response(content=data, media_type=bom_xlsx.XLSX_MEDIA_TYPE,
@@ -1905,6 +1906,11 @@ def download_file(request: Request, die: str, config: str, file_id: str):
     from motor_ai_sim import model3d as M
     user, _production, path = _authorized_file(request, die, config, file_id)
     old = _superseded_document(die, config, file_id)
+    sc = scope.for_request(user, _production, die, config)
+    if old is not None and sc is not None:
+        by = old.get("superseded_by") if isinstance(old.get("superseded_by"), dict) else {}
+        if not sc.has_file(by.get("file_id")):                          # the replacement is not his: no name, no id
+            old = {k: v for k, v in old.items() if k != "superseded_by"}
     if old is not None and request.query_params.get("confirm") != "1":
         return _superseded_warning(request, old)                    # a superseded file is never handed out without a warning first
     data = path.read_bytes()
@@ -2113,7 +2119,9 @@ class _NoProcess(Exception):
 
 
 def _archive_candidates(die: str, config: str, user: dict, production: dict) -> list[dict]:
-    """Resolve only files reachable from the module's existing downloadable views."""
+    """Resolve only files reachable from the module's existing downloadable views.  A category-scoped supplier: the rows are filtered
+    to his BEFORE a file's name is chosen (a name can come from a hidden row)."""
+    sc = scope.for_request(user, production, die, config)
     can_see_internal = _sees_internal(user, production)
     blocked_file_ids = set() if can_see_internal else _internal_file_ids(die, config)
     candidates: dict[str, dict] = {}
@@ -2130,13 +2138,13 @@ def _archive_candidates(die: str, config: str, user: dict, production: dict) -> 
     superseded_ids = models.stale_file_ids(docs)      # a replaced or archived file is not bundled
     blocked_file_ids = blocked_file_ids | superseded_ids
     for doc in docs:
-        if isinstance(doc, dict):
+        if isinstance(doc, dict) and (sc is None or sc.doc_visible(doc)):
             name = doc.get("name") or doc.get("filename") or _original_name(die, config, str(doc.get("file_id") or ""))
             folder = "process" if doc.get("step_id") else ("parts-BOM" if doc.get("part_id") else "documents")
             add(doc.get("file_id"), name, folder)
 
     for thread in (store.load_file(die, config, "threads.json") or {}).get("threads", []):
-        if not isinstance(thread, dict):
+        if not isinstance(thread, dict) or (sc is not None and not sc.has_part(thread.get("part_id"))):
             continue
         for message in thread.get("messages", []) or []:
             if not isinstance(message, dict):
@@ -2147,7 +2155,7 @@ def _archive_candidates(die: str, config: str, user: dict, production: dict) -> 
 
     parts = (store.load_file(die, config, "parts.json") or {}).get("parts", [])
     for part in parts:
-        if not isinstance(part, dict):
+        if not isinstance(part, dict) or (sc is not None and not sc.has_part(part.get("id"))):
             continue
         part_name_value = part.get("name")
         part_name = (str(part_name_value.get("en") or part_name_value.get("zh") or "")
@@ -2362,6 +2370,11 @@ def download_documents_zip(request: Request, die: str, config: str, lang: str = 
 
 # ── threads / messages ───────────────────────────────────────────────────────
 
+def _people(user: dict, production: dict, value: Any) -> Any:
+    """For a category-scoped supplier: other people's addresses become role labels (scope.people); unchanged for everybody else."""
+    return scope.people(value, production, _email(user)) if scope.is_scoped(user, production) else value
+
+
 def _scoped_thread(user: dict, production: dict, die: str, config: str, thread_id: str) -> None:
     """404 when a category-scoped supplier names a thread that is not one of his parts' threads."""
     sc = scope.for_request(user, production, die, config)
@@ -2407,7 +2420,7 @@ def list_threads(request: Request, die: str, config: str):
         threads = [{**t, "part_name": names.get(t.get("part_id"))} if t.get("part_id") else t for t in threads]
     # the people's names for the authors of the threads returned (a viewer: of the visible threads only - the addresses are the ones its messages already carry)
     threads = [{**t, "names": author_names([m.get("author_email") for m in t.get("messages") or [] if isinstance(m, dict)])} for t in threads]
-    return {"threads": threads}
+    return {"threads": _people(user, _production, threads)}
 
 
 @router.patch("/{die}/{config}/threads/{thread_id}")
@@ -2493,7 +2506,7 @@ async def create_thread(request: Request, die: str, config: str):
     if made.get("new"):
         _touch(die, config)
         _audit(_email(user), die, config, "create", "thread", thread["id"], {"thread": thread})
-    return thread
+    return _people(user, _production, thread)
 
 
 @router.post("/{die}/{config}/threads/{thread_id}/messages")
@@ -2583,7 +2596,7 @@ async def post_message(request: Request, die: str, config: str, thread_id: str):
     store.mutate_file(die, config, "threads.json", mut)
     _touch(die, config)
     _audit(_email(user), die, config, "create", "thread_message", message["id"], {"thread_id": thread_id})
-    return _find_thread(die, config, thread_id)
+    return _people(user, _production, _find_thread(die, config, thread_id))
 
 
 def _check_fixed_in(die: str, config: str, state: str, fixed_in: Optional[str]) -> None:
@@ -2631,7 +2644,7 @@ async def set_remark_state(request: Request, die: str, config: str, thread_id: s
         _touch(die, config)
         _audit(actor, die, config, "update", "remark_state", message_id, {"thread_id": thread_id, **done["change"]})
         _audit(actor, die, config, "create", "thread_message", done["notice"], {"thread_id": thread_id})      # the digest reads the thread messages
-    return _find_thread(die, config, thread_id)
+    return _people(user, production, _find_thread(die, config, thread_id))
 
 
 def _find_thread(die: str, config: str, thread_id: str) -> dict:
@@ -2648,7 +2661,7 @@ def list_proposals(request: Request, die: str, config: str):
     user, production = require_member_with_full_view(request, die, config)
     data = store.load_file(die, config, "proposals.json")
     sc = scope.for_request(user, production, die, config)
-    return data if sc is None else dict(data, proposals=sc.rows(data.get("proposals") or []))
+    return data if sc is None else dict(data, proposals=_people(user, production, sc.rows(data.get("proposals") or [])))
 
 
 @router.post("/{die}/{config}/proposals")
@@ -2674,7 +2687,7 @@ async def create_proposal(request: Request, die: str, config: str):
     store.mutate_file(die, config, "proposals.json", lambda d: d.setdefault("proposals", []).append(proposal))
     _touch(die, config)
     _audit(_email(user), die, config, "create", "proposal", proposal["id"], {"proposal": proposal})
-    return proposal
+    return _people(user, production, proposal)
 
 
 async def _decide_proposal(request: Request, die: str, config: str, proposal_id: str, action: str):

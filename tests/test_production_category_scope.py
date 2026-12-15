@@ -153,7 +153,8 @@ def test_outside_the_production(env):
     assert client.get(f"/api/production/{D}/timeline", headers=h[OEM]).json()["productions"]
     assert client.get(f"/api/motor-tests/{D}/{C}", headers=h[SUP]).status_code == 404
     assert client.get(f"/api/motor-tests/{D}/{C}", headers=h[OEM]).status_code == 200
-    assert client.get("/api/model3d/models", headers=h[SUP]).status_code == 404
+    models = client.get("/api/model3d/models", headers=h[SUP])                 # the list: never his motor (other motors stay, F6)
+    assert models.status_code == 200 and not any(m.get("die") == D and m.get("config") == C for m in models.json().get("models", []))
     assert client.get(f"/api/model3d/{D}/{C}/model.glb", headers=h[SUP]).status_code == 404
     lst = client.get("/api/production", headers=h[SUP]).json()["productions"]
     assert len(lst) == 1 and [m["email"] for m in lst[0]["members"]] == [SUP] and "share_costs_with_oem" not in lst[0]
@@ -348,3 +349,137 @@ def test_only_an_explicit_null_removes_the_limit(env):
     members = [{**m, "categories": None} if m["email"] == SUP else m for m in members]
     assert client.put(url, headers=h[ADMIN], json={"members": members}).status_code == 200                # an explicit null removes it
     assert "categories" not in row() and len(client.get(P + "/parts", headers=h[SUP]).json()["parts"]) == 4
+
+
+# ── independent review (Astra, 2026-12-15): one test per finding ─────────────────────────────────────────────────────────────────
+
+SHARED, ASM, GRANT, MAGNEW = "fileShared000000000", "fileAsmDrw000000000", "fileGrant0000000000", "fileMagNew000000000"
+
+
+def _extra():
+    """A STEP shared by a CNC part and the magnet, an assembly row stamped cnc, a document an editor shared with CNC, a CNC drawing
+    replaced by a magnet file, a checklist evidence on a general document."""
+    from motor_ai_sim.production import store
+    for fid in (SHARED, ASM, GRANT, MAGNEW):
+        store.save_uploaded_file(D, C, fid, b"%PDF-1.4 " + fid.encode())
+
+    def parts(d):
+        for p in d["parts"]:
+            if p["id"] == "pt_cnc2":
+                p["optional_step"] = {"file_id": SHARED, "name": "Common_M1_3d_revA.step"}
+                p["parent_id"] = "pt_asm"
+                p["drawing_files"] = [{"file_id": F["CncInt"], "name": "Shaft_internal.pdf"}]
+            if p["id"] == "pt_mag":
+                p["optional_step"] = {"file_id": SHARED, "name": "Common_M1_3d_revA.step"}
+        d["parts"].append({"id": "pt_asm", "name": {"en": "Rotor assembly", "zh": "转子组件"}, "kind": "assembly", "category": "cnc",
+                           "drawing_files": [{"file_id": ASM, "name": "Rotor_M1_drawing_revA.pdf"}]})
+    store.mutate_file(D, C, "parts.json", parts)
+    store.mutate_file(D, C, "documents.json", lambda d: d["documents"].extend([
+        {"id": "doc_grant", "file_id": GRANT, "part_id": None, "name": "Anodising spec.pdf", "uploader_email": ENG, "internal": False,
+         "for_categories": ["cnc"]},
+        {"id": "doc_cold", "file_id": F["CncDoc"], "part_id": "pt_cnc1", "name": "Housing tolerances.pdf", "uploader_email": ENG,
+         "internal": False, "status": "superseded", "superseded_by": {"file_id": MAGNEW, "name": "Magnet secret rev B.pdf", "revision": "1.3"}}]) or None)
+
+    def revs(d):
+        d["revisions"].append({"number": "1.3", "date": "2026-12-05T00:00:00Z", "author_email": ENG,
+                               "summary": {"en": "Production-wide: new magnet supplier"},
+                               "changes": [{"en": "bore tolerance", "part_id": "pt_cnc1"}],
+                               "files": {"new": [], "superseded": [{"file_id": F["CncDoc"], "part_id": "pt_cnc1", "name": "Housing tolerances.pdf",
+                                                                     "replaced_by": {"file_id": MAGNEW, "name": "Magnet secret rev B.pdf"}}]},
+                               "acknowledgements": []})
+    store.mutate_file(D, C, "revisions.json", revs)
+
+
+def test_f3_files_shared_with_hidden_parts_and_assembly_rows_are_not_his(env):
+    client, h = env
+    _extra()
+    assert client.get(P + "/files/" + SHARED, headers=h[SUP]).status_code == 404
+    assert client.get(P + "/files/" + ASM, headers=h[SUP]).status_code == 404
+    assert client.get(P + "/files/" + GRANT, headers=h[SUP]).status_code == 200            # shared with his category on purpose
+    assert "pt_asm" not in [p["id"] for p in client.get(P + "/parts", headers=h[SUP]).json()["parts"]]
+    names = zipfile.ZipFile(io.BytesIO(client.get(P + "/documents.zip", headers=h[SUP]).content)).namelist()
+    assert not any("Common" in n or "Rotor" in n for n in names)
+    pv = client.get(f"/api/admin/production/{D}/{C}/scope-preview?categories=cnc", headers=h[ADMIN]).json()
+    assert SHARED in {f["file_id"] for f in pv["shared_hidden"]} and SHARED not in {f["file_id"] for f in pv["files"]}
+
+
+def test_f5_parts_projection(env):
+    client, h = env
+    _extra()
+    shaft = next(p for p in client.get(P + "/parts", headers=h[SUP]).json()["parts"] if p["id"] == "pt_cnc2")
+    assert "parent_id" not in shaft and shaft["drawing_files"] == [] and shaft["optional_step"] is None
+    assert F["CncInt"] not in json.dumps(shaft)
+
+
+def test_f2_revision_summary_replacement_and_warning(env):
+    from motor_ai_sim.production import access, revision_alert, store
+    client, h = env
+    _extra()
+    rev = next(r for r in client.get(P + "/revisions", headers=h[SUP]).json()["revisions"] if r["number"] == "1.3")
+    assert rev["summary"] == {"en": "Changes to your parts", "zh": "您的零件有变更"}
+    assert rev["files"]["superseded"][0]["replaced_by"] is None and "Magnet secret" not in json.dumps(rev)
+    sent = []
+    old = revision_alert.SEND
+    revision_alert.SEND = lambda to, s, b: sent.append((to, b)) or "sent"
+    try:
+        r13 = next(r for r in store.load_file(D, C, "revisions.json")["revisions"] if r["number"] == "1.3")
+        revision_alert.deliver(D, C, access.load_production(D, C), r13, ENG, urgent=True)
+    finally:
+        revision_alert.SEND = old
+    body = dict(sent)[SUP]
+    assert "Production-wide" not in body and "Magnet secret" not in body and dict(sent)[OEM].count("Magnet secret") >= 1
+    w = client.get(P + "/files/" + F["CncDoc"], headers=h[SUP])
+    assert w.status_code == 409 and "Magnet secret" not in w.text
+
+
+def test_f4_checklist_evidence_and_identity(env):
+    from motor_ai_sim.production import store
+    client, h = env
+    items = {i["key"]: i for i in client.get(P + "/checklist", headers=h[ENG]).json()["items"]}
+    assert "part:pt_cnc1" in items
+    r = client.put(P + "/checklist", headers=h[ENG], json={"key": "part:pt_cnc1", "status": "done", "evidence": {"doc_id": "doc_g", "note": "see general notes"}})
+    assert r.status_code == 200, r.text
+    mine = next(i for i in client.get(P + "/checklist", headers=h[SUP]).json()["items"] if i["key"] == "part:pt_cnc1")
+    assert mine["evidence"] is None and ENG not in json.dumps(mine)
+    x = client.get(P + "/checklist.xlsx", headers=h[SUP])
+    from openpyxl import load_workbook
+    cells = " ".join(str(c.value) for ws in load_workbook(io.BytesIO(x.content)).worksheets for row in ws.iter_rows() for c in row if c.value)
+    assert "General notes" not in cells and "see general notes" not in cells and ENG not in cells
+    del store
+
+
+def test_f6_model_refused_only_for_his_motor(env, monkeypatch):
+    from motor_ai_sim import motor_access as MA
+    from motor_ai_sim.production import scope
+    from motor_ai_sim.routes import model3d as R
+    _client, h = env
+    monkeypatch.setattr(R.M, "find", lambda die, config: {"die": die, "config": config})
+    monkeypatch.setattr(MA, "may_see_config", lambda access, die, config: True)
+    assert scope.scoped_for_motor(SUP, D, C) and not scope.scoped_for_motor(SUP, "Other die", "M2")
+    with pytest.raises(Exception) as e:
+        R._entry_for(h[SUP]["Authorization"], D, C)
+    assert getattr(e.value, "status_code", None) == 404
+    assert R._entry_for(h[SUP]["Authorization"], "Other die", "M2") == {"die": "Other die", "config": "M2"}
+
+
+def test_f7_other_people_are_role_labels(env):
+    client, h = env
+    th = client.get(P + "/threads", headers=h[SUP]).json()["threads"]
+    text = json.dumps(th)
+    assert ENG not in text and "MOTRES engineer" in text and set(th[0].get("names") or {}) <= {SUP}
+    r = client.post(P + "/threads/th_c/messages", headers=h[SUP], json={"text": {"en": "ok", "zh": "好"}})
+    assert r.status_code == 200 and ENG not in r.text
+    client.post(P + "/proposals", headers=h[ENG], json={"part_id": "pt_cnc1", "text": {"en": "z"}})
+    assert ENG not in json.dumps(client.get(P + "/proposals", headers=h[SUP]).json())
+    assert ENG in json.dumps(client.get(P + "/threads", headers=h[OEM]).json())          # unchanged for an unscoped member
+
+
+def test_f8_no_spec_block_and_f1_bulk_refuses_unknown_ids(env):
+    from motor_ai_sim.production import access
+    client, h = env
+    assert "spec" not in client.get(P + "/bom", headers=h[SUP]).json()
+    members = access.load_production(D, C)["members"]
+    bad = [{**m, "categories": ["cnc", "unknown"]} if m["email"] == SUP else m for m in members]
+    assert client.put(f"/api/admin/production/{D}/{C}/members", headers=h[ADMIN], json={"members": bad}).status_code == 422
+    assert client.post(f"/api/admin/production/{D}/{C}/members", headers=h[ADMIN],
+                       json={"email": SUP, "role": "oem", "categories": ["unknown"]}).status_code == 422

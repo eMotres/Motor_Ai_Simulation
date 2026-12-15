@@ -2,9 +2,10 @@
 
 Owner (2026-12-15, TASK_rect_heel_magnet.md): «мы сейчас должны использовать этот вариант, но с параллельными боковыми стенками
 вверху, чтобы его можно было сделать из прямоугольника только шлифованием; в верху фаски 45 с переменной длиной»; the bottom as in
-the original magnet, and the magnet cut at the bottom so it clears the rotor's corner fillet.  The outline: flat bottom at r_b
-with its corners on the magnet_fill_down rays, sides along those rays up to magnet_width, then parallel to the flat top; c x 45°
-on the top corners, cb x 45° on the bottom ones.  Same Ø200 14-pole rotor as tests/test_rect_magnet_chamfer.py, magnet_height 50,
+the original magnet, and the magnet cut at the bottom so it clears the rotor's corner fillet; the tapered side parallel to the
+facing side of the neighbouring magnet, so the iron web between two heels has a constant width (owner on the render, same day).
+The outline: flat bottom at r_b with its corners on the magnet_fill_down rays, sides parallel to the half-pole line up to
+magnet_width, then parallel to the flat top; c x 45° on the top corners, cb x 45° on the bottom ones.  Same Ø200 14-pole rotor as tests/test_rect_magnet_chamfer.py, magnet_height 50,
 fill_down 0.80, w 13.8, c 1, cb 0.5 (the reference point of the task).  Reference outlines are rebuilt from the dimensions alone.
 Absent keys = the stored builder and the #1159 / #1161 block, bit for bit.
 """
@@ -24,8 +25,10 @@ HEEL = dict(magnet_width=W, magnet_chamfer=C, magnet_chamfer_bottom=CB, magnet_h
 
 
 def ref_hexagon():
-    """the sharp outline from the dimensions: bottom corners on the fill_down rays, knee where the ray is w/2 off the axis"""
-    xb, yk = R_B * math.tan(A), (W / 2) / math.tan(A)
+    """the sharp outline from the dimensions: bottom corners on the fill_down rays, the side parallel to the half-pole line up to
+    the knee where it is w/2 off the axis"""
+    xb = R_B * math.tan(A)
+    yk = R_B + (W / 2 - xb) / math.tan(HALF)
     return [(xb, R_B), (W / 2, yk), (W / 2, R_TOP), (-W / 2, R_TOP), (-W / 2, yk), (-xb, R_B)]
 
 
@@ -95,7 +98,9 @@ def test_figures():
     from motor_ai_sim.geometry_validation import rect_magnet_figures
     f = rect_magnet_figures({**G, **HEEL})
     assert f["heel"] == 1.0 and f["fill_down"] == FD
-    assert f["down_height"] == pytest.approx(W / (2 * math.sin(A)) - R_B, abs=1e-9)    # derived, ~18.56 mm
+    xb = R_B * math.tan(A)
+    assert f["down_height"] == pytest.approx((W / 2 - xb) / math.sin(HALF), abs=1e-9)  # the side's length, derived
+    assert f["web_heel"] == pytest.approx(2 * (R_B * math.sin(HALF) - xb * math.cos(HALF)), abs=1e-9)   # constant along the side
     assert f["width_bottom"] == pytest.approx(2 * R_B * math.tan(A), abs=1e-9)
     assert f["corner_r_max"] == pytest.approx(CB / (2 - math.sqrt(2)), abs=1e-9)
     assert f["web"] > 0 and f["od_margin"] > 0 and f["lip_flat"] >= 1.0
@@ -109,7 +114,7 @@ def test_validation():
         return {b["field"] for b in validate_parameter_values({**G, **HEEL, **ov})}
     assert not rect_magnet_errors({**G, **HEEL})
     assert "magnet_width" in fields(magnet_width=7.0)                                  # the bottom is already that wide
-    assert "magnet_width" in fields(magnet_fill_down=0.3)                              # the knee would sit above the top
+    assert "magnet_width" in fields(magnet_width=30.0, magnet_fill_down=0.3)           # the knee would sit above the top
     assert "magnet_chamfer_bottom" in fields(magnet_chamfer_bottom=4.0)
     assert "pocket_corner_r" in fields(pocket_follows_chamfer=0, pocket_corner_r=0.9)  # > 1.707 x 0.5
     assert "pocket_corner_r" not in fields(pocket_follows_chamfer=0, pocket_corner_r=0.8)
@@ -144,3 +149,12 @@ def test_mechanics_and_eval_path():
     assert len(pkc.mechanical_polys(polys, m.parameters)["magnets"]) == 14
     with pytest.raises(ValueError, match="block magnet"):
         refine_proc.run_one({**G, **HEEL, "magnet_width": 7.0}, current_a=10.0, steps=8, coil_temp_c=20.0)
+
+
+def test_the_web_between_neighbouring_heels_is_constant():
+    """The owner's rule: the tapered side runs parallel to the facing side of the next magnet."""
+    p = _params()
+    pts, _ = _magnet_local_from_params(p)
+    (x0, y0), (x1, y1) = pts[0], pts[1]
+    d = lambda x, y: y * math.sin(HALF) - x * math.cos(HALF)                           # noqa: E731 - distance to the half-pole line
+    assert d(x0, y0) == pytest.approx(d(x1, y1), abs=1e-9)

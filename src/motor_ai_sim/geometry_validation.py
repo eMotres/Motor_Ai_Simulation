@@ -579,9 +579,11 @@ def _heel_figures(g: Dict[str, Any], w: float, r_bot: float, r_top: float, ro: f
     """The figures of the block magnet WITH THE HEEL (``magnet_heel``, ``cadquery_geometry._magnet_heel``) that differ from the
     plain block, or None when the heel is off.  Taken from the builder's own outline and pocket (no second construction):
 
-    * ``heel`` = 1.0, ``fill_down`` = the stored value (it places the bottom corners), ``width_bottom`` = the bottom edge, ``knee_r``
-      = w / (2·sin(fill_down half-angle)) where the sides become parallel, ``down_height`` = knee_r − r_b (derived, not read),
-      ``knee_y`` = the knee's distance on the centre line, ``chamfer_bottom`` (default applied), ``corner_r_max`` = 1.707 ·
+    * ``heel`` = 1.0, ``fill_down`` = the stored value (it places the bottom corners), ``width_bottom`` = the bottom edge; the
+      tapered side runs parallel to the half-pole line (magnet A's lower side) to the knee where the width reaches w:
+      ``down_height`` = its length (derived, not read), ``knee_y`` / ``knee_r`` = the knee's distance on the centre line / from
+      the rotor axis, ``web_heel`` = the constant iron web between two neighbouring heels; ``chamfer_bottom`` (default
+      applied), ``corner_r_max`` = 1.707 ·
       min(chamfer, chamfer_bottom): the same pocket radius rounds the top and the bottom corners;
     * ``web`` / ``od_margin`` from the pocket polygon (clearance, corner radius or followed chamfers included);
     * ``build_error`` when the outline cannot be drawn (the bottom already as wide as magnet_width, or the knee at the top)."""
@@ -600,9 +602,13 @@ def _heel_figures(g: Dict[str, Any], w: float, r_bot: float, r_top: float, ro: f
     a = pitch * fd / 2.0
     out: Dict[str, float] = {"heel": 1.0, "fill_down": fd, "chamfer_bottom": cb, "width_bottom": 2.0 * r_bot * tan(a),
                              "corner_r_max": POCKET_R_PER_CHAMFER * min(c, cb)}
-    if 0.0 < a:
-        out.update(knee_r=w / (2.0 * sin(a)), knee_y=w / (2.0 * tan(a)))
-        out["down_height"] = out["knee_r"] - r_bot
+    h = pitch / 2.0
+    if 0.0 < a < h:
+        x0 = r_bot * tan(a)
+        out["down_height"] = (w / 2.0 - x0) / sin(h)
+        out["knee_y"] = r_bot + out["down_height"] * cos(h)
+        out["knee_r"] = hypot(w / 2.0, out["knee_y"])
+        out["web_heel"] = 2.0 * (r_bot * sin(h) - x0 * cos(h)) - 2.0 * clr     # the sharp outline's, clearance taken off
     try:
         p4, k, cc = _magnet_side_local(ro, r_bot, n_poles, fd, 2.0 * atan2(w / 2.0, r_top) / pitch, 0.0, ro - r_top,
                                        flat=True, heel_half_w=w / 2.0)
@@ -611,7 +617,6 @@ def _heel_figures(g: Dict[str, Any], w: float, r_bot: float, r_top: float, ro: f
         return out
     pts = [p4, k, cc, (-cc[0], cc[1]), (-k[0], k[1]), (-p4[0], p4[1])]
     pocket = _heel_pocket_poly(pts, {**g, "pocket_corner_r": r}, 2.0 * ro)
-    h = pitch / 2.0
     verts = [(x, y) for x, y in list(pocket.exterior.coords)[:-1]]
     out["web"] = 2.0 * min(y * sin(h) - x * cos(h) for x, y in verts if x >= 0.0)
     out["od_margin"] = ro - max(hypot(x, y) for x, y in verts)

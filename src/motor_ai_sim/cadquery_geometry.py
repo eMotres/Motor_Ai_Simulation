@@ -765,9 +765,10 @@ def _magnet_side_local(rotor_or: float, magnet_r: float, num_poles: int,
     ``down_h`` plays no part; ``K`` is the midpoint of the side (collinear).
 
     ``heel_half_w`` (flat only; the block magnet with a magnet-A heel, ``geometry.magnet_heel``, owner 2026-12-15): the side
-    runs from ``P4`` along the ``fill_down`` ray until it is ``heel_half_w`` from the centre line (``K``, a real knee, at the
-    radius heel_half_w / sin(fill_down half-angle)) and then PARALLEL to the centre line up to the flat top (``C``).  Raises
-    ValueError when the bottom is already that wide or the knee is not below the top."""
+    runs from ``P4`` PARALLEL TO THE HALF-POLE LINE (magnet A's lower side, so the iron web to the neighbouring heel has a
+    constant width) until it is ``heel_half_w`` from the centre line (``K``, a real knee; its length along the side is the
+    derived magnet_down_height) and then PARALLEL to the centre line up to the flat top (``C``).  Raises ValueError when the
+    bottom is already that wide or the knee is not below the top."""
     pitch = 2.0 * pi / int(num_poles)
     a_dn = pitch * float(fill_down) / 2.0
     a_up = pitch * float(fill_up) / 2.0
@@ -785,7 +786,8 @@ def _magnet_side_local(rotor_or: float, magnet_r: float, num_poles: int,
             raise ValueError(
                 "magnet_heel: the bottom of the magnet (%.4f mm wide at r = %.4f mm, magnet_fill_down %.4g) is not narrower than "
                 "magnet_width %.4g mm" % (2.0 * p4f[0], magnet_r, fill_down, 2.0 * hw))
-        kf = (hw, hw / tan(a_dn))
+        t = (hw - p4f[0]) / sin(half)               # along (sin, cos) of the half-pole line, until x = heel_half_w
+        kf = (hw, p4f[1] + t * cos(half))
         if not (kf[1] < r_top):
             raise ValueError(
                 "magnet_heel: the tapered heel reaches magnet_width only at %.4f mm, not below the magnet top %.4f mm "

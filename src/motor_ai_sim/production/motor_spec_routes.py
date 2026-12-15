@@ -138,6 +138,7 @@ def _test_sheet(die: str, config: str, production: dict) -> Dict[str, Any]:
     from motor_ai_sim.routes import family
     if models.product_type_of(production) != "motor":
         raise HTTPException(status_code=404, detail="The motor test sheet applies to motor productions only.")
+    settings = _sheet_settings(die, config)                    # the PRODUCTION's choice, read before the spec motor is resolved
     die, config = spec_config.spec_motor(production, die, config)
     try:
         die_doc = family._load_yaml(family._die_file(die), "die")
@@ -180,10 +181,69 @@ def _test_sheet(die: str, config: str, production: dict) -> Dict[str, Any]:
     sheet = motor_test_sheet.build_sheet(die=die, config=config, cfg_doc=cfg_doc, die_doc=die_doc, production=production,
                                          model=model, build_sigs=sigs, mass_info=mass,
                                          rated_rpm=rated_doc.get("rpm") if isinstance(rated_doc, dict) else None,
-                                         designation=designation)
+                                         designation=designation, settings=settings)
     sheet["revision"] = str((production or {}).get("current_revision") or "1.0")
     sheet["generated_at"] = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
     return sheet
+
+
+SHEET_SETTINGS_FILE = "test_sheet.json"
+
+
+def _sheet_settings(die: str, config: str) -> Dict[str, Any]:
+    """The production's rows-off / notes setting of the test sheet (``motor_test_sheet.clean_settings``); none stored = every row.
+    A stored value that no longer reads is refused loudly (503), never silently widened to all ten rows."""
+    from motor_ai_sim.production import motor_test_sheet
+    doc = store.load_file(die, config, SHEET_SETTINGS_FILE) or {}
+    try:
+        return motor_test_sheet.clean_settings({"off": doc.get("off"), "notes": doc.get("notes")})
+    except ValueError as exc:
+        raise HTTPException(status_code=503, detail="The stored test sheet setting of this production does not read: %s" % exc)
+
+
+@router.get("/{die}/{config}/motor_test_sheet/settings")
+def get_motor_test_sheet_settings(request: Request, die: str, config: str):
+    """The standard rows (id + text), which are off, the notes, whether the caller may change them and - for editors - the history."""
+    from motor_ai_sim.production import motor_test_sheet
+    user, production = access.require_member_with_full_view(request, die, config)
+    if models.product_type_of(production) != "motor":
+        raise HTTPException(status_code=404, detail="The motor test sheet applies to motor productions only.")
+    can = access.can_edit(str(user.get("email") or ""), production, access.is_admin(user))
+    out: Dict[str, Any] = {**_sheet_settings(die, config), "rows": list(motor_test_sheet.STANDARD_ROWS),
+                           "note_max": motor_test_sheet.NOTE_MAX, "can_edit": can}
+    if can:
+        out["history"] = list((store.load_file(die, config, SHEET_SETTINGS_FILE) or {}).get("history") or [])
+    return out
+
+
+@router.put("/{die}/{config}/motor_test_sheet/settings")
+async def put_motor_test_sheet_settings(request: Request, die: str, config: str):
+    """Body ``{off: [row ids], notes: {row id: text}}``.  The production's owner and engineers and the admins (``can_edit``); the
+    factory reads the sheet, it does not choose its rows.  The value and its history row (who, when, old -> new) are one write;
+    the audit log gets the change."""
+    from motor_ai_sim.production import motor_test_sheet
+    user, production = access.require_editor_with_full_view(request, die, config)
+    if models.product_type_of(production) != "motor":
+        raise HTTPException(status_code=404, detail="The motor test sheet applies to motor productions only.")
+    try:
+        body = await request.json()
+    except Exception:                                           # noqa: BLE001
+        body = None
+    try:
+        new = motor_test_sheet.clean_settings(body)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    who = str(user.get("email") or "").strip().lower()
+    old = _sheet_settings(die, config)
+
+    def put(d):
+        d["off"], d["notes"] = new["off"], new["notes"]
+        d.setdefault("history", []).append({"at": models._now(), "by": who, "old": old, "new": new})
+    if new != old:
+        store.mutate_file(die, config, SHEET_SETTINGS_FILE, put)
+        store.append_audit(die, config, models.audit_entry(who, "update", "motor_test_sheet_settings", "motor_test_sheet",
+                                                           {"old": old, "new": new}))
+    return {**new, "changed": new != old}
 
 
 @router.get("/{die}/{config}/motor_test_sheet")

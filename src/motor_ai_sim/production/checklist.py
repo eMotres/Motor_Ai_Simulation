@@ -171,10 +171,22 @@ def generate(die: str, config: str, *, include_internal: bool = True) -> dict:
     if models.product_type_of(production) == "motor":
         # the motor test sheet of the specification (owner 2026-12-15): one item, so the factory's test record is tracked
         # here and not in a second list; its text is fixed, so a status set once stays (revision_hash)
-        add("sheet:motor_tests", "tests", ("Motor test sheet (Specification tab)", "整机测试表（规格页）"),
-            ("Every motor tested as the motor test sheet says; the filled sheet, the oscilloscope pictures of the back-EMF "
-             "and the photos returned to MOTRES",
-             "每台电机按整机测试表测试；填写好的表格、反电动势示波器截图和照片发回 MOTRES"),
+        # the production's rows-off setting changes the text, so the item asks again when the requested tests change
+        from motor_ai_sim.production import motor_test_sheet as TS
+        try:
+            ts = TS.clean_settings({k: (store.load_file(die, config, "test_sheet.json") or {}).get(k) for k in ("off", "notes")})
+        except ValueError:
+            ts = {"off": [], "notes": {}}
+        req_en = ("Every motor tested as the motor test sheet says; the filled sheet, the oscilloscope pictures of the back-EMF "
+                  "and the photos returned to MOTRES")
+        req_zh = "每台电机按整机测试表测试；填写好的表格、反电动势示波器截图和照片发回 MOTRES"
+        if "emf" in ts["off"]:
+            req_en = "Every motor tested as the motor test sheet says; the filled sheet and the photos returned to MOTRES"
+            req_zh = "每台电机按整机测试表测试；填写好的表格和照片发回 MOTRES"
+        if ts["off"]:
+            req_en += "; not requested for this motor: %s" % ", ".join(ts["off"])
+            req_zh += "；本电机不要求：%s" % "、".join(ts["off"])
+        add("sheet:motor_tests", "tests", ("Motor test sheet (Specification tab)", "整机测试表（规格页）"), (req_en, req_zh),
             "tests", "factory", "specification / motor test sheet", source_kind="sheet")
 
     for p in parts:

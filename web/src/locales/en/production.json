@@ -1370,7 +1370,14 @@
       "test": "Test",
       "method": "Method",
       "expected": "Expected",
-      "limit": "Limit"
+      "limit": "Limit",
+      "rows": "Rows",
+      "rowsTip": "Which standard checks this production asks for, and a note per check. Rows switched off are listed on the sheet as not requested.",
+      "rowsTitle": "Checks of this production",
+      "note": "Note",
+      "save": "Save",
+      "cancel": "Cancel",
+      "winding": "Winding connection"
     }
   }
 }

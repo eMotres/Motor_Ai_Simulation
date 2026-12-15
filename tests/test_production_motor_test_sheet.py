@@ -162,3 +162,155 @@ def test_checklist_item_for_motor_productions_only(tmp_path, monkeypatch):
                                                       "product_type": ptype, "members": []})
     keys = lambda cfg: {i["key"] for i in checklist.generate("D", cfg)["items"]}       # noqa: E731
     assert "sheet:motor_tests" in keys("M1") and "sheet:motor_tests" not in keys("R09")
+
+
+# ── rows chosen per production and the winding connection (TASK_motor_test_sheet_per_production.md) ─────────────────────────────
+
+SEVEN = {"off": ["inductance", "dielectric", "kv_kt"], "notes": {"insulation": "500 V DC, then repeated after the run"}}
+
+
+def test_no_setting_is_the_sheet_as_before():
+    base = _sheet()
+    for st in (None, {}, {"off": [], "notes": {}}):
+        s = _sheet(settings=st)
+        assert s["rows"] == base["rows"] and s["notes"] == base["notes"] and s["warnings"] == base["warnings"]
+        assert "not_requested" not in s and not any("note" in r for r in s["rows"])
+    assert [r["no"] for r in base["rows"]] == list(range(1, 11))
+    assert "Do test 5 before test 7." in base["warnings"][0]["en"] and "第 5 项须在第 7 项之前完成" in base["warnings"][0]["zh"]
+
+
+def test_rows_off_are_absent_numbered_and_listed():
+    s = _sheet(settings=SEVEN)
+    r = _rows(s)
+    assert [x["key"] for x in s["rows"]] == ["coil_r", "line_r", "insulation", "rotation", "emf", "run", "mass"]
+    assert [x["no"] for x in s["rows"]] == list(range(1, 8))
+    assert [x["key"] for x in s["not_requested"]] == SEVEN["off"]
+    assert s["notes"][0]["en"].startswith("3 standard checks not requested for this motor: Inductance") and "本电机不要求 3 项" in s["notes"][0]["zh"]
+    assert r["insulation"]["note"] == SEVEN["notes"]["insulation"]
+    assert "Do test 3 before test 5." in s["warnings"][0]["en"]                # insulation (3) before the back-EMF (5)
+    assert r["line_r"]["method"]["en"].startswith("as no. 1;")
+    s2 = _sheet(settings={"off": ["coil_r"]})
+    assert "4-wire ohmmeter" in _rows(s2)["line_r"]["method"]["en"]           # "as no. 1" would point at nothing
+
+
+def test_rows_off_in_the_files(tmp_path):
+    from openpyxl import load_workbook
+    from motor_ai_sim.production import motor_test_sheet_export as X
+    s = dict(_sheet(settings=SEVEN), revision="1.0", generated_at="2026-12-15")
+    cells = [str(c.value) for row in load_workbook(io.BytesIO(X.build_workbook(s))).active.iter_rows() for c in row if c.value is not None]
+    assert not any(c.startswith("Inductance") or c.startswith("Dielectric") or c.startswith("Kv and Kt") for c in cells)
+    assert any("not requested for this motor" in c for c in cells)
+    assert any("Note / 备注: 500 V DC" in c for c in cells)
+    assert any("oscilloscope pictures of test 5" in c for c in cells)
+    assert any(c.startswith("Winding: star connection, 2S = 2 coils per phase") for c in cells)
+    off_emf = dict(_sheet(settings={"off": ["emf", "kv_kt"]}), revision="1.0", generated_at="2026-12-15")
+    assert X.send_back(off_emf) == X.SEND_BACK_NO_EMF
+    try:
+        from motor_ai_sim.production.process_pdf import _register_cjk_font
+        _register_cjk_font()
+    except Exception:                                                         # noqa: BLE001
+        pytest.skip("no CJK font / ReportLab here")
+    assert X.build_pdf(s)[:5] == b"%PDF-"
+
+
+@pytest.mark.parametrize("bad", [{"off": ["nope"]}, {"off": list(TS.STANDARD_ROWS)}, {"off": ["emf"]}, {"notes": {"run": "x" * 301}},
+                                 {"off": "inductance"}, {"notes": {"run": 5}}])
+def test_bad_settings_are_refused(bad):
+    with pytest.raises(ValueError):
+        TS.clean_settings(bad)
+
+
+def _phasor_sums(w, geo):
+    """The sum of the coil EMF phasors of each parallel path, from the coils' slot positions and signs alone."""
+    import cmath
+    S, pp = geo["num_slots"], geo["num_poles"] // 2
+    out = {}
+    for letter, paths in w["phases"].items():
+        out[letter] = [sum((1 if c["sign"] == "+" else -1) * cmath.exp(1j * math.radians(pp * 360.0 / S * (c["slots"][0] - 1)))
+                           for c in path) for path in paths]
+    return out
+
+
+def test_winding_links_series():
+    w = _sheet()["winding"]
+    assert (w["label"], w["coils_per_phase"], w["n_series"], w["n_parallel"], w["missing"]) == ("2S", 2, 2, 1, None)
+    coils = [c["coil"] for paths in w["phases"].values() for path in paths for c in path]
+    assert sorted(coils) == list(range(1, 7))                                 # 12 slots: 6 coils, each in one phase once
+    assert all(len(paths) == 1 and len(paths[0]) == 2 for paths in w["phases"].values())
+
+
+def test_winding_links_parallel_paths_link_the_same_flux():
+    geo = {"num_slots": 24, "num_poles": 28}
+    w = TS.winding_links(geo, {"star_delta": "delta", "n_parallel": 2})
+    assert (w["label"], w["connection"], w["missing"]) == ("2S-2P", "delta", None)
+    for letter, sums in _phasor_sums(w, geo).items():
+        assert len(sums) == 2 and abs(sums[0] - sums[1]) < 1e-9, letter       # balanced: no circulating current
+        assert abs(sums[0]) > 1.0
+    lines = TS.winding_text(w)
+    assert lines[1]["en"].startswith("Phase U: path 1: C") and "the paths in parallel" in lines[1]["en"]
+
+
+def test_winding_links_say_what_is_missing():
+    assert "slot and pole" in TS.winding_links({}, {})["missing"]["en"]
+    assert "do not divide" in TS.winding_links({"num_slots": 12, "num_poles": 14}, {"n_parallel": 3})["missing"]["en"]
+    assert "single-layer" in TS.winding_links({"num_slots": 12, "num_poles": 14}, {"layers": 2})["missing"]["en"]
+    m = TS.winding_links({"num_slots": 18, "num_poles": 16}, {"n_parallel": 3})["missing"]   # 3 coils of different phase angle
+    assert "whole winding sections (1 section)" in m["en"]                    # no balanced 3P split: said, not guessed
+
+
+@pytest.fixture()
+def api(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from motor_ai_sim import auth, users as U
+    from motor_ai_sim.api import app
+    monkeypatch.setenv("MOTRES_PRODUCTION_ROOT", str(tmp_path / "production"))
+    monkeypatch.setattr(U, "_USERS_FILE", tmp_path / "users.json")
+    monkeypatch.setenv("AUTH_SECRET", "test-secret-motor-test-sheet-rows-1234")
+    monkeypatch.setattr(auth, "_ADMIN_EMAILS", {"admin@example.com"})
+    monkeypatch.setattr(auth, "AUTH_ENFORCE", False)
+    monkeypatch.setenv("ADMIN_AUDIT_FILE", str(tmp_path / "admin_audit.jsonl"))
+    U.create_user("admin@example.com", "password-admin", role="admin", name="Admin")
+    U.create_user("eng@example.com", "password-eng", role="engineer", name="Engineer")
+    U.create_user("oem@example.com", "password-oem", role="oem", name="Factory")
+    U.set_nda("oem@example.com", True, "2026-10-01", by="admin@example.com")
+    h = {e: {"Authorization": f"Bearer {U.issue_token(e)}"} for e in ("admin@example.com", "eng@example.com", "oem@example.com")}
+    client = TestClient(app)
+    r = client.post("/api/admin/production/D/M1", headers=h["admin@example.com"], json={
+        "title": {"en": "Motor", "zh": "电机", "src_lang": "en", "status": {"en": "confirmed", "zh": "confirmed"}},
+        "order_quantity": 2, "product_type": "motor",
+        "members": [{"email": "eng@example.com", "role": "engineer"}, {"email": "oem@example.com", "role": "oem"}]})
+    assert r.status_code == 200, r.text
+    return client, h
+
+
+def test_settings_route_editor_sets_factory_reads(api):
+    from motor_ai_sim.production import store
+    client, h = api
+    url = "/api/production/D/M1/motor_test_sheet/settings"
+    got = client.get(url, headers=h["oem@example.com"]).json()
+    assert got["off"] == [] and got["can_edit"] is False and "history" not in got and got["rows"] == list(TS.STANDARD_ROWS)
+    assert client.put(url, headers=h["oem@example.com"], json=SEVEN).status_code == 403          # the factory does not choose its tests
+    assert client.put(url, headers=h["eng@example.com"], json={"off": ["emf"]}).status_code == 422
+    r = client.put(url, headers=h["eng@example.com"], json=SEVEN)
+    assert r.status_code == 200 and r.json()["changed"] is True
+    got = client.get(url, headers=h["eng@example.com"]).json()
+    assert got["off"] == SEVEN["off"] and got["can_edit"] is True
+    assert got["history"][-1]["by"] == "eng@example.com" and got["history"][-1]["old"] == {"off": [], "notes": {}}
+    assert got["history"][-1]["new"]["off"] == SEVEN["off"]
+    audit = store.audit_path("D", "M1").read_text(encoding="utf-8")
+    assert "motor_test_sheet_settings" in audit
+    assert client.put(url, headers=h["eng@example.com"], json=SEVEN).json()["changed"] is False   # no change, no history row
+    assert len(client.get(url, headers=h["eng@example.com"]).json()["history"]) == 1
+
+
+def test_checklist_item_follows_the_setting(tmp_path, monkeypatch):
+    from motor_ai_sim.production import checklist, store
+    monkeypatch.setenv("MOTRES_PRODUCTION_ROOT", str(tmp_path / "production"))
+    store.save_file("D", "M1", "production.json", {"die": "D", "config": "M1", "title": {"en": "M", "zh": "M"}, "product_type": "motor", "members": []})
+    item = lambda: next(i for i in checklist.generate("D", "M1")["items"] if i["key"] == "sheet:motor_tests")   # noqa: E731
+    before = item()
+    assert "oscilloscope pictures of the back-EMF" in before["requirement"]["en"]
+    store.save_file("D", "M1", "test_sheet.json", {"off": ["emf", "kv_kt"], "notes": {}})
+    after = item()
+    assert "oscilloscope" not in after["requirement"]["en"] and "not requested for this motor: emf, kv_kt" in after["requirement"]["en"]
+    assert after["revision_hash"] != before["revision_hash"]

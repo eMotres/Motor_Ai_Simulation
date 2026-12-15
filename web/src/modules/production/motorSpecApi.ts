@@ -28,7 +28,7 @@ export interface TestSheetRow {
   missing: { en: string; zh: string } | null;
   /** set when the source duty is on an older build or below the final step count */
   stale: { en: string; zh: string } | null;
-  limit: { en: string; zh: string }; limit_kind: 'proposed' | 'record'; source: string | null;
+  limit: { en: string; zh: string }; limit_kind: 'factory_check' | 'record'; source: string | null;
 }
 export interface MotorTestSheet {
   die: string; config: string; designation: string; quantity: number; connection: string; poles: number | null;

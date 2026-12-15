@@ -27,6 +27,8 @@ export interface ScopePreview {
   part_count?: number; file_count?: number;
   /** parts only PROPOSED in these categories (no confirmed category): hidden from him until an editor confirms */
   unconfirmed?: Array<{ id: string; name: Bilingual | string }>;
+  /** files of his parts that are also linked to a part or place outside his scope: hidden from him unless shared with his category */
+  shared_hidden?: Array<{ file_id: string; name: string; part_id: string | null }>;
   current?: string[] | null; gains?: { parts: string[]; files: string[] }; loses?: { parts: string[]; files: string[] };
 }
 

@@ -271,15 +271,24 @@ const ScopeEditor: React.FC<{ die: string; config: string; email?: string; value
       {err && <Typography sx={{ fontSize: 11, color: '#f87171', mt: 0.5 }}>{err}</Typography>}
       {value.length > 0 && pv && !pv.whole_production && (
         <Box sx={{ ...PANEL, p: 1, mt: 0.75, maxHeight: 260, overflow: 'auto' }} data-testid="scope-preview">
-          <Typography sx={{ fontSize: 12, fontWeight: 700, color: 'var(--text-1)' }}>
-            {t('production.scope.sees', { parts: pv.part_count ?? 0, files: pv.file_count ?? 0 })}
-          </Typography>
+          <Tooltip title={t('production.scope.freeTextTip')}>
+            <Typography sx={{ fontSize: 12, fontWeight: 700, color: 'var(--text-1)' }}>
+              {t('production.scope.sees', { parts: pv.part_count ?? 0, files: pv.file_count ?? 0 })}
+            </Typography>
+          </Tooltip>
           {(pv.parts ?? []).map((p) => <Typography key={p.id} sx={{ fontSize: 12, color: 'var(--text-1)' }}>{nameOf(p.name, lang)}{p.number ? ` · ${p.number}` : ''}</Typography>)}
           {(pv.files ?? []).map((f) => <Typography key={f.file_id} sx={{ fontSize: 11.5, color: 'var(--text-2)', pl: 1.5 }}>{f.name}</Typography>)}
           {(pv.unconfirmed ?? []).length > 0 && (
             <Tooltip title={t('production.scope.unconfirmedTip')}>
               <Typography sx={{ fontSize: 12, fontWeight: 700, color: '#d97706', mt: 0.75 }}>
                 {t('production.scope.unconfirmed', { n: pv.unconfirmed!.length })}: {pv.unconfirmed!.map((p) => nameOf(p.name, lang)).join(', ')}
+              </Typography>
+            </Tooltip>
+          )}
+          {(pv.shared_hidden ?? []).length > 0 && (
+            <Tooltip title={t('production.scope.sharedTip')}>
+              <Typography sx={{ fontSize: 12, fontWeight: 700, color: '#d97706', mt: 0.75 }} data-testid="scope-shared-hidden">
+                {t('production.scope.shared', { n: pv.shared_hidden!.length })}: {pv.shared_hidden!.map((f) => f.name).join(', ')}
               </Typography>
             </Tooltip>
           )}

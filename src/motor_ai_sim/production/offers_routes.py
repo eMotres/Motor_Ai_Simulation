@@ -1,0 +1,289 @@
+"""Routes of the supplier quotes (``offers.py``) and of the scoped supplier's "My parts" (owner 2026-12-15, TASK_oem_category_scope_and_quotes
+PR B).  Mounted by ``api.py`` next to the production router.
+
+* ``…/offers/mine…``: the category-scoped supplier's own quotes for his parts (``scope.py``; the routes are in ``scope.SCOPED_ROUTES``);
+* ``…/offers`` and ``…/offers/{id}/…``: our side - admins, the production's owner and the holder of the orders-and-prices right see every
+  quote and copy one into the cost row; an engineer without the right sees only whether a part is quoted (prices are owner-only);
+* ``/api/production/my-parts`` (+ ``.zip``): every production where the caller is a scoped supplier, his parts with files and his quote
+  state, behind the NDA gate."""
+from __future__ import annotations
+
+import datetime as _dt
+import io
+import re
+import zipfile
+from typing import Any, Dict, List, Optional
+from urllib.parse import quote
+
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import Response
+
+from motor_ai_sim.production import access, costs_write, models, offers, scope, store
+
+router = APIRouter(prefix="/api/production", tags=["production"])
+
+
+def _email(user: dict) -> str:
+    return str(user.get("email") or "").strip().lower()
+
+
+def _supplier(request: Request, die: str, config: str):
+    """(user, production, scope) of a category-scoped supplier behind the NDA gate; 404 for anybody else."""
+    user, production = access.require_member_with_full_view(request, die, config)
+    sc = scope.for_request(user, production, die, config)
+    if sc is None:
+        raise scope.not_found()
+    return user, production, sc
+
+
+def _part_row(p: dict, bom: Dict[str, dict], order_qty: int) -> Dict[str, Any]:
+    row = bom.get(str(p.get("id"))) or {}
+    per = 0 if models.is_per_order(row) else max(0, int(row.get("qty_per_motor") or 1)) if row else None
+    return {"id": p.get("id"), "name": p.get("name"), "number": p.get("number") or p.get("part_number"), "revision": p.get("revision"),
+            "material": p.get("material_i18n") or p.get("material"), "finish": p.get("spec_i18n") or p.get("spec"),
+            "qty_per_motor": per, "order_total": (per * order_qty) if per else (int(row.get("order_total") or 0) or None)}
+
+
+@router.get("/{die}/{config}/offers/mine")
+def my_offers(request: Request, die: str, config: str):
+    user, production, sc = _supplier(request, die, config)
+    key = offers.supplier_key(_email(user))
+    bom = {str(r.get("part_id")): r for r in store.load_file(die, config, "bom.json").get("rows", []) if isinstance(r, dict)}
+    qty = int(production.get("order_quantity") or 0)
+    mine = {o["part_id"]: offers.supplier_view(o) for o in offers.mine(die, config, key)}
+    return {"currencies": list(offers.CURRENCIES), "order_quantity": qty,
+            "parts": [{**_part_row(p, bom, qty), "offer": mine.get(str(p.get("id"))), "state": offers.state(mine.get(str(p.get("id"))))}
+                      for p in sc.parts if p.get("kind") != "assembly"]}
+
+
+@router.put("/{die}/{config}/offers/mine/{part_id}")
+async def put_my_offer(request: Request, die: str, config: str, part_id: str):
+    user, _production, sc = _supplier(request, die, config)
+    if not sc.has_part(part_id):
+        raise scope.not_found()
+    try:
+        values = offers.clean(await request.json())
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    rec = offers.put(die, config, part_id, offers.supplier_key(_email(user)), _email(user), values)
+    store.append_audit(die, config, models.audit_entry(_email(user), "update", "offer", str(rec.get("id")), {"part_id": part_id}))
+    return offers.supplier_view(rec)
+
+
+@router.delete("/{die}/{config}/offers/mine/{part_id}")
+def delete_my_offer(request: Request, die: str, config: str, part_id: str):
+    user, _production, sc = _supplier(request, die, config)
+    if not sc.has_part(part_id) or not offers.delete(die, config, part_id, offers.supplier_key(_email(user)), _email(user)):
+        raise scope.not_found()
+    store.append_audit(die, config, models.audit_entry(_email(user), "delete", "offer", part_id, {}))
+    return {"ok": True}
+
+
+@router.post("/{die}/{config}/offers/mine/{part_id}/file")
+async def upload_my_offer_file(request: Request, die: str, config: str, part_id: str):
+    """His quotation file (PDF, sheet, picture) on his quote of this part.  Stored with the production's files but listed nowhere else:
+    only he and our side reach it, through these routes."""
+    from motor_ai_sim.production.routes import _check_upload_length, _store_upload
+    user, _production, sc = _supplier(request, die, config)
+    key = offers.supplier_key(_email(user))
+    if not sc.has_part(part_id) or not any(o.get("part_id") == part_id for o in offers.mine(die, config, key)):
+        raise scope.not_found()
+    _check_upload_length(request, user)
+    form = await request.form()
+    uploaded = form.get("file")
+    if uploaded is None or isinstance(uploaded, str):
+        raise HTTPException(status_code=400, detail="No file uploaded")
+    file_id = await _store_upload(user, die, config, uploaded)
+    rec = offers.set_file(die, config, part_id, key, _email(user), file_id, str(uploaded.filename or "quotation")[:180])
+    store.append_audit(die, config, models.audit_entry(_email(user), "upload", "offer_file", part_id, {"file_id": file_id}))
+    return offers.supplier_view(rec or {})
+
+
+def _file_response(die: str, config: str, f: Optional[dict]) -> Response:
+    path = store.read_uploaded_file(die, config, str((f or {}).get("file_id") or ""))
+    if path is None:
+        raise HTTPException(status_code=404, detail="File not found")
+    name = str((f or {}).get("name") or "quotation")
+    safe = re.sub(r"[^A-Za-z0-9_.\-]+", "_", name) or "quotation"
+    return Response(content=path.read_bytes(), media_type="application/octet-stream",
+                    headers={"Content-Disposition": "attachment; filename=\"%s\"; filename*=UTF-8''%s" % (safe, quote(name)), "Cache-Control": "no-store"})
+
+
+@router.get("/{die}/{config}/offers/mine/{part_id}/file")
+def my_offer_file(request: Request, die: str, config: str, part_id: str):
+    user, _production, sc = _supplier(request, die, config)
+    o = next((o for o in offers.mine(die, config, offers.supplier_key(_email(user))) if o.get("part_id") == part_id), None)
+    if not sc.has_part(part_id) or o is None:
+        raise scope.not_found()
+    return _file_response(die, config, o.get("file"))
+
+
+# ── our side ────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+def _sees_prices(user: dict, production: dict) -> bool:
+    """Admins, the production's owner and the holder of the orders-and-prices right (``access.can_order_and_price``)."""
+    return access.can_order_and_price(user, production)
+
+
+@router.get("/{die}/{config}/offers")
+def all_offers(request: Request, die: str, config: str):
+    """Every quote of the production per part, side by side, with its change log (prices: owner, admins, the right's holder).  An editor
+    without the right gets the quote STATE per part only, no number and no supplier."""
+    user, production = access.require_member_with_full_view(request, die, config)
+    full = _sees_prices(user, production)
+    if not full and not access.can_edit(_email(user), production, access.is_admin(user)):
+        raise scope.not_found()
+    data = offers.load(die, config)
+    parts = [p for p in store.load_file(die, config, "parts.json").get("parts", []) if isinstance(p, dict) and p.get("kind") != "assembly"]
+    by_part: Dict[str, List[dict]] = {}
+    for o in data["offers"]:
+        by_part.setdefault(str(o.get("part_id")), []).append(o)
+    out = []
+    for p in parts:
+        rows = by_part.get(str(p.get("id"))) or []
+        states = [offers.state(o) for o in rows]
+        state = "quoted" if "quoted" in states else ("expired" if states else "not_quoted")
+        row: Dict[str, Any] = {"part_id": p.get("id"), "name": p.get("name"), "state": state}
+        if full:
+            row["offers"] = [{**o, "supplier": offers.supplier_label(str(o.get("supplier_key"))), "state": offers.state(o)}
+                             for o in sorted(rows, key=lambda o: str(o.get("updated_at") or ""), reverse=True)]
+        else:
+            row["count"] = len(rows)
+        out.append(row)
+    res: Dict[str, Any] = {"parts": out, "prices": full}
+    if full:
+        res["log"] = data["log"][-500:]
+    return res
+
+
+@router.get("/{die}/{config}/offers/{offer_id}/file")
+def offer_file(request: Request, die: str, config: str, offer_id: str):
+    user, production = access.require_member_with_full_view(request, die, config)
+    if not _sees_prices(user, production):
+        raise scope.not_found()
+    o = next((o for o in offers.load(die, config)["offers"] if o.get("id") == offer_id), None)
+    if o is None:
+        raise HTTPException(status_code=404, detail="Quote not found")
+    return _file_response(die, config, o.get("file"))
+
+
+@router.post("/{die}/{config}/offers/{offer_id}/copy-to-costs")
+async def copy_offer_to_costs(request: Request, die: str, config: str, offer_id: str):
+    """Body ``{qty}``: the unit price of the break that applies to ``qty`` pieces goes into the part's cost row of the motor list, in the
+    quote's currency, through the one cost writer (``costs_write``) with the quote as its ``price_source`` (kept while the row holds it)."""
+    user, production = access.require_member_with_full_view(request, die, config)
+    if not _sees_prices(user, production):
+        raise scope.not_found()
+    body = await request.json()
+    try:
+        qty = int((body or {}).get("qty"))
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=422, detail="qty: the number of pieces the price is for")
+    o = next((o for o in offers.load(die, config)["offers"] if o.get("id") == offer_id), None)
+    if o is None:
+        raise HTTPException(status_code=404, detail="Quote not found")
+    br = offers.break_for(o, qty)
+    if br is None:
+        raise HTTPException(status_code=422, detail="qty %d is below the quote's first quantity break" % qty)
+    row = next((r for r in store.load_file(die, config, "bom.json").get("rows", []) if isinstance(r, dict) and r.get("part_id") == o.get("part_id")), None)
+    if row is None:
+        raise HTTPException(status_code=422, detail="the part is not in the motor BOM")
+    per = 1 if models.is_per_order(row) else max(0, int(row.get("qty_per_motor") or 1))
+    price = br["unit_price"] if models.is_per_order(row) else costs_write.stored_price(float(br["unit_price"]), per, False)
+    who = _email(user)
+    changes = costs_write.apply_cost_rows(die, config, False, [{
+        "part_id": o["part_id"], "unit_price": price, "currency": o["currency"],
+        "source": {"kind": "offer", "offer_id": o["id"], "supplier": offers.supplier_label(str(o.get("supplier_key"))),
+                   "qty_break": br["qty"], "at": models._now(), "by": who}}])
+    store.append_audit(die, config, models.audit_entry(who, "update", "costs_from_offer", str(o["id"]), {"changes": changes}))
+    return {"changes": changes}
+
+
+# ── "My parts": every production of a scoped supplier ───────────────────────────────────────────────────────────────────────
+
+def _nda(request: Request, user: dict, rec: dict) -> Dict[str, Any]:
+    denial = access.full_view_denial(request, user, rec)
+    return {"ok": denial is None, "message": (denial or {}).get("message")}
+
+
+@router.get("/my-parts")
+def my_parts(request: Request):
+    user = access.require_signed_in(request)
+    email = _email(user)
+    out = []
+    today = _dt.date.today().isoformat()
+    for rec in scope.productions_of(email):
+        die, config = str(rec.get("die")), str(rec.get("config"))
+        nda = _nda(request, user, rec)
+        entry: Dict[str, Any] = {**scope.header(rec, email), "nda": nda}
+        if nda["ok"]:
+            sc = scope.cached(die, config, scope.member_categories(email, rec))
+            bom = {str(r.get("part_id")): r for r in store.load_file(die, config, "bom.json").get("rows", []) if isinstance(r, dict)}
+            qty = int(rec.get("order_quantity") or 0)
+            mine = {o["part_id"]: o for o in offers.mine(die, config, offers.supplier_key(email))}
+            docs = (store.load_file(die, config, "documents.json") or {}).get("documents", [])
+            stale = models.stale_file_ids(docs)
+            parts = []
+            for p in sc.parts:
+                if p.get("kind") == "assembly":
+                    continue
+                rp = models.resolve_part_files(p, [d for d in docs if isinstance(d, dict) and sc.doc_visible(d)], stale, False)
+                files = [f for f in (rp.get("drawing_files") or []) if isinstance(f, dict) and not f.get("stale")]
+                if isinstance(rp.get("optional_step"), dict) and not rp["optional_step"].get("stale"):
+                    files.append({**rp["optional_step"], "kind": "step"})
+                parts.append({**_part_row(p, bom, qty), "files": [{"file_id": f.get("file_id"), "name": f.get("name"), "kind": f.get("kind")}
+                                                                   for f in files if sc.has_file(f.get("file_id"))],
+                              "state": offers.state(mine.get(str(p.get("id"))), today)})
+            entry["parts"] = parts
+        out.append(entry)
+    return {"productions": out}
+
+
+@router.get("/my-parts.zip")
+def my_parts_zip(request: Request, die: Optional[str] = None, config: Optional[str] = None):
+    """One zip of the current files of his parts: one production (``?die=&config=``) or every production he is a scoped supplier of
+    (a folder each).  Behind the NDA gate; every file passes the same per-file rule as a single download."""
+    user = access.require_signed_in(request)
+    email = _email(user)
+    recs = [r for r in scope.productions_of(email) if (die is None or r.get("die") == die) and (config is None or r.get("config") == config)]
+    if not recs:
+        raise scope.not_found()
+    buf = io.BytesIO()
+    n = 0
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        used: set = set()
+        for rec in recs:
+            if not _nda(request, user, rec)["ok"]:
+                continue
+            d, c = str(rec["die"]), str(rec["config"])
+            sc = scope.cached(d, c, scope.member_categories(email, rec))
+            docs = (store.load_file(d, c, "documents.json") or {}).get("documents", [])
+            stale = models.stale_file_ids(docs)
+            names = {}
+            for p in sc.parts:
+                for f in list(p.get("drawing_files") or []) + ([p["optional_step"]] if isinstance(p.get("optional_step"), dict) else []):
+                    if isinstance(f, dict) and f.get("file_id"):
+                        names[str(f["file_id"])] = str(f.get("name") or f["file_id"])
+            for doc in docs:
+                if isinstance(doc, dict) and doc.get("file_id") and sc.doc_visible(doc) and not doc.get("internal"):
+                    names.setdefault(str(doc["file_id"]), str(doc.get("name") or doc["file_id"]))
+            folder = re.sub(r"[^\w.\-]+", "_", "%s_%s" % (d, c), flags=re.UNICODE)
+            for fid, nm in sorted(names.items(), key=lambda kv: kv[1].lower()):
+                if fid in stale or not sc.has_file(fid):
+                    continue
+                path = store.read_uploaded_file(d, c, fid)
+                if path is None:
+                    continue
+                arc = "%s/%s" % (folder, re.sub(r"[\\/:*?\"<>|]+", "_", nm) or fid)
+                k = 2
+                while arc.lower() in used:
+                    arc = "%s/%d_%s" % (folder, k, nm)
+                    k += 1
+                used.add(arc.lower())
+                zf.writestr(arc, path.read_bytes())
+                n += 1
+            store.append_audit(d, c, models.audit_entry(email, "download", "my_parts_zip", "%s/%s" % (d, c), {}))
+    if n == 0:
+        raise HTTPException(status_code=404, detail="No file to download")
+    return Response(content=buf.getvalue(), media_type="application/zip",
+                    headers={"Content-Disposition": "attachment; filename=\"my_parts.zip\"", "Cache-Control": "no-store"})

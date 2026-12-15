@@ -50,6 +50,12 @@ SCOPED_ROUTES: FrozenSet[tuple] = frozenset({
     ("GET", "/{die}/{config}/checklist"),
     ("PUT", "/{die}/{config}/checklist"),
     ("GET", "/{die}/{config}/checklist.xlsx"),
+    # his own quotes (offers_routes.py)
+    ("GET", "/{die}/{config}/offers/mine"),
+    ("PUT", "/{die}/{config}/offers/mine/{part_id}"),
+    ("DELETE", "/{die}/{config}/offers/mine/{part_id}"),
+    ("POST", "/{die}/{config}/offers/mine/{part_id}/file"),
+    ("GET", "/{die}/{config}/offers/mine/{part_id}/file"),
 })
 
 

@@ -634,3 +634,10 @@ export interface OrderSendPreview {
   disabled: string[]; can_send: boolean;
 }
 export interface OrderSendRecord { at: string; by: string; to: string; cc: string[]; subject: string; mode: string; result: 'sent' | 'failed' | 'not_configured'; sha256: string | null; files: string[] }
+
+/** One order line on its own (owner 2026-12-15): what was ordered and the part's CURRENT drawing and STEP (one per kind). */
+export interface OrderLineFiles {
+  order_id: string; number: string; status: string; part_id: string; position: number; name: Bilingual; revision: string;
+  qty_per_motor: number; motors: number; spares: number; qty: number;
+  files: Array<{ file_id: string; name: string; kind: 'pdf' | 'step' }>;
+}

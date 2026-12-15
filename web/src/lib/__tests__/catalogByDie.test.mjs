@@ -93,7 +93,7 @@ test('row values: the rated point, battery nominal (or cells x nominal cell volt
   assert.deepEqual(rowValues({ name: 'L' }, { ...d, runs: [{ primary: true, steps: 48, gap_layers: 2 }] }).ripple_low, { steps: 48, gap_layers: 2 });
   assert.deepEqual(rowValues({ name: 'L' }, { ...d, runs: [{ primary: true, steps: 96, gap_layers: 1 }] }).ripple_low, { steps: 96, gap_layers: 1 });
   assert.equal(rowValues({ name: 'L' }, { ...d, runs: [] }).ripple_low, null);            // unknown fidelity: no mark, no guess
-  assert.deepEqual(rowValues({ name: 'L' }, { ...d, result: { v_ll_peak_v: 48.7 } }).voltage, { kind: 'vll_peak', v: 48.7 });
+  assert.deepEqual(rowValues({ name: 'L' }, { ...d, result: { v_ll_peak_v: 48.7 } }).voltage, { kind: 'vll_peak', v: 48.7, basis: '2d' });
   assert.equal(rowValues({ name: 'L' }, null), null);
 });
 

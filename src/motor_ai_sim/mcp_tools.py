@@ -375,14 +375,17 @@ def _battery_v(cfg: dict) -> Dict[str, Optional[float]]:
             "dc_bus_max_v": _f(b.get("v_max"))}
 
 
-def _duty_headline(d: dict) -> Dict[str, Any]:
+def _duty_headline(d: dict, k_now: Optional[float] = None) -> Dict[str, Any]:
+    from motor_ai_sim import voltage_3d
     r = d.get("result") if isinstance(d.get("result"), dict) else {}
+    vpk = voltage_3d.peak(d, k_now)
     return {"duty": d.get("name"), "mode": d.get("mode") or "motor",
             "speed_rpm": _f(d.get("rpm"), 1),
             "torque_nm": _f(d.get("torque_nm")), "power_kw": _f(d.get("power_kw")),
             "phase_current_a_rms": _f(d.get("current_arms")),
             "efficiency_pct": _f(r.get("efficiency_pct"), 2),
-            "line_voltage_peak_v": _f(r.get("v_ll_peak_v"), 1),
+            # the 3-D corrected peak, corrected once (voltage_3d); "2d" = no 3-D factor is known for this machine
+            "line_voltage_peak_v": _f(vpk["v"], 1), "line_voltage_basis": vpk["basis"],
             # THE motor mass is the FULL assembled mass (owner 2026-10-14); the active (EM parts) mass is the
             # separate row the electromagnetic model uses.  `mass_partial` = no CAD model yet: the active mass only.
             "mass_kg": _f(r.get("mass_kg")),
@@ -402,7 +405,9 @@ def _machines() -> List[Dict[str, Any]]:
     for die in _visible_tree():
         for c in die.get("configs") or []:
             # bench-test / validation points are not offered to outside agents (owner 2026-10-28)
-            duties = [_duty_headline(d) for d in c.get("duties") or [] if not is_test_duty(d)]
+            from motor_ai_sim import voltage_3d
+            _k = voltage_3d.config_k_flux_for(str(die.get("name") or ""), str(c.get("name") or ""))
+            duties = [_duty_headline(d, _k) for d in c.get("duties") or [] if not is_test_duty(d)]
             masses = [x["mass_kg"] for x in duties if x["mass_kg"] is not None]
             out.append({
                 "die": die.get("name"), "config": c.get("name"),
@@ -458,7 +463,8 @@ def _performance(die_name: str, cfg_name: str, duty_name: str) -> Dict[str, Any]
     from motor_ai_sim import duty_results as _dr
     stored = ((_dr.index(die_name).get(cfg_name) or {}).get(duty_name) or {})
     coupled = stored.get("coupled") if isinstance(stored.get("coupled"), dict) else {}
-    head = _duty_headline(duty)
+    from motor_ai_sim import voltage_3d
+    head = _duty_headline(duty, voltage_3d.config_k_flux_for(die_name, cfg_name))
     losses = {"total_electromagnetic_w": _f(r.get("loss_w"), 1),
               "core_w": _f(r.get("p_core_w"), 1),
               "copper_w": _f(r.get("p_stranded_w"), 1),

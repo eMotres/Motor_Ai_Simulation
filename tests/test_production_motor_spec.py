@@ -90,9 +90,11 @@ def test_notes_say_older_build_and_fewer_than_96_steps():
     cfg = dict(CFG, duties=[_duty("rated", 0.88, 0.62, 13628, 48.9, steps=48), CFG["duties"][1]])
     t2 = _table(cfg)
     assert t2["duties"]["optimal"]["low_steps"] is True and t2["duties"]["peak"]["low_steps"] is False
-    notes = motor_spec.build_notes(t2)
+    # the "2-D voltage" note (voltage_3d, 2026-12-15: these synthetic duties carry no 3-D factor) is pinned in test_voltage_3d.py
+    notes = [n for n in motor_spec.build_notes(t2) if "Battery Voltage" not in n["en"]]
     assert len(notes) == 2 and "48 steps" in notes[0]["en"] and "96" in notes[0]["en"] and "48" in notes[0]["zh"]
-    assert not motor_spec.build_notes(_table(mass={"full_kg": 0.5, "active_kg": 0.095, "partial": False}))
+    assert not [n for n in motor_spec.build_notes(_table(mass={"full_kg": 0.5, "active_kg": 0.095, "partial": False}))
+                if "Battery Voltage" not in n["en"]]
 
 
 def test_xlsx_is_one_vertical_table_in_the_factorys_layout():

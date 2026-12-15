@@ -1,0 +1,106 @@
+"""THE line-to-line peak voltage a reader is shown: the 3-D corrected one, corrected exactly once (owner 2026-12-15, relayed by
+the Flowtric session: «сделай все с поправками в 3d»; TASK_voltage_3d_everywhere.md).
+
+A stored duty carries the line peak in two places with two possible meanings:
+
+* ``result.v_ll_peak_v`` - the number a Simulation run recorded.  The Simulation card saves it MULTIPLIED by the Stage A flux
+  factor when its 3-D toggle is on and then stamps that factor as ``result.end3d_k`` (``ActiveFamilyStrip``); a result without
+  the stamp is the plain 2-D value (the toggle off, or a run filed by a runner).  The read-only inventory of 2026-12-15 (all
+  current configurations) confirmed it: every stamped value is the summary's 2-D value x its stamp, every unstamped one equals
+  the 2-D summary value.
+* ``summary.V_line_peak_V`` - always the 2-D value of the solve (its ``end3d`` block, when stored, names the factor of the
+  passport that existed then).
+
+So: a stamped result is shown as stored (its factor is already in it, never applied again); a 2-D value is multiplied by the
+factor of the configuration's CURRENT passport (``motor_tests.model_source.resolve_end3d``, the resolver a served duty uses),
+else by the factor its own summary stored; with no factor at all the 2-D value is returned marked ``basis: "2d"``, never passed
+off as corrected.  Phase peak (``v_phase_peak_v`` / ``V_phase_peak_V``) follows the same rule.  Pure apart from
+:func:`config_k_flux`, which reads the passport store."""
+from __future__ import annotations
+
+import logging
+import math
+from typing import Any, Dict, Mapping, Optional
+
+log = logging.getLogger(__name__)
+
+BASIS_3D = "3d"
+BASIS_2D = "2d"
+
+#: (result key, summary key) of the two quantities this module serves
+LINE = ("v_ll_peak_v", "V_line_peak_V")
+PHASE = ("v_phase_peak_v", "V_phase_peak_V")
+
+
+def _num(v: Any) -> Optional[float]:
+    if v is None or isinstance(v, bool):
+        return None
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    return f if math.isfinite(f) else None
+
+
+def _factor(k: Any, what: str) -> Optional[float]:
+    from motor_ai_sim.end3d_factors import accepted_factor
+    return accepted_factor(k, what)
+
+
+def config_k_flux(die_doc: Optional[Mapping[str, Any]], cfg_doc: Optional[Mapping[str, Any]]) -> Optional[float]:
+    """The flux factor of the configuration's current Stage A passport (geometry fingerprint lookup), or None (no passport, or the
+    lookup failed: then the duties' own stored factors still apply)."""
+    try:
+        from motor_ai_sim.motor_tests.model_source import resolve_end3d
+        e = resolve_end3d(dict(die_doc or {}), dict(cfg_doc or {}))
+    except Exception:                                       # noqa: BLE001 - no passport is the normal state of many machines
+        log.debug("voltage_3d: no passport for this configuration", exc_info=True)
+        return None
+    return _factor((e or {}).get("k_flux"), "passport k_flux") if isinstance(e, dict) else None
+
+
+def config_k_flux_for(die: str, config: str) -> Optional[float]:
+    """:func:`config_k_flux` of a stored catalog configuration, read by name (None when either document cannot be read)."""
+    try:
+        from motor_ai_sim.routes import family
+        die_doc = family._load_yaml(family._die_file(die), "die")
+        cfg_doc = family._load_yaml(family._cfg_file(die, config), "configuration")
+    except Exception:                                       # noqa: BLE001 - an unreadable record: the stored factors still apply
+        return None
+    return config_k_flux(die_doc, cfg_doc)
+
+
+def peak(duty: Optional[Mapping[str, Any]], k_now: Optional[float] = None, *, which=LINE) -> Dict[str, Any]:
+    """``{"v", "v_2d", "k", "basis", "source"}`` of one stored duty (``basis`` None and ``v`` None when nothing is stored).
+
+    ``k_now`` = :func:`config_k_flux` of the duty's configuration (the caller reads it once per configuration)."""
+    d = duty if isinstance(duty, Mapping) else {}
+    res = d.get("result") if isinstance(d.get("result"), Mapping) else {}
+    summ = d.get("summary") if isinstance(d.get("summary"), Mapping) else {}
+    e3 = summ.get("end3d") if isinstance(summ.get("end3d"), Mapping) else {}
+    r_key, s_key = which
+    rv = _num(res.get(r_key))
+    if rv is not None:
+        stamp = _factor(res.get("end3d_k"), "result.end3d_k") if res.get("end3d_k") is not None else None
+        if stamp is not None:                               # recorded WITH the factor: shown as stored, never corrected again
+            return {"v": rv, "v_2d": rv / stamp, "k": stamp, "basis": BASIS_3D, "source": "result"}
+        v2, source = rv, "result"
+    else:
+        v2, source = _num(summ.get(s_key)), "summary"
+    if v2 is None:
+        return {"v": None, "v_2d": None, "k": None, "basis": None, "source": None}
+    k = _factor(k_now, "k_now") if k_now is not None else None
+    if k is None:
+        k = _factor(e3.get("k_flux"), "summary.end3d.k_flux") if e3.get("k_flux") is not None else None
+    if k is None:
+        return {"v": v2, "v_2d": v2, "k": None, "basis": BASIS_2D, "source": source}
+    return {"v": v2 * k, "v_2d": v2, "k": k, "basis": BASIS_3D, "source": source}
+
+
+def line_peak(duty: Optional[Mapping[str, Any]], k_now: Optional[float] = None) -> Optional[float]:
+    """The shown line-to-line peak [V] of ``duty`` (3-D when a factor is known), or None."""
+    return peak(duty, k_now)["v"]
+
+
+def phase_peak(duty: Optional[Mapping[str, Any]], k_now: Optional[float] = None) -> Optional[float]:
+    return peak(duty, k_now, which=PHASE)["v"]

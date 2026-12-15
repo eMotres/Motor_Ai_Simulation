@@ -997,6 +997,9 @@ def build_datasheet(*, die: str, cfg: str, die_doc: Dict[str, Any],
     from openpyxl.utils import get_column_letter
 
     geo = dict(die_doc.get("geometry") or {})
+    # the line peak every voltage row shows: 3-D corrected exactly once (voltage_3d, 2026-12-15)
+    from motor_ai_sim import voltage_3d as _V3
+    _k_now = _V3.config_k_flux(die_doc, cfg_doc)
     geo.update(cfg_doc.get("geometry_overrides") or {})
     wind = cfg_doc.get("winding") or {}
     mats = cfg_doc.get("materials") or {}
@@ -1360,9 +1363,12 @@ def build_datasheet(*, die: str, cfg: str, die_doc: Dict[str, Any],
             [((_ctrl(d).get("dc_link") or {}).get("i_cap_rms_A")) for d in duties],
             "what the link capacitor carries — computed from the modulator's "
             "switching functions, ideal devices", 0)
+    _vpk = [_V3.peak(d, _k_now) for d in duties]
+    _v2d = any(p["basis"] == _V3.BASIS_2D for p in _vpk)
     row("Minimum bus voltage (V)",
-        [_g(d, "result.v_ll_peak_v", "summary.V_line_peak_V") for d in duties],
-        "line-to-line peak of the solved waveform — the DC bus must stay above it", 1)
+        [p["v"] for p in _vpk],
+        "line-to-line peak of the solved waveform, with the 3-D end-effect correction — the DC bus must stay above it"
+        + (" (a duty without a 3-D factor shows its 2-D value)" if _v2d else ""), 1)
     # TWO IN-PHASE SETS (winding.phases 6, owner 2026-10-29): each set's
     # controller switches HALF the stored current; the stored value is both
     # sets together.  Said in the label, and the per-set rows come first —
@@ -1982,15 +1988,14 @@ def build_datasheet(*, die: str, cfg: str, die_doc: Dict[str, Any],
         # the number that decides whether a duty is actually reachable
         vmin = batt.get("v_min")
         if vmin:
-            marg = [((float(vmin) - float(v)) if (v := _g(d, "result.v_ll_peak_v",
-                                                          "summary.V_line_peak_V")) else None)
+            marg = [((float(vmin) - float(v)) if (v := _V3.line_peak(d, _k_now)) else None)
                     for d in duties]
             row("Margin at empty pack (V)", marg,
                 "empty-pack voltage minus the duty's bus voltage — negative means "
                 "that duty drops out before the battery is empty", 1)
             row("Bus voltage used (%)",
                 [((100.0 * float(v) / float(vmin))
-                  if (v := _g(d, "result.v_ll_peak_v", "summary.V_line_peak_V")) else None)
+                  if (v := _V3.line_peak(d, _k_now)) else None)
                  for d in duties],
                 "share of the empty-pack voltage the duty needs; above 100 % the "
                 "point is not reachable at the end of the discharge", 1)

@@ -2713,6 +2713,16 @@ def _die_source_of(die_dir) -> str:
         return "private"
 
 
+def _shown_line_peak(d: dict, k_now) -> Optional[dict]:
+    """The served line peak of one duty (``voltage_3d``, 2026-12-15): ``{v, basis, k}``, the 3-D corrected value corrected once,
+    ``basis`` "2d" when no factor is known; None when nothing is stored.  The duty's own ``result`` is never changed."""
+    from motor_ai_sim import voltage_3d
+    p = voltage_3d.peak(d, k_now)
+    if p["v"] is None:
+        return None
+    return {"v": round(float(p["v"]), 3), "basis": p["basis"], "k": p["k"]}
+
+
 def _build_config_row(die: dict, c: dict, name: str, _dr_cfg: dict) -> dict:
     """One configuration's catalog row, from the die document, the configuration document and the stored solver answers of
     THIS configuration.  Pure: no caller, no access - what ``tree`` caches per configuration (see ``_config_row``)."""
@@ -2720,6 +2730,8 @@ def _build_config_row(die: dict, c: dict, name: str, _dr_cfg: dict) -> dict:
     w = c.get("winding") or {}
     _bsigs = _build_sigs(die, c)
     _bsig = _bsigs[0]
+    from motor_ai_sim import voltage_3d as _V3
+    _k3_now = _V3.config_k_flux(die, c)        # the current passport's flux factor, once per configuration (None = 2-D)
     _role, _role_src = _config_role(c)
     _apps, _apps_err = config_applications(c)
     return {
@@ -2799,6 +2811,8 @@ def _build_config_row(die: dict, c: dict, name: str, _dr_cfg: dict) -> dict:
                             or (d.get("summary") or {}).get("star_delta")),
              "torque_nm": d.get("torque_nm"), "power_kw": d.get("power_kw"),
              "note": d.get("note", ""), "result": _with_mech_loss(d),
+             # the line peak a reader is shown: 3-D corrected exactly once (voltage_3d); absent when nothing is stored
+             **({"v_ll_peak": _vp} if (_vp := _shown_line_peak(d, _k3_now)) else {}),
              # The lead / phase-board loss as its own term and the efficiency AT THE TERMINALS, derived at serve time from
              # the configuration's `terminals:` block (owner 2026-11-18); absent when none is stated.  The duty's own
              # `result` / `summary` above are never changed.

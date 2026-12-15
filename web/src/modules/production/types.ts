@@ -669,3 +669,10 @@ export interface OurQuotes { prices: boolean; parts: Array<{ part_id: string; na
 export interface MyPartsProduction { die: string; config: string; title: Bilingual; order_quantity: number; current_revision: string;
   nda: { ok: boolean; message?: string | null };
   parts?: Array<QuotePart & { files: Array<{ file_id: string; name: string; kind?: string }>; state: QuoteState }> }
+
+/** One order line on its own (owner 2026-12-15): what was ordered and the part's CURRENT drawing and STEP (one per kind). */
+export interface OrderLineFiles {
+  order_id: string; number: string; status: string; part_id: string; position: number; name: Bilingual; revision: string;
+  qty_per_motor: number; motors: number; spares: number; qty: number;
+  files: Array<{ file_id: string; name: string; kind: 'pdf' | 'step' }>;
+}

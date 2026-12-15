@@ -134,7 +134,7 @@ const ActiveFamilyStrip: React.FC = () => {
     setDesig(null);
     if (ctx?.die && ctx?.config) {
       void fetchDesignation(String(ctx.die), String(ctx.config))
-        .then((a) => { if (alive) setDesig(a?.complete && a.designation ? a.designation : null); });
+        .then((a) => { if (alive) setDesig(a?.complete && a.designation ? (a.built?.designation ?? a.designation) : null); });
     }
     return () => { alive = false; };
   }, [ctx?.die, ctx?.config]);

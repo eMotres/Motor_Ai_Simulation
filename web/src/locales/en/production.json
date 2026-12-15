@@ -1333,7 +1333,11 @@
       "toMissing": "Type the supplier's e-mail address",
       "saveAddress": "Save this address to the supplier record"
     },
-    "supplierNote": "Note to the supplier (goes into the order sheet and the mail)"
+    "supplierNote": "Note to the supplier (goes into the order sheet and the mail)",
+    "lineZip": "Download this position",
+    "lineQty": "{per} per motor × {motors} motors + {spares} spares = {total}",
+    "lineNoFiles": "This part has no current drawing or STEP.",
+    "openLineTip": "Open this position: its drawing and STEP"
   },
   "rights": {
     "title": "Orders and prices",

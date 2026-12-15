@@ -232,8 +232,10 @@ async def compute_points(request: Request, die: str, config: str):
 # ---------------------------------------------------------------------------
 
 def _project_staff(user: Dict[str, Any], role: Optional[str]) -> bool:
+    """Our staff by the global account, never by the project role (owner 2026-12-15): a customer is the project "owner" and his
+    people are project "engineers", so they see bench tests only behind ``tests_visible_to_customer``, like a project customer."""
     from motor_ai_sim.development import access as DA
-    return DA.is_engineer(user) or role in ("owner", "engineer")
+    return DA.is_engineer(user or {})
 
 
 @project_router.get("/tests")

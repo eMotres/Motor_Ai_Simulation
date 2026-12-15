@@ -10,9 +10,10 @@ Each entry tells what the CALLER would see when it opens that production in the 
 the production routes apply:
 
 * a production member (owner / engineer / oem) and a global admin: their own production view;
-* any other project member (project ``owner`` / ``engineer`` / ``customer``): the derived read-only ``viewer`` - visible
-  (not internal) documents, customer-visible threads, the tests (a project customer only behind the configuration's
-  ``tests_visible_to_customer`` flag);
+* any other project member who is OUR STAFF (global account role, ``project_link.viewer_role``): the derived read-only
+  ``viewer`` - visible (not internal) documents, customer-visible threads, the tests;
+* a project member who is not our staff (the customer side: project ``owner`` / ``engineer`` / ``customer``): NO entry at
+  all, not even the production's name (owner 2026-12-15: the customer sees only the timeline);
 * nothing about costs, the member list, parts or factory-only threads ever leaves here.
 
 Global engineers who are not project members see the project (``development.access``) but get no derived production
@@ -72,7 +73,9 @@ def _entry(user: dict, project: dict, link: dict) -> Optional[Dict[str, Any]]:
     email = str(user.get("email") or "")
     admin = PA.is_admin(user)
     prod_role = PM.is_member(email, production)
-    proj_role = project_link.project_role(email, project)
+    proj_role = project_link.viewer_role(email, project)
+    if prod_role is None and not admin and not project_link.is_staff_account(email):
+        return None                                         # the customer side: no entry, no hint (timeline only)
     if prod_role is not None:
         role = prod_role
     elif admin:
@@ -247,6 +250,11 @@ def unlink_production(project_id: str, die: str, config: str, request: Request):
     from motor_ai_sim.development import store
     from motor_ai_sim.development.models import now
     user, project, _role = access.require_project(request, project_id, edit=True)
+    from motor_ai_sim.production import access as PA
+    from motor_ai_sim.production import project_link
+    if not (PA.is_admin(user) or project_link.is_staff_account(str(user.get("email") or ""))):
+        # the customer side never sees a production, so it cannot unlink one either (and learns nothing from the answer)
+        raise HTTPException(status_code=404, detail="This production is not linked to the project")
     rows = [r for r in project.get("linked_productions") or [] if isinstance(r, dict)]
     if not any(_key(r.get("die"), r.get("config")) == _key(die, config) for r in rows):
         raise HTTPException(status_code=404, detail="This production is not linked to the project")

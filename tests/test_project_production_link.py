@@ -1,7 +1,11 @@
 """A production seen through the development project that links its motor (owner 2026-11-02).
 
 Access matrix (customer / project engineer / factory / outsider / admin; linked vs unlinked motor), several linked motors,
-derived access gone after unlink or member removal, and bench-test duties hidden from the project results."""
+derived access gone after unlink or member removal, and bench-test duties hidden from the project results.
+
+Since 2026-12-15 (owner: the customer sees only the timeline) the derived viewer is for OUR STAFF only, so the project members
+of this file are staff accounts (global role engineer) in the project roles customer / engineer: the file pins what a staff
+viewer reads.  The customer side (no derived access at all) is pinned in ``test_customer_no_production.py``."""
 from __future__ import annotations
 
 import pytest
@@ -13,9 +17,9 @@ from motor_ai_sim.motor_tests import store as MTS
 ADMIN = "admin@example.com"
 PROD_ENG = "prod-eng@example.com"          # production engineer member (ours)
 OEM = "oem@example.com"                    # the factory: production oem member, NDA signed
-CUSTOMER = "customer@example.com"          # project customer, NDA signed
-CUSTOMER_NO_NDA = "customer2@example.com"  # project customer, no NDA
-PROJ_ENG = "proj-eng@example.com"          # project engineer (an ordinary account)
+CUSTOMER = "customer@example.com"          # staff account in the project role customer, NDA signed
+CUSTOMER_NO_NDA = "customer2@example.com"  # staff account in the project role customer, no NDA
+PROJ_ENG = "proj-eng@example.com"          # staff account in the project role engineer
 OUTSIDER = "outsider@example.com"
 GLOBAL_ENG = "global-eng@example.com"      # global engineer, member of nothing
 DIE = "Demo die"
@@ -56,9 +60,9 @@ def env(tmp_path, monkeypatch):
     U.create_user(ADMIN, "password-admin", role="admin", name="Admin")
     U.create_user(PROD_ENG, "password-peng", role="engineer", name="Prod engineer")
     U.create_user(OEM, "password-oem", role="oem", name="Factory")
-    U.create_user(CUSTOMER, "password-cust", role="user", name="Customer")
-    U.create_user(CUSTOMER_NO_NDA, "password-cust2", role="user", name="Customer 2")
-    U.create_user(PROJ_ENG, "password-proj", role="user", name="Project engineer")
+    U.create_user(CUSTOMER, "password-cust", role="engineer", name="Customer")
+    U.create_user(CUSTOMER_NO_NDA, "password-cust2", role="engineer", name="Customer 2")
+    U.create_user(PROJ_ENG, "password-proj", role="engineer", name="Project engineer")
     U.create_user(OUTSIDER, "password-out", role="user", name="Outsider")
     U.create_user(GLOBAL_ENG, "password-geng", role="engineer", name="Global engineer")
     for e in (OEM, CUSTOMER):

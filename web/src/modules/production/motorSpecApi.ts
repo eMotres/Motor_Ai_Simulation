@@ -29,12 +29,21 @@ export interface TestSheetRow {
   /** set when the source duty is on an older build or below the final step count */
   stale: { en: string; zh: string } | null;
   limit: { en: string; zh: string }; limit_kind: 'factory_check' | 'record'; source: string | null;
+  /** the production's note on this row (one language, as its editor typed it) */
+  note?: string;
 }
+export type Bi = { en: string; zh: string };
+/** The production's rows-off / notes setting of the test sheet; ``rows`` = the standard row ids in sheet order. */
+export interface TestSheetSettings { off: string[]; notes: Record<string, string>; rows: string[]; note_max: number; can_edit: boolean }
 export interface MotorTestSheet {
   die: string; config: string; designation: string; quantity: number; connection: string; poles: number | null;
   test_speed_rpm: number | null; temperature_c: number; k_flux: number | null; revision: string; generated_at: string;
   rows: TestSheetRow[]; warnings: Array<{ en: string; zh: string }>; notes: Array<{ en: string; zh: string }>;
   limit_label: { en: string; zh: string }; motor_columns: number;
+  /** the winding connection the sheet tests against, as lines (or one "Missing" line) */
+  winding_lines?: Bi[];
+  /** standard rows switched off for this production, with their text and note */
+  not_requested?: Array<{ key: string; test: Bi; note: string | null }>;
 }
 
 /** The shown text of a row value in the reader's language ('—' when the table has none). */
@@ -73,6 +82,17 @@ export const motorSpecApi = {
     return (await r.json()) as MotorTestSheet;
   },
   /** The test sheet as the factory fills it in: Excel or PDF (EN + 中文); named by the server. */
+  testSheetSettings: async (die: string, config: string): Promise<TestSheetSettings> => {
+    const r = await fetch(`${API}${path(die, config).replace(/motor_spec$/, 'motor_test_sheet')}/settings`, { cache: 'no-store' });
+    if (!r.ok) return fail(r);
+    return (await r.json()) as TestSheetSettings;
+  },
+  saveTestSheetSettings: async (die: string, config: string, body: { off: string[]; notes: Record<string, string> }): Promise<void> => {
+    const r = await fetch(`${API}${path(die, config).replace(/motor_spec$/, 'motor_test_sheet')}/settings`, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+    if (!r.ok) return fail(r);
+  },
   downloadTestSheet: async (die: string, config: string, kind: 'xlsx' | 'pdf'): Promise<void> => {
     const r = await fetch(`${API}${path(die, config).replace(/motor_spec$/, 'motor_test_sheet')}.${kind}`);
     if (!r.ok) return fail(r);

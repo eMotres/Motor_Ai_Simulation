@@ -17,6 +17,7 @@ import HelpTip from '../../common/HelpTip';
 import { productionApi } from '../../../modules/production/api';
 import { makeBilingual, memberLabel, oemWithoutNda, productionKey } from '../../../modules/production/helpers';
 import type { Bilingual, MemberRole, Production, ScopePreview } from '../../../modules/production/types';
+import { modeOf, scopeChanged, valueForMode, type ScopeMode } from '../../../modules/production/scopeEdit';
 
 const API = (import.meta.env.VITE_API_URL ?? 'http://localhost:8001') as string;
 const PANEL = { bgcolor: 'var(--panel-2)', border: '1px solid var(--line-soft)', borderRadius: 1.5 } as const;
@@ -142,11 +143,11 @@ const ProductionDrawer: React.FC<{
   const [qty, setQty] = useState('100');
   const [email, setEmail] = useState<string | null>(null);
   const [role, setRole] = useState<MemberRole>('oem');
-  const [addCats, setAddCats] = useState<string[]>([]);
-  const [editScope, setEditScope] = useState<{ email: string; cats: string[] } | null>(null);
+  const [addCats, setAddCats] = useState<string[] | null>(null);            // null = All parts (the default for a new member)
+  const [editScope, setEditScope] = useState<{ email: string; cats: string[] | null; stored: unknown } | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  useEffect(() => { setTitle(''); setQty('100'); setEmail(null); setRole('oem'); setAddCats([]); setEditScope(null); setErr(null); }, [row?.die, row?.config]);
+  useEffect(() => { setTitle(''); setQty('100'); setEmail(null); setRole('oem'); setAddCats(null); setEditScope(null); setErr(null); }, [row?.die, row?.config]);
 
   const act = async (fn: () => Promise<unknown>, okMsg: string) => {
     setBusy(true); setErr(null);
@@ -180,7 +181,7 @@ const ProductionDrawer: React.FC<{
                   <Chip size="small" label={t(`production.role.${m.role}`)} sx={{ ...CHIP_SX, color: ROLE_COLOR[m.role], bgcolor: `${ROLE_COLOR[m.role]}1f` }} />
                   {m.role === 'oem' && (
                     <Tooltip title={m.categories && !m.categories.length ? t('production.scope.noneTip') : t('production.scope.tip')}>
-                      <Chip size="small" clickable data-testid={`scope-chip-${m.email}`} onClick={() => setEditScope({ email: m.email, cats: m.categories ?? [] })}
+                      <Chip size="small" clickable data-testid={`scope-chip-${m.email}`} onClick={() => setEditScope({ email: m.email, cats: m.categories ?? null, stored: m.categories ?? null })}
                         label={m.categories ? (m.categories.length ? m.categories.join(', ') : t('production.scope.none')) : t('production.scope.all')}
                         sx={{ ...CHIP_SX, ...(m.categories && !m.categories.length ? { color: WARN, bgcolor: `${WARN}1f` } : { color: 'var(--text-2)', bgcolor: 'var(--panel-2)' }) }} />
                     </Tooltip>
@@ -202,7 +203,10 @@ const ProductionDrawer: React.FC<{
                   <Box sx={{ display: 'flex', gap: 1, mt: 1 }}>
                     <Button size="small" variant="contained" disabled={busy} sx={{ textTransform: 'none' }} data-testid="scope-save"
                       onClick={() => void act(async () => {
-                        await productionApi.adminAddMember(row.die, row.config, editScope.email, 'oem', editScope.cats.length ? editScope.cats : null);
+                        // an unchanged Save never changes the stored value; null (All) only when chosen explicitly
+                        if (scopeChanged(editScope.cats, editScope.stored)) {
+                          await productionApi.adminAddMember(row.die, row.config, editScope.email, 'oem', editScope.cats);
+                        }
                         setEditScope(null);
                       }, t('production.scope.saved'))}>{t('production.scope.save')}</Button>
                     <Button size="small" sx={{ textTransform: 'none' }} onClick={() => setEditScope(null)}>{t('production.scope.cancel')}</Button>
@@ -219,8 +223,8 @@ const ProductionDrawer: React.FC<{
               {role === 'oem' && <ScopeEditor die={row.die} config={row.config} value={addCats} onChange={setAddCats} />}
               <Button size="small" variant="contained" disabled={busy || !email} sx={{ textTransform: 'none', mt: 1 }} data-testid="add-member"
                 onClick={() => void act(async () => {
-                  await productionApi.adminAddMember(row.die, row.config, email!, role, role === 'oem' && addCats.length ? addCats : undefined);
-                  setEmail(null); setAddCats([]);
+                  await productionApi.adminAddMember(row.die, row.config, email!, role, role === 'oem' && addCats !== null ? addCats : undefined);
+                  setEmail(null); setAddCats(null);
                 }, t('production.added'))}>
                 {t('production.add')}
               </Button>
@@ -242,12 +246,16 @@ const nameOf = (n: Bilingual | string | undefined, lang: string): string =>
   typeof n === 'string' ? n : (lang.startsWith('zh') ? n?.zh || n?.en : n?.en || n?.zh) ?? '';
 
 /** "Parts he sees": all, or a set of part categories, with the exact parts and files such a member would see (server preview). */
-const ScopeEditor: React.FC<{ die: string; config: string; email?: string; value: string[]; onChange: (cats: string[]) => void }> = ({ die, config, email, value, onChange }) => {
+const ScopeEditor: React.FC<{ die: string; config: string; email?: string; value: string[] | null; onChange: (cats: string[] | null) => void }> = ({ die, config, email, value, onChange }) => {
   const { t, i18n } = useTranslation('admin');
   const lang = i18n.language || 'en';
   const [pv, setPv] = useState<ScopePreview | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const key = value.join(',');
+  const [shareBusy, setShareBusy] = useState(false);
+  const [tick, setTick] = useState(0);
+  // three states, never mixed up: All (null, chosen explicitly), a list, and no part ([])
+  const [mode, setMode] = useState<ScopeMode>(modeOf(value));
+  const key = value === null ? '*' : `[${value.join(',')}]`;
   useEffect(() => {
     let alive = true;
     setErr(null);
@@ -255,7 +263,14 @@ const ScopeEditor: React.FC<{ die: string; config: string; email?: string; value
       .catch((e) => { if (alive) setErr(e instanceof Error ? e.message : String(e)); });
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [die, config, email, key]);
+  }, [die, config, email, key, tick]);
+  const share = (fileId: string) => {
+    if (!value || value.length === 0) return;
+    setShareBusy(true);
+    productionApi.shareFile(die, config, fileId, value).then(() => setTick((n) => n + 1))
+      .catch((e) => setErr(e instanceof Error ? e.message : String(e))).finally(() => setShareBusy(false));
+  };
+  const setModeTo = (m: ScopeMode) => { setMode(m); onChange(valueForMode(m, value, (pv?.choices ?? []).map((c) => c.id))); };
   const choices = pv?.choices ?? [];
   const label = (id: string) => { const c = choices.find((x) => x.id === id); return c ? (lang.startsWith('zh') ? c.zh : c.en) : id; };
   const fileName = (id: string) => pv?.files?.find((f) => f.file_id === id)?.name ?? id;
@@ -263,13 +278,28 @@ const ScopeEditor: React.FC<{ die: string; config: string; email?: string; value
   return (
     <Box sx={{ mt: 1 }} data-testid="scope-editor">
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-        <Autocomplete multiple size="small" fullWidth options={choices.map((c) => c.id)} value={value} getOptionLabel={label}
-          onChange={(_, v) => onChange(v)}
-          renderInput={(params) => <TextField {...params} label={t('production.scope.field')} placeholder={value.length ? '' : t('production.scope.all')} />} />
+        <TextField select size="small" label={t('production.scope.field')} value={mode} onChange={(e) => setModeTo(e.target.value as ScopeMode)}
+          sx={{ minWidth: 150 }} inputProps={{ 'data-testid': 'scope-mode' }}>
+          <MenuItem value="all">{t('production.scope.all')}</MenuItem>
+          <MenuItem value="list">{t('production.scope.list')}</MenuItem>
+          <MenuItem value="none">{t('production.scope.none')}</MenuItem>
+        </TextField>
+        {mode === 'list' && (
+          <Autocomplete multiple size="small" fullWidth options={choices.map((c) => c.id)}
+            value={(value ?? []).filter((id) => choices.some((c) => c.id === id))} getOptionLabel={label}
+            onChange={(_, v) => onChange(v)} renderInput={(params) => <TextField {...params} label={t('production.scope.categories')} />} />
+        )}
         <HelpTip title={t('production.scope.tip')} />
       </Box>
+      {(pv?.current_unknown ?? []).length > 0 && (
+        <Tooltip title={t('production.scope.repairTip')}>
+          <Typography sx={{ fontSize: 12, fontWeight: 700, color: WARN, mt: 0.5 }} data-testid="scope-repair">
+            {t('production.scope.repair', { ids: pv!.current_unknown!.join(', ') })}
+          </Typography>
+        </Tooltip>
+      )}
       {err && <Typography sx={{ fontSize: 11, color: '#f87171', mt: 0.5 }}>{err}</Typography>}
-      {value.length > 0 && pv && !pv.whole_production && (
+      {value !== null && pv && !pv.whole_production && (
         <Box sx={{ ...PANEL, p: 1, mt: 0.75, maxHeight: 260, overflow: 'auto' }} data-testid="scope-preview">
           <Tooltip title={t('production.scope.freeTextTip')}>
             <Typography sx={{ fontSize: 12, fontWeight: 700, color: 'var(--text-1)' }}>
@@ -288,9 +318,20 @@ const ScopeEditor: React.FC<{ die: string; config: string; email?: string; value
           {(pv.shared_hidden ?? []).length > 0 && (
             <Tooltip title={t('production.scope.sharedTip')}>
               <Typography sx={{ fontSize: 12, fontWeight: 700, color: '#d97706', mt: 0.75 }} data-testid="scope-shared-hidden">
-                {t('production.scope.shared', { n: pv.shared_hidden!.length })}: {pv.shared_hidden!.map((f) => f.name).join(', ')}
+                {t('production.scope.shared', { n: pv.shared_hidden!.length })}
               </Typography>
             </Tooltip>
+            {pv.shared_hidden!.map((f) => (
+              <Box key={f.file_id} sx={{ display: 'flex', alignItems: 'center', gap: 1, pl: 1.5 }}>
+                <Typography sx={{ fontSize: 11.5, color: 'var(--text-2)', flex: 1 }}>{f.name}</Typography>
+                {value && value.length > 0 && (
+                  <Tooltip title={t('production.scope.shareTip', { cats: value.map(label).join(', ') })}>
+                    <span><Button size="small" disabled={shareBusy} sx={{ textTransform: 'none', fontSize: 11.5, py: 0 }} data-testid={`scope-share-${f.file_id}`}
+                      onClick={() => share(f.file_id)}>{t('production.scope.share')}</Button></span>
+                  </Tooltip>
+                )}
+              </Box>
+            ))}
           )}
           {pv.gains && (pv.gains.parts.length + pv.gains.files.length > 0) && (
             <Typography sx={{ fontSize: 12, color: '#16a34a', mt: 0.75 }}>{t('production.scope.gains')}: {[...pv.gains.parts.map(partName), ...pv.gains.files.map(fileName)].join(', ')}</Typography>

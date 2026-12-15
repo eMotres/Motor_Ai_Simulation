@@ -29,6 +29,8 @@ export interface ScopePreview {
   unconfirmed?: Array<{ id: string; name: Bilingual | string }>;
   /** files of his parts that are also linked to a part or place outside his scope: hidden from him unless shared with his category */
   shared_hidden?: Array<{ file_id: string; name: string; part_id: string | null }>;
+  /** the member's stored value as it is, and its ids that are not known any more (to repair: a list or no part, never All) */
+  current_raw?: unknown; current_unknown?: string[];
   current?: string[] | null; gains?: { parts: string[]; files: string[] }; loses?: { parts: string[]; files: string[] };
 }
 

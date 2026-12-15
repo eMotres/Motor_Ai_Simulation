@@ -432,8 +432,14 @@ export const productionApi = {
     call<unknown>('PUT', `${adminBase(die, config)}/members`, { members }),
   adminAddMember: (die: string, config: string, email: string, role: MemberRole, categories?: string[] | null) =>
     call<unknown>('POST', `${adminBase(die, config)}/members`, categories === undefined ? { email, role } : { email, role, categories }),
-  adminScopePreview: (die: string, config: string, categories: string[], email?: string) =>
-    call<ScopePreview>('GET', `${adminBase(die, config)}/scope-preview?categories=${enc(categories.join(','))}${email ? `&email=${enc(email)}` : ''}`),
+  /** ``categories`` null = All (the whole production), [] = no part, ids = those (three states, never mixed up) */
+  adminScopePreview: (die: string, config: string, categories: string[] | null, email?: string) => {
+    const q = [categories === null ? '' : `categories=${enc(categories.join(','))}`, email ? `email=${enc(email)}` : ''].filter(Boolean).join('&');
+    return call<ScopePreview>('GET', `${adminBase(die, config)}/scope-preview${q ? `?${q}` : ''}`);
+  },
+  /** share ONE file with suppliers of these part categories (null / [] takes the share off) */
+  shareFile: (die: string, config: string, fileId: string, categories: string[] | null) =>
+    call<{ file_id: string; categories: string[] }>('PUT', `${base(die, config)}/files/${enc(fileId)}/share`, { categories }),
   adminRemoveMember: (die: string, config: string, email: string) =>
     call<unknown>('DELETE', `${adminBase(die, config)}/members/${enc(email)}`),
   // supplier quotes (owner 2026-12-15): the scoped supplier's own, and our side-by-side view

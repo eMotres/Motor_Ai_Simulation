@@ -307,6 +307,33 @@ def _read_pocket_follows_chamfer(g: Optional[Dict[str, Any]]) -> float:
     return 1.0 if (f == f and f != 0.0) else 0.0
 
 
+def _read_magnet_heel(g: Optional[Dict[str, Any]]) -> float:
+    # = cadquery_geometry._magnet_heel: 1.0 = the block magnet has a magnet-A heel (the bottom tapers along the fill_down rays up
+    # to magnet_width, owner 2026-12-15), 0.0 = off; read like pocket_follows_chamfer, stored as the number 1.0.  Read only when
+    # magnet_width is on.
+    raw = g.get("magnet_heel") if g else None
+    if raw is None or raw == "" or isinstance(raw, bool):
+        return 1.0 if raw else 0.0
+    try:
+        f = float(raw)
+    except (TypeError, ValueError):
+        return 0.0
+    return 1.0 if (f == f and f != 0.0) else 0.0
+
+
+def _read_magnet_chamfer_bottom(g: Optional[Dict[str, Any]]) -> Optional[float]:
+    # the 45° chamfer [mm] on the two bottom corners of the heel magnet; absent / None / '' / bool / NaN / negative = None (the
+    # builder's default, cadquery_geometry.MAGNET_CHAMFER_BOTTOM_DEFAULT); an explicit 0 is legal (sharp).  Read only with the heel.
+    raw = g.get("magnet_chamfer_bottom") if g else None
+    if raw is None or raw == "" or isinstance(raw, bool):
+        return None
+    try:
+        v = float(raw)
+    except (TypeError, ValueError):
+        return None
+    return v if (math.isfinite(v) and v >= 0.0) else None
+
+
 def _read_sleeve_thickness(g: Optional[Dict[str, Any]]) -> float:
     # = cadquery_geometry._sleeve_thickness: absent / None / '' / <= 0 / non-finite / unusable = 0.0
     try:
@@ -381,6 +408,11 @@ OPTIONAL_KEYS = (
                 reset_on_whole_load=True, reset_on_whole_preset=True, reset_on_whole_builder=True, canonicalise_off=True),
     # the block pocket that follows the magnet's chamfers (owner 2026-12-14, TASK_rect_pocket_follows_chamfer.md): a NEW key, off = absent
     OptionalKey("pocket_follows_chamfer", "die", 0.0, _read_pocket_follows_chamfer,
+                reset_on_whole_load=True, reset_on_whole_preset=True, reset_on_whole_builder=True, canonicalise_off=True),
+    # the block magnet with a magnet-A heel (owner 2026-12-15, TASK_rect_heel_magnet.md): NEW keys, off = absent
+    OptionalKey("magnet_heel", "die", 0.0, _read_magnet_heel,
+                reset_on_whole_load=True, reset_on_whole_preset=True, reset_on_whole_builder=True, canonicalise_off=True),
+    OptionalKey("magnet_chamfer_bottom", "die", None, _read_magnet_chamfer_bottom,
                 reset_on_whole_load=True, reset_on_whole_preset=True, reset_on_whole_builder=True, canonicalise_off=True),
 )
 

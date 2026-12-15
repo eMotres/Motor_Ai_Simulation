@@ -408,6 +408,21 @@ SCHEMA_FALLBACK: Dict[str, dict] = {
             "(0 = line-to-line, no air at the chamfers); pocket_corner_r is then not used. 0 / blank = the sharp block "
             "pocket with rounded corners"),
     },
+    "magnet_heel": {
+        "label": "Block magnet with a tapered heel", "unit": "", "type": "float",
+        "min": 0.0, "max": 1.0, "step": 1.0, "group": "rotor", "unset_ok": True,
+        "description": (
+            "1 = the block magnet (magnet_width > 0) keeps the magnet-A heel: its bottom edge sits on the magnet_fill_down "
+            "rays and its sides follow them until the magnet is magnet_width wide, then run parallel to the flat top "
+            "(ground from a rectangle); magnet_down_height is derived. 0 / blank = the plain block"),
+    },
+    "magnet_chamfer_bottom": {
+        "label": "Block magnet bottom chamfer", "unit": "mm", "type": "float",
+        "min": 0.0, "max": 5.0, "step": 0.05, "group": "rotor", "unset_ok": True,
+        "description": (
+            "45° chamfer on the two bottom corners of the heel magnet (magnet_heel 1), mm, so it clears the pocket's "
+            "corner radius (pocket_corner_r must not exceed 1.707 x this). Blank = 0.5"),
+    },
     "pocket_corner_r": {
         "label": "Block pocket corner radius", "unit": "mm", "type": "float",
         "min": 0.0, "max": 5.0, "step": 0.05, "group": "rotor", "unset_ok": True,

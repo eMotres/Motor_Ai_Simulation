@@ -298,3 +298,53 @@ def test_admin_sets_and_previews(env):
     # taking the scope off: the whole production again
     assert client.post(f"/api/admin/production/{D}/{C}/members", headers=h[ADMIN], json={"email": SUP, "role": "oem", "categories": None}).status_code == 200
     assert len(client.get(P + "/parts", headers=h[SUP]).json()["parts"]) == 4
+
+
+# ── fail closed (coordinator review 2026-12-15) ─────────────────────────────────────────────────────────────────────────────────
+
+def _set_raw(value):
+    """Write SUP's member row as a client or an old record might have it, bypassing the admin route."""
+    from motor_ai_sim.production import store
+
+    def put(d):
+        for m in d.get("members") or []:
+            if m.get("email") == SUP:
+                m["categories"] = value
+    store.mutate_file(D, C, "production.json", put)
+
+
+def test_categories_that_clean_to_nothing_leave_him_scoped(env):
+    from motor_ai_sim.production import scope
+    client, h = env
+    ids = lambda: [p["id"] for p in client.get(P + "/parts", headers=h[SUP]).json()["parts"]]      # noqa: E731
+    _set_raw("CNC")
+    assert ids() == ["pt_cnc1", "pt_cnc2"]                                     # case and spaces normalised
+    _set_raw([" Cnc ", "unknown"])
+    assert ids() == ["pt_cnc1", "pt_cnc2"]
+    for raw in (["unknown"], [], ["a_category_removed_later"], 7, {"x": 1}):
+        _set_raw(raw)
+        assert ids() == [], raw                                                # scoped with NO parts, never the whole production
+        assert client.get(P + "/files/" + F["MagDrw"], headers=h[SUP]).status_code == 404
+        assert client.get(P + "/costs", headers=h[SUP]).status_code == 404
+        assert client.get(P, headers=h[SUP]).json()["scope"] == {"categories": []}
+    assert scope.clean_categories(None, "oem") is None and scope.clean_categories(["cnc"], "engineer") is None
+
+
+def test_only_an_explicit_null_removes_the_limit(env):
+    from motor_ai_sim.production import access
+    client, h = env
+    url = f"/api/admin/production/{D}/{C}/members"
+    row = lambda: next(m for m in access.load_production(D, C)["members"] if m["email"] == SUP)       # noqa: E731
+    assert client.post(url, headers=h[ADMIN], json={"email": SUP, "role": "oem", "categories": ["CNC"]}).status_code == 200
+    assert row()["categories"] == ["cnc"]
+    assert client.post(url, headers=h[ADMIN], json={"email": SUP, "role": "oem"}).status_code == 200      # no key: the stored scope stays
+    assert row()["categories"] == ["cnc"]
+    assert client.post(url, headers=h[ADMIN], json={"email": SUP, "role": "oem", "categories": ["nope"]}).status_code == 422
+    assert client.post(url, headers=h[ADMIN], json={"email": SUP, "role": "oem", "categories": []}).status_code == 200
+    assert row()["categories"] == [] and client.get(P + "/parts", headers=h[SUP]).json()["parts"] == []
+    members = [{k: v for k, v in m.items() if k != "categories"} for m in access.load_production(D, C)["members"]]
+    assert client.put(url, headers=h[ADMIN], json={"members": members}).status_code == 200                # bulk write without the key keeps it
+    assert row()["categories"] == []
+    members = [{**m, "categories": None} if m["email"] == SUP else m for m in members]
+    assert client.put(url, headers=h[ADMIN], json={"members": members}).status_code == 200                # an explicit null removes it
+    assert "categories" not in row() and len(client.get(P + "/parts", headers=h[SUP]).json()["parts"]) == 4

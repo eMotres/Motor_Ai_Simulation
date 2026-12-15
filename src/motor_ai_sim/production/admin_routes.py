@@ -133,7 +133,10 @@ async def admin_set_members(request: Request, die: str, config: str, admin_user:
         rows = []
         for m in (incoming if isinstance(incoming, list) else []):
             old = have.get(str(m.get("email") or "").strip().lower(), {}) if isinstance(m, dict) else {}
-            rows.append({**m, **{k: old[k] for k in ("rights", "categories") if k not in m and old.get(k)}} if isinstance(m, dict) else m)
+            keep = {k: old[k] for k in ("rights",) if k not in m and old.get(k)}
+            if "categories" not in m and old.get("categories") is not None:       # a scope, even an empty one, stays unless null is sent (fail closed)
+                keep["categories"] = old["categories"]
+            rows.append({**m, **keep} if isinstance(m, dict) else m)
         d.update({"members": models.normalize_members(rows), "updated_at": models._now()})
     store.mutate_file(die, config, "production.json", put)
     members = (load_production(die, config) or {}).get("members") or []
@@ -158,9 +161,10 @@ async def admin_add_member(request: Request, die: str, config: str, admin_user: 
     from motor_ai_sim.production import scope
     if "categories" in body:
         raw = body.get("categories")
-        if raw is not None and (not isinstance(raw, list) or any(c not in part_categories.known_ids() for c in raw)):
-            raise HTTPException(status_code=422, detail="categories: a list of %s, or null" % ", ".join(part_categories.known_ids()))
-        if raw and role != "oem":
+        if raw is not None and (not isinstance(raw, list) or any(part_categories.normalize(str(c).strip().lower()) is None for c in raw)):
+            raise HTTPException(status_code=422, detail="categories: a list of %s ([] = no part), or null to remove the limit"
+                                % ", ".join(part_categories.known_ids()))
+        if raw is not None and role != "oem":
             raise HTTPException(status_code=422, detail="Only a factory (oem) member is limited to part categories.")
     seen: dict = {}
 
@@ -173,7 +177,7 @@ async def admin_add_member(request: Request, die: str, config: str, admin_user: 
         if old_row and old_row.get("rights") and role in ("owner", "engineer"):
             row["rights"] = models.clean_rights(old_row.get("rights"), role)
         cats = scope.clean_categories(body.get("categories") if "categories" in body else (old_row or {}).get("categories"), role)
-        if cats:
+        if cats is not None:                                    # [] = scoped with no part; only an explicit null removes the limit
             row["categories"] = cats
             row.pop("rights", None)                             # a scoped supplier never holds the orders-and-prices right
         seen["new"] = cats

@@ -326,7 +326,9 @@
       "loses": "He loses",
       "save": "Save",
       "cancel": "Cancel",
-      "saved": "Parts he sees saved"
+      "saved": "Parts he sees saved",
+      "none": "No parts",
+      "noneTip": "Limited to part categories, but none of them is known: he sees no part. Choose the categories again, or remove the limit."
     }
   },
   "directory": {

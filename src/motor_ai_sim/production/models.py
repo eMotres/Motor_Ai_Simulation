@@ -227,7 +227,7 @@ def _member_row(m: dict) -> dict:
         row["rights"] = rights
     from motor_ai_sim.production import scope                  # a factory member limited to part categories (scope.py); absent = everything
     cats = scope.clean_categories(m.get("categories"), role)
-    if cats:
+    if cats is not None:                                       # present = scoped, even when nothing is left (no parts, fail closed)
         row["categories"] = cats
     return row
 

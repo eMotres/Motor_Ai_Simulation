@@ -54,12 +54,15 @@ SCOPED_ROUTES: FrozenSet[tuple] = frozenset({
 
 
 def clean_categories(raw: Any, role: str) -> Optional[List[str]]:
-    """The ``categories`` of a member row as stored: known category ids in the list's order, only for role ``oem``; ``None`` = no scope
-    (absent, empty, another role).  An id that left the category list is dropped."""
-    if role != "oem" or not isinstance(raw, (list, tuple)):
+    """The ``categories`` of a member row as stored.  FAIL CLOSED: on an ``oem`` row the KEY being present means scoped - its ids are read
+    through ``categories.normalize`` (case and spaces: "CNC" is ``cnc``), in the list's order, and a value that cleans to nothing (an
+    unknown id, an id removed from the list later, an empty list, a wrong type) is a scope with NO parts, never the whole production.
+    ``None`` (no scope) only for an absent key or an explicit null, and for every other role."""
+    if role != "oem" or raw is None:
         return None
-    ids = [c for c in C.known_ids() if c in {str(x) for x in raw}]
-    return ids or None
+    items = [raw] if isinstance(raw, str) else list(raw) if isinstance(raw, (list, tuple)) else []
+    wanted = {C.normalize(str(x).strip().lower()) for x in items}
+    return [c for c in C.known_ids() if c in wanted]
 
 
 def member_categories(email: str, production: Optional[dict]) -> Optional[FrozenSet[str]]:
@@ -68,7 +71,7 @@ def member_categories(email: str, production: Optional[dict]) -> Optional[Frozen
     for m in (production or {}).get("members") or []:
         if isinstance(m, dict) and str(m.get("email") or "").strip().lower() == e:
             cats = clean_categories(m.get("categories"), str(m.get("role") or ""))
-            return frozenset(cats) if cats else None
+            return frozenset(cats) if cats is not None else None
     return None
 
 

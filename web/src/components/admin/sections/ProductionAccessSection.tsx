@@ -179,9 +179,10 @@ const ProductionDrawer: React.FC<{
                   <Typography sx={{ fontSize: 12.5, flex: 1, color: 'var(--text-1)' }}>{m.email}</Typography>
                   <Chip size="small" label={t(`production.role.${m.role}`)} sx={{ ...CHIP_SX, color: ROLE_COLOR[m.role], bgcolor: `${ROLE_COLOR[m.role]}1f` }} />
                   {m.role === 'oem' && (
-                    <Tooltip title={t('production.scope.tip')}>
+                    <Tooltip title={m.categories && !m.categories.length ? t('production.scope.noneTip') : t('production.scope.tip')}>
                       <Chip size="small" clickable data-testid={`scope-chip-${m.email}`} onClick={() => setEditScope({ email: m.email, cats: m.categories ?? [] })}
-                        label={m.categories?.length ? m.categories.join(', ') : t('production.scope.all')} sx={{ ...CHIP_SX, color: 'var(--text-2)', bgcolor: 'var(--panel-2)' }} />
+                        label={m.categories ? (m.categories.length ? m.categories.join(', ') : t('production.scope.none')) : t('production.scope.all')}
+                        sx={{ ...CHIP_SX, ...(m.categories && !m.categories.length ? { color: WARN, bgcolor: `${WARN}1f` } : { color: 'var(--text-2)', bgcolor: 'var(--panel-2)' }) }} />
                     </Tooltip>
                   )}
                   {m.role === 'oem' && oemWithoutNda(p).some((e) => e.toLowerCase() === m.email.toLowerCase()) && (

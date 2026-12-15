@@ -8287,80 +8287,120 @@ def _mech_loss_fields(sbres: dict, *, geo_override: Optional[dict],
     """
     try:
         if _BACKGROUND_RUN.get():
-            return {}
+            return {}   # a search probe is never billed and carries no mechanical fields (optimiser output unchanged)
         # "Is this the motor on screen?" — the same resolved-fingerprint test
         # `get_fem_transient` uses for the field snapshot and the persisted last
         # run, so the three can never disagree about which runs are the user's.
         if geo_override:
             fp = sbres.get("geo_fingerprint") or _geometry_fingerprint(geo_override)
             if not _geo_fp_module().same(fp, _geometry_fingerprint(None)):
-                return {}
+                return {}   # a candidate geometry: not the machine the bearings belong to
         from motor_ai_sim import mech_losses as _ml
 
         assignment, _die, _cfg = _ml.machine_bearings()
         from motor_ai_sim import bearings as _brg
-        if not _brg.has_bearings(assignment):
-            return {}
+        has_bearings = _brg.has_bearings(assignment)
         # The ROTATING mass THIS summary is being billed at — the very mass rows
         # the card shows, not a fresh CAD measurement, so the bearing load and
         # the torque density beside it come from the same kilograms.  `None`
         # falls through to the CAD inside `machine_mech_losses`.
         mass = _ml.rotor_mass_from_summary(
             {"mass_components": list(mass_components or ())})
-        mech = _ml.machine_mech_losses(
-            rpm=float(rpm), assignment=assignment, die=_die, config=_cfg,
-            geo_override=geo_override, rotor_mass_kg_=mass,
-            geometry_fingerprint=sbres.get("geo_fingerprint"),
-            resolve_machine=False)
+        if has_bearings:
+            mech = _ml.machine_mech_losses(
+                rpm=float(rpm), assignment=assignment, die=_die, config=_cfg,
+                geo_override=geo_override, rotor_mass_kg_=mass,
+                geometry_fingerprint=sbres.get("geo_fingerprint"),
+                resolve_machine=False)
+        else:
+            geo = _ml.live_geometry(geo_override)
+            t_w = _ml.BEARING_TEMP_C.get()
+            windage = _brg.windage_from_geometry(
+                geo, float(rpm), temp_c=float(t_w) if t_w is not None else 40.0)
+            windage_power = (windage or {}).get("P_W")
+            p_wind = None if windage_power is None else float(windage_power)
+            windage_known = p_wind is not None
+            mech = {
+                "has_bearings": False, "mechanical_loss_complete": False,
+                "mechanical_loss_note": (
+                    "bearing loss is unknown; geometry-based windage is included"
+                    if windage_known else
+                    "bearing loss is unknown; windage is unavailable from geometry"),
+                "P_bearings_W": None, "P_windage_W": p_wind,
+                "P_mech_extra_W": p_wind, "windage": windage,
+                "rpm": float(rpm),
+            }
     except Exception as exc:  # noqa: BLE001 — a bearing card must not sink a run
         log.warning("summary: the mechanical loss block could not be built (%s)",
                     exc)
-        return {}
+        return {"mechanical_loss_complete": False,
+                "mechanical_loss_note": "mechanical losses could not be resolved"}
     if not mech:
-        return {}
+        return {"mechanical_loss_complete": False,
+                "mechanical_loss_note": "mechanical losses could not be resolved"}
 
-    p_brg = float(mech.get("P_bearings_W") or 0.0)
-    p_wind = float(mech.get("P_windage_W") or 0.0)
-    p_extra = float(mech.get("P_mech_extra_W") or 0.0)
+    complete = bool(mech.get("mechanical_loss_complete", mech.get("has_bearings", True)))
+    p_brg = (float(mech.get("P_bearings_W") or 0.0) if complete else None)
+    wind_value = mech.get("P_windage_W")
+    p_wind = None if wind_value is None else float(wind_value)
+    p_extra_value = mech.get("P_mech_extra_W")
+    if p_extra_value is None:
+        p_extra_value = p_wind
+    p_extra = None if p_extra_value is None else float(p_extra_value)
+    p_extra_for_math = float(p_extra or 0.0)
     p_mech = abs(float(p_mech_w or 0.0))
     gen = str(op_mode) == "generator"
-    x = (p_extra / p_mech) if p_mech > 0.0 else None
+    x = (p_extra_for_math / p_mech) if (p_extra is not None and p_mech > 0.0) else None
     if signed and not gen:
         # the shaft-side convention (motor_ai_sim.shaft_convention): a motor's shaft power is SIGNED - at no load
         # the shaft supplies the core loss - and the coupling sees it minus the friction, still signed; there is
         # a shaft efficiency only for a delivered output
         p_s = float(p_mech_w or 0.0)
-        p_shaft_net = p_s - p_extra
+        p_shaft_net = (p_s - p_extra_for_math) if p_extra is not None else None
         _pe = p_s + float(p_loss_w or 0.0)
-        eta_shaft = (p_shaft_net / _pe) if (p_shaft_net > 0.0 and _pe > 1.0) else 0.0
+        eta_shaft = ((p_shaft_net / _pe)
+                     if (p_shaft_net is not None and p_shaft_net > 0.0 and _pe > 1.0)
+                     else 0.0)
     elif x is None:
         eta_shaft = None
         p_shaft_net = None
+    elif not complete:
+        eta_shaft = None
+        p_shaft_net = ((p_mech + p_extra_for_math if gen
+                        else p_mech - p_extra_for_math)
+                       if p_extra is not None else None)
     elif gen:
         # Quoted POSITIVE like every other generator number on this card: the
         # shaft has to SUPPLY the rotor's mechanical power plus the friction that
         # never reaches it, so the coupling sees more than the rotor does.
-        p_shaft_net = p_mech + p_extra
+        p_shaft_net = p_mech + p_extra_for_math
         eta_shaft = float(efficiency) / (1.0 + x)
     else:
-        p_shaft_net = p_mech - p_extra
+        p_shaft_net = p_mech - p_extra_for_math
         eta_shaft = float(efficiency) * max(0.0, 1.0 - x)
+    if not complete:
+        eta_shaft = None
     return {
-        "P_bearings_W": _round_w(p_brg, 2),
-        "P_windage_W": _round_w(p_wind, 3),
-        "P_mech_extra_W": _round_w(p_extra, 2),
+        "mechanical_loss_complete": complete,
+        **({"mechanical_loss_note": mech.get("mechanical_loss_note")}
+           if mech.get("mechanical_loss_note") else {}),
+        **({"P_bearings_W": _round_w(p_brg, 2)} if p_brg is not None else {}),
+        **({"P_windage_W": _round_w(p_wind, 3)} if p_wind is not None else {}),
+        **({"P_mech_extra_W": _round_w(p_extra, 2)} if p_extra is not None else {}),
         "bearing_temp_c": mech.get("bearing_temp_c"),
         "bearing_temp_source": mech.get("bearing_temp_source"),
         "bearing_temp_note": mech.get("bearing_temp_note"),
         # What a calorimeter around the ASSEMBLED machine would read: the solved
         # electromagnetic loss plus the two analytic mechanical terms.
-        "P_loss_total_incl_mech_W": round(float(p_loss_w) + p_extra, 1),
-        "P_shaft_net_W": (None if p_shaft_net is None
-                          else round(float(p_shaft_net), 1)),
-        "P_shaft_convention": ("rotor power PLUS the mechanical losses — what the "
-                               "coupling must supply" if gen else
-                               "rotor power MINUS the mechanical losses — what "
-                               "leaves at the coupling"),
+        **({"P_loss_total_incl_mech_W": round(float(p_loss_w) + p_extra, 1)}
+           if p_extra is not None else {}),
+        **({"P_shaft_net_W": round(float(p_shaft_net), 1),
+            "P_shaft_convention": (
+                "rotor power PLUS the mechanical losses " + chr(0x2014) + " what the "
+                "coupling must supply" if gen else
+                "rotor power MINUS the mechanical losses " + chr(0x2014) + " what "
+                "leaves at the coupling")}
+           if p_shaft_net is not None else {}),
         # SIX decimals, not the four `efficiency` is stored at: eta_shaft is
         # DERIVED from eta by the factor (1 - x), and quantising it onto eta's
         # own grid makes a machine whose friction is small but real report the
@@ -8558,17 +8598,12 @@ def _build_transient_summary(
         _Vlrms = float(_np_v.mean([_np_v.sqrt(_np_v.mean(p ** 2))
                                    for p in _lls]))
 
-    # Total INCLUDES shaft eddy so the breakdown sums to the same loss the solver's
-    # energy-balanced P_mech subtracts (else the card's Mech-power ≠ Σ losses).
+    # The reported loss total includes shaft eddy; mechanical balance uses
+    # the selected torque basis and subtracts only included losses.
     _ploss = _Pcu + _Pfe + _Pmag + _Pshaft + _Psleeve
-    # Efficiency = shaft out / (shaft out + EVERY loss the card reports).  The
-    # solved-circuit P_elec_in_W is NOT the denominator: the 2-D circuit only
-    # carries the losses that live in the field solve (active-length copper +
-    # solved eddy — measured 295 W of the card's 500 W on the 150 mm), while
-    # the analytic iron loss and the end-winding copper are post-processed and
-    # never flow through its terminals.  Dividing by it showed 97.81 % where
-    # the card's own numbers said 96.3 % (user-caught, 2026-08-04).  The solved
-    # terminal power stays below as an energy-balance diagnostic.
+    # Efficiency = shaft out / (shaft out + every reported loss). Raw terminal
+    # power covers winding resistance, including total DC copper through k_end
+    # and end turns, plus solved field losses; analytic core is post-processed.
     _Pelec_solved = float(sbres.get("P_elec_in_W", 0.0) or 0.0)
     _Pelec = _Pmech + _ploss
     # WHICH WAY THE POWER FLOWS decides the efficiency formula — the sign of
@@ -8981,6 +9016,9 @@ def _build_transient_summary(
         # the input — on a voltage/PWM run it is just the voltage that was
         # applied.  Nothing downstream can tell those apart without this field.
         "drive": str(sbres.get("drive") or "current"),
+        # Copied only from the solver result: rebuilding a historical summary
+        # must not certify a run that predates the branch-resistance circuit.
+        "parallel_circuit_basis": sbres.get("parallel_circuit_basis"),
         # Terminal parameters, persisted with every run (they ride the summary
         # into sim.lastSummary, .last_transient.json, Compare and the motor
         # autosave — one write path, no separate store to rot).
@@ -9324,12 +9362,14 @@ def _build_transient_summary(
         "demag_seed_from": sbres.get("demag_seed_from"),
         "warm_start": sbres.get("warm_start"),
         "efficiency":   round(_eff, 4),
-        # Energy-balance diagnostics: the solved terminal power and the solver's
-        # balanced mech power.  P_elec_in_solved − P_mech_balance = the losses
-        # that live INSIDE the field solve; the gap to P_loss_total_W is the
-        # post-processed remainder (iron + end-winding copper).
+        # Raw field residual and selected-torque mechanical balance, with
+        # provenance identifying torque basis and rotor-work boundary.
         "P_elec_in_solved_W": round(_Pelec_solved, 1),
         "P_mech_balance_W":   round(_Pmech_balance, 1),
+        "P_mech_balance_torque_method": sbres.get("P_mech_balance_torque_method"),
+        "P_mech_balance_torque_side": sbres.get("P_mech_balance_torque_side"),
+        "P_mech_balance_boundary": sbres.get("P_mech_balance_boundary"),
+        "P_rotor_work_W": sbres.get("P_rotor_work_W"),
         # ── nonlinear-solve honesty ──────────────────────────────────────
         # Every frame of the reported window has to have met its solver's
         # convergence test; if one did not, these numbers are an average over

@@ -824,7 +824,11 @@ def test_a_machine_without_bearings_grows_no_fields_at_all(monkeypatch):
     monkeypatch.setattr(ml, "machine_bearings",
                         lambda die=None, cfg=None: (None, "D", "C"),
                         raising=True)
-    assert _fields() == {}
+    # loss audit F4 (2026-11-29): the bearing loss stays ABSENT (None, never 0) and the record says it is
+    # incomplete, so no full shaft efficiency is claimed; geometry windage is kept when it is known
+    f = _fields()
+    assert f["mechanical_loss_complete"] is False
+    assert f.get("P_bearings_W") is None and f.get("efficiency_shaft") is None
 
 
 def test_an_optimizer_candidate_is_never_billed_for_bearings(

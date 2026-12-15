@@ -105,6 +105,15 @@ def circuit_residual_ll(psi: Sequence[float], iA: float, iB: float,
         - ((psi[1] - psi[2]) - (psi_prev['B'] - psi_prev['C'])) / dtk])
 
 
+def branch_resistance_ohm(r_terminal_ohm: float, n_parallel: int) -> float:
+    """Convert terminal-equivalent phase resistance to one path's resistance.
+
+    The transient circuit current and flux linkage are per parallel path, while
+    copper_loss_W returns the equivalent resistance at terminal phase current.
+    """
+    return float(r_terminal_ohm) * max(1, int(n_parallel))
+
+
 def circuit_jacobian_ll(qa: Sequence[float], qb: Sequence[float], dtk: float,
                         r_phase: float) -> np.ndarray:
     """d[r_AB, r_BC]/d[i_A, i_B] from the dpsi/di columns qa, qb.

@@ -201,6 +201,8 @@ def apply_to_summary(summary: Mapping[str, Any],
                 out[pk] = round(p_mech / m, 1)
                 if _t is not None:
                     out[tk] = round(_t / m, 3)
+        if out.get("mechanical_loss_complete") is False:
+            out["efficiency_shaft"] = None
         return out
     if out.get("efficiency") is not None and p_mech is not None \
             and p_loss is not None and p_mech > 0.0:
@@ -212,7 +214,9 @@ def apply_to_summary(summary: Mapping[str, Any],
                 else 0.0
         out["efficiency"] = round(eff, 4)
         extra = _num(out.get("P_mech_extra_W"))
-        if out.get("efficiency_shaft") is not None and extra is not None:
+        if out.get("mechanical_loss_complete") is False:
+            out["efficiency_shaft"] = None
+        elif out.get("efficiency_shaft") is not None and extra is not None:
             x = extra / p_mech
             out["efficiency_shaft"] = round(
                 eff / (1.0 + x) if gen else eff * max(0.0, 1.0 - x), 6)

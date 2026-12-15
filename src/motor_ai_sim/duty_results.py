@@ -2078,6 +2078,8 @@ def compact_coupled(out: Dict[str, Any]) -> Dict[str, Any]:
         "P_bearings_W": _f(c.get("P_bearings_W")),
         "P_windage_W": _f(c.get("P_windage_W")),
         "P_mech_extra_W": _f(c.get("P_mech_extra_W")),
+        "mechanical_loss_complete": c.get("mechanical_loss_complete"),
+        "mechanical_loss_note": c.get("mechanical_loss_note"),
         "P_loss_total_incl_mech_W": _f(c.get("P_loss_total_incl_mech_W")),
         "efficiency_shaft": _f(c.get("efficiency_shaft")),
         "tol_K": _f(c.get("tol_K")),
@@ -2301,6 +2303,7 @@ def note_controller(out: Dict[str, Any], die: Optional[str] = None,
 
 #: Strings of an EM summary worth keeping beside its numbers.
 _EM_RUN_TEXT_KEYS = ("mode", "mode_requested", "connection", "drive",
+                     "parallel_circuit_basis", "mechanical_loss_note",
                      "computed_at", "status")
 
 
@@ -2331,6 +2334,12 @@ def compact_em_run(sbres: Dict[str, Any]) -> Dict[str, Any]:
     if has_marker(summary):
         nums["shaft_conv"] = 1.0
         shaft_context = {k: summary[k] for k in (*CONVENTION_KEYS, *CONVENTION_CONTEXT_KEYS) if k in summary}
+    if "mechanical_loss_complete" in summary:
+        # Preserve this typed status in the existing context channel; text rows
+        # stringify booleans and development readers carry shaft_context.
+        shaft_context["mechanical_loss_complete"] = summary["mechanical_loss_complete"]
+    if summary.get("mechanical_loss_note") is not None:
+        shaft_context["mechanical_loss_note"] = str(summary["mechanical_loss_note"])
     text = {k: str(res.get(k) if res.get(k) is not None else summary.get(k))
             for k in _EM_RUN_TEXT_KEYS
             if (res.get(k) is not None or summary.get(k) is not None)

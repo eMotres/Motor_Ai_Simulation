@@ -126,3 +126,16 @@ def test_my_parts_and_zip(env):
     mp = client.get("/api/production/my-parts", headers=h[SUP]).json()["productions"]
     assert mp[0]["nda"]["ok"] is False and "parts" not in mp[0]
     assert client.get("/api/production/my-parts.zip", headers=h[SUP]).status_code == 404
+
+
+def test_my_parts_follows_the_file_rule(env):
+    """A STEP also linked to a hidden part, or an assembly drawing, is not in his My parts list nor in its zip (review F3)."""
+    from test_production_category_scope import ASM, SHARED, _extra
+    client, h = env
+    _extra()
+    mp = client.get("/api/production/my-parts", headers=h[SUP]).json()["productions"][0]
+    ids = {f["file_id"] for p in mp["parts"] for f in p["files"]}
+    assert SHARED not in ids and ASM not in ids and "pt_asm" not in {p["id"] for p in mp["parts"]}
+    z = client.get("/api/production/my-parts.zip", headers=h[SUP]).content
+    blob = b"".join(zipfile.ZipFile(io.BytesIO(z)).read(n) for n in zipfile.ZipFile(io.BytesIO(z)).namelist())
+    assert SHARED.encode() not in blob and ASM.encode() not in blob

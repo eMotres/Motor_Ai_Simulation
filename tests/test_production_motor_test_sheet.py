@@ -3,7 +3,7 @@
 Pinned: coil R without leads and line-to-line R with the two leads of the ``terminals`` block, at 20 °C; L from the simulated LCR
 pair or the incremental one; back-EMF, Kv and Kt from the no-load duty x the 3-D flux factor, at the test speed and 20 °C, never
 the 2-D voltage; a missing input shown as missing with its reason; a stale source duty marked; limits labelled as factory checks
-and proposed; R, L, 500 V and mass on every sheet; a non-motor production gets no sheet; the Excel and PDF exports; the checklist
+and approved (2026-12-15); R, L, 500 V and mass on every sheet; a non-motor production gets no sheet; the Excel and PDF exports; the checklist
 item of a motor production."""
 import io
 import math
@@ -69,8 +69,8 @@ def test_round_wire_motor_star():
     assert r["mass"]["value"] == 1.2 and "complete motor" in r["mass"]["expected"]["en"]
     assert all(r[k]["required"] for k in ("coil_r", "line_r", "inductance", "insulation", "dielectric", "mass"))
     assert r["insulation"]["limit"]["en"] == "≥ 100 MΩ" and r["dielectric"]["method"]["en"] == "500 V DC, 60 s"
-    assert {x["limit_kind"] for x in s["rows"]} <= {"proposed", "record"}
-    assert "not a guaranteed value" in s["limit_label"]["en"] and s["proposed_limits"]["r_tol"] == 0.05
+    assert {x["limit_kind"] for x in s["rows"]} <= {"factory_check", "record"}
+    assert "not a guaranteed value" in s["limit_label"]["en"] and s["limits"]["r_tol"] == 0.05
     assert s["warnings"][0]["en"].startswith("Open leads carry up to 18 V peak")
     assert not any(x["missing"] or x["stale"] for x in s["rows"])
 

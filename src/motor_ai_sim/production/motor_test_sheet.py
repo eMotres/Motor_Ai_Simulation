@@ -15,8 +15,8 @@ Rules (TASK_production_motor_tests_sheet.md):
   resistance is without them;
 * a value that cannot be derived is shown MISSING with the reason, never a default; a source duty computed on an older build of
   the motor, or below the final step count, is marked;
-* the limits are FACTORY CHECKS of first samples, not values guaranteed to the customer: every limit is labelled so, and the ones
-  the owner has not set yet are ``proposed`` (``PROPOSED_LIMITS``) - listed for his approval, not invented;
+* the limits are FACTORY CHECKS of first samples, not values guaranteed to the customer: every limit is labelled so.  Their values
+  (``LIMITS``) are the template's, approved by the owner on 2026-12-15 (#1168);
 * motor productions only (a controller, an assembly or the thrust stand gets no sheet).
 
 Pure: the caller (``motor_spec_routes``) reads the documents and the model (``model_source.from_docs``)."""
@@ -25,8 +25,9 @@ from __future__ import annotations
 import math
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 
-#: the values of the template sheet (2026-12-15), PROPOSED for the owner's approval: never a guarantee towards the customer
-PROPOSED_LIMITS: Dict[str, Any] = {
+#: the limits of the sheet: the template's values, approved by the owner 2026-12-15 (#1168).  Factory checks of first samples,
+#: never a guarantee towards the customer.
+LIMITS: Dict[str, Any] = {
     "r_tol": 0.05,          # coil and line-to-line resistance: ±5 % of the expected value at 20 °C
     "ir_v": 500,            # insulation resistance test voltage, V DC
     "ir_mohm": 100,         # insulation resistance, winding to core: ≥ 100 MΩ
@@ -132,7 +133,7 @@ def build_sheet(*, die: str, config: str, cfg_doc: Mapping[str, Any], die_doc: M
     from motor_ai_sim.motor_tests import compare as MC
     from motor_ai_sim.terminals import validate_terminals
 
-    lim = {**PROPOSED_LIMITS, **(limits or {})}
+    lim = {**LIMITS, **(limits or {})}
     geo = dict(die_doc.get("geometry") or {})
     geo.update({k: v for k, v in (cfg_doc.get("geometry_overrides") or {}).items() if v is not None})
     wind = cfg_doc.get("winding") if isinstance(cfg_doc.get("winding"), Mapping) else {}
@@ -162,12 +163,12 @@ def build_sheet(*, die: str, config: str, cfg_doc: Mapping[str, Any], die_doc: M
                          value=rc, unit="Ω", expected=_bi("%s Ω at 20 °C" % _sig(rc), "%s Ω（20 °C）" % _sig(rc)),
                          limit=_bi("%s – %s Ω (±%g %%)" % (_sig(rc * (1 - tol)), _sig(rc * (1 + tol)), tol * 100),
                                    "%s – %s Ω（±%g %%）" % (_sig(rc * (1 - tol)), _sig(rc * (1 + tol)), tol * 100)),
-                         limit_kind="proposed", stale=_stale_text(r_flags), source=r_ref.get("duty"), required=True))
+                         limit_kind="factory_check", stale=_stale_text(r_flags), source=r_ref.get("duty"), required=True))
     else:
         rows.append(_row(1, "coil_r", _bi("Coil resistance, each coil, before connection", "线圈电阻（每个线圈，接线前）"), coil_method,
                          missing=no_r if r20 is None else _missing("the slot count of the motor", "电机槽数"),
                          limit=_bi("±%g %% of the expected value" % (tol * 100), "预期值的 ±%g %%" % (tol * 100)),
-                         limit_kind="proposed", required=True))
+                         limit_kind="factory_check", required=True))
     term = None
     try:
         term = validate_terminals(cfg_doc.get("terminals"))
@@ -183,7 +184,7 @@ def build_sheet(*, die: str, config: str, cfg_doc: Mapping[str, Any], die_doc: M
                                       "%s Ω（20 °C，含两根引线：%s）" % (_sig(rll), lead)),
                          limit=_bi("%s – %s Ω (±%g %%)" % (_sig(rll * (1 - tol)), _sig(rll * (1 + tol)), tol * 100),
                                    "%s – %s Ω（±%g %%）" % (_sig(rll * (1 - tol)), _sig(rll * (1 + tol)), tol * 100)),
-                         limit_kind="proposed", stale=_stale_text(r_flags), source=r_ref.get("duty"), required=True))
+                         limit_kind="factory_check", stale=_stale_text(r_flags), source=r_ref.get("duty"), required=True))
     else:
         if r20 is None:
             miss = no_r
@@ -193,7 +194,7 @@ def build_sheet(*, die: str, config: str, cfg_doc: Mapping[str, Any], die_doc: M
                             "规格中没有引线长度和线规（terminals）；仅绕组 %s Ω" % _sig(w_only))
         rows.append(_row(2, "line_r", ll_test, ll_method, missing=miss,
                          limit=_bi("±%g %% of the expected value" % (tol * 100), "预期值的 ±%g %%" % (tol * 100)),
-                         limit_kind="proposed", required=True))
+                         limit_kind="factory_check", required=True))
 
     # ── 3: inductance (the simulated LCR reading at I ≈ 0, else the lowest-current incremental pair) ─────────────────────
     l_test = _bi("Inductance, line to line, three pairs", "线间电感（三对）")
@@ -228,15 +229,15 @@ def build_sheet(*, die: str, config: str, cfg_doc: Mapping[str, Any], die_doc: M
     iv, ir, hv, hs = lim["ir_v"], lim["ir_mohm"], lim["hipot_v"], lim["hipot_s"]
     rows.append(_row(4, "insulation", _bi("Insulation resistance, winding to core", "绕组对铁芯绝缘电阻"),
                      _bi("%g V DC; the three leads joined to HV, the core to ground" % iv, "%g V 直流；三根引线短接至高压，铁芯接地" % iv),
-                     limit=_bi("≥ %g MΩ" % ir, "≥ %g MΩ" % ir), limit_kind="proposed", required=True))
+                     limit=_bi("≥ %g MΩ" % ir, "≥ %g MΩ" % ir), limit_kind="factory_check", required=True))
     rows.append(_row(5, "dielectric", _bi("Dielectric test, winding to core", "绕组对铁芯耐压"),
                      _bi("%g V DC, %g s" % (hv, hs), "%g V 直流，%g 秒" % (hv, hs)),
-                     limit=_bi("no breakdown, no flashover", "无击穿、无闪络"), limit_kind="proposed", required=True))
+                     limit=_bi("no breakdown, no flashover", "无击穿、无闪络"), limit_kind="factory_check", required=True))
     gap = _f(geo.get("air_gap"))
     rows.append(_row(6, "rotation", _bi("Rotation by hand", "手动旋转"),
                      _bi("full turns in both directions" + ("; air gap %g mm" % gap if gap else ""),
                          "正反方向整圈转动" + ("；气隙 %g mm" % gap if gap else "")),
-                     limit=_bi("no rubbing, no scraping noise", "无摩擦、无刮擦声"), limit_kind="proposed"))
+                     limit=_bi("no rubbing, no scraping noise", "无摩擦、无刮擦声"), limit_kind="factory_check"))
 
     # ── 7-8: back-EMF, Kv, Kt (3-D corrected, at 20 °C) ─────────────────────────────────────────────────────────────────
     n_test = test_speed(rated_rpm, lim)
@@ -302,7 +303,7 @@ def build_sheet(*, die: str, config: str, cfg_doc: Mapping[str, Any], die_doc: M
                                       "%.1f %s%s；含三维修正（k %.4f）；%s" % (vp, what_zh, ("；有效值 %.1f V" % vr) if vr else "", k, temp_zh)),
                          limit=_bi("report; stop and tell MOTRES if outside %.1f – %.1f V peak" % (vp * (1 - e), vp * (1 + e)),
                                    "上报；超出 %.1f – %.1f V 峰值请停止并通知 MOTRES" % (vp * (1 - e), vp * (1 + e))),
-                         limit_kind="proposed", stale=stale, source=nl.get("duty")))
+                         limit_kind="factory_check", stale=stale, source=nl.get("duty")))
         kv_v = v1 if v1 else vp
         kv = float(n_test) / kv_v
         kt = kt_from_kv(kv, delta=delta)
@@ -316,7 +317,7 @@ def build_sheet(*, die: str, config: str, cfg_doc: Mapping[str, Any], die_doc: M
             warnings.append(_bi("The 3-D factor comes from an earlier geometry or is stored with the duty, not the current passport.",
                                 "三维修正系数来自先前的几何或随工况存储，并非当前护照。"))
     if vp is None:
-        rows.append(_row(7, "emf", emf_test, emf_method, missing=miss, limit=_bi("report", "上报"), limit_kind="proposed"))
+        rows.append(_row(7, "emf", emf_test, emf_method, missing=miss, limit=_bi("report", "上报"), limit_kind="factory_check"))
         rows.append(_row(8, "kv_kt", kv_test, kv_method, missing=miss, limit=_bi("report", "上报"), limit_kind="record"))
 
     # ── 9-10: run, mass ─────────────────────────────────────────────────────────────────────────────────────────────────
@@ -324,7 +325,7 @@ def build_sheet(*, die: str, config: str, cfg_doc: Mapping[str, Any], die_doc: M
     rows.append(_row(9, "run", _bi("Run", "空载运行"),
                      _bi("%s rpm, %g min, leads open; housing temperature before and after" % (n_test or "—", rm),
                          "%s rpm，%g 分钟，引线开路；记录前后外壳温度" % (n_test or "—", rm)),
-                     limit=_bi("no rubbing, no unusual noise or smell", "无摩擦、无异响、无异味"), limit_kind="proposed"))
+                     limit=_bi("no rubbing, no unusual noise or smell", "无摩擦、无异响、无异味"), limit_kind="factory_check"))
     mi = mass_info or {}
     full = _f(mi.get("full_kg")) if not mi.get("partial") else None
     active = _f(mi.get("active_kg")) or _f(model.get("mass_kg"))
@@ -351,4 +352,4 @@ def build_sheet(*, die: str, config: str, cfg_doc: Mapping[str, Any], die_doc: M
     return {"die": die, "config": config, "designation": designation, "quantity": qty, "connection": connection,
             "poles": int(poles) if poles else None, "test_speed_rpm": n_test, "temperature_c": TEST_TEMP_C,
             "k_flux": k, "rows": rows, "warnings": warnings, "notes": notes, "limit_label": FACTORY_CHECK,
-            "proposed_limits": dict(lim), "motor_columns": max(1, min(qty or 2, 10))}
+            "limits": dict(lim), "motor_columns": max(1, min(qty or 2, 10))}

@@ -85,7 +85,7 @@ const TestSheetTable: React.FC<{ sheet: MotorTestSheet }> = ({ sheet }) => {
                 {r.stale && <Box component="span" sx={{ display: 'block', color: '#92400e' }} data-testid={`test-stale-${r.key}`}>{r.stale[lang]}</Box>}
               </Box>
               <Box component="td" sx={{ ...CELL, verticalAlign: 'top' }}>
-                {r.limit_kind === 'proposed'
+                {r.limit_kind === 'factory_check'
                   ? <Tooltip title={sheet.limit_label[lang]}><span>{r.limit[lang]}</span></Tooltip>
                   : r.limit[lang]}
               </Box>

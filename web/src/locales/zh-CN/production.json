@@ -284,7 +284,7 @@
     "extraName": "费用名称",
     "amount": "金额 / 每台",
     "formula": "售价 = 成本 / (1 - 毛利率 %)",
-    "missingWarning": "{count} 个物料未设置单价；成本统计不完整。",
+    "incomplete": "（不完整）",
     "save": "保存成本"
   },
   "process": {

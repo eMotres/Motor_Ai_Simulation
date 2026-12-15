@@ -228,8 +228,9 @@ def build_table(*, die: str, config: str, die_doc: Mapping[str, Any], cfg_doc: M
     n_par = int(float(wind.get("n_parallel") or 1))
     w, h = _f(geo.get("wire_width")), _f(geo.get("wire_height"))
     ref = rated or peak
-    kv = next((_f(_g(d, "result.kv_rpm_per_v", "summary.KV_noload_rpm_per_V_line")) for d in duties
-               if _f(_g(d, "result.kv_rpm_per_v", "summary.KV_noload_rpm_per_V_line"))), None)
+    from motor_ai_sim import voltage_3d
+    # the 3-D corrected KV, corrected once (voltage_3d.kv), like the Minimal Battery Voltage above
+    kv = next((_f(v) for v in (voltage_3d.kv(d, k_flux)["v"] for d in duties) if _f(v)), None)
     rip = quoted_ripple(rated.get("summary"), _g(rated, "result.ripple_pct")) if rated else {"value": None}
     ls_value, ls_status = _limit_speed(mech_by_duty)
     cooling = str(cfg_doc.get("cooling") or die_doc.get("cooling") or "air")

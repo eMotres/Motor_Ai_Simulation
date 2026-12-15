@@ -97,6 +97,41 @@ def peak(duty: Optional[Mapping[str, Any]], k_now: Optional[float] = None, *, wh
     return {"v": v2 * k, "v_2d": v2, "k": k, "basis": BASIS_3D, "source": source}
 
 
+def kv(duty: Optional[Mapping[str, Any]], k_now: Optional[float] = None) -> Dict[str, Any]:
+    """``{"v", "v_2d", "k", "basis", "source", "noload"}`` of the stored Kv [rpm/V] of one duty, by the SAME stamp rule as the
+    voltage (TASK_voltage_3d_everywhere, Kv follow-up): Kv = rpm / V, so the 3-D Kv is the 2-D one DIVIDED by the flux factor.
+
+    * ``result.kv_rpm_per_v`` stamped with ``result.end3d_k``: saved from the Simulation card with its 3-D view on (the card's
+      ``apply3dToSummary`` divides KV by k before the strip saves it) - shown as stored, never divided again;
+    * unstamped ``result.kv_rpm_per_v``, else ``summary.KV_noload_rpm_per_V_line`` (always 2-D): divided by the current
+      passport's factor, else by the factor the summary stored; no factor = the 2-D value marked ``basis: "2d"``.
+
+    ``noload`` = the stored convention (``kv_is_noload``; True for the summary's no-load KV, None when unknown)."""
+    d = duty if isinstance(duty, Mapping) else {}
+    res = d.get("result") if isinstance(d.get("result"), Mapping) else {}
+    summ = d.get("summary") if isinstance(d.get("summary"), Mapping) else {}
+    e3 = summ.get("end3d") if isinstance(summ.get("end3d"), Mapping) else {}
+    rv = _num(res.get("kv_rpm_per_v"))
+    if rv is not None and rv > 0:
+        noload = None if res.get("kv_is_noload") is None else bool(res.get("kv_is_noload"))
+        stamp = _factor(res.get("end3d_k"), "result.end3d_k") if res.get("end3d_k") is not None else None
+        if stamp is not None:
+            return {"v": rv, "v_2d": rv * stamp, "k": stamp, "basis": BASIS_3D, "source": "result", "noload": noload}
+        v2, source = rv, "result"
+    else:
+        v2, source, noload = _num(summ.get("KV_noload_rpm_per_V_line")), "summary", True
+        if v2 is not None and v2 <= 0:
+            v2 = None
+    if v2 is None:
+        return {"v": None, "v_2d": None, "k": None, "basis": None, "source": None, "noload": None}
+    k = _factor(k_now, "k_now") if k_now is not None else None
+    if k is None:
+        k = _factor(e3.get("k_flux"), "summary.end3d.k_flux") if e3.get("k_flux") is not None else None
+    if k is None:
+        return {"v": v2, "v_2d": v2, "k": None, "basis": BASIS_2D, "source": source, "noload": noload}
+    return {"v": v2 / k, "v_2d": v2, "k": k, "basis": BASIS_3D, "source": source, "noload": noload}
+
+
 def line_peak(duty: Optional[Mapping[str, Any]], k_now: Optional[float] = None) -> Optional[float]:
     """The shown line-to-line peak [V] of ``duty`` (3-D when a factor is known), or None."""
     return peak(duty, k_now)["v"]

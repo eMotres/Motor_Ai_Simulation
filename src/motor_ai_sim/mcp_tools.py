@@ -464,7 +464,9 @@ def _performance(die_name: str, cfg_name: str, duty_name: str) -> Dict[str, Any]
     stored = ((_dr.index(die_name).get(cfg_name) or {}).get(duty_name) or {})
     coupled = stored.get("coupled") if isinstance(stored.get("coupled"), dict) else {}
     from motor_ai_sim import voltage_3d
-    head = _duty_headline(duty, voltage_3d.config_k_flux_for(die_name, cfg_name))
+    _k = voltage_3d.config_k_flux_for(die_name, cfg_name)
+    head = _duty_headline(duty, _k)
+    _kv = voltage_3d.kv(duty, _k)
     losses = {"total_electromagnetic_w": _f(r.get("loss_w"), 1),
               "core_w": _f(r.get("p_core_w"), 1),
               "copper_w": _f(r.get("p_stranded_w"), 1),
@@ -486,9 +488,9 @@ def _performance(die_name: str, cfg_name: str, duty_name: str) -> Dict[str, Any]
         "time_to_limit_from_cold_s": _f(ttl.get("cold_s"), 1),
         "time_to_limit_from_rated_s": _f(ttl.get("rated_s"), 1),
         "time_to_limit_part": ttl.get("part"),
-        "kv_rpm_per_v": _f(r.get("kv_rpm_per_v"), 2),
-        "kv_is_noload": (None if r.get("kv_is_noload") is None
-                         else bool(r.get("kv_is_noload"))),
+        # 3-D corrected once (voltage_3d.kv); "2d" = no 3-D factor is known for this machine
+        "kv_rpm_per_v": _f(_kv["v"], 2), "kv_basis": _kv["basis"],
+        "kv_is_noload": _kv["noload"],
         "torque_ripple_pct": _f(r.get("ripple_pct"), 2),
         "current_density_a_mm2": _f(r.get("j_coil_a_mm2"), 2),
         "end_effect_3d_factor": _f(r.get("end3d_k"), 4),

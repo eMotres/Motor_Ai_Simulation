@@ -48,6 +48,9 @@ MOVE retargets (``"<die>/<cfg>"`` -> ``"<target>/<cfg>"``):
   production, motor_tests, cad_models, cad_rebuild_queue: their per-configuration folders and the
                    ``die`` / ``config`` their JSON records name
   motor_revisions  (rename only, see above)
+  production_spec_config  (rename only) the ``spec_config`` of every OTHER production of the die that reads its
+                   specification from this configuration, and the ``old`` / ``new`` of its history rows; a MOVE is
+                   refused while one does (a spec configuration is always of the production's own die)
 
 COPY leaves the source alone and adds the copy: the file, its runs, its results and
 history rows; projects pick it up through ``development.autolink`` (a new variant of a
@@ -761,6 +764,71 @@ def step_production(ctx: Ctx) -> None:
                             "actor": ctx.actor or "system", "time": stamp}))
 
 
+def step_production_spec_config(ctx: Ctx) -> None:
+    """``production.json`` ``spec_config`` (production/spec_config.py) names a configuration of the production's OWN die by its bare
+    name, so the folder move of :func:`step_production` does not reach it.  A rename rewrites the value and the ``old`` / ``new`` of
+    its history rows in every production of the die; a move is refused while a production of the source die reads its specification
+    from this configuration, or the moving production reads it from another one (it would point at the target die).  FAIL CLOSED: an
+    unreadable production record of the die blocks the rename or the move - it may name this configuration.  A copy changes no name."""
+    if ctx.copy:
+        return
+    from fastapi import HTTPException
+    from motor_ai_sim import json_store
+    from motor_ai_sim.production import spec_config as SC
+    from motor_ai_sim.production import store as PR
+    try:
+        die_dir = PR.production_root() / PR._safe_slug(ctx.die)
+    except Exception:                                       # noqa: BLE001
+        return
+    if not die_dir.is_dir():
+        return
+    same = lambda v: isinstance(v, str) and v.casefold() == ctx.cfg.casefold()   # noqa: E731
+
+    def _read(path: Path) -> Optional[dict]:
+        try:
+            doc = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(doc, dict) and str(doc.get("die") or "").casefold() != ctx.die.casefold():
+                return None                                 # another die sharing the folder slug
+            SC.stored_value(doc)
+        except (OSError, UnicodeDecodeError, ValueError, HTTPException):
+            raise MoveBlocked(f"production record '{path}' cannot be read; its specification configuration is unknown")
+        return doc
+
+    def _m(doc: Any) -> int:
+        n = 0
+        if same(doc.get(SC.FIELD)):
+            doc[SC.FIELD] = ctx.new_cfg
+            n += 1
+        for row in SC.history(doc):
+            for k in ("old", "new"):
+                if same(row.get(k)):
+                    row[k] = ctx.new_cfg
+                    n += 1
+        return n
+
+    for path in sorted(die_dir.glob("*/production.json")):
+        doc = _read(path)
+        if doc is None:
+            continue
+        own = ctx.is_pair(doc.get("die"), doc.get("config"))
+        value = SC.stored_value(doc)
+        if not ctx.renaming:
+            if own and value is not None and not same(value):
+                raise MoveBlocked(f"the production of '{ctx.old_key}' reads its specification from configuration '{value}' "
+                                  f"of die '{ctx.die}'; clear it before the move")
+            if not own and same(value):
+                raise MoveBlocked(f"the production of '{ctx.die}/{doc.get('config')}' reads its specification from "
+                                  f"'{ctx.old_key}'; change it before the move")
+            continue
+        with (_null_cm() if ctx.dry_run else json_store.lock_for(path)):
+            if (_json_rewrite(ctx, "production_spec_config", path, _m, "specification configuration follows the rename")
+                    and not ctx.dry_run and not own):
+                stamp = datetime.now().isoformat(timespec="seconds")
+                ctx.after.append(lambda c=str(doc.get("config") or ""), st=stamp: PR.append_audit(ctx.die, c, {
+                    "action": "spec_config.follow", "from": ctx.old_key, "to": ctx.new_key,
+                    "actor": ctx.actor or "system", "time": st}))
+
+
 def step_motor_tests(ctx: Ctx) -> None:
     from motor_ai_sim.motor_tests import store as MT
     from motor_ai_sim.production.store import _safe_slug as slug
@@ -1095,8 +1163,8 @@ def step_config_archive(ctx: Ctx) -> None:
 
 LOCAL_STEPS = (step_files, step_optimization_runs, step_fields, step_duty_results, step_context, step_workspace_memory,
                step_catalog_cards)
-GLOBAL_STEPS = (step_grants, step_projects, step_cost_estimates, step_production, step_motor_tests,
-                step_motor_revisions, step_display_state, step_production_lifecycle, step_object_registry, step_cad,
+GLOBAL_STEPS = (step_grants, step_projects, step_cost_estimates, step_production_spec_config, step_production,
+                step_motor_tests, step_motor_revisions, step_display_state, step_production_lifecycle, step_object_registry, step_cad,
                 step_manual)
 #: configuration archive (coordinator 2026-11-22; round 3 of #820): the new name archived first, the old name dropped LAST,
 #: after the source file is gone - a reader never sees either name active while the files move

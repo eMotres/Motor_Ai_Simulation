@@ -12,7 +12,10 @@
 * The reads spend the server's key on a supplier's click: :data:`MAX_READS_PER_ORDER_PER_DAY`, :data:`MAX_READS_PER_SUPPLIER_PER_DAY` (his
   company, so one supplier cannot use up the others' reads) and :data:`MAX_READS_PER_PRODUCTION_PER_DAY` cap them (every stored read
   counts, failed ones too).
-* An xlsx from a supplier is parsed with no document type allowed (``invoice._xml``)."""
+* An xlsx from a supplier is parsed with no document type allowed (``invoice._xml``).
+* OUR side may upload a supplier's file too (owner 2026-12-16: «и мы и поставщик может загружать цены»): a holder of the price right who
+  is no factory member and no agent account, on a placed order; the same reader and caps (counted with the supplier's company); the
+  proposal is stored against the order, marked ``uploaded_by``.  What happens next waits for the owner (:data:`OUR_UPLOAD_NEXT`)."""
 from __future__ import annotations
 
 import hashlib
@@ -29,6 +32,11 @@ MAX_READS_PER_ORDER_PER_DAY = 5
 MAX_READS_PER_SUPPLIER_PER_DAY = 10
 MAX_READS_PER_PRODUCTION_PER_DAY = 20
 FLAGS = ("review", "ambiguous", "unreadable")
+#: After OUR upload of a supplier's file (owner's answer pending, 2026-12-16):
+#:   None        - stored and shown to our side only; no further step;
+#:   "supplier"  - it appears on the supplier's side as a proposal for his check, save and submit;
+#:   "ours"      - our person confirms it into the order (history row "entered by us from the supplier's file", one mail).
+OUR_UPLOAD_NEXT: Optional[str] = None
 
 SYSTEM_PROMPT = (
     "You read ONE supplier quotation (it may be in Chinese, English or both) for the lines of ONE purchase order of an electric-motor "
@@ -131,8 +139,15 @@ def get(die: str, config: str, import_id: str) -> Optional[dict]:
     return next((x for x in imports_of(die, config) if x.get("id") == import_id), None)
 
 
+def visible_to_supplier(rec: dict, email: str) -> bool:
+    """His own upload; or one of ours on his order, once the owner said it goes to the supplier for his check (:data:`OUR_UPLOAD_NEXT`)."""
+    if rec.get("uploaded_by"):
+        return OUR_UPLOAD_NEXT == "supplier"
+    return rec.get("supplier") == email
+
+
 def latest_for(die: str, config: str, order_id: str, supplier: str) -> Optional[dict]:
-    mine = [x for x in imports_of(die, config) if x.get("order_id") == order_id and x.get("supplier") == supplier]
+    mine = [x for x in imports_of(die, config) if x.get("order_id") == order_id and visible_to_supplier(x, supplier)]
     return mine[-1] if mine else None
 
 
@@ -152,12 +167,14 @@ def _check_caps(die: str, config: str, order_id: str, now: float, who: str = "")
 
 
 def read(die: str, config: str, order: dict, supplier: str, file_id: str, name: str, data: bytes,
-         http_post: Optional[Callable[[dict, float], dict]] = None, now: Optional[float] = None) -> Dict[str, Any]:
-    """Read one quotation file for one order and store the proposal (also a failed read, so the cap counts it).  Returns the record."""
+         http_post: Optional[Callable[[dict, float], dict]] = None, now: Optional[float] = None, uploaded_by: Optional[str] = None) -> Dict[str, Any]:
+    """Read one quotation file for one order and store the proposal (also a failed read, so the cap counts it).  Returns the record.
+    ``uploaded_by``: our person who uploaded a supplier's file (``supplier`` is then empty)."""
     t = time.time() if now is None else now
     who = _who(order, supplier)
     _check_caps(die, config, order["id"], t, who)
     rec: Dict[str, Any] = {"id": "qi_" + secrets.token_hex(6), "order_id": order["id"], "supplier": supplier, "who": who, "file_id": file_id,
+                           **({"uploaded_by": uploaded_by} if uploaded_by else {}),
                            "name": str(name or "quotation")[:180], "sha256": hashlib.sha256(data).hexdigest(), "at": models._now(), "t": t,
                            "status": "ready", "lines": [], "unmatched": [], "accepted": None}
     try:
@@ -212,4 +229,5 @@ def view(rec: Optional[dict]) -> Optional[Dict[str, Any]]:
     """What he (and our side) reads of a proposal: no timestamps of the cap, no hash."""
     if not rec:
         return None
-    return {k: rec.get(k) for k in ("id", "order_id", "name", "at", "status", "error", "quote_date", "lines", "unmatched", "accepted")}
+    return {k: rec.get(k) for k in ("id", "order_id", "name", "at", "status", "error", "quote_date", "lines", "unmatched", "accepted")} | (
+        {"uploaded_by_us": True} if rec.get("uploaded_by") else {})

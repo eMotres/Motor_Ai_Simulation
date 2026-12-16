@@ -681,7 +681,10 @@ export interface QuoteValues { breaks: QuoteBreak[]; currency: string; lead_time
 /** A quotation file of one order read by the site agent (owner 2026-12-16): a proposal per order line; nothing is saved before his click. */
 export interface QuoteImport { id: string; order_id: string; name: string; at: string; status: 'ready' | 'failed'; error?: string | null; quote_date?: string | null;
   lines: Array<{ part_id: string; values: QuoteValues | null; flags: Array<'review' | 'ambiguous' | 'unreadable'>; source_text: string }>; unmatched: string[];
-  accepted?: { at: string; parts: string[] } | null }
+  accepted?: { at: string; parts: string[] } | null; uploaded_by_us?: boolean }
+/** Our side's list of the quotation files read for one order (owner 2026-12-16): who uploaded each, and what happens next after OUR upload. */
+export interface OrderQuotations { imports: Array<QuoteImport & { supplier?: string | null; uploaded_by?: string | null }>;
+  next: 'supplier' | 'ours' | null; can_upload: boolean }
 export interface MyQuote extends QuoteValues { id: string; part_id: string; file?: { file_id: string; name: string } | null; updated_at?: string; state: QuoteState }
 export interface QuotePart { id: string; name: Bilingual | string; number?: string | null; revision?: string | null; material?: Bilingual | string | null;
   finish?: Bilingual | string | null; qty_per_motor: number | null; order_total: number | null }

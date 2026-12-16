@@ -234,3 +234,20 @@ Owner: «…или импортировал файл и агент их заби
   to our side).
 - **Cap.** The reads spend the server's key on a supplier's click: at most 5 per order and 20 per production per rolling day; a failed
   read counts.
+
+## Our side uploads a supplier's quotation file (2026-12-16)
+
+Owner: «и мы и поставщик может загружать цены». Who confirms after OUR upload is still open; `quote_import.OUR_UPLOAD_NEXT` holds the answer.
+
+- **Upload.** On a placed order (ordered or paid, with a supplier), "Upload the supplier's file" (`POST …/orders/{order_id}/quotations`).
+  Allowed for a holder of the price right who is no factory member and no agent account. The same reader, limits and caps as the
+  supplier's own upload; the reads count with his company's. The proposal is stored against the order with `uploaded_by`.
+- **Our side's list** (`GET …/orders/{order_id}/quotations`) shows every file read for the order: his and ours, who uploaded it, the read
+  prices and flags, the file, and the next step after our upload.
+- **The next step, behind the switch `OUR_UPLOAD_NEXT`:**
+  - `None` (until the owner answers): kept for our side only. The supplier sees nothing, and confirm answers 409 `waiting_for_decision`.
+  - `"supplier"`: the proposal appears on his order (marked as uploaded by us, without our address) for his check, save and submit, the
+    same steps as his own upload.
+  - `"ours"`: our person ticks lines and enters them into the order (`POST …/quotations/{import_id}/confirm`): source `supplier_file`, a
+    history row "entered by us from the supplier's file", "was X (source)" where a price was replaced, and one mail to our side. His own
+    quotes are not touched.

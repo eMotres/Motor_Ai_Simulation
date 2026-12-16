@@ -265,7 +265,7 @@ async def accept_my_quotation(request: Request, die: str, config: str, order_id:
     user, production, _sc = _supplier(request, die, config)
     order = _own_order(die, config, user, production, order_id)
     rec = QI.get(die, config, import_id)
-    if rec is None or rec.get("order_id") != order_id or rec.get("supplier") != _email(user) or rec.get("status") != "ready":
+    if rec is None or rec.get("order_id") != order_id or not QI.visible_to_supplier(rec, _email(user)) or rec.get("status") != "ready":
         raise scope.not_found()
     try:
         body = await request.json()
@@ -296,7 +296,7 @@ def my_quotation_file(request: Request, die: str, config: str, order_id: str, im
     user, production, _sc = _supplier(request, die, config)
     _own_order(die, config, user, production, order_id)
     rec = QI.get(die, config, import_id)
-    if rec is None or rec.get("order_id") != order_id or rec.get("supplier") != _email(user):
+    if rec is None or rec.get("order_id") != order_id or not QI.visible_to_supplier(rec, _email(user)):
         raise scope.not_found()
     return _file_response(die, config, {"file_id": rec["file_id"], "name": rec.get("name")}, request, user)
 
@@ -308,7 +308,88 @@ def order_quotations(request: Request, die: str, config: str, order_id: str):
     user, production = access.require_member_with_full_view(request, die, config)
     if not access.can_see_order_prices(user, production):
         raise scope.not_found()
-    return {"imports": [{**QI.view(x), "supplier": x.get("supplier")} for x in QI.imports_of(die, config) if x.get("order_id") == order_id]}
+    return {"imports": [{**QI.view(x), "supplier": x.get("supplier"), "uploaded_by": x.get("uploaded_by")}
+                        for x in QI.imports_of(die, config) if x.get("order_id") == order_id],
+            "next": QI.OUR_UPLOAD_NEXT, "can_upload": _may_upload_ours(user, production)}
+
+
+def _may_upload_ours(user: dict, production: dict) -> bool:
+    """Our side uploads a supplier's file: the price right, never a factory member, never an agent account."""
+    from motor_ai_sim.production import order_place
+    return access.can_order_and_price(user, production) and access.is_member(_email(user), production) != "oem" and not order_place.is_agent(user)
+
+
+@router.post("/{die}/{config}/orders/{order_id}/quotations")
+async def upload_supplier_quotation(request: Request, die: str, config: str, order_id: str):
+    """Our side uploads a supplier's quotation file (one he mailed) on a placed order: the same reader and caps as his own upload; the
+    proposal is stored against the order, marked as uploaded by us.  Nothing goes into a price here."""
+    from fastapi.concurrency import run_in_threadpool
+    from motor_ai_sim.production import order as O, quote_import as QI
+    from motor_ai_sim.production.routes import _check_upload_length, _store_upload
+    user, production = access.require_member_with_full_view(request, die, config)
+    if not _may_upload_ours(user, production):
+        raise scope.not_found()
+    order = O.get_order(die, config, order_id)
+    if order is None or order.get("status") not in scope.SUPPLIER_ORDER_STATES or not (order.get("supplier") or {}).get("id"):
+        raise HTTPException(status_code=409, detail={"code": "not_placed", "message": "Only a placed order with a supplier takes a supplier's quotation."})
+    _check_upload_length(request, user)
+    form = await request.form()
+    uploaded = form.get("file")
+    if uploaded is None or isinstance(uploaded, str):
+        raise HTTPException(status_code=400, detail="No file uploaded")
+    try:
+        QI._check_caps(die, config, order_id, _dt.datetime.now().timestamp(), QI._who(order, ""))
+    except QI.ImportError_ as exc:
+        raise HTTPException(status_code=exc.status, detail={"code": exc.code, "message": str(exc)})
+    file_id = await _store_upload(user, die, config, uploaded)
+    QI.register_file(die, config, file_id)
+    path = store.read_uploaded_file(die, config, file_id)
+    try:
+        rec = await run_in_threadpool(QI.read, die, config, order, "", file_id, str(uploaded.filename or "quotation"),
+                                      path.read_bytes() if path is not None else b"", None, None, _email(user))
+    except QI.ImportError_ as exc:
+        raise HTTPException(status_code=exc.status, detail={"code": exc.code, "message": str(exc)})
+    store.append_audit(die, config, models.audit_entry(_email(user), "upload", "quotation_import", rec["id"],
+                                                       {"order_id": order_id, "file_id": file_id, "status": rec["status"], "by_us": True}))
+    return {**QI.view(rec), "uploaded_by": rec.get("uploaded_by"), "next": QI.OUR_UPLOAD_NEXT}
+
+
+@router.post("/{die}/{config}/orders/{order_id}/quotations/{import_id}/confirm")
+async def confirm_supplier_quotation(request: Request, die: str, config: str, order_id: str, import_id: str):
+    """Our person enters the prices read from a supplier's file into the order - only when the owner chose that our side confirms
+    (``quote_import.OUR_UPLOAD_NEXT == "ours"``); 409 ``waiting_for_decision`` until then, ``supplier_confirms`` when it is his step.
+    Body ``{"lines": {part_id: quote values}}``."""
+    from motor_ai_sim.production import order as O, order_quotes, quote_import as QI
+    user, production = access.require_member_with_full_view(request, die, config)
+    if not _may_upload_ours(user, production):
+        raise scope.not_found()
+    if QI.OUR_UPLOAD_NEXT != "ours":
+        code = "supplier_confirms" if QI.OUR_UPLOAD_NEXT == "supplier" else "waiting_for_decision"
+        raise HTTPException(status_code=409, detail={"code": code, "message": "The supplier checks and submits these prices himself." if code == "supplier_confirms"
+                                                     else "Who confirms prices read from a supplier's file is not decided yet."})
+    order = O.get_order(die, config, order_id)
+    rec = QI.get(die, config, import_id)
+    if order is None or rec is None or rec.get("order_id") != order_id or not rec.get("uploaded_by") or rec.get("status") != "ready":
+        raise scope.not_found()
+    try:
+        body = await request.json()
+    except ValueError:
+        body = {}
+    picks = (body or {}).get("lines") if isinstance(body, dict) else None
+    lines = {ln["part_id"]: ln for ln in rec.get("lines") or []}
+    if not isinstance(picks, dict) or not picks or any(pid not in lines for pid in picks):
+        raise HTTPException(status_code=422, detail={"code": "bad_lines", "message": "Tick lines of this quotation's proposal."})
+    try:
+        clean = {pid: offers.clean(v if isinstance(v, dict) else (lines[pid].get("values") or {})) for pid, v in picks.items()}
+        res = order_quotes.apply_file(die, config, production, order, rec, clean, _email(user))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail={"code": "bad_values", "message": str(exc)})
+    except order_quotes.SubmitError as exc:
+        raise HTTPException(status_code=exc.status, detail={"code": exc.code, "message": str(exc)})
+    for c in res["changes"]:
+        store.append_audit(die, config, models.audit_entry(_email(user), "update", "order_price", c["part_id"],
+                                                           {"order_id": order_id, "old": c["old"], "new": c["new"], "source": "supplier_file", "import_id": import_id}))
+    return {"changed": [c["part_id"] for c in res["changes"]], "without": res["without"], "mail": res["mail"].get("result")}
 
 
 @router.get("/{die}/{config}/orders/{order_id}/quotations/{import_id}/file")

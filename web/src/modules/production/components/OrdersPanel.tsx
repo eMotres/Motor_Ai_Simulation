@@ -22,6 +22,7 @@ import OrderLineView from './OrderLineView';
 import OrderAddPicker, { type AddData } from './OrderAddPicker';
 import { initEdit, isDirty, missingParts, payload, removePart, saveProblem, summarise, totalOf, undoRemove, type EditState } from '../orderEdit';
 import { productionApi } from '../api';
+import { incomplete, totalText } from '../orderTotals';
 import type { ApplyToBom, NestingSettings, OrderDetail, OrderLine, OrderStatus, OrderSummary, ProdCtx, SupplierRec } from '../types';
 
 const STATUS_COLOR: Record<OrderStatus, 'default' | 'info' | 'success' | 'error'> = { draft: 'default', ordered: 'info', paid: 'success', cancelled: 'error' };
@@ -30,6 +31,7 @@ const CURRENCIES = ['CNY', 'EUR', 'USD'];
 const OrdersPanel: React.FC<{ ctx: ProdCtx; openId: string | null; onOpen: (id: string | null) => void; onShowInBom: (partIds: string[]) => void; onChanged: () => void; onDirty?: (dirty: boolean) => void }> = ({ ctx, openId, onOpen, onShowInBom, onChanged, onDirty }) => {
   const { t } = useTranslation('production');
   const [list, setList] = useState<OrderSummary[] | null>(null);
+  const withTotals = (list ?? []).some((o) => o.totals !== undefined);    // the Total column only for who sees order prices (the server sends totals to nobody else)
   const [detail, setDetail] = useState<OrderDetail | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -65,7 +67,7 @@ const OrdersPanel: React.FC<{ ctx: ProdCtx; openId: string | null; onOpen: (id: 
           <Paper variant="outlined" sx={{ bgcolor: 'var(--panel-2)', overflow: 'auto' }}>
             <Table size="small" sx={{ '& td, & th': { fontSize: 12.5, borderColor: 'var(--line-soft)' } }}>
               <TableHead><TableRow>
-                {['number', 'supplier', 'date', 'positions', 'pieces', 'categories', 'status', 'by'].map((k) => <TableCell key={k}>{t(`orders.col.${k}`)}</TableCell>)}
+                {['number', 'supplier', 'date', 'positions', 'pieces', ...(withTotals ? ['total'] : []), 'categories', 'status', 'by'].map((k) => <TableCell key={k}>{t(`orders.col.${k}`)}</TableCell>)}
               </TableRow></TableHead>
               <TableBody>
                 {list.map((o) => (
@@ -75,6 +77,12 @@ const OrdersPanel: React.FC<{ ctx: ProdCtx; openId: string | null; onOpen: (id: 
                     <TableCell>{o.created_at.slice(0, 10)}</TableCell>
                     <TableCell>{o.lines}</TableCell>
                     <TableCell>{o.pieces}</TableCell>
+                    {withTotals && <TableCell sx={{ whiteSpace: 'nowrap' }} data-testid="order-row-total">
+                      {totalText(o.totals) || '—'}
+                      {o.status !== 'cancelled' && incomplete(o.priced, o.lines) && (
+                        <Tooltip title={t('orders.totalIncompleteTip')}><Chip size="small" color="warning" variant="outlined" label={t('orders.totalIncomplete', { priced: o.priced ?? 0, lines: o.lines })} sx={{ ml: 0.5, height: 18, fontSize: 10.5 }} /></Tooltip>
+                      )}
+                    </TableCell>}
                     <TableCell>{Object.entries(o.categories).map(([c, n]) => <Chip key={c} size="small" label={`${c} ${n}`} sx={{ mr: 0.5, height: 18, fontSize: 10.5 }} />)}</TableCell>
                     <TableCell><Chip size="small" color={STATUS_COLOR[o.status]} label={t(`orders.status.${o.status}`)} sx={{ height: 20, fontSize: 11 }} /></TableCell>
                     <TableCell>{o.created_by}</TableCell>
@@ -181,6 +189,13 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
         <BackToListButton testId="orders-all" label={t('orders.all')} onClick={leave} />
         <Typography sx={{ fontSize: 15, fontWeight: 800 }}>{order.number}</Typography>
         <Chip size="small" color={STATUS_COLOR[order.status]} label={t(`orders.status.${order.status}`)} data-testid="order-status" />
+        {order.supplier_submit && (
+          <Tooltip title={t('orders.supplierSubmitTip', { by: order.supplier_submit.by, count: order.supplier_submit.changes })}>
+            <Chip size="small" color={order.supplier_submit.mail === 'sent' ? 'info' : 'warning'} variant="outlined" data-testid="order-supplier-submit"
+              label={order.supplier_submit.mail === 'sent' ? t('orders.supplierSubmit', { at: order.supplier_submit.at.slice(0, 16).replace('T', ' ') })
+                : t('orders.supplierSubmitNoMail', { at: order.supplier_submit.at.slice(0, 16).replace('T', ' ') })} />
+          </Tooltip>
+        )}
         <Typography sx={{ fontSize: 13 }}>{order.supplier.name || t('orders.supplierNone')}</Typography>
         {order.po && <Typography sx={{ fontSize: 12, color: 'var(--text-3)' }}>PO {order.po.number}</Typography>}
         <Box sx={{ flex: 1 }} />
@@ -263,6 +278,28 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
                       {CURRENCIES.map((c) => <MenuItem key={c} value={c}>{c}</MenuItem>)}
                     </TextField>
                     </>) : <Typography component="span" sx={{ fontSize: 12.5 }} data-testid="order-price-readonly">{l.price ? `${l.price.unit_price} ${l.price.currency}` : '—'}</Typography>}
+                    {l.price?.source === 'quote' && (
+                      <Tooltip title={t('orders.quotePriceTip', { qty: l.price.qty_break ?? '', date: (l.price.quoted_at ?? '').slice(0, 10) })}>
+                        <Chip size="small" variant="outlined" color="info" label={t('orders.quotePrice', { date: (l.price.quoted_at ?? '').slice(0, 10) })} sx={{ height: 20, fontSize: 10.5, alignSelf: 'center' }} data-testid="order-price-quote" />
+                      </Tooltip>
+                    )}
+                    {l.price?.break_moved && (
+                      <Tooltip title={t('orders.breakMovedTip')}>
+                        <Chip size="small" color="warning" variant="outlined" label={t('orders.breakMoved')} sx={{ height: 20, fontSize: 10.5, alignSelf: 'center' }} data-testid="order-price-break-moved" />
+                      </Tooltip>
+                    )}
+                    {l.price?.part_changed && (
+                      <Tooltip title={t('orders.partChangedTip')}>
+                        <Chip size="small" label={t('orders.partChanged')} sx={{ height: 20, fontSize: 10.5, alignSelf: 'center', color: '#fff', bgcolor: '#d97706' }} data-testid="order-price-part-changed" />
+                      </Tooltip>
+                    )}
+                    {l.price?.replaced && (
+                      <Tooltip title={t('orders.replacedTip')}>
+                        <Chip size="small" color="warning" sx={{ height: 20, fontSize: 10.5, alignSelf: 'center' }} data-testid="order-price-replaced"
+                          label={t('orders.replaced', { price: `${l.price.replaced.unit_price ?? '—'} ${l.price.replaced.currency ?? ''}`, source: t(`orders.priceSource.${l.price.replaced.source}`, l.price.replaced.source) })}
+                          onDelete={writer ? () => void run(async () => { await productionApi.dismissReplacedPrice(ctx.die, ctx.config, id, l.part_id); }) : undefined} />
+                      </Tooltip>
+                    )}
                     {(l.price?.history?.length ?? 0) > 0 && (
                       <Tooltip title={<Box sx={{ fontSize: 11.5 }}>{(l.price?.history ?? []).map((h, i) => <div key={i}>{h.at.slice(0, 10)} · {h.by} · {h.old ? `${h.old.unit_price} ${h.old.currency}` : '—'} → {h.new.unit_price} {h.new.currency}{h.reason ? ` · ${h.reason}` : ''}</div>)}</Box>}>
                         <IconButton size="small" aria-label={t('orders.priceHistory')} data-testid="order-price-history"><HistoryIcon sx={{ fontSize: 16 }} /></IconButton>

@@ -379,6 +379,9 @@ export const productionApi = {
   setOrderPrices: (die: string, config: string, id: string, lines: Record<string, { unit_price: number; currency: string }>, reason?: string) =>
     call<OrderDetail>('PUT', `${base(die, config)}/orders/${enc(id)}/prices`, { lines, ...(reason ? { reason } : {}) }),
   /** *Apply prices to the BOM*: the BOM cost of each chosen priced line (all by default); `dryRun` lists old -> new and writes nothing. */
+  /** take the "was X (invoice)" note off a line whose price a supplier quote replaced (the price and its history stay) */
+  dismissReplacedPrice: (die: string, config: string, id: string, partId: string) =>
+    call<OrderDetail>('POST', `${base(die, config)}/orders/${enc(id)}/prices/${enc(partId)}/dismiss-replaced`),
   applyPricesToBom: (die: string, config: string, id: string, dryRun: boolean, parts?: string[]) =>
     call<ApplyToBom>('POST', `${base(die, config)}/orders/${enc(id)}/prices/apply-to-bom${dryRun ? '?dry_run=1' : ''}`, parts ? { parts } : {}),
   orderPricesFromInvoice: (die: string, config: string, id: string, docId: string) =>
@@ -461,6 +464,9 @@ export const productionApi = {
   // supplier quotes (owner 2026-12-15): the scoped supplier's own, and our side-by-side view
   myQuotes: (die: string, config: string) => call<MyQuotes>('GET', `${base(die, config)}/offers/mine`),
   myOrders: (die: string, config: string) => call<{ orders: SupplierOrder[] }>('GET', `${base(die, config)}/offers/orders`),
+  /** "Submit prices" (owner 2026-12-16): his current quotes go into this order in one step, and our side gets one mail */
+  submitMyPrices: (die: string, config: string, orderId: string) =>
+    call<{ submitted_at: string; changed: string[]; without: Array<{ part_id: string; reason: string }>; orders: SupplierOrder[] }>('POST', `${base(die, config)}/offers/orders/${enc(orderId)}/submit`),
   putMyQuote: (die: string, config: string, partId: string, values: QuoteValues) => call<MyQuote>('PUT', `${base(die, config)}/offers/mine/${enc(partId)}`, values),
   deleteMyQuote: (die: string, config: string, partId: string) => call<unknown>('DELETE', `${base(die, config)}/offers/mine/${enc(partId)}`),
   uploadMyQuoteFile: (die: string, config: string, partId: string, file: File) => {

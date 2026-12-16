@@ -89,7 +89,7 @@ async def put_my_offer(request: Request, die: str, config: str, part_id: str):
         raise HTTPException(status_code=422, detail=str(exc))
     rec = offers.put(die, config, part_id, offers.supplier_key(_email(user)), _email(user), values)
     store.append_audit(die, config, models.audit_entry(_email(user), "update", "offer", str(rec.get("id")), {"part_id": part_id}))
-    return offers.supplier_view(rec)
+    return offers.supplier_view(rec)                            # his draft: nothing goes into an order before he submits it (order_quotes.py)
 
 
 @router.delete("/{die}/{config}/offers/mine/{part_id}")
@@ -153,12 +153,22 @@ def supplier_orders(die: str, config: str, production: dict, email: str, today: 
     today = today or _dt.date.today().isoformat()
     mine = {o["part_id"]: o for o in offers.mine(die, config, offers.supplier_key(email))}
     out = []
+    from motor_ai_sim.production import order_quotes
     for o in scope.own_orders(die, config, scope.member_company(email, production)):
-        lines = [{**{k: ln.get(k) for k in ORDER_LINE_KEYS}, "state": offers.state(mine.get(str(ln.get("part_id"))), today)}
-                 for ln in o.get("lines") or [] if isinstance(ln, dict)]
+        now = {r["part_id"]: r for r in order_quotes.lines_now(die, config, production, o, today)}
+        lines = []
+        for ln in o.get("lines") or []:
+            if not isinstance(ln, dict):
+                continue
+            r = now.get(str(ln.get("part_id"))) or {}
+            # HIS numbers only: his price now for this line, what he submitted last, whether it is waiting for his submit
+            lines.append({**{k: ln.get(k) for k in ORDER_LINE_KEYS}, "state": offers.state(mine.get(str(ln.get("part_id"))), today),
+                          "price_now": r.get("now"), "no_price": r.get("reason"), "submitted": r.get("submitted"), "pending": bool(r.get("pending"))})
+        sub = order_quotes.last_submit(die, config, o["id"])
         out.append({"id": o.get("id"), "number": o.get("number"), "status": o.get("status"), "placed_on": o.get("placed_on"),
                     "motors": o.get("motors"), "supplier_note": o.get("supplier_note") or "", "lines": lines,
-                    "unpriced": sum(1 for ln in lines if ln["state"] != "quoted")})
+                    "unpriced": sum(1 for ln in lines if ln["state"] != "quoted"),
+                    "pending": sum(1 for ln in lines if ln["pending"]), "submitted_at": sub.get("at")})
     return out
 
 
@@ -168,6 +178,31 @@ def my_orders(request: Request, die: str, config: str):
     ``unpriced`` = lines still without a valid quote.  None of our prices."""
     user, production, _sc = _supplier(request, die, config)
     return {"orders": supplier_orders(die, config, production, _email(user))}
+
+
+@router.post("/{die}/{config}/offers/orders/{order_id}/submit")
+def submit_my_prices(request: Request, die: str, config: str, order_id: str):
+    """"Submit prices" / "Submit again" (owner 2026-12-16): his current quotes go into THIS order of his company in one step, and our side
+    gets one mail (production/order_quotes.py).  Only an order placed with his company; 404 for any other."""
+    from motor_ai_sim.production import order_quotes
+    user, production, _sc = _supplier(request, die, config)
+    order = next((o for o in scope.own_orders(die, config, scope.member_company(_email(user), production)) if o.get("id") == order_id), None)
+    if order is None:
+        raise scope.not_found()
+    try:
+        res = order_quotes.submit(die, config, production, order, _email(user))
+    except order_quotes.SubmitError as exc:
+        raise HTTPException(status_code=exc.status, detail={"code": exc.code, "message": str(exc)})
+    for c in res["changes"]:
+        store.append_audit(die, config, models.audit_entry(_email(user), "update", "order_price", c["part_id"],
+                                                           {"order_id": order_id, "old": c["old"], "new": c["new"], "source": "quote"}))
+    store.append_audit(die, config, models.audit_entry(_email(user), "submit", "supplier_prices", order_id,
+                                                       {"changes": len(res["changes"]), "kept": len(res["kept"]), "without": len(res["without"]),
+                                                        "mail": res["mail"].get("result")}))
+    # his answer: which lines took his price and which have none - nothing about a price of ours (a line that kept ours is just not "changed")
+    return {"submitted_at": res["at"], "changed": [c["part_id"] for c in res["changes"]],
+            "without": [{"part_id": w["part_id"], "reason": w["reason"]} for w in res["without"]],
+            "orders": supplier_orders(die, config, production, _email(user))}
 
 
 # ── our side ────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -190,6 +225,8 @@ def all_offers(request: Request, die: str, config: str):
     # an assembly is listed only when a supplier quoted it (an assembly line of his order, owner 2026-12-16); otherwise as before
     parts = [p for p in store.load_file(die, config, "parts.json").get("parts", [])
              if isinstance(p, dict) and (p.get("kind") != "assembly" or str(p.get("id")) in quoted)]
+    from motor_ai_sim.production import order_quotes
+    changed = order_quotes.part_changes(die, config) if full else {}           # a quote given before the part changed is marked (Q4)
     by_part: Dict[str, List[dict]] = {}
     for o in data["offers"]:
         by_part.setdefault(str(o.get("part_id")), []).append(o)
@@ -200,7 +237,8 @@ def all_offers(request: Request, die: str, config: str):
         state = "quoted" if "quoted" in states else ("expired" if states else "not_quoted")
         row: Dict[str, Any] = {"part_id": p.get("id"), "name": p.get("name"), "state": state}
         if full:
-            row["offers"] = [{**o, "supplier": offers.supplier_label(str(o.get("supplier_key"))), "state": offers.state(o)}
+            row["offers"] = [{**o, "supplier": offers.supplier_label(str(o.get("supplier_key"))), "state": offers.state(o),
+                              **({"part_changed": True} if changed.get(str(p.get("id")), "") > str(o.get("updated_at") or "~") else {})}
                              for o in sorted(rows, key=lambda o: str(o.get("updated_at") or ""), reverse=True)]
         else:
             row["count"] = len(rows)
@@ -291,7 +329,7 @@ def my_parts(request: Request):
                               "state": offers.state(mine.get(str(p.get("id"))), today)})
             entry["parts"] = parts
             # his company's placed orders here (owner 2026-12-16: an order still waiting for his prices lights up when he signs in)
-            entry["orders"] = [{k: o[k] for k in ("id", "number", "status", "placed_on", "unpriced")} | {"lines": len(o["lines"])}
+            entry["orders"] = [{k: o[k] for k in ("id", "number", "status", "placed_on", "unpriced", "pending", "submitted_at")} | {"lines": len(o["lines"])}
                                for o in supplier_orders(die, config, rec, email, today)]
         out.append(entry)
     return {"productions": out}

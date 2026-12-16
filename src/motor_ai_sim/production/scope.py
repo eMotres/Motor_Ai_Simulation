@@ -59,6 +59,7 @@ SCOPED_ROUTES: FrozenSet[tuple] = frozenset({
     ("GET", "/{die}/{config}/offers/mine/{part_id}/file"),
     # the placed orders of his own company, all lines, no price (offers_routes.py)
     ("GET", "/{die}/{config}/offers/orders"),
+    ("POST", "/{die}/{config}/offers/orders/{order_id}/submit"),
 })
 
 

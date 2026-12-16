@@ -185,3 +185,33 @@ member row).
   count only for who may read it. Its digest lines need the internal capability (our side).
 - **An assembly line.** An assembly ordered from the supplier is quotable by him like any other line of his order (it was counted as
   unpriced but had no Enter price), and our quote view lists an assembly once a supplier has quoted it.
+
+## The supplier submits his prices for an order (2026-12-16)
+
+Owner, final answer of the same day (it replaced "at once" and "a mail per change"): «изменения вступают в силу когда ордер resubmit и тогда
+письмо», and the supplier presses it. An empty line takes his price at any status (Q1); a quote given before the part changed is marked and
+its price applies (Q4). Code: `production/order_quotes.py`.
+
+- **His quotes are a draft.** Saving or changing a quote writes nothing into an order and sends nothing. On each of his orders (Quotes tab,
+  My orders) he sees, per line, his price now (break for the line's total quantity, his currency), or why there is none (no quote, expired,
+  below the first break), what he submitted last, and "not submitted" where they differ. The order counts "N prices not submitted".
+- **Submit prices / Submit again** (`POST …/offers/orders/{order_id}/submit`, in `SCOPED_ROUTES`; only an ordered or paid order of his
+  company). He is shown what goes in and what has no price, then his current price of every line goes into that ONE order:
+  - a history row (old with its source -> new) and an `order_price` audit row per change, plus a `supplier_prices` submit audit row;
+  - "was X (source)" kept where a typed, invoice or earlier price was replaced, until a holder of the price right dismisses it;
+  - ONE mail to our side, sent in the same step, listing every line old -> new, the lines that kept our price, and the lines without a
+    price. Recipients: the global non-agent admins, the production's owners and the other non-factory holders of the price right; never a
+    factory member, never an agent. A refused mail does not undo the submit: the order shows "Supplier prices submitted … - the e-mail did
+    not go out".
+- **Re-submit rule.** A line whose price we typed (or took from an invoice) at or after his last submit keeps ours, unless his quote for
+  that part changed since that submit. "Changed" is compared by the quote's values (breaks, currency, lead time, MOQ, tooling, validity,
+  note), never by its time alone.
+- **Our side.** Only submitted prices are in the order; his draft edits never are. An order event of ours (created, edited) pulls no quote.
+  A quantity edit that moves a submitted line to another break of the submitted quote is shown as "Quantity changed: waiting for his
+  submit"; the price stays. `costs.json` is never written here: that stays "Apply prices to the BOM".
+- **Stored.** `order_prices.json` (`source: "quote"`, `offer_id`, `qty_break`, `quoted_at`, the submitted `breaks`); `quote_submits.json`
+  per order (when, who, every submitted line with the quote's fingerprint, the number of changes, the mail result).
+- **Part changed after the quote.** A document of the part uploaded, a revision line naming it, or an edit of its name or drawing fields
+  after the quote date marks the order line and our quote view. The price still applies.
+- **Orders list.** The order's total per currency and the count of priced lines, for who sees order prices (`can_see_order_prices`, the
+  rule of the order detail). The list says "3 of 5 priced" when lines are missing.

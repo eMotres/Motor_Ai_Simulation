@@ -142,3 +142,24 @@ Each has a recommendation; "yes" to all of them is a complete answer.
 - No account, no membership and no deploy: the coordinator does those with the owner's yes.
 - No per-recipient digest (question 10).
 - No order-line copy (question 9).
+
+## His orders and a price on every line (2026-12-16)
+
+The owner asked that a category-scoped supplier sees the orders placed with his company, with an order lit up while it still has lines
+without his price, and that he can price every line of it.
+
+- **Supplier company.** A factory member row may carry `company_id`, a company of the Directory, set by an admin in Production access
+  ("Supplier company") and audited (old -> new). An unknown id or a company on a non-factory row is refused. A bulk member write that does
+  not mention it keeps it. When the field is empty, his confirmed Directory affiliation is used if he has exactly one: the same link
+  `offers.supplier_key` already groups his quotes by.
+- **His orders.** `GET …/offers/orders` (in `SCOPED_ROUTES`) lists the orders of this production whose supplier is his company and whose
+  status is ordered or paid. Drafts, cancelled orders and other suppliers' orders are not listed. Every line is listed, also a part outside
+  his categories, as an explicit projection: position, name, material, finish, coating, revision, quantity and his quote state. No price of
+  ours, no internal note, no file hash, no other member. `unpriced` counts the lines without a valid quote (none, or expired).
+- **Quoting every line.** The `offers/mine` routes accept a part of his categories or a line of one of his own placed orders. For a part
+  outside his categories that opens only the quote: its files, threads, BOM row and part record stay hidden. When the order is cancelled
+  the part is closed again; his quote stays for our side to read.
+- **Where he sees it.** The Quotes tab shows "My orders" above "My quotes", the orders still waiting for prices first and highlighted,
+  with "Enter price" on each line. My parts shows "N order lines wait for your price" per production, and the chip opens that production
+  on its Quotes tab.
+- **Not in this change.** Reading prices from an uploaded quotation file; the e-mail and Order thread when an order is placed.

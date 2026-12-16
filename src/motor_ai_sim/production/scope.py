@@ -57,6 +57,8 @@ SCOPED_ROUTES: FrozenSet[tuple] = frozenset({
     ("DELETE", "/{die}/{config}/offers/mine/{part_id}"),
     ("POST", "/{die}/{config}/offers/mine/{part_id}/file"),
     ("GET", "/{die}/{config}/offers/mine/{part_id}/file"),
+    # the placed orders of his own company, all lines, no price (offers_routes.py)
+    ("GET", "/{die}/{config}/offers/orders"),
 })
 
 
@@ -80,6 +82,46 @@ def member_categories(email: str, production: Optional[dict]) -> Optional[Frozen
             cats = clean_categories(m.get("categories"), str(m.get("role") or ""))
             return frozenset(cats) if cats is not None else None
     return None
+
+
+_COMPANY_ID = re.compile(r"[A-Za-z0-9_.:\-]{1,80}")
+
+
+def clean_company(raw: Any, role: str) -> Optional[str]:
+    """The ``company_id`` of a member row as stored (owner 2026-12-16: the "Supplier company" field of a factory member): a Directory company id on an
+    ``oem`` row, None for anything else (another role, empty, not an id)."""
+    if role != "oem" or not isinstance(raw, str):
+        return None
+    v = raw.strip()
+    return v if _COMPANY_ID.fullmatch(v) else None
+
+
+def member_company(email: str, production: Optional[dict]) -> Optional[str]:
+    """The supplier company of a factory member of this production: the row's ``company_id``; when the row has none, his CONFIRMED company
+    affiliation in the Directory (the one link ``offers.supplier_key`` groups his quotes by).  None when neither names one company."""
+    e = str(email or "").strip().lower()
+    row = next((m for m in (production or {}).get("members") or [] if isinstance(m, dict) and str(m.get("email") or "").strip().lower() == e), None)
+    if row is None or str(row.get("role") or "") != "oem":
+        return None
+    explicit = clean_company(row.get("company_id"), "oem")
+    if explicit:
+        return explicit
+    from motor_ai_sim.production import offers
+    kind, _, ident = offers.supplier_key(e).partition(":")
+    return ident if kind == "company" and ident else None
+
+
+#: the order states a supplier sees: placed with him (a draft is still ours, a cancelled order is not his work)
+SUPPLIER_ORDER_STATES = ("ordered", "paid")
+
+
+def own_orders(die: str, config: str, company: Optional[str]) -> List[dict]:
+    """The placed orders of this production whose supplier is ``company`` (none without a company)."""
+    if not company:
+        return []
+    from motor_ai_sim.production import order as O
+    return [o for o in O.list_orders(die, config)
+            if o.get("status") in SUPPLIER_ORDER_STATES and str((o.get("supplier") or {}).get("id") or "") == company]
 
 
 def categories_for(user: Optional[dict], production: Optional[dict]) -> Optional[FrozenSet[str]]:

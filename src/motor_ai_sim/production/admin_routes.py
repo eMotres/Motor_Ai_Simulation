@@ -120,6 +120,20 @@ def admin_delete(die: str, config: str, admin_user: dict = Depends(auth.require_
     return {}
 
 
+def _check_company(raw, role: str, who: str) -> None:
+    """The "Supplier company" of a factory member (owner 2026-12-16): a company of the Directory on an oem row; null / "" removes it.  An
+    unknown id is REFUSED, never dropped."""
+    if raw is None or raw == "":
+        return
+    from motor_ai_sim.production import scope
+    if role != "oem":
+        raise HTTPException(status_code=422, detail="Only a factory (oem) member has a supplier company.")
+    cid = scope.clean_company(raw, "oem")
+    from motor_ai_sim.directory import service
+    if not cid or not isinstance(service.get_company(cid), dict):
+        raise HTTPException(status_code=422, detail="company_id of %s: not a company of the Directory" % who)
+
+
 @router.put("/{die}/{config}/members")
 async def admin_set_members(request: Request, die: str, config: str, admin_user: dict = Depends(auth.require_admin)):
     if load_production(die, config) is None:
@@ -140,6 +154,9 @@ async def admin_set_members(request: Request, die: str, config: str, admin_user:
                                 % (m.get("email"), ", ".join(part_categories.known_ids())))
         if raw is not None and str(m.get("role") or "oem") != "oem":
             raise HTTPException(status_code=422, detail="Only a factory (oem) member is limited to part categories.")
+    for m in incoming if isinstance(incoming, list) else []:
+        if isinstance(m, dict) and "company_id" in m:
+            _check_company(m.get("company_id"), str(m.get("role") or "oem"), str(m.get("email") or ""))
 
     def put(d):
         # a row that does not mention ``rights`` keeps the rights it has (an older client that sends only email + role must not strip them silently)
@@ -147,7 +164,7 @@ async def admin_set_members(request: Request, die: str, config: str, admin_user:
         rows = []
         for m in (incoming if isinstance(incoming, list) else []):
             old = have.get(str(m.get("email") or "").strip().lower(), {}) if isinstance(m, dict) else {}
-            keep = {k: old[k] for k in ("rights",) if k not in m and old.get(k)}
+            keep = {k: old[k] for k in ("rights", "company_id") if k not in m and old.get(k)}     # nor its supplier company
             if "categories" not in m and old.get("categories") is not None:       # a scope, even an empty one, stays unless null is sent (fail closed)
                 keep["categories"] = old["categories"]
             rows.append({**m, **keep} if isinstance(m, dict) else m)
@@ -186,6 +203,9 @@ async def admin_add_member(request: Request, die: str, config: str, admin_user: 
                                 % ", ".join(part_categories.known_ids()))
         if raw is not None and role != "oem":
             raise HTTPException(status_code=422, detail="Only a factory (oem) member is limited to part categories.")
+    # "Supplier company": absent = unchanged, null / "" = removed, an id = a company of the Directory
+    if "company_id" in body:
+        _check_company(body.get("company_id"), role, email)
     seen: dict = {}
 
     def mut(d):
@@ -194,13 +214,18 @@ async def admin_add_member(request: Request, die: str, config: str, admin_user: 
         seen["old"] = scope.clean_categories((old_row or {}).get("categories"), str((old_row or {}).get("role") or ""))
         members = [m for m in members if m.get("email") != email]
         row = {"email": email, "role": role}
-        if old_row and old_row.get("rights") and role in ("owner", "engineer"):
+        # an unscoped factory member keeps his orders right on an edit of his own row (a role CHANGE to factory still drops it)
+        if old_row and old_row.get("rights") and (role in ("owner", "engineer") or (role == "oem" and old_row.get("role") == "oem")):
             row["rights"] = models.clean_rights(old_row.get("rights"), role)
         cats = scope.clean_categories(body.get("categories") if "categories" in body else (old_row or {}).get("categories"), role)
         if cats is not None:                                    # [] = scoped with no part; only an explicit null removes the limit
             row["categories"] = cats
             row.pop("rights", None)                             # a scoped supplier never holds the orders-and-prices right
         seen["new"] = cats
+        company = scope.clean_company(body.get("company_id") if "company_id" in body else (old_row or {}).get("company_id"), role)
+        if company:
+            row["company_id"] = company
+        seen["company"] = ((old_row or {}).get("company_id"), company)
         members.append(row)
         d["members"] = models._unique_members(members)
         d["updated_at"] = models._now()
@@ -209,6 +234,8 @@ async def admin_add_member(request: Request, die: str, config: str, admin_user: 
     snap = {"role": role}
     if seen.get("old") != seen.get("new"):
         snap["categories"] = {"old": seen.get("old"), "new": seen.get("new")}
+    if seen["company"][0] != seen["company"][1]:
+        snap["company_id"] = {"old": seen["company"][0], "new": seen["company"][1]}
     store.append_audit(die, config, models.audit_entry(_email(admin_user), "update", "members", email, snap))
     return {}
 

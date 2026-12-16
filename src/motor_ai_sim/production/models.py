@@ -229,6 +229,9 @@ def _member_row(m: dict) -> dict:
     cats = scope.clean_categories(m.get("categories"), role)
     if cats is not None:                                       # present = scoped, even when nothing is left (no parts, fail closed)
         row["categories"] = cats
+    company = scope.clean_company(m.get("company_id"), role)   # the supplier company of a factory member (owner 2026-12-16); absent = none set
+    if company:
+        row["company_id"] = company
     return row
 
 

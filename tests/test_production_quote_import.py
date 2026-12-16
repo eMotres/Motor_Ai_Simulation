@@ -138,3 +138,58 @@ def test_a_draft_order_is_not_his_to_import(env):
     r = client.post(P + "/order", headers=h[ADMIN], json={"supplier_id": a["id"], "items": [{"part_id": "pt_cnc1"}]})
     draft = r.json()["order"]["id"]
     assert _upload(client, h, draft).status_code == 404
+
+
+def test_one_supplier_cannot_use_up_the_production_reads(env, monkeypatch):
+    from motor_ai_sim.production import quote_import as QI
+    client, h, a, oid = env
+    monkeypatch.setattr(QI, "MAX_READS_PER_SUPPLIER_PER_DAY", 2)
+    r = client.post(P + "/order", headers=h[ADMIN], json={"supplier_id": a["id"], "items": [{"part_id": "pt_cnc2"}]})
+    other = r.json()["order"]["id"]
+    assert client.post(P + f"/orders/{other}/ordered", headers=h[ADMIN], json={}).status_code == 200
+    assert _upload(client, h, oid).status_code == 200 and _upload(client, h, other).status_code == 200
+    r = _upload(client, h, oid)
+    assert r.status_code == 429 and "company" in r.json()["detail"]["message"]
+
+
+def test_a_workbook_is_named_as_a_quotation_and_may_declare_no_document_type(env):
+    import io
+    import zipfile
+    from openpyxl import Workbook
+    from motor_ai_sim.production import invoice
+    client, h, _a, oid = env
+    wb = Workbook()
+    wb.active.append(["HS-01", "Housing", 10, 31.5])
+    buf = io.BytesIO()
+    wb.save(buf)
+    block = invoice.file_content(buf.getvalue(), "quote.xlsx", "QUOTATION")
+    assert block["text"].startswith("QUOTATION (workbook cells):") and "Housing" in block["text"]
+    assert invoice.file_content(buf.getvalue(), "inv.xlsx")["text"].startswith("INVOICE (workbook cells):")      # the invoice reader as before
+    r = client.post(P + f"/offers/orders/{oid}/quotation", headers=h[SUP], files={"file": ("quote.xlsx", buf.getvalue(), "application/vnd.ms-excel")})
+    assert r.status_code == 200 and r.json()["status"] == "ready"
+    assert "QUOTATION (workbook cells)" in json.dumps(CALLS[-1]["messages"][0]["content"][1])
+    # a part with a document type (an entity bomb or an external entity would need one) is refused before parsing
+    bomb = io.BytesIO()
+    with zipfile.ZipFile(bomb, "w") as z:
+        z.writestr("xl/sharedStrings.xml", '<?xml version="1.0"?><!DOCTYPE sst [<!ENTITY a "aaaa"><!ENTITY b "&a;&a;&a;">]>'
+                                            '<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><si><t>&b;</t></si></sst>')
+        z.writestr("xl/worksheets/sheet1.xml", '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData/></worksheet>')
+    with pytest.raises(invoice.InvoiceError) as e:
+        invoice.xlsx_to_text(bomb.getvalue())
+    assert e.value.code == "unreadable"
+
+
+def test_the_workbook_reader_reads_shared_strings_and_inline_cells():
+    """Review of #1185 found ``iter("{*}row")`` matched nothing: every workbook (invoices too) was read as empty sheets."""
+    import io
+    import zipfile
+    from motor_ai_sim.production import invoice
+    ns = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("xl/sharedStrings.xml", '<sst %s><si><t>Housing</t></si><si><r><t>Bear</t></r><r><t>ing</t></r></si></sst>' % ns)
+        z.writestr("xl/worksheets/sheet1.xml", '<worksheet %s><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1"><v>31.5</v></c>'
+                                                '<c r="C1" t="inlineStr"><is><t>CNY</t></is></c></row><row r="2"><c r="A2" t="s"><v>1</v></c></row>'
+                                                '</sheetData></worksheet>' % ns)
+    text = invoice.xlsx_to_text(buf.getvalue())
+    assert "Housing\t31.5\tCNY" in text and "Bearing" in text

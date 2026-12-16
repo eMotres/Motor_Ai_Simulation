@@ -244,3 +244,30 @@ def test_other_thread_readers_follow_the_rule(env):
     assert _order_thread()["messages"][0]["text"]["zh"] != "x"
     # an order thread is no factory checklist item
     assert not [i for i in checklist.build(D, C)["items"] if th["id"] in json.dumps(i)]
+
+
+def test_the_order_sheet_made_again_at_the_click_does_not_refuse_the_place_step(env, monkeypatch):
+    """The workbook carries the time it was made, so the sheet of the preview and the sheet of the click differ in bytes; that is no change
+    of the order (seen as a refused place step that came and went with the clock)."""
+    from motor_ai_sim.production import order as O
+    client, h, _a, _b = env
+    real, calls = O.build_xlsx, []
+
+    def stamped(*a, **k):
+        calls.append(1)
+        return real(*a, **k) + b"x" * len(calls)                      # another size every time it is made
+    monkeypatch.setattr(O, "build_xlsx", stamped)
+    pv = _preview(client, h)
+    r = _place(client, h, pv)
+    assert r.status_code == 200, r.text
+    assert r.json()["order"]["status"] == "ordered" and len(calls) >= 2
+
+
+def test_one_motor_is_singular(env):
+    from motor_ai_sim.production import order as O, store
+    client, h, _a, _b = env
+    store.mutate_file(D, C, "orders.json", lambda d: d["orders"][0].update(motors=1))
+    pv = _preview(client, h)
+    assert "1 motor." in pv["message"]["mail"]["en"] and "1 motors" not in json.dumps(pv)
+    assert pv["mail"]["subject"].endswith("1 motor")
+    assert O.count_text(10)["en"] == "10 motors" and O.count_text(1, "controller")["en"] == "1 unit" and O.count_text(3)["zh"] == "3 台电机"

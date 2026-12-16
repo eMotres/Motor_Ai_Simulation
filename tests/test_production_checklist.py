@@ -53,7 +53,9 @@ def test_generator_covers_every_source_with_stable_keys(prod_env):
     _seed(prod_env)
     data = checklist.build(DIE, CONFIG)
     items = _by_key(data)
-    assert {"step:a1", "step:a2", "section:sec_t", "section:sec_g", "part:p1", "part:p2", "part:p3", "thread:th1", "cert:d_cert", "cert:d_int"} == set(items)
+    # sheet:motor_tests = the motor test sheet of the specification (2026-12-15), one item on every motor production
+    assert {"step:a1", "step:a2", "section:sec_t", "section:sec_g", "part:p1", "part:p2", "part:p3", "thread:th1", "cert:d_cert", "cert:d_int",
+            "sheet:motor_tests"} == set(items)
     assert items["step:a1"]["category"] == "assembly" and items["step:a2"]["category"] == "checks"
     assert items["section:sec_t"]["category"] == "tests" and items["section:sec_g"]["category"] == "process"
     assert items["part:p1"]["category"] == "parts" and items["part:p2"]["category"] == "fasteners" and items["part:p3"]["category"] == "packaging"

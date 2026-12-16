@@ -16,7 +16,23 @@ export type MemberRole = 'owner' | 'engineer' | 'oem';
  *  development project that links this motor: read-only documents, customer-visible discussions and tests, owner 2026-11-02). */
 export type CallerRole = MemberRole | 'admin' | 'viewer' | null;
 
-export interface Member { email: string; role: MemberRole; /** per-member rights beyond the role (owner 2026-11-30): 'orders_prices' */ rights?: string[] }
+export interface Member { email: string; role: MemberRole; /** per-member rights beyond the role (owner 2026-11-30): 'orders_prices' */ rights?: string[];
+  /** an oem member limited to these part categories (owner 2026-12-15); absent = the whole production */ categories?: string[] }
+
+/** What a member limited to part categories would see (admin preview, before inviting). */
+export interface ScopePreview {
+  categories: string[]; whole_production?: boolean; choices: Array<{ id: string; en: string; zh: string }>;
+  parts?: Array<{ id: string; name: Bilingual | string; number?: string | null; category: string | null }>;
+  files?: Array<{ file_id: string; name: string; part_id: string | null }>;
+  part_count?: number; file_count?: number;
+  /** parts only PROPOSED in these categories (no confirmed category): hidden from him until an editor confirms */
+  unconfirmed?: Array<{ id: string; name: Bilingual | string }>;
+  /** files of his parts that are also linked to a part or place outside his scope: hidden from him unless shared with his category */
+  shared_hidden?: Array<{ file_id: string; name: string; part_id: string | null }>;
+  /** the member's stored value as it is, and its ids that are not known any more (to repair: a list or no part, never All) */
+  current_raw?: unknown; current_unknown?: string[];
+  current?: string[] | null; gains?: { parts: string[]; files: string[] }; loses?: { parts: string[]; files: string[] };
+}
 
 export interface Production {
   die: string;
@@ -43,12 +59,14 @@ export interface Production {
   /** what this caller sees of the money: full (margin and selling price too) | purchase (cost rows, totals and price sources) | cost | none */
   cost_view?: 'full' | 'purchase' | 'cost' | 'none';
   /** what is produced: a motor (default) or electronics (the 800 V controller) */
-  product_type?: 'motor' | 'electronics';
+  product_type?: 'motor' | 'electronics' | 'assembly';
   members: Member[];
   created_at: string;
   updated_at: string;
   /** 'project' = the caller reads this production through the project that links its motor (no member list, read-only) */
   access?: 'project';
+  /** set for a factory member limited to part categories (owner 2026-12-15): he sees only those parts */
+  scope?: { categories: string[] };
   project_id?: string;
   /** admin list only: members without a signed NDA (when the server reports it) */
   members_without_nda?: string[];
@@ -565,8 +583,8 @@ export interface ProdCtx {
   canOrder: boolean;
   /** the server's answer for the money view; absent (an older server) = by role */
   costView?: 'full' | 'purchase' | 'cost' | 'none';
-  /** 'electronics' productions have no motor CAD model: no per-part 3-D view */
-  productType?: 'motor' | 'electronics';
+  /** 'electronics' and 'assembly' productions have no motor CAD model: no per-part 3-D view */
+  productType?: 'motor' | 'electronics' | 'assembly';
   /** 'tooling' = the separate tooling / fixtures order list next to the motor BOM (owner 2026-10-19); absent = the motor BOM */
   list?: 'tooling';
   reload: () => void;
@@ -588,7 +606,9 @@ export interface AssemblyStep {
   note: Bilingual | null;
   parts_resolved?: Array<{ id: string; name: Bilingual }>;
 }
-export interface AssemblyProcessView { default: boolean; steps: AssemblyStep[] }
+export interface AssemblyProcessTemplate { id: string; title: Bilingual }
+/** ``templates`` / ``default_template``: what an editor may start the process from (GET only, owner 2026-12-14) */
+export interface AssemblyProcessView { default: boolean; steps: AssemblyStep[]; templates?: AssemblyProcessTemplate[]; default_template?: string }
 
 /** GET /api/production/{die}/{config}/access - the answer behind a shared documents link. */
 export type ProductionAccess =
@@ -634,3 +654,27 @@ export interface OrderSendPreview {
   disabled: string[]; can_send: boolean;
 }
 export interface OrderSendRecord { at: string; by: string; to: string; cc: string[]; subject: string; mode: string; result: 'sent' | 'failed' | 'not_configured'; sha256: string | null; files: string[] }
+
+// ── supplier quotes (owner 2026-12-15, TASK_oem_category_scope_and_quotes PR B) ─────────────────────────────────────────────
+
+export type QuoteState = 'not_quoted' | 'quoted' | 'expired';
+export interface QuoteBreak { qty: number; unit_price: number }
+export interface QuoteValues { breaks: QuoteBreak[]; currency: string; lead_time_days: number | null; moq: number | null; tooling_nre: number | null;
+  valid_until: string | null; note: string }
+export interface MyQuote extends QuoteValues { id: string; part_id: string; file?: { file_id: string; name: string } | null; updated_at?: string; state: QuoteState }
+export interface QuotePart { id: string; name: Bilingual | string; number?: string | null; revision?: string | null; material?: Bilingual | string | null;
+  finish?: Bilingual | string | null; qty_per_motor: number | null; order_total: number | null }
+export interface MyQuotes { currencies: string[]; order_quantity: number; parts: Array<QuotePart & { offer: MyQuote | null; state: QuoteState }> }
+export interface OurQuote extends MyQuote { supplier: string; created_by?: string; updated_by?: string }
+export interface OurQuotes { prices: boolean; parts: Array<{ part_id: string; name: Bilingual | string; state: QuoteState; offers?: OurQuote[]; count?: number }>;
+  log?: Array<{ at: string; by: string; action: string; offer_id: string; part_id: string }> }
+export interface MyPartsProduction { die: string; config: string; title: Bilingual; order_quantity: number; current_revision: string;
+  nda: { ok: boolean; message?: string | null };
+  parts?: Array<QuotePart & { files: Array<{ file_id: string; name: string; kind?: string }>; state: QuoteState }> }
+
+/** One order line on its own (owner 2026-12-15): what was ordered and the part's CURRENT drawing and STEP (one per kind). */
+export interface OrderLineFiles {
+  order_id: string; number: string; status: string; part_id: string; position: number; name: Bilingual; revision: string;
+  qty_per_motor: number; motors: number; spares: number; qty: number;
+  files: Array<{ file_id: string; name: string; kind: 'pdf' | 'step' }>;
+}

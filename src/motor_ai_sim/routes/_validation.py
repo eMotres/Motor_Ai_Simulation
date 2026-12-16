@@ -383,6 +383,53 @@ SCHEMA_FALLBACK: Dict[str, dict] = {
             "magnet-to-pocket clearance, mm per side (typical 0.035-0.04): the pocket is the magnet outline offset "
             "outward, the ring is non-magnetic; every magnet shape. 0 / blank = the pocket is the magnet"),
     },
+    # OPT-IN (2026-12-14): the standard rectangular block magnet with 45° chamfers.  Absent / 0 = the shapes above.
+    "magnet_width": {
+        "label": "Block magnet width", "unit": "mm", "type": "float",
+        "min": 0.0, "max": 200.0, "step": 0.05, "group": "rotor", "unset_ok": True,
+        "description": (
+            "> 0 = the magnet is a rectangular block of this tangential width: sides parallel to the pole centre line, "
+            "bottom edge magnet_height below the rotor OD, top edge magnet_up_gap below it; magnet_fill_down, "
+            "magnet_fill_up, magnet_down_height and magnet_fill_radius are not used (the fills are derived). The rotor_hole "
+            "opening stays a fraction of the top width. Needs rotor_hole < 1. 0 / blank = the shapes of the stored machines"),
+    },
+    "magnet_chamfer": {
+        "label": "Block magnet chamfer", "unit": "mm", "type": "float",
+        "min": 0.0, "max": 5.0, "step": 0.05, "group": "rotor", "unset_ok": True,
+        "description": (
+            "45° chamfer on the four long edges of the block magnet (magnet_width > 0), mm; typical 0.5-1.0. "
+            "0 / blank = sharp"),
+    },
+    "pocket_follows_chamfer": {
+        "label": "Block pocket follows the chamfer", "unit": "", "type": "float",
+        "min": 0.0, "max": 1.0, "step": 1.0, "group": "rotor", "unset_ok": True,
+        "description": (
+            "1 = the block magnet's rotor pocket is the magnet's own chamfered outline offset by magnet_pocket_clearance "
+            "(0 = line-to-line, no air at the chamfers); pocket_corner_r is then not used. 0 / blank = the sharp block "
+            "pocket with rounded corners"),
+    },
+    "magnet_heel": {
+        "label": "Block magnet with a tapered heel", "unit": "", "type": "float",
+        "min": 0.0, "max": 1.0, "step": 1.0, "group": "rotor", "unset_ok": True,
+        "description": (
+            "1 = the block magnet (magnet_width > 0) keeps the magnet-A heel: its bottom edge sits on the magnet_fill_down "
+            "rays and its sides follow them until the magnet is magnet_width wide, then run parallel to the flat top "
+            "(ground from a rectangle); magnet_down_height is derived. 0 / blank = the plain block"),
+    },
+    "magnet_chamfer_bottom": {
+        "label": "Block magnet bottom chamfer", "unit": "mm", "type": "float",
+        "min": 0.0, "max": 5.0, "step": 0.05, "group": "rotor", "unset_ok": True,
+        "description": (
+            "45° chamfer on the two bottom corners of the heel magnet (magnet_heel 1), mm, so it clears the pocket's "
+            "corner radius (pocket_corner_r must not exceed 1.707 x this). Blank = 0.5"),
+    },
+    "pocket_corner_r": {
+        "label": "Block pocket corner radius", "unit": "mm", "type": "float",
+        "min": 0.0, "max": 5.0, "step": 0.05, "group": "rotor", "unset_ok": True,
+        "description": (
+            "inside corner radius of the block magnet's rotor pocket (the stamping tool), mm; must not exceed "
+            "1.707 x magnet_chamfer, or the block would not sit flat on the pocket walls. Blank = 0.5"),
+    },
     "sleeve_thickness": {
         "label": "Sleeve thickness", "unit": "mm", "type": "float",
         "min": 0.0, "max": 20.0, "step": 0.05, "group": "rotor",

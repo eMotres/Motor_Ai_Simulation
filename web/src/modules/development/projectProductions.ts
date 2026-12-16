@@ -10,6 +10,8 @@ export interface ProjectProductionEntry {
   linked_die?: string;
   linked_config?: string;
   status_in_project?: string;
+  /** motor = derived from a linked motor; production = a board / assembly production linked by hand (may be unlinked) */
+  linked_via?: 'motor' | 'production';
   title: { en: string; zh: string };
   revision: string;
   status: 'active' | 'paused' | 'archived' | string;
@@ -24,6 +26,9 @@ export interface ProjectProductionEntry {
   tests?: { count: number; by_kind: Record<string, number> };
   readiness?: { parts_total_count: number; parts_received_count: number; received_pct: number; late_count: number; ready_for_assembly: boolean };
 }
+
+/** A production the caller may link to the project (GET /productions/linkable). */
+export interface LinkableProduction { die: string; config: string; product_type?: string; title: { en: string; zh: string } }
 
 export interface ProductionBlock {
   key: string;

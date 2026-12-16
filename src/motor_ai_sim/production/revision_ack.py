@@ -48,10 +48,14 @@ def due_level(hours: float, done: List[int]) -> Optional[int]:
 def pending(die: str, config: str, production: dict, revisions: List[dict], now: float) -> List[Dict[str, Any]]:
     """One row per (revision, factory member) that has not acknowledged: ``{number, email, hours, alerted, reminders}``."""
     req = {m["email"] for m in required_members(production)}
+    from motor_ai_sim.production import scope
+    scoped = {em: scope.member_categories(em, production) for em in req}
     rows = []
     for r in revisions:
         if not isinstance(r, dict):
             continue
+        # a category-scoped supplier acknowledges only the revisions that touch his parts (scope.py)
+        skip = {em for em, cats in scoped.items() if cats is not None and not scope.cached(die, config, cats).revision_touches(r)}
         alert = r.get("alert") if isinstance(r.get("alert"), dict) else None
         since = _ts((alert or {}).get("sent_at") or r.get("date"))
         if since is None:
@@ -65,9 +69,9 @@ def pending(die: str, config: str, production: dict, revisions: List[dict], now:
         # publication: before that digest there is nothing to remind about (listed in the report, not mailed).
         digest_mode = bool(alert and alert.get("mode") == "digest")
         sent_in = {str(x.get("email") or "").lower(): x.get("sent_at") for x in r.get("digest_sent") or [] if isinstance(x, dict)}
-        for em in sorted(req - acked):
+        for em in sorted(req - acked - skip):
             t0, alerted, stamp = since, alert is not None, (alert or {}).get("sent_at") or r.get("date")
-            if digest_mode:
+            if digest_mode and scoped.get(em) is None:            # a scoped supplier gets no digest: his notice was mailed at publication
                 got = _ts(sent_in.get(em))
                 if got is None:
                     t0, alerted, stamp = since, False, r.get("date")

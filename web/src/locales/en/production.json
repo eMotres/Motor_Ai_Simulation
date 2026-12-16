@@ -55,7 +55,8 @@
     "certification": "Certification",
     "checklist": "Checklist",
     "orders": "Orders",
-    "specification": "Specification"
+    "specification": "Specification",
+    "quotes": "Quotes"
   },
   "checklist": {
     "tip": "The mass-production checklist is generated from this production: assembly steps, process requirements and test limits, parts, open discussion and missing certification evidence. Only the status and the evidence of an item are kept here; an item whose requirement changed returns to To confirm.",
@@ -284,7 +285,7 @@
     "extraName": "Name",
     "amount": "Amount / motor",
     "formula": "Price = Cost / (1 - Margin %)",
-    "missingWarning": "{count} BOM item(s) have missing prices; subtotal is incomplete.",
+    "incomplete": "(incomplete)",
     "save": "Save costs"
   },
   "process": {
@@ -299,6 +300,10 @@
     "operation": "Operation",
     "check": "Check",
     "addStep": "Add step",
+    "template": "Template",
+    "templateTip": "Start the process from a template: its steps replace the steps shown. Saved steps are only replaced after you confirm.",
+    "templateApply": "Use template",
+    "templateReplaceConfirm": "Replace the saved steps of this production with the template's steps?",
     "edit": "Edit",
     "delete": "Delete",
     "editStep": "Step",
@@ -1328,7 +1333,11 @@
       "toMissing": "Type the supplier's e-mail address",
       "saveAddress": "Save this address to the supplier record"
     },
-    "supplierNote": "Note to the supplier (goes into the order sheet and the mail)"
+    "supplierNote": "Note to the supplier (goes into the order sheet and the mail)",
+    "lineZip": "Download this position",
+    "lineQty": "{per} per motor × {motors} motors + {spares} spares = {total}",
+    "lineNoFiles": "This part has no current drawing or STEP.",
+    "openLineTip": "Open this position: its drawing and STEP"
   },
   "rights": {
     "title": "Orders and prices",
@@ -1354,9 +1363,76 @@
     "download": "Download table",
     "viewConfigure": "As in Configure",
     "viewTable": "Table",
-    "viewTip": "As in Configure: the stored points of this motor, read only. Table: the factory's specification sheet, generated from the same stored results.",
+    "viewTip": "As in Configure: the stored points of this motor, read only. Table: the factory's specification sheet, generated from the same stored results. Motor tests: what the factory measures on every motor, with the expected values and the factory limits.",
     "noPoints": "This motor has no stored duty point yet.",
     "chip": "Spec: {spec}",
-    "tip": "Spec: {spec} (current); as built: {built}. The specification, the motor view and the generated files show {spec}; this production stays on {built}."
+    "tip": "Spec: {spec} (current); as built: {built}. The specification, the motor view and the generated files show {spec}; this production stays on {built}.",
+    "viewTests": "Motor tests",
+    "downloadTestsXlsx": "Excel",
+    "downloadTestsPdf": "PDF",
+    "tests": {
+      "no": "#",
+      "test": "Test",
+      "method": "Method",
+      "expected": "Expected",
+      "limit": "Limit",
+      "rows": "Rows",
+      "rowsTip": "Which standard checks this production asks for, and a note per check. Rows switched off are listed on the sheet as not requested.",
+      "rowsTitle": "Checks of this production",
+      "note": "Note",
+      "save": "Save",
+      "cancel": "Cancel",
+      "winding": "Winding connection"
+    }
+  },
+  "quotes": {
+    "title": "Supplier quotes",
+    "ourTip": "Every supplier's quote per part, side by side: unit price per quantity break, lead time, MOQ, tooling and validity. Copy to cost writes the price of the break that fits the order quantity into the part's cost row, with this quote as its source.",
+    "stateOnlyTip": "Whether each part is quoted. Prices are shown to the production owner, admins and the holder of the orders right.",
+    "none": "No quote yet.",
+    "mine": "My quotes",
+    "mineTip": "Your price for each of your parts: unit price per quantity, currency, lead time, minimum order, tooling and how long the quote is valid. Only you and MOTRES see it.",
+    "qty": "Quantity",
+    "unitPrice": "Unit price",
+    "addBreak": "Add a quantity",
+    "removeBreak": "Remove",
+    "currency": "Currency",
+    "leadDays": "Lead time (days)",
+    "leadShort": "{d} days",
+    "moq": "MOQ",
+    "nre": "Tooling / NRE",
+    "validUntil": "Valid until",
+    "note": "Note",
+    "save": "Save",
+    "attach": "Attach quotation",
+    "file": "Quotation",
+    "delete": "Delete",
+    "deleteConfirm": "Delete this quote?",
+    "edit": "Edit",
+    "enter": "Enter price",
+    "qtyLine": "{per} per motor · {total} total",
+    "copy": "Copy to cost",
+    "copyTip": "Writes the unit price for {qty} pieces into this part's cost row",
+    "copied": "Copied into the cost row",
+    "state": {
+      "not_quoted": "Not quoted",
+      "quoted": "Quoted",
+      "expired": "Expired"
+    }
+  },
+  "myParts": {
+    "title": "My parts",
+    "tip": "Your parts in every production you work on: drawings, STEP and documents, quantities and your quote state. Download all files of a production in one zip.",
+    "downloadAll": "Download all",
+    "downloadAllProductions": "Download all productions",
+    "ndaRequired": "NDA required",
+    "col": {
+      "part": "Part",
+      "material": "Material",
+      "finish": "Finish",
+      "qty": "Quantity",
+      "files": "Files",
+      "quote": "Quote"
+    }
   }
 }

@@ -4612,6 +4612,10 @@ def _parse_geo_sig(sig: Any) -> Optional[Dict[str, float]]:
 _GEO_SIG_ABSENT_MEANS: Dict[str, float] = {
     "sleeve_thickness": 0.0, "wire_parallel": 1.0, "wire_split": 1.0, "wire_omit": 0.0, "k_end_by_turns": 0.0,
     "magnet_flat": 0.0, "magnet_pocket_clearance": 0.0,
+    # the block magnet (2026-12-14); pocket_corner_r is not here: absent means the builder's 0.5 mm, never stamped as 0
+    "magnet_width": 0.0, "magnet_chamfer": 0.0, "pocket_follows_chamfer": 0.0,
+    # the heel (2026-12-15); magnet_chamfer_bottom is not here: absent means the builder's 0.5 mm
+    "magnet_heel": 0.0,
     # stamped only when the stator OD notches are OFF (`:0`); absent = on
     "stator_outer_notches": 1.0,
 }
@@ -8913,10 +8917,13 @@ def _warning_context(col: Dict[str, Any], *, mats: Dict[str, Any],
     # while the 3-D voltage column of the same run applied it.
     from motor_ai_sim.end3d_factors import accepted_factor as _accepted_k
     _k3 = _accepted_k(_g(em, "end3d.k_flux"), "end3d.k_flux")
-    v_peak = _numf(em.get("V_line_peak_V") or rr.get("v_ll_peak_v"))
-    v_peak_2d = v_peak
-    if v_peak is not None and _k3:
-        v_peak = v_peak * float(_k3)
+    # ONE rule for the shown peak (voltage_3d, 2026-12-15): the run's 2-D peak x its factor, or - without a solved peak - the
+    # recorded result, which carries the factor already when it is stamped (end3d_k): never multiplied a second time
+    from motor_ai_sim import voltage_3d as _V3
+    _pk3 = _V3.peak({"summary": em} if _numf(em.get("V_line_peak_V")) is not None else {"result": rr, "summary": em})
+    v_peak, v_peak_2d = _pk3["v"], _pk3["v_2d"]
+    if _pk3["basis"] == _V3.BASIS_3D:
+        _k3 = _pk3["k"]
     v_min = _numf((batt or {}).get("v_min"))
     rpm = _numf(em.get("rpm") or col["d"].get("rpm"))
     ctx["v_line_peak_v"], ctx["v_pack_min_v"] = v_peak, v_min
@@ -18989,10 +18996,17 @@ def em_compare_rows(cols: List[Dict[str, Any]], batt: Dict[str, Any]
     # The row is named for what it is, and the pulse train's own amplitude —
     # the DC link — gets the row under it.
     _pwm_v = any_pwm(cols)
+    from motor_ai_sim import voltage_3d as _V3
+
+    def _vpk(c) -> dict:
+        """voltage_3d's reading of the column: its solved 2-D peak, else the recorded result (stamped = already x k)."""
+        em_c = c.get("em") or {}
+        return _V3.peak({"summary": em_c} if _numf(em_c.get("V_line_peak_V")) is not None
+                        else {"result": c.get("result") or {}, "summary": em_c})
+
     R(("%s, 2-D [V]" % PWM_VPK_LABEL) if _pwm_v
       else "Line voltage, waveform peak, 2-D [V]",
-      lambda c: _e(c, "V_line_peak_V")
-      or (c.get("result") or {}).get("v_ll_peak_v"), 1)
+      lambda c: _vpk(c)["v_2d"], 1)
 
     def _vpk3(c) -> Optional[float]:
         """The waveform peak WITH the end-effect factor — the number the pack
@@ -19003,10 +19017,8 @@ def em_compare_rows(cols: List[Dict[str, Any]], batt: Dict[str, Any]
         v = _numf(_e(c, "end3d.V_line_peak_corrected_V"))
         if v is not None:
             return v
-        raw = _numf(_e(c, "V_line_peak_V")
-                    or (c.get("result") or {}).get("v_ll_peak_v"))
-        k = _numf(_e(c, "end3d.k_flux"))
-        return (raw * k) if (raw is not None and k) else None
+        p = _vpk(c)
+        return p["v"] if p["basis"] == _V3.BASIS_3D else None
 
     R(("%s × k_3d [V]" % PWM_VPK_LABEL) if _pwm_v
       else "Line voltage, waveform peak × k_3d [V]", _vpk3, 1)

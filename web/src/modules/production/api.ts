@@ -4,7 +4,8 @@ import { xhrPost, type XhrUploadOptions } from '../../lib/uploadXhr';
 import { errorInfo, productionDocumentsZipPath, supersededPrompt, productionProcessDocumentFilename, productionProcessDocumentPath, productionZipFilename, safeFileName, unwrapList } from './helpers';
 import type {
   AssemblyProcessView, AssemblyStep, AssemblyTree, Bilingual, BomImportPlan, BomRow, CostRow, CostsData, CertStatus, DocumentRec, ExtraCost, Member, MemberRole, Part, PartFiles, ProcessSection, Production, Proposal, Revision, RevisionPreview, SupersedePair,
-  ProductionAccess, CategoriesData, NestingSettings, OrderDetail, OrderSummary, SupplierForm, SupplierRec, InvoiceEdit, InvoiceAssistReport, InvoiceUndoResult, InvoiceProposal, InvoiceProposalSummary, Thread, TranslationRef, Lang, ProcurementData, ProcurementLine, ScheduleData, ScheduleBaseline, TimelineData, ApplyToBom, PriceSuggestion, OrderSendPreview, OrderSendRecord } from './types';
+  ProductionAccess, CategoriesData, NestingSettings, OrderDetail, OrderSummary, SupplierForm, SupplierRec, InvoiceEdit, InvoiceAssistReport, InvoiceUndoResult, InvoiceProposal, InvoiceProposalSummary, Thread, TranslationRef, Lang, ProcurementData, ProcurementLine, ScheduleData, ScheduleBaseline, TimelineData, ApplyToBom, PriceSuggestion, OrderSendPreview, OrderSendRecord, ScopePreview, MyQuotes, MyQuote, QuoteValues, OurQuotes, MyPartsProduction,
+  OrderLineFiles } from './types';
 
 const API = (import.meta.env.VITE_API_URL ?? 'http://localhost:8001') as string;
 
@@ -267,6 +268,8 @@ export const productionApi = {
     call<AssemblyProcessView>('GET', `${base(die, config)}/assembly_process`),
   saveAssemblyProcess: async (die: string, config: string, steps: AssemblyStep[]): Promise<AssemblyProcessView> =>
     call<AssemblyProcessView>('PUT', `${base(die, config)}/assembly_process`, { steps }),
+  applyAssemblyTemplate: async (die: string, config: string, template: string, replace: boolean): Promise<AssemblyProcessView> =>
+    call<AssemblyProcessView>('POST', `${base(die, config)}/assembly_process/template`, { template, replace }),
   process: async (die: string, config: string) => unwrapList<ProcessSection>(await call('GET', `${base(die, config)}/process`), 'sections'),
   saveProcess: (die: string, config: string, sections: ProcessSection[]) =>
     call<unknown>('PUT', `${base(die, config)}/process`, { sections }),
@@ -376,6 +379,9 @@ export const productionApi = {
   discardOrder: (die: string, config: string, id: string) => call<{ order: OrderSummary }>('POST', `${base(die, config)}/orders/${enc(id)}/discard`, {}),
   downloadOrderXlsx: (die: string, config: string, id: string) => saveBlob(`${base(die, config)}/orders/${enc(id)}/order.xlsx`, `order_${id.slice(-8)}.xlsx`),
   downloadOrderZip: (die: string, config: string, id: string) => saveBlob(`${base(die, config)}/orders/${enc(id)}/package.zip`, `order_${id.slice(-8)}_package.zip`),
+  orderLine: (die: string, config: string, id: string, partId: string) => call<OrderLineFiles>('GET', `${base(die, config)}/orders/${enc(id)}/lines/${enc(partId)}`),
+  downloadOrderLineZip: (die: string, config: string, id: string, partId: string, name: string) =>
+    saveBlob(`${base(die, config)}/orders/${enc(id)}/lines/${enc(partId)}/package.zip`, name),
 
   threads: async (die: string, config: string) => unwrapList<Thread>(await call('GET', `${base(die, config)}/threads`), 'threads'),
   /** The caller has seen the thread up to message `upTo` (the server never moves the mark back). */
@@ -427,10 +433,48 @@ export const productionApi = {
   adminDelete: (die: string, config: string) => call<unknown>('DELETE', adminBase(die, config)),
   adminSetMembers: (die: string, config: string, members: Member[]) =>
     call<unknown>('PUT', `${adminBase(die, config)}/members`, { members }),
-  adminAddMember: (die: string, config: string, email: string, role: MemberRole) =>
-    call<unknown>('POST', `${adminBase(die, config)}/members`, { email, role }),
+  adminAddMember: (die: string, config: string, email: string, role: MemberRole, categories?: string[] | null) =>
+    call<unknown>('POST', `${adminBase(die, config)}/members`, categories === undefined ? { email, role } : { email, role, categories }),
+  /** ``categories`` null = All (the whole production), [] = no part, ids = those (three states, never mixed up) */
+  adminScopePreview: (die: string, config: string, categories: string[] | null, email?: string) => {
+    const q = [categories === null ? '' : `categories=${enc(categories.join(','))}`, email ? `email=${enc(email)}` : ''].filter(Boolean).join('&');
+    return call<ScopePreview>('GET', `${adminBase(die, config)}/scope-preview${q ? `?${q}` : ''}`);
+  },
+  /** share ONE file with suppliers of these part categories (null / [] takes the share off) */
+  /** ``add`` true: ADD these categories to what is in force (the per-member "Share with him"); false: replace it (null / [] clears) */
+  shareFile: (die: string, config: string, fileId: string, categories: string[] | null, add = false) =>
+    call<{ file_id: string; categories: string[] }>('PUT', `${base(die, config)}/files/${enc(fileId)}/share`, add ? { categories, add: true } : { categories }),
   adminRemoveMember: (die: string, config: string, email: string) =>
     call<unknown>('DELETE', `${adminBase(die, config)}/members/${enc(email)}`),
+  // supplier quotes (owner 2026-12-15): the scoped supplier's own, and our side-by-side view
+  myQuotes: (die: string, config: string) => call<MyQuotes>('GET', `${base(die, config)}/offers/mine`),
+  putMyQuote: (die: string, config: string, partId: string, values: QuoteValues) => call<MyQuote>('PUT', `${base(die, config)}/offers/mine/${enc(partId)}`, values),
+  deleteMyQuote: (die: string, config: string, partId: string) => call<unknown>('DELETE', `${base(die, config)}/offers/mine/${enc(partId)}`),
+  uploadMyQuoteFile: (die: string, config: string, partId: string, file: File) => {
+    const fd = new FormData(); fd.append('file', file);
+    return call<MyQuote>('POST', `${base(die, config)}/offers/mine/${enc(partId)}/file`, fd);
+  },
+  ourQuotes: (die: string, config: string) => call<OurQuotes>('GET', `${base(die, config)}/offers`),
+  copyQuoteToCosts: (die: string, config: string, offerId: string, qty: number) =>
+    call<{ changes: unknown[] }>('POST', `${base(die, config)}/offers/${enc(offerId)}/copy-to-costs`, { qty }),
+  myParts: async (): Promise<MyPartsProduction[]> => unwrapList<MyPartsProduction>(await call('GET', '/api/production/my-parts'), 'productions'),
   setShareCosts: (die: string, config: string, share: boolean) =>
     call<{ share_costs_with_oem: boolean }>('PUT', `${adminBase(die, config)}/share_costs`, { share_costs_with_oem: share }),
 };
+
+/** A file behind a production route that is not a production document (a quotation file, the My parts zip): fetched with the session,
+ *  saved under its own name. */
+export async function downloadUrl(path: string, name: string): Promise<void> {
+  const r = await fetch(`${API}${path}`);
+  if (!r.ok) throw new ProductionApiError(r.status, null, `HTTP ${r.status}`);
+  const url = URL.createObjectURL(await r.blob());
+  const a = document.createElement('a');
+  a.href = url; a.download = safeFileName(name);
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+export const quoteFilePath = (die: string, config: string, partId: string | null, offerId?: string): string =>
+  partId ? `${base(die, config)}/offers/mine/${enc(partId)}/file` : `${base(die, config)}/offers/${enc(offerId ?? '')}/file`;
+export const myPartsZipPath = (die?: string, config?: string): string =>
+  die && config ? `/api/production/my-parts.zip?die=${enc(die)}&config=${enc(config)}` : '/api/production/my-parts.zip';

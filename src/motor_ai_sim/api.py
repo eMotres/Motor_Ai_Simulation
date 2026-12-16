@@ -499,6 +499,7 @@ from motor_ai_sim.production.admin_routes import router as production_admin_rout
 app.include_router(production_router)
 from motor_ai_sim.production.checklist_routes import router as production_checklist_router; app.include_router(production_checklist_router)   # mass-production checklist
 from motor_ai_sim.production.motor_spec_routes import router as production_motor_spec_router; app.include_router(production_motor_spec_router)   # motor specification table
+from motor_ai_sim.production.offers_routes import router as production_offers_router; app.include_router(production_offers_router)   # supplier quotes + My parts (owner 2026-12-15)
 from motor_ai_sim.production.invoice_routes import router as production_invoice_router; app.include_router(production_invoice_router)   # factory invoice -> reviewed proposal (owner 2026-11-30)
 from motor_ai_sim.production.order_routes import router as production_order_router, link_router as production_order_link_router; app.include_router(production_order_router); app.include_router(production_order_link_router)   # BOM Order mode: package + PO draft (owner 2026-11-30)
 app.include_router(production_admin_router)

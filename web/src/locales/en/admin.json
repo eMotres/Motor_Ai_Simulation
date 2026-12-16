@@ -314,7 +314,32 @@
     "removed": "Removed {email}",
     "delete": "Delete production",
     "deleteConfirm": "Delete this production and its members list? Files stay on disk.",
-    "deleted": "Production deleted"
+    "deleted": "Production deleted",
+    "scope": {
+      "field": "Parts he sees",
+      "all": "All parts",
+      "tip": "Limit this factory member to part categories: he then sees, downloads and discusses only the parts whose confirmed category is chosen, with their drawings, STEP and documents; nothing else of the production, no prices, no other member. Empty = the whole production.",
+      "sees": "He sees {parts} parts and {files} files",
+      "unconfirmed": "Only proposed, hidden from him ({n})",
+      "unconfirmedTip": "These parts match the category only by the proposal from their name or material. Confirm the category in the BOM to show them to him.",
+      "gains": "He gains",
+      "loses": "He loses",
+      "save": "Save",
+      "cancel": "Cancel",
+      "saved": "Parts he sees saved",
+      "none": "No parts",
+      "noneTip": "Limited to part categories, but none of them is known: he sees no part. Choose the categories again, or remove the limit.",
+      "shared": "Shared with other parts, hidden from him ({n})",
+      "sharedTip": "These files are also linked to a part or place outside his categories (another part, an assembly step, the General thread), so he does not get them. Share a document with his category to give it to him.",
+      "freeTextTip": "He sees these parts and files. Free text he can read (part descriptions, messages in his parts' threads) may still mention other parts.",
+      "list": "Only these categories",
+      "categories": "Categories",
+      "repair": "The stored setting has unknown categories ({ids}): he sees no part. Choose the categories again or No parts.",
+      "repairTip": "Kept as stored until you choose: it never falls back to the whole production.",
+      "share": "Share with him",
+      "shareTip": "Share this one file with suppliers of {cats}: they can then download it. Shown with the effect: it moves into the list of files he sees.",
+      "chooseOne": "Choose at least one category."
+    }
   },
   "directory": {
     "title": "Companies & people",

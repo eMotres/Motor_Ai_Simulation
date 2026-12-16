@@ -255,6 +255,12 @@ def run_one(overrides: Dict[str, float], current_a: float, steps: int,
     # is dropped, exactly like an unconverged frame.  (The route-side gate in
     # get_fem_transient would also catch it; this is the cheap early exit and it
     # names the violations in the run log.)
+    # The block magnet's own limits (magnet_width > 0 only; [] for every other machine): chamfer below half a side, the iron lip
+    # over the block, the web between pockets, the OD margin - a candidate past them is dropped, not meshed.
+    from motor_ai_sim.geometry_validation import rect_magnet_errors as _rect_errs
+    _rerr = _rect_errs(geo)
+    if _rerr:
+        raise ValueError("block magnet: " + "; ".join(m for _f, m, _x in _rerr))
     from motor_ai_sim.geometry_validation import validate_geometry as _vgeo
     _vres = _vgeo(geo)
     if not _vres.ok:

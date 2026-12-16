@@ -664,6 +664,7 @@ def test_p2_8_the_spec_config_rename_step_never_overwrites_a_concurrent_producti
     ctx.die, ctx.cfg, ctx.new_cfg, ctx.copy, ctx.renaming, ctx.dry_run, ctx.undo = DIE, NEWCFG, "renamed", False, True, False, []
     ctx.add = lambda *a, **k: None
     ctx.backup = lambda *a, **k: None
+    ctx.after, ctx.actor, ctx.old_key, ctx.new_key = [], "", f"{DIE}/{NEWCFG}", f"{DIE}/renamed"
     CM.step_production_spec_config(ctx)
     d = json.loads(path.read_text())
     assert d["spec_config"] == "renamed" and d["marker"] == "concurrent production edit"

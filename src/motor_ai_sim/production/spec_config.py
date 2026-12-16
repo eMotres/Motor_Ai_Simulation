@@ -168,16 +168,23 @@ def _append(doc: Dict[str, Any], row: Dict[str, Any]) -> None:
 
 def follow_rename_in(doc: Any, die: str, old_cfg: str, new_cfg: str) -> int:
     """A configuration of ``die`` was RENAMED ``old_cfg`` -> ``new_cfg``: a production record (of that die) whose ``spec_config`` names it is
-    retargeted, with its history row.  Returns how many values changed (0 = not this record).  Raises 503 for a value of the wrong type."""
+    retargeted, the ``old`` / ``new`` of its earlier history rows follow too (the trail names configurations that exist), and one history
+    row records the rename.  Returns how many values changed (0 = not this record).  Raises 503 for a value of the wrong type."""
     from motor_ai_sim import config_archive
     if not isinstance(doc, dict) or not config_archive.same_name(doc.get("die"), die):
         return 0
     value = stored_value(doc)
     if value is None or not config_archive.same_name(value, old_cfg):
         return 0
+    n = 1
+    for row in history(doc):
+        for k in ("old", "new"):
+            if isinstance(row.get(k), str) and config_archive.same_name(row[k], old_cfg):
+                row[k] = new_cfg
+                n += 1
     doc[FIELD] = new_cfg
     _append(doc, _follow_row(value, new_cfg, "%s/%s -> %s/%s" % (die, old_cfg, die, new_cfg)))
-    return 1
+    return n
 
 
 def note_die_rename_in(doc: Any, old_die: str, new_die: str) -> int:

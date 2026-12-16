@@ -7,7 +7,6 @@
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Alert,
   Box,
   Button,
   Checkbox,
@@ -768,7 +767,7 @@ const BomTable: React.FC<BomTableProps> = ({
                   <TableCell>
                     <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
                       {p ? <PartName name={p.name} /> : <span style={{ color: 'var(--text-4)' }}>{t('bom.unknownPart')}</span>}
-                      {p && onShowIn3D && !tooling && ctx.productType !== 'electronics' && partFamilies(p.name.en || '').length > 0 && (
+                      {p && onShowIn3D && !tooling && (ctx.productType ?? 'motor') === 'motor' && partFamilies(p.name.en || '').length > 0 && (
                         <Tooltip title={t('tab3d.show')}>
                           <IconButton size="small" aria-label={t('tab3d.show')} data-testid="bom-show-in-3d" sx={{ p: 0.25 }}
                             onClick={(e) => { e.stopPropagation(); onShowIn3D(p.id); }}><ViewInArIcon sx={{ fontSize: 16 }} /></IconButton>
@@ -1073,16 +1072,6 @@ const BomTable: React.FC<BomTableProps> = ({
             {/* In-table Summary Rows replacing separate cost summary card */}
             {hasCostAccess && (
               <>
-                {summary.missing_prices_count > 0 && (
-                  <TableRow sx={{ bgcolor: 'rgba(245, 158, 11, 0.06)' }}>
-                    <TableCell colSpan={14}>
-                      <Alert severity="warning" sx={{ py: 0.25, fontSize: 12 }}>
-                        {t('costs.missingWarning', { count: summary.missing_prices_count })}
-                      </Alert>
-                    </TableCell>
-                  </TableRow>
-                )}
-
                 {/* Parts Subtotal */}
                 <TableRow sx={{ bgcolor: 'var(--panel)', borderTop: '2px solid var(--line-soft)' }}>
                   <TableCell colSpan={9} sx={{ fontWeight: 600, color: 'var(--text-1)', pl: 2 }}>
@@ -1090,6 +1079,7 @@ const BomTable: React.FC<BomTableProps> = ({
                   </TableCell>
                   <TableCell align="right" sx={{ fontWeight: 600, color: 'var(--text-0)', whiteSpace: mixedCurrencies ? 'normal' : 'nowrap' }}>
                     {totalsText((c) => c.parts_subtotal)}
+                    {summary.missing_prices_count > 0 && <Box component="span" sx={{ fontWeight: 400, color: 'var(--text-2)', ml: 0.5 }} data-testid="parts-subtotal-incomplete">{t('costs.incomplete')}</Box>}
                   </TableCell>
                   <TableCell align="right" sx={{ fontWeight: 600, color: 'var(--text-0)', whiteSpace: mixedCurrencies ? 'normal' : 'nowrap' }}>
                     {totalsText((c) => c.order_parts_total)}

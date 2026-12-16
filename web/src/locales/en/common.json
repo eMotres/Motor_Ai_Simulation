@@ -833,6 +833,7 @@
     "projects": "Projects",
     "motor": "Motor",
     "board": "Board",
+    "boardOrAssembly": "Board / assembly",
     "project": "Project",
     "production": "Production",
     "worksWith": "Works with",

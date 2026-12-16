@@ -6,17 +6,23 @@
  *  Current or old (owner decision 2026-11-17, confirmed): among motors with the SAME designation AND the same primary
  *  application, the one a project (current link) or a production names is current; the rest are old (muted, sorted last).  No link on any of them: the newest
  *  LOCKED one is current (marked "no link: newest locked"); none locked: none is marked.  The one rule is `markOld`. */
+import { shownLinePeak, type PeakBasis } from './linePeak3d.ts';
 import { shownDuties } from './catalogRows.ts';
 import { cleanApplications } from './applications.ts';
 
 export interface ByDieBeside { steel?: string | null; magnet?: string | null; magnet_lamination_mm?: number | null; slot_insulation?: string | null }
 export interface ByDieDuty { name: string; power_kw?: number | null; torque_nm?: number | null; duty_class?: string | null;
   mode?: string; rpm?: number | null; current_arms?: number | null;
-  result?: { mass_kg?: number | null; efficiency_pct?: number | null; ripple_pct?: number | null; v_ll_peak_v?: number | null } | null;
+  result?: { mass_kg?: number | null; efficiency_pct?: number | null; ripple_pct?: number | null; v_ll_peak_v?: number | null;
+             end3d_k?: number | null } | null;
+  /** the line peak a reader is shown, 3-D corrected once (server voltage_3d; lib/linePeak3d) */
+  v_ll_peak?: { v?: number | null; basis?: string | null; k?: number | null } | null;
   primary_drive?: string; runs?: Array<{ drive?: string; primary?: boolean; steps?: number | null; gap_layers?: number | null }> }
 export interface ByDieBattery { cells?: number | null; v_cell_nom?: number | null; v_min?: number | null; v_max?: number | null; v_nom?: number | null }
 export interface ByDieCfg {
   name: string; designation?: string | null; designation_complete?: boolean; designation_unknown?: string[];
+  /** built with round wire of the modelled copper area (owner 2026-12-15): the designation above is the built one; this says so */
+  built_note?: { en: string; zh: string };
   family?: string; beside?: ByDieBeside; locked?: boolean; applications?: unknown;
   /** the stamped sheet the motor is built on (server: die_sheet.sheet_id over the effective geometry) */
   sheet_id?: string | null; duties?: ByDieDuty[]; battery?: ByDieBattery | null;
@@ -42,6 +48,8 @@ const linkState = (x: { display?: { state?: string } } | undefined): LinkState =
   (x?.display?.state === 'parked' || x?.display?.state === 'archived' ? x.display.state : 'active') as LinkState;
 
 export interface MotorRow {
+  /** built with round wire of the modelled copper area: the line "computed with an equal-area rectangular conductor ..." */
+  builtNote?: { en: string; zh: string };
   die: string; config: string;
   /** what is shown: the designation, or the stored configuration name when there is none (`named` false) */
   label: string; named: boolean; complete: boolean; unknown: string[];
@@ -77,7 +85,7 @@ export interface RowValues {
   ripple_low: { steps: number | null; gap_layers: number | null } | null;
   /** the configuration's battery (nominal, the range in the tooltip), else the point's line-line peak voltage */
   voltage: { kind: 'battery'; v: number | null; min: number | null; max: number | null; cells: number | null }
-    | { kind: 'vll_peak'; v: number | null } | null;
+    | { kind: 'vll_peak'; v: number | null; basis: PeakBasis | null } | null;
   current_arms: number | null; mass_kg: number | null;
   /** the shaft-power convention of the power / efficiency (1 = core loss on the shaft; 0 = an earlier run) */
   shaft_conv?: 0 | 1;
@@ -97,7 +105,7 @@ export function rowValues(c: ByDieCfg, d: ByDieDuty | null): RowValues | null {
     power_kw: fin(d.power_kw), torque_nm: fin(d.torque_nm), rpm: fin(d.rpm), efficiency_pct: fin(d.result?.efficiency_pct),
     ripple_pct: fin(d.result?.ripple_pct), ripple_low: low ? { steps, gap_layers: gap } : null,
     voltage: b ? { kind: 'battery', v: nominal, min: fin(b.v_min), max: fin(b.v_max), cells: fin(b.cells) }
-      : { kind: 'vll_peak', v: fin(d.result?.v_ll_peak_v) },
+      : { kind: 'vll_peak', ...shownLinePeak(d) },
     current_arms: fin(d.current_arms), mass_kg: fin(d.result?.mass_kg),
     shaft_conv: Number((d.result as any)?.shaft_conv) === 1 ? 1 : 0,
   };
@@ -180,6 +188,7 @@ export function buildByDie(dies: ByDieDie[], overview: ByDieOverview | null, opt
       const row: MotorRow = {
         die: d.name, config: c.name, label: named ? c.designation as string : staff ? c.name : (c.display_name || ''), named,
         complete: named && c.designation_complete !== false, unknown: c.designation_unknown ?? [],
+        ...(c.built_note ? { builtNote: c.built_note } : {}),
         beside: c.beside ?? {}, application: cleanApplications(c.applications)[0] ?? '', projects, productions, computed: !!it?.computed, linked: false, old: false,
         ...(it && 'stage' in it ? { stage: it.stage ?? null } : {}),
         newestLocked: false, locked: !!(c.locked || d.locked), created: String(d.created ?? ''), rated: null, values: null,

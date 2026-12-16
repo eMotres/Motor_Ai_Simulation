@@ -76,3 +76,11 @@ test('the rows of an archived die are archived, whatever their links say (die ar
   assert.deepEqual(buildView(withArchive, tree, 'parked').motors, []);          // GONE's parked project no longer makes it parked
   assert.deepEqual(buildView(withArchive, tree, 'all').counts, { active: 2, parked: 0, archived: 2, all: 4 });
 });
+
+test('an assembly (a test stand) sits with the boards, never in the motor tree', () => {
+  const a = structuredClone(answer);
+  a.items['STAND/S1'] = { die: 'STAND', config: 'S1', item_id: null, kind: 'assembly', state: '', layers: [], projects: [], productions: [], works_with: [], analysis_controllers: [] };
+  const v = buildView(a, tree, 'all');
+  assert.deepEqual(v.controllers.map((f) => f.die), ['CTRL', 'STAND']);
+  assert.ok(!v.motors.some((f) => f.die === 'STAND'));
+});

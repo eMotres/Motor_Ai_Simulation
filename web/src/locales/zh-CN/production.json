@@ -55,7 +55,8 @@
     "certification": "认证",
     "checklist": "检查清单",
     "orders": "订单",
-    "specification": "规格"
+    "specification": "规格",
+    "quotes": "报价"
   },
   "checklist": {
     "tip": "量产检查清单由本生产模块自动生成：装配工序、工艺要求与测试限值、零件、未决讨论和缺失的认证证据。此处只保存各项的状态和证据；要求变更的条目会回到“待确认”。",
@@ -284,7 +285,7 @@
     "extraName": "费用名称",
     "amount": "金额 / 每台",
     "formula": "售价 = 成本 / (1 - 毛利率 %)",
-    "missingWarning": "{count} 个物料未设置单价；成本统计不完整。",
+    "incomplete": "（不完整）",
     "save": "保存成本"
   },
   "process": {
@@ -299,6 +300,10 @@
     "operation": "工序",
     "check": "检验",
     "addStep": "添加步骤",
+    "template": "模板",
+    "templateTip": "从模板开始工艺流程：模板的步骤替换当前显示的步骤。已保存的步骤只有在您确认后才会被替换。",
+    "templateApply": "使用模板",
+    "templateReplaceConfirm": "用模板的步骤替换本生产已保存的步骤？",
     "edit": "编辑",
     "delete": "删除",
     "editStep": "步骤",
@@ -1328,7 +1333,11 @@
       "toMissing": "请输入供应商的电子邮件地址",
       "saveAddress": "将此地址保存到供应商记录"
     },
-    "supplierNote": "给供应商的备注（写入订单表和邮件）"
+    "supplierNote": "给供应商的备注（写入订单表和邮件）",
+    "lineZip": "下载此项",
+    "lineQty": "每台 {per} × {motors} 台 + 备件 {spares} = {total}",
+    "lineNoFiles": "该零件没有当前图纸或 STEP。",
+    "openLineTip": "打开此项：图纸和 STEP"
   },
   "rights": {
     "title": "订单与价格",
@@ -1354,9 +1363,76 @@
     "download": "下载表格",
     "viewConfigure": "与 Configure 相同",
     "viewTable": "表格",
-    "viewTip": "与 Configure 相同：该电机的已存工况点，只读。表格：工厂规格表，由同一批已存结果生成。",
+    "viewTip": "与 Configure 相同：该电机的已存工况点，只读。表格：工厂规格表，由同一批已存结果生成。 整机测试：工厂对每台电机的测试项目、预期值和工厂判定。",
     "noPoints": "该电机还没有已存工况点。",
     "chip": "规格：{spec}",
-    "tip": "规格：{spec}（当前）；实际制造：{built}。规格表、电机视图和生成的文件显示 {spec}；本生产仍按 {built}。"
+    "tip": "规格：{spec}（当前）；实际制造：{built}。规格表、电机视图和生成的文件显示 {spec}；本生产仍按 {built}。",
+    "viewTests": "整机测试",
+    "downloadTestsXlsx": "Excel",
+    "downloadTestsPdf": "PDF",
+    "tests": {
+      "no": "#",
+      "test": "项目",
+      "method": "方法",
+      "expected": "预期值",
+      "limit": "判定",
+      "rows": "项目",
+      "rowsTip": "本生产要求的标准检验项目，以及每项的备注。关闭的项目在表中列为不要求。",
+      "rowsTitle": "本生产的检验项目",
+      "note": "备注",
+      "save": "保存",
+      "cancel": "取消",
+      "winding": "绕组连接"
+    }
+  },
+  "quotes": {
+    "title": "供应商报价",
+    "ourTip": "每个零件所有供应商的报价并排显示：各数量档的单价、交期、最小起订量、模具费和有效期。“复制到成本”会把适合订单数量的档位单价写入该零件的成本行，并记录来源为此报价。",
+    "stateOnlyTip": "各零件是否已报价。价格仅对生产负责人、管理员和持有订单权限的人显示。",
+    "none": "尚无报价。",
+    "mine": "我的报价",
+    "mineTip": "为您的每个零件填写价格：各数量的单价、币种、交期、最小起订量、模具费以及报价有效期。只有您和 MOTRES 能看到。",
+    "qty": "数量",
+    "unitPrice": "单价",
+    "addBreak": "添加数量档",
+    "removeBreak": "删除",
+    "currency": "币种",
+    "leadDays": "交期（天）",
+    "leadShort": "{d} 天",
+    "moq": "最小起订量",
+    "nre": "模具费 / NRE",
+    "validUntil": "有效期至",
+    "note": "备注",
+    "save": "保存",
+    "attach": "上传报价单",
+    "file": "报价单",
+    "delete": "删除",
+    "deleteConfirm": "删除此报价？",
+    "edit": "修改",
+    "enter": "填写价格",
+    "qtyLine": "每台 {per} · 共 {total}",
+    "copy": "复制到成本",
+    "copyTip": "将 {qty} 件的单价写入该零件的成本行",
+    "copied": "已复制到成本行",
+    "state": {
+      "not_quoted": "未报价",
+      "quoted": "已报价",
+      "expired": "已过期"
+    }
+  },
+  "myParts": {
+    "title": "我的零件",
+    "tip": "您参与的所有生产中的零件：图纸、STEP 和文件、数量以及您的报价状态。可将一个生产的全部文件打包下载。",
+    "downloadAll": "全部下载",
+    "downloadAllProductions": "下载全部生产",
+    "ndaRequired": "需要签署 NDA",
+    "col": {
+      "part": "零件",
+      "material": "材料",
+      "finish": "表面处理",
+      "qty": "数量",
+      "files": "文件",
+      "quote": "报价"
+    }
   }
 }

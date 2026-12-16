@@ -1,0 +1,806 @@
+{
+ "schema_version": 1,
+ "kind": "other",
+ "title": {
+  "en": "Specification",
+  "zh-CN": "规格书"
+ },
+ "sections": [
+  {
+   "id": "header",
+   "title": {
+    "en": "1. Header",
+    "zh-CN": "1. 概述"
+   },
+   "fields": [
+    {
+     "id": "title",
+     "label": {
+      "en": "Title",
+      "zh-CN": "标题"
+     },
+     "kind": "text",
+     "required": true
+    },
+    {
+     "id": "deliverable_type",
+     "label": {
+      "en": "Deliverable",
+      "zh-CN": "交付物类型"
+     },
+     "kind": "choice",
+     "required": true,
+     "options": [
+      {
+       "value": "rig",
+       "label": {
+        "en": "Rig / test stand",
+        "zh-CN": "试验台"
+       }
+      },
+      {
+       "value": "fixture",
+       "label": {
+        "en": "Fixture",
+        "zh-CN": "工装夹具"
+       }
+      },
+      {
+       "value": "board",
+       "label": {
+        "en": "Board",
+        "zh-CN": "电路板"
+       }
+      },
+      {
+       "value": "tool",
+       "label": {
+        "en": "Tool",
+        "zh-CN": "工具"
+       }
+      },
+      {
+       "value": "software",
+       "label": {
+        "en": "Software",
+        "zh-CN": "软件"
+       }
+      },
+      {
+       "value": "service",
+       "label": {
+        "en": "Service",
+        "zh-CN": "服务"
+       }
+      },
+      {
+       "value": "other",
+       "label": {
+        "en": "Other",
+        "zh-CN": "其他"
+       }
+      }
+     ]
+    },
+    {
+     "id": "deliverable_detail",
+     "label": {
+      "en": "What it consists of",
+      "zh-CN": "组成"
+     },
+     "kind": "text",
+     "tip": {
+      "en": "For example: mechanical stand + measurement box + modules + software.",
+      "zh-CN": "例如：机械台架 + 测量箱 + 模块 + 软件。"
+     }
+    },
+    {
+     "id": "purpose",
+     "label": {
+      "en": "Purpose",
+      "zh-CN": "用途"
+     },
+     "kind": "longtext",
+     "required": true
+    },
+    {
+     "id": "lead",
+     "label": {
+      "en": "Owner / lead",
+      "zh-CN": "负责人"
+     },
+     "kind": "text"
+    },
+    {
+     "id": "spec_version",
+     "label": {
+      "en": "Specification version",
+      "zh-CN": "规格书版本"
+     },
+     "kind": "text",
+     "tip": {
+      "en": "Your own label (0.1 draft ...); every save is also numbered as a revision.",
+      "zh-CN": "您自己的标记（0.1 草稿等）；每次保存另有修订号。"
+     }
+    }
+   ]
+  },
+  {
+   "id": "requirements",
+   "title": {
+    "en": "2. Requirements",
+    "zh-CN": "2. 需求"
+   },
+   "fields": [
+    {
+     "id": "requirements",
+     "label": {
+      "en": "Requirements",
+      "zh-CN": "需求"
+     },
+     "kind": "rows",
+     "tip": {
+      "en": "One row per requirement. Priority: must / should / nice. Verification: calculation, test, inspection. Open: a value not decided yet.",
+      "zh-CN": "每行一项需求。优先级：必须 / 应当 / 最好。验证：计算、测试、检查。待定：尚未确定的值。"
+     },
+     "required": true,
+     "max_rows": 200,
+     "columns": [
+      {
+       "id": "no",
+       "label": {
+        "en": "#",
+        "zh-CN": "编号"
+       },
+       "kind": "text"
+      },
+      {
+       "id": "group",
+       "label": {
+        "en": "Group",
+        "zh-CN": "分组"
+       },
+       "kind": "text"
+      },
+      {
+       "id": "parameter",
+       "label": {
+        "en": "Parameter",
+        "zh-CN": "参数"
+       },
+       "kind": "text"
+      },
+      {
+       "id": "value",
+       "label": {
+        "en": "Value or range",
+        "zh-CN": "数值或范围"
+       },
+       "kind": "text"
+      },
+      {
+       "id": "unit",
+       "label": {
+        "en": "Unit",
+        "zh-CN": "单位"
+       },
+       "kind": "text"
+      },
+      {
+       "id": "tolerance",
+       "label": {
+        "en": "Tolerance",
+        "zh-CN": "公差"
+       },
+       "kind": "text"
+      },
+      {
+       "id": "priority",
+       "label": {
+        "en": "Priority",
+        "zh-CN": "优先级"
+       },
+       "kind": "choice",
+       "options": [
+        {
+         "value": "must",
+         "label": {
+          "en": "Must",
+          "zh-CN": "必须"
+         }
+        },
+        {
+         "value": "should",
+         "label": {
+          "en": "Should",
+          "zh-CN": "应当"
+         }
+        },
+        {
+         "value": "nice",
+         "label": {
+          "en": "Nice",
+          "zh-CN": "最好"
+         }
+        }
+       ]
+      },
+      {
+       "id": "verification",
+       "label": {
+        "en": "Verification",
+        "zh-CN": "验证方式"
+       },
+       "kind": "choice",
+       "options": [
+        {
+         "value": "calc",
+         "label": {
+          "en": "Calculation",
+          "zh-CN": "计算"
+         }
+        },
+        {
+         "value": "test",
+         "label": {
+          "en": "Test",
+          "zh-CN": "测试"
+         }
+        },
+        {
+         "value": "inspection",
+         "label": {
+          "en": "Inspection",
+          "zh-CN": "检查"
+         }
+        },
+        {
+         "value": "calc_test",
+         "label": {
+          "en": "Calculation + test",
+          "zh-CN": "计算 + 测试"
+         }
+        },
+        {
+         "value": "test_inspection",
+         "label": {
+          "en": "Test + inspection",
+          "zh-CN": "测试 + 检查"
+         }
+        }
+       ]
+      },
+      {
+       "id": "source",
+       "label": {
+        "en": "Source",
+        "zh-CN": "来源"
+       },
+       "kind": "text"
+      },
+      {
+       "id": "note",
+       "label": {
+        "en": "Note",
+        "zh-CN": "备注"
+       },
+       "kind": "longtext"
+      },
+      {
+       "id": "status",
+       "label": {
+        "en": "Status",
+        "zh-CN": "状态"
+       },
+       "kind": "choice",
+       "options": [
+        {
+         "value": "decided",
+         "label": {
+          "en": "Decided",
+          "zh-CN": "已确定"
+         }
+        },
+        {
+         "value": "open",
+         "label": {
+          "en": "Open",
+          "zh-CN": "待定"
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "interfaces",
+   "title": {
+    "en": "3. Interfaces",
+    "zh-CN": "3. 接口"
+   },
+   "fields": [
+    {
+     "id": "interfaces",
+     "label": {
+      "en": "Interfaces",
+      "zh-CN": "接口"
+     },
+     "kind": "rows",
+     "max_rows": 100,
+     "columns": [
+      {
+       "id": "no",
+       "label": {
+        "en": "#",
+        "zh-CN": "编号"
+       },
+       "kind": "text"
+      },
+      {
+       "id": "kind",
+       "label": {
+        "en": "Kind",
+        "zh-CN": "类型"
+       },
+       "kind": "choice",
+       "options": [
+        {
+         "value": "mechanical",
+         "label": {
+          "en": "Mechanical",
+          "zh-CN": "机械"
+         }
+        },
+        {
+         "value": "electrical",
+         "label": {
+          "en": "Electrical",
+          "zh-CN": "电气"
+         }
+        },
+        {
+         "value": "data",
+         "label": {
+          "en": "Data",
+          "zh-CN": "数据"
+         }
+        },
+        {
+         "value": "fluid",
+         "label": {
+          "en": "Fluid",
+          "zh-CN": "流体"
+         }
+        },
+        {
+         "value": "thermal",
+         "label": {
+          "en": "Thermal",
+          "zh-CN": "热"
+         }
+        },
+        {
+         "value": "other",
+         "label": {
+          "en": "Other",
+          "zh-CN": "其他"
+         }
+        }
+       ]
+      },
+      {
+       "id": "interface",
+       "label": {
+        "en": "Interface",
+        "zh-CN": "接口"
+       },
+       "kind": "text"
+      },
+      {
+       "id": "detail",
+       "label": {
+        "en": "Detail",
+        "zh-CN": "详情"
+       },
+       "kind": "longtext"
+      },
+      {
+       "id": "source",
+       "label": {
+        "en": "Source",
+        "zh-CN": "来源"
+       },
+       "kind": "text"
+      },
+      {
+       "id": "status",
+       "label": {
+        "en": "Status",
+        "zh-CN": "状态"
+       },
+       "kind": "choice",
+       "options": [
+        {
+         "value": "decided",
+         "label": {
+          "en": "Decided",
+          "zh-CN": "已确定"
+         }
+        },
+        {
+         "value": "open",
+         "label": {
+          "en": "Open",
+          "zh-CN": "待定"
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "constraints",
+   "title": {
+    "en": "4. Constraints and environment",
+    "zh-CN": "4. 约束与环境"
+   },
+   "fields": [
+    {
+     "id": "constraints",
+     "label": {
+      "en": "Constraints",
+      "zh-CN": "约束"
+     },
+     "kind": "rows",
+     "tip": {
+      "en": "Size, mass, materials, make or buy ... No prices in the specification.",
+      "zh-CN": "尺寸、质量、材料、自制或外购等。规格书中不写价格。"
+     },
+     "max_rows": 100,
+     "columns": [
+      {
+       "id": "no",
+       "label": {
+        "en": "#",
+        "zh-CN": "编号"
+       },
+       "kind": "text"
+      },
+      {
+       "id": "constraint",
+       "label": {
+        "en": "Constraint",
+        "zh-CN": "约束"
+       },
+       "kind": "text"
+      },
+      {
+       "id": "value",
+       "label": {
+        "en": "Value",
+        "zh-CN": "数值"
+       },
+       "kind": "text"
+      },
+      {
+       "id": "unit",
+       "label": {
+        "en": "Unit",
+        "zh-CN": "单位"
+       },
+       "kind": "text"
+      },
+      {
+       "id": "note",
+       "label": {
+        "en": "Note",
+        "zh-CN": "备注"
+       },
+       "kind": "longtext"
+      },
+      {
+       "id": "status",
+       "label": {
+        "en": "Status",
+        "zh-CN": "状态"
+       },
+       "kind": "choice",
+       "options": [
+        {
+         "value": "decided",
+         "label": {
+          "en": "Decided",
+          "zh-CN": "已确定"
+         }
+        },
+        {
+         "value": "open",
+         "label": {
+          "en": "Open",
+          "zh-CN": "待定"
+         }
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "id": "environment",
+     "label": {
+      "en": "Environment",
+      "zh-CN": "环境"
+     },
+     "kind": "longtext",
+     "tip": {
+      "en": "Where it is used: indoor / outdoor, temperature, water, dust, vibration ...",
+      "zh-CN": "使用场所：室内 / 室外、温度、水、粉尘、振动等。"
+     }
+    }
+   ]
+  },
+  {
+   "id": "safety",
+   "title": {
+    "en": "5. Safety",
+    "zh-CN": "5. 安全"
+   },
+   "fields": [
+    {
+     "id": "safety",
+     "label": {
+      "en": "Safety",
+      "zh-CN": "安全"
+     },
+     "kind": "rows",
+     "max_rows": 100,
+     "columns": [
+      {
+       "id": "no",
+       "label": {
+        "en": "#",
+        "zh-CN": "编号"
+       },
+       "kind": "text"
+      },
+      {
+       "id": "item",
+       "label": {
+        "en": "Item",
+        "zh-CN": "条目"
+       },
+       "kind": "longtext"
+      },
+      {
+       "id": "status",
+       "label": {
+        "en": "Status",
+        "zh-CN": "状态"
+       },
+       "kind": "choice",
+       "options": [
+        {
+         "value": "decided",
+         "label": {
+          "en": "Decided",
+          "zh-CN": "已确定"
+         }
+        },
+        {
+         "value": "open",
+         "label": {
+          "en": "Open",
+          "zh-CN": "待定"
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "acceptance",
+   "title": {
+    "en": "6. Acceptance tests",
+    "zh-CN": "6. 验收测试"
+   },
+   "fields": [
+    {
+     "id": "acceptance_tests",
+     "label": {
+      "en": "Acceptance tests",
+      "zh-CN": "验收测试"
+     },
+     "kind": "rows",
+     "tip": {
+      "en": "Requirements: the numbers of the requirement rows the test proves, comma separated (R1, R2).",
+      "zh-CN": "需求：该测试验证的需求行编号，用逗号分隔（R1, R2）。"
+     },
+     "max_rows": 100,
+     "columns": [
+      {
+       "id": "no",
+       "label": {
+        "en": "#",
+        "zh-CN": "编号"
+       },
+       "kind": "text"
+      },
+      {
+       "id": "test",
+       "label": {
+        "en": "Test",
+        "zh-CN": "测试"
+       },
+       "kind": "longtext"
+      },
+      {
+       "id": "pass",
+       "label": {
+        "en": "Pass criterion",
+        "zh-CN": "通过标准"
+       },
+       "kind": "longtext"
+      },
+      {
+       "id": "requirements",
+       "label": {
+        "en": "Requirements",
+        "zh-CN": "需求"
+       },
+       "kind": "text"
+      },
+      {
+       "id": "status",
+       "label": {
+        "en": "Status",
+        "zh-CN": "状态"
+       },
+       "kind": "choice",
+       "options": [
+        {
+         "value": "decided",
+         "label": {
+          "en": "Decided",
+          "zh-CN": "已确定"
+         }
+        },
+        {
+         "value": "open",
+         "label": {
+          "en": "Open",
+          "zh-CN": "待定"
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "questions",
+   "title": {
+    "en": "7. Open questions",
+    "zh-CN": "7. 待解决问题"
+   },
+   "fields": [
+    {
+     "id": "open_questions",
+     "label": {
+      "en": "Open questions",
+      "zh-CN": "待解决问题"
+     },
+     "kind": "rows",
+     "max_rows": 100,
+     "columns": [
+      {
+       "id": "no",
+       "label": {
+        "en": "#",
+        "zh-CN": "编号"
+       },
+       "kind": "text"
+      },
+      {
+       "id": "question",
+       "label": {
+        "en": "Question",
+        "zh-CN": "问题"
+       },
+       "kind": "longtext"
+      },
+      {
+       "id": "who",
+       "label": {
+        "en": "Who answers",
+        "zh-CN": "回答人"
+       },
+       "kind": "text"
+      },
+      {
+       "id": "state",
+       "label": {
+        "en": "State",
+        "zh-CN": "状态"
+       },
+       "kind": "choice",
+       "options": [
+        {
+         "value": "open",
+         "label": {
+          "en": "Open",
+          "zh-CN": "待解决"
+         }
+        },
+        {
+         "value": "answered",
+         "label": {
+          "en": "Answered",
+          "zh-CN": "已回答"
+         }
+        }
+       ]
+      },
+      {
+       "id": "answer",
+       "label": {
+        "en": "Answer",
+        "zh-CN": "答复"
+       },
+       "kind": "longtext"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "documents",
+   "title": {
+    "en": "8. Documents",
+    "zh-CN": "8. 文件"
+   },
+   "fields": [
+    {
+     "id": "documents",
+     "label": {
+      "en": "Documents",
+      "zh-CN": "文件"
+     },
+     "kind": "rows",
+     "max_rows": 100,
+     "columns": [
+      {
+       "id": "name",
+       "label": {
+        "en": "Document",
+        "zh-CN": "文件"
+       },
+       "kind": "text"
+      },
+      {
+       "id": "ref",
+       "label": {
+        "en": "Where",
+        "zh-CN": "位置"
+       },
+       "kind": "text"
+      }
+     ]
+    },
+    {
+     "id": "notes",
+     "label": {
+      "en": "Notes",
+      "zh-CN": "备注"
+     },
+     "kind": "longtext"
+    }
+   ]
+  }
+ ]
+}

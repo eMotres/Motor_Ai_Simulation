@@ -626,6 +626,7 @@
   "writeMessage": "Write a project message",
   "send": "Send",
   "noEmail": "Messages stay in this project; email delivery is not enabled.",
+  "threadMoved": "The conversation of this project has moved.",
   "invite": "Invite member",
   "email": "Account email",
   "seesPrices": "Sees prices",
@@ -1192,6 +1193,12 @@
     "server": "On the server now: {running} running, {queued} waiting"
   },
   "productionView": {
+    "link": "Link",
+    "linkLabel": "Link a production",
+    "linkTip": "Productions that are not catalog motors (boards, assemblies) and are not linked to a project yet. The project's members then see them here read-only, like a motor's production.",
+    "unlink": "Unlink",
+    "unlinkTip": "Remove this production from the project. The production itself is not changed.",
+    "unlinkConfirm": "Unlink {name} from this project?",
     "none": "No production for the motors of this project yet.",
     "tip": "Production of each motor linked to this project. Members read tests, visible documents and the discussions opened to them.",
     "revision": "Rev {rev}",

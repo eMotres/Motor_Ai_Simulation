@@ -48,6 +48,10 @@ MOVE retargets (``"<die>/<cfg>"`` -> ``"<target>/<cfg>"``):
   production, motor_tests, cad_models, cad_rebuild_queue: their per-configuration folders and the
                    ``die`` / ``config`` their JSON records name
   motor_revisions  (rename only, see above)
+  production_spec_config  (rename only) the ``spec_config`` of every production of the die that reads its
+                   specification from this configuration, the ``old`` / ``new`` of its history rows, plus one
+                   ``system`` row; a MOVE is refused in :func:`preflight` while one does (a spec configuration is
+                   always of the production's own die)
 
 COPY leaves the source alone and adds the copy: the file, its runs, its results and
 history rows; projects pick it up through ``development.autolink`` (a new variant of a
@@ -763,8 +767,9 @@ def step_production(ctx: Ctx) -> None:
 
 def step_production_spec_config(ctx: Ctx) -> None:
     """The productions of the die whose specification is read from this configuration (``spec_config`` in ``production.json``, any
-    production of the die - also the renamed configuration's own, already moved by :func:`step_production`) name the NEW name, with a
-    ``system`` history row in the same write.  A rename only: a move to another die is refused before any step
+    production of the die - also the renamed configuration's own, already moved by :func:`step_production`) name the NEW name, and so do
+    the ``old`` / ``new`` of their history rows, with a ``system`` history row in the same write and a ``spec_config.follow`` line in the
+    production's audit.  A rename only: a move to another die is refused before any step
     (:func:`preflight`, ``spec_config.move_refusal``); a copy changes nothing.  A record that cannot be read refuses (fail closed)."""
     if ctx.copy or not ctx.renaming:
         return
@@ -791,12 +796,16 @@ def step_production_spec_config(ctx: Ctx) -> None:
                 raise MoveBlocked(f"production record {f.parent.name}: {exc.detail}") from exc
             if not n:
                 continue
-            ctx.add("production", f, f"specification configuration -> '{ctx.new_cfg}'")
+            ctx.add("production_spec_config", f, f"specification configuration -> '{ctx.new_cfg}'")
             if ctx.dry_run:
                 continue
             ctx.backup(f, raw)
             json_store.atomic_write_json(f, doc, indent=2)
             ctx.undo.append(lambda p=f, b=raw: _restore_bytes(p, b))
+            stamp = datetime.now().isoformat(timespec="seconds")
+            ctx.after.append(lambda c=str(doc.get("config") or ""), st=stamp: PR.append_audit(ctx.die, c, {
+                "action": "spec_config.follow", "from": ctx.old_key, "to": ctx.new_key,
+                "actor": ctx.actor or "system", "time": st}))
 
 
 def step_motor_tests(ctx: Ctx) -> None:

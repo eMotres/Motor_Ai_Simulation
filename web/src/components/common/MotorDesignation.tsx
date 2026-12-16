@@ -14,6 +14,8 @@ interface SegmentInfo { value: string; source: string; [k: string]: unknown }
 export interface OtherName { computed_for: string; now: string; results: Array<{ duty: string; kind: string; computed_at?: string | null }> }
 /** For a customer or the factory the server sends no `checks` and no incomplete designation (`designation: null`). */
 export interface DesignationAnswer { designation: string | null; complete: boolean; unknown?: string[]; segments?: Record<string, SegmentInfo>;
+  /** built with round wire of the modelled copper area (owner 2026-12-15): the name shown, and what it was computed with */
+  built?: { designation: string; shape: string; diameter_mm: number; note: { en: string; zh: string } };
   checks?: Array<{ code: string; name: string; parameters?: string }>; other_names?: OtherName[] }
 
 export const fetchDesignation = async (die: string, config: string): Promise<DesignationAnswer | null> => {
@@ -100,17 +102,22 @@ export const DesignationDecoder: React.FC<{ segments: Record<string, SegmentInfo
 /** The name in monospace, "?" opens the decoder, "≠" marks results computed for another name (never a silent relabel).
  *  Pure on its answer, so it renders server-side in the tests with the real locale files. */
 export const DesignationName: React.FC<{ answer: DesignationAnswer; size?: number }> = ({ answer, size = 12 }) => {
-  const { t } = useTranslation('common');
+  const { t, i18n } = useTranslation('common');
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   if (!answer.designation || !answer.segments) return null;
+  const shown = answer.built?.designation ?? answer.designation;
+  const builtNote = answer.built ? (i18n.language?.startsWith('zh') ? answer.built.note.zh : answer.built.note.en) : null;
   const segments = answer.segments, checks = answer.checks ?? [], others = answer.other_names ?? [];
   const stop = (e: React.SyntheticEvent) => e.stopPropagation();
   const othersText = others.map((o) => otherNameText(t, o)).join('\n');
   return (
     <Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', ml: 1, verticalAlign: 'middle' }} onClick={stop} data-testid="motor-designation">
-      <Typography component="span" sx={{ fontFamily: 'monospace', fontSize: size, fontWeight: 700, color: answer.complete ? 'var(--text-1)' : 'var(--text-3)' }}>
-        {answer.designation}
-      </Typography>
+      <Tooltip title={builtNote ?? ''}>
+        <Typography component="span" data-testid={answer.built ? 'designation-built' : undefined}
+          sx={{ fontFamily: 'monospace', fontSize: size, fontWeight: 700, color: answer.complete ? 'var(--text-1)' : 'var(--text-3)' }}>
+          {shown}
+        </Typography>
+      </Tooltip>
       <Tooltip title={t('designation.decode')}>
         <IconButton size="small" aria-label={t('designation.decode')} onClick={(e) => setAnchor(e.currentTarget)} sx={{ p: 0.25, color: 'var(--text-3)' }}>
           <HelpOutlineIcon sx={{ fontSize: size + 2 }} />

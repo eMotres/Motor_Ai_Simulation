@@ -37,8 +37,10 @@ export interface TreeDuty {
   current_arms?: number | null; rpm?: number | null; gamma_deg?: number | null;
   torque_nm?: number | null; power_kw?: number | null;
   star_delta?: string | null;
-  result?: { efficiency_pct?: number | null; v_ll_peak_v?: number | null;
+  result?: { efficiency_pct?: number | null; v_ll_peak_v?: number | null; end3d_k?: number | null;
              build_sig?: string | null; shaft_conv?: number | null } | null;
+  /** the line peak a reader is shown, 3-D corrected once (server voltage_3d; lib/linePeak3d.shownLinePeak) */
+  v_ll_peak?: { v?: number | null; basis?: string | null; k?: number | null } | null;
   /** Lead / phase-board loss as its own term and the efficiency AT THE TERMINALS (fractions); only when the configuration
    *  states a `terminals:` block. The duty's own `result.efficiency_pct` is never replaced by it. */
   terminal_loss?: { P_leads_board_W?: number | null; efficiency_at_terminals?: number | null; shaft_conv?: number } | null;

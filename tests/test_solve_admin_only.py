@@ -314,6 +314,7 @@ DATA_MODULES = frozenset({
     "die_archive",                      # archive a workspace / published die: a sidecar list, nothing on disk moves - computes nothing
     "regions_sync",                     # the signed peer channel of the catalog mirror (extracts, foreign submit / result)
     "optimization_runs",                # stored optimisation runs of a motor: list / open / import a file, solves nothing
+    "site_public",                      # the flagged motors for emotres.com (public, read-only) and the admin flag - computes nothing
     "gears_store",                      # saved gearbox records (list / save / open / delete / restore) - computes nothing
     "config_archive",                   # archive / restore one configuration: a sidecar history + audit row, admin only - computes nothing
     "owner_queue",                      # the owner's question queue: agent items in, owner answers out, only records - computes nothing

@@ -248,6 +248,8 @@ gets 422 and applies nothing.  `production/bom_xlsx.py` holds the parser and the
 
 ### Tooling / fixtures order list (owner 2026-10-19)
 
+**Cost rows (2026-12-16).** On the motor list `costs.json` `unit_price` is the price of the line PER MOTOR (piece price x `qty_per_motor`), not the price of one piece.  `PUT .../costs` rows may send `piece_price` instead; it is converted with the part's quantity per motor (`costs_write.resolve_piece_prices`), and a row whose `unit_price` and `piece_price` disagree, a per-order line or a part outside the list is refused (422).  `PUT .../bom` keeps the PIECE price of a priced motor-list part whose quantity per motor changes and rescales its stored per-motor price (`costs_write.rescale_for_qty`); its answer `rescaled` lists those lines and the audit has a `costs_rescale` entry.
+
 A production has a second, separate order list next to the motor BOM: the TOOLING / FIXTURES the factory or our own shop needs to make the
 motor (e.g. the coil press).  Same rows, columns, prices, currencies and procurement statuses as the motor BOM, same cost-access rule (prices
 never reach the factory roles).  `?list=tooling` on `GET/PUT .../bom`, `GET/PUT .../costs`, `GET .../procurement` and `POST .../parts`

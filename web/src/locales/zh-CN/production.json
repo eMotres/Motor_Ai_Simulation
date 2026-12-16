@@ -11,6 +11,7 @@
   "cancel": "取消",
   "save": "保存",
   "saved": "已保存",
+  "savedRescaled": "已保存。{count} 行的每台价格已随新的每台数量调整（单件价格保持不变）。",
   "edit": "编辑",
   "remove": "移除",
   "add": "添加",

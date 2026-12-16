@@ -681,6 +681,8 @@ def _with_spec(out: dict, production: dict, die: str, config: str) -> dict:
 
 @router.put("/{die}/{config}/bom")
 async def save_bom(request: Request, die: str, config: str):
+    """The list's rows.  Motor list: a priced part whose quantity per motor changes keeps its PIECE price and its stored per-motor price follows
+    (``costs_write.rescale_for_qty``, owner 2026-12-16); the answer's ``rescaled`` lists those lines so the page can say the line price changed."""
     user, _production = require_editor_with_full_view(request, die, config)
     list_name = _list_name(request)
     body = await _json_or_form(request)
@@ -688,10 +690,15 @@ async def save_bom(request: Request, die: str, config: str):
     parts = store.load_file(die, config, "parts.json").get("parts", [])
     part_ids = {p.get("id") for p in parts if isinstance(p, dict)}
     cleaned = models.normalize_bom_rows(rows, part_ids)
+    before = (store.load_file(die, config, _bom_file(list_name)) or {}).get("rows", [])
     store.save_file(die, config, _bom_file(list_name), {"rows": cleaned})
+    rescaled = [] if list_name else costs_write.rescale_for_qty(die, config, before, cleaned)
     _touch(die, config)
     _audit(_email(user), die, config, "update", "bom", "bom" + (":" + list_name if list_name else ""), {"rows": cleaned})
-    return {}
+    if rescaled:
+        _audit(_email(user), die, config, "update", "costs_rescale", "costs", {"why": "quantity per motor changed; the piece price is kept",
+                                                                               "changes": rescaled})
+    return {"rescaled": rescaled}
 
 
 @router.get("/{die}/{config}/bom.xlsx")
@@ -876,6 +883,9 @@ def get_costs(request: Request, die: str, config: str):
 
 @router.put("/{die}/{config}/costs")
 async def save_costs(request: Request, die: str, config: str):
+    """Motor list: ``unit_price`` is the price of the line PER MOTOR (piece price x qty_per_motor), not the price of one piece; tooling list: the price of one
+    piece.  A row may send ``piece_price`` instead: it is converted with the part's quantity per motor (``costs_write.resolve_piece_prices``); a row whose
+    ``unit_price`` and ``piece_price`` disagree, a per-order line and a part outside the list are refused (422)."""
     user, production = require_member_with_full_view(request, die, config)
     from motor_ai_sim.production import access
     if not access.can_edit_costs(user, production):
@@ -884,8 +894,11 @@ async def save_costs(request: Request, die: str, config: str):
     list_name = _list_name(request)
     body = await _json_or_form(request)
     try:
+        if isinstance(body, dict) and isinstance(body.get("rows"), list) and any(isinstance(r, dict) and r.get("piece_price") is not None for r in body["rows"]):
+            bom_now = (store.load_file(die, config, _bom_file(list_name)) or {}).get("rows", [])
+            body = {**body, "rows": costs_write.resolve_piece_prices(body["rows"], bom_now, bool(list_name))}
         costs = models.normalize_costs(body)
-    except ValueError as exc:                    # an unknown currency is refused loudly, never stored or summed
+    except ValueError as exc:                    # an unknown currency or a piece price that cannot be converted is refused loudly, never stored or summed
         raise HTTPException(status_code=422, detail=str(exc))
     for extra in costs["extras"]:
         extra["name"] = models.ensure_translated(extra["name"])

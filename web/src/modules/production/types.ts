@@ -632,7 +632,8 @@ export interface OrderLine { part_id: string; position: number; name: { en: stri
   qty_computed: number; qty: number; qty_edited: boolean; received: number; production: { die: string; config: string };
   price?: { unit_price: number; currency: string; source: string; doc_id: string | null; by?: string; at?: string; history?: PriceChange[];
     /** a supplier quote (owner 2026-12-16): its break and date; "replaced" = what the line had before, shown until dismissed; "part_changed" = quoted before the part changed */
-    offer_id?: string; qty_break?: number; quoted_at?: string; replaced?: { unit_price: number | null; currency: string | null; source: string; at?: string } | null; part_changed?: boolean } | null }
+    offer_id?: string; qty_break?: number; quoted_at?: string; replaced?: { unit_price: number | null; currency: string | null; source: string; at?: string } | null; part_changed?: boolean;
+    /** our quantity edit moved the line to another break of his submitted quote: waiting for his submit */ break_moved?: boolean } | null }
 /** One recorded change of an order price (who, when, old -> new, where from, why). */
 export interface PriceChange { at: string; by: string; old: { unit_price: number | null; currency: string | null } | null; new: { unit_price: number; currency: string }; source: string; reason: string }
 /** The answer of *Apply prices to the BOM* (a dry run lists the same, nothing written). */
@@ -645,7 +646,9 @@ export interface NestingState { key?: string | null; status: 'queued' | 'running
   blocked: Array<{ part_id: string; name: string; code: string; message: string }>; failed: Array<{ key: string; code: string; message: string; material?: string | null; thickness_mm?: number | null }>; error: { code: string; message: string } | null }
 export interface NestingSettings { default_width_mm: number; sheet_width_mm: Record<string, number>; gap_mm: number; mirror: boolean }
 export interface OrderDetail extends Omit<OrderSummary, 'lines' | 'pieces' | 'categories' | 'files' | 'has_package'> {
-  lines: OrderLine[]; notes: string; supplier_note?: string; attachments: OrderAttachment[]; history: Array<{ status: string; at: string; by: string; reason?: string }>;
+  lines: OrderLine[]; notes: string; supplier_note?: string; attachments: OrderAttachment[];
+  /** the supplier's last submit of prices (owner 2026-12-16), and whether its mail reached our side */
+  supplier_submit?: { at: string; by: string; changes: number; mail: string | null }; history: Array<{ status: string; at: string; by: string; reason?: string }>;
   payment_reference?: string; payment_proof?: string | null; cancelled_at?: string; totals?: Record<string, number>;
   nesting?: NestingState | null; nesting_settings?: NestingSettings }
 
@@ -680,16 +683,19 @@ export interface QuotePart { id: string; name: Bilingual | string; number?: stri
   finish?: Bilingual | string | null; qty_per_motor: number | null; order_total: number | null }
 export interface MyQuotes { currencies: string[]; order_quantity: number; parts: Array<QuotePart & { offer: MyQuote | null; state: QuoteState; from_order?: boolean }> }
 /** A placed order of the supplier's own company as he reads it (owner 2026-12-16): every line with his quote state, no price of ours. */
-export interface SupplierOrderLine { part_id: string; position: number; name: Bilingual; material: Bilingual; spec: Bilingual; coating: Bilingual; revision: string; qty: number; state: QuoteState }
+export interface SupplierOrderLine { part_id: string; position: number; name: Bilingual; material: Bilingual; spec: Bilingual; coating: Bilingual; revision: string; qty: number; state: QuoteState;
+  /** HIS numbers only (owner 2026-12-16): his price now for this line, why there is none, what he submitted last, and whether it waits for his submit */
+  price_now?: { unit_price: number; currency: string; qty_break: number } | null; no_price?: 'no_quote' | 'expired' | 'below_break' | 'currency' | null;
+  submitted?: { unit_price: number; currency: string; qty_break: number } | null; pending?: boolean }
 export interface SupplierOrder { id: string; number: string; status: 'ordered' | 'paid'; placed_on?: string | null; motors?: number; supplier_note: string;
-  lines: SupplierOrderLine[]; unpriced: number }
+  lines: SupplierOrderLine[]; unpriced: number; pending?: number; submitted_at?: string | null }
 export interface OurQuote extends MyQuote { supplier: string; created_by?: string; updated_by?: string }
 export interface OurQuotes { prices: boolean; parts: Array<{ part_id: string; name: Bilingual | string; state: QuoteState; offers?: OurQuote[]; count?: number }>;
   log?: Array<{ at: string; by: string; action: string; offer_id: string; part_id: string }> }
 export interface MyPartsProduction { die: string; config: string; title: Bilingual; order_quantity: number; current_revision: string;
   nda: { ok: boolean; message?: string | null };
   parts?: Array<QuotePart & { files: Array<{ file_id: string; name: string; kind?: string }>; state: QuoteState }>;
-  orders?: Array<{ id: string; number: string; status: string; placed_on?: string | null; unpriced: number; lines: number }> }
+  orders?: Array<{ id: string; number: string; status: string; placed_on?: string | null; unpriced: number; pending?: number; submitted_at?: string | null; lines: number }> }
 
 /** One order line on its own (owner 2026-12-15): what was ordered and the part's CURRENT drawing and STEP (one per kind). */
 export interface OrderLineFiles {

@@ -78,7 +78,6 @@ async def make_order(request: Request, die: str, config: str):
     R._audit(R._email(user), die, config, "create", "order", created["id"],
              {"number": created["number"], "motors": created["motors"], "supplier": created["supplier"], "po": created["po"],
               "lines": [{"part_id": ln["part_id"], "qty": ln["qty"], "spares": ln["spares"], "edited": ln["qty_edited"]} for ln in created["lines"]]})
-    _sync_quotes(user, die, config, production, created["id"])                       # a quote that exists before the order fills its prices at once
     R._touch(die, config)
     await run_in_threadpool(NS.schedule, die, config, created["id"])                  # laser parts: the nesting is made in the background
     return {"order": created, **O.summary(created)}
@@ -305,18 +304,7 @@ async def edit_order(request: Request, die: str, config: str, order_id: str):
                                                                        "number": updated.get("number"), "status": updated["status"]})
     if {"items", "motors"} & set(body or {}):
         await run_in_threadpool(NS.schedule, die, config, order_id)                   # the quantities changed: nest again (the cache answers an unchanged set)
-    if {"items", "motors", "supplier_id"} & set(body or {}):
-        _sync_quotes(user, die, config, production, order_id)                         # another supplier or another quantity: another quote / break
-        updated = O.get_order(die, config, order_id) or updated
     return F.public(die, config, updated, access.can_see_order_prices(user, production))
-
-
-def _sync_quotes(user: dict, die: str, config: str, production: dict, order_id: str) -> list:
-    """The supplier's quotes into this order's prices (production/order_quotes.py), each change audited."""
-    changes = OQ.sync(die, config, production, order_id=order_id, actor="supplier quote")
-    for c in changes:
-        R._audit(R._email(user), die, config, "update", "order_price", c["part_id"], {"order_id": order_id, "old": c["old"], "new": c["new"], "source": "quote"})
-    return changes
 
 
 @router.delete("/{die}/{config}/orders/{order_id}")

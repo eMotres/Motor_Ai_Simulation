@@ -189,6 +189,13 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
         <BackToListButton testId="orders-all" label={t('orders.all')} onClick={leave} />
         <Typography sx={{ fontSize: 15, fontWeight: 800 }}>{order.number}</Typography>
         <Chip size="small" color={STATUS_COLOR[order.status]} label={t(`orders.status.${order.status}`)} data-testid="order-status" />
+        {order.supplier_submit && (
+          <Tooltip title={t('orders.supplierSubmitTip', { by: order.supplier_submit.by, count: order.supplier_submit.changes })}>
+            <Chip size="small" color={order.supplier_submit.mail === 'sent' ? 'info' : 'warning'} variant="outlined" data-testid="order-supplier-submit"
+              label={order.supplier_submit.mail === 'sent' ? t('orders.supplierSubmit', { at: order.supplier_submit.at.slice(0, 16).replace('T', ' ') })
+                : t('orders.supplierSubmitNoMail', { at: order.supplier_submit.at.slice(0, 16).replace('T', ' ') })} />
+          </Tooltip>
+        )}
         <Typography sx={{ fontSize: 13 }}>{order.supplier.name || t('orders.supplierNone')}</Typography>
         {order.po && <Typography sx={{ fontSize: 12, color: 'var(--text-3)' }}>PO {order.po.number}</Typography>}
         <Box sx={{ flex: 1 }} />
@@ -274,6 +281,11 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
                     {l.price?.source === 'quote' && (
                       <Tooltip title={t('orders.quotePriceTip', { qty: l.price.qty_break ?? '', date: (l.price.quoted_at ?? '').slice(0, 10) })}>
                         <Chip size="small" variant="outlined" color="info" label={t('orders.quotePrice', { date: (l.price.quoted_at ?? '').slice(0, 10) })} sx={{ height: 20, fontSize: 10.5, alignSelf: 'center' }} data-testid="order-price-quote" />
+                      </Tooltip>
+                    )}
+                    {l.price?.break_moved && (
+                      <Tooltip title={t('orders.breakMovedTip')}>
+                        <Chip size="small" color="warning" variant="outlined" label={t('orders.breakMoved')} sx={{ height: 20, fontSize: 10.5, alignSelf: 'center' }} data-testid="order-price-break-moved" />
                       </Tooltip>
                     )}
                     {l.price?.part_changed && (

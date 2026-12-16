@@ -186,28 +186,31 @@ member row).
 - **An assembly line.** An assembly ordered from the supplier is quotable by him like any other line of his order (it was counted as
   unpriced but had no Enter price), and our quote view lists an assembly once a supplier has quoted it.
 
-## The supplier's quote is the order price (2026-12-16)
+## The supplier submits his prices for an order (2026-12-16)
 
-Owner, answers of the same day: an empty line of an order at any status takes the supplier's price at once (Q1 a); a line with a price
-(typed, from an invoice, from an earlier quote) is replaced at once and the old one stays in the history (Q2 b); our side gets an e-mail
-when a supplier enters or changes a price (Q3 b); a quote given before the part changed is marked and its price applies (Q4 a). Code:
-`production/order_quotes.py`.
+Owner, final answer of the same day (it replaced "at once" and "a mail per change"): «изменения вступают в силу когда ордер resubmit и тогда
+письмо», and the supplier presses it. An empty line takes his price at any status (Q1); a quote given before the part changed is marked and
+its price applies (Q4). Code: `production/order_quotes.py`.
 
-- **Which quote.** For an order line, the quote of the order's supplier company: `company:<id>`, or a quote of a member whose supplier
-  company it is. If there are several, the newest wins. Its break for the line's total quantity, and its currency. An expired quote, or a
-  quantity below the first break, gives no price.
-- **When.** When the supplier saves a new or changed quote of a part, the lines of THAT part in his company's live orders take it at once,
-  replacing any price (other lines of his orders follow the rule below).
-  When an order is created or edited (supplier, quantity, lines), the existing quotes fill it. From an order event, a price we typed or took
-  from an invoice AFTER the quote stays: only a newer quote of the supplier replaces it.
-- **Record.** `order_prices.json` with `source: "quote"`, `offer_id`, `qty_break` and `quoted_at`. Every change is a history row (old with
-  its source -> new) and an `order_price` audit row. `replaced` keeps what the line had before the supplier's prices took over, shown as
-  "was X (invoice)" until a holder of the price right dismisses it. `costs.json` is never written here: that stays "Apply prices to the BOM".
-- **Mail.** One mail per supplier and production for his entries within `MAIL_WINDOW_S` (180 s) of the first. It lists every quote and every
-  order price it replaced (old -> new, the replaced source). It goes to the global admins, the production's owners and every other
-  non-factory member who holds the price right; never a factory member, never an agent account. A mail the server refuses goes back into
-  the queue and is tried again every 2 minutes, at most 5 times; then one `give_up` audit row says so. A background loop in each API process sends the due batches; the batch
-  is taken out under the file lock, so two processes never send it twice.
+- **His quotes are a draft.** Saving or changing a quote writes nothing into an order and sends nothing. On each of his orders (Quotes tab,
+  My orders) he sees, per line, his price now (break for the line's total quantity, his currency), or why there is none (no quote, expired,
+  below the first break), what he submitted last, and "not submitted" where they differ. The order counts "N prices not submitted".
+- **Submit prices / Submit again** (`POST …/offers/orders/{order_id}/submit`, in `SCOPED_ROUTES`; only an ordered or paid order of his
+  company). He is shown what goes in and what has no price, then his current price of every line goes into that ONE order:
+  - a history row (old with its source -> new) and an `order_price` audit row per change, plus a `supplier_prices` submit audit row;
+  - "was X (source)" kept where a typed, invoice or earlier price was replaced, until a holder of the price right dismisses it;
+  - ONE mail to our side, sent in the same step, listing every line old -> new, the lines that kept our price, and the lines without a
+    price. Recipients: the global non-agent admins, the production's owners and the other non-factory holders of the price right; never a
+    factory member, never an agent. A refused mail does not undo the submit: the order shows "Supplier prices submitted … - the e-mail did
+    not go out".
+- **Re-submit rule.** A line whose price we typed (or took from an invoice) at or after his last submit keeps ours, unless his quote for
+  that part changed since that submit. "Changed" is compared by the quote's values (breaks, currency, lead time, MOQ, tooling, validity,
+  note), never by its time alone.
+- **Our side.** Only submitted prices are in the order; his draft edits never are. An order event of ours (created, edited) pulls no quote.
+  A quantity edit that moves a submitted line to another break of the submitted quote is shown as "Quantity changed: waiting for his
+  submit"; the price stays. `costs.json` is never written here: that stays "Apply prices to the BOM".
+- **Stored.** `order_prices.json` (`source: "quote"`, `offer_id`, `qty_break`, `quoted_at`, the submitted `breaks`); `quote_submits.json`
+  per order (when, who, every submitted line with the quote's fingerprint, the number of changes, the mail result).
 - **Part changed after the quote.** A document of the part uploaded, a revision line naming it, or an edit of its name or drawing fields
   after the quote date marks the order line and our quote view. The price still applies.
 - **Orders list.** The order's total per currency and the count of priced lines, for who sees order prices (`can_see_order_prices`, the

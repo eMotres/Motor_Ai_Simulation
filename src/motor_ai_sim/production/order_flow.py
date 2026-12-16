@@ -510,6 +510,15 @@ def public(die: str, config: str, order: dict, with_prices: bool) -> dict:
             totals[p["currency"]] = round(totals.get(p["currency"], 0.0) + p["unit_price"] * ln["qty"], 2)
             if p.get("source") == "quote" and changed.get(ln["part_id"], "") > str(p.get("quoted_at") or "~"):
                 p = {**p, "part_changed": True}                 # quoted before the part changed (owner 2026-12-16, Q4): marked, the price applies
+            if p.get("source") == "quote":
+                from motor_ai_sim.production import order_quotes
+                if order_quotes.break_moved(p, ln["qty"]):
+                    p = {**p, "break_moved": True}              # our quantity edit moved the line to another break: waiting for his submit
+                p = {k: v for k, v in p.items() if k != "breaks"}
         lines.append({**ln, "price": p})
     out["lines"], out["totals"] = lines, totals
+    from motor_ai_sim.production import order_quotes
+    sub = order_quotes.last_submit(die, config, order["id"])
+    if sub:                                                     # the supplier's last submit of prices, and whether its mail reached us
+        out["supplier_submit"] = {"at": sub.get("at"), "by": sub.get("by"), "changes": sub.get("changes"), "mail": (sub.get("mail") or {}).get("result")}
     return out

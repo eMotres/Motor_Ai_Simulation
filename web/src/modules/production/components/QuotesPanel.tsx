@@ -15,7 +15,7 @@ import { useTranslation } from 'react-i18next';
 import HelpTip from '../../../components/common/HelpTip';
 import { downloadUrl, productionApi, quoteFilePath } from '../api';
 import type { Bilingual, BomRow, MyQuotes, OurQuotes, QuoteState, QuoteValues, SupplierOrder } from '../types';
-import { unpricedTotal, waitingFirst } from '../supplierOrders';
+import { submitLabel, unpricedTotal, waitingFirst, waitingOf } from '../supplierOrders';
 import { useContentLang } from './BilingualText';
 
 const CELL = { py: 0.5, px: 1, fontSize: 12.5, borderBottom: '1px solid var(--line-soft)', verticalAlign: 'top' } as const;
@@ -97,8 +97,25 @@ const SupplierOrders: React.FC<{ die: string; config: string; orders: SupplierOr
   const { t } = useTranslation('production');
   const lang = useContentLang();
   const [open, setOpen] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [msg, setMsg] = useState<{ id: string; ok: boolean; text: string } | null>(null);
   const parts = new Map(data.parts.map((p) => [p.id, p]));
   const waiting = unpricedTotal(orders);
+  const money = (p?: { unit_price: number; currency: string } | null) => (p ? `${p.unit_price} ${p.currency}` : '');
+  /** "Submit prices": he is shown what goes in and what has no price, then his prices go into the order at once (owner 2026-12-16) */
+  const submit = (o: SupplierOrder) => {
+    const priced = o.lines.filter((ln) => ln.price_now);
+    const none = o.lines.filter((ln) => !ln.price_now);
+    const text = [t('quotes.orders.submitConfirm', { number: o.number, count: priced.length }),
+      ...priced.map((ln) => `${bi(ln.name, lang)}: ${money(ln.price_now)}`),
+      ...(none.length ? ['', t('quotes.orders.submitWithout'), ...none.map((ln) => `${bi(ln.name, lang)}: ${t(`quotes.orders.noPrice.${ln.no_price ?? 'no_quote'}`)}`)] : [])].join('\n');
+    if (typeof window !== 'undefined' && !window.confirm(text)) return;
+    setBusy(o.id); setMsg(null);
+    productionApi.submitMyPrices(die, config, o.id)
+      .then((r) => { setMsg({ id: o.id, ok: true, text: t('quotes.orders.submitted', { count: r.changed.length }) }); onDone(); })
+      .catch((e) => setMsg({ id: o.id, ok: false, text: e instanceof Error ? e.message : String(e) }))
+      .finally(() => setBusy(null));
+  };
   return (
     <Box sx={{ mb: 2 }} data-testid="supplier-orders">
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, mb: 1 }}>
@@ -108,7 +125,7 @@ const SupplierOrders: React.FC<{ die: string; config: string; orders: SupplierOr
       </Box>
       {waitingFirst(orders).map((o) => (
         <Box key={o.id} data-testid={`supplier-order-${o.id}`} sx={{ mb: 1.25, p: 1, borderRadius: 1.5, bgcolor: 'var(--panel)',
-          border: o.unpriced > 0 ? '2px solid #d97706' : '1px solid var(--line-soft)' }}>
+          border: waitingOf(o) > 0 ? '2px solid #d97706' : '1px solid var(--line-soft)' }}>
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 0.5, flexWrap: 'wrap' }}>
             <Typography sx={{ fontSize: 13.5, fontWeight: 800, color: 'var(--text-0)' }}>{t('quotes.orders.order', { number: o.number })}</Typography>
             {o.placed_on && <Typography sx={{ fontSize: 12.5, color: 'var(--text-2)' }}>{o.placed_on}</Typography>}
@@ -116,8 +133,17 @@ const SupplierOrders: React.FC<{ die: string; config: string; orders: SupplierOr
             {o.unpriced > 0
               ? <Chip size="small" color="warning" label={t('quotes.orders.unpriced', { count: o.unpriced })} sx={{ height: 18, fontSize: 10.5, fontWeight: 700 }} />
               : <Chip size="small" color="success" label={t('quotes.orders.allPriced')} sx={{ height: 18, fontSize: 10.5, fontWeight: 700 }} />}
+            {(o.pending ?? 0) > 0 && <Chip size="small" color="warning" variant="outlined" label={t('quotes.orders.pending', { count: o.pending })} sx={{ height: 18, fontSize: 10.5, fontWeight: 700 }} data-testid={`supplier-order-pending-${o.id}`} />}
+            {o.submitted_at && <Typography sx={{ fontSize: 12, color: 'var(--text-2)' }}>{t('quotes.orders.lastSubmit', { at: o.submitted_at.slice(0, 16).replace('T', ' ') })}</Typography>}
             {o.supplier_note && <Tooltip title={o.supplier_note}><Chip size="small" variant="outlined" label={t('quotes.orders.note')} sx={{ height: 18, fontSize: 10.5 }} /></Tooltip>}
+            <Box sx={{ flex: 1 }} />
+            <Tooltip title={t('quotes.orders.submitTip')}><span>
+              <Button size="small" variant="contained" sx={{ textTransform: 'none' }} data-testid={`supplier-order-submit-${o.id}`}
+                disabled={busy !== null || !o.lines.some((ln) => ln.price_now) || (!!o.submitted_at && !(o.pending ?? 0))}
+                onClick={() => submit(o)}>{t(`quotes.orders.${submitLabel(o)}`)}</Button>
+            </span></Tooltip>
           </Box>
+          {msg?.id === o.id && <Typography sx={{ fontSize: 12, mb: 0.5, color: msg.ok ? '#16a34a' : '#f87171' }}>{msg.text}</Typography>}
           <Box component="table" sx={{ width: '100%', borderCollapse: 'collapse' }}>
             <tbody>
               {o.lines.map((ln) => {
@@ -129,8 +155,16 @@ const SupplierOrders: React.FC<{ die: string; config: string; orders: SupplierOr
                       <Box component="td" sx={{ ...CELL, width: 34, color: 'var(--text-2)' }}>{String(ln.position).padStart(2, '0')}</Box>
                       <Box component="td" sx={{ ...CELL, fontWeight: 700, color: 'var(--text-0)' }}>{bi(ln.name, lang)}</Box>
                       <Box component="td" sx={{ ...CELL, whiteSpace: 'nowrap' }}>{t('quotes.orders.qty', { qty: ln.qty })}</Box>
-                      <Box component="td" sx={CELL}>{part?.offer ? breaksText(part.offer) : ''}</Box>
-                      <Box component="td" sx={CELL}><StateChip state={ln.state} /></Box>
+                      <Box component="td" sx={{ ...CELL, whiteSpace: 'nowrap' }}>
+                        {ln.price_now ? money(ln.price_now) : (ln.state === 'quoted' && ln.no_price ? t(`quotes.orders.noPrice.${ln.no_price}`) : '')}
+                      </Box>
+                      <Box component="td" sx={CELL}>
+                        {ln.pending
+                          ? <Tooltip title={ln.submitted ? t('quotes.orders.lineChangedTip', { price: money(ln.submitted) }) : t('quotes.orders.lineNewTip')}>
+                              <Chip size="small" color="warning" variant="outlined" label={t('quotes.orders.notSubmitted')} sx={{ height: 18, fontSize: 10.5 }} /></Tooltip>
+                          : ln.submitted ? <Chip size="small" color="success" variant="outlined" label={t('quotes.orders.lineSubmitted')} sx={{ height: 18, fontSize: 10.5 }} />
+                            : <StateChip state={ln.state} />}
+                      </Box>
                       <Box component="td" sx={{ ...CELL, textAlign: 'right' }}>
                         {part && <Button size="small" variant={ln.state === 'quoted' ? 'text' : 'contained'} sx={{ textTransform: 'none' }} data-testid={`supplier-order-price-${o.id}-${ln.part_id}`}
                           onClick={() => setOpen(open === key ? null : key)}>{part.offer ? t('quotes.edit') : t('quotes.enter')}</Button>}

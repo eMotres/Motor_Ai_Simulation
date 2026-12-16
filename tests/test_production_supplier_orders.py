@@ -116,7 +116,8 @@ def test_he_quotes_every_line_of_his_order_and_nothing_else_opens(env):
 def test_my_parts_lights_up_an_order_without_his_prices(env):
     client, h, _a, _b = env
     mp = client.get("/api/production/my-parts", headers=h[SUP]).json()["productions"][0]
-    assert mp["orders"] == [{"id": "or_1", "number": "PO-2026-001", "status": "ordered", "placed_on": "2026-12-16", "unpriced": 2, "lines": 2}]
+    assert mp["orders"] == [{"id": "or_1", "number": "PO-2026-001", "status": "ordered", "placed_on": "2026-12-16", "unpriced": 2, "pending": 0,
+                             "submitted_at": None, "lines": 2}]
     client.put(P + "/offers/mine/pt_cnc1", headers=h[SUP], json={**Q, "valid_until": "2001-01-01"})     # an expired quote is no price
     client.put(P + "/offers/mine/pt_mag", headers=h[SUP], json=Q)
     assert client.get("/api/production/my-parts", headers=h[SUP]).json()["productions"][0]["orders"][0]["unpriced"] == 1

@@ -232,7 +232,7 @@ async def import_my_quotation(request: Request, die: str, config: str, order_id:
     if uploaded is None or isinstance(uploaded, str):
         raise HTTPException(status_code=400, detail="No file uploaded")
     try:
-        QI._check_caps(die, config, order_id, _dt.datetime.now().timestamp())
+        QI._check_caps(die, config, order_id, _dt.datetime.now().timestamp(), QI._who(order, _email(user)))
     except QI.ImportError_ as exc:
         raise HTTPException(status_code=exc.status, detail={"code": exc.code, "message": str(exc)})
     file_id = await _store_upload(user, die, config, uploaded)

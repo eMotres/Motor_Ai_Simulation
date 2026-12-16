@@ -9,8 +9,10 @@
   a line it could not read keeps its text and no values.
 * Nothing is saved before his click.  "Save to my prices" writes the lines he ticked into HIS quotes (a draft: nothing goes into the order);
   "Save and submit" then runs the submit of that order (one mail to our side).
-* The reads spend the server's key on a supplier's click: :data:`MAX_READS_PER_ORDER_PER_DAY` and :data:`MAX_READS_PER_PRODUCTION_PER_DAY`
-  cap them (every stored read counts, failed ones too)."""
+* The reads spend the server's key on a supplier's click: :data:`MAX_READS_PER_ORDER_PER_DAY`, :data:`MAX_READS_PER_SUPPLIER_PER_DAY` (his
+  company, so one supplier cannot use up the others' reads) and :data:`MAX_READS_PER_PRODUCTION_PER_DAY` cap them (every stored read
+  counts, failed ones too).
+* An xlsx from a supplier is parsed with no document type allowed (``invoice._xml``)."""
 from __future__ import annotations
 
 import hashlib
@@ -23,6 +25,8 @@ from motor_ai_sim.production import invoice as INV, models, offers, store
 
 IMPORTS_FILE = "quote_imports.json"
 MAX_READS_PER_ORDER_PER_DAY = 5
+#: one supplier company's reads per day: one supplier cannot use up the production's reads for the others
+MAX_READS_PER_SUPPLIER_PER_DAY = 10
 MAX_READS_PER_PRODUCTION_PER_DAY = 20
 FLAGS = ("review", "ambiguous", "unreadable")
 
@@ -132,10 +136,17 @@ def latest_for(die: str, config: str, order_id: str, supplier: str) -> Optional[
     return mine[-1] if mine else None
 
 
-def _check_caps(die: str, config: str, order_id: str, now: float) -> None:
+def _who(order: dict, supplier: str) -> str:
+    """The cap key of a reader: the order's supplier company (all its members together), else his address."""
+    return "company:%s" % (order.get("supplier") or {}).get("id") if (order.get("supplier") or {}).get("id") else "email:%s" % supplier
+
+
+def _check_caps(die: str, config: str, order_id: str, now: float, who: str = "") -> None:
     day = [x for x in imports_of(die, config) if float(x.get("t") or 0) > now - 86400]
     if len([x for x in day if x.get("order_id") == order_id]) >= MAX_READS_PER_ORDER_PER_DAY:
         raise ImportError_("too_many_reads", "This order's quotation was read %d times today; try again tomorrow." % MAX_READS_PER_ORDER_PER_DAY, 429)
+    if who and len([x for x in day if x.get("who") == who]) >= MAX_READS_PER_SUPPLIER_PER_DAY:
+        raise ImportError_("too_many_reads", "Your company's quotation files were read %d times today; try again tomorrow." % MAX_READS_PER_SUPPLIER_PER_DAY, 429)
     if len(day) >= MAX_READS_PER_PRODUCTION_PER_DAY:
         raise ImportError_("too_many_reads", "Too many quotation files were read in this production today; try again tomorrow.", 429)
 
@@ -144,12 +155,13 @@ def read(die: str, config: str, order: dict, supplier: str, file_id: str, name: 
          http_post: Optional[Callable[[dict, float], dict]] = None, now: Optional[float] = None) -> Dict[str, Any]:
     """Read one quotation file for one order and store the proposal (also a failed read, so the cap counts it).  Returns the record."""
     t = time.time() if now is None else now
-    _check_caps(die, config, order["id"], t)
-    rec: Dict[str, Any] = {"id": "qi_" + secrets.token_hex(6), "order_id": order["id"], "supplier": supplier, "file_id": file_id,
+    who = _who(order, supplier)
+    _check_caps(die, config, order["id"], t, who)
+    rec: Dict[str, Any] = {"id": "qi_" + secrets.token_hex(6), "order_id": order["id"], "supplier": supplier, "who": who, "file_id": file_id,
                            "name": str(name or "quotation")[:180], "sha256": hashlib.sha256(data).hexdigest(), "at": models._now(), "t": t,
                            "status": "ready", "lines": [], "unmatched": [], "accepted": None}
     try:
-        block = INV.file_content(data, name)
+        block = INV.file_content(data, name, "QUOTATION")
         cat = catalog(die, config, order)
         rec.update(parse_answer(INV.ask_model(build_payload(block, cat), http_post), cat))
     except INV.InvoiceError as exc:

@@ -116,6 +116,20 @@ def _col_index(ref: str) -> int:
     return max(0, n - 1)
 
 
+def _xml(raw: bytes):
+    """One XML part of a workbook, parsed with nothing declared: the file may come from a supplier (``quote_import``), so a part with a
+    document type or an entity declaration (never needed in an xlsx) is refused before parsing.  On top of that the parser is the
+    standard library's expat, which does not resolve external entities and refuses entity-expansion bombs; the whole workbook is bounded
+    to 80 MB expanded (``xlsx_to_text``)."""
+    head = raw.lstrip()[:4]
+    if head.startswith((b"\xff\xfe", b"\xfe\xff")) or b"<!DOCTYPE" in raw or b"<!ENTITY" in raw:
+        raise InvoiceError("unreadable", "a workbook part declares a document type")
+    try:
+        return ET.fromstring(raw)
+    except ET.ParseError:
+        raise InvoiceError("unreadable", "a workbook part is not valid XML") from None
+
+
 def xlsx_to_text(data: bytes) -> str:
     """The cell text of the first sheets of a workbook as tab-separated lines (no formulas are evaluated, nothing is executed)."""
     try:
@@ -127,25 +141,26 @@ def xlsx_to_text(data: bytes) -> str:
         raise InvoiceError("too_large", "workbook expands too much")
     shared: list[str] = []
     if "xl/sharedStrings.xml" in names:
-        root = ET.fromstring(zf.read("xl/sharedStrings.xml"))
-        for si in root.iter("{*}si"):
-            shared.append("".join(t.text or "" for t in si.iter("{*}t")))
+        root = _xml(zf.read("xl/sharedStrings.xml"))
+        # ``iterfind`` and not ``iter``: only the ElementPath calls understand the ``{*}`` namespace wildcard (``iter("{*}si")`` matches nothing)
+        for si in root.iterfind(".//{*}si"):
+            shared.append("".join(t.text or "" for t in si.iterfind(".//{*}t")))
     sheets = sorted(n for n in names if re.fullmatch(r"xl/worksheets/sheet\d+\.xml", n))[:3]
     lines: list[str] = []
     for sheet in sheets:
         lines.append("## " + Path(sheet).stem)
-        root = ET.fromstring(zf.read(sheet))
-        for r_i, row in enumerate(root.iter("{*}row")):
+        root = _xml(zf.read(sheet))
+        for r_i, row in enumerate(root.iterfind(".//{*}row")):
             if r_i >= 600:
                 break
             cells: dict[int, str] = {}
-            for c in row.iter("{*}c"):
+            for c in row.iterfind("{*}c"):
                 v = c.find("{*}v")
                 text = ""
                 if c.get("t") == "s" and v is not None and (v.text or "").isdigit() and int(v.text) < len(shared):
                     text = shared[int(v.text)]
                 elif c.get("t") == "inlineStr":
-                    text = "".join(t.text or "" for t in c.iter("{*}t"))
+                    text = "".join(t.text or "" for t in c.iterfind(".//{*}t"))
                 elif v is not None:
                     text = v.text or ""
                 if text.strip():
@@ -162,8 +177,9 @@ def pdf_page_count(data: bytes) -> int:
     return len(re.findall(rb"/Type\s*/Page(?![a-zA-Z])", data))
 
 
-def file_content(data: bytes, name: str) -> dict:
-    """One content block for the provider from the invoice bytes: a PDF, a picture or the text of a workbook."""
+def file_content(data: bytes, name: str, label: str = "INVOICE") -> dict:
+    """One content block for the provider from the invoice bytes: a PDF, a picture or the text of a workbook (``label`` names the document
+    in the workbook text: ``INVOICE``, or ``QUOTATION`` for ``quote_import``)."""
     import base64
     if not data:
         raise InvoiceError("empty", "empty file")
@@ -184,7 +200,7 @@ def file_content(data: bytes, name: str) -> dict:
         text = xlsx_to_text(data)
         if not text.strip():
             raise InvoiceError("empty", "no cells with text")
-        return {"type": "text", "text": "INVOICE (workbook cells):\n" + text}
+        return {"type": "text", "text": "%s (workbook cells):\n" % label + text}
     raise InvoiceError("unsupported_type", "an invoice is a PDF, a picture (png, jpg, webp, gif) or an xlsx workbook")
 
 

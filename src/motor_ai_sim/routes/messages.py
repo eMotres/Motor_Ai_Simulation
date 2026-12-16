@@ -31,7 +31,7 @@ def unread_counts(request: Request):
         projects = {}
     try:
         rows = _production_list_for(email, prod_access.is_admin(user))
-        productions = prod_unread.counts_for(email, rows, lambda rec: prod_access.full_view_denial(request, user, rec) is None)
+        productions = prod_unread.counts_for(email, rows, lambda rec: prod_access.full_view_denial(request, user, rec) is None, user)
     except Exception:                                       # noqa: BLE001
         log.warning("production unread counts failed", exc_info=True)
         productions = {}

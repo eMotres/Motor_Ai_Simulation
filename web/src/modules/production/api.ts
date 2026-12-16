@@ -5,7 +5,7 @@ import { errorInfo, productionDocumentsZipPath, supersededPrompt, productionProc
 import type { RescaledLine } from './costRescale';
 import type {
   AssemblyProcessView, AssemblyStep, AssemblyTree, Bilingual, BomImportPlan, BomRow, CostRow, CostsData, CertStatus, DocumentRec, ExtraCost, Member, MemberRole, Part, PartFiles, ProcessSection, Production, Proposal, Revision, RevisionPreview, SupersedePair,
-  ProductionAccess, CategoriesData, NestingSettings, OrderDetail, OrderSummary, SupplierForm, SupplierRec, InvoiceEdit, InvoiceAssistReport, InvoiceUndoResult, InvoiceProposal, InvoiceProposalSummary, Thread, TranslationRef, Lang, ProcurementData, ProcurementLine, ScheduleData, ScheduleBaseline, TimelineData, ApplyToBom, PriceSuggestion, OrderSendPreview, OrderSendRecord, ScopePreview, MyQuotes, MyQuote, SupplierOrder, QuoteValues, OurQuotes, MyPartsProduction,
+  ProductionAccess, CategoriesData, NestingSettings, OrderDetail, OrderSummary, SupplierForm, SupplierRec, InvoiceEdit, InvoiceAssistReport, InvoiceUndoResult, InvoiceProposal, InvoiceProposalSummary, Thread, TranslationRef, Lang, ProcurementData, ProcurementLine, ScheduleData, ScheduleBaseline, TimelineData, ApplyToBom, PriceSuggestion, OrderSendPreview, OrderSendRecord, OrderPlacePreview, OrderPlaceResult, ScopePreview, MyQuotes, MyQuote, SupplierOrder, QuoteValues, OurQuotes, MyPartsProduction,
   OrderLineFiles } from './types';
 
 const API = (import.meta.env.VITE_API_URL ?? 'http://localhost:8001') as string;
@@ -350,6 +350,12 @@ export const productionApi = {
     call<OrderDetail>('POST', `${base(die, config)}/orders/${enc(id)}/paid`, body),
   receiveOrder: (die: string, config: string, id: string, body: { part_id: string; qty: number; date?: string; note?: string }) =>
     call<OrderDetail>('POST', `${base(die, config)}/orders/${enc(id)}/receive`, body),
+  /** the place window: nothing is changed or sent (owner 2026-12-16) */
+  orderPlacePreview: (die: string, config: string, id: string) => call<OrderPlacePreview>('GET', `${base(die, config)}/orders/${enc(id)}/place/preview`),
+  /** ONE confirmation: places the order, posts the message in the order thread and (``mail.send``) sends the mail the window showed */
+  placeOrder: (die: string, config: string, id: string, body: { digest: string; ordered_on?: string;
+    mail: { send: boolean; to?: string; save_address?: boolean; cc?: string[]; subject?: string; body?: string; confirm_resend?: boolean } }) =>
+    call<OrderPlaceResult>('POST', `${base(die, config)}/orders/${enc(id)}/place`, body),
   orderSendPreview: (die: string, config: string, id: string) => call<OrderSendPreview>('GET', `${base(die, config)}/orders/${enc(id)}/send/preview`),
   sendOrderMail: (die: string, config: string, id: string, body: { to?: string; save_address?: boolean; cc: string[]; subject: string; body: string; confirm_resend?: boolean }) =>
     call<OrderSendRecord>('POST', `${base(die, config)}/orders/${enc(id)}/send`, body),

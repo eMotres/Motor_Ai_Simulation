@@ -163,3 +163,25 @@ without his price, and that he can price every line of it.
   with "Enter price" on each line. My parts shows "N order lines wait for your price" per production, and the chip opens that production
   on its Quotes tab.
 - **Not in this change.** Reading prices from an uploaded quotation file; the e-mail and Order thread when an order is placed.
+
+## Placing an order tells the supplier (2026-12-16)
+
+The owner asked that placing an order sends the supplier an e-mail and a message in the project, in the same click, after he has seen
+both texts (answers Q1-Q3 of the same day: one click; an "Order N" thread in the production Discussion; the supplier company on the
+member row).
+
+- **One window, one click.** "Ordered" (Orders tab and the Make order panel) opens the place window. It shows the order date, the mail
+  exactly as Send would send it (To, CC, subject and body editable, the files, no prices) and the message of the order thread (EN + ZH,
+  every line, no price), with the supplier's members who will read it. One button places the order, posts the message and sends the
+  mail. With no address, or "Send this e-mail" off, it places and posts only. `GET …/orders/{id}/place/preview`, then
+  `POST …/orders/{id}/place` (`production/order_place.py`).
+- **Safety.** `POST …/ordered` alone stays silent. The place step needs the `digest` of the preview it confirms and is refused when the
+  order changed since (409 `stale_preview`). It is refused for an agent account (403). A mail that cannot go is refused before anything
+  changes. A mail that fails at the mail server leaves the order placed and the message posted, and the window says so.
+- **The order thread.** `threads.json` rows with `order_id`, `order_number` and `supplier_company`. They are read by who reads the orders
+  (editors, admins, the orders right) and by the members of that supplier company (`scope.order_thread_visible`, `Scope.his_thread`).
+  Another factory member, another supplier and a project viewer do not see them. An order thread is never the General thread and is
+  never opened to the customer. An attachment in it is the supplier's file in the file rule (`_order:<company>`). Its unread messages
+  count only for who may read it. Its digest lines need the internal capability (our side).
+- **An assembly line.** An assembly ordered from the supplier is quotable by him like any other line of his order (it was counted as
+  unpriced but had no Enter price), and our quote view lists an assembly once a supplier has quoted it.

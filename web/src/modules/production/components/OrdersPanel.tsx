@@ -17,6 +17,7 @@ import HelpTip from '../../../components/common/HelpTip';
 import { todayLocal } from '../../../lib/today';
 import NestingPreview from './NestingPreview';
 import OrderSendDialog from './OrderSendDialog';
+import OrderPlaceDialog from './OrderPlaceDialog';
 import OrderLineView from './OrderLineView';
 import OrderAddPicker, { type AddData } from './OrderAddPicker';
 import { initEdit, isDirty, missingParts, payload, removePart, saveProblem, summarise, totalOf, undoRemove, type EditState } from '../orderEdit';
@@ -107,9 +108,10 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
   const [notes, setNotes] = useState('');
   const [supplierNote, setSupplierNote] = useState('');
   const [recv, setRecv] = useState<Record<string, string>>({});
-  const [dialog, setDialog] = useState<null | 'ordered' | 'paid' | 'cancel' | 'revert'>(null);
+  const [dialog, setDialog] = useState<null | 'paid' | 'cancel' | 'revert'>(null);
   const [day, setDay] = useState(() => todayLocal());          // "when it happened" dates open on today's local day (editable)
   const [sendOpen, setSendOpen] = useState(false);
+  const [placeOpen, setPlaceOpen] = useState(false);              // "Ordered": one window places the order and tells the supplier (OrderPlaceDialog)
   const [priceReason, setPriceReason] = useState('');                 // why a PLACED order's price changes (recorded in the price history)
   const [applyPlan, setApplyPlan] = useState<ApplyToBom | null>(null);   // the dry run of *Apply prices to the BOM*, shown before it is written
   const [recvDay, setRecvDay] = useState(() => todayLocal());     // the day of a receipt
@@ -202,7 +204,7 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
           <Button size="small" variant="outlined" disabled={busy || addable === 0} sx={btn} data-testid="order-add-position" onClick={openPicker}>{t('orders.add.button')}</Button>
           <Button size="small" variant="contained" color="secondary" disabled={busy || !dirty || problem !== null} sx={btn} data-testid="order-save-lines" onClick={() => void saveChanges()}>{t('orders.saveChanges')}</Button>
           <Tooltip title={dirty ? t('orders.saveFirst') : order.supplier.id ? '' : t('orders.needSupplier')}><span>
-            <Button size="small" variant="contained" disabled={busy || !order.supplier.id || dirty} sx={btn} data-testid="order-mark-ordered" onClick={() => { setDay(todayLocal()); setDialog('ordered'); }}>{t('orders.markOrdered')}</Button>
+            <Button size="small" variant="contained" disabled={busy || !order.supplier.id || dirty} sx={btn} data-testid="order-mark-ordered" onClick={() => setPlaceOpen(true)}>{t('orders.markOrdered')}</Button>
           </span></Tooltip>
           <Button size="small" color="warning" disabled={busy} sx={btn} data-testid="order-delete"
             onClick={() => { if (window.confirm(t('orders.deleteConfirm', { number: order.number }))) void run(() => productionApi.deleteOrder(ctx.die, ctx.config, id), true); }}>{t('orders.delete')}</Button>
@@ -368,6 +370,7 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
         {order.history.map((h, i) => <span key={i}>{i ? ' → ' : ''}{t(`orders.status.${h.status}`, h.status)} ({h.at.slice(0, 10)}, {h.by}{h.reason ? `: ${h.reason}` : ''})</span>)}
       </Box>
       <OrderSendDialog ctx={ctx} orderId={id} open={sendOpen} onClose={() => setSendOpen(false)} onSent={() => void run(async () => undefined)} />
+      <OrderPlaceDialog ctx={ctx} orderId={id} open={placeOpen} today={todayLocal()} onClose={() => setPlaceOpen(false)} onPlaced={() => void run(async () => undefined)} />
       <Dialog open={applyPlan !== null} onClose={busy ? undefined : () => setApplyPlan(null)} maxWidth="sm" fullWidth data-testid="order-apply-dialog">
         <DialogTitle sx={{ fontSize: 15 }}>{t('orders.applyBom')}</DialogTitle>
         <DialogContent sx={{ display: 'flex', flexDirection: 'column', gap: 1, pt: 1 }}>
@@ -394,8 +397,6 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
       <Dialog open={dialog !== null} onClose={busy ? undefined : () => setDialog(null)} maxWidth="xs" fullWidth>
         <DialogTitle sx={{ fontSize: 15 }}>{dialog ? t(`orders.dialog.${dialog}`) : ''}</DialogTitle>
         <DialogContent sx={{ display: 'flex', flexDirection: 'column', gap: 1.25, pt: 1 }}>
-          {dialog === 'ordered' && <><Typography sx={{ fontSize: 12.5 }}>{t('orders.orderedNote')}</Typography>
-            <TextField size="small" type="date" label={t('order.placedOn')} value={day} onChange={(e) => setDay(e.target.value)} InputLabelProps={{ shrink: true }} /></>}
           {dialog === 'paid' && <><Typography sx={{ fontSize: 12.5 }}>{t('orders.paidNote')}</Typography>
             <TextField size="small" type="date" label={t('orders.paidOn')} value={day} onChange={(e) => setDay(e.target.value)} InputLabelProps={{ shrink: true }} />
             <TextField size="small" label={t('orders.reference')} value={reference} onChange={(e) => setReference(e.target.value)} inputProps={{ maxLength: 200 }} />
@@ -413,7 +414,6 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
           <Button size="small" variant="contained" sx={btn} data-testid="order-dialog-ok" disabled={busy || ((dialog === 'cancel' && !draft) || dialog === 'revert') && reason.trim().length < 3}
             onClick={() => {
               const d = dialog; setDialog(null);
-              if (d === 'ordered') void run(() => productionApi.orderPlaced(ctx.die, ctx.config, id, day || undefined));
               if (d === 'paid') void run(() => productionApi.payOrder(ctx.die, ctx.config, id, { ...(day ? { paid_on: day } : {}), reference, ...(proof ? { proof_doc_id: proof } : {}) }));
               if (d === 'cancel') void run(() => productionApi.cancelOrder(ctx.die, ctx.config, id, reason));
               if (d === 'revert') void run(() => productionApi.revertOrder(ctx.die, ctx.config, id, reason));

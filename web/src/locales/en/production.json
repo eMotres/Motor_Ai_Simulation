@@ -1265,7 +1265,8 @@
     "priceSource": {
       "typed": "typed",
       "invoice": "invoice",
-      "quote": "earlier quote"
+      "quote": "earlier quote",
+      "supplier_file": "supplier's file, entered by us"
     },
     "priceReason": "Why the price changes",
     "applyBom": "Apply prices to the BOM",
@@ -1317,6 +1318,19 @@
     "removeLine": "Remove {name}",
     "new": "new",
     "unsavedLeave": "This order has unsaved changes. Leave without saving them?",
+    "quotations": {
+      "title": "Supplier quotation files",
+      "tip": "Every quotation file read for this order: the supplier's own uploads and the files your side uploaded for him (for example one he sent by e-mail), with the prices the system read from each.",
+      "upload": "Upload the supplier's file",
+      "byUs": "uploaded by {who}",
+      "bySupplier": "uploaded by the supplier ({who})",
+      "accepted": "saved {at}",
+      "waiting": "waiting for a decision",
+      "waitingTip": "Who confirms prices read from a file your side uploaded is not decided yet. The proposal is kept; nothing goes into the order.",
+      "supplierStep": "the supplier checks it",
+      "supplierStepTip": "The supplier sees this proposal on his order, checks it and submits his prices himself.",
+      "confirm": "Enter {count} price(s) into the order"
+    },
     "place": {
       "title": "Place the order",
       "tip": "One click places the order (the manufacturer, the order date, the total quantity and the order number go into the ordering status of the parts), posts the message below in the order's own thread in the Discussion, and sends the e-mail above to the supplier. Nothing goes out before you press the button. Neither text carries a price.",

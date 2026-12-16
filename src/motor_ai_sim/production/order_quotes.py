@@ -168,6 +168,43 @@ def submit(die: str, config: str, production: dict, order: dict, who: str) -> Di
     return {"changes": changes, "kept": kept, "without": without, "mail": mail, "at": stamp}
 
 
+def apply_file(die: str, config: str, production: dict, order: dict, rec: dict, picks: Dict[str, dict], who: str) -> Dict[str, Any]:
+    """OUR person enters the supplier's prices read from his file into this order (only with ``quote_import.OUR_UPLOAD_NEXT == "ours"``):
+    each ticked line at its break for the line's quantity, a history row "entered by us from the supplier's file", the "was X (source)" note
+    where a price was replaced, ONE mail to our side.  The supplier's own quotes are not touched."""
+    if order.get("status") not in scope.SUPPLIER_ORDER_STATES:
+        raise SubmitError("not_placed", "Only a placed order takes the supplier's prices.", status=409)
+    names = {ln["part_id"]: _name(ln) for ln in order.get("lines") or []}
+    qty = {ln["part_id"]: int(ln.get("qty") or 0) for ln in order.get("lines") or []}
+    prices = F.prices_of(die, config, order["id"])
+    stamp = models._now()
+    plan: Dict[str, dict] = {}
+    changes, without = [], []
+    for pid, values in picks.items():
+        now, why = price_of(values, qty.get(pid, 0))
+        if now is None:
+            without.append({"part_id": pid, "name": names.get(pid), "reason": why})
+            continue
+        old = prices.get(pid) or {}
+        was = {"unit_price": old.get("unit_price"), "currency": old.get("currency"), "source": old.get("source") or "typed"} if old else None
+        entry = {"at": stamp, "by": who, "old": was, "new": {"unit_price": now["unit_price"], "currency": now["currency"]}, "source": "supplier_file",
+                 "reason": "entered by us from the supplier's file (%s pcs break)" % now["qty_break"]}
+        replaced = old.get("replaced") if old.get("source") in ("quote", "supplier_file") else (dict(was, at=old.get("at")) if was else None)
+        plan[pid] = {"unit_price": now["unit_price"], "currency": now["currency"], "source": "supplier_file", "import_id": rec["id"],
+                     "qty_break": now["qty_break"], "breaks": values.get("breaks") or [], "doc_id": None, "by": who, "at": stamp,
+                     "history": [*(old.get("history") or []), entry], **({"replaced": replaced} if replaced else {})}
+        if not (was and was["unit_price"] == now["unit_price"] and was["currency"] == now["currency"]):
+            changes.append({"part_id": pid, "name": names.get(pid), "old": was, "new": now})
+    if not plan:
+        raise SubmitError("no_price", "None of the ticked lines has a valid price for its quantity.")
+
+    def put(d):
+        d.setdefault("orders", {}).setdefault(order["id"], {}).update(plan)
+    store.mutate_file(die, config, F.PRICES_FILE, put)
+    mail = _mail(die, config, production, order, who, changes, [], without, by_us=True)
+    return {"changes": changes, "without": without, "mail": mail, "at": stamp}
+
+
 def dismiss_replaced(die: str, config: str, order_id: str, part_id: str) -> bool:
     """Take the "was X (invoice)" note off a line (the price and its history stay)."""
     done = {}
@@ -227,32 +264,36 @@ def _money(p: Optional[dict]) -> str:
     return "%s %s" % (("%.4f" % float(p["unit_price"])).rstrip("0").rstrip("."), p.get("currency") or "") if p and p.get("unit_price") is not None else "-"
 
 
-def mail_text(die: str, config: str, production: dict, order: dict, who: str, changes: list, kept: list, without: list) -> tuple:
+def mail_text(die: str, config: str, production: dict, order: dict, who: str, changes: list, kept: list, without: list,
+              by_us: bool = False) -> tuple:
     from motor_ai_sim import auth_email
     from motor_ai_sim import return_path as RP
     number = order.get("number") or order["id"][-8:]
-    subject = "Supplier prices submitted: order %s - %s / %s" % (number, die, config)
+    subject = ("Supplier prices entered from his file: order %s - %s / %s" if by_us else "Supplier prices submitted: order %s - %s / %s") % (number, die, config)
     lines = ["- %s: %s -> %s (%s pcs break)" % (c["name"], ("%s (%s)" % (_money(c["old"]), c["old"]["source"])) if c.get("old") else "no price",
                                                _money(c["new"]), c["new"]["qty_break"]) for c in changes]
     keep = ["- %s: kept %s (%s, set after his last submit; his quote is unchanged)" % (k["name"], _money(k["ours"]), k["ours"]["source"]) for k in kept]
     none = ["- %s: no price (%s)" % (w["name"], w["reason"].replace("_", " ")) for w in without]
     link = RP.production_path(die, config, "orders")
-    body = ("%s submitted his prices for order %s (%s, %s / %s).\n\n%s%s%s\n\n%s\n\nThe old prices stay in each line's history. Only the "
+    head = ("%s entered the supplier's prices from his quotation file into order %s (%s, %s / %s)." if by_us
+            else "%s submitted his prices for order %s (%s, %s / %s).") % (who, number, order.get("status"), die, config)
+    body = ("%s\n\n%s%s%s\n\n%s\n\nThe old prices stay in each line's history. Only the "
             "production's owners, the holders of the price right and the admins get this mail.") % (
-        who, number, order.get("status"), die, config,
+        head,
         ("Prices that changed:\n" + "\n".join(lines)) if lines else "No price changed.",
         ("\n\nKept:\n" + "\n".join(keep)) if keep else "", ("\n\nWithout a price:\n" + "\n".join(none)) if none else "",
         ("Open the order: %s%s" % (auth_email.app_url(), link)) if link else "")
     return subject, body
 
 
-def _mail(die: str, config: str, production: dict, order: dict, who: str, changes: list, kept: list, without: list) -> Dict[str, Any]:
+def _mail(die: str, config: str, production: dict, order: dict, who: str, changes: list, kept: list, without: list,
+          by_us: bool = False) -> Dict[str, Any]:
     """One mail, sent in the submit step.  A refused mail does not undo the submit: the result is stored with it and the order shows it."""
     from motor_ai_sim import auth_email
     to = recipients(production)
     if not to:
         return {"result": "no_recipient", "to": []}
-    subject, body = mail_text(die, config, production, order, who, changes, kept, without)
+    subject, body = mail_text(die, config, production, order, who, changes, kept, without, by_us)
     msg = EmailMessage()
     msg["From"] = auth_email.mail_from()
     msg["To"] = ", ".join(to)

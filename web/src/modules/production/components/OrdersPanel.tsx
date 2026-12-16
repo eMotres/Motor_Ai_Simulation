@@ -18,6 +18,7 @@ import { todayLocal } from '../../../lib/today';
 import NestingPreview from './NestingPreview';
 import OrderSendDialog from './OrderSendDialog';
 import OrderPlaceDialog from './OrderPlaceDialog';
+import OrderQuotations from './OrderQuotations';
 import OrderLineView from './OrderLineView';
 import OrderAddPicker, { type AddData } from './OrderAddPicker';
 import { initEdit, isDirty, missingParts, payload, removePart, saveProblem, summarise, totalOf, undoRemove, type EditState } from '../orderEdit';
@@ -403,6 +404,7 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
           <Button size="small" variant="outlined" sx={btn} disabled={busy} data-testid="order-attach" onClick={() => file.current?.click()}>{t('orders.attach')}</Button>
         </Box>
       )}
+      {(order.status === 'ordered' || order.status === 'paid') && <OrderQuotations ctx={ctx} orderId={id} lines={order.lines} onChanged={() => void run(async () => undefined)} />}
       <Box sx={{ fontSize: 11.5, color: 'var(--text-3)' }} data-testid="order-history">
         {order.history.map((h, i) => <span key={i}>{i ? ' → ' : ''}{t(`orders.status.${h.status}`, h.status)} ({h.at.slice(0, 10)}, {h.by}{h.reason ? `: ${h.reason}` : ''})</span>)}
       </Box>

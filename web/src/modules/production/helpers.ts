@@ -803,12 +803,15 @@ export function modelRevisionLabel(v: { template?: string | null; built_at?: str
  *  36-part dropdown was invisible).  Unread first, then the newest last message first; `key` = '' for the general thread,
  *  else the part id (the Discussion selector's value). */
 export interface ActiveThread { key: string; count: number; unread: number; last: string }
-export function activeThreads(threads: readonly { part_id: string | null; messages: readonly { created_at: string }[]; unread?: number }[]): ActiveThread[] {
+/** The key of a thread in the Discussion picker: its part id, ``order:<id>`` for the thread of a placed order (owner 2026-12-16), '' for General. */
+export const threadKeyOf = (t: { part_id: string | null; order_id?: string | null }): string => (t.order_id ? `order:${t.order_id}` : t.part_id ?? '');
+
+export function activeThreads(threads: readonly { part_id: string | null; order_id?: string | null; messages: readonly { created_at: string }[]; unread?: number }[]): ActiveThread[] {
   const out: ActiveThread[] = [];
   for (const th of threads) {
     if (!th.messages.length) continue;
     const last = th.messages.reduce((m, x) => (x.created_at > m ? x.created_at : m), '');
-    out.push({ key: th.part_id ?? '', count: th.messages.length, unread: Math.max(0, th.unread ?? 0), last });
+    out.push({ key: threadKeyOf(th), count: th.messages.length, unread: Math.max(0, th.unread ?? 0), last });
   }
   return out.sort((a, b) => (b.unread > 0 ? 1 : 0) - (a.unread > 0 ? 1 : 0) || b.last.localeCompare(a.last));
 }
@@ -819,9 +822,14 @@ export const initialThreadKey = (threads: Parameters<typeof activeThreads>[0]): 
 /** The part threads the thread picker offers: every part for a member; for a project viewer (no parts list) only the threads it
  *  received, named by the part name the server attached. */
 export function threadChoices(threads: readonly Thread[], parts: readonly Part[], viewer: boolean): { key: string; label: string }[] {
-  if (!viewer) return parts.map((p) => ({ key: p.id, label: p.name.en || p.name.zh }));
+  if (!viewer) return parts.map((p) => ({ key: p.id, label: p.name.en || p.name.zh }));       // the order threads are listed apart (orderThreads)
   return threads.filter((t) => !!t.part_id).map((t) => ({ key: t.part_id as string, label: t.part_name?.en || t.part_name?.zh || (t.part_id as string) }));
 }
+
+/** The threads of placed orders the reader may see (the server lists only those), newest first: key ``order:<id>`` and the order number. */
+export const orderThreads = (threads: readonly Thread[]): { key: string; number: string }[] =>
+  threads.filter((t) => !!t.order_id).sort((a, b) => b.created_at.localeCompare(a.created_at))
+    .map((t) => ({ key: threadKeyOf(t), number: t.order_number || (t.order_id as string).slice(-8) }));
 
 // -- tooling files ------------------------------------------------------------------------------------------------------
 
@@ -1233,7 +1241,7 @@ export function parseItem(raw: string | null | undefined): { number: number; rep
 }
 
 /** Where a label lives among the threads: the thread (its part id or ''), the message and its remark.  null when the reader's threads do not hold it. */
-export function findItem(threads: readonly { id: string; part_id: string | null; messages: readonly NumberedMessage[] }[], raw: string | null | undefined):
+export function findItem(threads: readonly { id: string; part_id: string | null; order_id?: string | null; messages: readonly NumberedMessage[] }[], raw: string | null | undefined):
   { threadKey: string; messageId: string; rootId: string } | null {
   if (!parseItem(raw)) return null;
   for (const th of threads) {
@@ -1242,7 +1250,7 @@ export function findItem(threads: readonly { id: string; part_id: string | null;
       if (labels.get(m.id) !== raw || (m.system)) continue;
       let root: NumberedMessage = m; const byId = new Map(th.messages.map((x) => [x.id, x]));
       while (root.reply_to && byId.has(root.reply_to)) root = byId.get(root.reply_to) as NumberedMessage;
-      return { threadKey: th.part_id ?? '', messageId: m.id, rootId: root.id };
+      return { threadKey: threadKeyOf(th), messageId: m.id, rootId: root.id };
     }
   }
   return null;

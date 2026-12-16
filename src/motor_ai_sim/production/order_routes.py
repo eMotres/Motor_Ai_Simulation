@@ -20,7 +20,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
 
-from motor_ai_sim.production import access, categories, models, order as O, order_flow as F, order_nesting as NS, order_send as OS, store
+from motor_ai_sim.production import access, categories, models, order as O, order_flow as F, order_nesting as NS, order_place as OP, order_send as OS, store
 from motor_ai_sim.production import routes as R
 
 router = APIRouter(prefix="/api/production", tags=["production"])
@@ -244,11 +244,15 @@ async def order_placed(request: Request, die: str, config: str, order_id: str):
     user, _production = _writer(request, die, config)
     body = await _json(request)
     placed, changes = await run_in_threadpool(_flow, O.mark_placed, die, config, order_id, R._email(user), (body or {}).get("ordered_on") if isinstance(body, dict) else None)
+    _audit_placed(user, die, config, order_id, placed, changes)
+    R._touch(die, config)
+    return {"order": O.summary(placed), "changes": changes}
+
+
+def _audit_placed(user: dict, die: str, config: str, order_id: str, placed: dict, changes: list) -> None:
     for ch in changes:
         R._audit(R._email(user), die, config, "update", "order_procurement", ch["part_id"], {"order_id": order_id, "old": ch["old"], "new": ch["new"]})
     R._audit(R._email(user), die, config, "update", "order", order_id, {"status": "ordered", "number": placed.get("number"), "ordered_on": placed["placed_on"]})
-    R._touch(die, config)
-    return {"order": O.summary(placed), "changes": changes}
 
 
 @router.post("/{die}/{config}/orders/{order_id}/revert")
@@ -521,6 +525,72 @@ async def order_send(request: Request, die: str, config: str, order_id: str):
                                                                          "mode": record["mode"], "files": record["files"]})
     R._touch(die, config)
     return record
+
+
+# ── place the order and tell the supplier, in one confirmation (owner 2026-12-16; production/order_place.py) ──────────────────────────
+
+@router.get("/{die}/{config}/orders/{order_id}/place/preview")
+async def order_place_preview(request: Request, die: str, config: str, order_id: str):
+    """What the place window shows: the mail exactly as Send would send it, the message of the order thread, who of the supplier reads it, why
+    placing or mailing is not possible, and the ``digest`` the place step sends back.  Nothing is changed or sent."""
+    user, production = _writer(request, die, config)
+    found = O.get_order(die, config, order_id)
+    if found is None:
+        raise HTTPException(status_code=404, detail="Order not found")
+    return await run_in_threadpool(OP.preview, die, config, found, user, production)
+
+
+@router.post("/{die}/{config}/orders/{order_id}/place")
+async def order_place(request: Request, die: str, config: str, order_id: str):
+    """Draft -> Ordered, the message in the order thread and the mail to the supplier, after ONE confirmation of the shown texts.  Body
+    ``{"digest", "ordered_on"?, "mail": {"send": bool, "cc", "subject", "body", "to"?, "save_address"?, "confirm_resend"?}}``.  Refused for an
+    agent account (403 ``agent``) and when the order changed since the preview (409 ``stale_preview``).  A mail that cannot go is refused
+    BEFORE anything changes.  The mail goes before the message: the message says "sent to you by e-mail" only when it was sent; a mail that
+    fails at the mail server leaves the order placed and the message posted without that sentence, and the answer says so (Send again)."""
+    user, production = _writer(request, die, config)
+    if OP.is_agent(user):
+        raise HTTPException(status_code=403, detail={"code": "agent", "message": "An agent account cannot place an order with a message to the supplier; use the plain Ordered step."})
+    found = O.get_order(die, config, order_id)
+    if found is None:
+        raise HTTPException(status_code=404, detail="Order not found")
+    body = await _json(request)
+    body = body if isinstance(body, dict) else {}
+    mail = body.get("mail") if isinstance(body.get("mail"), dict) else {}
+    p = await run_in_threadpool(OP.preview, die, config, found, user, production)
+    if p["disabled"]:
+        raise HTTPException(status_code=409, detail={"code": "cannot_place", "message": "Not possible: %s." % ", ".join(p["disabled"])})
+    if str(body.get("digest") or "") != p["digest"]:
+        raise HTTPException(status_code=409, detail={"code": "stale_preview", "message": "The order changed since the preview; open the window again."})
+    send = mail.get("send") is True
+    if send:                                                              # everything that would refuse the mail is checked before the order moves
+        if p["mail"]["disabled"]:
+            raise HTTPException(status_code=422, detail={"code": "cannot_send", "message": "The mail cannot go: %s." % ", ".join(p["mail"]["disabled"])})
+        if not p["mail"]["to"] and not OS.clean_addresses(mail.get("to")):
+            raise HTTPException(status_code=422, detail={"code": "no_recipient", "message": "Type the supplier's e-mail address in To."})
+        if OS.previous_sends(found) and mail.get("confirm_resend") is not True:
+            raise HTTPException(status_code=409, detail={"code": "already_sent", "message": "This order was already sent; confirm to send it again."})
+    placed, changes = await run_in_threadpool(_flow, O.mark_placed, die, config, order_id, R._email(user), body.get("ordered_on"))
+    _audit_placed(user, die, config, order_id, placed, changes)
+    record: dict = {"result": "skipped"}
+    if send:                                                              # the mail first: the message says "sent by e-mail" only when it was
+        try:
+            tied = {s["id"] for s in O.allowed_suppliers(access.is_admin(user), production, die, config)}
+            record = await run_in_threadpool(OS.send, die, config, O.get_order(die, config, order_id), user, production, cc=mail.get("cc"),
+                                             subject=mail.get("subject"), body=mail.get("body"), confirm_resend=mail.get("confirm_resend") is True,
+                                             to=mail.get("to"), save_address=mail.get("save_address") is True,
+                                             may_save_address=str((placed.get("supplier") or {}).get("id") or "") in tied)
+            R._audit(R._email(user), die, config, "send", "order_mail", order_id, {"to": record["to"], "cc": record["cc"], "result": record["result"],
+                                                                                 "sha256": record["sha256"], "mode": record["mode"], "files": record["files"]})
+        except OS.SendError as exc:                                       # the order is placed; the message goes without the e-mail sentence
+            record = {"result": "failed", "code": exc.code, "message": str(exc)}
+    text = p["message"]["mail" if record.get("result") == "sent" else "no_mail"]
+    posted = await run_in_threadpool(OP.post_message, die, config, placed, R._email(user), text)
+    posted["mailed_text"] = record.get("result") == "sent"
+    if posted["new_thread"]:
+        R._audit(R._email(user), die, config, "create", "thread", posted["thread_id"], {"order_id": order_id})
+    R._audit(R._email(user), die, config, "create", "thread_message", posted["message_id"], {"thread_id": posted["thread_id"]})
+    R._touch(die, config)
+    return {"order": O.summary(placed), "changes": changes, "message": posted, "mail": record}
 
 
 link_router = APIRouter(prefix="/api/order-links", tags=["production"])

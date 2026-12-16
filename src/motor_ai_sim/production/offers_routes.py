@@ -70,11 +70,12 @@ def my_offers(request: Request, die: str, config: str):
     qty = int(production.get("order_quantity") or 0)
     mine = {o["part_id"]: offers.supplier_view(o) for o in offers.mine(die, config, key)}
     ordered = _order_parts(die, config, production, _email(user))
-    extra = [p for p in sc.all_parts if str(p.get("id")) in ordered and str(p.get("id")) not in sc.part_ids and p.get("kind") != "assembly"]
+    # a line of his own placed order, also an assembly ordered from him (review of #1181: it is counted as unpriced, so he must be able to price it)
+    extra = [p for p in sc.all_parts if str(p.get("id")) in ordered and str(p.get("id")) not in sc.part_ids]
     return {"currencies": list(offers.CURRENCIES), "order_quantity": qty,
             "parts": [{**_part_row(p, bom, qty), "offer": mine.get(str(p.get("id"))), "state": offers.state(mine.get(str(p.get("id")))),
                        **({"from_order": True} if p in extra else {})}
-                      for p in list(sc.parts) + extra if p.get("kind") != "assembly"]}
+                      for p in [q for q in sc.parts if q.get("kind") != "assembly"] + extra]}
 
 
 @router.put("/{die}/{config}/offers/mine/{part_id}")
@@ -185,7 +186,10 @@ def all_offers(request: Request, die: str, config: str):
     if not full and not access.can_edit(_email(user), production, access.is_admin(user)):
         raise scope.not_found()
     data = offers.load(die, config)
-    parts = [p for p in store.load_file(die, config, "parts.json").get("parts", []) if isinstance(p, dict) and p.get("kind") != "assembly"]
+    quoted = {str(o.get("part_id")) for o in data["offers"]}
+    # an assembly is listed only when a supplier quoted it (an assembly line of his order, owner 2026-12-16); otherwise as before
+    parts = [p for p in store.load_file(die, config, "parts.json").get("parts", [])
+             if isinstance(p, dict) and (p.get("kind") != "assembly" or str(p.get("id")) in quoted)]
     by_part: Dict[str, List[dict]] = {}
     for o in data["offers"]:
         by_part.setdefault(str(o.get("part_id")), []).append(o)

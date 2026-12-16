@@ -6,7 +6,7 @@ import { useTranslation } from 'react-i18next';
 import BilingualText, { useContentLang } from './BilingualText';
 import HelpTip from '../../../components/common/HelpTip';
 import { downloadFile, fetchFileBlob, productionApi } from '../api';
-import { activeThreads, allowedStates, chatAuthor, enterSends, findItem, groupRemarks, itemLabels, localDayKey, groupView, initialThreadKey, isClosedState, isImageName, isSystemMessage, makeBilingual, messageSignature, remarkCounts, remarkState, replyQuote, threadChoices } from '../helpers';
+import { activeThreads, allowedStates, chatAuthor, enterSends, findItem, groupRemarks, itemLabels, localDayKey, groupView, initialThreadKey, isClosedState, isImageName, isSystemMessage, makeBilingual, messageSignature, remarkCounts, remarkState, replyQuote, orderThreads, threadChoices, threadKeyOf } from '../helpers';
 import { REMARK_STATES } from '../helpers';
 import type { RemarkState } from '../helpers';
 import { accumulateHighlight, refreshUnread, unreadLabel } from '../../../lib/unreadMessages';
@@ -88,6 +88,7 @@ const Composer: React.FC<{
       let back: Thread;
       if (stateOnly && root && thread) back = await productionApi.setRemarkState(ctx.die, ctx.config, thread.id, root.id, state, fixed);
       else {
+        if (!thread && sel.startsWith('order:')) throw new Error('order thread not found');       // an order thread is made by the server when the order is placed
         const th = thread ?? await productionApi.createThread(ctx.die, ctx.config, sel || null);
         back = await productionApi.postMessage(ctx.die, ctx.config, th.id, makeBilingual(text, lang), files, root?.id, root && state ? { state, fixedIn: fixed } : undefined);
       }
@@ -173,7 +174,7 @@ const DiscussionPanel: React.FC<{ threads: Thread[]; parts: Part[]; ctx: ProdCtx
   const shownThread = useRef('');
   const [visibleTick, setVisibleTick] = useState(0);
 
-  const thread = useMemo(() => threads.find((x) => (x.part_id ?? '') === sel) ?? null, [threads, sel]);
+  const thread = useMemo(() => threads.find((x) => threadKeyOf(x) === sel) ?? null, [threads, sel]);
   const active = useMemo(() => activeThreads(threads), [threads]);
   // a project viewer (owner 2026-11-02) reads the customer-visible threads only and writes nothing
   const viewer = ctx.role === 'viewer';
@@ -427,8 +428,9 @@ const DiscussionPanel: React.FC<{ threads: Thread[]; parts: Part[]; ctx: ProdCtx
       {/* wraps on a phone (mobile audit 2026-11: the "Factory only" switch ran off the screen) */}
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
         <TextField select size="small" label={t('discussion.thread')} value={sel} onChange={(e) => setSel(e.target.value)} sx={{ minWidth: 'min(240px, 100%)', flex: { xs: '1 1 200px', sm: '0 0 auto' } }}>
-          <MenuItem value="">{t('discussion.general')}{badge(unreadOf(threads.find((x) => !x.part_id)).length)}</MenuItem>
-          {choices.map((c) => <MenuItem key={c.key} value={c.key}>{c.label}{badge(unreadOf(threads.find((x) => x.part_id === c.key)).length)}</MenuItem>)}
+          <MenuItem value="">{t('discussion.general')}{badge(unreadOf(threads.find((x) => threadKeyOf(x) === '')).length)}</MenuItem>
+          {orderThreads(threads).map((o) => <MenuItem key={o.key} value={o.key}>{t('discussion.orderThread', { number: o.number })}{badge(unreadOf(threads.find((x) => threadKeyOf(x) === o.key)).length)}</MenuItem>)}
+          {choices.map((c) => <MenuItem key={c.key} value={c.key}>{c.label}{badge(unreadOf(threads.find((x) => threadKeyOf(x) === c.key)).length)}</MenuItem>)}
         </TextField>
         <HelpTip title={t(viewer ? 'discussion.viewerTip' : 'discussion.tip')} />
         {ctx.canEdit && thread && (
@@ -451,12 +453,12 @@ const DiscussionPanel: React.FC<{ threads: Thread[]; parts: Part[]; ctx: ProdCtx
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flexWrap: 'wrap' }}>
           <Typography sx={{ fontSize: 11.5, color: 'var(--text-3)' }}>{t('discussion.active')}</Typography>
           {active.map((a) => {
-            const unread = unreadOf(threads.find((x) => (x.part_id ?? '') === a.key)).length;
+            const unread = unreadOf(threads.find((x) => threadKeyOf(x) === a.key)).length;
             return (
               <Chip key={a.key || 'general'} size="small" clickable onClick={() => setSel(a.key)}
                 variant={a.key === sel ? 'filled' : 'outlined'} color={unread > 0 ? 'error' : a.key === sel ? 'primary' : 'default'}
                 title={a.last.slice(0, 16).replace('T', ' ')}
-                label={`${a.key ? partName(a.key) : t('discussion.general')} · ${a.count}${unread > 0 ? ` · ${unreadLabel(unread)}` : ''}`} />
+                label={`${a.key.startsWith('order:') ? t('discussion.orderThread', { number: orderThreads(threads).find((o) => o.key === a.key)?.number ?? '' }) : a.key ? partName(a.key) : t('discussion.general')} · ${a.count}${unread > 0 ? ` · ${unreadLabel(unread)}` : ''}`} />
             );
           })}
         </Box>

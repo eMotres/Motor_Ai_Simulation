@@ -456,6 +456,7 @@
   "discussion": {
     "active": "With messages",
     "general": "General",
+    "orderThread": "Order {number}",
     "newThread": "New thread",
     "none": "No messages yet.",
     "write": "Write a message",
@@ -1183,7 +1184,6 @@
     "proof": "Payment proof",
     "paidOn": "Paid on",
     "reason": "Reason",
-    "orderedNote": "Writes the manufacturer, the order date, the total quantity and the order number into the ordering status of the parts.",
     "paidNote": "Only a status mark: nothing is paid here and no bank data is kept.",
     "cancelNote": "The order stays in the list as cancelled with this reason. What it wrote into the ordering status stays as it is.",
     "cancelDraftNote": "The draft is cancelled and stays in the list.",
@@ -1211,7 +1211,6 @@
       "other": "Other"
     },
     "dialog": {
-      "ordered": "Mark as ordered",
       "paid": "Mark as paid",
       "cancel": "Cancel order",
       "revert": "Revert to draft"
@@ -1299,6 +1298,27 @@
     "removeLine": "Remove {name}",
     "new": "new",
     "unsavedLeave": "This order has unsaved changes. Leave without saving them?",
+    "place": {
+      "title": "Place the order",
+      "tip": "One click places the order (the manufacturer, the order date, the total quantity and the order number go into the ordering status of the parts), posts the message below in the order's own thread in the Discussion, and sends the e-mail above to the supplier. Nothing goes out before you press the button. Neither text carries a price.",
+      "mailHead": "E-mail to the supplier",
+      "sendMail": "Send this e-mail",
+      "noAddress": "The supplier record has no e-mail address: type one in To, or the order is placed and the message posted without an e-mail.",
+      "messageHead": "Message in the order thread",
+      "readers": "Read by the supplier's members: {list}",
+      "noReaders": "No member of this supplier's company is in the production: only our side reads the message. Set the supplier company of the supplier's member in Production access.",
+      "goMail": "Place, post the message and send the e-mail",
+      "goMessage": "Place and post the message",
+      "done": "Order {number} is placed.",
+      "messagePosted": "The message is in the order thread.",
+      "mailSkipped": "No e-mail was sent.",
+      "mailFailed": "The e-mail did not go out. The order is placed and the message posted without the sentence about the e-mail; send the e-mail again with Send to supplier.",
+      "disabled": {
+        "not_draft": "Only a draft order is placed.",
+        "no_supplier": "Choose the manufacturer first.",
+        "agent": "An agent account cannot place an order with a message to the supplier."
+      }
+    },
     "send": {
       "button": "Send to supplier",
       "title": "Send the order to the supplier",

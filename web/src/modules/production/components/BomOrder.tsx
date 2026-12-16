@@ -11,6 +11,7 @@ import { todayLocal } from '../../../lib/today';
 import { productionApi } from '../api';
 import { orderReason, preselectSupplier } from '../orderReadiness';
 import type { BomRow, OrderSummary, Part, ProdCtx, SupplierForm, SupplierRec } from '../types';
+import OrderPlaceDialog from './OrderPlaceDialog';
 
 export const defaultQty = (row: BomRow, orderQuantity: number, tooling: boolean): number =>
   tooling ? Math.max(0, row.qty_per_motor) : (row.order_total || Math.max(0, row.qty_per_motor) * Math.max(0, orderQuantity));
@@ -38,7 +39,7 @@ const BomOrder: React.FC<{ ctx: ProdCtx; parts: Part[]; rows: BomRow[]; picked: 
         setSupplier(r.supplier.id); setAdding(false); setForm({ legal_name: '', role: 'supplier' });
       } catch (e) { setErr(t('failed', { reason: e instanceof Error ? e.message : String(e) })); } finally { setBusy(false); }
     };
-    const [day, setDay] = useState(() => todayLocal());           // "order placed on": today's local day, editable
+    const [placeOpen, setPlaceOpen] = useState(false);            // "Ordered": the place window (date, mail, message; OrderPlaceDialog)
     const tooling = ctx.list === 'tooling';
     useEffect(() => {
       void productionApi.suppliers(ctx.die, ctx.config).then((list) => { setSuppliers(list); setSupplier((cur) => preselectSupplier(list, cur)); })
@@ -138,14 +139,14 @@ const BomOrder: React.FC<{ ctx: ProdCtx; parts: Part[]; rows: BomRow[]; picked: 
             </Box>
             {made.status === 'cancelled' ? <Typography sx={{ fontSize: 12.5, color: 'var(--text-3)' }}>{t('order.discardTip')}</Typography> : made.status === 'draft' ? (
               <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
-                <TextField size="small" type="date" label={t('order.placedOn')} value={day} onChange={(e) => setDay(e.target.value)} InputLabelProps={{ shrink: true }} sx={{ width: 170 }} />
-                <Button size="small" variant="contained" sx={{ textTransform: 'none' }} data-testid="order-placed"
-                  onClick={() => run(async () => { const r = await productionApi.orderPlaced(ctx.die, ctx.config, made.id, day || undefined); setMade({ ...made, ...r.order }); onDone(); })}>{t('order.placed')}</Button>
+                <Button size="small" variant="contained" sx={{ textTransform: 'none' }} data-testid="order-placed" onClick={() => setPlaceOpen(true)}>{t('order.placed')}</Button>
                 <HelpTip title={t('order.placedTip')} />
                 <Button size="small" color="warning" sx={{ textTransform: 'none' }} data-testid="order-discard" title={t('order.discardTip')}
                   onClick={() => run(async () => { const r = await productionApi.discardOrder(ctx.die, ctx.config, made.id); setMade({ ...made, ...r.order }); })}>{t('order.discard')}</Button>
               </Box>
             ) : <Typography sx={{ fontSize: 12.5, color: '#10b981' }}>{t('order.placedDone', { day: made.placed_on ?? '' })}</Typography>}
+            <OrderPlaceDialog ctx={ctx} orderId={made.id} open={placeOpen} today={todayLocal()} onClose={() => setPlaceOpen(false)}
+              onPlaced={(res) => { setMade({ ...made, ...res.order }); onDone(); }} />
           </Box>
         )}
       </Paper>

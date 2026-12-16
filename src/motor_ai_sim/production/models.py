@@ -967,6 +967,9 @@ def normalize_thread(raw: dict, thread_id: Optional[str] = None) -> dict:
         "part_id": str(raw.get("part_id")) if raw.get("part_id") else None,
         "created_at": str(raw.get("created_at") or _now()),
         "messages": [normalize_message(m) for m in messages],
+        # the thread of one placed order (owner 2026-12-16): between us and that order's supplier company only (scope.order_thread_visible)
+        **({"order_id": str(raw["order_id"]), "order_number": str(raw.get("order_number") or ""), "supplier_company": str(raw.get("supplier_company") or "")}
+           if raw.get("order_id") else {}),
     }
 
 

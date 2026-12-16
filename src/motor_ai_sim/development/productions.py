@@ -116,6 +116,8 @@ def _entry(user: dict, project: dict, link: dict) -> Optional[Dict[str, Any]]:
     threads = [t for t in (PS.load_file(p_die, p_cfg, "threads.json") or {}).get("threads", []) if isinstance(t, dict)]
     if role == project_link.VIEWER:
         threads = [t for t in threads if project_link.customer_visible_thread(t)]
+    elif not sees_internal:
+        threads = [t for t in threads if not t.get("order_id")]   # an order thread (between us and one supplier) is counted for our side only
     out["discussions"] = len(threads)
     tests_doc = _tests(p_die, p_cfg)
     viewer_ctx = {"project_id": str(project.get("id") or ""), "project_role": proj_role}

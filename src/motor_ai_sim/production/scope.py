@@ -175,6 +175,63 @@ NEUTRAL_SUMMARY = {"en": "Changes to your parts", "zh": "您的零件有变更"}
 NEUTRAL_FIXED = {"en": "Marked fixed", "zh": "已标记为已修复", "src_lang": "en", "status": {"en": "confirmed", "zh": "confirmed"}}
 
 
+def thread_owner(t: dict) -> str:
+    """Who a thread's attachments belong to in the file rule: its part, the supplier of its order (``_order:<company>``), or the General thread."""
+    if t.get("order_id"):
+        return "_order:%s" % (t.get("supplier_company") or "")
+    return str(t.get("part_id") or "") or "_general"
+
+
+def order_thread_visible(user: Optional[dict], production: Optional[dict], t: Any) -> bool:
+    """An order thread (owner 2026-12-16: the message of a placed order) is read by who reads the orders (editors, admins, the holder of the
+    orders right) and by the members of the order's supplier company; never by another factory member or a project viewer.  Every other
+    thread: True (this rule changes nothing else)."""
+    if not isinstance(t, dict) or not t.get("order_id"):
+        return True
+    from motor_ai_sim.production import access
+    if user and access.can_read_orders(user, production or {}):
+        return True
+    company = member_company(str((user or {}).get("email") or ""), production)
+    return bool(company) and str(t.get("supplier_company") or "") == company
+
+
+_HIDDEN_ORDER_FILES: Dict[tuple, frozenset] = {}
+
+
+def hidden_order_files(die: str, config: str, user: Optional[dict], production: Optional[dict]) -> frozenset:
+    """The attachments of the order threads ``user`` may not read (:func:`order_thread_visible`): a supplier answers there with his quotation
+    or invoice, so for anybody outside that order such a file does not exist (404 on every read path, never in a zip).  Cached while
+    ``threads.json`` is unchanged."""
+    try:
+        st = store._data_path(die, config, "threads.json").stat()
+        stamp = (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return frozenset()
+    email = str((user or {}).get("email") or "").lower()
+    key = (str(store.path_for(die, config)), stamp, email, str((user or {}).get("role") or ""), json_key(production),
+           member_company(email, production))                     # the company can come from the Directory: part of the key, never stale
+    hit = _HIDDEN_ORDER_FILES.get(key)
+    if hit is None:
+        out = set()
+        for t in (store.load_file(die, config, "threads.json") or {}).get("threads") or []:
+            if isinstance(t, dict) and t.get("order_id") and not order_thread_visible(user, production, t):
+                for m in t.get("messages") or []:
+                    for a in (m.get("attachments") or []) if isinstance(m, dict) else []:
+                        if isinstance(a, dict) and a.get("file_id"):
+                            out.add(str(a["file_id"]))
+        if len(_HIDDEN_ORDER_FILES) > 256:
+            _HIDDEN_ORDER_FILES.clear()
+        hit = _HIDDEN_ORDER_FILES[key] = frozenset(out)
+    return hit
+
+
+def json_key(production: Optional[dict]) -> str:
+    """The parts of a production record the order-thread rule reads (members with their role, company and rights; the order-rights mode)."""
+    import json
+    rec = production or {}
+    return json.dumps([rec.get("members") or [], rec.get("order_rights")], sort_keys=True, default=str)
+
+
 class Scope:
     """What a scoped member reaches in ONE production, read from its stored files at construction.
 
@@ -184,8 +241,9 @@ class Scope:
     his, unless an editor shared that document with his category (``for_categories``).  Such files are listed for the admin preview
     (``shared_hidden``)."""
 
-    def __init__(self, die: str, config: str, cats: FrozenSet[str]):
+    def __init__(self, die: str, config: str, cats: FrozenSet[str], company: Optional[str] = None):
         self.die, self.config, self.categories = die, config, frozenset(cats)
+        self.company = company                                     # his supplier company (member_company): the order threads of its orders are his
         self.all_parts: List[dict] = [p for p in (store.load_file(die, config, "parts.json").get("parts") or []) if isinstance(p, dict)]
         self.parts: List[dict] = [p for p in self.all_parts
                                   if p.get("kind") != "assembly" and C.normalize(p.get("category")) in self.categories]
@@ -201,8 +259,14 @@ class Scope:
     def thread_ids(self) -> Set[str]:
         if self._thread_ids is None:
             threads = (store.load_file(self.die, self.config, "threads.json") or {}).get("threads") or []
-            self._thread_ids = {str(t.get("id")) for t in threads if isinstance(t, dict) and self.has_part(t.get("part_id"))}
+            self._thread_ids = {str(t.get("id")) for t in threads if isinstance(t, dict) and self.his_thread(t)}
         return self._thread_ids
+
+    def his_thread(self, t: dict) -> bool:
+        """A thread of one of his parts, or the order thread of an order placed with his company (owner 2026-12-16)."""
+        if t.get("order_id"):
+            return bool(self.company) and str(t.get("supplier_company") or "") == self.company
+        return self.has_part(t.get("part_id"))
 
     def has_thread(self, thread_id: Any) -> bool:
         return str(thread_id or "") in self.thread_ids
@@ -257,7 +321,7 @@ class Scope:
                 for m in (t.get("messages") or []) if isinstance(t, dict) else []:
                     for a in (m.get("attachments") or []) if isinstance(m, dict) else []:
                         if isinstance(a, dict):
-                            own(a.get("file_id"), t.get("part_id") or "_general")
+                            own(a.get("file_id"), thread_owner(t))
             for rev in (store.load_file(self.die, self.config, "revisions.json") or {}).get("revisions") or []:
                 files = rev.get("files") if isinstance(rev, dict) and isinstance(rev.get("files"), dict) else {}
                 for key in ("new", "superseded"):
@@ -272,7 +336,7 @@ class Scope:
             for fid, who in owners.items():
                 if fid in internal or fid in quotations:
                     continue
-                if who <= self.part_ids or fid in granted:
+                if who <= self.part_ids | self._order_owner() or fid in granted:
                     mine.add(fid)
                 elif who & self.part_ids:
                     self._shared_hidden.add(fid)                # also linked to a part / place outside his scope: not his
@@ -310,7 +374,10 @@ class Scope:
         return out
 
     def threads(self, threads: Iterable[Any]) -> List[dict]:
-        return [t for t in threads if isinstance(t, dict) and self.has_part(t.get("part_id"))]
+        return [t for t in threads if isinstance(t, dict) and self.his_thread(t)]
+
+    def _order_owner(self) -> Set[str]:
+        return {"_order:%s" % self.company} if self.company else set()
 
     def revision_touches(self, rev: dict) -> bool:
         if any(isinstance(c, dict) and self.has_part(c.get("part_id")) for c in rev.get("changes") or []):
@@ -432,22 +499,28 @@ def _stamp(die: str, config: str) -> tuple:
     return tuple(out)
 
 
-def cached(die: str, config: str, cats: FrozenSet[str]) -> Scope:
+def cached(die: str, config: str, cats: FrozenSet[str], company: Optional[str] = None) -> Scope:
     """A :class:`Scope`, reused while none of its source files changed (stat only), so a per-file check in a loop stays cheap and a
     category change of a part is seen by the next request."""
-    key = (str(store.path_for(die, config)), frozenset(cats), _stamp(die, config))
+    key = (str(store.path_for(die, config)), frozenset(cats), company, _stamp(die, config))
     sc = _CACHE.get(key)
     if sc is None:
         if len(_CACHE) > 64:
             _CACHE.clear()
-        sc = _CACHE[key] = Scope(die, config, cats)
+        sc = _CACHE[key] = Scope(die, config, cats, company)
     return sc
+
+
+def for_member(die: str, config: str, email: str, production: Optional[dict]) -> Optional[Scope]:
+    """The :class:`Scope` of a member by address (lists and counters that have no request), or None when he is not scoped."""
+    cats = member_categories(email, production)
+    return cached(die, config, cats, member_company(email, production)) if cats is not None else None
 
 
 def for_request(user: Optional[dict], production: Optional[dict], die: str, config: str) -> Optional[Scope]:
     """The :class:`Scope` of ``user`` in this production, or None when he is not scoped (then nothing is filtered)."""
     cats = categories_for(user, production)
-    return cached(die, config, cats) if cats is not None else None
+    return cached(die, config, cats, member_company(str((user or {}).get("email") or ""), production)) if cats is not None else None
 
 
 #: what a scoped member reads of the production record: the production itself, never its member list or money flags

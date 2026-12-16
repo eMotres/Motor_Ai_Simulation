@@ -187,7 +187,7 @@ def list_productions(request: Request):
             continue
         if not _is_admin(user) and scope.member_categories(email, rec) is not None:
             # a category-scoped supplier: the production itself and his own row, counts of his parts' threads only (scope.py)
-            sc = scope.cached(rec["die"], rec["config"], scope.member_categories(email, rec))
+            sc = scope.for_member(rec["die"], rec["config"], email, rec)
             try:
                 can_open = access.full_view_denial(request, user, rec) is None
                 mine = sc.threads(unread.threads_with_unread(rec["die"], rec["config"], email)) if can_open else []
@@ -200,8 +200,10 @@ def list_productions(request: Request):
         # a badge never breaks the list; an OEM member without the NDA cannot open the threads, so sees no count either
         try:
             can_open = access.full_view_denial(request, user, rec) is None
-            rec["unread_messages"] = unread.production_count(rec["die"], rec["config"], email, started) if can_open else 0
-            rec["open_remarks"] = remarks.open_count(store.load_file(rec["die"], rec["config"], "threads.json").get("threads", [])) if can_open else 0
+            seen = (lambda t, _rec=rec: scope.order_thread_visible(user, _rec, t))      # another supplier's order thread is not counted
+            rec["unread_messages"] = unread.production_count(rec["die"], rec["config"], email, started, seen) if can_open else 0
+            rec["open_remarks"] = remarks.open_count([t for t in store.load_file(rec["die"], rec["config"], "threads.json").get("threads", [])
+                                                      if isinstance(t, dict) and seen(t)]) if can_open else 0
         except Exception:                                   # noqa: BLE001
             log.warning("unread count failed for %s/%s", rec.get("die"), rec.get("config"), exc_info=True)
             rec["unread_messages"] = 0
@@ -1406,6 +1408,8 @@ def _file_download_allowed(file_id: str, die: str, config: str, user: dict, prod
     sc = scope.for_request(user, production, die, config)
     if sc is not None and not sc.has_file(file_id):
         return False                                        # a category-scoped supplier: only the files of his parts (scope.py)
+    if sc is None and file_id in scope.hidden_order_files(die, config, user, production):
+        return False                                        # an attachment of an order thread he may not read (another supplier's quotation)
     if blocked_file_ids is None:
         blocked_file_ids = _blocked_file_ids(user, production, die, config)
     return file_id not in blocked_file_ids
@@ -2194,7 +2198,7 @@ def _archive_candidates(die: str, config: str, user: dict, production: dict) -> 
             add(doc.get("file_id"), name, folder)
 
     for thread in (store.load_file(die, config, "threads.json") or {}).get("threads", []):
-        if not isinstance(thread, dict) or (sc is not None and not sc.has_part(thread.get("part_id"))):
+        if not isinstance(thread, dict) or (sc is not None and not sc.his_thread(thread)) or not scope.order_thread_visible(user, production, thread):
             continue
         for message in thread.get("messages", []) or []:
             if not isinstance(message, dict):
@@ -2434,9 +2438,13 @@ def _people(user: dict, production: dict, value: Any) -> Any:
 
 
 def _scoped_thread(user: dict, production: dict, die: str, config: str, thread_id: str) -> None:
-    """404 when a category-scoped supplier names a thread that is not one of his parts' threads."""
+    """404 when a category-scoped supplier names a thread that is not one of his parts' (or his orders') threads, and for anybody else an
+    order thread he may not read (``scope.order_thread_visible``)."""
     sc = scope.for_request(user, production, die, config)
     if sc is not None and not sc.has_thread(thread_id):
+        raise scope.not_found()
+    t = _find_thread(die, config, thread_id)
+    if isinstance(t, dict) and not scope.order_thread_visible(user, production, t):
         raise scope.not_found()
 
 
@@ -2468,7 +2476,9 @@ def list_threads(request: Request, die: str, config: str):
     threads = unread.threads_with_unread(die, config, _email(user))
     sc = scope.for_request(user, _production, die, config) if viewer is None else None
     if sc is not None:
-        threads = sc.threads(threads)                       # a category-scoped supplier: his parts' threads only
+        threads = sc.threads(threads)                       # a category-scoped supplier: his parts' threads (and his orders' threads) only
+    else:
+        threads = [t for t in threads if scope.order_thread_visible(user, _production, t)]     # another supplier's order thread is not listed
     if viewer is not None:
         # a project viewer reads only the threads an editor opened to the customer; the rest is factory-only
         threads = [t for t in threads if project_link.customer_visible_thread(t)]
@@ -2493,6 +2503,8 @@ async def patch_thread(request: Request, die: str, config: str, thread_id: str):
         body = None
     if not isinstance(body, dict) or not isinstance(body.get("customer_visible"), bool):
         raise HTTPException(status_code=422, detail="customer_visible: true | false expected")
+    if body["customer_visible"] and (_find_thread(die, config, thread_id) or {}).get("order_id"):
+        raise HTTPException(status_code=422, detail="An order thread stays between us and the supplier; it is never opened to the customer.")
     flag = bool(body["customer_visible"])
     found = {}
 
@@ -2539,7 +2551,7 @@ async def mark_thread_read(request: Request, die: str, config: str, thread_id: s
     sc = scope.for_request(user, _production, die, config)
     if sc is not None:                                      # a scoped supplier: the count of his parts' threads only
         return {"last_read_id": last, "unread": sum(int(t.get("unread") or 0) for t in sc.threads(unread.threads_with_unread(die, config, _email(user))))}
-    return {"last_read_id": last, "unread": unread.production_count(die, config, _email(user))}
+    return {"last_read_id": last, "unread": unread.production_count(die, config, _email(user), None, lambda t: scope.order_thread_visible(user, _production, t))}
 
 
 @router.post("/{die}/{config}/threads")
@@ -2556,7 +2568,7 @@ async def create_thread(request: Request, die: str, config: str):
     def mut(d):
         rows = d.setdefault("threads", [])
         for row in rows:
-            if isinstance(row, dict) and (row.get("part_id") or None) == (part_id or None):
+            if isinstance(row, dict) and not row.get("order_id") and (row.get("part_id") or None) == (part_id or None):     # an order thread is never General
                 made["thread"] = row
                 return
         made["thread"] = models.normalize_thread({"part_id": part_id})
@@ -3101,6 +3113,8 @@ async def retry_translation(request: Request, die: str, config: str):
     ref = await _json_or_form(request)
     if not isinstance(ref, dict):
         raise HTTPException(status_code=400, detail="Translation reference required")
+    if str(ref.get("entity") or "") == "thread":
+        _scoped_thread(user, _production, die, config, str(ref.get("entity_id") or ""))     # nobody touches a thread he may not read
     _apply_translation(die, config, ref, retry=True)
     _audit(_email(user), die, config, "translate_retry", ref.get("entity", ""), ref.get("entity_id", ""), {"ref": ref})
     return {}
@@ -3121,6 +3135,8 @@ async def confirm_translation(request: Request, die: str, config: str):
         # supplying new text for a part / process / production / revision field is a DESIGN change: editors only
         # (an OEM proposes; confirming an existing machine translation without new text stays open to members)
         require_editor_with_full_view(request, die, config)
+    if str(ref.get("entity") or "") == "thread":
+        _scoped_thread(user, _production, die, config, str(ref.get("entity_id") or ""))     # nobody touches a thread he may not read
     _apply_translation(die, config, ref, lang=lang, text=text)
     _audit(_email(user), die, config, "translate_confirm", ref.get("entity", ""), ref.get("entity_id", ""), {"ref": ref, "lang": lang})
     return {}

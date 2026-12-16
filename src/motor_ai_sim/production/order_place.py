@@ -35,8 +35,8 @@ def message_text(order: dict, die: str, config: str, product_type: str = "motor"
     number = order.get("number") or order["id"][-8:]
     lines = "\n".join(_line(ln) for ln in order.get("lines") or [])
     note = str(order.get("supplier_note") or "").strip()                     # the note TO the supplier; the internal note never leaves
-    count_en = (" - %s %s" % (order.get("motors", 1), O.unit_words(product_type)["en"])) if product_type == "motor" else ""
-    count_zh = (" - %s %s" % (order.get("motors", 1), O.unit_words(product_type)["zh"])) if product_type == "motor" else ""
+    count_en = (" - " + O.count_text(order.get("motors", 1), product_type)["en"]) if product_type == "motor" else ""
+    count_zh = (" - " + O.count_text(order.get("motors", 1), product_type)["zh"]) if product_type == "motor" else ""
     mail_en = " The order sheet and the drawings were sent to you by e-mail." if mailed else ""
     mail_zh = "订单表和图纸已通过电子邮件发送给您。" if mailed else ""
     en = ("Order %s has been placed with you - %s / %s%s.\n\nLines:\n%s%s\n\nPlease confirm the order and enter your price for every line "
@@ -61,11 +61,15 @@ def readers(production: dict, company: Optional[str]) -> List[str]:
 
 def digest(order: dict, mail: Dict[str, Any], message: Dict[str, Any]) -> str:
     """What the confirmation is about, besides the editable CC / subject / body: the order (supplier, lines, quantities, notes to the supplier),
-    the files that go out, the recipient and the message.  A change of any of them after the preview refuses the place step."""
+    the files that go out, the recipient and the message.  A change of any of them after the preview refuses the place step.
+
+    The order sheet (``order.xlsx``) is NOT in it by its bytes: the workbook carries the time it was made, so its size and hash differ between
+    the preview and the click (a refused place step the person cannot explain).  It is made from the order, which is in the basis line by line.
+    The package is in it by its sha256: it is made from the parts' files with their stored times, so the same files give the same zip."""
     basis = {"order": order.get("id"), "status": order.get("status"), "supplier": (order.get("supplier") or {}).get("id"),
              "motors": order.get("motors"), "note": order.get("supplier_note") or "",
              "lines": [[ln.get("part_id"), ln.get("qty")] for ln in order.get("lines") or []],
-             "files": [[f.get("name"), f.get("bytes"), f.get("sha256")] for f in mail.get("files") or []], "to": mail.get("to"),
+             "files": [[f.get("name"), f.get("sha256")] for f in mail.get("files") or [] if f.get("kind") == "package"], "to": mail.get("to"),
              "message": message}
     return hashlib.sha256(json.dumps(basis, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:24]
 

@@ -511,8 +511,18 @@ def _both(pair: dict) -> str:
 def unit_words(product_type: str = "motor") -> dict:
     """What an order counts: motors for a motor production, neutral "units 套" for any other product (a controller, an electronics board): the order sheet and the mail use these."""
     if product_type == "motor":
-        return {"en": "motors", "zh": "台电机", "head_total": "Motors 台数", "head_per": "Per motor 每台"}
-    return {"en": "units", "zh": "套", "head_total": "Units 套数", "head_per": "Per unit 每套"}
+        return {"en": "motors", "en_one": "motor", "zh": "台电机", "head_total": "Motors 台数", "head_per": "Per motor 每台"}
+    return {"en": "units", "en_one": "unit", "zh": "套", "head_total": "Units 套数", "head_per": "Per unit 每套"}
+
+
+def count_text(n: Any, product_type: str = "motor") -> dict:
+    """"1 motor" / "10 motors" (English singular for one; Chinese has no plural): the count of an order in the mail, its subject and its message."""
+    w = unit_words(product_type)
+    try:
+        one = int(n) == 1
+    except (TypeError, ValueError):
+        one = False
+    return {"en": "%s %s" % (n, w["en_one"] if one else w["en"]), "zh": "%s %s" % (n, w["zh"])}
 
 
 def build_xlsx(order: dict, production_title: str = "", product_type: str = "motor") -> bytes:

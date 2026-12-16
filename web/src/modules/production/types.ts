@@ -678,6 +678,10 @@ export type QuoteState = 'not_quoted' | 'quoted' | 'expired';
 export interface QuoteBreak { qty: number; unit_price: number }
 export interface QuoteValues { breaks: QuoteBreak[]; currency: string; lead_time_days: number | null; moq: number | null; tooling_nre: number | null;
   valid_until: string | null; note: string }
+/** A quotation file of one order read by the site agent (owner 2026-12-16): a proposal per order line; nothing is saved before his click. */
+export interface QuoteImport { id: string; order_id: string; name: string; at: string; status: 'ready' | 'failed'; error?: string | null; quote_date?: string | null;
+  lines: Array<{ part_id: string; values: QuoteValues | null; flags: Array<'review' | 'ambiguous' | 'unreadable'>; source_text: string }>; unmatched: string[];
+  accepted?: { at: string; parts: string[] } | null }
 export interface MyQuote extends QuoteValues { id: string; part_id: string; file?: { file_id: string; name: string } | null; updated_at?: string; state: QuoteState }
 export interface QuotePart { id: string; name: Bilingual | string; number?: string | null; revision?: string | null; material?: Bilingual | string | null;
   finish?: Bilingual | string | null; qty_per_motor: number | null; order_total: number | null }

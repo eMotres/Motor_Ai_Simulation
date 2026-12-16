@@ -5,7 +5,7 @@ import { errorInfo, productionDocumentsZipPath, supersededPrompt, productionProc
 import type { RescaledLine } from './costRescale';
 import type {
   AssemblyProcessView, AssemblyStep, AssemblyTree, Bilingual, BomImportPlan, BomRow, CostRow, CostsData, CertStatus, DocumentRec, ExtraCost, Member, MemberRole, Part, PartFiles, ProcessSection, Production, Proposal, Revision, RevisionPreview, SupersedePair,
-  ProductionAccess, CategoriesData, NestingSettings, OrderDetail, OrderSummary, SupplierForm, SupplierRec, InvoiceEdit, InvoiceAssistReport, InvoiceUndoResult, InvoiceProposal, InvoiceProposalSummary, Thread, TranslationRef, Lang, ProcurementData, ProcurementLine, ScheduleData, ScheduleBaseline, TimelineData, ApplyToBom, PriceSuggestion, OrderSendPreview, OrderSendRecord, OrderPlacePreview, OrderPlaceResult, ScopePreview, MyQuotes, MyQuote, SupplierOrder, QuoteValues, OurQuotes, MyPartsProduction,
+  ProductionAccess, CategoriesData, NestingSettings, OrderDetail, OrderSummary, SupplierForm, SupplierRec, InvoiceEdit, InvoiceAssistReport, InvoiceUndoResult, InvoiceProposal, InvoiceProposalSummary, Thread, TranslationRef, Lang, ProcurementData, ProcurementLine, ScheduleData, ScheduleBaseline, TimelineData, ApplyToBom, PriceSuggestion, OrderSendPreview, OrderSendRecord, OrderPlacePreview, OrderPlaceResult, ScopePreview, MyQuotes, MyQuote, SupplierOrder, QuoteImport, QuoteValues, OurQuotes, MyPartsProduction,
   OrderLineFiles } from './types';
 
 const API = (import.meta.env.VITE_API_URL ?? 'http://localhost:8001') as string;
@@ -465,6 +465,15 @@ export const productionApi = {
   myQuotes: (die: string, config: string) => call<MyQuotes>('GET', `${base(die, config)}/offers/mine`),
   myOrders: (die: string, config: string) => call<{ orders: SupplierOrder[] }>('GET', `${base(die, config)}/offers/orders`),
   /** "Submit prices" (owner 2026-12-16): his current quotes go into this order in one step, and our side gets one mail */
+  /** his quotation file of one order: read by the site agent into a proposal (nothing saved) */
+  importMyQuotation: (die: string, config: string, orderId: string, file: File) => {
+    const fd = new FormData();
+    fd.append('file', file, file.name);
+    return call<QuoteImport>('POST', `${base(die, config)}/offers/orders/${enc(orderId)}/quotation`, fd);
+  },
+  /** the ticked lines become his quotes; ``submit`` then puts them into the order (one mail to MOTRES) */
+  acceptMyQuotation: (die: string, config: string, orderId: string, importId: string, lines: Record<string, QuoteValues>, submit: boolean) =>
+    call<{ saved: string[]; changed?: string[] }>('POST', `${base(die, config)}/offers/orders/${enc(orderId)}/quotation/${enc(importId)}/accept`, { lines, submit }),
   submitMyPrices: (die: string, config: string, orderId: string) =>
     call<{ submitted_at: string; changed: string[]; without: Array<{ part_id: string; reason: string }>; orders: SupplierOrder[] }>('POST', `${base(die, config)}/offers/orders/${enc(orderId)}/submit`),
   putMyQuote: (die: string, config: string, partId: string, values: QuoteValues) => call<MyQuote>('PUT', `${base(die, config)}/offers/mine/${enc(partId)}`, values),

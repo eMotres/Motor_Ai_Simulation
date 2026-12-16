@@ -215,3 +215,22 @@ its price applies (Q4). Code: `production/order_quotes.py`.
   after the quote date marks the order line and our quote view. The price still applies.
 - **Orders list.** The order's total per currency and the count of priced lines, for who sees order prices (`can_see_order_prices`, the
   rule of the order detail). The list says "3 of 5 priced" when lines are missing.
+
+## His quotation file for an order (2026-12-16)
+
+Owner: «…или импортировал файл и агент их забивал сам»; the prices still take effect only through his submit. Code:
+`production/quote_import.py`.
+
+- **Upload.** On each of his orders, "Import quotation file": one PDF, picture or xlsx (`POST …/offers/orders/{order_id}/quotation`, in
+  `SCOPED_ROUTES`; only a placed order of his company). The file joins the production's quotation files (`offers.quotation_file_ids`):
+  404 on every production file path, served by the offers routes to him and to who sees order prices
+  (`GET …/orders/{order_id}/quotations`).
+- **Reading.** The site agent proposes: the reader of `invoice.py` (the server's Haiku key, the same file handling and limits, the same
+  strict JSON parse) with a quotation prompt. It matches the file's lines to THAT order's lines only; the model never sees a price of ours.
+  Each proposed line passes `offers.clean`. A line matched by name only is flagged `review`, a part found twice `ambiguous`, a line
+  without readable values `unreadable`. Lines of the file that are not in the order are listed as unmatched.
+- **Nothing saved before his click.** He checks each line against his current price, corrects a price, unticks a line. "Save to my prices"
+  writes the ticked lines into his quotes, a draft with nothing in the order. "Save and submit" then runs the order's submit (one mail
+  to our side).
+- **Cap.** The reads spend the server's key on a supplier's click: at most 5 per order and 20 per production per rolling day; a failed
+  read counts.

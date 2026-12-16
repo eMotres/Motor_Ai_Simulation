@@ -116,6 +116,27 @@ def _tree(doc):
                 materials=collections.Counter(mats), asset=(doc.get("asset") or {}).get("extras"))
 
 
+def _delta(b1, b2):
+    return max(abs(x - y) for x, y in zip(b1[0] + b1[1], b2[0] + b2[1]))
+
+
+def box_problems(src_boxes, dst_boxes):
+    """One text per mesh whose bounding box the packed file lost or moved, saying WHICH: ``Part_7: no box in the packed file (1 in the source)``,
+    ``Part_7: 2 boxes in the packed file, 1 in the source``, ``Part_7: moved 0.521 mm``."""
+    out = []
+    for name, bxs in src_boxes.items():
+        got = sorted(dst_boxes.get(name) or [])
+        if not got:
+            out.append("%s: no box in the packed file (%d in the source)" % (name, len(bxs)))
+        elif len(got) != len(bxs):
+            out.append("%s: %d boxes in the packed file, %d in the source" % (name, len(got), len(bxs)))
+        else:
+            d = max(_delta(b1, b2) for b1, b2 in zip(sorted(bxs), got))
+            if d > BBOX_TOL_MM:
+                out.append("%s: moved %.3f mm" % (name, d))
+    return out
+
+
 def check(src, dst):
     """Problems of a packed GLB against its canonical GLB (bytes, bytes); [] = the viewer sees the same model."""
     try:
@@ -142,14 +163,9 @@ def check(src, dst):
         out.append("materials differ")
     if ta["asset"] != tb["asset"]:
         out.append("asset extras differ")
-    moved = []
-    for name, bxs in ta["boxes"].items():
-        got = sorted(tb["boxes"].get(name) or [])
-        if len(got) != len(bxs) or any(max(abs(x - y) for x, y in zip(lo + hi, lo2 + hi2)) > BBOX_TOL_MM
-                                       for (lo, hi), (lo2, hi2) in zip(sorted(bxs), got)):
-            moved.append(name)
-    if moved:
-        out.append("bounding box missing or moved by more than %.2f mm: %d meshes (%s)" % (BBOX_TOL_MM, len(moved), ", ".join(map(str, moved[:3]))))
+    bad = box_problems(ta["boxes"], tb["boxes"])
+    if bad:
+        out.append("bounding box missing or moved by more than %.2f mm: %d meshes (%s)" % (BBOX_TOL_MM, len(bad), "; ".join(bad[:3])))
     if len(dst) >= len(src):
         out.append("not smaller (%d >= %d bytes)" % (len(dst), len(src)))
     return out
@@ -287,3 +303,34 @@ def selftest(cmd=None):
     if not r["ok"]:
         return False, "gltfpack self-test failed: %s" % r["message"]
     return True, "gltfpack self-test ok (%s): %d -> %d bytes" % (tool_version(cmd or find_tool() or []), r["bytes_in"], r["bytes_out"])
+
+
+def diagnose(src_path, names, cmd=None):
+    """What ``check`` sees for named meshes of one GLB after packing it: the numbers (read-only; the packed copy is a temporary file).  Used on
+    the machine that has gltfpack: ``python -m motor_ai_sim.cad.viewer_pack diag model_full.glb Part_850 Part_855``."""
+    import tempfile
+    cmd = list(cmd or find_tool() or [])
+    if not cmd:
+        return ["gltfpack not found (set $MOTRES_GLTFPACK or put gltfpack on PATH)"]
+    src = open(src_path, "rb").read()
+    with tempfile.TemporaryDirectory() as d:
+        dst_path = os.path.join(d, "packed.glb")
+        p = subprocess.run(cmd + ["-i", src_path, "-o", dst_path] + list(TOOL_ARGS), capture_output=True, text=True, timeout=1800)
+        if p.returncode != 0 or not os.path.isfile(dst_path):
+            return ["gltfpack exit %s: %s" % (p.returncode, (p.stderr or p.stdout or "").strip()[-400:])]
+        dst = open(dst_path, "rb").read()
+    a, b = _tree(json_chunk(src)), _tree(json_chunk(dst))
+    lines = ["problems: %s" % (check(src, dst) or "none"), "sizes: %d -> %d bytes" % (len(src), len(dst))]
+    tris = lambda t: {n: c for (n, c), k in t["meshes"].items() for _ in range(k)}      # noqa: E731
+    ta_, tb_ = tris(a), tris(b)
+    for n in names:
+        lines.append("%s: triangles %s -> %s; boxes source %s; packed %s" % (n, ta_.get(n), tb_.get(n), a["boxes"].get(n), b["boxes"].get(n)))
+    return lines
+
+
+if __name__ == "__main__":
+    import sys
+    if len(sys.argv) >= 3 and sys.argv[1] == "diag":
+        print("\n".join(diagnose(sys.argv[2], sys.argv[3:])))
+    else:
+        print("usage: python -m motor_ai_sim.cad.viewer_pack diag MODEL.glb [NODE ...]")

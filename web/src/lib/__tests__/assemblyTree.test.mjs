@@ -79,9 +79,12 @@ test('one public viewer delegates to its minimal PartTree and all four hosts use
   assert.ok(viewer.includes("from './PartTree'") && viewer.includes('<PartTree'));
   for(const p of ['components/model3d/Model3DPanel.tsx','components/geometry/GeometryFullPanel.tsx','components/materials/FullPartsPanel.tsx','components/viewer3d/UnifiedActiveMotorScene.tsx'])
     assert.match(read(p),/from ['"][^'"]*modules\/viewer3d['"]/ ,p);
-  assert.ok(read('components/common/FieldViewer.tsx').includes("from '../../modules/viewer3d'"));
-  assert.ok(read('components/viewer3d/ComponentTree.tsx').includes("from '../../modules/viewer3d'"));
-  assert.equal(existsSync(join(root,'components/viewer3d/ComponentTreeView.tsx')),false);
+  assert.ok(read('modules/viewer3d/internal/FieldMapViewer.tsx').includes("from './PartTree'"));   // the field maps' tree is the same PartTree
+  assert.equal(existsSync(join(root,'components/common/FieldViewer.tsx')),false);
+  // one tree: the duplicate tree hosts are gone, and a CAD assembly is grouped by the same categories as Materials
+  for(const gone of ['viewer3d/ComponentTree.tsx','viewer3d/ComponentTreeView.tsx','viewer3d/MotorScene.tsx','materials/MotorAssignmentPanel.tsx','materials/MotorCrossSection.tsx'])
+    assert.equal(existsSync(join(root,'components',gone)),false,gone);
+  assert.ok(read('components/model3d/projectModelTree.ts').includes('categoryOfCadName'));
   for(const old of ['ModelCanvas.tsx','modelViewer.ts','NavigationCube.tsx','UnifiedModelViewer.tsx','UnifiedViewerToolbar.tsx'])
     assert.equal(existsSync(join(root,'components/model3d',old)),false,old);
 });

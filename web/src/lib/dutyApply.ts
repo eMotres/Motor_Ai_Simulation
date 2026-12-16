@@ -14,7 +14,10 @@
  * changes.  Both then run the local half (lib/dutyLocalApply).
  */
 import { useMotorStore } from '../stores/motorStore';
-import { clearDutyMaterialsKeys, setActiveDuty } from './dutySettings';
+import { clearActiveDuty, clearDutyMaterialsKeys, setActiveDuty } from './dutySettings';
+import { heldTakeOf } from './takes';
+import { heldText, HeldError } from './heldText';
+import { nsT } from '../i18n/nsT';
 import {
   applyDutyLocal, fetchDutyPayload, leaveForDuty, type LocalApplyResult,
 } from './dutyLocalApply';
@@ -48,7 +51,7 @@ export const STALE_BUILD_NOTICE = ' — saved results are from an older build; R
  * caller's own confirmation already covered the unsaved work (the strip's
  * "discard and reload"), only a running job is still asked about.
  */
-export async function applyDutyEverywhere(die: string, cfg: string, duty: string,
+export async function applyDutyEverywhere(die: string, cfg: string, duty: string | null,
                                           canWrite: boolean,
                                           permit?: LoadPermit | null,
                                           opts: { released?: boolean } = {}): Promise<LocalApplyResult> {
@@ -89,7 +92,7 @@ export async function applyDutyEverywhere(die: string, cfg: string, duty: string
     // only inside the local half below, because the server writes in between
     // can move panel fields (the battery's V_bus prefill) and those belong to
     // the incoming duty.  applyDutyLocal repeats both — idempotent.
-    try { setActiveDuty(die, cfg, duty); } catch { /* quota */ }
+    try { if (duty) setActiveDuty(die, cfg, duty); else clearActiveDuty(); } catch { /* quota */ }
     // The MATERIALS are per-duty too, and their default is "the machine's
     // own" — an ABSENT key, not a value.  So they are cleared here, before
     // this duty's snapshot (the `materials:` dict applied below) and its
@@ -121,7 +124,7 @@ export async function applyDutyEverywhere(die: string, cfg: string, duty: string
       //    that still asks (the old 409 dialog) takes the same path.
       const ar = await fetch(`${API}/api/family/activate`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ die, config: cfg, duty, geometry_choice: 'keep_die' }),
+        body: JSON.stringify({ die, config: cfg, duty: duty ?? undefined, geometry_choice: 'keep_die' }),
       });
       if (ar.ok) {
         try {
@@ -145,9 +148,13 @@ export async function applyDutyEverywhere(die: string, cfg: string, duty: string
       if (!ar.ok) {
         let why = `HTTP ${ar.status}`;
         try {
-          const dt = (await ar.json()).detail;
+          const body = await ar.json();
+          const dt = body.detail;
           why = (dt && typeof dt === 'object' ? dt.message : dt) ?? why;
-        } catch { /* no body */ }
+          // a motor held by somebody's take: said in words, and the page says it kept the previous motor (owner 2026-12-05)
+          const held = heldTakeOf(body);
+          if (held) throw new HeldError(heldText(nsT('motors'), held));
+        } catch (e) { if (e instanceof HeldError) throw e; /* no body */ }
         const authHint = (ar.status === 401 || ar.status === 403)
           ? ' — sign in again and retry' : '';
         throw new Error(`cannot activate ${die} / ${cfg}: ${why}${authHint}`);

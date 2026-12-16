@@ -18,6 +18,8 @@ import {
   buildThreadNormalMap, normalScaleFor, parseThread, resolveAxis, threadLabel, threadUVs, type ThreadInfo,
 } from './threadTexture';
 import { FreeOrbitControls } from './freeOrbit';
+import { runSliced } from './slicedWork';
+import { SectionCap } from './sectionCap';
 
 const THREAD_MAP_SIZE = 128;
 
@@ -38,6 +40,7 @@ export interface ViewerState {
 
 /** Faces meeting at more than this angle draw an outline; tessellated cylinders (a few degrees per facet) stay smooth. */
 const EDGE_ANGLE_DEG = 25;
+const EDGE_SLICE_MS = 12;                              // outline work per slice; the rest waits for the next tick
 
 export interface CameraPose {
   projection: 'perspective' | 'orthographic'; position: Vec3; up: Vec3; target: Vec3; zoom: number; halfH: number | null; near: number; far: number;
@@ -54,8 +57,10 @@ export class ModelViewer {
   private plane = new Plane(new Vector3(0, 0, -1), 0);
   private edgesOn = true;
   private edgeLines: LineSegments[] = [];
+  private edgeJob: (() => void) | null = null;      // cancels the outline build still running in slices
   private edgeMat: LineBasicMaterial | null = null;
   private edgeMatDim: LineBasicMaterial | null = null;
+  private cap!: SectionCap;
   private ray = new Raycaster();
   private marks = new Group();
   private picks: Vector3[] = [];
@@ -82,7 +87,7 @@ export class ModelViewer {
 
   constructor(host: HTMLElement) {
     this.host = host;
-    this.renderer = new WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'default' });
+    this.renderer = new WebGLRenderer({ antialias: true, alpha: true, stencil: true, powerPreference: 'default' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.localClippingEnabled = true;
     host.appendChild(this.renderer.domElement);
@@ -94,6 +99,8 @@ export class ModelViewer {
     const key = new DirectionalLight(0xffffff, 1.6); key.position.set(60, -80, 90);
     const fill = new DirectionalLight(0xffffff, 0.6); fill.position.set(-70, 60, -40);
     this.scene.add(key, fill, this.marks);
+    this.cap = new SectionCap(this.plane);
+    this.scene.add(this.cap.group);
     const el = this.renderer.domElement;
     el.addEventListener('pointerdown', (e) => this.down.set(e.clientX, e.clientY));
     el.addEventListener('pointerup', (e) => this.onPointerUp(e));
@@ -120,8 +127,9 @@ export class ModelViewer {
     const model = gltf.scene.getObjectByName('Model') ?? gltf.scene;
     const groups: PartGroup[] = [];
     for (const node of model.children) {
-      const ex = (node.userData ?? {}) as { family?: string; explode?: number };
-      groups.push({ name: node.name, family: ex.family ?? node.name, explode: Number(ex.explode ?? 0),
+      const ex = (node.userData ?? {}) as { family?: string; explode?: number; label?: string; path?: unknown };
+      groups.push({ name: node.name, family: ex.family ?? node.name, explode: Number(ex.explode ?? 0), ...(ex.label ? { label: String(ex.label) } : {}),
+        ...(Array.isArray(ex.path) && ex.path.length ? { path: ex.path.map(String).slice(0, 64) } : {}),
         children: node.children.map((c) => c.name), colour: this.colourOf(node) });
     }
     this.setObject(gltf.scene, groups, model);
@@ -181,6 +189,7 @@ export class ModelViewer {
   }
 
   private clear(): void {
+    this.cap?.reset();
     if (this.root) {
       this.scene.remove(this.root);
       this.root.traverse((o) => {
@@ -191,6 +200,8 @@ export class ModelViewer {
         }
       });
     }
+    this.edgeJob?.();
+    this.edgeJob = null;
     for (const l of this.edgeLines ?? []) l.geometry.dispose();
     this.edgeLines = [];
     this.root = null;
@@ -204,6 +215,7 @@ export class ModelViewer {
   private makeControls(camera: PerspectiveCamera | OrthographicCamera): FreeOrbitControls {
     const c = new FreeOrbitControls(camera, this.renderer.domElement);
     c.addEventListener('change', () => { this.invalidate(); this.reportCameraDirection(); });
+    c.addEventListener('start', () => { this.pristine = false; });
     return c;
   }
 
@@ -318,6 +330,8 @@ export class ModelViewer {
     const p = sectionPlane(s.section.axis, s.section.position);
     this.plane.normal.set(...p.normal);
     this.plane.constant = s.section.on ? p.constant : 1e9;      // a plane far outside the model clips nothing
+    this.root?.updateMatrixWorld(true);
+    this.cap.update(this.root, s.section.on, Math.hypot(this.box.max[0] - this.box.min[0], this.box.max[1] - this.box.min[1], this.box.max[2] - this.box.min[2]));   // the filled cut face
     if (!s.measure) this.clearMarks();
     this.measuring = s.measure;
     this.hints = !!s.hints;
@@ -334,28 +348,38 @@ export class ModelViewer {
     return [this.edgeMat, this.edgeMatDim];
   }
 
-  /** One LineSegments child per mesh, built once per loaded model (on first use, so a viewer with outlines off pays nothing). */
+  /** One LineSegments child per mesh, built once per loaded model (on first use, so a viewer with outlines off pays nothing).
+   *  In slices of a few ms AFTER the model is shown: a STEP assembly of hundreds of bodies and millions of triangles held the first
+   *  frame behind the spinner for many seconds (owner 2026-11-23, an uploaded board).  A new model stops the old job. */
   private buildEdges(): void {
-    if (!this.root || this.edgeLines?.length) return;
+    if (!this.root || this.edgeLines?.length || this.edgeJob) return;
     this.edgeLines ??= [];
     const [mat] = this.edgeMaterials();
     const meshes: Mesh[] = [];
-    this.root.traverse((o) => { if ((o as Mesh).isMesh) meshes.push(o as Mesh); });
-    for (const m of meshes) {
-      const line = new LineSegments(new EdgesGeometry(m.geometry, EDGE_ANGLE_DEG), mat);
+    this.root.traverse((o) => { if ((o as Mesh).isMesh && !o.userData.ownEdges) meshes.push(o as Mesh); });
+    const root = this.root;
+    this.edgeJob = runSliced(meshes, (m) => {
+      const line = new LineSegments(new EdgesGeometry(m.geometry, EDGE_ANGLE_DEG), this.edgeMatFor(m, mat));
       line.name = '';
       line.userData.edge = true;
       line.raycast = () => {};            // picking and measuring hit the faces, never the outlines
       line.visible = this.edgesOn;
       m.add(line);
       this.edgeLines.push(line);
-    }
+    }, { sliceMs: EDGE_SLICE_MS, alive: () => !this.disposed && this.root === root, afterSlice: () => this.invalidate() });
+  }
+
+  /** The outline material of a mesh built while a highlight is on: dimmed when its part is not highlighted (as applyHighlight sets). */
+  private edgeMatFor(m: Mesh, mat: LineBasicMaterial): LineBasicMaterial {
+    const lit = m.material && !Array.isArray(m.material) ? (m.material as Material).opacity : 1;
+    return lit < 0.5 && this.edgeMatDim ? this.edgeMatDim : mat;
   }
 
   private setEdges(on: boolean): void {
     this.edgesOn = on;
     if (on) this.buildEdges();
     for (const l of this.edgeLines ?? []) l.visible = on;
+    this.root?.traverse((o) => { if (o.userData.edgeLine) o.visible = on; });      // the lines a scene brings itself (a mesh's triangle edges and outlines)
   }
 
   /** Highlight the nodes in `names` (selected part): they glow, every other node is dimmed; an empty set restores the model. */
@@ -393,15 +417,25 @@ export class ModelViewer {
 
   sectionRange(axis: Axis): { min: number; max: number } { return sectionRange(this.box, axis); }
 
+  /** true from a fit until the user moves the camera; the size the last fit was made for */
+  private pristine = false;
+  private fitW = 1;
+  private fitH = 1;
+
   fit(): void {
+    this.pristine = true; this.fitW = Math.max(1, this.host.clientWidth); this.fitH = Math.max(1, this.host.clientHeight);
     const visible = new Box3();
+    const framed = new Box3();                 // the same without the parts that are not framed (the air round a machine, a grid)
     this.root?.updateMatrixWorld(true);
     this.root?.traverse((o) => {
       const m = o as Mesh;
       if (!m.isMesh) return;
-      for (let n: Object3D | null = m; n; n = n.parent) if (!n.visible) return;
+      let skipped = false;
+      for (let n: Object3D | null = m; n; n = n.parent) { if (!n.visible) return; if (n.userData.noFit) skipped = true; }
       visible.expandByObject(m);
+      if (!skipped) framed.expandByObject(m);
     });
+    if (!framed.isEmpty()) visible.copy(framed);
     const b = visible.isEmpty() ? new Box3(new Vector3(...this.box.min), new Vector3(...this.box.max)) : visible;
     const c = b.getCenter(new Vector3());
     const halfW = Math.max(1, (b.max.x - b.min.x) / 2);
@@ -543,6 +577,9 @@ export class ModelViewer {
       this.camera.top = halfH; this.camera.bottom = -halfH;
     }
     this.camera.updateProjectionMatrix();
+    // a window that changed size (a taller frame, a resized browser) re-fits the model while the user has not moved the camera since the last fit,
+    // so the model keeps filling the height (owner 2026-12-01); once he orbits / pans / zooms his view is left alone
+    if (this.pristine && this.root && (Math.abs(w - this.fitW) > 0.02 * this.fitW || Math.abs(h - this.fitH) > 0.02 * this.fitH)) this.fit();
     this.invalidate();
   }
 

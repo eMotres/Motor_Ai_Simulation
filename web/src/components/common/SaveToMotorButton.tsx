@@ -110,7 +110,7 @@ const SaveToMotorButton: React.FC<Props> = ({ disabled }) => {
           <TextField size="small" autoFocus placeholder={tx('newMotorName')} value={name}
             onChange={e => setName(e.target.value)}
             onKeyDown={e => { if (e.key === 'Enter') create(); if (e.key === 'Escape') setNaming(false); }}
-            inputProps={{ style: { padding: '4px 8px', fontSize: 11, color: 'var(--text-0)' } }}
+            inputProps={{ style: { color: 'var(--text-0)' }}}
             sx={{ flex: 1, '& .MuiOutlinedInput-root': { bgcolor: 'var(--app-bg)', '& fieldset': { borderColor: 'var(--line)' } } }} />
           <Button size="small" variant="contained" disableElevation disabled={busy || !name.trim()} onClick={create}
             sx={{ textTransform: 'none', fontSize: 11, bgcolor: '#4f46e5', '&:hover': { bgcolor: '#6366f1' } }}>

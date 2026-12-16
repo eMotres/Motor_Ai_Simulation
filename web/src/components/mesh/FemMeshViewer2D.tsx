@@ -1,11 +1,11 @@
-// Canvas2D fallback for the FEM mesh viewer.  The 3-D viewer (FemMeshViewer3D)
+// Canvas2D fallback for the FEM mesh viewer.  The 3-D viewer (FemMeshView)
 // needs WebGL, which embedded / sandboxed browser panels often disable
 // ("GL_VENDOR = Disabled, Sandboxed = yes") → the 3-D canvas renders black.
 // This draws the SAME 2-D cross-section mesh with the plain Canvas2D API (no
 // WebGL), so the mesh is always visible.  Wheel = zoom, drag = pan,
 // double-click = reset.
 import React, { useCallback, useEffect, useRef } from 'react';
-import type { FemMeshPayload } from './FemMeshViewer3D';
+import type { FemMeshPayload } from '../../lib/femMeshParts';
 
 // Domain id → fill colour (same palette as the 3-D viewer / field map).
 const RGB: Record<number, string> = {

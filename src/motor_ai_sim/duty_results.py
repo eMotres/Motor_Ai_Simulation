@@ -77,10 +77,12 @@ number can always say which solver made it.
 """
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import logging
 import os
+import shutil
 import threading
 import time
 from collections import OrderedDict
@@ -170,6 +172,55 @@ def using_store(path: Optional[Path]):
         _FORCED_STORE.reset(tok)
 
 
+def _holder_take(_ws: Any = None) -> Optional[Dict[str, Any]]:
+    """The take this request works in, where its writes would otherwise land in the SHARED ledger (a verified admin, a flat install) or in a workspace ledger the
+    take never sees (an agent account): the holder's results go to his take layer (``takes.ledger_path``) and his readers see it on top of the catalogue.  Any other
+    non-admin account already writes to its own workspace ledger - that IS its layer.  ``None`` outside a request / without a take.  Never raises."""
+    try:
+        if _ws is None:
+            from motor_ai_sim import workspace as _ws
+        if not (_ws.uses_take_layer() or not _ws.layering()):
+            return None
+        from motor_ai_sim import takes as _tk
+        return _tk.take_of_request()
+    except Exception:                                       # noqa: BLE001
+        return None
+
+
+@contextmanager
+def _filing_scope(die: str, cfg: str):
+    """Where a filing for (die, cfg) lands: in the holder's take layer when his take COVERS that motor, else exactly as before the take (the shared ledger for an
+    admin) - a motor the take does not hold is judged by the take rule alone (``_take_refuses``)."""
+    held = _holder_take()
+    if held is not None:
+        from motor_ai_sim import takes as _tk
+        if not _tk.covers(held, die, cfg):
+            with using_store(shared_store_path()):
+                yield
+            return
+    yield
+
+
+def _filed_in_scope(fn):
+    """Decorator for the writers keyed by (die, cfg): run them inside :func:`_filing_scope` (the body stays as it was)."""
+    @functools.wraps(fn)
+    def wrapper(die: str, cfg: str, *args: Any, **kw: Any):
+        with _filing_scope(die, cfg):
+            return fn(die, cfg, *args, **kw)
+    return wrapper
+
+
+def _on_shared_ledger(fn):
+    """Decorator for the renames / moves of a whole die or configuration: they act on the SHARED ledger whatever take layer the caller works in."""
+    @functools.wraps(fn)
+    def wrapper(*args: Any, **kw: Any):
+        if _holder_take() is None:
+            return fn(*args, **kw)
+        with using_store(shared_store_path()):
+            return fn(*args, **kw)
+    return wrapper
+
+
 def store_path() -> Path:
     """Store for this request identity: shared for verified admins, local otherwise."""
     _forced = _FORCED_STORE.get()
@@ -179,6 +230,10 @@ def store_path() -> Path:
         from motor_ai_sim import workspace as _ws
     except Exception:                                       # noqa: BLE001 — fail closed
         _ws = None
+    _held = _holder_take(_ws)
+    if _held is not None:                                   # the holder's working copy: his readers see it first, nobody else's do
+        from motor_ai_sim import takes as _tk
+        return _tk.ledger_path(_held["id"])
     if _ws is not None and _ws.is_verified_admin_request():
         if _ws.write_layer() == _ws.LAYER_PUBLISHED:
             raise ValueError(
@@ -194,7 +249,7 @@ def _store_write_lock():
     with _STORE_LOCK:
         try:
             from motor_ai_sim import workspace as _ws
-            shared_admin = _ws.is_verified_admin_request() or _FORCED_STORE.get() is not None
+            shared_admin = _ws.is_verified_admin_request() or _FORCED_STORE.get() is not None or _holder_take(_ws) is not None
         except Exception:                                   # noqa: BLE001
             shared_admin = False
         if not shared_admin:
@@ -572,6 +627,48 @@ def designation_stamp(die: str) -> Optional[str]:
         return None
 
 
+def _take_refuses(die: str, cfg: str) -> Optional[str]:
+    """The take rule for a filing into the SHARED catalogue ledger (owner 2026-11-30): another account's take on this motor, or a required take nobody holds, means
+    the result is not filed (``takes.system_write_refusal_info``) - and the request SAYS so: the refusal goes to ``run_recording.note_not_recorded``, which the
+    answer carries as ``recorded: false`` + ``not_recorded``.  Nothing is checked for a caller's own workspace ledger.  Never raises."""
+    try:
+        shared = _FORCED_STORE.get() is not None or store_path() == shared_store_path()
+        if not shared:
+            return None
+        from motor_ai_sim import takes as _tk
+        info = _tk.system_write_refusal_info(str(die), str(cfg))
+        if info is None:
+            return None
+        from motor_ai_sim import run_recording as _rr
+        _rr.note_not_recorded(info)
+        return info["code"] + ": " + info["message"]
+    except Exception:                                       # noqa: BLE001 - a registry hiccup never fails a solve
+        return None
+
+
+def _solved_geometry_refuses(die: str, cfg: str, entry: Any) -> Optional[str]:
+    """A result of the LIVE machine is not filed into a take's configuration whose stored free keys differ from that machine (2026-12-08: results computed at another stack
+    / wire / turns than the configuration said were promoted into it).  Only inside a take, only for a run whose own geometry print IS the live machine's (a run with a
+    ``geo`` override is another machine on purpose); the holder sets the keys in the take first, and the take carries them.  Never raises."""
+    try:
+        from motor_ai_sim import takes as _tk
+        if _tk.take_of_request() is None or not isinstance(entry, dict) or not entry.get("geometry_fingerprint"):
+            return None
+        from motor_ai_sim.routes import simulation as _sim
+        if not _sim._geo_fp_module().same(entry["geometry_fingerprint"], _sim._geometry_fingerprint()):
+            return None
+        from motor_ai_sim.routes import family as _fam
+        msg = _fam.take_solved_geometry_problem(str(die), str(cfg))
+        if msg:
+            from motor_ai_sim import run_recording as _rr
+            _rr.note_not_recorded({"code": "solved_geometry_differs", "message": msg})
+            return "solved_geometry_differs: " + msg
+    except Exception:                                       # noqa: BLE001 - a check that cannot tell never refuses
+        log.debug("duty_results: solved-geometry check skipped", exc_info=True)
+    return None
+
+
+@_filed_in_scope
 def record(die: str, cfg: str, duty: str, kind: str,
            entry: Dict[str, Any]) -> bool:
     """Park one compact result under (die, configuration, duty).
@@ -586,9 +683,13 @@ def record(die: str, cfg: str, duty: str, kind: str,
     """
     try:
         from motor_ai_sim import run_recording as _rr
-        if _rr.suppressed():
+        if _rr.suppressed() or _rr.kind_suppressed(kind):        # an errand, or a kind a limit search withholds (run_recording.LIMIT_SEARCH_WITHHELD)
             return False
         if not (die and cfg and duty) or kind not in KINDS:
+            return False
+        why = _take_refuses(die, cfg) or _solved_geometry_refuses(die, cfg, entry)
+        if why:
+            log.warning("duty_results: %s of %s/%s/%s not filed: %s", kind, die, cfg, duty, why)
             return False
         with _store_write_lock():
             doc = read_all()
@@ -614,6 +715,7 @@ def record(die: str, cfg: str, duty: str, kind: str,
         return False
 
 
+@_filed_in_scope
 def record_alt_carrier(die: str, cfg: str, duty: str, kind: str,
                        entry: Dict[str, Any]) -> bool:
     """Park one ALTERNATIVE CARRIER's answer beside the duty's main record.
@@ -636,6 +738,10 @@ def record_alt_carrier(die: str, cfg: str, duty: str, kind: str,
         if f is None:
             log.warning("duty_results: an alternative carrier needs "
                         "inverter.f_carrier_hz — not recorded")
+            return False
+        why = _take_refuses(die, cfg)
+        if why:
+            log.warning("duty_results: %s (alt carrier) of %s/%s/%s not filed: %s", kind, die, cfg, duty, why)
             return False
         with _store_write_lock():
             doc = read_all()
@@ -900,6 +1006,7 @@ def config_digest(die: str, cfg: str) -> Optional[tuple]:
         return None
 
 
+@_filed_in_scope
 def rename(die: str, cfg: str, old: str, new: str) -> bool:
     """Carry a duty's results to its NEW name, keeping every row.
 
@@ -953,6 +1060,7 @@ def has_die(die: str) -> bool:
     return bool(rows["results"] or rows["history"])
 
 
+@_on_shared_ledger
 def rename_die(old: str, new: str) -> bool:
     """Carry every row of a RENAMED die to its new name - the results and the per-kind history.
 
@@ -1000,6 +1108,7 @@ def config_rows(die: str, cfg: str) -> Dict[str, Any]:
     return out
 
 
+@_on_shared_ledger
 def move_config(die: str, cfg: str, new_die: str, *, copy: bool = False,
                 new_cfg: Optional[str] = None) -> bool:
     """Carry (or ``copy``) one configuration's rows - results and per-kind history - from
@@ -1036,11 +1145,14 @@ def move_config(die: str, cfg: str, new_die: str, *, copy: bool = False,
         return True
 
 
+@_filed_in_scope
 def forget(die: str, cfg: str, duty: Optional[str] = None) -> bool:
     """Drop a duty's results (or a whole configuration's) — used when the
     catalogue DELETES the duty they describe.  A rename carries them instead
     (:func:`rename`)."""
     try:
+        if _take_refuses(die, cfg):                         # the take rule: another account's motor keeps its results
+            return False
         with _store_write_lock():
             doc = read_all()
             cfgs = (doc.get("results") or {}).get(str(die)) or {}
@@ -2211,17 +2323,31 @@ def compact_em_run(sbres: Dict[str, Any]) -> Dict[str, Any]:
             f = _f(v) if isinstance(v, (int, float)) else None
             if f is not None:
                 nums[k] = f
+    # the shaft-power convention of these numbers rides with them (1 = core loss on the shaft; shaft_convention)
+    # ... with the FULL context its shaft numbers cannot be read without (marker, factor, torque side, the rotor-in-field
+    # bool, mode and speed keep their own types); a summary on the earlier convention files exactly what it did before
+    from motor_ai_sim.shaft_convention import CONVENTION_KEYS, CONVENTION_CONTEXT_KEYS, has_marker
+    shaft_context: Dict[str, Any] = {}
+    if has_marker(summary):
+        nums["shaft_conv"] = 1.0
+        shaft_context = {k: summary[k] for k in (*CONVENTION_KEYS, *CONVENTION_CONTEXT_KEYS) if k in summary}
     text = {k: str(res.get(k) if res.get(k) is not None else summary.get(k))
             for k in _EM_RUN_TEXT_KEYS
             if (res.get(k) is not None or summary.get(k) is not None)
             and isinstance(res.get(k) if res.get(k) is not None else summary.get(k), (str, int, float))}
     pr = res.get("preset") if isinstance(res.get("preset"), dict) else None
+    # the coil an AUTO end-winding factor was billed at (one resolution: the solver's snapshot), kept with the numbers it explains
+    cl = res.get("end_winding_coil") if isinstance(res.get("end_winding_coil"), dict) else (
+        summary.get("end_winding_coil") if isinstance(summary.get("end_winding_coil"), dict) else None)
     return {
         "computed_at": res.get("computed_at") or summary.get("computed_at"),
         "geometry_fingerprint": res.get("geo_fingerprint"),
         **_fp2_block(),
         "numbers": nums,
         **({"text": text} if text else {}),
+        **({"shaft_context": shaft_context} if shaft_context else {}),
+        **({"end_winding_coil": {k: cl.get(k) for k in ("source", "die", "config", "config_keys", "context_mismatch", "wire_beng_r",
+                                                          "coil_straight_extra", "coil_lead_total", "resolution", "k_end")}} if cl else {}),
         # the mesh preset the run was solved with (mesh_presets.record), only when the request named one
         **({"preset": {k: pr.get(k) for k in ("name", "version", "custom", "overridden", "effective", "changed")}} if pr else {}),
     }
@@ -2269,3 +2395,33 @@ def kinds_present(entry: Dict[str, Any]) -> List[str]:
                         "controller", "rotor_stress", "critical_speeds",
                         "modes")
             if isinstance((entry or {}).get(k), dict)]
+
+
+def seed_take_ledger(take: Dict[str, Any]) -> int:
+    """Create the holder's working copy at the moment of the take: the catalogue's stored rows (and their history) of the motor the take covers - one configuration, or
+    every configuration of the die for a whole-die take - copied into ``takes/<id>/.duty_results.json``.  Seeding keeps the holder's view COMPLETE (a layer merges per
+    duty, so a layer holding only the kinds he computed would hide the other kinds of that duty).  Returns the number of configurations copied.  Never raises."""
+    try:
+        from motor_ai_sim import takes as _tk
+        src = json.loads(shared_store_path().read_text(encoding="utf-8")) if shared_store_path().is_file() else {}
+        die, scope, cfg = str(take["die"]), take.get("scope"), str(take.get("config") or "")
+        out: Dict[str, Any] = {"results": {}, "history": {}}
+        n = 0
+        for block in ("results", "history"):
+            node = ((src.get(block) or {}).get(die)) or {}
+            for c, rows in node.items():
+                if scope == "die" or c == cfg:
+                    out[block].setdefault(die, {})[c] = json.loads(json.dumps(rows))
+                    if block == "results":
+                        n += 1
+        d = _tk.layer_dir(take["id"])
+        d.mkdir(parents=True, exist_ok=True)
+        tmp = d / ".duty_results.json.tmp"
+        tmp.write_text(json.dumps(out), encoding="utf-8")
+        os.replace(tmp, _tk.ledger_path(take["id"]))
+        (d / "taken").mkdir(parents=True, exist_ok=True)           # the baseline the report and the promote compare the holder's rows against
+        shutil.copy2(_tk.ledger_path(take["id"]), d / "taken" / "ledger.json")
+        return n
+    except Exception:                                       # noqa: BLE001 - a layer that cannot be seeded starts empty
+        log.warning("duty_results: could not seed the take layer of %s", take.get("id"), exc_info=True)
+        return 0

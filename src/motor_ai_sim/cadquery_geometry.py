@@ -733,7 +733,7 @@ def stator_od_contact(geo: Dict, stator=None) -> Optional[Dict[str, float]]:
 
 def _magnet_side_local(rotor_or: float, magnet_r: float, num_poles: int,
                        fill_down: float, fill_up: float, down_h: float,
-                       up_gap: float, flat: bool = False):
+                       up_gap: float, flat: bool = False, heel_half_w: Optional[float] = None):
     """The magnet's +x side in the pole frame (magnet axis on +Y), bottom to
     top: ``(P4, K, C)`` — bottom corner, knee, top corner on r = rotor_or −
     magnet_up_gap.  Fusion's rotor/magnet sketch, constraint for constraint:
@@ -762,7 +762,13 @@ def _magnet_side_local(rotor_or: float, magnet_r: float, num_poles: int,
     draws it - two straight edges perpendicular to the pole centre line, the bottom one at the distance ``magnet_r`` (Fusion
     ``rotor_down_r``) and the top one at ``rotor_or - up_gap`` (the 0.10 gap is measured on the centre line), corners on the
     construction rays through the rotor axis at the ``fill_down`` (bottom) and ``fill_up`` (top) half-angles, straight sides.
-    ``down_h`` plays no part; ``K`` is the midpoint of the side (collinear)."""
+    ``down_h`` plays no part; ``K`` is the midpoint of the side (collinear).
+
+    ``heel_half_w`` (flat only; the block magnet with a magnet-A heel, ``geometry.magnet_heel``, owner 2026-12-15): the side
+    runs from ``P4`` PARALLEL TO THE HALF-POLE LINE (magnet A's lower side, so the iron web to the neighbouring heel has a
+    constant width) until it is ``heel_half_w`` from the centre line (``K``, a real knee; its length along the side is the
+    derived magnet_down_height) and then PARALLEL to the centre line up to the flat top (``C``).  Raises ValueError when the
+    bottom is already that wide or the knee is not below the top."""
     pitch = 2.0 * pi / int(num_poles)
     a_dn = pitch * float(fill_down) / 2.0
     a_up = pitch * float(fill_up) / 2.0
@@ -773,6 +779,20 @@ def _magnet_side_local(rotor_or: float, magnet_r: float, num_poles: int,
             "magnet: its bottom r = %.4f mm is not below its top r = %.4f mm "
             "(rotor OD %.4f - magnet_up_gap %.4g)"
             % (magnet_r, r_top, rotor_or, up_gap))
+    if flat and heel_half_w is not None:
+        hw = float(heel_half_w)
+        p4f = (magnet_r * tan(a_dn), magnet_r)
+        if not (0.0 < a_dn < half and p4f[0] < hw):
+            raise ValueError(
+                "magnet_heel: the bottom of the magnet (%.4f mm wide at r = %.4f mm, magnet_fill_down %.4g) is not narrower than "
+                "magnet_width %.4g mm" % (2.0 * p4f[0], magnet_r, fill_down, 2.0 * hw))
+        t = (hw - p4f[0]) / sin(half)               # along (sin, cos) of the half-pole line, until x = heel_half_w
+        kf = (hw, p4f[1] + t * cos(half))
+        if not (kf[1] < r_top):
+            raise ValueError(
+                "magnet_heel: the tapered heel reaches magnet_width only at %.4f mm, not below the magnet top %.4f mm "
+                "(make magnet_width smaller or magnet_fill_down larger)" % (kf[1], r_top))
+        return p4f, kf, (hw, r_top)
     if flat:
         p4f = (magnet_r * tan(a_dn), magnet_r)
         cf = (r_top * tan(a_up), r_top)
@@ -810,15 +830,259 @@ def _magnet_flat(p: Dict) -> bool:
 
 
 def _pocket_clearance(p: Dict) -> float:
-    """``geometry.magnet_pocket_clearance`` [mm]: the rotor pocket is the magnet outline offset outward by this much (Fusion
-    ``offset_rotor`` 0.025).  Only with ``magnet_flat``; absent / <= 0 / unusable = 0 = the pocket is the magnet."""
-    if not _magnet_flat(p):
-        return 0.0
+    """``geometry.magnet_pocket_clearance`` [mm per side]: the rotor pocket is the magnet outline offset outward by this
+    much, and the ring between the two is AIR (the e-coat and the magnet epoxy inside it are non-magnetic).  Owner
+    2026-11-18: "every magnet has a clearance of 0.035-0.04 mm".  Every magnet shape the builder draws:
+
+    * the arc-topped spoke magnet and the flat (``magnet_flat``) one, rotor_hole < 1: pocket = magnet.buffer(clearance),
+      mitre joins, plus the rotor_hole opening as before;
+    * rotor_hole >= 1 (the straight-sided pocket run to the OD, the magnet on the rotor surface under a sleeve): the
+      bottom edge (the layer between the magnet and the back iron) and both sides move out by the clearance, see
+      `_offset_magnet_local`.
+
+    Absent / None / '' / <= 0 / unusable = 0 = the pocket is the magnet, bit for bit (every stored machine)."""
     try:
-        v = float(p.get('magnet_pocket_clearance', 0.0) or 0.0)
+        v = float(p.get('magnet_pocket_clearance', 0.0) or 0.0) if p else 0.0
     except (TypeError, ValueError):
         return 0.0
     return v if (v == v and v > 0.0) else 0.0
+
+
+#: ``geometry.pocket_corner_r`` when it is absent: a stamped lamination has no sharp inside corner (TASK_rect_magnet_chamfer.md)
+POCKET_CORNER_R_DEFAULT = 0.5
+#: an inside fillet r of the pocket clears a c x 45° magnet chamfer while r·(√2 − 1) <= c / √2, i.e. r <= c / (2 − √2) ≈ 1.707 c
+POCKET_R_PER_CHAMFER = 1.0 / (2.0 - sqrt(2.0))
+
+
+def _magnet_rect(p: Dict) -> Optional[Tuple[float, float, float]]:
+    """``(width, chamfer, pocket_corner_r)`` [mm] of the RECTANGULAR block magnet (owner 2026-12-14: "standard rectangular
+    magnets with 45° chamfers"), or None when ``geometry.magnet_width`` is off (absent / <= 0: every stored machine, bit for
+    bit).  The block is the flat (``magnet_flat``) magnet with its sides parallel to the pole centre line at ±width/2: bottom
+    edge at ``rotor_outer_radius − magnet_height``, top edge at ``rotor_outer_radius − magnet_up_gap``.  ``_rect_magnet_params``
+    derives the fill values that place the flat magnet's corners there; ``magnet_chamfer`` (45°, 0 = sharp) replaces
+    ``magnet_fill_radius``; the pocket is the sharp block offset by ``magnet_pocket_clearance`` with inside corners of radius
+    ``pocket_corner_r`` (absent = ``POCKET_CORNER_R_DEFAULT``)."""
+    from motor_ai_sim.geometry.motor_geometry import optional_value
+    w = optional_value("magnet_width", p)
+    if not (w > 0.0):
+        return None
+    r = optional_value("pocket_corner_r", p)
+    return w, optional_value("magnet_chamfer", p), POCKET_CORNER_R_DEFAULT if r is None else r
+
+
+#: ``geometry.magnet_chamfer_bottom`` when it is absent: the heel's bottom corners clear the pocket's corner fillet
+MAGNET_CHAMFER_BOTTOM_DEFAULT = 0.5
+
+
+def _magnet_heel(p: Dict) -> Optional[float]:
+    """The bottom chamfer [mm] of the block magnet WITH A MAGNET-A HEEL (``geometry.magnet_heel`` on together with
+    ``magnet_width``; owner 2026-12-15: magnet A, but with parallel side walls at the top so it is ground from a rectangle, 45°
+    chamfers of variable length at the top), or None when the shape is off (every stored machine).
+
+    The outline, pole frame: the flat bottom edge at r_b = rotor_inner_radius + rotor_house_height with its corners on the
+    ``magnet_fill_down`` rays (the stored fill value is USED here, unlike the plain block), the sides along those rays up to the
+    width ``magnet_width`` (the knee; magnet_down_height is derived from it and not read), then parallel to the centre line up
+    to the flat top at rotor_outer_radius − magnet_up_gap.  ``magnet_chamfer`` cuts the two top corners, ``magnet_chamfer_bottom``
+    (absent = ``MAGNET_CHAMFER_BOTTOM_DEFAULT``, 0 = sharp) the two bottom corners, so the magnet clears the pocket's corner
+    fillet (owner: cut the magnet, not the iron)."""
+    from motor_ai_sim.geometry.motor_geometry import optional_value
+    if _magnet_rect(p) is None or not (optional_value("magnet_heel", p) > 0.0):
+        return None
+    cb = optional_value("magnet_chamfer_bottom", p)
+    return MAGNET_CHAMFER_BOTTOM_DEFAULT if cb is None else cb
+
+
+def _rect_magnet_params(mapped: Dict) -> None:
+    """IN PLACE on the builder's parameters: a rectangular magnet (``_magnet_rect``) is drawn by the flat-magnet construction,
+    so ``magnet_flat`` is set and ``magnet_fill_down`` / ``magnet_fill_up`` are REPLACED by the values that put the corners at
+    x = ±width/2 on the bottom (r = rotor_inner_radius + rotor_house_height) and top (r = rotor_outer_radius − magnet_up_gap)
+    edges; the stored fill values of the die are not read.  The rotor_hole opening keeps its meaning (a fraction of the top
+    fill angle).  Nothing is done when the key is off or a radius is missing (a partial dict)."""
+    rect = _magnet_rect(mapped)
+    if rect is None:
+        return
+    try:
+        pitch = 2.0 * pi / int(mapped['num_poles'])
+        r_bot = float(mapped['rotor_inner_radius']) + float(mapped['rotor_house_height'])
+        r_top = float(mapped['rotor_outer_radius']) - float(mapped.get('magnet_up_gap', 0.0) or 0.0)
+    except (KeyError, TypeError, ValueError, ZeroDivisionError):
+        return
+    if not (0.0 < r_bot < r_top):
+        return              # `_magnet_side_local` names the broken pair
+    half_w = 0.5 * rect[0]
+    mapped['magnet_flat'] = 1.0
+    if _magnet_heel(mapped) is None:        # the heel keeps the die's own fill_down: its bottom corners sit on those rays
+        mapped['magnet_fill_down'] = 2.0 * atan2(half_w, r_bot) / pitch
+    mapped['magnet_fill_up'] = 2.0 * atan2(half_w, r_top) / pitch
+
+
+def _chamfer_quad_poly(P, c: float):
+    """Shapely polygon of the quadrilateral ``P`` (four corners in order) with every corner cut by a chamfer that takes ``c``
+    off both edges (45° on a rectangle); ``c`` <= 0 = the sharp quadrilateral."""
+    from shapely.geometry import Polygon as _SP
+    if not (c > 0.0):
+        return _SP(P)
+    out = []
+    n = len(P)
+    for i, B in enumerate(P):
+        for A in (P[i - 1], P[(i + 1) % n]):
+            L = hypot(A[0] - B[0], A[1] - B[1])
+            out.append((B[0] + (A[0] - B[0]) * c / L, B[1] + (A[1] - B[1]) * c / L))
+    return _SP(out)
+
+
+def _chamfer_poly(P, cs):
+    """Shapely polygon of ``P`` with corner ``i`` cut by a chamfer taking ``cs[i]`` off both its edges (0 = sharp corner)."""
+    from shapely.geometry import Polygon as _SP
+    out = []
+    n = len(P)
+    for i, B in enumerate(P):
+        c = float(cs[i] or 0.0)
+        if not (c > 0.0):
+            out.append((float(B[0]), float(B[1])))
+            continue
+        for A in (P[i - 1], P[(i + 1) % n]):
+            L = hypot(A[0] - B[0], A[1] - B[1])
+            out.append((B[0] + (A[0] - B[0]) * c / L, B[1] + (A[1] - B[1]) * c / L))
+    return _SP(out)
+
+
+def _heel_corner_sizes(p: Dict, top: float, bottom: float):
+    """Per-corner sizes of the heel magnet's six corners ``(p4, k, c, c', k', p4')``: ``bottom`` at the bottom corners, 0 at the
+    two knees, ``top`` at the top corners."""
+    return [bottom, 0.0, top, top, 0.0, bottom]
+
+
+def _rect_magnet_poly(pts, p: Dict):
+    """The rectangular magnet (``_magnet_rect``) from the six corners of the flat construction (``k`` collinear): the sharp
+    block with its four corners chamfered by ``magnet_chamfer``.  With the heel (``_magnet_heel``) all six corners are real:
+    top corners chamfered by ``magnet_chamfer``, bottom corners by ``magnet_chamfer_bottom``, the knees sharp."""
+    cb = _magnet_heel(p)
+    if cb is not None:
+        return _chamfer_poly(list(pts), _heel_corner_sizes(p, _magnet_rect(p)[1], cb))
+    return _chamfer_quad_poly([pts[0], pts[2], pts[3], pts[5]], _magnet_rect(p)[1])
+
+
+def _rect_pocket_follows(p: Dict) -> bool:
+    """``geometry.pocket_follows_chamfer`` on (owner 2026-12-14: "the magnet and the rotor without a gap, the rotor must repeat the
+    magnet's shape"): the block pocket is the CHAMFERED block offset by the clearance, not the sharp block with rounded corners."""
+    from motor_ai_sim.geometry.motor_geometry import optional_value
+    return optional_value("pocket_follows_chamfer", p) > 0.0
+
+
+def _rect_pocket_poly(pts, p: Dict, scale_mm: float):
+    """The rotor pocket of the rectangular magnet: the SHARP block (not the chamfered one) offset outward by
+    ``magnet_pocket_clearance``, its four corners rounded with ``pocket_corner_r`` (the stamping tool's radius).  The air
+    between the magnet's chamfer and the rounded corner, and the clearance ring, are pocket air.  The arc nodes keep the
+    builder's min-chord floor (diameter / 2000) so the weld cannot merge them.
+
+    With ``pocket_follows_chamfer`` on, the pocket is the magnet's own chamfered outline offset by the clearance (mitre: the
+    gap is the clearance on every face, chamfers included; clearance 0 = the magnet outline itself, no air at all) and
+    ``pocket_corner_r`` is not used: a radius on its obtuse corners would cut into a line-to-line magnet."""
+    from shapely.geometry import Polygon as _SP
+    q = [pts[0], pts[2], pts[3], pts[5]]
+    clr = _pocket_clearance(p)
+    if _magnet_heel(p) is not None:
+        return _heel_pocket_poly(pts, p, scale_mm)
+    if _rect_pocket_follows(p):
+        mp = _chamfer_quad_poly(q, _magnet_rect(p)[1])
+        return mp.buffer(clr, join_style=2) if clr > 0.0 else mp
+    if clr > 0.0:
+        q = [(float(x), float(y)) for x, y in list(_SP(q).buffer(clr, join_style=2).exterior.coords)[:-1]]
+    r = _magnet_rect(p)[2]
+    if not (r > 1e-9) or len(q) != 4:
+        return _SP(q)
+    n_arc = max(1, min(12, int((0.5 * pi * r) / (scale_mm / 2000.0))))
+    return _flat_magnet_poly([q[0], None, q[1], q[2], None, q[3]], r, n_arc=n_arc)
+
+
+def _fillet_poly(P, radii, n_arc: int = 12):
+    """Shapely polygon of the convex polygon ``P`` with corner ``i`` rounded by a tangent arc of radius ``radii[i]`` (clamped to
+    half the shorter adjacent edge; 0 = sharp)."""
+    from shapely.geometry import Polygon as _SP
+    out = []
+    n = len(P)
+    for i, B in enumerate(P):
+        r = float(radii[i] or 0.0)
+        if not (r > 1e-9):
+            out.append((float(B[0]), float(B[1])))
+            continue
+        A, C = P[i - 1], P[(i + 1) % n]
+        v1 = (A[0] - B[0], A[1] - B[1]); v2 = (C[0] - B[0], C[1] - B[1])
+        l1 = hypot(*v1); l2 = hypot(*v2)
+        u1 = (v1[0] / l1, v1[1] / l1); u2 = (v2[0] / l2, v2[1] / l2)
+        th = acos(max(-1.0, min(1.0, u1[0] * u2[0] + u1[1] * u2[1])))
+        d = min(r / tan(th / 2.0), 0.5 * min(l1, l2))
+        rr = d * tan(th / 2.0)
+        T1 = (B[0] + u1[0] * d, B[1] + u1[1] * d)
+        T2 = (B[0] + u2[0] * d, B[1] + u2[1] * d)
+        bis = (u1[0] + u2[0], u1[1] + u2[1]); lb = hypot(*bis)
+        cen = (B[0] + bis[0] / lb * (d / cos(th / 2.0)), B[1] + bis[1] / lb * (d / cos(th / 2.0)))
+        a1 = atan2(T1[1] - cen[1], T1[0] - cen[0]); a2 = atan2(T2[1] - cen[1], T2[0] - cen[0])
+        da = (a2 - a1 + pi) % (2.0 * pi) - pi
+        out.extend((cen[0] + rr * cos(a1 + da * j / n_arc), cen[1] + rr * sin(a1 + da * j / n_arc)) for j in range(n_arc + 1))
+    return _SP(out)
+
+
+def _heel_pocket_poly(pts, p: Dict, scale_mm: float):
+    """The rotor pocket of the heel magnet (``_magnet_heel``): with ``pocket_follows_chamfer`` on, the chamfered outline offset by
+    ``magnet_pocket_clearance`` (mitre; clearance 0 = the magnet itself, #1161); else the SHARP six-corner outline offset by the
+    clearance with its two bottom and two top corners rounded by ``pocket_corner_r`` (the knees stay sharp: they are obtuse)."""
+    from shapely.geometry import Polygon as _SP
+    clr = _pocket_clearance(p)
+    if _rect_pocket_follows(p):
+        mp = _rect_magnet_poly(pts, p)
+        return mp.buffer(clr, join_style=2) if clr > 0.0 else mp
+    q = [(float(x), float(y)) for x, y in pts]
+    if clr > 0.0:
+        q = [(float(x), float(y)) for x, y in list(_SP(q).buffer(clr, join_style=2).exterior.coords)[:-1]]
+    r = _magnet_rect(p)[2]
+    if not (r > 1e-9) or len(q) != 6:
+        return _SP(q)
+    n_arc = max(1, min(12, int((0.5 * pi * r) / (scale_mm / 2000.0))))
+    return _fillet_poly(q, _heel_corner_sizes(p, r, r), n_arc=n_arc)
+
+
+def _magnet_poly_flat_or_rect(pts, p: Dict, fillet_r: float):
+    """The flat magnet (``_flat_magnet_poly``) or, when ``magnet_width`` is on, the chamfered block."""
+    return _rect_magnet_poly(pts, p) if _magnet_rect(p) is not None else _flat_magnet_poly(pts, fillet_r)
+
+
+def _offset_magnet_local(mag_local, d: float):
+    """The six-corner magnet outline ``mp1..mp6`` (pole frame, counter-clockwise) with its bottom edge and its four side
+    segments moved OUTWARD by ``d`` (mitre corners): the outline the straight-sided (rotor_hole >= 1) pocket is built
+    on when ``magnet_pocket_clearance`` is set.  The two top corners (mp3, mp4) only follow their side line outward:
+    the pocket top is the rotor OD, so only the DIRECTION of the side matters there.  A collinear knee (``K`` the
+    midpoint of a straight side) moves along the side normal.  ``d`` <= 0 returns the outline unchanged (same list)."""
+    if not (d > 0.0):
+        return mag_local
+    P = [(float(x), float(y)) for x, y in mag_local]
+    n = len(P)
+
+    def _normal(i):                      # outward normal of the edge P[i] -> P[i+1] (ccw polygon: right-hand side)
+        (x0, y0), (x1, y1) = P[i], P[(i + 1) % n]
+        L = hypot(x1 - x0, y1 - y0)
+        return ((y1 - y0) / L, -(x1 - x0) / L) if L > 1e-12 else (0.0, 0.0)
+
+    out = []
+    for i in range(n):
+        if i == 2:                       # mp3: the +side top corner, on the side mp2 -> mp3
+            nx, ny = _normal(1)
+            out.append((P[i][0] + d * nx, P[i][1] + d * ny))
+            continue
+        if i == 3:                       # mp4: the -side top corner, on the side mp4 -> mp5
+            nx, ny = _normal(3)
+            out.append((P[i][0] + d * nx, P[i][1] + d * ny))
+            continue
+        n1, n2 = _normal((i - 1) % n), _normal(i)
+        c = n1[0] * n2[0] + n1[1] * n2[1]
+        if c > 1.0 - 1e-9:               # collinear: plain shift
+            out.append((P[i][0] + d * n1[0], P[i][1] + d * n1[1]))
+            continue
+        bx, by = n1[0] + n2[0], n1[1] + n2[1]          # mitre: along the bisector, d / cos(half the turn)
+        k = d / (1.0 + c)
+        out.append((P[i][0] + k * bx, P[i][1] + k * by))
+    return out
 
 
 def _flat_magnet_poly(pts, fillet_r: float, n_arc: int = 24):
@@ -859,6 +1123,7 @@ def _magnet_local_from_params(p: Dict):
     every builder here extrudes, fillets and cuts pockets from) and the half
     angle of the top corners, which is where the top arc starts.  See
     `_magnet_side_local`."""
+    heel = _magnet_heel(p) is not None
     p4, k, c = _magnet_side_local(
         float(p['rotor_outer_radius']),
         float(p['rotor_inner_radius']) + float(p['rotor_house_height']),
@@ -866,7 +1131,7 @@ def _magnet_local_from_params(p: Dict):
         float(p['magnet_fill_up']),
         float(p.get('magnet_down_height', 0.0) or 0.0),
         float(p.get('magnet_up_gap', 0.0) or 0.0),
-        flat=_magnet_flat(p))
+        flat=_magnet_flat(p), heel_half_w=(0.5 * _magnet_rect(p)[0]) if heel else None)
     mag_local = [p4, k, c, (-c[0], c[1]), (-k[0], k[1]), (-p4[0], p4[1])]
     return mag_local, atan2(c[0], c[1])
 
@@ -2179,32 +2444,19 @@ class CadQueryMotor:
         except Exception as e:
             raise RuntimeError(f"Failed to load config: {e}")
         
-        # Start with config params as defaults
-        mapped = config_params.copy()
-        
-        # Override with any API params that are provided
-        # This allows runtime overrides while keeping config as source of truth
-        for key, value in api_params.items():
-            if value is not None:
-                mapped[key] = value
-        # A whole-lamination override that is silent on `stator_outer_notches`
-        # is a NOTCHED stator (an ON die never stores the key): the config's
-        # flag must not leak onto it (the config-leak family, see merge_geo_override).
-        from motor_ai_sim.geometry.motor_geometry import merge_outer_notches
-        merge_outer_notches(mapped, api_params)
-        # `wire_bore_margin` is OPTIONAL (absent = the old rule): a config-level value must not leak onto an override
-        # that is silent on it (the same config-leak family as the notch flag above)
-        if api_params.get('wire_bore_margin') is None:
-            mapped.pop('wire_bore_margin', None)
-        # `wire_omit` is OPTIONAL (absent = the full grid): a config-level value must not leak onto an override that is
-        # silent on it (the same config-leak family as the notch flag above)
-        if api_params.get('wire_omit') is None:
-            mapped.pop('wire_omit', None)
-        if api_params.get('k_end_by_turns') is None:
-            mapped.pop('k_end_by_turns', None)
-        for _k in ('magnet_flat', 'magnet_pocket_clearance'):      # opt-in rotor keys: same config-leak guard
-            if api_params.get(_k) is None:
-                mapped.pop(_k, None)
+        # Start with config params as defaults; override with any API params that are provided (a None value says
+        # nothing).  This allows runtime overrides while keeping config as source of truth.  WHICH optional keys of
+        # the config survive is decided by ``merge_machine`` (the one place; reset mode 'builder'):
+        #  * a whole-lamination override silent on `stator_outer_notches` is a NOTCHED stator (an ON die never
+        #    stores the key): the config's flag must not leak onto it (six-field rule, as before);
+        #  * the OPTIONAL keys of the registry's builder set (wire_bore_margin, wire_omit, k_end_by_turns,
+        #    magnet_flat, magnet_pocket_clearance): a config-level value must not leak onto an override that
+        #    describes ANOTHER whole machine (all ``WHOLE_MACHINE_KEYS``) and is silent on them.  A PARTIAL override
+        #    (a sweep / descent candidate: the swept keys only, six stator fields included) is the loaded machine
+        #    with those keys replaced, so it inherits them: dropping them solved a flat-magnet die with arc-topped
+        #    magnets (BUG_sweep_magnet_flat.md) and a margin die without its margin (identity step 2, F12).
+        from motor_ai_sim.geometry.motor_geometry import merge_machine
+        mapped = merge_machine(config_params, api_params, keep_none=False, reset="builder", null_names_notch=True)   # the old mapper handed the RAW patch to the notch rule: an explicit null names the flag
         
         # Pole/slot COUNT is defined by the geometry's magnets/slots: num_poles and
         # num_slots are AUTHORITATIVE.  The segment view (num_seg × *_per_segment) is
@@ -2268,6 +2520,9 @@ class CadQueryMotor:
         if 'rotor_inner_radius' in mapped and 'shaft_height' in mapped:
             mapped['shaft_inner_radius'] = mapped['rotor_inner_radius'] - mapped['shaft_height']
 
+        # magnet_width (the rectangular block magnet): the flat construction with the fill values it implies
+        _rect_magnet_params(mapped)
+
         # Ensure magnet parameters exist
         for key in ['magnet_fill_down', 'magnet_fill_up', 'magnet_fill_radius', 'magnet_up_gap', 'magnet_down_height',
                     'magnet_lamination',        # AXIAL slice length, mm (loss factor in solver); 0 = solid
@@ -2324,7 +2579,8 @@ class CadQueryMotor:
             updated.pop('wire_omit', None)
         if 'k_end_by_turns' not in mapped_params:
             updated.pop('k_end_by_turns', None)
-        for _k in ('magnet_flat', 'magnet_pocket_clearance'):
+        for _k in ('magnet_flat', 'magnet_pocket_clearance', 'magnet_width', 'magnet_chamfer', 'pocket_corner_r',
+                   'pocket_follows_chamfer', 'magnet_heel', 'magnet_chamfer_bottom'):
             if _k not in mapped_params:
                 updated.pop(_k, None)
         self.parameters = updated
@@ -2669,7 +2925,7 @@ class CadQueryMotor:
         _scale_mm = 2.0 * float(p['stator_outer_radius'])
         try:
             from shapely.geometry import Polygon as _SPoly
-            _mp = (_flat_magnet_poly([p1, p2, p3, p4, p5, p6], mag_fill_r) if _magnet_flat(p)
+            _mp = (_magnet_poly_flat_or_rect([p1, p2, p3, p4, p5, p6], p, mag_fill_r) if _magnet_flat(p)
                    else _fillet_magnet_top_arc(_SPoly(arc_pts), mag_fill_r,
                                                rotor_outer_r - mag_up_gap,
                                                _scale_mm,
@@ -2761,7 +3017,8 @@ class CadQueryMotor:
         # the same shape the mesher solves.  User 2026-09-06: "the rotor face
         # needs to be made straight".
         if _extended_pocket(p):
-            mag_local = _magnet_local_from_params(p)[0]
+            # magnet_pocket_clearance: bottom and sides out by the clearance (`_offset_magnet_local`; 0 = the same list)
+            mag_local = _offset_magnet_local(_magnet_local_from_params(p)[0], _pocket_clearance(p))
             for i in range(num_poles):
                 pts = _extended_pocket_pts(mag_local, rotor_outer_r,
                                            radians(i * pole_angle))
@@ -2774,14 +3031,33 @@ class CadQueryMotor:
                 rotor = rotor.cut(cut_up)
             return rotor
 
-        if _pocket_clearance(p) > 0.0:
-            # magnet_flat + magnet_pocket_clearance: the pocket is the magnet outline offset outward (Fusion offset_rotor)
-            _ml = _magnet_local_from_params(p)[0]
+        if _pocket_clearance(p) > 0.0 or _magnet_rect(p) is not None:
+            # magnet_pocket_clearance: the pocket is the magnet outline offset outward (Fusion offset_rotor), for the
+            # flat AND the arc-topped magnet - the SAME polygons get_2d_polygons cuts (see _pocket_clearance); the
+            # rectangular magnet's pocket is its own rounded block (`_rect_pocket_poly`), clearance or not
+            from shapely.geometry import Polygon as _SPoly
+            _ml, _aup = _magnet_local_from_params(p)
+            _fr = float(p.get('magnet_fill_radius', 0.0) or 0.0)
+            _rtop = rotor_outer_r - float(p.get('magnet_up_gap', 0.0) or 0.0)
+            _scale = 2.0 * float(p['stator_outer_radius'])
             for i in range(num_poles):
                 _a = radians(i * pole_angle)
                 _c, _s = cos(_a), sin(_a)
                 _pp = [(x * _c - y * _s, x * _s + y * _c) for x, y in _ml]
-                _off = _flat_magnet_poly(_pp, float(p.get('magnet_fill_radius', 0.0) or 0.0)).buffer(_pocket_clearance(p), join_style=2)
+                if _magnet_rect(p) is not None:
+                    _off = _rect_pocket_poly(_pp, p, _scale)
+                    rotor = rotor.cut(cq.Workplane("XY").polyline([(float(x), float(y)) for x, y in list(_off.exterior.coords)[:-1]])
+                                      .close().extrude(width + 1))
+                    continue
+                if _magnet_flat(p):
+                    _mp = _flat_magnet_poly(_pp, _fr)
+                else:
+                    _mp = _fillet_magnet_top_arc(_SPoly(_pp[:3] + _magnet_top_arc_global(_rtop, _aup, _a) + _pp[3:]),
+                                                 _fr, _rtop, _scale, open_top=(_rtop >= rotor_outer_r - 1e-9),
+                                                 open_wall=False)
+                if not _mp.is_valid:
+                    _mp = _mp.buffer(0)
+                _off = _mp.buffer(_pocket_clearance(p), join_style=2)
                 rotor = rotor.cut(cq.Workplane("XY").polyline([(float(x), float(y)) for x, y in list(_off.exterior.coords)[:-1]])
                                   .close().extrude(width + 1))
 
@@ -3222,6 +3498,7 @@ class CadQueryMotor:
         #   rect(rec_w, -mag_h).translate((-rec_w/2, rotor_outer_r)).rotate(angle)
         _ext_pocket = _extended_pocket(p)
         _flat = _magnet_flat(p)
+        _rect = _magnet_rect(p) is not None
         _clr = _pocket_clearance(p)
         if _flat and _ext_pocket:
             raise ValueError("magnet_flat needs rotor_hole < 1 (the straight-sided pocket of rotor_hole >= 1 is built on the arc magnet)")
@@ -3256,7 +3533,7 @@ class CadQueryMotor:
             a   = i * pole_angle_r
             pts = [_rot(x, y, a) for x, y in mag_local]
             if _flat:
-                mp = _flat_magnet_poly(pts, mag_fill_r)       # the Fusion sketch's magnet (see get_2d_polygons)
+                mp = _magnet_poly_flat_or_rect(pts, p, mag_fill_r)       # the Fusion sketch's magnet (see get_2d_polygons)
             else:
                 # The arc stations are GLOBAL (they have to coincide with the
                 # OD/sleeve-bore 256-gon), so they are spliced in after the
@@ -3268,10 +3545,12 @@ class CadQueryMotor:
             if not mp.is_valid:
                 mp = mp.buffer(0)
             mp_pocket = mp.buffer(_clr, join_style=2) if _clr > 0.0 else mp   # mitre: round-join arc nodes are closer than the weld tolerance and would collapse
+            if _rect:
+                mp_pocket = _rect_pocket_poly(pts, p, scale_mm)     # the block's own pocket: rounded inside corners
 
             if _ext_pocket:
-                hole = _extended_pocket_poly(SPoly, mag_local, rotor_or, a, mp,
-                                             node_tol=scale_mm * 1e-9)
+                hole = _extended_pocket_poly(SPoly, _offset_magnet_local(mag_local, _clr), rotor_or, a, mp,
+                                             node_tol=scale_mm * 1e-9)     # clearance 0: the same list, bit for bit
             elif _rd <= 0.0:
                 hole = mp_pocket        # no opening cut (see _pocket_cut_depth)
             else:
@@ -3837,6 +4116,7 @@ class CadQueryMotor:
         # magnet, rotor_hole < 1 only:
         _ext_pocket = _extended_pocket(p)
         _flat = _magnet_flat(p)
+        _rect = _magnet_rect(p) is not None
         _clr = _pocket_clearance(p)
         if _flat and _ext_pocket:
             raise ValueError("magnet_flat needs rotor_hole < 1 (the straight-sided pocket of rotor_hole >= 1 is built on the arc magnet)")
@@ -3854,7 +4134,7 @@ class CadQueryMotor:
             pts = [_rot(x, y, a) for x, y in mag_local]
             if _flat:
                 # the Fusion sketch's magnet: flat top edge (a chord), straight sides, top corners rounded
-                mp = _flat_magnet_poly(pts, mag_fill_r)
+                mp = _magnet_poly_flat_or_rect(pts, p, mag_fill_r)
             else:
                 # The arc stations are GLOBAL (they have to coincide with the
                 # OD/sleeve-bore 256-gon at THIS rotor angle), so they are spliced
@@ -3866,10 +4146,12 @@ class CadQueryMotor:
             if not mp.is_valid: mp = mp.buffer(0)
             # pocket = the magnet outline offset by the clearance (Fusion offset_rotor); the magnet itself stays
             mp_pocket = mp.buffer(_clr, join_style=2) if _clr > 0.0 else mp   # mitre: round-join arc nodes are closer than the weld tolerance and would collapse
+            if _rect:
+                mp_pocket = _rect_pocket_poly(pts, p, scale_mm)     # the block's own pocket: rounded inside corners
 
             if _ext_pocket:
-                hole = _extended_pocket_poly(SPoly, mag_local, rotor_or, a, mp,
-                                             node_tol=scale_mm * 1e-9)
+                hole = _extended_pocket_poly(SPoly, _offset_magnet_local(mag_local, _clr), rotor_or, a, mp,
+                                             node_tol=scale_mm * 1e-9)     # clearance 0: the same list, bit for bit
             elif _rd <= 0.0:
                 hole = mp_pocket        # no opening cut (see _pocket_cut_depth)
             else:

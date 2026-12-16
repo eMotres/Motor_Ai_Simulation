@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from fastapi import APIRouter, Header, Request
+from fastapi import APIRouter, Body, Header, HTTPException, Request
 
 from motor_ai_sim.auth import account_info
 
@@ -26,6 +26,24 @@ def me(request: Request, authorization: Optional[str] = Header(default=None)):
     ip = request.client.host if request and request.client else ""
     ua = request.headers.get("user-agent", "") if request else ""
     return account_info(authorization, ip=ip, user_agent=ua)
+
+
+@router.patch("/api/me/name")
+def set_my_name(body: dict = Body(...), authorization: Optional[str] = Header(default=None)):
+    """The signed-in person sets their own name ("What is your name?" window, account menu).  Empty / an address: 422; an agent account: 403."""
+    from motor_ai_sim import auth as _auth
+    from motor_ai_sim import users as _users
+    user = _auth.resolve_user(authorization)
+    email = str((user or {}).get("email") or "")
+    if not email or _users.get_user(email) is None:
+        raise HTTPException(status_code=401, detail="Sign in first.")
+    try:
+        rec = _users.set_own_name(email, str((body or {}).get("name") or ""))
+    except ValueError:
+        raise HTTPException(status_code=422, detail="enter your name")
+    except PermissionError:
+        raise HTTPException(status_code=403, detail="agent accounts have no personal name")
+    return {"ok": True, "name": rec.get("name", ""), "needsName": False}
 
 
 # ── UI preferences (i18n, docs/I18N.md) ─────────────────────────────────────

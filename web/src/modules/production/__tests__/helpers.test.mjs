@@ -33,6 +33,27 @@ t('unacknowledged revisions of one account, oldest first, e-mail case ignored', 
   assert.equal(H.hasAcked(revs[0], 'a@b.com'), true);
 });
 
+t('the account that published a revision counts as having acknowledged it (no banner for the publisher)', () => {
+  const revs = [
+    { number: '1.1', author_email: 'Owner@x.com', acknowledgements: [] },
+    { number: '1.2', author_email: 'owner@x.com', acknowledgements: [] },
+    { number: '1.3', author_email: 'other@x.com', acknowledgements: [] },
+  ];
+  assert.deepEqual(H.unackedRevisions(revs, 'owner@x.com').map((r) => r.number), ['1.3']);       // the owner published 1.1 and 1.2
+  assert.deepEqual(H.unackedRevisions(revs, 'factory@x.com').map((r) => r.number), ['1.1', '1.2', '1.3']);   // the people who build still have all three
+  assert.deepEqual(H.unackedRevisions([{ number: '1.1', acknowledgements: [] }], 'a@b.com').map((r) => r.number), ['1.1']);   // no author recorded: nothing is assumed
+});
+
+t('costs are seen with the orders and prices right, never by the role alone (the factory only when shared)', () => {
+  assert.equal(H.canViewCosts('engineer', false, true), true);
+  assert.equal(H.canViewCosts('engineer', false, false), false);                 // an engineer of an `explicit` production without the right
+  assert.equal(H.canViewCosts('owner', false, true), true);
+  assert.equal(H.canViewCosts('admin', false, false), false);                    // the server answers true for an admin; the flag is what counts
+  assert.equal(H.canViewCosts('engineer'), true);                                // an older server that sends no flag: as before
+  assert.equal(H.canViewCosts('oem', true, false), true);
+  assert.equal(H.canViewCosts('oem', false, true), true);
+});
+
 t('content language follows the interface language', () => {
   assert.equal(H.contentLang('zh-CN'), 'zh');
   assert.equal(H.contentLang('en'), 'en');
@@ -167,6 +188,13 @@ t('costs: permissions and summary calculation including margin and warnings', ()
   assert.equal(H.canEditCosts('engineer'), true);
   assert.equal(H.canEditCosts('admin'), true);
   assert.equal(H.canEditCosts('oem'), false);
+
+  // prices: the right decides, the factory's named member included; an engineer without it and a viewer never
+  assert.equal(H.canEditPrices('oem', false, true), true);
+  assert.equal(H.canEditPrices('oem', false, false), false);
+  assert.equal(H.canEditPrices('owner', true, true), true);
+  assert.equal(H.canEditPrices('engineer', true, false), false);
+  assert.equal(H.canEditPrices('viewer', false, true), false);
 
   // margin and selling price: never the factory's, even with costs shared, nor a project viewer's
   assert.equal(H.canViewPrice('owner'), true);
@@ -581,8 +609,10 @@ test('files of an unacknowledged revision are marked until it is acknowledged', 
 test('the page banner and the file chip are wired and their strings exist in both locales', async () => {
   const { readFileSync } = await import('node:fs');
   const src = (p) => readFileSync(new URL(p, import.meta.url), 'utf8');
-  assert.match(src('../components/ProductionPage.tsx'), /data-testid="production-ack-banner"/);
-  assert.match(src('../components/ProductionPage.tsx'), /toAck > 0 && canAckRole\(ctx\.role\) && tab !== 'changes'/);
+  // the page banner is the FACTORY's (owner 2026-12-08): the OEM role only, see factoryAck.test.mjs
+  assert.match(src('../components/FactoryAckBanner.tsx'), /data-testid="production-ack-banner"/);
+  assert.match(src('../components/ProductionPage.tsx'), /factoryAckRole\(ctx\.role\)/);
+  assert.match(src('../components/ProductionPage.tsx'), /toAck > 0 && tab !== 'changes'/);
   assert.match(src('../components/DocumentsPanel.tsx'), /data-testid="doc-unacked"/);
   assert.match(src('../components/ChangesPanel.tsx'), /data-testid="rev-ack-status"/);
   const rd = (l) => JSON.parse(src(`../../../locales/${l}/production.json`));
@@ -590,4 +620,313 @@ test('the page banner and the file chip are wired and their strings exist in bot
   assert.ok(rd('en').docs.changedUnacked && rd('zh-CN').docs.changedUnacked);
   const keys = (o, p = '') => Object.entries(o).flatMap(([k, v]) => (v && typeof v === 'object' ? keys(v, p + k + '.') : [p + k]));
   assert.deepEqual(keys(rd('en')).sort(), keys(rd('zh-CN')).sort());
+});
+
+t('certification documents: the Documents list leaves them out, the tab groups them by label, newest first', () => {
+  const d = (id, extra = {}) => ({ id, uploaded_at: '2026-11-19T10:00:00Z', name: id + '.pdf', ...extra });
+  const docs = [d('a'), d('b', { section: 'certification', group: 'EU DoC', uploaded_at: '2026-11-18T10:00:00Z' }),
+    d('c', { section: 'certification', group: 'EU DoC' }), d('e', { section: 'certification' }),
+    d('f', { section: 'certification', group: 'Labelling', status: 'superseded' }), d('g', { section: 'certification', group: 'Technical file' })];
+  assert.deepEqual(H.plainDocuments(docs).map((x) => x.id), ['a']);
+  const g = H.certificationGroups(docs);
+  assert.deepEqual(g.map((x) => x.group), ['EU DoC', 'Technical file', '']);
+  assert.deepEqual(g[0].docs.map((x) => x.id), ['c', 'b']);
+  assert.deepEqual(H.visibleProductionTabs(['documents', 'certification', 'tests'], 'viewer', 0), ['documents', 'tests']);
+  assert.deepEqual(H.visibleProductionTabs(['documents', 'certification', 'tests'], 'oem', 0), ['documents', 'certification', 'tests']);
+});
+
+test('currentPdfDrawings: only the part\'s current PDFs, never a superseded or another kind', () => {
+  const d = [{ file_id: 'a', name: 'p.pdf', kind: 'pdf' }, { file_id: 'b', name: 'p.png', kind: 'png' }, { file_id: 'c', name: 'old.pdf', kind: 'pdf' },
+    { file_id: 'd', name: '[superseded] x.pdf', kind: 'pdf' }];
+  const docs = [{ file_id: 'c', name: 'old.pdf', status: 'superseded' }];
+  assert.deepEqual(H.currentPdfDrawings(d, docs).map((x) => x.file_id), ['a']);
+  assert.deepEqual(H.currentPdfDrawings([{ file_id: 'b', name: 'p.png', kind: 'png' }], []), []);       // no PDF: nothing new
+  assert.deepEqual(H.currentPdfDrawings(d).map((x) => x.file_id), ['a', 'c']);
+});
+
+test('currentPartStepId: the part\'s own current STEP, else none (a row without a STEP shows no viewer)', () => {
+  assert.equal(H.currentPartStepId({ optional_step: { file_id: 's1' } }, []), 's1');
+  assert.equal(H.currentPartStepId({ optional_step: null }, []), null);
+  assert.equal(H.currentPartStepId({}, []), null);
+  assert.equal(H.currentPartStepId({ optional_step: { file_id: 's1' } }, [{ file_id: 's1', name: 'x.step', status: 'superseded' }]), null);
+  assert.equal(H.currentPartStepId({ optional_step: { file_id: 's1' } }, [{ file_id: 's1', name: '[superseded] x.step' }]), null);
+});
+
+test('the Orders tab is for the production editors only', () => {
+  const tabs = ['bom', 'orders', 'documents'];
+  assert.deepEqual(H.visibleProductionTabs(tabs, 'owner', 0), tabs);
+  assert.deepEqual(H.visibleProductionTabs(tabs, 'engineer', 0), tabs);
+  assert.deepEqual(H.visibleProductionTabs(tabs, 'admin', 0), tabs);
+  assert.deepEqual(H.visibleProductionTabs(tabs, 'oem', 0), ['bom', 'documents']);
+  assert.deepEqual(H.visibleProductionTabs(tabs, 'viewer', 0), ['documents']);
+});
+
+test('the factory\'s member holding the orders right sees the money and the Orders tab; margin only by the server\'s answer', () => {
+  assert.equal(H.canViewCosts('oem', false, true), true);
+  assert.equal(H.canViewCosts('oem', false, false), false);
+  assert.equal(H.canViewPrice('oem', 'purchase'), false);                       // never margin or selling price
+  assert.equal(H.canViewPrice('owner', 'full'), true);
+  assert.equal(H.canViewPrice('engineer', 'purchase'), false);                  // a named engineer: purchase side only
+  assert.equal(H.canViewPrice('engineer'), true);                               // an older server without the field: by role, as before
+  const tabs = ['bom', 'orders', 'documents'];
+  assert.deepEqual(H.visibleProductionTabs(tabs, 'oem', 0), ['bom', 'documents']);
+  assert.deepEqual(H.visibleProductionTabs(tabs, 'oem', 0, true), tabs);
+  assert.deepEqual(H.visibleProductionTabs(tabs, 'engineer', 0), tabs);
+});
+
+test('calcCostSummary: the assembly cost is one line per motor, times the quantity, inside the cost per motor', () => {
+  const bom = [{ part_id: 'a', unit_price: 100, currency: 'CNY', qty_per_motor: 1 }];
+  const c = H.calcCostSummary(bom, [], [], 0, 10, { amount: 38.5, currency: 'CNY' }).by_currency[0];
+  assert.equal(c.assembly_subtotal, 38.5);
+  assert.equal(c.order_assembly_total, 385);
+  assert.equal(c.cost_per_motor, 138.5);
+  assert.equal(c.order_cost_total, 1385);
+  const none = H.calcCostSummary(bom, [], [], 0, 10).by_currency[0];
+  assert.equal(none.assembly_subtotal, 0);
+  assert.equal(none.cost_per_motor, 100);
+  const eur = H.calcCostSummary(bom, [], [], 0, 1, { amount: 5, currency: 'EUR' });
+  assert.deepEqual(eur.by_currency.map((x) => x.currency), ['CNY', 'EUR']);        // never added across currencies
+});
+
+t('the file-name standard Part_Motor_kind_rev.ext: a warning, never a rename', () => {
+  const part = (extra = {}) => ({ id: 'p1', name: { en: 'Rotor holder1' }, drawing_files: [{ file_id: 'f1', kind: 'pdf', name: 'Rotor_holder1_CILN28_200_65_drawing_revC.pdf' }], optional_step: null, ...extra });
+  const doc = (file_id, name, extra = {}) => ({ file_id, name, part_id: 'p1', ...extra });
+  const codes = (p, d) => H.fileNameIssues(p, d).map((i) => i.code);
+  assert.deepEqual(H.parseFileName('Core_CILN28_200_65_flat_revC.dxf'), { name: 'Core_CILN28_200_65_flat_revC.dxf', ext: 'dxf', base: 'Core_CILN28_200_65_flat_revC', kind: 'flat', rev: 'revC', head: 'Core_CILN28_200_65' });
+  assert.equal(H.parseFileName('Bolt_M3_CILN28_200_65_3d.step').rev, null);                               // a bought part may have no revision
+  assert.deepEqual(H.fileNameIssues(part(), []), []);
+  assert.deepEqual(H.fileNameIssues(part(), [doc('s1', 'Rotor_holder1_CILN28_200_65_3d_revC.step')]), []);   // kind differs, the rest agrees
+  assert.deepEqual(codes(part(), [doc('s1', 'Rotor_holder1_CILN28_200_65_3d_revB.step')]), ['pair']);        // another revision
+  assert.deepEqual(codes(part(), [doc('s1', 'Rotor_holder2_CILN28_200_65_3d_revC.step')]), ['part', 'pair']);  // not the BOM name
+  assert.deepEqual(codes(part(), [doc('s1', 'Rotor_holder1_CILN28_200_65_drawing_revC.step')]), ['kind']);   // kind does not fit the extension
+  assert.deepEqual(codes(part(), [doc('s1', 'rotor_holder1_CILN28_200_65_3d_revC.step')]), ['part', 'pair']); // letter for letter
+  assert.deepEqual(codes(part(), [doc('s1', 'Rotor_holder1_old.step')]), ['kind', 'pair']);                 // no kind in the name
+  assert.deepEqual(codes(part(), [doc('s1', 'Rotor_holder1_CILN28_150_35_3d_revC.step')]), ['motor', 'pair']);  // the middle part differs
+  assert.deepEqual(H.fileNameIssues(part(), [doc('s1', 'junk.step', { internal: true })]), []);              // hidden from the factory: not checked
+  assert.deepEqual(H.fileNameIssues(part(), [doc('s1', 'junk.step', { status: 'superseded' })]), []);       // superseded: not checked
+  assert.deepEqual(H.fileNameIssues(part(), [doc('s1', 'junk.step', { part_id: 'p2' })]), []);              // another part's file
+  assert.deepEqual(H.fileNameIssues(part({ optional_step: { file_id: 's2' } }), []), []);                    // a STEP with no known name
+  assert.deepEqual(codes(part({ name: { en: 'Rotor holder1' }, optional_step: { file_id: 's2', name: 'other.step' } }), []), ['part', 'kind', 'pair']);
+});
+
+t('more than one current drawing or model is a warning; a drawing plus a calculation picture hides nothing', () => {
+  const part = (extra = {}) => ({ id: 'p1', drawing_files: [{ file_id: 'a', kind: 'pdf', name: 'a.pdf' }, { file_id: 'q', kind: 'png', name: 'fem_q1.png' }], optional_step: null, ...extra });
+  const doc = (file_id, name, extra = {}) => ({ file_id, name, part_id: 'p1', ...extra });
+  assert.equal(H.extraCurrentFiles(part(), []), null);                                                         // one pdf and a png: fine
+  assert.deepEqual(H.extraCurrentFiles(part(), [doc('b', 'b.pdf')]), { drawings: ['a.pdf', 'b.pdf'], models: [] });
+  assert.equal(H.extraCurrentFiles(part(), [doc('b', 'calc.pdf', { topic: 'tests' })]), null);                 // another document by topic
+  assert.equal(H.extraCurrentFiles(part(), [doc('b', 'b.pdf', { status: 'superseded' }), doc('c', 'c.pdf', { internal: true })]), null);
+  assert.deepEqual(H.extraCurrentFiles(part(), [doc('s1', 'x.step'), doc('s2', 'y.stp')]), { drawings: [], models: ['x.step', 'y.stp'] });
+});
+
+t('a stale drawing or model is not current', () => {
+  const pdfs = [{ file_id: 'a', kind: 'pdf', name: 'a.pdf', stale: true }, { file_id: 'b', kind: 'pdf', name: 'b.pdf' }];
+  assert.deepEqual(H.currentPdfDrawings(pdfs, []).map((d) => d.file_id), ['b']);
+  assert.equal(H.currentPartStepId({ optional_step: { file_id: 's', stale: true } }, []), null);
+  assert.equal(H.currentPartStepId({ optional_step: { file_id: 's' } }, []), 's');
+});
+
+t('the name warnings speak only in a production where the standard is already applied', () => {
+  const part = (extra = {}) => ({ id: 'p1', name: { en: 'Coil' }, drawing_files: [{ file_id: 'a', kind: 'pdf', name: 'coil_CIANO14_40_2026-10-17.pdf' }, { file_id: 'q', kind: 'png', name: 'coil_tests_2026-10-19.png' }], optional_step: null, ...extra });
+  const doc = (file_id, name, extra = {}) => ({ file_id, name, part_id: 'p1', ...extra });
+  const oldDocs = [doc('b', 'coil_second.pdf')];                                                             // old names, two pdfs: nothing to say
+  assert.equal(H.standardApplied([part()], oldDocs), false);
+  assert.deepEqual(H.partFileWarnings(part(), [part()], oldDocs), { issues: [], extra: null });
+  const newDocs = [doc('s', 'Coil_CIANO28_200_65_3d_revC.step'), doc('b', 'coil_second.pdf')];                  // the standard is in use: both checks speak
+  assert.equal(H.standardApplied([part()], newDocs), true);
+  const w = H.partFileWarnings(part(), [part()], newDocs);
+  assert.ok(w.issues.length > 0 && w.extra && w.extra.drawings.length === 2);
+  assert.equal(H.standardApplied([part({ optional_step: { file_id: 's', name: 'Coil_X_3d.step' } })], []), true);   // a part's own STEP counts
+  assert.equal(H.standardApplied([part()], [doc('s', 'Coil_X_3d_revA.step', { internal: true })]), false);       // not visible to the factory
+  assert.equal(H.standardApplied([part()], [doc('s', 'Coil_X_3d_revA.step', { archived: true }), doc('t', 'Coil_X_3d_revA.step', { status: 'superseded' })]), false);
+});
+
+t('the title of a 3-D / drawing window is the name of the file it draws', () => {
+  const part = { drawing_files: [{ file_id: 'p1', name: 'Rotor_holder1_CILN28_200_65_drawing_revC.pdf' }, { file_id: 'p2' }], optional_step: { file_id: 's1', name: 'Rotor_holder1_CILN28_200_65_3d_revC.step' } };
+  assert.equal(H.viewFileTitle('s1', part, [], 'Rotor holder1'), 'Rotor_holder1_CILN28_200_65_3d_revC.step');
+  assert.equal(H.viewFileTitle('p1', part, [], 'x'), 'Rotor_holder1_CILN28_200_65_drawing_revC.pdf');
+  assert.equal(H.viewFileTitle('p2', part, [{ file_id: 'p2', name: 'from_document.pdf' }], 'x'), 'from_document.pdf');      // a link without a name: the document row
+  assert.equal(H.viewFileTitle('s1', { optional_step: { file_id: 's1' } }, [{ file_id: 's1', name: 'doc.step' }], 'Rotor holder1'), 'doc.step');
+  assert.equal(H.viewFileTitle('s1', { optional_step: { file_id: 's1' } }, [], 'Rotor holder1'), 'Rotor holder1');         // nobody knows: the part's name, as before
+});
+
+t('chat: the application notices are system lines, old and new', () => {
+  assert.equal(H.isSystemMessage({ system: true, text: { en: 'x' } }), true);
+  assert.equal(H.isSystemMessage({ text: { en: 'Revision 1.2 was published - action required' } }), true);        // an older notice has no flag
+  assert.equal(H.isSystemMessage({ text: { en: 'Please check Revision 1.2 was published' } }), false);
+});
+
+t('chat: image attachments, author name and role', () => {
+  assert.ok(H.isImageName('Shot.PNG') && H.isImageName('a.jpeg') && !H.isImageName('a.pdf') && !H.isImageName('a.png.step'));
+  const members = [{ email: 'Anna.Lee@example.com', role: 'engineer' }];
+  assert.deepEqual(H.chatAuthor('anna.lee@example.com', members), { name: 'Anna Lee', role: 'engineer', named: false });
+  assert.deepEqual(H.chatAuthor('li_wei@example.com', members), { name: 'Li Wei', role: null, named: false });
+});
+
+t('chat: a day row before the first message of every local day, oldest first', () => {
+  const m = (id, at) => ({ id, created_at: at });
+  const rows = H.chatRows([m('b', '2026-12-03T10:00:00Z'), m('a', '2026-12-02T10:00:00Z'), m('c', '2026-12-03T11:00:00Z')]);
+  assert.deepEqual(rows.map((r) => (r.kind === 'day' ? 'day' : r.message.id)), ['day', 'a', 'day', 'b', 'c']);
+  assert.deepEqual(H.chatRows([]), []);
+});
+
+t('chat: the quote of a reply is the first lines, shortened; the reader\'s language first', () => {
+  const m = { text: { en: 'Line one\n\nLine two\nLine three', zh: '第一行' } };
+  assert.equal(H.replyQuote(m, 'en'), 'Line one\nLine two');
+  assert.equal(H.replyQuote(m, 'zh'), '第一行');
+  assert.equal(H.replyQuote({ text: { en: 'x'.repeat(300), zh: '' } }, 'zh').length, 140);
+  assert.equal(H.replyQuote(undefined, 'en'), '');
+});
+
+t('chat: Enter sends, Shift+Enter and an input method composition do not', () => {
+  assert.equal(H.enterSends({ key: 'Enter' }), true);
+  assert.equal(H.enterSends({ key: 'Enter', shiftKey: true }), false);
+  assert.equal(H.enterSends({ key: 'Enter', isComposing: true }), false);
+  assert.equal(H.enterSends({ key: 'a' }), false);
+});
+
+t('chat: the signature changes only when a message arrives or the last one changes', () => {
+  const th = (ids, text = 'a') => [{ id: 't', messages: ids.map((id) => ({ id, text })) }];
+  assert.equal(H.messageSignature(th(['1', '2'])), H.messageSignature(th(['1', '2'])));
+  assert.notEqual(H.messageSignature(th(['1', '2'])), H.messageSignature(th(['1', '2', '3'])));
+  assert.notEqual(H.messageSignature(th(['1'], 'a')), H.messageSignature(th(['1'], 'a longer text')));
+});
+
+t('chat: the name is the account\'s, else the address part', () => {
+  const members = [{ email: 'a@example.com', role: 'oem' }];
+  const names = { 'a@example.com': { name: 'Account A' } };
+  assert.deepEqual(H.chatAuthor('A@Example.com', members, names), { name: 'Account A', role: 'oem', named: true });
+  assert.equal(H.chatAuthor('c@example.com', [], { 'c@example.com': { name: 'Account C' } }).name, 'Account C');       // not a listed member (a viewer): the server's map
+  assert.deepEqual(H.chatAuthor('12345@example.com', members, names), { name: '12345', role: null, named: false });   // nothing known: the address part
+  assert.equal(H.chatAuthor('12345@example.com', members, names, true).name, '12345@example.com');                     // a reader who sees addresses anyway: the address
+});
+
+t('remarks: answers nest under their remark, notices stay alone, an orphan answer is a remark', () => {
+  const m = (id, at, extra = {}) => ({ id, created_at: at, ...extra });
+  const g = H.groupRemarks([
+    m('r2', '2026-12-03T02:00:00Z'), m('a1', '2026-12-03T03:00:00Z', { reply_to: 'r1' }), m('r1', '2026-12-03T01:00:00Z'),
+    m('a2', '2026-12-03T04:00:00Z', { reply_to: 'a1' }), m('n1', '2026-12-03T00:30:00Z', { system: true }), m('s1', '2026-12-03T05:00:00Z', { system: true, reply_to: 'r1' }),
+    m('lost', '2026-12-03T06:00:00Z', { reply_to: 'gone' }),
+  ]);
+  assert.deepEqual(g.map((x) => (x.kind === 'notice' ? `notice:${x.message.id}` : `${x.remark.id}[${x.replies.map((r) => r.id).join(',')}]`)), ['notice:n1', 'r1[a1,a2,s1]', 'r2[]', 'lost[]']);
+});
+
+t('remarks: an older message is open; the counter counts open remarks of all', () => {
+  const m = (id, extra = {}) => ({ id, created_at: `2026-12-03T0${id}:00:00Z`, ...extra });
+  const msgs = [m('1'), m('2', { state: 'fixed' }), m('3', { state: 'rejected' }), m('4', { state: 'accepted' }), m('5', { system: true }), m('6', { reply_to: '1' })];
+  assert.equal(H.remarkState(msgs[0]), 'open');
+  assert.equal(H.remarkState({ state: 'nonsense' }), 'open');
+  assert.deepEqual(H.remarkCounts(msgs), { open: 2, total: 4 });                      // the dropped "accepted" reads as open
+});
+
+t('remarks: finished remarks fold to a line unless opened by a click or holding something new; "only open" hides them', () => {
+  const rem = (state) => ({ kind: 'remark', remark: { id: 'r', created_at: 'x', state }, replies: [{ id: 'a', created_at: 'y', reply_to: 'r' }] });
+  const none = new Set();
+  assert.equal(H.groupView(rem('open'), { onlyOpen: false, expanded: none, unread: none }), 'full');
+  assert.equal(H.groupView(rem('fixed'), { onlyOpen: false, expanded: none, unread: none }), 'folded');
+  assert.equal(H.groupView(rem('fixed'), { onlyOpen: false, expanded: new Set(['r']), unread: none }), 'full');
+  assert.equal(H.groupView(rem('answered'), { onlyOpen: false, expanded: none, unread: new Set(['a']) }), 'full');
+  assert.equal(H.groupView(rem('rejected'), { onlyOpen: true, expanded: none, unread: none }), 'hidden');
+  assert.equal(H.groupView(rem('accepted'), { onlyOpen: true, expanded: none, unread: none }), 'full');      // outside the list = open
+  assert.equal(H.groupView({ kind: 'notice', message: { id: 'n', created_at: 'z' } }, { onlyOpen: true, expanded: none, unread: none }), 'hidden');
+});
+
+t('remarks: editors may set any other state, the author only reopens a remark that is not open', () => {
+  assert.deepEqual(H.allowedStates({ editor: true, author: false, current: 'open' }), ['fixed', 'rejected', 'answered']);
+  assert.deepEqual(H.allowedStates({ editor: false, author: true, current: 'fixed' }), ['open']);
+  assert.deepEqual(H.allowedStates({ editor: false, author: true, current: 'open' }), []);
+  assert.deepEqual(H.allowedStates({ editor: false, author: false, current: 'fixed' }), []);
+});
+
+t('remarks: an old revision notice without the flag is a notice, not a remark, and is not counted', () => {
+  const m = (id, at, extra = {}) => ({ id, created_at: at, ...extra });
+  const old = m('old', '2026-11-30T10:00:00Z', { text: { en: 'Revision 1.1 was published - action required: acknowledge it in the Changes tab.' } });
+  const person = m('p1', '2026-12-01T10:00:00Z', { text: { en: 'Please check the radius' } });
+  assert.deepEqual(H.groupRemarks([person, old]).map((g) => g.kind), ['notice', 'remark']);
+  assert.deepEqual(H.remarkCounts([old, person]), { open: 1, total: 1 });
+});
+
+t('numbers: a remark is #n, its answers #n.1, #n.2, a state line carries its remark\'s label, a notice none', () => {
+  const m = (id, at, extra = {}) => ({ id, created_at: at, ...extra });
+  const labels = H.itemLabels([m('r7', '2026-12-03T01:00:00Z', { number: 7 }), m('a1', '2026-12-03T02:00:00Z', { reply_to: 'r7' }), m('s1', '2026-12-03T03:00:00Z', { reply_to: 'r7', system: true }),
+    m('a2', '2026-12-03T04:00:00Z', { reply_to: 'a1' }), m('n', '2026-12-03T00:00:00Z', { system: true }), m('old', '2026-12-03T05:00:00Z')]);
+  assert.deepEqual([...labels.entries()], [['r7', '7'], ['a1', '7.1'], ['s1', '7'], ['a2', '7.2']]);
+});
+
+t('numbers: ?item= is read as 7 or 7.2 and found across the threads the reader has; an unknown or hidden one is null', () => {
+  assert.deepEqual(H.parseItem('7'), { number: 7 });
+  assert.deepEqual(H.parseItem('7.2'), { number: 7, reply: 2 });
+  assert.equal(H.parseItem('th_1'), null);
+  assert.equal(H.parseItem('7.'), null);
+  const threads = [
+    { id: 'g', part_id: null, messages: [{ id: 'r1', created_at: '1', number: 1 }] },
+    { id: 'p', part_id: 'pt_a', messages: [{ id: 'r2', created_at: '2', number: 2 }, { id: 'a', created_at: '3', reply_to: 'r2' }] },
+  ];
+  assert.deepEqual(H.findItem(threads, '2.1'), { threadKey: 'pt_a', messageId: 'a', rootId: 'r2' });
+  assert.deepEqual(H.findItem(threads, '1'), { threadKey: '', messageId: 'r1', rootId: 'r1' });
+  assert.equal(H.findItem(threads, '9'), null);                                           // a thread the reader cannot see is simply not in the list
+  assert.equal(H.findItem([threads[0]], '2'), null);
+});
+
+t('numbers: "#7" in a text becomes a mention only when item 7 exists and is not glued to a word', () => {
+  const known = new Set(['7', '7.2']);
+  assert.deepEqual(H.linkifyRefs('See #7 and #7.2, not #8 or C#7.', known), [
+    { text: 'See ' }, { text: '#7', ref: '7' }, { text: ' and ' }, { text: '#7.2', ref: '7.2' }, { text: ', not #8 or C#7.' }]);
+  assert.deepEqual(H.linkifyRefs('no mention', known), [{ text: 'no mention' }]);
+  assert.deepEqual(H.linkifyRefs('#7', known), [{ text: '#7', ref: '7' }]);
+  assert.deepEqual(H.linkifyRefs('#7 ', new Set()), [{ text: '#7 ' }]);
+});
+
+t('BOM rows group by the stored category: fixed order, empty groups dropped, list order kept inside, numbering by list position', () => {
+    const rows = ['a', 'b', 'c', 'd', 'e'].map((part_id) => ({ part_id }));
+    const cat = { a: 'fastener', b: 'cnc', c: null, d: 'gone', e: 'cnc' };
+    const g = H.groupBomRows(rows, (id) => cat[id]);
+    assert.deepEqual(g.map((x) => x.id), ['cnc', 'fastener', 'other']);
+    assert.deepEqual(g[0].items.map((x) => [x.row.part_id, x.index]), [['b', 1], ['e', 4]]);
+    assert.deepEqual(g[2].items.map((x) => x.row.part_id), ['c', 'd']);                 // no category and an id that left the list read as other
+    assert.deepEqual(H.groupBomRows([], () => null), []);
+});
+
+t('a part file link is labelled by the kind of the file: drawing, model, nesting / flat DXF, preview', () => {
+    const k = H.fileKindLabelKey;
+    assert.equal(k('Rotor_holder1_CILN28_200_65_drawing_revA.pdf'), 'drawing');
+    assert.equal(k('PCB_x_nesting_revA.dxf'), 'nesting');
+    assert.equal(k('PCB_x_flat_revB.DXF'), 'flat');
+    assert.equal(k('cut.dxf'), 'dxf');
+    assert.equal(k('PCB_x_nesting_revA.png'), 'preview');
+    assert.equal(k('x_3d_revA.step'), 'model');
+    assert.equal(k('notes.txt'), 'other');
+});
+
+t('the change list of a model version: names grouped with a count, the nodes to light up are the changed and the added ones', () => {
+    assert.equal(H.changeNames([{ name: 'FR4 disc', count: 4 }, { name: 'Coil', count: 1 }]), 'FR4 disc ×4, Coil');
+    assert.equal(H.changeNames(undefined), '');
+    assert.deepEqual(H.changedNodes({ changed: ['Part_2', 'Part_3'], added: ['Part_9'] }), ['Part_2', 'Part_3', 'Part_9']);
+    assert.deepEqual(H.changedNodes(null), []);
+});
+
+t('a BOM row ordered per order: a fixed quantity, not multiplied by the motors; marking and unmarking; the roll-up divides the line by the motors', () => {
+    const rows = [{ part_id: 'a', qty_per_motor: 3, order_total: 30 }, { part_id: 'b', qty_per_motor: 1, order_total: 10 }];
+    const on = H.withPerOrder(rows, 'a', true, 10);
+    assert.deepEqual(on[0], { part_id: 'a', per_order: true, fixed_qty: 30, qty_per_motor: 0, order_total: 30 });
+    assert.equal(on[1], rows[1]);                                                          // the other rows are the same objects
+    assert.deepEqual(H.withQty(on, 'a', 3, 10)[0], { part_id: 'a', per_order: true, fixed_qty: 3, qty_per_motor: 0, order_total: 3 });
+    assert.deepEqual(H.withPerOrder(H.withQty(on, 'a', 3, 10), 'a', false, 10)[0], { part_id: 'a', qty_per_motor: 1, order_total: 10 });
+    assert.equal(H.withPerOrder(rows, 'a', false, 10)[0], rows[0]);                          // already per motor: untouched
+    const s = H.calcCostSummary([{ part_id: 'a', qty_per_motor: 0, order_total: 3, per_order: true, fixed_qty: 3 }, { part_id: 'b', qty_per_motor: 1, order_total: 10 }],
+      [{ part_id: 'a', unit_price: 300, currency: 'CNY' }, { part_id: 'b', unit_price: 10, currency: 'CNY' }], [], 0, 10);
+    assert.equal(s.by_currency[0].cost_per_motor, 40);          // 300 / 10 motors + 10
+});
+
+t('the model revision label: a number gets its v, an installed model names its whole version', () => {
+    assert.equal(H.modelRevisionLabel({ template: '1.2', built_at: '2026-12-04T10:00:00' }).label, 'v1.2 · 2026-12-04');
+    assert.equal(H.modelRevisionLabel({ template: 'Fusion CILN28 200 L65 v53', built_at: '2026-12-04T10:00:00' }).label, 'Fusion CILN28 200 L65 v53 · 2026-12-04');
+    assert.equal(H.modelRevisionLabel(null).label, '');
+});
+
+t('the scroll target of a part card: its top lands under the sticky bar, never above the start of the page', () => {
+    assert.equal(H.scrollTargetTop(5948, 40, 0, 56), 5852);                          // a card far below the table, the container not scrolled
+    assert.equal(H.scrollTargetTop(120, 40, 900, 56), 924);                          // a container scrolled down: the element's offset in the content
+    assert.equal(H.scrollTargetTop(60, 40, 0, 56), 0);                               // already near the top: no negative scroll
+    assert.equal(H.scrollTargetTop(-300, 40, 1000, 56), 604);                        // a card above the view scrolls the container back up
 });

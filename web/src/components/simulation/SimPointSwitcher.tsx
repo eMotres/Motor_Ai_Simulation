@@ -45,6 +45,9 @@ import {
 } from '../common/PromptDialogs';
 import ConfigHistoryDialog from '../catalog/ConfigHistoryDialog';
 import { PointChips } from './SimChips';
+import { useTranslation } from 'react-i18next';
+import { refusalShort, saveRefusalOf, type SaveRefusal } from '../../lib/saveRefusal';
+import SaveRefusedDialog from '../common/SaveRefusedDialog';
 
 /** The duty-cycle chip ("S3 ED 25 % · 60 s") — nothing at all while the feature is off. */
 const cycleChip = (d: { duty_cycle?: Record<string, unknown> | null }): string | null =>
@@ -56,11 +59,14 @@ const readOpMode = (): 'motor' | 'generator' => {
 };
 
 const SimPointSwitcher: React.FC = () => {
+  const { t } = useTranslation('common');
+  const basisLabel = (marked: boolean) => t(marked ? 'shaftBasisCurrent' : 'shaftBasisEarlier');
   const [duty, setDuty] = useState(() => activeDuty());
   const [cfg, setCfg] = useState<TreeCfg | null>(null);
   const [canWrite, setCanWrite] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
+  const [refused, setRefused] = useState<SaveRefusal | null>(null);   // a refused new point (a catalog write of the machine on screen) is a dialog
   const [menu, setMenu] = useState<HTMLElement | null>(null);
   const [askText, setAskText] = useState<TextPromptState | null>(null);
   const [askConfirm, setAskConfirm] = useState<ConfirmState | null>(null);
@@ -94,7 +100,7 @@ const SimPointSwitcher: React.FC = () => {
     };
   }, []);
 
-  const points: Point[] = pointsOf(cfg, canWrite, driveLabel, cycleChip);
+  const points: Point[] = pointsOf(cfg, canWrite, driveLabel, cycleChip, basisLabel);
   const layout = switcherLayout(points, canWrite, duty?.duty ?? null);
   if (!duty || !cfg || (!layout.chips && !layout.controls)) return null;
   const here = points.find((p) => p.name === duty.duty) ?? null;
@@ -122,14 +128,18 @@ const SimPointSwitcher: React.FC = () => {
   };
 
   /** A catalog mutation: run it, say what the backend said, refresh the lists. */
-  const mutate = async (label: string, fn: () => Promise<Response>, then?: () => Promise<void>) => {
+  const mutate = async (label: string, fn: () => Promise<Response>, then?: () => Promise<void>, dialogOnRefusal = false) => {
     setBusy(label); setMsg(null);
     try {
       const r = await fn();
       if (!r.ok) {
-        let why = `HTTP ${r.status}`;
+        let why: unknown = `HTTP ${r.status}`;
         try { why = (await r.json()).detail ?? why; } catch { /* keep */ }
-        setMsg(why);
+        if (dialogOnRefusal) {
+          const ref = saveRefusalOf(r.status, why);
+          if (!ref.quiet) setRefused(ref);
+          setMsg(refusalShort(ref));
+        } else setMsg(typeof why === 'string' ? why : String((why as { message?: string })?.message ?? JSON.stringify(why)));
       } else {
         window.dispatchEvent(new CustomEvent('family-changed'));
         if (then) await then();
@@ -145,7 +155,7 @@ const SimPointSwitcher: React.FC = () => {
     label: 'Point name',
     hint: 'Captures the CURRENT Simulation point — current, rpm, γ, mode',
     onSubmit: (name) => { void mutate(`create ${name}`,
-      () => createDuty(duty.die, duty.config, name, readOpMode())); },
+      () => createDuty(duty.die, duty.config, name, readOpMode()), undefined, true); },
   });
   const rename = () => setAskText({
     title: `Rename point '${d}'`, label: 'New name', initial: d,
@@ -165,7 +175,7 @@ const SimPointSwitcher: React.FC = () => {
     onConfirm: () => { void mutate(`delete ${d}`, () => deleteDuty(duty.die, duty.config, d), async () => {
       // The loaded point is gone: open the one the catalog loads for this motor.
       const t = await fetchFamilyTree({ fresh: true });
-      const rest = pointsOf(configOfTree(t.dies as never, duty.die, duty.config), canWrite, driveLabel, cycleChip);
+      const rest = pointsOf(configOfTree(t.dies as never, duty.die, duty.config), canWrite, driveLabel, cycleChip, basisLabel);
       const next = rest.find((p) => p.isDefault) ?? rest[0];
       setBusy(null);
       if (next) await load(next.name);
@@ -234,6 +244,7 @@ const SimPointSwitcher: React.FC = () => {
           { tip: 'Every saved version of this configuration — pick one to roll back' })}
       </Menu>
       <TextPromptDialog state={askText} onClose={() => setAskText(null)} />
+      <SaveRefusedDialog refusal={refused} onClose={() => setRefused(null)} />
       <ConfirmDialog state={askConfirm} onClose={() => setAskConfirm(null)} />
       {hist && (
         <ConfigHistoryDialog open onClose={() => setHist(false)} die={duty.die} config={duty.config}

@@ -24,6 +24,7 @@ function loadAuth(window, apiUrl) {
       if (id === './accessUi') return { refusalReasonKey: () => null };
       if (id === './platformAgreement') return { handleAgreementRequired: async (res) => res };
       if (id === './regionRedirect') return { wrongRegionTarget: () => null };
+      if (id === './takes') return { TAKE_HEADER: 'X-Take-Id', takeHeaderFor: () => ({}) };
       throw new Error(`Unexpected import ${id}`);
     },
   };

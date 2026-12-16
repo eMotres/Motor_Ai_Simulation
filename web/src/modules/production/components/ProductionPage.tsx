@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, Box, Button, Chip, CircularProgress, IconButton, Tooltip, Typography } from '@mui/material';
-import ArrowBackIcon from '@mui/icons-material/ArrowBack';
+import { Alert, Box, Chip, CircularProgress, Tooltip, Typography } from '@mui/material';
+import BackToListButton from '../../../components/common/BackToListButton';
 import SubTabs from '../../../components/common/SubTabs';
 import { HeaderTabs } from '../../../components/common/PanelHeader';
 import { useTranslation } from 'react-i18next';
@@ -12,25 +12,36 @@ import BilingualText, { useContentLang } from './BilingualText';
 import BomTable from './BomTable';
 import ChangesPanel from './ChangesPanel';
 import DiscussionPanel from './DiscussionPanel';
+import CertificationPanel from './CertificationPanel';
+import ChecklistPanel from './ChecklistPanel';
+import SpecificationTab from './SpecificationTab';
+import { OurQuotesPanel, SupplierQuotes } from './QuotesPanel';
+import FactoryAckBanner from './FactoryAckBanner';
+import { factoryAckRole } from '../factoryAck';
 import DocumentsPanel from './DocumentsPanel';
+import Model3DTab, { type Model3DSelection } from './Model3DTab';
 import ProductionListPage from './ProductionListPage';
 import LegacyProposals from './LegacyProposals';
 import ToolingFiles from './ToolingFiles';
 import { TimelineView } from './TimelineView';
 import TestsPanel from '../../tests/components/TestsPanel';
 import { downloadFile, fetchFileBlob, ProductionApiError, productionApi } from '../api';
-import { canAckRole, canEditRole, displayText, legacyTab, productionRole, unackedFiles, unackedRevisions, VIEWER_TABS, visibleProductionTabs } from '../helpers';
+import { canEditRole, displayText, legacyTab, modelItemOf, modelSelectionOf, plainDocuments, productionRole, remarkCounts, unackedFiles, unackedRevisions, VIEWER_TABS, visibleProductionTabs } from '../helpers';
+import { useAssistantPlace } from '../../../lib/assistantPlace';
 import { OPEN_PRODUCTION_EVENT, type OpenProductionDetail } from '../../../lib/openProduction';
 import { shortTitle } from '../../../lib/stripContext.ts';
 import { useTabContextStore } from '../../../stores/tabContextStore';
-import { isProductionLinkPath, parseProductionLink, productionLinkPath, type ProductionLink } from '../../../lib/productionLink';
-import { appLinkPath, isAppLinkPath, parseAppLink } from '../../../lib/appLink';
+import { pageAddress } from '../pageAddress';
+import OrdersPanel from './OrdersPanel';
+import OrderRightsCard from './OrderRightsCard';
+import { isProductionLinkPath, parseProductionLink, type ProductionLink } from '../../../lib/productionLink';
+import { isAppLinkPath, parseAppLink, peekBareAtLoad, clearBareAtLoad } from '../../../lib/appLink';
 import { useHistoryLevel } from '../../../lib/historyLevels';
 import { useUIStore } from '../../../stores/uiStore';
 import DigestSettings from '../../../components/digest/DigestSettings';
 import MotorDesignation from '../../../components/common/MotorDesignation';
 import { ProductionLifecycleChip } from '../../../components/common/ProductionLifecycle';
-import { DisplayStateControl } from '../../../components/common/DisplayStateControl';
+import { DisplayStateMenu } from '../../../components/common/DisplayStateControl';
 import { productionStateKey } from '../../../lib/displayState';
 import { displayStateApi, useDisplayStates } from '../../../lib/displayStateApi';
 import { productionUnreadKey } from '../../../lib/unreadMessages';
@@ -42,8 +53,11 @@ import type {
 // 'process' merged into the Assembly tab (owner 2026-10-18): the graph on top, the process document below it
 // 'tests' (owner 2026-10-26): bench tests of this configuration against the simulation (modules/tests)
 // 'proposals' (owner 2026-11-15) is gone: Discussion and Changes stay.  An old link or remembered tab 'proposals' opens Discussion (see legacyTab).
-const TABS = ['bom', 'tooling', 'assembly', 'timeline', 'documents', 'tests', 'discussion', 'changes'] as const;
+// 'quotes' (owner 2026-12-15): supplier quotes - the category-scoped supplier enters his own, our side compares them (QuotesPanel)
+const TABS = ['bom', '3d', 'specification', 'orders', 'quotes', 'tooling', 'assembly', 'timeline', 'documents', 'certification', 'checklist', 'tests', 'discussion', 'changes'] as const;
 type TabId = typeof TABS[number];
+/** what a factory member limited to part categories (a CNC supplier) opens: his parts, their files and threads, and his quotes */
+const SCOPED_TABS: readonly TabId[] = ['bom', 'quotes', 'documents', 'checklist', 'discussion', 'changes'];
 
 // Where the user stopped (owner 2026-10-18): the open production and its sub-tab survive a page reload.  Browser
 // storage only (a per-viewer convenience); every access guarded, a missing or stale entry falls back to the list.
@@ -79,12 +93,15 @@ const ProductionPage: React.FC<{ die: string; config: string; onBack: () => void
   const ui = useContentLang();
   const { user, isAdmin, role: accountRole } = useAuth();
   const email = user?.email ?? '';
+  const setAssistantProduction = useAssistantPlace((s) => s.setProduction);
+  useEffect(() => { setAssistantProduction({ die, config }); return () => setAssistantProduction(null); }, [die, config, setAssistantProduction]);
   // Active / Parked / Archived (owner 2026-11-16): staff only, never shown to the factory
   const { states: displayStates, reload: reloadDisplayStates } = useDisplayStates(isAdmin || accountRole === 'engineer');
   const unreadCounts = useUnreadCounts();
   const unreadDiscussion = unreadCounts?.productions[productionUnreadKey(die, config)] ?? 0;
   const [prod, setProd] = useState<Production | null>(null);
   const [data, setData] = useState<Data>(EMPTY);
+  const openRemarks = (data?.threads ?? []).reduce((n, th) => n + remarkCounts(th.messages).open, 0);       // beside the unread count, never instead of it
   // a shared link (since= / ids=) opens the Documents sub-tab; "Clear" / "Show all" drops its filter for this visit
   const [link, setLink] = useState<ProductionLink | null>(linkProp);
   const [tab, setTabState] = useState<TabId>(() => {
@@ -95,26 +112,37 @@ const ProductionPage: React.FC<{ die: string; config: string; onBack: () => void
     return k && (TABS as readonly string[]).includes(k) ? (k as TabId) : 'bom';
   });
   const setTab = (v: TabId) => { setTabState(v); writeStore(TAB_KEY(die, config), v); };
+  // The selected assembly step: from the link (/production/<die>/<config>/assembly?item=<step id>), a click on a step chip in Documents,
+  // or a click on the graph.  While the Assembly tab shows one, the address bar carries its link, so a reload and a copy both keep it.
+  const [stepSel, setStepSel] = useState<string | null>(() => (!linkProp && initialTab === 'assembly' && itemId ? itemId : null));
+  const openStep = (id: string) => { setStepSel(id); setTab('assembly'); };
+  // The 3D tab's selection (a step or a part): set by "Show in 3D" on a BOM row, a part card or an assembly step, or by a 3d link;
+  // while one is chosen the address bar carries it (pageAddress).
+  const [modelSel, setModelSel] = useState<Model3DSelection>(() => (!linkProp && initialTab === '3d' ? modelSelectionOf(itemId) : { stepId: null, partId: null }));
+  const showStepIn3D = (id: string) => { setModelSel({ stepId: id, partId: null }); setTab('3d'); };
+  const [orderSel, setOrderSel] = useState<string | null>(null);
+  const ordersDirty = React.useRef(false);                                            // a draft order has unsaved position changes: leaving the Orders tab asks first
+  // "open its parts in the BOM": the BOM reads ?part= when it opens, so the first part of the order is selected there
+  const showPartsInBom = (ids: string[]) => {
+    try { const u = new URL(window.location.href); if (ids[0]) u.searchParams.set('part', ids[0]); window.history.replaceState(null, '', u); } catch { /* the address bar is a convenience */ }
+    setTab('bom');
+  };
+  const showPartIn3D = (id: string) => { setModelSel({ stepId: null, partId: id }); setTab('3d'); };
   // While the page was entered by a link its address stays that link (reload / copy from the bar both work); leaving the
   // Documents view or the link's filter returns the bar to the app root.
   useEffect(() => {
     try {
-      if (linkProp && tab === 'documents') {
-        const p = productionLinkPath({ die, config, since: link?.since, ids: link?.ids });
-        if (p && p !== window.location.pathname + window.location.search) window.history.replaceState(window.history.state, '', p);
-      } else if (!linkProp && initialTab && tab === initialTab) {
-        // entered by a link to this tab: the bar keeps that link (reload / copy from the bar both work)
-        const p = appLinkPath({ kind: 'production', die, config, tab: initialTab, ...(itemId ? { item: itemId } : {}) });
-        if (p && p !== window.location.pathname + window.location.search) window.history.replaceState(window.history.state, '', p);
-      } else if (isProductionLinkPath(window.location.pathname) || isAppLinkPath(window.location.pathname)) {
-        window.history.replaceState(window.history.state, '', '/');
-      }
+      const want = pageAddress({ die, config, tab, stepSel, hasEntryLink: !!linkProp, link, initialTab, itemId, modelItem: modelItemOf(modelSel) });
+      if (want === 'ROOT') {
+        if (isProductionLinkPath(window.location.pathname) || isAppLinkPath(window.location.pathname)) window.history.replaceState(window.history.state, '', '/');
+      } else if (want && want !== window.location.pathname + window.location.search) window.history.replaceState(window.history.state, '', want);
     } catch { /* no history API */ }
-  }, [linkProp, tab, link, die, config, initialTab, itemId]);
+  }, [linkProp, tab, link, die, config, initialTab, itemId, stepSel, modelSel]);
   const [loading, setLoading] = useState(true);
   const [nda, setNda] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
+  const [ordersOpen, setOrdersOpen] = useState(0);
   const reload = useCallback(async () => {
     try {
       const p = await productionApi.get(die, config);
@@ -129,7 +157,7 @@ const ProductionPage: React.FC<{ die: string; config: string; onBack: () => void
       }
       const [parts, bom, toolingBom, process, documents, threads, proposals, revisions] = await Promise.all([
         productionApi.parts(die, config), productionApi.bom(die, config), productionApi.bom(die, config, 'tooling').catch(() => [] as BomRow[]),
-        productionApi.process(die, config),
+        p.scope ? Promise.resolve([] as ProcessSection[]) : productionApi.process(die, config),          // a scoped supplier has no process
         productionApi.documents(die, config), productionApi.threads(die, config), productionApi.proposals(die, config),
         productionApi.revisions(die, config),
       ]);
@@ -163,24 +191,41 @@ const ProductionPage: React.FC<{ die: string; config: string; onBack: () => void
     }
   }, [die, config, stripTitle, stripRev]);
   const ctx = useMemo(() => ({
-    die, config, role, email, uiLang: ui, canEdit: canEditRole(role), productType: prod?.product_type ?? 'motor',
+    die, config, role, email, uiLang: ui, canEdit: canEditRole(role), canOrder: (canEditRole(role) && (prod?.can_order_and_price ?? true)) || (role === 'oem' && !!prod?.can_order_and_price), costView: prod?.cost_view, productType: prod?.product_type ?? 'motor',
     reload: () => { void reload(); },
   }), [die, config, role, email, ui, reload, prod?.product_type]);
   // the separate tooling / fixtures order list (owner 2026-10-19): same table, ?list=tooling
   const toolingCtx = useMemo(() => ({ ...ctx, list: 'tooling' as const }), [ctx]);
-  const visibleTabs = visibleProductionTabs(TABS, role, data.toolingBom.length);
-  const toAck = prod ? unackedRevisions(data.revisions, email).length : 0;
+  // the Orders tab shows how many orders are open (not cancelled); read again whenever the page reloads - a new order, a status change - for the editors only
+  useEffect(() => {
+    if (!prod || !ctx.canEdit || prod.access === 'project') return;
+    productionApi.orders(die, config).then((o) => setOrdersOpen(o.filter((x) => x.status !== 'cancelled').length)).catch(() => setOrdersOpen(0));
+  }, [prod, ctx.canEdit, die, config]);
+  const toolingPartIds = useMemo(() => data.toolingBom.map((r) => r.part_id), [data.toolingBom]);
+  // the specification table is the motor's: an electronics production has none
+  const visibleTabs = (prod?.scope
+    ? TABS.filter((id) => SCOPED_TABS.includes(id))
+    : visibleProductionTabs(TABS, role, data.toolingBom.length, role === 'oem' && !!prod?.can_order_and_price)
+      .filter((id) => id !== 'quotes' || canEditRole(role) || (role === 'oem' && !!prod?.can_order_and_price)))
+    .filter((id) => id !== 'specification' || prod?.product_type !== 'electronics');
+  // a remembered tab this caller no longer has (a scoped supplier) falls back to the first one he has
+  useEffect(() => { if (prod && visibleTabs.length && !visibleTabs.includes(tab)) setTabState(visibleTabs[0]); }, [prod, tab, visibleTabs]);
+  // only the FACTORY has anything to acknowledge here (owner 2026-12-08): the owner, the engineers and the admins publish the revisions themselves
+  const ackPending = prod && factoryAckRole(ctx.role) ? unackedRevisions(data.revisions, email) : [];
+  const toAck = ackPending.length;
 
   return (
     <Box>
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, mb: 1.5, flexWrap: 'wrap' }}>
-        <Button size="small" onClick={onBack} sx={{ textTransform: 'none', fontSize: 12, color: 'var(--text-2)' }}>← {backLabel ?? t('back')}</Button>
         <Typography sx={{ fontSize: 16, fontWeight: 800, color: 'var(--text-0)' }}>{die} / {config}<RevisionLabel rev={prod?.product_revision?.rev} />{prod && prod.product_type !== 'electronics' && <MotorDesignation die={die} config={config} />}{prod && <ProductionLifecycleChip die={die} config={config} isAdmin={isAdmin} />}</Typography>
         {prod && (
           <>
+            {prod.spec_config && prod.spec_config !== config && <Tooltip title={t('spec.tip', { spec: prod.spec_config, built: config })}>
+              <Chip size="small" color="info" variant="outlined" label={t('spec.chip', { spec: prod.spec_config })} sx={{ height: 18, fontSize: 10.5, fontWeight: 700 }} />
+            </Tooltip>}
             <Chip size="small" label={t('parts.revision', { rev: prod.current_revision })} sx={{ height: 18, fontSize: 10.5, fontWeight: 700, bgcolor: 'var(--panel)', color: 'var(--text-2)' }} />
             <Chip size="small" label={t(`status.${prod.status}`)} sx={{ height: 18, fontSize: 10.5, fontWeight: 700, bgcolor: 'var(--panel)', color: 'var(--text-2)' }} />
-            {displayStates && <DisplayStateControl rec={displayStates.productions[productionStateKey(die, config)]}
+            {displayStates && <DisplayStateMenu rec={displayStates.productions[productionStateKey(die, config)]}
               onChange={async (next, reason) => { try { await displayStateApi.set({ kind: 'production', die, config }, next, reason); } finally { reloadDisplayStates(); } }} />}
             {role && <Chip size="small" label={t(`role.${role}`)} sx={{ height: 18, fontSize: 10.5, fontWeight: 700, bgcolor: 'var(--panel)', color: 'var(--text-3)' }} />}
             <Box sx={{ minWidth: 0 }}><BilingualText value={prod.title} size={13} canConfirm={ctx.canEdit} die={die} config={config}
@@ -194,12 +239,10 @@ const ProductionPage: React.FC<{ die: string; config: string; onBack: () => void
         <HeaderTabs tab="production">
           {/* the way out stays in the fixed menu (owner 2026-11-06): on a phone the link above scrolls away with the page */}
           <Box sx={{ display: 'flex', alignItems: 'center', minWidth: 0 }}>
-            <Tooltip title={backLabel ?? t('back')}>
-              <IconButton size="small" aria-label={backLabel ?? t('back')} data-testid="production-back" onClick={onBack} sx={{ flexShrink: 0 }}><ArrowBackIcon sx={{ fontSize: 18 }} /></IconButton>
-            </Tooltip>
+            <BackToListButton testId="production-back" label={backLabel ?? t('back')} onClick={onBack} />
             <Box sx={{ minWidth: 0, flex: 1 }}>
-              <SubTabs value={tab} onChange={setTab} ariaLabel={t('title')}
-                items={visibleTabs.map((id) => ({ id, label: id === 'changes' && toAck > 0 ? `${t('tabs.changes')} (${toAck})` : id === 'discussion' && unreadDiscussion > 0 ? `${t('tabs.discussion')} (${unreadDiscussion})` : t(`tabs.${id}`) }))} />
+              <SubTabs value={tab} onChange={(v) => { if (v !== 'orders' && ordersDirty.current && !window.confirm(t('orders.unsavedLeave'))) return; if (v === 'orders') setOrderSel(null); setTab(v); }} onReselect={(v) => { if (v === 'orders') setOrderSel(null); }} ariaLabel={t('title')}
+                items={visibleTabs.map((id) => ({ id, label: id === 'changes' && toAck > 0 ? `${t('tabs.changes')} (${toAck})` : id === 'discussion' && (unreadDiscussion > 0 || openRemarks > 0) ? `${t('tabs.discussion')} (${[unreadDiscussion > 0 ? String(unreadDiscussion) : '', openRemarks > 0 ? t('discussion.openShort', { count: openRemarks }) : ''].filter(Boolean).join(' · ')})` : id === 'orders' && ordersOpen > 0 ? `${t('tabs.orders')} (${ordersOpen})` : t(`tabs.${id}`) }))} />
             </Box>
           </Box>
         </HeaderTabs>
@@ -216,11 +259,8 @@ const ProductionPage: React.FC<{ die: string; config: string; onBack: () => void
       {prod && !loading && (
         <>
           {/* until the revision is acknowledged this stays on every tab (owner 2026-11-15: nobody read the drawing change) */}
-          {toAck > 0 && canAckRole(ctx.role) && tab !== 'changes' && (
-            <Alert severity="warning" sx={{ fontSize: 12.5, alignItems: 'center', mb: 1 }} data-testid="production-ack-banner"
-              action={<Button size="small" color="inherit" sx={{ textTransform: 'none' }} onClick={() => setTab('changes')}>{t('changes.open')}</Button>}>
-              {t('changes.pageBanner', { count: toAck })}
-            </Alert>
+          {toAck > 0 && tab !== 'changes' && (
+            <FactoryAckBanner die={die} config={config} pending={ackPending} onOpenChanges={() => setTab('changes')} onDone={() => { void ctx.reload(); }} />
           )}
 
           {tab === 'bom' && (
@@ -238,9 +278,14 @@ const ProductionPage: React.FC<{ die: string; config: string; onBack: () => void
                 documents={data.documents}
                 threads={data.threads}
                 onPartChanged={reload}
+                onShowIn3D={showPartIn3D}
+                onOpenOrder={(id) => { setOrderSel(id); setTab('orders'); }}
               />
             </>
           )}
+          {tab === 'orders' && (ctx.canEdit || ctx.canOrder) && <><OrdersPanel ctx={ctx} openId={orderSel} onOpen={setOrderSel} onShowInBom={showPartsInBom} onChanged={reload} onDirty={(d) => { ordersDirty.current = d; }} />
+            {orderSel === null && (ctx.role === 'owner' || ctx.role === 'admin') && <OrderRightsCard prod={prod} ctx={ctx} onChanged={reload} />}</>}
+          {tab === '3d' && <Model3DTab ctx={ctx} parts={data.parts} selection={modelSel} onSelect={setModelSel} />}
           {tab === 'tooling' && (
             <>
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mb: 1 }}>
@@ -260,13 +305,20 @@ const ProductionPage: React.FC<{ die: string; config: string; onBack: () => void
               <ToolingFiles ctx={toolingCtx} rows={data.toolingBom} parts={data.parts} />
             </>
           )}
-          {tab === 'assembly' && <AssemblyProcess ctx={ctx} parts={data.parts} sections={data.process} documents={data.documents} />}
+          {tab === 'assembly' && <AssemblyProcess ctx={ctx} parts={data.parts} sections={data.process} documents={data.documents} stepId={stepSel} onStepChange={setStepSel} onShowIn3D={showStepIn3D} />}
           {tab === 'timeline' && <TimelineView ctx={ctx} prod={prod} />}
-          {tab === 'documents' && <DocumentsPanel documents={data.documents} parts={data.parts} ctx={ctx} sections={data.process} link={link} onLinkChange={setLink} unackedFiles={unackedFiles(data.revisions, ctx.email)} />}
+          {tab === 'documents' && <DocumentsPanel documents={plainDocuments(data.documents)} parts={data.parts} ctx={ctx} sections={data.process} link={link} onLinkChange={setLink} unackedFiles={unackedFiles(data.revisions, ctx.email)}
+            toolingPartIds={toolingPartIds} onOpenStep={openStep} />}
+          {tab === 'certification' && <CertificationPanel documents={data.documents} ctx={ctx} />}
+          {tab === 'specification' && <SpecificationTab die={die} config={config} />}
+          {tab === 'quotes' && (prod.scope
+            ? <SupplierQuotes die={die} config={config} />
+            : <OurQuotesPanel die={die} config={config} bom={data.bom} orderQuantity={prod.order_quantity} />)}
+          {tab === 'checklist' && <ChecklistPanel ctx={ctx} documents={data.documents} />}
           {tab === 'tests' && <TestsPanel die={die} config={config} source={{ kind: 'production' }}
             onOpenDocument={(fileId, name) => { void downloadFile(die, config, fileId, name).catch((e) => setErr(String(e))); }}
             onLoadDocument={(fileId, onProgress) => fetchFileBlob(die, config, fileId, onProgress)} />}
-          {tab === 'discussion' && <DiscussionPanel threads={data.threads} parts={data.parts} ctx={ctx} />}
+          {tab === 'discussion' && <DiscussionPanel threads={data.threads} parts={data.parts} ctx={ctx} members={prod.members} revisions={data.revisions.map((r) => r.number)} focusItem={initialTab === 'discussion' ? itemId : undefined} />}
           {tab === 'discussion' && ctx.canEdit && <LegacyProposals proposals={data.proposals} parts={data.parts} />}
           {tab === 'changes' && <ChangesPanel revisions={data.revisions} currentRevision={prod.current_revision} ctx={ctx} members={prod.members} />}
           {isAdmin && <Box sx={{ mt: 2 }}><DigestSettings target={{ kind: 'production', die, config }} /></Box>}
@@ -285,10 +337,11 @@ export const ProductionTab: React.FC = () => {
   const [sel, setSelState] = useState<{ die: string; config: string } | null>(() => {
     if (entry) return { die: entry.die, config: entry.config };
     if (appEntry) return { die: appEntry.die, config: appEntry.config };
+    if (peekBareAtLoad('production')) return null;                  // the address was /production: the list shows (the URL wins, owner 2026-12-04)
     const v = readStore<{ die?: unknown; config?: unknown }>(LAST_KEY);
     return v && typeof v.die === 'string' && typeof v.config === 'string' ? { die: v.die, config: v.config } : null;
   });
-  const setSel = (v: { die: string; config: string } | null) => { setSelState(v); writeStore(LAST_KEY, v); };
+  const setSel = (v: { die: string; config: string } | null) => { clearBareAtLoad('production'); setSelState(v); writeStore(LAST_KEY, v); };       // the reader chose: the address no longer decides
   // opened from a project ("Open in Production"): going up returns to that project, not to the production list (mobile audit 2026-11:
   // test -> Production -> project -> projects list)
   const [returnTab, setReturnTab] = useState<string | null>(null);

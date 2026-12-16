@@ -30,6 +30,12 @@ sets as two parallel paths: ``4S-2P`` on 48 slots is 4 coils in series in each s
 15 turns per coil, stored ``4S-2P``, reads ``... 30F4SY``.  :func:`canonical` turns an older name with ``D`` into this
 form, so a result stamped before the change is not "computed for another name" because of the convention alone.  ``Rev X`` is the product revision when the motor has one (``motor_revisions``).
 
+BUILT CONDUCTOR (owner 2026-12-15, ``built_conductor``): a motor computed with a rectangular conductor and BUILT with round wire of the same
+copper area keeps its MODEL designation in ``designation`` (``...F...``: what every result was computed for and is stamped with, so no
+result reads "computed for another name"), and carries the shown name in ``built.designation`` (``...R...``) with the line "computed with
+an equal-area rectangular conductor a x b mm" (``built.note``).  :func:`display_designation` is the name a page, a datasheet or the factory
+shows.
+
 The designation is NEVER typed and never stored as the motor's key: it is computed from the parameters at every read, so
 an edit of turns, connection, wire form, star / delta or stack length changes it at once.  A letter that cannot be decided
 is ``?`` and the designation is marked incomplete; nothing is guessed.  :func:`check` compares the stored die and
@@ -210,8 +216,24 @@ def describe(die_name: str, die_doc: Mapping[str, Any], cfg_doc: Mapping[str, An
     code = f"{seg['turns']['value']}{seg['wire']['value']}{seg['connection']['value']}{seg['star_delta']['value']}"
     text = f"{family}_{seg['length']['value']} {code}" + (f" Rev {rev}" if rev else "")
     unknown = sorted(k for k, s in seg.items() if s["value"] == UNKNOWN)
-    return {"designation": text, "complete": not unknown, "unknown": unknown, "family": family, "segments": seg,
-            "die_name_parsed": bool(from_name)}
+    out = {"designation": text, "complete": not unknown, "unknown": unknown, "family": family, "segments": seg,
+           "die_name_parsed": bool(from_name)}
+    from motor_ai_sim import built_conductor as BC
+    mk = BC.read(cfg_doc or {}, g)
+    if mk and mk.get("valid") and seg["wire"]["value"] == "F":
+        code_b = f"{seg['turns']['value']}R{seg['connection']['value']}{seg['star_delta']['value']}"
+        out["built"] = {"designation": f"{family}_{seg['length']['value']} {code_b}" + (f" Rev {rev}" if rev else ""),
+                        "shape": mk["shape"], "diameter_mm": mk["diameter_mm"], "note": BC.note(mk)}
+    elif mk and not mk.get("valid"):
+        out["built_invalid"] = mk.get("reason")                 # a stored marker that no longer matches the model: not applied
+    return out
+
+
+def display_designation(described: Mapping[str, Any]) -> str:
+    """The name a page, a datasheet, a catalog row or the factory SHOWS: the built one when a built-conductor marker applies, else the
+    model designation (``describe`` / ``for_motor``)."""
+    built = (described or {}).get("built") if isinstance(described, Mapping) else None
+    return str((built or {}).get("designation") or (described or {}).get("designation") or "")
 
 
 def parse(designation: str) -> Optional[Dict[str, Any]]:
@@ -371,8 +393,12 @@ def catalog_fields(die_name: str, die_doc: Mapping[str, Any], cfg_doc: Mapping[s
         out = describe(die_name, die_doc, cfg_doc, library=library)
         g = geometry_of(die_doc, cfg_doc)
         mats = dict((cfg_doc or {}).get("materials") or {})
-        return {"designation": out["designation"], "designation_complete": out["complete"],
+        from motor_ai_sim.die_sheet import sheet_id
+        extra = {"built_note": out["built"]["note"], "model_designation": out["designation"]} if out.get("built") else {}
+        return {**extra, "designation": display_designation(out), "designation_complete": out["complete"],
                 "designation_unknown": out["unknown"], "family": out["family"],
+                # the stamped sheet this motor is built on (die_sheet.py): the catalog's one header per physical die
+                "sheet_id": sheet_id(g),
                 "beside": {"steel": mats.get("stator_core") or None, "magnet": mats.get("magnet") or None,
                            # the axial magnet slice length (``magnet_lamination``, mm); 0 or absent = one solid piece
                            "magnet_lamination_mm": _num(g.get("magnet_lamination")) or None,

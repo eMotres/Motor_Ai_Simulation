@@ -296,7 +296,7 @@ def test_flipping_the_file_changes_the_next_answer(env):
     f = env["dies_dir"] / DIE / f"{PUB}.yaml"
     assert _cfg_names(client.get("/api/family/tree", headers=env["eng"])) == [PUB]
     f.write_text("visibility: private\n" + f.read_text(encoding="utf-8"), encoding="utf-8")
-    assert _cfg_names(client.get("/api/family/tree", headers=env["eng"])) == []
+    assert _cfg_names(client.get("/api/family/tree", headers=env["eng"])) is None   # no visible configuration: die not listed
     f.write_text(f.read_text(encoding="utf-8").replace("visibility: private\n", "", 1), encoding="utf-8")
     assert _cfg_names(client.get("/api/family/tree", headers=env["eng"])) == [PUB]
 
@@ -347,6 +347,8 @@ WRITE_ROUTES = {         # layered-only (a registered account writes into its ow
     ("PUT", "/api/family/config/{die}/{cfg}/cad-mass"): {"grams": 9721.111, "source": "Fusion"},
     ("PATCH", "/api/family/config/{die}/{cfg}/bearings"): {"A": {"card": "618/8-2Z"}, "B": {"card": "618/8-2Z"}},
     ("PATCH", "/api/family/config/{die}/{cfg}/coil"): {"wire_beng_r": 2.5},
+    ("PATCH", "/api/family/config/{die}/{cfg}/built_conductor"): {"shape": None},
+    ("PATCH", "/api/family/config/{die}/{cfg}/motor_keys"): {"keys": {"magnet_fill_up": 0.5}, "dry_run": True},
     ("POST", "/api/family/duty/{die}/{cfg}/{duty}/duplicate"): {"name": "copy"},
     ("POST", "/api/family/duty/{die}/{cfg}/{duty}/save_continuous_point"): {"name": "continuous"},
     ("PATCH", "/api/family/duty/{die}/{cfg}/{duty}"): {"name": "renamed"},
@@ -395,6 +397,10 @@ SELF_GATED = {           # routes whose natural "missing" answer is not a 404: g
     ("POST", "/api/family/config/{die}/{cfg}/move"),
     # the safe rename: the same admin-only 403 before any name resolves, tested below
     ("POST", "/api/family/config/{die}/{cfg}/rename"),
+    # the configuration archive: verified admins only, 403 for everybody else before any name resolves
+    # (routes/config_archive.py, tests/test_config_archive.py::test_only_a_verified_admin)
+    ("GET", "/api/config-archive/{die}/{cfg}"), ("POST", "/api/config-archive/{die}/{cfg}/archive"),
+    ("POST", "/api/config-archive/{die}/{cfg}/restore"),
     # a project motor's read-only routes: project membership, then the ordinary configuration gate in
     # development.motors; the same 404 for a hidden motor and a missing one, tested below
     ("GET", "/api/projects/{project_id}/motors/sim"), ("GET", "/api/projects/{project_id}/motors/sim/run"),
@@ -1278,11 +1284,11 @@ def test_project_motor_read_refuses_anonymous(env, project, route):
         _same_as_missing(r, _motor_get(route, NOSUCH, {}), cfg)
 
 
-#: what an account that may see the motor is answered on the test catalog (no field map stored; for a customer, the report
-#: not yet reviewed and the tests not yet shown)
+#: what an account that may see the motor is answered on the test catalog (no field map stored; for a customer, the tests not yet
+#: shown; the report is open to every member since 2026-11-26)
 _ALLOWED = {"view": (200, None), "field": (404, "Not computed"), "report": (200, None), "points": (200, None),
             "tests": (200, None)}
-_CUSTOMER = {**_ALLOWED, "report": (403, None), "tests": (404, "No tests")}
+_CUSTOMER = {**_ALLOWED, "tests": (404, "No tests")}
 
 
 def _assert_answer(resp, want, who) -> None:
@@ -1300,8 +1306,6 @@ def test_project_motor_read_serves_the_accounts_that_may_see_the_configuration(e
     _assert_answer(_motor_get(route, PUB, env["eng"]), _ALLOWED[route], "eng")
     r = _motor_get(route, PUB, env["plain"])
     _assert_answer(r, _CUSTOMER[route], "plain")
-    if route == "report":
-        assert r.json()["detail"]["code"] == "report_not_reviewed"
 
 
 # ── 3-D model ────────────────────────────────────────────────────────────────
@@ -1607,7 +1611,7 @@ def test_admin_toggle_edits_one_line_and_is_reversible(env):
     after = f.read_bytes()
     nl = b"\r\n" if b"\r\n" in before else b"\n"                    # the file's own line ending is kept
     assert after == b"visibility: private" + nl + before            # one line added, nothing else moved
-    assert _cfg_names(client.get("/api/family/tree", headers=env["eng"])) == []
+    assert _cfg_names(client.get("/api/family/tree", headers=env["eng"])) is None   # no visible configuration: die not listed
     assert client.get(f"/api/admin/dies/{DIE}/configs", headers=env["admin"]).json()["configs"] == [
         {"name": PUB, "visibility": "private"}, {"name": PRIV, "visibility": "private"}]
     r = client.put(f"/api/admin/dies/{DIE}/configs/{PUB}/access", json={"visibility": "public"}, headers=env["admin"])

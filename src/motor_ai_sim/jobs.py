@@ -92,6 +92,7 @@ from collections import OrderedDict
 from contextlib import contextmanager
 import contextvars
 from contextvars import ContextVar
+import dataclasses
 from dataclasses import asdict, dataclass, field
 from enum import IntEnum
 from pathlib import Path
@@ -106,7 +107,7 @@ __all__ = [
     "RedisQueue", "JobCancelled", "JobAccepted", "NotOwner",
     "queue", "reset_queue", "run_job", "admit", "queued",
     "cancel_run", "is_cancelled", "clear_cancelled", "current_run_id",
-    "check_cancelled", "ComputeNotHere", "WorkerDraining", "set_draining", "is_draining",
+    "check_cancelled", "time_limit", "JobTimedOut", "ComputeNotHere", "WorkerDraining", "set_draining", "is_draining",
     "recover_stale_records", "live_targets", "schedule", "server_load", "recent_failures",
     "current_owner", "current_role", "priority_for",
     "new_run_id", "async_mode", "store_path",
@@ -239,6 +240,12 @@ class JobRecord:
     #: The machine this run is FOR - ``{"die", "config"[, "duty"]}`` or ``{}`` (``run_target``: what the request named, else
     #: the workspace's loaded context).  Written once at registration; the project "live activity" reads it.
     target: Dict[str, str] = field(default_factory=dict)
+    #: True when ``target`` is what the REQUEST named (a ``die`` / ``config`` in its body or query), False when it was only copied from the workspace's
+    #: loaded context at registration: the first is an explicit machine, the second a guess (``coil_build.context_with_source``).
+    target_named: bool = False
+    #: Results of this run the take rule REFUSED to file (``run_recording.note_not_recorded``): ``[{code: take_required | held_by, message, holder, ...}]``.
+    #: A parked (202) run answers long after its request is gone, so the refusal rides on the run's own record (``GET /api/jobs/{id}`` says it too).
+    not_recorded: List[Dict[str, Any]] = field(default_factory=list)
 
     def to_json(self) -> Dict[str, Any]:
         d = asdict(self)
@@ -803,7 +810,13 @@ class InProcessQueue(JobQueue):
                 with _WSP.use_caller(w.who) if (not inline and w.who is not None) \
                         else _nullctx():
                     with _job_context(rec):
-                        return w.work()
+                        out = w.work()
+                        try:                                    # what the take rule refused to file during this run (the request's list, copied by reference)
+                            from motor_ai_sim import run_recording as _rr
+                            rec.not_recorded = _rr.not_recorded()
+                        except Exception:                       # noqa: BLE001 - bookkeeping never fails a run
+                            pass
+                        return out
 
         try:
             # A parked job (202 mode) runs in ITS submitter's context copy, so
@@ -1005,7 +1018,9 @@ class InProcessQueue(JobQueue):
         if not self._persist:
             return
         with self._cv:
-            rows = [r.to_json() for r in self._records.values()
+            # ``target_named`` is a property of the LIVE record (coil_build reads it inside the running job): it is not written, so a rollback to code
+            # that does not know the field still reads every row (review of #1149)
+            rows = [{k: v for k, v in r.to_json().items() if k != "target_named"} for r in self._records.values()
                     if r.ws_id == ws_id][-KEEP_RECORDS:]
             root = self._roots.get(ws_id)
         try:
@@ -1034,7 +1049,8 @@ class InProcessQueue(JobQueue):
             try:
                 row = dict(row)
                 row.pop("seq", None)
-                rec = JobRecord(**row)
+                known = {f.name for f in dataclasses.fields(JobRecord)}
+                rec = JobRecord(**{k: v for k, v in row.items() if k in known})      # a row written by newer code keeps loading
             except TypeError:
                 continue
             if rec.state in (JobState.RUNNING, JobState.QUEUED):
@@ -1181,7 +1197,7 @@ def make_record(kind: str, *, priority: Priority = Priority.DUTY,
                      ws_id=ws.id, owner=str(owner) or current_owner(),
                      kind=str(kind), priority=int(prio),
                      body=dict(body or {}), queued_at=time.time(),
-                     target=_RT.resolve(target))
+                     target=_RT.resolve(target), target_named=bool(_RT.clean(target) if target else False))
 
 
 def run_job(kind: str, work: Callable[[], Any], *,
@@ -1471,6 +1487,30 @@ def is_cancelled(run_id: str) -> bool:
     return bool(getter(run_id)) if getter is not None else False
 
 
+#: An opt-in wall-clock cap on one long solve (``time_limit``): the monotonic time after which ``check_cancelled`` raises ``JobTimedOut``.  None = no cap (every
+#: existing caller).  A ContextVar, so a cap set in one worker thread reaches only the loops that thread runs.
+_DEADLINE: ContextVar[Optional[float]] = ContextVar("job_deadline", default=None)
+
+
+class JobTimedOut(BaseException):
+    """The solve ran past its ``time_limit``.  ``BaseException`` for the reason ``JobCancelled`` is: the ``except Exception`` guards around a solve must not
+    turn a cap into an ordinary failure; the caller that set the cap catches it."""
+
+
+@contextmanager
+def time_limit(seconds: Optional[float]) -> Iterator[None]:
+    """Cap the loops that call ``check_cancelled`` inside this block at ``seconds`` of wall clock (they stop at their next check, not in the middle of one
+    linear solve).  0 / None = no cap, the block is exactly as without it."""
+    if not seconds or float(seconds) <= 0.0:
+        yield
+        return
+    token = _DEADLINE.set(time.monotonic() + float(seconds))
+    try:
+        yield
+    finally:
+        _DEADLINE.reset(token)
+
+
 def check_cancelled(run_id: Optional[str] = None) -> None:
     """Raise :class:`JobCancelled` if THIS job (or ``run_id``) was asked to stop.
 
@@ -1480,6 +1520,9 @@ def check_cancelled(run_id: Optional[str] = None) -> None:
     (owner 2026-09-25: Stop must stop every phase, not only the frame march).
     Outside a job, with no id given, it does nothing.
     """
+    deadline = _DEADLINE.get()
+    if deadline is not None and time.monotonic() > deadline:
+        raise JobTimedOut("time limit")
     rid = run_id if run_id is not None else current_run_id()
     if rid and is_cancelled(rid):
         raise JobCancelled(str(rid))

@@ -23,6 +23,6 @@ export function MotorNoteField({ value, disabled, t, onSave, width = 220 }: { va
       inputProps={{ maxLength: MAX_STEP_NOTE }}
       onChange={(e) => setText(e.target.value)} onBlur={() => void commit()}
       onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); (e.target as HTMLInputElement).blur(); } }}
-      sx={{ width, '& input': { py: 0.4, fontSize: 11 } }} />
+      sx={{ width }} />
   </Tooltip>;
 }

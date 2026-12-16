@@ -43,6 +43,7 @@ from motor_ai_sim.auth import require_admin
 
 from motor_ai_sim import duty_results as _DR
 from motor_ai_sim import run_history as _RH
+from motor_ai_sim import workspace as _WSP
 from motor_ai_sim.inverter import devices as _dev
 from motor_ai_sim.inverter import drive_source as _DS
 from motor_ai_sim.inverter import schematic as _schem
@@ -57,8 +58,9 @@ router = APIRouter(prefix="/api/controller", tags=["controller"])
 _HISTORY = _RH.history_for("controller.solve")
 _RH.register_kind("controller.solve")
 
-#: What ``GET /last`` serves — the tab's own restore, per process.
-_LAST: Dict[str, Any] = {}
+#: What ``GET /last`` serves - the tab's own restore, PER WORKSPACE (it was one dict per process: the last solve of whoever solved last).
+#: One entry, ``"last"``.
+_LAST = _WSP.ws_map("controller.last", 2)
 
 
 # ---------------------------------------------------------------------------
@@ -395,6 +397,17 @@ def _duty_defaults(die: Optional[str], cfg: Optional[str],
                          "— the motor's electrical input power")
     if t2d is not None:
         out["torque_Nm"] = t2d
+    # the shaft-side convention (motor_ai_sim.shaft_convention): the controller's torque is the shaft torque at the
+    # coupling, the same boundary as its power - not the 2-D field torque
+    from motor_ai_sim.shaft_convention import coupling_torque as _ct, has_marker as _hm
+    if _hm(em):
+        out["shaft_conv"] = 1
+        out.pop("torque_Nm", None)
+        _tc = _ct({**em, "P_mech_extra_W": p_extra if p_extra is not None else em.get("P_mech_extra_W"),
+                   "rpm": em.get("rpm") or rpm})
+        if _tc is not None:
+            out["torque_Nm"] = _tc
+            src["torque_Nm"] = f"{where}: the shaft torque at the coupling (core loss on the shaft)"
 
     # ``efficiency_shaft`` rides ALONGSIDE, for the wall-to-shaft column — but
     # ``p_ac_W`` above never depends on it existing.  ``shaft_view`` itself
@@ -1191,6 +1204,8 @@ def _build_request(body: Dict[str, Any],
     # WHY, when it stays absent: the one case ``_duty_defaults`` could not
     # form even the electromagnetic shaft efficiency (no bearings AND no
     # rotor power/loss to balance) — never left for the panel to guess at.
+    if duty.get("shaft_conv") == 1 and body.get("efficiency_shaft") is None:
+        sources["shaft_convention"] = "fe_on_shaft_k3d_v1"
     if req.get("efficiency_shaft") is None and duty.get("efficiency_shaft_note"):
         req["_efficiency_shaft_note"] = duty["efficiency_shaft_note"]
     # the duty decides the direction of a machine run — never the form
@@ -1568,7 +1583,7 @@ def post_solve(body: Dict[str, Any] = Body(default={}),
             out.update({"cached": True, "served_from_history": True,
                         "computed_at": hit["entry"].get("computed_at"),
                         "history_key": key})
-            _LAST.clear(); _LAST.update(out)
+            _LAST["last"] = dict(out)
             return out
 
     try:
@@ -1608,7 +1623,7 @@ def post_solve(body: Dict[str, Any] = Body(default={}),
                  extra={"context": ctx})
     if ctx:
         _DR.note_controller(out, ctx["die"], ctx["config"], ctx["duty"])
-    _LAST.clear(); _LAST.update(out)
+    _LAST["last"] = dict(out)
     return out
 
 
@@ -1624,7 +1639,7 @@ def _post_solve_standalone(body: Dict[str, Any], fresh: bool,
             out.update({"cached": True, "served_from_history": True,
                         "computed_at": hit["entry"].get("computed_at"),
                         "history_key": key})
-            _LAST.clear(); _LAST.update(out)
+            _LAST["last"] = dict(out)
             return out
     try:
         out = solve_controller(req)
@@ -1648,7 +1663,7 @@ def _post_solve_standalone(body: Dict[str, Any], fresh: bool,
         out["schematic_svg"] = None
     _HISTORY.put(key, params={k: req.get(k) for k in _KEY_FIELDS},
                  summary=_summary(req, out), payload=out, extra={"context": None})
-    _LAST.clear(); _LAST.update(out)
+    _LAST["last"] = dict(out)
     return out
 
 
@@ -1682,7 +1697,7 @@ def _rebuild_topology(req: Dict[str, Any]):
 @router.get("/last")
 def get_last() -> Dict[str, Any]:
     """What this tab last showed — ``{}`` when nothing has been solved."""
-    return dict(_LAST)
+    return dict(_LAST.get("last") or {})
 
 
 @router.get("/history")
@@ -1698,7 +1713,7 @@ def _load_history_entry(entry: Dict[str, Any],
     out.update({"cached": True, "served_from_history": True,
                 "computed_at": entry.get("computed_at"),
                 "history_key": entry.get("key")})
-    _LAST.clear(); _LAST.update(out)
+    _LAST["last"] = dict(out)
     return out
 
 

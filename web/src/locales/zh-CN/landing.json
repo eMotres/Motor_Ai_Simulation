@@ -22,7 +22,7 @@
     "ratedHint": "额定点，来自已保存的二维有限元仿真结果；质量为整机质量。",
     "massPartialHint": "整机质量暂不可用，此处为有效部件的质量。",
     "label": { "power": "功率", "torque": "转矩", "speed": "转速", "mass": "质量", "efficiency": "效率" },
-    "app": { "propeller": "螺旋桨", "robot": "机器人", "aviation": "航空", "marine": "船舶" }
+    "app": { "propeller": "无人机", "robot": "机器人", "aviation": "航空", "marine": "船舶", "traction": "牵引", "generator": "发电机", "industrial": "工业" }
   },
   "chain": {
     "label": "从构想到产品",

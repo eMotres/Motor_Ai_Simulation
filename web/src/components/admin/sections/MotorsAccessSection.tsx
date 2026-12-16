@@ -176,7 +176,7 @@ const MotorsAccessSection: React.FC = () => {
         {notice && <Typography sx={{ fontSize: 11, color: notice.startsWith('✓') ? '#34d399' : '#f87171' }}>{notice}</Typography>}
         <Box sx={{ flex: 1 }} />
         <TextField size="small" placeholder="Search dies" value={search} onChange={(e) => setSearch(e.target.value)}
-          sx={{ minWidth: 180, '& .MuiInputBase-input': { fontSize: 12.5, py: 0.6 } }} />
+          sx={{ minWidth: 180 }} />
         {selChecked.size > 0 && (
           <>
             <Typography sx={{ fontSize: 11, color: 'var(--text-3)' }}>{selChecked.size} selected</Typography>

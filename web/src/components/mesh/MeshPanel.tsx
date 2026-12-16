@@ -12,6 +12,7 @@ import {
   Alert, Box, Button, Chip, CircularProgress, Divider,
   Paper, Slider, Switch, TextField, Tooltip, Typography, ToggleButton, ToggleButtonGroup,
 } from '@mui/material';
+import MeshPresetSelect from './MeshPresetSelect';
 
 // Per-component mesh-size controls (study mesh-density effect on results).
 // Keys MUST match the backend _comp_of() mapping in build_mesh_from_polygons.
@@ -57,7 +58,7 @@ const WIRE_CELL_OPTIONS: { v: number; label: string }[] = [
   { v: 2,   label: '2h' },
 ];
 import SaveIcon from '@mui/icons-material/Save';
-import FemMeshViewer3D from './FemMeshViewer3D';
+import FemMeshView from './FemMeshView';
 import FemMeshViewer2D from './FemMeshViewer2D';
 import { syncActiveMotor } from '../common/motorSettings';
 import HelpTip from '../common/HelpTip';
@@ -77,7 +78,6 @@ const WEBGL_OK = (() => {
     return !!(c.getContext('webgl2') || c.getContext('webgl'));
   } catch { return false; }
 })();
-import Viewcube from '../viewer3d/Viewcube';
 import { narrowSplitColumn, narrowSplitOuter } from '../../lib/narrowLayout';
 
 const API = import.meta.env.VITE_API_URL ?? 'http://localhost:8001';
@@ -803,7 +803,9 @@ const MeshPanel: React.FC = () => {
     const id = setTimeout(() => fetchFemMesh(), 450);
     return () => clearTimeout(id);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cfgLoaded, meshSizeMm, minSizeMm, normalDev, gapLayers, outerAirFactor,
+  // rotorAngle belongs here: with the Rebuild button gone (89a22205) this effect is the only thing that redraws the mesh, and the
+  // Rotor angle slider ("preview only") moved its number without ever redrawing (owner 2026-12-01: «это не работает в mesh»).
+  }, [cfgLoaded, meshSizeMm, minSizeMm, normalDev, gapLayers, outerAirFactor, rotorAngle,
       ironTemplate, geoMesh, structuredGap, componentMeshJson]);
 
   // ── Persist to config.yaml — user changes only ───────────────────────────
@@ -891,6 +893,7 @@ const MeshPanel: React.FC = () => {
 
         {view === 'fem' && (
           <>
+            <MeshPresetSelect />
             {/* One short line + tooltip (UI rule).  Shown while the server
                 config is unknown: the settings are dimmed and locked, nothing
                 is saved and no mesh is built — the state that used to silently
@@ -1137,9 +1140,8 @@ const MeshPanel: React.FC = () => {
                       type="text" size="small" placeholder="auto"
                       value={compDraft[key] ?? (componentMesh[key]?.toString() ?? '')}
                       onChange={e => setCompSize(key, e.target.value)}
-                      inputProps={{ inputMode: 'decimal', style: {
-                        padding: '2px 6px', fontSize: 11, width: 52,
-                        color: 'var(--text-0)', textAlign: 'right' } }}
+                      inputProps={{ inputMode: 'decimal', style: { width: 52,
+                        color: 'var(--text-0)', textAlign: 'right' }}}
                       sx={{ '& .MuiOutlinedInput-root': { bgcolor: 'var(--app-bg)',
                         '& fieldset': { borderColor: 'var(--panel)' } } }}
                     />
@@ -1457,11 +1459,7 @@ const MeshPanel: React.FC = () => {
                   measures, leaving the canvas stuck at the 300×150 default. */}
               <Box sx={{ position: 'absolute', inset: 0 }}>
                 {WEBGL_OK ? (
-                  <FemMeshViewer3D payload={femMesh as any}
-                    showFill
-                    showWire
-                    showOutlines
-                    showGrid/>
+                  <FemMeshView payload={femMesh as any}/>
                 ) : (
                   <FemMeshViewer2D payload={femMesh as any} showWire/>
                 )}
@@ -1475,8 +1473,6 @@ const MeshPanel: React.FC = () => {
                   </Typography>
                 </Box>
               )}
-              {/* Orientation cube + XYZ axes — same component as Geometry */}
-              <Viewcube/>
               {/* Help text overlay */}
               <Box sx={{ position: 'absolute', left: 8, bottom: 8, zIndex: 4,
                 bgcolor: 'var(--overlay)', px: 1, py: 0.5, borderRadius: 1,

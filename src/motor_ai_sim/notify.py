@@ -111,6 +111,15 @@ def _send_email(subject: str, body: str, reply_to: str = "") -> bool:
     to = recipients()
     if not to:
         return False
+    from email.message import EmailMessage as _EM
+    from motor_ai_sim import users as _users
+    _probe = _EM(); _probe["To"] = ", ".join(to)
+    try:
+        if _users.contains_agent_recipient(_probe):
+            return False
+    except Exception:
+        log.warning("notify suppressed because recipient policy was unavailable")
+        return False
     msg = EmailMessage()
     if _env("NOTIFY_FROM", user):
         msg["From"] = _env("NOTIFY_FROM", user)

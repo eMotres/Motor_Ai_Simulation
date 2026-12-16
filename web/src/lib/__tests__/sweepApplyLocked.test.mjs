@@ -2,25 +2,23 @@
 // (owner 2026-10-30: PUT /api/geometry 423 twice, the button "did nothing").
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { planLockedApply, refusedText, newDieNotice } from '../sweepApplyLocked.ts';
+import { planLockedApply, refusedText, draftNotice } from '../sweepApplyLocked.ts';
 
 const CTX = { active: true, die: 'CIANO56 400_80 vadim 6', config: 'L90-2x3ph-Al2O3-15t', duty: 'S1',
               die_locked: true, config_locked: false };
 const REFUSED = [{ field: 'tooth_width', reason: "locked by die 'CIANO56 400_80 vadim 6'" },
                  { field: 'cut_width', reason: "locked by die 'CIANO56 400_80 vadim 6'" }];
-const OK = { sweepRunning: false, canWrite: true };
+const OK = { sweepRunning: false };
 
-test('a locked die + a writer + no sweep running: the point goes onto a new die', () => {
+test('a locked die + no sweep running: the point becomes a draft on the machine on screen, no die', () => {
   const p = planLockedApply(CTX, REFUSED, OK);
-  assert.equal(p.kind, 'new-die');
+  assert.equal(p.kind, 'draft');
   assert.equal(p.from, 'CIANO56 400_80 vadim 6 / L90-2x3ph-Al2O3-15t');
-  assert.equal(p.config, 'L90-2x3ph-Al2O3-15t');
-  assert.equal(p.duty, 'S1');
 });
 
 test('a locked configuration alone is a lock too', () => {
   const p = planLockedApply({ ...CTX, die_locked: false, config_locked: true }, REFUSED, OK);
-  assert.equal(p.kind, 'new-die');
+  assert.equal(p.kind, 'draft');
 });
 
 test('a running sweep blocks it, and the text says why and what to do', () => {
@@ -30,12 +28,6 @@ test('a running sweep blocks it, and the text says why and what to do', () => {
   assert.match(p.text, /tooth_width, cut_width/);
   assert.match(p.text, /still running/);
   assert.match(p.text, /Stop the sweep/);
-});
-
-test('a user who cannot write the catalog is told so', () => {
-  const p = planLockedApply(CTX, REFUSED, { ...OK, canWrite: false });
-  assert.equal(p.kind, 'blocked');
-  assert.match(p.text, /may write the motor catalog/);
 });
 
 test('a refusal that is not a lock keeps the server reason', () => {
@@ -55,7 +47,8 @@ test('refusedText names fields, drops the placeholder one', () => {
   assert.equal(refusedText(null), '');
 });
 
-test('the notice names both dies', () => {
-  const t = newDieNotice('A / L1', 'A 2', 'L1', 'S1');
-  assert.ok(t.includes("NEW die 'A 2'") && t.includes('A / L1 is untouched'));
+test('the notice says the point is a draft, the locked die is untouched and a die is saved only on request', () => {
+  const t = draftNotice('A / L1');
+  assert.ok(t.includes('as a draft') && t.includes('A / L1 is untouched') && t.includes('Save as new die'));
+  assert.ok(!/NEW die/.test(t));
 });

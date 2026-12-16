@@ -214,7 +214,7 @@ def build_bom(dump, inputs):
                 "materials_library.yaml (the factor the simulation masses use), real coating thickness gives %.3f mm per "
                 "sheet incl. coating; mass = model solid x k_f x %.0f kg/m3 (%s)" % (
                     n_sheets, L, kf, t_sheet, kf, steel, L / n_sheets, rho_fe, steel))
-    sim = {c["name"].split(" (")[0]: c for c in inputs.get("sim_components", [])}
+    sim = sim_by_name(inputs)
     simg = lambda k: (sim[k]["mass_kg"] * 1000.0) if k in sim else None
 
     core = m.get("Core")
@@ -284,15 +284,25 @@ def build_bom(dump, inputs):
         en_g = length * enam_sec * rho_en * 1e-6
         stock = _wire_stock_item(inputs.get("wire_stock") or [], ww, wh)
         w = inputs.get("winding", {})
+        # coils per phase: DERIVED from the model's slot count when it carries one (the stored copy can lag behind
+        # the machine); the stored value only when the model gives no slot count
+        _n_cpp = w.get("n_coils_per_phase", 0)
+        try:
+            _sl = int(round(m.p("num_slots")))
+        except (KeyError, TypeError, ValueError):
+            _sl = 0
+        if _sl > 0:
+            from motor_ai_sim.winding import derived_n_coils_per_phase
+            _n_cpp = derived_n_coils_per_phase(w, _sl)
         add("coils", "Coil (edge-wound flat wire, formed, with two leads)", "manufactured", n_coils, "pcs", "Copper, enamel AIW class 200",
             "%d turns of %.1f x %.1f mm bare wire (enamel %.2f mm per side), conductor length %.1f mm per coil incl. leads" % (
                 turns, ww, wh, ins, length),
             cu_g + en_g, "CAD coil solid; winding %s" % (w.get("connection", "?")),
             "total conductor length %.2f m for %d coils; copper %.2f g (rho %.0f, %s) + enamel %.2f g (polyimide %.0f kg/m3); "
-            "simulation lists %d coils/phase (coil sides), CAD has %d coils of %d turns (single-layer, 2 per phase); "
+            "simulation lists %d coils per phase, CAD has %d coils of %d turns (single-layer, 2 per phase); "
             "length = coil volume / (%.1f x %.1f); lead trimming, insulation of joints, lead ends: to be specified" % (
                 length * n_coils / 1000.0, n_coils, cu_g * n_coils, rho_cu, cu_src, en_g * n_coils, rho_en,
-                w.get("n_coils_per_phase", 0), n_coils, turns, ww, wh),
+                _n_cpp, n_coils, turns, ww, wh),
             sim_g=simg("Copper windings"), tbs_text=None)
         lines[-1]["_cu_g_unit"] = cu_g
         lines[-1]["_length_mm"] = length
@@ -658,13 +668,23 @@ def _totals(lines):
     return dict(n_lines=len(lines), motor_mass_g=_r(tm, 2), mass_lines=sum(1 for l in lines if l["in_total"] and l["total_mass_g"] is not None))
 
 
+def sim_by_name(inputs):
+    """The simulation mass components by the name before " (".  The winding row is "Copper windings (Cu)" or, for an aluminium conductor, "Aluminium windings (Al)": both are
+    reachable as "Copper windings", the key the BOM lines compare against (it is the winding row, whatever the conductor)."""
+    sim = {c["name"].split(" (")[0]: c for c in inputs.get("sim_components", [])}
+    for alt in ("Aluminium windings", "Aluminum windings"):
+        if alt in sim and "Copper windings" not in sim:
+            sim["Copper windings"] = sim[alt]
+    return sim
+
+
 def _compare(lines, inputs, totals):
     """BOM lines vs the simulation mass components of the saved duty (stator, copper, magnets, rotor, shaft)."""
     by = {l["key"]: l for l in lines}
     rows = []
     pairs = (("Stator core", "stator_lam"), ("Copper windings", "coils"), ("Magnets", "magnets"), ("Rotor back-iron", "rotor_lam"),
              ("Shaft", "shaft"))
-    sim = {c["name"].split(" (")[0]: c for c in inputs.get("sim_components", [])}
+    sim = sim_by_name(inputs)
     s_sum = b_sum = 0.0
     for sname, key in pairs:
         if sname not in sim or key not in by:
@@ -771,9 +791,10 @@ def write_csv(bom, path, extra_columns=None):
     t, c = bom["totals"], bom["comparison"]
     with open(path, "w", encoding="utf-8-sig", newline="") as fh:
         w = csv.writer(fh)
+        from motor_ai_sim.spreadsheet_text import csv_safe_row
         w.writerow([title for _, title in CSV_COLUMNS] + list(extra_columns))
         for l in bom["lines"]:
-            w.writerow([_csv_value(l, k) for k in keys] + [extra_columns[col].get(l["key"], "") for col in extra_columns])
+            w.writerow(csv_safe_row([_csv_value(l, k) for k in keys] + [extra_columns[col].get(l["key"], "") for col in extra_columns]))
         w.writerow(row(dict(item="T1", part=("TOTAL mass of the frameless kit (BOM lines, model)" if t.get("scope") == FRAMELESS_SCOPE
                                               else "TOTAL mass of the BOM lines (model)"), type="total", unit="g", total_mass_g=t["motor_mass_g"])))
         w.writerow(row(dict(item="T2", part="Simulation passport mass (%s)" % c["sim_source"], type="total", unit="g", sim_mass_g=c["sim_total_g"])))
@@ -840,6 +861,8 @@ def write_xlsx(bom, path, banner="", extra_sheets=None, sheet_name=None):
     for l in bom["lines"]:
         for j, (k, _) in enumerate(CSV_COLUMNS, 1):
             c = ws.cell(r, j, _csv_value(l, k))
+            from motor_ai_sim.spreadsheet_text import force_text_cell
+            force_text_cell(c)                  # user text (part names, notes) stays text; the sheet's real formulas are elsewhere
             c.alignment = Alignment(wrap_text=True, vertical="top")
             c.border = box
             if k == "tbs" and l["to_be_specified"]:

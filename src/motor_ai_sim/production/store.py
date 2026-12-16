@@ -75,6 +75,7 @@ _DEFAULTS: dict[str, Any] = {
     "threads.json": {"threads": []},
     "proposals.json": {"proposals": []},
     "revisions.json": {"revisions": []},
+    "checklist_status.json": {"items": {}},   # checklist.py: item key -> status record
 }
 
 
@@ -102,7 +103,27 @@ def mutate_file(die: str, config: str, name: str, mutator: Any) -> Any:
     p.parent.mkdir(parents=True, exist_ok=True)
     if name in _GUARDED:
         mutator = _guarded_mutator(die, config, name, mutator)
-    return json_store.mutate_json(p, mutator)
+    return json_store.mutate_json(p, _checked_mutator(name, mutator))
+
+
+class MutatorReturnError(TypeError):
+    """A mutator of ``mutate_file`` returned a value that cannot be the document: ``json_store`` takes a returned value as the NEW content of the file, so a stray return
+    (a list of changes, ``x and None`` with an empty ``x``) would have emptied it.  A mutator edits in place and returns None, or returns the whole document."""
+
+
+def _checked_mutator(name: str, mutator: Any):
+    root = _DEFAULTS.get(name, {})
+
+    def wrapped(d):
+        out = mutator(d)
+        if out is None or out is d:
+            return out
+        if not isinstance(out, dict) or any(k not in out for k in (root if isinstance(root, dict) else ())):
+            raise MutatorReturnError(
+                "mutate_file(%s): the mutator returned %s, which is not the document (a %s with %s); return None after editing in place, or the whole document"
+                % (name, type(out).__name__, type(root).__name__, ", ".join(sorted(root)) or "any keys"))
+        return out
+    return wrapped
 
 
 def append_audit(die: str, config: str, entry: dict) -> None:
@@ -224,6 +245,33 @@ def _in_scope(die: str, config: str) -> bool:
     return _SCOPE.get() == (die, config)
 
 
+_RELINK: contextvars.ContextVar = contextvars.ContextVar("production_relink_scope", default=None)
+
+
+@contextlib.contextmanager
+def relink_scope(die: str, config: str):
+    """Inside the move of a part's drawing / model LINK from an archived file to its current replacement document (owner 2026-12-02): the part's link may leave a
+    released file.  The released file itself, its bytes and its document row stay; only the part's pointer moves, and the revisions keep the file ids they released."""
+    token = _RELINK.set((die, config))
+    try:
+        yield
+    finally:
+        _RELINK.reset(token)
+
+
+_RENAME: contextvars.ContextVar = contextvars.ContextVar("production_rename_scope", default=None)
+
+
+@contextlib.contextmanager
+def rename_scope(die: str, config: str):
+    """Inside an editor's rename of a document (owner 2026-12-02): the NAME of a released file may change - its file id and its bytes stay protected."""
+    token = _RENAME.set((die, config))
+    try:
+        yield
+    finally:
+        _RENAME.reset(token)
+
+
 def _ext(name: Any) -> str:
     return PurePosixPath(str(name or "").replace(chr(92), "/")).suffix.lstrip(".").lower()
 
@@ -293,7 +341,7 @@ def _check_change(die: str, config: str, name: str, before: list, after: list) -
                 raise ReleasedFileError(str(d.get("name")), rev, "removed")
             if n.get("file_id") != d.get("file_id"):
                 raise ReleasedFileError(str(d.get("name")), rev, "replaced")
-            if n.get("name") != d.get("name"):
+            if n.get("name") != d.get("name") and _RENAME.get() != (die, config):
                 raise ReleasedFileError(str(d.get("name")), rev, "renamed")
             archived = (n.get("status") == "superseded" and d.get("status") != "superseded") or (n.get("archived_at") and not d.get("archived_at"))
             if archived and not _in_scope(die, config):
@@ -308,8 +356,10 @@ def _check_change(die: str, config: str, name: str, before: list, after: list) -
             n = now.get(p.get("id"))
             if n is None:
                 raise ReleasedFileError(label, rel[mine[0]], "removed")
-            if not _in_scope(die, config):
-                missing = [f for f in mine if f not in _part_file_ids(n)]
+            if not _in_scope(die, config) and _RELINK.get() != (die, config):
+                from motor_ai_sim.production import superseded_links
+                gone = superseded_links.superseded_file_ids(die, config)            # a file a later published revision superseded may leave the part
+                missing = [f for f in mine if f not in _part_file_ids(n) and f not in gone]
                 if missing:
                     raise ReleasedFileError(label, rel[missing[0]], "replaced or removed")
 

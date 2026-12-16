@@ -1,7 +1,7 @@
 // node --test: the Motors catalog by die (owner 2026-11-17) - grouping and the current / old rule (lib/catalogByDie.ts).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildByDie, familyOf, ratedPoint, segmentationText } from '../catalogByDie.ts';
+import { buildByDie, familyOf, isPersonalCopy, ratedPoint, segmentationText } from '../catalogByDie.ts';
 
 const cfg = (name, designation, extra = {}) => ({ name, designation, designation_complete: !String(designation ?? '?').includes('?'),
   family: designation ? designation.split('_')[0] : undefined, beside: { steel: 'NO20', magnet: 'N52' }, ...extra });
@@ -93,7 +93,7 @@ test('row values: the rated point, battery nominal (or cells x nominal cell volt
   assert.deepEqual(rowValues({ name: 'L' }, { ...d, runs: [{ primary: true, steps: 48, gap_layers: 2 }] }).ripple_low, { steps: 48, gap_layers: 2 });
   assert.deepEqual(rowValues({ name: 'L' }, { ...d, runs: [{ primary: true, steps: 96, gap_layers: 1 }] }).ripple_low, { steps: 96, gap_layers: 1 });
   assert.equal(rowValues({ name: 'L' }, { ...d, runs: [] }).ripple_low, null);            // unknown fidelity: no mark, no guess
-  assert.deepEqual(rowValues({ name: 'L' }, { ...d, result: { v_ll_peak_v: 48.7 } }).voltage, { kind: 'vll_peak', v: 48.7 });
+  assert.deepEqual(rowValues({ name: 'L' }, { ...d, result: { v_ll_peak_v: 48.7 } }).voltage, { kind: 'vll_peak', v: 48.7, basis: '2d' });
   assert.equal(rowValues({ name: 'L' }, null), null);
 });
 
@@ -148,6 +148,27 @@ test('the state filter: chips of other states hidden, a motor linked only to old
   assert.deepEqual(stateCounts(g), { active: 2, parked: 0, archived: 2, all: 3 });
 });
 
+test('Active hides the old motors unless "Show old" (owner 2026-11-25); a die left only with old motors goes; counts follow', async () => {
+  const { buildByDie, activeView, hideOld, oldInActive, stateCounts, motorCount, parseFilter } = await import('../catalogByDie.ts');
+  const ov = { items: { 'D/A': { projects: [{ id: 'p', link_status: 'current' }], productions: [] } },
+    projects: { p: { id: 'p', title: 'P', status: 'design', display: { state: 'active' } } }, productions: {} };
+  // A (linked) and B (same designation, unlinked) on D: B is old; E on its own die with the same designation: old too
+  const ds = [{ name: 'D', stator_diameter: 40, configs: [cfg('A', 'CIANO14 40_10 7F2SY'), cfg('B', 'CIANO14 40_10 7F2SY'), cfg('C', 'CIANO14 40_11 7F2SY')] },
+    { name: 'D old', stator_diameter: 40, configs: [cfg('E', 'CIANO14 40_10 7F2SY')] }];
+  const g = buildByDie(ds, ov);
+  const names = (x) => x.flatMap((f) => f.blocks.flatMap((b) => b.motors.map((m) => m.config))).sort();
+  assert.deepEqual(names(activeView(g, 'active', false)), ['A', 'C']);
+  assert.deepEqual(names(activeView(g, 'active', true)), ['A', 'B', 'C', 'E']);
+  assert.deepEqual(names(activeView(g, 'all', false)), ['A', 'B', 'C', 'E']);            // only the Active view hides them
+  assert.ok(hideOld(g).every((f) => f.blocks.every((b) => b.motors.length)));             // the block of "D old" is gone
+  assert.equal(oldInActive(g), 2);
+  assert.deepEqual(stateCounts(g, false), { active: 2, parked: 0, archived: 0, all: 4 });
+  assert.deepEqual(stateCounts(g), { active: 4, parked: 0, archived: 0, all: 4 });
+  assert.equal(motorCount(activeView(g, 'active', false)), stateCounts(g, false).active);  // the tab says what is shown
+  assert.equal(parseFilter({ showOld: true }).showOld, true);
+  assert.equal(parseFilter({ showOld: 'yes' }).showOld, false);
+});
+
 test('a job chip names kind, server, queued and progress', async () => {
   const { jobChip } = await import('../catalogByDie.ts');
   assert.equal(jobChip({ kind: 'optimisation', server: 'us', state: 'running', progress: { done: 12, total: 40 } }), 'optimisation · US · 12/40');
@@ -189,8 +210,75 @@ test('saved sets: named, replaced by name, sorted; stored values parsed back saf
   sets = upsertSet(sets, 'My current', { ...NO_FILTER, stages: ['in_production', 'simulation'] });
   assert.deepEqual(sets.map((s) => [s.name, s.filter.stages]), [['All production', ['in_production']], ['My current', ['in_production', 'simulation']]]);
   assert.equal(upsertSet(sets, '   ', NO_FILTER), sets);
-  assert.deepEqual(parseFilter({ state: 'bogus', stages: ['a', 3], running: 'yes' }), { state: 'active', stages: ['a'], projects: [], running: false, onlyHighlighted: false });
+  assert.deepEqual(parseFilter({ state: 'bogus', stages: ['a', 3], running: 'yes' }), { state: 'active', stages: ['a'], projects: [], running: false, onlyHighlighted: false, showOld: false });
   assert.equal(parseFilter(null), null);
   assert.deepEqual(parseSets([{ name: 'x', filter: { state: 'parked' } }, 7]).map((s) => [s.name, s.filter.state]), [['x', 'parked']]);
   assert.equal(parseSets('nope'), null);
+});
+
+test('a mark never depends on the application filter: computed over the whole catalog, then restricted (US · 80mm finding)', async () => {
+  const { buildByDie, restrictTo } = await import('../catalogByDie.ts');
+  const linked = { name: 'CIANO28 80_12', created: '2026-11-11', configs: [cfg('L12-R14F035-RJ', 'CIANO28 80_12 14F4SY')] };
+  const drone = { name: 'CIANO28 80 8672', created: '2026-11-17', configs: [cfg('L12-R14F035-DR', 'CIANO28 80_12 14F4SY')] };
+  const ov = { items: { 'CIANO28 80_12/L12-R14F035-RJ': { projects: [{ id: 'p', link_status: 'current' }], productions: [] } },
+    projects: { p: { id: 'p', title: 'Robot', status: 'design' } }, productions: {} };
+  const oldOf = (groups) => groups.flatMap((g) => g.blocks.flatMap((b) => b.motors.map((m) => [m.die, m.old])));
+  const all = restrictTo(buildByDie([linked, drone], ov), [linked, drone]);
+  const filtered = restrictTo(buildByDie([linked, drone], ov), [drone]);            // the application filter shows only the drone die
+  assert.deepEqual(oldOf(all), [['CIANO28 80_12', false], ['CIANO28 80 8672', true]]);
+  assert.deepEqual(oldOf(filtered), [['CIANO28 80 8672', true]]);                    // the same mark with or without the filter
+  assert.deepEqual(oldOf(buildByDie([drone], ov)), [['CIANO28 80 8672', false]]);     // what the old code did (marked after filtering)
+  const someConfigs = restrictTo(buildByDie([linked, drone], ov), [{ ...linked, configs: [] }]);
+  assert.deepEqual(someConfigs.flatMap((g) => g.blocks.map((b) => [b.die.name, b.motors.length])), [['CIANO28 80_12', 0]]);
+});
+
+// ── owner decision 2026-11-17: one current motor per designation PER application ──────────────────────────────────
+test('the old / current rule keys on (designation, primary application): a robot motor is never old next to a propeller one', () => {
+  const m = (name, created, apps, locked = true) => ({ name, created, stator_diameter: 30,
+    configs: [cfg('L10', 'CIANO14 30_10 6F2SY', { locked, ...(apps ? { applications: apps } : {}) })] });
+  const ov = { items: { 'P1/L10': { projects: [{ id: 'p1', link_status: 'current' }], productions: [] } },
+    projects: { p1: { id: 'p1', title: 'Drone', status: 'design', stage: 'computed' } }, productions: {} };
+  const rows = (ds) => Object.fromEntries(buildByDie(ds, ov)[0].blocks.flatMap((b) => b.motors.map((m) => [m.die, [m.application, m.old, m.newestLocked]])));
+  assert.deepEqual(rows([m('P1', '2026-08-01', ['propeller']), m('P2', '2026-09-01', ['propeller']),
+    m('R1', '2026-08-01', ['robot']), m('R2', '2026-09-01', ['robot', 'propeller']), m('N1', '2026-08-01', null)]), {
+    P1: ['propeller', false, false], P2: ['propeller', true, false],      // the linked propeller motor is current
+    R1: ['robot', true, false], R2: ['robot', false, true],               // robots: no link -> newest locked; R2's primary is robot
+    N1: ['', false, false],                                               // no application: a group of its own, alone
+  });
+});
+
+// ── owner 2026-11-17: one header (one icon) per physical die ─────────────────────────────────────────────────────────
+test('records of one stamped sheet share ONE block; the locked shared record represents it; an override of a sheet key moves the motor', () => {
+  const s = (name, designation, sheet) => cfg(name, designation, { sheet_id: sheet });
+  const g = buildByDie([
+    { name: 'CIANO28 80 8672', created: '2026-11-17', stator_diameter: 80, configs: [s('L12-R2', 'CIANO28 80_12 14F4SY', 'sheet:r2')] },
+    { name: 'CIANO28 80_11 vadim 5', created: '2026-11-01', stator_diameter: 80, configs: [s('L12-F475', 'CIANO28 80_12 18F4SY', 'sheet:c')] },
+    { name: 'CIANO28 80_12', created: '2026-11-11', locked: true, layer: 'shared', stator_diameter: 80,
+      configs: [s('L12-F475', 'CIANO28 80_12 17F4SY', 'sheet:c'), s('L12-tip', 'CIANO28 80_12 16F4SY', 'sheet:d')] },
+    { name: 'CIANO28 80_11 vadim 6', created: '2026-11-12', stator_diameter: 80, configs: [s('L12-x', 'CIANO28 80_12 15F4SY', 'sheet:d')] },
+    { name: 'EMPTY', stator_diameter: 80, family: 'CIANO28 80', configs: [] },
+  ], null)[0];
+  const view = g.blocks.map((b) => [b.die.name, b.members.map((d) => d.name), b.motors.map((m) => `${m.die}/${m.config}`).sort()]);
+  assert.deepEqual(view.find((v) => v[0] === 'CIANO28 80_12'),
+    ['CIANO28 80_12', ['CIANO28 80_12', 'CIANO28 80_11 vadim 5'], ['CIANO28 80_11 vadim 5/L12-F475', 'CIANO28 80_12/L12-F475']]);
+  // the configuration that overrides a sheet key sits with the record of ITS sheet, its own die listed as a member there
+  assert.deepEqual(view.find((v) => v[2].includes('CIANO28 80_12/L12-tip'))?.[1].sort(), ['CIANO28 80_11 vadim 6', 'CIANO28 80_12']);
+  assert.deepEqual(view.find((v) => v[0] === 'CIANO28 80 8672')?.[1], ['CIANO28 80 8672']);   // another sheet: its own header
+  assert.deepEqual(view.find((v) => v[0] === 'EMPTY')?.[2], []);
+  assert.equal(g.blocks.length, 4);
+  // an older server without sheet ids: one block per stored record, as before
+  assert.equal(buildByDie(dies, null).flatMap((x) => x.blocks).length, dies.length);
+});
+
+test('a personal copy "<die> <user>" of the same sheet is not counted under the original\'s card (the #1102 class)', () => {
+  const s = (name, designation) => cfg(name, designation, { sheet_id: 'sheet:x' });
+  const g = buildByDie([
+    { name: 'CILNFA14 200', created: '2026-11-01', locked: true, layer: 'shared', stator_diameter: 200, configs: [s('L150', 'CILNFA14 200_150 7F2PD')] },
+    { name: 'CILNFA14 200 vadim', created: '2026-12-08', stator_diameter: 200, configs: [s('L155', 'CILNFA14 200_155 10F2PD')] },
+  ], null);
+  const blocks = g.flatMap((x) => x.blocks);
+  assert.deepEqual(blocks.map((b) => [b.die.name, b.motors.map((m) => m.config)]).sort((a, z) => a[0].localeCompare(z[0])), [['CILNFA14 200', ['L150']], ['CILNFA14 200 vadim', ['L155']]]);
+  assert.equal(isPersonalCopy('CILNFA14 200 vadim', ['CILNFA14 200', 'CILNFA14 200 vadim']), true);
+  assert.equal(isPersonalCopy('CILNFA14 200', ['CILNFA14 200', 'CILNFA14 200 vadim']), false);
+  assert.equal(isPersonalCopy('CILNFA14 2000', ['CILNFA14 200', 'CILNFA14 2000']), false);
 });

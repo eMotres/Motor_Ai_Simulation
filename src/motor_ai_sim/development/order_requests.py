@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, HTTPException, Request
 
-from motor_ai_sim.development import access, store
+from motor_ai_sim.development import access, store, thread_moved
 
 log = logging.getLogger(__name__)
 router = APIRouter(tags=["development-order-requests"])      # included by routes.router (prefix /api/projects)
@@ -131,9 +131,12 @@ async def create_order_request(request: Request, project_id: str):
     message = {"id": secrets.token_urlsafe(12), "author_email": _email(user), "created_at": rec["at"], "system": True,
                "text": f"Order requested: {_label(die, config)}, {quantity} pcs", "field_ref": None, "row_id": None,
                "version": None, "revision": None}
-    store.append_jsonl(project_id, "thread.jsonl", message)
+    moved = thread_moved.moved_to(project) is not None      # the cut-over freeze: the request stands, the frozen thread gets no line
+    if not moved:
+        store.append_jsonl(project_id, "thread.jsonl", message)
     store.append_audit(project_id, _email(user), "create", "order_request", rec["id"], {"die": die, "config": config, "quantity": quantity})
-    routes.notify_project_members(project_id, message)
+    if not moved:
+        routes.notify_project_members(project_id, message)
     if not access.is_engineer(user):
         _notify_team(project_id, project, rec, user)
     return {"order_request": rec, "created": True}

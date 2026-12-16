@@ -8,6 +8,8 @@
  * - Save, load, and manage custom system graphs in the user workspace alongside templates
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useHelpContext } from '../support/useHelpContext';
+import { composerHelp } from '../../lib/helpContexts';
 import {
   Alert,
   Box,
@@ -624,6 +626,8 @@ export default function SystemComposer() {
     return nodes.find((n) => n.id === editingNodeId)?.data || null;
   }, [nodes, editingNodeId]);
 
+  useHelpContext(composerHelp({ template: isTemplate, running, failed: !!errorBanner }));
+
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0, bgcolor: '#ffffff', color: '#111827' }}>
       {/* Top Toolbar */}
@@ -647,7 +651,7 @@ export default function SystemComposer() {
           label={tr('system.selectGraph', { defaultValue: 'Select Graph' })}
           value={selectedGraphName}
           onChange={(e) => loadGraph(e.target.value)}
-          sx={{ minWidth: 220, '& .MuiInputBase-root': { fontSize: 13, height: 34 } }}
+          sx={{ minWidth: 220 }}
         >
           {savedGraphs.map((g) => (
             <MenuItem key={g.name} value={g.name}>

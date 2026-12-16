@@ -21,7 +21,7 @@ const MotorNamesPage: React.FC = () => {
         <Typography sx={{ fontFamily: 'monospace', fontSize: 15, mb: 2 }}>{t('designation.help.format')}</Typography>
         <Paper sx={{ p: 2, mb: 2 }}>
           <TextField fullWidth size="small" label={t('designation.help.try')} value={text} onChange={(e) => setText(e.target.value)}
-            error={!!text && !fields} inputProps={{ spellCheck: false, style: { fontFamily: 'monospace' } }} />
+            error={!!text && !fields} inputProps={{ spellCheck: false, style: { fontFamily: 'monospace' }}} />
           {text && !fields && <Typography sx={{ mt: 0.5, fontSize: 12, color: '#dc2626' }}>{t('designation.help.notAName')}</Typography>}
           {segments && <DesignationDecoder segments={segments} />}
         </Paper>

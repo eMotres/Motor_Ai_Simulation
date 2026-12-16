@@ -107,6 +107,7 @@ from motor_ai_sim.routes.controller_catalog import router as controller_catalog_
 from motor_ai_sim.routes.bearings import router as bearings_router
 from motor_ai_sim.routes.wire_stock import router as wire_stock_router
 from motor_ai_sim.routes.propellers import router as propellers_router
+from motor_ai_sim.routes.flight import router as flight_router
 from motor_ai_sim.routes.optimization import router as optimization_router
 from motor_ai_sim.routes.optimization_runs import router as optimization_runs_router
 from motor_ai_sim.routes.display_state import router as display_state_router
@@ -123,6 +124,7 @@ from motor_ai_sim.routes.saved_sims import router as saved_sims_router
 from motor_ai_sim.routes.freecad import router as freecad_router
 from motor_ai_sim.routes.fusion import router as fusion_router
 from motor_ai_sim.routes.family import router as family_router
+from motor_ai_sim.routes.takes import router as takes_router
 from motor_ai_sim.routes.motor_revisions import router as motor_revisions_router
 from motor_ai_sim.routes.cogging import router as cogging_router
 from motor_ai_sim.routes.motor_view import router as motor_view_router
@@ -161,7 +163,7 @@ from motor_ai_sim.routes.components import router as components_router
 from motor_ai_sim.routes.kernel import router as kernel_router
 from motor_ai_sim.routes.jobs_api import router as jobs_router
 from motor_ai_sim.routes.history import router as history_router
-from motor_ai_sim.routes.agent_keys import router as agent_keys_router
+from motor_ai_sim.routes.agent_keys import router as agent_keys_router, admin_router as admin_agent_keys_router
 from motor_ai_sim.services.geometry_service import get_current_geometry, params_to_dict
 from motor_ai_sim import materials as mat_lib
 from motor_ai_sim.materials import UnknownMaterialError
@@ -191,6 +193,13 @@ async def _lifespan(_app):
     _log = logging.getLogger(__name__)
     _log.info("process role: %s (instance %s, build %s)", _roles.role(), _roles.instance() or "-",
               _roles.build_id() or "-")
+    try:
+        from motor_ai_sim.routes.optimization import cogging_identity_status as _cis
+        _st = _cis(0.0)
+        (_log.info if _st["ok"] else _log.error)(
+            "cogging identity: %s", "can be formed" if _st["ok"] else "CANNOT be formed (%s): Cogging pp returns no value" % _st["reason"])
+    except Exception as _e:                                 # noqa: BLE001
+        _log.error("cogging identity check failed: %s", _e)
     if _roles.serves_compute():
         if _roles.is_worker():
             # Nothing can be running in a process that has just started: records left "queued"/"running" by a crash
@@ -313,7 +322,7 @@ app.add_middleware(
     # Download routes speak through response headers; CORS hides everything but
     # the six simple ones, so the browser saw neither the filename nor which
     # FreeCAD bundle kind it got (App Control fallback, 2026-09-14).
-    expose_headers=["Content-Disposition", "X-Bundle-Kind", "X-Bundle-Reason"],
+    expose_headers=["Content-Disposition", "X-Bundle-Kind", "X-Bundle-Reason", "X-Not-Recorded", "X-Not-Recorded-Holder"],
 )
 
 # Admin -> Servers: API/MCP latency ring (motor_ai_sim.cluster_monitor).
@@ -393,6 +402,14 @@ app.include_router(wire_stock_router)
 # /api/propellers — the propeller catalogue + slipstream cooling air (read-only,
 # closed-form; docs/PROPELLER_CATALOG_2026-10-05.md)
 app.include_router(propellers_router)
+app.include_router(flight_router)   # /api/flight/*: multirotor flight simulation (Simulation > Flight)
+# Gear and gearbox module, stage 2 (2026-11-26): /api/gears/* calculation routes, staff only, no storage
+from motor_ai_sim.routes.gears import router as gears_router
+app.include_router(gears_router)
+from motor_ai_sim.routes.gears_store import router as gears_store_router   # stage 3: saved gearbox records
+app.include_router(gears_store_router)
+from motor_ai_sim.routes.gears_drivetrain import router as gears_drivetrain_router   # stage 4: gearbox + motor saved points
+app.include_router(gears_drivetrain_router)
 app.include_router(optimization_router)
 app.include_router(optimization_runs_router)   # /api/optimization/runs: saved optimisation runs per motor
 app.include_router(display_state_router)   # /api/display-state: Active / Parked / Archived for staff lists
@@ -402,6 +419,8 @@ app.include_router(site_public_router)   # /api/public/site: the flagged motors 
 app.include_router(site_admin_router)   # /api/admin/site-publication: the flag and the site-only fields (admins)
 app.include_router(production_lifecycle_router)   # /api/production-lifecycle: prepared / in production / finished (admins set)
 app.include_router(die_archive_router)   # /api/die-archive: archive a workspace / published die (admins)
+from motor_ai_sim.routes.config_archive import router as config_archive_router
+app.include_router(config_archive_router)   # /api/config-archive: archive / restore ONE configuration (admins, owner 2026-11-22)
 app.include_router(designation_router)   # /api/designation: the standard motor name, from the parameters
 app.include_router(presets_router)
 app.include_router(catalog_cards_router)   # before the motor catalog: /api/catalog/cards/*
@@ -409,6 +428,7 @@ app.include_router(catalog_router)
 app.include_router(saved_sims_router)
 app.include_router(freecad_router)
 app.include_router(family_router)
+app.include_router(takes_router)
 app.include_router(motor_revisions_router)   # /api/motor-revisions: product revisions Rev A, Rev B ... of a motor (owner 2026-10-27)
 app.include_router(motor_view_router)
 app.include_router(report_router)
@@ -463,6 +483,7 @@ app.include_router(jobs_router)
 app.include_router(history_router)
 # /api/agent_keys — "Access for agents": per-user MCP keys (2026-09-28).
 app.include_router(agent_keys_router)
+app.include_router(admin_agent_keys_router)
 # OAuth 2.1 for MCP connectors (Stage 2): /.well-known/*, /oauth/*, /api/oauth/*.
 from motor_ai_sim.routes.oauth import router as oauth_router
 app.include_router(oauth_router)
@@ -477,6 +498,11 @@ app.include_router(agent_designs_router)
 from motor_ai_sim.production.routes import router as production_router
 from motor_ai_sim.production.admin_routes import router as production_admin_router
 app.include_router(production_router)
+from motor_ai_sim.production.checklist_routes import router as production_checklist_router; app.include_router(production_checklist_router)   # mass-production checklist
+from motor_ai_sim.production.motor_spec_routes import router as production_motor_spec_router; app.include_router(production_motor_spec_router)   # motor specification table
+from motor_ai_sim.production.offers_routes import router as production_offers_router; app.include_router(production_offers_router)   # supplier quotes + My parts (owner 2026-12-15)
+from motor_ai_sim.production.invoice_routes import router as production_invoice_router; app.include_router(production_invoice_router)   # factory invoice -> reviewed proposal (owner 2026-11-30)
+from motor_ai_sim.production.order_routes import router as production_order_router, link_router as production_order_link_router; app.include_router(production_order_router); app.include_router(production_order_link_router)   # BOM Order mode: package + PO draft (owner 2026-11-30)
 app.include_router(production_admin_router)
 # Development projects share the Production module's authentication conventions.
 from motor_ai_sim.development.routes import router as development_router
@@ -492,6 +518,17 @@ app.include_router(development_quote_router)   # GET /api/projects/{id}/quote: t
 from motor_ai_sim.development.timeline_routes import router as development_timeline_router, admin_router as development_timeline_admin_router
 app.include_router(development_timeline_router)   # GET /api/projects/{id}/timeline: plan + forecast, project members + admins only
 app.include_router(development_timeline_admin_router)   # /api/admin/projects/{id}/timeline: admin edit, seed, baseline
+from motor_ai_sim.development.project_model3d import router as development_model3d_router
+app.include_router(development_model3d_router)   # /api/projects/{id}/model3d: the uploaded STEP of the project, tab "3D model" (owner 2026-11-22)
+from motor_ai_sim.development.project_contract import router as development_contract_router
+app.include_router(development_contract_router)   # /api/projects/{id}/contract: section "Contract", owner + staff + sees_prices (owner 2026-11-22)
+from motor_ai_sim.development.certification import router as development_certification_router, standards_router as certification_standards_router
+app.include_router(development_certification_router)   # /api/projects/{id}/certification: what safety testing and certification the customer needs (owner 2026-12-05)
+app.include_router(certification_standards_router)      # /api/certification/standards: the list the form chooses from, admin-editable
+from motor_ai_sim.development.project_contract import scheme_router as contract_scheme_router
+app.include_router(contract_scheme_router)   # /api/contract-scheme: the staff scheme in the shared store (admins, 2026-11-22)
+from motor_ai_sim.development.contract_templates import router as contract_templates_router
+app.include_router(contract_templates_router)   # /api/contract-templates: the standard agreement of every project (admins, owner 2026-11-22)
 app.include_router(development_motors_router)
 app.include_router(development_activity_router)      # GET /api/projects/{id}/activity: live runs on the project's motors
 from motor_ai_sim.development.productions import router as development_productions_router
@@ -505,6 +542,9 @@ app.include_router(digest_admin_router)
 # Owner's daily report (owner 2026-10-27): preview + send-now, admin only, to the owner's address only
 from motor_ai_sim.owner_report.routes import router as owner_report_router
 app.include_router(owner_report_router)
+# Owner queue (2026-11-25): decisions / questions / messages agents post for the owner; agent side = own oq_ bearer
+from motor_ai_sim.routes.owner_queue import router as owner_queue_router
+app.include_router(owner_queue_router)
 # Tests (owner 2026-10-26): measured data per configuration, compared with the simulation of the same point -
 # /api/motor-tests/{die}/{config} (production side) and /api/projects/{id}/motors/tests (read-only project view)
 from motor_ai_sim.motor_tests.routes import router as motor_tests_router, project_router as motor_tests_project_router
@@ -529,9 +569,19 @@ from motor_ai_sim.roles import InstanceHeaderMiddleware as _InstanceHeaderMiddle
 app.add_middleware(_InstanceHeaderMiddleware)
 from motor_ai_sim.live_status import InflightMiddleware as _InflightMiddleware
 app.add_middleware(_InflightMiddleware)
+# Web agent-key accounting wraps queue, path and role-gate responses so one
+# request receives one quota charge and one JSONL audit line.
+from motor_ai_sim.auth import install_web_api_key_middleware
+install_web_api_key_middleware(app, allowed_origins=_ALLOWED_ORIGINS)
 # Idle-session context (owner 2026-10-20): which request is user activity, and X-Auth-Reason on an idle-closed token.
 from motor_ai_sim.session_activity import SessionContextMiddleware as _SessionContextMiddleware
 app.add_middleware(_SessionContextMiddleware)
+# A filing the take rule refused is said in the answer (recorded: false + not_recorded), never silent (owner 2026-11-30).
+from motor_ai_sim.not_recorded import NotRecordedMiddleware as _NotRecordedMiddleware
+app.add_middleware(_NotRecordedMiddleware)
+# Which take a request works in (X-Take-Id -> a ContextVar): the holder's working layer (owner 2026-11-30).
+from motor_ai_sim.takes import TakeContextMiddleware as _TakeContextMiddleware
+app.add_middleware(_TakeContextMiddleware)
 
 
 # (There is no FEM worker pool to warm any more.  It existed to hide the
@@ -576,8 +626,15 @@ def health_check():
         pardiso_threading_status, libiomp5_mapped)
     status = pardiso_threading_status()
     from motor_ai_sim import roles as _roles
+    try:
+        from motor_ai_sim.routes.optimization import cogging_identity_status as _cis
+        _cog = _cis()
+    except Exception as _e:                                 # noqa: BLE001
+        logging.getLogger(__name__).error("cogging identity status failed: %s", _e)
+        _cog = {"ok": False, "reason": "error"}
     return {
         "status": "healthy",
+        "cogging_identity": _cog,
         # deploy stage 2: which process answered (the blue-green switch and the worker update check these)
         "role": _roles.role(), "instance": _roles.instance(), "build": _roles.build_id(),
         "mkl": {
@@ -712,6 +769,8 @@ def update_material(assignment: MaterialAssignment):
             status_code=400,
             detail=f"Unknown part '{assignment.part}'. Valid: {sorted(_ASSIGNABLE_PARTS)}"
         )
+    from motor_ai_sim.routes import family as _fam
+    _take_cfg = _fam.take_material_target(assignment.part)          # inside a take the assignment also goes into the layer's configuration (409 when it is locked: before anything is written)
     try:
         content = _config_path().read_text(encoding="utf-8")
         new_content, replaced = _set_material_in_yaml(content, assignment.part, assignment.material)
@@ -730,7 +789,10 @@ def update_material(assignment: MaterialAssignment):
             clear_simulation_caches(reason="material assignment changed")
         except Exception:
             pass
-        return {"status": "ok", "assignments": get_material_assignments(reload=True)}
+        out = {"status": "ok", "assignments": get_material_assignments(reload=True)}
+        if _take_cfg is not None:
+            out["take_config"] = _fam.take_write_material(_take_cfg, assignment.part, assignment.material)
+        return out
     except HTTPException:
         raise
     except Exception as e:
@@ -1124,7 +1186,10 @@ def get_full_config(geo: Optional[str] = None):
                 _o = _json.loads(geo)
                 if isinstance(_o, dict) and _o:
                     _ov = _o
-                    geo_dict = {**geo_dict, **_o}
+                    # the optional keys as the solver's merge (merge_geo_override) resolves them: a whole lamination silent on the
+                    # notch flag is notched (merge_machine; no registry key is reset for an inferred override, as before)
+                    from motor_ai_sim.geometry.motor_geometry import merge_machine as _mm_full
+                    geo_dict = _mm_full(geo_dict, _o, keep_none=True, reset=None)
             except Exception:
                 pass
         # Geometry-derived end-winding factor: the mean turn of the tooth coil built by
@@ -1487,6 +1552,7 @@ def update_winding_config(patch: WindingConfigPatch):
 
 def _apply_winding_patch(patch: WindingConfigPatch) -> dict:
     updates: dict = {}
+    _coil_fix = None
     if patch.connection is not None:
         try:
             n_par, n_ser = _parse_connection(patch.connection)
@@ -1503,7 +1569,26 @@ def _apply_winding_patch(patch: WindingConfigPatch) -> dict:
         updates["n_parallel"]  = str(n_par)
         updates["n_series"]    = str(n_ser)
     if patch.n_coils_per_phase is not None:
-        updates["n_coils_per_phase"] = str(patch.n_coils_per_phase)
+        # The count is DERIVED from the slots: a differing value on a 3-phase winding is corrected to the derived
+        # one, logged, and the correction is returned in the response.  A winding of another phase layout (six-phase)
+        # is not covered by the formula: its value is stored as sent.
+        _ns_c, _ = _current_winding_layout()
+        _ph_c = patch.phases if patch.phases is not None else (get_config().get("winding") or {}).get("phases")
+        _val_c = int(patch.n_coils_per_phase)
+        try:
+            _three = int(float(_ph_c or 3)) == 3
+        except (TypeError, ValueError):
+            _three = False
+        if _three:
+            _want_c = _coils_per_phase(_ns_c)
+            if _val_c != _want_c:
+                _coil_fix = {"requested": _val_c, "stored": _want_c,
+                             "reason": f"{_ns_c} slots give {_want_c} coils per phase"}
+                logging.getLogger("motor_ai_sim.winding").warning(
+                    "winding: n_coils_per_phase %s corrected to the derived %s (%s)",
+                    _val_c, _want_c, _coil_fix["reason"])
+                _val_c = _want_c
+        updates["n_coils_per_phase"] = str(_val_c)
     if patch.layers is not None:
         if int(patch.layers) not in (1, 2):
             raise HTTPException(status_code=400, detail="layers must be 1 or 2")
@@ -1556,7 +1641,10 @@ def _apply_winding_patch(patch: WindingConfigPatch) -> dict:
             raise HTTPException(status_code=422, detail=_e6)
 
     _write_winding_updates(updates)
-    return {"status": "ok", "updated": {k: v.strip('"') for k, v in updates.items()}}
+    out = {"status": "ok", "updated": {k: v.strip('"') for k, v in updates.items()}}
+    if _coil_fix:
+        out["n_coils_per_phase_corrected"] = _coil_fix
+    return out
 
 
 # ── Mesh ──────────────────────────────────────────────────────────────────────
@@ -1593,6 +1681,31 @@ def get_mesh_config():
         "normal_deviation": m.get("normal_deviation", 6.0),
         "n_sectors":        m.get("n_sectors", 4),
     }
+
+
+@app.get("/api/mesh/presets")
+def get_mesh_presets():
+    """The two mesh / solve presets resolved for the machine that is open (owner 2026-11-17): the numbers the Mesh panel,
+    the Simulation panel and the optimisation panels fill in one click.  Read-only; the values come from
+    ``config/mesh_presets.yaml`` (``mesh_presets.py``).  A preset that cannot be resolved for this machine carries
+    ``error`` instead of values (never a default)."""
+    from motor_ai_sim import mesh_presets as _MP
+    geometry = dict(get_config().get("geometry") or {})
+    try:
+        doc = _MP.load()
+    except _MP.PresetError as exc:                       # the file is missing / broken: say so, not a bare 500
+        raise HTTPException(status_code=503, detail=str(exc))
+    out = []
+    for name in _MP.names():
+        try:
+            res = _MP.resolve(name, geometry)
+            row = {"name": name, "label": res["label"], "values": res["values"], "sources": res["sources"], "h0": res["h0"]}
+            if name == "simulation":
+                row["cogging_steps_per_period"] = _MP.steps_for(name, geometry, cogging=True)
+        except _MP.PresetError as exc:
+            row = {"name": name, "label": doc["presets"][name]["label"], "error": str(exc)}
+        out.append(row)
+    return {"version": int(doc["version"]), "policy": doc.get("policy"), "presets": out}
 
 
 @app.patch("/api/mesh/config")

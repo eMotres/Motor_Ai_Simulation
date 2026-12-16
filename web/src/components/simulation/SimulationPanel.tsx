@@ -45,6 +45,7 @@ import {
   type StepsSource,
 } from '../../lib/eddySteps';
 import { fetchCoupledLast, setCoupledControllerRef } from './coupledApi';
+import MeshPresetSelect from '../mesh/MeshPresetSelect';
 // The Drive selector (2026-09-22, Stage 2's open item): whether the CONTROLLER
 // has a device saved for this configuration at all — the same read the
 // Controller tab itself does on mount, reused here only to GATE the option
@@ -55,6 +56,8 @@ import {
   controllerSavedFieldsLine, getResolvedPoint, type ControllerSettings,
 } from '../controller/controllerApi';
 import { syncActiveMotor, getActiveMotor } from '../common/motorSettings';
+import { useHelpContext } from '../support/useHelpContext';
+import { simulationHelp } from '../../lib/helpContexts';
 import BatteryDialog, { type BatteryValue } from '../catalog/BatteryDialog';
 import {
   packFromCells, machineKey, readLocalBattery, writeLocalBattery,
@@ -1093,7 +1096,9 @@ const SimulationPanel: React.FC<{ active?: boolean }> = ({ active = false }) => 
       if (drive !== 'current' || targetKind === 'off') return;
       try {
         const ls = JSON.parse(localStorage.getItem('sim.lastSummary') || 'null');
-        const Tl = Math.abs(Number(ls?.T_em_avg_Nm));
+        // a motor run on the shaft-side convention is fitted on its SHAFT torque (owner Q3, 2026-11-25); a generator on
+        // what it was fitted on before
+        const Tl = Math.abs(fitTorqueOf(ls));
         const Il = Number(ls?.I_phase_rms_A);
         if (!(Tl > 0) || !(Il > 0)) return;
         const err = (Tl - targetValue) / targetValue;
@@ -1176,8 +1181,8 @@ const SimulationPanel: React.FC<{ active?: boolean }> = ({ active = false }) => 
       try {
         const raw = localStorage.getItem('sim.lastSummary');
         const ls = raw ? JSON.parse(raw) : null;
-        if (ls && Math.abs(Number(ls.T_em_avg_Nm)) > 0 && Number(ls.I_phase_rms_A) > 0) {
-          I = Ttar * Number(ls.I_phase_rms_A) / Math.abs(Number(ls.T_em_avg_Nm));
+        if (ls && Math.abs(fitTorqueOf(ls)) > 0 && Number(ls.I_phase_rms_A) > 0) {
+          I = Ttar * Number(ls.I_phase_rms_A) / Math.abs(fitTorqueOf(ls));
         }
       } catch { /* seed stays */ }
       // NEAR the last run's torque?  Within ±2 % the T(I) curve is straight
@@ -1188,7 +1193,7 @@ const SimulationPanel: React.FC<{ active?: boolean }> = ({ active = false }) => 
       try {
         const raw = localStorage.getItem('sim.lastSummary');
         const ls = raw ? JSON.parse(raw) : null;
-        const Tl = ls ? Math.abs(Number(ls.T_em_avg_Nm)) : NaN;
+        const Tl = ls ? Math.abs(fitTorqueOf(ls)) : NaN;
         const Il = ls ? Number(ls.I_phase_rms_A) : NaN;
         if (Number.isFinite(Tl) && Tl > 0 && Il > 0
             && Math.abs(Tl - Ttar) / Ttar < 0.02) {
@@ -1865,6 +1870,13 @@ const SimulationPanel: React.FC<{ active?: boolean }> = ({ active = false }) => 
 
   const isRunning = job?.status === 'queued' || job?.status === 'running';
 
+  // the window the help assistant sees (modes and chips only, no numbers)
+  useHelpContext(simulationHelp({
+    opMode, drive, targetKind, coupled, coupledDrive, solveTo,
+    running: !!simBusy || isRunning, stopped: cancelledRun, failed: !!srvErr || job?.status === 'error', ran: runNonce > 0 || job?.status === 'done',
+    hasNotice: runNotice?.kind === 'error' || !!srvErr,
+  }));
+
   // ─────────────────────────────────────────────────────────────────────────
   return (
     <Box sx={{ display: 'flex', height: '100%', overflow: 'hidden', bgcolor: 'var(--panel-2)', ...narrowSplitOuter }}>
@@ -2102,9 +2114,8 @@ const SimulationPanel: React.FC<{ active?: boolean }> = ({ active = false }) => 
                           // even if the dispatch is ever swallowed.
                           setDutyMats(activeDutyMaterials());
                         }}
-                        sx={{ fontSize: 11, fontWeight: 700, color: '#2563eb',
-                          '& .MuiSelect-select': { py: 0, pl: 0, pr: '0 !important',
-                            fontSize: 11, fontWeight: 700, color: '#2563eb' },
+                        sx={{ fontWeight: 700, color: '#2563eb',
+                          '& .MuiSelect-select': { pl: 0, pr: '0 !important', fontWeight: 700, color: '#2563eb' },
                           '&.Mui-disabled .MuiSelect-select': {
                             WebkitTextFillColor: '#2563eb', opacity: 0.7 } }}>
                         {(liveMagnet && !magVariants.includes(liveMagnet)
@@ -2289,7 +2300,7 @@ const SimulationPanel: React.FC<{ active?: boolean }> = ({ active = false }) => 
               <TextField label="Phase-A waveform — [[θe_deg, i_A], …]" size="small" fullWidth
                 multiline minRows={2} maxRows={6} value={waveform}
                 onChange={e => setWaveform(e.target.value)} disabled={isRunning}
-                InputProps={{ sx: { fontSize: 10.5, fontFamily: 'monospace' },
+                InputProps={{ sx: { fontFamily: 'monospace' },
                   endAdornment: <HelpTip title={
                     'JSON array of [electrical angle °, terminal phase current A] over ONE '
                     + 'electrical period; B and C are the same shape shifted ∓120°el and the '
@@ -2755,6 +2766,7 @@ const SimulationPanel: React.FC<{ active?: boolean }> = ({ active = false }) => 
               above (the panel scrolls if needed); no bottom-pin, which used to
               leave a big empty gap now that the cooling/PINN sections are gone. ── */}
         <Box sx={{ pt: 1 }}>
+          <Box sx={{ mb: 1.25 }}><MeshPresetSelect dense readOnly /></Box>
           <FormControl size="small" fullWidth sx={{ mb: 1.25 }} disabled={simBusy}>
             <InputLabel id="steps-pp-label">{tx('stepsPerElectricalPeriod')}</InputLabel>
             <Select
@@ -3460,5 +3472,12 @@ const SimulationPanel: React.FC<{ active?: boolean }> = ({ active = false }) => 
     </Box>
   );
 };
+
+
+/** The torque the target fit and the Kt seed read (owner Q3, 2026-11-25): a motor run on the shaft-side convention by its
+ *  SHAFT torque, a generator and an earlier run by the field torque they were fitted on before. */
+const fitTorqueOf = (ls: any): number =>
+  Number(ls?.shaft_convention === 'fe_on_shaft_k3d_v1' && ls?.op_mode !== 'generator'
+    && Number.isFinite(Number(ls?.T_shaft_Nm)) ? ls.T_shaft_Nm : ls?.T_em_avg_Nm);
 
 export default SimulationPanel;

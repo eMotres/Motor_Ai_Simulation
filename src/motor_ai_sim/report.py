@@ -39,6 +39,7 @@ the configuration it names, and the mismatch goes to the log instead.
 """
 from __future__ import annotations
 
+from motor_ai_sim.geo_fingerprint import same as _gfp_same  # a stored fingerprint also matches its legacy49 alias
 import io
 import logging
 import math
@@ -4611,6 +4612,10 @@ def _parse_geo_sig(sig: Any) -> Optional[Dict[str, float]]:
 _GEO_SIG_ABSENT_MEANS: Dict[str, float] = {
     "sleeve_thickness": 0.0, "wire_parallel": 1.0, "wire_split": 1.0, "wire_omit": 0.0, "k_end_by_turns": 0.0,
     "magnet_flat": 0.0, "magnet_pocket_clearance": 0.0,
+    # the block magnet (2026-12-14); pocket_corner_r is not here: absent means the builder's 0.5 mm, never stamped as 0
+    "magnet_width": 0.0, "magnet_chamfer": 0.0, "pocket_follows_chamfer": 0.0,
+    # the heel (2026-12-15); magnet_chamfer_bottom is not here: absent means the builder's 0.5 mm
+    "magnet_heel": 0.0,
     # stamped only when the stator OD notches are OFF (`:0`); absent = on
     "stator_outer_notches": 1.0,
 }
@@ -4739,7 +4744,7 @@ def duty_fingerprint_check(res: Dict[str, Any], em: Dict[str, Any]
     for fp in fps:
         counts[fp] = counts.get(fp, 0) + 1
     winner = max(counts.items(), key=lambda kv: (kv[1], kv[0]))[0]
-    all_agree = all(fp == winner for fp in fps)
+    all_agree = all(_gfp_same(fp, winner) for fp in fps)
     # AN UNFINGERPRINTED EM RECORD IS NOT A CLEAN BILL.  Found empirically
     # against the SERVER's own L13 records while verifying this fix: the
     # audited stale 'peak' summary carries no fingerprint of its own at all
@@ -5075,13 +5080,13 @@ class _Source:
         # comparison stand, and None = UNKNOWN, never "fine": a staleness check
         # that cannot prove a mismatch must not claim one.
         if self.report_fp and self.fp:
-            self.stale: Optional[bool] = bool(self.fp != self.report_fp)
+            self.stale: Optional[bool] = not _gfp_same(self.fp, self.report_fp)
         elif delta:
             self.stale = True
         elif not self.fp or not live_fp or live_fp == "nofp":
             self.stale = None
         else:
-            self.stale = bool(self.fp != live_fp)
+            self.stale = not _gfp_same(self.fp, live_fp)
 
     def line(self) -> str:
         if self.stale is True:
@@ -7428,7 +7433,13 @@ _PWM_KEEP_SINE_PREFIX = ("KV", "Kt", "Km", "Ld", "Lq", "L0", "psi",
 _PWM_EM_KEYS = ("T_em_avg_Nm", "T_ripple_pct", "P_stranded_W", "P_core_W",
                 "P_solid_W", "P_mag_W", "P_shaft_W", "P_sleeve_W",
                 "P_loss_total_W", "efficiency", "THD_I_pct", "THD_LL_pct",
-                "V_line_peak_V", "n_steps_per_period")
+                "V_line_peak_V", "n_steps_per_period",
+                # the run's shaft-power convention travels with its numbers
+                # (motor_ai_sim.shaft_convention.CONVENTION_KEYS)
+                "P_mech_W", "op_mode", "shaft_convention", "shaft_k3d", "torque_side",
+                "shaft_rotor_in_field", "P_torque_embedded_W", "P_cu_ac_field_W",
+                "P_shaft_drag_W", "P_shaft_drag_terms", "P_field_W", "P_gap_W",
+                "T_field_k_Nm", "T_shaft_Nm", "P_elec_W", "shaft_basis_note")
 
 
 def record_drive(entry: Any) -> str:
@@ -7669,12 +7680,20 @@ def pwm_em_overlay(sine: Dict[str, Any],
         if any(str(k).startswith(p) for p in _PWM_KEEP_SINE_PREFIX):
             continue
         out[k] = v
+    # the shaft-power convention is the PWM run's, all of it or none
+    from motor_ai_sim import shaft_convention as _SCo
+    _SCo.overlay(out, pwm or {})
+    if not _SCo.has_marker(out) and _SCo.has_marker(sine or {}) and pwm.get("P_mech_W") is None:
+        # an unmarked PWM run over a marked sine summary: the sine's shaft power is
+        # not this run's; the earlier convention's T*w follows below
+        out.pop("P_mech_W", None)
     # ROTOR POWER FOLLOWS THE TORQUE IT IS MADE OF.  The record-only path has a
     # torque and no power, and leaving the sinusoid's watts under a PWM torque
     # would put two different machines in one efficiency.
     if pwm.get("T_em_avg_Nm") is not None and pwm.get("P_mech_W") is None:
         _t, _n = _numf(out.get("T_em_avg_Nm")), _numf(out.get("rpm"))
-        if _t is not None and _n:
+        from motor_ai_sim import shaft_convention as _SC
+        if _t is not None and _n and not _SC.rederive(out):
             out["P_mech_W"] = abs(_t) * 2.0 * math.pi * float(_n) / 60.0
     _pwm_solved_current(out, sine or {}, pwm or {})
     _pwm_end3d(out, sine or {}, pwm or {})
@@ -7770,14 +7789,20 @@ def _em_recompute_derived(out: Dict[str, Any]) -> None:
     """
     t = _numf(out.get("T_em_avg_Nm"))
     n = _numf(out.get("rpm"))
-    if t is not None and n:
+    # A summary on the shaft-side convention (motor_ai_sim.shaft_convention) keeps
+    # it: the shaft side is k*T*w -/+ D, the constants carry the 3-D torque factor
+    # and the per-mass torque is the shaft (motor) / field (generator) torque.
+    from motor_ai_sim import shaft_convention as _SC
+    _sc = t is not None and bool(n) and _SC.rederive(out)
+    _kc = (float(out.get("shaft_k3d")) if (_sc and _numf(out.get("shaft_k3d"))) else 1.0)
+    if t is not None and n and not _sc:
         out["P_mech_W"] = abs(t) * 2.0 * math.pi * float(n) / 60.0
     i_w = _numf(out.get("I_winding_rms_A")) or _numf(out.get("I_phase_rms_A"))
     i_l = _numf(out.get("I_line_rms_A")) or _numf(out.get("I_phase_rms_A"))
     if t is not None and i_w:
-        out["Kt_Nm_per_Arms"] = abs(t) / float(i_w)
+        out["Kt_Nm_per_Arms"] = _kc * abs(t) / float(i_w)
     if t is not None and i_l:
-        out["Kt_Nm_per_A_line"] = abs(t) / float(i_l)
+        out["Kt_Nm_per_A_line"] = _kc * abs(t) / float(i_l)
     r = _numf(out.get("R_phase_ohm"))
     kt = _numf(out.get("Kt_Nm_per_Arms"))
     if kt is not None and r and r > 0:
@@ -7788,10 +7813,12 @@ def _em_recompute_derived(out: Dict[str, Any]) -> None:
         if km is not None:
             out["Km_per_mass_Nm_sqrtW_kg"] = km / float(mass)
         if t is not None:
-            out["torque_per_mass_Nm_kg"] = abs(t) / float(mass)
+            _tpm = (_numf(out.get("T_field_k_Nm")) if str(out.get("op_mode")) == "generator"
+                    else _numf(out.get("T_shaft_Nm"))) if _sc else abs(t)
+            out["torque_per_mass_Nm_kg"] = float(_tpm) / float(mass)
         p = _numf(out.get("P_mech_W"))
         if p is not None:
-            out["power_per_mass_W_kg"] = abs(p) / float(mass)
+            out["power_per_mass_W_kg"] = (p if _sc else abs(p)) / float(mass)
         lo = _numf(out.get("P_loss_total_W"))
         if lo is not None:
             out["loss_density_W_kg"] = float(lo) / float(mass)
@@ -7825,6 +7852,9 @@ def _em_from_coupled(sine: Dict[str, Any], rec: Dict[str, Any],
     for k, v in over.items():
         if v is not None:
             out[k] = v
+    # the shaft-power convention is the RECORD's run's, all of it or none
+    from motor_ai_sim import shaft_convention as _SC
+    _SC.overlay(out, over)
     # THE RESISTANCE BELONGS TO THE TEMPERATURE THE LOOP SETTLED AT.  Km is
     # Kt/sqrt(3R) and the standalone solve's R is quoted at its own winding
     # temperature — 200 °C on the audited 'peak' duty against the coupled
@@ -8887,10 +8917,13 @@ def _warning_context(col: Dict[str, Any], *, mats: Dict[str, Any],
     # while the 3-D voltage column of the same run applied it.
     from motor_ai_sim.end3d_factors import accepted_factor as _accepted_k
     _k3 = _accepted_k(_g(em, "end3d.k_flux"), "end3d.k_flux")
-    v_peak = _numf(em.get("V_line_peak_V") or rr.get("v_ll_peak_v"))
-    v_peak_2d = v_peak
-    if v_peak is not None and _k3:
-        v_peak = v_peak * float(_k3)
+    # ONE rule for the shown peak (voltage_3d, 2026-12-15): the run's 2-D peak x its factor, or - without a solved peak - the
+    # recorded result, which carries the factor already when it is stamped (end3d_k): never multiplied a second time
+    from motor_ai_sim import voltage_3d as _V3
+    _pk3 = _V3.peak({"summary": em} if _numf(em.get("V_line_peak_V")) is not None else {"result": rr, "summary": em})
+    v_peak, v_peak_2d = _pk3["v"], _pk3["v_2d"]
+    if _pk3["basis"] == _V3.BASIS_3D:
+        _k3 = _pk3["k"]
     v_min = _numf((batt or {}).get("v_min"))
     rpm = _numf(em.get("rpm") or col["d"].get("rpm"))
     ctx["v_line_peak_v"], ctx["v_pack_min_v"] = v_peak, v_min
@@ -10281,15 +10314,25 @@ def shaft_view(em: Dict[str, Any], brg: Optional[Dict[str, Any]],
     P = _numf(_g(em, "P_mech_W"))
     # rotor power carries the torque factor (measured k_T, else k_flux)
     k = torque_factor_3d(em)
+    # A summary on the shaft-side convention (motor_ai_sim.shaft_convention)
+    # already carries k (on the field part only) and the core loss as a shaft
+    # load in its P_mech_W: no second factor, and a motor at no load keeps its
+    # negative shaft power (the shaft supplies the core loss; no efficiency).
+    from motor_ai_sim.shaft_convention import has_marker as _sc_marked
+    _sc = _sc_marked(em)
+    if _sc:
+        k = None
     loss = _numf(_g(em, "P_loss_total_W"))
     x = _numf((brg or {}).get("P_mech_extra_W")) if (brg and brg.get("has_bearings", True)) else None
     gen = str(mode or _g(em, "op_mode") or "").lower().startswith("gen")
     out: Dict[str, Optional[float]] = {"k": k, "P_rotor_W": None, "P_shaft_W": None,
                                        "P_elec_W": None, "eta_em": None,
                                        "eta_shaft": None, "gen": gen}
+    if _sc:
+        out["shaft_convention"] = em.get("shaft_convention")
     if P is None:
         return out
-    pr = abs(P) * (k if k else 1.0)
+    pr = (P if (_sc and not gen) else abs(P)) * (k if k else 1.0)
     out["P_rotor_W"] = pr
     if loss is not None:
         pe = max(0.0, pr - loss) if gen else pr + loss
@@ -11900,7 +11943,11 @@ def em_torque_rows(em: Dict[str, Any],
     # the voltages below keep k_flux (owner 2026-09-30)
     _ktq = torque_factor_3d(em)
     T2d = _g(em, "T_em_avg_Nm")
-    P2d = _g(em, "P_mech_W")
+    # on the shaft-side convention P_mech_W is the shaft side; the 2-D rotor
+    # power T*w is P_field_W (motor_ai_sim.shaft_convention)
+    from motor_ai_sim.shaft_convention import has_marker as _sc_marked
+    _sc = _sc_marked(em)
+    P2d = _g(em, "P_field_W") if _sc else _g(em, "P_mech_W")
     _pwm_drive = str(drive or "sine") == "pwm"
     tp = [["", "2-D FEM", "with the 3-D factor"]]
     tp.append(["Torque [N·m]", _fmt(T2d, 3),
@@ -11912,6 +11959,14 @@ def em_torque_rows(em: Dict[str, Any],
                _fmt(abs(float(P2d)) / 1000.0 if P2d else None, 3),
                _fmt(abs(float(P2d)) * float(_ktq) / 1000.0 if (P2d and _ktq) else None, 3)
                if k3d else "—"])
+    if _sc:
+        # the shaft side: rotor power with the 3-D factor -/+ the core loss (and
+        # the other shaft-side loads the reported torque does not contain)
+        _psh = _numf(_g(em, "P_mech_W"))
+        tp.append([("Shaft input power, core loss on the shaft [kW]"
+                    if str(_g(em, "op_mode")) == "generator"
+                    else "Shaft output power, core loss on the shaft [kW]"),
+                   "", _fmt(_psh / 1000.0 if _psh is not None else None, 3)])
     if k3d:
         tp.append(["…3-D basis of torque and power", "",
                    kt_basis_note_of(em)])
@@ -12337,6 +12392,12 @@ def em_constant_rows(em: Dict[str, Any],
     # measured k_T, else k_flux, else 2-D (owner 2026-09-30) — the same one
     # the torque rows of section 3 carry.
     _kTc = torque_factor_3d(em)
+    # a summary on the shaft-side convention already carries the factor in its
+    # constants and densities (motor_ai_sim.shaft_convention): not applied twice
+    from motor_ai_sim.shaft_convention import has_marker as _sc_marked
+    _sc = _sc_marked(em)
+    if _sc:
+        _kTc = None
 
     def _km(v: Any) -> Optional[float]:
         f = _numf(v)
@@ -12455,12 +12516,20 @@ def em_constant_rows(em: Dict[str, Any],
     _mtot = _numf(_g(em, "mass_total_kg"))
     _t3d = _kf(_g(em, "T_em_avg_Nm"))
     _p3d = _kf(_g(em, "P_mech_W"))
+    _gen_sc = _sc and str(_g(em, "op_mode")) == "generator"
+    if _sc:
+        _t3d = _numf(_g(em, "T_field_k_Nm") if _gen_sc else _g(em, "T_shaft_Nm"))
     if _mtot and _t3d:
         R("Torque per mass", abs(_t3d) / _mtot, 3, "N·m/kg",
-          "torque × the 3-D factor over the total mass %s" % _fmt(_mtot, 3, "kg"))
+          ((("field torque × the 3-D factor" if _gen_sc else
+             "shaft torque (core loss on the shaft, 3-D factor on the field torque)")
+            if _sc else "torque × the 3-D factor")
+           + " over the total mass %s" % _fmt(_mtot, 3, "kg")))
     if _mtot and _p3d:
-        R("Rotor power per mass", abs(_p3d) / 1000.0 / _mtot, 3, "kW/kg",
-          "rotor power × the 3-D factor over the same mass")
+        R("Shaft power per mass" if _sc else "Rotor power per mass",
+          (_p3d if _sc else abs(_p3d)) / 1000.0 / _mtot, 3, "kW/kg",
+          ("shaft-side power (core loss on the shaft) over the same mass" if _sc
+           else "rotor power × the 3-D factor over the same mass"))
     # THE TEMPERATURE THE RESISTANCE BELONGS TO, printed (MJ-4, audit v7).
     _rt = _numf(_g(em, "coil_temp_C"))
     _r_note = ("at this run's winding temperature%s, end windings included"
@@ -18762,6 +18831,18 @@ def power_accounting_cell(em: Dict[str, Any]) -> str:
     return "%s (%s)" % (_fmt(v[0], 1), _fmt(v[1], 2, "%"))
 
 
+#: How a duty column names its shaft-power convention (motor_ai_sim.shaft_convention).
+SHAFT_CONV_WORDS_NEW = "core loss on the shaft, 3-D factor in the run"
+SHAFT_CONV_WORDS_OLD = "earlier run: all losses on the electrical side"
+
+
+def _sc_marked(em: Any) -> bool:
+    """True when a summary follows the shaft-side convention
+    (:mod:`motor_ai_sim.shaft_convention`)."""
+    from motor_ai_sim.shaft_convention import has_marker
+    return has_marker(em if isinstance(em, dict) else None)
+
+
 def em_compare_rows(cols: List[Dict[str, Any]], batt: Dict[str, Any]
                     ) -> Tuple[str, List[List[Any]]]:
     """The electromagnetic comparison as ``(row header, rows)`` — plain data.
@@ -18782,12 +18863,19 @@ def em_compare_rows(cols: List[Dict[str, Any]], batt: Dict[str, Any]
         x = _numf((c.get("brg") or {}).get("P_mech_extra_W"))
         if p is None or x is None:
             return None
+        if _sc_marked(c["em"]):
+            # shaft-side convention: the balance itself (k on the field part,
+            # the core loss on the shaft), see shaft_view
+            _ps = shaft_view(c["em"] or {}, c.get("brg"), c["d"].get("mode"))["P_shaft_W"]
+            return (_ps / 1000.0) if _ps is not None else None
         gen = str(c["d"].get("mode") or "").lower().startswith("gen")
         pk = p * float(k) if k else p
         return pk + x / 1000.0 if gen else max(0.0, pk - x / 1000.0)
 
     def _pk(c) -> Optional[float]:
-        p = _e(c, "P_mech_W")
+        # the 2-D rotor power T*w (on the shaft-side convention that is P_field_W;
+        # its P_mech_W is the shaft side)
+        p = _e(c, "P_field_W") if _sc_marked(c["em"]) else _e(c, "P_mech_W")
         if p is None:
             t, n = c["d"].get("torque_nm"), c["d"].get("rpm")
             p = (abs(float(t)) * 2 * math.pi * float(n) / 60.0
@@ -18838,6 +18926,13 @@ def em_compare_rows(cols: List[Dict[str, Any]], batt: Dict[str, Any]
     # …AND THE ONE BASIS OF EVERY NUMBER IN THE COLUMN (B01): which record, at which temperatures.
     rows.append(["Basis"] + _col_vals(
         cols, lambda c: str(c.get("basis") or EM_SOURCE_SHORT.get(str(c.get("em_source") or ""), "—"))))
+    # …AND WHICH SHAFT-POWER CONVENTION EACH COLUMN IS ON (owner 2026-11-25): a
+    # run solved before the convention keeps its numbers, so two columns of one
+    # table may differ by the core loss on the shaft.  Said per duty when the
+    # columns do not all agree.
+    if len({_sc_marked(c["em"]) for c in cols}) > 1:
+        rows.append(["Shaft-power convention"] + _col_vals(
+            cols, lambda c: (SHAFT_CONV_WORDS_NEW if _sc_marked(c["em"]) else SHAFT_CONV_WORDS_OLD)))
     # Per duty, because two duties of one configuration may be solved in Y
     # and in Δ (user 2026-09-13: "need to add the connection to the report").
     rows.append(["Terminal connection"] + _col_vals(
@@ -18901,10 +18996,17 @@ def em_compare_rows(cols: List[Dict[str, Any]], batt: Dict[str, Any]
     # The row is named for what it is, and the pulse train's own amplitude —
     # the DC link — gets the row under it.
     _pwm_v = any_pwm(cols)
+    from motor_ai_sim import voltage_3d as _V3
+
+    def _vpk(c) -> dict:
+        """voltage_3d's reading of the column: its solved 2-D peak, else the recorded result (stamped = already x k)."""
+        em_c = c.get("em") or {}
+        return _V3.peak({"summary": em_c} if _numf(em_c.get("V_line_peak_V")) is not None
+                        else {"result": c.get("result") or {}, "summary": em_c})
+
     R(("%s, 2-D [V]" % PWM_VPK_LABEL) if _pwm_v
       else "Line voltage, waveform peak, 2-D [V]",
-      lambda c: _e(c, "V_line_peak_V")
-      or (c.get("result") or {}).get("v_ll_peak_v"), 1)
+      lambda c: _vpk(c)["v_2d"], 1)
 
     def _vpk3(c) -> Optional[float]:
         """The waveform peak WITH the end-effect factor — the number the pack
@@ -18915,10 +19017,8 @@ def em_compare_rows(cols: List[Dict[str, Any]], batt: Dict[str, Any]
         v = _numf(_e(c, "end3d.V_line_peak_corrected_V"))
         if v is not None:
             return v
-        raw = _numf(_e(c, "V_line_peak_V")
-                    or (c.get("result") or {}).get("v_ll_peak_v"))
-        k = _numf(_e(c, "end3d.k_flux"))
-        return (raw * k) if (raw is not None and k) else None
+        p = _vpk(c)
+        return p["v"] if p["basis"] == _V3.BASIS_3D else None
 
     R(("%s × k_3d [V]" % PWM_VPK_LABEL) if _pwm_v
       else "Line voltage, waveform peak × k_3d [V]", _vpk3, 1)
@@ -19048,6 +19148,8 @@ def em_compare_rows(cols: List[Dict[str, Any]], batt: Dict[str, Any]
     # Kt / Km: the torque factor — measured k_T, else k_flux (owner
     # 2026-09-30), the same one the torque row carries.
     def _ktmul(c, v):
+        if _sc_marked(c["em"]):
+            return v            # the shaft-side convention's Kt already carries k
         k = torque_factor_3d(c["em"])
         return (v * k) if (v is not None and k) else v
     _any_k = any(torque_factor_3d(c["em"]) for c in cols)
@@ -21523,7 +21625,7 @@ def sources_per_duty_rows(cols: List[Dict[str, Any]],
                 continue
             fp = e.get("geometry_fingerprint")
             if fp and ref and ref != "nofp":
-                machine = ("this machine" if str(fp) == str(ref)
+                machine = ("this machine" if _gfp_same(str(fp), str(ref))
                            else "ANOTHER machine " + FLAG)
             else:
                 machine = "unverified"

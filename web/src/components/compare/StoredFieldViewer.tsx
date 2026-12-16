@@ -1,7 +1,7 @@
 /**
  * StoredFieldViewer - the READ-ONLY map of one computed point (owner 2026-10-26).
  *
- * The same viewer the Simulation / Thermal / Mechanical tabs draw through (`common/FieldViewer`, one camera, one banded
+ * The same viewer the Simulation / Thermal / Mechanical tabs draw through (`FieldMapViewer`, one camera, one banded
  * shader, one colour bar, one part tree) and the same adapters (`emOutputs`, `thermalOutputs`, `mechOutputs`), fed with the
  * map the server STORED for the duty instead of a fresh solve.  There is no settings panel and no run button here:
  * a view menu (|B| / loss / demag / temperature / stress ...), the maps, and one line with the simulated parameters
@@ -10,7 +10,7 @@
 import React, { useMemo, useState } from 'react';
 import { Box, Button, Tooltip } from '@mui/material';
 import { useTranslation } from 'react-i18next';
-import FieldViewer from '../common/FieldViewer';
+import { FieldMapViewer as FieldViewer } from '../../modules/viewer3d';
 import { outputStub } from '../common/fieldOutput';
 import type { FieldOutput } from '../common/fieldOutput';
 import { EM_MENU, classOf, emOutputs } from '../simulation/fieldView';

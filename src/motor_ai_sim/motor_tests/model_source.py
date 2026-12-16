@@ -23,8 +23,16 @@ log = logging.getLogger(__name__)
 
 _NOLOAD_NAME = re.compile(r"no[\s_-]?load|open[\s_-]?circuit|free[\s_-]?run|idle|emf", re.I)
 _STATOR_ONLY_NAME = re.compile(r"stator[\s_-]?only|no[\s_-]?rotor|without[\s_-]?rotor|rotor[\s_-]?out", re.I)
-#: A duty below this terminal current is a no-load point.
-NOLOAD_MAX_A = 0.5
+#: The terminal current a no-load point is STORED with (the duty API refuses 0 A; ``comparison.NOLOAD_CURRENT_A`` writes it).
+NOLOAD_STORED_A = 0.1
+
+
+def is_noload_duty(name: str, current: Optional[float]) -> bool:
+    """A no-load point: stored at zero current or at exactly the no-load placeholder current, or NAMED as one (no-load, open circuit,
+    free run, idle, EMF).  Never a current threshold (2026-12-15: a low-power generator duty at 0.3 A was read as no-load)."""
+    if current is not None and (current <= 0.0 or abs(current - NOLOAD_STORED_A) < 1e-6):
+        return True
+    return bool(_NOLOAD_NAME.search(name or ""))
 
 
 def _summary_numbers(duty: Dict[str, Any], stored: Dict[str, Any]) -> Tuple[Dict[str, Any], str]:
@@ -33,7 +41,10 @@ def _summary_numbers(duty: Dict[str, Any], stored: Dict[str, Any]) -> Tuple[Dict
         return s, "saved"
     run = (stored or {}).get("em_run")
     if isinstance(run, dict) and isinstance(run.get("numbers"), dict) and run["numbers"]:
-        return {**run["numbers"], **(run.get("text") or {})}, "em_run"
+        # with the shaft context it was filed with; a marked row without it reads as nothing stored (re-solve)
+        from motor_ai_sim.shaft_convention import summary_from_compact
+        cs = summary_from_compact(run)
+        return (cs, "em_run") if cs else ({}, "")
     return {}, ""
 
 
@@ -204,17 +215,35 @@ def from_docs(die_doc: Dict[str, Any], cfg_doc: Dict[str, Any], stored_by_duty: 
         # the temperature the run was SOLVED at: its own stamp (magnet_temp_used_c, what no-load points store), else the
         # older spellings, else the card's quoted temperature (2026-11-04: reading only magnet_temp_c took the card's
         # 150 C for a point solved at 50 C and put the model EMF ~13 % high)
+        # Then the duty's own SAVED SETTINGS (``sim.magnetTempC`` in the mesh block the numbers were solved on).  The
+        # card's quoted temperature is a label, not a statement of what was solved (owner 2026-11-18, model-vs-bench
+        # investigation): a point with neither stays "unknown" and is not compared with a bench row.
         _mt = summary_magnet_temp_c(s)
-        mag_t = _mt if _mt is not None else mag.get("temp_c")
+        if _mt is None:
+            _mt = num((d.get("mesh") or {}).get("sim.magnetTempC")) if isinstance(d.get("mesh"), dict) else None
+        mag_t = _mt
         if magnet is None and card:
             magnet = mag
         temps = _temps(stored)
-        eff = num(s.get("efficiency_shaft")) or num(s.get("efficiency"))
+        # a marked duty's zero shaft efficiency (a driven shaft) is a value, not a missing one
+        if s.get("shaft_convention") == "fe_on_shaft_k3d_v1":
+            eff = num(s.get("efficiency_shaft"))
+            if eff is None and s.get("P_mech_extra_W") is None:
+                eff = num(s.get("efficiency"))
+        else:
+            eff = num(s.get("efficiency_shaft")) or num(s.get("efficiency"))
         # DC link in, shaft out: the controller record's wall-to-shaft efficiency (inverter x motor), when stored
         ctrl = (stored or {}).get("controller")
         eff_sys = num(((ctrl or {}).get("efficiency") or {}).get("wall_to_shaft")) if isinstance(ctrl, dict) else None
         p_shaft = num(s.get("P_shaft_net_W"))
-        torque = (p_shaft / (rpm * 3.141592653589793 / 30.0)) if (p_shaft is not None and rpm) else num(s.get("T_em_avg_Nm"))
+        # a duty on the shaft-side convention (shaft_convention) stores shaft numbers that already carry the 3-D factor:
+        # its torque without a bearing model is the stored shaft torque, never the 2-D field torque
+        shaft_conv = 1 if s.get("shaft_convention") == "fe_on_shaft_k3d_v1" else 0
+        t_plain = num(s.get("T_shaft_Nm")) if (shaft_conv and num(s.get("T_shaft_Nm")) is not None) else num(s.get("T_em_avg_Nm"))
+        torque = (p_shaft / (rpm * 3.141592653589793 / 30.0)) if (p_shaft is not None and rpm) else t_plain
+        if shaft_conv:
+            from motor_ai_sim.shaft_convention import coupling_torque
+            torque = coupling_torque({**s, "rpm": rpm})
         # what the corrected efficiency is formed from (the stored rotor power and losses; nothing recomputed here)
         inv = num(((ctrl or {}).get("efficiency") or {}).get("inverter")) if isinstance(ctrl, dict) else None
         op_mode = str(s.get("op_mode") or d.get("mode") or "motor").lower()
@@ -223,7 +252,11 @@ def from_docs(die_doc: Dict[str, Any], cfg_doc: Dict[str, Any], stored_by_duty: 
                       "op_mode": "generator" if op_mode.startswith("gen") else "motor"}
         row = {"name": name, "mode": str(d.get("mode") or "motor"), "rpm": rpm, "current": cur, "source": src,
                "eff_inputs": eff_inputs, "eta_inverter_pct": None if inv is None else 100.0 * inv,
-               "connection": conn, "torque_nm": torque, "torque_kind": "shaft" if p_shaft is not None else "em",
+               "connection": conn, "torque_nm": torque,
+               "torque_kind": "shaft" if (p_shaft is not None or shaft_conv) else "em",
+               "shaft_conv": shaft_conv,
+               # the factor the run itself applied (a marked duty only): the comparison quotes it, never today's passport
+               **({"shaft_k3d": num(s.get("shaft_k3d"))} if shaft_conv else {}),
                "eff_pct": None if eff is None else 100.0 * eff,
                "eff_system_pct": None if eff_sys is None else 100.0 * eff_sys, "winding_c": temps["winding_c"],
                "magnet_c": temps["magnet_c"], "temps_source": temps["source"], "magnet_temp_c": mag_t,
@@ -248,7 +281,9 @@ def from_docs(die_doc: Dict[str, Any], cfg_doc: Dict[str, Any], stored_by_duty: 
                 l_stator = l_stator or cand
             elif l_ref is None or (cur is not None and (l_ref.get("current") is None or cur < l_ref["current"])):
                 l_ref = cand
-        is_noload = (cur is not None and cur <= NOLOAD_MAX_A) or bool(_NOLOAD_NAME.search(name))
+        # the duty's own setting decides (the solved I_phase_rms of the placeholder 0.1 A may differ in the last digits)
+        set_cur = num(d.get("current_arms"))
+        is_noload = is_noload_duty(name, set_cur if set_cur is not None else cur)
         vpk = num(s.get("V_line_peak_V"))
         if is_noload and rpm and vpk:
             terms = s.get("P_core_terms") if isinstance(s.get("P_core_terms"), dict) else {}

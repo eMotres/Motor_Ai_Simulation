@@ -567,11 +567,17 @@ def test_variables_route_flags_the_die_defining_ones():
 
 # ── names of new dies: "<family base> <user suffix> <n>" (owner 2026-10-26) ──
 
-def test_save_as_new_die_without_a_name_uses_the_naming_rule(dies, live):
+def test_save_as_new_die_without_a_name_makes_nothing(dies, live):
+    """Owner 2026-12-08: an Apply that sent no name re-created an archived "<die> vadim" copy.  The suggested name is for the
+    dialog (GET /die_name); the save itself needs the name the user confirmed."""
     live(8)
     _ctx_file().write_text(json.dumps(OWNER_RECORD), encoding="utf-8")
-    out = fam.save_as_new_die(fam.SaveAsNewDie(), _w={})
-    assert out["die"] == "CIANO14 50 vadim"
+    before = set(fam.die_names())
+    with pytest.raises(HTTPException) as e:
+        fam.save_as_new_die(fam.SaveAsNewDie(), _w={})
+    assert e.value.status_code == 422 and e.value.detail["code"] == "new_die_requires_name"
+    assert set(fam.die_names()) == before
+    assert fam._default_die_name("CIANO14 50") == "CIANO14 50 vadim"                              # the dialog still proposes it
 
 
 def test_create_die_without_a_name_numbers_the_variants(dies, live):

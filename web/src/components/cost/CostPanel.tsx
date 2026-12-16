@@ -94,7 +94,7 @@ const CostPanel: React.FC = () => {
                 <TextField type="number" size="small" value={prices[f.key]}
                   onChange={(e) => setPrices(p => ({ ...p, [f.key]: parseFloat(e.target.value) || 0 }))}
                   InputProps={{ endAdornment: <span style={{ fontSize: 10, color: 'var(--text-3)' }}>$/kg</span> }}
-                  sx={{ width: 116, '& input': { fontSize: 12, py: 0.5 } }} />
+                  sx={{ width: 116 }} />
               </Box>
             ))}
             <Divider sx={{ borderColor: 'var(--panel)', my: 0.5 }} />
@@ -104,7 +104,7 @@ const CostPanel: React.FC = () => {
               <TextField type="number" size="small" value={labor}
                 onChange={(e) => setLabor(parseFloat(e.target.value) || 0)}
                 InputProps={{ endAdornment: <span style={{ fontSize: 10, color: 'var(--text-3)' }}>$</span> }}
-                sx={{ width: 116, '& input': { fontSize: 12, py: 0.5 } }} />
+                sx={{ width: 116 }} />
             </Box>
           </Box>
           <Button size="small" onClick={() => { setPrices(DEFAULT_PRICES); setLabor(25); }}

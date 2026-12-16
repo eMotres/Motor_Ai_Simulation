@@ -262,6 +262,10 @@ def test_coupled_run_reads_the_record_of_the_motor_it_solves(world, monkeypatch)
     monkeypatch.setattr(coupled, "_preflight", lambda *a, **k: None)
     monkeypatch.setattr(ts, "cooling_issue", lambda s: None)
     monkeypatch.setattr(ts, "cooling_fields", spy)
+    # this test is about WHICH RECORD the cooling is read from; that a named motor must also be the loaded one has its own tests
+    # (tests/test_refuse_wrong_target.py), so the target rule is stepped over here
+    from motor_ai_sim.routes import family as _fam
+    monkeypatch.setattr(_fam, "require_live_target", lambda *a, **k: None)
     with pytest.raises(Stop):
         coupled._run({"die": "CIANO10 200 opt", "config": "L155 motor"}, None)
     assert seen["settings"]["coolMode"] == "liquid"

@@ -14,7 +14,15 @@ robot       NO propeller selection, prop-wash cooling or propeller S1; cooling i
             propeller S1 data is hidden, never deleted.
 aviation    liquid-cooled; no propeller, no robotics block
 marine      liquid-cooled; no propeller, no robotics block
+traction    (owner 2026-12-01) as aviation: liquid-cooled; no propeller, no robotics block
+generator   (owner 2026-12-01) no propeller, no robotics block and no cooling mode of its own
+            (the generator duties work as before)
+industrial  (owner 2026-12-01) as robot: NO propeller selection, prop-wash cooling or propeller S1;
+            the "robotics" cooling mode (still air, radiation, mount, end faces)
 =========== =====================================================================
+
+Displayed names (the stored keys never change): propeller = "Drone", robot = "Robotics".  ``drone`` and ``robotics`` are accepted as INPUT
+aliases and stored as ``propeller`` / ``robot`` (``ALIASES``).
 
 A configuration WITHOUT the field behaves exactly as before and is flagged "application not
 set" in Admin.  An unknown or malformed value is an error, never silently dropped.
@@ -23,7 +31,13 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Tuple
 
-APPLICATIONS: Tuple[str, ...] = ("propeller", "robot", "aviation", "marine")
+APPLICATIONS: Tuple[str, ...] = ("propeller", "robot", "aviation", "marine", "traction", "generator", "industrial")
+#: The owner's names for two existing classes (2026-12-01): accepted as input, stored under the existing key.
+ALIASES = {"drone": "propeller", "robotics": "robot"}
+#: The applications whose Configure behaviour is the robotics cooling mode (still air, no propeller).
+ROBOTICS_APPS: Tuple[str, ...] = ("robot", "industrial")
+#: The applications whose Thermal cooling mode is liquid.
+LIQUID_APPS: Tuple[str, ...] = ("aviation", "marine", "traction")
 
 PROPELLER_AIR = "propeller_air"
 ROBOTICS = "robotics"
@@ -49,10 +63,12 @@ def validate_applications(value: Any) -> List[str]:
             "applications is empty; list at least one of " + ", ".join(APPLICATIONS)
             + " or remove the field")
     out: List[str] = []
-    for v in value:
+    for raw in value:
+        v = ALIASES.get(raw, raw) if isinstance(raw, str) else raw
         if not isinstance(v, str) or v not in APPLICATIONS:
             raise ApplicationsError(
-                f"unknown application {v!r}; allowed: " + ", ".join(APPLICATIONS))
+                f"unknown application {raw!r}; allowed: " + ", ".join(APPLICATIONS)
+                + " (drone = propeller, robotics = robot)")
         if v in out:
             raise ApplicationsError(f"application {v!r} is listed twice")
         out.append(v)
@@ -168,7 +184,7 @@ def restrict_cooling(cooling: Dict[str, Any], applications: Optional[List[str]]
     """Apply the application to a ``cooling_options()`` answer (returns a new dict).
 
     A configuration that is not a propeller application loses the propeller from its cooling
-    and its propeller list.  A robot keeps (or gets) the robotics mode; aviation and marine
+    and its propeller list.  A robot (or an industrial motor) keeps (or gets) the robotics mode; aviation, marine, traction and generator
     fall back to the unrestricted state they have for a die with no cooling entry.  Nothing
     is deleted from the registry file: removing the application's restriction restores it."""
     out = dict(cooling)
@@ -180,7 +196,7 @@ def restrict_cooling(cooling: Dict[str, Any], applications: Optional[List[str]]
     had_propeller = isinstance(opts, list) and PROPELLER_AIR in opts
     if isinstance(opts, list):
         kept = [o for o in opts if o != PROPELLER_AIR]
-        if "robot" in (applications or []) and ROBOTICS not in kept:
+        if any(a in ROBOTICS_APPS for a in (applications or [])) and ROBOTICS not in kept:
             kept.append(ROBOTICS)
         out["cooling_options"] = kept or None
         out["restricted"] = bool(kept)

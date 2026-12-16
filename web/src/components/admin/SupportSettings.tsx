@@ -90,7 +90,7 @@ const SupportSettings: React.FC<{ cfg: SupportCfg; onSaved: () => void }> = ({ c
         {/* Step 1 — company */}
         <Typography sx={STEP}>1 · Company</Typography>
         <Select value={provider} onChange={(e) => choose(e.target.value as Provider)} size="small" fullWidth
-          sx={{ mb: 2, fontSize: 13, bgcolor: 'var(--panel-2)' }}>
+          sx={{ mb: 2, bgcolor: 'var(--panel-2)' }}>
           <MenuItem value="gemini" sx={{ fontSize: 13 }}>Google Gemini</MenuItem>
           <MenuItem value="anthropic" sx={{ fontSize: 13 }}>Anthropic Claude</MenuItem>
         </Select>
@@ -98,7 +98,7 @@ const SupportSettings: React.FC<{ cfg: SupportCfg; onSaved: () => void }> = ({ c
         {/* Step 2 — model */}
         <Typography sx={STEP}>2 · Model</Typography>
         <Select value={opts.includes(model) ? model : ''} onChange={(e) => setModel(e.target.value)} size="small" fullWidth
-          displayEmpty sx={{ mb: 2, fontSize: 13, bgcolor: 'var(--panel-2)' }}
+          displayEmpty sx={{ mb: 2, bgcolor: 'var(--panel-2)' }}
           MenuProps={{ PaperProps: { sx: { maxHeight: 340, bgcolor: 'var(--panel-2)' } } }}>
           {opts.length === 0 && <MenuItem value="" disabled sx={{ fontSize: 13 }}>loading…</MenuItem>}
           {opts.map((m) => <MenuItem key={m} value={m} sx={{ fontSize: 13 }}>{m}</MenuItem>)}
@@ -110,8 +110,7 @@ const SupportSettings: React.FC<{ cfg: SupportCfg; onSaved: () => void }> = ({ c
           {info.configured ? `current: ${info.hint} (${info.keySource}) — leave blank to keep` : 'no key set yet'}
         </Typography>
         <TextField value={apiKey} onChange={(e) => setApiKey(e.target.value)} size="small" fullWidth type="password"
-          placeholder={info.configured ? '•••••••• (unchanged)' : 'paste your API key…'} autoComplete="off"
-          inputProps={{ style: { fontSize: 13 } }} />
+          placeholder={info.configured ? '•••••••• (unchanged)' : 'paste your API key…'} autoComplete="off" />
       </Box>
 
       {/* Step 4 — assistant knowledge (system prompt), full width */}
@@ -120,7 +119,7 @@ const SupportSettings: React.FC<{ cfg: SupportCfg; onSaved: () => void }> = ({ c
         <HelpTip title="This is what the assistant knows about the app. Edit it to fix wrong answers — it applies immediately on Save. Clear the box and Save to reset to the built-in default." />
       </Box>
       <TextField value={prompt} onChange={(e) => setPrompt(e.target.value)} size="small" fullWidth multiline minRows={8} maxRows={22}
-        inputProps={{ style: { fontSize: 12, fontFamily: 'ui-monospace, SFMono-Regular, monospace', lineHeight: 1.5 } }}
+        inputProps={{ style: { fontFamily: 'ui-monospace, SFMono-Regular, monospace' }}}
         sx={{ '& .MuiInputBase-root': { bgcolor: 'var(--panel-2)' } }} />
 
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, mt: 2 }}>

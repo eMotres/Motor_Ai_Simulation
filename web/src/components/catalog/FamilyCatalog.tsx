@@ -46,6 +46,8 @@ import {
 import { fetchDieThumbs, fetchFamilyTree, peekFamilyTree, SIGN_IN_NOTE } from '../../lib/familyTree';
 import { pageVisible } from '../../lib/pageVisible';
 import { useTranslation } from 'react-i18next';
+import ArchivedConfigs from './ArchivedConfigs';
+import { configArchiveApi, type ArchivedConfig } from '../../lib/configArchiveApi';
 import { nsT } from '../../i18n/nsT';
 import { coggingDigits, coggingTipText, coggingValue, type CoggingView } from '../../lib/coggingTile';
 import { useAuth } from '../../contexts/AuthContext';
@@ -58,6 +60,7 @@ import ApplicationEditor from '../admin/ApplicationEditor';
 import { cleanApplications, diesOfDiameter, filterDiesByApplication, type ApplicationFilter } from '../../lib/applications';
 import { getFamilyLoad, subscribeFamilyLoad } from '../../lib/familyLoad';
 import { useLastMotorState } from '../../lib/lastMotor';
+import { announceContextNotices, followRenamedContexts } from '../../lib/contextFollow';
 import { isConfigHighlighted, isConfigRecommended, isDieHighlighted } from '../../modules/development/projectFocus';
 import { useProjectHighlightStore } from '../../stores/projectHighlightStore';
 import type { DutyClassInfo } from '../../lib/dutyClass';
@@ -101,7 +104,7 @@ function subscribeFamilyCatalogRefresh(refresh: () => void): () => void {
 }
 
 interface DutyResult {
-  efficiency_pct?: number; ripple_pct?: number; v_ll_peak_v?: number;
+  efficiency_pct?: number; ripple_pct?: number; v_ll_peak_v?: number; end3d_k?: number;
   loss_w?: number; loss_mech_w?: number; loss_mech_derived?: boolean;
   mass_kg?: number; mass_active_kg?: number; mass_partial?: boolean; mass_partial_reason?: string; recorded_at?: string;
   p_core_w?: number; p_stranded_w?: number; p_solid_w?: number;
@@ -346,6 +349,7 @@ const FamilyCatalog: React.FC<{
     try {
       const t = await fetchFamilyTree({ fresh });
       setDies((t.dies as Die[]) || []);
+      void followRenamedContexts((t.dies as Die[]) || []).then(announceContextNotices);
       void fetchDieThumbs().then(setThumbs);
       // The server's can_write = "may write a copy into MY workspace" (true for every
       // registered account); the UI's = may write the SHARED config (admin / local dev).
@@ -737,6 +741,18 @@ const FamilyCatalog: React.FC<{
     onSubmit: (name) => mutate(`'${name}' saved to your motors`,
       () => post('/api/my_motors/duplicate', { die, config: cfg, name })),
   });
+  // "Archive" one configuration (owner 2026-11-22: one motor per project, the rest are archived; never deleted) - admins.
+  // The server refuses one a project links or that has a production, and says so.
+  const archiveCfg = (die: string, cfg: string) => setAskText({
+    title: tx('configArchive.title', { die, config: cfg }),
+    label: tx('configArchive.reason'), initial: '',
+    hint: tx('configArchive.hint'),
+    okLabel: tx('configArchive.confirm'),
+    onSubmit: (reason) => { if (!reason.trim()) { setMsg(`✗ ${tx('configArchive.reasonRequired')}`); return; }
+      void mutate(tx('configArchive.done', { die, config: cfg }), () => post(configArchiveApi.archivePath(die, cfg), { reason: reason.trim() })); },
+  });
+  const restoreCfg = (c: ArchivedConfig) => mutate(tx('configArchive.restored', { die: c.die, config: c.config }),
+    () => post(configArchiveApi.restorePath(c.die, c.config), {}));
   const deleteCfg = (die: string, cfg: string) => setAskConfirm({
     title: `Delete configuration '${die} / ${cfg}'?`,
     body: 'All its duties and recorded results go with it. This cannot be undone.',
@@ -806,8 +822,8 @@ const FamilyCatalog: React.FC<{
   //    lib/dutyApply.applyDutyEverywhere since 2026-09-20, shared with the
   //    header strip's "discard live changes and reload ▶" offer on a released
   //    context, so both entry points run the very same apply.
-  const applyDuty = async (die: string, cfg: string, duty: string) => {
-    const label = `${cfg} / ${duty}`;
+  const applyDuty = async (die: string, cfg: string, duty: string | null) => {
+    const label = duty ? `${cfg} / ${duty}` : cfg;
     setBusy(label); setMsg(null);
     // The view opens AT ONCE (owner 2026-10-13: the load takes seconds, the click must not
     // wait for it): the owner lands on the Geometry tab, a standard account (Motors +
@@ -887,7 +903,8 @@ const FamilyCatalog: React.FC<{
     };
   };
   const byDieActions: ByDieActions = {
-    load: (die, cfg) => { const r = ratedOf(die, cfg); if (r?.duty) void applyDuty(die, cfg, r.duty); },
+    // a motor with no stored duty still loads (its geometry, winding and materials), with no operating point
+    load: (die, cfg) => { if (ratedOf(die, cfg)) void applyDuty(die, cfg, ratedOf(die, cfg)?.duty ?? null); },
     renameDie, toggleDieLock: (n) => { const d = dieOf(n); if (d) toggleDieLock(d); },
     dieHistory: (n) => setHistOf({ die: n, config: null }), duplicateDie: (n) => void duplicateDie(n),
     addConfig: createCfg, deleteDie: (n) => { const d = dieOf(n); if (d) deleteDie(d); },
@@ -896,6 +913,7 @@ const FamilyCatalog: React.FC<{
     cfgHistory: (d, c) => setHistOf({ die: d, config: c }), duplicateCfg, moveCfg,
     datasheet: (d, c) => void runExport('datasheet', d, c), report: (d, c, pdf) => void runExport('report', d, c, pdf),
     toMyMotors: duplicateToMySpace, battery: (d, c) => { const x = cfgOf(d, c); if (x) editBattery(d, x); }, deleteCfg,
+    archiveCfg, archivable: (d) => dieOf(d)?.layer === 'shared',
   };
 
   const body = (
@@ -920,7 +938,7 @@ const FamilyCatalog: React.FC<{
 
       {/* THE Motors catalog for every role (owner 2026-11-17: "the catalog view must be the same for everybody"); the
           admin sees more in it, gated in the routes (designations, Overview, jobs).  The old list is gone. */}
-      <CatalogByDie dies={shown as never} thumbs={(d) => thumbOf(d as never, thumbs)} rated={ratedOf}
+      <CatalogByDie dies={shown as never} allDies={dies as never} thumbs={(d) => thumbOf(d as never, thumbs)} rated={ratedOf}
         active={active ? { die: active.die, config: active.config } : null} isAdmin={isAdmin} canWrite={canWrite}
         standardUser={standardUser} busy={!!busy || loadRunning} actions={byDieActions}
         dieExtras={(n) => { const d = dieOf(n); return d ? (
@@ -931,6 +949,7 @@ const FamilyCatalog: React.FC<{
         cells={rowCells}
         highlighted={(d, c) => isConfigHighlighted(projectIndex, d, c)}
         nameTip={(n, cn) => { const d = dieOf(n); return d ? configCardTip(d, cn).trim() : ''; }} />
+      {isAdmin && <ArchivedConfigs busy={!!busy} onRestore={(c) => void restoreCfg(c)} onOpen={(c) => { if (c.duty) void applyDuty(c.die, c.config, c.duty); }} />}
     </>
   );
 

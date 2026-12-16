@@ -545,7 +545,9 @@ def _build_calculator(wb, *, pp: Dict[str, Any], geo: Dict[str, Any],
     ldq = pp.get("ldq0") or {}
     cur = pp.get("current") or {}
     lg = pp.get("loss_grid") or {}
-    kvL = (pp.get("end3d") or {}).get("k_flux_vs_L") or {}
+    # a multi-row k(L) table written before the 2026-11-24 fix is refused (stale): the scalar k_flux is used
+    from motor_ai_sim.end3d_factors import STALE_KL_FLAG, k_flux_table
+    kvL, kvL_stale = k_flux_table(pp.get("end3d"))
     T_ref = float(_g(duties[0], "summary.coil_temp_C") or 120) if duties else 120.0
 
     ws.cell(row=1, column=1, value="Recalculate this motor").font = \
@@ -808,7 +810,8 @@ def _build_calculator(wb, *, pp: Dict[str, Any], geo: Dict[str, Any],
              "3-D switch in the inputs is off", None, "0.0000")
     else:
         k1 = float((pp.get("end3d") or {}).get("k_flux") or 1.0)
-        line(R_K3, "3-D factor k(L)", k1, "", "single measured point", None, "0.0000")
+        line(R_K3, "3-D factor k(L)", k1, "", (STALE_KL_FLAG if kvL_stale else "single measured point"),
+             None, "0.0000")
         line(R_FE, "Flux factor applied", f"=IF({B(R_K3ON)}=1,{B(R_K3)},1)", "",
              "", None, "0.0000")
 
@@ -953,6 +956,10 @@ def _build_calculator(wb, *, pp: Dict[str, Any], geo: Dict[str, Any],
         pts = sorted((float(a), float(b)) for a, b in kvL.items())
         hrow(ROW_KL, "stack length, mm", [p[0] for p in pts], 2, bold=True)
         hrow(ROW_KK, "k_flux", [p[1] for p in pts], 4)
+    elif kvL_stale:
+        ws.cell(row=ROW_KL - 1, column=1, value="3-D end effect vs stack length")\
+            .font = Font(bold=True, size=10)
+        ws.cell(row=ROW_KL, column=1, value=STALE_KL_FLAG)
 
     ws.cell(row=ROW_KK + 2, column=1, value=(
         "Validity: this is a first-order rescaling around the measured point. "
@@ -990,6 +997,9 @@ def build_datasheet(*, die: str, cfg: str, die_doc: Dict[str, Any],
     from openpyxl.utils import get_column_letter
 
     geo = dict(die_doc.get("geometry") or {})
+    # the line peak every voltage row shows: 3-D corrected exactly once (voltage_3d, 2026-12-15)
+    from motor_ai_sim import voltage_3d as _V3
+    _k_now = _V3.config_k_flux(die_doc, cfg_doc)
     geo.update(cfg_doc.get("geometry_overrides") or {})
     wind = cfg_doc.get("winding") or {}
     mats = cfg_doc.get("materials") or {}
@@ -1258,7 +1268,13 @@ def build_datasheet(*, die: str, cfg: str, die_doc: Dict[str, Any],
         if v is not None:
             return float(v)
         w = _g(d, "summary.P_mech_W")
-        return abs(float(w)) / 1000.0 if w is not None else None
+        if w is None:
+            return None
+        # shaft-side convention: a motor at no load keeps its negative shaft power (the shaft SUPPLIES the core loss);
+        # generators are quoted positive in both conventions (motor_ai_sim.shaft_convention)
+        if _g(d, "summary.shaft_convention") == "fe_on_shaft_k3d_v1":
+            return float(w) / 1000.0
+        return abs(float(w)) / 1000.0
 
     P_kw = [_pkw(d) for d in duties]
     T_nm = [_g(d, "torque_nm", "summary.T_em_avg_Nm") for d in duties]
@@ -1273,6 +1289,14 @@ def build_datasheet(*, die: str, cfg: str, die_doc: Dict[str, Any],
     mass_full_for_km = float(_mi["full_kg"]) if (not _partial and _mi.get("full_kg")) else None
 
     row("Power (kW)", P_kw, "shaft power at this point", 2, bold=True)
+    # WHICH SHAFT-POWER CONVENTION EACH COLUMN IS ON (owner 2026-11-25, motor_ai_sim.shaft_convention): a duty solved
+    # before it keeps its numbers, so its power and efficiency put every loss on the electrical side
+    _conv = [_g(d, "summary.shaft_convention") == "fe_on_shaft_k3d_v1" for d in duties]
+    if any(_conv):
+        row("Shaft-power basis", ["core loss on the shaft" if c else "earlier run: all losses electrical"
+                                  for c in _conv],
+            "on the current basis the core and rotor losses are shaft loads and the 3-D factor applies to the "
+            "converted power only; an earlier run is not comparable with it", 0)
     row("Torque (N·m)", T_nm,
         "average electromagnetic torque over one electrical period", 2, bold=True)
     row("Speed (rpm)", [_g(d, "rpm") for d in duties], "", 0, bold=True)
@@ -1339,9 +1363,12 @@ def build_datasheet(*, die: str, cfg: str, die_doc: Dict[str, Any],
             [((_ctrl(d).get("dc_link") or {}).get("i_cap_rms_A")) for d in duties],
             "what the link capacitor carries — computed from the modulator's "
             "switching functions, ideal devices", 0)
+    _vpk = [_V3.peak(d, _k_now) for d in duties]
+    _v2d = any(p["basis"] == _V3.BASIS_2D for p in _vpk)
     row("Minimum bus voltage (V)",
-        [_g(d, "result.v_ll_peak_v", "summary.V_line_peak_V") for d in duties],
-        "line-to-line peak of the solved waveform — the DC bus must stay above it", 1)
+        [p["v"] for p in _vpk],
+        "line-to-line peak of the solved waveform, with the 3-D end-effect correction — the DC bus must stay above it"
+        + (" (a duty without a 3-D factor shows its 2-D value)" if _v2d else ""), 1)
     # TWO IN-PHASE SETS (winding.phases 6, owner 2026-10-29): each set's
     # controller switches HALF the stored current; the stored value is both
     # sets together.  Said in the label, and the per-set rows come first —
@@ -1746,11 +1773,13 @@ def build_datasheet(*, die: str, cfg: str, die_doc: Dict[str, Any],
         ("windings between the lines: V_line = V_winding, I_line = √3·I_winding"
          if _delta else
          "isolated neutral: V_line = √3·V_phase, I_line = I_phase"))
-    kv = next((_g(d, "result.kv_rpm_per_v", "summary.KV_noload_rpm_per_V_line")
-               for d in duties
-               if _g(d, "result.kv_rpm_per_v", "summary.KV_noload_rpm_per_V_line")), None)
+    # the 3-D corrected KV, corrected once (voltage_3d.kv: a stamped result as stored, a 2-D one / k)
+    _kvp = next((p for p in (_V3.kv(d, _k_now) for d in duties) if p["v"]), {"v": None, "basis": None})
+    kv = _kvp["v"]
     one("Motor constant KV (rpm/V)", kv,
-        "no-load: rpm per volt of line-peak back-EMF (the fundamental)", 1)
+        "no-load: rpm per volt of line-peak back-EMF (the fundamental)"
+        + ("; with the 3-D end-effect correction" if _kvp["basis"] == _V3.BASIS_3D
+           else "; 2-D, no 3-D end-effect correction is known" if _kvp["basis"] == _V3.BASIS_2D else ""), 1)
     from motor_ai_sim import kv_kt as _KK
     _kt_noload = _KK.kt_per_line_amp(float(kv)) if kv else None
     one("Torque constant Kt (N·m/A rms)", _kt_noload,
@@ -1961,15 +1990,14 @@ def build_datasheet(*, die: str, cfg: str, die_doc: Dict[str, Any],
         # the number that decides whether a duty is actually reachable
         vmin = batt.get("v_min")
         if vmin:
-            marg = [((float(vmin) - float(v)) if (v := _g(d, "result.v_ll_peak_v",
-                                                          "summary.V_line_peak_V")) else None)
+            marg = [((float(vmin) - float(v)) if (v := _V3.line_peak(d, _k_now)) else None)
                     for d in duties]
             row("Margin at empty pack (V)", marg,
                 "empty-pack voltage minus the duty's bus voltage — negative means "
                 "that duty drops out before the battery is empty", 1)
             row("Bus voltage used (%)",
                 [((100.0 * float(v) / float(vmin))
-                  if (v := _g(d, "result.v_ll_peak_v", "summary.V_line_peak_V")) else None)
+                  if (v := _V3.line_peak(d, _k_now)) else None)
                  for d in duties],
                 "share of the empty-pack voltage the duty needs; above 100 % the "
                 "point is not reachable at the end of the discharge", 1)
@@ -2018,9 +2046,12 @@ def build_datasheet(*, die: str, cfg: str, die_doc: Dict[str, Any],
                 _rows.append(_cha(_ppass, batt, float(_I or 0.0),
                                   float(_r or 0.0), pwm=_pwm_on)
                              if _I and _r else None)
+            from motor_ai_sim.end3d_factors import STALE_KL_FLAG as _stale_kl
+            _kl_note = ((" " + _stale_kl + ".")
+                        if any(c and c.get("k_end_stale") for c in _rows) else "")
             row("Charge power (kW)",
                 [(c["P_charge_W"] / 1000.0 if c else None) for c in _rows],
-                "shaft power minus every loss the card reports; " + _dnote, 2)
+                "shaft power minus every loss the card reports; " + _dnote + _kl_note, 2)
             row("Charge current (A)",
                 [(c["I_charge_A"] if c else None) for c in _rows],
                 "P_charge / V_bus", 1)
@@ -2196,12 +2227,22 @@ def build_datasheet(*, die: str, cfg: str, die_doc: Dict[str, Any],
                     Font(size=9, color=_NOTE, italic=True)
                 rc += 3
 
-        e3d = (pp.get("end3d") or {}).get("k_flux_vs_L") or {}
+        from motor_ai_sim.end3d_factors import STALE_KL_FLAG, k_flux_table
+        e3d, e3d_stale = k_flux_table(pp.get("end3d"))
+        if e3d_stale and not e3d:
+            wsc.cell(row=rc, column=1, value="3-D end effect vs stack length").font = \
+                Font(bold=True)
+            rc += 1
+            wsc.cell(row=rc, column=1, value=STALE_KL_FLAG).border = border
+            rc += 1
         if e3d:
             pts = sorted((float(a), float(b)) for a, b in e3d.items())
             wsc.cell(row=rc, column=1, value="3-D end effect vs stack length").font = \
                 Font(bold=True)
             rc += 1
+            if e3d_stale:
+                wsc.cell(row=rc, column=1, value=STALE_KL_FLAG).border = border
+                rc += 1
             wsc.cell(row=rc, column=1, value="Stack length, mm").border = border
             for i, (L_, _k) in enumerate(pts):
                 cell = wsc.cell(row=rc, column=2 + i, value=L_)
@@ -2245,6 +2286,8 @@ def build_datasheet(*, die: str, cfg: str, die_doc: Dict[str, Any],
     ws2.cell(row=r2, column=1, value="Duty").font = Font(bold=True)
     for i, d in enumerate(duties):
         c = ws2.cell(row=r2, column=2 + i, value=str(d.get("name") or ""))
+        from motor_ai_sim.spreadsheet_text import force_text_cell
+        force_text_cell(c)                      # a duty name is user text on a sheet that also carries real formulas
         c.font = Font(bold=True)
         c.alignment = right
     r2 += 1

@@ -1,0 +1,119 @@
+/** The edit state of a DRAFT order's positions (owner 2026-11-30: «интерфейс для добавления позиций в ордер, и стирания позиций из ордера, пока он еще не выпущен»).
+ *
+ *  One working copy of the order: add / remove / quantity / spares / motors / manufacturer change it, ONE *Save changes* sends them all in one PATCH and a line says
+ *  what will change.  A removed position stays in the table struck through with *Undo* until saved; the last position cannot be removed (delete the draft).  Nothing
+ *  is sent before the save.  Pure functions (no React) so they run under `node --test`. */
+import type { CategoriesData, OrderDetail, OrderLine } from './types';
+import { partsInCategory } from './categoryPick.ts';
+
+export interface EditState {
+  motors: string;
+  /** the chosen manufacturer id, or 'none' */
+  supplier: string;
+  spares: Record<string, string>;
+  totals: Record<string, string>;
+  /** parts of the BOM added to the draft, in the order they were added */
+  added: string[];
+  /** saved positions taken out; they stay in the table struck through until the save (Undo puts them back) */
+  removed: string[];
+}
+
+/** A part of the order's BOM list the picker may offer. */
+export interface Candidate { part_id: string; qty_per_motor: number }
+
+export const supplierOf = (o: OrderDetail): string => o.supplier.id ?? 'none';
+
+export function initEdit(o: OrderDetail): EditState {
+  return {
+    motors: String(o.motors), supplier: supplierOf(o),
+    spares: Object.fromEntries(o.lines.map((l) => [l.part_id, String(l.spares)])),
+    totals: Object.fromEntries(o.lines.map((l) => [l.part_id, String(l.qty)])),
+    added: [], removed: [],
+  };
+}
+
+/** What the order would hold: the saved positions that are not removed, then the added ones. */
+export const visibleIds = (o: OrderDetail, s: EditState): string[] => [...o.lines.map((l) => l.part_id).filter((p) => !s.removed.includes(p)), ...s.added];
+
+/** The BOM parts the picker offers: not already in the order (a removed one comes back by Undo) and not an assembly. */
+export function missingParts(bom: readonly Candidate[], data: CategoriesData | null, o: OrderDetail, s: EditState): Candidate[] {
+  const have = new Set([...o.lines.map((l) => l.part_id), ...s.added]);
+  return bom.filter((r) => !have.has(r.part_id) && !data?.parts[r.part_id]?.assembly);
+}
+
+/** `motors x per motor` (a tooling list is per list, not per motor), plus the spares: what a position would get. */
+export const totalOf = (perMotor: number, motors: number, spares: number, tooling: boolean): number => (tooling ? perMotor : perMotor * motors) + spares;
+
+/** Add parts (by hand or by a category chip); a part already there is skipped; the new position starts with no spares. */
+export function addParts(s: EditState, ids: readonly string[]): EditState {
+  const next = ids.filter((p, i) => !s.added.includes(p) && ids.indexOf(p) === i);
+  if (next.length === 0) return s;
+  return { ...s, added: [...s.added, ...next], spares: { ...s.spares, ...Object.fromEntries(next.map((p) => [p, '0'])) } };
+}
+
+/** A category chip of the picker: every missing part of that category. */
+export const addCategory = (s: EditState, data: CategoriesData | null, missing: readonly Candidate[], categoryId: string): EditState =>
+  addParts(s, partsInCategory(data, missing.map((c) => c.part_id), categoryId));
+
+export type RemoveRefusal = 'last' | null;
+
+/** Remove a position.  An added one just goes; a saved one is struck through (Undo).  The last position is refused: delete the draft instead. */
+export function removePart(o: OrderDetail, s: EditState, pid: string): { state: EditState; refused: RemoveRefusal } {
+  if (visibleIds(o, s).length <= 1) return { state: s, refused: 'last' };
+  if (s.added.includes(pid)) return { state: { ...s, added: s.added.filter((p) => p !== pid) }, refused: null };
+  if (s.removed.includes(pid) || !o.lines.some((l) => l.part_id === pid)) return { state: s, refused: null };
+  return { state: { ...s, removed: [...s.removed, pid] }, refused: null };
+}
+
+export const undoRemove = (s: EditState, pid: string): EditState => ({ ...s, removed: s.removed.filter((p) => p !== pid) });
+
+const num = (v: string | undefined): number => Number(v === undefined || v === '' ? 0 : v);
+
+/** One saved position as the PATCH sends it (spares; a hand-typed total only when it differs from what the computation gives). */
+function savedItem(l: OrderLine, s: EditState): { part_id: string; spares: number; qty?: number } {
+  const typed = Number(s.totals[l.part_id]);
+  const sp = num(s.spares[l.part_id]);
+  const computed = Number(s.motors) * l.qty_per_motor + sp;
+  return { part_id: l.part_id, spares: sp, ...(Number.isFinite(typed) && typed !== computed && (l.qty_edited || typed !== l.qty) ? { qty: typed } : {}) };
+}
+
+export interface Summary { added: number; removed: number; quantities: number; motors: boolean; supplier: boolean; count: number }
+
+/** What the save would change, for the line under the button ("+2 positions, -1, 3 quantities"). */
+export function summarise(o: OrderDetail, s: EditState): Summary {
+  const kept = o.lines.filter((l) => !s.removed.includes(l.part_id));
+  const quantities = kept.filter((l) => {
+    const it = savedItem(l, s);
+    return it.spares !== l.spares || (it.qty !== undefined && it.qty !== l.qty);
+  }).length;
+  const motors = Number(s.motors) !== o.motors;
+  const supplier = s.supplier !== supplierOf(o);
+  const count = s.added.length + s.removed.length + quantities + (motors ? 1 : 0) + (supplier ? 1 : 0);
+  return { added: s.added.length, removed: s.removed.length, quantities, motors, supplier, count };
+}
+
+export const isDirty = (o: OrderDetail, s: EditState): boolean => summarise(o, s).count > 0;
+
+/** Why the save cannot be sent yet, or null. */
+export function saveProblem(o: OrderDetail, s: EditState): 'motors' | 'qty' | 'spares' | 'empty' | null {
+  const m = Number(s.motors);
+  if (!Number.isInteger(m) || m < 1) return 'motors';
+  const ids = visibleIds(o, s);
+  if (ids.length === 0) return 'empty';
+  for (const p of ids) {
+    const sp = s.spares[p] ?? '';
+    if (sp !== '' && (!Number.isInteger(Number(sp)) || Number(sp) < 0)) return 'spares';
+    const t = s.totals[p];
+    if (t !== undefined && t !== '' && (!Number.isInteger(Number(t)) || Number(t) < 1)) return 'qty';
+  }
+  return null;
+}
+
+/** The ONE PATCH body: the motors, the manufacturer (when it changed) and every position of the order as it should be. */
+export function payload(o: OrderDetail, s: EditState): { motors: number; items: Array<{ part_id: string; spares: number; qty?: number }>; supplier_id?: string } {
+  const items = [
+    ...o.lines.filter((l) => !s.removed.includes(l.part_id)).map((l) => savedItem(l, s)),
+    ...s.added.map((p) => ({ part_id: p, spares: num(s.spares[p]) })),
+  ];
+  return { motors: Number(s.motors), items, ...(s.supplier !== supplierOf(o) ? { supplier_id: s.supplier } : {}) };
+}

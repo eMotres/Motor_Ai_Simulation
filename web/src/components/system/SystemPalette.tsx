@@ -85,7 +85,7 @@ export default function SystemPalette({ customCapabilities = [], onSelectCapabil
             ),
           }}
           sx={{
-            '& .MuiInputBase-root': { fontSize: 12, height: 32, bgcolor: '#ffffff' },
+            '& .MuiInputBase-root': { bgcolor: '#ffffff' },
           }}
         />
         <Typography variant="caption" sx={{ color: 'text.secondary', display: 'block', mt: 0.8, fontSize: 10.5 }}>

@@ -25,6 +25,7 @@ import { watchChunkImport } from '../../lib/chunkReload';
 // the field viewer is three.js: fetched when a stored field map is opened, not with the Configure tab
 const StoredFieldViewer = lazy(watchChunkImport(() => import('./StoredFieldViewer')));
 import StoredPointResults from './StoredPointResults';
+import { ReadOnlySimulationView } from '../simulation/ReadOnlySimulationView';
 import StarIcon from '@mui/icons-material/Star';
 import { VariantControls } from '../../modules/development/components/VariantControls';
 import { isRecommended, flagWho } from '../../modules/development/projectFlags';
@@ -60,13 +61,17 @@ interface Props {
   view: MotorView;
   /** the duty the load made current (the mode switch opens on it when it has a stored point) */
   loadedDuty: string | null;
+  /** The view of ONE motor shown on its own, outside the Motors / project flow (the production's Specification tab, owner 2026-12-08):
+   *  no project focus, no project links or steps, and the stored maps come from `fetchField` (a route the page's own gate admits). */
+  standalone?: { fetchField: (die: string, config: string, duty: string, kind: FieldKind) => Promise<StoredField> };
 }
 
-const PointsConfigure: React.FC<Props> = ({ view, loadedDuty }) => {
+const PointsConfigure: React.FC<Props> = ({ view, loadedDuty, standalone }) => {
   const { t } = useTranslation('development');
   useTranslation('controller');                       // lazy-loads the Configure labels the tiles borrow
   const setActiveTab = useUIStore((s) => s.setActiveTab);
-  const focus = useProjectFocusStore((s) => s.focus);
+  const storeFocus = useProjectFocusStore((s) => s.focus);
+  const focus = standalone ? null : storeFocus;
   const { isAdmin, role } = useAuth();
   const staff = isAdmin || role === 'engineer';
   // the project's variants with their staff marks (recommended / report reviewed), keyed like the step variants
@@ -82,7 +87,7 @@ const PointsConfigure: React.FC<Props> = ({ view, loadedDuty }) => {
   const [backAnchor, setBackAnchor] = useState<HTMLElement | null>(null);
   useEffect(() => {
     setLinkedProjects([]);
-    if (focus) return;
+    if (focus || standalone) return;
     let cancelled = false;
     developmentApi.list()
       .then((list) => { if (!cancelled) setLinkedProjects(projectsOfMotor(list, view.die, view.config, (view as { canonical_die?: string }).canonical_die)); })
@@ -164,7 +169,7 @@ const PointsConfigure: React.FC<Props> = ({ view, loadedDuty }) => {
     setField({ key, value: null, error: '' });
     const request = focus && stepIndex >= 0
       ? developmentApi.motorField(focus.id, view.die, view.config, current.duty, activeKind, true)
-      : fetchMotorField(view.die, view.config, current.duty, activeKind);
+      : (standalone?.fetchField ?? fetchMotorField)(view.die, view.config, current.duty, activeKind);
     request
       .then((value) => { if (!cancelled) { cache.current.set(key, value); setField({ key, value, error: '' }); } })
       .catch((e) => { if (!cancelled) setField({ key, value: null, error: isNotComputed(e) ? '' : (e instanceof Error ? e.message : String(e)), missing: isNotComputed(e) }); });
@@ -173,6 +178,11 @@ const PointsConfigure: React.FC<Props> = ({ view, loadedDuty }) => {
 
   const peers = useMemo(() => steps.map((v) => v.points.find((p) => p.duty === duty) ?? null), [steps, duty]);
   const labels = useMemo(() => stepLabels(steps), [steps]);
+  // the shaft-power convention of each step's numbers: two conventions in one steps table mark the earlier rows "†"
+  // (owner 2026-11-25; src/motor_ai_sim/shaft_convention.py)
+  const convOf = (p: any): number => (Number(p?.comparison?.shaft_conv) === 1
+    || p?.panel?.summary?.shaft_convention === 'fe_on_shaft_k3d_v1' ? 1 : 0);
+  const stepsConvMixed = new Set(peers.filter(Boolean).map(convOf)).size > 1;
   // the information panel of the ordinary Configure (ONE component, components/common/ResultsPanel), fed with the point's FINAL stored
   // result: the coupled loop's numbers, temperatures and drive where one exists, else the saved EM run's; a tile the point does not
   // store is not drawn (owner 2026-11-01)
@@ -275,7 +285,11 @@ const PointsConfigure: React.FC<Props> = ({ view, loadedDuty }) => {
           </Box>
         </Box>
 
-        <Box sx={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr)', gap: 1.25 }} data-testid="tiles">
+        {/* a motor of the project in focus shows the ONE standard Simulation output (results table + the field beside it), the same
+            component the project's motor page uses (owner 2026-11-26); the own tiles and map block below serve the other motors */}
+        {focus && duty && <ReadOnlySimulationView key={`${view.die}\u0000${view.config}\u0000${duty}`} embedded withField projectId={focus.id}
+          die={view.die} config={view.config} duty={duty} showAll />}
+        {!focus && <Box sx={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr)', gap: 1.25 }} data-testid="tiles">
           {showTiles && panel && <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.75, minWidth: 0 }} data-testid="em-tiles">
             <ResultsPanel panel={panel} />
             {dcBus !== null && (
@@ -288,11 +302,11 @@ const PointsConfigure: React.FC<Props> = ({ view, loadedDuty }) => {
               </Box>
             )}
           </Box>}
-        </Box>
+        </Box>}
 
         <StoredPointResults duty={current} />
 
-        {kinds.length > 0 && <Box sx={{ ...PANEL, p: 1, display: 'flex', flexDirection: 'column', gap: 0.75 }} data-testid="stored-fields">
+        {!focus && kinds.length > 0 && <Box sx={{ ...PANEL, p: 1, display: 'flex', flexDirection: 'column', gap: 0.75 }} data-testid="stored-fields">
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
             <Typography sx={LABEL}>{t('points.fields.title')}</Typography>
             <ToggleButtonGroup exclusive size="small" value={activeKind} aria-label={t('points.fields.title')}
@@ -330,7 +344,9 @@ const PointsConfigure: React.FC<Props> = ({ view, loadedDuty }) => {
               return (
                 <Box component="tr" key={`${v.die}/${v.config}`} onClick={() => openStep(index)}
                   sx={{ cursor: 'pointer', bgcolor: index === stepIndex ? 'var(--panel-3, rgba(255,255,255,0.06))' : 'transparent', '&:hover': { bgcolor: 'rgba(255,255,255,0.04)' } }}>
-                  <Box component="td" sx={{ ...TD, textAlign: 'left', boxShadow: `inset 3px 0 0 ${motorColor(v)}` }}>{labels[index]}</Box>
+                  <Box component="td" sx={{ ...TD, textAlign: 'left', boxShadow: `inset 3px 0 0 ${motorColor(v)}` }}
+                    title={stepsConvMixed && p && convOf(p) !== 1 ? t('common:shaftConvOld') : undefined}>
+                    {labels[index]}{stepsConvMixed && p && convOf(p) !== 1 ? '†' : ''}</Box>
                   {POINT_TILES.filter((spec) => spec.group !== 'thermal' && (spec.core || peers.some((peer) => tileValue(peer, spec) !== null))).map((spec) => {
                     const value = tileValue(p, spec);
                     return <Box component="td" key={spec.id} sx={TD}>{value === null ? '' : fmt(value, spec.d)}</Box>;

@@ -25,6 +25,8 @@ import { buildAppTheme, loadThemeMode, saveThemeMode, type AppMode } from './the
 import BrandLogo from './components/common/BrandLogo';
 import MotorsCatalog from './components/catalog/MotorsCatalog';
 import ActiveFamilyStrip from './components/common/ActiveFamilyStrip';
+import TakeDialogHost from './components/common/TakeDialogHost';
+import TakeChip from './components/common/TakeChip';
 import LoadGuardDialog from './components/common/LoadGuardDialog';
 import FamilyLoadBanner from './components/common/FamilyLoadBanner';
 import ComputeNodesHint from './components/common/ComputeNodesHint';
@@ -58,13 +60,17 @@ import { useModulePanels } from './modules/moduleTabs';
 import { useTranslation } from 'react-i18next';
 import { useApiReady } from './contexts/AuthContext';
 import { parseAdminLink } from './lib/adminLink';
-import { parseAppLink } from './lib/appLink';
+import { bareModule, parseAppLink } from './lib/appLink';
 import { computeHintApplies, developmentVisible, gateOpen, hasSimulationUI, isStandardUser, landingTabForUser, productionVisible, tabAllowed, TAB_GATES } from './lib/accessUi';
 import { barEntries, isSimulationTab, barValue, simulationsTarget, SIMULATIONS_BAR_ID, SIMULATION_TAB_IDS } from './lib/simulationsMenu';
 import { oneOf } from './lib/viewMemory';
 import { useRememberedView } from './lib/useRememberedView';
 import { resolveSchemasRoute } from './lib/schemasRoute';
+import { isGearsRoute } from './lib/gearsRoute';
+import { isFlightRoute } from './lib/flightRoute';
 import RefusedNotice from './components/common/RefusedNotice';
+import ContextFollowNotice from './components/common/ContextFollowNotice';
+import NotRecordedNotice from './components/common/NotRecordedNotice';
 import { hasOwnConfigureChoice } from './components/compare/configureChoice';
 import { consumeOpenInConfigure } from './lib/landingMotors';
 import { useServerLocale } from './i18n/persist';
@@ -97,6 +103,8 @@ const ThermalPanel = lazy(watchChunkImport(() => import('./components/thermal/Th
 const ControllerPanel = lazy(watchChunkImport(() => import('./components/controller/ControllerPanel')));
 const SystemPanel = lazy(watchChunkImport(() => import('./components/system/SystemPanel')));
 const PropellersPanel = lazy(watchChunkImport(() => import('./components/propellers/PropellersPanel')));
+const FlightPage = lazy(watchChunkImport(() => import('./modules/flight/FlightPage')));
+const GearsPage = lazy(watchChunkImport(() => import('./modules/gears/GearsPage')));
 const SweepConfigPanel = lazy(watchChunkImport(() => import('./components/sweep/SweepConfigPanel')));
 const ComparePanel = lazy(watchChunkImport(() => import('./components/compare/ComparePanel')));
 const CostPanel = lazy(watchChunkImport(() => import('./components/cost/CostPanel')));
@@ -269,6 +277,8 @@ function App() {
     const route = resolveSchemasRoute(window.location.href);
     if (route.redirected) window.history.replaceState(null, '', route.href);
     if (route.activeTab) setActiveTab(route.activeTab);
+    else if (isGearsRoute(window.location.href)) setActiveTab('gears');   // direct link /gears (owner 2026-11-26)
+    else if (isFlightRoute(window.location.href)) setActiveTab('flight'); // direct link /flight (owner 2026-12-01)
   }, [setActiveTab]);
   const { user, isAdmin, role, enforced, defaultMotor, canSolve, resolved: authResolved } = useAuth();
   // Interface language (docs/I18N.md): adopt the signed-in user's stored choice.
@@ -319,6 +329,18 @@ function App() {
   }, [authResolved, signedIn, producer, developmentAllowed, setActiveTab]);
   // The owner's daily report links to Admin sections (/?tab=admin&section=digests&draft=...): open the Admin tab once the account is
   // known to be an admin; AdminPanel reads the section and DigestsSection the draft from the address bar.
+  // A bare /projects or /production in the address bar names its module: the URL beats the restored last tab (owner 2026-12-04); the module shows its list
+  // (DevelopmentPage and ProductionTab read the same address and skip their remembered project / production)
+  const bareRoute = useRef(bareModule(window.location.pathname, window.location.search));
+  useEffect(() => {
+    const m = bareRoute.current;
+    if (!m || !authResolved || !signedIn) return;
+    if (m === 'production' ? !producer : !developmentAllowed) return;
+    bareRoute.current = null;
+    deepLinkApplied.current = true;
+    setActiveTab(m as never);
+    try { window.history.replaceState(window.history.state, '', '/'); } catch { /* no history */ }       // used up, like a deep link: a later reload restores as usual
+  }, [authResolved, signedIn, producer, developmentAllowed, setActiveTab]);
   const adminLink = useRef(parseAdminLink(window.location.search));
   useEffect(() => {
     if (!adminLink.current || !authResolved || !signedIn || !isAdmin) return;
@@ -497,7 +519,7 @@ function App() {
     if (!signedIn) return;
     try {
       const q = new URLSearchParams(window.location.search);
-      if (resolveSchemasRoute(window.location.href).activeTab === 'schemas') return;
+      if (resolveSchemasRoute(window.location.href).activeTab === 'schemas' || isGearsRoute(window.location.href) || isFlightRoute(window.location.href)) return;
       if (q.get('tab') === 'configure' || q.get('design')) setActiveTab('compare');
     } catch { /* ignore */ }
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -658,6 +680,13 @@ function App() {
       render: () => <PropellersPanel /> },
     { id: 'schemas', label: 'Schemas', order: 61, gate: TAB_GATES.schemas, showViewer: false,
       render: () => <SystemPanel /> },
+    // Gears (owner 2026-11-26, gear module stage 5): a member of the Simulations tab (lib/simulationsMenu), before Schemas; staff with the
+    // simulation UI, the /api/gears routes are engineer/admin only.  showViewer false: no motor viewer / point bar for this page.
+    { id: 'gears', label: 'Gears', order: 62, gate: TAB_GATES.gears, showViewer: false,
+      render: () => <GearsPage /> },
+    // Flight (owner 2026-12-01): a member of the Simulations tab after Gears; staff with the simulation UI, /api/flight is engineer/admin only.
+    { id: 'flight', label: 'Flight', order: 62.5, gate: TAB_GATES.flight, showViewer: false,
+      render: () => <FlightPage /> },
     { id: 'sweep', label: 'Optimization', order: 60, panelId: 'optimization', gate: TAB_GATES.sweep, showViewer: false,
       render: () => <SweepConfigPanel /> },
     // Compare writes the SHARED saved-sims store and Cost studies run on the
@@ -855,6 +884,9 @@ function App() {
 
         {/* ── What is loaded: die / configuration / duty + save-back ── */}
         <ActiveFamilyStrip />
+        {/* "Take this motor": the question before a save into an existing catalogue motor (lib/takes) */}
+        <TakeDialogHost />
+        <TakeChip />
         {/* The one question before another machine replaces this one (lib/loadGuard) */}
         <LoadGuardDialog />
         {/* A motor loading in the background (its tab is already open) / why it failed */}
@@ -892,6 +924,8 @@ function App() {
       </Box>
       {/* Floating help/feedback — available to every user, on every tab */}
       <RefusedNotice />
+      <ContextFollowNotice />
+      <NotRecordedNotice />
       <SupportWidget />
       {/* Consent bar + GA4 (lib/analytics.ts): loads only after mount, idle and Accept; never for China */}
       <AnalyticsConsent />

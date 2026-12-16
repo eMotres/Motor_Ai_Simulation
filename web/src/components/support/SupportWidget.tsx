@@ -30,7 +30,7 @@ import {
   initialFlow, addUserMessage, receiveReply, editDraft, dismissDraft, runConfirm, nextStep, updateCard,
   type ChatReply, type FlowState, type SpecCard,
 } from '../../lib/supportFlow';
-import { buildSupportContext, installFailedCallRecorder } from '../../lib/supportContext';
+import { buildAnonContext, buildSupportContext, installFailedCallRecorder } from '../../lib/supportContext';
 import { useAssistantPlace } from '../../lib/assistantPlace';
 import { projectOpenEvent, projectOpenStorageKey } from '../../modules/development/projectOpenIntent';
 import { specAssistantApi } from '../../modules/development/specAssistantApi';
@@ -38,6 +38,9 @@ import { fillEnabled, type Proposal } from '../../modules/development/specAssist
 import SupportMarkdown from './SupportMarkdown';
 import TicketDraftCard from './TicketDraftCard';
 import SpecChatCards from './SpecChatCards';
+import InvoiceAssistCard from './InvoiceAssistCard';
+import AttachFileIcon from '@mui/icons-material/AttachFile';
+import { productionApi, ProductionApiError } from '../../modules/production/api';
 
 const FILL_KEY = 'specAssistant.fill';
 const readStore = (k: string): string | null => { try { return window.localStorage.getItem(k); } catch { return null; } };
@@ -69,6 +72,11 @@ const SupportWidget: React.FC = () => {
   const activeTab = useUIStore((s) => s.activeTab) as string;
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<'ask' | 'tickets'>('ask');
+  // "New ticket" in My tickets: back to Ask with the box focused and a prompt that says what to write
+  const [newTicket, setNewTicket] = useState(false);
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const startNewTicket = () => { setNewTicket(true); setTab('ask'); };
+  useEffect(() => { if (newTicket && tab === 'ask') window.setTimeout(() => inputRef.current?.focus(), 0); }, [newTicket, tab]);
 
   // chat + the ticket draft: one pure state (lib/supportFlow.ts)
   const [flow, setFlow] = useState<FlowState>(initialFlow);
@@ -108,6 +116,7 @@ const SupportWidget: React.FC = () => {
   // ONE assistant (owner 2026-11-11): inside a project's Specification the same chat works on the form (fill, Undo, submit)
   // the Projects page stays mounted behind other tabs: the spec mode holds only while that tab is the one shown
   const placeSpec = useAssistantPlace((s) => s.spec);
+  const placeProduction = useAssistantPlace((s) => s.production);
   const spec = activeTab === 'development' ? placeSpec : null;
   const openRequest = useAssistantPlace((s) => s.openRequest);
   const setActiveTab = useUIStore((s) => s.setActiveTab) as unknown as (tab: never) => void;
@@ -117,6 +126,17 @@ const SupportWidget: React.FC = () => {
   const [fill, setFill] = useState(() => fillEnabled(readStore(FILL_KEY)));
   const [busyId, setBusyId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  // the invoice step (Production tab): the paperclip is offered only to who the server lets read and set prices (the same check as the screen)
+  const [canInvoice, setCanInvoice] = useState(false);
+  const fileRef = useRef<HTMLInputElement | null>(null);
+  const invoicePlace = user && activeTab === 'production' ? placeProduction : null;
+  useEffect(() => {
+    let live = true;
+    setCanInvoice(false);
+    if (!open || !invoicePlace) return undefined;
+    productionApi.invoices(invoicePlace.die, invoicePlace.config).then(() => { if (live) setCanInvoice(true); }).catch(() => { /* no right: no paperclip */ });
+    return () => { live = false; };
+  }, [open, invoicePlace?.die, invoicePlace?.config]);
   const loadedFor = useRef('');
 
   useEffect(() => { if (openRequest > 0) { setOpen(true); setTab('ask'); } }, [openRequest]);
@@ -144,7 +164,8 @@ const SupportWidget: React.FC = () => {
     else if (step?.kind === 'reload') spec?.onChanged?.();
   };
   const ask = async (msgs: FlowState['msgs']) => {
-    const reply = await askAssistant(msgs, user ? context() : undefined, lang, spec ? { projectId: spec.projectId, fill: fill && canApply } : undefined);
+    const reply = await askAssistant(msgs, user ? context() : buildAnonContext({ tab: activeTab, lang: i18n.resolvedLanguage ?? i18n.language ?? 'en' }), lang, spec ? { projectId: spec.projectId, fill: fill && canApply }
+      : activeTab === 'production' && placeProduction ? { production: placeProduction } : undefined);
     setFlow((f) => receiveReply(f, reply));
     await afterReply(reply);
   };
@@ -161,11 +182,28 @@ const SupportWidget: React.FC = () => {
     setCreating(false);
   };
 
+  const attachInvoice = async (file: File) => {
+    if (!invoicePlace || sending) return;
+    const { die, config } = invoicePlace;
+    setFlow((f) => ({ ...f, msgs: [...f.msgs, { role: 'user', content: t('invoice.attached', { name: file.name }) }] }));
+    setSending(true); setFailed(false);
+    const say = (content: string, extra: Partial<FlowState['msgs'][number]> = {}) => setFlow((f) => ({ ...f, msgs: [...f.msgs, { role: 'assistant', content, ...extra }] }));
+    try {
+      const doc = await productionApi.uploadDocument(die, config, file, null, null, undefined, undefined, 'invoice');
+      const report = await productionApi.assistInvoice(die, config, doc.id);
+      if (report.status !== 'ready') say(t('invoice.failed', { reason: report.error ?? '?' }));
+      else say(t('invoice.summary', { applied: report.applied.length, asked: report.questions.length, unmatched: report.unmatched.length }), { invoice: { die, config, report } });
+    } catch (e) {
+      if (e instanceof ProductionApiError && e.status === 403) say(t('invoice.noRight'));
+      else say(t('invoice.failed', { reason: e instanceof Error ? e.message : String(e) }));
+    } finally { setSending(false); }
+  };
+
   const send = async () => {
     const text = input.trim();
     if (!text || sending) return;
     const next = addUserMessage(flowRef.current, text);
-    setFlow(next); setInput(''); setSending(true); setFailed(false);
+    setFlow(next); setNewTicket(false); setInput(''); setSending(true); setFailed(false);
     try {
       await ask(next.msgs);
     } catch {
@@ -291,6 +329,7 @@ const SupportWidget: React.FC = () => {
                     lang={lang} canApply={canApply} busyId={busyId}
                     onUndo={(p) => void cardOp(p, 'undo')} onApply={(p) => void cardOp(p, 'apply')} onDismiss={(p) => void cardOp(p, 'dismiss')} />
                 ) : null}
+                {m.invoice && <InvoiceAssistCard card={m.invoice} lang={lang} />}
                 {m.handoff?.status === 'sign_up' && m.handoff.path && (
                   <Button variant="contained" size="small" data-testid="assistant-signup" href={m.handoff.path} sx={{ mt: 0.75, alignSelf: 'flex-start', textTransform: 'none', fontSize: 13 }}>{t('handoff.signUp')}</Button>
                 )}
@@ -330,9 +369,18 @@ const SupportWidget: React.FC = () => {
             <TextField
               value={input} onChange={(e) => setInput(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void send(); } }}
-              placeholder={t('placeholder')} size="small" fullWidth multiline maxRows={4}
-              sx={{ '& .MuiInputBase-root': { fontSize: 14, bgcolor: 'var(--panel-2)' } }}
+              placeholder={newTicket ? t('newTicketPlaceholder') : t('placeholder')} inputRef={inputRef} size="small" fullWidth multiline maxRows={4}
+              sx={{ '& .MuiInputBase-root': { bgcolor: 'var(--panel-2)' } }}
             />
+            {canInvoice && (
+              <>
+                <input ref={fileRef} type="file" hidden accept=".pdf,.xlsx,.png,.jpg,.jpeg,application/pdf,image/*" data-testid="invoice-file"
+                  onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void attachInvoice(f); }} />
+                <Tooltip title={t('invoice.attach')}>
+                  <span><IconButton aria-label={t('invoice.attach')} data-testid="invoice-attach" disabled={sending} onClick={() => fileRef.current?.click()}><AttachFileIcon sx={{ fontSize: 20 }} /></IconButton></span>
+                </Tooltip>
+              </>
+            )}
             <IconButton aria-label={t('send')} onClick={() => void send()} disabled={!input.trim() || sending} sx={{ color: '#60a5fa' }}>
               <SendIcon sx={{ fontSize: 22 }} />
             </IconButton>
@@ -343,6 +391,7 @@ const SupportWidget: React.FC = () => {
       {/* MY TICKETS */}
       {tab === 'tickets' && user && (
         <Box sx={{ flex: 1, overflowY: 'auto', p: 1.5 }}>
+          <Button size="small" variant="outlined" onClick={startNewTicket} data-testid="new-ticket" sx={{ mb: 1, textTransform: 'none' }}>{t('tickets.new')}</Button>
           {loadingTickets ? (
             <Box sx={{ display: 'flex', justifyContent: 'center', mt: 4 }}><CircularProgress size={22} /></Box>
           ) : ticketsFailed ? (

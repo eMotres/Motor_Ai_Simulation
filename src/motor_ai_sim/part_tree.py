@@ -30,6 +30,9 @@ GROUPS: Tuple[Tuple[str, str, str], ...] = (
     ("bearings", "Bearings", "轴承"),
     ("electronics", "Electronics", "电子部件"),
     ("fasteners", "Fasteners", "紧固件"),
+    # the GEARBOX's own groups (owner 2026-11-30: the gearbox in the same tree): a motor never has a part in them, so a motor tree never lists them
+    ("gears", "Gears", "齿轮"),
+    ("carriers", "Carriers & pins", "行星架与销轴"),
     ("other", "Other", "其他"),
 )
 GROUP_IDS: Tuple[str, ...] = tuple(g[0] for g in GROUPS)
@@ -64,6 +67,30 @@ _PARTS: Tuple[Tuple[str, str, str, str, Tuple[str, ...]], ...] = (
     ("board_insulation", "electronics", "Phase board insulation plates", "相位板绝缘板", ("PhaseBoard_FR4",)),
     ("pins", "electronics", "Phase pins", "相位针脚", ("PhaseBoard_pins",)),
     ("screws", "fasteners", "Screws", "螺钉", ("Screws",)),
+    # ---- the gearbox (gears/construction.py): ids ``gb_*``; the viewer family is the member's role in the Gears 3-D answer
+    ("gb_sun", "gears", "Sun gear", "太阳轮", ("sun",)),
+    ("gb_planet", "gears", "Planet gears", "行星轮", ("planet",)),
+    ("gb_planet2", "gears", "Planet gears, second step", "行星轮(第二级)", ("planet2",)),
+    ("gb_ring", "gears", "Ring gear", "齿圈", ("ring",)),
+    ("gb_gear1", "gears", "Gear 1", "齿轮 1", ("gear1",)),
+    ("gb_gear2", "gears", "Gear 2", "齿轮 2", ("gear2",)),
+    ("gb_carrier_plate", "carriers", "Carrier plate", "行星架板", ("carrier_plate",)),
+    ("gb_carrier_post", "carriers", "Carrier posts", "行星架立柱", ("carrier_post",)),
+    ("gb_planet_pin", "carriers", "Planet pins", "行星销", ("planet_pin",)),
+    ("gb_carrier_hub", "carriers", "Carrier hub", "行星架轴毂", ("carrier_hub",)),
+    ("gb_planet_bearing", "bearings", "Planet bearings", "行星轮轴承", ("planet_bearing",)),
+    ("gb_input_bearing", "bearings", "Input bearing", "输入轴承", ("input_bearing",)),
+    ("gb_output_bearing", "bearings", "Output bearing", "输出轴承", ("output_bearing",)),
+    ("gb_pair_bearing", "bearings", "Shaft bearings", "轴承(定轴级)", ("pair_bearing",)),
+    ("gb_input_shaft", "shaft", "Input shaft", "输入轴", ("input_shaft",)),
+    ("gb_output_shaft", "shaft", "Output shaft", "输出轴", ("output_shaft",)),
+    ("gb_shaft", "shaft", "Shaft", "轴", ("shaft",)),
+    ("gb_spline", "shaft", "Spline", "花键", ("spline",)),
+    ("gb_key", "shaft", "Key", "键", ("key",)),
+    ("gb_housing", "housing", "Gearbox housing", "减速箱壳体", ("housing",)),
+    ("gb_housing_cap", "housing", "Bearing cap", "轴承盖", ("housing_cap",)),
+    ("gb_flange_bolt", "fasteners", "Flange bolts", "法兰螺栓", ("flange_bolt",)),
+    ("gb_flange_pin", "fasteners", "Ring pins", "齿圈销", ("flange_pin",)),
 )
 _BY_ID: Dict[str, Tuple[str, str, str, Tuple[str, ...]]] = {p[0]: p[1:] for p in _PARTS}
 _ORDER: Dict[str, int] = {p[0]: i for i, p in enumerate(_PARTS)}
@@ -72,6 +99,21 @@ _GROUP_ORDER: Dict[str, int] = {g: i for i, g in enumerate(GROUP_IDS)}
 #: Role labels (the roles of ``ComponentPart``) are not translated here; the web owns that.
 
 _OTHER = re.compile(r"^other_")
+
+
+def gearbox_part_ids() -> List[str]:
+    """The ids of the gearbox's parts (``gb_*``), in tree order."""
+    return [p[0] for p in _PARTS if p[0].startswith("gb_")]
+
+
+def gearbox_tree() -> Dict[str, Any]:
+    """The gearbox's share of THE tree for the Gears 3-D view: the groups that hold gearbox parts, the parts (id, group, names, the viewer family = the member role) and
+    ``roles`` (a member role of the assembly answer -> its part id).  Same ids, names, groups and order as every other surface."""
+    ids = gearbox_part_ids()
+    parts = [{"id": pid, "group": group_of(pid), "names": names_of(pid), "role": families_of(pid)[0]} for pid in ids]
+    present = {p["group"] for p in parts}
+    return {"groups": [{"id": g, "name": {"en": en, "zh": zh}} for g, en, zh in GROUPS if g in present], "parts": parts,
+            "roles": {p["role"]: p["id"] for p in parts}}
 
 
 def part_ids() -> List[str]:

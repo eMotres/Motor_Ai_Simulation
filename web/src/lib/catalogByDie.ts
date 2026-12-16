@@ -3,20 +3,29 @@
  *  motors, each by the standard designation, the per-motor parameters BESIDE the name.  Pure over `GET /api/family/tree`
  *  (+ `GET /api/overview` for admins), so it runs under `node --test`.
  *
- *  Current or old (owner decision 2026-11-17, confirmed): among motors with the SAME designation, the one a project (current
- *  link) or a production names is current; the rest are old (muted, sorted last).  No link on any of them: the newest
+ *  Current or old (owner decision 2026-11-17, confirmed): among motors with the SAME designation AND the same primary
+ *  application, the one a project (current link) or a production names is current; the rest are old (muted, sorted last).  No link on any of them: the newest
  *  LOCKED one is current (marked "no link: newest locked"); none locked: none is marked.  The one rule is `markOld`. */
+import { shownLinePeak, type PeakBasis } from './linePeak3d.ts';
 import { shownDuties } from './catalogRows.ts';
+import { cleanApplications } from './applications.ts';
 
 export interface ByDieBeside { steel?: string | null; magnet?: string | null; magnet_lamination_mm?: number | null; slot_insulation?: string | null }
 export interface ByDieDuty { name: string; power_kw?: number | null; torque_nm?: number | null; duty_class?: string | null;
   mode?: string; rpm?: number | null; current_arms?: number | null;
-  result?: { mass_kg?: number | null; efficiency_pct?: number | null; ripple_pct?: number | null; v_ll_peak_v?: number | null } | null;
+  result?: { mass_kg?: number | null; efficiency_pct?: number | null; ripple_pct?: number | null; v_ll_peak_v?: number | null;
+             end3d_k?: number | null } | null;
+  /** the line peak a reader is shown, 3-D corrected once (server voltage_3d; lib/linePeak3d) */
+  v_ll_peak?: { v?: number | null; basis?: string | null; k?: number | null } | null;
   primary_drive?: string; runs?: Array<{ drive?: string; primary?: boolean; steps?: number | null; gap_layers?: number | null }> }
 export interface ByDieBattery { cells?: number | null; v_cell_nom?: number | null; v_min?: number | null; v_max?: number | null; v_nom?: number | null }
 export interface ByDieCfg {
   name: string; designation?: string | null; designation_complete?: boolean; designation_unknown?: string[];
-  family?: string; beside?: ByDieBeside; locked?: boolean; duties?: ByDieDuty[]; battery?: ByDieBattery | null;
+  /** built with round wire of the modelled copper area (owner 2026-12-15): the designation above is the built one; this says so */
+  built_note?: { en: string; zh: string };
+  family?: string; beside?: ByDieBeside; locked?: boolean; applications?: unknown;
+  /** the stamped sheet the motor is built on (server: die_sheet.sheet_id over the effective geometry) */
+  sheet_id?: string | null; duties?: ByDieDuty[]; battery?: ByDieBattery | null;
   /** for a customer / the factory, when the designation is not complete: family and length as far as known (server) */
   display_name?: string | null;
 }
@@ -39,6 +48,8 @@ const linkState = (x: { display?: { state?: string } } | undefined): LinkState =
   (x?.display?.state === 'parked' || x?.display?.state === 'archived' ? x.display.state : 'active') as LinkState;
 
 export interface MotorRow {
+  /** built with round wire of the modelled copper area: the line "computed with an equal-area rectangular conductor ..." */
+  builtNote?: { en: string; zh: string };
   die: string; config: string;
   /** what is shown: the designation, or the stored configuration name when there is none (`named` false) */
   label: string; named: boolean; complete: boolean; unknown: string[];
@@ -50,7 +61,10 @@ export interface MotorRow {
   linked: boolean;
   /** the server's derived stage (undefined: an older server, `motorStage` falls back) */
   stage?: string | null;
-  /** another motor with the same designation is the current one */
+  /** the primary application: the FIRST entry of the configuration's `applications` (its default, the server's
+   *  `application`); '' = not set, which is a group of its own */
+  application: string;
+  /** another motor with the same designation and the same primary application is the current one */
   old: boolean;
   /** this one is current only by the fallback (no link on any of the same name): the newest locked one */
   newestLocked: boolean;
@@ -71,8 +85,10 @@ export interface RowValues {
   ripple_low: { steps: number | null; gap_layers: number | null } | null;
   /** the configuration's battery (nominal, the range in the tooltip), else the point's line-line peak voltage */
   voltage: { kind: 'battery'; v: number | null; min: number | null; max: number | null; cells: number | null }
-    | { kind: 'vll_peak'; v: number | null } | null;
+    | { kind: 'vll_peak'; v: number | null; basis: PeakBasis | null } | null;
   current_arms: number | null; mass_kg: number | null;
+  /** the shaft-power convention of the power / efficiency (1 = core loss on the shaft; 0 = an earlier run) */
+  shaft_conv?: 0 | 1;
 }
 
 const fin = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
@@ -89,11 +105,15 @@ export function rowValues(c: ByDieCfg, d: ByDieDuty | null): RowValues | null {
     power_kw: fin(d.power_kw), torque_nm: fin(d.torque_nm), rpm: fin(d.rpm), efficiency_pct: fin(d.result?.efficiency_pct),
     ripple_pct: fin(d.result?.ripple_pct), ripple_low: low ? { steps, gap_layers: gap } : null,
     voltage: b ? { kind: 'battery', v: nominal, min: fin(b.v_min), max: fin(b.v_max), cells: fin(b.cells) }
-      : { kind: 'vll_peak', v: fin(d.result?.v_ll_peak_v) },
+      : { kind: 'vll_peak', ...shownLinePeak(d) },
     current_arms: fin(d.current_arms), mass_kg: fin(d.result?.mass_kg),
+    shaft_conv: Number((d.result as any)?.shaft_conv) === 1 ? 1 : 0,
   };
 }
-export interface DieBlock { die: ByDieDie; motors: MotorRow[] }
+/** One header per stamped SHEET (owner 2026-11-17: "all our 80 mm motors come from one die; draw ONE icon and under it the
+ *  different motors"): `die` is the record that represents it (icon, Ø, slots / poles), `members` every stored die record of
+ *  that sheet (one when the server sends no sheet id: the old one-header-per-record view). */
+export interface DieBlock { die: ByDieDie; members: ByDieDie[]; sheet: string; motors: MotorRow[] }
 export interface FamilyGroup { family: string; named: boolean; blocks: DieBlock[] }
 
 const stripRev = (s: string) => s.replace(/ Rev [A-Z]+$/, '');
@@ -120,11 +140,12 @@ export function isLinked(m: Pick<MotorRow, 'projects' | 'productions'>): boolean
   return m.productions.length > 0 || m.projects.some((p) => !p.trial);
 }
 
-/** Owner rule 2026-11-17: same designation -> the linked one is current, the rest old.  In place. */
+/** Owner rule 2026-11-17: same designation -> the linked one is current, the rest old; ONE current motor per designation
+ *  in EACH application (owner 2026-11-17: a propeller variant is compared only with propeller variants).  In place. */
 export function markOld(rows: MotorRow[]): void {
   const byName = new Map<string, MotorRow[]>();
   for (const r of rows) if (r.named && r.complete) {
-    const k = stripRev(r.label);
+    const k = `${stripRev(r.label)}\u0000${r.application}`;
     byName.set(k, [...(byName.get(k) ?? []), r]);
   }
   for (const same of byName.values()) {
@@ -137,12 +158,23 @@ export function markOld(rows: MotorRow[]): void {
   }
 }
 
+/** A die named "<another die of its sheet> <suffix>" is a personal copy made by Apply / save-as ("CILNFA14 200 vadim" beside "CILNFA14 200"): its
+ *  configurations are not motors of the original's card, the copy keeps a card of its own (named as the copy). */
+export const isPersonalCopy = (name: string, sheetNames: readonly string[] | undefined): boolean =>
+  !!sheetNames && sheetNames.some((other) => other !== name && name.length > other.length + 1 && name.startsWith(`${other} `));
+
+/** Which record of a sheet represents it: a locked shared one first, then any locked one, then the oldest, then by name. */
+export function memberOrder(a: ByDieDie, z: ByDieDie): number {
+  const r = (d: ByDieDie) => (d.locked ? (d.layer === 'shared' ? 0 : 1) : 2);
+  return r(a) - r(z) || String(a.created ?? '').localeCompare(String(z.created ?? '')) || a.name.localeCompare(z.name);
+}
+
 /** `staff` false (a customer, the factory): a motor without a complete designation is shown by its family and length
  *  (`display_name`) or not named at all ('' = "name pending"), never by its stored configuration name. */
 export function buildByDie(dies: ByDieDie[], overview: ByDieOverview | null, opts: { staff?: boolean } = {}): FamilyGroup[] {
   const staff = opts.staff !== false;
   const all: MotorRow[] = [];
-  const blocks: DieBlock[] = (dies ?? []).filter((d) => d && typeof d.name === 'string').map((d) => {
+  const perDie = (dies ?? []).filter((d) => d && typeof d.name === 'string').map((d) => {
     const motors = (d.configs ?? []).map((c): MotorRow => {
       const key = `${d.name}/${c.name}`;
       const it = overview?.items?.[key];
@@ -156,7 +188,8 @@ export function buildByDie(dies: ByDieDie[], overview: ByDieOverview | null, opt
       const row: MotorRow = {
         die: d.name, config: c.name, label: named ? c.designation as string : staff ? c.name : (c.display_name || ''), named,
         complete: named && c.designation_complete !== false, unknown: c.designation_unknown ?? [],
-        beside: c.beside ?? {}, projects, productions, computed: !!it?.computed, linked: false, old: false,
+        ...(c.built_note ? { builtNote: c.built_note } : {}),
+        beside: c.beside ?? {}, application: cleanApplications(c.applications)[0] ?? '', projects, productions, computed: !!it?.computed, linked: false, old: false,
         ...(it && 'stage' in it ? { stage: it.stage ?? null } : {}),
         newestLocked: false, locked: !!(c.locked || d.locked), created: String(d.created ?? ''), rated: null, values: null,
       };
@@ -166,8 +199,28 @@ export function buildByDie(dies: ByDieDie[], overview: ByDieOverview | null, opt
       all.push(row);
       return row;
     });
-    return { die: d, motors };
+    const sheets = (d.configs ?? []).map((c) => (typeof c.sheet_id === 'string' && c.sheet_id ? c.sheet_id : `die:${d.name}`));
+    return { d, motors, sheets };
   });
+  // regroup by sheet: the motors of every record of one sheet under ONE header; a configuration that overrides a sheet key
+  // goes under the header of its own sheet; a die without motors keeps a header of its own
+  const bySheet = new Map<string, DieBlock>();
+  const namesOfSheet = new Map<string, string[]>();
+  for (const { d, motors, sheets } of perDie) for (const k of motors.length ? sheets : []) namesOfSheet.set(k, [...(namesOfSheet.get(k) ?? []), d.name]);
+  for (const { d, motors, sheets } of perDie) {
+    const keys = (motors.length ? sheets : [`die:${d.name}`]).map((k) => (isPersonalCopy(d.name, namesOfSheet.get(k)) ? `die:${d.name}` : k));
+    keys.forEach((k, i) => {
+      const b = bySheet.get(k) ?? { die: d, members: [], sheet: k, motors: [] };
+      if (!b.members.includes(d)) b.members.push(d);
+      if (motors[i]) b.motors.push(motors[i]);
+      bySheet.set(k, b);
+    });
+  }
+  const blocks = [...bySheet.values()];
+  for (const b of blocks) {
+    b.members.sort(memberOrder);
+    b.die = b.members[0];
+  }
   // without the Overview (a customer, the factory, or before it answered) the links are unknown: nothing is marked, because
   // the fallback alone could call the linked motor "old"
   if (overview) markOld(all);
@@ -235,7 +288,12 @@ export function nextSort(cur: Sort, key: ColKey): Sort {
 /** Sorting stays INSIDE each die block (families and dies keep their places); a missing value sorts last either way. */
 export function sortMotors<M extends Pick<MotorRow, 'values'>>(motors: M[], key: ColKey, dir: 'asc' | 'desc', coggingOf?: (m: M) => number | null): M[] {
   const val = (m: M) => colValue(key, m, coggingOf?.(m) ?? null);
+  // power, torque and efficiency of an earlier run (every loss on the electrical side) are never ranked against the
+  // current shaft-power convention: the two groups sort apart, the current one first (owner 2026-11-25)
+  const byConv = key === 'eff' || key === 'power' || key === 'torque';
+  const conv = (m: M) => (m.values?.shaft_conv === 1 ? 1 : 0);
   return [...motors].sort((a, b) => {
+    if (byConv && conv(a) !== conv(b)) return conv(b) - conv(a);
     const x = val(a), y = val(b);
     if (x === null && y === null) return 0;
     if (x === null) return 1;
@@ -294,9 +352,29 @@ export function filterByState(groups: FamilyGroup[], filter: StateFilter): Famil
   return out;
 }
 
-/** How many motors each state choice would show (the header's counts). */
-export function stateCounts(groups: FamilyGroup[]): Record<StateFilter, number> {
-  const n = (f: StateFilter) => filterByState(groups, f).reduce((a, g) => a + g.blocks.reduce((x, b) => x + b.motors.length, 0), 0);
+/** Owner 2026-11-25 ("by default show me only the motors that are not archived and not parked"): the Active view leaves out
+ *  the motors marked old (a linked twin is current); "Show old" brings them back.  A die block left without motors BY THIS
+ *  rule goes (a block that had no motors before stays, as in filterByState); a family as well. */
+export function hideOld(groups: FamilyGroup[]): FamilyGroup[] {
+  const out: FamilyGroup[] = [];
+  for (const g of groups) {
+    const blocks = g.blocks.map((b) => ({ ...b, motors: b.motors.filter((m) => !m.old) }))
+      .filter((b, i) => b.motors.length || !g.blocks[i].motors.length);
+    if (blocks.length) out.push({ ...g, blocks });
+  }
+  return out;
+}
+/** What the Active view shows: the state rule, then the old motors left out unless `showOld`. */
+export function activeView(groups: FamilyGroup[], state: StateFilter, showOld: boolean): FamilyGroup[] {
+  const g = filterByState(groups, state);
+  return state === 'active' && !showOld ? hideOld(g) : g;
+}
+/** The old motors the Active view leaves out (the number on "Show old"). */
+export const oldInActive = (groups: FamilyGroup[]) => motorCount(filterByState(groups, 'active')) - motorCount(hideOld(filterByState(groups, 'active')));
+
+/** How many motors each state choice would show (the header's counts: Active without the old ones unless `showOld`). */
+export function stateCounts(groups: FamilyGroup[], showOld = true): Record<StateFilter, number> {
+  const n = (f: StateFilter) => motorCount(activeView(groups, f, showOld));
   return { active: n('active'), parked: n('parked'), archived: n('archived'), all: n('all') };
 }
 
@@ -322,8 +400,10 @@ export function jobChip(j: RunningJob): string {
 
 /** One filter set: the state of the linked projects, the stages, the projects, "has a running job", "only the highlighted
  *  project's motors".  Empty lists = no restriction; everything combines with AND (and with the application filter). */
-export interface CatalogFilter { state: StateFilter; stages: string[]; projects: string[]; running: boolean; onlyHighlighted: boolean }
-export const NO_FILTER: CatalogFilter = { state: 'active', stages: [], projects: [], running: false, onlyHighlighted: false };
+export interface CatalogFilter { state: StateFilter; stages: string[]; projects: string[]; running: boolean; onlyHighlighted: boolean;
+  /** the Active view shows the motors marked old too (owner 2026-11-25: hidden by default) */
+  showOld: boolean }
+export const NO_FILTER: CatalogFilter = { state: 'active', stages: [], projects: [], running: false, onlyHighlighted: false, showOld: false };
 /** Filter values that stand for more than one stage; none since 2026-11-17 (simulation and confirmation are separate). */
 export const STAGE_GROUPS: Record<string, string[]> = {};
 
@@ -384,11 +464,29 @@ export function parseFilter(raw: unknown): CatalogFilter | null {
   const r = raw as Record<string, unknown>;
   const list = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').slice(0, 50) : []);
   const state = ['active', 'parked', 'archived', 'all'].includes(String(r.state)) ? r.state as StateFilter : 'active';
-  return { state, stages: list(r.stages), projects: list(r.projects), running: r.running === true, onlyHighlighted: r.onlyHighlighted === true };
+  return { state, stages: list(r.stages), projects: list(r.projects), running: r.running === true, onlyHighlighted: r.onlyHighlighted === true,
+    showOld: r.showOld === true };
 }
 export function parseSets(raw: unknown): SavedFilterSet[] | null {
   if (!Array.isArray(raw)) return null;
   return raw.slice(0, 30).map((s) => (s && typeof s === 'object' && typeof (s as SavedFilterSet).name === 'string'
     ? { name: (s as SavedFilterSet).name.slice(0, 60), filter: parseFilter((s as SavedFilterSet).filter) ?? NO_FILTER } : null))
     .filter((s): s is SavedFilterSet => !!s);
+}
+
+
+/** Keep only the dies and motors of `shown` (the dies the application filter and the client rule let through), AFTER the
+ *  old / current marks were computed over the whole catalog: a mark must not change with a filter (US · 80mm,
+ *  2026-11-17: a row flipped between old and current when the application filter hid its linked twin). */
+export function restrictTo(groups: FamilyGroup[], shown: ByDieDie[]): FamilyGroup[] {
+  const want = new Map(shown.map((d) => [d.name, new Set((d.configs ?? []).map((c) => c.name))]));
+  const out: FamilyGroup[] = [];
+  for (const g of groups) {
+    const blocks = g.blocks.filter((b) => b.members.some((d) => want.has(d.name)))
+      .map((b) => ({ ...b, members: b.members.filter((d) => want.has(d.name)),
+        motors: b.motors.filter((m) => want.get(m.die)?.has(m.config)) }))
+      .map((b) => ({ ...b, die: b.members[0] }));
+    if (blocks.length) out.push({ ...g, blocks });
+  }
+  return out;
 }

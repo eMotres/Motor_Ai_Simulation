@@ -712,7 +712,7 @@ const MaterialDetailView: React.FC<Props> = ({ library, selected, onChanged, onS
                 size="small"
                 type={f.type === 'text' ? 'text' : 'number'}
                 sx={{ width: f.type === 'text' ? 210 : 130,
-                  '& .MuiInputBase-input': { fontSize: '0.72rem', py: 0.5, color: 'var(--text-0)' },
+                  '& .MuiInputBase-input': { color: 'var(--text-0)' },
                   '& .MuiOutlinedInput-notchedOutline': { borderColor: 'var(--panel)' } }}
               />
               <Typography sx={{ fontSize: '0.58rem', color: 'var(--text-4)', width: 92 }}>{f.unit ?? ''}</Typography>

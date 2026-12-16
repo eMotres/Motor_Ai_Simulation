@@ -103,6 +103,10 @@ interface AuditEntry {
 
 interface Company {
   id: string;
+  /** added by a production editor from an order: the administrators review, edit or merge it */
+  needs_review?: boolean;
+  created_by?: string;
+  production?: string;
   legal_name: string;
   local_name?: string;
   country: string;
@@ -563,7 +567,7 @@ const DirectorySection: React.FC = () => {
           placeholder={t('directory.searchPlaceholder', { defaultValue: 'Search…' })}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          sx={{ width: 220, '& input': { fontSize: 12, py: 0.6 } }}
+          sx={{ width: 220 }}
         />
       </Box>
 
@@ -613,6 +617,7 @@ const DirectorySection: React.FC = () => {
                           {c.local_name}
                         </Typography>
                       )}
+                      {c.needs_review && <Chip size="small" color="warning" label={t('directory.needsReview')} title={t('directory.needsReviewTip', { by: c.created_by ?? '', production: c.production ?? '' })} sx={{ fontSize: 10, height: 18, mt: 0.25 }} data-testid="company-needs-review" />}
                     </TableCell>
                     <TableCell>
                       <Typography sx={{ fontSize: 12, color: 'var(--text-1)' }}>

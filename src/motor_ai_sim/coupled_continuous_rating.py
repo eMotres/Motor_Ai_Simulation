@@ -106,6 +106,9 @@ MAX_MAP_PASSES = 4
 #: The search window on ``s``.  The top is a machine pulling eight times its
 #: reference current, which no real cooling reaches from a duty point; the floor
 #: is a machine at a thousandth of it, which is "the iron and the magnets alone".
+#: how far the magnet node may stand from the rotor node at the rating, against the same gap in the 2-D map (K)
+MAGNET_ROTOR_COHERENCE_K = 15.0
+
 S_MAX = 8.0
 S_MIN = 1e-3
 
@@ -432,6 +435,14 @@ def reference_point(em_summary: Mapping[str, Any],
         "T_em_avg_Nm": _num(s.get("T_em_avg_Nm")),
         "P_mech_W": _num(s.get("P_mech_W")),
         "k_flux": _num(end3d.get("k_flux")),
+        # the reference run's shaft-side convention (motor_ai_sim.shaft_convention):
+        # its torque factor and the shaft-side load the torque does not contain
+        "shaft_convention": s.get("shaft_convention"),
+        "shaft_k3d": _num(s.get("shaft_k3d")),
+        "torque_side": s.get("torque_side"),
+        "shaft_rotor_in_field": bool(s.get("shaft_rotor_in_field")),
+        "P_cu_ac_field_W": _num(s.get("P_cu_ac_field_W")),
+        "op_mode": s.get("op_mode"),
         "P_cu_exact_W": _num(th.get("P_cu_exact_W")) or _num(s.get("P_stranded_W")),
         "P_fe_W": _num(s.get("P_core_W")),
         "P_solid_W": _num(s.get("P_solid_W")),
@@ -908,6 +919,7 @@ def _search_scale(loss: Mapping[str, Any], p_cu_ref_w: float,
     """
     n_eval = 0
     cache: Dict[float, Tuple[Dict[str, float], List[Dict[str, Any]]]] = {}
+    settled: Dict[float, bool] = {}
 
     def evaluate(s: float):
         nonlocal n_eval
@@ -915,9 +927,13 @@ def _search_scale(loss: Mapping[str, Any], p_cu_ref_w: float,
         if key not in cache:
             n_eval += 1
             seg = _segment_at(loss, p_cu_ref_w, key, duty)
-            state = tdc.steady_state(seg, network, caps)
+            state, ok = tdc.steady_state_checked(seg, network, caps)
+            settled[key] = bool(ok)
             cache[key] = (state, _judge(state, limits, network))
         return cache[key]
+
+    def is_settled(s: float) -> bool:
+        return settled.get(round(float(s), 9), True)
 
     def over(s: float) -> float:
         return _worst(evaluate(s)[1])[0]
@@ -932,7 +948,7 @@ def _search_scale(loss: Mapping[str, Any], p_cu_ref_w: float,
         w = _held_watts(loss, s_min)
         p_held = sum(w.values())
         row = next(r for r in lo_rows if r["part"] == part)
-        return {"feasible": False, "s": None, "n_evaluations": n_eval,
+        return {"feasible": False, "s": None, "n_evaluations": n_eval, "settled": is_settled(s_min),
                 "limiting_part": part, "state_c": lo_state, "parts": lo_rows,
                 "held_W": round(p_held, 3),
                 "note": ("this cooling cannot hold even the losses that do NOT "
@@ -951,7 +967,7 @@ def _search_scale(loss: Mapping[str, Any], p_cu_ref_w: float,
     capped = over(hi) < -tol_k
     if capped:
         state, rows = evaluate(hi)
-        return {"feasible": True, "s": hi, "n_evaluations": n_eval,
+        return {"feasible": True, "s": hi, "n_evaluations": n_eval, "settled": is_settled(hi),
                 "limiting_part": None, "state_c": state, "parts": rows,
                 "capped": True,
                 "note": ("no part reaches its limit at %g× the reference current, "
@@ -974,7 +990,7 @@ def _search_scale(loss: Mapping[str, Any], p_cu_ref_w: float,
     s_star = 0.5 * (lo + hi)
     state, rows = evaluate(s_star)
     resid, part = _worst(rows)
-    return {"feasible": True, "s": float(s_star), "n_evaluations": n_eval,
+    return {"feasible": True, "s": float(s_star), "n_evaluations": n_eval, "settled": is_settled(s_star),
             "limiting_part": part, "state_c": state, "parts": rows,
             "residual_K": float(resid),
             "note": ("the %s sits on its limit within %.2f K at %.4f× the "
@@ -1026,6 +1042,36 @@ def _power_block(ref: Mapping[str, Any], loss: Mapping[str, Any],
     em = {"P_mech_W": p_mech, "P_loss_total_W": p_loss_em,
           "end3d": ({"k_flux": ref["k_flux"]} if _num(ref.get("k_flux"))
                     else None)}
+    from motor_ai_sim import shaft_convention as _SC
+    if _SC.has_marker(ref):
+        # the reference run's convention, rebuilt from the SAME losses as L at this
+        # point: every non-copper loss is a shaft-side load (core + rotor), the rotor
+        # eddy part embedded in a rotor-side torque and the solved copper AC in a
+        # stator-side one are taken out of the torque before k (shaft_convention)
+        _gen = str(ref.get("op_mode") or mode or "") == "generator"
+        _hw = _held_watts(loss, s)
+        _side = str(ref.get("torque_side") or "rotor")
+        _f0 = _num(loss.get("eddy_f0"))
+        _solid = float((loss.get("split") or {}).get("rotor_solid_W") or 0.0)
+        _rot_emb = ((_hw.get("magnet", 0.0) + max(_solid, 0.0) * eddy_factor(
+            s, EDDY_NOLOAD_FRACTION if _f0 is None else _f0))
+            if (_side == "rotor" and ref.get("shaft_rotor_in_field")) else 0.0)
+        _st_emb = ((_num(ref.get("P_cu_ac_field_W")) or 0.0) * float(s) * float(s)) if _side == "stator" else 0.0
+        # the node watts carry the bearing friction and gap windage too (thermal sources, losses_by_node):
+        # they are the mechanical X, which shaft_view below takes at the coupling - not EM drag, not EM loss
+        _x_nodes = float(_num(loss.get("mech_in_nodes_W")) or 0.0)
+        _p_other_em = max(p_other - _x_nodes, 0.0)
+        p_loss_em = p_cu + _p_other_em
+        out["P_other_loss_W"] = _p_other_em
+        out["P_loss_em_W"] = p_loss_em
+        out["P_mech_in_thermal_nodes_W"] = _x_nodes
+        _b = _SC.balance(t_field_nm=(-1.0 if _gen else 1.0) * abs(float(out["T_em_Nm"])), rpm=float(rpm),
+                         k=ref.get("shaft_k3d"), d_w=_p_other_em, p_loss_w=p_loss_em,
+                         rotor_embedded_w=_rot_emb, stator_embedded_w=_st_emb)
+        p_mech = _b["P_mech_W"]
+        em = {"P_mech_W": p_mech, "P_loss_total_W": p_loss_em, "op_mode": _b["op_mode"],
+              "shaft_convention": _SC.SHAFT_CONVENTION,
+              "end3d": ({"k_flux": ref["k_flux"]} if _num(ref.get("k_flux")) else None)}
     brg = ({"has_bearings": True, "P_mech_extra_W": _num(ref["P_mech_extra_W"])}
            if _num(ref.get("P_mech_extra_W")) is not None else None)
     sv = shaft_view(em, brg, mode)
@@ -1137,6 +1183,7 @@ def rate(*, thermal_result: Mapping[str, Any],
     loss: Mapping[str, Any] = loss0
     converged = False
     non_monotone = False
+    unsettled = False
 
     for k in range(max(int(max_map_passes), 1)):
         net = tdc.network_from_steady(
@@ -1181,6 +1228,28 @@ def rate(*, thermal_result: Mapping[str, Any],
         search = _search_scale(loss, p_cu_ref_w, net, caps, judged, duty,
                                s_max=s_max, tol_k=tol_k)
         s_star = _num(search.get("s"))
+        # THE MAGNET MUST STAY WITH ITS ROTOR: the magnets sit in the iron whose temperature the map solved, so the gap between the two nodes at the rating
+        # cannot be far from the gap between their MAPPED means (the held watts and the copper scale, the coupling does not).  A node that has come apart
+        # from its rotor is a network that did not settle or a link that is not a conductance (2026-12-11: ferrite magnets 136 K under their rotor).
+        try:
+            _st = search.get("state_c") or {}
+            _cm = cur_map.get("components") or {}
+            _d_map = float((_cm.get("magnet") or {}).get("avg")) - float((_cm.get("rotor") or {}).get("avg"))
+            _d_now = float(_st["magnet"]) - float(_st["rotor"])
+            if abs(_d_now - _d_map) > MAGNET_ROTOR_COHERENCE_K and not unsettled:
+                unsettled = True
+                notes.append(
+                    "THE NETWORK DID NOT SETTLE: at the rating the magnet node is %.1f K from the rotor node (%.1f K in the map), so the magnet-to-rotor "
+                    "coupling is not a coupling the map supports; the magnet temperature judged here and used by the final electromagnetic pass is not "
+                    "that of the machine.  This is NOT a rating" % (_d_now, _d_map))
+        except (KeyError, TypeError, ValueError):
+            pass
+        if search.get("settled") is False and not unsettled:
+            unsettled = True
+            notes.append(
+                "THE NETWORK DID NOT SETTLE: the march to the steady state ran out of chunks before every node stopped moving, so a node (usually the "
+                "magnets on a weak root) is still on its way to its equilibrium and the temperatures judged here - and the magnet temperature of the "
+                "final electromagnetic pass - are not those of a machine at rest.  This is NOT a rating")
         passes.append({
             "pass": k,
             "s": (None if s_star is None else round(s_star, 5)),
@@ -1267,7 +1336,7 @@ def rate(*, thermal_result: Mapping[str, Any],
         "feasible": bool(search.get("feasible")),
         "n_thermal_fem_solves": n_maps,
         "converged": bool(converged),
-        "trustworthy": not non_monotone,
+        "trustworthy": not (non_monotone or unsettled),
         "passes": passes,
         "judged": [p.part for p in judged],
         "limits_c": {p.part: round(float(p.limit_c), 2) for p in judged},
@@ -1517,7 +1586,7 @@ def headline(block: Optional[Mapping[str, Any]]) -> str:
         # block can carry a pass's own ordinary fit note in `note` at the same
         # time as a specific "why untrustworthy" line in `notes`.
         why = next((n for n in (b.get("notes") or ())
-                    if n.startswith("THE 2-D") or n.startswith("CONTRADICTS")),
+                    if n.startswith("THE 2-D") or n.startswith("CONTRADICTS") or n.startswith("THE NETWORK DID NOT SETTLE")),
                    None) or b.get("note") or "the map could not be iterated"
         return "NOT A RATING — %s" % why
     # A route may attach the estimate before it runs the real S1 check.  Keep

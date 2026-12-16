@@ -10,6 +10,8 @@ export interface ProjectProductionEntry {
   linked_die?: string;
   linked_config?: string;
   status_in_project?: string;
+  /** motor = derived from a linked motor; production = a board / assembly production linked by hand (may be unlinked) */
+  linked_via?: 'motor' | 'production';
   title: { en: string; zh: string };
   revision: string;
   status: 'active' | 'paused' | 'archived' | string;
@@ -17,11 +19,16 @@ export interface ProjectProductionEntry {
   access: 'member' | 'project' | 'none';
   role: string | null;
   product_revision?: { rev: string; label?: string } | null;
+  /** the configuration the production's specification shows when it is not the as-built `config` (absent otherwise) */
+  spec_config?: string;
   documents?: number;
   discussions?: number;
   tests?: { count: number; by_kind: Record<string, number> };
   readiness?: { parts_total_count: number; parts_received_count: number; received_pct: number; late_count: number; ready_for_assembly: boolean };
 }
+
+/** A production the caller may link to the project (GET /productions/linkable). */
+export interface LinkableProduction { die: string; config: string; product_type?: string; title: { en: string; zh: string } }
 
 export interface ProductionBlock {
   key: string;
@@ -30,6 +37,8 @@ export interface ProductionBlock {
   title: string;
   revision: string;
   productRevision: string;
+  /** the configuration the specification shows ("current"), '' when it is the as-built one */
+  specConfig: string;
   status: string;
   canOpen: boolean;
   /** [label key, value] chips in a fixed order; a count the caller may not see is absent, never 0 */
@@ -69,6 +78,7 @@ export function productionBlocks(entries: readonly ProjectProductionEntry[] | nu
       title: pickTitle(e.title, lang) || `${e.die} / ${e.config}`,
       revision: String(e.revision ?? ''),
       productRevision: String(e.product_revision?.rev ?? ''),
+      specConfig: e.spec_config && e.spec_config !== e.config ? String(e.spec_config) : '',
       status: String(e.status ?? 'active'),
       canOpen: e.access === 'member' || e.access === 'project',
       counts, testKinds: kinds,

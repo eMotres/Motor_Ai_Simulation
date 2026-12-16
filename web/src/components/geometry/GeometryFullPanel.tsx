@@ -149,7 +149,7 @@ const GeometryFullPanel: React.FC<Props> = ({ models, canDownload, cad, treeKey,
                     <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, px: 0.5, py: 0.4 }} data-testid="cad-bearing">
                       <Typography sx={{ flex: 1, fontSize: 12 }}>{tx('cadBearingCard')}</Typography>
                       <Select size="small" displayEmpty value={data.bearing.override ?? ''} disabled={!canWrite || saving}
-                        onChange={(e) => void onBearing(String(e.target.value))} sx={{ fontSize: 12, maxWidth: 150 }}
+                        onChange={(e) => void onBearing(String(e.target.value))} sx={{ maxWidth: 150 }}
                         renderValue={(v) => (v ? String(v) : (data.bearing?.config_card ?? tx('cadBearingModel')))}>
                         <MenuItem value="" sx={{ fontSize: 12 }}>{tx('cadBearingModel')}</MenuItem>
                         {data.bearing.choices.map((c) => (

@@ -1,7 +1,7 @@
 /** Single source of truth for motor-part colours.
  *
  * Used by EVERY surface that shows a part: the 3D/2D viewers (ApiMotorMesh),
- * the CadQuery STL layer (STLMesh), the ComponentTree swatches and the
+ * the CadQuery STL layer (STLMesh), the part-tree swatches and the
  * MaterialBar chips — so the tree legend always matches the geometry.
  * Style reference: the catalog MotorThumbnail (dark slate iron, copper
  * windings, red/blue magnets).

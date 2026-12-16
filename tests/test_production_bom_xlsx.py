@@ -223,7 +223,8 @@ def test_only_editors_import_and_export(prod):
     c = prod["client"]
     data = _xlsx(["Name", "Qty"], ["Shaft", 5])
     assert _post(c, prod["oem_nda"], data).status_code == 403
-    assert c.get(f"{BASE}/bom.xlsx", headers=prod["oem_nda"]).status_code == 403
+    r = c.get(f"{BASE}/bom.xlsx", headers=prod["oem_nda"])                # the factory downloads its own file (no prices, no import): see test_production_bom_factory_xlsx.py
+    assert r.status_code == 200 and "BOM (factory)" in load_workbook(io.BytesIO(r.content)).sheetnames
     assert _post(c, prod["non_member"], data).status_code == 404
     assert c.get(f"{BASE}/bom.xlsx", headers=prod["non_member"]).status_code == 404
     assert _post(c, prod["admin"], data).status_code == 200

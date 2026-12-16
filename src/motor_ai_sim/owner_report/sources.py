@@ -63,7 +63,7 @@ def side_of(email: str) -> str:
         return ""
     try:
         from motor_ai_sim import auth as A
-        if email in A._ADMIN_EMAILS:
+        if A.allowlist_elevates(email):
             return "staff"
     except Exception:                                        # noqa: BLE001
         pass
@@ -265,7 +265,8 @@ def _utc_days(start: float, end: float) -> list:
 
 def user_activity(start: float, end: float) -> list:
     acc: dict = defaultdict(lambda: {"logins": 0, "ips": [], "active_s": 0.0, "sessions": 0, "tabs": Counter(), "runs": 0,
-                                     "failed": 0, "run_kinds": Counter(), "downloads": Counter(), "assistant": 0, "errors": []})
+                                     "failed": 0, "run_kinds": Counter(), "downloads": Counter(), "assistant": 0, "errors": [],
+                                     "idle_closed": 0})
     # sign-ins and refused tokens
     try:
         from motor_ai_sim import sessions as S
@@ -281,6 +282,9 @@ def user_activity(start: float, end: float) -> list:
                 a["logins"] += 1
                 if ev.get("ip") and ev["ip"] not in a["ips"]:
                     a["ips"].append(ev["ip"])
+            elif ev.get("event") == "reject" and ev.get("reason") == "idle_timeout":
+                # not an error: the session was closed after the idle limit and an open page asked once more
+                acc[who]["idle_closed"] += 1
             elif ev.get("event") == "reject":
                 acc[who]["errors"].append(f"sign-in refused ({ev.get('reason') or '?'})")
     except Exception as exc:                                 # noqa: BLE001
@@ -370,7 +374,7 @@ def user_activity(start: float, end: float) -> list:
             "active_s": a["active_s"], "sessions": a["sessions"],
             "tabs": [{"tab": k, "seconds": v} for k, v in a["tabs"].most_common(4) if v > 0],
             "runs": a["runs"], "failed": a["failed"], "run_kinds": dict(a["run_kinds"].most_common()),
-            "downloads": dict(a["downloads"]), "assistant": a["assistant"],
+            "downloads": dict(a["downloads"]), "assistant": a["assistant"], "idle_closed": a["idle_closed"],
             "errors": [f"{e} x{n}" if n > 1 else e for e, n in Counter(a["errors"]).most_common(5)],
         })
     out.sort(key=lambda r: (-r["active_s"], r["email"]))
@@ -431,7 +435,7 @@ def _project_audit_text(ev: dict) -> Optional[tuple]:
         where = f" [{folder}]" if folder else ""
         if action == "document.upload":
             return f"document uploaded: {name}{where}" + (f" rev {det['revision']}" if det.get("revision") else "") + (
-                " (internal)" if det.get("internal") else ""), "documents"
+                " (internal)" if det.get("internal") else "") + (" (price-restricted)" if det.get("price_restricted") else ""), "documents"
         if action == "document.update":
             changes = det.get("changes") if isinstance(det.get("changes"), dict) else {}
             return f"document updated: {name} ({', '.join(str(k) for k in changes)})", "documents"
@@ -448,18 +452,33 @@ def _project_audit_text(ev: dict) -> Optional[tuple]:
     return f"{action} {entity} {eid}".strip(), None
 
 
+def _internal_allowed() -> bool:
+    """Staff-only (internal) message lines go into the report only when EVERY recipient, fallbacks included, is an enabled staff account."""
+    try:
+        from motor_ai_sim.development import access as DA
+        from motor_ai_sim.owner_report import send as S
+        return all(DA.is_staff_email(a) for a in S.recipients())
+    except Exception:                                        # noqa: BLE001 - fail closed
+        return False
+
+
 def _fmt_projects(start: float, end: float) -> list:
     from motor_ai_sim.development import store as PS
     from motor_ai_sim.digest import collect as C
+    internal_ok = _internal_allowed()
     blocks = []
     for project in PS.list_projects():
         pid = str(project.get("id") or "")
         try:
             lines = []
+            staff_ids = C._marked_thread_ids([m for m in _read_jsonl(PS.path_for(pid) / "thread.jsonl") if m.get("kind") != "resolution"],
+                                             "staff_only")
             for ev in _read_jsonl(PS.path_for(pid) / "audit.jsonl"):
                 ts = ts_of(ev.get("time"))
                 if not _in(ts, start, end):
                     continue
+                if not internal_ok and str(ev.get("entity_id") or "") in staff_ids:
+                    continue                                 # resolve / reopen of an internal message: its id and time are internal too
                 got = _project_audit_text(ev)
                 if got is None or got[0] is None:            # a posted message comes from thread.jsonl, not its audit row
                     continue
@@ -474,12 +493,23 @@ def _fmt_projects(start: float, end: float) -> list:
             # messages (thread) and new computed results: the digest collector's own lines
             for it in C.collect_project(project, start, end):
                 if it.kind in ("message", "results"):
-                    lines.append(B.Line(it.ts, it.en, it.link or "", "", "customer" if it.kind == "message" else "system"))
+                    internal = "staff" in it.requires               # a staff-only message is never shown as a customer's line
+                    if internal and not internal_ok:
+                        continue
+                    lines.append(B.Line(it.ts, ("[internal] " + it.en) if internal else it.en, it.link or "", "",
+                                        "staff" if internal else ("customer" if it.kind == "message" else "system")))
             if lines:
                 blocks.append(B.Block(f"Project: {project.get('title') or pid} [{project.get('status') or 'spec'}]", lines,
                                       RP.project_path(pid) or ""))
         except Exception as exc:                             # noqa: BLE001 - one broken project must not hide the others
             log.warning("owner_report: project %s unreadable (%s)", pid, exc)
+    try:
+        from motor_ai_sim.development import owner_decision_mail as ODM
+        waiting = [B.Line(ts, text, RP.project_path(pid) or "", "", "customer") for ts, text, pid in ODM.report_lines(end)]
+        if waiting:
+            blocks.append(B.Block("Drafts with the key numbers, not submitted", waiting))
+    except Exception as exc:                                 # noqa: BLE001 - never hides the rest of the section
+        log.warning("owner_report: unsubmitted drafts unreadable (%s)", exc)
     try:
         from motor_ai_sim import platform_agreement as PA
         agree = []
@@ -619,7 +649,7 @@ def _fmt_motors(start: float, end: float) -> list:
         from motor_ai_sim import duty_results as DR
         from motor_ai_sim.digest import collect as C
         results = DR._read_store(DR.shared_store_path())
-        res = []
+        res, rows = [], []
         for die, cfgs in results.items():
             for cfg, duties in (cfgs.items() if isinstance(cfgs, dict) else []):
                 for duty, kinds in (duties.items() if isinstance(duties, dict) else []):
@@ -631,9 +661,14 @@ def _fmt_motors(start: float, end: float) -> list:
                             if _in(ts, start, end):
                                 fresh[k] = (row, ts)
                     if fresh:
-                        head = C.headline({k: r for k, (r, _) in fresh.items()})
-                        res.append(B.Line(max(t for _, t in fresh.values()),
-                                          f"results {die} / {cfg}, duty {duty}: " + (head or ", ".join(sorted(fresh))), "", "", "system"))
+                        rows.append((die, cfg, duty, fresh))
+        # one list: when it mixes shaft-power bases, the earlier lines say so too
+        from motor_ai_sim.digest import readable as RD
+        mixed = len({RD.line_basis({k: r for k, (r, _) in f.items()}) for *_, f in rows} - {None}) > 1
+        for die, cfg, duty, fresh in rows:
+            head = C.headline({k: r for k, (r, _) in fresh.items()}, mixed=mixed)
+            res.append(B.Line(max(t for _, t in fresh.values()),
+                              f"results {die} / {cfg}, duty {duty}: " + (head or ", ".join(sorted(fresh))), "", "", "system"))
         if res:
             blocks.append(B.Block("New results (shared ledger)", res))
     except Exception as exc:                                 # noqa: BLE001

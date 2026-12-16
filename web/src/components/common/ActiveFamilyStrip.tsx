@@ -12,6 +12,7 @@ import { useMotorStore } from '../../stores/motorStore';
 import { useUIStore } from '../../stores/uiStore';
 import { useTabContextStore } from '../../stores/tabContextStore';
 import { stripContextFor } from '../../lib/stripContext';
+import { askTake, openTakeReportIfHeld } from '../../lib/takes';
 import TabContextStrip from './TabContextStrip';
 import { pageVisible } from '../../lib/pageVisible';
 import {
@@ -21,6 +22,7 @@ import { applyDutyEverywhere } from '../../lib/dutyApply';
 import { registerSavers } from '../../lib/loadGuard';
 import { markRunsSaved } from '../../lib/unsavedWork';
 import { quotedRipple } from '../../lib/rippleAccuracy';
+import { isShaftConvention } from '../../lib/apply3d';
 import { releasedOffers, diffText, type DieDiff, type ReleasedCtxLike } from '../../lib/releasedContext';
 import HelpTip from './HelpTip';
 import { rememberDieSettings } from '../../lib/dieSettings';
@@ -47,6 +49,8 @@ import { dutyEfficiencyPct } from '../../lib/dutyEfficiency';
 import { dutyLabel, isShortTime, type DutyClassInfo } from '../../lib/dutyClass';
 import { suggestDieName } from '../../lib/dieNames';
 import { buildClashOf, movedLine, movedSave, type BuildClash } from '../../lib/buildClash';
+import { SaveRefusedError, type SaveRefusal } from '../../lib/saveRefusal';
+import SaveRefusedDialog from './SaveRefusedDialog';
 import { fetchDesignation } from './MotorDesignation';
 
 const API = import.meta.env.VITE_API_URL ?? 'http://localhost:8001';
@@ -130,7 +134,7 @@ const ActiveFamilyStrip: React.FC = () => {
     setDesig(null);
     if (ctx?.die && ctx?.config) {
       void fetchDesignation(String(ctx.die), String(ctx.config))
-        .then((a) => { if (alive) setDesig(a?.complete && a.designation ? a.designation : null); });
+        .then((a) => { if (alive) setDesig(a?.complete && a.designation ? (a.built?.designation ?? a.designation) : null); });
     }
     return () => { alive = false; };
   }, [ctx?.die, ctx?.config]);
@@ -155,6 +159,9 @@ const ActiveFamilyStrip: React.FC = () => {
   // cross-section (another lamination, e.g. a wider slot), which no
   // configuration of this die can carry (lib/buildClash).
   const [buildClash, setBuildClash] = useState<BuildClash>(null);
+  // the last save of the editor was refused: the dialog (closed by the user) and the "not saved" state of the button that outlives it
+  const [refused, setRefused] = useState<SaveRefusal | null>(null);
+  const [saveFailed, setSaveFailed] = useState(false);
   const [askCfg, setAskCfg] = useState<TextPromptState | null>(null);
   // The RELEASED-context offers (2026-09-20): a new die's name, a new
   // configuration's name, or the "discard and reload" confirmation.
@@ -357,7 +364,7 @@ const ActiveFamilyStrip: React.FC = () => {
     const tDuty = String(target?.duty || ctx?.duty || '');
     const targetConfig = String(target?.config || ctx?.config || '');
     if (!tDie || !tDuty || !targetConfig) return 'no duty is loaded';
-    setBusy(true); setMsg(null);
+    setBusy(true); setMsg(null); setSaveFailed(false);
     // null = saved; text = why not (the load guard's "Save and load" reads it)
     let outcome: string | null = null;
     try {
@@ -447,13 +454,19 @@ const ActiveFamilyStrip: React.FC = () => {
             ? Number(s.end3d.k_flux) : null;
         } catch { return null; }
       })();
-      const Tn = Math.abs(Number(s?.T_em_avg_Nm)) * (k3d ?? 1);
+      // THE SHAFT-SIDE CONVENTION (lib/apply3d.ts isShaftConvention): the run's shaft torque and power already carry the
+      // factor on the field part and the core loss on the shaft - a motor duty stores its shaft torque, a generator its
+      // field torque x k (the quantity the torque hold matches), and the power is not scaled a second time.
+      const sc = isShaftConvention(s);
+      const Tn = sc
+        ? Math.abs(Number(mode === 'generator' ? s?.T_field_k_Nm : s?.T_shaft_Nm))
+        : Math.abs(Number(s?.T_em_avg_Nm)) * (k3d ?? 1);
       // The rotor's own T·ω (k3d-scaled), i.e. SummaryTable's `pMechAbs` —
       // the mechanical loss has NOT been applied to this yet.  Both `PmW`
       // below and `dutyEfficiencyPct` derive the shaft power from this same
       // rotor figure; feeding either of them the OTHER'S already-derived
       // shaft power double-applies bearings + windage.
-      const rotorW = Math.abs(Number(s?.P_mech_W)) * (k3d ?? 1);
+      const rotorW = sc ? Number(s?.P_mech_W) : Math.abs(Number(s?.P_mech_W)) * (k3d ?? 1);
       // The duty's kW is the SHAFT power — the number the card's "Mech power"
       // tile shows (SummaryTable `pShaft`): rotor T·ω plus the bearings and
       // windage a generator's prime mover must also supply, minus them on a
@@ -565,20 +578,29 @@ const ActiveFamilyStrip: React.FC = () => {
       // without a matching run must not send a partial block — it would
       // erase the mesh this duty was solved on — and it must not be treated
       // as having captured the point either.
-      const r = await fetch(`${API}/api/family/duty`, {
+      const postDuty = () => fetch(`${API}/api/family/duty`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ die: tDie, config: targetConfig, duty: dutyBody }),
+        // the editor's own Save: the move to the die the machine on screen IS is wanted here (an explicit target of an agent never moves)
+        body: JSON.stringify({ die: tDie, config: targetConfig, duty: dutyBody, allow_move: true }),
       });
+      let r = await postDuty();
       if (!r.ok) {
         // a structured refusal ({code, message}, e.g. new_die_requires_explicit_save) is shown by its message
-        const dj = (await r.json().catch(() => ({}))).detail;
-        throw new Error(typeof dj === 'string' ? dj : (dj?.message ?? `HTTP ${r.status}`));
+        let dj = (await r.clone().json().catch(() => ({}))).detail;
+        // An existing catalogue motor is saved only by whoever took it (owner 2026-11-30): ask what the take is for, take it, repeat the save
+        // (the take id rides on the request, lib/apiAuth).  Cancelled = the refusal's own message.
+        if (dj && typeof dj === 'object' && dj.code === 'take_required' && await askTake(tDie, targetConfig)) {
+          r = await postDuty();
+          if (!r.ok) dj = (await r.json().catch(() => ({}))).detail;
+        }
+        if (!r.ok) throw new SaveRefusedError(r.status, dj);
       }
       // The save may have AUTO-RENAMED the configuration (M1-L200 -> M1-L220
       // when the stack changed) — the result recording must follow the NEW
       // name, or it 404s and the fresh run's numbers are silently lost
       // (measured: exactly that happened on the first renamed save).
       const rj = await r.json().catch(() => ({} as any));
+      openTakeReportIfHeld();      // a saved point of a TAKEN motor sits in the holder's copy: the report offers *Save into the motor* (the catalogue stays as it was until then)
       // A successful save is the strongest possible statement that the panel's
       // settings ARE this die's settings — remember them, so loading any duty
       // of this die later restores the user's own mesh, not a stray snapshot.
@@ -691,6 +713,8 @@ const ActiveFamilyStrip: React.FC = () => {
           body: JSON.stringify({ die: tDie, config: cfgName, duty: tDuty,
             drive, assignment_sig: dutyBody.assignment_sig,
             result: { efficiency_pct: dutyEfficiencyPct(s, rotorW),
+                      // the shaft-power convention of these numbers (1 = core loss on the shaft; the catalog never ranks two)
+                      ...(sc ? { shaft_conv: 1 } : {}),
                       // the refined ripple when there is one (lib/rippleAccuracy)
                       ripple_pct: quotedRipple(s).value ?? s.T_ripple_pct,
                       v_ll_peak_v: Number(s.V_line_peak_V) * (k3d ?? 1),
@@ -770,7 +794,7 @@ const ActiveFamilyStrip: React.FC = () => {
         .find((w: any) => w?.code === 'slot_width_differs_from_die');
       setMsg(`✓ saved to ${tDie} / ${cfgName} / ${tDuty}${extra}${where}`
         + (slotWarn ? ` — ⚠ ${slotMismatchLine(slotWarn)}` : ''));
-      setBuildClash(null);
+      setBuildClash(null); setSaveFailed(false);
       // The run is in the duty now: nothing finished on screen is unsaved any more
       // (lib/unsavedWork - what the load guard asks about).
       if (runMatches) markRunsSaved();
@@ -779,6 +803,8 @@ const ActiveFamilyStrip: React.FC = () => {
       const m = String(e?.message ?? e);
       outcome = m;
       setMsg(`✗ ${m}`);
+      setSaveFailed(true);
+      if (e instanceof SaveRefusedError && !e.refusal.quiet) setRefused(e.refusal);   // a refused save is a dialog, not only a line of text
       // A BUILD clash is not a dead end — it means "this is a different
       // product".  Offer the one legal way forward right here (user
       // 2026-08-25, third time hitting the wall: "this problem happened before,
@@ -1237,15 +1263,17 @@ const ActiveFamilyStrip: React.FC = () => {
       )}
       {ctx.can_write && ctx.duty && (
         <Button size="small" variant="outlined" disabled={busy} onClick={() => void save()}
-          color={buildClash ? 'error' : 'primary'}
+          color={buildClash || saveFailed ? 'error' : 'primary'}
           sx={{ textTransform: 'none', fontSize: 11, py: 0, minHeight: 22 }}>
           {busy ? <CircularProgress size={11} />
-            : buildClash ? `✗ Save to ${ctx.duty} — not saved` : `💾 Save to ${ctx.duty}`}
+            : buildClash || saveFailed ? `✗ Save to ${ctx.duty} — not saved` : `💾 Save to ${ctx.duty}`}
         </Button>
       )}
       <TextPromptDialog state={askCfg} onClose={() => setAskCfg(null)} />
       <TextPromptDialog state={askDie} onClose={() => setAskDie(null)} />
       <ConfirmDialog state={askSwitch} onClose={() => setAskSwitch(null)} />
+      <SaveRefusedDialog refusal={refused} onClose={() => setRefused(null)} canWriteSheet={!!ctx?.can_write && canWriteServer()}
+        onSheetWritten={() => { setMsg('✓ sheet written, saving again…'); void save(); }} />
     </Box>
   );
 };

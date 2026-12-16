@@ -15,12 +15,13 @@
 //     the browser that pressed ▶ already made them.
 // One implementation, so a fix to the load order can never reach one path and
 // not the other.
+import { stored2d } from './linePeak3d';
 import { applyDutyCycleBlock, applyDutySettingsBlock } from './dutySnapshot';
 import {
   rememberDieSettings, restoreDieMeshSettings, restoreDieSettings,
 } from './dieSettings';
 import {
-  activeDuty, clearDutyMaterialsKeys, dutyKey, rememberDutyOp, restoreDutyOp,
+  activeDuty, clearActiveDuty, clearDutyMaterialsKeys, dutyKey, rememberDutyOp, restoreDutyOp,
   setActiveDuty, ASSIGN_KEY,
 } from './dutySettings';
 import {
@@ -146,7 +147,7 @@ export function coupledTempsForNewMachine(duty: DutyEntry | null | undefined):
  *  field through to its duty's overlay as it is typed, so this only catches
  *  points written by something else (a Compare apply, a descent restore), but
  *  it is what makes A → B → A exact. */
-export function leaveForDuty(die: string, cfg: string, duty: string): OutgoingRef {
+export function leaveForDuty(die: string, cfg: string, duty: string | null): OutgoingRef {
   let lastDie: string | null = null;
   try {
     lastDie = localStorage.getItem('family.lastDie');
@@ -166,9 +167,10 @@ export function leaveForDuty(die: string, cfg: string, duty: string): OutgoingRe
 
 /** The apply payload — geometry, winding, materials and the duty's point. */
 export async function fetchDutyPayload(die: string, cfg: string,
-                                       duty: string): Promise<DutyPayload> {
+                                       duty: string | null): Promise<DutyPayload> {
+  // no duty (a motor with no stored point yet): the payload route describes the configuration alone
   const r = await fetch(`${API}/api/family/payload/${encodeURIComponent(die)}/`
-    + `${encodeURIComponent(cfg)}?duty=${encodeURIComponent(duty)}`);
+    + `${encodeURIComponent(cfg)}${duty ? `?duty=${encodeURIComponent(duty)}` : ''}`);
   if (!r.ok) {
     let detail = `HTTP ${r.status}`;
     try { detail = (await r.json()).detail ?? detail; } catch { /* no body */ }
@@ -234,7 +236,7 @@ async function persistMeshBlock(): Promise<void> {
   } catch { /* the server block is a convenience for the next boot; the panel is right already */ }
 }
 
-export async function applyDutyLocal(die: string, cfg: string, duty: string,
+export async function applyDutyLocal(die: string, cfg: string, duty: string | null,
                                      p: DutyPayload,
                                      prev: OutgoingRef | null,
                                      persistMesh = false,
@@ -245,7 +247,7 @@ export async function applyDutyLocal(die: string, cfg: string, duty: string,
   // than after the last one).  The catalog claims it earlier still, before its
   // server writes; both calls are idempotent.
   const opKey = dutyKey(die, cfg, duty);
-  try { setActiveDuty(die, cfg, duty); } catch { /* quota */ }
+  try { if (duty) setActiveDuty(die, cfg, duty); else clearActiveDuty(); } catch { /* quota */ }   // no duty: nothing is edited under a duty name
   // The MATERIALS are per-duty too, and their default is "the machine's own" —
   // an ABSENT key, not a value.  Cleared here, before this duty's snapshot and
   // its overlay get to state their own: without the clear, a duty that never
@@ -352,7 +354,7 @@ export async function applyDutyLocal(die: string, cfg: string, duty: string,
   // IS, and the user's un-saved edit in the cycle editor is newer and outranks
   // it.  A duty with no block writes none — a continuous point, which is what
   // every duty saved before the cycle existed was assumed to be.
-  applyDutyCycleBlock(die, cfg, duty, dd.duty_cycle);
+  if (duty) applyDutyCycleBlock(die, cfg, duty, dd.duty_cycle);
   // ── THIS duty's own operating point, last word ──────────────────────────────
   // Everything above states the point as the CATALOG has it: the payload's
   // I/rpm/γ/mode, then the snapshot the duty was solved with.  On top of that
@@ -402,6 +404,7 @@ export async function applyDutyLocal(die: string, cfg: string, duty: string,
   let stored: StoredRun[] = [];
   let primaryRun: StoredRun | null = null;
   try {
+    if (!duty) throw new Error('no duty: no stored runs');   // caught below: nothing stored, the stored-run state is cleared
     const got = await fetchDutyRuns(die, cfg, duty);
     if (!isStillCurrent()) return { machineChanged: changed, message: 'saved machine restored' };
     stored = got.runs;
@@ -450,13 +453,23 @@ export async function applyDutyLocal(die: string, cfg: string, duty: string,
     return { machineChanged: changed,
              message: `saved run state restored; Run to recompute${alsoTxt}` };
   }
+  // a duty on the shaft-side convention without its full stored summary: its requested torque / power cannot be turned
+  // into a shaft-side summary (a marker alone does not rebuild the field decomposition) - nothing is shown, re-solve
+  if (Number((rr as any).shaft_conv) === 1) {
+    clearLastTransient();
+    return { machineChanged: changed, message: 'no saved results yet; press Run in Simulation' };
+  }
   if (rr.efficiency_pct != null || dd.torque_nm != null) {
     const rpm = Number(sim.rpm) || 0;
     const omega = 2 * Math.PI * rpm / 60;
     const T = Number(dd.torque_nm) || 0;
     const Pmech = dd.power_kw != null ? Number(dd.power_kw) * 1000 : T * omega;
     const mass = Number(rr.mass_kg) || 0;
-    const Vlpk = Number(rr.v_ll_peak_v) || 0;
+    // a result stamped with end3d_k was saved WITH the factor: the summary gets the 2-D value and the factor, so the card's
+    // 3-D toggle applies it exactly once (lib/linePeak3d)
+    const line = stored2d(rr.v_ll_peak_v, rr as { end3d_k?: number | null });
+    const phase = stored2d(rr.v_phase_peak_v, rr as { end3d_k?: number | null });
+    const Vlpk = line.v2d ?? 0;
     const ploss = Number(rr.loss_w) || 0;
     const summary: Record<string, unknown> = {
       rpm, I_phase_rms_A: Number(sim.current_a) || 0,
@@ -476,9 +489,9 @@ export async function applyDutyLocal(die: string, cfg: string, duty: string,
       P_core_W: rr.p_core_w ?? undefined,
       P_stranded_W: rr.p_stranded_w ?? undefined,
       P_solid_W: rr.p_solid_w ?? undefined,
-      V_phase_peak_V: rr.v_phase_peak_v ?? undefined,
-      V_phase_rms_V: rr.v_phase_peak_v != null
-        ? Number(rr.v_phase_peak_v) / Math.SQRT2 : undefined,   // sinusoid approx
+      V_phase_peak_V: phase.v2d ?? undefined,
+      V_phase_rms_V: phase.v2d != null ? phase.v2d / Math.SQRT2 : undefined,   // sinusoid approx
+      ...(line.k !== null ? { end3d: { k_flux: line.k, V_line_peak_corrected_V: Vlpk * line.k } } : {}),
       J_coil_A_per_mm2: rr.j_coil_a_mm2 ?? undefined,
       efficiency: rr.efficiency_pct != null ? Number(rr.efficiency_pct) / 100 : 0,
       mass_total_kg: mass, mass_components: [],

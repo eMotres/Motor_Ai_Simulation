@@ -1,6 +1,7 @@
 /** Add / edit one test (Tests section).  Every input is validated by the server (a 422 names the field); the pasted rows are
  *  parsed here first so a bad line is shown before anything is sent.  One short label per field, the rest in tooltips. */
 import React, { useMemo, useState } from 'react';
+import { todayLocal } from '../../../lib/today';
 import {
   Alert, Box, Button, Checkbox, Dialog, DialogActions, DialogContent, DialogTitle, ListItemText, MenuItem, Select, Stack,
   TextField, Tooltip, Typography,
@@ -46,7 +47,7 @@ export const TestEditor: React.FC<{
   const r = record ?? null;
   const c = r?.conditions ?? {};
   const [f, setF] = useState<Record<string, string>>(() => ({
-    date: r?.date ?? new Date().toISOString().slice(0, 10), title: str(r?.title), operator: str(r?.operator),
+    date: r?.date ?? todayLocal(), title: str(r?.title), operator: str(r?.operator),
     instrument: str(r?.instrument), profile: str(r?.profile), note: str(r?.note), noteInternal: str(r?.note_internal),
     ambient: str(c.ambient_c), humidity: str(c.humidity_pct), state: str(c.state), rotor: c.rotor ?? 'in',
     magnetTemp: str(c.magnet_temp_c), leadsLength: str(r?.leads?.length_mm), leadsAwg: str(r?.leads?.awg),
@@ -123,7 +124,7 @@ export const TestEditor: React.FC<{
   const tf = (k: string, opts: { tip?: string; w?: number; multiline?: boolean; type?: string } = {}) => (
     <TextField key={k} size="small" label={tt(k)} value={f[k] ?? ''} onChange={set(k)} type={opts.type}
       multiline={opts.multiline} minRows={opts.multiline ? 2 : undefined}
-      sx={{ width: opts.w ?? 150, '& .MuiInputBase-input': { fontSize: 12.5 } }} InputLabelProps={{ shrink: true }}
+      sx={{ width: opts.w ?? 150 }} InputLabelProps={{ shrink: true }}
       InputProps={opts.tip ? { endAdornment: <HelpTip title={opts.tip} /> } : undefined} />
   );
   const kindLabel = t(`tests.sub.${kind}`);
@@ -172,7 +173,7 @@ export const TestEditor: React.FC<{
             <Box>
               <TextField size="small" fullWidth multiline minRows={5} value={f.rows} onChange={set('rows')}
                 label={tt('rows', { columns: columnsFor(kind).map((col) => t(`tests.cols.${col}`)).join(' / ') })}
-                InputLabelProps={{ shrink: true }} sx={{ '& .MuiInputBase-input': { fontSize: 12, fontFamily: 'monospace' } }}
+                InputLabelProps={{ shrink: true }} sx={{ '& .MuiInputBase-input': { fontFamily: 'monospace' } }}
                 InputProps={{ endAdornment: <HelpTip title={tt('rowsTip')} /> }} />
               {parsed && (
                 <Typography sx={{ fontSize: 12, mt: 0.4, color: parsed.errors.length ? '#f87171' : 'var(--text-2)' }}>
@@ -188,7 +189,7 @@ export const TestEditor: React.FC<{
               <Tooltip title={tt('documents')} placement="top">
                 <Select size="small" multiple displayEmpty value={docs} onChange={(e) => setDocs(e.target.value as string[])}
                   renderValue={(v) => (v.length ? `${tt('documents')}: ${v.length}` : tt('documents'))}
-                  sx={{ minWidth: 200, fontSize: 12.5 }}>
+                  sx={{ minWidth: 200 }}>
                   {documents.map((d) => (
                     <MenuItem key={d.id} value={d.id} dense>
                       <Checkbox size="small" checked={docs.includes(d.id)} /><ListItemText primary={d.name} />

@@ -49,7 +49,9 @@ GEOMETRY_DENYLIST = frozenset({
     "rotor_house_height", "shaft_height", "magnet_fill_down", "magnet_fill_up",
     "magnet_fill_radius", "magnet_up_gap", "rotor_hole", "magnet_down_height",
     "magnet_lamination", "stator_fillet_r", "stator_fillet_r1", "rotor_fill_r",
-    "stator_outer_notches",
+    "stator_outer_notches", "magnet_flat", "magnet_pocket_clearance",
+    "magnet_width", "magnet_chamfer", "pocket_corner_r", "pocket_follows_chamfer",
+    "magnet_heel", "magnet_chamfer_bottom",
     "stator_inner_radius", "rotor_outer_radius", "rotor_inner_radius",
     "slot_width", "shaft_diameter", "slot_pitch", "pole_pitch", "angle_slot",
     "angle_pole", "daxis_deg", "bh_curve", "core_loss_curves", "payload",
@@ -70,7 +72,7 @@ COMMERCIAL_DENYLIST = frozenset({
     # the cost estimate's exchange rates and display-currency totals (``display_currency`` is caught by "currency")
     "fx", "fx_status", "rates", "converted",
     # the cost estimate's DHL quote table and shipping margin (``price`` / ``quoted_on`` inside are caught by the tokens)
-    "dhl_lanes", "ship_margin_pct", "ship_round_eur",
+    "dhl_lanes", "ship_margin_pct", "ship_round_eur", "ship_parcels", "ship_box_cm", "ship_service", "next_unit",
     # the customer's shared quote (owner 2026-11-03): its flag, mark, payment terms and display rates never leave
     # through the MCP either (``price`` / ``quote`` / ``payment`` are also caught by the tokens)
     "payment_terms", "quote_shared", "shared_quote", "exchange_rates", "per_eur", "total_price",
@@ -374,20 +376,26 @@ def _battery_v(cfg: dict) -> Dict[str, Optional[float]]:
             "dc_bus_max_v": _f(b.get("v_max"))}
 
 
-def _duty_headline(d: dict) -> Dict[str, Any]:
+def _duty_headline(d: dict, k_now: Optional[float] = None) -> Dict[str, Any]:
+    from motor_ai_sim import voltage_3d
     r = d.get("result") if isinstance(d.get("result"), dict) else {}
+    vpk = voltage_3d.peak(d, k_now)
     return {"duty": d.get("name"), "mode": d.get("mode") or "motor",
             "speed_rpm": _f(d.get("rpm"), 1),
             "torque_nm": _f(d.get("torque_nm")), "power_kw": _f(d.get("power_kw")),
             "phase_current_a_rms": _f(d.get("current_arms")),
             "efficiency_pct": _f(r.get("efficiency_pct"), 2),
-            "line_voltage_peak_v": _f(r.get("v_ll_peak_v"), 1),
+            # the 3-D corrected peak, corrected once (voltage_3d); "2d" = no 3-D factor is known for this machine
+            "line_voltage_peak_v": _f(vpk["v"], 1), "line_voltage_basis": vpk["basis"],
             # THE motor mass is the FULL assembled mass (owner 2026-10-14); the active (EM parts) mass is the
             # separate row the electromagnetic model uses.  `mass_partial` = no CAD model yet: the active mass only.
             "mass_kg": _f(r.get("mass_kg")),
             "mass_active_kg": _f(r.get("mass_active_kg")),
             "mass_partial": bool(r.get("mass_partial", False)),
             "connection": d.get("star_delta") or None,
+            # the shaft-power convention of the efficiency / power (1 = core loss on the shaft; 0 = an earlier run)
+            "shaft_conv": 1 if (r.get("shaft_conv") == 1 or (d.get("summary") or {}).get("shaft_convention")
+                                == "fe_on_shaft_k3d_v1") else 0,
             "saved_at": d.get("saved_at")}
 
 
@@ -398,7 +406,9 @@ def _machines() -> List[Dict[str, Any]]:
     for die in _visible_tree():
         for c in die.get("configs") or []:
             # bench-test / validation points are not offered to outside agents (owner 2026-10-28)
-            duties = [_duty_headline(d) for d in c.get("duties") or [] if not is_test_duty(d)]
+            from motor_ai_sim import voltage_3d
+            _k = voltage_3d.config_k_flux_for(str(die.get("name") or ""), str(c.get("name") or ""))
+            duties = [_duty_headline(d, _k) for d in c.get("duties") or [] if not is_test_duty(d)]
             masses = [x["mass_kg"] for x in duties if x["mass_kg"] is not None]
             out.append({
                 "die": die.get("name"), "config": c.get("name"),
@@ -454,7 +464,10 @@ def _performance(die_name: str, cfg_name: str, duty_name: str) -> Dict[str, Any]
     from motor_ai_sim import duty_results as _dr
     stored = ((_dr.index(die_name).get(cfg_name) or {}).get(duty_name) or {})
     coupled = stored.get("coupled") if isinstance(stored.get("coupled"), dict) else {}
-    head = _duty_headline(duty)
+    from motor_ai_sim import voltage_3d
+    _k = voltage_3d.config_k_flux_for(die_name, cfg_name)
+    head = _duty_headline(duty, _k)
+    _kv = voltage_3d.kv(duty, _k)
     losses = {"total_electromagnetic_w": _f(r.get("loss_w"), 1),
               "core_w": _f(r.get("p_core_w"), 1),
               "copper_w": _f(r.get("p_stranded_w"), 1),
@@ -476,9 +489,9 @@ def _performance(die_name: str, cfg_name: str, duty_name: str) -> Dict[str, Any]
         "time_to_limit_from_cold_s": _f(ttl.get("cold_s"), 1),
         "time_to_limit_from_rated_s": _f(ttl.get("rated_s"), 1),
         "time_to_limit_part": ttl.get("part"),
-        "kv_rpm_per_v": _f(r.get("kv_rpm_per_v"), 2),
-        "kv_is_noload": (None if r.get("kv_is_noload") is None
-                         else bool(r.get("kv_is_noload"))),
+        # 3-D corrected once (voltage_3d.kv); "2d" = no 3-D factor is known for this machine
+        "kv_rpm_per_v": _f(_kv["v"], 2), "kv_basis": _kv["basis"],
+        "kv_is_noload": _kv["noload"],
         "torque_ripple_pct": _f(r.get("ripple_pct"), 2),
         "current_density_a_mm2": _f(r.get("j_coil_a_mm2"), 2),
         "end_effect_3d_factor": _f(r.get("end3d_k"), 4),
@@ -526,6 +539,7 @@ def check_fit(p: Principal, torque_nm: float, speed_rpm: float,
                 cool_of[(m["die"], m["config"], d["duty"])] = _find_cooling(
                     idx.get(str(d["duty"])) or {})
     fits, rejected = [], []
+    conv_of = {(m["die"], m["config"], d["duty"]): d.get("shaft_conv", 0) for m in ms for d in m["duties"]}
     for m in ms:
         for d in m["duties"]:
             reasons, unverified, margins = [], [], {}
@@ -564,7 +578,18 @@ def check_fit(p: Principal, torque_nm: float, speed_rpm: float,
                 rejected.append({**row, "reasons": reasons})
             else:
                 fits.append({**row, "unverified": unverified})
-    fits.sort(key=lambda r: (len(r["unverified"]),
+    # two shaft-power conventions are never ranked together: a stored duty of an earlier run (every loss on the
+    # electrical side) is flagged and sorts after the current convention's (owner 2026-11-25)
+    # The basis is named on a marked row always and on an earlier row only when the answer lists both kinds: an
+    # answer of earlier rows alone keeps its earlier shape.
+    marked_of = {id(r): conv_of.get((r["die"], r["config"], r["duty"])) == 1 for r in fits + rejected}
+    mixed = len(set(marked_of.values())) > 1
+    for r in fits + rejected:
+        if marked_of[id(r)]:
+            r["shaft_convention"] = "core loss on the shaft"
+        elif mixed:
+            r["shaft_convention"] = "earlier run: every loss on the electrical side"
+    fits.sort(key=lambda r: (not marked_of[id(r)], len(r["unverified"]),
                              r["mass_kg"] if r["mass_kg"] is not None else 1e9,
                              -(r["efficiency_pct"] or 0)))
     rejected.sort(key=lambda r: len(r["reasons"]))

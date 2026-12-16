@@ -95,13 +95,20 @@ def _check_role_change(users: dict, email: str, new_role: str) -> None:
     if (users.get(email) or {}).get("role") != "admin":
         return
     others = [e for e, r in users.items() if e != email and r.get("role") == "admin" and not r.get("disabled")]
-    others += [e for e in _auth._ADMIN_EMAILS if e != email and e not in others]
+    # an allowlisted address is a backup admin only while its loaded record is neither disabled nor a factory (oem) identity
+    # (the registry snapshot under the lock; a listed address without a record counts, as before)
+    others += [e for e in _auth._ADMIN_EMAILS if e != email and e not in others
+               and not (users.get(e) or {}).get("disabled") and (users.get(e) or {}).get("role") != "oem"
+               and (users.get(e) or {}).get("kind") != "agent"]
     if not others:
         raise RoleProtected("this is the last admin; make another account admin first")
 
 
 def _migrate_role(rec: dict) -> str:
     """Old free/pro/team/internal/etc. tiers collapse to user; admin stays admin."""
+    if rec.get("kind") == "agent":
+        value = rec.get("role") or "user"
+        return str(value) if str(value) in ("user", "engineer") else "user"
     v = rec.get("role") or rec.get("tier") or "user"
     return str(v) if str(v) in ("admin", "engineer", "oem") else "user"
 
@@ -366,17 +373,36 @@ def _verify_pw(rec: Optional[dict], password: str) -> bool:
     return hmac.compare_digest(calc, str(rec.get("pw_hash") or ""))
 
 
+def clean_person_name(raw, email: str = "") -> str:
+    """A person's name for display, one rule everywhere (accounts, production members): trimmed, one line, at most 80 characters; an address is not a name
+    (anything with ``@``, or the account's own address)."""
+    s = " ".join(str(raw or "").split())[:80]
+    if "@" in s or (email and s.lower() == str(email).strip().lower()):
+        return ""
+    return s
+
+
+def needs_name(rec: Optional[dict], email: str = "") -> bool:
+    """True for a person's account (not an agent) that has no usable name: empty, or the address itself."""
+    if not rec or rec.get("kind") == "agent":
+        return False
+    return not clean_person_name(rec.get("name"), email)
+
+
 def is_verified(rec: Optional[dict]) -> bool:
     """Absent key = a pre-2026-09-28 account = verified (read-compatible)."""
     return bool(rec) and rec.get("email_verified", True) is not False
 
 
-def create_user(email: str, password: str, role: str = "user",
+def create_user(email: str, password: Optional[str], role: str = "user",
                 name: str = "") -> dict:
     email = _norm(email)
     if not email or "@" not in email:
         raise ValueError(f"'{email}' is not an email address")
-    if len(password or "") < 8:
+    agent = password is None
+    if agent and role not in ("user", "engineer"):
+        raise ValueError("agent role must be user or engineer")
+    if not agent and len(password or "") < 8:
         raise ValueError("password must be at least 8 characters")
     if role not in ROLES:
         raise ValueError(f"role must be one of {ROLES}")
@@ -390,10 +416,34 @@ def create_user(email: str, password: str, role: str = "user",
             "disabled": False,
             "created": time.strftime("%Y-%m-%dT%H:%M:%S"),
         }
-        _apply_pw(rec, password)
+        if agent:
+            rec.update({"kind": "agent", "email_verified": True})
+        else:
+            _apply_pw(rec, password)
         users[email] = rec
         _save(users)
     return public_user(email)
+
+
+def create_agent_user(email: str, role: str = "user", name: str = "") -> dict:
+    """Create an agent account without any password material."""
+    return create_user(email, None, role=role, name=name)
+
+
+def is_agent(email: str) -> bool:
+    return (_load().get(_norm(email)) or {}).get("kind") == "agent"
+
+
+def contains_agent_recipient(message) -> bool:
+    """Fail closed before delivery when any visible or resent recipient is an agent."""
+    from email.utils import getaddresses
+    names = ("To", "Cc", "Bcc", "Resent-To", "Resent-Cc", "Resent-Bcc")
+    addresses = [addr.strip().lower() for _, addr in getaddresses(
+        [str(v) for name in names for v in message.get_all(name, [])]) if addr]
+    if not addresses:
+        return False
+    records = _load()  # unreadable registry raises; caller must suppress delivery
+    return any((records.get(addr) or {}).get("kind") == "agent" for addr in addresses)
 
 
 def set_password(email: str, password: str) -> None:
@@ -404,6 +454,8 @@ def set_password(email: str, password: str) -> None:
         users = _load()
         if email not in users:
             raise KeyError(email)
+        if users[email].get("kind") == "agent":
+            raise ValueError("password sign-in is unavailable")
         _apply_pw(users[email], password)
         users[email]["has_password"] = True
         _save(users)
@@ -645,8 +697,10 @@ def register_self(email: str, password: str, name: str = "") -> str:
         users = _load()
         rec = users.get(email)
         if rec is not None:
+            if rec.get("kind") == "agent":
+                return "exists_verified"
             return "exists_verified" if is_verified(rec) else "exists_unverified"
-        rec = {"role": "user", "name": str(name or "")[:120],
+        rec = {"role": "user", "name": clean_person_name(name, email),
                "disabled": False,
                "created": time.strftime("%Y-%m-%dT%H:%M:%S"),
                "email_verified": False, "has_password": True,
@@ -781,6 +835,8 @@ def link_google(email: str) -> None:
     with _LOCK:
         users = _load()
         rec = users.get(email)
+        if rec and rec.get("kind") == "agent":
+            raise ValueError("passwordless agent account")
         if rec is None or is_verified(rec):
             return
         _apply_pw(rec, secrets.token_urlsafe(32))
@@ -804,6 +860,8 @@ def reset_password(email: str, password: str) -> None:
         rec = users.get(email)
         if rec is None:
             raise KeyError(email)
+        if rec.get("kind") == "agent":
+            raise ValueError("password reset unavailable")
         rec.update(fields)
         rec.pop("pw_salt", None)
         rec.pop("pw_iters", None)
@@ -830,10 +888,13 @@ def update_user(email: str, *, role: Optional[str] = None,
         users = _load()
         if email not in users:
             raise KeyError(email)
+        if users[email].get("kind") == "agent" and role is not None and role not in ("user", "engineer"):
+            raise ValueError("agent role must be user or engineer")
         if role is not None:
             if role not in ROLES:
                 raise ValueError(f"role must be one of {ROLES}")
-            _check_role_change(users, email, role)
+            if users[email].get("kind") != "agent":
+                _check_role_change(users, email, role)
             users[email]["role"] = role
         if sim_quota_cpu_h_month is not _UNSET:
             q = normalize_quota(sim_quota_cpu_h_month)
@@ -876,8 +937,13 @@ def _quota_of(u: dict) -> Optional[float]:
 
 def public_user(email: str) -> dict:
     u = _load_soft().get(_norm(email)) or {}
-    return {"email": _norm(email), "role": u.get("role", "user"),
+    role = u.get("role", "user")
+    if u.get("kind") == "agent" and role not in ("user", "engineer"):
+        role = "user"
+    return {"email": _norm(email), "role": role,
+            "kind": "agent" if u.get("kind") == "agent" else "user",
             "name": u.get("name", ""), "disabled": bool(u.get("disabled")),
+            "needs_name": needs_name(u, _norm(email)),
             "created": u.get("created"),
             # monthly CPU-hour allowance (None = not set); stored only, no job is blocked by it
             "sim_quota_cpu_h_month": _quota_of(u),
@@ -1480,7 +1546,10 @@ def invite_user(email: str, *, role: str = "user", name: str = "",
             _apply_pw(rec, secrets.token_urlsafe(32))
             users[email] = rec
         else:
-            _check_role_change(users, email, role)
+            if rec.get("kind") == "agent" and role not in ("user", "engineer"):
+                raise ValueError("agent role must be user or engineer")
+            if rec.get("kind") != "agent":
+                _check_role_change(users, email, role)
             rec["role"] = role
             rec["disabled"] = False
             if name:
@@ -1531,7 +1600,7 @@ def authenticate(email: str, password: str, *, upgrade: bool = True) -> tuple[st
     hold the credential.  A legacy PBKDF2 hash is upgraded to argon2id here."""
     email = _norm(email)
     u = _load_soft().get(email)
-    if not _verify_pw(u, password):
+    if not _verify_pw(None if u and u.get("kind") == "agent" else u, password):
         return "bad", None
     if u.get("disabled"):
         return "disabled", None
@@ -1565,6 +1634,8 @@ def issue_token(email: str, sid: Optional[str] = None,
     one simply cannot be listed or revoked."""
     email = _norm(email)
     u = _load_soft().get(email) or {}
+    if u.get("kind") == "agent":
+        raise ValueError("agent accounts authenticate only with agent keys")
     now = int(time.time())
     claims = {"sub": email, "email": email, "role": u.get("role", "user"),
               "iat": now, "exp": now + int(ttl_s or _TOKEN_TTL_S),
@@ -1641,6 +1712,8 @@ def verify_token(token: str, *, renew: bool = False) -> TokenResult:
     u = users.get(email)
     if u is None:
         return TokenResult("unknown_user", email=email, sid=sid, exp=exp)
+    if u.get("kind") == "agent":
+        return TokenResult("disabled", email=email, sid=sid, exp=exp)
     if u.get("disabled"):
         return TokenResult("disabled", email=email, sid=sid, exp=exp)
 
@@ -1689,3 +1762,37 @@ def resolve_local_token(token: str) -> Optional[dict]:
     """Back-compat shim: `verify_token(...).user` or None.  New code should
     call `verify_token` and act on the REASON."""
     return verify_token(token).user
+
+
+def set_own_name(email: str, name: str) -> dict:
+    """The person sets their own name (the "What is your name?" window, the account menu).  An empty name or an address is refused; an agent has no such name."""
+    email = _norm(email)
+    clean = clean_person_name(name, email)
+    if not clean:
+        raise ValueError("enter your name")
+    with _LOCK:
+        users = _load()
+        rec = users.get(email)
+        if rec is None:
+            raise KeyError(email)
+        if rec.get("kind") == "agent":
+            raise PermissionError("agent account")
+        rec["name"] = clean
+        _save(users)
+    return public_user(email)
+
+
+def fill_name_if_missing(email: str, name: str) -> bool:
+    """Write ``name`` (the profile name Google gave) into an account that has none; an account that has one keeps it.  True when it wrote."""
+    email = _norm(email)
+    clean = clean_person_name(name, email)
+    if not clean:
+        return False
+    with _LOCK:
+        users = _load()
+        rec = users.get(email)
+        if rec is None or not needs_name(rec, email):
+            return False
+        rec["name"] = clean
+        _save(users)
+    return True

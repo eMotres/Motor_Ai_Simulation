@@ -106,4 +106,5 @@ def test_a_message_attachment_follows_the_same_limits(env):
     assert bad.status_code == 415, bad.text
     assert len(_stored(env)) == 1
     empty = c.post(url, headers=env["oem_nda"], data=fields, files={"files": ("photo.jpg", b"")})
-    assert empty.status_code == 200 and empty.json()["messages"][-1]["attachments"] == []
+    assert empty.status_code == 400 and "photo.jpg" in empty.json()["detail"]          # an empty file is refused by name, never dropped silently (#1052)
+    assert len(_stored(env)) == 1

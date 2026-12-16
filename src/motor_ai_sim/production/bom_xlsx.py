@@ -33,6 +33,11 @@ TRANSLATE_THREADS = 6
 
 XLSX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
+#: the one sheet of the factory's download (``build_factory_workbook``); an import that meets it refuses the file (``factory_file``)
+FACTORY_SHEET = "BOM (factory)"
+#: what the "per motor" column of the factory sheet says for a row that is ordered per order, not per motor (owner 2026-12-04)
+PER_ORDER_TEXT = "per order 每订单"
+
 _HEADER_ALIASES = {
     "part_id": ("partid", "零件id"),
     "name": ("part", "partname", "name", "item", "itemname", "component", "零件", "零件名称", "名称", "物料", "物料名称", "部件",
@@ -165,6 +170,9 @@ def parse_workbook(data: bytes) -> dict:
         wb = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
     except Exception:                                       # noqa: BLE001 - whatever the zip holds, it is not a workbook we can read
         return _empty_parse("not_xlsx")
+    if FACTORY_SHEET in wb.sheetnames:                      # the factory's download: no prices, not an editing file
+        wb.close()
+        return _empty_parse("factory_file")
     try:
         for ws in wb.worksheets:
             rows = []
@@ -329,7 +337,7 @@ def _new_row(row: dict, label: str, list_name: str) -> dict:
 
 
 def _existing_row(row: dict, part: dict, bom_row: Optional[dict], cost: Optional[dict], list_name: str) -> dict:
-    stored_qty = int((bom_row or {}).get("qty_per_motor") or part.get("qty_per_motor") or 1)
+    stored_qty = models.fixed_qty(bom_row) if models.is_per_order(bom_row) else int((bom_row or {}).get("qty_per_motor") or part.get("qty_per_motor") or 1)
     qty = row["qty"] if row["qty"] is not None else stored_qty
     changes: list = []
     values: dict = {}
@@ -455,7 +463,10 @@ def apply_to_bom(bom_doc: dict, plan: dict, order_qty: int) -> None:
         if row["add_row"] and row["part_id"] not in by_id:
             rows.append({"part_id": row["part_id"], "qty_per_motor": values["qty"], "order_total": values["qty"] * order_qty})
         elif "qty" in values and row["part_id"] in by_id:
-            by_id[row["part_id"]].update(qty_per_motor=values["qty"], order_total=values["qty"] * order_qty)
+            if models.is_per_order(by_id[row["part_id"]]):                     # a per-order row: the file's number is its fixed quantity
+                by_id[row["part_id"]].update(qty_per_motor=0, fixed_qty=values["qty"], order_total=values["qty"])
+            else:
+                by_id[row["part_id"]].update(qty_per_motor=values["qty"], order_total=values["qty"] * order_qty)
 
 
 def apply_to_costs(costs_doc: dict, plan: dict) -> None:
@@ -489,7 +500,27 @@ def public_plan(plan: dict) -> dict:
     return {**plan, "rows": rows}
 
 
-def build_workbook(parts: list, bom_rows: list, cost_rows: list, list_name: str) -> bytes:
+def _spec_sheet(wb, spec: Optional[dict]) -> None:
+    """A last sheet naming the specification configuration when it is not the as-built one (``spec_config``); nothing otherwise.  It has
+    no BOM header, so the import (first sheet with a BOM header) never reads it."""
+    if not spec:
+        return
+    from openpyxl.styles import Font
+    from motor_ai_sim.spreadsheet_text import force_text_cells
+    ws = wb.create_sheet(SPEC_SHEET)
+    ws.append(["Specification / 规格", "%s / %s" % (spec["label"]["en"], spec["label"]["zh"])])
+    ws.cell(row=1, column=1).font = Font(bold=True)
+    ws.column_dimensions["A"].width = 24
+    ws.column_dimensions["B"].width = 90
+    force_text_cells(ws)
+
+
+#: the sheet ``_spec_sheet`` adds
+SPEC_SHEET = "Motor 电机"
+
+
+def build_workbook(parts: list, bom_rows: list, cost_rows: list, list_name: str, assembly: Optional[dict] = None, order_qty: int = 0,
+                   spec_block: Optional[dict] = None) -> bytes:
     """The list as a file that imports back unchanged; with no rows yet it is the empty template."""
     from openpyxl import Workbook
     from openpyxl.styles import Font
@@ -514,7 +545,7 @@ def build_workbook(parts: list, bom_rows: list, cost_rows: list, list_name: str)
         spec = part.get("spec_i18n") or {}
         cost = costs.get(pid) or {}
         ws.append([
-            pid, name.get("en") or None, name.get("zh") or None, part.get("kind"), int(row.get("qty_per_motor") or 1),
+            pid, name.get("en") or None, name.get("zh") or None, part.get("kind"), models.fixed_qty(row) if models.is_per_order(row) else int(row.get("qty_per_motor") or 1),
             material.get("en") or material.get("zh") or part.get("material") or None,
             spec.get("en") or spec.get("zh") or part.get("spec") or None,
             cost.get("unit_price"), cost.get("currency") if cost.get("unit_price") is not None else None, cost.get("note") or None,
@@ -522,6 +553,80 @@ def build_workbook(parts: list, bom_rows: list, cost_rows: list, list_name: str)
     for column, width in zip("ABCDEFGHIJ", (20, 32, 24, 12, 10, 28, 28, 12, 9, 28)):
         ws.column_dimensions[column].width = width
     ws.freeze_panes = "A2"
+    from motor_ai_sim.spreadsheet_text import force_text_cells
+    force_text_cells(ws)                      # names, materials, notes are user text: text it stays, never a formula
+    if assembly:                              # the production's assembly cost on a sheet of its own: the import reads the first sheet with a BOM header only
+        wa = wb.create_sheet("Assembly cost")
+        wa.append(["Assembly cost / motor", "Currency", "Order quantity", "Assembly cost / order", "Note"])
+        for cell in wa[1]:
+            cell.font = Font(bold=True)
+        wa.append([assembly["amount"], assembly["currency"], order_qty, round(float(assembly["amount"]) * order_qty, 2), assembly.get("note") or None])
+        for column, width in zip("ABCDE", (22, 10, 15, 22, 40)):
+            wa.column_dimensions[column].width = width
+        force_text_cells(wa)
+    _spec_sheet(wb, spec_block)
+    buffer = io.BytesIO()
+    wb.save(buffer)
+    return buffer.getvalue()
+
+
+def _append_factory_rows(ws, rows: list, by_id: dict, part_files: dict, labels: dict, categories) -> None:
+    for row in rows:
+        pid = str(row.get("part_id"))
+        part = by_id[pid]
+        name = part.get("name") or {}
+        material = part.get("material_i18n") or {}
+        spec = part.get("spec_i18n") or {}
+        cat = labels.get(categories.normalize(part.get("category")) or "")
+        files = part_files.get(pid) or []
+        ws.append([
+            pid, name.get("en") or None, name.get("zh") or None,
+            ("%s %s" % (cat["en"], cat["zh"])) if cat else None, part.get("kind"),
+            material.get("en") or None, material.get("zh") or part.get("material") or None,
+            spec.get("en") or None, spec.get("zh") or part.get("spec") or None,
+            PER_ORDER_TEXT if models.is_per_order(row) else int(row.get("qty_per_motor") or 1), int(row.get("order_total") or 0),
+            "; ".join(f["name"] for f in files if f.get("kind") in ("pdf", "image")) or None,
+            "; ".join(f["name"] for f in files if f.get("kind") == "step") or None,
+        ])
+
+
+def build_factory_workbook(parts: list, bom_rows: list, part_files: dict, list_name: str = "", spec_block: Optional[dict] = None) -> bytes:
+    """The list as the factory reads it on screen (owner 2026-12-02): the part, material, specification, quantity per motor and in the order, category and the
+    file names of the drawing and the STEP, in English and Chinese.  NO price of any kind - the book is built from the BOM rows and the parts only, never from the
+    costs - and it does not import back (``FACTORY_SHEET``).  ``part_files`` = ``{part_id: [{name, kind}]}`` of what the caller may download."""
+    from openpyxl import Workbook
+    from openpyxl.styles import Font
+    from motor_ai_sim.production import categories
+
+    labels = {c["id"]: c for c in categories.CATEGORIES}
+    wb = Workbook()
+    ws = wb.active
+    ws.title = FACTORY_SHEET
+    ws.append(["Part ID 零件ID", "Name (EN)", "Name (ZH) 名称", "Category 类别", "Type 类型", "Material (EN)", "Material (ZH) 材料", "Specification (EN)",
+               "Specification (ZH) 规格", "Per motor 每台数量", "Order total 订单总数", "Drawing file 图纸文件", "STEP file STEP文件"])
+    for cell in ws[1]:
+        cell.font = Font(bold=True)
+    by_id = {str(p.get("id")): p for p in parts if isinstance(p, dict)}
+    # grouped as on screen: by the stored category, groups in the category list's order, the list order kept inside a group, a header row with the count;
+    # with no category chosen on any part the sheet stays flat
+    groups: dict = {}
+    for row in bom_rows:
+        part = by_id.get(str(row.get("part_id"))) if isinstance(row, dict) else None
+        if part is not None:
+            groups.setdefault(categories.normalize(part.get("category")) or categories.DEFAULT_CATEGORY, []).append(row)
+    grouped = any(cid != categories.DEFAULT_CATEGORY for cid in groups)
+    for cid in [c["id"] for c in categories.CATEGORIES if c["id"] in groups]:
+        if grouped:
+            ws.append(["%s %s (%d)" % (labels[cid]["en"], labels[cid]["zh"], len(groups[cid]))])
+            for cell in ws[ws.max_row]:
+                cell.font = Font(bold=True)
+        _append_factory_rows(ws, groups[cid], by_id, part_files, labels, categories)
+    for column, width in zip("ABCDEFGHIJKLM", (18, 30, 22, 26, 12, 24, 24, 28, 28, 12, 12, 34, 34)):
+        ws.column_dimensions[column].width = width
+    ws.freeze_panes = "A2"
+    from motor_ai_sim.spreadsheet_text import force_text_cells
+    force_text_cells(ws)
+    _spec_sheet(wb, spec_block)
     buffer = io.BytesIO()
     wb.save(buffer)
     return buffer.getvalue()

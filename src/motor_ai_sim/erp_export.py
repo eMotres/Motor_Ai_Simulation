@@ -71,7 +71,8 @@ def _price_of(die: str, config: str, production: Dict[str, Any]) -> Dict[str, An
         else:
             rows.append({"part_id": pid, "unit_price": None, "currency": "CNY"})
     qty = max(0, int(production.get("order_quantity") or 0))
-    s = models.compute_cost_summary(bom_rows, rows, costs.get("extras", []), costs.get("margin_pct", 0.0), qty)
+    s = models.compute_cost_summary(bom_rows, rows, costs.get("extras", []), costs.get("margin_pct", 0.0), qty,
+                                   assembly=costs.get("assembly_cost"))
     currencies = Counter(str(r.get("currency") or "CNY") for r in rows if r.get("unit_price") is not None)
     title = production.get("title") if isinstance(production.get("title"), dict) else {}
     return {"id": f"{die}/{config}", "die": die, "config": config,

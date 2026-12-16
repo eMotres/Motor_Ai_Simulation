@@ -11,6 +11,8 @@
 //   it -> Send posts it WITH the conversation and the session context.  Nothing
 //   is ever filed without that press.
 
+import type { InvoiceAssistReport } from '../modules/production/types';
+
 export type TicketType = 'bug' | 'feature' | 'question' | 'account';
 export const TICKET_TYPES: readonly TicketType[] = ['bug', 'feature', 'question', 'account'];
 export const MAX_TITLE = 120;
@@ -26,6 +28,8 @@ export interface ChatMsg {
   applied?: SpecCard[]; proposals?: SpecCard[];
   /** the hand-off of this reply, while it still needs the user (agreement, sign-up, retry) */
   handoff?: Handoff;
+  /** the result of the invoice step on the Production tab (the server's own report; never sent back to the model) */
+  invoice?: { die: string; config: string; report: InvoiceAssistReport };
 }
 export interface TicketDraft { type: TicketType; title: string; description: string; }
 export interface ChatReply {

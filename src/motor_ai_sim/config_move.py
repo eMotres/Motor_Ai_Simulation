@@ -48,6 +48,9 @@ MOVE retargets (``"<die>/<cfg>"`` -> ``"<target>/<cfg>"``):
   production, motor_tests, cad_models, cad_rebuild_queue: their per-configuration folders and the
                    ``die`` / ``config`` their JSON records name
   motor_revisions  (rename only, see above)
+  production_spec_config  (rename only) the ``spec_config`` of every OTHER production of the die that reads its
+                   specification from this configuration, and the ``old`` / ``new`` of its history rows; a MOVE is
+                   refused while one does (a spec configuration is always of the production's own die)
 
 COPY leaves the source alone and adds the copy: the file, its runs, its results and
 history rows; projects pick it up through ``development.autolink`` (a new variant of a
@@ -86,6 +89,10 @@ log = logging.getLogger(__name__)
 
 class MoveBlocked(Exception):
     """The move must not start (HTTP 409 in the route): the message says why."""
+
+
+class MoveIncomplete(RuntimeError):
+    """The steps ran but the configuration file is not at its destination: everything was undone."""
 
 
 @dataclass
@@ -757,6 +764,71 @@ def step_production(ctx: Ctx) -> None:
                             "actor": ctx.actor or "system", "time": stamp}))
 
 
+def step_production_spec_config(ctx: Ctx) -> None:
+    """``production.json`` ``spec_config`` (production/spec_config.py) names a configuration of the production's OWN die by its bare
+    name, so the folder move of :func:`step_production` does not reach it.  A rename rewrites the value and the ``old`` / ``new`` of
+    its history rows in every production of the die; a move is refused while a production of the source die reads its specification
+    from this configuration, or the moving production reads it from another one (it would point at the target die).  FAIL CLOSED: an
+    unreadable production record of the die blocks the rename or the move - it may name this configuration.  A copy changes no name."""
+    if ctx.copy:
+        return
+    from fastapi import HTTPException
+    from motor_ai_sim import json_store
+    from motor_ai_sim.production import spec_config as SC
+    from motor_ai_sim.production import store as PR
+    try:
+        die_dir = PR.production_root() / PR._safe_slug(ctx.die)
+    except Exception:                                       # noqa: BLE001
+        return
+    if not die_dir.is_dir():
+        return
+    same = lambda v: isinstance(v, str) and v.casefold() == ctx.cfg.casefold()   # noqa: E731
+
+    def _read(path: Path) -> Optional[dict]:
+        try:
+            doc = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(doc, dict) and str(doc.get("die") or "").casefold() != ctx.die.casefold():
+                return None                                 # another die sharing the folder slug
+            SC.stored_value(doc)
+        except (OSError, UnicodeDecodeError, ValueError, HTTPException):
+            raise MoveBlocked(f"production record '{path}' cannot be read; its specification configuration is unknown")
+        return doc
+
+    def _m(doc: Any) -> int:
+        n = 0
+        if same(doc.get(SC.FIELD)):
+            doc[SC.FIELD] = ctx.new_cfg
+            n += 1
+        for row in SC.history(doc):
+            for k in ("old", "new"):
+                if same(row.get(k)):
+                    row[k] = ctx.new_cfg
+                    n += 1
+        return n
+
+    for path in sorted(die_dir.glob("*/production.json")):
+        doc = _read(path)
+        if doc is None:
+            continue
+        own = ctx.is_pair(doc.get("die"), doc.get("config"))
+        value = SC.stored_value(doc)
+        if not ctx.renaming:
+            if own and value is not None and not same(value):
+                raise MoveBlocked(f"the production of '{ctx.old_key}' reads its specification from configuration '{value}' "
+                                  f"of die '{ctx.die}'; clear it before the move")
+            if not own and same(value):
+                raise MoveBlocked(f"the production of '{ctx.die}/{doc.get('config')}' reads its specification from "
+                                  f"'{ctx.old_key}'; change it before the move")
+            continue
+        with (_null_cm() if ctx.dry_run else json_store.lock_for(path)):
+            if (_json_rewrite(ctx, "production_spec_config", path, _m, "specification configuration follows the rename")
+                    and not ctx.dry_run and not own):
+                stamp = datetime.now().isoformat(timespec="seconds")
+                ctx.after.append(lambda c=str(doc.get("config") or ""), st=stamp: PR.append_audit(ctx.die, c, {
+                    "action": "spec_config.follow", "from": ctx.old_key, "to": ctx.new_key,
+                    "actor": ctx.actor or "system", "time": st}))
+
+
 def step_motor_tests(ctx: Ctx) -> None:
     from motor_ai_sim.motor_tests import store as MT
     from motor_ai_sim.production.store import _safe_slug as slug
@@ -819,6 +891,28 @@ def step_cad(ctx: Ctx) -> None:
             old_p.unlink()
             new_p = Path(RQ._path(root, ctx.dst, ctx.new_cfg))
             ctx.undo.append(lambda a=old_p, b=raw, c=new_p: (_restore_bytes(a, b), _restore_bytes(c, None)))
+
+
+def step_optimization_runs(ctx: Ctx) -> None:
+    """The saved optimisation runs of the configuration (``optimization_runs/<cfg>/``, beside the die files) follow a rename or a move.  A copy does not carry them
+    (they describe what was computed on the original)."""
+    if ctx.copy:
+        return
+    from motor_ai_sim.optimization import run_store as RS
+    old_dir, new_dir = RS.runs_dir(ctx.src_dir, ctx.cfg), RS.runs_dir(ctx.dst_dir, ctx.new_cfg)
+    if not old_dir.is_dir() or _path_key(old_dir) == _path_key(new_dir):
+        return
+    if new_dir.exists() and any(new_dir.iterdir()):
+        raise MoveBlocked(f"die '{ctx.dst}' already has saved optimisation runs for '{ctx.new_cfg}'")
+    n = sum(1 for p in old_dir.glob("*.json"))
+    ctx.add("optimization_runs", old_dir, f"{n} saved run(s) move to '{new_dir}'")
+    if ctx.dry_run:
+        return
+    new_dir.parent.mkdir(parents=True, exist_ok=True)
+    if new_dir.exists():
+        new_dir.rmdir()
+    old_dir.rename(new_dir)
+    ctx.undo.append(lambda: new_dir.rename(old_dir))
 
 
 def step_manual(ctx: Ctx) -> None:
@@ -1065,10 +1159,33 @@ def step_object_registry(ctx: Ctx) -> None:
                   "registry locators follow the configuration")
 
 
-LOCAL_STEPS = (step_files, step_fields, step_duty_results, step_context, step_workspace_memory,
+# ── configuration archive (US · structure, coordinator 2026-11-22): one additive step ──
+def step_config_archive_publish(ctx: Ctx) -> None:
+    """FIRST step: an archived configuration is archived under its new name before the new file exists (round 3 of #820)."""
+    if ctx.copy:
+        return
+    from motor_ai_sim import config_archive as CA
+    CA.publish_step(ctx, ctx.die, ctx.dst, ctx.cfg, ctx.new_cfg or ctx.cfg, blocked=MoveBlocked)
+
+
+def step_config_archive(ctx: Ctx) -> None:
+    """The configuration archive (``<shared>/object_registry/config_archive.json``): an archived configuration stays archived,
+    with its history, after a move or a rename; a copy is a new, live configuration."""
+    if ctx.copy:
+        return
+    from motor_ai_sim import config_archive as CA
+    CA.rename_step(ctx, ctx.die, ctx.dst, ctx.cfg, ctx.new_cfg or ctx.cfg, blocked=MoveBlocked)   # under the archive's lock
+# ── end configuration archive ──
+
+
+LOCAL_STEPS = (step_files, step_optimization_runs, step_fields, step_duty_results, step_context, step_workspace_memory,
                step_catalog_cards)
-GLOBAL_STEPS = (step_grants, step_projects, step_cost_estimates, step_production, step_motor_tests,
-                step_motor_revisions, step_display_state, step_production_lifecycle, step_site_publication, step_object_registry, step_cad, step_manual)
+GLOBAL_STEPS = (step_grants, step_projects, step_cost_estimates, step_production_spec_config, step_production,
+                step_motor_tests, step_motor_revisions, step_display_state, step_production_lifecycle, step_site_publication,
+                step_object_registry, step_cad, step_manual)
+#: configuration archive (coordinator 2026-11-22; round 3 of #820): the new name archived first, the old name dropped LAST,
+#: after the source file is gone - a reader never sees either name active while the files move
+ARCHIVE_STEPS = (step_config_archive_publish, step_config_archive)
 
 
 def preflight(fam: Any, die: str, cfg: str, dst: str, *, copy: bool, new_cfg: str = "",
@@ -1135,6 +1252,14 @@ def run(fam: Any, die: str, cfg: str, dst: str, *, src_dir: Path, dst_dir: Path,
     ``die/new_cfg`` - everywhere, or (``dry_run``) list where.  All or nothing."""
     if new_cfg and new_cfg != cfg and copy:
         raise ValueError("a copy keeps the configuration name")
+    from motor_ai_sim import config_archive as CA
+    with CA.transaction_lock(glob_scope):                    # identity checks, every step and the rollback (round 3 of #820)
+        return _run_locked(fam, die, cfg, dst, src_dir=src_dir, dst_dir=dst_dir, dry_run=dry_run, copy=copy,
+                           glob_scope=glob_scope, actor=actor, new_cfg=new_cfg, runs_fallback=runs_fallback)
+
+
+def _run_locked(fam: Any, die: str, cfg: str, dst: str, *, src_dir: Path, dst_dir: Path, dry_run: bool,
+                copy: bool, glob_scope: bool, actor: str, new_cfg: str, runs_fallback: Optional[Path]) -> Dict[str, Any]:
     preflight(fam, die, cfg, dst, copy=copy, new_cfg=new_cfg, glob_scope=glob_scope)
     ctx = Ctx(fam=fam, die=die, cfg=cfg, dst=dst, src_dir=src_dir, dst_dir=dst_dir, dry_run=dry_run,
               copy=copy, glob_scope=glob_scope, ws_roots=workspace_roots(fam, glob_scope), actor=actor,
@@ -1143,7 +1268,8 @@ def run(fam: Any, die: str, cfg: str, dst: str, *, src_dir: Path, dst_dir: Path,
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         ctx.backup_dir = src_dir.parent.parent / ".config_moves" / f"{stamp} {die}~{cfg}"
         ctx.backup_dir.mkdir(parents=True, exist_ok=True)
-    steps = LOCAL_STEPS + (GLOBAL_STEPS if glob_scope else ()) + (step_remove_source,)
+    arch = ARCHIVE_STEPS if glob_scope else ()
+    steps = arch[:1] + LOCAL_STEPS + (GLOBAL_STEPS if glob_scope else ()) + (step_remove_source,) + arch[1:]
     done = 0
     try:
         for step in steps:
@@ -1168,6 +1294,18 @@ def run(fam: Any, die: str, cfg: str, dst: str, *, src_dir: Path, dst_dir: Path,
         _write_manifest(ctx, status="rolled back" if not failures else "rollback incomplete", error=repr(exc))
         raise
     if not dry_run:
+        # "done" only with the file in place: a save redirected somewhere else (a workspace copy of a shared die) would leave the die without the configuration
+        # once the source is moved to the backup folder (2026-12-08: a rename after a take promote lost L155 / L150)
+        target = ctx.dst_dir / f"{ctx.new_cfg}.yaml"
+        if not target.is_file():
+            exc = MoveIncomplete(f"the configuration file '{target.name}' is not in '{ctx.dst_dir}' after the move; nothing was changed")
+            for undo in reversed(ctx.undo):
+                try:
+                    undo()
+                except Exception:                           # noqa: BLE001
+                    log.exception("config move: undo after a missing target failed")
+            _write_manifest(ctx, status="rolled back", error=repr(exc))
+            raise exc
         _write_manifest(ctx, status="done")
         for line in ctx.after:
             try:
@@ -1208,3 +1346,36 @@ def _write_manifest(ctx: Ctx, *, status: str, error: Optional[str] = None) -> No
         }, indent=1, ensure_ascii=False, default=str), encoding="utf-8")
     except OSError:
         log.warning("config move: manifest not written to %s", ctx.backup_dir, exc_info=True)
+
+
+def successor(roots: List[Path], die: str, cfg: str, *, max_hops: int = 8) -> Optional[Dict[str, str]]:
+    """Where a configuration went when it was RENAMED or MOVED (the manifests under ``<root>/.config_moves/``), following a chain of such moves
+    (L155 -> L150 -> L151); ``None`` when no finished move names it.  A copy leaves the original in place, so it is never a successor.  Read-only."""
+    moves: Dict[str, tuple] = {}
+    for root in roots:
+        base = Path(root) / ".config_moves"
+        try:
+            folders = sorted(p for p in base.iterdir() if p.is_dir())
+        except OSError:
+            continue
+        for folder in folders:
+            try:
+                m = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if not isinstance(m, dict) or m.get("status") != "done" or m.get("mode") not in ("rename", "move"):
+                continue
+            src, dst = str(m.get("from") or ""), str(m.get("to") or "")
+            if "/" in src and "/" in dst:
+                moves[src.casefold()] = (folder.name, dst)        # the folder name starts with the stamp: the later move of one key wins
+    key, seen = f"{die}/{cfg}", set()
+    out: Optional[Dict[str, str]] = None
+    for _ in range(max_hops):
+        hit = moves.get(key.casefold())
+        if not hit or key.casefold() in seen:
+            break
+        seen.add(key.casefold())
+        key = hit[1]
+        d, _sep, c = key.partition("/")
+        out = {"die": d, "config": c}
+    return out

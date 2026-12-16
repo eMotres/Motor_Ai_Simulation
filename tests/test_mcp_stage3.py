@@ -368,7 +368,8 @@ def test_oauth_consent_can_narrow_scopes(env):
     rid = O.start_authorization({"client_id": cl["client_id"], "redirect_uri": "https://claude.ai/cb",
                                  "response_type": "code", "code_challenge": "x" * 43,
                                  "code_challenge_method": "S256"})
-    assert set(O.describe_request(rid)["scopes"]) == set(K.SCOPES)
+    assert set(O.describe_request(rid)["scopes"]) == set(K.OAUTH_SCOPES)
+    assert "web_api" not in O.describe_request(rid)["scopes"]
     O.decide(rid, A, True, ["catalog:read", "designs:write"])
     code = next(iter(O._load()["codes"].values()))
     assert code["scopes"] == ["catalog:read", "designs:write"]

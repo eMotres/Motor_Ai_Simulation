@@ -8,6 +8,7 @@ import { refusalReasonKey } from './accessUi';
 import { sharedGet } from './sharedGet';
 import { handleAgreementRequired } from './platformAgreement';
 import { wrongRegionTarget } from './regionRedirect';
+import { TAKE_HEADER, takeHeaderFor } from './takes';
 
 const API = (import.meta.env.VITE_API_URL ?? 'http://localhost:8001').replace(/\/$/, '');
 const DOCUMENT_URL = new URL(window.location.href);
@@ -95,6 +96,39 @@ export function currentMatJson(): string | null {
 const COMPUTE_RE =
   /\/api\/(geometry\/mesh(2d|_extruded)?|simulation\/(physics(\/[a-z0-9_]+)?|mesh\/build2d(_sliding_band)?))(\?|$)/;
 
+/** The Bearer token the fetch wrapper below would attach to `url` (null: none - signed out, idle-closed token, or not our API).
+ *  For transports that cannot go through fetch (an XMLHttpRequest with upload progress); keeps the same rule in one place. */
+export async function authTokenForUrl(url: string): Promise<string | null> {
+  try {
+    if (!tokenGetter || !isApiUrl(url)) return null;
+    const token = await tokenGetter();
+    return token && !idleClosedTokens.has(token) ? token : null;
+  } catch { return null; }
+}
+
+/** What the fetch wrapper does with an ANSWER, for a transport that cannot use it: the idle-close notice and the refusal notice. */
+export async function noteApiAnswer(url: string, usedToken: string | null, status: number, authReason: string | null, body: unknown): Promise<void> {
+  try {
+    if (!isApiUrl(url)) return;
+    const reason = (body && typeof body === 'object' ? (body as { reason?: unknown }).reason : undefined);
+    const idleReason = authReason === 'idle_timeout' || (status === 401 && reason === 'idle_timeout');
+    if (usedToken && idleReason) {
+      const cur = tokenGetter ? await tokenGetter() : null;
+      const firstClose = !idleClosedTokens.has(usedToken);
+      idleClosedTokens.add(usedToken);
+      if (cur === usedToken && firstClose) window.dispatchEvent(new CustomEvent(AUTH_IDLE_EVENT));
+    }
+    if (status === 401 || status === 403) {
+      const key = refusalReasonKey(status, body);
+      if (key) window.dispatchEvent(new CustomEvent('api-refused', { detail: { key } }));
+    }
+    if (status === 421) {
+      const target = wrongRegionTarget(421, body, window.location.href);
+      if (target) window.location.assign(target);
+    }
+  } catch { /* a notice must never break a request */ }
+}
+
 export function installFetchAuth(): void {
   const w = window as unknown as { __fetchAuthInstalled?: boolean };
   if (w.__fetchAuthInstalled) return;
@@ -131,6 +165,15 @@ export function installFetchAuth(): void {
         if (currentAuth && /^Bearer\s+/i.test(currentAuth) && idleClosedTokens.has(currentAuth.replace(/^Bearer\s+/i, '').trim())) {
           currentHeaders.delete('Authorization');
           init = { ...init, headers: currentHeaders };
+        }
+      }
+      // A write carries the id of the take this browser holds (lib/takes.ts); the server matches it against the holder of the motor.
+      if (isApiUrl(url)) {
+        const method = (init?.method ?? (input instanceof Request ? input.method : 'GET'));
+        const th = takeHeaderFor(method);
+        if (th[TAKE_HEADER]) {
+          const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+          if (!headers.has(TAKE_HEADER)) { headers.set(TAKE_HEADER, th[TAKE_HEADER]); init = { ...init, headers }; }
         }
       }
       // P2: attach the active geometry to COMPUTE requests so the backend builds
@@ -186,6 +229,13 @@ export function installFetchAuth(): void {
         if (cur === usedToken && firstClose) {
           window.dispatchEvent(new CustomEvent(AUTH_IDLE_EVENT));
         }
+      }
+    } catch { /* a notice must never break a request */ }
+    // A result the server did NOT store because of the take rule (X-Not-Recorded): say it, one visible line (components/common/NotRecordedNotice)
+    try {
+      const nr = res.headers.get('x-not-recorded');
+      if (nr && isApiUrl(String(res.url || url))) {
+        window.dispatchEvent(new CustomEvent('result-not-recorded', { detail: { code: nr, holder: res.headers.get('x-not-recorded-holder') ?? '' } }));
       }
     } catch { /* a notice must never break a request */ }
     // A call the server's role gate REFUSED must never fail silently: say why,

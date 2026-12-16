@@ -158,10 +158,13 @@
   "applications": {
     "label": "Application",
     "all": "All applications",
-    "propeller": "Propeller",
-    "robot": "Robot",
+    "propeller": "Drone",
+    "robot": "Robotics",
     "aviation": "Aviation",
     "marine": "Marine",
+    "traction": "Traction",
+    "generator": "Generator",
+    "industrial": "Industrial",
     "filterTip": "Show only the configurations built for one application.",
     "badgeTip": "Built for: {application}.",
     "notSet": "Application not set",
@@ -269,9 +272,11 @@
     "noNameTip": "No standard name yet: the stored configuration name is shown",
     "incompleteTip": "Standard name incomplete; missing: {missing}",
     "old": "old",
-    "oldTip": "Another motor with the same designation is the one a project or production links; this copy is old",
+    "oldTip": "Another motor with the same designation and the same application is the one a project or production links; this copy is old",
+    "oldArchiveTip": "click to archive this copy",
     "production": "production {rev}",
     "computed": "computed",
+    "noPoints": "No computed points yet",
     "loadTip": "Load this motor at its default mode",
     "motorMenu": "Motor actions",
     "motors": "{n, plural, one {# motor} other {# motors}}",
@@ -294,7 +299,7 @@
     "toMyMotors": "Copy to my motors",
     "deleteMotor": "Delete",
     "newestLocked": "no link: newest locked",
-    "newestLockedTip": "No project or production links any motor of this designation; the newest locked one is taken as current",
+    "newestLockedTip": "No project or production links any motor of this designation in this application; the newest locked one is taken as current",
     "noName": "No standard name yet",
     "v": {
       "power": "Continuous power at the rated point ({duty})",
@@ -304,7 +309,8 @@
       "ripple": "Torque ripple of the stored point",
       "rippleLow": "Torque ripple, solved below the Simulation preset ({steps} steps per period, {rows} air-gap rows per side; the preset is 96 and 2): a 48-step ripple reads 3-19 % low",
       "battery": "Battery voltage, nominal ({cells} cells; range {min}-{max} V)",
-      "vllPeak": "No battery set: line-line peak voltage of the point",
+      "vllPeak": "No battery set: line-line peak voltage of the point, with the 3-D end-effect correction",
+      "vllPeak2d": "No battery set: line-line peak voltage of the point, 2-D (no 3-D end-effect correction is known for this motor)",
       "current": "Phase current (A rms)",
       "cogging": "Cogging torque, peak to peak (the saved no-load value)",
       "mass": "Motor mass"
@@ -352,8 +358,10 @@
       "open": "Open the project",
       "active": "Set Active",
       "parked": "Park",
-      "archived": "Archive"
+      "archived": "Archive",
+      "item": "{project}: {action}"
     },
+    "recordTip": "Stored record {name}: {n, plural, one {# motor} other {# motors}} of this sheet; its lock and menu are beside it",
     "newestShort": "newest",
     "filter": {
       "stage": "Stage",
@@ -362,8 +370,9 @@
       "projectTip": "Show only the motors these projects link",
       "running": "Running",
       "runningTip": "Show only the motors a computation or optimisation runs for now",
-      "onlyHighlighted": "Only {project}",
-      "onlyHighlightedTip": "Show only the motors of the project chosen in the project selector",
+      "highlightedRow": "★ {project}",
+      "showOld": "Show old ({n})",
+      "showOldTip": "Active hides the motors marked old (a project or production links their twin); turn on to show them",
       "sets": "My filters",
       "setsTip": "Saved filter sets: pick one, or save the current filters under a name (kept for your account in this browser)",
       "deleteSet": "Delete the set {name}",
@@ -373,6 +382,24 @@
       "saveCurrent": "＋ Save the current filters…",
       "count": "{shown} of {total} motors",
       "clear": "Clear"
-    }
+    },
+    "archiveMotor": "Archive"
+  },
+  "configArchive": {
+    "title": "Archive {die} / {config}",
+    "reason": "Reason",
+    "hint": "It leaves every list for everybody; nothing is deleted and Restore brings it back. Refused while a project links it, it has a Production record or a job runs on it.",
+    "confirm": "Archive",
+    "done": "{die} / {config} archived",
+    "restored": "{die} / {config} restored",
+    "show": "Show archived ({n})",
+    "open": "Open",
+    "restore": "Restore",
+    "reasonRequired": "A reason is required"
+  },
+  "held": {
+    "text": "Held by {who} since {since} — {purpose}; it opens when released.",
+    "noPurpose": "no purpose given",
+    "kept": "The motor that was loaded before is still loaded."
   }
 }

@@ -588,7 +588,7 @@ const DutyCycleEditor: React.FC = () => {
                   yaml, the backend and the report all still understand one. */}
               <Select size="small" value={form.kind}
                 onChange={(e) => patch({ kind: String(e.target.value) })}
-                sx={{ fontSize: 11, height: 30, minWidth: 220 }}>
+                sx={{ minWidth: 220 }}>
                 {[...OFFERED_KINDS].map((k) => (
                   <MenuItem key={k} value={k} sx={{ fontSize: 11 }}>
                     {KIND_LABEL[k as DutyCycleKind]}
@@ -629,7 +629,7 @@ const DutyCycleEditor: React.FC = () => {
               <Box sx={CTRL_ROW}>
                 <TextField label="t_on s" size="small" value={form.tOn ?? ''}
                   disabled
-                  sx={{ width: 96 }} inputProps={{ style: { fontSize: 12 } }}
+                  sx={{ width: 96 }}
                   InputLabelProps={{ style: { fontSize: 12 } }} />
                 <HelpTip title={tx('howLongTheSinglePullLasts')} />
               </Box>
@@ -640,7 +640,7 @@ const DutyCycleEditor: React.FC = () => {
                 <Box sx={CTRL_ROW}>
                   <TextField label={tx('cycleS')} size="small" value={form.cycleS ?? ''}
                     onChange={(e) => patch({ cycleS: e.target.value })}
-                    sx={{ width: 96 }} inputProps={{ style: { fontSize: 12 } }}
+                    sx={{ width: 96 }}
                     InputLabelProps={{ style: { fontSize: 12 } }} />
                   <HelpTip title={tx('oneOnOffPeriodInSeconds')} />
                 </Box>
@@ -649,14 +649,14 @@ const DutyCycleEditor: React.FC = () => {
                   <TextField label={tx('checkEd')} size="small" placeholder={tx('found')}
                     value={form.edPct ?? ''}
                     onChange={(e) => patch({ edPct: e.target.value })}
-                    sx={{ width: 108 }} inputProps={{ style: { fontSize: 12 } }}
+                    sx={{ width: 108 }}
                     InputLabelProps={{ style: { fontSize: 12 }, shrink: true }} />
                   <HelpTip title="Leave it blank and the allowable ED is FOUND; fill it to check one ratio and get a pass/fail." />
                 </Box>
                 <Box sx={CTRL_ROW}>
                   <Select size="small" displayEmpty value={form.restDuty ?? ''}
                     onChange={(e) => patch({ restDuty: String(e.target.value) })}
-                    sx={{ fontSize: 11, height: 30, minWidth: 190 }}>
+                    sx={{ minWidth: 190 }}>
                     <MenuItem value="" sx={{ fontSize: 11 }}>{tx('restUnpowered')}</MenuItem>
                     {names.map((n) => (
                       <MenuItem key={n} value={n} sx={{ fontSize: 11 }}>rest: {n}</MenuItem>
@@ -674,14 +674,14 @@ const DutyCycleEditor: React.FC = () => {
                 {(form.segments ?? []).map((sg, i) => (
                   <Box key={i} sx={{ display: 'flex', gap: 0.5, alignItems: 'center' }}>
                     <Select size="small" displayEmpty value={sg.duty} disabled
-                      sx={{ fontSize: 11, height: 30, minWidth: 150 }}>
+                      sx={{ minWidth: 150 }}>
                       <MenuItem value="" sx={{ fontSize: 11 }}>{tx('unpowered')}</MenuItem>
                       {names.map((n) => (
                         <MenuItem key={n} value={n} sx={{ fontSize: 11 }}>{n}</MenuItem>
                       ))}
                     </Select>
                     <TextField label="s" size="small" value={sg.t_s} disabled
-                      sx={{ width: 72 }} inputProps={{ style: { fontSize: 12 } }}
+                      sx={{ width: 72 }}
                       InputLabelProps={{ style: { fontSize: 12 } }} />
                   </Box>
                 ))}
@@ -695,7 +695,7 @@ const DutyCycleEditor: React.FC = () => {
             <Box sx={CTRL_ROW}>
               <Select size="small" displayEmpty value={form.calibrationDuty ?? ''}
                 onChange={(e) => patch({ calibrationDuty: String(e.target.value) })}
-                sx={{ fontSize: 11, height: 30, minWidth: 230 }}>
+                sx={{ minWidth: 230 }}>
                 <MenuItem value="" sx={{ fontSize: 11 }}>
                   fitted at: {rated || 'the rated duty'} (default)
                 </MenuItem>
@@ -719,7 +719,7 @@ const DutyCycleEditor: React.FC = () => {
             <Box sx={CTRL_ROW}>
               <TextField label={tx('startC')} size="small" value={form.tStartC ?? ''}
                 onChange={(e) => patch({ tStartC: e.target.value })}
-                sx={{ width: 96 }} inputProps={{ style: { fontSize: 12 } }}
+                sx={{ width: 96 }}
                 InputLabelProps={{ style: { fontSize: 12 } }} />
               <HelpTip title={tx('whereTheMachineStartsCBlank')} />
             </Box>
@@ -728,7 +728,7 @@ const DutyCycleEditor: React.FC = () => {
                 onChange={(e) => setMagnetLimit(e.target.value)}
                 placeholder={magnetCardLimit != null
                   ? String(magnetCardLimit) : 'none on the card'}
-                sx={{ width: 148 }} inputProps={{ style: { fontSize: 12 } }}
+                sx={{ width: 148 }}
                 InputLabelProps={{ style: { fontSize: 12 }, shrink: true }} />
               <HelpTip title={magnetCardLimit != null
                 ? `A magnet temperature to judge the cycle against, °C. Blank uses the assigned magnet card's own maximum working temperature, ${magnetCardLimit} °C — so the magnets are judged by default and the line is drawn.`

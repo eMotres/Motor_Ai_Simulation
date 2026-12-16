@@ -5,6 +5,8 @@ web/src/modules/production/api.ts.
 """
 from __future__ import annotations
 
+import copy
+import functools
 import logging
 import os
 import secrets
@@ -23,7 +25,8 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response, StreamingResponse
 
 from motor_ai_sim import auth, model3d, users
-from motor_ai_sim.production import bom_xlsx, store, models, access, unread, project_link, revision_alert
+from motor_ai_sim.production import bom_xlsx, costs_write, store, models, access, unread, project_link, revision_alert, remarks, superseded_links, spec_config
+from motor_ai_sim.production import scope
 from motor_ai_sim.production.access import (
     require_member, require_member_with_full_view,
     require_editor, require_editor_with_full_view,
@@ -69,7 +72,7 @@ def _price_rows(list_name: str, bom_rows: list, cost_rows: list) -> list:
     order quantity).  Tooling list: ``unit_price`` is the price of ONE piece, the line costs price x quantity, and the order quantity is 1."""
     if not list_name:
         return cost_rows
-    qty = {str(b.get("part_id")): max(0, int(b.get("qty_per_motor") or 1)) for b in bom_rows if isinstance(b, dict)}
+    qty = {str(b.get("part_id")): (1 if models.is_per_order(b) else max(0, int(b.get("qty_per_motor") or 1))) for b in bom_rows if isinstance(b, dict)}
     out = []
     for r in cost_rows:
         r2 = dict(r) if isinstance(r, dict) else r
@@ -108,13 +111,15 @@ def _production_list_for(email: str, is_admin: bool) -> list[dict]:
             if not isinstance(rec, dict) or not rec.get("die"):
                 continue
             if is_admin or models.is_member(email, rec) is not None:
-                out.append(_with_product_revision(rec))
+                out.append(_with_product_revision(spec_config.public(rec)))
     return out
 
 
 def _project_productions_for(email: str, have: set) -> list[dict]:
     """The productions of the motors linked to the projects ``email`` is a member of (``project_link``): read-only,
-    marked ``access: "project"``, without the member list and the cost flag."""
+    marked ``access: "project"``, without the member list and the cost flag.  Our staff only: a customer-side member gets none."""
+    if not project_link.is_staff_account(email):
+        return []
     try:
         from motor_ai_sim.development import store as DS
         projects = DS.list_projects()
@@ -122,7 +127,7 @@ def _project_productions_for(email: str, have: set) -> list[dict]:
         return []
     out = []
     for project in projects:
-        if project_link.project_role(email, project) is None:
+        if project_link.viewer_role(email, project) is None:
             continue
         for link in project.get("linked_motors") or []:
             if not isinstance(link, dict):
@@ -178,14 +183,29 @@ def list_productions(request: Request):
     for rec in rows:
         if rec.get("access") == "project":
             rec["unread_messages"] = 0                       # a viewer's list carries no thread counts
+            rec["open_remarks"] = 0
+            continue
+        if not _is_admin(user) and scope.member_categories(email, rec) is not None:
+            # a category-scoped supplier: the production itself and his own row, counts of his parts' threads only (scope.py)
+            sc = scope.cached(rec["die"], rec["config"], scope.member_categories(email, rec))
+            try:
+                can_open = access.full_view_denial(request, user, rec) is None
+                mine = sc.threads(unread.threads_with_unread(rec["die"], rec["config"], email)) if can_open else []
+            except Exception:                               # noqa: BLE001
+                mine = []
+            head = scope.header(rec, email)
+            rec.clear()
+            rec.update(head, unread_messages=sum(int(t.get("unread") or 0) for t in mine), open_remarks=remarks.open_count(mine))
             continue
         # a badge never breaks the list; an OEM member without the NDA cannot open the threads, so sees no count either
         try:
             can_open = access.full_view_denial(request, user, rec) is None
             rec["unread_messages"] = unread.production_count(rec["die"], rec["config"], email, started) if can_open else 0
+            rec["open_remarks"] = remarks.open_count(store.load_file(rec["die"], rec["config"], "threads.json").get("threads", [])) if can_open else 0
         except Exception:                                   # noqa: BLE001
             log.warning("unread count failed for %s/%s", rec.get("die"), rec.get("config"), exc_info=True)
             rec["unread_messages"] = 0
+            rec["open_remarks"] = 0
     return {"productions": rows}
 
 
@@ -300,6 +320,8 @@ def get_die_timeline(request: Request, die: str, today: Optional[str] = None):
         role = models.is_member(caller_email, prod)
         if not is_admin and role is None:
             continue
+        if not is_admin and scope.member_categories(caller_email, prod) is not None:
+            continue                                        # a category-scoped supplier gets no die timeline (every part, every row)
         if role == "oem" and not is_admin:
             identity = auth.caller_identity(request.headers.get("authorization"))
             rec = access._user_rec(identity.get("id") or "")
@@ -331,7 +353,9 @@ def get_production(request: Request, die: str, config: str):
         # a member of the project that links this motor: the header only, read-only (project_link)
         return {**_with_product_revision(project_link.viewer_header(production)), "access": "project",
                 "project_id": viewer["project_id"]}
-    return _with_product_revision(production)
+    if scope.is_scoped(user, production):
+        return scope.header(_with_product_revision(spec_config.public(production)), _email(user))
+    return {**_with_product_revision(spec_config.public(production)), "can_order_and_price": access.can_order_and_price(user, production), "cost_view": access.cost_view(user, production)}
 
 
 # ── shared links: who may open a production's page, and how a stranger asks ─────
@@ -360,8 +384,11 @@ def my_access(request: Request, die: str, config: str):
     admin = access.is_admin(user)
     role = models.is_member(_email(user), production) if production else None
     if production is not None and (admin or role is not None):
-        return {"access": "member", "role": role or "admin",
-                "can_share": bool(admin or role == "owner"), "factory": role == "oem" and not admin}
+        out = {"access": "member", "role": role or "admin",
+               "can_share": bool(admin or role == "owner"), "factory": role == "oem" and not admin}
+        if not admin and scope.member_categories(_email(user), production) is not None:
+            out["scope"] = {"categories": sorted(scope.member_categories(_email(user), production))}
+        return out
     if production is not None and project_link.viewer_context(_email(user), die, config) is not None:
         # a member of the project that links this motor reads the production (no share, no factory view)
         return {"access": "member", "role": project_link.VIEWER, "can_share": False, "factory": False}
@@ -396,8 +423,16 @@ def request_access(request: Request, die: str, config: str):
 
 @router.get("/{die}/{config}/parts")
 def list_parts(request: Request, die: str, config: str):
-    require_member_with_full_view(request, die, config)
-    return store.load_file(die, config, "parts.json")
+    user, production = require_member_with_full_view(request, die, config)
+    data = store.load_file(die, config, "parts.json")
+    docs = (store.load_file(die, config, "documents.json") or {}).get("documents", [])
+    stale, internal_ok = models.stale_file_ids(docs), _sees_internal(user, production)
+    sc = scope.for_request(user, production, die, config)
+    parts = data.get("parts", []) if sc is None else sc.rows(data.get("parts", []), "id")
+    if sc is not None:
+        docs = [d for d in docs if isinstance(d, dict) and sc.doc_visible(d)]
+    out = [models.resolve_part_files(p, docs, stale, internal_ok) if isinstance(p, dict) else p for p in parts]
+    return dict(data, parts=out if sc is None else [sc.part_view(p) for p in out if isinstance(p, dict)])
 
 
 @router.post("/{die}/{config}/parts")
@@ -445,8 +480,41 @@ async def update_part(request: Request, die: str, config: str, part_id: str):
                             val = str(body[k]).strip() if body[k] is not None and str(body[k]).strip() else None
                             if val != part_id:
                                 updated["parent_id"] = val
+                        elif k == "optional_step":
+                            updated[k] = models.normalize_part({"optional_step": body[k]}).get("optional_step")      # {file_id, name?} only
                         else:
                             updated[k] = body[k]
+                if "category" in body:                           # a chosen category; null takes it off (the proposal shows again)
+                    from motor_ai_sim.production import categories
+                    if body["category"] is None:
+                        updated.pop("category", None)
+                    elif categories.normalize(body["category"]):
+                        updated["category"] = categories.normalize(body["category"])
+                    else:
+                        raise HTTPException(status_code=422, detail="category: one of %s or null" % ", ".join(categories.known_ids()))
+                if "coating" in body:                            # free text, English and Chinese; empty takes it off
+                    pair = models._text_pair(body["coating"])
+                    if pair:
+                        updated["coating"] = pair
+                    else:
+                        updated.pop("coating", None)
+                if "thickness_mm" in body:
+                    try:
+                        thickness = float(body["thickness_mm"]) if body["thickness_mm"] not in (None, "") else None
+                    except (TypeError, ValueError):
+                        raise HTTPException(status_code=422, detail="thickness_mm: a number above 0 (mm) or empty")
+                    if thickness is None:
+                        updated.pop("thickness_mm", None)
+                    elif 0 < thickness <= 100:
+                        updated["thickness_mm"] = round(thickness, 4)
+                    else:
+                        raise HTTPException(status_code=422, detail="thickness_mm: a number above 0 and up to 100 (mm)")
+                if "magnetisation" in body:
+                    text = str(body["magnetisation"] or "").strip()[:200]
+                    if text:
+                        updated["magnetisation"] = text
+                    else:
+                        updated.pop("magnetisation", None)
                 if "material" in body or "material_i18n" in body:
                     mat_raw = body.get("material_i18n", body.get("material"))
                     mat_i18n = models.normalize_i18n_dict(mat_raw, default_zh=str(body.get("material") or ""))
@@ -462,12 +530,18 @@ async def update_part(request: Request, die: str, config: str, part_id: str):
                 if "description" in body:
                     updated["description"] = models.ensure_translated(models.normalize_bilingual(body["description"]))
                 if "drawing_files" in body:
-                    updated["drawing_files"] = models.normalize_part({"drawing_files": body["drawing_files"]}).get("drawing_files", [])
+                    links = models.normalize_part({"drawing_files": body["drawing_files"]}).get("drawing_files", [])
+                    # ONE current file per slot (owner 2026-12-04): the newest link of a kind replaces the earlier one
+                    updated["drawing_files"], replaced = models.one_per_slot(links)
+                    replaced_links[:] = [(r, next(k for k in updated["drawing_files"] if models.file_slot(k.get("name")) == models.file_slot(r.get("name")))) for r in replaced]
                 parts[i] = updated
                 return
         raise HTTPException(status_code=404, detail="Part not found")
 
+    replaced_links: list = []
     store.mutate_file(die, config, "parts.json", mut)
+    if replaced_links:
+        superseded_links.archive_replaced(die, config, replaced_links)
     _touch(die, config)
     _audit(_email(user), die, config, "update", "part", part_id, {"patch": body})
     parts = store.load_file(die, config, "parts.json").get("parts", [])
@@ -534,17 +608,21 @@ def get_bom(request: Request, die: str, config: str):
     bom_data = store.load_file(die, config, _bom_file(list_name))
     rows = list(bom_data.get("rows", []))
     from motor_ai_sim.production import access
+    sc = scope.for_request(user, production, die, config)
+    if sc is not None:
+        rows = sc.rows(rows)                                # a category-scoped supplier: the lines of his parts only, never a cost
     if not access.can_view_costs(user, production):
         # OEM members do not receive cost fields at all (strip them server-side)
         cleaned = [
             {
                 "part_id": str(r.get("part_id") or ""),
-                "qty_per_motor": max(0, int(r.get("qty_per_motor") or 1)),
+                "qty_per_motor": max(0, int(r.get("qty_per_motor") or 1)) if not models.is_per_order(r) else 0,
                 "order_total": max(0, int(r.get("order_total") or 0)),
+                **({"per_order": True, "fixed_qty": models.fixed_qty(r)} if models.is_per_order(r) else {}),
             }
             for r in rows if isinstance(r, dict)
         ]
-        return {"rows": cleaned}
+        return {"rows": cleaned} if sc is not None else _with_spec({"rows": cleaned}, production, die, config)
 
     costs = store.load_file(die, config, _costs_file(list_name))
     cost_map = {r["part_id"]: r for r in costs.get("rows", []) if isinstance(r, dict) and r.get("part_id")}
@@ -555,17 +633,19 @@ def get_bom(request: Request, die: str, config: str):
         if not isinstance(r, dict):
             continue
         pid = str(r.get("part_id") or "")
+        per_order = models.is_per_order(r)
         row_dict = {
             "part_id": pid,
-            "qty_per_motor": max(0, int(r.get("qty_per_motor") or 1)),
+            "qty_per_motor": max(0, int(r.get("qty_per_motor") or 1)) if not per_order else 0,
             "order_total": max(0, int(r.get("order_total") or 0)),
+            **({"per_order": True, "fixed_qty": models.fixed_qty(r)} if per_order else {}),
         }
         crow = cost_map.get(pid)
         if crow and crow.get("unit_price") is not None:
             try:
                 up = float(crow["unit_price"])
                 row_dict["unit_price"] = up
-                row_dict["line_total"] = round(up * (row_dict["qty_per_motor"] if list_name else order_qty), 2)
+                row_dict["line_total"] = round(up if per_order else up * (row_dict["qty_per_motor"] if list_name else order_qty), 2)    # a per-order price is the whole line
             except (ValueError, TypeError):
                 row_dict["unit_price"] = None
                 row_dict["line_total"] = None
@@ -582,12 +662,21 @@ def get_bom(request: Request, die: str, config: str):
         costs.get("extras", []),
         costs.get("margin_pct", 0.0),
         order_qty,
+        assembly=None if list_name else costs.get("assembly_cost"),
     )
-    return access.costs_for_caller(user, production, {
+    return _with_spec(access.costs_for_caller(user, production, {
         "rows": enriched_rows,
         "costs": costs,
         "summary": summary,
-    })
+    }), production, die, config)
+
+
+def _with_spec(out: dict, production: dict, die: str, config: str) -> dict:
+    """The BOM names the specification configuration when it is not the as-built one (``spec_config``); no key otherwise."""
+    spec = spec_config.block_for(production, die, config)
+    if spec is not None and isinstance(out, dict):
+        out["spec"] = spec
+    return out
 
 
 @router.put("/{die}/{config}/bom")
@@ -607,16 +696,65 @@ async def save_bom(request: Request, die: str, config: str):
 
 @router.get("/{die}/{config}/bom.xlsx")
 def export_bom_xlsx(request: Request, die: str, config: str):
-    """The list as Excel, for editors: it carries the prices and imports back unchanged.  With no rows yet it is the empty template."""
-    user, _production = require_editor_with_full_view(request, die, config)
+    """The list as Excel.  Editors: the prices included, and it imports back unchanged (with no rows yet it is the empty template).  The factory (a member who
+    is not an editor, behind the NDA gate): the rows it sees on screen with the file names of the drawing and the STEP, in English and Chinese, and no price
+    of any kind (owner 2026-12-02)."""
+    user, _production = require_member_with_full_view(request, die, config)
     list_name = _list_name(request)
+    if not access.can_edit(str(user.get("email") or ""), _production, access.is_admin(user)):
+        files = {o["part_id"]: o["files"] for o in _part_files(die, config, user, _production, list_name)}
+        x_parts = store.load_file(die, config, "parts.json").get("parts", [])
+        x_rows = store.load_file(die, config, _bom_file(list_name)).get("rows", [])
+        sc = scope.for_request(user, _production, die, config)
+        if sc is not None:                                  # a category-scoped supplier: his parts only
+            x_parts, x_rows = sc.rows(x_parts, "id"), sc.rows(x_rows)
+        data = bom_xlsx.build_factory_workbook(x_parts, x_rows, files, list_name,
+                                               spec_block=None if sc is not None else spec_config.block_for(_production, die, config))
+        _audit(_email(user), die, config, "download", "bom_xlsx_factory", "bom" + (":" + list_name if list_name else ""), {})
+        name = f"{die}_{config}_{list_name or 'BOM'}_factory.xlsx"
+        return Response(content=data, media_type=bom_xlsx.XLSX_MEDIA_TYPE,
+                        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}"})
+    costs_doc = store.load_file(die, config, _costs_file(list_name)) or {}
+    asm = None if list_name or not access.can_view_costs(user, _production) else models.normalize_assembly_cost(costs_doc.get("assembly_cost"))
     data = bom_xlsx.build_workbook(store.load_file(die, config, "parts.json").get("parts", []),
                                    store.load_file(die, config, _bom_file(list_name)).get("rows", []),
-                                   store.load_file(die, config, _costs_file(list_name)).get("rows", []), list_name)
+                                   costs_doc.get("rows", []), list_name, assembly=asm, order_qty=_list_order_qty(_production, list_name),
+                                   spec_block=spec_config.block_for(_production, die, config))
     _audit(_email(user), die, config, "download", "bom_xlsx", "bom" + (":" + list_name if list_name else ""), {})
     name = f"{die}_{config}_{list_name or 'BOM'}.xlsx"
     return Response(content=data, media_type=bom_xlsx.XLSX_MEDIA_TYPE,
                     headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}"})
+
+
+@router.put("/{die}/{config}/members/{email}/rights")
+async def set_member_rights(request: Request, die: str, config: str, email: str):
+    """``{"rights": ["orders_prices"]}`` for ONE member of the production - the factory's (OEM) member the owner names (an engineer only as a named exception):
+    granted or withdrawn by the production's owner or an admin (audited).  The owner and the admins have the right without being listed; the right is never given
+    by role."""
+    user, production = access.require_member_with_full_view(request, die, config)
+    if not (access.is_admin(user) or access.is_member(str(user.get("email") or ""), production) == "owner"):
+        raise HTTPException(status_code=403, detail="Only the production owner or an admin grants rights.")
+    body = await request.json()
+    raw = (body or {}).get("rights") if isinstance(body, dict) else None
+    if not isinstance(raw, list) or any(r not in models.MEMBER_RIGHTS for r in raw):
+        raise HTTPException(status_code=422, detail="rights: a list of %s." % ", ".join(models.MEMBER_RIGHTS))
+    target = email.strip().lower()
+    role = access.is_member(target, production)
+    if role not in ("oem", "engineer"):
+        raise HTTPException(status_code=422, detail="Only a member of the production who is not its owner is granted a right (the owner and the admins have it already).")
+    rights = models.clean_rights(raw, role)
+
+    def put(d):
+        for m in d.get("members") or []:
+            if isinstance(m, dict) and str(m.get("email") or "").strip().lower() == target:
+                if rights:
+                    m["rights"] = rights
+                else:
+                    m.pop("rights", None)
+        d["updated_at"] = models._now()
+    store.mutate_file(die, config, "production.json", put)
+    _audit(_email(user), die, config, "update", "member_rights", target, {"rights": rights})
+    return {"email": target, "rights": rights}
 
 
 @router.post("/{die}/{config}/bom/import")
@@ -712,6 +850,9 @@ def get_costs(request: Request, die: str, config: str):
         if crow:
             nr = models.normalize_cost_row(crow)
             nr["part_id"] = pid
+            src = costs_write.source_of_row(crow)             # where the price comes from, while the row still holds that price
+            if src:
+                nr["price_source"] = src
             rows_out.append(nr)
         else:
             rows_out.append({"part_id": pid, "unit_price": None, "currency": "CNY", "note": None})
@@ -722,10 +863,12 @@ def get_costs(request: Request, die: str, config: str):
         costs.get("extras", []),
         costs.get("margin_pct", 0.0),
         order_qty,
+        assembly=None if list_name else costs.get("assembly_cost"),
     )
     return access.costs_for_caller(user, production, {
         "rows": rows_out,
         "extras": costs.get("extras", []),
+        "assembly_cost": None if list_name else models.normalize_assembly_cost(costs.get("assembly_cost")),
         "margin_pct": float(costs.get("margin_pct", 0.0)),
         "summary": summary,
     })
@@ -733,10 +876,10 @@ def get_costs(request: Request, die: str, config: str):
 
 @router.put("/{die}/{config}/costs")
 async def save_costs(request: Request, die: str, config: str):
-    user, production = require_editor_with_full_view(request, die, config)
+    user, production = require_member_with_full_view(request, die, config)
     from motor_ai_sim.production import access
     if not access.can_edit_costs(user, production):
-        raise HTTPException(status_code=403, detail="Editor access required")
+        raise HTTPException(status_code=403, detail={"code": "order_right_required", "message": "Changing prices needs the orders and prices right of this production."})
 
     list_name = _list_name(request)
     body = await _json_or_form(request)
@@ -746,7 +889,19 @@ async def save_costs(request: Request, die: str, config: str):
         raise HTTPException(status_code=422, detail=str(exc))
     for extra in costs["extras"]:
         extra["name"] = models.ensure_translated(extra["name"])
+    stored_before = store.load_file(die, config, _costs_file(list_name)) or {}
+    if list_name or not isinstance(body, dict) or "assembly_cost" not in body:
+        costs["assembly_cost"] = None if list_name else models.normalize_assembly_cost(stored_before.get("assembly_cost"))   # an older client / the tooling list never wipes it
+    if access.cost_view(user, production) != access.COST_VIEW_FULL:        # the holder of the orders right (the factory's member) keeps our margin as it is stored: he never sets it
+        costs["margin_pct"] = float((store.load_file(die, config, _costs_file(_list_name(request))) or {}).get("margin_pct") or 0.0)
 
+    # a row the user saved unchanged keeps its price source (the cost sheet does not send it); a price typed over it drops it
+    kept = {r.get("part_id"): r for r in (store.load_file(die, config, _costs_file(list_name)) or {}).get("rows", []) if isinstance(r, dict)}
+    for r in costs["rows"]:
+        was = kept.get(r.get("part_id"))
+        src = costs_write.source_of_row(was or {})
+        if src and was.get("unit_price") == r.get("unit_price") and was.get("currency") == r.get("currency"):
+            r["price_source"] = src
     store.save_file(die, config, _costs_file(list_name), costs)
     _touch(die, config)
     _audit(_email(user), die, config, "update", "costs", "costs" + (":" + list_name if list_name else ""), {"costs": costs})
@@ -760,11 +915,47 @@ async def save_costs(request: Request, die: str, config: str):
         costs["extras"],
         costs["margin_pct"],
         order_qty,
+        assembly=costs.get("assembly_cost"),
     )
     return access.costs_for_caller(user, production, {
         **costs,
         "summary": summary,
     })
+
+
+@router.put("/{die}/{config}/assembly-cost")
+async def save_assembly_cost(request: Request, die: str, config: str):
+    """The production's ONE assembly cost per motor (owner 2026-12-01): ``{"amount": 38.5, "currency": "CNY", "note": "..."}``; ``{"amount": null}`` clears it.
+    Whoever may change prices (the holder of the orders-and-prices right, the owner, an admin) writes it, with the same 403 as a BOM price; the change is audited
+    with the value before and after.  It is a purchase-side number: the factory's cost-only view shows it as a cost, the margin and the selling price stay hidden."""
+    user, production = require_member_with_full_view(request, die, config)
+    from motor_ai_sim.production import access
+    if not access.can_edit_costs(user, production):
+        raise HTTPException(status_code=403, detail={"code": "order_right_required", "message": "Changing prices needs the orders and prices right of this production."})
+    body = await _json_or_form(request)
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=422, detail="assembly cost: an object {amount, currency, note} is expected")
+    stored = store.load_file(die, config, "costs.json") or {}
+    if not body.get("currency"):                      # the sheet's own currency: the one most of its priced rows use, else the default
+        seen = [str(r.get("currency")) for r in stored.get("rows") or [] if isinstance(r, dict) and r.get("unit_price") is not None and r.get("currency")]
+        body = {**body, "currency": max(set(seen), key=seen.count) if seen else models.DEFAULT_CURRENCY}
+    try:
+        new = models.normalize_assembly_cost(body, strict=True)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    before = models.normalize_assembly_cost(stored.get("assembly_cost"))
+
+    def put(d):
+        d["assembly_cost"] = new
+    store.mutate_file(die, config, "costs.json", put)
+    _touch(die, config)
+    _audit(_email(user), die, config, "update", "assembly_cost", "assembly_cost", {"before": before, "after": new})
+    costs = store.load_file(die, config, "costs.json") or {}
+    bom_rows = store.load_file(die, config, "bom.json").get("rows", [])
+    order_qty = _list_order_qty(production, "")
+    summary = models.compute_cost_summary(bom_rows, _price_rows("", bom_rows, costs.get("rows", [])), costs.get("extras", []), costs.get("margin_pct", 0.0),
+                                          order_qty, assembly=new)
+    return access.costs_for_caller(user, production, {"assembly_cost": new, "summary": summary})
 
 
 # ── procurement & project timeline ───────────────────────────────────────────
@@ -981,8 +1172,7 @@ def _process_document_context(die: str, config: str, lang: str):
 def _process_step_images(die: str, config: str, user: dict, production: dict,
                          parts: list[dict], steps: list[dict]) -> dict[int, list[dict]]:
     """Resolve only authorized, existing image IDs associated with process steps."""
-    can_see_internal = _sees_internal(user, production)
-    blocked_ids = set() if can_see_internal else _internal_file_ids(die, config)
+    blocked_ids = _blocked_file_ids(user, production, die, config)
     docs = (store.load_file(die, config, "documents.json") or {}).get("documents", [])
     docs = [d for d in docs if isinstance(d, dict)]
     # A document row is authoritative for selection, even if a part also repeats
@@ -991,7 +1181,7 @@ def _process_step_images(die: str, config: str, user: dict, production: dict,
     document_file_ids = {str(d.get("file_id")) for d in docs if d.get("file_id")}
     docs = [d for d in docs if _file_download_allowed(
         str(d.get("file_id") or ""), die, config, user, production, blocked_ids)]
-    superseded_file_ids = {str(d.get("file_id")) for d in docs if d.get("file_id") and models.is_superseded(d)}
+    superseded_file_ids = models.stale_file_ids(docs)
     part_by_id = {str(p.get("id")): p for p in parts if isinstance(p, dict) and p.get("id")}
     out: dict[int, list[dict]] = {}
 
@@ -1023,7 +1213,7 @@ def _process_step_images(die: str, config: str, user: dict, production: dict,
         # Step photos are a separate view, so retain only their explicit step link.
         for doc in docs:
             name = doc.get("name") or doc.get("filename")
-            if models.is_superseded(doc):
+            if models.is_superseded(doc) or doc.get("archived"):
                 continue
             is_step_photo = doc.get("step_id") == step.get("id")
             is_current_step_doc = (not doc.get("step_id") and
@@ -1037,7 +1227,7 @@ def _process_step_images(die: str, config: str, user: dict, production: dict,
             part = part_by_id.get(part_id) or {}
             for drawing in part.get("drawing_files", []) or []:
                 if (isinstance(drawing, dict) and drawing.get("kind") == "png" and
-                        not str(drawing.get("name") or "").startswith("[superseded") and
+                        not models.is_superseded({"name": drawing.get("name")}) and
                         str(drawing.get("file_id") or "") not in document_file_ids and
                         str(drawing.get("file_id") or "") not in superseded_file_ids):
                     part_value = part.get("name")
@@ -1170,13 +1360,41 @@ def _internal_file_ids(die: str, config: str) -> set:
             if d.get("internal")}
 
 
+def _is_order_document(d: dict) -> bool:
+    """An invoice or another document attached to an order: internal and price-restricted, written by the orders routes (``order_id`` / ``kind``)."""
+    return bool(d.get("order_id") or d.get("kind") in ("invoice", "order_document"))
+
+
+def _hidden_doc(user: dict, production: dict, d: dict) -> bool:
+    """Is this document hidden from this caller?  Internal documents are ours and are hidden from the factory (an OEM member) - except the order documents
+    (invoices, payment proofs, order attachments) for the member who holds the orders right: he handles those orders and must see their papers."""
+    if not d.get("internal") or _sees_internal(user, production):
+        return False
+    from motor_ai_sim.production import access
+    return not (_is_order_document(d) and access.can_order_and_price(user, production))
+
+
+def _blocked_file_ids(user: dict, production: dict, die: str, config: str) -> set:
+    """The file ids this caller may not read (the internal documents hidden from him, see :func:`_hidden_doc`)."""
+    if _sees_internal(user, production):
+        return set()
+    docs = (store.load_file(die, config, "documents.json") or {}).get("documents", [])
+    return {d.get("file_id") for d in docs if isinstance(d, dict) and _hidden_doc(user, production, d)}
+
+
 def _file_download_allowed(file_id: str, die: str, config: str, user: dict, production: dict,
                            blocked_file_ids: Optional[set] = None) -> bool:
     """Shared per-file rule for direct and bundled downloads."""
     if not store.valid_file_id(file_id):
         return False
+    from motor_ai_sim.production import offers
+    if file_id in offers.quotation_file_ids(die, config):
+        return False                                        # a supplier's quotation: only through the offers routes, never a production file
+    sc = scope.for_request(user, production, die, config)
+    if sc is not None and not sc.has_file(file_id):
+        return False                                        # a category-scoped supplier: only the files of his parts (scope.py)
     if blocked_file_ids is None:
-        blocked_file_ids = set() if _sees_internal(user, production) else _internal_file_ids(die, config)
+        blocked_file_ids = _blocked_file_ids(user, production, die, config)
     return file_id not in blocked_file_ids
 
 
@@ -1184,32 +1402,323 @@ def _file_download_allowed(file_id: str, die: str, config: str, user: dict, prod
 def list_documents(request: Request, die: str, config: str):
     user, production, _role, viewer = access.require_reader(request, die, config)
     data = store.load_file(die, config, "documents.json") or {"documents": []}
+    if request.query_params.get("view") == "archive":                  # the Archive: what is no longer current - editors only, the factory never sees it
+        if viewer is not None or not access.can_edit(str(user.get("email") or ""), production, access.is_admin(user)):
+            raise HTTPException(status_code=403, detail={"code": "editor_required", "message": "The archive is for editors."})
+        return dict(data, documents=[d for d in data.get("documents", []) if models.is_stale_doc(d)])
+    if request.query_params.get("archived") != "1":                    # ONLY the current files, for everybody: not archived, not replaced (owner 2026-12-02); the file and the row stay
+        data = dict(data, documents=[d for d in data.get("documents", []) if not models.is_stale_doc(d)])
     if viewer is not None:
         return dict(data, documents=project_link.visible_documents(data.get("documents", [])))
     if not _sees_internal(user, production):
-        data = dict(data, documents=[d for d in data.get("documents", []) if not d.get("internal")])
+        data = dict(data, documents=[d for d in data.get("documents", []) if not _hidden_doc(user, production, d)])
+    sc = scope.for_request(user, production, die, config)
+    if sc is not None:
+        # his rows only, each through the file rule (a replacement that is not his, other people as labels: scope.Scope.doc_view)
+        data = dict(data, documents=[sc.doc_view(d, production, _email(user))
+                                     for d in data.get("documents", []) if isinstance(d, dict) and sc.doc_visible(d)])
     return data
+
+
+@router.put("/{die}/{config}/files/{file_id}/share")
+async def share_file(request: Request, die: str, config: str, file_id: str):
+    """Body ``{categories: [category ids] | null}``: share ONE file with suppliers limited to those part categories (scope.py), or take the
+    share off (null / []).  For a file their own parts use but that is also linked elsewhere (a General upload later linked, a historical
+    revision row without a part, a part shared by two categories): ambiguous files stay denied until an editor shares them here.  Editors
+    only; an internal document is never shared this way; the change is audited old -> new."""
+    from motor_ai_sim.production import categories
+    user, production = require_editor_with_full_view(request, die, config)
+    if not store.valid_file_id(file_id) or store.read_uploaded_file(die, config, file_id) is None:
+        raise HTTPException(status_code=404, detail="File not found")
+    body = await request.json()
+    raw = (body or {}).get("categories") if isinstance(body, dict) else None
+    if raw is not None and (not isinstance(raw, list) or any(categories.normalize(str(c).strip().lower()) is None for c in raw)):
+        raise HTTPException(status_code=422, detail="categories: a list of %s, or null" % ", ".join(categories.known_ids()))
+    docs = [d for d in (store.load_file(die, config, "documents.json") or {}).get("documents") or [] if isinstance(d, dict)]
+    new = [c for c in categories.known_ids() if c in {categories.normalize(str(x).strip().lower()) for x in (raw or [])}]
+    if new and any(d.get("file_id") == file_id and d.get("internal") for d in docs):
+        raise HTTPException(status_code=422, detail="An internal document is not shared with suppliers.")     # clearing one is always allowed
+    legacy = sorted({str(c) for d in docs if d.get("file_id") == file_id and isinstance(d.get("for_categories"), list) for c in d["for_categories"]})
+    additive = bool((body or {}).get("add")) if isinstance(body, dict) else False
+    seen: dict = {}
+
+    def put(d):
+        files = d.setdefault("files", {})
+        seen["old"] = list(files[file_id]) if file_id in files else legacy      # what was in force: the file share, else the legacy row mark
+        # "add": the per-member "Share with him" adds his categories to what is in force; a plain write replaces it (also with [] = clear)
+        final = [c for c in categories.known_ids() if c in set(seen["old"]) | set(new)] if additive else new
+        files[file_id] = final                                                 # authoritative, also when empty: a legacy mark never revives
+        seen["new"] = final
+    store.mutate_file(die, config, scope.SHARES_FILE, put)
+    _audit(_email(user), die, config, "update", "file_share", file_id, {"effective_old": seen.get("old"), "effective_new": seen.get("new")})
+    return {"file_id": file_id, "categories": seen.get("new")}
 
 
 @router.patch("/{die}/{config}/documents/{doc_id}")
 async def patch_document(request: Request, die: str, config: str, doc_id: str):
-    """Editors mark a document internal (hidden from the factory) or not."""
+    """Editors mark a document internal (hidden from the factory) or not, move it between Documents and Certification
+    (``section``: ``"certification"`` | ``null``) and set its certification ``group`` label and ``cert_status``; ``topic`` (one of
+    :data:`models.DOCUMENT_TOPICS`, or ``null`` to go back to the derived topic) files it under a topic of the Documents tab."""
     user, _production = require_editor_with_full_view(request, die, config)
     body = await request.json()
-    if not isinstance(body, dict) or "internal" not in body:
+    if not isinstance(body, dict) or not any(k in body for k in ("internal", "section", "group", "cert_status", "topic", "kind", "name")):
+        raise HTTPException(status_code=400, detail="name, internal, section, group, cert_status, topic or kind expected")
+    new_name = _clean_file_name(body["name"]) if "name" in body else None
+    if body.get("kind") not in (None, "invoice"):                                          # null takes the invoice mark off
+        raise HTTPException(status_code=422, detail="kind: 'invoice' or null expected")
+    if "topic" in body and body["topic"] is not None and body["topic"] not in models.DOCUMENT_TOPICS:     # null clears; "" is refused
+        raise HTTPException(status_code=422, detail="topic: %s or null expected" % " | ".join(models.DOCUMENT_TOPICS))
+    if "internal" in body and not isinstance(body.get("internal"), bool):
         raise HTTPException(status_code=400, detail="internal: true | false expected")
-    flag = bool(body.get("internal"))
+    if body.get("section") not in (None, "", *models.DOCUMENT_SECTIONS):
+        raise HTTPException(status_code=422, detail="section: 'certification' or null expected")
+    if body.get("cert_status") is not None and body.get("cert_status") not in models.CERT_STATUSES:
+        raise HTTPException(status_code=422, detail="cert_status: %s expected" % " | ".join(models.CERT_STATUSES))
     found = {}
 
     def mut(d):
         for doc in d.get("documents", []):
-            if doc.get("id") == doc_id:
-                doc["internal"] = flag
-                found["doc"] = doc
+            if doc.get("id") != doc_id:
+                continue
+            if new_name is not None and new_name != doc.get("name"):
+                old = str(doc.get("name") or "")
+                if PurePosixPath(new_name.lower()).suffix != PurePosixPath(old.lower()).suffix:
+                    raise HTTPException(status_code=422, detail={"code": "extension_changed", "message": "name: the extension stays '%s' - only the name changes." % (PurePosixPath(old).suffix or "(none)")})
+                doc["previous_names"] = ([*(doc.get("previous_names") or []), old])[-20:]
+                doc["name"] = new_name
+                found["rename"] = {"from": old, "to": new_name, "file_id": doc.get("file_id")}
+            if "kind" in body:
+                if body["kind"] == "invoice":
+                    if models.is_certification(doc):
+                        raise HTTPException(status_code=422, detail="a certification document is not an invoice")
+                    doc.update(kind="invoice", internal=True, price_restricted=True)
+                else:
+                    doc.pop("kind", None)
+                    doc.pop("price_restricted", None)
+            if "internal" in body:
+                if doc.get("kind") == "invoice" and body["internal"] is False:
+                    raise HTTPException(status_code=422, detail="an invoice stays internal; take the invoice mark off first")
+                doc["internal"] = body["internal"]
+            if "topic" in body:
+                if body.get("topic"):
+                    doc["topic"] = body["topic"]
+                else:
+                    doc.pop("topic", None)
+            if "section" in body:
+                if body.get("section"):
+                    doc.update(models.normalize_certification_fields({
+                        "section": "certification",
+                        "group": body["group"] if "group" in body else doc.get("group"),
+                        "cert_status": body["cert_status"] if body.get("cert_status") else doc.get("cert_status")}))
+                else:      # back to the normal Documents list
+                    for k in ("section", "group", "cert_status"):
+                        doc.pop(k, None)
+            elif models.is_certification(doc):
+                if "group" in body:
+                    doc["group"] = models.normalize_certification_fields({"section": "certification", "group": body["group"]})["group"]
+                if body.get("cert_status"):
+                    doc["cert_status"] = body["cert_status"]
+            elif "group" in body or body.get("cert_status"):
+                raise HTTPException(status_code=422, detail="group and cert_status belong to a certification document")
+            found["doc"] = doc
+    with store.rename_scope(die, config):
+        store.mutate_file(die, config, "documents.json", mut)
+    if not found:
+        raise HTTPException(status_code=404, detail="Document not found")
+    if found.get("rename"):
+        _sync_part_file_name(die, config, found["rename"]["file_id"], found["rename"]["to"])
+    _audit(_email(user), die, config, "update", "document", doc_id,
+           {**{k: body[k] for k in ("internal", "section", "group", "cert_status", "topic", "kind") if k in body}, **({"rename": {"from": found["rename"]["from"], "to": found["rename"]["to"]}} if found.get("rename") else {})})
+    if found.get("rename"):
+        _touch(die, config)
+    return found["doc"]
+
+
+def _clean_file_name(value: Any) -> str:
+    """A file name as typed: no folder, no control characters or ``<>:"|?*``, at most 180 characters, never empty."""
+    name = str(value or "").replace("\\", "/").split("/")[-1]
+    name = "".join(c for c in name if unicodedata.category(c) != "Cc" and c not in '<>:"|?*').strip()[:180].strip()
+    if not name or name.startswith(".") or not PurePosixPath(name).suffix:
+        raise HTTPException(status_code=422, detail={"code": "bad_name", "message": "name: a file name with its extension."})
+    return name
+
+
+def _sync_part_file_name(die: str, config: str, file_id: Any, name: str) -> None:
+    """The name is copied into the part that points at the file (``drawing_files`` and ``optional_step``): the same file, the same name everywhere."""
+    fid = str(file_id or "")
+    if not fid:
+        return
+
+    def mut(d):
+        for p in d.get("parts", []):
+            if not isinstance(p, dict):
+                continue
+            for f in p.get("drawing_files") or []:
+                if isinstance(f, dict) and str(f.get("file_id")) == fid:
+                    f["name"] = name
+            step = p.get("optional_step")
+            if isinstance(step, dict) and str(step.get("file_id")) == fid:
+                step["name"] = name
+    store.mutate_file(die, config, "parts.json", mut)
+
+
+def _relink_changes(parts: list, docs: list) -> list:
+    """What moving the parts' stale links to their current documents would change: ``[{part_id, what, from, to}]`` (``what`` = ``drawing`` | ``model``).  A link
+    is stale when its file is archived or replaced; the replacement is the newest current, factory-visible document of the part with that kind of file
+    (``models.replacement_file``).  No replacement: the link is left as it is."""
+    stale = models.stale_file_ids(docs)
+    out: list = []
+    for p in parts:
+        if not isinstance(p, dict):
+            continue
+        pid = str(p.get("id"))
+        have = {str(f.get("file_id")) for f in p.get("drawing_files") or [] if isinstance(f, dict)}
+        for f in p.get("drawing_files") or []:
+            if isinstance(f, dict) and str(f.get("file_id")) in stale:
+                rep = models.replacement_file(pid, docs, models.file_ext(f.get("name")) or ("pdf" if f.get("kind") == "pdf" else "png"), include_internal=False)
+                if rep is not None:
+                    out.append({"part_id": pid, "what": "drawing", "from": f.get("name"), "to": rep.get("name"), "from_id": f.get("file_id"), "to_id": rep["file_id"], "have": str(rep["file_id"]) in have})
+        step = p.get("optional_step")
+        if isinstance(step, dict) and str(step.get("file_id")) in stale:
+            rep = models.replacement_file(pid, docs, "step", include_internal=False)
+            if rep is not None:
+                out.append({"part_id": pid, "what": "model", "from": step.get("name") or step.get("file_id"), "to": rep.get("name"), "from_id": step.get("file_id"), "to_id": rep["file_id"], "have": False})
+    return out
+
+
+def _relink_parts(die: str, config: str, apply: bool = True) -> list:
+    """Move the stale links of the parts (a drawing, the model) to the current replacement documents (owner 2026-12-02: after the old files are archived the
+    preview must show the new ones).  For a RELEASED file this moves the part's pointer only (``store.relink_scope``): the file, its bytes and its document row stay
+    and the revisions keep the file ids they released.  Returns what was (or would be) changed."""
+    docs = (store.load_file(die, config, "documents.json") or {}).get("documents", [])
+    changes = _relink_changes((store.load_file(die, config, "parts.json") or {}).get("parts", []), docs)
+    if not (apply and changes):
+        return changes
+    by = {(c["part_id"], c["what"], c["from_id"]): c for c in changes}
+
+    def mut(d):
+        for p in d.get("parts", []):
+            if not isinstance(p, dict):
+                continue
+            pid = str(p.get("id"))
+            files = []
+            for f in p.get("drawing_files") or []:
+                c = by.get((pid, "drawing", f.get("file_id"))) if isinstance(f, dict) else None
+                if c is None:
+                    files.append(f)
+                elif not c["have"] and c["to_id"] not in {x.get("file_id") for x in files}:
+                    files.append({**f, "file_id": c["to_id"], "name": c["to"], "kind": models.link_kind(c["to"], f.get("kind"))})
+                # else: the replacement is already linked - the stale link just goes
+            p["drawing_files"] = files
+            step = p.get("optional_step")
+            c = by.get((pid, "model", step.get("file_id"))) if isinstance(step, dict) else None
+            if c is not None:
+                p["optional_step"] = {"file_id": c["to_id"], "name": c["to"]}
+    with store.relink_scope(die, config):
+        store.mutate_file(die, config, "parts.json", mut)
+    return changes
+
+
+@router.post("/{die}/{config}/parts/relink")
+async def relink_parts(request: Request, die: str, config: str):
+    """Editors: move the drawing / model links of the parts that point at archived or replaced files to the part's current documents.  A dry run unless
+    ``{"apply": true}``.  Nothing is deleted; the old files stay in the Archive."""
+    user, _production = require_editor_with_full_view(request, die, config)
+    try:
+        body = await request.json()
+    except ValueError:
+        body = {}
+    apply = isinstance(body, dict) and body.get("apply") is True
+    changes = _relink_parts(die, config, apply)
+    if apply and changes:
+        _audit(_email(user), die, config, "update", "parts", "relink", {"changes": [{k: c[k] for k in ("part_id", "what", "from", "to")} for c in changes]})
+        _touch(die, config)
+    return {"applied": bool(apply and changes), "count": len(changes), "changes": [{k: c[k] for k in ("part_id", "what", "from", "to")} for c in changes]}
+
+
+_ARCHIVE_CLASS = {"pdf": "pdf", "step": "3d", "stp": "3d", "dxf": "dxf"}
+
+
+@router.post("/{die}/{config}/documents/archive-replaced")
+async def archive_replaced_documents(request: Request, die: str, config: str):
+    """One-off clean-up for editors (owner 2026-12-02): every INTERNAL file of a part that a current, factory-visible file of the same part and the same kind of file
+    (pdf / 3d = step, stp / dxf) replaces goes to the Archive.  Body ``{"apply": true}`` does it; without it (the default) it only lists what it would do.  Internal
+    documents with no replacement, invoices, order papers, certification files and assembly-step pictures are never touched.  Nothing is deleted."""
+    user, _production = require_editor_with_full_view(request, die, config)
+    try:
+        body = await request.json()
+    except ValueError:
+        body = {}
+    apply = isinstance(body, dict) and body.get("apply") is True
+    docs = [d for d in (store.load_file(die, config, "documents.json") or {}).get("documents", []) if isinstance(d, dict)]
+
+    def klass(d: dict) -> Optional[str]:
+        return _ARCHIVE_CLASS.get(PurePosixPath(str(d.get("name") or "").lower()).suffix.lstrip("."))
+
+    plan: list = []
+    for d in docs:
+        if (not d.get("internal") or not d.get("part_id") or d.get("step_id") or d.get("kind") or d.get("order_id") or models.is_certification(d)
+                or models.is_stale_doc(d) or klass(d) is None):
+            continue
+        keep = [c for c in docs if c is not d and c.get("part_id") == d.get("part_id") and not c.get("internal") and not c.get("step_id")
+                and not models.is_stale_doc(c) and klass(c) == klass(d)]
+        if keep:
+            plan.append({"doc_id": d.get("id"), "part_id": d.get("part_id"), "name": d.get("name"), "replaced_by": keep[-1].get("name")})
+    if apply and plan:
+        by = {p["doc_id"]: p for p in plan}
+
+        def mut(data):
+            for doc in data.get("documents", []):
+                p = by.get(doc.get("id"))
+                if p:
+                    doc.update(archived=True, archived_at=_now(), archived_by=_email(user), archive_reason=("older file, replaced by %s" % p["replaced_by"])[:300])
+        store.mutate_file(die, config, "documents.json", mut)
+        for p in plan:
+            _audit(_email(user), die, config, "update", "document", str(p["doc_id"]), {"archived": True, "reason": "older file, replaced by %s" % p["replaced_by"]})
+        relinked = _relink_parts(die, config)                   # a part that pointed at an archived file now points at its replacement
+        if relinked:
+            _audit(_email(user), die, config, "update", "parts", "relink", {"changes": [{k: c[k] for k in ("part_id", "what", "from", "to")} for c in relinked]})
+        _touch(die, config)
+    return {"applied": bool(apply and plan), "count": len(plan), "documents": plan}
+
+
+@router.post("/{die}/{config}/documents/{doc_id}/archive")
+async def archive_document(request: Request, die: str, config: str, doc_id: str):
+    """Take a wrongly uploaded document out of the lists (owner 2026-11-30: a trial invoice could not be removed).  Nothing is deleted: the row stays with ``archived``,
+    the reason, who and when, the file stays on disk, the audit says it.  Body ``{"reason": "..."}`` (required).  Editors and the holder of the orders-and-prices right
+    (the same people who may read an invoice); a released file stays protected by the store's own rule.  ``{"restore": true}`` brings it back."""
+    user, production = require_member_with_full_view(request, die, config)
+    if not (access.can_edit(user["email"], production, access.is_admin(user)) or access.can_edit_costs(user, production)):
+        raise HTTPException(status_code=403, detail={"code": "editor_required", "message": "Archiving a document needs editor access or the orders and prices right."})
+    body = await request.json()
+    body = body if isinstance(body, dict) else {}
+    restore = body.get("restore") is True
+    reason = str(body.get("reason") or "").strip()[:300]
+    if not restore and len(reason) < 3:
+        raise HTTPException(status_code=422, detail="reason: say why the document is archived (3 characters or more)")
+    found: dict = {}
+
+    def mut(d):
+        for doc in d.get("documents", []):
+            if doc.get("id") != doc_id:
+                continue
+            if doc.get("kind") == "invoice" and not access.can_edit_costs(user, production):
+                raise HTTPException(status_code=403, detail={"code": "order_right_required", "message": "An invoice is archived by those who may read it."})
+            if restore:
+                for k in ("archived", "archived_at", "archived_by", "archive_reason"):
+                    doc.pop(k, None)
+            else:
+                doc.update(archived=True, archived_at=_now(), archived_by=_email(user), archive_reason=reason)
+            found["doc"] = dict(doc)
     store.mutate_file(die, config, "documents.json", mut)
     if not found:
         raise HTTPException(status_code=404, detail="Document not found")
-    _audit(_email(user), die, config, "update", "document", doc_id, {"internal": flag})
+    _audit(_email(user), die, config, "update", "document", doc_id, {"archived": not restore, "reason": reason})
+    if not restore:
+        relinked = _relink_parts(die, config)                   # a part that pointed at this file now points at its current replacement document
+        if relinked:
+            _audit(_email(user), die, config, "update", "parts", "relink", {"changes": [{k: c[k] for k in ("part_id", "what", "from", "to")} for c in relinked]})
+    _touch(die, config)
     return found["doc"]
 
 
@@ -1311,16 +1820,39 @@ async def upload_document(request: Request, die: str, config: str):
     uploaded = form.get("file")
     if uploaded is None or isinstance(uploaded, str):
         raise HTTPException(status_code=400, detail="No file uploaded")
-    file_id = await _store_upload(user, die, config, uploaded)
     part_id = form.get("part_id")
     if part_id and not isinstance(part_id, str):
         part_id = str(part_id)
+    sc = scope.for_request(user, _production, die, config)
+    if sc is not None and (not sc.has_part(part_id) or form.get("step_id") or form.get("section") or form.get("kind")):
+        raise scope.not_found()                             # a category-scoped supplier uploads to one of his parts, nothing else
+    file_id = await _store_upload(user, die, config, uploaded)
     step_id = form.get("step_id")
     step_id = str(step_id).strip()[:40] if step_id else None
     if step_id and not all(c.isalnum() or c in "-_" for c in step_id):
         raise HTTPException(status_code=422, detail="bad step id")
-    doc = models.normalize_document({"step_id": step_id}, file_id, _email(user), str(uploaded.filename or "unnamed"),
+    raw = {"step_id": step_id}
+    section = str(form.get("section") or "").strip().lower()
+    if section:
+        if section not in models.DOCUMENT_SECTIONS:
+            raise HTTPException(status_code=422, detail="section: 'certification' expected")
+        # certification drafts are staff work: owner / engineer / admin only, internal unless said otherwise
+        if not access.can_edit(user["email"], _production, access.is_admin(user)):
+            raise HTTPException(status_code=403, detail="Editor access required.")
+        cert_status = str(form.get("cert_status") or "draft").strip().lower()
+        if cert_status not in models.CERT_STATUSES:
+            raise HTTPException(status_code=422, detail="cert_status: %s expected" % " | ".join(models.CERT_STATUSES))
+        internal = str(form.get("internal") or "true").strip().lower() not in ("0", "false", "no", "off")
+        raw.update(section=section, group=str(form.get("group") or ""), cert_status=cert_status, internal=internal)
+    doc = models.normalize_document(raw, file_id, _email(user), str(uploaded.filename or "unnamed"),
                                     part_id if part_id else None)
+    kind = str(form.get("kind") or "").strip().lower()
+    if kind:
+        if kind != "invoice" or section:
+            raise HTTPException(status_code=422, detail="kind: 'invoice' expected (not with a certification section)")
+        # a factory invoice (owner 2026-11-30): ours and about money - internal (hidden from the factory and project viewers on every
+        # read path) and price-restricted; only who passes can_edit_costs reads it or its proposal (production/invoice.py)
+        doc.update(kind="invoice", internal=True, price_restricted=True)
     store.mutate_file(die, config, "documents.json", lambda d: d.setdefault("documents", []).append(doc))
     _touch(die, config)
     _audit(_email(user), die, config, "create", "document", doc["id"], {"doc": doc})
@@ -1348,7 +1880,7 @@ def _authorized_file(request: Request, die: str, config: str, file_id: str):
 
 
 def _trace_file_read(request: Request, user: dict, die: str, config: str, file_id: str, name: str, data: bytes,
-                     kind: str = "production_file") -> None:
+                     kind: str = "production_file", extra: Optional[dict] = None) -> None:
     """Log one read of a production file in the traced model3d download log (who, company, NDA basis, sha256, IP) and in the production
     audit.  A log that cannot be written refuses the read (503), exactly as for a download."""
     import datetime
@@ -1370,11 +1902,11 @@ def _trace_file_read(request: Request, user: dict, die: str, config: str, file_i
                             nda=basis["type"] != "internal", nda_basis=basis, die=die, config=config,
                             motor_id="%s/%s" % (die, config), kind=kind, file=name, source_file=file_id,
                             sha256=M.sha256_bytes(data), bytes=len(data), ip=ip,
-                            user_agent=request.headers.get("user-agent", "")[:300]))
+                            user_agent=request.headers.get("user-agent", "")[:300], **(extra or {})))
     except OSError as ex:
         log.error("production: download log not writable (%s) - read refused", ex)
         raise HTTPException(status_code=503, detail="Download log unavailable; try again later.")
-    _audit(_email(user), die, config, "download" if kind == "production_file" else "view", "document", file_id, {"file": name})
+    _audit(_email(user), die, config, "download" if kind in ("production_file", "order_package") else "view", "document", file_id, {"file": name})
 
 
 def _superseded_document(die: str, config: str, file_id: str) -> Optional[dict]:
@@ -1411,6 +1943,11 @@ def download_file(request: Request, die: str, config: str, file_id: str):
     from motor_ai_sim import model3d as M
     user, _production, path = _authorized_file(request, die, config, file_id)
     old = _superseded_document(die, config, file_id)
+    sc = scope.for_request(user, _production, die, config)
+    if old is not None and sc is not None:
+        by = old.get("superseded_by") if isinstance(old.get("superseded_by"), dict) else {}
+        if not sc.has_file(by.get("file_id")):                          # the replacement is not his: no name, no id
+            old = {k: v for k, v in old.items() if k != "superseded_by"}
     if old is not None and request.query_params.get("confirm") != "1":
         return _superseded_warning(request, old)                    # a superseded file is never handed out without a warning first
     data = path.read_bytes()
@@ -1442,10 +1979,9 @@ async def step_file_view(request: Request, die: str, config: str, file_id: str):
     await run_in_threadpool(_trace_file_read, request, user, die, config, file_id, name, path.read_bytes(), "production_step_view")
     cache_dir = store.path_for(die, config) / "viewcache"
     try:
-        glb = await run_in_threadpool(step_glb.glb_for_step, path, file_id, cache_dir)
+        return await run_in_threadpool(functools.partial(step_glb.view_response, request, path, file_id, cache_dir, labels=False))
     except step_glb.StepConversionError as ex:
         raise HTTPException(status_code=ex.status, detail=ex.detail)
-    return Response(content=glb, media_type="model/gltf-binary", headers={"Cache-Control": "no-store"})
 
 
 #: file kinds the part-files view knows, by extension (anything else stays a plain document in the Documents tab)
@@ -1462,7 +1998,7 @@ def _part_files(die: str, config: str, user: dict, production: dict, list_name: 
     parts = {str(p.get("id")): p for p in (store.load_file(die, config, "parts.json") or {}).get("parts", []) if isinstance(p, dict)}
     docs = [d for d in (store.load_file(die, config, "documents.json") or {}).get("documents", []) if isinstance(d, dict)]
     blocked = set() if _sees_internal(user, production) else _internal_file_ids(die, config)
-    sup_ids = {str(d.get("file_id")) for d in docs if d.get("file_id") and models.is_superseded(d)}
+    sup_ids = models.stale_file_ids(docs)                  # archived or replaced: not a current file
     out: list[dict] = []
     for row in bom_rows:
         pid = str(row.get("part_id") or "")
@@ -1476,18 +2012,19 @@ def _part_files(die: str, config: str, user: dict, production: dict, list_name: 
             if not fid or fid in found or fid in sup_ids or not _file_download_allowed(fid, die, config, user, production, blocked):
                 return
             nm = str(name or _original_name(die, config, fid) or "")
-            if nm.startswith("[superseded"):
+            if models.is_superseded({"name": nm}):
                 return
             kind = forced or _VIEW_KIND.get(PurePosixPath(nm.lower()).suffix)
             if kind is None or store.read_uploaded_file(die, config, fid) is None:
                 return
             found[fid] = {"file_id": fid, "name": nm or fid, "kind": kind}
 
-        for d in part.get("drawing_files") or []:
-            if isinstance(d, dict):
+        rpart = models.resolve_part_files(part, docs, sup_ids, _sees_internal(user, production))       # one source: the part's own link, else its current document
+        for d in (rpart.get("drawing_files") or []):
+            if isinstance(d, dict) and not d.get("stale"):      # the part's current drawings (archived / replaced ones are stale)
                 add(d.get("file_id"), d.get("name"), "pdf" if d.get("kind") == "pdf" else None)
-        step = part.get("optional_step")
-        if isinstance(step, dict):
+        step = rpart.get("optional_step")
+        if isinstance(step, dict) and not step.get("stale"):
             add(step.get("file_id"), step.get("name"), "step")
         for d in docs:
             if str(d.get("part_id") or "") == pid and not d.get("step_id"):
@@ -1509,7 +2046,9 @@ def get_part_files(request: Request, die: str, config: str):
     """Per part of the BOM list (``?list=tooling`` for the tooling order list): its drawings and STEP file, ready for the viewer
     (owner 2026-11-12: the Tooling tab shows them).  A STEP opens in 3-D at ``files/<file_id>/model.glb``."""
     user, production = access.require_member_with_full_view(request, die, config)
-    return {"parts": _part_files(die, config, user, production, _list_name(request))}
+    out = _part_files(die, config, user, production, _list_name(request))
+    sc = scope.for_request(user, production, die, config)
+    return {"parts": out if sc is None else sc.rows(out)}
 
 
 def _original_name(die: str, config: str, file_id: str) -> Optional[str]:
@@ -1612,8 +2151,14 @@ def _unique_zip_name(folder: str, name: str, used: set[str]) -> str:
     return path
 
 
+class _NoProcess(Exception):
+    """The ZIP of a category-scoped supplier carries no process document."""
+
+
 def _archive_candidates(die: str, config: str, user: dict, production: dict) -> list[dict]:
-    """Resolve only files reachable from the module's existing downloadable views."""
+    """Resolve only files reachable from the module's existing downloadable views.  A category-scoped supplier: the rows are filtered
+    to his BEFORE a file's name is chosen (a name can come from a hidden row)."""
+    sc = scope.for_request(user, production, die, config)
     can_see_internal = _sees_internal(user, production)
     blocked_file_ids = set() if can_see_internal else _internal_file_ids(die, config)
     candidates: dict[str, dict] = {}
@@ -1627,16 +2172,16 @@ def _archive_candidates(die: str, config: str, user: dict, production: dict) -> 
             candidates[file_id] = {"file_id": file_id, "name": str(name or file_id), "folder": folder}
 
     docs = (store.load_file(die, config, "documents.json") or {}).get("documents", [])
-    superseded_ids = {str(d.get("file_id")) for d in docs if d.get("file_id") and models.is_superseded(d)}      # a replaced file is not bundled
+    superseded_ids = models.stale_file_ids(docs)      # a replaced or archived file is not bundled
     blocked_file_ids = blocked_file_ids | superseded_ids
     for doc in docs:
-        if isinstance(doc, dict):
+        if isinstance(doc, dict) and (sc is None or sc.doc_visible(doc)):
             name = doc.get("name") or doc.get("filename") or _original_name(die, config, str(doc.get("file_id") or ""))
             folder = "process" if doc.get("step_id") else ("parts-BOM" if doc.get("part_id") else "documents")
             add(doc.get("file_id"), name, folder)
 
     for thread in (store.load_file(die, config, "threads.json") or {}).get("threads", []):
-        if not isinstance(thread, dict):
+        if not isinstance(thread, dict) or (sc is not None and not sc.has_part(thread.get("part_id"))):
             continue
         for message in thread.get("messages", []) or []:
             if not isinstance(message, dict):
@@ -1647,19 +2192,20 @@ def _archive_candidates(die: str, config: str, user: dict, production: dict) -> 
 
     parts = (store.load_file(die, config, "parts.json") or {}).get("parts", [])
     for part in parts:
-        if not isinstance(part, dict):
+        if not isinstance(part, dict) or (sc is not None and not sc.has_part(part.get("id"))):
             continue
         part_name_value = part.get("name")
         part_name = (str(part_name_value.get("en") or part_name_value.get("zh") or "")
                      if isinstance(part_name_value, dict) else str(part_name_value or ""))
-        for index, drawing in enumerate(part.get("drawing_files", []) or [], 1):
-            if isinstance(drawing, dict):
+        rpart = models.resolve_part_files(part, docs, superseded_ids, can_see_internal)
+        for index, drawing in enumerate(rpart.get("drawing_files", []) or [], 1):
+            if isinstance(drawing, dict) and not drawing.get("stale"):
                 suffix = ".pdf" if drawing.get("kind") == "pdf" else ".png"
                 fallback = "%s drawing %d%s" % (_zip_component(part_name, "Part"), index, suffix)
                 add(drawing.get("file_id"), drawing.get("name") or fallback, "drawings")
-        optional = part.get("optional_step")
-        if isinstance(optional, dict):
-            add(optional.get("file_id"), "%s optional step.step" % _zip_component(part_name, "Part"), "drawings")
+        optional = rpart.get("optional_step")
+        if isinstance(optional, dict) and not optional.get("stale"):
+            add(optional.get("file_id"), optional.get("name") or "%s optional step.step" % _zip_component(part_name, "Part"), "drawings")
     return list(candidates.values())
 
 
@@ -1678,6 +2224,7 @@ def download_documents_zip(request: Request, die: str, config: str, lang: str = 
     user, production = require_member_with_full_view(request, die, config)
     revision = str(production.get("current_revision") or "1.0")
     candidates = _archive_candidates(die, config, user, production)
+    include_process = not scope.is_scoped(user, production)      # a category-scoped supplier: his parts' files only, no process document
     resolved: list[dict] = []
     missing: list[str] = []
     missing_seen: set[str] = set()
@@ -1712,19 +2259,26 @@ def download_documents_zip(request: Request, die: str, config: str, lang: str = 
     written_count = 0
     archive_bytes = 0
     try:
-        prod, parts, steps, _sections, process_html_text = _process_document_context(die, config, lang)
-        process_html = process_html_text.encode("utf-8")
+        process_html = b""
         process_payload_path: Optional[Path] = None
+        process_payload_size, process_payload_is_pdf, process_entry_name = 0, False, ""
         process_fallback_note = ""
+        if include_process:
+            prod, parts, steps, _sections, process_html_text = _process_document_context(die, config, lang)
+            process_html = process_html_text.encode("utf-8")
         from motor_ai_sim.production import process_pdf as PDF
         with tempfile.TemporaryDirectory(prefix="production-process-zip-") as work_dir:
-            process_payload_path = Path(work_dir) / "process.pdf"
+            process_payload_path = Path(work_dir) / "process.pdf" if include_process else None
             try:
+                if not include_process:
+                    raise _NoProcess()
                 images = _process_step_images(die, config, user, production, parts, steps)
                 PDF.render_process_pdf(process_html_text, process_payload_path, step_images=images, lang=lang)
                 process_payload_size = process_payload_path.stat().st_size
                 process_entry_name = "%s_%s_process_%s.pdf" % (die, config, lang)
                 process_payload_is_pdf = True
+            except _NoProcess:
+                pass
             except PDF.ProcessPdfUnavailable as exc:
                 process_payload_path = None
                 process_payload_size = len(process_html)
@@ -1760,8 +2314,10 @@ def download_documents_zip(request: Request, die: str, config: str, lang: str = 
                         if archive_name not in missing_seen:
                             missing.append(archive_name)
                             missing_seen.add(archive_name)
-                process_name = _unique_zip_name("process", process_entry_name, used)
-                if process_payload_is_pdf and process_payload_path is not None:
+                process_name = _unique_zip_name("process", process_entry_name, used) if include_process else ""
+                if not include_process:
+                    pass
+                elif process_payload_is_pdf and process_payload_path is not None:
                     process_entry_bytes = 0
                     with process_payload_path.open("rb") as source, zf.open(_Utf8ZipInfo(process_name), "w") as target:
                         while True:
@@ -1851,11 +2407,55 @@ def download_documents_zip(request: Request, die: str, config: str, lang: str = 
 
 # ── threads / messages ───────────────────────────────────────────────────────
 
+def _thread_out(user: dict, production: dict, die: str, config: str, thread: Any) -> Any:
+    """A thread as a category-scoped supplier reads it: attachments through the file rule, then other people as role labels."""
+    sc = scope.for_request(user, production, die, config)
+    if sc is None or not isinstance(thread, dict):
+        return thread
+    return scope.people(sc.thread_view(thread), production, _email(user))
+
+
+def _people(user: dict, production: dict, value: Any) -> Any:
+    """For a category-scoped supplier: other people's addresses become role labels (scope.people); unchanged for everybody else."""
+    return scope.people(value, production, _email(user)) if scope.is_scoped(user, production) else value
+
+
+def _scoped_thread(user: dict, production: dict, die: str, config: str, thread_id: str) -> None:
+    """404 when a category-scoped supplier names a thread that is not one of his parts' threads."""
+    sc = scope.for_request(user, production, die, config)
+    if sc is not None and not sc.has_thread(thread_id):
+        raise scope.not_found()
+
+
+def author_names(emails: Any) -> dict:
+    """``{email: {"name": ...}}`` for the given authors: the display name of the ACCOUNT (what the person typed when registering, or Google's profile name; owner
+    2026-12-03 - no other source).  Nothing for an account with no usable name (the page then shows the part of the address before the @).  Only the asked
+    addresses are answered."""
+    out: dict = {}
+    for e in sorted({str(x or "").strip().lower() for x in emails if x}):
+        rec = users.get_user(e)
+        name = "" if rec is None or rec.get("kind") == "agent" else users.clean_person_name(rec.get("name"), e)
+        if name:
+            out[e] = {"name": name}
+    return out
+
+
 @router.get("/{die}/{config}/threads")
 def list_threads(request: Request, die: str, config: str):
     user, _production, _role, viewer = access.require_reader(request, die, config)
+    try:                                                    # remarks of an older production get their numbers once (saved); a failure never breaks the list
+        if remarks.assign_numbers(store.load_file(die, config, "threads.json")):
+            def number_them(d):
+                remarks.assign_numbers(d)                   # returns a bool: a returned value would become the new content of threads.json
+
+            store.mutate_file(die, config, "threads.json", number_them)
+    except Exception:                                       # noqa: BLE001
+        log.warning("numbering the remarks of %s/%s failed", die, config, exc_info=True)
     # each thread carries ``unread`` (count) and ``unread_ids`` (the messages to highlight) for the caller
     threads = unread.threads_with_unread(die, config, _email(user))
+    sc = scope.for_request(user, _production, die, config) if viewer is None else None
+    if sc is not None:
+        threads = sc.threads(threads)                       # a category-scoped supplier: his parts' threads only
     if viewer is not None:
         # a project viewer reads only the threads an editor opened to the customer; the rest is factory-only
         threads = [t for t in threads if project_link.customer_visible_thread(t)]
@@ -1863,7 +2463,10 @@ def list_threads(request: Request, die: str, config: str):
         names = {p.get("id"): p.get("name") for p in store.load_file(die, config, "parts.json").get("parts", [])
                  if isinstance(p, dict)}
         threads = [{**t, "part_name": names.get(t.get("part_id"))} if t.get("part_id") else t for t in threads]
-    return {"threads": threads}
+    # the people's names for the authors of the threads returned (a viewer: of the visible threads only - the addresses are the ones its messages already carry)
+    threads = [{**t, "names": author_names([m.get("author_email") for m in t.get("messages") or [] if isinstance(m, dict)])} for t in threads]
+    sc = scope.for_request(user, _production, die, config) if viewer is None else None
+    return {"threads": [_thread_out(user, _production, die, config, t) for t in threads] if sc is not None else threads}
 
 
 @router.patch("/{die}/{config}/threads/{thread_id}")
@@ -1897,6 +2500,7 @@ async def mark_thread_read(request: Request, die: str, config: str, thread_id: s
     """The user has seen the thread up to message ``up_to`` (the newest when omitted).  Called by the page when the thread is
     shown - never by the list or the counts endpoints."""
     user, _production, _role, viewer = access.require_reader(request, die, config)
+    _scoped_thread(user, _production, die, config, thread_id)
     if viewer is not None and not any(t.get("id") == thread_id and project_link.customer_visible_thread(t)
                                       for t in store.load_file(die, config, "threads.json").get("threads", [])
                                       if isinstance(t, dict)):
@@ -1919,6 +2523,9 @@ async def mark_thread_read(request: Request, die: str, config: str, thread_id: s
         return {"last_read_id": last, "unread": sum(len(unread.thread_unread_ids(die, config, t, _email(user)))
                                                      for t in store.load_file(die, config, "threads.json").get("threads", [])
                                                      if project_link.customer_visible_thread(t))}
+    sc = scope.for_request(user, _production, die, config)
+    if sc is not None:                                      # a scoped supplier: the count of his parts' threads only
+        return {"last_read_id": last, "unread": sum(int(t.get("unread") or 0) for t in sc.threads(unread.threads_with_unread(die, config, _email(user))))}
     return {"last_read_id": last, "unread": unread.production_count(die, config, _email(user))}
 
 
@@ -1927,6 +2534,9 @@ async def create_thread(request: Request, die: str, config: str):
     user, _production = require_member_with_full_view(request, die, config)
     body = await _json_or_form(request)
     part_id = body.get("part_id") if isinstance(body, dict) else None
+    sc = scope.for_request(user, _production, die, config)
+    if sc is not None and not sc.has_part(part_id):
+        raise scope.not_found()                             # a category-scoped supplier opens threads on his parts only
     # one thread per part and one general: a page holding an old list reuses the thread instead of hiding messages in a second one
     made: dict = {}
 
@@ -1945,15 +2555,19 @@ async def create_thread(request: Request, die: str, config: str):
     if made.get("new"):
         _touch(die, config)
         _audit(_email(user), die, config, "create", "thread", thread["id"], {"thread": thread})
-    return thread
+    return _thread_out(user, _production, die, config, thread)
 
 
 @router.post("/{die}/{config}/threads/{thread_id}/messages")
 async def post_message(request: Request, die: str, config: str, thread_id: str):
     user, _production = require_member_with_full_view(request, die, config)
+    _scoped_thread(user, _production, die, config, thread_id)
     text: Optional[dict] = None
     attachments: list[dict] = []
     src_lang = "en"
+    reply_to: Optional[str] = None
+    new_state: Optional[str] = None
+    fixed_in: Optional[str] = None
 
     content_type = request.headers.get("content-type") or ""
     if "multipart/form-data" in content_type:
@@ -1967,41 +2581,134 @@ async def post_message(request: Request, die: str, config: str, thread_id: str):
             except Exception:                               # noqa: BLE001
                 text = None
         src_lang = str(form.get("src_lang") or "en")
-        for key in form:
-            val = form[key]
-            if key == "files" and hasattr(val, "read"):
-                if val.file.read(1):
-                    val.file.seek(0)
-                    file_id = await _store_upload(user, die, config, val)
-                    attachments.append({"file_id": file_id, "name": str(val.filename or "attachment")})
+        reply_to = str(form.get("reply_to") or "") or None
+        new_state, fixed_in = str(form.get("state") or "") or None, str(form.get("fixed_in") or "") or None
+        for val in form.getlist("files"):                   # every picked file, not the last value of the key
+            if not hasattr(val, "read"):
+                continue
+            name = str(val.filename or "attachment")
+            try:
+                file_id = await _store_upload(user, die, config, val)
+            except HTTPException as exc:                    # name the file; the message is not posted half-attached
+                raise HTTPException(status_code=exc.status_code, detail="%s: %s" % (name, exc.detail))
+            attachments.append({"file_id": file_id, "name": name})
     else:
         body = await _json_or_form(request)
         if isinstance(body, dict):
             text = body.get("text")
             src_lang = str(body.get("src_lang") or "en")
+            reply_to = str(body.get("reply_to") or "") or None
+            new_state, fixed_in = str(body.get("state") or "") or None, str(body.get("fixed_in") or "") or None
 
     if not isinstance(text, dict):
         raise HTTPException(status_code=400, detail="Message text required")
+    if new_state is not None:
+        if new_state not in remarks.STATES:
+            raise HTTPException(status_code=422, detail="state: one of %s" % ", ".join(remarks.STATES))
+        if not reply_to:
+            raise HTTPException(status_code=422, detail="state: a state is set with an answer to a remark (reply_to)")
+        if new_state == "rejected" and not any(str(text.get(k) or "").strip() for k in ("en", "zh")):
+            raise HTTPException(status_code=422, detail="reason_required: a rejected remark needs the reason in the answer")
+        # the revision named in fixed_in is checked AFTER the caller is authorised (below, as in the state route)
 
     message = models.normalize_message({
         "author_email": _email(user),
         "src_lang": src_lang,
         "text": text,
         "attachments": attachments,
+        "reply_to": reply_to,
     })
     message["text"] = models.ensure_translated(message["text"])
 
     def mut(d):
         for t in d.setdefault("threads", []):
             if isinstance(t, dict) and t.get("id") == thread_id:
+                if reply_to and not any(isinstance(m, dict) and m.get("id") == reply_to for m in t.get("messages", [])):
+                    raise HTTPException(status_code=422, detail="reply_to: no such message in this thread")
+                remarks.assign_numbers(d)                   # remarks written before numbers existed get theirs now (one-off, saved with this write)
+                if remarks.is_remark(message):
+                    message["number"] = remarks.next_number(d)     # under the lock of threads.json: two writers never get the same number
+                notice = None
+                if new_state is not None:                   # the answer and the new state of its remark are one write
+                    remark = remarks.root_of(t.get("messages", []), reply_to)
+                    if remark is None or not remarks.is_remark(remark):
+                        raise HTTPException(status_code=422, detail="reply_to: not an answer to a remark")
+                    if not remarks.may_set(new_state, is_editor=access.can_edit(_email(user), _production, _is_admin(user)), actor=_email(user), remark=remark):
+                        raise HTTPException(status_code=403, detail="Only the production's editors set a remark's state; its author may reopen it.")
+                    sc_m = scope.for_request(user, _production, die, config)
+                    if sc_m is not None and fixed_in and fixed_in not in sc_m.visible_revisions:
+                        raise scope.not_found()             # a scoped supplier names only a revision that touches his parts
+                    _check_fixed_in(die, config, new_state, fixed_in)
+                    notice = remarks.apply_state(t, remark, new_state, _email(user), fixed_in)
                 t.setdefault("messages", []).append(message)
+                if notice is not None:
+                    t["messages"].append(notice)
                 return
         raise HTTPException(status_code=404, detail="Thread not found")
 
     store.mutate_file(die, config, "threads.json", mut)
     _touch(die, config)
     _audit(_email(user), die, config, "create", "thread_message", message["id"], {"thread_id": thread_id})
-    return _find_thread(die, config, thread_id)
+    return _thread_out(user, _production, die, config, _find_thread(die, config, thread_id))
+
+
+def _check_fixed_in(die: str, config: str, state: str, fixed_in: Optional[str]) -> None:
+    """``fixed_in`` names a revision of this production and goes with the state ``fixed`` only."""
+    if not fixed_in:
+        return
+    if state != "fixed":
+        raise HTTPException(status_code=422, detail="fixed_in: only with the state fixed")
+    if fixed_in not in {str(r.get("number")) for r in store.load_file(die, config, "revisions.json").get("revisions", []) if isinstance(r, dict)}:
+        raise HTTPException(status_code=422, detail="fixed_in: no such revision")
+
+
+@router.put("/{die}/{config}/threads/{thread_id}/messages/{message_id}/state")
+async def set_remark_state(request: Request, die: str, config: str, thread_id: str, message_id: str):
+    """``{"state": "open|accepted|fixed|rejected|answered", "fixed_in": "<revision>"?}`` without a text.  Editors set any state except ``rejected`` (that one needs the
+    reason: send it as an answer with ``state``); the author of the remark may reopen it.  Writes a system line under the remark and an audit row."""
+    user, production = require_member_with_full_view(request, die, config)
+    _scoped_thread(user, production, die, config, thread_id)
+    body = await request.json()
+    new = str((body or {}).get("state") or "") if isinstance(body, dict) else ""
+    fixed_in = str(body.get("fixed_in") or "") or None
+    if new not in remarks.STATES:
+        raise HTTPException(status_code=422, detail="state: one of %s" % ", ".join(remarks.STATES))
+    if new == "rejected":
+        raise HTTPException(status_code=422, detail="reason_required: a rejected remark needs the reason in the answer")
+    actor, done = _email(user), {}
+    # authorise BEFORE validating the revision named in fixed_in (a refused caller learns nothing about the revisions)
+    pre = next((m for t in store.load_file(die, config, "threads.json").get("threads", []) if isinstance(t, dict) and t.get("id") == thread_id
+                for m in t.get("messages", []) if isinstance(m, dict) and m.get("id") == message_id), None)
+    if pre is None or not remarks.is_remark(pre):
+        raise HTTPException(status_code=404, detail="Remark not found")
+    if not remarks.may_set(new, is_editor=access.can_edit(actor, production, _is_admin(user)), actor=actor, remark=pre):
+        raise HTTPException(status_code=403, detail="Only the production's editors set a remark's state; its author may reopen it.")
+    sc = scope.for_request(user, production, die, config)
+    if sc is not None and fixed_in and not any(isinstance(r, dict) and str(r.get("number")) == fixed_in and sc.revision_touches(r)
+                                               for r in store.load_file(die, config, "revisions.json").get("revisions", [])):
+        raise scope.not_found()                             # a scoped supplier names only a revision that touches his parts
+    _check_fixed_in(die, config, new, fixed_in)
+
+    def mut(d):
+        for t in d.get("threads", []):
+            if isinstance(t, dict) and t.get("id") == thread_id:
+                remark = next((m for m in t.get("messages", []) if isinstance(m, dict) and m.get("id") == message_id), None)
+                if remark is None or not remarks.is_remark(remark):
+                    raise HTTPException(status_code=404, detail="Remark not found")
+                if not remarks.may_set(new, is_editor=access.can_edit(actor, production, _is_admin(user)), actor=actor, remark=remark):
+                    raise HTTPException(status_code=403, detail="Only the production's editors set a remark's state; its author may reopen it.")
+                notice = remarks.apply_state(t, remark, new, actor, fixed_in)
+                if notice is not None:
+                    t["messages"].append(notice)
+                    done["change"], done["notice"] = notice["state_change"], notice["id"]
+                return
+        raise HTTPException(status_code=404, detail="Thread not found")
+    store.mutate_file(die, config, "threads.json", mut)
+    if done:
+        _touch(die, config)
+        _audit(actor, die, config, "update", "remark_state", message_id, {"thread_id": thread_id, **done["change"]})
+        _audit(actor, die, config, "create", "thread_message", done["notice"], {"thread_id": thread_id})      # the digest reads the thread messages
+    return _thread_out(user, production, die, config, _find_thread(die, config, thread_id))
 
 
 def _find_thread(die: str, config: str, thread_id: str) -> dict:
@@ -2015,8 +2722,10 @@ def _find_thread(die: str, config: str, thread_id: str) -> dict:
 
 @router.get("/{die}/{config}/proposals")
 def list_proposals(request: Request, die: str, config: str):
-    require_member_with_full_view(request, die, config)
-    return store.load_file(die, config, "proposals.json")
+    user, production = require_member_with_full_view(request, die, config)
+    data = store.load_file(die, config, "proposals.json")
+    sc = scope.for_request(user, production, die, config)
+    return data if sc is None else dict(data, proposals=_people(user, production, sc.rows(data.get("proposals") or [])))
 
 
 @router.post("/{die}/{config}/proposals")
@@ -2027,6 +2736,9 @@ async def create_proposal(request: Request, die: str, config: str):
         raise HTTPException(status_code=404, detail="Production not found")
     body = await _json_or_form(request)
     part_id = body.get("part_id") if isinstance(body, dict) else None
+    sc = scope.for_request(user, production, die, config)
+    if sc is not None and not sc.has_part(part_id):
+        raise scope.not_found()
     text = body.get("text") if isinstance(body, dict) else {}
     if not isinstance(text, dict):
         raise HTTPException(status_code=400, detail="Proposal text required")
@@ -2039,7 +2751,7 @@ async def create_proposal(request: Request, die: str, config: str):
     store.mutate_file(die, config, "proposals.json", lambda d: d.setdefault("proposals", []).append(proposal))
     _touch(die, config)
     _audit(_email(user), die, config, "create", "proposal", proposal["id"], {"proposal": proposal})
-    return proposal
+    return _people(user, production, proposal)
 
 
 async def _decide_proposal(request: Request, die: str, config: str, proposal_id: str, action: str):
@@ -2092,8 +2804,12 @@ async def implement_proposal(request: Request, die: str, config: str, proposal_i
 
 @router.get("/{die}/{config}/revisions")
 def list_revisions(request: Request, die: str, config: str):
-    require_member_with_full_view(request, die, config)
-    return store.load_file(die, config, "revisions.json")
+    user, production = require_member_with_full_view(request, die, config)
+    data = store.load_file(die, config, "revisions.json")
+    sc = scope.for_request(user, production, die, config)
+    if sc is None:
+        return data
+    return {"revisions": [sc.revision(r, _email(user)) for r in data.get("revisions") or [] if isinstance(r, dict) and sc.revision_touches(r)]}
 
 
 def _revision_inputs(body: Any) -> tuple:
@@ -2115,6 +2831,14 @@ def _revision_inputs(body: Any) -> tuple:
             n["part_id"] = str(c["part_id"])[:60]
         changes_norm.append(n)
     return summary_norm, changes_norm, supersedes
+
+
+def _urgent_flag(body: Any) -> bool:
+    """"Urgent: mail now" of a publish / preview request (default off): only an explicit true counts."""
+    if not isinstance(body, dict):
+        return False
+    v = body.get("urgent")
+    return v is True or str(v).strip().lower() in ("1", "true", "yes", "on")
 
 
 def _require_change_line(changes: list, supersedes: list) -> None:
@@ -2167,11 +2891,11 @@ def _revision_files(die: str, config: str, existing: list, supersedes: list, *, 
     old_docs = {r["doc_id"] for r in sup_rows if r.get("doc_id")}
     new_rows = [{"doc_id": d.get("id"), "file_id": d.get("file_id"), "name": d.get("name"), "version": models.file_version(d.get("name")),
                  "part_id": d.get("part_id")}
-                for d in docs if not d.get("internal") and not models.is_superseded(d)
+                for d in docs if not d.get("internal") and not models.is_stale_doc(d)           # an archived or replaced document never enters a revision
                 and (not last or str(d.get("uploaded_at") or "") > last) and d.get("id") not in old_docs]
     new_rows += [{"doc_id": None, "file_id": r["replaced_by"]["file_id"], "name": r["replaced_by"]["name"], "version": r["replaced_by"]["version"],
                   "part_id": r["part_id"]} for r in sup_rows if not r.get("doc_id")]
-    released = [d.get("id") for d in docs if not d.get("internal")]
+    released = [d.get("id") for d in docs if not d.get("internal") and not models.is_stale_doc(d)]
     return {"new": new_rows, "superseded": sup_rows, "released": released,
             "released_files": sorted(store.current_protected_file_ids(die, config) | {r["replaced_by"]["file_id"] for r in sup_rows if not r.get("doc_id")})}
 
@@ -2181,7 +2905,8 @@ async def preview_revision(request: Request, die: str, config: str):
     """The exact mail the publish would send and who gets it - nothing is written or sent (owner rule: he sees the final text and the
     recipients first; publishing is sending)."""
     user, production = require_editor_with_full_view(request, die, config)
-    summary, changes, supersedes = _revision_inputs(await _json_or_form(request))
+    body = await _json_or_form(request)
+    summary, changes, supersedes = _revision_inputs(body)
     existing = store.load_file(die, config, "revisions.json").get("revisions", [])
     number = models.next_revision_number(existing)
     try:
@@ -2190,15 +2915,17 @@ async def preview_revision(request: Request, die: str, config: str):
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
     revision = models.normalize_revision({"number": number, "author_email": _email(user), "summary": summary, "changes": changes, "files": files})
-    return revision_alert.preview(die, config, production, revision)
+    return revision_alert.preview(die, config, production, revision, urgent=_urgent_flag(body))
 
 
 @router.post("/{die}/{config}/revisions")
 async def publish_revision(request: Request, die: str, config: str):
     user, _production = require_editor_with_full_view(request, die, config)
-    summary_norm, changes_norm, supersedes = _revision_inputs(await _json_or_form(request))
+    body = await _json_or_form(request)
+    summary_norm, changes_norm, supersedes = _revision_inputs(body)
     try:
-        return await run_in_threadpool(_publish_revision, die, config, user, summary_norm, changes_norm, supersedes=supersedes)
+        return await run_in_threadpool(_publish_revision, die, config, user, summary_norm, changes_norm, supersedes=supersedes,
+                                       urgent=_urgent_flag(body))
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
 
@@ -2206,6 +2933,10 @@ async def publish_revision(request: Request, die: str, config: str):
 @router.post("/{die}/{config}/revisions/{rev_number}/ack")
 async def ack_revision(request: Request, die: str, config: str, rev_number: str):
     user, _production = require_member_with_full_view(request, die, config)
+    sc = scope.for_request(user, _production, die, config)
+    if sc is not None and not any(isinstance(r, dict) and str(r.get("number")) == rev_number and sc.revision_touches(r)
+                                  for r in store.load_file(die, config, "revisions.json").get("revisions", [])):
+        raise scope.not_found()
 
     def mut(d):
         for r in d.setdefault("revisions", []):
@@ -2223,15 +2954,21 @@ async def ack_revision(request: Request, die: str, config: str, rev_number: str)
     revisions = store.load_file(die, config, "revisions.json").get("revisions", [])
     for r in revisions:
         if str(r.get("number")) == rev_number:
-            return r
+            return r if sc is None else sc.revision(r, _email(user))
     raise HTTPException(status_code=404, detail="Revision not found")
 
 
 def _publish_revision(die: str, config: str, user: dict, summary: dict, changes: list, *, supersedes: Optional[list] = None,
-                      notify: bool = True) -> dict:
-    """Publish a revision.  PUBLISHING IS SENDING (owner 2026-11-15): unless ``notify`` is False (tests of the bookkeeping only) the alert
-    goes to every member by mail and into the Discussion, and the record of who was mailed is stored on the revision and in the audit.
-    Marks the files it supersedes (kept, archived).  Server-side scripts and bulk tools publish through this function too."""
+                      notify: bool = True, urgent: bool = False) -> dict:
+    """Publish a revision.  Unless ``notify`` is False (tests of the bookkeeping only) the alert goes into the Discussion at once and the
+    revision waits for the members' daily digest (owner 2026-11-19); only ``urgent`` ("urgent: mail now", default off) mails every member
+    now (owner 2026-11-15 rule kept for a released drawing change).  The record is stored on the revision and in the audit.
+    Marks the files it supersedes (kept, archived).  Server-side scripts and bulk tools publish through this function too.
+
+    ALL OR NOTHING (owner 2026-12-04, after 1.6 of a live production was half written): everything is checked first (the pairs, the change line); the files
+    are archived and the parts relinked, then the revision record and the current revision are written; if any of those writes fails, every file written so far
+    is put back and the error is raised - no revision record is left behind.  Once the record exists nothing after it can fail the call: the alert is best effort
+    (a failed alert is logged and audited, ``finish_publish`` completes it)."""
     existing = store.load_file(die, config, "revisions.json").get("revisions", [])
     number = models.next_revision_number(existing)
     _require_change_line(changes, supersedes or [])
@@ -2243,25 +2980,63 @@ def _publish_revision(die: str, config: str, user: dict, summary: dict, changes:
         "changes": changes,
         "files": files,
     })
-    store.mutate_file(die, config, "revisions.json", lambda d: d.setdefault("revisions", []).append(revision))
-    store.mutate_file(die, config, "production.json", lambda d: d.update({"current_revision": number, "updated_at": _now()}))
-    if files["superseded"]:
-        _mark_superseded(die, config, files["superseded"], number)
-    _touch(die, config)
-    _audit(_email(user), die, config, "publish_revision", "revision", number, {"revision": revision})
+    snapshots = {name: copy.deepcopy(store.load_file(die, config, name)) for name in ("documents.json", "parts.json", "production.json")}
+    try:
+        if files["superseded"]:
+            _mark_superseded(die, config, files["superseded"], number)
+        store.mutate_file(die, config, "revisions.json", lambda d: d.setdefault("revisions", []).append(revision))
+        store.mutate_file(die, config, "production.json", lambda d: d.update({"current_revision": number, "updated_at": _now()}))
+    except BaseException:
+        _roll_back_publish(die, config, number, snapshots)
+        raise
+    try:
+        _touch(die, config)
+        _audit(_email(user), die, config, "publish_revision", "revision", number, {"revision": revision})
+    except Exception as exc:                                  # noqa: BLE001 - the record exists: never fail the call now
+        logging.getLogger(__name__).warning("publish %s: touch / audit failed: %s", number, exc)
     if notify:
-        production = store.load_file(die, config, "production.json")
-        alert = revision_alert.deliver(die, config, production, revision, _email(user))
-        def attach(d):                                   # returns None: json_store would take a return value as the new file content
-            for r in d.get("revisions", []):
-                if isinstance(r, dict) and str(r.get("number")) == number:
-                    r["alert"] = alert
-
-        store.mutate_file(die, config, "revisions.json", attach)
-        _audit(_email(user), die, config, "revision_alert", "revision", number,
-               {"recipients": alert["recipients"], "subject": alert["subject"], "thread_id": alert.get("thread_id")})
-        revision = {**revision, "alert": alert}
+        try:
+            alert = _deliver_alert(die, config, number, revision, _email(user), urgent)
+            revision = {**revision, "alert": alert}
+        except Exception as exc:                              # noqa: BLE001
+            logging.getLogger(__name__).warning("publish %s: alert failed: %s", number, exc)
     return revision
+
+
+def _deliver_alert(die: str, config: str, number: str, revision: dict, author: str, urgent: bool) -> dict:
+    """The standard alert of a published revision: the Discussion line, the digest (or the urgent mail), the record on the revision and its audit entry."""
+    production = store.load_file(die, config, "production.json")
+    alert = revision_alert.deliver(die, config, production, revision, author, urgent=urgent)
+
+    def attach(d):                                   # returns None: json_store would take a return value as the new file content
+        for r in d.get("revisions", []):
+            if isinstance(r, dict) and str(r.get("number")) == number:
+                r["alert"] = alert
+
+    store.mutate_file(die, config, "revisions.json", attach)
+    _audit(author, die, config, "revision_alert", "revision", number,
+           {"recipients": alert["recipients"], "subject": alert["subject"], "thread_id": alert.get("thread_id"), "mode": alert.get("mode")})
+    return alert
+
+
+def _roll_back_publish(die: str, config: str, number: str, snapshots: dict) -> None:
+    """Put the files of a failed publish back: the documents and parts as they were, the revision record taken out, the current revision as before.  Best effort per
+    file (a failure here is logged, the original error is the one raised)."""
+    log = logging.getLogger(__name__)
+
+    def drop_record(d):
+        d["revisions"] = [r for r in d.get("revisions", []) if not (isinstance(r, dict) and str(r.get("number")) == number)]
+
+    try:
+        store.mutate_file(die, config, "revisions.json", drop_record)
+    except Exception as exc:                                  # noqa: BLE001
+        log.error("rollback of %s: revision record: %s", number, exc)
+    with store.revision_scope(die, config), store.relink_scope(die, config):
+        for name in ("documents.json", "parts.json", "production.json"):
+            try:
+                store.save_file(die, config, name, snapshots[name])
+            except Exception as exc:                          # noqa: BLE001
+                log.error("rollback of %s: %s: %s", number, name, exc)
 
 
 def _mark_superseded(die: str, config: str, rows: list, number: str) -> None:
@@ -2291,21 +3066,12 @@ def _mark_superseded(die: str, config: str, rows: list, number: str) -> None:
                     doc.update({"status": "superseded", "archived_at": _now(), "superseded_by": {**r["replaced_by"], "revision": number}})
                     d.setdefault("documents", []).append(doc)
         store.mutate_file(die, config, "documents.json", mark)
-        if part_rows:
-            by_part: dict = {}
-            for r in part_rows:
-                by_part.setdefault(r["part_id"], []).append(r)
+        repl = {str(r["file_id"]): {"file_id": str(r["replaced_by"]["file_id"]), "name": r["replaced_by"].get("name")} for r in rows if r.get("file_id") and r.get("replaced_by")}
+        if repl and (store.load_file(die, config, "parts.json") or {}).get("parts"):   # no part keeps linking a file this revision supersedes (document pairs as well as a part's own file)
+            def swap_links(d):
+                superseded_links.swap(d, repl)               # returns None: a returned value (even an empty list) would become the new content of parts.json
 
-            def swap(d):
-                for p in d.get("parts", []):
-                    for r in by_part.get(p.get("id") if isinstance(p, dict) else None, []):
-                        for df in p.get("drawing_files") or []:
-                            if isinstance(df, dict) and str(df.get("file_id")) == r["file_id"]:
-                                df["file_id"], df["name"] = r["replaced_by"]["file_id"], r["replaced_by"]["name"]
-                        step = p.get("optional_step")
-                        if isinstance(step, dict) and str(step.get("file_id")) == r["file_id"]:
-                            step["file_id"] = r["replaced_by"]["file_id"]
-            store.mutate_file(die, config, "parts.json", swap)
+            store.mutate_file(die, config, "parts.json", swap_links)
 
 
 def _publish_revision_from_proposal(die: str, config: str, user: dict, proposal: dict) -> str:
@@ -2457,10 +3223,12 @@ async def _json_or_form(request: Request):
 @router.get("/{die}/{config}/assembly_process")
 def get_assembly_process(request: Request, die: str, config: str):
     from motor_ai_sim.production import process_steps as PS
-    access.require_member(request, die, config)
+    access.require_member_with_full_view(request, die, config)          # the same NDA / full-view gate as the neighbouring reads
     parts = store.load_file(die, config, "parts.json").get("parts") or []
-    return PS.view(store.load_file(die, config, "assembly_process.json"), parts,
-                   models.product_type_of(access.load_production(die, config)))
+    ptype = models.product_type_of(access.load_production(die, config))
+    # the templates the editor may start from (owner 2026-12-14) and the one shown while nothing is saved
+    return dict(PS.view(store.load_file(die, config, "assembly_process.json"), parts, ptype),
+                templates=PS.templates(), default_template=PS.DEFAULT_TEMPLATE.get(ptype, "motor"))
 
 
 @router.put("/{die}/{config}/assembly_process")
@@ -2476,5 +3244,26 @@ async def save_assembly_process(request: Request, die: str, config: str):
     store.save_file(die, config, "assembly_process.json", {"steps": steps})
     _audit(_email(user), die, config, "update", "assembly_process", "steps",
            {"from": len(old.get("steps") or []), "to": len(steps)})
+    parts = store.load_file(die, config, "parts.json").get("parts") or []
+    return PS.view({"steps": steps}, parts)
+
+
+@router.post("/{die}/{config}/assembly_process/template")
+async def apply_assembly_process_template(request: Request, die: str, config: str):
+    """Start the process from a template (owner 2026-12-14: a board-in-a-box or a stand must not begin from the controller's steps).
+    Body ``{template, replace}``: the template's steps become the saved steps; saved steps are kept (409) unless ``replace`` is true."""
+    from motor_ai_sim.production import process_steps as PS
+    user, _prod = access.require_editor(request, die, config)
+    body = await _json_or_form(request)
+    template = str((body or {}).get("template") or "")
+    if template not in PS.TEMPLATES:
+        raise HTTPException(status_code=422, detail="template must be one of " + ", ".join(PS.TEMPLATES))
+    old = store.load_file(die, config, "assembly_process.json")
+    if (old or {}).get("steps") and not bool((body or {}).get("replace")):
+        raise HTTPException(status_code=409, detail="this production already has saved steps; send replace: true to overwrite them")
+    steps = PS.validate_steps(PS.template_steps(template))
+    store.save_file(die, config, "assembly_process.json", {"steps": steps})
+    _audit(_email(user), die, config, "update", "assembly_process", "template",
+           {"template": template, "from": len((old or {}).get("steps") or []), "to": len(steps)})
     parts = store.load_file(die, config, "parts.json").get("parts") or []
     return PS.view({"steps": steps}, parts)

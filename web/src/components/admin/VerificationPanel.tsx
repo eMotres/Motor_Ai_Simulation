@@ -7,6 +7,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, Box, Button, Chip, Link, MenuItem, Paper, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
+import BackToListButton from '../common/BackToListButton';
 import HelpTip from '../common/HelpTip';
 import { CASE_STATUSES, adminActions, reasonOk, sortQueue, statusTone, type QueueRow } from '../../lib/verification';
 import { REGIONS, matchesRegion, regionLabel, regionOf, type RegionFilter } from './regions';
@@ -88,7 +89,7 @@ const CaseView: React.FC<{ id: string; onBack: () => void; onChanged: () => void
   return (
     <Box>
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1.5, flexWrap: 'wrap' }}>
-        <Button size="small" onClick={onBack} sx={{ textTransform: 'none' }}>← {t('verification.back')}</Button>
+        <BackToListButton testId="verification-back" label={t('verification.back')} onClick={onBack} />
         <Typography sx={{ fontSize: 15, fontWeight: 800, color: 'var(--text-0)' }}>{a.legal_name}</Typography>
         <Chipped status={c.status} />
         <Typography sx={{ fontSize: 11, color: 'var(--text-4)', fontFamily: 'monospace' }}>{c.id}</Typography>
@@ -218,7 +219,7 @@ const VerificationPanel: React.FC = () => {
         {CASE_STATUSES.map((s) => (
           <Chip key={s} size="small" label={`${t(`verification.status.${s}`)} ${counts[s] ?? 0}`} color={filter === s ? 'primary' : 'default'} onClick={() => setFilter(s)} sx={{ fontSize: 11 }} />
         ))}
-        <TextField select size="small" value={regionFilter} onChange={(e) => setRegionFilter(e.target.value as RegionFilter)} inputProps={{ 'aria-label': t('regions.region') }} sx={{ minWidth: 110, '& .MuiInputBase-input': { fontSize: 12, py: 0.6 } }}><MenuItem value="all" sx={{ fontSize: 12 }}>{t('regions.allRegions')}</MenuItem>{REGIONS.map((r) => <MenuItem key={r} value={r} sx={{ fontSize: 12 }}>{regionLabel(r)}</MenuItem>)}</TextField>
+        <TextField select size="small" value={regionFilter} onChange={(e) => setRegionFilter(e.target.value as RegionFilter)} inputProps={{ 'aria-label': t('regions.region') }} sx={{ minWidth: 110 }}><MenuItem value="all" sx={{ fontSize: 12 }}>{t('regions.allRegions')}</MenuItem>{REGIONS.map((r) => <MenuItem key={r} value={r} sx={{ fontSize: 12 }}>{regionLabel(r)}</MenuItem>)}</TextField>
         <Button size="small" onClick={() => void load()} sx={{ textTransform: 'none' }}>{t('verification.refresh')}</Button>
         <HelpTip title={t('verification.help')} />
       </Box>

@@ -7,6 +7,8 @@
  * Writers only; the point must not be one its real pass refused.
  */
 import { useEffect, useState } from 'react';
+import { refusalShort, saveRefusalOf, type SaveRefusal } from '../../lib/saveRefusal';
+import SaveRefusedDialog from '../common/SaveRefusedDialog';
 import { Button, Dialog, DialogActions, DialogContent, DialogTitle, TextField,
          Typography } from '@mui/material';
 import type { CouplingBlock } from './coupledApi';
@@ -30,6 +32,7 @@ export default function SaveContinuousPointButton(
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
+  const [refused, setRefused] = useState<SaveRefusal | null>(null);   // a refused save is a dialog, not only a line
 
   useEffect(() => {
     if (!usable) return;
@@ -56,7 +59,11 @@ export default function SaveContinuousPointButton(
                                rename_source_to: plan.renameSourceTo }),
       });
       const j = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(j?.detail ?? `HTTP ${r.status}`);
+      if (!r.ok) {
+        const ref = saveRefusalOf(r.status, j?.detail);
+        if (!ref.quiet) setRefused(ref);
+        throw new Error(refusalShort(ref));
+      }
       setOpen(false);
       setMsg(`Saved as '${j.duty}'`
         + (j.renamed_source_to ? ` — '${duty}' is now '${j.renamed_source_to}'` : ''));
@@ -75,6 +82,7 @@ export default function SaveContinuousPointButton(
         Save continuous point as duty
       </Button>
       {msg && <Typography component="span" sx={{ ml: 1, fontSize: 11 }}>{msg}</Typography>}
+      <SaveRefusedDialog refusal={refused} onClose={() => setRefused(null)} />
       <Dialog open={open} onClose={() => !busy && setOpen(false)}>
         <DialogTitle>Save continuous point as duty</DialogTitle>
         <DialogContent>

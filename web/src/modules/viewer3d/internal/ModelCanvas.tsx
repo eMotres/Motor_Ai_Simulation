@@ -25,6 +25,8 @@ interface Props {
   sourceKey: string;
   glbUrl?: string | null;
   objectScene?: ObjectSceneAdapter | null;
+  /** an object scene rebuilt under the same sourceKey (a toggle changed what is drawn) keeps the camera where the user left it */
+  keepView?: boolean;
   tools: ViewerState;
   fullAccess: boolean;
   highlight?: ReadonlySet<string>;
@@ -75,7 +77,7 @@ const ModelCanvas = forwardRef<ModelCanvasHandle, Props>((p, ref) => {
       v.setObject(p.objectScene.root, p.objectScene.groups); show();
       callbacks.current.onReady?.(true); setLoadedTick((n) => n + 1);
       callbacks.current.onLoaded?.({ groups:p.objectScene.groups, range:v.sectionRange('x') });
-      return;
+      return p.keepView ? () => { if (shownKey.current && viewer.current === v) poses.set(shownKey.current, v.getPose()); } : undefined;
     }
     v.clearModel(); callbacks.current.onReady?.(false);
     if (!p.glbUrl) return;

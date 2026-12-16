@@ -19,6 +19,8 @@ config exists here, so nothing already working can be broken by this layer.
 """
 from __future__ import annotations
 
+import math
+import sys
 import contextvars
 import hashlib
 import logging
@@ -72,6 +74,22 @@ FREE_GEO_KEYS = (
     "insulation_thickness",
     "stator_outer_notches",
 )
+
+# MOTOR keys (owner 2026-11-18, one die per size and pole count): the magnet fill of the rotor pocket and the magnet
+# segmentation belong to the MOTOR, not to the stamped lamination, so a configuration may override them on top of its
+# die (``geometry_overrides``, written only by ``PATCH /config/{die}/{cfg}/motor_keys``).  The die check of a duty save
+# compares these keys with die + override; every other die key is still compared with the die alone.  A configuration
+# without such an override behaves exactly as before.
+MOTOR_GEO_KEYS = (
+    "magnet_fill_up", "magnet_fill_down", "magnet_fill_radius", "magnet_lamination",
+)
+
+
+def _motor_key_overrides(cfg_doc: Optional[dict]) -> Dict[str, float]:
+    """The configuration's own MOTOR_GEO_KEYS overrides (numbers only; a null or absent key = the die's value)."""
+    ov = (cfg_doc or {}).get("geometry_overrides") or {}
+    return {k: ov[k] for k in MOTOR_GEO_KEYS
+            if isinstance(ov.get(k), (int, float)) and not isinstance(ov.get(k), bool)}
 
 # What stays EDITABLE while the die is locked — the user's definition, and
 # deliberately narrower than FREE_GEO_KEYS: stack length, wire height, turn
@@ -133,6 +151,68 @@ def die_identity_diffs(die_geo: dict, live_geo: dict) -> list:
                 and abs(float(dv) - float(sv)) > 1e-6):
             out.append({"key": k, "label": _DIE_KEY_LABELS.get(k, k),
                         "die": dv, "live": sv})
+    return out
+
+
+#: OPTIONAL die keys: lamination / rotor keys that many stored dies legitimately do NOT carry (they were added after most
+#: dies were stored, and an absent key is the machine every older die was built as).  The "same machine as the die?"
+#: comparators below used to loop over the keys the die carries (or the keys both sides carry), so adding or removing
+#: one of these on the live machine was invisible to them: the shared-die guard did not fire and a duty save filed the
+#: live machine under a die it is not.  Each key is compared through the ONE reader its builder uses, so a missing key,
+#: an explicit default and an unusable spelling compare equal exactly when they build the same machine:
+#:   * ``magnet_flat``             cadquery_geometry._magnet_flat: absent / None / '' / 0 / unusable = off; any other
+#:                                 number (or ``True``) = on.  Read as 0 / 1.
+#:   * ``magnet_pocket_clearance`` cadquery_geometry._pocket_clearance: absent / None / '' / <= 0 / unusable = 0.
+#:   * ``sleeve_thickness``        cadquery_geometry._sleeve_thickness: absent / None / '' / <= 0 / unusable = 0.
+#:   * ``wire_bore_margin``        winding.wire_bore_margin_mm: absent / None / '' / bool / negative / unusable = UNSET
+#:                                 (None, the pre-key rule); an explicit 0 is a LEGAL different value (the stack touches
+#:                                 the bore), so ``0`` against an absent key IS a difference.
+#: Numeric strings read as their number in all four (the builders' ``float()``).  ``wire_omit`` / ``k_end_by_turns``
+#: are configuration keys (FREE_GEO_KEYS) and ``stator_outer_notches`` is one too: none of them is a die key.
+from motor_ai_sim.geometry.motor_geometry import registry_keys as _registry_keys
+
+#: = the registry's die keys (``geometry.motor_geometry.OPTIONAL_KEYS``, scope 'die'), in this order.
+OPTIONAL_DIE_KEYS = _registry_keys("die")
+
+
+def optional_die_value(key: str, geo: Optional[dict]) -> Optional[float]:
+    """The value the builder reads for the optional die key ``key`` in ``geo`` (see ``OPTIONAL_DIE_KEYS``); None only
+    for an unset ``wire_bore_margin``.  A thin call into the registry's ONE reader per key
+    (``geometry.motor_geometry.optional_value``); ``magnet_flat`` is read as 0 / 1."""
+    if key not in OPTIONAL_DIE_KEYS:
+        raise KeyError(key)
+    from motor_ai_sim.geometry.motor_geometry import optional_value
+    v = optional_value(key, dict(geo or {}))
+    if key == "magnet_flat":
+        return 1.0 if v else 0.0
+    return None if v is None else float(v)
+
+
+def _optional_word(key: str, v: Optional[float]) -> Any:
+    """How a read optional value is shown in a difference line ("magnet_flat 0 → 1", "wire_bore_margin unset → 0.05")."""
+    if v is None:
+        return "unset"
+    if key == "magnet_flat":
+        return int(v)
+    return round(float(v), 6)
+
+
+def optional_die_diffs(die_geo: Optional[dict], live_geo: Optional[dict]) -> list:
+    """``[{key, label, die, live}]`` for every OPTIONAL die key (``OPTIONAL_DIE_KEYS``) on which ``live_geo`` builds
+    another machine than ``die_geo``.  The union of the keys on either side is compared, a missing key read as what an
+    absent key means; a key neither side names is not compared.  Pure."""
+    d, lv_geo = dict(die_geo or {}), dict(live_geo or {})
+    out = []
+    for k in OPTIONAL_DIE_KEYS:
+        if k not in d and k not in lv_geo:
+            continue
+        dv, lv = optional_die_value(k, d), optional_die_value(k, lv_geo)
+        if dv is None and lv is None:
+            continue
+        if dv is None or lv is None or (float(dv) != float(lv) and not (math.isfinite(float(dv)) and math.isfinite(float(lv)))) \
+                or (math.isfinite(float(dv)) and math.isfinite(float(lv)) and abs(float(dv) - float(lv)) > 1e-6 * max(1.0, abs(float(dv)))):
+            out.append({"key": k, "label": _DIE_KEY_LABELS.get(k, k.replace("_", " ")),
+                        "die": _optional_word(k, dv), "live": _optional_word(k, lv)})
     return out
 
 
@@ -214,15 +294,8 @@ def _live_saved_materials(live: dict) -> Dict[str, str]:
     return {k: mat.get(k) for k in _SAVED_MATERIAL_KEYS if mat.get(k)}
 
 
-_ABSENT_MEANS: Dict[str, Any] = {
-    "sleeve_thickness": 0.0,   # no retaining ring
-    "wire_parallel": 1,        # one wire in hand
-    "wire_split": 1,           # one strip per wire row
-    "wire_omit": 0,            # every grid position filled
-    "k_end_by_turns": 0,       # the layer-count end-turn rule of the stored machines
-    "magnet_flat": 0,          # the arc-topped magnet of the stored machines
-    "magnet_pocket_clearance": 0.0,   # the pocket is the magnet
-}
+# ONE table (also the canonical machine fingerprint's defaults): motor_ai_sim.geo_fingerprint.ABSENT_MEANS
+from motor_ai_sim.geo_fingerprint import ABSENT_MEANS as _ABSENT_MEANS  # noqa: E402
 
 # Display names double as file/dir names, so the charset is "safe on every
 # filesystem": letters, digits, space and light punctuation.  Real product
@@ -511,6 +584,60 @@ def _copy_on_write(src_dir: Path, addressed: str) -> Path:
 _IN_PLACE_PARENT: "contextvars.ContextVar[str]" = contextvars.ContextVar("die_rename_in_place_parent", default="")
 
 
+# ── the TAKE LAYER of the die files (owner 2026-11-30) ──────────────────────────────────────────────────────────────────────────────────────────────────────
+# A verified admin's request that names its active take (X-Take-Id) has the take's working copy of the taken die(s) in front of the catalogue (``workspace.layers()``
+# puts it first, as a WORKSPACE layer): every reader sees the holder's copy, and a save lands in it in place.  The branches below that send a verified admin's write to
+# the SHARED die ask these helpers first.
+
+def _take_dies() -> Optional[Path]:
+    return _WS.take_dies_dir()
+
+
+def _in_take_layer(p: Any) -> bool:
+    d = _take_dies()
+    if d is None:
+        return False
+    try:
+        return Path(str(p)).resolve().is_relative_to(Path(str(d)).resolve())
+    except (OSError, ValueError):
+        return False
+
+
+def _die_in_take(die: str) -> bool:
+    """Is this die one the request works on in its take layer?"""
+    d = _take_dies()
+    return bool(d is not None and (d / str(die) / "die.yaml").is_file())
+
+
+def _take_key() -> str:
+    """The take layer a request reads through, for the keys of the catalogue-tree memos (the same workspace and the same admin flag read two different trees)."""
+    d = _take_dies()
+    return str(d) if d is not None else ""
+
+
+def _take_scope_check(p: Path, tmp: Path) -> None:
+    """The write of ``p`` (in the take layer) stays inside what the take covers: for a configuration take, its own configuration's file; ``die.yaml`` and the other
+    configurations are read-only (409 ``needs_whole_motor_take`` / ``not_covered``).  A write that leaves the file as it is passes."""
+    from motor_ai_sim import takes as _tk
+    t = _tk.take_of_request()
+    if t is None or t.get("scope") == "die":
+        return
+    if p.is_file() and p.read_bytes() == tmp.read_bytes():
+        return
+    if p.name == "die.yaml":
+        raise HTTPException(409, detail={"code": "needs_whole_motor_take", "message": "This is a die-level change (the sheet, the magnet pocket, the up-gap ...): take the whole motor (scope 'die') for it."})
+    if p.stem != str(t.get("config")):
+        raise HTTPException(409, detail={"code": "not_covered", "message": "This take covers configuration '%s' only; '%s' is another configuration." % (t.get("config"), p.stem)})
+
+
+def _refuse_while_taken(die: str, what: str) -> None:
+    """Whole-die structure (rename, delete, retire, duplicate, move a configuration, rename a configuration) is not done inside a take: it would fork the motor's identity
+    while the take is open.  Finish the take (save or discard) first."""
+    if _die_in_take(die):
+        raise HTTPException(409, detail={"code": "die_is_taken", "message": "%s: '%s' is taken. Save or discard the take first - a motor's identity is not changed inside a take."
+                                         % (what, die) + (" A configuration is renamed as part of the take: POST /api/take/<id>/rename, then the approval and the save." if "configuration" in what else "")})
+
+
 def _write_target(p: Path) -> Path:
     """The path a catalog document is ACTUALLY written to.
 
@@ -522,6 +649,8 @@ def _write_target(p: Path) -> Path:
         return p
     src_dir = Path(str(p)).parent
     if _IN_PLACE_PARENT.get() and str(src_dir.parent) == _IN_PLACE_PARENT.get():
+        return p
+    if _in_take_layer(src_dir):                            # the holder's working copy: written in place, never the shared die
         return p
     layer, addressed = _classify_die_dir(src_dir)
     want = _WS.write_layer()
@@ -551,6 +680,8 @@ def _require_writable_die(die: str) -> None:
     file.  Both are refused, and the message says which layer holds it.
     """
     if not _ws_layering():
+        return
+    if _die_in_take(die):                                  # the holder's working copy: structure edits of the die in the layer
         return
     if (_WS.write_layer() == _WS.LAYER_SHARED):
         if not _WS.is_verified_admin_request():
@@ -623,6 +754,8 @@ def _ensure_writable_die(die: str) -> Path:
     """
     d = _die_dir(die)
     if not _ws_layering():
+        return d
+    if _die_in_take(die):                                  # the holder's working copy
         return d
     if _WS.write_layer() == _WS.LAYER_SHARED:
         if not _WS.is_verified_admin_request():
@@ -750,7 +883,16 @@ def _require_die_access(die: str, authorization, cfg: Optional[str] = None,
 WRITE_MIN_ROLE = "user"
 
 
-def require_catalog_write(authorization: str = Header(default=None)) -> dict:
+def require_catalog_write(authorization: str = Header(default=None),
+                          x_take_id: str = Header(default=None, alias="X-Take-Id")) -> dict:
+    """FastAPI dependency for every family WRITE route: :func:`_require_catalog_write_core` plus the take id the request carries (``X-Take-Id``;
+    ``who["take_id"]``, '' when absent) - the write guard matches it against the take that covers the motor."""
+    who = dict(_require_catalog_write_core(authorization))
+    who["take_id"] = x_take_id.strip() if isinstance(x_take_id, str) else ""
+    return who
+
+
+def _require_catalog_write_core(authorization: str = Header(default=None)) -> dict:
     """FastAPI dependency for every family WRITE route.
 
     Answers ``{"user", "is_admin", "authorization"}`` — the authorization header
@@ -796,6 +938,145 @@ def require_catalog_write(authorization: str = Header(default=None)) -> dict:
     return {"user": user, "is_admin": False, "authorization": authorization}
 
 
+def _who_ident(who: dict) -> str:
+    """The account a write is made by, in the form the take registry stores it (e-mail, else uid; '' = nobody known)."""
+    u = (who or {}).get("user") or {}
+    return str(u.get("email") or u.get("uid") or "").strip().lower()
+
+
+def catalog_fingerprint(die: str, cfg: str, scope: str = "config") -> str:
+    """What the CATALOGUE holds of a motor: a hash of its die.yaml and its configuration yaml (every configuration of the die for a die-level
+    take), read from the shared layer even after a workspace copy of the die exists.  Duty results live in the ledger and are not in it."""
+    import hashlib
+    # the SHARED catalogue's folder, not "what this request resolves": the holder's own request resolves the die into his take layer first
+    d = (Path(str(_WS.shared_root())) / "dies" / str(die) if _ws_layering() else None)
+    if d is None or not (d / "die.yaml").is_file():
+        d = (_ws_resolve_die_dir(str(die), prefer_shared=True) if _ws_layering() else None) or _die_dir(die)
+    names = ["die.yaml"]
+    if scope == "die":
+        names += sorted(p.name for p in d.glob("*.yaml") if p.name != "die.yaml")
+    else:
+        names.append(f"{_segment_or_422(cfg, 'configuration')}.yaml")
+    h = hashlib.sha256()
+    for n in names:
+        f = d / n
+        h.update(n.encode("utf-8"))
+        h.update(f.read_bytes() if f.is_file() else b"-")
+    return h.hexdigest()
+
+
+def catalog_design_sig(die: str, cfg: str) -> str:
+    """The DESIGN of a stored motor (the die sheet, the configuration's overrides, materials, winding, part states), as a short hash: it changes when somebody changes the
+    motor, not when a duty or a result is saved (``catalog_fingerprint`` hashes the whole file).  The context file carries the value of the moment the motor was
+    activated, so a later take can tell that the workspace still holds an OLDER version of the motor than the catalogue's (2026-12-09)."""
+    import hashlib
+    import json as _json
+    d = (Path(str(_WS.shared_root())) / "dies" / str(die) if _ws_layering() else None)
+    if d is None or not (d / "die.yaml").is_file():
+        d = (_ws_resolve_die_dir(str(die), prefer_shared=True) if _ws_layering() else None) or _die_dir(die)
+    die_doc = yaml.safe_load((d / "die.yaml").read_text(encoding="utf-8")) or {}
+    cfg_doc = yaml.safe_load((d / f"{_segment_or_422(cfg, 'configuration')}.yaml").read_text(encoding="utf-8")) or {}
+    design = {"die": die_doc.get("geometry") or {}, "overrides": cfg_doc.get("geometry_overrides") or {}, "materials": cfg_doc.get("materials") or {},
+              "winding": cfg_doc.get("winding") or {}, "parts": cfg_doc.get("parts") or {}}
+    return hashlib.sha1(_json.dumps(design, sort_keys=True, default=str).encode("utf-8")).hexdigest()[:20]
+
+
+def _who_of_header(authorization: Optional[str]) -> dict:
+    """The ``who`` mapping of a route that has no ``require_catalog_write`` dependency (an old signature): account and admin-ness from the header."""
+    ident = _auth.caller_identity(authorization)
+    is_admin, user = _auth._is_admin_caller(authorization)
+    return {"user": user or {"email": ident.get("id")}, "is_admin": bool(is_admin), "authorization": authorization}
+
+
+def _write_lands_in_shared_layer(who: dict) -> bool:
+    """THE one decision of the take guard: does this caller's write land in the SHARED catalogue?  Flat installs (no layering): always.  Layered:
+    a verified admin's save always goes to the shared die (``_write_target`` -> ``_admin_shared_die_dir``), whatever the die's layer for reading
+    and even when a same-named copy sits in the admin's workspace; every other account's save is in place in its own workspace when the die lives
+    there, and a copy-on-write into it for a shared or published die - never the shared catalogue.  Those writes are theirs and are not blocked by,
+    and do not need, a take of the catalogue motor."""
+    return (not _ws_layering()) or bool(who.get("is_admin"))
+
+
+def _take_enforced_for(ident: str) -> bool:
+    """Whose writes into an existing catalogue motor need a take.  ``MOTRES_TAKE_ENFORCE=all`` in the process environment wins (the sandbox launcher sets
+    it: a sandbox runs as an admin copy of the owner's account, so the account cannot tell it from the owner), then ``settings.enforce`` of the registry
+    (``all`` | ``agents``, default ``agents``)."""
+    import os
+    from motor_ai_sim import takes as _tk
+    if os.environ.get("MOTRES_TAKE_ENFORCE", "").strip().lower() == "all":
+        return True
+    return _tk.setting("enforce", "agents") == "all" or _auth.solve_exempt_account(ident)
+
+
+def _is_free_new_motor(die: str, ident: str) -> bool:
+    """The owner's one exception (2026-11-30): a NEW motor nothing is attached to is saved and re-saved freely.  Exact and conservative - ALL must hold, any
+    doubt (an unreadable file, a store that cannot be read) means 'existing': the die carries ``created_by`` = this account (stamped by ``create_die`` /
+    ``save_as_new_die``; no older die has it), it holds at most ONE configuration, and nothing names it (grants, projects, production, revisions, tests,
+    CAD - the same stores a rename plans)."""
+    try:
+        d = _die_dir(die)
+        doc = _load_yaml(d / "die.yaml", "die")
+        if not ident or str(doc.get("created_by") or "").strip().lower() != ident:
+            return False
+        if len([p for p in d.glob("*.yaml") if p.name != "die.yaml"]) > 1:
+            return False
+        from motor_ai_sim import die_rename as _dr
+        return not _dr.linked_stores(sys.modules[__name__], die, d)
+    except Exception:                                      # noqa: BLE001 - doubt = existing
+        log.debug("take: new-motor test could not decide for %s", die, exc_info=True)
+        return False
+
+
+def _take_guard(die: str, who: dict, cfg: Optional[str]) -> None:
+    """The take rule of every write that lands in the shared catalogue (owner 2026-11-30: one motor = one holder).  A motor that is taken is written by
+    its holder only - the account AND the take id the request carries (``X-Take-Id``; the label of the take tells two sessions of one account apart) -
+    and only while the catalogue still looks as it did when it was taken; an administrator is not let through silently either - the answer names the
+    holder and offers the release.  A caller that must take (``_take_enforced_for``) writes a catalogue motor only after taking it.  Runs AFTER the
+    access check (see ``_require_die_write``)."""
+    if not _write_lands_in_shared_layer(who):
+        return
+    from motor_ai_sim import takes as _tk
+    ident = _who_ident(who)
+    held = _tk.covering_all(die, cfg)
+    if not held:
+        if ident and _take_enforced_for(ident) and not _is_free_new_motor(die, ident):
+            raise HTTPException(403, detail={
+                "code": "take_required",
+                "message": "%s / %s is a catalogue motor: take it first (POST /api/take), compute it, and save into the same motor (send X-Take-Id)."
+                           % (die, cfg or "-")})
+        return
+    tid = str((who or {}).get("take_id") or "")
+    other = next((t for t in held if t.get("holder") != ident or t.get("id") != tid), None)
+    if other is not None:
+        t = other
+        mine = t.get("holder") == ident
+        raise HTTPException(409, detail={
+            "code": "held_by", "take": _tk.view(t),
+            "message": "%s / %s is held by %s%s since %s (%s)." % (t["die"], t.get("config") or "-", t["holder"], (" [%s]" % t["label"]) if t.get("label") else "",
+                                                                    t["taken_at"], t.get("purpose") or "no purpose given")
+                       + (" Send the take id of this session in X-Take-Id." if mine else ""),
+            "release": ("An administrator releases it: DELETE /api/take/%s." % t["id"]) if who.get("is_admin") else
+                       "Ask the holder or an administrator to release it."})
+    for t in held:
+        if catalog_fingerprint(t["die"], t["config"], t.get("scope") or "config") != t.get("fingerprint"):
+            raise HTTPException(409, detail={
+                "code": "catalog_changed", "take": _tk.view(t),
+                "message": "The catalogue copy of %s / %s changed since it was taken (somebody else wrote it). Discard this take and take it again."
+                           % (t["die"], t.get("config") or "-")})
+
+
+def _take_refresh(p: Path) -> None:
+    """After a write of a catalogue yaml: when a take covers that die, its fingerprint follows the holder's own write."""
+    try:
+        from motor_ai_sim import takes as _tk
+        die = p.parent.name
+        # a die.yaml write is the writer's own (the guard let nobody else through), so it moves the fingerprint of every take of the die
+        for t in _tk.covering_all(die, None if p.name == "die.yaml" else p.stem):
+            _tk.update(t["id"], fingerprint=catalog_fingerprint(t["die"], t["config"], t.get("scope") or "config"))
+    except Exception:   # noqa: BLE001 - a registry hiccup must never fail the save
+        log.exception("take fingerprint refresh failed")
+
+
 def _require_die_write(die: str, who: dict, cfg: Optional[str] = None,
                        style: str = "file") -> None:
     """May this caller write the named die?  The READ question, deliberately.
@@ -811,9 +1092,11 @@ def _require_die_write(die: str, who: dict, cfg: Optional[str] = None,
     granted must not be distinguishable from one that does not exist, and a save
     is a perfectly good oracle if it answers differently.
     """
-    if not _ws_layering() or who.get("is_admin"):
-        return
-    _require_die_access(str(die), who.get("authorization"), cfg, style)
+    # ACCESS first: an account that was never granted this die gets the old 404 whether or not somebody holds it (a held_by answer would name the
+    # holder and the purpose of a motor it must not be able to tell from a missing one).
+    if _ws_layering() and not who.get("is_admin"):
+        _require_die_access(str(die), who.get("authorization"), cfg, style)
+    _take_guard(str(die), who, cfg)
 
 
 def _can_write_catalog(who: dict) -> bool:
@@ -898,7 +1181,7 @@ def _load_yaml(p: Path, what: str) -> dict:
         raise HTTPException(500, detail=f"{what} file {p.name} is unreadable: {e}")
 
 
-def _save_yaml(p: Path, d: dict) -> None:
+def _save_yaml(p: Path, d: dict, history_note: Optional[str] = None) -> None:
     # A configuration that is a FROZEN product revision (Rev A once Rev B exists) is read-only for good - one check here covers
     # every route that would rewrite it (owner 2026-10-27, motor_revisions).
     if p.name != "die.yaml":
@@ -921,7 +1204,7 @@ def _save_yaml(p: Path, d: dict) -> None:
             _in_ws = _classify_die_dir(p.parent)[0] == _WS.LAYER_WORKSPACE
         except Exception:                         # noqa: BLE001 — fail closed
             _in_ws = True
-        if _in_ws:
+        if _in_ws and not _in_take_layer(p):                # a take layer is the holder's working copy of the shared documents: scrubbing it would be promoted over the catalogue
             from motor_ai_sim import construction_privacy as _cp
             if not _cp.caller_may_keep_construction():
                 d = _cp.redact(d)
@@ -956,6 +1239,12 @@ def _save_yaml(p: Path, d: dict) -> None:
     tmp = p.with_suffix(".tmp")
     with open(tmp, "w", encoding="utf-8") as f:
         yaml.safe_dump(d, f, sort_keys=False, allow_unicode=True)
+    if _in_take_layer(p):                                  # a CONFIGURATION take changes its configuration only (a die-level key needs the whole motor)
+        try:
+            _take_scope_check(p, tmp)
+        except HTTPException:
+            tmp.unlink(missing_ok=True)
+            raise
     # ── Catalog history ──────────────────────────────────────────────────────
     # config/dies is NOT under git, and the ripple-optimized 150 was only
     # recoverable through an optimizer side-effect (incident 2026-08-24).
@@ -977,13 +1266,15 @@ def _save_yaml(p: Path, d: dict) -> None:
                 hdir = p.parent.parent / ".history" / p.parent.name
                 hdir.mkdir(parents=True, exist_ok=True)
                 stamp = _dt.now().strftime("%Y%m%d-%H%M%S")
-                (hdir / f"{p.stem}.{stamp}.yaml").write_bytes(old)
+                _hn = f".{history_note}" if history_note else ""     # "<stem>.<stamp>[.note].yaml"
+                (hdir / f"{p.stem}.{stamp}{_hn}.yaml").write_bytes(old)
                 snaps = sorted(hdir.glob(f"{p.stem}.*.yaml"))
                 for s in snaps[:-30]:
                     s.unlink()
     except Exception:   # noqa: BLE001
         log.exception("catalog history snapshot failed (save proceeds)")
     _replace_with_retry(tmp, p)
+    _take_refresh(p)
 
 
 def _replace_with_retry(tmp: Path, p: Path) -> None:
@@ -1244,6 +1535,14 @@ def _build_sigs(die_doc: dict, cfg_doc: dict) -> tuple:
         s = _build_sig_of(die_doc, cfg_doc, alt)
         if s not in out:
             out.append(s)
+    # Stamps written while the stored coil count was stale: a save that healed the count recorded the signatures of
+    # that build (count-only difference) in ``build_sig_count_aliases`` (:func:`_alias_count_only`), so nothing the heal
+    # touched reads "computed on an older build".
+    _al = cfg_doc.get("build_sig_count_aliases")
+    if isinstance(_al, dict):                      # {current signature: [stamps of the same build before the heal]}
+        for alias in (_al.get(out[0]) or []):      # valid only while the build is still the one that was healed
+            if isinstance(alias, str) and alias and alias not in out:
+                out.append(alias)
     return tuple(out)
 
 
@@ -1405,6 +1704,19 @@ def _with_mech_loss(d: Dict[str, Any]) -> Any:
     return r
 
 
+def _terminal_loss_view(d: Dict[str, Any], c: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """``terminals.duty_terminal_budget`` of the duty's stored summary and the configuration's ``terminals:`` block, or
+    None (no block, no summary, no phase current).  Never raises: a malformed block must not sink the tree."""
+    blk = (c or {}).get("terminals")
+    if not blk:
+        return None
+    try:
+        from motor_ai_sim.terminals import duty_terminal_budget
+        return duty_terminal_budget(d.get("summary"), blk)
+    except Exception:                                        # noqa: BLE001
+        return None
+
+
 def _die_doc_for_sig(die: str) -> dict:
     """The die document, for `_build_sig`.  Best-effort: a signature that cannot
     be computed must never fail a duty save."""
@@ -1490,6 +1802,21 @@ def _w_die_dir(die: str) -> Path:
     gives the copy, so a save and its sidecars land together. Verified admin
     requests write to the curated shared catalog; other callers stay local.
     """
+    if _die_in_take(die):                                  # the holder's working copy: his runs / sidecars land beside it
+        return _take_dies() / str(die)
+    if (_WS.is_verified_admin_request()
+            and _WS.write_layer() == _WS.LAYER_PUBLISHED):
+        raise HTTPException(409, detail=(
+            "admin catalog saves go to the shared catalog; publish a copy "
+            "through the community publish action"))
+    if _WS.is_verified_admin_request():
+        return _admin_shared_die_dir(die)
+    return _dies_dir() / str(die)
+
+
+def _live_die_dir(die: str) -> Path:
+    """Where ``die`` lives in the LIVE catalogue for the caller, never in a take layer: the folder an additive record outside the motor (a saved
+    optimisation run) is written to, so a promote or discard of a take cannot lose it.  Same target as ``_w_die_dir`` for a request without a take."""
     if (_WS.is_verified_admin_request()
             and _WS.write_layer() == _WS.LAYER_PUBLISHED):
         raise HTTPException(409, detail=(
@@ -1544,6 +1871,8 @@ def _run_rel(cfg: str, duty: str, drive: str) -> str:
 def _run_path(die: str, rel: str) -> Path:
     """READ path for a stored run: the workspace's own copy, else the layer the
     die was published or curated in.  Writers call :func:`_run_path_w`."""
+    if _die_in_take(die) and (_take_dies() / str(die) / str(rel)).is_file():      # the holder's own stored run first
+        return _take_dies() / str(die) / str(rel)
     if _WS.is_verified_admin_request():
         shared = Path(str(_WS.shared_root())) / "dies" / str(die) / str(rel)
         if shared.is_file():
@@ -2240,6 +2569,10 @@ class DutyCreate(BaseModel):
     die: str
     config: str
     duty: DutySpec
+    #: the person asked for the MOVE path (owner 2026-11-30): a save whose live machine is another lamination than the named die is
+    #: re-filed under the die the live machine IS.  Only the UI's own "Save" strips send it; an explicit target is never re-routed
+    #: without it (the duty save refuses with 409 and names the differences).
+    allow_move: bool = False
 
 
 # ── tree ─────────────────────────────────────────────────────────────────────
@@ -2380,6 +2713,16 @@ def _die_source_of(die_dir) -> str:
         return "private"
 
 
+def _shown_line_peak(d: dict, k_now) -> Optional[dict]:
+    """The served line peak of one duty (``voltage_3d``, 2026-12-15): ``{v, basis, k}``, the 3-D corrected value corrected once,
+    ``basis`` "2d" when no factor is known; None when nothing is stored.  The duty's own ``result`` is never changed."""
+    from motor_ai_sim import voltage_3d
+    p = voltage_3d.peak(d, k_now)
+    if p["v"] is None:
+        return None
+    return {"v": round(float(p["v"]), 3), "basis": p["basis"], "k": p["k"]}
+
+
 def _build_config_row(die: dict, c: dict, name: str, _dr_cfg: dict) -> dict:
     """One configuration's catalog row, from the die document, the configuration document and the stored solver answers of
     THIS configuration.  Pure: no caller, no access - what ``tree`` caches per configuration (see ``_config_row``)."""
@@ -2387,6 +2730,8 @@ def _build_config_row(die: dict, c: dict, name: str, _dr_cfg: dict) -> dict:
     w = c.get("winding") or {}
     _bsigs = _build_sigs(die, c)
     _bsig = _bsigs[0]
+    from motor_ai_sim import voltage_3d as _V3
+    _k3_now = _V3.config_k_flux(die, c)        # the current passport's flux factor, once per configuration (None = 2-D)
     _role, _role_src = _config_role(c)
     _apps, _apps_err = config_applications(c)
     return {
@@ -2466,6 +2811,12 @@ def _build_config_row(die: dict, c: dict, name: str, _dr_cfg: dict) -> dict:
                             or (d.get("summary") or {}).get("star_delta")),
              "torque_nm": d.get("torque_nm"), "power_kw": d.get("power_kw"),
              "note": d.get("note", ""), "result": _with_mech_loss(d),
+             # the line peak a reader is shown: 3-D corrected exactly once (voltage_3d); absent when nothing is stored
+             **({"v_ll_peak": _vp} if (_vp := _shown_line_peak(d, _k3_now)) else {}),
+             # The lead / phase-board loss as its own term and the efficiency AT THE TERMINALS, derived at serve time from
+             # the configuration's `terminals:` block (owner 2026-11-18); absent when none is stated.  The duty's own
+             # `result` / `summary` above are never changed.
+             **({"terminal_loss": _tl} if (_tl := _terminal_loss_view(d, c)) else {}),
              # What the machine DOES with this point (S1 / S2 / S3 /
              # segments) — a handful of numbers, so the catalog row can
              # say "S3 ED 25 % · 60 s" without a second request.  None
@@ -2536,7 +2887,7 @@ def _die_head(dd: Path, die_name: str) -> Optional[dict]:
     """The die-level fields of the tree row, kept against ``die.yaml``'s stamp: ``{"stamp", "geo", "fields", "thumb_svg",
     "thumb_tag"}``.  ``None`` only when the file cannot be stat-ed (the caller then loads it and lets it fail loudly)."""
     stamp = _file_stamp(dd / "die.yaml")
-    key = ("die", str(dd), die_name, _WS.workspace().id, _WS.is_verified_admin_request())
+    key = ("die", str(dd), die_name, _WS.workspace().id, _WS.is_verified_admin_request(), _take_key())
     hit = _TREE_CACHE.get(key)
     if stamp is not None and hit is not None and hit["stamp"] == stamp:
         return hit
@@ -2570,7 +2921,7 @@ def _config_row(dd: Path, die_name: str, cf: Path, caller_key: Any, dr_die) -> d
     on a rebuild, so a request that rebuilds nothing never touches the 13 MB store."""
     from motor_ai_sim import duty_results as _dr
     sig = (_file_stamp(dd / "die.yaml"), _file_stamp(cf), _dr.config_digest(die_name, cf.stem))
-    key = ("cfg", str(dd), die_name, cf.stem, _WS.workspace().id, _WS.is_verified_admin_request(), caller_key)
+    key = ("cfg", str(dd), die_name, cf.stem, _WS.workspace().id, _WS.is_verified_admin_request(), caller_key, _take_key())
     hit = _TREE_CACHE.get(key)
     cacheable = sig[0] is not None and sig[1] is not None and sig[2] is not None
     if cacheable and hit is not None and hit[0] == sig:
@@ -2655,6 +3006,13 @@ def _tree_dies(_acc: dict, *, heads_only: bool = False) -> tuple:
         # exhibit stays exactly the passport-filtered shared set it always was.
         if _layer == _WS.LAYER_PUBLISHED and _acc["mode"] == MODE_ANONYMOUS:
             continue
+        # The configuration files this caller may see (the same gate as the rows below).  A die with NONE is an empty
+        # header (coordinator / owner 2026-11-19: the dies emptied by a move showed as headers with nothing under
+        # them): it is not listed - unless it is the caller's own workspace die, which they may be filling right now.
+        _visible = [cf for cf in sorted(dd.glob("*.yaml")) if cf.name != "die.yaml"
+                    and may_see_config_file(_acc, _die_name, cf.stem, cf, layer=_layer)]
+        if not _visible and not (_ws_layering() and _layer == _WS.LAYER_WORKSPACE):
+            continue
         head = _die_head(dd, _die_name)
         if _client_filter and not _die_is_client_ready(head["geo"]):
             continue
@@ -2671,17 +3029,13 @@ def _tree_dies(_acc: dict, *, heads_only: bool = False) -> tuple:
             return _box[0]
 
         cfgs = []
-        for cf in sorted(dd.glob("*.yaml")):
-            if cf.name == "die.yaml":
-                continue
-            # A configuration the caller may not see (motor_access.config_visible:
-            # a PRIVATE one without its grant, or an "inherit" one of a die that is
-            # visible only through ANOTHER configuration) is not a row at all: not
-            # listed, not counted (config_count / cards below are computed from
-            # what is left).  The caller's own workspace copy is theirs (layering
-            # on), whatever the file says.
-            if not may_see_config_file(_acc, _die_name, cf.stem, cf, layer=_layer):
-                continue
+        # A configuration the caller may not see (motor_access.config_visible:
+        # a PRIVATE one without its grant, or an "inherit" one of a die that is
+        # visible only through ANOTHER configuration) is not a row at all: not
+        # listed, not counted (config_count / cards below are computed from
+        # what is left).  The caller's own workspace copy is theirs (layering
+        # on), whatever the file says.
+        for cf in _visible:
             cfgs.append(_config_row(dd, _die_name, cf, _caller_key, _dr_die))
         out.append({
             "name": _die_name,
@@ -2707,6 +3061,23 @@ def tree(response: Response, authorization: str = Header(default=None)):
     from motor_ai_sim.construction_privacy import may_see_full_construction
     return tree_for_access(response, catalog_access(authorization),
                            full_construction=may_see_full_construction(authorization))
+
+
+@router.get("/config_successor")
+def config_successor(die: str, config: str, authorization: str = Header(default=None)):
+    """Where a configuration went after a finished rename / move (``{"to": {"die", "config"}}``, ``{"to": null}`` when nothing names it).
+
+    A browser that remembers a configuration (the last motor, the applied context, the operating context) asks this when the tree no longer
+    lists it, so it follows the rename instead of showing a motor that is gone.  Names only; the caller's own tree decides what it may open."""
+    catalog_access(authorization)
+    _segment_or_422(die, "die")
+    _segment_or_422(config, "configuration")
+    from motor_ai_sim import config_move as _cm
+    from motor_ai_sim.workspace import root as _ws_root, shared_root as _shared_root
+    # a move writes its manifest at <die folder>/../.. : the SHARED root for a shared die (not the process dies dir's parent, which on the server is the identity
+    # folder), the caller's workspace root for a workspace die
+    roots = [Path(str(_shared_root())), Path(str(_ws_root())), _dies_dir().parent]
+    return {"to": _cm.successor(roots, die, config)}
 
 
 @router.get("/thumbs")
@@ -2794,6 +3165,7 @@ def create_die(req: DieCreate, _w: dict = Depends(require_catalog_write)):
         "name": name,
         "locked": True,
         "created": datetime.now().isoformat(timespec="seconds"),
+        "created_by": _who_ident(_w),           # the take rule's 'new motor' exception names its creator
         # d-axis is a property of the stamped topology — snapshot the pin.
         "daxis_deg": sim.get("daxis_deg"),
         "thumb_svg": thumb,
@@ -2828,6 +3200,7 @@ def rename_die(die: str, req: DieRename, dry_run: bool = False,
     die = _check_name(die, "die")
     new = _check_name(req.name, "die")
     _require_die_write(die, _w)
+    _refuse_while_taken(die, 'Renaming a die')
     # A RETIRED shared die is hidden from every read, so only a verified admin finds it, in the shared folder.
     retired = None
     if _ws_layering() and _WS.is_verified_admin_request() and _WS.is_tombstoned(die):
@@ -2904,6 +3277,7 @@ def delete_die(die: str, force: bool = False, _w: dict = Depends(require_catalog
     """
     die = _check_name(die, "die")
     _require_die_write(die, _w)
+    _refuse_while_taken(die, 'Deleting a die')
     from motor_ai_sim import motor_revisions as _mr
     _mr.refuse_delete_die(die)             # a product revision (Rev A, B ...) is never deleted, force or not
     # A verified admin READS shared first (2026-10-06), but deleting must not
@@ -3002,7 +3376,7 @@ def die_audience_count(die: str) -> int:
         email = str(row.get("email") or "").strip().lower()
         if not email or row.get("disabled"):
             continue
-        if (everyone or email in _auth._ADMIN_EMAILS
+        if (everyone or _auth.allowlist_elevates(email, row)
                 or str(row.get("role") or "") == "admin"):
             n += 1
             continue
@@ -3034,6 +3408,7 @@ def retire_die(die: str, req: DieRetire,
     from motor_ai_sim import admin_audit as _AA
     die = _check_name(die, "die")
     admin_email = _require_verified_admin(_w)
+    _refuse_while_taken(die, 'Retiring a die')
     if not (_shared_die_dir(die) / "die.yaml").is_file():
         raise HTTPException(404, detail=f"'{die}' is not a shared catalog die")
     from motor_ai_sim import motor_revisions as _mr
@@ -3172,11 +3547,96 @@ def create_config(req: ConfigCreate, _w: dict = Depends(require_catalog_write)):
     _autolink_new_config(die, name, _w, copied_from=(str(_src.get("die") or "") or None),
                          source_config=(str(_src.get("config") or "") or None))
     out = {"ok": True, "die": die, "config": name}
+    _cc_fix = _live_winding_healed(live)[1]
+    if _cc_fix:
+        out["coil_count_corrected"] = _cc_fix
     _shaft_note = _live_shaft_note()
     if _shaft_note:
         log.warning("family: configuration '%s/%s' — %s", die, name, _shaft_note)
         out["note"] = _shaft_note
     return out
+
+
+def _live_winding_healed(live: dict) -> tuple:
+    """``(winding, fix)``: the live winding block for a configuration being SAVED (only explicit saves call this),
+    with a stale ``n_coils_per_phase`` replaced by the derived value (slots of the live geometry).  ``fix`` is
+    ``{"from": old, "to": new}`` when the count was corrected, else None; the caller reports it in the save
+    response and names it in the history snapshot.  A block without the key stays without it."""
+    from motor_ai_sim.winding import slot_pole_counts, with_derived_coil_count
+    w = _plain(live.get("winding")) or {}
+    fixed, old = with_derived_coil_count(w, slot_pole_counts(_plain(live.get("geometry")) or {})[0])
+    if old is None:
+        return w, None
+    log.warning("family: saved winding: stored n_coils_per_phase %s corrected to the derived %s",
+                old, fixed["n_coils_per_phase"])
+    return fixed, {"from": old, "to": fixed["n_coils_per_phase"]}
+
+
+def _heal_stored_coil_count(die: str, c: dict) -> tuple:
+    """``(fix, old, stale)`` for the STORED configuration ``c`` of a duty save: a stale ``n_coils_per_phase`` is corrected in place
+    (``fix`` = ``{"from", "to"}``, ``old`` = the stored value, for the alias).  A LOCKED configuration is healed too (owner 2026-11-24:
+    "yes, correct it automatically"): this ONE key only, the count reaches no solved number (the FEM reads ``n_parallel`` /
+    ``n_series``) and the alias keeps every stamp current; nothing else of a locked configuration changes.  The slots come ONLY from the
+    die geometry with the configuration's geometry overrides (what the build signature hashes); nothing is done when they cannot be read
+    (no die, no slot keys: ``slot_pole_counts`` would invent 24), for a block without the key or a non-3-phase block.  A double-layer
+    winding is NOT rewritten (the rule ignores layers: the owner's open decision): it is reported as ``stale`` =
+    ``{"stored", "derived"}`` when the count differs."""
+    from motor_ai_sim.winding import slot_pole_counts, with_derived_coil_count
+    w = c.get("winding")
+    if not isinstance(w, dict) or w.get("n_coils_per_phase") is None:
+        return None, None, None
+    try:
+        die_geo = dict(_load_yaml(_die_file(die), "die").get("geometry") or {})
+    except Exception:                                                    # noqa: BLE001 - no die document: nothing to derive from
+        return None, None, None
+    geo = {**die_geo, **dict(c.get("geometry_overrides") or {})}
+    try:
+        has_slots = float(geo.get("num_slots") or 0) > 0 or (float(geo.get("num_seg") or 0) > 0 and float(geo.get("num_slots_per_segment") or 0) > 0)
+    except (TypeError, ValueError):
+        has_slots = False
+    if not has_slots:
+        return None, None, None
+    fixed, old = with_derived_coil_count(w, slot_pole_counts(geo)[0])
+    if old is None:
+        return None, None, None
+    raw, want = w["n_coils_per_phase"], fixed["n_coils_per_phase"]
+    try:
+        double_layer = int(float(w.get("layers") or 1)) >= 2
+    except (TypeError, ValueError):
+        double_layer = True
+    if double_layer:
+        log.warning("family: configuration '%s/%s': double-layer winding, stored n_coils_per_phase %s (derived %s) left as stored",
+                    die, c.get("name"), raw, want)
+        return None, None, {"stored": raw, "derived": want}
+    c["winding"] = {**w, "n_coils_per_phase": want}
+    log.warning("family: configuration '%s/%s'%s: stored n_coils_per_phase %s corrected to the derived %s on a duty save",
+                die, c.get("name"), " (locked)" if c.get("locked") is True else "", raw, want)
+    return {"from": raw, "to": want}, raw, None
+
+
+def _alias_count_only(die_doc: dict, c: dict, old_count) -> None:
+    """After a save healed ``c['winding']['n_coils_per_phase']`` (stale ``old_count`` -> derived): record in
+    ``c['build_sig_count_aliases']`` (keyed by the current signature) the build signatures the configuration had with the OLD count and everything else as
+    it is now.  The count reaches no solved number (the FEM reads ``n_parallel`` / ``n_series``; the legacy dry run
+    passes it to a function that ignores it), so results stamped before the heal stay current; a stamp that also
+    differs in anything else does not match an alias and still reads as an older build."""
+    w = c.get("winding")
+    if old_count is None or not isinstance(w, dict) or w.get("n_coils_per_phase") in (None, old_count):
+        return
+    c_old = {**c, "winding": {**w, "n_coils_per_phase": old_count}}
+    now = _build_sigs(die_doc or {}, c)
+    extra = [x for x in _build_sigs(die_doc or {}, c_old) if x not in now]
+    if extra:
+        # keyed by the signature the healed build has NOW: a later real change moves that signature and the
+        # aliases stop applying (they never keep results of another build current)
+        book = c.get("build_sig_count_aliases") if isinstance(c.get("build_sig_count_aliases"), dict) else {}
+        book[now[0]] = sorted(set(book.get(now[0]) or []) | set(extra))
+        c["build_sig_count_aliases"] = book
+
+
+def _coil_note(fix: Optional[dict]) -> Optional[str]:
+    """The history-snapshot note of a healed save (file-name safe)."""
+    return f"coil_count_corrected_{fix['from']}_to_{fix['to']}" if fix else None
 
 
 def _config_doc_from_live(die: str, name: str, role: str, live: dict) -> tuple:
@@ -3210,7 +3670,7 @@ def _config_doc_from_live(die: str, name: str, role: str, live: dict) -> tuple:
         "created": datetime.now().isoformat(timespec="seconds"),
         "geometry_overrides": {k: geo.get(k) for k in FREE_GEO_KEYS
                                if geo.get(k) is not None},
-        "winding": _plain(live.get("winding")) or {},
+        "winding": _live_winding_healed(live)[0],
         # The build's materials — a configuration is a physical product, and
         # what it is made of is part of what was built.  EVERY saved part, the
         # same set the duty save keeps (2026-10-30: this writer still kept the
@@ -3229,7 +3689,7 @@ def _config_doc_from_live(die: str, name: str, role: str, live: dict) -> tuple:
         "end_winding_factor": sim.get("end_winding_factor"),
         "duties": [],
     }
-    _repick_config_winding(doc, geo, f"new configuration '{die}/{name}'")
+    _repick_config_winding(doc, geo, f"new configuration '{die}/{name}'", _die_doc_for_sig(die))
     return name, doc
 
 
@@ -3255,6 +3715,42 @@ def _lname_fix(name: str, stack) -> Optional[str]:
         return None
 
 
+def take_config_rename_check(die: str, cfg: str, new: str) -> str:
+    """The name a take may ask for, or an ``HTTPException``: a valid, different name that no other configuration of the catalogue die has (letter case ignored)."""
+    new = _check_name(new, "configuration")
+    if new == "die":
+        raise HTTPException(422, detail="'die' is reserved")
+    if new == cfg:
+        raise HTTPException(422, detail="the configuration already has this name")
+    if new.casefold() == cfg.casefold():
+        raise HTTPException(422, detail=f"'{new}' differs from '{cfg}' only in letter case; rename it to another name first, then to '{new}'")
+    sd = Path(str(_WS.shared_root())) / "dies" / str(die)
+    for p in sorted(sd.glob("*.yaml")):
+        if p.name != "die.yaml" and p.stem.casefold() == new.casefold():
+            raise HTTPException(409, detail=f"configuration '{p.stem}' already exists under die '{die}'")
+    return new
+
+
+def take_config_rename(die: str, cfg: str, new: str, actor: str, *, dry: bool) -> Dict[str, Any]:
+    """The rename a take asked for, executed by ``take_promote`` AFTER the take's files and results are in the catalogue (or, ``dry``, the plan of it).  The ONE executor
+    is ``config_move.run`` (every store keyed by the pair follows; transaction with rollback); this runs it against the SHARED catalogue die, outside the take layer.
+    Raises ``config_move.MoveBlocked`` (409 material) or whatever the transaction raised after its own rollback."""
+    import sys as _sys
+    from motor_ai_sim import config_move as _cm
+    from motor_ai_sim import takes as _tk
+    src_dir = Path(str(_WS.shared_root())) / "dies" / str(die)
+    tok = _tk.set_request_take_id("")                   # the rename reads and writes the catalogue, not the holder's working copy
+    # ... and writes it IN PLACE: the holder is usually an agent account, whose plain save of a shared die is redirected into its own workspace (copy-on-write) - the
+    # renamed file landed there, the source went to the backup folder and the catalogue die lost the configuration (2026-12-08).  The approved take save is the permission.
+    ptok = _IN_PLACE_PARENT.set(str(src_dir.parent))
+    try:
+        return _cm.run(_sys.modules[__name__], die, cfg, die, src_dir=src_dir, dst_dir=src_dir, dry_run=dry, copy=False, glob_scope=True,
+                       actor=actor, new_cfg=new)
+    finally:
+        _IN_PLACE_PARENT.reset(ptok)
+        _tk.reset_request_take_id(tok)
+
+
 class ConfigRename(BaseModel):
     name: str
     dry_run: bool = False           # list every change, write nothing (also ``?dry_run=1``; the POST route)
@@ -3274,6 +3770,7 @@ def _config_rename(die: str, cfg: str, name: str, *, dry: bool, _w: dict) -> Dic
     die, cfg = _check_name(die, "die"), _check_name(cfg, "configuration")
     new = _check_name(name, "configuration")
     _require_die_write(die, _w, cfg, "pair")
+    _refuse_while_taken(die, 'Renaming a configuration')
     if new == "die":
         raise HTTPException(422, detail="'die' is reserved")
     if not _cfg_file(die, cfg).is_file():
@@ -3377,6 +3874,7 @@ def duplicate_die(die: str, req: DieDuplicate,
     die = _check_name(die, "die")
     new = _check_name(req.name or _default_die_name(die, _w.get("authorization")), "die")
     _require_die_write(die, _w)
+    _refuse_while_taken(die, 'Duplicating a die')
     src_dir = _die_dir(die)
     if not (src_dir / "die.yaml").is_file():
         raise HTTPException(404, detail=f"die '{die}' not found")
@@ -3426,6 +3924,153 @@ def duplicate_die(die: str, req: DieDuplicate,
     return {"ok": True, "die": new, "configs": cfgs}
 
 
+class TemplateRef(BaseModel):
+    die: str
+    config: str
+
+
+class GeometryConfigSpec(BaseModel):
+    name: str
+    template: TemplateRef                       # winding, controller and role come from here; NOT its overrides or duties
+    overrides: Dict[str, Any] = {}              # the configuration's ONLY geometry_overrides (FREE / MOTOR keys)
+    materials: Optional[Dict[str, str]] = None  # replaces the template's materials block when sent
+    winding: Dict[str, Any] = {}                # merged over the template's winding block
+
+
+class DieFromGeometry(BaseModel):
+    name: str
+    geometry: Dict[str, Any]                    # the sheet's INPUT keys; derived keys are computed, never sent
+    config: GeometryConfigSpec
+    dry_run: bool = False
+
+
+def _die_from_geometry_refusals(geo: Dict[str, Any], known: set) -> list:
+    """``[{key, reason}]`` for every sent sheet key a new die does not take: derived, unknown, or not a number."""
+    from motor_ai_sim.geometry.motor_geometry import ALL_DERIVED_GEOMETRY_NAMES
+    out = []
+    for k, v in (geo or {}).items():
+        if k in ALL_DERIVED_GEOMETRY_NAMES:
+            why = "a derived key (it follows its inputs)"
+        elif k not in known:
+            why = "not a geometry key"
+        elif k in _SHEET_FLAG_KEYS:
+            if v is False:
+                continue
+            why = "a flag: send false, or leave it out for on"
+        elif not (isinstance(v, (int, float)) and not isinstance(v, bool) and v == v and abs(float(v)) != float("inf")):
+            why = f"not a number ({v!r})"
+        else:
+            continue
+        out.append({"key": k, "reason": why})
+    for k in DIE_IDENTITY_KEYS:
+        if k not in (geo or {}):
+            out.append({"key": k, "reason": "an identity key is required"})
+    return out
+
+
+def _override_refusals(ov: Dict[str, Any]) -> list:
+    out = []
+    for k, v in (ov or {}).items():
+        if k not in FREE_GEO_KEYS and k not in MOTOR_GEO_KEYS:
+            out.append({"key": k, "reason": "not a configuration key (FREE or MOTOR keys only)"})
+        elif k in _SHEET_FLAG_KEYS:
+            if v is not False:
+                out.append({"key": k, "reason": "a flag: send false, or leave it out for on"})
+        elif not (isinstance(v, (int, float)) and not isinstance(v, bool) and v == v and abs(float(v)) != float("inf")):
+            out.append({"key": k, "reason": f"not a number ({v!r})"})
+    return out
+
+
+@router.post("/die_from_geometry")
+def create_die_from_geometry(req: DieFromGeometry, dry_run: bool = False,
+                             _w: dict = Depends(require_catalog_write)):
+    """Admin: create a die and ONE configuration from an explicit sheet (coordinator 2026-12-14, the rect-magnet die).
+
+    The live machine and the editor context are neither read nor written.  The die stores the sent input keys plus the
+    derived keys they define, starts UNLOCKED, and goes to the shared catalog for a verified admin.  The configuration
+    takes ``winding`` (merged with the sent one), ``controller`` and ``role`` from the template configuration, the sent
+    ``materials`` (else the template's) and ONLY the sent ``overrides``: the template's overrides, duties, results and
+    runs are not copied, and no project is linked.  Everything is validated before anything is written (422);
+    ``dry_run`` (body or ``?dry_run=1``) answers the same document and writes nothing.  The write records
+    ``die.create_from_geometry`` in the admin audit."""
+    from motor_ai_sim import admin_audit as _AA
+    from motor_ai_sim.geometry.motor_geometry import fresh_derived_values, registry_keys
+    from motor_ai_sim.routes._validation import geometry_schema_meta
+    from motor_ai_sim.winding import slot_pole_counts, with_derived_coil_count
+    if not _w.get("is_admin") or (_ws_layering() and not _WS.is_verified_admin_request()):
+        raise HTTPException(403, detail="only a verified admin may create a die from a sheet")
+    name = _check_name(req.name, "die")
+    cfg_name = _check_name(req.config.name, "configuration")
+    if cfg_name == "die":
+        raise HTTPException(422, detail="'die' is reserved")
+    t_die = _check_name(req.config.template.die, "die")
+    t_cfg = _check_name(req.config.template.config, "configuration")
+    t_file = _cfg_file(t_die, t_cfg)
+    if not _die_file(t_die).is_file() or not t_file.is_file() \
+            or not may_see_config_file(catalog_access(_w.get("authorization")), t_die, t_cfg, t_file):
+        raise HTTPException(404, detail=f"template configuration '{t_die}/{t_cfg}' not found")
+    t_die_doc = _load_yaml(_die_file(t_die), "die")
+    t_doc = _load_yaml(t_file, "configuration")
+    if _die_file(name).exists():
+        raise HTTPException(409, detail=f"die '{name}' already exists")
+    dst_dir = _admin_shared_die_dir(name, source_dir=_die_dir(name)) if _WS.is_verified_admin_request() else _die_dir(name)
+    if (dst_dir / "die.yaml").exists():
+        raise HTTPException(409, detail=f"die '{name}' already exists")
+
+    known = set(geometry_schema_meta()) | set(registry_keys()) | set((t_die_doc.get("geometry") or {}).keys())
+    sheet = dict(req.geometry or {})
+    ov = dict(req.config.overrides or {})
+    bad = _die_from_geometry_refusals(sheet, known)
+    bad_ov = _override_refusals(ov)
+    if bad or bad_ov:
+        raise HTTPException(422, detail={"message": "keys a new die does not take: "
+                                         + ", ".join(b["key"] for b in bad + bad_ov),
+                                         "geometry": bad, "overrides": bad_ov})
+    geo = dict(sheet, **fresh_derived_values(sheet))
+    fixed_name = _lname_fix(cfg_name, {**geo, **ov}.get("motor_length"))
+    if fixed_name:
+        raise HTTPException(422, detail=f"configuration '{cfg_name}' names a stack the overrides do not give "
+                                        f"(motor_length {({**geo, **ov}).get('motor_length')}): call it '{fixed_name}'")
+    errors = _sheet_errors({**geo, **ov})
+
+    winding = dict(t_doc.get("winding") or {}, **dict(req.config.winding or {}))
+    winding, coil_fix = with_derived_coil_count(winding, slot_pole_counts({**geo, **ov})[0])
+    now = datetime.now().isoformat(timespec="seconds")
+    origin = {"template_die": t_die, "template_config": t_cfg, "origin": "geometry_payload", "at": now}
+    die_doc = {"name": name, "locked": False, "created": now, "created_by": _who_ident(_w),
+               "daxis_deg": t_die_doc.get("daxis_deg"), "created_from": origin, "geometry": geo}
+    cfg_doc = {"name": cfg_name, "die": name, "role": t_doc.get("role") or "motor", "created": now,
+               "geometry_overrides": ov, "winding": winding,
+               "materials": dict(req.config.materials) if req.config.materials is not None
+               else dict(t_doc.get("materials") or {}),
+               **({"controller": t_doc["controller"]} if t_doc.get("controller") is not None else {}),
+               "created_from": origin, "duties": []}
+    repick = _repick_config_winding(cfg_doc, {**geo, **ov}, f"new configuration '{name}/{cfg_name}'", die_doc)
+    out = {"ok": not errors, "dry_run": bool(dry_run or req.dry_run), "die": name, "config": cfg_name,
+           "folder": str(dst_dir), "validation": errors, "die_doc": die_doc, "config_doc": cfg_doc,
+           **({"coil_count_corrected": {"from": coil_fix, "to": winding.get("n_coils_per_phase")}} if coil_fix is not None else {}),
+           **({"winding_repicked": repick} if repick else {})}
+    if errors and not out["dry_run"]:
+        raise HTTPException(422, detail={"message": "the sheet does not validate", "validation": errors})
+    if out["dry_run"]:
+        return out
+    try:
+        from motor_ai_sim.routes.presets import _gen_thumb_svg
+        die_doc["thumb_svg"] = _gen_thumb_svg({**geo, **ov})
+    except Exception:                                       # noqa: BLE001 - cosmetic: the card falls back to a schematic
+        die_doc["thumb_svg"] = None
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    _save_yaml(dst_dir / "die.yaml", die_doc)
+    _save_yaml(dst_dir / f"{cfg_name}.yaml", cfg_doc)
+    actor = str((_w.get("user") or {}).get("email") or "local-dev").strip().lower()
+    _AA.record(actor, "die.create_from_geometry", name,
+               details={"config": cfg_name, "template": f"{t_die}/{t_cfg}", "keys": sorted(sheet), "overrides": ov})
+    log.info("family: die '%s' with configuration '%s' created from a sheet (%d keys; template %s/%s)",
+             name, cfg_name, len(sheet), t_die, t_cfg)
+    out["thumb"] = bool(die_doc.get("thumb_svg"))
+    return out
+
+
 class ConfigDuplicate(BaseModel):
     name: str                       # the copy's name
 
@@ -3458,9 +4103,8 @@ def duplicate_config(die: str, cfg: str, req: ConfigDuplicate,
     # PWM/BLDC runs and their sidecars are copied like the duties they belong to.
     _refile_config_runs(die, c, cfg, new, copy=True)
     try:
-        _repick_config_winding(
-            c, dict(_load_yaml(_die_file(die), "die").get("geometry") or {}),
-            f"'{die}/{new}'")
+        _die_d = _load_yaml(_die_file(die), "die")
+        _repick_config_winding(c, dict(_die_d.get("geometry") or {}), f"'{die}/{new}'", _die_d)
     except Exception:   # noqa: BLE001
         pass
     _save_yaml(dst, c)
@@ -3522,6 +4166,10 @@ def move_config(die: str, cfg: str, req: ConfigMove, dry_run: bool = False,
     dst = _check_name(req.target_die, "die")
     if not _w.get("is_admin"):
         raise HTTPException(403, detail="moving a configuration to another die is an admin action")
+    _require_die_write(die, _w, cfg)                 # a taken motor is moved by its holder only, in or out
+    _refuse_while_taken(die, 'Moving a configuration')
+    _refuse_while_taken(dst, 'Moving a configuration')
+    _require_die_write(dst, _w, None)
     mode = str(req.mode or "move").strip().lower()
     if mode not in ("move", "copy"):
         raise HTTPException(422, detail="mode must be 'move' or 'copy'")
@@ -3600,7 +4248,10 @@ def delete_config(die: str, cfg: str, _w: dict = Depends(require_catalog_write))
 
 @router.post("/duty")
 def upsert_duty(req: DutyCreate, _w: dict = Depends(require_catalog_write)):
-    return _upsert_duty(req, _w)
+    """Save a duty.  An explicit target whose live machine is another one is REFUSED (409 ``target_not_live`` / the die-level differences):
+    nothing is re-routed.  The move path (the live machine is another lamination: the duty is filed under the die it IS) needs ``allow_move: true``,
+    which only the editor's own Save strips send."""
+    return _upsert_duty(req, _w, may_move=bool(req.allow_move), check_target=not req.allow_move)
 
 
 def _with_slot_warning(out: dict, cfg_doc: dict) -> dict:
@@ -3613,7 +4264,91 @@ def _with_slot_warning(out: dict, cfg_doc: dict) -> dict:
     return out
 
 
-def _upsert_duty(req: DutyCreate, _w: dict, *, may_move: bool = True) -> dict:
+def _die_level_diffs(die: str, motor_ov: dict, geo: dict) -> tuple:
+    """``(diffs, die_geo)``: the DIE-level geometry keys (the stamped lamination) in which the machine ``geo`` differs from ``die`` (the
+    configuration's own motor-key overrides applied to the die first).  Empty when the machine is the die; unreadable die = no diffs."""
+    from motor_ai_sim.geometry.motor_geometry import ALL_DERIVED_GEOMETRY_NAMES
+    diffs: list = []
+    die_geo: dict = {}
+    try:
+        die_geo = (_load_yaml(_die_file(die), "die").get("geometry") or {})
+        for k, dv in die_geo.items():
+            if k in FREE_GEO_KEYS or k in OPTIONAL_DIE_KEYS or not isinstance(dv, (int, float)):
+                continue
+            dv = motor_ov.get(k, dv)               # a motor key: die + the configuration's override
+            lv = geo.get(k)
+            if isinstance(lv, (int, float)) and abs(float(dv) - float(lv)) > 1e-6:
+                # a derived key (slot_width ...) is never a change the die would be written with: it follows the wire stack, and the line says so
+                diffs.append("die %s%s: %s → %s" % (k, " (derived from the wire stack)" if k in ALL_DERIVED_GEOMETRY_NAMES else "", dv, lv))
+        # the optional die keys: present on EITHER side, a missing one read as what an absent key means
+        for x in optional_die_diffs(die_geo, geo):
+            diffs.append("die %s: %s → %s" % (x["key"], x["die"], x["live"]))
+    except HTTPException:
+        pass
+    return diffs, die_geo
+
+
+def _derived_slot_only(sh: Optional[list], die_geo: dict) -> bool:
+    """True when the die-level differences are only the slot the configuration's own wire stack derives: the shape differences ``sh`` are the pocket alone,
+    or NONE at all (the same pocket from another wire stack, so only the derived ``slot_width`` copy differs).  The empty answer counts only when the die's
+    stored ``slot_width`` agrees with the die's own stack - a stale derived copy in die.yaml is still refused.  ``sh`` None = could not tell = False."""
+    if sh is None or not all(x["key"] in POCKET_WIDTH_KEYS for x in sh):
+        return False
+    if sh:
+        return True
+    try:
+        from motor_ai_sim.geometry.motor_geometry import derived_geometry
+        want = derived_geometry(dict(die_geo)).get("slot_width")
+        have = die_geo.get("slot_width")
+        return want is not None and isinstance(have, (int, float)) and abs(float(want) - float(have)) <= 1e-4
+    except Exception:                                      # noqa: BLE001 - cannot tell = keep the verdict
+        return False
+
+
+def live_target_problems(die: str, cfg: str) -> dict:
+    """Is the machine LOADED in this workspace the catalogue's ``die`` / ``cfg``?  ``{"ok": bool, "context": {die, config} | None, "diffs": [...]}``.
+    NOT ok when the active context names another configuration, or when the live geometry differs from the die in a die-level key (the lamination
+    - after ``/activate`` alone the context says the target but the live machine may still be another one, incident 2026-11-30)."""
+    ctx = _read_ctx() or {}
+    cd, cc = str(ctx.get("die") or ""), str(ctx.get("config") or "")
+    problems: list = []
+    if cd and (cd != die or cc != cfg):
+        problems.append("the active context is %s / %s" % (cd, cc))
+    try:
+        live = _live_cfg()
+        geo = _plain(live.get("geometry")) or {}
+        c = _load_yaml(_cfg_file(die, cfg), "configuration")
+        diffs, die_geo = _die_level_diffs(die, _motor_key_overrides(c), geo)
+        if diffs:
+            try:
+                sh = die_shape_diffs({**die_geo, **_motor_key_overrides(c)}, geo)
+            except Exception:                              # noqa: BLE001 - cannot tell = keep the verdict
+                sh = None
+            # an EMPTY list is an answer too: no input and no built pocket differs, so what is left is the derived `slot_width` copy
+            # (the same pocket from another wire stack: 3.34 -> 3.304292 for a 3.240 pocket)
+            if _derived_slot_only(sh, die_geo):
+                diffs = []                                 # the slot the configuration's own wire stack derives is not another die
+        problems.extend(diffs)
+    except HTTPException:
+        raise
+    except Exception:                                      # noqa: BLE001 - a live machine that cannot be read is not proof it differs
+        log.debug("family: live target check could not read the live machine", exc_info=True)
+    return {"ok": not problems, "context": ({"die": cd, "config": cc} if cd else None), "diffs": problems}
+
+
+def require_live_target(die: str, cfg: str, what: str) -> None:
+    """409 ``target_not_live`` when the request NAMES a configuration that is not the live machine (see :func:`live_target_problems`).  An explicit
+    target is never silently re-routed or solved on another machine; the answer names the differences."""
+    r = live_target_problems(die, cfg)
+    if not r["ok"]:
+        raise HTTPException(409, detail={
+            "code": "target_not_live",
+            "message": "%s names %s / %s, but that is not the machine loaded here (%s). Load it first (activate with load, or open it in the editor), "
+                       "or send allow_move from the editor's own Save." % (what, die, cfg, "; ".join(r["diffs"][:6])),
+            "target": {"die": die, "config": cfg}, "context": r["context"], "diffs": r["diffs"]})
+
+
+def _upsert_duty(req: DutyCreate, _w: dict, *, may_move: bool = True, check_target: bool = False) -> dict:
     """``POST /duty``.  ``may_move``: a save whose live machine is another
     LAMINATION than the configuration's die (only die-level differences) moves
     the configuration to the die it is and saves there (``_move_duty_save``);
@@ -3622,7 +4357,12 @@ def _upsert_duty(req: DutyCreate, _w: dict, *, may_move: bool = True) -> dict:
     cfg = _check_name(req.config, "configuration")
     dname = _check_name(req.duty.name, "duty")
     _require_die_write(die, _w, cfg)
+    if check_target and req.duty.from_current:
+        require_live_target(die, cfg, "a duty save from the live machine")
     p = _cfg_file(die, cfg)
+    _cc_fix = None          # set when this save writes a healed n_coils_per_phase into the configuration
+    _cc_old = None          # the count the configuration held before (its stamps were made with it)
+    _cc_stale = None        # {"stored", "derived"} when a LOCKED configuration holds a stale count (reported, not written)
     c = _load_yaml(p, "configuration")
     d = req.duty
     if d.mode not in ("motor", "generator"):
@@ -3653,13 +4393,17 @@ def _upsert_duty(req: DutyCreate, _w: dict, *, may_move: bool = True) -> dict:
         geo = _plain(live.get("geometry")) or {}
         _live_build = {k: geo.get(k) for k in FREE_GEO_KEYS
                        if geo.get(k) is not None}
-        _live_wind = _plain(live.get("winding")) or {}
+        _live_wind, _cc_live_fix = _live_winding_healed(live)
         _live_mats = _live_saved_materials(live)
         _live_pstates = _live_parts()
         _stored = c.get("geometry_overrides") or None
+        # the configuration's MOTOR-key overrides survive a free-key adoption, and the die check reads them
+        _motor_ov = _motor_key_overrides(c)
         if not _stored:
             c["geometry_overrides"] = _live_build
+            _cc_old = (c.get("winding") or {}).get("n_coils_per_phase")
             c["winding"] = _live_wind
+            _cc_fix = _cc_live_fix
             c["materials"] = _live_mats
             if _live_pstates:
                 c["parts"] = _live_pstates
@@ -3693,7 +4437,7 @@ def _upsert_duty(req: DutyCreate, _w: dict, *, may_move: bool = True) -> dict:
                 if c.get("locked") is True:
                     _diffs.extend(_free_diffs)
                 else:
-                    c["geometry_overrides"] = _live_build
+                    c["geometry_overrides"] = {**_live_build, **_motor_ov}
                     _build_adopted = True
                     # A stored end-winding factor belongs to the build it was
                     # measured on: after a stack/wire change it is a different
@@ -3764,7 +4508,9 @@ def _upsert_duty(req: DutyCreate, _w: dict, *, may_move: bool = True) -> dict:
                 if c.get("locked") is True:
                     _diffs.extend(_mc_diffs)
                 else:
+                    _cc_old = (c.get("winding") or {}).get("n_coils_per_phase")
                     c["winding"] = _live_wind
+                    _cc_fix = _cc_live_fix
                     c["materials"] = _live_mats
                     if _live_pstates:
                         c["parts"] = _live_pstates
@@ -3800,33 +4546,21 @@ def _upsert_duty(req: DutyCreate, _w: dict, *, may_move: bool = True) -> dict:
             # catalog quietly kept the wrong machine under an honest-looking
             # duty row.  The die snapshot is the build's identity; a duty may
             # never be saved from a machine the catalog does not describe.
-            _die_diffs = []
-            _die_geo = {}
-            try:
-                _die_geo = (_load_yaml(_die_file(die), "die")
-                            .get("geometry") or {})
-                for k, dv in _die_geo.items():
-                    if k in FREE_GEO_KEYS or not isinstance(dv, (int, float)):
-                        continue
-                    lv = geo.get(k)
-                    if isinstance(lv, (int, float)) and abs(float(dv) - float(lv)) > 1e-6:
-                        _die_diffs.append("die %s: %s → %s" % (k, dv, lv))
-            except HTTPException:
-                pass
+            _die_diffs, _die_geo = _die_level_diffs(die, _motor_ov, geo)
             # NO IMPLICIT DIE (owner 2026-11-12).  When the ONLY die-level difference is the slot width the
             # configuration's own wire stack derives (wire width / spacing / split / liner - all stored in the
             # configuration's geometry_overrides, which it just adopted), no input of the lamination differs:
             # the result belongs to THIS configuration of THIS die.  It used to fork a derived die here.
             if _die_diffs:
                 try:
-                    _sh = die_shape_diffs(_die_geo, geo)
+                    _sh = die_shape_diffs({**_die_geo, **_motor_ov}, geo)
                 except Exception:                          # noqa: BLE001 - cannot tell = keep the old verdict
-                    _sh = []
-                if _sh and all(x["key"] == "slot_width" for x in _sh):
+                    _sh = None
+                if _derived_slot_only(_sh, _die_geo):
                     log.info("family: duty save '%s/%s/%s': the live machine differs from the die only by the "
-                             "slot width its own wire stack derives (%s) - saved into this configuration, "
+                             "pocket width its own wire stack derives (%s) - saved into this configuration, "
                              "no die is created", die, cfg, dname,
-                             "; ".join(f"{x['die']} → {x['live']}" for x in _sh))
+                             "; ".join(f"{x['die']} → {x['live']}" for x in _sh) or "same pocket, other stored slot_width")
                     _die_diffs = []
             _diffs.extend(_die_diffs)
             # ANOTHER LAMINATION IS ANOTHER DIE (owner 2026-10-30, after three
@@ -3848,7 +4582,7 @@ def _upsert_duty(req: DutyCreate, _w: dict, *, may_move: bool = True) -> dict:
                 if moved:
                     out = _upsert_duty(req.model_copy(update={
                         "die": moved["die"], "config": moved["config"]}), _w,
-                        may_move=False)
+                        may_move=False, check_target=False)
                     out.setdefault("die", moved["die"])
                     out["transitioned"] = moved
                     return out
@@ -3918,7 +4652,10 @@ def _upsert_duty(req: DutyCreate, _w: dict, *, may_move: bool = True) -> dict:
     # first given, so nothing is lost on a duty that only ever ran on PWM.
     _drive = _drive_of(d.drive, d.mesh, d.summary)
     _has_primary = bool(prev and (prev.get("summary") or prev.get("mesh")))
-    _is_primary = (_drive == "current") or not _has_primary
+    # a save of the SAME excitation as the duty's own primary (a rectifier duty whose only run is custom_current)
+    # replaces that primary, so its headline can be refreshed; a sine primary stays the sine
+    _is_primary = ((_drive == "current") or not _has_primary
+                   or (_drive != "current" and _drive == _primary_drive(prev or {})))
     # THE DUTY CYCLE, before anything is written: a block naming a duty this
     # configuration does not have (a rename away, a typo) would be accepted
     # here and refused only much later, by the thermal run, with nothing on
@@ -3962,6 +4699,12 @@ def _upsert_duty(req: DutyCreate, _w: dict, *, may_move: bool = True) -> dict:
     _prev_runs = dict((prev or {}).get("runs") or {})
     if _prev_runs:
         entry["runs"] = _prev_runs
+    if not _cc_fix:
+        # A configuration whose ONLY deviation is a stale stored n_coils_per_phase never reaches the heals above (they fire for a fresh
+        # configuration or one that adopts the live winding).  Correct that ONE key here, BEFORE the run is stamped (the new run is then
+        # stamped with the healed build; older stamps stay current through the alias below).  The count reaches no solved number (the
+        # FEM reads n_parallel / n_series), also in a locked configuration (owner 2026-11-24): this one key only.
+        _cc_fix, _cc_old, _cc_stale = _heal_stored_coil_count(die, c)
     if d.mesh is not None or d.summary is not None:
         _store_run(die, cfg, c, entry, _drive,
                    settings=d.mesh, summary=d.summary,
@@ -3996,7 +4739,9 @@ def _upsert_duty(req: DutyCreate, _w: dict, *, may_move: bool = True) -> dict:
             # The runs folder is named after the configuration — it has to
             # follow the rename, exactly as rename_config does it.
             _refile_config_runs(die, c, _oldn, cfg, copy=False)
-            _save_yaml(_cfg_file(die, cfg), c)
+            if _cc_fix:
+                _alias_count_only(_die_doc_for_sig(die), c, _cc_old)
+            _save_yaml(_cfg_file(die, cfg), c, history_note=_coil_note(_cc_fix))
             p.unlink()
             ctx = _read_ctx() or {}
             if ctx.get("die") == die and ctx.get("config") == _oldn:
@@ -4008,8 +4753,12 @@ def _upsert_duty(req: DutyCreate, _w: dict, *, may_move: bool = True) -> dict:
             log.info("family: duty '%s/%s/%s' saved (%s, %.1f Arms @ %.0f rpm, γ=%.2f°)",
                      die, cfg, dname, d.mode, d.current_arms, d.rpm, d.gamma_deg)
             return _with_slot_warning({"ok": True, "die": die, "config": cfg, "renamed_to": cfg,
-                                       "drive": _drive, "primary": _is_primary}, c)
-    _save_yaml(p, c)
+                                       "drive": _drive, "primary": _is_primary,
+                                       **({"coil_count_corrected": _cc_fix} if _cc_fix else {}),
+                                       **({"coil_count_stale": _cc_stale} if _cc_stale else {})}, c)
+    if _cc_fix:
+        _alias_count_only(_die_doc_for_sig(die), c, _cc_old)
+    _save_yaml(p, c, history_note=_coil_note(_cc_fix))
     log.info("family: duty '%s/%s/%s' saved (%s, %.1f Arms @ %.0f rpm, γ=%.2f°, "
              "%s run, %s)", die, cfg, dname, d.mode, d.current_arms, d.rpm,
              d.gamma_deg, _drive,
@@ -4018,7 +4767,9 @@ def _upsert_duty(req: DutyCreate, _w: dict, *, may_move: bool = True) -> dict:
     # bare tick: a PWM save that quietly left the sine numbers standing is
     # correct but indistinguishable from one that did nothing.
     return _with_slot_warning({"ok": True, "die": die, "config": cfg, "drive": _drive,
-                               "primary": _is_primary}, c)
+                               "primary": _is_primary,
+                               **({"coil_count_corrected": _cc_fix} if _cc_fix else {}),
+                                       **({"coil_count_stale": _cc_stale} if _cc_stale else {})}, c)
 
 
 @router.post("/duty_result")
@@ -4057,7 +4808,7 @@ def record_duty_result(req: DutyResult, _w: dict = Depends(require_catalog_write
     # excitation without disturbing them.  A duty with no result yet takes the
     # first one it is given, whatever ran it.
     _drive = _drive_of(req.drive)
-    if _drive == "current" or not found.get("result"):
+    if _drive == "current" or not found.get("result") or _drive == _primary_drive(found):
         found["result"] = res
         _primary = True
     else:
@@ -4538,6 +5289,40 @@ def _read_ctx() -> Optional[dict]:
         return None
 
 
+def take_material_target(part: str) -> Optional[Path]:
+    """The configuration file of the take layer that a material assignment of THIS request belongs to, or ``None`` (no take, or nothing loaded inside its cover).
+
+    ``PATCH /api/materials`` changes the caller's live machine only.  A holder working in a take loaded that machine from one configuration of the taken die, and the
+    assignment is a property of THAT configuration (a duty save from the live machine would adopt it, one that is not "from current" does not): so the same request
+    writes it into the layer's file, the promote carries it, and the report shows it as a ``configuration`` key line.  A locked configuration is canon: 409, nothing written."""
+    from motor_ai_sim import takes as _tk
+    take = _tk.take_of_request()
+    if not take or part not in _SAVED_MATERIAL_KEYS:
+        return None
+    ctx = _read_ctx() or {}
+    die, cfg = str(take.get("die") or ""), str(ctx.get("config") or "")
+    if not die or str(ctx.get("die") or "") != die or not cfg or not _tk.covers(take, die, cfg):
+        return None
+    p = _cfg_file(die, cfg)
+    if not p.is_file():
+        return None
+    if _load_yaml(p, "configuration").get("locked") is True:
+        raise HTTPException(409, detail={"code": "config_locked", "message": f"configuration '{die}/{cfg}' is locked: the material is not changed (unlock it inside the take first)"})
+    return p
+
+
+def take_write_material(p: Path, part: str, material: str) -> dict:
+    """Write one material assignment into the configuration file ``take_material_target`` found; ``{die, config, part, before, after}``."""
+    c = _load_yaml(p, "configuration")
+    mats = dict(c.get("materials") or {})
+    before = mats.get(part)
+    mats[part] = material
+    c["materials"] = mats
+    _save_yaml(p, c)
+    log.info("family: take layer '%s' material %s: %s -> %s", p.stem, part, before, material)
+    return {"die": p.parent.name, "config": p.stem, "part": part, "before": before, "after": material}
+
+
 def release_context(reason: str, by: Optional[str] = None) -> Optional[str]:
     """No die is active any more.  ONE writer for the released state — used by
     /deactivate (Compare, My motors), the die identity guard (a foreign machine
@@ -4598,10 +5383,13 @@ def _live_matches_config(die_geo: dict, cfg: Optional[str], die: str, live_geo: 
     stored = dict(die_geo)
     stored.update(c.get("geometry_overrides") or {})
     for k, v in stored.items():
-        if isinstance(v, (dict, list)) or k not in live_geo:
+        if isinstance(v, (dict, list)) or k not in live_geo or k in OPTIONAL_DIE_KEYS:
             continue
         if not _same_value(v, live_geo[k]):
             return False
+    # the optional die keys are compared on the union: a key only the live machine carries (a flat magnet) IS a difference
+    if optional_die_diffs(stored, live_geo):
+        return False
     return True
 
 
@@ -4811,6 +5599,13 @@ def _caller_config_name(die: str, requested: str, authorization: Optional[str] =
     ``"fast"`` -> ``"fast vadim"``, ``"fast vadim"`` stays.  ALWAYS, not only on a clash: an answer that changed only for a
     taken name would tell the caller the name is taken.  A die wholly the caller's own has nothing behind it and keeps the
     requested name, and so does an admin, whose writes land in the catalog and who sees every name in it."""
+    # INSIDE A TAKE of this die the holder names the configuration as it will be in the catalogue: the take layer holds a copy of the WHOLE die (every name the
+    # catalogue has is there, so a clash is refused), and the promotion writes into the shared die, where a suffix that guards against configurations the caller
+    # cannot see has no job (2026-12-11, US · ferrite: "L65" became "L65 agent" and the take could not rename it).
+    from motor_ai_sim import takes as _tk
+    _t = _tk.take_of_request()
+    if _t is not None and str(_t.get("die")) == str(die) and _die_in_take(die):
+        return requested
     acc = catalog_access(authorization)
     src = _src_die_dir(die) if _ws_layering() and not acc.get("is_admin") else None
     if src is None:
@@ -4864,7 +5659,8 @@ def _matching_die(live_geo: dict, exclude: str) -> Optional[str]:
     return None
 
 
-def _repick_config_winding(c: dict, geo: Optional[dict], where: str) -> Optional[str]:
+def _repick_config_winding(c: dict, geo: Optional[dict], where: str,
+                           die_doc: Optional[dict] = None) -> Optional[str]:
     """Make configuration ``c``'s winding connection valid for ``geo``'s slot
     count, IN PLACE.  Returns the one-line note when it was re-picked (logged),
     None when it was already valid or there is no winding block.
@@ -4881,14 +5677,17 @@ def _repick_config_winding(c: dict, geo: Optional[dict], where: str) -> Optional
     fixed, note = repick_connection(w, slot_pole_counts(geo or {})[0])
     if note:
         c["winding"] = fixed
+        _alias_count_only(die_doc or {"geometry": dict(geo or {})}, c, w.get("n_coils_per_phase"))
         log.warning("family: %s: %s", where, note)
     elif fixed != w:
         # same machine, label normalised (a two-set winding's per-set "4S" is
         # 4S-2P): no re-pick to announce, but the payload must carry a label
         # PATCH /api/winding/config accepts
         c["winding"] = fixed
-        log.info("family: %s: connection label %r normalised to %r", where,
-                 w.get("connection"), fixed.get("connection"))
+        _alias_count_only(die_doc or {"geometry": dict(geo or {})}, c, w.get("n_coils_per_phase"))
+        log.info("family: %s: winding block normalised (connection label %r -> %r, n_coils_per_phase %r -> %r)",
+                 where, w.get("connection"), fixed.get("connection"),
+                 w.get("n_coils_per_phase"), fixed.get("n_coils_per_phase"))
     return note
 
 
@@ -4910,7 +5709,7 @@ def _repick_die_windings(die: str, *, skip_locked: bool = False) -> list:
             continue
         if skip_locked and c.get("locked") is True:
             continue
-        n = _repick_config_winding(c, geo, f"'{die}/{pth.stem}'")
+        n = _repick_config_winding(c, geo, f"'{die}/{pth.stem}'", d)
         if n:
             _save_yaml(pth, c)
             notes.append(f"{pth.stem}: {n}")
@@ -4982,9 +5781,9 @@ def _copy_config_into(src_die: str, dst_die: str, cfg: str) -> str:
     dst_name = _unique_config_name(dst_die, _caller_config_name(dst_die, cfg))
     c["die"] = dst_die
     try:
-        _repick_config_winding(
-            c, dict(_load_yaml(_die_file(dst_die), "die").get("geometry") or {}),
-            f"'{dst_die}/{dst_name}' (copied from '{src_die}')")
+        _dst_d = _load_yaml(_die_file(dst_die), "die")
+        _repick_config_winding(c, dict(_dst_d.get("geometry") or {}),
+                               f"'{dst_die}/{dst_name}' (copied from '{src_die}')", _dst_d)
     except Exception:   # noqa: BLE001 — the solve still refuses an invalid one
         pass
     if dst_name != cfg:
@@ -5018,6 +5817,7 @@ def _auto_transition_die(die: str, cfg: Optional[str], duty: Optional[str],
     and activates the new triple with ``transitioned_from`` recorded.  The
     SOURCE die (``die``) is never written here, locked or not, shared or not.
     """
+    _refuse_while_taken(die, 'A change of the lamination (it would make another die)')
     target = _matching_die(live_geo, exclude=die)
     created = False
     if target is None:
@@ -5096,7 +5896,11 @@ def _auto_transition_die(die: str, cfg: Optional[str], duty: Optional[str],
 # the active configuration keeps adopting the edit as before.
 
 #: Labels of the die-level shape keys a transition names (the identity keys have theirs above).
-_SHAPE_KEY_LABELS: Dict[str, str] = {"slot_width": "slot width (wire + insulation)"}
+#: The BUILT coil pocket (not the stored `slot_width`, which is one wire_spacing_x wider).  Until 2026-11-24 this entry
+#: was keyed `slot_width`; :data:`POCKET_WIDTH_KEYS` keeps the old name readable for stored diffs and old clients.
+_SHAPE_KEY_LABELS: Dict[str, str] = {"pocket_width": "pocket width (wire + insulation)"}
+POCKET_WIDTH_KEY = "pocket_width"
+POCKET_WIDTH_KEYS = (POCKET_WIDTH_KEY, "slot_width")
 
 
 #: Two pockets closer than this are the same pocket: the round-wire proxy stack is rounded to the
@@ -5106,25 +5910,10 @@ SLOT_DIFFERS_FROM_DIE = "slot_width_differs_from_die"
 
 
 def _built_slot_width(geo: dict) -> Optional[float]:
-    """The coil pocket the builders actually CUT into the lamination [mm], or None when an input is missing.
-
-    ``column + 2 x insulation_thickness + wire_spacing_x`` with ``column = N x wire_width +
-    (N - 1) x STRIP_GAP_FACTOR x wire_spacing_x`` (``cadquery_geometry``: ``slot_w = wire_col_w + ins_w*2 +
-    wire_d_x``; ``iron_template``: the same ``coil_w``).  NOT ``derived_geometry()["slot_width"]``, which is
-    one ``wire_spacing_x`` wider (the wire pitch the slot has to accept): two wire stacks can agree in one
-    number and differ in the other, and the iron follows this one."""
-    try:
-        from motor_ai_sim.winding import STRIP_GAP_FACTOR as _gf
-        g = dict(geo or {})
-        ww, wsx, ins = float(g["wire_width"]), float(g["wire_spacing_x"]), float(g["insulation_thickness"])
-        try:
-            n = max(1, int(round(float(g.get("wire_split") or 1))))
-        except (TypeError, ValueError):
-            n = 1
-        col = ww if n <= 1 else n * ww + (n - 1) * _gf * wsx
-        return col + 2.0 * ins + wsx
-    except Exception:                                       # noqa: BLE001 - cannot tell = no verdict
-        return None
+    """Alias of :func:`motor_ai_sim.geometry.motor_geometry.pocket_width` (the ONE implementation): the coil
+    pocket the builders cut into the lamination, NOT the stored ``slot_width``."""
+    from motor_ai_sim.geometry.motor_geometry import pocket_width
+    return pocket_width(geo)
 
 
 def config_slot_mismatch(die: str, cfg: str, die_geo: dict, overrides: dict) -> Optional[dict]:
@@ -5177,17 +5966,20 @@ def die_shape_diffs(die_geo: dict, live_geo: dict) -> list:
     out = []
     for k in sorted(die_geo):
         dv, lv = die_geo.get(k), live_geo.get(k)
-        if (k in FREE_GEO_KEYS or not is_compared_geometry_input(k, die_geo, live_geo)
+        if (k in FREE_GEO_KEYS or k in OPTIONAL_DIE_KEYS or not is_compared_geometry_input(k, die_geo, live_geo)
                 or not isinstance(dv, (int, float)) or isinstance(dv, bool)
                 or not isinstance(lv, (int, float)) or isinstance(lv, bool)):
             continue
         if abs(float(dv) - float(lv)) > 1e-6 * max(1.0, abs(float(dv))):
             out.append({"key": k, "label": _DIE_KEY_LABELS.get(k, k.replace("_", " ")),
                         "die": dv, "live": lv})
+    # the optional die keys (flat magnet, pocket clearance, sleeve, bore margin): present on EITHER side, so adding one to
+    # (or removing one from) a die that does not carry it is another lamination too
+    out.extend(optional_die_diffs(die_geo, live_geo))
     dsw, lsw = _built_slot_width(die_geo), _built_slot_width(live_geo)
     # the same tolerance as the slot warning: stacks that differ by a rounding micron are one pocket
     if dsw is not None and lsw is not None and abs(dsw - lsw) > SLOT_MISMATCH_WARN_MM:
-        out.append({"key": "slot_width", "label": _SHAPE_KEY_LABELS["slot_width"],
+        out.append({"key": POCKET_WIDTH_KEY, "label": _SHAPE_KEY_LABELS[POCKET_WIDTH_KEY],
                     "die": round(dsw, 6), "live": round(lsw, 6)})
     # `stator_outer_notches` is NOT here: it is a configuration key
     # (FREE_GEO_KEYS, owner 2026-11-03), so switching it never makes another
@@ -5383,9 +6175,13 @@ def _move_duty_save(die: str, cfg: str, duty: str, live_geo: dict, live_build: d
     return out
 
 
-def _is_foreign_save(die_doc: dict, prev_geo: Optional[dict]) -> List[str]:
+def _is_foreign_save(die_doc: dict, prev_geo: Optional[dict], overrides: Optional[dict] = None) -> List[str]:
     """Die-level keys on which the PRE-save live machine differs from ``die_doc``'s snapshot
-    (the "stranger guard", 2026-08-24); empty = the save follows an edit of this die's own machine."""
+    (the "stranger guard", 2026-08-24); empty = the save follows an edit of this die's own machine.
+
+    ``overrides``: the active configuration's own motor-key overrides (``_motor_key_overrides``).  The machine of a configuration IS the die
+    with those keys replaced (the duty save reads it so), so the pre-save live machine is compared with that, not with the bare sheet
+    (2026-12-09: L150 overrides magnet_fill_down, so every save of it read as a stranger and the die could never follow)."""
     foreign: List[str] = []
     if not prev_geo:
         return foreign
@@ -5394,13 +6190,118 @@ def _is_foreign_save(die_doc: dict, prev_geo: Optional[dict]) -> List[str]:
     # (2026-09-30, motor_geometry.is_compared_geometry_input)
     from motor_ai_sim.geometry.motor_geometry import is_compared_geometry_input
     for k, dv in _die_g.items():
-        if (k in FREE_GEO_KEYS or not isinstance(dv, (int, float))
+        if (k in FREE_GEO_KEYS or k in OPTIONAL_DIE_KEYS or not isinstance(dv, (int, float))
                 or not is_compared_geometry_input(k, _die_g, prev_geo)):
             continue
         pv = prev_geo.get(k)
+        dv = (overrides or {}).get(k, dv)
         if isinstance(pv, (int, float)) and abs(float(dv) - float(pv)) > 1e-6:
             foreign.append(k)
+    # the optional die keys on the union of both sides (a pre-save machine with a flat magnet the die does not have is a stranger)
+    foreign.extend(x["key"] for x in optional_die_diffs(_die_g, prev_geo))
     return foreign
+
+
+def _machine_sig(die_geo: dict, geo: Optional[dict]) -> str:
+    """A signature of the DIE-level inputs of the machine ``geo`` (the keys the die sheet carries, minus the winding / free keys and the derived
+    copies), rounded like the guard compares.  Empty = nothing to sign."""
+    if not geo:
+        return ""
+    from motor_ai_sim.geometry.motor_geometry import ALL_DERIVED_GEOMETRY_NAMES
+    import hashlib
+    import json as _json
+    items = []
+    for k in sorted(die_geo or {}):
+        v = geo.get(k)
+        if k in OPTIONAL_DIE_KEYS:
+            # the value the BUILDER reads, whatever the spelling (1, True, "1", 1.0 sign alike; 1e-12 is a flat magnet): the key keeps its sorted place, so a numeric
+            # spelling signs exactly as the earlier function did
+            if v is None or (isinstance(v, str) and not v.strip()):
+                continue                                  # the live machine does not state it: not signed, as before
+            ov = optional_die_value(k, geo)
+            if ov is not None and math.isfinite(float(ov)):
+                items.append([k, round(float(ov), 5)])
+            continue
+        if k in FREE_GEO_KEYS or k in ALL_DERIVED_GEOMETRY_NAMES or isinstance(v, bool) or not isinstance(v, (int, float)):
+            continue
+        items.append([k, round(float(v), 5)])
+    # an optional die key the loop above did not sign (the die does not carry it, or the machine spells it otherwise) joins the
+    # signature only when it is ON / set, so a machine with every optional key off signs exactly as before
+    signed = {it[0] for it in items}
+    for k in OPTIONAL_DIE_KEYS:
+        if k in signed:
+            continue
+        ov = optional_die_value(k, geo)
+        if ov is not None and math.isfinite(float(ov)) and (k == "wire_bore_margin" or ov != 0.0):
+            items.append([k, round(float(ov), 5)])
+    return hashlib.sha1(_json.dumps(items).encode()).hexdigest()[:20] if items else ""
+
+
+def _machine_sig_legacy_v0(die_geo: dict, geo: Optional[dict]) -> str:
+    """LEGACY signature, VERBATIM: ``_machine_sig`` as it was before the optional die keys were compared (the base of 2026-12-09, deployed).  A context file written by that
+    build carries this form.  Kept ONLY to recognise such a context at the continuation guard (``_sig_matches``); the canonical ``_machine_sig`` is what is recorded now.
+    May be deleted 30 days after the deploy of the build that introduced ``_machine_sig_legacy_v1`` / the canonical form: by then every active context has been re-recorded
+    (a context file is rewritten by the owner's next save)."""
+    if not geo:
+        return ""
+    from motor_ai_sim.geometry.motor_geometry import ALL_DERIVED_GEOMETRY_NAMES
+    import hashlib
+    import json as _json
+    items = []
+    for k in sorted(die_geo or {}):
+        v = geo.get(k)
+        if k in FREE_GEO_KEYS or k in ALL_DERIVED_GEOMETRY_NAMES or isinstance(v, bool) or not isinstance(v, (int, float)):
+            continue
+        items.append([k, round(float(v), 5)])
+    return hashlib.sha1(_json.dumps(items).encode()).hexdigest()[:20] if items else ""
+
+
+def _machine_sig_legacy_v1(die_geo: dict, geo: Optional[dict]) -> str:
+    """LEGACY signature, VERBATIM: the first head of the optional-die-key comparison (numeric spellings only, optional keys appended when ON / set).  Never deployed to
+    production as far as is known; kept so that a context written by that head is recognised too.  Same deletion note as ``_machine_sig_legacy_v0``."""
+    if not geo:
+        return ""
+    from motor_ai_sim.geometry.motor_geometry import ALL_DERIVED_GEOMETRY_NAMES
+    import hashlib
+    import json as _json
+    items = []
+    for k in sorted(die_geo or {}):
+        v = geo.get(k)
+        if k in FREE_GEO_KEYS or k in ALL_DERIVED_GEOMETRY_NAMES or isinstance(v, bool) or not isinstance(v, (int, float)):
+            continue
+        items.append([k, round(float(v), 5)])
+    signed = {it[0] for it in items}
+    for k in OPTIONAL_DIE_KEYS:
+        if k in signed:
+            continue
+        ov = optional_die_value(k, geo)
+        if ov is not None and (k == "wire_bore_margin" or ov != 0.0):
+            items.append([k, round(float(ov), 5)])
+    return hashlib.sha1(_json.dumps(items).encode()).hexdigest()[:20] if items else ""
+
+
+def _sig_matches(recorded: Any, die_geo: dict, geo: Optional[dict]) -> bool:
+    """Is the context's ``recorded`` signature the machine ``geo``?  The canonical form first; a context recorded by an EARLIER build (v0 = the base, v1 = the first head)
+    is recognised through the legacy functions for the same machine, so the owner's first save after a deploy is not skipped as foreign."""
+    if not recorded:
+        return False
+    return recorded == _machine_sig(die_geo, geo) or recorded in (_machine_sig_legacy_v1(die_geo, geo), _machine_sig_legacy_v0(die_geo, geo))
+
+
+def _record_machine_sig(die: str, cfg: str, sig: str) -> None:
+    """Remember, in the context file, the live machine this die's own saves left (see ``sync_active_die_geometry``): the next save whose pre-save
+    machine is exactly that is an edit of it, even when the sheet never followed.  Only for the context that is still the active one."""
+    if not sig:
+        return
+    ctx = _read_ctx()
+    if not ctx or ctx.get("die") != die or ctx.get("config") != cfg or ctx.get("machine_sig") == sig:
+        return
+    import json as _json
+    ctx["machine_sig"] = sig
+    try:
+        _ctx_file().write_text(_json.dumps(ctx), encoding="utf-8")
+    except OSError as ex:
+        log.warning("family: could not record the machine signature of '%s/%s': %s", die, cfg, ex)
 
 
 def _diff_words(diffs: list) -> List[str]:
@@ -5434,7 +6335,11 @@ def preview_die_transition(saved_geo: dict, prev_geo: Optional[dict] = None) -> 
     diffs = die_identity_diffs(_die_prev, geo)
     reason, others, find = "die_identity", [], _matching_die
     if not diffs:
-        if _is_foreign_save(d, prev_geo):
+        try:
+            _ov = _motor_key_overrides(_load_yaml(_cfg_file(die, str(ctx.get("config") or "")), "configuration"))
+        except HTTPException:
+            _ov = {}
+        if _is_foreign_save(d, prev_geo, _ov):
             return None
         diffs = die_shape_diffs(_die_prev, geo)
         if not diffs:
@@ -5471,6 +6376,15 @@ def _release_instead_of_new_die(die: str, ctx: dict, diffs: list, reason: str,
                        "from_config": ctx.get("config"), "code": NEW_DIE_REQUIRES_EXPLICIT_SAVE,
                        "diffs": _diff_words(diffs)})
     return None
+
+
+def _sync_skipped(report: Optional[dict], reason: str, text: str) -> None:
+    """Why the die sheet did NOT follow a geometry save: logged and given back in ``report['skipped']`` (the geometry PUT returns it as
+    ``die_sync_skipped``).  Every silent early return of the sync used to leave no trace (2026-12-09: an unlocked die did not follow a sweep point
+    and nothing said why)."""
+    log.info("family: die sheet not updated (%s): %s", reason, text)
+    if isinstance(report, dict):
+        report.setdefault("skipped", {"reason": reason, "message": text})
 
 
 def sync_active_die_geometry(saved_geo: dict,
@@ -5511,16 +6425,37 @@ def sync_active_die_geometry(saved_geo: dict,
     """
     ctx = _read_ctx()
     if not ctx:
+        _sync_skipped(report, "no_context", "no motor is loaded in this workspace")
         return None
     die = str(ctx.get("die") or "")
     try:
         d = _load_yaml(_die_file(die), "die")
     except HTTPException:
+        _sync_skipped(report, "die_missing", "the loaded die '%s' is not in the catalog" % die)
         return None                        # stale context — die is gone
     if bool(d.get("locked", True)):
+        _sync_skipped(report, "locked", "die '%s' is locked: its sheet is canon" % die)
         return None
+    # The take rule (owner 2026-11-30): this sync writes the ACTIVE die's die.yaml without passing ``_require_die_write``.  Where it would land in the shared
+    # catalogue and another account holds the die (or a take is required and nobody holds it) the live machine stays as edited and the die is NOT written.
+    if _WS.is_verified_admin_request() or not _ws_layering():
+        from motor_ai_sim import takes as _tk
+        _info = _tk.system_write_refusal_info(die, None)
+        if _info:
+            log.warning("family: die sync of '%s' skipped: %s", die, _info["message"])
+            if isinstance(report, dict):
+                report.setdefault("take_refused", ("%s %s" % (_info["code"], _info.get("holder") or "")).strip())
+            from motor_ai_sim import run_recording as _rr
+            _rr.note_not_recorded({**_info, "message": _info["message"].replace("Result not stored", "Die not updated")})
+            _sync_skipped(report, "take", _info["message"].replace("Result not stored", "Die not updated"))
+            # the holder's own later save is the intended path: the machine left on screen is still this die's, so the next edit is no stranger
+            _record_machine_sig(die, str(ctx.get("config") or ""), _machine_sig(d.get("geometry") or {}, {k: v for k, v in dict(saved_geo or {}).items() if v is not None}))
+            return None
+    if _die_in_take(die):
+        allow_transition = False        # a take never mints another die: a lamination change inside a take needs a whole-motor take (owner 2026-11-30: no pile of copies)
     geo = {k: v for k, v in dict(saved_geo or {}).items() if v is not None}
     if not geo:
+        _sync_skipped(report, "no_geometry", "the saved machine carries no geometry")
         return None
     # ── The identity guard (unconditional) ───────────────────────────────────
     # A die's DIAMETER and slot/pole topology never change by editing — they
@@ -5581,14 +6516,28 @@ def sync_active_die_geometry(saved_geo: dict,
     # context race — a stale debounced PUT landing right after a die switch —
     # and adopting it is exactly how the ripple-optimized 150 was destroyed
     # (incident 2026-08-24).  Refuse loudly instead.
+    try:
+        _cfg_ov = _motor_key_overrides(_load_yaml(_cfg_file(die, str(ctx.get("config") or "")), "configuration"))
+    except HTTPException:
+        _cfg_ov = {}
+    _via_sig = False
     if prev_geo:
-        _foreign = _is_foreign_save(d, prev_geo)
+        _foreign = _is_foreign_save(d, prev_geo, _cfg_ov)
+        # The machine on screen is exactly the one this context's own last save left (recorded below), so this save is an edit of it, not a stranger:
+        # an edit the sheet did not follow (a take, an earlier skip) must not make every later save "foreign" for good (2026-12-09).  A context that was
+        # switched since carries no signature, and a refused stranger never records one.
+        if _foreign and _sig_matches(ctx.get("machine_sig"), d.get("geometry") or {}, prev_geo):
+            _via_sig, _foreign = True, []
+            if ctx.get("machine_sig") != _machine_sig(d.get("geometry") or {}, prev_geo):             # recorded by an earlier build: re-record in the canonical form
+                _record_machine_sig(die, str(ctx.get("config") or ""), _machine_sig(d.get("geometry") or {}, prev_geo))
         if _foreign:
             log.warning(
                 "family: REFUSED to sync die '%s' — the machine being saved "
                 "did not originate from this die (pre-save live differs in: "
                 "%s). The die snapshot is untouched.",
                 die, ", ".join(sorted(_foreign)[:8]))
+            _sync_skipped(report, "foreign_machine", "the machine before this edit was not die '%s' (differs in %s)"
+                          % (die, ", ".join(sorted(_foreign)[:8])))
             return None
     # ── Config-level keys never reach die.yaml ───────────────────────────────
     # Stack length and the whole wire stack (FREE_GEO_KEYS) belong to the
@@ -5599,12 +6548,17 @@ def sync_active_die_geometry(saved_geo: dict,
     # here with wire_width 2 / 6 wires / motor_length 10).  The die keeps its
     # own values for them; only die-level keys follow the live edit.
     _die_prev = dict(d.get("geometry") or {})
+    saved_live = dict(geo)                     # the machine as saved, before the configuration's own keys are put back
     new_geo = dict(geo)
     for k in FREE_GEO_KEYS:
         if k in _die_prev:
             new_geo[k] = _die_prev[k]
         else:
             new_geo.pop(k, None)
+    # a motor key the configuration overrides and the save left at that override is not an edit of the sheet: the die keeps its own value
+    for k, ov in _cfg_ov.items():
+        if k in _die_prev and isinstance(new_geo.get(k), (int, float)) and abs(float(new_geo[k]) - float(ov)) < 1e-9:
+            new_geo[k] = _die_prev[k]
     # ── A die shared with other configurations is not this edit's to rewrite ──
     # (owner 2026-10-30, see `_transition_config_to_own_die`).  Compared on the
     # live machine itself (`geo`, wire keys included) so a configuration whose
@@ -5636,6 +6590,8 @@ def sync_active_die_geometry(saved_geo: dict,
                                "diffs": _diff_words(_shape)})
             return (out or {}).get("die")
     if new_geo == _die_prev:
+        _sync_skipped(report, "unchanged", "nothing die-level differs from the sheet of die '%s'" % die)
+        _record_machine_sig(die, str(ctx.get("config") or ""), _machine_sig(_die_prev, saved_live))
         return None                        # nothing die-level changed
     geo = new_geo
     d["geometry"] = geo
@@ -5649,6 +6605,10 @@ def sync_active_die_geometry(saved_geo: dict,
     _save_yaml(_die_file(die), d)
     log.info("family: die '%s' geometry snapshot synced from the live save "
              "(%d keys, Ø %s mm)", die, len(geo), geo.get("stator_diameter"))
+    if _via_sig:
+        log.info("family: die '%s' sheet changed by an edit of the machine its context left (not the sheet): keys written: %s",
+                 die, ", ".join(sorted(k for k in geo if _die_prev.get(k) != geo.get(k))) or "-")
+    _record_machine_sig(die, str(ctx.get("config") or ""), _machine_sig(geo, saved_live))
     return die
 
 
@@ -5862,6 +6822,50 @@ def _cancel_jobs_here(jobs: List[Dict[str, Any]], wait_s: float = 10.0) -> List[
     return [j for j in _jobs_running_here() if j["run_id"] in {x["run_id"] for x in jobs}]
 
 
+def _solved_free_diffs(c: dict, geometry: Dict[str, Any]) -> list:
+    """The free keys (stack, wire, turns ...) on which the SOLVED geometry differs from the configuration's own overrides, ``["key: stored -> solved"]``."""
+    stored = c.get("geometry_overrides") or {}
+    out = []
+    for k in FREE_GEO_KEYS:
+        sv, lv = stored.get(k), (geometry or {}).get(k)
+        if lv is None:
+            continue
+        try:
+            same = sv is not None and abs(float(sv) - float(lv)) <= 1e-9
+        except (TypeError, ValueError):
+            same = sv == lv
+        if sv is None and k not in stored:
+            continue                                             # the configuration states nothing for this key: the die's value stands
+        if not same:
+            out.append("%s: %s -> %s" % (k, sv, lv))
+    return out
+
+
+def _solved_build_sig(die_doc: dict, c: dict, geometry: Dict[str, Any]) -> str:
+    """The build signature of the machine a run was SOLVED on: the configuration with its free keys read from the solved geometry.  Equal to ``_build_sig`` of the configuration
+    when the solved machine is the configuration's own (the stamp then reads valid); a run solved on other free keys stamps another sig and reads "computed on an older build"
+    (2026-12-08: the stamp was the configuration file's sig whatever machine had been solved)."""
+    ov = dict(c.get("geometry_overrides") or {})
+    for item in _solved_free_diffs(c, geometry):
+        k = item.split(":", 1)[0]
+        ov[k] = geometry[k]                                      # only a key that really differs: 150 and 150.0 are one machine
+    return _build_sig(die_doc, dict(c, geometry_overrides=ov))
+
+
+def take_solved_geometry_problem(die: str, cfg: str) -> Optional[str]:
+    """Why a result solved on the LIVE machine must not be filed into this take's configuration: the live machine's free keys differ from the configuration's stored ones
+    (the take does not carry them).  ``None`` when they agree or cannot be read - a check that cannot tell never refuses."""
+    try:
+        live = _plain(_live_cfg().get("geometry")) or {}
+        c = _load_yaml(_cfg_file(die, cfg), "configuration")
+        diffs = _solved_free_diffs(c, live)
+        return ("the machine solved differs from configuration '%s/%s' in %s: set these keys in the take first (PATCH /api/family/config/%s/%s/free_keys) "
+                "or load the configuration's own build" % (die, cfg, "; ".join(diffs[:6]), die, cfg)) if diffs else None
+    except Exception:                                            # noqa: BLE001
+        log.debug("family: solved-geometry check could not read the machines", exc_info=True)
+        return None
+
+
 def note_duty_solved_build(geometry: Dict[str, Any], source: str) -> bool:
     """Stamp the loaded duty with the build a recorded run was JUST solved on.
 
@@ -5893,7 +6897,7 @@ def note_duty_solved_build(geometry: Dict[str, Any], source: str) -> bool:
             return False
         entry["solved_on"] = {
             "_geoSig": sig,
-            "build_sig": _build_sig(_die_doc_for_sig(die), c),
+            "build_sig": _solved_build_sig(_die_doc_for_sig(die), c, geometry),
             "at": datetime.now().isoformat(timespec="seconds"),
             "source": str(source),
         }
@@ -5972,9 +6976,14 @@ def activate(req: Activate, _w: dict = Depends(require_catalog_write)):
                  ", ".join(f"{x['key']} {x['duty']}→{x['live']}"
                            for x in _blocking(diffs)[:6]))
     import json
+    try:
+        _design_sig = catalog_design_sig(die, cfg)           # which version of the motor this workspace is loading (a later take compares it)
+    except Exception:                                        # noqa: BLE001 - the sig is bookkeeping, never a reason to refuse a load
+        _design_sig = None
     _ctx_file().write_text(
         json.dumps({"die": die, "config": cfg, "duty": req.duty,
-                    "at": datetime.now().isoformat(timespec="seconds")}),
+                    "at": datetime.now().isoformat(timespec="seconds"),
+                    **({"design_sig": _design_sig} if _design_sig else {})}),
         encoding="utf-8")
     # The duty's MESH fidelity block goes to the server's `mesh:` config too
     # (2026-09-09).  A browser adopts that block ONCE at boot
@@ -6151,7 +7160,7 @@ def reattach(req: Reattach, _w: dict = Depends(require_catalog_write)):
 
 
 class SaveAsNewDie(BaseModel):
-    name: Optional[str] = None           # the new die's name; absent = "<family base> <your suffix> <n>"
+    name: Optional[str] = None           # the new die's name: REQUIRED (a die is never made under a name the server picked)
     config: Optional[str] = None         # default: the released configuration's name
     duty: Optional[str] = None           # default: the released duty's name, else "rated"
     mode: Optional[str] = None           # "motor" | "generator"; default: the live Simulation mode
@@ -6175,9 +7184,12 @@ def save_as_new_die(req: SaveAsNewDie, _w: dict = Depends(require_catalog_write)
     config; it only writes the new die's folder and the context file.
     """
     rel = released_state() or {}
-    name = _caller_die_name(_check_name(req.name or _default_die_name(rel.get("released_from") or _active_die_name(),
-                                                                      _w.get("authorization")), "die"),
-                            _w.get("authorization"))
+    # A die is made only on an explicit request that NAMES it (owner 2026-11-12, again 2026-12-08: an archived "<die> vadim" copy was
+    # re-created by an Apply that sent no name).  The dialogs propose a name (GET /die_name) and send what the user confirmed.
+    if not str(req.name or "").strip():
+        raise HTTPException(422, detail={"code": "new_die_requires_name",
+                                         "message": "a die is saved only under a name given with the request: name it, then save"})
+    name = _caller_die_name(_check_name(str(req.name).strip(), "die"), _w.get("authorization"))
     if req.mode is not None and req.mode not in ("motor", "generator"):
         raise HTTPException(422, detail="mode must be 'motor' or 'generator'")
     if _die_file(name).exists() or (_ws_layering() and _ws_resolve_die_dir(name) is not None):
@@ -6209,6 +7221,7 @@ def save_as_new_die(req: SaveAsNewDie, _w: dict = Depends(require_catalog_write)
         "name": name,
         "locked": False,                   # a new lamination is a work in progress
         "created": datetime.now().isoformat(timespec="seconds"),
+        "created_by": _who_ident(_w),      # the take rule's 'new motor' exception names its creator
         "daxis_deg": sim.get("daxis_deg"),
         "thumb_svg": thumb,
         "geometry": dict(geo),
@@ -6228,10 +7241,10 @@ def save_as_new_die(req: SaveAsNewDie, _w: dict = Depends(require_catalog_write)
     _save_yaml(_cfg_file(name, cfg_name), cfg_doc)
     # The duty: the SAME route the strip's save uses, so the operating point,
     # the terminal connection and the L-name rule are read exactly once.
-    out = upsert_duty(DutyCreate(die=name, config=cfg_name,
-                                 duty=DutySpec(name=duty_name, mode=mode,
-                                               from_current=True,
-                                               note=req.note or "")), _w=_w)
+    out = _upsert_duty(DutyCreate(die=name, config=cfg_name,
+                                  duty=DutySpec(name=duty_name, mode=mode,
+                                                from_current=True,
+                                                note=req.note or "")), _w)      # this IS the live machine: no target check
     cfg_name = str(out.get("config") or cfg_name)
     _autolink_new_config(name, cfg_name, _w, copied_from=(rel.get("released_from") or None),
                          source_config=(rel.get("released_config") or None))
@@ -6248,7 +7261,9 @@ def save_as_new_die(req: SaveAsNewDie, _w: dict = Depends(require_catalog_write)
                                                    .get("changed") or ["no identity diff"]))
               if rel.get("released_from") else "no released context"),
              cfg_name, duty_name)
+    _cc_new = _live_winding_healed(live)[1]
     return {"ok": True, "die": name, "config": cfg_name, "duty": duty_name,
+            **({"coil_count_corrected": _cc_new} if _cc_new else {}),
             "derived_from": die_doc.get("derived_from"),
             "topology": {"stator_diameter": geo.get("stator_diameter"),
                          "num_slots": geo.get("num_slots"),
@@ -6526,6 +7541,9 @@ def set_config_applications(die: str, cfg: str, req: ApplicationsPut,
     if not _w.get("is_admin"):
         raise HTTPException(403, detail="only an admin may change a configuration's applications")
     die, cfg = _check_name(die, "die"), _check_name(cfg, "configuration")
+    # The take rule of every catalogue write (``_take_guard`` through ``_require_die_write``): a motor somebody holds is written by its holder only, with the take id
+    # (the first version asked ``_die_in_take``, which only knows the take layer of the CALLER's own request, so a second account passed - found 2026-12-01).
+    _require_die_write(die, _w, cfg)
     try:
         apps = validate_applications(req.applications)
         if not apps:
@@ -6541,6 +7559,7 @@ def set_config_applications(die: str, cfg: str, req: ApplicationsPut,
     except ApplicationsError as exc:
         raise HTTPException(422, detail=str(exc))
     if backup:
+        _take_refresh(p)                           # the holder's own write moves the fingerprint of the take that covers this configuration
         actor = str((_w.get("user") or {}).get("email") or "local-dev").strip().lower()
         _AA.record(actor, "config.applications", f"{die}/{cfg}",
                    details={"from": old, "to": apps, "file": str(p)})
@@ -6722,7 +7741,7 @@ def _config_coil_view(die: str, cfg: str, die_doc: dict, c: dict) -> Dict[str, A
         geo = dict(die_geo)
         geo.update({k: v for k, v in (c.get("geometry_overrides") or {}).items() if v is not None})
         p = params_from_config(geo_override=geo)
-        g = merge_geo_override(dict(_default_config_doc().get("geometry") or {}), geo)
+        g = merge_geo_override(dict(_default_config_doc().get("geometry") or {}), geo, whole=True)   # a stored machine (die + overrides)
         # the same scope the catalog mass uses (modules.motor_mass): THIS configuration's file
         with _cb.machine_scope(die, cfg, c):
             dims = cad_coil_dimensions(p, g)
@@ -6836,6 +7855,448 @@ def patch_config_coil(die: str, cfg: str, req: CoilPatch, _w: dict = Depends(req
     _require_die_write(die, _w, cfg)
     sent = set(getattr(req, "model_fields_set", None) or getattr(req, "__fields_set__", None) or ())
     return set_config_coil(die, cfg, {k: getattr(req, k) for k in sent}, source="form")
+
+
+class BuiltConductorPatch(BaseModel):
+    # shape "round" + the bare diameter in mm; shape null clears the marker.  Any: the checker says what is wrong in words.
+    shape: Optional[Any] = None
+    diameter_mm: Optional[Any] = None
+    reason: Optional[str] = None
+
+
+@router.patch("/config/{die}/{cfg}/built_conductor")
+def patch_config_built_conductor(die: str, cfg: str, req: BuiltConductorPatch, _w: dict = Depends(require_catalog_write)):
+    """Mark the configuration as BUILT with round wire of the modelled copper area (owner 2026-12-15, ``built_conductor``): a label for
+    the designation, the production specification, the test sheet and the catalog; the model, every result and every signature stay as
+    they are.  Refused (422, in words) unless the modelled conductor is rectangular and the round wire's area matches it within 1 %.
+    ``shape: null`` clears it.  Every change is a history row in the block (who, when, old -> new, reason) and a log line."""
+    from motor_ai_sim import built_conductor as _bc
+    die, cfg = _check_name(die, "die"), _check_name(cfg, "configuration")
+    user = _w.get("user") if isinstance(_w.get("user"), dict) else {}
+    if not (_w.get("is_admin") or str(user.get("role") or "").lower() in ("admin", "engineer")):
+        raise HTTPException(403, detail="The built conductor is set by an admin or an engineer.")
+    _require_die_write(die, _w, cfg)
+    d = _load_yaml(_die_file(die), "die")
+    cfile = _cfg_file(die, cfg)
+    c = _load_yaml(cfile, "configuration")
+    geo = dict(d.get("geometry") or {})
+    geo.update({k: v for k, v in (c.get("geometry_overrides") or {}).items() if v is not None})
+    old = c.get(_bc.KEY) if isinstance(c.get(_bc.KEY), dict) else None
+    if req.shape is None:
+        new = None
+    else:
+        try:
+            new = _bc.check(req.shape, req.diameter_mm, geo)
+        except ValueError as exc:
+            raise HTTPException(422, detail={"error": "built conductor refused", "reason": str(exc)})
+    old_v = {k: old.get(k) for k in ("shape", "diameter_mm")} if old else None
+    if old_v == new:
+        return {"ok": True, "changed": False, _bc.KEY: old_v}
+    who = str(user.get("email") or user.get("uid") or "")
+    row = {"at": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"), "by": who, "old": old_v, "new": new,
+           "reason": (req.reason or "").strip()[:300] or None}
+    history = list((old or {}).get("history") or []) + [row]
+    if new is None:
+        # cleared: the history stays with the configuration so the change is still visible
+        c[_bc.KEY] = {"shape": None, "history": history}
+    else:
+        c[_bc.KEY] = {**new, "set_by": who, "set_at": row["at"], "history": history}
+    _save_yaml(cfile, c)
+    log.info("family: built conductor of '%s/%s' by %s: %s -> %s", die, cfg, who, old_v, new)
+    return {"ok": True, "changed": True, _bc.KEY: new, "history": history}
+
+
+class MotorKeysPatch(BaseModel):
+    # {key: value | null} over MOTOR_GEO_KEYS; null (or the die's own value) clears the override
+    keys: Dict[str, Optional[Any]]
+    dry_run: bool = False
+
+
+def _motor_key_value(key: str, raw: Any) -> Optional[float]:
+    """A validated MOTOR_GEO_KEYS value, or None for "clear".  Raises 422 in words."""
+    if raw is None:
+        return None
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        raise HTTPException(422, detail=f"{key}: a number is needed, not {raw!r}")
+    v = float(raw)
+    if key in ("magnet_fill_up", "magnet_fill_down") and not 0.0 < v <= 1.0:
+        raise HTTPException(422, detail=f"{key}: a fill ratio in (0, 1], not {v:g}")
+    if key == "magnet_fill_radius" and not 0.0 <= v <= 50.0:
+        raise HTTPException(422, detail=f"{key}: a radius 0..50 mm, not {v:g}")
+    if key == "magnet_lamination":
+        if v != int(v) or not 0 <= v <= 100:
+            raise HTTPException(422, detail=f"{key}: a whole number of segments 0..100, not {v:g}")
+        v = int(v)
+    return v
+
+
+@router.patch("/config/{die}/{cfg}/motor_keys")
+def patch_config_motor_keys(die: str, cfg: str, req: MotorKeysPatch, dry_run: bool = False,
+                            _w: dict = Depends(require_catalog_write)):
+    """Admin: set or clear the configuration's own MOTOR keys (``MOTOR_GEO_KEYS``: the magnet fill and segmentation)
+    on top of its die (owner 2026-11-18: one die per size and pole count, the magnet fill belongs to the motor).
+
+    A key that is NOT SENT is left unchanged; ``null``, or the die's own value, clears the override.  Any other key is
+    refused (422): the lamination stays the die's.  ``dry_run`` (body or ``?dry_run=1``) writes nothing and answers the
+    same document.  The overrides are part of the build signature, so the configuration's stored results then read as
+    "computed on an older build" (``results_stale``).  A LOCKED configuration is refused (409).  The previous values
+    are kept in the admin audit entry (``config.motor_keys``)."""
+    from motor_ai_sim import admin_audit as _AA
+    die, cfg = _check_name(die, "die"), _check_name(cfg, "configuration")
+    if not (_w.get("is_admin") or _agent_holds_take_covering(die, cfg, _w)):
+        raise HTTPException(403, detail="only an admin may set a configuration's motor keys")
+    _require_die_write(die, _w, cfg)
+    bad = sorted(k for k in (req.keys or {}) if k not in MOTOR_GEO_KEYS)
+    if bad:
+        raise HTTPException(422, detail=("not a motor key: %s (allowed: %s)"
+                                         % (", ".join(bad), ", ".join(MOTOR_GEO_KEYS))))
+    vals = {k: _motor_key_value(k, v) for k, v in (req.keys or {}).items()}
+    dry = bool(dry_run or req.dry_run)
+    d = _load_yaml(_die_file(die), "die")
+    cfile = _cfg_file(die, cfg)
+    c = _load_yaml(cfile, "configuration")
+    die_geo = d.get("geometry") or {}
+    before = _motor_key_overrides(c)
+    ov = dict(c.get("geometry_overrides") or {})
+    for k, v in vals.items():
+        dv = die_geo.get(k)
+        same_as_die = (v is not None and isinstance(dv, (int, float)) and not isinstance(dv, bool)
+                       and abs(float(dv) - float(v)) <= 1e-9)
+        if v is None or same_as_die:
+            ov.pop(k, None)
+        else:
+            ov[k] = v
+    c2 = dict(c, geometry_overrides=ov)
+    after = _motor_key_overrides(c2)
+    changed = sorted(k for k in MOTOR_GEO_KEYS if before.get(k) != after.get(k))
+    if changed and c.get("locked") is True and not _inside_own_take(die, cfg):
+        raise HTTPException(409, detail=f"configuration '{die}/{cfg}' is locked: unlock it to change its motor keys")
+    has_results = any(isinstance(x, dict) and (x.get("result") or x.get("summary") or x.get("runs"))
+                      for x in (c.get("duties") or []))
+    out = {"ok": True, "dry_run": dry, "die": die, "config": cfg, "changed": changed,
+           "before": {k: before.get(k) for k in changed}, "after": {k: after.get(k) for k in changed},
+           "die_values": {k: die_geo.get(k) for k in MOTOR_GEO_KEYS},
+           "build_sig_before": _build_sig(d, c), "build_sig_after": _build_sig(d, c2),
+           "results_stale": bool(changed) and has_results}
+    if dry or not changed:
+        return out
+    _save_yaml(cfile, c2)
+    actor = str((_w.get("user") or {}).get("email") or "local-dev").strip().lower()
+    _AA.record(actor, "config.motor_keys", f"{die}/{cfg}", details={"from": before, "to": after})
+    log.info("family: motor keys of '%s/%s': %s", die, cfg,
+             ", ".join("%s %s -> %s" % (k, before.get(k), after.get(k)) for k in changed))
+    return out
+
+
+class DieGeometryPatch(BaseModel):
+    keys: Dict[str, Any]                  # {die input key: number}; nothing else is accepted
+    dry_run: bool = False
+    allow_config_misfit: bool = False     # a configuration whose own free keys do not fit the new sheet is warned, not refused
+
+
+#: The wire-stack keys that cut the coil POCKET (``pocket_width``): the die's stamp carries them, a configuration overrides them, and a die-sheet edit may move them
+#: (the stored ``slot_width`` is derived from them and follows).  The other free keys (wire_height, turns, parallel, omit, stack length ...) stay configuration keys.
+_SHEET_WIRE_KEYS = ("wire_width", "wire_split", "wire_spacing_x", "insulation_thickness")
+
+#: The geometry FLAGS a die's sheet edit takes, as booleans (``stator_outer_notches``; stored only when OFF, absent = on).
+_SHEET_FLAG_KEYS = ("stator_outer_notches",)
+
+
+def _die_sheet_keys_refusals(keys: Dict[str, Any], die_geo: dict, allow_poles: bool = False) -> list:
+    """``[{key, reason}]`` for every sent key a die's sheet edit does not take: a configuration (FREE), motor, derived or
+    identity key, a key the die does not store, or a value that is not a number like the stored one.  ``allow_poles``: the caller holds the die's whole-motor
+    take, so ``num_poles_per_segment`` (the one identity key a die is changed in place by) is taken when it is a whole number that keeps the pole count even."""
+    from motor_ai_sim.geometry.motor_geometry import ALL_DERIVED_GEOMETRY_NAMES, UNUSED_GEOMETRY_KEYS
+    out = []
+    for k, v in (keys or {}).items():
+        if k in _SHEET_FLAG_KEYS:
+            if isinstance(v, bool):
+                continue
+            why = "a flag: send true or false"
+        elif k in FREE_GEO_KEYS and k not in _SHEET_WIRE_KEYS:
+            why = "a configuration key (set it on the configuration)"
+        elif k in MOTOR_GEO_KEYS:
+            why = "a motor key (PATCH /config/{die}/{cfg}/motor_keys)"
+        elif k == "num_poles_per_segment" and allow_poles:
+            seg = die_geo.get("num_seg")
+            ok = (isinstance(v, (int, float)) and not isinstance(v, bool) and v == v and float(v) == int(v) and int(v) >= 1
+                  and isinstance(seg, (int, float)) and not isinstance(seg, bool) and (int(v) * int(seg)) % 2 == 0 and int(v) * int(seg) >= 2)
+            if ok and k in die_geo:
+                continue
+            why = "the poles per segment must be a whole number >= 1 that keeps the pole count even" if k in die_geo else "not stored in this die's sheet"
+        elif k in DIE_IDENTITY_KEYS:
+            why = "an identity key: a different value is a different lamination, i.e. a new die"
+        elif k in ALL_DERIVED_GEOMETRY_NAMES or k in ("num_slots", "num_poles"):
+            why = "a derived key (it follows its inputs)"
+        elif k in UNUSED_GEOMETRY_KEYS:
+            why = "an unused key"
+        elif k not in die_geo:
+            why = "not stored in this die's sheet"
+        else:
+            old = die_geo.get(k)
+            num = isinstance(v, (int, float)) and not isinstance(v, bool) and v == v and abs(float(v)) != float("inf")
+            if not num or not (isinstance(old, (int, float)) and not isinstance(old, bool)):
+                why = f"not a number of the stored kind ({old!r} -> {v!r})"
+            else:
+                continue
+        out.append({"key": k, "reason": why})
+    return out
+
+
+def _sheet_errors(geo: dict) -> list:
+    """The geometry refusals of one machine (field values and the slot-mouth fit), as ``[{field, message}]``."""
+    from motor_ai_sim import geometry_validation as _gv
+    errs = [{"field": str(e.get("field") or ""), "message": str(e.get("message") or "")}
+            for e in _gv.validate_parameter_values(geo)]
+    sm = _gv.slot_mouth_infeasibility(geo)
+    if sm:
+        errs.append({"field": str(sm.get("field") or "slot"), "message": str(sm.get("message") or "")})
+    return errs
+
+
+def _holds_die_take_here(die: str) -> bool:
+    """Does THIS request work inside an active whole-motor (scope ``die``) take of ``die`` held by the caller (``X-Take-Id``), with the die resolved into the take's
+    layer?  The one case a die's pole count is changed in place: the write lands in the layer and never in the catalogue before the owner's approve and the promote."""
+    from motor_ai_sim import takes as _tk
+    t = _tk.take_of_request()
+    return bool(t is not None and t.get("scope") == "die" and t.get("die") == die and _die_in_take(die))
+
+
+def _agent_holds_die_take(die: str, who: dict) -> bool:
+    """Does this caller - an agent account (registry ``kind: agent``) - hold, and name in ``X-Take-Id``, an ACTIVE take of scope ``die`` on THIS die?  The one
+    non-admin way to change a die's sheet (the take layer is the holder's working copy; approve and promote stay the owner's).  Anything else: False."""
+    from motor_ai_sim import takes as _tk
+    ident = _who_ident(who)
+    if not ident or not _auth.solve_exempt_account(ident):
+        return False
+    tid = str((who or {}).get("take_id") or "")
+    return bool(tid) and any(t.get("holder") == ident and t.get("id") == tid and t.get("die") == die and t.get("scope") == "die" for t in _tk.active())
+
+
+def _agent_holds_take_covering(die: str, cfg: str, who: dict) -> bool:
+    """Like :func:`_agent_holds_die_take`, but a take of scope ``config`` on THIS configuration counts too (a configuration take covers its own configuration)."""
+    from motor_ai_sim import takes as _tk
+    ident = _who_ident(who)
+    if not ident or not _auth.solve_exempt_account(ident):
+        return False
+    tid = str((who or {}).get("take_id") or "")
+    return bool(tid) and any(t.get("holder") == ident and t.get("id") == tid and _tk.covers(t, die, cfg) for t in _tk.active())
+
+
+def _inside_own_take(die: str, cfg: Optional[str] = None) -> bool:
+    """Does THIS request work inside an active take of the caller that covers ``die`` / ``cfg`` (``cfg`` None = the die's sheet: a whole-motor take only), with the die
+    resolved into the take's layer?  A lock guards what the catalogue holds: inside such a take the write goes to the layer only, and the owner's approve guards the
+    promote, so the lock does not stop the holder's own edit."""
+    from motor_ai_sim import takes as _tk
+    t = _tk.take_of_request()
+    if t is None or t.get("die") != die or not _die_in_take(die):
+        return False
+    return t.get("scope") == "die" if cfg is None else _tk.covers(t, die, cfg)
+
+
+@router.patch("/die/{die}/geometry")
+def patch_die_geometry(die: str, req: DieGeometryPatch, dry_run: bool = False,
+                       _w: dict = Depends(require_catalog_write)):
+    """Admin: change a die's sheet IN PLACE, keeping its name (owner 2026-11-27; the old path was a new die, a moved
+    configuration and a retire).
+
+    Only die INPUT keys are taken (422 names the others: configuration, motor, derived, identity, unknown, not a number).
+    A LOCKED die is refused (409).  Every configuration of the die is validated on the new sheet; errors refuse the write
+    (422, per configuration) - except a misfit of the configuration's OWN keys when ``allow_config_misfit`` is sent (a
+    warning; its next duty save adopts keys that fit).  ``dry_run`` (body or ``?dry_run=1``) writes nothing and answers the
+    same document.  Stored results are kept: their build signature changes, so they read "computed on an older build"
+    (duties and cogging alike).  The write regenerates the thumbnail (the old one stays if that fails) and records
+    ``die.geometry`` in the admin audit."""
+    from motor_ai_sim import admin_audit as _AA
+    from motor_ai_sim.geometry.motor_geometry import refresh_derived_geometry
+    die = _check_name(die, "die")
+    if not (_w.get("is_admin") or _agent_holds_die_take(die, _w)):
+        raise HTTPException(403, detail="only an admin may change a die's sheet")
+    _require_die_write(die, _w)
+    _require_writable_die(die)
+    dfile = _die_file(die)
+    d = _load_yaml(dfile, "die")
+    if not req.keys:
+        raise HTTPException(422, detail="send the keys to change")
+    die_geo = dict(d.get("geometry") or {})
+    bad = _die_sheet_keys_refusals(req.keys, die_geo, allow_poles=_holds_die_take_here(die))
+    if bad:
+        raise HTTPException(422, detail={"message": "keys a die's sheet edit does not take: "
+                                         + ", ".join(b["key"] for b in bad), "keys": bad})
+    from motor_ai_sim.geometry.motor_geometry import stator_outer_notches as _notches_on
+    flags = {k: bool(req.keys[k]) for k in _SHEET_FLAG_KEYS if k in req.keys}
+    flag_changed = [k for k, v in flags.items() if v != _notches_on(die_geo)]
+    changed = sorted([k for k, v in req.keys.items() if k not in flags and abs(float(die_geo[k]) - float(v)) > 1e-9]
+                     + flag_changed)
+    dry = bool(dry_run or req.dry_run)
+    new_geo = dict(die_geo, **{k: req.keys[k] for k in changed if k not in flags})
+    for k in flag_changed:                      # on = the key is absent (how the reader treats it); off is stored
+        if flags[k]:
+            new_geo.pop(k, None)
+        else:
+            new_geo[k] = False
+    new_geo = refresh_derived_geometry(new_geo)
+    if changed and bool(d.get("locked", True)) and not _inside_own_take(die):
+        raise HTTPException(409, detail=f"die '{die}' is locked: unlock it first to change its sheet")
+    before = {k: (_notches_on(die_geo) if k in flags else die_geo.get(k)) for k in changed}
+    after = {k: (_notches_on(new_geo) if k in flags else new_geo.get(k)) for k in changed}
+    derived = sorted(k for k in new_geo if k not in changed and new_geo.get(k) != die_geo.get(k))
+    derived_values = {k: {"before": die_geo.get(k), "after": new_geo.get(k)} for k in derived}      # what the edit moved besides the sent keys, as DERIVED values
+    pocket = {"before": _built_slot_width(die_geo), "after": _built_slot_width(new_geo)}
+    d2 = dict(d, geometry=new_geo)
+    # the die's own sheet, then every configuration on it (die sheet + its overrides)
+    # The die's own stamp carries the wire stack of the moment it was cut; a configuration overrides it, so a die WITH
+    # configurations is judged through them, and the stamp alone only when it has none.
+    cfg_files = [f for f in sorted(_die_dir(die).glob("*.yaml")) if f.name != "die.yaml"]
+    die_new = ([e for e in _sheet_errors(new_geo) if e not in _sheet_errors(die_geo)]
+               if changed and not cfg_files else [])
+    per_cfg: Dict[str, Any] = {}
+    refused = {}
+    for f in cfg_files:
+        try:
+            c = _load_yaml(f, "configuration")
+        except HTTPException:
+            continue
+        name = str(c.get("name") or f.stem)
+        ov = c.get("geometry_overrides") or {}
+        ov_new = {k: v for k, v in ov.items() if k not in flags}    # the sheet's flag wins in the judgement
+        errs_old = _sheet_errors(refresh_derived_geometry({**die_geo, **ov}))
+        errs_new = [e for e in _sheet_errors(refresh_derived_geometry({**new_geo, **ov_new})) if e not in errs_old] if (changed or flags) else []
+        stale = []
+        for du in c.get("duties") or []:
+            if isinstance(du, dict) and du.get("name") and (du.get("result") or du.get("summary") or du.get("runs")):
+                stale.append(str(du["name"]))
+        try:
+            from motor_ai_sim import cogging as _cg
+            has_cog = _cg.block_of(c) is not None
+        except Exception:                                   # noqa: BLE001
+            has_cog = False
+        per_cfg[name] = {"build_sig_before": _build_sig(d, c), "build_sig_after": _build_sig(d2, c),
+                         "stale_duties": stale if changed else [], "cogging_stale": bool(has_cog and changed),
+                         "validation": errs_new,
+                         "outcome": "refused" if errs_new and not req.allow_config_misfit else ("warning" if errs_new else "ok")}
+        if errs_new and not req.allow_config_misfit:
+            refused[name] = errs_new
+    identity = {}
+    if "num_poles_per_segment" in changed:                  # the pole count is the die's identity: said in its own field, old -> new
+        seg = int(float(die_geo.get("num_seg") or 1))
+        identity = {"poles": {"before": seg * int(float(before["num_poles_per_segment"])), "after": seg * int(float(after["num_poles_per_segment"]))},
+                    "num_poles_per_segment": {"before": before["num_poles_per_segment"], "after": after["num_poles_per_segment"]}}
+    out = {"ok": True, "dry_run": dry, "die": die, "changed": changed, "before": before, "after": after, **({"identity_changed": identity} if identity else {}),
+           "derived_changed": derived, "derived_values": derived_values, "pocket_width": pocket, "validation": {"die": die_new, "configurations": per_cfg},
+           "configurations": per_cfg, "thumb_regenerated": False}
+    if (die_new or refused) and not dry:
+        raise HTTPException(422, detail={"message": "the new sheet does not fit", "die": die_new, "configurations": refused})
+    if die_new or refused:
+        out["ok"] = False
+    if dry or not changed:
+        return out
+    try:
+        from motor_ai_sim.routes.presets import _gen_thumb_svg
+        thumb = _gen_thumb_svg(dict(new_geo))
+        if thumb:
+            d2["thumb_svg"] = thumb
+            out["thumb_regenerated"] = True
+    except Exception:                                       # noqa: BLE001 - cosmetic, the old thumbnail stays
+        log.warning("family: thumbnail of die '%s' not regenerated", die)
+    _save_yaml(dfile, d2)
+    actor = str((_w.get("user") or {}).get("email") or "local-dev").strip().lower()
+    _AA.record(actor, "die.geometry", die, details={"from": before, "to": after})
+    log.info("family: die '%s' sheet changed in place: %s", die,
+             ", ".join("%s %s -> %s" % (k, before[k], after[k]) for k in changed))
+    return out
+
+
+#: The configuration keys the free-keys route takes: numbers (null clears the override) and the OD-notch flag.
+_CONFIG_FREE_NUMBER_KEYS = ("motor_length", "wire_width", "wire_height", "wire_spacing_x", "wire_spacing_y",
+                            "num_wires_per_slot", "wire_split", "wire_parallel", "insulation_thickness")
+
+
+class ConfigFreeKeysPatch(BaseModel):
+    keys: Dict[str, Optional[Any]]      # {free key: number | null}; stator_outer_notches: true drops the override
+    dry_run: bool = False
+
+
+@router.patch("/config/{die}/{cfg}/free_keys")
+def patch_config_free_keys(die: str, cfg: str, req: ConfigFreeKeysPatch, dry_run: bool = False,
+                           _w: dict = Depends(require_catalog_write)):
+    """Admin: set or clear the configuration's own FREE geometry keys (wire stack, stack length, the OD-notch flag) in place,
+    without a duty save (owner 2026-11-27: the sheet change of a die must show on its configuration at once).
+
+    A key that is NOT SENT is left unchanged; ``null``, or the die's own value, clears the override.
+    ``stator_outer_notches``: ``true`` drops the override (absent = on) when the die is notched, ``false`` stores it.  Other
+    keys (die, motor, derived, ``wire_omit`` / ``k_end_by_turns`` lists) are refused (422).  The machine (die sheet + the new
+    overrides) is validated; an error the current one did not have refuses the write (422).  A LOCKED configuration is
+    refused (409).  The overrides are part of the build signature, so stored results read "computed on an older build".
+    The previous values go to the admin audit (``config.free_keys``).  ``dry_run`` (body or ``?dry_run=1``) writes nothing."""
+    from motor_ai_sim import admin_audit as _AA
+    from motor_ai_sim.geometry.motor_geometry import refresh_derived_geometry, stator_outer_notches as _notches_on
+    die, cfg = _check_name(die, "die"), _check_name(cfg, "configuration")
+    # an admin writes the catalogue; the HOLDER of a take writes his own working copy of the die (the take layer: ``_save_yaml`` writes there, never the shared die) -
+    # the change is a key of the take, read in its report as before -> after and approved with it before a promote carries it into the configuration
+    if not _w.get("is_admin") and not _die_in_take(die):
+        raise HTTPException(403, detail="only an admin, or the holder of a take on this motor, may set a configuration's free keys")
+    _require_die_write(die, _w, cfg)
+    sent = dict(req.keys or {})
+    if not sent:
+        raise HTTPException(422, detail="send the keys to change")
+    ok_keys = _CONFIG_FREE_NUMBER_KEYS + _SHEET_FLAG_KEYS
+    bad = sorted(k for k in sent if k not in ok_keys)
+    badv = []
+    for k, v in sent.items():
+        if k in _SHEET_FLAG_KEYS:
+            if not isinstance(v, bool):
+                badv.append(k)
+        elif v is not None and not (isinstance(v, (int, float)) and not isinstance(v, bool)
+                                    and v == v and abs(float(v)) != float("inf")):
+            badv.append(k)
+    if bad or badv:
+        raise HTTPException(422, detail={"message": "keys the free-keys route does not take: " + ", ".join(bad + badv),
+                                         "not_free_keys": bad, "not_a_number_or_flag": badv, "allowed": list(ok_keys)})
+    d = _load_yaml(_die_file(die), "die")
+    cfile = _cfg_file(die, cfg)
+    c = _load_yaml(cfile, "configuration")
+    die_geo = d.get("geometry") or {}
+    ov0 = dict(c.get("geometry_overrides") or {})
+    ov = dict(ov0)
+    for k, v in sent.items():
+        if k in _SHEET_FLAG_KEYS:
+            if v == _notches_on(die_geo):
+                ov.pop(k, None)                      # the die's own value: no override
+            else:
+                ov[k] = v
+            continue
+        dv = die_geo.get(k)
+        if v is None or (isinstance(dv, (int, float)) and not isinstance(dv, bool) and abs(float(dv) - float(v)) <= 1e-9
+                        ):
+            ov.pop(k, None)
+        else:
+            ov[k] = v
+    def _eff(o, k):
+        return _notches_on({**die_geo, **o}) if k in _SHEET_FLAG_KEYS else o.get(k, die_geo.get(k))
+    changed = sorted(k for k in sent if _eff(ov0, k) != _eff(ov, k))
+    c2 = dict(c, geometry_overrides=ov)
+    errs_old = _sheet_errors(refresh_derived_geometry({**die_geo, **ov0}))
+    errs_new = [e for e in _sheet_errors(refresh_derived_geometry({**die_geo, **ov})) if e not in errs_old] if changed else []
+    if changed and c.get("locked") is True:
+        raise HTTPException(409, detail=f"configuration '{die}/{cfg}' is locked: unlock it to change its free keys")
+    dry = bool(dry_run or req.dry_run)
+    stale = [str(x["name"]) for x in (c.get("duties") or [])
+             if isinstance(x, dict) and x.get("name") and (x.get("result") or x.get("summary") or x.get("runs"))]
+    out = {"ok": not errs_new, "dry_run": dry, "die": die, "config": cfg, "changed": changed,
+           "before": {k: _eff(ov0, k) for k in changed}, "after": {k: _eff(ov, k) for k in changed},
+           "build_sig_before": _build_sig(d, c), "build_sig_after": _build_sig(d, c2),
+           "stale_duties": stale if changed else [], "validation": errs_new}
+    if errs_new and not dry:
+        raise HTTPException(422, detail={"message": "the machine does not fit", "validation": errs_new})
+    if dry or not changed:
+        return out
+    _save_yaml(cfile, c2)
+    actor = str((_w.get("user") or {}).get("email") or "local-dev").strip().lower()
+    _AA.record(actor, "config.free_keys", f"{die}/{cfg}", details={"from": out["before"], "to": out["after"]})
+    log.info("family: free keys of '%s/%s': %s", die, cfg,
+             ", ".join("%s %s -> %s" % (k, out["before"][k], out["after"][k]) for k in changed))
+    return out
 
 
 class CadMassPut(BaseModel):
@@ -7685,10 +9146,15 @@ def payload(die: str, cfg: str, duty: Optional[str] = None,
     # announces nothing (owner 2026-10-30).
     _wc = {"winding": dict(c.get("winding") or {})}
     _repick_config_winding(_wc, geo, f"apply '{die}/{cfg}'")
+    _cc_apply = None
+    _o_n, _n_n = (c.get("winding") or {}).get("n_coils_per_phase"), _wc["winding"].get("n_coils_per_phase")
+    if _o_n is not None and _n_n is not None and _o_n != _n_n:
+        _cc_apply = {"from": _o_n, "to": _n_n}      # shown, not written: the file keeps its value until a save
     out = {
         "die": die, "config": cfg,
         "geometry": geo,
         "winding": _wc["winding"],
+        **({"coil_count_corrected": _cc_apply} if _cc_apply else {}),
         "materials": mats,
         # {part: default} for the parts filled from _ABSENT_MATERIALS, and the
         # one-line statement of it (plus any part left as loaded) — the load
@@ -7750,10 +9216,27 @@ def payload(die: str, cfg: str, duty: Optional[str] = None,
                     _summ = dict(_summ)
                     _summ["saturation"] = {**_sat, "droop_pct": 0.0}
                     out["duty"]["summary"] = _summ
-            if isinstance(_summ, dict) and _summ.get("end3d") is None:
+            if isinstance(_summ, dict) and _summ.get("end3d") is None \
+                    and _summ.get("shaft_convention") == "fe_on_shaft_k3d_v1":
+                # a run on the shaft-side convention keeps ITS factor: its shaft numbers were built with it, so
+                # a passport measured later is not attached to it (re-solve to use it; shaft_convention)
                 from motor_ai_sim.routes.simulation import (_end3d_lookup,
                                                             _geometry_fingerprint)
-                _e3 = _end3d_lookup(_geometry_fingerprint(geo), geo)
+                if _end3d_lookup(_geometry_fingerprint(geo), geo, diag={}):
+                    _s2 = dict(_summ)
+                    _s2["end3d_note"] = ("a 3-D passport measured after this run is not applied to its numbers; "
+                                         "re-solve the point to use it")
+                    out["duty"]["summary"] = _s2
+            elif isinstance(_summ, dict) and _summ.get("end3d") is None:
+                from motor_ai_sim.routes.simulation import (_end3d_lookup,
+                                                            _geometry_fingerprint)
+                _e3diag: dict = {}
+                _e3 = _end3d_lookup(_geometry_fingerprint(geo), geo, diag=_e3diag)
+                if not _e3 and _e3diag.get("note"):
+                    # a passport of another geometry was NOT lent (stack length outside the measured span): say so
+                    _s2 = dict(_summ)
+                    _s2["end3d_note"] = _e3diag["note"]
+                    out["duty"]["summary"] = _s2
                 if _e3:
                     _s2 = dict(_summ)
                     _T = _s2.get("T_em_avg_Nm")
@@ -7921,11 +9404,13 @@ class HistoryRestore(BaseModel):
 
 @router.post("/history/restore")
 def configuration_history_restore(req: HistoryRestore,
-                                  authorization: Optional[str] = Header(None)):
+                                  authorization: Optional[str] = Header(None),
+                                  take_id: Optional[str] = Header(None, alias="X-Take-Id")):
     """Put a snapshot back as the configuration (or die) file.  The version
     being replaced is snapshotted first by `_save_yaml`, so this is undoable
     by restoring the newest entry."""
     acc = _require_die_access(req.die, authorization)
+    _take_guard(req.die, {**_who_of_header(authorization), "take_id": take_id or ""}, req.config)
     stem = _hist_stem(req.die, req.config)
     hdir = _hist_dir(req.die)
     cand = (sorted(hdir.glob("%s.%s*.yaml" % (stem, req.stamp)))

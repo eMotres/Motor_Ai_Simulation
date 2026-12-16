@@ -6,6 +6,7 @@
   "greeting": "你好！关于本应用的任何问题都可以问我。如果有东西出错、缺失或不清楚，直接告诉我：我会为团队准备一张工单，是否发送由你决定。",
   "greetingVisitor": "你好！关于 AeroStator 的问题都可以问我。注册免费，立即生效。如需订货或授权许可，请告诉我你的姓名和工作邮箱，我会转交给团队。",
   "placeholder": "询问本应用的问题…",
+  "newTicketPlaceholder": "描述问题或想法…",
   "send": "发送消息",
   "thinking": "正在思考…",
   "failed": "抱歉，我暂时无法回答。请稍后重试，或写信给 support@aerostator.com。",
@@ -37,7 +38,8 @@
     "closed": "已关闭"
   },
   "tickets": {
-    "empty": "还没有工单。把遇到的问题或想法告诉我，我会为你准备一张。",
+    "new": "新建工单",
+    "empty": "还没有工单。点击“新建工单”，或在提问页描述遇到的问题或想法：我会准备好工单，由你发送。",
     "loadFailed": "无法加载你的工单。"
   },
   "geminiNotice": "由 Google Gemini 提供。Google 可能使用帮助对话内容改进其服务。请勿输入保密信息。",
@@ -53,5 +55,46 @@
   "handoff": {
     "signUp": "注册并用这些数值创建规格书",
     "create": "用这些数值创建规格书"
+  },
+  "invoice": {
+    "attach": "附加发票（文件或照片）",
+    "attached": "发票：{name}",
+    "reading": "正在读取发票…",
+    "noRight": "发票和价格由生产的所有者、管理员以及被授予订单权限的制造商成员处理。您的账户在此不能设置价格。",
+    "failed": "无法读取发票：{reason}",
+    "summary": "已读取发票：设置 {applied} 行，待核对 {asked} 行，未匹配 {unmatched} 行。",
+    "title": "发票 {date}",
+    "applied": "已写入 物料清单",
+    "asked": "未写入：请核对",
+    "unmatched": "未匹配到 物料清单（未写入任何内容）",
+    "readAs": "识别为",
+    "part": "零件",
+    "price": "单件价格",
+    "lead": "交期（天）",
+    "ordered": "下单日期",
+    "was": "原为 {price}",
+    "suggested": "可能是此零件：",
+    "fromInvoice": "发票行",
+    "apply": "应用",
+    "applying": "应用中…",
+    "appliedOne": "已应用",
+    "undo": "全部撤销",
+    "undone": "已撤销：恢复了 {n} 项更改。",
+    "undoSkipped": "{n} 个零件此后被修改过，保持原样。",
+    "paymentNote": "付款日期不会写入 物料清单（它保存在订单中），因此未写入。",
+    "reason": {
+      "review": "按名称匹配，而非零件号",
+      "ambiguous": "发票中有多行对应此零件",
+      "qty_mismatch": "数量不同（物料清单 {expected}，发票 {got}）",
+      "no_qty": "没有每台用量：价格无法换算",
+      "price_jump": "价格与当前价格相差超过 3 倍",
+      "currency_differs": "币种与 物料清单 行不同",
+      "no_match": "不在清单中",
+      "unknown_part": "不在清单中",
+      "nothing_to_apply": "没有价格或交期",
+      "unsupported_currency": "不支持该币种（仅限人民币、欧元、美元）",
+      "no_currency": "该行没有币种"
+    },
+    "days": "{n} 天"
   }
 }

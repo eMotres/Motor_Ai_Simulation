@@ -1,0 +1,75 @@
+{
+  "tab": "Certification",
+  "title": "Safety testing and certification",
+  "tip": "Tell us which markets the product is for and which certificates or standards you need. Engineers read this to plan the testing.",
+  "readOnly": "View only",
+  "save": "Save",
+  "discard": "Discard changes",
+  "saved": "Saved",
+  "cancel": "Cancel",
+  "markets": {
+    "label": "Target markets",
+    "EU": "EU",
+    "UK": "UK",
+    "USA": "USA",
+    "Canada": "Canada",
+    "China": "China",
+    "other": "Other"
+  },
+  "marketsOtherText": "Other markets",
+  "standardsOtherText": "Other certificates or standards",
+  "standards": {
+    "label": "Certificates and standards wanted",
+    "tip": "Pick from the list; point at the info mark for the plain description. Anything not listed goes into the field below."
+  },
+  "scope": {
+    "label": "What is certified",
+    "tip": "The generator or motor alone, or the complete product with our machine inside.",
+    "machine_only": "Generator / motor alone",
+    "complete_product": "Complete product with our machine inside"
+  },
+  "certifier": {
+    "label": "Who certifies the complete product",
+    "customer": "We do (customer)",
+    "help_needed": "We need help"
+  },
+  "wantedDate": "Wanted by",
+  "notes": "Notes",
+  "files": {
+    "title": "Files",
+    "tip": "Your own standard lists and test requirements. PDF, DOCX, PNG or JPEG, up to {mb} MB each.",
+    "none": "No files yet.",
+    "note": "Note",
+    "upload": "Upload file",
+    "download": "Download",
+    "remove": "Remove"
+  },
+  "history": {
+    "title": "Changes",
+    "none": "No changes yet.",
+    "when": "When",
+    "who": "Who",
+    "what": "What changed"
+  },
+  "fields": {
+    "markets": "Markets",
+    "markets_other": "Other markets",
+    "standards": "Standards",
+    "standards_other": "Other standards",
+    "scope": "Scope",
+    "certifier": "Certifier",
+    "wanted_date": "Wanted by",
+    "notes": "Notes"
+  },
+  "standardsEditor": {
+    "open": "Edit standards list",
+    "title": "Standards list",
+    "code": "Code",
+    "titleField": "Title",
+    "description": "Plain description",
+    "zhTitle": "Title (ZH)",
+    "zhDescription": "Description (ZH)",
+    "add": "Add standard",
+    "remove": "Remove from the list"
+  }
+}

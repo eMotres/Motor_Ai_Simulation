@@ -155,3 +155,25 @@ t('a robot configuration is robotics-only cooling; a mixed or propeller one is n
   assert.equal(P.isRoboticsCooled(A.coolingForApplication(mixed, 'robot')), true);
   assert.equal(P.isRoboticsCooled(A.coolingForApplication(mixed, 'propeller')), false);
 });
+
+t('2026-12-01: the new classes - traction and generator have no propeller and no robotics block, industrial keeps robotics like a robot', () => {
+  assert.deepEqual([...A.APPLICATIONS].slice(0, 4), ['propeller', 'robot', 'aviation', 'marine']);
+  for (const sel of ['traction', 'generator']) {
+    const c = A.coolingForApplication(DRONE, sel);
+    assert.equal(offers(c), false);
+    assert.equal(c.cooling_options, null);
+    assert.equal(A.propellerOffered(sel), false);
+    assert.equal(A.isApplication(sel), true);
+  }
+  assert.deepEqual(A.coolingForApplication(DRONE, 'industrial').cooling_options, ['robotics']);
+  assert.deepEqual(A.coolingForApplication(MIXED, 'industrial').cooling_options, ['robotics']);
+  assert.deepEqual(A.coolingForApplication(DRONE, 'robot').cooling_options, ['robotics']);          // the robot is as before
+});
+
+t('the filter and the editor take the new values from the one list', () => {
+  const dies = [{ name: 'A', configs: [{ name: 'L1', applications: ['traction'] }, { name: 'L2', applications: ['generator', 'marine'] }] }];
+  assert.deepEqual(A.filterDiesByApplication(dies, 'generator')[0].configs.map((c) => c.name), ['L2']);
+  assert.equal(A.parseApplicationFilter('industrial'), 'industrial');
+  assert.equal(A.parseApplicationFilter('drone'), 'all');          // the stored key is propeller; an unknown filter is "all"
+  assert.deepEqual(A.toggleApplication(['propeller'], 'traction'), ['propeller', 'traction']);
+});

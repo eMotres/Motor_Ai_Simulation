@@ -44,6 +44,7 @@ is in METRES.
 """
 from __future__ import annotations
 
+import logging
 import math
 import threading
 import time
@@ -54,6 +55,8 @@ import numpy as np
 
 from .meshes import TaggedTetMesh, _GMSH_LOCK
 from .motor_geometry import MM, MotorSection
+
+log = logging.getLogger(__name__)
 
 _TOL_MM = 1e-6
 
@@ -111,6 +114,37 @@ def _poly_parts(poly) -> List[object]:
     if poly is None or poly.is_empty:
         return []
     return list(poly.geoms) if hasattr(poly, "geoms") else [poly]
+
+
+CUT_SNAP_TOL_MM = 0.05    # the geometry sanitiser's weld tolerance: a cut vertex this close to its partner was moved by a weld, not designed
+
+
+def cut_vertex_snap(rings: List[List[Tuple[float, float]]], a_sec: float, tol: float = CUT_SNAP_TOL_MM) -> Dict[Tuple[float, float], Tuple[float, float]]:
+    """``{(x, y) rounded to 1e-7: (x', y')}``: the vertices on the theta = a_sec cut moved radially onto their partner on the theta = 0 cut.
+
+    A sector section is periodic by construction, but the sanitiser welds coincident points (gap <= 0.05 mm) per ring, so the same feature can end up at two radii
+    on the two cuts (2026-12-09, a 200 mm ferrite stator: 73.6238 mm on theta = 0, 73.6 mm on theta = 180 deg; the build then failed with "sector cut curve radii
+    mismatch").  A vertex pairs with the nearest partner of the other cut within ``tol`` (never a pair that already agrees to 1e-6); a mismatch above ``tol`` is not a weld,
+    stays as it is, and the strict check in ``_set_curve_periodicity`` still refuses it."""
+    ca, sa = math.cos(a_sec), math.sin(a_sec)
+    zero: List[float] = []
+    cut: List[Tuple[float, Tuple[float, float]]] = []
+    for ring in rings:
+        for x, y in ring:
+            r = math.hypot(x, y)
+            if r < 1e-9:
+                continue
+            if abs(y) < 1e-6 and x > 0:
+                zero.append(r)
+            elif abs(x * sa - y * ca) < 1e-6 and (x * ca + y * sa) > 0:
+                cut.append((r, (x, y)))
+    out: Dict[Tuple[float, float], Tuple[float, float]] = {}
+    for r, (x, y) in cut:
+        best = min(zero, key=lambda z: abs(z - r), default=None)
+        if best is None or abs(best - r) <= 1e-6 or abs(best - r) > tol:
+            continue
+        out[(round(x, 7), round(y, 7))] = (best * ca, best * sa)
+    return out
 
 
 GAP_ELEMENTS = 2          # P2 elements across the air gap (5 nodes) — physical rule
@@ -199,6 +233,11 @@ def _build_section_mesh_2d_impl(section: MotorSection,
     a_sec = math.radians(section.sector_deg)
 
     solids = [(r.name, part) for r in section.regions for part in _poly_parts(r.polygon)]
+    snap: Dict[Tuple[float, float], Tuple[float, float]] = {}
+    if section.n_sectors > 1:
+        snap = cut_vertex_snap([ring for _nm, pl in solids for ring in _shapely_rings(pl)], a_sec)
+        if snap:
+            log.info("static3d section: %d cut vertex(es) moved onto their partner on the other cut (weld shift <= %.2f mm)", len(snap), CUT_SNAP_TOL_MM)
 
     with _GMSH_LOCK:
         t0 = time.perf_counter()
@@ -216,6 +255,7 @@ def _build_section_mesh_2d_impl(section: MotorSection,
             ptcache: Dict[Tuple[float, float], int] = {}
 
             def _pt(x, y):
+                x, y = snap.get((round(x, 7), round(y, 7)), (x, y))
                 k = (round(x, 7), round(y, 7))
                 tag = ptcache.get(k)
                 if tag is None:

@@ -101,6 +101,8 @@ _CARD_CATEGORIES: Dict[str, Tuple[str, ...]] = {
 _NAME_PREFIX: Tuple[Tuple[str, str], ...] = (
     ("stator core", "stator_core"),
     ("copper windings", "slot"),
+    ("aluminium windings", "slot"),
+    ("aluminum windings", "slot"),
     ("windings", "slot"),
     ("magnets", "magnet"),
     ("rotor back-iron", "rotor_core"),

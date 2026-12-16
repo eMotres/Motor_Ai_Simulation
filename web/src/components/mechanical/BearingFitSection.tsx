@@ -194,7 +194,7 @@ export const BearingFitSection: React.FC<BearingFitSectionProps> = ({
             value={offsetMm}
             onChange={(e) => setOffsetMm(e.target.value)}
             sx={{ width: 88 }}
-            inputProps={{ style: { fontSize: 11 } }}
+
             InputLabelProps={{ style: { fontSize: 11 } }}
           />
         </Tooltip>
@@ -205,7 +205,7 @@ export const BearingFitSection: React.FC<BearingFitSectionProps> = ({
             size="small"
             value={offsetMode}
             onChange={(e) => setOffsetMode(e.target.value as 'diametral' | 'radial')}
-            sx={{ fontSize: 11, height: 30, minWidth: 96 }}
+            sx={{ minWidth: 96 }}
           >
             <MenuItem value="diametral" sx={{ fontSize: 11 }}>{t('bearingFit.diametral', 'diametral')}</MenuItem>
             <MenuItem value="radial" sx={{ fontSize: 11 }}>{t('bearingFit.radial', 'radial')}</MenuItem>
@@ -220,7 +220,7 @@ export const BearingFitSection: React.FC<BearingFitSectionProps> = ({
             value={thrustN}
             onChange={(e) => setThrustN(e.target.value)}
             sx={{ width: 82 }}
-            inputProps={{ style: { fontSize: 11 } }}
+
             InputLabelProps={{ style: { fontSize: 11 } }}
           />
         </Tooltip>
@@ -233,7 +233,7 @@ export const BearingFitSection: React.FC<BearingFitSectionProps> = ({
             value={torqueNm}
             onChange={(e) => setTorqueNm(e.target.value)}
             sx={{ width: 88 }}
-            inputProps={{ style: { fontSize: 11 } }}
+
             InputLabelProps={{ style: { fontSize: 11 } }}
           />
         </Tooltip>

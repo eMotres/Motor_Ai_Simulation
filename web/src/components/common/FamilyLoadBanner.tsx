@@ -20,13 +20,15 @@ const FamilyLoadBanner: React.FC = () => {
   const loading = s.status === 'loading';
   return (
     <Box role="status" aria-live="polite"
-      sx={{ display: 'flex', alignItems: 'center', gap: 1, px: 1.5, py: 0.25, minHeight: 24,
+      sx={{ display: 'flex', alignItems: loading ? 'center' : 'flex-start', gap: 1, px: 1.5, py: 0.25, minHeight: 24,
             borderBottom: '1px solid var(--line-soft)',
             bgcolor: loading ? 'rgba(96,165,250,0.10)' : 'rgba(248,113,113,0.12)' }}>
       {loading && <CircularProgress size={12} thickness={5} />}
       <Tooltip title={loading ? tx('loadingInBackgroundTip') : s.message}>
         <Typography sx={{ fontSize: 12, fontWeight: 600, color: loading ? '#60a5fa' : '#fca5a5',
-                          overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          overflow: 'hidden', textOverflow: 'ellipsis',
+                          // a refusal is read in full (a held motor says who holds it and since when): it wraps, only the progress line is cut
+                          whiteSpace: loading ? 'nowrap' : 'normal' }}>
           {loading ? tx('loadingMotor', { name }) : `✗ ${name}: ${s.message}`}
         </Typography>
       </Tooltip>

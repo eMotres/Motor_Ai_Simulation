@@ -108,6 +108,7 @@ READS = {
 #: started on request, or that were deliberately left open (owner 2026-11-04: only the Simulations workbench is view-only; Configure and
 #: its calculators are untouched).  key -> why.  Every other route in those areas must be an admin route while the setting is on.
 REVIEWED_NOT_A_SOLVE = {
+    "POST /api/model3d/{die}/{config}/model.step/subset": "a STEP file cut from the stored model for an NDA download (a child process, one at a time); no physics, gated like model.step (#960)",
     "GET /api/bearings/library": "CONFIGURE-side calculator, left open (owner 2026-11-04: Configure and its calculators are untouched)",
     "GET /api/bearings/losses": "CONFIGURE-side calculator, left open (owner 2026-11-04: Configure and its calculators are untouched)",
     "GET /api/catalog": "CONFIGURE/catalog: stored answers and reference cards (configure_load is built once per input version and stored)",
@@ -155,6 +156,7 @@ REVIEWED_NOT_A_SOLVE = {
     "POST /api/family/config/{die}/{cfg}/move": "catalog folder move / rename (worker route), CAD rebuild request (not physics); computes nothing",
     "POST /api/family/config/{die}/{cfg}/rename": "catalog folder move / rename (worker route), CAD rebuild request (not physics); computes nothing",
     "DELETE /api/family/die/{die}": "catalog folder move / rename (worker route), CAD rebuild request (not physics); computes nothing",
+    "PATCH /api/family/config/{die}/{cfg}/built_conductor": "a label of the configuration (round wire of the modelled copper area, built_conductor.py); computes nothing, admin / engineer only",
     "PATCH /api/family/die/{die}": "catalog folder move / rename (worker route), CAD rebuild request (not physics); computes nothing",
     "GET /api/family/die/{die}/part_tree": "catalog folder move / rename (worker route), CAD rebuild request (not physics); computes nothing",
     "GET /api/family/report/progress": "job list / progress / cancel / history of runs that already exist",
@@ -188,6 +190,7 @@ REVIEWED_NOT_A_SOLVE = {
     "GET /api/mechanical/last": "reads a stored result",
     "GET /api/mechanical/materials": "catalog / library / settings / stored-state read; resolves a stored value, solves nothing",
     "GET /api/mechanical/progress": "job list / progress / cancel / history of runs that already exist",
+    "GET /api/mesh/presets": "reads config/mesh_presets.yaml and the open machine's geometry and returns numbers (mesh sizes, step counts); it runs no solve and no mesh build",
     "GET /api/mesh/config": "reads / edits the caller's own workspace machine; the 3-D viewer and Configure draw it (CAD tessellation, no physics)",
     "GET /api/model3d/downloads": "stored 3-D model files and listings (NDA rules apply)",
     "GET /api/model3d/models": "stored 3-D model files and listings (NDA rules apply)",
@@ -203,6 +206,7 @@ REVIEWED_NOT_A_SOLVE = {
     "GET /api/model3d/{die}/{config}/simplified.json": "stored 3-D model files and listings (NDA rules apply)",
     "GET /api/model3d/{die}/{config}/simplified.step": "stored 3-D model files and listings (NDA rules apply)",
     "GET /api/model3d/{die}/{config}/simplified_view.glb": "stored 3-D model files and listings (NDA rules apply)",
+    "GET /api/model3d/{die}/{config}/changes.json": "the stored change list between two versions of the 3-D model (a JSON file written at install time; same gate as the full model)",
     "GET /api/motor-view/{die}/{cfg}": "reads the stored results of a motor",
     "GET /api/motor-view/{die}/{cfg}/{duty}/field/{kind}": "reads the stored results of a motor",
     "GET /api/nodes": "compute-node management or the node agent's own bearer (job submit is a solve route)",
@@ -278,13 +282,28 @@ REVIEWED_NOT_A_SOLVE = {
     "GET /api/wires/stock": "catalog / library / settings / stored-state read; resolves a stored value, solves nothing",
     "GET /api/optimization/runs": "lists the stored optimisation runs of one motor (a file read behind the die / configuration gate); solves nothing",
     "GET /api/optimization/runs/{run_id}": "opens one stored optimisation run (a file read behind the die / configuration gate); solves nothing",
+    "POST /api/flight/run": "staff-only (require_staff, the Gears check): rigid-body flight on stored motor maps and propeller curves, no FEM, writes nothing, capped at 40 000 steps (~20 s measured on us1; longer missions go to a batch job)",
+    "POST /api/flight/runs": "staff-only (require_staff): the same flight run as /api/flight/run as a queue job (kind flight), no FEM, writes only the caller's own run file",
+    "GET /api/flight/runs": "staff-only (require_staff): the caller's own stored flight runs, computes nothing",
+    "GET /api/flight/runs/{run_id}": "staff-only (require_staff): one stored flight run of the caller, computes nothing",
+    "POST /api/flight/runs/{run_id}/stop": "staff-only (require_staff): stops the caller's own queued run, computes nothing",
+    "DELETE /api/flight/runs/{run_id}": "staff-only (require_staff): removes the caller's own finished run, computes nothing",
+    "GET /api/flight/options": "staff-only (require_staff): picker lists read from the catalogue and the propeller store, computes nothing",
+    "GET /api/flight/template": "staff-only (require_staff): a template document, computes nothing",
+    "POST /api/gears/evaluate": "staff-only Gears page (require_staff), analytic, no FEM, milliseconds; deliberately NOT in the solve:engineer gate (engineers keep using Gears)",
+    "POST /api/gears/assembly": "staff-only Gears page (require_staff), analytic, no FEM, milliseconds; deliberately NOT in the solve:engineer gate (engineers keep using Gears)",
+    "POST /api/gears/pose": "staff-only Gears page (require_staff), analytic, no FEM, milliseconds; deliberately NOT in the solve:engineer gate (engineers keep using Gears)",
+    "GET /api/gears/catalogues": "staff-only Gears page (require_staff), analytic, no FEM, milliseconds; deliberately NOT in the solve:engineer gate (engineers keep using Gears)",
+    "GET /api/gears/catalogues/{name}": "staff-only Gears page (require_staff), analytic, no FEM, milliseconds; deliberately NOT in the solve:engineer gate (engineers keep using Gears)",
+    "POST /api/gears/template": "staff-only Gears page (require_staff), analytic, no FEM, milliseconds; deliberately NOT in the solve:engineer gate (engineers keep using Gears)",
+    "POST /api/gears/drivetrain": "staff-only (require_staff): reads a configuration's SAVED operating points, no FEM, writes nothing; deliberately NOT in the solve gate",
 }
 
 #: Router modules whose routes are data, accounts or admin screens - they compute nothing on request.  A route in a module that is in
 #: neither this set nor COMPUTE_MODULES FAILS the walk: a new router must be classified.
 DATA_MODULES = frozenset({
     "account", "account_data", "activity", "admin", "admin_analytics", "admin_analytics_accounts", "agent_designs", "agent_keys",
-    "auth_local", "cluster", "comm_prefs", "data_sharing", "erp_export", "family", "legal", "live", "mcp_discovery", "messages",
+    "auth_local", "cluster", "comm_prefs", "data_sharing", "erp_export", "family", "takes", "legal", "live", "mcp_discovery", "messages",
     "motor_revisions", "my_motors", "nda", "newsletter", "oauth", "panel_settings", "platform_agreement", "public_motors", "support",
     "verification", "worker_state", "modules",
     "regions",                          # two regions: region info, the signed peer channel, admin region views - computes nothing
@@ -296,7 +315,11 @@ DATA_MODULES = frozenset({
     "regions_sync",                     # the signed peer channel of the catalog mirror (extracts, foreign submit / result)
     "optimization_runs",                # stored optimisation runs of a motor: list / open / import a file, solves nothing
     "site_public",                      # the flagged motors for emotres.com (public, read-only) and the admin flag - computes nothing
+    "gears_store",                      # saved gearbox records (list / save / open / delete / restore) - computes nothing
+    "config_archive",                   # archive / restore one configuration: a sidecar history + audit row, admin only - computes nothing
+    "owner_queue",                      # the owner's question queue: agent items in, owner answers out, only records - computes nothing
     "designation",                      # the standard motor name read off the stored parameters - computes nothing
+    "certification",                    # the project's certification form and the standards list it chooses from - computes nothing
 })
 #: Router modules that can compute: every route in them is admin-only or reviewed above.
 COMPUTE_MODULES = frozenset({
@@ -304,6 +327,8 @@ COMPUTE_MODULES = frozenset({
     "static3d", "kernel", "pipeline", "freecad", "fusion", "geometry", "system_graph", "design_agent", "compute_nodes", "cogging",
     "construction", "components", "report", "model3d", "catalog", "catalog_cards", "motor_view", "history", "jobs_api", "presets",
     "saved_sims", "sweep_config", "wire_stock",
+    "flight",                           # REVIEWED 2026-12-01: staff-only analytic flight run, both routes in REVIEWED_NOT_A_SOLVE
+    "gears", "gears_drivetrain",        # REVIEWED 2026-11-26: staff-only analytic / saved-point reads, each route in REVIEWED_NOT_A_SOLVE
 })
 
 

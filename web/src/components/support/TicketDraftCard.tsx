@@ -52,13 +52,11 @@ const TicketDraftCard: React.FC<{
       </ToggleButtonGroup>
       <TextField label={t('draft.titleLabel')} value={ds.draft.title} disabled={locked} size="small" fullWidth
         onChange={(e) => onEdit({ title: e.target.value })}
-        slotProps={{ htmlInput: { maxLength: MAX_TITLE } }}
-        sx={{ '& .MuiInputBase-input': { fontSize: 13 } }} />
+        slotProps={{ htmlInput: { maxLength: MAX_TITLE } }} />
       <TextField label={t('draft.descriptionLabel')} value={ds.draft.description} disabled={locked} size="small"
         fullWidth multiline minRows={4} maxRows={10}
         onChange={(e) => onEdit({ description: e.target.value })}
-        slotProps={{ htmlInput: { maxLength: MAX_DESCRIPTION } }}
-        sx={{ '& .MuiInputBase-input': { fontSize: 13 } }} />
+        slotProps={{ htmlInput: { maxLength: MAX_DESCRIPTION } }} />
       <Typography sx={{ ...BODY, color: 'var(--text-2)' }}>{t('draft.attached')}</Typography>
       {ds.status === 'error' && (
         <Typography sx={{ ...BODY, color: '#f87171' }} role="alert">{t('draft.error', { error: ds.error ?? '' })}</Typography>

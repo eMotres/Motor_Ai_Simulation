@@ -1,7 +1,7 @@
 // Pure helpers of the Production module (no React, no I/O): revision numbers, bilingual display, caller standing.
 // Imported by __tests__/helpers.test.mjs (Node >= 22.18 strips the types).
 import type {
-  AssemblyNode, AssemblyStep, AssemblyTree, Bilingual, BomRow, CallerRole, CostRow, CostSummary, CurrencyTotals, ExtraCost, Lang, Member, Part, PartFiles, Production, Revision, Thread, TranslationStatus,
+  AssemblyNode, AssemblyStep, CertStatus, DocumentRec, AssemblyTree, Bilingual, BomRow, CallerRole, CostRow, CostSummary, CurrencyTotals, ExtraCost, Lang, Member, Part, PartFiles, Production, Revision, Thread, TranslationStatus,
 } from './types';
 
 // -- revisions --------------------------------------------------------------------------------------------------------
@@ -32,9 +32,14 @@ export const sortRevisions = (revs: readonly Revision[]): Revision[] =>
 export const hasAcked = (rev: Revision, email: string): boolean =>
   rev.acknowledgements.some((a) => a.email.toLowerCase() === email.toLowerCase());
 
-/** Revisions this account still has to acknowledge, oldest first. */
+/** The account that published a revision wrote the change: it counts as acknowledged at publish time (owner 2026-11-30: the banner "read what changed and
+ *  acknowledge it before you build" was shown to the owner on every tab of a production he had published himself). */
+export const isPublisher = (rev: Revision, email: string): boolean =>
+  !!rev.author_email && rev.author_email.toLowerCase() === (email || '').toLowerCase();
+
+/** Revisions this account still has to acknowledge, oldest first (its own publications excluded). */
 export const unackedRevisions = (revs: readonly Revision[], email: string): Revision[] =>
-  sortRevisions(revs).reverse().filter((r) => !hasAcked(r, email));
+  sortRevisions(revs).reverse().filter((r) => !hasAcked(r, email) && !isPublisher(r, email));
 
 // -- bilingual text -----------------------------------------------------------------------------------------------------
 
@@ -115,7 +120,18 @@ export const orderTotal = (qtyPerMotor: number, orderQuantity: number): number =
 
 /** Change a row's per-motor quantity and keep its order total in step with the production's order quantity. */
 export const withQty = (rows: readonly BomRow[], partId: string, qty: number, orderQuantity: number): BomRow[] =>
-  rows.map((r) => (r.part_id === partId ? { ...r, qty_per_motor: qty, order_total: orderTotal(qty, orderQuantity) } : r));
+  rows.map((r) => (r.part_id !== partId ? r
+    : r.per_order ? { ...r, fixed_qty: Math.max(1, qty), order_total: Math.max(1, qty) }          // a per-order row: the fixed quantity of the whole order
+      : { ...r, qty_per_motor: qty, order_total: orderTotal(qty, orderQuantity) }));
+
+/** Mark a row "per order" (its quantity is fixed for the whole order, not per motor) or take the mark off (back to 1 per motor). */
+export const withPerOrder = (rows: readonly BomRow[], partId: string, on: boolean, orderQuantity: number): BomRow[] =>
+  rows.map((r) => {
+    if (r.part_id !== partId || !!r.per_order === on) return r;
+    if (on) { const fixed = Math.max(1, r.order_total || 1); return { ...r, per_order: true, fixed_qty: fixed, qty_per_motor: 0, order_total: fixed }; }
+    const { per_order: _p, fixed_qty: _f, ...rest } = r;
+    return { ...rest, qty_per_motor: 1, order_total: orderTotal(1, orderQuantity) };
+  });
 
 /** Parts in BOM order first, then the rest. */
 export function sortByBom<T extends { id: string }>(parts: readonly T[], rows: readonly BomRow[]): T[] {
@@ -125,15 +141,21 @@ export function sortByBom<T extends { id: string }>(parts: readonly T[], rows: r
 
 // -- Costs ----------------------------------------------------------------------------------------------------------------
 
-export const canViewCosts = (role: CallerRole, shareWithOem = false): boolean =>
-  role === 'owner' || role === 'engineer' || role === 'admin' || (role === 'oem' && shareWithOem);
+/** The factory sees costs when they are shared, or when its member holds the orders and prices right (``canOrder``, the server's own answer); the owner / engineer / admin
+ *  only with the right (a production still in `legacy` mode answers true for every engineer). */
+export const canViewCosts = (role: CallerRole, shareWithOem = false, canOrder?: boolean): boolean =>
+  ((role === 'owner' || role === 'engineer' || role === 'admin') && (canOrder ?? true)) || (role === 'oem' && (shareWithOem || canOrder === true));
 
 export const canEditCosts = (role: CallerRole): boolean =>
   role === 'owner' || role === 'engineer' || role === 'admin';
 
+/** Who types the prices (PUT /costs, /assembly-cost, /orders/{id}/prices): whoever holds the orders and prices right, the factory's named member included; the server asks for that right only. */
+export const canEditPrices = (role: CallerRole, canEditRole: boolean, canOrder: boolean): boolean =>
+  canOrder && ((canEditRole && canEditCosts(role)) || role === 'oem');
+
 /** Our margin and selling price: never the factory's (even with costs shared) nor a project viewer's (owner 2026-11-02). */
-export const canViewPrice = (role: CallerRole): boolean =>
-  role === 'owner' || role === 'engineer' || role === 'admin';
+export const canViewPrice = (role: CallerRole, costView?: string): boolean =>
+  costView !== undefined ? costView === 'full' : (role === 'owner' || role === 'engineer' || role === 'admin');
 
 // -- money ----------------------------------------------------------------------------------------------------------------
 
@@ -192,6 +214,7 @@ export function calcCostSummary(
   extras: readonly ExtraCost[],
   marginPct = 0,
   orderQuantity = 0,
+  assembly: { amount: number; currency?: string } | null = null,
 ): CostSummary {
   const qty = Math.max(0, Number.isFinite(orderQuantity) ? orderQuantity : 0);
   const margin = Math.max(0, Math.min(99.99, Number.isFinite(marginPct) ? marginPct : 0));
@@ -200,6 +223,8 @@ export function calcCostSummary(
   // Amounts are summed per currency only: CNY and EUR are never added into one number.
   const parts = new Map<string, number>();
   const extra = new Map<string, number>();
+  const asm = new Map<string, number>();
+  if (assembly && Number.isFinite(assembly.amount) && assembly.amount > 0) asm.set(assembly.currency || DEFAULT_CURRENCY, assembly.amount);
   let missingPricesCount = 0;
 
   for (const br of bomRows) {
@@ -207,7 +232,8 @@ export function calcCostSummary(
     const p = cr ? cr.unit_price : br.unit_price;
     if (p !== null && p !== undefined && Number.isFinite(p)) {
       const cur = (cr?.currency || br.currency || DEFAULT_CURRENCY);
-      parts.set(cur, (parts.get(cur) ?? 0) + p);
+      // a per-order line is the price of the whole order's quantity: per motor it is that over the motors (the line as it is when there is no order quantity)
+      parts.set(cur, (parts.get(cur) ?? 0) + (br.per_order && qty > 0 ? p / qty : p));
     } else {
       missingPricesCount += 1;
     }
@@ -218,7 +244,7 @@ export function calcCostSummary(
     extra.set(cur, (extra.get(cur) ?? 0) + (Number.isFinite(e.amount) ? Math.max(0, e.amount) : 0));
   }
 
-  const currencies = [...new Set([...parts.keys(), ...extra.keys()])].sort(compareCurrencies);
+  const currencies = [...new Set([...parts.keys(), ...extra.keys(), ...asm.keys()])].sort(compareCurrencies);
   if (currencies.length === 0) currencies.push(DEFAULT_CURRENCY);
 
   const priceFactor = 1 - margin / 100;
@@ -226,16 +252,19 @@ export function calcCostSummary(
   const by_currency: CurrencyTotals[] = currencies.map((currency) => {
     const partsSubtotal = parts.get(currency) ?? 0;
     const extraSubtotal = extra.get(currency) ?? 0;
-    const costPerMotor = partsSubtotal + extraSubtotal;
+    const assemblySubtotal = asm.get(currency) ?? 0;
+    const costPerMotor = partsSubtotal + extraSubtotal + assemblySubtotal;
     const pricePerMotor = priceFactor > 0 ? costPerMotor / priceFactor : costPerMotor;
     return {
       currency,
       parts_subtotal: round2(partsSubtotal),
       extra_subtotal: round2(extraSubtotal),
+      assembly_subtotal: round2(assemblySubtotal),
       cost_per_motor: round2(costPerMotor),
       price_per_motor: round2(pricePerMotor),
       order_parts_total: round2(partsSubtotal * qty),
       order_extra_total: round2(extraSubtotal * qty),
+      order_assembly_total: round2(assemblySubtotal * qty),
       order_cost_total: round2(costPerMotor * qty),
       order_price_total: round2(pricePerMotor * qty),
     };
@@ -284,6 +313,7 @@ export const canDownloadProductionDocuments = (role: CallerRole): boolean => rol
 
 /** The sub-tabs a project viewer may open (owner 2026-11-02): documents, tests, discussion - never BOM, costs, parts, process. */
 export const VIEWER_TABS = ['documents', 'tests', 'discussion'] as const;
+// '3d' is NOT a viewer tab (owner 2026-11-25): a project viewer never saw the motor model in Production (no model row in Documents).
 
 /** The caller's role in a production: the derived 'viewer' when the server answered through the project link. */
 export function productionRole(prod: { members: readonly Member[]; access?: 'project' } | null, email: string, isAdmin: boolean): CallerRole {
@@ -292,9 +322,11 @@ export function productionRole(prod: { members: readonly Member[]; access?: 'pro
 }
 
 /** Which of ``tabs`` the caller sees: a viewer only VIEWER_TABS; the tooling list only when it has rows or the caller edits it. */
-export function visibleProductionTabs<T extends string>(tabs: readonly T[], role: CallerRole, toolingRows: number): T[] {
+export function visibleProductionTabs<T extends string>(tabs: readonly T[], role: CallerRole, toolingRows: number, canOrder = false): T[] {
+  // the certification tab is for members only; a project viewer never gets it (it is not in VIEWER_TABS)
   if (role === 'viewer') return tabs.filter((id) => (VIEWER_TABS as readonly string[]).includes(id));
-  return tabs.filter((id) => id !== 'tooling' || toolingRows > 0 || canEditRole(role));
+  // the Orders tab (owner 2026-11-30) is for the production's editors and for the factory's member who holds the orders right; every other factory member never sees it
+  return tabs.filter((id) => (id !== 'tooling' || toolingRows > 0 || canEditRole(role)) && (id !== 'orders' || canEditRole(role) || (role === 'oem' && canOrder)));
 }
 
 /** Relative route shared by the production ZIP client and its contract tests. */
@@ -728,6 +760,45 @@ export function stepModelFamilies(steps: readonly AssemblyStep[], stepId: string
   return { own, context: [...earlier].filter((f) => !own.includes(f)) };
 }
 
+/** What the "3D" tab draws (owner 2026-11-25): the whole model, one part of it, or what one assembly step assembles.
+ *  `only` = the families shown (null = everything), `highlight` = the ones that glow over faint earlier ones (null = no ghosting),
+ *  `noParts` = a step with no parts at all (nothing to draw), `explode` = the viewer's start value.  An electronics production has
+ *  no part families: always the full model.  A part with no family falls back to the full model. */
+export interface ModelViewFamilies { only: string[] | null; highlight: string[] | null; noParts: boolean; explode: number; legend: 'own' | 'ghost' | 'upTo' | null }
+export function modelViewFamilies(o: { electronics: boolean; steps: readonly AssemblyStep[]; stepId: string | null; part: { name: { en?: string } } | null }): ModelViewFamilies {
+  const all: ModelViewFamilies = { only: null, highlight: null, noParts: false, explode: 0, legend: null };
+  if (o.electronics) return all;
+  if (o.part) {
+    const fams = partFamilies(o.part.name.en || '');
+    return fams.length ? { ...all, only: fams } : all;
+  }
+  if (o.stepId && o.steps.some((s) => s.id === o.stepId)) {
+    const { own, context } = stepModelFamilies(o.steps, o.stepId);
+    const shown = [...own, ...context];
+    if (shown.length === 0) return { ...all, noParts: true };
+    return { only: shown, highlight: own.length > 0 && context.length > 0 ? own : null, noParts: false, explode: 0.25,
+      legend: own.length === 0 ? 'upTo' : context.length > 0 ? 'ghost' : 'own' };
+  }
+  return all;
+}
+
+/** The 3D tab's selection as a link item and back (owner 2026-11-25): `step.<id>` or `part.<id>`; null / anything else = the whole model. */
+export function modelItemOf(sel: { stepId: string | null; partId: string | null }): string | null {
+  return sel.partId ? `part.${sel.partId}` : sel.stepId ? `step.${sel.stepId}` : null;
+}
+export function modelSelectionOf(item: string | null | undefined): { stepId: string | null; partId: string | null } {
+  const m = /^(step|part)\.(.+)$/.exec(item ?? '');
+  return { stepId: m && m[1] === 'step' ? m[2] : null, partId: m && m[1] === 'part' ? m[2] : null };
+}
+
+/** The revision / date label of a built model, from /api/model3d/models `version` (template version, build time, parameter hash). */
+export function modelRevisionLabel(v: { template?: string | null; built_at?: string | null; param_hash?: string } | null | undefined): { label: string; hash: string } {
+  const day = (v?.built_at ?? '').slice(0, 10);
+  // a built model's template version is a number ("1.2" -> "v1.2"); an installed one names its whole version ("Fusion CILN28 200 L65 v53"): no prefix then
+  const label = [v?.template ? (/^\d/.test(v.template) ? `v${v.template}` : v.template) : '', day].filter(Boolean).join(' · ');
+  return { label, hash: v?.param_hash ?? '' };
+}
+
 /** The Discussion threads that HAVE messages, for the strip above the thread (owner 2026-10-28: a part thread hidden in a
  *  36-part dropdown was invisible).  Unread first, then the newest last message first; `key` = '' for the general thread,
  *  else the part id (the Discussion selector's value). */
@@ -797,6 +868,150 @@ export function replaceableDocs<T extends { internal?: boolean; status?: string;
   return docs.filter((d) => !d.internal && d.status !== 'superseded' && !d.step_id);
 }
 
+/** The PDF drawings of a part that are CURRENT (owner 2026-11-30: opened inline under the BOM row): the part's own PDF drawings, never one of a
+ *  document that is superseded (status, or a name that starts with "[superseded") or that a newer file replaced. */
+export function currentPdfDrawings<D extends { file_id: string; name?: string; kind?: string }>(
+  drawings: readonly D[], documents: readonly { file_id: string; name?: string; status?: string }[] = []): D[] {
+  const old = new Set(documents.filter((d) => d.status === 'superseded' || /^\[superseded/i.test(d.name ?? '')).map((d) => d.file_id));
+  return drawings.filter((d) => d.kind === 'pdf' && !(d as { stale?: boolean }).stale && !old.has(d.file_id) && !/^\[superseded/i.test(d.name ?? ''));
+}
+
+/** The file id of the part's own STEP when it is current (not the file of a superseded document), else null: only then the opened BOM row shows
+ *  the part's own 3-D view.  No STEP, no viewer. */
+export function currentPartStepId(part: { optional_step?: { file_id?: string; stale?: boolean } | null }, documents: readonly { file_id: string; name?: string; status?: string }[] = []): string | null {
+  const id = part.optional_step?.file_id;
+  if (!id || part.optional_step?.stale) return null;
+  const old = documents.some((d) => d.file_id === id && (d.status === 'superseded' || /^\[superseded/i.test(d.name ?? '')));
+  return old ? null : id;
+}
+
+/** The production file-name standard (owner 2026-12-02): ``<Part>_<Motor>_<kind>_<rev>.<ext>``, e.g. ``Rotor_holder1_CILN28_200_65_drawing_revC.pdf``.  ``Part`` is
+ *  the BOM name (EN) with its spaces turned into underscores, ``Motor`` the short motor name likewise, ``kind`` one of the closed list below (with the extensions
+ *  it may have), ``rev`` ``revA`` ... and absent on a bought part.  No date in the name. */
+export const FILE_KINDS: Readonly<Record<string, readonly string[]>> = { '3d': ['step', 'stp'], drawing: ['pdf'], flat: ['dxf'], nesting: ['dxf', 'png'] };
+const KIND_TAIL = /_(3d|drawing|flat|nesting)(?:_(rev[A-Za-z0-9]+))?$/;
+
+export interface ParsedFileName { name: string; ext: string; base: string; kind: string | null; rev: string | null; head: string }
+
+/** A file name split at its kind: ``head`` = everything before ``_<kind>[_<rev>]`` (part and motor), ``kind`` null when the name carries none. */
+export function parseFileName(name: string): ParsedFileName {
+  const file = (name || '').replace(/^.*[\\/]/, '');
+  const dot = file.lastIndexOf('.');
+  const ext = dot > 0 ? file.slice(dot + 1).toLowerCase() : '';
+  const base = dot > 0 ? file.slice(0, dot) : file;
+  const m = KIND_TAIL.exec(base);
+  return { name: file, ext, base, kind: m ? m[1] : null, rev: m ? m[2] ?? null : null, head: m ? base.slice(0, m.index) : base };
+}
+
+export type NameIssueCode = 'part' | 'kind' | 'motor' | 'pair';
+export interface NameIssue { code: NameIssueCode; files: string[] }
+
+/** The files of one part the factory can see and the standard applies to: its own PDF drawings and STEP plus the documents tagged with it; internal, step
+ *  pictures and superseded files are not checked, and a STEP whose name nobody knows is not either. */
+function visibleFileNames(
+  part: { id: string; drawing_files?: readonly { file_id: string; name?: string; kind?: string }[]; optional_step?: { file_id?: string; name?: string } | null },
+  documents: readonly { file_id: string; name?: string; status?: string; part_id?: string | null; step_id?: string | null; internal?: boolean }[],
+): string[] {
+  const live = (n?: string, status?: string) => status !== 'superseded' && !/^\[superseded/i.test(n ?? '');
+  const names = new Map<string, string>();
+  const hidden = new Set(documents.filter((d) => d.internal).map((d) => d.file_id));
+  for (const d of currentPdfDrawings(part.drawing_files ?? [], documents)) if (d.name && !hidden.has(d.file_id)) names.set(d.file_id, d.name);
+  for (const d of documents) {
+    if (d.part_id === part.id && !d.step_id && !d.internal && d.name && live(d.name, d.status)) names.set(d.file_id, d.name);
+  }
+  const own = part.optional_step;
+  if (own?.file_id && !hidden.has(own.file_id) && currentPartStepId(part, documents)) {
+    const n = own.name || documents.find((d) => d.file_id === own.file_id)?.name;
+    if (n) names.set(own.file_id, n);
+  }
+  return [...new Set(names.values())];
+}
+
+/** Does this part's set of files keep the standard?  A warning only, nothing is renamed.  (a) the name starts with the BOM name of the part (spaces as
+ *  underscores, letter for letter); (b) the kind in the name fits the extension; (c) the motor part is the same in every file of the part, and the PDF and the STEP
+ *  agree on part + motor + revision (the kind left out of the comparison).  The motor name is never derived from the die: the middle part only has to agree. */
+export function fileNameIssues(
+  part: { id: string; name?: { en?: string }; drawing_files?: readonly { file_id: string; name?: string; kind?: string }[]; optional_step?: { file_id?: string; name?: string } | null },
+  documents: readonly { file_id: string; name?: string; status?: string; part_id?: string | null; step_id?: string | null; internal?: boolean }[] = [],
+): NameIssue[] {
+  const files = visibleFileNames(part, documents).map(parseFileName);
+  if (files.length === 0) return [];
+  const token = (part.name?.en ?? '').trim().replace(/\s+/g, '_');
+  const issues: NameIssue[] = [];
+  const add = (code: NameIssueCode, list: ParsedFileName[]) => { if (list.length) issues.push({ code, files: list.map((f) => f.name) }); };
+  const starts = (f: ParsedFileName) => f.head === token || f.head.startsWith(token + '_');
+  if (token) add('part', files.filter((f) => !starts(f)));
+  add('kind', files.filter((f) => f.kind === null || !FILE_KINDS[f.kind].includes(f.ext)));
+  const motorOf = (f: ParsedFileName) => (token && f.kind !== null && starts(f) ? f.head.slice(token.length).replace(/^_/, '') : null);
+  const motors = new Set(files.map(motorOf).filter((m): m is string => m !== null));
+  if (motors.size > 1) add('motor', files.filter((f) => motorOf(f) !== null));
+  const key = (f: ParsedFileName) => `${f.head}|${f.rev ?? ''}`;
+  const pdf = files.filter((f) => f.ext === 'pdf'), step = files.filter((f) => f.ext === 'step' || f.ext === 'stp');
+  if (pdf.length && step.length) {
+    const pk = new Set(pdf.map(key)), sk = new Set(step.map(key));
+    add('pair', [...pdf.filter((f) => !sk.has(key(f))), ...step.filter((f) => !pk.has(key(f)))]);
+  }
+  return issues;
+}
+
+/** Owner 2026-12-02: one drawing, one 3D model per part.  The current PDF drawings (the part's own plus the documents tagged with it as drawings: a document filed
+ *  under another topic is "another document") and the current STEP files, when there is more than one of a kind.  Nothing is hidden by order or by kind; this
+ *  only feeds a warning.  ``null`` = at most one of each. */
+export function extraCurrentFiles(
+  part: { id: string; drawing_files?: readonly { file_id: string; name?: string; kind?: string; stale?: boolean }[]; optional_step?: { file_id?: string; name?: string; stale?: boolean } | null },
+  documents: readonly { file_id: string; name?: string; status?: string; part_id?: string | null; step_id?: string | null; internal?: boolean; topic?: string | null }[] = [],
+): { drawings: string[]; models: string[] } | null {
+  const drawings = new Map<string, string>();
+  const models = new Map<string, string>();
+  const live = (d: { name?: string; status?: string }) => d.status !== 'superseded' && !/^\[superseded/i.test(d.name ?? '');
+  for (const d of currentPdfDrawings(part.drawing_files ?? [], documents)) drawings.set(d.file_id, d.name ?? d.file_id);
+  for (const d of documents) {
+    if (d.part_id !== part.id || d.step_id || d.internal || !live(d) || (d.topic && d.topic !== 'drawings')) continue;
+    const e = extOf(d.name ?? '');
+    if (e === 'pdf') drawings.set(d.file_id, d.name ?? d.file_id);
+    else if (e === 'step' || e === 'stp') models.set(d.file_id, d.name ?? d.file_id);
+  }
+  const own = part.optional_step;
+  if (own?.file_id && currentPartStepId(part, documents)) models.set(own.file_id, own.name || documents.find((d) => d.file_id === own.file_id)?.name || own.file_id);
+  return drawings.size > 1 || models.size > 1
+    ? { drawings: drawings.size > 1 ? [...drawings.values()] : [], models: models.size > 1 ? [...models.values()] : [] } : null;
+}
+
+/** Owner 2026-12-02: «Старые производства не меняем, только новый с новыми файлами».  The name checks speak only in a production where the standard is already in
+ *  use: at least one file the factory can see (a current, non-internal document, a part's current drawing or STEP with a known name) ends in ``_3d`` / ``_drawing`` /
+ *  ``_flat`` / ``_nesting`` (+ revision).  No such file: the production keeps its old names and the cards stay silent. */
+export function standardApplied(
+  parts: readonly { drawing_files?: readonly { name?: string; stale?: boolean }[]; optional_step?: { name?: string; stale?: boolean } | null }[],
+  documents: readonly { name?: string; status?: string; internal?: boolean; archived?: boolean; step_id?: string | null }[] = [],
+): boolean {
+  const named = (n?: string) => !!n && parseFileName(n).kind !== null;
+  if (documents.some((d) => !d.internal && !d.archived && !d.step_id && d.status !== 'superseded' && !/^\[superseded/i.test(d.name ?? '') && named(d.name))) return true;
+  return parts.some((p) => (p.drawing_files ?? []).some((f) => !f.stale && named(f.name)) || (!!p.optional_step && !p.optional_step.stale && named(p.optional_step.name)));
+}
+
+/** What the part card warns about: the name checks and the "more than one current drawing / model" check - both only where the standard is applied. */
+export function partFileWarnings(
+  part: Parameters<typeof fileNameIssues>[0] & Parameters<typeof extraCurrentFiles>[0],
+  allParts: Parameters<typeof standardApplied>[0],
+  documents: Parameters<typeof fileNameIssues>[1] & Parameters<typeof extraCurrentFiles>[1] = [],
+): { issues: NameIssue[]; extra: ReturnType<typeof extraCurrentFiles> } {
+  if (!standardApplied([...allParts, part], documents)) return { issues: [], extra: null };
+  return { issues: fileNameIssues(part, documents), extra: extraCurrentFiles(part, documents) };
+}
+
+/** The file name of the file a part's view draws (owner 2026-12-02: the title of the 3-D and drawing windows is the name of the STEP / PDF, not only the part's).
+ *  The part as the server resolved it (``resolve_part_files``: its own link, else its current document) carries the name; a link with no name takes it from the
+ *  document row of the same file; ``fallback`` (the part's name) when nobody knows it. */
+export function viewFileTitle(
+  fileId: string,
+  part: { drawing_files?: readonly { file_id: string; name?: string }[]; optional_step?: { file_id?: string; name?: string } | null },
+  documents: readonly { file_id: string; name?: string }[] = [],
+  fallback = '',
+): string {
+  const own = part.optional_step?.file_id === fileId ? part.optional_step?.name : (part.drawing_files ?? []).find((f) => f.file_id === fileId)?.name;
+  return own || documents.find((d) => d.file_id === fileId)?.name || fallback;
+}
+
 /** One line per recipient of a published alert: who, role and what happened to the mail. */
 export function alertSummary(alert: { recipients: ReadonlyArray<{ mail: string }> } | undefined): { total: number; sent: number; failed: number; notConfigured: number } {
   const rec = alert?.recipients ?? [];
@@ -844,4 +1059,261 @@ export function unackedFiles(revs: readonly Revision[], email: string): Record<s
     }
   }
   return out;
+}
+
+
+// -- certification documents (owner 2026-11-19) -------------------------------------------------------------------------
+
+export const CERT_STATUSES: readonly CertStatus[] = ['draft', 'signed', 'evidence_received'];
+
+/** A document filed in the Certification tab (`section: "certification"`); a row without `section` is a normal document. */
+export const isCertificationDoc = (d: Pick<DocumentRec, 'section'>): boolean => d.section === 'certification';
+
+/** The Documents tab lists everything except the certification documents (no duplicates). */
+export const plainDocuments = (docs: readonly DocumentRec[]): DocumentRec[] => docs.filter((d) => !isCertificationDoc(d));
+
+/** Certification documents grouped by their free-text label, groups in first-seen order alphabetically, the unlabelled group last;
+ *  inside a group the newest upload first. */
+export function certificationGroups(docs: readonly DocumentRec[]): { group: string; docs: DocumentRec[] }[] {
+  const map = new Map<string, DocumentRec[]>();
+  for (const d of docs) {
+    if (!isCertificationDoc(d) || d.status === 'superseded') continue;
+    const key = (d.group || '').trim();
+    map.set(key, [...(map.get(key) ?? []), d]);
+  }
+  return [...map.entries()]
+    .sort(([a], [b]) => (a === '' ? 1 : b === '' ? -1 : a.localeCompare(b)))
+    .map(([group, list]) => ({ group, docs: list.sort((x, y) => y.uploaded_at.localeCompare(x.uploaded_at)) }));
+}
+
+// ── Discussion as a group chat (owner 2026-12-03) ────────────────────────────
+
+type ChatMessage = { id: string; author_email: string; created_at: string; text: { en?: string; zh?: string; src_lang?: string }; system?: boolean; reply_to?: string; attachments?: readonly { file_id: string; name: string }[] };
+
+/** The application's own notice (a published revision), not a person's message: flagged `system`, or - an older notice - its text. */
+export function isSystemMessage(m: Pick<ChatMessage, 'system' | 'text'>): boolean {
+  return m.system === true || /^Revision \S+ was published/i.test(m.text?.en ?? '');
+}
+
+export const isImageName = (name: string): boolean => /\.(png|jpe?g|gif|webp)$/i.test(name);
+
+/** The name to show above a bubble (owner 2026-12-03): the name of the ACCOUNT (what the person typed at registration, or Google's profile name; the server
+ *  answers it in `names`), else the address - the whole address for a reader who sees addresses anyway (`showAddress`), otherwise the part before the @ split into capitalised words.  The role is the member's role in the production. */
+export function chatAuthor(
+  email: string,
+  members: readonly { email: string; role: string }[] = [],
+  names: Readonly<Record<string, { name?: string }>> = {},
+  showAddress = false,
+): { name: string; role: string | null; named: boolean } {
+  const low = email.toLowerCase();
+  const set = (names[low]?.name ?? '').trim();
+  const fallback = (email.split('@')[0] ?? '').split(/[._-]+/).filter(Boolean).map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(' ') || email;
+  return { name: set || (showAddress ? email : fallback), role: members.find((m) => m.email.toLowerCase() === low)?.role ?? null, named: !!set };
+}
+
+/** The local calendar day of a timestamp (the reader's time zone), `YYYY-MM-DD`. */
+export function localDayKey(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso.slice(0, 10);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+export type ChatRow<M> = { kind: 'day'; key: string; at: string } | { kind: 'message'; message: M };
+
+/** The messages oldest first with a day row before the first message of every local day. */
+export function chatRows<M extends { id: string; created_at: string }>(messages: readonly M[]): ChatRow<M>[] {
+  const sorted = [...messages].sort((a, b) => a.created_at.localeCompare(b.created_at));
+  const out: ChatRow<M>[] = [];
+  let day = '';
+  for (const m of sorted) {
+    const k = localDayKey(m.created_at);
+    if (k !== day) { day = k; out.push({ kind: 'day', key: k, at: m.created_at }); }
+    out.push({ kind: 'message', message: m });
+  }
+  return out;
+}
+
+/** The first lines of the message a reply answers, in the reader's language (the original when that language is empty). */
+export function replyQuote(m: Pick<ChatMessage, 'text'> | undefined, lang: 'en' | 'zh', maxLines = 2, maxChars = 140): string {
+  if (!m) return '';
+  const raw = (m.text?.[lang] || m.text?.en || m.text?.zh || '').trim();
+  const lines = raw.split(/\r?\n/).filter((l) => l.trim()).slice(0, maxLines).join('\n');
+  return lines.length > maxChars ? `${lines.slice(0, maxChars - 1).trimEnd()}…` : lines;
+}
+
+/** Enter sends, Shift+Enter breaks the line; never while an input method (Chinese, Japanese) is composing. */
+export function enterSends(e: { key: string; shiftKey?: boolean; isComposing?: boolean; ctrlKey?: boolean; altKey?: boolean; metaKey?: boolean }): boolean {
+  return e.key === 'Enter' && !e.shiftKey && !e.isComposing && !e.ctrlKey && !e.altKey && !e.metaKey;
+}
+
+/** The ids of the messages of all threads, to tell whether a poll brought something new. */
+export function messageSignature(threads: readonly { id: string; messages: readonly { id: string; text?: unknown }[] }[]): string {
+  return threads.map((t) => `${t.id}:${t.messages.length}:${t.messages[t.messages.length - 1]?.id ?? ''}:${JSON.stringify(t.messages[t.messages.length - 1]?.text ?? '').length}`).join('|');
+}
+
+// ── Remarks: states and answers nested under their remark (owner 2026-12-03) ─
+
+/** The states, in ONE list (owner 2026-12-03: "accepted" dropped; removing another is a one-line change here and in the server's `remarks.STATES`).  The quick
+ *  buttons and the colours follow it; a stored value outside it reads as open. */
+export const REMARK_STATES = ['open', 'fixed', 'rejected', 'answered'] as const;
+export type RemarkState = typeof REMARK_STATES[number];
+
+type RemarkMessage = { id: string; created_at: string; reply_to?: string; system?: boolean; state?: string; text?: { en?: string } };
+
+export const remarkState = (m: { state?: string }): RemarkState => ((REMARK_STATES as readonly string[]).includes(m.state ?? '') ? m.state as RemarkState : 'open');
+
+/** fixed, rejected and answered remarks are finished: shown folded to one line until clicked. */
+export const isClosedState = (s: RemarkState): boolean => s === 'fixed' || s === 'rejected' || s === 'answered';
+
+export type ChatGroup<M> = { kind: 'remark'; remark: M; replies: M[] } | { kind: 'notice'; message: M };
+
+/** The thread as remarks with their answers under them, oldest first.  A top-level person's message is a remark; every message that answers it (directly or an answer
+ *  to an answer) and the system lines of its state changes go under it in time order; a top-level application notice stays alone; an answer whose original is
+ *  missing is a remark of its own. */
+export function groupRemarks<M extends RemarkMessage>(messages: readonly M[]): ChatGroup<M>[] {
+  const sorted = [...messages].sort((a, b) => a.created_at.localeCompare(b.created_at));
+  const byId = new Map(sorted.map((m) => [m.id, m]));
+  const rootOf = (m: M): M => { let cur = m; const seen = new Set<string>(); while (cur.reply_to && byId.has(cur.reply_to) && !seen.has(cur.id)) { seen.add(cur.id); cur = byId.get(cur.reply_to) as M; } return cur; };
+  const groups = new Map<string, { kind: 'remark'; remark: M; replies: M[] }>();
+  const out: ChatGroup<M>[] = [];
+  for (const m of sorted) {
+    const root = rootOf(m);
+    if (root === m) {
+      if (isSystemMessage({ system: m.system, text: { en: m.text?.en } })) { out.push({ kind: 'notice', message: m }); continue; }
+      const g = { kind: 'remark' as const, remark: m, replies: [] as M[] };
+      groups.set(m.id, g); out.push(g);
+    } else if (isSystemMessage({ system: root.system, text: { en: root.text?.en } })) out.push({ kind: 'notice', message: m });
+    else groups.get(root.id)?.replies.push(m);
+  }
+  return out;
+}
+
+/** Open remarks and all remarks of a thread (the counter "open N of M"). */
+export function remarkCounts(messages: readonly RemarkMessage[]): { open: number; total: number } {
+  const g = groupRemarks(messages).filter((x): x is { kind: 'remark'; remark: RemarkMessage; replies: RemarkMessage[] } => x.kind === 'remark');
+  return { open: g.filter((x) => remarkState(x.remark) === 'open').length, total: g.length };
+}
+
+/** What the list shows of a group: hidden by the "only open" filter, folded to one line (finished, not opened by a click, nothing new in it), or complete. */
+export function groupView(g: ChatGroup<RemarkMessage>, opts: { onlyOpen: boolean; expanded: ReadonlySet<string>; unread: ReadonlySet<string> }): 'hidden' | 'folded' | 'full' {
+  if (g.kind === 'notice') return opts.onlyOpen ? 'hidden' : 'full';
+  const st = remarkState(g.remark);
+  if (opts.onlyOpen && isClosedState(st)) return 'hidden';
+  if (!isClosedState(st) || opts.expanded.has(g.remark.id)) return 'full';
+  return [g.remark, ...g.replies].some((m) => opts.unread.has(m.id)) ? 'full' : 'folded';
+}
+
+/** The states the caller may choose for a remark: editors any; the author of the remark only "open" (reopen), and only when it is not open now. */
+export function allowedStates(opts: { editor: boolean; author: boolean; current: RemarkState }): RemarkState[] {
+  if (opts.editor) return REMARK_STATES.filter((s) => s !== opts.current);
+  return opts.author && opts.current !== 'open' ? ['open'] : [];
+}
+
+// ── Message numbers: #7, #7.2, links and mentions (owner 2026-12-03) ─────────
+
+type NumberedMessage = { id: string; created_at: string; number?: number; reply_to?: string; system?: boolean; text?: { en?: string } };
+
+/** The label of every message of one thread: a remark "7", its answers "7.1", "7.2" in order, a state line the label of its remark; an unnumbered remark and a
+ *  notice have none. */
+export function itemLabels(messages: readonly NumberedMessage[]): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const g of groupRemarks(messages as NumberedMessage[])) {
+    if (g.kind !== 'remark' || typeof g.remark.number !== 'number') continue;
+    out.set(g.remark.id, String(g.remark.number));
+    let i = 0;
+    for (const r of g.replies) out.set(r.id, isSystemMessage({ system: r.system, text: { en: r.text?.en } }) ? String(g.remark.number) : `${g.remark.number}.${++i}`);
+  }
+  return out;
+}
+
+/** "7" -> {7}, "7.2" -> {7, 2}; anything else (a thread id of an older link) -> null. */
+export function parseItem(raw: string | null | undefined): { number: number; reply?: number } | null {
+  const m = /^(\d{1,6})(?:\.(\d{1,4}))?$/.exec(String(raw ?? ''));
+  return m ? { number: Number(m[1]), ...(m[2] ? { reply: Number(m[2]) } : {}) } : null;
+}
+
+/** Where a label lives among the threads: the thread (its part id or ''), the message and its remark.  null when the reader's threads do not hold it. */
+export function findItem(threads: readonly { id: string; part_id: string | null; messages: readonly NumberedMessage[] }[], raw: string | null | undefined):
+  { threadKey: string; messageId: string; rootId: string } | null {
+  if (!parseItem(raw)) return null;
+  for (const th of threads) {
+    const labels = itemLabels(th.messages);
+    for (const m of th.messages) {
+      if (labels.get(m.id) !== raw || (m.system)) continue;
+      let root: NumberedMessage = m; const byId = new Map(th.messages.map((x) => [x.id, x]));
+      while (root.reply_to && byId.has(root.reply_to)) root = byId.get(root.reply_to) as NumberedMessage;
+      return { threadKey: th.part_id ?? '', messageId: m.id, rootId: root.id };
+    }
+  }
+  return null;
+}
+
+export type TextPiece = { text: string; ref?: string };
+
+/** The text split at "#7" / "#7.2" mentions that name an existing item (`known` = the labels the reader can see); the rest stays plain.  A "#" glued to a
+ *  word ("C#7", "&#7;") is not a mention. */
+export function linkifyRefs(text: string, known: ReadonlySet<string>): TextPiece[] {
+  const out: TextPiece[] = [];
+  let last = 0;
+  const re = /#(\d{1,6}(?:\.\d{1,4})?)(?![\w.]*\w)/g;
+  for (let m = re.exec(text); m; m = re.exec(text)) {
+    const before = m.index > 0 ? text[m.index - 1] : ' ';
+    if (/[\w&#]/.test(before) || !known.has(m[1])) continue;
+    if (m.index > last) out.push({ text: text.slice(last, m.index) });
+    out.push({ text: m[0], ref: m[1] });
+    last = m.index + m[0].length;
+  }
+  if (last < text.length) out.push({ text: text.slice(last) });
+  return out.length ? out : [{ text }];
+}
+
+/** The part categories of the BOM in the order the server lists them (``categories.CATEGORIES``); a part with no stored category, or one that left the list, is `other`. */
+export const BOM_GROUP_ORDER = ['cnc', 'lamination', 'magnet', 'coil', 'copper_plate', 'fr4_insulation', 'fastener', 'other'] as const;
+
+/** BOM rows grouped by the stored category of their part: groups in `BOM_GROUP_ORDER`, empty groups left out, the order inside a group as in the list.
+ *  `index` is the row's place in the whole list, so the numbering on screen does not restart in each group. */
+export function groupBomRows<R extends { part_id: string }>(rows: R[], categoryOfPart: (partId: string) => string | null | undefined): Array<{ id: string; items: Array<{ row: R; index: number }> }> {
+  const known = new Set<string>(BOM_GROUP_ORDER);
+  const by = new Map<string, Array<{ row: R; index: number }>>();
+  rows.forEach((row, index) => {
+    const c = categoryOfPart(row.part_id) ?? '';
+    const id = known.has(c) ? c : 'other';
+    if (!by.has(id)) by.set(id, []);
+    by.get(id)!.push({ row, index });
+  });
+  return BOM_GROUP_ORDER.filter((id) => by.has(id)).map((id) => ({ id, items: by.get(id)! }));
+}
+
+/** How a part's file link is labelled next to the drawing (owner 2026-12-04: one current file per kind): the key of ``parts.fileKind.*`` from the file's name kind
+ *  and extension - ``nesting`` / ``flat`` / ``dxf`` for a cutting file, ``preview`` for a picture, ``drawing`` for a PDF, ``model`` for a STEP. */
+export function fileKindLabelKey(name: string): 'drawing' | 'model' | 'nesting' | 'flat' | 'dxf' | 'preview' | 'other' {
+  const { ext, kind } = parseFileName(name);
+  if (ext === 'pdf') return 'drawing';
+  if (ext === 'step' || ext === 'stp') return 'model';
+  if (ext === 'dxf') return kind === 'nesting' || kind === 'flat' ? kind : 'dxf';
+  if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'].includes(ext)) return 'preview';
+  return 'other';
+}
+
+/** The change list of a model version against the previous one (``<motor>_changes.json``, written by production/install_model.py). */
+export interface ModelChanges {
+  from: string; to: string; changed: string[]; added: string[];
+  changed_names: { name: string; count: number }[]; added_names: { name: string; count: number }[]; removed_names: { name: string; count: number }[];
+  counts: { changed: number; added: number; removed: number; unchanged: number };
+}
+
+/** "FR4 disc ×4, Coil" - the names of a change list, a repeated solid counted once. */
+export function changeNames(groups: readonly { name: string; count: number }[] | undefined): string {
+  return (groups ?? []).map((g) => (g.count > 1 ? `${g.name} ×${g.count}` : g.name)).join(', ');
+}
+
+/** The nodes of the model to light up for a change list: the changed and the added solids (the removed ones are not in the new model). */
+export function changedNodes(c: Pick<ModelChanges, 'changed' | 'added'> | null | undefined): string[] {
+  return c ? [...c.changed, ...c.added] : [];
+}
+
+/** Where to scroll a container so that an element's top lands just under the sticky bar (owner 2026-12-05: the part card opened far below the BOM table and the click
+ *  looked like nothing happened).  Positions are viewport coordinates (``getBoundingClientRect().top``); the result is the container's new ``scrollTop``, never negative. */
+export function scrollTargetTop(elTop: number, containerTop: number, containerScrollTop: number, offset = 56): number {
+  return Math.max(0, Math.round(elTop - containerTop + containerScrollTop - offset));
 }

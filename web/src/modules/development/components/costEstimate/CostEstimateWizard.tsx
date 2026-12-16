@@ -5,17 +5,18 @@
  *  both edit the same estimate; every line has a duration in weeks and the iteration / project durations are shown. */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Alert, Box, Button, ButtonBase, ButtonGroup, Chip, CircularProgress, Collapse, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Select,
+  Alert, Box, Button, ButtonBase, ButtonGroup, Chip, CircularProgress, Collapse, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, MenuItem, Select,
   Stack, Switch, Table, TableBody, TableCell, TableHead, TableRow, TextField, Tooltip, Typography, useMediaQuery,
 } from '@mui/material';
 import CostEstimateTable from './CostEstimateTable';
 import CostShipping from './CostShipping';
+import CostNextUnit from './CostNextUnit';
 import CheckIcon from '@mui/icons-material/Check';
 import HelpTip from '../../../../components/common/HelpTip';
 import { BigNumber, StepCard, TOUCH } from '../specWizard/ui';
 import { developmentApi, DevelopmentApiError } from '../../api';
 import {
-  applyAuto, autoDhlIterations, autoKey, setDhlAuto,
+  applyAuto, autoDhlIterations, autoKey, blankLine, setDhlAuto,
   buildCostSteps, defaultDisplayCurrency, displayCurrencyOf, editLine, fieldLabel, formatMoney, fxLine, iterationSubtotal, langOf, LINE_IDS, lineNeeded, lineTotal, originChip, reconcile,
   reviewRows, setDisplayCurrency, setIterationField, setManualRate, setSetting, snapshotTotalText, sourceCounts, stepIndexOfMissing,
   stepState, todayIso, totalsView, txt,
@@ -91,6 +92,8 @@ export default function CostEstimateWizard({ projectId, language, t, who, onShar
   const [snapNote, setSnapNote] = useState('');
   const [snapshots, setSnapshots] = useState<CostSnapshot[]>([]);
   const [shareOpen, setShareOpen] = useState(false);
+  const [ackShip, setAckShip] = useState(false);       // the admin's explicit word that shipping rests on the estimated rate table
+  const [needAck, setNeedAck] = useState(false);
   const edits = useRef(0);
   const timer = useRef<number | null>(null);
   const latest = useRef<CostEstimate | null>(null);
@@ -255,10 +258,14 @@ export default function CostEstimateWizard({ projectId, language, t, who, onShar
     try {
       // the revision the server holds now: the save above sets `synced` at once (the render that updates `latest` may not have run)
       const revision = Math.max(synced.current?.revision ?? 0, (latest.current ?? estimate).revision);
-      const r = await developmentApi.shareCostEstimate(projectId, revision);
-      setAnswer((a) => (a ? { ...a, shared: r.shared } : a)); setShareOpen(false); onShared?.(!!r.shared);
+      const r = await developmentApi.shareCostEstimate(projectId, revision, ackShip);
+      setAnswer((a) => (a ? { ...a, shared: r.shared } : a)); setShareOpen(false); setNeedAck(false); setAckShip(false); onShared?.(!!r.shared);
       setSnapshots(await developmentApi.costEstimateSnapshots(projectId));
-    } catch (e) { setError(e instanceof Error ? e.message : String(e)); setShareOpen(false); }
+    } catch (e) {
+      const code = (e as { body?: { detail?: { code?: string } } } | null)?.body?.detail?.code;
+      if (code === 'shipping_estimate_unacknowledged') { setNeedAck(true); return; }      // keep the dialog open: the admin confirms the estimate
+      setError(e instanceof Error ? e.message : String(e)); setShareOpen(false);
+    }
     finally { setBusy(false); }
   };
   const unshare = async () => {
@@ -341,6 +348,7 @@ export default function CostEstimateWizard({ projectId, language, t, who, onShar
       </Box>
     </Stack>
     <CostShipping estimate={estimate} schema={schema} lang={lang} t={t} today={today} onChange={change} />
+    <CostNextUnit estimate={estimate} computed={computed} t={t} today={today} who={who} onChange={change} weeksMax={schema.durations?.override_max ?? WEEKS_OVERRIDE_MAX} />
     <Stack spacing={0.6} data-testid="payment-terms" sx={{ borderTop: '1px solid var(--line-soft)', pt: 1.5 }}>
       <Stack direction="row" spacing={0.5} alignItems="center"><Typography sx={{ fontSize: 14, fontWeight: 600, color: 'var(--text-0)' }}>{t('costEstimate.paymentTerms')}</Typography><HelpTip title={t('costEstimate.paymentTermsTip')} /></Stack>
       <TextField size="small" value={String(estimate.settings.payment_terms ?? '')} onChange={(e) => change(setSetting(estimate, schema, 'payment_terms', e.target.value.slice(0, 300)))}
@@ -360,7 +368,12 @@ export default function CostEstimateWizard({ projectId, language, t, who, onShar
       </Box>
       <Box>{LINE_IDS.map((id) => { const def = schema.lines.find((l) => l.id === id)!; return <LineRow key={id} def={def} line={it.lines[id]} it={it} total={lineTotal(computed, index, id)} lang={lang} t={t}
         onEdit={(patch) => change(editLine(estimate, { iteration: index, line: id }, patch, who, today))}
-        onWeeks={(n) => change(setLineWeeks(estimate, { iteration: index, line: id }, n))} />; })}</Box>
+        onWeeks={(n) => change(setLineWeeks(estimate, { iteration: index, line: id }, n))} />; })}
+        {/* the optional development line: same row, an empty line when the iteration has none yet */}
+        {(() => { const def = schema.lines.find((l) => l.id === 'development'); if (!def) return null;
+          return <LineRow def={def} line={it.lines.development ?? blankLine(estimate.settings.currency)} it={it} total={lineTotal(computed, index, 'development')} lang={lang} t={t}
+            onEdit={(patch) => change(editLine(estimate, { iteration: index, line: 'development' }, patch, who, today))}
+            onWeeks={(n) => change(setLineWeeks(estimate, { iteration: index, line: 'development' }, n))} />; })()}</Box>
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} alignItems={{ sm: 'flex-end' }} data-testid="iteration-duration" sx={{ borderTop: '1px solid var(--line-soft)', pt: 1.25 }}>
         <Stack spacing={0.4} sx={{ flex: 1 }}>
           <Stack direction="row" spacing={0.5} alignItems="center"><Typography sx={{ fontSize: 14, fontWeight: 600, color: 'var(--text-0)' }}>{t('costEstimate.iterationDuration')}</Typography><HelpTip title={txt(schema.durations?.help, lang)} /></Stack>
@@ -378,6 +391,7 @@ export default function CostEstimateWizard({ projectId, language, t, who, onShar
   const lineLabel = (id: LineId) => txt(schema.lines.find((l) => l.id === id)?.label, lang);
   const missingWord = t('costEstimate.status.missing');
   const reviewWeeks = (index: number) => { const it = estimate.iterations.find((x) => x.index === index); return it ? t('costEstimate.weeksN', { n: weeksText(iterationWeeks(it).total) }) : '—'; };
+  const hasDev = reviewRows(computed, missingWord).some((r) => r.development !== undefined);
   const reviewStep = <Stack spacing={2}>
     {estimate.migration && <Alert severity="info" sx={{ py: 0.5 }}>
       <Typography sx={{ fontSize: 13 }}>{t('costEstimate.migrated')}</Typography>
@@ -386,20 +400,21 @@ export default function CostEstimateWizard({ projectId, language, t, who, onShar
     <StepCard title={t('costEstimate.byIteration')} tip={t('costEstimate.totalTip')} action={<Tooltip title={t('costEstimate.displayCurrencyTip')}><Stack direction="row" spacing={0.75} alignItems="center">
       <Typography component="span" sx={{ fontSize: 12.5, color: 'var(--text-2)', whiteSpace: 'nowrap' }}>{t('costEstimate.displayCurrency')}</Typography>
       <Select size="small" value={estimate.settings.display_currency || defaultDisplayCurrency(lang, schema)} onChange={(e) => changeNow(setDisplayCurrency(estimate, String(e.target.value) === defaultDisplayCurrency(lang, schema) ? null : String(e.target.value)))}
-        inputProps={{ 'aria-label': t('costEstimate.displayCurrency') }} sx={{ minWidth: 96, '& .MuiSelect-select': { py: 0.5 } }}>
+        inputProps={{ 'aria-label': t('costEstimate.displayCurrency') }} sx={{ minWidth: 96 }}>
         {schema.currencies.map((c) => <MenuItem key={c} value={c}>{c}</MenuItem>)}
       </Select>
     </Stack></Tooltip>}>
       <Box sx={{ overflowX: 'auto' }}><Table size="small">
-        <TableHead><TableRow><TableCell />{LINE_IDS.map((id) => <TableCell key={id}>{lineLabel(id)}</TableCell>)}<TableCell>{t('costEstimate.durationCol')}</TableCell><TableCell>{t('costEstimate.subtotal')}</TableCell></TableRow></TableHead>
+        <TableHead><TableRow><TableCell />{LINE_IDS.map((id) => <TableCell key={id}>{lineLabel(id)}</TableCell>)}{hasDev && <TableCell>{txt(schema.lines.find((l) => l.id === 'development')?.label, lang)}</TableCell>}<TableCell>{t('costEstimate.durationCol')}</TableCell><TableCell>{t('costEstimate.subtotal')}</TableCell></TableRow></TableHead>
         <TableBody>
           {reviewRows(computed, missingWord).map((r) => <TableRow key={r.key}>
             <TableCell sx={{ fontWeight: 600, whiteSpace: 'nowrap' }}>{t('costEstimate.iteration', { n: r.iteration })}</TableCell>
             {LINE_IDS.map((id) => <TableCell key={id} sx={{ color: r[id] === missingWord ? 'var(--text-3)' : undefined }}>{r[id]}</TableCell>)}
+            {hasDev && <TableCell>{r.development ?? '—'}</TableCell>}
             <TableCell sx={{ whiteSpace: 'nowrap' }}>{reviewWeeks(r.iteration)}</TableCell>
             <TableCell sx={{ fontWeight: 600 }}>{r.original ? <Tooltip title={t('costEstimate.originalsTip', { list: r.original })}><span>{r.subtotal}</span></Tooltip> : r.subtotal}</TableCell>
           </TableRow>)}
-          <TableRow><TableCell sx={{ fontWeight: 600 }}>{t('costEstimate.subtotal')}</TableCell><TableCell colSpan={4} /><TableCell sx={{ whiteSpace: 'nowrap' }}>{t('costEstimate.weeksN', { n: weeksText(projectWeeks(estimate)) })}</TableCell><TableCell sx={{ fontWeight: 600 }}>{tv.converted ? <Tooltip title={t('costEstimate.originalsTip', { list: formatMoney(computed.subtotal) })}><span>{tv.subtotal}</span></Tooltip> : tv.subtotal}</TableCell></TableRow>
+          <TableRow><TableCell sx={{ fontWeight: 600 }}>{t('costEstimate.subtotal')}</TableCell><TableCell colSpan={hasDev ? 5 : 4} /><TableCell sx={{ whiteSpace: 'nowrap' }}>{t('costEstimate.weeksN', { n: weeksText(projectWeeks(estimate)) })}</TableCell><TableCell sx={{ fontWeight: 600 }}>{tv.converted ? <Tooltip title={t('costEstimate.originalsTip', { list: formatMoney(computed.subtotal) })}><span>{tv.subtotal}</span></Tooltip> : tv.subtotal}</TableCell></TableRow>
           <TableRow><TableCell sx={{ fontWeight: 600 }}>{t('costEstimate.contingency', { pct: computed.contingency_pct })}</TableCell><TableCell colSpan={5} /><TableCell>{tv.converted ? <Tooltip title={t('costEstimate.originalsTip', { list: formatMoney(computed.contingency) })}><span>{tv.contingency}</span></Tooltip> : tv.contingency}</TableCell></TableRow>
           <TableRow><TableCell sx={{ fontWeight: 700 }}>{t('costEstimate.total')}</TableCell><TableCell colSpan={4} /><TableCell sx={{ fontWeight: 700, whiteSpace: 'nowrap' }} data-testid="review-weeks">{t('costEstimate.weeksN', { n: weeksText(projectWeeks(estimate)) })}</TableCell><TableCell sx={{ fontWeight: 700 }}>{tv.converted ? <Tooltip title={t('costEstimate.originalsTip', { list: tv.original })}><span data-testid="review-total">{tv.total}</span></Tooltip> : <span data-testid="review-total">{tv.total}</span>}</TableCell></TableRow>
         </TableBody>
@@ -452,8 +467,10 @@ export default function CostEstimateWizard({ projectId, language, t, who, onShar
     </Box>}
     <Dialog open={shareOpen} onClose={() => !busy && setShareOpen(false)} fullWidth maxWidth="sm">
       <DialogTitle>{t('costEstimate.share.share')}</DialogTitle>
-      <DialogContent><Typography sx={{ fontSize: 13.5, color: 'var(--text-1)' }}>{t('costEstimate.share.confirm', { rev: estimate.revision })}</Typography></DialogContent>
-      <DialogActions><Button disabled={busy} onClick={() => setShareOpen(false)}>{t('cancel')}</Button><Button variant="contained" color="success" disabled={busy || saving} onClick={() => void share()}>{shared ? t('costEstimate.share.again') : t('costEstimate.share.share')}</Button></DialogActions>
+      <DialogContent><Typography sx={{ fontSize: 13.5, color: 'var(--text-1)' }}>{t('costEstimate.share.confirm', { rev: estimate.revision })}</Typography>
+        {needAck && <FormControlLabel sx={{ mt: 1 }} control={<Switch checked={ackShip} onChange={(e) => setAckShip(e.target.checked)} />} label={<Typography sx={{ fontSize: 13, color: 'warning.main' }}>{t('costEstimate.share.ackShipping')}</Typography>} />}
+      </DialogContent>
+      <DialogActions><Button disabled={busy} onClick={() => setShareOpen(false)}>{t('cancel')}</Button><Button variant="contained" color="success" disabled={busy || saving || (needAck && !ackShip)} onClick={() => void share()}>{shared ? t('costEstimate.share.again') : t('costEstimate.share.share')}</Button></DialogActions>
     </Dialog>
     <Dialog open={snapOpen} onClose={() => !busy && setSnapOpen(false)} fullWidth maxWidth="sm">
       <DialogTitle>{t('costEstimate.snapshot')}</DialogTitle>

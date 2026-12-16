@@ -168,8 +168,11 @@ def _norm_member_role(role: str) -> str:
     return role if role in MEMBER_ROLES else "oem"
 
 
-PRODUCT_TYPES = ("motor", "electronics")
-ROOT_NAMES = {"motor": {"en": "Motor", "zh": "电机整机"}, "electronics": {"en": "Assembly", "zh": "整机"}}
+#: what a production makes: a motor, electronics (the 800 V controller, a meter in a box) or a mechanical ASSEMBLY (a test stand:
+#: frame, cells, purchased parts - owner 2026-12-14, the thrust stand); everything that is not a motor has no motor sub-assemblies
+PRODUCT_TYPES = ("motor", "electronics", "assembly")
+ROOT_NAMES = {"motor": {"en": "Motor", "zh": "电机整机"}, "electronics": {"en": "Assembly", "zh": "整机"},
+              "assembly": {"en": "Assembly", "zh": "整机"}}
 
 
 def product_type_of(production: Optional[dict]) -> str:
@@ -181,9 +184,7 @@ def normalize_production(raw: dict, die: str, config: str) -> dict:
     if not isinstance(raw, dict):
         raw = {}
     members = raw.get("members") or []
-    members = [{"email": str(m.get("email", "")).strip().lower(),
-                "role": _norm_member_role(str(m.get("role", "oem")))}
-               for m in members if isinstance(m, dict) and str(m.get("email", "")).strip()]
+    members = [_member_row(m) for m in members if isinstance(m, dict) and str(m.get("email", "")).strip()]
     members = _unique_members(members)
     return {
         "die": die,
@@ -193,12 +194,42 @@ def normalize_production(raw: dict, die: str, config: str) -> dict:
         "status": raw.get("status") if raw.get("status") in ("active", "paused", "archived") else "active",
         "current_revision": str(raw.get("current_revision") or "1.0"),
         "share_costs_with_oem": bool(raw.get("share_costs_with_oem", False)),
-        # what is produced (owner 2026-10-18: the 800 V controller is produced here too): a motor or electronics
+        "order_rights": raw.get("order_rights") if raw.get("order_rights") in ORDER_RIGHTS_MODES else "legacy",
+        # what is produced (owner 2026-10-18: the 800 V controller is produced here too): a motor, electronics or an assembly
         "product_type": raw.get("product_type") if raw.get("product_type") in PRODUCT_TYPES else "motor",
         "members": members,
         "created_at": str(raw.get("created_at") or _now()),
         "updated_at": str(raw.get("updated_at") or _now()),
     }
+
+
+#: Per-member rights of a production beyond the role (owner 2026-11-30).  ``orders_prices``: create / edit / place / pay / cancel / delete orders and everything about
+#: purchase prices (order prices, the BOM's cost columns, invoices) - never margin or selling price.  The factory's (OEM) member the owner NAMES holds it; the owner and
+#: the admins have it without being listed; the data model can also name an engineer (an exception), the screen does not offer it.
+RIGHT_ORDERS_PRICES = "orders_prices"
+MEMBER_RIGHTS = (RIGHT_ORDERS_PRICES,)
+#: ``legacy``: the engineer role still implies the right (nothing changed at deploy); ``explicit``: only the owner, the admins and the members holding it.
+ORDER_RIGHTS_MODES = ("legacy", "explicit")
+
+
+def clean_rights(raw: object, role: str) -> list:
+    """The rights of a member row: a list of known names, only for an owner / engineer / OEM member; anything else is dropped."""
+    if role not in ("owner", "engineer", "oem") or not isinstance(raw, (list, tuple)):
+        return []
+    return [r for r in MEMBER_RIGHTS if r in raw]
+
+
+def _member_row(m: dict) -> dict:
+    role = _norm_member_role(str(m.get("role", "oem")))
+    row = {"email": str(m.get("email", "")).strip().lower(), "role": role}
+    rights = clean_rights(m.get("rights"), role)
+    if rights:
+        row["rights"] = rights
+    from motor_ai_sim.production import scope                  # a factory member limited to part categories (scope.py); absent = everything
+    cats = scope.clean_categories(m.get("categories"), role)
+    if cats is not None:                                       # present = scoped, even when nothing is left (no parts, fail closed)
+        row["categories"] = cats
+    return row
 
 
 def _unique_members(members: list) -> list:
@@ -211,13 +242,82 @@ def _unique_members(members: list) -> list:
     return out
 
 
+def member_rights(email: str, production: dict) -> list:
+    """The rights listed on this member's row ([] for a non-member)."""
+    for m in (production or {}).get("members") or []:
+        if isinstance(m, dict) and str(m.get("email", "")).strip().lower() == (email or "").strip().lower():
+            return clean_rights(m.get("rights"), m.get("role"))
+    return []
+
+
+def order_rights_mode(production: dict) -> str:
+    mode = (production or {}).get("order_rights")
+    return mode if mode in ORDER_RIGHTS_MODES else "legacy"
+
+
 def normalize_members(raw: list) -> list:
     if not isinstance(raw, list):
         return []
-    members = [{"email": str(m.get("email", "")).strip().lower(),
-                "role": _norm_member_role(str(m.get("role", "oem")))}
-               for m in raw if isinstance(m, dict) and str(m.get("email", "")).strip()]
+    members = [_member_row(m) for m in raw if isinstance(m, dict) and str(m.get("email", "")).strip()]
     return _unique_members(members)
+
+
+_IMAGE_EXT = frozenset({"png", "jpg", "jpeg", "gif", "webp", "bmp"})
+_NAME_KIND = re.compile(r"_(3d|drawing|flat|nesting)(?:_(rev[A-Za-z0-9.]+))?(?:_(sheet\d+))?$")
+_KIND_EXT = {"3d": ("step", "stp"), "drawing": ("pdf",), "flat": ("dxf",), "nesting": ("dxf",)}
+
+
+def name_kind(name: Any) -> Optional[str]:
+    """The kind a file name carries in the production file-name standard ``<Part>_<Motor>_<kind>_<rev>[_sheetN].<ext>`` (``3d``, ``drawing``, ``flat``,
+    ``nesting``), or None.  (Web mirror: helpers.ts ``parseFileName``.)"""
+    m = _std(name)
+    return m.group(1) if m else None
+
+
+def _std(name: Any):
+    n = str(name or "").replace(chr(92), "/").rsplit("/", 1)[-1]
+    return _NAME_KIND.search(n.rsplit(".", 1)[0] if "." in n else n)
+
+
+def link_kind(name: Any, stored: Any = None) -> str:
+    """The kind of a part's file link, from the FILE (owner 2026-12-04): ``pdf``, ``dxf`` or ``png`` (any picture), by the extension of its name - never from what the
+    uploader picked.  A link without a name keeps its stored kind (``pdf`` or ``png``)."""
+    ext = file_ext(name)
+    if ext == "pdf" or ext == "dxf":
+        return ext
+    if ext:
+        return "png"
+    return str(stored) if str(stored) in ("pdf", "dxf") else "png"
+
+
+def file_slot(name: Any) -> Optional[str]:
+    """The place of a file among the files of one part, ONLY for a file whose name keeps the standard: the kind (``drawing`` / ``3d`` / ``flat`` / ``nesting``) with the
+    extension that kind may have, ``_preview`` added for the picture of a kind, and a ``_sheetN`` suffix making its own slot.  A part holds ONE current file per slot
+    (owner 2026-12-04).  A name outside the standard has NO slot (None): such a file is never replaced, hidden or dropped because of another one."""
+    m, ext = _std(name), file_ext(name)
+    if not m:
+        return None
+    kind, sheet = m.group(1), m.group(3)
+    if ext in _KIND_EXT[kind]:
+        slot = kind
+    elif ext in _IMAGE_EXT and kind in ("drawing", "flat", "nesting"):
+        slot = "%s_preview" % kind
+    else:
+        return None
+    return "%s_%s" % (slot, sheet) if sheet else slot
+
+
+def one_per_slot(files: Any) -> tuple:
+    """``(kept, dropped)`` of a part's file links: of every slot the LAST link stays (the newest one was added last), the others are dropped; a link with no slot
+    (a name outside the standard) always stays; the order of the kept links is the order they had."""
+    files = [f for f in files or [] if isinstance(f, dict)]
+    last: dict = {}
+    for i, f in enumerate(files):
+        slot = file_slot(f.get("name"))
+        if slot is not None:
+            last[slot] = i
+    keep = set(last.values())
+    return [f for i, f in enumerate(files) if file_slot(f.get("name")) is None or i in keep], [f for i, f in enumerate(files) if file_slot(f.get("name")) is not None and i not in keep]
 
 
 def normalize_part(raw: dict, part_id: Optional[str] = None) -> dict:
@@ -226,12 +326,14 @@ def normalize_part(raw: dict, part_id: Optional[str] = None) -> dict:
     drawing_files = raw.get("drawing_files") or []
     drawing_files = [{
         "file_id": str(df.get("file_id") or ""),
-        "kind": "pdf" if str(df.get("kind")) == "pdf" else "png",
+        "kind": link_kind(df.get("name"), df.get("kind")),
         "name": str(df.get("name") or ""),
     } for df in drawing_files if isinstance(df, dict) and df.get("file_id")]
     optional_step = raw.get("optional_step")
     if isinstance(optional_step, dict) and optional_step.get("file_id"):
         optional_step = {"file_id": str(optional_step["file_id"])}
+        if str(raw["optional_step"].get("name") or "").strip():                 # the STEP's own file name, for the drawing / STEP name check
+            optional_step["name"] = str(raw["optional_step"]["name"]).strip()
     else:
         optional_step = None
 
@@ -250,7 +352,7 @@ def normalize_part(raw: dict, part_id: Optional[str] = None) -> dict:
     if parent_id == pid:
         parent_id = None
 
-    return {
+    out = {
         "id": pid,
         "name": normalize_bilingual(raw.get("name")),
         "kind": str(raw.get("kind")) if str(raw.get("kind")) in PART_KINDS else "made",
@@ -265,6 +367,33 @@ def normalize_part(raw: dict, part_id: Optional[str] = None) -> dict:
         "revision": str(raw.get("revision") or "1.0"),
         "parent_id": parent_id,
     }
+    from motor_ai_sim.production import categories
+    category = categories.normalize(raw.get("category"))
+    if category:                                       # only a chosen category is stored: a part without one stays as it was (bit-identical)
+        out["category"] = category
+    coating = _text_pair(raw.get("coating"))
+    if coating:                                        # a coating and a magnetisation direction exist only when somebody wrote one
+        out["coating"] = coating
+    try:                                               # the sheet thickness of a flat laser-cut part, mm (a nesting groups by material + thickness)
+        thickness = float(raw.get("thickness_mm")) if raw.get("thickness_mm") not in (None, "") else None
+    except (TypeError, ValueError):
+        thickness = None
+    if thickness is not None and 0 < thickness <= 100:
+        out["thickness_mm"] = round(thickness, 4)
+    magnetisation = str(raw.get("magnetisation") or "").strip()[:200]
+    if magnetisation:
+        out["magnetisation"] = magnetisation
+    return out
+
+
+def _text_pair(raw) -> Optional[dict]:
+    """``{"en", "zh"}`` of a short free text (a coating), or None when both are empty."""
+    if isinstance(raw, str):
+        raw = {"en": raw, "zh": ""}
+    if not isinstance(raw, dict):
+        return None
+    pair = {"en": str(raw.get("en") or "").strip()[:200], "zh": str(raw.get("zh") or "").strip()[:200]}
+    return pair if pair["en"] or pair["zh"] else None
 
 
 DEFAULT_SUBASSEMBLIES = [
@@ -491,12 +620,25 @@ def normalize_bom_rows(raw: list, part_ids: set) -> list:
         pid = str(r.get("part_id") or "")
         if pid not in part_ids:
             continue
+        if r.get("per_order") is True:                 # ordered per ORDER, not per motor (raw sheet material): a fixed quantity, never multiplied by the motors
+            fixed = max(1, int(r.get("fixed_qty") or r.get("order_total") or 1))
+            out.append({"part_id": pid, "qty_per_motor": 0, "order_total": fixed, "per_order": True, "fixed_qty": fixed})
+            continue
         out.append({
             "part_id": pid,
             "qty_per_motor": max(0, int(r.get("qty_per_motor") or 1)),
             "order_total": max(0, int(r.get("order_total") or 0)),
         })
     return out
+
+
+def is_per_order(row: Any) -> bool:
+    """A BOM row marked "per order" (owner 2026-12-04): its quantity is fixed for the whole order and does not follow the number of motors."""
+    return isinstance(row, dict) and row.get("per_order") is True
+
+
+def fixed_qty(row: Any) -> int:
+    return max(1, int(row.get("fixed_qty") or row.get("order_total") or 1)) if is_per_order(row) else 0
 
 
 #: Currencies a cost line may carry (ISO 4217).  Amounts are never converted here: there is no exchange rate in the
@@ -561,6 +703,26 @@ def normalize_extra_cost(raw: dict, *, strict: bool = False) -> dict:
     }
 
 
+def normalize_assembly_cost(raw: Any, *, strict: bool = False) -> Optional[dict]:
+    """The ONE assembly-cost entry of a production (owner 2026-12-01, entered by the OEM): the cost of assembling one motor, kept apart from the
+    BOM prices and from the free extra lines.  ``None`` = nothing entered (a missing amount is not a zero)."""
+    if not isinstance(raw, dict) or raw.get("amount") is None or str(raw.get("amount")).strip() == "":
+        return None
+    try:
+        amount = float(raw.get("amount"))
+    except (ValueError, TypeError):
+        if strict:
+            raise ValueError("assembly cost: the amount must be a number")
+        return None
+    if not (amount >= 0.0) or amount == float("inf"):
+        if strict:
+            raise ValueError("assembly cost: the amount must be zero or more")
+        return None
+    note = raw.get("note")
+    return {"amount": round(amount, 4), "currency": normalize_currency(raw.get("currency"), strict=strict),
+            "note": str(note).strip()[:300] if note not in (None, "") and str(note).strip() else None}
+
+
 def normalize_costs(raw: dict, *, strict: bool = True) -> dict:
     """A cost sheet as it is SAVED: every line's currency is checked (``ValueError`` on an unknown code)."""
     if not isinstance(raw, dict):
@@ -586,11 +748,13 @@ def normalize_costs(raw: dict, *, strict: bool = True) -> dict:
         "rows": norm_rows,
         "extras": norm_extras,
         "margin_pct": margin_pct,
+        "assembly_cost": normalize_assembly_cost(raw.get("assembly_cost"), strict=strict),
     }
 
 
 def compute_cost_summary(bom_rows: list[dict], cost_rows: list[dict], extras: list[dict],
-                         margin_pct: float, order_quantity: int, parts: Optional[list[dict]] = None) -> dict:
+                         margin_pct: float, order_quantity: int, parts: Optional[list[dict]] = None,
+                         assembly: Optional[dict] = None) -> dict:
     """Totals of a cost sheet, PER CURRENCY: CNY, EUR and USD are never added into one number (there is no exchange rate
     here).  All lines in one currency: the flat totals as before (+ ``currency``, ``mixed_currency: False`` and a one-entry
     ``by_currency``).  Several currencies: ``mixed_currency: True``, the flat money totals ``None`` and the amounts in
@@ -619,30 +783,41 @@ def compute_cost_summary(bom_rows: list[dict], cost_rows: list[dict], extras: li
             missing_prices_count += 1
         else:
             cur = normalize_currency(crow.get("currency"))
-            parts_by[cur] = parts_by.get(cur, 0.0) + float(crow["unit_price"])
+            price = float(crow["unit_price"])
+            if is_per_order(br) and order_quantity > 0:       # a per-order line is the price of the whole order's quantity: per motor it is that over the motors
+                price /= order_quantity
+            parts_by[cur] = parts_by.get(cur, 0.0) + price
 
     for e in extras:
         if isinstance(e, dict):
             cur = normalize_currency(e.get("currency"))
             extra_by[cur] = extra_by.get(cur, 0.0) + float(e.get("amount") or 0.0)
 
+    assembly_by: dict[str, float] = {}
+    asm = normalize_assembly_cost(assembly)
+    if asm and asm["amount"] > 0:
+        assembly_by[asm["currency"]] = asm["amount"]
+
     order = {c: i for i, c in enumerate(CURRENCIES)}
-    currencies = sorted(set(parts_by) | set(extra_by), key=lambda c: (order.get(c, len(order)), c)) or [DEFAULT_CURRENCY]
+    currencies = sorted(set(parts_by) | set(extra_by) | set(assembly_by), key=lambda c: (order.get(c, len(order)), c)) or [DEFAULT_CURRENCY]
     price_factor = 1.0 - (margin_pct / 100.0)
     by_currency = []
     for cur in currencies:
         parts_subtotal = parts_by.get(cur, 0.0)
         extra_subtotal = extra_by.get(cur, 0.0)
-        cost_per_motor = parts_subtotal + extra_subtotal
+        assembly_subtotal = assembly_by.get(cur, 0.0)
+        cost_per_motor = parts_subtotal + extra_subtotal + assembly_subtotal
         price_per_motor = (cost_per_motor / price_factor) if price_factor > 0 else cost_per_motor
         by_currency.append({
             "currency": cur,
             "parts_subtotal": round(parts_subtotal, 2),
             "extra_subtotal": round(extra_subtotal, 2),
+            "assembly_subtotal": round(assembly_subtotal, 2),
             "cost_per_motor": round(cost_per_motor, 2),
             "price_per_motor": round(price_per_motor, 2),
             "order_parts_total": round(parts_subtotal * order_quantity, 2),
             "order_extra_total": round(extra_subtotal * order_quantity, 2),
+            "order_assembly_total": round(assembly_subtotal * order_quantity, 2),
             "order_cost_total": round(cost_per_motor * order_quantity, 2),
             "order_price_total": round(price_per_motor * order_quantity, 2),
         })
@@ -655,8 +830,8 @@ def compute_cost_summary(bom_rows: list[dict], cost_rows: list[dict], extras: li
         warnings.append("Prices are in several currencies (%s); totals are per currency and never added together."
                         % ", ".join(currencies))
 
-    money_keys = ("parts_subtotal", "extra_subtotal", "cost_per_motor", "price_per_motor", "order_parts_total",
-                  "order_extra_total", "order_cost_total", "order_price_total")
+    money_keys = ("parts_subtotal", "extra_subtotal", "assembly_subtotal", "cost_per_motor", "price_per_motor", "order_parts_total",
+                  "order_extra_total", "order_assembly_total", "order_cost_total", "order_price_total")
     out = {k: (None if mixed else by_currency[0][k]) for k in money_keys}
     out.update({
         "margin_pct": round(margin_pct, 2),
@@ -668,8 +843,8 @@ def compute_cost_summary(bom_rows: list[dict], cost_rows: list[dict], extras: li
         "by_currency": by_currency,
     })
     # the documented key order (cost lines first, then margin and price) for readers of the JSON
-    keys = ("parts_subtotal", "extra_subtotal", "cost_per_motor", "margin_pct", "price_per_motor", "order_quantity",
-            "order_parts_total", "order_extra_total", "order_cost_total", "order_price_total", "missing_prices_count",
+    keys = ("parts_subtotal", "extra_subtotal", "assembly_subtotal", "cost_per_motor", "margin_pct", "price_per_motor", "order_quantity",
+            "order_parts_total", "order_extra_total", "order_assembly_total", "order_cost_total", "order_price_total", "missing_prices_count",
             "warnings", "currency", "mixed_currency", "by_currency")
     return {k: out[k] for k in keys}
 
@@ -701,6 +876,35 @@ def normalize_process_section(raw: dict, section_id: Optional[str] = None) -> di
     }
 
 
+#: The document sections besides the normal Documents list; a missing ``section`` means the Documents tab.
+DOCUMENT_SECTIONS = ("certification",)
+#: The topics of the Documents tab (owner 2026-11-24).  A document MAY store one (``topic``); without it the web derives it.
+#: Order = the order of the groups on screen (the web mirror is modules/production/documentTopics.ts); ``superseded`` is never stored.
+DOCUMENT_TOPICS = ("process", "drawings", "tooling", "tests", "packaging", "photos", "pcb", "general")
+#: Status of a certification document (its own field: ``status`` stays reserved for ``superseded``).
+CERT_STATUSES = ("draft", "signed", "evidence_received")
+
+
+def normalize_certification_fields(raw: Optional[dict]) -> dict:
+    """``{section, group, cert_status}`` for a certification document, ``{}`` for a normal one (backward compatible: old rows have none).
+
+    ``group`` is a free-text label (<= 60 characters) the tab groups its list by; ``cert_status`` defaults to ``draft``."""
+    raw = raw if isinstance(raw, dict) else {}
+    if str(raw.get("section") or "").strip().lower() not in DOCUMENT_SECTIONS:
+        return {}
+    status = str(raw.get("cert_status") or "draft").strip().lower()
+    return {
+        "section": "certification",
+        "group": " ".join(str(raw.get("group") or "").split())[:60],
+        "cert_status": status if status in CERT_STATUSES else "draft",
+    }
+
+
+def is_certification(doc: Any) -> bool:
+    """A document filed in the Certification tab."""
+    return isinstance(doc, dict) and doc.get("section") == "certification"
+
+
 def normalize_document(raw: dict, file_id: str, uploader_email: str, name: str,
                        part_id: Optional[str] = None) -> dict:
     return {
@@ -714,6 +918,8 @@ def normalize_document(raw: dict, file_id: str, uploader_email: str, name: str,
         "internal": bool((raw or {}).get("internal", False)),
         # a picture posted to one assembly step (owner 2026-10-18: images in every production step)
         "step_id": str((raw or {}).get("step_id"))[:40] if (raw or {}).get("step_id") else None,
+        # Certification tab (owner 2026-11-19): section / group / cert_status are present only on a certification document
+        **normalize_certification_fields(raw),
     }
 
 
@@ -729,7 +935,7 @@ def normalize_message(raw: dict) -> dict:
     attachments = [{"file_id": str(a.get("file_id") or ""),
                     "name": str(a.get("name") or "")}
                    for a in attachments if isinstance(a, dict) and a.get("file_id")]
-    return {
+    out = {
         "id": _new_id("msg"),
         "author_email": str(raw.get("author_email") or ""),
         "src_lang": src_lang,
@@ -737,6 +943,14 @@ def normalize_message(raw: dict) -> dict:
         "attachments": attachments,
         "created_at": _now(),
     }
+    if raw.get("reply_to"):
+        out["reply_to"] = str(raw["reply_to"])[:60]         # the id of the message in the same thread this one answers (absent on older messages)
+    if raw.get("system") is True:
+        out["system"] = True                                # a notice the application wrote (a published revision), shown as a system line
+    sc = raw.get("state_change")
+    if isinstance(sc, dict) and sc.get("to"):
+        out["state_change"] = {k: str(sc[k])[:40] for k in ("from", "to", "fixed_in") if sc.get(k)}      # a change of a remark's state (see remarks.py)
+    return out
 
 
 def normalize_thread(raw: dict, thread_id: Optional[str] = None) -> dict:
@@ -782,9 +996,126 @@ def file_version(name: str) -> Optional[str]:
     return m.group(1) if m else None
 
 
+#: The legacy hand-archive marker: ``[superseded`` in any letter case at the very start of the name, then ``]`` or a space
+#: (web mirror: documentTopics.ts ``isSupersededDoc``).  ``[supersededness] a.pdf`` is a normal name.
+_LEGACY_SUPERSEDED = re.compile(r"^\[superseded[\] ]", re.IGNORECASE)
+
+
 def is_superseded(doc: Any) -> bool:
     """A document replaced in a published revision (``status: superseded``) or archived by hand under the older "[superseded ..." name."""
-    return isinstance(doc, dict) and (doc.get("status") == "superseded" or str(doc.get("name") or doc.get("filename") or "").startswith("[superseded"))
+    if not isinstance(doc, dict):
+        return False
+    if doc.get("status") == "superseded":          # the field is authoritative
+        return True
+    return bool(_LEGACY_SUPERSEDED.match(str(doc.get("name") or doc.get("filename") or "")))
+
+
+def is_stale_doc(doc: Any) -> bool:
+    """A document that is no longer current: archived by hand, or replaced in a published revision.  (An assembly-step picture is never stale by the revision
+    rule: the process still points at it.)"""
+    if not isinstance(doc, dict):
+        return False
+    if doc.get("archived"):
+        return True
+    return is_superseded(doc) and not doc.get("step_id")
+
+
+def stale_file_ids(docs: Any) -> set:
+    """The ids of the files of every stale document row."""
+    return {str(d.get("file_id")) for d in (docs or []) if isinstance(d, dict) and d.get("file_id") and is_stale_doc(d)}
+
+
+def mark_stale_files(part: dict, stale: set) -> dict:
+    """The part as the pages read it: every ``drawing_files`` entry and the ``optional_step`` carry ``stale: true`` when the file is archived or replaced - and
+    ONLY then.  Nothing is hidden by order or by kind: a second picture of a part may be a calculation, not an older drawing (the editor's card warns when a part
+    has more than one current drawing or model).  Computed on every read, never stored."""
+    out = dict(part)
+    out["drawing_files"] = [({**f, "stale": True} if str(f.get("file_id")) in stale else dict(f)) for f in part.get("drawing_files") or [] if isinstance(f, dict)]
+    step = part.get("optional_step")
+    if isinstance(step, dict) and str(step.get("file_id")) in stale:
+        out["optional_step"] = {**step, "stale": True}
+    return out
+
+
+def current_part_documents(part_id: Any, docs: Any, include_internal: bool = True) -> list:
+    """The current documents tagged with a part, oldest first: not archived, not replaced, no assembly-step picture, no invoice / order paper / certification file;
+    the factory (``include_internal`` False) gets the non-internal ones only."""
+    out = [d for d in (docs or []) if isinstance(d, dict) and str(d.get("part_id") or "") == str(part_id) and d.get("file_id") and not d.get("step_id")
+           and not is_stale_doc(d) and not d.get("kind") and not d.get("order_id") and not is_certification(d) and (include_internal or not d.get("internal"))]
+    return sorted(out, key=lambda d: str(d.get("uploaded_at") or ""))
+
+
+def _doc_ext(d: dict) -> str:
+    n = str(d.get("name") or "")
+    return n.rsplit(".", 1)[-1].lower() if "." in n else ""
+
+
+def file_ext(name: Any) -> str:
+    """The lower-case extension of a file name, no dot (``""`` when there is none)."""
+    n = str(name or "")
+    return n.rsplit(".", 1)[-1].lower() if "." in n else ""
+
+
+_EXT_ALIASES = {"stp": "step"}
+
+
+def replacement_file(part_id: Any, docs: Any, kind: str, include_internal: bool = True) -> Optional[dict]:
+    """THE source of a part's file when its own link is missing or stale: the newest current document of the part with the same extension.  ``kind`` is
+    ``pdf`` or ``step`` (``stp`` too), or any other extension (``dxf``, ``png`` ...).  ``None`` when there is none."""
+    want = _EXT_ALIASES.get(str(kind).lower(), str(kind).lower())
+    hits = sorted((d for d in current_part_documents(part_id, docs, include_internal) if _EXT_ALIASES.get(_doc_ext(d), _doc_ext(d)) == want),
+                  key=lambda d: (not d.get("internal"), str(d.get("uploaded_at") or "")))
+    return hits[-1] if hits else None        # a factory-visible file before an internal one (editors and the factory name the same file), then the newest
+
+
+def _newest_per_slot(files: list, docs: Any) -> list:
+    """The part as every page reads it shows ONE current file per standard slot (owner 2026-12-04): of several current links of one slot a link is hidden only when
+    its document was uploaded EARLIER than the document of another link of that slot.  A link with no slot (a name outside the standard) or with no document row is
+    never hidden; stale links stay (editors see them flagged)."""
+    when = {str(d.get("file_id")): str(d.get("uploaded_at") or "") for d in (docs or []) if isinstance(d, dict) and d.get("file_id")}
+    newest: dict = {}
+    for f in files:
+        slot = file_slot(f.get("name"))
+        t = when.get(str(f.get("file_id")), "")
+        if slot is not None and not f.get("stale") and t and t > newest.get(slot, ""):
+            newest[slot] = t
+    def hidden(f):
+        slot, t = file_slot(f.get("name")), when.get(str(f.get("file_id")), "")
+        return slot is not None and not f.get("stale") and bool(t) and t < newest.get(slot, "")
+    return [f for f in files if not hidden(f)]
+
+
+def resolve_part_files(part: dict, docs: Any, stale: set, include_internal: bool = True) -> dict:
+    """The part as the pages read it: ``mark_stale_files`` plus, where the part's OWN link to a drawing file or to its model is missing or stale, the current
+    document of the part with the same extension (``replacement_file``) as an entry marked ``from_document``.  A stale ``drawing_files`` entry of any kind
+    (pdf, dxf, png ...) is replaced this way; a pdf drawing is also added when the part has none.  The factory (``include_internal`` False) never gets a stale
+    link nor an internal document.  Computed on every read, never stored."""
+    out = mark_stale_files(part, stale)
+    files, have = [], {str(f.get("file_id")) for f in out["drawing_files"]}
+    for f in out["drawing_files"]:
+        if not f.get("stale"):
+            files.append(f)
+            continue
+        d = replacement_file(part.get("id"), docs, file_ext(f.get("name")) or ("pdf" if f.get("kind") == "pdf" else "png"), include_internal)
+        if d is not None and str(d["file_id"]) not in have:
+            have.add(str(d["file_id"]))
+            files.append({"file_id": str(d["file_id"]), "kind": f.get("kind") or "png", "name": str(d.get("name") or ""), "from_document": True})
+        if include_internal:
+            files.append(f)                 # an editor still sees the stale link (flagged); the factory never does
+    out["drawing_files"] = _newest_per_slot(files, docs)
+    files = out["drawing_files"]
+    if not any(f.get("kind") == "pdf" and not f.get("stale") for f in files):
+        d = replacement_file(part.get("id"), docs, "pdf", include_internal)
+        if d is not None and str(d["file_id"]) not in have:
+            out["drawing_files"] = [*files, {"file_id": str(d["file_id"]), "kind": "pdf", "name": str(d.get("name") or ""), "from_document": True}]
+    step = out.get("optional_step")
+    if not (isinstance(step, dict) and step.get("file_id") and not step.get("stale")):
+        d = replacement_file(part.get("id"), docs, "step", include_internal)
+        if d is not None:
+            out["optional_step"] = {"file_id": str(d["file_id"]), "name": str(d.get("name") or ""), "from_document": True}
+        elif not include_internal and isinstance(step, dict):
+            out["optional_step"] = None
+    return out
 
 
 def bilingual_has_text(c: Any) -> bool:

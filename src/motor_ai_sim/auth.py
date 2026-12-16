@@ -176,7 +176,17 @@ _NODE_AGENT_PATH = re.compile(
     r"|worker/(install\.sh|motres_compute_worker\.py))$")
 
 
-def anonymous_allowed(path: str) -> bool:
+#: Owner-queue agent routes (docs/OWNER_QUEUE.md): create / read / withdraw the agent's OWN items.
+_OWNER_QUEUE_AGENT_PATH = re.compile(
+    r"^/api/owner-queue/agent/(items|items/[A-Za-z0-9_-]+|items/[A-Za-z0-9_-]+/withdraw|priority)$")
+
+
+#: The package of a sent order (production/order_send.py): the unguessable token in the path IS the credential (14 days, every download logged).  GET only, nothing else
+#: under /api/order-links/, so a supplier without a login can open the link in a mail (owner 2026-12-05).
+_ORDER_LINK_PATH = re.compile(r"^/api/order-links/[A-Za-z0-9_-]{20,80}$")
+
+
+def anonymous_allowed(path: str, method: str = "GET") -> bool:
     """May a caller WITHOUT credentials reach `path` when the exhibit is closed?
 
     Everything outside /api passes: the SPA's own HTML/JS/CSS is served by nginx
@@ -189,8 +199,14 @@ def anonymous_allowed(path: str) -> bool:
     if p in _ANON_OK_PATHS:
         return True
     # user-owned compute nodes: own mcnode_ bearer, checked in routes/compute_nodes
-    if _NODE_AGENT_PATH.match(p):
+    if _NODE_AGENT_PATH.fullmatch(p):   # fullmatch: `$` alone accepts a trailing newline
         return True
+    # owner queue agents: own oq_ bearer, checked in routes/owner_queue
+    if _OWNER_QUEUE_AGENT_PATH.fullmatch(p):
+        return True
+    # a sent order's package link: the token is the credential, and only a read (GET / HEAD) is let through
+    if _ORDER_LINK_PATH.fullmatch(p):
+        return str(method or "").upper() in ("GET", "HEAD")
     return any(p == pfx or p.startswith(pfx + "/") for pfx in _ANON_OK_PREFIXES)
 
 # ── SOLVE_ADMIN_ONLY — who may START a calculation? ──────────────────────────
@@ -220,22 +236,96 @@ def solve_admin_only() -> bool:
     return os.environ.get(_ENV_SOLVE_ADMIN_ONLY, "1").strip().lower() not in ("0", "false", "no", "off")
 
 
-def principal_is_admin(email: str) -> bool:
-    """Is the account behind an MCP agent key an admin?  The same definition ``_is_admin_caller`` gives a web session (the
-    unconfigured local backend is the admin too)."""
-    if not AUTH_ENFORCE and not _ADMIN_EMAILS:
-        return True
+def solve_exempt_account(email: str) -> bool:
+    """Is this a MOTRES agent account (registry ``kind: agent``, not disabled) that may START a calculation although
+    SOLVE_ADMIN_ONLY is on?  Owner 2026-11-29: agents compute through the web interface under agent1..4 (role user/engineer,
+    never admin), so the solve rule does not close the solve routes to them; every other tier check is unchanged (a solve
+    route still needs its old tier, e.g. ``solve:engineer`` needs an engineer).  An unreadable registry answers False."""
     ident = (email or "").strip().lower()
     if not ident:
         return False
-    if ident == ADMIN_OWNER or ident in _ADMIN_EMAILS:
-        return True
+    try:
+        from motor_ai_sim import users as _users
+        rec = _users._load().get(ident)
+    except Exception:                       # noqa: BLE001 - fail closed
+        return False
+    return isinstance(rec, dict) and rec.get("kind") == "agent" and not rec.get("disabled")
+
+
+#: Admin-tier routes that are NOT solves but belong to running an optimisation (owner 2026-11-29: «да, открой агентам и
+#: оптимизацию»): cancel, apply a picked point, resolve run settings, save / reopen the optimiser's own results, plan / compare.
+#: An agent account meets them as an engineer.  Server maintenance and deletions stay admin (the exclusions below); no catalog
+#: write is reachable here (catalog writes live under /api/catalog, /api/presets and stay admin).
+_AGENT_OPTIMISE_PREFIX = ("POST", "/api/optimization/")
+_AGENT_OPTIMISE_EXCLUDED = frozenset({"/api/optimization/scan/clear_cache", "/api/optimization/saved/rebuild"})
+
+
+def agent_optimise_route(method: str, path: str) -> bool:
+    """Is this an optimisation route an agent account may call as an engineer (see ``_AGENT_OPTIMISE_PREFIX``)?"""
+    return (method == _AGENT_OPTIMISE_PREFIX[0] and path.startswith(_AGENT_OPTIMISE_PREFIX[1])
+            and path not in _AGENT_OPTIMISE_EXCLUDED)
+
+
+#: The three admin-tier routes that put a taken motor into the caller's OWN workspace (load machine, assign materials, operating point): what the take itself
+#: does in-process (``routes.takes._load_into_workspace``), and the geometry write of the loaded machine (``PUT /api/geometry``: the keys of a configuration, e.g.
+#: turns, wire, insulation; it never creates a die for an agent - ``routes.geometry.update_geometry`` refuses ``allow_new_die`` - and the sheet sync stays behind
+#: the take guards).  An agent account meets them as an engineer, and only while it names an active take it holds
+#: (owner 2026-12-02: agent1..4 go the whole way of a motor change under their own take).  Exact paths: nothing else under the same prefixes opens.
+_AGENT_TAKE_ROUTES = frozenset({("PUT", "/api/geometry/load"), ("PUT", "/api/geometry"), ("PATCH", "/api/materials"), ("PATCH", "/api/simulation/config")})
+
+
+def agent_take_route(method: str, path: str, email: str, take_id: str) -> bool:
+    """Is this one of ``_AGENT_TAKE_ROUTES``, called by an agent account (registry ``kind: agent``, not disabled) that holds the ACTIVE take ``take_id`` (the
+    ``X-Take-Id`` of the request)?  No take, somebody else's take, a released take: False, and the route stays admin."""
+    if (method, path) not in _AGENT_TAKE_ROUTES or not take_id:
+        return False
+    ident = (email or "").strip().lower()
+    if not ident or not solve_exempt_account(ident):
+        return False
+    try:
+        from motor_ai_sim import takes as _tk
+        return any(t.get("holder") == ident and t.get("id") == take_id for t in _tk.active())
+    except Exception:                       # noqa: BLE001 - fail closed
+        return False
+
+
+def principal_is_admin(email: str) -> bool:
+    """Is the account behind an MCP agent key an admin?  The same definition ``_is_admin_caller`` gives a web session (the
+    unconfigured local backend is the admin too)."""
+    ident = (email or "").strip().lower()
+    if not ident:
+        return False
     try:                                    # a read-only look: never provision an account from a permission question
         from motor_ai_sim import users as _users
         rec = _users._load().get(ident)
-    except Exception:                       # noqa: BLE001 - unreadable registry = not an admin (fail closed)
+    except Exception:                       # noqa: BLE001 - an unreadable registry cannot prove an admin: fail CLOSED (never the allowlist alone)
         return False
-    return bool(rec) and str(rec.get("role") or "") == "admin" and not rec.get("disabled")
+    if isinstance(rec, dict) and (rec.get("kind") == "agent" or rec.get("disabled") or str(rec.get("role") or "") == "oem"):
+        return False                        # a disabled or stored factory (oem) identity is never an admin, listed or not
+    if not AUTH_ENFORCE and not _ADMIN_EMAILS:
+        return True
+    if ident == ADMIN_OWNER:
+        return True
+    if ident in _ADMIN_EMAILS:              # the allowlist raises a tier (a missing record is the owner's own, as before)
+        return True
+    return isinstance(rec, dict) and str(rec.get("role") or "") == "admin"
+
+
+def allowlist_elevates(email: str, rec=None) -> bool:
+    """Does ``ADMIN_EMAILS`` raise this address to admin?  Only when its stored record is not a disabled or factory (oem)
+    identity: the allowlist raises a tier, it never re-enables an account and never turns a factory identity into staff.
+    ``rec`` is the stored record when the caller already holds it; otherwise it is read once, and an unreadable registry
+    answers False (the helper is for labels, counts, quotas and recipients, never a way in)."""
+    ident = (email or "").strip().lower()
+    if not ident or ident not in _ADMIN_EMAILS:
+        return False
+    if rec is None:
+        try:
+            from motor_ai_sim import users as _users
+            rec = _users._load().get(ident)
+        except Exception:                   # noqa: BLE001
+            return False
+    return not (isinstance(rec, dict) and (rec.get("kind") == "agent" or rec.get("disabled") or str(rec.get("role") or "") == "oem"))
 
 
 def solve_refusal_body(your_role: str = "") -> dict:
@@ -250,6 +340,8 @@ def refuse_solve_unless_admin(identity: Optional[dict]) -> None:
     is never refused - the middleware already stands in front of every HTTP request."""
     if not solve_admin_only() or not isinstance(identity, dict) or identity.get("is_admin"):
         return
+    if identity.get("solve_exempt") or solve_exempt_account(str(identity.get("id") or "")):
+        return                              # a MOTRES agent account (owner 2026-11-29)
     from motor_ai_sim.api_errors import ApiError
     raise ApiError(403, SOLVE_REFUSAL_CODE, SOLVE_REFUSAL)
 
@@ -471,6 +563,11 @@ _GATED_PREFIX: list[tuple[str, str, str]] = [
     ("POST",   "/api/propellers/design", "solve:engineer"),
     ("PUT",    "/api/propellers/design", "solve:engineer"),
     ("DELETE", "/api/propellers/design", "solve:engineer"),
+    # The Mission tab (range / endurance of a propeller + motor + battery): a computation run on the compute worker through the job
+    # queue, gated like any solve (admin while SOLVE_ADMIN_ONLY is on, an engineer when it is off).
+    ("GET",    "/api/propellers/mission", "solve:engineer"),
+    ("POST",   "/api/propellers/mission", "solve:engineer"),
+    ("DELETE", "/api/propellers/mission", "solve:engineer"),
 ]
 
 # (HTTP method, path REGEX matched from the start) -> minimum tier, for the routes whose path carries a parameter and that
@@ -629,6 +726,12 @@ def verify_id_token(id_token: str) -> dict:
 
 def _role_for(claims: dict) -> str:
     email = (claims.get("email") or "").strip().lower()
+    try:
+        from motor_ai_sim import users as _users
+        if _users.is_agent(email):
+            return "engineer" if claims.get("role") == "engineer" else "user"
+    except Exception:
+        return "user"
     if email and email in _ADMIN_EMAILS:
         return "admin"
     claimed = claims.get("role")
@@ -705,7 +808,7 @@ def _verify_google_token(token: str) -> Optional[dict]:
         return None
 
 
-def _registry_role(email: str, fallback: str = "user") -> str:
+def _registry_role(email: str, fallback: str = "user", fail_closed: bool = False) -> str:
     """OUR user registry decides the tier; ADMIN_EMAILS overrides upward.
     Auto-provisions a record on first sight so the admin panel can manage
     every account that ever signed in.  A disabled record resolves to None
@@ -717,31 +820,39 @@ def _registry_role(email: str, fallback: str = "user") -> str:
     a file lock.  On a read failure we keep the tier the caller already proved
     (the `fallback`, which for a verified token is its own claim) and provision
     nothing."""
-    if email and email in _ADMIN_EMAILS:
-        return "admin"
+    ident = (email or "").strip().lower()
+    allowed = bool(ident) and ident in _ADMIN_EMAILS
     try:
         from motor_ai_sim import users as _users
-        try:
-            store = _users._load()
-        except Exception as e:
-            logger.error("auth: registry unreadable while resolving the tier of "
-                         "%r (%s: %s) — keeping %r, provisioning nothing",
-                         email, type(e).__name__, e, fallback)
-            return fallback
-        u = store.get((email or "").strip().lower())
-        if u is None and email:
-            try:
-                import secrets as _sec
-                _users.create_user(email, _sec.token_hex(16), role=fallback)
-            except Exception:
-                pass
-            return fallback
-        if u is not None:
+        store = _users._load()
+    except Exception as e:                                  # noqa: BLE001
+        logger.error("auth: registry unreadable while resolving the tier of "
+                     "%r (%s: %s) — keeping %r, provisioning nothing",
+                     email, type(e).__name__, e, fallback)
+        # never an unchecked allowlist elevation: the allowlist cannot tell a disabled or factory (oem) account
+        return "__unavailable__" if fail_closed else fallback
+    u = store.get(ident) if ident else None
+    if isinstance(u, dict):
+        if u.get("kind") == "agent":
             if u.get("disabled"):
                 return "__disabled__"
-            return u.get("role", fallback)
-    except Exception:
-        pass
+            return u.get("role") if u.get("role") in ("user", "engineer") else "user"
+        # one snapshot, in this order: disabled, then a stored factory (oem) identity (never elevated), then the allowlist
+        if u.get("disabled"):
+            return "__disabled__"
+        if str(u.get("role") or "") == "oem":
+            return "oem"
+        if allowed:
+            return "admin"
+        return u.get("role", fallback)
+    if allowed:
+        return "admin"                                      # a listed address without a record is the owner's own
+    if email:
+        try:
+            import secrets as _sec
+            _users.create_user(email, _sec.token_hex(16), role=fallback)
+        except Exception:                                   # noqa: BLE001
+            pass
     return fallback
 
 
@@ -764,6 +875,9 @@ _reject_seen: dict[tuple, float] = {}
 #: (2026-10-04: one every 60 s filled the 200-entry auth-event ring with
 #: context-free rows), so it is recorded far less often.
 _REJECT_QUIET_ANON_S = 900.0
+
+
+_SIDLESS_QUIET_S = 3600.0
 
 
 def _should_report(key: tuple, quiet_s: float = _REJECT_QUIET_S) -> bool:
@@ -797,12 +911,18 @@ def resolve_user_detail(authorization: Optional[str], *, renew: bool = False,
 
     # Route helpers that resolve the same request again often omit path. Recover
     # it from the outer ASGI context so diagnostics retain the real endpoint.
+    _request_info = None
+    try:
+        from motor_ai_sim import session_activity as _sa
+        _request_info = _sa.current_request()
+    except Exception:
+        pass
     if not path:
         try:
-            from motor_ai_sim import session_activity as _sa
-            _request = _sa.current_request()
+            _request = _request_info
             if _request is not None:
                 path = _request.path
+                _request_info = _request
                 ip = ip or _request.ip
                 user_agent = user_agent or _request.user_agent
         except Exception:
@@ -822,11 +942,21 @@ def resolve_user_detail(authorization: Optional[str], *, renew: bool = False,
 
     if not isinstance(authorization, str) or not authorization.strip():
         return _out(None, "no_token", presented=False)
-    if not authorization.lower().startswith("bearer "):
-        return _out(None, "malformed")
-    token = authorization.split(" ", 1)[1].strip()
+    from motor_ai_sim.agent_keys import bearer_token as _bearer_token
+    token = _bearer_token(authorization)
     if not token:
         return _out(None, "malformed")
+
+    if token.startswith("emk_"):
+        if _request_info is not None:
+            cached = _request_info.auth_cache.get(authorization)
+            if cached is not None:
+                return cached
+        detail = _resolve_web_api_key(authorization, path=path, ip=ip,
+                                      user_agent=user_agent)
+        if _request_info is not None:
+            _request_info.auth_cache[authorization] = detail
+        return detail
 
     # 1) our own account token
     try:
@@ -851,11 +981,20 @@ def resolve_user_detail(authorization: Optional[str], *, renew: bool = False,
         return _out(None, "store_unavailable", sid=res.sid, email=res.email)
 
     if res.ok and res.user is not None:
-        role = _registry_role(res.user["email"], fallback=res.user.get("role", "user"))
+        role = _registry_role(res.user["email"], fallback=res.user.get("role", "user"), fail_closed=True)
+        if role == "__unavailable__":
+            logger.error("auth: registry unreadable while verifying a token (email=%r) - store_unavailable, session kept",
+                         res.email)
+            return _out(None, "store_unavailable", sid=res.sid, email=res.email)
         if role == "__disabled__":
             _report_reject("disabled", res.email, res.sid, ip, user_agent, path)
             return _out(None, "disabled", sid=res.sid, email=res.email)
         _sessions.touch(res.sid, ip=ip, user_agent=user_agent)
+        if not res.sid and _should_report(("sidless", res.email, ip), _SIDLESS_QUIET_S):
+            # a token that carries no session id is not in the registry and cannot be revoked there: record who still uses one
+            # (once per hour per account and address) so the list of live ones is known before their behaviour changes
+            _sessions.record_event("sidless", email=res.email, sid="", reason="no_session_id", ip=ip,
+                                   user_agent=user_agent, path=path)
         if res.renewed_token:
             _sessions.record_event("renew", email=res.email, sid=res.sid,
                                    reason="sliding", ip=ip,
@@ -877,13 +1016,27 @@ def resolve_user_detail(authorization: Optional[str], *, renew: bool = False,
     claims = _verify_google_token(token)
     if claims is not None:
         email = (claims.get("email") or "").strip().lower()
+        try:
+            if _users.is_agent(email):
+                _report_reject("agent_passwordless", email, "", ip, user_agent, path)
+                return _out(None, "bad_signature", email=email)
+        except Exception:
+            logger.error("auth: registry unreadable while checking Google agent identity")
+            return _out(None, "store_unavailable", email=email)
         if claims.get("email_verified") is not True:            # Google must say the address is verified
             _report_reject("google_unverified_email", email, "", ip, user_agent, path)
             return _out(None, "google_rejected", email=email)
-        role = _registry_role(email)
+        role = _registry_role(email, fail_closed=True)
+        if role == "__unavailable__":
+            logger.error("auth: registry unreadable while verifying a Google credential (email=%r) - store_unavailable", email)
+            return _out(None, "store_unavailable", email=email)
         if role == "__disabled__":
             _report_reject("disabled", email, "", ip, user_agent, path)
             return _out(None, "disabled", email=email)
+        if _should_report(("sidless", email, ip), _SIDLESS_QUIET_S):
+            # a raw Google credential has no session id either: it is part of the same inventory of unrevocable access
+            _sessions.record_event("sidless", email=email, sid="", reason="google_raw_credential", ip=ip,
+                                   user_agent=user_agent, path=path)
         try:
             _users.link_google(email)       # Google proof verifies a pending row
         except Exception:                                   # pragma: no cover
@@ -895,6 +1048,55 @@ def resolve_user_detail(authorization: Optional[str], *, renew: bool = False,
               and res.reason == "malformed" else res.reason)
     _report_reject(reason, res.email, res.sid, ip, user_agent, path)
     return _out(None, reason, sid=res.sid, email=res.email)
+
+
+def web_api_account_allowed(email: str) -> bool:
+    """Whether an existing, enabled, non-admin account is explicitly allowed."""
+    return _web_api_owner(email) is not None
+
+
+def _web_api_owner(email: str) -> Optional[dict]:
+    ident = (email or "").strip().lower()
+    listed = {e.strip().lower() for e in os.environ.get("AGENT_WEB_API_ACCOUNTS", "").split(",") if e.strip()}
+    if not ident:
+        return None
+    try:
+        from motor_ai_sim import users as _users
+        record = _users._load().get(ident)
+        if not isinstance(record, dict) or record.get("disabled"):
+            return None
+        if record.get("kind") == "agent":
+            role = str(record.get("role") or "user").strip().lower()
+            if role in ("user", "engineer"):
+                return {"uid": ident, "email": ident, "role": role}
+            return None
+        if ident in _ADMIN_EMAILS:
+            return None
+        if ident not in listed:
+            return None
+        role = str(record.get("role") or "user").strip().lower()
+        if role == "admin":
+            return None
+        return {"uid": ident, "email": ident, "role": role}
+    except Exception:  # noqa: BLE001 - fail closed on unreadable account state
+        return None
+
+
+def _resolve_web_api_key(authorization: str, *, path: str, ip: str,
+                         user_agent: str) -> dict:
+    from motor_ai_sim import agent_keys as _keys
+    principal, reason = _keys.verify(authorization)
+    if principal is None:
+        return {"user": None, "reason": "invalid_token", "sid": "", "email": "",
+                "presented": True, "renewedToken": None}
+    owner = _web_api_owner(principal.email)
+    if not principal.has("web_api") or owner is None:
+        return {"user": None, "reason": "invalid_token", "sid": "",
+                "email": principal.email, "presented": True, "renewedToken": None}
+    return {"user": owner,
+            "reason": "ok", "sid": "", "email": principal.email,
+            "presented": True, "renewedToken": None,
+            "agent_principal": principal}
 
 
 def _report_reject(reason: str, email: str, sid: str, ip: str,
@@ -982,15 +1184,18 @@ class RoleGateMiddleware(BaseHTTPMiddleware):
     """
 
     async def dispatch(self, request: Request, call_next):
-        if request.method != "OPTIONS" and not _deploy_loopback(request):
-            path = request.url.path
-            closed = not public_exhibit() and not anonymous_allowed(path)
-            need = required_role(request.method, path) if AUTH_ENFORCE else None
-            if closed or need is not None:
-                _authz = request.headers.get("authorization")
+        _authz = request.headers.get("authorization")
+        path = request.url.path
+        is_agent_key = (path == "/api" or path.startswith("/api/")) and _is_agent_key_header(_authz)
+        if request.method != "OPTIONS" and (is_agent_key or not _deploy_loopback(request)):
+            closed = not public_exhibit() and not anonymous_allowed(path, request.method)
+            need = required_role(request.method, path) if (AUTH_ENFORCE or is_agent_key) else None
+            if is_agent_key or closed or need is not None:
                 user = resolve_user(
                     _authz, ip=(request.client.host if request.client else ""),
                     user_agent=request.headers.get("user-agent", ""), path=path)
+                if is_agent_key and user is None:
+                    return JSONResponse(status_code=401, content=_gate_401("A valid web API agent key is required.", need or "user"))
                 # The static ADMIN_API_TOKEN is a CREDENTIAL, not an anonymous
                 # visitor: a headless agent presenting it is let through the
                 # door and then meets the same require_admin_or_token its route
@@ -1001,6 +1206,20 @@ class RoleGateMiddleware(BaseHTTPMiddleware):
                         status_code=401,
                         content=_gate_401("Sign in to use this server.", need or "user"),
                     )
+                if (need == "admin" and user is not None and solve_admin_only() and is_solve_route(request.method, path)
+                        and solve_exempt_account(str(user.get("email") or user.get("uid") or ""))):
+                    # a MOTRES agent account (owner 2026-11-29: "главное чтобы всё считалось"): the route's tier from before the
+                    # solve rule, at most engineer (an agent account is never admin; solve:admin routes such as /api/simulation/run
+                    # are opened to it as an engineer)
+                    old = raw_tier(request.method, path)[len(_SOLVE_TIER):]
+                    need = None if old == "open" else ("engineer" if old == "admin" else old)
+                elif (need == "admin" and user is not None and agent_optimise_route(request.method, path)
+                        and solve_exempt_account(str(user.get("email") or user.get("uid") or ""))):
+                    need = "engineer"               # an agent account running an optimisation (owner 2026-11-29)
+                elif (need == "admin" and user is not None
+                        and agent_take_route(request.method, path, str(user.get("email") or user.get("uid") or ""),
+                                             (request.headers.get("x-take-id") or "").strip())):
+                    need = "engineer"               # an agent account loading its own take into its own workspace (owner 2026-12-02)
                 if need is not None:
                     role = user["role"] if user else "anon"
                     if _ROLE_RANK.get(role, -1) < _ROLE_RANK[need]:
@@ -1031,6 +1250,123 @@ def install_role_gate(app) -> None:
     app.add_middleware(RoleGateMiddleware)
 
 
+def _is_agent_key_header(authorization: Optional[str]) -> bool:
+    from motor_ai_sim.agent_keys import bearer_token as _bearer_token
+    token = _bearer_token(authorization)
+    return bool(token and token.startswith("emk_"))
+
+
+def _agent_key_id(authorization: str) -> str:
+    from motor_ai_sim.agent_keys import bearer_token as _bearer_token
+    token = _bearer_token(authorization)
+    match = re.fullmatch(r"emk_([a-f0-9]{8})_[A-Za-z0-9_-]{1,}", token or "", flags=re.IGNORECASE)
+    return match.group(1).lower() if match else ""
+
+
+class WebApiKeyMiddleware:
+    """Verify, rate-limit and audit each normal API request using a web key."""
+    def __init__(self, app, allowed_origins=None):
+        self.app = app
+        self.allowed_origins = set(allowed_origins or [])
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http" or str(scope.get("path") or "").split("?", 1)[0] != "/api" and not str(scope.get("path") or "").startswith("/api/"):
+            return await self.app(scope, receive, send)
+        from starlette.datastructures import Headers
+        headers = Headers(scope=scope)
+        authz = headers.get("authorization", "")
+        if not _is_agent_key_header(authz):
+            return await self.app(scope, receive, send)
+
+        from motor_ai_sim import agent_keys as _keys
+        from motor_ai_sim.log_redaction import redact
+        method = str(scope.get("method") or "")
+        path = redact(str(scope.get("path") or "").split("?", 1)[0])[:512]
+        kid = _agent_key_id(authz)
+        client = scope.get("client") or ("", 0)
+        principal = None
+        try:
+            detail = resolve_user_detail(authz, ip=str(client[0] or ""),
+                                         user_agent=redact(headers.get("user-agent", ""))[:120],
+                                         path=path)
+            principal = detail.get("agent_principal")
+        except Exception:  # noqa: BLE001 - auth store failures fail closed and are still audited
+            detail = {"user": None, "reason": "store_unavailable"}
+
+        async def respond(status: int, body: dict, extra_headers=()):
+            payload = json.dumps(body, ensure_ascii=False).encode("utf-8")
+            out_headers = [(b"content-type", b"application/json; charset=utf-8"),
+                           (b"content-length", str(len(payload)).encode("ascii"))]
+            origin = headers.get("origin", "")
+            if origin and origin in self.allowed_origins:
+                out_headers.extend([(b"access-control-allow-origin", origin.encode("latin-1")),
+                                    (b"access-control-allow-credentials", b"true"),
+                                    (b"vary", b"Origin")])
+            if status == 429 and isinstance(body.get("retry_after"), int):
+                out_headers.append((b"retry-after", str(body["retry_after"]).encode("ascii")))
+            out_headers.extend(extra_headers)
+            await send({"type": "http.response.start", "status": status, "headers": out_headers})
+            await send({"type": "http.response.body", "body": payload})
+            audit_id = principal.credential_id if principal is not None else kid
+            _keys.audit_web_api(key_id=audit_id, principal=principal, method=method, path=path, status=status)
+
+        if detail.get("reason") == "store_unavailable":
+            await respond(503, {"detail": "Agent key authentication is temporarily unavailable."})
+            return
+        if principal is None:
+            await respond(401, {"detail": "A valid web API agent key is required."})
+            return
+        allowed, retry_after = _keys.take_quota(principal.credential_id)
+        if not allowed:
+            await respond(429, {"detail": "Agent key request limit reached.",
+                                "retry_after": retry_after})
+            return
+
+        try:
+            from motor_ai_sim import users as _users
+            from motor_ai_sim.regions import guard as _region_guard
+            owner_record = _users._load().get(principal.email)
+            if not isinstance(owner_record, dict) or owner_record.get("disabled"):
+                await respond(401, {"detail": "A valid web API agent key is required."})
+                return
+            if not _region_guard.exempt(path):
+                block = _region_guard.account_block(owner_record, method)
+                if block == _region_guard.CODE:
+                    region = _region_guard._misdirected(owner_record) or ""
+                    await respond(_region_guard.STATUS, _region_guard.body_for(region),
+                                  ((b"x-motres-region", _region_guard.RC.local_region().encode("ascii")),
+                                   (b"cache-control", b"no-store")))
+                    return
+                if block == _region_guard.FROZEN_CODE:
+                    await respond(_region_guard.FROZEN_STATUS, _region_guard.frozen_body(),
+                                  ((b"cache-control", b"no-store"),))
+                    return
+        except Exception:  # noqa: BLE001 - a failed region check must not admit a key write
+            await respond(503, {"detail": "Account region status is temporarily unavailable."})
+            return
+
+        status_seen = False
+        async def audit_send(message):
+            nonlocal status_seen
+            if message.get("type") == "http.response.start" and not status_seen:
+                status_seen = True
+                _keys.audit_web_api(key_id=principal.credential_id, principal=principal, method=method,
+                                    path=path, status=int(message.get("status", 500)))
+            await send(message)
+        try:
+            await self.app(scope, receive, audit_send)
+        except Exception:
+            if not status_seen:
+                _keys.audit_web_api(key_id=principal.credential_id, principal=principal, method=method,
+                                    path=path, status=500)
+            raise
+
+
+def install_web_api_key_middleware(app, *, allowed_origins=None) -> None:
+    """Install outside guards and the role gate; SessionContext should wrap it."""
+    app.add_middleware(WebApiKeyMiddleware, allowed_origins=allowed_origins)
+
+
 #: The account an MCP agent-key call acts for (set only by
 #: ``use_agent_user``; ``{}`` = the local-dev admin owner with no e-mail).
 import contextvars as _cv
@@ -1055,9 +1391,9 @@ def agent_user_for(email: str) -> Optional[dict]:
     ident = (email or "").strip().lower()
     if not ident or ident == ADMIN_OWNER:
         return {}
-    role = _registry_role(ident)
-    if role == "__disabled__":
-        return None
+    role = _registry_role(ident, fail_closed=True)
+    if role in ("__disabled__", "__unavailable__"):
+        return None                                         # disabled, or the registry cannot be read: never an elevated principal
     return {"uid": ident, "email": ident, "role": role}
 
 
@@ -1080,7 +1416,7 @@ def _is_admin_caller(authorization: Optional[str]) -> tuple[bool, Optional[dict]
         user = _agent or None
     else:
         user = resolve_user(authorization)
-    if not AUTH_ENFORCE and not _ADMIN_EMAILS:
+    if (not AUTH_ENFORCE and not _ADMIN_EMAILS and not _is_agent_key_header(authorization)):
         return True, user
     return (user is not None and user.get("role") == "admin"), user
 
@@ -1113,7 +1449,7 @@ def account_info(authorization: Optional[str], *, ip: str = "",
                               user_agent=user_agent, path="/api/me")
     user = det["user"]
     reason = det["reason"]
-    if not AUTH_ENFORCE and not _ADMIN_EMAILS:
+    if not AUTH_ENFORCE and not _ADMIN_EMAILS and not _is_agent_key_header(authorization):
         is_admin = True
     else:
         is_admin = user is not None and user.get("role") == "admin"
@@ -1134,7 +1470,8 @@ def account_info(authorization: Optional[str], *, ip: str = "",
         "sid": det["sid"] or None,
         # May this caller START a calculation?  False for a non-admin while SOLVE_ADMIN_ONLY is on: the web disables Run / Solve
         # and says why (SOLVE_REFUSAL); the server refuses the call anyway.
-        "canSolve": bool(is_admin or not solve_admin_only()),
+        "canSolve": bool(is_admin or not solve_admin_only()
+                         or (user is not None and solve_exempt_account(str(user.get("email") or "")))),
     }
     # Which provider answers the in-app help chat (gemini | anthropic | none): the chat shows a notice above its input when it is
     # Gemini (free tier: Google may use the messages).  The kind only - never a key, model or override.
@@ -1143,6 +1480,17 @@ def account_info(authorization: Optional[str], *, ip: str = "",
         out["supportProvider"] = _support.effective_provider()
     except Exception:  # noqa: BLE001 - the help chat is optional; /api/me must never fail for it
         out["supportProvider"] = "none"
+    # A person's account without a usable name is asked for it after sign-in (never an agent account).
+    out["needsName"] = False
+    out["name"] = ""
+    if user is not None and user.get("email"):
+        try:
+            from motor_ai_sim import users as _u
+            _rec = _u.get_user(user["email"])
+            out["needsName"] = _u.needs_name(_rec, str(user["email"]).strip().lower())
+            out["name"] = str((_rec or {}).get("name") or "")
+        except Exception:                                   # noqa: BLE001
+            pass
     # The motor Configure opens on for this account (admin-chosen, validated
     # against the grants by users.normalize_grants); null when none is set.
     out["defaultMotor"] = None
@@ -1209,7 +1557,10 @@ def caller_identity(authorization: Optional[str] = None) -> dict:
     if not ident:
         ident = ADMIN_OWNER if is_admin else ANON_OWNER
     role = "admin" if is_admin else str((user or {}).get("role") or "anon")
-    return {"id": ident, "is_admin": is_admin, "role": role}
+    out = {"id": ident, "is_admin": is_admin, "role": role}
+    if not is_admin and user and solve_exempt_account(ident):
+        out["solve_exempt"] = True          # a MOTRES agent account may start a calculation (owner 2026-11-29)
+    return out
 
 
 def require_admin(authorization: Optional[str] = Header(default=None)) -> dict:

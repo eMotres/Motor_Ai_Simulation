@@ -260,7 +260,7 @@ def test_public_tool_outputs(denv):
         assert t["requires_auth"] is (n not in mcp_app.PUBLIC_TOOLS)
         assert t["required_scope"] == mcp_app.TOOL_SCOPES.get(n)
         assert t["read_only"] is (n not in mcp_app.WRITE_TOOLS)
-    assert {s["scope"] for s in caps["scopes"]} == set(K.SCOPES)
+    assert {s["scope"] for s in caps["scopes"]} == set(K.OAUTH_SCOPES)
     assert next(s for s in caps["scopes"] if s["scope"] == "simulate")["unlocks"] == ["get_job", "simulate"]
 
     ct = _payload(_call(c, "list_calculation_types"))["calculation_types"]
@@ -302,7 +302,7 @@ def test_public_tool_outputs(denv):
     assert o["authorization_server_metadata_url"] == BASE + "/.well-known/oauth-authorization-server"
     assert o["authorize_url"] == BASE + "/oauth/authorize"
     assert auth["sign_up_url"] == BASE + "/?signup=1" and auth["api_key"]["how"]
-    assert {s["scope"] for s in auth["scopes"]} == set(K.SCOPES)
+    assert {s["scope"] for s in auth["scopes"]} == set(K.OAUTH_SCOPES)
     assert auth["user_message"]
 
     su = _payload(_call(c, "start_sign_up"))

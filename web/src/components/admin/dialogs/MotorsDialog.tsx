@@ -15,6 +15,7 @@ const API = (import.meta.env.VITE_API_URL ?? 'http://localhost:8001') as string;
 
 export interface RegistryUser {
   email: string; role: string; name: string; disabled: boolean; created?: string | null;
+  kind?: string;
   motors?: MotorGrants;
   /** Optional CPU-hour allowance per month (null = not set; stored only, nothing is blocked by it) and the hours used this UTC month (null = unknown). */
   sim_quota_cpu_h_month?: number | null; cpu_h_month?: number | null;

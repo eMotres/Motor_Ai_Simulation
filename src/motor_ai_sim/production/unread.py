@@ -56,7 +56,12 @@ def counts_for(email: str, productions: list[dict], can_open: Callable[[dict], b
         die, config = str(rec.get("die") or ""), str(rec.get("config") or "")
         if not die or not config or not can_open(rec):
             continue
-        n = production_count(die, config, email, started)
+        from motor_ai_sim.production import scope
+        cats = scope.member_categories(email, rec)
+        if cats is not None:                               # a category-scoped supplier: his parts' threads only
+            n = sum(int(t.get("unread") or 0) for t in scope.cached(die, config, cats).threads(threads_with_unread(die, config, email)))
+        else:
+            n = production_count(die, config, email, started)
         if n:
             out[f"{die}/{config}"] = n
     return out

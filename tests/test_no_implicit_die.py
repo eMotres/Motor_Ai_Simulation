@@ -75,7 +75,7 @@ def _live(monkeypatch, geo):
 
 def _save():
     spec = fam.DutySpec(name="rated", mode="motor", from_current=True)
-    return fam.upsert_duty(fam.DutyCreate(die=DIE, config=CFG, duty=spec), _w={})
+    return fam.upsert_duty(fam.DutyCreate(die=DIE, config=CFG, duty=spec, allow_move=True), _w={})
 
 
 def test_changed_wire_spacing_on_a_locked_die_saves_into_the_configuration(cat, monkeypatch):

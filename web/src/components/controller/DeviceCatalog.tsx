@@ -105,7 +105,7 @@ const DeviceCatalog: React.FC<Props> = ({ devices, selected, onSelect, onChanged
     <>
       <TextField select size="small" label={tx('fitsBoard')} value={board}
         onChange={e => setBoard(e.target.value)}
-        sx={{ minWidth: 170, '& .MuiInputBase-input': { fontSize: 12, py: 0.5 } }}>
+        sx={{ minWidth: 170 }}>
         <MenuItem value={ANY_BOARD} sx={{ fontSize: 12 }}>{tx('anyBoard')}</MenuItem>
         {groups.map(g => <MenuItem key={g} value={g} sx={{ fontSize: 12 }}>{g}</MenuItem>)}
       </TextField>
@@ -145,7 +145,7 @@ const DeviceCatalog: React.FC<Props> = ({ devices, selected, onSelect, onChanged
           cell: c => (selected === c.id ? (
             <TextField type="number" size="small" value={parallel}
               onChange={e => onParallel(e.target.value === '' ? '' : parseInt(e.target.value, 10))}
-              sx={{ width: 78, '& input': { fontSize: 12, py: 0.4 } }} />
+              sx={{ width: 78 }} />
           ) : (
             <Typography sx={{ fontSize: 12, fontFamily: 'monospace', color: 'var(--text-1)' }}>
               {byPart.get(c.id)?.suggested_parallel != null
@@ -177,7 +177,7 @@ const DeviceCatalog: React.FC<Props> = ({ devices, selected, onSelect, onChanged
           </Box>
           <TextField multiline minRows={18} fullWidth value={yaml}
             onChange={(e) => setYaml(e.target.value)}
-            sx={{ '& textarea': { fontFamily: 'monospace', fontSize: 11.5 } }} />
+            sx={{ '& textarea': { fontFamily: 'monospace' } }} />
           {err && <Typography sx={{ fontSize: 12, color: '#fca5a5', mt: 1 }}>{err}</Typography>}
         </DialogContent>
         <DialogActions>

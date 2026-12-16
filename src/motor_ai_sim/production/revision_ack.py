@@ -2,7 +2,8 @@
 
 Each factory (``oem``) member acknowledges every revision.  The owner and the engineers see who has and who has not, with dates (the
 Changes tab).  A revision that was published WITH an alert (``revision_alert``) and is still unacknowledged by a factory member after
-24 h and again after 72 h sends that member ONE reminder mail each (the highest level due; a missed run does not send both); the owner's
+24 h and again after 72 h sends that member ONE reminder mail each (the highest level due; a missed run does not send both); the hours count
+from the daily digest that carried the revision to that member (urgent revisions: from the publication); the owner's
 daily report lists every unacknowledged revision in one line per member (old revisions that never had an alert are listed, not mailed).
 
 Mail goes through ``revision_alert.SEND`` (the existing mail module; a server without SMTP sends nothing).
@@ -47,10 +48,14 @@ def due_level(hours: float, done: List[int]) -> Optional[int]:
 def pending(die: str, config: str, production: dict, revisions: List[dict], now: float) -> List[Dict[str, Any]]:
     """One row per (revision, factory member) that has not acknowledged: ``{number, email, hours, alerted, reminders}``."""
     req = {m["email"] for m in required_members(production)}
+    from motor_ai_sim.production import scope
+    scoped = {em: scope.member_categories(em, production) for em in req}
     rows = []
     for r in revisions:
         if not isinstance(r, dict):
             continue
+        # a category-scoped supplier acknowledges only the revisions that touch his parts (scope.py)
+        skip = {em for em, cats in scoped.items() if cats is not None and not scope.cached(die, config, cats).revision_touches(r)}
         alert = r.get("alert") if isinstance(r.get("alert"), dict) else None
         since = _ts((alert or {}).get("sent_at") or r.get("date"))
         if since is None:
@@ -60,9 +65,20 @@ def pending(die: str, config: str, production: dict, revisions: List[dict], now:
         for x in r.get("reminders") or []:
             if isinstance(x, dict):
                 done.setdefault(str(x.get("email")), []).append(int(x.get("level") or 0))
-        for em in sorted(req - acked):
-            rows.append({"number": str(r.get("number")), "email": em, "hours": max(0.0, (now - since) / 3600.0), "alerted": alert is not None,
-                         "reminders": sorted(done.get(em, [])), "since": (alert or {}).get("sent_at") or r.get("date")})
+        # A revision that waits for the daily digest (owner 2026-11-19) counts from the digest THIS member got it in, not from the
+        # publication: before that digest there is nothing to remind about (listed in the report, not mailed).
+        digest_mode = bool(alert and alert.get("mode") == "digest")
+        sent_in = {str(x.get("email") or "").lower(): x.get("sent_at") for x in r.get("digest_sent") or [] if isinstance(x, dict)}
+        for em in sorted(req - acked - skip):
+            t0, alerted, stamp = since, alert is not None, (alert or {}).get("sent_at") or r.get("date")
+            if digest_mode and scoped.get(em) is None:            # a scoped supplier gets no digest: his notice was mailed at publication
+                got = _ts(sent_in.get(em))
+                if got is None:
+                    t0, alerted, stamp = since, False, r.get("date")
+                else:
+                    t0, alerted, stamp = got, True, sent_in.get(em)
+            rows.append({"number": str(r.get("number")), "email": em, "hours": max(0.0, (now - t0) / 3600.0), "alerted": alerted,
+                         "reminders": sorted(done.get(em, [])), "since": stamp})
     return rows
 
 

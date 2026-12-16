@@ -153,7 +153,7 @@ def capabilities() -> Dict[str, Any]:
     scopes = [{"scope": s, "description": _keys.scope_descriptions().get(s, ""),
                "unlocks": sorted(t for t, need in _app.TOOL_SCOPES.items() if need == s),
                "default_on_new_key": s in _keys.DEFAULT_SCOPES}
-              for s in _keys.SCOPES]
+              for s in _keys.OAUTH_SCOPES]
     return {"service": SERVICE_NAME, "tools": tools, "scopes": scopes,
             "public_resources": sorted(PUBLIC_RESOURCES),
             "note": ("tools with requires_auth=false work without sign-in and "
@@ -476,7 +476,7 @@ def _scope_rows() -> List[Dict[str, Any]]:
     from motor_ai_sim import mcp_app as _app
     return [{"scope": s, "description": _keys.scope_descriptions().get(s, ""),
              "unlocks": sorted(t for t, need in _app.TOOL_SCOPES.items() if need == s)}
-            for s in _keys.SCOPES]
+            for s in _keys.OAUTH_SCOPES]
 
 
 def how_to_authenticate() -> Dict[str, Any]:
@@ -713,7 +713,7 @@ def service_card(tools: List[Dict[str, Any]]) -> Dict[str, Any]:
             "authorization_server_metadata_url": L["authorization_server_metadata_url"],
             "sign_in_url": L["sign_in_url"],
             "sign_up_url": L["sign_up_url"],
-            "scopes": list(_keys.SCOPES),
+            "scopes": list(_keys.OAUTH_SCOPES),
         },
         "connect": {
             "claude_ai": ("Settings -> Connectors -> Add custom connector: name "
@@ -796,7 +796,7 @@ def server_card(tools: List[Dict[str, Any]]) -> Dict[str, Any]:
                          else "for user data and simulations; the public tools work without it"),
             "protectedResourceMetadata": L["resource_metadata_url"],
             "authorizationServerMetadata": L["authorization_server_metadata_url"],
-            "scopes": list(_keys.SCOPES),
+            "scopes": list(_keys.OAUTH_SCOPES),
         },
         "tools": public_tool_rows(tools),
         "documentationUrl": L["docs_url"],

@@ -235,6 +235,9 @@ def _elapsed(t0: float) -> float:
     return round(max(time.time() - t0, 1e-3), 3)
 
 
+from motor_ai_sim import geo_fingerprint as _GFP  # noqa: E402  (a stored fingerprint also matches its legacy49 alias)
+
+
 def _live_fingerprint(geo_ov) -> Optional[str]:
     """The backend's fingerprint of the machine THIS request means.
 
@@ -2877,11 +2880,20 @@ def _machine_diff(run_fields: Dict[str, Any], record: Optional[Dict[str, Any]],
 
     rg, cg = dict(record.get("geometry") or {}), dict(current.get("geometry") or {})
     geo_d = []
-    for k in sorted(set(rg) & set(cg)):
+    # A key stored on ONE side only is a different machine when its value is not what an absent key means (the live object omits the OD-notch flag when the notches
+    # are on and the optional keys when they are not set): `magnet_flat 1` vs a record without the key, notches off vs a record without the flag, a bore margin vs none.
+    from motor_ai_sim.geo_fingerprint import ABSENT_MEANS as _ABSENT
+    _absent = {**_ABSENT, "stator_outer_notches": True, "wire_bore_margin": None}
+    for k in sorted(set(rg) | set(cg)):
         if not is_compared_geometry_input(k, rg, cg):
             continue
-        if _values_differ(rg.get(k), cg.get(k)):
-            geo_d.append("%s: run %s, now %s" % (k, rg.get(k), cg.get(k)))
+        if k not in rg or k not in cg:
+            if k not in _absent:
+                continue                                  # not an optional key: judged only where both sides carry it, as before
+        a = rg[k] if k in rg else _absent[k]
+        b = cg[k] if k in cg else _absent[k]
+        if _values_differ(a, b):
+            geo_d.append("%s: run %s, now %s" % (k, a if k in rg else "absent (%s)" % (_absent[k],), b if k in cg else "absent (%s)" % (_absent[k],)))
     if geo_d:
         out["geometry"] = geo_d
 
@@ -7201,11 +7213,22 @@ def solve_thermal_field(
     Tn = _np.asarray(th["T_node"]); ts = _np.asarray(th["triangles"], int)
     tg = _np.asarray(th["cell_tags"], int)
 
+    _Pv = _np.asarray(th["vertices"], float)
+
     def _comp(mask):
         if not mask.any():
             return None
         nodes = _np.unique(ts[mask])
-        return {"max": round(float(Tn[nodes].max()), 1), "avg": round(float(Tn[nodes].mean()), 1)}
+        # "avg" is the AREA mean of the P1 field over the component (exact: each triangle's mean node temperature weighted by its
+        # area).  It was the plain mean over the unique mesh vertices, which moves with the local mesh density without the field
+        # changing (Astra thermal audit 2026-11-21, F09: 65.6 vs 85 C on one exact field); `avg_vertex` keeps that old value.
+        tm = ts[mask].T                                    # (3, k): node indices of the component's triangles
+        a = _Pv[tm[0]]; b = _Pv[tm[1]]; c = _Pv[tm[2]]
+        area = 0.5 * _np.abs((b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1]) - (c[:, 0] - a[:, 0]) * (b[:, 1] - a[:, 1]))
+        tri_t = (Tn[tm[0]] + Tn[tm[1]] + Tn[tm[2]]) / 3.0
+        avg = float((area * tri_t).sum() / area.sum()) if float(area.sum()) > 0.0 else float(Tn[nodes].mean())
+        return {"max": round(float(Tn[nodes].max()), 1), "avg": round(avg, 1),
+                "avg_vertex": round(float(Tn[nodes].mean()), 1)}
 
     result = {
         "ok": True,
@@ -8470,7 +8493,7 @@ def last(
             res = _strip_heavy(res)
         fp = e.get("geometry_fingerprint")
         stale = (None if (not fp or not live or live == "nofp")
-                 else bool(fp != live))
+                 else (not _GFP.same(fp, live)))
         return {"result": res, "params": e.get("params") or {},
                 "geometry_fingerprint": fp, "computed_at": e.get("computed_at"),
                 "stale_geometry": stale,
@@ -8478,7 +8501,8 @@ def last(
                 # unknown (an entry stored before the stamp existed)
                 "context": e.get("context")}
 
-    out: Dict[str, Any] = {"live_geometry_fingerprint": live}
+    out: Dict[str, Any] = {"live_geometry_fingerprint": live,
+                           "live_geometry_fingerprint_aliases": list(_GFP.aliases(live))}
     for kind in _LAST_KINDS:
         out[kind] = _entry(kind)
     out["has_result"] = any(out[k] is not None for k in _LAST_KINDS)
@@ -8551,7 +8575,7 @@ def heat_paths_last(
 
     fp = e.get("geometry_fingerprint")
     stale = (None if (not fp or not live or live == "nofp")
-             else bool(fp != live))
+             else (not _GFP.same(fp, live)))
     return {
         "has_result": True,
         "kind": _kind,
@@ -8718,7 +8742,7 @@ def _dc_map_matches(entry: Any, *, point: Dict[str, Any],
     if not ((res.get("cooling") or {}).get("heat_budget")):
         return False
     stored_fp = entry.get("geometry_fingerprint")
-    if fp and stored_fp and str(stored_fp) != str(fp):
+    if fp and stored_fp and not _GFP.same(str(stored_fp), str(fp)):
         return False
     p = entry.get("params") or {}
     for k in _DC_POINT_KEYS:
@@ -9487,6 +9511,7 @@ def duty_cycle_last(geo: Optional[str] = Query(default=None)) -> Dict[str, Any]:
     live = _live_fingerprint(parse_geo_override(geo))
     e = _LAST.get("duty_cycle")
     out: Dict[str, Any] = {"live_geometry_fingerprint": live,
+                           "live_geometry_fingerprint_aliases": list(_GFP.aliases(live)),
                            "has_result": False, "duty_cycle": None}
     if not e or e.get("result") is None:
         return out
@@ -9496,7 +9521,7 @@ def duty_cycle_last(geo: Optional[str] = Query(default=None)) -> Dict[str, Any]:
         "result": e["result"], "params": e.get("params") or {},
         "geometry_fingerprint": fp, "computed_at": e.get("computed_at"),
         "stale_geometry": (None if (not fp or not live or live == "nofp")
-                           else bool(fp != live)),
+                           else (not _GFP.same(fp, live))),
     }
     return out
 

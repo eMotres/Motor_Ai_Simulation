@@ -240,7 +240,8 @@ def _last_transient_summary():
             from motor_ai_sim.routes.simulation import _geometry_fingerprint
             live = _geometry_fingerprint()
             saved = r.get("geo_fingerprint")
-            if saved != live:
+            from motor_ai_sim.geo_fingerprint import same as _gfp_same
+            if not _gfp_same(saved, live):
                 log.info("card metrics: ignoring the last transient — it was "
                          "solved on %s, the loaded machine is %s",
                          saved or "an unstamped machine", live)
@@ -303,7 +304,15 @@ def _enrich_card_entry(entry: dict, geo: dict, sim: dict, met: dict) -> None:
     vpk = _pick("V_line_peak_V", "v_line_peak_v")
     rip = _pick("T_ripple_pct", "ripple_pct", "ripple")
     rpm = _num(sim.get("rpm")) or 0.0
-    pmech = _pick("P_mech_avg_W", "P_mech_W", "power_w")
+    # the card's power: the run's own P_mech_W (shaft side on the shaft-side
+    # convention), never the solver's diagnostic balance P_mech_avg_W (it
+    # subtracted the in-field rotor drag a second time and is signed);
+    # generators are quoted positive
+    pmech = _pick("P_mech_W", "power_w")
+    # quoted positive for a generator; a marked motor at no load keeps its negative shaft power
+    if pmech is not None and not (mm.get("shaft_convention") == "fe_on_shaft_k3d_v1"
+                                  and mm.get("op_mode") != "generator"):
+        pmech = abs(pmech)
     pelec = _pick("P_elec_in_W")
     eff = _pick("efficiency", "efficiency_pct")
     if eff is None and pmech and pelec and pelec > 0:
@@ -336,7 +345,10 @@ def _enrich_card_entry(entry: dict, geo: dict, sim: dict, met: dict) -> None:
             # merge_geo_override, not a dict-update: the preset supplies
             # primaries, the config supplies the DERIVED fields, and a plain
             # merge would mass a preset against the active design's counts.
-            _gcfg = _mgo(dict(_gc().get("geometry", {})), geo)
+            # the machine ``apply_preset`` would write: a whole preset (six stator fields) drops the live machine's optional keys it does not name
+            from motor_ai_sim.geometry.motor_geometry import describes_whole_lamination as _dwl
+            _live_geo = dict(_gc().get("geometry", {}))
+            _gcfg = _mgo(_live_geo, geo, whole=True, reset="preset") if _dwl(geo) else _mgo(_live_geo, geo)
             mass = float(_cm(_p, _gcfg, k_end=0.0)["total"])
         except Exception:
             mass = None
@@ -810,9 +822,22 @@ def apply_preset(preset_id: str,
     # the Motors list) is untouched and must never crash on a bad one — only
     # APPLY, which is the one call that actually changes the live machine,
     # is gated here.
+    # The machine that WILL be written: the live block with the preset over it.  A whole preset (it states a whole lamination) does not inherit the optional keys
+    # of the machine that was on screen (flat magnet, pocket clearance, notches off, bore margin, ...) - it is validated and written as the machine it describes.
+    # ``merge_machine`` decides (reset mode 'preset'); a preset is whole when it states a whole LAMINATION (the six stator fields) - the rule this
+    # path has always used - and a partial preset inherits every key.  A None value replaces, as the plain update always did.
+    def _resolved(geo_sec: dict) -> dict:
+        from motor_ai_sim.geometry.motor_geometry import canonical_outer_notches, describes_whole_lamination, merge_machine
+        out = merge_machine(geo_sec, geometry, whole=describes_whole_lamination(geometry), keep_none=True, reset="preset")
+        return canonical_outer_notches(out)
     if geometry:
         from motor_ai_sim.routes.geometry import check_geometry_submission
-        _checks = check_geometry_submission(dict(geometry))
+        try:
+            from motor_ai_sim.services.geometry_service import get_current_geometry
+            _base = _resolved(dict(get_current_geometry().to_dict() or {}))
+        except Exception:                                          # noqa: BLE001 - the check then judges the preset against the live object, as before
+            _base = None
+        _checks = check_geometry_submission(dict(geometry), base=_base)
         _invalid: list = []
         for _records in _checks.values():
             _invalid.extend(_records)
@@ -824,8 +849,9 @@ def apply_preset(preset_id: str,
     try:
         config = yaml.safe_load(_config_path().read_text(encoding="utf-8"))
         geo_sec = config.setdefault("geometry", {})
-        for k, v in geometry.items():
-            geo_sec[k] = v
+        _written = _resolved(geo_sec)
+        geo_sec.clear()
+        geo_sec.update(_written)
         sim_sec = config.setdefault("simulation", {})
         for k, v in simulation.items():
             sim_sec[k] = v
@@ -1117,11 +1143,29 @@ def _applied_metrics(raw: Optional[dict]) -> dict:
         ("mass_total_kg", ("mass_total_kg", "mass_kg", "mass")),
         ("torque_per_mass", ("torque_per_mass", "torque_per_mass_Nm_kg", "td")),
         ("V_line_peak_V", ("V_line_peak_V", "v_line_peak_v")),
-        ("P_mech_W", ("P_mech_W", "P_mech_avg_W")),
+        ("P_mech_W", ("P_mech_W",)),
+        # the shaft-power convention of the numbers above (1 = core loss on the
+        # shaft; absent = earlier); Compare refuses to rank a mix
+        ("shaft_conv", ("shaft_conv",)),
+        # opt-in Sweep "Cogging pp" and the settings it was measured with (Compare ranks only equal ones)
+        ("cogging_pp_Nm", ("cogging_pp_Nm",)), ("cogging_final", ("cogging_final",)),
+        ("cogging_steps", ("cogging_steps",)), ("cogging_temp_c", ("cogging_temp_c",)),
+        ("cogging_mesh_mm", ("cogging_mesh_mm",)), ("cogging_gap_layers", ("cogging_gap_layers",)),
+        ("cogging_sectors", ("cogging_sectors",)), ("cogging_basis_code", ("cogging_basis_code",)),
+        ("cogging_demag_at_load", ("cogging_demag_at_load",)), ("cogging_sig", ("cogging_sig",)),
+        # the settings the sweep point was SOLVED with (Compare refuses to rank sweeps computed at different ones)
+        ("sweep_origin", ("sweep_origin",)), ("sweep_sig", ("sweep_sig",)),
+        ("sweep_sig_scope", ("sweep_sig_scope",)),
+        ("sweep_steps", ("sweep_steps",)), ("sweep_gap_layers", ("sweep_gap_layers",)),
     ):
         v = _pick(*names)
         if v is not None:
             out[key] = v
+    # an applied point that carries the convention's marker string says so in the
+    # numbers-only form Compare reads
+    from motor_ai_sim.shaft_convention import SHAFT_CONVENTION, SHAFT_CONVENTION_CODE
+    if m.get("shaft_convention") == SHAFT_CONVENTION:
+        out["shaft_conv"] = SHAFT_CONVENTION_CODE
     # The card's own key for ripple (it reads `ripple_pct`), kept in step with
     # the solver dialect above rather than left for a reader to translate.
     if "T_ripple_pct" in out:

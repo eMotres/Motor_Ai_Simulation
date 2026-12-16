@@ -10,6 +10,7 @@ import { VIEW_MODE_KEYS } from '../../../lib/viewMode';
 import { RevisionLabel } from '../../../components/common/MotorRevisionText';
 import { useAuth } from '../../../contexts/AuthContext';
 import BilingualText from './BilingualText';
+import MyParts from './MyParts';
 import { productionApi } from '../api';
 import { productionRole } from '../helpers';
 import { productionUnreadKey, unreadFor } from '../../../lib/unreadMessages';
@@ -19,11 +20,9 @@ import { productionCardMotor } from '../../../lib/cardMotor';
 import { useUnreadCounts } from '../../../lib/useUnreadMessages';
 import type { Production } from '../types';
 import { NARROW } from '../../../lib/narrowLayout';
-import { DisplayStateControl, DisplayStateFilter, WokeBadge } from '../../../components/common/DisplayStateControl';
-import { activityAfter, DISPLAY_FILTERS, filterCounts, filterRows, productionStateKey, stateOf, type DisplayFilter, type DisplayState } from '../../../lib/displayState';
+import { DisplayStateRowControl, DisplayStateFilter, WokeBadge } from '../../../components/common/DisplayStateControl';
+import { activityAfter, filterCounts, filterRows, productionStateKey, stateOf, type DisplayFilter, type DisplayState } from '../../../lib/displayState';
 import { displayStateApi, useDisplayStates } from '../../../lib/displayStateApi';
-import { useRememberedView } from '../../../lib/useRememberedView';
-import { oneOf } from '../../../lib/viewMemory';
 
 const ProductionListPage: React.FC<{ onOpen: (p: Production) => void }> = ({ onOpen }) => {
   const { t } = useTranslation('production');
@@ -45,7 +44,7 @@ const ProductionListPage: React.FC<{ onOpen: (p: Production) => void }> = ({ onO
   const unreadOf = (p: Production) => unreadFor(unreadCounts, 'productions', productionUnreadKey(p.die, p.config), p.unread_messages);
   // Active / Parked / Archived (owner 2026-11-16): staff only; the factory's list stays exactly as before
   const { states: displayStates, reload: reloadDisplayStates } = useDisplayStates(isAdmin || accountRole === 'engineer');
-  const [displayFilter, setDisplayFilter] = useRememberedView<DisplayFilter>('production.displayFilter', 'active', oneOf(DISPLAY_FILTERS));
+  const [displayFilter, setDisplayFilter] = useState<DisplayFilter>('active');        // never remembered: a list opens on Active after a look at the archive
   const stateKey = (p: Production) => productionStateKey(p.die, p.config);
   const prodState = (p: Production) => stateOf(displayStates?.productions, stateKey(p));
   const prodWoke = (p: Production) => activityAfter(displayStates?.productions[stateKey(p)], [p.updated_at], unreadOf(p));
@@ -55,7 +54,7 @@ const ProductionListPage: React.FC<{ onOpen: (p: Production) => void }> = ({ onO
   };
   const shown = items && displayStates ? filterRows(items, displayFilter, prodState) : items;
   const stateExtra = (p: Production) => displayStates
-    ? <><WokeBadge show={prodWoke(p)} /><Box component="span" sx={{ ml: 1 }}><DisplayStateControl rec={displayStates.productions[stateKey(p)]} onChange={(next, reason) => setProdState(p, next, reason)} /></Box></>
+    ? <><WokeBadge show={prodWoke(p)} /><Box component="span" sx={{ ml: 1 }}><DisplayStateRowControl rec={displayStates.productions[stateKey(p)]} onChange={(next, reason) => setProdState(p, next, reason)} /></Box></>
     : null;
 
   return (
@@ -69,6 +68,8 @@ const ProductionListPage: React.FC<{ onOpen: (p: Production) => void }> = ({ onO
       </HeaderRight>
       {loading && <Box sx={{ display: 'flex', gap: 1.5, color: 'var(--text-3)', py: 3 }}><CircularProgress size={18} /><Typography sx={{ fontSize: 13 }}>{t('loading')}</Typography></Box>}
       {err && <Typography sx={{ fontSize: 12, color: '#f87171' }}>{err}</Typography>}
+      {/* a supplier limited to part categories: his parts of every production first (owner 2026-12-15) */}
+      {items?.some((p) => p.scope) && <MyParts onOpen={(die, config) => { const p = items.find((x) => x.die === die && x.config === config); if (p) onOpen(p); }} />}
       {!loading && !err && items && items.length === 0 && (
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
           <Typography sx={{ fontSize: 13, color: 'var(--text-4)' }}>{t('none')}</Typography>
@@ -84,7 +85,7 @@ const ProductionListPage: React.FC<{ onOpen: (p: Production) => void }> = ({ onO
             return (
               <Paper key={`${p.die}/${p.config}`} tabIndex={0} onClick={() => onOpen(p)} onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onOpen(p); } }}
                 sx={{ position: 'relative', p: 1.8, minHeight: motor ? 118 : undefined, cursor: 'pointer', bgcolor: 'var(--panel-2)', border: '1px solid var(--line-soft)', '&:hover': { borderColor: 'primary.main' } }}>
-                <Typography sx={{ fontWeight: 700, color: 'var(--text-0)' }}>{p.die} / {p.config}<RevisionLabel rev={p.product_revision?.rev} /><UnreadBadge count={unread} /></Typography>
+                <Typography sx={{ fontWeight: 700, color: 'var(--text-0)' }}>{p.die} / {p.config}<RevisionLabel rev={p.product_revision?.rev} /><UnreadBadge count={unread} />{p.open_remarks ? <Chip size="small" color="warning" variant="outlined" label={t('discussion.openShort', { count: p.open_remarks })} sx={{ ml: 0.75, height: 16, fontSize: 10 }} /> : null}</Typography>
                 {displayStates && <Box sx={{ mt: 0.5 }} onClick={(e) => e.stopPropagation()}>{stateExtra(p)}</Box>}
                 <Box sx={{ pr: motor ? 9 : 0 }}>   {/* keeps the text clear of the picture in the corner */}
                   <Box sx={{ mt: 0.5 }}><BilingualText value={p.title} size={12} /></Box>
@@ -122,7 +123,7 @@ const ProductionListPage: React.FC<{ onOpen: (p: Production) => void }> = ({ onO
                 const unread = unreadOf(p);
                 return (
                   <TableRow key={`${p.die}/${p.config}`} hover tabIndex={0} sx={{ cursor: 'pointer' }} onClick={() => onOpen(p)} onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onOpen(p); } }}>
-                    <TableCell sx={{ color: 'var(--text-0)', fontWeight: 600 }}>{p.die} / {p.config}<RevisionLabel rev={p.product_revision?.rev} /><UnreadBadge count={unread} />{stateExtra(p)}</TableCell>
+                    <TableCell sx={{ color: 'var(--text-0)', fontWeight: 600 }}>{p.die} / {p.config}<RevisionLabel rev={p.product_revision?.rev} /><UnreadBadge count={unread} />{p.open_remarks ? <Chip size="small" color="warning" variant="outlined" label={t('discussion.openShort', { count: p.open_remarks })} sx={{ ml: 0.75, height: 16, fontSize: 10 }} /> : null}{stateExtra(p)}</TableCell>
                     <TableCell><BilingualText value={p.title} size={12.5} /></TableCell>
                     <TableCell align="right">{p.order_quantity}</TableCell>
                     <TableCell align="center">{p.current_revision}</TableCell>

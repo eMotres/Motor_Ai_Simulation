@@ -179,11 +179,14 @@ def fields_dir(die: str, cfg: str, duty: str, *,
             from motor_ai_sim import workspace as _ws
         except Exception:                               # noqa: BLE001
             _ws = None
-        if (_ws is not None and _ws.is_verified_admin_request()
+        _take = _ws.take_dies_dir() if _ws is not None else None
+        if _take is not None and (_take / str(die) / "die.yaml").is_file():
+            base = _take                                    # the holder's working copy of the die: his fields land beside it, not in the shared catalogue
+        elif (_ws is not None and _ws.is_verified_admin_request()
                 and _ws.write_layer() == _ws.LAYER_PUBLISHED):
             raise ValueError(
                 "admin field saves target the shared catalog; published-layer field saves are unsupported")
-        if _ws is not None and _ws.is_verified_admin_request():
+        elif _ws is not None and _ws.is_verified_admin_request():
             # Do not silently fall back to the workspace when an admin's
             # shared destination is unavailable; that would split fields from
             # the shared definition the solver just used.
@@ -228,6 +231,9 @@ def _runs_roots(die: str, cfg: str) -> List[Path]:
                 roots = [shared]
                 if own != shared:
                     roots.append(own)
+                _take = _ws.take_dies_dir()
+                if _take is not None and (_take / str(die) / "die.yaml").is_file():
+                    roots.insert(0, _take / str(die) / "runs" / str(cfg))      # the holder's own fields first, the catalogue's below
             from motor_ai_sim.motor_access import read_through_allowed
             src = _ws.source_die_dir(str(die))
             if src is not None and read_through_allowed(str(die), str(cfg)):

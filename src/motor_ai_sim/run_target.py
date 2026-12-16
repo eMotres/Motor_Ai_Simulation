@@ -19,7 +19,7 @@ import json
 from pathlib import Path
 from typing import Any, Dict, Mapping, Optional
 
-__all__ = ["clean", "from_call", "active", "resolve", "job_machine", "run_machine", "EMPTY"]
+__all__ = ["clean", "from_call", "active", "resolve", "job_machine", "job_machine_named", "run_machine", "EMPTY"]
 
 EMPTY: Dict[str, str] = {}
 
@@ -107,6 +107,20 @@ def job_machine() -> Optional[Dict[str, str]]:
     except Exception:                                       # noqa: BLE001 - attribution never fails a run
         pass
     return None
+
+
+def job_machine_named() -> bool:
+    """Inside a job: was its target what the REQUEST named (not a copy of the loaded context)?  False outside a job or for a guess."""
+    try:
+        from motor_ai_sim import jobs
+        rid = jobs.current_run_id()
+        if rid:
+            rec = jobs.queue().status(rid)
+            if rec is not None:
+                return bool(getattr(rec, "target_named", False)) and bool(clean(rec.target))
+    except Exception:                                       # noqa: BLE001 - attribution never fails a run
+        pass
+    return False
 
 
 def run_machine() -> Dict[str, str]:

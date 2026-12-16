@@ -315,3 +315,115 @@ def test_edit_line_handles_inline_block_and_missing_forms():
     assert f("name: x\napplications: [robot]\nduties: []\n", ["marine"]) == "name: x\napplications: [marine]\nduties: []\n"
     assert f("name: x\napplications:\n  - robot\n  - marine\nduties: []\n", ["marine"]) == "name: x\napplications: [marine]\nduties: []\n"
     assert f("name: x\ndie: d\n", ["robot", "marine"]) == "name: x\ndie: d\napplications: [robot, marine]\n"
+
+
+# -- the classes of 2026-12-01: traction / generator / industrial, and the owner's names Drone / Robotics --
+
+def test_new_values_are_valid_and_the_owners_names_are_input_aliases_stored_canonically():
+    assert A.APPLICATIONS[:4] == ("propeller", "robot", "aviation", "marine")        # the old four keep their place
+    assert set(A.APPLICATIONS) >= {"traction", "generator", "industrial"}
+    assert A.validate_applications(["traction", "generator"]) == ["traction", "generator"]
+    assert A.validate_applications(["drone"]) == ["propeller"] and A.validate_applications(["robotics", "industrial"]) == ["robot", "industrial"]
+    with pytest.raises(A.ApplicationsError):
+        A.validate_applications(["drone", "propeller"])                                # the same class twice, whatever it was called
+    with pytest.raises(A.ApplicationsError) as e:
+        A.validate_applications(["rocket"])
+    assert "drone = propeller" in str(e.value)
+
+
+def _strip(out):
+    return {k: v for k, v in out.items() if k not in ("application", "applications")}
+
+
+def test_the_existing_four_values_behave_exactly_as_before(registry):
+    """Golden values of the four classes that existed (the registry fixture is the same one the older tests use)."""
+    drone, mixed = ("DRONE", "L12"), ("MIXED", "L13")
+    assert _strip(CO.cooling_options(*mixed, applications=["propeller"])) == _strip(CO.cooling_options(*mixed))
+    for app_name in ("aviation", "marine"):
+        out = CO.cooling_options(*drone, applications=[app_name])
+        assert (out["cooling_options"], out["restricted"], out["propellers"], out["default_propeller"], out["defaults"], out["propeller_hidden"]) == (None, False, [], None, {}, True)
+        out = CO.cooling_options(*mixed, applications=[app_name])
+        assert (out["cooling_options"], out["propellers"]) == (["robotics"], [])
+    out = CO.cooling_options(*drone, applications=["robot"])
+    assert (out["cooling_options"], out["restricted"], out["propellers"], out["propeller_hidden"]) == (["robotics"], True, [], True)
+
+
+@pytest.mark.parametrize("new,like", [("traction", "aviation"), ("generator", "aviation"), ("industrial", "robot")])
+def test_each_new_class_behaves_like_the_class_the_owner_named(registry, new, like):
+    for die, cfg in (("DRONE", "L12"), ("MIXED", "L13")):
+        assert _strip(CO.cooling_options(die, cfg, applications=[new])) == _strip(CO.cooling_options(die, cfg, applications=[like]))
+    assert CO.cooling_options("DRONE", "L12", applications=[new])["application"] == new
+
+
+def test_thermal_cooling_mode_per_application():
+    from motor_ai_sim import thermal_settings as TS
+    mode = lambda a: TS._application_cooling_mode({"application": a})                # noqa: E731
+    assert [mode(a) for a in ("propeller", "robot", "aviation", "marine")] == [None, "robotics", "liquid", "liquid"]
+    assert [mode(a) for a in ("traction", "generator", "industrial")] == ["liquid", None, "robotics"]
+
+
+def test_put_stores_the_alias_under_the_canonical_key(dies, granted, audit):
+    r = _put(granted, "L12", ["drone"])
+    assert r.status_code == 200 and r.json()["applications"] == ["propeller"]
+    assert yaml.safe_load((dies / DIE / "L12.yaml").read_text("utf-8"))["applications"] == ["propeller"]
+    assert _put(granted, "L12", ["traction", "generator"]).json()["applications"] == ["traction", "generator"]
+
+
+@pytest.fixture()
+def takes_file(tmp_path, monkeypatch):
+    from motor_ai_sim import takes
+    monkeypatch.setattr(takes, "path", lambda: tmp_path / "takes.json")
+    monkeypatch.delenv("MOTRES_TAKE_ENFORCE", raising=False)
+    return takes
+
+
+def _unchanged(dies):
+    return (dies / DIE / "L12.yaml").read_bytes(), not list((dies / DIE).glob("L12.yaml.bak-applications-*"))
+
+
+def test_put_refuses_while_another_account_holds_the_configuration(dies, granted, audit, takes_file):
+    """2026-12-01: the first guard asked the CALLER's own take layer, so an administrator who held nothing wrote straight through a colleague's take."""
+    before = (dies / DIE / "L12.yaml").read_bytes()
+    t = takes_file.create(DIE, "L12", "config", "holder@example.com", "US · holder", "recompute", "fp")
+    r = _put(granted, "L12", ["marine"])
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "held_by", r.text
+    assert "holder@example.com" in r.json()["detail"]["message"] and r.json()["detail"]["take"]["id"] == t["id"]
+    assert (dies / DIE / "L12.yaml").read_bytes() == before and not list((dies / DIE).glob("L12.yaml.bak-applications-*"))
+    assert not audit.exists() or "config.applications" not in audit.read_text("utf-8")
+
+
+def test_put_refuses_while_a_whole_motor_take_holds_any_configuration_of_the_die(dies, granted, audit, takes_file):
+    before = (dies / DIE / "L12.yaml").read_bytes()
+    takes_file.create(DIE, "L20", "die", "holder@example.com", "US · holder", "sheet", "fp")                 # held as a whole motor, through another configuration
+    r = _put(granted, "L12", ["marine"])
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "held_by"
+    assert (dies / DIE / "L12.yaml").read_bytes() == before
+
+
+def test_a_take_on_another_configuration_or_another_die_does_not_block_it(dies, granted, audit, takes_file):
+    takes_file.create(DIE, "L20", "config", "holder@example.com", "US · holder", "recompute", "fp")           # a configuration take holds L20 only
+    takes_file.create("Another Die", "L12", "die", "holder2@example.com", "US · other", "x", "fp")
+    assert _put(granted, "L12", ["marine"]).status_code == 200
+
+
+def test_the_holder_with_the_take_id_may_write_and_the_take_follows(dies, granted, audit, takes_file):
+    from motor_ai_sim.routes import family as fam
+    fp = fam.catalog_fingerprint(DIE, "L12", "config")
+    t = takes_file.create(DIE, "L12", "config", ADMIN, "US · me", "classify", fp)
+    r = client.put(f"/api/family/config/{DIE}/L12/applications", headers={**granted, "X-Take-Id": t["id"]}, json={"applications": ["marine"]})
+    assert r.status_code == 200, r.text
+    held = takes_file.covering(DIE, "L12")
+    assert held["fingerprint"] == fam.catalog_fingerprint(DIE, "L12", "config")                               # the holder's own write moved it: no catalog_changed afterwards
+    assert _put(granted, "L12", ["propeller"]).status_code == 409                                              # the same account without the id is refused too (one account, many sessions)
+
+
+def test_applications_stay_a_design_key_in_a_take():
+    """Not bookkeeping: an application switches how a run is cooled (robotics / liquid mode, no propeller), so a change inside a take needs the approval."""
+    from motor_ai_sim import take_promote as TP
+    assert "applications" not in TP.BOOKKEEPING_KEYS
+
+
+def test_the_design_agent_filter_lists_every_class():
+    from motor_ai_sim.design_agent import tools as T
+    enum = next(s for s in T.TOOL_SPECS if s["name"] == "list_motors")["input_schema"]["properties"]["application"]["enum"]
+    assert enum == ["any", *A.APPLICATIONS]

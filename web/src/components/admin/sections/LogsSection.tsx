@@ -134,9 +134,8 @@ const LogsSection: React.FC = () => {
                   <Select
                     value={t.status} variant="standard" disableUnderline disabled={busy === t.id}
                     onChange={(e) => void changeTicketStatus(t, e.target.value)}
-                    sx={{
-                      fontSize: 12, fontWeight: 700, color: T_STATUS_COLOR[t.status] ?? 'var(--text-2)',
-                      '& .MuiSelect-select': { py: 0.25, pr: '20px !important' }, '& svg': { color: 'var(--text-4)' },
+                    sx={{ fontWeight: 700, color: T_STATUS_COLOR[t.status] ?? 'var(--text-2)',
+                      '& .MuiSelect-select': { pr: '20px !important' }, '& svg': { color: 'var(--text-4)' },
                     }}
                   >
                     {TICKET_STATUSES.map((s) => (

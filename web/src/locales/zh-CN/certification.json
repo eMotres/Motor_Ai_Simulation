@@ -1,0 +1,75 @@
+{
+  "tab": "认证",
+  "title": "安全测试与认证",
+  "tip": "请告知产品面向的市场以及所需的证书或标准。工程师据此规划测试。",
+  "readOnly": "仅查看",
+  "save": "保存",
+  "discard": "放弃修改",
+  "saved": "已保存",
+  "cancel": "取消",
+  "markets": {
+    "label": "目标市场",
+    "EU": "欧盟",
+    "UK": "英国",
+    "USA": "美国",
+    "Canada": "加拿大",
+    "China": "中国",
+    "other": "其他"
+  },
+  "marketsOtherText": "其他市场",
+  "standardsOtherText": "其他证书或标准",
+  "standards": {
+    "label": "所需证书和标准",
+    "tip": "从列表中选择;将鼠标移到信息图标上可查看通俗说明。列表中没有的请填写在下方栏中。"
+  },
+  "scope": {
+    "label": "认证对象",
+    "tip": "仅发电机或电机本身,或内含我们电机的完整产品。",
+    "machine_only": "仅发电机/电机",
+    "complete_product": "内含我们电机的完整产品"
+  },
+  "certifier": {
+    "label": "完整产品由谁认证",
+    "customer": "我们自己(客户)",
+    "help_needed": "需要协助"
+  },
+  "wantedDate": "期望日期",
+  "notes": "备注",
+  "files": {
+    "title": "文件",
+    "tip": "您自己的标准清单和测试要求。PDF、DOCX、PNG 或 JPEG,每个最大 {mb} MB。",
+    "none": "暂无文件。",
+    "note": "备注",
+    "upload": "上传文件",
+    "download": "下载",
+    "remove": "移除"
+  },
+  "history": {
+    "title": "修改记录",
+    "none": "暂无修改。",
+    "when": "时间",
+    "who": "人员",
+    "what": "修改内容"
+  },
+  "fields": {
+    "markets": "市场",
+    "markets_other": "其他市场",
+    "standards": "标准",
+    "standards_other": "其他标准",
+    "scope": "认证对象",
+    "certifier": "认证方",
+    "wanted_date": "期望日期",
+    "notes": "备注"
+  },
+  "standardsEditor": {
+    "open": "编辑标准列表",
+    "title": "标准列表",
+    "code": "代号",
+    "titleField": "标题",
+    "description": "通俗说明",
+    "zhTitle": "标题(中文)",
+    "zhDescription": "说明(中文)",
+    "add": "添加标准",
+    "remove": "从列表中移除"
+  }
+}

@@ -9,22 +9,20 @@ import { HeaderRight, HeaderTabs } from '../../../components/common/PanelHeader'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
   import {
   Alert, Box, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
-  Divider, FormControlLabel, IconButton, MenuItem, Paper, Select, Stack, TextField, ToggleButton, ToggleButtonGroup,
+  Divider, FormControlLabel, IconButton, MenuItem, Paper, Select, Stack, Switch, TextField, ToggleButton, ToggleButtonGroup,
   Tooltip, Typography, Checkbox,
 } from '@mui/material';
   import AddIcon from '@mui/icons-material/Add';
-  import ArrowBackIcon from '@mui/icons-material/ArrowBack';
   import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
   import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
   import HelpTip from '../../../components/common/HelpTip';
   import ViewModeToggle, { useViewMode } from '../../../components/common/ViewModeToggle';
   import { VIEW_MODE_KEYS } from '../../../lib/viewMode';
   import ProjectOverview from './ProjectOverview';
-  import { DisplayStateControl, DisplayStateFilter, WokeBadge } from '../../../components/common/DisplayStateControl';
-  import { activityAfter, DISPLAY_FILTERS, filterCounts, filterRows, stateOf, type DisplayFilter, type DisplayState } from '../../../lib/displayState';
+  import BackToListButton from '../../../components/common/BackToListButton';
+  import { DisplayStateRowControl, DisplayStateFilter, WokeBadge } from '../../../components/common/DisplayStateControl';
+  import { activityAfter, filterCounts, filterRows, stateOf, type DisplayFilter, type DisplayState } from '../../../lib/displayState';
   import { displayStateApi, useDisplayStates } from '../../../lib/displayStateApi';
-  import { useRememberedView } from '../../../lib/useRememberedView';
-  import { oneOf } from '../../../lib/viewMemory';
   import MotorRevisionText from '../../../components/common/MotorRevisionText';
   import MotorDesignation from '../../../components/common/MotorDesignation';
   import { useAuth } from '../../../contexts/AuthContext';
@@ -45,12 +43,20 @@ import { shownStatus } from '../projectStage';
   import { createFromHandoff } from '../../../lib/support';
   import ProjectDocuments from './ProjectDocuments';
   import ProjectProductions from './ProjectProductions';
+  import ProjectModel3DTabLabel from '../../../components/model3d/ProjectModel3DTabLabel';   // tab "3D model" (owner 2026-11-22); the viewer is lazy
+  import { lazy as lazyModel3d, Suspense as Model3DSuspense } from 'react';
+  import { watchChunkImport as watchModel3dChunk } from '../../../lib/chunkReload';
+  import ContractTabLabel from '../../../components/contract/ContractTabLabel';   // section "Contract" (owner 2026-11-22); the section is lazy
+  import { useContractVisible } from '../../../components/contract/contractModel';
+  import CertificationTabLabel from '../../../components/certification/CertificationTabLabel';   // section "Certification" (owner 2026-12-05); lazy like the Contract one
+  import { useCertificationVisible } from '../../../components/certification/certificationModel';
+  import { lazy as lazyContract, Suspense as ContractSuspense } from 'react';
+  import { watchChunkImport as watchContractChunk } from '../../../lib/chunkReload';
   import CostEstimateWizard from './costEstimate/CostEstimateWizard';
   import ProjectQuote from './ProjectQuote';
-  import ProjectTimeline from './ProjectTimeline';
   import { hasProductionView, type ProjectProductionEntry } from '../projectProductions';
   import ProjectCover from './ProjectCover';
-  import SpecWizard from './specWizard/SpecWizard';
+  import SpecView, { SpecViewSwitch, useSpecViewMode } from './specWizard/SpecView';
   import { useSpecFields } from './specWizard/useSpecFields';
   import { buildWizardSteps, stepCommentRefs } from './specWizard/steps';
   import { wizardProfile } from './specWizard/profile';
@@ -72,10 +78,19 @@ import { shownStatus } from '../projectStage';
   import { acceptedProjectStatus, allowedProjectStatuses, cancelProjectStatus, pendingStatusForProject, proposeProjectStatus, visibleProjectVersions } from '../motorStatus';
   import { NARROW } from '../../../lib/narrowLayout';
   import { clearView, readView, writeView } from '../../../lib/viewMemory';
+  import { audienceBlockedReason, choiceFor, fixedAudience, isInternal, reconcileChoice, replyPayload, type AudienceChoice } from '../internalMessage';
+  import { MessageAudience } from './MessageAudience';
   import { developmentViewScope, parseDevelopmentView, restorableView, type DevelopmentView } from '../viewState';
-  import { appLinkPath, newProjectIntent, parseAppLink, type AppLink } from '../../../lib/appLink';
+  import { appLinkPath, newProjectIntent, parseAppLink, takeBareAtLoad, type AppLink } from '../../../lib/appLink';
   import DigestSettings from '../../../components/digest/DigestSettings';
-type ViewTab = 'specification' | 'motors' | 'messages' | 'notes' | 'documents' | 'production' | 'timeline' | 'quote' | 'cost';
+  import { PROJECT_TYPES, projectTypeOf, setProjectType, type ProjectType } from '../projectType';
+  import ProjectTypeIcon from './ProjectTypeIcon';
+  import TypedSpecForm from './TypedSpecForm';
+  import ControllerSpecForm from './ControllerSpecForm';
+const ProjectModel3D = lazyModel3d(watchModel3dChunk(() => import('../../../components/model3d/ProjectModel3D')));   // tab "3D model" (owner 2026-11-22): the viewer loads when the tab opens
+const ProjectCertification = lazyContract(watchContractChunk(() => import('../../../components/certification/ProjectCertification')));   // loads when the tab opens
+const ProjectContract = lazyContract(watchContractChunk(() => import('../../../components/contract/ProjectContract')));   // section "Contract" (owner 2026-11-22): loads when the tab opens
+type ViewTab = 'specification' | 'motors' | 'messages' | 'documents' | 'production' | 'quote' | 'cost' | 'model3d' | 'contract' | 'certification';
 const DEFAULT_DRAFT: SpecDraft = { schema_version: 2, fields: {}, mission_profile: [], production: {} };
 /** The ONE progress number everywhere (owner 2026-11-06): the required fields ANSWERED of all required.  A field marked "Answer later" is not
  *  answered; `filled_required` of the API counts it, so it is only the fallback of an answer that has no `answered`. */
@@ -93,7 +108,8 @@ const normaliseDraft = (value: unknown): SpecDraft => {
 export default function DevelopmentPage() {
   // 'controller' too: the Supply step's battery block reads it (useTranslation suspends until a namespace is loaded; asking for it here
   // makes that wait happen when the page opens, not in the middle of a click on the Supply step after a reload)
-  const { t: tr, i18n } = useTranslation(['development', 'controller']);
+  const { t: tr, i18n } = useTranslation(['development', 'controller', 'controllerProject']);
+  const ct = (key: string, args?: Record<string, unknown>) => tr(key, { ns: 'controllerProject', ...args });
   const { user, isAdmin, role } = useAuth();
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [selected, setSelected] = useState<ProjectSummary | null>(null);
@@ -102,6 +118,10 @@ export default function DevelopmentPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [view, setView] = useState<ViewTab>('specification');
+  const contractVisible = useContractVisible(selected?.id);   // the server decides (staff, owner, members who see prices); null = not known yet
+  useEffect(() => { if (view === 'contract' && contractVisible === false) setView('specification'); }, [view, contractVisible]);
+  const certificationVisible = useCertificationVisible(selected?.id);   // the server decides (members, staff; never a factory account); null = not known yet
+  useEffect(() => { if (view === 'certification' && certificationVisible === false) setView('specification'); }, [view, certificationVisible]);   // a remembered Contract view the caller may not open
   const [viewMode, setViewMode] = useViewMode(VIEW_MODE_KEYS.development, 'cards');
   // a closed project leaves the list; the box brings the closed ones back (owner 2026-11-12)
   const [showClosed, setShowClosed] = useState(false);
@@ -117,9 +137,16 @@ export default function DevelopmentPage() {
   const [renameTo, setRenameTo] = useState<string | null>(null);   // the rename dialog of staff: open while not null
   const [title, setTitle] = useState('');
   const [org, setOrg] = useState('');
+  const [newType, setNewType] = useState<ProjectType>('motor');
+  const [pendingType, setPendingType] = useState<ProjectType | null>(null);
   const [projectId, setProjectId] = useState('');
   const [email, setEmail] = useState('');
   const [memberRole, setMemberRole] = useState('customer');
+  const [memberPrices, setMemberPrices] = useState(false);
+  const [messageRestricted, setMessageRestricted] = useState(false);
+  const [audienceState, setAudienceState] = useState<AudienceChoice | null>(null);          // staff's explicit audience of the composer (internalMessage.ts)
+  const [reviewTargetId, setReviewTargetId] = useState<string | null>(null);   // the note the user clicked to answer (null = a new note)
+  const [reviewAudienceState, setReviewAudienceState] = useState<AudienceChoice | null>(null);   // the same for the field / section review dialog
   const [picker, setPicker] = useState<{ this_project: ProjectMotorPickerItem[]; catalog: ProjectMotorPickerItem[] }>({ this_project: [], catalog: [] });
   const [snapshots, setSnapshots] = useState<ProjectSnapshot[]>([]);
   const [showAllVersions, setShowAllVersions] = useState(false);
@@ -156,8 +183,10 @@ export default function DevelopmentPage() {
   const [catalog, setCatalog] = useState<CatalogController[]>([]);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [messages, setMessages] = useState<ProjectThreadMessage[]>([]);
-  // the productions of the linked motors (owner 2026-11-02): derived on the server from linked_motors, never linked by hand
+  // the productions of the linked motors (owner 2026-11-02: derived on the server from linked_motors) and the board / assembly
+  // productions linked by hand (owner 2026-12-14)
   const [productions, setProductions] = useState<ProjectProductionEntry[]>([]);
+  const [productionsRev, setProductionsRev] = useState(0);
   useEffect(() => {
     const id = selected?.id;
     setProductions([]);
@@ -165,7 +194,7 @@ export default function DevelopmentPage() {
     let live = true;
     void developmentApi.productions(id).then((rows) => { if (live) setProductions(rows); }).catch(() => { /* no production view */ });
     return () => { live = false; };
-  }, [selected?.id]);
+  }, [selected?.id, productionsRev]);
   const [message, setMessage] = useState('');
   const [messageFieldRef, setMessageFieldRef] = useState('');
   const [reviewField, setReviewField] = useState('');
@@ -197,7 +226,7 @@ export default function DevelopmentPage() {
   const canManageGlobally = isAdmin || role === 'engineer';
   // Active / Parked / Archived (owner 2026-11-16): staff only; customers keep the "show closed" box exactly as before
   const { states: displayStates, reload: reloadDisplayStates } = useDisplayStates(canManageGlobally);
-  const [displayFilter, setDisplayFilter] = useRememberedView<DisplayFilter>('development.displayFilter', 'active', oneOf(DISPLAY_FILTERS));
+  const [displayFilter, setDisplayFilter] = useState<DisplayFilter>('active');        // never remembered: a list opens on Active after a look at the archive
   const projectState = (p: ProjectSummary) => stateOf(displayStates?.projects, p.id);
   const projectWoke = (p: ProjectSummary) => activityAfter(displayStates?.projects[p.id], [p.updated_at, p.spec_submitted?.at], projectUnread(p));
   const setProjectState = async (p: ProjectSummary, next: DisplayState, reason: string) => {
@@ -309,6 +338,7 @@ export default function DevelopmentPage() {
     const identity = user?.email;
     if (!identity || loading || selected || viewRestoredFor.current === identity) return;
     viewRestoredFor.current = identity;
+    if (takeBareAtLoad('development')) return;           // the address was /projects: the list shows, the remembered project does not open (the URL wins, owner 2026-12-04)
     let linkPending = false;
     try { linkPending = !!sessionStorage.getItem('development.openProject'); } catch { /* storage blocked */ }
     const saved = readView(developmentViewScope(identity), parseDevelopmentView);
@@ -479,7 +509,10 @@ export default function DevelopmentPage() {
   const reloadAfterApplyRef = useRef(reloadAfterApply);
   reloadAfterApplyRef.current = reloadAfterApply;
   const setAssistantSpec = useAssistantPlace((s) => s.setSpec);
-  const specShown = view === 'specification' && !!selected && !!spec;
+  const projectKind = projectTypeOf(selected);
+  const isController = projectKind === 'controller';      // the controller form: no motor assistant, no motor completeness
+  const isMotorProject = projectKind === 'motor';         // the motor specification, its completeness and its status bar (propeller / other: their own forms)
+  const specShown = view === 'specification' && !!selected && !!spec && isMotorProject;
   useEffect(() => {
     if (!specShown || !selected) { setAssistantSpec(null); return undefined; }
     setAssistantSpec({ projectId: selected.id, title: selected.title, schema, beforeApply: flushBeforeApply,
@@ -538,6 +571,8 @@ export default function DevelopmentPage() {
   /** Ask the wizard to open a field: it goes to the field's step, opens its group and focuses the first input. */
   const [reveal, setReveal] = useState<{ field: string; n: number } | null>(null);
   const revealField = (fieldId: string) => setReveal((old) => ({ field: fieldId, n: (old?.n ?? 0) + 1 }));
+  // the Specification's Table | Wizard view: decided once per opened project, the switch in the project title row (owner 2026-11-18)
+  const specView = useSpecViewMode(user?.email ? developmentViewScope(user.email) : null, selected?.id ?? null, spec ? spec.draft as SpecDraft : null, reveal);
   const onSubmitSpec = async () => {
     if (!selected || !spec) return;
     const missing = [...requiredFieldIds(sections, draftRef.current), ...invertedWindowFieldIds(sections, draftRef.current)];    if (missing.length) {      setSubmitError(missing.map((id) => `${label(sections.flatMap((s) => s.fields).find((f) => f.id === id)?.short_label ?? id)}: ${tr('validationError')}`));      setFieldErrors(Object.fromEntries(missing.map((id) => [id, tr('validationError')])));      revealField(missing[0]);      return;    }
@@ -619,7 +654,7 @@ export default function DevelopmentPage() {
     const id = selected.id; const token = projectToken.current;
     try {
       if (tab === 'messages') { const result = await developmentApi.thread(id); if (projectToken.current === token && currentProjectRef.current === id) setMessages(result); }
-      if (tab === 'motors') await loadProjectMotors(id, token);
+      if (tab === 'motors' || tab === 'model3d') await loadProjectMotors(id, token);   // 3D model: the linked configurations (owner 2026-11-22)
     } catch (e) { if (projectToken.current === token && currentProjectRef.current === id) setError(e instanceof Error ? e.message : String(e)); }
   };
   // ...and once that project is loaded, show the view the link named (a motor step opens the Motors view)
@@ -627,8 +662,8 @@ export default function DevelopmentPage() {
     const link = linkTarget.current;
     if (!link || !selected || !spec || selected.id !== link.id) return;
     linkTarget.current = null;
-    const wanted: ViewTab = link.view ?? (link.die ? 'motors' : 'specification');
-    const next: ViewTab = wanted === 'notes' && !canManageGlobally ? 'specification' : wanted;
+    const wanted: ViewTab = (link.view === 'notes' ? 'messages' : link.view) ?? (link.die ? 'motors' : 'specification');   // an old link to the Internal notes tab opens Messages
+    const next: ViewTab = wanted;
     if (next === 'specification') setView('specification'); else void openTab(next);
   }, [selected, spec, canManageGlobally]);
   const changeShowAllVersions = (value: boolean) => {
@@ -664,16 +699,27 @@ export default function DevelopmentPage() {
     setBusy(true); setError('');
     try {
       // a customer sends only the title and company: the server makes the id and the account becomes the project owner
-      const p = await developmentApi.create(createPayload(canManageGlobally, { title, org, id: projectId }));
+      const p = await developmentApi.create(createPayload(canManageGlobally, { title, org, id: projectId, type: newType }));
       const openSpec = openSpecAfterCreate.current && !canManageGlobally;
       openSpecAfterCreate.current = false;
       if (openSpec) {                                // the assistant opens in fill mode on the new project's first specification step
         try { window.localStorage.setItem('specAssistant.fill', '1'); } catch { /* storage blocked */ }
       }
-      setCreateOpen(false); setTitle(''); setOrg(''); setProjectId(''); await refreshProjects(); await loadProject(p);
+      setCreateOpen(false); setTitle(''); setOrg(''); setProjectId(''); setNewType('motor'); await refreshProjects(); await loadProject(p);
       if (openSpec) { setView('specification'); setStep(0); requestAssistantOpen(); }
     }
     catch (e) { setError(createErrorText(e, tr)); } finally { setBusy(false); }
+  };
+  const submitType = async () => {
+    const next = pendingType;
+    if (!selected || !next) return;
+    const id = selected.id; const token = projectToken.current;
+    setBusy(true); setError('');
+    try {
+      const updated = await setProjectType<ProjectSummary>(id, next);
+      if (!isCurrentProject(id, token)) return;
+      setSelected(updated); setProjects((list) => list.map((p) => (p.id === id ? updated : p))); setPendingType(null);
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
   };
   const submitRename = async () => {
     const name = renameTo?.trim();
@@ -687,10 +733,23 @@ export default function DevelopmentPage() {
     } catch (e) { if (isCurrentProject(id, token)) setError(e instanceof Error ? e.message : String(e)); }
     finally { if (isCurrentProject(id, token)) setBusy(false); }
   };
+  // who decides about the prices: the server says (MOTRES staff and the project owner), the page does not derive it
+  const canSetPrices = !!selected && selected.can_manage_prices === true;
+  const canPostInternal = !!selected && selected.can_post_internal === true;   // the server capability, never a client guess
+  const audience = choiceFor(audienceState, selected?.id ?? '', user?.email ?? '');   // a choice made under another project or account is gone
+  const audienceBlocked = audienceBlockedReason(canPostInternal, audience);
+  // a transition of project or identity DROPS the stored choices (never masks them), and so does a change of the review target
+  useEffect(() => { setAudienceState((cur) => reconcileChoice(cur, selected?.id ?? '', user?.email ?? '')); setReviewAudienceState((cur) => reconcileChoice(cur, selected?.id ?? '', user?.email ?? '')); setReviewTargetId(null); }, [selected?.id, user?.email]);
+  const switchPrices = async (member: string, value: boolean) => {
+    if (!selected) return;
+    setBusy(true); setError('');
+    try { await developmentApi.setSeesPrices(selected.id, member, value); await loadProject(selected); }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
+  };
   const submitInvite = async () => {
     if (!selected) return;
     setBusy(true); setError('');
-    try { await developmentApi.invite(selected.id, email.trim(), memberRole); setInviteOpen(false); setEmail(''); await loadProject(selected); await refreshProjects(); }
+    try { await developmentApi.invite(selected.id, email.trim(), memberRole, canSetPrices && memberRole !== 'owner' ? memberPrices : undefined); setInviteOpen(false); setEmail(''); setMemberPrices(false); await loadProject(selected); await refreshProjects(); }
     catch (e) { setError(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
   };
   const submitLink = async (item: ProjectMotorPickerItem) => {
@@ -704,13 +763,17 @@ export default function DevelopmentPage() {
   const restoreMotor = async (item: ProjectMotorPickerItem) => { if (!selected) return; const id = selected.id; const token = projectToken.current; const isCurrent = () => projectToken.current === token && currentProjectRef.current === id; setBusy(true); setError(''); try { await developmentApi.linkMotor(id, item.die, item.config); const choices = await developmentApi.motorPicker(id); if (isCurrent()) { setPicker(choices); await loadProjectMotors(id, token); await refreshProjects(); } } catch (e) { if (isCurrent()) setError(e instanceof Error ? e.message : String(e)); } finally { if (isCurrent()) setBusy(false); } };
   const confirmUnlink = async () => { if (!selected || !unlinkTarget) return; const id = selected.id; const token = projectToken.current; const isCurrent = () => projectToken.current === token && currentProjectRef.current === id; const target = unlinkTarget; setBusy(true); setError(''); try { await developmentApi.unlinkMotor(id, target.canonical_die ?? target.die, target.config); const choices = await developmentApi.motorPicker(id); if (isCurrent()) { setUnlinkTarget(null); setPicker(choices); await loadProjectMotors(id, token); await refreshProjects(); } } catch (e) { if (isCurrent()) setError(e instanceof Error ? e.message : String(e)); } finally { if (isCurrent()) setBusy(false); } };
   const postMessage = async () => {
-    if (!selected || !message.trim()) return;
+    if (!selected || !message.trim() || audienceBlocked !== null) return;
     const id = selected.id; const token = projectToken.current; setBusy(true); setError('');
-    try { await developmentApi.postMessage(id, message.trim(), messageFieldRef || undefined); const thread = await developmentApi.thread(id); if (projectToken.current === token && currentProjectRef.current === id) { setMessage(''); setMessageFieldRef(''); setMessages(thread); } }
+    try { await developmentApi.postMessage(id, message.trim(), messageFieldRef || undefined, {}, canSetPrices && messageRestricted, isInternal(canPostInternal, audience)); const thread = await developmentApi.thread(id); if (projectToken.current === token && currentProjectRef.current === id) { setMessage(''); setMessageFieldRef(''); setMessageRestricted(false); setAudienceState(null); setMessages(thread); } }
     catch (e) { if (projectToken.current === token && currentProjectRef.current === id) setError(e instanceof Error ? e.message : String(e)); } finally { if (projectToken.current === token) setBusy(false); }
   };
-  const postFieldReview = async () => {    if (!selected || !reviewField || !reviewComment.trim()) return;    const id = selected.id, token = projectToken.current;    const rowId = reviewField.startsWith('mission_profile:') ? reviewField.slice('mission_profile:'.length) : undefined;    setBusy(true); setError('');    try {      if (canEditSpec) await flushSave();      if (projectToken.current !== token || currentProjectRef.current !== id) return;      await developmentApi.postMessage(id, reviewComment.trim(), reviewField, { revision: revisionRef.current, row_id: rowId });      const thread = await developmentApi.thread(id);      if (projectToken.current === token && currentProjectRef.current === id) { setReviewComment(''); setMessages(thread); }    }    catch (e) { if (projectToken.current === token && currentProjectRef.current === id) setError(e instanceof Error ? e.message : String(e)); }    finally { if (projectToken.current === token) setBusy(false); }  };  const resolveReviewMessage = async (messageId: string, resolved: boolean) => {    if (!selected) return;    const id = selected.id, token = projectToken.current;    try { await developmentApi.resolveMessage(id, messageId, resolved); const thread = await developmentApi.thread(id); if (projectToken.current === token && currentProjectRef.current === id) setMessages(thread); }    catch (e) { if (projectToken.current === token) setError(e instanceof Error ? e.message : String(e)); }  };  const reviewRefs = (ref: string) => { const card = ref.startsWith('section:') ? sections.find((item) => stepCommentRefs(item).includes(ref)) : undefined; return card ? stepCommentRefs(card) : [ref]; };  const openFieldReview = (fieldRef: string) => {    setReviewField(fieldRef);    setFieldReviewOpen(true);  };
-  const fields = useSpecFields({ tr, lang, draftRef, updateDraft, spec, steps: sections, profile, canEditSpec, busy, migrationBusy, fieldErrors: { ...fieldErrors, ...rejected }, messages, catalog, openFieldReview });
+  const reviewThread = reviewField ? messages.filter((m) => reviewRefs(reviewField).some((ref) => matchesFieldReference(m.field_ref, ref))) : [];
+  const reviewParent = reviewTargetId ? reviewThread.find((m) => m.id === reviewTargetId) : undefined;   // the answer goes INSIDE the note the user chose: the server inherits its marks
+  const reviewAudience = choiceFor(reviewAudienceState, selected?.id ?? '', user?.email ?? '');
+  const reviewAudienceBlocked = audienceBlockedReason(canPostInternal, reviewAudience, reviewParent);
+  const postFieldReview = async () => {    if (!selected || !reviewField || !reviewComment.trim() || reviewAudienceBlocked !== null) return;    const id = selected.id, token = projectToken.current;    const rowId = reviewField.startsWith('mission_profile:') ? reviewField.slice('mission_profile:'.length) : undefined;    setBusy(true); setError('');    try {      if (canEditSpec) await flushSave();      if (projectToken.current !== token || currentProjectRef.current !== id) return;      await developmentApi.postMessage(id, reviewComment.trim(), reviewField, { revision: revisionRef.current, row_id: rowId, reply_to: replyPayload(reviewParent, canPostInternal, reviewAudience).reply_to }, false, replyPayload(reviewParent, canPostInternal, reviewAudience).staff_only);      const thread = await developmentApi.thread(id);      if (projectToken.current === token && currentProjectRef.current === id) { setReviewComment(''); setReviewAudienceState(null); setReviewTargetId(null); setMessages(thread); }    }    catch (e) { if (projectToken.current === token && currentProjectRef.current === id) setError(e instanceof Error ? e.message : String(e)); }    finally { if (projectToken.current === token) setBusy(false); }  };  const resolveReviewMessage = async (messageId: string, resolved: boolean) => {    if (!selected) return;    const id = selected.id, token = projectToken.current;    try { await developmentApi.resolveMessage(id, messageId, resolved); const thread = await developmentApi.thread(id); if (projectToken.current === token && currentProjectRef.current === id) setMessages(thread); }    catch (e) { if (projectToken.current === token) setError(e instanceof Error ? e.message : String(e)); }  };  function reviewRefs(ref: string): string[] { const card = ref.startsWith('section:') ? sections.find((item) => stepCommentRefs(item).includes(ref)) : undefined; return card ? stepCommentRefs(card) : [ref]; }  const openFieldReview = (fieldRef: string) => {    setReviewField(fieldRef); setReviewTargetId(null); setReviewAudienceState(null);    setFieldReviewOpen(true);  };
+  const fields = useSpecFields({ tr, lang, draftRef, updateDraft, spec, steps: sections, profile, canEditSpec, busy, migrationBusy, fieldErrors: { ...fieldErrors, ...rejected }, messages, catalog, openFieldReview, projectId: selected?.id });
   const { label, sectionTitle } = fields;
   // a customer never reads the name of the commercial stage (no price talk while designing)
   const statusText = (status: string, sub?: ProjectSummary['spec_submitted']) => !canManageGlobally && status === 'quote' ? tr('statusCustomerQuote') : tr(`status.${shownStatus(status, sub)}`);
@@ -736,54 +799,65 @@ export default function DevelopmentPage() {
   if (!selected) return <Box sx={{ p: 2.5, overflowY: 'auto', height: '100%' }}>
     <HeaderRight tab="development">{staffLists && <DisplayStateFilter value={displayFilter} onChange={setDisplayFilter} counts={filterCounts(projects, projectState, projectWoke)} />}{!staffLists && projects.some((p) => p.status === 'closed') && <FormControlLabel sx={{ mr: 0.5 }} control={<Checkbox size="small" data-testid="projects-show-closed" checked={showClosed} onChange={(e) => setShowClosed(e.target.checked)} />} label={<Typography sx={{ fontSize: 12 }}>{tr('showClosed')}</Typography>} />}<HelpTip title={tr('titleTip')} /><ViewModeToggle mode={viewMode} onChange={setViewMode} /><Button size="small" startIcon={<AddIcon />} onClick={() => setCreateOpen(true)}>{tr('newProject')}</Button></HeaderRight>
     {error && <Alert severity="error" sx={{ mb: 1 }}>{error}</Alert>}
-    {projects.length === 0 ? <Typography sx={{ color: 'var(--text-3)', fontSize: 13 }}>{tr('noProjects')}</Typography> : <ProjectOverview projects={staffLists ? filterRows(projects, displayFilter, projectState) : showClosed ? projects : projects.filter((p) => p.status !== 'closed')} rowExtra={staffLists ? (p) => <><WokeBadge show={projectWoke(p)} /><DisplayStateControl rec={displayStates?.projects[p.id]} busy={busy} onChange={(next, reason) => setProjectState(p, next, reason)} /></> : undefined} mode={viewMode} unread={projectUnread} email={user?.email ?? ''} language={lang} onOpen={(p) => void loadProject(p)} t={tr} />}
-    <CreateDialog open={createOpen} busy={busy} staff={canManageGlobally} title={title} org={org} id={projectId} onTitle={setTitle} onOrg={setOrg} onId={setProjectId} onClose={() => setCreateOpen(false)} onSubmit={() => void submitCreate()} t={tr} />
+    {projects.length === 0 ? <Typography sx={{ color: 'var(--text-3)', fontSize: 13 }}>{tr('noProjects')}</Typography> : <ProjectOverview projects={staffLists ? filterRows(projects, displayFilter, projectState) : showClosed ? projects : projects.filter((p) => p.status !== 'closed')} rowExtra={staffLists ? (p) => <><WokeBadge show={projectWoke(p)} /><DisplayStateRowControl rec={displayStates?.projects[p.id]} busy={busy} onChange={(next, reason) => setProjectState(p, next, reason)} /></> : undefined} mode={viewMode} unread={projectUnread} email={user?.email ?? ''} language={lang} onOpen={(p) => void loadProject(p)} t={tr} />}
+    <CreateDialog open={createOpen} busy={busy} staff={canManageGlobally} title={title} org={org} id={projectId} type={newType} onTitle={setTitle} onOrg={setOrg} onId={setProjectId} onType={setNewType} onClose={() => setCreateOpen(false)} onSubmit={() => void submitCreate()} t={tr} ct={ct} />
   </Box>;
+  // "+ Link motor", "Latest / All versions" and the activity chip of the Motors & results page: they sit in the SAME row as "Updates by e-mail"
+  // (DigestSettings `actions`) when that row is shown, else in a row of their own (owner 2026-11-26)
+  const motorsActions = view === 'motors' && !isController ? <>
+        <ActivityChip rows={activityRows} t={tr} />
+        {canManageGlobally && <Button size="small" startIcon={<AddIcon />} onClick={async () => { if (selected) { try { setPicker(await developmentApi.motorPicker(selected.id)); setLinkOpen(true); } catch (e) { setError(e instanceof Error ? e.message : String(e)); } } }}>{tr('linkMotor')}</Button>}
+        <Tooltip title={tr('versionView.tip')}><ToggleButtonGroup exclusive size="small" value={showAllVersions ? 'all' : 'latest'} onChange={(_, next: 'latest' | 'all' | null) => { if (next) changeShowAllVersions(next === 'all'); }} aria-label={tr('versionView.label')}>
+          <ToggleButton value="latest" sx={{ textTransform: 'none', px: 1.2, py: 0.2, fontSize: 11 }}>{tr('versionView.latest')}</ToggleButton>
+          <ToggleButton value="all" sx={{ textTransform: 'none', px: 1.2, py: 0.2, fontSize: 11 }}>{tr('versionView.all')}</ToggleButton>
+        </ToggleButtonGroup></Tooltip>
+</> : null;
   return <Box sx={{ p: 2, overflowY: 'auto', height: '100%', width: '100%' }}>
-    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1.5, flexWrap: 'wrap' }}><Button size="small" startIcon={<ArrowBackIcon />} onClick={() => void backToList()}>{tr('back')}</Button><Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flex: 1, minWidth: 0, [NARROW]: { flex: '1 1 100%' } }}><Tooltip title={selected.customer_org || ''}><Typography sx={{ fontSize: 17, fontWeight: 800, color: 'var(--text-0)' }}>{selected.title}</Typography></Tooltip>{canManageGlobally && <Tooltip title={tr('renameProjectTip')}><IconButton size="small" data-testid="rename-project" aria-label={tr('renameProject')} disabled={busy} onClick={() => setRenameTo(selected.title)} sx={{ color: 'var(--text-3)' }}><EditOutlinedIcon sx={{ fontSize: 16 }} /></IconButton></Tooltip>}</Box>{view !== 'specification' && <Chip size="small" label={tr('completeness', { filled: completeCounts.filled, total: completeCounts.total })} />}{!canEditSpec && view !== 'specification' && <Tooltip title={tr('specReadOnlyTip')}><Chip size="small" label={tr('specReadOnly')} /></Tooltip>}{staffLists && <DisplayStateControl rec={displayStates?.projects[selected.id]} busy={busy} onChange={(next, reason) => setProjectState(selected, next, reason)} />}<HelpTip title={tr(canManageGlobally ? 'projectStatusTip' : 'projectStatusTipCustomer')} />{canManageGlobally && allowedProjectStatuses(canManageGlobally, selected.status).length > 1 ? <><Typography sx={{ fontSize: 12, color: 'var(--text-2)' }}>{tr('statusLabel')}</Typography><Select size="small" value={selected.status} disabled={busy} onChange={(e) => setPendingProjectStatus(proposeProjectStatus(selected.id, selected.status, e.target.value as ProjectSummary['status']))} aria-label={tr('statusLabel')}>{allowedProjectStatuses(canManageGlobally, selected.status).map((s) => <MenuItem key={s} value={s}>{tr(`status.${s}`)}</MenuItem>)}</Select></> : <Typography sx={{ fontSize: 12, color: 'var(--text-2)' }}>{tr('statusLabel')}: {statusText(selected.status, selected.spec_submitted)}</Typography>}{!canManageGlobally && canEditProject && ['spec', 'design', 'simulation'].includes(selected.status) && <Button size="small" disabled={busy} onClick={() => setPendingProjectStatus(proposeProjectStatus(selected.id, selected.status, 'closed'))}>{tr('closeProject')}</Button>}</Box>
-    {selected.cover_version && <ProjectCover projectId={selected.id} version={selected.cover_version} height={140} alt={selected.title} sx={{ mb: 1.5 }} />}
-    {canEditSpec && <DigestSettings target={{ kind: 'project', id: selected.id }} />}
+    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1.5, flexWrap: 'wrap' }}><Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flex: 1, minWidth: 0, [NARROW]: { flex: '1 1 100%' } }}>{selected.cover_version && <ProjectCover projectId={selected.id} version={selected.cover_version} height={36} alt={selected.title} sx={{ width: 54, flexShrink: 0, mr: 0.5 }} />}<Tooltip title={selected.customer_org || ''}><Typography sx={{ fontSize: 17, fontWeight: 800, color: 'var(--text-0)' }}>{selected.title}</Typography></Tooltip>{canManageGlobally && <Tooltip title={tr('renameProjectTip')}><IconButton size="small" data-testid="rename-project" aria-label={tr('renameProject')} disabled={busy} onClick={() => setRenameTo(selected.title)} sx={{ color: 'var(--text-3)' }}><EditOutlinedIcon sx={{ fontSize: 16 }} /></IconButton></Tooltip>}</Box>{isAdmin ? <ProjectTypeSelect value={projectTypeOf(selected)} busy={busy} onChange={setPendingType} ct={ct} /> : !isMotorProject && <Chip size="small" data-testid="project-type-chip" icon={<ProjectTypeIcon type={projectKind} size={15} />} label={ct(`type.${projectKind}`)} />}{view === 'specification' && isMotorProject && specView.mode && <SpecViewSwitch mode={specView.mode} onChange={specView.byHand} tr={tr} />}{view !== 'specification' && isMotorProject && <Chip size="small" label={tr('completeness', { filled: completeCounts.filled, total: completeCounts.total })} />}{!canEditSpec && view !== 'specification' && isMotorProject && <Tooltip title={tr('specReadOnlyTip')}><Chip size="small" label={tr('specReadOnly')} /></Tooltip>}{staffLists && <DisplayStateRowControl rec={displayStates?.projects[selected.id]} busy={busy} onChange={(next, reason) => setProjectState(selected, next, reason)} />}<HelpTip title={tr(canManageGlobally ? 'projectStatusTip' : 'projectStatusTipCustomer')} />{canManageGlobally && allowedProjectStatuses(canManageGlobally, selected.status).length > 1 ? <><Typography sx={{ fontSize: 12, color: 'var(--text-2)' }}>{tr('statusLabel')}</Typography><Select size="small" value={selected.status} disabled={busy} onChange={(e) => setPendingProjectStatus(proposeProjectStatus(selected.id, selected.status, e.target.value as ProjectSummary['status']))} aria-label={tr('statusLabel')}>{allowedProjectStatuses(canManageGlobally, selected.status).map((s) => <MenuItem key={s} value={s}>{tr(`status.${s}`)}</MenuItem>)}</Select></> : <Typography sx={{ fontSize: 12, color: 'var(--text-2)' }}>{tr('statusLabel')}: {statusText(selected.status, selected.spec_submitted)}</Typography>}{!canManageGlobally && canEditProject && ['spec', 'design', 'simulation'].includes(selected.status) && <Button size="small" disabled={busy} onClick={() => setPendingProjectStatus(proposeProjectStatus(selected.id, selected.status, 'closed'))}>{tr('closeProject')}</Button>}</Box>
+    {canEditSpec && <DigestSettings target={{ kind: 'project', id: selected.id }} actions={motorsActions} />}
     
     {error && <Alert severity="error" sx={{ mb: 1 }}>{error}</Alert>}
     <HeaderTabs tab="development">
-      {/* the way up stays in the fixed header row (mobile audit 2026-11): on a phone the "All projects" button above scrolls away */}
+      {/* the ONE way back to the project list (owner 2026-11-18: "leave one"): in the fixed header row, so it never scrolls away */}
       <Box sx={{ display: 'flex', alignItems: 'center', minWidth: 0 }}>
-      <Tooltip title={tr('back')}>
-        <IconButton size="small" aria-label={tr('back')} data-testid="project-back" onClick={() => void backToList()} sx={{ flexShrink: 0 }}><ArrowBackIcon sx={{ fontSize: 18 }} /></IconButton>
-      </Tooltip>
+      <BackToListButton testId="project-back" label={tr('back')} tip={tr('backTip')} onClick={() => void backToList()} />
       <Box sx={{ minWidth: 0, flex: 1 }}>
       <SubTabs value={view} onChange={(v) => void openTab(v)} ariaLabel={selected.title} items={[
         { id: 'specification', label: tr('tabs.specification') },
-        { id: 'motors', label: tr('tabs.motors') },
+        { id: 'motors', label: isController ? ct('tabs.controllerSim') : tr('tabs.motors') },   // owner 2026-11-23: "Controller sim"
         { id: 'messages', label: projectUnread(selected) > 0 ? <Tooltip title={tr('unread.tip', { count: projectUnread(selected) })}><span>{tr('tabs.messages')} <Chip size="small" color="primary" label={unreadLabel(projectUnread(selected))} sx={{ height: 16, fontSize: 10, ml: 0.5 }} /></span></Tooltip> : tr('tabs.messages') },
         { id: 'documents' as const, label: tr('tabs.documents') },
-        ...(hasProductionView(productions) ? [{ id: 'production' as const, label: tr('tabs.production') }] : []),
-        ...(canManageGlobally ? [{ id: 'notes' as const, label: tr('tabs.notes') }] : []),
+        { id: 'model3d' as const, label: <ProjectModel3DTabLabel /> },   // the SAME viewer as Configure (owner 2026-11-22)
+        ...(hasProductionView(productions) || (canManageProjectMotors && !isMotorProject) ? [{ id: 'production' as const, label: tr('tabs.production') }] : []),
         // the quote an admin shared (owner 2026-11-03): read-only, for the project's members (the server decides who may read it)
-        // the project timeline (owner 2026-11-03): read-only for the project's members, edited by admins
-        ...(selected.timeline_ready || isAdmin ? [{ id: 'timeline' as const, label: tr('tabs.timeline') }] : []),
         ...(selected.quote_shared ? [{ id: 'quote' as const, label: tr('tabs.quote') }] : []),
         // ADMIN ONLY (owner 2026-11-02): the project cost estimate; never for the customer, a viewer, the factory or an agent
+        ...(certificationVisible ? [{ id: 'certification' as const, label: <CertificationTabLabel /> }] : []),   // what safety testing and certification the customer needs (owner 2026-12-05)
+        ...(contractVisible ? [{ id: 'contract' as const, label: <ContractTabLabel /> }] : []),   // next to Cost estimate (owner 2026-11-22)
         ...(isAdmin ? [{ id: 'cost' as const, label: tr('tabs.cost') }] : []),
       ]} />
       </Box>
       </Box>
     </HeaderTabs>
-    {(view === 'specification' || view === 'motors') && selected && <ProjectStatusBar data={activity} t={tr} />}
-    {view === 'specification' && <Box sx={{ minWidth: 0 }}>
-      {!schema || !spec || !selected ? <CircularProgress size={18} /> : <SpecWizard key={selected.id} memoryScope={user?.email ? `${developmentViewScope(user.email)}.optional.${selected.id}` : null}
+    {view === 'specification' && selected && isMotorProject && <ProjectStatusBar data={activity} t={tr} />}
+    {view === 'specification' && isController && <ControllerSpecForm key={selected.id} projectId={selected.id} lang={lang} ct={ct} memoryScope={user?.email ? `${developmentViewScope(user.email)}.controllerStep.${selected.id}` : null} />}
+    {view === 'specification' && (projectKind === 'propeller' || projectKind === 'other') && <TypedSpecForm key={selected.id} projectId={selected.id} lang={lang} ct={ct} memoryScope={user?.email ? `${developmentViewScope(user.email)}.typedSpecStep.${selected.id}` : null} />}
+    {view === 'specification' && isMotorProject && <Box sx={{ minWidth: 0 }}>
+      {!schema || !spec || !selected ? <CircularProgress size={18} /> : <SpecView key={selected.id} mode={specView.mode ?? 'wizard'} onOpenWizard={specView.openWizard} onRevealField={revealField} memoryScope={user?.email ? `${developmentViewScope(user.email)}.optional.${selected.id}` : null}
         project={selected} step={step} onStep={showCard} completeness={completeness} saving={saving} saveError={saveError}
         onRetrySave={() => void enqueueSave(selected.id, draftRef.current, projectToken.current).catch(() => {})} onReloadDraft={() => void reloadDraft()}
         rejectedNote={rejectedNote} submittedInfo={submitted?.project === selected.id ? { version: submitted.version, at: submitted.at, changed: submitted.atRevision === null || spec.revision !== submitted.atRevision || saving } : null}
         submitError={submitError} submitConflict={submitConflict} submittedVersion={submittedVersion?.project === selected.id ? submittedVersion.version : null} submitBusy={busy || saving} onSubmit={() => void onSubmitSpec()}
-        reveal={reveal} messages={messages} onOpenFieldReview={openFieldReview}
+        reveal={specView.wizardReveal} messages={messages} onOpenFieldReview={openFieldReview}
         env={{ tr, lang, draft: draftRef.current, profile, spec, steps: sections, canEditSpec, busy, migrationBusy, updateDraft, fields, fieldErrors: { ...fieldErrors, ...rejected } }}
         history={<VersionHistory versions={versions} onCompare={(a, b) => { setCompareVersions([a, b]); setVersionA(versions.find((v) => v.version === a) ?? null); setVersionB(versions.find((v) => v.version === b) ?? null); }} t={tr} />}
         banner={canEditSpec && (spec.schema_version ?? 1) < 2 ? <Alert severity="warning" action={<Button color="inherit" size="small" disabled={migrationBusy || saving} onClick={() => void requestMigrationPreview()}>{tr('migration.action')}</Button>}>{tr('migration.body')}</Alert> : null}
         assistant={() => null} />}
     </Box>}
-    {view === 'motors' && <Box>
-      <Box sx={{ display: 'flex', alignItems: 'center', mb: 1 }}><Box sx={{ flex: 1 }}><HelpTip title={tr('motorsTip')} /></Box>{canManageGlobally && <Button size="small" startIcon={<AddIcon />} onClick={async () => { if (selected) { try { setPicker(await developmentApi.motorPicker(selected.id)); setLinkOpen(true); } catch (e) { setError(e instanceof Error ? e.message : String(e)); } } }}>{tr('linkMotor')}</Button>}</Box>
+    {view === 'motors' && isController && <ControllerSpecForm key={`sim-${selected.id}`} mode="results" projectId={selected.id} lang={lang} ct={ct}
+      linkedMotors={motors.filter((m) => m.kind !== 'history')} memoryScope={user?.email ? `${developmentViewScope(user.email)}.controllerSimStep.${selected.id}` : null} />}
+    {view === 'motors' && !isController && <Box>
+      {!canEditSpec && <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', flexWrap: 'wrap', columnGap: 1.5, rowGap: 0.5, mb: 1 }} data-testid="motors-header-row">{motorsActions}</Box>}
       {canEditProject && !!selected.grant_removal_candidates?.length && <Tooltip title={<Stack spacing={0.4}><Typography sx={{ fontSize: 11 }}>{tr('grantReviewTip')}</Typography>{selected.grant_removal_candidates.map((candidate) => <Typography key={`${candidate.email}/${candidate.die}/${candidate.config}`} sx={{ fontSize: 11 }}>{candidate.email} · {candidate.die}/{candidate.config} · {tr(`grantReason.${candidate.reason}`)}</Typography>)}</Stack>}><Alert severity="info" sx={{ mb: 1, py: 0 }}>{tr('grantReviewCount', { count: selected.grant_removal_candidates.length })}</Alert></Tooltip>}
       {(() => {
         // ONE group per geometry variant (name + step note once in its header, a colour accent per die), its duties as compact sub-rows;
@@ -810,7 +884,7 @@ export default function DevelopmentPage() {
             {live && selected && <ProjectMotorTests projectId={selected.id} motor={live} showAll={showAllVersions} t={tr} />}
             {live && <ActivityChip rows={activityRows} motor={live} t={tr} />}
             {live && <Stack direction="row" spacing={0.5} alignItems="center">
-              <span>{canManageProjectMotors ? <Select size="small" value={live.status === 'trial' ? 'trial' : 'current'} disabled={busy} onChange={(e) => void changeMotorStatus(live, e.target.value as 'current' | 'trial')} aria-label={tr('motorStatus.label')} sx={{ minWidth: 90, '& .MuiSelect-select': { py: 0.35, fontSize: 11 } }}><MenuItem value="current">{tr('motorStatus.current')}</MenuItem><MenuItem value="trial">{tr('motorStatus.trial')}</MenuItem></Select> : <Chip size="small" label={tr(`motorStatus.${live.status === 'trial' ? 'trial' : 'current'}`)} />}</span>
+              <span>{canManageProjectMotors ? <Select size="small" value={live.status === 'trial' ? 'trial' : 'current'} disabled={busy} onChange={(e) => void changeMotorStatus(live, e.target.value as 'current' | 'trial')} aria-label={tr('motorStatus.label')} sx={{ minWidth: 90 }}><MenuItem value="current">{tr('motorStatus.current')}</MenuItem><MenuItem value="trial">{tr('motorStatus.trial')}</MenuItem></Select> : <Chip size="small" label={tr(`motorStatus.${live.status === 'trial' ? 'trial' : 'current'}`)} />}</span>
               <HelpTip title={tr('motorStatus.tip')} />
               {canManageProjectMotors && <Tooltip title={tr('unlink')}><span><IconButton size="small" aria-label={tr('unlink')} disabled={busy} onClick={() => setUnlinkTarget(live)} sx={{ color: 'var(--text-3)' }}><DeleteOutlineIcon sx={{ fontSize: 18 }} /></IconButton></span></Tooltip>}
             </Stack>}
@@ -824,30 +898,26 @@ export default function DevelopmentPage() {
           {stepNote(r.motor)}
         </Stack>);
         return <Box ref={motorsViewRef} sx={{ minWidth: 0 }}>
-        <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 0.7 }}><ActivityChip rows={activityRows} t={tr} /><Box sx={{ flex: 1 }} />
-          <Tooltip title={tr('versionView.tip')}><ToggleButtonGroup exclusive size="small" value={showAllVersions ? 'all' : 'latest'} onChange={(_, next: 'latest' | 'all' | null) => { if (next) changeShowAllVersions(next === 'all'); }} aria-label={tr('versionView.label')}>
-            <ToggleButton value="latest" sx={{ textTransform: 'none', px: 1.2, py: 0.2, fontSize: 11 }}>{tr('versionView.latest')}</ToggleButton>
-            <ToggleButton value="all" sx={{ textTransform: 'none', px: 1.2, py: 0.2, fontSize: 11 }}>{tr('versionView.all')}</ToggleButton>
-          </ToggleButtonGroup></Tooltip>
-        </Stack>
         {visibleMotors.length === 0 ? <Typography sx={{ color: 'var(--text-3)', fontSize: 12 }}>{tr('noMotors')}</Typography> : <SharedComparisonTable rows={rows} columns={developmentComparisonColumns(tr, rows)} rowKey={(r) => r.id} rowLabel={() => <span />} labelHeader="" rowAccent={(r) => motorColor(r.motor)} onRowClick={(r) => { if (!r.history) void openProjectMotor({ id: selected.id, title: selected.title }, r.motor, r.result.duty).catch((e) => setError(e instanceof Error ? e.message : String(e))); }} headInGroups renderGroupHeader={(r, index, _all, colSpan, headRow) => { const flags = headerFlags(rowMotors, index); return flags.group || flags.history ? <>{flags.group && groupHeader(r, colSpan)}{flags.group && headRow}{flags.history && historyHeader(r, colSpan)}</> : null; }} showAllInputs inputHeaderColor="var(--text-2)" resultHeaderColor="var(--text-2)" enableColumnPicker columnPickerTitle={tr('comparison.columns')} columnPickerLabel={tr('comparison.chooseColumns')} empty={<Typography>{tr('noResults')}</Typography>} renderHeadEnd={() => <Box component="th" sx={{ px: 1, py: 0.65, fontSize: 10, color: 'var(--text-3)', borderBottom: '1px solid var(--line-soft)', bgcolor: 'var(--panel-2)', textAlign: 'left' }}>{tr('comparison.actions')}</Box>} renderRowEnd={(r) => <Box component="td" onClick={(e) => e.stopPropagation()} sx={{ px: 0.5, borderBottom: '1px solid var(--app-bg)', whiteSpace: 'nowrap', cursor: 'default' }}>{r.history ? null : <MotorOpenActions motor={r.motor} duty={r.result.duty} engineer={canManageGlobally} t={tr} projectId={selected.id} projectTitle={selected.title} showAll={showAllVersions} />}</Box>} />}
       </Box>; })()}
     </Box>}
-    {view === 'messages' && <Box><Stack spacing={0.8} sx={{ mb: 1 }}>{messages.map((m, i) => <Box key={`${m.created_at}-${i}`}>{i === firstUnreadIndex(messages, shownUnread) && <Divider sx={{ mb: 0.8, fontSize: 10.5 }}><Chip size="small" color="primary" label={tr('unread.new')} sx={{ height: 16, fontSize: 10 }} /></Divider>}<Paper sx={{ p: 1, bgcolor: 'var(--panel-2)', ...(m.id && shownUnread.has(m.id) ? { borderLeft: '3px solid', borderLeftColor: 'primary.main' } : {}) }}><Typography sx={{ fontSize: 10, color: 'var(--text-3)' }}>{m.author_display_name || tr('projectMember')} · {m.created_at}</Typography><Typography sx={{ fontSize: 12, whiteSpace: 'pre-wrap', color: 'var(--text-1)' }}>{m.text}</Typography>{m.field_ref && <Chip size="small" label={m.field_ref} />}</Paper></Box>)}</Stack><Box sx={{ display: 'flex', gap: 1 }}><TextField size="small" fullWidth multiline maxRows={4} value={message} onChange={(e) => setMessage(e.target.value)} placeholder={tr('writeMessage')} /><Select size="small" displayEmpty value={messageFieldRef} onChange={(e) => setMessageFieldRef(e.target.value)}><MenuItem value="">{tr('noFieldReference')}</MenuItem>{sections.flatMap((section) => (section.fields ?? []).map((f) => <MenuItem key={`${section.id}:${f.id}`} value={`${section.id}:${f.id}`}>{label(f.short_label ?? f.label)}</MenuItem>))}</Select><Button disabled={busy || !message.trim()} onClick={() => void postMessage()}>{tr('send')}</Button></Box><Typography sx={{ mt: 0.5, fontSize: 10.5, color: 'var(--text-4)' }}>{tr('noEmail')}</Typography></Box>}
+    {view === 'messages' && <Box><Stack spacing={0.8} sx={{ mb: 1 }}>{messages.map((m, i) => <Box key={`${m.created_at}-${i}`}>{i === firstUnreadIndex(messages, shownUnread) && <Divider sx={{ mb: 0.8, fontSize: 10.5 }}><Chip size="small" color="primary" label={tr('unread.new')} sx={{ height: 16, fontSize: 10 }} /></Divider>}<Paper sx={{ p: 1, bgcolor: m.staff_only ? 'var(--internal-tint, rgba(255, 193, 7, 0.12))' : 'var(--panel-2)', ...(m.staff_only ? { borderLeft: '3px solid', borderLeftColor: 'warning.main' } : {}), ...(m.id && shownUnread.has(m.id) ? { borderLeft: '3px solid', borderLeftColor: 'primary.main' } : {}) }}><Typography sx={{ fontSize: 10, color: 'var(--text-3)' }}>{m.author_display_name || tr('projectMember')} · {m.created_at}</Typography><Typography sx={{ fontSize: 12, whiteSpace: 'pre-wrap', color: 'var(--text-1)' }}>{m.text}</Typography>{m.field_ref && <Chip size="small" label={m.field_ref} />}{m.staff_only && <Tooltip title={tr('internalMessageTip')}><Chip size="small" color="warning" label={tr('internalMessage')} sx={{ ml: 0.5 }} /></Tooltip>}{m.price_restricted && <Tooltip title={tr('priceRestrictedTip')}><Chip size="small" label={tr('priceRestricted')} sx={{ ml: 0.5 }} /></Tooltip>}</Paper></Box>)}</Stack>{selected.thread_moved ? <Alert severity="info" sx={{ fontSize: 12 }}>{tr('threadMoved')}{selected.thread_moved.url && <> <a href={selected.thread_moved.url} target="_blank" rel="noopener noreferrer">{selected.thread_moved.url}</a></>}</Alert> : <><Box sx={{ display: 'flex', gap: 1 }}><TextField size="small" fullWidth multiline maxRows={4} value={message} onChange={(e) => setMessage(e.target.value)} placeholder={tr('writeMessage')} /><Select size="small" displayEmpty value={messageFieldRef} onChange={(e) => setMessageFieldRef(e.target.value)}><MenuItem value="">{tr('noFieldReference')}</MenuItem>{sections.flatMap((section) => (section.fields ?? []).map((f) => <MenuItem key={`${section.id}:${f.id}`} value={`${section.id}:${f.id}`}>{label(f.short_label ?? f.label)}</MenuItem>))}</Select><Tooltip title={audienceBlocked ? tr(audienceBlocked) : ''}><span><Button disabled={busy || !message.trim() || audienceBlocked !== null} onClick={() => void postMessage()}>{tr('send')}</Button></span></Tooltip></Box>{canPostInternal && <Box sx={{ mt: 0.5 }}><MessageAudience value={audience} fixed={null} onChange={(value) => setAudienceState({ project: selected.id, identity: user?.email ?? '', value })} t={tr} /></Box>}{canSetPrices && <Tooltip title={tr('priceRestrictedTip')}><FormControlLabel sx={{ ml: 0 }} control={<Switch size="small" checked={messageRestricted} onChange={(e) => setMessageRestricted(e.target.checked)} />} label={<Typography sx={{ fontSize: 12 }}>{tr('priceRestricted')}</Typography>} /></Tooltip>}<Typography sx={{ mt: 0.5, fontSize: 10.5, color: 'var(--text-4)' }}>{tr('noEmail')}</Typography></>}</Box>}
     {view === 'documents' && <ProjectDocuments projectId={selected.id} language={i18n.language} t={tr} onCoverChange={(version) => { setSelected((cur) => (cur && cur.id === selected.id ? { ...cur, cover_version: version } : cur)); }} />}
-    {view === 'production' && <ProjectProductions projectId={selected.id} entries={productions} language={i18n.language} t={tr} />}
-    {view === 'timeline' && (selected.timeline_ready || isAdmin) && <ProjectTimeline key={selected.id} projectId={selected.id} isAdmin={isAdmin} language={i18n.language} t={tr}
-      onReady={(value) => setSelected((cur) => (cur && cur.id === selected.id && cur.timeline_ready !== value ? { ...cur, timeline_ready: value } : cur))} />}
+    {view === 'model3d' && <Model3DSuspense fallback={<CircularProgress size={18} />}><ProjectModel3D projectId={selected.id} controller={isController} motors={[...motors.filter((m) => m.kind !== 'history' && m.recommended), ...motors.filter((m) => m.kind !== 'history' && !m.recommended)]} language={i18n.language} /></Model3DSuspense>}
+    {view === 'certification' && certificationVisible && <ContractSuspense fallback={<CircularProgress size={18} />}><ProjectCertification projectId={selected.id} isAdmin={isAdmin} /></ContractSuspense>}
+    {view === 'contract' && contractVisible && <ContractSuspense fallback={<CircularProgress size={18} />}><ProjectContract projectId={selected.id} isAdmin={isAdmin} /></ContractSuspense>}
+    {view === 'production' && <ProjectProductions projectId={selected.id} entries={productions} language={i18n.language} t={tr}
+      canLink={canManageProjectMotors} onChanged={() => setProductionsRev((n) => n + 1)} />}
     {view === 'quote' && selected.quote_shared && <ProjectQuote key={selected.id} projectId={selected.id} t={tr} />}
     {view === 'cost' && isAdmin && <CostEstimateWizard key={selected.id} projectId={selected.id} language={i18n.language} t={tr} who={user?.email ?? 'admin'}
       onShared={(value) => setSelected((cur) => (cur && cur.id === selected.id ? { ...cur, quote_shared: value } : cur))} />}
-    {view === 'notes' && canManageGlobally && <NotesPanel project={selected} onSave={async (notes) => { try { const p = await developmentApi.update(selected.id, { notes }); setSelected(p); } catch (e) { setError(e instanceof Error ? e.message : String(e)); } }} t={tr} />}
+    <TypeDialog value={pendingType} busy={busy} onClose={() => setPendingType(null)} onSubmit={() => void submitType()} ct={ct} />
     <RenameDialog value={renameTo} busy={busy} onChange={setRenameTo} onClose={() => setRenameTo(null)} onSubmit={() => void submitRename()} t={tr} />
-    <InviteDialog open={inviteOpen} busy={busy} email={email} role={memberRole} onEmail={setEmail} onRole={setMemberRole} onClose={() => setInviteOpen(false)} onSubmit={() => void submitInvite()} t={tr} />
+    <InviteDialog open={inviteOpen} busy={busy} email={email} role={memberRole} onEmail={setEmail} onRole={setMemberRole} prices={memberPrices} onPrices={setMemberPrices} canSetPrices={canSetPrices} members={selected?.member_switches ?? []} onSwitch={(m: string, v: boolean) => void switchPrices(m, v)} onClose={() => setInviteOpen(false)} onSubmit={() => void submitInvite()} t={tr} />
     <LinkDialog open={linkOpen} busy={busy} picker={picker} onClose={() => setLinkOpen(false)} onSubmit={(item: ProjectMotorPickerItem) => void submitLink(item)} onRestore={(item: ProjectMotorPickerItem) => void restoreMotor(item)} t={tr} />
     <Dialog open={!!unlinkTarget} onClose={() => !busy && setUnlinkTarget(null)}><DialogTitle>{tr('unlink')} {unlinkTarget?.die} / {unlinkTarget?.config}?</DialogTitle><DialogContent>{tr('unlinkConfirm')}</DialogContent><DialogActions><Button disabled={busy} onClick={() => setUnlinkTarget(null)}>{tr('cancel')}</Button><Button color="error" disabled={busy} onClick={() => void confirmUnlink()}>{tr('unlink')}</Button></DialogActions></Dialog>
     <Dialog open={!!pendingStatusForProject(pendingProjectStatus, selected.id)} onClose={() => !busy && setPendingProjectStatus((value) => cancelProjectStatus(value))}><DialogTitle>{tr('confirmProjectStatus.title')}</DialogTitle><DialogContent>{tr('confirmProjectStatus.body', { status: pendingProjectStatus ? tr(`status.${pendingProjectStatus.proposed}`) : '' })}</DialogContent><DialogActions><Button disabled={busy} onClick={() => setPendingProjectStatus((value) => cancelProjectStatus(value))}>{tr('cancel')}</Button><Button disabled={busy} variant="contained" onClick={() => void confirmProjectStatus()}>{tr('confirmProjectStatus.confirm')}</Button></DialogActions></Dialog>
-        <Dialog open={fieldReviewOpen} onClose={() => setFieldReviewOpen(false)} fullWidth maxWidth="sm"><DialogTitle>{reviewField.startsWith('section:') ? tr('sectionReview') : tr('fieldReview')}: {reviewField.startsWith('mission_profile:') ? tr('field.missionProfileRow', { row: reviewField.slice('mission_profile:'.length) }) : (() => { const id = reviewField.split('.').pop(); const field = sections.flatMap((section) => section.fields).find((item) => item.id === id); if (field) return label(field.short_label ?? field.label); if (reviewField.startsWith('section:')) { const section = sections.find((item) => item.id === reviewField.slice('section:'.length)); return section ? sectionTitle(section.title) : tr('sectionReview'); } return reviewField; })()}</DialogTitle><DialogContent><Stack spacing={0.8} sx={{ pt: 0.5 }}>{messages.filter((message) => reviewRefs(reviewField).some((ref) => matchesFieldReference(message.field_ref, ref))).map((message, index) => <Paper key={message.id ?? `${message.created_at}-${index}`} variant="outlined" sx={{ p: 1 }}><Typography sx={{ fontSize: 10, color: 'var(--text-3)' }}>{message.author_display_name || tr('projectMember')} · {message.version ? `v${message.version}` : tr('currentDraft')}</Typography><Typography sx={{ fontSize: 12, whiteSpace: 'pre-wrap' }}>{message.text}</Typography>{message.resolved && <Chip size="small" label={tr('resolved')} />}{canEditSpec && message.id && <Button size="small" onClick={() => void resolveReviewMessage(message.id!, !message.resolved)}>{message.resolved ? tr('reopen') : tr('resolve')}</Button>}</Paper>)}{!messages.some((message) => reviewRefs(reviewField).some((ref) => matchesFieldReference(message.field_ref, ref))) && <Typography sx={{ fontSize: 12, color: 'var(--text-3)' }}>{tr('noFieldComments')}</Typography>}{canEditSpec && <><TextField size="small" multiline minRows={3} value={reviewComment} onChange={(event) => setReviewComment(event.target.value)} placeholder={tr('writeFieldReview')} /><Button disabled={busy || !reviewComment.trim()} onClick={() => void postFieldReview()}>{tr('addFieldReview')}</Button></>}</Stack></DialogContent><DialogActions><Button onClick={() => setFieldReviewOpen(false)}>{tr('close')}</Button></DialogActions></Dialog>    <Dialog open={!!historyDetail} onClose={() => setHistoryDetail(null)} fullWidth maxWidth="sm"><DialogTitle>{tr('snapshots.history')} · {historyDetail?.die} / {historyDetail?.config}</DialogTitle><DialogContent><Stack spacing={0.7} sx={{ pt: 0.5 }}><Typography variant="body2">{historyDetail?.author_display_name} · {historyDetail?.created_at ? new Date(historyDetail.created_at).toLocaleString() : ''}</Typography>{historyDetail?.source && <Typography variant="body2">{tr('snapshots.source')}: {snapshotSourceLabel(historyDetail.source, tr)}</Typography>}{historyDetail?.note && <Tooltip title={historyDetail.note}><Typography variant="body2" noWrap sx={{ maxWidth: '100%' }}>{historyDetail.note}</Typography></Tooltip>}</Stack></DialogContent><DialogActions><Button onClick={() => setHistoryDetail(null)}>{tr('close')}</Button></DialogActions></Dialog>
+        <Dialog open={fieldReviewOpen} onClose={() => setFieldReviewOpen(false)} fullWidth maxWidth="sm"><DialogTitle>{reviewField.startsWith('section:') ? tr('sectionReview') : tr('fieldReview')}: {reviewField.startsWith('mission_profile:') ? tr('field.missionProfileRow', { row: reviewField.slice('mission_profile:'.length) }) : (() => { const id = reviewField.split('.').pop(); const field = sections.flatMap((section) => section.fields).find((item) => item.id === id); if (field) return label(field.short_label ?? field.label); if (reviewField.startsWith('section:')) { const section = sections.find((item) => item.id === reviewField.slice('section:'.length)); return section ? sectionTitle(section.title) : tr('sectionReview'); } return reviewField; })()}</DialogTitle><DialogContent><Stack spacing={0.8} sx={{ pt: 0.5 }}>{messages.filter((message) => reviewRefs(reviewField).some((ref) => matchesFieldReference(message.field_ref, ref))).map((message, index) => <Paper key={message.id ?? `${message.created_at}-${index}`} variant="outlined" sx={{ p: 1 }}><Typography sx={{ fontSize: 10, color: 'var(--text-3)' }}>{message.author_display_name || tr('projectMember')} · {message.version ? `v${message.version}` : tr('currentDraft')}</Typography><Typography sx={{ fontSize: 12, whiteSpace: 'pre-wrap' }}>{message.text}</Typography>{message.staff_only && <Chip size="small" color="warning" label={tr('internalMessage')} sx={{ mr: 0.5 }} />}{message.resolved && <Chip size="small" label={tr('resolved')} />}{canEditSpec && message.id && <Button size="small" variant={message.id === reviewTargetId ? 'contained' : 'text'} onClick={() => { setReviewTargetId(message.id === reviewTargetId ? null : message.id!); setReviewAudienceState(null); }}>{tr('answerNote')}</Button>}{canEditSpec && message.id && <Button size="small" onClick={() => void resolveReviewMessage(message.id!, !message.resolved)}>{message.resolved ? tr('reopen') : tr('resolve')}</Button>}</Paper>)}{!messages.some((message) => reviewRefs(reviewField).some((ref) => matchesFieldReference(message.field_ref, ref))) && <Typography sx={{ fontSize: 12, color: 'var(--text-3)' }}>{tr('noFieldComments')}</Typography>}{canEditSpec && <><TextField size="small" multiline minRows={3} value={reviewComment} onChange={(event) => setReviewComment(event.target.value)} placeholder={tr('writeFieldReview')} />{canPostInternal && <MessageAudience value={reviewAudience} fixed={fixedAudience(canPostInternal, reviewParent)} onChange={(value) => setReviewAudienceState({ project: selected.id, identity: user?.email ?? '', value })} t={tr} />}<Tooltip title={reviewAudienceBlocked ? tr(reviewAudienceBlocked) : ''}><span><Button disabled={busy || !reviewComment.trim() || reviewAudienceBlocked !== null} onClick={() => void postFieldReview()}>{tr('addFieldReview')}</Button></span></Tooltip></>}</Stack></DialogContent><DialogActions><Button onClick={() => setFieldReviewOpen(false)}>{tr('close')}</Button></DialogActions></Dialog>    <Dialog open={!!historyDetail} onClose={() => setHistoryDetail(null)} fullWidth maxWidth="sm"><DialogTitle>{tr('snapshots.history')} · {historyDetail?.die} / {historyDetail?.config}</DialogTitle><DialogContent><Stack spacing={0.7} sx={{ pt: 0.5 }}><Typography variant="body2">{historyDetail?.author_display_name} · {historyDetail?.created_at ? new Date(historyDetail.created_at).toLocaleString() : ''}</Typography>{historyDetail?.source && <Typography variant="body2">{tr('snapshots.source')}: {snapshotSourceLabel(historyDetail.source, tr)}</Typography>}{historyDetail?.note && <Tooltip title={historyDetail.note}><Typography variant="body2" noWrap sx={{ maxWidth: '100%' }}>{historyDetail.note}</Typography></Tooltip>}</Stack></DialogContent><DialogActions><Button onClick={() => setHistoryDetail(null)}>{tr('close')}</Button></DialogActions></Dialog>
     {canEditProject && <Button size="small" sx={{ mt: 1 }} onClick={() => setInviteOpen(true)}>{tr('invite')}</Button>}
     {compareVersions && <VersionDiffDialog open onClose={() => setCompareVersions(null)} a={versionA} b={versionB} t={tr} schema={schema} lang={lang} />}
     <Dialog open={!!reloadPreview} onClose={() => setReloadPreview(null)} fullWidth maxWidth="md">
@@ -872,10 +942,17 @@ export default function DevelopmentPage() {
   </Box>;
 }
 /** Staff name the project and the customer organisation; a customer gives (optionally) its company.  The server always generates the id. */
-function CreateDialog({ open, busy, staff, title, org, id, onTitle, onOrg, onId, onClose, onSubmit, t }: any) { return <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm"><DialogTitle sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>{t('newProject')}<HelpTip title={t(staff ? 'newProjectTipStaff' : 'newProjectTip')} /></DialogTitle><DialogContent><Stack spacing={1.2} sx={{ pt: 1 }}>{staff && <TextField label={t('projectTitle')} value={title} onChange={(e) => onTitle(e.target.value)} autoFocus inputProps={{ maxLength: 120 }} />}<TextField label={staff ? t('customerOrg') : t('yourCompany')} value={org} onChange={(e) => onOrg(e.target.value)} inputProps={{ maxLength: 120 }} /></Stack></DialogContent><DialogActions><Button onClick={onClose}>{t('cancel')}</Button><Button disabled={busy || !createReady(staff, { title, org, id })} onClick={onSubmit}>{t('create')}</Button></DialogActions></Dialog>; }
+function CreateDialog({ open, busy, staff, title, org, id, type, onTitle, onOrg, onId, onType, onClose, onSubmit, t, ct }: any) { return <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm"><DialogTitle sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>{t('newProject')}<HelpTip title={t(staff ? 'newProjectTipStaff' : 'newProjectTip')} /></DialogTitle><DialogContent><Stack spacing={1.2} sx={{ pt: 1 }}>{staff && <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}><TextField select fullWidth label={ct('type.label')} value={type} onChange={(e) => onType(e.target.value as ProjectType)} inputProps={{ 'data-testid': 'new-project-type' }}>{PROJECT_TYPES.map((v) => <MenuItem key={v} value={v}><Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75 }}><ProjectTypeIcon type={v} size={16} />{ct(`type.${v}`)}</Box></MenuItem>)}</TextField><HelpTip title={ct('type.createTip')} /></Box>}{staff && <TextField label={t('projectTitle')} value={title} onChange={(e) => onTitle(e.target.value)} autoFocus inputProps={{ maxLength: 120 }} />}<TextField label={staff ? t('customerOrg') : t('yourCompany')} value={org} onChange={(e) => onOrg(e.target.value)} inputProps={{ maxLength: 120 }} /></Stack></DialogContent><DialogActions><Button onClick={onClose}>{t('cancel')}</Button><Button disabled={busy || !createReady(staff, { title, org, id })} onClick={onSubmit}>{t('create')}</Button></DialogActions></Dialog>; }
 /** Staff give a project its name; from then on it no longer follows the specification (the server clears `auto_title`). */
+/** The project type of an open project (admins only): Motor / Controller / Propeller / Other; a change is confirmed first. */
+function ProjectTypeSelect({ value, busy, onChange, ct }: { value: ProjectType; busy: boolean; onChange: (v: ProjectType) => void; ct: (key: string) => string }) {
+  return <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}><Select size="small" value={value} disabled={busy} data-testid="project-type-select" aria-label={ct('type.label')} onChange={(e) => { const next = e.target.value as ProjectType; if (next !== value) onChange(next); }}>{PROJECT_TYPES.map((v) => <MenuItem key={v} value={v}><Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75 }}><ProjectTypeIcon type={v} size={16} />{ct(`type.${v}`)}</Box></MenuItem>)}</Select><HelpTip title={ct('type.switchTip')} /></Box>;
+}
+function TypeDialog({ value, busy, onClose, onSubmit, ct }: { value: ProjectType | null; busy: boolean; onClose: () => void; onSubmit: () => void; ct: (key: string, args?: Record<string, unknown>) => string }) {
+  return <Dialog open={value !== null} onClose={() => !busy && onClose()} fullWidth maxWidth="xs"><DialogTitle>{ct('type.confirmTitle', { type: value ? ct(`type.${value}`) : '' })}</DialogTitle><DialogContent>{ct('type.confirmBody')}</DialogContent><DialogActions><Button disabled={busy} onClick={onClose}>{ct('type.cancel')}</Button><Button disabled={busy} variant="contained" data-testid="project-type-confirm" onClick={onSubmit}>{ct('type.confirm')}</Button></DialogActions></Dialog>;
+}
 function RenameDialog({ value, busy, onChange, onClose, onSubmit, t }: { value: string | null; busy: boolean; onChange: (v: string) => void; onClose: () => void; onSubmit: () => void; t: (key: string) => string }) { return <Dialog open={value !== null} onClose={() => !busy && onClose()} fullWidth maxWidth="xs"><DialogTitle>{t('renameProject')}</DialogTitle><DialogContent><TextField label={t('projectTitle')} value={value ?? ''} onChange={(e) => onChange(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && value?.trim()) { e.preventDefault(); onSubmit(); } }} autoFocus fullWidth inputProps={{ maxLength: 120 }} sx={{ mt: 1 }} /></DialogContent><DialogActions><Button disabled={busy} onClick={onClose}>{t('cancel')}</Button><Button disabled={busy || !value?.trim()} onClick={onSubmit}>{t('save')}</Button></DialogActions></Dialog>; }
-function InviteDialog({ open, busy, email, role, onEmail, onRole, onClose, onSubmit, t }: any) { return <Dialog open={open} onClose={onClose} fullWidth maxWidth="xs"><DialogTitle>{t('invite')}</DialogTitle><DialogContent><Stack spacing={1.2} sx={{ pt: 1 }}><TextField label={t('email')} value={email} onChange={(e) => onEmail(e.target.value)} /><Select value={role} onChange={(e) => onRole(e.target.value)}>{['customer', 'engineer', 'owner'].map((v) => <MenuItem key={v} value={v}>{t(`memberRole.${v}`)}</MenuItem>)}</Select></Stack></DialogContent><DialogActions><Button onClick={onClose}>{t('cancel')}</Button><Button disabled={busy || !email.includes('@')} onClick={onSubmit}>{t('invite')}</Button></DialogActions></Dialog>; }
+function InviteDialog({ open, busy, email, role, onEmail, onRole, prices, onPrices, canSetPrices, members, onSwitch, onClose, onSubmit, t }: any) { return <Dialog open={open} onClose={onClose} fullWidth maxWidth="xs"><DialogTitle>{t('invite')}</DialogTitle><DialogContent><Stack spacing={1.2} sx={{ pt: 1 }}><TextField label={t('email')} value={email} onChange={(e) => onEmail(e.target.value)} /><Select value={role} onChange={(e) => onRole(e.target.value)}>{['customer', 'engineer', 'owner'].map((v) => <MenuItem key={v} value={v}>{t(`memberRole.${v}`)}</MenuItem>)}</Select>{canSetPrices && role !== 'owner' && <Tooltip title={t('seesPricesTip')}><FormControlLabel control={<Switch size="small" checked={!!prices} onChange={(e) => onPrices(e.target.checked)} />} label={t('seesPrices')} /></Tooltip>}{canSetPrices && (members ?? []).filter((m: any) => m.role !== 'owner').map((m: any) => <Tooltip key={m.email} title={t('seesPricesTip')}><FormControlLabel control={<Switch size="small" disabled={busy} checked={m.sees_prices === true} onChange={(e) => onSwitch(m.email, e.target.checked)} />} label={`${m.email} · ${t('seesPrices')}`} /></Tooltip>)}</Stack></DialogContent><DialogActions><Button onClick={onClose}>{t('cancel')}</Button><Button disabled={busy || !email.includes('@')} onClick={onSubmit}>{t('invite')}</Button></DialogActions></Dialog>; }
 function snapshotSourceLabel(source: string, t: (key: string) => string): string { return t(snapshotSourceKey(source) ?? 'snapshots.sourceOther'); }
 function LinkDialog({ open, busy, picker, onClose, onSubmit, onRestore, t }: { open: boolean; busy: boolean; picker: { this_project: ProjectMotorPickerItem[]; catalog: ProjectMotorPickerItem[] }; onClose: () => void; onSubmit: (item: ProjectMotorPickerItem) => void; onRestore: (item: ProjectMotorPickerItem) => void; t: (key: string, args?: Record<string, unknown>) => string }) {
   const [query, setQuery] = useState('');
@@ -890,7 +967,6 @@ function LinkDialog({ open, busy, picker, onClose, onSubmit, onRestore, t }: { o
     <Box sx={{ maxHeight: 300, overflowY: 'auto' }}>{groups.map(([die, items]) => <Box key={die}><Typography sx={{ fontSize: 11, fontWeight: 700, color: 'var(--text-3)', py: 0.45 }}>{die}</Typography>{items.map((item) => <Button key={`${die}/${item.config}`} fullWidth disabled={busy || item.disabled} onClick={() => setSelected(item)} sx={{ justifyContent: 'space-between', textAlign: 'left', color: selected === item ? 'primary.main' : 'var(--text-1)', textTransform: 'none', borderBottom: '1px solid var(--line-soft)' }}><span>{item.config} · {pickerDisplayLabel(item, t)}</span>{item.disabled && <Tooltip title={t(pickerReasonKey(item.reason))}><span>{t('picker.unavailable')}</span></Tooltip>}</Button>)}</Box>)}</Box>
   </DialogContent><DialogActions><Button disabled={busy} onClick={onClose}>{t('cancel')}</Button><Button disabled={busy || !selected || selected.disabled} onClick={() => selected && onSubmit(selected)}>{t('link')}</Button></DialogActions></Dialog>;
 }
-function NotesPanel({ project, onSave, t }: { project: ProjectSummary; onSave: (s: string) => Promise<void>; t: (key: string) => string }) { const [value, setValue] = useState(project.notes ?? ''); return <Stack spacing={1}><Box><HelpTip title={t('internalNotesTip')} /></Box><TextField multiline minRows={5} value={value} onChange={(e) => setValue(e.target.value)} /><Button sx={{ alignSelf: 'start' }} onClick={() => void onSave(value)}>{t('save')}</Button></Stack>; }
 function VersionHistory({ versions, onCompare, t }: { versions: SpecSnapshot[]; onCompare: (a: number, b: number) => void; t: (key: string, args?: Record<string, unknown>) => string }) { const [a, setA] = useState('');
   const [b, setB] = useState(''); return <Box><Typography sx={{ fontSize: 12, fontWeight: 700, mb: 0.5 }}>{t('history')}</Typography>{versions.length === 0 ? <Typography sx={{ fontSize: 11, color: 'var(--text-4)' }}>{t('noVersions')}</Typography> : <Box sx={{ display: 'flex', gap: 0.7, alignItems: 'center', flexWrap: 'wrap' }}><Select size="small" value={a} displayEmpty onChange={(e) => setA(e.target.value)}><MenuItem value="">{t('versionA')}</MenuItem>{versions.map((v) => <MenuItem key={v.version} value={String(v.version)}>v{v.version}</MenuItem>)}</Select><Select size="small" value={b} displayEmpty onChange={(e) => setB(e.target.value)}><MenuItem value="">{t('versionB')}</MenuItem>{versions.map((v) => <MenuItem key={v.version} value={String(v.version)}>v{v.version}</MenuItem>)}</Select><Button size="small" disabled={!a || !b || a === b} onClick={() => onCompare(Number(a), Number(b))}>{t('compare')}</Button>{versions.map((v) => <Chip key={v.version} size="small" label={`v${v.version} · ${v.author_display_name || t('projectMember')}`} title={v.created_at ?? ''} />)}</Box>}</Box>; }
 function VersionDiffDialog({ open, onClose, a, b, t, schema, lang }: { open: boolean; onClose: () => void; a: SpecSnapshot | null; b: SpecSnapshot | null; t: (key: string, args?: Record<string, unknown>) => string; schema: DevelopmentSchema | null; lang: string }) {

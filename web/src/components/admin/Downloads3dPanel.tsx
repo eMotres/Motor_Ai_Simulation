@@ -83,7 +83,7 @@ const Downloads3dPanel: React.FC = () => {
         </Box>
         <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', alignItems: 'center' }}>
           <TextField size="small" value={text} onChange={(e) => setText(e.target.value)} placeholder="Header line, download id or sha256"
-            sx={{ flex: 1, minWidth: 260 }} slotProps={{ htmlInput: { style: { fontSize: 12 } } }} />
+            sx={{ flex: 1, minWidth: 260 }} />
           <Button size="small" variant="contained" disabled={!text.trim()} onClick={() => void trace(text)} sx={{ textTransform: 'none' }}>Trace</Button>
           <Button size="small" component="label" sx={{ textTransform: 'none' }}>
             Pick a file<input hidden type="file" onChange={(e) => { void onFile(e.target.files?.[0]); e.target.value = ''; }} />
@@ -100,7 +100,7 @@ const Downloads3dPanel: React.FC = () => {
         <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', mb: 1 }}>
           {([['user', 'User'], ['company', 'Company'], ['motor', 'Motor'], ['nda_version', 'NDA version']] as const).map(([k, label]) => (
             <TextField key={k} size="small" label={label} value={f[k]} onChange={(e) => setF((s) => ({ ...s, [k]: e.target.value }))}
-              sx={{ width: 170 }} slotProps={{ htmlInput: { style: { fontSize: 12 } } }} />
+              sx={{ width: 170 }} />
           ))}
         </Box>
         {err && <Typography sx={{ fontSize: 12, color: '#f87171' }}>{err}</Typography>}

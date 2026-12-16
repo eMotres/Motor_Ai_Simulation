@@ -98,8 +98,7 @@ const SessionsSection: React.FC = () => {
         <Box sx={{ flex: 1 }} />
         <TextField size="small" placeholder="filter by email" value={filter}
           onChange={(e) => setFilter(e.target.value)}
-          onKeyDown={(e) => { if (e.key === 'Enter') void load(filter.trim()); }}
-          sx={{ '& .MuiInputBase-input': { fontSize: 12, py: 0.5 } }} />
+          onKeyDown={(e) => { if (e.key === 'Enter') void load(filter.trim()); }} />
         <Button size="small" startIcon={<RefreshIcon sx={{ fontSize: 16 }} />} disabled={busy}
           onClick={() => void load(filter.trim())}
           sx={{ color: 'var(--text-2)', textTransform: 'none', fontSize: 12 }}>Refresh</Button>

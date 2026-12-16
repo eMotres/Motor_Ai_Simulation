@@ -23,8 +23,7 @@ import HelpTip from '../common/HelpTip';
 import SubTabs, { type SubTabItem } from '../common/SubTabs';
 import { HeaderTabs } from '../common/PanelHeader';
 import { N_BANDS, bandColor } from '../simulation/fieldView';
-import Viewcube from '../viewer3d/Viewcube';
-import Static3DScene from './Static3DScene';
+import Static3DView from './Static3DView';
 import {
   cancelSolve, fetchField, fetchGeometry, fetchMachine, fetchMesh,
   fetchSolveProgress, quote, startSolve,
@@ -159,6 +158,10 @@ const Static3DPanel: React.FC = () => {
     if (panel === 'geometry' && !geom) loadGeometry();
     if (panel === 'mesh') loadMesh();
     if (panel === 'fields') loadField();
+    // Fields with no solve yet shows the machine's geometry (the view has nothing else to draw), and the conductors and magnet arrows travel beside a
+    // field too: the geometry is needed here even when the Geometry panel was never opened.  Not through `begin()`: that would make the field's
+    // own answer look stale.
+    if (panel !== 'geometry' && !geom) fetchGeometry(PRESET, MATERIALS).then(setGeom).catch(() => undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [panel, fidelity, cutZ, cutTheta, showAir, nonlinear, quantity, showVectors]);
 
@@ -244,7 +247,7 @@ const Static3DPanel: React.FC = () => {
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
             <Typography sx={lbl}>mesh</Typography>
             <Select size="small" value={fidelity} onChange={(e) => setFidelity(String(e.target.value))}
-              sx={{ fontSize: 11, height: 26 }}>
+>
               {FIDELITIES.map((f) => (
                 <MenuItem key={f} value={f} sx={{ fontSize: 11 }}>{f}</MenuItem>
               ))}
@@ -258,7 +261,7 @@ const Static3DPanel: React.FC = () => {
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
               <Typography sx={lbl}>show</Typography>
               <Select size="small" value={quantity} onChange={(e) => setQuantity(e.target.value as 'Bmag' | 'demag')}
-                sx={{ fontSize: 11, height: 26 }}>
+>
                 <MenuItem value="Bmag" sx={{ fontSize: 11 }}>|B|</MenuItem>
                 <MenuItem value="demag" sx={{ fontSize: 11 }}>demag H·M̂</MenuItem>
               </Select>
@@ -392,7 +395,8 @@ const Static3DPanel: React.FC = () => {
             current as a source field (curl T = J), so there is no conductor
             region to colour.  Drawn translucent beside a field map, and the
             note under the view says so. */}
-        <Static3DScene
+        <Static3DView
+          sourceKey={`static3d:${panel}:${radius}`}
           geom={geom}
           surface={shown}
           scale={scale}
@@ -410,7 +414,6 @@ const Static3DPanel: React.FC = () => {
           radiusMm={radius}
           showGrid={showGrid}
         />
-        <Viewcube />
         {busy && (
           <Box sx={{
             position: 'absolute', inset: 0, display: 'flex', alignItems: 'center',

@@ -1,5 +1,9 @@
 {
   "admin": "管理",
+  "users": {
+    "agentBadge": "智能体",
+    "createAgentKey": "创建智能体密钥"
+  },
   "nav": {
     "overview": "负载",
     "users": "用户",
@@ -19,7 +23,8 @@
     "productionAccess": "生产权限",
     "projects": "项目",
     "directory": "企业与人员",
-    "digests": "摘要"
+    "digests": "摘要",
+    "takes": "电机领用"
   },
   "motors": {
     "title": "电机 — {email}",
@@ -309,7 +314,32 @@
     "removed": "已移除 {email}",
     "delete": "删除生产项目",
     "deleteConfirm": "删除此生产项目及其成员名单？文件仍保留在磁盘上。",
-    "deleted": "生产项目已删除"
+    "deleted": "生产项目已删除",
+    "scope": {
+      "field": "可见零件",
+      "all": "全部零件",
+      "tip": "将该工厂成员限制为指定零件类别：他只能查看、下载和讨论已确认类别为所选类别的零件及其图纸、STEP 和文件；看不到生产中的其他内容、价格和其他成员。留空 = 整个生产。",
+      "sees": "他可见 {parts} 个零件、{files} 个文件",
+      "unconfirmed": "仅为建议类别，对他隐藏（{n}）",
+      "unconfirmedTip": "这些零件只是根据名称或材料建议为该类别。请在 BOM 中确认类别后才会向他显示。",
+      "gains": "新增可见",
+      "loses": "不再可见",
+      "save": "保存",
+      "cancel": "取消",
+      "saved": "已保存可见零件",
+      "none": "无零件",
+      "noneTip": "已限制为零件类别，但其中没有有效类别：他看不到任何零件。请重新选择类别，或取消限制。",
+      "shared": "与其他零件共用，对他隐藏（{n}）",
+      "sharedTip": "这些文件也关联到他类别之外的零件或位置（其他零件、装配步骤、通用讨论），因此他拿不到。将文件共享给他的类别即可提供给他。",
+      "freeTextTip": "他能看到这些零件和文件。他能读到的文字（零件说明、他零件讨论中的消息）仍可能提到其他零件。",
+      "list": "仅限这些类别",
+      "categories": "类别",
+      "repair": "已存设置包含未知类别（{ids}）：他看不到任何零件。请重新选择类别或“无零件”。",
+      "repairTip": "在您选择之前保持原样：绝不会退回到整个生产。",
+      "share": "共享给他",
+      "shareTip": "将这一个文件共享给 {cats} 的供应商：他们即可下载。共享后它会移入他可见的文件列表。",
+      "chooseOne": "请至少选择一个类别。"
+    }
   },
   "directory": {
     "title": "企业与人员",
@@ -351,7 +381,9 @@
     "auditTrail": "审计日志",
     "bankNotice": "严禁存储银行账号或 SWIFT 代码。此类内部财务信息在管理系统中严格隔离。",
     "colAgreement": "协议",
-    "agreementNotInstalled": "协议：文本尚未安装（目前不会要求用户接受）。"
+    "agreementNotInstalled": "协议：文本尚未安装（目前不会要求用户接受）。",
+    "needsReview": "待审核",
+    "needsReviewTip": "由 {by} 在生产 {production} 的订单中添加。请核对、补全或合并。"
   },
   "live": {
     "title": "当前在线",
@@ -406,5 +438,26 @@
       "classifier": "分类器设置",
       "default": "默认"
     }
+  },
+  "takes": {
+    "title": "电机领用",
+    "tip": "一台电机一个持有人。持有人计算并保存回同一台电机;其他人只能读取和仅载荷计算。管理员可随时释放。",
+    "motor": "电机",
+    "holder": "持有人",
+    "purpose": "用途",
+    "since": "起始",
+    "wholeMotor": "整台电机",
+    "release": "释放",
+    "none": "当前没有被领用的电机。",
+    "enforce": "保存前需要领用的对象",
+    "enforceTip": "智能体:仅智能体账户。所有人:人和智能体规则相同(编辑器在保存到现有电机前会询问“领用此电机”)。没有任何关联的新电机始终免领用。",
+    "agents": "智能体",
+    "everybody": "所有人",
+    "approvers": "审批账户(逗号分隔)",
+    "save": "保存",
+    "account": "账户",
+    "limit": "同时领用数量",
+    "defaultLimit": "默认",
+    "releaseConfirm": "释放 {holder} 的领用?其对 {motor} 的工作副本将被丢弃;目录不会改变。"
   }
 }

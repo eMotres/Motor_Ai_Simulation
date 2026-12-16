@@ -117,7 +117,7 @@ def _save(die: str, cfg: str, run: Dict[str, Any], who: dict) -> Dict[str, Any]:
 
 @router.post("/run")
 @_JOBS.queued("cogging", priority=_JOBS.Priority.DUTY, body_keys=())
-def run_cogging(req: CoggingRun, authorization: str = Header(default=None)):
+def run_cogging(req: CoggingRun, authorization: str = Header(default=None), x_take_id: str = Header(default=None, alias="X-Take-Id")):
     """Solve the no-load cogging torque (see the module note); optionally save it on the configuration."""
     who = None
     if req.die or req.config:
@@ -125,7 +125,7 @@ def run_cogging(req: CoggingRun, authorization: str = Header(default=None)):
             raise HTTPException(422, detail="send both `die` and `config`, or neither (the live machine)")
         _F._require_die_access(req.die, authorization, req.config)
         if req.save:
-            who = _F.require_catalog_write(authorization)
+            who = _F.require_catalog_write(authorization, x_take_id)          # the take id rides on: a held motor is saved by its holder only
             _F._require_die_write(req.die, who, req.config)
         die_doc, cfg_doc, die, cfg = _docs(req.die, req.config)
         machine = C.machine_from_config(die_doc, cfg_doc, {"mesh_size_mm": req.mesh_size_mm})

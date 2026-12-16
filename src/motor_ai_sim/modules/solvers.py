@@ -54,6 +54,12 @@ def _call_filtered(fn, payload: Optional[Dict[str, Any]]):
     params = inspect.signature(fn).parameters
     kwargs = {k: v for k, v in (payload or {}).items()
               if k in params and not k.startswith("_")}
+    # A body key that is present but ``null`` (``"end_winding_factor": null``) means "not given": for a parameter that HAS a default the default applies - the
+    # function used to receive None and die in ``round(None)`` (500, found 2026-11-30).  A parameter whose own default is None keeps the None.
+    for k in [k for k, v in kwargs.items() if v is None]:
+        d = params[k].default
+        if d is not inspect.Parameter.empty and d is not None:
+            del kwargs[k]
     return fn(**kwargs)
 
 

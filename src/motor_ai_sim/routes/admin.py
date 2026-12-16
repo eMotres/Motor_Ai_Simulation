@@ -768,7 +768,7 @@ def invite(body: dict = Body(default={}),
     dies = [] if all_motors else _check_dies(
         motors.get("dies") if isinstance(motors, dict) else motors)
     try:
-        user = U.invite_user(email, role=role, name=str(body.get("name") or ""),
+        user = U.invite_user(email, role=role, name=U.clean_person_name(body.get("name"), email),
                              by=str(admin_user.get("email") or "") or "admin",
                              note=str(body.get("note") or ""))
     except ValueError as e:

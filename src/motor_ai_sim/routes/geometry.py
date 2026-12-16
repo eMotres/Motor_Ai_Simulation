@@ -44,7 +44,7 @@ class GeometryUpdateModel(BaseModel):
     model_config = ConfigDict(extra="allow")
 
 
-def check_geometry_submission(submitted_raw: dict) -> "dict[str, list]":
+def check_geometry_submission(submitted_raw: dict, base: "dict | None" = None) -> "dict[str, list]":
     """Every content guard ``PUT /api/geometry`` refuses a write with —
     unknown fields, the schema's own min/max, and unusable/impossible
     derived values (a bore or rotor radius that comes out <= 0, a winding
@@ -69,6 +69,9 @@ def check_geometry_submission(submitted_raw: dict) -> "dict[str, list]":
     wrong.  Iterate ``("unknown geometry field", "geometry parameter out of
     range", "invalid geometry parameter value")`` for the order a real write
     raises in (fails on the first non-empty one).
+
+    ``base`` is the machine the submission lands on; None = the live object.  A caller that REPLACES the machine (applying a preset) passes the base it will
+    really write, so the check does not see the previous machine's optional keys the write is about to drop.
     """
     out: "dict[str, list]" = {}
     unknown = check_unknown_geometry_keys(submitted_raw)
@@ -79,7 +82,7 @@ def check_geometry_submission(submitted_raw: dict) -> "dict[str, list]":
         out["geometry parameter out of range"] = out_of_range
     try:
         from motor_ai_sim.geometry_validation import validate_parameter_values
-        merged = {**get_current_geometry().to_dict(), **submitted_raw}
+        merged = {**(get_current_geometry().to_dict() if base is None else base), **submitted_raw}
         bad = [r for r in validate_parameter_values(merged)
                if r.get("kind") == "derived" or r.get("field") in submitted_raw]
     except HTTPException:
@@ -154,6 +157,10 @@ def update_geometry(update: GeometryUpdateModel, request: Request = None,
         if allow_new_die is None:
             allow_new_die = _nd_flag
     new_die_ok = allow_new_die is not None and str(allow_new_die).strip().lower() in ("1", "true", "yes", "on")
+    if new_die_ok and request is not None:
+        from motor_ai_sim.auth import solve_exempt_account
+        if solve_exempt_account(str(caller_identity(request.headers.get("authorization")).get("id") or "")):
+            raise HTTPException(403, detail="an agent account never creates a die: the owner saves a new die explicitly")
     allow = True if allow_die_transition is None else (
         str(allow_die_transition).strip().lower() not in ("0", "false", "no", "off"))
     return _update_geometry(update, request, reconcile_winding=True, allow_die_transition=allow,
@@ -194,21 +201,23 @@ def load_machine(body: MachineLoadModel, request: Request = None):
         if err:
             raise HTTPException(status_code=400, detail=err)
     with WINDING_LOCK:
-        result = _update_geometry(upd, request, reconcile_winding=False)
+        result = _update_geometry(upd, request, reconcile_winding=False, whole=True)   # a whole machine: the live one's optional keys do not survive
         _apply_winding_patch(WindingConfigPatch(**w))
     return result
 
 
 def _update_geometry(update: GeometryUpdateModel, request: Request = None, *,
                      reconcile_winding: bool = True, allow_die_transition: bool = True,
-                     allow_new_die: bool = False):
+                     allow_new_die: bool = False, whole: "bool | None" = None):
+    """``whole``: True = the body IS a whole machine (``/load``), None = infer (``merge_machine``)."""
     # ── Input guard 1: the NAME has to be a parameter this server knows ──────
     # An unknown key was accepted twice over and applied zero times: the live
     # geometry object got the attribute, the YAML writer (`if key in
     # geometry_section`) dropped it, and the next restart silently reverted the
     # "saved" edit.  A typo therefore looked like it worked, and the process and
     # the file disagreed in between.  422 with the nearest real name.
-    _submitted_raw = {k: v for k, v in update.model_dump().items() if v is not None}
+    _submitted_all = dict(update.model_dump())                       # None kept: merge_machine reads an explicit off of a canonicalised key
+    _submitted_raw = {k: v for k, v in _submitted_all.items() if v is not None}
     # The machine as it stands BEFORE this save — the die-sync's stranger
     # guard compares against it to tell "an edit of this die's machine" from
     # "a foreign machine landing after a die switch" (see
@@ -233,7 +242,14 @@ def _update_geometry(update: GeometryUpdateModel, request: Request = None, *,
     # same verdict and message a real write would refuse with, instead of
     # only finding out after the write was attempted.  This route still fails
     # FAST, in the same order, on the first non-empty one.
-    _checks = check_geometry_submission(_submitted_raw)
+    # The machine this write RESOLVES to (``merge_machine``, the one rule the live update and the YAML writer below apply): the validator and
+    # the die-transition preview judge THAT machine, not the previous machine's optional keys under the submitted ones (a whole load drops them).
+    from motor_ai_sim.geometry.motor_geometry import merge_machine
+    try:
+        _resolved = merge_machine(get_current_geometry().to_dict(), _submitted_all, whole=whole, reset="load")
+    except Exception:   # noqa: BLE001 - the check then judges the submission over the live object, as before
+        _resolved = None
+    _checks = check_geometry_submission(_submitted_raw, base=_resolved)
     for _err_name in ("unknown geometry field", "geometry parameter out of range",
                       "invalid geometry parameter value"):
         if _err_name in _checks:
@@ -264,7 +280,7 @@ def _update_geometry(update: GeometryUpdateModel, request: Request = None, *,
             from motor_ai_sim.config import get_config as _gc_pre
             from motor_ai_sim.geometry.motor_geometry import refresh_derived_geometry as _refresh_pre
             from motor_ai_sim.routes.family import preview_die_transition
-            _prospective = _refresh_pre({**dict(_gc_pre().get("geometry", {}) or {}), **_submitted_raw})
+            _prospective = _refresh_pre(merge_machine(dict(_gc_pre().get("geometry", {}) or {}), _submitted_all, whole=whole, reset="load"))
             _would = preview_die_transition(_prospective, prev_geo=_prev_geo)
         except HTTPException:
             raise
@@ -301,7 +317,7 @@ def _update_geometry(update: GeometryUpdateModel, request: Request = None, *,
             clear_simulation_caches(reason="geometry changed (PUT /api/geometry)")
         except Exception:
             pass
-        params = update_current_geometry(**update.model_dump())
+        params = update_current_geometry(_whole=whole, **update.model_dump())
 
         # Persist changes to YAML so they survive server restarts
         config_path = Path(str(_resolve_cfg_path()))
@@ -315,18 +331,19 @@ def _update_geometry(update: GeometryUpdateModel, request: Request = None, *,
         # existed) is known and must be creatable, or the Geometry tab accepts
         # the edit and the next reload silently reverts it.
         from motor_ai_sim.routes._validation import SCHEMA_FALLBACK
-        for key, value in update.model_dump().items():
-            if value is not None and (key in geometry_section
-                                      or key in SCHEMA_FALLBACK):
-                geometry_section[key] = value
+        # The SAME merge as the live object (``merge_machine``): a whole-machine save (a catalogue load) silent on the notch flag is a NOTCHED
+        # stator and one silent on the bore margin has none (the previous machine's values must not survive); a partial edit inherits them.
+        # Only keys the block already has (or the server owns, SCHEMA_FALLBACK) are written.
+        _section_keys = set(geometry_section)
+        _merged_section = merge_machine(geometry_section, _submitted_all, whole=whole, reset="load")
+        for key in [k for k in _merged_section if k not in _section_keys and k not in SCHEMA_FALLBACK]:
+            _merged_section.pop(key, None)
+        geometry_section.clear()
+        geometry_section.update(_merged_section)
         # The notch flag is stored only when OFF (absent = on), so saving a
         # notched machine writes the block it always wrote and every hash over
         # it (`_geometry_fingerprint`, the passports) stays what it was.
-        # A whole-machine save (a catalogue load) that is silent on the flag
-        # is a NOTCHED stator: the previous machine's `false` must not survive.
-        from motor_ai_sim.geometry.motor_geometry import (
-            canonical_outer_notches, merge_outer_notches)
-        merge_outer_notches(geometry_section, _submitted_raw)
+        from motor_ai_sim.geometry.motor_geometry import canonical_outer_notches
         canonical_outer_notches(geometry_section)
         # Recompute the DERIVED raw fields that shadow the formulas.  The YAML
         # stores both num_seg/num_*_per_segment AND flattened num_poles/
@@ -410,7 +427,7 @@ def _update_geometry(update: GeometryUpdateModel, request: Request = None, *,
             _clamped, applied = _clamp_geo(full_geo)
             if applied:
                 fixes = {a["target"]: _clamped[a["target"]] for a in applied}
-                params = update_current_geometry(**fixes)
+                params = update_current_geometry(_whole=False, **fixes)
                 with open(config_path, "r", encoding="utf-8") as f:
                     config = yaml.safe_load(f)
                 gs = config.setdefault("geometry", {})
@@ -457,7 +474,9 @@ def _update_geometry(update: GeometryUpdateModel, request: Request = None, *,
             log.warning("geometry PUT: active-die snapshot sync failed: %s", _se)
         # Said in the response, never silent: the die this edit created / switched to (2026-11-09,
         # a wire_split edit minted a shared die nobody asked for).
+        _skipped = _transition.pop("skipped", None)        # why the sheet did not follow (family._sync_skipped), never a transition
         result["die_transition"] = dict(_transition) if _transition else None
+        result["die_sync_skipped"] = _skipped
 
         # ── The winding connection follows the slot count ───────────────────
         # A user's segment / slots-per-segment edit moves the coils per phase;
@@ -1122,12 +1141,14 @@ def _resolve_geo_dict(geo: Optional[str]) -> dict:
     return merge_geo_override(params_dict, override)
 
 
-def _refuse_infeasible_section(params_dict: dict) -> None:
-    """422 instead of drawing a stator that is not a lamination.
+def _refuse_infeasible_section(params_dict: dict) -> Optional[dict]:
+    """Refuse what cannot be drawn at all; return a WARNING for a winding that does not fit.
 
-    A wire column wider than the slot mouth leaves (fill radius <= 0): the slot
-    cutters collide and the section carries a lobe (owner 2026-10-15).  Never
-    drawn, never solved — the message names the limit in user terms.
+    ``wire_omit`` cells off the strip grid are a 422 naming the grid (nothing meaningful can be drawn).  A wire column wider than the
+    slot mouth leaves (fill radius <= 0): the slot cutters collide and the section carries a lobe.  Since 2026-11-27 (owner: «даже
+    со сплитом все должно нормально строить») the viewer routes DRAW it anyway and attach this warning (``_warnings`` in the payload:
+    the field, its limit, what is compared) so the geometry window shows it; the solvers and the parameter validator still refuse a
+    machine that cannot be solved, with the same message.  ``None`` when the winding fits.
     """
     # `wire_omit` on the grid the BUILDER will read (this very dict): a user value that cannot be drawn is a 422 naming the grid,
     # never a 500 from the mesh builder (live finding 2026-11-15)
@@ -1137,13 +1158,23 @@ def _refuse_infeasible_section(params_dict: dict) -> None:
         if _wo:
             raise reject("infeasible geometry - " + _wo, [param_error("wire_omit", params_dict.get("wire_omit"), "wire_omit_grid", _wo)])
     from motor_ai_sim.geometry_validation import slot_mouth_infeasibility
-    bad = slot_mouth_infeasibility(params_dict)
-    if bad is None:
-        return
-    raise reject(
-        "infeasible geometry - " + bad["message"],
-        [param_error(bad["field"], bad["value"], bad["code"], bad["message"],
-                     max=bad["max"], turns=bad["turns"])])
+    return slot_mouth_infeasibility(params_dict)
+
+
+def _infeasible_422(warn: dict):
+    """The refusal the viewer routes fall back to when a machine with an infeasible winding could not be built at all."""
+    return reject("infeasible geometry - " + warn["message"],
+                  [param_error(warn["field"], warn["value"], warn["code"], warn["message"], max=warn["max"], turns=warn["turns"])])
+
+
+def _with_warning(data, warn: Optional[dict]):
+    """The payload with the infeasible-winding warning attached (``_warnings``, a non-mesh key like ``_timing``); a copy, so a
+    cached payload never carries a warning of another request."""
+    if not warn or not isinstance(data, dict):
+        return data
+    out = dict(data)
+    out["_warnings"] = [dict(warn)]
+    return out
 
 
 #: Bump when the cross-section builder changes what a given geometry draws, so
@@ -1230,19 +1261,19 @@ def get_geometry_mesh(geo: Optional[str] = None, request: Request = None):
         from motor_ai_sim.cadquery_geometry import CadQueryMotor
         import hashlib, json, time
         params_dict = _resolve_geo_dict(geo)
-        _refuse_infeasible_section(params_dict)
+        _warn = _refuse_infeasible_section(params_dict)
         params_hash = hashlib.md5(
             (json.dumps(params_dict, sort_keys=True)
              + _part_state_cache_tag()).encode()).hexdigest()
 
         if _mesh_cache["hash"] == params_hash and _mesh_cache["data"] is not None:
-            return _mesh_cache["data"]
+            return _with_warning(_mesh_cache["data"], _warn)
         _disk = _mesh_disk_get("mesh3d", params_hash)
         if _disk is not None:
             _mesh_cache["hash"] = params_hash
             _mesh_cache["data"] = _disk
             _mesh_cache["build_time_s"] = 0.0
-            return _disk
+            return _with_warning(_disk, _warn)
 
         with _mesh_build_turn(request):
             motor = CadQueryMotor()
@@ -1289,10 +1320,12 @@ def get_geometry_mesh(geo: Optional[str] = None, request: Request = None):
         _mesh_disk_put("mesh3d", params_hash, data)
         log.info("3-D viewer mesh built in %.1f s (%d parts) — cached in memory and on disk",
                  build_time, len(data) if isinstance(data, dict) else 0)
-        return data
+        return _with_warning(data, _warn)
     except HTTPException:
         raise          # a 422 from `geo=` must not be laundered into a 500
     except Exception as e:
+        if locals().get("_warn"):
+            raise _infeasible_422(locals()["_warn"])      # it could not even be drawn: the refusal, as before
         raise HTTPException(status_code=500, detail=str(e))
 
 
@@ -1303,19 +1336,19 @@ def get_geometry_mesh2d(geo: Optional[str] = None):
         from motor_ai_sim.cadquery_geometry import CadQueryMotor
         import hashlib, json, time
         params_dict = _resolve_geo_dict(geo)
-        _refuse_infeasible_section(params_dict)
+        _warn = _refuse_infeasible_section(params_dict)
         params_hash = hashlib.md5(
             (json.dumps(params_dict, sort_keys=True)
              + _part_state_cache_tag() + _MESH_BUILD_REV).encode()).hexdigest()
 
         if _mesh2d_cache["hash"] == params_hash and _mesh2d_cache["data"] is not None:
-            return _mesh2d_cache["data"]
+            return _with_warning(_mesh2d_cache["data"], _warn)
         _disk = _mesh_disk_get("mesh2d", params_hash)
         if _disk is not None:
             _mesh2d_cache["hash"] = params_hash
             _mesh2d_cache["data"] = _disk
             _mesh2d_cache["build_time_s"] = 0.0
-            return _disk
+            return _with_warning(_disk, _warn)
 
         motor = CadQueryMotor()
         motor.set_parameters(params_dict)
@@ -1328,11 +1361,13 @@ def get_geometry_mesh2d(geo: Optional[str] = None):
         _mesh2d_cache["data"] = data
         _mesh2d_cache["build_time_s"] = round(build_time, 3)
         _mesh_disk_put("mesh2d", params_hash, data)
-        return data
+        return _with_warning(data, _warn)
     except HTTPException:
         raise          # a 422 from `geo=` must not be laundered into a 500
     except Exception as e:
         import traceback
+        if locals().get("_warn"):
+            raise _infeasible_422(locals()["_warn"])      # it could not even be drawn: the refusal, as before
         raise HTTPException(status_code=500, detail=f"{e}\n{traceback.format_exc()}")
 
 
@@ -1349,14 +1384,14 @@ def get_geometry_mesh_extruded(depth: Optional[float] = None, geo: Optional[str]
         from motor_ai_sim.cadquery_geometry import CadQueryMotor
         import hashlib, json, time
         params_dict = _resolve_geo_dict(geo)
-        _refuse_infeasible_section(params_dict)
+        _warn = _refuse_infeasible_section(params_dict)
         cache_key = hashlib.md5(
             (json.dumps({**params_dict, "_depth": depth}, sort_keys=True)
              + _part_state_cache_tag() + _MESH_BUILD_REV).encode()
         ).hexdigest()
 
         if _mesh_extruded_cache["hash"] == cache_key and _mesh_extruded_cache["data"] is not None:
-            return _mesh_extruded_cache["data"]
+            return _with_warning(_mesh_extruded_cache["data"], _warn)
 
         motor = CadQueryMotor()
         motor.set_parameters(params_dict)
@@ -1385,11 +1420,13 @@ def get_geometry_mesh_extruded(depth: Optional[float] = None, geo: Optional[str]
         _mesh_extruded_cache["hash"] = cache_key
         _mesh_extruded_cache["data"] = data
         _mesh_extruded_cache["build_time_s"] = build_time
-        return data
+        return _with_warning(data, _warn)
     except HTTPException:
         raise          # a 422 from `geo=` must not be laundered into a 500
     except Exception as e:
         import traceback
+        if locals().get("_warn"):
+            raise _infeasible_422(locals()["_warn"])      # it could not even be drawn: the refusal, as before
         raise HTTPException(status_code=500, detail=f"{e}\n{traceback.format_exc()}")
 
 

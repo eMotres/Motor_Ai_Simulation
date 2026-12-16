@@ -179,6 +179,8 @@ def consume(ticket: str, *, now: Optional[float] = None) -> Dict[str, str]:
     rec = U.get_user(em) if em else None
     if not isinstance(rec, dict):
         raise HandoffError("no_account")
+    if rec.get("kind") == "agent":
+        raise HandoffError("not_allowed")
     if rec.get("disabled") or not U.is_verified(rec) or RS.is_staff(rec):
         raise HandoffError("not_allowed")
     if RS.effective_region(rec) != RC.local_region():

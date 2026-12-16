@@ -118,9 +118,8 @@ const RequestRow: React.FC<{
           <Select
             value={r.status} variant="standard" disableUnderline disabled={busy}
             onChange={(e) => onStatus(e.target.value)}
-            sx={{
-              fontSize: 12, fontWeight: 700, color: STATUS_COLOR[r.status] ?? 'var(--text-2)',
-              '& .MuiSelect-select': { py: 0.25, pr: '20px !important' }, '& svg': { color: 'var(--text-4)' },
+            sx={{ fontWeight: 700, color: STATUS_COLOR[r.status] ?? 'var(--text-2)',
+              '& .MuiSelect-select': { pr: '20px !important' }, '& svg': { color: 'var(--text-4)' },
             }}
           >
             {REQUEST_STATUSES.map((s) => (
@@ -354,9 +353,8 @@ const VisitorRequests: React.FC<{ onInvite: (email: string) => void; onCount?: (
             value={days.includes(day) ? day : (days[0] ?? '')} variant="standard" disableUnderline
             displayEmpty disabled={loading || days.length === 0}
             onChange={(e) => { setDay(e.target.value); void loadChats(e.target.value); }}
-            sx={{
-              fontSize: 12, color: 'var(--text-2)',
-              '& .MuiSelect-select': { py: 0.25, pr: '20px !important' }, '& svg': { color: 'var(--text-4)' },
+            sx={{ color: 'var(--text-2)',
+              '& .MuiSelect-select': { pr: '20px !important' }, '& svg': { color: 'var(--text-4)' },
             }}
           >
             {days.length === 0 && <MenuItem value="" sx={{ fontSize: 12 }}>no days</MenuItem>}

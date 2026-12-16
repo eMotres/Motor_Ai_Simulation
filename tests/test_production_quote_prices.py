@@ -160,3 +160,57 @@ def test_the_orders_list_total_only_for_who_sees_order_prices(env):
     assert client.get(P + "/orders", headers=h[OEM]).status_code in (403, 404)
     assert client.get(P + "/orders", headers=h[SUP]).status_code == 404
     assert "300" not in json.dumps(client.get(P + "/offers/orders", headers=h[SUP]).json())
+
+
+def test_his_quote_of_another_part_does_not_replace_our_newer_typed_price(env):
+    """Review of #1184: he quoted A, we then typed a negotiated price for A; his quote of B must not bring his old A price back."""
+    from motor_ai_sim.production import offers, store
+    client, h, a = env
+    client.put(P + "/offers/mine/pt_cnc1", headers=h[SUP], json=Q)
+
+    def monday(d):
+        for o in d["offers"]:
+            o["updated_at"] = "2026-12-10T00:00:00Z"
+    store.mutate_file(D, C, offers.FILE, monday)
+    oid = _order(client, h, a, items=("pt_cnc1", "pt_cnc2"))
+    client.put(P + f"/orders/{oid}/prices", headers=h[ADMIN], json={"lines": {"pt_cnc1": {"unit_price": 26.0, "currency": "CNY"}}})
+    assert client.put(P + "/offers/mine/pt_cnc2", headers=h[SUP], json=Q).status_code == 200     # his quote of B
+    assert _line(client, h, oid, "pt_cnc1")["price"]["unit_price"] == 26.0                      # A keeps our typed price
+    assert _line(client, h, oid, "pt_cnc2")["price"]["unit_price"] == 30.0
+
+
+def test_a_failed_mail_is_tried_again_and_then_given_up(env, monkeypatch):
+    import time
+    from motor_ai_sim.production import order_quotes, store
+    client, h, a = env
+    results = ["failed", "sent"]
+    monkeypatch.setattr(order_quotes, "SEND", lambda msg: MAILS.append(msg) or results.pop(0))
+    t0 = time.time()
+    client.put(P + "/offers/mine/pt_cnc1", headers=h[SUP], json=Q)
+    w = order_quotes.MAIL_WINDOW_S
+    assert order_quotes.flush_due(now=t0 + w + 1) == 1                                  # failed: back in the queue
+    assert order_quotes.flush_due(now=t0 + w + 2) == 0                                  # not before RETRY_S
+    assert order_quotes.flush_due(now=t0 + w + 2 + order_quotes.RETRY_S) == 1          # sent on the retry
+    assert order_quotes.flush_due(now=t0 + w + 9999) == 0 and len(MAILS) == 2
+    # a mail server that keeps refusing: MAX_ATTEMPTS tries, then one "give_up" audit row, nothing left waiting
+    monkeypatch.setattr(order_quotes, "SEND", lambda msg: "failed")
+    client.put(P + "/offers/mine/pt_cnc2", headers=h[SUP], json=Q)
+    t = t0 + 20000
+    for _ in range(order_quotes.MAX_ATTEMPTS + 2):
+        order_quotes.flush_due(now=t)
+        t += order_quotes.RETRY_S + 1
+    audit = [json.loads(x) for x in store.audit_path(D, C).read_text(encoding="utf-8").splitlines() if x.strip()]
+    assert [e for e in audit if e["action"] == "give_up" and e["entity"] == "quote_mail"]
+    assert not store.load_file(D, C, order_quotes.PENDING_FILE).get("batches")
+
+
+def test_a_global_admin_who_is_no_member_gets_the_mail(env):
+    import time
+    from motor_ai_sim.production import order_quotes, store
+    client, h, a = env
+    assert ADMIN not in {m["email"] for m in store.load_file(D, C, "production.json")["members"]}
+    t0 = time.time()
+    client.put(P + "/offers/mine/pt_cnc1", headers=h[SUP], json=Q)
+    order_quotes.flush_due(now=t0 + order_quotes.MAIL_WINDOW_S + 1)
+    to = [x.strip() for x in MAILS[0]["To"].split(",")]
+    assert ADMIN in to and ENG in to and OEM not in to and SUP not in to

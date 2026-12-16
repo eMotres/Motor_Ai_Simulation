@@ -196,15 +196,17 @@ when a supplier enters or changes a price (Q3 b); a quote given before the part 
 - **Which quote.** For an order line, the quote of the order's supplier company: `company:<id>`, or a quote of a member whose supplier
   company it is. If there are several, the newest wins. Its break for the line's total quantity, and its currency. An expired quote, or a
   quantity below the first break, gives no price.
-- **When.** When the supplier saves a new or changed quote, the lines of his company's live orders take it at once, replacing any price.
+- **When.** When the supplier saves a new or changed quote of a part, the lines of THAT part in his company's live orders take it at once,
+  replacing any price (other lines of his orders follow the rule below).
   When an order is created or edited (supplier, quantity, lines), the existing quotes fill it. From an order event, a price we typed or took
   from an invoice AFTER the quote stays: only a newer quote of the supplier replaces it.
 - **Record.** `order_prices.json` with `source: "quote"`, `offer_id`, `qty_break` and `quoted_at`. Every change is a history row (old with
   its source -> new) and an `order_price` audit row. `replaced` keeps what the line had before the supplier's prices took over, shown as
   "was X (invoice)" until a holder of the price right dismisses it. `costs.json` is never written here: that stays "Apply prices to the BOM".
 - **Mail.** One mail per supplier and production for his entries within `MAIL_WINDOW_S` (180 s) of the first. It lists every quote and every
-  order price it replaced (old -> new, the replaced source). It goes to the production's owners and every other non-factory member who holds
-  the price right; never a factory member, never an agent account. A background loop in each API process sends the due batches; the batch
+  order price it replaced (old -> new, the replaced source). It goes to the global admins, the production's owners and every other
+  non-factory member who holds the price right; never a factory member, never an agent account. A mail the server refuses goes back into
+  the queue and is tried again every 2 minutes, at most 5 times; then one `give_up` audit row says so. A background loop in each API process sends the due batches; the batch
   is taken out under the file lock, so two processes never send it twice.
 - **Part changed after the quote.** A document of the part uploaded, a revision line naming it, or an edit of its name or drawing fields
   after the quote date marks the order line and our quote view. The price still applies.

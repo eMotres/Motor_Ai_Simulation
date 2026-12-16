@@ -37,6 +37,9 @@ LIVE_STATES = ("draft", "ordered", "paid")
 #: the entries of one supplier in one production within this many seconds of the first go out as ONE mail
 MAIL_WINDOW_S = 180
 PENDING_FILE = "quote_mail_pending.json"
+#: a batch that the mail server refused is tried again on the next loops, this many times at most (then one audit row says it was given up)
+MAX_ATTEMPTS = 5
+RETRY_S = 120
 #: the patch keys of a part edit that make an earlier quote "given before the part changed" (Q4)
 CHANGE_KEYS = ("name", "revision", "drawing_files", "optional_step", "number", "part_number")
 
@@ -82,12 +85,16 @@ def _name(line: dict) -> str:
 
 
 def sync(die: str, config: str, production: dict, *, order_id: Optional[str] = None, company: Optional[str] = None,
-         actor: str = "supplier quote", supplier_entry: bool = False) -> List[Dict[str, Any]]:
+         actor: str = "supplier quote", entry_part: Optional[str] = None) -> List[Dict[str, Any]]:
     """Write the supplier's quote into the matching order lines: one order (``order_id``) or every live order of one supplier company
     (``company``).  Returns the changes: ``{order_id, number, status, part_id, name, old, new}`` (``old`` with its source, None for an
     empty line).  A line whose stored price already is that quote's price is left alone (nothing written, nothing recorded).
-    ``supplier_entry``: called because the supplier just saved his quote - his price is the newest fact and replaces any price (Q2).  From an
-    order event (created, edited) a price we typed or took from an invoice AFTER his quote stays."""
+    ``entry_part``: the part whose quote the supplier just saved - for THAT part his price is the newest fact and replaces any price (Q2).
+    Every other line (another part of his orders, or a call from an order event) keeps a price we typed or took from an invoice AFTER his
+    quote: only a newer quote of his for that part replaces it.
+
+    The stored prices are read before the write; two saves in the same instant could lose one history row of the other (the price itself is
+    right, the later save wins).  Accepted: the supplier saves one quote at a time."""
     orders = [o for o in O.list_orders(die, config) if o.get("status") in LIVE_STATES
               and (order_id is None or o.get("id") == order_id)
               and (company is None or str((o.get("supplier") or {}).get("id") or "") == company)]
@@ -112,7 +119,7 @@ def sync(die: str, config: str, production: dict, *, order_id: Optional[str] = N
             if old.get("source") == "quote" and old.get("offer_id") == q.get("id") and old.get("unit_price") == p["unit_price"] \
                     and old.get("currency") == p["currency"] and old.get("quoted_at") == q.get("updated_at"):
                 continue
-            if not supplier_entry and old and old.get("source") != "quote" and str(old.get("at") or "") >= str(q.get("updated_at") or ""):
+            if ln["part_id"] != entry_part and old and old.get("source") != "quote" and str(old.get("at") or "") >= str(q.get("updated_at") or ""):
                 continue                                               # a price we typed (or took from an invoice) AFTER this quote stays: only a newer quote replaces it
             stamp = models._now()
             was = {"unit_price": old.get("unit_price"), "currency": old.get("currency"), "source": old.get("source") or "typed"} if old else None
@@ -205,11 +212,18 @@ SEND: Callable[[EmailMessage], str] = _send_default
 
 
 def recipients(production: dict) -> List[str]:
-    """Our side who see order prices: the production's owners and every other non-factory member who passes the price right
-    (``access.can_order_and_price``).  Never a factory member, never an agent account."""
-    from motor_ai_sim import users
+    """Our side who see order prices: the global admins (the owner asked «как сообщать вам»; an admin sees every order price already, member
+    or not), the production's owners and every other non-factory member who passes the price right (``access.can_order_and_price``).  Never a
+    factory member, never an agent account, never a disabled one."""
+    from motor_ai_sim import auth, users
     from motor_ai_sim.production import access
     out: List[str] = []
+    stored = {u["email"]: u for u in users.list_users()}
+    for em in sorted(set(stored) | {str(x).strip().lower() for x in getattr(auth, "_ADMIN_EMAILS", set()) or set()}):
+        u = stored.get(em) or {}
+        if em and (u.get("role") == "admin" or em in (auth._ADMIN_EMAILS or set())) and u.get("kind") != "agent" and not u.get("disabled") \
+                and auth.principal_is_admin(em) and em not in out:
+            out.append(em)
     for m in (production or {}).get("members") or []:
         if not isinstance(m, dict) or m.get("role") == "oem":
             continue
@@ -280,7 +294,7 @@ def flush_due(now: Optional[float] = None, window: float = MAIL_WINDOW_S) -> int
             rec = json.loads(pending.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        if not any(float(b.get("first_at") or 0) <= t - window for b in rec.get("batches") or []):
+        if not any(_due(b, t, window) for b in rec.get("batches") or []):
             continue
         production = store._read_json(pending.parent / "production.json", default={}) or {}
         die, config = str(production.get("die") or ""), str(production.get("config") or "")
@@ -291,7 +305,7 @@ def flush_due(now: Optional[float] = None, window: float = MAIL_WINDOW_S) -> int
         def take(d):
             keep = []
             for b in d.get("batches") or []:
-                (taken if float(b.get("first_at") or 0) <= t - window else keep).append(b)
+                (taken if _due(b, t, window) else keep).append(b)
             d["batches"] = keep
         store.mutate_file(die, config, PENDING_FILE, take)
         to = recipients(access.load_production(die, config) or production)
@@ -308,9 +322,27 @@ def flush_due(now: Optional[float] = None, window: float = MAIL_WINDOW_S) -> int
             msg.set_content(body)
             result = SEND(msg)
             sent += 1
+            tries = int(b.get("attempts") or 0) + 1
             store.append_audit(die, config, models.audit_entry("system", "send", "quote_mail", b["supplier"],
-                                                               {"to": to, "result": result, "entries": len(b.get("entries") or [])}))
+                                                               {"to": to, "result": result, "entries": len(b.get("entries") or []), "attempt": tries}))
+            if result != "sent":
+                if tries < MAX_ATTEMPTS:                       # back into the queue: tried again after RETRY_S, never lost silently
+                    _requeue(die, config, {**b, "attempts": tries, "next_at": t + RETRY_S})
+                else:
+                    store.append_audit(die, config, models.audit_entry("system", "give_up", "quote_mail", b["supplier"],
+                                                                       {"to": to, "result": result, "attempts": tries,
+                                                                        "entries": len(b.get("entries") or [])}))
     return sent
+
+
+def _due(b: dict, t: float, window: float) -> bool:
+    return float(b.get("first_at") or 0) <= t - window and float(b.get("next_at") or 0) <= t
+
+
+def _requeue(die: str, config: str, batch: dict) -> None:
+    def put(d):
+        d.setdefault("batches", []).insert(0, batch)
+    store.mutate_file(die, config, PENDING_FILE, put)
 
 
 _STARTED = False

@@ -100,7 +100,7 @@ def _quote_entered(die: str, config: str, production: dict, email: str, part_id:
     """His price goes into the matching lines of his company's orders at once (Q1 / Q2), and our side is mailed (Q3, batched)."""
     from motor_ai_sim.production import order_quotes
     company = scope.member_company(email, production)
-    changes = order_quotes.sync(die, config, production, company=company, actor="supplier quote: %s" % email, supplier_entry=True) if company else []
+    changes = order_quotes.sync(die, config, production, company=company, actor="supplier quote: %s" % email, entry_part=part_id) if company else []
     for c in changes:
         store.append_audit(die, config, models.audit_entry(email, "update", "order_price", c["part_id"],
                                                            {"order_id": c["order_id"], "old": c["old"], "new": c["new"], "source": "quote"}))

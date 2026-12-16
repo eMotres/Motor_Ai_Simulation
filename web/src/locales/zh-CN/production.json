@@ -1411,6 +1411,18 @@
     "deleteConfirm": "删除此报价？",
     "edit": "修改",
     "enter": "填写价格",
+    "fromOrder": "您的订单",
+    "fromOrderTip": "该零件不属于您的类别，但它是下给您的订单中的一行：请在此报价。它的图纸和消息仍只对工厂可见。",
+    "orders": {
+      "title": "我的订单",
+      "tip": "下给贵公司的订单。请为每一行填写价格：点击“填写价格”，输入各数量的单价、币种和交期，然后保存。也可以在某一行附上您的报价文件，并在讨论区发送该文件；我们会根据文件录入价格，再由您确认。在每一行都有有效价格之前，订单会一直高亮显示。",
+      "waiting": "{count} 行等待您的报价",
+      "order": "订单 {number}",
+      "unpriced": "{count} 行未报价",
+      "allPriced": "已全部报价",
+      "note": "备注",
+      "qty": "{qty} 件"
+    },
     "qtyLine": "每台 {per} · 共 {total}",
     "copy": "复制到成本",
     "copyTip": "将 {qty} 件的单价写入该零件的成本行",
@@ -1427,6 +1439,8 @@
     "downloadAll": "全部下载",
     "downloadAllProductions": "下载全部生产",
     "ndaRequired": "需要签署 NDA",
+    "ordersWaiting": "{count} 个订单行等待您的报价",
+    "ordersWaitingTip": "下给您的订单中仍有未报价的行。点击打开并填写价格。",
     "col": {
       "part": "零件",
       "material": "材料",

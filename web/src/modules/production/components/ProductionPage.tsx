@@ -49,6 +49,7 @@ import { useUnreadCounts } from '../../../lib/useUnreadMessages';
 import type {
   BomRow, DocumentRec, Part, ProcessSection, Production, Proposal, Revision, Thread,
 } from '../types';
+import { productionTabKey } from '../supplierOrders';
 
 // 'process' merged into the Assembly tab (owner 2026-10-18): the graph on top, the process document below it
 // 'tests' (owner 2026-10-26): bench tests of this configuration against the simulation (modules/tests)
@@ -62,7 +63,7 @@ const SCOPED_TABS: readonly TabId[] = ['bom', 'quotes', 'documents', 'checklist'
 // Where the user stopped (owner 2026-10-18): the open production and its sub-tab survive a page reload.  Browser
 // storage only (a per-viewer convenience); every access guarded, a missing or stale entry falls back to the list.
 const LAST_KEY = 'production.last.v1';
-const TAB_KEY = (die: string, config: string) => `production.tab.v1:${die}|${config}`;
+const TAB_KEY = productionTabKey;              // shared with My parts' "orders waiting" link (supplierOrders.ts)
 function readStore<T>(key: string): T | null {
   try { const v = window.localStorage.getItem(key); return v ? (JSON.parse(v) as T) : null; } catch { return null; }
 }

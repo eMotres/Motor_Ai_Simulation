@@ -1411,6 +1411,18 @@
     "deleteConfirm": "Delete this quote?",
     "edit": "Edit",
     "enter": "Enter price",
+    "fromOrder": "On your order",
+    "fromOrderTip": "This part is outside your categories but is a line of an order placed with you: you price it here. Its drawings and messages stay with the factory.",
+    "orders": {
+      "title": "My orders",
+      "tip": "Orders placed with your company. Enter your price on every line: press Enter price, type the unit price per quantity, the currency and the lead time, and Save. Or attach your quotation file to a line and send the file in Discussion; we will enter the prices from it and you confirm them. An order stays highlighted until every line has a valid price.",
+      "waiting": "{count, plural, one {# line waits for your price} other {# lines wait for your price}}",
+      "order": "Order {number}",
+      "unpriced": "{count, plural, one {# without price} other {# without price}}",
+      "allPriced": "All priced",
+      "note": "Note",
+      "qty": "{qty} pcs"
+    },
     "qtyLine": "{per} per motor · {total} total",
     "copy": "Copy to cost",
     "copyTip": "Writes the unit price for {qty} pieces into this part's cost row",
@@ -1427,6 +1439,8 @@
     "downloadAll": "Download all",
     "downloadAllProductions": "Download all productions",
     "ndaRequired": "NDA required",
+    "ordersWaiting": "{count, plural, one {# order line waits for your price} other {# order lines wait for your price}}",
+    "ordersWaitingTip": "Orders placed with you that still have lines without your price. Click to open them and enter the prices.",
     "col": {
       "part": "Part",
       "material": "Material",

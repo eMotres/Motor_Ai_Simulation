@@ -1,7 +1,10 @@
 """Routes of the supplier quotes (``offers.py``) and of the scoped supplier's "My parts" (owner 2026-12-15, TASK_oem_category_scope_and_quotes
 PR B).  Mounted by ``api.py`` next to the production router.
 
-* ``…/offers/mine…``: the category-scoped supplier's own quotes for his parts (``scope.py``; the routes are in ``scope.SCOPED_ROUTES``);
+* ``…/offers/mine…``: the category-scoped supplier's own quotes for his parts (``scope.py``; the routes are in ``scope.SCOPED_ROUTES``) and
+  for every line of the placed orders of his own company (owner 2026-12-16), also a line outside his categories - only the quote opens for
+  such a part, its files, threads and BOM row stay hidden;
+* ``…/offers/orders``: those orders, all lines, no price of ours, each line with his quote state;
 * ``…/offers`` and ``…/offers/{id}/…``: our side - admins, the production's owner and the holder of the orders-and-prices right see every
   quote and copy one into the cost row; an engineer without the right sees only whether a part is quoted (prices are owner-only);
 * ``/api/production/my-parts`` (+ ``.zip``): every production where the caller is a scoped supplier, his parts with files and his quote
@@ -36,6 +39,21 @@ def _supplier(request: Request, die: str, config: str):
     return user, production, sc
 
 
+def _order_parts(die: str, config: str, production: dict, email: str) -> Dict[str, dict]:
+    """``{part_id: line}`` of the placed orders of his own company (``scope.member_company``); the first order naming a part wins."""
+    out: Dict[str, dict] = {}
+    for o in scope.own_orders(die, config, scope.member_company(email, production)):
+        for ln in o.get("lines") or []:
+            if isinstance(ln, dict) and ln.get("part_id"):
+                out.setdefault(str(ln["part_id"]), ln)
+    return out
+
+
+def _may_quote(die: str, config: str, production: dict, email: str, sc: scope.Scope, part_id: str) -> bool:
+    """A part of his categories, or a line of one of his own placed orders (a bought part ordered from him is priced by him too)."""
+    return sc.has_part(part_id) or (bool(part_id) and str(part_id) in _order_parts(die, config, production, email))
+
+
 def _part_row(p: dict, bom: Dict[str, dict], order_qty: int) -> Dict[str, Any]:
     row = bom.get(str(p.get("id"))) or {}
     per = 0 if models.is_per_order(row) else max(0, int(row.get("qty_per_motor") or 1)) if row else None
@@ -51,15 +69,18 @@ def my_offers(request: Request, die: str, config: str):
     bom = {str(r.get("part_id")): r for r in store.load_file(die, config, "bom.json").get("rows", []) if isinstance(r, dict)}
     qty = int(production.get("order_quantity") or 0)
     mine = {o["part_id"]: offers.supplier_view(o) for o in offers.mine(die, config, key)}
+    ordered = _order_parts(die, config, production, _email(user))
+    extra = [p for p in sc.all_parts if str(p.get("id")) in ordered and str(p.get("id")) not in sc.part_ids and p.get("kind") != "assembly"]
     return {"currencies": list(offers.CURRENCIES), "order_quantity": qty,
-            "parts": [{**_part_row(p, bom, qty), "offer": mine.get(str(p.get("id"))), "state": offers.state(mine.get(str(p.get("id"))))}
-                      for p in sc.parts if p.get("kind") != "assembly"]}
+            "parts": [{**_part_row(p, bom, qty), "offer": mine.get(str(p.get("id"))), "state": offers.state(mine.get(str(p.get("id")))),
+                       **({"from_order": True} if p in extra else {})}
+                      for p in list(sc.parts) + extra if p.get("kind") != "assembly"]}
 
 
 @router.put("/{die}/{config}/offers/mine/{part_id}")
 async def put_my_offer(request: Request, die: str, config: str, part_id: str):
-    user, _production, sc = _supplier(request, die, config)
-    if not sc.has_part(part_id):
+    user, production, sc = _supplier(request, die, config)
+    if not _may_quote(die, config, production, _email(user), sc, part_id):
         raise scope.not_found()
     try:
         values = offers.clean(await request.json())
@@ -72,8 +93,8 @@ async def put_my_offer(request: Request, die: str, config: str, part_id: str):
 
 @router.delete("/{die}/{config}/offers/mine/{part_id}")
 def delete_my_offer(request: Request, die: str, config: str, part_id: str):
-    user, _production, sc = _supplier(request, die, config)
-    if not sc.has_part(part_id) or not offers.delete(die, config, part_id, offers.supplier_key(_email(user)), _email(user)):
+    user, production, sc = _supplier(request, die, config)
+    if not _may_quote(die, config, production, _email(user), sc, part_id) or not offers.delete(die, config, part_id, offers.supplier_key(_email(user)), _email(user)):
         raise scope.not_found()
     store.append_audit(die, config, models.audit_entry(_email(user), "delete", "offer", part_id, {}))
     return {"ok": True}
@@ -84,9 +105,9 @@ async def upload_my_offer_file(request: Request, die: str, config: str, part_id:
     """His quotation file (PDF, sheet, picture) on his quote of this part.  Stored with the production's files but listed nowhere else:
     only he and our side reach it, through these routes."""
     from motor_ai_sim.production.routes import _check_upload_length, _store_upload
-    user, _production, sc = _supplier(request, die, config)
+    user, production, sc = _supplier(request, die, config)
     key = offers.supplier_key(_email(user))
-    if not sc.has_part(part_id) or not any(o.get("part_id") == part_id for o in offers.mine(die, config, key)):
+    if not _may_quote(die, config, production, _email(user), sc, part_id) or not any(o.get("part_id") == part_id for o in offers.mine(die, config, key)):
         raise scope.not_found()
     _check_upload_length(request, user)
     form = await request.form()
@@ -114,11 +135,38 @@ def _file_response(die: str, config: str, f: Optional[dict], request: Optional[R
 
 @router.get("/{die}/{config}/offers/mine/{part_id}/file")
 def my_offer_file(request: Request, die: str, config: str, part_id: str):
-    user, _production, sc = _supplier(request, die, config)
+    user, production, sc = _supplier(request, die, config)
     o = next((o for o in offers.mine(die, config, offers.supplier_key(_email(user))) if o.get("part_id") == part_id), None)
-    if not sc.has_part(part_id) or o is None:
+    if not _may_quote(die, config, production, _email(user), sc, part_id) or o is None:
         raise scope.not_found()
     return _file_response(die, config, o.get("file"), request, user)
+
+
+#: what a supplier reads of an order line: names, numbers and quantities, never a price, a cost source, a file hash or our internal note
+ORDER_LINE_KEYS = ("part_id", "position", "name", "material", "spec", "coating", "revision", "qty")
+
+
+def supplier_orders(die: str, config: str, production: dict, email: str, today: Optional[str] = None) -> List[Dict[str, Any]]:
+    """His company's placed orders as he reads them: number, state, date, motors, the note TO the supplier and every line with his quote
+    state.  An explicit projection: no price, no internal note, no other member, no file hash."""
+    today = today or _dt.date.today().isoformat()
+    mine = {o["part_id"]: o for o in offers.mine(die, config, offers.supplier_key(email))}
+    out = []
+    for o in scope.own_orders(die, config, scope.member_company(email, production)):
+        lines = [{**{k: ln.get(k) for k in ORDER_LINE_KEYS}, "state": offers.state(mine.get(str(ln.get("part_id"))), today)}
+                 for ln in o.get("lines") or [] if isinstance(ln, dict)]
+        out.append({"id": o.get("id"), "number": o.get("number"), "status": o.get("status"), "placed_on": o.get("placed_on"),
+                    "motors": o.get("motors"), "supplier_note": o.get("supplier_note") or "", "lines": lines,
+                    "unpriced": sum(1 for ln in lines if ln["state"] != "quoted")})
+    return out
+
+
+@router.get("/{die}/{config}/offers/orders")
+def my_orders(request: Request, die: str, config: str):
+    """The placed orders of his own company in this production, all lines (also a part outside his categories), each with his quote state;
+    ``unpriced`` = lines still without a valid quote.  None of our prices."""
+    user, production, _sc = _supplier(request, die, config)
+    return {"orders": supplier_orders(die, config, production, _email(user))}
 
 
 # ── our side ────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -238,6 +286,9 @@ def my_parts(request: Request):
                                                                    for f in files if sc.has_file(f.get("file_id"))],
                               "state": offers.state(mine.get(str(p.get("id"))), today)})
             entry["parts"] = parts
+            # his company's placed orders here (owner 2026-12-16: an order still waiting for his prices lights up when he signs in)
+            entry["orders"] = [{k: o[k] for k in ("id", "number", "status", "placed_on", "unpriced")} | {"lines": len(o["lines"])}
+                               for o in supplier_orders(die, config, rec, email, today)]
         out.append(entry)
     return {"productions": out}
 

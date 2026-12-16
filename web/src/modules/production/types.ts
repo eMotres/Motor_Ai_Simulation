@@ -17,7 +17,8 @@ export type MemberRole = 'owner' | 'engineer' | 'oem';
 export type CallerRole = MemberRole | 'admin' | 'viewer' | null;
 
 export interface Member { email: string; role: MemberRole; /** per-member rights beyond the role (owner 2026-11-30): 'orders_prices' */ rights?: string[];
-  /** an oem member limited to these part categories (owner 2026-12-15); absent = the whole production */ categories?: string[] }
+  /** an oem member limited to these part categories (owner 2026-12-15); absent = the whole production */ categories?: string[];
+  /** the supplier company (a Directory company id) of an oem member (owner 2026-12-16): the orders placed with it are his */ company_id?: string }
 
 /** What a member limited to part categories would see (admin preview, before inviting). */
 export interface ScopePreview {
@@ -662,13 +663,18 @@ export interface QuoteValues { breaks: QuoteBreak[]; currency: string; lead_time
 export interface MyQuote extends QuoteValues { id: string; part_id: string; file?: { file_id: string; name: string } | null; updated_at?: string; state: QuoteState }
 export interface QuotePart { id: string; name: Bilingual | string; number?: string | null; revision?: string | null; material?: Bilingual | string | null;
   finish?: Bilingual | string | null; qty_per_motor: number | null; order_total: number | null }
-export interface MyQuotes { currencies: string[]; order_quantity: number; parts: Array<QuotePart & { offer: MyQuote | null; state: QuoteState }> }
+export interface MyQuotes { currencies: string[]; order_quantity: number; parts: Array<QuotePart & { offer: MyQuote | null; state: QuoteState; from_order?: boolean }> }
+/** A placed order of the supplier's own company as he reads it (owner 2026-12-16): every line with his quote state, no price of ours. */
+export interface SupplierOrderLine { part_id: string; position: number; name: Bilingual; material: Bilingual; spec: Bilingual; coating: Bilingual; revision: string; qty: number; state: QuoteState }
+export interface SupplierOrder { id: string; number: string; status: 'ordered' | 'paid'; placed_on?: string | null; motors?: number; supplier_note: string;
+  lines: SupplierOrderLine[]; unpriced: number }
 export interface OurQuote extends MyQuote { supplier: string; created_by?: string; updated_by?: string }
 export interface OurQuotes { prices: boolean; parts: Array<{ part_id: string; name: Bilingual | string; state: QuoteState; offers?: OurQuote[]; count?: number }>;
   log?: Array<{ at: string; by: string; action: string; offer_id: string; part_id: string }> }
 export interface MyPartsProduction { die: string; config: string; title: Bilingual; order_quantity: number; current_revision: string;
   nda: { ok: boolean; message?: string | null };
-  parts?: Array<QuotePart & { files: Array<{ file_id: string; name: string; kind?: string }>; state: QuoteState }> }
+  parts?: Array<QuotePart & { files: Array<{ file_id: string; name: string; kind?: string }>; state: QuoteState }>;
+  orders?: Array<{ id: string; number: string; status: string; placed_on?: string | null; unpriced: number; lines: number }> }
 
 /** One order line on its own (owner 2026-12-15): what was ordered and the part's CURRENT drawing and STEP (one per kind). */
 export interface OrderLineFiles {

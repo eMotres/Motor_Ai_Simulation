@@ -315,6 +315,12 @@
     "delete": "Delete production",
     "deleteConfirm": "Delete this production and its members list? Files stay on disk.",
     "deleted": "Production deleted",
+    "company": {
+      "label": "Supplier company",
+      "none": "No company",
+      "tip": "The company of the Directory this factory member works for. The orders placed with that company are his: he sees them (without our prices) and enters a price on every line. Empty: his confirmed company in the Directory is used, if he has exactly one.",
+      "saved": "Supplier company saved"
+    },
     "scope": {
       "field": "Parts he sees",
       "all": "All parts",

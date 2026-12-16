@@ -3,6 +3,8 @@
  *  - A factory member limited to part categories (a CNC supplier): his parts, and per part HIS quote - unit price per quantity break,
  *    currency, lead time, MOQ, tooling / NRE, validity, a note and his quotation file.  He never sees another supplier's quote or any price
  *    of ours.
+ *    Above them, the placed orders of his own company (owner 2026-12-16): every line, also a part outside his categories, with his quote
+ *    state; an order still waiting for his prices is highlighted, and "Enter price" opens the same quote form on that line.
  *  - Our side: every quote of a part side by side (admins, the production's owner, the holder of the orders right), with "Copy to cost"
  *    (the chosen break goes into the part's cost row with the quote as its source).  An engineer without the right sees the state only.
  */
@@ -12,7 +14,8 @@ import CloseIcon from '@mui/icons-material/Close';
 import { useTranslation } from 'react-i18next';
 import HelpTip from '../../../components/common/HelpTip';
 import { downloadUrl, productionApi, quoteFilePath } from '../api';
-import type { Bilingual, BomRow, MyQuotes, OurQuotes, QuoteState, QuoteValues } from '../types';
+import type { Bilingual, BomRow, MyQuotes, OurQuotes, QuoteState, QuoteValues, SupplierOrder } from '../types';
+import { unpricedTotal, waitingFirst } from '../supplierOrders';
 import { useContentLang } from './BilingualText';
 
 const CELL = { py: 0.5, px: 1, fontSize: 12.5, borderBottom: '1px solid var(--line-soft)', verticalAlign: 'top' } as const;
@@ -80,18 +83,93 @@ const QuoteForm: React.FC<{ die: string; config: string; partId: string; currenc
 const breaksText = (q: { breaks: Array<{ qty: number; unit_price: number }>; currency: string }) =>
   `${q.breaks.map((b) => `${b.qty}: ${b.unit_price}`).join(' / ')} ${q.currency}`;
 
+type MyPart = MyQuotes['parts'][number];
+
+const formFor = (die: string, config: string, p: MyPart, currencies: string[], onDone: () => void) => (
+  <QuoteForm die={die} config={config} partId={p.id} currencies={currencies} hasFile={!!p.offer?.file} fileName={p.offer?.file?.name}
+    initial={p.offer ? { breaks: p.offer.breaks, currency: p.offer.currency, lead_time_days: p.offer.lead_time_days, moq: p.offer.moq,
+      tooling_nre: p.offer.tooling_nre, valid_until: p.offer.valid_until, note: p.offer.note } : null}
+    onDone={onDone} />
+);
+
+/** His company's placed orders: each line with his quote state; an order with a line still unpriced is highlighted. */
+const SupplierOrders: React.FC<{ die: string; config: string; orders: SupplierOrder[]; data: MyQuotes; onDone: () => void }> = ({ die, config, orders, data, onDone }) => {
+  const { t } = useTranslation('production');
+  const lang = useContentLang();
+  const [open, setOpen] = useState<string | null>(null);
+  const parts = new Map(data.parts.map((p) => [p.id, p]));
+  const waiting = unpricedTotal(orders);
+  return (
+    <Box sx={{ mb: 2 }} data-testid="supplier-orders">
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, mb: 1 }}>
+        <Typography sx={{ fontSize: 14, fontWeight: 800, color: 'var(--text-0)' }}>{t('quotes.orders.title')}</Typography>
+        <HelpTip title={t('quotes.orders.tip')} />
+        {waiting > 0 && <Chip size="small" color="warning" label={t('quotes.orders.waiting', { count: waiting })} sx={{ height: 20, fontSize: 11, fontWeight: 700 }} data-testid="supplier-orders-waiting" />}
+      </Box>
+      {waitingFirst(orders).map((o) => (
+        <Box key={o.id} data-testid={`supplier-order-${o.id}`} sx={{ mb: 1.25, p: 1, borderRadius: 1.5, bgcolor: 'var(--panel)',
+          border: o.unpriced > 0 ? '2px solid #d97706' : '1px solid var(--line-soft)' }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 0.5, flexWrap: 'wrap' }}>
+            <Typography sx={{ fontSize: 13.5, fontWeight: 800, color: 'var(--text-0)' }}>{t('quotes.orders.order', { number: o.number })}</Typography>
+            {o.placed_on && <Typography sx={{ fontSize: 12.5, color: 'var(--text-2)' }}>{o.placed_on}</Typography>}
+            <Chip size="small" label={t(`orders.status.${o.status}`)} sx={{ height: 18, fontSize: 10.5 }} />
+            {o.unpriced > 0
+              ? <Chip size="small" color="warning" label={t('quotes.orders.unpriced', { count: o.unpriced })} sx={{ height: 18, fontSize: 10.5, fontWeight: 700 }} />
+              : <Chip size="small" color="success" label={t('quotes.orders.allPriced')} sx={{ height: 18, fontSize: 10.5, fontWeight: 700 }} />}
+            {o.supplier_note && <Tooltip title={o.supplier_note}><Chip size="small" variant="outlined" label={t('quotes.orders.note')} sx={{ height: 18, fontSize: 10.5 }} /></Tooltip>}
+          </Box>
+          <Box component="table" sx={{ width: '100%', borderCollapse: 'collapse' }}>
+            <tbody>
+              {o.lines.map((ln) => {
+                const key = `${o.id}|${ln.part_id}`;
+                const part = parts.get(ln.part_id);
+                return (
+                  <React.Fragment key={key}>
+                    <Box component="tr" data-testid={`supplier-order-line-${o.id}-${ln.part_id}`}>
+                      <Box component="td" sx={{ ...CELL, width: 34, color: 'var(--text-2)' }}>{String(ln.position).padStart(2, '0')}</Box>
+                      <Box component="td" sx={{ ...CELL, fontWeight: 700, color: 'var(--text-0)' }}>{bi(ln.name, lang)}</Box>
+                      <Box component="td" sx={{ ...CELL, whiteSpace: 'nowrap' }}>{t('quotes.orders.qty', { qty: ln.qty })}</Box>
+                      <Box component="td" sx={CELL}>{part?.offer ? breaksText(part.offer) : ''}</Box>
+                      <Box component="td" sx={CELL}><StateChip state={ln.state} /></Box>
+                      <Box component="td" sx={{ ...CELL, textAlign: 'right' }}>
+                        {part && <Button size="small" variant={ln.state === 'quoted' ? 'text' : 'contained'} sx={{ textTransform: 'none' }} data-testid={`supplier-order-price-${o.id}-${ln.part_id}`}
+                          onClick={() => setOpen(open === key ? null : key)}>{part.offer ? t('quotes.edit') : t('quotes.enter')}</Button>}
+                      </Box>
+                    </Box>
+                    {open === key && part && (
+                      <Box component="tr"><Box component="td" colSpan={6} sx={{ ...CELL, borderBottom: 0 }}>
+                        {formFor(die, config, part, data.currencies, () => { setOpen(null); onDone(); })}
+                      </Box></Box>
+                    )}
+                  </React.Fragment>
+                );
+              })}
+            </tbody>
+          </Box>
+        </Box>
+      ))}
+    </Box>
+  );
+};
+
 export const SupplierQuotes: React.FC<{ die: string; config: string }> = ({ die, config }) => {
   const { t } = useTranslation('production');
   const lang = useContentLang();
   const [data, setData] = useState<MyQuotes | null>(null);
+  const [orders, setOrders] = useState<SupplierOrder[]>([]);
   const [open, setOpen] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const load = useCallback(() => { productionApi.myQuotes(die, config).then(setData).catch((e) => setErr(e instanceof Error ? e.message : String(e))); }, [die, config]);
+  const load = useCallback(() => {
+    const fail = (e: unknown) => setErr(e instanceof Error ? e.message : String(e));
+    productionApi.myQuotes(die, config).then(setData).catch(fail);
+    productionApi.myOrders(die, config).then((r) => setOrders(r.orders)).catch(fail);
+  }, [die, config]);
   useEffect(load, [load]);
   if (err) return <Typography sx={{ fontSize: 12, color: '#f87171' }}>{err}</Typography>;
   if (!data) return <Typography sx={{ fontSize: 12.5, color: 'var(--text-3)' }}>{t('loading')}</Typography>;
   return (
     <Box data-testid="supplier-quotes">
+      {orders.length > 0 && <SupplierOrders die={die} config={config} orders={orders} data={data} onDone={load} />}
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mb: 1 }}>
         <Typography sx={{ fontSize: 14, fontWeight: 800, color: 'var(--text-0)' }}>{t('quotes.mine')}</Typography>
         <HelpTip title={t('quotes.mineTip')} />
@@ -101,7 +179,8 @@ export const SupplierQuotes: React.FC<{ die: string; config: string }> = ({ die,
           {data.parts.map((p) => (
             <React.Fragment key={p.id}>
               <Box component="tr" data-testid={`quote-row-${p.id}`}>
-                <Box component="td" sx={{ ...CELL, fontWeight: 700, color: 'var(--text-0)' }}>{bi(p.name, lang)}{p.number ? ` · ${p.number}` : ''}</Box>
+                <Box component="td" sx={{ ...CELL, fontWeight: 700, color: 'var(--text-0)' }}>{bi(p.name, lang)}{p.number ? ` · ${p.number}` : ''}
+                  {p.from_order && <Tooltip title={t('quotes.fromOrderTip')}><Chip size="small" variant="outlined" label={t('quotes.fromOrder')} sx={{ ml: 0.75, height: 18, fontSize: 10.5 }} /></Tooltip>}</Box>
                 <Box component="td" sx={CELL}>{bi(p.material, lang)}</Box>
                 <Box component="td" sx={{ ...CELL, whiteSpace: 'nowrap' }}>{p.qty_per_motor != null ? t('quotes.qtyLine', { per: p.qty_per_motor, total: p.order_total ?? 0 }) : ''}</Box>
                 <Box component="td" sx={CELL}>{p.offer ? breaksText(p.offer) : ''}</Box>
@@ -112,10 +191,7 @@ export const SupplierQuotes: React.FC<{ die: string; config: string }> = ({ die,
               </Box>
               {open === p.id && (
                 <Box component="tr"><Box component="td" colSpan={6} sx={{ ...CELL, borderBottom: 0 }}>
-                  <QuoteForm die={die} config={config} partId={p.id} currencies={data.currencies} hasFile={!!p.offer?.file} fileName={p.offer?.file?.name}
-                    initial={p.offer ? { breaks: p.offer.breaks, currency: p.offer.currency, lead_time_days: p.offer.lead_time_days, moq: p.offer.moq,
-                      tooling_nre: p.offer.tooling_nre, valid_until: p.offer.valid_until, note: p.offer.note } : null}
-                    onDone={load} />
+                  {formFor(die, config, p, data.currencies, load)}
                 </Box></Box>
               )}
             </React.Fragment>

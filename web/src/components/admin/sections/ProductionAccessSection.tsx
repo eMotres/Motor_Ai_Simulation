@@ -4,6 +4,8 @@
  * (registered accounts, role per member). An OEM member without a signed NDA gets a warning chip.
  * "Parts he sees" (owner 2026-12-15): an OEM member can be limited to part categories (a CNC supplier sees only CNC parts); the drawer
  * shows the EXACT parts and files he would see before he is invited or the setting is changed, and what he gains or loses.
+ * "Supplier company" (owner 2026-12-16): the Directory company an OEM member works for; the orders placed with that company are his (he sees
+ * them and prices every line).  Empty: his confirmed company in the Directory is used, if he has exactly one.
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -146,9 +148,13 @@ const ProductionDrawer: React.FC<{
   const [addScope, setAddScope] = useState<ScopeState>(initScope(null));   // All parts: the default for a new member
   const [addKey, setAddKey] = useState(0);                                     // a fresh editor after every invite
   const [editScope, setEditScope] = useState<{ email: string; state: ScopeState } | null>(null);
+  const [editCompany, setEditCompany] = useState<{ email: string; id: string | null } | null>(null);
+  const [companies, setCompanies] = useState<Array<{ id: string; legal_name: string; local_name?: string }>>([]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  useEffect(() => { setTitle(''); setQty('100'); setEmail(null); setRole('oem'); setAddScope(initScope(null)); setEditScope(null); setErr(null); }, [row?.die, row?.config]);
+  useEffect(() => { setTitle(''); setQty('100'); setEmail(null); setRole('oem'); setAddScope(initScope(null)); setEditScope(null); setEditCompany(null); setErr(null); }, [row?.die, row?.config]);
+  useEffect(() => { if (row) productionApi.adminCompanies().then(setCompanies).catch(() => setCompanies([])); }, [row]);
+  const companyName = (id?: string | null) => { const c = companies.find((x) => x.id === id); return c ? c.legal_name || c.local_name || c.id : id ?? ''; };
 
   const act = async (fn: () => Promise<unknown>, okMsg: string) => {
     setBusy(true); setErr(null);
@@ -187,6 +193,13 @@ const ProductionDrawer: React.FC<{
                         sx={{ ...CHIP_SX, ...(storedList(m.categories) && !storedList(m.categories)!.length ? { color: WARN, bgcolor: `${WARN}1f` } : { color: 'var(--text-2)', bgcolor: 'var(--panel-2)' }) }} />
                     </Tooltip>
                   )}
+                  {m.role === 'oem' && (
+                    <Tooltip title={t('production.company.tip')}>
+                      <Chip size="small" clickable data-testid={`company-chip-${m.email}`} onClick={() => setEditCompany({ email: m.email, id: m.company_id ?? null })}
+                        label={m.company_id ? companyName(m.company_id) : t('production.company.none')}
+                        sx={{ ...CHIP_SX, maxWidth: 120, color: m.company_id ? 'var(--text-1)' : 'var(--text-4)', bgcolor: 'var(--panel-2)' }} />
+                    </Tooltip>
+                  )}
                   {m.role === 'oem' && oemWithoutNda(p).some((e) => e.toLowerCase() === m.email.toLowerCase()) && (
                     <Tooltip title={t('production.noNdaOne')}><Chip size="small" label={t('production.noNdaShort')} sx={{ ...CHIP_SX, color: WARN, bgcolor: `${WARN}1f` }} /></Tooltip>
                   )}
@@ -210,6 +223,22 @@ const ProductionDrawer: React.FC<{
                         setEditScope(null);
                       }, t('production.scope.saved'))}>{t('production.scope.save')}</Button>
                     <Button size="small" sx={{ textTransform: 'none' }} onClick={() => setEditScope(null)}>{t('production.scope.cancel')}</Button>
+                  </Box>
+                </Box>
+              )}
+              {editCompany && (
+                <Box sx={{ ...PANEL, p: 1.25, mt: 1 }} data-testid="company-edit">
+                  <Typography sx={{ fontSize: 12, fontWeight: 700, color: 'var(--text-1)', mb: 0.75 }}>{editCompany.email}</Typography>
+                  <Autocomplete size="small" options={companies.map((c) => c.id)} value={editCompany.id} getOptionLabel={(id) => companyName(id)}
+                    onChange={(_, v) => setEditCompany({ ...editCompany, id: v })}
+                    renderInput={(params) => <TextField {...params} label={t('production.company.label')} size="small" />} />
+                  <Box sx={{ display: 'flex', gap: 1, mt: 1 }}>
+                    <Button size="small" variant="contained" disabled={busy} sx={{ textTransform: 'none' }} data-testid="company-save"
+                      onClick={() => void act(async () => {
+                        await productionApi.adminAddMember(row.die, row.config, editCompany.email, 'oem', undefined, editCompany.id);
+                        setEditCompany(null);
+                      }, t('production.company.saved'))}>{t('production.scope.save')}</Button>
+                    <Button size="small" sx={{ textTransform: 'none' }} onClick={() => setEditCompany(null)}>{t('production.scope.cancel')}</Button>
                   </Box>
                 </Box>
               )}

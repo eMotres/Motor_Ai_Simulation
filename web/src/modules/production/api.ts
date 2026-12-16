@@ -5,7 +5,7 @@ import { errorInfo, productionDocumentsZipPath, supersededPrompt, productionProc
 import type { RescaledLine } from './costRescale';
 import type {
   AssemblyProcessView, AssemblyStep, AssemblyTree, Bilingual, BomImportPlan, BomRow, CostRow, CostsData, CertStatus, DocumentRec, ExtraCost, Member, MemberRole, Part, PartFiles, ProcessSection, Production, Proposal, Revision, RevisionPreview, SupersedePair,
-  ProductionAccess, CategoriesData, NestingSettings, OrderDetail, OrderSummary, SupplierForm, SupplierRec, InvoiceEdit, InvoiceAssistReport, InvoiceUndoResult, InvoiceProposal, InvoiceProposalSummary, Thread, TranslationRef, Lang, ProcurementData, ProcurementLine, ScheduleData, ScheduleBaseline, TimelineData, ApplyToBom, PriceSuggestion, OrderSendPreview, OrderSendRecord, ScopePreview, MyQuotes, MyQuote, QuoteValues, OurQuotes, MyPartsProduction,
+  ProductionAccess, CategoriesData, NestingSettings, OrderDetail, OrderSummary, SupplierForm, SupplierRec, InvoiceEdit, InvoiceAssistReport, InvoiceUndoResult, InvoiceProposal, InvoiceProposalSummary, Thread, TranslationRef, Lang, ProcurementData, ProcurementLine, ScheduleData, ScheduleBaseline, TimelineData, ApplyToBom, PriceSuggestion, OrderSendPreview, OrderSendRecord, ScopePreview, MyQuotes, MyQuote, SupplierOrder, QuoteValues, OurQuotes, MyPartsProduction,
   OrderLineFiles } from './types';
 
 const API = (import.meta.env.VITE_API_URL ?? 'http://localhost:8001') as string;
@@ -434,8 +434,13 @@ export const productionApi = {
   adminDelete: (die: string, config: string) => call<unknown>('DELETE', adminBase(die, config)),
   adminSetMembers: (die: string, config: string, members: Member[]) =>
     call<unknown>('PUT', `${adminBase(die, config)}/members`, { members }),
-  adminAddMember: (die: string, config: string, email: string, role: MemberRole, categories?: string[] | null) =>
-    call<unknown>('POST', `${adminBase(die, config)}/members`, categories === undefined ? { email, role } : { email, role, categories }),
+  /** ``companyId``: undefined = unchanged, null = removed, an id = the member's supplier company (owner 2026-12-16) */
+  adminAddMember: (die: string, config: string, email: string, role: MemberRole, categories?: string[] | null, companyId?: string | null) =>
+    call<unknown>('POST', `${adminBase(die, config)}/members`, {
+      email, role, ...(categories === undefined ? {} : { categories }), ...(companyId === undefined ? {} : { company_id: companyId }) }),
+  /** the Directory's companies, for the "Supplier company" of a factory member (admins only) */
+  adminCompanies: async (): Promise<Array<{ id: string; legal_name: string; local_name?: string }>> =>
+    unwrapList<{ id: string; legal_name: string; local_name?: string }>(await call('GET', '/api/admin/directory/companies'), 'companies'),
   /** ``categories`` null = All (the whole production), [] = no part, ids = those (three states, never mixed up) */
   adminScopePreview: (die: string, config: string, categories: string[] | null, email?: string) => {
     const q = [categories === null ? '' : `categories=${enc(categories.join(','))}`, email ? `email=${enc(email)}` : ''].filter(Boolean).join('&');
@@ -449,6 +454,7 @@ export const productionApi = {
     call<unknown>('DELETE', `${adminBase(die, config)}/members/${enc(email)}`),
   // supplier quotes (owner 2026-12-15): the scoped supplier's own, and our side-by-side view
   myQuotes: (die: string, config: string) => call<MyQuotes>('GET', `${base(die, config)}/offers/mine`),
+  myOrders: (die: string, config: string) => call<{ orders: SupplierOrder[] }>('GET', `${base(die, config)}/offers/orders`),
   putMyQuote: (die: string, config: string, partId: string, values: QuoteValues) => call<MyQuote>('PUT', `${base(die, config)}/offers/mine/${enc(partId)}`, values),
   deleteMyQuote: (die: string, config: string, partId: string) => call<unknown>('DELETE', `${base(die, config)}/offers/mine/${enc(partId)}`),
   uploadMyQuoteFile: (die: string, config: string, partId: string, file: File) => {

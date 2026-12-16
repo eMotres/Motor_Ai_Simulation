@@ -10,6 +10,7 @@ import { useTranslation } from 'react-i18next';
 import HelpTip from '../../../components/common/HelpTip';
 import { downloadFile, downloadUrl, myPartsZipPath, productionApi } from '../api';
 import type { Bilingual, MyPartsProduction, QuoteState } from '../types';
+import { rememberQuotesTab, unpricedTotal } from '../supplierOrders';
 import { useContentLang } from './BilingualText';
 
 const CELL = { py: 0.5, px: 1, fontSize: 12.5, borderBottom: '1px solid var(--line-soft)', verticalAlign: 'top' } as const;
@@ -44,6 +45,12 @@ const MyParts: React.FC<{ onOpen: (die: string, config: string) => void }> = ({ 
             </Typography>
             <Chip size="small" label={t('parts.revision', { rev: p.current_revision })} sx={{ height: 18, fontSize: 10.5, fontWeight: 700 }} />
             {!p.nda.ok && <Tooltip title={p.nda.message ?? ''}><Chip size="small" color="warning" label={t('myParts.ndaRequired')} sx={{ height: 18, fontSize: 10.5, fontWeight: 700 }} /></Tooltip>}
+            {unpricedTotal(p.orders) > 0 && (
+              <Tooltip title={t('myParts.ordersWaitingTip')}>
+                <Chip size="small" color="warning" clickable onClick={() => { rememberQuotesTab(p.die, p.config); onOpen(p.die, p.config); }} data-testid={`my-parts-orders-${p.config}`}
+                  label={t('myParts.ordersWaiting', { count: unpricedTotal(p.orders) })} sx={{ height: 20, fontSize: 11, fontWeight: 700 }} />
+              </Tooltip>
+            )}
             <Box sx={{ flex: 1 }} />
             {p.nda.ok && (p.parts ?? []).length > 0 && <Button size="small" variant="outlined" sx={{ textTransform: 'none' }} data-testid={`my-parts-zip-${p.config}`}
               onClick={() => void downloadUrl(myPartsZipPath(p.die, p.config), `${p.die}_${p.config}_parts.zip`).catch(fail)}>{t('myParts.downloadAll')}</Button>}

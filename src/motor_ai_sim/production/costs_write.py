@@ -38,6 +38,96 @@ def piece_of(row: dict, per_motor: int, tooling: bool) -> Optional[float]:
     return round(float(price) / per_motor, 6) if per_motor > 0 else None
 
 
+class PiecePriceError(ValueError):
+    """A ``piece_price`` on a cost row that cannot be turned into the stored value (the route answers 422 with the message)."""
+
+
+def resolve_piece_prices(rows: Any, bom_rows: list, tooling: bool) -> Any:
+    """The rows of a ``PUT .../costs`` body with every ``piece_price`` turned into the STORED ``unit_price`` (owner 2026-12-16: an agent wrote supplier piece
+    prices into the motor list's per-motor field).  ``unit_price`` keeps its meaning; ``piece_price`` is optional and converted with :func:`stored_price` from
+    the part's quantity per motor in ``bom_rows``.  A row that carries both and disagrees, a part that is not in the list, a per-order line (its price is
+    the whole line) and a quantity of 0 are refused (:class:`PiecePriceError`).  Rows without ``piece_price`` pass unchanged."""
+    if not isinstance(rows, list):
+        return rows
+    from motor_ai_sim.production import models
+    bom = {str(b.get("part_id")): b for b in bom_rows if isinstance(b, dict) and b.get("part_id")}
+    out = []
+    for r in rows:
+        if not isinstance(r, dict) or r.get("piece_price") is None or str(r.get("piece_price")).strip() == "":
+            out.append({k: v for k, v in r.items() if k != "piece_price"} if isinstance(r, dict) else r)
+            continue
+        pid = str(r.get("part_id") or "")
+        try:
+            piece = float(r["piece_price"])
+        except (ValueError, TypeError):
+            raise PiecePriceError(f"part {pid}: piece_price must be a number")
+        if not (piece >= 0.0) or piece == float("inf"):
+            raise PiecePriceError(f"part {pid}: piece_price must be zero or more")
+        b = bom.get(pid)
+        if b is None:
+            raise PiecePriceError(f"part {pid}: piece_price needs the part in the BOM (its quantity per motor)")
+        if models.is_per_order(b):
+            raise PiecePriceError(f"part {pid}: a per-order line takes the price of the whole line in unit_price, not a piece_price")
+        qty = max(0, int(b.get("qty_per_motor") or 0))
+        stored = stored_price(piece, qty, tooling)
+        if stored is None:
+            raise PiecePriceError(f"part {pid}: piece_price needs a quantity per motor above 0")
+        given = r.get("unit_price")
+        if given is not None and str(given).strip() != "":
+            try:
+                same = abs(float(given) - stored) <= 1e-6 * max(1.0, abs(stored))
+            except (ValueError, TypeError):
+                same = False
+            if not same:
+                raise PiecePriceError(f"part {pid}: unit_price {given} disagrees with piece_price {piece}"
+                                      + ("" if tooling else f" x {qty} per motor = {stored}") + "; send one of them")
+        out.append({**{k: v for k, v in r.items() if k != "piece_price"}, "unit_price": stored})
+    return out
+
+
+def rescale_for_qty(die: str, config: str, old_rows: list, new_rows: list) -> list[dict]:
+    """The MOTOR list's quantity per motor of a priced part changed in a BOM save (owner 2026-12-16): the PIECE price is kept and the stored per-motor price
+    follows (piece x new quantity), in ONE locked update of ``costs.json``.  Only rows whose quantity really changed from one positive number to another and
+    that are not per-order lines on either side; nothing else is touched, so stored data changes only when a row is edited.  A price source that described
+    the row moves with it (its piece price is still the same).  Returns ``[{part_id, qty: {old, new}, piece_price, currency, old: {unit_price}, new:
+    {unit_price}}]``."""
+    from motor_ai_sim.production import models
+    before = {str(r.get("part_id")): r for r in old_rows if isinstance(r, dict) and r.get("part_id")}
+    moved: dict[str, tuple[int, int]] = {}
+    for r in new_rows:
+        if not isinstance(r, dict):
+            continue
+        b = before.get(str(r.get("part_id")))
+        if b is None or models.is_per_order(b) or models.is_per_order(r):
+            continue
+        q0, q1 = max(0, int(b.get("qty_per_motor") or 0)), max(0, int(r.get("qty_per_motor") or 0))
+        if q0 > 0 and q1 > 0 and q0 != q1:
+            moved[str(r["part_id"])] = (q0, q1)
+    if not moved:
+        return []
+    changes: list[dict] = []
+
+    def put(d):
+        changes.clear()
+        for row in d.get("rows") or []:
+            if not isinstance(row, dict) or str(row.get("part_id")) not in moved:
+                continue
+            q0, q1 = moved[str(row["part_id"])]
+            piece = piece_of(row, q0, False)
+            new = stored_price(piece, q1, False)
+            if piece is None or new is None or new == row.get("unit_price"):
+                continue
+            src = source_of_row(row)
+            old = row["unit_price"]
+            row["unit_price"] = new
+            if src:
+                row["price_source"] = {**src, "unit_price": new}
+            changes.append({"part_id": row["part_id"], "qty": {"old": q0, "new": q1}, "piece_price": piece, "currency": row.get("currency"),
+                            "old": {"unit_price": old}, "new": {"unit_price": new}})
+    store.mutate_file(die, config, cost_file(False), put)
+    return list(changes)
+
+
 def source_of_row(row: dict) -> Optional[dict]:
     """The row's ``price_source`` while it still describes the row (same price and currency), else None."""
     src = row.get("price_source") if isinstance(row, dict) else None

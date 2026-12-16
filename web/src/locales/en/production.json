@@ -11,6 +11,7 @@
   "cancel": "Cancel",
   "save": "Save",
   "saved": "Saved",
+  "savedRescaled": "Saved. The price per motor of {count} line(s) followed the new quantity per motor (the piece price is kept).",
   "edit": "Edit",
   "remove": "Remove",
   "add": "Add",

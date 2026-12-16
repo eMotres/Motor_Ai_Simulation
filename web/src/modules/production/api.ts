@@ -2,6 +2,7 @@
 // (docs/PRODUCTION_MODULE_DESIGN.md section 5). The session token is added by the global fetch interceptor.
 import { xhrPost, type XhrUploadOptions } from '../../lib/uploadXhr';
 import { errorInfo, productionDocumentsZipPath, supersededPrompt, productionProcessDocumentFilename, productionProcessDocumentPath, productionZipFilename, safeFileName, unwrapList } from './helpers';
+import type { RescaledLine } from './costRescale';
 import type {
   AssemblyProcessView, AssemblyStep, AssemblyTree, Bilingual, BomImportPlan, BomRow, CostRow, CostsData, CertStatus, DocumentRec, ExtraCost, Member, MemberRole, Part, PartFiles, ProcessSection, Production, Proposal, Revision, RevisionPreview, SupersedePair,
   ProductionAccess, CategoriesData, NestingSettings, OrderDetail, OrderSummary, SupplierForm, SupplierRec, InvoiceEdit, InvoiceAssistReport, InvoiceUndoResult, InvoiceProposal, InvoiceProposalSummary, Thread, TranslationRef, Lang, ProcurementData, ProcurementLine, ScheduleData, ScheduleBaseline, TimelineData, ApplyToBom, PriceSuggestion, OrderSendPreview, OrderSendRecord, ScopePreview, MyQuotes, MyQuote, QuoteValues, OurQuotes, MyPartsProduction,
@@ -230,7 +231,7 @@ export const productionApi = {
   partFiles: async (die: string, config: string, list?: 'tooling') => unwrapList<PartFiles>(await call('GET', `${base(die, config)}/part_files${lq(list)}`), 'parts'),
 
   bom: async (die: string, config: string, list?: 'tooling') => unwrapList<BomRow>(await call('GET', `${base(die, config)}/bom${lq(list)}`), 'rows'),
-  saveBom: (die: string, config: string, rows: BomRow[], list?: 'tooling') => call<unknown>('PUT', `${base(die, config)}/bom${lq(list)}`, { rows }),
+  saveBom: (die: string, config: string, rows: BomRow[], list?: 'tooling') => call<{ rescaled?: RescaledLine[] }>('PUT', `${base(die, config)}/bom${lq(list)}`, { rows }),
   /** Without planId: the preview, nothing is written.  With the plan_id of that preview: apply it. */
   importBom: (die: string, config: string, file: File, list?: 'tooling', planId?: string) => {
     const f = new FormData();

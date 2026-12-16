@@ -44,6 +44,7 @@ import { useContentLang } from './BilingualText';
 import { ExtraDetailPanel, PartDetailPanel } from './PartCard';
 import { AssemblyGraph } from './AssemblyGraph';
 import { downloadBomXlsx, productionApi } from '../api';
+import { applyRescaled } from '../costRescale';
 import {
   buildAssemblyTree,
   calcCostSummary,
@@ -579,12 +580,17 @@ const BomTable: React.FC<BomTableProps> = ({
     setMsg(null);
     try {
       const bomChanged = canEdit && draftRows.some((r, i) => !rows[i] || rows[i].qty_per_motor !== r.qty_per_motor || !!rows[i].per_order !== !!r.per_order || (rows[i].fixed_qty ?? 0) !== (r.fixed_qty ?? 0));
+      let rowsToSave = costRows;
+      let rescaledCount = 0;
       if (bomChanged) {
-        await productionApi.saveBom(ctx.die, ctx.config, draftRows, ctx.list);
+        const saved = await productionApi.saveBom(ctx.die, ctx.config, draftRows, ctx.list);
+        // a changed quantity per motor kept the piece price and moved the price per motor on the server: never write the old line price back
+        rescaledCount = saved?.rescaled?.length ?? 0;
+        rowsToSave = applyRescaled(costRows, saved?.rescaled);
       }
       if (hasCostAccess) {
         await productionApi.saveCosts(ctx.die, ctx.config, {
-          rows: costRows,
+          rows: rowsToSave,
           extras,
           margin_pct: marginPct,
         }, ctx.list);
@@ -594,8 +600,8 @@ const BomTable: React.FC<BomTableProps> = ({
         setExtras(updatedCosts.extras || []);
         setMarginPct(updatedCosts.margin_pct || 0);
       }
-      setMsg(t('saved'));
-      setTimeout(() => setMsg(null), 3000);
+      setMsg(rescaledCount ? t('savedRescaled', { count: rescaledCount }) : t('saved'));
+      setTimeout(() => setMsg(null), rescaledCount ? 8000 : 3000);
       ctx.reload();
       onPartChanged?.();
     } catch (e) {

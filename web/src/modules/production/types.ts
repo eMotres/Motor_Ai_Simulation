@@ -656,10 +656,11 @@ export interface OrderSendPreview {
 }
 /** The place window (owner 2026-12-16): the mail as Send shows it, the message of the order thread, who of the supplier reads it, and the digest to send back. */
 export interface OrderPlacePreview {
-  mail: OrderSendPreview; message: { en: string; zh: string }; readers: string[]; readers_missing: boolean; digest: string; disabled: string[]; can_place: boolean;
+  /** the message with the e-mail sentence (posted when the mail went out) and without it (no mail, or the mail failed) */
+  mail: OrderSendPreview; message: { mail: { en: string; zh: string }; no_mail: { en: string; zh: string } }; readers: string[]; readers_missing: boolean; digest: string; disabled: string[]; can_place: boolean;
 }
 export interface OrderPlaceResult {
-  order: OrderSummary; message: { thread_id: string; message_id: string; new_thread: boolean };
+  order: OrderSummary; message: { thread_id: string; message_id: string; new_thread: boolean; mailed_text: boolean };
   mail: OrderSendRecord | { result: 'skipped' } | { result: 'failed'; code: string; message: string };
 }
 export interface OrderSendRecord { at: string; by: string; to: string; cc: string[]; subject: string; mode: string; result: 'sent' | 'failed' | 'not_configured'; sha256: string | null; files: string[] }

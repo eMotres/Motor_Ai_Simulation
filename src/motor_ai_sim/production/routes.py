@@ -1408,6 +1408,8 @@ def _file_download_allowed(file_id: str, die: str, config: str, user: dict, prod
     sc = scope.for_request(user, production, die, config)
     if sc is not None and not sc.has_file(file_id):
         return False                                        # a category-scoped supplier: only the files of his parts (scope.py)
+    if sc is None and file_id in scope.hidden_order_files(die, config, user, production):
+        return False                                        # an attachment of an order thread he may not read (another supplier's quotation)
     if blocked_file_ids is None:
         blocked_file_ids = _blocked_file_ids(user, production, die, config)
     return file_id not in blocked_file_ids
@@ -2196,7 +2198,7 @@ def _archive_candidates(die: str, config: str, user: dict, production: dict) -> 
             add(doc.get("file_id"), name, folder)
 
     for thread in (store.load_file(die, config, "threads.json") or {}).get("threads", []):
-        if not isinstance(thread, dict) or (sc is not None and not sc.has_part(thread.get("part_id"))):
+        if not isinstance(thread, dict) or (sc is not None and not sc.his_thread(thread)) or not scope.order_thread_visible(user, production, thread):
             continue
         for message in thread.get("messages", []) or []:
             if not isinstance(message, dict):
@@ -3111,6 +3113,8 @@ async def retry_translation(request: Request, die: str, config: str):
     ref = await _json_or_form(request)
     if not isinstance(ref, dict):
         raise HTTPException(status_code=400, detail="Translation reference required")
+    if str(ref.get("entity") or "") == "thread":
+        _scoped_thread(user, _production, die, config, str(ref.get("entity_id") or ""))     # nobody touches a thread he may not read
     _apply_translation(die, config, ref, retry=True)
     _audit(_email(user), die, config, "translate_retry", ref.get("entity", ""), ref.get("entity_id", ""), {"ref": ref})
     return {}
@@ -3131,6 +3135,8 @@ async def confirm_translation(request: Request, die: str, config: str):
         # supplying new text for a part / process / production / revision field is a DESIGN change: editors only
         # (an OEM proposes; confirming an existing machine translation without new text stays open to members)
         require_editor_with_full_view(request, die, config)
+    if str(ref.get("entity") or "") == "thread":
+        _scoped_thread(user, _production, die, config, str(ref.get("entity_id") or ""))     # nobody touches a thread he may not read
     _apply_translation(die, config, ref, lang=lang, text=text)
     _audit(_email(user), die, config, "translate_confirm", ref.get("entity", ""), ref.get("entity_id", ""), {"ref": ref, "lang": lang})
     return {}

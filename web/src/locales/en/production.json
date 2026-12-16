@@ -1312,7 +1312,7 @@
       "done": "Order {number} is placed.",
       "messagePosted": "The message is in the order thread.",
       "mailSkipped": "No e-mail was sent.",
-      "mailFailed": "The e-mail did not go out. The order is placed and the message posted; send the e-mail again with Send to supplier.",
+      "mailFailed": "The e-mail did not go out. The order is placed and the message posted without the sentence about the e-mail; send the e-mail again with Send to supplier.",
       "disabled": {
         "not_draft": "Only a draft order is placed.",
         "no_supplier": "Choose the manufacturer first.",

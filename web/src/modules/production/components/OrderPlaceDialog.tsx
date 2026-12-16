@@ -104,7 +104,7 @@ const OrderPlaceDialog: React.FC<{ ctx: ProdCtx; orderId: string; open: boolean;
                 ? <Alert severity="warning" sx={{ fontSize: 12.5 }} data-testid="order-place-no-readers">{t('orders.place.noReaders')}</Alert>
                 : <Typography sx={{ fontSize: 12.5 }} data-testid="order-place-readers">{t('orders.place.readers', { list: pv.readers.join(', ') })}</Typography>}
               <Box data-testid="order-place-message" sx={{ whiteSpace: 'pre-wrap', fontSize: 12.5, p: 1, bgcolor: 'var(--panel-2)', borderRadius: 1, border: '1px solid var(--line-soft)' }}>
-                {pv.message.en}{'\n\n--------\n\n'}<span lang="zh-CN">{pv.message.zh}</span>
+                {pv.message[action === 'place_mail' ? 'mail' : 'no_mail'].en}{'\n\n--------\n\n'}<span lang="zh-CN">{pv.message[action === 'place_mail' ? 'mail' : 'no_mail'].zh}</span>
               </Box>
             </>
           )}

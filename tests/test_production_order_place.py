@@ -77,7 +77,9 @@ def test_preview_changes_nothing_and_shows_both_texts(env):
     pv = _preview(client, h)
     assert pv["can_place"] is True and pv["readers"] == [SUP] and pv["readers_missing"] is False
     assert pv["mail"]["to"] == "sales@alpha.example.com" and pv["mail"]["can_send"] is True
-    msg = pv["message"]
+    msg = pv["message"]["mail"]
+    assert "sent to you by e-mail" in msg["en"] and "电子邮件发送给您" in msg["zh"]
+    assert "e-mail" not in pv["message"]["no_mail"]["en"] and "电子邮件" not in pv["message"]["no_mail"]["zh"]
     assert "PO-2026-001" in msg["en"] and "Bearing 6002" in msg["en"] and "Rotor assembly" in msg["en"] and "anodise grey" in msg["en"]
     assert "PO-2026-001" in msg["zh"] and "清单" in msg["zh"]
     assert "77.7" not in json.dumps(pv) and "margin" not in json.dumps(msg)
@@ -95,6 +97,7 @@ def test_one_step_places_posts_and_mails(env):
     th = _order_thread()
     assert th["supplier_company"] == _a["id"] and th["order_number"] == "PO-2026-001" and th["part_id"] is None
     assert len(th["messages"]) == 1 and "Bearing 6002" in th["messages"][0]["text"]["en"]
+    assert "sent to you by e-mail" in th["messages"][0]["text"]["en"] and out["message"]["mailed_text"] is True
     audit = [json.loads(x) for x in store.audit_path(D, C).read_text(encoding="utf-8").splitlines() if x.strip()]
     assert {(e["action"], e["entity"]) for e in audit} >= {("update", "order"), ("create", "thread_message"), ("send", "order_mail")}
     # a second place is refused (no longer a draft), nothing more is sent
@@ -125,6 +128,7 @@ def test_without_the_mail_and_refusals_before_anything_changes(env, monkeypatch)
     # place and post without the mail
     r = _place(client, h, pv, send=False)
     assert r.status_code == 200 and r.json()["mail"]["result"] == "skipped" and SENT == [] and _order_thread() is not None
+    assert "e-mail" not in _order_thread()["messages"][0]["text"]["en"]                    # no false statement: nothing was mailed
 
 
 def test_a_failing_mail_leaves_the_order_placed_and_the_message_posted(env, monkeypatch):
@@ -133,6 +137,7 @@ def test_a_failing_mail_leaves_the_order_placed_and_the_message_posted(env, monk
     monkeypatch.setattr(order_send, "SEND", lambda msg: "failed")
     r = _place(client, h, _preview(client, h))
     assert r.status_code == 200 and r.json()["mail"]["result"] == "failed" and r.json()["order"]["status"] == "ordered" and _order_thread()
+    assert "e-mail" not in _order_thread()["messages"][0]["text"]["en"] and r.json()["message"]["mailed_text"] is False
 
 
 def test_the_plain_ordered_step_stays_silent(env):
@@ -196,3 +201,46 @@ def test_an_assembly_line_of_his_order_is_priced_by_him(env):
     assert mine["pt_asm"]["from_order"] is True and mine["pt_asm"]["state"] == "quoted"
     assert next(o for o in client.get(P + "/offers/orders", headers=h[SUP]).json()["orders"])["lines"][2]["state"] == "quoted"
     assert "pt_asm" in {p["part_id"] for p in client.get(P + "/offers", headers=h[ADMIN]).json()["parts"]}
+
+
+def test_an_order_thread_attachment_does_not_exist_for_an_unscoped_factory_member_of_another_company(env):
+    """Review of #1182: the supplier answers in his order thread with his quotation or invoice; for the other factory member (no categories,
+    another company) that file answers 404, is in no listing and in no zip; our side and the supplier read it."""
+    import io
+    import zipfile
+    client, h, _a, _b = env
+    _place(client, h, _preview(client, h))
+    tid = _order_thread()["id"]
+    r = client.post(P + f"/threads/{tid}/messages", headers=h[SUP], data={"text": json.dumps({"en": "invoice attached"})},
+                    files={"files": ("invoice.pdf", b"%PDF-1.4 invoice 99.50", "application/pdf")})
+    assert r.status_code == 200, r.text
+    fid = r.json()["messages"][-1]["attachments"][0]["file_id"]
+    assert client.get(P + "/files/" + fid, headers=h[OEM]).status_code == 404
+    assert client.get(P + "/files/" + fid, headers=h[ENG]).status_code == 200 and client.get(P + "/files/" + fid, headers=h[ADMIN]).status_code == 200
+    assert client.get(P + "/files/" + fid, headers=h[SUP]).status_code == 200
+    assert fid not in json.dumps(client.get(P + "/documents", headers=h[OEM]).json())
+    assert fid not in json.dumps(client.get(P + "/threads", headers=h[OEM]).json())
+
+    def zipped(who):
+        z = client.get(P + "/documents.zip", headers=h[who])
+        if z.status_code != 200:
+            return b""
+        zf = zipfile.ZipFile(io.BytesIO(z.content))
+        return b"".join(zf.read(n) for n in zf.namelist())
+    assert b"invoice 99.50" not in zipped(OEM)
+    assert b"invoice 99.50" in zipped(ENG)
+    assert b"invoice 99.50" in zipped(SUP)                                    # his own order thread's attachment is his (his_thread)
+
+
+def test_other_thread_readers_follow_the_rule(env):
+    from motor_ai_sim.production import checklist
+    client, h, _a, _b = env
+    _place(client, h, _preview(client, h))
+    th = _order_thread()
+    # translate / confirm on a message of an order thread he may not read: 404, the text unchanged
+    ref = {"entity": "thread", "entity_id": th["id"], "message_id": th["messages"][0]["id"], "field": "text", "lang": "zh", "text": "x"}
+    assert client.post(P + "/translate/confirm", headers=h[OEM], json=ref).status_code == 404
+    assert client.post(P + "/translate/retry", headers=h[OEM], json=ref).status_code == 404
+    assert _order_thread()["messages"][0]["text"]["zh"] != "x"
+    # an order thread is no factory checklist item
+    assert not [i for i in checklist.build(D, C)["items"] if th["id"] in json.dumps(i)]

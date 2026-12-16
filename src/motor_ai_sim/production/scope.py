@@ -195,6 +195,43 @@ def order_thread_visible(user: Optional[dict], production: Optional[dict], t: An
     return bool(company) and str(t.get("supplier_company") or "") == company
 
 
+_HIDDEN_ORDER_FILES: Dict[tuple, frozenset] = {}
+
+
+def hidden_order_files(die: str, config: str, user: Optional[dict], production: Optional[dict]) -> frozenset:
+    """The attachments of the order threads ``user`` may not read (:func:`order_thread_visible`): a supplier answers there with his quotation
+    or invoice, so for anybody outside that order such a file does not exist (404 on every read path, never in a zip).  Cached while
+    ``threads.json`` is unchanged."""
+    try:
+        st = store._data_path(die, config, "threads.json").stat()
+        stamp = (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return frozenset()
+    email = str((user or {}).get("email") or "").lower()
+    key = (str(store.path_for(die, config)), stamp, email, str((user or {}).get("role") or ""), json_key(production),
+           member_company(email, production))                     # the company can come from the Directory: part of the key, never stale
+    hit = _HIDDEN_ORDER_FILES.get(key)
+    if hit is None:
+        out = set()
+        for t in (store.load_file(die, config, "threads.json") or {}).get("threads") or []:
+            if isinstance(t, dict) and t.get("order_id") and not order_thread_visible(user, production, t):
+                for m in t.get("messages") or []:
+                    for a in (m.get("attachments") or []) if isinstance(m, dict) else []:
+                        if isinstance(a, dict) and a.get("file_id"):
+                            out.add(str(a["file_id"]))
+        if len(_HIDDEN_ORDER_FILES) > 256:
+            _HIDDEN_ORDER_FILES.clear()
+        hit = _HIDDEN_ORDER_FILES[key] = frozenset(out)
+    return hit
+
+
+def json_key(production: Optional[dict]) -> str:
+    """The parts of a production record the order-thread rule reads (members with their role, company and rights; the order-rights mode)."""
+    import json
+    rec = production or {}
+    return json.dumps([rec.get("members") or [], rec.get("order_rights")], sort_keys=True, default=str)
+
+
 class Scope:
     """What a scoped member reaches in ONE production, read from its stored files at construction.
 

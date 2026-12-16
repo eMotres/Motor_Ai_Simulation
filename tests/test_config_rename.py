@@ -537,7 +537,8 @@ def test_rename_carries_the_spec_config_of_another_production(world):
     _rename()
     doc = _read_json(p)
     assert doc["spec_config"] == NEW and doc["config"] == SIB
-    assert [(h["old"], h["new"]) for h in doc["spec_config_history"]] == [(None, NEW)]
+    assert [(h["old"], h["new"]) for h in doc["spec_config_history"]] == [(None, NEW), (CFG, NEW)]   # the trail follows + one rename row
+    assert doc["spec_config_history"][-1]["by"] == "system"
     assert SC.spec_motor(doc, DIE, SIB) == (DIE, NEW)                 # resolves to the renamed file, no 404
     audit = (p.parent / "audit.jsonl").read_text(encoding="utf-8")
     assert '"spec_config.follow"' in audit and f"{DIE}/{NEW}" in audit
@@ -553,15 +554,18 @@ def test_rename_leaves_a_spec_config_of_another_configuration(world):
 def test_a_failed_rename_restores_the_spec_config(world, monkeypatch):
     p = _spec_on_sibling(world)
     before = _digest(world)
+    seen = []
 
     def boom(ctx):
+        seen.append(_read_json(p)["spec_config"])                     # the step DID rewrite before the failure
         raise RuntimeError("disk full")
     steps = list(CM.GLOBAL_STEPS)
-    steps.insert(steps.index(CM.step_production) + 1, boom)
+    steps.insert(steps.index(CM.step_production_spec_config) + 1, boom)
     monkeypatch.setattr(CM, "GLOBAL_STEPS", tuple(steps))
     with pytest.raises(HTTPException) as e:
         _rename()
     assert e.value.status_code == 500 and "rolled back" in e.value.detail
+    assert seen == [NEW]
     assert _digest(world) == before and _read_json(p)["spec_config"] == CFG
 
 

@@ -538,6 +538,11 @@ def main(argv=None) -> int:
               + ("- re-keyed additively (--rekey)" if a.apply and a.rekey
                  else "- NOT re-keyed (needs --apply --rekey)"))
 
+    from motor_ai_sim import config_as_built as _cab
+    for p in list(texts):                                    # an AS-BUILT configuration is read only: a script does not rewrite it (all or nothing)
+        if _cab.protected_path(p):
+            print(f"   {p}: AS BUILT (read only) - cannot be migrated; clear its as-built state first")
+            n_err += 1
     if not a.apply:
         print("== dry-run: nothing written")
         return 1 if n_err else 0

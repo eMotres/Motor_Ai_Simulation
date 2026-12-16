@@ -62,6 +62,13 @@ from motor_ai_sim.materials import LEGACY_MAGNET_CARDS, legacy_magnet  # noqa: E
 _PER_T = re.compile(r"^[A-Za-z0-9]+_\d{2,3}C$")
 
 
+def _as_built(path):
+    """Is this configuration file as built (read only), or is that unknown?  Fail closed; the sidecar is read from the catalogue the file belongs to."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+    from motor_ai_sim import config_as_built
+    return config_as_built.protected_path(path)
+
+
 def _stamp() -> str:
     return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
 
@@ -158,6 +165,9 @@ def main(argv=None) -> int:
             continue
         if (die, p.stem) in frozen:
             report["skipped_frozen"].append({"file": str(p), "would": notes})
+            continue
+        if _as_built(p):                                    # an AS-BUILT configuration is read only (review of #1151, P1-5)
+            report.setdefault("skipped_as_built", []).append({"file": str(p), "would": notes})
             continue
         report["changed"].append({"file": str(p), "notes": notes})
         if a.apply:

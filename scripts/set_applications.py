@@ -78,6 +78,13 @@ def plan_file(path: Path, want: List[str]) -> Tuple[str, Optional[str]]:
     return "set", new
 
 
+def _as_built(path):
+    """Is this configuration file as built (read only), or is that unknown?  Fail closed; the sidecar is read from the catalogue the file belongs to."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+    from motor_ai_sim import config_as_built
+    return config_as_built.protected_path(path)
+
+
 def run(roots: List[Path], apply: bool) -> int:
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     errors = 0
@@ -97,6 +104,9 @@ def run(roots: List[Path], apply: bool) -> int:
                 apps, only = rule
                 if only is not None and cf.stem not in only:
                     print(f"   no rule   {die_dir.name} / {cf.stem}")
+                    continue
+                if _as_built(cf):                                    # an AS-BUILT configuration is read only (review of #1151, P1-5)
+                    print(f"   as built  {die_dir.name} / {cf.stem}  - read only, not changed")
                     continue
                 status, new = plan_file(cf, apps)
                 print(f"   {status:<9} {die_dir.name} / {cf.stem}  -> {apps}")

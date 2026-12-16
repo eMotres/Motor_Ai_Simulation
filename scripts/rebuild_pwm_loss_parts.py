@@ -83,6 +83,15 @@ def _source_dirs(rec: Dict[str, Any], f: Path) -> List[Path]:
     return out
 
 
+def _as_built_record(rec, f):
+    """Does this passport record belong to an as-built (read only) configuration?  By its own die / config names and by its place in the store
+    (``<die>/<config>.json``); unknown = protected (review of #1151, P1-5)."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+    from motor_ai_sim import config_as_built
+    pairs = [(rec.get("die"), rec.get("config")), (f.parent.name, f.stem)]
+    return any(config_as_built.protected_pair(d, c, f.parent.parent) for d, c in pairs)
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("records", nargs="*")
@@ -123,6 +132,10 @@ def main(argv: Optional[List[str]] = None) -> int:
         if new == rec:
             continue
         n_changed += 1
+        if _as_built_record(rec, f):
+            print("  AS BUILT (read only) - not written")
+            n_changed -= 1
+            continue
         if a.write:
             bak = f.with_name(f.name + ".pre-parts.bak")
             if not bak.exists():

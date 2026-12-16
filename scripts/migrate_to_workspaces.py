@@ -145,6 +145,13 @@ def manifest(root: Path) -> Dict[str, str]:
     return out
 
 
+def _as_built(path):
+    """Is this configuration file as built (read only), or is that unknown?  Fail closed; the sidecar is read from the catalogue the file belongs to."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+    from motor_ai_sim import config_as_built
+    return config_as_built.protected_path(path)
+
+
 class Plan:
     """What the migration WOULD do, printable and then executable.
 
@@ -189,6 +196,11 @@ class Plan:
 
     def run(self) -> None:
         texts = getattr(self, "_texts", {})
+        for kind, src, dst in self.ops:                        # nothing is written into an AS-BUILT configuration (review of #1151, P1-5): check ALL first
+            files = [dst] if kind in ("copy", "write") else ([dst / p.relative_to(src) for p in src.rglob("*.yaml")] if kind == "copytree" else [])
+            for f in files:
+                if _as_built(f):
+                    raise ValueError(f"destination is an AS-BUILT configuration (read only): {f}")
         for kind, src, dst in self.ops:
             if kind == "mkdir":
                 dst.mkdir(parents=True, exist_ok=True)

@@ -498,12 +498,18 @@ def public(die: str, config: str, order: dict, with_prices: bool) -> dict:
         out["attachments"] = [a for a in order.get("attachments", []) if a.get("kind") not in ("invoice", "payment_proof")]
         return out
     prices = prices_of(die, config, order["id"])
+    changed: dict = {}
+    if any(p.get("source") == "quote" for p in prices.values() if isinstance(p, dict)):
+        from motor_ai_sim.production import order_quotes
+        changed = order_quotes.part_changes(die, config)
     totals: dict = {}
     lines = []
     for ln in out["lines"]:
         p = prices.get(ln["part_id"])
         if p:
             totals[p["currency"]] = round(totals.get(p["currency"], 0.0) + p["unit_price"] * ln["qty"], 2)
+            if p.get("source") == "quote" and changed.get(ln["part_id"], "") > str(p.get("quoted_at") or "~"):
+                p = {**p, "part_changed": True}                 # quoted before the part changed (owner 2026-12-16, Q4): marked, the price applies
         lines.append({**ln, "price": p})
     out["lines"], out["totals"] = lines, totals
     return out

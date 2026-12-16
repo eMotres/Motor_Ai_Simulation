@@ -185,3 +185,28 @@ member row).
   count only for who may read it. Its digest lines need the internal capability (our side).
 - **An assembly line.** An assembly ordered from the supplier is quotable by him like any other line of his order (it was counted as
   unpriced but had no Enter price), and our quote view lists an assembly once a supplier has quoted it.
+
+## The supplier's quote is the order price (2026-12-16)
+
+Owner, answers of the same day: an empty line of an order at any status takes the supplier's price at once (Q1 a); a line with a price
+(typed, from an invoice, from an earlier quote) is replaced at once and the old one stays in the history (Q2 b); our side gets an e-mail
+when a supplier enters or changes a price (Q3 b); a quote given before the part changed is marked and its price applies (Q4 a). Code:
+`production/order_quotes.py`.
+
+- **Which quote.** For an order line, the quote of the order's supplier company: `company:<id>`, or a quote of a member whose supplier
+  company it is. If there are several, the newest wins. Its break for the line's total quantity, and its currency. An expired quote, or a
+  quantity below the first break, gives no price.
+- **When.** When the supplier saves a new or changed quote, the lines of his company's live orders take it at once, replacing any price.
+  When an order is created or edited (supplier, quantity, lines), the existing quotes fill it. From an order event, a price we typed or took
+  from an invoice AFTER the quote stays: only a newer quote of the supplier replaces it.
+- **Record.** `order_prices.json` with `source: "quote"`, `offer_id`, `qty_break` and `quoted_at`. Every change is a history row (old with
+  its source -> new) and an `order_price` audit row. `replaced` keeps what the line had before the supplier's prices took over, shown as
+  "was X (invoice)" until a holder of the price right dismisses it. `costs.json` is never written here: that stays "Apply prices to the BOM".
+- **Mail.** One mail per supplier and production for his entries within `MAIL_WINDOW_S` (180 s) of the first. It lists every quote and every
+  order price it replaced (old -> new, the replaced source). It goes to the production's owners and every other non-factory member who holds
+  the price right; never a factory member, never an agent account. A background loop in each API process sends the due batches; the batch
+  is taken out under the file lock, so two processes never send it twice.
+- **Part changed after the quote.** A document of the part uploaded, a revision line naming it, or an edit of its name or drawing fields
+  after the quote date marks the order line and our quote view. The price still applies.
+- **Orders list.** The order's total per currency and the count of priced lines, for who sees order prices (`can_see_order_prices`, the
+  rule of the order detail). The list says "3 of 5 priced" when lines are missing.

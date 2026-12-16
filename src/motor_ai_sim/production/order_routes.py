@@ -20,7 +20,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
 
-from motor_ai_sim.production import access, categories, models, order as O, order_flow as F, order_nesting as NS, order_place as OP, order_send as OS, store
+from motor_ai_sim.production import access, categories, models, order as O, order_flow as F, order_nesting as NS, order_place as OP, order_quotes as OQ, order_send as OS, store
 from motor_ai_sim.production import routes as R
 
 router = APIRouter(prefix="/api/production", tags=["production"])
@@ -78,6 +78,7 @@ async def make_order(request: Request, die: str, config: str):
     R._audit(R._email(user), die, config, "create", "order", created["id"],
              {"number": created["number"], "motors": created["motors"], "supplier": created["supplier"], "po": created["po"],
               "lines": [{"part_id": ln["part_id"], "qty": ln["qty"], "spares": ln["spares"], "edited": ln["qty_edited"]} for ln in created["lines"]]})
+    _sync_quotes(user, die, config, production, created["id"])                       # a quote that exists before the order fills its prices at once
     R._touch(die, config)
     await run_in_threadpool(NS.schedule, die, config, created["id"])                  # laser parts: the nesting is made in the background
     return {"order": created, **O.summary(created)}
@@ -85,8 +86,23 @@ async def make_order(request: Request, die: str, config: str):
 
 @router.get("/{die}/{config}/orders")
 def list_orders(request: Request, die: str, config: str):
-    _editor(request, die, config)
-    return {"orders": [O.summary(o) for o in reversed(O.list_orders(die, config))]}
+    """The orders, newest first.  Who sees order prices (``can_see_order_prices``) also gets each order's ``totals`` per currency and how many of
+    its lines are priced (owner 2026-12-16: the total of an order in its row); nobody else gets either."""
+    user, production = _editor(request, die, config)
+    with_prices = access.can_see_order_prices(user, production)
+    out = []
+    for o in reversed(O.list_orders(die, config)):
+        row = O.summary(o)
+        if with_prices:
+            prices = F.prices_of(die, config, o["id"])
+            totals: dict = {}
+            for ln in o.get("lines") or []:
+                p = prices.get(ln["part_id"])
+                if p:
+                    totals[p["currency"]] = round(totals.get(p["currency"], 0.0) + p["unit_price"] * ln["qty"], 2)
+            row.update(totals=totals, priced=sum(1 for ln in o.get("lines") or [] if prices.get(ln["part_id"])))
+        out.append(row)
+    return {"orders": out}
 
 
 @router.get("/{die}/{config}/orders/{order_id}")
@@ -289,7 +305,18 @@ async def edit_order(request: Request, die: str, config: str, order_id: str):
                                                                        "number": updated.get("number"), "status": updated["status"]})
     if {"items", "motors"} & set(body or {}):
         await run_in_threadpool(NS.schedule, die, config, order_id)                   # the quantities changed: nest again (the cache answers an unchanged set)
+    if {"items", "motors", "supplier_id"} & set(body or {}):
+        _sync_quotes(user, die, config, production, order_id)                         # another supplier or another quantity: another quote / break
+        updated = O.get_order(die, config, order_id) or updated
     return F.public(die, config, updated, access.can_see_order_prices(user, production))
+
+
+def _sync_quotes(user: dict, die: str, config: str, production: dict, order_id: str) -> list:
+    """The supplier's quotes into this order's prices (production/order_quotes.py), each change audited."""
+    changes = OQ.sync(die, config, production, order_id=order_id, actor="supplier quote")
+    for c in changes:
+        R._audit(R._email(user), die, config, "update", "order_price", c["part_id"], {"order_id": order_id, "old": c["old"], "new": c["new"], "source": "quote"})
+    return changes
 
 
 @router.delete("/{die}/{config}/orders/{order_id}")
@@ -525,6 +552,16 @@ async def order_send(request: Request, die: str, config: str, order_id: str):
                                                                          "mode": record["mode"], "files": record["files"]})
     R._touch(die, config)
     return record
+
+
+@router.post("/{die}/{config}/orders/{order_id}/prices/{part_id}/dismiss-replaced")
+def dismiss_replaced_price(request: Request, die: str, config: str, order_id: str, part_id: str):
+    """Take the "was X (invoice)" note off a line whose price a supplier quote replaced (the price and its history stay)."""
+    user, production = _writer(request, die, config)
+    if O.get_order(die, config, order_id) is None or not OQ.dismiss_replaced(die, config, order_id, part_id):
+        raise HTTPException(status_code=404, detail="Nothing to dismiss")
+    R._audit(R._email(user), die, config, "update", "order_price", part_id, {"order_id": order_id, "dismissed": "replaced"})
+    return F.public(die, config, O.get_order(die, config, order_id), access.can_see_order_prices(user, production))
 
 
 # ── place the order and tell the supplier, in one confirmation (owner 2026-12-16; production/order_place.py) ──────────────────────────

@@ -227,6 +227,14 @@ async def _lifespan(_app):
                 _log.info("project grant cleanup at start: %s", _gc)
         except Exception as _e:                          # noqa: BLE001
             _log.warning("project grant cleanup not run: %s", _e)
+    # Supplier quote mails (owner 2026-12-16, production/order_quotes.py): the batched mails go out from every API process; the file lock
+    # in flush_due keeps two processes from sending the same batch.
+    if not _roles.is_worker():
+        try:
+            from motor_ai_sim.production import order_quotes as _order_quotes
+            _order_quotes.start_background()
+        except Exception as _e:                          # noqa: BLE001
+            _log.warning("quote mail loop not started: %s", _e)
     # The stored Configure answers are built ahead of any request (owner 2026-10-19: "it must already be ready"):
     # a separate low-priority process, so its S1 searches never hold this process's GIL.  Off on a workstation.
     try:

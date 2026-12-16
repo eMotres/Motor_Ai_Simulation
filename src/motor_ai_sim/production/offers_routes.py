@@ -87,9 +87,27 @@ async def put_my_offer(request: Request, die: str, config: str, part_id: str):
         values = offers.clean(await request.json())
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
-    rec = offers.put(die, config, part_id, offers.supplier_key(_email(user)), _email(user), values)
+    key = offers.supplier_key(_email(user))
+    before = next((o for o in offers.mine(die, config, key) if o.get("part_id") == part_id), None)
+    rec = offers.put(die, config, part_id, key, _email(user), values)
     store.append_audit(die, config, models.audit_entry(_email(user), "update", "offer", str(rec.get("id")), {"part_id": part_id}))
+    if before is None or any(before.get(k) != rec.get(k) for k in offers.FIELDS):   # a new or changed price (owner 2026-12-16, production/order_quotes.py)
+        _quote_entered(die, config, production, _email(user), part_id, rec)
     return offers.supplier_view(rec)
+
+
+def _quote_entered(die: str, config: str, production: dict, email: str, part_id: str, rec: dict) -> None:
+    """His price goes into the matching lines of his company's orders at once (Q1 / Q2), and our side is mailed (Q3, batched)."""
+    from motor_ai_sim.production import order_quotes
+    company = scope.member_company(email, production)
+    changes = order_quotes.sync(die, config, production, company=company, actor="supplier quote: %s" % email, supplier_entry=True) if company else []
+    for c in changes:
+        store.append_audit(die, config, models.audit_entry(email, "update", "order_price", c["part_id"],
+                                                           {"order_id": c["order_id"], "old": c["old"], "new": c["new"], "source": "quote"}))
+    part = next((p for p in store.load_file(die, config, "parts.json").get("parts", []) if isinstance(p, dict) and str(p.get("id")) == part_id), {})
+    name = part.get("name") or {}
+    order_quotes.queue(die, config, email, {"part_id": part_id, "name": (name.get("en") or name.get("zh")) if isinstance(name, dict) else str(name or part_id),
+                                            "breaks": rec.get("breaks") or [], "currency": rec.get("currency"), "valid_until": rec.get("valid_until")}, changes)
 
 
 @router.delete("/{die}/{config}/offers/mine/{part_id}")
@@ -190,6 +208,8 @@ def all_offers(request: Request, die: str, config: str):
     # an assembly is listed only when a supplier quoted it (an assembly line of his order, owner 2026-12-16); otherwise as before
     parts = [p for p in store.load_file(die, config, "parts.json").get("parts", [])
              if isinstance(p, dict) and (p.get("kind") != "assembly" or str(p.get("id")) in quoted)]
+    from motor_ai_sim.production import order_quotes
+    changed = order_quotes.part_changes(die, config) if full else {}           # a quote given before the part changed is marked (Q4)
     by_part: Dict[str, List[dict]] = {}
     for o in data["offers"]:
         by_part.setdefault(str(o.get("part_id")), []).append(o)
@@ -200,7 +220,8 @@ def all_offers(request: Request, die: str, config: str):
         state = "quoted" if "quoted" in states else ("expired" if states else "not_quoted")
         row: Dict[str, Any] = {"part_id": p.get("id"), "name": p.get("name"), "state": state}
         if full:
-            row["offers"] = [{**o, "supplier": offers.supplier_label(str(o.get("supplier_key"))), "state": offers.state(o)}
+            row["offers"] = [{**o, "supplier": offers.supplier_label(str(o.get("supplier_key"))), "state": offers.state(o),
+                              **({"part_changed": True} if changed.get(str(p.get("id")), "") > str(o.get("updated_at") or "~") else {})}
                              for o in sorted(rows, key=lambda o: str(o.get("updated_at") or ""), reverse=True)]
         else:
             row["count"] = len(rows)

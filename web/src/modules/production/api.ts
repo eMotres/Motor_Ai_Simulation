@@ -379,6 +379,9 @@ export const productionApi = {
   setOrderPrices: (die: string, config: string, id: string, lines: Record<string, { unit_price: number; currency: string }>, reason?: string) =>
     call<OrderDetail>('PUT', `${base(die, config)}/orders/${enc(id)}/prices`, { lines, ...(reason ? { reason } : {}) }),
   /** *Apply prices to the BOM*: the BOM cost of each chosen priced line (all by default); `dryRun` lists old -> new and writes nothing. */
+  /** take the "was X (invoice)" note off a line whose price a supplier quote replaced (the price and its history stay) */
+  dismissReplacedPrice: (die: string, config: string, id: string, partId: string) =>
+    call<OrderDetail>('POST', `${base(die, config)}/orders/${enc(id)}/prices/${enc(partId)}/dismiss-replaced`),
   applyPricesToBom: (die: string, config: string, id: string, dryRun: boolean, parts?: string[]) =>
     call<ApplyToBom>('POST', `${base(die, config)}/orders/${enc(id)}/prices/apply-to-bom${dryRun ? '?dry_run=1' : ''}`, parts ? { parts } : {}),
   orderPricesFromInvoice: (die: string, config: string, id: string, docId: string) =>

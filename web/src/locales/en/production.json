@@ -1201,6 +1201,7 @@
       "date": "Date",
       "positions": "Positions",
       "pieces": "Pieces",
+      "total": "Total",
       "categories": "Categories",
       "status": "Status",
       "by": "Made by"
@@ -1248,6 +1249,19 @@
     "revert": "Revert to draft",
     "revertNote": "For an order marked as ordered by mistake (not paid, nothing received): the procurement rows go back to what they were before, and the order becomes a draft again.",
     "priceHistory": "Price history",
+    "totalIncomplete": "{priced} of {lines} priced",
+    "totalIncompleteTip": "Some lines of this order have no price yet: the total covers only the priced lines.",
+    "quotePrice": "Quote · {date}",
+    "quotePriceTip": "The supplier's own quote, entered by him on {date}; the price of his break for {qty} pieces. A new quote of his replaces it at once.",
+    "partChanged": "Part changed after the quote",
+    "partChangedTip": "The part got a new drawing, STEP, revision line or name after the supplier gave this price. The price still applies; ask him to confirm it.",
+    "replaced": "was {price} ({source})",
+    "replacedTip": "The supplier's quote replaced this earlier price (its history keeps every step). Remove the note once you have seen it.",
+    "priceSource": {
+      "typed": "typed",
+      "invoice": "invoice",
+      "quote": "earlier quote"
+    },
     "priceReason": "Why the price changes",
     "applyBom": "Apply prices to the BOM",
     "applyNothing": "The BOM already has these prices.",

@@ -625,10 +625,14 @@ export interface SupplierForm { legal_name: string; local_name?: string; country
 export type OrderStatus = 'draft' | 'ordered' | 'paid' | 'cancelled';
 export interface OrderSummary { id: string; number: string; created_at: string; created_by: string; list: string; status: OrderStatus; supplier: { id: string | null; name: string };
   po: { company_id: string; doc_id: string; number: string } | null; motors: number; placed_at: string | null; placed_on: string | null; paid_on?: string | null;
-  cancel_reason?: string | null; lines: number; pieces: number; categories: Record<string, number>; files: number; has_package: boolean }
+  cancel_reason?: string | null; lines: number; pieces: number; categories: Record<string, number>; files: number; has_package: boolean;
+  /** only for who sees order prices (owner 2026-12-16): the order's total per currency and how many of its lines are priced */
+  totals?: Record<string, number>; priced?: number }
 export interface OrderLine { part_id: string; position: number; name: { en: string; zh: string }; category: string; qty_per_motor: number; motors: number; spares: number;
   qty_computed: number; qty: number; qty_edited: boolean; received: number; production: { die: string; config: string };
-  price?: { unit_price: number; currency: string; source: string; doc_id: string | null; by?: string; at?: string; history?: PriceChange[] } | null }
+  price?: { unit_price: number; currency: string; source: string; doc_id: string | null; by?: string; at?: string; history?: PriceChange[];
+    /** a supplier quote (owner 2026-12-16): its break and date; "replaced" = what the line had before, shown until dismissed; "part_changed" = quoted before the part changed */
+    offer_id?: string; qty_break?: number; quoted_at?: string; replaced?: { unit_price: number | null; currency: string | null; source: string; at?: string } | null; part_changed?: boolean } | null }
 /** One recorded change of an order price (who, when, old -> new, where from, why). */
 export interface PriceChange { at: string; by: string; old: { unit_price: number | null; currency: string | null } | null; new: { unit_price: number; currency: string }; source: string; reason: string }
 /** The answer of *Apply prices to the BOM* (a dry run lists the same, nothing written). */

@@ -1201,6 +1201,7 @@
       "date": "日期",
       "positions": "明细数",
       "pieces": "件数",
+      "total": "总价",
       "categories": "类别",
       "status": "状态",
       "by": "创建人"
@@ -1248,6 +1249,19 @@
     "revert": "退回草稿",
     "revertNote": "用于误标为“已下单”的订单(未付款、未收货):采购行恢复为之前的内容,订单重新变为草稿。",
     "priceHistory": "价格历史",
+    "totalIncomplete": "{lines} 行中 {priced} 行有价格",
+    "totalIncompleteTip": "此订单中有些行还没有价格：总价只包括有价格的行。",
+    "quotePrice": "报价 · {date}",
+    "quotePriceTip": "供应商本人于 {date} 填写的报价；采用其 {qty} 件档的单价。他的新报价会立即替换此价格。",
+    "partChanged": "报价后零件已变更",
+    "partChangedTip": "供应商给出此价格之后，该零件有了新图纸、STEP、版本记录或名称。价格仍然有效；请让他确认。",
+    "replaced": "原为 {price}（{source}）",
+    "replacedTip": "供应商的报价替换了这个原价格（历史记录保留每一步）。看过后可移除此提示。",
+    "priceSource": {
+      "typed": "手动填写",
+      "invoice": "发票",
+      "quote": "之前的报价"
+    },
     "priceReason": "价格变更原因",
     "applyBom": "将价格应用到 BOM",
     "applyNothing": "BOM 已是这些价格。",

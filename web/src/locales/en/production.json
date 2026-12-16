@@ -1452,9 +1452,37 @@
     "enter": "Enter price",
     "fromOrder": "On your order",
     "fromOrderTip": "This part is outside your categories but is a line of an order placed with you: you price it here. Its drawings and messages stay with the factory.",
+    "import": {
+      "button": "Import quotation file",
+      "buttonTip": "Upload your quotation for this order (PDF, picture or Excel). The prices are read from it and shown to you to check; nothing is saved before you confirm.",
+      "reading": "Reading your quotation…",
+      "title": "Quotation for order {number}: {name}",
+      "tip": "The prices below were read from your file. Check each line, correct a price, untick a line you do not want. Save to my prices keeps them as your prices (not yet in the order); Save and submit also puts them into the order at once and MOTRES gets one e-mail.",
+      "col": { "use": "Use", "part": "Part", "qty": "Quantity", "read": "Read from the file", "mine": "Your current price" },
+      "readAs": "In your file: {text}",
+      "from": "from {qty}",
+      "unreadable": "could not be read",
+      "unmatched": "Lines of your file that are not in this order",
+      "save": "Save to my prices ({count})",
+      "saveSubmit": "Save and submit ({count})",
+      "flag": { "review": "check the part", "ambiguous": "found twice", "unreadable": "not readable" },
+      "flagTip": {
+        "review": "This line was matched to the part by its name only, not by its part number. Make sure it is the right part.",
+        "ambiguous": "Your file has more than one line for this part. Check which price is right.",
+        "unreadable": "The price of this line could not be read. Enter it by hand with Enter price."
+      },
+      "error": {
+        "unsupported_type": "This file type cannot be read. Send a PDF, a picture or an Excel file.",
+        "too_large": "The file is too large.",
+        "too_many_pages": "The PDF has too many pages.",
+        "empty": "The file is empty.",
+        "not_configured": "Reading files is not available right now. Enter your prices by hand.",
+        "other": "The file could not be read. Enter your prices by hand, or try another file."
+      }
+    },
     "orders": {
       "title": "My orders",
-      "tip": "Orders placed with your company. Enter your price on every line: press Enter price, type the unit price per quantity, the currency and the lead time, and Save. Or attach your quotation file to a line and send the file in Discussion; we will enter the prices from it and you confirm them. Your prices go into the order when you press Submit prices; change them as often as you like before that. An order stays highlighted until every line has a price and all of them are submitted.",
+      "tip": "Orders placed with your company. Enter your price on every line: press Enter price, type the unit price per quantity, the currency and the lead time, and Save. Or press Import quotation file: the prices are read from your file and you check them before anything is saved. Your prices go into the order when you press Submit prices; change them as often as you like before that. An order stays highlighted until every line has a price and all of them are submitted.",
       "waiting": "{count, plural, one {# line waits for your price} other {# lines wait for your price}}",
       "order": "Order {number}",
       "unpriced": "{count, plural, one {# without price} other {# without price}}",

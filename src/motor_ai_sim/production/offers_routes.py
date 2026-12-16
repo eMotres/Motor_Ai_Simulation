@@ -184,11 +184,21 @@ def my_orders(request: Request, die: str, config: str):
 def submit_my_prices(request: Request, die: str, config: str, order_id: str):
     """"Submit prices" / "Submit again" (owner 2026-12-16): his current quotes go into THIS order of his company in one step, and our side
     gets one mail (production/order_quotes.py).  Only an order placed with his company; 404 for any other."""
-    from motor_ai_sim.production import order_quotes
     user, production, _sc = _supplier(request, die, config)
+    return _do_submit(die, config, user, production, _own_order(die, config, user, production, order_id))
+
+
+def _own_order(die: str, config: str, user: dict, production: dict, order_id: str) -> dict:
+    """A placed order of his company (404 for anything else)."""
     order = next((o for o in scope.own_orders(die, config, scope.member_company(_email(user), production)) if o.get("id") == order_id), None)
     if order is None:
         raise scope.not_found()
+    return order
+
+
+def _do_submit(die: str, config: str, user: dict, production: dict, order: dict) -> dict:
+    from motor_ai_sim.production import order_quotes
+    order_id = order["id"]
     try:
         res = order_quotes.submit(die, config, production, order, _email(user))
     except order_quotes.SubmitError as exc:
@@ -203,6 +213,112 @@ def submit_my_prices(request: Request, die: str, config: str, order_id: str):
     return {"submitted_at": res["at"], "changed": [c["part_id"] for c in res["changes"]],
             "without": [{"part_id": w["part_id"], "reason": w["reason"]} for w in res["without"]],
             "orders": supplier_orders(die, config, production, _email(user))}
+
+
+# ── his quotation FILE for one order: the site agent proposes, he checks, saves and submits (production/quote_import.py) ──────
+
+@router.post("/{die}/{config}/offers/orders/{order_id}/quotation")
+async def import_my_quotation(request: Request, die: str, config: str, order_id: str):
+    """One PDF, picture or xlsx for this order of his company: stored as a quotation file, read by the site agent into a proposal per order
+    line.  Nothing is saved into his prices or the order here."""
+    from fastapi.concurrency import run_in_threadpool
+    from motor_ai_sim.production import quote_import as QI
+    from motor_ai_sim.production.routes import _check_upload_length, _store_upload
+    user, production, _sc = _supplier(request, die, config)
+    order = _own_order(die, config, user, production, order_id)
+    _check_upload_length(request, user)
+    form = await request.form()
+    uploaded = form.get("file")
+    if uploaded is None or isinstance(uploaded, str):
+        raise HTTPException(status_code=400, detail="No file uploaded")
+    try:
+        QI._check_caps(die, config, order_id, _dt.datetime.now().timestamp())
+    except QI.ImportError_ as exc:
+        raise HTTPException(status_code=exc.status, detail={"code": exc.code, "message": str(exc)})
+    file_id = await _store_upload(user, die, config, uploaded)
+    QI.register_file(die, config, file_id)
+    path = store.read_uploaded_file(die, config, file_id)
+    data = path.read_bytes() if path is not None else b""
+    try:
+        rec = await run_in_threadpool(QI.read, die, config, order, _email(user), file_id, str(uploaded.filename or "quotation"), data)
+    except QI.ImportError_ as exc:
+        raise HTTPException(status_code=exc.status, detail={"code": exc.code, "message": str(exc)})
+    store.append_audit(die, config, models.audit_entry(_email(user), "upload", "quotation_import", rec["id"],
+                                                       {"order_id": order_id, "file_id": file_id, "status": rec["status"], "lines": len(rec.get("lines") or [])}))
+    return QI.view(rec)
+
+
+@router.get("/{die}/{config}/offers/orders/{order_id}/quotation")
+def my_quotation_import(request: Request, die: str, config: str, order_id: str):
+    """His latest read quotation of this order (the proposal he has not saved, or what he saved), or null."""
+    from motor_ai_sim.production import quote_import as QI
+    user, production, _sc = _supplier(request, die, config)
+    _own_order(die, config, user, production, order_id)
+    return {"import": QI.view(QI.latest_for(die, config, order_id, _email(user)))}
+
+
+@router.post("/{die}/{config}/offers/orders/{order_id}/quotation/{import_id}/accept")
+async def accept_my_quotation(request: Request, die: str, config: str, order_id: str, import_id: str):
+    """Body ``{"lines": {part_id: quote values}, "submit": bool}``: the ticked lines become HIS quotes (a draft); with ``submit`` the order
+    then takes his prices and our side gets one mail (the same step as Submit prices)."""
+    from motor_ai_sim.production import quote_import as QI
+    user, production, _sc = _supplier(request, die, config)
+    order = _own_order(die, config, user, production, order_id)
+    rec = QI.get(die, config, import_id)
+    if rec is None or rec.get("order_id") != order_id or rec.get("supplier") != _email(user) or rec.get("status") != "ready":
+        raise scope.not_found()
+    try:
+        body = await request.json()
+    except ValueError:
+        body = {}
+    body = body if isinstance(body, dict) else {}
+    try:
+        saved = QI.accept(die, config, rec, _email(user), body.get("lines"))
+    except QI.ImportError_ as exc:
+        raise HTTPException(status_code=exc.status, detail={"code": exc.code, "message": str(exc)})
+    for pid in saved:
+        store.append_audit(die, config, models.audit_entry(_email(user), "update", "offer", pid, {"part_id": pid, "from_import": import_id}))
+    if body.get("submit") is True:
+        out = _do_submit(die, config, user, production, _order_now(die, config, order_id) or order)
+        return {**out, "saved": saved}
+    return {"saved": saved, "orders": supplier_orders(die, config, production, _email(user))}
+
+
+def _order_now(die: str, config: str, order_id: str) -> Optional[dict]:
+    from motor_ai_sim.production import order as O
+    return O.get_order(die, config, order_id)
+
+
+@router.get("/{die}/{config}/offers/orders/{order_id}/quotation/{import_id}/file")
+def my_quotation_file(request: Request, die: str, config: str, order_id: str, import_id: str):
+    """The quotation file he uploaded for this order (his own only)."""
+    from motor_ai_sim.production import quote_import as QI
+    user, production, _sc = _supplier(request, die, config)
+    _own_order(die, config, user, production, order_id)
+    rec = QI.get(die, config, import_id)
+    if rec is None or rec.get("order_id") != order_id or rec.get("supplier") != _email(user):
+        raise scope.not_found()
+    return _file_response(die, config, {"file_id": rec["file_id"], "name": rec.get("name")}, request, user)
+
+
+@router.get("/{die}/{config}/orders/{order_id}/quotations")
+def order_quotations(request: Request, die: str, config: str, order_id: str):
+    """Our side (who sees order prices): the quotation files suppliers read for this order, with what each proposed and what he saved."""
+    from motor_ai_sim.production import quote_import as QI
+    user, production = access.require_member_with_full_view(request, die, config)
+    if not access.can_see_order_prices(user, production):
+        raise scope.not_found()
+    return {"imports": [{**QI.view(x), "supplier": x.get("supplier")} for x in QI.imports_of(die, config) if x.get("order_id") == order_id]}
+
+
+@router.get("/{die}/{config}/orders/{order_id}/quotations/{import_id}/file")
+def order_quotation_file(request: Request, die: str, config: str, order_id: str, import_id: str):
+    from motor_ai_sim.production import quote_import as QI
+    user, production = access.require_member_with_full_view(request, die, config)
+    rec = QI.get(die, config, import_id)
+    if not access.can_see_order_prices(user, production) or rec is None or rec.get("order_id") != order_id:
+        raise scope.not_found()
+    return _file_response(die, config, {"file_id": rec["file_id"], "name": rec.get("name")}, request, user)
 
 
 # ── our side ────────────────────────────────────────────────────────────────────────────────────────────────────────────────

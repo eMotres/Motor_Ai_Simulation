@@ -14,9 +14,10 @@ import CloseIcon from '@mui/icons-material/Close';
 import { useTranslation } from 'react-i18next';
 import HelpTip from '../../../components/common/HelpTip';
 import { downloadUrl, productionApi, quoteFilePath } from '../api';
-import type { Bilingual, BomRow, MyQuotes, OurQuotes, QuoteState, QuoteValues, SupplierOrder } from '../types';
+import type { Bilingual, BomRow, MyQuotes, OurQuotes, QuoteImport, QuoteState, QuoteValues, SupplierOrder } from '../types';
 import { submitLabel, unpricedTotal, waitingFirst, waitingOf } from '../supplierOrders';
 import { useContentLang } from './BilingualText';
+import QuoteImportDialog from './QuoteImportDialog';
 
 const CELL = { py: 0.5, px: 1, fontSize: 12.5, borderBottom: '1px solid var(--line-soft)', verticalAlign: 'top' } as const;
 const STATE_COLOR: Record<QuoteState, string> = { not_quoted: '#9ca3af', quoted: '#16a34a', expired: '#d97706' };
@@ -99,6 +100,15 @@ const SupplierOrders: React.FC<{ die: string; config: string; orders: SupplierOr
   const [open, setOpen] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ id: string; ok: boolean; text: string } | null>(null);
+  const [imp, setImp] = useState<{ order: SupplierOrder; rec: QuoteImport } | null>(null);
+  /** his quotation file: read by the site agent into a proposal he checks in the dialog (nothing saved before his click) */
+  const importFile = (o: SupplierOrder, f: File) => {
+    setBusy(o.id); setMsg({ id: o.id, ok: true, text: t('quotes.import.reading') });
+    productionApi.importMyQuotation(die, config, o.id, f)
+      .then((rec) => { setMsg(null); setImp({ order: o, rec }); })
+      .catch((e) => setMsg({ id: o.id, ok: false, text: e instanceof Error ? e.message : String(e) }))
+      .finally(() => setBusy(null));
+  };
   const parts = new Map(data.parts.map((p) => [p.id, p]));
   const waiting = unpricedTotal(orders);
   const money = (p?: { unit_price: number; currency: string } | null) => (p ? `${p.unit_price} ${p.currency}` : '');
@@ -118,6 +128,7 @@ const SupplierOrders: React.FC<{ die: string; config: string; orders: SupplierOr
   };
   return (
     <Box sx={{ mb: 2 }} data-testid="supplier-orders">
+      {imp && <QuoteImportDialog die={die} config={config} order={imp.order} data={data} imp={imp.rec} onClose={() => setImp(null)} onDone={onDone} />}
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, mb: 1 }}>
         <Typography sx={{ fontSize: 14, fontWeight: 800, color: 'var(--text-0)' }}>{t('quotes.orders.title')}</Typography>
         <HelpTip title={t('quotes.orders.tip')} />
@@ -137,6 +148,12 @@ const SupplierOrders: React.FC<{ die: string; config: string; orders: SupplierOr
             {o.submitted_at && <Typography sx={{ fontSize: 12, color: 'var(--text-2)' }}>{t('quotes.orders.lastSubmit', { at: o.submitted_at.slice(0, 16).replace('T', ' ') })}</Typography>}
             {o.supplier_note && <Tooltip title={o.supplier_note}><Chip size="small" variant="outlined" label={t('quotes.orders.note')} sx={{ height: 18, fontSize: 10.5 }} /></Tooltip>}
             <Box sx={{ flex: 1 }} />
+            <Tooltip title={t('quotes.import.buttonTip')}>
+              <Button size="small" variant="outlined" component="label" disabled={busy !== null} sx={{ textTransform: 'none' }} data-testid={`supplier-order-import-${o.id}`}>
+                {t('quotes.import.button')}
+                <input hidden type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,.gif,.xlsx,.xlsm" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) importFile(o, f); }} />
+              </Button>
+            </Tooltip>
             <Tooltip title={t('quotes.orders.submitTip')}><span>
               <Button size="small" variant="contained" sx={{ textTransform: 'none' }} data-testid={`supplier-order-submit-${o.id}`}
                 disabled={busy !== null || !o.lines.some((ln) => ln.price_now) || (!!o.submitted_at && !(o.pending ?? 0))}

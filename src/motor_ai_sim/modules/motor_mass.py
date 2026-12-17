@@ -73,6 +73,9 @@ class MotorPart:
     em: bool = True                            # True = used by the electromagnetic simulation (the ACTIVE assignment)
     default_material_id: Optional[str] = None  # documented default of a non-active part
     user_set: bool = False                     # the die carries a choice for this part
+    # the material is KNOWN for this motor: the configuration assigns it or the die carries a choice for it - not a shipped or
+    # documented default, not an unidentified BOM row (owner 2026-12-17: the 3-D tree shows only known materials)
+    known: bool = True
 
 
 @dataclass
@@ -183,11 +186,12 @@ def app_motor_mass(die: str, config: str, *, dies_dir: Optional[os.PathLike] = N
             continue
         src = "the configuration" if akey in own else "the shipped default of config/motor_config.yaml"
         if mass > 0:
-            parts.append(MotorPart(name, mat, mass, role, True, "computed", f"material assigned by {src}", key=akey))
+            parts.append(MotorPart(name, mat, mass, role, True, "computed", f"material assigned by {src}", key=akey,
+                                   known=akey in own))
         elif modelled > 0:                                                 # 'reference' state: customer's part
             parts.append(MotorPart(name, mat, modelled, role, False, "computed",
                                    f"material assigned by {src}; part state 'reference' (not billed in the mass)",
-                                   key=akey))
+                                   key=akey, known=akey in own))
     out = MotorMass(die=die, config=config, total_kg=float(m["total"]), parts=parts,
                     area_source=str(m.get("area_source") or ""),
                     components={k: float(m[k]) for k in ("stator", "rotor", "mag", "cu", "shaft", "sleeve", "active", "total")
@@ -525,7 +529,7 @@ def _cad_stated_mass(die: str, config: str, mm: "MotorMass", cad: Dict[str, Any]
     words = CAD_STATED_BASIS.format(source=cad["source"], date=(", " + cad["date"]) if cad.get("date") else "")
     parts = list(mm.parts) + [MotorPart("Non-active parts (CAD mass - active parts)", "CAD_stated", rest, "other", True,
                                         "stated", "stated CAD whole-motor mass minus the app's active parts",
-                                        key="cad_non_active", em=False)]
+                                        key="cad_non_active", em=False, known=False)]
     rot = sum(p.mass_kg for p in mm.parts if p.counted and p.mass_kg and p.key in ROTATING_KEYS)
     return FullMass(die, config, total, mm.total_kg, rot, False, "cad_stated", parts, words, None, "")
 
@@ -609,7 +613,7 @@ def _full_mass_impl(die: str, config: str, *, dies_dir: Optional[os.PathLike] = 
                 note = f"; mass scaled from the CAD's density ({r0:.0f} kg/m3) to {sh.material_id} ({r1:.0f} kg/m3)"
             parts.append(MotorPart("Shaft", sh.material_id, kg, "structural", True, "computed",
                                    "CAD bill of materials (the real stepped shaft), material of the EM shaft assignment" + note,
-                                   key="shaft"))
+                                   key="shaft", known=sh.known))
         elif sh is not None:
             parts.append(sh)
         if coil_line is not None:
@@ -618,7 +622,7 @@ def _full_mass_impl(die: str, config: str, *, dies_dir: Optional[os.PathLike] = 
                 enamel_g = float(m.group(2))
                 parts.append(MotorPart("Wire enamel", str(em_mats.get("wire_insulation") or "polyimide"), enamel_g / 1000.0,
                                        "insulation", True, "computed", "CAD bill of materials (coil enamel)",
-                                       key="wire_insulation"))
+                                       key="wire_insulation", known=bool(em_mats.get("wire_insulation"))))
         for k, ln in keyed.items():
             d = defs[k]
             default = str(d["material"])
@@ -627,12 +631,12 @@ def _full_mass_impl(die: str, config: str, *, dies_dir: Optional[os.PathLike] = 
             parts.append(MotorPart(d["name"] if k != "holder" else ln.part.split(" (")[0], mat, kg, str(d["role"]), True,
                                    str(d.get("status", "computed")),
                                    "CAD bill of materials" + (f"; {d['note']}" if d.get("note") else "") + note,
-                                   key=k, em=False, default_material_id=default, user_set=k in choices))
+                                   key=k, em=False, default_material_id=default, user_set=k in choices, known=k in choices))
         for ln in others:
             parts.append(MotorPart(ln.name or f"BOM row {ln.item}", "Unspecified_BOM_part", ln.grams / 1000.0, "other", True,
                                    "assumed", "CAD bill of materials row no part rule recognises: counted as 'other' at the "
                                               "BOM's own mass; its material is not identified", key=f"other_{ln.item}",
-                                   em=False))
+                                   em=False, known=False))
         total = sum(p.mass_kg for p in parts if p.counted and p.mass_kg)
         rot = sum(p.mass_kg for p in parts if p.counted and p.mass_kg and p.key in ROTATING_KEYS)
         # CONSISTENCY GUARD: the non-active parts counted here must be most of what the BOM itself says the simulation
@@ -803,7 +807,7 @@ def bom_extra_parts(die: str, config: str, *, cad_dir: Optional[os.PathLike] = N
         kg, note = _scaled(ln.grams, ln.density, mat, default)
         out.append(MotorPart(d["name"] if k != "holder" else ln.part.split(" (")[0], mat, kg, str(d["role"]), True,
                              str(d.get("status", "computed")), "CAD bill of materials" + note, key=k, em=False,
-                             default_material_id=default, user_set=k in choices))
+                             default_material_id=default, user_set=k in choices, known=k in choices))
     return out
 
 
@@ -845,11 +849,13 @@ def full_part_list(die: str, config: str, *, dies_dir: Optional[os.PathLike] = N
         rows.append(MotorPart("Bearings", choices.get("bearings") or d["material"], None, d["role"], False,
                               d.get("status", "computed"),
                               "named by the configuration's bearings; no CAD bill of materials built yet, so no mass",
-                              key="bearings", em=False, default_material_id=d["material"], user_set="bearings" in choices))
+                              key="bearings", em=False, default_material_id=d["material"], user_set="bearings" in choices,
+                              known="bearings" in choices))
         source = "active_only+config"
     return {"die": die, "config": config, "source": source, "partial": fm.partial, "total_kg": fm.total_kg,
             "scope": fm.scope, "kit": fm.kit,
             "active_kg": fm.active_kg, "rotating_kg": fm.rotating_kg, "mass_basis": fm.basis,
             "parts": [dict(key=p.key, name=p.name, role=p.role, em=p.em, material_id=p.material_id,
                            default_material_id=p.default_material_id, user_set=p.user_set, mass_kg=p.mass_kg,
-                           counted=p.counted, status=p.status, basis=p.basis) for p in rows]}
+                           counted=p.counted, status=p.status, basis=p.basis,
+                           material_known=p.known and p.status != "assumed") for p in rows]}

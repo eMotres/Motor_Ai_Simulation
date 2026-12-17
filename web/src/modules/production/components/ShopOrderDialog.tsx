@@ -28,6 +28,7 @@ const ShopOrderEditor: React.FC<{ ctx: ProdCtx; parts: Part[]; order: ShopOrder 
     const [busy, setBusy] = useState(false);
     const [err, setErr] = useState<string | null>(null);
     const [skipped, setSkipped] = useState<Array<{ row: number; reason: string }>>([]);
+    const [noPrice, setNoPrice] = useState(0);
     const edit = ctx.canOrder;                           // writers only; a reader sees the order as it is
     const problems = draftProblems(d);
     const setLine = (i: number, patch: Partial<ShopLine>) => setD({ ...d, lines: d.lines.map((l, j) => (j === i ? { ...l, ...patch } : l)) });
@@ -37,7 +38,7 @@ const ShopOrderEditor: React.FC<{ ctx: ProdCtx; parts: Part[]; order: ShopOrder 
         const got = await productionApi.parseShopLines(ctx.die, ctx.config, paste);
         const keep = d.lines.filter((l) => l.code.trim() || l.description.trim());
         setD({ ...d, lines: [...keep, ...got.lines.map((l) => ({ ...emptyLine(), ...l }))] });
-        setSkipped(got.skipped); setPaste('');
+        setSkipped(got.skipped); setNoPrice(got.no_price ?? 0); setPaste('');
       } catch (e) { setErr(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
     };
     const save = async () => {
@@ -101,6 +102,7 @@ const ShopOrderEditor: React.FC<{ ctx: ProdCtx; parts: Part[]; order: ShopOrder 
               <Button size="small" variant="outlined" disabled={busy || !paste.trim()} sx={{ textTransform: 'none' }} onClick={() => { void importPaste(); }}>{t('shopOrders.import')}</Button>
             </Box>
           )}
+          {noPrice > 0 && <Typography sx={{ fontSize: 12, color: '#f87171' }} data-testid="shop-no-price">{t('shopOrders.noPrice', { count: noPrice })}</Typography>}
           {skipped.length > 0 && <Typography sx={{ fontSize: 12, color: '#f87171' }}>{t('shopOrders.skipped', { list: skipped.map((s) => `${s.row}: ${s.reason}`).join('; ') })}</Typography>}
           {money && (
             <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>

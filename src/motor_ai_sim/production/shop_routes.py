@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException, Request
 
-from motor_ai_sim.production import access, store
+from motor_ai_sim.production import access, models, store
 from motor_ai_sim.production import shop_orders as S
 
 router = APIRouter(prefix="/api/production", tags=["production-shop-orders"])
@@ -20,8 +20,9 @@ def _part_ids(die: str, config: str) -> set:
 
 
 def _audit(who: str, die: str, config: str, action: str, order: dict) -> None:
-    from motor_ai_sim.production import models
-    store.append_audit(die, config, models.audit_entry(who, action, "shop_order", order["id"],
+    """Into the shop orders' OWN audit (``shop_orders_audit.jsonl``), never the production's ``audit.jsonl``: that one is read by the
+    Changes tab, the digest e-mails and the owner report, which factory members and customers reach (review of #1215)."""
+    S.append_audit(die, config, models.audit_entry(who, action, "shop_order", order["id"],
                                                        {"number": order.get("number"), "shop": order.get("shop"),
                                                         "shop_order_number": order.get("shop_order_number"), "status": order.get("status"),
                                                         "lines": len(order.get("lines") or []), "currency": order.get("currency"),

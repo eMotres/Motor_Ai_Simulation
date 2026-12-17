@@ -349,7 +349,7 @@ export const productionApi = {
   createShopOrder: (die: string, config: string, body: unknown) => call<{ order: import('./shopOrders').ShopOrder }>('POST', `${base(die, config)}/shop-orders`, body),
   updateShopOrder: (die: string, config: string, id: string, body: unknown) => call<{ order: import('./shopOrders').ShopOrder }>('PATCH', `${base(die, config)}/shop-orders/${enc(id)}`, body),
   parseShopLines: (die: string, config: string, text: string) =>
-    call<{ lines: import('./shopOrders').ShopLine[]; skipped: Array<{ row: number; reason: string }> }>('POST', `${base(die, config)}/shop-orders/parse`, { text }),
+    call<{ lines: import('./shopOrders').ShopLine[]; skipped: Array<{ row: number; reason: string }>; no_price?: number }>('POST', `${base(die, config)}/shop-orders/parse`, { text }),
   allOrders: async () => (await call<{ orders: import('./ordersAll').AllOrderRow[] }>('GET', '/api/orders')).orders,
   orders: async (die: string, config: string) => (await call<{ orders: OrderSummary[] }>('GET', `${base(die, config)}/orders`)).orders,
   orderPlaced: (die: string, config: string, id: string, orderedOn?: string) =>

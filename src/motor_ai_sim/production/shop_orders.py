@@ -21,6 +21,8 @@ from motor_ai_sim.production import models, store
 from motor_ai_sim.production.order_numbers import SHOP_ORDERS_FILE, allocate
 
 FILE = SHOP_ORDERS_FILE
+#: the shop orders' own audit: never the production's audit.jsonl (Changes tab, digest, owner report)
+AUDIT_FILE = "shop_orders_audit.jsonl"
 STATES = ("ordered", "shipped", "partly_received", "received", "cancelled")
 CURRENCIES = ("EUR", "USD", "CNY", "GBP", "JPY", "CHF", "RUB")
 MAX_LINES = 500
@@ -121,6 +123,16 @@ def total(o: dict) -> float:
     return float(s.quantize(Decimal("0.01")))
 
 
+def append_audit(die: str, config: str, entry: dict) -> None:
+    import json
+    from motor_ai_sim import json_store
+    p = store.path_for(die, config) / AUDIT_FILE
+    p.parent.mkdir(parents=True, exist_ok=True)
+    with json_store.lock_for(p):
+        with open(p, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
+
+
 def list_for(die: str, config: str) -> List[dict]:
     return [o for o in (store.load_file(die, config, FILE) or {}).get("orders", []) if isinstance(o, dict)]
 
@@ -207,10 +219,10 @@ def parse_lines(text: str) -> Dict[str, Any]:
         body = rows[1:]
     else:
         cols, body = {"code": 0, "description": 1, "qty": 2, "unit_price": 3}, rows
-    lines, skipped = [], []
+    lines, skipped, no_price = [], [], 0
     for n, r in enumerate(body, start=2 if body is not rows else 1):
         cell = lambda k: (r[cols[k]].strip() if k in cols and cols[k] < len(r) else "")  # noqa: E731
-        price = re.sub(r"[^\d.,-]", "", cell("unit_price")).replace(",", ".")
+        price = price_text(cell("unit_price"))
         try:
             line = {"code": _text(cell("code"), 80), "mpn": _text(cell("mpn"), 80), "description": _text(cell("description"), 300),
                     "qty": _qty(re.sub(r"[^\d]", "", cell("qty")) or "x"), "unit_price": _money(price or 0, "The unit price")}
@@ -221,6 +233,24 @@ def parse_lines(text: str) -> Dict[str, Any]:
             skipped.append({"row": n, "reason": "no code and no description"})
             continue
         lines.append(line)
+        no_price += 0 if price else 1
         if len(lines) >= MAX_LINES:
             break
-    return {"lines": lines, "skipped": skipped}
+    # no_price: lines read without a price (no price column, or an empty cell): they would be saved at 0 - the page says so
+    return {"lines": lines, "skipped": skipped, "no_price": no_price}
+
+
+def price_text(raw: str) -> str:
+    """A price cell as a plain decimal: currency signs and spaces dropped; with both separators the LAST one is the decimal one
+    ("1,234.56" and "1.234,56" -> "1234.56"); one kind repeated is a thousands separator ("1,234,567"); a single one is the decimal one."""
+    s = re.sub(r"[^\d.,-]", "", str(raw or ""))
+    if not s:
+        return ""
+    if "," in s and "." in s:
+        dec = "," if s.rfind(",") > s.rfind(".") else "."
+        s = s.replace("." if dec == "," else ",", "").replace(dec, ".")
+    elif s.count(",") > 1 or s.count(".") > 1:
+        s = s.replace(",", "").replace(".", "")
+    else:
+        s = s.replace(",", ".")
+    return s

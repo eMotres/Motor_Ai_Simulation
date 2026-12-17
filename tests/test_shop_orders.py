@@ -31,8 +31,11 @@ def test_a_shop_order_takes_the_global_number_and_its_total_is_the_purchase_to_t
     stored = store.load_file(DIE, CONFIG, "shop_orders.json")["orders"][0]
     assert stored["shop_order_number"] == "DK-88412" and stored["lines"][1]["part_id"] == "pt_bolt"
     assert not [x for x in store.load_file(DIE, CONFIG, "orders.json").get("orders", []) if x.get("kind") == "shop"]   # never in orders.json
-    audit = [json.loads(x) for x in store.audit_path(DIE, CONFIG).read_text().splitlines()]
-    assert any(a.get("entity") == "shop_order" and a["snapshot"]["total"] == 21.33 for a in audit)
+    # its own audit, never the production's audit.jsonl (read by the Changes tab, the digest e-mails, the owner report)
+    own = [json.loads(x) for x in (store.path_for(DIE, CONFIG) / S.AUDIT_FILE).read_text().splitlines()]
+    assert any(a.get("entity") == "shop_order" and a["snapshot"]["total"] == 21.33 for a in own)
+    prod_audit = store.audit_path(DIE, CONFIG).read_text() if store.audit_path(DIE, CONFIG).is_file() else ""
+    assert "shop_order" not in prod_audit and "DK-88412" not in prod_audit and o["number"] not in prod_audit
 
 
 def test_only_the_orders_and_prices_writers_create_or_edit(env):
@@ -90,3 +93,25 @@ def test_paste_and_digikey_csv_import():
     got = S.parse_lines(paste)
     assert got["lines"] == [{"code": "M3-NUT", "mpn": "", "description": "Hex nut M3", "qty": 100, "unit_price": 0.02}]
     assert got["skipped"] and got["skipped"][0]["row"] == 2
+
+
+def test_no_digest_line_and_no_changes_entry_ever_names_a_shop_order(env):
+    c = env["client"]
+    o = c.post(SHOP, headers=env["admin"], json=BODY).json()["order"]
+    import time
+    from motor_ai_sim.digest import collect
+    from motor_ai_sim.production import access
+    items = collect.collect_production(access.load_production(DIE, CONFIG), 0.0, time.time() + 60)     # the e-mail digest of this production
+    text = json.dumps(items, default=lambda x: getattr(x, "__dict__", str(x)))
+    assert o["number"] not in text and "DK-88412" not in text and "DigiKey" not in text
+    for who in ("admin", "engineer", "oem_nda"):
+        for path in (f"{URL}/audit", f"{URL}/changes", f"{URL}/timeline"):
+            r = c.get(path, headers=env[who])
+            assert o["number"] not in r.text and "DK-88412" not in r.text, (who, path)
+
+
+def test_prices_with_thousands_separators_and_lines_without_a_price_are_flagged():
+    assert [S.price_text(x) for x in ("1,234.56", "1.234,56", "0,553", "$0.553", "1,234,567", "€ 12", "")] == \
+        ["1234.56", "1234.56", "0.553", "0.553", "1234567", "12", ""]
+    got = S.parse_lines("Description;Quantity;Unit Price\nNut;10;1.234,50\nWasher;5;\n")
+    assert [(ln["description"], ln["unit_price"]) for ln in got["lines"]] == [("Nut", 1234.5), ("Washer", 0.0)] and got["no_price"] == 1

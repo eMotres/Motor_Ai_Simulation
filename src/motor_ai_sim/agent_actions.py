@@ -47,8 +47,6 @@ TOOL_ACTIONS: Dict[str, str] = {
     # the order flow: fill the specification; SUBMIT it only with the person (or delegated)
     "get_spec_form": READ, "get_order_status": READ, "create_order": FILL, "update_spec": FILL,
     "submit_spec": SUBMIT_CONFIRM,
-    # the project thread (agents task B): read, post as the person (marked "agent of"), mark read; an order request needs the person
-    "get_messages": READ, "mark_read": FILL, "post_message": FILL, "create_order_request": SUBMIT_CONFIRM,
 }
 
 

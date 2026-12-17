@@ -683,7 +683,6 @@
     "housing": "外壳"
   },
   "projectMember": "项目成员",
-  "agentOfPerson": "{person} 的代理 {agent}",
   "storedResult": "已存储结果",
   "resultKind": {
     "thermal": "热分析",

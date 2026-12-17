@@ -10,8 +10,7 @@ decided_at, decided_by, result}``.
   state no longer matches is refused and nothing runs (the person reviews what is current and the agent prepares again).
 * An action not decided within ``agent_actions.PENDING_TTL_S`` (7 days) reads as ``expired`` and can no longer be confirmed.
 
-Kinds handled today: ``spec_submit`` (MCP ``submit_spec``) and ``order_request`` (MCP ``create_order_request``, agents task B).  A kind
-with no handler cannot be created (fail closed)."""
+Kinds handled today: ``spec_submit`` (MCP ``submit_spec``).  A kind with no handler cannot be created (fail closed)."""
 from __future__ import annotations
 
 import hashlib
@@ -28,7 +27,7 @@ FILE = "agent_pending.json"
 MAX_ROWS = 500
 #: open actions per project: beyond this an agent's new preparation is refused with a clear answer (a looping agent cannot flood it)
 MAX_OPEN = 50
-KINDS = ("spec_submit", "order_request")
+KINDS = ("spec_submit",)
 OPEN, CONFIRMED, REJECTED, EXPIRED, FAILED = "pending", "confirmed", "rejected", "expired", "failed"
 
 
@@ -50,11 +49,6 @@ def _iso(t: float) -> str:
 
 def _email(v: Any) -> str:
     return str(v or "").strip().lower()
-
-
-def payload_fingerprint(payload: dict) -> Dict[str, Any]:
-    """An order request is prepared against nothing but its own content: the hash of that content (die, config, quantity, note)."""
-    return {"payload_sha256": hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()}
 
 
 def spec_fingerprint(project_id: str) -> Dict[str, Any]:
@@ -157,9 +151,8 @@ def reject(project_id: str, action_id: str, person: str) -> dict:
     return out
 
 
-def confirm(project_id: str, action_id: str, user: dict, request: Any = None) -> dict:
-    """Run the prepared action AS the person, only if what it was prepared against is unchanged.  ``request``: the person's web request
-    (an order request checks the linked motor's results through it)."""
+def confirm(project_id: str, action_id: str, user: dict) -> dict:
+    """Run the prepared action AS the person, only if what it was prepared against is unchanged."""
     person = _email(user.get("email"))
     row = _open_row(project_id, action_id, person)
     if row["kind"] == "spec_submit":
@@ -171,17 +164,6 @@ def confirm(project_id: str, action_id: str, user: dict, request: Any = None) ->
         audit = {"via": "mcp", **(row.get("agent") or {}), "confirmed_by": person, "pending_id": action_id}
         submitted = routes.submit_spec_for(user, project_id, int(row["payload"]["revision"]), audit_details=audit)
         result = {"spec_version": submitted["version"]["version"]}
-    elif row["kind"] == "order_request":
-        if payload_fingerprint(row.get("payload") or {}) != row.get("fingerprint"):
-            raise PendingError("the prepared order request does not match what was stored; nothing was ordered", 409)
-        if request is None:
-            raise PendingError("an order request is confirmed on the project page", 422)
-        from motor_ai_sim.development import order_requests
-        out_req = order_requests.create_for(request, user, store.get_project(project_id) or {}, project_id, dict(row["payload"]))
-        store.append_audit(project_id, person, "confirm", "agent_pending", action_id,
-                           {"via": "mcp", **(row.get("agent") or {}), "confirmed_by": person, "kind": "order_request",
-                            "request_id": (out_req.get("order_request") or {}).get("id"), "created": out_req.get("created")})
-        result = {"request_id": (out_req.get("order_request") or {}).get("id"), "created": bool(out_req.get("created"))}
     else:                                                               # pragma: no cover - create() refuses unknown kinds
         raise PendingError("this kind of action cannot be confirmed", 422)
     out = _decide(project_id, action_id, person, CONFIRMED, result)

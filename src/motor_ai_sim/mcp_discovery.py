@@ -116,11 +116,7 @@ TOOL_SUMMARIES: Dict[str, str] = {
     "get_spec_form": "The motor specification form (fields, units, required flags, choices) generated from the live schema.",
     "create_order": "Order a motor: open a development project in your name and save the first specification answers.",
     "update_spec": "Merge answers into a project's specification draft; returns needs_input until it is complete.",
-    "submit_spec": "Submit the complete specification; it waits for your confirmation in AeroStator unless you allowed your agent to submit.",
-    "get_messages": "Read the messages of one of your projects, newest after a cursor.",
-    "post_message": "Write in one of your projects' messages, marked as written by your agent.",
-    "mark_read": "Mark the messages of one of your projects as read.",
-    "create_order_request": "Prepare an order request for a linked motor; you confirm it in AeroStator.",
+    "submit_spec": "Submit the complete specification; MOTRES engineers review it, simulate and contact you.",
     "get_order_status": "Your own development projects: stage, completeness, submitted version, motors, unread messages.",
 }
 

@@ -119,8 +119,10 @@ def acting_as(principal: Principal) -> Iterator[None]:
     user = _auth.agent_user_for(principal.email)
     if user is None:
         raise ToolError("account disabled")
+    from motor_ai_sim import agent_actions as _aa
     with ExitStack() as st:
         st.enter_context(_auth.use_agent_user(user))
+        st.enter_context(_aa.use_principal(principal))          # who the agent is: its name, credential and scopes (agent_actions)
         ident = _auth.caller_identity(None)
         if _ws.workspaces_root() is not None:
             who = str(ident.get("id") or "")

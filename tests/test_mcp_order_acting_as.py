@@ -87,6 +87,8 @@ def test_a_customers_agent_still_completes_the_whole_flow(env):
     pid = created["project_id"]
     rev = created["revision"]
     sub = _payload(_call(c, tok, "submit_spec", {"project_id": pid, "revision": rev}))
-    assert sub.get("status") == "submitted", sub
+    assert sub.get("status") == "awaiting_person", sub              # agents fill, people submit (agent_actions)
+    from motor_ai_sim.development import agent_pending
+    sub = {"spec_version": agent_pending.confirm(pid, sub["pending_id"], {"email": A, "role": "user", "uid": A})["result"]["spec_version"]}
     st = _payload(_call(c, tok, "get_order_status", {"project_id": pid}))
     assert st["project"]["project_id"] == pid and st["project"]["spec"]["submitted_version"] == sub["spec_version"]

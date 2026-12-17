@@ -5,7 +5,16 @@ from motor_ai_sim import auth
 from motor_ai_sim.development import store
 
 
+def _agent_call() -> bool:
+    """Inside an MCP agent call (``mcp_tools.acting_as``): an agent of an admin or an engineer gets no more in a project than a
+    customer's agent (coordinator 2026-12-17) - its global role does not count, its project membership does."""
+    from motor_ai_sim import agent_actions as _aa
+    return _aa.in_agent_call()
+
+
 def is_engineer(user: dict) -> bool:
+    if _agent_call():
+        return False
     return str(user.get("role") or "").lower() in {"admin", "engineer"}
 
 
@@ -154,8 +163,8 @@ def can_edit_spec(user: dict, project: dict) -> bool:
     """Owner rule 2026-10-26: the specification is changed ONLY by the project owner (project role "owner") and by
     global admins.  Project engineers, customers and global engineers who are not admins only view it: they test in
     Configure and give recommendations in the project thread."""
-    if str(user.get("role") or "").lower() == "admin":
-        return True
+    if str(user.get("role") or "").lower() == "admin" and not _agent_call():
+        return True                                         # a global admin in the web; never his agent (only the owner role counts for it)
     return membership(str(user.get("email") or ""), project) == "owner"
 
 

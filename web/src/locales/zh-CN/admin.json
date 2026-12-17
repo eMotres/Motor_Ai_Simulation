@@ -276,6 +276,9 @@
     }
   },
   "production": {
+    "rightsNamed": "订单与价格：指定 {count} 人",
+    "rightsEveryEngineer": "订单与价格：所有工程师",
+    "rightsSaved": "订单与价格已保存",
     "title": "生产权限",
     "tip": "按型号/配置：创建其生产项目并指定参与人员（负责人、工程师、OEM 生产方）。成员只能看到自己所属的生产项目。",
     "search": "搜索电机",

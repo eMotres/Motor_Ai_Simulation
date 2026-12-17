@@ -166,6 +166,7 @@
       "other": "File"
     }
   },
+  "orderQtyEdit": {"edit": "Change the order quantity", "save": "Save", "cancel": "Cancel", "bad": "A whole number from 0", "tip": "The number of motors in this order. The per-motor lines of the BOM follow it; lines marked per order keep their fixed quantity, and the tooling list does not change."},
   "bom": {
     "none": "No BOM rows.",
     "part": "Part",

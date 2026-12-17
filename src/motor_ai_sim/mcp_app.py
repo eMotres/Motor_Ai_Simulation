@@ -448,17 +448,23 @@ def _register_stage3(srv) -> None:
 
 
 def _order(fn, ctx, *args, client: bool = False):
-    """Call a ``development.spec_order`` body as the credential's owner; a caller
-    mistake (``OrderError``) becomes a tool error the agent can read."""
+    """Call a ``development.spec_order`` body as the credential's owner, INSIDE ``acting_as`` like every other tool body: the
+    agent guards (``auth._AGENT_USER``: development.access sees_prices / is_staff / can_manage_prices "an MCP agent: NEVER")
+    apply for the whole call, so an agent holding an admin's or a project owner's credential never acts with that account's
+    staff or price rights (2026-12-17; before, the body ran with the flag unset).  The answer passes the no-price guard like
+    ``_run``'s.  A caller mistake (``OrderError``, ``ToolError``) becomes a tool error the agent can read."""
     from mcp.server.mcpserver.exceptions import ToolError as _SdkToolError
     from motor_ai_sim.development import spec_order as _so
     p = _principal_from(ctx)
     try:
         user = _so.user_for(p.email)
-        if client:
-            return fn(user, *args, client=p.client_name or p.credential_id)
-        return fn(user, *args)
-    except _so.OrderError as e:
+        with _t.acting_as(p):
+            if client:
+                out = fn(user, *args, client=p.client_name or p.credential_id)
+            else:
+                out = fn(user, *args)
+        return _t.no_commercial(out)
+    except (_so.OrderError, _t.ToolError) as e:
         raise _SdkToolError(str(e)) from e
 
 

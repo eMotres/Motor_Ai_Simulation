@@ -304,6 +304,10 @@ def _match_part_for_drawing(drawing_name: str, parts: list[dict]) -> Optional[di
 def import_package(package_path: Path, die: str, config: str,
                    assets_dir: Optional[Path] = None,
                    order_quantity: Optional[int] = None) -> dict:
+    # an import makes a NEW production: it writes parts / BOM / process / documents / threads / revisions from the package and would erase
+    # an existing production's (2026-12-17, the admin create guard) - refused before any work, nothing written
+    if (store.path_for(die, config) / "production.json").is_file():
+        raise ValueError(f"production {die}/{config} already exists; an import never overwrites it")
     if not package_path.is_file():
         raise FileNotFoundError(f"Package file not found: {package_path}")
 

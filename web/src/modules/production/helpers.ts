@@ -1276,7 +1276,7 @@ export function linkifyRefs(text: string, known: ReadonlySet<string>): TextPiece
 }
 
 /** The part categories of the BOM in the order the server lists them (``categories.CATEGORIES``); a part with no stored category, or one that left the list, is `other`. */
-export const BOM_GROUP_ORDER = ['cnc', 'lamination', 'magnet', 'coil', 'copper_plate', 'fr4_insulation', 'fastener', 'other'] as const;
+export const BOM_GROUP_ORDER = ['cnc', 'lamination', 'magnet', 'coil', 'copper_plate', 'fr4_insulation', 'fastener', 'print3d', 'other'] as const;
 
 /** BOM rows grouped by the stored category of their part: groups in `BOM_GROUP_ORDER`, empty groups left out, the order inside a group as in the list.
  *  `index` is the row's place in the whole list, so the numbering on screen does not restart in each group. */

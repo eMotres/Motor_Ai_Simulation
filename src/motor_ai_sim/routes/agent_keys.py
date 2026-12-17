@@ -73,6 +73,13 @@ def admin_revoke_agent_key(email: str, kid: str, _admin: dict = Depends(require_
 
 
 def _owner(authorization: Optional[str]) -> str:
+    """The signed-in PERSON who manages his agent keys and app grants (this router and routes/oauth.py).  Never an agent key: a
+    `web_api` key resolves to its owner over HTTP, and without this it could mint, list or revoke keys (scopes included) and decide
+    an app's consent - agent credentials would manage agent credentials (2026-12-17)."""
+    from motor_ai_sim import auth as _auth
+    if _auth._is_agent_key_header(authorization):
+        raise HTTPException(403, detail="Agent keys and app grants are managed by the person, signed in to AeroStator - not by an "
+                                        "agent key.")
     who = caller_identity(authorization)
     ident = str(who.get("id") or "")
     if not ident or ident == ANON_OWNER:

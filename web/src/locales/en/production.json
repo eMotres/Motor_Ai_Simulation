@@ -150,6 +150,7 @@
       "pair": "The PDF and the STEP must agree on part, motor and revision (only the kind differs): {files}."
     },
     "deleteConfirm": "Delete this part?",
+    "deleteWithBom": "This part still has BOM lines. Delete it together with its BOM lines?",
     "writeLang": "Write in",
     "linkedDocs": "Linked documents",
     "noLinkedDocs": "No linked documents.",
@@ -179,6 +180,8 @@
     "note": "Note",
     "tip": "Order total follows the per-motor quantity and the production order quantity.",
     "unknownPart": "Unknown part",
+    "removeMissing": "Remove lines of deleted parts ({count})",
+    "removeMissingTip": "These BOM lines point at parts that were deleted. They are never offered for ordering; this removes them and their cost rows from both lists.",
     "unitPriceTooling": "Unit price",
     "unitPriceToolingTip": "Price of one piece; the line costs price x quantity.",
     "lineTotalTooling": "Line total (qty x price)",
@@ -192,6 +195,7 @@
       "copper_plate": "Copper plates",
       "fr4_insulation": "FR4 insulation",
       "fastener": "Bolts and fasteners",
+      "print3d": "3D printed parts",
       "other": "Everything else"
     },
     "perOrder": "per order",

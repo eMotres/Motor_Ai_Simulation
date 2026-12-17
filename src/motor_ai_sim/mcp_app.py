@@ -70,7 +70,7 @@ TOOL_SCOPES: Dict[str, str] = {
     # The project thread (agents task B, 2026-12-17): read with a cursor, post as the person (marked "agent of"), mark read; an order
     # request is prepared for the person to confirm
     "get_messages": "projects:read",
-    "mark_read": "projects:read",
+    "mark_read": "projects:write",          # it changes what the person sees as unread: a read-only grant must not hide new messages
     "post_message": "projects:write",
     "create_order_request": "projects:write",
 }
@@ -573,7 +573,10 @@ def _register_orders(srv) -> None:
         "Post a message in one of the user's projects, in the user's name; it "
         "is shown as written by this agent for the user. reply_to = a message "
         "id to answer it; field_ref = a specification field id it is about. "
-        "Plain text, 1 to 10000 characters."))
+        "Plain text, 1 to 10000 characters. An agent never answers another "
+        "agent: when the newest message (or the one you reply to) was written "
+        "by someone else's agent, show it to your person instead; a person has "
+        "to write first. At most 20 posts an hour and 100 a day per project."))
     def post_message(
         project_id: Annotated[str, Field(min_length=1, max_length=64, description="project_id")],
         text: Annotated[str, Field(min_length=1, max_length=10000, description="the message")],

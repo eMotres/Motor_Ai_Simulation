@@ -601,9 +601,40 @@ async def update_part(request: Request, die: str, config: str, part_id: str):
     raise HTTPException(status_code=404, detail="Part not found")
 
 
+def _part_references(die: str, config: str, part_id: str, parts: list) -> Dict[str, list]:
+    """Where a part is still used: its BOM lines (motor and tooling lists, with their position), the orders that hold it (any not cancelled),
+    and its child parts.  Deleting a part must never leave any of these pointing at nothing (owner 2026-12-17: 14 "Unknown part" BOM lines
+    and raw ids in Make order after parts were deleted)."""
+    from motor_ai_sim.production import order as _O
+    bom = []
+    for list_name, (bom_file, _costs) in LISTS.items():
+        for i, r in enumerate(store.load_file(die, config, bom_file).get("rows", []) or []):
+            if isinstance(r, dict) and str(r.get("part_id")) == part_id:
+                bom.append({"list": list_name or "motor", "position": i + 1})
+    orders = [{"number": o.get("number") or o.get("id"), "status": o.get("status")} for o in _O.list_orders(die, config)
+              if o.get("status") != "cancelled" and any(str(ln.get("part_id")) == part_id for ln in o.get("lines") or [] if isinstance(ln, dict))]
+    children = [str(p.get("id")) for p in parts if isinstance(p, dict) and str(p.get("parent_id") or "") == part_id]
+    return {"bom": bom, "orders": orders, "children": children}
+
+
 @router.delete("/{die}/{config}/parts/{part_id}")
-def delete_part(request: Request, die: str, config: str, part_id: str):
+def delete_part(request: Request, die: str, config: str, part_id: str, with_bom: bool = False):
+    """Delete a part, never leaving a reference to it behind.  Refused (409, with the list) while an order that is not cancelled holds it or
+    a part sits under it.  Its BOM lines (and their cost rows) go WITH it only when asked (``?with_bom=1``); otherwise they are listed and the
+    delete is refused, so nothing is removed from a BOM without the editor saying so."""
     user, _production = require_editor_with_full_view(request, die, config)
+    parts = store.load_file(die, config, "parts.json").get("parts", []) or []
+    if not any(isinstance(p, dict) and p.get("id") == part_id for p in parts):
+        raise HTTPException(status_code=404, detail="Part not found")
+    refs = _part_references(die, config, part_id, parts)
+    if refs["orders"] or refs["children"]:
+        raise HTTPException(status_code=409, detail={
+            "code": "part_in_use", "orders": refs["orders"], "children": refs["children"], "bom": refs["bom"],
+            "message": "This part is in an order or has parts under it; cancel the order or move its parts first."})
+    if refs["bom"] and not with_bom:
+        raise HTTPException(status_code=409, detail={
+            "code": "part_in_bom", "bom": refs["bom"],
+            "message": "This part has BOM lines; delete it together with its BOM lines, or remove them first."})
 
     def mut(d):
         before = list(d.get("parts", []))
@@ -612,9 +643,65 @@ def delete_part(request: Request, die: str, config: str, part_id: str):
             raise HTTPException(status_code=404, detail="Part not found")
 
     store.mutate_file(die, config, "parts.json", mut)
+    removed = _drop_bom_lines(die, config, {part_id}) if refs["bom"] else []
     _touch(die, config)
-    _audit(_email(user), die, config, "delete", "part", part_id, {})
-    return {}
+    _audit(_email(user), die, config, "delete", "part", part_id, {"bom_lines_removed": removed})
+    return {"bom_lines_removed": removed}
+
+
+def _drop_bom_lines(die: str, config: str, part_ids: set) -> list:
+    """Remove the BOM lines (both lists) and their cost rows of ``part_ids``; returns ``[{list, part_id}]``."""
+    removed: list = []
+    for list_name, (bom_file, costs_file) in LISTS.items():
+        def mut_bom(d, _ln=list_name):
+            rows = d.get("rows", []) or []
+            keep = [r for r in rows if not (isinstance(r, dict) and str(r.get("part_id")) in part_ids)]
+            removed.extend({"list": _ln or "motor", "part_id": str(r.get("part_id"))} for r in rows
+                           if isinstance(r, dict) and str(r.get("part_id")) in part_ids)
+            d["rows"] = keep
+
+        def mut_costs(d):
+            d["rows"] = [r for r in (d.get("rows", []) or []) if not (isinstance(r, dict) and str(r.get("part_id")) in part_ids)]
+        if any(isinstance(r, dict) and str(r.get("part_id")) in part_ids for r in store.load_file(die, config, bom_file).get("rows", []) or []):
+            store.mutate_file(die, config, bom_file, mut_bom)
+            store.mutate_file(die, config, costs_file, mut_costs)
+    return removed
+
+
+@router.post("/{die}/{config}/bom/remove-missing")
+def remove_missing_bom_lines(request: Request, die: str, config: str):
+    """Repair: lines left behind by deletes made before the part delete refused them.  Removed: the BOM lines (motor and tooling lists) and
+    the cost rows (both cost files, independently of the BOM - where the BOM was already cleaned by hand the cost rows were still there)
+    whose ``part_id`` is NON-EMPTY and names no existing part.  A row without a ``part_id`` is left alone (no current writer makes one:
+    ``models.normalize_bom_rows`` drops it on every BOM save, the Excel and package imports always set it; an older row is not guessed at).
+    Lines of existing parts are untouched.  Answers ``{removed, bom_lines_removed, cost_rows_removed}``."""
+    user, _production = require_editor_with_full_view(request, die, config)
+    known = {str(p.get("id")) for p in store.load_file(die, config, "parts.json").get("parts", []) or [] if isinstance(p, dict)}
+
+    def _gone(r) -> bool:
+        pid = r.get("part_id") if isinstance(r, dict) else None
+        return isinstance(pid, (str, int)) and str(pid).strip() != "" and str(pid) not in known
+
+    removed: list = []
+    cost_rows = 0
+    for list_name, (bom_file, costs_file) in LISTS.items():
+        if any(_gone(r) for r in store.load_file(die, config, bom_file).get("rows", []) or []):
+            def mut_bom(d, _ln=list_name):
+                rows = d.get("rows", []) or []
+                removed.extend({"list": _ln or "motor", "part_id": str(r.get("part_id"))} for r in rows if _gone(r))
+                d["rows"] = [r for r in rows if not _gone(r)]
+            store.mutate_file(die, config, bom_file, mut_bom)
+        n = sum(1 for r in store.load_file(die, config, costs_file).get("rows", []) or [] if _gone(r))
+        if n:
+            def mut_costs(d):
+                d["rows"] = [r for r in (d.get("rows", []) or []) if not _gone(r)]
+            store.mutate_file(die, config, costs_file, mut_costs)
+            cost_rows += n
+    if removed or cost_rows:
+        _touch(die, config)
+        _audit(_email(user), die, config, "delete", "bom_lines_of_missing_parts", "bom",
+               {"removed": removed, "cost_rows_removed": cost_rows})
+    return {"removed": removed, "bom_lines_removed": len(removed), "cost_rows_removed": cost_rows}
 
 
 @router.get("/{die}/{config}/assembly")

@@ -22,7 +22,7 @@ import ViewInArIcon from '@mui/icons-material/ViewInAr';
 import { useTranslation } from 'react-i18next';
 import BilingualText, { BilingualInput, useContentLang } from './BilingualText';
 import PartName from './PartName';
-import { downloadFile, fileObjectUrl, openFileInNewWindow, productionApi } from '../api';
+import { downloadFile, fileObjectUrl, openFileInNewWindow, ProductionApiError, productionApi } from '../api';
 import { DocPreview } from './FilePreview';
 import PartStepView from './PartStepView';
 import { CategoryField } from './BomCategories';
@@ -309,7 +309,14 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
   const remove = async () => {
     if (!window.confirm(t('parts.deleteConfirm'))) return;
     try {
-      await productionApi.deletePart(ctx.die, ctx.config, part.id);
+      try {
+        await productionApi.deletePart(ctx.die, ctx.config, part.id);
+      } catch (e) {
+        // its BOM lines go with it only when the editor says so (never a line left pointing at a deleted part)
+        if (!(e instanceof ProductionApiError && e.code === 'part_in_bom')) throw e;
+        if (!window.confirm(t('parts.deleteWithBom'))) return;
+        await productionApi.deletePart(ctx.die, ctx.config, part.id, true);
+      }
       onChanged();
       onClose?.();
     } catch (e) {

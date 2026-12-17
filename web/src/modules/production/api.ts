@@ -235,6 +235,8 @@ export const productionApi = {
   bom: async (die: string, config: string, list?: 'tooling') => unwrapList<BomRow>(await call('GET', `${base(die, config)}/bom${lq(list)}`), 'rows'),
   /** Repair: remove the BOM lines (both lists) whose part no longer exists, with their cost rows (editors). */
   removeMissingBomLines: (die: string, config: string) => call<{ removed: Array<{ list: string; part_id: string }> }>('POST', `${base(die, config)}/bom/remove-missing`, {}),
+  /** Editors: the production's order quantity; the motor list's per-motor order totals follow, per-order rows and the tooling list do not. */
+  setOrderQuantity: (die: string, config: string, orderQuantity: number) => call<{ order_quantity: number; previous: number | null }>('PATCH', `${base(die, config)}/order-quantity`, { order_quantity: orderQuantity }),
   saveBom: (die: string, config: string, rows: BomRow[], list?: 'tooling') => call<{ rescaled?: RescaledLine[] }>('PUT', `${base(die, config)}/bom${lq(list)}`, { rows }),
   /** Without planId: the preview, nothing is written.  With the plan_id of that preview: apply it. */
   importBom: (die: string, config: string, file: File, list?: 'tooling', planId?: string) => {

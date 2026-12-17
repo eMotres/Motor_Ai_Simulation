@@ -10,6 +10,7 @@ import { useAuth } from '../../../contexts/AuthContext';
 import AssemblyProcess from './AssemblyProcess';
 import BilingualText, { useContentLang } from './BilingualText';
 import BomTable from './BomTable';
+import OrderQuantityEdit from './OrderQuantityEdit';
 import ChangesPanel from './ChangesPanel';
 import DiscussionPanel from './DiscussionPanel';
 import CertificationPanel from './CertificationPanel';
@@ -264,7 +265,7 @@ const ProductionPage: React.FC<{ die: string; config: string; onBack: () => void
           {tab === 'bom' && (
             <>
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mb: 1 }}>
-                <Typography sx={{ fontSize: 12, color: 'var(--text-3)' }}>{t('col.orderQty')}: {prod.order_quantity}</Typography>
+                <OrderQuantityEdit die={die} config={config} value={prod.order_quantity} canEdit={ctx.canEdit} onSaved={reload} />
                 <HelpTip title={t('bom.tip')} />
               </Box>
               <BomTable

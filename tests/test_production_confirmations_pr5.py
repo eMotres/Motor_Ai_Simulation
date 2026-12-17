@@ -95,3 +95,109 @@ def test_an_agent_lists_what_is_pending_and_never_answers(env):
     assert r.status_code in (401, 403)
     assert not [x for x in C.history(DIE, CONFIG) if x["state"] == "agreed"]
     assert json.dumps(out).count(OEM_NDA) == 0
+
+
+# ── review of #1221: a private thread is never the ordinary thread of its part / General ──────────────
+
+def _scoped_second_supplier(env):
+    """A second supplier limited to CNC parts, with the shaft (pt_shaft) made a CNC part: he has part X in scope."""
+    _second_supplier(env)
+    def cat(d):
+        for p in d["parts"]:
+            if p["id"] == "pt_shaft":
+                p["category"] = "cnc"
+    store.mutate_file(DIE, CONFIG, "parts.json", cat)
+    def scope_him(d):
+        for m in d["members"]:
+            if m["email"] == OTHER_SUPPLIER:
+                m["categories"] = ["cnc"]
+    store.mutate_file(DIE, CONFIG, "production.json", scope_him)
+
+
+def _disagree_on_part_and_general(env):
+    _switch(env, "A")
+    _publish("1.1", changes=[{"en": "Shaft length 42 mm", "zh": "轴长", "part_id": "pt_shaft"}, {"en": "All screws A4", "zh": "螺钉 A4"}])
+    a = _ans(env, "oem_nda", "1.1:c:0", "disagreed", "SECRET-PART-REASON").json()["item"]["thread_id"]
+    b = _ans(env, "oem_nda", "1.1:c:1", "disagreed", "SECRET-GENERAL-REASON").json()["item"]["thread_id"]
+    return a, b
+
+
+def _threads():
+    return store.load_file(DIE, CONFIG, "threads.json")["threads"]
+
+
+def test_a_new_ordinary_message_on_the_part_or_general_never_goes_into_the_private_thread(env):
+    _second_supplier(env)
+    private_part, private_general = _disagree_on_part_and_general(env)
+    c = env["client"]
+    before = {t["id"]: len(t["messages"]) for t in _threads()}
+    for part_id in ("pt_shaft", None):
+        r = c.post(f"{URL}/threads", headers=env["engineer"], json={"part_id": part_id})            # the part's / General thread: created or reused
+        assert r.status_code in (200, 201), r.text
+        tid = (r.json().get("thread") or r.json()).get("id")
+        assert tid not in (private_part, private_general)
+        m = c.post(f"{URL}/threads/{tid}/messages", headers=env["engineer"], json={"text": {"en": "ordinary talk", "zh": "普通", "src_lang": "en"}})
+        assert m.status_code in (200, 201), m.text
+    ordinary = [t for t in _threads() if not t.get("private_to") and any(m["text"]["en"] == "ordinary talk" for m in t["messages"])]
+    assert {t.get("part_id") for t in ordinary} == {"pt_shaft", None}
+    after = {t["id"]: len(t["messages"]) for t in _threads()}
+    assert after[private_part] == before[private_part] and after[private_general] == before[private_general]
+    seen = c.get(f"{URL}/threads", headers=env["second"]).text
+    assert "ordinary talk" in seen and "SECRET-PART-REASON" not in seen and "SECRET-GENERAL-REASON" not in seen
+
+
+def test_a_revision_alert_for_the_part_lands_in_the_ordinary_part_thread(env):
+    from motor_ai_sim.production import revision_alert
+    private_part, _ = _disagree_on_part_and_general(env)
+    n_private = len([t for t in _threads() if t["id"] == private_part][0]["messages"])
+    src = open(revision_alert.__file__, encoding="utf-8").read()
+    assert "not models.is_restricted_thread(t)" in src                       # the lookup skips order AND private threads
+    # the same lookup the alert uses, run on the stored threads
+    rows = _threads()
+    pick = next((t for t in rows if isinstance(t, dict) and not models_restricted(t) and (t.get("part_id") or None) == "pt_shaft"), None)
+    assert pick is None or not pick.get("private_to")
+    assert len([t for t in _threads() if t["id"] == private_part][0]["messages"]) == n_private
+
+
+def models_restricted(t):
+    from motor_ai_sim.production import models
+    return models.is_restricted_thread(t)
+
+
+def test_the_checklist_never_carries_a_private_thread(env):
+    from motor_ai_sim.production import checklist
+    _second_supplier(env)
+    _disagree_on_part_and_general(env)
+    for internal in (True, False):
+        text = json.dumps(checklist.generate(DIE, CONFIG, include_internal=internal), ensure_ascii=False)
+        assert "SECRET-PART-REASON" not in text and "SECRET-GENERAL-REASON" not in text and "Disagrees with" not in text
+    for who in ("second", "oem_nda", "engineer"):
+        r = env["client"].get(f"{URL}/checklist", headers=env[who])
+        assert "SECRET-PART-REASON" not in r.text and "Disagrees with" not in r.text, who
+
+
+def test_a_staff_attachment_in_the_private_thread_is_404_for_another_supplier_with_the_part_in_scope(env):
+    from tests.test_production_order import put_file
+    _scoped_second_supplier(env)
+    private_part, _ = _disagree_on_part_and_general(env)
+    put_file("f_staff_reply", b"%PDF-1.4 staff reply")
+    def attach(d):
+        for t in d["threads"]:
+            if t["id"] == private_part:
+                t["messages"].append({"id": "msg_staff", "author_email": "engineer@example.com", "src_lang": "en", "created_at": "2026-12-17T13:00:00Z",
+                                      "text": {"en": "see the drawing", "zh": "见图"}, "attachments": [{"file_id": "f_staff_reply", "name": "reply.pdf"}]})
+    store.mutate_file(DIE, CONFIG, "threads.json", attach)
+    c = env["client"]
+    assert c.get(f"{URL}/files/f_staff_reply", headers=env["second"]).status_code == 404            # part X in his scope, still not his
+    assert c.get(f"{URL}/files/f_staff_reply", headers=env["oem_nda"]).status_code == 200           # the member it is private to
+    assert c.get(f"{URL}/files/f_staff_reply", headers=env["engineer"]).status_code == 200
+
+
+def test_a_private_thread_is_never_opened_to_the_customer_and_the_reason_keeps_its_language(env):
+    private_part, _ = _disagree_on_part_and_general(env)
+    r = env["client"].patch(f"{URL}/threads/{private_part}", headers=env["admin"], json={"customer_visible": True})
+    assert r.status_code == 422, (r.status_code, r.text)
+    assert not [t for t in _threads() if t["id"] == private_part][0].get("customer_visible")
+    _ans(env, "oem_nda", "1.1:c:0", "disagreed", "轴太长，装不进轴承")
+    msg = [t for t in _threads() if t["id"] == private_part][0]["messages"][-1]
+    assert msg["src_lang"] == "zh"

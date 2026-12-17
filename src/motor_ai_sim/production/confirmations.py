@@ -401,14 +401,16 @@ def disagreement_thread(die: str, config: str, email: str, item: dict, reason: s
     message internal and reads its text from the thread."""
     email = str(email or "").strip().lower()
     label = item.get("name") if item.get("kind") == "file" else (item.get("text") or {}).get("en")
+    # the reason is the member's own words: its language decides src_lang, so the translation runs the right way
+    src = "zh" if any("\u4e00" <= ch <= "\u9fff" for ch in str(reason or "")) else "en"
     text = {"en": f"Disagrees with {item.get('rev')} - {label or item['id']}: {reason}",
-            "zh": f"不同意 {item.get('rev')} - {label or item['id']}：{reason}", "src_lang": "en"}
+            "zh": f"不同意 {item.get('rev')} - {label or item['id']}：{reason}", "src_lang": src}
     got: Dict[str, str] = {}
 
     def put(d):
         threads = d.setdefault("threads", [])
         t = next((x for x in threads if isinstance(x, dict) and x.get("private_to") == email and x.get("confirmation_item") == item["id"]), None)
-        msg = models.normalize_message({"author_email": email, "text": text})
+        msg = models.normalize_message({"author_email": email, "text": text, "src_lang": src})
         if t is None:
             t = models.normalize_thread({"part_id": item.get("part_id") or None, "private_to": email, "confirmation_item": item["id"],
                                          "messages": []})

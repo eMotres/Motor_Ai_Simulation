@@ -135,7 +135,7 @@ def _post_discussion(die: str, config: str, author: str, alert: dict, revision: 
 
     def mut(d):
         rows = d.setdefault("threads", [])
-        thread = next((t for t in rows if isinstance(t, dict) and not t.get("order_id") and (t.get("part_id") or None) == (part_id or None)), None)
+        thread = next((t for t in rows if isinstance(t, dict) and not models.is_restricted_thread(t) and (t.get("part_id") or None) == (part_id or None)), None)
         if thread is None:
             thread = models.normalize_thread({"part_id": part_id})
             rows.append(thread)

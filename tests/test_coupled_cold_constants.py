@@ -311,7 +311,7 @@ def test_km_per_mass_at_20c_is_over_the_full_mass_when_the_report_has_one():
     for em in ({"mass_full_kg": 0.5, "mass_partial": True}, {}, None):
         part = {r[0]: r for r in cold_constant_rows(rec, em)}
         assert "Km per active mass [N·m/(√W·kg)]" in part and "Km per mass [N·m/(√W·kg)]" not in part, em
-        assert "active parts only" in part["Km per active mass [N·m/(√W·kg)]"][2]
+        assert "active (electromagnetic) parts only" in part["Km per active mass [N·m/(√W·kg)]"][2]   # wording of #445
         assert "0.74" in part["Km per active mass [N·m/(√W·kg)]"][1]             # the stored active-mass figure
 
 
@@ -322,8 +322,10 @@ def test_a_duty_with_no_cold_pass_says_so_and_invents_nothing():
     rows = cold_constant_rows({"coil_temp_c": 183.6})
     assert len(rows) == 2
     assert rows[1][0] == "KV, Kt, Km, Km per mass"
-    assert "re-run the coupled loop" in rows[1][2]
-    assert "/api/coupled/constants_20c" in rows[1][2]
+    # #445 (customer report correct, consistent and short): the row says only that it was not computed - no instruction, no
+    # internal route in a document a customer reads
+    from motor_ai_sim.report import COLD_CONSTANTS_UNSOLVED
+    assert rows[1][2] == COLD_CONSTANTS_UNSOLVED == "not computed"
     # No number anywhere in that row.
     assert not any(ch.isdigit() for ch in str(rows[1][1]))
     assert cold_constants_of({"coil_temp_c": 183.6}) is None

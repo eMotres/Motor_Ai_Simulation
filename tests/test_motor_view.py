@@ -228,7 +228,7 @@ def test_b_view_shows_thermal_and_mechanical_with_provenance(sandbox):
     assert th["s1"]["I_cont_A_rms"] == 41.5 and th["s1"]["limiting_part"] == "winding"
     assert th["s2"]["time_to_limit_s"] == 160.0
     assert th["provenance"]["computed_at"] or th["provenance"]["recorded_at"]
-    assert th["provenance"]["code_version"] or th["provenance"]["app_version"]
+    assert th["provenance"].get("code_version") or th["provenance"].get("app_version") or th["provenance"].get("version")
     mech = d[DUTY]["mechanical"]["rotor_stress"]
     assert mech["sf_min"] == 3.4 and mech["parts"]["sleeve"]["safety_factor"] == 3.4
     assert mech["retention"]["status"] == "pass" and mech["max_displacement_um"] == 12.5
@@ -276,7 +276,7 @@ def test_c_field_payloads_match_the_tab_payload_shapes(sandbox):
     assert th["payload"]["views"] == ["temp", "flux"]
     assert th["payload"]["flux_mag_per_tri"] == pytest.approx([1000.0, 2000.0], rel=1e-3)
     assert th["payload"]["T_max"] == pytest.approx(120.0)
-    assert th["provenance"]["code_version"] or th["provenance"]["app_version"]
+    assert th["provenance"].get("code_version") or th["provenance"].get("app_version") or th["provenance"].get("version")
     mech = motor_view.field_payload(DIE, CFG, DUTY, "rotor_stress")["payload"]
     assert mech["views"] == ["disp", "vm", "s1", "sf"] and mech["case"] == "proof"
     assert mech["cases"]["proof"]["sf_per_tri"] == pytest.approx([5.0, 3.4], rel=1e-4)

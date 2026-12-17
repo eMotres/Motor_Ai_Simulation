@@ -6,12 +6,28 @@ from __future__ import annotations
 from motor_ai_sim import motor_designation
 from motor_ai_sim.production import routes as R
 
+import pytest
+
 from tests.test_production_access import CONFIG, DIE, OEM_NDA, prod_env  # noqa: F401 - the fixture
+
+
+@pytest.fixture(autouse=True)
+def catalog_files(tmp_path, monkeypatch):
+    """Every die / configuration of these tests exists as a file (the helper reads only what the catalog has, cached by file and mtime)."""
+    from motor_ai_sim.routes import family
+    for name in ("die.yaml", "C.yaml"):
+        (tmp_path / name).write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(family, "_die_file", lambda d: tmp_path / "die.yaml")
+    monkeypatch.setattr(family, "_cfg_file", lambda d, c: tmp_path / "C.yaml")
+    R._DESIGNATION_CACHE.clear()
+    yield
+    R._DESIGNATION_CACHE.clear()
 
 
 def test_list_designation_is_the_displayed_name(monkeypatch):
     monkeypatch.setattr(motor_designation, "for_motor", lambda die, cfg: {"designation": f"{die} 12R4SY", "built": None})
     assert R._list_designation({"die": "CIANO28 80_12", "config": "L12-F475"}) == "CIANO28 80_12 12R4SY"
+    R._DESIGNATION_CACHE.clear()
     monkeypatch.setattr(motor_designation, "for_motor",
                         lambda die, cfg: {"designation": "CIANO28 80_12 12F4SY", "built": {"designation": "CIANO28 80_12 12R4SY"}})
     assert R._list_designation({"die": "x", "config": "y"}) == "CIANO28 80_12 12R4SY"     # the built name, as the motor page shows

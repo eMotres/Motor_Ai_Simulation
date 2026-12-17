@@ -7902,8 +7902,15 @@ def patch_config_built_conductor(die: str, cfg: str, req: BuiltConductorPatch, _
     else:
         c[_bc.KEY] = {**new, "set_by": who, "set_at": row["at"], "history": history}
     _save_yaml(cfile, c)
-    log.info("family: built conductor of '%s/%s' by %s: %s -> %s", die, cfg, who, old_v, new)
-    return {"ok": True, "changed": True, _bc.KEY: new, "history": history}
+    # where it landed (coordinator 2026-12-17: a marker written into one account's workspace copy showed to that account only; the
+    # production pages and the factory read the shared catalog, workspace.shared_first) - said in the answer, never silently
+    layer = _die_layer(die)
+    log.info("family: built conductor of '%s/%s' by %s: %s -> %s (layer %s)", die, cfg, who, old_v, new, layer)
+    out = {"ok": True, "changed": True, _bc.KEY: new, "history": history, "layer": layer, "factory_visible": layer == _WS.LAYER_SHARED}
+    if layer != _WS.LAYER_SHARED:
+        out["warning"] = ("Saved in your own %s copy of this motor, not in the shared catalog: the production pages, the factory and other "
+                          "accounts do not see it until the shared catalog has it." % layer)
+    return out
 
 
 class MotorKeysPatch(BaseModel):

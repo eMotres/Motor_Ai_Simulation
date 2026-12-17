@@ -13,11 +13,13 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
 
 from motor_ai_sim import auth
+from motor_ai_sim.workspace import shared_first
 from motor_ai_sim.production import access, internal_text, models, motor_spec, motor_spec_xlsx, spec_config, store
 
 router = APIRouter(prefix="/api/production", tags=["production"])
 
 
+@shared_first()                     # every member reads the catalog as saved (workspace.shared_first)
 def _table(die: str, config: str, production: dict) -> Dict[str, Any]:
     """The table of the production's SPECIFICATION configuration (``spec_config.spec_motor``; the URL's own by default).  ``config`` is the
     as-built configuration of the URL; when the shown one differs the table carries ``spec`` (and the Excel file a line) naming both."""
@@ -64,6 +66,7 @@ def _table(die: str, config: str, production: dict) -> Dict[str, Any]:
     return table
 
 
+@shared_first()                     # every member reads the catalog as saved (workspace.shared_first)
 def _catalog_motor(die: str, config: str):
     """``(cfg_path, cfg_doc)`` of the production's own catalog motor.  The production link is the permission for this ONE motor: the catalog grants are not
     asked here (the caller already passed the production gate), and only the die / configuration of the URL is read."""
@@ -89,7 +92,8 @@ def get_motor_view(request: Request, die: str, config: str, response: Response):
     response.headers["Cache-Control"] = "no-store"
     sdie, scfg = spec_config.spec_motor(production, die, config)
     path, doc = _catalog_motor(sdie, scfg)
-    view = motors.motor_view_for(sdie, scfg, path, doc, request.headers.get("authorization"))
+    with shared_first():
+        view = motors.motor_view_for(sdie, scfg, path, doc, request.headers.get("authorization"))
     spec = spec_config.spec_block(sdie, config, scfg)
     if spec is not None and isinstance(view, dict):
         view["spec"] = spec
@@ -105,10 +109,12 @@ def get_motor_view_field(request: Request, die: str, config: str, duty: str, kin
     _path, doc = _catalog_motor(sdie, scfg)
     if duty not in {str(d.get("name")) for d in doc.get("duties", []) if isinstance(d, dict)}:
         raise HTTPException(status_code=404, detail="Duty not found")
-    payload = motor_view.field_payload(sdie, scfg, duty, kind)
-    if payload is None:
-        raise HTTPException(status_code=404, detail="Not computed")
-    return internal_text.for_factory(_user, production, motor_view.with_build_verdict(payload, sdie, doc, duty))
+    with shared_first():
+        payload = motor_view.field_payload(sdie, scfg, duty, kind)
+        if payload is None:
+            raise HTTPException(status_code=404, detail="Not computed")
+        verdict = motor_view.with_build_verdict(payload, sdie, doc, duty)
+    return internal_text.for_factory(_user, production, verdict)
 
 
 @router.get("/{die}/{config}/motor_spec")
@@ -130,6 +136,7 @@ def get_motor_spec_xlsx(request: Request, die: str, config: str):
 
 # ── the motor test sheet (owner 2026-12-15: the specification of every motor carries what the factory tests) ─────────────
 
+@shared_first()                     # every member reads the catalog as saved (workspace.shared_first)
 def _test_sheet(die: str, config: str, production: dict) -> Dict[str, Any]:
     """The test sheet of the production's SPECIFICATION configuration, built at request time like the table (nothing stored).
     404 for a production that is not a motor (a controller, an assembly, the thrust stand)."""

@@ -192,9 +192,15 @@ def order_thread_visible(user: Optional[dict], production: Optional[dict], t: An
     """An order thread (owner 2026-12-16: the message of a placed order) is read by who reads the orders (editors, admins, the holder of the
     orders right) and by the members of the order's supplier company; never by another factory member or a project viewer.  Every other
     thread: True (this rule changes nothing else)."""
-    if not isinstance(t, dict) or not t.get("order_id"):
+    if not isinstance(t, dict) or not (t.get("order_id") or t.get("private_to")):
         return True
     from motor_ai_sim.production import access
+    if t.get("private_to"):
+        # a thread with ONE member (a disagreement, production.confirmations): that member, the production's owner / engineers and admins;
+        # never another factory member, never a project viewer
+        email = str((user or {}).get("email") or "").strip().lower()
+        return bool(user) and (email == str(t["private_to"]).lower() or access.is_admin(user)
+                               or access.can_edit(email, production or {}, False))
     if user and access.can_read_orders(user, production or {}):
         return True
     company = member_company(str((user or {}).get("email") or ""), production)
@@ -220,7 +226,7 @@ def hidden_order_files(die: str, config: str, user: Optional[dict], production: 
     if hit is None:
         out = set()
         for t in (store.load_file(die, config, "threads.json") or {}).get("threads") or []:
-            if isinstance(t, dict) and t.get("order_id") and not order_thread_visible(user, production, t):
+            if isinstance(t, dict) and (t.get("order_id") or t.get("private_to")) and not order_thread_visible(user, production, t):
                 for m in t.get("messages") or []:
                     for a in (m.get("attachments") or []) if isinstance(m, dict) else []:
                         if isinstance(a, dict) and a.get("file_id"):

@@ -970,6 +970,9 @@ def normalize_thread(raw: dict, thread_id: Optional[str] = None) -> dict:
         # the thread of one placed order (owner 2026-12-16): between us and that order's supplier company only (scope.order_thread_visible)
         **({"order_id": str(raw["order_id"]), "order_number": str(raw.get("order_number") or ""), "supplier_company": str(raw.get("supplier_company") or "")}
            if raw.get("order_id") else {}),
+        # a thread between us and ONE member (2026-12-17: a disagreement with a published change): scope.order_thread_visible
+        **({"private_to": str(raw["private_to"]).strip().lower(), "confirmation_item": str(raw.get("confirmation_item") or "")}
+           if raw.get("private_to") else {}),
     }
 
 

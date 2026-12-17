@@ -104,7 +104,8 @@ def test_metadata_documents(oenv):
         assert set(m["scopes_supported"]) == {"catalog:read", "machines:read",
                                               "designs:write", "simulate",
                                               "projects:read", "projects:write",
-                                              "projects:submit"}      # declared; granted only by the person, while delegation is on
+                                              "projects:submit",      # declared; granted only by the person, while delegation is on
+                                              "productions:read"}     # 2026-12-17: list what to confirm (read only)
     a = c.get("/.well-known/oauth-authorization-server").json()
     assert a["issuer"] == "https://aerostator.com"
     assert a["code_challenge_methods_supported"] == ["S256"]

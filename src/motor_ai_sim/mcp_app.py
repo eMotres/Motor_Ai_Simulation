@@ -67,6 +67,7 @@ TOOL_SCOPES: Dict[str, str] = {
     "create_order": "projects:write",
     "update_spec": "projects:write",
     "submit_spec": "projects:write",
+    "get_confirmations": "productions:read",
 }
 
 #: Stage-3 tools that change something (a draft, a queued job) — every other
@@ -555,6 +556,22 @@ def _register_orders(srv) -> None:
         lang: Annotated[Optional[str], Field(description=_LANG)] = "en",
     ) -> Dict[str, Any]:
         return _order(_so.order_status, ctx, project_id, lang)
+
+    _register_confirmations(srv, ro)
+
+
+def _register_confirmations(srv, ro) -> None:
+    """The production confirmations (2026-12-17): an agent may LIST what its person still has to confirm; it can never answer
+    (agent_actions READ; the answer route refuses every agent credential)."""
+    from motor_ai_sim.production import confirmations as _cf
+
+    @srv.tool(annotations=ro, description=(
+        "What the signed-in user still has to confirm in his productions: each "
+        "published file or change he has not agreed to yet (seen, disagreed or "
+        "not answered). Read only: only the person confirms, signed in to "
+        "AeroStator - an agent never answers."))
+    def get_confirmations(ctx: Context) -> Dict[str, Any]:
+        return _order(lambda user: _cf.pending_for(user), ctx)
 
 
 def get_server():

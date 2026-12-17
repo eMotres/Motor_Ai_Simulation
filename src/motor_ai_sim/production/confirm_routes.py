@@ -50,6 +50,8 @@ async def answer_item(request: Request, die: str, config: str, authorization: Op
                        body.get("reason"))
     except C.ConfirmError as e:
         raise _fail(e)
+    if got["state"] == "disagreed":
+        got["thread_id"] = C.disagreement_thread(die, config, str(user.get("email") or ""), got, got.get("reason") or "")
     # NOT written to the production's audit.jsonl: that feeds the Changes tab, the digest and other readers a factory member reaches, so
     # supplier B could read supplier A's reason; confirmations.jsonl is the record (review of #1219)
     return {"item": got}

@@ -810,6 +810,16 @@ class McpGate:
                         "insufficient_scope", scope=want,
                         description=f"'{tool}' needs scope {need}"))])
                 return
+            # what the tool DOES (agent_actions): a tool with no class is refused at run time, like a "never" one (fail closed)
+            from motor_ai_sim import agent_actions as _aa
+            if tool not in PUBLIC_TOOLS and _aa.tool_action(tool) == _aa.NEVER:
+                _keys.audit(principal=principal, method="tools/call", tool=tool,
+                            args=_arg_names(args), status=403, note="not for agents")
+                await _send_json(send, 403, _rpc_error(
+                    m.get("id"), -32001, f"'{tool}' is not available to agents",
+                    {"error": "not_for_agents", "tool": tool, "required_action": None,
+                     "user_message": "This action is done by the person, signed in to AeroStator."}))
+                return
             ok, retry = _keys.take_quota(principal.credential_id)
             if not ok:
                 _keys.audit(principal=principal, method="tools/call", tool=tool,

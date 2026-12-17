@@ -1876,3 +1876,5 @@ router.include_router(_documents_router)
 router.include_router(_cover_router)
 from motor_ai_sim.development.order_requests import router as _order_requests_router  # noqa: E402
 router.include_router(_order_requests_router)
+from motor_ai_sim.development.agent_pending_routes import router as _agent_pending_router  # noqa: E402
+router.include_router(_agent_pending_router)                # what an MCP agent prepared and the person confirms (agent_actions)

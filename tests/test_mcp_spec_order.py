@@ -238,9 +238,14 @@ def test_happy_path_to_a_submitted_specification(env):
     assert stored["2_1"]["value"]["voltage_nominal_V"] == 44.4
     assert stored["2_4"]["value"] == {"manufacturer_model": "own design"}
 
-    sub = _payload(_call(env["c"], tok, "submit_spec", {"project_id": pid, "revision": upd["revision"]}))
-    assert sub["status"] == "submitted" and sub["spec_version"] == 1, sub
-    assert sub["next_steps"] and "MOTRES" in sub["user_message"]
+    # agents fill, people submit (2026-12-17, agent_actions): without projects:submit the agent PREPARES the submission and the
+    # person confirms it in AeroStator (development.agent_pending); the submission itself is the same one
+    prep = _payload(_call(env["c"], tok, "submit_spec", {"project_id": pid, "revision": upd["revision"]}))
+    assert prep["status"] == "awaiting_person" and prep["submitted"] is False and "confirm" in prep["user_message"], prep
+    assert not store._file(pid, "spec/v1.json").is_file()
+    from motor_ai_sim.development import agent_pending
+    done = agent_pending.confirm(pid, prep["pending_id"], {"email": A, "role": "user", "uid": A})
+    assert done["status"] == "confirmed" and done["result"]["spec_version"] == 1
     assert store._file(pid, "spec/v1.json").is_file()
     actions = [(r["action"], r["details"].get("via")) for r in _audit(pid)]
     assert ("create", "mcp") in actions and ("autosave", "mcp") in actions and ("submit", "mcp") in actions

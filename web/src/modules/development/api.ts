@@ -49,6 +49,13 @@ const withFinalNumbers = (answer: MotorPointsAnswer): MotorPointsAnswer => ({
   })),
 });
 
+/** One prepared action of an MCP agent (development/agent_pending.py). */
+export interface AgentPendingAction {
+  id: string; kind: string; what: string; status: 'pending' | 'confirmed' | 'rejected' | 'expired' | 'failed';
+  created_at: string; expires_at: string; agent?: { agent?: string; credential_kind?: string };
+  payload?: { revision?: number };
+}
+
 export const developmentApi = {
   // a 200 that is not the project list (no server answer reached the page, e.g. the app fell back to Local Mode)
   // is an error to show and retry, not a null that crashes the page (2026-10-25: "Cannot read properties of null")
@@ -77,6 +84,10 @@ export const developmentApi = {
   /** The caller has seen the thread up to message `upTo` (the server never moves the mark back). */
   markThreadRead: (id: string, upTo: string) => call<{ last_read_id: string; unread: number }>('POST', `${p(id)}/thread/read`, { up_to: upTo }),
   postMessage: (id: string, text: string, field_ref?: string, scope: { version?: number; revision?: number; row_id?: string; reply_to?: string } = {}, price_restricted = false, staff_only = false) => call<ProjectThreadMessage>('POST', `${p(id)}/thread`, { text, ...(field_ref ? { field_ref } : {}), ...scope, ...(price_restricted ? { price_restricted: true } : {}), ...(staff_only ? { staff_only: true } : {}) }),
+  /** What an MCP agent prepared for the caller and waits for his confirmation (development/agent_pending). */
+  agentPending: async (id: string) => (await call<{ actions: AgentPendingAction[] }>('GET', `${p(id)}/agent-pending`)).actions,
+  confirmAgentPending: (id: string, actionId: string) => call<{ action: AgentPendingAction }>('POST', `${p(id)}/agent-pending/${enc(actionId)}/confirm`, {}),
+  rejectAgentPending: (id: string, actionId: string) => call<{ action: AgentPendingAction }>('POST', `${p(id)}/agent-pending/${enc(actionId)}/reject`, {}),
   resolveMessage: (id: string, messageId: string, resolved: boolean) => call<ProjectThreadMessage>('POST', `${p(id)}/thread/${enc(messageId)}/resolve`, { resolved }),
   /** Documents of a project (production package files): KiCad, fabrication, BOM, 3-D models, drawings. */
   documents: (id: string, archived = false) => call<ProjectDocumentList>('GET', `${p(id)}/documents${archived ? '?archived=true' : ''}`),

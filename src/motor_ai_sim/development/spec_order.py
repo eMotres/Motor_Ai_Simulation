@@ -843,8 +843,15 @@ def submit_spec(user: dict, project_id: Any, revision: Any, lang: Any = "en", cl
         raise OrderError("only the project owner can submit this specification")
     if isinstance(revision, bool) or not isinstance(revision, int) or revision < 0:
         raise OrderError("revision must be the non-negative integer the last answer gave")
+    from motor_ai_sim import agent_actions as _aa
+    principal = _aa.current_principal()
+    if principal is not None and not _aa.may_submit(principal):
+        return _prepare_submit(user, pid, revision, principal, lang)
+    audit = _audit(client)
+    if principal is not None:
+        audit["delegated_by"] = _email(user)                        # the person granted projects:submit to this agent
     try:
-        submitted = routes.submit_spec_for(user, pid, revision, audit_details=_audit(client))
+        submitted = routes.submit_spec_for(user, pid, revision, audit_details=audit)
     except HTTPException as exc:
         if exc.status_code == 428:
             return _agreement(exc) | {"project_id": pid}
@@ -867,6 +874,32 @@ def submit_spec(user: dict, project_id: Any, revision: Any, lang: Any = "en", cl
             "user_message": ("Your specification was submitted to MOTRES (version %d). MOTRES engineers will review it, "
                              "run the full simulation and contact you in the project's messages on aerostator.com."
                              % version["version"])}
+
+
+def _prepare_submit(user: dict, pid: str, revision: int, principal: Any, lang: str) -> dict:
+    """An agent without ``projects:submit`` (agent_actions): the submission is PREPARED, not made.  The same checks a submit makes come
+    first - a stale revision is a conflict, an incomplete specification says what is missing - so the person is never asked to confirm
+    something that cannot go through; then a pending action is stored that the person confirms or rejects in AeroStator."""
+    from motor_ai_sim.development import agent_pending as _ap
+    fp = _ap.spec_fingerprint(pid)
+    if fp["revision"] != revision:
+        return {"status": "conflict", "project_id": pid, "revision": fp["revision"], "submitted": False,
+                "message": f"the specification changed since you read it (now revision {fp['revision']}); check "
+                           f"get_order_status(project_id) and submit again with revision {fp['revision']}."}
+    state = _draft_state(pid, lang)
+    if not (state.get("completeness") or {}).get("complete"):
+        return {"status": "incomplete", "project_id": pid, "revision": state["revision"], "submitted": False,
+                "completeness": state.get("completeness"), "needs_input": state.get("needs_input", []),
+                "next": "ask the user for each needs_input field, update_spec, then submit_spec again"}
+    try:
+        row = _ap.create(pid, kind="spec_submit", person=_email(user), principal=principal, payload={"revision": revision},
+                         fingerprint=fp, what=f"submit the specification (draft revision {revision}) to MOTRES")
+    except _ap.PendingError as e:
+        return {"status": "too_many_pending", "project_id": pid, "submitted": False, "message": str(e)}
+    return {"status": "awaiting_person", "project_id": pid, "submitted": False, "pending_id": row["id"],
+            "what": row["what"], "expires_at": row["expires_at"], "how": project_link(pid),
+            "user_message": ("The specification is ready to submit. Please confirm the submission in AeroStator (the project page "
+                             "shows it waiting for you); I cannot submit it for you.")}
 
 
 def _stage(status: Any) -> tuple[str, str]:

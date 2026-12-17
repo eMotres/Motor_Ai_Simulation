@@ -17,7 +17,12 @@ router = APIRouter(tags=["development-agent-pending"])      # included by routes
 
 
 def _person(request: Request, project_id: str, authorization: Optional[str]) -> dict:
-    if auth._is_agent_key_header(authorization) or AA.in_agent_call():
+    from motor_ai_sim import oauth as _oauth
+    from motor_ai_sim.agent_keys import bearer_token
+    token = bearer_token(authorization) or ""
+    # never an agent credential: an emk_ key (which /api may accept), an emo_ OAuth access token (which /api does not), or a call made
+    # inside an MCP agent call
+    if auth._is_agent_key_header(authorization) or token.startswith(_oauth.ACCESS_PREFIX) or AA.in_agent_call():
         raise HTTPException(403, detail="A pending action is confirmed by the person, signed in to AeroStator - not by an agent.")
     user, _project, _role = access.require_project(request, project_id)
     return user

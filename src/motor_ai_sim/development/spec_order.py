@@ -891,8 +891,11 @@ def _prepare_submit(user: dict, pid: str, revision: int, principal: Any, lang: s
         return {"status": "incomplete", "project_id": pid, "revision": state["revision"], "submitted": False,
                 "completeness": state.get("completeness"), "needs_input": state.get("needs_input", []),
                 "next": "ask the user for each needs_input field, update_spec, then submit_spec again"}
-    row = _ap.create(pid, kind="spec_submit", person=_email(user), principal=principal, payload={"revision": revision},
-                     fingerprint=fp, what=f"submit the specification (draft revision {revision}) to MOTRES")
+    try:
+        row = _ap.create(pid, kind="spec_submit", person=_email(user), principal=principal, payload={"revision": revision},
+                         fingerprint=fp, what=f"submit the specification (draft revision {revision}) to MOTRES")
+    except _ap.PendingError as e:
+        return {"status": "too_many_pending", "project_id": pid, "submitted": False, "message": str(e)}
     return {"status": "awaiting_person", "project_id": pid, "submitted": False, "pending_id": row["id"],
             "what": row["what"], "expires_at": row["expires_at"], "how": project_link(pid),
             "user_message": ("The specification is ready to submit. Please confirm the submission in AeroStator (the project page "

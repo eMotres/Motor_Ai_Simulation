@@ -153,3 +153,42 @@ def test_inside_an_agent_call_a_global_role_counts_for_nothing_in_a_project(env)
     with auth.use_agent_user(admin), AA.use_principal(K.Principal(email="boss@example.com", credential_id="k1")):
         assert access.can_edit_spec(admin, project) is False                                      # only the owner role counts
         assert access.is_engineer(admin) is False and access.can_view(admin, {"members": []}) is False
+
+
+# ── review of #1203: no duplicates, no open row pushed out, no OAuth token on the person's routes ──────────────────────────────
+
+def test_a_repeated_submit_returns_the_same_pending_action(env):
+    tok, pid, rev, out = _prepared(env)
+    again = _payload(_call(env["c"], tok, "submit_spec", {"project_id": pid, "revision": rev}))
+    assert again["status"] == "awaiting_person" and again["pending_id"] == out["pending_id"]
+    assert len(agent_pending.list_for(pid, A)) == 1
+
+
+def test_an_open_action_is_never_dropped_to_make_room(env, monkeypatch):
+    _tok, pid, _rev, out = _prepared(env)
+    filler = [{"id": f"pa-old{i}", "kind": "spec_submit", "person": B, "status": "rejected", "payload": {}, "fingerprint": {"n": i},
+               "created_at": "2026-12-01T00:00:00Z", "expires_at": "2026-12-08T00:00:00Z", "expires_at_s": 0} for i in range(600)]
+    store.mutate_json(pid, agent_pending.FILE, lambda d: d.update(actions=filler + d.get("actions", [])), default={"actions": []})
+    agent_pending.create(pid, kind="spec_submit", person=B, principal=None, payload={"revision": 0},
+                         fingerprint={"other": 1}, what="x")
+    rows = store.load_json(pid, agent_pending.FILE, {})["actions"]
+    assert len(rows) <= agent_pending.MAX_ROWS
+    assert out["pending_id"] in {r["id"] for r in rows}                         # the open one of the other person survived
+
+
+def test_too_many_open_actions_are_refused_clearly(env, monkeypatch):
+    monkeypatch.setattr(agent_pending, "MAX_OPEN", 1)
+    tok, pid, rev, _out = _prepared(env)
+    upd = _payload(_call(env["c"], tok, "update_spec", {"project_id": pid, "revision": rev, "answers": {"1_6": 9000}}))
+    nxt = _payload(_call(env["c"], tok, "submit_spec", {"project_id": pid, "revision": upd["revision"]}))
+    assert nxt["status"] == "too_many_pending" and nxt["submitted"] is False and "waiting" in nxt["message"]
+
+
+def test_an_oauth_access_token_cannot_list_confirm_or_reject(env, web):
+    _tok, pid, _rev, out = _prepared(env)
+    h = {"Authorization": "Bearer emo_" + "x" * 40}
+    for method, url in (("get", f"/api/projects/{pid}/agent-pending"),
+                        ("post", f"/api/projects/{pid}/agent-pending/{out['pending_id']}/confirm"),
+                        ("post", f"/api/projects/{pid}/agent-pending/{out['pending_id']}/reject")):
+        assert getattr(web, method)(url, headers=h).status_code in (401, 403), url
+    assert _versions(pid) == [] and agent_pending.list_for(pid, A)[0]["status"] == "pending"

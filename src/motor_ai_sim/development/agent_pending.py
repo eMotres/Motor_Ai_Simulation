@@ -23,6 +23,10 @@ from motor_ai_sim import agent_actions as AA
 from motor_ai_sim.development import store
 
 FILE = "agent_pending.json"
+#: closed / expired rows kept per project (history); OPEN rows are never dropped to make room
+MAX_ROWS = 500
+#: open actions per project: beyond this an agent's new preparation is refused with a clear answer (a looping agent cannot flood it)
+MAX_OPEN = 50
 KINDS = ("spec_submit",)
 OPEN, CONFIRMED, REJECTED, EXPIRED, FAILED = "pending", "confirmed", "rejected", "expired", "failed"
 
@@ -63,21 +67,41 @@ def _with_status(row: dict, now: float) -> dict:
 
 
 def create(project_id: str, *, kind: str, person: str, principal: Any, payload: dict, fingerprint: dict, what: str) -> dict:
-    """Store a prepared action for ``person``; returns the stored row."""
+    """Store a prepared action for ``person``; returns the stored row.  IDEMPOTENT: an OPEN action of the same person, kind and
+    fingerprint is returned again (same id), never stored twice - an agent that repeats ``submit_spec`` does not fill the list.  OPEN rows
+    are never dropped to make room (closed and expired ones go first); past ``MAX_OPEN`` open actions a new one is refused (429)."""
     if kind not in KINDS:
         raise PendingError(f"no pending action of kind {kind!r}", 422)
     now = _now()
-    row = {"id": "pa-" + secrets.token_hex(6), "kind": kind, "project_id": project_id, "person": _email(person),
+    who = _email(person)
+    row = {"id": "pa-" + secrets.token_hex(6), "kind": kind, "project_id": project_id, "person": who,
            "agent": AA.agent_label(principal), "what": str(what)[:300],
            "created_at": _iso(now), "expires_at": _iso(now + AA.PENDING_TTL_S), "expires_at_s": now + AA.PENDING_TTL_S,
            "status": OPEN, "payload": dict(payload), "fingerprint": dict(fingerprint)}
+    out: Dict[str, Any] = {}
 
     def mut(doc):
         rows = [r for r in (doc.get("actions") or []) if isinstance(r, dict)]
+        live = [_with_status(r, now) for r in rows]
+        same = next((r for r in live if r.get("status") == OPEN and _email(r.get("person")) == who and r.get("kind") == kind
+                     and r.get("fingerprint") == row["fingerprint"]), None)
+        if same is not None:
+            out.update(same, reused=True)
+            return
+        if sum(1 for r in live if r.get("status") == OPEN) >= MAX_OPEN:
+            raise PendingError(f"this project already has {MAX_OPEN} actions waiting for confirmation; nothing new was prepared - "
+                               "the person confirms or rejects the waiting ones first", 429)
         rows.append(row)
-        doc["actions"] = rows[-500:]
+        if len(rows) > MAX_ROWS:                                    # history goes first, oldest first; an OPEN row is never dropped
+            closed = [i for i, r in enumerate(live + [row]) if r.get("status") != OPEN]
+            drop = set(closed[:len(rows) - MAX_ROWS])
+            rows = [r for i, r in enumerate(rows) if i not in drop]
+        doc["actions"] = rows
+        out.update(row)
     store.mutate_json(project_id, FILE, mut, default={"actions": []})
-    store.append_audit(project_id, row["person"], "prepare", "agent_pending", row["id"],
+    if out.get("reused"):
+        return {k: v for k, v in out.items() if k != "reused"}
+    store.append_audit(project_id, who, "prepare", "agent_pending", row["id"],
                        {"via": "mcp", **row["agent"], "kind": kind, "payload": row["payload"]})
     return row
 

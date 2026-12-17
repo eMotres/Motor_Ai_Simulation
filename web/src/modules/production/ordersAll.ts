@@ -6,6 +6,8 @@ export interface AllOrderRow {
   project: { id: string; title: string } | null; supplier: string; status: string;
   created_at?: string | null; placed_on?: string | null; paid_on?: string | null; paid?: boolean;
   lines: number; pieces: number;
+  /** a purchase on an outside shop (shop_orders): the shop's own number and whether it arrived */
+  kind?: 'shop'; shop_order_number?: string; received?: boolean; received_on?: string | null;
   /** only for who sees order prices (server) */
   totals?: Record<string, number>; priced?: number;
 }
@@ -19,7 +21,7 @@ export function filterOrders(rows: readonly AllOrderRow[], f: OrdersFilter): All
   const q = f.q.trim().toLowerCase();
   const out = rows.filter((r) => (!f.status || r.status === f.status) && (!f.supplier || r.supplier === f.supplier)
     && (!f.production || productionOf(r) === f.production) && (!f.year || yearOf(r) === f.year)
-    && (!q || r.number.toLowerCase().includes(q)));
+    && (!q || r.number.toLowerCase().includes(q) || String(r.shop_order_number ?? '').toLowerCase().includes(q)));
   const key = (r: AllOrderRow) => String(r.created_at ?? '');
   return out.sort((a, b) => (f.newestFirst ? key(b).localeCompare(key(a)) : key(a).localeCompare(key(b))));
 }

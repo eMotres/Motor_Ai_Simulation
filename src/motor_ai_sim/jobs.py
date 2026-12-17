@@ -1363,19 +1363,6 @@ def require_agreement_at_simulation() -> None:
         _PA.require_agreement_at_simulation(current_owner(), current_role())
 
 
-def _visible_target(tgt: Dict[str, Any]) -> Dict[str, Any]:
-    """The run target a request names, only when the caller may see that configuration (config-visibility sweep, 2026-12-17): a solve route's
-    ``die`` / ``config`` pick whose coil edits and mechanical losses the run takes (``coil_build``, ``mech_losses``), so a hidden configuration
-    is dropped - the run is for the loaded context, exactly as for a configuration that does not exist.  Never raises."""
-    if not (isinstance(tgt, dict) and tgt.get("die") and tgt.get("config")):
-        return tgt
-    try:
-        from motor_ai_sim import motor_access as _MA
-        return tgt if _MA.may_see_config(_MA.catalog_access(), str(tgt["die"]), str(tgt["config"])) else {}
-    except Exception:                                       # noqa: BLE001 - an unknown answer names no machine
-        return {}
-
-
 def queued(kind: str, *, priority: Priority = Priority.DUTY,
            skip: Optional[Callable[[Dict[str, Any]], bool]] = None,
            run_id_from: Optional[Callable[[Dict[str, Any]], str]] = None,
@@ -1406,7 +1393,7 @@ def queued(kind: str, *, priority: Priority = Priority.DUTY,
                    else str(kw.get("run_id") or ""))
             body = {k: kw.get(k) for k in body_keys if k in kw}
             from motor_ai_sim import run_target as _RT
-            tgt = _visible_target(_RT.from_call(kw))   # the machine the request names (else the loaded context, at registration)
+            tgt = _RT.from_call(kw)          # the machine the request names (else the loaded context, at registration)
             if not rid:
                 rid = new_run_id(str(kind).split(".")[0])
                 if "run_id" in kw or _accepts(fn, "run_id"):

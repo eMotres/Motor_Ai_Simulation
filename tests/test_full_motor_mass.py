@@ -339,3 +339,30 @@ def test_catalog_passport_copper_mass_is_request_isolated_and_requires_end_fract
         assert get_request_materials() == conflicting
     finally:
         set_request_materials(None)
+
+
+
+def test_the_full_list_says_which_materials_are_known(tmp_path, monkeypatch):
+    """The 3-D tree shows a part's material only when it is KNOWN (owner 2026-12-17): assigned by the configuration or chosen on the die.
+    A shipped default, a documented default of a non-active part and an unidentified BOM row are not.  Synthetic: full_mass is stubbed."""
+    from types import SimpleNamespace
+    d = tmp_path / "Synthetic die"
+    d.mkdir()
+    (d / "die.yaml").write_text(yaml.safe_dump({"part_materials": {"bearings": "copper"}}), encoding="utf-8")
+    (d / "C1.yaml").write_text(yaml.safe_dump({"materials": {"magnet": "N42SH", "slot_insulation": "nomex"},
+                                                "bearings": {"front": {"card": "608"}}}), encoding="utf-8")
+    P = MM.MotorPart
+    parts = [P("Magnets", "N42SH", 0.1, "active", known=True), P("Stator core", "M270_35A", 0.3, "active", known=False),
+             P("Holder", "Al_6061", 0.05, "structural", key="holder", em=False, default_material_id="Al_6061", known=False),
+             P("BOM row 7", "Unspecified_BOM_part", 0.01, "other", status="assumed", key="other_7", em=False, known=False),
+             P("Odd", "steel", 0.01, "other", status="assumed", key="odd", em=False)]
+    fm = SimpleNamespace(parts=parts, source="active_only", partial=True, kit=False, total_kg=0.47, scope="", active_kg=0.4,
+                         rotating_kg=0.1, basis="")
+    monkeypatch.setattr(MM, "full_mass", lambda *a, **k: fm)
+    rows = {r["name"]: r for r in MM.full_part_list("Synthetic die", "C1", dies_dir=tmp_path)["parts"]}
+    assert rows["Magnets"]["material_known"] is True
+    assert rows["Stator core"]["material_known"] is False              # the shipped default
+    assert rows["Holder"]["material_known"] is False                   # a documented default
+    assert rows["BOM row 7"]["material_known"] is False and rows["Odd"]["material_known"] is False    # "assumed" is never known
+    assert rows["Slot insulation"]["material_known"] is True           # the configuration assigns it
+    assert rows["Bearings"]["material_known"] is True and rows["Bearings"]["material_id"] == "copper"   # chosen on the die

@@ -136,7 +136,8 @@ const ProductionPage: React.FC<{ die: string; config: string; onBack: () => void
   // while one is chosen the address bar carries it (pageAddress).
   const [modelSel, setModelSel] = useState<Model3DSelection>(() => (!linkProp && initialTab === '3d' ? modelSelectionOf(itemId) : { stepId: null, partId: null }));
   const showStepIn3D = (id: string) => { setModelSel({ stepId: id, partId: null }); setTab('3d'); };
-  const [orderSel, setOrderSel] = useState<string | null>(null);
+  // the Orders menu opens one order in its production (/production/<die>/<config>/orders?item=<order id>)
+  const [orderSel, setOrderSel] = useState<string | null>(() => (!linkProp && initialTab === 'orders' && itemId ? itemId : null));
   const ordersDirty = React.useRef(false);                                            // a draft order has unsaved position changes: leaving the Orders tab asks first
   // "open its parts in the BOM": the BOM reads ?part= when it opens, so the first part of the order is selected there
   const showPartsInBom = (ids: string[]) => {

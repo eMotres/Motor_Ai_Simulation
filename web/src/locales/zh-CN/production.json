@@ -169,6 +169,7 @@
   "tree": {"count": "{count} 个生产"},
   "orderQtyEdit": {"edit": "修改订单数量", "save": "保存", "cancel": "取消", "bad": "须为 0 或以上的整数", "tip": "本订单的电机数量。BOM 中按每台电机计的行随之变化；标记为按订单的行保持其固定数量，工装清单不变。"},
   "access": {"line": "访问权限：{members} 名成员 · 订单与价格：{rights}", "named": "指定 {count} 人", "everyEngineer": "所有工程师", "manage": "管理"},
+  "ordersAll": {"title": "订单", "tip": "您可查看的所有生产的全部订单。仅在您可查看订单价格时显示金额；合计按币种分列，不跨币种相加。点击一行可在其生产中打开该订单。", "search": "订单号", "year": "年份", "any": "全部", "newestFirst": "最新在前", "oldestFirst": "最早在前", "none": "无", "paid": "已付款", "empty": "暂无订单。", "col": {"number": "订单", "production": "生产", "project": "项目", "supplier": "供应商", "status": "状态", "created": "创建", "placed": "下单", "lines": "行数", "pieces": "件数", "total": "合计"}},
   "bom": {
     "none": "暂无物料清单行。",
     "part": "零件",

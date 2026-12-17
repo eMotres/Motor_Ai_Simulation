@@ -169,6 +169,7 @@
   "tree": {"count": "{count} productions"},
   "orderQtyEdit": {"edit": "Change the order quantity", "save": "Save", "cancel": "Cancel", "bad": "A whole number from 0", "tip": "The number of motors in this order. The per-motor lines of the BOM follow it; lines marked per order keep their fixed quantity, and the tooling list does not change."},
   "access": {"line": "Access: {members} members · orders and prices: {rights}", "named": "{count} named", "everyEngineer": "every engineer", "manage": "Manage"},
+  "ordersAll": {"title": "Orders", "tip": "Every order you may see, across all productions. Money only where you see order prices; totals are per currency, never added across currencies. Click a row to open the order in its production.", "search": "Order number", "year": "Year", "any": "Any", "newestFirst": "Newest first", "oldestFirst": "Oldest first", "none": "none", "paid": "paid", "empty": "No orders.", "col": {"number": "Order", "production": "Production", "project": "Project", "supplier": "Supplier", "status": "State", "created": "Created", "placed": "Ordered", "lines": "Lines", "pieces": "Pieces", "total": "Total"}},
   "bom": {
     "none": "No BOM rows.",
     "part": "Part",

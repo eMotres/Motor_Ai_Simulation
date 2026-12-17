@@ -22,6 +22,7 @@ import TakesSection from './sections/TakesSection';
 import CatalogsSection from './sections/CatalogsSection';
 import MotorsAccessSection from './sections/MotorsAccessSection';
 import ProductionAccessSection from './sections/ProductionAccessSection';
+import OverviewPage from '../../modules/overview/OverviewPage';
 import ProjectsSection from './sections/ProjectsSection';
 import DigestsSection from './sections/DigestsSection';
 import LogsSection from './sections/LogsSection';
@@ -100,6 +101,7 @@ const AdminPanel: React.FC = () => {
       case 'catalogs': return <CatalogsSection />;
       case 'motorsAccess': return <MotorsAccessSection />;
       case 'productionAccess': return <ProductionAccessSection />;
+      case 'motorOverview': return <OverviewPage />;
       case 'projects': return <ProjectsSection />;
       case 'digests': return <DigestsSection />;
       case 'mailing': return <><MailingCard /><NoticesPanel /></>;

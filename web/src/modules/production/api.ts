@@ -343,6 +343,8 @@ export const productionApi = {
     call<{ email: string; rights: string[] }>('PUT', `${base(die, config)}/members/${enc(email)}/rights`, { rights }),
   setOrderRightsMode: (die: string, config: string, mode: 'legacy' | 'explicit') =>
     call<{ order_rights: string }>('PUT', `${adminBase(die, config)}/order-rights`, { mode }),
+  /** The Orders menu: every order the caller may see across productions (the server picks the rows and the money keys). */
+  allOrders: async () => (await call<{ orders: import('./ordersAll').AllOrderRow[] }>('GET', '/api/orders')).orders,
   orders: async (die: string, config: string) => (await call<{ orders: OrderSummary[] }>('GET', `${base(die, config)}/orders`)).orders,
   orderPlaced: (die: string, config: string, id: string, orderedOn?: string) =>
     call<{ order: OrderSummary }>('POST', `${base(die, config)}/orders/${enc(id)}/placed`, orderedOn ? { ordered_on: orderedOn } : {}),

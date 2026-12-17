@@ -276,6 +276,9 @@
     }
   },
   "production": {
+    "rightsNamed": "Orders and prices: {count} named",
+    "rightsEveryEngineer": "Orders and prices: every engineer",
+    "rightsSaved": "Orders and prices saved",
     "title": "Production access",
     "tip": "Per die/configuration: create its production and choose who works on it (owner, engineer, OEM producer). Members of a production see only that one.",
     "search": "Search motors",

@@ -7,9 +7,10 @@ import { Alert, Box, Checkbox, FormControlLabel, MenuItem, Paper, TextField, Typ
 import { useTranslation } from 'react-i18next';
 import HelpTip from '../../../components/common/HelpTip';
 import { productionApi } from '../api';
-import type { Production, ProdCtx } from '../types';
+import type { Production } from '../types';
 
-const OrderRightsCard: React.FC<{ prod: Production; ctx: ProdCtx; onChanged: () => void }> = ({ prod, ctx, onChanged }) => {
+// Admin -> Production access only (owner 2026-12-17: «Эти все настройки лучше делать в админке. Все права на производство, на цены, на посмотреть»)
+const OrderRightsCard: React.FC<{ prod: Production; die: string; config: string; onChanged: () => void }> = ({ prod, die, config, onChanged }) => {
   const { t } = useTranslation('production');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -24,23 +25,23 @@ const OrderRightsCard: React.FC<{ prod: Production; ctx: ProdCtx; onChanged: () 
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
         <Typography sx={{ fontSize: 13, fontWeight: 700 }}>{t('rights.title')}</Typography>
         <HelpTip title={t('rights.tip')} />
-        {ctx.role === 'admin' && (
+        {(
           <TextField select size="small" label={t('rights.mode')} value={mode} disabled={busy} sx={{ minWidth: 200 }} InputLabelProps={{ shrink: true }}
-            onChange={(e) => void run(() => productionApi.setOrderRightsMode(ctx.die, ctx.config, e.target.value as 'legacy' | 'explicit'))} inputProps={{ 'data-testid': 'order-rights-mode' }}>
+            onChange={(e) => void run(() => productionApi.setOrderRightsMode(die, config, e.target.value as 'legacy' | 'explicit'))} inputProps={{ 'data-testid': 'order-rights-mode' }}>
             <MenuItem value="legacy">{t('rights.legacy')}</MenuItem>
             <MenuItem value="explicit">{t('rights.explicit')}</MenuItem>
           </TextField>
         )}
       </Box>
       {err && <Alert severity="error" sx={{ fontSize: 12.5 }}>{err}</Alert>}
-      {mode === 'legacy' && <Typography sx={{ fontSize: 12.5, color: '#b45309' }}>{t('rights.legacyNow')}</Typography>}
+      {mode === 'legacy' && <Typography sx={{ fontSize: 12.5, color: 'var(--text-2)' }}>{t('rights.legacyNow')}</Typography>}
       {factory.length === 0 && <Typography sx={{ fontSize: 12.5, color: 'var(--text-3)' }}>{t('rights.noFactory')}</Typography>}
       {factory.map((m) => {
         const held = (m.rights ?? []).includes('orders_prices');
         return (
           <FormControlLabel key={m.email} sx={{ m: 0 }} label={<Typography sx={{ fontSize: 12.5 }}>{m.email}</Typography>}
             control={<Checkbox size="small" checked={held} disabled={busy} data-testid="order-rights-member"
-              onChange={(e) => void run(() => productionApi.setMemberRights(ctx.die, ctx.config, m.email, e.target.checked ? ['orders_prices'] : []))} />} />
+              onChange={(e) => void run(() => productionApi.setMemberRights(die, config, m.email, e.target.checked ? ['orders_prices'] : []))} />} />
         );
       })}
     </Paper>

@@ -17,6 +17,9 @@ import CloseIcon from '@mui/icons-material/Close';
 import { useTranslation } from 'react-i18next';
 import HelpTip from '../../common/HelpTip';
 import { productionApi } from '../../../modules/production/api';
+import OrderRightsCard from '../../../modules/production/components/OrderRightsCard';
+import DigestSettings from '../../digest/DigestSettings';
+import { parseAdminLink } from '../../../lib/adminLink';
 import { makeBilingual, memberLabel, oemWithoutNda, productionKey } from '../../../modules/production/helpers';
 import type { Bilingual, MemberRole, Production, ScopePreview } from '../../../modules/production/types';
 import { chooseCats, chooseMode, editWrite, initScope, inviteCategories, scopeBlocked, storedList, valueOf, type ScopeMode, type ScopeState } from '../../../modules/production/scopeEdit';
@@ -39,7 +42,12 @@ const ProductionAccessSection: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
   const [search, setSearch] = useState('');
-  const [sel, setSel] = useState<{ die: string; config: string } | null>(null);
+  // the production page's "Manage" link opens this production's drawer (?production=die/config)
+  const [sel, setSel] = useState<{ die: string; config: string } | null>(() => {
+    const p = parseAdminLink(window.location.search)?.production;
+    const i = p ? p.lastIndexOf('/') : -1;
+    return p && i > 0 ? { die: p.slice(0, i), config: p.slice(i + 1) } : null;
+  });
   const [notice, setNotice] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -114,6 +122,11 @@ const ProductionAccessSection: React.FC = () => {
                         {(p?.members ?? []).map((m) => (
                           <Chip key={m.email} size="small" label={memberLabel(m)} sx={{ ...CHIP_SX, color: ROLE_COLOR[m.role], bgcolor: `${ROLE_COLOR[m.role]}1f` }} />
                         ))}
+                        {p && (
+                          <Chip size="small" data-testid="rights-chip" label={(p.order_rights ?? 'legacy') === 'explicit'
+                            ? t('production.rightsNamed', { count: p.members.filter((m) => (m.rights ?? []).includes('orders_prices')).length })
+                            : t('production.rightsEveryEngineer')} sx={{ ...CHIP_SX, color: 'var(--text-2)', bgcolor: 'var(--panel)' }} />
+                        )}
                         {noNda.length > 0 && (
                           <Tooltip title={t('production.noNdaTip', { list: noNda.join(', ') })}>
                             <Chip size="small" label={t('production.noNda', { count: noNda.length })} sx={{ ...CHIP_SX, color: WARN, bgcolor: `${WARN}1f` }} />
@@ -257,6 +270,9 @@ const ProductionDrawer: React.FC<{
                 }, t('production.added'))}>
                 {t('production.add')}
               </Button>
+              {/* every access setting of a production lives here (owner 2026-12-17), not on the production page */}
+              <OrderRightsCard prod={p} die={row.die} config={row.config} onChanged={() => onChanged(t('production.rightsSaved'))} />
+              <Box sx={{ mt: 1.5 }} data-testid="production-digest"><DigestSettings target={{ kind: 'production', die: row.die, config: row.config }} /></Box>
               <Divider sx={{ my: 2, borderColor: 'var(--line-soft)' }} />
               <Button size="small" disabled={busy} sx={{ textTransform: 'none', color: '#f87171' }}
                 onClick={() => { if (window.confirm(t('production.deleteConfirm'))) void act(async () => { await productionApi.adminDelete(row.die, row.config); onClose(); }, t('production.deleted')); }}>

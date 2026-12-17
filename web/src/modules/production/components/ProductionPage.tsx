@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Box, Chip, CircularProgress, Tooltip, Typography } from '@mui/material';
+import { Box, Button, Chip, CircularProgress, Tooltip, Typography } from '@mui/material';
 import BackToListButton from '../../../components/common/BackToListButton';
 import SubTabs from '../../../components/common/SubTabs';
 import { HeaderTabs } from '../../../components/common/PanelHeader';
@@ -35,12 +35,11 @@ import { shortTitle } from '../../../lib/stripContext.ts';
 import { useTabContextStore } from '../../../stores/tabContextStore';
 import { pageAddress } from '../pageAddress';
 import OrdersPanel from './OrdersPanel';
-import OrderRightsCard from './OrderRightsCard';
+import { productionAccessHref } from '../../../lib/adminLink';
 import { isProductionLinkPath, parseProductionLink, type ProductionLink } from '../../../lib/productionLink';
 import { isAppLinkPath, parseAppLink, peekBareAtLoad, clearBareAtLoad } from '../../../lib/appLink';
 import { useHistoryLevel } from '../../../lib/historyLevels';
 import { useUIStore } from '../../../stores/uiStore';
-import DigestSettings from '../../../components/digest/DigestSettings';
 import MotorDesignation from '../../../components/common/MotorDesignation';
 import { ProductionLifecycleChip } from '../../../components/common/ProductionLifecycle';
 import { DisplayStateMenu } from '../../../components/common/DisplayStateControl';
@@ -88,6 +87,20 @@ function linkFromAddressBar(): ProductionLink | null {
 function appLinkFromAddressBar() {
   try { const l = parseAppLink(window.location.pathname, window.location.search); return l && l.kind === 'production' ? l : null; } catch { return null; }
 }
+
+/** Admins only: who has access, read-only, and the way to Admin -> Production access where every right is set (owner 2026-12-17). */
+const AccessLine: React.FC<{ prod: Production; die: string; config: string }> = ({ prod, die, config }) => {
+  const { t } = useTranslation('production');
+  const holders = prod.members.filter((m) => m.role === 'oem' && (m.rights ?? []).includes('orders_prices')).length;
+  return (
+    <Box data-testid="production-access-line" sx={{ display: 'flex', alignItems: 'center', gap: 1, mt: 1.5 }}>
+      <Typography sx={{ fontSize: 12, color: 'var(--text-2)' }}>
+        {t('access.line', { members: prod.members.length, rights: (prod.order_rights ?? 'legacy') === 'explicit' ? t('access.named', { count: holders }) : t('access.everyEngineer') })}
+      </Typography>
+      <Button size="small" href={productionAccessHref(die, config)} data-testid="production-access-manage" sx={{ textTransform: 'none', fontSize: 12 }}>{t('access.manage')}</Button>
+    </Box>
+  );
+};
 
 const ProductionPage: React.FC<{ die: string; config: string; onBack: () => void; /** what the back arrow says (default: All productions) */ backLabel?: string; link?: ProductionLink | null;
   /** the tab a link named (not documents: that one comes with `link`) and the item inside it */
@@ -283,7 +296,7 @@ const ProductionPage: React.FC<{ die: string; config: string; onBack: () => void
             </>
           )}
           {tab === 'orders' && (ctx.canEdit || ctx.canOrder) && <><OrdersPanel ctx={ctx} openId={orderSel} onOpen={setOrderSel} onShowInBom={showPartsInBom} onChanged={reload} onDirty={(d) => { ordersDirty.current = d; }} />
-            {orderSel === null && (ctx.role === 'owner' || ctx.role === 'admin') && <OrderRightsCard prod={prod} ctx={ctx} onChanged={reload} />}</>}
+            {orderSel === null && isAdmin && <AccessLine prod={prod} die={die} config={config} />}</>}
           {tab === '3d' && <Model3DTab ctx={ctx} parts={data.parts} selection={modelSel} onSelect={setModelSel} />}
           {tab === 'tooling' && (
             <>
@@ -320,7 +333,6 @@ const ProductionPage: React.FC<{ die: string; config: string; onBack: () => void
           {tab === 'discussion' && <DiscussionPanel threads={data.threads} parts={data.parts} ctx={ctx} members={prod.members} revisions={data.revisions.map((r) => r.number)} focusItem={initialTab === 'discussion' ? itemId : undefined} />}
           {tab === 'discussion' && ctx.canEdit && <LegacyProposals proposals={data.proposals} parts={data.parts} />}
           {tab === 'changes' && <ChangesPanel revisions={data.revisions} currentRevision={prod.current_revision} ctx={ctx} members={prod.members} />}
-          {isAdmin && <Box sx={{ mt: 2 }}><DigestSettings target={{ kind: 'production', die, config }} /></Box>}
         </>
       )}
     </Box>

@@ -3069,15 +3069,20 @@ def config_successor(die: str, config: str, authorization: str = Header(default=
 
     A browser that remembers a configuration (the last motor, the applied context, the operating context) asks this when the tree no longer
     lists it, so it follows the rename instead of showing a motor that is gone.  Names only; the caller's own tree decides what it may open."""
-    catalog_access(authorization)
+    access = catalog_access(authorization)
     _segment_or_422(die, "die")
     _segment_or_422(config, "configuration")
     from motor_ai_sim import config_move as _cm
+    from motor_ai_sim import motor_access as _ma
     from motor_ai_sim.workspace import root as _ws_root, shared_root as _shared_root
     # a move writes its manifest at <die folder>/../.. : the SHARED root for a shared die (not the process dies dir's parent, which on the server is the identity
     # folder), the caller's workspace root for a workspace die
     roots = [Path(str(_shared_root())), Path(str(_ws_root())), _dies_dir().parent]
-    return {"to": _cm.successor(roots, die, config)}
+    to = _cm.successor(roots, die, config)
+    # a successor the caller may not see is not named (config-visibility sweep): the same answer as "nothing names it"
+    if isinstance(to, dict) and not _ma.may_see_config(access, str(to.get("die") or ""), str(to.get("config") or "") or None):
+        to = None
+    return {"to": to}
 
 
 @router.get("/thumbs")

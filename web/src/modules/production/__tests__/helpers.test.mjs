@@ -948,3 +948,16 @@ t('the production list leads with the designation, the keys beside it; no design
     assert.deepEqual(H.productionListName({ die: 'd', config: 'c', designation: '' }), { name: 'd / c', keys: null });
     assert.deepEqual(H.productionListName({ die: 'd', config: 'c' }), { name: 'd / c', keys: null });
 });
+
+t('"What you need to do": NDA first, then prices, revisions, messages; by motor name inside a kind; unknown kinds dropped', () => {
+    const rows = [
+        { kind: 'messages', die: 'b', config: 'c', count: 2 },
+        { kind: 'revision', die: 'a', config: 'c', number: '1.10' },
+        { kind: 'revision', die: 'a', config: 'c', number: '1.9' },
+        { kind: 'prices', die: 'z', config: 'c', designation: 'AAA 1', number: 'PO-2', lines: 3 },
+        { kind: 'nda', die: 'y', config: 'c' },
+        { kind: 'bogus', die: 'x', config: 'c' },
+    ];
+    assert.deepEqual(H.todoRows(rows).map((r) => `${r.kind}:${r.number ?? r.die}`), ['nda:y', 'prices:PO-2', 'revision:1.9', 'revision:1.10', 'messages:b']);
+    assert.deepEqual(H.todoRows(null), []);
+});

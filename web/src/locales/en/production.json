@@ -23,6 +23,19 @@
     "signedChecking": "You signed the NDA. We are checking your account; this production opens when the check is done.",
     "signedCheckingTip": "Nothing else is needed unless the line below asks for something. We will also write to you."
   },
+  "todo": {
+    "title": "What you need to do",
+    "titleTip": "Everything that waits for you in your productions. Each button opens the place where it is done.",
+    "none": "Nothing is waiting for you.",
+    "nda": "{name}: sign the NDA to open this production.",
+    "ndaDo": "Sign the NDA",
+    "prices": "{name}: order {number} waits for your prices (lines: {count}).",
+    "pricesDo": "Enter prices",
+    "revision": "{name}: confirm that you have read revision {number}.",
+    "revisionDo": "Review and confirm",
+    "messages": "{name}: new messages (unread: {count}).",
+    "messagesDo": "Read"
+  },
   "status": {
     "active": "Active",
     "paused": "Paused",

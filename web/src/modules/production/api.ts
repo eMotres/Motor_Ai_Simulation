@@ -5,7 +5,7 @@ import { errorInfo, productionDocumentsZipPath, supersededPrompt, productionProc
 import type { RescaledLine } from './costRescale';
 import type {
   AssemblyProcessView, AssemblyStep, AssemblyTree, Bilingual, BomImportPlan, BomRow, CostRow, CostsData, CertStatus, DocumentRec, ExtraCost, Member, MemberRole, Part, PartFiles, ProcessSection, Production, Proposal, Revision, RevisionPreview, SupersedePair,
-  ProductionAccess, CategoriesData, NestingSettings, OrderDetail, OrderSummary, SupplierForm, SupplierRec, InvoiceEdit, InvoiceAssistReport, InvoiceUndoResult, InvoiceProposal, InvoiceProposalSummary, Thread, TranslationRef, Lang, ProcurementData, ProcurementLine, ScheduleData, ScheduleBaseline, TimelineData, ApplyToBom, PriceSuggestion, OrderSendPreview, OrderSendRecord, OrderPlacePreview, OrderPlaceResult, ScopePreview, MyQuotes, MyQuote, SupplierOrder, QuoteImport, OrderQuotations, QuoteValues, OurQuotes, MyPartsProduction,
+  ProductionAccess, CategoriesData, NestingSettings, OrderDetail, OrderSummary, SupplierForm, SupplierRec, InvoiceEdit, InvoiceAssistReport, InvoiceUndoResult, InvoiceProposal, InvoiceProposalSummary, Thread, TranslationRef, Lang, ProcurementData, ProcurementLine, ScheduleData, ScheduleBaseline, TimelineData, ApplyToBom, PriceSuggestion, OrderSendPreview, OrderSendRecord, OrderPlacePreview, OrderPlaceResult, ScopePreview, MyQuotes, MyQuote, SupplierOrder, QuoteImport, OrderQuotations, QuoteValues, OurQuotes, MyPartsProduction, TodoRow,
   OrderLineFiles } from './types';
 
 const API = (import.meta.env.VITE_API_URL ?? 'http://localhost:8001') as string;
@@ -495,6 +495,8 @@ export const productionApi = {
   copyQuoteToCosts: (die: string, config: string, offerId: string, qty: number) =>
     call<{ changes: unknown[] }>('POST', `${base(die, config)}/offers/${enc(offerId)}/copy-to-costs`, { qty }),
   myParts: async (): Promise<MyPartsProduction[]> => unwrapList<MyPartsProduction>(await call('GET', '/api/production/my-parts'), 'productions'),
+  /** what waits for this factory member over all his productions (production/todo.py) */
+  myTodo: async (): Promise<TodoRow[]> => unwrapList<TodoRow>(await call('GET', '/api/production/my-todo'), 'rows'),
   setShareCosts: (die: string, config: string, share: boolean) =>
     call<{ share_costs_with_oem: boolean }>('PUT', `${adminBase(die, config)}/share_costs`, { share_costs_with_oem: share }),
 };

@@ -1348,3 +1348,16 @@ export function productionListName(p: { die: string; config: string; designation
   const d = String(p.designation ?? '').replace(/\s+Rev\s+[A-Z]+$/, '').trim();
   return d ? { name: d, keys } : { name: keys, keys: null };
 }
+
+// -- "What you need to do" ----------------------------------------------------------------------------------------------
+
+const TODO_ORDER: Record<string, number> = { nda: 0, prices: 1, revision: 2, messages: 3 };
+
+/** The rows of "What you need to do" in the order a person works them: the NDA first (nothing else opens before it), then prices
+ *  (an order waits), revisions to confirm, unread messages; within a kind by motor name.  Unknown kinds are dropped. */
+export function todoRows<T extends { kind: string; die: string; config: string; designation?: string; number?: string }>(rows: readonly T[] | null | undefined): T[] {
+  return (rows ?? []).filter((r) => r && r.kind in TODO_ORDER)
+    .map((r, i) => ({ r, i, name: productionListName(r).name }))
+    .sort((a, b) => TODO_ORDER[a.r.kind] - TODO_ORDER[b.r.kind] || a.name.localeCompare(b.name) || String(a.r.number ?? '').localeCompare(String(b.r.number ?? ''), undefined, { numeric: true }) || a.i - b.i)
+    .map((x) => x.r);
+}

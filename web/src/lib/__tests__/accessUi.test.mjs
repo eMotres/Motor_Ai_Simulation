@@ -231,3 +231,14 @@ t('role oem: not a standard user, no simulation UI; Motors, Configure, 3D model 
   assert.equal(A.productionVisible(false, false, 'user'), true);   // unenforced local backend
 });
 
+
+t('a factory (oem) account lands on Production instead of the catalog; another remembered tab stays (owner 2026-12-17)', () => {
+  assert.equal(A.isFactoryAccount(true, false, 'oem'), true);
+  assert.equal(A.isFactoryAccount(true, true, 'oem'), false);          // an admin keeps his own screen
+  assert.equal(A.isFactoryAccount(true, false, 'engineer'), false);
+  assert.equal(A.isFactoryAccount(true, false, 'user'), false);
+  assert.equal(A.isFactoryAccount(false, false, 'oem'), false);        // unenforced local backend
+  assert.equal(A.factoryLandingTab('motors'), 'production');
+  assert.equal(A.factoryLandingTab('production'), null);
+  assert.equal(A.factoryLandingTab('model3d'), null);
+});

@@ -532,6 +532,14 @@ def my_parts(request: Request):
     return {"productions": out}
 
 
+@router.get("/my-todo")
+def my_todo(request: Request):
+    """What waits for this factory member over all his productions (``todo.py``): one row per thing to do and where it is done."""
+    from motor_ai_sim.production import todo
+    user = access.require_signed_in(request)
+    return {"rows": todo.rows_for(request, user)}
+
+
 @router.get("/my-parts.zip")
 def my_parts_zip(request: Request, die: Optional[str] = None, config: Optional[str] = None):
     """One zip of the current files of his parts: one production (``?die=&config=``) or every production he is a scoped supplier of

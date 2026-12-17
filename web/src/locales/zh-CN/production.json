@@ -23,6 +23,19 @@
     "signedChecking": "您已签署保密协议，我们正在核实您的账户；核实完成后即可打开此生产项目。",
     "signedCheckingTip": "除非下方提示需要补充信息，您无需再做任何操作。我们也会通过邮件通知您。"
   },
+  "todo": {
+    "title": "您需要处理的事项",
+    "titleTip": "您所在生产项目中等待您处理的所有事项。点击按钮即可打开对应的位置。",
+    "none": "目前没有需要您处理的事项。",
+    "nda": "{name}：请先签署保密协议（NDA）以打开此生产项目。",
+    "ndaDo": "签署保密协议",
+    "prices": "{name}：订单 {number} 等待您报价（行数：{count}）。",
+    "pricesDo": "填写报价",
+    "revision": "{name}：请确认您已阅读版本 {number}。",
+    "revisionDo": "查看并确认",
+    "messages": "{name}：有新消息（未读：{count}）。",
+    "messagesDo": "阅读"
+  },
   "status": {
     "active": "进行中",
     "paused": "已暂停",

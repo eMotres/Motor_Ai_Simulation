@@ -111,7 +111,9 @@ def test_the_datasheet_leads_with_the_continuous_duty(tmp_path):
                            "rpm": 4000.0, "gamma_deg": 16.0},
                           {"name": "rated_cont", "current_arms": 24.0,
                            "rpm": 2643.0, "gamma_deg": 16.0,
-                           "duty_class": "continuous"}]}
+                           "duty_class": "continuous",
+                           # computed (owner 2026-11-01, 00e6e75b: a duty never computed has no column on the sheet)
+                           "summary": {"T_em_avg_Nm": 30.0}}]}
     blob = build_datasheet(die="D", cfg="L35", die_doc=die_doc,
                            cfg_doc=cfg_doc,
                            coupled={"rated": dict(COUPLED_L35)})

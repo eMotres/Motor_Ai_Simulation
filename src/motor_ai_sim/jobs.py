@@ -1363,6 +1363,55 @@ def require_agreement_at_simulation() -> None:
         _PA.require_agreement_at_simulation(current_owner(), current_role())
 
 
+def _identified_non_admin() -> bool:
+    """A request caller is bound and names a real, non-admin account (the web API, an agent key, an MCP tool acting as someone).  No caller (the
+    headless optimiser's subprocess, an agent-job container, a CLI) and the local single-user owner are not."""
+    from motor_ai_sim import auth as _auth
+    who = _WSP.caller()
+    return (isinstance(who, dict) and not who.get("is_admin")
+            and str(who.get("id") or "") not in ("", _auth.ADMIN_OWNER, _auth.ANON_OWNER))
+
+
+def check_named_target(tgt: Dict[str, Any]) -> None:
+    """A solve that NAMES its machine (``die`` + ``config`` in the query or the body, ``run_target.from_call``) solves THAT machine or nothing
+    (coordinator 2026-12-17): the run takes the named configuration's coil edits and mechanical losses (``coil_build``, ``mech_losses``), so a
+    name that does not resolve must not quietly fall back to the loaded context.
+
+    * the named configuration does not exist (for this caller's layers: workspace, take, published, shared; for an unbound process the
+      folder ``MOTOR_AI_SIM_CONFIG`` names) -> 404 ``configuration not found: <cfg>.yaml``, for EVERY caller - a typo never solves the
+      loaded machine, and a job in a container fails loudly;
+    * an identified non-admin caller who may not see it -> the same 404 (a hidden motor reads like a missing one); a die the caller works on
+      in his own take passes, as today;
+    * nothing named -> unchanged (the loaded context, as before);
+    * the check itself fails (anything but its answer) -> logged, the named target is KEPT, never dropped.
+    A valid, visible target is not touched: the run, its target and its numbers are exactly what they were."""
+    if not tgt:
+        return
+    from fastapi import HTTPException
+    die, cfg = str(tgt.get("die") or ""), str(tgt.get("config") or "")
+    missing = HTTPException(status_code=404, detail=f"configuration not found: {cfg}.yaml")
+    try:
+        from motor_ai_sim.routes import family as _fam
+        exists = _fam._die_file(die).is_file() and _fam._cfg_file(die, cfg).is_file()
+    except HTTPException:
+        raise                                               # a name the catalog refuses (422): loud, like on every catalog route
+    except Exception:                                       # noqa: BLE001
+        log.warning("solve target check: cannot tell whether %s/%s exists; the named target is kept", die, cfg, exc_info=True)
+        return
+    if not exists:
+        raise missing
+    try:
+        if not _identified_non_admin() or _fam._die_in_take(die):
+            return
+        _fam._require_die_access(die, None, cfg)            # layer-aware: his own workspace copy and a published die pass
+    except HTTPException as exc:
+        if exc.status_code == 404:
+            raise missing
+        log.warning("solve target check: %s/%s answered %s; the named target is kept", die, cfg, exc.status_code)
+    except Exception:                                       # noqa: BLE001
+        log.warning("solve target check: visibility of %s/%s unknown; the named target is kept", die, cfg, exc_info=True)
+
+
 def queued(kind: str, *, priority: Priority = Priority.DUTY,
            skip: Optional[Callable[[Dict[str, Any]], bool]] = None,
            run_id_from: Optional[Callable[[Dict[str, Any]], str]] = None,
@@ -1394,6 +1443,7 @@ def queued(kind: str, *, priority: Priority = Priority.DUTY,
             body = {k: kw.get(k) for k in body_keys if k in kw}
             from motor_ai_sim import run_target as _RT
             tgt = _RT.from_call(kw)          # the machine the request names (else the loaded context, at registration)
+            check_named_target(tgt)          # a named machine must exist (and be visible to an identified caller): never solve another
             if not rid:
                 rid = new_run_id(str(kind).split(".")[0])
                 if "run_id" in kw or _accepts(fn, "run_id"):

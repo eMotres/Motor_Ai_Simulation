@@ -143,7 +143,12 @@ def take_motor(req: TakeRequest, authorization: str = Header(default=None), _w: 
     ident = _fam._who_ident(_w)
     if not ident:
         raise HTTPException(401, detail="Sign in required.")
-    _fam._require_die_access(die, authorization, cfg)
+    try:
+        _fam._require_die_access(die, authorization, cfg)
+    except HTTPException as e:
+        if e.status_code != 404:
+            raise
+        raise HTTPException(404, detail="No such motor: %s / %s." % (die, cfg))   # a hidden motor answers like a missing one (config-visibility sweep)
     if not _fam._die_file(die).is_file() or not _fam._cfg_file(die, cfg).is_file():
         raise HTTPException(404, detail="No such motor: %s / %s." % (die, cfg))
     scope = req.scope if req.scope in ("config", "die") else "config"

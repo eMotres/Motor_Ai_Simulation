@@ -349,6 +349,7 @@ WRITE_ROUTES = {         # layered-only (a registered account writes into its ow
     ("PATCH", "/api/family/config/{die}/{cfg}/coil"): {"wire_beng_r": 2.5},
     ("PATCH", "/api/family/config/{die}/{cfg}/built_conductor"): {"shape": None},
     ("PATCH", "/api/family/config/{die}/{cfg}/motor_keys"): {"keys": {"magnet_fill_up": 0.5}, "dry_run": True},
+    ("PATCH", "/api/family/config/{die}/{cfg}/free_keys"): {"keys": {"motor_length": 12}, "dry_run": True},
     ("POST", "/api/family/duty/{die}/{cfg}/{duty}/duplicate"): {"name": "copy"},
     ("POST", "/api/family/duty/{die}/{cfg}/{duty}/save_continuous_point"): {"name": "continuous"},
     ("PATCH", "/api/family/duty/{die}/{cfg}/{duty}"): {"name": "renamed"},
@@ -361,6 +362,7 @@ WRITE_ROUTES = {         # layered-only (a registered account writes into its ow
 }
 BODY_ROUTES = {          # (method, path) -> body builder(cfg)
     ("POST", "/api/family/activate"): lambda c: {"die": DIE, "config": c, "duty": DUTY},
+    ("POST", "/api/take"): lambda c: {"die": DIE, "config": c},
     ("POST", "/api/family/reattach"): lambda c: {"die": DIE, "config": c, "duty": DUTY},
     ("POST", "/api/family/duty"): lambda c: {"die": DIE, "config": c, "duty": {"name": "x", "mode": "motor", "current_arms": 1.0, "rpm": 1.0, "gamma_deg": 0.0}},
     ("POST", "/api/family/duty_result"): lambda c: {"die": DIE, "config": c, "duty": DUTY, "result": {"torque_nm": 1.0}},
@@ -382,6 +384,12 @@ SELF_GATED = {           # routes whose natural "missing" answer is not a 404: g
     ("GET", "/api/model3d/{die}/{config}/simplified.step"), ("GET", "/api/model3d/{die}/{config}/simplified.glb"),
     ("GET", "/api/model3d/{die}/{config}/simplified.json"), ("GET", "/api/model3d/{die}/{config}/simplified_view.glb"),
     ("POST", "/api/family/config/{die}/{cfg}/cad_params/import"),       # multipart; tested in tests/test_construction_params.py
+    # the full model's change list and the STEP of a part subset: the same 404 as model.glb (`_entry_for`), then the full-view / download gate
+    ("GET", "/api/model3d/{die}/{config}/changes.json"), ("POST", "/api/model3d/{die}/{config}/model.step/subset"),
+    # die / config only NAME the run target (#1149): a hidden configuration is dropped at registration (jobs._visible_target), tested below
+    ("GET", "/api/simulation/physics/fem_transient"), ("GET", "/api/simulation/physics/fem_transient/ledger_match"),
+    # names only: a rename successor the caller may not see answers {"to": null}, tested below
+    ("GET", "/api/family/config_successor"),
     ("GET", "/api/propellers/cooling-options"), ("GET", "/api/propellers/{prop_id}/s1"), ("GET", "/api/system/graph"),
     # saved optimisation runs (die + config as query / body): _require_die_access(die, auth, config) answers 404 for a hidden
     # configuration, the import is catalog-write plus die-write; tested below
@@ -416,6 +424,9 @@ NOT_CONFIG_ROUTES = {    # name a `die` or a `config` that is not a catalog conf
     ("PATCH", "/api/projects/{project_id}/motors/note"),
     ("PATCH", "/api/projects/{project_id}/motors/status"), ("POST", "/api/projects/{project_id}/motors"),
     ("PATCH", "/api/projects/{project_id}/motors/report_reviewed"), ("PATCH", "/api/projects/{project_id}/motors/recommended"),
+    # board / assembly PRODUCTIONS linked to a project (die + config name a production; a motor production is refused): project edit right
+    # plus the production's owner / engineer (development/productions.py)
+    ("POST", "/api/projects/{project_id}/productions/link"), ("DELETE", "/api/projects/{project_id}/productions/link"),
     # activity digest settings of a PRODUCTION (die + config name a production, not a catalog configuration): admin only
     # (tests/test_digest.py::test_production_settings_are_admin_only)
     ("GET", "/api/digest/settings/production/{die}/{config}"), ("PUT", "/api/digest/settings/production/{die}/{config}"),
@@ -1756,3 +1767,28 @@ def test_saved_optimisation_runs_hide_a_hidden_configuration(env):
         assert r.status_code in (401, 403, 404), (who, r.status_code)
     r = client.get("/api/optimization/runs", params={"die": DIE, "config": PUB}, headers=env["plain"])
     assert r.status_code == 200 and r.json()["runs"] == []
+
+
+def test_config_successor_does_not_name_a_hidden_configuration(env, monkeypatch):
+    from motor_ai_sim import config_move
+    monkeypatch.setattr(config_move, "successor", lambda roots, die, cfg: {"die": DIE, "config": PRIV})
+    url = "/api/family/config_successor"
+    for who in ("plain", "anon"):
+        r = client.get(url, params={"die": DIE, "config": "L39"}, headers=env[who])
+        assert r.status_code == 200 and r.json() == {"to": None}, (who, r.text)
+    for who in ("admin", "granted"):
+        assert client.get(url, params={"die": DIE, "config": "L39"}, headers=env[who]).json() == {"to": {"die": DIE, "config": PRIV}}, who
+
+
+def test_a_solve_does_not_take_a_hidden_configuration_as_its_target(monkeypatch):
+    """fem_transient's die / config name the run target (coil edits, mechanical losses): a configuration the caller may not see is dropped
+    at registration, so the run is for the loaded context - as for one that does not exist."""
+    from motor_ai_sim import jobs
+    from motor_ai_sim import motor_access as MA
+    monkeypatch.setattr(MA, "catalog_access", lambda authorization=None: {"mode": "granted"})
+    monkeypatch.setattr(MA, "may_see_config", lambda access, die, cfg: cfg == PUB)
+    assert jobs._visible_target({"die": DIE, "config": PUB}) == {"die": DIE, "config": PUB}
+    assert jobs._visible_target({"die": DIE, "config": PRIV}) == {}
+    assert jobs._visible_target({}) == {}
+    monkeypatch.setattr(MA, "may_see_config", lambda *a: (_ for _ in ()).throw(RuntimeError("x")))
+    assert jobs._visible_target({"die": DIE, "config": PUB}) == {}                 # an unknown answer names no machine

@@ -10,7 +10,7 @@ import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import { useTranslation } from 'react-i18next';
 import HelpTip from '../../../components/common/HelpTip';
 import { productionApi } from '../api';
-import { draftProblems, draftTotal, emptyLine, SHOP_CURRENCIES, SHOP_STATES, type ShopFee, type ShopLine, type ShopOrder } from '../shopOrders';
+import { allocationOk, draftProblems, draftTotal, emptyLine, landedByTarget, SHOP_CURRENCIES, SHOP_STATES, type ShopFee, type ShopLine, type ShopOrder } from '../shopOrders';
 import type { Part, ProdCtx } from '../types';
 
 interface Draft { shop: string; shop_order_number: string; ordered_on: string; received_on: string; currency: string; status: string; notes: string; lines: ShopLine[]; fees: ShopFee[] }
@@ -29,6 +29,21 @@ const ShopOrderEditor: React.FC<{ ctx: ProdCtx; parts: Part[]; order: ShopOrder 
     const [err, setErr] = useState<string | null>(null);
     const [skipped, setSkipped] = useState<Array<{ row: number; reason: string }>>([]);
     const [noPrice, setNoPrice] = useState(0);
+    const [allocAt, setAllocAt] = useState<number | null>(null);          // the line whose allocation is being edited
+    const [targets, setTargets] = useState<Array<{ die: string; config: string }>>([]);
+    useEffect(() => { if (ctx.canOrder) productionApi.list().then((ps) => setTargets(ps.map((p) => ({ die: p.die, config: p.config })))).catch(() => setTargets([])); }, [ctx.canOrder]);
+    const home = `${ctx.die} / ${ctx.config}`;
+    const allocText = (l: ShopLine) => {
+      if (!l.allocations && !Number(l.to_stock || 0)) return t('shopOrders.allocAll');
+      const parts = (l.allocations ?? []).map((a) => `${`${a.die} / ${a.config}` === home ? t('shopOrders.here') : a.config} ${a.qty}`);
+      if (Number(l.to_stock || 0)) parts.push(`${t('shopOrders.stock')} ${l.to_stock}`);
+      return parts.join(' · ');
+    };
+    const startAlloc = (i: number) => {
+      const l = d.lines[i];
+      if (!l.allocations) setLine(i, { allocations: [{ die: ctx.die, config: ctx.config, part_id: l.part_id, qty: Number(l.qty) || 1 }], to_stock: 0 });
+      setAllocAt(i);
+    };
     const edit = ctx.canOrder;                           // writers only; a reader sees the order as it is
     const problems = draftProblems(d);
     const setLine = (i: number, patch: Partial<ShopLine>) => setD({ ...d, lines: d.lines.map((l, j) => (j === i ? { ...l, ...patch } : l)) });
@@ -71,7 +86,7 @@ const ShopOrderEditor: React.FC<{ ctx: ProdCtx; parts: Part[]; order: ShopOrder 
             <Table size="small" sx={{ '& td, & th': { fontSize: 12, py: 0.25 } }}>
               <TableHead><TableRow>
                 <TableCell>{t('shopOrders.code')}</TableCell><TableCell>{t('shopOrders.mpn')}</TableCell><TableCell>{t('shopOrders.description')}</TableCell>
-                <TableCell>{t('shopOrders.part')}</TableCell><TableCell align="right">{t('shopOrders.qty')}</TableCell>
+                <TableCell>{t('shopOrders.part')}</TableCell><TableCell align="right">{t('shopOrders.qty')}</TableCell><TableCell>{t('shopOrders.allocation')}</TableCell>
                 {money && <TableCell align="right">{t('shopOrders.unitPrice')}</TableCell>}{edit && <TableCell />}
               </TableRow></TableHead>
               <TableBody>
@@ -87,6 +102,10 @@ const ShopOrderEditor: React.FC<{ ctx: ProdCtx; parts: Part[]; order: ShopOrder 
                       </TextField>
                     </TableCell>
                     <TableCell align="right" sx={{ width: 80 }}><TextField variant="standard" value={l.qty} disabled={!edit} inputProps={{ inputMode: 'numeric', style: { textAlign: 'right' } }} onChange={(e) => setLine(i, { qty: e.target.value })} /></TableCell>
+                    <TableCell sx={{ minWidth: 140 }}>
+                      <Button size="small" disabled={!edit} data-testid="shop-alloc" onClick={() => startAlloc(i)}
+                        sx={{ textTransform: 'none', fontSize: 11.5, color: allocationOk(l) ? 'var(--text-2)' : '#f87171', justifyContent: 'flex-start' }}>{allocText(l)}</Button>
+                    </TableCell>
                     {money && <TableCell align="right" sx={{ width: 100 }}><TextField variant="standard" value={l.unit_price ?? ''} disabled={!edit} inputProps={{ inputMode: 'decimal', style: { textAlign: 'right' } }} onChange={(e) => setLine(i, { unit_price: e.target.value })} /></TableCell>}
                     {edit && <TableCell sx={{ width: 36 }}><IconButton size="small" aria-label={t('shopOrders.removeLine')} onClick={() => setD({ ...d, lines: d.lines.filter((_, j) => j !== i) })}><DeleteOutlineIcon sx={{ fontSize: 16 }} /></IconButton></TableCell>}
                   </TableRow>
@@ -94,6 +113,39 @@ const ShopOrderEditor: React.FC<{ ctx: ProdCtx; parts: Part[]; order: ShopOrder 
               </TableBody>
             </Table>
           </Paper>
+          {allocAt !== null && d.lines[allocAt] && (() => {
+            const i = allocAt, l = d.lines[i], allocs = l.allocations ?? [];
+            const setAllocs = (a: typeof allocs) => setLine(i, { allocations: a });
+            return (
+              <Paper variant="outlined" sx={{ p: 1.25, display: 'flex', flexDirection: 'column', gap: 0.75 }} data-testid="shop-alloc-editor">
+                <Typography sx={{ fontSize: 12.5, fontWeight: 700 }}>{t('shopOrders.allocFor', { line: l.code || l.description, qty: l.qty })}</Typography>
+                {allocs.map((a, k) => (
+                  <Box key={k} sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
+                    <TextField select size="small" sx={{ minWidth: 260 }} value={`${a.die}\u0000${a.config}`}
+                      onChange={(e) => { const [die, config] = e.target.value.split('\u0000'); setAllocs(allocs.map((x, j) => (j === k ? { die, config, part_id: `${die} / ${config}` === home ? l.part_id : '', qty: x.qty } : x))); }}>
+                      {[{ die: ctx.die, config: ctx.config }, ...targets.filter((p) => `${p.die} / ${p.config}` !== home)].map((p) => (
+                        <MenuItem key={`${p.die}/${p.config}`} value={`${p.die}\u0000${p.config}`}>{`${p.die} / ${p.config}`}</MenuItem>))}
+                    </TextField>
+                    <TextField size="small" label={t('shopOrders.qty')} value={a.qty} sx={{ width: 90 }} onChange={(e) => setAllocs(allocs.map((x, j) => (j === k ? { ...x, qty: e.target.value } : x)))} />
+                    <IconButton size="small" aria-label={t('shopOrders.removeLine')} onClick={() => setAllocs(allocs.filter((_, j) => j !== k))}><DeleteOutlineIcon sx={{ fontSize: 16 }} /></IconButton>
+                  </Box>
+                ))}
+                <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
+                  <Button size="small" sx={{ textTransform: 'none' }} onClick={() => setAllocs([...allocs, { die: ctx.die, config: ctx.config, part_id: l.part_id, qty: 1 }])}>{t('shopOrders.addAlloc')}</Button>
+                  <TextField size="small" label={t('shopOrders.toStock')} value={l.to_stock ?? 0} sx={{ width: 110 }} onChange={(e) => setLine(i, { to_stock: e.target.value })} />
+                  {!allocationOk(l) && <Typography sx={{ fontSize: 12, color: '#f87171' }}>{t('shopOrders.err.allocation')}</Typography>}
+                  <Box sx={{ flex: 1 }} />
+                  <Button size="small" variant="outlined" sx={{ textTransform: 'none' }} onClick={() => setAllocAt(null)}>{t('shopOrders.done')}</Button>
+                </Box>
+              </Paper>
+            );
+          })()}
+          {money && order?.landed && order.landed.length > 0 && (
+            <Box sx={{ display: 'flex', gap: 0.75, flexWrap: 'wrap', alignItems: 'center' }} data-testid="shop-landed">
+              <Typography sx={{ fontSize: 12, fontWeight: 700 }}>{t('shopOrders.landed')}</Typography><HelpTip title={t('shopOrders.landedTip')} />
+              {landedByTarget(order.landed).map((x) => <Chip key={x.target} size="small" label={`${x.target === 'stock' ? t('shopOrders.stock') : x.target}: ${x.amount.toFixed(2)} ${x.currency}`} />)}
+            </Box>
+          )}
           {edit && (
             <Box sx={{ display: 'flex', gap: 1, alignItems: 'flex-start', flexWrap: 'wrap' }}>
               <Button size="small" sx={{ textTransform: 'none' }} onClick={() => setD({ ...d, lines: [...d.lines, emptyLine()] })}>{t('shopOrders.addLine')}</Button>

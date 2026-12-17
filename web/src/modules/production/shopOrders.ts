@@ -1,14 +1,19 @@
 // Shop orders (Orders design PR 2): purchases on an outside shop, recorded to match the ERP.  The server (production/shop_orders.py) is the
 // rule; this file only helps the form: an empty line, the total to the cent (integer cents, like the server's Decimal), the draft check.
 
-export interface ShopLine { line_id?: string; code: string; mpn: string; description: string; part_id: string; qty: number | string; unit_price?: number | string }
+export interface ShopAllocation { die: string; config: string; part_id?: string; qty: number | string }
+export interface ShopLine { line_id?: string; code: string; mpn: string; description: string; part_id: string; qty: number | string; unit_price?: number | string;
+  /** where the bought quantity goes (PR 3): productions + stock; bought = Σ allocations + to_stock (server-enforced).  Absent = all to this production. */
+  allocations?: ShopAllocation[]; to_stock?: number | string }
+/** One bucket of a shop order's money (server `landed`): goods + its share of the fees, in cents of the order's currency. */
+export interface LandedRow { kind: 'production' | 'stock'; die?: string; config?: string; part_id?: string; code?: string; qty: number; goods_cents: number; fee_cents: number; landed_cents: number; currency: string }
 export interface ShopFee { label: string; amount?: number | string }
 export interface ShopOrder {
   id: string; number: string; kind: 'shop'; shop: string; shop_order_number: string; ordered_on: string | null; received_on: string | null;
   currency: string; status: string; notes: string; lines: ShopLine[]; fees: ShopFee[]; created_at: string; created_by: string;
   history?: Array<{ status: string; at: string; by: string }>;
   /** only for who sees order prices (server) */
-  total?: number;
+  total?: number; landed?: LandedRow[];
 }
 export const SHOP_STATES = ['ordered', 'shipped', 'partly_received', 'received', 'cancelled'] as const;
 export const SHOP_CURRENCIES = ['EUR', 'USD', 'CNY', 'GBP', 'JPY', 'CHF', 'RUB'] as const;
@@ -27,6 +32,24 @@ export function draftTotal(lines: readonly ShopLine[], fees: readonly ShopFee[])
 }
 
 /** What blocks saving, as locale keys (empty = may save). */
+/** Σ allocations + to stock = bought, for a line whose allocation was edited (an untouched line goes wholly to its production). */
+export function allocationOk(ln: ShopLine): boolean {
+  if (ln.allocations === undefined && (ln.to_stock === undefined || ln.to_stock === '')) return true;
+  const a = (ln.allocations ?? []).reduce((s, x) => s + num(x.qty), 0);
+  return a + num(ln.to_stock ?? 0) === num(ln.qty) && (ln.allocations ?? []).every((x) => Number.isInteger(num(x.qty)) && num(x.qty) >= 1);
+}
+
+/** Landed cost by production and stock, per currency, from the server's buckets (cents summed, then shown in units). */
+export function landedByTarget(rows: readonly LandedRow[]): Array<{ target: string; qty: number; amount: number; currency: string }> {
+  const m = new Map<string, { qty: number; cents: number; currency: string }>();
+  for (const r of rows) {
+    const key = r.kind === 'stock' ? 'stock' : `${r.die} / ${r.config}`;
+    const cur = m.get(key) ?? { qty: 0, cents: 0, currency: r.currency };
+    cur.qty += r.qty; cur.cents += r.landed_cents; m.set(key, cur);
+  }
+  return [...m].map(([target, v]) => ({ target, qty: v.qty, amount: v.cents / 100, currency: v.currency }));
+}
+
 export function draftProblems(d: { shop: string; currency: string; lines: readonly ShopLine[]; fees: readonly ShopFee[] }): string[] {
   const out: string[] = [];
   if (!d.shop.trim()) out.push('shopOrders.err.shop');
@@ -35,5 +58,6 @@ export function draftProblems(d: { shop: string; currency: string; lines: readon
   if (d.lines.some((ln) => !ln.code.trim() && !ln.description.trim())) out.push('shopOrders.err.lineName');
   if (d.lines.some((ln) => !Number.isInteger(num(ln.qty)) || num(ln.qty) < 1)) out.push('shopOrders.err.qty');
   if (d.lines.some((ln) => !(num(ln.unit_price) >= 0)) || d.fees.some((f) => !(num(f.amount) >= 0))) out.push('shopOrders.err.money');
+  if (d.lines.some((ln) => !allocationOk(ln))) out.push('shopOrders.err.allocation');
   return out;
 }

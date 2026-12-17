@@ -20,3 +20,14 @@ test('a shop order has no send, mail or supplier action on the page', () => {
   const dlg = readFileSync(new URL('../components/ShopOrderDialog.tsx', import.meta.url), 'utf8');
   assert.doesNotMatch(dlg, /sendOrder|placeOrder|supplier_note|mail/i);
 });
+
+test('allocation: an untouched line goes to its production; an edited one must add up', () => {
+  const l = { ...S.emptyLine(), code: 'c', qty: 10, unit_price: 1 };
+  assert.equal(S.allocationOk(l), true);
+  assert.equal(S.allocationOk({ ...l, allocations: [{ die: 'd', config: 'a', qty: 3 }, { die: 'd', config: 'b', qty: 2 }], to_stock: 5 }), true);
+  assert.equal(S.allocationOk({ ...l, allocations: [{ die: 'd', config: 'a', qty: 3 }], to_stock: 5 }), false);
+  assert.deepEqual(S.draftProblems({ shop: 'X', currency: 'EUR', lines: [{ ...l, allocations: [], to_stock: 1 }], fees: [] }), ['shopOrders.err.allocation']);
+  assert.deepEqual(S.landedByTarget([{ kind: 'production', die: 'd', config: 'a', qty: 4, goods_cents: 400, fee_cents: 40, landed_cents: 440, currency: 'USD' },
+    { kind: 'stock', qty: 6, goods_cents: 600, fee_cents: 60, landed_cents: 660, currency: 'USD' }]),
+    [{ target: 'd / a', qty: 4, amount: 4.4, currency: 'USD' }, { target: 'stock', qty: 6, amount: 6.6, currency: 'USD' }]);
+});

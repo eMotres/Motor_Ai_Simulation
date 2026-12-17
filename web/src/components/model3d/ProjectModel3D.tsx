@@ -24,6 +24,7 @@ import { bool, oneOf, readView, writeView } from '../../lib/viewMemory';
 import { openingSource, sourceScope, type ModelSource } from './projectModelSource';
 import { categoryLabeller } from '../../lib/cadCategories';
 import { hasFrameless, modelTree, notFrameless } from './projectModelTree';
+import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
 
 const API = ((import.meta.env.VITE_API_URL ?? 'http://localhost:8001') as string).replace(/\/$/, '');
 const enc = encodeURIComponent;
@@ -154,7 +155,7 @@ const ProjectModel3D: React.FC<{ projectId: string; motors: ReadonlyArray<{ die:
     } catch (e: any) { setErr(e?.message ?? String(e)); } finally { setBusy(false); }
   };
 
-  const patch = useCallback(async (row: ProjectModelRow, body: { archived?: boolean; visible_to_customer?: boolean; show_part_names?: boolean }) => {
+  const patch = useCallback(async (row: ProjectModelRow, body: { archived?: boolean; visible_to_customer?: boolean; show_part_names?: boolean; note?: string | null }) => {
     setBusy(true); setErr(null);
     try {
       const r = await fetch(`${base(projectId)}/${enc(row.id)}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -229,9 +230,11 @@ const ProjectModel3D: React.FC<{ projectId: string; motors: ReadonlyArray<{ die:
       {source === 'uploaded' && (
         <>
           {shown && (
-            <Tooltip title={`sha256 ${shown.sha256}`}>
-              <Typography data-testid="project-model-line" sx={{ fontSize: 12.5, color: 'var(--text-2)' }}>
-                {shown.name} · {t('project.revision')} {shown.revision} · {date(shown.uploaded_at)} · sha256 {shown.sha256.slice(0, 12)}…{shown.note ? ` · ${shown.note}` : ''}
+            // one short line (owner 2026-12-17: «длинную строчку, она не нужна»): file, revision, date; never wraps, an overlong name ends in
+            // an ellipsis.  The checksum and the uploader's note are in the tooltip.
+            <Tooltip title={<Box sx={{ whiteSpace: 'pre-line', fontSize: 12 }}>{`${shown.name}\nsha256 ${shown.sha256}`}{shown.note ? `\n${t('project.note')}: ${shown.note}` : ''}</Box>}>
+              <Typography data-testid="project-model-line" noWrap sx={{ fontSize: 12.5, color: 'var(--text-2)', minWidth: 0, maxWidth: '100%' }}>
+                {t('project.revision')} {shown.revision} · {date(shown.uploaded_at)} · {shown.name}
               </Typography>
             </Tooltip>
           )}
@@ -263,7 +266,16 @@ const ProjectModel3D: React.FC<{ projectId: string; motors: ReadonlyArray<{ die:
                       onClick={() => { if (!m.archived) setPicked(m.id); }}>
                       <TableCell sx={{ fontSize: 12.5 }}>{m.revision}{m.archived ? ` · ${t('project.archived')}` : ''}</TableCell>
                       <TableCell sx={{ fontSize: 12.5 }}><Tooltip title={`sha256 ${m.sha256}`}><span>{m.name} ({formatBytes(m.size)})</span></Tooltip></TableCell>
-                      <TableCell sx={{ fontSize: 12.5, whiteSpace: 'normal', maxWidth: 320 }}>{m.note}</TableCell>
+                      <TableCell sx={{ fontSize: 12.5, whiteSpace: 'normal', maxWidth: 320 }} onClick={(e) => e.stopPropagation()}>
+                        {m.note}
+                        {/* the "what changed" note of this revision, corrected or cleared without a new upload (owner 2026-12-17) */}
+                        <Tooltip title={t('project.editNote')}>
+                          <span><IconButton size="small" disabled={busy} aria-label={t('project.editNote')} data-testid="project-model-edit-note" sx={{ ml: 0.25, p: 0.25 }}
+                            onClick={() => { const next = window.prompt(t('project.editNote'), m.note ?? ''); if (next !== null && next !== (m.note ?? '')) void patch(m, { note: next }); }}>
+                            <EditOutlinedIcon sx={{ fontSize: 14 }} />
+                          </IconButton></span>
+                        </Tooltip>
+                      </TableCell>
                       <TableCell sx={{ fontSize: 12.5 }}>{date(m.uploaded_at)}{m.uploader ? ` · ${m.uploader}` : ''}</TableCell>
                       <TableCell onClick={(e) => e.stopPropagation()}>
                         <Switch size="small" checked={!!m.visible_to_customer} disabled={busy} inputProps={{ 'aria-label': t('project.visible') }}

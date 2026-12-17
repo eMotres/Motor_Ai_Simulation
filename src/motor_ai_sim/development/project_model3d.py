@@ -344,8 +344,9 @@ async def _upload(project_id: str, user: dict, form) -> dict:
 
 @router.patch("/{project_id}/model3d/{model_id}")
 async def patch_model(request: Request, project_id: str, model_id: str):
-    """Staff only: ``visible_to_customer``, ``show_part_names`` (bool) and ``archived`` (true = archive, false = restore).  Nothing is
-    deleted."""
+    """Staff only: ``visible_to_customer``, ``show_part_names`` (bool), ``archived`` (true = archive, false = restore) and ``note`` (the
+    uploader's "what changed" text of this revision: a string, or "" / null to clear it; owner 2026-12-17 - it could not be corrected after
+    the upload).  Nothing is deleted; every change is audited."""
     user, _project, _role, staff = _context(request, project_id)
     _require_staff(staff)
     try:
@@ -353,13 +354,20 @@ async def patch_model(request: Request, project_id: str, model_id: str):
     except Exception:                                       # noqa: BLE001
         body = None
     if not isinstance(body, dict) or not body:
-        raise HTTPException(status_code=422, detail="Send visible_to_customer, show_part_names and / or archived")
-    unknown = sorted(set(body) - {"visible_to_customer", "show_part_names", "archived"})
+        raise HTTPException(status_code=422, detail="Send visible_to_customer, show_part_names, archived and / or note")
+    unknown = sorted(set(body) - {"visible_to_customer", "show_part_names", "archived", "note"})
     if unknown:
         raise HTTPException(status_code=422, detail="Unknown field(s): " + ", ".join(unknown))
     for key in body:
-        if not isinstance(body[key], bool):
+        if key != "note" and not isinstance(body[key], bool):
             raise HTTPException(status_code=422, detail="%s must be true or false" % key)
+    if "note" in body:
+        if body["note"] is not None and not isinstance(body["note"], str):
+            raise HTTPException(status_code=422, detail="note must be text, or null to clear it")
+        try:
+            body["note"] = models.clean_document_label(body["note"] or "", _NOTE_MAX, "note")
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc))
     _find(project_id, model_id, True, include_archived=True)
     _flush(project_id)
     changes: dict = {}
@@ -383,6 +391,11 @@ async def patch_model(request: Request, project_id: str, model_id: str):
                     _queue(doc, user, "model3d.visibility", r)
                 if "show_part_names" in changes:
                     _queue(doc, user, "model3d.part_names", r)
+                if "note" in body and str(r.get("note") or "") != body["note"]:
+                    old = str(r.get("note") or "")
+                    r["note"] = body["note"]
+                    changes["note"] = body["note"]
+                    _queue(doc, user, "model3d.note", r, {"old": old, "new": body["note"]})
                 return dict(r)
         return None
 

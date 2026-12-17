@@ -2,7 +2,7 @@
 not decided by membership of a production (review of #1217):
 * readers: admins and STAFF accounts (``development.access.is_staff``: an enabled account with the GLOBAL role admin or engineer, never an
   MCP agent, never a factory account, never a project role);
-* an account that is a factory (oem) member of ANY production gets 403, whatever else it is; so does a customer;
+* an account that is a factory (oem) member of ANY production gets 403, whatever else it is, unless it is an admin; so does a customer;
 * money (unit costs, landed costs) only for admins and staff who hold the orders-and-prices right in some production;
 * a source names its production and order only to who may read that production's orders; otherwise it shows the shop and the quantity.
 Corrections: admins and the staff holders of the right."""
@@ -26,15 +26,14 @@ def _who(request: Request) -> tuple:
     if user is None:
         raise HTTPException(status_code=401, detail="Sign in required.")
     email = str(user.get("email") or "").strip().lower()
-    admin = access.is_admin(user)
+    if access.is_admin(user):
+        return user, True, None                             # FIRST: an admin once listed as oem somewhere (a test, a mistake) still reads
     member_of = [access.load_production(str(rec.get("die") or ""), str(rec.get("config") or "")) for rec in R._production_list_for(email, False)]
     member_of = [p for p in member_of if p is not None]
     if any(models.is_member(email, p) == "oem" for p in member_of):
         raise HTTPException(status_code=403, detail="The stock is not shared with this account.")       # a factory member: never, whatever else
-    if not (admin or DA.is_staff(user)):
+    if not DA.is_staff(user):
         raise HTTPException(status_code=403, detail="The stock is not shared with this account.")
-    if admin:
-        return user, True, None
     readable = {(p.get("die"), p.get("config")) for p in member_of if access.can_read_orders(user, p)}
     money = any(access.can_order_and_price(user, p) for p in member_of)
     return user, money, readable

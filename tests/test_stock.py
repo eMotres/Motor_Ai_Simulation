@@ -129,3 +129,13 @@ def test_two_corrections_at_once_never_take_the_stock_below_zero(env):
         t.join()
     assert sorted(x if isinstance(x, str) else "ok" for x in got) == ["negative", "ok"]
     assert [it["qty"] for it in K.items()] == [2]
+
+
+def test_an_admin_listed_as_oem_somewhere_still_reads_the_stock_with_money(env):
+    from tests.test_production_access import ADMIN
+    c = env["client"]
+    _shop(env)
+    assert c.post(f"/api/admin/production/{DIE}/{OTHER}", headers=env["admin"],
+                  json={"title": {"en": "Meter", "zh": "表", "src_lang": "en"}, "order_quantity": 1, "members": [{"email": ADMIN, "role": "oem"}]}).status_code in (200, 201)
+    got = c.get("/api/stock", headers=env["admin"])
+    assert got.status_code == 200 and got.json()["money"] is True and "unit_cost" in got.json()["items"][0]

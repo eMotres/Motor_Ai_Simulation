@@ -103,10 +103,15 @@ def history(production: Dict[str, Any]) -> List[Dict[str, Any]]:
     return [h for h in (production.get(HISTORY_FIELD) or []) if isinstance(h, dict)]
 
 
+#: fields of production.json that header / list responses never send: the spec history (its own route) and the confirmation settings
+#: (who is excluded, the baseline file list - read through the confirmation routes only, 2026-12-17)
+_PRIVATE_FIELDS = (HISTORY_FIELD, "confirmations")
+
+
 def public(production: Any) -> Any:
-    """The record as the header / list responses send it: the history stays out (it is read through the spec_config route)."""
-    if isinstance(production, dict) and HISTORY_FIELD in production:
-        return {k: v for k, v in production.items() if k != HISTORY_FIELD}
+    """The record as the header / list responses send it: the history and the confirmation settings stay out."""
+    if isinstance(production, dict) and any(k in production for k in _PRIVATE_FIELDS):
+        return {k: v for k, v in production.items() if k not in _PRIVATE_FIELDS}
     return production
 
 

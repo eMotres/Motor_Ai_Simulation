@@ -76,6 +76,23 @@ async def admin_order_renumber(request: Request, admin_user: dict = Depends(auth
         raise HTTPException(status_code=e.status, detail={"code": e.code, "message": str(e)})
 
 
+@router.put("/{die}/{config}/confirmations")
+async def admin_confirmations(request: Request, die: str, config: str, admin_user: dict = Depends(auth.require_admin)):
+    """Switch the confirmation of changes on for one production: {mode: "A" (new revisions only) | "B" (also the current files),
+    engineers: bool, dry_run: bool (default true)}.  The dry run returns how many items each member would get."""
+    from motor_ai_sim.production import confirmations as C
+    production = load_production(die, config)
+    if production is None:
+        raise HTTPException(status_code=404, detail="No such production")
+    body = await request.json()
+    body = body if isinstance(body, dict) else {}
+    try:
+        return C.switch_on(die, config, production, str(admin_user.get("email") or ""), str(body.get("mode") or "A"),
+                           bool(body.get("engineers")), body.get("dry_run", True) is not False)
+    except C.ConfirmError as e:
+        raise HTTPException(status_code=e.status, detail={"code": e.code, "message": str(e)})
+
+
 @router.get("")
 def admin_list(admin_user: dict = Depends(auth.require_admin)):
     return {"productions": _production_list_admin()}

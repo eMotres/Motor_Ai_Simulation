@@ -353,6 +353,11 @@ export const productionApi = {
   /** Stock: to_stock of received shop orders + corrections (money only for the orders-and-prices writers). */
   stock: () => call<{ items: import('./stock').StockItem[]; money: boolean; can_correct: boolean }>('GET', '/api/stock'),
   correctStock: (body: { item: string; qty_delta: number; reason: string; location?: string }) => call<{ entry: unknown }>('POST', '/api/stock/corrections', body),
+  /** Confirmations: the caller's items to answer, an answer (a person only), the status (owner / engineers / admins). */
+  confirmMine: (die: string, config: string) => call<{ enabled: boolean; items: import('./confirmations').ConfirmItem[] }>('GET', `${base(die, config)}/confirmations/mine`),
+  confirmAnswer: (die: string, config: string, item: string, state: 'seen' | 'agreed' | 'disagreed', reason?: string) =>
+    call<{ item: import('./confirmations').ConfirmItem }>('POST', `${base(die, config)}/confirmations/answer`, { item, state, ...(reason ? { reason } : {}) }),
+  confirmStatus: (die: string, config: string) => call<import('./confirmations').ConfirmStatus>('GET', `${base(die, config)}/confirmations/status`),
   allOrders: async () => (await call<{ orders: import('./ordersAll').AllOrderRow[] }>('GET', '/api/orders')).orders,
   orders: async (die: string, config: string) => (await call<{ orders: OrderSummary[] }>('GET', `${base(die, config)}/orders`)).orders,
   orderPlaced: (die: string, config: string, id: string, orderedOn?: string) =>

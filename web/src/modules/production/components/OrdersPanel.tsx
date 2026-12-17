@@ -189,6 +189,7 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
         <BackToListButton testId="orders-all" label={t('orders.all')} onClick={leave} />
         <Typography sx={{ fontSize: 15, fontWeight: 800 }}>{order.number}</Typography>
+        {!!order.number_was?.length && <Typography data-testid="order-number-was" sx={{ fontSize: 12, color: 'var(--text-3)' }}>{t('orders.numberWas', { list: order.number_was.join(', ') })}</Typography>}
         <Chip size="small" color={STATUS_COLOR[order.status]} label={t(`orders.status.${order.status}`)} data-testid="order-status" />
         {order.supplier_submit && (
           <Tooltip title={t('orders.supplierSubmitTip', { by: order.supplier_submit.by, count: order.supplier_submit.changes })}>

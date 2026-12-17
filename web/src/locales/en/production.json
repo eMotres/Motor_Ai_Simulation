@@ -1159,6 +1159,7 @@
     "supplierNone": "Not chosen yet – save as draft"
   },
   "orders": {
+    "numberWas": "was {list}",
     "tip": "The orders made from the BOM. A draft can be edited and deleted; ordering it writes the manufacturer, the date and the quantity into the ordering status; paid is a status mark only (nothing is paid here); a placed order is never deleted, only cancelled with a reason. Prices are visible only to those with the price right and are never in the files sent to the manufacturer.",
     "none": "No orders yet. Select parts in the BOM and press Order.",
     "open": "Open order",

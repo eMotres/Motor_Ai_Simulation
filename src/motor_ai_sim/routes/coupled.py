@@ -4457,13 +4457,21 @@ def _thermal_solve(body: Dict[str, Any], cooling: Dict[str, Any], *,
     if capture is not None:
         kw["_em_capture"] = capture
 
-    th._progress.start(total=2, kind="field",
-                       phase="loss map — the coupled run's own solve",
-                       composition="conduction + post-processing")
+    # INSIDE A RUN the thermal half has no tracker of its own: progress.py resolves every router's `_progress` to the CURRENT run,
+    # so a start()/finish() here re-targeted the coupled run's own bar - its total went to 2, its stage row and clock were reset,
+    # its kind stayed "field" (the strip lost its "Coupled" name) and finish() marked the loop done after its first thermal pass
+    # (2026-12-17).  The loop reports "iteration k/n — thermal" itself; the solve still checks for a Stop at every phase.
+    from motor_ai_sim import progress as _prog
+    _own_bar = _prog.current_run() is None
+    if _own_bar:
+        th._progress.start(total=2, kind="field",
+                           phase="loss map — the coupled run's own solve",
+                           composition="conduction + post-processing")
     try:
-        out = th.solve_thermal_field(progress=th._progress.callback(), **kw)
+        out = th.solve_thermal_field(progress=th._progress.callback() if _own_bar else None, **kw)
     finally:
-        th._progress.finish()
+        if _own_bar:
+            th._progress.finish()
     try:
         # `geo` is dropped from the remembered params for the same reason the
         # thermal route never stores it: it is the whole machine as a JSON

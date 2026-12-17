@@ -1,0 +1,291 @@
+"""Explicit confirmation of every production change (owner 2026-12-17: «нужно нам реализовать подтверждение всех изменений в производстве»;
+«чтобы точно понимать что все ознакомлены и согласны или нет»).
+
+ITEMS: each entry of a published revision - every new or replaced file (doc_id + version) and every change line - is one item; with the
+switch-on option B the CURRENT files at switch-on are a "baseline" set of items.  A file that a later revision supersedes leaves the open
+set (its answers stay in the history).  Revisions are immutable once published, so an item id never changes: ``<rev>:f:<doc_id>:<version>``,
+``<rev>:c:<index>``, ``base:f:<doc_id>:<version>``.
+
+WHO answers: the factory (oem) members, and the production's engineers / owner when the setting ``engineers`` is on; never a customer or a
+project viewer; minus the per-member ``exclude``.  A category-scoped supplier answers only the items of his parts (``scope``); a change line
+without a part is production-wide and not his to answer.
+
+STATES per (item, member): pending -> seen -> agreed | disagreed (+ reason).  "Seen" of a FILE comes only from the server's own view /
+download record of that file by that person after the item was published (no tap); a change line is seen when he opens it (``seen``).
+Answers are appended to ``confirmations.jsonl`` (never rewritten); the current answer is the last one; an "agreed" after a "disagreed"
+keeps the disagreement visible (``was``).  An agent never answers (person-only routes).
+
+SETTINGS (production.json ``confirmations``): {enabled, enabled_at, enabled_by, mode "A"|"B", engineers, exclude, baseline}.
+Mode A: only revisions published after the switch-on create items; B: the current files at switch-on too (``baseline``)."""
+from __future__ import annotations
+
+import json
+from typing import Any, Dict, List, Optional
+
+from motor_ai_sim import json_store
+from motor_ai_sim.production import models, store
+
+FILE = "confirmations.jsonl"
+ANSWERS = ("agreed", "disagreed")
+
+
+class ConfirmError(ValueError):
+    def __init__(self, code: str, message: str, status: int = 422):
+        super().__init__(message)
+        self.code, self.status = code, status
+
+
+def settings(production: dict) -> Dict[str, Any]:
+    s = (production or {}).get("confirmations")
+    s = s if isinstance(s, dict) else {}
+    return {"enabled": bool(s.get("enabled")), "enabled_at": s.get("enabled_at"), "enabled_by": s.get("enabled_by"),
+            "mode": "B" if s.get("mode") == "B" else "A", "engineers": bool(s.get("engineers")),
+            "exclude": [str(e).lower() for e in s.get("exclude") or [] if e], "baseline": [b for b in s.get("baseline") or [] if isinstance(b, dict)]}
+
+
+# ── items ───────────────────────────────────────────────────────────────────
+
+def _superseded_docs(revisions: List[dict]) -> set:
+    out = set()
+    for r in revisions:
+        for f in ((r.get("files") or {}).get("superseded") or []) if isinstance(r.get("files"), dict) else []:
+            if isinstance(f, dict) and f.get("doc_id"):
+                out.add(str(f["doc_id"]))
+    return out
+
+
+def items(die: str, config: str, production: dict) -> List[Dict[str, Any]]:
+    """The OPEN items of a production (nothing when the confirmation is not switched on)."""
+    st = settings(production)
+    if not st["enabled"]:
+        return []
+    revisions = [r for r in (store.load_file(die, config, "revisions.json") or {}).get("revisions", []) if isinstance(r, dict)]
+    gone = _superseded_docs(revisions)
+    out: List[Dict[str, Any]] = []
+    for b in st["baseline"]:
+        if str(b.get("doc_id")) not in gone:
+            out.append({"id": "base:f:%s:%s" % (b.get("doc_id"), b.get("version") or ""), "kind": "file", "rev": "baseline",
+                        "published_at": st["enabled_at"], "doc_id": b.get("doc_id"), "file_id": b.get("file_id"), "name": b.get("name"),
+                        "version": b.get("version"), "part_id": b.get("part_id") or ""})
+    since = str(st["enabled_at"] or "")
+    for r in revisions:
+        if str(r.get("date") or "") < since:
+            continue                                        # published before the switch-on: "not requested"
+        rev = str(r.get("number"))
+        files = r.get("files") if isinstance(r.get("files"), dict) else {}
+        for f in files.get("new") or []:
+            if isinstance(f, dict) and f.get("doc_id") and str(f["doc_id"]) not in gone:
+                out.append({"id": "%s:f:%s:%s" % (rev, f["doc_id"], f.get("version") or ""), "kind": "file", "rev": rev, "published_at": r.get("date"),
+                            "doc_id": f["doc_id"], "file_id": f.get("file_id"), "name": f.get("name"), "version": f.get("version"),
+                            "part_id": f.get("part_id") or ""})
+        for i, c in enumerate(r.get("changes") or []):
+            if isinstance(c, dict):
+                out.append({"id": "%s:c:%d" % (rev, i), "kind": "change", "rev": rev, "published_at": r.get("date"),
+                            "text": {"en": c.get("en") or "", "zh": c.get("zh") or ""}, "part_id": c.get("part_id") or ""})
+    return out
+
+
+def answerers(die: str, config: str, production: dict) -> List[Dict[str, Any]]:
+    """Who must answer, with the scope that limits him (None = every item)."""
+    from motor_ai_sim.production import revision_alert, scope
+    st = settings(production)
+    roles = ("oem", "owner", "engineer") if st["engineers"] else ("oem",)
+    out = []
+    for m in revision_alert.recipients(production):
+        if m["role"] in roles and m["email"] not in st["exclude"]:
+            cats = scope.member_categories(m["email"], production) if m["role"] == "oem" else None
+            out.append({"email": m["email"], "role": m["role"], "scope": scope.cached(die, config, cats) if cats is not None else None})
+    return out
+
+
+def concerns(item: dict, who: dict) -> bool:
+    sc = who.get("scope")
+    if sc is None:
+        return True
+    return bool(item.get("part_id")) and sc.has_part(item["part_id"])        # a scoped supplier: his parts only, never a production-wide line
+
+
+# ── answers and seen ────────────────────────────────────────────────────────
+
+def _path(die: str, config: str):
+    return store.path_for(die, config) / FILE
+
+
+def history(die: str, config: str) -> List[dict]:
+    p = _path(die, config)
+    if not p.is_file():
+        return []
+    out = []
+    for line in p.read_text(encoding="utf-8").splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict):
+            out.append(row)
+    return out
+
+
+def _views(die: str, config: str) -> Dict[tuple, str]:
+    """(email, file_id) -> the first time that person opened / downloaded that file (the production's own audit of reads)."""
+    p = store.audit_path(die, config)
+    out: Dict[tuple, str] = {}
+    if not p.is_file():
+        return out
+    for line in p.read_text(encoding="utf-8").splitlines():
+        try:
+            a = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(a, dict) and a.get("entity") == "document" and a.get("action") in ("view", "download"):
+            key = (str(a.get("who") or "").lower(), str(a.get("entity_id") or ""))
+            out.setdefault(key, str(a.get("time") or ""))
+    return out
+
+
+def state_of(item: dict, email: str, rows: List[dict], views: Dict[tuple, str]) -> Dict[str, Any]:
+    """The current state of one (item, member): pending | seen | agreed | disagreed, with when, the reason, and ``was`` = the last
+    disagreement before a later agreement (never hidden)."""
+    mine = [r for r in rows if r.get("item") == item["id"] and str(r.get("email") or "").lower() == email]
+    answers = [r for r in mine if r.get("state") in ANSWERS]
+    seen_at = None
+    if item["kind"] == "file":
+        t = views.get((email, str(item.get("file_id") or "")))
+        if t and t >= str(item.get("published_at") or ""):
+            seen_at = t
+    seen_rows = [r for r in mine if r.get("state") == "seen"]
+    if seen_rows and not seen_at:
+        seen_at = seen_rows[0].get("at")
+    out: Dict[str, Any] = {"state": "seen" if seen_at else "pending", "seen_at": seen_at, "at": seen_at, "reason": None, "was": None}
+    if answers:
+        last = answers[-1]
+        out.update(state=last["state"], at=last.get("at"), reason=last.get("reason"))
+        if last["state"] == "agreed":
+            prev = next((r for r in reversed(answers[:-1]) if r.get("state") == "disagreed"), None)
+            if prev:
+                out["was"] = {"state": "disagreed", "reason": prev.get("reason"), "at": prev.get("at")}
+    return out
+
+
+def answer(die: str, config: str, production: dict, email: str, item_id: str, state: str, reason: Any = None,
+           doc_id: Optional[str] = None) -> Dict[str, Any]:
+    """Record a person's answer: ``seen`` (a change line only), ``agreed``, or ``disagreed`` (reason required).  A file must have been opened
+    or downloaded by him first.  Appended under the file's lock; never rewritten."""
+    email = str(email or "").strip().lower()
+    who = next((w for w in answerers(die, config, production) if w["email"] == email), None)
+    item = next((i for i in items(die, config, production) if i["id"] == item_id), None)
+    if who is None or item is None or not concerns(item, who):
+        raise ConfirmError("not_found", "No such item for you to confirm.", 404)
+    if state not in ("seen", *ANSWERS):
+        raise ConfirmError("bad_state", "The answer is seen, agreed or disagreed.")
+    if state == "seen" and item["kind"] == "file":
+        raise ConfirmError("seen_by_opening", "A file counts as seen when you open or download it.", 409)
+    text = " ".join(str(reason or "").split())[:1000]
+    if state == "disagreed" and not text:
+        raise ConfirmError("reason_required", "Say why you disagree.")
+    p = _path(die, config)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    with json_store.lock_for(p):
+        cur = state_of(item, email, history(die, config), _views(die, config))
+        if state in ANSWERS and item["kind"] == "file" and cur["seen_at"] is None:
+            raise ConfirmError("not_seen", "Open the file before you answer.", 409)
+        row = {"item": item_id, "email": email, "state": state, "at": models._now(),
+               **({"reason": text} if text else {}), **({"doc_id": doc_id} if doc_id else {})}
+        with open(p, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+    return {**item, **state_of(item, email, history(die, config), _views(die, config))}
+
+
+def mine(die: str, config: str, production: dict, email: str) -> List[Dict[str, Any]]:
+    """The items this person must answer, each with his state; open ones (not agreed) first, newest revision first."""
+    email = str(email or "").strip().lower()
+    who = next((w for w in answerers(die, config, production) if w["email"] == email), None)
+    if who is None:
+        return []
+    rows, views = history(die, config), _views(die, config)
+    out = [{**i, **state_of(i, email, rows, views)} for i in items(die, config, production) if concerns(i, who)]
+    order = {"disagreed": 0, "pending": 1, "seen": 2, "agreed": 3}
+    return sorted(out, key=lambda x: (order[x["state"]], str(x.get("published_at") or "")), reverse=False)
+
+
+# ── status: one line per revision and per production ────────────────────────
+
+def _member_summary(states: List[dict]) -> str:
+    if not states:
+        return "none"
+    if any(s["state"] == "disagreed" for s in states):
+        return "disagreed"
+    if all(s["state"] == "agreed" for s in states):
+        return "agreed"
+    if all(s["state"] in ("seen", "agreed") for s in states):
+        return "seen"
+    if any(s["state"] != "pending" for s in states):
+        return "partly"
+    return "no_answer"
+
+
+def _counts(members: List[dict]) -> Dict[str, int]:
+    req = [m for m in members if m["summary"] != "none"]
+    return {"required": len(req),
+            "seen": sum(1 for m in req if m["summary"] in ("seen", "agreed")),
+            "agreed": sum(1 for m in req if m["summary"] == "agreed"),
+            "disagreed": sum(1 for m in req if m["summary"] == "disagreed"),
+            "no_answer": sum(1 for m in req if m["summary"] == "no_answer")}
+
+
+def status(die: str, config: str, production: dict, with_items: bool = False) -> Dict[str, Any]:
+    """ONE status per revision and per production (who has seen, agreed, disagreed, not answered), each member's line, and with
+    ``with_items`` the item x member matrix."""
+    st = settings(production)
+    if not st["enabled"]:
+        return {"enabled": False, "settings": {k: st[k] for k in ("mode", "engineers")}}
+    its = items(die, config, production)
+    who = answerers(die, config, production)
+    rows, views = history(die, config), _views(die, config)
+    matrix = {(i["id"], w["email"]): state_of(i, w["email"], rows, views) for i in its for w in who if concerns(i, w)}
+
+    def block(sub: List[dict]) -> Dict[str, Any]:
+        members = []
+        for w in who:
+            sts = [matrix[(i["id"], w["email"])] for i in sub if (i["id"], w["email"]) in matrix]
+            last = max((s.get("at") or "" for s in sts), default="") or None
+            members.append({"email": w["email"], "role": w["role"], "items": len(sts), "summary": _member_summary(sts), "last_at": last,
+                            "disagreed": [{"item": i["id"], "reason": matrix[(i["id"], w["email"])]["reason"]} for i in sub
+                                          if matrix.get((i["id"], w["email"]), {}).get("state") == "disagreed"]})
+        return {"counts": _counts(members), "members": [m for m in members if m["summary"] != "none"]}
+
+    revs: Dict[str, List[dict]] = {}
+    for i in its:
+        revs.setdefault(i["rev"], []).append(i)
+    out: Dict[str, Any] = {"enabled": True, "settings": {k: st[k] for k in ("mode", "engineers", "enabled_at")},
+                           "production": block(its), "revisions": [{"rev": r, **block(sub)} for r, sub in revs.items()]}
+    if with_items:
+        out["items"] = [{**i, "states": {w["email"]: matrix[(i["id"], w["email"])] for w in who if (i["id"], w["email"]) in matrix}} for i in its]
+    return out
+
+
+def switch_on(die: str, config: str, production: dict, who: str, mode: str, engineers: bool, dry_run: bool) -> Dict[str, Any]:
+    """Admin: switch the confirmation on for one production.  Mode A: only later revisions; B: also every CURRENT file now (a baseline).
+    A dry run says how many items each member would get; nothing is written."""
+    if mode not in ("A", "B"):
+        raise ConfirmError("bad_mode", "The mode is A (new revisions only) or B (also the current files).")
+    baseline = []
+    if mode == "B":
+        docs = (store.load_file(die, config, "documents.json") or {}).get("documents", [])
+        for d in docs:
+            if isinstance(d, dict) and d.get("file_id") and d.get("status") != "superseded" and not d.get("internal"):
+                baseline.append({"doc_id": d.get("id"), "file_id": d.get("file_id"), "name": d.get("name"), "version": d.get("version") or "",
+                                 "part_id": d.get("part_id") or ""})
+    preview = {**production, "confirmations": {"enabled": True, "enabled_at": models._now(), "mode": mode, "engineers": bool(engineers),
+                                               "baseline": baseline, "exclude": settings(production)["exclude"]}}
+    counts = {w["email"]: sum(1 for i in items(die, config, preview) if concerns(i, w)) for w in answerers(die, config, preview)}
+    if dry_run:
+        return {"dry_run": True, "mode": mode, "baseline_files": len(baseline), "items_per_member": counts}
+    conf = {**preview["confirmations"], "enabled_by": who}
+
+    def put(d):
+        d["confirmations"] = conf
+    store.mutate_file(die, config, "production.json", put)
+    store.append_audit(die, config, models.audit_entry(who, "update", "confirmations", f"{die}/{config}",
+                                                       {"enabled": True, "mode": mode, "engineers": bool(engineers), "baseline_files": len(baseline)}))
+    return {"dry_run": False, "mode": mode, "baseline_files": len(baseline), "items_per_member": counts}

@@ -10,6 +10,9 @@ import { useAuth } from '../../../contexts/AuthContext';
 import AssemblyProcess from './AssemblyProcess';
 import BilingualText, { useContentLang } from './BilingualText';
 import BomTable from './BomTable';
+import ToConfirmPanel from './ToConfirmPanel';
+import ConfirmStatusLine from './ConfirmStatusLine';
+import type { ConfirmStatus } from '../confirmations';
 import OrderQuantityEdit from './OrderQuantityEdit';
 import ChangesPanel from './ChangesPanel';
 import DiscussionPanel from './DiscussionPanel';
@@ -220,6 +223,12 @@ const ProductionPage: React.FC<{ die: string; config: string; onBack: () => void
     if (!prod || !ctx.canEdit || prod.access === 'project') return;
     productionApi.orders(die, config).then((o) => setOrdersOpen(o.filter((x) => x.status !== 'cancelled').length)).catch(() => setOrdersOpen(0));
   }, [prod, ctx.canEdit, die, config]);
+  // the confirmation status (owner / engineers / admins): one line for the production, one per revision in the Changes tab
+  const [confirm, setConfirm] = useState<ConfirmStatus | null>(null);
+  useEffect(() => {
+    if (!prod || !ctx.canEdit || prod.access === 'project') { setConfirm(null); return; }
+    productionApi.confirmStatus(die, config).then(setConfirm).catch(() => setConfirm(null));
+  }, [prod, ctx.canEdit, die, config]);
   const toolingPartIds = useMemo(() => data.toolingBom.map((r) => r.part_id), [data.toolingBom]);
   // the specification table is the motor's: an electronics production has none
   const visibleTabs = (prod?.scope
@@ -274,6 +283,9 @@ const ProductionPage: React.FC<{ die: string; config: string; onBack: () => void
       {prod && !loading && (
         <>
           {/* until the revision is acknowledged this stays on every tab (owner 2026-11-15: nobody read the drawing change) */}
+          {/* confirmation of every change (owner 2026-12-17): the person's own list, and for the owner / engineers / admins one status line */}
+          <ToConfirmPanel ctx={ctx} lang={ui === 'zh' ? 'zh' : 'en'} />
+          {confirm?.enabled && <Box sx={{ mb: 1 }}><ConfirmStatusLine block={confirm.production} label={t('confirm.productionLabel')} testId="confirm-status-production" /></Box>}
           {toAck > 0 && tab !== 'changes' && (
             <FactoryAckBanner die={die} config={config} pending={ackPending} onOpenChanges={() => setTab('changes')} onDone={() => { void ctx.reload(); }} />
           )}
@@ -336,7 +348,7 @@ const ProductionPage: React.FC<{ die: string; config: string; onBack: () => void
             onLoadDocument={(fileId, onProgress) => fetchFileBlob(die, config, fileId, onProgress)} />}
           {tab === 'discussion' && <DiscussionPanel threads={data.threads} parts={data.parts} ctx={ctx} members={prod.members} revisions={data.revisions.map((r) => r.number)} focusItem={initialTab === 'discussion' ? itemId : undefined} />}
           {tab === 'discussion' && ctx.canEdit && <LegacyProposals proposals={data.proposals} parts={data.parts} />}
-          {tab === 'changes' && <ChangesPanel revisions={data.revisions} currentRevision={prod.current_revision} ctx={ctx} members={prod.members} />}
+          {tab === 'changes' && <ChangesPanel revisions={data.revisions} currentRevision={prod.current_revision} ctx={ctx} members={prod.members} confirm={confirm} />}
         </>
       )}
     </Box>

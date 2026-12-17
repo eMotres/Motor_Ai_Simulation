@@ -28,7 +28,8 @@
     "admin": "管理",
     "development": "项目",
     "designer": "设计器",
-    "overview": "总览"
+    "overview": "总览",
+    "orders": "订单"
   },
   "status": {
     "connected": "已连接",

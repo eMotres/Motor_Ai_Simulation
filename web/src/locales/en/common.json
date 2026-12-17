@@ -28,7 +28,8 @@
     "admin": "Admin",
     "development": "Projects",
     "designer": "Designer",
-    "overview": "Overview"
+    "overview": "Overview",
+    "orders": "Orders"
   },
   "status": {
     "connected": "Connected",

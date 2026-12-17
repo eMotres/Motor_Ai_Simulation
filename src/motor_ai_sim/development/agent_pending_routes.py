@@ -38,7 +38,7 @@ def list_pending(project_id: str, request: Request, all: bool = False, authoriza
 def confirm_pending(project_id: str, action_id: str, request: Request, authorization: Optional[str] = Header(default=None)):
     user = _person(request, project_id, authorization)
     try:
-        return {"action": agent_pending.confirm(project_id, action_id, user)}
+        return {"action": agent_pending.confirm(project_id, action_id, user, request)}
     except agent_pending.PendingError as e:
         raise HTTPException(e.status, detail=str(e))
 

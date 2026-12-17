@@ -8,7 +8,7 @@ import math
 import re
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
@@ -1314,6 +1314,12 @@ def _visible_events(user: dict, project: dict, rows: list) -> list:
 @router.get("/{project_id}/thread")
 def get_thread(request: Request, project_id: str):
     user, project, _ = _readable_project(request, project_id)
+    return thread_view(user, project, project_id)
+
+
+def thread_view(user: dict, project: dict, project_id: str) -> dict:
+    """The thread as ``user`` may read it (``GET /thread`` and the MCP ``get_messages`` tool share it): price-restricted and staff-only
+    messages only for who may see them (an MCP agent never: development.access), each with ``resolved`` / ``unread``."""
     thread_audit.flush(project_id)                            # pending audit intents of earlier changes
     messages = _visible_events(user, project, _read_jsonl(project_id, "thread.jsonl"))
     store.append_audit(project_id, _email(user), "read", "thread", "", {})
@@ -1360,10 +1366,17 @@ async def mark_thread_read(request: Request, project_id: str):
 @router.post("/{project_id}/thread")
 async def post_thread(request: Request, project_id: str):
     user, project, _ = _readable_project(request, project_id)
+    body = await request.json()
+    return post_message_for(user, project, project_id, body)
+
+
+def post_message_for(user: dict, project: dict, project_id: str, body: Any, *, agent: Optional[str] = None) -> dict:
+    """Post one thread message as ``user`` (``POST /thread`` and the MCP ``post_message`` tool share it).  ``agent``: the MCP agent that
+    wrote it for its person - stored as ``via: "mcp"`` + ``agent`` so the page, the e-mails and the exports say "agent of <person>"
+    (agents task B, 2026-12-17).  An agent can neither read nor write a staff-only or price-restricted message (development.access)."""
     moved = thread_moved.moved_to(project)
     if moved is not None:
         raise HTTPException(status_code=409, detail=thread_moved.refusal(moved))
-    body = await request.json()
     text = str(body.get("text") or "").strip() if isinstance(body, dict) else ""
     if not text or len(text) > 10000:
         raise HTTPException(status_code=422, detail="text must contain 1 to 10000 characters")
@@ -1404,6 +1417,9 @@ async def post_thread(request: Request, project_id: str):
                "row_id": row_id, "version": version, "revision": revision}
     if reply_to is not None:
         message["reply_to"] = reply_to
+    if agent is not None:
+        message["via"] = "mcp"                              # written by the person's MCP agent: shown as "agent of <person>"
+        message["agent"] = str(agent or "agent")[:80]
     if restricted:
         message["price_restricted"] = True                  # absent = not restricted: stored messages and payloads stay as they were
     if staff_only:

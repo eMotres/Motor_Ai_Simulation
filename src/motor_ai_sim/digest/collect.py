@@ -339,6 +339,9 @@ def collect_project(project: dict, start: float, end: float, *,
         if not _in(ts, start, end):
             continue
         who_en, who_zh = _name(str(m.get("author_email") or ""), "A team member", "团队成员")
+        if m.get("agent"):                                  # written by the person's MCP agent (agents task B): said in every mail
+            agent = str(m["agent"])[:80]
+            who_en, who_zh = f"{agent}, agent of {who_en}", f"{who_zh} 的代理 {agent}"
         text = excerpt(m.get("text"))
         mid = str(m.get("id") or "")
         items.append(Item("message", ts, f"New message from {who_en}: {text}", f"{who_zh} 的新留言：{text}",

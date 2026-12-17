@@ -215,7 +215,7 @@ def generate(die: str, config: str, *, include_internal: bool = True) -> dict:
     for t in threads:
         if t.get("resolved") or str(t.get("status") or "").lower() in ("closed", "resolved", "done"):
             continue
-        if t.get("order_id"):                                       # an order thread is between us and one supplier, not a factory checklist item
+        if models.is_restricted_thread(t):                          # an order / private thread is between us and one party, not a factory checklist item
             continue
         msgs = [m for m in (t.get("messages") or []) if isinstance(m, dict)]
         first = _bi(msgs[0].get("text")) if msgs else ("", "")

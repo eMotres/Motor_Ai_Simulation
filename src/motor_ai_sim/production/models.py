@@ -956,6 +956,13 @@ def normalize_message(raw: dict) -> dict:
     return out
 
 
+def is_restricted_thread(t: Any) -> bool:
+    """A thread between us and ONE party: an order's thread (its supplier company) or a member's private thread (``private_to``: a
+    disagreement with a change).  Never the ordinary thread of a part or the General thread, never a factory checklist item, never opened
+    to the customer.  Every place that tells the ordinary threads apart uses this (review of #1221)."""
+    return isinstance(t, dict) and bool(t.get("order_id") or t.get("private_to"))
+
+
 def normalize_thread(raw: dict, thread_id: Optional[str] = None) -> dict:
     if not isinstance(raw, dict):
         raw = {}
@@ -970,6 +977,9 @@ def normalize_thread(raw: dict, thread_id: Optional[str] = None) -> dict:
         # the thread of one placed order (owner 2026-12-16): between us and that order's supplier company only (scope.order_thread_visible)
         **({"order_id": str(raw["order_id"]), "order_number": str(raw.get("order_number") or ""), "supplier_company": str(raw.get("supplier_company") or "")}
            if raw.get("order_id") else {}),
+        # a thread between us and ONE member (2026-12-17: a disagreement with a published change): scope.order_thread_visible
+        **({"private_to": str(raw["private_to"]).strip().lower(), "confirmation_item": str(raw.get("confirmation_item") or "")}
+           if raw.get("private_to") else {}),
     }
 
 

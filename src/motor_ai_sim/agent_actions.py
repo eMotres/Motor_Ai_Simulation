@@ -45,7 +45,7 @@ TOOL_ACTIONS: Dict[str, str] = {
     "start_design": FILL, "get_design": READ, "simulate": FILL, "get_job": READ, "get_design_result": READ,
     "open_in_configure": READ,
     # the order flow: fill the specification; SUBMIT it only with the person (or delegated)
-    "get_spec_form": READ, "get_order_status": READ, "create_order": FILL, "update_spec": FILL,
+    "get_spec_form": READ, "get_order_status": READ, "get_confirmations": READ, "create_order": FILL, "update_spec": FILL,
     "submit_spec": SUBMIT_CONFIRM,
 }
 

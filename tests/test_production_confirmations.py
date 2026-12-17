@@ -193,7 +193,8 @@ def test_no_supplier_reads_another_members_answer_anywhere(env):
     from motor_ai_sim.digest import collect
     from motor_ai_sim.production import access
     items = collect.collect_production(access.load_production(DIE, CONFIG), 0.0, time.time() + 60)
-    assert "SECRET-REASON-A" not in json.dumps(items, default=lambda x: getattr(x, "__dict__", str(x)))
+    # since PR 5 the disagreement thread's message is in the digest - for our side only (internal), never the factory's shared mail
+    assert all("internal" in i.requires for i in items if "SECRET-REASON-A" in json.dumps(i.__dict__, default=str))
 
 
 def test_switched_off_or_superseded_nothing_is_asked_and_the_disagreement_stays_for_staff(env):

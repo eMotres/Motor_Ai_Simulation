@@ -2749,8 +2749,8 @@ async def patch_thread(request: Request, die: str, config: str, thread_id: str):
         body = None
     if not isinstance(body, dict) or not isinstance(body.get("customer_visible"), bool):
         raise HTTPException(status_code=422, detail="customer_visible: true | false expected")
-    if body["customer_visible"] and (_find_thread(die, config, thread_id) or {}).get("order_id"):
-        raise HTTPException(status_code=422, detail="An order thread stays between us and the supplier; it is never opened to the customer.")
+    if body["customer_visible"] and models.is_restricted_thread(_find_thread(die, config, thread_id)):
+        raise HTTPException(status_code=422, detail="An order or private thread stays between us and that party; it is never opened to the customer.")
     flag = bool(body["customer_visible"])
     found = {}
 
@@ -2814,7 +2814,7 @@ async def create_thread(request: Request, die: str, config: str):
     def mut(d):
         rows = d.setdefault("threads", [])
         for row in rows:
-            if isinstance(row, dict) and not row.get("order_id") and (row.get("part_id") or None) == (part_id or None):     # an order thread is never General
+            if isinstance(row, dict) and not models.is_restricted_thread(row) and (row.get("part_id") or None) == (part_id or None):     # an order or private thread is never the part's / General
                 made["thread"] = row
                 return
         made["thread"] = models.normalize_thread({"part_id": part_id})

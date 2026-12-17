@@ -17,6 +17,7 @@ const SCOPE_TEXT: Record<string, string> = {
   'projects:read': 'Read the specification form and your own development projects',
   'projects:write': 'Open development projects in your name and fill their specification; a submission waits for you to confirm it',
   'projects:submit': 'Submit and confirm for you without asking first (specification submit, order placement, acknowledgements); never commercial terms or agreements',
+  'productions:read': 'Read what you still have to confirm in your productions (files and changes); never answers for you',
 };
 const WRITE_SCOPES = ['designs:write', 'simulate', 'projects:write', 'projects:submit'];
 /** submit delegation: never ticked by default; shown but not grantable while the server has it off */

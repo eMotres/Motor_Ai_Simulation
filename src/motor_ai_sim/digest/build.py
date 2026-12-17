@@ -20,6 +20,7 @@ from __future__ import annotations
 import hashlib
 import html
 import json
+import logging
 import re
 import time
 from dataclasses import dataclass, field
@@ -33,6 +34,8 @@ from motor_ai_sim import comm_prefs as CP
 from motor_ai_sim import return_path as RP
 from motor_ai_sim.digest import collect as C
 from motor_ai_sim.digest import store as DS
+
+log = logging.getLogger(__name__)
 
 MAX_ITEMS = 20
 DAY = 86400.0
@@ -385,11 +388,44 @@ def shell(subject: str, body_html: str, footer_html: str, lang: str = "en") -> s
 """
 
 
+def confirm_block(draft: dict, email: str, *, base: Optional[str] = None) -> tuple[str, str]:
+    """The second per-person part (2026-12-17, production.confirmations): what THIS recipient still has to confirm in this production -
+    his own open items only, never another member's state.  Empty when he has nothing open or the draft is not a production's."""
+    if draft.get("kind") != "production":
+        return "", ""
+    try:
+        from motor_ai_sim.production import confirmations as CF
+        g = get_group(draft["scope"])
+        if g is None:
+            return "", ""
+        prod = g.record
+        blk = CF.digest_block(str(prod.get("die") or ""), str(prod.get("config") or ""), prod, email, base or E.app_url())
+    except Exception:                                       # noqa: BLE001 - a reminder never breaks a digest
+        log.warning("confirmation block failed for %s", draft.get("scope"), exc_info=True)
+        return "", ""
+    if not blk:
+        return "", ""
+    t = [f"To confirm for you: {blk['count']} item(s)"] + [f"- {en}" for en, _zh in blk["lines"]]
+    h = [f'<p style="margin:16px 0 4px;font-weight:bold">To confirm for you: {blk["count"]} item(s)</p><ul style="margin:0;padding-left:18px">']
+    h += [f"<li>{html.escape(en)}</li>" for en, _zh in blk["lines"]] + ["</ul>"]
+    if draft.get("bilingual"):
+        t += [f"需要您确认：{blk['count']} 项"] + [f"- {zh}" for _en, zh in blk["lines"]]
+        h += [f'<p style="margin:12px 0 4px;font-weight:bold">需要您确认：{blk["count"]} 项</p><ul style="margin:0;padding-left:18px">']
+        h += [f"<li>{html.escape(zh)}</li>" for _en, zh in blk["lines"]] + ["</ul>"]
+    if blk["more"]:
+        t.append(f"... and {blk['more']} more")
+    t.append(f"Open: {blk['link']}")
+    h.append(f'<p style="margin:8px 0"><a href="{html.escape(blk["link"], quote=True)}">Open the production</a></p>')
+    return "\n".join(t) + "\n", "".join(h)
+
+
 def render_for(draft: dict, email: str, *, base: Optional[str] = None) -> dict:
-    """The e-mail exactly as this recipient would get it: ``{subject, text, html}``.  The body is the draft's single text."""
+    """The e-mail exactly as this recipient would get it: ``{subject, text, html}``.  The body is the draft's single text, then this
+    recipient's own "to confirm" block (production drafts), then his footer."""
     f_text, f_html = footer(draft, email, base=base)
-    return {"subject": draft["subject"], "text": draft["text_body"] + "\n--\n" + f_text,
-            "html": shell(draft["subject"], draft["html_body"], f_html, "zh-CN" if draft.get("bilingual") else "en")}
+    c_text, c_html = confirm_block(draft, email, base=base)
+    return {"subject": draft["subject"], "text": draft["text_body"] + (("\n" + c_text) if c_text else "") + "\n--\n" + f_text,
+            "html": shell(draft["subject"], draft["html_body"] + c_html, f_html, "zh-CN" if draft.get("bilingual") else "en")}
 
 
 def build_message(draft: dict, email: str, *, base: Optional[str] = None, sender: str = "") -> EmailMessage:

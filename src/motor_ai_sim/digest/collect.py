@@ -604,7 +604,9 @@ def collect_production(production: dict, start: float, end: float) -> list[Item]
             label = RM.item_label((threads.get(tid) or {}).get("messages", []), eid)           # "7" or "7.2": the link opens that remark (owner 2026-12-03)
             tag_en, tag_zh = (f" #{label}", f" #{label}") if label else ("", "")
             # a message of an order thread (owner 2026-12-16) goes to our side only: the factory's other members must not read another supplier's order
-            needs = frozenset({INTERNAL}) if (threads.get(tid) or {}).get("order_id") else frozenset()
+            # ... and so does a message of a thread with one member (a disagreement with a change, production.confirmations)
+            from motor_ai_sim.production import models as _PM
+            needs = frozenset({INTERNAL}) if _PM.is_restricted_thread(threads.get(tid)) else frozenset()
             items.append(Item("message", ts, f"New message{tag_en} from {who_en}: {t_en}", f"{who_zh} 的新留言{tag_zh}：{t_zh}",
                               link("discussion", item=label or tid) if (label or tid) else link("discussion"), needs, key=f"msg:{eid}"))
         elif action == "create" and entity == "proposal":

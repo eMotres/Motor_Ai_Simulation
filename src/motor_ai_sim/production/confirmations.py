@@ -391,3 +391,72 @@ def list_badge(die: str, config: str, production: dict) -> Optional[Dict[str, in
     if not settings(production)["enabled"]:
         return None
     return status(die, config, production)["production"]["counts"]
+
+
+# ── a disagreement opens a thread for us (staff + that member only) ──────────
+
+def disagreement_thread(die: str, config: str, email: str, item: dict, reason: str) -> str:
+    """The thread between us and THIS member about one item (scope.order_thread_visible: ``private_to``); a later disagreement with the
+    same item adds a message to it.  Returns the thread id.  The production audit gets only the thread id (no text): the digest marks the
+    message internal and reads its text from the thread."""
+    email = str(email or "").strip().lower()
+    label = item.get("name") if item.get("kind") == "file" else (item.get("text") or {}).get("en")
+    # the reason is the member's own words: its language decides src_lang, so the translation runs the right way
+    src = "zh" if any("\u4e00" <= ch <= "\u9fff" for ch in str(reason or "")) else "en"
+    text = {"en": f"Disagrees with {item.get('rev')} - {label or item['id']}: {reason}",
+            "zh": f"不同意 {item.get('rev')} - {label or item['id']}：{reason}", "src_lang": src}
+    got: Dict[str, str] = {}
+
+    def put(d):
+        threads = d.setdefault("threads", [])
+        t = next((x for x in threads if isinstance(x, dict) and x.get("private_to") == email and x.get("confirmation_item") == item["id"]), None)
+        msg = models.normalize_message({"author_email": email, "text": text, "src_lang": src})
+        if t is None:
+            t = models.normalize_thread({"part_id": item.get("part_id") or None, "private_to": email, "confirmation_item": item["id"],
+                                         "messages": []})
+            threads.append(t)
+        t.setdefault("messages", []).append(msg)
+        got.update(thread=t["id"], message=msg["id"])
+    store.mutate_file(die, config, "threads.json", put)
+    store.append_audit(die, config, models.audit_entry(email, "create", "thread_message", got["message"], {"thread_id": got["thread"]}))
+    return got["thread"]
+
+
+# ── the digest: what THIS person still has to answer (his items only) ────────
+
+def digest_block(die: str, config: str, production: dict, email: str, base: str, limit: int = 10) -> Optional[Dict[str, Any]]:
+    """The per-person part of a production digest: his open items (never another member's state).  None when he has nothing open."""
+    open_items = [i for i in mine(die, config, production, email) if i["state"] != "agreed"]
+    if not open_items:
+        return None
+    from motor_ai_sim import return_path as RP
+    lines = []
+    for i in open_items[:limit]:
+        label = i.get("name") if i["kind"] == "file" else (i.get("text") or {}).get("en")
+        label_zh = i.get("name") if i["kind"] == "file" else ((i.get("text") or {}).get("zh") or label)
+        lines.append((f"{i['rev']}: {label or i['id']}", f"{i['rev']}：{label_zh or i['id']}"))
+    return {"count": len(open_items), "lines": lines, "more": max(0, len(open_items) - limit),
+            "link": base.rstrip("/") + (RP.production_path(die, config) or "")}
+
+
+# ── the MCP read tool: what the person still has to confirm (never answers) ──
+
+def pending_for(user: dict) -> Dict[str, Any]:
+    """For an agent (MCP ``get_confirmations``, READ): the items its person still has to answer in each of his productions - his own
+    items only, behind the same NDA / document rules.  Answering is the person's, signed in to AeroStator."""
+    from motor_ai_sim.production import access, routes as R
+    email = str(user.get("email") or "").strip().lower()
+    out = []
+    for rec in R._production_list_for(email, False):
+        die, config = str(rec.get("die") or ""), str(rec.get("config") or "")
+        production = access.load_production(die, config)
+        if production is None or not settings(production)["enabled"]:
+            continue
+        items_open = [i for i in mine(die, config, production, email) if i["state"] != "agreed"]
+        if items_open:
+            out.append({"die": die, "config": config, "open": len(items_open),
+                        "items": [{"id": i["id"], "revision": i["rev"], "kind": i["kind"],
+                                   "what": i.get("name") if i["kind"] == "file" else (i.get("text") or {}).get("en"),
+                                   "state": i["state"], "published_at": i.get("published_at")} for i in items_open[:100]]})
+    return {"productions": out,
+            "note": "Only your person can confirm, signed in to AeroStator: open each file, then agree or disagree with a reason."}

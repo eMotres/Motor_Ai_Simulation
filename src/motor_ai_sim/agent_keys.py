@@ -44,7 +44,7 @@ from motor_ai_sim.json_store import lock_for, mutate_json, read_json
 #: and fill / submit its specification.
 SCOPES: Tuple[str, ...] = ("catalog:read", "machines:read", "designs:write",
                            "simulate", "projects:read", "projects:write",
-                           "projects:submit", "web_api")
+                           "projects:submit", "productions:read", "web_api")
 # OAuth grants and MCP clients retain their existing scope set. ``web_api`` is
 # an explicit agent-key capability, enabled only for server-allowlisted users.
 OAUTH_SCOPES: Tuple[str, ...] = tuple(s for s in SCOPES if s != "web_api")
@@ -70,6 +70,8 @@ SCOPE_DESCRIPTIONS: Dict[str, str] = {
                        "(specification submit, order placement, "
                        "acknowledgements); never commercial terms or "
                        "agreements",
+    "productions:read": "Read what you still have to confirm in your productions "
+                        "(files and changes); never answers for you",
     "web_api": "Use the normal web API as your account, subject to its role "
                "checks and the same fair-use limits",
 }

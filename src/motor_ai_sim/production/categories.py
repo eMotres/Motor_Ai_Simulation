@@ -20,6 +20,9 @@ CATEGORIES: tuple[dict, ...] = (
     {"id": "copper_plate", "en": "Copper plates", "zh": "铜板", "colour": "#b45309", "dxf": True, "laser": True},
     {"id": "fr4_insulation", "en": "FR4 insulation", "zh": "FR4 绝缘件", "colour": "#16a34a", "dxf": True, "laser": True},
     {"id": "fastener", "en": "Bolts and fasteners", "zh": "螺栓紧固件", "colour": "#64748b", "dxf": False},
+    # 3-D printed parts (owner 2026-12-17: «это должно быть категория 3d printed»): no DXF, not laser cut; a supplier sees them only when
+    # its company holds the category, like every other one
+    {"id": "print3d", "en": "3D printed parts", "zh": "3D 打印件", "colour": "#0891b2", "dxf": False, "laser": False},
     {"id": "other", "en": "Everything else", "zh": "其他", "colour": "#9ca3af", "dxf": False},
 )
 DEFAULT_CATEGORY = "other"
@@ -61,6 +64,8 @@ _NAME_RULES: tuple[tuple[str, str, "re.Pattern[str]"], ...] = tuple((c, r, re.co
     ("fr4_insulation", "the name or material says FR4 / insulation", r"\bfr-?4\b|\binsulat\w*|\bslot liners?\b|\bnomex\b|环氧板|绝缘"),
     ("copper_plate", "the name says a copper plate / bar / busbar", r"\bcopper\s*(plates?|bars?|rings?|sheets?)\b|\bbus\s?bars?\b|铜板|铜排|铜片|铜环"),
     ("lamination", "the name or material says lamination / stack / electrical steel", r"\blaminations?\b|\bsilicon steel\b|\belectrical steel\b|\bstacks?\b|\b(stator|rotor) core\b|硅钢|叠片|冲片|铁芯"),
+    ("print3d", "the name or material says 3-D printed / SLS / MJF / FDM / PA12 / resin",
+     r"\b3-?d[\s-]?print\w*|\b(sls|mjf|fdm|sla)\b|\bpa-?12\b|\bresin\b|3D\s?打印|三维打印|光敏树脂"),
     ("coil", "the name says coil / winding / magnet wire", r"\bcoils?\b|\bwindings?\b|\bmagnet wire\b|\benamel(l)?ed wire\b|线圈|绕组|漆包线"),
 ))
 #: a bought part is a fastener only by its NAME: a screw / bolt / nut / washer or a standard part (DIN / ISO / GB)

@@ -192,6 +192,7 @@
       "copper_plate": "铜板",
       "fr4_insulation": "FR4 绝缘件",
       "fastener": "螺栓紧固件",
+      "print3d": "3D 打印件",
       "other": "其他"
     },
     "perOrder": "每订单",

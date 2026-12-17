@@ -192,6 +192,7 @@
       "copper_plate": "Copper plates",
       "fr4_insulation": "FR4 insulation",
       "fastener": "Bolts and fasteners",
+      "print3d": "3D printed parts",
       "other": "Everything else"
     },
     "perOrder": "per order",

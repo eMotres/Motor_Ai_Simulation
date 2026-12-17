@@ -78,6 +78,7 @@ test('a caller without the full view gets the NDA notice, not the viewer', async
   const i18n = m.makeI18n('en'); await ready(i18n);
   const html = decode(m.view(i18n, base({ state: { ...ready_state({ view: 'simplified' }), canDownload: false } })));
   assert.ok(html.includes('Sign the NDA'), html);
+  assert.ok(html.includes('data-testid="model3d-nda"'), html);                   // the gate with the action (owner 2026-12-17), not a bare warning
   assert.ok(!html.includes('data-viewer'), html);
 });
 

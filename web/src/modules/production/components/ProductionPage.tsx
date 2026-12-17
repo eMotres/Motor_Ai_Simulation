@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, Box, Chip, CircularProgress, Tooltip, Typography } from '@mui/material';
+import { Box, Chip, CircularProgress, Tooltip, Typography } from '@mui/material';
 import BackToListButton from '../../../components/common/BackToListButton';
 import SubTabs from '../../../components/common/SubTabs';
 import { HeaderTabs } from '../../../components/common/PanelHeader';
@@ -20,6 +20,7 @@ import FactoryAckBanner from './FactoryAckBanner';
 import { factoryAckRole } from '../factoryAck';
 import DocumentsPanel from './DocumentsPanel';
 import Model3DTab, { type Model3DSelection } from './Model3DTab';
+import ProductionNdaGate from './ProductionNdaGate';
 import ProductionListPage from './ProductionListPage';
 import LegacyProposals from './LegacyProposals';
 import ToolingFiles from './ToolingFiles';
@@ -250,11 +251,7 @@ const ProductionPage: React.FC<{ die: string; config: string; onBack: () => void
       )}
 
       {loading && <Box sx={{ display: 'flex', gap: 1.5, color: 'var(--text-3)', py: 3 }}><CircularProgress size={18} /><Typography sx={{ fontSize: 13 }}>{t('loading')}</Typography></Box>}
-      {nda && (
-        <Alert severity="warning" sx={{ fontSize: 12.5, alignItems: 'center' }}>
-          {t('nda.required')} <HelpTip title={t('nda.requiredTip')} />
-        </Alert>
-      )}
+      {nda && <ProductionNdaGate onSigned={() => { void reload(); }} />}
       {err && <Typography sx={{ fontSize: 12, color: '#f87171' }}>{err}</Typography>}
 
       {prod && !loading && (

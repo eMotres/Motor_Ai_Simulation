@@ -160,7 +160,9 @@ def test_discovery_and_guide_describe_the_flow(env):
     assert ORDER_TOOLS <= set(rows) and all(rows[n]["purpose"] and rows[n]["requires_auth"] for n in ORDER_TOOLS)
     assert rows["submit_spec"]["read_only"] is False and rows["get_order_status"]["read_only"] is True
     scopes = {s["scope"]: s for s in caps["scopes"]}
-    assert set(scopes["projects:write"]["unlocks"]) == {"create_order", "update_spec", "submit_spec"}
+    # + the thread tools of agents task B (2026-12-17): writing a message and preparing an order request
+    assert set(scopes["projects:write"]["unlocks"]) == {"create_order", "update_spec", "submit_spec", "post_message", "create_order_request",
+                                                          "mark_read"}
     types = {t["id"]: t for t in D.calculation_types()["calculation_types"]}
     assert set(types["motor_order"]["tools"]) == ORDER_TOOLS
     req = D.input_requirements("motor_order")

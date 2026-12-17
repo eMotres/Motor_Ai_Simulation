@@ -19,6 +19,7 @@ import { lockedKind, parseAccess, type AccessInfo } from '../../lib/verification
 
 import { model3dToolbar, type Model3DItem } from '../../lib/viewerToolbar';
 import { useAssemblyRows } from '../common/useAssemblyTree';
+import { materialsForSelection, type MaterialChoiceName, type PartMaterialRow } from '../../lib/partMaterialInfo';
 import { modelBase as base, responseDetail as detail, modelGlbUrl } from '../../lib/model3dHost';
 import { usePartTreeData } from '../geometry/useConstruction';
 import { UnifiedViewer } from '../../modules/viewer3d';
@@ -42,7 +43,7 @@ export interface Model3DPanelProps {
 
 const Model3DPanel: React.FC<Model3DPanelProps> = ({ only = null }) => {
   // `ready` = the lazy namespace has arrived: until then t() would print the raw key ("downloadLocked", "nda.sign").
-  const { t, ready } = useTranslation('model3d');
+  const { t, ready, i18n } = useTranslation('model3d');
   const { selection: openMotor } = useLastMotorState();
   const [models, setModels] = useState<ModelInfo[] | null>(null);
   const [canDownload, setCanDownload] = useState(false);
@@ -111,6 +112,21 @@ const Model3DPanel: React.FC<Model3DPanelProps> = ({ only = null }) => {
   const { tree } = usePartTreeData(model?.die ?? null, model?.config ?? null, 'model3d', !!model && full, model?.glb_sha256 ?? 0);
   // THE tree: the "Motor Assembly" panel over the viewer (eye toggles, swatches, Coil n / Magnet n N|S ...), only after the NDA
   const assembly = useAssemblyRows(tree, nodes);
+
+  // the material of the clicked part (owner 2026-12-17): the same full-view gate as the tree; known materials only (lib/partMaterialInfo)
+  const [partMats, setPartMats] = useState<{ parts: PartMaterialRow[]; choices: MaterialChoiceName[] } | null>(null);
+  useEffect(() => {
+    setPartMats(null);
+    if (!model || !full) return undefined;
+    let live = true;
+    fetch(`${API}/api/family/die/${encodeURIComponent(model.die)}/part_materials?config=${encodeURIComponent(model.config)}`, { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => { if (live && j?.available) setPartMats({ parts: j.parts ?? [], choices: j.choices ?? [] }); })
+      .catch(() => { /* no material card: the tree works without it */ });
+    return () => { live = false; };
+  }, [model?.die, model?.config, full]); // eslint-disable-line react-hooks/exhaustive-deps
+  const materialLines = useMemo(() => materialsForSelection(selectedKey, assembly, partMats?.parts ?? null, partMats?.choices ?? null,
+    i18n.language || 'en'), [selectedKey, assembly, partMats, i18n.language]);
 
   const [infoAnchor, setInfoAnchor] = useState<HTMLElement | null>(null);
 
@@ -232,6 +248,17 @@ const Model3DPanel: React.FC<Model3DPanelProps> = ({ only = null }) => {
           selectedKey={selectedKey} onSelectedKeyChange={setSelectedKey} contextLostText={t('contextLost')} simplifiedText={t('simplifiedLine')} simplifiedTip={t('simplifiedLineTip')}
           noViewText={t('noView')} onLoaded={({ groups }) => setNodes(groups)} hostExtras={<>
             {err && <Alert severity="error" sx={{ position: 'absolute', bottom: 8, left: 8, right: 8, fontSize: 12, zIndex: 3 }} onClose={() => setErr(null)}>{err}</Alert>}
+            {ready && full && materialLines.length > 0 && (
+              <Box data-testid="model3d-part-material" sx={{ position: 'absolute', left: 8, bottom: err ? 56 : 8, zIndex: 2, maxWidth: 320,
+                px: 1.25, py: 0.75, borderRadius: 1.5, border: '1px solid var(--line)', bgcolor: 'var(--panel)', pointerEvents: 'auto' }}>
+                <Typography sx={{ fontSize: 11, fontWeight: 600, color: 'var(--text-2)' }}>{t('material')}</Typography>
+                {materialLines.map((l) => (
+                  <Typography key={l.part} sx={{ fontSize: 12, color: 'var(--text-1)' }}>
+                    {materialLines.length > 1 ? `${l.part}: ` : ''}<b>{l.material}</b>
+                  </Typography>
+                ))}
+              </Box>
+            )}
             {ready && preparing && !model && <Typography sx={{ position: 'absolute', top: '45%', left: 0, right: 0, textAlign: 'center', fontSize: 13, color: 'var(--text-3)' }}>{t('inPreparation')}</Typography>}
           </>} />
       </Box>

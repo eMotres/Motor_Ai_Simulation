@@ -682,6 +682,7 @@
     "housing": "Housing"
   },
   "projectMember": "Project member",
+  "agentOfPerson": "{agent}, agent of {person}",
   "storedResult": "Stored result",
   "resultKind": {
     "thermal": "Thermal",

@@ -67,11 +67,18 @@ TOOL_SCOPES: Dict[str, str] = {
     "create_order": "projects:write",
     "update_spec": "projects:write",
     "submit_spec": "projects:write",
+    # The project thread (agents task B, 2026-12-17): read with a cursor, post as the person (marked "agent of"), mark read; an order
+    # request is prepared for the person to confirm
+    "get_messages": "projects:read",
+    "mark_read": "projects:write",          # it changes what the person sees as unread: a read-only grant must not hide new messages
+    "post_message": "projects:write",
+    "create_order_request": "projects:write",
 }
 
 #: Stage-3 tools that change something (a draft, a queued job) — every other
 #: tool carries ``readOnlyHint: true``.
-WRITE_TOOLS = frozenset({"start_design", "simulate", "create_order", "update_spec", "submit_spec"})
+WRITE_TOOLS = frozenset({"start_design", "simulate", "create_order", "update_spec", "submit_spec", "post_message", "mark_read",
+                         "create_order_request"})
 
 _server = None
 _http_app = None
@@ -531,11 +538,13 @@ def _register_orders(srv) -> None:
 
     @srv.tool(annotations=wr, description=(
         "Submit the specification when needs_input is empty (every required "
-        "field answered or marked not_known_yet): a new specification version is "
-        "created and MOTRES engineers take it from there - they review it, run "
-        "the full simulation and contact the user in the project's messages. "
-        "status 'incomplete' lists needs_input; 'conflict' gives the current "
-        "revision. Returns spec_version and next_steps in plain words."))
+        "field answered or marked not_known_yet). Submitting is the user's "
+        "decision: without the projects:submit permission the submission is "
+        "PREPARED and the answer is status 'awaiting_person' with a pending_id "
+        "and a link - ask the user to confirm it in AeroStator. With "
+        "projects:submit a new specification version is created and MOTRES "
+        "engineers take it from there. status 'incomplete' lists needs_input; "
+        "'conflict' gives the current revision."))
     def submit_spec(
         project_id: Annotated[str, Field(min_length=1, max_length=64, description="project_id")],
         revision: Annotated[int, Field(ge=0, description="revision from the last answer")],
@@ -543,6 +552,66 @@ def _register_orders(srv) -> None:
         lang: Annotated[Optional[str], Field(description=_LANG)] = "en",
     ) -> Dict[str, Any]:
         return _order(_so.submit_spec, ctx, project_id, revision, lang, client=True)
+
+    from motor_ai_sim.development import thread_tools as _tt
+
+    @srv.tool(annotations=ro, description=(
+        "Read the messages of one of the user's projects (the project thread), "
+        "oldest first, at most 50 per call. since_cursor = the cursor of the "
+        "last answer returns only newer ones. Each message: author (display "
+        "name), time, text, reply_to, whether it is unread, and via/agent when "
+        "an agent wrote it. Messages limited to some readers are never shown "
+        "to an agent."))
+    def get_messages(
+        project_id: Annotated[str, Field(min_length=1, max_length=64, description="project_id")],
+        ctx: Context,
+        since_cursor: Annotated[Optional[str], Field(max_length=128, description="cursor from the last get_messages answer")] = None,
+    ) -> Dict[str, Any]:
+        return _order(_tt.get_messages, ctx, project_id, since_cursor)
+
+    @srv.tool(annotations=wr, description=(
+        "Post a message in one of the user's projects, in the user's name; it "
+        "is shown as written by this agent for the user. reply_to = a message "
+        "id to answer it; field_ref = a specification field id it is about. "
+        "Plain text, 1 to 10000 characters. An agent never answers another "
+        "agent: when the newest message (or the one you reply to) was written "
+        "by someone else's agent, show it to your person instead; a person has "
+        "to write first. At most 20 posts an hour and 100 a day per project."))
+    def post_message(
+        project_id: Annotated[str, Field(min_length=1, max_length=64, description="project_id")],
+        text: Annotated[str, Field(min_length=1, max_length=10000, description="the message")],
+        ctx: Context,
+        reply_to: Annotated[Optional[str], Field(max_length=128, description="message id this answers")] = None,
+        field_ref: Annotated[Optional[str], Field(max_length=64, description="specification field id it is about")] = None,
+    ) -> Dict[str, Any]:
+        return _order(_tt.post_message, ctx, project_id, text, reply_to, field_ref, client=True)
+
+    @srv.tool(annotations=wr, description=(
+        "Mark the project's messages read for the user up to up_to (a message "
+        "id; the newest when omitted) once you have passed them on."))
+    def mark_read(
+        project_id: Annotated[str, Field(min_length=1, max_length=64, description="project_id")],
+        ctx: Context,
+        up_to: Annotated[Optional[str], Field(max_length=128, description="message id")] = None,
+    ) -> Dict[str, Any]:
+        return _order(_tt.mark_read, ctx, project_id, up_to)
+
+    @srv.tool(annotations=wr, description=(
+        "Request an order of a motor linked to one of the user's projects "
+        "(quantity in pieces, optional note). Ordering is the user's decision: "
+        "the request is PREPARED and the answer is status 'awaiting_person' "
+        "with a pending_id and a link - ask the user to confirm it in "
+        "AeroStator. The motor must be linked to the project and have "
+        "computed results (checked when the user confirms)."))
+    def create_order_request(
+        project_id: Annotated[str, Field(min_length=1, max_length=64, description="project_id")],
+        die: Annotated[str, Field(min_length=1, max_length=120, description="the linked motor's die (get_order_status lists linked_motors)")],
+        config: Annotated[str, Field(min_length=1, max_length=120, description="the linked motor's configuration")],
+        quantity: Annotated[int, Field(ge=1, description="number of pieces")],
+        ctx: Context,
+        note: Annotated[Optional[str], Field(max_length=2000, description="a note for MOTRES")] = None,
+    ) -> Dict[str, Any]:
+        return _order(_tt.create_order_request, ctx, project_id, die, config, quantity, note, client=True)
 
     @srv.tool(annotations=ro, description=(
         "The signed-in user's OWN development projects: stage in plain words, "

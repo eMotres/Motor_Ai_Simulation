@@ -26,6 +26,16 @@ export const hasSimulationUI = (enforced: boolean, isAdmin: boolean, role: strin
 export const productionVisible = (enforced: boolean, isAdmin: boolean, role: string): boolean =>
   !enforced || isAdmin || role === 'engineer' || role === 'oem';
 
+/** A factory (OEM) account on an enforcing backend, not an admin: its first screen is Production (owner 2026-12-17: a factory member
+ *  looked for his job in the Motors catalog first). */
+export const isFactoryAccount = (enforced: boolean, isAdmin: boolean, role: string): boolean =>
+  enforced && !isAdmin && role === 'oem';
+
+/** Where a factory account lands: Production when the restored tab is the catalog (the default, where he got lost); any other
+ *  remembered tab stays (a reload keeps the place).  A link to a page is handled before this and always wins. */
+export const factoryLandingTab = (restoredTab: string): 'production' | null =>
+  restoredTab === 'motors' ? 'production' : null;
+
 /** The account roles (the server's users.ROLES) and what the Admin role select calls them (owner 2026-10-14). */
 export const ROLE_VALUES = ['user', 'oem', 'engineer', 'admin'] as const;
 export type AccountRole = typeof ROLE_VALUES[number];

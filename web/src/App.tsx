@@ -61,7 +61,7 @@ import { useTranslation } from 'react-i18next';
 import { useApiReady } from './contexts/AuthContext';
 import { parseAdminLink } from './lib/adminLink';
 import { bareModule, parseAppLink } from './lib/appLink';
-import { computeHintApplies, developmentVisible, gateOpen, hasSimulationUI, isStandardUser, landingTabForUser, productionVisible, tabAllowed, TAB_GATES } from './lib/accessUi';
+import { computeHintApplies, developmentVisible, factoryLandingTab, gateOpen, hasSimulationUI, isFactoryAccount, isStandardUser, landingTabForUser, productionVisible, tabAllowed, TAB_GATES } from './lib/accessUi';
 import { barEntries, isSimulationTab, barValue, simulationsTarget, SIMULATIONS_BAR_ID, SIMULATION_TAB_IDS } from './lib/simulationsMenu';
 import { oneOf } from './lib/viewMemory';
 import { useRememberedView } from './lib/useRememberedView';
@@ -584,6 +584,18 @@ function App() {
     const fromLanding = consumeOpenInConfigure();
     setActiveTab(landingTabForUser(hasOwnConfigureChoice(user?.email) || !!defaultMotor || fromLanding));
   }, [authResolved, signedIn, standardUser, defaultMotor, setActiveTab]);
+
+  // A factory (OEM) account's first screen: Production, not the Motors catalog (owner 2026-12-17).  Once per page load; a link to a
+  // page wins, and a remembered tab other than the catalog stays (factoryLandingTab).
+  const factoryAccount = isFactoryAccount(enforced, isAdmin, role);
+  const factoryLandedRef = useRef(false);
+  useEffect(() => {
+    if (!authResolved || !signedIn || !factoryAccount || factoryLandedRef.current) return;
+    factoryLandedRef.current = true;
+    if (deepLinkApplied.current || deepLink.current) return;
+    const to = factoryLandingTab(String(activeTab));
+    if (to) setActiveTab(to as never);
+  }, [authResolved, signedIn, factoryAccount, activeTab, setActiveTab]);
 
   // ── Tab registry — the bar AND the content are GENERATED from this list.
   // Module-backed tabs take their title + order from the /api/modules manifests

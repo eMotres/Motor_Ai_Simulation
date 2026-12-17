@@ -701,6 +701,15 @@ export interface SupplierOrder { id: string; number: string; status: 'ordered' |
 export interface OurQuote extends MyQuote { supplier: string; created_by?: string; updated_by?: string }
 export interface OurQuotes { prices: boolean; parts: Array<{ part_id: string; name: Bilingual | string; state: QuoteState; offers?: OurQuote[]; count?: number }>;
   log?: Array<{ at: string; by: string; action: string; offer_id: string; part_id: string }> }
+/** One row of "What you need to do" (GET /api/production/my-todo, production/todo.py): counts and numbers only, never a price. */
+export interface TodoRow {
+  die: string; config: string; designation?: string;
+  kind: 'nda' | 'prices' | 'revision' | 'messages';
+  /** the production sub-tab that does it; null = the production itself (its NDA notice) */
+  tab: string | null;
+  order_id?: string; number?: string; lines?: number; count?: number;
+}
+
 export interface MyPartsProduction { die: string; config: string; title: Bilingual; order_quantity: number; current_revision: string;
   nda: { ok: boolean; message?: string | null };
   parts?: Array<QuotePart & { files: Array<{ file_id: string; name: string; kind?: string }>; state: QuoteState }>;

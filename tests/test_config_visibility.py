@@ -463,14 +463,16 @@ def _production_route(r) -> bool:
             or r[1].startswith("/api/motor-tests/"))
 
 
-#: KNOWN GAP, its own PR: die / config of a solve route (#1149) name the run target whose coil edits and mechanical losses the run
-#: takes (coil_build, mech_losses); a configuration the caller may not see is not refused yet.  Listed so the sweep stays green and the
-#: gap stays visible; the gate must refuse (404) for an identified caller and keep the target where no request identity is enforced.
-KNOWN_GAPS = {("GET", "/api/simulation/physics/fem_transient"), ("GET", "/api/simulation/physics/fem_transient/ledger_match")}
+#: GET routes whose die / config are QUERY parameters that only name the run target (#1149: coil edits, mechanical losses of that
+#: configuration): the app-wide ``motor_access.config_path_gate`` refuses a HIDDEN configuration before the route runs (404, no solve) -
+#: tested below.  KNOWN GAP, its own PR: a MISSING configuration passes the gate and the run takes the loaded context (fem_transient
+#: solves, ledger_match answers 200), so hidden and missing do not answer alike yet; the solve-target PR makes a named configuration that
+#: does not exist a 404 too.  A plain sweep entry would also run a FEM solve for the admin / granted half of the sweep.
+GATE_QUERY_ROUTES = {("GET", "/api/simulation/physics/fem_transient"), ("GET", "/api/simulation/physics/fem_transient/ledger_match")}
 
 
 def test_every_config_route_is_covered():
-    covered = set(READ_ROUTES) | set(WRITE_ROUTES) | set(BODY_ROUTES) | SELF_GATED | NOT_CONFIG_ROUTES | KNOWN_GAPS
+    covered = set(READ_ROUTES) | set(WRITE_ROUTES) | set(BODY_ROUTES) | SELF_GATED | NOT_CONFIG_ROUTES | GATE_QUERY_ROUTES
     missing = sorted(r for r in _api_routes() if r not in covered and not _production_route(r))
     assert not missing, ("a route names a die + configuration but is not in the config-visibility sweep "
                          f"(gate it with motor_access.may_see_config and add it here): {missing}")
@@ -1783,3 +1785,15 @@ def test_config_successor_does_not_name_a_hidden_configuration(env, monkeypatch)
     for who in ("admin", "granted"):
         assert client.get(url, params={"die": DIE, "config": "L39"}, headers=env[who]).json() == {"to": {"die": DIE, "config": PRIV}}, who
 
+
+
+@pytest.mark.parametrize("route", sorted(GATE_QUERY_ROUTES))
+@pytest.mark.parametrize("who", ["plain", "eng", "anon"])
+def test_solve_query_routes_refuse_a_hidden_configuration_before_solving(env, route, who, monkeypatch):
+    from motor_ai_sim import jobs
+    started = []
+    monkeypatch.setattr(jobs, "run_job", lambda *a, **k: started.append(k) or (_ for _ in ()).throw(AssertionError("solve started")))
+    r = client.get(route[1], params={"die": DIE, "config": PRIV}, headers=env[who])
+    assert r.status_code == 404 and "N42SH" not in r.text, (who, r.status_code, r.text[:200])
+    assert r.json()["detail"] == f"configuration not found: {PRIV}.yaml"
+    assert started == []

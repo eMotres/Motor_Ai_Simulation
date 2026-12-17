@@ -837,8 +837,45 @@ async def save_bom(request: Request, die: str, config: str):
         _audit(_email(user), die, config, "update", "costs_rescale", "costs", {"why": "quantity per motor changed; the piece price is kept",
                                                                                "changes": rescaled})
     out: Dict[str, Any] = {"rescaled": rescaled}
+    # a row sent back as GET /bom gave it is no mistake: its derived line_total is never reported, and its cost-row keys (unit_price,
+    # currency, note) only when they DIFFER from the stored cost row - those are saved with PUT /costs, not here (2026-12-17)
+    changed = _cost_keys_changed(body.get("rows") if isinstance(body, dict) else [], die, config, list_name)
+    ignored = (ignored - _GET_ECHO_KEYS) | changed
     if ignored:
-        out["ignored_fields"] = sorted(ignored)               # keys a BOM row does not store (a note lives on the part or the order)
+        out["ignored_fields"] = sorted(ignored)               # keys a BOM row does not store
+        if ignored & _COST_ROW_KEYS:
+            out["ignored_hint"] = "unit_price, currency and note belong to the line's cost row: save them with PUT /costs"
+    return out
+
+
+#: keys GET /bom adds to a row from the cost row (and the derived line_total)
+_COST_ROW_KEYS = frozenset({"unit_price", "currency", "note"})
+_GET_ECHO_KEYS = _COST_ROW_KEYS | {"line_total"}
+
+
+def _cost_keys_changed(rows: Any, die: str, config: str, list_name: str) -> set:
+    """The cost-row keys sent with a BOM row whose value differs from what GET /bom would have given (that change is NOT saved here)."""
+    if not isinstance(rows, list):
+        return set()
+    stored = {str(c.get("part_id")): c for c in (store.load_file(die, config, _costs_file(list_name)) or {}).get("rows", []) or []
+              if isinstance(c, dict)}
+    out: set = set()
+    for r in rows:
+        if not isinstance(r, dict):
+            continue
+        c = stored.get(str(r.get("part_id"))) or {}
+        if "unit_price" in r:
+            try:
+                same = (r["unit_price"] is None and c.get("unit_price") is None) or \
+                    float(r["unit_price"]) == float(c.get("unit_price"))          # type: ignore[arg-type]
+            except (TypeError, ValueError):
+                same = False
+            if not same:
+                out.add("unit_price")
+        if "currency" in r and str(r["currency"] or "") != str((c.get("currency") or "CNY") if c else "CNY"):
+            out.add("currency")
+        if "note" in r and (str(r["note"] or "").strip() or None) != (c.get("note") or None):
+            out.add("note")
     return out
 
 

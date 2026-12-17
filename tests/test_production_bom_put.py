@@ -55,3 +55,17 @@ def test_the_order_quantity_is_set_by_an_editor_and_the_totals_follow(prod_env):
         assert c.patch(f"{URL}/order-quantity", headers=prod_env["admin"], json={"order_quantity": bad}).status_code == 422, bad
     assert c.patch(f"{URL}/order-quantity", headers=prod_env["oem_nda"], json={"order_quantity": 9}).status_code in (403, 404)
     assert store.load_file(DIE, CONFIG, "production.json")["order_quantity"] == 3
+
+
+def test_rows_sent_back_as_get_gave_them_report_nothing(prod_env):  # noqa: F811
+    _setup(prod_env)
+    store.save_file(DIE, CONFIG, "costs.json", {"rows": [{"part_id": "pt_a", "unit_price": 2.5, "currency": "USD", "note": "from the quote"}]})
+    c = prod_env["client"]
+    got = c.get(f"{URL}/bom", headers=prod_env["admin"]).json()["rows"]
+    assert {"unit_price", "line_total", "currency", "note"} <= set(got[0])
+    r = c.put(f"{URL}/bom", headers=prod_env["admin"], json={"rows": got})
+    assert r.status_code == 200 and "ignored_fields" not in r.json(), r.json()
+    got[0]["note"] = "a new note"                                                     # a change that is NOT saved here
+    r = c.put(f"{URL}/bom", headers=prod_env["admin"], json={"rows": got})
+    assert r.json()["ignored_fields"] == ["note"] and "PUT /costs" in r.json()["ignored_hint"]
+    assert store.load_file(DIE, CONFIG, "costs.json")["rows"][0]["note"] == "from the quote"

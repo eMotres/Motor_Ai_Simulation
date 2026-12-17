@@ -210,6 +210,16 @@ def list_productions(request: Request):
             rec["open_remarks"] = 0
     for rec in rows:
         rec["designation"] = _list_designation(rec)
+        # the confirmation counts (owner 2026-12-17: who has seen / agreed / disagreed / not answered), staff only, when switched on
+        if rec.get("access") != "project" and (_is_admin(user) or access.can_edit(email, rec, False)):
+            try:
+                from motor_ai_sim.production import confirmations as CF
+                stored = access.load_production(rec["die"], rec["config"]) or {}   # the list row is the public record: no settings in it
+                badge = CF.list_badge(rec["die"], rec["config"], stored)
+                if badge is not None:
+                    rec["confirm"] = badge
+            except Exception:                               # noqa: BLE001 - a badge never breaks the list
+                log.warning("confirmation badge failed for %s/%s", rec.get("die"), rec.get("config"), exc_info=True)
     return {"productions": rows}
 
 

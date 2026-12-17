@@ -358,6 +358,9 @@ export const productionApi = {
   confirmAnswer: (die: string, config: string, item: string, state: 'seen' | 'agreed' | 'disagreed', reason?: string) =>
     call<{ item: import('./confirmations').ConfirmItem }>('POST', `${base(die, config)}/confirmations/answer`, { item, state, ...(reason ? { reason } : {}) }),
   confirmStatus: (die: string, config: string) => call<import('./confirmations').ConfirmStatus>('GET', `${base(die, config)}/confirmations/status`),
+  /** Admin: switch the confirmation on ({mode, engineers, dry_run}) or change a switched-on one ({engineers} | {exclude} | {enabled: false}). */
+  adminConfirmations: (die: string, config: string, body: Record<string, unknown>) =>
+    call<{ dry_run?: boolean; baseline_files?: number; items_per_member?: Record<string, number>; settings?: unknown }>('PUT', `${adminBase(die, config)}/confirmations`, body),
   allOrders: async () => (await call<{ orders: import('./ordersAll').AllOrderRow[] }>('GET', '/api/orders')).orders,
   orders: async (die: string, config: string) => (await call<{ orders: OrderSummary[] }>('GET', `${base(die, config)}/orders`)).orders,
   orderPlaced: (die: string, config: string, id: string, orderedOn?: string) =>

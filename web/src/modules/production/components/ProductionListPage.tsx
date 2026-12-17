@@ -15,6 +15,7 @@ import BilingualText from './BilingualText';
 import MyParts from './MyParts';
 import { productionApi } from '../api';
 import { productionListName, productionRole } from '../helpers';
+import { TONE_COLOR, tone } from '../confirmations';
 import { childName, groupByDie, readCollapsed, writeCollapsed, type TreeEntry } from '../productionTree';
 import { productionUnreadKey, unreadFor } from '../../../lib/unreadMessages';
 import UnreadBadge from '../../../components/common/UnreadBadge';
@@ -34,6 +35,19 @@ const ListName: React.FC<{ p: Production; child?: boolean }> = ({ p, child = fal
   const name = child ? childName(p) : full;
   const keys = child ? `${p.die} / ${p.config}` : fullKeys;
   return keys ? <Tooltip title={keys}><span data-testid="production-list-name">{name}</span></Tooltip> : <span data-testid="production-list-name">{name}</span>;
+};
+
+// the confirmation of changes (owner 2026-12-17): agreed / required, coloured green / amber / red; staff only (the server sends it to them)
+const ConfirmBadge: React.FC<{ p: Production }> = ({ p }) => {
+  const { t } = useTranslation('production');
+  if (!p.confirm || !p.confirm.required) return null;
+  const c = p.confirm, col = TONE_COLOR[tone(c)];
+  return (
+    <Tooltip title={t('confirm.line', { seen: c.seen, agreed: c.agreed, n: c.required, disagreed: c.disagreed, none: c.no_answer })}>
+      <Chip size="small" variant="outlined" data-testid="confirm-badge" label={`✓ ${c.agreed}/${c.required}${c.disagreed ? ` · ✗ ${c.disagreed}` : ''}`}
+        sx={{ ml: 0.75, height: 16, fontSize: 10, color: col, borderColor: col }} />
+    </Tooltip>
+  );
 };
 
 const ProductionListPage: React.FC<{ onOpen: (p: Production) => void }> = ({ onOpen }) => {
@@ -92,7 +106,7 @@ const ProductionListPage: React.FC<{ onOpen: (p: Production) => void }> = ({ onO
     return (
       <Paper key={`${p.die}/${p.config}`} tabIndex={0} onClick={() => onOpen(p)} onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onOpen(p); } }}
         sx={{ position: 'relative', p: 1.8, minHeight: motor ? 118 : undefined, cursor: 'pointer', bgcolor: 'var(--panel-2)', border: '1px solid var(--line-soft)', '&:hover': { borderColor: 'primary.main' } }}>
-        <Typography sx={{ fontWeight: 700, color: 'var(--text-0)' }}><ListName p={p} child={child} /><RevisionLabel rev={p.product_revision?.rev} /><UnreadBadge count={unread} />{p.open_remarks ? <Chip size="small" color="warning" variant="outlined" label={t('discussion.openShort', { count: p.open_remarks })} sx={{ ml: 0.75, height: 16, fontSize: 10 }} /> : null}</Typography>
+        <Typography sx={{ fontWeight: 700, color: 'var(--text-0)' }}><ListName p={p} child={child} /><RevisionLabel rev={p.product_revision?.rev} /><UnreadBadge count={unread} /><ConfirmBadge p={p} />{p.open_remarks ? <Chip size="small" color="warning" variant="outlined" label={t('discussion.openShort', { count: p.open_remarks })} sx={{ ml: 0.75, height: 16, fontSize: 10 }} /> : null}</Typography>
         {displayStates && <Box sx={{ mt: 0.5 }} onClick={(e) => e.stopPropagation()}>{stateExtra(p)}</Box>}
         <Box sx={{ pr: motor ? 9 : 0 }}>   {/* keeps the text clear of the picture in the corner */}
           <Box sx={{ mt: 0.5 }}><BilingualText value={p.title} size={12} /></Box>
@@ -112,7 +126,7 @@ const ProductionListPage: React.FC<{ onOpen: (p: Production) => void }> = ({ onO
     const unread = unreadOf(p);
     return (
       <TableRow key={`${p.die}/${p.config}`} hover tabIndex={0} sx={{ cursor: 'pointer' }} onClick={() => onOpen(p)} onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onOpen(p); } }}>
-    <TableCell sx={{ color: 'var(--text-0)', fontWeight: 600, pl: child ? 5 : undefined }}><ListName p={p} child={child} /><RevisionLabel rev={p.product_revision?.rev} /><UnreadBadge count={unread} />{p.open_remarks ? <Chip size="small" color="warning" variant="outlined" label={t('discussion.openShort', { count: p.open_remarks })} sx={{ ml: 0.75, height: 16, fontSize: 10 }} /> : null}{stateExtra(p)}</TableCell>
+    <TableCell sx={{ color: 'var(--text-0)', fontWeight: 600, pl: child ? 5 : undefined }}><ListName p={p} child={child} /><RevisionLabel rev={p.product_revision?.rev} /><UnreadBadge count={unread} /><ConfirmBadge p={p} />{p.open_remarks ? <Chip size="small" color="warning" variant="outlined" label={t('discussion.openShort', { count: p.open_remarks })} sx={{ ml: 0.75, height: 16, fontSize: 10 }} /> : null}{stateExtra(p)}</TableCell>
     <TableCell><BilingualText value={p.title} size={12.5} /></TableCell>
     <TableCell align="right">{p.order_quantity}</TableCell>
     <TableCell align="center">{p.current_revision}</TableCell>

@@ -18,6 +18,7 @@ import { useTranslation } from 'react-i18next';
 import HelpTip from '../../common/HelpTip';
 import { productionApi } from '../../../modules/production/api';
 import OrderRightsCard from '../../../modules/production/components/OrderRightsCard';
+import ConfirmSettings from './ConfirmSettings';
 import DigestSettings from '../../digest/DigestSettings';
 import { parseAdminLink } from '../../../lib/adminLink';
 import { makeBilingual, memberLabel, oemWithoutNda, productionKey } from '../../../modules/production/helpers';
@@ -273,6 +274,7 @@ const ProductionDrawer: React.FC<{
               {/* every access setting of a production lives here (owner 2026-12-17), not on the production page */}
               <OrderRightsCard prod={p} die={row.die} config={row.config} onChanged={() => onChanged(t('production.rightsSaved'))} />
               <Box sx={{ mt: 1.5 }} data-testid="production-digest"><DigestSettings target={{ kind: 'production', die: row.die, config: row.config }} /></Box>
+              <ConfirmSettings die={row.die} config={row.config} members={p.members} />
               <Divider sx={{ my: 2, borderColor: 'var(--line-soft)' }} />
               <Button size="small" disabled={busy} sx={{ textTransform: 'none', color: '#f87171' }}
                 onClick={() => { if (window.confirm(t('production.deleteConfirm'))) void act(async () => { await productionApi.adminDelete(row.die, row.config); onClose(); }, t('production.deleted')); }}>

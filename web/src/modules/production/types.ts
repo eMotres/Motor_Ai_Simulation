@@ -36,6 +36,8 @@ export interface ScopePreview {
 }
 
 export interface Production {
+  /** confirmation counts of the Production list (server: staff only, when switched on) */
+  confirm?: import('./confirmations').ConfirmCounts;
   die: string;
   config: string;
   title: Bilingual;

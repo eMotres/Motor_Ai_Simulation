@@ -87,6 +87,9 @@ async def admin_confirmations(request: Request, die: str, config: str, admin_use
     body = await request.json()
     body = body if isinstance(body, dict) else {}
     try:
+        if C.settings(production)["enabled"] and "mode" not in body:
+            # switched on already: the settings (engineers, exclude, switch off), never the switch-on time / mode / baseline
+            return {"settings": C.update_settings(die, config, production, str(admin_user.get("email") or ""), body)}
         return C.switch_on(die, config, production, str(admin_user.get("email") or ""), str(body.get("mode") or "A"),
                            bool(body.get("engineers")), body.get("dry_run", True) is not False)
     except C.ConfirmError as e:

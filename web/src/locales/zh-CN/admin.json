@@ -276,6 +276,7 @@
     }
   },
   "production": {
+    "confirm": {"title": "修改确认", "tip": "开启后，修订版中发布的每个文件和修改都必须由相关人员确认：查看（真正打开文件），然后同意或说明原因不同意。状态显示谁已查看、同意、不同意或未答复。", "mode": "确认范围", "modeA": "A - 仅从现在起发布的修订版", "modeB": "B - 也包括当前所有文件", "engineers": "我方工程师也需确认", "dryRun": "试运行", "switchOn": "开启", "perMember": "{email}：{count} 项", "nobody": "不会要求任何人确认。", "onSince": "自 {at} 起开启（模式 {mode}）", "status": "状态", "answering": "答复人员", "switchOff": "关闭", "offConfirm": "关闭修改确认？已有的答复会保留，之后不再要求确认。"},
     "rightsNamed": "订单与价格：指定 {count} 人",
     "rightsEveryEngineer": "订单与价格：所有工程师",
     "rightsSaved": "订单与价格已保存",

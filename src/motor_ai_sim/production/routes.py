@@ -16,7 +16,7 @@ import hashlib
 import datetime
 import re
 import unicodedata
-from typing import Any, Optional
+from typing import Any, Dict, Optional
 from pathlib import Path, PurePosixPath
 from urllib.parse import quote
 
@@ -213,15 +213,48 @@ def list_productions(request: Request):
     return {"productions": rows}
 
 
+from motor_ai_sim.workspace import shared_first as _shared_first  # noqa: E402 - beside its only user
+
+#: the list's designations: (die file, mtime, configuration file, mtime, revision store mtime) -> (computed at, designation).  One designation
+#: costs ~0.4 s (it reads the die, the configuration and the material library), the list asks for every row on every call (coordinator
+#: 2026-12-17: 4-6 s for 16 rows); an edit of either file or of the revisions changes the key, the material library is caught by the age.
+_DESIGNATION_CACHE: Dict[tuple, tuple] = {}
+_DESIGNATION_MAX_AGE_S = 600.0
+
+
+def _mtime_ns(path) -> Optional[int]:
+    try:
+        return path.stat().st_mtime_ns
+    except OSError:
+        return None
+
+
+@_shared_first()
 def _list_designation(rec: dict) -> str:
     """The motor designation the motor page and the datasheet show (``CIANO28 80_12 60R4SY``), first in a list row (owner 2026-12-17:
     a factory user looks for the motor by that name, not by the die / configuration keys); "" for a non-motor production or when it
-    cannot be computed - the keys stay beside it, a list row never breaks."""
+    cannot be computed - the keys stay beside it, a list row never breaks.  The motor is the one the production's specification shows
+    (``spec_config.spec_motor``, as the motor sheet), read through the catalog layers like every catalog read."""
     if (rec.get("product_type") or "motor") != "motor":
         return ""
     try:
-        from motor_ai_sim import motor_designation
-        return motor_designation.display_designation(motor_designation.for_motor(str(rec["die"]), str(rec["config"])))
+        import time
+        from motor_ai_sim import motor_designation, motor_revisions
+        from motor_ai_sim.routes import family
+        die, config = spec_config.spec_motor(rec, str(rec["die"]), str(rec["config"]))
+        die_file, cfg_file = family._die_file(die), family._cfg_file(die, config)
+        key = (str(die_file), _mtime_ns(die_file), str(cfg_file), _mtime_ns(cfg_file), _mtime_ns(motor_revisions._file()))
+        if key[1] is None or key[3] is None:
+            return ""                                       # not in the catalog under this name: nothing to compute
+        now = time.monotonic()
+        hit = _DESIGNATION_CACHE.get(key)
+        if hit is not None and now - hit[0] < _DESIGNATION_MAX_AGE_S:
+            return hit[1]
+        value = motor_designation.display_designation(motor_designation.for_motor(die, config))
+        if len(_DESIGNATION_CACHE) > 4096:
+            _DESIGNATION_CACHE.clear()
+        _DESIGNATION_CACHE[key] = (now, value)
+        return value
     except Exception:                                       # noqa: BLE001
         return ""
 

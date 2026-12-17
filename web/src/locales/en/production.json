@@ -166,6 +166,7 @@
       "other": "File"
     }
   },
+  "tree": {"count": "{count} productions"},
   "bom": {
     "none": "No BOM rows.",
     "part": "Part",

@@ -3,6 +3,7 @@ open / download, agreed / disagreed with a reason), one status per revision and 
 from __future__ import annotations
 
 import datetime
+import json
 
 from motor_ai_sim.production import confirmations as C, models, store
 
@@ -71,12 +72,12 @@ def test_the_status_is_one_line_per_revision_and_production_and_a_later_agree_ke
     _publish("1.1", files=[SHAFT], changes=[{"en": "Shaft length 42 mm", "zh": "轴长", "part_id": "pt_shaft"}])
     st = c.get(f"{URL}/confirmations/status", headers=env["engineer"]).json()
     req = st["production"]["counts"]["required"]
-    assert req == 2 and st["production"]["counts"]["no_answer"] == 2                                 # both factory members, nobody answered
+    assert req == 1 and st["production"]["counts"]["no_answer"] == 1          # the factory member WITH the NDA; the one without answers nothing
     c.get(f"{URL}/files/f_pdf_shaft", headers=env["oem_nda"])
     _ans(env, "oem_nda", "1.1:f:doc_s2:2", "agreed")
     _ans(env, "oem_nda", "1.1:c:0", "disagreed", "too long")
     st = c.get(f"{URL}/confirmations/status", headers=env["engineer"]).json()
-    assert st["revisions"][0]["counts"] == {"required": 2, "seen": 0, "agreed": 0, "disagreed": 1, "no_answer": 1}
+    assert st["revisions"][0]["counts"] == {"required": 1, "seen": 0, "agreed": 0, "disagreed": 1, "no_answer": 0}
     line = [m for m in st["production"]["members"] if m["email"] == OEM_NDA][0]
     assert line["summary"] == "disagreed" and line["disagreed"] == [{"item": "1.1:c:0", "reason": "too long"}]
     _ans(env, "oem_nda", "1.1:c:0", "agreed")
@@ -121,3 +122,91 @@ def test_an_open_before_the_item_was_published_does_not_count_as_seen(env):
                                               "changes": [], "acknowledgements": [], "files": {"new": [SHAFT], "superseded": [], "released": []}})
     store.mutate_file(DIE, CONFIG, "revisions.json", put)
     assert _ans(env, "oem_nda", "1.1:f:doc_s2:2", "agreed").json()["detail"]["code"] == "not_seen"
+
+
+def test_the_settings_never_ride_along_in_the_list_or_the_header(env):
+    c = env["client"]
+    _switch(env, "B")
+    for who in ("oem_nda", "engineer", "admin"):
+        lst = c.get("/api/production", headers=env[who])
+        head = c.get(URL, headers=env[who])
+        assert lst.status_code == 200 and '"confirmations"' not in lst.text and "baseline" not in lst.text, who
+        assert '"confirmations"' not in head.text and "baseline" not in head.text, who
+
+
+
+def test_a_file_he_may_not_open_is_never_his_item_and_never_counted(env):
+    c = env["client"]
+    dry = c.put(ADMIN_URL, headers=env["admin"], json={"mode": "B"}).json()
+    _switch(env, "B")
+    internal = {"doc_id": "doc_int", "file_id": "f_internal", "name": "internal.pdf", "version": "1", "part_id": "pt_cover"}
+    _publish("1.1", files=[internal])
+    mine = c.get(f"{URL}/confirmations/mine", headers=env["oem_nda"]).json()["items"]
+    assert not [i for i in mine if i.get("file_id") == "f_internal"] and "internal.pdf" not in json.dumps(mine)
+    assert c.get(f"{URL}/files/f_internal", headers=env["oem_nda"]).status_code == 404                  # the documents route agrees
+    st = c.get(f"{URL}/confirmations/status?items=1", headers=env["engineer"]).json()
+    item = [i for i in st["items"] if i.get("file_id") == "f_internal"][0]
+    assert OEM_NDA not in item["states"]                                                                # not counted for him
+    assert dry["items_per_member"].get(OEM_NDA) == len([i for i in mine if i["rev"] == "baseline"])      # the dry run follows the same rule
+    assert OEM_NO_NDA not in dry["items_per_member"]                                                    # behind the NDA gate: nothing
+
+
+def test_switch_on_at_noon_and_publish_the_same_afternoon_a_bare_day_date_too(env):
+    c = env["client"]
+    _publish("1.0")                                                                                    # existed before the switch-on
+    _switch(env, "A")
+    day = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+    def put(d):
+        d["revisions"].append({"number": "1.1", "date": day, "author_email": ADMIN, "summary": {"en": "x", "zh": "x"},
+                               "changes": [{"en": "a change", "zh": "修改"}], "acknowledgements": [], "files": {"new": [], "superseded": [], "released": []}})
+    store.mutate_file(DIE, CONFIG, "revisions.json", put)
+    ids = [i["id"] for i in c.get(f"{URL}/confirmations/mine", headers=env["oem_nda"]).json()["items"]]
+    assert ids == ["1.1:c:0"]                                                                          # 1.0 not requested, 1.1 asked
+
+
+def test_an_open_before_the_publication_does_not_count_an_open_after_it_does(env):
+    c = env["client"]
+    _switch(env, "A")
+    c.get(f"{URL}/files/f_pdf_shaft", headers=env["oem_nda"])                                         # the morning
+    def put(d):
+        d.setdefault("revisions", []).append({"number": "1.1", "date": _later(2), "author_email": ADMIN, "summary": {"en": "x", "zh": "x"},
+                                              "changes": [], "acknowledgements": [], "files": {"new": [SHAFT], "superseded": [], "released": []}})
+    store.mutate_file(DIE, CONFIG, "revisions.json", put)
+    assert _ans(env, "oem_nda", "1.1:f:doc_s2:2", "agreed").json()["detail"]["code"] == "not_seen"
+    import time
+    time.sleep(3)
+    c.get(f"{URL}/files/f_pdf_shaft", headers=env["oem_nda"])                                         # the afternoon, after the publication
+    assert _ans(env, "oem_nda", "1.1:f:doc_s2:2", "agreed").status_code == 200
+
+
+def test_no_supplier_reads_another_members_answer_anywhere(env):
+    c = env["client"]
+    _switch(env, "A")
+    _publish("1.1", changes=[{"en": "Shaft length 42 mm", "zh": "轴长", "part_id": "pt_shaft"}])
+    assert _ans(env, "oem_nda", "1.1:c:0", "disagreed", "SECRET-REASON-A").status_code == 200
+    audit = store.audit_path(DIE, CONFIG).read_text() if store.audit_path(DIE, CONFIG).is_file() else ""
+    assert "SECRET-REASON-A" not in audit
+    for path in (f"{URL}/audit", f"{URL}/changes", f"{URL}/timeline", f"{URL}/revisions", "/api/production"):
+        r = c.get(path, headers=env["oem_no_nda"])
+        assert "SECRET-REASON-A" not in r.text, path
+    import time
+    from motor_ai_sim.digest import collect
+    from motor_ai_sim.production import access
+    items = collect.collect_production(access.load_production(DIE, CONFIG), 0.0, time.time() + 60)
+    assert "SECRET-REASON-A" not in json.dumps(items, default=lambda x: getattr(x, "__dict__", str(x)))
+
+
+def test_switched_off_or_superseded_nothing_is_asked_and_the_disagreement_stays_for_staff(env):
+    c = env["client"]
+    _switch(env, "A")
+    _publish("1.1", files=[SHAFT])
+    c.get(f"{URL}/files/f_pdf_shaft", headers=env["oem_nda"])
+    _ans(env, "oem_nda", "1.1:f:doc_s2:2", "disagreed", "wrong tolerance")
+    _publish("1.2", files=[{**SHAFT, "doc_id": "doc_s3", "file_id": "f_pdf_shaft_v3", "version": "3"}], superseded=[{"doc_id": "doc_s2"}])
+    mine = [i["id"] for i in c.get(f"{URL}/confirmations/mine", headers=env["oem_nda"]).json()["items"]]
+    assert "1.1:f:doc_s2:2" not in mine                                                                # the superseded file leaves his list
+    assert [r for r in C.history(DIE, CONFIG) if r["item"] == "1.1:f:doc_s2:2" and r["reason"] == "wrong tolerance"]   # kept for staff
+    def off(d):
+        d["confirmations"]["enabled"] = False
+    store.mutate_file(DIE, CONFIG, "production.json", off)
+    assert c.get(f"{URL}/confirmations/mine", headers=env["oem_nda"]).json() == {"enabled": False, "items": []}

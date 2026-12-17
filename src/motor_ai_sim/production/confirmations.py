@@ -39,8 +39,34 @@ def settings(production: dict) -> Dict[str, Any]:
     s = (production or {}).get("confirmations")
     s = s if isinstance(s, dict) else {}
     return {"enabled": bool(s.get("enabled")), "enabled_at": s.get("enabled_at"), "enabled_by": s.get("enabled_by"),
+            "after_rev": s.get("after_rev"),
             "mode": "B" if s.get("mode") == "B" else "A", "engineers": bool(s.get("engineers")),
             "exclude": [str(e).lower() for e in s.get("exclude") or [] if e], "baseline": [b for b in s.get("baseline") or [] if isinstance(b, dict)]}
+
+
+# ── time and revision order (never compared as mixed-format strings) ─────────
+
+def _ts(value: Any) -> Optional[float]:
+    """A stored time as seconds; a bare day ("2026-12-17") is its midnight UTC; None when unreadable."""
+    import datetime as _dt
+    s = str(value or "").strip()
+    if not s:
+        return None
+    try:
+        d = _dt.datetime.fromisoformat(s.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if d.tzinfo is None:
+        d = d.replace(tzinfo=_dt.timezone.utc)
+    return d.timestamp()
+
+
+def _rev_key(number: Any) -> tuple:
+    """Revision numbers in order ("1.10" after "1.9")."""
+    out = []
+    for p in str(number or "").split("."):
+        out.append(int(p) if p.isdigit() else -1)
+    return tuple(out)
 
 
 # ── items ───────────────────────────────────────────────────────────────────
@@ -67,10 +93,11 @@ def items(die: str, config: str, production: dict) -> List[Dict[str, Any]]:
             out.append({"id": "base:f:%s:%s" % (b.get("doc_id"), b.get("version") or ""), "kind": "file", "rev": "baseline",
                         "published_at": st["enabled_at"], "doc_id": b.get("doc_id"), "file_id": b.get("file_id"), "name": b.get("name"),
                         "version": b.get("version"), "part_id": b.get("part_id") or ""})
-    since = str(st["enabled_at"] or "")
+    after = st["after_rev"]
     for r in revisions:
-        if str(r.get("date") or "") < since:
-            continue                                        # published before the switch-on: "not requested"
+        if after is not None and _rev_key(r.get("number")) <= _rev_key(after):
+            continue                                        # existed at the switch-on: "not requested" (by NUMBER, never by date text);
+                                                            # no revision at the switch-on (after_rev None): every revision is new
         rev = str(r.get("number"))
         files = r.get("files") if isinstance(r.get("files"), dict) else {}
         for f in files.get("new") or []:
@@ -85,24 +112,60 @@ def items(die: str, config: str, production: dict) -> List[Dict[str, Any]]:
     return out
 
 
+def _member_user(email: str) -> Dict[str, Any]:
+    from motor_ai_sim import users
+    rec = users.get_user(email) or {}
+    return {"email": email, "role": str(rec.get("role") or "user"), "id": email}
+
+
+def _full_view(user: dict, production: dict) -> bool:
+    """The production's NDA / verification gate (access.full_view_denial) without a request: a factory member must have it."""
+    from motor_ai_sim import model3d
+    from motor_ai_sim.production import access, models as M
+    if M.is_member(user["email"], production) != "oem" or access.is_admin(user):
+        return True
+    identity = {"id": user["email"], "is_admin": False, "role": user["role"]}
+    return bool(model3d.can_download(identity, access._user_rec(user["email"])))
+
+
 def answerers(die: str, config: str, production: dict) -> List[Dict[str, Any]]:
-    """Who must answer, with the scope that limits him (None = every item)."""
+    """Who must answer: his scope, and the per-file rule of the documents route (``routes._file_download_allowed``) for him.  A factory
+    member behind the NDA / verification gate answers nothing (he cannot open the production)."""
     from motor_ai_sim.production import revision_alert, scope
     st = settings(production)
     roles = ("oem", "owner", "engineer") if st["engineers"] else ("oem",)
     out = []
     for m in revision_alert.recipients(production):
         if m["role"] in roles and m["email"] not in st["exclude"]:
-            cats = scope.member_categories(m["email"], production) if m["role"] == "oem" else None
-            out.append({"email": m["email"], "role": m["role"], "scope": scope.cached(die, config, cats) if cats is not None else None})
+            user = _member_user(m["email"])
+            if not _full_view(user, production):
+                continue
+            out.append({"email": m["email"], "role": m["role"], "user": user, "scope": scope.for_request(user, production, die, config),
+                        "die": die, "config": config, "production": production, "_files": {}})
     return out
 
 
+def _may_open(who: dict, file_id: str) -> bool:
+    """EXACTLY the documents route's rule for this member and file (cached per member)."""
+    cache = who.setdefault("_files", {})
+    if file_id not in cache:
+        from motor_ai_sim.production import routes as R
+        if "_blocked" not in who:
+            who["_blocked"] = R._blocked_file_ids(who["user"], who["production"], who["die"], who["config"])
+        cache[file_id] = bool(file_id) and R._file_download_allowed(file_id, who["die"], who["config"], who["user"], who["production"],
+                                                                   blocked_file_ids=who["_blocked"])
+    return cache[file_id]
+
+
 def concerns(item: dict, who: dict) -> bool:
+    """An item is his only when he may see it: a file only if the documents route would serve it to him; a change line, for a scoped
+    supplier, only on one of his parts (never a production-wide line)."""
+    if item["kind"] == "file" and not _may_open(who, str(item.get("file_id") or "")):
+        return False
     sc = who.get("scope")
     if sc is None:
         return True
-    return bool(item.get("part_id")) and sc.has_part(item["part_id"])        # a scoped supplier: his parts only, never a production-wide line
+    return bool(item.get("part_id")) and sc.has_part(item["part_id"])
 
 
 # ── answers and seen ────────────────────────────────────────────────────────
@@ -139,7 +202,7 @@ def _views(die: str, config: str) -> Dict[tuple, str]:
             continue
         if isinstance(a, dict) and a.get("entity") == "document" and a.get("action") in ("view", "download"):
             key = (str(a.get("who") or "").lower(), str(a.get("entity_id") or ""))
-            out.setdefault(key, str(a.get("time") or ""))
+            out[key] = str(a.get("time") or "")             # the LAST open counts: an open after a re-publication must count
     return out
 
 
@@ -151,8 +214,8 @@ def state_of(item: dict, email: str, rows: List[dict], views: Dict[tuple, str]) 
     seen_at = None
     if item["kind"] == "file":
         t = views.get((email, str(item.get("file_id") or "")))
-        if t and t >= str(item.get("published_at") or ""):
-            seen_at = t
+        if t and (_ts(t) or 0) >= (_ts(item.get("published_at")) or float("inf")):
+            seen_at = t                                     # opened AFTER the item was published (parsed times, never text order)
     seen_rows = [r for r in mine if r.get("state") == "seen"]
     if seen_rows and not seen_at:
         seen_at = seen_rows[0].get("at")
@@ -276,8 +339,10 @@ def switch_on(die: str, config: str, production: dict, who: str, mode: str, engi
             if isinstance(d, dict) and d.get("file_id") and d.get("status") != "superseded" and not d.get("internal"):
                 baseline.append({"doc_id": d.get("id"), "file_id": d.get("file_id"), "name": d.get("name"), "version": d.get("version") or "",
                                  "part_id": d.get("part_id") or ""})
-    preview = {**production, "confirmations": {"enabled": True, "enabled_at": models._now(), "mode": mode, "engineers": bool(engineers),
-                                               "baseline": baseline, "exclude": settings(production)["exclude"]}}
+    revisions = [r for r in (store.load_file(die, config, "revisions.json") or {}).get("revisions", []) if isinstance(r, dict)]
+    after_rev = max((str(r.get("number")) for r in revisions), key=_rev_key, default=None)
+    preview = {**production, "confirmations": {"enabled": True, "enabled_at": models._now(), "after_rev": after_rev, "mode": mode,
+                                               "engineers": bool(engineers), "baseline": baseline, "exclude": settings(production)["exclude"]}}
     counts = {w["email"]: sum(1 for i in items(die, config, preview) if concerns(i, w)) for w in answerers(die, config, preview)}
     if dry_run:
         return {"dry_run": True, "mode": mode, "baseline_files": len(baseline), "items_per_member": counts}

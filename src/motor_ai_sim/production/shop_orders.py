@@ -14,7 +14,7 @@ from __future__ import annotations
 import csv
 import io
 import re
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any, Dict, List, Optional
 
 from motor_ai_sim.production import models, store
@@ -28,7 +28,7 @@ CURRENCIES = ("EUR", "USD", "CNY", "GBP", "JPY", "CHF", "RUB")
 MAX_LINES = 500
 _DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 #: the money keys of a record: removed for a reader without the order-price view
-MONEY_LINE_KEYS = ("unit_price",)
+MONEY_LINE_KEYS = ("unit_price", "line_total")
 
 
 class ShopOrderError(ValueError):
@@ -69,8 +69,45 @@ def _day(v: Any, what: str) -> Optional[str]:
     return v
 
 
-def validate(body: Any, part_ids: set, old: Optional[dict] = None) -> Dict[str, Any]:
-    """The stored fields of a shop order from a request body (create, or edit over ``old``)."""
+def _allocations(ln: dict, i: int, qty: int, home: tuple, part_ids: set, check_target) -> tuple:
+    """A line's allocations ``[{die, config, part_id, qty}]`` + ``to_stock``; bought = Σ allocations + to_stock, enforced.  A line sent
+    without either goes wholly to the production it was bought for (its BOM part when it names one)."""
+    raw, stock = ln.get("allocations"), ln.get("to_stock")
+    if raw is None and stock in (None, ""):
+        return [{"die": home[0], "config": home[1], "part_id": str(ln.get("part_id") or ""), "qty": qty}], 0
+    if raw is not None and not isinstance(raw, list):
+        raise ShopOrderError("bad_allocation", f"Line {i + 1}: allocations are a list.")
+    out, seen = [], set()
+    for a in raw or []:
+        if not isinstance(a, dict):
+            raise ShopOrderError("bad_allocation", f"Line {i + 1}: an allocation is an object.")
+        die, config = str(a.get("die") or ""), str(a.get("config") or "")
+        n = int(str(a.get("qty") or 0)) if str(a.get("qty") or "0").strip().isdigit() else -1
+        if not die or not config or n < 1:
+            raise ShopOrderError("bad_allocation", f"Line {i + 1}: an allocation needs a production and a quantity from 1.")
+        pid = str(a.get("part_id") or "")
+        if (die, config) == home:
+            if pid and pid not in part_ids:
+                raise ShopOrderError("unknown_part", f"Line {i + 1}: the allocation names a part this production does not have.")
+        else:
+            check_target(die, config, pid)                  # another production: it exists, the caller may order there, the part is its own
+        key = (die, config, pid)
+        if key in seen:
+            raise ShopOrderError("bad_allocation", f"Line {i + 1}: the same production and part twice.")
+        seen.add(key)
+        out.append({"die": die, "config": config, "part_id": pid, "qty": n})
+    s = str(stock if stock is not None else "0").strip() or "0"
+    if not s.isdigit():
+        raise ShopOrderError("bad_allocation", f"Line {i + 1}: the quantity to stock is a whole number from 0.")
+    to_stock = int(s)
+    if sum(a["qty"] for a in out) + to_stock != qty:
+        raise ShopOrderError("allocation_mismatch", f"Line {i + 1}: bought {qty}, but allocated {sum(a['qty'] for a in out)} + to stock {to_stock}.")
+    return out, to_stock
+
+
+def validate(body: Any, part_ids: set, old: Optional[dict] = None, home: tuple = ("", ""), check_target=None) -> Dict[str, Any]:
+    """The stored fields of a shop order from a request body (create, or edit over ``old``).  ``home`` = the (die, config) it is stored in;
+    ``check_target(die, config, part_id)`` vets an allocation to ANOTHER production (raises ``ShopOrderError``)."""
     if not isinstance(body, dict):
         raise ShopOrderError("bad_body", "A shop order is a JSON object.")
     old = old or {}
@@ -100,8 +137,13 @@ def validate(body: Any, part_ids: set, old: Optional[dict] = None) -> Dict[str, 
         if pid and pid not in part_ids:
             raise ShopOrderError("unknown_part", f"Line {i + 1} names a part this production does not have.")
         lid = str(ln.get("line_id") or "")
+        qty = _qty(ln.get("qty"))
+        allocs, to_stock = _allocations(ln, i, qty, home, part_ids, check_target or _no_other_production)
         lines.append({"line_id": lid if lid in old_ids else models._new_id("sl"), "code": code, "mpn": _text(ln.get("mpn"), 80),
-                      "description": desc, "part_id": pid, "qty": _qty(ln.get("qty")), "unit_price": _money(ln.get("unit_price", 0), f"Line {i + 1}'s unit price")})
+                      "description": desc, "part_id": pid, "qty": qty, "unit_price": _money(ln.get("unit_price", 0), f"Line {i + 1}'s unit price"),
+                      "allocations": allocs, "to_stock": to_stock,
+                      # the shop's own extended price of the line, when it differs from qty x unit (discount tiers); None = qty x unit
+                      "line_total": None if ln.get("line_total") in (None, "") else _money(ln.get("line_total"), f"Line {i + 1}'s line total")})
     fees = []
     for f in body.get("fees", old.get("fees")) or []:
         if not isinstance(f, dict):
@@ -116,11 +158,72 @@ def validate(body: Any, part_ids: set, old: Optional[dict] = None) -> Dict[str, 
             "currency": currency, "status": status, "notes": str(body.get("notes", old.get("notes")) or "")[:2000], "lines": lines, "fees": fees}
 
 
+def _no_other_production(die: str, config: str, part_id: str) -> None:
+    raise ShopOrderError("bad_allocation", "An allocation to another production is not allowed here.")
+
+
+def _cents(v: Decimal) -> int:
+    """Cents, rounded half UP as a shop rounds (Decimal's default would be half even)."""
+    return int((Decimal(v) * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+
+
+def line_cents(ln: dict) -> int:
+    """ONE rule everywhere (review of #1216): a line costs its EXTENDED price in cents - the shop's own line total when the person entered
+    it (``line_total``: discount tiers make it differ from qty x unit), else qty x unit price rounded half up per line, as a shop does."""
+    if ln.get("line_total") not in (None, ""):
+        return _cents(Decimal(str(ln["line_total"])))
+    return _cents(Decimal(int(ln.get("qty") or 0)) * Decimal(str(ln.get("unit_price") or 0)))
+
+
+def fee_cents(o: dict) -> int:
+    return sum(_cents(Decimal(str(f.get("amount") or 0))) for f in o.get("fees") or [])
+
+
+def _split(total_c: int, weights: List[int]) -> List[int]:
+    """``total_c`` split by ``weights`` in whole cents; the remainder goes to the largest weight (the first of equals)."""
+    W = sum(weights)
+    if not weights:
+        return []
+    if W <= 0:
+        out = [0] * len(weights)
+        out[0] = total_c
+        return out
+    out = [(total_c * w) // W for w in weights]
+    big = max(range(len(weights)), key=lambda k: (weights[k], -k))
+    out[big] += total_c - sum(out)
+    return out
+
+
+def landed(o: dict) -> List[Dict[str, Any]]:
+    """Where the money of a shop order goes: one bucket per allocation and per line's stock part, in cents.  Each line's ``line_cents`` is
+    split over its buckets by quantity (remainder on the largest), so Σ buckets of a line = that line's cents exactly; the fees are spread
+    over all buckets by goods value (by quantity when the goods are all free), remainder on the largest.  So Σ landed = ``total()`` to the
+    cent, and Σ goods = Σ the shop's line totals."""
+    buckets: List[Dict[str, Any]] = []
+    for ln in o.get("lines") or []:
+        allocs = ln.get("allocations")
+        if allocs is None:                                  # a line stored before allocations: all of it to its production
+            allocs = [{"die": "", "config": "", "part_id": ln.get("part_id") or "", "qty": ln.get("qty")}]
+        mine = [{"line_id": ln.get("line_id"), "kind": "production", "die": a.get("die"), "config": a.get("config"),
+                 "part_id": a.get("part_id") or "", "qty": int(a.get("qty") or 0)} for a in allocs]
+        if int(ln.get("to_stock") or 0):
+            mine.append({"line_id": ln.get("line_id"), "kind": "stock", "code": ln.get("code"), "mpn": ln.get("mpn"),
+                         "description": ln.get("description"), "part_id": ln.get("part_id") or "", "qty": int(ln["to_stock"])})
+        for bk, g in zip(mine, _split(line_cents(ln), [bk["qty"] for bk in mine])):
+            bk["goods_cents"] = g
+        buckets.extend(mine)
+    goods_c = [bk["goods_cents"] for bk in buckets]
+    shares = _split(fee_cents(o), goods_c if sum(goods_c) > 0 else [bk["qty"] for bk in buckets])
+    out = []
+    for bk, f in zip(buckets, shares):
+        out.append({**bk, "fee_cents": f, "landed_cents": bk["goods_cents"] + f, "currency": o.get("currency")})
+    return out
+
+
 def total(o: dict) -> float:
-    """The purchase to the cent: Σ qty × unit price + Σ fees (Decimal, rounded once) - what the ERP shows."""
-    s = sum((Decimal(str(ln["qty"])) * Decimal(str(ln["unit_price"])) for ln in o.get("lines") or []), Decimal(0))
-    s += sum((Decimal(str(f["amount"])) for f in o.get("fees") or []), Decimal(0))
-    return float(s.quantize(Decimal("0.01")))
+    """The purchase to the cent: Σ line cents (the shop's extended prices) + Σ fee cents - what the ERP shows.  The Orders list, the audit
+    and the landed costs all use this one rule."""
+    return (sum(line_cents(ln) for ln in o.get("lines") or []) + fee_cents(o)) / 100
 
 
 def append_audit(die: str, config: str, entry: dict) -> None:
@@ -141,8 +244,8 @@ def get(die: str, config: str, order_id: str) -> Optional[dict]:
     return next((o for o in list_for(die, config) if o.get("id") == order_id), None)
 
 
-def create(die: str, config: str, who: str, body: Any, part_ids: set) -> dict:
-    v = validate(body, part_ids)
+def create(die: str, config: str, who: str, body: Any, part_ids: set, check_target=None) -> dict:
+    v = validate(body, part_ids, home=(die, config), check_target=check_target)
     o = {"id": models._new_id("shp"), "number": "", "kind": "shop", **v, "created_at": models._now(), "created_by": who,
          "history": [{"status": v["status"], "at": models._now(), "by": who}]}
 
@@ -154,13 +257,13 @@ def create(die: str, config: str, who: str, body: Any, part_ids: set) -> dict:
     return o
 
 
-def update(die: str, config: str, order_id: str, who: str, body: Any, part_ids: set) -> dict:
+def update(die: str, config: str, order_id: str, who: str, body: Any, part_ids: set, check_target=None) -> dict:
     got: Dict[str, Any] = {}
 
     def put(d):
         for o in d.get("orders", []) or []:
             if isinstance(o, dict) and o.get("id") == order_id:
-                v = validate(body, part_ids, o)
+                v = validate(body, part_ids, o, home=(die, config), check_target=check_target)
                 if v["status"] != o.get("status"):
                     o.setdefault("history", []).append({"status": v["status"], "at": models._now(), "by": who})
                 o.update(v, updated_at=models._now(), updated_by=who)
@@ -172,11 +275,32 @@ def update(die: str, config: str, order_id: str, who: str, body: Any, part_ids: 
     return got["o"]
 
 
+def allocated_to(die: str, config: str) -> List[Dict[str, Any]]:
+    """Every allocation of any production's shop orders to ``die/config``, with its landed cost (cents, the order's currency): what this
+    production's cost counts from shop purchases.  A cancelled order counts nothing."""
+    out = []
+    for f in _shop_files():
+        doc = store._read_json(f, default={}) or {}
+        for o in doc.get("orders", []) or []:
+            if not isinstance(o, dict) or o.get("status") == "cancelled":
+                continue
+            for b in landed(o):
+                if b["kind"] == "production" and b.get("die") == die and b.get("config") == config:
+                    out.append({**b, "order_id": o.get("id"), "number": o.get("number"), "shop": o.get("shop")})
+    return out
+
+
+def _shop_files():
+    root = store.production_root()
+    return sorted(root.glob(f"*/*/{FILE}")) if root.is_dir() else []
+
+
 def project(o: dict, money: bool) -> dict:
     """A shop order as a reader gets it: with ``total`` when ``money``; without any price or fee amount otherwise."""
     out = {**o, "lines": [dict(ln) for ln in o.get("lines") or []], "fees": [dict(f) for f in o.get("fees") or []]}
     if money:
         out["total"] = total(o)
+        out["landed"] = landed(o)
     else:
         for ln in out["lines"]:
             for k in MONEY_LINE_KEYS:

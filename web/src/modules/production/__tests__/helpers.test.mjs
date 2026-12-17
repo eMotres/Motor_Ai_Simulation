@@ -948,3 +948,9 @@ t('the production list leads with the designation, the keys beside it; no design
     assert.deepEqual(H.productionListName({ die: 'd', config: 'c', designation: '' }), { name: 'd / c', keys: null });
     assert.deepEqual(H.productionListName({ die: 'd', config: 'c' }), { name: 'd / c', keys: null });
 });
+
+t('the 3-D printed parts group sits before "everything else" (owner 2026-12-17)', () => {
+    const cat = { a: 'print3d', b: 'other', c: 'cnc' };
+    const g = H.groupBomRows([{ part_id: 'a' }, { part_id: 'b' }, { part_id: 'c' }], (id) => cat[id]);
+    assert.deepEqual(g.map((x) => x.id), ['cnc', 'print3d', 'other']);
+});

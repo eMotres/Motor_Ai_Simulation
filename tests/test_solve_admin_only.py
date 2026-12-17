@@ -296,6 +296,7 @@ REVIEWED_NOT_A_SOLVE = {
     "GET /api/gears/catalogues": "staff-only Gears page (require_staff), analytic, no FEM, milliseconds; deliberately NOT in the solve:engineer gate (engineers keep using Gears)",
     "GET /api/gears/catalogues/{name}": "staff-only Gears page (require_staff), analytic, no FEM, milliseconds; deliberately NOT in the solve:engineer gate (engineers keep using Gears)",
     "POST /api/gears/template": "staff-only Gears page (require_staff), analytic, no FEM, milliseconds; deliberately NOT in the solve:engineer gate (engineers keep using Gears)",
+    "GET /api/gears/part_tree": "staff-only Gears page (require_staff): the gearbox's share of the part tree (names only, #1008), no FEM, writes nothing",
     "POST /api/gears/drivetrain": "staff-only (require_staff): reads a configuration's SAVED operating points, no FEM, writes nothing; deliberately NOT in the solve gate",
 }
 

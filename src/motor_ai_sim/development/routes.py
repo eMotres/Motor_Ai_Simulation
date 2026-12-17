@@ -8,7 +8,7 @@ import math
 import re
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
@@ -1314,6 +1314,12 @@ def _visible_events(user: dict, project: dict, rows: list) -> list:
 @router.get("/{project_id}/thread")
 def get_thread(request: Request, project_id: str):
     user, project, _ = _readable_project(request, project_id)
+    return thread_view(user, project, project_id)
+
+
+def thread_view(user: dict, project: dict, project_id: str) -> dict:
+    """The thread as ``user`` may read it (``GET /thread`` and the MCP ``get_messages`` tool share it): price-restricted and staff-only
+    messages only for who may see them (an MCP agent never: development.access), each with ``resolved`` / ``unread``."""
     thread_audit.flush(project_id)                            # pending audit intents of earlier changes
     messages = _visible_events(user, project, _read_jsonl(project_id, "thread.jsonl"))
     store.append_audit(project_id, _email(user), "read", "thread", "", {})
@@ -1360,10 +1366,67 @@ async def mark_thread_read(request: Request, project_id: str):
 @router.post("/{project_id}/thread")
 async def post_thread(request: Request, project_id: str):
     user, project, _ = _readable_project(request, project_id)
+    body = await request.json()
+    return post_message_for(user, project, project_id, body)
+
+
+#: agent-written posts per person and project (coordinator review of agents task B, 2026-12-17): every post goes into mail
+AGENT_POSTS_PER_HOUR = 20
+AGENT_POSTS_PER_DAY = 100
+_AGENT_NAME = re.compile(r"[A-Za-z0-9 ._-]{1,40}")
+_AGENT_NAME_POSING = re.compile(r"motres|aerostator|support|staff|admin|engineer", re.IGNORECASE)
+
+
+def agent_label(name: Any) -> str:
+    """The agent's name as stored and shown ("<name>, agent of <person>"): the client's own initialize string, so only a safe short form -
+    letters, digits, space, . _ - and at most 40 characters; anything else, or a name posing as us, becomes "agent"."""
+    s = " ".join(str(name or "").split())
+    return s if _AGENT_NAME.fullmatch(s) and not _AGENT_NAME_POSING.search(s) else "agent"
+
+
+def _agent_post_guard(user: dict, project: dict, project_id: str, reply_to: Optional[str]) -> None:
+    """Agents react to every new message, so two agents on one thread would answer each other for ever, each post mailed to everybody:
+    * at most AGENT_POSTS_PER_HOUR / _PER_DAY agent-written posts per person and project;
+    * an agent never answers an agent without a person in between: refused when the message it replies to, or the newest message of the
+      thread, was written by an agent of ANOTHER person and no person has written since."""
+    me = _email(user)
+    msgs = access.visible_messages(user, project, unread.thread_messages(project_id))
+    now = datetime.now(timezone.utc)
+    stamps = []
+    for m in msgs:
+        if m.get("via") == "mcp" and str(m.get("author_email") or "").strip().lower() == me:
+            try:
+                stamps.append(now - datetime.fromisoformat(str(m.get("created_at"))))
+            except ValueError:
+                continue
+    hour = sum(1 for d in stamps if d.total_seconds() < 3600)
+    day = sum(1 for d in stamps if d.total_seconds() < 86400)
+    if hour >= AGENT_POSTS_PER_HOUR or day >= AGENT_POSTS_PER_DAY:
+        raise HTTPException(status_code=429, detail=(
+            f"an agent may post at most {AGENT_POSTS_PER_HOUR} messages an hour and {AGENT_POSTS_PER_DAY} a day in one project for its person; "
+            "ask your person to write, or wait"))
+
+    def other_agent(m: dict) -> bool:
+        return m.get("via") == "mcp" and str(m.get("author_email") or "").strip().lower() != me
+
+    newest = next((m for m in reversed(msgs) if not m.get("system")), None)
+    start = None
+    if reply_to is not None:
+        start = next((i for i, m in enumerate(msgs) if m.get("id") == reply_to), None)
+    for idx in ([start] if start is not None and other_agent(msgs[start]) else []) + \
+               ([msgs.index(newest)] if newest is not None and other_agent(newest) else []):
+        if not any(m.get("via") != "mcp" and not m.get("system") for m in msgs[idx + 1:]):
+            raise HTTPException(status_code=409, detail=(
+                "an agent does not answer another agent: a person has to write in the thread first. Show the message to your person instead"))
+
+
+def post_message_for(user: dict, project: dict, project_id: str, body: Any, *, agent: Optional[str] = None) -> dict:
+    """Post one thread message as ``user`` (``POST /thread`` and the MCP ``post_message`` tool share it).  ``agent``: the MCP agent that
+    wrote it for its person - stored as ``via: "mcp"`` + ``agent`` so the page, the e-mails and the exports say "agent of <person>"
+    (agents task B, 2026-12-17).  An agent can neither read nor write a staff-only or price-restricted message (development.access)."""
     moved = thread_moved.moved_to(project)
     if moved is not None:
         raise HTTPException(status_code=409, detail=thread_moved.refusal(moved))
-    body = await request.json()
     text = str(body.get("text") or "").strip() if isinstance(body, dict) else ""
     if not text or len(text) > 10000:
         raise HTTPException(status_code=422, detail="text must contain 1 to 10000 characters")
@@ -1399,11 +1462,16 @@ async def post_thread(request: Request, project_id: str):
     if restricted and not (access.can_manage_prices(user, project)
                            or (reply_to is not None and parent.get("price_restricted"))):
         raise HTTPException(status_code=403, detail="Only the project owner or MOTRES staff can mark a message price-restricted")
+    if agent is not None:
+        _agent_post_guard(user, project, project_id, reply_to)
     message = {"id": __import__("secrets").token_urlsafe(12), "author_email": _email(user),
                "created_at": datetime.now(timezone.utc).isoformat(), "text": text, "field_ref": field_ref,
                "row_id": row_id, "version": version, "revision": revision}
     if reply_to is not None:
         message["reply_to"] = reply_to
+    if agent is not None:
+        message["via"] = "mcp"                              # written by the person's MCP agent: shown as "agent of <person>"
+        message["agent"] = agent_label(agent)
     if restricted:
         message["price_restricted"] = True                  # absent = not restricted: stored messages and payloads stay as they were
     if staff_only:
@@ -1876,3 +1944,5 @@ router.include_router(_documents_router)
 router.include_router(_cover_router)
 from motor_ai_sim.development.order_requests import router as _order_requests_router  # noqa: E402
 router.include_router(_order_requests_router)
+from motor_ai_sim.development.agent_pending_routes import router as _agent_pending_router  # noqa: E402
+router.include_router(_agent_pending_router)                # what an MCP agent prepared and the person confirms (agent_actions)

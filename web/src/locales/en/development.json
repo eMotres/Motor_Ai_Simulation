@@ -682,6 +682,7 @@
     "housing": "Housing"
   },
   "projectMember": "Project member",
+  "agentOfPerson": "{agent}, agent of {person}",
   "storedResult": "Stored result",
   "resultKind": {
     "thermal": "Thermal",
@@ -1494,5 +1495,16 @@
     "loading": "Loading the existing sizes...",
     "none": "No existing size is listed right now.",
     "customHelp": "With a custom diameter the geometry is optimised for your diameter, which takes much longer than a calculation on one of the existing sizes. You can pick the existing sizes instead."
+  },
+  "agentPending": {
+    "title": "Waiting for your confirmation",
+    "tip": "Your AI agent prepared this and cannot do it for you. Confirm runs it as you, only if nothing changed since it was prepared; Reject drops it. Unconfirmed actions expire after 7 days.",
+    "row": "{agent} wants to {what} (open until {until}).",
+    "anAgent": "Your agent",
+    "confirm": "Confirm",
+    "reject": "Reject",
+    "kind": {
+      "spec_submit": "submit the specification (draft revision {revision}) to MOTRES"
+    }
   }
 }

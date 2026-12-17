@@ -660,6 +660,16 @@ const BomTable: React.FC<BomTableProps> = ({
           <AddPart die={ctx.die} config={ctx.config} list={ctx.list} onDone={() => { onPartChanged?.(); ctx.reload(); }} />
           <BomExcel ctx={ctx} hasUnsavedEdits={dirty} onDone={() => { onPartChanged?.(); ctx.reload(); }} />
           <BomInvoice ctx={ctx} parts={parts} hasUnsavedEdits={dirty} onDone={() => { ctx.reload(); }} />
+          {/* lines whose part was deleted (left by deletes made before the delete refused them, 2026-12-17): never ordered, removed here */}
+          {draftRows.some((r) => !byId.has(r.part_id)) && (
+            <Tooltip title={t('bom.removeMissingTip')}>
+              <Button size="small" color="warning" data-testid="bom-remove-missing" sx={{ textTransform: 'none' }} disabled={dirty}
+                onClick={() => { void productionApi.removeMissingBomLines(ctx.die, ctx.config).then(() => { onPartChanged?.(); ctx.reload(); })
+                  .catch((e) => setMsg(e instanceof Error ? e.message : String(e))); }}>
+                {t('bom.removeMissing', { count: draftRows.filter((r) => !byId.has(r.part_id)).length })}
+              </Button>
+            </Tooltip>
+          )}
         </Box>
       )}
 
@@ -674,7 +684,7 @@ const BomTable: React.FC<BomTableProps> = ({
                 onClick={() => { update((o) => answerClear(o, true)); setConfirmClear(null); }}>{t('order.clearDo')}</Button>
             </DialogActions>
           </Dialog>
-          {orderOpen && <BomOrder ctx={ctx} parts={parts} rows={draftRows} picked={picked} orderQuantity={orderQuantity} lang={catLang}
+          {orderOpen && <BomOrder ctx={ctx} parts={parts} rows={draftRows} picked={new Set([...picked].filter((id) => byId.has(id)))} orderQuantity={orderQuantity} lang={catLang}
             onUnpick={(id) => setPicked((s0) => { const n = new Set(s0); n.delete(id); return n; })} onDone={() => { onPartChanged?.(); ctx.reload(); }} onOpenOrder={onOpenOrder}
             onClear={pressClearButton} onCreated={(orderId) => { update((o) => afterCreate(o).state); onOpenOrder?.(orderId); }} />}
         </>
@@ -767,7 +777,7 @@ const BomTable: React.FC<BomTableProps> = ({
                   {/* materials (parts) and works (extras) differ by colour only; the columns are the same (owner 2026-10-17); the marker takes the category's colour */}
                   <TableCell sx={{ color: 'var(--text-4)', borderLeft: `3px solid ${cats ? (categoryById(cats, categoryOf(cats, r.part_id).id)?.colour ?? '#3b82f6') : '#3b82f6'}` }}
                     onClick={cats ? (e) => e.stopPropagation() : undefined}>
-                    {cats ? <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}><Checkbox size="small" sx={{ p: 0 }} disabled={!!cats.parts[r.part_id]?.assembly} checked={picked.has(r.part_id)} data-testid="order-pick" inputProps={{ 'aria-label': t('order.pick') }}
+                    {cats ? <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}><Checkbox size="small" sx={{ p: 0 }} disabled={!p || !!cats.parts[r.part_id]?.assembly} checked={!!p && picked.has(r.part_id)} data-testid="order-pick" inputProps={{ 'aria-label': t('order.pick') }}
                       onChange={(e) => setPicked((s0) => { const n = new Set(s0); if (e.target.checked) n.add(r.part_id); else n.delete(r.part_id); return n; })} /><span>{i + 1}</span></Box> : i + 1}
                   </TableCell>
                   <TableCell>

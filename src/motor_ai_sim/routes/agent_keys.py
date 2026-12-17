@@ -73,6 +73,13 @@ def admin_revoke_agent_key(email: str, kid: str, _admin: dict = Depends(require_
 
 
 def _owner(authorization: Optional[str]) -> str:
+    """The signed-in PERSON who manages his agent keys and app grants (this router and routes/oauth.py).  Never an agent key: a
+    `web_api` key resolves to its owner over HTTP, and without this it could mint, list or revoke keys (scopes included) and decide
+    an app's consent - agent credentials would manage agent credentials (2026-12-17)."""
+    from motor_ai_sim import auth as _auth
+    if _auth._is_agent_key_header(authorization):
+        raise HTTPException(403, detail="Agent keys and app grants are managed by the person, signed in to AeroStator - not by an "
+                                        "agent key.")
     who = caller_identity(authorization)
     ident = str(who.get("id") or "")
     if not ident or ident == ANON_OWNER:
@@ -94,7 +101,10 @@ def list_my_keys(authorization: Optional[str] = Header(default=None)):
         scopes = [s for s in scopes if s != "web_api"]
     descriptions = _keys.scope_descriptions()
     descriptions = {s: descriptions[s] for s in scopes if s in descriptions}
+    from motor_ai_sim import agent_actions as _aa
     return {"keys": _keys.list_keys(owner), "scopes": scopes,
+            # projects:submit is listed but cannot be granted until submit delegation is enabled: the dialog says so
+            "submit_delegation": _aa.delegation_enabled(),
             "default_scopes": list(_keys.DEFAULT_SCOPES),
             "scope_descriptions": descriptions,
             "limits": {"per_minute": _keys.per_minute_limit(),
@@ -108,12 +118,17 @@ def create_my_key(req: KeyCreate, authorization: Optional[str] = Header(default=
     from motor_ai_sim import auth as _auth
     if req.scopes and "web_api" in req.scopes and not _auth.web_api_account_allowed(owner):
         raise HTTPException(400, detail="The web API scope is not enabled for this account.")
+    from motor_ai_sim import agent_actions as _aa
+    _kept, scope_note = _aa.granted_scopes(list(req.scopes or []), allowed=_keys.SCOPES)
     try:
         token, rec = _keys.create_key(owner, req.name, req.scopes)
     except ValueError as e:
         raise HTTPException(400, detail=str(e))
-    return {"token": token, "key": rec,
-            "note": "copy the token now — it is not stored and cannot be shown again"}
+    out = {"token": token, "key": rec,
+           "note": "copy the token now — it is not stored and cannot be shown again"}
+    if scope_note:
+        out["scope_note"] = scope_note                       # asked for projects:submit while delegation is off: not granted
+    return out
 
 
 @router.delete("/{kid}")

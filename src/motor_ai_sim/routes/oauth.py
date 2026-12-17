@@ -140,8 +140,11 @@ def consent_info(rid: str, authorization: Optional[str] = Header(default=None)):
     except _o.OAuthError as e:
         raise HTTPException(e.status, detail=e.description)
     from motor_ai_sim import agent_keys as _keys
+    from motor_ai_sim import agent_actions as _aa
     return info | {"account": owner,
-                   "scope_descriptions": _keys.scope_descriptions()}
+                   "scope_descriptions": _keys.scope_descriptions(),
+                   # the consent page shows projects:submit as not available while delegation is off (it is not granted)
+                   "submit_delegation": _aa.delegation_enabled()}
 
 
 class Decision(BaseModel):

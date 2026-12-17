@@ -78,6 +78,13 @@ async def admin_create(request: Request, die: str, config: str, admin_user: dict
 
 
 def _admin_create_unlocked(die, config, body, title, order_quantity, members, share_costs, admin_user):
+    # CREATE only (2026-12-17): this writes a fresh production.json and EMPTY parts / BOM / costs / process / documents / threads /
+    # proposals / revisions.  On an existing production that wiped it; it is refused and nothing is written.  A title is changed through
+    # .../translate/confirm, members through the members routes; there is no force flag.
+    if (store.path_for(die, config) / "production.json").is_file():
+        raise HTTPException(status_code=409, detail={"code": "production_exists",
+                                                     "message": "This production already exists; creating it again would erase its parts, BOM, "
+                                                                "documents and threads. Nothing was changed."})
     production = models.normalize_production({
         "title": title,
         "order_quantity": order_quantity,

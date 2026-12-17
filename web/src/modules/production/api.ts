@@ -225,12 +225,18 @@ export const productionApi = {
   createPart: (die: string, config: string, part: Partial<Part>, list?: 'tooling') => call<Part>('POST', `${base(die, config)}/parts${lq(list)}`, part),
   updatePart: (die: string, config: string, id: string, patch: Partial<Part>) =>
     call<Part>('PATCH', `${base(die, config)}/parts/${enc(id)}`, patch),
-  deletePart: (die: string, config: string, id: string) => call<unknown>('DELETE', `${base(die, config)}/parts/${enc(id)}`),
+  /** Delete a part.  Refused (409 ``part_in_bom``) while it has BOM lines unless ``withBom`` (then they go with it); refused (409
+   *  ``part_in_use``) while an order holds it or parts sit under it - nothing is ever left pointing at a deleted part. */
+  deletePart: (die: string, config: string, id: string, withBom = false) => call<{ bom_lines_removed?: unknown[] }>('DELETE', `${base(die, config)}/parts/${enc(id)}${withBom ? '?with_bom=1' : ''}`),
 
   /** Per part of the BOM list: its drawings and STEP file (the Tooling tab shows them). */
   partFiles: async (die: string, config: string, list?: 'tooling') => unwrapList<PartFiles>(await call('GET', `${base(die, config)}/part_files${lq(list)}`), 'parts'),
 
   bom: async (die: string, config: string, list?: 'tooling') => unwrapList<BomRow>(await call('GET', `${base(die, config)}/bom${lq(list)}`), 'rows'),
+  /** Repair: remove the BOM lines (both lists) whose part no longer exists, with their cost rows (editors). */
+  removeMissingBomLines: (die: string, config: string) => call<{ removed: Array<{ list: string; part_id: string }> }>('POST', `${base(die, config)}/bom/remove-missing`, {}),
+  /** Editors: the production's order quantity; the motor list's per-motor order totals follow, per-order rows and the tooling list do not. */
+  setOrderQuantity: (die: string, config: string, orderQuantity: number) => call<{ order_quantity: number; previous: number | null }>('PATCH', `${base(die, config)}/order-quantity`, { order_quantity: orderQuantity }),
   saveBom: (die: string, config: string, rows: BomRow[], list?: 'tooling') => call<{ rescaled?: RescaledLine[] }>('PUT', `${base(die, config)}/bom${lq(list)}`, { rows }),
   /** Without planId: the preview, nothing is written.  With the plan_id of that preview: apply it. */
   importBom: (die: string, config: string, file: File, list?: 'tooling', planId?: string) => {

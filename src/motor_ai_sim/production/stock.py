@@ -101,13 +101,23 @@ def items() -> List[Dict[str, Any]]:
     return sorted(by.values(), key=lambda x: (x["description"] or x["code"] or x["key"]).lower())
 
 
-def project(it: dict, money: bool) -> dict:
-    out = {**it, "sources": [dict(s) for s in it["sources"]]}
+#: what a source shows to who may NOT read the orders of its production: the shop, the quantity, the state (partly received is marked)
+SOURCE_PUBLIC = ("shop", "qty", "status", "currency")
+
+
+def project(it: dict, money: bool, readable: Optional[set] = None) -> dict:
+    """An item as a reader gets it: no unit or landed cost without ``money``; a source names its production, order and dates only when
+    ``readable`` (the (die, config) whose orders the reader may read; None = all) holds its production."""
+    out = {**it, "sources": []}
+    for s in it["sources"]:
+        src = dict(s) if readable is None or (s.get("die"), s.get("config")) in readable else {k: s.get(k) for k in SOURCE_PUBLIC}
+        if not money:
+            src.pop("unit_cents", None)
+            src.pop("landed_cents", None)
+        out["sources"].append(src)
     if not money:
         out.pop("unit_cost", None)
-        for s in out["sources"]:
-            s.pop("unit_cents", None)
-            s.pop("landed_cents", None)
+    out["partly_received"] = any(s.get("status") == "partly_received" for s in it["sources"])
     return out
 
 
@@ -128,15 +138,15 @@ def correct(who: str, body: Any) -> dict:
         raise StockError("nothing", "Give a quantity change or a location.")
     if delta_raw and not reason:
         raise StockError("reason_required", "A quantity correction needs a reason.")
-    current = next((it for it in items() if it["key"] == key), None)
-    if delta_raw and (current["qty"] if current else 0) + delta_raw < 0:
-        raise StockError("negative", "The stock of this item cannot go below 0.", 409)
     entry = {"id": models._new_id("stk"), "at": models._now(), "by": who, "kind": "correction" if delta_raw else "location",
              "item": key, "qty_delta": delta_raw, "reason": reason,
              **({"location": " ".join(str(loc or "").split())[:200]} if loc is not None else {})}
     p = _ledger_path()
     p.parent.mkdir(parents=True, exist_ok=True)
-    with json_store.lock_for(p):
+    with json_store.lock_for(p):                           # read, check and append under ONE lock: two corrections never take it below 0
+        current = next((it for it in items() if it["key"] == key), None)
+        if delta_raw and (current["qty"] if current else 0) + delta_raw < 0:
+            raise StockError("negative", "The stock of this item cannot go below 0.", 409)
         with open(p, "a", encoding="utf-8") as fh:
             fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
     return entry

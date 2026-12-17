@@ -5,7 +5,7 @@ import { Box, Button, Checkbox, CircularProgress, FormControlLabel, Paper, Table
 import { useTranslation } from 'react-i18next';
 import HelpTip from '../../../components/common/HelpTip';
 import { productionApi } from '../api';
-import { filterStock, type StockItem } from '../stock';
+import { filterStock, sourceText, type StockItem } from '../stock';
 
 const StockPanel: React.FC = () => {
   const { t } = useTranslation('production');
@@ -53,7 +53,7 @@ const StockPanel: React.FC = () => {
                 <TableCell>{it.description || it.code}</TableCell><TableCell>{it.code}</TableCell><TableCell>{it.mpn}</TableCell>
                 <TableCell align="right" sx={{ fontWeight: 700 }}>{it.qty}{it.corrections ? <Typography component="span" sx={{ ml: 0.5, fontSize: 11, color: 'var(--text-3)' }}>({t('stock.corrected', { count: it.corrections })})</Typography> : null}</TableCell>
                 {money && <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>{Object.entries(it.unit_cost ?? {}).map(([c, v]) => `${v.toFixed(4)} ${c}`).join(' · ')}</TableCell>}
-                <TableCell>{it.sources.map((s) => `${s.number}${s.shop ? ` (${s.shop})` : ''}: ${s.qty}`).join(', ')}</TableCell>
+                <TableCell sx={{ color: it.partly_received ? '#b45309' : undefined }}>{it.sources.map((s) => sourceText(s, t('stock.partly'))).join(', ')}</TableCell>
                 <TableCell>{it.location}</TableCell>
                 {canCorrect && <TableCell><Button size="small" sx={{ textTransform: 'none' }} data-testid="stock-correct"
                   onClick={() => setEdit({ item: it, delta: '', reason: '', location: it.location })}>{t('stock.correct')}</Button></TableCell>}

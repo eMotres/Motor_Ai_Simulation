@@ -10,3 +10,8 @@ test('search by code, MPN, description, location or the source order; hide empty
   assert.deepEqual(K.filterStock(items, 'shelf', false).map((x) => x.code), ['M3-NUT']);
   assert.deepEqual(K.filterStock(items, 'po-2026-007', false).length, 2);
 });
+
+test('a source without a shared number shows the shop only; a partly received one is marked', () => {
+  assert.equal(K.sourceText({ shop: 'MISUMI', qty: 2, status: 'partly_received', currency: 'EUR' }, 'partly'), 'MISUMI: 2 · partly');
+  assert.equal(K.sourceText({ number: 'PO-2026-007', shop: 'DigiKey', qty: 6, status: 'received', currency: 'USD' }, 'partly'), 'PO-2026-007 (DigiKey): 6');
+});

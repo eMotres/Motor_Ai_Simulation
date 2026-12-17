@@ -31,3 +31,11 @@ test('allocation: an untouched line goes to its production; an edited one must a
     { kind: 'stock', qty: 6, goods_cents: 600, fee_cents: 60, landed_cents: 660, currency: 'USD' }]),
     [{ target: 'd / a', qty: 4, amount: 4.4, currency: 'USD' }, { target: 'stock', qty: 6, amount: 6.6, currency: 'USD' }]);
 });
+
+test('the page uses the server rule: half up per line, an entered line total wins', () => {
+  assert.equal(S.lineCents({ ...S.emptyLine(), qty: 1, unit_price: 0.125 }), 13);
+  assert.equal(S.lineCents({ ...S.emptyLine(), qty: 1, unit_price: '1.005' }), 101);
+  assert.equal(S.lineCents({ ...S.emptyLine(), qty: 100, unit_price: 0.02, line_total: '1.75' }), 175);
+  const lines = [[7, '0.0123'], [13, '1.2345'], [3, '0.3335']].map(([qty, unit_price]) => ({ ...S.emptyLine(), code: 'x', qty, unit_price }));
+  assert.equal(S.draftTotal(lines, [{ label: 'Shipping', amount: '4.99' }]), 22.13);
+});

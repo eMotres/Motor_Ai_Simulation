@@ -176,3 +176,31 @@ def test_a_production_sees_its_landed_cost_from_any_productions_shop_order(env):
     mine = c.get(f"{URL}/shop-costs", headers=env["admin"]).json()
     assert other["totals"] == {"USD": 6.6} and mine["totals"] == {"USD": 4.4}                # goods + 60 % / 40 % of the fee
     assert c.get(f"{URL}/shop-costs", headers=env["oem_nda"]).status_code == 403
+
+
+def test_one_cents_rule_line_totals_half_up_and_buckets_split_by_quantity():
+    # 4-decimal unit prices, every line split over two productions and stock; the shop rounds each EXTENDED price half up and sums those
+    def line(lid, qty, price, a, b, stock):
+        return {"line_id": lid, "qty": qty, "unit_price": price, "to_stock": stock,
+                "allocations": [{"die": "d", "config": "x", "qty": a}, {"die": "d", "config": "y", "qty": b}]}
+    o = {"currency": "USD", "fees": [{"label": "Shipping", "amount": 4.99}],
+         "lines": [line("a", 7, 0.0123, 3, 3, 1), line("b", 13, 1.2345, 5, 5, 3), line("c", 3, 0.3335, 1, 1, 1)]}
+    shop_lines = [9, 1605, 100]            # 0.0861 -> 0.09, 16.0485 -> 16.05, 1.0005 -> 1.00 (half up per line)
+    assert [S.line_cents(ln) for ln in o["lines"]] == shop_lines
+    assert S.total(o) == (sum(shop_lines) + 499) / 100 == 22.13
+    rows = S.landed(o)
+    assert sum(r["landed_cents"] for r in rows) == round(S.total(o) * 100)
+    for lid, cents in zip("abc", shop_lines):
+        assert sum(r["goods_cents"] for r in rows if r["line_id"] == lid) == cents
+    assert sum(r["fee_cents"] for r in rows) == 499
+    # the old rule (each bucket's goods rounded on its own) is a cent off on this order
+    old = sum(round(float(r["qty"]) * p * 100) for r, p in [(r, {"a": 0.0123, "b": 1.2345, "c": 0.3335}[r["line_id"]]) for r in rows])
+    assert old != sum(shop_lines)
+
+
+def test_half_a_cent_rounds_up_and_an_entered_line_total_wins():
+    assert S.line_cents({"qty": 1, "unit_price": 0.125}) == 13 and S.line_cents({"qty": 1, "unit_price": 0.135}) == 14
+    assert S.line_cents({"qty": 100, "unit_price": 0.0125}) == 125
+    assert S.line_cents({"qty": 100, "unit_price": 0.02, "line_total": 1.75}) == 175           # a discount tier: the shop's extended price
+    o = {"currency": "EUR", "fees": [], "lines": [{"line_id": "a", "qty": 100, "unit_price": 0.02, "line_total": 1.75, "to_stock": 100, "allocations": []}]}
+    assert S.total(o) == 1.75 and S.landed(o)[0]["landed_cents"] == 175

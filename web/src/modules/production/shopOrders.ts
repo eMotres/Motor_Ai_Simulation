@@ -3,6 +3,8 @@
 
 export interface ShopAllocation { die: string; config: string; part_id?: string; qty: number | string }
 export interface ShopLine { line_id?: string; code: string; mpn: string; description: string; part_id: string; qty: number | string; unit_price?: number | string;
+  /** the shop's own extended price when it differs from qty x unit (discount tiers); empty = qty x unit */
+  line_total?: number | string | null;
   /** where the bought quantity goes (PR 3): productions + stock; bought = Σ allocations + to_stock (server-enforced).  Absent = all to this production. */
   allocations?: ShopAllocation[]; to_stock?: number | string }
 /** One bucket of a shop order's money (server `landed`): goods + its share of the fees, in cents of the order's currency. */
@@ -23,12 +25,20 @@ export const emptyLine = (): ShopLine => ({ code: '', mpn: '', description: '', 
 
 const num = (v: unknown): number => { const n = Number(String(v ?? '').trim().replace(',', '.')); return Number.isFinite(n) ? n : NaN; };
 
-/** Σ qty × unit price + Σ fees, to the cent (computed in 1/10000 units, rounded once, as the server does). */
+/** Cents, half up, from a decimal text/number - in integer 1/10000 units so 1.005 is not 1.00499... */
+const cents4 = (v4: number): number => Math.floor((v4 + 50) / 100);
+const units4 = (v: unknown): number => Math.round(num(v) * 10000);
+
+/** ONE rule with the server (shop_orders.line_cents): a line costs its entered line total, else qty x unit price rounded half up per line. */
+export function lineCents(ln: ShopLine): number {
+  if (ln.line_total !== undefined && ln.line_total !== null && String(ln.line_total).trim() !== '') return cents4(units4(ln.line_total));
+  return cents4(num(ln.qty) * units4(ln.unit_price));
+}
+
+/** Σ line cents + Σ fee cents (each half up) - the purchase to the cent, as the server's total(). */
 export function draftTotal(lines: readonly ShopLine[], fees: readonly ShopFee[]): number {
-  let t = 0;
-  for (const ln of lines) t += Math.round(num(ln.qty) * Math.round(num(ln.unit_price) * 10000));
-  for (const f of fees) t += Math.round(num(f.amount) * 10000);
-  return Math.round(t / 100) / 100;
+  const c = lines.reduce((s, ln) => s + lineCents(ln), 0) + fees.reduce((s, f) => s + cents4(units4(f.amount)), 0);
+  return c / 100;
 }
 
 /** What blocks saving, as locale keys (empty = may save). */

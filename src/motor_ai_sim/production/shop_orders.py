@@ -14,7 +14,7 @@ from __future__ import annotations
 import csv
 import io
 import re
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any, Dict, List, Optional
 
 from motor_ai_sim.production import models, store
@@ -28,7 +28,7 @@ CURRENCIES = ("EUR", "USD", "CNY", "GBP", "JPY", "CHF", "RUB")
 MAX_LINES = 500
 _DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 #: the money keys of a record: removed for a reader without the order-price view
-MONEY_LINE_KEYS = ("unit_price",)
+MONEY_LINE_KEYS = ("unit_price", "line_total")
 
 
 class ShopOrderError(ValueError):
@@ -141,7 +141,9 @@ def validate(body: Any, part_ids: set, old: Optional[dict] = None, home: tuple =
         allocs, to_stock = _allocations(ln, i, qty, home, part_ids, check_target or _no_other_production)
         lines.append({"line_id": lid if lid in old_ids else models._new_id("sl"), "code": code, "mpn": _text(ln.get("mpn"), 80),
                       "description": desc, "part_id": pid, "qty": qty, "unit_price": _money(ln.get("unit_price", 0), f"Line {i + 1}'s unit price"),
-                      "allocations": allocs, "to_stock": to_stock})
+                      "allocations": allocs, "to_stock": to_stock,
+                      # the shop's own extended price of the line, when it differs from qty x unit (discount tiers); None = qty x unit
+                      "line_total": None if ln.get("line_total") in (None, "") else _money(ln.get("line_total"), f"Line {i + 1}'s line total")})
     fees = []
     for f in body.get("fees", old.get("fees")) or []:
         if not isinstance(f, dict):
@@ -161,45 +163,67 @@ def _no_other_production(die: str, config: str, part_id: str) -> None:
 
 
 def _cents(v: Decimal) -> int:
-    return int((v * 100).quantize(Decimal("1")))
+    """Cents, rounded half UP as a shop rounds (Decimal's default would be half even)."""
+    return int((Decimal(v) * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+
+
+def line_cents(ln: dict) -> int:
+    """ONE rule everywhere (review of #1216): a line costs its EXTENDED price in cents - the shop's own line total when the person entered
+    it (``line_total``: discount tiers make it differ from qty x unit), else qty x unit price rounded half up per line, as a shop does."""
+    if ln.get("line_total") not in (None, ""):
+        return _cents(Decimal(str(ln["line_total"])))
+    return _cents(Decimal(int(ln.get("qty") or 0)) * Decimal(str(ln.get("unit_price") or 0)))
+
+
+def fee_cents(o: dict) -> int:
+    return sum(_cents(Decimal(str(f.get("amount") or 0))) for f in o.get("fees") or [])
+
+
+def _split(total_c: int, weights: List[int]) -> List[int]:
+    """``total_c`` split by ``weights`` in whole cents; the remainder goes to the largest weight (the first of equals)."""
+    W = sum(weights)
+    if not weights:
+        return []
+    if W <= 0:
+        out = [0] * len(weights)
+        out[0] = total_c
+        return out
+    out = [(total_c * w) // W for w in weights]
+    big = max(range(len(weights)), key=lambda k: (weights[k], -k))
+    out[big] += total_c - sum(out)
+    return out
 
 
 def landed(o: dict) -> List[Dict[str, Any]]:
-    """Where the money of a shop order goes: one bucket per allocation and per line's stock part, each with its goods value and its share of
-    the fees, in cents.  Fees are spread pro rata by goods value (by quantity when the goods are all free); the rounding remainder goes to
-    the largest bucket, so Σ fee shares = Σ fees and Σ (goods + fees) = the order total, to the cent."""
+    """Where the money of a shop order goes: one bucket per allocation and per line's stock part, in cents.  Each line's ``line_cents`` is
+    split over its buckets by quantity (remainder on the largest), so Σ buckets of a line = that line's cents exactly; the fees are spread
+    over all buckets by goods value (by quantity when the goods are all free), remainder on the largest.  So Σ landed = ``total()`` to the
+    cent, and Σ goods = Σ the shop's line totals."""
     buckets: List[Dict[str, Any]] = []
     for ln in o.get("lines") or []:
-        price = Decimal(str(ln.get("unit_price") or 0))
-        allocs = ln.get("allocations") or [{"die": "", "config": "", "part_id": ln.get("part_id") or "", "qty": ln.get("qty")}]
-        for a in allocs:
-            buckets.append({"line_id": ln.get("line_id"), "kind": "production", "die": a.get("die"), "config": a.get("config"),
-                            "part_id": a.get("part_id") or "", "qty": int(a.get("qty") or 0), "goods": Decimal(int(a.get("qty") or 0)) * price})
+        allocs = ln.get("allocations")
+        if allocs is None:                                  # a line stored before allocations: all of it to its production
+            allocs = [{"die": "", "config": "", "part_id": ln.get("part_id") or "", "qty": ln.get("qty")}]
+        mine = [{"line_id": ln.get("line_id"), "kind": "production", "die": a.get("die"), "config": a.get("config"),
+                 "part_id": a.get("part_id") or "", "qty": int(a.get("qty") or 0)} for a in allocs]
         if int(ln.get("to_stock") or 0):
-            buckets.append({"line_id": ln.get("line_id"), "kind": "stock", "code": ln.get("code"), "mpn": ln.get("mpn"),
-                            "description": ln.get("description"), "part_id": ln.get("part_id") or "", "qty": int(ln["to_stock"]),
-                            "goods": Decimal(int(ln["to_stock"])) * price})
-    fees = _cents(sum((Decimal(str(f.get("amount") or 0)) for f in o.get("fees") or []), Decimal(0)))
-    goods_c = [_cents(b["goods"]) for b in buckets]
-    weights = goods_c if sum(goods_c) > 0 else [b["qty"] for b in buckets]
-    W = sum(weights)
-    shares = [(fees * w) // W if W else 0 for w in weights]
-    if buckets:
-        big = max(range(len(buckets)), key=lambda k: (weights[k], -k))
-        shares[big] += fees - sum(shares)
+            mine.append({"line_id": ln.get("line_id"), "kind": "stock", "code": ln.get("code"), "mpn": ln.get("mpn"),
+                         "description": ln.get("description"), "part_id": ln.get("part_id") or "", "qty": int(ln["to_stock"])})
+        for bk, g in zip(mine, _split(line_cents(ln), [bk["qty"] for bk in mine])):
+            bk["goods_cents"] = g
+        buckets.extend(mine)
+    goods_c = [bk["goods_cents"] for bk in buckets]
+    shares = _split(fee_cents(o), goods_c if sum(goods_c) > 0 else [bk["qty"] for bk in buckets])
     out = []
-    for b, g, f in zip(buckets, goods_c, shares):
-        row = {k: v for k, v in b.items() if k != "goods"}
-        row.update(goods_cents=g, fee_cents=f, landed_cents=g + f, currency=o.get("currency"))
-        out.append(row)
+    for bk, f in zip(buckets, shares):
+        out.append({**bk, "fee_cents": f, "landed_cents": bk["goods_cents"] + f, "currency": o.get("currency")})
     return out
 
 
 def total(o: dict) -> float:
-    """The purchase to the cent: Σ qty × unit price + Σ fees (Decimal, rounded once) - what the ERP shows."""
-    s = sum((Decimal(str(ln["qty"])) * Decimal(str(ln["unit_price"])) for ln in o.get("lines") or []), Decimal(0))
-    s += sum((Decimal(str(f["amount"])) for f in o.get("fees") or []), Decimal(0))
-    return float(s.quantize(Decimal("0.01")))
+    """The purchase to the cent: Σ line cents (the shop's extended prices) + Σ fee cents - what the ERP shows.  The Orders list, the audit
+    and the landed costs all use this one rule."""
+    return (sum(line_cents(ln) for ln in o.get("lines") or []) + fee_cents(o)) / 100
 
 
 def append_audit(die: str, config: str, entry: dict) -> None:

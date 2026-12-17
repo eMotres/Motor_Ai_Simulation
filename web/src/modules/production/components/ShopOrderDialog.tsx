@@ -10,7 +10,7 @@ import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import { useTranslation } from 'react-i18next';
 import HelpTip from '../../../components/common/HelpTip';
 import { productionApi } from '../api';
-import { allocationOk, draftProblems, draftTotal, emptyLine, landedByTarget, SHOP_CURRENCIES, SHOP_STATES, type ShopFee, type ShopLine, type ShopOrder } from '../shopOrders';
+import { allocationOk, draftProblems, draftTotal, emptyLine, landedByTarget, lineCents, SHOP_CURRENCIES, SHOP_STATES, type ShopFee, type ShopLine, type ShopOrder } from '../shopOrders';
 import type { Part, ProdCtx } from '../types';
 
 interface Draft { shop: string; shop_order_number: string; ordered_on: string; received_on: string; currency: string; status: string; notes: string; lines: ShopLine[]; fees: ShopFee[] }
@@ -87,7 +87,7 @@ const ShopOrderEditor: React.FC<{ ctx: ProdCtx; parts: Part[]; order: ShopOrder 
               <TableHead><TableRow>
                 <TableCell>{t('shopOrders.code')}</TableCell><TableCell>{t('shopOrders.mpn')}</TableCell><TableCell>{t('shopOrders.description')}</TableCell>
                 <TableCell>{t('shopOrders.part')}</TableCell><TableCell align="right">{t('shopOrders.qty')}</TableCell><TableCell>{t('shopOrders.allocation')}</TableCell>
-                {money && <TableCell align="right">{t('shopOrders.unitPrice')}</TableCell>}{edit && <TableCell />}
+                {money && <TableCell align="right">{t('shopOrders.unitPrice')}</TableCell>}{money && <TableCell align="right"><span title={t('shopOrders.lineTotalTip')}>{t('shopOrders.lineTotal')}</span></TableCell>}{edit && <TableCell />}
               </TableRow></TableHead>
               <TableBody>
                 {d.lines.map((l, i) => (
@@ -107,6 +107,7 @@ const ShopOrderEditor: React.FC<{ ctx: ProdCtx; parts: Part[]; order: ShopOrder 
                         sx={{ textTransform: 'none', fontSize: 11.5, color: allocationOk(l) ? 'var(--text-2)' : '#f87171', justifyContent: 'flex-start' }}>{allocText(l)}</Button>
                     </TableCell>
                     {money && <TableCell align="right" sx={{ width: 100 }}><TextField variant="standard" value={l.unit_price ?? ''} disabled={!edit} inputProps={{ inputMode: 'decimal', style: { textAlign: 'right' } }} onChange={(e) => setLine(i, { unit_price: e.target.value })} /></TableCell>}
+                    {money && <TableCell align="right" sx={{ width: 100 }}><TextField variant="standard" value={l.line_total ?? ''} placeholder={(lineCents({ ...l, line_total: null }) / 100).toFixed(2)} disabled={!edit} inputProps={{ inputMode: 'decimal', style: { textAlign: 'right' } }} onChange={(e) => setLine(i, { line_total: e.target.value })} /></TableCell>}
                     {edit && <TableCell sx={{ width: 36 }}><IconButton size="small" aria-label={t('shopOrders.removeLine')} onClick={() => setD({ ...d, lines: d.lines.filter((_, j) => j !== i) })}><DeleteOutlineIcon sx={{ fontSize: 16 }} /></IconButton></TableCell>}
                   </TableRow>
                 ))}

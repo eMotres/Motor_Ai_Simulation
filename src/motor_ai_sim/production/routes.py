@@ -826,8 +826,9 @@ async def save_bom(request: Request, die: str, config: str):
     rows = body.get("rows") if isinstance(body, dict) else []
     parts = store.load_file(die, config, "parts.json").get("parts", [])
     part_ids = {p.get("id") for p in parts if isinstance(p, dict)}
-    cleaned = models.normalize_bom_rows(rows, part_ids)
     before = (store.load_file(die, config, _bom_file(list_name)) or {}).get("rows", [])
+    rows, ignored = _complete_bom_rows(rows, before, _list_order_qty(_production, list_name))
+    cleaned = models.normalize_bom_rows(rows, part_ids)
     store.save_file(die, config, _bom_file(list_name), {"rows": cleaned})
     rescaled = [] if list_name else costs_write.rescale_for_qty(die, config, before, cleaned)
     _touch(die, config)
@@ -835,7 +836,70 @@ async def save_bom(request: Request, die: str, config: str):
     if rescaled:
         _audit(_email(user), die, config, "update", "costs_rescale", "costs", {"why": "quantity per motor changed; the piece price is kept",
                                                                                "changes": rescaled})
-    return {"rescaled": rescaled}
+    out: Dict[str, Any] = {"rescaled": rescaled}
+    if ignored:
+        out["ignored_fields"] = sorted(ignored)               # keys a BOM row does not store (a note lives on the part or the order)
+    return out
+
+
+#: what one BOM row stores (models.normalize_bom_rows)
+_BOM_ROW_KEYS = frozenset({"part_id", "qty_per_motor", "order_total", "per_order", "fixed_qty"})
+
+
+def _complete_bom_rows(rows: Any, stored: list, order_qty: int) -> tuple:
+    """A row sent without ``order_total`` gets ``qty_per_motor x order quantity`` (it used to become 0); a per-order row sent without
+    ``fixed_qty`` keeps the stored one.  ``per_order`` keeps its meaning (absent = off: the web turns it off by leaving it out).  Returns
+    ``(rows, ignored keys)``: keys a BOM row does not store are reported, never silently taken for stored (2026-12-17: a row "note" and
+    every order total were lost)."""
+    if not isinstance(rows, list):
+        return rows, set()
+    by_id = {str(r.get("part_id")): r for r in stored or [] if isinstance(r, dict)}
+    out, ignored = [], set()
+    for r in rows:
+        if not isinstance(r, dict):
+            out.append(r)
+            continue
+        ignored |= set(r) - _BOM_ROW_KEYS
+        row = {k: r[k] for k in _BOM_ROW_KEYS if k in r}
+        old = by_id.get(str(r.get("part_id"))) or {}
+        if row.get("per_order") is True:
+            if "fixed_qty" not in row and "order_total" not in row and old.get("fixed_qty"):
+                row["fixed_qty"] = old["fixed_qty"]
+        elif "order_total" not in row:
+            try:
+                per = max(0, int(row.get("qty_per_motor") or 1))
+            except (TypeError, ValueError):
+                per = 1
+            row["order_total"] = per * max(0, int(order_qty or 0))
+        out.append(row)
+    return out, ignored
+
+
+@router.patch("/{die}/{config}/order-quantity")
+async def set_order_quantity(request: Request, die: str, config: str):
+    """Editors: the production's order quantity (``{"order_quantity": N}``, a whole number from 0).  The motor list's per-motor rows get
+    their order totals again (per-order rows keep their fixed quantity; the tooling list is per order and does not follow it).  Audited."""
+    user, _production = require_editor_with_full_view(request, die, config)
+    body = await _json_or_form(request)
+    qty = body.get("order_quantity") if isinstance(body, dict) else None
+    if isinstance(qty, bool) or not isinstance(qty, int) or not 0 <= qty <= 1_000_000:
+        raise HTTPException(status_code=422, detail="order_quantity must be a whole number from 0")
+    old: Dict[str, Any] = {}
+
+    def mut(d):
+        old["qty"] = d.get("order_quantity")
+        d["order_quantity"] = qty
+        d["updated_at"] = _now()
+    store.mutate_file(die, config, "production.json", mut)
+
+    def mut_bom(d):
+        for r in d.get("rows", []) or []:
+            if isinstance(r, dict) and not models.is_per_order(r):
+                r["order_total"] = max(0, int(r.get("qty_per_motor") or 0)) * qty
+    store.mutate_file(die, config, _bom_file(""), mut_bom)
+    _touch(die, config)
+    _audit(_email(user), die, config, "update", "order_quantity", f"{die}/{config}", {"old": old.get("qty"), "new": qty})
+    return {"order_quantity": qty, "previous": old.get("qty")}
 
 
 @router.get("/{die}/{config}/bom.xlsx")

@@ -7,7 +7,7 @@
  * `source` is the one place a later second model (e.g. a housing stress / displacement GLB) plugs into: only 'model' exists today.
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, Box, Button, Chip, CircularProgress, MenuItem, TextField, Typography } from '@mui/material';
+import { Box, Button, Chip, CircularProgress, MenuItem, TextField, Typography } from '@mui/material';
 import DownloadIcon from '@mui/icons-material/Download';
 import { useTranslation } from 'react-i18next';
 import HelpTip from '../../../components/common/HelpTip';
@@ -16,6 +16,7 @@ import { useContentLang } from './BilingualText';
 import { downloadModelStep, downloadModelStepSubset, productionApi } from '../api';
 import { categoryLabeller } from '../../../lib/cadCategories';
 import { FULL_LIMITS, modelTree } from '../../../components/model3d/projectModelTree';
+import ProductionNdaGate from './ProductionNdaGate';
 import { changedNodes, changeNames, displayText, modelRevisionLabel, modelViewFamilies, type ModelChanges } from '../helpers';
 import type { AssemblyStep, Part, ProdCtx } from '../types';
 
@@ -134,7 +135,7 @@ export const Model3DView: React.FC<Model3DViewProps> = ({ ctx, steps, parts, sel
         </Box>
       )}
       {!full ? (
-        <Alert severity="warning" sx={{ fontSize: 12.5, alignItems: 'center' }} data-testid="model3d-nda">{t('nda.required')} <HelpTip title={t('nda.requiredTip')} /></Alert>
+        <ProductionNdaGate testId="model3d-nda" onSigned={ctx.reload} />
       ) : (
         <Box sx={{ ...viewerFrameSx, border: '1px solid var(--line-soft)', borderRadius: 1.5, overflow: 'hidden', bgcolor: 'var(--panel-2)', position: 'relative' }}>
           {view.noParts ? (

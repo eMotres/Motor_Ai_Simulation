@@ -1325,3 +1325,13 @@ export function changedNodes(c: Pick<ModelChanges, 'changed' | 'added'> | null |
 export function scrollTargetTop(elTop: number, containerTop: number, containerScrollTop: number, offset = 56): number {
   return Math.max(0, Math.round(elTop - containerTop + containerScrollTop - offset));
 }
+
+// -- the NDA gate -----------------------------------------------------------------------------------------------------
+
+/** What the production's NDA gate offers (``/api/nda/mine`` -> lib/verification ``parseAccess``): ``loading`` until it is known, ``sign`` = no NDA yet (the
+ *  button opens the online NDA), ``verification`` = signed and the check is not complete (where the person stands, never "sign" again). */
+export type NdaGateKind = 'loading' | 'sign' | 'verification';
+export function ndaGateKind(access: { state: string; nda_signed: boolean } | null | undefined): NdaGateKind {
+  if (!access) return 'loading';
+  return access.nda_signed || access.state !== 'nda' ? 'verification' : 'sign';
+}

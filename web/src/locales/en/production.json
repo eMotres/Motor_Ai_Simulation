@@ -18,7 +18,10 @@
   "failed": "Failed: {reason}",
   "nda": {
     "required": "Sign the NDA to open this production.",
-    "requiredTip": "Production data is open under the same NDA as the full 3-D model and STEP download."
+    "requiredTip": "Production data is open under the same NDA as the full 3-D model and STEP download.",
+    "sign": "Sign the NDA online",
+    "signedChecking": "You signed the NDA. We are checking your account; this production opens when the check is done.",
+    "signedCheckingTip": "Nothing else is needed unless the line below asks for something. We will also write to you."
   },
   "status": {
     "active": "Active",

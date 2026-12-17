@@ -930,3 +930,12 @@ t('the scroll target of a part card: its top lands under the sticky bar, never a
     assert.equal(H.scrollTargetTop(60, 40, 0, 56), 0);                               // already near the top: no negative scroll
     assert.equal(H.scrollTargetTop(-300, 40, 1000, 56), 604);                        // a card above the view scrolls the container back up
 });
+
+t('the NDA gate: no NDA offers the online NDA, a signed NDA shows the check, never "sign" again', () => {
+    assert.equal(H.ndaGateKind(null), 'loading');
+    assert.equal(H.ndaGateKind({ state: 'nda', nda_signed: false }), 'sign');
+    assert.equal(H.ndaGateKind({ state: 'in_progress', nda_signed: true }), 'verification');
+    assert.equal(H.ndaGateKind({ state: 'need_info', nda_signed: true }), 'verification');
+    assert.equal(H.ndaGateKind({ state: 'nda', nda_signed: true }), 'verification');     // signed, the access answer not updated yet
+    assert.equal(H.ndaGateKind({ state: 'denied', nda_signed: false }), 'verification');  // the request was closed: the status says so
+});

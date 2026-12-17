@@ -18,7 +18,10 @@
   "failed": "失败：{reason}",
   "nda": {
     "required": "请先签署保密协议（NDA）后再打开此生产项目。",
-    "requiredTip": "生产数据与完整 3D 模型及 STEP 下载适用同一份保密协议。"
+    "requiredTip": "生产数据与完整 3D 模型及 STEP 下载适用同一份保密协议。",
+    "sign": "在线签署保密协议（NDA）",
+    "signedChecking": "您已签署保密协议，我们正在核实您的账户；核实完成后即可打开此生产项目。",
+    "signedCheckingTip": "除非下方提示需要补充信息，您无需再做任何操作。我们也会通过邮件通知您。"
   },
   "status": {
     "active": "进行中",

@@ -1,4 +1,5 @@
 {
+  "orgTree": {"count": "{count} projects"},
   "openComments": "Open comments",
   "openComment": "Open comment",
   "deliveryConflict": "Commercial requirements and the production plan differ. Review both values below.",

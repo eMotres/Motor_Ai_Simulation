@@ -66,12 +66,38 @@ def test_a_cancelled_order_does_not_hold_the_part(prod_env):  # noqa: F811
     assert _del(prod_env, "pt_a").status_code == 200
 
 
+def _repair(prod_env):  # noqa: F811
+    r = prod_env["client"].post(f"/api/production/{DIE}/{CONFIG}/bom/remove-missing", headers=prod_env["admin"])
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
 def test_the_repair_removes_only_the_lines_of_missing_parts(prod_env):  # noqa: F811
     _setup(prod_env, [_part("pt_b")], bom=["pt_gone1", "pt_b", "pt_gone2"], tooling=["pt_gone1"], costs=["pt_gone1", "pt_b"])
-    r = prod_env["client"].post(f"/api/production/{DIE}/{CONFIG}/bom/remove-missing", headers=prod_env["admin"])
-    assert r.status_code == 200 and len(r.json()["removed"]) == 3
+    out = _repair(prod_env)
+    assert (out["bom_lines_removed"], out["cost_rows_removed"]) == (3, 1)
     assert _ids("bom.json") == ["pt_b"] and _ids("bom_tooling.json") == [] and _ids("costs.json") == ["pt_b"]
-    assert prod_env["client"].post(f"/api/production/{DIE}/{CONFIG}/bom/remove-missing", headers=prod_env["admin"]).json()["removed"] == []
+    assert _repair(prod_env) == {"removed": [], "bom_lines_removed": 0, "cost_rows_removed": 0}      # idempotent
+
+
+def test_a_row_without_a_part_id_is_left_alone(prod_env):  # noqa: F811
+    """Only a NON-EMPTY part_id that names no part is missing; a row with none (an older format) is never guessed at."""
+    _setup(prod_env, [_part("pt_b")])
+    store.save_file(DIE, CONFIG, "bom.json", {"rows": [{"qty_per_motor": 1}, {"part_id": "", "qty_per_motor": 1}, {"part_id": None},
+                                                         {"part_id": "pt_b", "qty_per_motor": 2}, {"part_id": "pt_gone", "qty_per_motor": 1}]})
+    store.save_file(DIE, CONFIG, "costs.json", {"rows": [{"unit_price": 1.0}, {"part_id": "pt_gone", "unit_price": 2.0}]})
+    out = _repair(prod_env)
+    assert (out["bom_lines_removed"], out["cost_rows_removed"]) == (1, 1)
+    rows = store.load_file(DIE, CONFIG, "bom.json")["rows"]
+    assert len(rows) == 4 and [r.get("part_id") for r in rows] == [None, "", None, "pt_b"]
+    assert store.load_file(DIE, CONFIG, "costs.json")["rows"] == [{"unit_price": 1.0}]
+
+
+def test_cost_rows_of_deleted_parts_go_even_when_the_bom_was_already_cleaned(prod_env):  # noqa: F811
+    """The BOM was cleaned by hand (PUT /bom with the surviving rows): the cost rows of the deleted parts were still there."""
+    _setup(prod_env, [_part("pt_b")], bom=["pt_b"], costs=["pt_gone1", "pt_gone2", "pt_b"])
+    out = _repair(prod_env)
+    assert (out["bom_lines_removed"], out["cost_rows_removed"]) == (0, 2) and _ids("costs.json") == ["pt_b"]
 
 
 def test_no_order_is_made_from_a_deleted_part():

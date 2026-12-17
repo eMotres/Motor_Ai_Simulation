@@ -1,5 +1,7 @@
 /** The project overview of the Development tab in its two viewers (owner 2026-10-28): cards (default) or a list in the style of the Production table. */
-import React from 'react';
+import React, { useState } from 'react';
+import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
+import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import { Box, Chip, Paper, Table, TableBody, TableCell, TableHead, TableRow, Tooltip, Typography } from '@mui/material';
 import UnreadBadge from '../../../components/common/UnreadBadge';
 import { useAuth } from '../../../contexts/AuthContext';
@@ -15,6 +17,7 @@ import ProjectTypeIcon from './ProjectTypeIcon';
 import { useRememberedView } from '../../../lib/useRememberedView';
 import { oneOf } from '../../../lib/viewMemory';
 import { developmentViewScope } from '../viewState';
+import { groupRows, readCollapsedKeys, writeCollapsedKeys, type ListTreeEntry } from '../../../lib/listTree';
 
 export interface ProjectOverviewProps {
   projects: ProjectSummary[];
@@ -86,6 +89,66 @@ const ProjectGroup: React.FC<ProjectOverviewProps & { type: ProjectType }> = ({ 
   const { isAdmin, role } = useAuth();
   // a customer never reads the name of the commercial stage (no price talk while designing)
   const statusLabel = (status: string, sub?: ProjectSummary['spec_submitted']) => !(isAdmin || role === 'engineer') && status === 'quote' ? t('statusCustomerQuote') : t(`status.${shownStatus(status, sub)}`);
+  // the tree (owner 2026-12-17): the projects of one customer organisation under one collapsible parent; a customer's own list (one
+  // organisation) stays flat; nothing stored
+  const tree: ListTreeEntry<ProjectSummary>[] = groupRows(projects, (p) => p.customer_org || '', unread);
+  const scope = `${developmentViewScope(email || 'anon')}.orgCollapsed.${type}`;
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => readCollapsedKeys(scope));
+  const toggle = (k: string) => setCollapsed((s0) => { const s1 = new Set(s0); if (s1.has(k)) s1.delete(k); else s1.add(k); writeCollapsedKeys(scope, s1); return s1; });
+  const icon = (k: string) => (collapsed.has(k) ? <ChevronRightIcon sx={{ fontSize: 18 }} /> : <ExpandMoreIcon sx={{ fontSize: 18 }} />);
+  const summary = (g: Extract<ListTreeEntry<ProjectSummary>, { kind: 'group' }>) => <>
+    <Chip size="small" variant="outlined" label={t('orgTree.count', { count: g.rows.length })} sx={{ ml: 1, height: 18, fontSize: 10.5 }} />
+    <UnreadBadge count={g.unread} />
+    {g.statuses.map((st) => <Chip key={st.status} size="small" label={g.statuses.length > 1 ? `${st.count} ${statusLabel(st.status)}` : statusLabel(st.status)}
+      sx={{ ml: 0.75, height: 18, fontSize: 10.5, bgcolor: 'var(--panel)', color: 'var(--text-2)' }} />)}
+  </>;
+  const renderRow = (p: ProjectSummary, child: boolean) => {
+    const c = numbers(p), n = unread(p), role = memberRoleOf(p, email);
+    return (
+      <TableRow key={p.id} hover tabIndex={0} sx={{ cursor: 'pointer' }} onClick={() => onOpen(p)} onKeyDown={keyOpen(() => onOpen(p))}>
+        <TableCell sx={{ color: 'var(--text-0)', fontWeight: 600, overflowWrap: 'anywhere', pl: child ? 5 : undefined }}>{p.title}<UnreadBadge count={n} /></TableCell>
+        {rowExtra && <TableCell onClick={(e) => e.stopPropagation()}>{rowExtra(p)}</TableCell>}
+        <TableCell sx={{ color: 'var(--text-2)' }}>{p.customer_org}</TableCell>
+        <TableCell align="center"><Chip size="small" label={statusLabel(p.status, p.spec_submitted)} sx={{ height: 18, fontSize: 10.5, fontWeight: 700, bgcolor: 'var(--panel)', color: 'var(--text-2)' }} /></TableCell>
+        <TableCell>
+          {type === 'motor' && <Tooltip title={t('completeness', { filled: c.filled, total: c.total })}>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+              <Typography sx={{ fontSize: 12, color: 'var(--text-2)' }}>{c.filled}/{c.total}</Typography><Bar filled={c.filled} total={c.total} />
+            </Box>
+          </Tooltip>}
+        </TableCell>
+        <TableCell align="center" sx={{ color: 'var(--text-2)' }}>{role ? t(`memberRole.${role}`) : ''}</TableCell>
+        <TableCell align="right" sx={{ color: 'var(--text-3)', whiteSpace: 'nowrap' }}>{dateOf(p.updated_at, language)}</TableCell>
+      </TableRow>
+    );
+  };
+  const renderCard = (p: ProjectSummary) => {
+    const c = numbers(p), n = unread(p), motor = projectCardMotor(p.linked_motors, dieIndex);
+    // one picture per card, always the small one in the bottom-right corner (owner 2026-11-02): the cover the project
+    // chose (a board's top view, a render) wins over the linked motor's section
+    const corner = Boolean(p.cover_version || motor);
+    return (
+      <Paper key={p.id} tabIndex={0} onClick={() => onOpen(p)} onKeyDown={keyOpen(() => onOpen(p))}
+        sx={{ position: 'relative', p: 1.8, minHeight: corner ? 108 : undefined, cursor: 'pointer', bgcolor: 'var(--panel-2)', border: '1px solid var(--line-soft)', '&:hover': { borderColor: 'primary.main' } }}>
+        <Box sx={{ display: 'flex', gap: 1, alignItems: 'start' }}>
+          <Typography sx={{ flex: 1, fontWeight: 700, color: 'var(--text-0)' }}>{p.title}<UnreadBadge count={n} /></Typography>
+          <Chip size="small" label={statusLabel(p.status, p.spec_submitted)} />
+        </Box>
+        <Box sx={{ pr: corner ? 9 : 0 }}>   {/* keeps the text clear of the picture in the corner */}
+          <Typography sx={{ color: 'var(--text-3)', fontSize: 12, mt: 0.5 }}>{p.customer_org}</Typography>
+          {rowExtra && <Box sx={{ mt: 0.75 }}>{rowExtra(p)}</Box>}
+          {/* with a picture in the corner the label and the bar stack (owner 2026-10-28: side by side the bar shrank to a stub) */}
+          {projectTypeOf(p) === 'motor' && <Box sx={{ mt: 1.2, display: 'flex', flexDirection: corner ? 'column' : 'row', alignItems: corner ? 'stretch' : 'center', gap: corner ? 0.5 : 1 }}>
+            <Typography sx={{ fontSize: 11, color: 'var(--text-2)', whiteSpace: 'nowrap' }}>{t('completeness', { filled: c.filled, total: c.total })}</Typography>
+            <Bar filled={c.filled} total={c.total} />
+          </Box>}
+        </Box>
+        {p.cover_version && <ProjectCover projectId={p.id} version={p.cover_version} height={CARD_THUMB_SIZE} alt={p.title}
+          sx={{ position: 'absolute', right: 10, bottom: 8, width: CARD_THUMB_SIZE, bgcolor: 'transparent', borderRadius: 0 }} />}
+        {!p.cover_version && motor && <CardMotorThumb motor={motor} />}
+      </Paper>
+    );
+  };
   if (mode === 'list') {
     return (
       <Paper sx={{ bgcolor: 'var(--panel-2)', border: '1px solid var(--line-soft)', borderRadius: 1.5, overflow: 'auto' }}>
@@ -108,26 +171,17 @@ const ProjectGroup: React.FC<ProjectOverviewProps & { type: ProjectType }> = ({ 
             </TableRow>
           </TableHead>
           <TableBody>
-            {projects.map((p) => {
-              const c = numbers(p), n = unread(p), role = memberRoleOf(p, email);
-              return (
-                <TableRow key={p.id} hover tabIndex={0} sx={{ cursor: 'pointer' }} onClick={() => onOpen(p)} onKeyDown={keyOpen(() => onOpen(p))}>
-                  <TableCell sx={{ color: 'var(--text-0)', fontWeight: 600, overflowWrap: 'anywhere' }}>{p.title}<UnreadBadge count={n} /></TableCell>
-                  {rowExtra && <TableCell onClick={(e) => e.stopPropagation()}>{rowExtra(p)}</TableCell>}
-                  <TableCell sx={{ color: 'var(--text-2)' }}>{p.customer_org}</TableCell>
-                  <TableCell align="center"><Chip size="small" label={statusLabel(p.status, p.spec_submitted)} sx={{ height: 18, fontSize: 10.5, fontWeight: 700, bgcolor: 'var(--panel)', color: 'var(--text-2)' }} /></TableCell>
-                  <TableCell>
-                    {type === 'motor' && <Tooltip title={t('completeness', { filled: c.filled, total: c.total })}>
-                      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                        <Typography sx={{ fontSize: 12, color: 'var(--text-2)' }}>{c.filled}/{c.total}</Typography><Bar filled={c.filled} total={c.total} />
-                      </Box>
-                    </Tooltip>}
+            {tree.map((e) => (e.kind === 'single' ? renderRow(e.row, false) : (
+              <React.Fragment key={`g:${e.key}`}>
+                <TableRow data-testid="project-tree-group" hover tabIndex={0} aria-expanded={!collapsed.has(e.key)} sx={{ cursor: 'pointer' }}
+                  onClick={() => toggle(e.key)} onKeyDown={keyOpen(() => toggle(e.key))}>
+                  <TableCell colSpan={(rowExtra ? 7 : 6)} sx={{ color: 'var(--text-0)', fontWeight: 700 }}>
+                    <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap' }}>{icon(e.key)}{e.label}{summary(e)}</Box>
                   </TableCell>
-                  <TableCell align="center" sx={{ color: 'var(--text-2)' }}>{role ? t(`memberRole.${role}`) : ''}</TableCell>
-                  <TableCell align="right" sx={{ color: 'var(--text-3)', whiteSpace: 'nowrap' }}>{dateOf(p.updated_at, language)}</TableCell>
                 </TableRow>
-              );
-            })}
+                {!collapsed.has(e.key) && e.rows.map((p) => renderRow(p, true))}
+              </React.Fragment>
+            )))}
           </TableBody>
         </Table>
       </Paper>
@@ -135,33 +189,16 @@ const ProjectGroup: React.FC<ProjectOverviewProps & { type: ProjectType }> = ({ 
   }
   return (
     <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(260px,1fr))', gap: 1.5 }}>
-      {projects.map((p) => {
-        const c = numbers(p), n = unread(p), motor = projectCardMotor(p.linked_motors, dieIndex);
-        // one picture per card, always the small one in the bottom-right corner (owner 2026-11-02): the cover the project
-        // chose (a board's top view, a render) wins over the linked motor's section
-        const corner = Boolean(p.cover_version || motor);
-        return (
-          <Paper key={p.id} tabIndex={0} onClick={() => onOpen(p)} onKeyDown={keyOpen(() => onOpen(p))}
-            sx={{ position: 'relative', p: 1.8, minHeight: corner ? 108 : undefined, cursor: 'pointer', bgcolor: 'var(--panel-2)', border: '1px solid var(--line-soft)', '&:hover': { borderColor: 'primary.main' } }}>
-            <Box sx={{ display: 'flex', gap: 1, alignItems: 'start' }}>
-              <Typography sx={{ flex: 1, fontWeight: 700, color: 'var(--text-0)' }}>{p.title}<UnreadBadge count={n} /></Typography>
-              <Chip size="small" label={statusLabel(p.status, p.spec_submitted)} />
-            </Box>
-            <Box sx={{ pr: corner ? 9 : 0 }}>   {/* keeps the text clear of the picture in the corner */}
-              <Typography sx={{ color: 'var(--text-3)', fontSize: 12, mt: 0.5 }}>{p.customer_org}</Typography>
-              {rowExtra && <Box sx={{ mt: 0.75 }}>{rowExtra(p)}</Box>}
-              {/* with a picture in the corner the label and the bar stack (owner 2026-10-28: side by side the bar shrank to a stub) */}
-              {projectTypeOf(p) === 'motor' && <Box sx={{ mt: 1.2, display: 'flex', flexDirection: corner ? 'column' : 'row', alignItems: corner ? 'stretch' : 'center', gap: corner ? 0.5 : 1 }}>
-                <Typography sx={{ fontSize: 11, color: 'var(--text-2)', whiteSpace: 'nowrap' }}>{t('completeness', { filled: c.filled, total: c.total })}</Typography>
-                <Bar filled={c.filled} total={c.total} />
-              </Box>}
-            </Box>
-            {p.cover_version && <ProjectCover projectId={p.id} version={p.cover_version} height={CARD_THUMB_SIZE} alt={p.title}
-              sx={{ position: 'absolute', right: 10, bottom: 8, width: CARD_THUMB_SIZE, bgcolor: 'transparent', borderRadius: 0 }} />}
-            {!p.cover_version && motor && <CardMotorThumb motor={motor} />}
-          </Paper>
-        );
-      })}
+      {tree.map((e) => (e.kind === 'single' ? renderCard(e.row) : (
+        <React.Fragment key={`g:${e.key}`}>
+          <Box data-testid="project-tree-group" role="button" tabIndex={0} aria-expanded={!collapsed.has(e.key)} onClick={() => toggle(e.key)} onKeyDown={keyOpen(() => toggle(e.key))}
+            sx={{ gridColumn: '1 / -1', display: 'flex', alignItems: 'center', flexWrap: 'wrap', cursor: 'pointer', mt: 0.5, px: 0.5, py: 0.5,
+              borderBottom: '1px solid var(--line-soft)', color: 'var(--text-0)' }}>
+            {icon(e.key)}<Typography sx={{ fontWeight: 700, fontSize: 13.5 }}>{e.label}</Typography>{summary(e)}
+          </Box>
+          {!collapsed.has(e.key) && e.rows.map((p) => renderCard(p))}
+        </React.Fragment>
+      )))}
     </Box>
   );
 };

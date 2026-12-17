@@ -27,9 +27,13 @@ def _counter_path() -> Path:
     return store.production_root() / COUNTER_FILE
 
 
+#: shop orders (bought on an outside shop, production.shop_orders) share the one series of numbers
+SHOP_ORDERS_FILE = "shop_orders.json"
+
+
 def _orders_files() -> List[Path]:
     root = store.production_root()
-    return sorted(root.glob(f"*/*/{ORDERS_FILE}")) if root.is_dir() else []
+    return sorted([*root.glob(f"*/*/{ORDERS_FILE}"), *root.glob(f"*/*/{SHOP_ORDERS_FILE}")]) if root.is_dir() else []
 
 
 def _all_numbers() -> List[tuple]:

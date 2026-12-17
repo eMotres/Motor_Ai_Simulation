@@ -36,6 +36,8 @@ import { useTabContextStore } from '../../../stores/tabContextStore';
 import { pageAddress } from '../pageAddress';
 import OrdersPanel from './OrdersPanel';
 import { productionAccessHref } from '../../../lib/adminLink';
+import ShopOrdersBlock from './ShopOrderDialog';
+import { isShopOrderId } from '../shopOrders';
 import { isProductionLinkPath, parseProductionLink, type ProductionLink } from '../../../lib/productionLink';
 import { isAppLinkPath, parseAppLink, peekBareAtLoad, clearBareAtLoad } from '../../../lib/appLink';
 import { useHistoryLevel } from '../../../lib/historyLevels';
@@ -296,7 +298,8 @@ const ProductionPage: React.FC<{ die: string; config: string; onBack: () => void
               />
             </>
           )}
-          {tab === 'orders' && (ctx.canEdit || ctx.canOrder) && <><OrdersPanel ctx={ctx} openId={orderSel} onOpen={setOrderSel} onShowInBom={showPartsInBom} onChanged={reload} onDirty={(d) => { ordersDirty.current = d; }} />
+          {tab === 'orders' && (ctx.canEdit || ctx.canOrder) && <><OrdersPanel ctx={ctx} openId={isShopOrderId(orderSel) ? null : orderSel} onOpen={setOrderSel} onShowInBom={showPartsInBom} onChanged={reload} onDirty={(d) => { ordersDirty.current = d; }} />
+            {(orderSel === null || isShopOrderId(orderSel)) && <ShopOrdersBlock ctx={ctx} parts={data.parts} openId={isShopOrderId(orderSel) ? orderSel : null} onOpened={() => setOrderSel(null)} />}
             {orderSel === null && isAdmin && <AccessLine prod={prod} die={die} config={config} />}</>}
           {tab === '3d' && <Model3DTab ctx={ctx} parts={data.parts} selection={modelSel} onSelect={setModelSel} />}
           {tab === 'tooling' && (

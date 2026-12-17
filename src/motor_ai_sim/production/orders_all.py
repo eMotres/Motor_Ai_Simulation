@@ -17,6 +17,7 @@ from fastapi import APIRouter, HTTPException, Request
 from motor_ai_sim import auth
 from motor_ai_sim.production import access, models
 from motor_ai_sim.production import order as O
+from motor_ai_sim.production import shop_orders
 
 router = APIRouter(prefix="/api/orders", tags=["orders"])
 
@@ -39,6 +40,18 @@ def _row(o: dict, production: dict, project: Optional[dict]) -> Dict[str, Any]:
             "list": s.get("list") or "", "project": project, "supplier": (s.get("supplier") or {}).get("name") or "",
             "status": s.get("status"), "created_at": s.get("created_at"), "placed_on": s.get("placed_on"), "paid_on": s.get("paid_on"),
             "paid": s.get("status") == "paid", "lines": s["lines"], "pieces": s["pieces"]}
+
+
+def _shop_row(o: dict, production: dict, project: Optional[dict], money: bool) -> Dict[str, Any]:
+    lines = o.get("lines") or []
+    row = {"id": o.get("id"), "number": o.get("number"), "die": production.get("die"), "config": production.get("config"), "list": "",
+           "kind": "shop", "project": project, "supplier": o.get("shop") or "", "shop_order_number": o.get("shop_order_number") or "",
+           "status": o.get("status"), "created_at": o.get("created_at"), "placed_on": o.get("ordered_on"), "paid_on": None, "paid": False,
+           "received": o.get("status") == "received", "received_on": o.get("received_on"),
+           "lines": len(lines), "pieces": sum(int(ln.get("qty") or 0) for ln in lines)}
+    if money:
+        row.update(totals={str(o.get("currency") or ""): shop_orders.total(o)}, priced=len(lines))
+    return row
 
 
 def _totals(die: str, config: str, o: dict) -> Dict[str, Any]:
@@ -78,6 +91,8 @@ def rows_for(request: Request, user: dict) -> Optional[List[Dict[str, Any]]]:
                 if money:
                     row.update(_totals(die, config, o))
                 out.append(row)
+            for o in shop_orders.list_for(die, config):                 # purchases on an outside shop: order readers only, never a supplier
+                out.append(_shop_row(o, production, project, money))
         else:
             company = scope.member_company(email, production)
             if company:

@@ -78,13 +78,13 @@ const OrdersAllPage: React.FC = () => {
               {shown.map((r) => (
                 <TableRow key={`${r.die}/${r.config}/${r.id}`} hover tabIndex={0} sx={{ cursor: 'pointer' }} data-testid="orders-row" onClick={() => open(r)}
                   onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(r); } }}>
-                  <TableCell sx={{ fontWeight: 700, whiteSpace: 'nowrap' }}>{r.number}</TableCell>
+                  <TableCell sx={{ fontWeight: 700, whiteSpace: 'nowrap' }}>{r.number}{r.kind === 'shop' && <Typography component="span" sx={{ ml: 0.75, fontSize: 11.5, fontWeight: 400, color: 'var(--text-3)' }}>{r.shop_order_number || t('ordersAll.shop')}</Typography>}</TableCell>
                   <TableCell>{productionOf(r)}</TableCell>
                   <TableCell sx={{ color: r.project ? 'var(--text-1)' : 'var(--text-4)' }}>{r.project ? r.project.title : t('ordersAll.none')}</TableCell>
                   <TableCell>{r.supplier}</TableCell>
-                  <TableCell align="center"><Chip size="small" label={t(`orders.status.${r.status}`, r.status)} sx={{ height: 18, fontSize: 10.5 }} /></TableCell>
+                  <TableCell align="center"><Chip size="small" label={r.kind === 'shop' ? t(`shopOrders.status.${r.status}`, r.status) : t(`orders.status.${r.status}`, r.status)} sx={{ height: 18, fontSize: 10.5 }} /></TableCell>
                   <TableCell sx={{ whiteSpace: 'nowrap' }}>{String(r.created_at ?? '').slice(0, 10)}</TableCell>
-                  <TableCell sx={{ whiteSpace: 'nowrap' }}>{r.placed_on ?? ''}{r.paid ? ` · ${t('ordersAll.paid')}` : ''}</TableCell>
+                  <TableCell sx={{ whiteSpace: 'nowrap' }}>{r.placed_on ?? ''}{r.paid ? ` · ${t('ordersAll.paid')}` : ''}{r.received ? ` · ${t('ordersAll.received')}` : ''}</TableCell>
                   <TableCell align="right">{r.lines}</TableCell><TableCell align="right">{r.pieces}</TableCell>
                   {withMoney && <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>{Object.entries(r.totals ?? {}).map(([c, v]) => money(v, c)).join(' · ')}</TableCell>}
                 </TableRow>

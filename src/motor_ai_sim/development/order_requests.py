@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 import secrets
+from typing import Any
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, HTTPException, Request
@@ -86,6 +87,11 @@ async def create_order_request(request: Request, project_id: str):
         body = await request.json()
     except ValueError:
         body = None
+    return create_for(request, user, project, project_id, body)
+
+
+def validate(body: Any) -> dict:
+    """``{die, config, quantity, note}`` of an order request, or HTTPException 422 (the route and the MCP tool check the same way)."""
     if not isinstance(body, dict):
         raise HTTPException(status_code=422, detail="A JSON body is required")
     die, config = body.get("die"), body.get("config")
@@ -101,6 +107,13 @@ async def create_order_request(request: Request, project_id: str):
     note = (note or "").strip()
     if len(note) > MAX_NOTE:
         raise HTTPException(status_code=422, detail=f"note must be at most {MAX_NOTE} characters")
+    return {"die": die, "config": config, "quantity": quantity, "note": note}
+
+
+def create_for(request: Request, user: dict, project: dict, project_id: str, body: Any) -> dict:
+    """Create an order request as ``user`` (the web route, and the confirm of an agent's pending one: agents task B)."""
+    v = validate(body)
+    die, config, quantity, note = v["die"], v["config"], v["quantity"], v["note"]
     has = _has_results(request, project_id, die, config)
     if has is None:
         raise HTTPException(status_code=404, detail="That motor is not linked to the project")

@@ -32,7 +32,8 @@ FORMAT = "motres-aerostator-v1"
 KEY = re.compile(r"^[a-z0-9][a-z0-9-]{0,99}$")
 EMAIL = re.compile(r"^[^\s@]+@[^\s@]+$")
 COMMON = {"id", "kind", "author_email", "created_at", "audit_intent"}
-MESSAGE = COMMON | {"text", "field_ref", "row_id", "version", "revision", "reply_to", "price_restricted", "staff_only"}
+MESSAGE = COMMON | {"text", "field_ref", "row_id", "version", "revision", "reply_to", "price_restricted", "staff_only",
+                    "via", "agent"}            # "via": "mcp" + the agent's name: a message an MCP agent wrote for its person (agents task B)
 RESOLUTION = COMMON | {"resolves_id", "resolved", "resolved_by"}
 DROPPED = ("system", "migrated_from")        # markers of the order-request and notes-migration writers; the importer has no field
 GLOBAL_ROLES = ("user", "customer", "oem", "engineer", "admin")

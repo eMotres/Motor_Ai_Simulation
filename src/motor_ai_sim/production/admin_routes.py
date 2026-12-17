@@ -53,6 +53,29 @@ def _members_without_nda(production: dict) -> list[str]:
     return out
 
 
+# order numbers unique across all productions (owner 2026-12-17): the duplicates left from the per-production counter, read-only, and the
+# audited renumber of ONE draft no supplier has seen (dry run by default).  Declared before "/{die}/{config}" so the paths never collide.
+@router.get("/order-numbers/duplicates")
+def admin_order_number_duplicates(admin_user: dict = Depends(auth.require_admin)):
+    from motor_ai_sim.production import order_numbers
+    return {"duplicates": order_numbers.duplicates()}
+
+
+@router.post("/order-numbers/renumber")
+async def admin_order_renumber(request: Request, admin_user: dict = Depends(auth.require_admin)):
+    from motor_ai_sim.production import order_numbers
+    body = await request.json()
+    if not isinstance(body, dict) or not all(isinstance(body.get(k), str) and body.get(k) for k in ("die", "config", "order_id")):
+        raise HTTPException(status_code=422, detail="die, config and order_id are required")
+    if load_production(body["die"], body["config"]) is None:
+        raise HTTPException(status_code=404, detail="No such production")
+    try:
+        return order_numbers.renumber(body["die"], body["config"], body["order_id"], str(admin_user.get("email") or ""),
+                                      dry_run=body.get("dry_run", True) is not False)
+    except order_numbers.RenumberError as e:
+        raise HTTPException(status_code=e.status, detail={"code": e.code, "message": str(e)})
+
+
 @router.get("")
 def admin_list(admin_user: dict = Depends(auth.require_admin)):
     return {"productions": _production_list_admin()}

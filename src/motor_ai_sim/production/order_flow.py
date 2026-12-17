@@ -123,10 +123,7 @@ def delete_order(die: str, config: str, order_id: str, who: str) -> dict:
     def drop(d):
         d["orders"] = [o for o in d.get("orders", []) if o.get("id") != order_id]
         entry = {"id": order_id, "number": order.get("number"), "at": models._now(), "by": who, "lines": len(order["lines"])}
-        tail = str(order.get("number") or "").rsplit("-", 1)[-1]
-        if tail.isdigit() and int(tail) == int(d.get("counter") or 0) and not order.get("placed_at"):
-            d["counter"] = int(d["counter"]) - 1                  # the last number issued and never placed: given back (the record of the deletion stays)
-            entry["returned"] = True
+        # the number is never given back (owner 2026-12-17: one global series; a number once issued names one order only)
         d.setdefault("deleted", []).append(entry)
     store.mutate_file(die, config, O.ORDERS_FILE, drop)
     _prune_prices(die, config, order_id, set())

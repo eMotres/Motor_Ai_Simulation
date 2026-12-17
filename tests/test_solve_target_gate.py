@@ -214,3 +214,10 @@ def test_a_request_without_a_named_machine_runs_on_the_loaded_context(stack):
     r = c.post("/api/coupled/run", json={"duty": "peak"}, headers=c.agent())
     assert r.status_code == 200, r.text
     assert c.seen == [{}]                                                               # resolved to the loaded context at registration, as before
+
+
+def test_a_name_cut_by_the_target_is_not_judged(unbound):
+    """``run_target.clean`` keeps 120 characters of a name (the live catalog's longest: die 50, configuration 28): a cut name cannot be
+    looked up, so the target is kept as before instead of reading as missing."""
+    J.check_named_target({"die": "D" * 120, "config": "L1"})
+    J.check_named_target({"die": DIE, "config": "C" * 120})

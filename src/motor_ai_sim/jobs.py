@@ -1372,6 +1372,10 @@ def _identified_non_admin() -> bool:
             and str(who.get("id") or "") not in ("", _auth.ADMIN_OWNER, _auth.ANON_OWNER))
 
 
+#: ``run_target.clean`` cuts a die / configuration name at 120 characters; a name that long cannot be looked up from the target
+_NAME_CUT = 120
+
+
 def check_named_target(tgt: Dict[str, Any]) -> None:
     """A solve that NAMES its machine (``die`` + ``config`` in the query or the body, ``run_target.from_call``) solves THAT machine or nothing
     (coordinator 2026-12-17): the run takes the named configuration's coil edits and mechanical losses (``coil_build``, ``mech_losses``), so a
@@ -1389,6 +1393,8 @@ def check_named_target(tgt: Dict[str, Any]) -> None:
         return
     from fastapi import HTTPException
     die, cfg = str(tgt.get("die") or ""), str(tgt.get("config") or "")
+    if len(die) >= _NAME_CUT or len(cfg) >= _NAME_CUT:
+        return                                              # run_target.clean cut the name: it cannot be looked up, keep the target as before
     missing = HTTPException(status_code=404, detail=f"configuration not found: {cfg}.yaml")
     try:
         from motor_ai_sim.routes import family as _fam

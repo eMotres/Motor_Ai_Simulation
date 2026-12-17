@@ -243,6 +243,9 @@ class TestClaim8PerSetInductancesOnTheMachinesOperator:
             def pad2(self, Pro, free, x):
                 return np.asarray(x).ravel()
 
+            def reduce(self, M, Pro, free):     # the real P2.reduce (dac2d039), bit for bit (tests/test_p2_reduce.py)
+                return (Pro.T @ M @ Pro).tocsr()[free][:, free].tocsc()
+
         f = {s: {ph: np.eye(6)[3 * (s - 1) + "ABC".index(ph)] for ph in "ABC"} for s in (1, 2)}
         out = F.frozen_permeability_vsd(P2(), sp.identity(6, format="csr"), np.arange(6), None, f, 1.0, 0.3, 1)
         ed = vsd_basis(0.3, F._ipark_dq)["d"]

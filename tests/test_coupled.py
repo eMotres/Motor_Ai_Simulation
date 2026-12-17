@@ -586,25 +586,29 @@ def test_the_second_em_run_is_made_at_the_first_answers_temperatures(loop):
         assert float(b["T_magnet_in"]) == pytest.approx(expected_t_magnet, abs=0.01)
 
 
-def test_the_magnet_starts_at_its_own_cards_temperature(loop):
-    """"No magnet temperature yet" means THE CARD AS QUOTED (phase 1).
+def test_the_magnet_starts_at_the_documented_estimate_not_its_cards_temperature(loop):
+    """WHERE THE LOOP STARTS (owner 2026-11-03: "catalog motor = warm start"; bd053988, #574).
 
-    Starting the iteration anywhere else would make the loop's first EM run a
-    different machine from the one a plain Run produces, and the first number the
-    user sees would move for a reason nothing on screen explains.
+    With no magnet temperature in the body and nothing converged stored for this configuration, the first electromagnetic pass
+    runs at the cooling sink + START_MAGNET_RISE_K, capped START_LIMIT_MARGIN_K under the magnet's limit - NEVER at the card's
+    reference temperature (175 C on a water-cooled generator demagnetised its first pass at a temperature the machine never
+    reaches).  This test pinned the card temperature until #574 replaced that rule.  The other two starts - a body override and
+    the last converged record winning over the estimate - are pinned in tests/test_coupled_warm_start_temperatures.py
+    (test_overrides_win_over_everything, test_stored_warm_state_of_this_duty_is_the_start, test_loop_overrides_still_win).
     """
-    from motor_ai_sim.materials import get_magnet
-    from motor_ai_sim.routes.thermal import _assignments
+    from motor_ai_sim.routes import coupled as cp
 
-    name = (_assignments() or {}).get("magnet")
-    if not name:
-        pytest.skip("no magnet assigned in this checkout's config")
-    t_ref = get_magnet(str(name)).temperature_c
-    if t_ref is None:
-        pytest.skip(f"{name} carries no reference temperature")
-    assert loop["coupling"]["history"][0]["T_magnet_in"] == pytest.approx(
-        float(t_ref), abs=0.01)
-
+    c = loop["coupling"]
+    start = c["start"]
+    if start.get("magnet_source") == "none":
+        pytest.skip("no magnet card in this checkout's config")
+    assert start["magnet_source"] == "estimate", start
+    t = float(start["sink_c"]) + cp.START_MAGNET_RISE_K
+    lim = cp._start_magnet_limit_c()
+    if lim is not None:
+        t = max(float(start["sink_c"]), min(t, float(lim) - cp.START_LIMIT_MARGIN_K))
+    assert start["magnet_temp_c"] == pytest.approx(round(t, 1), abs=0.01)
+    assert c["history"][0]["T_magnet_in"] == pytest.approx(start["magnet_temp_c"], abs=0.01)
 
 def test_the_thermal_half_found_the_map_the_em_half_just_solved(loop):
     """No electromagnetic solve ran inside the thermal request — it REPLAYED the

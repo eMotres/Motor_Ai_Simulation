@@ -1,4 +1,5 @@
 {
+  "orgTree": {"count": "{count} 个项目"},
   "openComments": "待解决的评论",
   "openComment": "打开评论",
   "deliveryConflict": "商业需求与生产计划不一致，请核对下方两组数值。",

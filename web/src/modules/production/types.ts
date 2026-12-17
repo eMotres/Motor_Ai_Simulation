@@ -42,6 +42,8 @@ export interface Production {
   order_quantity: number;
   status: 'active' | 'paused' | 'archived';
   current_revision: string;
+  /** the motor designation as the motor page shows it (list answer only; "" when it cannot be computed, absent on an older server) */
+  designation?: string;
   /** unread discussion messages of the caller, all threads (list answer only) */
   unread_messages?: number;
   /** remarks of the Discussion that are still open (list answer only) */

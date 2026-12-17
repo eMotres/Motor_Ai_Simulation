@@ -1329,9 +1329,22 @@ export function scrollTargetTop(elTop: number, containerTop: number, containerSc
 // -- the NDA gate -----------------------------------------------------------------------------------------------------
 
 /** What the production's NDA gate offers (``/api/nda/mine`` -> lib/verification ``parseAccess``): ``loading`` until it is known, ``sign`` = no NDA yet (the
- *  button opens the online NDA), ``verification`` = signed and the check is not complete (where the person stands, never "sign" again). */
-export type NdaGateKind = 'loading' | 'sign' | 'verification';
+ *  button opens the online NDA), ``verification`` = signed and the check is not complete (where the person stands, never "sign" again),
+ *  ``denied`` = an administrator closed the request (only that status; never "you signed the NDA" to someone who may not have). */
+export type NdaGateKind = 'loading' | 'sign' | 'verification' | 'denied';
 export function ndaGateKind(access: { state: string; nda_signed: boolean } | null | undefined): NdaGateKind {
   if (!access) return 'loading';
+  if (access.state === 'denied') return 'denied';
   return access.nda_signed || access.state !== 'nda' ? 'verification' : 'sign';
+}
+
+// -- the production list --------------------------------------------------------------------------------------------
+
+/** The name a production list row leads with (owner 2026-12-17): the motor designation as the motor page shows it, without its
+ *  "Rev X" (the row's revision label shows that); the die / configuration keys stay as ``keys`` beside it.  No designation (an
+ *  older server, electronics, not computable) = the keys themselves, and ``keys`` null. */
+export function productionListName(p: { die: string; config: string; designation?: string | null }): { name: string; keys: string | null } {
+  const keys = `${p.die} / ${p.config}`;
+  const d = String(p.designation ?? '').replace(/\s+Rev\s+[A-Z]+$/, '').trim();
+  return d ? { name: d, keys } : { name: keys, keys: null };
 }

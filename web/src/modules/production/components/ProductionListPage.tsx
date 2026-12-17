@@ -1,6 +1,6 @@
 /** The productions the caller may see (members; admins see all). Click a row to open it. */
 import React, { useCallback, useEffect, useState } from 'react';
-import { Box, Button, Chip, CircularProgress, Paper, Table, TableBody, TableCell, TableHead, TableRow, Typography } from '@mui/material';
+import { Box, Button, Chip, CircularProgress, Paper, Table, TableBody, TableCell, TableHead, TableRow, Tooltip, Typography } from '@mui/material';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import { useTranslation } from 'react-i18next';
 import HelpTip from '../../../components/common/HelpTip';
@@ -12,7 +12,7 @@ import { useAuth } from '../../../contexts/AuthContext';
 import BilingualText from './BilingualText';
 import MyParts from './MyParts';
 import { productionApi } from '../api';
-import { productionRole } from '../helpers';
+import { productionListName, productionRole } from '../helpers';
 import { productionUnreadKey, unreadFor } from '../../../lib/unreadMessages';
 import UnreadBadge from '../../../components/common/UnreadBadge';
 import CardMotorThumb, { useDieIndex } from '../../../components/common/CardMotorThumb';
@@ -23,6 +23,12 @@ import { NARROW } from '../../../lib/narrowLayout';
 import { DisplayStateRowControl, DisplayStateFilter, WokeBadge } from '../../../components/common/DisplayStateControl';
 import { activityAfter, filterCounts, filterRows, productionStateKey, stateOf, type DisplayFilter, type DisplayState } from '../../../lib/displayState';
 import { displayStateApi, useDisplayStates } from '../../../lib/displayStateApi';
+
+// the designation first, the die / configuration keys in its tooltip (owner 2026-12-17: the factory looks for the motor by its name)
+const ListName: React.FC<{ p: Production }> = ({ p }) => {
+  const { name, keys } = productionListName(p);
+  return keys ? <Tooltip title={keys}><span data-testid="production-list-name">{name}</span></Tooltip> : <span data-testid="production-list-name">{name}</span>;
+};
 
 const ProductionListPage: React.FC<{ onOpen: (p: Production) => void }> = ({ onOpen }) => {
   const { t } = useTranslation('production');
@@ -85,7 +91,7 @@ const ProductionListPage: React.FC<{ onOpen: (p: Production) => void }> = ({ onO
             return (
               <Paper key={`${p.die}/${p.config}`} tabIndex={0} onClick={() => onOpen(p)} onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onOpen(p); } }}
                 sx={{ position: 'relative', p: 1.8, minHeight: motor ? 118 : undefined, cursor: 'pointer', bgcolor: 'var(--panel-2)', border: '1px solid var(--line-soft)', '&:hover': { borderColor: 'primary.main' } }}>
-                <Typography sx={{ fontWeight: 700, color: 'var(--text-0)' }}>{p.die} / {p.config}<RevisionLabel rev={p.product_revision?.rev} /><UnreadBadge count={unread} />{p.open_remarks ? <Chip size="small" color="warning" variant="outlined" label={t('discussion.openShort', { count: p.open_remarks })} sx={{ ml: 0.75, height: 16, fontSize: 10 }} /> : null}</Typography>
+                <Typography sx={{ fontWeight: 700, color: 'var(--text-0)' }}><ListName p={p} /><RevisionLabel rev={p.product_revision?.rev} /><UnreadBadge count={unread} />{p.open_remarks ? <Chip size="small" color="warning" variant="outlined" label={t('discussion.openShort', { count: p.open_remarks })} sx={{ ml: 0.75, height: 16, fontSize: 10 }} /> : null}</Typography>
                 {displayStates && <Box sx={{ mt: 0.5 }} onClick={(e) => e.stopPropagation()}>{stateExtra(p)}</Box>}
                 <Box sx={{ pr: motor ? 9 : 0 }}>   {/* keeps the text clear of the picture in the corner */}
                   <Box sx={{ mt: 0.5 }}><BilingualText value={p.title} size={12} /></Box>
@@ -123,7 +129,7 @@ const ProductionListPage: React.FC<{ onOpen: (p: Production) => void }> = ({ onO
                 const unread = unreadOf(p);
                 return (
                   <TableRow key={`${p.die}/${p.config}`} hover tabIndex={0} sx={{ cursor: 'pointer' }} onClick={() => onOpen(p)} onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onOpen(p); } }}>
-                    <TableCell sx={{ color: 'var(--text-0)', fontWeight: 600 }}>{p.die} / {p.config}<RevisionLabel rev={p.product_revision?.rev} /><UnreadBadge count={unread} />{p.open_remarks ? <Chip size="small" color="warning" variant="outlined" label={t('discussion.openShort', { count: p.open_remarks })} sx={{ ml: 0.75, height: 16, fontSize: 10 }} /> : null}{stateExtra(p)}</TableCell>
+                    <TableCell sx={{ color: 'var(--text-0)', fontWeight: 600 }}><ListName p={p} /><RevisionLabel rev={p.product_revision?.rev} /><UnreadBadge count={unread} />{p.open_remarks ? <Chip size="small" color="warning" variant="outlined" label={t('discussion.openShort', { count: p.open_remarks })} sx={{ ml: 0.75, height: 16, fontSize: 10 }} /> : null}{stateExtra(p)}</TableCell>
                     <TableCell><BilingualText value={p.title} size={12.5} /></TableCell>
                     <TableCell align="right">{p.order_quantity}</TableCell>
                     <TableCell align="center">{p.current_revision}</TableCell>

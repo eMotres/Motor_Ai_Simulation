@@ -33,9 +33,11 @@ const ProductionNdaGate: React.FC<{ onSigned: () => void; testId?: string }> = (
   const kind = ndaGateKind(access);
   return (
     <>
-      <Alert severity={kind === 'verification' ? 'info' : 'warning'} data-testid={testId} data-kind={kind}
+      <Alert severity={kind === 'verification' ? 'info' : kind === 'denied' ? 'error' : 'warning'} data-testid={testId} data-kind={kind}
         sx={{ fontSize: 12.5, alignItems: 'center', '& .MuiAlert-message': { width: '100%' } }}>
-        {kind === 'verification' && access ? (
+        {kind === 'denied' && access ? (
+          <VerificationStatus access={access} />
+        ) : kind === 'verification' && access ? (
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5 }}>
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>{t('nda.signedChecking')} <HelpTip title={t('nda.signedCheckingTip')} /></Box>
             <VerificationStatus access={access} />

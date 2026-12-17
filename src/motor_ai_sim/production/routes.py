@@ -208,7 +208,22 @@ def list_productions(request: Request):
             log.warning("unread count failed for %s/%s", rec.get("die"), rec.get("config"), exc_info=True)
             rec["unread_messages"] = 0
             rec["open_remarks"] = 0
+    for rec in rows:
+        rec["designation"] = _list_designation(rec)
     return {"productions": rows}
+
+
+def _list_designation(rec: dict) -> str:
+    """The motor designation the motor page and the datasheet show (``CIANO28 80_12 60R4SY``), first in a list row (owner 2026-12-17:
+    a factory user looks for the motor by that name, not by the die / configuration keys); "" for a non-motor production or when it
+    cannot be computed - the keys stay beside it, a list row never breaks."""
+    if (rec.get("product_type") or "motor") != "motor":
+        return ""
+    try:
+        from motor_ai_sim import motor_designation
+        return motor_designation.display_designation(motor_designation.for_motor(str(rec["die"]), str(rec["config"])))
+    except Exception:                                       # noqa: BLE001
+        return ""
 
 
 # ── procurement & project schedule helpers ───────────────────────────────────

@@ -130,6 +130,7 @@
     "pickFile": "选择 STEP 文件",
     "revision": "版本",
     "note": "变更内容",
+    "editNote": "编辑备注（留空即清除）",
     "visible": "对客户可见",
     "visibleShort": "客户",
     "visibleTip": "关闭：只有 MOTRES 员工可见此模型。客户方须签署保密协议并完成账户验证后才能下载 STEP。",

@@ -9,6 +9,8 @@ import HelpTip from '../../../components/common/HelpTip';
 import { appLinkPath } from '../../../lib/appLink';
 import { NARROW } from '../../../lib/narrowLayout';
 import { productionApi } from '../api';
+import SubTabs from '../../../components/common/SubTabs';
+import StockPanel from './StockPanel';
 import { choices, EMPTY_FILTER, filterOrders, productionOf, showsMoney, totalsByCurrency, type AllOrderRow, type OrdersFilter } from '../ordersAll';
 
 const money = (v: number, cur: string) => `${v.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${cur}`;
@@ -19,6 +21,7 @@ const OrdersAllPage: React.FC = () => {
   const [err, setErr] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [f, setF] = useState<OrdersFilter>(EMPTY_FILTER);
+  const [view, setView] = useState<'orders' | 'stock'>('orders');
   const load = () => {
     setLoading(true); setErr(null);
     productionApi.allOrders().then(setRows).catch((e) => setErr(e instanceof Error ? e.message : String(e))).finally(() => setLoading(false));
@@ -47,6 +50,9 @@ const OrdersAllPage: React.FC = () => {
         <Box sx={{ flex: 1 }} />
         <Button size="small" startIcon={<RefreshIcon sx={{ fontSize: 16 }} />} disabled={loading} onClick={load} sx={{ textTransform: 'none' }}>{t('refresh')}</Button>
       </Box>
+      <SubTabs value={view} onChange={(v) => setView(v as 'orders' | 'stock')} ariaLabel={t('ordersAll.title')}
+        items={[{ id: 'orders', label: t('ordersAll.title') }, { id: 'stock', label: t('stock.title') }]} />
+      {view === 'stock' ? <StockPanel /> : <>
       <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', alignItems: 'center' }}>
         <TextField size="small" label={t('ordersAll.search')} value={f.q} onChange={(e) => setF({ ...f, q: e.target.value })} inputProps={{ 'data-testid': 'orders-search' }} />
         {select('status', t('ordersAll.col.status'), opts.status, (v) => t(`orders.status.${v}`, v))}
@@ -94,6 +100,7 @@ const OrdersAllPage: React.FC = () => {
           </Table>
         </Paper>
       )}
+      </>}
     </Box>
   );
 };

@@ -502,6 +502,7 @@ from motor_ai_sim.production.invoice_routes import router as production_invoice_
 from motor_ai_sim.production.order_routes import router as production_order_router, link_router as production_order_link_router; app.include_router(production_order_router); app.include_router(production_order_link_router)   # BOM Order mode: package + PO draft (owner 2026-11-30)
 from motor_ai_sim.production.orders_all import router as orders_all_router; app.include_router(orders_all_router)   # Orders: every order the caller may see (owner 2026-12-17)
 from motor_ai_sim.production.shop_routes import router as shop_orders_router; app.include_router(shop_orders_router)   # shop orders: outside purchases, never sent (2026-12-17)
+from motor_ai_sim.production.stock_routes import router as stock_router; app.include_router(stock_router)   # stock: to_stock of received shop orders + corrections (2026-12-17)
 app.include_router(production_admin_router)
 # Development projects share the Production module's authentication conventions.
 from motor_ai_sim.development.routes import router as development_router

@@ -350,6 +350,9 @@ export const productionApi = {
   updateShopOrder: (die: string, config: string, id: string, body: unknown) => call<{ order: import('./shopOrders').ShopOrder }>('PATCH', `${base(die, config)}/shop-orders/${enc(id)}`, body),
   parseShopLines: (die: string, config: string, text: string) =>
     call<{ lines: import('./shopOrders').ShopLine[]; skipped: Array<{ row: number; reason: string }>; no_price?: number }>('POST', `${base(die, config)}/shop-orders/parse`, { text }),
+  /** Stock: to_stock of received shop orders + corrections (money only for the orders-and-prices writers). */
+  stock: () => call<{ items: import('./stock').StockItem[]; money: boolean; can_correct: boolean }>('GET', '/api/stock'),
+  correctStock: (body: { item: string; qty_delta: number; reason: string; location?: string }) => call<{ entry: unknown }>('POST', '/api/stock/corrections', body),
   allOrders: async () => (await call<{ orders: import('./ordersAll').AllOrderRow[] }>('GET', '/api/orders')).orders,
   orders: async (die: string, config: string) => (await call<{ orders: OrderSummary[] }>('GET', `${base(die, config)}/orders`)).orders,
   orderPlaced: (die: string, config: string, id: string, orderedOn?: string) =>

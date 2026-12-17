@@ -276,6 +276,7 @@
     }
   },
   "production": {
+    "confirm": {"title": "Confirmation of changes", "tip": "When it is on, every file and change published in a revision must be confirmed by the people it concerns: seen (by really opening the file), then agreed or disagreed with a reason. The status shows who has seen, agreed, disagreed or not answered.", "mode": "What is asked", "modeA": "A - only revisions published from now on", "modeB": "B - also every file current now", "engineers": "Our engineers confirm too", "dryRun": "Dry run", "switchOn": "Switch on", "perMember": "{email}: {count} items", "nobody": "Nobody would be asked anything.", "onSince": "On since {at} (mode {mode})", "status": "Status", "answering": "Who answers", "switchOff": "Switch off", "offConfirm": "Switch the confirmation off? The answers given so far are kept; nothing is asked any more."},
     "rightsNamed": "Orders and prices: {count} named",
     "rightsEveryEngineer": "Orders and prices: every engineer",
     "rightsSaved": "Orders and prices saved",

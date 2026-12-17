@@ -301,7 +301,7 @@ def status(die: str, config: str, production: dict, with_items: bool = False) ->
     ``with_items`` the item x member matrix."""
     st = settings(production)
     if not st["enabled"]:
-        return {"enabled": False, "settings": {k: st[k] for k in ("mode", "engineers")}}
+        return {"enabled": False, "settings": {k: st[k] for k in ("mode", "engineers", "exclude")}}
     its = items(die, config, production)
     who = answerers(die, config, production)
     rows, views = history(die, config), _views(die, config)
@@ -320,7 +320,7 @@ def status(die: str, config: str, production: dict, with_items: bool = False) ->
     revs: Dict[str, List[dict]] = {}
     for i in its:
         revs.setdefault(i["rev"], []).append(i)
-    out: Dict[str, Any] = {"enabled": True, "settings": {k: st[k] for k in ("mode", "engineers", "enabled_at")},
+    out: Dict[str, Any] = {"enabled": True, "settings": {k: st[k] for k in ("mode", "engineers", "enabled_at", "exclude", "after_rev")},
                            "production": block(its), "revisions": [{"rev": r, **block(sub)} for r, sub in revs.items()]}
     if with_items:
         out["items"] = [{**i, "states": {w["email"]: matrix[(i["id"], w["email"])] for w in who if (i["id"], w["email"]) in matrix}} for i in its]
@@ -354,3 +354,40 @@ def switch_on(die: str, config: str, production: dict, who: str, mode: str, engi
     store.append_audit(die, config, models.audit_entry(who, "update", "confirmations", f"{die}/{config}",
                                                        {"enabled": True, "mode": mode, "engineers": bool(engineers), "baseline_files": len(baseline)}))
     return {"dry_run": False, "mode": mode, "baseline_files": len(baseline), "items_per_member": counts}
+
+
+def update_settings(die: str, config: str, production: dict, who: str, body: dict) -> Dict[str, Any]:
+    """Admin: change a switched-on production's settings - ``engineers`` (bool), ``exclude`` (member e-mails), or ``enabled: false`` (switch
+    off; the answers stay, nothing is asked any more).  The switch-on time, the mode and the baseline never change here (a new switch-on
+    does that).  Audited."""
+    st = settings(production)
+    if not st["enabled"]:
+        raise ConfirmError("not_enabled", "The confirmation is not switched on for this production.", 409)
+    members = {str(m.get("email") or "").lower() for m in production.get("members") or [] if isinstance(m, dict)}
+    change: Dict[str, Any] = {}
+    if "engineers" in body:
+        change["engineers"] = bool(body["engineers"])
+    if "exclude" in body:
+        ex = body["exclude"]
+        if not isinstance(ex, list) or any(str(e).lower() not in members for e in ex):
+            raise ConfirmError("bad_exclude", "exclude is a list of this production's members.")
+        change["exclude"] = sorted({str(e).lower() for e in ex})
+    if body.get("enabled") is False:
+        change["enabled"] = False
+    if not change:
+        raise ConfirmError("nothing", "Nothing to change.")
+
+    def put(d):
+        conf = dict(d.get("confirmations") or {})
+        conf.update(change)
+        d["confirmations"] = conf
+    store.mutate_file(die, config, "production.json", put)
+    store.append_audit(die, config, models.audit_entry(who, "update", "confirmations", f"{die}/{config}", change))
+    return settings(store.load_file(die, config, "production.json"))
+
+
+def list_badge(die: str, config: str, production: dict) -> Optional[Dict[str, int]]:
+    """The production's counts for the Production list (None when switched off)."""
+    if not settings(production)["enabled"]:
+        return None
+    return status(die, config, production)["production"]["counts"]

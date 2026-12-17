@@ -21,3 +21,10 @@ test('the panel never answers a file it did not open, and shows a disagreement t
   assert.match(panel, /disabled=\{busy \|\| \(it\.kind === 'file' && it\.state === 'pending'\)\}/);
   assert.match(panel, /it\.was/);
 });
+
+test('admin: switch-on only after a dry run; the list badge only when the server sends counts', () => {
+  const adm = readFileSync(new URL('../../../components/admin/sections/ConfirmSettings.tsx', import.meta.url), 'utf8');
+  assert.match(adm, /disabled=\{busy \|\| dry === null\}[^>]*data-testid="confirm-on"/);
+  const list = readFileSync(new URL('../components/ProductionListPage.tsx', import.meta.url), 'utf8');
+  assert.match(list, /if \(!p\.confirm \|\| !p\.confirm\.required\) return null;/);
+});

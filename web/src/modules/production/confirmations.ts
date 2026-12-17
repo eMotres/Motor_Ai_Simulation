@@ -13,7 +13,8 @@ export interface ConfirmCounts { required: number; seen: number; agreed: number;
 export interface ConfirmMember { email: string; role: string; items: number; summary: 'agreed' | 'seen' | 'partly' | 'disagreed' | 'no_answer'; last_at?: string | null;
   disagreed: Array<{ item: string; reason?: string | null }> }
 export interface ConfirmBlock { counts: ConfirmCounts; members: ConfirmMember[] }
-export interface ConfirmStatus { enabled: boolean; production?: ConfirmBlock; revisions?: Array<{ rev: string } & ConfirmBlock> }
+export interface ConfirmStatus { enabled: boolean; settings?: { mode: 'A' | 'B'; engineers: boolean; exclude?: string[]; enabled_at?: string | null; after_rev?: string | null };
+  production?: ConfirmBlock; revisions?: Array<{ rev: string } & ConfirmBlock> }
 
 /** green = everybody agreed everything; red = any disagreement; amber = something not answered; none = nothing asked. */
 export function tone(c: ConfirmCounts | undefined): 'green' | 'red' | 'amber' | 'none' {

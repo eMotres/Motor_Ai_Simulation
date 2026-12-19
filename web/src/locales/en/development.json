@@ -102,7 +102,6 @@
     "sections": "Specification sections",
     "load": "Load",
     "mission": "Mission",
-    "review": "Review",
     "requiredMark": "Required: needed before the specification can be submitted",
     "stepMissing": "{count} required still missing",
     "simMissingCount": "Simulation minimum: {count} missing",

@@ -102,7 +102,6 @@
     "sections": "规格分区",
     "load": "负载",
     "mission": "任务工况",
-    "review": "审核",
     "requiredMark": "必填：提交规格书前需要填写",
     "stepMissing": "还有 {count} 个必填项未填写",
     "simMissingCount": "仿真最低要求：缺少 {count} 项",

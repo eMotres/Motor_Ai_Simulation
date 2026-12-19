@@ -1095,8 +1095,52 @@ def _window_block(ui: Any, lang: Any) -> str:
     return render_window(ui, lang=str(lang or "en")) if isinstance(ui, dict) and ui else ""
 
 
+def _feedback_help_block(lang: Any) -> str:
+    """Fixed, role-neutral Help & feedback guidance for every ordinary help chat."""
+    from pathlib import Path
+
+    language = "zh-CN" if str(lang or "").lower().replace("_", "-").startswith("zh") else "en"
+    path = Path(__file__).resolve().parents[1] / "help_docs" / f"help.feedback.{language}.md"
+    try:
+        text = path.read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+    return "\n\n### Help & feedback guidance\n" + text if text else ""
+
+
+def _project_help_block(lang: Any) -> str:
+    """Project guidance is attached only after the project route authorizes membership."""
+    from pathlib import Path
+
+    language = "zh-CN" if str(lang or "").lower().replace("_", "-").startswith("zh") else "en"
+    path = Path(__file__).resolve().parents[1] / "help_docs" / f"development.{language}.md"
+    try:
+        text = path.read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+    return "\n\n### Project help for this authorized project\n" + text if text else ""
+
+
+def _normal_project_help(request: Any, place: Any, *, anon: bool, lang: Any) -> str:
+    """Authorize a separate ordinary-project locator; never invoke spec mode."""
+    if anon or not isinstance(place, dict):
+        return ""
+    project_place = place.get("project")
+    raw_id = project_place.get("project_id") if isinstance(project_place, dict) else None
+    if not isinstance(raw_id, str) or not 0 < len(raw_id) <= 120 or not re.fullmatch(r"[a-z0-9][a-z0-9._-]*", raw_id.lower()):
+        return ""
+    try:
+        from motor_ai_sim.development import access as DA
+        DA.require_project(request, raw_id.lower())
+        return _project_help_block(lang)
+    except Exception as exc:  # authorization, lookup, and storage failures fail closed
+        logger.info("support: project help omitted (%s)", type(exc).__name__)
+        return ""
+
+
 def build_system_prompt(role: str, *, anon: bool, context: Optional[dict] = None,
-                        authorization: Optional[str] = None, spec: bool = False) -> str:
+                        authorization: Optional[str] = None, spec: bool = False,
+                        request: Any = None) -> str:
     """Everything the model is told for one call.
 
     * a visitor: the customer prompt + the visitor note + the
@@ -1114,6 +1158,7 @@ def build_system_prompt(role: str, *, anon: bool, context: Optional[dict] = None
         sp = _effective_prompt("anon")
         return (sp + VISITOR_NOTE + ("" if NO_PRICE_RULE in sp else "\n" + NO_PRICE_RULE) + ("\n\n" + block if block else "")
                 + "\n\n" + DATA_RULES + "\n\n" + CREATE_SPEC_PROTOCOL + "\n" + VISITOR_CREATE_NOTE
+                + _feedback_help_block((context or {}).get("lang"))
                 + _window_block((context or {}).get("ui_context"), (context or {}).get("lang")))
     sp = _effective_prompt(role)
     if NO_PRICE_RULE not in sp and str(role or "").lower() not in FULL_UI_ROLES:
@@ -1125,6 +1170,11 @@ def build_system_prompt(role: str, *, anon: bool, context: Optional[dict] = None
         sp += "\n\n" + block
     if not spec:                                 # spec mode adds the data rules and the spec section itself (spec_assistant.turn)
         sp += "\n\n" + DATA_RULES + "\n\n" + CREATE_SPEC_PROTOCOL
+        sp += _feedback_help_block((context or {}).get("lang"))
+        safe_context = support_context.sanitize_context(context or {}, role)
+        if safe_context.get("ui_context", {}).get("tab") == "orders" and request is not None:
+            from motor_ai_sim.production import help_agent as HA
+            sp += HA.menu_block_for(request, lang=str(safe_context.get("lang") or "en"))
     return sp + support_context.render_for_model(context or {}, role=role, window=not spec)
 
 
@@ -1338,6 +1388,7 @@ def _spec_chat(request: Request, body: dict, authorization: Optional[str], role:
     can_apply = DA.can_edit_spec(user, project)
     ctx = support_context.sanitize_context(body.get("context"), role)
     base = build_system_prompt(role, anon=False, context=ctx, authorization=authorization, spec=True)
+    base += _project_help_block(_ui_lang(body)) + _feedback_help_block(_ui_lang(body))
     ident = str(user.get("email") or "").lower()
     web = web_search_budget(ident)
     out = A.turn(project_id, project, user, body.get("messages"), _ui_lang(body), can_apply=can_apply,
@@ -1435,7 +1486,11 @@ def chat(request: Request, body: dict = Body(default={}),
     raw_ctx = body.get("context") if isinstance(body.get("context"), dict) else {}
     ctx = (support_context.sanitize_context({k: raw_ctx[k] for k in ("ui_context", "lang") if k in raw_ctx}, "anon") if anon
            else support_context.sanitize_context(raw_ctx, role))
-    sp = build_system_prompt(role, anon=anon, context=ctx, authorization=authorization)
+    sp = build_system_prompt(role, anon=anon, context=ctx, authorization=authorization, request=request)
+    # A separate locator for ordinary project-page help. Never treat it as the
+    # specification-mode project_id; independently authorize before loading
+    # even static project guidance.
+    sp += _normal_project_help(request, place, anon=anon, lang=lang)
     if not anon:                                             # inside a production: orders help + the asker's server-checked rights (names never forwarded)
         pp = place.get("production") if isinstance(place.get("production"), dict) else {}
         if isinstance(pp.get("die"), str) and isinstance(pp.get("config"), str):

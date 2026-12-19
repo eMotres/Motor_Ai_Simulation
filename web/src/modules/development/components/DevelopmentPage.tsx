@@ -133,6 +133,7 @@ export default function DevelopmentPage() {
   const [visibleTick, setVisibleTick] = useState(0);
   const [createOpen, setCreateOpen] = useState(false);
   const requestAssistantOpen = useAssistantPlace((s) => s.requestOpen);
+  const setAssistantProject = useAssistantPlace((s) => s.setProject);
   const [inviteOpen, setInviteOpen] = useState(false);
   const [linkOpen, setLinkOpen] = useState(false);
   const [renameTo, setRenameTo] = useState<string | null>(null);   // the rename dialog of staff: open while not null
@@ -796,6 +797,17 @@ export default function DevelopmentPage() {
   // the phone's / browser's Back closes the open project instead of leaving the app (lib/historyLevels); only while this tab is shown
   const tabShown = (useUIStore((s) => s.activeTab) as string) === 'development';
   useHistoryLevel(!!selected && tabShown, () => { void backToList(); });
+  // Keep the normal-help locator current on every project subtab. The backend
+  // validates membership before attaching any project guide text.
+  useEffect(() => {
+    const id = selected?.id;
+    if (!tabShown || !id || id.length > 120 || !/^[a-z0-9][a-z0-9._-]*$/i.test(id)) {
+      setAssistantProject(null);
+      return undefined;
+    }
+    setAssistantProject({ projectId: id });
+    return () => setAssistantProject(null);
+  }, [tabShown, selected?.id, setAssistantProject]);
   if (loading) return <Box sx={{ p: 3, display: 'flex', gap: 1, alignItems: 'center' }}><CircularProgress size={18} /><Typography>{tr('loading')}</Typography></Box>;
   if (!selected) return <Box sx={{ p: 2.5, overflowY: 'auto', height: '100%' }}>
     <HeaderRight tab="development">{staffLists && <DisplayStateFilter value={displayFilter} onChange={setDisplayFilter} counts={filterCounts(projects, projectState, projectWoke)} />}{!staffLists && projects.some((p) => p.status === 'closed') && <FormControlLabel sx={{ mr: 0.5 }} control={<Checkbox size="small" data-testid="projects-show-closed" checked={showClosed} onChange={(e) => setShowClosed(e.target.checked)} />} label={<Typography sx={{ fontSize: 12 }}>{tr('showClosed')}</Typography>} />}<HelpTip title={tr('titleTip')} /><ViewModeToggle mode={viewMode} onChange={setViewMode} /><Button size="small" startIcon={<AddIcon />} onClick={() => setCreateOpen(true)}>{tr('newProject')}</Button></HeaderRight>

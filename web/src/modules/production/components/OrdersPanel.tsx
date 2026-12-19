@@ -19,17 +19,19 @@ import NestingPreview from './NestingPreview';
 import OrderSendDialog from './OrderSendDialog';
 import OrderPlaceDialog from './OrderPlaceDialog';
 import OrderQuotations from './OrderQuotations';
-import OrderLineView from './OrderLineView';
+import { PartDetailPanel, ExtraDetailPanel } from './PartCard';
+import { useRememberedView } from '../../../lib/useRememberedView';
+import { canEditPrices, canViewCosts } from '../helpers';
 import OrderAddPicker, { type AddData } from './OrderAddPicker';
 import { initEdit, isDirty, missingParts, payload, removePart, saveProblem, summarise, totalOf, undoRemove, type EditState } from '../orderEdit';
 import { productionApi } from '../api';
 import { incomplete, totalText } from '../orderTotals';
-import type { ApplyToBom, NestingSettings, OrderDetail, OrderLine, OrderStatus, OrderSummary, ProdCtx, SupplierRec } from '../types';
+import type { ApplyToBom, NestingSettings, OrderDetail, OrderLine, OrderStatus, OrderSummary, ProdCtx, SupplierRec, Part, DocumentRec, Thread, ProcurementData, CostsData, CategoriesData, BomRow, CostRow } from '../types';
 
 const STATUS_COLOR: Record<OrderStatus, 'default' | 'info' | 'success' | 'error'> = { draft: 'default', ordered: 'info', paid: 'success', cancelled: 'error' };
 const CURRENCIES = ['CNY', 'EUR', 'USD'];
 
-const OrdersPanel: React.FC<{ ctx: ProdCtx; openId: string | null; onOpen: (id: string | null) => void; onShowInBom: (partIds: string[]) => void; onChanged: () => void; onDirty?: (dirty: boolean) => void }> = ({ ctx, openId, onOpen, onShowInBom, onChanged, onDirty }) => {
+const OrdersPanel: React.FC<{ ctx: ProdCtx; openId: string | null; onOpen: (id: string | null) => void; onShowInBom: (partIds: string[]) => void; onShowIn3D?: (partId: string) => void; onChanged: () => void; onDirty?: (dirty: boolean) => void }> = ({ ctx, openId, onOpen, onShowInBom, onShowIn3D, onChanged, onDirty }) => {
   const { t } = useTranslation('production');
   const [list, setList] = useState<OrderSummary[] | null>(null);
   const withTotals = (list ?? []).some((o) => o.totals !== undefined);    // the Total column only for who sees order prices (the server sends totals to nobody else)
@@ -37,15 +39,14 @@ const OrdersPanel: React.FC<{ ctx: ProdCtx; openId: string | null; onOpen: (id: 
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const lang: 'en' | 'zh' = ctx.uiLang === 'zh' ? 'zh' : 'en';
-  // one line of the open order on its own (owner 2026-12-15): its drawing and STEP; closed when another order opens
-  const [lineSel, setLineSel] = useState<string | null>(null);
-  useEffect(() => { setLineSel(null); }, [openId]);
   const fail = (e: unknown) => setErr(t('failed', { reason: e instanceof Error ? e.message : String(e) }));
   const loadList = useCallback(() => productionApi.orders(ctx.die, ctx.config).then(setList).catch(fail), [ctx.die, ctx.config]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { void loadList(); }, [loadList]);
   useEffect(() => {
     setDetail(null);
-    if (openId) void productionApi.order(ctx.die, ctx.config, openId).then(setDetail).catch(fail);
+    let active = true;
+    if (openId) void productionApi.order(ctx.die, ctx.config, openId).then((value) => { if (active) setDetail(value); }).catch((e) => { if (active) fail(e); });
+    return () => { active = false; };
   }, [openId, ctx.die, ctx.config]);                                      // eslint-disable-line react-hooks/exhaustive-deps
   const run = async (fn: () => Promise<OrderDetail | unknown>, back = false) => {
     setBusy(true); setErr(null);
@@ -96,16 +97,12 @@ const OrdersPanel: React.FC<{ ctx: ProdCtx; openId: string | null; onOpen: (id: 
       </Box>
     );
   }
-  if (lineSel && detail && detail.id === openId) {
-    return <OrderLineView ctx={ctx} orderId={detail.id} orderNumber={detail.number} partId={lineSel} lang={lang} onBack={() => setLineSel(null)} />;
-  }
-  return <OrderView ctx={ctx} order={detail} lang={lang} busy={busy} err={err} run={run} onBack={() => onOpen(null)} onShowInBom={onShowInBom} onDirty={onDirty} onOpenLine={setLineSel} />;
+  return <OrderView key={`${ctx.die}|${ctx.config}|${detail?.id === openId ? detail.id : 'loading'}`} ctx={ctx} order={detail?.id === openId ? detail : null} lang={lang} busy={busy} err={err} run={run} onBack={() => onOpen(null)} onShowInBom={onShowInBom} onShowIn3D={onShowIn3D} onDirty={onDirty} />;
 };
 
 const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' | 'zh'; busy: boolean; err: string | null;
-  run: (fn: () => Promise<unknown>, back?: boolean) => Promise<unknown>; onBack: () => void; onShowInBom: (ids: string[]) => void; onDirty?: (dirty: boolean) => void;
-  /** opens one line on its own (its drawing and STEP) */
-  onOpenLine?: (partId: string) => void }> = ({ ctx, order, lang, busy, err, run, onBack, onShowInBom, onDirty, onOpenLine }) => {
+  run: (fn: () => Promise<unknown>, back?: boolean) => Promise<unknown>; onBack: () => void; onShowInBom: (ids: string[]) => void; onShowIn3D?: (partId: string) => void; onDirty?: (dirty: boolean) => void;
+}> = ({ ctx, order, lang, busy, err, run, onBack, onShowInBom, onShowIn3D, onDirty }) => {
   const { t } = useTranslation('production');
   const [suppliers, setSuppliers] = useState<SupplierRec[]>([]);
   const [edit, setEdit] = useState<EditState>({ motors: '', supplier: 'none', spares: {}, totals: {}, added: [], removed: [] });   // the working copy of the draft's positions (orderEdit.ts)
@@ -114,8 +111,31 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
   const [addErr, setAddErr] = useState('');
   const [lastRefusal, setLastRefusal] = useState(false);
   const [savedNote, setSavedNote] = useState(false);
-  const [notes, setNotes] = useState('');
-  const [supplierNote, setSupplierNote] = useState('');
+  const selectionScope = `production.order.part.${ctx.email}|${ctx.die}|${ctx.config}|${order?.id ?? 'none'}`;
+  const [selectedId, setSelectedId] = useRememberedView<string | null>(selectionScope, null, (raw) => raw === null || typeof raw === 'string' ? raw : null);
+  const [cardData, setCardData] = useState<{ key: string; parts: Part[]; rows: BomRow[]; documents: DocumentRec[]; threads: Thread[]; procurement: ProcurementData | null; costs: CostsData | null; categories: CategoriesData | null } | null>(null);
+  const [costDraft, setCostDraft] = useState<CostRow | null>(null);
+  const [cardCostBusy, setCardCostBusy] = useState(false);
+  const [cardError, setCardError] = useState<string | null>(null);
+  const cardRequest = useRef(0);
+  const cardKey = `${ctx.email}|${ctx.die}|${ctx.config}|${order?.id ?? 'none'}|${order?.list ?? 'motor'}|${ctx.role}|${ctx.canEdit}|${ctx.costView ?? ''}|${ctx.canOrder}`;
+  const cardList = order?.list === 'tooling' ? 'tooling' as const : undefined;
+  const loadCard = useCallback(async () => {
+    const [parts, rows, documents, threads, procurement, costs, categories] = await Promise.all([
+      productionApi.parts(ctx.die, ctx.config), productionApi.bom(ctx.die, ctx.config, cardList),
+      productionApi.documents(ctx.die, ctx.config).catch(() => [] as DocumentRec[]), productionApi.threads(ctx.die, ctx.config).catch(() => [] as Thread[]),
+      productionApi.procurement(ctx.die, ctx.config, cardList).catch(() => null),
+      (ctx.costView ? ctx.costView !== 'none' : canViewCosts(ctx.role, false, ctx.canOrder)) ? productionApi.costs(ctx.die, ctx.config, cardList).catch(() => null) : Promise.resolve(null),
+      ctx.canOrder ? productionApi.categories(ctx.die, ctx.config).catch(() => null) : Promise.resolve(null),
+    ]);
+    return { key: cardKey, parts, rows, documents, threads, procurement, costs, categories };
+  }, [ctx.die, ctx.config, ctx.costView, ctx.canOrder, cardKey, cardList]);
+  useEffect(() => {
+    if (!order || !selectedId) return undefined;
+    const request = ++cardRequest.current;
+    void loadCard().then((data) => { if (cardRequest.current === request) { setCardData(data); setCardError(null); } }).catch((e) => { if (cardRequest.current === request) { setCardData(null); setCardError(t('failed', { reason: e instanceof Error ? e.message : String(e) })); } });
+    return () => { cardRequest.current++; };
+  }, [order?.id, selectedId, loadCard]);
   const [recv, setRecv] = useState<Record<string, string>>({});
   const [dialog, setDialog] = useState<null | 'paid' | 'cancel' | 'revert'>(null);
   const [day, setDay] = useState(() => todayLocal());          // "when it happened" dates open on today's local day (editable)
@@ -133,7 +153,7 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
   const [attachKind, setAttachKind] = useState<'invoice' | 'payment_proof' | 'other'>('invoice');
   useEffect(() => {
     if (!order) return;
-    setEdit(initEdit(order)); setNotes(order.notes ?? ''); setSupplierNote(order.supplier_note ?? ''); setNest(order.nesting_settings ?? null); setLastRefusal(false);
+    setEdit(initEdit(order)); setNest(order.nesting_settings ?? null); setLastRefusal(false);
     setPrices(Object.fromEntries(order.lines.map((l) => [l.part_id, { unit_price: l.price ? String(l.price.unit_price) : '', currency: l.price?.currency ?? 'CNY' }])));
   }, [order]);
   useEffect(() => { void productionApi.suppliers(ctx.die, ctx.config).then(setSuppliers).catch(() => undefined); }, [ctx.die, ctx.config]);
@@ -145,7 +165,8 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
     return () => window.clearTimeout(h);
   }, [pending, order]);                                                  // eslint-disable-line react-hooks/exhaustive-deps
   const hasPrices = useMemo(() => !!order && order.totals !== undefined, [order]);
-  const dirty = !!order && order.status === 'draft' && isDirty(order, edit);
+  const lineDirty = !!order && order.status === 'draft' && isDirty(order, edit);
+  const dirty = !!costDraft || lineDirty;
   useEffect(() => { onDirty?.(dirty); return () => onDirty?.(false); }, [dirty]);                  // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {                                                                         // leaving the page with unsaved changes asks first
     if (!dirty) return undefined;
@@ -153,6 +174,10 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
     window.addEventListener('beforeunload', h);
     return () => window.removeEventListener('beforeunload', h);
   }, [dirty]);
+  useEffect(() => {
+    if (order && selectedId && cardData?.key === cardKey && (!order.lines.some((line) => line.part_id === selectedId && !edit.removed.includes(line.part_id)) ||
+      (!cardData.parts.some((part) => part.id === selectedId) && !cardData.costs?.extras.some((extra) => extra.id === selectedId)))) setSelectedId(null);
+  }, [order, selectedId, cardData, cardKey, edit.removed, setSelectedId]);
   if (!order) return <Typography sx={{ fontSize: 13, color: 'var(--text-3)' }}>{err ?? t('loading')}</Typography>;
   const draft = order.status === 'draft';
   const open = order.status === 'ordered' || order.status === 'paid';
@@ -165,6 +190,12 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
   const sum = summarise(order, edit);
   const saveChanges = () => run(async () => { await productionApi.editOrder(ctx.die, ctx.config, id, payload(order, edit)); setSavedNote(true); });
   const leave = () => { if (dirty && !window.confirm(t('orders.unsavedLeave'))) return; onBack(); };
+  const navigate = (action: () => void) => { if (cardCostBusy || (dirty && !window.confirm(t('orders.unsavedLeave')))) return; action(); };
+  const selectLine = (partId: string | null) => {
+    if (cardCostBusy) return;
+    if (costDraft && !window.confirm(t('orders.unsavedLeave'))) return;
+    setCostDraft(null); setSelectedId(partId);
+  };
   const openPicker = () => {
     setPicker(true);
     if (addData) return;
@@ -184,6 +215,29 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
   const pricesChanged = order.lines.some((l) => { const p = prices[l.part_id]; return !!p && Number(p.unit_price) > 0 && (p.unit_price !== priceNow(l).unit_price || p.currency !== priceNow(l).currency); });
   const hasStoredPrice = order.lines.some((l) => !!l.price);
   const btn = { textTransform: 'none' as const };
+  const readyCard = cardData?.key === cardKey ? cardData : null;
+  const selectedLine = order.lines.find((line) => line.part_id === selectedId);
+  const selectedPart = selectedLine && readyCard?.parts.find((part) => part.id === selectedLine.part_id);
+  const selectedExtra = !selectedPart && selectedLine && readyCard?.costs?.extras.find((extra) => extra.id === selectedLine.part_id);
+  const cardCtx = { ...ctx, list: cardList };
+  const refreshCard = () => {
+    const request = ++cardRequest.current;
+    void loadCard().then((data) => { if (cardRequest.current === request) { setCardData(data); setCardError(null); } }).catch((e) => { if (cardRequest.current === request) setCardError(t('failed', { reason: e instanceof Error ? e.message : String(e) })); });
+    ctx.reload();
+  };
+  const saveCardCost = async () => {
+    if (!costDraft || cardCostBusy || !canEditPrices(ctx.role, ctx.canEdit, ctx.canOrder)) return;
+    setCardCostBusy(true);
+    try {
+      const latest = await productionApi.costs(ctx.die, ctx.config, cardList);
+      const rows = latest.rows.some((row) => row.part_id === costDraft.part_id)
+        ? latest.rows.map((row) => row.part_id === costDraft.part_id ? { ...row, unit_price: costDraft.unit_price, currency: costDraft.currency, note: costDraft.note } : row)
+        : [...latest.rows, costDraft];
+      await productionApi.saveCosts(ctx.die, ctx.config, { rows, extras: latest.extras, margin_pct: latest.margin_pct ?? 0 }, cardList);
+      setCostDraft(null); setCardError(null); refreshCard();
+    } catch (e) { setCardError(t('failed', { reason: e instanceof Error ? e.message : String(e) })); }
+    finally { setCardCostBusy(false); }
+  };
   return (
     <Box data-testid="order-detail" sx={{ display: 'flex', flexDirection: 'column', gap: 1.25 }}>
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
@@ -201,7 +255,7 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
         <Typography sx={{ fontSize: 13 }}>{order.supplier.name || t('orders.supplierNone')}</Typography>
         {order.po && <Typography sx={{ fontSize: 12, color: 'var(--text-3)' }}>PO {order.po.number}</Typography>}
         <Box sx={{ flex: 1 }} />
-        <Button size="small" variant="outlined" sx={btn} data-testid="order-open-bom" onClick={() => onShowInBom(order.lines.map((l) => l.part_id))}>{t('orders.openInBom')}</Button>
+        <Button size="small" variant="outlined" sx={btn} data-testid="order-open-bom" onClick={() => navigate(() => onShowInBom(order.lines.map((l) => l.part_id)))}>{t('orders.openInBom')}</Button>
         <Button size="small" variant="outlined" sx={btn} onClick={() => void run(() => productionApi.downloadOrderXlsx(ctx.die, ctx.config, id))}>{t('order.excel')}</Button>
         <Button size="small" variant="outlined" sx={btn} onClick={() => void run(() => productionApi.downloadOrderZip(ctx.die, ctx.config, id))}>{t('orders.zip')}</Button>
         {writer && order.status !== 'cancelled' && (
@@ -219,7 +273,7 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
             {suppliers.map((s) => <MenuItem key={s.id} value={s.id}>{s.name}</MenuItem>)}
           </TextField>
           <Button size="small" variant="outlined" disabled={busy || addable === 0} sx={btn} data-testid="order-add-position" onClick={openPicker}>{t('orders.add.button')}</Button>
-          <Button size="small" variant="contained" color="secondary" disabled={busy || !dirty || problem !== null} sx={btn} data-testid="order-save-lines" onClick={() => void saveChanges()}>{t('orders.saveChanges')}</Button>
+          <Button size="small" variant="contained" color="secondary" disabled={busy || !lineDirty || problem !== null} sx={btn} data-testid="order-save-lines" onClick={() => void saveChanges()}>{t('orders.saveChanges')}</Button>
           <Tooltip title={dirty ? t('orders.saveFirst') : order.supplier.id ? '' : t('orders.needSupplier')}><span>
             <Button size="small" variant="contained" disabled={busy || !order.supplier.id || dirty} sx={btn} data-testid="order-mark-ordered" onClick={() => setPlaceOpen(true)}>{t('orders.markOrdered')}</Button>
           </span></Tooltip>
@@ -249,17 +303,24 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
           </TableRow></TableHead>
           <TableBody>
             {order.lines.map((l) => { const gone = edit.removed.includes(l.part_id); return (
-              <TableRow key={l.part_id} data-testid="order-line" data-removed={gone ? 'true' : undefined} sx={gone ? { opacity: 0.55, '& td:not(:last-child)': { textDecoration: 'line-through' } } : undefined}>
+              <TableRow key={l.part_id} data-testid="order-line" data-removed={gone ? 'true' : undefined}
+                tabIndex={gone ? undefined : 0} aria-selected={selectedId === l.part_id}
+                onKeyDown={(event) => {
+                  if (gone || (event.key !== 'Enter' && event.key !== ' ') || (event.target as HTMLElement).closest('button,input,textarea,select,[role="button"],[role="combobox"]')) return;
+                  event.preventDefault(); selectLine(selectedId === l.part_id ? null : l.part_id);
+                }}
+                selected={selectedId === l.part_id} onClick={(event) => {
+                  if (gone || (event.target as HTMLElement).closest('button,input,textarea,select,[role="button"],[role="combobox"]')) return;
+                  selectLine(selectedId === l.part_id ? null : l.part_id);
+                }}
+                sx={{ cursor: gone ? undefined : 'pointer', ...(gone ? { opacity: 0.55, '& td:not(:last-child)': { textDecoration: 'line-through' } } : {}) }}>
                 <TableCell>{l.position}</TableCell>
-                <TableCell>{onOpenLine && !draftEdit && !gone
-                  ? <Tooltip title={t('orders.openLineTip')}><Button size="small" data-testid="order-line-open" onClick={() => onOpenLine(l.part_id)}
-                      sx={{ textTransform: 'none', p: 0, minWidth: 0, fontSize: 12.5, justifyContent: 'flex-start', textAlign: 'left' }}>{nameOf(l)}</Button></Tooltip>
-                  : nameOf(l)}</TableCell>
+                <TableCell>{nameOf(l)}</TableCell>
                 <TableCell>{l.qty_per_motor}</TableCell>
                 <TableCell>{draftEdit ? motors : l.motors}</TableCell>
-                <TableCell>{draftEdit ? <TextField size="small" value={edit.spares[l.part_id] ?? ''} disabled={gone} onChange={(e) => setEdit({ ...edit, spares: { ...edit.spares, [l.part_id]: e.target.value } })} sx={{ width: 70 }} inputProps={{ 'aria-label': t('orders.spares') }} /> : l.spares}</TableCell>
+                <TableCell>{draftEdit ? <TextField size="small" value={edit.spares[l.part_id] ?? ''} disabled={gone} onClick={(e) => e.stopPropagation()} onChange={(e) => setEdit({ ...edit, spares: { ...edit.spares, [l.part_id]: e.target.value } })} sx={{ width: 70 }} inputProps={{ 'aria-label': t('orders.spares') }} /> : l.spares}</TableCell>
                 <TableCell>
-                  {draftEdit ? <TextField size="small" value={edit.totals[l.part_id] ?? ''} disabled={gone} onChange={(e) => setEdit({ ...edit, totals: { ...edit.totals, [l.part_id]: e.target.value } })} sx={{ width: 80 }} inputProps={{ 'aria-label': t('orders.total') }} /> : l.qty}
+                  {draftEdit ? <TextField size="small" value={edit.totals[l.part_id] ?? ''} disabled={gone} onClick={(e) => e.stopPropagation()} onChange={(e) => setEdit({ ...edit, totals: { ...edit.totals, [l.part_id]: e.target.value } })} sx={{ width: 80 }} inputProps={{ 'aria-label': t('orders.total') }} /> : l.qty}
                   {l.qty_edited && <Chip size="small" color="warning" label={t('orders.edited', { computed: l.qty_computed })} title={t('orders.editedTip')} sx={{ ml: 0.5, height: 18, fontSize: 10 }} data-testid="order-edited" />}
                 </TableCell>
                 {open && <TableCell>
@@ -329,6 +390,20 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
           </TableBody>
         </Table>
       </Paper>
+      {cardError && selectedId && <Alert severity="error">{cardError}</Alert>}
+      {selectedPart && readyCard && <Box data-testid="order-part-card" aria-busy={cardCostBusy} sx={{ mt: 1.5, pointerEvents: cardCostBusy ? 'none' : undefined }}>
+        <PartDetailPanel key={selectedPart.id} part={selectedPart} ctx={cardCtx} orderQuantity={cardList ? 1 : order.motors} allParts={readyCard.parts}
+          costRow={costDraft?.part_id === selectedPart.id ? costDraft : readyCard.costs?.rows.find((row) => row.part_id === selectedPart.id)}
+          procurementLine={readyCard.procurement?.rows.find((row) => row.part_id === selectedPart.id)}
+          categories={readyCard.categories} onCategoryChanged={refreshCard}
+          documents={readyCard.documents} threads={readyCard.threads}
+          onCostChange={canEditPrices(ctx.role, ctx.canEdit, ctx.canOrder) ? (partId, unitPrice, currency, note) => { if (!cardCostBusy) setCostDraft({ part_id: partId, unit_price: unitPrice, currency, note }); } : undefined}
+          onProcurementSaved={refreshCard} onChanged={refreshCard} onClose={() => selectLine(null)} onShowIn3D={cardList || !onShowIn3D ? undefined : (partId) => navigate(() => onShowIn3D(partId))} />
+        {costDraft?.part_id === selectedPart.id && <Button size="small" variant="contained" disabled={cardCostBusy} onClick={() => void saveCardCost()}>{t('save')}</Button>}
+      </Box>}
+      {selectedExtra && <Box data-testid="order-extra-card" sx={{ mt: 1.5 }}>
+        <ExtraDetailPanel extra={selectedExtra} currency={selectedExtra.currency} onClose={() => selectLine(null)} />
+      </Box>}
       {draftEdit && <OrderAddPicker open={picker} onClose={() => setPicker(false)} data={addData} error={addErr} order={order} edit={edit} setEdit={setEdit} lang={lang} />}
       {hasPrices && order.status !== 'cancelled' && (
         <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap' }} data-testid="order-prices">
@@ -386,14 +461,6 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
           )}
         </Paper>
       )}
-      <Box sx={{ display: 'flex', gap: 1, alignItems: 'flex-start', flexWrap: 'wrap' }}>
-        <TextField size="small" multiline minRows={2} label={t('orders.supplierNote')} value={supplierNote} onChange={(e) => setSupplierNote(e.target.value)} sx={{ flex: 1, minWidth: 260 }} disabled={order.status === 'cancelled'} inputProps={{ 'data-testid': 'order-supplier-note' }} />
-        <Button size="small" variant="outlined" sx={btn} disabled={busy || supplierNote === (order.supplier_note ?? '') || order.status === 'cancelled'} onClick={() => void run(() => productionApi.editOrder(ctx.die, ctx.config, id, { supplier_note: supplierNote }))}>{t('save')}</Button>
-      </Box>
-      <Box sx={{ display: 'flex', gap: 1, alignItems: 'flex-start', flexWrap: 'wrap' }}>
-        <TextField size="small" multiline minRows={2} label={t('orders.notes')} value={notes} onChange={(e) => setNotes(e.target.value)} sx={{ flex: 1, minWidth: 260 }} disabled={order.status === 'cancelled'} inputProps={{ 'data-testid': 'order-internal-note' }} />
-        <Button size="small" variant="outlined" sx={btn} disabled={busy || notes === (order.notes ?? '') || order.status === 'cancelled'} onClick={() => void run(() => productionApi.editOrder(ctx.die, ctx.config, id, { notes }))}>{t('save')}</Button>
-      </Box>
       {hasPrices && order.status !== 'cancelled' && (
         <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
           <Typography sx={{ fontSize: 12.5, fontWeight: 700 }}>{t('orders.attachments')}</Typography>

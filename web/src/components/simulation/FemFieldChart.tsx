@@ -27,7 +27,12 @@ const API = import.meta.env.VITE_API_URL ?? 'http://localhost:8001';
 import type { FemPayload } from './fem-types';
 import { tileFullRing } from './fem-types';
 import { useMotorStore } from '../../stores/motorStore';
-import { geoSigsDiffer, geoSignature } from '../common/geoSig';
+import { geoSigsDiffer, geoSignature, liveGeoSig } from '../common/geoSig';
+import StoredPointMap from '../common/StoredPointMap';
+import { IDLE_STORED, loadStoredPoint, storedPointLine, storedPointWhere } from '../../lib/storedPointResult';
+import type { StoredPoint } from '../../lib/storedPointResult';
+import { loadedPointKey, watchLoadedPoint } from '../../lib/loadedPoint';
+import { fetchLastThermalLight } from '../thermal/api';
 import { matOverrideReady } from '../../lib/apiAuth';
 import { EDDY_DEFAULT_STEPS } from '../../lib/eddySteps';
 import { nsT } from '../../i18n/nsT';
@@ -275,6 +280,28 @@ const FemFieldChart: React.FC<Props> = ({ gamma_deg = 0, rotor_angle_deg = 0,
     catch { return false; }
   })();
   useEffect(() => { if (!demagOn && mode === 'Demag') setMode('Az'); }, [demagOn, mode]);
+
+  // The loaded catalogue point's OWN stored map (duty_fields em: |B|, loss, demag), drawn read-only while this view holds
+  // no field of its own - the Thermal / Mechanical tabs' rule (lib/storedPointResult: the point's identity, then its build
+  // stamp / the geometry fingerprint).  The key carries the die's stored name, so two dies that read alike never mix.
+  const [pointKey, setPointKey] = useState<string | null>(() => loadedPointKey());
+  const [stored, setStored] = useState<StoredPoint>(IDLE_STORED);
+  useEffect(() => (payloadOverride ? undefined : watchLoadedPoint((now) => setPointKey(now))), [payloadOverride]);
+  useEffect(() => {
+    if (payloadOverride || !pointKey) { setStored(IDLE_STORED); return undefined; }
+    let current = true;
+    setStored((cur) => (cur.key === pointKey && cur.status === 'ready' ? cur : { key: pointKey, status: 'loading' }));
+    loadStoredPoint(pointKey, 'em', {
+      liveFingerprint: async () => {
+        const last = await fetchLastThermalLight();
+        return last?.live_geometry_fingerprint
+          ? [last.live_geometry_fingerprint, ...(last.live_geometry_fingerprint_aliases ?? [])] : null;
+      },
+      liveGeoSig,
+    }).then((next) => { if (current && loadedPointKey() === pointKey) setStored(next); })
+      .catch(() => { if (current) setStored(IDLE_STORED); });
+    return () => { current = false; };
+  }, [pointKey, geoSig, payloadOverride]);
 
   // THE field view — geometry AND colour scale for whichever mode is showing,
   // built once and handed to the shared viewer, which bands the fill and labels
@@ -688,11 +715,36 @@ const FemFieldChart: React.FC<Props> = ({ gamma_deg = 0, rotor_angle_deg = 0,
        + `${emOut.scale ? ` — ${emOut.scale.note} · ${emOut.scale.bands} bands` : ''}`)
     : '';
 
+  // Explicitly (true): this is THE click that is allowed to run the 10-frame transient behind the J⟳ view.  Loss:
+  // re-check the run's snapshot AND refresh the single-frame map it falls back to.  Wrapped: a bare `fetchFem` would
+  // receive the click event as `probeOnly` and never solve.
+  const resolve = isEddy ? (() => fetchEddy(true))
+    : isLoss ? (() => { setLossSnap(null); setLossProbed(false); fetchFem(); })
+    : (() => fetchFem());
+  // no field of its own, nothing running: the point's stored map stands in until Re-solve
+  const showStored = !payload && !busy && !azProbing && !payloadOverride
+    && stored.status !== 'idle' && stored.status !== 'none' && stored.status !== 'loading';
+
   return (
     <Paper sx={{ bgcolor: 'var(--panel-2)', border: '1px solid var(--line-soft)', p: 2,
       display: 'flex', flexDirection: 'column', gap: 1 }}>
 
-      <FieldViewer
+      {showStored ? (
+        <StoredPointMap stored={stored} what="electromagnetic">
+          <Typography sx={{ fontSize: 11, color: 'var(--text-3)' }}>
+            field not solved for this machine — press <b>Re-solve</b>
+          </Typography>
+        </StoredPointMap>
+      ) : null}
+      {showStored && !hideRefresh ? (
+        <Box>
+          <Button size="small" startIcon={<RefreshIcon fontSize="small"/>} onClick={resolve}
+            sx={{ color: '#93c5fd', fontSize: 11, textTransform: 'none' }}>
+            Re-solve
+          </Button>
+        </Box>
+      ) : null}
+      {!showStored && <FieldViewer
         outputs={outputs}
         selected={mode}
         onSelect={(id) => setMode(id as FieldMode)}
@@ -729,7 +781,8 @@ const FemFieldChart: React.FC<Props> = ({ gamma_deg = 0, rotor_angle_deg = 0,
             + 'instead of starting a FEM solve behind your back — press '
             + 'Re-solve when you want this one computed. (The J⟳ / Loss / '
             + 'Demag views still look for the last simulation run\'s own '
-            + 'field for free; this line means that lookup found nothing.)'}>
+            + 'field for free; this line means that lookup found nothing.) '
+            + `Stored map of the loaded point: ${storedPointLine(stored, 'electromagnetic') ?? 'none'} (${storedPointWhere(stored)}).`}>
             <Typography sx={{ fontSize: 11, color: 'var(--text-3)',
               cursor: 'help', textAlign: 'center' }}>
               field not solved for this machine — press <b>Re-solve</b> ⓘ
@@ -772,22 +825,13 @@ const FemFieldChart: React.FC<Props> = ({ gamma_deg = 0, rotor_angle_deg = 0,
         }
         actions={!hideRefresh ? (
           <Button size="small" startIcon={<RefreshIcon fontSize="small"/>}
-            onClick={
-                     // Explicitly (true): this is THE click that is allowed
-                     // to run the 10-frame transient behind the J⟳ view.
-                     isEddy ? (() => fetchEddy(true))
-                     // Loss: re-check the run's snapshot AND refresh the
-                     // single-frame map it falls back to.
-                     : isLoss ? (() => { setLossSnap(null); setLossProbed(false); fetchFem(); })
-                     // Wrapped: a bare `fetchFem` would receive the click
-                     // event as `probeOnly` and never solve.
-                     : (() => fetchFem())}
+            onClick={resolve}
             disabled={busy}
             sx={{ color: '#93c5fd', fontSize: 11, textTransform: 'none' }}>
             Re-solve
           </Button>
         ) : undefined}
-      />
+      />}
 
 
       {/* Solver diagnostics strip — only the mesh/field numerics that are

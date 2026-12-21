@@ -1695,7 +1695,7 @@ _NON_NEGATIVE_MM = (
     "insulation_thickness", "wire_spacing_x", "wire_spacing_y",
     # absent = the liner thickness (winding.wire_bore_margin_mm); 0 is a legal bore-side margin
     "wire_bore_margin",
-    "magnet_pocket_clearance",
+    "magnet_pocket_clearance", "rotor_rib_root_fillet_r",
     # the block magnet (0 / absent = off, sharp, default radius)
     "magnet_width", "magnet_chamfer", "pocket_corner_r",
     "magnet_up_gap", "stator_fillet_r", "stator_fillet_r1", "rotor_fill_r",
@@ -1903,6 +1903,13 @@ def validate_parameter_values(geo: Dict[str, Any]) -> List[Dict[str, Any]]:
             _err("magnet_flat", geo.get("magnet_flat"),
                  "magnet_flat = 1 needs rotor_hole < 1: the straight-sided pocket of rotor_hole >= 1 is built on the "
                  "arc-topped magnet. Set rotor_hole below 1 or magnet_flat to 0.")
+    # ── the rib-root fillet does not consume the magnet pocket clearance ──────────
+    _rrf = _num(geo.get("rotor_rib_root_fillet_r"))
+    _clr = _num(geo.get("magnet_pocket_clearance"))
+    if _rrf is not None and _rrf > 1e-4 and _clr is not None and _clr > 0.0:
+        _err("rotor_rib_root_fillet_r", geo.get("rotor_rib_root_fillet_r"),
+             "rotor_rib_root_fillet_r needs magnet_pocket_clearance = 0: the fillet fills the pocket corner and would eat the clearance ring. "
+             "Set magnet_pocket_clearance to 0 or the fillet radius to 0.")
     # ── the rectangular block magnet: buildable, held, pockets apart ─────────
     for _fld, _msg, _extra in rect_magnet_errors(geo):
         _err(_fld, geo.get(_fld), _msg, **_extra)

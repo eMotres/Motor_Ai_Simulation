@@ -1478,7 +1478,8 @@ def _config_physics_fingerprint(*, with_request_materials: bool) -> str:
         from motor_ai_sim.config import get_config as _gc
         from motor_ai_sim.material_context import get_request_materials as _grm
         _cfg = _gc() or {}
-        _d = {"g": _cfg.get("geometry"), "w": _cfg.get("winding"),
+        from motor_ai_sim.geo_fingerprint import normalise_off_keys as _noff       # "off" of an opt-in key is spelled one way in every hash
+        _d = {"g": _noff(_cfg.get("geometry")), "w": _cfg.get("winding"),
               "m": _em_materials(_cfg.get("materials")), "mag": _cfg.get("magnet"),
               # Per-part accounting state: `excluded` changes the FIELD (the
               # part is solved as air), so two states of the same machine must
@@ -1498,7 +1499,7 @@ def _config_physics_fingerprint(*, with_request_materials: bool) -> str:
         try:
             from motor_ai_sim.services.geometry_service import (
                 get_current_geometry as _gcg)
-            _d["glive"] = _gcg().to_dict()
+            _d["glive"] = _noff(_gcg().to_dict())
         except Exception:
             _d["glive"] = None
         if with_request_materials:
@@ -1596,10 +1597,10 @@ def _geometry_fingerprint_impl(geo_override: Optional[dict] = None, canonical: b
     try:
         import hashlib as _hl, json as _jl
         _GF = _geo_fp_module()
-        _canon = _GF.canonical_geometry if canonical else (lambda g: g)
+        _canon = _GF.canonical_geometry if canonical else _GF.normalise_off_keys      # legacy print: every key kept, but "off" spelled one way
         _g, _glive = snapshot if snapshot is not None else _geometry_snapshot()
         _d = {"g": _canon(_g)}
-        _d["glive"] = None if _glive is None else _canon(dict(_glive) if canonical else _glive)
+        _d["glive"] = None if _glive is None else _canon(dict(_glive))
         if geo_override:
             # Resolve the override into the machine it PRODUCES instead of
             # hashing the raw dict: a kernel run sends the on-screen machine

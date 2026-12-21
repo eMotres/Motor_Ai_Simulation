@@ -51,7 +51,7 @@ GEOMETRY_DENYLIST = frozenset({
     "magnet_lamination", "stator_fillet_r", "stator_fillet_r1", "rotor_fill_r",
     "stator_outer_notches", "magnet_flat", "magnet_pocket_clearance",
     "magnet_width", "magnet_chamfer", "pocket_corner_r", "pocket_follows_chamfer",
-    "magnet_heel", "magnet_chamfer_bottom",
+    "magnet_heel", "magnet_chamfer_bottom", "rotor_rib_root_fillet_r",
     "stator_inner_radius", "rotor_outer_radius", "rotor_inner_radius",
     "slot_width", "shaft_diameter", "slot_pitch", "pole_pitch", "angle_slot",
     "angle_pole", "daxis_deg", "bh_curve", "core_loss_curves", "payload",

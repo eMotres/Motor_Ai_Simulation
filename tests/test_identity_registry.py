@@ -51,6 +51,8 @@ def _builder_readers():
         # the heel (2026-12-15): cadquery_geometry._magnet_heel reads both through the registry, gated on magnet_width
         "magnet_heel": mg._read_magnet_heel,
         "magnet_chamfer_bottom": mg._read_magnet_chamfer_bottom,
+        # the rib-root fillet (2026-12-09): the 2-D builders read cadquery_geometry._rib_root_fillet_r
+        "rotor_rib_root_fillet_r": cq._rib_root_fillet_r,
     }
 
 
@@ -67,7 +69,8 @@ def test_registry_reader_equals_builder_reader(key):
 def test_registry_shape():
     names = registry_keys()
     assert len(names) == len(set(names))
-    rect = {"magnet_width", "magnet_chamfer", "pocket_corner_r", "pocket_follows_chamfer", "magnet_heel", "magnet_chamfer_bottom"}
+    rect = {"magnet_width", "magnet_chamfer", "pocket_corner_r", "pocket_follows_chamfer", "magnet_heel", "magnet_chamfer_bottom",
+            "rotor_rib_root_fillet_r"}   # the rib-root fillet (2026-12-09): also a new die key, off = absent
     assert set(names) == {"wire_bore_margin", "magnet_flat", "magnet_pocket_clearance", "sleeve_thickness", "wire_omit",
                           "k_end_by_turns", STATOR_OUTER_NOTCHES} | rect
     assert set(registry_keys("die")) == {"wire_bore_margin", "magnet_flat", "magnet_pocket_clearance", "sleeve_thickness"} | rect

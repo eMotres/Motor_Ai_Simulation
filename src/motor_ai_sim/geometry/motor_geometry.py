@@ -386,6 +386,43 @@ def _read_k_end_by_turns(g: Optional[Dict[str, Any]]) -> bool:
         return False
 
 
+#: ``rotor_rib_root_fillet_r`` [mm] (2026-12-09), the opt-in rounding of the rotor's rib roots (the corners at the inner end of
+#: the magnet pockets, where the rib between two pockets meets the hub).  A die (sheet) key.  ONE definition of "off": absent,
+#: None, "", 0, "0", a word, a bool, a negative or non-finite number, anything up to ``RIB_ROOT_FILLET_OFF_MM`` and anything
+#: unreadable read 0.0 (= the sharp corners of every stored machine).  A numeric string is its number.  Its registry entry has
+#: ``canonicalise_off``: off is stored, hashed and compared as the key ABSENT, so every stored machine keeps its identities.
+RIB_ROOT_FILLET = "rotor_rib_root_fillet_r"
+RIB_ROOT_FILLET_OFF_MM = 1e-4
+
+
+def _read_rib_root_fillet_r(g: Optional[Dict[str, Any]]) -> float:
+    # = what cadquery_geometry._rib_root_fillet_r hands the two 2-D builders
+    raw = g.get(RIB_ROOT_FILLET) if g else None
+    if raw is None or isinstance(raw, bool):
+        return 0.0
+    try:
+        f = float(raw.strip() if isinstance(raw, str) else raw)
+    except (TypeError, ValueError):
+        return 0.0
+    return f if (math.isfinite(f) and f > RIB_ROOT_FILLET_OFF_MM) else 0.0
+
+
+def rib_root_fillet_r(g: Optional[Dict[str, Any]]) -> float:
+    """The radius [mm] of a geometry dict: 0.0 when off (see ``RIB_ROOT_FILLET``)."""
+    return _read_rib_root_fillet_r(g)
+
+
+def canonical_rib_root_fillet(g: Dict[str, Any]) -> Dict[str, Any]:
+    """The key in its canonical form IN PLACE (absent when off, the float when on); returns ``g``."""
+    if RIB_ROOT_FILLET in g:
+        r = _read_rib_root_fillet_r(g)
+        if r > 0.0:
+            g[RIB_ROOT_FILLET] = r
+        else:
+            g.pop(RIB_ROOT_FILLET, None)
+    return g
+
+
 #: THE registry.  Order is not significant for a merge; ``registry_keys('die')`` is the order of ``routes.family.OPTIONAL_DIE_KEYS``
 #: (difference lines are listed in it), so the four die keys stay in this order.
 OPTIONAL_KEYS = (
@@ -413,6 +450,8 @@ OPTIONAL_KEYS = (
     OptionalKey("magnet_heel", "die", 0.0, _read_magnet_heel,
                 reset_on_whole_load=True, reset_on_whole_preset=True, reset_on_whole_builder=True, canonicalise_off=True),
     OptionalKey("magnet_chamfer_bottom", "die", None, _read_magnet_chamfer_bottom,
+                reset_on_whole_load=True, reset_on_whole_preset=True, reset_on_whole_builder=True, canonicalise_off=True),    # the rib-root fillet (2026-12-09): a NEW key, off = absent; a whole machine silent on it has no fillet
+    OptionalKey(RIB_ROOT_FILLET, "die", 0.0, _read_rib_root_fillet_r,
                 reset_on_whole_load=True, reset_on_whole_preset=True, reset_on_whole_builder=True, canonicalise_off=True),
 )
 
@@ -817,6 +856,7 @@ class MotorGeometryParams:
         # (absent = on), so the live object's dict — and every hash over it —
         # is what it was before the flag existed.
         geometry_config = canonical_outer_notches(dict(geometry_config))
+        geometry_config = canonical_rib_root_fillet(geometry_config)
         # Store all geometry parameters as attributes (dynamic!)
         for key, value in geometry_config.items():
             # Only convert numeric values to float; keep strings as-is

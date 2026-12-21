@@ -8110,20 +8110,30 @@ def _magnet_temperature_stamp(magnet_temp_c: Optional[float]) -> dict:
     return out
 
 
-def _demag_with_grade(dsum):
+def _demag_with_grade(dsum, geo: Optional[dict] = None):
     """Attach the nominal/effective GRADE to the demag aggregate.
 
     The number in a NdFeB grade name (N52, F45SH) is (BH)max in MGOe, and the
     kept-energy fraction is exactly (BH)'/(BH) — so nominal × kept is the grade
-    the magnet has effectively become.  Parsed from the ASSIGNED magnet name;
-    a name without digits just skips the grade line."""
+    the magnet has effectively become.  Parsed from the SOLVED magnet's name;
+    a name without digits just skips the grade line.
+
+    The magnet is the one the solve used (``_assigned_magnet_card``: the
+    machine's assignment with the request's ``mat=`` override on top) and
+    ``geo`` is the solved geometry (the caller's ``_geo_cfg``, with the
+    request's ``geo=`` merged in), never the live config: until 2026-12-21 a
+    payload-only run of an N52UH_150C motor was labelled with the live
+    config's magnet and billed the live machine's magnet energy."""
     if not isinstance(dsum, dict):
         return dsum
     out = dict(dsum)
     try:
+        name, card = _assigned_magnet_card()
+    except Exception:   # noqa: BLE001 — garnish, never fatal
+        name, card = None, None
+    name = str(name or "")
+    try:
         import re as _re
-        from motor_ai_sim.config import get_config as _gc
-        name = str((_gc().get("materials") or {}).get("magnet") or "")
         m = _re.search(r"(\d+)", name)
         if m and out.get("bh_kept_vol_pct") is not None:
             g0 = float(m.group(1))
@@ -8139,13 +8149,13 @@ def _demag_with_grade(dsum):
     # section — the integral the % was taken over, so the two cannot disagree.
     try:
         import math as _m2
-        from motor_ai_sim.config import get_config as _gc2
-        from motor_ai_sim.materials import get_material as _gm
         from motor_ai_sim.optimization.design_eval import build_params as _bp
         from motor_ai_sim.masses import cad_areas_m2 as _ca
-        name = str((_gc2().get("materials") or {}).get("magnet") or "")
-        mat = _gm("magnet", name)
-        geo = dict(_gc2().get("geometry") or {})
+        mat = card
+        if geo is None:
+            from motor_ai_sim.config import get_config as _gc2
+            geo = dict(_gc2().get("geometry") or {})
+        geo = dict(geo)
         A = _ca(geo)
         if mat is not None and A and out.get("bh_kept_vol_pct") is not None:
             V = float(A["magnet"]) * float(_bp(geo).stack_length)
@@ -9434,7 +9444,7 @@ def _build_transient_summary(
         # grade language — kept-energy × the nominal grade number (N52 = 52
         # MGOe) is the grade the magnet has effectively become.  The Br-based
         # flux/torque bound rides along for the drive view.
-        "demag": _demag_with_grade(sbres.get("demag_summary")),
+        "demag": _demag_with_grade(sbres.get("demag_summary"), _geo_cfg),
         # 3D end-effect correction — Stage A k_flux for THIS machine (by
         # geometry fingerprint), with the 2D numbers it corrects: a 13 mm stack
         # on Ø85 spills 7.3 % of its flux past the laminations, and the 2D

@@ -1,5 +1,5 @@
 /**
- * The loaded point's OWN stored result, for the Thermal and Mechanical tabs.
+ * The loaded point's OWN stored result, for the Thermal, Mechanical and Electromagnetic tabs.
  *
  * Every solve files its map under `<die>/runs/<configuration>/<duty>/fields/<kind>.npz` (`duty_fields`), and the read-only
  * route `/api/motor-view/<die>/<config>/<duty>/field/<kind>` serves it shaped like the tab payload.  That file is what a tab
@@ -25,7 +25,7 @@ import { fetchConfigGeometry, fetchMotorField, fetchMotorView } from './motorVie
 import { pointOfKey, storedPointVerdict } from './resultOwner';
 import type { PointId, StoredPointVerdict } from './resultOwner';
 
-export type StoredKind = Extract<FieldKind, 'thermal' | 'rotor_stress'>;
+export type StoredKind = FieldKind;
 
 /** The point's stored temperatures (the Motors view's `thermal.duty_temps`). */
 export type StoredTemps = NonNullable<StoredThermal['duty_temps']>;
@@ -115,8 +115,18 @@ export function storedTempsOf(s: StoredPoint): StoredTemps | null {
   return (s.status === 'ready' || s.status === 'none') ? (s.temps ?? null) : null;
 }
 
+/** WHICH point the lookup asked for, for the tooltip of the line (2026-12-21: an empty tab on the phone gave no way to tell
+ *  "no point loaded" from "another die of the same visible name" from "a stale build"). */
+export function storedPointWhere(s: StoredPoint): string {
+  const p = pointOfKey(s.key);
+  return p ? `looked up: ${p.die} / ${p.config} / ${p.duty}` : 'no catalogue point is loaded in this browser';
+}
+
+/** Which tab is asking (the words of its Solve button). */
+export type StoredWhat = 'thermal' | 'mechanical' | 'electromagnetic';
+
 /** One sentence for the line above a stored map (or in place of it) - the same words on both tabs. */
-export function storedPointLine(s: StoredPoint, what: 'thermal' | 'mechanical'): string | null {
+export function storedPointLine(s: StoredPoint, what: StoredWhat): string | null {
   switch (s.status) {
     case 'loading': return 'looking up this point\'s stored result…';
     case 'none': return s.temps ? 'no stored map for this point - press Solve for the map' : `nothing is computed for this point yet - press Solve (${what})`;

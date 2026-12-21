@@ -3380,8 +3380,13 @@ def rescale_map_to_nodes(result: dict, node_temps_c: dict, *,
     in °C.  Each part's field is shifted by the difference between its target
     and its own mean in this map, so the SHAPE (the hot spot's offset above the
     mean, the gradient through the liner) is exactly the shape that was solved
-    and only the level moves.  A vertex shared by two domains takes the mean of
-    their shifts, so the field stays continuous where the parts meet.
+    and only the level moves.  A vertex shared by two parts takes the mean of
+    their shifts, so the field stays continuous where the parts meet.  The mean
+    is over the distinct PARTS that touch the vertex, never over its triangles
+    (2026-12-21): the triangle count is a property of the mesh, and at the cuts
+    of a periodic wedge a vertex and its image see different fans (M1 take-off:
+    2 rotor + 3 gap triangles at 0°, 2 + 2 at 90°, a 13.3 K step between two
+    nodes the solve had tied).
 
     The copy is MARKED — ``transient_snapshot`` — because it is not a solved
     steady map and nothing downstream may mistake it for one.  Returns the
@@ -3414,19 +3419,21 @@ def rescale_map_to_nodes(result: dict, node_temps_c: dict, *,
     if tris.ndim != 2 or tris.shape[0] != tags.shape[0]:
         return result
 
-    def _tri_shift(tag: int) -> float:
-        node = _SNAPSHOT_NODE_OF_DOMAIN.get(int(tag), "stator")
-        if node == "gap":
+    def _part_shift(part: str) -> float:
+        if part == "gap":
             return 0.5 * (shift.get("rotor", 0.0) + shift.get("stator", 0.0))
-        return float(shift.get(node, shift.get("stator", 0.0)))
+        return float(shift.get(part, shift.get("stator", 0.0)))
 
-    per_tri = _np.array([_tri_shift(t) for t in tags], dtype=float)
-    acc = _np.zeros(T.shape[0], dtype=float)
-    cnt = _np.zeros(T.shape[0], dtype=float)
-    flat = tris.ravel()
-    _np.add.at(acc, flat, _np.repeat(per_tri, tris.shape[1]))
-    _np.add.at(cnt, flat, 1.0)
-    T = T + acc / _np.maximum(cnt, 1.0)
+    # the part every triangle rides, then which parts touch each vertex (a set, not a count)
+    parts = sorted({_SNAPSHOT_NODE_OF_DOMAIN.get(int(t), "stator") for t in _np.unique(tags)})
+    part_ix = {p: i for i, p in enumerate(parts)}
+    per_tri_part = _np.array([part_ix[_SNAPSHOT_NODE_OF_DOMAIN.get(int(t), "stator")] for t in tags], dtype=int)
+    touches = _np.zeros((T.shape[0], len(parts)), dtype=bool)
+    for c in range(tris.shape[1]):
+        touches[tris[:, c], per_tri_part] = True
+    part_shift = _np.array([_part_shift(p) for p in parts], dtype=float)
+    n_parts = touches.sum(axis=1)
+    T = T + _np.where(n_parts > 0, (touches @ part_shift) / _np.maximum(n_parts, 1), 0.0)
 
     out = dict(result)
     out["temperature_per_node"] = T.tolist()

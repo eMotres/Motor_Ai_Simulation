@@ -7245,6 +7245,8 @@ def solve_thermal_field(
         "n_bore_facets": th.get("n_bore_facets"),
         # the symmetry wedge's cut facets, adiabatic by construction (2026-09-09)
         "n_cut_facets": th.get("n_cut_facets"),
+        # how the cuts were treated (2026-12-21): "periodic" (tied, heat flows through), "adiabatic", or None on a full disk
+        "cut_condition": th.get("cut_condition"), "n_periodic_pairs": th.get("n_periodic_pairs"),
         # How many sectors the solved wedge is of the machine, so the map's
         # tiler (`tileFullRing`) can draw the whole motor (user 2026-09-09:
         # "make the thermal fields cover the whole motor, not just 1/4") — the

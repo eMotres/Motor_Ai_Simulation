@@ -367,6 +367,17 @@ def solve_steady_thermal(
     cut_sel = wedge_cut_facets(mesh, bnd)
     if cut_sel.size:
         outer_sel = np.setdiff1d(outer_sel, cut_sel)
+    # …and a ROTATIONAL period is not a mirror (2026-12-21).  The wedge is one of
+    # N identical turns of the machine, so the field leaving one cut enters the
+    # next sector through the other: T(end cut) = T(start cut) turned by the
+    # wedge angle, with the heat flowing through.  An adiabatic cut is exact only
+    # for a source that is mirror-symmetric about the cut; a 24s/20p quarter
+    # (6 slots, 5 poles) is not, and its stored map stepped 2.4 K at every seam
+    # of the full ring (owner: «сшивка идёт кусками»).  The pairs come off the
+    # mesh: only when every node of one cut turns onto a node of the other is the
+    # wedge tied; otherwise the cuts stay adiabatic as before.  For a mirror-
+    # symmetric source both conditions give the same field.
+    per_slave, per_master = wedge_periodic_pairs(mesh, cut_sel, side_w)
     # …and the two duplicated rings of the SLIP line.  Both are mesh boundaries; where the slip radius lies above 0.9 of the housing
     # radius (a thin-walled machine) they passed the radial band and the contour walk started from them, so the external film also
     # cooled the internal gap faces (Astra audit 2026-11-21, F01: 288 cooled facets instead of 96, -6.3 K on a probe).  A slip facet
@@ -623,6 +634,9 @@ def solve_steady_thermal(
         # The tie is a real connection, so the island search must see it — or
         # the rotor is reported as a floating island and bridged a SECOND time.
         edges = np.hstack([edges, np.vstack([_ta, _tb])])
+    if per_slave.size:
+        # the periodic tie joins the two cuts: one body, not two islands
+        edges = np.hstack([edges, np.vstack([per_slave, per_master])])
 
     adj = _coo((np.ones(edges.shape[1]), (edges[0], edges[1])), shape=(n_nodes, n_nodes))
     n_comp, labels = _cc(adj + adj.T, directed=False)
@@ -734,7 +748,7 @@ def solve_steady_thermal(
                                 _gpl * np.array([nd["t_sink"]
                                                  for nd in node_spec])
                                 + _qpl])
-        T_full = np.asarray(spsolve(K_aug, f_aug), float)
+        T_full = _solve_tied(K_aug, f_aug, per_slave, per_master, spsolve)
         T = T_full[:n_dof]
         t_node = T_full[n_dof:]
         for _j, nd in enumerate(node_spec):
@@ -745,7 +759,7 @@ def solve_steady_thermal(
                 if s_.get("node") == nd["name"]:
                     s_["t_sink"] = float(t_node[_j])
     else:
-        T = np.asarray(spsolve(K.tocsr(), f), float)
+        T = _solve_tied(K.tocsr(), f, per_slave, per_master, spsolve)
     n_bad = int((~np.isfinite(T)).sum())          # >0 ⇒ a still-disconnected island
     if n_bad:
         T = np.nan_to_num(T, nan=float(t_ambient),
@@ -893,9 +907,12 @@ def solve_steady_thermal(
         "T_min": float(T.min()), "T_max": float(T.max()),
         "n_housing_facets": int(outer_sel.size),
         "n_bore_facets": int(bore_sel.size),
-        # the wedge's cut facets, kept OUT of every film (adiabatic) — 0 on a
-        # full disk (2026-09-09)
+        # the wedge's cut facets, kept OUT of every film — 0 on a full disk
+        # (2026-09-09); tied periodically when their nodes pair up (2026-12-21)
         "n_cut_facets": int(cut_sel.size),
+        "cut_condition": (None if not cut_sel.size
+                          else "periodic" if per_slave.size else "adiabatic"),
+        "n_periodic_pairs": int(per_slave.size),
         "r_bore_m": float(r_inner),
         "n_bridge_links": int(n_bridge),
         "n_islands_rotor": int(n_isl_rotor),
@@ -1016,6 +1033,75 @@ def wedge_cut_facets(mesh, bnd: np.ndarray, *, tol_rad: float = 2e-3) -> np.ndar
     radial = np.abs(r0 - r1) > 0.25 * np.hypot(p[0][fn[0]] - p[0][fn[1]],
                                                p[1][fn[0]] - p[1][fn[1]])
     return bnd[(on_lo | on_hi) & radial]
+
+
+def wedge_periodic_pairs(mesh, cut_sel: np.ndarray, side: Optional[np.ndarray] = None,
+                         *, tol_rel: float = 1e-6):
+    """``(slave, master)`` node pairs that tie the two cuts of a wedge, or two empty arrays.
+
+    2026-12-21.  The nodes of the END cut, turned back by the wedge angle, must
+    land on the nodes of the START cut (within ``tol_rel`` of the outer radius,
+    and on the same side of the slip line: the sliding band carries a rotor and
+    a stator copy of each node there).  The pairing is all or nothing: one
+    unpaired node means the cut meshes do not match (a wedge that is not a
+    rotational period, or a mesh that was not built periodic), and the cuts
+    then stay adiabatic.  A node on the axis lies on both cuts and is left
+    alone.
+    """
+    none = (np.array([], int), np.array([], int))
+    if cut_sel.size == 0:
+        return none
+    p = mesh.p
+    r = np.hypot(p[0], p[1])
+    th = np.arctan2(p[1], p[0])
+    ok = r > 1e-9
+    c = np.exp(1j * th[ok]).sum()
+    mean = float(np.angle(c)) if abs(c) > 1e-9 else 0.0
+    d = np.angle(np.exp(1j * (th - mean)))
+    lo, hi = float(d[ok].min()), float(d[ok].max())
+    nodes = np.unique(mesh.facets[:, cut_sel])
+    nodes = nodes[r[nodes] > 1e-9]
+    tol_a = 2e-3
+    lo_n = nodes[np.abs(d[nodes] - lo) < tol_a]
+    hi_n = nodes[np.abs(d[nodes] - hi) < tol_a]
+    if lo_n.size == 0 or lo_n.size != hi_n.size or np.intersect1d(lo_n, hi_n).size:
+        return none
+    span = hi - lo
+    ca, sa = np.cos(-span), np.sin(-span)
+    back = np.vstack([ca * p[0, hi_n] - sa * p[1, hi_n], sa * p[0, hi_n] + ca * p[1, hi_n]])
+    # the side is a third coordinate, far apart: a rotor copy never pairs with a stator copy
+    sd = (np.zeros(p.shape[1]) if side is None else np.asarray(side, float)) * 10.0 * float(r.max())
+    from scipy.spatial import cKDTree as _KDTree
+    dist, j = _KDTree(np.vstack([p[:, lo_n], sd[lo_n]]).T).query(np.vstack([back, sd[hi_n]]).T)
+    master = lo_n[j]
+    if (dist > tol_rel * float(r.max())).any() or np.unique(master).size != master.size:
+        return none
+    return hi_n.astype(int), master.astype(int)
+
+
+def _solve_tied(K, f, slave: np.ndarray, master: np.ndarray, spsolve) -> np.ndarray:
+    """Solve ``K·T = f`` with ``T[slave] = T[master]`` imposed exactly.
+
+    Master-slave elimination: ``T = P·T_r``, ``Pᵀ K P · T_r = Pᵀ f``.  Adding a
+    slave's row onto its master's is what lets the heat flow through the tie,
+    and the sum of all rows (the heat balance) is unchanged.  ``K`` may carry
+    extra rows beyond the mesh nodes (the lumped nodes); they keep their own
+    unknowns.  No pairs: the plain solve, bit for bit.
+    """
+    if slave.size == 0:
+        return np.asarray(spsolve(K, f), float)
+    from scipy.sparse import csr_matrix as _csr
+    n = K.shape[0]
+    target = np.arange(n)
+    target[slave] = master
+    keep = np.ones(n, bool)
+    keep[slave] = False
+    col = -np.ones(n, int)
+    col[keep] = np.arange(int(keep.sum()))
+    P = _csr((np.ones(n), (np.arange(n), col[target])), shape=(n, int(keep.sum())))
+    Kr = (P.T @ K @ P).tocsr()
+    fr = P.T @ np.asarray(f, float)
+    return np.asarray(P @ np.asarray(spsolve(Kr, fr), float), float)
 
 
 def _domain_boundary_flux(p: np.ndarray, t: np.ndarray, flux: np.ndarray,

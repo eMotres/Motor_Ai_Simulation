@@ -231,9 +231,13 @@ def _runs_roots(die: str, cfg: str) -> List[Path]:
                 roots = [shared]
                 if own != shared:
                     roots.append(own)
-                _take = _ws.take_dies_dir()
-                if _take is not None and (_take / str(die) / "die.yaml").is_file():
-                    roots.insert(0, _take / str(die) / "runs" / str(cfg))      # the holder's own fields first, the catalogue's below
+            # The holder's own fields first, the catalogue's below.  For ANY
+            # caller with a take layer — an agent account as well as an admin
+            # (2026-12-21): ``fields_dir`` writes there for both, and an agent's
+            # coupled run in a take filed its maps where its reads never looked.
+            _take = _ws.take_dies_dir()
+            if _take is not None and (_take / str(die) / "die.yaml").is_file():
+                roots.insert(0, _take / str(die) / "runs" / str(cfg))
             from motor_ai_sim.motor_access import read_through_allowed
             src = _ws.source_die_dir(str(die))
             if src is not None and read_through_allowed(str(die), str(cfg)):

@@ -5782,15 +5782,20 @@ def run(body: Dict[str, Any] = Body(default_factory=dict),
     tok = None if _record_wanted(body) else _rr.suppress()
     # A LIMIT SEARCH files its own answer (``coupled_limit``); the solves inside it must not re-file the duty's thermal / em_run / rotor_stress / modes /
     # critical_speeds with the limit point's numbers (found 2026-11-30: 190.33 A filed over a 145.2 A duty).
-    tok_kinds = None
+    # On a LIMIT DUTY (its own answer is the limit point) the limit point's maps are the duty's and are filed; the rows stay withheld.
+    tok_kinds = tok_maps = None
     try:
         if _solve_to(body) in ("limits", "continuous"):
             tok_kinds = _rr.suppress_kinds(_rr.LIMIT_SEARCH_WITHHELD)
+            from motor_ai_sim import duty_fields as _df
+            if _df.active_duty_is_limit():
+                tok_maps = _rr.own_limit_maps()
         out = _run(body, authorization)
         if preset_rec is not None and isinstance(out, dict):
             out["mesh_preset"] = preset_rec
         return out
     finally:
+        _rr.restore_limit_maps(tok_maps)
         _rr.restore_kinds(tok_kinds)
         _rr.restore(tok)
 

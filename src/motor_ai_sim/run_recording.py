@@ -126,6 +126,30 @@ def restore_kinds(token: Optional[Token]) -> None:
             _KINDS.reset(token)
         except ValueError:      # a token from another context - nothing to undo
             _KINDS.set(frozenset())
+
+
+# A LIMIT DUTY (2026-12-21): a duty whose own answer IS the limit point (a take-off "151 s from 35 C, winding limit") is recomputed
+# as a limit search too, and then the maps of the limit point are the duty's maps.  The rows stay withheld as above; only the maps
+# (``duty_fields``) are filed.  A limit search on a steady duty never sets this.
+_LIMIT_MAPS: "ContextVar[bool]" = ContextVar("motor_ai_sim_limit_maps_own", default=False)
+
+
+def limit_maps_own() -> bool:
+    """Are the limit point's maps the duty's own right now (a limit search on a limit duty)?"""
+    return bool(_LIMIT_MAPS.get())
+
+
+def own_limit_maps() -> Token:
+    """File the limit point's maps as the duty's own until :func:`restore_limit_maps` is given the token back."""
+    return _LIMIT_MAPS.set(True)
+
+
+def restore_limit_maps(token: Optional[Token]) -> None:
+    if token is not None:
+        try:
+            _LIMIT_MAPS.reset(token)
+        except ValueError:      # a token from another context - nothing to undo
+            _LIMIT_MAPS.set(False)
 # ── a filing that was REFUSED is said, never silent ───────────────────────────────────────────────────────────────────────────────────────────────
 #
 # ``duty_results.record`` does not raise (a solve that produced an answer is a success), so a result the take rule refuses used to vanish: the solve answered, a warning

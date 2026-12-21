@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """agent-account: lease one of the shared site accounts agent1..agent4 for a computation (owner 2026-11-29).
 
-  agent-account run [--session NAME] [--ttl-min N] [--wait-min N] -- <command ...>
+  agent-account run [--session NAME] [--ttl-min N] [--wait-min N] [--read-only] -- <command ...>
       leases a free account, runs <command> with MOTRES_API=https://aerostator.com and MOTRES_AGENT_KEY=<key>
       in ITS environment only, releases the account when the command ends (also on error / Ctrl-C).
+  agent-account api PATH      (inside a lease) GET PATH with the leased key and print the answer; --method X for another
+                              method, refused under a read-only lease
   agent-account status        who holds which account, since when
   agent-account release NAME  free a stuck lease (only your own session, or one past its TTL)
 
@@ -20,6 +22,12 @@ UNSAVED WORK (owner 2026-12-06, coordinator): an account's shared workspace can 
 meets 409 unsaved_work.  So the tool asks the site (GET /api/takes/workspace, with that account's own key) and prefers an account with a CLEAN workspace.  When
 only dirty ones are free it leases one anyway and says which machine and which keys are left over (``status`` shows them too); it never discards anything.
 Without an answer for an account (older site, no network) that account counts as clean.
+
+READ-ONLY (2026-12-21, coordinator; a thread watcher waited 4 h because every account held parked takes of other sessions): ``run --read-only`` is for
+GET-only work.  Take ownership and take_limit do not matter for reads, so it may lease a free account whose open takes belong to another session (it PREFERS
+those, and dirty workspaces, so the accounts a writing session can use stay free); it never leases a BUSY account (a live lease of any kind).  The child gets
+MOTRES_AGENT_READONLY=1; ``agent-account api`` refuses a non-GET under it (a command that calls the site by itself is on its honour).  A read-only lease
+never records or changes "holds" and never makes a take.
 """
 import argparse, fcntl, json, os, subprocess, sys, time
 from pathlib import Path
@@ -119,11 +127,22 @@ def _take_name(t):
     return "%s / %s" % (t.get("die"), t.get("config"))
 
 
-def acquire(session, ttl_s, pid, takes=None, say=None, dirty=None):
+def _pick_read_only(order, takes, dirty):
+    """The read-only choice among the free accounts: those a writing session cannot use come first (open takes, then a dirty workspace), a clean account
+    without takes last; with the takes unknown, the last free account (agent1 stays for the writers)."""
+    if takes is None:
+        return order[-1:]
+    taken = [a for a in order if _open_takes(takes, a)]
+    rest = [a for a in order if a not in taken]
+    return (taken + [a for a in rest if a in dirty] + [a for a in rest if a not in dirty])[:1]
+
+
+def acquire(session, ttl_s, pid, takes=None, say=None, dirty=None, read_only=False):
     """Lease a free account.  ``takes`` = the site's open takes (None = unknown: the first free account, as before).  Preference: an account that already holds
     takes of THIS session, then one with no open take; an account whose takes belong to another session is skipped (``say`` is told why).
     ``dirty`` = ``workspace_leftovers()`` (None = unknown): the account holding this session's takes always comes first (dirty or not: only the holder's account can read
-    its takes); among the accounts without takes a clean workspace goes first, a dirty one is leased only when nothing else is free, and ``say`` names what it holds."""
+    its takes); among the accounts without takes a clean workspace goes first, a dirty one is leased only when nothing else is free, and ``say`` names what it holds.
+    ``read_only``: GET-only work, see ``_pick_read_only`` (takes of other sessions do not block it; a busy account still does)."""
     say = say or (lambda msg: None)
     dirty = dirty or {}
     def f(st):
@@ -136,7 +155,9 @@ def acquire(session, ttl_s, pid, takes=None, say=None, dirty=None):
             if l and _alive(l):
                 continue
             order.append(a)
-        if takes is None:
+        if read_only:
+            pick = _pick_read_only(order, takes, dirty)
+        elif takes is None:
             say("agent-account: the site's takes are not readable now: leasing the first free account")
             pick = order[:1]
         else:
@@ -157,10 +178,12 @@ def acquire(session, ttl_s, pid, takes=None, say=None, dirty=None):
         if not pick:
             return None
         a = pick[0]
-        if a in dirty:
+        if a in dirty and not read_only:
             say("agent-account: %s has %s left by an earlier session; no clean account is free. A take will answer 409 unsaved_work: save or discard it, "
                 "or send replace: true if you mean to drop it." % (a, _leftover_text(dirty[a])))
         st[a] = {"session": session, "pid": pid, "since": time.time(), "until": time.time() + ttl_s}
+        if read_only:
+            st[a]["read_only"] = True
         return a
     return _locked(f)
 
@@ -178,6 +201,22 @@ def record_holds(acc, session, takes):
             holds.pop(acc, None)
     _locked(f)
 
+def api_get(path, method="GET", env=None, opener=None):
+    """One request to the site with the leased key (``MOTRES_API`` + ``MOTRES_AGENT_KEY``); returns ``(status, body)``.  Under a read-only lease
+    (``MOTRES_AGENT_READONLY=1``) any method but GET / HEAD is refused before anything is sent.  Never prints or logs the key."""
+    import urllib.request
+    env = os.environ if env is None else env
+    method = (method or "GET").upper()
+    if env.get("MOTRES_AGENT_READONLY") == "1" and method not in ("GET", "HEAD"):
+        raise PermissionError("agent-account: %s refused: this is a read-only lease (GET only)" % method)
+    api, key = (env.get("MOTRES_API") or "").rstrip("/"), env.get("MOTRES_AGENT_KEY") or ""
+    if not api or not key:
+        raise SystemExit("agent-account api: no lease; run it as  agent-account run [--read-only] -- agent-account api PATH")
+    req = urllib.request.Request(api + "/" + path.lstrip("/"), method=method, headers={"Authorization": "Bearer " + key})
+    with (opener or urllib.request.urlopen)(req, timeout=60) as r:
+        return r.status, r.read().decode("utf-8", "replace")
+
+
 def release(acc, pid=None):
     def f(st):
         l = st.get(acc)
@@ -190,8 +229,10 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run"); r.add_argument("--session", default=os.environ.get("AGENT_SESSION", "unknown"))
     r.add_argument("--ttl-min", type=float, default=180); r.add_argument("--wait-min", type=float, default=10)
+    r.add_argument("--read-only", action="store_true", help="GET-only work: may use an account holding other sessions' takes; never records holds")
     r.add_argument("argv", nargs=argparse.REMAINDER)
     sub.add_parser("status")
+    ap_ = sub.add_parser("api"); ap_.add_argument("path"); ap_.add_argument("--method", default="GET")
     rl = sub.add_parser("release"); rl.add_argument("name")
     a = ap.parse_args()
     if a.cmd == "status":
@@ -210,11 +251,19 @@ def main():
                 continue
             if l:
                 since = time.strftime("%H:%M", time.localtime(l["since"]))
-                busy = "BUSY %s pid %s since %s%s" % (l["session"], l["pid"], since, "" if _alive(l) else " (stale)")
+                busy = "BUSY %s pid %s since %s%s%s" % (l["session"], l["pid"], since, " read-only" if l.get("read_only") else "", "" if _alive(l) else " (stale)")
             else:
                 busy = "free"
             print(f"{acc}: {busy}; {key}")
         return 0
+    if a.cmd == "api":
+        try:
+            code, body = api_get(a.path, a.method)
+        except PermissionError as exc:
+            print(exc, file=sys.stderr); return 77
+        except Exception as exc:                                # noqa: BLE001 - say what failed, never the key
+            print("agent-account api: %s %s" % (type(exc).__name__, getattr(exc, "code", "")), file=sys.stderr); return 1
+        print(body); return 0 if code < 400 else 1
     if a.cmd == "release":
         release(a.name); _log("release-manual", a.name); return 0
     argv = a.argv[1:] if a.argv[:1] == ["--"] else a.argv
@@ -224,17 +273,22 @@ def main():
     pid = os.getpid()
     acc = None
     while acc is None:
-        acc = acquire(a.session, a.ttl_min * 60, pid, takes=site_takes(), say=lambda m: print(m, file=sys.stderr), dirty=workspace_leftovers())
+        acc = acquire(a.session, a.ttl_min * 60, pid, takes=site_takes(), say=lambda m: print(m, file=sys.stderr), dirty=workspace_leftovers(),
+                      read_only=a.read_only)
         if acc is None:
             if time.time() > deadline:
                 print("agent-account: all site accounts busy (or no keys placed) -> use a batch job", file=sys.stderr)
                 return 75
             time.sleep(20)
-    _log("lease", acc, a.session, pid)
+    _log("lease-read-only" if a.read_only else "lease", acc, a.session, pid)
     try:
         env = dict(os.environ, MOTRES_API=os.environ.get("MOTRES_API", "https://aerostator.com"),
                    MOTRES_AGENT_ACCOUNT=f"{acc}@motresres.com",
                    MOTRES_AGENT_KEY=(KEYDIR / f"{acc}.key").read_text().strip())
+        if a.read_only:
+            env["MOTRES_AGENT_READONLY"] = "1"
+        else:
+            env.pop("MOTRES_AGENT_READONLY", None)
         child = None
 
         def _end(signum, _frame):
@@ -249,11 +303,12 @@ def main():
         import signal as _sg
         for _s in (_sg.SIGTERM, _sg.SIGHUP):
             _sg.signal(_s, _end)
-        print(f"agent-account: running as {acc}@motresres.com", file=sys.stderr, flush=True)
+        print(f"agent-account: running as {acc}@motresres.com{' (read-only)' if a.read_only else ''}", file=sys.stderr, flush=True)
         child = subprocess.Popen(argv, env=env)
         return child.wait()
     finally:
-        record_holds(acc, a.session, site_takes())
+        if not a.read_only:                                     # a read-only lease never touches "holds"
+            record_holds(acc, a.session, site_takes())
         release(acc, pid); _log("release", acc, a.session, pid)
 
 if __name__ == "__main__":

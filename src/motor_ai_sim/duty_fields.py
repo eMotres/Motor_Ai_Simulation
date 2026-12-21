@@ -1010,7 +1010,15 @@ def active_context() -> Optional[Tuple[str, str, str]]:
     route costs nothing, and ``None`` when no duty is named — a solve of a
     machine that is not a catalogued duty has nowhere to be filed, and inventing
     a place for it is how one duty's map ends up under another's name.
+
+    Inside a job (2026-12-21) the duty the run was REGISTERED for comes first
+    (:func:`job_duty`): a coupled run that names its die / configuration / duty
+    files its maps there even when the workspace has nothing (or another duty)
+    loaded, which is how agent runs made by explicit routes lost every map.
     """
+    named = job_duty()
+    if named is not None:
+        return named or None
     try:
         from motor_ai_sim import duty_results as dr
         return dr.active_context()
@@ -1093,3 +1101,125 @@ def save_warm_active(pub: Optional[Dict[str, Any]]) -> Optional[str]:
     except Exception as exc:                                # noqa: BLE001
         log.info("duty_fields: could not store the warm state (%s)", exc)
         return None
+
+
+# ---------------------------------------------------------------------------
+# A run saved by NAME — agent / headless saves (2026-12-21)
+# ---------------------------------------------------------------------------
+# The UI loads a duty (``.family_context.json``) and then solves, so the solve
+# route files its map under the loaded duty.  A script that saves by explicit
+# routes (deactivate, ``fem_transient`` with a ``geo`` override, then
+# ``POST /duty`` + ``/duty_run``) has no loaded duty and solves a machine that is
+# not the workspace's live one: the result was stored and the map was dropped
+# (audit of 2026-12-21: 148 stored point results, em maps for 97).  Two seams
+# close it:
+#
+# * :func:`job_duty` — a run whose REQUEST named die / configuration / duty
+#   (``fem_transient?die=&config=&duty=``, a coupled run's body) files under
+#   that duty, live machine or not;
+# * :func:`park_unfiled` + :func:`file_for_run` — a run that named nothing but
+#   asked for ``field_snapshot`` keeps its field ONE deep per workspace, and the
+#   ``/duty_run`` that stores its result files it, matched by the run's own
+#   ``computed_at`` (and rpm), never by "the latest".
+
+
+def job_duty() -> Optional[Tuple[str, ...]]:
+    """``(die, configuration, duty)`` the RUN WE ARE INSIDE was registered for.
+
+    ``None`` outside a job or when the job's request named no machine (the
+    caller then reads the loaded context as before); ``()`` when the request
+    named a machine but no duty that can be filed under — nothing is filed, the
+    loaded context of some other machine is never borrowed.  Never raises.
+    """
+    try:
+        from motor_ai_sim import run_target as _rt
+        if not _rt.job_machine_named():
+            return None
+        tgt = _rt.job_machine() or {}
+        if tgt.get("die") and tgt.get("config") and tgt.get("duty"):
+            return str(tgt["die"]), str(tgt["config"]), str(tgt["duty"])
+        return ()
+    except Exception:                                       # noqa: BLE001
+        return None
+
+
+#: One parked field per workspace: what a run that named no duty solved last.
+_UNFILED: Dict[str, Dict[str, Any]] = {}
+
+
+def _ws_key() -> str:
+    try:
+        return str(_config_dir().resolve())
+    except Exception:                                       # noqa: BLE001
+        return ""
+
+
+def park_unfiled(entry: Optional[Dict[str, Any]]) -> None:
+    """Keep this run's field entry (``_transient_field_snap`` shape) until a
+    ``/duty_run`` claims it — one per workspace, the next run replaces it."""
+    try:
+        if isinstance(entry, dict) and (entry.get("meta") or {}).get("computed_at"):
+            _UNFILED[_ws_key()] = entry
+    except Exception:                                       # noqa: BLE001
+        pass
+
+
+def _same(a: Any, b: Any) -> bool:
+    try:
+        x, y = float(a), float(b)
+    except (TypeError, ValueError):
+        return True                                         # one side unknown: computed_at decides
+    return abs(x - y) <= 1e-6 * max(1.0, abs(x), abs(y))
+
+
+def _candidates() -> List[Dict[str, Any]]:
+    """The field entries this workspace still holds, newest first: the parked
+    one, then the solve route's own snapshot store (a live-machine run)."""
+    out: List[Dict[str, Any]] = []
+    e = _UNFILED.get(_ws_key())
+    if isinstance(e, dict):
+        out.append(e)
+    sim = sys.modules.get("motor_ai_sim.routes.simulation")
+    store = getattr(sim, "_transient_field_snap", None) if sim is not None else None
+    try:
+        if store is not None:
+            out.extend(v for v in reversed(list(store.values())) if isinstance(v, dict))
+    except Exception:                                       # noqa: BLE001
+        pass
+    return out
+
+
+def file_for_run(die: str, cfg: str, duty: str, *, computed_at: Optional[str],
+                 rpm: Any = None, geometry_fingerprint: Optional[str] = None) -> str:
+    """File the EM map of the run a ``/duty_run`` is storing, if this workspace
+    still holds that run's field.  Answers what happened, never raises:
+
+    ``present``      the duty already has the map of this very run (the UI path
+                     filed it at solve time) — nothing rewritten;
+    ``stored``       filed now;
+    ``no_snapshot``  no field of this run is held (solved without
+                     ``field_snapshot``, in another process, or replaced by a
+                     later run) — re-solve with ``field_snapshot=true`` or name
+                     ``die`` / ``config`` / ``duty`` on the solve;
+    ``not_stored``   the field was found and could not be written (logged).
+    """
+    try:
+        if not computed_at:
+            return "no_snapshot"
+        have_now = load(die, cfg, duty, "em")
+        if have_now and (have_now.get("meta") or {}).get("computed_at") == computed_at:
+            return "present"
+        for e in _candidates():
+            meta = e.get("meta") or {}
+            if meta.get("computed_at") != computed_at:
+                continue
+            if not _same((e.get("scalars") or {}).get("rpm"), rpm):
+                continue
+            out = save(die, cfg, duty, "em", e, computed_at=computed_at,
+                       geometry_fingerprint=geometry_fingerprint)
+            return "stored" if out else "not_stored"
+        return "no_snapshot"
+    except Exception as exc:                                # noqa: BLE001
+        log.warning("duty_fields: could not file the run of %s/%s/%s (%s)",
+                    die, cfg, duty, exc)
+        return "not_stored"

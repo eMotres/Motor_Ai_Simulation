@@ -53,8 +53,10 @@ const StoredFieldViewer: React.FC<Props> = ({ field, contextLabel, height = 420 
     if (field.kind === 'thermal') {
       // the outlines stored with the field (the live tab's own) when the record has them, else the welded domain boundaries
       const payload = { ...p, outlines: p.outlines?.length ? p.outlines : outlineEntries(p.vertices, p.triangles, p.domain_per_tri) };
+      // a stored map is read, not tuned: a true linear °C axis (owner 2026-12-21).  Rank-equalised colours turned a 2 K seam
+      // step and a 113 vs 115 C tooth into separate bands; the live tab keeps its Equalised default and its switch.
       return THERMAL_MENU.filter((m) => views.includes(m.id)).map((m) => (m.id === selected
-        ? thermalOutputs(payload as never, m.id, { eqTemp: true, showFlux: false })
+        ? thermalOutputs(payload as never, m.id, { eqTemp: false, showFlux: false })
         : outputStub(m.id, m.menuLabel, m.label, 'Thermal', { unit: m.unit, tip: m.tip })));
     }
     const payload = { ...p, outlines: p.outlines?.length ? p.outlines : outlineLoops(p.vertices, p.triangles, p.domain_per_tri, 1) };

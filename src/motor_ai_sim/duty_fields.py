@@ -1039,6 +1039,26 @@ def active_context() -> Optional[Tuple[str, str, str]]:
     return None
 
 
+#: The ``duty_results`` kind each map belongs to — what a limit search withholds
+#: (``run_recording.LIMIT_SEARCH_WITHHELD``) is withheld for the map as well.
+_RESULT_KIND = {"em": "em_run", "thermal": "thermal",
+                "rotor_stress": "rotor_stress", "modes": "modes"}
+
+
+def _withheld(kind: str) -> bool:
+    """Does a limit search running in this call stack withhold this map?
+
+    The search files its own answer (``coupled_limit``); its solves at the
+    limit point must not file their maps over the duty's own — the rows were
+    already withheld (2026-11-30, 190.33 A over a 145.2 A duty), the maps were
+    not (2026-12-21).  Never raises."""
+    try:
+        from motor_ai_sim import run_recording as _rr
+        return _rr.kind_suppressed(_RESULT_KIND.get(kind, kind))
+    except Exception:                                       # noqa: BLE001
+        return False
+
+
 def save_active(kind: str, payload: Dict[str, Any], **kw) -> Optional[str]:
     """Store this solve's field under the ACTIVE duty, or do nothing.
 
@@ -1061,6 +1081,9 @@ def save_active(kind: str, payload: Dict[str, Any], **kw) -> Optional[str]:
             return None
     except Exception:                                       # noqa: BLE001
         pass
+    if _withheld(kind):
+        log.debug("duty_fields: limit search — %s field not stored", kind)
+        return None
     ctx = active_context()
     if ctx is None:
         log.debug("duty_fields: no active duty — %s field not stored", kind)
@@ -1090,6 +1113,9 @@ def save_warm_active(pub: Optional[Dict[str, Any]]) -> Optional[str]:
                 return None
         except Exception:                                   # noqa: BLE001
             pass
+        if _withheld("em"):                                 # the limit point's state is not the duty's
+            log.debug("duty_fields: limit search — warm state not stored")
+            return None
         ctx = active_context()
         if ctx is None:
             log.debug("duty_fields: no active duty — warm state not stored")

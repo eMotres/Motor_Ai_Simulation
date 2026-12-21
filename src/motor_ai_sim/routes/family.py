@@ -4887,9 +4887,26 @@ def record_duty_run(req: DutyRunSave, _w: dict = Depends(require_catalog_write))
     _save_yaml(p, c)
     log.info("family: %s run stored on '%s/%s/%s' -> %s",
              drive, die, cfg, req.duty, rec.get("payload_file") or "(no payload)")
+    primary = drive == _primary_drive(entry)
+    # The run's EM map, whatever saved it (2026-12-21): the UI filed it at solve
+    # time under the loaded duty; a save by explicit routes had no loaded duty
+    # and its map was lost.  Filed from this workspace's own field of THIS run
+    # (matched by computed_at), only for the primary excitation, never rewriting
+    # a map of the same run.  The answer says what happened.
+    fields = None
+    if primary:
+        from motor_ai_sim import duty_fields as _df
+        pl = req.payload if isinstance(req.payload, dict) else {}
+        sm = req.summary if isinstance(req.summary, dict) else {}
+        fields = {"em": _df.file_for_run(
+            die, cfg, req.duty,
+            computed_at=pl.get("computed_at") or sm.get("computed_at"),
+            rpm=sm.get("rpm") if sm.get("rpm") is not None else pl.get("rpm"),
+            geometry_fingerprint=pl.get("geo_fingerprint") or sm.get("geo_fingerprint"))}
     return {"ok": True, "drive": drive,
             "payload_file": rec.get("payload_file"),
-            "primary": drive == _primary_drive(entry)}
+            "primary": primary,
+            **({"fields": fields} if fields else {})}
 
 
 def _summary_with_full_mass(summary: Any, die: str, cfg: str) -> Any:

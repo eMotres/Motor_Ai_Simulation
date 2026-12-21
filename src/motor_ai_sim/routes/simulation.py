@@ -2320,6 +2320,59 @@ def _snapshot_machine_record(key_fields=None) -> Optional[Dict[str, Any]]:
         return None
 
 
+def _field_snapshot_entry(field: Dict, sbres: Dict, *, eddy: bool,
+                          n_steps_per_period: int, n_periods: float,
+                          solve_time_s: float,
+                          key_fields: "Optional[OrderedDict]" = None) -> Dict:
+    """One snapshot-store entry: the last-frame field plus the scalars and meta
+    the views (and ``duty_fields.pack_em``) read.  Also what a run of a machine
+    that is not the live one parks for the ``/duty_run`` that stores it."""
+    return {
+        "field": field,
+        # EXACTLY the keys the field-view payload builder reads off the
+        # solver result `d`.  Copied (not referenced) so the snapshot cannot
+        # be mutated from under the view by a later trim of the transient.
+        "scalars": {k: sbres.get(k) for k in (
+            "P_cu_total_solve_W", "P_cu_W", "P_fe_W", "P_mag_eddy_W",
+            "T_avg_Nm", "rpm", "P_elec_in_W", "f_elec_Hz",
+            "P_cu_ac_solve_W", "V_peak", "demag_coef_per_tri",
+            "demag_report",
+            # The end-winding factor this run was BILLED at (2026-09-09).
+            # Not a display number: the open-frame thermal model puts the end
+            # turns in the airflow and their LENGTH is (k_end − 1)·L/2 per
+            # side, so it has to be the run's own k_end — auto-estimated or
+            # typed on the Electromagnetic tab — and not a second estimate
+            # made in the thermal route.  Absent from every snapshot written
+            # before this line, which is why the thermal side falls back to
+            # the same geometry estimator the solver uses for 0 = auto.
+            "end_winding_factor",
+            # One six-phase set open: the copper heat basis of the thermal
+            # map (every slot at the hottest set's density) and its label.
+            "copper_heat_uniform_factor", "copper_heat_basis")},
+        "meta": {
+            "eddy": bool(eddy),
+            "n_steps_per_period": int(n_steps_per_period),
+            "n_periods": float(n_periods),
+            "computed_at": sbres.get("computed_at"),
+            "solve_time_s": round(float(solve_time_s), 1),
+            # The run's OWN key, field by field.  Kept so a view that could
+            # not match the key exactly can still ask for "the last run's
+            # field, whatever it was solved at" and be TOLD what differs
+            # (see `latest_run_field`).  Without this the only honest answer
+            # to a near-miss was to throw the run away and re-solve.
+            "key_fields": (dict(key_fields) if key_fields else None),
+            # WHICH MACHINE, in its INPUTS (2026-09-30).  The key above
+            # names the machine only through a hash of the raw config
+            # (`cfg_fingerprint`), and a hash cannot say "same geometry
+            # inputs, only a stale derived radius moved".  The Thermal tab
+            # takes the LATEST run of the loaded machine and must be able
+            # to answer "is this run of the machine on screen?" on the
+            # inputs alone — see `routes.thermal.latest_em_run`.
+            "machine": _snapshot_machine_record(key_fields),
+        },
+    }
+
+
 def _store_transient_field_snapshot(key: tuple, field: Dict, sbres: Dict,
                                     *, eddy: bool, n_steps_per_period: int,
                                     n_periods: float, solve_time_s: float,
@@ -2330,50 +2383,10 @@ def _store_transient_field_snapshot(key: tuple, field: Dict, sbres: Dict,
     result stays where it is (the transient cache), so this store holds one
     field snapshot, not a second copy of the run."""
     try:
-        _transient_field_snap[key] = {
-            "field": field,
-            # EXACTLY the keys the field-view payload builder reads off the
-            # solver result `d`.  Copied (not referenced) so the snapshot cannot
-            # be mutated from under the view by a later trim of the transient.
-            "scalars": {k: sbres.get(k) for k in (
-                "P_cu_total_solve_W", "P_cu_W", "P_fe_W", "P_mag_eddy_W",
-                "T_avg_Nm", "rpm", "P_elec_in_W", "f_elec_Hz",
-                "P_cu_ac_solve_W", "V_peak", "demag_coef_per_tri",
-                "demag_report",
-                # The end-winding factor this run was BILLED at (2026-09-09).
-                # Not a display number: the open-frame thermal model puts the end
-                # turns in the airflow and their LENGTH is (k_end − 1)·L/2 per
-                # side, so it has to be the run's own k_end — auto-estimated or
-                # typed on the Electromagnetic tab — and not a second estimate
-                # made in the thermal route.  Absent from every snapshot written
-                # before this line, which is why the thermal side falls back to
-                # the same geometry estimator the solver uses for 0 = auto.
-                "end_winding_factor",
-                # One six-phase set open: the copper heat basis of the thermal
-                # map (every slot at the hottest set's density) and its label.
-                "copper_heat_uniform_factor", "copper_heat_basis")},
-            "meta": {
-                "eddy": bool(eddy),
-                "n_steps_per_period": int(n_steps_per_period),
-                "n_periods": float(n_periods),
-                "computed_at": sbres.get("computed_at"),
-                "solve_time_s": round(float(solve_time_s), 1),
-                # The run's OWN key, field by field.  Kept so a view that could
-                # not match the key exactly can still ask for "the last run's
-                # field, whatever it was solved at" and be TOLD what differs
-                # (see `latest_run_field`).  Without this the only honest answer
-                # to a near-miss was to throw the run away and re-solve.
-                "key_fields": (dict(key_fields) if key_fields else None),
-                # WHICH MACHINE, in its INPUTS (2026-09-30).  The key above
-                # names the machine only through a hash of the raw config
-                # (`cfg_fingerprint`), and a hash cannot say "same geometry
-                # inputs, only a stale derived radius moved".  The Thermal tab
-                # takes the LATEST run of the loaded machine and must be able
-                # to answer "is this run of the machine on screen?" on the
-                # inputs alone — see `routes.thermal.latest_em_run`.
-                "machine": _snapshot_machine_record(key_fields),
-            },
-        }
+        _transient_field_snap[key] = _field_snapshot_entry(
+            field, sbres, eddy=eddy, n_steps_per_period=n_steps_per_period,
+            n_periods=n_periods, solve_time_s=solve_time_s,
+            key_fields=key_fields)
         _transient_field_snap.move_to_end(key)
         while len(_transient_field_snap) > _TRANSIENT_SNAP_MAX:
             _transient_field_snap.popitem(last=False)
@@ -5182,6 +5195,9 @@ def get_fem_transient(
     die:            Optional[str] = None, # ← the catalogue machine this geometry BELONGS to (with ``config``): names the run's
     config:         Optional[str] = None, #   target (``run_target.from_call``), so the auto end-winding factor bills THAT configuration's
                                           #   coil edits in any workspace.  Nothing else reads them; omitted = the loaded context, as before.
+    duty:           Optional[str] = None, # ← with ``die`` + ``config``: the DUTY this run is for (2026-12-21).  Its field map
+                                          #   (and warm state) is filed under that duty even when the workspace has
+                                          #   nothing loaded - the agent / headless save path; forces field_snapshot.
 ):
     """Transient FEM analysis — runs N solves per electrical period and
     returns time-resolved T(t), losses(t) and V_phase(t).
@@ -5252,6 +5268,9 @@ def get_fem_transient(
             torque_method, (_get_cfg_tm() or {}).get("simulation", {}))
     except ValueError as _tme:
         raise HTTPException(status_code=422, detail=str(_tme))
+    # A run that names its duty is run to be FILED there: its map is the point.
+    if die and config and duty:
+        field_snapshot = True
     # MESH SETTINGS come only from the Mesh tab (owner 2026-09-30): what the
     # request carries, else the machine's saved Mesh settings, else a labelled
     # last-resort fallback that the result reports (mesh_settings.py).
@@ -6736,8 +6755,37 @@ def get_fem_transient(
         _is_live_machine = ((not _geo_ov or
                              _geo_fp_module().same(_sbres.get("geo_fingerprint"), _geometry_fingerprint(None)))
                             and not _BACKGROUND_RUN.get())
+        # A field of a machine that is NOT the live one (agent / headless
+        # saves by explicit routes, 2026-12-21) is not the view's, but it is
+        # still some duty's map: filed under the duty the request named, else
+        # parked one deep for the /duty_run that stores this run's result.
+        _fld_unfiled = None
+        if not _is_live_machine and not ripple_refine and _six_open is None \
+                and not _BACKGROUND_RUN.get():
+            _fld_unfiled = _fld_snap
         if not _is_live_machine or ripple_refine:
             _fld_snap = None
+        if _fld_unfiled is not None:
+            try:
+                from motor_ai_sim import duty_fields as _df
+                _uentry = _field_snapshot_entry(
+                    _fld_unfiled, _sbres, eddy=bool(eddy),
+                    n_steps_per_period=int(n_steps_per_period),
+                    n_periods=float(n_periods),
+                    solve_time_s=(_t.time()
+                                  - _fem_transient_progress["current"].get(
+                                      "ts_start", _t.time())),
+                    key_fields=_fsnap_fields)
+                if _df.job_duty():
+                    _df.save_active(
+                        "em", _uentry,
+                        geometry_fingerprint=_sbres.get("geo_fingerprint"),
+                        computed_at=_sbres.get("computed_at"))
+                    _df.save_warm_active(_warm_pub)
+                else:
+                    _df.park_unfiled(_uentry)
+            except Exception:      # noqa: BLE001 — never fails a run
+                log.debug("transient: named-run field not filed", exc_info=True)
         if _fld_snap is not None:
             _store_transient_field_snapshot(
                 _fsnap_key, key_fields=_fsnap_fields,

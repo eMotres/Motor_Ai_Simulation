@@ -115,7 +115,7 @@ def clean_addresses(raw: Any) -> List[str]:
 
 def default_subject(order: dict, die: str, config: str, product_type: str = "motor") -> str:
     head = "%s - %s / %s" % (order.get("number") or order["id"][-8:], die, config)
-    return "%s - %s %s" % (head, order.get("motors", 1), O.unit_words(product_type)["en"]) if product_type == "motor" else head        # a count of "motors" only for a motor
+    return "%s - %s" % (head, O.count_text(order.get("motors", 1), product_type)["en"]) if product_type == "motor" else head        # a count of "motors" only for a motor
 
 
 def _line(ln: dict) -> str:
@@ -136,8 +136,8 @@ def default_body(order: dict, die: str, config: str, sender: str, mode: str, lin
     else:
         files_en = "Attached: the order sheet (%s.xlsx) and the package of drawings, models and cutting files (%s_package.zip)." % (number, number)
         files_zh = "附件：订单表（%s.xlsx）和图纸、模型、切割文件资料包（%s_package.zip）。" % (number, number)
-    count_en = (" - %s %s" % (order.get("motors", 1), O.unit_words(product_type)["en"])) if product_type == "motor" else ""     # no "N motors" for a controller or a board
-    count_zh = (" - %s %s" % (order.get("motors", 1), O.unit_words(product_type)["zh"])) if product_type == "motor" else ""
+    count_en = (" - " + O.count_text(order.get("motors", 1), product_type)["en"]) if product_type == "motor" else ""     # no "N motors" for a controller or a board
+    count_zh = (" - " + O.count_text(order.get("motors", 1), product_type)["zh"]) if product_type == "motor" else ""
     en = ("%s\n\nOrder %s - %s / %s" + count_en + "\n\n%s\n\nLines:\n%s\n%s\n%s\n\nPlease answer to %s.") % (
         ("Dear %s," % contact) if contact else "Hello,", number, die, config, files_en, lines, ("\nNotes: " + notes) if notes else "", PRICE_LINE["en"], sender)
     zh = ("%s\n\n订单 %s - %s / %s" + count_zh + "\n\n%s\n\n清单：\n%s\n%s\n%s\n\n请回复至 %s。") % (

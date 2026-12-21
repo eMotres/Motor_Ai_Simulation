@@ -223,12 +223,15 @@ def _other_duties(c: Dict[str, Any], rated: Dict[str, Any], mixed: bool = False)
 
 
 def _kv_kt(rated: Dict[str, Any]) -> Optional[str]:
-    r = rated.get("result") if isinstance(rated.get("result"), dict) else {}
-    kv = _n(r.get("kv_rpm_per_v"), 1)
+    from motor_ai_sim import voltage_3d
+    # the 3-D corrected KV, corrected once (voltage_3d.kv); the factor is the one the catalog tree served with this duty's line
+    # peak (``v_ll_peak.k``: the current passport's, else the duty's own) - a stamped result carries its own and ignores it
+    _kv = voltage_3d.kv(rated, _f((rated.get("v_ll_peak") or {}).get("k")) if isinstance(rated.get("v_ll_peak"), dict) else None)
+    kv = _n(_kv["v"], 1)
     t, i = _f(rated.get("torque_nm")), _f(rated.get("current_arms"))
     from motor_ai_sim.kv_kt import kt_from_kv
     # ONE Kt (owner 2026-11-05): from the KV, per A rms of phase current; T / I at the rated point is "Kt at load"
-    kt = _n(kt_from_kv(_f(r.get("kv_rpm_per_v"))), 3)
+    kt = _n(kt_from_kv(_f(_kv["v"])), 3)
     kt_load = _n(abs(t) / i, 3) if (t and i) else None
     return _join([f"KV {kv} rpm/V" if kv else None,
                   f"Kt {kt} N·m/A rms (from KV)" if kt else None,

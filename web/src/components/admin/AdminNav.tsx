@@ -10,7 +10,7 @@ import SubTabs from '../common/SubTabs';
 import { HeaderTabs } from '../common/PanelHeader';
 
 export type AdminSectionId =
-  | 'overview' | 'users' | 'directory' | 'signups' | 'servers' | 'usage' | 'agents' | 'agentActivity' | 'takes' | 'catalogs' | 'motorsAccess' | 'productionAccess' | 'projects' | 'digests' | 'mailing' | 'logs' | 'downloads3d' | 'verification' | 'analytics' | 'activity';
+  | 'overview' | 'users' | 'directory' | 'signups' | 'servers' | 'usage' | 'agents' | 'agentActivity' | 'takes' | 'catalogs' | 'motorsAccess' | 'productionAccess' | 'motorOverview' | 'projects' | 'digests' | 'mailing' | 'logs' | 'downloads3d' | 'verification' | 'analytics' | 'activity';
 
 export interface AdminSectionDef { id: AdminSectionId; label: string; badge?: number }
 
@@ -27,6 +27,8 @@ export const ADMIN_SECTIONS: { id: AdminSectionId; label: string }[] = [
   { id: 'catalogs', label: 'Catalogs' },
   { id: 'motorsAccess', label: 'Motors access' },
   { id: 'productionAccess', label: 'Production access' },
+  // the former top-level Overview (owner 2026-12-17: its menu item became Orders; the content stays here, unchanged)
+  { id: 'motorOverview', label: 'Overview' },
   { id: 'projects', label: 'Projects' },
   { id: 'digests', label: 'Digests' },
   { id: 'mailing', label: 'Mailing & notices' },

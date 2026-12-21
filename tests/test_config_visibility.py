@@ -347,7 +347,9 @@ WRITE_ROUTES = {         # layered-only (a registered account writes into its ow
     ("PUT", "/api/family/config/{die}/{cfg}/cad-mass"): {"grams": 9721.111, "source": "Fusion"},
     ("PATCH", "/api/family/config/{die}/{cfg}/bearings"): {"A": {"card": "618/8-2Z"}, "B": {"card": "618/8-2Z"}},
     ("PATCH", "/api/family/config/{die}/{cfg}/coil"): {"wire_beng_r": 2.5},
+    ("PATCH", "/api/family/config/{die}/{cfg}/built_conductor"): {"shape": None},
     ("PATCH", "/api/family/config/{die}/{cfg}/motor_keys"): {"keys": {"magnet_fill_up": 0.5}, "dry_run": True},
+    ("PATCH", "/api/family/config/{die}/{cfg}/free_keys"): {"keys": {"motor_length": 12}, "dry_run": True},
     ("POST", "/api/family/duty/{die}/{cfg}/{duty}/duplicate"): {"name": "copy"},
     ("POST", "/api/family/duty/{die}/{cfg}/{duty}/save_continuous_point"): {"name": "continuous"},
     ("PATCH", "/api/family/duty/{die}/{cfg}/{duty}"): {"name": "renamed"},
@@ -360,6 +362,7 @@ WRITE_ROUTES = {         # layered-only (a registered account writes into its ow
 }
 BODY_ROUTES = {          # (method, path) -> body builder(cfg)
     ("POST", "/api/family/activate"): lambda c: {"die": DIE, "config": c, "duty": DUTY},
+    ("POST", "/api/take"): lambda c: {"die": DIE, "config": c},
     ("POST", "/api/family/reattach"): lambda c: {"die": DIE, "config": c, "duty": DUTY},
     ("POST", "/api/family/duty"): lambda c: {"die": DIE, "config": c, "duty": {"name": "x", "mode": "motor", "current_arms": 1.0, "rpm": 1.0, "gamma_deg": 0.0}},
     ("POST", "/api/family/duty_result"): lambda c: {"die": DIE, "config": c, "duty": DUTY, "result": {"torque_nm": 1.0}},
@@ -381,6 +384,10 @@ SELF_GATED = {           # routes whose natural "missing" answer is not a 404: g
     ("GET", "/api/model3d/{die}/{config}/simplified.step"), ("GET", "/api/model3d/{die}/{config}/simplified.glb"),
     ("GET", "/api/model3d/{die}/{config}/simplified.json"), ("GET", "/api/model3d/{die}/{config}/simplified_view.glb"),
     ("POST", "/api/family/config/{die}/{cfg}/cad_params/import"),       # multipart; tested in tests/test_construction_params.py
+    # the full model's change list and the STEP of a part subset: the same 404 as model.glb (`_entry_for`), then the full-view / download gate
+    ("GET", "/api/model3d/{die}/{config}/changes.json"), ("POST", "/api/model3d/{die}/{config}/model.step/subset"),
+    # names only: a rename successor the caller may not see answers {"to": null}, tested below
+    ("GET", "/api/family/config_successor"),
     ("GET", "/api/propellers/cooling-options"), ("GET", "/api/propellers/{prop_id}/s1"), ("GET", "/api/system/graph"),
     # saved optimisation runs (die + config as query / body): _require_die_access(die, auth, config) answers 404 for a hidden
     # configuration, the import is catalog-write plus die-write; tested below
@@ -415,6 +422,9 @@ NOT_CONFIG_ROUTES = {    # name a `die` or a `config` that is not a catalog conf
     ("PATCH", "/api/projects/{project_id}/motors/note"),
     ("PATCH", "/api/projects/{project_id}/motors/status"), ("POST", "/api/projects/{project_id}/motors"),
     ("PATCH", "/api/projects/{project_id}/motors/report_reviewed"), ("PATCH", "/api/projects/{project_id}/motors/recommended"),
+    # board / assembly PRODUCTIONS linked to a project (die + config name a production; a motor production is refused): project edit right
+    # plus the production's owner / engineer (development/productions.py)
+    ("POST", "/api/projects/{project_id}/productions/link"), ("DELETE", "/api/projects/{project_id}/productions/link"),
     # activity digest settings of a PRODUCTION (die + config name a production, not a catalog configuration): admin only
     # (tests/test_digest.py::test_production_settings_are_admin_only)
     ("GET", "/api/digest/settings/production/{die}/{config}"), ("PUT", "/api/digest/settings/production/{die}/{config}"),
@@ -453,8 +463,16 @@ def _production_route(r) -> bool:
             or r[1].startswith("/api/motor-tests/"))
 
 
+#: GET routes whose die / config are QUERY parameters that only name the run target (#1149: coil edits, mechanical losses of that
+#: configuration): the app-wide ``motor_access.config_path_gate`` refuses a HIDDEN configuration before the route runs (404, no solve) -
+#: tested below.  KNOWN GAP, its own PR: a MISSING configuration passes the gate and the run takes the loaded context (fem_transient
+#: solves, ledger_match answers 200), so hidden and missing do not answer alike yet; the solve-target PR makes a named configuration that
+#: does not exist a 404 too.  A plain sweep entry would also run a FEM solve for the admin / granted half of the sweep.
+GATE_QUERY_ROUTES = {("GET", "/api/simulation/physics/fem_transient"), ("GET", "/api/simulation/physics/fem_transient/ledger_match")}
+
+
 def test_every_config_route_is_covered():
-    covered = set(READ_ROUTES) | set(WRITE_ROUTES) | set(BODY_ROUTES) | SELF_GATED | NOT_CONFIG_ROUTES
+    covered = set(READ_ROUTES) | set(WRITE_ROUTES) | set(BODY_ROUTES) | SELF_GATED | NOT_CONFIG_ROUTES | GATE_QUERY_ROUTES
     missing = sorted(r for r in _api_routes() if r not in covered and not _production_route(r))
     assert not missing, ("a route names a die + configuration but is not in the config-visibility sweep "
                          f"(gate it with motor_access.may_see_config and add it here): {missing}")
@@ -1755,3 +1773,27 @@ def test_saved_optimisation_runs_hide_a_hidden_configuration(env):
         assert r.status_code in (401, 403, 404), (who, r.status_code)
     r = client.get("/api/optimization/runs", params={"die": DIE, "config": PUB}, headers=env["plain"])
     assert r.status_code == 200 and r.json()["runs"] == []
+
+
+def test_config_successor_does_not_name_a_hidden_configuration(env, monkeypatch):
+    from motor_ai_sim import config_move
+    monkeypatch.setattr(config_move, "successor", lambda roots, die, cfg: {"die": DIE, "config": PRIV})
+    url = "/api/family/config_successor"
+    for who in ("plain", "anon"):
+        r = client.get(url, params={"die": DIE, "config": "L39"}, headers=env[who])
+        assert r.status_code == 200 and r.json() == {"to": None}, (who, r.text)
+    for who in ("admin", "granted"):
+        assert client.get(url, params={"die": DIE, "config": "L39"}, headers=env[who]).json() == {"to": {"die": DIE, "config": PRIV}}, who
+
+
+
+@pytest.mark.parametrize("route", sorted(GATE_QUERY_ROUTES))
+@pytest.mark.parametrize("who", ["plain", "eng", "anon"])
+def test_solve_query_routes_refuse_a_hidden_configuration_before_solving(env, route, who, monkeypatch):
+    from motor_ai_sim import jobs
+    started = []
+    monkeypatch.setattr(jobs, "run_job", lambda *a, **k: started.append(k) or (_ for _ in ()).throw(AssertionError("solve started")))
+    r = client.get(route[1], params={"die": DIE, "config": PRIV}, headers=env[who])
+    assert r.status_code == 404 and "N42SH" not in r.text, (who, r.status_code, r.text[:200])
+    assert r.json()["detail"] == f"configuration not found: {PRIV}.yaml"
+    assert started == []

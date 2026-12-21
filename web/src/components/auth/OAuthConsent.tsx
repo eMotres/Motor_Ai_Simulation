@@ -15,13 +15,20 @@ const SCOPE_TEXT: Record<string, string> = {
   'designs:write': 'Create draft machines in your workspace (never your saved motors or open machine)',
   simulate: 'Queue simulations of those drafts in your job queue (daily fair-use limit)',
   'projects:read': 'Read the specification form and your own development projects',
-  'projects:write': 'Open development projects in your name and fill and submit their specification',
+  'projects:write': 'Open development projects in your name and fill their specification; a submission waits for you to confirm it',
+  'projects:submit': 'Submit and confirm for you without asking first (specification submit, order placement, acknowledgements); never commercial terms or agreements',
+  'productions:read': 'Read what you still have to confirm in your productions (files and changes); never answers for you',
 };
-const WRITE_SCOPES = ['designs:write', 'simulate', 'projects:write'];
+const WRITE_SCOPES = ['designs:write', 'simulate', 'projects:write', 'projects:submit'];
+/** submit delegation: never ticked by default; shown but not grantable while the server has it off */
+const SUBMIT_SCOPE = 'projects:submit';
+const SUBMIT_OFF = 'Not available yet: this agent will prepare submissions and you confirm them in AeroStator.';
 
 interface Req {
   client_name: string; client_uri?: string | null; redirect_host: string; scopes: string[]; account: string;
   scope_descriptions?: Record<string, string>;
+  /** may projects:submit be granted now (server AGENT_SUBMIT_DELEGATION) */
+  submit_delegation?: boolean;
   /** Resumed from a sign-up confirmation link (bound to this account). */
   started_by_sign_up?: boolean;
 }
@@ -52,7 +59,7 @@ const OAuthConsent: React.FC = () => {
   useEffect(() => {
     if (!user || !rid) return;
     call<Req>(encodeURIComponent(rid))
-      .then((r) => { setReq(r); setPicked(r.scopes); })
+      .then((r) => { setReq(r); setPicked(r.scopes.filter((s) => s !== SUBMIT_SCOPE)); })   // submit delegation: the person ticks it
       .catch((e) => setErr(String(e.message ?? e)));
   }, [user, rid]);
 
@@ -111,10 +118,11 @@ const OAuthConsent: React.FC = () => {
         <Box sx={{ mb: 2 }}>
           {req.scopes.map((s) => (
             <Box key={s} sx={{ display: 'flex', gap: 1, alignItems: 'center', mb: 0.5 }}>
-              <Checkbox size="small" sx={{ p: 0.25 }} checked={picked.includes(s)}
+              <Checkbox size="small" sx={{ p: 0.25 }} checked={picked.includes(s)} disabled={s === SUBMIT_SCOPE && !req.submit_delegation}
                 onChange={() => setPicked((cur) => (cur.includes(s) ? cur.filter((x) => x !== s) : [...cur, s]))} />
               <Chip size="small" label={s} sx={{ fontSize: 11 }} />
-              <Typography sx={{ fontSize: 13 }}>{req.scope_descriptions?.[s] ?? SCOPE_TEXT[s] ?? s}</Typography>
+              <Typography sx={{ fontSize: 13 }}>{req.scope_descriptions?.[s] ?? SCOPE_TEXT[s] ?? s}
+                {s === SUBMIT_SCOPE && !req.submit_delegation && <Box component="span" sx={{ display: 'block', color: 'warning.main', fontSize: 12 }}>{SUBMIT_OFF}</Box>}</Typography>
             </Box>
           ))}
         </Box>

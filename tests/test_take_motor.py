@@ -400,3 +400,45 @@ def test_the_check_says_whether_a_take_is_ready_for_work(monkeypatch, dies):
     assert _refused(rt.check_take, t["id"], _w=OTHER).detail["code"] == "not_holder"
     assert rt.check_take(t["id"], _w=ADMIN)["mine"] is False                    # an administrator may look
     assert _refused(rt.check_take, "tk_nope", _w=ME).status_code == 404
+
+
+# ── a workspace that holds an OLDER version of the motor than the catalogue's (2026-12-09: the die's insulation was changed, the take then showed the old value as the taker's edits) ──
+
+def _change_the_die(dies, **geo):
+    from tests.test_duty_save_lamination_move import _yaml
+    doc = _yaml(dies / DIE / "die.yaml")
+    doc["geometry"].update(geo)
+    _write(dies / DIE / "die.yaml", doc)
+
+
+def test_the_design_signature_follows_the_design_not_a_saved_duty(dies):
+    before = fam.catalog_design_sig(DIE, CFG)
+    _write_duty(ME)                                                # a duty save changes the configuration file, not the design
+    assert fam.catalog_design_sig(DIE, CFG) == before
+    _change_the_die(dies, air_gap=fam.payload(DIE, CFG, None, None)["geometry"]["air_gap"] + 0.1)
+    assert fam.catalog_design_sig(DIE, CFG) != before
+
+
+def test_a_workspace_older_than_the_catalogue_is_not_kept_as_the_takers_edits(monkeypatch, dies):
+    old = fam.payload(DIE, CFG, None, None)["geometry"]
+    sig_at_load = fam.catalog_design_sig(DIE, CFG)
+    _change_the_die(dies, air_gap=old["air_gap"] + 0.1)           # somebody changes the stored die after the workspace loaded it
+    rt, loaded = _state(monkeypatch, {"die": DIE, "config": CFG, "design_sig": sig_at_load}, dict(old))
+    e = _refused(_route)
+    assert e.status_code == 409 and e.detail["code"] == "workspace_older_than_catalogue" and "air_gap" in e.detail["edited"]
+    assert takes.active() == [] and loaded == []                  # nothing was taken, nothing kept as "edits"
+    out = _route(replace=True)
+    assert loaded == [1] and out["kept_workspace"] is False and len(takes.active()) == 1
+    assert takes.active()[0].get("working_keys") in (None, [])
+
+
+def test_real_edits_on_an_unchanged_motor_are_still_kept_and_a_context_without_a_signature_behaves_as_before(monkeypatch):
+    stored = fam.payload(DIE, CFG, None, None)["geometry"]
+    edited = dict(stored, air_gap=stored["air_gap"] + 0.1)
+    rt, loaded = _state(monkeypatch, {"die": DIE, "config": CFG, "design_sig": fam.catalog_design_sig(DIE, CFG)}, edited)
+    out = _route()
+    assert loaded == [] and out["kept_workspace"] is True and out["edited"] == ["air_gap"]
+    takes.release(takes.active()[0]["id"], "agent1@example.com", False, "done")
+    rt, loaded = _state(monkeypatch, {"die": DIE, "config": CFG}, edited)                 # a context written before the signature existed
+    out = _route()
+    assert loaded == [] and out["kept_workspace"] is True

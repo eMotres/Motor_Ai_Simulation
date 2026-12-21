@@ -10,7 +10,7 @@ export interface OverviewProject { id: string; title: string; customer_org: stri
   stage?: string }
 export interface OverviewProduction { die: string; config: string; title: string; status: string; current_revision: string;
   order_quantity: number; product_type: string; updated_at: string; display: DisplayStateRec; production_id?: string | null }
-export interface OverviewItem { die: string; config: string; item_id: string | null; kind: 'motor' | 'board'; state: string;
+export interface OverviewItem { die: string; config: string; item_id: string | null; kind: 'motor' | 'board' | 'assembly'; state: string;
   layers: string[]; projects: Array<{ id: string; link_status: string }>; productions: string[]; works_with: string[];
   analysis_controllers: string[]; computed?: boolean }
 export interface OverviewAnswer { items: Record<string, OverviewItem>; projects: Record<string, OverviewProject>;
@@ -53,7 +53,7 @@ export function buildView(answer: OverviewAnswer, tree: TreeDie[], filter: Displ
     const state = gone.has(item.die) ? 'archived' : rowState(projects, productions);
     counts[state] += 1; counts.all += 1;
     if (filter !== 'all' && state !== filter) continue;
-    const groups = item.kind === 'board' ? controllers : motors;
+    const groups = item.kind === 'motor' ? motors : controllers;     // boards and assemblies (a test stand) are not catalog motors
     let fam = groups.get(item.die);
     if (!fam) {
       const d = dies.get(item.die);

@@ -22,11 +22,10 @@ test('the send dialog has every string in English and Chinese, with the same pla
   }
 });
 
-test('the To field and the two notes have their strings', () => {
+test('the To field has its strings and order note editors have no labels', () => {
   const en = loc('en'), zh = loc('zh-CN');
   for (const k of ['toMissing', 'saveAddress']) { assert.ok(en.send[k] && zh.send[k], k); }
-  assert.ok(en.supplierNote && zh.supplierNote && en.notes && zh.notes);
-  assert.notEqual(en.supplierNote, en.notes);
+  for (const k of ['supplierNote', 'notes']) { assert.equal(en[k], undefined); assert.equal(zh[k], undefined); }
 });
 
 test('the dialog shows sizes in KB or MB', async () => {

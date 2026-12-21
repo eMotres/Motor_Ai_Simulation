@@ -28,7 +28,8 @@
     "admin": "Admin",
     "development": "Projects",
     "designer": "Designer",
-    "overview": "Overview"
+    "overview": "Overview",
+    "orders": "Orders"
   },
   "status": {
     "connected": "Connected",
@@ -64,6 +65,7 @@
     "notifications": "Notifications",
     "computeNodes": "My compute nodes",
     "agentWebApiScope": "Normal web API",
+    "submitDelegationOff": "Not available yet: the agent prepares submissions and you confirm them in AeroStator.",
     "agentWebApiDescription": "Use the normal web API as this account, subject to its role checks and fair-use limits.",
     "agentWebApiDialogTooltip": "Agent keys can use MCP. Keys with Normal web API can call the web API as this account, subject to its role checks and fair-use limits.",
     "agentKeysTitle": "Access for agents",
@@ -833,6 +835,7 @@
     "projects": "Projects",
     "motor": "Motor",
     "board": "Board",
+    "boardOrAssembly": "Board / assembly",
     "project": "Project",
     "production": "Production",
     "worksWith": "Works with",

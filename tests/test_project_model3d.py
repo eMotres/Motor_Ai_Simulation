@@ -409,3 +409,16 @@ def test_the_header_parsers():
     tag = '"abc"'
     assert step_glb.etag_matches('"x", "abc"', tag) and step_glb.etag_matches("*", tag) and not step_glb.etag_matches(None, tag)
     assert step_glb.wants_gzip("br, gzip;q=0.5") and not step_glb.wants_gzip("gzip;q=0") and not step_glb.wants_gzip("identity") and not step_glb.wants_gzip(None)
+
+
+def test_staff_edit_and_clear_the_note_of_a_revision_audited(client, tmp_path):
+    """Owner 2026-12-17: the "what changed" note could not be corrected after the upload (422 "Unknown field(s): note")."""
+    row = upload(client, note="first text").json()
+    r = client.patch(f"{URL}/{row['id']}", headers=hdr("t-staff"), json={"note": "  corrected   text "})
+    assert r.status_code == 200 and r.json()["note"] == "corrected text"
+    assert "model3d.note" in audit_actions(tmp_path)
+    r = client.patch(f"{URL}/{row['id']}", headers=hdr("t-staff"), json={"note": None})
+    assert r.status_code == 200 and r.json()["note"] == ""
+    assert client.patch(f"{URL}/{row['id']}", headers=hdr("t-staff"), json={"note": 5}).status_code == 422
+    assert client.patch(f"{URL}/{row['id']}", headers=hdr("t-staff"), json={"note": "x" * 5000}).status_code == 422
+    assert client.patch(f"{URL}/{row['id']}", headers=hdr("t-owner"), json={"note": "x"}).status_code == 403    # staff only, as before

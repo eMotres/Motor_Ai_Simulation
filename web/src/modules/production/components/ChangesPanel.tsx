@@ -7,10 +7,12 @@ import HelpTip from '../../../components/common/HelpTip';
 import { productionApi } from '../api';
 import { ackStatus, alertSummary, canAckRole, hasAcked, makeBilingual, nextRevision, replaceableDocs, sortRevisions, supersedePairs, unackedRevisions } from '../helpers';
 import type { DocumentRec, Lang, Member, ProdCtx, Revision, RevisionPreview } from '../types';
+import ConfirmStatusLine from './ConfirmStatusLine';
+import type { ConfirmStatus } from '../confirmations';
 
 const PANEL = { bgcolor: 'var(--panel-2)', border: '1px solid var(--line-soft)', borderRadius: 1.5 } as const;
 
-const ChangesPanel: React.FC<{ revisions: Revision[]; currentRevision: string; ctx: ProdCtx; members?: Member[] }> = ({ revisions, currentRevision, ctx, members = [] }) => {
+const ChangesPanel: React.FC<{ revisions: Revision[]; currentRevision: string; ctx: ProdCtx; members?: Member[]; confirm?: ConfirmStatus | null }> = ({ revisions, currentRevision, ctx, members = [], confirm = null }) => {
   const { t } = useTranslation('production');
   const ui = useContentLang();
   const [summary, setSummary] = useState('');
@@ -122,6 +124,7 @@ const ChangesPanel: React.FC<{ revisions: Revision[]; currentRevision: string; c
               )}
             <Typography sx={{ fontSize: 11, color: 'var(--text-4)' }}>{t('changes.ackedBy', { count: r.acknowledgements.length })}</Typography>
           </Box>
+          {confirm?.enabled && <ConfirmStatusLine block={confirm.revisions?.find((x) => x.rev === r.number)} testId="confirm-status-revision" />}
           <BilingualText value={r.summary} bold canConfirm={ctx.canEdit} die={ctx.die} config={ctx.config}
             tref={{ entity: 'revision', entity_id: r.number, field: 'summary' }} onChanged={ctx.reload} />
           {r.changes.map((c, i) => (

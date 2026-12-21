@@ -123,10 +123,7 @@ def delete_order(die: str, config: str, order_id: str, who: str) -> dict:
     def drop(d):
         d["orders"] = [o for o in d.get("orders", []) if o.get("id") != order_id]
         entry = {"id": order_id, "number": order.get("number"), "at": models._now(), "by": who, "lines": len(order["lines"])}
-        tail = str(order.get("number") or "").rsplit("-", 1)[-1]
-        if tail.isdigit() and int(tail) == int(d.get("counter") or 0) and not order.get("placed_at"):
-            d["counter"] = int(d["counter"]) - 1                  # the last number issued and never placed: given back (the record of the deletion stays)
-            entry["returned"] = True
+        # the number is never given back (owner 2026-12-17: one global series; a number once issued names one order only)
         d.setdefault("deleted", []).append(entry)
     store.mutate_file(die, config, O.ORDERS_FILE, drop)
     _prune_prices(die, config, order_id, set())
@@ -498,12 +495,27 @@ def public(die: str, config: str, order: dict, with_prices: bool) -> dict:
         out["attachments"] = [a for a in order.get("attachments", []) if a.get("kind") not in ("invoice", "payment_proof")]
         return out
     prices = prices_of(die, config, order["id"])
+    changed: dict = {}
+    if any(p.get("source") == "quote" for p in prices.values() if isinstance(p, dict)):
+        from motor_ai_sim.production import order_quotes
+        changed = order_quotes.part_changes(die, config)
     totals: dict = {}
     lines = []
     for ln in out["lines"]:
         p = prices.get(ln["part_id"])
         if p:
             totals[p["currency"]] = round(totals.get(p["currency"], 0.0) + p["unit_price"] * ln["qty"], 2)
+            if p.get("source") == "quote" and changed.get(ln["part_id"], "") > str(p.get("quoted_at") or "~"):
+                p = {**p, "part_changed": True}                 # quoted before the part changed (owner 2026-12-16, Q4): marked, the price applies
+            if p.get("source") == "quote":
+                from motor_ai_sim.production import order_quotes
+                if order_quotes.break_moved(p, ln["qty"]):
+                    p = {**p, "break_moved": True}              # our quantity edit moved the line to another break: waiting for his submit
+                p = {k: v for k, v in p.items() if k != "breaks"}
         lines.append({**ln, "price": p})
     out["lines"], out["totals"] = lines, totals
+    from motor_ai_sim.production import order_quotes
+    sub = order_quotes.last_submit(die, config, order["id"])
+    if sub:                                                     # the supplier's last submit of prices, and whether its mail reached us
+        out["supplier_submit"] = {"at": sub.get("at"), "by": sub.get("by"), "changes": sub.get("changes"), "mail": (sub.get("mail") or {}).get("result")}
     return out

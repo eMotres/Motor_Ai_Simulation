@@ -28,7 +28,8 @@
     "admin": "管理",
     "development": "项目",
     "designer": "设计器",
-    "overview": "总览"
+    "overview": "总览",
+    "orders": "订单"
   },
   "status": {
     "connected": "已连接",
@@ -64,6 +65,7 @@
     "notifications": "通知",
     "computeNodes": "我的计算节点",
     "agentWebApiScope": "常规网页 API",
+    "submitDelegationOff": "暂不可用：代理只会准备提交，由您在 AeroStator 中确认。",
     "agentWebApiDescription": "以此账户身份使用常规网页 API，并遵循该账户的角色权限和公平使用限制。",
     "agentWebApiDialogTooltip": "代理密钥可使用 MCP。启用“常规网页 API”的密钥可代表此账户调用网页 API，并遵循该账户的角色权限和公平使用限制。",
     "agentKeysTitle": "智能体访问",
@@ -833,6 +835,7 @@
     "projects": "项目",
     "motor": "电机",
     "board": "电路板",
+    "boardOrAssembly": "电路板 / 装配",
     "project": "项目",
     "production": "生产",
     "worksWith": "配套",

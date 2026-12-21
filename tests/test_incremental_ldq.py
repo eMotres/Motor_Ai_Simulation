@@ -71,6 +71,10 @@ class _FakeP2:
     def pad2(self, Pro, free, xf):
         return np.asarray(xf).ravel()
 
+    def reduce(self, M, Pro, free):
+        # the real P2.reduce (dac2d039) is this expression bit for bit (tests/test_p2_reduce.py); the frozen-permeability probe calls it
+        return (Pro.T @ M @ Pro).tocsr()[free][:, free].tocsc()
+
 
 def _machine(th: float, Ld: float, Lq: float, Ldq: float = 0.0,
              psi_pm_star: float = 0.0, n_parallel: int = 1):

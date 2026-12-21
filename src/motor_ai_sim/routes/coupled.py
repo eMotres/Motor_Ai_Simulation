@@ -4457,13 +4457,21 @@ def _thermal_solve(body: Dict[str, Any], cooling: Dict[str, Any], *,
     if capture is not None:
         kw["_em_capture"] = capture
 
-    th._progress.start(total=2, kind="field",
-                       phase="loss map — the coupled run's own solve",
-                       composition="conduction + post-processing")
+    # INSIDE A RUN the thermal half has no tracker of its own: progress.py resolves every router's `_progress` to the CURRENT run,
+    # so a start()/finish() here re-targeted the coupled run's own bar - its total went to 2, its stage row and clock were reset,
+    # its kind stayed "field" (the strip lost its "Coupled" name) and finish() marked the loop done after its first thermal pass
+    # (2026-12-17).  The loop reports "iteration k/n — thermal" itself; the solve still checks for a Stop at every phase.
+    from motor_ai_sim import progress as _prog
+    _own_bar = _prog.current_run() is None
+    if _own_bar:
+        th._progress.start(total=2, kind="field",
+                           phase="loss map — the coupled run's own solve",
+                           composition="conduction + post-processing")
     try:
-        out = th.solve_thermal_field(progress=th._progress.callback(), **kw)
+        out = th.solve_thermal_field(progress=th._progress.callback() if _own_bar else None, **kw)
     finally:
-        th._progress.finish()
+        if _own_bar:
+            th._progress.finish()
     try:
         # `geo` is dropped from the remembered params for the same reason the
         # thermal route never stores it: it is the whole machine as a JSON
@@ -5774,15 +5782,20 @@ def run(body: Dict[str, Any] = Body(default_factory=dict),
     tok = None if _record_wanted(body) else _rr.suppress()
     # A LIMIT SEARCH files its own answer (``coupled_limit``); the solves inside it must not re-file the duty's thermal / em_run / rotor_stress / modes /
     # critical_speeds with the limit point's numbers (found 2026-11-30: 190.33 A filed over a 145.2 A duty).
-    tok_kinds = None
+    # On a LIMIT DUTY (its own answer is the limit point) the limit point's maps are the duty's and are filed; the rows stay withheld.
+    tok_kinds = tok_maps = None
     try:
         if _solve_to(body) in ("limits", "continuous"):
             tok_kinds = _rr.suppress_kinds(_rr.LIMIT_SEARCH_WITHHELD)
+            from motor_ai_sim import duty_fields as _df
+            if _df.active_duty_is_limit():
+                tok_maps = _rr.own_limit_maps()
         out = _run(body, authorization)
         if preset_rec is not None and isinstance(out, dict):
             out["mesh_preset"] = preset_rec
         return out
     finally:
+        _rr.restore_limit_maps(tok_maps)
         _rr.restore_kinds(tok_kinds)
         _rr.restore(tok)
 

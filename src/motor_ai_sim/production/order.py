@@ -353,13 +353,10 @@ def build_lines(die: str, config: str, list_name: str, bom_file: str, items: Any
 
 
 def next_number(d: dict, year: Optional[int] = None) -> str:
-    """The readable number of the next order of a production: ``PO-<year>-<running number>``, unique and never reused (the counter is kept in the
-    file even when an order is deleted) - except the number of a DRAFT that was never placed and was the last one issued, which is given back
-    (``order_flow.delete_order``)."""
-    numbered = len([o for o in d.get("orders", []) if isinstance(o, dict) and o.get("number")])
-    kept = len([x for x in d.get("deleted", []) if isinstance(x, dict) and not x.get("returned")])           # a number given back is free again
-    d["counter"] = max(int(d.get("counter") or 0), numbered + kept) + 1
-    return "PO-%d-%03d" % (year or datetime.datetime.now(datetime.timezone.utc).year, d["counter"])
+    """The readable number of the next order: ``PO-<year>-<running number>``, unique across ALL productions and never reused, a deleted or
+    failed order's number included (``order_numbers``, owner 2026-12-17).  ``d`` (this production's orders file) is no longer counted."""
+    from motor_ai_sim.production import order_numbers
+    return order_numbers.allocate(year)
 
 
 def make_order(die: str, config: str, who: str, list_name: str, bom_file: str, company_id: str, items: Any, order_qty: int,
@@ -381,8 +378,7 @@ def make_order(die: str, config: str, who: str, list_name: str, bom_file: str, c
         order["po"] = _po_draft(die, config, who, order) if company["id"] else None            # no manufacturer yet: no PO draft until one is set
     except (ValueError, KeyError, OSError) as exc:             # the Directory refused the PO draft: no order is left behind and the person gets the reason, not a 500
         def drop(d):
-            d["orders"] = [o for o in d.get("orders", []) if o.get("id") != order["id"]]
-            d["counter"] = max(0, int(d.get("counter") or 0) - 1)
+            d["orders"] = [o for o in d.get("orders", []) if o.get("id") != order["id"]]     # its number stays spent (never reused)
         store.mutate_file(die, config, ORDERS_FILE, drop)
         raise OrderError("po_failed", "The draft purchase order could not be saved in the Directory: %s" % str(exc)[:200], status=502) from None
 
@@ -511,8 +507,18 @@ def _both(pair: dict) -> str:
 def unit_words(product_type: str = "motor") -> dict:
     """What an order counts: motors for a motor production, neutral "units 套" for any other product (a controller, an electronics board): the order sheet and the mail use these."""
     if product_type == "motor":
-        return {"en": "motors", "zh": "台电机", "head_total": "Motors 台数", "head_per": "Per motor 每台"}
-    return {"en": "units", "zh": "套", "head_total": "Units 套数", "head_per": "Per unit 每套"}
+        return {"en": "motors", "en_one": "motor", "zh": "台电机", "head_total": "Motors 台数", "head_per": "Per motor 每台"}
+    return {"en": "units", "en_one": "unit", "zh": "套", "head_total": "Units 套数", "head_per": "Per unit 每套"}
+
+
+def count_text(n: Any, product_type: str = "motor") -> dict:
+    """"1 motor" / "10 motors" (English singular for one; Chinese has no plural): the count of an order in the mail, its subject and its message."""
+    w = unit_words(product_type)
+    try:
+        one = int(n) == 1
+    except (TypeError, ValueError):
+        one = False
+    return {"en": "%s %s" % (n, w["en_one"] if one else w["en"]), "zh": "%s %s" % (n, w["zh"])}
 
 
 def build_xlsx(order: dict, production_title: str = "", product_type: str = "motor") -> bytes:

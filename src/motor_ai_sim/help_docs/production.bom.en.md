@@ -1,0 +1,49 @@
+# Production: BOM
+
+<!-- scope:parts -->
+Open **BOM** to review the parts available to your account. A row opens its part card below the table with the part details, current drawings and model, linked documents and discussion. The columns visible to you mean:
+
+- **#**: row number.
+- **Title**: part name; select it to open the part card.
+- **Type**: **Made**, **Purchased**, **Consumable**, or **Sub-assembly**, as assigned to the part.
+- **Per motor**: quantity used in one motor.
+- **Order qty**: pieces required for this production batch.
+- **Procurement**: current procurement state.
+- **Ordered**: recorded order date.
+- **Due**: need-by date; if unset, the recorded due date.
+- **Received**: date when accepted receipts meet the required quantity; hover for receipt quantities. It stays blank while receipts are partial.
+- **Material / finish**: the part's material and finish.
+- **Coating**: coating value/category where available.
+
+<!-- own_quotes -->
+In **Quotes**, enter or update your own offer for assigned parts. Enter unit prices by quantity break, currency, lead time, minimum order quantity, tooling charge, validity date and note, then select **Save**; an offer file can be attached. In **My orders**, use **Enter price** or **Edit**. **Import quotation file** extracts a file for review and saves nothing until you confirm it. Use **Submit prices** to send entered prices for that order; after a change, use **Submit again**. Your quote is private to you and MOTRES.
+<!-- /own_quotes -->
+<!-- /scope:parts -->
+
+<!-- scope:full -->
+The production **BOM** also shows quantities, materials and procurement progress. The **Order qty** control above the table is the number of motors in the production order. The table's **Order qty** is the number of pieces required for the batch: for ordinary rows it is **Per motor** multiplied by **Order qty**; a **per order** row has one fixed batch quantity. Changing **Order qty** recalculates ordinary row totals, but leaves per-order quantities and the Tooling list unchanged.
+
+Select **Show in 3D** on a part to open it in the **3D** tab.
+
+The procurement columns are:
+
+- **Procurement**: **Received** means accepted receipts meet the required quantity; **Partial** means some was accepted but the requirement is not met; **Late** means expected arrival is before today; **At risk** means expected arrival is later than the need-by date; **Confirmed** means a supplier date is recorded; **Ordered** means an order date is recorded; **To order** means the order-by date has arrived but the part is not ordered; **Not ordered** means the remaining need is not yet due to order.
+- **Ordered**: date recorded for the order.
+- **Due**: need-by date; if unset, the recorded due date.
+- **Received**: date when accepted receipts cumulatively meet the required quantity; hover the date to see receipt quantity details. It may remain blank while receipts are partial.
+
+Use the **Tooling** tab for tooling and fixtures. Its quantities are total quantities, independent of **Order qty**.
+<!-- /scope:full -->
+
+<!-- bom_prices -->
+For the motor BOM, **Price / motor** is the cost for one motor for that line: one-piece price multiplied by **Per motor**. It is not the price of one piece. For a **per order** row, the cost line is not multiplied by the number of motors. **Line total ({count} pcs)** is the production-order line amount: for an ordinary line it is the stored per-motor amount times **Order qty**; for a **per order** line it is the stored batch amount once. **Currency** and **Note** describe that cost row. The separate **Assembly cost** summary is per motor and is added to the per-motor total.
+
+In **Tooling**, **Unit price** is for one piece and **Line total (qty x price)** uses the tooling quantity.
+<!-- /bom_prices -->
+
+<!-- edit -->
+To place an order from BOM rows, choose parts, set quantities and use **Order this part** / **Make order**. Draft positions can be changed and saved; placing an order writes its procurement status.
+<!-- /edit -->
+
+
+

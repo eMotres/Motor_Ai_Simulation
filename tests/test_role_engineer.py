@@ -57,7 +57,7 @@ def _audit(env):
 # -- role validation ----------------------------------------------------------
 
 def test_roles_and_validation(env):
-    assert U.ROLES == ("user", "engineer", "admin")
+    assert U.ROLES == ("user", "oem", "engineer", "admin")         # "oem" (the factory account) joined the roles
     with pytest.raises(ValueError):
         U.create_user("x@example.com", "password-x", role="superuser")
     with pytest.raises(ValueError):

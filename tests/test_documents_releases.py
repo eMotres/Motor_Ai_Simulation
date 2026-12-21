@@ -168,8 +168,24 @@ def test_a_stored_release_the_caller_cannot_see_falls_back_to_the_newest_visible
     assert listing(client, "cust")["current_release"] == "B"
 
 
+def test_superseded_documents_are_view_only_for_the_customer_side_by_default(client, board):
+    """Owner 2026-12-18: a superseded release is view only - no single file, no ZIP - for every customer-side role; staff keep it."""
+    doc = board["a_bom"]["id"]
+    assert documents.SUPERSEDED_SINGLE_DOWNLOAD is False
+    for who in ("cust", "owner", "eng"):
+        assert listing(client, who)["superseded_download"] is False
+        assert client.get("/api/projects/p1/documents/%s/download" % doc, headers=hdr(who)).status_code == 403
+        assert client.get("/api/projects/p1/documents.zip?revision=A", headers=hdr(who)).status_code == 403
+        assert client.get("/api/projects/p1/documents/%s/download" % board["b_bom"]["id"], headers=hdr(who)).status_code == 200
+        assert client.get("/api/projects/p1/documents.zip?revision=B", headers=hdr(who)).status_code == 200
+    assert listing(client, "admin")["superseded_download"] is True
+    assert client.get("/api/projects/p1/documents/%s/download" % doc, headers=hdr("admin")).status_code == 200
+    assert client.get("/api/projects/p1/documents.zip?revision=A", headers=hdr("admin")).status_code == 200
+
+
 def test_single_download_of_a_superseded_document(client, board, tmp_path, monkeypatch):
     doc = board["a_bom"]["id"]
+    monkeypatch.setattr(documents, "SUPERSEDED_SINGLE_DOWNLOAD", True)
     assert listing(client, "cust")["superseded_download"] is True
     assert client.get("/api/projects/p1/documents/%s/download" % doc, headers=hdr("cust")).status_code == 200
     audit = [json.loads(x) for x in (tmp_path / "projects" / "p1" / "audit.jsonl").read_text().splitlines() if x.strip()]

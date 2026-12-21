@@ -504,15 +504,79 @@ def test_layered_customer_patch_renames_only_her_workspace_copy(layered):
     r = c.patch(f"/api/family/config/{DIE}/{CFG}", json={"name": NEW}, headers=layered["alice"])
     assert r.status_code == 200, r.text
     assert r.json()["scope"] == "workspace" and "user_grants" not in _stores(r.json())
+    # a non-admin's own variant of a die that is also in the catalog always carries the account's suffix (the die-naming rule of
+    # 2026-10-26, #429; routes/family.py: "fast" -> "fast vadim"): her copy is named "<requested> alice"
+    got = r.json()["to"]["config"]
+    assert got == f"{NEW} alice"
     mine = ws / "dies" / DIE
-    doc = yaml.safe_load((mine / f"{NEW}.yaml").read_text(encoding="utf-8"))
-    assert doc["name"] == NEW and doc["duties"][0]["runs"]["sine"]["payload_file"] == f"runs/{NEW}/rated/sine.json"
-    assert (mine / "runs" / NEW / "rated" / "sine.json").is_file()            # copied from the shared layer
-    assert _read_json(ws / ".duty_results.json")["results"] == {DIE: {NEW: {DUTY: {"coupled": {"t_max": 88.0}}}}}
-    assert _read_json(ws / ".family_context.json")["config"] == NEW
+    doc = yaml.safe_load((mine / f"{got}.yaml").read_text(encoding="utf-8"))
+    assert doc["name"] == got and doc["duties"][0]["runs"]["sine"]["payload_file"] == f"runs/{got}/rated/sine.json"
+    assert (mine / "runs" / got / "rated" / "sine.json").is_file()            # copied from the shared layer
+    assert _read_json(ws / ".duty_results.json")["results"] == {DIE: {got: {DUTY: {"coupled": {"t_max": 88.0}}}}}
+    assert _read_json(ws / ".family_context.json")["config"] == got
     # the shared catalog - its file, its runs, its ledger - and her grants are untouched
     assert _digest(shared) == shared_before
     assert sorted(U.get_stored_motor_grants(ALICE)["configs"]) == sorted([f"{DIE}/{CFG}", f"{DIE}/{SIB}"])
     # the plan (dry run) is an admin action
     assert c.post(f"/api/family/config/{DIE}/{SIB}/rename?dry_run=1", json={"name": "x"},
                   headers=layered["alice"]).status_code == 403
+
+
+def _spec_on_sibling(world, value=CFG):
+    """The sibling's production reads its specification from the configuration being renamed (production/spec_config.py)."""
+    from motor_ai_sim.production.store import _safe_slug
+    p = world / "production" / _safe_slug(DIE) / _safe_slug(SIB) / "production.json"
+    _write_json(p, {"die": DIE, "config": SIB, "spec_config": value, "spec_config_history": [
+        {"by": "owner@example.com", "at": "2026-12-10T10:00:00Z", "reason": "spec from the newer one", "old": None, "new": value}]})
+    return p
+
+
+def test_rename_carries_the_spec_config_of_another_production(world):
+    from motor_ai_sim.production import spec_config as SC
+    p = _spec_on_sibling(world)
+    before = _digest(world)
+    out = _rename(dry=True)
+    assert [c["where"] for c in out["changes"] if c["store"] == "production_spec_config"] == [str(p)]
+    assert _digest(world) == before
+    _rename()
+    doc = _read_json(p)
+    assert doc["spec_config"] == NEW and doc["config"] == SIB
+    assert [(h["old"], h["new"]) for h in doc["spec_config_history"]] == [(None, NEW)]
+    assert SC.spec_motor(doc, DIE, SIB) == (DIE, NEW)                 # resolves to the renamed file, no 404
+    audit = (p.parent / "audit.jsonl").read_text(encoding="utf-8")
+    assert '"spec_config.follow"' in audit and f"{DIE}/{NEW}" in audit
+
+
+def test_rename_leaves_a_spec_config_of_another_configuration(world):
+    p = _spec_on_sibling(world, value="L120")
+    raw = p.read_bytes()
+    out = _rename()
+    assert "production_spec_config" not in _stores(out) and p.read_bytes() == raw
+
+
+def test_a_failed_rename_restores_the_spec_config(world, monkeypatch):
+    p = _spec_on_sibling(world)
+    before = _digest(world)
+
+    def boom(ctx):
+        raise RuntimeError("disk full")
+    steps = list(CM.GLOBAL_STEPS)
+    steps.insert(steps.index(CM.step_production) + 1, boom)
+    monkeypatch.setattr(CM, "GLOBAL_STEPS", tuple(steps))
+    with pytest.raises(HTTPException) as e:
+        _rename()
+    assert e.value.status_code == 500 and "rolled back" in e.value.detail
+    assert _digest(world) == before and _read_json(p)["spec_config"] == CFG
+
+
+def test_an_unreadable_production_record_blocks_the_rename(world):
+    from motor_ai_sim.production.store import _safe_slug
+    p = world / "production" / _safe_slug(DIE) / _safe_slug(SIB) / "production.json"
+    p.write_text("{not json", encoding="utf-8")
+    with pytest.raises(HTTPException) as e:
+        _rename()
+    assert e.value.status_code == 409 and "cannot be read" in e.value.detail
+    dies = world / "dies" / DIE
+    assert (dies / f"{CFG}.yaml").is_file() and not (dies / f"{NEW}.yaml").exists()
+    assert p.read_text(encoding="utf-8") == "{not json"
+    assert (world / "production" / _safe_slug(DIE) / _safe_slug(CFG) / "production.json").is_file()

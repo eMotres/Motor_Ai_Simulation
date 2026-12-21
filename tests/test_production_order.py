@@ -114,7 +114,7 @@ def test_a_part_without_category_or_coating_stays_bit_identical():
 def test_categories_route_and_the_editor_sets_a_category_coating_and_magnetisation(env):
     c, h = env["client"], env["engineer"]
     r = c.get(f"{URL}/categories", headers=h).json()
-    assert [x["id"] for x in r["categories"]][-1] == "other" and len(r["categories"]) == 8
+    assert [x["id"] for x in r["categories"]][-1] == "other" and len(r["categories"]) == 9 and "print3d" in [x["id"] for x in r["categories"]]
     assert r["parts"]["pt_lam"]["proposed"] == "lamination" and r["parts"]["pt_lam"]["category"] is None
     p = c.patch(f"{URL}/parts/pt_misc", headers=h, json={"category": "fastener", "coating": {"en": "Zinc", "zh": "镀锌"}, "magnetisation": ""})
     assert p.status_code == 200 and p.json()["category"] == "fastener" and p.json()["coating"] == {"en": "Zinc", "zh": "镀锌"}
@@ -465,21 +465,17 @@ def get(env, oid, who="engineer"):
     return env["client"].get(f"{URL}/orders/{oid}", headers=env[who]).json()
 
 
-def test_numbers_are_readable_unique_and_a_number_is_reused_only_when_a_never_placed_draft_was_the_last_issued(env):
+def test_numbers_are_readable_unique_and_never_reused(env):
+    # 2026-12-17: one global series (production.order_numbers); a deleted draft's number is NOT given back any more - a number names one order
     c, h = env["client"], env["engineer"]
     a, b = mk(env), mk(env)
     year = a["created_at"][:4]
     assert a["number"] == f"PO-{year}-001" and b["number"] == f"PO-{year}-002"
     assert c.delete(f"{URL}/orders/{b['id']}", headers=h).status_code == 200
     n = mk(env)
-    assert n["number"] == f"PO-{year}-002"                                                     # the last issued, never placed: its number is given back
-    d = mk(env)
-    assert d["number"] == f"PO-{year}-003"
-    assert c.delete(f"{URL}/orders/{n['id']}", headers=h).status_code == 200                   # 002 is NOT the last any more (003 exists)
-    e = mk(env)
-    assert e["number"] == f"PO-{year}-004"                                                     # so 002 stays unused
+    assert n["number"] == f"PO-{year}-003"                                                     # 002 stays spent
     doc = json.loads(json.dumps(store.load_file(DIE, CONFIG, "orders.json")))
-    assert [(x["number"], bool(x.get("returned"))) for x in doc["deleted"]] == [(f"PO-{year}-002", True), (f"PO-{year}-002", False)]   # both deletions are on record
+    assert [(x["number"], bool(x.get("returned"))) for x in doc["deleted"]] == [(f"PO-{year}-002", False)]   # the deletion is on record
 
 
 def test_motors_and_spares_total_and_the_excel_and_procurement_row(env):
@@ -695,7 +691,7 @@ def test_a_directory_refusal_leaves_no_order_behind_and_answers_with_the_reason(
         assert r.status_code == 502 and r.json()["detail"]["code"] == "po_failed" and "Directory" in r.json()["detail"]["message"]
         assert c.get(f"{URL}/orders", headers=env["engineer"]).json()["orders"] == []
     ok = order(env, ["pt_shaft"])
-    assert ok.status_code == 200 and ok.json()["order"]["number"].endswith("-001")                         # the number was not used up
+    assert ok.status_code == 200 and ok.json()["order"]["number"].endswith("-002")                         # the failed order's number stays spent (2026-12-17)
 
 
 def test_create_conditions_that_do_not_stop_an_order(env):

@@ -365,7 +365,8 @@ def test_no_caller_pins_a_method_or_the_shortcut():
     expression), and nothing sets SB_EDDY_METHOD / SB_TDM_DEMAG."""
     hits = []
     for p in SRC.rglob("*.py"):
-        tree = ast.parse(p.read_text(encoding="utf-8", errors="replace"))
+        # utf-8-sig: a source file may start with a BOM (development/__init__.py, #596); Python imports it, ast.parse of the raw text would not
+        tree = ast.parse(p.read_text(encoding="utf-8-sig", errors="replace"))
         for node in ast.walk(tree):
             if isinstance(node, ast.Call):
                 for kw in node.keywords:

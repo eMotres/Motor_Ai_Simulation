@@ -996,14 +996,32 @@ def layers(prefer_shared: Optional[bool] = None) -> list:
                        owner_id=d.name)
                  for d in mine + [d for d in owners if d.name != ws.id]]
     shared = Layer(LAYER_SHARED, Path(str(shared_root())) / "dies")
+    shared_only_first = _SHARED_FIRST.get()
     if prefer_shared is None:
-        prefer_shared = is_verified_admin_request()
+        prefer_shared = shared_only_first or is_verified_admin_request()
     out = ([shared, ws_layer, *published] if prefer_shared
            else [ws_layer, *published, shared])
     out.extend(source_layers())
-    if take_layer is not None:                           # the holder's working copy of the taken die(s): read FIRST, written in place - as a workspace copy is
+    if take_layer is not None and not shared_only_first:  # the holder's working copy of the taken die(s): read FIRST, written in place - as a workspace copy is
         out.insert(0, Layer(LAYER_WORKSPACE, take_layer))
     return out
+
+
+#: set by :func:`shared_first`: this call reads the catalog as saved - the shared layer first, no take copy (owner 2026-12-17)
+_SHARED_FIRST: "ContextVar[bool]" = ContextVar("motor_ai_sim_shared_first", default=False)
+
+
+@contextmanager
+def shared_first() -> Iterator[None]:
+    """``with shared_first():`` (or as a decorator) - every catalog read inside reads the SHARED catalog first and never a take copy, whoever
+    asks.  For the pages that must look the same to every reader: a production's motor sheet, test sheet and list designation (coordinator
+    2026-12-17: a label written into one account's workspace copy showed to that account only, the factory saw another name).  A die that
+    exists only in a workspace copy still falls through to it."""
+    token = _SHARED_FIRST.set(True)
+    try:
+        yield
+    finally:
+        _SHARED_FIRST.reset(token)
 
 
 def take_dies_dir() -> Optional[Path]:

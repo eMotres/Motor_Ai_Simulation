@@ -497,8 +497,13 @@ from motor_ai_sim.production.admin_routes import router as production_admin_rout
 app.include_router(production_router)
 from motor_ai_sim.production.checklist_routes import router as production_checklist_router; app.include_router(production_checklist_router)   # mass-production checklist
 from motor_ai_sim.production.motor_spec_routes import router as production_motor_spec_router; app.include_router(production_motor_spec_router)   # motor specification table
+from motor_ai_sim.production.offers_routes import router as production_offers_router; app.include_router(production_offers_router)   # supplier quotes + My parts (owner 2026-12-15)
 from motor_ai_sim.production.invoice_routes import router as production_invoice_router; app.include_router(production_invoice_router)   # factory invoice -> reviewed proposal (owner 2026-11-30)
 from motor_ai_sim.production.order_routes import router as production_order_router, link_router as production_order_link_router; app.include_router(production_order_router); app.include_router(production_order_link_router)   # BOM Order mode: package + PO draft (owner 2026-11-30)
+from motor_ai_sim.production.orders_all import router as orders_all_router; app.include_router(orders_all_router)   # Orders: every order the caller may see (owner 2026-12-17)
+from motor_ai_sim.production.shop_routes import router as shop_orders_router; app.include_router(shop_orders_router)   # shop orders: outside purchases, never sent (2026-12-17)
+from motor_ai_sim.production.stock_routes import router as stock_router; app.include_router(stock_router)   # stock: to_stock of received shop orders + corrections (2026-12-17)
+from motor_ai_sim.production.confirm_routes import router as confirm_router; app.include_router(confirm_router)   # confirmation of every production change (2026-12-17)
 app.include_router(production_admin_router)
 # Development projects share the Production module's authentication conventions.
 from motor_ai_sim.development.routes import router as development_router
@@ -1182,7 +1187,10 @@ def get_full_config(geo: Optional[str] = None):
                 _o = _json.loads(geo)
                 if isinstance(_o, dict) and _o:
                     _ov = _o
-                    geo_dict = {**geo_dict, **_o}
+                    # the optional keys as the solver's merge (merge_geo_override) resolves them: a whole lamination silent on the
+                    # notch flag is notched (merge_machine; no registry key is reset for an inferred override, as before)
+                    from motor_ai_sim.geometry.motor_geometry import merge_machine as _mm_full
+                    geo_dict = _mm_full(geo_dict, _o, keep_none=True, reset=None)
             except Exception:
                 pass
         # Geometry-derived end-winding factor: the mean turn of the tooth coil built by

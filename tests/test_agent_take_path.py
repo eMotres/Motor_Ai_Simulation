@@ -117,7 +117,7 @@ def test_a_plain_engineer_with_a_take_stays_closed_and_nothing_else_opens_for_th
         assert _gate_refused(_call(c, m, p, c.eng(**{"X-Take-Id": t["id"]}))), (m, p)                    # the exception is the agent accounts', not every engineer's
     tid = _take(c)["take"]["id"]
     h = c.agent(**{"X-Take-Id": tid})
-    assert _gate_refused(c.put("/api/geometry", json={}, headers=h))                                     # other routes of the same prefixes stay admin
+    assert _gate_refused(c.post("/api/geometry/parameter", json={}, headers=h))                          # other routes of the same prefixes stay admin
     assert _gate_refused(c.patch("/api/mesh/config", json={}, headers=h))
     assert _gate_refused(c.post("/api/geometry/reset", json={}, headers=h))
     assert _gate_refused(c.patch("/api/materials/global", json={}, headers=h)) or c.patch("/api/materials/global", json={}, headers=h).status_code in (404, 405)
@@ -279,6 +279,63 @@ def test_a_rename_whose_target_file_did_not_land_is_rolled_back_not_done(stack, 
         cm.run(family, DIE, CFG, DIE, src_dir=c.shared, dst_dir=c.shared, dry_run=False, copy=False, glob_scope=True, actor="x", new_cfg="L50-16t")
     assert (c.shared / f"{CFG}.yaml").is_file() and not (c.shared / "L50-16t.yaml").exists()
 
+
+# ── c) the geometry write of an agent inside its own take (owner 2026-12-09: a configuration with other turns, wire, insulation through the interface) ─────────
+
+WIRE = {"num_wires_per_slot": 25, "wire_height": 0.5, "insulation_thickness": 0.2}
+
+
+def test_the_geometry_write_opens_only_inside_the_agents_own_active_take(stack):
+    c = stack
+    url = "/api/geometry?allow_die_transition=false"
+    assert _gate_refused(c.put(url, json=WIRE, headers=c.agent()))                                      # no take
+    assert _gate_refused(c.put(url, json=WIRE, headers=c.agent(**{"X-Take-Id": "tk_unknown"})))
+    other = takes.create("Other Die", "A", "config", AGENT2, "x", "x", "fp")["id"]
+    assert _gate_refused(c.put(url, json=WIRE, headers=c.agent(AGENT, **{"X-Take-Id": other})))         # another holder's id
+    tid = _take(c)["take"]["id"]
+    assert not _gate_refused(c.put(url, json=WIRE, headers=c.agent(**{"X-Take-Id": tid})))
+    assert c.delete(f"/api/take/{tid}", headers=c.agent()).status_code == 200
+    assert _gate_refused(c.put(url, json=WIRE, headers=c.agent(**{"X-Take-Id": tid})))                  # released
+
+
+def test_an_agent_never_creates_a_die_through_the_geometry_write(stack):
+    c = stack
+    before = c.bytes()
+    dies = sorted(p.name for p in c.shared.parent.iterdir())
+    tid = _take(c)["take"]["id"]
+    h = c.agent(**{"X-Take-Id": tid})
+    for u in ("/api/geometry?allow_new_die=true", "/api/geometry?allow_new_die=1&allow_die_transition=true"):
+        r = c.put(u, json=WIRE, headers=h)
+        assert r.status_code == 403 and "never creates a die" in r.text, (u, r.status_code, r.text)
+    r = c.put("/api/geometry", json=dict(WIRE, allow_new_die=True), headers=h)                          # the body flag is the same ask
+    assert r.status_code == 403, r.text
+    assert c.bytes() == before and sorted(p.name for p in c.shared.parent.iterdir()) == dies
+
+
+def test_the_agents_geometry_write_changes_nothing_in_the_shared_catalogue(stack):
+    c = stack
+    before = c.bytes()
+    tid = _take(c)["take"]["id"]
+    r = c.put("/api/geometry?allow_die_transition=false", json=WIRE, headers=c.agent(**{"X-Take-Id": tid}))
+    assert r.status_code == 200, r.text
+    assert c.bytes() == before
+
+
+def test_a_new_configuration_with_other_wire_goes_the_whole_way_inside_a_whole_motor_take(stack):
+    c = stack
+    before = c.bytes()
+    tid = _take(c, scope="die")["take"]["id"]
+    h = c.agent(**{"X-Take-Id": tid})
+    assert c.put("/api/geometry?allow_die_transition=false", json=WIRE, headers=h).status_code == 200
+    r = c.post("/api/family/config", json={"die": DIE, "name": "L50-25T", "role": "motor"}, headers=h)
+    assert r.status_code == 200, r.text
+    assert c.bytes() == before                                                                          # the shared catalogue is untouched until the owner approves a promote
+    layer = takes.dies_layer_dir(tid) / DIE
+    made = sorted(layer.glob("L50-25T*.yaml"))                                                          # the name carries the account's suffix (the naming rule)
+    assert len(made) == 1 and made[0].name == "%s.yaml" % r.json()["config"]
+    new = yaml.safe_load(made[0].read_text(encoding="utf-8"))
+    assert new["geometry_overrides"]["num_wires_per_slot"] == 25
+    assert sorted(p.name for p in c.shared.parent.iterdir()) == [DIE]                                   # no die was created
 
 # ── d) a material assigned inside a take lands in the layer's configuration (2026-12-09: promoted L150 kept its old magnet next to duties solved with the new one) ──
 

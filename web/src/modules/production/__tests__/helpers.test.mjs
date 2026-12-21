@@ -930,3 +930,27 @@ t('the scroll target of a part card: its top lands under the sticky bar, never a
     assert.equal(H.scrollTargetTop(60, 40, 0, 56), 0);                               // already near the top: no negative scroll
     assert.equal(H.scrollTargetTop(-300, 40, 1000, 56), 604);                        // a card above the view scrolls the container back up
 });
+
+t('the NDA gate: no NDA offers the online NDA, a signed NDA shows the check, never "sign" again', () => {
+    assert.equal(H.ndaGateKind(null), 'loading');
+    assert.equal(H.ndaGateKind({ state: 'nda', nda_signed: false }), 'sign');
+    assert.equal(H.ndaGateKind({ state: 'in_progress', nda_signed: true }), 'verification');
+    assert.equal(H.ndaGateKind({ state: 'need_info', nda_signed: true }), 'verification');
+    assert.equal(H.ndaGateKind({ state: 'nda', nda_signed: true }), 'verification');     // signed, the access answer not updated yet
+    assert.equal(H.ndaGateKind({ state: 'denied', nda_signed: false }), 'denied');        // the request was closed: only that status,
+    assert.equal(H.ndaGateKind({ state: 'denied', nda_signed: true }), 'denied');         // never "you signed the NDA"
+});
+
+t('the production list leads with the designation, the keys beside it; no designation = the keys', () => {
+    assert.deepEqual(H.productionListName({ die: 'CIANO28 80 ff3e', config: 'L8-F450-FL', designation: 'CIANO28 80_8 72R4SY' }),
+        { name: 'CIANO28 80_8 72R4SY', keys: 'CIANO28 80 ff3e / L8-F450-FL' });
+    assert.equal(H.productionListName({ die: 'd', config: 'c', designation: 'CIANO28 80_8 72R4SY Rev B' }).name, 'CIANO28 80_8 72R4SY');
+    assert.deepEqual(H.productionListName({ die: 'd', config: 'c', designation: '' }), { name: 'd / c', keys: null });
+    assert.deepEqual(H.productionListName({ die: 'd', config: 'c' }), { name: 'd / c', keys: null });
+});
+
+t('the 3-D printed parts group sits before "everything else" (owner 2026-12-17)', () => {
+    const cat = { a: 'print3d', b: 'other', c: 'cnc' };
+    const g = H.groupBomRows([{ part_id: 'a' }, { part_id: 'b' }, { part_id: 'c' }], (id) => cat[id]);
+    assert.deepEqual(g.map((x) => x.id), ['cnc', 'print3d', 'other']);
+});

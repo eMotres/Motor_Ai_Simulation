@@ -1,4 +1,5 @@
 {
+  "orgTree": {"count": "{count} 个项目"},
   "openComments": "待解决的评论",
   "openComment": "打开评论",
   "deliveryConflict": "商业需求与生产计划不一致，请核对下方两组数值。",
@@ -101,7 +102,6 @@
     "sections": "规格分区",
     "load": "负载",
     "mission": "任务工况",
-    "review": "审核",
     "requiredMark": "必填：提交规格书前需要填写",
     "stepMissing": "还有 {count} 个必填项未填写",
     "simMissingCount": "仿真最低要求：缺少 {count} 项",
@@ -626,6 +626,7 @@
   "writeMessage": "编写项目消息",
   "send": "发送",
   "noEmail": "消息保存在项目中；暂未启用电子邮件发送。",
+  "threadMoved": "本项目的讨论已迁移。",
   "invite": "邀请成员",
   "email": "帐户电子邮件",
   "seesPrices": "可查看价格",
@@ -1192,6 +1193,12 @@
     "server": "服务器当前：运行 {running} 项，等待 {queued} 项"
   },
   "productionView": {
+    "link": "关联",
+    "linkLabel": "关联一个生产",
+    "linkTip": "不是目录电机的生产（电路板、装配），且尚未关联到任何项目。关联后项目成员可在此只读查看，与电机的生产相同。",
+    "unlink": "取消关联",
+    "unlinkTip": "从项目中移除此生产。生产本身不变。",
+    "unlinkConfirm": "将 {name} 从本项目取消关联？",
     "none": "本项目的电机尚无生产记录。",
     "tip": "本项目关联的每台电机的生产。项目成员可查看测试、可见文档以及向其开放的讨论。",
     "revision": "版本 {rev}",
@@ -1216,7 +1223,9 @@
       "load": "负载"
     },
     "readiness": "零件 {received}/{total}（{pct} %），延误 {late}",
-    "readinessTip": "已到货的装配零件。"
+    "readinessTip": "已到货的装配零件。",
+    "spec": "规格：{spec}",
+    "specTip": "规格：{spec}（当前）；实际制造：{built}。"
   },
   "customerQuote": {
     "nextUnit": "下一台",
@@ -1485,5 +1494,16 @@
     "loading": "正在加载现有尺寸...",
     "none": "目前没有可列出的现有尺寸。",
     "customHelp": "选择自定义外径时，需要针对您的外径优化几何结构，耗时比基于现有尺寸的计算长得多。您也可以改为选择现有尺寸。"
+  },
+  "agentPending": {
+    "title": "等待您的确认",
+    "tip": "您的 AI 代理已准备好此操作，但不能代您执行。确认后将以您的身份执行（仅当准备之后没有任何更改）；拒绝则放弃。未确认的操作 7 天后失效。",
+    "row": "{agent} 想要{what}（有效期至 {until}）。",
+    "anAgent": "您的代理",
+    "confirm": "确认",
+    "reject": "拒绝",
+    "kind": {
+      "spec_submit": "向 MOTRES 提交规格书（草稿版本 {revision}）"
+    }
   }
 }

@@ -214,7 +214,7 @@ def build_bom(dump, inputs):
                 "materials_library.yaml (the factor the simulation masses use), real coating thickness gives %.3f mm per "
                 "sheet incl. coating; mass = model solid x k_f x %.0f kg/m3 (%s)" % (
                     n_sheets, L, kf, t_sheet, kf, steel, L / n_sheets, rho_fe, steel))
-    sim = {c["name"].split(" (")[0]: c for c in inputs.get("sim_components", [])}
+    sim = sim_by_name(inputs)
     simg = lambda k: (sim[k]["mass_kg"] * 1000.0) if k in sim else None
 
     core = m.get("Core")
@@ -668,13 +668,23 @@ def _totals(lines):
     return dict(n_lines=len(lines), motor_mass_g=_r(tm, 2), mass_lines=sum(1 for l in lines if l["in_total"] and l["total_mass_g"] is not None))
 
 
+def sim_by_name(inputs):
+    """The simulation mass components by the name before " (".  The winding row is "Copper windings (Cu)" or, for an aluminium conductor, "Aluminium windings (Al)": both are
+    reachable as "Copper windings", the key the BOM lines compare against (it is the winding row, whatever the conductor)."""
+    sim = {c["name"].split(" (")[0]: c for c in inputs.get("sim_components", [])}
+    for alt in ("Aluminium windings", "Aluminum windings"):
+        if alt in sim and "Copper windings" not in sim:
+            sim["Copper windings"] = sim[alt]
+    return sim
+
+
 def _compare(lines, inputs, totals):
     """BOM lines vs the simulation mass components of the saved duty (stator, copper, magnets, rotor, shaft)."""
     by = {l["key"]: l for l in lines}
     rows = []
     pairs = (("Stator core", "stator_lam"), ("Copper windings", "coils"), ("Magnets", "magnets"), ("Rotor back-iron", "rotor_lam"),
              ("Shaft", "shaft"))
-    sim = {c["name"].split(" (")[0]: c for c in inputs.get("sim_components", [])}
+    sim = sim_by_name(inputs)
     s_sum = b_sum = 0.0
     for sname, key in pairs:
         if sname not in sim or key not in by:

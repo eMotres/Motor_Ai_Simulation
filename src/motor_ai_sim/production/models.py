@@ -168,8 +168,11 @@ def _norm_member_role(role: str) -> str:
     return role if role in MEMBER_ROLES else "oem"
 
 
-PRODUCT_TYPES = ("motor", "electronics")
-ROOT_NAMES = {"motor": {"en": "Motor", "zh": "电机整机"}, "electronics": {"en": "Assembly", "zh": "整机"}}
+#: what a production makes: a motor, electronics (the 800 V controller, a meter in a box) or a mechanical ASSEMBLY (a test stand:
+#: frame, cells, purchased parts - owner 2026-12-14, the thrust stand); everything that is not a motor has no motor sub-assemblies
+PRODUCT_TYPES = ("motor", "electronics", "assembly")
+ROOT_NAMES = {"motor": {"en": "Motor", "zh": "电机整机"}, "electronics": {"en": "Assembly", "zh": "整机"},
+              "assembly": {"en": "Assembly", "zh": "整机"}}
 
 
 def product_type_of(production: Optional[dict]) -> str:
@@ -192,7 +195,7 @@ def normalize_production(raw: dict, die: str, config: str) -> dict:
         "current_revision": str(raw.get("current_revision") or "1.0"),
         "share_costs_with_oem": bool(raw.get("share_costs_with_oem", False)),
         "order_rights": raw.get("order_rights") if raw.get("order_rights") in ORDER_RIGHTS_MODES else "legacy",
-        # what is produced (owner 2026-10-18: the 800 V controller is produced here too): a motor or electronics
+        # what is produced (owner 2026-10-18: the 800 V controller is produced here too): a motor, electronics or an assembly
         "product_type": raw.get("product_type") if raw.get("product_type") in PRODUCT_TYPES else "motor",
         "members": members,
         "created_at": str(raw.get("created_at") or _now()),
@@ -222,6 +225,13 @@ def _member_row(m: dict) -> dict:
     rights = clean_rights(m.get("rights"), role)
     if rights:
         row["rights"] = rights
+    from motor_ai_sim.production import scope                  # a factory member limited to part categories (scope.py); absent = everything
+    cats = scope.clean_categories(m.get("categories"), role)
+    if cats is not None:                                       # present = scoped, even when nothing is left (no parts, fail closed)
+        row["categories"] = cats
+    company = scope.clean_company(m.get("company_id"), role)   # the supplier company of a factory member (owner 2026-12-16); absent = none set
+    if company:
+        row["company_id"] = company
     return row
 
 
@@ -946,6 +956,13 @@ def normalize_message(raw: dict) -> dict:
     return out
 
 
+def is_restricted_thread(t: Any) -> bool:
+    """A thread between us and ONE party: an order's thread (its supplier company) or a member's private thread (``private_to``: a
+    disagreement with a change).  Never the ordinary thread of a part or the General thread, never a factory checklist item, never opened
+    to the customer.  Every place that tells the ordinary threads apart uses this (review of #1221)."""
+    return isinstance(t, dict) and bool(t.get("order_id") or t.get("private_to"))
+
+
 def normalize_thread(raw: dict, thread_id: Optional[str] = None) -> dict:
     if not isinstance(raw, dict):
         raw = {}
@@ -957,6 +974,12 @@ def normalize_thread(raw: dict, thread_id: Optional[str] = None) -> dict:
         "part_id": str(raw.get("part_id")) if raw.get("part_id") else None,
         "created_at": str(raw.get("created_at") or _now()),
         "messages": [normalize_message(m) for m in messages],
+        # the thread of one placed order (owner 2026-12-16): between us and that order's supplier company only (scope.order_thread_visible)
+        **({"order_id": str(raw["order_id"]), "order_number": str(raw.get("order_number") or ""), "supplier_company": str(raw.get("supplier_company") or "")}
+           if raw.get("order_id") else {}),
+        # a thread between us and ONE member (2026-12-17: a disagreement with a published change): scope.order_thread_visible
+        **({"private_to": str(raw["private_to"]).strip().lower(), "confirmation_item": str(raw.get("confirmation_item") or "")}
+           if raw.get("private_to") else {}),
     }
 
 

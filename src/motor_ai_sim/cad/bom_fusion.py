@@ -78,7 +78,7 @@ def build_bom_fusion(dump, inputs):
     n_sheets = int(round(L * kf / t_sheet))
     lam_note = ("%d sheets = round(L %.0f mm x k_f %.2f / %.2f mm); k_f %.2f = stacking_factor of card %s in materials_library.yaml (the factor the "
                 "simulation masses use); mass = Fusion solid x k_f x %.0f kg/m3 (%s)" % (n_sheets, L, kf, t_sheet, kf, steel, rho_fe, steel))
-    sim = {c["name"].split(" (")[0]: c for c in inputs.get("sim_components", [])}
+    sim = B.sim_by_name(inputs)
     simg = lambda k: (sim[k]["mass_kg"] * 1000.0) if k in sim else None
 
     core = m.get("Core")

@@ -403,3 +403,25 @@ def test_a_duty_solved_with_another_material_than_its_configuration_names_is_war
         spec = fam.DutySpec(name="rated", mode="motor", current_arms=55.0, rpm=2000.0, gamma_deg=0.0, materials={"magnet": "N52UH"})
         fam.upsert_duty(fam.DutyCreate(die=DIE, config=OTHER_CFG, duty=spec), _w=lab.who(B, same["id"]))
     assert tp.report([x for x in takes.active() if x["id"] == same["id"]][0])["warnings"] == []
+
+
+def test_the_recompute_list_has_the_results_solved_on_an_older_build_and_says_why(lab):
+    """2026-12-09: an admin sheet write moved the build of every duty of a die; the list showed nothing because only the older_sheet mark was read"""
+    cfg_path = lab.shared / f"{CFG}.yaml"
+    doc = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
+    die_doc = yaml.safe_load((lab.shared / "die.yaml").read_text(encoding="utf-8"))
+    current = fam._build_sig(die_doc, doc)
+    doc["duties"] = [{"name": "peak", "mode": "motor", "current_arms": 40.0, "rpm": 3000.0, "gamma_deg": 10.0, "result": {"efficiency_pct": 90.0, "build_sig": "an-older-build"}},
+                     {"name": "rated", "mode": "motor", "current_arms": 30.0, "rpm": 2000.0, "gamma_deg": 0.0, "result": {"efficiency_pct": 91.0, "build_sig": current}},
+                     {"name": "unstamped", "mode": "motor", "current_arms": 20.0, "rpm": 1000.0, "gamma_deg": 0.0, "result": {"efficiency_pct": 92.0}}]
+    cfg_path.write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8")
+    rows = tp.stale_build_rows(DIE)
+    assert [(r["config"], r["duty"], r["reason"], r["stored_build_sig"]) for r in rows] == [(CFG, "peak", "older_build", "an-older-build")]      # current and unstamped are not stale
+    out = rt.recompute_list(DIE, _w={"is_admin": True, "user": {"email": A}})
+    assert out["rows"] == rows                                                      # no older_sheet mark set in this catalogue: only the build rows
+    # an older_sheet row keeps its mark and gets its reason
+    led = json.loads(lab.ledger.read_text(encoding="utf-8"))
+    led["results"][DIE][OTHER_CFG]["peak"]["coupled"]["older_sheet"] = {"reason": "sheet changed"}
+    lab.ledger.write_text(json.dumps(led), encoding="utf-8")
+    rows = rt.recompute_list(DIE, _w={"is_admin": True, "user": {"email": A}})["rows"]
+    assert {(r["config"], r["reason"]) for r in rows} == {(OTHER_CFG, "older_sheet"), (CFG, "older_build")}

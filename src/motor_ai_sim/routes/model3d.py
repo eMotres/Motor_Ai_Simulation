@@ -68,6 +68,12 @@ def require_full_view(authorization: Optional[str]) -> tuple[dict, dict]:
 
 def _entry_for(authorization: Optional[str], die: str, config: str) -> dict:
     from motor_ai_sim import motor_access as MA
+    from motor_ai_sim.production import scope as PSC
+    who = caller_identity(authorization)
+    if not who.get("is_admin") and PSC.scoped_for_motor(str(who.get("id") or ""), die, config):
+        # a category-scoped supplier of a production of THIS motor never gets its whole model, whatever the catalog grants (production/scope.py);
+        # his other motors are not affected
+        raise HTTPException(status_code=404, detail="No 3D model for this motor.")
     e = M.find(die, config)
     # 404 for "not granted" and "not built" alike: the list does not reveal motors the caller may not see.
     # A PRIVATE configuration of a visible die is "not granted" too (motor_access.may_see_config).
@@ -82,7 +88,10 @@ def list_models(authorization: Optional[str] = Header(default=None)):
     who, rec = _caller(authorization)
     from motor_ai_sim import motor_access as MA
     access = MA.catalog_access(authorization)
-    models = [M.model_info(e) for e in M.scan() if MA.may_see_config(access, e["die"], e["config"])]
+    from motor_ai_sim.production import scope as PSC
+    ident = str(who.get("id") or "")
+    scoped = (lambda d, c: False) if who.get("is_admin") or not PSC.productions_of(ident) else (lambda d, c: PSC.scoped_for_motor(ident, d, c))
+    models = [M.model_info(e) for e in M.scan() if MA.may_see_config(access, e["die"], e["config"]) and not scoped(e["die"], e["config"])]
     from motor_ai_sim import verification as V
     full = M.can_download(who, rec)
     out = []

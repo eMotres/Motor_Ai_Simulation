@@ -276,6 +276,10 @@
     }
   },
   "production": {
+    "confirm": {"title": "Confirmation of changes", "tip": "When it is on, every file and change published in a revision must be confirmed by the people it concerns: seen (by really opening the file), then agreed or disagreed with a reason. The status shows who has seen, agreed, disagreed or not answered.", "mode": "What is asked", "modeA": "A - only revisions published from now on", "modeB": "B - also every file current now", "engineers": "Our engineers confirm too", "dryRun": "Dry run", "switchOn": "Switch on", "perMember": "{email}: {count} items", "nobody": "Nobody would be asked anything.", "onSince": "On since {at} (mode {mode})", "status": "Status", "answering": "Who answers", "switchOff": "Switch off", "offConfirm": "Switch the confirmation off? The answers given so far are kept; nothing is asked any more."},
+    "rightsNamed": "Orders and prices: {count} named",
+    "rightsEveryEngineer": "Orders and prices: every engineer",
+    "rightsSaved": "Orders and prices saved",
     "title": "Production access",
     "tip": "Per die/configuration: create its production and choose who works on it (owner, engineer, OEM producer). Members of a production see only that one.",
     "search": "Search motors",
@@ -314,7 +318,38 @@
     "removed": "Removed {email}",
     "delete": "Delete production",
     "deleteConfirm": "Delete this production and its members list? Files stay on disk.",
-    "deleted": "Production deleted"
+    "deleted": "Production deleted",
+    "company": {
+      "label": "Supplier company",
+      "none": "No company",
+      "tip": "The company of the Directory this factory member works for. The orders placed with that company are his: he sees them (without our prices) and enters a price on every line. Empty: his confirmed company in the Directory is used, if he has exactly one.",
+      "saved": "Supplier company saved"
+    },
+    "scope": {
+      "field": "Parts he sees",
+      "all": "All parts",
+      "tip": "Limit this factory member to part categories: he then sees, downloads and discusses only the parts whose confirmed category is chosen, with their drawings, STEP and documents; nothing else of the production, no prices, no other member. Empty = the whole production.",
+      "sees": "He sees {parts} parts and {files} files",
+      "unconfirmed": "Only proposed, hidden from him ({n})",
+      "unconfirmedTip": "These parts match the category only by the proposal from their name or material. Confirm the category in the BOM to show them to him.",
+      "gains": "He gains",
+      "loses": "He loses",
+      "save": "Save",
+      "cancel": "Cancel",
+      "saved": "Parts he sees saved",
+      "none": "No parts",
+      "noneTip": "Limited to part categories, but none of them is known: he sees no part. Choose the categories again, or remove the limit.",
+      "shared": "Shared with other parts, hidden from him ({n})",
+      "sharedTip": "These files are also linked to a part or place outside his categories (another part, an assembly step, the General thread), so he does not get them. Share a document with his category to give it to him.",
+      "freeTextTip": "He sees these parts and files. Free text he can read (part descriptions, messages in his parts' threads) may still mention other parts.",
+      "list": "Only these categories",
+      "categories": "Categories",
+      "repair": "The stored setting has unknown categories ({ids}): he sees no part. Choose the categories again or No parts.",
+      "repairTip": "Kept as stored until you choose: it never falls back to the whole production.",
+      "share": "Share with him",
+      "shareTip": "Share this one file with suppliers of {cats}: they can then download it. Shown with the effect: it moves into the list of files he sees.",
+      "chooseOne": "Choose at least one category."
+    }
   },
   "directory": {
     "title": "Companies & people",

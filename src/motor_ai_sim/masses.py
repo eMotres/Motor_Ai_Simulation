@@ -168,7 +168,8 @@ def cad_coil_length(p: Any, geo: Dict[str, Any] | None, coil: Dict[str, Any]) ->
 def end_winding_factor(p: Any, geo: Dict[str, Any] | None = None, method: str = "auto", *,
                        die: Optional[str] = None, config: Optional[str] = None,
                        cad_overrides: Optional[Dict[str, Any]] = None,
-                       coil_overrides: Optional[Dict[str, Any]] = None) -> float:
+                       coil_overrides: Optional[Dict[str, Any]] = None,
+                       coil: Optional[Dict[str, Any]] = None) -> float:
     """Canonical end-winding length factor  k_end = (active + end-turns) / active.
 
     SINGLE SOURCE — the copper MASS, phase RESISTANCE and copper LOSS must all scale
@@ -201,8 +202,9 @@ def end_winding_factor(p: Any, geo: Dict[str, Any] | None = None, method: str = 
         return (math.pi * span / 2.0 + L) / L
     if method not in ("auto", "cad_coil"):
         raise ValueError("unknown end-winding method %r (auto | cad_coil | semicircle)" % method)
-    from motor_ai_sim.coil_build import coil_parameters
-    coil = coil_parameters(geo, die=die, config=config, cad_overrides=cad_overrides, coil_overrides=coil_overrides)
+    if coil is None:                                    # ``coil``: the record a caller already resolved (the solver bills and reports ONE resolution)
+        from motor_ai_sim.coil_build import coil_parameters
+        coil = coil_parameters(geo, die=die, config=config, cad_overrides=cad_overrides, coil_overrides=coil_overrides)
     d = cad_coil_length(p, geo, coil)
     return d["mean_turn_length_mm"] / (2.0 * L * 1e3)
 
@@ -361,6 +363,8 @@ _AREA_KEYS = (
     "wire_spacing_y", "wire_split", "wire_parallel", "insulation_thickness",
     "num_wires_per_slot", "motor_length", "air_gap",
     "magnet_height", "magnet_fill_up", "magnet_fill_down", "magnet_fill_radius",
+    "magnet_flat", "magnet_pocket_clearance", "magnet_width", "magnet_chamfer", "pocket_corner_r",
+    "pocket_follows_chamfer", "magnet_heel", "magnet_chamfer_bottom",
     "magnet_up_gap", "magnet_down_height", "magnet_lamination_tan",
     "rotor_house_height", "rotor_hole", "rotor_fill_r", "shaft_height",
     # The retaining ring's own section, and it also moves the mechanical gap —

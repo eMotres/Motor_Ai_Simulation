@@ -252,6 +252,31 @@ def older_sheet_rows(die: str) -> List[dict]:
     return out
 
 
+def stale_build_rows(die: str) -> List[dict]:
+    """Stored duty results of the catalogue's configurations of ``die`` that were solved on ANOTHER BUILD than the configuration's current one (the "computed on an older build"
+    amber chip: a die key, the wire stack, the materials changed after the result was stored; ``routes.family.stored_build_stale``).  A result without a stamp is unknown, not stale.
+    The other kind of stale row (``older_sheet``) is set by a whole-motor save; an admin's sheet write (PATCH /die/{die}/geometry) only moves the build, so these are the rows it leaves."""
+    from fastapi import HTTPException
+    from motor_ai_sim.routes import family as _fam
+    out: list = []
+    try:
+        d = _fam._ws_resolve_die_dir(str(die), prefer_shared=True) if _fam._ws_layering() else None
+        d = d or _fam._die_dir(die)
+        die_doc = _fam._load_yaml(d / "die.yaml", "die")
+    except HTTPException:                                    # no such die in the catalogue: nothing is stale there
+        return out
+    for p in sorted(d.glob("*.yaml")):
+        if p.name == "die.yaml":
+            continue
+        cfg_doc = _fam._load_yaml(p, "configuration")
+        for du in cfg_doc.get("duties") or []:
+            name = str(du.get("name") or "") if isinstance(du, dict) else ""
+            if name and _fam.stored_build_stale(die_doc, cfg_doc, name) is True:
+                res = du.get("result") if isinstance(du.get("result"), dict) else {}
+                out.append({"config": p.stem, "duty": name, "kind": "duty result", "reason": "older_build", "stored_build_sig": res.get("build_sig")})
+    return out
+
+
 def material_warnings(take: dict, files: list) -> list:
     """Duties the holder saved in his copy whose OWN material picks (``duties[].materials``, what the solve ran with) differ from the configuration's ``materials``.
 

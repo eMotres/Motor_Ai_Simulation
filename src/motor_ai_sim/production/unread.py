@@ -31,11 +31,12 @@ def threads_with_unread(die: str, config: str, email: str) -> list[dict]:
     return out
 
 
-def production_count(die: str, config: str, email: str, started: Optional[datetime] = None) -> int:
+def production_count(die: str, config: str, email: str, started: Optional[datetime] = None, visible: Optional[Callable[[dict], bool]] = None) -> int:
+    """The unread messages of ``email`` over the threads he may read (``visible``: the order threads of other suppliers are not his, scope.py)."""
     started = started or since()
     total = 0
     for thread in store.load_file(die, config, "threads.json").get("threads", []):
-        if isinstance(thread, dict):
+        if isinstance(thread, dict) and (visible is None or visible(thread)):
             total += len(thread_unread_ids(die, config, thread, email, started))
     return total
 
@@ -48,7 +49,7 @@ def mark_read(die: str, config: str, thread_id: str, email: str, up_to: Optional
     return None
 
 
-def counts_for(email: str, productions: list[dict], can_open: Callable[[dict], bool]) -> dict[str, int]:
+def counts_for(email: str, productions: list[dict], can_open: Callable[[dict], bool], user: Optional[dict] = None) -> dict[str, int]:
     """Unread counts (non-zero only) keyed ``"<die>/<config>"`` for the productions the caller already may list and ``can_open``."""
     started = since()
     out = {}
@@ -56,7 +57,13 @@ def counts_for(email: str, productions: list[dict], can_open: Callable[[dict], b
         die, config = str(rec.get("die") or ""), str(rec.get("config") or "")
         if not die or not config or not can_open(rec):
             continue
-        n = production_count(die, config, email, started)
+        from motor_ai_sim.production import scope
+        sc = scope.for_member(die, config, email, rec)
+        if sc is not None:                                 # a category-scoped supplier: his parts' threads (and his orders' threads) only
+            n = sum(int(t.get("unread") or 0) for t in sc.threads(threads_with_unread(die, config, email)))
+        else:
+            who = user or {"email": email}
+            n = production_count(die, config, email, started, lambda t: scope.order_thread_visible(who, rec, t))
         if n:
             out[f"{die}/{config}"] = n
     return out

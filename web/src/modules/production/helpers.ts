@@ -803,12 +803,15 @@ export function modelRevisionLabel(v: { template?: string | null; built_at?: str
  *  36-part dropdown was invisible).  Unread first, then the newest last message first; `key` = '' for the general thread,
  *  else the part id (the Discussion selector's value). */
 export interface ActiveThread { key: string; count: number; unread: number; last: string }
-export function activeThreads(threads: readonly { part_id: string | null; messages: readonly { created_at: string }[]; unread?: number }[]): ActiveThread[] {
+/** The key of a thread in the Discussion picker: its part id, ``order:<id>`` for the thread of a placed order (owner 2026-12-16), '' for General. */
+export const threadKeyOf = (t: { part_id: string | null; order_id?: string | null }): string => (t.order_id ? `order:${t.order_id}` : t.part_id ?? '');
+
+export function activeThreads(threads: readonly { part_id: string | null; order_id?: string | null; messages: readonly { created_at: string }[]; unread?: number }[]): ActiveThread[] {
   const out: ActiveThread[] = [];
   for (const th of threads) {
     if (!th.messages.length) continue;
     const last = th.messages.reduce((m, x) => (x.created_at > m ? x.created_at : m), '');
-    out.push({ key: th.part_id ?? '', count: th.messages.length, unread: Math.max(0, th.unread ?? 0), last });
+    out.push({ key: threadKeyOf(th), count: th.messages.length, unread: Math.max(0, th.unread ?? 0), last });
   }
   return out.sort((a, b) => (b.unread > 0 ? 1 : 0) - (a.unread > 0 ? 1 : 0) || b.last.localeCompare(a.last));
 }
@@ -819,9 +822,14 @@ export const initialThreadKey = (threads: Parameters<typeof activeThreads>[0]): 
 /** The part threads the thread picker offers: every part for a member; for a project viewer (no parts list) only the threads it
  *  received, named by the part name the server attached. */
 export function threadChoices(threads: readonly Thread[], parts: readonly Part[], viewer: boolean): { key: string; label: string }[] {
-  if (!viewer) return parts.map((p) => ({ key: p.id, label: p.name.en || p.name.zh }));
+  if (!viewer) return parts.map((p) => ({ key: p.id, label: p.name.en || p.name.zh }));       // the order threads are listed apart (orderThreads)
   return threads.filter((t) => !!t.part_id).map((t) => ({ key: t.part_id as string, label: t.part_name?.en || t.part_name?.zh || (t.part_id as string) }));
 }
+
+/** The threads of placed orders the reader may see (the server lists only those), newest first: key ``order:<id>`` and the order number. */
+export const orderThreads = (threads: readonly Thread[]): { key: string; number: string }[] =>
+  threads.filter((t) => !!t.order_id).sort((a, b) => b.created_at.localeCompare(a.created_at))
+    .map((t) => ({ key: threadKeyOf(t), number: t.order_number || (t.order_id as string).slice(-8) }));
 
 // -- tooling files ------------------------------------------------------------------------------------------------------
 
@@ -1233,7 +1241,7 @@ export function parseItem(raw: string | null | undefined): { number: number; rep
 }
 
 /** Where a label lives among the threads: the thread (its part id or ''), the message and its remark.  null when the reader's threads do not hold it. */
-export function findItem(threads: readonly { id: string; part_id: string | null; messages: readonly NumberedMessage[] }[], raw: string | null | undefined):
+export function findItem(threads: readonly { id: string; part_id: string | null; order_id?: string | null; messages: readonly NumberedMessage[] }[], raw: string | null | undefined):
   { threadKey: string; messageId: string; rootId: string } | null {
   if (!parseItem(raw)) return null;
   for (const th of threads) {
@@ -1242,7 +1250,7 @@ export function findItem(threads: readonly { id: string; part_id: string | null;
       if (labels.get(m.id) !== raw || (m.system)) continue;
       let root: NumberedMessage = m; const byId = new Map(th.messages.map((x) => [x.id, x]));
       while (root.reply_to && byId.has(root.reply_to)) root = byId.get(root.reply_to) as NumberedMessage;
-      return { threadKey: th.part_id ?? '', messageId: m.id, rootId: root.id };
+      return { threadKey: threadKeyOf(th), messageId: m.id, rootId: root.id };
     }
   }
   return null;
@@ -1268,7 +1276,7 @@ export function linkifyRefs(text: string, known: ReadonlySet<string>): TextPiece
 }
 
 /** The part categories of the BOM in the order the server lists them (``categories.CATEGORIES``); a part with no stored category, or one that left the list, is `other`. */
-export const BOM_GROUP_ORDER = ['cnc', 'lamination', 'magnet', 'coil', 'copper_plate', 'fr4_insulation', 'fastener', 'other'] as const;
+export const BOM_GROUP_ORDER = ['cnc', 'lamination', 'magnet', 'coil', 'copper_plate', 'fr4_insulation', 'fastener', 'print3d', 'other'] as const;
 
 /** BOM rows grouped by the stored category of their part: groups in `BOM_GROUP_ORDER`, empty groups left out, the order inside a group as in the list.
  *  `index` is the row's place in the whole list, so the numbering on screen does not restart in each group. */
@@ -1316,4 +1324,27 @@ export function changedNodes(c: Pick<ModelChanges, 'changed' | 'added'> | null |
  *  looked like nothing happened).  Positions are viewport coordinates (``getBoundingClientRect().top``); the result is the container's new ``scrollTop``, never negative. */
 export function scrollTargetTop(elTop: number, containerTop: number, containerScrollTop: number, offset = 56): number {
   return Math.max(0, Math.round(elTop - containerTop + containerScrollTop - offset));
+}
+
+// -- the NDA gate -----------------------------------------------------------------------------------------------------
+
+/** What the production's NDA gate offers (``/api/nda/mine`` -> lib/verification ``parseAccess``): ``loading`` until it is known, ``sign`` = no NDA yet (the
+ *  button opens the online NDA), ``verification`` = signed and the check is not complete (where the person stands, never "sign" again),
+ *  ``denied`` = an administrator closed the request (only that status; never "you signed the NDA" to someone who may not have). */
+export type NdaGateKind = 'loading' | 'sign' | 'verification' | 'denied';
+export function ndaGateKind(access: { state: string; nda_signed: boolean } | null | undefined): NdaGateKind {
+  if (!access) return 'loading';
+  if (access.state === 'denied') return 'denied';
+  return access.nda_signed || access.state !== 'nda' ? 'verification' : 'sign';
+}
+
+// -- the production list --------------------------------------------------------------------------------------------
+
+/** The name a production list row leads with (owner 2026-12-17): the motor designation as the motor page shows it, without its
+ *  "Rev X" (the row's revision label shows that); the die / configuration keys stay as ``keys`` beside it.  No designation (an
+ *  older server, electronics, not computable) = the keys themselves, and ``keys`` null. */
+export function productionListName(p: { die: string; config: string; designation?: string | null }): { name: string; keys: string | null } {
+  const keys = `${p.die} / ${p.config}`;
+  const d = String(p.designation ?? '').replace(/\s+Rev\s+[A-Z]+$/, '').trim();
+  return d ? { name: d, keys } : { name: keys, keys: null };
 }

@@ -7,7 +7,6 @@
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Alert,
   Box,
   Button,
   Checkbox,
@@ -45,6 +44,7 @@ import { useContentLang } from './BilingualText';
 import { ExtraDetailPanel, PartDetailPanel } from './PartCard';
 import { AssemblyGraph } from './AssemblyGraph';
 import { downloadBomXlsx, productionApi } from '../api';
+import { applyRescaled } from '../costRescale';
 import {
   buildAssemblyTree,
   calcCostSummary,
@@ -580,12 +580,17 @@ const BomTable: React.FC<BomTableProps> = ({
     setMsg(null);
     try {
       const bomChanged = canEdit && draftRows.some((r, i) => !rows[i] || rows[i].qty_per_motor !== r.qty_per_motor || !!rows[i].per_order !== !!r.per_order || (rows[i].fixed_qty ?? 0) !== (r.fixed_qty ?? 0));
+      let rowsToSave = costRows;
+      let rescaledCount = 0;
       if (bomChanged) {
-        await productionApi.saveBom(ctx.die, ctx.config, draftRows, ctx.list);
+        const saved = await productionApi.saveBom(ctx.die, ctx.config, draftRows, ctx.list);
+        // a changed quantity per motor kept the piece price and moved the price per motor on the server: never write the old line price back
+        rescaledCount = saved?.rescaled?.length ?? 0;
+        rowsToSave = applyRescaled(costRows, saved?.rescaled);
       }
       if (hasCostAccess) {
         await productionApi.saveCosts(ctx.die, ctx.config, {
-          rows: costRows,
+          rows: rowsToSave,
           extras,
           margin_pct: marginPct,
         }, ctx.list);
@@ -595,8 +600,8 @@ const BomTable: React.FC<BomTableProps> = ({
         setExtras(updatedCosts.extras || []);
         setMarginPct(updatedCosts.margin_pct || 0);
       }
-      setMsg(t('saved'));
-      setTimeout(() => setMsg(null), 3000);
+      setMsg(rescaledCount ? t('savedRescaled', { count: rescaledCount }) : t('saved'));
+      setTimeout(() => setMsg(null), rescaledCount ? 8000 : 3000);
       ctx.reload();
       onPartChanged?.();
     } catch (e) {
@@ -655,6 +660,16 @@ const BomTable: React.FC<BomTableProps> = ({
           <AddPart die={ctx.die} config={ctx.config} list={ctx.list} onDone={() => { onPartChanged?.(); ctx.reload(); }} />
           <BomExcel ctx={ctx} hasUnsavedEdits={dirty} onDone={() => { onPartChanged?.(); ctx.reload(); }} />
           <BomInvoice ctx={ctx} parts={parts} hasUnsavedEdits={dirty} onDone={() => { ctx.reload(); }} />
+          {/* lines whose part was deleted (left by deletes made before the delete refused them, 2026-12-17): never ordered, removed here */}
+          {draftRows.some((r) => !byId.has(r.part_id)) && (
+            <Tooltip title={t('bom.removeMissingTip')}>
+              <Button size="small" color="warning" data-testid="bom-remove-missing" sx={{ textTransform: 'none' }} disabled={dirty}
+                onClick={() => { void productionApi.removeMissingBomLines(ctx.die, ctx.config).then(() => { onPartChanged?.(); ctx.reload(); })
+                  .catch((e) => setMsg(e instanceof Error ? e.message : String(e))); }}>
+                {t('bom.removeMissing', { count: draftRows.filter((r) => !byId.has(r.part_id)).length })}
+              </Button>
+            </Tooltip>
+          )}
         </Box>
       )}
 
@@ -669,7 +684,7 @@ const BomTable: React.FC<BomTableProps> = ({
                 onClick={() => { update((o) => answerClear(o, true)); setConfirmClear(null); }}>{t('order.clearDo')}</Button>
             </DialogActions>
           </Dialog>
-          {orderOpen && <BomOrder ctx={ctx} parts={parts} rows={draftRows} picked={picked} orderQuantity={orderQuantity} lang={catLang}
+          {orderOpen && <BomOrder ctx={ctx} parts={parts} rows={draftRows} picked={new Set([...picked].filter((id) => byId.has(id)))} orderQuantity={orderQuantity} lang={catLang}
             onUnpick={(id) => setPicked((s0) => { const n = new Set(s0); n.delete(id); return n; })} onDone={() => { onPartChanged?.(); ctx.reload(); }} onOpenOrder={onOpenOrder}
             onClear={pressClearButton} onCreated={(orderId) => { update((o) => afterCreate(o).state); onOpenOrder?.(orderId); }} />}
         </>
@@ -762,13 +777,13 @@ const BomTable: React.FC<BomTableProps> = ({
                   {/* materials (parts) and works (extras) differ by colour only; the columns are the same (owner 2026-10-17); the marker takes the category's colour */}
                   <TableCell sx={{ color: 'var(--text-4)', borderLeft: `3px solid ${cats ? (categoryById(cats, categoryOf(cats, r.part_id).id)?.colour ?? '#3b82f6') : '#3b82f6'}` }}
                     onClick={cats ? (e) => e.stopPropagation() : undefined}>
-                    {cats ? <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}><Checkbox size="small" sx={{ p: 0 }} disabled={!!cats.parts[r.part_id]?.assembly} checked={picked.has(r.part_id)} data-testid="order-pick" inputProps={{ 'aria-label': t('order.pick') }}
+                    {cats ? <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}><Checkbox size="small" sx={{ p: 0 }} disabled={!p || !!cats.parts[r.part_id]?.assembly} checked={!!p && picked.has(r.part_id)} data-testid="order-pick" inputProps={{ 'aria-label': t('order.pick') }}
                       onChange={(e) => setPicked((s0) => { const n = new Set(s0); if (e.target.checked) n.add(r.part_id); else n.delete(r.part_id); return n; })} /><span>{i + 1}</span></Box> : i + 1}
                   </TableCell>
                   <TableCell>
                     <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
                       {p ? <PartName name={p.name} /> : <span style={{ color: 'var(--text-4)' }}>{t('bom.unknownPart')}</span>}
-                      {p && onShowIn3D && !tooling && ctx.productType !== 'electronics' && partFamilies(p.name.en || '').length > 0 && (
+                      {p && onShowIn3D && !tooling && (ctx.productType ?? 'motor') === 'motor' && partFamilies(p.name.en || '').length > 0 && (
                         <Tooltip title={t('tab3d.show')}>
                           <IconButton size="small" aria-label={t('tab3d.show')} data-testid="bom-show-in-3d" sx={{ p: 0.25 }}
                             onClick={(e) => { e.stopPropagation(); onShowIn3D(p.id); }}><ViewInArIcon sx={{ fontSize: 16 }} /></IconButton>
@@ -1073,16 +1088,6 @@ const BomTable: React.FC<BomTableProps> = ({
             {/* In-table Summary Rows replacing separate cost summary card */}
             {hasCostAccess && (
               <>
-                {summary.missing_prices_count > 0 && (
-                  <TableRow sx={{ bgcolor: 'rgba(245, 158, 11, 0.06)' }}>
-                    <TableCell colSpan={14}>
-                      <Alert severity="warning" sx={{ py: 0.25, fontSize: 12 }}>
-                        {t('costs.missingWarning', { count: summary.missing_prices_count })}
-                      </Alert>
-                    </TableCell>
-                  </TableRow>
-                )}
-
                 {/* Parts Subtotal */}
                 <TableRow sx={{ bgcolor: 'var(--panel)', borderTop: '2px solid var(--line-soft)' }}>
                   <TableCell colSpan={9} sx={{ fontWeight: 600, color: 'var(--text-1)', pl: 2 }}>
@@ -1090,6 +1095,7 @@ const BomTable: React.FC<BomTableProps> = ({
                   </TableCell>
                   <TableCell align="right" sx={{ fontWeight: 600, color: 'var(--text-0)', whiteSpace: mixedCurrencies ? 'normal' : 'nowrap' }}>
                     {totalsText((c) => c.parts_subtotal)}
+                    {summary.missing_prices_count > 0 && <Box component="span" sx={{ fontWeight: 400, color: 'var(--text-2)', ml: 0.5 }} data-testid="parts-subtotal-incomplete">{t('costs.incomplete')}</Box>}
                   </TableCell>
                   <TableCell align="right" sx={{ fontWeight: 600, color: 'var(--text-0)', whiteSpace: mixedCurrencies ? 'normal' : 'nowrap' }}>
                     {totalsText((c) => c.order_parts_total)}

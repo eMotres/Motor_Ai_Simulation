@@ -49,6 +49,9 @@ def build_workbook(table: Dict[str, Any]) -> bytes:
     label = table.get("motor_label") or {"en": "Motor", "zh": "电机"}
     ws.append([_both(label["en"], label["zh"]), table.get("designation") or "%s / %s" % (table.get("die"), table.get("config"))])
     ws.append(["Revision / 版本", "%s (%s)" % (table.get("revision"), table.get("generated_at"))])
+    spec = table.get("spec")
+    if spec:                                 # the shown configuration is not the as-built one: the file says which it shows
+        ws.append(["Specification / 规格", _both(spec["label"]["en"], spec["label"]["zh"])])
     for cell in ws[1]:
         cell.font = Font(bold=True, size=12)
     for index, section in enumerate(table["sections"]):

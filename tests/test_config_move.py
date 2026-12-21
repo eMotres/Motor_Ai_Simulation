@@ -486,3 +486,23 @@ def test_layered_move_of_a_shared_configuration_follows_into_every_workspace(lay
     # the customer still opens it, on the new die
     t = c.get(f"/api/family/payload/{DST}/{CFG}", headers=layered["alice"])
     assert t.status_code == 200, t.text
+
+
+def test_a_spec_config_across_dies_blocks_the_move(world):
+    """A production's spec configuration is always of its own die (production/spec_config.py): a move is refused while a production
+    of the source die reads its specification from the moving configuration, or the moving production reads it from another one."""
+    from motor_ai_sim.production.store import _safe_slug
+    prod = world / "production" / _safe_slug(SRC)
+    own = prod / _safe_slug(CFG) / "production.json"
+    sib = prod / _safe_slug(SIB) / "production.json"
+    _write_json(own, {"die": SRC, "config": CFG, "spec_config": SIB})
+    with pytest.raises(HTTPException) as e:
+        _move()
+    assert e.value.status_code == 409 and f"'{SIB}'" in e.value.detail and "clear it" in e.value.detail
+    _write_json(own, {"die": SRC, "config": CFG})
+    _write_json(sib, {"die": SRC, "config": SIB, "spec_config": CFG})
+    with pytest.raises(HTTPException) as e:
+        _move()
+    assert e.value.status_code == 409 and f"'{SRC}/{CFG}'" in e.value.detail
+    assert (world / "dies" / SRC / f"{CFG}.yaml").is_file() and _read_json(sib)["spec_config"] == CFG
+    assert _move(mode="copy")["ok"]                                         # a copy changes no name

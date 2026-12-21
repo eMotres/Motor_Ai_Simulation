@@ -2,9 +2,11 @@
 // (docs/PRODUCTION_MODULE_DESIGN.md section 5). The session token is added by the global fetch interceptor.
 import { xhrPost, type XhrUploadOptions } from '../../lib/uploadXhr';
 import { errorInfo, productionDocumentsZipPath, supersededPrompt, productionProcessDocumentFilename, productionProcessDocumentPath, productionZipFilename, safeFileName, unwrapList } from './helpers';
+import type { RescaledLine } from './costRescale';
 import type {
   AssemblyProcessView, AssemblyStep, AssemblyTree, Bilingual, BomImportPlan, BomRow, CostRow, CostsData, CertStatus, DocumentRec, ExtraCost, Member, MemberRole, Part, PartFiles, ProcessSection, Production, Proposal, Revision, RevisionPreview, SupersedePair,
-  ProductionAccess, CategoriesData, NestingSettings, OrderDetail, OrderSummary, SupplierForm, SupplierRec, InvoiceEdit, InvoiceAssistReport, InvoiceUndoResult, InvoiceProposal, InvoiceProposalSummary, Thread, TranslationRef, Lang, ProcurementData, ProcurementLine, ScheduleData, ScheduleBaseline, TimelineData, ApplyToBom, PriceSuggestion, OrderSendPreview, OrderSendRecord } from './types';
+  ProductionAccess, CategoriesData, NestingSettings, OrderDetail, OrderSummary, SupplierForm, SupplierRec, InvoiceEdit, InvoiceAssistReport, InvoiceUndoResult, InvoiceProposal, InvoiceProposalSummary, Thread, TranslationRef, Lang, ProcurementData, ProcurementLine, ScheduleData, ScheduleBaseline, TimelineData, ApplyToBom, PriceSuggestion, OrderSendPreview, OrderSendRecord, OrderPlacePreview, OrderPlaceResult, ScopePreview, MyQuotes, MyQuote, SupplierOrder, QuoteImport, OrderQuotations, QuoteValues, OurQuotes, MyPartsProduction,
+  OrderLineFiles } from './types';
 
 const API = (import.meta.env.VITE_API_URL ?? 'http://localhost:8001') as string;
 
@@ -223,13 +225,19 @@ export const productionApi = {
   createPart: (die: string, config: string, part: Partial<Part>, list?: 'tooling') => call<Part>('POST', `${base(die, config)}/parts${lq(list)}`, part),
   updatePart: (die: string, config: string, id: string, patch: Partial<Part>) =>
     call<Part>('PATCH', `${base(die, config)}/parts/${enc(id)}`, patch),
-  deletePart: (die: string, config: string, id: string) => call<unknown>('DELETE', `${base(die, config)}/parts/${enc(id)}`),
+  /** Delete a part.  Refused (409 ``part_in_bom``) while it has BOM lines unless ``withBom`` (then they go with it); refused (409
+   *  ``part_in_use``) while an order holds it or parts sit under it - nothing is ever left pointing at a deleted part. */
+  deletePart: (die: string, config: string, id: string, withBom = false) => call<{ bom_lines_removed?: unknown[] }>('DELETE', `${base(die, config)}/parts/${enc(id)}${withBom ? '?with_bom=1' : ''}`),
 
   /** Per part of the BOM list: its drawings and STEP file (the Tooling tab shows them). */
   partFiles: async (die: string, config: string, list?: 'tooling') => unwrapList<PartFiles>(await call('GET', `${base(die, config)}/part_files${lq(list)}`), 'parts'),
 
   bom: async (die: string, config: string, list?: 'tooling') => unwrapList<BomRow>(await call('GET', `${base(die, config)}/bom${lq(list)}`), 'rows'),
-  saveBom: (die: string, config: string, rows: BomRow[], list?: 'tooling') => call<unknown>('PUT', `${base(die, config)}/bom${lq(list)}`, { rows }),
+  /** Repair: remove the BOM lines (both lists) whose part no longer exists, with their cost rows (editors). */
+  removeMissingBomLines: (die: string, config: string) => call<{ removed: Array<{ list: string; part_id: string }> }>('POST', `${base(die, config)}/bom/remove-missing`, {}),
+  /** Editors: the production's order quantity; the motor list's per-motor order totals follow, per-order rows and the tooling list do not. */
+  setOrderQuantity: (die: string, config: string, orderQuantity: number) => call<{ order_quantity: number; previous: number | null }>('PATCH', `${base(die, config)}/order-quantity`, { order_quantity: orderQuantity }),
+  saveBom: (die: string, config: string, rows: BomRow[], list?: 'tooling') => call<{ rescaled?: RescaledLine[] }>('PUT', `${base(die, config)}/bom${lq(list)}`, { rows }),
   /** Without planId: the preview, nothing is written.  With the plan_id of that preview: apply it. */
   importBom: (die: string, config: string, file: File, list?: 'tooling', planId?: string) => {
     const f = new FormData();
@@ -267,6 +275,8 @@ export const productionApi = {
     call<AssemblyProcessView>('GET', `${base(die, config)}/assembly_process`),
   saveAssemblyProcess: async (die: string, config: string, steps: AssemblyStep[]): Promise<AssemblyProcessView> =>
     call<AssemblyProcessView>('PUT', `${base(die, config)}/assembly_process`, { steps }),
+  applyAssemblyTemplate: async (die: string, config: string, template: string, replace: boolean): Promise<AssemblyProcessView> =>
+    call<AssemblyProcessView>('POST', `${base(die, config)}/assembly_process/template`, { template, replace }),
   process: async (die: string, config: string) => unwrapList<ProcessSection>(await call('GET', `${base(die, config)}/process`), 'sections'),
   saveProcess: (die: string, config: string, sections: ProcessSection[]) =>
     call<unknown>('PUT', `${base(die, config)}/process`, { sections }),
@@ -333,6 +343,25 @@ export const productionApi = {
     call<{ email: string; rights: string[] }>('PUT', `${base(die, config)}/members/${enc(email)}/rights`, { rights }),
   setOrderRightsMode: (die: string, config: string, mode: 'legacy' | 'explicit') =>
     call<{ order_rights: string }>('PUT', `${adminBase(die, config)}/order-rights`, { mode }),
+  /** The Orders menu: every order the caller may see across productions (the server picks the rows and the money keys). */
+  /** Shop orders (outside purchases, never sent): money keys only for who sees order prices. */
+  shopOrders: (die: string, config: string) => call<{ orders: import('./shopOrders').ShopOrder[]; money: boolean }>('GET', `${base(die, config)}/shop-orders`),
+  createShopOrder: (die: string, config: string, body: unknown) => call<{ order: import('./shopOrders').ShopOrder }>('POST', `${base(die, config)}/shop-orders`, body),
+  updateShopOrder: (die: string, config: string, id: string, body: unknown) => call<{ order: import('./shopOrders').ShopOrder }>('PATCH', `${base(die, config)}/shop-orders/${enc(id)}`, body),
+  parseShopLines: (die: string, config: string, text: string) =>
+    call<{ lines: import('./shopOrders').ShopLine[]; skipped: Array<{ row: number; reason: string }>; no_price?: number }>('POST', `${base(die, config)}/shop-orders/parse`, { text }),
+  /** Stock: to_stock of received shop orders + corrections (money only for the orders-and-prices writers). */
+  stock: () => call<{ items: import('./stock').StockItem[]; money: boolean; can_correct: boolean }>('GET', '/api/stock'),
+  correctStock: (body: { item: string; qty_delta: number; reason: string; location?: string }) => call<{ entry: unknown }>('POST', '/api/stock/corrections', body),
+  /** Confirmations: the caller's items to answer, an answer (a person only), the status (owner / engineers / admins). */
+  confirmMine: (die: string, config: string) => call<{ enabled: boolean; items: import('./confirmations').ConfirmItem[] }>('GET', `${base(die, config)}/confirmations/mine`),
+  confirmAnswer: (die: string, config: string, item: string, state: 'seen' | 'agreed' | 'disagreed', reason?: string) =>
+    call<{ item: import('./confirmations').ConfirmItem }>('POST', `${base(die, config)}/confirmations/answer`, { item, state, ...(reason ? { reason } : {}) }),
+  confirmStatus: (die: string, config: string) => call<import('./confirmations').ConfirmStatus>('GET', `${base(die, config)}/confirmations/status`),
+  /** Admin: switch the confirmation on ({mode, engineers, dry_run}) or change a switched-on one ({engineers} | {exclude} | {enabled: false}). */
+  adminConfirmations: (die: string, config: string, body: Record<string, unknown>) =>
+    call<{ dry_run?: boolean; baseline_files?: number; items_per_member?: Record<string, number>; settings?: unknown }>('PUT', `${adminBase(die, config)}/confirmations`, body),
+  allOrders: async () => (await call<{ orders: import('./ordersAll').AllOrderRow[] }>('GET', '/api/orders')).orders,
   orders: async (die: string, config: string) => (await call<{ orders: OrderSummary[] }>('GET', `${base(die, config)}/orders`)).orders,
   orderPlaced: (die: string, config: string, id: string, orderedOn?: string) =>
     call<{ order: OrderSummary }>('POST', `${base(die, config)}/orders/${enc(id)}/placed`, orderedOn ? { ordered_on: orderedOn } : {}),
@@ -346,6 +375,12 @@ export const productionApi = {
     call<OrderDetail>('POST', `${base(die, config)}/orders/${enc(id)}/paid`, body),
   receiveOrder: (die: string, config: string, id: string, body: { part_id: string; qty: number; date?: string; note?: string }) =>
     call<OrderDetail>('POST', `${base(die, config)}/orders/${enc(id)}/receive`, body),
+  /** the place window: nothing is changed or sent (owner 2026-12-16) */
+  orderPlacePreview: (die: string, config: string, id: string) => call<OrderPlacePreview>('GET', `${base(die, config)}/orders/${enc(id)}/place/preview`),
+  /** ONE confirmation: places the order, posts the message in the order thread and (``mail.send``) sends the mail the window showed */
+  placeOrder: (die: string, config: string, id: string, body: { digest: string; ordered_on?: string;
+    mail: { send: boolean; to?: string; save_address?: boolean; cc?: string[]; subject?: string; body?: string; confirm_resend?: boolean } }) =>
+    call<OrderPlaceResult>('POST', `${base(die, config)}/orders/${enc(id)}/place`, body),
   orderSendPreview: (die: string, config: string, id: string) => call<OrderSendPreview>('GET', `${base(die, config)}/orders/${enc(id)}/send/preview`),
   sendOrderMail: (die: string, config: string, id: string, body: { to?: string; save_address?: boolean; cc: string[]; subject: string; body: string; confirm_resend?: boolean }) =>
     call<OrderSendRecord>('POST', `${base(die, config)}/orders/${enc(id)}/send`, body),
@@ -369,6 +404,9 @@ export const productionApi = {
   setOrderPrices: (die: string, config: string, id: string, lines: Record<string, { unit_price: number; currency: string }>, reason?: string) =>
     call<OrderDetail>('PUT', `${base(die, config)}/orders/${enc(id)}/prices`, { lines, ...(reason ? { reason } : {}) }),
   /** *Apply prices to the BOM*: the BOM cost of each chosen priced line (all by default); `dryRun` lists old -> new and writes nothing. */
+  /** take the "was X (invoice)" note off a line whose price a supplier quote replaced (the price and its history stay) */
+  dismissReplacedPrice: (die: string, config: string, id: string, partId: string) =>
+    call<OrderDetail>('POST', `${base(die, config)}/orders/${enc(id)}/prices/${enc(partId)}/dismiss-replaced`),
   applyPricesToBom: (die: string, config: string, id: string, dryRun: boolean, parts?: string[]) =>
     call<ApplyToBom>('POST', `${base(die, config)}/orders/${enc(id)}/prices/apply-to-bom${dryRun ? '?dry_run=1' : ''}`, parts ? { parts } : {}),
   orderPricesFromInvoice: (die: string, config: string, id: string, docId: string) =>
@@ -376,6 +414,9 @@ export const productionApi = {
   discardOrder: (die: string, config: string, id: string) => call<{ order: OrderSummary }>('POST', `${base(die, config)}/orders/${enc(id)}/discard`, {}),
   downloadOrderXlsx: (die: string, config: string, id: string) => saveBlob(`${base(die, config)}/orders/${enc(id)}/order.xlsx`, `order_${id.slice(-8)}.xlsx`),
   downloadOrderZip: (die: string, config: string, id: string) => saveBlob(`${base(die, config)}/orders/${enc(id)}/package.zip`, `order_${id.slice(-8)}_package.zip`),
+  orderLine: (die: string, config: string, id: string, partId: string) => call<OrderLineFiles>('GET', `${base(die, config)}/orders/${enc(id)}/lines/${enc(partId)}`),
+  downloadOrderLineZip: (die: string, config: string, id: string, partId: string, name: string) =>
+    saveBlob(`${base(die, config)}/orders/${enc(id)}/lines/${enc(partId)}/package.zip`, name),
 
   threads: async (die: string, config: string) => unwrapList<Thread>(await call('GET', `${base(die, config)}/threads`), 'threads'),
   /** The caller has seen the thread up to message `upTo` (the server never moves the mark back). */
@@ -427,10 +468,78 @@ export const productionApi = {
   adminDelete: (die: string, config: string) => call<unknown>('DELETE', adminBase(die, config)),
   adminSetMembers: (die: string, config: string, members: Member[]) =>
     call<unknown>('PUT', `${adminBase(die, config)}/members`, { members }),
-  adminAddMember: (die: string, config: string, email: string, role: MemberRole) =>
-    call<unknown>('POST', `${adminBase(die, config)}/members`, { email, role }),
+  /** ``companyId``: undefined = unchanged, null = removed, an id = the member's supplier company (owner 2026-12-16) */
+  adminAddMember: (die: string, config: string, email: string, role: MemberRole, categories?: string[] | null, companyId?: string | null) =>
+    call<unknown>('POST', `${adminBase(die, config)}/members`, {
+      email, role, ...(categories === undefined ? {} : { categories }), ...(companyId === undefined ? {} : { company_id: companyId }) }),
+  /** the Directory's companies, for the "Supplier company" of a factory member (admins only) */
+  adminCompanies: async (): Promise<Array<{ id: string; legal_name: string; local_name?: string }>> =>
+    unwrapList<{ id: string; legal_name: string; local_name?: string }>(await call('GET', '/api/admin/directory/companies'), 'companies'),
+  /** ``categories`` null = All (the whole production), [] = no part, ids = those (three states, never mixed up) */
+  adminScopePreview: (die: string, config: string, categories: string[] | null, email?: string) => {
+    const q = [categories === null ? '' : `categories=${enc(categories.join(','))}`, email ? `email=${enc(email)}` : ''].filter(Boolean).join('&');
+    return call<ScopePreview>('GET', `${adminBase(die, config)}/scope-preview${q ? `?${q}` : ''}`);
+  },
+  /** share ONE file with suppliers of these part categories (null / [] takes the share off) */
+  /** ``add`` true: ADD these categories to what is in force (the per-member "Share with him"); false: replace it (null / [] clears) */
+  shareFile: (die: string, config: string, fileId: string, categories: string[] | null, add = false) =>
+    call<{ file_id: string; categories: string[] }>('PUT', `${base(die, config)}/files/${enc(fileId)}/share`, add ? { categories, add: true } : { categories }),
   adminRemoveMember: (die: string, config: string, email: string) =>
     call<unknown>('DELETE', `${adminBase(die, config)}/members/${enc(email)}`),
+  // supplier quotes (owner 2026-12-15): the scoped supplier's own, and our side-by-side view
+  myQuotes: (die: string, config: string) => call<MyQuotes>('GET', `${base(die, config)}/offers/mine`),
+  myOrders: (die: string, config: string) => call<{ orders: SupplierOrder[] }>('GET', `${base(die, config)}/offers/orders`),
+  /** "Submit prices" (owner 2026-12-16): his current quotes go into this order in one step, and our side gets one mail */
+  /** his quotation file of one order: read by the site agent into a proposal (nothing saved) */
+  importMyQuotation: (die: string, config: string, orderId: string, file: File) => {
+    const fd = new FormData();
+    fd.append('file', file, file.name);
+    return call<QuoteImport>('POST', `${base(die, config)}/offers/orders/${enc(orderId)}/quotation`, fd);
+  },
+  /** the ticked lines become his quotes; ``submit`` then puts them into the order (one mail to MOTRES) */
+  acceptMyQuotation: (die: string, config: string, orderId: string, importId: string, lines: Record<string, QuoteValues>, submit: boolean) =>
+    call<{ saved: string[]; changed?: string[] }>('POST', `${base(die, config)}/offers/orders/${enc(orderId)}/quotation/${enc(importId)}/accept`, { lines, submit }),
+  /** our side: the quotation files read for this order, and our upload of a supplier's mailed file (owner 2026-12-16) */
+  orderQuotations: (die: string, config: string, orderId: string) => call<OrderQuotations>('GET', `${base(die, config)}/orders/${enc(orderId)}/quotations`),
+  uploadSupplierQuotation: (die: string, config: string, orderId: string, file: File) => {
+    const fd = new FormData();
+    fd.append('file', file, file.name);
+    return call<QuoteImport>('POST', `${base(die, config)}/orders/${enc(orderId)}/quotations`, fd);
+  },
+  confirmSupplierQuotation: (die: string, config: string, orderId: string, importId: string, lines: Record<string, QuoteValues>) =>
+    call<{ changed: string[]; without: Array<{ part_id: string; reason: string }>; mail: string }>('POST', `${base(die, config)}/orders/${enc(orderId)}/quotations/${enc(importId)}/confirm`, { lines }),
+  submitMyPrices: (die: string, config: string, orderId: string) =>
+    call<{ submitted_at: string; changed: string[]; without: Array<{ part_id: string; reason: string }>; orders: SupplierOrder[] }>('POST', `${base(die, config)}/offers/orders/${enc(orderId)}/submit`),
+  putMyQuote: (die: string, config: string, partId: string, values: QuoteValues) => call<MyQuote>('PUT', `${base(die, config)}/offers/mine/${enc(partId)}`, values),
+  deleteMyQuote: (die: string, config: string, partId: string) => call<unknown>('DELETE', `${base(die, config)}/offers/mine/${enc(partId)}`),
+  uploadMyQuoteFile: (die: string, config: string, partId: string, file: File) => {
+    const fd = new FormData(); fd.append('file', file);
+    return call<MyQuote>('POST', `${base(die, config)}/offers/mine/${enc(partId)}/file`, fd);
+  },
+  ourQuotes: (die: string, config: string) => call<OurQuotes>('GET', `${base(die, config)}/offers`),
+  copyQuoteToCosts: (die: string, config: string, offerId: string, qty: number) =>
+    call<{ changes: unknown[] }>('POST', `${base(die, config)}/offers/${enc(offerId)}/copy-to-costs`, { qty }),
+  myParts: async (): Promise<MyPartsProduction[]> => unwrapList<MyPartsProduction>(await call('GET', '/api/production/my-parts'), 'productions'),
   setShareCosts: (die: string, config: string, share: boolean) =>
     call<{ share_costs_with_oem: boolean }>('PUT', `${adminBase(die, config)}/share_costs`, { share_costs_with_oem: share }),
 };
+
+/** A file behind a production route that is not a production document (a quotation file, the My parts zip): fetched with the session,
+ *  saved under its own name. */
+export async function downloadUrl(path: string, name: string): Promise<void> {
+  const r = await fetch(`${API}${path}`);
+  if (!r.ok) throw new ProductionApiError(r.status, null, `HTTP ${r.status}`);
+  const url = URL.createObjectURL(await r.blob());
+  const a = document.createElement('a');
+  a.href = url; a.download = safeFileName(name);
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+/** our side: one quotation file read for an order (his or ours) */
+export const orderQuotationFilePath = (die: string, config: string, orderId: string, importId: string): string =>
+  `${base(die, config)}/orders/${enc(orderId)}/quotations/${enc(importId)}/file`;
+export const quoteFilePath = (die: string, config: string, partId: string | null, offerId?: string): string =>
+  partId ? `${base(die, config)}/offers/mine/${enc(partId)}/file` : `${base(die, config)}/offers/${enc(offerId ?? '')}/file`;
+export const myPartsZipPath = (die?: string, config?: string): string =>
+  die && config ? `/api/production/my-parts.zip?die=${enc(die)}&config=${enc(config)}` : '/api/production/my-parts.zip';

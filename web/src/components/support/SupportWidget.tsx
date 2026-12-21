@@ -116,6 +116,7 @@ const SupportWidget: React.FC = () => {
   // ONE assistant (owner 2026-11-11): inside a project's Specification the same chat works on the form (fill, Undo, submit)
   // the Projects page stays mounted behind other tabs: the spec mode holds only while that tab is the one shown
   const placeSpec = useAssistantPlace((s) => s.spec);
+  const placeProject = useAssistantPlace((s) => s.project);
   const placeProduction = useAssistantPlace((s) => s.production);
   const spec = activeTab === 'development' ? placeSpec : null;
   const openRequest = useAssistantPlace((s) => s.openRequest);
@@ -165,7 +166,8 @@ const SupportWidget: React.FC = () => {
   };
   const ask = async (msgs: FlowState['msgs']) => {
     const reply = await askAssistant(msgs, user ? context() : buildAnonContext({ tab: activeTab, lang: i18n.resolvedLanguage ?? i18n.language ?? 'en' }), lang, spec ? { projectId: spec.projectId, fill: fill && canApply }
-      : activeTab === 'production' && placeProduction ? { production: placeProduction } : undefined);
+      : activeTab === 'development' && placeProject ? { projectHelpId: placeProject.projectId }
+        : activeTab === 'production' && placeProduction ? { production: placeProduction } : undefined);
     setFlow((f) => receiveReply(f, reply));
     await afterReply(reply);
   };

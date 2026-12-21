@@ -8033,7 +8033,8 @@ _SHEET_FLAG_KEYS = ("stator_outer_notches",)
 
 def _die_sheet_keys_refusals(keys: Dict[str, Any], die_geo: dict, allow_poles: bool = False) -> list:
     """``[{key, reason}]`` for every sent key a die's sheet edit does not take: a configuration (FREE), motor, derived or
-    identity key, a key the die does not store, or a value that is not a number like the stored one.  ``allow_poles``: the caller holds the die's whole-motor
+    identity key, a key the die does not store (unless it is a registered opt-in die key, ``OPTIONAL_DIE_KEYS``, sent as a number >= 0), or a value that is
+    not a number like the stored one.  ``allow_poles``: the caller holds the die's whole-motor
     take, so ``num_poles_per_segment`` (the one identity key a die is changed in place by) is taken when it is a whole number that keeps the pole count even."""
     from motor_ai_sim.geometry.motor_geometry import ALL_DERIVED_GEOMETRY_NAMES, UNUSED_GEOMETRY_KEYS
     out = []
@@ -8059,6 +8060,11 @@ def _die_sheet_keys_refusals(keys: Dict[str, Any], die_geo: dict, allow_poles: b
             why = "a derived key (it follows its inputs)"
         elif k in UNUSED_GEOMETRY_KEYS:
             why = "an unused key"
+        elif k not in die_geo and k in OPTIONAL_DIE_KEYS:
+            # a registered opt-in die key the die predates (absent = its off value): taken as a number >= 0, like a stored key (2026-12-21)
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and v == v and abs(float(v)) != float("inf") and float(v) >= 0.0:
+                continue
+            why = f"an opt-in key the die does not store yet: send a number >= 0 ({v!r})"
         elif k not in die_geo:
             why = "not stored in this die's sheet"
         else:
@@ -8155,10 +8161,14 @@ def patch_die_geometry(die: str, req: DieGeometryPatch, dry_run: bool = False,
     from motor_ai_sim.geometry.motor_geometry import stator_outer_notches as _notches_on
     flags = {k: bool(req.keys[k]) for k in _SHEET_FLAG_KEYS if k in req.keys}
     flag_changed = [k for k, v in flags.items() if v != _notches_on(die_geo)]
-    changed = sorted([k for k, v in req.keys.items() if k not in flags and abs(float(die_geo[k]) - float(v)) > 1e-9]
+    # an opt-in key the die does not store yet is stored as what the builder reads for it, and only when that differs from absent (off)
+    from motor_ai_sim.geometry.motor_geometry import optional_value as _opt_read
+    new_opt = {k: _opt_read(k, {k: v}) for k, v in req.keys.items() if k not in die_geo and k in OPTIONAL_DIE_KEYS}
+    changed = sorted([k for k, v in req.keys.items() if k not in flags and k not in new_opt and abs(float(die_geo[k]) - float(v)) > 1e-9]
+                     + [k for k, v in new_opt.items() if v != _opt_read(k, {})]
                      + flag_changed)
     dry = bool(dry_run or req.dry_run)
-    new_geo = dict(die_geo, **{k: req.keys[k] for k in changed if k not in flags})
+    new_geo = dict(die_geo, **{k: (new_opt[k] if k in new_opt else req.keys[k]) for k in changed if k not in flags})
     for k in flag_changed:                      # on = the key is absent (how the reader treats it); off is stored
         if flags[k]:
             new_geo.pop(k, None)

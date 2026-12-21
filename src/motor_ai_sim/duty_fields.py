@@ -1051,10 +1051,38 @@ def _withheld(kind: str) -> bool:
     The search files its own answer (``coupled_limit``); its solves at the
     limit point must not file their maps over the duty's own — the rows were
     already withheld (2026-11-30, 190.33 A over a 145.2 A duty), the maps were
-    not (2026-12-21).  Never raises."""
+    not (2026-12-21).  On a LIMIT DUTY (:func:`active_duty_is_limit`) the
+    limit point is the duty's own point, and its maps are filed.  Never raises."""
     try:
         from motor_ai_sim import run_recording as _rr
-        return _rr.kind_suppressed(_RESULT_KIND.get(kind, kind))
+        return (_rr.kind_suppressed(_RESULT_KIND.get(kind, kind))
+                and not _rr.limit_maps_own())
+    except Exception:                                       # noqa: BLE001
+        return False
+
+
+def active_duty_is_limit() -> bool:
+    """Is the duty this run files under a LIMIT DUTY — one whose own answer is
+    the limit point (a take-off "151 s from 35 C, winding limit")?
+
+    Read off its stored rows, the same rule ``duty_results.note_coupled`` uses
+    to mirror a limit answer into ``coupled``: the duty's ``coupled`` row is
+    itself a limit search; or it has no ``coupled`` row and either has a
+    ``coupled_limit`` row or no steady answer of its own at all (``em_run``,
+    ``em``, ``thermal``).  A duty with a steady point answer is not one: a
+    limit search there keeps its maps withheld.  Never raises (``False``)."""
+    try:
+        from motor_ai_sim import duty_results as dr
+        ctx = active_context()
+        if ctx is None:
+            return False
+        rows = dr.get(ctx[0], ctx[1]).get(ctx[2]) or {}
+        cp = rows.get("coupled")
+        if isinstance(cp, dict):
+            return dr.is_limit_search(cp)
+        if isinstance(rows.get("coupled_limit"), dict):
+            return True
+        return not any(isinstance(rows.get(k), dict) for k in ("em_run", "em", "thermal"))
     except Exception:                                       # noqa: BLE001
         return False
 

@@ -63,3 +63,65 @@ def test_inside_a_limit_search_no_warm_state_is_filed(dies, monkeypatch):
     assert calls == []
     assert df.save_warm_active(pub)
     assert len(calls) == 1
+
+
+# ── a limit DUTY files its limit-point maps; a limit search on a steady duty does not ──
+
+_LIMIT_ROW = {"solve_to": "limits", "mode": "limited", "coil_temp_c": 180.0}
+_STEADY_ROW = {"solve_to": "steady", "coil_temp_c": 128.5}
+
+
+def _rows(monkeypatch, rows):
+    from motor_ai_sim import duty_results as dr
+    monkeypatch.setattr(dr, "get", lambda die, cfg: {DUTY: rows} if (die, cfg) == (DIE, CFG) else {})
+
+
+@pytest.mark.parametrize("rows, limit", [
+    ({"coupled": _LIMIT_ROW, "coupled_limit": _LIMIT_ROW}, True),   # the limit answer mirrored as the duty's own
+    ({"coupled_limit": _LIMIT_ROW, "em_run": {"I": 1}}, True),      # only a limit answer
+    ({}, True),                                                     # nothing yet: its first answer is the limit
+    ({"coupled": _STEADY_ROW, "coupled_limit": _LIMIT_ROW}, False), # a steady point answer of its own
+    ({"em_run": {"I": 1}}, False),                                  # a steady EM answer, never a limit one
+    ({"thermal": {"state": "steady"}}, False),
+])
+def test_which_duty_is_a_limit_duty(dies, monkeypatch, rows, limit):
+    _rows(monkeypatch, rows)
+    assert df.active_duty_is_limit() is limit
+
+
+def _coupled_run(monkeypatch, body):
+    """``POST /api/coupled/run`` with the loop replaced by one map save: what was filed?"""
+    from motor_ai_sim.routes import coupled as cp
+    filed = {}
+    monkeypatch.setattr(cp, "_with_mesh_preset", lambda b: (b, None))
+    monkeypatch.setattr(cp, "_with_eddy_steps", lambda b: b)
+    monkeypatch.setattr(cp, "_run", lambda b, a=None: filed.update(
+        em=df.save_active("em", _em()), maps_own=rr.limit_maps_own()) or {})
+    cp.run.__wrapped__(dict(body), None)
+    assert not rr.limit_maps_own() and not rr.kind_suppressed("em_run")   # nothing leaks past the run
+    return filed
+
+
+def test_limit_search_on_a_limit_duty_files_its_maps(dies, monkeypatch):
+    _rows(monkeypatch, {"coupled": _LIMIT_ROW, "coupled_limit": _LIMIT_ROW})
+    filed = _coupled_run(monkeypatch, {"solve_to": "limits"})
+    assert filed["maps_own"] and filed["em"]
+    assert df.load(DIE, CFG, DUTY, "em") is not None
+    tok = rr.suppress_kinds(rr.LIMIT_SEARCH_WITHHELD)    # the rows stay withheld either way
+    try:
+        assert rr.kind_suppressed("em_run")
+    finally:
+        rr.restore_kinds(tok)
+
+
+def test_limit_search_on_a_steady_duty_still_withholds_its_maps(dies, monkeypatch):
+    _rows(monkeypatch, {"coupled": _STEADY_ROW, "em_run": {"I": 1}})
+    filed = _coupled_run(monkeypatch, {"solve_to": "continuous"})
+    assert not filed["maps_own"] and filed["em"] is None
+    assert df.load(DIE, CFG, DUTY, "em") is None
+
+
+def test_steady_run_on_a_limit_duty_files_as_before(dies, monkeypatch):
+    _rows(monkeypatch, {"coupled": _LIMIT_ROW})
+    filed = _coupled_run(monkeypatch, {"solve_to": "steady"})
+    assert not filed["maps_own"] and filed["em"]

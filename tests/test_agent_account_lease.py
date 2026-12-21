@@ -194,3 +194,86 @@ def test_leftovers_ask_each_account_with_its_own_key_and_skip_clean_and_silent_o
     got = A.workspace_leftovers(api="http://x")
     assert got == {"agent1": {"die": "D", "config": "C", "edited": ["air_gap"]}}
     assert len(seen) == 4
+
+
+# ── read-only leases (2026-12-21): GET-only work is not blocked by other sessions' takes ───────────────────────────────────────────────────────────────────
+
+def lease_ro(A, session, takes, dirty=None):
+    got = A.acquire(session, 600, 4242, takes=takes, say=lambda m: None, dirty=dirty, read_only=True)
+    if got:
+        A.release(got)
+    return got
+
+
+def test_read_only_leases_an_account_that_holds_takes_of_other_sessions(A):
+    """Every account holds another session's parked take: a normal lease gets nothing, a read-only lease still gets one."""
+    takes = [take(a, tid="tk_%s" % a) for a in A.ACCOUNTS]
+    assert lease(A, "writer", takes)[0] is None
+    assert lease_ro(A, "watcher", takes) == "agent1"
+
+
+def test_read_only_prefers_the_accounts_a_writer_cannot_use(A):
+    assert lease_ro(A, "watcher", [take("agent3")]) == "agent3"                           # open takes of another session first
+    assert lease_ro(A, "watcher", [], dirty={"agent2": LEFT}) == "agent2"                # then a dirty workspace
+    assert lease_ro(A, "watcher", []) == "agent1"                                        # then a clean one
+    assert lease_ro(A, "watcher", None) == "agent4"                                      # takes unknown: the last free one
+
+
+def test_read_only_never_leases_a_busy_account_and_marks_its_own_lease(A):
+    import os
+    for a in A.ACCOUNTS[:3]:
+        A._locked(lambda st, a=a: st.update({a: {"session": "x", "pid": os.getpid(), "since": time.time(), "until": time.time() + 600}}))
+    got = A.acquire("watcher", 600, os.getpid(), takes=[take("agent1")], read_only=True)
+    assert got == "agent4" and json.loads(A.STATE.read_text())["agent4"]["read_only"] is True
+    assert A.acquire("watcher2", 600, os.getpid(), takes=[], read_only=True) is None    # all four busy (one of them read-only)
+    assert lease(A, "writer", [])[0] is None                                             # a read-only lease is busy for a writer too
+
+
+def test_api_helper_refuses_a_non_get_under_a_read_only_lease_before_sending(A):
+    sent = []
+    env = {"MOTRES_API": "http://x", "MOTRES_AGENT_KEY": "emk_test", "MOTRES_AGENT_READONLY": "1"}
+    for m in ("POST", "put", "DELETE", "PATCH"):
+        with pytest.raises(PermissionError):
+            A.api_get("/api/take", m, env=env, opener=lambda *a, **k: sent.append(a))
+    assert sent == []
+
+    import io
+
+    class R(io.BytesIO):
+        status = 200
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+    seen = []
+    assert A.api_get("api/threads", env=env, opener=lambda req, timeout=0: (seen.append((req.get_method(), req.full_url)), R(b"{}"))[1]) == (200, "{}")
+    assert seen == [("GET", "http://x/api/threads")]
+    del env["MOTRES_AGENT_READONLY"]
+    A.api_get("api/take", "POST", env=env, opener=lambda req, timeout=0: (seen.append(req.get_method()), R(b"{}"))[1])
+    assert seen[-1] == "POST"                                                            # a normal lease is unchanged
+
+
+def test_a_read_only_run_gets_the_flag_and_records_no_holds(A, tmp_path):
+    import os, subprocess, sys, textwrap
+    home = tmp_path / "home"
+    (home / ".config/motres/agent_keys").mkdir(parents=True)
+    (home / ".config/motres/agent_keys/agent1.key").write_text("emk_test\n")
+    (home / "jobs/agent_accounts").mkdir(parents=True)
+    held = {"holds": {"agent1": {"session": "parked", "takes": ["tk_1"], "at": 1.0}}}
+    (home / "jobs/agent_accounts/leases.json").write_text(json.dumps(held))
+    out = tmp_path / "flag.txt"
+    runner = tmp_path / "runner.py"
+    runner.write_text(textwrap.dedent('''
+        import importlib.util, sys
+        spec = importlib.util.spec_from_file_location("agent_account", sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+        m.site_takes = lambda api=None: [{"id": "tk_1", "holder": "agent1@motresres.com", "die": "D", "config": "C", "label": "parked"}]
+        m.workspace_leftovers = lambda api=None, accounts=None: {}
+        sys.argv = ["agent-account", "run", "--read-only", "--session", "watcher", "--wait-min", "0", "--",
+                    sys.executable, "-c", "import os; open(%r, 'w').write(os.environ.get('MOTRES_AGENT_READONLY', '-'))"]
+        sys.exit(m.main())
+    ''' % str(out)))
+    script = str(ROOT / "scripts" / "agents" / "agent_account.py")
+    p = subprocess.run([sys.executable, str(runner), script], env=dict(os.environ, HOME=str(home)), capture_output=True, text=True, timeout=60)
+    assert p.returncode == 0, p.stderr
+    assert "running as agent1@motresres.com (read-only)" in p.stderr
+    assert out.read_text() == "1"
+    st = json.loads((home / "jobs/agent_accounts/leases.json").read_text())
+    assert st["holds"] == held["holds"] and "agent1" not in st                            # holds untouched, lease released

@@ -23,7 +23,7 @@ import { PartDetailPanel, ExtraDetailPanel } from './PartCard';
 import { useRememberedView } from '../../../lib/useRememberedView';
 import { canEditPrices, canViewCosts } from '../helpers';
 import OrderAddPicker, { type AddData } from './OrderAddPicker';
-import { initEdit, isDirty, missingParts, payload, removePart, saveProblem, summarise, totalOf, undoRemove, type EditState } from '../orderEdit';
+import { initEdit, isDirty, missingParts, payload, removePart, saveProblem, summarise, totalOf, undoRemove, type EditState, clearEmptyTotal, totalShown } from '../orderEdit';
 import { productionApi } from '../api';
 import { incomplete, totalText } from '../orderTotals';
 import { eurText, rateText, toEur, totalsToEur } from '../eurView';
@@ -326,7 +326,7 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
                 <TableCell>{draftEdit ? motors : l.motors}</TableCell>
                 <TableCell>{draftEdit ? <TextField size="small" value={edit.spares[l.part_id] ?? ''} disabled={gone} onClick={(e) => e.stopPropagation()} onChange={(e) => setEdit({ ...edit, spares: { ...edit.spares, [l.part_id]: e.target.value } })} sx={{ width: 70 }} inputProps={{ 'aria-label': t('orders.spares') }} /> : l.spares}</TableCell>
                 <TableCell>
-                  {draftEdit ? <TextField size="small" value={edit.totals[l.part_id] ?? ''} disabled={gone} onClick={(e) => e.stopPropagation()} onChange={(e) => setEdit({ ...edit, totals: { ...edit.totals, [l.part_id]: e.target.value } })} sx={{ width: 80 }} inputProps={{ 'aria-label': t('orders.total') }} /> : l.qty}
+                  {draftEdit ? <TextField size="small" value={totalShown(l, edit)} disabled={gone} onBlur={() => setEdit((s) => clearEmptyTotal(s, l.part_id))} onClick={(e) => e.stopPropagation()} onChange={(e) => setEdit({ ...edit, totals: { ...edit.totals, [l.part_id]: e.target.value } })} sx={{ width: 80 }} inputProps={{ 'aria-label': t('orders.total') }} /> : l.qty}
                   {l.qty_edited && <Chip size="small" color="warning" label={t('orders.edited', { computed: l.qty_computed })} title={t('orders.editedTip')} sx={{ ml: 0.5, height: 18, fontSize: 10 }} data-testid="order-edited" />}
                 </TableCell>
                 {open && <TableCell>

@@ -11,6 +11,7 @@ export interface EditState {
   /** the chosen manufacturer id, or 'none' */
   supplier: string;
   spares: Record<string, string>;
+  /** only the totals typed by hand; every other total is computed as shown (motors x per motor + spares) */
   totals: Record<string, string>;
   /** parts of the BOM added to the draft, in the order they were added */
   added: string[];
@@ -27,7 +28,7 @@ export function initEdit(o: OrderDetail): EditState {
   return {
     motors: String(o.motors), supplier: supplierOf(o),
     spares: Object.fromEntries(o.lines.map((l) => [l.part_id, String(l.spares)])),
-    totals: Object.fromEntries(o.lines.map((l) => [l.part_id, String(l.qty)])),
+    totals: Object.fromEntries(o.lines.filter((l) => l.qty_edited).map((l) => [l.part_id, String(l.qty)])),
     added: [], removed: [],
   };
 }
@@ -69,12 +70,29 @@ export const undoRemove = (s: EditState, pid: string): EditState => ({ ...s, rem
 
 const num = (v: string | undefined): number => Number(v === undefined || v === '' ? 0 : v);
 
+const computedTotal = (l: OrderLine, s: EditState): number => Number(s.motors) * l.qty_per_motor + num(s.spares[l.part_id]);
+
+/** The total a saved position shows: the hand-typed one, else what the motors and the spares on the screen give at once (owner 2026-12-22: «когда добавляю
+ *  spare total не пересчитывается»); empty while the motors or the spares are not a number. */
+export function totalShown(l: OrderLine, s: EditState): string {
+  const typed = s.totals[l.part_id];
+  if (typed !== undefined) return typed;
+  const v = computedTotal(l, s);
+  return s.motors !== '' && Number.isFinite(v) ? String(v) : '';
+}
+
+/** Leaving an emptied total field: the position follows the computation again. */
+export function clearEmptyTotal(s: EditState, pid: string): EditState {
+  if (s.totals[pid] !== '') return s;
+  const totals = { ...s.totals }; delete totals[pid];
+  return { ...s, totals };
+}
+
 /** One saved position as the PATCH sends it (spares; a hand-typed total only when it differs from what the computation gives). */
 function savedItem(l: OrderLine, s: EditState): { part_id: string; spares: number; qty?: number } {
-  const typed = Number(s.totals[l.part_id]);
+  const typed = s.totals[l.part_id] ?? '';
   const sp = num(s.spares[l.part_id]);
-  const computed = Number(s.motors) * l.qty_per_motor + sp;
-  return { part_id: l.part_id, spares: sp, ...(Number.isFinite(typed) && typed !== computed && (l.qty_edited || typed !== l.qty) ? { qty: typed } : {}) };
+  return { part_id: l.part_id, spares: sp, ...(typed !== '' && Number.isFinite(Number(typed)) && Number(typed) !== computedTotal(l, s) ? { qty: Number(typed) } : {}) };
 }
 
 export interface Summary { added: number; removed: number; quantities: number; motors: boolean; supplier: boolean; count: number }
@@ -84,7 +102,7 @@ export function summarise(o: OrderDetail, s: EditState): Summary {
   const kept = o.lines.filter((l) => !s.removed.includes(l.part_id));
   const quantities = kept.filter((l) => {
     const it = savedItem(l, s);
-    return it.spares !== l.spares || (it.qty !== undefined && it.qty !== l.qty);
+    return it.spares !== l.spares || (it.qty ?? null) !== (l.qty_edited ? l.qty : null);          // a hand-typed total set, changed or given back to the computation
   }).length;
   const motors = Number(s.motors) !== o.motors;
   const supplier = s.supplier !== supplierOf(o);

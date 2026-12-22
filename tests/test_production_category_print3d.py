@@ -15,7 +15,7 @@ def test_the_category_is_listed_with_its_labels_and_no_dxf():
     row = next(c for c in C.CATEGORIES if c["id"] == "print3d")
     assert (row["en"], row["zh"], row["colour"]) == ("3D printed parts", "3D 打印件", "#0891b2")
     assert C.wants_dxf("print3d") is False and C.is_laser("print3d") is False
-    assert C.known_ids()[-2:] == ("print3d", "other")                    # before "everything else"
+    assert C.known_ids()[-3:] == ("print3d", "tooling_setup", "other")                    # before "everything else"
     assert C.normalize("print3d") == "print3d" and C.DEFAULT_CATEGORY == "other"
 
 

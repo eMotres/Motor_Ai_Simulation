@@ -59,6 +59,9 @@ import {
   formatMoney,
   formatReceiptTime,
   formatShortDate,
+  isServiceCategory,
+  isServicePart,
+  kindLabelKey,
   getStatusColor,
   groupBomRows,
   orderTotal,
@@ -101,7 +104,7 @@ export const AddPart: React.FC<{ die: string; config: string; onDone: () => void
   const [open, setOpen] = useState(false);
   const [nameEn, setNameEn] = useState('');
   const [nameZh, setNameZh] = useState('');
-  const [kind, setKind] = useState<Part['kind']>('made');
+  const [kind, setKind] = useState<Part['kind'] | 'tooling_setup'>('made');
   const [err, setErr] = useState<string | null>(null);
   if (!open) return <Button size="small" sx={{ textTransform: 'none', alignSelf: 'flex-start' }} onClick={() => setOpen(true)}>{t('parts.add')}</Button>;
   return (
@@ -112,6 +115,7 @@ export const AddPart: React.FC<{ die: string; config: string; onDone: () => void
         sx={{ minWidth: 160, flex: 1 }} placeholder="例：定子铁芯" />
       <TextField select size="small" value={kind} onChange={(e) => setKind(e.target.value as Part['kind'])} sx={{ width: 140 }}>
         {(['made', 'purchased', 'consumable'] as const).map((k) => <MenuItem key={k} value={k}>{t(`parts.kindValue.${k}`)}</MenuItem>)}
+        {list !== 'tooling' && <MenuItem value="tooling_setup">{t('bom.group.tooling_setup')}</MenuItem>}
       </TextField>
       <Button size="small" variant="contained" disabled={!nameEn.trim()} sx={{ textTransform: 'none' }}
         onClick={async () => {
@@ -124,7 +128,7 @@ export const AddPart: React.FC<{ die: string; config: string; onDone: () => void
                 status: { en: 'confirmed', zh: nameZh.trim() ? 'confirmed' : 'pending' },
               },
               description: emptyBilingual('en'),
-              kind,
+              ...(kind === 'tooling_setup' ? { kind: 'purchased' as const, category: kind } : { kind }),
               qty_per_motor: 1,
               material: '',
               spec: '',
@@ -238,6 +242,15 @@ const BomTable: React.FC<BomTableProps> = ({
   // grouped by the stored category of the part (a part without one reads as "other"); with no category chosen anywhere the list stays flat
   const bomGroups = useMemo(() => groupBomRows(draftRows, (id) => byId.get(id)?.category), [draftRows, byId]);
   const showGroups = bomGroups.some((g) => g.id !== 'other');
+  // tooling and set-up (owner 2026-12-22): lines of the order that are no components; they stand in their own block with the works.  The tooling list has no such split
+  const serviceIds = useMemo(() => new Set(tooling ? [] : parts.filter(isServicePart).map((p) => p.id)), [parts, tooling]);
+  const componentGroups = tooling ? bomGroups : bomGroups.filter((g) => !isServiceCategory(g.id));
+  const serviceGroups = tooling ? [] : bomGroups.filter((g) => isServiceCategory(g.id));
+  const servicesHeader = !tooling && (serviceGroups.length > 0 || (hasCostAccess && (extras.length > 0 || canPrice))) ? (
+    <TableRow key="services" data-testid="bom-services" sx={{ bgcolor: 'var(--panel)', '& td': { borderTop: '2px solid var(--line-soft)' } }}>
+      <TableCell colSpan={11 + (hasCostAccess ? 4 : 0)} sx={{ fontWeight: 700 }}>{t('bom.servicesHeader')}</TableCell>
+    </TableRow>
+  ) : null;
   const catLabel = (id: string) => { const c = categoryById(cats, id); return c ? (catLang === 'zh' ? c.zh : c.en) : ''; };
   // the row's tint in the category colour: a light mix that keeps the text contrast in both themes (the left bar and the legend carry the name)
   const catTint = (partId: string) => { const c = cats ? categoryById(cats, categoryOf(cats, partId).id) : undefined; return c && c.id !== 'other' ? `color-mix(in srgb, ${c.colour} 9%, transparent)` : undefined; };
@@ -410,8 +423,8 @@ const BomTable: React.FC<BomTableProps> = ({
   // Recalculate summary in real-time
   const summary = useMemo(() => {
     const a = asmAmount.trim() === '' || tooling ? null : Number(asmAmount);
-    return calcCostSummary(draftRows, priceRows, extras, marginPct, orderQuantity, a !== null && Number.isFinite(a) ? { amount: a, currency: asmCurrency } : null);
-  }, [draftRows, priceRows, extras, marginPct, orderQuantity, asmAmount, asmCurrency, tooling]);
+    return calcCostSummary(draftRows, priceRows, extras, marginPct, orderQuantity, a !== null && Number.isFinite(a) ? { amount: a, currency: asmCurrency } : null, serviceIds);
+  }, [serviceIds, draftRows, priceRows, extras, marginPct, orderQuantity, asmAmount, asmCurrency, tooling]);
 
   const asmDirty = (asmSaved ? String(asmSaved.amount) : '') !== asmAmount.trim() || (asmSaved?.currency || DEFAULT_CURRENCY) !== asmCurrency || (asmSaved?.note || '') !== asmNote.trim();
   const saveAssembly = async () => {
@@ -733,10 +746,11 @@ const BomTable: React.FC<BomTableProps> = ({
             </TableRow>
           </TableHead>
           <TableBody>
-            {bomGroups.flatMap((g) => [
+            {[...componentGroups, ...serviceGroups].flatMap((g) => [
+              g === serviceGroups[0] ? servicesHeader : null,
               showGroups ? (
                 <TableRow key={`group-${g.id}`} data-testid="bom-group" sx={{ bgcolor: 'var(--panel)' }}>
-                  <TableCell colSpan={11 + (hasCostAccess ? 4 : 0)} sx={{ fontWeight: 600 }}>{t('bom.groupHeader', { label: t(`bom.group.${g.id}`), count: g.items.length })}</TableCell>
+                  <TableCell colSpan={11 + (hasCostAccess ? 4 : 0)} sx={{ fontWeight: 600 }}>{t('bom.groupHeader', { label: t(`bom.group.${g.id}`), count: g.items.length })}{!tooling && isServiceCategory(g.id) && <HelpTip title={t('bom.servicePriceTip')} />}</TableCell>
                 </TableRow>
               ) : null,
               ...g.items.map(({ row: r, index: i }) => {
@@ -758,6 +772,55 @@ const BomTable: React.FC<BomTableProps> = ({
               const isSelected = selectedPartId === r.part_id;
 
               const mat = p?.material_i18n ? (p.material_i18n[ui] || p.material_i18n.zh || p.material) : p?.material;
+
+              const service = !tooling && isServicePart(p);
+              // a service line is priced for the whole order: the price is typed in the order column, the per-motor column shows its share
+              const perMotor = unitPrice === null ? null : orderQuantity > 0 ? unitPrice / orderQuantity : unitPrice;
+              const priceCell = (
+                <>
+                  {canPrice ? (
+                    <Tooltip title={costMap.get(r.part_id)?.price_source ? t('prices.source', { number: costMap.get(r.part_id)?.price_source?.number ?? t(`prices.kind.${costMap.get(r.part_id)?.price_source?.kind ?? 'order'}`), date: (costMap.get(r.part_id)?.price_source?.placed_on || costMap.get(r.part_id)?.price_source?.at || '').slice(0, 10) }) : ''}><span>
+                    <TextField
+                      size="small"
+                      type="number"
+                      value={unitPrice !== null ? unitPrice : ''}
+                      placeholder={t('costs.missing')}
+                      onChange={(e) => handleUnitPriceChange(r.part_id, e.target.value)}
+                      InputProps={{
+                        endAdornment: (
+                          <InputAdornment position="end" sx={{ ml: 0.5 }}>
+                            <span style={{ fontSize: 11, color: 'var(--text-3)' }}>{currency}</span>
+                          </InputAdornment>
+                        ),
+                      }}
+                      sx={{
+                        width: 135,
+                        '& .MuiInputBase-input': {
+                          textAlign: 'right',
+                          color: unitPrice === null ? '#f87171' : undefined,
+                        },
+                        '& .MuiInputBase-root': { pr: 0.75 },
+                      }}
+                    />
+                    </span></Tooltip>
+                  ) : unitPrice !== null ? (
+                    <span style={{ whiteSpace: 'nowrap' }}>{formatMoney(unitPrice, currency)}</span>
+                  ) : (
+                    <span style={{ color: '#f87171' }}>{t('costs.missing')}</span>
+                  )}
+                  {suggestions[r.part_id] && (
+                    <Box data-testid="price-mark" sx={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 0.5, mt: 0.25, fontSize: 11, color: '#b45309' }}>
+                      <Tooltip title={suggestions[r.part_id].others.length ? t('prices.others', { list: suggestions[r.part_id].others.map((o) => `${o.number} ${o.piece_price} ${o.currency}`).join(', ') }) : ''}>
+                        <span>{suggestions[r.part_id].bom
+                          ? t('prices.mark', { number: suggestions[r.part_id].order.number, order: formatMoney(suggestions[r.part_id].stored, suggestions[r.part_id].currency), bom: formatMoney(suggestions[r.part_id].bom?.unit_price ?? null, suggestions[r.part_id].bom?.currency ?? currency) })
+                          : t('prices.markNone', { number: suggestions[r.part_id].order.number, order: formatMoney(suggestions[r.part_id].stored, suggestions[r.part_id].currency) })}</span>
+                      </Tooltip>
+                      <Button size="small" sx={{ textTransform: 'none', fontSize: 11, minWidth: 0, py: 0 }} disabled={applying === r.part_id} data-testid="price-apply"
+                        onClick={() => void applySuggestion(r.part_id, suggestions[r.part_id].order.id)}>{t('prices.apply')}</Button>
+                    </Box>
+                  )}
+                </>
+              );
 
               return (
                 <TableRow
@@ -783,7 +846,7 @@ const BomTable: React.FC<BomTableProps> = ({
                   <TableCell>
                     <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
                       {p ? <PartName name={p.name} /> : <span style={{ color: 'var(--text-4)' }}>{t('bom.unknownPart')}</span>}
-                      {p && onShowIn3D && !tooling && (ctx.productType ?? 'motor') === 'motor' && partFamilies(p.name.en || '').length > 0 && (
+                      {p && onShowIn3D && !tooling && (ctx.productType ?? 'motor') === 'motor' && !service && partFamilies(p.name.en || '').length > 0 && (
                         <Tooltip title={t('tab3d.show')}>
                           <IconButton size="small" aria-label={t('tab3d.show')} data-testid="bom-show-in-3d" sx={{ p: 0.25 }}
                             onClick={(e) => { e.stopPropagation(); onShowIn3D(p.id); }}><ViewInArIcon sx={{ fontSize: 16 }} /></IconButton>
@@ -791,9 +854,9 @@ const BomTable: React.FC<BomTableProps> = ({
                       )}
                     </Box>
                   </TableCell>
-                  <TableCell sx={{ color: 'var(--text-2)' }}>{p ? t(`parts.kindValue.${p.kind}`) : ''}</TableCell>
+                  <TableCell sx={{ color: 'var(--text-2)' }}>{p ? t(kindLabelKey(p.kind)) : ''}</TableCell>
                   <TableCell align="right" onClick={(e) => e.stopPropagation()}>
-                    {canEdit ? (
+                    {service ? <span data-testid="bom-service-per-order">{t('bom.perOrder')}</span> : canEdit ? (
                       <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5 }}>
                         <Tooltip title={t('bom.perOrderTip')}>
                           <Checkbox size="small" sx={{ p: 0.25 }} checked={!!r.per_order} data-testid="bom-per-order" inputProps={{ 'aria-label': t('bom.perOrder') }}
@@ -810,7 +873,10 @@ const BomTable: React.FC<BomTableProps> = ({
                       r.per_order ? <span data-testid="bom-per-order-text">{t('bom.perOrder')}</span> : r.qty_per_motor
                     )}
                   </TableCell>
-                  <TableCell align="right">{r.per_order ? (r.fixed_qty ?? r.order_total) : canEdit ? orderTotal(r.qty_per_motor, orderQuantity) : r.order_total}</TableCell>
+                  <TableCell align="right" onClick={service ? (e) => e.stopPropagation() : undefined}>{service && canEdit ? (
+                    <TextField size="small" value={r.fixed_qty ?? r.order_total} sx={{ width: 65, '& .MuiInputBase-input': { textAlign: 'right' } }}
+                      onChange={(e) => setDraftRows((d) => withQty(d, r.part_id, Number(e.target.value) || 0, orderQuantity))} />
+                  ) : r.per_order ? (r.fixed_qty ?? r.order_total) : canEdit ? orderTotal(r.qty_per_motor, orderQuantity) : r.order_total}</TableCell>
 
                   {/* Procurement Columns */}
                   <TableCell>
@@ -852,50 +918,10 @@ const BomTable: React.FC<BomTableProps> = ({
                   {hasCostAccess && (
                     <>
                       <TableCell align="right" onClick={(e) => e.stopPropagation()}>
-                        {canPrice ? (
-                          <Tooltip title={costMap.get(r.part_id)?.price_source ? t('prices.source', { number: costMap.get(r.part_id)?.price_source?.number ?? t(`prices.kind.${costMap.get(r.part_id)?.price_source?.kind ?? 'order'}`), date: (costMap.get(r.part_id)?.price_source?.placed_on || costMap.get(r.part_id)?.price_source?.at || '').slice(0, 10) }) : ''}><span>
-                          <TextField
-                            size="small"
-                            type="number"
-                            value={unitPrice !== null ? unitPrice : ''}
-                            placeholder={t('costs.missing')}
-                            onChange={(e) => handleUnitPriceChange(r.part_id, e.target.value)}
-                            InputProps={{
-                              endAdornment: (
-                                <InputAdornment position="end" sx={{ ml: 0.5 }}>
-                                  <span style={{ fontSize: 11, color: 'var(--text-3)' }}>{currency}</span>
-                                </InputAdornment>
-                              ),
-                            }}
-                            sx={{
-                              width: 135,
-                              '& .MuiInputBase-input': {
-                                textAlign: 'right',
-                                color: unitPrice === null ? '#f87171' : undefined,
-                              },
-                              '& .MuiInputBase-root': { pr: 0.75 },
-                            }}
-                          />
-                          </span></Tooltip>
-                        ) : unitPrice !== null ? (
-                          <span style={{ whiteSpace: 'nowrap' }}>{formatMoney(unitPrice, currency)}</span>
-                        ) : (
-                          <span style={{ color: '#f87171' }}>{t('costs.missing')}</span>
-                        )}
-                        {suggestions[r.part_id] && (
-                          <Box data-testid="price-mark" sx={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 0.5, mt: 0.25, fontSize: 11, color: '#b45309' }}>
-                            <Tooltip title={suggestions[r.part_id].others.length ? t('prices.others', { list: suggestions[r.part_id].others.map((o) => `${o.number} ${o.piece_price} ${o.currency}`).join(', ') }) : ''}>
-                              <span>{suggestions[r.part_id].bom
-                                ? t('prices.mark', { number: suggestions[r.part_id].order.number, order: formatMoney(suggestions[r.part_id].stored, suggestions[r.part_id].currency), bom: formatMoney(suggestions[r.part_id].bom?.unit_price ?? null, suggestions[r.part_id].bom?.currency ?? currency) })
-                                : t('prices.markNone', { number: suggestions[r.part_id].order.number, order: formatMoney(suggestions[r.part_id].stored, suggestions[r.part_id].currency) })}</span>
-                            </Tooltip>
-                            <Button size="small" sx={{ textTransform: 'none', fontSize: 11, minWidth: 0, py: 0 }} disabled={applying === r.part_id} data-testid="price-apply"
-                              onClick={() => void applySuggestion(r.part_id, suggestions[r.part_id].order.id)}>{t('prices.apply')}</Button>
-                          </Box>
-                        )}
+                        {service ? (perMotor === null ? '—' : formatMoney(perMotor, currency)) : priceCell}
                       </TableCell>
-                      <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
-                        {formatMoney(lineTotal, currency)}
+                      <TableCell align="right" sx={{ whiteSpace: 'nowrap' }} onClick={service ? (e) => e.stopPropagation() : undefined}>
+                        {service ? priceCell : formatMoney(lineTotal, currency)}
                       </TableCell>
                       <TableCell onClick={(e) => e.stopPropagation()}>
                         {canPrice ? (
@@ -934,6 +960,7 @@ const BomTable: React.FC<BomTableProps> = ({
               );
             })])}
 
+            {serviceGroups.length === 0 && servicesHeader}
             {/* Extras Rows (Works, packaging, shipping, labour, etc. in same style) */}
             {hasCostAccess && extras.map((extra, extraIdx) => {
               const isSelected = selectedExtraId === extra.id;
@@ -971,7 +998,7 @@ const BomTable: React.FC<BomTableProps> = ({
                   </TableCell>
                   <TableCell sx={{ color: '#b45309', whiteSpace: 'nowrap' }}>{t('extras.kind', 'Work')}</TableCell>
                   <TableCell align="right">
-                    {canPrice ? (
+                    {!tooling ? <span data-testid="bom-extra-per-motor">{t('bom.perMotor')}</span> : canPrice ? (
                       <TextField size="small" value={1} disabled
                         sx={{ width: 65, '& .MuiInputBase-input': { textAlign: 'right' } }} />
                     ) : 1}
@@ -1103,6 +1130,23 @@ const BomTable: React.FC<BomTableProps> = ({
                   <TableCell sx={{ color: 'var(--text-2)' }}>{summaryCurrencies}</TableCell>
                   <TableCell colSpan={2} sx={{ color: 'var(--text-4)' }}>—</TableCell>
                 </TableRow>
+
+                {/* Tooling and set-up (if there is such a line) */}
+                {serviceIds.size > 0 && (
+                  <TableRow sx={{ bgcolor: 'var(--panel)' }} data-testid="tooling-subtotal">
+                    <TableCell colSpan={9} sx={{ fontWeight: 600, color: 'var(--text-1)', pl: 2 }}>
+                      {t('costs.toolingSubtotal')}
+                    </TableCell>
+                    <TableCell align="right" sx={{ fontWeight: 600, color: 'var(--text-0)', whiteSpace: mixedCurrencies ? 'normal' : 'nowrap' }}>
+                      {totalsText((c) => c.tooling_subtotal ?? 0)}
+                    </TableCell>
+                    <TableCell align="right" sx={{ fontWeight: 600, color: 'var(--text-0)', whiteSpace: mixedCurrencies ? 'normal' : 'nowrap' }}>
+                      {totalsText((c) => c.order_tooling_total ?? 0)}
+                    </TableCell>
+                    <TableCell sx={{ color: 'var(--text-2)' }}>{summaryCurrencies}</TableCell>
+                    <TableCell colSpan={2} sx={{ color: 'var(--text-4)' }}>—</TableCell>
+                  </TableRow>
+                )}
 
                 {/* Extra Subtotal (if extras present) */}
                 {extras.length > 0 && (
@@ -1253,6 +1297,7 @@ const BomTable: React.FC<BomTableProps> = ({
             orderQuantity={orderQuantity}
             allParts={parts}
             costRow={costMap.get(selectedPart.id)}
+            perOrder={serviceIds.has(selectedPart.id) || !!draftRows.find((r) => r.part_id === selectedPart.id)?.per_order}
             procurementLine={procMap.get(selectedPart.id)}
             categories={cats}
             onCategoryChanged={loadCats}

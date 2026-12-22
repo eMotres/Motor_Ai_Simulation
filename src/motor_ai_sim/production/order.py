@@ -444,7 +444,7 @@ def summary(o: dict) -> dict:
         cats[ln.get("category")] = cats.get(ln.get("category"), 0) + 1
     return {**{k: o.get(k) for k in ("id", "number", "created_at", "created_by", "list", "status", "supplier", "po", "motors", "placed_at", "placed_by",
                                      "placed_on", "cancelled_at", "cancel_reason", "paid_on")},
-            "lines": len(lines), "pieces": sum(int(ln.get("qty") or 0) for ln in lines), "categories": cats, "files": files, "has_package": files > 0}
+            "lines": len(lines), "pieces": sum(int(ln.get("qty") or 0) for ln in lines if not categories.is_service(ln.get("category"))), "categories": cats, "files": files, "has_package": files > 0}
 
 
 #: The procurement-row fields the "ordered" step writes (and a revert restores).

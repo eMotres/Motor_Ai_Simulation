@@ -59,7 +59,9 @@ def cost_summary(die: str, config: str, list_name: str) -> Dict[str, Any]:
         qty = {str(b.get("part_id")): max(0, int(b.get("qty_per_motor") or 1)) for b in bom_rows}
         cost_rows = [{**r, "unit_price": float(r["unit_price"]) * qty[r["part_id"]]}
                      if r.get("unit_price") is not None and r.get("part_id") in qty else r for r in cost_rows]
-    summary = PM.compute_cost_summary(bom_rows, cost_rows, costs.get("extras") or [], 0.0, 1)
+    # the price of a per-order line (raw sheets, tooling and set-up) is divided by the motors of the order, as on the Production page
+    motors = 1 if list_name == "tooling" else int((PS.load_file(die, config, "production.json") or {}).get("order_quantity") or 0)
+    summary = PM.compute_cost_summary(bom_rows, cost_rows, costs.get("extras") or [], 0.0, motors)
     cost = {str(c["currency"]): float(c["cost_per_motor"]) for c in summary.get("by_currency") or []
             if c.get("cost_per_motor")}
     return {"cost": cost, "missing_prices": int(summary.get("missing_prices_count") or 0)}

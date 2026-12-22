@@ -335,11 +335,14 @@ export interface ExtraCost {
 export interface CurrencyTotals {
   currency: string;
   parts_subtotal: number;
+  /** tooling and set-up lines of the motor list: no components, paid per order (absent in a reply of an older server) */
+  tooling_subtotal?: number;
   extra_subtotal: number;
   assembly_subtotal?: number;
   cost_per_motor: number;
   price_per_motor: number;
   order_parts_total: number;
+  order_tooling_total?: number;
   order_extra_total: number;
   order_assembly_total?: number;
   order_cost_total: number;

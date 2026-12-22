@@ -25,7 +25,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response, StreamingResponse
 
 from motor_ai_sim import auth, model3d, users
-from motor_ai_sim.production import bom_xlsx, costs_write, store, models, access, unread, project_link, revision_alert, remarks, superseded_links, spec_config
+from motor_ai_sim.production import bom_xlsx, categories, costs_write, store, models, access, unread, project_link, revision_alert, remarks, superseded_links, spec_config
 from motor_ai_sim.production import scope
 from motor_ai_sim.production.access import (
     require_member, require_member_with_full_view,
@@ -318,7 +318,9 @@ def _get_procurement_data(die: str, config: str, production: dict, today: Option
         )
         enriched_rows.append(enriched)
 
-    summary = models.compute_readiness_summary(enriched_rows, assembly_planned_start=assembly_planned_start)
+    # tooling and set-up are lines of the order, not parts the assembly waits for: they stay in the rows, not in the counts
+    service = _service_ids(die, config, list_name)
+    summary = models.compute_readiness_summary([r for r in enriched_rows if str(r.get("part_id")) not in service], assembly_planned_start=assembly_planned_start)
     return enriched_rows, summary
 
 
@@ -492,6 +494,7 @@ def list_parts(request: Request, die: str, config: str):
     if sc is not None:
         docs = [d for d in docs if isinstance(d, dict) and sc.doc_visible(d)]
     out = [models.resolve_part_files(p, docs, stale, internal_ok) if isinstance(p, dict) else p for p in parts]
+    out = [{**p, "kind": models.part_kind(p["kind"]) or p["kind"]} if isinstance(p, dict) and p.get("kind") else p for p in out]
     return dict(data, parts=out if sc is None else [sc.part_view(p) for p in out if isinstance(p, dict)])
 
 
@@ -512,11 +515,14 @@ async def create_part(request: Request, die: str, config: str):
         # a new part is a BOM line at once (owner 2026-10-18: "Add part" created a part the BOM table never showed)
         oq = _list_order_qty(_production or {}, list_name)
         qty = float(part.get("qty_per_motor") or 1)
+        row = {"part_id": part["id"], "qty_per_motor": qty, "order_total": qty * oq}
+        if not list_name and categories.is_service_part(part):           # tooling and set-up are paid once per order
+            row = {"part_id": part["id"], "qty_per_motor": 0, "order_total": 1, "per_order": True, "fixed_qty": 1}
 
         def _add_row(d):
             rows = d.setdefault("rows", [])
             if not any(r.get("part_id") == part["id"] for r in rows):
-                rows.append({"part_id": part["id"], "qty_per_motor": qty, "order_total": qty * oq})
+                rows.append(row)
         store.mutate_file(die, config, _bom_file(list_name), _add_row)
     _touch(die, config)
     _audit(_email(user), die, config, "create", "part", part["id"], {"part": part})
@@ -540,12 +546,15 @@ async def update_part(request: Request, die: str, config: str, part_id: str):
                             val = str(body[k]).strip() if body[k] is not None and str(body[k]).strip() else None
                             if val != part_id:
                                 updated["parent_id"] = val
+                        elif k == "kind":
+                            updated[k] = models.part_kind(body[k])
+                            if updated[k] is None:
+                                raise HTTPException(status_code=422, detail="kind: one of %s" % ", ".join(models.PART_KINDS))
                         elif k == "optional_step":
                             updated[k] = models.normalize_part({"optional_step": body[k]}).get("optional_step")      # {file_id, name?} only
                         else:
                             updated[k] = body[k]
                 if "category" in body:                           # a chosen category; null takes it off (the proposal shows again)
-                    from motor_ai_sim.production import categories
                     if body["category"] is None:
                         updated.pop("category", None)
                     elif categories.normalize(body["category"]):
@@ -602,6 +611,11 @@ async def update_part(request: Request, die: str, config: str, part_id: str):
     store.mutate_file(die, config, "parts.json", mut)
     if replaced_links:
         superseded_links.archive_replaced(die, config, replaced_links)
+    if categories.is_service(categories.normalize(body.get("category"))):
+        # now a service of the order: its BOM line is per order, its price the order's total (the cost of the order does not change)
+        turned = costs_write.to_per_order(die, config, part_id, _list_order_qty(_production or {}, ""))
+        if turned:
+            _audit(_email(user), die, config, "update", "bom_line_per_order", part_id, turned)
     _touch(die, config)
     _audit(_email(user), die, config, "update", "part", part_id, {"patch": body})
     parts = store.load_file(die, config, "parts.json").get("parts", [])
@@ -748,6 +762,11 @@ def apply_default_assembly(request: Request, die: str, config: str):
 
 # ── BOM ──────────────────────────────────────────────────────────────────────
 
+def _service_ids(die: str, config: str, list_name: str) -> set:
+    """The lines of the motor list that are no components (tooling, set-up).  The tooling list is one flat order list: nothing is split there."""
+    return set() if list_name else categories.service_part_ids(store.load_file(die, config, "parts.json").get("parts"))
+
+
 @router.get("/{die}/{config}/bom")
 def get_bom(request: Request, die: str, config: str):
     user, production = require_member_with_full_view(request, die, config)
@@ -810,6 +829,7 @@ def get_bom(request: Request, die: str, config: str):
         costs.get("margin_pct", 0.0),
         order_qty,
         assembly=None if list_name else costs.get("assembly_cost"),
+        service_ids=_service_ids(die, config, list_name),
     )
     return _with_spec(access.costs_for_caller(user, production, {
         "rows": enriched_rows,
@@ -837,6 +857,10 @@ async def save_bom(request: Request, die: str, config: str):
     parts = store.load_file(die, config, "parts.json").get("parts", [])
     part_ids = {p.get("id") for p in parts if isinstance(p, dict)}
     before = (store.load_file(die, config, _bom_file(list_name)) or {}).get("rows", [])
+    if not list_name and isinstance(rows, list):              # a tooling / set-up line is always per order on the motor list
+        service = categories.service_part_ids(parts)
+        rows = [{**{k: v for k, v in r.items() if k != "order_total"}, "per_order": True} if isinstance(r, dict) and str(r.get("part_id")) in service
+                and r.get("per_order") is not True else r for r in rows]
     rows, ignored = _complete_bom_rows(rows, before, _list_order_qty(_production, list_name))
     cleaned = models.normalize_bom_rows(rows, part_ids)
     store.save_file(die, config, _bom_file(list_name), {"rows": cleaned})
@@ -1119,6 +1143,7 @@ def get_costs(request: Request, die: str, config: str):
         costs.get("margin_pct", 0.0),
         order_qty,
         assembly=None if list_name else costs.get("assembly_cost"),
+        service_ids=_service_ids(die, config, list_name),
     )
     return access.costs_for_caller(user, production, {
         "rows": rows_out,
@@ -1177,6 +1202,7 @@ async def save_costs(request: Request, die: str, config: str):
         costs["margin_pct"],
         order_qty,
         assembly=costs.get("assembly_cost"),
+        service_ids=_service_ids(die, config, list_name),
     )
     return access.costs_for_caller(user, production, {
         **costs,
@@ -1215,7 +1241,7 @@ async def save_assembly_cost(request: Request, die: str, config: str):
     bom_rows = store.load_file(die, config, "bom.json").get("rows", [])
     order_qty = _list_order_qty(production, "")
     summary = models.compute_cost_summary(bom_rows, _price_rows("", bom_rows, costs.get("rows", [])), costs.get("extras", []), costs.get("margin_pct", 0.0),
-                                          order_qty, assembly=new)
+                                          order_qty, assembly=new, service_ids=_service_ids(die, config, ""))
     return access.costs_for_caller(user, production, {"assembly_cost": new, "summary": summary})
 
 

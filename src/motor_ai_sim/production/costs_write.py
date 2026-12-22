@@ -128,6 +128,38 @@ def rescale_for_qty(die: str, config: str, old_rows: list, new_rows: list) -> li
     return list(changes)
 
 
+def to_per_order(die: str, config: str, part_id: str, order_qty: int) -> Optional[dict]:
+    """A MOTOR-list line becomes a line of the whole ORDER (its part was given a service category, owner 2026-12-22): one per order, and the stored
+    per-motor price times the order quantity, so the cost of the order stays what it was.  Returns ``{order_quantity, currency, old: {unit_price},
+    new: {unit_price}}`` (prices None when the line has none), or None when there is nothing to change (no such line, or a per-order line already)."""
+    from motor_ai_sim.production import models
+    turned: list = []
+
+    def put_row(d):
+        turned.clear()
+        for r in d.get("rows") or []:
+            if isinstance(r, dict) and str(r.get("part_id")) == part_id and not models.is_per_order(r):
+                r.update({"qty_per_motor": 0, "order_total": 1, "per_order": True, "fixed_qty": 1})
+                turned.append(part_id)
+    store.mutate_file(die, config, "bom.json", put_row)
+    if not turned:
+        return None
+    qty = max(1, int(order_qty or 0))
+    out: dict = {"order_quantity": qty, "currency": None, "old": {"unit_price": None}, "new": {"unit_price": None}}
+
+    def put_price(d):
+        for row in d.get("rows") or []:
+            if not isinstance(row, dict) or str(row.get("part_id")) != part_id or not isinstance(row.get("unit_price"), (int, float)):
+                continue
+            src, old = source_of_row(row), row["unit_price"]
+            row["unit_price"] = round(float(old) * qty, 6)
+            if src:
+                row["price_source"] = {**src, "unit_price": row["unit_price"]}
+            out.update({"currency": row.get("currency"), "old": {"unit_price": old}, "new": {"unit_price": row["unit_price"]}})
+    store.mutate_file(die, config, cost_file(False), put_price)
+    return out
+
+
 def source_of_row(row: dict) -> Optional[dict]:
     """The row's ``price_source`` while it still describes the row (same price and currency), else None."""
     src = row.get("price_source") if isinstance(row, dict) else None

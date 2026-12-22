@@ -26,7 +26,7 @@ import { downloadFile, fileObjectUrl, openFileInNewWindow, ProductionApiError, p
 import { DocPreview } from './FilePreview';
 import PartStepView from './PartStepView';
 import { CategoryField } from './BomCategories';
-import { canEditPrices, canEditProcurement, currentPartStepId, fileKindLabelKey, currentPdfDrawings, partFileWarnings, viewFileTitle, DEFAULT_CURRENCY, displayText, formatMoney, formatReceiptTime, getStatusColor, makeBilingual, partFamilies } from '../helpers';
+import { canEditPrices, canEditProcurement, currentPartStepId, fileKindLabelKey, currentPdfDrawings, partFileWarnings, viewFileTitle, DEFAULT_CURRENCY, displayText, formatMoney, formatReceiptTime, getStatusColor, isServicePart, kindLabelKey, makeBilingual, partFamilies } from '../helpers';
 import type {
   CategoriesData,
   CostRow,
@@ -111,6 +111,8 @@ export interface PartDetailPanelProps {
   procurementLine?: ProcurementLine;
   documents?: DocumentRec[];
   threads?: Thread[];
+  /** the BOM line is of the whole order: its price is the order's, not one motor's */
+  perOrder?: boolean;
   onCostChange?: (partId: string, unitPrice: number | null, currency: string, note: string | null) => void;
   onProcurementSaved?: () => void;
   onChanged: () => void;
@@ -144,6 +146,7 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
   orderQuantity,
   allParts = [],
   costRow,
+  perOrder = false,
   procurementLine,
   documents = [],
   threads = [],
@@ -346,7 +349,7 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
       <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1.5 }}>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
           <PartName name={part.name} bold size={15} />
-          <Chip size="small" label={t(`parts.kindValue.${part.kind}`)} sx={CHIP} />
+          <Chip size="small" label={t(kindLabelKey(part.kind))} sx={CHIP} />
           {parentPart && (
             <Chip
               size="small"
@@ -354,8 +357,12 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
               sx={CHIP}
             />
           )}
-          <Chip size="small" label={`× ${part.qty_per_motor} (${t('parts.qty')})`} sx={CHIP} />
-          <Chip size="small" label={`${t('col.orderQty')}: ${orderTotalParts}`} sx={CHIP} />
+          {perOrder ? <Chip size="small" label={t('bom.perOrder')} sx={CHIP} /> : (
+            <>
+              <Chip size="small" label={`× ${part.qty_per_motor} (${t('parts.qty')})`} sx={CHIP} />
+              <Chip size="small" label={`${t('col.orderQty')}: ${orderTotalParts}`} sx={CHIP} />
+            </>
+          )}
           <Chip size="small" label={t('parts.revision', { rev: part.revision })} sx={CHIP} />
           {ctx.canEdit && !editing && (
             <>
@@ -537,7 +544,7 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
             {t('parts.partStep')}
           </Button>
         )}
-        {onShowIn3D && (ctx.productType ?? 'motor') === 'motor' && partFamilies(part.name.en || '').length > 0 && (
+        {onShowIn3D && !isServicePart(part) && (ctx.productType ?? 'motor') === 'motor' && partFamilies(part.name.en || '').length > 0 && (
           <Button size="small" variant="outlined" startIcon={<ViewInArIcon sx={{ fontSize: 16 }} />} data-testid="show-in-3d"
             sx={{ textTransform: 'none', fontSize: 11, py: 0.25 }} onClick={() => onShowIn3D(part.id)}>
             {t('tab3d.show')}
@@ -600,7 +607,7 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
               <TextField
                 size="small"
                 type="number"
-                label={`${t('bom.unitPrice')} (${currency})`}
+                label={`${t(perOrder ? 'bom.orderPrice' : 'bom.unitPrice')} (${currency})`}
                 value={unitPrice !== null ? unitPrice : ''}
                 placeholder={t('costs.missing')}
                 onChange={(e) => {
@@ -630,7 +637,7 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
                 onChange={(e) => onCostChange(part.id, unitPrice, currency, e.target.value)}
                 sx={{ flex: 1, minWidth: 160 }}
               />
-              {unitPrice !== null && (
+              {unitPrice !== null && !perOrder && (
                 <Typography sx={{ fontSize: 12, color: 'var(--text-2)' }}>
                   {t('bom.lineTotal', { count: orderQuantity })}: {formatMoney(unitPrice * orderQuantity, currency)}
                 </Typography>

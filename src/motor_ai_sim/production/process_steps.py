@@ -9,7 +9,7 @@ import html
 import re
 from typing import Any, Dict, List, Optional
 
-from motor_ai_sim.production import models
+from motor_ai_sim.production import categories, models
 
 
 def _bi(en: str, zh: str) -> dict:
@@ -185,7 +185,8 @@ def resolve_parts(step: dict, parts: List[dict]) -> List[dict]:
     for ref in step.get("parts") or []:
         for p in parts:
             en = ((p.get("name") or {}).get("en") or "")
-            if (p.get("id") == ref or en.startswith(ref)) and p.get("kind") != "assembly" and p not in out:
+            if (p.get("id") == ref or en.startswith(ref)) and p.get("kind") != "assembly" \
+                    and not categories.is_service_part(p) and p not in out:
                 out.append(p)
     return [{"id": p["id"], "name": p.get("name")} for p in out]
 

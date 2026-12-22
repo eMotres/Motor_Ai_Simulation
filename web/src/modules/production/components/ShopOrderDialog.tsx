@@ -11,6 +11,8 @@ import { useTranslation } from 'react-i18next';
 import HelpTip from '../../../components/common/HelpTip';
 import { productionApi } from '../api';
 import { allocationOk, draftProblems, draftTotal, emptyLine, landedByTarget, lineCents, SHOP_CURRENCIES, SHOP_STATES, type ShopFee, type ShopLine, type ShopOrder } from '../shopOrders';
+import { eurText, rateText, toEur } from '../eurView';
+import { useEurRates } from '../useEurRates';
 import type { Part, ProdCtx } from '../types';
 
 interface Draft { shop: string; shop_order_number: string; ordered_on: string; received_on: string; currency: string; status: string; notes: string; lines: ShopLine[]; fees: ShopFee[] }
@@ -25,6 +27,7 @@ const ShopOrderEditor: React.FC<{ ctx: ProdCtx; parts: Part[]; order: ShopOrder 
     const { t } = useTranslation('production');
     const [d, setD] = useState<Draft>(() => fromOrder(order));
     const [paste, setPaste] = useState('');
+    const eur = useEurRates(money);
     const [busy, setBusy] = useState(false);
     const [err, setErr] = useState<string | null>(null);
     const [skipped, setSkipped] = useState<Array<{ row: number; reason: string }>>([]);
@@ -167,7 +170,7 @@ const ShopOrderEditor: React.FC<{ ctx: ProdCtx; parts: Part[]; order: ShopOrder 
               ))}
               {edit && <Button size="small" sx={{ textTransform: 'none' }} onClick={() => setD({ ...d, fees: [...d.fees, { label: '', amount: '' }] })}>{t('shopOrders.addFee')}</Button>}
               <Box sx={{ flex: 1 }} />
-              <Typography sx={{ fontWeight: 700 }} data-testid="shop-total">{t('shopOrders.total')}: {draftTotal(d.lines, d.fees).toFixed(2)} {d.currency}</Typography>
+              <Typography sx={{ fontWeight: 700 }} data-testid="shop-total">{t('shopOrders.total')}: {draftTotal(d.lines, d.fees).toFixed(2)} {d.currency}{eur && d.currency !== 'EUR' ? ` ≈ ${eurText(toEur(draftTotal(d.lines, d.fees), d.currency, eur))}` : ''}</Typography>
             </Box>
           )}
           <TextField size="small" multiline minRows={1} label={t('shopOrders.notes')} value={d.notes} disabled={!edit} onChange={(e) => setD({ ...d, notes: e.target.value })} />
@@ -188,6 +191,7 @@ const ShopOrdersBlock: React.FC<{ ctx: ProdCtx; parts: Part[]; openId: string | 
   const [rows, setRows] = useState<ShopOrder[]>([]);
   const [money, setMoney] = useState(false);
   const [open, setOpen] = useState<ShopOrder | 'new' | null>(null);
+  const eur = useEurRates(money && rows.length > 0);
   const load = () => { productionApi.shopOrders(ctx.die, ctx.config).then((r) => { setRows(r.orders); setMoney(r.money); }).catch(() => setRows([])); };
   useEffect(load, [ctx.die, ctx.config]);
   useEffect(() => { if (openId) { const o = rows.find((r) => r.id === openId); if (o) { setOpen(o); onOpened(); } } }, [openId, rows]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -206,6 +210,7 @@ const ShopOrdersBlock: React.FC<{ ctx: ProdCtx; parts: Part[]; openId: string | 
               <TableCell>{t('ordersAll.col.number')}</TableCell><TableCell>{t('shopOrders.shop')}</TableCell><TableCell>{t('shopOrders.shopNumber')}</TableCell>
               <TableCell>{t('shopOrders.orderedOn')}</TableCell><TableCell align="center">{t('shopOrders.state')}</TableCell>
               <TableCell align="right">{t('ordersAll.col.lines')}</TableCell>{money && <TableCell align="right">{t('shopOrders.total')}</TableCell>}
+              {eur && <TableCell align="right" title={rateText(eur)}>{t('ordersAll.col.totalEur')}</TableCell>}
             </TableRow></TableHead>
             <TableBody>
               {rows.map((o) => (
@@ -215,6 +220,7 @@ const ShopOrdersBlock: React.FC<{ ctx: ProdCtx; parts: Part[]; openId: string | 
                   <TableCell align="center"><Chip size="small" label={t(`shopOrders.status.${o.status}`)} sx={{ height: 18, fontSize: 10.5 }} /></TableCell>
                   <TableCell align="right">{o.lines.length}</TableCell>
                   {money && <TableCell align="right">{o.total !== undefined ? `${o.total.toFixed(2)} ${o.currency}` : ''}</TableCell>}
+                  {eur && <TableCell align="right">{eurText(o.total !== undefined ? toEur(o.total, o.currency, eur) : null)}</TableCell>}
                 </TableRow>
               ))}
             </TableBody>

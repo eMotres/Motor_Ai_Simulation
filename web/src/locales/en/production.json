@@ -168,7 +168,7 @@
   },
   "tree": {"count": "{count} productions"},
   "orderQtyEdit": {"edit": "Change the order quantity", "save": "Save", "cancel": "Cancel", "bad": "A whole number from 0", "tip": "The number of motors in this order. The per-motor lines of the BOM follow it; lines marked per order keep their fixed quantity, and the tooling list does not change."},
-  "ordersAll": {"shop": "shop", "received": "received", "title": "Orders", "tip": "Every order you may see, across all productions. Money only where you see order prices; totals are per currency, never added across currencies. Click a row to open the order in its production.", "search": "Order number", "year": "Year", "any": "Any", "newestFirst": "Newest first", "oldestFirst": "Oldest first", "none": "none", "paid": "paid", "empty": "No orders.", "col": {"number": "Order", "production": "Production", "project": "Project", "supplier": "Supplier", "status": "State", "created": "Created", "placed": "Ordered", "lines": "Lines", "pieces": "Pieces", "total": "Total"}},
+  "ordersAll": {"shop": "shop", "received": "received", "title": "Orders", "tip": "Every order you may see, across all productions. Money only where you see order prices; totals are per currency, never added across currencies. Click a row to open the order in its production.", "search": "Order number", "year": "Year", "any": "Any", "newestFirst": "Newest first", "oldestFirst": "Oldest first", "none": "none", "paid": "paid", "empty": "No orders.", "col": {"number": "Order", "production": "Production", "project": "Project", "supplier": "Supplier", "status": "State", "created": "Created", "placed": "Ordered", "lines": "Lines", "pieces": "Pieces", "total": "Total", "totalEur": "Total, EUR"}},
   "shopOrders": {"lineTotal": "Line total", "lineTotalTip": "The shop's own price of the whole line, when it differs from quantity × unit price (discount tiers). Empty: quantity × unit price, rounded half up.", "allocation": "Goes to", "allocAll": "all here", "here": "here", "stock": "stock", "allocFor": "Where the {qty} of {line} go", "addAlloc": "Add a production", "toStock": "To stock", "done": "Done", "landed": "Landed cost", "landedTip": "What each production and the stock carry from this order: the goods allocated to it plus its share of the fees, spread by value. The shares add up to the order total to the cent.", "noPrice": "{count} imported lines have no price (0): check them before saving.", "title": "Shop orders", "tip": "Purchases on an outside shop (DigiKey, MISUMI, AliExpress …), recorded so our orders match the ERP. A shop is a name, not a supplier account: nothing is ever sent, and no supplier sees these orders. The total is the purchase: the lines plus the fees.", "new": "New shop order", "shop": "Shop", "shopNumber": "Shop's order number", "orderedOn": "Ordered on", "receivedOn": "Received on", "currency": "Currency", "state": "State", "code": "Shop code", "mpn": "MPN", "description": "Description", "part": "BOM part", "noPart": "not in the BOM", "qty": "Qty", "unitPrice": "Unit price", "removeLine": "Remove the line", "addLine": "Add a line", "paste": "Paste lines (code, description, quantity, unit price) or a DigiKey CSV", "import": "Import", "skipped": "Not imported: {list}", "fee": "Fee", "addFee": "Add a fee", "total": "Total", "notes": "Notes", "close": "Close", "save": "Save", "status": {"ordered": "Ordered", "shipped": "Shipped", "partly_received": "Partly received", "received": "Received", "cancelled": "Cancelled"}, "err": {"allocation": "Allocated + to stock must equal the quantity bought.", "shop": "Name the shop.", "currency": "Choose the currency.", "lines": "Add at least one line.", "lineName": "Every line needs a code or a description.", "qty": "Quantities are whole numbers from 1.", "money": "Prices and fees are numbers from 0."}},
   "stock": {"partly": "partly received: counted in full", "title": "Stock", "tip": "What was bought on a shop for stock and has arrived (received or partly received shop orders), at its landed unit cost - the goods plus its share of the fees - in the order's currency, plus the corrections. A correction needs a reason and is kept with who made it.", "search": "Code, MPN, description, location or order", "onlyInStock": "Only items in stock", "item": "Item", "qty": "In stock", "unitCost": "Unit cost", "sources": "From orders", "location": "Location", "correct": "Correct", "corrected": "{count} corrections", "delta": "Change (+/-)", "reason": "Reason", "empty": "Nothing in stock."},
   "confirm": {"title": "To confirm ({count})", "tip": "Every published file and change you must answer. Open a file first: it counts as seen only when you really opened it. Then agree, or disagree and say why. Your answers are kept with the time; an agent cannot answer for you.", "open": "Open", "seen": "Seen", "agree": "Agree", "disagree": "Disagree", "reason": "Why do you disagree?", "send": "Send", "showDone": "Show agreed", "hideDone": "Hide agreed", "baseline": "current file", "was": "was: disagreed - {reason}", "productionLabel": "Confirmations", "line": "Seen {seen}/{n} · Agreed {agreed}/{n} · Disagreed {disagreed} · No answer {none}", "state": {"pending": "not answered", "seen": "seen", "agreed": "agreed", "disagreed": "disagreed"}, "summary": {"agreed": "agreed all", "seen": "seen all", "partly": "partly answered", "disagreed": "disagreed", "no_answer": "no answer", "none": "-"}},
@@ -1191,6 +1191,7 @@
     "receive": "Receive",
     "receiveQty": "Received quantity",
     "unitPrice": "Unit price",
+    "unitPriceEur": "Unit price, EUR",
     "savePrices": "Save prices",
     "fromInvoice": "Fill from invoice",
     "totals": "Totals",
@@ -1219,6 +1220,7 @@
       "positions": "Positions",
       "pieces": "Pieces",
       "total": "Total",
+      "totalEur": "Total, EUR",
       "categories": "Categories",
       "status": "Status",
       "by": "Made by"
@@ -1286,6 +1288,7 @@
       "supplier_file": "supplier's file, entered by us"
     },
     "priceReason": "Why the price changes",
+    "priceReasonHint": "Write the reason (3 characters or more), then press Save prices.",
     "applyBom": "Apply prices to the BOM",
     "applyNothing": "The BOM already has these prices.",
     "applyOld": "BOM now",

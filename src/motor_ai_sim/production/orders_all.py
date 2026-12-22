@@ -105,6 +105,17 @@ def rows_for(request: Request, user: dict) -> Optional[List[Dict[str, Any]]]:
     return out
 
 
+@router.get("/eur-rates")
+def eur_rates(request: Request):
+    """The ECB reference rates (units per 1 EUR) for the EUR column beside an order's own currency: the daily cache of the cost estimate, public figures, no
+    order data.  ``date`` and ``rates`` are null when no rate is known."""
+    if auth.resolve_user(request.headers.get("authorization")) is None:
+        raise HTTPException(status_code=401, detail="Sign in required.")
+    from motor_ai_sim.development import cost_estimate_fx as FX
+    doc, status = FX.live_rates()
+    return {"base": "EUR", "date": (doc or {}).get("date"), "rates": (doc or {}).get("rates"), "state": status["state"]}
+
+
 @router.get("")
 def all_orders(request: Request):
     user = auth.resolve_user(request.headers.get("authorization"))

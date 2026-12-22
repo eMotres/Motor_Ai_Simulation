@@ -18,8 +18,8 @@ A re-submit never brings an unchanged old quote back over a price we set later: 
 his last submit of that line keeps ours unless his quote for that part changed since that submit.
 
 Stored: the order prices in ``order_prices.json`` (``source: "quote"``, ``offer_id``, ``qty_break``, ``quoted_at``, ``breaks`` of the quote
-submitted); what he submitted per order in ``quote_submits.json`` (when, who, every line, the mail result).  ``costs.json`` is never written
-here: that stays the explicit "Apply prices to the BOM" step."""
+submitted); what he submitted per order in ``quote_submits.json`` (when, who, every line, the mail result).  The order is a placed one, so
+its new prices go into the BOM too (``order_bom``, owner 2026-12-22): written by the server, never part of an answer to him."""
 from __future__ import annotations
 
 import json
@@ -28,7 +28,7 @@ import time
 from email.message import EmailMessage
 from typing import Any, Callable, Dict, Iterable, List, Optional
 
-from motor_ai_sim.production import models, offers, order as O, order_flow as F, scope, store
+from motor_ai_sim.production import models, offers, order as O, order_bom, order_flow as F, scope, store
 
 log = logging.getLogger(__name__)
 
@@ -165,6 +165,7 @@ def submit(die: str, config: str, production: dict, order: dict, who: str) -> Di
     def put_submit(d):
         d.setdefault("orders", {})[order["id"]] = record
     store.mutate_file(die, config, SUBMITS_FILE, put_submit)
+    order_bom.link_order(die, config, order, list(submitted), who, "quote")
     return {"changes": changes, "kept": kept, "without": without, "mail": mail, "at": stamp}
 
 
@@ -201,6 +202,7 @@ def apply_file(die: str, config: str, production: dict, order: dict, rec: dict, 
     def put(d):
         d.setdefault("orders", {}).setdefault(order["id"], {}).update(plan)
     store.mutate_file(die, config, F.PRICES_FILE, put)
+    order_bom.link_order(die, config, order, list(plan), who, "supplier_file")
     mail = _mail(die, config, production, order, who, changes, [], without, by_us=True)
     return {"changes": changes, "without": without, "mail": mail, "at": stamp}
 

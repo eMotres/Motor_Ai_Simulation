@@ -23,6 +23,7 @@ import { useTranslation } from 'react-i18next';
 import BilingualText, { BilingualInput, useContentLang } from './BilingualText';
 import PartName from './PartName';
 import { downloadFile, fileObjectUrl, openFileInNewWindow, ProductionApiError, productionApi } from '../api';
+import OrderPriceLink from './OrderPriceLink';
 import { DocPreview } from './FilePreview';
 import PartStepView from './PartStepView';
 import { CategoryField } from './BomCategories';
@@ -122,6 +123,8 @@ export interface PartDetailPanelProps {
   /** BOM categories (editors only, from the server): the category of this part is set here, not in the table */
   categories?: CategoriesData | null;
   onCategoryChanged?: () => void;
+  /** the order that holds this part's price */
+  onOpenOrder?: (orderId: string) => void;
 }
 
 /** A collapsed section of the part panel: one line with the title and a short state, opened on click. */
@@ -157,6 +160,7 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
   onShowIn3D,
   categories = null,
   onCategoryChanged,
+  onOpenOrder,
 }) => {
   const { t } = useTranslation('production');
   const ui = useContentLang();
@@ -610,6 +614,7 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
                 label={`${t(perOrder ? 'bom.orderPrice' : 'bom.unitPrice')} (${currency})`}
                 value={unitPrice !== null ? unitPrice : ''}
                 placeholder={t('costs.missing')}
+                disabled={!!costRow?.order_lock}
                 onChange={(e) => {
                   const val = e.target.value.trim();
                   const num = val === '' ? null : Number(val);
@@ -622,6 +627,7 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
                 size="small"
                 label={t('bom.currency')}
                 value={currency}
+                disabled={!!costRow?.order_lock}
                 onChange={(e) => onCostChange(part.id, unitPrice, e.target.value, note)}
                 sx={{ width: 90 }}
               >
@@ -629,6 +635,7 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
                 <MenuItem value="USD">USD</MenuItem>
                 <MenuItem value="EUR">EUR</MenuItem>
               </TextField>
+              {costRow?.order_lock && <OrderPriceLink lock={costRow.order_lock} onOpen={onOpenOrder} />}
               <TextField
                 size="small"
                 label={t('bom.note')}

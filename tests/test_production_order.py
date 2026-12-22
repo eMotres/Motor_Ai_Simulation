@@ -239,10 +239,16 @@ def test_role_matrix(env):
     c = env["client"]
     oid = order(env, ["pt_shaft"]).json()["order"]["id"]
 
+    def make(h):                                     # a position is in one active order only: the draft goes away again before the next role tries
+        r = c.post(f"{URL}/order", headers=h, json={"supplier_id": env["supplier"], "items": [{"part_id": "pt_cover"}]})
+        if r.status_code == 200:
+            assert c.delete(f"{URL}/orders/{r.json()['order']['id']}", headers=env["admin"]).status_code == 200
+        return r
+
     def codes(who):
         h = env[who]
         return [c.get(f"{URL}/categories", headers=h).status_code, c.get(f"{URL}/order/suppliers", headers=h).status_code,
-                c.post(f"{URL}/order", headers=h, json={"supplier_id": env["supplier"], "items": [{"part_id": "pt_shaft"}]}).status_code,
+                make(h).status_code,
                 c.get(f"{URL}/orders", headers=h).status_code, c.get(f"{URL}/orders/{oid}", headers=h).status_code,
                 c.get(f"{URL}/orders/{oid}/order.xlsx", headers=h).status_code, c.get(f"{URL}/orders/{oid}/package.zip", headers=h).status_code,
                 c.post(f"{URL}/orders/{oid}/placed", headers=h, json={}).status_code]
@@ -266,7 +272,7 @@ def test_a_non_admin_editor_sees_and_orders_from_the_tied_companies_only(env):
     unknown = order(env, ["pt_shaft"], supplier="no-such-company")
     assert bad.status_code == unknown.status_code == 422 and bad.json() == unknown.json()                   # no existence leak
     assert order(env, ["pt_shaft"], supplier=env["untied"], who="admin").status_code == 200                # an admin may order from any
-    assert order(env, ["pt_shaft"], supplier=env["maker"]).status_code == 200
+    assert order(env, ["pt_cover"], supplier=env["maker"]).status_code == 200
     from motor_ai_sim.directory import service
     assert not service.get_company(env["untied"])["documents"] or len(service.get_company(env["untied"])["documents"]) == 1   # only the admin's order wrote there
     assert [d["number"] for d in service.get_company(env["maker"])["documents"]][0].startswith("PO-")
@@ -468,11 +474,11 @@ def get(env, oid, who="engineer"):
 def test_numbers_are_readable_unique_and_never_reused(env):
     # 2026-12-17: one global series (production.order_numbers); a deleted draft's number is NOT given back any more - a number names one order
     c, h = env["client"], env["engineer"]
-    a, b = mk(env), mk(env)
+    a, b = mk(env), mk(env, ["pt_cover"])
     year = a["created_at"][:4]
     assert a["number"] == f"PO-{year}-001" and b["number"] == f"PO-{year}-002"
     assert c.delete(f"{URL}/orders/{b['id']}", headers=h).status_code == 200
-    n = mk(env)
+    n = mk(env, ["pt_cover"])
     assert n["number"] == f"PO-{year}-003"                                                     # 002 stays spent
     doc = json.loads(json.dumps(store.load_file(DIE, CONFIG, "orders.json")))
     assert [(x["number"], bool(x.get("returned"))) for x in doc["deleted"]] == [(f"PO-{year}-002", False)]   # the deletion is on record
@@ -676,7 +682,7 @@ def test_an_order_made_before_the_numbers_existed_is_read_as_before(env):
     o = env["client"].get(f"{URL}/orders/ord_old", headers=env["engineer"]).json()
     assert o["status"] == "ordered" and o["number"] == "PO-2026-001" and o["lines"][0]["qty"] == 20 and o["lines"][0]["qty_per_motor"] == 20
     assert env["client"].get(f"{URL}/orders/ord_old/order.xlsx", headers=env["engineer"]).status_code == 200
-    assert mk(env)["number"] == "PO-2026-002" or mk(env)["number"].startswith("PO-")
+    assert mk(env, ["pt_cover"])["number"].startswith("PO-")
 
 
 def test_a_directory_refusal_leaves_no_order_behind_and_answers_with_the_reason(env, monkeypatch):

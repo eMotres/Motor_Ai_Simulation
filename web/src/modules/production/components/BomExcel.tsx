@@ -131,6 +131,7 @@ const BomExcel: React.FC<{ ctx: ProdCtx; hasUnsavedEdits: boolean; onDone: () =>
                             {fieldLabel(c)}: {r.action === 'new' ? value(c, c.new) : `${value(c, c.old)} → ${value(c, c.new)}`}
                           </Box>
                         ))}
+                        {r.price_from_order && <Box data-testid="excel-price-held" sx={{ color: '#b45309' }}>{t('bomExcel.priceHeld', { number: r.price_from_order })}</Box>}
                       </TableCell>
                     </TableRow>
                   ))}

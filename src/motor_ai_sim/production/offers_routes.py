@@ -21,7 +21,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response
 
-from motor_ai_sim.production import access, costs_write, models, offers, scope, store
+from motor_ai_sim.production import access, costs_write, models, offers, order_bom, scope, store
 
 router = APIRouter(prefix="/api/production", tags=["production"])
 
@@ -478,11 +478,16 @@ async def copy_offer_to_costs(request: Request, die: str, config: str, offer_id:
     row = next((r for r in store.load_file(die, config, "bom.json").get("rows", []) if isinstance(r, dict) and r.get("part_id") == o.get("part_id")), None)
     if row is None:
         raise HTTPException(status_code=422, detail="the part is not in the motor BOM")
-    per = 1 if models.is_per_order(row) else max(0, int(row.get("qty_per_motor") or 1))
-    price = br["unit_price"] if models.is_per_order(row) else costs_write.stored_price(float(br["unit_price"]), per, False)
+    try:
+        order_bom.refuse_locked(die, config, False, [str(o["part_id"])])
+    except order_bom.PriceLocked as exc:
+        raise HTTPException(status_code=409, detail={"code": exc.code, "message": str(exc)})
+    price, how = costs_write.order_line_price(float(br["unit_price"]), row, models.fixed_qty(row) if models.is_per_order(row) else 0, False)
+    if price is None:
+        raise HTTPException(status_code=422, detail="the BOM row has no quantity per motor, so the piece price cannot be converted")
     who = _email(user)
     changes = costs_write.apply_cost_rows(die, config, False, [{
-        "part_id": o["part_id"], "unit_price": price, "currency": o["currency"],
+        "part_id": o["part_id"], "unit_price": price, "currency": o["currency"], "extra": how,
         "source": {"kind": "offer", "offer_id": o["id"], "supplier": offers.supplier_label(str(o.get("supplier_key"))),
                    "qty_break": br["qty"], "at": models._now(), "by": who}}])
     store.append_audit(die, config, models.audit_entry(who, "update", "costs_from_offer", str(o["id"]), {"changes": changes}))

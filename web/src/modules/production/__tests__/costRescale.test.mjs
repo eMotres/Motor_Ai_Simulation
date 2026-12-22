@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyRescaled } from '../costRescale.ts';
+import { applyRescaled, withoutHeld } from '../costRescale.ts';
 
 const line = (part_id, oldPrice, newPrice) => ({ part_id, qty: { old: 1, new: 2 }, piece_price: oldPrice, currency: 'CNY', old: { unit_price: oldPrice }, new: { unit_price: newPrice } });
 
@@ -23,4 +23,9 @@ test('no rescale, an empty answer or a row without a price changes nothing', () 
 
 test('float noise in the old price still matches', () => {
   assert.equal(applyRescaled([{ part_id: 'a', unit_price: 0.1 + 0.2 }], [line('a', 0.3, 0.6)])[0].unit_price, 0.6);
+});
+
+test('a price a placed order holds is not sent back; the note is', () => {
+  const rows = [{ part_id: 'a', unit_price: 5, currency: 'CNY', note: 'x', order_lock: { id: 'o', number: 'PO-1', status: 'ordered' } }, { part_id: 'b', unit_price: 7, currency: 'CNY', note: null }, { part_id: 'c', unit_price: 1, currency: 'EUR', note: null }];
+  assert.deepEqual(withoutHeld(rows, ['c']), [{ part_id: 'a', note: 'x' }, rows[1], { part_id: 'c', note: null }]);
 });

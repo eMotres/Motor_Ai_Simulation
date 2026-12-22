@@ -88,6 +88,7 @@
       "qty_mismatch": "Quantity differs (BOM {expected}, invoice {got})",
       "no_qty": "No quantity per motor: the price cannot be converted",
       "price_jump": "Price differs more than 3 times from the current one",
+      "price_from_order": "The price comes from a placed order: change it there",
       "currency_differs": "Currency differs from the BOM row",
       "no_match": "No part of the list",
       "unknown_part": "No part of the list",

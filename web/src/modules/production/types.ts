@@ -148,7 +148,7 @@ export interface BomImportPlan {
   sheet: string;
   skipped_rows: number;
   ignored_columns: string[];
-  rows: Array<{ row: number; action: 'new' | 'update' | 'same'; part_id: string | null; name: string; changes: BomImportChange[] }>;
+  rows: Array<{ row: number; action: 'new' | 'update' | 'same'; part_id: string | null; name: string; changes: BomImportChange[]; /** a placed order holds the price: the file's price is not taken */ price_from_order?: string }>;
   errors: Array<{ row: number; code: string; value: string }>;
   missing: Array<{ part_id: string; name: string }>;
   summary: { new: number; update: number; same: number; missing: number; errors: number };
@@ -312,12 +312,13 @@ export interface CostRow {
   note: string | null;
   line_total?: number | null;
   /** where the price comes from, while the row still holds that price (an order or an invoice) */
-  price_source?: { kind: 'order' | 'invoice'; order_id?: string; number?: string; placed_on?: string | null; doc_id?: string; at?: string; by?: string } | null;
+  price_source?: { kind: 'order' | 'invoice' | 'offer'; released?: boolean | string; order_id?: string; number?: string; placed_on?: string | null; doc_id?: string; at?: string; by?: string } | null;
+  /** the placed order that holds this price: it is changed only there (owner 2026-12-22); only for who sees order prices */
+  order_lock?: { id: string; number: string; status: string } | null;
 }
 
-/** A part whose newest placed order price differs from the BOM's (price right only). `stored` is what the BOM would hold (per motor on the motor list). */
-export interface PriceSuggestion { order: { id: string; number: string; placed_on: string | null; status: string }; piece_price: number; currency: string; stored: number;
-  bom: { unit_price: number | null; currency: string | null } | null; others: Array<{ number: string; placed_on: string; piece_price: number; currency: string }> }
+/** A row as it is saved: without the price keys the stored price stays. */
+export type CostRowSave = Pick<CostRow, 'part_id' | 'note'> & Partial<Pick<CostRow, 'unit_price' | 'currency'>>;
 
 /** The production's ONE assembly cost per motor (owner 2026-12-01); null / absent = nothing entered. */
 export interface AssemblyCost { amount: number; currency: string; note?: string | null }
@@ -426,7 +427,7 @@ export interface InvoiceLine {
   qty_per_motor: number;
   /** what is stored: per motor on the motor list (piece price x quantity), per piece on the tooling list; null = cannot be converted */
   unit_price: number | null;
-  price_basis: 'per_motor' | 'per_piece';
+  price_basis: 'per_motor' | 'per_piece' | 'per_order';
   currency: string | null;
   lead_time_days: number | null;
   ordered_on: string | null;
@@ -434,6 +435,8 @@ export interface InvoiceLine {
   qty_expected: number;
   flags: InvoiceFlag[];
   status: 'pending' | 'applying' | 'applied';
+  /** a placed order holds the price: only the lead time was taken */
+  price_from_order?: string;
   source: { line_no: number; text: string };
 }
 export interface InvoiceUnmatched {
@@ -643,9 +646,6 @@ export interface OrderLine { part_id: string; position: number; name: { en: stri
     /** our quantity edit moved the line to another break of his submitted quote: waiting for his submit */ break_moved?: boolean } | null }
 /** One recorded change of an order price (who, when, old -> new, where from, why). */
 export interface PriceChange { at: string; by: string; old: { unit_price: number | null; currency: string | null } | null; new: { unit_price: number; currency: string }; source: string; reason: string }
-/** The answer of *Apply prices to the BOM* (a dry run lists the same, nothing written). */
-export interface ApplyToBom { order: { id: string; number: string }; list: string; dry_run: boolean; skipped: Array<{ part_id: string; why: string }>; unchanged: string[];
-  changes: Array<{ part_id: string; old: { unit_price: number | null; currency: string | null }; new: { unit_price: number; currency: string; piece_price?: number; qty_per_motor?: number; qty?: number; basis?: string } }> }
 export interface OrderAttachment { doc_id: string; kind: 'invoice' | 'payment_proof' | 'other'; name: string; at: string; by: string }
 export interface NestingGroup { key: string; material: string; thickness_mm: number; width_mm: number; length_mm: number; gap_mm: number; utilisation: number; parts: number;
   files: { dxf: { name: string }; png: { name: string } } }
@@ -657,7 +657,7 @@ export interface OrderDetail extends Omit<OrderSummary, 'lines' | 'pieces' | 'ca
   /** earlier numbers of this order (an admin gave a draft a fresh global number, 2026-12-17); staff see "was PO-…" */
   number_was?: string[];
   /** the supplier's last submit of prices (owner 2026-12-16), and whether its mail reached our side */
-  supplier_submit?: { at: string; by: string; changes: number; mail: string | null }; history: Array<{ status: string; at: string; by: string; reason?: string }>;
+  supplier_submit?: { at: string; by: string; changes: number; mail: string | null }; history: Array<{ status: string; at: string; by: string; reason?: string; quantities?: Array<{ part_id: string; old: number; new: number }> }>;
   payment_reference?: string; payment_proof?: string | null; cancelled_at?: string; totals?: Record<string, number>;
   nesting?: NestingState | null; nesting_settings?: NestingSettings }
 

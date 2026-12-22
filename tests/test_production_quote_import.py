@@ -135,7 +135,7 @@ def test_who_reaches_the_import_and_its_file(env):
 
 def test_a_draft_order_is_not_his_to_import(env):
     client, h, a, _oid = env
-    r = client.post(P + "/order", headers=h[ADMIN], json={"supplier_id": a["id"], "items": [{"part_id": "pt_cnc1"}]})
+    r = client.post(P + "/order", headers=h[ADMIN], json={"supplier_id": a["id"], "items": [{"part_id": "pt_cnc2"}]})
     draft = r.json()["order"]["id"]
     assert _upload(client, h, draft).status_code == 404
 

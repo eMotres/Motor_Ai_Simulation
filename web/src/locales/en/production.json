@@ -226,6 +226,7 @@
     "downloadStep": "Download STEP"
   },
   "bomExcel": {
+    "priceHeld": "Price not taken: order {number} holds it.",
     "upload": "Upload Excel",
     "download": "Download Excel",
     "downloadFactory": "Download BOM (Excel)",
@@ -1057,6 +1058,7 @@
     "changesRemoved": "Removed: {names}"
   },
   "invoice": {
+    "held": "Only the lead time was taken, a placed order holds the price: {list}",
     "open": "Invoice",
     "tip": "A factory invoice is read by the server agent and proposes prices and lead times for this list. Nothing changes until you confirm lines; the invoice and the proposal are visible only to those who may edit the costs.",
     "title": "Invoice proposal",
@@ -1201,7 +1203,7 @@
     "savePrices": "Save prices",
     "fromInvoice": "Fill from invoice",
     "totals": "Totals",
-    "pricesTip": "Prices of this order: only for those who may edit prices; never in the Excel or the ZIP.",
+    "pricesTip": "Prices of this order: only for those who may edit prices; never in the Excel or the ZIP. Once the order is placed, its prices are the BOM prices and are changed only here.",
     "attachments": "Attachments",
     "attach": "Attach file",
     "reference": "Payment reference",
@@ -1209,7 +1211,7 @@
     "paidOn": "Paid on",
     "reason": "Reason",
     "paidNote": "Only a status mark: nothing is paid here and no bank data is kept.",
-    "cancelNote": "The order stays in the list as cancelled with this reason. What it wrote into the ordering status stays as it is.",
+    "cancelNote": "The order stays in the list as cancelled with this reason. What it wrote into the ordering status stays as it is. Its prices stay in the BOM and can be edited there.",
     "cancelDraftNote": "The draft is cancelled and stays in the list.",
     "cancelledNote": "Cancelled: {reason}",
     "status": {
@@ -1272,7 +1274,7 @@
     "supplierNone": "not chosen yet",
     "needSupplier": "Choose the manufacturer first.",
     "revert": "Revert to draft",
-    "revertNote": "For an order marked as ordered by mistake (not paid, nothing received): the procurement rows go back to what they were before, and the order becomes a draft again.",
+    "revertNote": "For an order marked as ordered by mistake (not paid, nothing received): the procurement rows go back to what they were before, and the order becomes a draft again. The prices stay in the BOM and can be edited there until the order is placed again.",
     "priceHistory": "Price history",
     "totalIncomplete": "{priced} of {lines} priced",
     "totalIncompleteTip": "Some lines of this order have no price yet: the total covers only the priced lines.",
@@ -1295,16 +1297,8 @@
     },
     "priceReason": "Why the price changes",
     "priceReasonHint": "Write the reason (3 characters or more), then press Save prices.",
-    "applyBom": "Apply prices to the BOM",
-    "applyNothing": "The BOM already has these prices.",
-    "applyOld": "BOM now",
-    "applyNew": "From this order",
-    "applyDo": "Apply",
-    "applyBasis": "The motor BOM stores the piece price x the quantity per motor.",
-    "applySkip": {
-      "not_in_bom": "not in the BOM",
-      "no_quantity_per_motor": "no quantity per motor in the BOM"
-    },
+    "placedQtyTip": "The quantity of a placed order: never less than what is received. More of the part after everything is received = a new order.",
+    "saveQuantities": "Save quantities",
     "add": {
       "button": "Add position",
       "title": "Add positions to {number}",
@@ -1337,7 +1331,7 @@
     "removeLast": "The last position cannot be removed: delete the draft instead.",
     "savedNote": "Saved. The package files follow the new positions; the nesting is made again (its status is below).",
     "positionsNoRight": "Positions of an order are changed by those with the orders right.",
-    "positionsLockedRevert": "Positions cannot be changed in an order that was placed. Revert it to draft to change positions.",
+    "positionsLockedRevert": "Positions cannot be changed in an order that was placed; quantities and prices can. Revert it to draft to change positions.",
     "positionsLocked": "Positions cannot be changed in this order.",
     "undo": "Undo",
     "remove": "Remove",
@@ -1430,12 +1424,10 @@
     "source": "Price from {number} ({date})",
     "kind": {
       "order": "an order",
-      "invoice": "an invoice"
+      "invoice": "an invoice",
+      "offer": "a quote"
     },
-    "mark": "{number} has {order}, BOM has {bom}",
-    "markNone": "{number} has {order}, BOM has no price",
-    "apply": "Apply",
-    "others": "Older orders: {list}"
+    "locked": "{number} is placed: this price is changed in the order."
   },
   "spec": {
     "download": "Download table",

@@ -244,8 +244,9 @@ def _row_part_ids(rows: list) -> set:
     return {str(r.get("part_id")) for r in rows if isinstance(r, dict)}
 
 
-def build_plan(parsed: dict, parts: list, bom_rows: list, other_list_rows: list, cost_rows: list, list_name: str) -> dict:
-    """What the file would change.  Writes nothing; the same inputs always give the same ``plan_id``."""
+def build_plan(parsed: dict, parts: list, bom_rows: list, other_list_rows: list, cost_rows: list, list_name: str, locks: Optional[dict] = None) -> dict:
+    """What the file would change.  Writes nothing; the same inputs always give the same ``plan_id``.  ``locks`` (``order_bom.locks``): the parts whose price
+    comes from a placed order; the file's price for them is not taken, the row says so (``price_from_order`` = the order's number)."""
     errors = list(parsed["errors"])
     in_list = _row_part_ids(bom_rows)
     elsewhere = _row_part_ids(other_list_rows)
@@ -294,7 +295,7 @@ def build_plan(parsed: dict, parts: list, bom_rows: list, other_list_rows: list,
             errors.append({"row": row["row"], "code": "duplicate_part", "value": label})
             continue
         seen_parts.add(pid)
-        plan_rows.append(_existing_row(row, part, bom_by_id.get(pid), costs_by_id.get(pid), list_name))
+        plan_rows.append(_existing_row(row, part, bom_by_id.get(pid), costs_by_id.get(pid), list_name, (locks or {}).get(pid)))
 
     missing = [{"part_id": pid, "name": _part_label(candidates[pid])} for pid in bom_by_id
                if pid in candidates and pid not in seen_parts]
@@ -336,7 +337,7 @@ def _new_row(row: dict, label: str, list_name: str) -> dict:
             "source": {k: row[k] for k in ("name", "name_en", "name_zh")}, "values": values}
 
 
-def _existing_row(row: dict, part: dict, bom_row: Optional[dict], cost: Optional[dict], list_name: str) -> dict:
+def _existing_row(row: dict, part: dict, bom_row: Optional[dict], cost: Optional[dict], list_name: str, lock: Optional[dict] = None) -> dict:
     stored_qty = models.fixed_qty(bom_row) if models.is_per_order(bom_row) else int((bom_row or {}).get("qty_per_motor") or part.get("qty_per_motor") or 1)
     qty = row["qty"] if row["qty"] is not None else stored_qty
     changes: list = []
@@ -369,9 +370,17 @@ def _existing_row(row: dict, part: dict, bom_row: Optional[dict], cost: Optional
 
     stored_price = (cost or {}).get("unit_price")
     price = _unit_price(row, qty, list_name)
-    if price is not None and (stored_price is None or abs(float(stored_price) - price) > 1e-9):
+    new_price = price is not None and (stored_price is None or abs(float(stored_price) - price) > 1e-9)
+    new_currency = bool(row["currency"]) and row["currency"] != (cost or {}).get("currency")
+    refused = None
+    if lock:                                                            # the order's price is no news when it follows the file's new quantity
+        follows = price is not None and stored_price is not None and stored_qty > 0 and abs(float(stored_price) * qty / stored_qty - price) <= 1e-6 * max(1.0, abs(price))
+        if (new_price and not follows) or (new_currency and stored_price is not None):
+            refused = str(lock.get("number") or "")
+        new_price = new_currency = False
+    if new_price:
         change("unit_price", stored_price, price)
-    if row["currency"] and row["currency"] != (cost or {}).get("currency"):
+    if new_currency:
         change("currency", (cost or {}).get("currency"), row["currency"])
     if row["note"] and row["note"] != (cost or {}).get("note"):
         change("note", (cost or {}).get("note"), row["note"])
@@ -380,7 +389,8 @@ def _existing_row(row: dict, part: dict, bom_row: Optional[dict], cost: Optional
     if add_row:
         values["qty"] = qty
     return {"row": row["row"], "action": "update" if changes or add_row else "same", "part_id": str(part["id"]),
-            "name": _part_label(part), "changes": changes, "add_row": add_row, "values": values}
+            "name": _part_label(part), "changes": changes, "add_row": add_row, "values": values,
+            **({"price_from_order": refused} if refused is not None else {})}
 
 
 def translate_texts(plan: dict, translate_fn: Optional[Callable] = None) -> dict:
@@ -496,7 +506,7 @@ def changes_costs(plan: dict) -> bool:
 
 def public_plan(plan: dict) -> dict:
     """The plan as the page shows it: what will change, without the internal apply fields."""
-    rows = [{k: r[k] for k in ("row", "action", "part_id", "name", "changes")} for r in plan["rows"]]
+    rows = [{k: r[k] for k in ("row", "action", "part_id", "name", "changes", "price_from_order") if k in r} for r in plan["rows"]]
     return {**plan, "rows": rows}
 
 

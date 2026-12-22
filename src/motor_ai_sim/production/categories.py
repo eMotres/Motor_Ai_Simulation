@@ -72,6 +72,13 @@ def service_part_ids(parts) -> set:
     return {str(p.get("id")) for p in parts or [] if is_service_part(p)}
 
 
+def components_first(rows, parts) -> list:
+    """The rows of the MOTOR list as they are read and numbered: every component, then the services and work (owner 2026-12-22); the list order is
+    kept inside both, so a list without such lines is unchanged."""
+    service = service_part_ids(parts)
+    return sorted((r for r in rows or [] if isinstance(r, dict)), key=lambda r: str(r.get("part_id")) in service)
+
+
 # What a proposal reads (owner / coordinator 2026-11-30, after the first run on real data): the NAME and the MATERIAL of the part, never its
 # specification (a specification names neighbouring parts and screw holes).  Whole words only, so "coil" is not found inside another word.
 # Rules that fit are collected; exactly one decides, two different ones are "ambiguous" (-> other).  A part of kind assembly gets no proposal,

@@ -63,6 +63,7 @@ import {
   isServicePart,
   kindLabelKey,
   getStatusColor,
+  bomRowNumbers,
   groupBomRows,
   orderTotal,
   partFamilies,
@@ -246,7 +247,10 @@ const BomTable: React.FC<BomTableProps> = ({
   const serviceIds = useMemo(() => new Set(tooling ? [] : parts.filter(isServicePart).map((p) => p.id)), [parts, tooling]);
   const componentGroups = tooling ? bomGroups : bomGroups.filter((g) => !isServiceCategory(g.id));
   const serviceGroups = tooling ? [] : bomGroups.filter((g) => isServiceCategory(g.id));
-  const servicesHeader = !tooling && (serviceGroups.length > 0 || (hasCostAccess && (extras.length > 0 || canPrice))) ? (
+  const rowNumbers = useMemo(() => bomRowNumbers(draftRows, serviceIds), [draftRows, serviceIds]);
+  const serviceCount = serviceGroups.reduce((n, g) => n + g.items.length, 0);
+  const showAssembly = !tooling && hasCostAccess && (canAssembly || !!asmSaved);
+  const servicesHeader = !tooling && (serviceGroups.length > 0 || (hasCostAccess && (extras.length > 0 || canPrice || showAssembly))) ? (
     <TableRow key="services" data-testid="bom-services" sx={{ bgcolor: 'var(--panel)', '& td': { borderTop: '2px solid var(--line-soft)' } }}>
       <TableCell colSpan={11 + (hasCostAccess ? 4 : 0)} sx={{ fontWeight: 700 }}>{t('bom.servicesHeader')}</TableCell>
     </TableRow>
@@ -841,7 +845,7 @@ const BomTable: React.FC<BomTableProps> = ({
                   <TableCell sx={{ color: 'var(--text-4)', borderLeft: `3px solid ${cats ? (categoryById(cats, categoryOf(cats, r.part_id).id)?.colour ?? '#3b82f6') : '#3b82f6'}` }}
                     onClick={cats ? (e) => e.stopPropagation() : undefined}>
                     {cats ? <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}><Checkbox size="small" sx={{ p: 0 }} disabled={!p || !!cats.parts[r.part_id]?.assembly} checked={!!p && picked.has(r.part_id)} data-testid="order-pick" inputProps={{ 'aria-label': t('order.pick') }}
-                      onChange={(e) => setPicked((s0) => { const n = new Set(s0); if (e.target.checked) n.add(r.part_id); else n.delete(r.part_id); return n; })} /><span>{i + 1}</span></Box> : i + 1}
+                      onChange={(e) => setPicked((s0) => { const n = new Set(s0); if (e.target.checked) n.add(r.part_id); else n.delete(r.part_id); return n; })} /><span>{rowNumbers[i]}</span></Box> : rowNumbers[i]}
                   </TableCell>
                   <TableCell>
                     <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
@@ -961,6 +965,39 @@ const BomTable: React.FC<BomTableProps> = ({
             })])}
 
             {serviceGroups.length === 0 && servicesHeader}
+            {/* Assembly cost: the production's ONE entry per motor, entered by the factory's named member (owner 2026-12-01) */}
+            {showAssembly && (
+              <TableRow sx={{ bgcolor: 'rgba(245, 158, 11, 0.07)' }} data-testid="assembly-cost-row">
+                <TableCell sx={{ color: 'var(--text-4)', borderLeft: '3px solid #f59e0b' }}>{`S${serviceCount + 1}`}</TableCell>
+                <TableCell colSpan={8}>
+                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flexWrap: 'wrap' }}>
+                    <span>{t('costs.assemblyCost')}</span>
+                    <HelpTip title={t('costs.assemblyCostTip')} />
+                    {canAssembly ? (
+                      <>
+                        <TextField size="small" type="number" value={asmAmount} onChange={(e) => setAsmAmount(e.target.value)} onBlur={() => { if (asmDirty) void saveAssembly(); }}
+                          onKeyDown={(e) => { if (e.key === 'Enter' && asmDirty) void saveAssembly(); }} disabled={asmBusy}
+                          inputProps={{ min: 0, step: 'any', 'aria-label': t('costs.assemblyCost'), 'data-testid': 'assembly-amount' }} sx={{ width: 110, ml: 1, '& .MuiInputBase-input': { textAlign: 'right' } }} />
+                        <Select size="small" value={asmCurrency} onChange={(e) => setAsmCurrency(String(e.target.value))} disabled={asmBusy} sx={{ width: 84 }}>
+                          {currencyOptions(asmCurrency).map((c) => <MenuItem key={c} value={c}>{c}</MenuItem>)}
+                        </Select>
+                        <TextField size="small" value={asmNote} onChange={(e) => setAsmNote(e.target.value)} onBlur={() => { if (asmDirty) void saveAssembly(); }} disabled={asmBusy}
+                          placeholder={t('costs.assemblyNote')} inputProps={{ maxLength: 300, 'aria-label': t('costs.assemblyNote') }} sx={{ minWidth: 160, flex: 1 }} />
+                      </>
+                    ) : asmSaved?.note ? <HelpTip title={asmSaved.note} /> : null}
+                  </Box>
+                </TableCell>
+                <TableCell align="right" sx={{ whiteSpace: mixedCurrencies ? 'normal' : 'nowrap' }}>
+                  {totalsText((c) => c.assembly_subtotal ?? 0)}
+                </TableCell>
+                <TableCell align="right" sx={{ whiteSpace: mixedCurrencies ? 'normal' : 'nowrap' }}>
+                  {totalsText((c) => c.order_assembly_total ?? 0)}
+                </TableCell>
+                <TableCell sx={{ color: 'var(--text-2)' }}>{asmAmount.trim() === '' ? '' : asmCurrency}</TableCell>
+                <TableCell colSpan={2} sx={{ color: 'var(--text-4)' }}>—</TableCell>
+              </TableRow>
+            )}
+
             {/* Extras Rows (Works, packaging, shipping, labour, etc. in same style) */}
             {hasCostAccess && extras.map((extra, extraIdx) => {
               const isSelected = selectedExtraId === extra.id;
@@ -979,7 +1016,7 @@ const BomTable: React.FC<BomTableProps> = ({
                     '&:hover': { bgcolor: isSelected ? 'rgba(59, 130, 246, 0.14) !important' : 'rgba(245, 158, 11, 0.12) !important' },
                   }}
                 >
-                  <TableCell sx={{ color: 'var(--text-4)', borderLeft: '3px solid #f59e0b' }}>{draftRows.length + extraIdx + 1}</TableCell>
+                  <TableCell sx={{ color: 'var(--text-4)', borderLeft: '3px solid #f59e0b' }}>{tooling ? draftRows.length + extraIdx + 1 : `S${serviceCount + (showAssembly ? 1 : 0) + extraIdx + 1}`}</TableCell>
                   <TableCell onClick={(e) => canPrice && e.stopPropagation()}>
                     {/* the same look as a part name (editable in place, no underline) */}
                     {canPrice ? (
@@ -1148,51 +1185,19 @@ const BomTable: React.FC<BomTableProps> = ({
                   </TableRow>
                 )}
 
-                {/* Extra Subtotal (if extras present) */}
-                {extras.length > 0 && (
-                  <TableRow sx={{ bgcolor: 'var(--panel)' }}>
+                {/* Work and other: the extras and the assembly cost of the block above */}
+                {(extras.length > 0 || showAssembly) && (
+                  <TableRow sx={{ bgcolor: 'var(--panel)' }} data-testid="work-subtotal">
                     <TableCell colSpan={9} sx={{ fontWeight: 600, color: 'var(--text-1)', pl: 2 }}>
                       {t('costs.extraSubtotal')}
                     </TableCell>
                     <TableCell align="right" sx={{ fontWeight: 600, color: 'var(--text-0)', whiteSpace: mixedCurrencies ? 'normal' : 'nowrap' }}>
-                      {totalsText((c) => c.extra_subtotal)}
+                      {totalsText((c) => c.extra_subtotal + (c.assembly_subtotal ?? 0))}
                     </TableCell>
                     <TableCell align="right" sx={{ fontWeight: 600, color: 'var(--text-0)', whiteSpace: mixedCurrencies ? 'normal' : 'nowrap' }}>
-                      {totalsText((c) => c.order_extra_total)}
+                      {totalsText((c) => c.order_extra_total + (c.order_assembly_total ?? 0))}
                     </TableCell>
                     <TableCell sx={{ color: 'var(--text-2)' }}>{summaryCurrencies}</TableCell>
-                    <TableCell colSpan={2} sx={{ color: 'var(--text-4)' }}>—</TableCell>
-                  </TableRow>
-                )}
-
-                {/* Assembly cost: the production's ONE entry per motor, entered by the factory's named member (owner 2026-12-01) */}
-                {!tooling && (canAssembly || asmSaved) && (
-                  <TableRow sx={{ bgcolor: 'var(--panel)' }} data-testid="assembly-cost-row">
-                    <TableCell colSpan={9} sx={{ fontWeight: 600, color: 'var(--text-1)', pl: 2 }}>
-                      <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flexWrap: 'wrap' }}>
-                        <span>{t('costs.assemblyCost')}</span>
-                        <HelpTip title={t('costs.assemblyCostTip')} />
-                        {canAssembly ? (
-                          <>
-                            <TextField size="small" type="number" value={asmAmount} onChange={(e) => setAsmAmount(e.target.value)} onBlur={() => { if (asmDirty) void saveAssembly(); }}
-                              onKeyDown={(e) => { if (e.key === 'Enter' && asmDirty) void saveAssembly(); }} disabled={asmBusy}
-                              inputProps={{ min: 0, step: 'any', 'aria-label': t('costs.assemblyCost'), 'data-testid': 'assembly-amount' }} sx={{ width: 110, ml: 1, '& .MuiInputBase-input': { textAlign: 'right' } }} />
-                            <Select size="small" value={asmCurrency} onChange={(e) => setAsmCurrency(String(e.target.value))} disabled={asmBusy} sx={{ width: 84 }}>
-                              {currencyOptions(asmCurrency).map((c) => <MenuItem key={c} value={c}>{c}</MenuItem>)}
-                            </Select>
-                            <TextField size="small" value={asmNote} onChange={(e) => setAsmNote(e.target.value)} onBlur={() => { if (asmDirty) void saveAssembly(); }} disabled={asmBusy}
-                              placeholder={t('costs.assemblyNote')} inputProps={{ maxLength: 300, 'aria-label': t('costs.assemblyNote') }} sx={{ minWidth: 160, flex: 1 }} />
-                          </>
-                        ) : asmSaved?.note ? <HelpTip title={asmSaved.note} /> : null}
-                      </Box>
-                    </TableCell>
-                    <TableCell align="right" sx={{ fontWeight: 600, color: 'var(--text-0)', whiteSpace: mixedCurrencies ? 'normal' : 'nowrap' }}>
-                      {totalsText((c) => c.assembly_subtotal ?? 0)}
-                    </TableCell>
-                    <TableCell align="right" sx={{ fontWeight: 600, color: 'var(--text-0)', whiteSpace: mixedCurrencies ? 'normal' : 'nowrap' }}>
-                      {totalsText((c) => c.order_assembly_total ?? 0)}
-                    </TableCell>
-                    <TableCell sx={{ color: 'var(--text-2)' }}>{asmAmount.trim() === '' ? '' : asmCurrency}</TableCell>
                     <TableCell colSpan={2} sx={{ color: 'var(--text-4)' }}>—</TableCell>
                   </TableRow>
                 )}

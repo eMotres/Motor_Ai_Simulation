@@ -521,9 +521,11 @@ SPEC_SHEET = "Motor 电机"
 
 def build_workbook(parts: list, bom_rows: list, cost_rows: list, list_name: str, assembly: Optional[dict] = None, order_qty: int = 0,
                    spec_block: Optional[dict] = None) -> bytes:
-    """The list as a file that imports back unchanged; with no rows yet it is the empty template."""
+    """The list as a file that imports back unchanged; with no rows yet it is the empty template.  On the motor list the components come first, the
+    services and work (tooling, set-up) after them, as on screen."""
     from openpyxl import Workbook
     from openpyxl.styles import Font
+    from motor_ai_sim.production import categories
 
     wb = Workbook()
     ws = wb.active
@@ -535,7 +537,7 @@ def build_workbook(parts: list, bom_rows: list, cost_rows: list, list_name: str,
         cell.font = Font(bold=True)
     by_id = {str(p.get("id")): p for p in parts if isinstance(p, dict)}
     costs = {str(c.get("part_id")): c for c in cost_rows if isinstance(c, dict)}
-    for row in bom_rows:
+    for row in bom_rows if list_name else categories.components_first(bom_rows, parts):
         pid = str(row.get("part_id"))
         part = by_id.get(pid)
         if part is None:

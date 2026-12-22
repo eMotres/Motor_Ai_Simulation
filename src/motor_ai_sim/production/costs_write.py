@@ -1,7 +1,8 @@
 """The ONE writer of a BOM cost row from a price that comes from a document or an order (owner 2026-11-30).
 
 ``costs.json`` (motor list) / ``costs_tooling.json`` (tooling list) hold the BOM's CURRENT price of a part: on the motor list ``unit_price`` is the price of the
-line PER MOTOR (piece price x quantity per motor, as ``compute_cost_summary`` adds it once per row), on the tooling list the price of one piece.  Two things
+line PER MOTOR (piece price x quantity per motor, as ``compute_cost_summary`` adds it once per row; a per-order row: the price of the whole order's quantity),
+on the tooling list the price of one piece.  Two things
 write it from outside the cost sheet: the invoice proposal's confirm and an order's *Apply prices to the BOM*; both go through here, so a price is stored and
 converted one way and every such row says where it came from (``price_source``).
 
@@ -26,6 +27,18 @@ def stored_price(piece: Optional[float], per_motor: int, tooling: bool) -> Optio
     if tooling:
         return piece
     return round(piece * per_motor, 6) if per_motor > 0 else None
+
+
+def order_line_price(piece: Optional[float], bom_row: dict, line_qty: int, tooling: bool) -> tuple[Optional[float], dict]:
+    """``(the value the cost file keeps, how it was made)`` for the piece price of an ORDER line.  A per-order row of the motor list holds the price of the whole
+    order's quantity (``compute_cost_summary`` divides it by the motors, once), so it takes the order's LINE TOTAL: piece price x the ordered quantity
+    (owner 2026-12-22).  Every other row goes through :func:`stored_price`."""
+    from motor_ai_sim.production import models
+    if not tooling and models.is_per_order(bom_row):
+        qty = max(0, int(line_qty or 0))
+        return (round(piece * qty, 6) if piece is not None and qty else None), {"piece_price": piece, "qty": qty, "basis": "per_order"}
+    per_motor = max(0, int(bom_row.get("qty_per_motor") or 0))
+    return stored_price(piece, per_motor, tooling), {"piece_price": piece, "qty_per_motor": per_motor, "basis": "per_piece" if tooling else "per_motor"}
 
 
 def piece_of(row: dict, per_motor: int, tooling: bool) -> Optional[float]:

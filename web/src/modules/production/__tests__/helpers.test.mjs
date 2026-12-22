@@ -976,3 +976,9 @@ t('the kind of a part is a word, also for the stored word "bought"', () => {
   assert.equal(H.kindLabelKey('bought'), 'parts.kindValue.purchased');
   assert.equal(H.kindLabelKey('made'), 'parts.kindValue.made');
 });
+
+t('the BOM numbers: components count on without the tooling lines, which have numbers of their own', () => {
+  const rows = ['a', 't', 'b', 'u'].map((part_id) => ({ part_id }));
+  assert.deepEqual(H.bomRowNumbers(rows, new Set(['t', 'u'])), ['1', 'S1', '2', 'S2']);
+  assert.deepEqual(H.bomRowNumbers(rows, new Set()), ['1', '2', '3', '4']);
+});

@@ -1309,6 +1309,14 @@ export function groupBomRows<R extends { part_id: string }>(rows: R[], categoryO
   return BOM_GROUP_ORDER.filter((id) => by.has(id)).map((id) => ({ id, items: by.get(id)! }));
 }
 
+/** The numbers of the BOM rows on screen, in the list's order: components 1, 2, 3 ..., services and work S1, S2 ... of their own (owner 2026-12-22), so a
+ *  tooling line never carries on the component numbering. */
+export function bomRowNumbers(rows: Array<{ part_id: string }>, serviceIds: Set<string>): string[] {
+  let component = 0;
+  let service = 0;
+  return rows.map((r) => (serviceIds.has(r.part_id) ? `S${++service}` : String(++component)));
+}
+
 /** How a part's file link is labelled next to the drawing (owner 2026-12-04: one current file per kind): the key of ``parts.fileKind.*`` from the file's name kind
  *  and extension - ``nesting`` / ``flat`` / ``dxf`` for a cutting file, ``preview`` for a picture, ``drawing`` for a PDF, ``model`` for a STEP. */
 export function fileKindLabelKey(name: string): 'drawing' | 'model' | 'nesting' | 'flat' | 'dxf' | 'preview' | 'other' {

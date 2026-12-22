@@ -153,3 +153,42 @@ def test_the_kind_word_bought_is_purchased(env):
     assert next(p for p in c.get(f"{URL}/parts", headers=h).json()["parts"] if p["id"] == "pt_misc")["kind"] == "purchased"
     assert c.patch(f"{URL}/parts/pt_shaft", headers=h, json={"kind": "bought"}).json()["kind"] == "purchased"
     assert c.patch(f"{URL}/parts/pt_shaft", headers=h, json={"kind": "nonsense"}).status_code == 422
+
+
+def test_the_category_changes_nothing_in_a_placed_order(env):
+    c, h = env["client"], env["engineer"]
+    ids = [r["part_id"] for r in store.load_file(DIE, CONFIG, "bom.json")["rows"]]
+    first, rest = "pt_shaft", [i for i in ids if i != "pt_shaft"]
+    store.mutate_file(DIE, CONFIG, "bom.json", lambda d: d["rows"].sort(key=lambda r: r["part_id"] != first))
+    o = order(env, [first, "pt_cover"]).json()["order"]
+    body = {"lines": {first: {"unit_price": 800.0, "currency": "CNY"}, "pt_cover": {"unit_price": 3.0, "currency": "CNY"}}}
+    assert c.put(f"{URL}/orders/{o['id']}/prices", headers=h, json=body).status_code == 200
+    assert c.post(f"{URL}/orders/{o['id']}/ordered", headers=h, json={}).status_code == 200
+
+    def stored():
+        return next(x for x in store.load_file(DIE, CONFIG, "orders.json")["orders"] if x["id"] == o["id"])
+
+    def shown():
+        d = c.get(f"{URL}/orders/{o['id']}", headers=h).json()
+        return [(ln["part_id"], ln["position"], ln["qty"], ln["category"], ln["price"]["unit_price"], ln["price"]["currency"]) for ln in d["lines"]]
+    before, seen = stored(), shown()
+    assert seen[0][:2] == (first, 1)
+    assert c.patch(f"{URL}/parts/{first}", headers=h, json={"category": "tooling_setup"}).status_code == 200
+    assert stored() == before and shown() == seen
+    # a NEW order lists the components first, numbered from 1 without a gap, and this line after them
+    lines = O.build_lines(DIE, CONFIG, "", "bom.json", [{"part_id": first}, {"part_id": "pt_cover"}], 10)
+    assert [ln["part_id"] for ln in lines] == ["pt_cover", first] and lines[1]["position"] == len(ids)
+    assert lines[0]["position"] == 1 + [r["part_id"] for r in store.load_file(DIE, CONFIG, "bom.json")["rows"] if r["part_id"] in rest].index("pt_cover")
+
+
+def test_the_editors_excel_has_the_components_first_and_imports_back():
+    parts = [{"id": "t", "category": "tooling_setup", "name": {"en": "Set-up", "zh": ""}, "kind": "purchased"}, {"id": "o", "name": {"en": "Label", "zh": ""}, "kind": "made"},
+             {"id": "c", "category": "cnc", "name": {"en": "Shaft", "zh": ""}, "kind": "made"}]
+    rows = [{"part_id": "t", "qty_per_motor": 0, "per_order": True, "fixed_qty": 1, "order_total": 1}, {"part_id": "o", "qty_per_motor": 1}, {"part_id": "c", "qty_per_motor": 1}]
+
+    def ids(list_name):
+        data = bom_xlsx.build_workbook(parts, rows, [], list_name)
+        assert [r["part_id"] for r in bom_xlsx.parse_workbook(data)["rows"]] == [r[0] for r in load_workbook(io.BytesIO(data)).worksheets[0].iter_rows(min_row=2, values_only=True)]
+        return [r["part_id"] for r in bom_xlsx.parse_workbook(data)["rows"]]
+    assert ids("") == ["o", "c", "t"]                          # the list order is kept among the components
+    assert ids("tooling") == ["t", "o", "c"]                   # the tooling list is not split

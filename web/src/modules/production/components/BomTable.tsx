@@ -45,6 +45,8 @@ import { ExtraDetailPanel, PartDetailPanel } from './PartCard';
 import { AssemblyGraph } from './AssemblyGraph';
 import { downloadBomXlsx, productionApi } from '../api';
 import { applyRescaled } from '../costRescale';
+import { eurBeside, eurText, rateText } from '../eurView';
+import { useEurRates } from '../useEurRates';
 import {
   buildAssemblyTree,
   calcCostSummary,
@@ -190,6 +192,7 @@ const BomTable: React.FC<BomTableProps> = ({
   const canAssembly = ctx.canOrder && !tooling;             // the assembly cost: the right to change prices, so the factory's named member too (owner 2026-12-01)
   const canPick = ctx.canOrder && (ctx.canEdit || ctx.role === 'oem');           // ticking parts for an order: also the factory's named member (he edits nothing else here)
   // the margin and price rows: the factory sees the costs (when shared) but never our margin or selling price
+  const eur = useEurRates(hasCostAccess);
   const showPrice = canViewPrice(ctx.role, ctx.costView);
 
   const [draftRows, setDraftRows] = useState<BomRow[]>(rows);
@@ -447,6 +450,11 @@ const BomTable: React.FC<BomTableProps> = ({
   // Totals per currency: "325.00 CNY", or "CNY 1 234.00 · EUR 56.00" when currencies are mixed (never one summed number)
   const totalsText = (pick: (c: CurrencyTotals) => number) =>
     formatCurrencyAmounts(summary.by_currency.map((c) => ({ currency: c.currency, amount: pick(c) })));
+  // The euro of each amount of the cost block, under it (owner 2026-12-22): made here from the amounts this viewer already has, never stored.
+  const withEur = (pick: Parameters<typeof totalsText>[0]) => {
+    const e = eurBeside(Object.fromEntries(summary.by_currency.map((c) => [c.currency, pick(c)])), eur);
+    return <>{totalsText(pick)}{e !== null && <Box component="span" data-testid="cost-eur" title={eur ? rateText(eur) : undefined} sx={{ display: 'block', whiteSpace: 'nowrap' }}>{eurText(e)}</Box>}</>;
+  };
   const summaryCurrencies = summary.by_currency.map((c) => c.currency).join(', ');
   const mixedCurrencies = summary.by_currency.length > 1;
 
@@ -1158,11 +1166,11 @@ const BomTable: React.FC<BomTableProps> = ({
                     {t('costs.partsSubtotal')}
                   </TableCell>
                   <TableCell align="right" sx={{ fontWeight: 600, color: 'var(--text-0)', whiteSpace: mixedCurrencies ? 'normal' : 'nowrap' }}>
-                    {totalsText((c) => c.parts_subtotal)}
+                    {withEur((c) => c.parts_subtotal)}
                     {summary.missing_prices_count > 0 && <Box component="span" sx={{ fontWeight: 400, color: 'var(--text-2)', ml: 0.5 }} data-testid="parts-subtotal-incomplete">{t('costs.incomplete')}</Box>}
                   </TableCell>
                   <TableCell align="right" sx={{ fontWeight: 600, color: 'var(--text-0)', whiteSpace: mixedCurrencies ? 'normal' : 'nowrap' }}>
-                    {totalsText((c) => c.order_parts_total)}
+                    {withEur((c) => c.order_parts_total)}
                   </TableCell>
                   <TableCell sx={{ color: 'var(--text-2)' }}>{summaryCurrencies}</TableCell>
                   <TableCell colSpan={2} sx={{ color: 'var(--text-4)' }}>—</TableCell>
@@ -1175,10 +1183,10 @@ const BomTable: React.FC<BomTableProps> = ({
                       {t('costs.toolingSubtotal')}
                     </TableCell>
                     <TableCell align="right" sx={{ fontWeight: 600, color: 'var(--text-0)', whiteSpace: mixedCurrencies ? 'normal' : 'nowrap' }}>
-                      {totalsText((c) => c.tooling_subtotal ?? 0)}
+                      {withEur((c) => c.tooling_subtotal ?? 0)}
                     </TableCell>
                     <TableCell align="right" sx={{ fontWeight: 600, color: 'var(--text-0)', whiteSpace: mixedCurrencies ? 'normal' : 'nowrap' }}>
-                      {totalsText((c) => c.order_tooling_total ?? 0)}
+                      {withEur((c) => c.order_tooling_total ?? 0)}
                     </TableCell>
                     <TableCell sx={{ color: 'var(--text-2)' }}>{summaryCurrencies}</TableCell>
                     <TableCell colSpan={2} sx={{ color: 'var(--text-4)' }}>—</TableCell>
@@ -1192,10 +1200,10 @@ const BomTable: React.FC<BomTableProps> = ({
                       {t('costs.extraSubtotal')}
                     </TableCell>
                     <TableCell align="right" sx={{ fontWeight: 600, color: 'var(--text-0)', whiteSpace: mixedCurrencies ? 'normal' : 'nowrap' }}>
-                      {totalsText((c) => c.extra_subtotal + (c.assembly_subtotal ?? 0))}
+                      {withEur((c) => c.extra_subtotal + (c.assembly_subtotal ?? 0))}
                     </TableCell>
                     <TableCell align="right" sx={{ fontWeight: 600, color: 'var(--text-0)', whiteSpace: mixedCurrencies ? 'normal' : 'nowrap' }}>
-                      {totalsText((c) => c.order_extra_total + (c.order_assembly_total ?? 0))}
+                      {withEur((c) => c.order_extra_total + (c.order_assembly_total ?? 0))}
                     </TableCell>
                     <TableCell sx={{ color: 'var(--text-2)' }}>{summaryCurrencies}</TableCell>
                     <TableCell colSpan={2} sx={{ color: 'var(--text-4)' }}>—</TableCell>
@@ -1206,12 +1214,13 @@ const BomTable: React.FC<BomTableProps> = ({
                 <TableRow sx={{ bgcolor: 'var(--panel)', borderTop: '1px solid var(--line-soft)' }}>
                   <TableCell colSpan={9} sx={{ fontWeight: 700, color: 'var(--text-0)', pl: 2 }}>
                     {t('costs.costPerMotor')}
+                    {eur && <HelpTip title={rateText(eur)} />}
                   </TableCell>
                   <TableCell align="right" sx={{ fontWeight: 700, color: 'var(--text-0)', whiteSpace: mixedCurrencies ? 'normal' : 'nowrap' }}>
-                    {totalsText((c) => c.cost_per_motor)}
+                    {withEur((c) => c.cost_per_motor)}
                   </TableCell>
                   <TableCell align="right" sx={{ fontWeight: 700, color: 'var(--text-0)', whiteSpace: mixedCurrencies ? 'normal' : 'nowrap' }}>
-                    {totalsText((c) => c.order_cost_total)}
+                    {withEur((c) => c.order_cost_total)}
                   </TableCell>
                   <TableCell sx={{ color: 'var(--text-2)' }}>{summaryCurrencies}</TableCell>
                   <TableCell colSpan={2} sx={{ color: 'var(--text-4)' }}>—</TableCell>
@@ -1251,10 +1260,10 @@ const BomTable: React.FC<BomTableProps> = ({
                     {t('costs.pricePerMotor')}
                   </TableCell>
                   <TableCell align="right" sx={{ fontWeight: 800, fontSize: 13.5, color: '#34d399', whiteSpace: mixedCurrencies ? 'normal' : 'nowrap' }}>
-                    {totalsText((c) => c.price_per_motor)}
+                    {withEur((c) => c.price_per_motor)}
                   </TableCell>
                   <TableCell align="right" sx={{ fontWeight: 800, fontSize: 13.5, color: '#34d399', whiteSpace: mixedCurrencies ? 'normal' : 'nowrap' }}>
-                    {totalsText((c) => c.order_price_total)}
+                    {withEur((c) => c.order_price_total)}
                   </TableCell>
                   <TableCell sx={{ fontWeight: 700, color: '#34d399' }}>{summaryCurrencies}</TableCell>
                   <TableCell colSpan={2} sx={{ color: 'var(--text-4)' }}>—</TableCell>

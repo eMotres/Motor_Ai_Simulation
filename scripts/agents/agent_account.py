@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """agent-account: lease one of the shared site accounts agent1..agent4 for a computation (owner 2026-11-29).
 
-  agent-account run [--session NAME] [--ttl-min N] [--wait-min N] [--read-only] -- <command ...>
+  agent-account run [--session NAME] [--ttl-min N] [--wait-min N] [--read-only | --production] -- <command ...>
       leases a free account, runs <command> with MOTRES_API=https://aerostator.com and MOTRES_AGENT_KEY=<key>
       in ITS environment only, releases the account when the command ends (also on error / Ctrl-C).
   agent-account api PATH      (inside a lease) GET PATH with the leased key and print the answer; --method X for another
-                              method, refused under a read-only lease
+                              method, refused under a read-only lease; --json TEXT or --json @FILE sends a body
   agent-account status        who holds which account, since when
   agent-account release NAME  free a stuck lease (only your own session, or one past its TTL)
 
@@ -28,8 +28,16 @@ GET-only work.  Take ownership and take_limit do not matter for reads, so it may
 those, and dirty workspaces, so the accounts a writing session can use stay free); it never leases a BUSY account (a live lease of any kind).  The child gets
 MOTRES_AGENT_READONLY=1; ``agent-account api`` refuses a non-GET under it (a command that calls the site by itself is on its honour).  A read-only lease
 never records or changes "holds" and never makes a take.
+
+PRODUCTION WRITES (2026-12-22, coordinator; a one-minute order write waited because all four accounts held parked takes): ``run --production`` is for writes to a
+production's parts, BOM, orders and prices.  Those routes name the die and the configuration in the URL and store under the shared root; they read neither the
+account's loaded machine nor a take.  The account is chosen as for --read-only (parked takes do not matter, a BUSY account is never leased, "holds" stay as they
+are).  The rule is enforced, not on honour: the command never gets the site key.  MOTRES_API points to a gate on 127.0.0.1 that lives as long as the lease and
+MOTRES_AGENT_KEY is a one-lease token for that gate only; the gate forwards what ``production_refusal`` allows (a list of what is allowed, so a new route is closed
+until it is added) and answers 403 ``production_lease`` to everything else: takes, die and configuration routes, solves, the specification configuration, members,
+and the routes that mail or message a supplier.
 """
-import argparse, fcntl, json, os, subprocess, sys, time
+import argparse, contextlib, fcntl, json, os, subprocess, sys, time
 from pathlib import Path
 
 ACCOUNTS = ["agent1", "agent2", "agent3", "agent4"]
@@ -137,12 +145,13 @@ def _pick_read_only(order, takes, dirty):
     return (taken + [a for a in rest if a in dirty] + [a for a in rest if a not in dirty])[:1]
 
 
-def acquire(session, ttl_s, pid, takes=None, say=None, dirty=None, read_only=False):
+def acquire(session, ttl_s, pid, takes=None, say=None, dirty=None, read_only=False, production=False):
     """Lease a free account.  ``takes`` = the site's open takes (None = unknown: the first free account, as before).  Preference: an account that already holds
     takes of THIS session, then one with no open take; an account whose takes belong to another session is skipped (``say`` is told why).
     ``dirty`` = ``workspace_leftovers()`` (None = unknown): the account holding this session's takes always comes first (dirty or not: only the holder's account can read
     its takes); among the accounts without takes a clean workspace goes first, a dirty one is leased only when nothing else is free, and ``say`` names what it holds.
-    ``read_only``: GET-only work, see ``_pick_read_only`` (takes of other sessions do not block it; a busy account still does)."""
+    ``read_only``: GET-only work, see ``_pick_read_only`` (takes of other sessions do not block it; a busy account still does).
+    ``production``: production writes, chosen the same way (they use neither a take nor the workspace)."""
     say = say or (lambda msg: None)
     dirty = dirty or {}
     def f(st):
@@ -155,7 +164,7 @@ def acquire(session, ttl_s, pid, takes=None, say=None, dirty=None, read_only=Fal
             if l and _alive(l):
                 continue
             order.append(a)
-        if read_only:
+        if read_only or production:
             pick = _pick_read_only(order, takes, dirty)
         elif takes is None:
             say("agent-account: the site's takes are not readable now: leasing the first free account")
@@ -178,12 +187,14 @@ def acquire(session, ttl_s, pid, takes=None, say=None, dirty=None, read_only=Fal
         if not pick:
             return None
         a = pick[0]
-        if a in dirty and not read_only:
+        if a in dirty and not (read_only or production):
             say("agent-account: %s has %s left by an earlier session; no clean account is free. A take will answer 409 unsaved_work: save or discard it, "
                 "or send replace: true if you mean to drop it." % (a, _leftover_text(dirty[a])))
         st[a] = {"session": session, "pid": pid, "since": time.time(), "until": time.time() + ttl_s}
         if read_only:
             st[a]["read_only"] = True
+        if production:
+            st[a]["production"] = True
         return a
     return _locked(f)
 
@@ -201,7 +212,7 @@ def record_holds(acc, session, takes):
             holds.pop(acc, None)
     _locked(f)
 
-def api_get(path, method="GET", env=None, opener=None):
+def api_get(path, method="GET", env=None, opener=None, body=None):
     """One request to the site with the leased key (``MOTRES_API`` + ``MOTRES_AGENT_KEY``); returns ``(status, body)``.  Under a read-only lease
     (``MOTRES_AGENT_READONLY=1``) any method but GET / HEAD is refused before anything is sent.  Never prints or logs the key."""
     import urllib.request
@@ -212,9 +223,120 @@ def api_get(path, method="GET", env=None, opener=None):
     api, key = (env.get("MOTRES_API") or "").rstrip("/"), env.get("MOTRES_AGENT_KEY") or ""
     if not api or not key:
         raise SystemExit("agent-account api: no lease; run it as  agent-account run [--read-only] -- agent-account api PATH")
-    req = urllib.request.Request(api + "/" + path.lstrip("/"), method=method, headers={"Authorization": "Bearer " + key})
+    req = urllib.request.Request(api + "/" + path.lstrip("/"), method=method, headers={"Authorization": "Bearer " + key},
+                                 data=None if body is None else body.encode("utf-8"))
+    if body is not None:
+        req.add_header("Content-Type", "application/json")
     with (opener or urllib.request.urlopen)(req, timeout=60) as r:
         return r.status, r.read().decode("utf-8", "replace")
+
+
+#: what ``--production`` may WRITE: the segment after ``/api/production/{die}/{config}/``
+PRODUCTION_WRITES = frozenset({"parts", "bom", "costs", "assembly-cost", "procurement", "order", "order-quantity", "orders", "shop-orders", "invoices"})
+#: ... and may read besides ``/api/production``
+PRODUCTION_READS = ("/api/production", "/api/orders", "/api/stock")
+#: request headers the gate passes on; ``X-Take-Id`` is refused, the rest is dropped
+GATE_HEADERS = ("Content-Type", "Accept", "Accept-Language", "User-Agent", "If-Match", "If-None-Match")
+GATE_MAX_BODY = 100 * 1024 * 1024
+
+
+def production_path(target):
+    """The request target split and written again from its decoded segments, as ``(segments, path with query)``; None for a path that could mean another route to
+    the server than it does here (an empty or dot segment, an encoded slash, a backslash, a control character)."""
+    from urllib.parse import quote, unquote, urlsplit
+    if not target.startswith("/") or target.startswith("//"):
+        return None
+    u = urlsplit(target)
+    segs = [unquote(x) for x in u.path[1:].split("/")]
+    if any(x in ("", ".", "..") or "/" in x or "\\" in x or any(ord(c) < 32 for c in x) for x in segs):
+        return None
+    return segs, "/" + "/".join(quote(x, safe="") for x in segs) + (("?" + u.query) if u.query else "")
+
+
+def production_refusal(method, target, headers=None):
+    """Why a request is not one of a ``--production`` lease, or None when it is."""
+    if any(str(k).lower() == "x-take-id" for k in (headers or {})):
+        return "X-Take-Id: a production lease never works in a take"
+    split = production_path(target)
+    if split is None:
+        return "a path that is not plain"
+    segs = split[0]
+    if method in ("GET", "HEAD"):
+        return None if "/" + "/".join(segs[:2]) in PRODUCTION_READS else "it reads %s only" % ", ".join(PRODUCTION_READS)
+    if method not in ("POST", "PUT", "PATCH", "DELETE"):
+        return "method %s" % method
+    if segs[:2] != ["api", "production"] or len(segs) < 5 or segs[4] not in PRODUCTION_WRITES:
+        return "it writes /api/production/{die}/{config}/<%s> only" % " | ".join(sorted(PRODUCTION_WRITES))
+    if segs[4] == "order" and segs[5:6] == ["suppliers"]:
+        return "the supplier list of a production is not an order write"
+    if segs[4] == "orders" and segs[6:7] in (["send"], ["place"]):
+        return "it never mails or messages a supplier"
+    return None
+
+
+@contextlib.contextmanager
+def production_gate(api, key):
+    """Serves the gate of a ``--production`` lease on 127.0.0.1; yields ``(its address, its token)``.  Never prints or logs the key."""
+    import hmac, secrets, threading, urllib.error, urllib.request
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    token = "gate_" + secrets.token_urlsafe(32)
+
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *a, **k):                    # the key goes to the address that was checked and nowhere else
+            return None
+    site = urllib.request.build_opener(NoRedirect)
+
+    class Gate(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def answer(self, code, data, ctype="application/json", extra=()):
+            self.send_response(code)
+            for k, v in (("Content-Type", ctype), ("Content-Length", str(len(data))), *extra):
+                self.send_header(k, v)
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(data)
+
+        def refuse(self, code, name, message):
+            self.close_connection = True
+            self.answer(code, json.dumps({"detail": {"code": name, "message": message}}).encode())
+
+        def handle_one(self):
+            if not hmac.compare_digest((self.headers.get("Authorization") or "").encode(), ("Bearer " + token).encode()):
+                return self.refuse(401, "production_lease", "agent-account: not the token of this lease")
+            why = production_refusal(self.command, self.path, self.headers)
+            if why:
+                return self.refuse(403, "production_lease", "agent-account: %s refused under a --production lease: %s" % (self.command, why))
+            size = self.headers.get("Content-Length") or "0"
+            if self.headers.get("Transfer-Encoding") or not size.isdigit():
+                return self.refuse(411, "length_required", "agent-account: send Content-Length")
+            if int(size) > GATE_MAX_BODY:
+                return self.refuse(413, "too_large", "agent-account: the body is too large")
+            body = self.rfile.read(int(size)) if int(size) else None
+            head = {k: self.headers[k] for k in GATE_HEADERS if self.headers.get(k)}
+            req = urllib.request.Request(api + production_path(self.path)[1], data=body, method=self.command, headers={**head, "Authorization": "Bearer " + key})
+            try:
+                try:
+                    r = site.open(req, timeout=600)
+                except urllib.error.HTTPError as exc:
+                    r = exc                                     # the site's own refusal goes back as it is
+                with r:
+                    code, data, got = r.status, r.read(), r.headers
+            except Exception as exc:                            # noqa: BLE001 - say what failed, never the key
+                return self.refuse(502, "site_unreachable", "agent-account: the site did not answer (%s); a write may have been stored, read it back" % type(exc).__name__)
+            self.answer(code, data, got.get("Content-Type") or "application/octet-stream",
+                        [(k, got[k]) for k in ("Content-Disposition", "ETag", "Location", "Retry-After") if got.get(k)])
+
+        do_GET = do_HEAD = do_POST = do_PUT = do_PATCH = do_DELETE = handle_one
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), Gate)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        yield "http://127.0.0.1:%d" % srv.server_address[1], token
+    finally:
+        srv.shutdown()
+        srv.server_close()
 
 
 def release(acc, pid=None):
@@ -229,10 +351,14 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run"); r.add_argument("--session", default=os.environ.get("AGENT_SESSION", "unknown"))
     r.add_argument("--ttl-min", type=float, default=180); r.add_argument("--wait-min", type=float, default=10)
-    r.add_argument("--read-only", action="store_true", help="GET-only work: may use an account holding other sessions' takes; never records holds")
+    mode = r.add_mutually_exclusive_group()
+    mode.add_argument("--production", action="store_true", help="writes to a production's parts, BOM, orders and prices only (enforced): may use an account "
+                                                                "holding other sessions' takes; never records holds")
+    mode.add_argument("--read-only", action="store_true", help="GET-only work: may use an account holding other sessions' takes; never records holds")
     r.add_argument("argv", nargs=argparse.REMAINDER)
     sub.add_parser("status")
     ap_ = sub.add_parser("api"); ap_.add_argument("path"); ap_.add_argument("--method", default="GET")
+    ap_.add_argument("--json", default=None, help="a JSON body: the text, or @FILE")
     rl = sub.add_parser("release"); rl.add_argument("name")
     a = ap.parse_args()
     if a.cmd == "status":
@@ -251,18 +377,21 @@ def main():
                 continue
             if l:
                 since = time.strftime("%H:%M", time.localtime(l["since"]))
-                busy = "BUSY %s pid %s since %s%s%s" % (l["session"], l["pid"], since, " read-only" if l.get("read_only") else "", "" if _alive(l) else " (stale)")
+                busy = "BUSY %s pid %s since %s%s%s" % (l["session"], l["pid"], since, " read-only" if l.get("read_only") else " production" if l.get("production") else "", "" if _alive(l) else " (stale)")
             else:
                 busy = "free"
             print(f"{acc}: {busy}; {key}")
         return 0
     if a.cmd == "api":
         try:
-            code, body = api_get(a.path, a.method)
+            code, body = api_get(a.path, a.method, body=Path(a.json[1:]).read_text("utf-8") if (a.json or "").startswith("@") else a.json)
         except PermissionError as exc:
             print(exc, file=sys.stderr); return 77
         except Exception as exc:                                # noqa: BLE001 - say what failed, never the key
-            print("agent-account api: %s %s" % (type(exc).__name__, getattr(exc, "code", "")), file=sys.stderr); return 1
+            print("agent-account api: %s %s" % (type(exc).__name__, getattr(exc, "code", "")), file=sys.stderr)
+            if hasattr(exc, "code") and hasattr(exc, "read"):   # the site's (or the gate's) own words
+                print(exc.read(2000).decode("utf-8", "replace"), file=sys.stderr)
+            return 1
         print(body); return 0 if code < 400 else 1
     if a.cmd == "release":
         release(a.name); _log("release-manual", a.name); return 0
@@ -274,13 +403,14 @@ def main():
     acc = None
     while acc is None:
         acc = acquire(a.session, a.ttl_min * 60, pid, takes=site_takes(), say=lambda m: print(m, file=sys.stderr), dirty=workspace_leftovers(),
-                      read_only=a.read_only)
+                      read_only=a.read_only, production=a.production)
         if acc is None:
             if time.time() > deadline:
                 print("agent-account: all site accounts busy (or no keys placed) -> use a batch job", file=sys.stderr)
                 return 75
             time.sleep(20)
-    _log("lease-read-only" if a.read_only else "lease", acc, a.session, pid)
+    _log("lease-read-only" if a.read_only else "lease-production" if a.production else "lease", acc, a.session, pid)
+    gate = contextlib.nullcontext()
     try:
         env = dict(os.environ, MOTRES_API=os.environ.get("MOTRES_API", "https://aerostator.com"),
                    MOTRES_AGENT_ACCOUNT=f"{acc}@motresres.com",
@@ -289,6 +419,8 @@ def main():
             env["MOTRES_AGENT_READONLY"] = "1"
         else:
             env.pop("MOTRES_AGENT_READONLY", None)
+        if a.production:                                        # the command gets the gate's address and token, never the site key
+            gate = production_gate(env["MOTRES_API"].rstrip("/"), env.pop("MOTRES_AGENT_KEY"))
         child = None
 
         def _end(signum, _frame):
@@ -303,11 +435,14 @@ def main():
         import signal as _sg
         for _s in (_sg.SIGTERM, _sg.SIGHUP):
             _sg.signal(_s, _end)
-        print(f"agent-account: running as {acc}@motresres.com{' (read-only)' if a.read_only else ''}", file=sys.stderr, flush=True)
-        child = subprocess.Popen(argv, env=env)
-        return child.wait()
+        print(f"agent-account: running as {acc}@motresres.com{' (read-only)' if a.read_only else ' (production writes only)' if a.production else ''}", file=sys.stderr, flush=True)
+        with gate as at:
+            if at:
+                env["MOTRES_API"], env["MOTRES_AGENT_KEY"] = at
+            child = subprocess.Popen(argv, env=env)
+            return child.wait()
     finally:
-        if not a.read_only:                                     # a read-only lease never touches "holds"
+        if not (a.read_only or a.production):                   # a read-only or production lease never touches "holds"
             record_holds(acc, a.session, site_takes())
         release(acc, pid); _log("release", acc, a.session, pid)
 

@@ -277,3 +277,143 @@ def test_a_read_only_run_gets_the_flag_and_records_no_holds(A, tmp_path):
     assert out.read_text() == "1"
     st = json.loads((home / "jobs/agent_accounts/leases.json").read_text())
     assert st["holds"] == held["holds"] and "agent1" not in st                            # holds untouched, lease released
+
+
+# ── production leases (2026-12-22): order / BOM / price writes are not blocked by parked takes, and nothing else passes ─────────────────────────────────────
+
+P = "/api/production/CIANO28%2080/L8-F450/"
+
+
+def test_production_leases_an_account_with_parked_takes_but_never_a_busy_one(A):
+    import os
+    takes = [take(a, tid="tk_%s" % a) for a in A.ACCOUNTS]
+    assert lease(A, "writer", takes)[0] is None
+    assert A.acquire("orders", 600, os.getpid(), takes=takes, production=True) == "agent1"
+    assert json.loads(A.STATE.read_text())["agent1"]["production"] is True
+    for a in A.ACCOUNTS[1:]:
+        A._locked(lambda st, a=a: st.update({a: {"session": "x", "pid": os.getpid(), "since": time.time(), "until": time.time() + 600}}))
+    assert A.acquire("orders2", 600, os.getpid(), takes=takes, production=True) is None
+
+
+@pytest.mark.parametrize("method,path", [
+    ("POST", P + "parts"), ("PATCH", P + "parts/p1"), ("PUT", P + "bom"), ("PUT", P + "bom?list=tooling"), ("PUT", P + "costs"), ("POST", P + "order"),
+    ("PATCH", P + "orders/o1"), ("POST", P + "orders/o1/placed"), ("PUT", P + "orders/o1/prices"), ("PATCH", P + "order-quantity"), ("POST", P + "shop-orders"),
+    ("GET", P + "documents"), ("GET", "/api/production"), ("GET", "/api/orders?status=draft")])
+def test_production_gate_lets_parts_bom_orders_and_prices_through(A, method, path):
+    assert A.production_refusal(method, path) is None
+
+
+@pytest.mark.parametrize("method,path", [
+    ("POST", "/api/take"), ("DELETE", "/api/take/tk_1"), ("PUT", "/api/family/config"), ("PATCH", "/api/family/die/D"), ("PATCH", "/api/simulation/config"),
+    ("POST", "/api/coupled/run"), ("PUT", "/api/admin/production/D/C/members"), ("POST", "/api/production"), ("PUT", P + "spec_config"),
+    ("PUT", P + "members/a@b.c/rights"), ("POST", P + "revisions"), ("POST", P + "threads"), ("POST", P + "order/suppliers"), ("POST", P + "orders/o1/send"),
+    ("POST", P + "orders/o1/place"), ("POST", P + "orders/o1/%73end"), ("GET", "/api/family/dies"), ("OPTIONS", P + "bom"),
+    ("POST", "/api/production/D/C/bom/../../../../take"), ("POST", "/api/production/D/C/bom/%2e%2e/spec_config"), ("PUT", "/api/production/D/C%2Fspec_config/bom"),
+    ("POST", "/api/production//C/bom/x"), ("PUT", P + "bom/"), ("POST", "http://x" + P + "bom"), ("POST", "//x" + P + "bom")])
+def test_production_gate_refuses_takes_dies_configurations_mail_and_disguised_paths(A, method, path):
+    assert A.production_refusal(method, path)
+
+
+def test_production_gate_refuses_a_take_id_even_on_an_allowed_write(A):
+    assert "take" in A.production_refusal("PUT", P + "bom", {"x-take-id": "tk_1"})
+
+
+def test_every_write_the_gate_allows_is_a_production_route_that_reads_no_machine_and_no_take(A):
+    """The reason such a write may use an account with parked takes.  A production module that starts to read the loaded machine or a take must be judged again."""
+    import re
+    src = ROOT / "src" / "motor_ai_sim" / "production"
+    text = "\n".join(f.read_text(encoding="utf-8") for f in src.glob("*.py"))
+    served = {m.split("/")[0] for m in re.findall(r'@router\.(?:post|put|patch|delete)\("/\{die\}/\{config\}/([^"]+)"', text)}
+    assert A.PRODUCTION_WRITES <= served
+    assert not re.search(r"_require_die_write|take_of_request|motor_ai_sim import takes|get_motor_config|load_config\(|config_file\(\)|_active_ctx|/family/activate", text)
+
+
+@pytest.fixture()
+def site():
+    """A stand-in for the site: records what arrives, answers 200 (404 for ``missing``, a redirect for ``moved``)."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    seen = []
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a): pass
+        def go(self):
+            body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            seen.append((self.command, self.path, body, dict(self.headers)))
+            self.send_response(404 if "missing" in self.path else 307 if "moved" in self.path else 200)
+            if "moved" in self.path:
+                self.send_header("Location", "/api/take")
+            self.send_header("Content-Length", "2"); self.end_headers(); self.wfile.write(b"{}")
+        do_GET = do_POST = do_PUT = go
+    srv = HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield "http://127.0.0.1:%d" % srv.server_address[1], seen
+    srv.shutdown(); srv.server_close()
+
+
+def test_the_gate_forwards_with_the_site_key_and_stops_the_rest_before_the_site(A, site):
+    import urllib.error, urllib.request
+    api, seen = site
+
+    def call(at, method, path, token, body=None, **head):
+        req = urllib.request.Request(at + path, method=method, data=body, headers={"Authorization": "Bearer " + token, **head})
+        try:
+            with urllib.request.urlopen(req, timeout=20) as r:
+                return r.status, r.read()
+        except urllib.error.HTTPError as e:
+            return e.code, e.read()
+
+    with A.production_gate(api, "emk_secret") as (at, token):
+        assert "emk_" not in token
+        assert call(at, "PUT", P + "bom?list=tooling", token, b'{"rows": []}', **{"Content-Type": "application/json", "X-Other": "1"}) == (200, b"{}")
+        method, path, body, head = seen.pop()
+        assert (method, path, body) == ("PUT", P + "bom?list=tooling", b'{"rows": []}')
+        assert head["Authorization"] == "Bearer emk_secret" and head["Content-Type"] == "application/json" and "X-Other" not in head
+        code, body = call(at, "POST", "/api/take", token, b"{}")
+        assert code == 403 and json.loads(body)["detail"]["code"] == "production_lease"
+        assert call(at, "PUT", P + "bom", token, b"{}", **{"X-Take-Id": "tk_1"})[0] == 403
+        assert call(at, "PUT", P + "bom", "emk_secret", b"{}")[0] == 401
+        assert seen == []                                                                # none of the refused ones reached the site
+        assert call(at, "GET", P + "parts/missing", token)[0] == 404                      # the site's own answer comes back
+        seen.clear()
+        assert call(at, "PUT", P + "bom/moved", token, b"{}")[0] == 307 and len(seen) == 1   # a redirect is not followed with the key
+    with pytest.raises(OSError):
+        urllib.request.urlopen(at + "/api/production", timeout=5)                        # closed with the lease
+
+
+def test_a_production_run_never_sees_the_site_key_and_leaves_the_holds(A, tmp_path, site):
+    import os, subprocess, sys, textwrap
+    api, seen = site
+    home = tmp_path / "home"
+    (home / ".config/motres/agent_keys").mkdir(parents=True)
+    (home / ".config/motres/agent_keys/agent1.key").write_text("emk_test\n")
+    (home / "jobs/agent_accounts").mkdir(parents=True)
+    held = {"agent1": {"session": "parked", "takes": ["tk_1"], "at": 1.0}}
+    (home / "jobs/agent_accounts/leases.json").write_text(json.dumps({"holds": held}))
+    script = str(ROOT / "scripts" / "agents" / "agent_account.py")
+    out = tmp_path / "env.json"
+    inner = tmp_path / "inner.py"
+    inner.write_text(textwrap.dedent('''
+        import json, os, subprocess, sys
+        api = [sys.executable, sys.argv[1], "api", "--method", "POST", "--json", "{}"]
+        codes = [subprocess.run(api + [p]).returncode for p in ("/api/production/D/C/order", "/api/take")]
+        json.dump({"env": dict(os.environ), "codes": codes}, open(sys.argv[2], "w"))
+    '''))
+    runner = tmp_path / "runner.py"
+    runner.write_text(textwrap.dedent('''
+        import importlib.util, sys
+        spec = importlib.util.spec_from_file_location("agent_account", sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+        m.site_takes = lambda api=None: [{"id": "tk_1", "holder": "agent1@motresres.com", "die": "D", "config": "C", "label": "parked"}]
+        m.workspace_leftovers = lambda api=None, accounts=None: {}
+        sys.argv = ["agent-account", "run", "--production", "--session", "orders", "--wait-min", "0", "--", sys.executable, sys.argv[2], sys.argv[1], sys.argv[3]]
+        sys.exit(m.main())
+    '''))
+    p = subprocess.run([sys.executable, str(runner), script, str(inner), str(out)], env=dict(os.environ, HOME=str(home), MOTRES_API=api),
+                       capture_output=True, text=True, timeout=60)
+    assert p.returncode == 0, p.stderr
+    assert "(production writes only)" in p.stderr and "refused under a --production lease" in p.stderr
+    got = json.loads(out.read_text())
+    assert got["codes"] == [0, 1] and [(m, path) for m, path, _b, _h in seen] == [("POST", "/api/production/D/C/order")]
+    assert "emk_test" not in json.dumps(got["env"]) and got["env"]["MOTRES_API"].startswith("http://127.0.0.1:")
+    st = json.loads((home / "jobs/agent_accounts/leases.json").read_text())
+    assert st["holds"] == held and "agent1" not in st

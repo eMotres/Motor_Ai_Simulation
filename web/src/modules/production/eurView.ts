@@ -26,6 +26,11 @@ export function totalsToEur(totals: Record<string, number> | null | undefined, f
   return sum;
 }
 
+/** The EUR amount shown beside an amount of the BOM's cost block; null (nothing is shown) also when the amount is in EUR alone already. */
+export function eurBeside(totals: Record<string, number>, fx: EurRates | null): number | null {
+  return Object.entries(totals).some(([c, v]) => c !== 'EUR' && v > 0) ? totalsToEur(totals, fx) : null;
+}
+
 export const eurText = (v: number | null): string => (v === null ? '—' : `${v.toFixed(2)} EUR`);
 
 /** "ECB 2026-12-21: 1 EUR = 8.2 CNY · 1.17 USD". */

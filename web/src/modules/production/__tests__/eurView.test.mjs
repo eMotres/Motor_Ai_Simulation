@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { eurText, inChina, rateText, toEur, totalsToEur } from '../eurView.ts';
+import { eurBeside, eurText, inChina, rateText, toEur, totalsToEur } from '../eurView.ts';
 
 const fx = { date: '2026-12-21', rates: { CNY: 8, USD: 1.25 } };
 
@@ -19,6 +19,16 @@ test('several currencies are one EUR amount; an unknown rate gives none, never a
   assert.equal(eurText(null), '—');
   assert.equal(eurText(75), '75.00 EUR');
   assert.match(rateText(fx), /2026-12-21: 1 EUR = 8 CNY/);
+});
+
+test('beside a BOM amount: nothing when it is in EUR alone, zero, or a currency has no rate', () => {
+  assert.equal(eurBeside({ CNY: 640 }, fx), 80);
+  assert.equal(eurBeside({ CNY: 640, EUR: 20 }, fx), 100);
+  assert.equal(eurBeside({ EUR: 20 }, fx), null);
+  assert.equal(eurBeside({ EUR: 20, CNY: 0 }, fx), null);
+  assert.equal(eurBeside({ CNY: 0 }, fx), null);
+  assert.equal(eurBeside({ CNY: 640, GBP: 1 }, fx), null);
+  assert.equal(eurBeside({ CNY: 640 }, null), null);
 });
 
 test('mainland China by the time zone of the computer', () => {

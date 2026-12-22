@@ -137,3 +137,26 @@ def test_the_bom_is_marked_where_the_newest_placed_order_price_differs(env):
     assert c.get(f"{URL}/bom/price-suggestions", headers=env["oem_nda"]).status_code in (403, 404)       # not for the factory
     tool = suggestions(env, tooling=True)                                                      # the tooling list has its own orders and BOM
     assert tool == {}
+
+
+def test_a_per_order_line_takes_the_line_total_of_the_order(env):
+    """The price of a per-order BOM row is the whole order's (``compute_cost_summary`` divides it by the motors once), so the order's line total goes in as it is."""
+    c, h = env["client"], env["engineer"]
+    row = {"part_id": "pt_cover", "qty_per_motor": 0, "order_total": 3, "per_order": True, "fixed_qty": 3}
+    store.mutate_file(DIE, CONFIG, "bom.json", lambda d: d.update(rows=[dict(row) if r["part_id"] == "pt_cover" else r for r in d["rows"]]))
+    o = mk(env, ["pt_shaft", "pt_cover"])
+    assert next(ln for ln in o["lines"] if ln["part_id"] == "pt_cover")["qty"] == 3
+    prices(env, o["id"], {"lines": {"pt_shaft": {"unit_price": 12.5, "currency": "CNY"}, "pt_cover": {"unit_price": 100.0, "currency": "CNY"}}})
+    assert c.post(f"{URL}/orders/{o['id']}/ordered", headers=h, json={}).status_code == 200
+    mark = c.get(f"{URL}/bom/price-suggestions", headers=h).json()["suggestions"]
+    assert mark["pt_cover"]["stored"] == 300.0 and mark["pt_cover"]["piece_price"] == 100.0 and mark["pt_shaft"]["stored"] == 25.0
+    out = c.post(f"{URL}/orders/{o['id']}/prices/apply-to-bom", headers=h, json={}).json()
+    assert out["skipped"] == [] and {x["part_id"]: x["new"]["unit_price"] for x in out["changes"]} == {"pt_cover": 300.0, "pt_shaft": 25.0}
+    new = next(x for x in out["changes"] if x["part_id"] == "pt_cover")["new"]
+    assert (new["piece_price"], new["qty"], new["basis"]) == (100.0, 3, "per_order")
+    assert cost_row("pt_cover")["unit_price"] == 300.0 and cost_row("pt_cover")["price_source"]["order_id"] == o["id"]
+    s = c.get(f"{URL}/costs", headers=h).json()["summary"]
+    motors = s["order_quantity"]
+    assert s["order_parts_total"] == 300.0 + 25.0 * motors and s["parts_subtotal"] == round(300.0 / motors + 25.0, 2)      # the motors come in exactly once
+    assert "pt_cover" not in c.get(f"{URL}/bom/price-suggestions", headers=h).json()["suggestions"]                      # taken over: no mark
+    assert set(c.post(f"{URL}/orders/{o['id']}/prices/apply-to-bom", headers=h, json={}).json()["unchanged"]) == {"pt_cover", "pt_shaft"}

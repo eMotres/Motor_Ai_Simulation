@@ -17,7 +17,7 @@ import dagre from '@dagrejs/dagre';
 import ViewInArIcon from '@mui/icons-material/ViewInAr';
 import { useTranslation } from 'react-i18next';
 import { useContentLang } from './BilingualText';
-import { displayText, extOf, IMAGE_EXT } from '../helpers';
+import { displayText, extOf, IMAGE_EXT, isServicePart } from '../helpers';
 import { downloadFile, fileObjectUrl, openFileInNewWindow, productionApi } from '../api';
 import { isSupersededDoc, STEP_DOCS_MAX, stepDocsOf } from '../documentTopics';
 import type { AssemblyProcessTemplate, AssemblyStep, Bilingual, DocumentRec, Part, ProcessSection, ProdCtx } from '../types';
@@ -80,7 +80,7 @@ const StepDialog: React.FC<{ open: boolean; step: AssemblyStep | null; steps: As
   useEffect(() => setD(step), [step]);
   if (!d) return null;
   const set = (patch: Partial<AssemblyStep>) => setD({ ...d, ...patch });
-  const leaf = parts.filter((p) => p.kind !== 'assembly');
+  const leaf = parts.filter((p) => p.kind !== 'assembly' && !isServicePart(p));
   // the documents this step may name: current files of the Documents tab (no step picture, no certification file, nothing superseded)
   const pickable = documents.filter((x) => !x.step_id && x.section !== 'certification' && !isSupersededDoc(x));
   const pickedDocs = (d.documents ?? []).filter((x) => pickable.some((p) => p.id === x));

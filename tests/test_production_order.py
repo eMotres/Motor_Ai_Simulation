@@ -114,7 +114,7 @@ def test_a_part_without_category_or_coating_stays_bit_identical():
 def test_categories_route_and_the_editor_sets_a_category_coating_and_magnetisation(env):
     c, h = env["client"], env["engineer"]
     r = c.get(f"{URL}/categories", headers=h).json()
-    assert [x["id"] for x in r["categories"]][-1] == "other" and len(r["categories"]) == 9 and "print3d" in [x["id"] for x in r["categories"]]
+    assert [x["id"] for x in r["categories"]][-1] == "other" and len(r["categories"]) == 10 and "print3d" in [x["id"] for x in r["categories"]]
     assert r["parts"]["pt_lam"]["proposed"] == "lamination" and r["parts"]["pt_lam"]["category"] is None
     p = c.patch(f"{URL}/parts/pt_misc", headers=h, json={"category": "fastener", "coating": {"en": "Zinc", "zh": "镀锌"}, "magnetisation": ""})
     assert p.status_code == 200 and p.json()["category"] == "fastener" and p.json()["coating"] == {"en": "Zinc", "zh": "镀锌"}

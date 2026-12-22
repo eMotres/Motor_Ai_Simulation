@@ -16,7 +16,7 @@ import json
 import re
 from typing import Any, Dict, List, Optional
 
-from motor_ai_sim.production import models, process_steps as PS
+from motor_ai_sim.production import categories, models, process_steps as PS
 
 FILE_NAME = "checklist_status.json"
 
@@ -190,7 +190,7 @@ def generate(die: str, config: str, *, include_internal: bool = True) -> dict:
             "tests", "factory", "specification / motor test sheet", source_kind="sheet")
 
     for p in parts:
-        if p.get("kind") == "assembly":
+        if p.get("kind") == "assembly" or categories.is_service_part(p):
             continue
         name = _bi(p.get("name"))
         mat = _bi(p.get("material_i18n") or p.get("material"))

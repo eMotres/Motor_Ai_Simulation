@@ -301,8 +301,8 @@ def prices_from_invoice(die: str, config: str, order_id: str, who: str, doc_id: 
 
 def apply_prices_to_bom(die: str, config: str, order_id: str, who: str, body: Any, dry_run: bool = False) -> dict:
     """The explicit *Apply prices to the BOM* of a user with the price right: writes the BOM cost of each chosen line of the order (``parts``, default all with a
-    price) through ``costs_write.apply_piece_price`` - the same code as the invoice confirm: the motor list stores piece price x quantity per motor, the tooling list
-    the piece price - and stamps each row with ``price_source`` naming this order.  ``dry_run`` lists old -> new and writes nothing.  A part the BOM does not
+    price) through ``costs_write`` - the same writer as the invoice confirm: the motor list stores piece price x quantity per motor (a per-order line: the order's line
+    total), the tooling list the piece price - and stamps each row with ``price_source`` naming this order.  ``dry_run`` lists old -> new and writes nothing.  A part the BOM does not
     list, or one with no quantity per motor on the motor list, is reported and not written."""
     from motor_ai_sim.production import costs_write
     order = _find(die, config, order_id)
@@ -321,15 +321,16 @@ def apply_prices_to_bom(die: str, config: str, order_id: str, who: str, body: An
     if not chosen:
         raise O.OrderError("no_price", "The order has no price to apply.", status=422)
     bom_rows = (store.load_file(die, config, "bom_tooling.json" if tooling else "bom.json") or {}).get("rows", [])
-    qty = {str(r.get("part_id")): max(0, int(r.get("qty_per_motor") or 0)) for r in bom_rows if isinstance(r, dict)}
+    bom = {str(r.get("part_id")): r for r in bom_rows if isinstance(r, dict)}
     cost_rows = {r.get("part_id"): r for r in (store.load_file(die, config, costs_write.cost_file(tooling)) or {}).get("rows", []) if isinstance(r, dict)}
-    items, plan, skipped, unchanged = [], [], [], []
+    ordered = {ln["part_id"]: int(ln.get("qty") or 0) for ln in order["lines"]}
+    entries, plan, skipped, unchanged = [], [], [], []
     for pid in chosen:
         p = prices[pid]
-        if pid not in qty:
+        if pid not in bom:
             skipped.append({"part_id": pid, "why": "not_in_bom"})
             continue
-        stored = costs_write.stored_price(p["unit_price"], qty[pid], tooling)
+        stored, how = costs_write.order_line_price(p["unit_price"], bom[pid], ordered.get(pid, 0), tooling)
         if stored is None:
             skipped.append({"part_id": pid, "why": "no_quantity_per_motor"})
             continue
@@ -337,16 +338,15 @@ def apply_prices_to_bom(die: str, config: str, order_id: str, who: str, body: An
         if cur.get("unit_price") == stored and cur.get("currency") == p["currency"]:
             unchanged.append(pid)
             continue
-        items.append({"part_id": pid, "piece_price": p["unit_price"], "currency": p["currency"], "qty_per_motor": qty[pid]})
+        entries.append({"part_id": pid, "unit_price": stored, "currency": p["currency"], "extra": how})
         plan.append({"part_id": pid, "old": {"unit_price": cur.get("unit_price"), "currency": cur.get("currency")},
-                     "new": {"unit_price": stored, "currency": p["currency"], "piece_price": p["unit_price"], "qty_per_motor": qty[pid],
-                             "basis": "per_piece" if tooling else "per_motor"}})
+                     "new": {"unit_price": stored, "currency": p["currency"], **how}})
     out = {"order": {"id": order_id, "number": order.get("number")}, "list": order.get("list") or "", "dry_run": bool(dry_run), "changes": plan, "skipped": skipped, "unchanged": unchanged}
-    if dry_run or not items:
+    if dry_run or not entries:
         return out
     source = {"kind": "order", "order_id": order_id, "number": order.get("number"), "status": order.get("status"), "placed_on": order.get("placed_on"),
               "at": models._now(), "by": who}
-    out["changes"] = costs_write.apply_piece_price(die, config, tooling, items, source)
+    out["changes"] = costs_write.apply_cost_rows(die, config, tooling, [{**e, "source": source} for e in entries])
     return out
 
 
@@ -359,20 +359,21 @@ def price_suggestions(die: str, config: str, tooling: bool) -> dict:
     holds the price right (the route)."""
     from motor_ai_sim.production import costs_write
     bom_rows = (store.load_file(die, config, "bom_tooling.json" if tooling else "bom.json") or {}).get("rows", [])
-    qty = {str(r.get("part_id")): max(0, int(r.get("qty_per_motor") or 0)) for r in bom_rows if isinstance(r, dict)}
+    bom = {str(r.get("part_id")): r for r in bom_rows if isinstance(r, dict)}
     cost = {r.get("part_id"): r for r in (store.load_file(die, config, costs_write.cost_file(tooling)) or {}).get("rows", []) if isinstance(r, dict)}
     by_part: dict[str, list] = {}
     for o in O.list_orders(die, config):
         if bool(o.get("list")) != tooling or o.get("status") not in ("ordered", "paid"):
             continue
         for pid, p in prices_of(die, config, o["id"]).items():
-            if pid in qty and isinstance(p, dict) and p.get("unit_price"):
+            if pid in bom and isinstance(p, dict) and p.get("unit_price"):
                 by_part.setdefault(pid, []).append((str(o.get("placed_on") or ""), str(o.get("number") or ""), o, p))
     out: dict = {}
     for pid, found in by_part.items():
         found.sort(key=lambda x: (x[0], x[1]), reverse=True)
         _day, _num, o, p = found[0]
-        stored = costs_write.stored_price(p["unit_price"], qty[pid], tooling)
+        ordered = next((int(ln.get("qty") or 0) for ln in o.get("lines") or [] if ln.get("part_id") == pid), 0)
+        stored, _how = costs_write.order_line_price(p["unit_price"], bom[pid], ordered, tooling)
         if stored is None:
             continue
         cur = cost.get(pid)

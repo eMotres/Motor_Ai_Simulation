@@ -307,9 +307,9 @@ def build_lines(die: str, config: str, list_name: str, bom_file: str, items: Any
     if len(items) > MAX_LINES:
         raise OrderError("too_many_items", "At most %d parts in one order." % MAX_LINES)
     rows = [r for r in (store.load_file(die, config, bom_file) or {}).get("rows", []) if isinstance(r, dict)]
-    position = {str(r.get("part_id")): i + 1 for i, r in enumerate(rows)}
     by_row = {str(r.get("part_id")): r for r in rows}
     parts = {str(p.get("id")): p for p in (store.load_file(die, config, "parts.json") or {}).get("parts", []) if isinstance(p, dict)}
+    position = {str(r.get("part_id")): i + 1 for i, r in enumerate(rows if list_name else categories.components_first(rows, parts.values()))}
     docs = [d for d in (store.load_file(die, config, "documents.json") or {}).get("documents", []) if isinstance(d, dict)]
     seen: set = set()
     lines = []
@@ -444,7 +444,7 @@ def summary(o: dict) -> dict:
         cats[ln.get("category")] = cats.get(ln.get("category"), 0) + 1
     return {**{k: o.get(k) for k in ("id", "number", "created_at", "created_by", "list", "status", "supplier", "po", "motors", "placed_at", "placed_by",
                                      "placed_on", "cancelled_at", "cancel_reason", "paid_on")},
-            "lines": len(lines), "pieces": sum(int(ln.get("qty") or 0) for ln in lines), "categories": cats, "files": files, "has_package": files > 0}
+            "lines": len(lines), "pieces": sum(int(ln.get("qty") or 0) for ln in lines if not categories.is_service(ln.get("category"))), "categories": cats, "files": files, "has_package": files > 0}
 
 
 #: The procurement-row fields the "ordered" step writes (and a revert restores).

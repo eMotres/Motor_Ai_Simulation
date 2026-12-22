@@ -54,7 +54,7 @@ def directory_export() -> Dict[str, Any]:
 # ── production motor prices ──────────────────────────────────────────────────
 
 def _price_of(die: str, config: str, production: Dict[str, Any]) -> Dict[str, Any]:
-    from motor_ai_sim.production import models, store
+    from motor_ai_sim.production import categories, models, store
     costs = store.load_file(die, config, "costs.json") or {}
     bom_rows = (store.load_file(die, config, "bom.json") or {}).get("rows", [])
     cost_map = {r["part_id"]: r for r in costs.get("rows", []) if isinstance(r, dict) and r.get("part_id")}
@@ -72,7 +72,8 @@ def _price_of(die: str, config: str, production: Dict[str, Any]) -> Dict[str, An
             rows.append({"part_id": pid, "unit_price": None, "currency": "CNY"})
     qty = max(0, int(production.get("order_quantity") or 0))
     s = models.compute_cost_summary(bom_rows, rows, costs.get("extras", []), costs.get("margin_pct", 0.0), qty,
-                                   assembly=costs.get("assembly_cost"))
+                                   assembly=costs.get("assembly_cost"),
+                                   service_ids=categories.service_part_ids((store.load_file(die, config, "parts.json") or {}).get("parts")))
     currencies = Counter(str(r.get("currency") or "CNY") for r in rows if r.get("unit_price") is not None)
     title = production.get("title") if isinstance(production.get("title"), dict) else {}
     return {"id": f"{die}/{config}", "die": die, "config": config,
@@ -82,7 +83,7 @@ def _price_of(die: str, config: str, production: Dict[str, Any]) -> Dict[str, An
             "mixed_currencies": len(currencies) > 1,
             "order_quantity": qty,
             "unit_cost_per_motor": s["cost_per_motor"], "factory_price_per_motor": s["price_per_motor"],
-            "margin_pct": s["margin_pct"], "parts_subtotal": s["parts_subtotal"],
+            "margin_pct": s["margin_pct"], "parts_subtotal": s["parts_subtotal"], "tooling_subtotal": s["tooling_subtotal"],
             "extra_subtotal": s["extra_subtotal"], "missing_prices_count": s["missing_prices_count"],
             "updated_at": production.get("updated_at")}
 

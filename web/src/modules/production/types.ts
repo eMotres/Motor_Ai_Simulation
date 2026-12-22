@@ -335,11 +335,14 @@ export interface ExtraCost {
 export interface CurrencyTotals {
   currency: string;
   parts_subtotal: number;
+  /** tooling and set-up lines of the motor list: no components, paid per order (absent in a reply of an older server) */
+  tooling_subtotal?: number;
   extra_subtotal: number;
   assembly_subtotal?: number;
   cost_per_motor: number;
   price_per_motor: number;
   order_parts_total: number;
+  order_tooling_total?: number;
   order_extra_total: number;
   order_assembly_total?: number;
   order_cost_total: number;
@@ -642,7 +645,7 @@ export interface OrderLine { part_id: string; position: number; name: { en: stri
 export interface PriceChange { at: string; by: string; old: { unit_price: number | null; currency: string | null } | null; new: { unit_price: number; currency: string }; source: string; reason: string }
 /** The answer of *Apply prices to the BOM* (a dry run lists the same, nothing written). */
 export interface ApplyToBom { order: { id: string; number: string }; list: string; dry_run: boolean; skipped: Array<{ part_id: string; why: string }>; unchanged: string[];
-  changes: Array<{ part_id: string; old: { unit_price: number | null; currency: string | null }; new: { unit_price: number; currency: string; piece_price?: number; qty_per_motor?: number; basis?: string } }> }
+  changes: Array<{ part_id: string; old: { unit_price: number | null; currency: string | null }; new: { unit_price: number; currency: string; piece_price?: number; qty_per_motor?: number; qty?: number; basis?: string } }> }
 export interface OrderAttachment { doc_id: string; kind: 'invoice' | 'payment_proof' | 'other'; name: string; at: string; by: string }
 export interface NestingGroup { key: string; material: string; thickness_mm: number; width_mm: number; length_mm: number; gap_mm: number; utilisation: number; parts: number;
   files: { dxf: { name: string }; png: { name: string } } }

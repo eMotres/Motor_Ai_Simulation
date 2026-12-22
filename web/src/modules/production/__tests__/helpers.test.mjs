@@ -954,3 +954,31 @@ t('the 3-D printed parts group sits before "everything else" (owner 2026-12-17)'
     const g = H.groupBomRows([{ part_id: 'a' }, { part_id: 'b' }, { part_id: 'c' }], (id) => cat[id]);
     assert.deepEqual(g.map((x) => x.id), ['cnc', 'print3d', 'other']);
 });
+
+t('tooling and set-up lines: their own subtotal, no part of the assembly tree, last in the BOM', () => {
+  const bom = [{ part_id: 't', qty_per_motor: 0, order_total: 1, per_order: true, fixed_qty: 1 }, { part_id: 'a', qty_per_motor: 1, order_total: 10 }];
+  const costs = [{ part_id: 't', unit_price: 500, currency: 'CNY' }, { part_id: 'a', unit_price: 10, currency: 'CNY' }];
+  const extras = [{ id: 'x', name: bi('Labour', '', 'en', 'confirmed'), amount: 5, currency: 'CNY' }];
+  const c = H.calcCostSummary(bom, costs, extras, 0, 10, null, new Set(['t'])).by_currency[0];
+  assert.deepEqual([c.parts_subtotal, c.tooling_subtotal, c.extra_subtotal, c.cost_per_motor], [10, 50, 5, 65]);
+  assert.deepEqual([c.order_parts_total, c.order_tooling_total, c.order_cost_total], [100, 500, 650]);
+  const old = H.calcCostSummary(bom, costs, extras, 0, 10).by_currency[0];          // without the category: a per-order component, as before
+  assert.deepEqual([old.parts_subtotal, old.tooling_subtotal, old.cost_per_motor], [60, 0, 65]);
+  const part = (id, category) => ({ id, name: bi(id, id, 'en', 'confirmed'), kind: 'made', ...(category ? { category } : {}) });
+  assert.equal(JSON.stringify(H.buildAssemblyTree([part('t', 'tooling_setup'), part('a')])).includes('"id":"t"'), false);
+  const cat = { t: 'tooling_setup', a: null };
+  assert.deepEqual(H.groupBomRows(bom, (id) => cat[id]).map((g) => g.id), ['other', 'tooling_setup']);
+  assert.equal(H.isServicePart(part('t', 'tooling_setup')), true);
+  assert.equal(H.isServicePart(part('a')), false);
+});
+
+t('the kind of a part is a word, also for the stored word "bought"', () => {
+  assert.equal(H.kindLabelKey('bought'), 'parts.kindValue.purchased');
+  assert.equal(H.kindLabelKey('made'), 'parts.kindValue.made');
+});
+
+t('the BOM numbers: components count on without the tooling lines, which have numbers of their own', () => {
+  const rows = ['a', 't', 'b', 'u'].map((part_id) => ({ part_id }));
+  assert.deepEqual(H.bomRowNumbers(rows, new Set(['t', 'u'])), ['1', 'S1', '2', 'S2']);
+  assert.deepEqual(H.bomRowNumbers(rows, new Set()), ['1', '2', '3', '4']);
+});

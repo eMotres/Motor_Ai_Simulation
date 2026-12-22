@@ -521,9 +521,11 @@ SPEC_SHEET = "Motor 电机"
 
 def build_workbook(parts: list, bom_rows: list, cost_rows: list, list_name: str, assembly: Optional[dict] = None, order_qty: int = 0,
                    spec_block: Optional[dict] = None) -> bytes:
-    """The list as a file that imports back unchanged; with no rows yet it is the empty template."""
+    """The list as a file that imports back unchanged; with no rows yet it is the empty template.  On the motor list the components come first, the
+    services and work (tooling, set-up) after them, as on screen."""
     from openpyxl import Workbook
     from openpyxl.styles import Font
+    from motor_ai_sim.production import categories
 
     wb = Workbook()
     ws = wb.active
@@ -535,7 +537,7 @@ def build_workbook(parts: list, bom_rows: list, cost_rows: list, list_name: str,
         cell.font = Font(bold=True)
     by_id = {str(p.get("id")): p for p in parts if isinstance(p, dict)}
     costs = {str(c.get("part_id")): c for c in cost_rows if isinstance(c, dict)}
-    for row in bom_rows:
+    for row in bom_rows if list_name else categories.components_first(bom_rows, parts):
         pid = str(row.get("part_id"))
         part = by_id.get(pid)
         if part is None:
@@ -545,7 +547,7 @@ def build_workbook(parts: list, bom_rows: list, cost_rows: list, list_name: str,
         spec = part.get("spec_i18n") or {}
         cost = costs.get(pid) or {}
         ws.append([
-            pid, name.get("en") or None, name.get("zh") or None, part.get("kind"), models.fixed_qty(row) if models.is_per_order(row) else int(row.get("qty_per_motor") or 1),
+            pid, name.get("en") or None, name.get("zh") or None, models.part_kind(part.get("kind")) or part.get("kind"), models.fixed_qty(row) if models.is_per_order(row) else int(row.get("qty_per_motor") or 1),
             material.get("en") or material.get("zh") or part.get("material") or None,
             spec.get("en") or spec.get("zh") or part.get("spec") or None,
             cost.get("unit_price"), cost.get("currency") if cost.get("unit_price") is not None else None, cost.get("note") or None,
@@ -581,7 +583,7 @@ def _append_factory_rows(ws, rows: list, by_id: dict, part_files: dict, labels: 
         files = part_files.get(pid) or []
         ws.append([
             pid, name.get("en") or None, name.get("zh") or None,
-            ("%s %s" % (cat["en"], cat["zh"])) if cat else None, part.get("kind"),
+            ("%s %s" % (cat["en"], cat["zh"])) if cat else None, models.part_kind(part.get("kind")) or part.get("kind"),
             material.get("en") or None, material.get("zh") or part.get("material") or None,
             spec.get("en") or None, spec.get("zh") or part.get("spec") or None,
             PER_ORDER_TEXT if models.is_per_order(row) else int(row.get("qty_per_motor") or 1), int(row.get("order_total") or 0),
@@ -615,7 +617,8 @@ def build_factory_workbook(parts: list, bom_rows: list, part_files: dict, list_n
         if part is not None:
             groups.setdefault(categories.normalize(part.get("category")) or categories.DEFAULT_CATEGORY, []).append(row)
     grouped = any(cid != categories.DEFAULT_CATEGORY for cid in groups)
-    for cid in [c["id"] for c in categories.CATEGORIES if c["id"] in groups]:
+    # the components first, the services and work (tooling, set-up) after them
+    for cid in sorted((c["id"] for c in categories.CATEGORIES if c["id"] in groups), key=categories.is_service):
         if grouped:
             ws.append(["%s %s (%d)" % (labels[cid]["en"], labels[cid]["zh"], len(groups[cid]))])
             for cell in ws[ws.max_row]:

@@ -8,6 +8,7 @@ import { Box, Button, Chip, MenuItem, TextField, Tooltip, Typography } from '@mu
 import { useTranslation } from 'react-i18next';
 import HelpTip from '../../../components/common/HelpTip';
 import { productionApi } from '../api';
+import { isServiceCategory } from '../helpers';
 import type { CategoriesData, Part, PartCategory, ProdCtx } from '../types';
 
 export { OTHER, categoryOf, nonEmptyCategories, partsInCategory, toggleCategory } from '../categoryPick';
@@ -21,7 +22,8 @@ export const CategoryBar: React.FC<{ ctx: ProdCtx; data: CategoriesData; partIds
   onChanged: () => void; lang: 'en' | 'zh' }> =
   ({ ctx, data, partIds, names, picked, onToggleCategory, onChanged, lang }) => {
     const { t } = useTranslation('production');
-    const chips = nonEmptyCategories(data, data.categories, partIds);
+    const filled = nonEmptyCategories(data, data.categories, partIds);
+    const chips = [...filled.filter((x) => !isServiceCategory(x.category.id)), ...filled.filter((x) => isServiceCategory(x.category.id))];   // the table's order: components first
     const allPicked = (id: string) => { const ids = partsInCategory(data, partIds, id); return ids.length > 0 && ids.every((p) => picked.has(p)); };
     const proposals = partIds.filter((pid) => { const i = data.parts[pid]; return i && !i.assembly && !i.category && i.proposed !== OTHER; });
     const accept = async () => {

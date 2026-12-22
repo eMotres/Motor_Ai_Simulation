@@ -1,7 +1,8 @@
 """The ONE writer of a BOM cost row from a price that comes from a document or an order (owner 2026-11-30).
 
 ``costs.json`` (motor list) / ``costs_tooling.json`` (tooling list) hold the BOM's CURRENT price of a part: on the motor list ``unit_price`` is the price of the
-line PER MOTOR (piece price x quantity per motor, as ``compute_cost_summary`` adds it once per row), on the tooling list the price of one piece.  Two things
+line PER MOTOR (piece price x quantity per motor, as ``compute_cost_summary`` adds it once per row; a per-order row: the price of the whole order's quantity),
+on the tooling list the price of one piece.  Two things
 write it from outside the cost sheet: the invoice proposal's confirm and an order's *Apply prices to the BOM*; both go through here, so a price is stored and
 converted one way and every such row says where it came from (``price_source``).
 
@@ -26,6 +27,18 @@ def stored_price(piece: Optional[float], per_motor: int, tooling: bool) -> Optio
     if tooling:
         return piece
     return round(piece * per_motor, 6) if per_motor > 0 else None
+
+
+def order_line_price(piece: Optional[float], bom_row: dict, line_qty: int, tooling: bool) -> tuple[Optional[float], dict]:
+    """``(the value the cost file keeps, how it was made)`` for the piece price of an ORDER line.  A per-order row of the motor list holds the price of the whole
+    order's quantity (``compute_cost_summary`` divides it by the motors, once), so it takes the order's LINE TOTAL: piece price x the ordered quantity
+    (owner 2026-12-22).  Every other row goes through :func:`stored_price`."""
+    from motor_ai_sim.production import models
+    if not tooling and models.is_per_order(bom_row):
+        qty = max(0, int(line_qty or 0))
+        return (round(piece * qty, 6) if piece is not None and qty else None), {"piece_price": piece, "qty": qty, "basis": "per_order"}
+    per_motor = max(0, int(bom_row.get("qty_per_motor") or 0))
+    return stored_price(piece, per_motor, tooling), {"piece_price": piece, "qty_per_motor": per_motor, "basis": "per_piece" if tooling else "per_motor"}
 
 
 def piece_of(row: dict, per_motor: int, tooling: bool) -> Optional[float]:
@@ -126,6 +139,38 @@ def rescale_for_qty(die: str, config: str, old_rows: list, new_rows: list) -> li
                             "old": {"unit_price": old}, "new": {"unit_price": new}})
     store.mutate_file(die, config, cost_file(False), put)
     return list(changes)
+
+
+def to_per_order(die: str, config: str, part_id: str, order_qty: int) -> Optional[dict]:
+    """A MOTOR-list line becomes a line of the whole ORDER (its part was given a service category, owner 2026-12-22): one per order, and the stored
+    per-motor price times the order quantity, so the cost of the order stays what it was.  Returns ``{order_quantity, currency, old: {unit_price},
+    new: {unit_price}}`` (prices None when the line has none), or None when there is nothing to change (no such line, or a per-order line already)."""
+    from motor_ai_sim.production import models
+    turned: list = []
+
+    def put_row(d):
+        turned.clear()
+        for r in d.get("rows") or []:
+            if isinstance(r, dict) and str(r.get("part_id")) == part_id and not models.is_per_order(r):
+                r.update({"qty_per_motor": 0, "order_total": 1, "per_order": True, "fixed_qty": 1})
+                turned.append(part_id)
+    store.mutate_file(die, config, "bom.json", put_row)
+    if not turned:
+        return None
+    qty = max(1, int(order_qty or 0))
+    out: dict = {"order_quantity": qty, "currency": None, "old": {"unit_price": None}, "new": {"unit_price": None}}
+
+    def put_price(d):
+        for row in d.get("rows") or []:
+            if not isinstance(row, dict) or str(row.get("part_id")) != part_id or not isinstance(row.get("unit_price"), (int, float)):
+                continue
+            src, old = source_of_row(row), row["unit_price"]
+            row["unit_price"] = round(float(old) * qty, 6)
+            if src:
+                row["price_source"] = {**src, "unit_price": row["unit_price"]}
+            out.update({"currency": row.get("currency"), "old": {"unit_price": old}, "new": {"unit_price": row["unit_price"]}})
+    store.mutate_file(die, config, cost_file(False), put_price)
+    return out
 
 
 def source_of_row(row: dict) -> Optional[dict]:

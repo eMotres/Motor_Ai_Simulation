@@ -23,6 +23,9 @@ CATEGORIES: tuple[dict, ...] = (
     # 3-D printed parts (owner 2026-12-17: «это должно быть категория 3d printed»): no DXF, not laser cut; a supplier sees them only when
     # its company holds the category, like every other one
     {"id": "print3d", "en": "3D printed parts", "zh": "3D 打印件", "colour": "#0891b2", "dxf": False, "laser": False},
+    # costs of the ORDER that are not components (owner 2026-12-22): coil tooling, machine set-up.  A service line is a BOM line like the others, but
+    # it is no part of the motor: never in part counts, the assembly, the 3-D view, the checklist or a nesting (``is_service``)
+    {"id": "tooling_setup", "en": "Tooling and setup", "zh": "模具与调试", "colour": "#be185d", "dxf": False, "laser": False, "service": True},
     {"id": "other", "en": "Everything else", "zh": "其他", "colour": "#9ca3af", "dxf": False},
 )
 DEFAULT_CATEGORY = "other"
@@ -53,6 +56,27 @@ def is_laser(category: Optional[str]) -> bool:
     """A flat part that is laser cut from sheet (copper plate, FR4 insulation): its DXFs are nested on a sheet when the order has any.  Laminations are not
     laser cut: their DXF goes into the package as it is."""
     return any(c["id"] == category and c.get("laser") for c in CATEGORIES)
+
+
+def is_service(category: Optional[str]) -> bool:
+    """A category of services and work (tooling, set-up), not of components."""
+    return any(c["id"] == category and c.get("service") for c in CATEGORIES)
+
+
+def is_service_part(part) -> bool:
+    """A line whose STORED category is a service.  A proposal never makes one."""
+    return isinstance(part, dict) and is_service(normalize(part.get("category")))
+
+
+def service_part_ids(parts) -> set:
+    return {str(p.get("id")) for p in parts or [] if is_service_part(p)}
+
+
+def components_first(rows, parts) -> list:
+    """The rows of the MOTOR list as they are read and numbered: every component, then the services and work (owner 2026-12-22); the list order is
+    kept inside both, so a list without such lines is unchanged."""
+    service = service_part_ids(parts)
+    return sorted((r for r in rows or [] if isinstance(r, dict)), key=lambda r: str(r.get("part_id")) in service)
 
 
 # What a proposal reads (owner / coordinator 2026-11-30, after the first run on real data): the NAME and the MATERIAL of the part, never its

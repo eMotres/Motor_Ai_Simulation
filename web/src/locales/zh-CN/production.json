@@ -168,7 +168,7 @@
   },
   "tree": {"count": "{count} 个生产"},
   "orderQtyEdit": {"edit": "修改订单数量", "save": "保存", "cancel": "取消", "bad": "须为 0 或以上的整数", "tip": "本订单的电机数量。BOM 中按每台电机计的行随之变化；标记为按订单的行保持其固定数量，工装清单不变。"},
-  "ordersAll": {"shop": "商城", "received": "已到货", "title": "订单", "tip": "您可查看的所有生产的全部订单。仅在您可查看订单价格时显示金额；合计按币种分列，不跨币种相加。点击一行可在其生产中打开该订单。", "search": "订单号", "year": "年份", "any": "全部", "newestFirst": "最新在前", "oldestFirst": "最早在前", "none": "无", "paid": "已付款", "empty": "暂无订单。", "col": {"number": "订单", "production": "生产", "project": "项目", "supplier": "供应商", "status": "状态", "created": "创建", "placed": "下单", "lines": "行数", "pieces": "件数", "total": "合计"}},
+  "ordersAll": {"shop": "商城", "received": "已到货", "title": "订单", "tip": "您可查看的所有生产的全部订单。仅在您可查看订单价格时显示金额；合计按币种分列，不跨币种相加。点击一行可在其生产中打开该订单。", "search": "订单号", "year": "年份", "any": "全部", "newestFirst": "最新在前", "oldestFirst": "最早在前", "none": "无", "paid": "已付款", "empty": "暂无订单。", "col": {"number": "订单", "production": "生产", "project": "项目", "supplier": "供应商", "status": "状态", "created": "创建", "placed": "下单", "lines": "行数", "pieces": "件数", "total": "合计", "totalEur": "合计（欧元）"}},
   "shopOrders": {"lineTotal": "行合计", "lineTotalTip": "商城给出的整行价格，在与数量 × 单价不同时（阶梯折扣）填写。留空：数量 × 单价，四舍五入。", "allocation": "分配到", "allocAll": "全部本生产", "here": "本生产", "stock": "库存", "allocFor": "{line} 的 {qty} 件分配到", "addAlloc": "添加生产", "toStock": "入库", "done": "完成", "landed": "到岸成本", "landedTip": "每个生产和库存从本订单承担的金额：分配给它的货物加上按金额分摊的费用。各份额之和精确到分等于订单合计。", "noPrice": "{count} 行导入时没有价格（为 0）：保存前请检查。", "title": "商城订单", "tip": "在外部商城（DigiKey、MISUMI、AliExpress …）的采购，记录下来使我们的订单与 ERP 一致。商城只是名称，不是供应商账户：不会发送任何内容，供应商也看不到这些订单。合计即采购金额：各行加上费用。", "new": "新建商城订单", "shop": "商城", "shopNumber": "商城订单号", "orderedOn": "下单日期", "receivedOn": "到货日期", "currency": "币种", "state": "状态", "code": "商城编码", "mpn": "制造商型号", "description": "描述", "part": "BOM 零件", "noPart": "不在 BOM 中", "qty": "数量", "unitPrice": "单价", "removeLine": "删除该行", "addLine": "添加一行", "paste": "粘贴行（编码、描述、数量、单价）或 DigiKey CSV", "import": "导入", "skipped": "未导入：{list}", "fee": "费用", "addFee": "添加费用", "total": "合计", "notes": "备注", "close": "关闭", "save": "保存", "status": {"ordered": "已下单", "shipped": "已发货", "partly_received": "部分到货", "received": "已到货", "cancelled": "已取消"}, "err": {"allocation": "分配数量加入库数量必须等于采购数量。", "shop": "请填写商城名称。", "currency": "请选择币种。", "lines": "请至少添加一行。", "lineName": "每行需要编码或描述。", "qty": "数量须为 1 或以上的整数。", "money": "价格和费用须为 0 或以上的数字。"}},
   "stock": {"partly": "部分到货：按全部计入", "title": "库存", "tip": "在商城为库存采购并已到货的物品（已到货或部分到货的商城订单），按到岸单位成本（货物加上分摊的费用）以订单币种计，并包括修正。修正须填写原因，并记录操作人。", "search": "编码、型号、描述、位置或订单", "onlyInStock": "仅显示有库存", "item": "物品", "qty": "库存", "unitCost": "单位成本", "sources": "来源订单", "location": "位置", "correct": "修正", "corrected": "{count} 次修正", "delta": "变化（+/-）", "reason": "原因", "empty": "暂无库存。"},
   "confirm": {"title": "待确认（{count}）", "tip": "每个已发布的文件和修改都需要您答复。请先打开文件：只有真正打开后才算已查看。然后表示同意，或不同意并说明原因。您的答复连同时间一起保存；代理不能代您答复。", "open": "打开", "seen": "已查看", "agree": "同意", "disagree": "不同意", "reason": "不同意的原因？", "send": "发送", "showDone": "显示已同意", "hideDone": "隐藏已同意", "baseline": "当前文件", "was": "曾不同意：{reason}", "productionLabel": "确认情况", "line": "已查看 {seen}/{n} · 已同意 {agreed}/{n} · 不同意 {disagreed} · 未答复 {none}", "state": {"pending": "未答复", "seen": "已查看", "agreed": "已同意", "disagreed": "不同意"}, "summary": {"agreed": "全部同意", "seen": "全部已查看", "partly": "部分答复", "disagreed": "不同意", "no_answer": "未答复", "none": "-"}},
@@ -1191,6 +1191,7 @@
     "receive": "收货",
     "receiveQty": "收货数量",
     "unitPrice": "单价",
+    "unitPriceEur": "单价（欧元）",
     "savePrices": "保存价格",
     "fromInvoice": "从发票填入",
     "totals": "合计金额",
@@ -1219,6 +1220,7 @@
       "positions": "明细数",
       "pieces": "件数",
       "total": "总价",
+      "totalEur": "合计（欧元）",
       "categories": "类别",
       "status": "状态",
       "by": "创建人"
@@ -1286,6 +1288,7 @@
       "supplier_file": "供应商文件（我方录入）"
     },
     "priceReason": "价格变更原因",
+    "priceReasonHint": "请填写原因（至少 3 个字符），然后点击“保存价格”。",
     "applyBom": "将价格应用到 BOM",
     "applyNothing": "BOM 已是这些价格。",
     "applyOld": "BOM 现价",

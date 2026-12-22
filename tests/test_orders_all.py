@@ -51,3 +51,13 @@ def test_customers_and_strangers_get_nothing(env):
         if who in env:
             assert env["client"].get(ALL, headers=env[who]).status_code == 403, who
     assert env["client"].get(ALL).status_code == 401
+
+
+def test_the_eur_rates_need_a_sign_in_and_carry_no_order_data(env, monkeypatch):
+    from motor_ai_sim.development import cost_estimate_fx as FX
+    doc = {"date": "2026-12-21", "rates": {"CNY": 8.0, "USD": 1.2}}
+    monkeypatch.setattr(FX, "live_rates", lambda now=None: (doc, {"state": "ok"}))
+    assert env["client"].get(f"{ALL}/eur-rates").status_code == 401
+    assert env["client"].get(f"{ALL}/eur-rates", headers=env["admin"]).json() == {"base": "EUR", "state": "ok", **doc}
+    monkeypatch.setattr(FX, "live_rates", lambda now=None: (None, {"state": "none"}))
+    assert env["client"].get(f"{ALL}/eur-rates", headers=env["admin"]).json() == {"base": "EUR", "date": None, "rates": None, "state": "none"}

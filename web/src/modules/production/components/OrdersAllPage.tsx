@@ -9,6 +9,8 @@ import HelpTip from '../../../components/common/HelpTip';
 import { appLinkPath } from '../../../lib/appLink';
 import { NARROW } from '../../../lib/narrowLayout';
 import { productionApi } from '../api';
+import { eurText, rateText, totalsToEur } from '../eurView';
+import { useEurRates } from '../useEurRates';
 import SubTabs from '../../../components/common/SubTabs';
 import StockPanel from './StockPanel';
 import { choices, EMPTY_FILTER, filterOrders, productionOf, showsMoney, totalsByCurrency, type AllOrderRow, type OrdersFilter } from '../ordersAll';
@@ -31,6 +33,8 @@ const OrdersAllPage: React.FC = () => {
   const shown = useMemo(() => filterOrders(all, f), [all, f]);
   const opts = useMemo(() => choices(all), [all]);
   const withMoney = showsMoney(all);
+  const eur = useEurRates(withMoney);
+  const eurSum = totalsToEur(Object.fromEntries(totalsByCurrency(shown).map((x) => [x.currency, x.amount])), eur);
   const open = (r: AllOrderRow) => {
     const path = appLinkPath({ kind: 'production', die: r.die, config: r.config, tab: 'orders', item: r.id });
     if (path) window.location.assign(path);
@@ -63,6 +67,7 @@ const OrdersAllPage: React.FC = () => {
           {f.newestFirst ? t('ordersAll.newestFirst') : t('ordersAll.oldestFirst')}
         </Button>
         {withMoney && totalsByCurrency(shown).map((x) => <Chip key={x.currency} size="small" label={money(x.amount, x.currency)} data-testid="orders-total" />)}
+        {eur && eurSum !== null && <Chip size="small" variant="outlined" label={`≈ ${money(eurSum, 'EUR')}`} title={rateText(eur)} data-testid="orders-total-eur" />}
       </Box>
       {loading && <Box sx={{ display: 'flex', gap: 1, color: 'var(--text-3)' }}><CircularProgress size={16} /><Typography sx={{ fontSize: 13 }}>{t('loading')}</Typography></Box>}
       {err && <Typography sx={{ fontSize: 12, color: '#f87171' }}>{err}</Typography>}
@@ -78,6 +83,7 @@ const OrdersAllPage: React.FC = () => {
                 <TableCell>{t('ordersAll.col.placed')}</TableCell><TableCell align="right">{t('ordersAll.col.lines')}</TableCell>
                 <TableCell align="right">{t('ordersAll.col.pieces')}</TableCell>
                 {withMoney && <TableCell align="right">{t('ordersAll.col.total')}</TableCell>}
+                {eur && <TableCell align="right" title={rateText(eur)}>{t('ordersAll.col.totalEur')}</TableCell>}
               </TableRow>
             </TableHead>
             <TableBody>
@@ -93,9 +99,10 @@ const OrdersAllPage: React.FC = () => {
                   <TableCell sx={{ whiteSpace: 'nowrap' }}>{r.placed_on ?? ''}{r.paid ? ` · ${t('ordersAll.paid')}` : ''}{r.received ? ` · ${t('ordersAll.received')}` : ''}</TableCell>
                   <TableCell align="right">{r.lines}</TableCell><TableCell align="right">{r.pieces}</TableCell>
                   {withMoney && <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>{Object.entries(r.totals ?? {}).map(([c, v]) => money(v, c)).join(' · ')}</TableCell>}
+                  {eur && <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>{eurText(totalsToEur(r.totals, eur))}</TableCell>}
                 </TableRow>
               ))}
-              {shown.length === 0 && <TableRow><TableCell colSpan={withMoney ? 10 : 9} sx={{ textAlign: 'center', color: 'var(--text-4)', py: 3 }}>{t('ordersAll.empty')}</TableCell></TableRow>}
+              {shown.length === 0 && <TableRow><TableCell colSpan={9 + (withMoney ? 1 : 0) + (eur ? 1 : 0)} sx={{ textAlign: 'center', color: 'var(--text-4)', py: 3 }}>{t('ordersAll.empty')}</TableCell></TableRow>}
             </TableBody>
           </Table>
         </Paper>

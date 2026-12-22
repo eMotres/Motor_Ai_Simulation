@@ -26,6 +26,8 @@ import OrderAddPicker, { type AddData } from './OrderAddPicker';
 import { initEdit, isDirty, missingParts, payload, removePart, saveProblem, summarise, totalOf, undoRemove, type EditState } from '../orderEdit';
 import { productionApi } from '../api';
 import { incomplete, totalText } from '../orderTotals';
+import { eurText, rateText, toEur, totalsToEur } from '../eurView';
+import { useEurRates } from '../useEurRates';
 import type { ApplyToBom, NestingSettings, OrderDetail, OrderLine, OrderStatus, OrderSummary, ProdCtx, SupplierRec, Part, DocumentRec, Thread, ProcurementData, CostsData, CategoriesData, BomRow, CostRow } from '../types';
 
 const STATUS_COLOR: Record<OrderStatus, 'default' | 'info' | 'success' | 'error'> = { draft: 'default', ordered: 'info', paid: 'success', cancelled: 'error' };
@@ -35,6 +37,7 @@ const OrdersPanel: React.FC<{ ctx: ProdCtx; openId: string | null; onOpen: (id: 
   const { t } = useTranslation('production');
   const [list, setList] = useState<OrderSummary[] | null>(null);
   const withTotals = (list ?? []).some((o) => o.totals !== undefined);    // the Total column only for who sees order prices (the server sends totals to nobody else)
+  const eur = useEurRates(withTotals);
   const [detail, setDetail] = useState<OrderDetail | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -69,7 +72,7 @@ const OrdersPanel: React.FC<{ ctx: ProdCtx; openId: string | null; onOpen: (id: 
           <Paper variant="outlined" sx={{ bgcolor: 'var(--panel-2)', overflow: 'auto' }}>
             <Table size="small" sx={{ '& td, & th': { fontSize: 12.5, borderColor: 'var(--line-soft)' } }}>
               <TableHead><TableRow>
-                {['number', 'supplier', 'date', 'positions', 'pieces', ...(withTotals ? ['total'] : []), 'categories', 'status', 'by'].map((k) => <TableCell key={k}>{t(`orders.col.${k}`)}</TableCell>)}
+                {['number', 'supplier', 'date', 'positions', 'pieces', ...(withTotals ? ['total'] : []), ...(eur ? ['totalEur'] : []), 'categories', 'status', 'by'].map((k) => <TableCell key={k} title={k === 'totalEur' && eur ? rateText(eur) : undefined}>{t(`orders.col.${k}`)}</TableCell>)}
               </TableRow></TableHead>
               <TableBody>
                 {list.map((o) => (
@@ -85,6 +88,7 @@ const OrdersPanel: React.FC<{ ctx: ProdCtx; openId: string | null; onOpen: (id: 
                         <Tooltip title={t('orders.totalIncompleteTip')}><Chip size="small" color="warning" variant="outlined" label={t('orders.totalIncomplete', { priced: o.priced ?? 0, lines: o.lines })} sx={{ ml: 0.5, height: 18, fontSize: 10.5 }} /></Tooltip>
                       )}
                     </TableCell>}
+                    {eur && <TableCell sx={{ whiteSpace: 'nowrap' }} data-testid="order-row-total-eur">{eurText(totalsToEur(o.totals, eur))}</TableCell>}
                     <TableCell>{Object.entries(o.categories).map(([c, n]) => <Chip key={c} size="small" label={`${c} ${n}`} sx={{ mr: 0.5, height: 18, fontSize: 10.5 }} />)}</TableCell>
                     <TableCell><Chip size="small" color={STATUS_COLOR[o.status]} label={t(`orders.status.${o.status}`)} sx={{ height: 20, fontSize: 11 }} /></TableCell>
                     <TableCell>{o.created_by}</TableCell>
@@ -165,6 +169,7 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
     return () => window.clearTimeout(h);
   }, [pending, order]);                                                  // eslint-disable-line react-hooks/exhaustive-deps
   const hasPrices = useMemo(() => !!order && order.totals !== undefined, [order]);
+  const eur = useEurRates(hasPrices && order?.status !== 'cancelled');
   const lineDirty = !!order && order.status === 'draft' && isDirty(order, edit);
   const dirty = !!costDraft || lineDirty;
   useEffect(() => { onDirty?.(dirty); return () => onDirty?.(false); }, [dirty]);                  // eslint-disable-line react-hooks/exhaustive-deps
@@ -299,6 +304,7 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
             <TableCell>{t('orders.spares')}</TableCell><TableCell>{t('orders.total')}</TableCell>
             {open && <TableCell>{t('orders.received')}</TableCell>}
             {hasPrices && order.status !== 'cancelled' && <TableCell>{t('orders.unitPrice')}</TableCell>}
+            {eur && <TableCell title={rateText(eur)}>{t('orders.unitPriceEur')}</TableCell>}
             {draftEdit && <TableCell />}
           </TableRow></TableHead>
           <TableBody>
@@ -370,6 +376,7 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
                     )}
                   </Box>
                 </TableCell>}
+                {eur && <TableCell sx={{ whiteSpace: 'nowrap' }} data-testid="order-price-eur">{eurText(Number(prices[l.part_id]?.unit_price) > 0 ? toEur(Number(prices[l.part_id].unit_price), prices[l.part_id].currency, eur) : null)}</TableCell>}
                 {draftEdit && <TableCell sx={{ whiteSpace: 'nowrap' }}>{gone
                   ? <Button size="small" sx={btn} startIcon={<UndoIcon sx={{ fontSize: 16 }} />} disabled={busy} data-testid="order-line-undo" onClick={() => setEdit(undoRemove(edit, l.part_id))}>{t('orders.undo')}</Button>
                   : <Button size="small" sx={btn} color="inherit" startIcon={<DeleteOutlineIcon sx={{ fontSize: 16 }} />} disabled={busy} data-testid="order-line-remove" aria-label={t('orders.removeLine', { name: nameOf(l) })} onClick={() => remove(l.part_id)}>{t('orders.remove')}</Button>}</TableCell>}
@@ -384,12 +391,49 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
                 <TableCell><TextField size="small" value={edit.spares[pid] ?? ''} onChange={(e) => setEdit({ ...edit, spares: { ...edit.spares, [pid]: e.target.value } })} sx={{ width: 70 }} inputProps={{ 'aria-label': t('orders.spares') }} /></TableCell>
                 <TableCell>{Number.isFinite(sp) ? totalOf(x.per, Number(motors) || 0, sp, !!order.list) : '—'}</TableCell>
                 {hasPrices && <TableCell />}
+                {eur && <TableCell />}
                 <TableCell><Button size="small" sx={btn} color="inherit" startIcon={<DeleteOutlineIcon sx={{ fontSize: 16 }} />} disabled={busy} data-testid="order-line-remove" onClick={() => remove(pid)}>{t('orders.remove')}</Button></TableCell>
               </TableRow>
             ); })}
           </TableBody>
         </Table>
       </Paper>
+      {draftEdit && <OrderAddPicker open={picker} onClose={() => setPicker(false)} data={addData} error={addErr} order={order} edit={edit} setEdit={setEdit} lang={lang} />}
+      {hasPrices && order.status !== 'cancelled' && (
+        <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap' }} data-testid="order-prices">
+          {writer && (<>
+          {pricesChanged && !draft && <TextField size="small" label={t('orders.priceReason')} value={priceReason} onChange={(e) => setPriceReason(e.target.value)} sx={{ minWidth: 300 }}
+            helperText={priceReason.trim().length < 3 ? t('orders.priceReasonHint') : undefined} inputProps={{ maxLength: 300, 'data-testid': 'order-price-reason' }} />}
+          <Button size="small" variant={pricesChanged ? 'contained' : 'outlined'} disabled={busy || !pricesChanged || (!draft && priceReason.trim().length < 3)} sx={btn} data-testid="order-save-prices"
+            onClick={() => void run(async () => { await productionApi.setOrderPrices(ctx.die, ctx.config, id, Object.fromEntries(Object.entries(prices).filter(([, v]) => Number(v.unit_price) > 0).map(([k, v]) => [k, { unit_price: Number(v.unit_price), currency: v.currency }])), priceReason.trim() || undefined); setPriceReason(''); })}>{t('orders.savePrices')}</Button>
+          <Button size="small" variant="outlined" disabled={busy || !hasStoredPrice} sx={btn} data-testid="order-apply-bom"
+            onClick={() => void run(async () => { setApplyPlan(await productionApi.applyPricesToBom(ctx.die, ctx.config, id, true)); })}>{t('orders.applyBom')}</Button>
+          {invoices.length > 0 && <TextField select size="small" value="" label={t('orders.fromInvoice')} sx={{ minWidth: 220 }} InputLabelProps={{ shrink: true }} SelectProps={{ displayEmpty: true }}
+            onChange={(e) => e.target.value && void run(() => productionApi.orderPricesFromInvoice(ctx.die, ctx.config, id, String(e.target.value)))}>
+            <MenuItem value="">—</MenuItem>
+            {invoices.map((a) => <MenuItem key={a.doc_id} value={a.doc_id}>{a.name}</MenuItem>)}
+          </TextField>}
+          </>)}
+          {order.totals && Object.keys(order.totals).length > 0 && <Typography sx={{ fontSize: 12.5 }}>{t('orders.totals')}: {Object.entries(order.totals).map(([c, v]) => `${v} ${c}`).join(' · ')}{eur && totalsToEur(order.totals, eur) !== null ? ` ≈ ${eurText(totalsToEur(order.totals, eur))}` : ''}</Typography>}
+          <HelpTip title={eur ? `${t('orders.pricesTip')} ${rateText(eur)}` : t('orders.pricesTip')} />
+        </Box>
+      )}
+      {hasPrices && order.status !== 'cancelled' && (
+        <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
+          <Typography sx={{ fontSize: 12.5, fontWeight: 700 }}>{t('orders.attachments')}</Typography>
+          {order.attachments.map((a) => <Chip key={a.doc_id} size="small" label={`${t(`orders.kind.${a.kind}`)}: ${a.name}`} sx={{ height: 20, fontSize: 11 }} />)}
+          <TextField select size="small" value={attachKind} onChange={(e) => setAttachKind(e.target.value as typeof attachKind)} sx={{ width: 170 }}>
+            {(['invoice', 'payment_proof', 'other'] as const).map((k) => <MenuItem key={k} value={k}>{t(`orders.kind.${k}`)}</MenuItem>)}
+          </TextField>
+          <input ref={file} type="file" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void run(() => productionApi.attachToOrder(ctx.die, ctx.config, id, f, attachKind)); }} />
+          <Button size="small" variant="outlined" sx={btn} disabled={busy} data-testid="order-attach" onClick={() => file.current?.click()}>{t('orders.attach')}</Button>
+        </Box>
+      )}
+      {(order.status === 'ordered' || order.status === 'paid') && <OrderQuotations ctx={ctx} orderId={id} lines={order.lines} onChanged={() => void run(async () => undefined)} />}
+      <Box sx={{ fontSize: 11.5, color: 'var(--text-3)' }} data-testid="order-history">
+        {order.history.map((h, i) => <span key={i}>{i ? ' → ' : ''}{t(`orders.status.${h.status}`, h.status)} ({h.at.slice(0, 10)}, {h.by}{h.reason ? `: ${h.reason}` : ''})</span>)}
+      </Box>
+      {/* the part card with its drawings comes AFTER the order's own prices, files and history (owner 2026-12-22): below the drawings nobody found Save prices */}
       {cardError && selectedId && <Alert severity="error">{cardError}</Alert>}
       {selectedPart && readyCard && <Box data-testid="order-part-card" aria-busy={cardCostBusy} sx={{ mt: 1.5, pointerEvents: cardCostBusy ? 'none' : undefined }}>
         <PartDetailPanel key={selectedPart.id} part={selectedPart} ctx={cardCtx} orderQuantity={cardList ? 1 : order.motors} allParts={readyCard.parts}
@@ -404,26 +448,6 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
       {selectedExtra && <Box data-testid="order-extra-card" sx={{ mt: 1.5 }}>
         <ExtraDetailPanel extra={selectedExtra} currency={selectedExtra.currency} onClose={() => selectLine(null)} />
       </Box>}
-      {draftEdit && <OrderAddPicker open={picker} onClose={() => setPicker(false)} data={addData} error={addErr} order={order} edit={edit} setEdit={setEdit} lang={lang} />}
-      {hasPrices && order.status !== 'cancelled' && (
-        <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap' }} data-testid="order-prices">
-          {writer && (<>
-          {pricesChanged && !draft && <TextField size="small" label={t('orders.priceReason')} value={priceReason} onChange={(e) => setPriceReason(e.target.value)} sx={{ minWidth: 240 }}
-            inputProps={{ maxLength: 300, 'data-testid': 'order-price-reason' }} />}
-          <Button size="small" variant="outlined" disabled={busy || !pricesChanged || (!draft && priceReason.trim().length < 3)} sx={btn} data-testid="order-save-prices"
-            onClick={() => void run(async () => { await productionApi.setOrderPrices(ctx.die, ctx.config, id, Object.fromEntries(Object.entries(prices).filter(([, v]) => Number(v.unit_price) > 0).map(([k, v]) => [k, { unit_price: Number(v.unit_price), currency: v.currency }])), priceReason.trim() || undefined); setPriceReason(''); })}>{t('orders.savePrices')}</Button>
-          <Button size="small" variant="outlined" disabled={busy || !hasStoredPrice} sx={btn} data-testid="order-apply-bom"
-            onClick={() => void run(async () => { setApplyPlan(await productionApi.applyPricesToBom(ctx.die, ctx.config, id, true)); })}>{t('orders.applyBom')}</Button>
-          {invoices.length > 0 && <TextField select size="small" value="" label={t('orders.fromInvoice')} sx={{ minWidth: 220 }} InputLabelProps={{ shrink: true }} SelectProps={{ displayEmpty: true }}
-            onChange={(e) => e.target.value && void run(() => productionApi.orderPricesFromInvoice(ctx.die, ctx.config, id, String(e.target.value)))}>
-            <MenuItem value="">—</MenuItem>
-            {invoices.map((a) => <MenuItem key={a.doc_id} value={a.doc_id}>{a.name}</MenuItem>)}
-          </TextField>}
-          </>)}
-          {order.totals && Object.keys(order.totals).length > 0 && <Typography sx={{ fontSize: 12.5 }}>{t('orders.totals')}: {Object.entries(order.totals).map(([c, v]) => `${v} ${c}`).join(' · ')}</Typography>}
-          <HelpTip title={t('orders.pricesTip')} />
-        </Box>
-      )}
       {order.nesting && (
         <Paper variant="outlined" data-testid="order-nesting" sx={{ bgcolor: 'var(--panel-2)', p: 1.25, display: 'flex', flexDirection: 'column', gap: 0.75 }}>
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
@@ -461,21 +485,6 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
           )}
         </Paper>
       )}
-      {hasPrices && order.status !== 'cancelled' && (
-        <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
-          <Typography sx={{ fontSize: 12.5, fontWeight: 700 }}>{t('orders.attachments')}</Typography>
-          {order.attachments.map((a) => <Chip key={a.doc_id} size="small" label={`${t(`orders.kind.${a.kind}`)}: ${a.name}`} sx={{ height: 20, fontSize: 11 }} />)}
-          <TextField select size="small" value={attachKind} onChange={(e) => setAttachKind(e.target.value as typeof attachKind)} sx={{ width: 170 }}>
-            {(['invoice', 'payment_proof', 'other'] as const).map((k) => <MenuItem key={k} value={k}>{t(`orders.kind.${k}`)}</MenuItem>)}
-          </TextField>
-          <input ref={file} type="file" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void run(() => productionApi.attachToOrder(ctx.die, ctx.config, id, f, attachKind)); }} />
-          <Button size="small" variant="outlined" sx={btn} disabled={busy} data-testid="order-attach" onClick={() => file.current?.click()}>{t('orders.attach')}</Button>
-        </Box>
-      )}
-      {(order.status === 'ordered' || order.status === 'paid') && <OrderQuotations ctx={ctx} orderId={id} lines={order.lines} onChanged={() => void run(async () => undefined)} />}
-      <Box sx={{ fontSize: 11.5, color: 'var(--text-3)' }} data-testid="order-history">
-        {order.history.map((h, i) => <span key={i}>{i ? ' → ' : ''}{t(`orders.status.${h.status}`, h.status)} ({h.at.slice(0, 10)}, {h.by}{h.reason ? `: ${h.reason}` : ''})</span>)}
-      </Box>
       <OrderSendDialog ctx={ctx} orderId={id} open={sendOpen} onClose={() => setSendOpen(false)} onSent={() => void run(async () => undefined)} />
       <OrderPlaceDialog ctx={ctx} orderId={id} open={placeOpen} today={todayLocal()} onClose={() => setPlaceOpen(false)} onPlaced={() => void run(async () => undefined)} />
       <Dialog open={applyPlan !== null} onClose={busy ? undefined : () => setApplyPlan(null)} maxWidth="sm" fullWidth data-testid="order-apply-dialog">

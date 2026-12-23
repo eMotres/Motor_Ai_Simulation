@@ -7,10 +7,10 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Dialog, DialogTitle, DialogContent, DialogActions, Button, Table, TableBody,
-  TableCell, TableHead, TableRow, Typography, Tooltip, Chip, Box, CircularProgress,
+  TableCell, TableHead, TableRow, Typography, Tooltip, Chip, Box, CircularProgress, Checkbox, FormControlLabel,
 } from '@mui/material';
 import {
-  listMySessions, revokeMySession, type SessionRow,
+  endAllMySessions, listMySessions, revokeMySession, type SessionRow,
 } from '../../lib/localAuth';
 import { useTranslation } from 'react-i18next';
 import { nsT } from '../../i18n/nsT';
@@ -42,6 +42,7 @@ const SessionsDialog: React.FC<{ open: boolean; onClose: () => void; onSignedOut
     const [current, setCurrent] = useState<string | null>(null);
     const [busy, setBusy] = useState(false);
     const [err, setErr] = useState<string | null>(null);
+    const [takenOver, setTakenOver] = useState(false);
 
     const load = useCallback(async () => {
       setBusy(true); setErr(null);
@@ -50,7 +51,7 @@ const SessionsDialog: React.FC<{ open: boolean; onClose: () => void; onSignedOut
         setRows(j.sessions); setCurrent(j.current);
       } catch (e) { setErr(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
     }, []);
-    useEffect(() => { if (open) void load(); }, [open, load]);
+    useEffect(() => { if (open) { setTakenOver(false); void load(); } }, [open, load]);
 
     const revoke = async (sid: string) => {
       setBusy(true);
@@ -64,11 +65,9 @@ const SessionsDialog: React.FC<{ open: boolean; onClose: () => void; onSignedOut
     const signOutEverywhere = async () => {
       setBusy(true);
       try {
-        for (const r of rows.filter((x) => !x.revoked && x.sid !== current)) {
-          await revokeMySession(r.sid).catch(() => {});
-        }
+        await endAllMySessions(takenOver);
         onSignedOut(); onClose();
-      } finally { setBusy(false); }
+      } catch (e) { setErr(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
     };
 
     return (
@@ -104,7 +103,7 @@ const SessionsDialog: React.FC<{ open: boolean; onClose: () => void; onSignedOut
                   <TableCell>{when(r.created)}</TableCell>
                   <TableCell>{when(r.lastSeen)}</TableCell>
                   <TableCell>{when(r.expires)}</TableCell>
-                  <TableCell>{r.loginMethod}</TableCell>
+                  <TableCell>{r.loginMethod || '—'}</TableCell>
                   <TableCell align="right">
                     {r.revoked
                       ? <Typography sx={{ fontSize: 11, color: 'var(--text-4)' }}>{tx('revoked')}</Typography>
@@ -129,6 +128,10 @@ const SessionsDialog: React.FC<{ open: boolean; onClose: () => void; onSignedOut
         </DialogContent>
         <DialogActions>
           <Box sx={{ flex: 1 }} />
+          <Tooltip title={tx('takenOverTip')} arrow>
+            <FormControlLabel label={tx('takenOver')} sx={{ '& .MuiFormControlLabel-label': { fontSize: 13 } }}
+              control={<Checkbox size="small" checked={takenOver} onChange={(e) => setTakenOver(e.target.checked)} />} />
+          </Tooltip>
           <Button onClick={() => void signOutEverywhere()} disabled={busy}
             sx={{ textTransform: 'none', color: '#f87171' }}>
             {tx('signOutEverywhere')}

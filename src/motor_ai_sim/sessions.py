@@ -70,6 +70,8 @@ ACTIVITY_WRITE_INTERVAL_S = 60.0
 #: How often a process sweeps the registry for idle sessions nobody returns to.
 SWEEP_EVERY_S = 300.0
 IDLE_REASON = "idle_timeout"
+#: Ended on purpose: a sign-out, a password change, an administrator.
+EXPLICIT_REASON = "explicit"
 #: The event log is trimmed to its second half when it grows past this.
 _EVENTS_MAX_BYTES = 20 * 1024 * 1024
 
@@ -150,9 +152,13 @@ def new_sid() -> str:
     return secrets.token_hex(16)
 
 
+#: How a sign-in can begin; anything else is stored as "" (unknown), never as one of these.
+LOGIN_METHODS = ("password", "google", "region_handoff")
+
+
 def create(email: str, *, expires: float, login_method: str = "password",
-           ip: str = "", user_agent: str = "", sid: Optional[str] = None) -> str:
-    """Record a new session and return its sid.  Never raises: a store that
+           ip: str = "", user_agent: str = "", sid: Optional[str] = None, proof_at: Optional[float] = None) -> str:
+    """Record a new session and return its sid.  ``proof_at``: when Google confirmed the person, for a Google sign-in.  Never raises: a store that
     cannot be written must not stop a sign-in (the token still works, it just
     cannot be listed or revoked until the store recovers)."""
     sid = sid or new_sid()
@@ -166,9 +172,11 @@ def create(email: str, *, expires: float, login_method: str = "password",
         "expires": float(expires),
         "user_agent": _short_ua(user_agent),
         "ip": _ip(ip),
-        "login_method": login_method if login_method in ("password", "google") else "password",
+        "login_method": login_method if login_method in LOGIN_METHODS else "",
         "revoked": False,
     }
+    if proof_at is not None:
+        rec["proof_at"] = float(proof_at)
     try:
         with _LOCK:
             # An unreadable registry is NEVER replaced by an empty one: that would erase every revocation and
@@ -231,13 +239,15 @@ def revoke(sid: str) -> Optional[dict]:
             return None
         rec["revoked"] = True
         rec["revoked_at"] = time.time()
+        rec["revoked_reason"] = EXPLICIT_REASON
         d[sid] = rec
         _save(d)
         return rec
 
 
 def revoke_all(email: str, *, keep_sid: str = "") -> int:
-    """Revoke every live session of an account → how many were revoked.
+    """Revoke every live session of an account → how many were revoked.  A session already closed for idling is not counted,
+    but it takes the explicit reason too: the applications signed on through it end with it.
     ``keep_sid``: the one session that stays (the one changing its own password)."""
     email = _norm(email)
     with _LOCK:
@@ -245,16 +255,33 @@ def revoke_all(email: str, *, keep_sid: str = "") -> int:
             d = _load()
         except StoreUnavailable:
             return 0
-        n = 0
+        n, changed = 0, False
         for sid, rec in d.items():
-            if isinstance(rec, dict) and _norm(rec.get("email")) == email \
-                    and not rec.get("revoked") and not (keep_sid and sid == keep_sid):
+            if not isinstance(rec, dict) or _norm(rec.get("email")) != email or (keep_sid and sid == keep_sid):
+                continue
+            live = not rec.get("revoked")
+            if live or rec.get("revoked_reason") == IDLE_REASON:
                 rec["revoked"] = True
                 rec["revoked_at"] = time.time()
-                n += 1
-        if n:
+                rec["revoked_reason"] = EXPLICIT_REASON
+                n, changed = n + live, True
+        if changed:
             _save(d)
         return n
+
+
+def proved(sid: str, at: float) -> None:
+    """The person of this session has just entered the password again (changing it): their sign-in counts as new from ``at`` on.
+    The password is already changed, so a store that is busy is logged and nothing else: the sign-in then keeps its earlier time."""
+    with _LOCK:
+        try:
+            d = _load()
+            rec = d.get(sid)
+            if isinstance(rec, dict):
+                rec["auth_at"] = float(at)
+                _save(d)
+        except (StoreUnavailable, OSError) as e:
+            log.warning("sessions: a repeated password was not noted (%s)", type(e).__name__)
 
 
 def extend(sid: str, expires: float) -> None:
@@ -484,7 +511,7 @@ def public(rec: dict) -> dict:
         "expires": rec.get("expires"),
         "userAgent": rec.get("user_agent") or "",
         "ip": rec.get("ip") or "",
-        "loginMethod": rec.get("login_method") or "password",
+        "loginMethod": rec.get("login_method") or "",
         "revoked": bool(rec.get("revoked")),
         "revokedAt": rec.get("revoked_at"),
         "revokedReason": rec.get("revoked_reason") or "",

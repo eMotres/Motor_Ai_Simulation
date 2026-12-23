@@ -152,6 +152,17 @@ export async function revokeMySession(sid: string): Promise<void> {
   if (!r.ok) throw new Error(`revoke HTTP ${r.status}`);
 }
 
+/** End all my sessions, this one included; `takenOver`: somebody else used the account, so its keys and connected apps end too. */
+export async function endAllMySessions(takenOver: boolean): Promise<void> {
+  const token = getStoredToken();
+  const r = await fetch(`${API}/api/auth/sessions/end-all`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: JSON.stringify({ taken_over: takenOver }),
+  });
+  if (!r.ok) throw new Error(`end-all HTTP ${r.status}`);
+}
+
 async function post(path: string, body: unknown): Promise<{ token: string; user: SessionUser }> {
   const r = await fetch(`${API}${path}`, {
     method: 'POST',

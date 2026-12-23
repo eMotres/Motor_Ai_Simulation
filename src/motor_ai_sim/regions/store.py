@@ -301,6 +301,12 @@ def region_of_email(email: str) -> Optional[str]:
     return RC.norm_region((e or {}).get("region")) if isinstance(e, dict) else None
 
 
+def region_of_peer_entry(email: str) -> Optional[str]:
+    """The region that reported this e-mail as its own account, or ``None``."""
+    e = (load_remote_directory().get("entries") or {}).get(_users()._norm(email))
+    return RC.norm_region(e.get("region")) if isinstance(e, dict) else None
+
+
 def email_taken_elsewhere(email: str) -> bool:
     """True when the OTHER region already hosts this e-mail (stage 3 wires it into sign-up; unused before)."""
     U = _users()

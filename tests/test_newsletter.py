@@ -6,6 +6,7 @@ Everything runs against tmp_path with a fake SMTP; the live registry and config/
 """
 from __future__ import annotations
 
+import secrets
 import smtplib
 import time
 from pathlib import Path
@@ -121,7 +122,7 @@ def test_google_first_sign_in_with_the_old_flag_subscribes_nobody(env):
     A = env["A"]
     env["mp"].setattr(A, "GOOGLE_CLIENT_ID", "test-client")
     env["mp"].setattr(A, "_verify_google_token", lambda cred: {"email": "g@example.com", "email_verified": True, "sub": "g"})
-    r = client.post("/api/auth/google", json={"credential": "x", "newsletter": True})
+    r = client.post("/api/auth/google", json={"credential": secrets.token_hex(8), "newsletter": True})
     assert r.status_code == 200, r.text
     assert "g@example.com" not in env["N"]._load()["subscribers"] and env["outbox"] == []
 
@@ -148,7 +149,7 @@ def test_existing_users_are_not_subscribed_to_anything(env):
     A = env["A"]
     env["mp"].setattr(A, "GOOGLE_CLIENT_ID", "test-client")
     env["mp"].setattr(A, "_verify_google_token", lambda cred: {"email": "old@example.com", "email_verified": True, "sub": "o"})
-    client.post("/api/auth/google", json={"credential": "x", "newsletter": True})
+    client.post("/api/auth/google", json={"credential": secrets.token_hex(8), "newsletter": True})
     assert env["N"].status("old@example.com")["status"] == "none"
 
 

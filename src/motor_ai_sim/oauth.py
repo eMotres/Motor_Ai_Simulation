@@ -341,7 +341,8 @@ def start_authorization(q: Dict[str, str]) -> str:
 
     def _fn(d):
         now = _now()
-        if sum(1 for r in d["requests"].values() if (r.get("expires_at") or 0) >= now) >= MAX_PENDING_REQUESTS:
+        # the sign-ons of our own applications (motor_ai_sim.oidc) wait in the same table under their own cap
+        if sum(1 for r in d["requests"].values() if not r.get("oidc") and (r.get("expires_at") or 0) >= now) >= MAX_PENDING_REQUESTS:
             raise back("temporarily_unavailable", "too many authorizations in progress; try again in a few minutes")
         d["requests"][rid] = rec
     _mutate(_fn)
@@ -367,7 +368,7 @@ def _append_query(uri: str, params: Dict[str, str]) -> str:
 def describe_request(rid: str) -> Optional[Dict[str, Any]]:
     d = _load()
     r = (d.get("requests") or {}).get(rid or "")
-    if not r or (r.get("expires_at") or 0) < _now():
+    if not r or r.get("oidc") or (r.get("expires_at") or 0) < _now():
         return None
     c = (d.get("clients") or {}).get(r["client_id"]) or {}
     return {"id": rid, "client_name": c.get("client_name") or "Unnamed agent",
@@ -506,7 +507,7 @@ def decide(rid: str, owner: str, approve: bool,
 
     def _fn(d):
         r = d["requests"].pop(rid or "", None)
-        if not r or (r.get("expires_at") or 0) < _now():
+        if not r or r.get("oidc") or (r.get("expires_at") or 0) < _now():
             raise OAuthError("invalid_request", "this authorization request expired", 404)
         if r.get("bound_email") and r["bound_email"] != owner:
             # raising aborts the write: the request stays for its own account

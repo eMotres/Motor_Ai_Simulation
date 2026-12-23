@@ -19,6 +19,7 @@ from datetime import datetime
 from typing import Optional
 
 from fastapi import APIRouter, Body, Depends, HTTPException
+from pydantic import BaseModel
 
 from motor_ai_sim import admin_audit as _AA
 from motor_ai_sim.auth import require_admin, require_admin_or_token
@@ -899,13 +900,20 @@ def admin_revoke_session(sid: str, _admin: dict = Depends(require_admin)):
     return {"ok": True, "session": S.public(rec)}
 
 
+class RevokeAllReq(BaseModel):
+    taken_over: bool = False        # somebody else used the account: its agent keys and connected apps end too, here and in our applications
+
+
 @router.post("/users/{email}/revoke_all")
-def admin_revoke_all(email: str, _admin: dict = Depends(require_admin)):
+def admin_revoke_all(email: str, req: Optional[RevokeAllReq] = None, _admin: dict = Depends(require_admin)):
     """Sign an account out of everywhere (password reset, lost laptop)."""
-    _AA.record(_AA.actor_of(_admin), "session.revoke_all", str(email), subject=str(email), details=None)
+    taken_over = bool(req and req.taken_over)
+    _AA.record(_AA.actor_of(_admin), "session.revoke_all", str(email), subject=str(email),
+               details={"taken_over": True} if taken_over else None)
     from motor_ai_sim import sessions as S
-    n = S.revoke_all(email)
-    S.record_event("revoke", email=email, reason="admin_all",
+    from motor_ai_sim.routes.auth_local import end_all_sessions
+    n = end_all_sessions(email, taken_over=taken_over)["sessions"]
+    S.record_event("revoke", email=email, reason="admin_taken_over" if taken_over else "admin_all",
                    path="/api/admin/users/revoke_all", count=n)
     return {"ok": True, "email": email.strip().lower(), "revoked": n}
 

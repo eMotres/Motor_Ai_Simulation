@@ -193,6 +193,12 @@
       }
     }
   },
+  "signOn": {
+    "title": "Sign in to {app}",
+    "signIn": "Sign in",
+    "again": "Sign in again",
+    "create": "Create account"
+  },
   "auth": {
     "handoffContinue": "Continue as {incoming}?",
     "handoffReplace": "You are signed in as {current}. Sign out and continue as {incoming}?",
@@ -290,6 +296,8 @@
   "revoke": "Revoke",
   "noSessionsRecordedYet": "No sessions recorded yet.",
   "signOutEverywhere": "Sign out everywhere",
+  "takenOver": "My account was taken over",
+  "takenOverTip": "Tick this when somebody else used your account. Your agent keys and connected AI apps are ended too, here and in our other applications.",
   "close": "Close",
   "notifications": "Notifications",
   "notices": "Notices",

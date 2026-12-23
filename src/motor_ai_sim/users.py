@@ -394,6 +394,17 @@ def is_verified(rec: Optional[dict]) -> bool:
     return bool(rec) and rec.get("email_verified", True) is not False
 
 
+def address_proven(rec: Optional[dict]) -> bool:
+    """Did the person show that the mailbox is theirs: a mailed link, a password reset or Google?  Stricter than ``is_verified``,
+    which also lets in an account that an administrator approved or that is older than the field."""
+    return bool(rec) and rec.get("email_verified") is True and rec.get("verified_by") in ("link", "reset", "google")
+
+
+def needs_own_password(rec: Optional[dict]) -> bool:
+    """The password was chosen by an administrator and the person has not replaced it through a mailed link yet."""
+    return bool(rec) and bool(rec.get("password_set_by_admin"))
+
+
 def create_user(email: str, password: Optional[str], role: str = "user",
                 name: str = "") -> dict:
     email = _norm(email)
@@ -446,7 +457,8 @@ def contains_agent_recipient(message) -> bool:
     return any((records.get(addr) or {}).get("kind") == "agent" for addr in addresses)
 
 
-def set_password(email: str, password: str) -> None:
+def set_password(email: str, password: str, *, by_admin: bool = False) -> None:
+    """``by_admin``: somebody else knows this password; the mark stays until the person sets one through a mailed link."""
     email = _norm(email)
     check_password_policy(password, email)
     with _LOCK:
@@ -457,6 +469,8 @@ def set_password(email: str, password: str) -> None:
             raise ValueError("password sign-in is unavailable")
         _apply_pw(users[email], password)
         users[email]["has_password"] = True
+        if by_admin:
+            users[email]["password_set_by_admin"] = True
         _save(users)
 
 
@@ -828,23 +842,25 @@ def link_google(email: str) -> None:
     If an UNVERIFIED password account with that address exists, it was created
     by someone who never proved the mailbox — possibly an attacker squatting
     the address in advance.  Google's proof wins: the account is verified and
-    its unproven password is DISCARDED (the owner can set one via reset).  A
-    verified password account is left exactly as it is: both doors open."""
+    its unproven password is DISCARDED (the owner can set one via reset).  An
+    account already in use keeps its password: both doors open; when its record
+    does not say who proved the address, it now says Google."""
     email = _norm(email)
     with _LOCK:
         users = _load()
         rec = users.get(email)
         if rec and rec.get("kind") == "agent":
             raise ValueError("passwordless agent account")
-        if rec is None or is_verified(rec):
+        if rec is None or address_proven(rec):
             return
-        _apply_pw(rec, secrets.token_urlsafe(32))
-        rec["has_password"] = False
+        if not is_verified(rec):
+            _apply_pw(rec, secrets.token_urlsafe(32))
+            rec["has_password"] = False
+            rec["link_nonces"] = {}
         rec["email_verified"] = True
         rec["verified_by"] = "google"
         rec["verified_at"] = time.strftime("%Y-%m-%dT%H:%M:%S")
         rec.pop("pending_approval", None)
-        rec["link_nonces"] = {}
         _save(users)
 
 
@@ -865,7 +881,8 @@ def reset_password(email: str, password: str) -> None:
         rec.pop("pw_salt", None)
         rec.pop("pw_iters", None)
         rec["has_password"] = True
-        if not is_verified(rec):
+        rec.pop("password_set_by_admin", None)
+        if not address_proven(rec):
             rec["email_verified"] = True
             rec["verified_by"] = "reset"
             rec["verified_at"] = time.strftime("%Y-%m-%dT%H:%M:%S")
@@ -1779,6 +1796,28 @@ def set_own_name(email: str, name: str) -> dict:
         rec["name"] = clean
         _save(users)
     return public_user(email)
+
+
+def ensure_account_id(email: str) -> str:
+    """The permanent id of an account in our other applications (OpenID Connect ``sub``): random, made at the first use, never derived from the address and never changed or given to another account."""
+    email = _norm(email)
+    with _LOCK:
+        users = _load()
+        rec = users.get(email)
+        if rec is None:
+            raise KeyError(email)
+        if not rec.get("account_id"):
+            rec["account_id"] = secrets.token_hex(16)
+            _save(users)
+        return rec["account_id"]
+
+
+def email_of_account_id(account_id: str) -> Optional[str]:
+    """The address of the account with this permanent id (``ensure_account_id``), or None.  Raises StoreUnavailable like ``_load``."""
+    wanted = str(account_id or "")
+    if not wanted:
+        return None
+    return next((e for e, rec in _load().items() if isinstance(rec, dict) and rec.get("account_id") == wanted), None)
 
 
 def fill_name_if_missing(email: str, name: str) -> bool:

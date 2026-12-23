@@ -2,10 +2,12 @@
 // /oauth/authorize (API) redirects here with ?request=<id>; the signed-in owner
 // sees the client name + scopes and approves or denies.  The API answers with
 // the client's redirect URL (code or access_denied) and the browser goes there.
+// One of OUR applications (OpenID Connect, docs/OPENID_CONNECT.md) asks only who signs in: no consent, the page signs the person in and goes on.
 import React, { useEffect, useState } from 'react';
 import { Box, Button, Paper, Typography, Chip, Alert, CircularProgress, Checkbox } from '@mui/material';
+import { useTranslation } from 'react-i18next';
 import { useAuth } from '../../contexts/AuthContext';
-import { getStoredToken } from '../../lib/localAuth';
+import { getSessionSid, getStoredToken } from '../../lib/localAuth';
 
 const API = (import.meta.env.VITE_API_URL ?? 'http://localhost:8001').replace(/\/$/, '');
 
@@ -47,9 +49,69 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
   return r.json() as Promise<T>;
 }
 
-const OAuthConsent: React.FC = () => {
+/** Sign-in to one of our own applications: sign in (again when the application wants a new sign-in), then straight on to it. */
+const SignOn: React.FC<{ rid: string; app: string }> = ({ rid, app }) => {
+  const { t } = useTranslation('common');
   const { user, resolved, signIn } = useAuth();
+  const [reauth, setReauth] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  // the address, not the object: /api/me renews the object while the answer below is still on its way
+  const who = user?.email;
+  // the session: a new one with every sign-in, also of the same address; the silent renewal of the token keeps it
+  const sid = getSessionSid();
+  useEffect(() => {
+    if (!who) return;
+    let gone = false;
+    setReauth(false); setErr(null);
+    call<{ redirect?: string; reauth?: boolean }>(`${encodeURIComponent(rid)}/sign-on`, { method: 'POST' })
+      .then((j) => {
+        if (gone) return;
+        if (j.redirect) window.location.replace(j.redirect); else setReauth(true);
+      })
+      .catch((e) => { if (!gone) setErr(e instanceof Error ? e.message : String(e)); });
+    return () => { gone = true; };
+  }, [who, sid, rid]);
+
+  const returnTo = `/agent-consent?request=${encodeURIComponent(rid)}`;
+  return (
+    <>
+      <Typography variant="h6" sx={{ fontSize: 17, mb: 2 }}>{t('signOn.title', { app })}</Typography>
+      {err && <Alert severity="error" sx={{ mb: 2 }}>{err}</Alert>}
+      {(user && !reauth && !err) || (!user && !resolved) ? <CircularProgress size={20} /> : (
+        <Box sx={{ display: 'flex', gap: 1 }}>
+          <Button variant="contained" onClick={() => { void signIn({ returnTo }); }}>{t(user ? 'signOn.again' : 'signOn.signIn')}</Button>
+          {!user && <Button variant="outlined" onClick={() => { void signIn({ mode: 'register', returnTo }); }}>{t('signOn.create')}</Button>}
+        </Box>
+      )}
+    </>
+  );
+};
+
+const Frame: React.FC<{ children: React.ReactNode }> = ({ children }) => (
+  <Box sx={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center',
+    bgcolor: 'var(--bg-0, #111)', p: 2 }}>
+    <Paper sx={{ p: 3, maxWidth: 440, width: '100%' }}>{children}</Paper>
+  </Box>
+);
+
+const OAuthConsent: React.FC = () => {
   const rid = new URLSearchParams(window.location.search).get('request') ?? '';
+  // undefined = not known yet; null = an AI app (or an expired request): the consent page
+  const [app, setApp] = useState<string | null | undefined>(rid ? undefined : null);
+  useEffect(() => {
+    if (!rid) return;
+    fetch(`${API}/oauth/requests/${encodeURIComponent(rid)}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j: { client_name?: string } | null) => setApp(j?.client_name ?? null))
+      .catch(() => setApp(null));
+  }, [rid]);
+  if (app === undefined) return <Frame><CircularProgress size={20} /></Frame>;
+  return app ? <Frame><SignOn rid={rid} app={app} /></Frame> : <AgentConsent rid={rid} />;
+};
+
+const AgentConsent: React.FC<{ rid: string }> = ({ rid }) => {
+  const { user, resolved, signIn } = useAuth();
   const [req, setReq] = useState<Req | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -138,13 +200,10 @@ const OAuthConsent: React.FC = () => {
   }
 
   return (
-    <Box sx={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center',
-      bgcolor: 'var(--bg-0, #111)', p: 2 }}>
-      <Paper sx={{ p: 3, maxWidth: 440, width: '100%' }}>
-        <Typography variant="h6" sx={{ fontSize: 17, mb: 2 }}>Connect an AI app</Typography>
-        {body}
-      </Paper>
-    </Box>
+    <Frame>
+      <Typography variant="h6" sx={{ fontSize: 17, mb: 2 }}>Connect an AI app</Typography>
+      {body}
+    </Frame>
   );
 };
 

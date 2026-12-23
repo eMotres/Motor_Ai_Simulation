@@ -193,6 +193,12 @@
       }
     }
   },
+  "signOn": {
+    "title": "登录 {app}",
+    "signIn": "登录",
+    "again": "重新登录",
+    "create": "创建账户"
+  },
   "auth": {
     "handoffContinue": "以 {incoming} 继续吗？",
     "handoffReplace": "您当前以 {current} 登录。要退出并以 {incoming} 继续吗？",
@@ -290,6 +296,8 @@
   "revoke": "撤销",
   "noSessionsRecordedYet": "尚无会话记录。",
   "signOutEverywhere": "在所有设备上退出登录",
+  "takenOver": "我的账户被他人使用",
+  "takenOverTip": "如果有人冒用了您的账户，请勾选。您的智能体密钥和已连接的 AI 应用也会一并失效，包括我们的其他应用。",
   "close": "关闭",
   "notifications": "通知",
   "notices": "公告",

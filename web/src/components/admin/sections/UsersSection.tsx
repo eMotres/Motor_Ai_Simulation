@@ -164,10 +164,12 @@ const UsersSection: React.FC<{ onInvite: (email?: string) => void; notice: strin
     } catch { /* keep prior state */ } finally { setBusy(null); }
   };
 
-  const revokeAllSessions = async (email: string) => {
+  const revokeAllSessions = async (email: string, takenOver: boolean) => {
     setBusy(email);
     try {
-      await fetch(`${API}/api/admin/users/${encodeURIComponent(email)}/revoke_all`, { method: 'POST' });
+      await fetch(`${API}/api/admin/users/${encodeURIComponent(email)}/revoke_all`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ taken_over: takenOver }),
+      });
       await load();
     } finally { setBusy(null); }
   };
@@ -356,7 +358,7 @@ const UsersSection: React.FC<{ onInvite: (email?: string) => void; notice: strin
         onOpenMotors={() => selectedUser && setMotorsFor(selectedUser)}
         onChangeEmail={(newEmail) => void patchUser(selected!, { new_email: newEmail })}
         onNda={(signed, date) => void patchUser(selected!, { nda_signed: signed, ...(date ? { nda_date: date } : {}) })}
-        onRevokeAllSessions={() => selected && void revokeAllSessions(selected)}
+        onRevokeAllSessions={(takenOver) => selected && void revokeAllSessions(selected, takenOver)}
       />
 
       <ProjectLimitsDialog open={limitsOpen} onClose={() => setLimitsOpen(false)} onChanged={() => void load()} />

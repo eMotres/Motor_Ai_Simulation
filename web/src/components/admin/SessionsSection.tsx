@@ -148,7 +148,7 @@ const SessionsSection: React.FC = () => {
                     <TableCell sx={{ color: 'var(--text-2)' }}>{when(s.lastSeen)}</TableCell>
                     <TableCell sx={{ color: 'var(--text-2)' }}>{when(s.expires)}</TableCell>
                     <TableCell>
-                      <Chip label={s.loginMethod} size="small" sx={{ height: 17, fontSize: 9.5, bgcolor: 'var(--panel-2)', color: 'var(--text-2)' }} />
+                      <Chip label={s.loginMethod || '—'} size="small" sx={{ height: 17, fontSize: 9.5, bgcolor: 'var(--panel-2)', color: 'var(--text-2)' }} />
                     </TableCell>
                     <TableCell align="right">
                       {s.revoked

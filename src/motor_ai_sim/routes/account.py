@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from fastapi import APIRouter, Body, Header, HTTPException, Request
+from fastapi import APIRouter, Body, Header, HTTPException, Request, Response
 
 from motor_ai_sim.auth import account_info
 
@@ -17,7 +17,7 @@ router = APIRouter(tags=["account"])
 
 
 @router.get("/api/me")
-def me(request: Request, authorization: Optional[str] = Header(default=None)):
+def me(request: Request, authorization: Optional[str] = Header(default=None), response: Response = None):
     """Who is calling, plus WHY they are anonymous when they are.
 
     The ip / user-agent go in so a rejection can be traced to a browser in
@@ -26,7 +26,11 @@ def me(request: Request, authorization: Optional[str] = Header(default=None)):
     from motor_ai_sim.client_ip import from_request
     ip = from_request(request)
     ua = request.headers.get("user-agent", "") if request else ""
-    return account_info(authorization, ip=ip, user_agent=ua)
+    info = account_info(authorization, ip=ip, user_agent=ua)
+    if response is not None:
+        from motor_ai_sim import oidc as _oidc
+        _oidc.set_cookie(response, info.get("sid"))     # sign-on of our other applications; off by default
+    return info
 
 
 @router.patch("/api/me/name")

@@ -8,6 +8,12 @@ Public (no session; outside /api so the tier gate lets them through):
   POST /oauth/token            authorization_code (+PKCE) | refresh_token
   POST /oauth/revoke           RFC 7009
 
+Sign-on of our own applications (motor_ai_sim.oidc, off by default; the three endpoints above answer its clients too):
+  GET  /.well-known/openid-configuration             the OAuth metadata above; plus the OpenID Connect fields while on
+  GET  /oauth/jwks, GET|POST /oauth/userinfo, GET|POST /oauth/logout
+  GET  /oauth/requests/{id}    which application is asking (nothing else)
+  POST /api/oauth/requests/{id}/sign-on  -> {redirect} | {reauth}   the signed-in person goes on
+
 Signed-in owner (session token):
   GET    /api/oauth/requests/{id}            what the consent page shows
   POST   /api/oauth/requests/{id}  {approve} -> {redirect}
@@ -19,12 +25,13 @@ from __future__ import annotations
 from typing import List, Optional
 from urllib.parse import quote
 
-from fastapi import APIRouter, Header, HTTPException, Request
+from fastapi import APIRouter, Header, HTTPException, Request, Response
 from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel
 
 from motor_ai_sim import auth_email as _limits
 from motor_ai_sim import oauth as _o
+from motor_ai_sim import oidc as _oidc
 from motor_ai_sim.routes.agent_keys import _owner
 
 router = APIRouter(tags=["oauth"])
@@ -60,9 +67,28 @@ def protected_resource():
 
 @router.get("/.well-known/oauth-authorization-server")
 @router.get("/.well-known/oauth-authorization-server/{rest:path}")
-@router.get("/.well-known/openid-configuration")
 def authorization_server(rest: str = ""):
     return JSONResponse(_o.authorization_server_metadata())
+
+
+def _oidc_off() -> JSONResponse:
+    return JSONResponse({"detail": "Not Found"}, status_code=404, headers=_NO_STORE)
+
+
+@router.get("/.well-known/openid-configuration")
+def openid_configuration():
+    # MCP clients read this address too: off = the same answer as the OAuth one, on = its fields unchanged and ours added
+    return JSONResponse(_oidc.metadata() if _oidc.enabled() else _o.authorization_server_metadata())
+
+
+@router.get("/oauth/jwks")
+def jwks():
+    if not _oidc.enabled():
+        return _oidc_off()
+    try:
+        return JSONResponse(_oidc.jwks(), headers={"Cache-Control": "public, max-age=3600"})
+    except _o.OAuthError as e:
+        return _err(e)
 
 
 @router.post("/oauth/register")
@@ -85,6 +111,8 @@ async def register(request: Request):
 @router.get("/oauth/authorize")
 def authorize(request: Request):
     ip = _ip(request)
+    if _oidc.is_client(request.query_params.get("client_id")):
+        return _sign_on(request, ip)
     if _limits.OAUTH_AUTHORIZE_IP.blocked(ip):
         return _too_many()
     q = dict(request.query_params)
@@ -99,11 +127,32 @@ def authorize(request: Request):
     return RedirectResponse(f"{_o.CONSENT_PATH}?request={quote(rid)}", status_code=302)
 
 
+def _sign_on(request: Request, ip: str):
+    from motor_ai_sim.client_ip import bucket
+    ip = bucket(ip)
+    if _limits.OIDC_AUTHORIZE_IP.blocked(ip):
+        return _too_many()
+    _limits.OIDC_AUTHORIZE_IP.hit(ip)
+    try:
+        to = _oidc.start_authorization(request.query_params.multi_items(), request.cookies.get(_oidc.COOKIE_NAME), ip)
+    except _o.AuthorizeRedirectError as e:
+        to = e.location()
+    except _o.OAuthError as e:
+        return _err(e)
+    return RedirectResponse(to, status_code=302, headers=_NO_STORE)
+
+
 async def _form(request: Request) -> dict:
     try:
         return {k: str(v) for k, v in (await request.form()).items()}
     except Exception:                                   # noqa: BLE001
         return {}
+
+
+def _server_of(request: Request, form: dict):
+    """The module that knows the client of this request: ``oidc`` for our own applications, ``oauth`` for everybody else."""
+    cid = _o.parse_basic(request.headers.get("authorization"))[0] or form.get("client_id")
+    return _oidc if _oidc.is_client(cid) else _o
 
 
 def _failure_keys(request: Request, form: dict) -> tuple:
@@ -116,8 +165,10 @@ def _failures_blocked(keys: tuple) -> bool:
     return _limits.OAUTH_TOKEN_IP.blocked(keys[0]) or _limits.OAUTH_TOKEN_CLIENT.blocked(keys[1])
 
 
-def _count_failure(keys: tuple, e: _o.OAuthError) -> None:
-    if e.error in ("invalid_client", "invalid_grant"):  # only a refused credential counts, never a request that was served
+def _count_failure(keys: tuple, e: _o.OAuthError, server) -> None:
+    # Only a refused credential counts, never a request that was served.  One of our own applications is one address for all its
+    # people and has shown its secret before a grant is looked at: a bad code there must not stop the others, a bad secret counts.
+    if e.error == "invalid_client" or (e.error == "invalid_grant" and server is not _oidc):
         _limits.OAUTH_TOKEN_IP.hit(keys[0])
         _limits.OAUTH_TOKEN_CLIENT.hit(keys[1])
 
@@ -130,13 +181,14 @@ async def token_endpoint(request: Request):
     # A connected app keeps renewing whatever others do from its address: a valid refresh token is served past the limit.
     if blocked and form.get("grant_type") != "refresh_token":
         return _too_many()
+    server = _server_of(request, form)
     try:
-        return JSONResponse(_o.token(form, request.headers.get("authorization")),
+        return JSONResponse(server.token(form, request.headers.get("authorization")),
                             headers=_NO_STORE)
     except _o.OAuthError as e:
         if blocked:
             return _too_many()
-        _count_failure(keys, e)
+        _count_failure(keys, e, server)
         return _err(e)
 
 
@@ -146,12 +198,51 @@ async def revoke_endpoint(request: Request):
     keys = _failure_keys(request, form)
     if _failures_blocked(keys):
         return _too_many()
+    server = _server_of(request, form)
     try:
-        _o.revoke_token(form, request.headers.get("authorization"))
+        server.revoke_token(form, request.headers.get("authorization"))
     except _o.OAuthError as e:
-        _count_failure(keys, e)
+        _count_failure(keys, e, server)
         return _err(e)
     return JSONResponse({}, headers=_NO_STORE)
+
+
+@router.api_route("/oauth/userinfo", methods=["GET", "POST"])
+def userinfo(authorization: Optional[str] = Header(default=None)):
+    if not _oidc.enabled():
+        return _oidc_off()
+    scheme, _, tok = (authorization or "").partition(" ")
+    try:
+        return JSONResponse(_oidc.userinfo(tok.strip() if scheme.lower() == "bearer" else ""), headers=_NO_STORE)
+    except _o.OAuthError as e:
+        r = _err(e)
+        if e.status == 401:
+            r.headers["WWW-Authenticate"] = 'Bearer realm="aerostator", error="invalid_token"'
+        return r
+
+
+@router.api_route("/oauth/logout", methods=["GET", "POST"])
+async def end_session(request: Request):
+    if not _oidc.enabled():
+        return _oidc_off()
+    q = dict(request.query_params) if request.method == "GET" else await _form(request)
+    try:
+        to, ended = _oidc.end_session(q)
+    except _o.OAuthError as e:
+        return _err(e)
+    if ended:
+        from motor_ai_sim import sessions as S
+        S.record_event("logout", email=ended.get("email") or "", sid=ended.get("sid") or "", reason="application_sign_out",
+                       ip=_ip(request), user_agent=request.headers.get("user-agent", ""), path="/oauth/logout")
+    r = RedirectResponse(to, status_code=303, headers=_NO_STORE)
+    _oidc.clear_cookie(r)
+    return r
+
+
+@router.get("/oauth/requests/{rid}")
+def sign_on_info(rid: str):
+    info = _oidc.describe_request(rid)
+    return JSONResponse(info, headers=_NO_STORE) if info else _oidc_off()
 
 
 # ── owner side ───────────────────────────────────────────────────────────────
@@ -188,6 +279,19 @@ def consent_decide(rid: str, req: Decision, authorization: Optional[str] = Heade
         return {"redirect": _o.decide(rid, owner, req.approve, req.scopes)}
     except _o.OAuthError as e:
         raise HTTPException(e.status if e.status >= 400 else 400, detail=e.description)
+
+
+@router.post("/api/oauth/requests/{rid}/sign-on")
+def sign_on(rid: str, response: Response, authorization: Optional[str] = Header(default=None)):
+    owner = _owner(authorization)
+    from motor_ai_sim.auth import resolve_user_detail
+    sid = resolve_user_detail(authorization)["sid"]
+    try:
+        to = _oidc.complete(rid, owner, sid)
+    except _o.OAuthError as e:
+        raise HTTPException(e.status if e.status >= 400 else 400, detail=e.description)
+    _oidc.set_cookie(response, sid)
+    return {"redirect": to} if to else {"reauth": True}
 
 
 @router.get("/api/oauth/grants")

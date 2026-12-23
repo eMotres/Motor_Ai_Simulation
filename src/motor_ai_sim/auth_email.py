@@ -204,8 +204,9 @@ def wants_zh(lang: str = "", to: str = "") -> bool:
 
 
 def verify_mail(to: str, url: str, return_path: str = "",
-                return_host: str = "", zh: bool = False) -> tuple[str, str]:
-    """``url`` is the ready link (``short_link``); it sits on a line of its own."""
+                return_host: str = "", zh: bool = False, application: str = "") -> tuple[str, str]:
+    """``url`` is the ready link (``short_link``); it sits on a line of its own.  ``application``: the sign-up was started from the
+    sign-in of this application of ours, not from the window of an AI app."""
     where = f" (it will return to {return_host})" if return_host else ""
     cont = ("\nIt also brings you back to the page where you were connecting "
             f"an AI app{where}, to finish that. If you did not start "
@@ -213,6 +214,9 @@ def verify_mail(to: str, url: str, return_path: str = "",
             if return_path else "")
     zh_cont = ("\n它还会带您回到刚才连接 AI 应用的页面以完成连接。如果刚才不是您本人在连接 AI 应用，请不要在那里授权。\n"
                if return_path else "")
+    if application and return_path:
+        cont = f"\nIt also brings you back to signing in to {application}.\n"
+        zh_cont = f"\n它还会带您回到 {application} 的登录页面。\n"
     body = ("Hello,\n\nconfirm this address to activate your account:\n\n"
             f"{url}\n{cont}\nThe link works once and expires in 24 hours. If you did "
             "not sign up, ignore this message.\n")
@@ -358,6 +362,8 @@ SIGNUP_IP = Limiter(max_hits=5, window_s=3600.0, lock_s=3600.0)
 #: and at most one registration; an AI service registers from a shared address, hence the wider hour.
 OAUTH_AUTHORIZE_IP = Limiter(max_hits=30, window_s=900.0, lock_s=900.0)
 OAUTH_REGISTER_IP = Limiter(max_hits=20, window_s=3600.0, lock_s=3600.0)
+#: Sign-ons of our own applications (oidc.py): a silent re-check every few minutes per open application, a whole office behind one address.
+OIDC_AUTHORIZE_IP = Limiter(max_hits=120, window_s=900.0, lock_s=300.0)
 #: Refused token requests: per client at one address, and per address over all clients (an AI service serves many people from one).
 OAUTH_TOKEN_CLIENT = Limiter(max_hits=20, window_s=900.0, lock_s=900.0)
 OAUTH_TOKEN_IP = Limiter(max_hits=200, window_s=900.0, lock_s=900.0)
@@ -365,5 +371,5 @@ OAUTH_TOKEN_IP = Limiter(max_hits=200, window_s=900.0, lock_s=900.0)
 
 def reset_limits() -> None:
     for lim in (LOGIN_ACCOUNT, LOGIN_IP, MAIL_IP, MAIL_ACCOUNT, SIGNUP_IP, LINK_IP, OAUTH_AUTHORIZE_IP, OAUTH_REGISTER_IP,
-                OAUTH_TOKEN_CLIENT, OAUTH_TOKEN_IP):
+                OIDC_AUTHORIZE_IP, OAUTH_TOKEN_CLIENT, OAUTH_TOKEN_IP):
         lim.reset_all()

@@ -319,6 +319,11 @@ def purge(email: str, *, actor: str, reason: str = "") -> Dict[str, Any]:
     email = _norm(email)
     subj = subject_hash(email)
     dirs = _ws_dirs(email)
+    from motor_ai_sim import sign_on_people
+    try:
+        sub = sign_on_people.account_id(email)              # read now: the record itself goes last
+    except Exception:                                       # noqa: BLE001 - without it our applications still read "deleted"
+        sub = None
     report: Dict[str, Any] = {"subject": subj, "ws_id": dirs["id"], "ok": True,
                               "steps": {}}
 
@@ -361,7 +366,9 @@ def purge(email: str, *, actor: str, reason: str = "") -> Dict[str, Any]:
 
         def _fn(d):
             d = d if isinstance(d, dict) else {}
-            for tbl in ("grants", "codes", "requests"):
+            for tbl in ("grants", "codes", "requests", "oidc_grants", "oidc_codes"):
+                if tbl not in d and tbl.startswith("oidc_"):
+                    continue
                 t = d.get(tbl) or {}
                 for k in [k for k, r in t.items()
                           if isinstance(r, dict) and _norm(r.get("owner")) == email]:
@@ -372,6 +379,9 @@ def purge(email: str, *, actor: str, reason: str = "") -> Dict[str, Any]:
         if O.store_path().is_file():
             mutate_json(O.store_path(), _fn, default={})
         return n["n"]
+
+    def _applications():
+        return sign_on_people.gone(sub, moved=reason == "region_migrated")
 
     def _comm_prefs():
         from motor_ai_sim import comm_prefs as CP
@@ -496,7 +506,7 @@ def purge(email: str, *, actor: str, reason: str = "") -> Dict[str, Any]:
         return PL.clear(email)
 
     for name, fn in (("deletion_request", _request), ("sessions", _sessions), ("agent_keys", _agent_keys),
-                     ("oauth", _oauth), ("newsletter", _newsletter),
+                     ("oauth", _oauth), ("applications", _applications), ("newsletter", _newsletter),
                      ("comm_prefs", _comm_prefs), ("terms_acceptances", _terms_acceptances),
                      ("project_limit", _project_limit),
                      ("support_requests", _support), ("mcp_audit", _mcp_audit),

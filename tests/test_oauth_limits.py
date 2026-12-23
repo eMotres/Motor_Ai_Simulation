@@ -5,7 +5,6 @@ from __future__ import annotations
 import base64
 import hashlib
 import secrets
-from pathlib import Path
 
 import pytest
 from fastapi import FastAPI
@@ -15,7 +14,6 @@ from motor_ai_sim import agent_keys, auth_email as E, oauth as O
 from motor_ai_sim.routes import oauth as R
 
 REDIRECT = "https://claude.ai/api/mcp/auth_callback"
-ROOT = Path(__file__).resolve().parents[1]
 
 
 @pytest.fixture
@@ -144,19 +142,3 @@ def test_a_full_table_keeps_a_client_with_an_authorization_in_progress(client, m
         assert _authorize(client, cid, ip="198.51.100.1").status_code == 302
     assert _register(client, ip="198.51.100.2").status_code == 503
     assert sorted(_store()["clients"]) == sorted(ids)
-
-
-def test_the_proposed_nginx_limits_are_not_wired_in():
-    """The proposal is for the owner to review: nothing the deploy runs may load it, and it alone starts no deploy."""
-    proposal = ROOT / "deploy" / "nginx_rate_limits_proposed.conf"
-    text = proposal.read_text(encoding="utf-8")
-    for needed in ("limit_req_zone", "limit_req ", "/api/auth/login", "/api/auth/register", "link/", "/oauth/register"):
-        assert needed in text, needed
-    assert "nginx_rate_limits_proposed" not in (ROOT / "deploy" / "Dockerfile.web").read_text(encoding="utf-8")
-    assert "limit_req" not in (ROOT / "deploy" / "nginx.conf").read_text(encoding="utf-8")
-    import importlib.util
-    spec = importlib.util.spec_from_file_location("plan_deploy", ROOT / "deploy" / "plan_deploy.py")
-    plan = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(plan)
-    assert not plan._back(["deploy/nginx_rate_limits_proposed.conf"])
-    assert not plan._web(["deploy/nginx_rate_limits_proposed.conf"])

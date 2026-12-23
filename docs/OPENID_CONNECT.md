@@ -19,21 +19,27 @@ second case is written to the log (`error`, with the workspace id of the account
 | `POST /oauth/token` | `client_secret_basic` or `client_secret_post` |
 | `GET /oauth/userinfo` | Bearer access token |
 | `POST /oauth/revoke` | RFC 7009 |
-| `GET /oauth/logout` | RP-initiated logout: `id_token_hint` (required, may be expired), `post_logout_redirect_uri` (exact), `state` |
+| `POST /oauth/logout` | RP-initiated logout, a form the browser sends: `id_token_hint` (required, may be expired), `post_logout_redirect_uri` (exact), `state`. `GET` works too, but leaves the address and the name of the person in the access logs on the way: use `POST` |
+
+Sign-ins in progress are limited: 1000 for everybody, 20 for one address (IPv6: one /64); more answer `temporarily_unavailable`. A
+`prompt=none` request is answered at once and does not count.
 
 Scopes: `openid email profile`. The ID token is signed with RS256 and lives 10 minutes.
 
 | claim | meaning |
 |---|---|
 | `sub` | the permanent random id of the account; not the address, not a hash of it. The key an application stores |
-| `email`, `email_verified` | scope `email`. `true` only when the account record says the address was confirmed; an old record without the field gives `false`. Never link accounts by an address that is not `true` |
+| `email`, `email_verified` | scope `email`. `true` only when the person has shown that the mailbox is theirs: a mailed link, a password reset or Google. An administrator's approval does not count, and an old record without the field gives `false` until the next Google sign-in or password reset. Never link accounts by an address that is not `true` |
 | `name` | scope `profile`, when the person gave one |
-| `auth_time` | when the person really signed in (password or Google), not the last renewal |
-| `auth_method` | `password` or `google` |
-| `amr` | `["pwd"]` after a password; absent after Google, which does not tell how it checked the person |
+| `auth_time` | when the person really signed in (password or Google), not the last renewal. A password changed inside a session sets it anew |
+| `auth_method` | `password`, `google` or `region_handoff` (arrived signed in from our other region's server); absent when the session does not say |
+| `amr` | `["pwd"]` after a password, otherwise absent: Google does not tell how it checked the person |
 | `sid` | id of this sign-on (for logging), not the AeroStator session |
 
 There is no second factor, so no claim says there was one.
+
+`max_age` and `prompt=login` are answered only by a password or by a Google credential issued within the last 5 minutes; a Google
+credential signs a person in once.
 
 ## Applications
 
@@ -42,11 +48,12 @@ self-registered app cannot take their name or their scopes. There is no consent 
 
 | client | refresh token |
 |---|---|
-| `chat` | yes, rotated at every use, 7 days, at most 30 days from the sign-in |
+| `chat` | no: it keeps its own session and asks for the state of its people (below) |
 | `shop` | no |
 | `erp` | no |
 
-An application without a refresh token asks again with `prompt=none` (answer: a new code, or `login_required`).
+Such an application asks again with `prompt=none` (answer: a new code, or `login_required`). The server can give out refresh tokens
+(`refresh` in `CLIENTS`: rotated at every use, 7 days, at most 30 days from the sign-in); no client uses them now.
 
 ## Switches (`/etc/motres/api.env`)
 
@@ -75,15 +82,36 @@ The key file and the account ids belong in the backup of the account store, and 
 | event | what follows |
 |---|---|
 | sign-out in AeroStator, or `/oauth/logout` | the session and every sign-on made from it end; an application sees it at its next refresh, `userinfo` or `prompt=none` |
-| password change or reset, session revoked by an administrator | the same |
-| account disabled or deleted | the same |
+| password change or reset, session revoked by an administrator | the same; the session in which the person changed the password goes on with a new `auth_time` and answers the applications when they ask again |
+| "Sign out everywhere" | the same for every session |
+| the same with "the account was taken over" (the person's or an administrator's own word) | also its agent keys and connected AI apps; `keys_since` moves (below) |
+| account disabled or deleted | the same as a sign-out, for good: enabling the account again gives no old sign-in or key back |
+| an administrator set the password | also no sign-on to an application until the person sets a password of their own through the mailed link |
 | AeroStator closed the session for idling | the applications go on (the person may be working there); `prompt=none` answers `login_required` |
 | the account store cannot be read | 503 `temporarily_unavailable`; nothing is revoked |
 
 So an application must ask at least once a day. The access token lives 15 minutes and is checked against the account at every use.
 There is no back-channel logout.
 
+## The state of the people of the chat
+
+`POST /api/integrations/chat/people/status`, server to server, signed as described in `chat_calls.py`. Body: `{"subs": [at most 200],
+"n": "<random, used once>"}`. Without `MOTRES_CHAT_CALLS_SECRET` the route is a 404 and everything else works as before.
+
+    {"people": {"<sub>": {"state": "active", "sessions_since": 1790000000, "keys_since": null}}}
+
+One entry for every `sub` asked. Times are whole seconds of this server's clock, the one `auth_time` comes from, or `null`.
+
+| field | meaning |
+|---|---|
+| `state` | `active`; `disabled` (may not sign in now); `deleted`; `moved` (the home of the account is the other region); `unknown` (this `sub` never signed in to the chat, nothing else is said about it) |
+| `sessions_since` | sign-ins with an earlier `auth_time` are over: password changed or reset, signed out everywhere, disabled |
+| `keys_since` | keys the application gave out before this moment are over too. Moves only when the person or an administrator says that the account was taken over, never by an ordinary password change |
+
+An address that changes keeps its `sub`; an account deleted and registered again is a new one. `503` = no answer now, ask again;
+nothing follows from it.
+
 ## The cookie
 
-`__Secure-es_sso`: HttpOnly, Secure, SameSite=Lax, only for `/oauth/authorize`. It names the AeroStator session and is signed; no
-other route reads it, so it opens nothing in the API. It is set by `GET /api/me` and by the sign-on itself, and cleared at sign-out.
+`__Host-es_sso`: HttpOnly, Secure, SameSite=Lax, `Path=/`, no `Domain`: the browser takes it only from this host, so no other
+subdomain can set it. It names the AeroStator session and is signed; only `/oauth/authorize` reads it, so it opens nothing in the API. It is set by `GET /api/me` and by the sign-on itself, and cleared at sign-out.

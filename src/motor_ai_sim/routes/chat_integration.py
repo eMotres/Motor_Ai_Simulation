@@ -1,8 +1,10 @@
-"""The files of a project for the chat server (owner 2026-12-23: every chat project is a project here, its files and models stay here
-and are open to the people of that chat).  Server to server, never from a browser; the signature is ``chat_calls``.
+"""What the chat server asks AeroStator: the files of a project (owner 2026-12-23: every chat project is a project
+here, its files and models stay here and are open to the people of that chat) and the state of its people.  Server to server, never from a browser; the signature is ``chat_calls``.
 
     GET /api/integrations/chat/projects/{id}/files              documents and 3-D models the named person may see
     GET /api/integrations/chat/projects/{id}/files/{file_id}    the bytes; ``view=glb``: the 3-D view of a model
+    POST /api/integrations/chat/people/status                   are these accounts still in order, and from when on do old sign-ins and
+                                                                keys not count (``sign_on_people``; docs/OPENID_CONNECT.md)
 
 AeroStator decides per call, per person and per file, by the rules of the project page; the chat's own roles add nothing.  Closed here
 in addition: price-restricted and archived files, for everybody.  A project answers only while an admin has linked it to the chat
@@ -10,10 +12,12 @@ in addition: price-restricted and archived files, for everybody.  A project answ
 """
 from __future__ import annotations
 
+import json
 import logging
 from typing import Any, Dict, List, Tuple
 
 from fastapi import APIRouter, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, Response
 
 from motor_ai_sim import chat_calls as CC
@@ -25,6 +29,7 @@ router = APIRouter(prefix=PREFIX, tags=["chat-integration"], include_in_schema=F
 
 _NO_STORE = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
 _DOC, _MODEL = "d-", "m-"
+_MAX_PEOPLE = 200
 
 
 def _refusal(e: CC.Refused) -> JSONResponse:
@@ -162,3 +167,34 @@ def project_file(request: Request, project_id: str, file_id: str):
         return _refusal(e)
     except HTTPException as e:
         return _refusal(_refused(e))
+
+
+def _body(raw: bytes) -> Dict[str, Any]:
+    try:
+        d = json.loads(raw)
+    except ValueError:
+        return {}
+    return d if isinstance(d, dict) else {}
+
+
+@router.post("/people/status")
+async def people_status(request: Request):
+    raw = await request.body()
+    d = _body(raw)
+    n, subs = d.get("n"), d.get("subs")
+    try:
+        CC.verify("POST", CC.target_of(request), request.headers, n if isinstance(n, str) else "", raw)
+        if set(d) != {"n", "subs"} or not isinstance(subs, list) or len(subs) > _MAX_PEOPLE \
+                or not all(isinstance(s, str) and 0 < len(s) <= 128 for s in subs):
+            raise CC.Refused(422, "bad_request")
+        return JSONResponse({"people": await run_in_threadpool(_status, subs)}, headers=_NO_STORE)
+    except CC.Refused as e:
+        return _refusal(e)
+
+
+def _status(subs: list) -> Dict[str, Dict[str, Any]]:
+    from motor_ai_sim import oauth, sign_on_people, users
+    try:
+        return sign_on_people.status("chat", subs)
+    except (oauth.OAuthError, users.StoreUnavailable) as e:
+        raise CC.Refused(503, "unavailable") from e

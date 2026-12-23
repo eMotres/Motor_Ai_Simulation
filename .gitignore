@@ -165,6 +165,7 @@ config/data_moves.json
 config/data_moves_audit.jsonl
 
 config/oauth_grants.json
+config/google_credentials_used.json
 config/die_access.json
 config/cluster/
 config/cost_basis.json

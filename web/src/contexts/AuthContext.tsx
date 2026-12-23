@@ -15,6 +15,7 @@ import IdleSignedOutNotice from '../components/auth/IdleSignedOutNotice';
 import { pendingEmailLink, requestedAuthMode } from '../lib/localAuth';
 import { meFailureAction, meResponseUsable, meRetryDelayMs } from '../lib/authFallback';
 import { addressAfterSignIn, isAppLinkPath, rememberReturnTo, takeReturnTo } from '../lib/appLink';
+import { isEmbedPath } from '../lib/embedPage';
 import { applyLandingMotor } from '../lib/landingMotorApply';
 
 const API = (import.meta.env.VITE_API_URL ?? 'http://localhost:8001') as string;
@@ -130,6 +131,8 @@ function toAuthUser(u: SessionUser | null): AuthUser | null {
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<AuthUser | null>(() => toAuthUser(getStoredUser()));
+  // the page inside another site's frame has its own sign-in link (a new tab): no dialog and no notice there
+  const [embedded] = useState<boolean>(() => isEmbedPath(window.location.pathname));
   // The session restores synchronously from localStorage — nothing to wait for.
   const loading = false;
   const [role, setRole] = useState<string>('anon');
@@ -145,7 +148,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // A mailed ?verify= / ?reset= link opens the dialog, which consumes it; so
   // does ?signup=1 / ?signin=1 (the links the MCP discovery tools hand out).
   const [loginOpen, setLoginOpen] = useState<boolean>(
-    () => pendingEmailLink() !== null || (requestedAuthMode() !== null && !getStoredUser()));
+    () => !embedded && (pendingEmailLink() !== null || (requestedAuthMode() !== null && !getStoredUser())));
   const [loginOpts, setLoginOpts] = useState<SignInOptions>(
     () => ({ mode: requestedAuthMode() ?? 'signin' }));
   // A link to a page of the app (a production or one of its tabs, a development project, a motor step - the links in the activity
@@ -338,7 +341,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       {children}
       <LoginDialog open={loginOpen} onClose={() => setLoginOpen(false)} onSignedIn={onSignedIn}
         initialMode={loginOpts.mode} initialTab={loginOpts.tab} returnTo={loginOpts.returnTo} />
-      <IdleSignedOutNotice open={idleClosed && !user} onClose={() => setIdleClosed(false)}
+      <IdleSignedOutNotice open={idleClosed && !user && !embedded} onClose={() => setIdleClosed(false)}
         onSignIn={() => { setIdleClosed(false); void signIn(); }} />
       <Snackbar open={storeBusy} anchorOrigin={{ vertical: 'bottom', horizontal: 'left' }}>
         <Alert severity="warning" variant="outlined" sx={{ fontSize: 12, py: 0.25 }}>

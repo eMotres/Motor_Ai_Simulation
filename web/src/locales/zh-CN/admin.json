@@ -1,6 +1,8 @@
 {
   "admin": "管理",
   "users": {
+    "takenOver": "账户被他人使用：全部终止",
+    "takenOverTip": "有人冒用了此账户。将终止其会话、智能体密钥和已连接的 AI 应用，包括我们的其他应用。",
     "agentBadge": "智能体",
     "createAgentKey": "创建智能体密钥"
   },

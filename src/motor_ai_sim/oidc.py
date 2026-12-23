@@ -45,17 +45,19 @@ ACCESS_TTL_S = 900                # 15 min: a closed session or account is notic
 REFRESH_TTL_S = 7 * 86400         # rotated on every use
 GRANT_MAX_AGE_S = 30 * 86400      # never longer than this without a new authorization
 MAX_PENDING_REQUESTS = 1000       # own cap: anonymous MCP authorizations cannot fill it, nor it theirs
+MAX_PENDING_PER_ADDRESS = 20      # sign-in pages opened from one address and not finished yet
+GOOGLE_PROOF_S = 300              # a new sign-in was asked for: Google must have confirmed the person this recently
 MAX_GRANTS_PER_ACCOUNT = 200      # a silent re-check makes a grant; the oldest go first
 #: A rotated key signs only after every client has had time to fetch the new key set.
 KEY_ACTIVATION_S = 2 * 3600
 #: A replaced key stays published while a token it signed can still come back as an ``id_token_hint``.
 KEY_KEEP_S = GRANT_MAX_AGE_S + 86400
-COOKIE_NAME = "__Secure-es_sso"
-COOKIE_PATH = "/oauth/authorize"
+COOKIE_NAME = "__Host-es_sso"     # the prefix makes the browser refuse it from any other host, and requires the path /
+COOKIE_PATH = "/"
 
 #: Our applications.  The return addresses are compared as exact strings.
 CLIENTS: Dict[str, Dict[str, Any]] = {
-    "chat": {"name": "AeroStator Chat", "refresh": True,
+    "chat": {"name": "AeroStator Chat", "refresh": False,
              "redirect_uris": ("https://chat.aerostator.com/api/oidc/callback",),
              "post_logout_redirect_uris": ("https://chat.aerostator.com/",)},
     "shop": {"name": "eMotres", "refresh": False,
@@ -271,18 +273,26 @@ def _here(email: str, rec: Dict[str, Any]) -> bool:
 
 
 def _account(email: str) -> Optional[Dict[str, Any]]:
-    """The record of a person who may sign on: it exists, is enabled, is no agent and its address is not waiting for its
-    confirmation.  ``ElsewhereError`` when its home is another region."""
+    """The record of a person who may sign on: it exists, is enabled, is no agent, its address is not waiting for its
+    confirmation and its password is the person's own.  ``ElsewhereError`` when its home is another region."""
     from motor_ai_sim import users as U
     try:
         rec = U._load().get(U._norm(email))
     except U.StoreUnavailable as e:
         raise Unavailable() from e
-    if not rec or rec.get("disabled") or rec.get("kind") == "agent" or not U.is_verified(rec):
+    if not rec or rec.get("disabled") or rec.get("kind") == "agent" or not U.is_verified(rec) \
+            or U.needs_own_password(rec):
         return None
     if not _here(email, rec):
         raise ElsewhereError()
     return rec
+
+
+def _refusal_text(email: str) -> str:
+    from motor_ai_sim import users as U
+    if U.needs_own_password(U.get_user(email)):
+        return "Set your own password first: use Forgot password on the sign-in page."
+    return "this account cannot sign in to other applications"
 
 
 def _session(sid: str) -> Optional[Dict[str, Any]]:
@@ -331,7 +341,7 @@ def _mutate(fn: Callable[[Dict[str, Any]], None]) -> None:
 
 # ── authorize ────────────────────────────────────────────────────────────────
 
-def start_authorization(params: List[Tuple[str, str]], cookie: Optional[str] = None) -> str:
+def start_authorization(params: List[Tuple[str, str]], cookie: Optional[str] = None, address: str = "") -> str:
     """Validate an /oauth/authorize request of one of our clients -> the address to send the browser to: the client's (signed in
     already) or our sign-in page.  ``OAuthError`` = never redirect; ``AuthorizeRedirectError`` = the error goes to the client."""
     q = dict(params)
@@ -383,18 +393,34 @@ def start_authorization(params: List[Tuple[str, str]], cookie: Optional[str] = N
         raise back(e.error, e.description) from e
     if prompt == "none":
         raise back("login_required", "sign in to AeroStator first")
-    rid = secrets.token_urlsafe(24)
+    from motor_ai_sim.log_redaction import hash_ip
+    rid, addr = secrets.token_urlsafe(24), hash_ip(address)
 
     def _fn(d):
-        if sum(1 for x in d["requests"].values() if x.get("oidc") and (x.get("expires_at") or 0) >= now) >= MAX_PENDING_REQUESTS:
+        waiting = [x for x in d["requests"].values() if x.get("oidc") and (x.get("expires_at") or 0) >= now]
+        if len(waiting) >= MAX_PENDING_REQUESTS or (addr and sum(x.get("addr") == addr for x in waiting) >= MAX_PENDING_PER_ADDRESS):
             raise back("temporarily_unavailable", "too many authorizations in progress; try again in a few minutes")
-        d["requests"][rid] = {"id": rid, "oidc": True, **r, "created_at": now, "expires_at": now + _o.REQUEST_TTL_S}
+        d["requests"][rid] = {"id": rid, "oidc": True, **r, "addr": addr, "created_at": now, "expires_at": now + _o.REQUEST_TTL_S}
     _mutate(_fn)
     return _o.consent_path(rid)
 
 
+def _signed_in(s: Dict[str, Any]) -> Tuple[float, Optional[str]]:
+    """When and how the person of a session last proved who they are; how = None when the record does not say."""
+    if s.get("auth_at"):                                # the password was asked for again inside the session (sessions.proved)
+        return float(s["auth_at"]), "password"
+    return float(s.get("created") or 0), s.get("login_method") or None
+
+
 def _fresh_enough(r: Dict[str, Any], s: Dict[str, Any]) -> bool:
-    return r.get("min_auth_time") is None or float(s.get("created") or 0) >= float(r["min_auth_time"])
+    """Is the sign-in new enough for the request?  Only a sign-in that happened here counts as new: not the arrival from another
+    region, and a Google answer only when Google gave it shortly before."""
+    if r.get("min_auth_time") is None:
+        return True
+    at, method = _signed_in(s)
+    if method == "google" and at - float(s.get("proof_at") or 0) > GOOGLE_PROOF_S:
+        return False
+    return method in ("password", "google") and at >= float(r["min_auth_time"])
 
 
 def _pending(rid: str) -> Optional[Dict[str, Any]]:
@@ -420,7 +446,7 @@ def complete(rid: str, email: str, sid: str) -> Optional[str]:
     if not s or _o._norm_email(s.get("email")) != _o._norm_email(email):
         raise OAuthError("login_required", "sign in again", 401)
     if not _account(email):
-        raise OAuthError("access_denied", "this account cannot sign in to other applications", 403)
+        raise OAuthError("access_denied", _refusal_text(email), 403)
     return _issue_code(r, s, rid) if _fresh_enough(r, s) else None
 
 
@@ -431,14 +457,15 @@ def _issue_code(r: Dict[str, Any], s: Dict[str, Any], rid: Optional[str] = None)
     except (U.StoreUnavailable, KeyError) as e:
         raise Unavailable() from e
     code = secrets.token_urlsafe(32)
+    at, method = _signed_in(s)
 
     def _fn(d):
         if rid is not None and d["requests"].pop(rid, None) is None:      # answered in another tab meanwhile
             raise OAuthError("invalid_request", "This sign-in expired. Start again from the application.", 404)
         d["oidc_codes"][_o._h(code)] = {
             **{k: r[k] for k in ("client_id", "redirect_uri", "nonce", "scopes", "code_challenge")},
-            "owner": _o._norm_email(s["email"]), "sub": sub, "sid": s["sid"], "auth_time": int(s["created"]),
-            "auth_method": s.get("login_method") or "password", "expires_at": _now() + CODE_TTL_S}
+            "owner": _o._norm_email(s["email"]), "sub": sub, "sid": s["sid"], "auth_time": int(at),
+            "auth_method": method, "expires_at": _now() + CODE_TTL_S}
     _mutate(_fn)
     p = {"code": code, "iss": _o.base_url()}
     if r.get("state") is not None:
@@ -451,8 +478,8 @@ def _issue_code(r: Dict[str, Any], s: Dict[str, Any], rid: Optional[str] = None)
 def _identity(g: Dict[str, Any], rec: Dict[str, Any]) -> Dict[str, Any]:
     out: Dict[str, Any] = {"sub": g["sub"]}
     if "email" in g["scopes"]:
-        # only what the record says: an old account without the field may sign in, but nobody proved its address to us
-        out |= {"email": g["owner"], "email_verified": rec.get("email_verified") is True}
+        from motor_ai_sim.users import address_proven
+        out |= {"email": g["owner"], "email_verified": address_proven(rec)}
     if "profile" in g["scopes"] and rec.get("name"):
         out["name"] = rec["name"]
     return out
@@ -478,9 +505,11 @@ def _tokens(c: Dict[str, Any], g: Dict[str, Any], rec: Dict[str, Any], nonce: Op
     at = f"{ACCESS_PREFIX}{g['id']}_{secrets.token_urlsafe(32)}"
     g["access_hash"], g["access_exp"] = _o._h(at), now + ACCESS_TTL_S
     claims = {"iss": _o.base_url(), "aud": c["client_id"], "iat": int(now), "exp": int(now) + ID_TOKEN_TTL_S,
-              "auth_time": g["auth_time"], "auth_method": g["auth_method"], "sid": g["id"],
+              "auth_time": g["auth_time"], "sid": g["id"],
               "at_hash": _b64(hashlib.sha256(at.encode("ascii")).digest()[:16]), **_identity(g, rec)}
-    if g["auth_method"] == "password":                  # Google does not tell us how it signed the person in
+    if g.get("auth_method"):                            # an old session may not say how it began: then nothing is claimed
+        claims["auth_method"] = g["auth_method"]
+    if g.get("auth_method") == "password":              # Google does not tell us how it signed the person in
         claims["amr"] = ["pwd"]
     if nonce is not None:
         claims["nonce"] = nonce
@@ -546,6 +575,8 @@ def _exchange(c, form, d) -> Dict[str, Any]:
         del d["oidc_grants"][x["id"]]
     d["oidc_grants"][g["id"]] = g
     r["gid"] = g["id"]
+    from motor_ai_sim import sign_on_people
+    sign_on_people.seen(d, g["sub"], c["client_id"], _now())
     return tok
 
 
@@ -624,6 +655,24 @@ def end_grants(email: str, sid: str) -> int:
     return hit["n"]
 
 
+def end_all_grants(email: str) -> int:
+    """Every application grant and unused code of the account ends -> how many grants."""
+    if not _o.store_path().is_file():
+        return 0
+    owner = _o._norm_email(email)
+    hit = {"n": 0}
+
+    def _fn(d):
+        for g in d["oidc_grants"].values():
+            if g["owner"] == owner and not g.get("revoked_at"):
+                g["revoked_at"] = _now()
+                hit["n"] += 1
+        for k in [k for k, r in d["oidc_codes"].items() if r["owner"] == owner]:
+            del d["oidc_codes"][k]
+    _mutate(_fn)
+    return hit["n"]
+
+
 def end_session(q: Dict[str, str]) -> Tuple[str, Optional[Dict[str, Any]]]:
     """RP-initiated logout -> (where the browser goes, the AeroStator session that ended or None).
 
@@ -677,7 +726,8 @@ def _cookie_sid(value: Optional[str]) -> Optional[str]:
 
 
 def set_cookie(response, sid: Optional[str]) -> None:
-    """Tell /oauth/authorize - and nothing else - which session this browser has.  Never raises: a page must load without it."""
+    """Tell /oauth/authorize which session this browser has; no other route reads it, the API takes no cookie.  Never raises: a
+    page must load without it."""
     if not sid or not cookie_enabled():
         return
     try:

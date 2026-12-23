@@ -217,6 +217,16 @@ def from_scope(scope) -> str:
     return resolve(peer, hdrs)
 
 
+def bucket(ip: str) -> str:
+    """The address a per-address limit counts: one IPv6 connection has a whole /64, so that is one address."""
+    a = _ip(ip)
+    if a is None:
+        return ip
+    if a.version == 6:
+        return str(a.ipv4_mapped or ipaddress.ip_network((int(a), 64), strict=False))
+    return str(a)
+
+
 def from_request(request) -> str:
     """Resolve from a Starlette/FastAPI ``Request``."""
     if request is None:

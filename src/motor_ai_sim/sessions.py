@@ -152,9 +152,13 @@ def new_sid() -> str:
     return secrets.token_hex(16)
 
 
+#: How a sign-in can begin; anything else is stored as "" (unknown), never as one of these.
+LOGIN_METHODS = ("password", "google", "region_handoff")
+
+
 def create(email: str, *, expires: float, login_method: str = "password",
-           ip: str = "", user_agent: str = "", sid: Optional[str] = None) -> str:
-    """Record a new session and return its sid.  Never raises: a store that
+           ip: str = "", user_agent: str = "", sid: Optional[str] = None, proof_at: Optional[float] = None) -> str:
+    """Record a new session and return its sid.  ``proof_at``: when Google confirmed the person, for a Google sign-in.  Never raises: a store that
     cannot be written must not stop a sign-in (the token still works, it just
     cannot be listed or revoked until the store recovers)."""
     sid = sid or new_sid()
@@ -168,9 +172,11 @@ def create(email: str, *, expires: float, login_method: str = "password",
         "expires": float(expires),
         "user_agent": _short_ua(user_agent),
         "ip": _ip(ip),
-        "login_method": login_method if login_method in ("password", "google") else "password",
+        "login_method": login_method if login_method in LOGIN_METHODS else "",
         "revoked": False,
     }
+    if proof_at is not None:
+        rec["proof_at"] = float(proof_at)
     try:
         with _LOCK:
             # An unreadable registry is NEVER replaced by an empty one: that would erase every revocation and
@@ -262,6 +268,16 @@ def revoke_all(email: str, *, keep_sid: str = "") -> int:
         if changed:
             _save(d)
         return n
+
+
+def proved(sid: str, at: float) -> None:
+    """The person of this session has just entered the password again (changing it): their sign-in counts as new from ``at`` on."""
+    with _LOCK:
+        d = _load()
+        rec = d.get(sid)
+        if isinstance(rec, dict):
+            rec["auth_at"] = float(at)
+            _save(d)
 
 
 def extend(sid: str, expires: float) -> None:
@@ -491,7 +507,7 @@ def public(rec: dict) -> dict:
         "expires": rec.get("expires"),
         "userAgent": rec.get("user_agent") or "",
         "ip": rec.get("ip") or "",
-        "loginMethod": rec.get("login_method") or "password",
+        "loginMethod": rec.get("login_method") or "",
         "revoked": bool(rec.get("revoked")),
         "revokedAt": rec.get("revoked_at"),
         "revokedReason": rec.get("revoked_reason") or "",

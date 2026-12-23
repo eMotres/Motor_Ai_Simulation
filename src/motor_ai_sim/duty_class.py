@@ -25,6 +25,8 @@ from __future__ import annotations
 import math
 from typing import Any, Dict, Mapping, Optional
 
+from motor_ai_sim.demag_limit import part_words
+
 SHORT_TIME = "short_time"
 CONTINUOUS = "continuous"
 
@@ -94,6 +96,11 @@ def _only_advisory_over(t: Mapping[str, Any]) -> bool:
 
 
 def _holds_its_current(coupled: Mapping[str, Any]) -> bool:
+    # a point past the magnet's Br loss limit is held by nothing (2026-12-23;
+    # a record from before the limit carries no `br_loss` and reads as it did)
+    br = coupled.get("br_loss")
+    if isinstance(br, Mapping) and br.get("over") is True:
+        return False
     t = coupled.get("time_to_limit")
     if isinstance(t, Mapping) and (t.get("within_limits") is True
                                    or _only_advisory_over(t)):
@@ -156,7 +163,8 @@ def short_time_words(info: Optional[Mapping[str, Any]]) -> str:
     lim = _num(i.get("limit_c"))
     tail = ""
     if part:
-        tail = " (%s%s)" % (part, "" if lim is None else " %g °C" % lim)
+        tail = " (%s%s)" % (part_words(part),
+                            "" if lim is None else " %g °C" % lim)
     return "short-time: %s from cold%s" % (fmt_duration(i["time_to_limit_s"]),
                                            tail)
 

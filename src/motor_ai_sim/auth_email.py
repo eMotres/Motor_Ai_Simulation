@@ -204,8 +204,9 @@ def wants_zh(lang: str = "", to: str = "") -> bool:
 
 
 def verify_mail(to: str, url: str, return_path: str = "",
-                return_host: str = "", zh: bool = False) -> tuple[str, str]:
-    """``url`` is the ready link (``short_link``); it sits on a line of its own."""
+                return_host: str = "", zh: bool = False, application: str = "") -> tuple[str, str]:
+    """``url`` is the ready link (``short_link``); it sits on a line of its own.  ``application``: the sign-up was started from the
+    sign-in of this application of ours, not from the window of an AI app."""
     where = f" (it will return to {return_host})" if return_host else ""
     cont = ("\nIt also brings you back to the page where you were connecting "
             f"an AI app{where}, to finish that. If you did not start "
@@ -213,6 +214,9 @@ def verify_mail(to: str, url: str, return_path: str = "",
             if return_path else "")
     zh_cont = ("\n它还会带您回到刚才连接 AI 应用的页面以完成连接。如果刚才不是您本人在连接 AI 应用，请不要在那里授权。\n"
                if return_path else "")
+    if application and return_path:
+        cont = f"\nIt also brings you back to signing in to {application}.\n"
+        zh_cont = f"\n它还会带您回到 {application} 的登录页面。\n"
     body = ("Hello,\n\nconfirm this address to activate your account:\n\n"
             f"{url}\n{cont}\nThe link works once and expires in 24 hours. If you did "
             "not sign up, ignore this message.\n")

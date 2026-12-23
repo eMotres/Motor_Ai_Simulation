@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import secrets
 import time
 
 import httpx
@@ -175,7 +176,7 @@ def test_google_sign_in_on_the_wrong_server_carries_a_ticket(env):
     env["mp"].setattr(A, "GOOGLE_CLIENT_ID", "test-client")
     env["mp"].setattr(A, "_verify_google_token", lambda cred: {"email": "g.person@example.com", "email_verified": True})
     _directory_has("g.person@example.com")
-    r = client.post("/api/auth/google", json={"credential": "x"})
+    r = client.post("/api/auth/google", json={"credential": secrets.token_hex(8)})
     assert r.status_code == 421, r.text
     assert r.json()["detail"]["handoff"].startswith("v1.") and env["U"].get_user("g.person@example.com") is None
 

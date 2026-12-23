@@ -36,6 +36,7 @@ Everything runs in the pytest tmp area against copies; the real
 from __future__ import annotations
 
 import shutil
+import secrets
 import time
 from pathlib import Path
 
@@ -167,7 +168,7 @@ def google(monkeypatch):
                            "aud": client_id, "sub": "g-" + email,
                            "email": email, "email_verified": verified,
                            "name": name or email.split("@")[0],
-                           "iat": now, "exp": now + 3600},
+                           "iat": now, "exp": now + 3600, "jti": secrets.token_hex(8)},
                           key, algorithm="RS256", headers={"kid": kid})
 
     return _token

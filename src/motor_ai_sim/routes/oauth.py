@@ -128,11 +128,13 @@ def authorize(request: Request):
 
 
 def _sign_on(request: Request, ip: str):
+    from motor_ai_sim.client_ip import bucket
+    ip = bucket(ip)
     if _limits.OIDC_AUTHORIZE_IP.blocked(ip):
         return _too_many()
     _limits.OIDC_AUTHORIZE_IP.hit(ip)
     try:
-        to = _oidc.start_authorization(request.query_params.multi_items(), request.cookies.get(_oidc.COOKIE_NAME))
+        to = _oidc.start_authorization(request.query_params.multi_items(), request.cookies.get(_oidc.COOKIE_NAME), ip)
     except _o.AuthorizeRedirectError as e:
         to = e.location()
     except _o.OAuthError as e:

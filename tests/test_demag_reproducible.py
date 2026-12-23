@@ -73,12 +73,15 @@ def _clear_warm_cache() -> None:
 
 def _run() -> Dict[str, Any]:
     set_request_materials(OVERRIDE)
+    # the carried magnet is what these legs measure, so they name it
+    tok = F._UNDAMAGED_MAGNET_CTX.set(False)
     try:
         # the warm-seed legs are the MARCH's (TDM ignores the seed)
         return fem_transient_sliding_band(geo_override=dict(GEO_30MM), rpm=RPM,
                                           connection=CONNECTION, eddy_method="march",
                                           **CASE)
     finally:
+        F._UNDAMAGED_MAGNET_CTX.reset(tok)
         set_request_materials(None)
 
 

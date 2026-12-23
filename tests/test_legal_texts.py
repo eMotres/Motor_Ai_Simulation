@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import secrets
 import stat
 from pathlib import Path
 
@@ -254,7 +255,7 @@ def test_a_storage_failure_never_blocks_the_account(env):
 def _google_as(env, email, extra=None):
     env["mp"].setattr(env["A"], "GOOGLE_CLIENT_ID", "test-client")
     env["mp"].setattr(env["A"], "_verify_google_token", lambda cred: {"email": email, "email_verified": True, "sub": "g-1", "name": "G User"})
-    return client.post("/api/auth/google", json={"credential": "x", **(extra or {})}, headers={"X-Forwarded-For": "203.0.113.50"})
+    return client.post("/api/auth/google", json={"credential": secrets.token_hex(8), **(extra or {})}, headers={"X-Forwarded-For": "203.0.113.50"})
 
 
 def test_first_google_sign_in_needs_the_box_but_an_existing_account_never_does(env):

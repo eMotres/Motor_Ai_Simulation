@@ -94,6 +94,7 @@ from motor_ai_sim import coupled_continuous_rating as _ccr
 from motor_ai_sim import coupled_duty_cycle as _cdc
 from motor_ai_sim import coupled_pwm_final as _pwmf
 from motor_ai_sim import coupled_time_to_limit as _ttl
+from motor_ai_sim import demag_limit as _dml
 from motor_ai_sim import progress_stages as _pstg
 from motor_ai_sim import run_recording as _rr
 from motor_ai_sim import run_history as _RH
@@ -1600,8 +1601,13 @@ def _ttl_rated_state(die: str, cfg: str, duties: List[Dict[str, Any]],
 def _ttl_step(body: Dict[str, Any], cooling: Dict[str, Any],
               em_summary: Dict[str, Any], field: Dict[str, Any], *,
               bearing_temp_c: Optional[float],
-              runaway: bool) -> Optional[Dict[str, Any]]:
+              runaway: bool,
+              br_limit: Optional[Mapping[str, Any]] = None
+              ) -> Optional[Dict[str, Any]]:
     """The ``time_to_limit`` block for the point this loop just solved.
+
+    ``br_limit`` (:func:`_br_limit_step`) adds the magnet's Br loss to the
+    judged parts, as the magnet temperature it reaches its limit at.
 
     ``None`` whenever the answer cannot be formed — no map, no capacities, no
     limits on this machine.  NEVER an exception out of here: the loop solved the
@@ -1655,6 +1661,15 @@ def _ttl_step(body: Dict[str, Any], cooling: Dict[str, Any],
         winding_limit_c=_winding_peak_limit_for(body), peak_winding=True,
         magnet_limit_c=(float(body["magnet_limit_c"])
                         if body.get("magnet_limit_c") not in (None, "") else None))
+    if br_limit and _ccr._num(br_limit.get("temperature_c")) is not None:
+        _off_m, _ = _ttl._offset(field, "magnet")
+        _at_m = _ccr.field_reading(field, "magnet")
+        if _at_m is not None:
+            limits = list(limits or ()) + [_ttl.PartLimit(
+                part=_dml.PART, node="magnet",
+                limit_c=float(br_limit["temperature_c"]),
+                offset_k=float(_off_m), at_point_c=float(_at_m),
+                source=str(br_limit.get("source") or ""))]
     if not limits:
         return None
     try:
@@ -1668,6 +1683,76 @@ def _ttl_step(body: Dict[str, Any], cooling: Dict[str, Any],
     except _cdc.DutyCycleError as exc:
         log.info("coupled: the time to the limit was not computed (%s)", exc)
         return None
+
+
+# ---------------------------------------------------------------------------
+# THE Br LOSS AS THE FIRST LIMIT REACHED (owner 2026-12-23)
+# ---------------------------------------------------------------------------
+# The pass made at the winding's or the magnet card's limit says how much Br
+# the magnets lost.  Inside `demag_limit.BR_LOSS_LIMIT_PCT` nothing below runs
+# and the answer is what it always was.  Past it, the magnet temperature the
+# loss reaches the limit at is searched with a few electromagnetic passes at
+# colder magnets, each from an UNDAMAGED magnet (the loss of a magnet heated to
+# T is the loss solved at T: it only ratchets down), and that temperature joins
+# the limits the step response is integrated to.
+
+def _br_limit_step(body: Dict[str, Any], trials: List[Tuple[float, float]], *,
+                   time_to_limit: Optional[Dict[str, Any]],
+                   cooling: Dict[str, Any], em_summary: Dict[str, Any],
+                   field: Dict[str, Any], coil_temp_c: float,
+                   inverter: Optional[Dict[str, Any]],
+                   controller: Optional["_ControllerLoop"], runaway: bool
+                   ) -> Optional[Tuple[Dict[str, Any], Dict[str, Any]]]:
+    """``(time_to_limit, br_limit)`` with the Br loss judged, or ``None``.
+
+    ``trials`` — ``[(magnet °C, Br loss %), …]`` solved so far, the point over
+    the limit among them; the probes made here are appended.  They run as
+    BACKGROUND passes, so the run's own last result, snapshot and stored state
+    stay the answer's.
+    """
+    from motor_ai_sim.routes.simulation import _BACKGROUND_RUN
+    cold = (((time_to_limit or {}).get("starts") or {}).get("cold") or {}).get(
+        "start_state_c") or {}
+    floor = _ccr._num(cold.get("magnet"))
+    if floor is None:
+        floor = _ccr._num((cooling or {}).get("ambient_temp"))
+    floor = 25.0 if floor is None else float(floor)
+    st = controller.state() if controller is not None else None
+    tok = _BACKGROUND_RUN.set(True)
+    try:
+        for k in range(_dml.TEMP_MAX_PROBES):
+            t = _dml.next_temperature(trials, floor_c=floor)
+            t = None if t is None else round(float(t), 1)
+            if t is None or any(abs(t - p[0]) < 0.05 for p in trials):
+                break
+            _progress.update(phase="Br loss limit — EM with the magnets at "
+                                   "%.1f °C (%d/%d)"
+                                   % (t, k + 1, _dml.TEMP_MAX_PROBES))
+            em = _em_run(body, coil_temp_c=float(coil_temp_c), magnet_temp_c=t,
+                         inverter=inverter, controller=controller)
+            loss = _dml.loss_pct(em.get("summary"))
+            if loss is None:
+                break
+            trials.append((t, float(loss)))
+    except HTTPException as exc:
+        log.warning("coupled: a Br loss probe was refused: %s",
+                    _detail_text(exc))
+    finally:
+        _BACKGROUND_RUN.reset(tok)
+        if controller is not None:
+            controller.restore(st)
+    t_br, solved = _dml.limit_temperature(trials, floor_c=floor)
+    rec = {
+        "limit_pct": _dml.BR_LOSS_LIMIT_PCT,
+        "temperature_c": round(float(t_br), 1),
+        "basis": "solved" if solved else "interpolated",
+        "points": [{"magnet_temp_c": round(t, 1), "loss_pct": round(l, 3)}
+                   for t, l in sorted(trials)],
+        "source": "Br loss by volume at most %s" % _dml.words()}
+    ttl = _ttl_step(body, cooling, em_summary, field,
+                    bearing_temp_c=(em_summary or {}).get("bearing_temp_c"),
+                    runaway=runaway, br_limit=rec)
+    return (ttl, rec) if ttl else None
 
 
 # ---------------------------------------------------------------------------
@@ -2852,6 +2937,7 @@ def _limited_block(time_to_limit: Optional[Dict[str, Any]],
         "coil_basis": ("the winding limit" if lim["part"] == "winding"
                        else "the winding hot spot at that instant"),
         "magnet_basis": ("the magnet limit" if lim["part"] == "magnet"
+                         else "the Br loss limit" if lim["part"] == _dml.PART
                          else "the hottest magnet element at that instant"),
         "rule": ("the electromagnetic pass of a limited state uses, for each "
                  "part, the temperature the LIMIT is judged on (hot spot / "
@@ -4118,6 +4204,9 @@ def _em_run_in(body: Dict[str, Any], *, coil_temp_c: float,
               # plain Run just before switching Coupled thermal on leaves.
               ledger=bool(ledger), fresh=bool(fresh),
               restore=False, ledger_probe=False)
+    if _coupled_body_bool(body, "fresh", False):
+        # a FRESH run starts from an undamaged magnet, whatever else is named
+        kw["demag_start"] = "undamaged"
     if inverter is None:
         # THE LOOP's spelling of the drive is not the RUN's: this route accepts
         # "sine" as a synonym for the sinusoidal current source, and the
@@ -5812,7 +5901,11 @@ def run(body: Dict[str, Any] = Body(default_factory=dict),
             from motor_ai_sim import duty_fields as _df
             if _df.active_duty_is_limit():
                 tok_maps = _rr.own_limit_maps()
-        out = _run(body, authorization)
+        from motor_ai_sim.simulation import warm_library as _wlib
+        with _wlib.run_scope() as _scope:
+            out = _run(body, authorization)
+            if _answer_accepted(out):
+                _scope.accept()
         if preset_rec is not None and isinstance(out, dict):
             out["mesh_preset"] = preset_rec
         return out
@@ -5820,6 +5913,32 @@ def run(body: Dict[str, Any] = Body(default_factory=dict),
         _rr.restore_limit_maps(tok_maps)
         _rr.restore_kinds(tok_kinds)
         _rr.restore(tok)
+
+
+def _answer_accepted(out: Any) -> bool:
+    """May the magnet state of this run be offered to later runs?  Only when it
+    settled (or is the machine at its limit), without a runaway or a refusal."""
+    c = (out or {}).get("coupling") if isinstance(out, dict) else None
+    if not isinstance(c, dict) or c.get("runaway"):
+        return False
+    if c.get("warning_code") not in (None, "limited_operation"):
+        return False
+    return bool(c.get("converged")
+                or (c.get("limited") or {}).get("em_run") is True)
+
+
+def _keep_magnet_state(state: Any = None) -> None:
+    """The pass just adopted is the run's answer: its state is the one stored."""
+    from motor_ai_sim.simulation import warm_library as _wlib
+    _sc = _wlib.current_scope()
+    if _sc is not None:
+        _sc.keep(state)
+
+
+def _latest_magnet_state() -> Any:
+    from motor_ai_sim.simulation import warm_library as _wlib
+    _sc = _wlib.current_scope()
+    return None if _sc is None else _sc.latest()
 
 
 def _run(body: Dict[str, Any],
@@ -6050,6 +6169,10 @@ def _run(body: Dict[str, Any],
     # is — `None` right through a steady run, and `None` in `limits` mode too
     # whenever there is no first crossing to stop at.
     limited: Optional[Dict[str, Any]] = None
+    # the Br loss as a limit: the solved (magnet °C, loss %) points and the
+    # magnet temperature found from them (`_br_limit_step`)
+    br_trials: List[Tuple[float, float]] = []
+    br_limit: Optional[Dict[str, Any]] = None
     limited_stop = False
     # …AND THE CATALOGUE CONSTANTS (owner 2026-09-18).  One extra pass at 20/20
     # after the loop has finished, so the report can print the KV / Kt / Km /
@@ -7017,6 +7140,25 @@ def _run(body: Dict[str, Any],
                 time_to_limit, cooling=cooling, field=field,
                 passes=len(history), steady_converged=bool(converged),
                 steady_runaway=bool(runaway))
+            # INSIDE EVERY TEMPERATURE LIMIT, BUT PAST THE Br LOSS LIMIT
+            _loss0 = _dml.loss_pct(em.get("summary"))
+            if (limited is None and not runaway and _dml.over(_loss0)
+                    and em_at[1] is not None):
+                br_trials.append((float(em_at[1]), float(_loss0)))
+                _hit = _br_limit_step(
+                    body, br_trials, time_to_limit=time_to_limit,
+                    cooling=cooling, em_summary=(em.get("summary") or {}),
+                    field=field, coil_temp_c=float(em_at[0]),
+                    inverter=inverter, controller=ctl, runaway=False)
+                if _hit is not None:
+                    _lim_br = _limited_block(
+                        _hit[0], cooling=cooling, field=field,
+                        passes=len(history), steady_converged=bool(converged),
+                        steady_runaway=False)
+                    br_limit = _hit[1]
+                    if _lim_br is not None:
+                        time_to_limit, limited = _hit[0], _lim_br
+        _keep_magnet_state()
         if limited:
             from motor_ai_sim.routes import thermal as _th
             _check_cancelled(run_id)
@@ -7159,6 +7301,86 @@ def _run(body: Dict[str, Any],
                     break
                 finally:
                     _ml.BEARING_TEMP_C.reset(_tok)
+            # THE Br LOSS CAME FIRST (owner 2026-12-23): the pass at the
+            # temperature limit lost more Br than allowed, so the pull ends
+            # earlier — at the magnet temperature the loss reaches its limit.
+            # Not entered at all when the loss is inside it.
+            for _br_round in range(2):
+                _loss = _dml.loss_pct((_em_lim or {}).get("summary"))
+                if (not limited or not _dml.over(_loss) or _t_m is None
+                        or float(limited.get("t_cold_s") or 0.0) <= 0.0):
+                    break
+                _check_cancelled(run_id)
+                br_trials.append((float(_t_m), float(_loss)))
+                _hit = _br_limit_step(
+                    body, br_trials, time_to_limit=time_to_limit,
+                    cooling=cooling, em_summary=(em.get("summary") or {}),
+                    field=field, coil_temp_c=_t_c, inverter=inverter,
+                    controller=ctl, runaway=bool(runaway))
+                if _hit is None:
+                    break
+                br_limit = _hit[1]
+                _lim_br = _limited_block(
+                    _hit[0], cooling=cooling, field=field,
+                    passes=len(history), steady_converged=bool(converged),
+                    steady_runaway=bool(runaway))
+                if _lim_br is None:
+                    break
+                time_to_limit, limited = _hit[0], _lim_br
+                _t_at = limited["temperatures_at_limit"]
+                _ep = limited["em_pass_at"]
+                _t_c = round(float(_ep["coil_c"] if _ep.get("coil_c") is not None
+                                   else _t_at["winding"]), 1)
+                _t_m = round(float(_ep["magnet_c"]
+                                   if _ep.get("magnet_c") is not None
+                                   else _t_at["magnet"]), 1)
+                _ep["coil_c"], _ep["magnet_c"] = _t_c, _t_m
+                _t_b = limited.get("bearing_seat_at_limit_c")
+                log.info("coupled: the Br loss is the first limit — %s",
+                         limited["line"])
+                # a colder magnet makes more torque: the held current moves
+                for _br_hold in range(1 + (HOLD_LIMIT_MAX_PASSES
+                                           if hold_on else 0)):
+                    if hold_on:
+                        _i_n, _hinfo = _hold_next_current(
+                            hold_pts, hold["target_nm"], i_cap=hold["i_cap_a"],
+                            i_floor=0.05 * hold["i_requested_a"],
+                            damp=hold_damp, alpha_br_pct=hold_alpha_br,
+                            t_mag_next=_t_m)
+                        hold_i = float(_i_n)
+                        body = dict(body, I_phase_rms=hold_i)
+                        hold_limit_passes += 1
+                    _progress.update(
+                        phase="final pass at the Br loss limit — the machine "
+                              "after %s" % limited["t_cold_words"])
+                    _tok = _ml.BEARING_TEMP_C.set(
+                        None if _t_b is None else float(_t_b))
+                    try:
+                        _em_lim = _em_run(body, coil_temp_c=_t_c,
+                                          magnet_temp_c=_t_m,
+                                          inverter=inverter, controller=ctl)
+                    except HTTPException as exc:
+                        refusal = ("the final pass at the Br loss limit was "
+                                   "refused at coil %.1f °C / magnet %.1f °C: "
+                                   "%s — the temperatures above are the loop's "
+                                   "own last pass, not the state at the limit"
+                                   % (_t_c, _t_m, _detail_text(exc)))
+                        refusal_code = "limited_pass_refused"
+                        log.warning("coupled: %s", refusal)
+                        limited = _em_lim = None
+                        break
+                    finally:
+                        _ml.BEARING_TEMP_C.reset(_tok)
+                    if not hold_on:
+                        break
+                    _t_l = _shaft_torque_nm(_em_lim.get("summary") or {})[0]
+                    if _t_l is None or abs(_t_l) <= 0.0:
+                        break
+                    hold_err = 100.0 * (abs(_t_l) / hold["target_nm"] - 1.0)
+                    hold_pts.append((float(hold_i), abs(float(_t_l)), _t_m))
+                    hold_at = (_t_c, _t_m)
+                    if abs(hold_err) <= hold["tol_pct"]:
+                        break
             if (hold_on and limited and _em_lim
                     and abs(hold_i - _i_loop) > 1e-3):
                 # The crossing above was found on the loop's own map, solved
@@ -7190,6 +7412,7 @@ def _run(body: Dict[str, Any],
                                             if inverter else None),
                         em_map=_map_l, drive=_drv_l, excitation=_exc_l))
                 em = _em_lim
+                _keep_magnet_state()
                 em_at = (_t_c, _t_m)
                 t_coil, t_mag = _t_c, _t_m
                 _s_lim = em.get("summary") or {}
@@ -7474,6 +7697,8 @@ def _run(body: Dict[str, Any],
                             "limit_c": float(lim_c),
                             "actual_c": v.get("actual_c"),
                             "miss_K": v.get("miss_K"),
+                            **({"br_loss_pct": v["br_loss_pct"]}
+                               if v.get("br_loss_pct") is not None else {}),
                             "I_phase_rms_A": v.get("I_cont_A_rms"),
                             "coil_temp_c": v.get("coil_temp_c"),
                             "magnet_temp_c": v.get("magnet_temp_c"),
@@ -7504,6 +7729,16 @@ def _run(body: Dict[str, Any],
                         if v.get("actual_c") is not None:
                             continuous_rating["temperatures_c"][part] = round(
                                 float(v["actual_c"]), 2)
+                        if v.get("limiting_part") == _dml.PART:
+                            # THE Br LOSS LIMITS, below every temperature card
+                            _mag_v = _ccr.field_reading(v["field"], "magnet")
+                            if _mag_v is not None:
+                                continuous_rating["temperatures_c"][
+                                    "magnet"] = round(float(_mag_v), 2)
+                            continuous_rating["limiting_part"] = _dml.PART
+                            continuous_rating["limits_c"] = {
+                                **(continuous_rating.get("limits_c") or {}),
+                                _dml.PART: v["magnet_temp_c"]}
                         # THE REAL FEM TORQUE AND POWER — no longer the linear
                         # estimate: this pass really was solved.
                         from motor_ai_sim.report import shaft_view
@@ -7530,6 +7765,7 @@ def _run(body: Dict[str, Any],
                         # same replacement `limits` mode makes for the setpoint,
                         # made here for the rating instead.
                         em = v["em"]
+                        _keep_magnet_state(v.get("warm_state"))
                         field = v["field"]
                         t_coil = v["coil_temp_c"]
                         t_mag = v["magnet_temp_c"]
@@ -7750,6 +7986,7 @@ def _run(body: Dict[str, Any],
                         "pwm_final", **fin["register"]))
                 inverter, ctl = fin["inverter"], ctl_final
                 em = fin["em"]
+                _keep_magnet_state()
                 t_coil, t_mag = float(fin["coil_c"]), fin["magnet_c"]
                 t_brg = fin["bearing_c"]
                 em_at = (t_coil, t_mag)
@@ -7772,7 +8009,8 @@ def _run(body: Dict[str, Any],
                             body, cooling, (em.get("summary") or {}),
                             _field_pwm,
                             bearing_temp_c=(em.get("summary") or {}).get(
-                                "bearing_temp_c"), runaway=False)
+                                "bearing_temp_c"), runaway=False,
+                            br_limit=br_limit)
                     except Exception:                       # noqa: BLE001
                         _ttl_pwm = None
                     _lim_pwm = _ttl.limiting(_ttl_pwm) if _ttl_pwm else None
@@ -7807,7 +8045,8 @@ def _run(body: Dict[str, Any],
                     _lim_c = _ccr._num((continuous_rating.get("limits_c") or {})
                                        .get(_part))
                     _node = ("winding" if _part == "winding" else
-                             "magnet" if _part == "magnet" else _part)
+                             "magnet" if _part in ("magnet", _dml.PART)
+                             else _part)
                     _act = _ccr._num(((field or {}).get("components") or {})
                                      .get(_node, {}).get("max"))
                     _amb = _ccr._num((cooling or {}).get("ambient_temp"))
@@ -8095,6 +8334,7 @@ def _run(body: Dict[str, Any],
             refusal = ("the regime this duty asks for does not fit: %s"
                        % (regime.get("note") or ""))
             log.warning("coupled: %s", refusal)
+    _br_verdict = _dml.verdict(em.get("summary"))
     block: Dict[str, Any] = {
         # THE OPERATING POINT this loop was asked about (owner 2026-10-26): the points view shows a stored record only under
         # the point whose speed and current it was solved at, and a record with no stamp cannot be tied to any point.
@@ -8191,6 +8431,12 @@ def _run(body: Dict[str, Any],
         # motor had no saved record and a default stood in for it.
         "cooling_source": cooling_source,
         **({"limited": limited} if limited else {}),
+        # THE Br LOSS OF THE PASS REPORTED ABOVE against its limit, and what
+        # the magnets started from (owner 2026-12-23).  Absent when the run
+        # judged no demagnetisation, and on every record from before it.
+        **({"br_loss": {**_br_verdict,
+                        **({"search": br_limit} if br_limit else {})}}
+           if _br_verdict else {}),
         # THE CATALOGUE CONSTANTS (owner 2026-09-18): KV, Kt, Km and Km/kg of
         # this machine at 20 °C, for comparison with any other manufacturer's
         # page.  ABSENT — never null — when the cold pass was switched off or
@@ -9010,7 +9256,26 @@ def _cp_verify_continuous_point(body: Dict[str, Any],
             last = (v, rpm_cp, i_est)
             w_part, actual, miss, readings = _cp_judge(v.get("field") or {},
                                                        limits, _wm)
-            if (miss is not None and miss > _CP_TOL_K and i_ref
+            _loss = _dml.loss_pct((v.get("em") or {}).get("summary"))
+            if (_dml.over(_loss) and i_ref
+                    and (miss is None or miss <= _CP_TOL_K)):
+                # inside the temperature cards, past the Br loss limit: the
+                # same one correction, from the loss
+                i_br = _dml.next_current(
+                    [(i_est, float(_loss))], magnet_rise_k=float(
+                        readings.get("magnet", amb)) - amb)
+                k_current = i_br / max(
+                    _ccr._num(cp.get("I_limit_A_rms")) or i_est, 1e-9)
+                cp["correction"] = {
+                    "part": _dml.PART, "br_loss_pct": round(float(_loss), 3),
+                    "k_current": round(k_current, 4)}
+                hit = _ccr.recross(cp["curve"], k_current)
+                if hit is not None and hit[0] < rpm_cp - 1.0:
+                    rpm2, i2 = float(hit[0]), float(hit[1]) * i_ref
+                    v = one_pass(rpm2, i2, 1)
+                    n_passes = 2
+                    last = (v, rpm2, i2)
+            elif (miss is not None and miss > _CP_TOL_K and i_ref
                     and actual is not None):
                 est = _ccr._num(temps.get(w_part))
                 i_lim_real = i_est * math.sqrt(
@@ -9062,6 +9327,7 @@ def _cp_verify_continuous_point(body: Dict[str, Any],
     w_part, actual, miss, readings = _cp_judge(v.get("field") or {}, limits,
                                                _wm)
     summ = (v.get("em") or {}).get("summary") or {}
+    _loss = _dml.loss_pct(summ)
     i_solved = _ccr._num(v.get("I_cont_A_rms")) or i_est
     cp["verification_passes"] = n_passes
     cp["miss_K"] = miss
@@ -9070,7 +9336,8 @@ def _cp_verify_continuous_point(body: Dict[str, Any],
     old_rpm = float(cp["rpm"])
     cp["rpm"] = round(rpm_cp, 1)
     if on_line:
-        held = miss is not None and miss <= _CP_TOL_K
+        held = (miss is not None and miss <= _CP_TOL_K
+                and not _dml.over(_loss))
         cp["verified"] = bool(held)
         cp["I_cont_A_rms"] = round(i_solved, 3)
         if not held:
@@ -9125,6 +9392,13 @@ def _cp_verify_continuous_point(body: Dict[str, Any],
                           "report.shaft_view" % (rpm_cp, i_solved))}
     cp["I_cont_A_peak"] = round(float(cp["I_cont_A_rms"]) * math.sqrt(2.0), 3)
     cp["verification_status"] = "passed" if cp["verified"] else "failed"
+    if v.get("limiting_part") == _dml.PART:
+        cp["limiting_part"] = _dml.PART
+    if _dml.over(_loss):
+        cp["br_loss_pct"] = round(float(_loss), 3)
+        cp["note"] = ("the real pass at %.0f rpm, %.1f A loses %.2f %% of the "
+                      "magnets' Br, the limit is %s"
+                      % (rpm_cp, i_solved, _loss, _dml.words()))
     if not cp["verified"]:
         cp["verification_trial"] = {
             "limiting_part": w_part, "limit_c": limits.get(w_part or part),
@@ -9220,7 +9494,14 @@ def _s1_verify(body: Dict[str, Any], *, cooling: Dict[str, Any], rpm: float,
     if max_passes is None:
         max_passes = _ccr.TOUCH_MAX_PASSES if touch else _S1_MAX_PASSES
     trials: List[Tuple[float, float]] = []
-    for k in range(max(int(max_passes), 1)):
+    # THE Br LOSS OF EVERY PASS (owner 2026-12-23): a current whose magnets
+    # lose more than `demag_limit.BR_LOSS_LIMIT_PCT` is not accepted.  Once one
+    # pass is over it the current is searched on the loss instead, for at most
+    # CURRENT_MAX_EXTRA more passes; `safe` is the best pass inside every limit.
+    br_trials: List[Tuple[float, float]] = []
+    safe: Optional[Dict[str, Any]] = None
+    _extra = _dml.CURRENT_MAX_EXTRA if int(max_passes) > 1 else 0
+    for k in range(max(int(max_passes), 1) + _extra):
         _progress.update(phase="S1 verification %d/%d — EM at %.1f A"
                                % (k + 1, max_passes, i_now))
         body_at = dict(body)
@@ -9317,6 +9598,20 @@ def _s1_verify(body: Dict[str, Any], *, cooling: Dict[str, Any], rpm: float,
             # and at most `_S1_UNDER_TOL_K` under (the rated point is the coils
             # AT 180 °C, not somewhere below it).
             _held = -_S1_UNDER_TOL_K <= miss <= 0.0
+        _loss = _dml.loss_pct(em_v.get("summary"))
+        _mag_v = _ccr.field_reading(field_v, "magnet")
+        _over_br = _dml.over(_loss)
+        if _over_br:
+            _held = False
+        if _loss is not None and (_over_br or br_trials):
+            br_trials.append((float(i_solved), float(_loss)))
+        _inside = (bool(br_trials) and not _over_br and miss is not None
+                   and miss <= (_ccr.TOUCH_OVER_TOL_K if touch else 0.0)
+                   and (_mag_v is None or magnet_temp_c_guess is None
+                        or _mag_v <= float(magnet_temp_c_guess) + 2.0))
+        _by_br = False
+        if _inside and not _held and _dml.close(_loss):
+            _held = _by_br = True
         last = {"verified": _held,
                 "passes": k + 1, "miss_K": miss, "I_cont_A_rms": round(i_solved, 3),
                 "em": em_v, "field": field_v,
@@ -9338,6 +9633,52 @@ def _s1_verify(body: Dict[str, Any], *, cooling: Dict[str, Any], rpm: float,
                 None if _d_tj_v is None else round(float(_d_tj_v), 3))
             last["controller_P_inverter_W"] = (
                 (controller.solve or {}).get("losses") or {}).get("total_W")
+        if br_trials:
+            last["br_loss_pct"] = round(float(_loss), 3) if _loss is not None \
+                else None
+            if _by_br:
+                last["limiting_part"] = _dml.PART
+            if _inside and (safe is None or last["I_cont_A_rms"]
+                            > safe["I_cont_A_rms"]):
+                last["warm_state"] = _latest_magnet_state()
+                safe = last
+            if _held:
+                break
+            if k >= max_passes - 1 + _extra or _loss is None:
+                if safe is not None:
+                    last = dict(safe, verified=True, passes=k + 1,
+                                limiting_part=_dml.PART,
+                                note=("below the Br loss limit: %.2f %% of "
+                                      "%s" % (safe["br_loss_pct"],
+                                              _dml.words())))
+                else:
+                    last["verified"] = False
+                    last["note"] = (
+                        "the Br loss is %s after %d verification pass(es), the "
+                        "limit is %s — S1 remains unverified"
+                        % ("%.2f %%" % _loss if _loss is not None else "—",
+                           k + 1, _dml.words()))
+                break
+            _i_br = _dml.next_current(
+                br_trials, magnet_rise_k=float(
+                    (_mag_v if _mag_v is not None else amb) - amb))
+            if actual is not None:
+                # never past the current the temperature card allows
+                trials.append((float(i_solved), float(actual)))
+                _i_br = min(_i_br, _ccr.touch_next_current(
+                    trials, limit_c=float(limit_c), ambient_c=amb,
+                    **({} if touch else {"aim_k": _S1_AIM_K})))
+            # …and the temperatures follow the current, from this pass's map
+            _k2 = (_i_br / float(i_solved)) ** 2
+            if _mag_v is not None and magnet_temp_c_guess is not None:
+                magnet_temp_c_guess = round(amb + (_mag_v - amb) * _k2, 1)
+            _coil_v = _component(field_v, "winding").get(
+                "mean" if winding_mean else "max")
+            if _ccr._num(_coil_v) is not None:
+                coil_temp_c_guess = round(
+                    amb + (float(_coil_v) - amb) * _k2, 1)
+            i_now = _i_br
+            continue
         if last["verified"] or actual is None or k >= max_passes - 1:
             if actual is None:
                 last["note"] = ("the verification map carries no %s reading, "

@@ -80,6 +80,17 @@ def test_the_loaded_demag_loss_is_reported_only_when_asked(captured, monkeypatch
     assert _one(current_a=20.0, report_demag_loss=True)["demag_loss_pct"] == 0.7
 
 
+def test_a_point_says_whose_magnet_it_started_from(captured, monkeypatch):
+    def solved(**kw):
+        raw = {**_raw(converged=True), **kw}
+        monkeypatch.setattr(refine_proc, "_kernel", lambda: types.SimpleNamespace(
+            run=lambda cap, args: {"ok": True, "result": types.SimpleNamespace(raw=raw)}))
+        return _one(current_a=20.0)
+    assert "demag_start" not in solved()                                     # no demag computed: payload as before
+    assert solved(demag_summary={"loss_pct": 0.7})["demag_start"] == "undamaged"
+    assert solved(demag_summary={"loss_pct": 0.7}, demag_seeded=True)["demag_start"] == "previous_point"
+
+
 @pytest.mark.slow
 def test_the_no_load_solve_equals_a_plain_no_load_run_of_the_same_geometry(monkeypatch):
     """REAL FEM on the 30 mm 12s14p fixture: same steps, mesh, sectors, rotor positions -> the same

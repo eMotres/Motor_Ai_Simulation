@@ -36,7 +36,9 @@ const StoredPointResults: React.FC<{ duty: MotorViewDuty }> = ({ duty }) => {
   const rs = mechanical?.rotor_stress;
   const mechProv = provenanceLine(rs?.provenance);
   const s2 = thermalRecord?.s2;
-  const s1Part = thermalRecord?.s1?.limiting_part;
+  // the Br loss limit is named as a loss, every other part by its own name
+  const partName = (p?: string) => (p === 'magnet_br' ? t('points.thermal.brLossPart') : p);
+  const s1Part = partName(thermalRecord?.s1?.limiting_part);
   const lk = limitKind(limit);
   const limitLine = limit && limit.winding_c !== undefined && plausibleC(limit.winding_c)
     ? t(`points.thermal.${lk === 'continuous' ? 'limitLine' : lk === 'time' ? 'timeLine' : lk === 'steady' ? 'steadyLine' : 'searchLine'}`,
@@ -51,7 +53,7 @@ const StoredPointResults: React.FC<{ duty: MotorViewDuty }> = ({ duty }) => {
           {thermal.map((tile) => (
             <MetricTile key={tile.id} label={t(`points.thermal.tile.${tile.id}`)} value={tile.value} unit={tile.unit} d={tile.d}
               base={tile.value ?? 0} plain blankTip={t('points.notStored')}
-              tip={tile.id === 's1' && s1Part ? t('points.thermal.s1Tip', { part: s1Part }) : tile.id === 's2' && s2?.limiting_part ? t('points.thermal.s2Tip', { part: s2.limiting_part }) : t(`points.thermal.tileTip.${tile.id}`)} />
+              tip={tile.id === 's1' && s1Part ? t('points.thermal.s1Tip', { part: s1Part }) : tile.id === 's2' && s2?.limiting_part ? t('points.thermal.s2Tip', { part: partName(s2.limiting_part) }) : t(`points.thermal.tileTip.${tile.id}`)} />
           ))}
         </TileRow>}
         {limitLine && (

@@ -19,6 +19,7 @@ Everything runs against tmp_path; the real registry must stay untouched.
 from __future__ import annotations
 
 import json
+import secrets
 import time
 from pathlib import Path
 
@@ -335,7 +336,7 @@ def _google_as(env, email):
     env["mp"].setattr(A, "GOOGLE_CLIENT_ID", "test-client")
     env["mp"].setattr(A, "_verify_google_token",
                       lambda cred: {"email": email, "email_verified": True, "sub": "g-1"})
-    return client.post("/api/auth/google", json={"credential": "x"})
+    return client.post("/api/auth/google", json={"credential": secrets.token_hex(8)})
 
 
 def test_google_login_for_existing_password_account_is_one_account(env):

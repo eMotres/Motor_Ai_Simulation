@@ -13,11 +13,14 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from motor_ai_sim import agent_keys, auth, auth_email as E, oauth as O, oidc as C, sessions as S, users as U
+from motor_ai_sim import agent_keys, auth, auth_email as E, chat_calls as CC, legal_texts as LT, oauth as O, oidc as C, sessions as S, users as U
+from motor_ai_sim import sign_on_people as P
 from motor_ai_sim.routes import account as RA
 from motor_ai_sim.routes import auth_local as RL
+from motor_ai_sim.routes import chat_integration as CI
 from motor_ai_sim.routes import oauth as R
 
+SHIPPED_REFRESH = {c: v["refresh"] for c, v in C.CLIENTS.items()}
 ISS = "https://aerostator.com"
 SECRET = {c: f"secret-of-{c}-" + "x" * 30 for c in C.CLIENTS}
 WHO, PW = "ann@example.com", "correct horse battery"
@@ -37,6 +40,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.delenv("OIDC_KEYS_FILE", raising=False)
     for c, s in SECRET.items():
         monkeypatch.setenv(f"OIDC_CLIENT_{c.upper()}_SECRET_SHA256", hashlib.sha256(s.encode()).hexdigest())
+    monkeypatch.setitem(C.CLIENTS["chat"], "refresh", True)     # nobody has it as shipped (below); the server can still do it
     E.reset_limits()
     monkeypatch.setenv("MOTRES_REGION_DIRECTORY_FILE", str(tmp_path / "region_directory.json"))
     for v in ("MOTRES_REGION", "MOTRES_REGION_GUARD"):
@@ -50,15 +54,15 @@ def env(tmp_path, monkeypatch):
 @pytest.fixture
 def web(env):
     app = FastAPI()
-    for r in (R.router, RA.router, RL.router):
+    for r in (R.router, RA.router, RL.router, CI.router):
         app.include_router(r)
     with TestClient(app, base_url=ISS, follow_redirects=False) as c:
         yield c
 
 
-def _login(email=WHO, method="password"):
+def _login(email=WHO, method="password", proof_at=None):
     """A signed-in person -> (sid, header)."""
-    sid = S.create(email, expires=time.time() + 86400, login_method=method)
+    sid = S.create(email, expires=time.time() + 86400, login_method=method, proof_at=proof_at)
     return sid, {"Authorization": f"Bearer {U.issue_token(email, sid)}"}
 
 
@@ -202,7 +206,8 @@ def _with_cookie(web, hdr):
 def test_cookie_attributes_and_silent_sign_on(web):
     sid, hdr = _login()
     c = _with_cookie(web, hdr)
-    assert c.startswith("__Secure-es_sso=") and all(x in c for x in ("HttpOnly", "Secure", "Path=/oauth/authorize", "SameSite=lax"))
+    assert c.startswith("__Host-es_sso=") and "domain" not in c.lower()
+    assert {"HttpOnly", "Secure", "Path=/", "SameSite=lax"} <= set(c.split("; "))
     ver, p = _params(prompt="none")
     q = _q(web.get("/oauth/authorize", params=p).headers["location"])
     assert q["state"] == "st" and _token(web, "erp", ver, q["code"]).status_code == 200
@@ -215,7 +220,7 @@ def test_the_cookie_opens_nothing_else(web):
 
 def test_a_forged_cookie_is_nobody(web):
     sid, _ = _login()
-    web.cookies.set(C.COOKIE_NAME, f"{sid}." + "0" * 64, domain="aerostator.com", path="/oauth/authorize")
+    web.cookies.set(C.COOKIE_NAME, f"{sid}." + "0" * 64, domain="aerostator.com", path="/")
     assert _q(web.get("/oauth/authorize", params=_params(prompt="none")[1]).headers["location"])["error"] == "login_required"
 
 
@@ -337,7 +342,7 @@ def test_an_address_nobody_confirmed_is_not_called_verified(web):
 
 
 def test_a_confirmed_address_is_called_verified(web):
-    _set(email_verified=True)
+    _set(email_verified=True, verified_by="link")
     c = _claims(web, _sign_on(web, scope="openid email")["id_token"])
     assert c["email"] == WHO and c["email_verified"] is True
 
@@ -613,10 +618,12 @@ def test_rotation(web, monkeypatch):
     assert len(web.get("/oauth/jwks").json()["keys"]) == 2
     assert jwt.get_unverified_header(_sign_on(web)["id_token"])["kid"] == old
     ks = C._read_keys()
+    ks[0]["use_from"] -= 10                             # made a moment ago in this test: it is the older one
     ks[-1]["use_from"] = time.time() - 1
     C._write_keys(ks)
     assert jwt.get_unverified_header(_sign_on(web)["id_token"])["kid"] != old
     _claims(web, out["id_token"])                       # the token of the old key is still good
+    ks[0]["use_from"] = time.time() - C.KEY_KEEP_S - 100
     ks[-1]["use_from"] = time.time() - C.KEY_KEEP_S - 1
     C._write_keys(ks)
     C.rotate_keys()
@@ -649,3 +656,316 @@ def test_a_sign_up_started_by_the_shop_comes_back_to_it(web):
     U.create_user("bob@example.com", PW, name="Bob")
     assert web.post(f"/api/oauth/requests/{rid}/sign-on", headers=_login("bob@example.com")[1]).status_code == 403
     assert "redirect" in web.post(f"/api/oauth/requests/{rid}/sign-on", headers=_login()[1]).json()
+
+
+def test_no_client_has_a_refresh_token_as_shipped():
+    assert SHIPPED_REFRESH == {"chat": False, "shop": False, "erp": False}
+
+
+# ── sign-ins in progress ──────────────────────────────────────────────────────
+
+def _ask(web, ip, **kw):
+    web.cookies.clear()
+    r = web.get("/oauth/authorize", params=_params(**kw)[1], headers={"CF-Connecting-IP": ip, "X-Forwarded-For": ip, "X-Real-IP": ip})
+    return _q(r.headers["location"])
+
+
+def test_one_address_cannot_hold_all_the_places(web, monkeypatch):
+    monkeypatch.setattr("motor_ai_sim.client_ip.from_request", lambda r: r.headers["x-real-ip"])
+    monkeypatch.setattr(C, "MAX_PENDING_PER_ADDRESS", 3)
+    for i in range(3):
+        assert "request" in _ask(web, f"2001:db8:1:2::{i + 1}")
+    assert _ask(web, "2001:db8:1:2:ffff::9")["error"] == "temporarily_unavailable"      # the same /64
+    assert "request" in _ask(web, "2001:db8:1:3::1") and "request" in _ask(web, "203.0.113.7")
+    for _ in range(5):                                                                  # an office: silent checks keep nothing
+        assert _ask(web, "203.0.113.7", prompt="none")["error"] == "login_required"
+    assert "request" in _ask(web, "203.0.113.7")
+    assert "203.0.113.7" not in O.store_path().read_text()
+
+
+# ── who has shown what ────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("by, said", [("link", True), ("reset", True), ("google", True), ("admin", False), (None, False)])
+def test_only_the_person_can_prove_the_address(web, by, said):
+    _set(drop=("verified_by",))
+    _set(email_verified=True, **({"verified_by": by} if by else {}))
+    assert _claims(web, _sign_on(web)["id_token"])["email_verified"] is said
+
+
+def _google(web, monkeypatch, email, cred, iat=0):
+    now = int(time.time())
+    monkeypatch.setattr(auth, "GOOGLE_CLIENT_ID", "test-client")
+    monkeypatch.setattr(auth, "_verify_google_token", lambda c: {"email": email, "email_verified": True, "sub": "g", "name": "Ann",
+                                                                 "iat": now + iat, "exp": now + 3600})
+    return web.post("/api/auth/google", json={"credential": cred})
+
+
+def test_google_fills_in_who_proved_the_address_and_keeps_the_password(web, monkeypatch):
+    _set(drop=("email_verified", "verified_by"))
+    r = _google(web, monkeypatch, WHO, "c1")
+    assert r.status_code == 200, r.text
+    rec = U.get_user(WHO)
+    assert rec["email_verified"] is True and rec["verified_by"] == "google" and U.authenticate(WHO, PW)[0] == "ok"
+    out = _sign_on(web, hdr={"Authorization": f"Bearer {r.json()['token']}"})
+    assert _claims(web, out["id_token"])["email_verified"] is True
+
+
+def test_invites_wait_for_a_proven_address(web, monkeypatch):
+    claimed = []
+    monkeypatch.setattr("motor_ai_sim.development.routes.claim_pending_invites", lambda e, *a, **k: claimed.append(e))
+    for by, n in (("admin", 0), ("link", 1)):
+        _set(email_verified=True, verified_by=by)
+        assert web.post("/api/auth/login", json={"email": WHO, "password": PW}).status_code == 200
+        assert len(claimed) == n
+
+
+def test_a_google_credential_works_once(web, env, monkeypatch):
+    assert _google(web, monkeypatch, WHO, "same").status_code == 200
+    r = _google(web, monkeypatch, WHO, "same")
+    assert r.status_code == 401 and "already" in r.json()["detail"]
+    assert _google(web, monkeypatch, WHO, "next").status_code == 200
+    from motor_ai_sim import google_credentials as GC
+    kept = GC.used_path().read_text()
+    assert GC.used_path().parent == env and "same" not in kept and len(json.loads(kept)) == 2
+    assert GC.used_path().stat().st_mode & 0o777 == 0o600
+    assert GC.spend("late", time.time() + 10_000, now=time.time() + 5000) and len(json.loads(GC.used_path().read_text())) == 1
+    GC.used_path().write_text("{")
+    assert _google(web, monkeypatch, WHO, "third").status_code == 503
+
+
+@pytest.mark.parametrize("kw", [{"prompt": "login"}, {"max_age": "0"}])
+@pytest.mark.parametrize("iat, ok", [(-5, True), (-1800, False)])
+def test_a_new_sign_in_by_google_needs_a_new_answer_of_google(web, monkeypatch, kw, iat, ok):
+    rid = _rid(web.get("/oauth/authorize", params=_params(**kw)[1]))
+    time.sleep(0.01)
+    tok = _google(web, monkeypatch, WHO, secrets.token_hex(8), iat=iat).json()["token"]
+    j = web.post(f"/api/oauth/requests/{rid}/sign-on", headers={"Authorization": f"Bearer {tok}"}).json()
+    assert ("redirect" in j) is ok and (j == {"reauth": True}) is not ok
+
+
+def _forget_method(sid):
+    with S._LOCK:
+        d = S._load()
+        d[sid].pop("login_method", None)
+        S._save(d)
+
+
+@pytest.mark.parametrize("method, said, amr", [("password", "password", ["pwd"]), ("region_handoff", "region_handoff", None),
+                                               ("something", None, None), (None, None, None)])
+def test_the_method_is_said_only_when_it_is_known(web, method, said, amr):
+    sid, hdr = _login(method=method or "password")
+    if method is None:                                  # a session older than the field
+        _forget_method(sid)
+    c = _claims(web, _sign_on(web, hdr=hdr)["id_token"])
+    assert c.get("auth_method") == said and c.get("amr") == amr and c["auth_time"] == int(S.get(sid)["created"])
+    shown = {r["sid"]: r["loginMethod"] for r in web.get("/api/auth/sessions", headers=hdr).json()["sessions"]}
+    assert shown[sid] == (said or "")
+    web.cookies.clear()                                 # else the cookie answers at once
+    rid = _rid(web.get("/oauth/authorize", params=_params(max_age="3600")[1]))
+    j = web.post(f"/api/oauth/requests/{rid}/sign-on", headers=hdr).json()
+    assert ("redirect" in j) is (method == "password")  # only a sign-in that happened here answers max_age
+
+
+def _patch(web, monkeypatch, **body):
+    """What the administrator's window sends."""
+    mails = []
+    monkeypatch.setattr(RL, "_send_reset_mail", lambda e, *a, **k: mails.append(e))
+    web.app.dependency_overrides[RL.require_admin] = lambda: {"email": "admin@example.com", "role": "admin"}
+    try:
+        r = web.patch(f"/api/auth/users/{WHO}", json=body)
+    finally:
+        web.app.dependency_overrides.clear()
+    assert r.status_code == 200, r.text
+    return mails
+
+
+def test_a_password_set_by_an_administrator_opens_no_application(web, monkeypatch):
+    assert _patch(web, monkeypatch, password="chosen by somebody else") == [WHO]
+    hdr = {"Authorization": "Bearer " + web.post("/api/auth/login", json={"email": WHO, "password": "chosen by somebody else"}).json()["token"]}
+    assert web.get("/api/me", headers=hdr).status_code == 200                       # AeroStator itself as before
+    web.cookies.clear()
+    rid = _rid(web.get("/oauth/authorize", params=_params()[1]))
+    r = web.post(f"/api/oauth/requests/{rid}/sign-on", headers=hdr)
+    assert r.status_code == 403 and "own password" in r.json()["detail"]
+    U.reset_password(WHO, "a password of my own 7")
+    assert _sign_on(web)["id_token"]
+
+
+def test_disabling_ends_everything_for_good(web, monkeypatch):
+    sid, hdr = _login()
+    out = _sign_on(web, "chat", hdr=hdr)
+    ended = []
+    monkeypatch.setattr(agent_keys, "revoke_all_keys", lambda e: ended.append(e) or 0)
+    assert _patch(web, monkeypatch, disabled=True) == []
+    _patch(web, monkeypatch, disabled=False)
+    assert S.get(sid)["revoked"] and ended == [WHO]
+    assert _userinfo(web, out) == 401 and _refresh(web, out["refresh_token"]).json()["error"] == "invalid_grant"
+
+
+def test_a_password_change_is_a_new_sign_in_of_this_session(web):
+    sid, hdr = _login()
+    _age(sid, 3600)
+    out = _sign_on(web, "chat", hdr=hdr)
+    before = int(time.time())
+    r = web.post("/api/auth/password", headers=hdr, json={"old_password": PW, "new_password": PW + " new"})
+    assert r.status_code == 200, r.text
+    assert _userinfo(web, out) == 401                   # the applications ask again ...
+    c = _claims(web, _sign_on(web, hdr=hdr, max_age="60")["id_token"])
+    assert c["auth_time"] >= before and c["auth_method"] == "password"          # ... and are answered by the session that goes on
+
+
+def test_registering_from_the_sign_in_of_an_application(web, monkeypatch):
+    sent = []
+    monkeypatch.setattr(RL, "_check_domain", lambda e: None)
+    monkeypatch.setattr(RL, "_send_verification", lambda e, *a, **k: sent.append((e, k)))
+    rid = _rid(web.get("/oauth/authorize", params=_params("shop")[1]))
+    body = {"email": "new@example.com", "password": "correct horse battery 9", "name": "New Person", "accept_terms": True,
+            "terms_version": LT.TERMS_VERSION, "return_to": f"/agent-consent?request={rid}"}
+    r = web.post("/api/auth/register", json=body)
+    assert r.status_code == 202, r.text
+    (email, k), = sent
+    assert email == "new@example.com" and k["application"] == C.CLIENTS["shop"]["name"]
+    secret = _q(k["return_path"])["continue"]
+    assert O.consume_continuation(secret, email) == rid
+    U.mark_verified(email)
+    assert "redirect" in web.post(f"/api/oauth/requests/{rid}/sign-on", headers=_login(email)[1]).json()
+    body |= {"email": "late@example.com", "return_to": "/agent-consent?request=no-such-request-at-all"}
+    assert web.post("/api/auth/register", json=body).status_code == 410
+
+
+# ── what the chat asks about its people ───────────────────────────────────────
+
+KEY = "k" * 40
+STATUS = "/api/integrations/chat/people/status"
+
+
+@pytest.fixture
+def chat(web, monkeypatch):
+    monkeypatch.setenv("MOTRES_CHAT_CALLS_SECRET", KEY)
+    CC.reset_seen()
+    yield web
+    CC.reset_seen()
+
+
+def _status(web, subs, *, key=KEY, n=None, ts=None, **extra):
+    raw = json.dumps({"subs": subs, "n": n or secrets.token_urlsafe(18), **extra}).encode()
+    ts = str(int(time.time()) if ts is None else ts)
+    return web.post(STATUS, content=raw, headers={
+        CC.H_TS: ts, CC.H_SIG: CC.signature(key, "POST", STATUS, ts, hashlib.sha256(raw).hexdigest())})
+
+
+def _state(web, sub):
+    r = _status(web, [sub])
+    assert r.status_code == 200, r.text
+    assert set(r.json()) == {"people"} and set(r.json()["people"]) == {sub}
+    return r.json()["people"][sub]
+
+
+def _sub(web, cid="chat"):
+    return _claims(web, _sign_on(web, cid)["id_token"], cid)["sub"]
+
+
+UNKNOWN = {"state": "unknown", "sessions_since": None, "keys_since": None}
+
+
+def test_the_state_of_a_person_and_of_nobody(chat):
+    sub = _sub(chat)
+    r = _status(chat, [sub, "f" * 32])
+    assert r.json()["people"] == {sub: {"state": "active", "sessions_since": None, "keys_since": None}, "f" * 32: UNKNOWN}
+    assert WHO not in r.text and r.headers["cache-control"] == "no-store"
+
+
+def test_a_person_who_uses_only_another_application_is_unknown_to_the_chat(chat):
+    assert _state(chat, _sub(chat, "erp")) == UNKNOWN
+
+
+def test_an_ordinary_password_change_leaves_the_keys(chat):
+    sid, hdr = _login()
+    sub = _sub(chat)
+    before = int(time.time())
+    assert chat.post("/api/auth/password", headers=hdr, json={"old_password": PW, "new_password": PW + " new"}).status_code == 200
+    s = _state(chat, sub)
+    assert s["state"] == "active" and s["keys_since"] is None and before <= s["sessions_since"] <= int(time.time())
+    assert int(S.get(sid)["auth_at"]) >= s["sessions_since"]        # the session that made the change is not older than the change
+
+
+@pytest.mark.parametrize("taken", [False, True])
+def test_signing_out_everywhere(chat, monkeypatch, taken):
+    sid, hdr = _login()
+    other, _ = _login()
+    sub = _sub(chat)
+    ended = []
+    monkeypatch.setattr(agent_keys, "revoke_all_keys", lambda e: ended.append(e) or 1)
+    r = chat.post("/api/auth/sessions/end-all", headers=hdr, json={"taken_over": taken})
+    assert r.status_code == 200 and "Max-Age=0" in r.headers["set-cookie"]
+    assert S.get(sid)["revoked"] and S.get(other)["revoked"] and ended == ([WHO] if taken else [])
+    s = _state(chat, sub)
+    assert s["sessions_since"] and s["keys_since"] == (s["sessions_since"] if taken else None)
+
+
+def test_ending_everything_takes_a_signed_in_person(chat):
+    assert chat.post("/api/auth/sessions/end-all", json={"taken_over": True}).status_code == 401
+
+
+def test_a_disabled_account(chat, monkeypatch):
+    sub = _sub(chat)
+    _patch(chat, monkeypatch, disabled=True)
+    s = _state(chat, sub)
+    assert s["state"] == "disabled" and s["sessions_since"] and s["keys_since"] is None
+    _patch(chat, monkeypatch, disabled=False)
+    assert _state(chat, sub) == s | {"state": "active"}
+
+
+def test_an_account_that_is_gone_or_somebody_elses_now(chat):
+    from motor_ai_sim import account_lifecycle as L
+    sub = _sub(chat)
+    L.purge(WHO, actor="test")
+    assert _state(chat, sub)["state"] == "deleted"
+    U.create_user(WHO, PW, name="Ann Again")
+    U.mark_verified(WHO)
+    new = _sub(chat)
+    assert new != sub and _state(chat, sub)["state"] == "deleted" and _state(chat, new)["state"] == "active"
+    assert WHO not in json.dumps(O._load().get(P.TABLE))
+
+
+def test_an_account_whose_home_is_the_other_region(chat):
+    sub = _sub(chat)
+    _set(home_region="us")
+    assert _state(chat, sub)["state"] == "moved"
+    P.gone(sub, moved=True)                             # and after its record has left this server
+    with U._LOCK:
+        d = U._load()
+        del d[WHO]
+        U._save(d)
+    assert _state(chat, sub)["state"] == "moved"
+
+
+def test_an_account_both_regions_claim(chat):
+    from motor_ai_sim.regions import store as RS
+    C._disputed.clear()
+    sub = _sub(chat)
+    _set(home_region="eu")
+    RS.store_remote_directory({WHO: {"id": "x", "region": "us", "tier": "user"}}, "us")
+    assert _state(chat, sub)["state"] == "disabled"
+
+
+def test_only_the_chat_is_answered(chat, monkeypatch):
+    sub = _sub(chat)
+    assert _status(chat, [sub], key="z" * 40).status_code == 401
+    assert _status(chat, [sub], ts=time.time().__int__() - 400).json() == {"error": "stale"}
+    n = secrets.token_urlsafe(18)
+    assert _status(chat, [sub], n=n).status_code == 200 and _status(chat, [sub], n=n).json() == {"error": "replay"}
+    for subs, kw in (([sub] * 201, {}), ([1], {}), ("x", {}), ([""], {}), ([sub], {"more": 1}), ([sub], {"n": "short"})):
+        assert _status(chat, subs, **kw).status_code == 422, (subs if len(subs) < 9 else len(subs), kw)
+    assert _status(chat, [sub] * 200).status_code == 200
+    monkeypatch.delenv("MOTRES_CHAT_CALLS_SECRET")
+    r = _status(chat, [sub])
+    assert r.status_code == 404 and r.json() == {"error": "not_found"}
+    assert _sign_on(chat, "chat")["id_token"]           # the sign-on does not need that secret
+
+
+def test_a_store_that_cannot_be_read_says_nothing_about_people(chat):
+    sub = _sub(chat)
+    O.store_path().write_text("{")
+    r = _status(chat, [sub])
+    assert r.status_code == 503 and r.json() == {"error": "unavailable"}

@@ -54,6 +54,7 @@ psutil>=5.9  # worker pinning / CPU accounting (optimization pool, static3d); al
 # fresh server build shipped an API whose report routes 500 on the first call.
 # Versions are the ones the pre-migration freeze recorded (pip_freeze
 # 2026-09-15) — the exact set every report in reports/ was rendered with.
+pypdf==7.2.0      # the metadata of a PDF before it goes on the public site (production/public_documents.py); BSD-3-Clause
 reportlab==5.0.0  # report.py PDF backend; GET /api/family/report/...?format=pdf 500s without it
 python-docx==1.2.0  # report_docx.py — the DEFAULT report format since 2026-09-09 (routes/report.py)
 # `triangle` (non-commercial licence) was REMOVED on 2026-10-03; it must never

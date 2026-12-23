@@ -1142,6 +1142,20 @@ def step_object_registry(ctx: Ctx) -> None:
                   "registry locators follow the configuration")
 
 
+def step_public_documents(ctx: Ctx) -> None:
+    """The documents of the public site: the public ids stay, their source follows; a copied production copies no mark."""
+    if ctx.copy:
+        return
+    from motor_ai_sim.production import public_documents as PD
+    try:
+        path = PD.store_path()
+    except Exception:                                       # noqa: BLE001
+        return
+    _json_rewrite(ctx, "public_documents", path,
+                  lambda doc: PD.move_config_in(doc, ctx.die, ctx.cfg, ctx.dst, ctx.new_cfg),
+                  "public documents follow the configuration")
+
+
 # ── configuration archive (US · structure, coordinator 2026-11-22): one additive step ──
 def step_config_archive_publish(ctx: Ctx) -> None:
     """FIRST step: an archived configuration is archived under its new name before the new file exists (round 3 of #820)."""
@@ -1164,7 +1178,7 @@ def step_config_archive(ctx: Ctx) -> None:
 LOCAL_STEPS = (step_files, step_optimization_runs, step_fields, step_duty_results, step_context, step_workspace_memory,
                step_catalog_cards)
 GLOBAL_STEPS = (step_grants, step_projects, step_cost_estimates, step_production_spec_config, step_production,
-                step_motor_tests, step_motor_revisions, step_display_state, step_production_lifecycle, step_object_registry, step_cad,
+                step_motor_tests, step_motor_revisions, step_display_state, step_production_lifecycle, step_object_registry, step_public_documents, step_cad,
                 step_manual)
 #: configuration archive (coordinator 2026-11-22; round 3 of #820): the new name archived first, the old name dropped LAST,
 #: after the source file is gone - a reader never sees either name active while the files move

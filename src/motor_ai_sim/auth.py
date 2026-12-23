@@ -184,6 +184,10 @@ _OWNER_QUEUE_AGENT_PATH = re.compile(
 _ORDER_LINK_PATH = re.compile(r"^/api/order-links/[A-Za-z0-9_-]{20,80}$")
 
 
+#: The documents of the public site (routes/public_documents.py): the list of one shop SKU and the file behind a random id.  GET / HEAD only.
+_PUBLIC_DOCUMENT_PATH = re.compile(r"^/api/public/documents(/[0-9a-f]{32}/file)?$")
+
+
 def anonymous_allowed(path: str, method: str = "GET") -> bool:
     """May a caller WITHOUT credentials reach `path` when the exhibit is closed?
 
@@ -203,7 +207,7 @@ def anonymous_allowed(path: str, method: str = "GET") -> bool:
     if _OWNER_QUEUE_AGENT_PATH.fullmatch(p):
         return True
     # a sent order's package link: the token is the credential, and only a read (GET / HEAD) is let through
-    if _ORDER_LINK_PATH.fullmatch(p):
+    if _ORDER_LINK_PATH.fullmatch(p) or _PUBLIC_DOCUMENT_PATH.fullmatch(p):
         return str(method or "").upper() in ("GET", "HEAD")
     return any(p == pfx or p.startswith(pfx + "/") for pfx in _ANON_OK_PREFIXES)
 

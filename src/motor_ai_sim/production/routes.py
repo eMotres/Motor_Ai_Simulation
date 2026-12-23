@@ -1710,6 +1710,12 @@ def _file_download_allowed(file_id: str, die: str, config: str, user: dict, prod
     return file_id not in blocked_file_ids
 
 
+def _with_public_marks(request: Request, user: dict, die: str, config: str, documents: list) -> list:
+    """The documents with their mark of the public site: for the admin on the web only, nobody else learns of it here."""
+    from motor_ai_sim.production import public_document_routes, public_documents
+    return public_documents.with_marks(die, config, documents) if public_document_routes.is_web_admin(request, user) else documents
+
+
 @router.get("/{die}/{config}/documents")
 def list_documents(request: Request, die: str, config: str):
     user, production, _role, viewer = access.require_reader(request, die, config)
@@ -1717,11 +1723,12 @@ def list_documents(request: Request, die: str, config: str):
     if request.query_params.get("view") == "archive":                  # the Archive: what is no longer current - editors only, the factory never sees it
         if viewer is not None or not access.can_edit(str(user.get("email") or ""), production, access.is_admin(user)):
             raise HTTPException(status_code=403, detail={"code": "editor_required", "message": "The archive is for editors."})
-        return dict(data, documents=[d for d in data.get("documents", []) if models.is_stale_doc(d)])
+        return dict(data, documents=_with_public_marks(request, user, die, config, [d for d in data.get("documents", []) if models.is_stale_doc(d)]))
     if request.query_params.get("archived") != "1":                    # ONLY the current files, for everybody: not archived, not replaced (owner 2026-12-02); the file and the row stay
         data = dict(data, documents=[d for d in data.get("documents", []) if not models.is_stale_doc(d)])
     if viewer is not None:
         return dict(data, documents=project_link.visible_documents(data.get("documents", [])))
+    data = dict(data, documents=_with_public_marks(request, user, die, config, data.get("documents", [])))
     if not _sees_internal(user, production):
         data = dict(data, documents=[d for d in data.get("documents", []) if not _hidden_doc(user, production, d)])
     sc = scope.for_request(user, production, die, config)

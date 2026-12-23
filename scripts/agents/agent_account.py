@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """agent-account: lease one of the shared site accounts agent1..agent4 for a computation (owner 2026-11-29).
 
-  agent-account run [--session NAME] [--ttl-min N] [--wait-min N] [--read-only | --production] -- <command ...>
+  agent-account run [--session NAME] [--ttl-min N] [--wait-min N] [--read-only | --production [--publish-revision DIE/CONFIG]] -- <command ...>
       leases a free account, runs <command> with MOTRES_API=https://aerostator.com and MOTRES_AGENT_KEY=<key>
       in ITS environment only, releases the account when the command ends (also on error / Ctrl-C).
   agent-account api PATH      (inside a lease) GET PATH with the leased key and print the answer; --method X for another
@@ -40,6 +40,10 @@ UPLOADS (2026-12-23, coordinator; two sessions waited with finished drawings): t
 ``part_id`` to put it on a part), archive one (POST .../documents/{id}/archive), and list, view, upload and change (visibility, part names, note, archive) the 3-D model of a
 project (/api/projects/{id}/model3d).  Each is one exact path.  Nothing is deleted this way; sharing a file, publishing a revision, the document's own settings
 (internal or not, section, name) and every other project route stay closed.
+ONE REVISION (2026-12-23, coordinator): ``--production --publish-revision "<die>/<config>"`` also opens POST .../revisions/preview and POST .../revisions of THAT production.
+Publishing tells the supplier (the Discussion and the digest; with ``urgent`` a mail to every member at once), so it needs the owner's yes on the preview's text and is never
+part of plain --production.  One publication per lease: after it the gate refuses a second one.  A refusal of the site (4xx) published nothing and does not count; a 5xx or
+no answer may have published, so it counts - read the revisions back.  The lease and every publication asked for are written to lease_log.tsv with the session and the production.
 
 THE SITE'S DAILY LIMIT (2026-12-23, coordinator: one watcher used up the 2,000 requests a day of all four accounts).  Every run asked for the takes and for
 all four workspaces, and again every 20 s while it waited.  The answers are now kept in ``site_cache.json`` for SITE_TTL_S (5 min) and shared by all sessions;
@@ -324,8 +328,22 @@ def production_route(method, segs):
                for m, want in ((m, p[1:].split("/")) for m, p in PRODUCTION_ROUTES))
 
 
-def production_refusal(method, target, headers=None):
-    """Why a request is not one of a ``--production`` lease, or None when it is."""
+def publish_target(text):
+    """``DIE/CONFIG`` of ``--publish-revision`` as ``(die, config)``."""
+    parts = tuple(text.split("/"))
+    if len(parts) != 2 or any(x != x.strip() or x in ("", ".", "..") for x in parts):
+        raise argparse.ArgumentTypeError("give one production as DIE/CONFIG")
+    return parts
+
+
+def is_publication(method, target):
+    """Whether the request publishes a revision (not its preview)."""
+    split = production_path(target)
+    return method == "POST" and split is not None and split[0][:2] == ["api", "production"] and split[0][4:] == ["revisions"]
+
+
+def production_refusal(method, target, headers=None, publish=None):
+    """Why a request is not one of a ``--production`` lease, or None when it is.  ``publish``: the ``(die, config)`` of ``--publish-revision``."""
     if any(str(k).lower() == "x-take-id" for k in (headers or {})):
         return "X-Take-Id: a production lease never works in a take"
     split = production_path(target)
@@ -334,6 +352,8 @@ def production_refusal(method, target, headers=None):
     segs = split[0]
     if production_route(method, segs):
         return None
+    if publish and method == "POST" and segs[:2] == ["api", "production"] and segs[4:] in (["revisions"], ["revisions", "preview"]):
+        return None if tuple(segs[2:4]) == tuple(publish) else "this lease publishes a revision of %s only" % "/".join(publish)
     if method in ("GET", "HEAD"):
         return None if "/" + "/".join(segs[:2]) in PRODUCTION_READS else "it reads %s and a project's model3d only" % ", ".join(PRODUCTION_READS)
     if method not in ("POST", "PUT", "PATCH", "DELETE"):
@@ -349,8 +369,9 @@ def production_refusal(method, target, headers=None):
 
 
 @contextlib.contextmanager
-def production_gate(api, key):
-    """Serves the gate of a ``--production`` lease on 127.0.0.1; yields ``(its address, its token)``.  Never prints or logs the key."""
+def production_gate(api, key, publish=None, note=None):
+    """Serves the gate of a ``--production`` lease on 127.0.0.1; yields ``(its address, its token)``.  Never prints or logs the key.  ``publish``: the production one
+    revision of which may be published; ``note(result)`` is called for every publication asked for."""
     import hmac, secrets, threading, urllib.error, urllib.request
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
     token = "gate_" + secrets.token_urlsafe(32)
@@ -359,6 +380,7 @@ def production_gate(api, key):
         def redirect_request(self, *a, **k):                    # the key goes to the address that was checked and nowhere else
             return None
     site = urllib.request.build_opener(NoRedirect)
+    once = threading.Lock()                                     # taken by a publication, given back only when the site refused it
 
     class Gate(BaseHTTPRequestHandler):
         def log_message(self, *a):
@@ -379,7 +401,7 @@ def production_gate(api, key):
         def handle_one(self):
             if not hmac.compare_digest((self.headers.get("Authorization") or "").encode(), ("Bearer " + token).encode()):
                 return self.refuse(401, "production_lease", "agent-account: not the token of this lease")
-            why = production_refusal(self.command, self.path, self.headers)
+            why = production_refusal(self.command, self.path, self.headers, publish)
             if why:
                 return self.refuse(403, "production_lease", "agent-account: %s refused under a --production lease: %s" % (self.command, why))
             size = self.headers.get("Content-Length") or "0"
@@ -388,6 +410,9 @@ def production_gate(api, key):
             if int(size) > GATE_MAX_BODY:
                 return self.refuse(413, "too_large", "agent-account: the body is too large")
             body = self.rfile.read(int(size)) if int(size) else None
+            publication = is_publication(self.command, self.path)
+            if publication and not once.acquire(blocking=False):
+                return self.refuse(403, "production_lease", "agent-account: one publication per lease, and this lease has used it")
             head = {k: self.headers[k] for k in GATE_HEADERS if self.headers.get(k)}
             req = urllib.request.Request(api + production_path(self.path)[1], data=body, method=self.command, headers={**head, "Authorization": "Bearer " + key})
             try:
@@ -398,7 +423,14 @@ def production_gate(api, key):
                 with r:
                     code, data, got = r.status, r.read(), r.headers
             except Exception as exc:                            # noqa: BLE001 - say what failed, never the key
+                if publication and note:
+                    note("no answer")
                 return self.refuse(502, "site_unreachable", "agent-account: the site did not answer (%s); a write may have been stored, read it back" % type(exc).__name__)
+            if publication:
+                if 300 <= code < 500:
+                    once.release()
+                if note:
+                    note(code)
             self.answer(code, data, got.get("Content-Type") or "application/octet-stream",
                         [(k, got[k]) for k in ("Content-Disposition", "ETag", "Location", "Retry-After") if got.get(k)])
 
@@ -429,6 +461,8 @@ def main():
     mode.add_argument("--production", action="store_true", help="writes to a production's parts, BOM, orders, prices and documents and a project's 3-D model only (enforced): may use an account "
                                                                 "holding other sessions' takes; never records holds")
     mode.add_argument("--read-only", action="store_true", help="GET-only work: may use an account holding other sessions' takes; never records holds")
+    r.add_argument("--publish-revision", type=publish_target, metavar="DIE/CONFIG", help="with --production: also preview and publish ONE revision of this production "
+                                                                                      "(it tells the supplier: only after the owner's yes)")
     r.add_argument("argv", nargs=argparse.REMAINDER)
     sub.add_parser("status")
     ap_ = sub.add_parser("api"); ap_.add_argument("path"); ap_.add_argument("--method", default="GET")
@@ -469,6 +503,8 @@ def main():
         print(body); return 0 if code < 400 else 1
     if a.cmd == "release":
         release(a.name); _log("release-manual", a.name); return 0
+    if a.publish_revision and not a.production:
+        ap.error("--publish-revision works only with --production")
     argv = a.argv[1:] if a.argv[:1] == ["--"] else a.argv
     if not argv:
         print("agent-account run: give a command after --", file=sys.stderr); return 2
@@ -484,6 +520,8 @@ def main():
                 return 75
             time.sleep(20)
     _log("lease-read-only" if a.read_only else "lease-production" if a.production else "lease", acc, a.session, pid)
+    if a.publish_revision:
+        _log("lease-publish-revision", acc, a.session, "/".join(a.publish_revision))
     gate = contextlib.nullcontext()
     try:
         env = dict(os.environ, MOTRES_API=os.environ.get("MOTRES_API", "https://aerostator.com"),
@@ -494,7 +532,8 @@ def main():
         else:
             env.pop("MOTRES_AGENT_READONLY", None)
         if a.production:                                        # the command gets the gate's address and token, never the site key
-            gate = production_gate(env["MOTRES_API"].rstrip("/"), env.pop("MOTRES_AGENT_KEY"))
+            gate = production_gate(env["MOTRES_API"].rstrip("/"), env.pop("MOTRES_AGENT_KEY"), a.publish_revision,
+                                   lambda result: _log("publish-revision", acc, a.session, "/".join(a.publish_revision), result))
         child = None
 
         def _end(signum, _frame):
@@ -510,6 +549,8 @@ def main():
         for _s in (_sg.SIGTERM, _sg.SIGHUP):
             _sg.signal(_s, _end)
         print(f"agent-account: running as {acc}@motresres.com{' (read-only)' if a.read_only else ' (production writes only)' if a.production else ''}", file=sys.stderr, flush=True)
+        if a.publish_revision:
+            print("agent-account: may publish ONE revision of %s" % "/".join(a.publish_revision), file=sys.stderr, flush=True)
         with gate as at:
             if at:
                 env["MOTRES_API"], env["MOTRES_AGENT_KEY"] = at

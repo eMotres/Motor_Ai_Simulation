@@ -1,5 +1,6 @@
 """Sign-in upkeep: the address written to the session log, sign-in counters that outlive a restart, one password rule for every
-way to set a password, the peer nonce table, headers of served images, limits on refused token requests."""
+way to set a password, one counter for every place that asks for the current one, the end of an account at every administrator's
+route, the peer nonce table, headers of served images, limits on refused token requests."""
 from __future__ import annotations
 
 import json
@@ -107,6 +108,22 @@ def test_every_way_to_set_a_password_applies_the_same_rule(env, bad):
     with pytest.raises(U.PasswordPolicyError):
         U.set_password(new, bad)
     assert U.check_login(new, PW) is not None
+
+
+# ── the current password, asked again ────────────────────────────────────────
+
+@pytest.mark.parametrize("path, body", [
+    ("/api/auth/password", lambda pw: {"old_password": pw, "new_password": "another good password"}),
+    ("/api/account/deletion", lambda pw: {"password": pw}),
+])
+def test_a_wrong_current_password_counts_like_a_failed_sign_in(env, path, body):
+    r = client.post("/api/auth/login", json={"email": WHO, "password": PW})
+    h = {"Authorization": "Bearer " + r.json()["token"]}
+    for i in range(E.LOGIN_ACCOUNT.max_hits):
+        assert client.post(path, headers=h, json=body(f"not the password {i}")).status_code == 403
+    assert client.post(path, headers=h, json=body(PW)).status_code == 429
+    assert client.post("/api/auth/login", json={"email": WHO, "password": PW}).status_code == 429       # the same counter
+    assert client.get("/api/me", headers=h).json()["email"] == WHO                                      # the session goes on
 
 
 # ── the peer nonce table ─────────────────────────────────────────────────────

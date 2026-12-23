@@ -143,6 +143,18 @@ def _locked(email: str, ip: str) -> None:
             "too many failed sign-ins — wait 15 minutes and try again"))
 
 
+def own_password_ok(email: str, password: str, request: Optional[Request]) -> bool:
+    """The signed-in person proves the password once more (a new password, the deletion of the account).  A wrong one counts like a
+    failed sign-in, in the same two counters: 429 when they are full."""
+    ip, email = _ip(request), U._norm(email)
+    _locked(email, ip)
+    if U.check_login(email, password) is not None:
+        return True
+    E.LOGIN_ACCOUNT.hit(email)
+    E.LOGIN_IP.hit(ip)
+    return False
+
+
 def _elsewhere(email: str) -> Optional[str]:
     """The other region's name when this server must not serve ``email`` (regions/routing.py), else None.  Never
     raises: a broken directory means "serve here", exactly as before stage 3."""
@@ -1335,7 +1347,7 @@ def change_password(req: SelfPassword, request: Request,
     if moved:                                                # a migrated account changes its password at home
         from motor_ai_sim.regions import routing as RR
         raise RR.refuse(moved, signin=True, reason="password")
-    if U.check_login(me["email"], req.old_password) is None:
+    if not own_password_ok(me["email"], req.old_password, request):
         raise HTTPException(403, detail="current password does not match")
     try:
         U.check_password_policy(req.new_password, me["email"])

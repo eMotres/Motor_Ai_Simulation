@@ -171,6 +171,12 @@ def test_a_row_says_what_may_be_done_and_shows_no_address(env):
 def test_who_has_no_right_to_the_project(env):
     assert err(call(env, OUT)) == (404, "no_project")
     assert err(call(env, path=BASE.replace("p1", "nope"))) == (404, "no_project")
+    stranger, missing = call(env, OUT), call(env, path=BASE.replace("p1", "nope"))
+    store.mutate_project("p1", lambda p: p.update(chat_linked=False))
+    unlinked = call(env)
+    assert stranger.content == missing.content == unlinked.content
+    assert dict(stranger.headers) == dict(missing.headers) == dict(unlinked.headers)
+    store.mutate_project("p1", lambda p: p.update(chat_linked=True))
     assert err(call(env, "0" * 32)) == (403, "no_person")
     assert err(call(env, "")) == (403, "no_person")
     U.update_user(CUST, disabled=True)

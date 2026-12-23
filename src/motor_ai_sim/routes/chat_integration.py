@@ -43,15 +43,17 @@ def _call(request: Request, allowed: Tuple[str, ...] = ()) -> Tuple[Dict[str, An
 
 
 def _project(user: Dict[str, Any], project_id: str) -> Dict[str, Any]:
-    """The project when it is linked to the chat, not archived, and this person may open it; otherwise one and the same answer."""
+    """The project when it is linked to the chat, not archived, and this person may open it; otherwise one and the same answer, after the
+    same reads whatever the reason: neither the body nor the time tells a stranger that the project exists."""
     from motor_ai_sim import display_state as DS
+    stored = store.get_project(project_id) or {}
+    status = stored.get("status")
+    shown = DS.effective("project", DS.object_key("project", project_id=project_id), status)["state"]
     try:
-        _user, project, _role = access.project_for(user, project_id)
-    except HTTPException as e:
-        raise CC.Refused(404, "no_project") from e
-    if project.get("chat_linked") is not True or project.get("status") == "closed":
-        raise CC.Refused(404, "no_project")
-    if DS.effective("project", DS.object_key("project", project_id=project_id), project.get("status"))["state"] == "archived":
+        project = access.project_for(user, project_id)[1]
+    except HTTPException:
+        project = None
+    if project is None or stored.get("chat_linked") is not True or status == "closed" or shown == "archived":
         raise CC.Refused(404, "no_project")
     return project
 

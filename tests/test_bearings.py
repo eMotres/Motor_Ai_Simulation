@@ -310,11 +310,13 @@ _W150 = dict(r_rotor_m=0.0563, r_bore_m=0.0568, length_m=0.035, temp_c=50.0)
 
 
 def test_windage_matches_the_validated_150mm_figure():
-    """1.12 W at 4000 rpm in the decomposition, from a different gap model
-    (laminar concentric cylinder + Taylor enhancement).  The two must agree to
-    within the model spread, or one of them is wrong."""
+    """The no-load decomposition of 4 August 2026 computed 1.12 W at 4000 rpm
+    from a different gap model (laminar concentric cylinder + Taylor
+    enhancement), but with the two-sided disc coefficient on each rotor end
+    (faces 0.70 W).  With one side per end its value is 0.77 W.  The two must
+    agree to within the model spread, or one of them is wrong."""
     w = brg.windage(rpm=4000.0, **_W150)
-    assert w["P_W"] == pytest.approx(1.12, rel=0.20)
+    assert w["P_W"] == pytest.approx(0.77, rel=0.20)
     # and it is SMALL: under 0.5 % of the 555 W budget at that speed
     assert w["P_W"] < 3.0
 
@@ -367,6 +369,21 @@ def test_windage_end_faces_follow_the_disc_law():
     assert w["face_regime"] == "turbulent disc"
     assert _exponent(lambda n: faces(n, big), 20000.0, 30000.0) \
         == pytest.approx(1.8, abs=0.05)
+
+
+def test_one_rotor_end_is_one_side_of_the_free_disc():
+    """von Karman's exact laminar solution: a disc wetted on both sides needs
+    2M = 0.616.pi.rho.r^4.sqrt(nu.omega^3); one rotor end is one side, half of
+    that.  C_M = 3.87/Re^0.5 (and 0.146/Re^0.2 turbulent) belongs to both sides
+    together, so using it per end doubles the face drag."""
+    w = brg.windage(rpm=1500.0, n_faces=1, **_W150)
+    assert w["face_regime"] == "laminar disc"
+    omega = 1500.0 * 2.0 * math.pi / 60.0
+    one_side = (0.5 * 0.616 * math.pi * w["rho_air"] * _W150["r_rotor_m"] ** 4
+                * math.sqrt(w["nu_air"] * omega ** 3))
+    assert w["M_faces_Nm"] == pytest.approx(one_side, rel=2e-3)
+    both = brg.windage(rpm=1500.0, n_faces=2, **_W150)
+    assert both["M_faces_Nm"] == pytest.approx(2.0 * one_side, rel=2e-3)
 
 
 def test_windage_at_rest_is_zero_and_finite():

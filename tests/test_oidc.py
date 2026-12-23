@@ -5,6 +5,7 @@ import base64
 import hashlib
 import json
 import secrets
+import socket
 import time
 from urllib.parse import parse_qs, urlencode, urlsplit
 
@@ -802,6 +803,27 @@ def test_disabling_ends_everything_for_good(web, monkeypatch):
     assert _userinfo(web, out) == 401 and _refresh(web, out["refresh_token"]).json()["error"] == "invalid_grant"
 
 
+def test_sign_out_and_blocking_call_nobody(web, monkeypatch):
+    """No back channel: the applications find out when they ask, so an application that is down delays nobody here."""
+    _, one = _login()
+    _, two = _login()
+    out = [_sign_on(web, c, hdr=h) for c, h in (("chat", one), ("shop", one), ("erp", two))]
+    called = []
+
+    def no(*a, **k):
+        called.append(a)
+        raise OSError("no network in this test")
+
+    monkeypatch.setattr(socket, "getaddrinfo", no)
+    monkeypatch.setattr(socket.socket, "connect", no)
+    monkeypatch.setattr(socket.socket, "connect_ex", no)
+    assert web.post("/api/auth/logout", headers=one).status_code == 200
+    assert [_userinfo(web, o) for o in out] == [401, 401, 200]
+    _patch(web, monkeypatch, disabled=True)
+    assert _userinfo(web, out[2]) == 401
+    assert called == []
+
+
 def test_a_password_change_is_a_new_sign_in_of_this_session(web):
     sid, hdr = _login()
     _age(sid, 3600)
@@ -812,6 +834,24 @@ def test_a_password_change_is_a_new_sign_in_of_this_session(web):
     assert _userinfo(web, out) == 401                   # the applications ask again ...
     c = _claims(web, _sign_on(web, hdr=hdr, max_age="60")["id_token"])
     assert c["auth_time"] >= before and c["auth_method"] == "password"          # ... and are answered by the session that goes on
+
+
+@pytest.mark.parametrize("name, error", [("_load", S.StoreUnavailable), ("_save", PermissionError)])
+def test_a_changed_password_is_answered_also_while_the_store_is_busy(web, monkeypatch, name, error):
+    sid, hdr = _login()
+    before = S.get(sid).get("auth_at")
+    real = S.proved
+
+    def busy(*a):
+        def down(*a, **k):
+            raise error("busy")
+        with monkeypatch.context() as m:
+            m.setattr(S, name, down)
+            real(*a)
+    monkeypatch.setattr(S, "proved", busy)
+    r = web.post("/api/auth/password", headers=hdr, json={"old_password": PW, "new_password": PW + " new"})
+    assert r.status_code == 200, r.text
+    assert U.check_login(WHO, PW + " new") and S.get(sid).get("auth_at") == before
 
 
 def test_registering_from_the_sign_in_of_an_application(web, monkeypatch):
@@ -873,6 +913,21 @@ def test_the_state_of_a_person_and_of_nobody(chat):
     r = _status(chat, [sub, "f" * 32])
     assert r.json()["people"] == {sub: {"state": "active", "sessions_since": None, "keys_since": None}, "f" * 32: UNKNOWN}
     assert WHO not in r.text and r.headers["cache-control"] == "no-store"
+
+
+def test_the_largest_question_is_answered_and_a_larger_body_is_not_read(chat, monkeypatch):
+    _sub(chat)                                          # before the first sign-on there is no table and so no answer (503)
+    assert _status(chat, [f"{i:0128d}" for i in range(200)]).status_code == 200
+    monkeypatch.setattr(CC, "verify", lambda *a, **k: pytest.fail("read to the end"))
+    big = b"x" * (64 * 1024 + 1)
+
+    def parts():                                        # no length given: it is counted while it comes in
+        for _ in range(64):
+            yield b"x" * 4096
+    for r in (chat.post(STATUS, content=big), chat.post(STATUS, content=parts())):
+        assert r.status_code == 413 and r.json() == {"error": "too_large"} and r.headers["cache-control"] == "no-store"
+    monkeypatch.delenv("MOTRES_CHAT_CALLS_SECRET")
+    assert chat.post(STATUS, content=big).status_code == 404
 
 
 def test_a_person_who_uses_only_another_application_is_unknown_to_the_chat(chat):

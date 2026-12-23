@@ -7,7 +7,7 @@ import React, { useEffect, useState } from 'react';
 import { Box, Button, Paper, Typography, Chip, Alert, CircularProgress, Checkbox } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '../../contexts/AuthContext';
-import { getStoredToken } from '../../lib/localAuth';
+import { getSessionSid, getStoredToken } from '../../lib/localAuth';
 
 const API = (import.meta.env.VITE_API_URL ?? 'http://localhost:8001').replace(/\/$/, '');
 
@@ -58,6 +58,8 @@ const SignOn: React.FC<{ rid: string; app: string }> = ({ rid, app }) => {
 
   // the address, not the object: /api/me renews the object while the answer below is still on its way
   const who = user?.email;
+  // the session: a new one with every sign-in, also of the same address; the silent renewal of the token keeps it
+  const sid = getSessionSid();
   useEffect(() => {
     if (!who) return;
     let gone = false;
@@ -69,7 +71,7 @@ const SignOn: React.FC<{ rid: string; app: string }> = ({ rid, app }) => {
       })
       .catch((e) => { if (!gone) setErr(e instanceof Error ? e.message : String(e)); });
     return () => { gone = true; };
-  }, [who, rid]);
+  }, [who, sid, rid]);
 
   const returnTo = `/agent-consent?request=${encodeURIComponent(rid)}`;
   return (

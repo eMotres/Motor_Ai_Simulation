@@ -5005,6 +5005,16 @@ def solve_thermal_field(
                        "the stator OD contact arcs could not be measured on "
                        "this cross-section (no stator outline)",
                        error="no stator outline for the sleeve contact")
+    # A STATOR WITH OUTER NOTCHES (2026-12-23) in still air or in a housing: the
+    # room sees the envelope and the housing touches the iron arcs, whatever the
+    # length of the notch walls.  Without notches (or with no outline to measure)
+    # nothing below is used and the surface is the one it always was.
+    _notch_fraction: Optional[float] = None
+    if cooling_mode in ("air", "robotics") and not _sleeve_on:
+        from motor_ai_sim.cadquery_geometry import stator_od_contact as _sodc
+        _odc = (_sodc(g, stator=(_polys or {}).get("stator")) or _sodc(g) or {})
+        if _odc.get("notched") and 0.0 < float(_odc["fraction"]) < 0.995:
+            _notch_fraction = float(_odc["fraction"])
     tags, air_report = _retag_thermal_domains(
         verts, tris, tags, _polys, r_housing_m=R_house,
         stator_inner_m=stator_inner_m, rotor_outer_m=rotor_outer_m,
@@ -5293,8 +5303,9 @@ def solve_thermal_field(
                            "model, or this mesh resolved none).  Include the "
                            "stator, or pick heat_path 'shaft' or 'none'.",
                            error="no stator elements in this cross-section")
-            _hp_contact_g = _cm3.housing_contact_g(d_stator_m=2.0 * R_house,
-                                                   stack_m=L)
+            _hp_contact_g = _cm3.housing_contact_g(
+                d_stator_m=2.0 * R_house, stack_m=L,
+                contact_fraction=(_notch_fraction or 1.0))
         if _hp_shaft:
             if not _shaft_mask.any():
                 raise _bad("heat_path", heat_path, "bad_value",
@@ -6028,8 +6039,22 @@ def solve_thermal_field(
                             "G_W_per_K": float(_hp_film["G_W_per_K"]),
                             "t_sink_c": float(ambient_temp),
                             "symmetry_mult": sym}]
+        # A notched stator's still-air film acts on the envelope; moving air
+        # still washes the whole contour, so there the larger of the two counts.
+        _outer_facets: Dict[str, Any] = {}
         if _hp_housing:
             h_eff = float(_cm3.HOUSING_CONTACT_H)
+            if _notch_fraction is not None:
+                _outer_facets = {"facets": "outer_od"}
+        elif _notch_fraction is not None and (
+                cooling_mode == "robotics" or cooling.get("regime") == "natural"):
+            _outer_facets = {
+                "h": (0.0 if cooling_mode == "robotics" else _cm3.cross_flow_h(
+                    air_speed_mps=air_speed_mps, t_ambient_c=ambient_temp,
+                    d_housing_m=2.0 * R_house)[0]),
+                "envelope": {"h": float(h_eff),
+                             "area_m2": 2.0 * math.pi * R_house * L},
+                "symmetry_mult": sym}
         # THE STATOR-OD SLEEVE (2026-11-03): this pass's outer film behind the
         # sleeve wall and the OD contact arcs, as ONE whole-machine W/K that
         # the solver spreads over the OD contact facets.  Off ('direct') this
@@ -6278,7 +6303,7 @@ def solve_thermal_field(
                             "symmetry_mult": sym, "t_sink": float(t_sink)}
                            if _sleeve_on else
                            {"name": "outer", "h": float(h_eff),
-                            "t_sink": float(t_sink),
+                            "t_sink": float(t_sink), **_outer_facets,
                             **({"node": "heat_path"} if _hp_housing else {})}),
                           {"name": "bore", "h": float(h_bore),
                            "t_sink": float(t_bore_sink)}]
@@ -6466,6 +6491,14 @@ def solve_thermal_field(
     cooling["heat_removed_W"] = round(_outer_w, 2)
     cooling["area_m2"] = round(float(_by_name.get("outer", {})
                                      .get("area_m2", 0.0)) * sym, 6)
+    if "envelope" in _outer_facets:
+        _os = _by_name.get("outer", {})
+        if _os.get("contour_area_m2") is not None:
+            cooling["contour_area_m2"] = round(float(_os["contour_area_m2"]) * sym, 6)
+            cooling["note"] = "%s; %s" % (cooling.get("note") or "", _cm3.STILL_AIR_ENVELOPE_NOTE)
+        else:                          # slow air on the whole contour gives more
+            h_eff = float(_os.get("h_conv") or 0.0)
+            cooling["h_conv"] = round(h_eff, 2)
     bore_cooling["heat_removed_W"] = round(_bore_w, 2)
     bore_cooling["area_m2"] = round(float(_by_name.get("bore", {})
                                           .get("area_m2", 0.0)) * sym, 6)

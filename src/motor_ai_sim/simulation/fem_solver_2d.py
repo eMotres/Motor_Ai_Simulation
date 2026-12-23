@@ -3320,6 +3320,13 @@ def _warm_cache_read(disk_only: bool = False) -> Optional[dict]:
             return None
         with np.load(p, allow_pickle=False) as z:
             _f = set(z.files)
+            # NO "wind" IN THE MIRROR, KEEP IT SO (2026-12-23).  The run's own
+            # meta names its winding, the mirror does not, so a state read here
+            # is refused as another machine.  An optimiser candidate is its own
+            # process and only ever sees the mirror: it therefore starts from an
+            # undamaged magnet and never from its neighbour's Br loss, which is
+            # the owner's rule.  Writing "wind" would hand that loss on and shift
+            # the ranking (tests/test_optimiser_magnet_start.py).
             wc = {"doflocs": z["doflocs"], "A": z["A"], "Ued": z["Ued"],
                   "solid": z["solid"],
                   "meta": {"nspp": int(z["nspp"]), "npd": float(z["npd"]),

@@ -96,7 +96,8 @@ There is no back-channel logout.
 ## The state of the people of the chat
 
 `POST /api/integrations/chat/people/status`, server to server, signed as described in `chat_calls.py`. Body: `{"subs": [at most 200],
-"n": "<random, used once>"}`. Without `MOTRES_CHAT_CALLS_SECRET` the route is a 404 and everything else works as before.
+"n": "<random, used once>"}`, at most 64 KB (else `413`). Without `MOTRES_CHAT_CALLS_SECRET` the route is a 404 and everything else works
+as before.
 
     {"people": {"<sub>": {"state": "active", "sessions_since": 1790000000, "keys_since": null}}}
 

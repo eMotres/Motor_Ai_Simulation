@@ -8127,6 +8127,10 @@ def _magnet_temperature_stamp(magnet_temp_c: Optional[float]) -> dict:
         out["magnet_Br_used_T"] = round(float(used.Br), 4)
         if used.h_knee is not None:
             out["magnet_knee_used_kA_m"] = round(float(used.h_knee) / 1e3, 0)
+        # A card whose coercivity GROWS with temperature (ferrite) is weakest
+        # cold: said here, absent on every other card.
+        if float(getattr(card, "beta_hcj_pct_per_k", None) or 0.0) > 0.0:
+            out["magnet_weakest_cold"] = True
         # THE GRADE'S LIMIT (owner 2026-10-30): a typed temperature above it is
         # refused at the route; one the coupled loop computed is solved as asked
         # and FLAGGED here — never clamped.

@@ -30,6 +30,8 @@ router = APIRouter(prefix=PREFIX, tags=["chat-integration"], include_in_schema=F
 _NO_STORE = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
 _DOC, _MODEL = "d-", "m-"
 _MAX_PEOPLE = 200
+#: 200 ids of 128 characters are about 26 KB
+_MAX_BODY = 64 * 1024
 
 
 def _refusal(e: CC.Refused) -> JSONResponse:
@@ -179,10 +181,10 @@ def _body(raw: bytes) -> Dict[str, Any]:
 
 @router.post("/people/status")
 async def people_status(request: Request):
-    raw = await request.body()
-    d = _body(raw)
-    n, subs = d.get("n"), d.get("subs")
     try:
+        raw = await CC.read_body(request, _MAX_BODY)
+        d = _body(raw)
+        n, subs = d.get("n"), d.get("subs")
         CC.verify("POST", CC.target_of(request), request.headers, n if isinstance(n, str) else "", raw)
         if set(d) != {"n", "subs"} or not isinstance(subs, list) or len(subs) > _MAX_PEOPLE \
                 or not all(isinstance(s, str) and 0 < len(s) <= 128 for s in subs):

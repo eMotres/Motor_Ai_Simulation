@@ -249,7 +249,9 @@ def test_draft_created_and_live_state_untouched(env):
     for k, v in before.items():
         assert after.get(k) == v, k
     new = sorted(set(after) - set(before))
-    assert new and all(k.startswith(AD.DESIGNS_DIR) or k == J.JOBS_FILE for k in new), new
+    # beside the draft: the queue and the durations of finished jobs (the ETA of the next one)
+    own = {J.JOBS_FILE, "compute/job_duration_stats.json"}
+    assert new and all(k.startswith(AD.DESIGNS_DIR) or k in own for k in new), new
     # the sandbox machine is the draft's (scaled stack), not the live one
     import yaml
     sb = yaml.safe_load(Path(env["calls"][0]["cfg"]).read_text(encoding="utf-8"))

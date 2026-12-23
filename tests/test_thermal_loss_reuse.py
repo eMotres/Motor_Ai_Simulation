@@ -279,6 +279,19 @@ def test_the_reused_map_is_the_runs_own_per_element_map(run_snapshot,
     assert len(out["temperature_per_node"]) == out["n_vertices"]
 
 
+def test_the_answer_states_the_eddy_share_of_its_copper(run_snapshot,
+                                                       no_em_solve):
+    """The network behind the time to a limit and the ratings moves the ohmic
+    and the eddy copper opposite ways, so the map must hand both on."""
+    from motor_ai_sim.routes import thermal as th
+
+    out = th.solve_thermal_field(**_req())
+    ac = float(run_snapshot["solver_result"].get("P_cu_ac_solve_W") or 0.0)
+    assert ac > 0.0, "this run solved no eddy loss in its conductors"
+    assert out["P_cu_ac_exact_W"] == pytest.approx(ac, rel=1e-2)
+    assert 0.0 < out["P_cu_ac_exact_W"] < out["P_cu_exact_W"]
+
+
 def test_a_thermal_cache_hit_says_it_never_looked(run_snapshot, no_em_solve):
     """The thermal cache key does not carry the loss SOURCE — deliberately.
 

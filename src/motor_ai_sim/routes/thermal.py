@@ -7475,6 +7475,12 @@ def solve_thermal_field(
         # loop's feedback runs through it and 0.1 W is not a resolution a fixed
         # point can converge on (see `Pcu` above).
         "P_cu_exact_W": float(Pcu),
+        # …and how much of it is eddy loss solved in the conductors: that share
+        # falls with the winding temperature (1/ρ) while the ohmic one rises,
+        # and the transient network needs the two apart
+        # (`thermal_duty_cycle.cu_loss_ratio`).
+        "P_cu_ac_exact_W": float(em.get("P_cu_ac_exact_W",
+                                        em.get("P_cu_ac_solve_W")) or 0.0),
         # the copper heat the conduction solve deposited — P_cu itself unless
         # a six-phase set is open (then every slot at the hottest set's density)
         **({"P_cu_heat_W": round(float(Pcu_heat), 3),

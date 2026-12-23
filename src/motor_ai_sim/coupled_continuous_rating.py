@@ -40,14 +40,14 @@ and the thermal map solved from its loss field at ``I_ref``, ``rpm_ref``,
    drift with current — weakly, because the magnet field dominates both on a
    surface-magnet machine, but not by nothing.  Nothing here feeds Br(T) back
    either.  The copper's OWN temperature dependence is not held: the segment
-   carries ``copper_feedback``, so the whole copper loss is re-referenced by
-   ``ρ_Cu(T_w)/ρ_Cu(coil_ref)`` at every step of the settle, which makes the
-   steady state nonlinear and is why it is marched to rather than solved.  (The
-   DC/AC split that :func:`routes.thermal._scaled_copper_map` applies — the
-   proximity share going as 1/ρ — is NOT applied to the segment: the network
-   bills one copper number.  On this machine the solved AC share is 7 % of the
-   copper, so the two laws differ by a per cent at 250 °C; the difference is
-   reported as ``copper_law``.)
+   carries ``copper_feedback``, so the copper loss is re-referenced from
+   ``coil_ref`` to ``T_w`` at every step of the settle, which makes the steady
+   state nonlinear and is why it is marched to rather than solved.  The law is
+   the loss map's own (:func:`routes.thermal._scaled_copper_map`): the ohmic
+   share goes as ρ_Cu, the eddy share solved in the conductors as 1/ρ_Cu
+   (:func:`thermal_duty_cycle.cu_loss_ratio`).  Until 2026-12-23 the whole
+   copper went as ρ_Cu; with an eddy share of 18-23 % that made a pull from
+   cold to the winding limit read 8-20 % too long.
 
 3. **Bisect.**  ``s`` is bisected until the first part's judged quantity sits on
    its limit within :data:`TOL_K`.  The function is monotone — more current is
@@ -57,7 +57,7 @@ and the thermal map solved from its loss field at ``I_ref``, ``rpm_ref``,
    conductances: its gap ``k_eff``, its wall films, its hot-spot offset, all
    evaluated at the reference temperatures.  At ``s* = 1.6`` those are the
    conductances of a machine 100 K cooler than the one being reported.  So the
-   loss map is REBUILT with the copper scaled by ``s*²·ρ_Cu(T_w)/ρ_Cu(coil_ref)``,
+   loss map is REBUILT with the copper scaled by ``s*²`` and that law at ``T_w``,
    the 2-D thermal FEM is re-solved under the same cooling, the network is
    re-fitted to THAT map and ``s*`` is searched again — until it moves by less
    than :data:`REL_TOL`.  Two or three FEM thermal solves per condition, and the
@@ -463,10 +463,10 @@ def reference_point(em_summary: Mapping[str, Any],
 # ---------------------------------------------------------------------------
 
 #: What the copper does with the current, in words — printed beside every row.
-COPPER_LAW = ("copper ∝ s²·ρ_Cu(T_w)/ρ_Cu(coil_ref): the DC and the solved AC "
-              "share are scaled by ONE law (the network bills one copper "
-              "number), so the proximity share's own 1/ρ dependence is not "
-              "separated here")
+COPPER_LAW = ("copper ∝ s²: the ohmic share follows ρ_Cu(T_w)/ρ_Cu(coil_ref), "
+              "the eddy share solved in the conductors its inverse, as in the "
+              "loss map (a map that does not state the eddy share: the whole "
+              "copper on ρ_Cu)")
 
 #: The share of the reference run's MAGNET and SHAFT eddy loss that is left
 #: with NO current (the slotting harmonics of the magnets' own field).  The
@@ -560,7 +560,8 @@ def _segment_at(loss: Mapping[str, Any], p_cu_ref_w: float, s: float,
     return tdc.Segment(str(duty or "continuous"), t_s=1.0, losses=watts,
                        coil_ref_c=float(loss["coil_ref_c"]),
                        rpm=float(loss.get("rpm") or 0.0),
-                       note="; ".join(loss.get("notes") or ()))
+                       note="; ".join(loss.get("notes") or ()),
+                       cu_ac_fraction=float(loss.get("cu_ac_fraction") or 0.0))
 
 
 # ---------------------------------------------------------------------------
@@ -1021,7 +1022,9 @@ def _power_block(ref: Mapping[str, Any], loss: Mapping[str, Any],
     rpm = _num(ref.get("rpm")) or 0.0
     coil_ref = float(loss["coil_ref_c"])
     r = (tdc.cu_rho_ratio(float(t_w_c)) / tdc.cu_rho_ratio(coil_ref))
-    p_cu = float(p_cu_ref_w) * float(s) * float(s) * r
+    p_cu = (float(p_cu_ref_w) * float(s) * float(s)
+            * tdc.cu_loss_ratio(float(t_w_c), coil_ref,
+                                loss.get("cu_ac_fraction")))
     p_other = float(sum(_held_watts(loss, s).values()))
     p_loss_em = p_cu + p_other
     out: Dict[str, Any] = {
@@ -1281,8 +1284,8 @@ def rate(*, thermal_result: Mapping[str, Any],
             break
         t_w = float(search["state_c"][net.rep("winding")])
         factor = ((float(s_star) ** 2 if s_star is not None else 1e-6)
-                  * tdc.cu_rho_ratio(t_w)
-                  / tdc.cu_rho_ratio(float(loss["coil_ref_c"])))
+                  * tdc.cu_loss_ratio(t_w, float(loss["coil_ref_c"]),
+                                      loss.get("cu_ac_fraction")))
         try:
             nxt = resolve(factor)
         except DutyCycleError:

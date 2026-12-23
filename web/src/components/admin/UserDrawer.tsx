@@ -2,7 +2,7 @@
 // table row itself stays a single compact line.
 import React, { useEffect, useState } from 'react';
 import {
-  Drawer, Box, Typography, Select, MenuItem, Button, Chip, Divider, CircularProgress, Switch, TextField,
+  Drawer, Box, Typography, Select, MenuItem, Button, Chip, Divider, CircularProgress, Switch, TextField, Tooltip,
 } from '@mui/material';
 import KeyIcon from '@mui/icons-material/Key';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
@@ -53,7 +53,7 @@ const UserDrawer: React.FC<{
   onOpenMotors: () => void;
   onNda: (signed: boolean, date?: string) => void;
   onChangeEmail: (newEmail: string) => void;
-  onRevokeAllSessions: () => void;
+  onRevokeAllSessions: (takenOver: boolean) => void;
 }> = ({
   user, liveSessions, lastLogin, cpuH30d, jobs30d, onClose, busy,
   onRole, onRegion, onQuota, projectLimitDefault, onProjectLimit, onToggleDisabled, onDelete, onResetPassword, onOpenMotors, onNda, onRevokeAllSessions, onChangeEmail,
@@ -230,11 +230,18 @@ const UserDrawer: React.FC<{
               Reset password
             </Button>}
             <Button size="small" disabled={busy || !liveSessions || revoking}
-              onClick={() => { setRevoking(true); onRevokeAllSessions(); }}
+              onClick={() => { setRevoking(true); onRevokeAllSessions(false); }}
               startIcon={revoking ? <CircularProgress size={12} /> : undefined}
               sx={{ justifyContent: 'flex-start', textTransform: 'none', fontSize: 12.5, color: 'var(--text-2)' }}>
               Revoke all sessions ({liveSessions})
             </Button>
+            <Tooltip title={t('users.takenOverTip')} arrow><span>
+              <Button size="small" disabled={busy || revoking}
+                onClick={() => { if (window.confirm(`${t('users.takenOver')}?`)) { setRevoking(true); onRevokeAllSessions(true); } }}
+                sx={{ justifyContent: 'flex-start', textTransform: 'none', fontSize: 12.5, color: 'var(--text-2)' }}>
+                {t('users.takenOver')}
+              </Button>
+            </span></Tooltip>
             <Button size="small" disabled={busy} onClick={onDelete} startIcon={<DeleteOutlineIcon sx={{ fontSize: 14 }} />}
               sx={{ justifyContent: 'flex-start', textTransform: 'none', fontSize: 12.5, color: 'var(--text-3)', '&:hover': { color: '#f87171' } }}>
               Delete account

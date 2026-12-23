@@ -1,6 +1,8 @@
 {
   "admin": "Admin",
   "users": {
+    "takenOver": "Account was taken over: end everything",
+    "takenOverTip": "Somebody else used this account. Ends its sessions, agent keys and connected AI apps, here and in our other applications.",
     "agentBadge": "agent",
     "createAgentKey": "Create agent key"
   },

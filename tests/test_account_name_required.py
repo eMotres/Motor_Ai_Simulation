@@ -3,6 +3,7 @@ names only."""
 from __future__ import annotations
 
 import json
+import secrets
 
 from tests.test_email_password_auth import ADMIN, NEW, PW, _admin_h, _register, client, env  # noqa: F401
 
@@ -28,7 +29,7 @@ def _google(env, email, name):
     if name is not None:
         claims["name"] = name
     env["mp"].setattr(A, "_verify_google_token", lambda cred: claims)
-    return client.post("/api/auth/google", json={"credential": "x"})
+    return client.post("/api/auth/google", json={"credential": secrets.token_hex(8)})
 
 
 def test_google_fills_the_name_of_a_new_account_and_of_an_old_one_without_a_name_only(env):

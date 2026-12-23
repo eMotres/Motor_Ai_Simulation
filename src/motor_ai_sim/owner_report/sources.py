@@ -116,6 +116,8 @@ def _signup_method(rec: dict) -> str:
     inv = rec.get("invite")
     if isinstance(inv, dict):
         return f"invited by {inv.get('by') or 'admin'} ({inv.get('role') or 'user'})"
+    if rec.get("password_set_by_admin"):
+        return "created by an administrator"
     if rec.get("verified_by") == "google" or rec.get("has_password") is False:
         return "google"
     return "created by an administrator"

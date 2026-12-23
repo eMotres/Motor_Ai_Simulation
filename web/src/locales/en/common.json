@@ -296,6 +296,8 @@
   "revoke": "Revoke",
   "noSessionsRecordedYet": "No sessions recorded yet.",
   "signOutEverywhere": "Sign out everywhere",
+  "takenOver": "My account was taken over",
+  "takenOverTip": "Tick this when somebody else used your account. Your agent keys and connected AI apps are ended too, here and in our other applications.",
   "close": "Close",
   "notifications": "Notifications",
   "notices": "Notices",

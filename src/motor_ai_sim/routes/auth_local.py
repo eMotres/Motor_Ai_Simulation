@@ -73,8 +73,8 @@ def _who(request: Optional[Request]) -> tuple[str, str]:
     return ip, ua
 
 
-def _start_session(email: str, *, method: str, request: Optional[Request]) -> str:
-    """Record the session, return the signed token that names it.
+def _start_session(email: str, *, method: str, request: Optional[Request], proof_at: Optional[float] = None) -> str:
+    """Record the session, return the signed token that names it.  ``proof_at``: when Google confirmed who the person is.
 
     FIRST SIGN-IN PROVISIONING (Stage 10): the account's workspace is created
     and seeded HERE, before the token leaves the building.  The middleware would
@@ -89,9 +89,9 @@ def _start_session(email: str, *, method: str, request: Optional[Request]) -> st
     ip, ua = _who(request)
     from motor_ai_sim import workspace as W
     W.provision(email)
-    # Development invites sent before this account existed become memberships now - only for a verified address
-    # (Google always is; a password account after its e-mail link). Never blocks the sign-in.
-    if method == "google" or U.is_verified(U.get_user(email)):
+    # Development invites sent before this account existed become memberships now - only when the person has shown that the
+    # address is theirs (Google, a mailed link); an administrator's approval alone does not. Never blocks the sign-in.
+    if method == "google" or U.address_proven(U.get_user(email)):
         try:
             from motor_ai_sim.development.routes import claim_pending_invites
             claim_pending_invites(email)
@@ -101,7 +101,7 @@ def _start_session(email: str, *, method: str, request: Optional[Request]) -> st
         from motor_ai_sim import nda_preapproval as _NP
         _NP.apply(email)
     sid = S.create(email, expires=time.time() + U._TOKEN_TTL_S,
-                   login_method=method, ip=ip, user_agent=ua)
+                   login_method=method, ip=ip, user_agent=ua, proof_at=proof_at)
     token = U.issue_token(email, sid=sid)
     S.record_event("login", email=email, sid=sid, reason=method, ip=ip,
                    user_agent=ua, path="/api/auth/" + method)
@@ -114,13 +114,25 @@ def _ip(request: Optional[Request]) -> str:
     return _cip.from_request(request) or "?"
 
 
-def _revoke_access(email: str, keep_sid: str = "") -> dict:
-    """The password of an account changed: everything that was signed in or authorized under the old one ends - its sessions
-    (but ``keep_sid``, the session making the change), its agent keys and its OAuth grants."""
+def end_all_sessions(email: str, keep_sid: str = "", *, taken_over: bool = False, at: Optional[float] = None) -> dict:
+    """Every sign-in of an account ends, here and in our other applications (but ``keep_sid``).  ``taken_over`` = somebody else used
+    the account: its agent keys and OAuth grants end too, and the applications end the keys they gave out themselves."""
+    from motor_ai_sim import oidc, sign_on_people
+    out = {"sessions": S.revoke_all(email, keep_sid=keep_sid), "sign_on_grants": oidc.end_all_grants(email, keep_sid)}
+    sign_on_people.ended(email, taken_over=taken_over, at=at)
+    return out | (_end_keys(email) if taken_over else {})
+
+
+def _end_keys(email: str) -> dict:
     from motor_ai_sim import agent_keys as K
     from motor_ai_sim import oauth as O
-    return {"sessions": S.revoke_all(email, keep_sid=keep_sid), "agent_keys": K.revoke_all_keys(email),
-            "oauth_grants": O.revoke_all_grants(email)}
+    return {"agent_keys": K.revoke_all_keys(email), "oauth_grants": O.revoke_all_grants(email)}
+
+
+def _revoke_access(email: str, keep_sid: str = "", *, at: Optional[float] = None) -> dict:
+    """The password of an account changed or the account was disabled: everything that was signed in or authorized before ends - its
+    sessions (but ``keep_sid``, the session making the change), its agent keys and its OAuth grants."""
+    return end_all_sessions(email, keep_sid, at=at) | _end_keys(email)
 
 
 def _locked(email: str, ip: str) -> None:
@@ -283,10 +295,12 @@ def _stored_lang(email: str) -> str:
     return str(rec.get("lang") or "")
 
 
-def _send_verification(email: str, return_path: str = "", return_host: str = "", lang: str = "", next_path: str = "") -> None:
+def _send_verification(email: str, return_path: str = "", return_host: str = "", lang: str = "", next_path: str = "",
+                       application: str = "") -> None:
     sid = U.issue_short_link(email, "verify", return_path=return_path, next_path=next_path)
     url = E.short_link("verify", sid)
-    subj, body = E.verify_mail(email, url, return_path, return_host, zh=E.wants_zh(lang or _stored_lang(email), email))
+    subj, body = E.verify_mail(email, url, return_path, return_host, zh=E.wants_zh(lang or _stored_lang(email), email),
+                              application=application)
     if not E.send(email, subj, body, kind="verify"):
         U.mark_pending_approval(email, "smtp_not_configured")
         # the link itself is never logged: whoever reads the log must not be able to confirm an address
@@ -343,32 +357,34 @@ def _oauth_rid(return_to: Optional[str]) -> Optional[str]:
     is (loud 422 / 410 otherwise)."""
     if not return_to:
         return None
-    from motor_ai_sim import oauth as O
+    from motor_ai_sim import oauth as O, oidc
     rid = O.request_id_from_return_path(return_to)
     if rid is None:
         raise HTTPException(422, detail="return_to must be the consent page of a "
                                         "pending authorization")
-    if O.describe_request(rid) is None:
+    if O.describe_request(rid) is None and oidc.describe_request(rid) is None:
         raise HTTPException(410, detail=(
-            "this authorization request expired; start connecting again from "
-            "your AI app"))
+            "this authorization request expired; start again from the "
+            "application you came from"))
     return rid
 
 
-def _continuation_path(rid: Optional[str], email: str) -> tuple[str, str]:
-    """(link path, return host) for the confirmation mail of a new account
-    registered from a consent page; ('', '') when there is none."""
+def _continuation(rid: Optional[str], email: str) -> dict:
+    """What the confirmation mail of a new account registered from a consent page (or from the sign-in of one of our applications)
+    needs for the way back, as ``_send_verification`` arguments; {} when there is none."""
     if not rid:
-        return "", ""
-    from motor_ai_sim import oauth as O
+        return {}
+    from motor_ai_sim import oauth as O, oidc
     info = O.describe_request(rid) or {}
+    ours = oidc.describe_request(rid) or {}
     secret = O.create_continuation(rid, email)
     if not secret:
-        return "", ""
+        return {}
     import re
     from urllib.parse import urlencode
     host = re.sub(r"[^A-Za-z0-9.:\[\]-]", "", str(info.get("redirect_host") or ""))[:100]
-    return O.consent_path(rid) + "&" + urlencode({"continue": secret}), host
+    return {"return_path": O.consent_path(rid) + "&" + urlencode({"continue": secret}), "return_host": host,
+            "application": ours.get("client_name") or ""}
 
 
 def _comm_prefs_ticked(raw) -> dict:
@@ -464,7 +480,7 @@ def register(req: RegisterReq, request: Request):
         if outcome == "created":
             # Only a row THIS request created gets the continuation: an older
             # pending row was not necessarily registered by this browser.
-            _send_verification(email, *_continuation_path(rid, email), lang=req.lang, next_path=nxt)
+            _send_verification(email, **_continuation(rid, email), lang=req.lang, next_path=nxt)
         elif outcome == "exists_unverified":
             _send_verification(email, next_path=nxt)
         else:
@@ -1084,12 +1100,19 @@ def google_login(req: GoogleReq, request: Request):
         raise HTTPException(503, detail="auth store busy", headers={"Retry-After": "2"})
     if role == "__disabled__":
         raise HTTPException(403, detail="this account is disabled")
+    from motor_ai_sim import google_credentials as GC
+    try:
+        first_use = GC.spend(req.credential, claims.get("exp"))
+    except GC.StoreUnavailable:
+        raise HTTPException(503, detail="auth store busy", headers={"Retry-After": "2"})
+    if not first_use:
+        raise HTTPException(401, detail="Google token was used already - sign in with Google again")
     # Same address by password and by Google = one account.  Google's proof
     # of the mailbox verifies a pending password account (and discards its
     # unproven password — see users.link_google).
     U.link_google(email)
     U.fill_name_if_missing(email, claims.get("name") or "")        # a new account takes the profile name; an old one without a name gets it now
-    token = _start_session(email, method="google", request=request)
+    token = _start_session(email, method="google", request=request, proof_at=claims.get("iat"))
     if first_sign_in:
         try:
             from motor_ai_sim.directory.service import on_user_registered
@@ -1204,8 +1227,9 @@ def project_limit_set(email: str, req: ProjectLimitReq, _admin: dict = Depends(r
 def users_create(req: CreateReq, _admin: dict = Depends(require_admin)):
     _AA.record(_AA.actor_of(_admin), "user.create", str(req.email), subject=str(req.email), details={"role": req.role})
     try:                                                      # the name is optional here: an account without one is shown by its address
-        return {"ok": True, "user": U.create_user(req.email, req.password,
-                                                  role=req.role, name=U.clean_person_name(req.name, req.email))}
+        out = U.create_user(req.email, req.password, role=req.role, name=U.clean_person_name(req.name, req.email))
+        U.set_password(req.email, req.password, by_admin=True)
+        return {"ok": True, "user": out}
     except ValueError as e:
         raise HTTPException(422, detail=str(e))
 
@@ -1245,7 +1269,7 @@ def users_patch(email: str, req: PatchReq, _admin: dict = Depends(require_admin)
                 _send_verification(email)
         before = (U.get_user(email) or {}).get("role", "user")
         if req.password is not None:
-            U.set_password(email, req.password)
+            U.set_password(email, req.password, by_admin=True)
             _revoke_access(email)
         if req.nda_signed is not None:
             _AA.record(_AA.actor_of(_admin), "user.nda", str(email), subject=str(email),
@@ -1255,6 +1279,10 @@ def users_patch(email: str, req: PatchReq, _admin: dict = Depends(require_admin)
                  if "sim_quota_cpu_h_month" in req.model_fields_set else {})
         out = U.update_user(email, role=req.role, disabled=req.disabled,
                             name=req.name, **quota)
+        if req.disabled:                                     # enabling it again gives nothing of this back
+            _revoke_access(email)
+        elif req.password is not None and not out.get("disabled"):
+            _send_reset_mail(email)                          # our other applications wait for a password only the person knows
         if req.role is not None and out["role"] != before:
             _AA.record(_AA.actor_of(_admin), "user.role", str(email), subject=str(email),
                        details={"from": before, "to": out["role"]})
@@ -1312,7 +1340,10 @@ def change_password(req: SelfPassword, request: Request,
         U.set_password(me["email"], req.new_password)
     except ValueError as e:
         raise HTTPException(422, detail=str(e))
-    n = _revoke_access(me["email"], keep_sid=det["sid"] or "")
+    now = time.time()
+    n = _revoke_access(me["email"], keep_sid=det["sid"] or "", at=now)
+    if det["sid"]:
+        S.proved(det["sid"], now)
     ip, ua = _who(request)
     S.record_event("password_changed", email=me["email"], sid=det["sid"] or "", reason=f"revoked {n}",
                    ip=ip, user_agent=ua, path="/api/auth/password")
@@ -1336,6 +1367,26 @@ def my_sessions(request: Request, authorization: str = Header(default=None)):
     rows = [S.public(r) for r in S.list_for(me["email"])]
     return {"email": me["email"], "current": det["sid"] or None,
             "count": len(rows), "sessions": rows}
+
+
+class EndAllReq(BaseModel):
+    taken_over: bool = False
+
+
+@router.post("/sessions/end-all")
+def end_my_sessions(req: EndAllReq, request: Request, response: Response, authorization: str = Header(default=None)):
+    """Sign ME out everywhere, this browser included.  ``taken_over`` is the person's own word that somebody else used the account."""
+    det = resolve_user_detail(authorization)
+    me = det["user"]
+    if me is None or not me.get("email"):
+        raise HTTPException(401, detail="sign in first")
+    n = end_all_sessions(me["email"], taken_over=req.taken_over)
+    from motor_ai_sim import oidc
+    oidc.clear_cookie(response)
+    ip, ua = _who(request)
+    S.record_event("revoke", email=me["email"], sid=det["sid"] or "", reason="self_taken_over" if req.taken_over else "self_all",
+                   ip=ip, user_agent=ua, path="/api/auth/sessions/end-all", count=n["sessions"])
+    return {"ok": True, "revoked": n}
 
 
 @router.post("/sessions/{sid}/revoke")

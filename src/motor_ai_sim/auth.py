@@ -165,7 +165,10 @@ _ANON_OK_PREFIXES = ("/api/auth/login", "/api/auth/google", "/api/auth/logout",
                      "/api/erp-export",
                      # the server-to-server channel of the two regions: the HMAC signature is the credential, checked in
                      # routes/regions.py (404 when unsigned or when no peer is configured)
-                     "/api/peer")
+                     "/api/peer",
+                     # the chat server's calls: the HMAC signature is the credential, checked in routes/chat_integration.py
+                     # (404 while MOTRES_CHAT_CALLS_SECRET is not set)
+                     "/api/integrations/chat")
 
 
 #: The worker-facing routes of docs/BYO_COMPUTE.md (heartbeat, lease, progress,

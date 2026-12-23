@@ -56,8 +56,10 @@ const SignOn: React.FC<{ rid: string; app: string }> = ({ rid, app }) => {
   const [reauth, setReauth] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
+  // the address, not the object: /api/me renews the object while the answer below is still on its way
+  const who = user?.email;
   useEffect(() => {
-    if (!user) return;
+    if (!who) return;
     let gone = false;
     setReauth(false); setErr(null);
     call<{ redirect?: string; reauth?: boolean }>(`${encodeURIComponent(rid)}/sign-on`, { method: 'POST' })
@@ -67,7 +69,7 @@ const SignOn: React.FC<{ rid: string; app: string }> = ({ rid, app }) => {
       })
       .catch((e) => { if (!gone) setErr(e instanceof Error ? e.message : String(e)); });
     return () => { gone = true; };
-  }, [user, rid]);
+  }, [who, rid]);
 
   const returnTo = `/agent-consent?request=${encodeURIComponent(rid)}`;
   return (

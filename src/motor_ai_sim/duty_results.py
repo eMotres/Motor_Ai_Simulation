@@ -1371,7 +1371,10 @@ def compact_thermal(result: Dict[str, Any], params: Dict[str, Any],
                                 "length_mm", "area_m2", "G_film_W_per_K",
                                 "heat_to_room_W", "contact", "bearings",
                                 "note")),
-            "gap": _pick(cooling.get("gap"), ("k_eff", "Ta", "Nu", "mode")),
+            # `model` tells a map solved on the per-gap Nu from an earlier one
+            # (absent) — `cooling_models.GAP_MODEL`.
+            "gap": _pick(cooling.get("gap"),
+                         ("k_eff", "Ta", "Nu", "mode", "model")),
             # THE WHOLE BUDGET, not five legacy names.  `P_in_W` / `P_out_W`
             # are not keys this route has produced for a long time, so the
             # stored block was all but empty and every per-duty budget row in

@@ -298,6 +298,44 @@ def test_spinning_the_rotor_stirs_the_gap_and_raises_k_eff():
     assert fast["Ta"] > slow["Ta"]
 
 
+def _gap_at_ta(ta):
+    """The gap at a wanted Taylor number: Ta goes as rpm squared."""
+    kw = dict(r_rotor_m=0.0994, r_bore_m=0.100, t_gap_c=75.0)
+    ref = cm.taylor_couette_gap(rpm=1.0e5, **kw)["Ta"]
+    return cm.taylor_couette_gap(rpm=1.0e5 * math.sqrt(ta / ref), **kw)
+
+
+@pytest.mark.parametrize("ta, regimes", [
+    (1700.0, ("conduction", "transitional")),
+    (1.0e4, ("transitional", "turbulent"))])
+def test_the_gap_nusselt_is_continuous_where_the_regime_changes(ta, regimes):
+    """Coefficients on 2δ beside a laminar 1 on δ made Nu jump 1.00 → 1.96."""
+    lo, hi = _gap_at_ta(0.99 * ta), _gap_at_ta(1.01 * ta)
+    assert (lo["regime"], hi["regime"]) == regimes
+    assert hi["Nu"] == pytest.approx(lo["Nu"], rel=0.02)
+
+
+def test_a_stored_record_says_which_gap_model_solved_it():
+    """An earlier row has no ``model`` and must stay that way."""
+    from motor_ai_sim import duty_results as dr
+
+    gap = _gap_at_ta(4.4e3)
+    kept = dr.compact_thermal({"cooling": {"gap": gap}}, {}, "fp")
+    assert kept["cooling"]["gap"]["model"] == cm.GAP_MODEL
+    old = {k: v for k, v in gap.items() if k != "model"}
+    kept = dr.compact_thermal({"cooling": {"gap": old}}, {}, "fp")
+    assert "model" not in kept["cooling"]["gap"]
+
+
+@pytest.mark.parametrize("ta, nu", [(1.0e3, 1.0), (4.4e3, 1.391), (1.0e5, 3.287)])
+def test_the_gap_nusselt_is_per_gap_width(ta, nu):
+    """Romanazzi & Howey, arXiv 1502.05902: Nu = h·g/k = 1 / 0.064·Ta^0.367 /
+    0.205·Ta^0.241; k_eff is that Nu times the air's own k."""
+    g = _gap_at_ta(ta)
+    assert g["Nu"] == pytest.approx(nu, rel=0.005)
+    assert g["k_eff"] == pytest.approx(nu * g["k_air"], rel=0.01)
+
+
 def test_the_gap_is_the_mechanical_clearance_and_ta_goes_as_delta_cubed():
     """THE sleeve bug, in one assertion.
 

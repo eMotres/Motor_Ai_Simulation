@@ -283,6 +283,7 @@ def test_a_read_only_run_gets_the_flag_and_records_no_holds(A, tmp_path):
 
 P = "/api/production/CIANO28%2080/L8-F450/"
 M3 = "/api/projects/prj_1/model3d"
+D3 = "/api/projects/prj_1/documents"
 
 
 def test_production_leases_an_account_with_parked_takes_but_never_a_busy_one(A):
@@ -331,7 +332,8 @@ def test_every_write_the_gate_allows_is_a_production_route_that_reads_no_machine
 
 @pytest.mark.parametrize("method,path", [
     ("POST", P + "documents"), ("POST", P + "documents/d1/archive"), ("GET", P + "documents"), ("GET", P + "files/f1"),
-    ("GET", M3), ("GET", M3 + "?archived=1"), ("GET", M3 + "/m1/model.glb"), ("POST", M3), ("PATCH", M3 + "/m1")])
+    ("GET", M3), ("GET", M3 + "?archived=1"), ("GET", M3 + "/m1/model.glb"), ("POST", M3), ("PATCH", M3 + "/m1"),
+    ("GET", D3), ("GET", D3 + "?archived=1"), ("POST", D3)])
 def test_production_gate_lets_a_document_and_the_project_model_through(A, method, path):
     assert A.production_refusal(method, path) is None
     assert "take" in A.production_refusal(method, path, {"X-Take-Id": "tk_1"})
@@ -344,7 +346,8 @@ def test_production_gate_lets_a_document_and_the_project_model_through(A, method
     ("POST", P + "revisions/r1/publish"), ("DELETE", M3), ("DELETE", M3 + "/m1"), ("PUT", M3), ("PATCH", M3), ("POST", M3 + "/m1"), ("PATCH", M3 + "/m1/x"),
     ("GET", M3 + "/m1/download"), ("POST", M3 + "/../members"), ("GET", "/api/projects"), ("GET", "/api/projects/prj_1"), ("PATCH", "/api/projects/prj_1"),
     ("GET", "/api/projects/prj_1/spec"), ("PUT", "/api/projects/prj_1/spec"), ("POST", "/api/projects/prj_1/members"), ("POST", "/api/projects/prj_1/messages"),
-    ("POST", "/api/projects/prj_1/documents"), ("GET", "/api/projects/prj_1/prices"), ("POST", "/api/admin/projects/prj_1/model3d")])
+    ("DELETE", D3), ("DELETE", D3 + "/d1"), ("PATCH", D3), ("PATCH", D3 + "/d1"), ("PUT", D3), ("POST", D3 + "/d1"), ("PUT", D3 + "/release"), ("GET", D3 + "/d1/download"),
+    ("GET", D3 + ".zip"), ("POST", D3 + "/d1%2Farchive"), ("GET", "/api/projects/prj_1/prices"), ("POST", "/api/admin/projects/prj_1/model3d")])
 def test_production_gate_refuses_delete_and_the_neighbours_of_the_upload_routes(A, method, path):
     assert A.production_refusal(method, path)
 
@@ -352,11 +355,107 @@ def test_production_gate_refuses_delete_and_the_neighbours_of_the_upload_routes(
 def test_every_upload_route_the_gate_allows_is_served_and_the_project_model_reads_no_machine_and_no_take(A):
     import re
     model = (ROOT / "src/motor_ai_sim/development/project_model3d.py").read_text(encoding="utf-8")
+    docs = (ROOT / "src/motor_ai_sim/development/documents.py").read_text(encoding="utf-8")
     served = set()
-    for prefix, text in (("/api/production", (ROOT / "src/motor_ai_sim/production/routes.py").read_text(encoding="utf-8")), ("/api/projects", model)):
+    for prefix, text in (("/api/production", (ROOT / "src/motor_ai_sim/production/routes.py").read_text(encoding="utf-8")), ("/api/projects", model), ("/api/projects", docs)):
         served |= {(m.upper(), prefix + re.sub(r"\{[^}]+\}", "*", p)) for m, p in re.findall(r'@router\.(\w+)\("([^"]+)"', text)}
     assert A.PRODUCTION_ROUTES <= served
-    assert not re.search(r"_require_die_write|take_of_request|motor_ai_sim import takes|get_motor_config|load_config\(|config_file\(\)|_active_ctx|/family/activate", model)
+    assert not re.search(r"_require_die_write|take_of_request|motor_ai_sim import takes|get_motor_config|load_config\(|config_file\(\)|_active_ctx|/family/activate", model + docs)
+
+
+# ── the documents of a project (2026-12-23): only internal ones, judged on the form itself ──────────────────────────────────────────────────────────────────
+MP = "multipart/form-data; boundary=b0"
+
+
+def part(name, value, filename=None, extra=""):
+    return ('Content-Disposition: form-data; name="%s"%s%s\r\n\r\n' % (name, '; filename="%s"' % filename if filename else "", extra)).encode() + value
+
+
+def form(*parts):
+    return b"".join(b"--b0\r\n" + p + b"\r\n" for p in parts) + b"--b0--\r\n"
+
+
+FILE = part("file", b"%PDF-1.7\r\n--b\r\n\x00\xff", "drawing v2.pdf", "\r\nContent-Type: application/pdf")
+YES = part("internal", b"true")
+
+
+@pytest.mark.parametrize("ctype,body", [
+    (MP, form(FILE, YES)), (MP, form(YES, FILE)), (MP, form(YES, FILE)[:-2]), ('multipart/form-data; boundary="b0"', form(YES, FILE)), (MP, form(part("internal", b"True"), FILE)),
+    (MP, form(YES, part("folder", b"docs"), part("revision", b"R2"), FILE)), (MP, form(YES, part("file", b"x", "\u56fe.pdf")))])
+def test_an_internal_document_of_a_project_passes(A, ctype, body):
+    assert A.internal_upload_refusal(ctype, body) is None
+
+
+@pytest.mark.parametrize("ctype,body,why", [
+    (MP, form(FILE), "internal=true"), (MP, form(FILE, part("internal", b"false")), "internal=true"),
+    *[(MP, form(FILE, part("internal", v)), "internal=true") for v in (b"", b"0", b"1", b"yes", b"on", b"\"true\"", b" true", b"true\r\n", b"truee", "\u0442rue".encode())],
+    *[(MP, form(FILE, part(n, b"true")), "only, not") for n in ("Internal", "INTERNAL", "internal ", "internal[]", "is_internal", "intern\u0430l")],
+    (MP, form(FILE, YES, YES), "twice"), (MP, form(FILE, YES, part("internal", b"false")), "twice"), (MP, form(FILE, part("internal", b"false"), YES), "twice"),
+    (MP, form(FILE, FILE, YES), "twice"), (MP, form(FILE, part("internal", b"true", "x.txt")), "reads it"), (MP, form(part("file", b"text"), YES), "reads it"),
+    *[(MP, form(FILE, YES, part("price_restricted", v)), "prices") for v in (b"true", b"false", b"")],
+    (MP, form(FILE, YES, part("archived", b"false")), "only, not"), (MP, form(YES), "no file"),
+    (None, form(FILE, YES), "multipart"), ("application/json", b'{"internal": true}', "multipart"), ("application/x-www-form-urlencoded", b"internal=true", "multipart"),
+    (MP + "; charset=utf-16", form(FILE, YES), "multipart"), (MP + "; boundary=b1", form(FILE, YES), "multipart"), ("multipart/mixed; boundary=b0", form(FILE, YES), "multipart"),
+    (MP, None, "readable"), (MP, b"", "readable"), (MP, b"internal=true", "readable"), ("multipart/form-data; boundary=b1", form(FILE, YES), "readable"),
+    (MP, form(FILE, YES)[:-6], "readable"), (MP, b"x\r\n" + form(FILE, YES), "readable"), (MP, form(FILE, YES) + form(part("internal", b"false")), "readable"),
+    (MP, form(FILE, YES).replace(b"\r\n", b"\n"), "readable"), (MP, form(FILE, YES).replace(b"--b0--", b"--b0x"), "readable"),
+    (MP, form(part("file", b"x\r\n--b0 \r\n", "a.pdf"), YES), "readable"),
+    (MP, form(FILE, part("internal", b"true", extra="\r\nContent-Disposition: form-data; name=\"x\"")), "readable"),
+    (MP, form(FILE, part("internal", b"true", extra="; name=\"x\"")), "readable"), (MP, form(FILE, part("internal", b"true", extra="\r\nContent-Transfer-Encoding: base64")), "readable")])
+def test_a_project_document_that_is_not_plainly_internal_is_refused(A, ctype, body, why):
+    assert why in A.internal_upload_refusal(ctype, body)
+
+
+def test_the_site_reads_an_accepted_form_as_internal(A):
+    """The same bytes through the site's own form parser and its own reading of the flag."""
+    import asyncio
+    from starlette.requests import Request
+    from motor_ai_sim.development.documents import _flag
+    body = form(part("internal", b"True"), part("revision", b"R2"), FILE)
+    assert A.internal_upload_refusal(MP, body) is None
+
+    async def read():
+        async def receive():
+            return {"type": "http.request", "body": body, "more_body": False}
+        got = await Request({"type": "http", "method": "POST", "headers": [(b"content-type", MP.encode())]}, receive).form()
+        return _flag(got.get("internal")), got["file"].filename, await got["file"].read(), sorted(got)
+    assert asyncio.run(read()) == (True, "drawing v2.pdf", b"%PDF-1.7\r\n--b\r\n\x00\xff", ["file", "internal", "revision"])
+
+
+@pytest.mark.parametrize("staff", [True, False, None])
+def test_the_gate_uploads_a_project_document_only_where_the_site_keeps_it_internal(A, staff):
+    import threading, urllib.error, urllib.request
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    seen = []
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a): pass
+        def go(self):
+            seen.append((self.command, self.path, self.rfile.read(int(self.headers.get("Content-Length") or 0))))
+            data = json.dumps({"is_staff": staff}).encode()
+            self.send_response(200 if staff is not None else 404); self.send_header("Content-Length", str(len(data))); self.end_headers(); self.wfile.write(data)
+        do_GET = do_POST = go
+    srv = HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        with A.production_gate("http://127.0.0.1:%d" % srv.server_address[1], "emk_secret") as (at, token):
+            def post(body):
+                req = urllib.request.Request(at + D3, method="POST", data=body, headers={"Authorization": "Bearer " + token, "Content-Type": MP})
+                try:
+                    with urllib.request.urlopen(req, timeout=20) as r:
+                        return r.status, ""
+                except urllib.error.HTTPError as e:
+                    return e.code, json.loads(e.read())["detail"]["message"]
+            assert post(form(FILE))[0] == 403 and seen == []                              # a refused form: nothing goes to the site
+            good = form(YES, FILE)
+            if staff:
+                assert post(good)[0] == 200 and post(good)[0] == 200
+                assert seen == [("GET", D3, b""), ("POST", D3, good), ("POST", D3, good)]   # asked once; the file arrives byte for byte
+            else:
+                code, said = post(good)
+                assert code == 403 and "internal" in said and seen == [("GET", D3, b"")]
+    finally:
+        srv.shutdown(); srv.server_close()
 
 
 @pytest.fixture()

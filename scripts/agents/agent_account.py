@@ -40,6 +40,10 @@ UPLOADS (2026-12-23, coordinator; two sessions waited with finished drawings): t
 ``part_id`` to put it on a part), archive one (POST .../documents/{id}/archive), and list, view, upload and change (visibility, part names, note, archive) the 3-D model of a
 project (/api/projects/{id}/model3d).  Each is one exact path.  Nothing is deleted this way; sharing a file, publishing a revision, the document's own settings
 (internal or not, section, name) and every other project route stay closed.
+PROJECT DOCUMENTS (2026-12-23, coordinator): it may also list the documents of a project and upload one, INTERNAL ones only.  The gate reads the upload itself: the form must say
+``internal=true`` exactly once and hold nothing but file, folder, revision and internal (``price_restricted`` is refused whatever it says); a form it cannot read to the
+last byte is refused.  The site drops ``internal`` without a word when the account is not MOTRES staff, so the gate asks it first.  Archiving stays closed: the site
+archives a project document with DELETE only.
 ONE REVISION (2026-12-23, coordinator): ``--production --publish-revision "<die>/<config>"`` also opens POST .../revisions/preview, POST .../revisions and
 PUT .../files/{file_id}/share (the new files go to the categories that saw the old ones) of THAT production.
 Publishing tells the supplier (the Discussion and the digest; with ``urgent`` a mail to every member at once), so it needs the owner's yes on the preview's text and is never
@@ -52,7 +56,7 @@ the wait still looks at the local leases every 20 s, without a request.  A run t
 asks for the takes again when it ends, every time (a watcher that only reads runs with --read-only).  A read-only or production lease asks for no workspace at all.  An account that answered 429 is not asked again before
 its Retry-After (SITE_TTL_S without one); the last known answer is used meanwhile.
 """
-import argparse, contextlib, fcntl, json, os, subprocess, sys, time
+import argparse, contextlib, fcntl, json, os, re, subprocess, sys, time
 from pathlib import Path
 
 ACCOUNTS = ["agent1", "agent2", "agent3", "agent4"]
@@ -302,7 +306,8 @@ PRODUCTION_WRITES = frozenset({"parts", "bom", "costs", "assembly-cost", "procur
 PRODUCTION_ROUTES = frozenset({
     ("POST", "/api/production/*/*/documents"), ("POST", "/api/production/*/*/documents/*/archive"),
     ("GET", "/api/projects/*/model3d"), ("GET", "/api/projects/*/model3d/*/model.glb"),
-    ("POST", "/api/projects/*/model3d"), ("PATCH", "/api/projects/*/model3d/*")})
+    ("POST", "/api/projects/*/model3d"), ("PATCH", "/api/projects/*/model3d/*"),
+    ("GET", "/api/projects/*/documents"), ("POST", "/api/projects/*/documents")})      # the upload: see internal_upload_refusal
 #: ... and may read besides ``/api/production``
 PRODUCTION_READS = ("/api/production", "/api/orders", "/api/stock")
 #: request headers the gate passes on; ``X-Take-Id`` is refused, the rest is dropped
@@ -327,6 +332,42 @@ def production_route(method, segs):
     """Whether the request is one of ``PRODUCTION_ROUTES``, segment by segment."""
     return any(m == method and len(want) == len(segs) and all(w in ("*", s) for w, s in zip(want, segs))
                for m, want in ((m, p[1:].split("/")) for m, p in PRODUCTION_ROUTES))
+
+
+def is_project_upload(method, target):
+    """Whether the request uploads a document of a project."""
+    split = production_path(target)
+    return method == "POST" and split is not None and split[0][:2] == ["api", "projects"] and split[0][3:] == ["documents"]
+
+
+def internal_upload_refusal(ctype, body):
+    """Why the upload of a project document is refused, or None when its form says ``internal=true`` once, plainly.  Stricter than the site's parser on purpose: what
+    the two could read differently (a second field of the name, another spelling, an odd header, text outside the parts) is refused, not guessed."""
+    m = re.fullmatch(r"""multipart/form-data;\s*boundary=("?)([A-Za-z0-9'+_.=-]{1,70})\1""", (ctype or "").strip(), re.I)
+    if not m:
+        return "an upload is multipart/form-data with a plain boundary"
+    parts = (b"\r\n" + (body or b"")).split(b"\r\n--" + m[2].encode())
+    if len(parts) < 3 or parts[0] or parts[-1] not in (b"--", b"--\r\n"):
+        return "the form is not readable"
+    form = {}
+    for part in parts[1:-1]:
+        head, sep, value = part.partition(b"\r\n\r\n")
+        got = re.fullmatch(rb'''\r\nContent-Disposition: form-data; name="([^"\\\x00-\x1f]*)"(?:; filename="([^"\\\x00-\x1f]+)")?(?:\r\nContent-Type: [\x20-\x7e]+)?''', head, re.I)
+        if not sep or not got:
+            return "the form is not readable"
+        name = got[1].decode("utf-8", "replace")
+        if name == "price_restricted":
+            return "a document with prices is not uploaded this way"
+        if name not in ("file", "folder", "revision", "internal"):
+            return "the form holds file, folder, revision and internal only, not %r" % name
+        if name in form:
+            return "%s is given twice" % name
+        if (name == "file") != (got[2] is not None):
+            return "%s is not sent as the site reads it" % name
+        form[name] = value
+    if form.get("internal", b"").lower() != b"true":
+        return "a project document is uploaded with internal=true only"
+    return None if "file" in form else "no file"
 
 
 def publish_target(text):
@@ -365,7 +406,7 @@ def production_refusal(method, target, headers=None, publish=None):
     if publish and revision_route(method, segs):
         return None if tuple(segs[2:4]) == tuple(publish) else "this lease publishes a revision and shares files of %s only" % "/".join(publish)
     if method in ("GET", "HEAD"):
-        return None if "/" + "/".join(segs[:2]) in PRODUCTION_READS else "it reads %s and a project's model3d only" % ", ".join(PRODUCTION_READS)
+        return None if "/" + "/".join(segs[:2]) in PRODUCTION_READS else "it reads %s and a project's model3d and document list only" % ", ".join(PRODUCTION_READS)
     if method not in ("POST", "PUT", "PATCH", "DELETE"):
         return "method %s" % method
     if segs[:2] != ["api", "production"] or len(segs) < 5 or segs[4] not in PRODUCTION_WRITES:
@@ -390,6 +431,7 @@ def production_gate(api, key, publish=None, note=None):
         def redirect_request(self, *a, **k):                    # the key goes to the address that was checked and nowhere else
             return None
     site = urllib.request.build_opener(NoRedirect)
+    staff_of = set()                                            # the project document lists that answered is_staff
     once = threading.Lock()                                     # taken by a publication, given back only when the site refused it
 
     class Gate(BaseHTTPRequestHandler):
@@ -408,6 +450,19 @@ def production_gate(api, key, publish=None, note=None):
             self.close_connection = True
             self.answer(code, json.dumps({"detail": {"code": name, "message": message}}).encode())
 
+        def not_staff(self):
+            """The site stores ``internal`` for MOTRES staff only and says nothing otherwise: ask it, once per project and lease."""
+            path = production_path(self.path)[1].partition("?")[0]
+            if path not in staff_of:
+                try:
+                    with site.open(urllib.request.Request(api + path, headers={"Authorization": "Bearer " + key}), timeout=60) as r:
+                        if json.loads(r.read().decode("utf-8")).get("is_staff") is not True:
+                            return "the site would not keep the document internal for this account"
+                except Exception as exc:                        # noqa: BLE001 - say what failed, never the key
+                    return "the site did not say whether it keeps the document internal (%s)" % (getattr(exc, "code", None) or type(exc).__name__)
+                staff_of.add(path)
+            return None
+
         def handle_one(self):
             if not hmac.compare_digest((self.headers.get("Authorization") or "").encode(), ("Bearer " + token).encode()):
                 return self.refuse(401, "production_lease", "agent-account: not the token of this lease")
@@ -420,6 +475,10 @@ def production_gate(api, key, publish=None, note=None):
             if int(size) > GATE_MAX_BODY:
                 return self.refuse(413, "too_large", "agent-account: the body is too large")
             body = self.rfile.read(int(size)) if int(size) else None
+            if is_project_upload(self.command, self.path):
+                why = internal_upload_refusal(self.headers.get("Content-Type"), body) or self.not_staff()
+                if why:
+                    return self.refuse(403, "production_lease", "agent-account: POST refused under a --production lease: %s" % why)
             publication = is_publication(self.command, self.path)
             if publication and not once.acquire(blocking=False):
                 return self.refuse(403, "production_lease", "agent-account: one publication per lease, and this lease has used it")
@@ -468,7 +527,7 @@ def main():
     r = sub.add_parser("run"); r.add_argument("--session", default=os.environ.get("AGENT_SESSION", "unknown"))
     r.add_argument("--ttl-min", type=float, default=180); r.add_argument("--wait-min", type=float, default=10)
     mode = r.add_mutually_exclusive_group()
-    mode.add_argument("--production", action="store_true", help="writes to a production's parts, BOM, orders, prices and documents and a project's 3-D model only (enforced): may use an account "
+    mode.add_argument("--production", action="store_true", help="writes to a production's parts, BOM, orders, prices and documents, a project's 3-D model and its internal documents only (enforced): may use an account "
                                                                 "holding other sessions' takes; never records holds")
     mode.add_argument("--read-only", action="store_true", help="GET-only work: may use an account holding other sessions' takes; never records holds")
     r.add_argument("--publish-revision", type=publish_target, metavar="DIE/CONFIG", help="with --production: also preview and publish ONE revision of this production and share its files "

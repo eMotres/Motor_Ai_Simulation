@@ -242,6 +242,27 @@ def test_a_refused_cold_pass_is_said_not_guessed(monkeypatch):
         "judged": False, "magnet_temp_c": -20.0}
 
 
+def test_the_cold_pass_starts_undamaged_whatever_the_request_names(monkeypatch):
+    # what the transient itself is asked for; that such a start takes nothing
+    # from the hot pass is solved in test_warm_seed (hot, then cold)
+    from motor_ai_sim.routes import coupled as cp
+    seen = []
+
+    def _call(_fn, kw):
+        seen.append(kw)
+        return {"summary": {"demag": {"loss_pct": 3.0}}}
+    monkeypatch.setattr(cp, "_em_call", _call)
+    out = cp._br_cold_start_step(
+        {**LOOP_BODY, "demag_start": "stored", "I_phase_rms": 7.0},
+        {"I_phase_rms_solved_A": 5.0}, -20.0)
+    assert out["loss_pct"] == 3.0
+    (kw,) = seen
+    assert kw["demag_start"] == "undamaged" and kw["drive"] == "current"
+    assert kw["magnet_temp_c"] == kw["coil_temp_c"] == -20.0
+    assert kw["I_phase_rms"] == 5.0
+    assert kw["ledger"] is False and kw["restore"] is False
+
+
 def test_a_start_temperature_that_is_no_number_is_refused():
     from fastapi import HTTPException
     from motor_ai_sim.routes import coupled as cp

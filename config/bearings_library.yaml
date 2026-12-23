@@ -99,6 +99,10 @@ catalog_sources:
     file: "docs/measurements/2026-08-04_noload_decomposition_150mm.md"
     page: "§4.1"
     read: "2026-08-04"
+  skf_6209_2z:
+    doc: "SKF product page 6209-2Z (skf.com/us .../productid-6209-2Z). The page renders by script and could NOT be opened from the server; values come from web-search snippets of that page (2026-12-23): C 7891 lbf = 35.1 kN, C0 4856 lbf = 21.6 kN, reference speed 17 000 r/min, limiting speed 8500 r/min (the snippets of the open 6209 and 6209-Z pages show 11 000 r/min)"
+    url: "https://www.skf.com/us/products/rolling-bearings/ball-bearings/deep-groove-ball-bearings/productid-6209-2Z"
+    read: "2026-12-23 (search snippets only)"
   ntn_6814zz_5k:
     doc: "NTN Europe, Technical data 6814ZZ/5K, single row deep groove ball bearing, pressed steel cage, shields on both sides (3 pages): d 70, D 90, B 10 mm, rs min 0.6, clearance CN, mass 0.137 kg, C 13 400 N, C0 11 900 N, Cu 795 N, f0 16.1, grease limiting speed 41 400 deg/s (= 6900 r/min), Tmin 233.15 K, Tmax 423.15 K, da min 74, Da max 86, ra max 0.6 mm"
     url: "https://docs.rs-online.com/905c/A700000014895765.pdf"
@@ -790,6 +794,54 @@ bearings:
       non-contact: the loss model takes no seal drag (seals: shields), the property
       that matters for the losses.  SKF lists no metal-shielded 61814 (no -2Z), so
       this is the card for a "ZZ" 61814 too.  Not bench-validated.
+  6209-2Z:
+    description: "SKF 6209-2Z (6209ZZ) - deep groove, series 62, metal shields both sides (CILN28 / M1-L200-15t: 6209 ZZ at both ends, request of US · crhf75 2026-12-23)"
+    type: deep_groove
+    d: 45
+    D: 85
+    B: 19
+    d_m: 65
+    balls: steel
+    seals: shields          # metal shields with a gap to the inner ring: no seal drag
+    default_lubricant: MT47
+    n_limit_grease_rpm: 8500
+    n_limit_oil_air_rpm: null    # shielded, greased for life
+    C_kn: 35.1
+    C0_kn: 21.6
+    stiffness_n_per_m: 2.0e+8
+    catalog:
+      manufacturer: SKF
+      part_number: 6209-2Z
+      status: active
+      sources: [skf_6209_2z, skf_friction]
+      prov:
+        d: {type: datasheet, src: skf_6209_2z, verify: true, note: "45 mm, ISO 15 boundary dimension of a 6209; not read on the SKF page"}
+        D: {type: datasheet, src: skf_6209_2z, verify: true, note: "85 mm, as d"}
+        B: {type: datasheet, src: skf_6209_2z, verify: true, note: "19 mm, as d"}
+        d_m: {type: derived, note: "(d + D) / 2"}
+        n_limit_grease_rpm: {type: datasheet, src: skf_6209_2z, verify: true, note: "8500 r/min from a search snippet of the 6209-2Z page (page not opened); the open 6209 and 6209-Z pages show 11 000 r/min, the requester's value. The LOWER one is kept until the page is read; reference speed 17 000 r/min"}
+        C_kn: {type: datasheet, src: skf_6209_2z, verify: true, note: "35.1 kN (7891 lbf), search snippet of the SKF page; also on the 6209-2RS1 page snippet"}
+        C0_kn: {type: datasheet, src: skf_6209_2z, verify: true, note: "21.6 kN (4856 lbf), search snippet of the SKF page"}
+        default_lubricant: {type: estimate, note: "SKF standard fill MT47, as on the other SKF capped cards"}
+        stiffness_n_per_m: {type: estimate, note: "APPROXIMATE"}
+        friction.R1: {type: datasheet, src: skf_friction, note: "SKF table 2a, series 62, 622: R1 3.9e-7 (R2 1.7), read 2026-12-23"}
+        friction.S1: {type: datasheet, src: skf_friction, note: "SKF table 2a, series 62, 622: S1 3.23e-3 (S2 36.5), read 2026-12-23"}
+        friction.K_z: {type: datasheet, src: skf_friction, note: "SKF table 4, deep groove ball bearings single and double row: 3.1, read 2026-12-23"}
+        friction.mu_sl: {type: estimate, note: "0.05 as on the other deep groove cards"}
+        friction.ball_density_ratio: {type: derived, note: "1.0 = steel balls"}
+      revision: {n: 1, date: "2026-12-23", by: US-c200-50, why: "request of US · crhf75 for M1-L200-15t (6209 ZZ at both ends), via the coordinator"}
+    friction:
+      R1: 3.9e-7
+      S1: 3.23e-3
+      K_z: 3.1
+      mu_sl: 0.05
+      ball_density_ratio: 1.0
+    note: >-
+      SKF 6209 with metal shields both sides.  Load ratings and speeds are taken
+      from search snippets of SKF's product page, which could not be opened from
+      the server: every catalogue value is marked verify.  The limiting speed is
+      the lower of the two values seen (8500 r/min); read the page before relying
+      on it.  Not bench-validated.
   6814ZZ:
     description: "NTN 6814ZZ (61814 with metal shields, 'ZZ') - deep groove, series 618, shields both sides, CN clearance (the built CIANO20 200_50, owner 2026-12-23: «200_50 ZZ»)"
     type: deep_groove

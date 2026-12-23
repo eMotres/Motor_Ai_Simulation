@@ -248,6 +248,50 @@ def _age(sid, s):
         S._save(d)
 
 
+@pytest.mark.parametrize("cid", list(C.CLIENTS))
+def test_what_every_client_checks_itself(web, cid):
+    """The checks of the three applications, from their side: with this one green none of them has to find a difference first."""
+    m = web.get("/.well-known/openid-configuration").json()
+    assert "client_secret_post" in m["token_endpoint_auth_methods_supported"] and "S256" in m["code_challenge_methods_supported"]
+    assert m["issuer"] == ISS
+    for k in ("authorization_endpoint", "token_endpoint", "jwks_uri", "userinfo_endpoint", "end_session_endpoint"):
+        assert m[k].startswith(ISS + "/"), k
+    sid, hdr = _login()
+    out = _sign_on(web, cid, hdr=hdr, max_age="43200")   # _token sends the secret in the form
+    toks = [out["id_token"]]
+    if C.CLIENTS[cid]["refresh"]:
+        r = web.post("/oauth/token", data={"grant_type": "refresh_token", "refresh_token": out["refresh_token"], "client_id": cid,
+                                           "client_secret": SECRET[cid]})
+        toks.append(r.json()["id_token"])
+    for t in toks:
+        c = _claims(web, t, cid)
+        assert c["iss"] == m["issuer"] and c["aud"] == cid and type(c["auth_time"]) is int
+        assert c["auth_time"] == int(S.get(sid)["created"])
+    for k in web.get("/oauth/jwks").json()["keys"]:
+        n = int.from_bytes(base64.urlsafe_b64decode(k["n"] + "=="), "big")
+        assert k["kid"] and k["kty"] == "RSA" and n.bit_length() >= 2048
+    _with_cookie(web, hdr)
+    ok = _q(web.get("/oauth/authorize", params=_params(cid, prompt="none", max_age="43200")[1]).headers["location"])
+    assert "code" in ok and ok["iss"] == ISS
+    _age(sid, 43300)
+    late = _q(web.get("/oauth/authorize", params=_params(cid, prompt="none", max_age="43200")[1]).headers["location"])
+    assert late["error"] == "login_required" and late["iss"] == ISS
+    _rid(web.get("/oauth/authorize", params=_params(cid, max_age="43200")[1]))        # without prompt=none: our sign-in page
+
+
+def test_a_replaced_key_stays_published_for_longer_than_any_client_caches_it():
+    assert C.KEY_KEEP_S > 3600 and C.KEY_ACTIVATION_S > 3600
+
+
+def test_foreign_registrations_cannot_push_our_clients_out(web, monkeypatch):
+    monkeypatch.setattr(O, "MAX_CLIENTS", 2)
+    for _ in range(4):
+        web.post("/oauth/register", json={"redirect_uris": ["https://claude.ai/cb"], "client_name": "x"})
+    assert not set(C.CLIENTS) & set(O._load()["clients"])
+    assert all(C.is_client(c) for c in C.CLIENTS)
+    assert _sign_on(web)["id_token"]
+
+
 # ── the address and the region ────────────────────────────────────────────────
 
 def _set(email=WHO, drop=(), **kw):

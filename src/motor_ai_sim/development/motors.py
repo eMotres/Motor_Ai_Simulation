@@ -1557,6 +1557,7 @@ def linked_at_index(project: dict) -> dict:
 @router.get("")
 def list_project_motors(project_id: str, request: Request, show_all: bool = False):
     user, project, role = access.require_project(request, project_id)
+    show_all = access.shows_trials(user, show_all)
     from motor_ai_sim.routes import family
     results = []
     project_motor_index = (_index().get("motors") or {})
@@ -1681,9 +1682,10 @@ def project_motor_points(project_id: str, request: Request, die: str | None = No
     Feeds the points-only Configure card: it needs no catalog passport, so it works while the
     full operating maps are still being computed. Same gates as the project motor list: the
     caller must see the project and pass the ordinary motor access check; trial variants are
-    hidden unless ``show_all``. Only allow-listed stored numbers leave the server.
+    hidden unless staff ask with ``show_all``. Only allow-listed stored numbers leave the server.
     """
     user, project, role = access.require_project(request, project_id)
+    show_all = access.shows_trials(user, show_all)
     from motor_ai_sim.routes import family
     ident = _identity(request)
     authorization = request.headers.get("authorization")
@@ -1785,9 +1787,10 @@ def _project_motor(project_id: str, request: Request, die: str, config: str, sho
     """Resolve one linked project motor through the SAME gates as the project motor list.
 
     Returns ``(user, role, open_die, config, cfg_path, cfg, link)``; 404 when the motor is not linked to this
-    project (trial variants only with ``show_all``) or the caller has no grant on it.
+    project (trial variants only for staff with ``show_all``) or the caller has no grant on it.
     """
     user, project, role = access.require_project(request, project_id)
+    show_all = access.shows_trials(user, show_all)
     from motor_ai_sim.routes import family
     ident = _identity(request)
     authorization = request.headers.get("authorization")

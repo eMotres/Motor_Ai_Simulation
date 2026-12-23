@@ -85,6 +85,21 @@ def is_staff(user: dict | None) -> bool:
 can_see_staff_only = is_staff
 
 
+def visible_motor_links(user: dict | None, project: dict) -> list:
+    """The project's ``linked_motors`` this caller may know about: a TRIAL variant is MOTRES staff's scratch work, so only ``is_staff``
+    gets it (the global account, never the project role: a customer is the project "owner").  Every reader that names linked motors to
+    a project member goes through here or through ``shows_trials``."""
+    links = list(project.get("linked_motors") or [])
+    if is_staff(user):
+        return links
+    return [m for m in links if not (isinstance(m, dict) and str(m.get("status") or "current") == "trial")]
+
+
+def shows_trials(user: dict | None, show_all: bool) -> bool:
+    """``show_all`` of the project motor routes: it adds the trial variants for staff and has no effect for anybody else."""
+    return bool(show_all) and is_staff(user)
+
+
 def is_staff_email(email: str) -> bool:
     """``is_staff`` for a RECIPIENT known only by address (digest, notifications, owner report): the same account resolution."""
     return _staff_account(email)

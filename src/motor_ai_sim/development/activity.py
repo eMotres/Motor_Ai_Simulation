@@ -343,6 +343,7 @@ def project_activity_route(project_id: str, request: Request, since: Optional[st
 
     ``since`` (ISO, optional) = the viewer last visit: results that finished after it are "ready" (default: 24 h)."""
     user, project, _role = access.require_project(request, project_id)
+    project = {**project, "linked_motors": access.visible_motor_links(user, project)}          # a run on a trial variant is staff's
     rows = project_activity(project, app_rows() + host_rows())
     extra = app_extra()
     from motor_ai_sim.development import stages

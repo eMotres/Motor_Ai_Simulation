@@ -159,6 +159,7 @@ def project(tmp_path, monkeypatch):
     store.save_index({"motors": {motors._key("die", c): {"project_id": "alpha"}
                                  for c in ("opt1", "opt2", "opt3", "nogrant")}})
     monkeypatch.setattr(access, "require_signed_in", lambda request: IDENTITIES[request.headers.get("x-user")])
+    monkeypatch.setattr(access, "_staff_account", lambda email: email == "engineer@example.test")
     die_dir = tmp_path / "catalog"
     die_dir.mkdir()
     (die_dir / "opt1.yaml").write_text(
@@ -221,7 +222,7 @@ def test_project_index_applies_the_detail_gate_to_every_motor(project):
     names = lambda r: sorted(m["config"] for m in r.json()["motors"])           # noqa: E731
     assert names(_get(client, "engineer", "")) == ["opt1"]                      # opt3 trial, nogrant not granted
     assert names(_get(client, "engineer", "?show_all=true")) == ["opt1", "opt3"]
-    assert names(_get(client, "customer", "?show_all=true")) == ["opt3"]        # flag on opt3 only; opt1 flag off
+    assert names(_get(client, "customer", "?show_all=true")) == []              # the trial opt3 is staff's; opt1 flag off
     assert _get(client, "engineer", "?die=die&config=nogrant").status_code == 404
     assert _get(client, "engineer", "?die=die&config=opt3").status_code == 404   # trial without show_all
 

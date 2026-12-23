@@ -226,6 +226,7 @@ def project_env(tmp_path, monkeypatch):
     store.create_project({"id": "beta", "status": "design", "members": [],
                           "linked_motors": [{"die": "Other Die", "config": "Z"}]})
     monkeypatch.setattr(access, "require_signed_in", lambda request: IDENTITIES[request.headers.get("x-user")])
+    monkeypatch.setattr(access, "_staff_account", lambda email: email == "eng@example.test")
     monkeypatch.setattr(activity, "_alias_names", lambda canonical: {"alias die"} if canonical == "Canonical Die" else set())
     monkeypatch.setenv(activity.ENV_STATUS, str(tmp_path / "no-such-status.json"))
     activity._worker_cache.update(at=0.0, rows=[])
@@ -289,7 +290,9 @@ def test_the_host_status_file_is_merged_and_filtered_to_linked_motors(project_en
         {"id": "internal-20", "state": "running", "targets": [{"die": "Other Die", "config": "Z", "what": "not ours"}]},
         "garbage", {"state": "running", "targets": "nope"},
     ]}), encoding="utf-8")
-    rows = client.get("/api/projects/alpha/activity", headers={"x-user": "customer"}).json()["activity"]
+    seen = client.get("/api/projects/alpha/activity", headers={"x-user": "customer"}).json()["activity"]
+    assert [x["config"] for x in seen] == ["A"]                                # B is a trial variant: staff only
+    rows = client.get("/api/projects/alpha/activity", headers={"x-user": "engineer"}).json()["activity"]
     assert [(x["config"], x["state"], x["label"], x["kind"]) for x in rows] == [
         ("A", "running", "Optimisation step 4", "host"), ("B", "queued", "Report build", "host")]
     assert rows[0]["eta_min"] == 12 and rows[0]["started_at"].startswith("20")

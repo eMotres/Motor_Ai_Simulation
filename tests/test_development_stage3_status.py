@@ -114,8 +114,11 @@ def test_get_motors_hides_trials_by_default_and_includes_status_for_customers(tm
         {"email": "customer@example.test", "role": "customer"}, store.get_project("alpha"), "customer"))
     default = motors.list_project_motors("alpha", _request())
     all_rows = motors.list_project_motors("alpha", _request(), show_all=True)
+    monkeypatch.setattr(access, "is_staff", lambda user: True)
+    staff_rows = motors.list_project_motors("alpha", _request(), show_all=True)
     assert [(row["config"], row["status"]) for row in default["motors"]] == [("A", "current")]
-    assert [(row["config"], row["status"]) for row in all_rows["motors"]] == [("A", "current"), ("B", "trial")]
+    assert all_rows == default                                       # show_all has no effect for a customer
+    assert [(row["config"], row["status"]) for row in staff_rows["motors"]] == [("A", "current"), ("B", "trial")]
     assert store.get_project("alpha")["linked_motors"][0].get("status") is None
 
 def test_stranger_cannot_change_motor_status(tmp_path, monkeypatch):
@@ -197,7 +200,10 @@ def test_http_status_role_matrix_invalid_value_and_show_all_query(tmp_path, monk
     assert invalid.status_code == 422
     assert store.get_project("alpha")["linked_motors"][0]["status"] == "current"
     visible = client.get("/api/projects/alpha/motors", headers={"x-user": "customer"})
-    complete = client.get("/api/projects/alpha/motors?show_all=true", headers={"x-user": "customer"})
+    asked = client.get("/api/projects/alpha/motors?show_all=true", headers={"x-user": "customer"})
+    assert asked.json() == visible.json()
+    monkeypatch.setattr(access, "_staff_account", lambda email: email == "engineer@example.test")
+    complete = client.get("/api/projects/alpha/motors?show_all=true", headers={"x-user": "engineer"})
     assert [item["config"] for item in visible.json()["motors"]] == ["A"]
     assert [(item["config"], item["status"]) for item in complete.json()["motors"]] == [
         ("A", "current"), ("B", "trial")]

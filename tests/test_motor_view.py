@@ -364,11 +364,13 @@ def test_d_project_view_points_limited_and_complete(client):
     assert duty["electromagnetic"]["t_em_avg_nm"] == 4.8
 
 
-def test_d_project_view_hides_unlinked_trial_and_ungranted(client):
+def test_d_project_view_hides_unlinked_trial_and_ungranted(client, monkeypatch):
     assert pget(client, "customer", "view", die=DIE, config="nogrant").status_code == 404
     assert pget(client, "customer", "view", die=DIE, config="missing").status_code == 404
     assert pget(client, "customer", "view", die=DIE, config="trial1").status_code == 404
-    assert pget(client, "customer", "view", die=DIE, config="trial1", show_all="true").status_code == 200
+    assert pget(client, "customer", "view", die=DIE, config="trial1", show_all="true").status_code == 404     # staff only
+    monkeypatch.setattr(access, "_staff_account", lambda email: email == "engineer@example.test")
+    assert pget(client, "engineer", "view", die=DIE, config="trial1", show_all="true").status_code == 200
 
 
 @pytest.mark.parametrize("who,expected", [("admin", 200), ("customer", 200), ("stranger", 404)])

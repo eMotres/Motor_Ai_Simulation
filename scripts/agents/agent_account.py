@@ -36,6 +36,12 @@ are).  The rule is enforced, not on honour: the command never gets the site key.
 MOTRES_AGENT_KEY is a one-lease token for that gate only; the gate forwards what ``production_refusal`` allows (a list of what is allowed, so a new route is closed
 until it is added) and answers 403 ``production_lease`` to everything else: takes, die and configuration routes, solves, the specification configuration, members,
 and the routes that mail or message a supplier.
+
+THE SITE'S DAILY LIMIT (2026-12-23, coordinator: one watcher used up the 2,000 requests a day of all four accounts).  Every run asked for the takes and for
+all four workspaces, and again every 20 s while it waited.  The answers are now kept in ``site_cache.json`` for SITE_TTL_S (5 min) and shared by all sessions;
+the wait still looks at the local leases every 20 s, without a request.  A run that may have written forgets what is known of its account's workspace and
+asks for the takes again when it ends, every time (a watcher that only reads runs with --read-only).  A read-only or production lease asks for no workspace at all.  An account that answered 429 is not asked again before
+its Retry-After (SITE_TTL_S without one); the last known answer is used meanwhile.
 """
 import argparse, contextlib, fcntl, json, os, subprocess, sys, time
 from pathlib import Path
@@ -46,6 +52,7 @@ KEYDIR = Path.home() / ".config/motres/agent_keys"
 STATE = Path.home() / "jobs/agent_accounts/leases.json"
 LOCK = STATE.with_suffix(".lock")
 LOG = STATE.parent / "lease_log.tsv"
+SITE_TTL_S = 300                                                # how long an answer of the site is used before it is asked again
 
 def _locked(fn):
     STATE.parent.mkdir(parents=True, exist_ok=True)
@@ -71,44 +78,92 @@ def _log(*f):
     with open(LOG, "a") as fh:
         fh.write("\t".join([time.strftime("%Y-%m-%dT%H:%M:%S")] + [str(x) for x in f]) + "\n")
 
-def site_takes(api=None):
-    """The open takes of the site as ``[{holder, die, config, ...}]``, asked with the first key found (the list is open to every account), or None when the
-    site does not answer.  Never prints or logs a key."""
-    import urllib.request
-    api = (api or os.environ.get("MOTRES_API") or "https://aerostator.com").rstrip("/")
+def _cache_file():
+    return STATE.parent / "site_cache.json"
+
+def _cache():
+    try:
+        c = json.loads(_cache_file().read_text())
+        return c if isinstance(c, dict) else {}
+    except Exception:
+        return {}
+
+def _cache_set(section, name, value):
+    """One entry of the shared cache (``value`` None = forget it), under the same lock as the leases."""
+    def f(_st):
+        c = _cache()
+        c.setdefault(section, {}).pop(name, None)
+        if value is not None:
+            c[section][name] = value
+        tmp = _cache_file().with_suffix(".cache_tmp"); tmp.write_text(json.dumps(c)); os.replace(tmp, _cache_file())
+    _locked(f)
+
+def _fresh(entry):
+    return bool(entry) and 0 <= time.time() - entry.get("at", 0) < SITE_TTL_S
+
+def _ask(api, path, acc):
+    """GET ``path`` with the account's own key, or None: no key, no answer, or the account waits out a 429.  Never prints or logs a key."""
+    import urllib.error, urllib.request
+    kf = KEYDIR / f"{acc}.key"
+    if not kf.exists() or time.time() < (_cache().get("blocked") or {}).get(acc, 0):
+        return None
+    try:
+        req = urllib.request.Request(api + path, headers={"Authorization": "Bearer " + kf.read_text().strip()})
+        with urllib.request.urlopen(req, timeout=15) as r:
+            return json.loads(r.read().decode("utf-8")) or {}
+    except urllib.error.HTTPError as exc:
+        if exc.code == 429:
+            try:
+                wait = max(float((exc.headers or {}).get("Retry-After")), 1.0)
+            except (TypeError, ValueError):
+                wait = SITE_TTL_S
+            _cache_set("blocked", acc, time.time() + wait)
+        return None
+    except Exception:
+        return None
+
+def _api(api):
+    return (api or os.environ.get("MOTRES_API") or "https://aerostator.com").rstrip("/")
+
+def site_takes(api=None, fresh=False):
+    """The open takes of the site as ``[{holder, die, config, ...}]``, asked with the first key that gets an answer (the list is open to every account), at most
+    once in SITE_TTL_S unless ``fresh``.  Without an answer: the last known list (None when there is none); with ``fresh`` always None, so that the
+    recorded holds stay as they are."""
+    api = _api(api)
+    known = (_cache().get("takes") or {}).get(api)
+    if _fresh(known) and not fresh:
+        return known["takes"]
     for a in ACCOUNTS:
-        kf = KEYDIR / f"{a}.key"
-        if not kf.exists():
-            continue
-        try:
-            req = urllib.request.Request(api + "/api/takes", headers={"Authorization": "Bearer " + kf.read_text().strip()})
-            with urllib.request.urlopen(req, timeout=15) as r:
-                return list((json.loads(r.read().decode("utf-8")) or {}).get("takes") or [])
-        except Exception:
-            continue
-    return None
+        d = _ask(api, "/api/takes", a)
+        if d is not None:
+            takes = list(d.get("takes") or [])
+            _cache_set("takes", api, {"at": time.time(), "takes": takes})
+            return takes
+    return known["takes"] if known and not fresh else None
 
 
-def workspace_leftovers(api=None, accounts=None):
-    """``{account: {"die", "config", "edited"}}`` for every account whose workspace holds unsaved edits (asked with that account's own key); an account that is
-    clean or does not answer is left out.  Never prints or logs a key."""
-    import urllib.request
-    api = (api or os.environ.get("MOTRES_API") or "https://aerostator.com").rstrip("/")
+def workspace_leftovers(api=None, accounts=None, ask=True):
+    """``{account: {"die", "config", "edited"}}`` for every account whose workspace holds unsaved edits (asked with that account's own key, at most once in
+    SITE_TTL_S; ``ask=False``: only what is known already); an account that is clean or was never known is left out."""
+    api = _api(api)
     out = {}
     for a in (accounts or ACCOUNTS):
-        kf = KEYDIR / f"{a}.key"
-        if not kf.exists():
-            continue
-        try:
-            req = urllib.request.Request(api + "/api/takes/workspace", headers={"Authorization": "Bearer " + kf.read_text().strip()})
-            with urllib.request.urlopen(req, timeout=15) as r:
-                d = json.loads(r.read().decode("utf-8")) or {}
-        except Exception:
-            continue
-        if d.get("unsaved"):
-            c = d.get("context") or {}
-            out[a] = {"die": c.get("die"), "config": c.get("config"), "edited": list(d.get("edited") or [])}
+        known = (_cache().get("workspace") or {}).get(f"{api} {a}")
+        if ask and not _fresh(known):
+            d = _ask(api, "/api/takes/workspace", a)
+            if d is not None:
+                c = d.get("context") or {}
+                left = {"die": c.get("die"), "config": c.get("config"), "edited": list(d.get("edited") or [])} if d.get("unsaved") else None
+                known = {"at": time.time(), "left": left}
+                _cache_set("workspace", f"{api} {a}", known)
+        if known and known.get("left"):
+            out[a] = known["left"]
     return out
+
+
+def forget_workspace(acc, api=None):
+    """The account was leased for writing: what is known of its workspace is no longer true."""
+    _cache_set("workspace", f"{_api(api)} {acc}", None)
 
 
 def _leftover_text(info):
@@ -402,7 +457,7 @@ def main():
     pid = os.getpid()
     acc = None
     while acc is None:
-        acc = acquire(a.session, a.ttl_min * 60, pid, takes=site_takes(), say=lambda m: print(m, file=sys.stderr), dirty=workspace_leftovers(),
+        acc = acquire(a.session, a.ttl_min * 60, pid, takes=site_takes(), say=lambda m: print(m, file=sys.stderr), dirty=workspace_leftovers(ask=not (a.read_only or a.production)),
                       read_only=a.read_only, production=a.production)
         if acc is None:
             if time.time() > deadline:
@@ -443,7 +498,8 @@ def main():
             return child.wait()
     finally:
         if not (a.read_only or a.production):                   # a read-only or production lease never touches "holds"
-            record_holds(acc, a.session, site_takes())
+            forget_workspace(acc)
+            record_holds(acc, a.session, site_takes(fresh=True))
         release(acc, pid); _log("release", acc, a.session, pid)
 
 if __name__ == "__main__":

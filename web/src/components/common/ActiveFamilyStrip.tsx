@@ -712,6 +712,8 @@ const ActiveFamilyStrip: React.FC = () => {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ die: tDie, config: cfgName, duty: tDuty,
             drive, assignment_sig: dutyBody.assignment_sig,
+            // the machine the run was solved on (its own stamp): the server refuses a result that belongs to another machine than this configuration's die
+            ...(typeof s?._geoSig === 'string' && s._geoSig ? { geo_sig: s._geoSig } : {}),
             result: { efficiency_pct: dutyEfficiencyPct(s, rotorW),
                       // the shaft-power convention of these numbers (1 = core loss on the shaft; the catalog never ranks two)
                       ...(sc ? { shaft_conv: 1 } : {}),

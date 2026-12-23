@@ -115,7 +115,7 @@ def test_sigterm_records_the_open_takes_before_the_run_ends(A, tmp_path):
     runner.write_text(textwrap.dedent('''
         import importlib.util, json, sys, time, os
         spec = importlib.util.spec_from_file_location("agent_account", sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
-        m.site_takes = lambda api=None: [{"id": "tk_1", "holder": "agent1@motresres.com", "die": "D", "config": "C", "label": "s-term"}]
+        m.site_takes = lambda api=None, fresh=False: [{"id": "tk_1", "holder": "agent1@motresres.com", "die": "D", "config": "C", "label": "s-term"}]
         sys.argv = ["agent-account", "run", "--session", "s-term", "--", sys.executable, "-c", "import time; time.sleep(60)"]
         sys.exit(m.main())
     '''))
@@ -264,8 +264,8 @@ def test_a_read_only_run_gets_the_flag_and_records_no_holds(A, tmp_path):
     runner.write_text(textwrap.dedent('''
         import importlib.util, sys
         spec = importlib.util.spec_from_file_location("agent_account", sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
-        m.site_takes = lambda api=None: [{"id": "tk_1", "holder": "agent1@motresres.com", "die": "D", "config": "C", "label": "parked"}]
-        m.workspace_leftovers = lambda api=None, accounts=None: {}
+        m.site_takes = lambda api=None, fresh=False: [{"id": "tk_1", "holder": "agent1@motresres.com", "die": "D", "config": "C", "label": "parked"}]
+        m.workspace_leftovers = lambda api=None, accounts=None, ask=True: {}
         sys.argv = ["agent-account", "run", "--read-only", "--session", "watcher", "--wait-min", "0", "--",
                     sys.executable, "-c", "import os; open(%r, 'w').write(os.environ.get('MOTRES_AGENT_READONLY', '-'))"]
         sys.exit(m.main())
@@ -403,8 +403,8 @@ def test_a_production_run_never_sees_the_site_key_and_leaves_the_holds(A, tmp_pa
     runner.write_text(textwrap.dedent('''
         import importlib.util, sys
         spec = importlib.util.spec_from_file_location("agent_account", sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
-        m.site_takes = lambda api=None: [{"id": "tk_1", "holder": "agent1@motresres.com", "die": "D", "config": "C", "label": "parked"}]
-        m.workspace_leftovers = lambda api=None, accounts=None: {}
+        m.site_takes = lambda api=None, fresh=False: [{"id": "tk_1", "holder": "agent1@motresres.com", "die": "D", "config": "C", "label": "parked"}]
+        m.workspace_leftovers = lambda api=None, accounts=None, ask=True: {}
         sys.argv = ["agent-account", "run", "--production", "--session", "orders", "--wait-min", "0", "--", sys.executable, sys.argv[2], sys.argv[1], sys.argv[3]]
         sys.exit(m.main())
     '''))
@@ -417,3 +417,103 @@ def test_a_production_run_never_sees_the_site_key_and_leaves_the_holds(A, tmp_pa
     assert "emk_test" not in json.dumps(got["env"]) and got["env"]["MOTRES_API"].startswith("http://127.0.0.1:")
     st = json.loads((home / "jobs/agent_accounts/leases.json").read_text())
     assert st["holds"] == held and "agent1" not in st
+
+
+# ── the site's daily limit (2026-12-23): the answers are shared for 5 minutes and a 429 is waited out ──────────────────────────────────────────────────────
+
+@pytest.fixture()
+def quota_site(A, monkeypatch):
+    """A site that counts its requests: ``seen`` = [(path, key)], ``limited`` = keys answered 429, ``now`` = the clock."""
+    import io, types, urllib.error, urllib.request
+    for a in A.ACCOUNTS:
+        (A.KEYDIR / f"{a}.key").write_text(f"emk_{a}\n")
+    s = types.SimpleNamespace(seen=[], limited={}, now=1000.0, takes=[], unsaved=False)
+
+    class R(io.BytesIO):
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+
+    def fake(req, timeout=0):
+        path, key = req.full_url.replace("http://x", ""), req.get_header("Authorization").split("emk_")[1]
+        s.seen.append((path, key))
+        if key in s.limited:
+            raise urllib.error.HTTPError(req.full_url, 429, "limit", s.limited[key], None)
+        return R(json.dumps({"takes": s.takes} if path == "/api/takes" else
+                            {"unsaved": s.unsaved, "context": {"die": "D", "config": "C"}, "edited": ["air_gap"]}).encode())
+    monkeypatch.setattr(urllib.request, "urlopen", fake)
+    monkeypatch.setattr(A.time, "time", lambda: s.now)
+    monkeypatch.setenv("MOTRES_API", "http://x")
+    return s
+
+
+def test_the_answers_are_asked_once_in_five_minutes(A, quota_site):
+    quota_site.takes = [take("agent1")]
+    for _ in range(5):
+        assert A.site_takes() == quota_site.takes and A.workspace_leftovers() == {}
+    assert len(quota_site.seen) == 1 + len(A.ACCOUNTS)
+    quota_site.now += A.SITE_TTL_S + 1
+    A.site_takes()
+    assert len(quota_site.seen) == 2 + len(A.ACCOUNTS)
+
+
+def test_a_limited_account_is_left_alone_until_its_retry_after(A, quota_site):
+    quota_site.limited = {"agent1": {"Retry-After": "3600"}}
+    assert A.site_takes() == []
+    assert [k for _, k in quota_site.seen] == ["agent1", "agent2"]
+    quota_site.now += A.SITE_TTL_S + 1                                                   # the answer is old, agent1 still waits
+    A.site_takes()
+    assert [k for _, k in quota_site.seen][2:] == ["agent2"]
+    quota_site.now += 3600
+    A.site_takes()
+    assert [k for _, k in quota_site.seen][3:] == ["agent1", "agent2"]
+
+
+def test_with_every_account_limited_the_last_known_list_is_used(A, quota_site):
+    quota_site.takes = [take("agent2")]
+    A.site_takes()
+    quota_site.limited = {a: {} for a in A.ACCOUNTS}
+    quota_site.now += A.SITE_TTL_S + 1
+    assert A.site_takes() == [take("agent2")]
+    n = len(quota_site.seen)
+    assert A.site_takes() == [take("agent2")] and len(quota_site.seen) == n
+
+
+def test_a_writing_run_forgets_its_workspace_and_reads_the_takes_again(A, quota_site, monkeypatch):
+    import sys
+    A.workspace_leftovers(); A.site_takes()
+    n = len(quota_site.seen)
+    monkeypatch.setattr(A.sys, "argv", ["agent-account", "run", "--session", "s", "--", sys.executable, "-c", "pass"])
+    assert A.main() == 0
+    assert [p for p, _ in quota_site.seen[n:]] == ["/api/takes"]
+    quota_site.unsaved = True
+    assert list(A.workspace_leftovers()) == ["agent1"]                             # the leased one is asked again, the other three are not
+
+
+def test_a_read_only_run_asks_for_no_workspace_and_a_waiting_run_asks_once(A, quota_site, monkeypatch):
+    import sys
+    monkeypatch.setattr(A.sys, "argv", ["agent-account", "run", "--read-only", "--session", "s", "--", sys.executable, "-c", "pass"])
+    assert A.main() == 0 and A.main() == 0
+    assert [p for p, _ in quota_site.seen] == ["/api/takes"]
+    quota_site.takes = [take(a, tid="tk_%s" % a) for a in A.ACCOUNTS]                    # all held by others: a writer waits
+    quota_site.seen.clear(); quota_site.now += A.SITE_TTL_S + 1
+    monkeypatch.setattr(A.time, "sleep", lambda d: setattr(quota_site, "now", quota_site.now + d))
+    monkeypatch.setattr(A.sys, "argv", ["agent-account", "run", "--wait-min", "4", "--session", "w", "--", "true"])
+    assert A.main() == 75
+    assert len(quota_site.seen) == 1 + len(A.ACCOUNTS)
+
+
+def test_a_loop_repeating_one_command_reads_the_site_once_in_five_minutes(A, quota_site, monkeypatch):
+    import sys
+    monkeypatch.setattr(A.sys, "argv", ["agent-account", "run", "--session", "s", "--", sys.executable, "-c", "pass"])
+    assert A.main() == 0
+    n = len(quota_site.seen)
+    A.main()                                                                       # its own workspace was forgotten once: asked again
+    assert [p for p, _ in quota_site.seen[n:]] == ["/api/takes/workspace"]
+    n = len(quota_site.seen)
+    for _ in range(4):
+        quota_site.now += 50
+        A.main()
+    assert len(quota_site.seen) == n
+    monkeypatch.setattr(A.sys, "argv", ["agent-account", "run", "--session", "s", "--", sys.executable, "-c", "1"])
+    A.main()                                                                       # another command: read again
+    assert [p for p, _ in quota_site.seen[n:]] == ["/api/takes"]

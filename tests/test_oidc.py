@@ -527,6 +527,29 @@ def test_revoked_sessions_end_it_and_an_idle_one_does_not(web):
     assert _userinfo(web, out) == 401
 
 
+def _idle(sid):
+    """The session is closed for idling, by the sweep's own function."""
+    assert S.close_idle(sid, time.time() + 7200, 1800.0) and S.get(sid)["revoked_reason"] == S.IDLE_REASON
+
+
+@pytest.mark.parametrize("how", ["single", "all", "password"])
+def test_ending_the_sessions_ends_an_idle_closed_one_too(web, how):
+    sid, hdr = _login()
+    out = _sign_on(web, "chat", hdr=hdr)
+    _idle(sid)
+    out = _refresh(web, out["refresh_token"]).json()
+    assert _userinfo(web, out) == 200                   # idling alone leaves the person signed in to the chat
+    if how == "single":
+        assert S.revoke(sid)
+    elif how == "all":
+        assert S.revoke_all(WHO) == 0                   # nothing live was left to count
+    else:
+        r = web.post("/api/auth/password", headers=_login()[1], json={"old_password": PW, "new_password": PW + " new"})
+        assert r.status_code == 200, r.text
+    assert S.get(sid)["revoked_reason"] == S.EXPLICIT_REASON
+    assert _userinfo(web, out) == 401 and _refresh(web, out["refresh_token"]).json()["error"] == "invalid_grant"
+
+
 def test_an_outage_revokes_nothing(web, monkeypatch):
     out = _sign_on(web, "chat")
 

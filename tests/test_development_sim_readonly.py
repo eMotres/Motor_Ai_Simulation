@@ -90,6 +90,7 @@ def client(tmp_path, monkeypatch):
                                  motors._key("die", "other"): {"project_id": "beta"}}})
     monkeypatch.setattr(access, "require_signed_in",
                         lambda request: IDENTITIES[request.headers.get("x-user")])
+    monkeypatch.setattr(access, "_staff_account", lambda email: email == "admin@example.test")
     die_dir = tmp_path / "catalog"
     die_dir.mkdir()
     for name in ("opt1", "opt3", "other"):
@@ -154,7 +155,9 @@ def test_no_grant_on_the_motor_is_a_404_even_for_a_member(client, monkeypatch):
 
 def test_trial_variant_needs_show_all_like_the_project_list(client):
     assert sim(client, "customer", config="opt3").status_code == 404
-    assert sim(client, "customer", config="opt3", show_all="true").status_code == 200
+    assert sim(client, "customer", config="opt3", show_all="true").status_code == 404      # staff only
+    assert sim(client, "admin", config="opt3").status_code == 404
+    assert sim(client, "admin", config="opt3", show_all="true").status_code == 200
 
 
 # ---- (b) what --------------------------------------------------------------------------------------------------

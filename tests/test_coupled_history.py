@@ -129,3 +129,36 @@ def test_history_list_and_load_endpoints(client, sandbox, monkeypatch):
     assert body_out["served_from_history"] is True
     assert calls["em"] == 1, "loading from the History popover must not solve"
     assert body_out["coupling"]["coil_temp_c"] == solved["coupling"]["coil_temp_c"]
+
+
+def test_the_answer_names_the_dutys_saved_run_that_is_now_older(client, sandbox, monkeypatch):
+    """2026-12-23: a recompute files the ledger, not the saved run, and nothing said so."""
+    from motor_ai_sim import duty_results as dr, run_currency as rc
+    _fake_the_halves(monkeypatch)
+    older = [{"drive": "current", "recorded_at": "2026-09-01T10:00:00", "reason": "newer_coupled", "coupled_at": "2026-09-22T00:00:00+00:00"}]
+    monkeypatch.setattr(dr, "active_context", lambda: ("D", "C", "peak"))
+    monkeypatch.setattr(rc, "of_duty", lambda die, cfg, duty: older if (die, cfg, duty) == ("D", "C", "peak") else [])
+    body = {**LOOP_BODY, "I_phase_rms": 20.91}
+    r = client.post("/api/coupled/run", json={**body, "run_id": "older-a"})
+    assert r.status_code == 200, r.text
+    assert r.json()["saved_run_older"] == {"die": "D", "config": "C", "duty": "peak", "runs": older}
+    again = client.post("/api/coupled/run", json={**body, "run_id": "older-a2"}).json()
+    assert again["served_from_history"] is True and again["saved_run_older"]["runs"] == older
+    r = client.post("/api/coupled/run", json={**body, "I_phase_rms": 20.92, "record": False, "run_id": "older-b"})
+    assert r.status_code == 200 and "saved_run_older" not in r.json()
+    monkeypatch.setattr(rc, "of_duty", lambda *a: [])
+    r = client.post("/api/coupled/run", json={**body, "I_phase_rms": 20.93, "run_id": "older-c"})
+    assert r.status_code == 200 and "saved_run_older" not in r.json()
+
+
+def test_a_history_load_files_the_answer_under_its_own_solve_time(client, sandbox, monkeypatch):
+    """The history stores a run some time after its solve; filed under that later time the answer would look newer than the
+    run saved from it."""
+    from motor_ai_sim.routes import coupled as cp
+    _fake_the_halves(monkeypatch)
+    filed = []
+    monkeypatch.setattr(cp, "_remember_last", lambda out, **_k: filed.append(out["computed_at"]))
+    body = {**LOOP_BODY, "I_phase_rms": 20.94}
+    assert client.post("/api/coupled/run", json={**body, "run_id": "t-a"}).status_code == 200
+    assert client.post("/api/coupled/run", json={**body, "run_id": "t-b"}).json()["served_from_history"] is True
+    assert filed == ["2026-09-22T00:00:00+00:00"] * 2

@@ -225,11 +225,26 @@ def test_project_with_a_customer_hides_internal_notes_and_trial_variants(d):
     assert sorted(r["email"] for r in draft["recipients"]) == sorted([ANNA, BOB])
 
 
-def test_project_without_customers_shows_engineers_the_internal_lines(d):
+def test_project_with_staff_only_shows_the_internal_lines(d):
+    d["U"].update_user(ANNA, role="engineer")
     d["PS"].mutate_project(PID, lambda p: p.update({"members": [{"email": ANNA, "role": "owner"}]}))
     run(d, scopes=[PSCOPE])
     text = draft_of(d, PSCOPE)["text_body"]
     assert "Internal project notes updated" in text and "Design variant added: CIANO28 85 / T9" in text
+
+
+@pytest.mark.parametrize("staff", [(), (ANNA,)])
+def test_the_project_role_owner_or_engineer_is_not_staff_for_the_internal_lines(d, staff):
+    """A customer's own "owner" and "engineer" get no internal line, and neither does a digest they share with one of ours."""
+    for who in staff:
+        d["U"].update_user(who, role="engineer")
+    d["PS"].mutate_project(PID, lambda p: p.update({"members": [{"email": ANNA, "role": "engineer"}, {"email": BOB, "role": "owner"}]}))
+    run(d, scopes=[PSCOPE])
+    draft = draft_of(d, PSCOPE)
+    text = draft["text_body"]
+    assert "Internal project notes" not in text and "T9" not in text and "Design variant added" not in text
+    assert "Specification version 2 submitted" in text
+    assert sorted(r["email"] for r in draft["recipients"]) == sorted([ANNA, BOB])
 
 
 def test_a_customer_only_ever_sees_their_own_project(d):
@@ -946,11 +961,12 @@ def test_member_joined_names_the_person_and_has_no_link(d):
 
 
 def test_a_real_project_draft_has_no_repeated_url_and_no_link_on_notices(d):
+    d["U"].update_user(ANNA, role="engineer")
     d["PS"].append_jsonl(PID, "audit.jsonl", {"time": at(-600), "actor_email": "dan@example.com", "action": "invite_claimed",
                                               "entity": "member", "entity_id": "dan@example.com", "details": {"role": "engineer"}})
     d["PS"].append_jsonl(PID, "audit.jsonl", {"time": at(-700), "actor_email": ANNA, "action": "motor.unlink", "entity": "motor",
                                               "entity_id": "CIANO28 85/L12", "details": {}})
-    d["PS"].mutate_project(PID, lambda p: p.update({"members": [{"email": ANNA, "role": "owner"}]}))     # engineers only: sees every line
+    d["PS"].mutate_project(PID, lambda p: p.update({"members": [{"email": ANNA, "role": "owner"}]}))     # staff only: sees every line
     run(d, scopes=[PSCOPE])
     draft = draft_of(d, PSCOPE)
     urls = [u for u in _urls(draft["text_body"]) if "/api/digest/" not in u]

@@ -140,6 +140,7 @@ def _summary(project: dict, user: dict) -> dict:
     engineer = access.is_engineer(user) or role in ("owner", "engineer")
     draft = store.load_json(project["id"], "draft.json", {"draft": {"fields": {}, "mission_profile": [], "mission_profile_status": "missing", "production": {}, "provenance": {}}, "revision": 0})
     projection = {k: copy.deepcopy(v) for k, v in project.items() if k not in ("notes", "pending_invites", "cover", "pending_audit")}
+    projection["linked_motors"] = copy.deepcopy(access.visible_motor_links(user, project))      # a trial variant is staff's
     cover = project.get("cover")
     projection["cover_version"] = cover.get("version") if isinstance(cover, dict) else None     # the image: GET /{id}/cover
     if not engineer:
@@ -148,7 +149,8 @@ def _summary(project: dict, user: dict) -> dict:
             projection["owner_engineer"] = _author(owner)["author_display_name"]
         projection.pop("project_motor_grants", None)
         projection.pop("grant_removal_candidates", None)
-        projection.pop("motor_history", None)
+    if not access.is_staff(user):
+        projection.pop("motor_history", None)       # the link ledger names every trial variant, unlinked ones too
     if not access.is_engineer(user):
         # who holds a project grant, by address: a grant exists only for an account, so these ledgers are staff's
         projection.pop("project_motor_grants", None)
@@ -462,12 +464,19 @@ def _safe_results(results: Any) -> list[dict]:
 @router.get("/{project_id}/snapshots")
 def list_snapshots(request: Request, project_id: str):
     user, project, role = access.require_project(request, project_id)
+    from motor_ai_sim.development.motors import _key
+    shown = [m for m in access.visible_motor_links(user, project) if isinstance(m, dict)]
+    trials = {_key(str(m.get("die") or ""), str(m.get("config") or "")) for m in project.get("linked_motors") or []
+              if isinstance(m, dict) and m not in shown}            # the history of a trial variant is staff's like the variant
     rows = []
     for item in store.list_snapshots(project_id):
         machine = item.get("machine") if isinstance(item.get("machine"), dict) else {}
         origin = _catalog_origin(machine, item.get("access_scope"),
                                  allow_unresolved_claim=str(user.get("role") or "").lower() == "admin")
         if not _snapshot_catalog_visible(request, user, origin):
+            continue
+        if trials & {_key(str(origin.get("die") or ""), str(origin.get("config") or "")),
+                     _key(str(machine.get("die_name") or ""), str(machine.get("config_name") or ""))}:
             continue
         public = {k: item.get(k) for k in ("id", "created_at", "author_id", "author_display_name", "note", "source")}
         if not public.get("author_display_name"):

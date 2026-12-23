@@ -8,7 +8,7 @@
  */
 import React from 'react';
 import { Box, Tooltip, CircularProgress } from '@mui/material';
-import { driveLabel, type StoredRunMeta } from '../../lib/dutyRuns';
+import { driveLabel, staleRunWords, type StoredRunMeta } from '../../lib/dutyRuns';
 import type { Point } from '../../lib/simPoints';
 
 interface PointChipsProps {
@@ -63,7 +63,7 @@ export const RunChips: React.FC<RunChipsProps> = ({ runs, pick, busy, onPick }) 
             + (r.f_switch_hz ? ` · carrier ${(Number(r.f_switch_hz) / 1000).toFixed(1)} kHz` : '')
             + (r.steps ? ` · ${r.steps} steps/period` : '')
             + (r.ripple_pct != null ? ` · ripple ${Number(r.ripple_pct).toFixed(1)} %` : '')
-            + (r.stale ? ' · ⚠ solved on a different build/materials' : '')}>
+            + (r.stale ? ` · ⚠ ${staleRunWords(r)}` : '')}>
           <Box component="span" onClick={() => onPick(r.drive)}
             sx={{ fontSize: 10.5, fontWeight: 600, px: 0.7, py: '1px',
                   borderRadius: '3px', cursor: busy ? 'wait' : 'pointer',

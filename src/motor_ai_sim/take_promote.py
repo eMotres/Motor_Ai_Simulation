@@ -302,6 +302,23 @@ def material_warnings(take: dict, files: list) -> list:
     return out
 
 
+def superseded_run_rows(take: dict, results: list) -> list:
+    """Duties whose coupled result this take changes while the saved run record in the holder's copy is still the older one: the catalogue row would keep showing the old
+    numbers after the save.  Warning only (not part of the approval hash): ``[{config, duty, drive, recorded_at, reason, coupled_at}]``."""
+    from motor_ai_sim import run_currency as _rc
+    die, led, out = str(take["die"]), _ledger(_tk.ledger_path(take["id"])), []
+    for cfg, duty in sorted({(r["config"], r["duty"]) for r in results if r["kind"] == "coupled" and r["status"] != "removed"}):
+        p = _tk.dies_layer_dir(take["id"]) / die / ("%s.yaml" % cfg)
+        try:
+            doc = yaml.safe_load((p if p.is_file() else _shared_die(die) / p.name).read_text(encoding="utf-8")) or {}
+        except Exception:                                   # noqa: BLE001 - an unreadable file is the change list's business, not a warning's
+            continue
+        entry = next((d for d in doc.get("duties") or [] if isinstance(d, dict) and str(d.get("name")) == duty), None)
+        kinds = ((((led.get("results") or {}).get(die)) or {}).get(cfg) or {}).get(duty)
+        out += [{"config": cfg, "duty": duty, **r} for r in _rc.rows(entry, kinds)]
+    return out
+
+
 def report(take: dict) -> dict:
     """What the owner reads in the app, and what the approver approves (its ``hash``)."""
     cl = change_list(take)
@@ -315,11 +332,15 @@ def report(take: dict) -> dict:
     warnings = material_warnings(take, cl["files"])
     for w in warnings:
         lines.insert(0, "WARNING: %s / duty %s was solved with %s %s, the configuration still names %s - a recompute of the catalogue configuration would use %s" % (w["config"], w["duty"], w["key"], w["duty_value"], w["config_value"], w["config_value"]))
+    older = superseded_run_rows(take, res)
+    for w in older:
+        lines.insert(0, "WARNING: %s / duty %s: the saved run (%s, %s) is older than the coupled result of this take; the catalogue row keeps showing the old numbers until the run is saved" % (
+            w["config"], w["duty"], w["drive"], w["recorded_at"]))
     for i in cl["identity"]:
         lines.insert(0, "IDENTITY: %s %s -> %s" % (i["key"], i["before"], i["after"]) + ((" (poles %s -> %s)" % (i["poles"]["before"], i["poles"]["after"])) if i.get("poles") else ""))
     for v in cl["violations"]:
         lines.append("REFUSED %s (%s): %s" % (v["file"], v["status"], "the whole motor must be taken for a die-level change" if v["code"] == "needs_whole_motor_take" else "another configuration is not covered by this take"))
-    return {"take": _tk.view(take), "class": cl["class"], "hash": cl["hash"], "files": cl["files"], "ignored": cl["ignored"], "violations": cl["violations"], "keys": cl["keys"], "identity": cl["identity"], "warnings": warnings,
+    return {"take": _tk.view(take), "class": cl["class"], "hash": cl["hash"], "files": cl["files"], "ignored": cl["ignored"], "violations": cl["violations"], "keys": cl["keys"], "identity": cl["identity"], "warnings": warnings, "superseded_runs": older,
             "results": res, "approved": bool(approval and approval.get("hash") == cl["hash"]), "approval": approval, "lines": lines,
             "needs_approval": cl["design"], "older_sheet_after_save": bool(take.get("scope") == "die" and cl["design"] and any(f["file"] == "die.yaml" for f in cl["files"]))}
 
@@ -457,6 +478,9 @@ def promote(take: dict, by: str, *, live_ok: bool, dry_run: bool = False) -> dic
     rn = p["cl"].get("rename")
     summary = {"die": take["die"], "config": take.get("config"), "rename": rn and {"from": rn["config"], "to": rn["to"]}, "scope": take.get("scope"), "class": p["cl"]["class"], "hash": p["cl"]["hash"],
                "files": [{"file": f["file"], "status": f["status"]} for f in p["cl"]["files"]], "results": len(p["results"]), "runs": ["%s/%s" % r for r in p["runs"]]}
+    older = superseded_run_rows(take, p["results"])
+    if older:
+        summary["superseded_runs"] = older
     if p["problems"]:
         code, msg, extra = p["problems"][0]
         if dry_run:

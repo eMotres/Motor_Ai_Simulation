@@ -906,10 +906,10 @@ def _stage(status: Any) -> tuple[str, str]:
     return STAGES.get(str(status or ""), ("in_progress", "MOTRES is working on the project."))
 
 
-def _motor_names(project: dict) -> list[dict]:
+def _motor_names(user: dict, project: dict) -> list[dict]:
     from motor_ai_sim.workspace import split_published_label
     out = []
-    for link in project.get("linked_motors") or []:
+    for link in access.visible_motor_links(user, project):
         if not isinstance(link, dict) or not link.get("die") or not link.get("config"):
             continue
         out.append({"die": split_published_label(str(link["die"]))[0], "config": str(link["config"]),
@@ -946,7 +946,7 @@ def _row(user: dict, project: dict, lang: str, *, detail: bool = False) -> dict:
                     and state["revision"] > int(last["source_revision"]) + 1},
            "completeness": state.get("completeness"),
            "needs_input_count": len(state.get("needs_input", [])),
-           "linked_motors": _motor_names(project), "unread_messages": unread_count,
+           "linked_motors": _motor_names(user, project), "unread_messages": unread_count,
            "link": project_link(pid)}
     if detail:
         row["needs_input"] = state.get("needs_input", [])

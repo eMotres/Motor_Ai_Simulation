@@ -1975,6 +1975,10 @@ def _store_run(die: str, cfg: str, cfg_doc: dict, entry: dict, drive: str, *,
         rec["build_sig"] = _build_sig(_load_yaml(_die_file(die), "die"), cfg_doc)
     except HTTPException:
         pass                            # a die that cannot be read is not fatal here
+    # WHEN and with WHICH SOLVER it was solved, not only when it was saved (run_currency).  Never inherited: a call that
+    # brings new numbers without a solve time must not pass for the older run.
+    from motor_ai_sim import run_currency as _rc
+    rec.update(_rc.stamp(die, cfg, str(entry.get("name") or ""), payload, summary))
     sig = assignment_sig if assignment_sig is not None else prev.get("assignment_sig")
     if sig:
         rec["assignment_sig"] = str(sig)
@@ -2034,8 +2038,10 @@ def _store_run(die: str, cfg: str, cfg_doc: dict, entry: dict, drive: str, *,
     return rec
 
 
-def _run_rows(build_sig: Any, entry: dict) -> list[dict]:
-    """What the TREE says about a duty's stored runs — never a payload."""
+def _run_rows(build_sig: Any, entry: dict, stored: Any = None) -> list[dict]:
+    """What the TREE says about a duty's stored runs — never a payload.
+    ``stored`` is the duty's ledger node: a coupled result newer than the run marks it (``run_currency``)."""
+    from motor_ai_sim import run_currency as _rc
     prim = _primary_drive(entry)
     rows: list[dict] = []
     for drive in _RUN_DRIVES:
@@ -2045,6 +2051,7 @@ def _run_rows(build_sig: Any, entry: dict) -> list[dict]:
         st = r.get("settings") if isinstance(r.get("settings"), dict) else {}
         summ = r.get("summary") if isinstance(r.get("summary"), dict) else {}
         res = r.get("result") if isinstance(r.get("result"), dict) else {}
+        cur = _rc.view(entry, drive, stored)
         rows.append({
             "drive": drive,
             "primary": drive == prim,
@@ -2053,7 +2060,8 @@ def _run_rows(build_sig: Any, entry: dict) -> list[dict]:
             "assignment_sig": r.get("assignment_sig"),
             # Solved on a build the configuration has since moved off — the
             # chip goes amber, same rule as the duty row's own result.
-            "stale": build_sig_moved(r.get("build_sig"), build_sig),
+            "stale": build_sig_moved(r.get("build_sig"), build_sig) or "superseded" in cur,
+            **cur,
             "ripple_pct": res.get("ripple_pct", summ.get("T_ripple_pct")),
             "f_switch_hz": st.get("sim.fSwitch"),
             "steps": st.get("sim.stepsPP"),
@@ -2830,7 +2838,7 @@ def _build_config_row(die: dict, c: dict, name: str, _dr_cfg: dict) -> dict:
              # on every catalog render).  Empty list = a duty that has
              # only ever been saved the way duties always were.
              "primary_drive": _primary_drive(d),
-             "runs": _run_rows(_bsigs, d),
+             "runs": _run_rows(_bsigs, d, _dr_cfg.get(str(d.get("name") or ""))),
              # HOW LONG MAY IT RUN (2026-09-17).  Absent — never null —
              # on a duty with no coupled record, on a record older than
              # the feature, and on a point inside every limit it has.
@@ -5036,6 +5044,8 @@ def get_duty_runs(die: str, cfg: str, duty: str,
     bsigs = _build_sigs(d, c)
     bsig = bsigs[0]
     prim = _primary_drive(entry)
+    from motor_ai_sim import duty_results as _dr, run_currency as _rc
+    stored = _dr.get(die, cfg).get(duty)
     out = []
     for drive in _RUN_DRIVES:
         r = (entry.get("runs") or {}).get(drive)
@@ -5049,12 +5059,14 @@ def get_duty_runs(die: str, cfg: str, duty: str,
             log.exception("family: stored run %s/%s/%s/%s is unreadable",
                           die, cfg, duty, drive)
             payload = None
+        cur = _rc.view(entry, drive, stored)
         out.append({
             "drive": drive, "primary": drive == prim,
             "recorded_at": r.get("recorded_at"),
             "build_sig": r.get("build_sig"),
             "assignment_sig": r.get("assignment_sig"),
-            "stale": build_sig_moved(r.get("build_sig"), bsigs),
+            "stale": build_sig_moved(r.get("build_sig"), bsigs) or "superseded" in cur,
+            **cur,
             "settings": r.get("settings") or {},
             "summary": _summary_with_full_mass(r.get("summary"), die, cfg), "result": r.get("result"),
             "payload": payload,
@@ -5086,11 +5098,14 @@ def get_duty_run(die: str, cfg: str, duty: str, drive: str,
             "it, run the point on that source and save"))
     rel = r.get("payload_file")
     payload = _read_run_payload(die, str(rel)) if rel else None
+    from motor_ai_sim import duty_results as _dr, run_currency as _rc
+    cur = _rc.view(entry, drive, _dr.get(die, cfg).get(duty))
     return {
         "die": die, "config": cfg, "duty": duty, "drive": drive,
         "recorded_at": r.get("recorded_at"),
         "build_sig": r.get("build_sig"), "assignment_sig": r.get("assignment_sig"),
-        "stale": build_sig_moved(r.get("build_sig"), _build_sigs(d, c)),
+        "stale": build_sig_moved(r.get("build_sig"), _build_sigs(d, c)) or "superseded" in cur,
+        **cur,
         "settings": r.get("settings") or {},
         "summary": _summary_with_full_mass(r.get("summary"), die, cfg), "result": r.get("result"),
         # None = the description outlived its sidecar (deleted by hand): the

@@ -296,8 +296,11 @@ SIGNUP_IP = Limiter(max_hits=5, window_s=3600.0, lock_s=3600.0)
 #: and at most one registration; an AI service registers from a shared address, hence the wider hour.
 OAUTH_AUTHORIZE_IP = Limiter(max_hits=30, window_s=900.0, lock_s=900.0)
 OAUTH_REGISTER_IP = Limiter(max_hits=20, window_s=3600.0, lock_s=3600.0)
+#: Sign-ons of our own applications (oidc.py): a silent re-check every few minutes per open application, a whole office behind one address.
+OIDC_AUTHORIZE_IP = Limiter(max_hits=120, window_s=900.0, lock_s=300.0)
 
 
 def reset_limits() -> None:
-    for lim in (LOGIN_ACCOUNT, LOGIN_IP, MAIL_IP, MAIL_ACCOUNT, SIGNUP_IP, LINK_IP, OAUTH_AUTHORIZE_IP, OAUTH_REGISTER_IP):
+    for lim in (LOGIN_ACCOUNT, LOGIN_IP, MAIL_IP, MAIL_ACCOUNT, SIGNUP_IP, LINK_IP, OAUTH_AUTHORIZE_IP, OAUTH_REGISTER_IP,
+                OIDC_AUTHORIZE_IP):
         lim.reset_all()

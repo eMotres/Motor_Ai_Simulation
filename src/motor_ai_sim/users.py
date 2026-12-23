@@ -1782,6 +1782,20 @@ def set_own_name(email: str, name: str) -> dict:
     return public_user(email)
 
 
+def ensure_account_id(email: str) -> str:
+    """The permanent id of an account in our other applications (OpenID Connect ``sub``): random, made at the first use, never derived from the address and never changed or given to another account."""
+    email = _norm(email)
+    with _LOCK:
+        users = _load()
+        rec = users.get(email)
+        if rec is None:
+            raise KeyError(email)
+        if not rec.get("account_id"):
+            rec["account_id"] = secrets.token_hex(16)
+            _save(users)
+        return rec["account_id"]
+
+
 def fill_name_if_missing(email: str, name: str) -> bool:
     """Write ``name`` (the profile name Google gave) into an account that has none; an account that has one keeps it.  True when it wrote."""
     email = _norm(email)

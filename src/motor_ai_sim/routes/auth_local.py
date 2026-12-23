@@ -50,7 +50,7 @@ import threading
 import time
 from typing import Any, Optional
 
-from fastapi import APIRouter, Depends, Form, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, Form, Header, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel
 
@@ -1362,7 +1362,7 @@ def revoke_my_session(sid: str, request: Request,
 
 
 @router.post("/logout")
-def logout(request: Request, authorization: str = Header(default=None)):
+def logout(request: Request, authorization: str = Header(default=None), response: Response = None):
     """Revoke the session this request is authenticated with.
 
     Called by the frontend BEFORE it clears localStorage, so a token copied out
@@ -1375,6 +1375,14 @@ def logout(request: Request, authorization: str = Header(default=None)):
     email = det["email"] or ((det["user"] or {}).get("email") or "")
     if sid:
         S.revoke(sid)
+    from motor_ai_sim import oidc as _oidc
+    if response is not None:
+        _oidc.clear_cookie(response)
+    if sid and email:
+        try:
+            _oidc.end_grants(email, sid)                # our other applications end with it
+        except Exception as e:                          # noqa: BLE001 - the revoked session ends them at their next check anyway
+            log.warning("auth: application grants of a signed-out session not closed (%s)", type(e).__name__)
     S.record_event("logout", email=email, sid=sid, reason=det["reason"],
                    ip=ip, user_agent=ua, path="/api/auth/logout")
     return {"ok": True, "sid": sid or None}

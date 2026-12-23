@@ -361,7 +361,9 @@ def purge(email: str, *, actor: str, reason: str = "") -> Dict[str, Any]:
 
         def _fn(d):
             d = d if isinstance(d, dict) else {}
-            for tbl in ("grants", "codes", "requests"):
+            for tbl in ("grants", "codes", "requests", "oidc_grants", "oidc_codes"):
+                if tbl not in d and tbl.startswith("oidc_"):
+                    continue
                 t = d.get(tbl) or {}
                 for k in [k for k, r in t.items()
                           if isinstance(r, dict) and _norm(r.get("owner")) == email]:

@@ -84,6 +84,11 @@ Windows workstation, so a value proven there is the value that ships.
 | `CATALOG_GRANT_ALL_REGISTERED` | *(unset)* | **leave it unset on this server.** Unset = a registered account sees exactly the dies it was granted, plus whatever anyone has published; `1` = every signed-in account sees the whole shared catalog. The grant posture below says why. |
 | `ALLOWED_ORIGINS` | *(empty)* | extra CORS origins. Only needed if the frontend is served from a **different** origin than the API; the same-origin nginx default needs nothing. |
 | `PUBLIC_BASE_URL` | `https://aerostator.com` | public origin of the app: OAuth issuer and the MCP resource `<origin>/mcp` (docs/MCP_2026-09-28.md). |
+| `OIDC_ENABLED` | *(unset = off)* | one sign-in for our own applications (OpenID Connect, [docs/OPENID_CONNECT.md](../docs/OPENID_CONNECT.md)). Off = `/.well-known/openid-configuration` answers the plain OAuth metadata, as before, and every client below is unknown. |
+| `OIDC_COOKIE` | *(unset = off)* | the cookie that lets a person already signed in to AeroStator go on without signing in again |
+| `OIDC_CLIENTS` | *(empty)* | which applications are on: a comma-separated part of `chat,shop,erp` |
+| `OIDC_CLIENT_CHAT_SECRET_SHA256`, `…_SHOP_…`, `…_ERP_…` | *(empty)* | SHA-256 of the application's secret (never the secret itself); without it the application stays off |
+| `OIDC_KEYS_FILE` | `oidc_keys.json` beside `users.json` | the signing keys, made by the server at the first use (0600) |
 | `ANTHROPIC_API_KEY` | *(empty)* | in-app support assistant; empty = a flagged mock reply |
 | `DUTY_CYCLE_ENABLED` | *(unset = off)* | the duty cycle inside the coupled loop — see below |
 

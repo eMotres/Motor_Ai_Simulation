@@ -45,6 +45,7 @@ Any other or repeated field is refused. A call signed before the AeroStator serv
 | `name`, `folder`, `revision`, `size`, `sha256`, `uploaded_at` | `folder` is null for a model |
 | `uploader` | a name, never an address |
 | `internal` | true only in the list of our staff; do not show such a row in a room |
+| `current` | the revision that counts now: a document that no later revision replaces, the newest model this person sees |
 | `superseded` | an old revision of a document |
 | `download` | may this person take the file |
 | `view` | is there a 3-D view (`view=glb`) |

@@ -164,6 +164,8 @@ def test_a_row_says_what_may_be_done_and_shows_no_address(env):
     rows = {(f["name"], f["revision"]): f for f in r.json()["files"]}
     assert rows[("gerber.zip", "A")]["superseded"] and not rows[("gerber.zip", "A")]["download"]
     assert rows[("gerber.zip", "B")]["download"] and not rows[("gerber.zip", "B")]["superseded"]
+    assert rows[("gerber.zip", "B")]["current"] and not rows[("gerber.zip", "A")]["current"]
+    assert rows[("motor.step", "A")]["current"]         # the newest of the models this person sees, a hidden one does not count
     assert rows[("motor.step", "A")]["view"] and not rows[("motor.step", "A")]["download"]
     assert "@" not in r.text and "@" not in call(env, STAFF).text
 

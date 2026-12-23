@@ -1,5 +1,6 @@
-"""What the chat server asks AeroStator: the files of a project (owner 2026-12-23: every chat project is a project
-here, its files and models stay here and are open to the people of that chat) and the state of its people.  Server to server, never from a browser; the signature is ``chat_calls``.
+"""What the chat server asks AeroStator: the files of a project (owner 2026-12-23: every chat project is a project here, its files and
+models stay here and are open to the people of that chat) and the state of its people.  Server to server, never from a browser; the
+signature is ``chat_calls``.
 
     GET /api/integrations/chat/projects/{id}/files              documents and 3-D models the named person may see
     GET /api/integrations/chat/projects/{id}/files/{file_id}    the bytes; ``view=glb``: the 3-D view of a model
@@ -78,7 +79,8 @@ def _document_rows(user: Dict[str, Any], project: Dict[str, Any]) -> List[Dict[s
         out.append({"id": _DOC + str(r["id"]), "kind": "document", "name": r.get("name"), "folder": r.get("folder"),
                     "revision": r.get("revision"), "size": r.get("size"), "sha256": r.get("sha256"), "uploaded_at": r.get("uploaded_at"),
                     "uploader": documents._public(r, False)["uploader"], "internal": bool(staff and r.get("internal")),
-                    "superseded": superseded, "download": staff or not superseded or documents.SUPERSEDED_SINGLE_DOWNLOAD, "view": False})
+                    "current": not superseded, "superseded": superseded,
+                    "download": staff or not superseded or documents.SUPERSEDED_SINGLE_DOWNLOAD, "view": False})
     return out
 
 
@@ -95,11 +97,12 @@ def _model_rows(user: Dict[str, Any], project: Dict[str, Any]) -> List[Dict[str,
     rows = PM.visible_rows(PM.load_rows(project["id"]), staff)
     if not rows:
         return []
-    download = PM._can_download(user, staff)
+    download, newest = PM._can_download(user, staff), PM.latest(rows)["id"]
     return [{"id": _MODEL + str(r["id"]), "kind": "model", "name": r.get("name"), "folder": None, "revision": r.get("revision"),
              "size": r.get("size"), "sha256": r.get("sha256"), "uploaded_at": r.get("uploaded_at"),
              "uploader": PM._public(r, False)["uploader"], "internal": bool(staff and not r.get("visible_to_customer")),
-             "superseded": False, "download": download, "view": int(r.get("size") or 0) <= step_glb.MAX_STEP_BYTES} for r in rows]
+             "current": r["id"] == newest, "superseded": False, "download": download,
+             "view": int(r.get("size") or 0) <= step_glb.MAX_STEP_BYTES} for r in rows]
 
 
 @router.get("/projects/{project_id}/files")

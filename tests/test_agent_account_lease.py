@@ -462,19 +462,21 @@ def test_a_production_run_never_sees_the_site_key_and_leaves_the_holds(A, tmp_pa
 WHO = ("CIANO28 80", "L8-F450")
 
 
-@pytest.mark.parametrize("path", [P + "revisions/preview", P + "revisions"])
-def test_a_revision_is_open_only_with_the_key_and_only_for_the_named_production(A, path):
-    assert A.production_refusal("POST", path)                                              # plain --production
-    assert A.production_refusal("POST", path, {}, WHO) is None
-    assert "take" in A.production_refusal("POST", path, {"X-Take-Id": "tk_1"}, WHO)
+@pytest.mark.parametrize("method,path", [("POST", P + "revisions/preview"), ("POST", P + "revisions"), ("PUT", P + "files/f1/share")])
+def test_a_revision_is_open_only_with_the_key_and_only_for_the_named_production(A, method, path):
+    assert A.production_refusal(method, path)                                              # plain --production
+    assert A.production_refusal(method, path, {}, WHO) is None
+    assert "take" in A.production_refusal(method, path, {"X-Take-Id": "tk_1"}, WHO)
     for other in (("CIANO28 80", "L8-F451"), ("CIANO28", "L8-F450"), ("L8-F450", "CIANO28 80")):
-        assert "/".join(other) in A.production_refusal("POST", path, {}, other)
+        assert "/".join(other) in A.production_refusal(method, path, {}, other)
 
 
 @pytest.mark.parametrize("method,path", [
     ("POST", P + "revisions/1.2/ack"), ("POST", P + "revisions/1.2"), ("POST", P + "revisions/1.2/publish"), ("POST", P + "revisions/1.2/resend"), ("PUT", P + "revisions"),
     ("PATCH", P + "revisions/1.2"), ("DELETE", P + "revisions/1.2"), ("DELETE", P + "revisions"), ("POST", P + "revisions/preview/x"), ("POST", P + "revisions%2Fpreview"),
-    ("POST", P + "members"), ("POST", P + "orders/o1/send"), ("PUT", P + "files/f1/share"), ("POST", "/api/take")])
+    ("POST", P + "members"), ("POST", P + "orders/o1/send"), ("POST", "/api/take"),
+    ("POST", P + "files/f1/share"), ("DELETE", P + "files/f1/share"), ("PUT", P + "files/f1"), ("PUT", P + "files/share"), ("PUT", P + "files/f1/share/x"),
+    ("PUT", P + "files/f1%2Fshare"), ("PUT", "/api/projects/prj_1/files/f1/share")])
 def test_the_key_opens_nothing_else(A, method, path):
     assert A.production_refusal(method, path, {}, WHO)
 

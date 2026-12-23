@@ -40,7 +40,8 @@ UPLOADS (2026-12-23, coordinator; two sessions waited with finished drawings): t
 ``part_id`` to put it on a part), archive one (POST .../documents/{id}/archive), and list, view, upload and change (visibility, part names, note, archive) the 3-D model of a
 project (/api/projects/{id}/model3d).  Each is one exact path.  Nothing is deleted this way; sharing a file, publishing a revision, the document's own settings
 (internal or not, section, name) and every other project route stay closed.
-ONE REVISION (2026-12-23, coordinator): ``--production --publish-revision "<die>/<config>"`` also opens POST .../revisions/preview and POST .../revisions of THAT production.
+ONE REVISION (2026-12-23, coordinator): ``--production --publish-revision "<die>/<config>"`` also opens POST .../revisions/preview, POST .../revisions and
+PUT .../files/{file_id}/share (the new files go to the categories that saw the old ones) of THAT production.
 Publishing tells the supplier (the Discussion and the digest; with ``urgent`` a mail to every member at once), so it needs the owner's yes on the preview's text and is never
 part of plain --production.  One publication per lease: after it the gate refuses a second one.  A refusal of the site (4xx) published nothing and does not count; a 5xx or
 no answer may have published, so it counts - read the revisions back.  The lease and every publication asked for are written to lease_log.tsv with the session and the production.
@@ -342,6 +343,15 @@ def is_publication(method, target):
     return method == "POST" and split is not None and split[0][:2] == ["api", "production"] and split[0][4:] == ["revisions"]
 
 
+def revision_route(method, segs):
+    """Whether a ``--publish-revision`` lease opens this route (of its own production; the caller compares the names)."""
+    if segs[:2] != ["api", "production"]:
+        return False
+    if method == "POST":
+        return segs[4:] in (["revisions"], ["revisions", "preview"])
+    return method == "PUT" and len(segs) == 7 and segs[4] == "files" and segs[6] == "share"
+
+
 def production_refusal(method, target, headers=None, publish=None):
     """Why a request is not one of a ``--production`` lease, or None when it is.  ``publish``: the ``(die, config)`` of ``--publish-revision``."""
     if any(str(k).lower() == "x-take-id" for k in (headers or {})):
@@ -352,8 +362,8 @@ def production_refusal(method, target, headers=None, publish=None):
     segs = split[0]
     if production_route(method, segs):
         return None
-    if publish and method == "POST" and segs[:2] == ["api", "production"] and segs[4:] in (["revisions"], ["revisions", "preview"]):
-        return None if tuple(segs[2:4]) == tuple(publish) else "this lease publishes a revision of %s only" % "/".join(publish)
+    if publish and revision_route(method, segs):
+        return None if tuple(segs[2:4]) == tuple(publish) else "this lease publishes a revision and shares files of %s only" % "/".join(publish)
     if method in ("GET", "HEAD"):
         return None if "/" + "/".join(segs[:2]) in PRODUCTION_READS else "it reads %s and a project's model3d only" % ", ".join(PRODUCTION_READS)
     if method not in ("POST", "PUT", "PATCH", "DELETE"):
@@ -461,7 +471,7 @@ def main():
     mode.add_argument("--production", action="store_true", help="writes to a production's parts, BOM, orders, prices and documents and a project's 3-D model only (enforced): may use an account "
                                                                 "holding other sessions' takes; never records holds")
     mode.add_argument("--read-only", action="store_true", help="GET-only work: may use an account holding other sessions' takes; never records holds")
-    r.add_argument("--publish-revision", type=publish_target, metavar="DIE/CONFIG", help="with --production: also preview and publish ONE revision of this production "
+    r.add_argument("--publish-revision", type=publish_target, metavar="DIE/CONFIG", help="with --production: also preview and publish ONE revision of this production and share its files "
                                                                                       "(it tells the supplier: only after the owner's yes)")
     r.add_argument("argv", nargs=argparse.REMAINDER)
     sub.add_parser("status")

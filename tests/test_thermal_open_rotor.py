@@ -239,6 +239,16 @@ def test_the_gap_through_velocity_is_a_fraction_of_the_wash(client, em_run):
     assert gf["calibration"] == pytest.approx(1.0)
 
 
+def test_the_axial_flow_is_reported_and_the_vortices_conduct(client, em_run):
+    """``k_eff_axial`` stands beside the gap's conductivity and never replaces
+    it — even here, on a laminar gap (Nu = 1) where it is the larger number."""
+    c = _field(client, frame="open", open_air_speed_mps=WASH)["cooling"]
+    assert c["gap"]["model"] == "becker_kaye_per_gap"
+    assert c["gap"]["Nu"] == 1.0
+    assert c["gap_flow"]["k_eff_axial"] > c["gap"]["k_eff"]
+    assert c["gap"]["k_bridge"] == pytest.approx(c["gap"]["k_air"], abs=1e-4)
+
+
 def test_the_gap_stream_energy_balance_closes(client, em_run):
     """``Q = G·(T_air − T_∞)`` and ``ΔT_air = Q/(ṁ·cp)`` — both, from the payload.
 

@@ -13,7 +13,7 @@ Orders are associated with parts from the production's **BOM**. Members who can 
 <!-- prices -->
 Accounts with order-price visibility can see purchase amounts on orders. **Price history** shows changes and their reasons. The manufacturer does not see the production owner's margin.
 <!-- edit -->
-**Apply prices to the BOM** copies an order line's piece price into the BOM cost row, scaled by the BOM quantity per motor; unmatched parts are skipped.
+Once an order is placed, its prices are the BOM prices, scaled by the BOM quantity per motor. The price field in the BOM is then locked and shows the order number: change the price in the order. When the order is cancelled or reverted to a draft, the last price stays in the BOM and can be edited there.
 <!-- /edit -->
 <!-- /prices -->
 

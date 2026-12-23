@@ -106,22 +106,50 @@ async def _form(request: Request) -> dict:
         return {}
 
 
+def _failure_keys(request: Request, form: dict) -> tuple:
+    ip = _ip(request)
+    cid = _o.parse_basic(request.headers.get("authorization"))[0] or form.get("client_id") or ""
+    return ip, f"{ip} {cid[:128]}"
+
+
+def _failures_blocked(keys: tuple) -> bool:
+    return _limits.OAUTH_TOKEN_IP.blocked(keys[0]) or _limits.OAUTH_TOKEN_CLIENT.blocked(keys[1])
+
+
+def _count_failure(keys: tuple, e: _o.OAuthError) -> None:
+    if e.error in ("invalid_client", "invalid_grant"):  # only a refused credential counts, never a request that was served
+        _limits.OAUTH_TOKEN_IP.hit(keys[0])
+        _limits.OAUTH_TOKEN_CLIENT.hit(keys[1])
+
+
 @router.post("/oauth/token")
 async def token_endpoint(request: Request):
     form = await _form(request)
+    keys = _failure_keys(request, form)
+    blocked = _failures_blocked(keys)
+    # A connected app keeps renewing whatever others do from its address: a valid refresh token is served past the limit.
+    if blocked and form.get("grant_type") != "refresh_token":
+        return _too_many()
     try:
         return JSONResponse(_o.token(form, request.headers.get("authorization")),
                             headers=_NO_STORE)
     except _o.OAuthError as e:
+        if blocked:
+            return _too_many()
+        _count_failure(keys, e)
         return _err(e)
 
 
 @router.post("/oauth/revoke")
 async def revoke_endpoint(request: Request):
     form = await _form(request)
+    keys = _failure_keys(request, form)
+    if _failures_blocked(keys):
+        return _too_many()
     try:
         _o.revoke_token(form, request.headers.get("authorization"))
     except _o.OAuthError as e:
+        _count_failure(keys, e)
         return _err(e)
     return JSONResponse({}, headers=_NO_STORE)
 

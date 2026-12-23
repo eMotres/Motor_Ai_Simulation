@@ -964,6 +964,8 @@ def get_geometry_dimension_sheet(format: str = "svg"):
                 "Cache-Control": "private, max-age=3600",
                 "ETag": f'"{params_hash}"',
                 "Content-Disposition": f'inline; filename="geometry_dimensions.{fmt}"',
+                "X-Content-Type-Options": "nosniff",
+                "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; sandbox",
             })
     except HTTPException:
         raise

@@ -125,6 +125,7 @@ config/newsletter.json
 config/newsletter.tmp
 config/.auth_secret
 config/.sessions.json
+config/.sign_in_limits.json
 config/agent_keys.json
 config/mcp_audit.jsonl
 

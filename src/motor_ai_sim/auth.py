@@ -29,6 +29,7 @@ from typing import Optional
 
 logger = logging.getLogger(__name__)
 
+from motor_ai_sim import client_ip as _client_ip
 from fastapi import Header, HTTPException
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
@@ -1194,7 +1195,7 @@ class RoleGateMiddleware(BaseHTTPMiddleware):
             need = required_role(request.method, path) if (AUTH_ENFORCE or is_agent_key) else None
             if is_agent_key or closed or need is not None:
                 user = resolve_user(
-                    _authz, ip=(request.client.host if request.client else ""),
+                    _authz, ip=_client_ip.from_request(request),
                     user_agent=request.headers.get("user-agent", ""), path=path)
                 if is_agent_key and user is None:
                     return JSONResponse(status_code=401, content=_gate_401("A valid web API agent key is required.", need or "user"))

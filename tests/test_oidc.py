@@ -421,6 +421,26 @@ def test_refresh_rotates_and_reuse_ends_the_grant(web):
     assert _refresh(web, b["refresh_token"]).json()["error"] == "invalid_grant"
 
 
+def test_a_wrong_secret_is_limited_and_a_valid_refresh_is_served(web):
+    a = _sign_on(web, "chat")
+    ver, code = _code(web, "erp")
+    for _ in range(E.OAUTH_TOKEN_CLIENT.max_hits):
+        for cid in ("erp", "chat"):
+            assert _token(web, cid, ver, code, client_secret="wrong").status_code == 401
+    r = _token(web, "erp", ver, code)
+    assert r.status_code == 429 and r.headers.get("retry-after")
+    assert web.post("/oauth/revoke", data={"token": "x"}, auth=("erp", SECRET["erp"])).status_code == 429
+    assert _refresh(web, a["refresh_token"]).status_code == 200                         # the chat keeps renewing
+    assert _token(web, "shop", ver, "no-such-code").json()["error"] == "invalid_grant"  # another application at that address
+
+
+def test_a_bad_code_does_not_stop_the_application_for_everybody(web):
+    for _ in range(E.OAUTH_TOKEN_CLIENT.max_hits + 1):
+        assert _token(web, "erp", "v" * 43, "no-such-code").json()["error"] == "invalid_grant"
+    ver, code = _code(web, "erp")
+    assert _token(web, "erp", ver, code).status_code == 200
+
+
 def test_refresh_only_for_the_chat(web):
     a = _sign_on(web, "chat")
     assert _refresh(web, a["refresh_token"], "erp").json()["error"] == "unsupported_grant_type"

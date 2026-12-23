@@ -181,6 +181,18 @@ def test_google_sign_in_on_the_wrong_server_carries_a_ticket(env):
     assert r.json()["detail"]["handoff"].startswith("v1.") and env["U"].get_user("g.person@example.com") is None
 
 
+def test_a_google_credential_gives_one_ticket(env):
+    A = env["A"]
+    env["mp"].setattr(A, "GOOGLE_CLIENT_ID", "test-client")
+    env["mp"].setattr(A, "_verify_google_token", lambda cred: {"email": "g.person@example.com", "email_verified": True})
+    _directory_has("g.person@example.com")
+    body = {"credential": secrets.token_hex(8)}
+    assert client.post("/api/auth/google", json=body).status_code == 421
+    r = client.post("/api/auth/google", json=body)
+    assert r.status_code == 401 and "handoff" not in r.text
+    assert client.post("/api/auth/google", json={"credential": secrets.token_hex(8)}).status_code == 421        # a new one
+
+
 # ── sign-up uniqueness ───────────────────────────────────────────────────────
 
 def _register(email):

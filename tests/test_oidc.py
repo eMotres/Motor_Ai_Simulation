@@ -916,6 +916,7 @@ def test_the_state_of_a_person_and_of_nobody(chat):
 
 
 def test_the_largest_question_is_answered_and_a_larger_body_is_not_read(chat, monkeypatch):
+    _sub(chat)                                          # before the first sign-on there is no table and so no answer (503)
     assert _status(chat, [f"{i:0128d}" for i in range(200)]).status_code == 200
     monkeypatch.setattr(CC, "verify", lambda *a, **k: pytest.fail("read to the end"))
     big = b"x" * (64 * 1024 + 1)

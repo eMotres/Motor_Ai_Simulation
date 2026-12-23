@@ -197,12 +197,18 @@ def take_motor(req: TakeRequest, authorization: str = Header(default=None), _w: 
     return {"take": _tk.view(t), "fingerprint": fp, "live": live, "kept_workspace": kept, "edited": state["edited"], "layer": {"configurations_copied": seeded, "files_copied": files}}
 
 
-def _shown(takes: list, who: dict) -> list:
-    """The takes this account is told of: our own side (administrators, engineers, agent accounts) all of them, anybody else those of the motors he
-    may see - the take of a hidden motor is not there for him, like the motor itself."""
-    from motor_ai_sim import motor_access as _ma, users as _users
+def _own_side(who: dict) -> bool:
+    """Our own side: administrators, engineers and agent accounts."""
+    from motor_ai_sim import users as _users
     rank = _auth._ROLE_RANK.get(str((who.get("user") or {}).get("role") or ""), -1)
-    if who.get("is_admin") or rank >= _auth._ROLE_RANK["engineer"] or _users.is_agent(_fam._who_ident(who)):
+    return bool(who.get("is_admin") or rank >= _auth._ROLE_RANK["engineer"] or _users.is_agent(_fam._who_ident(who)))
+
+
+def _shown(takes: list, who: dict) -> list:
+    """The takes this account is told of: our own side all of them, anybody else those of the motors he may see - the take of a hidden motor is not
+    there for him, like the motor itself."""
+    from motor_ai_sim import motor_access as _ma
+    if _own_side(who):
         return takes
     acc = _ma.catalog_access(who.get("authorization"))
     return [t for t in takes if _ma.may_see_config(acc, str(t.get("die")), str(t.get("config") or ""))]
@@ -287,6 +293,14 @@ def set_take_limit(req: LimitRequest, _a=Depends(require_approver)):
     return {"limits": _tk.set_limit(req.account.strip().lower(), req.limit, _a["email"])}
 
 
+def _plan_view(plan: dict, who: dict) -> dict:
+    """The plan of an asked rename for this caller.  A row names an account, a project or a production that follows the new name: our own side reads
+    the rows, any other holder which stores follow."""
+    if _own_side(who):
+        return {"changes": plan.get("changes"), "manual": plan.get("manual")}
+    return {part: [{"store": name} for name in dict.fromkeys(str(row.get("store") or "") for row in plan.get(part) or [])] for part in ("changes", "manual")}
+
+
 def _active_take(take_id: str) -> dict:
     t = next((x for x in _tk.active() if x.get("id") == take_id), None)
     if t is None:
@@ -350,6 +364,8 @@ def promote_take(take_id: str, req: PromoteRequest, dry_run: Optional[str] = Non
         out = _tp.promote(t, ident, live_ok=bool(live["ok"]), dry_run=dry)
     except _tk.TakeError as e:
         raise _refuse(e)
+    if out.get("rename_plan"):
+        out["rename_plan"] = _plan_view(out["rename_plan"], _w)
     return out
 
 
@@ -385,7 +401,7 @@ def take_rename(take_id: str, req: RenameRequest, _w: dict = Depends(_fam.requir
         raise HTTPException(409, detail={"code": "rename_refused", "message": str(exc)})
     _tk.update(take_id, rename={"config": cfg, "to": new, "at": _tk._now(), "by": ident}, approval=None)
     _tk.audit("rename_asked", ident, take=take_id, die=t["die"], config=cfg, to=new)
-    return {"rename": {"from": cfg, "to": new}, "plan": {"changes": plan.get("changes"), "manual": plan.get("manual")}, "needs_approval": True}
+    return {"rename": {"from": cfg, "to": new}, "plan": _plan_view(plan, _w), "needs_approval": True}
 
 
 @router.delete("/take/{take_id}/rename")

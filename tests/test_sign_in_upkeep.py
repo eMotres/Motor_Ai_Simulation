@@ -126,6 +126,42 @@ def test_a_wrong_current_password_counts_like_a_failed_sign_in(env, path, body):
     assert client.get("/api/me", headers=h).json()["email"] == WHO                                      # the session goes on
 
 
+# ── the end of an account ────────────────────────────────────────────────────
+
+BOSS = "owner@example.com"
+
+
+def _everything_of(who):
+    """A session, an agent key and a connected app of the account -> what each of them is answered with now."""
+    sid = S.create(who, expires=time.time() + 86400, login_method="password")
+    session, key, out = U.issue_token(who, sid=sid), agent_keys.create_key(who, "k")[0], {}
+
+    def seed(d):
+        g = {"id": "g1", "client_id": "c1", "owner": who, "scopes": list(agent_keys.DEFAULT_SCOPES)}
+        d["grants"]["g1"] = g
+        out.update(O._mint(g))
+    O._mutate(seed)
+
+    def works():
+        me = client.get("/api/me", headers={"Authorization": f"Bearer {session}"}).json()
+        return [bool(me.get("email")), agent_keys.verify("Bearer " + key)[1] == "ok", O.verify_access(out["access_token"])[1] == "ok"]
+    return works
+
+
+def _boss():
+    return {"Authorization": "Bearer " + U.issue_token(BOSS, sid=S.create(BOSS, expires=time.time() + 86400, login_method="password"))}
+
+
+def test_disabling_ends_everything_and_enabling_gives_nothing_back(env):
+    U.create_user(BOSS, PW, role="admin")
+    works = _everything_of(WHO)
+    assert works() == [True, True, True]
+    for off in (True, False):
+        r = client.post(f"/api/admin/users/{WHO}/disable", headers=_boss(), json={"disabled": off})
+        assert r.status_code == 200 and U.get_user(WHO)["disabled"] is off
+        assert works() == [False, False, False]
+
+
 # ── the peer nonce table ─────────────────────────────────────────────────────
 
 def test_a_nonce_is_kept_until_its_request_goes_stale(monkeypatch):

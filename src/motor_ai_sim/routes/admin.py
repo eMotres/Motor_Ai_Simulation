@@ -221,6 +221,9 @@ def set_disabled(uid: str, body: dict = Body(default={}), _admin: dict = Depends
         _U.update_user(uid, disabled=disabled)
     except KeyError:
         raise HTTPException(status_code=404, detail=f"user '{uid}' not found")
+    if disabled:                                             # enabling it again gives nothing of this back
+        from motor_ai_sim.routes.auth_local import _revoke_access
+        _revoke_access(uid)
     return {"ok": True, "source": _USERS_SOURCE, "uid": uid, "disabled": disabled}
 
 

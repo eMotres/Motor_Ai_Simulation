@@ -502,18 +502,34 @@ def test_a_read_only_run_asks_for_no_workspace_and_a_waiting_run_asks_once(A, qu
     assert len(quota_site.seen) == 1 + len(A.ACCOUNTS)
 
 
-def test_a_loop_repeating_one_command_reads_the_site_once_in_five_minutes(A, quota_site, monkeypatch):
+def _run(A, monkeypatch, session="s", code="pass"):
     import sys
-    monkeypatch.setattr(A.sys, "argv", ["agent-account", "run", "--session", "s", "--", sys.executable, "-c", "pass"])
-    assert A.main() == 0
-    n = len(quota_site.seen)
-    A.main()                                                                       # its own workspace was forgotten once: asked again
-    assert [p for p, _ in quota_site.seen[n:]] == ["/api/takes/workspace"]
-    n = len(quota_site.seen)
-    for _ in range(4):
-        quota_site.now += 50
-        A.main()
-    assert len(quota_site.seen) == n
-    monkeypatch.setattr(A.sys, "argv", ["agent-account", "run", "--session", "s", "--", sys.executable, "-c", "1"])
-    A.main()                                                                       # another command: read again
-    assert [p for p, _ in quota_site.seen[n:]] == ["/api/takes"]
+    monkeypatch.setattr(A.sys, "argv", ["agent-account", "run", "--session", session, "--wait-min", "0", "--", sys.executable, "-c", code])
+    return A.main()
+
+
+def test_a_repeated_command_that_now_makes_a_take_is_recorded_and_keeps_the_account(A, quota_site, monkeypatch):
+    """The first run fails, the same command runs again at once and takes a motor: the take is recorded and no other session gets the account."""
+    popen, opened = A.subprocess.Popen, []
+
+    def spawn(*a, **k):                                                            # the second run makes the take
+        opened.append(1)
+        if len(opened) == 2:
+            quota_site.takes = [take("agent1", tid="tk_new")]
+        return popen(*a, **k)
+    monkeypatch.setattr(A.subprocess, "Popen", spawn)
+    assert _run(A, monkeypatch, "X") == 0 and _run(A, monkeypatch, "X") == 0
+    holds = json.loads(A.STATE.read_text())["holds"]
+    assert holds["agent1"]["session"] == "X" and holds["agent1"]["takes"] == ["tk_new"]
+    assert lease(A, "Y", A.site_takes())[0] == "agent2"
+    assert lease(A, "X", A.site_takes())[0] == "agent1"
+
+
+def test_a_fresh_reading_without_an_answer_leaves_the_holds(A, quota_site, monkeypatch):
+    A.site_takes()                                                                 # an empty list is known
+    A._locked(lambda st: st.setdefault("holds", {}).update({"agent1": {"session": "s", "takes": ["tk_1"]}}))
+    quota_site.limited = {a: {"Retry-After": "600"} for a in A.ACCOUNTS}
+    assert A.site_takes(fresh=True) is None
+    assert A.site_takes() == []                                                    # the choice at the start still uses the last known list
+    assert _run(A, monkeypatch) == 0
+    assert json.loads(A.STATE.read_text())["holds"]["agent1"]["takes"] == ["tk_1"]

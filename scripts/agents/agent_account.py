@@ -40,7 +40,7 @@ and the routes that mail or message a supplier.
 THE SITE'S DAILY LIMIT (2026-12-23, coordinator: one watcher used up the 2,000 requests a day of all four accounts).  Every run asked for the takes and for
 all four workspaces, and again every 20 s while it waited.  The answers are now kept in ``site_cache.json`` for SITE_TTL_S (5 min) and shared by all sessions;
 the wait still looks at the local leases every 20 s, without a request.  A run that may have written forgets what is known of its account's workspace and
-asks for the takes again when it ends, but a loop repeating one command does so only once in SITE_TTL_S.  A read-only or production lease asks for no workspace at all.  An account that answered 429 is not asked again before
+asks for the takes again when it ends, every time (a watcher that only reads runs with --read-only).  A read-only or production lease asks for no workspace at all.  An account that answered 429 is not asked again before
 its Retry-After (SITE_TTL_S without one); the last known answer is used meanwhile.
 """
 import argparse, contextlib, fcntl, json, os, subprocess, sys, time
@@ -95,7 +95,6 @@ def _cache_set(section, name, value):
         c.setdefault(section, {}).pop(name, None)
         if value is not None:
             c[section][name] = value
-        c["ran"] = {k: at for k, at in (c.get("ran") or {}).items() if _fresh({"at": at})}
         tmp = _cache_file().with_suffix(".cache_tmp"); tmp.write_text(json.dumps(c)); os.replace(tmp, _cache_file())
     _locked(f)
 
@@ -128,7 +127,8 @@ def _api(api):
 
 def site_takes(api=None, fresh=False):
     """The open takes of the site as ``[{holder, die, config, ...}]``, asked with the first key that gets an answer (the list is open to every account), at most
-    once in SITE_TTL_S unless ``fresh``.  Without an answer: the last known list, or None when there is none."""
+    once in SITE_TTL_S unless ``fresh``.  Without an answer: the last known list (None when there is none); with ``fresh`` always None, so that the
+    recorded holds stay as they are."""
     api = _api(api)
     known = (_cache().get("takes") or {}).get(api)
     if _fresh(known) and not fresh:
@@ -139,7 +139,7 @@ def site_takes(api=None, fresh=False):
             takes = list(d.get("takes") or [])
             _cache_set("takes", api, {"at": time.time(), "takes": takes})
             return takes
-    return known["takes"] if known else None
+    return known["takes"] if known and not fresh else None
 
 
 def workspace_leftovers(api=None, accounts=None, ask=True):
@@ -164,16 +164,6 @@ def workspace_leftovers(api=None, accounts=None, ask=True):
 def forget_workspace(acc, api=None):
     """The account was leased for writing: what is known of its workspace is no longer true."""
     _cache_set("workspace", f"{_api(api)} {acc}", None)
-
-
-def _repeated(session, argv):
-    """True when this session ended the same command less than SITE_TTL_S ago (a watcher's loop): the site was read after that one."""
-    import hashlib
-    name = hashlib.sha256(json.dumps([session, list(argv)]).encode()).hexdigest()[:16]
-    if _fresh({"at": (_cache().get("ran") or {}).get(name, 0)}):
-        return True
-    _cache_set("ran", name, time.time())
-    return False
 
 
 def _leftover_text(info):
@@ -508,10 +498,8 @@ def main():
             return child.wait()
     finally:
         if not (a.read_only or a.production):                   # a read-only or production lease never touches "holds"
-            again = _repeated(a.session, argv)
-            if not again:
-                forget_workspace(acc)
-            record_holds(acc, a.session, site_takes(fresh=not again))
+            forget_workspace(acc)
+            record_holds(acc, a.session, site_takes(fresh=True))
         release(acc, pid); _log("release", acc, a.session, pid)
 
 if __name__ == "__main__":

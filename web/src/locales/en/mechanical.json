@@ -32,7 +32,8 @@
     "peakStress": "Peak local",
     "safetyFactor": "Safety factor",
     "deflection": "Max deflection",
-    "conventionTip": "Project convention: every stress AVERAGED, SF = strength / averaged stress. Peak is singularity gauge only."
+    "conventionTip": "Project convention: every stress AVERAGED, SF = strength / averaged stress. Peak is singularity gauge only.",
+    "noTorque": "Holder strength: this duty has no stored torque, type one"
   },
   "pull": {
     "label": "Magnetic pull",

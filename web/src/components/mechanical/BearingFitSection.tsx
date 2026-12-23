@@ -6,7 +6,7 @@
  *  - Hub hoop stress, Lamé contact pressure, and safety factor against yield
  *  - Bearing outer-ring compression and raceway internal clearance loss
  *  - ISO 281 L10 life comparison: 1 vs 2 bearings carrying axial thrust
- *  - Front and back holder strength under 49 N thrust + 1 N*m torque + press fit
+ *  - Front and back holder strength under 49 N thrust + the motor's own torque + press fit
  *
  * Repo English & zh-CN localized. Compact one-line summary + expandable details.
  */
@@ -21,9 +21,10 @@ import { useTranslation } from 'react-i18next';
 import HelpTip from '../common/HelpTip';
 import { useMechanicalStore } from '../../stores/mechanicalStore';
 import { loadMachineBearings } from '../../lib/machineBearings';
+import { holderTorqueParam } from '../../lib/holderTorque';
 import {
   fetchBearingFit, fetchHolderStrength, fmt,
-  type BearingFitResponse, type HolderStrengthResponse,
+  type BearingFitResponse, type HolderStrengthRefusal, type HolderStrengthResponse,
 } from './api';
 
 const lbl = { fontSize: 11, color: 'var(--text-3)', whiteSpace: 'nowrap' } as const;
@@ -43,22 +44,24 @@ export const BearingFitSection: React.FC<BearingFitSectionProps> = ({
   const st = useMechanicalStore();
   const { brg } = st;
 
-  const [machineCtx, setMachineCtx] = useState<{ die?: string | null; config?: string | null }>({
+  // `seq` counts the loads: another duty of the same motor keeps die and config, but not its torque
+  const [machineCtx, setMachineCtx] = useState<{ die?: string | null; config?: string | null; seq: number }>({
     die: die ?? null,
     config: config ?? null,
+    seq: 0,
   });
 
   useEffect(() => {
     if (die != null || config != null) {
-      setMachineCtx({ die, config });
+      setMachineCtx((m) => ({ die, config, seq: m.seq + 1 }));
       return;
     }
     void loadMachineBearings().then((r) => {
-      setMachineCtx({ die: r.die, config: r.config });
+      setMachineCtx((m) => ({ die: r.die, config: r.config, seq: m.seq + 1 }));
     });
     const onContextChanged = () => {
       void loadMachineBearings().then((r) => {
-        setMachineCtx({ die: r.die, config: r.config });
+        setMachineCtx((m) => ({ die: r.die, config: r.config, seq: m.seq + 1 }));
       });
     };
     window.addEventListener('family-context-changed', onContextChanged);
@@ -76,12 +79,14 @@ export const BearingFitSection: React.FC<BearingFitSectionProps> = ({
   const [offsetMm, setOffsetMm] = useState<string>('0.04');
   const [offsetMode, setOffsetMode] = useState<'diametral' | 'radial'>('diametral');
   const [thrustN, setThrustN] = useState<string>('49.05');
-  const [torqueNm, setTorqueNm] = useState<string>('1.0');
+  // empty = the torque of the loaded duty, taken by the server; a typed value overrides it
+  const [torqueNm, setTorqueNm] = useState<string>('');
   const [showDetails, setShowDetails] = useState<boolean>(false);
 
   // Results
   const [fitData, setFitData] = useState<BearingFitResponse | null>(null);
   const [holderData, setHolderData] = useState<HolderStrengthResponse | null>(null);
+  const [noTorque, setNoTorque] = useState<HolderStrengthRefusal | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
   const [err, setErr] = useState<string | null>(null);
 
@@ -113,7 +118,6 @@ export const BearingFitSection: React.FC<BearingFitSectionProps> = ({
 
     const offVal = Number(offsetMm) || 0.04;
     const thVal = Number(thrustN) || 49.05;
-    const tqVal = Number(torqueNm) || 1.0;
     const speed = rpm > 0 ? rpm : 5000;
 
     try {
@@ -134,7 +138,7 @@ export const BearingFitSection: React.FC<BearingFitSectionProps> = ({
           die: machineCtx.die,
           config: machineCtx.config,
           thrust_n: thVal,
-          torque_nm: tqVal,
+          torque_nm: holderTorqueParam(torqueNm),
           offset_bearing: offVal,
           offset_mode: offsetMode,
           t_working: workingTempC,
@@ -145,7 +149,9 @@ export const BearingFitSection: React.FC<BearingFitSectionProps> = ({
 
       if (!ac.signal.aborted) {
         setFitData(fitRes);
-        setHolderData(holderRes);
+        const refused = holderRes && 'no_torque' in holderRes ? holderRes : null;
+        setNoTorque(refused);
+        setHolderData(refused ? null : (holderRes as HolderStrengthResponse | null));
       }
     } catch (e: any) {
       if (!ac.signal.aborted) {
@@ -154,7 +160,7 @@ export const BearingFitSection: React.FC<BearingFitSectionProps> = ({
     } finally {
       if (!ac.signal.aborted) setLoading(false);
     }
-  }, [machineCtx.die, machineCtx.config, bearingName, offsetMm, offsetMode, thrustN, torqueNm, rpm, workingTempC]);
+  }, [machineCtx.die, machineCtx.config, machineCtx.seq, bearingName, offsetMm, offsetMode, thrustN, torqueNm, rpm, workingTempC]);
 
   useEffect(() => {
     const t = window.setTimeout(() => {
@@ -180,7 +186,7 @@ export const BearingFitSection: React.FC<BearingFitSectionProps> = ({
     <Box sx={{ borderTop: '1px solid var(--app-bg)', pt: 1, mt: 1 }}>
       {/* Header controls line */}
       <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap', mb: 0.75 }}>
-        <Tooltip title="Bearing hot/shrink fit in the aluminium holder (offset_bearing) and holder structural strength under propeller thrust (49 N) and torque (1 N·m). Closed-form Lamé thick-walled cylinder mechanics + ISO 281 L10 rating life.">
+        <Tooltip title="Bearing hot/shrink fit in the aluminium holder (offset_bearing) and holder structural strength under propeller thrust (49 N) and the motor's own torque. Closed-form Lamé thick-walled cylinder mechanics + ISO 281 L10 rating life.">
           <Typography sx={{ ...lbl, fontWeight: 700, cursor: 'help', borderBottom: '1px dotted var(--text-4)' }}>
             {t('bearingFit.title', 'Bearing fit & holder strength')}
           </Typography>
@@ -226,15 +232,16 @@ export const BearingFitSection: React.FC<BearingFitSectionProps> = ({
         </Tooltip>
 
         {/* Torque input */}
-        <Tooltip title="Stator reaction torque [N·m] resisted by the back holder mounting pocket.">
+        <Tooltip title={`Stator reaction torque [N·m] resisted by the back holder mounting pocket. Empty = the torque of the loaded duty${holderData?.torque_source && holderData.torque_source !== 'given' ? ` (${fmt(holderData.torque_nm, 2)} N·m, ${holderData.torque_source})` : ''}.`}>
           <TextField
             label={t('bearingFit.reactionTorque', 'Torque N·m')}
             size="small"
             value={torqueNm}
+            placeholder={holderData ? fmt(holderData.torque_nm, 2) : ''}
             onChange={(e) => setTorqueNm(e.target.value)}
             sx={{ width: 88 }}
 
-            InputLabelProps={{ style: { fontSize: 11 } }}
+            InputLabelProps={{ shrink: true, style: { fontSize: 11 } }}
           />
         </Tooltip>
 
@@ -287,6 +294,13 @@ export const BearingFitSection: React.FC<BearingFitSectionProps> = ({
             </Typography>
           </Tooltip>
         </Box>
+      )}
+
+      {/* No torque known for this duty: say it instead of dropping the line or inventing a torque */}
+      {noTorque && (
+        <Typography sx={{ ...lbl, mb: 0.5 }} title={noTorque.no_torque}>
+          {t('bearingFit.noTorque', 'Holder strength: this duty has no stored torque, type one')}
+        </Typography>
       )}
 
       {/* Summary Headline Line 2: Holder Strength */}

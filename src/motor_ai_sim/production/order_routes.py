@@ -606,8 +606,9 @@ link_router = APIRouter(prefix="/api/order-links", tags=["production"])
 @link_router.get("/{token}")
 async def order_link_download(request: Request, token: str):
     """The package of a sent order for the supplier: no login, an unguessable token, 14 days, every download logged.  Anything else is a plain 404."""
+    from motor_ai_sim.client_ip import from_request
     found = OS.find_link(token)
-    opened = OS.open_link(found[0], found[1], token, request.client.host if request.client else "") if found else None
+    opened = OS.open_link(found[0], found[1], token, from_request(request)) if found else None
     if opened is None:
         raise HTTPException(status_code=404, detail="This link is not valid (any more).")
     R._audit("supplier-link", found[0], found[1], "download", "order_link", str(opened["meta"].get("order_id")), {"sha256": opened["meta"].get("sha256")})

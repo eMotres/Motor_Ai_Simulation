@@ -34,6 +34,18 @@ def test_a_live_link_downloads_without_credentials_and_an_unknown_one_is_404(doo
     assert c.get("/api/order-links/" + "x" * 43).status_code == 404            # not 401: the door lets the read through, the route says it is not a link
 
 
+def test_the_download_is_logged_with_the_address_of_the_client_behind_the_proxy(door, monkeypatch):
+    import json
+    from motor_ai_sim import client_ip
+    c, token = door
+    seen = []
+    monkeypatch.setattr(client_ip, "resolve", lambda peer, headers: seen.append(dict(headers)) or "203.0.113.7")
+    assert c.get(f"/api/order-links/{token}", headers={"X-Real-IP": "203.0.113.7"}).status_code == 200
+    meta = next(store.path_for(DIE, CONFIG).glob("order_links/*.json"))
+    assert json.loads(meta.read_text())["downloads"][-1]["ip"] == "203.0.113.7"
+    assert {"x-real-ip": "203.0.113.7"} in seen
+
+
 def test_only_a_read_of_exactly_that_path_passes_the_closed_door(door):
     c, token = door
     for method in ("POST", "PUT", "PATCH", "DELETE"):

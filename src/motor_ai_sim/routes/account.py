@@ -23,7 +23,8 @@ def me(request: Request, authorization: Optional[str] = Header(default=None), re
     The ip / user-agent go in so a rejection can be traced to a browser in
     logs/auth_events.jsonl — "which profile lost the session at 07:40" is not
     answerable without them."""
-    ip = request.client.host if request and request.client else ""
+    from motor_ai_sim.client_ip import from_request
+    ip = from_request(request)
     ua = request.headers.get("user-agent", "") if request else ""
     info = account_info(authorization, ip=ip, user_agent=ua)
     if response is not None:

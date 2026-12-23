@@ -804,7 +804,8 @@ def get_device_image(part: str):
     if root not in path.parents or not path.is_file():
         raise HTTPException(status_code=404,
                             detail=f"{name} is not a file in {root}")
-    return FileResponse(str(path))
+    return FileResponse(str(path), headers={"X-Content-Type-Options": "nosniff",
+                                            "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; sandbox"})
 
 
 @router.post("/devices")

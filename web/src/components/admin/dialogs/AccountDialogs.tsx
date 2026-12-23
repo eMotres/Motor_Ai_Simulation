@@ -38,7 +38,7 @@ export const CreateUserDialog: React.FC<{
       <DialogTitle sx={{ fontSize: '1rem' }}>New account</DialogTitle>
       <DialogContent sx={{ display: 'flex', flexDirection: 'column', gap: 1.5, pt: '8px !important' }}>
         <TextField size="small" label="Email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoFocus />
-        <TextField size="small" label="Password (min 8 chars)" type="password" value={password} onChange={(e) => setPassword(e.target.value)} />
+        <TextField size="small" label="Password (min 10 chars)" type="password" value={password} onChange={(e) => setPassword(e.target.value)} />
         <TextField size="small" label="Name (optional)" value={name} onChange={(e) => setName(e.target.value)} />
         <Select size="small" value={role} onChange={(e) => setRole(e.target.value)}>
           {ROLES.map((r) => <MenuItem key={r} value={r} sx={{ fontSize: 13 }}>{roleLabel(r)}</MenuItem>)}
@@ -47,7 +47,7 @@ export const CreateUserDialog: React.FC<{
       </DialogContent>
       <DialogActions>
         <Button onClick={onClose} sx={{ textTransform: 'none' }}>Cancel</Button>
-        <Button variant="contained" disabled={busy || !email.trim() || password.length < 8}
+        <Button variant="contained" disabled={busy || !email.trim() || password.length < 10}
           onClick={() => void submit()} sx={{ textTransform: 'none' }}>Create</Button>
       </DialogActions>
     </Dialog>
@@ -80,13 +80,13 @@ export const ResetPasswordDialog: React.FC<{
     <Dialog open={!!email} onClose={onClose} maxWidth="xs" fullWidth>
       <DialogTitle sx={{ fontSize: '1rem' }}>Reset password — {email}</DialogTitle>
       <DialogContent sx={{ display: 'flex', flexDirection: 'column', gap: 1.5, pt: '8px !important' }}>
-        <TextField size="small" label="New password (min 8 chars)" type="password"
+        <TextField size="small" label="New password (min 10 chars)" type="password"
           value={password} onChange={(e) => setPassword(e.target.value)} autoFocus />
         {err && <Typography variant="caption" color="error">{err}</Typography>}
       </DialogContent>
       <DialogActions>
         <Button onClick={onClose} sx={{ textTransform: 'none' }}>Cancel</Button>
-        <Button variant="contained" disabled={busy || password.length < 8}
+        <Button variant="contained" disabled={busy || password.length < 10}
           onClick={() => void submit()} sx={{ textTransform: 'none' }}>Reset</Button>
       </DialogActions>
     </Dialog>

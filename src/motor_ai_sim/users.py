@@ -402,8 +402,8 @@ def create_user(email: str, password: Optional[str], role: str = "user",
     agent = password is None
     if agent and role not in ("user", "engineer"):
         raise ValueError("agent role must be user or engineer")
-    if not agent and len(password or "") < 8:
-        raise ValueError("password must be at least 8 characters")
+    if not agent:
+        check_password_policy(password or "", email)
     if role not in ROLES:
         raise ValueError(f"role must be one of {ROLES}")
     with _LOCK:
@@ -448,8 +448,7 @@ def contains_agent_recipient(message) -> bool:
 
 def set_password(email: str, password: str) -> None:
     email = _norm(email)
-    if len(password or "") < 8:
-        raise ValueError("password must be at least 8 characters")
+    check_password_policy(password, email)
     with _LOCK:
         users = _load()
         if email not in users:

@@ -68,7 +68,7 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 def _who(request: Optional[Request]) -> tuple[str, str]:
     """(ip, user agent) — both go into the session record and the event log."""
-    ip = request.client.host if request and request.client else "?"
+    ip = _ip(request)
     ua = request.headers.get("user-agent", "") if request else ""
     return ip, ua
 
@@ -1100,7 +1100,7 @@ def google_login(req: GoogleReq, request: Request):
         _record_terms(email, "google", request, req)
     if topics:
         _record_signup_topics(email, topics, "google", _ip(request), req.lang)
-    ip = (request.client.host if request and request.client else "?")
+    ip = _ip(request)
     log.info("auth: Google login ok for %s (role %s) from %s", email, role, ip)
     return {"token": token,
             "user": {**U.public_user(email), "role": role,

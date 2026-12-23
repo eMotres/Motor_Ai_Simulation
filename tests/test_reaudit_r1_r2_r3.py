@@ -320,6 +320,34 @@ def test_a_card_change_invalidates_it_and_says_so(planted):
     assert "thermal_path" not in _saved(planted)["bearings"]
 
 
+def test_another_card_on_the_same_seats_keeps_the_cad_basis(planted):
+    """Only the seals differ (70 x 90 x 10 both): the measured seats still hold."""
+    cfg = _saved(planted)
+    cfg["bearings"].update(A={"card": "61814-2RS1"}, B={"card": "61814-2RS1"})
+    planted["cfg_path"].write_text(yaml.safe_dump(cfg), encoding="utf-8")
+    r = client.patch(BEARINGS.format(die=DIE, cfg=PUB), headers=planted["admin"],
+                     json={"A": {"card": "61814-2RZ"}, "B": {"card": "61814-2RZ"}})
+    assert r.status_code == 200, r.text
+    tp = r.json()["thermal_path_status"]
+    assert tp["status"] == "kept" and "61814-2RS1 -> 61814-2RZ" in tp["reason"]
+    saved = _saved(planted)["bearings"]
+    assert saved["thermal_path"] == SECRET and saved["A"]["card"] == "61814-2RZ"
+    # one end on another seat is a different shaft line
+    r = client.patch(BEARINGS.format(die=DIE, cfg=PUB), headers=planted["admin"],
+                     json={"A": {"card": "61814-2RZ"}, "B": {"card": "618/8-2Z"}})
+    assert r.json()["thermal_path_status"]["status"] == "invalidated"
+    assert "thermal_path" not in _saved(planted)["bearings"]
+
+
+def test_a_card_without_dimensions_is_never_the_same_seat(monkeypatch):
+    from motor_ai_sim import bearings as B
+    from motor_ai_sim.routes import family
+    cards = {"a": B.BearingCard("a"), "b": B.BearingCard("b")}
+    monkeypatch.setattr(B, "get_bearing", cards.__getitem__)
+    assert not family._same_bearing_seats({"A": "a", "B": "a"}, {"A": "b", "B": "a"})
+    assert family._same_bearing_seats({"A": "a", "B": "a"}, {"A": "a", "B": "a"})
+
+
 def test_clearing_the_pair_says_the_basis_went_with_it(planted):
     r = client.patch(BEARINGS.format(die=DIE, cfg=PUB), headers=planted["admin"], json={})
     assert r.status_code == 200

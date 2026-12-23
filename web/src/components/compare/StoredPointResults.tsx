@@ -13,6 +13,7 @@ import React from 'react';
 import { Box, Tooltip, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import { MetricTile, PANEL, LABEL, TileRow } from '../common/ResultTiles';
+import { BR_LOSS_LIMIT_PCT } from '../../lib/emResultTiles';
 import {
   limitKind, mechTiles, partSafetyFactors, plausibleC, pointBlocks, pointMechanical, pointThermal, provenanceLine, retentionVerdict, thermalSource, thermalTiles,
   worstCaseLabel,
@@ -37,7 +38,7 @@ const StoredPointResults: React.FC<{ duty: MotorViewDuty }> = ({ duty }) => {
   const mechProv = provenanceLine(rs?.provenance);
   const s2 = thermalRecord?.s2;
   // the Br loss limit is named as a loss, every other part by its own name
-  const partName = (p?: string) => (p === 'magnet_br' ? t('points.thermal.brLossPart') : p);
+  const partName = (p?: string) => (p === 'magnet_br' ? t('points.thermal.brLossPart', { limit: BR_LOSS_LIMIT_PCT }) : p);
   const s1Part = partName(thermalRecord?.s1?.limiting_part);
   const lk = limitKind(limit);
   const limitLine = limit && limit.winding_c !== undefined && plausibleC(limit.winding_c)

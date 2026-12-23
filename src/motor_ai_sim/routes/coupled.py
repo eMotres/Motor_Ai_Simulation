@@ -1708,9 +1708,12 @@ def _br_limit_step(body: Dict[str, Any], trials: List[Tuple[float, float]], *,
     ``trials`` — ``[(magnet °C, Br loss %), …]`` solved so far, the point over
     the limit among them; the probes made here are appended.  They run as
     BACKGROUND passes, so the run's own last result, snapshot and stored state
-    stay the answer's.
+    stay the answer's.  Never on a magnet that is weakest COLD: colder magnets
+    lose more, so there is no temperature to stop at (`_br_cold_start_step`).
     """
     from motor_ai_sim.routes.simulation import _BACKGROUND_RUN
+    if _dml.weakest_cold(em_summary):
+        return None
     cold = (((time_to_limit or {}).get("starts") or {}).get("cold") or {}).get(
         "start_state_c") or {}
     floor = _ccr._num(cold.get("magnet"))
@@ -1753,6 +1756,46 @@ def _br_limit_step(body: Dict[str, Any], trials: List[Tuple[float, float]], *,
                     bearing_temp_c=(em_summary or {}).get("bearing_temp_c"),
                     runaway=runaway, br_limit=rec)
     return (ttl, rec) if ttl else None
+
+
+def _br_cold_start_c(body: Dict[str, Any]) -> Optional[float]:
+    """The coldest start the request names (``br_cold_start_c``, °C) or
+    ``None``: no default, the temperature is the specification's."""
+    v = body.get("br_cold_start_c")
+    if v in (None, ""):
+        return None
+    t = _ccr._num(v)
+    if t is None or not -100.0 <= t <= 100.0:
+        raise _refuse("the coldest start temperature must be a number between "
+                      "-100 and 100 °C", ["br_cold_start_c"],
+                      code="br_cold_start_invalid")
+    return float(t)
+
+
+def _br_cold_start_step(body: Dict[str, Any], em: Dict[str, Any],
+                        temp_c: float) -> Dict[str, Any]:
+    """The Br loss of the reported current at a cold start — never raising.
+
+    One BACKGROUND pass from an undamaged magnet, coils and magnets at
+    ``temp_c``, at the current the answer carries.  On the SINE current whatever
+    the bridge: a voltage-fed pass at another magnet temperature would draw
+    another current, and the question is about this one."""
+    from motor_ai_sim.routes.simulation import _BACKGROUND_RUN
+    i = _ccr._num(em.get("I_phase_rms_solved_A")) or _f(body, "I_phase_rms", 0.0)
+    loss = None
+    tok = _BACKGROUND_RUN.set(True)
+    try:
+        cold = _em_run({**body, "I_phase_rms": i, "demag_start": "undamaged"},
+                       coil_temp_c=temp_c, magnet_temp_c=temp_c)
+        loss = _dml.loss_pct(cold.get("summary"))
+    except HTTPException as exc:
+        log.warning("coupled: the cold-start Br pass was refused: %s",
+                    _detail_text(exc))
+    except Exception:  # noqa: BLE001 — never fails a solved run
+        log.warning("coupled: the cold-start Br pass failed", exc_info=True)
+    finally:
+        _BACKGROUND_RUN.reset(tok)
+    return _dml.cold_verdict(loss, temp_c=temp_c, current_a=i)
 
 
 # ---------------------------------------------------------------------------
@@ -6173,6 +6216,10 @@ def _run(body: Dict[str, Any],
     # magnet temperature found from them (`_br_limit_step`)
     br_trials: List[Tuple[float, float]] = []
     br_limit: Optional[Dict[str, Any]] = None
+    # …and, on a magnet that is weakest cold, the same current at the coldest
+    # start the request names
+    br_cold_c = _br_cold_start_c(body)
+    br_cold: Optional[Dict[str, Any]] = None
     limited_stop = False
     # …AND THE CATALOGUE CONSTANTS (owner 2026-09-18).  One extra pass at 20/20
     # after the loop has finished, so the report can print the KV / Kt / Km /
@@ -8171,6 +8218,22 @@ def _run(body: Dict[str, Any],
                              "%s %s→%s" % (r["key"], r["sine"], r["inverter"])
                              for r in sine_cmp["rows"]
                              if r["key"] in ("T_em_avg_Nm", "P_loss_total_W")))
+        # ── A FERRITE'S WORST STATE IS THE COLDEST START ────────────────────
+        if (br_cold_c is not None and history and not _rr.suppressed()
+                and _dml.weakest_cold(em.get("summary"))):
+            _check_cancelled(run_id)
+            _progress.update(phase="Br loss — the same current from a cold "
+                                   "start at %g °C" % br_cold_c)
+            br_cold = _br_cold_start_step(body, em, br_cold_c)
+            if (br_cold.get("over") and (continuous_rating or {}).get(
+                    "record_is_s1")):
+                continuous_rating["verified"] = False
+                continuous_rating["verification_status"] = "failed"
+                continuous_rating["note"] = (
+                    "at %.1f A a start with the magnets at %g °C loses %.2f %% "
+                    "of their Br, the limit is %s"
+                    % (br_cold["I_phase_rms_A"], br_cold_c,
+                       br_cold["loss_pct"], _dml.words()))
         # ── AND THE SAME MACHINE AT 20 °C (owner 2026-09-18) ────────────────
         # *"do a cold 20 °C pass for every report, to find all the
         # coefficients KV, Kt, Km, Km/mass that appear in every motor
@@ -8334,7 +8397,7 @@ def _run(body: Dict[str, Any],
             refusal = ("the regime this duty asks for does not fit: %s"
                        % (regime.get("note") or ""))
             log.warning("coupled: %s", refusal)
-    _br_verdict = _dml.verdict(em.get("summary"))
+    _br_verdict = _dml.verdict(em.get("summary"), br_cold)
     block: Dict[str, Any] = {
         # THE OPERATING POINT this loop was asked about (owner 2026-10-26): the points view shows a stored record only under
         # the point whose speed and current it was solved at, and a record with no stamp cannot be tied to any point.
@@ -8432,7 +8495,8 @@ def _run(body: Dict[str, Any],
         "cooling_source": cooling_source,
         **({"limited": limited} if limited else {}),
         # THE Br LOSS OF THE PASS REPORTED ABOVE against its limit, and what
-        # the magnets started from (owner 2026-12-23).  Absent when the run
+        # the magnets started from, the magnet temperature it was judged at,
+        # and a ferrite's cold start (owner 2026-12-23).  Absent when the run
         # judged no demagnetisation, and on every record from before it.
         **({"br_loss": {**_br_verdict,
                         **({"search": br_limit} if br_limit else {})}}

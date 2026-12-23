@@ -774,6 +774,7 @@
     "tMagnetCard": "Magnet T · card",
     "brLoss": "Br loss",
     "brLossTip": "Share of the magnets' remanence (Br) lost for good at this point, by volume. Limit {limit} %.",
+    "brLossColdOpen": "This magnet is weakest cold: the loss at the coldest start was not judged.",
     "tMagnetUsedTip": "The magnet temperature this run was solved at: Br {br} T, knee {knee} kA/m. Card {card}, quoted at {cardT} °C. Limit {limit} °C.",
     "tRippleNotAccurateTip": "Not accurate: at {layers} air-gap layer(s)/side the rotor- and stator-side rings disagree by {err} % of the ripple scale. Torque, losses and heat are fine; the ripple needs at least 3 layers/side — use Refine ripple.",
     "tRippleRefinedTip": "Refined: the same point at {layers} air-gap layers/side. The base run ({baseLayers}/side) read {base} %.",

@@ -39,9 +39,11 @@ export interface Model3DPanelProps {
   /** the project's "3D model" tab (owner 2026-11-22): only these motors (the project's linked configurations), the first one that
    * has a model opens; nothing is remembered for Configure.  Absent = the Configure tab (every model this account may open). */
   only?: ReadonlyArray<{ die: string; config: string }> | null;
+  /** the project page in the chat's frame: nothing to sign or verify there */
+  viewOnly?: boolean;
 }
 
-const Model3DPanel: React.FC<Model3DPanelProps> = ({ only = null }) => {
+const Model3DPanel: React.FC<Model3DPanelProps> = ({ only = null, viewOnly = false }) => {
   // `ready` = the lazy namespace has arrived: until then t() would print the raw key ("downloadLocked", "nda.sign").
   const { t, ready, i18n } = useTranslation('model3d');
   const { selection: openMotor } = useLastMotorState();
@@ -168,7 +170,8 @@ const Model3DPanel: React.FC<Model3DPanelProps> = ({ only = null }) => {
   );
 
   const entries = model3dToolbar({ canDownload, models: models?.length ?? 0, preparing, stepAvailable: !!model?.step_available, hasPdf, simplified: !!model?.simplified_available,
-    ndaSigned: lockedKind(access) === 'verification' });
+    ndaSigned: lockedKind(access) === 'verification' })
+    .filter((e) => !viewOnly || !(['sign', 'verify', 'yourNda'] as Model3DItem[]).includes(e.id));
   const has = (id: Model3DItem) => entries.some((e) => e.id === id);
   const enabled = (id: Model3DItem) => entries.find((e) => e.id === id)?.enabled !== false;
   const inline = { display: 'flex', alignItems: 'center', gap: 0.75 } as const;

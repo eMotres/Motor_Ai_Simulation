@@ -90,6 +90,24 @@ def test_the_same_run_filed_again_still_matches_an_old_entry_without_the_key(sto
     assert not (doc.get("history") or {})                                   # no duplicate row because of the new key
 
 
+def test_the_em_pointer_is_named_from_the_stored_motor_not_the_live_one(store, monkeypatch):
+    state, path = store
+    die_doc = {"geometry": dict(live()["geometry"])}
+    cfg_doc = {"geometry_overrides": {}, "winding": live()["winding"], "materials": live()["materials"]}
+    monkeypatch.setattr(MD, "_stored", lambda d, c: (die_doc, cfg_doc, None))
+    state["cfg"] = live(rows=9, conn="2S-2P")                               # another motor is open at the save
+    assert DR.note_em_pointer("CILN28", "G2", "rated", "t1", "sig")
+    assert _rows(path)["CILN28"]["G2"]["rated"]["em"]["designation"] == "CILN28 200_65 17F4SY"
+    # a stored motor that cannot be read, or whose name is incomplete, gives no name - never the live one's
+    monkeypatch.setattr(MD, "_stored", lambda d, c: (_ for _ in ()).throw(FileNotFoundError(d)))
+    assert DR.note_em_pointer("CILN28", "G2", "peak", "t2", "sig")
+    assert _rows(path)["CILN28"]["G2"]["peak"]["em"]["designation"] is None
+    cfg_doc = {**cfg_doc, "materials": {**cfg_doc["materials"], "stator_core": "UNKNOWN_STEEL"}}
+    monkeypatch.setattr(MD, "_stored", lambda d, c: (die_doc, cfg_doc, None))
+    assert DR.note_em_pointer("CILN28", "G2", "hot", "t3", "sig")
+    assert _rows(path)["CILN28"]["G2"]["hot"]["em"]["designation"] is None
+
+
 def test_alt_carrier_rows_are_stamped(store):
     _state, path = store
     DR.record("CILN28", "G2", "rated", "em", {"computed_at": "t", "inverter": {"f_carrier_hz": 20000.0}})

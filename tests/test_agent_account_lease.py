@@ -282,6 +282,7 @@ def test_a_read_only_run_gets_the_flag_and_records_no_holds(A, tmp_path):
 # ── production leases (2026-12-22): order / BOM / price writes are not blocked by parked takes, and nothing else passes ─────────────────────────────────────
 
 P = "/api/production/CIANO28%2080/L8-F450/"
+M3 = "/api/projects/prj_1/model3d"
 
 
 def test_production_leases_an_account_with_parked_takes_but_never_a_busy_one(A):
@@ -328,6 +329,36 @@ def test_every_write_the_gate_allows_is_a_production_route_that_reads_no_machine
     assert not re.search(r"_require_die_write|take_of_request|motor_ai_sim import takes|get_motor_config|load_config\(|config_file\(\)|_active_ctx|/family/activate", text)
 
 
+@pytest.mark.parametrize("method,path", [
+    ("POST", P + "documents"), ("POST", P + "documents/d1/archive"), ("GET", P + "documents"), ("GET", P + "files/f1"),
+    ("GET", M3), ("GET", M3 + "?archived=1"), ("GET", M3 + "/m1/model.glb"), ("POST", M3), ("PATCH", M3 + "/m1")])
+def test_production_gate_lets_a_document_and_the_project_model_through(A, method, path):
+    assert A.production_refusal(method, path) is None
+    assert "take" in A.production_refusal(method, path, {"X-Take-Id": "tk_1"})
+
+
+@pytest.mark.parametrize("method,path", [
+    ("DELETE", P + "documents"), ("DELETE", P + "documents/d1"), ("DELETE", P + "documents/d1/archive"), ("PATCH", P + "documents/d1"), ("PUT", P + "documents"),
+    ("POST", P + "documents/archive-replaced"), ("POST", P + "documents/d1"), ("POST", P + "documents/d1/send"), ("POST", P + "documents/d1/archive/x"),
+    ("POST", P + "documents/d1%2Farchive"), ("POST", P + "documents/../spec_config"), ("PUT", P + "files/f1/share"), ("POST", P + "revisions"),
+    ("POST", P + "revisions/r1/publish"), ("DELETE", M3), ("DELETE", M3 + "/m1"), ("PUT", M3), ("PATCH", M3), ("POST", M3 + "/m1"), ("PATCH", M3 + "/m1/x"),
+    ("GET", M3 + "/m1/download"), ("POST", M3 + "/../members"), ("GET", "/api/projects"), ("GET", "/api/projects/prj_1"), ("PATCH", "/api/projects/prj_1"),
+    ("GET", "/api/projects/prj_1/spec"), ("PUT", "/api/projects/prj_1/spec"), ("POST", "/api/projects/prj_1/members"), ("POST", "/api/projects/prj_1/messages"),
+    ("POST", "/api/projects/prj_1/documents"), ("GET", "/api/projects/prj_1/prices"), ("POST", "/api/admin/projects/prj_1/model3d")])
+def test_production_gate_refuses_delete_and_the_neighbours_of_the_upload_routes(A, method, path):
+    assert A.production_refusal(method, path)
+
+
+def test_every_upload_route_the_gate_allows_is_served_and_the_project_model_reads_no_machine_and_no_take(A):
+    import re
+    model = (ROOT / "src/motor_ai_sim/development/project_model3d.py").read_text(encoding="utf-8")
+    served = set()
+    for prefix, text in (("/api/production", (ROOT / "src/motor_ai_sim/production/routes.py").read_text(encoding="utf-8")), ("/api/projects", model)):
+        served |= {(m.upper(), prefix + re.sub(r"\{[^}]+\}", "*", p)) for m, p in re.findall(r'@router\.(\w+)\("([^"]+)"', text)}
+    assert A.PRODUCTION_ROUTES <= served
+    assert not re.search(r"_require_die_write|take_of_request|motor_ai_sim import takes|get_motor_config|load_config\(|config_file\(\)|_active_ctx|/family/activate", model)
+
+
 @pytest.fixture()
 def site():
     """A stand-in for the site: records what arrives, answers 200 (404 for ``missing``, a redirect for ``moved``)."""
@@ -369,6 +400,13 @@ def test_the_gate_forwards_with_the_site_key_and_stops_the_rest_before_the_site(
         method, path, body, head = seen.pop()
         assert (method, path, body) == ("PUT", P + "bom?list=tooling", b'{"rows": []}')
         assert head["Authorization"] == "Bearer emk_secret" and head["Content-Type"] == "application/json" and "X-Other" not in head
+        step = b"--b\r\n\r\nISO-10303-21;\x00\xff\r\n--b--\r\n" * 4000                       # an upload arrives byte for byte with its boundary
+        assert call(at, "POST", M3, token, step, **{"Content-Type": "multipart/form-data; boundary=b"})[0] == 200
+        method, path, body, head = seen.pop()
+        assert (method, path, body, head["Content-Type"]) == ("POST", M3, step, "multipart/form-data; boundary=b")
+        for m, path in (("DELETE", P + "documents/d1"), ("PUT", P + "files/f1/share"), ("DELETE", M3 + "/m1"), ("POST", "/api/projects/prj_1/members")):
+            assert call(at, m, path, token, b"{}")[0] == 403
+        assert call(at, "POST", M3, token, step, **{"X-Take-Id": "tk_1"})[0] == 403
         code, body = call(at, "POST", "/api/take", token, b"{}")
         assert code == 403 and json.loads(body)["detail"]["code"] == "production_lease"
         assert call(at, "PUT", P + "bom", token, b"{}", **{"X-Take-Id": "tk_1"})[0] == 403

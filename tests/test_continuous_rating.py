@@ -774,6 +774,53 @@ def test_network_at_speed_moves_only_the_forced_film_and_the_gap():
     assert net.G["r_s"] == 2.0                      # the original is untouched
 
 
+def test_every_path_of_the_propeller_s_air_moves_with_it():
+    """An open machine loses most of its heat off the end turns, the slot
+    channels, the gap stream and the holders — all in the propeller's air.  Only
+    the housing film used to follow the speed; conduction inside never does."""
+    wash = {"w_open": 7.0, "r_gap_flow": 0.4, "s_gap_flow": 0.6,
+            "s_holders": 2.0, "r_channels": 0.3, "m_channels": 0.1}
+    inside = {"w_s": 30.0, "r_s": 1.0, "m_r": 40.0, "r_bearings": 0.2}
+    net = dc.Network(G={**wash, **inside}, G_fit={"housing": 3.0},
+                     film_kind={"housing": "forced"}, housing_G_fixed=3.0)
+    m = {"rpm": 4000.0,
+         "cooling": {"outer": {"air_speed_mps": 12.0},
+                     "gap": {"delta_mm": 0.5, "r_mean_mm": 56.55,
+                             "T_gap_c": 100.0}}}
+    prop = {"cooling_mode": "air", "air_speed_source": "propeller",
+            "propeller_id": "x", "ambient_temp": 40.0}
+    f = ccr.speed_factors(m, prop, 0.5, d_housing_m=0.15)
+    assert f["wash"] == f["housing"] < 0.8
+    got = ccr.network_at_speed(net, housing_factor=f["housing"],
+                               gap_factor=f["gap"], wash_factor=f["wash"])
+    for k, g in wash.items():
+        assert got.G[k] == pytest.approx(g * f["housing"]), k
+    for k in ("w_s", "m_r", "r_bearings"):
+        assert got.G[k] == inside[k], k
+    # …and a typed air speed does not know how fast the rotor turns.
+    typed = {"cooling_mode": "air", "air_speed_mps": 12.0, "ambient_temp": 40.0}
+    assert ccr.speed_factors(m, typed, 0.5, d_housing_m=0.15)["wash"] == 1.0
+
+
+def test_the_speed_search_moves_the_open_paths_of_a_propeller_motor(monkeypatch):
+    """The whole cooling is ``w_open`` ∝ the film ratio r: the copper it carries
+    at the limit is ∝ r too, so the current the search allows is √r of the
+    duty-speed one — not all of it."""
+    monkeypatch.setattr(dc, "cu_rho_ratio", lambda *a, **k: 1.0)
+    G, lim, amb = 2.0, 180.0, 20.0
+    net = dc.Network(G={"w_s": 50.0, "r_s": 50.0, "m_r": 50.0, "w_open": G},
+                     areas={}, t_ambient_c=amb, t_mount_c=amb)
+    p = G * (lim - amb)                       # exactly the limit at r = 1
+    res = ccr._search_speed(
+        _loss(p), p, net, {n: 5.0 for n in NODES},
+        [_limit("winding", "winding", lim)], "t", rpm_ref=1000.0,
+        factors_at=lambda r: {"housing": r, "gap": 1.0, "wash": r},
+        r_min=0.5, n_scan=2)
+    rpm, s, _need = res["curve"][0]
+    assert rpm == pytest.approx(500.0)
+    assert s == pytest.approx(math.sqrt(0.5), rel=0.02)
+
+
 def test_the_speed_search_never_quotes_more_than_the_duty_current(monkeypatch):
     """A cooling that holds the duty current at a lower speed: s is CAPPED at
     1 (no extrapolation), flagged, and the most-power answer stays a real

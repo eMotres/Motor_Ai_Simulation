@@ -1,0 +1,191 @@
+"""Sign-in upkeep: the address written to the session log, sign-in counters that outlive a restart, one password rule for every
+way to set a password, the peer nonce table, headers of served images, limits on refused token requests."""
+from __future__ import annotations
+
+import json
+import re
+import time
+from pathlib import Path
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from motor_ai_sim import agent_keys, auth_email as E, oauth as O, sessions as S, users as U
+from motor_ai_sim.api import app
+from motor_ai_sim.regions import peer as P
+from motor_ai_sim.routes import oauth as R
+
+ROOT = Path(__file__).resolve().parents[1]
+WHO = "client@example.com"
+PW = "correct horse battery"
+CSP = "default-src 'none'"
+
+client = TestClient(app)
+
+
+@pytest.fixture()
+def env(tmp_path, monkeypatch):
+    from motor_ai_sim import auth as A
+    monkeypatch.setattr(U, "_USERS_FILE", tmp_path / "users.json")
+    monkeypatch.setattr(S, "_SESSIONS_FILE", tmp_path / ".sessions.json")
+    monkeypatch.setattr(S, "_EVENTS_FILE", tmp_path / "auth_events.jsonl")
+    monkeypatch.setenv("AUTH_SECRET", "test-secret-not-the-real-one")
+    monkeypatch.setattr(A, "_ADMIN_EMAILS", {"owner@example.com"})
+    monkeypatch.setattr(A, "AUTH_ENFORCE", False)
+    monkeypatch.setattr(S, "_last_touch", {})
+    E.reset_limits()
+    U.create_user(WHO, PW, role="user", name="Client")
+    yield tmp_path
+    E.reset_limits()
+
+
+# ── the address in the session log ───────────────────────────────────────────
+
+def test_a_session_keeps_the_visitors_address_not_the_proxys(env):
+    for addr in ("203.0.113.7", "198.51.100.9"):
+        r = client.post("/api/auth/login", headers={"X-Real-IP": addr}, json={"email": WHO, "password": PW})
+        assert r.status_code == 200, r.text
+    kept = {r["ip"] for r in S._load().values()}
+    assert len(kept) == 2 and "" not in kept
+
+
+# ── sign-in counters ─────────────────────────────────────────────────────────
+
+def test_the_account_counter_outlives_a_restart(env):
+    for _ in range(E.LOGIN_ACCOUNT.max_hits):
+        E.LOGIN_ACCOUNT.hit(WHO)
+    assert E.LOGIN_ACCOUNT.blocked(WHO)
+    L = E.LOGIN_ACCOUNT
+    fresh = E.Limiter(L.max_hits, L.window_s, L.lock_s, store="login_account")     # a new process
+    assert fresh.blocked(WHO) and not fresh.blocked("other@example.com")
+    assert WHO not in (env / ".sign_in_limits.json").read_text(encoding="utf-8")
+    fresh.clear(WHO)
+    assert not E.LOGIN_ACCOUNT.blocked(WHO)
+
+
+def test_a_store_that_cannot_be_written_still_counts_in_memory(env, monkeypatch):
+    from motor_ai_sim import json_store
+
+    def _fail(*_a, **_k):
+        raise OSError("read-only")
+    monkeypatch.setattr(json_store, "mutate_json", _fail)
+    for _ in range(E.LOGIN_ACCOUNT.max_hits):
+        E.LOGIN_ACCOUNT.hit(WHO)
+    assert E.LOGIN_ACCOUNT.blocked(WHO)
+
+
+@pytest.mark.parametrize("store", ["", "test_overflow"])
+def test_a_full_table_gives_up_its_oldest_keys_only(env, monkeypatch, store):
+    lim = E.Limiter(max_hits=1, window_s=900.0, lock_s=900.0, store=store)
+    lim.MAX_KEYS = 20
+    t0 = time.time()
+    for i in range(21):
+        monkeypatch.setattr(E.time, "time", lambda i=i: t0 + i)
+        lim.hit(f"k{i}")
+    assert not lim.blocked("k0") and all(lim.blocked(f"k{i}") for i in range(3, 21))
+
+
+# ── one password rule ────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("bad", ["ninechars", "1234567890", "aaaaaaaaaaaa", "new.person@example.com", ""])
+def test_every_way_to_set_a_password_applies_the_same_rule(env, bad):
+    new = "new.person@example.com"
+    with pytest.raises(U.PasswordPolicyError):
+        U.create_user(new, bad)
+    U.create_user(new, PW)
+    with pytest.raises(U.PasswordPolicyError):
+        U.set_password(new, bad)
+    assert U.check_login(new, PW) is not None
+
+
+# ── the peer nonce table ─────────────────────────────────────────────────────
+
+def test_a_nonce_is_kept_until_its_request_goes_stale(monkeypatch):
+    secret = "s" * 40
+    for k, v in (("MOTRES_REGION", "eu"), ("MOTRES_PEER_URL", "http://peer.invalid:8001"),
+                 ("MOTRES_PEER_HMAC_SECRET", secret)):
+        monkeypatch.setenv(k, v)
+    P.reset_nonces()
+    path, t = "/api/peer/v1/health", time.time()
+    first = P.sign_headers("GET", path, secret=secret, region="us")
+    assert P.verify("GET", path, first, now=t) == (True, "ok")
+    P._NONCES.update({f"other-{i}": t + P.SKEW_S for i in range(20000)})
+    P._NONCES["gone"] = t - 1
+    assert P.verify("GET", path, P.sign_headers("GET", path, secret=secret, region="us"), now=t) == (True, "ok")
+    assert P.verify("GET", path, first, now=t) == (False, "replay")
+    assert "gone" not in P._NONCES
+    P.reset_nonces()
+
+
+# ── headers ──────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("conf", ["deploy/nginx.conf", "web/nginx.conf"])
+def test_every_proxied_location_empties_the_internal_header(conf):
+    text = re.sub(r"(?m)^\s*#.*$", "", (ROOT / conf).read_text(encoding="utf-8"))
+    blocks = [b for b in re.split(r"(?m)^\s*location ", text)[1:] if re.search(r"(?m)^\s*proxy_pass ", b)]
+    assert blocks and all('proxy_set_header X-Motres-Internal "";' in b for b in blocks)
+
+
+def test_served_images_open_as_images_only(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from motor_ai_sim.routes import controller as C, geometry as G
+    from motor_ai_sim.services import dimension_sheet as D
+    (tmp_path / "img").mkdir()
+    (tmp_path / "img" / "x.svg").write_text("<svg xmlns='http://www.w3.org/2000/svg'/>", encoding="utf-8")
+    monkeypatch.setattr(C._dev, "devices_dir", lambda: tmp_path)
+    monkeypatch.setattr(C._dev, "get_device", lambda part: SimpleNamespace(part=part, doc={"image": "x.svg"}))
+    monkeypatch.setattr(D, "build_dimension_sheet", lambda *a, **k: b"<svg xmlns='http://www.w3.org/2000/svg'/>")
+    monkeypatch.setattr(G, "_dimsheet_cache", {})
+    for r in (client.get("/api/controller/devices/X/image"), client.get("/api/geometry/dimension_sheet")):
+        assert r.status_code == 200, r.text
+        assert r.headers["x-content-type-options"] == "nosniff"
+        assert r.headers["content-security-policy"].startswith(CSP) and "sandbox" in r.headers["content-security-policy"]
+
+
+# ── refused token requests ───────────────────────────────────────────────────
+
+@pytest.fixture()
+def oauth(tmp_path, monkeypatch):
+    monkeypatch.setattr(agent_keys, "_config_dir", lambda: tmp_path)
+    monkeypatch.setenv("PUBLIC_BASE_URL", "https://aerostator.com")
+    E.reset_limits()
+    a = FastAPI()
+    a.include_router(R.router)
+    with TestClient(a) as c:
+        yield c
+    E.reset_limits()
+
+
+def _token(c, grant, cid="cid-1", ip="203.0.113.7"):
+    return c.post("/oauth/token", headers={"X-Real-IP": ip}, data={"grant_type": grant, "client_id": cid})
+
+
+def test_refused_token_requests_stop_but_a_valid_refresh_is_served(oauth, monkeypatch):
+    def _answer(form, _auth):
+        if form.get("refresh_token") == "good":
+            return {"access_token": "t"}
+        raise O.OAuthError("invalid_grant")
+    monkeypatch.setattr(R._o, "token", _answer)
+    for _ in range(E.OAUTH_TOKEN_CLIENT.max_hits):
+        assert _token(oauth, "authorization_code").status_code == 400
+    r = _token(oauth, "authorization_code")
+    assert r.status_code == 429 and r.headers.get("retry-after")
+    assert _token(oauth, "refresh_token").status_code == 429
+    good = {"grant_type": "refresh_token", "client_id": "cid-1", "refresh_token": "good"}
+    assert oauth.post("/oauth/token", headers={"X-Real-IP": "203.0.113.7"}, data=good).status_code == 200
+    assert _token(oauth, "authorization_code", cid="cid-2").status_code == 400          # another client at that address
+    assert _token(oauth, "authorization_code", ip="198.51.100.9").status_code == 400    # the same client elsewhere
+
+
+def test_served_and_malformed_token_requests_are_not_counted(oauth, monkeypatch):
+    monkeypatch.setattr(R._o, "token", lambda *_a: {"access_token": "t"})
+    for _ in range(E.OAUTH_TOKEN_CLIENT.max_hits + 1):
+        assert _token(oauth, "refresh_token").status_code == 200
+
+    def _bad(*_a):
+        raise O.OAuthError("unsupported_grant_type")
+    monkeypatch.setattr(R._o, "token", _bad)
+    for _ in range(E.OAUTH_TOKEN_CLIENT.max_hits + 1):
+        assert _token(oauth, "password").status_code == 400

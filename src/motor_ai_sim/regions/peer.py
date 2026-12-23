@@ -8,7 +8,7 @@ Every request carries four headers::
     X-Motres-Peer-Sig      hex HMAC-SHA256(secret, "v1\\n<METHOD>\\n<path?query>\\n<ts>\\n<nonce>\\n<region>\\n<sha256(body)>")
 
 The receiver accepts it only when multi-region mode is configured, the sender region is the configured peer region,
-|now - ts| <= 300 s, the nonce is new and the signature matches (constant-time).  Anything else is the same 404 a
+|now - ts| <= 300 s, it was signed after this process started, the nonce is new and the signature matches (constant-time).  Anything else is the same 404 a
 single-region server answers, so a probe learns nothing.  The secret comes from env (``MOTRES_PEER_HMAC_SECRET`` or
 ``..._FILE``); it is never logged and never in git.  Transport: WireGuard between the hosts in stage 2 (the peer URL is
 the tunnel address), TLS on top is allowed but not required by this layer.
@@ -42,6 +42,10 @@ PREFIX = "/api/peer/v1"
 #: nonce -> the moment its request goes stale; until then the same nonce is a replay.
 _NONCES: Dict[str, float] = {}
 _NONCE_LOCK = threading.Lock()
+#: The nonces above are those this process has seen: a request signed before it started is refused as ``stale``.  The slack
+#: covers the whole-second timestamp and the clocks of the two servers.
+_STARTED = time.time()
+_START_SLACK_S = 2.0
 
 
 def reset_nonces() -> None:
@@ -89,7 +93,7 @@ def verify(method: str, path: str, headers: Mapping[str, str], body: bytes = b""
         return False, "wrong_region"
     t = time.time() if now is None else now
     try:
-        if abs(t - int(ts)) > SKEW_S:
+        if abs(t - int(ts)) > SKEW_S or int(ts) < _STARTED - _START_SLACK_S:
             return False, "stale"
     except ValueError:
         return False, "stale"

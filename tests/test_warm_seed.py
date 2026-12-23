@@ -520,11 +520,12 @@ def test_a_colder_run_keeps_the_irreversible_loss_and_regains_the_reversible(
     assert int(c["demag_prepass_frames"]) < int(h["demag_prepass_frames"])
 
 
-# ── (d3) cold -> hot from an undamaged magnet: the default start ────────────
+# ── (d3) from an undamaged magnet, the default start: cold -> hot -> cold ────
 @pytest.fixture(scope="module", params=["seed", "library"])
 def cold_hot(request) -> Dict[str, Dict[str, Any]]:
-    """A cold point, then a hot one at the same current in one process, and the
-    hot one alone, over each carrier: the process seed and the warm library."""
+    """A cold point, then a hot one at the same current in one process, the hot
+    one alone, and a cold one after it, over each carrier: the process seed and
+    the warm library."""
     from motor_ai_sim.simulation import warm_library as _W
     before = os.environ.get("SB_WARM_LIB")
     os.environ["SB_WARM_LIB"] = "1" if request.param == "library" else "0"
@@ -535,6 +536,8 @@ def cold_hot(request) -> Dict[str, Dict[str, Any]]:
         out["hot_after"] = _run_at(130.0, undamaged=True)
         _clear_warm_cache(); _W.clear()
         out["hot_alone"] = _run_at(130.0, undamaged=True)
+        # only the hot point's state is there to be taken
+        out["cold_after"] = _run_at(67.0, undamaged=True)
     finally:
         _clear_warm_cache(); _W.clear()
         if before is None:
@@ -555,6 +558,17 @@ def test_a_hot_point_after_a_cold_one_is_the_hot_point_alone(cold_hot):
     assert _t(a) == pytest.approx(_t(h), rel=3e-3)
     # the case can tell: the cold point's magnet is not the hot one's
     assert _br(c) > _br(h) + 0.1
+
+
+@pytestmark_slow
+def test_a_cold_point_after_a_hot_one_is_the_cold_point_alone(cold_hot):
+    # the cold-start pass of a coupled run is solved right after the hot ones
+    c, a, h = cold_hot["cold"], cold_hot["cold_after"], cold_hot["hot_alone"]
+    assert a["demag_seeded"] is False and a.get("demag_seed_from") is None
+    assert a["warm_seeded"] is True
+    assert _br(a) == pytest.approx(_br(c), abs=0.05)
+    assert _t(a) == pytest.approx(_t(c), rel=3e-3)
+    assert _br(a) > _br(h) + 0.1
 
 
 def test_an_undamaged_magnet_is_the_default_of_every_caller():

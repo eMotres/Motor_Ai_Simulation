@@ -538,6 +538,21 @@ t('Br loss: red above the solver\'s own limit, "—" on a record without it, kep
   assert.equal(one(E.configureLook(E.emTileRows(s, VIEW), s), 'brLoss').level, 'bad');
 });
 
+t('Br loss: the tooltip names the magnet temperature; a ferrite is green only when its cold start was judged', () => {
+  const at = (s) => one(E.emTileRows({ ...RUN, coupling: undefined, demag: { loss_pct: 0.1 }, magnet_temp_used_c: 90, ...s }, VIEW), 'brLoss');
+  assert.deepEqual([at({}).level, at({}).tipVars.magT, at({}).tipExtraKeys], ['ok', '90', [E.MAGNET_TEMP_TIP_KEY]]);
+  const plain = at({ magnet_weakest_cold: true });
+  assert.deepEqual([plain.value, plain.level, plain.tipExtraKeys.includes('emTiles.brLossColdOpen')], [0.1, undefined, true]);
+  const loop = (cold_start) => at({ magnet_weakest_cold: true,
+    coupling: { magnet_temp_c: 95, br_loss: { loss_pct: 0.1, limit_pct: 2, over: false, magnet_temp_c: 95, cold_start } } });
+  assert.deepEqual([loop({ judged: false }).level, loop({ judged: false }).tipVars.magT], [undefined, '95']);
+  const bad = loop({ judged: true, magnet_temp_c: -20, loss_pct: 3.2, over: true });
+  assert.deepEqual([bad.value, bad.level, bad.tipVars.magT], [3.2, 'bad', '-20']);
+  assert.ok(!bad.tipExtraKeys.includes('emTiles.brLossColdOpen'));
+  const ok = loop({ judged: true, magnet_temp_c: -20, loss_pct: 0.4, over: false });
+  assert.deepEqual([ok.value, ok.level], [0.4, 'ok']);
+});
+
 // ── the grade's limit judges the magnet tile (owner 2026-10-30) ────────────
 t('a plain run past the grade limit shows the magnet tile over its limit', () => {
   const base = { ...RUN };

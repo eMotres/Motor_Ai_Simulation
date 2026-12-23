@@ -65,6 +65,13 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence
 import numpy as np
 
 
+#: The slip-line tie's own thickness, as a fraction of the mechanical clearance
+#: (see ``slip_r_m`` below): small enough that the tie adds 0.1 % to the gap's
+#: resistance, large enough that its links (some 100 W/m.K) stay within an order
+#: of magnitude of the metal's own stiffness entries.
+SLIP_TIE_FRACTION = 1.0e-3
+
+
 def solve_steady_thermal(
     P_m: np.ndarray,            # (2, n_nodes)  node coords [m]
     tri: np.ndarray,            # (3, n_elem)   node indices per triangle
@@ -119,11 +126,12 @@ def solve_steady_thermal(
     duplicate nodes there.  Welding them by coordinate would fuse the two sides
     into one body and leave no place to MEASURE the heat crossing the gap, so
     the weld is made side-aware at that radius and the two node sets are joined
-    by an explicit TIE instead — a contact conductance of ``k_gap/1e-4 m`` per
-    unit length, three orders above the gap's own ~k/0.6 mm, so the tie is
-    thermally transparent and the resistance stays where the physics is (in the
-    gap elements).  ``gap_heat_W`` is then literally the watts crossing that
-    tie.  Pass 0 to keep the old behaviour (weld everything, bridge the islands).
+    by an explicit TIE instead — a layer of gap air ``SLIP_TIE_FRACTION`` of the
+    mechanical clearance thick, on each rotor node's own arc, so the tie is
+    thermally transparent (0.1 % of the gap) and the resistance stays where the
+    physics is (in the gap elements).  ``gap_heat_W`` is then literally the
+    watts crossing that tie.  Pass 0 to keep the old behaviour (weld everything,
+    bridge the islands).
 
     ``coil_mask`` marks the winding elements.  When given, ``coil_boundary_W``
     comes back: the net conductive heat leaving the coil domain, integrated
@@ -617,14 +625,19 @@ def solve_steady_thermal(
     # ── 2a. the SLIP-LINE TIE ────────────────────────────────────────────────
     # The one interface the mesh genuinely does not close: the rotor half and
     # the stator half of the sliding band meet at `slip_r` with duplicate nodes.
-    # Tie them pairwise with a CONTACT conductance k_gap/D_TIE per unit length —
-    # D_TIE = 0.1 mm against a mechanical clearance of 0.6 mm on the 200 mm
-    # machine, i.e. six times the gap's own conductance, so the tie adds ~15 %
-    # of nothing to a path whose resistance now lives in the meshed gap air.  It
-    # is a measurement surface first and a connection second: `gap_heat_W` is
-    # the sum of what flows through these links, which is what the rotor's heat
-    # split (gap vs bore) is read off.
-    D_TIE_M = 1.0e-4
+    # Tie them pairwise.  The tie is a measurement surface first and a
+    # connection second: `gap_heat_W` is the sum of what flows through these
+    # links, which is what the rotor's heat split (gap vs bore) is read off.  It
+    # stands IN SERIES with the meshed gap air, so it must have no resistance of
+    # its own: its layer is SLIP_TIE_FRACTION of the mechanical clearance.  Until
+    # 2026-12-23 it was a fixed 0.1 mm of gap air, which is +15 % on a 0.65 mm
+    # gap and +40 % on a 0.25 mm one: the rotor and the magnets came out hotter
+    # than the gap makes them.
+    #
+    # Each rotor node carries ITS OWN arc, half of every rotor-side slip facet
+    # it ends, so the tie of a 1/N wedge is the full ring's tie on that wedge.
+    # (The full circle spread over the wedge's nodes made the same tie N times
+    # stiffer there, and a quarter did not agree with its own ring.)
     tie_a: List[int] = []
     tie_b: List[int] = []
     tie_g: List[float] = []
@@ -634,11 +647,22 @@ def solve_steady_thermal(
         if rot_n.size and sta_n.size:
             _tt = _KDTree(p_sub[:, sta_n].T)
             _, _j = _tt.query(p_sub[:, rot_n].T)
-            g_tie = (max(float(gap_k), 1e-9) * (2.0 * np.pi * slip_r / rot_n.size)
-                     / D_TIE_M)
+            _sf = mesh.facets[:, slip_sel]
+            _sf = _sf[:, (side_w[_sf[0]] == 1) & (side_w[_sf[1]] == 1)]
+            _half = 0.5 * np.hypot(p_sub[0, _sf[0]] - p_sub[0, _sf[1]],
+                                   p_sub[1, _sf[0]] - p_sub[1, _sf[1]])
+            arc = np.zeros(n_nodes)
+            np.add.at(arc, _sf[0], _half)
+            np.add.at(arc, _sf[1], _half)
+            _layer = SLIP_TIE_FRACTION * max(
+                float(stator_inner_m) - float(rotor_outer_m), 1e-5)
+            _g_arc = max(float(gap_k), 1e-9) / _layer            # W/(m2.K)
             for _i, _a in enumerate(rot_n):
+                if arc[_a] <= 0.0:
+                    continue                 # a node that ends no slip facet
                 _b = int(sta_n[int(_j[_i])])
-                tie_a.append(int(_a)); tie_b.append(_b); tie_g.append(g_tie)
+                tie_a.append(int(_a)); tie_b.append(_b)
+                tie_g.append(float(_g_arc * arc[_a]))
     if tie_a:
         # Scalar loop, not fancy indexing: several rotor nodes can share one
         # nearest stator node, and `K[rows, cols] += v` on a duplicated index

@@ -155,7 +155,10 @@ def test_a_save_refused_half_way_names_what_is_in_the_record(shop, monkeypatch, 
     assert (done["ok"], done["code"], done["filed"]) == (False, code, filed)
     assert done["message"].startswith("Filed only in part (in the duty: %s)" % ", ".join(filed)) is bool(filed)
     d = shop.duty()
-    assert ("torque_nm" in d, "result" in d, "runs" in d) == tuple(k in filed for k in ("duty", "result", "run"))
+    # the duty save opens the run's row (settings, summary); its waveforms come with the third save
+    row = (d.get("runs") or {}).get("current") or {}
+    assert ("torque_nm" in d, "result" in d, "payload_file" in row) == tuple(k in filed for k in ("duty", "result", "run"))
+    assert bool(row.get("summary")) is ("duty" in filed)
 
 
 def test_a_duty_changed_during_the_solve_is_not_overwritten(shop, monkeypatch):

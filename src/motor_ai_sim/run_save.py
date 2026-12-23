@@ -10,8 +10,8 @@ mesh note and the duty's note say which part, the limit, the seconds and the sta
 that did not settle, a magnet over its limit and a Br loss at or over the limit are refused, and so is a run below the
 settings of a final point (:data:`MIN_STEPS`, :data:`GAP_ROWS`).
 
-The three saves follow one another; ``filed`` of the report names the ones that are in the record, also when a later one
-was refused.
+The three saves follow one another: ``duty`` (the point, its settings and summary), ``result`` (the table's numbers),
+``run`` (the waveforms).  ``filed`` of the report names the ones that are in the record, also when a later one was refused.
 """
 from __future__ import annotations
 

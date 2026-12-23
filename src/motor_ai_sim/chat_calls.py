@@ -1,4 +1,4 @@
-"""Signed calls of the chat server: who called, and for which person.
+"""Signed calls of the chat server (docs/CHAT_PROJECT_FILES.md, docs/OPENID_CONNECT.md): who called, and for which person.
 
 Every call carries two headers::
 
@@ -8,8 +8,9 @@ Every call carries two headers::
     text = "chat>aerostator" \\n METHOD \\n path with query, as sent \\n timestamp \\n sha256 hex of the body
 
 The query names the person (``person`` = the ``sub`` of the single sign-in), the agent acting for that person (``agent``, optional) and a
-random ``n`` that is never accepted twice, so all of it is under the signature; a call with a body carries ``n`` there.  The signature says only that the CHAT asked; what the
-person may read is decided by the same rules as on the site (``development/access.py``).
+random ``n`` that is never accepted twice, so all of it is under the signature; a call with a body carries ``n``
+there.  The signature says only that the CHAT asked; what the person may read is decided by the same rules as on the site
+(``development/access.py``).
 
 The secret is ``MOTRES_CHAT_CALLS_SECRET``: its own, not the one of the regions nor of the event stream.  Not set: every route is a 404.
 """

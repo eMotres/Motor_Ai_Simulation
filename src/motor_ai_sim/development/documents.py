@@ -166,7 +166,7 @@ def _find(project_id: str, doc_id: str, staff: bool, include_archived: bool = Fa
 
 
 def _log_download(request: Request, user: dict, project_id: str, *, kind: str, file: str, source_file: str | None,
-                  sha256: str, size: int) -> None:
+                  sha256: str, size: int, extra: dict | None = None) -> None:
     """The traced download log shared with the 3-D / STEP and production files; a download nobody can account for is refused."""
     from motor_ai_sim import model3d as M
     role = str(user.get("role") or "")
@@ -185,7 +185,7 @@ def _log_download(request: Request, user: dict, project_id: str, *, kind: str, f
                             role=role, company=who["company"], nda=basis["type"] != "internal", nda_basis=basis,
                             die="", config="", motor_id="project/%s" % project_id, project=project_id, kind=kind, file=file,
                             source_file=source_file, sha256=sha256, bytes=size, ip=ip,
-                            user_agent=request.headers.get("user-agent", "")[:300]))
+                            user_agent=request.headers.get("user-agent", "")[:300], **(extra or {})))
     except OSError as exc:
         log.error("project documents: download log not writable (%s) - download refused", exc)
         raise HTTPException(status_code=503, detail="Download log unavailable; try again later.")
@@ -510,7 +510,15 @@ def archive_document(request: Request, project_id: str, doc_id: str):
 def download_document(request: Request, project_id: str, doc_id: str):
     """One document, streamed from disk.  Staff may also fetch an archived one."""
     user, project, role, staff = _context(request, project_id)
-    row = _find(project_id, doc_id, staff, include_archived=staff, prices=_prices(user, project, staff))
+    return serve(request, user, project_id, project, staff, doc_id)
+
+
+def serve(request: Request, user: dict, project_id: str, project: dict, staff: bool, doc_id: str, *, archived: bool | None = None,
+          extra: dict | None = None) -> FileResponse:
+    """The checks, the two log rows and the bytes of ONE document, for a caller whose project access is established (the page, or the
+    chat server for a named person: ``routes/chat_integration.py``).  ``extra`` goes into both log rows."""
+    row = _find(project_id, doc_id, staff, include_archived=staff if archived is None else archived,
+                prices=_prices(user, project, staff))
     superseded = not row.get("archived") and _superseded(
         project, _visible(store.load_documents(project_id), staff, prices=_prices(user, project, staff)), _label(row))
     if superseded and not staff and not SUPERSEDED_SINGLE_DOWNLOAD:
@@ -520,8 +528,8 @@ def download_document(request: Request, project_id: str, doc_id: str):
         raise HTTPException(status_code=404, detail="File not found")
     name = str(row.get("name") or row.get("file_id"))
     _log_download(request, user, project_id, kind="project_document", file=name, source_file=str(row.get("file_id")),
-                  sha256=str(row.get("sha256") or ""), size=int(row.get("size") or path.stat().st_size))
-    _audit(project_id, user, "document.download", row, {"superseded": True} if superseded else None)
+                  sha256=str(row.get("sha256") or ""), size=int(row.get("size") or path.stat().st_size), extra=extra)
+    _audit(project_id, user, "document.download", row, {**({"superseded": True} if superseded else {}), **(extra or {})})
     return FileResponse(path, media_type="application/octet-stream", filename=name,
                         headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
 

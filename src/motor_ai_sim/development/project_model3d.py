@@ -241,7 +241,7 @@ def _can_download(user: dict, staff: bool) -> bool:
     return M.can_download(ident, rec)
 
 
-def _trace(request: Request, user: dict, project_id: str, row: dict, kind: str) -> None:
+def _trace(request: Request, user: dict, project_id: str, row: dict, kind: str, extra: dict | None = None) -> None:
     """The traced download log shared with the 3-D / STEP, production and project files; a read nobody can account for is refused."""
     from motor_ai_sim import model3d as M
     ident, rec = _identity(user)
@@ -258,7 +258,8 @@ def _trace(request: Request, user: dict, project_id: str, row: dict, kind: str) 
                             role=str(user.get("role") or ""), company=who["company"], nda=basis["type"] != "internal", nda_basis=basis,
                             die="", config="", motor_id="project/%s" % project_id, project=project_id, kind=kind,
                             file=str(row.get("name") or ""), source_file=str(row.get("id") or ""), sha256=str(row.get("sha256") or ""),
-                            bytes=int(row.get("size") or 0), ip=ip, user_agent=request.headers.get("user-agent", "")[:300]))
+                            bytes=int(row.get("size") or 0), ip=ip, user_agent=request.headers.get("user-agent", "")[:300],
+                            **(extra or {})))
     except OSError as exc:
         log.error("project model3d: download log not writable (%s) - read refused", exc)
         raise HTTPException(status_code=503, detail="Download log unavailable; try again later.")
@@ -430,7 +431,14 @@ async def model_view(request: Request, project_id: str, model_id: str):
 def download_model(request: Request, project_id: str, model_id: str):
     """The STEP: staff, or the customer side through the NDA / verification gate (403 ``nda_required``)."""
     user, _project, _role, staff = _context(request, project_id)
-    row = _find(project_id, model_id, staff, include_archived=staff)
+    return serve_step(request, user, project_id, staff, model_id)
+
+
+def serve_step(request: Request, user: dict, project_id: str, staff: bool, model_id: str, *, archived: bool | None = None,
+               extra: dict | None = None) -> FileResponse:
+    """The gate, the two log rows and the bytes of ONE STEP, for a caller whose project access is established (the page, or the chat
+    server for a named person: ``routes/chat_integration.py``).  ``extra`` goes into both log rows."""
+    row = _find(project_id, model_id, staff, include_archived=staff if archived is None else archived)
     if not _can_download(user, staff):
         from motor_ai_sim import model3d as M
         ident, rec = _identity(user)
@@ -438,7 +446,7 @@ def download_model(request: Request, project_id: str, model_id: str):
     path = _file_path(project_id, model_id)
     if path is None:
         raise HTTPException(status_code=404, detail="Model not found")
-    _trace(request, user, project_id, row, "project_model3d_step")
-    store.append_audit(project_id, _email(user), "model3d.download", "model3d", model_id, _details(row))   # a read: no file without its row
+    _trace(request, user, project_id, row, "project_model3d_step", extra)
+    store.append_audit(project_id, _email(user), "model3d.download", "model3d", model_id, _details(row, extra))   # a read: no file without its row
     return FileResponse(path, media_type="application/octet-stream", filename=str(row.get("name") or "model.step"),
                         headers={"Cache-Control": "no-store"})

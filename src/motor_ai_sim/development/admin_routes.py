@@ -101,6 +101,18 @@ async def admin_remove_member(project_id: str, request: Request, email: str,
     return await project_routes.remove_member(request, project_id, email)
 
 
+@router.put("/{project_id}/chat")
+def admin_chat_link(project_id: str, body: dict, admin_user: dict = Depends(auth.require_admin)):
+    """``{"linked": true | false}``: may the chat server ask for the files of this project (routes/chat_integration.py).  Default off."""
+    if set(body) != {"linked"} or not isinstance(body["linked"], bool):
+        raise HTTPException(status_code=422, detail='Send {"linked": true | false}')
+    if store.get_project(project_id) is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+    store.mutate_project(project_id, lambda project: project.update(chat_linked=body["linked"]))
+    store.append_audit(project_id, _email(admin_user), "chat.link" if body["linked"] else "chat.unlink", "project", project_id)
+    return {"linked": body["linked"]}
+
+
 @router.post("/{project_id}/motors")
 async def admin_link_motor(project_id: str, request: Request,
                            admin_user: dict = Depends(auth.require_admin)):

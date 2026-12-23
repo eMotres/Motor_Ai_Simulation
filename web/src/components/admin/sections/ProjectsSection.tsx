@@ -2,7 +2,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Autocomplete, Box, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Divider, Drawer, IconButton, MenuItem,
-  Paper, Table, TableBody, TableCell, TableHead, TableRow, TextField, Tooltip, Typography,
+  Paper, Switch, Table, TableBody, TableCell, TableHead, TableRow, TextField, Tooltip, Typography,
 } from '@mui/material';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import CloseIcon from '@mui/icons-material/Close';
@@ -30,6 +30,7 @@ interface ProjectRow {
   completeness?: { filled_required?: number; total_required?: number; filled?: number; required?: number };
   members: ProjectMember[]; linked_motors: Array<{ die: string; config: string; status?: 'current' | 'trial' }>;
   pending_invites?: ProjectMember[];
+  chat_linked?: boolean;
   last_activity?: string | null;
   grant_removal_candidates?: Array<{ email: string; die: string; config: string; reason?: string }>;
 }
@@ -164,6 +165,8 @@ const ProjectDrawer: React.FC<{ project: ProjectRow; users: RegistryUser[]; onCl
   return <>
     <Box sx={{ display: 'flex', gap: 1, alignItems: 'start' }}><Box sx={{ flex: 1 }}><Typography sx={{ fontSize: 15, fontWeight: 800, color: 'var(--text-0)' }}>{project.title}</Typography><Typography sx={{ fontSize: 11, color: 'var(--text-4)' }}>{project.id}</Typography></Box><IconButton size="small" onClick={onClose}><CloseIcon fontSize="small" /></IconButton></Box>
     <Button size="small" startIcon={<OpenInNewIcon />} onClick={onOpenProject} sx={{ textTransform: 'none', mt: 1 }}>{t('projects.open')}</Button>
+    <Box sx={{ display: 'flex', alignItems: 'center', mt: 1 }}><Tooltip title={t('projects.chatTip')}><Typography sx={{ flex: 1, fontSize: 12, color: 'var(--text-1)' }}>{t('projects.chat')}</Typography></Tooltip>
+      <Switch size="small" checked={project.chat_linked === true} disabled={busy} inputProps={{ 'aria-label': t('projects.chat') }} onChange={(e) => void act(adminProjectPaths.chat(project.id), 'PUT', { linked: e.target.checked })} /></Box>
     <Divider sx={{ my: 1.5, borderColor: 'var(--line-soft)' }} />
     <Typography sx={{ fontSize: 11, fontWeight: 700, color: 'var(--text-3)', textTransform: 'uppercase', mb: 0.5 }}>{t('projects.members')}</Typography>
     {visibleMembers.map((m) => <Box key={m.email} sx={{ display: 'flex', alignItems: 'center', gap: 0.75, py: 0.25 }}><Typography sx={{ flex: 1, fontSize: 12, color: 'var(--text-1)' }}>{m.email}{m.pending ? ` · ${t('projects.pending')}` : ''}</Typography><TextField select size="small" value={m.role} onChange={(e) => void act(adminProjectPaths.members(project.id), 'POST', projectRoleBody(m.email, e.target.value as ProjectMember['role']), t('projects.roleUpdated'))} aria-label={t('projects.roleSelect', { email: m.email })} sx={{ width: 115 }} disabled={busy}>{ROLES.map((r) => <MenuItem key={r} value={r}>{t(`projects.role.${r}`)}</MenuItem>)}</TextField><IconButton size="small" disabled={busy} aria-label={t('projects.removeMember')} onClick={() => void act(adminProjectPaths.member(project.id, m.email), 'DELETE', undefined, t('projects.memberRemoved'))}><CloseIcon sx={{ fontSize: 14 }} /></IconButton></Box>)}

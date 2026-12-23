@@ -1,0 +1,77 @@
+# Project files for the chat
+
+A chat project is a project in AeroStator; its documents and 3-D models stay in AeroStator and the chat shows them. Server to server,
+never from a browser. Code: `src/motor_ai_sim/routes/chat_integration.py` (routes), `chat_calls.py` (signature, person).
+
+**AeroStator decides who sees what**, on every call, for the named person and file, by the rules of the project page. A role in the chat
+adds nothing. The chat keeps no copy and no cached preview: a right that was taken away must stop working at once.
+
+## Switching on
+
+1. `MOTRES_CHAT_CALLS_SECRET` (32 characters or more) on both servers. Not set: every route is a 404.
+2. Admin > Projects > the project > "Files in the chat" (`PUT /api/admin/projects/{id}/chat` with `{"linked": true}`). Default off.
+   Off, a closed project and an archived project answer like a project that does not exist.
+
+## The call
+
+| header | value |
+|---|---|
+| `X-Aerostator-Timestamp` | unix seconds, at most 300 s off |
+| `X-Aerostator-Signature` | `sha256=` + hex HMAC-SHA256(secret, text) |
+
+    text = "chat>aerostator" "\n" METHOD "\n" path with query, exactly as sent "\n" timestamp "\n" sha256 hex of the body
+
+The body of a GET is empty, its SHA-256 is `e3b0c442…b855`.
+
+| query field | |
+|---|---|
+| `person` | the `sub` of the person from the single sign-in ([OPENID_CONNECT.md](OPENID_CONNECT.md)), never an e-mail address |
+| `agent` | only when an agent asks for that person: its name, 80 characters at most. The answer is then what an agent of this person may see: no internal files |
+| `n` | random, 16 to 64 of `A-Z a-z 0-9 _ -`, new for every call, also for a repeat |
+| `view` | `glb`, only for the bytes of a model |
+
+Any other or repeated field is refused. A call signed before the AeroStator server started is refused as `stale`: sign it again.
+
+## Routes
+
+### `GET /api/integrations/chat/projects/{id}/files`
+
+`{"project_id", "title", "files": [...]}`, newest first. One file:
+
+| field | |
+|---|---|
+| `id` | `d-…` a document, `m-…` a model |
+| `kind` | `document` or `model` |
+| `name`, `folder`, `revision`, `size`, `sha256`, `uploaded_at` | `folder` is null for a model |
+| `uploader` | a name, never an address |
+| `internal` | true only in the list of our staff; do not show such a row in a room |
+| `current` | the revision that counts now: a document that no later revision replaces, the newest model this person sees |
+| `superseded` | an old revision of a document |
+| `download` | may this person take the file |
+| `view` | is there a 3-D view (`view=glb`) |
+
+Files with prices and archived files are not in the list, for anybody.
+
+### `GET /api/integrations/chat/projects/{id}/files/{file_id}`
+
+The bytes as an attachment, `Cache-Control: no-store`. A model: the STEP; with `view=glb` its 3-D view (`model/gltf-binary`), which needs
+no NDA. Every answer with bytes is a row in the traced download log (person, file, SHA-256, `via: chat`, the agent's name); when the row
+cannot be written the file is not served.
+
+## Refusals
+
+`{"error": "<code>"}`
+
+| status | code | |
+|---|---|---|
+| 401 | `bad_signature`, `stale`, `replay` | sign again with a new time and a new `n` |
+| 403 | `no_person` | no such account, disabled, not confirmed, or its home is another region |
+| 403 | `nda_required` | the STEP needs a signed NDA and a verified application; the 3-D view does not |
+| 403 | `superseded` | an old revision, closed for this person |
+| 404 | `no_project` | not a member, not linked to the chat, closed or archived: one answer for all |
+| 404 | `no_file` | |
+| 413 | `too_large` | no 3-D view of a file this big |
+| 422 | `bad_request` | |
+| 429 | `too_many` | |
+| 503 | `log_unavailable`, `unavailable` | try later |
+| other | `view_failed`, `failed` | |

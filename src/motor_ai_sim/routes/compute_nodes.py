@@ -23,6 +23,7 @@ import json
 import os
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Body, Depends, Header, HTTPException, Request
 from fastapi.responses import PlainTextResponse
@@ -80,7 +81,7 @@ def _base_url(request: Request) -> str:
     fixed = os.environ.get("PUBLIC_API_URL", "").strip().rstrip("/")
     if fixed:
         return fixed
-    if request.url.hostname in _LOCAL_HOSTS:
+    if urlsplit("//" + (request.headers.get("host") or "")).hostname in _LOCAL_HOSTS:
         return str(request.base_url).rstrip("/")
     from motor_ai_sim.regions import config as RC
     return RC.base_url(RC.local_region())

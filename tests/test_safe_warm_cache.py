@@ -48,7 +48,8 @@ def _complete_cache():
              "dof_region": np.array([0, 1]), "edcon_fp": "conductor-a",
              "br_val": np.array([0.9, 0.8]),
              "br_cen": np.array([[0.1, 0.2], [0.3, 0.4]]),
-             "br_tag": np.array([10, 11]), "br_mat": np.array(["a", "b"])}
+             "br_tag": np.array([10, 11]), "br_mat": np.array(["a", "b"]),
+             "br_accepted": True}
     return meta, cache
 
 

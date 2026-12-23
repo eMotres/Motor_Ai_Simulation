@@ -796,6 +796,7 @@
         "s1": "Largest current the motor holds for ever at this point's cooling (S1).",
         "s2": "Time this point may run before a part reaches its limit (S2)."
       },
+      "brLossPart": "magnets (Br loss 2 %)",
       "s1Tip": "Largest continuous current; the limit sits in the {part}.",
       "s2Tip": "Time to the limit of the {part}."
     },

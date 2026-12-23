@@ -2010,6 +2010,10 @@ def compact_coupled(out: Dict[str, Any]) -> Dict[str, Any]:
         **({"time_to_limit": dict(c["time_to_limit"])}
            if isinstance(c.get("time_to_limit"), dict) and c["time_to_limit"]
            else {}),
+        # THE MAGNETS' Br LOSS against its limit and what the magnets started
+        # from (2026-12-23).  Absent on every record from before it.
+        **({"br_loss": dict(c["br_loss"])}
+           if isinstance(c.get("br_loss"), dict) and c["br_loss"] else {}),
         # ── WHICH QUESTION THIS DUTY WAS ASKED, AND WHAT CAME BACK ──────────
         # Owner 2026-09-18: the loop now answers one of two questions — the
         # steady state, or the machine AT the first limit it reaches — and it is

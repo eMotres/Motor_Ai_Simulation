@@ -3078,6 +3078,18 @@ _NO_WARM_CACHE_CTX = _ctxv.ContextVar("sb_no_warm_cache", default=False)
 _WANT_WARM_PUBLISH_CTX = _ctxv.ContextVar("sb_want_warm_publish", default=False)
 
 
+# WHICH MAGNET A DEMAG RUN STARTS FROM (2026-12-23).  A run that is asked for
+# the magnet's Br loss starts from an UNDAMAGED magnet: the loss it reports is
+# then this operating point's own, not one inherited from a harder or a failed
+# run.  True (every caller's default, a direct one in a job included) = the eddy
+# history may still be seeded, from the warm library and from the previous run
+# of the process alike; the Br map never, and the full demag pre-pass runs.  The
+# transient route sets it False only for a run that NAMED a stored state
+# (``demag_start=stored``).  A sweep evaluation (SB_SEED_FROM_PREVIOUS) is
+# outside of it: it continues its previous point.
+_UNDAMAGED_MAGNET_CTX = _ctxv.ContextVar("sb_undamaged_magnet", default=True)
+
+
 # A FAST DC MODE IS LEFT TO THE MARCH (2026-10-31).  The TP-EEC exists for a
 # slow solid ring: the L155 shaft wall, slowest periodic DC mode λ 0.956-0.960
 # per period (docs/EDDY_SHAFT_SETTLE_2026-09-29.md).  It measures that mode
@@ -3271,6 +3283,18 @@ def _safe_cold_seed_bundle(n_dof, n_con, nu_base):
 
 
 def _warm_cache_load(disk_only: bool = False) -> Optional[dict]:
+    """The last published eddy state (`_warm_cache_read`); its Br map only when
+    the run that left it was accepted (``br_accepted``, 2026-12-23) - a state
+    from before that mark gives its eddy history alone."""
+    wc = _warm_cache_read(disk_only)
+    if (wc is not None and wc.get("br_val") is not None
+            and wc.get("br_accepted") is not True):
+        from motor_ai_sim.simulation.warm_library import strip_br
+        wc = strip_br(wc)
+    return wc
+
+
+def _warm_cache_read(disk_only: bool = False) -> Optional[dict]:
     """The last published eddy state: memory first, then the disk mirror.
 
     ``disk_only`` is for a caller that is not the consumer — the sweep
@@ -3330,6 +3354,8 @@ def _warm_cache_load(disk_only: bool = False) -> Optional[dict]:
                 wc["br_val"] = np.asarray(z["br_val"], float)
                 wc["br_cen"] = np.asarray(z["br_cen"], float)
                 wc["br_tag"] = np.asarray(z["br_tag"], int)
+                wc["br_accepted"] = ("br_accepted" in _f
+                                     and bool(z["br_accepted"]))
             if _safe_warm_cache_enabled() and "br_mat" in _f:
                 wc["br_mat"] = np.asarray(z["br_mat"]).astype(str)
             # per-group same-angle reference (2026-09-24); optional
@@ -3451,6 +3477,8 @@ def _warm_cache_store(wc: dict) -> None:
         m = wc["meta"]
         _extra = {_k: wc[_k] for _k in ("br_val", "br_cen", "br_tag")
                   if wc.get(_k) is not None}
+        if wc.get("br_val") is not None and wc.get("br_accepted") is True:
+            _extra["br_accepted"] = True
         if _safe_on_wc and wc.get("br_mat") is not None:
             _extra["br_mat"] = wc["br_mat"]
         if _safe_on_wc and wc.get("dof_region") is not None:
@@ -3696,6 +3724,19 @@ def _br_carry_hot_refusal(parent_tmax_c: Optional[float],
                 "than this run's %.1f °C: its irreversible loss belongs to that "
                 "temperature, not to this one" % (float(parent_tmax_c),
                                                   float(run_temp_c)))
+    return None
+
+
+def _br_carry_current_refusal(parent_i_a: Optional[float],
+                              run_i_a: Optional[float]) -> Optional[str]:
+    """Why a seed's Br map may NOT be carried into a run at ``run_i_a``: it was
+    ratcheted at a larger current, and the ratchet never heals, so the run
+    would report the harder point's loss as its own (``None`` = it may)."""
+    if parent_i_a is None or run_i_a is None:
+        return None
+    if abs(float(parent_i_a)) > abs(float(run_i_a)) * (1.0 + 1e-6) + 1e-9:
+        return ("the seed's Br map was ratcheted at %.4g A, more than this "
+                "run's %.4g A" % (abs(float(parent_i_a)), abs(float(run_i_a))))
     return None
 
 
@@ -6742,6 +6783,8 @@ def _fem_transient_sliding_band_once(
     _run_mag_t = _run_magnet_temp_c(magnet_temp_c)
     _lib_meta = None          # the picked library entry (metadata)
     _lib_br_ok = False        # …and it may seed the Br map too
+    # an undamaged magnet was asked for: no seed below gives its Br map
+    _undamaged = bool(_UNDAMAGED_MAGNET_CTX.get() and not _seed_from_previous())
     _lib_n_same_machine = 0   # stored states of this machine discretisation
     _seed_source = "cold"
     # Six-phase and delta windings too since 2026-10-31: the winding is in the
@@ -6782,9 +6825,15 @@ def _fem_transient_sliding_band_once(
                     except Exception as _e_cat:      # noqa: BLE001
                         log.info("P2 warm catalog: lookup failed (%s)", _e_cat)
                 _lib_n_same_machine = len(_lib_cands)
+                if demag and not _undamaged:
+                    # a run that continues a stored MAGNET takes a state that
+                    # has one before a nearer state that has only an eddy history
+                    _lib_cands = ([_c for _c in _lib_cands if _c.get("has_br")]
+                                  or _lib_cands)
                 _lib_meta = _wlib.pick(_lib_cands, I=float(I_phase_rms),
                                        gam=float(gamma_deg), rpm=float(rpm),
-                                       op=_lib_op, want_br=bool(demag))
+                                       op=_lib_op,
+                                       want_br=bool(demag and not _undamaged))
         except Exception as _e_lib:          # noqa: BLE001 — an accelerator only
             log.info("P2 warm library: lookup failed (%s)", _e_lib)
             _lib_key = _lib_op = _lib_meta = None
@@ -6795,7 +6844,8 @@ def _fem_transient_sliding_band_once(
                                             relax_op=True)
         if _wc_ok:
             _seed_source = "library"
-            _lib_br_ok = bool(demag and _lib_meta.get("br_repro_op") == _lib_op
+            _lib_br_ok = bool(demag and not _undamaged
+                              and _lib_meta.get("br_repro_op") == _lib_op
                               and _wc_seed.get("br_val") is not None)
             if _lib_br_ok:
                 _why_hot_lib = _br_carry_hot_refusal(
@@ -6820,7 +6870,7 @@ def _fem_transient_sliding_band_once(
         _wc_seed = _warm_cache_load()
         _wc_ok, _wc_why = _warm_seed_accept(_wc_seed, _wmeta, I_phase_rms, rpm,
                                             gamma_deg, n_sectors=int(n_sectors),
-                                            need_br=bool(demag),
+                                            need_br=bool(demag and not _undamaged),
                                             safe_identity=(_safe_identity if
                                                 _safe_warm_cache_enabled() else None))
         if not _wc_ok:
@@ -6899,7 +6949,7 @@ def _fem_transient_sliding_band_once(
     # only (element centroids and magnet tags identical): no projection.
     # SB_SEED_BR_CARRY=0 keeps the full pre-pass (A/B).
     if (not _dm_seeded and _lib_br_pending is None and demag
-            and _dmst is not None and _dmst.active and _mag_idx.size
+            and not _undamaged and _dmst is not None and _dmst.active and _mag_idx.size
             and _wc_seed is not None and _wc_ok
             and not _seed_from_previous() and not _safe_warm_cache_enabled()
             and _os_sb.environ.get("SB_SEED_BR_CARRY") != "0"):
@@ -6932,8 +6982,10 @@ def _fem_transient_sliding_band_once(
             if (int(_dh_c.get("prepass_periods") or 0) < 1
                     or not isinstance(_dh_c.get("last_torque"), Mapping)):
                 raise ValueError("the seed carries no pre-pass history")
-            _why_hot_c = _br_carry_hot_refusal(_br_lineage_temp_c(_wc_seed),
-                                               _run_mag_t)
+            _why_hot_c = (_br_carry_hot_refusal(_br_lineage_temp_c(_wc_seed),
+                                                _run_mag_t)
+                          or _br_carry_current_refusal(_wc_seed.get("I"),
+                                                       I_phase_rms))
             if _why_hot_c:
                 raise ValueError(_why_hot_c)
             _lib_br_pending = float(magnet_scale) * np.clip(_br_c, 0.0, 1.0)
@@ -7042,7 +7094,7 @@ def _fem_transient_sliding_band_once(
     # different settling scheme (`_dmskip` / the voltage prefix) and never
     # publishes a Br map, so it must not consume one either.
     if ((_seed_from_previous() or _safe_warm_cache_enabled())
-            and demag and _dmst is not None and eddy
+            and demag and not _undamaged and _dmst is not None and eddy
             and not _vdrive and _wc_seed is not None
             and _wc_seed.get("br_val") is not None and _mag_idx.size
             and not _br_withheld_across_steps(_wc_seed, _wmeta)):
@@ -14424,9 +14476,15 @@ def _fem_transient_sliding_band_once(
     # orbit-error estimate verdict): a rejected TDM attempt must leave nothing for the retry
     # or the march to start from (transactional)
     _warm_publish_out = None    # the settled state for the catalog (route opt-in)
+    # A Br map is offered to another run only from an ACCEPTED run: not one
+    # whose ratchet never settled, and not a pass of a coupled run that is
+    # still on trial (`warm_library.run_scope`: that one is stored there).
+    _br_settled = bool(not (_dm_settle and _dm_settle.get("settled") is False))
+    _on_trial = bool(getattr(_wlib, "run_token", lambda: None)())
     for _wcp in _wc_pending:
+        _wcp["br_accepted"] = bool(_br_settled and not _on_trial)
         try:
-            _warm_cache_store(_wcp)
+            _warm_cache_store(_wlib.strip_br(_wcp) if _on_trial else _wcp)
         except Exception as _e_wcp:          # noqa: BLE001 — an accelerator only
             log.warning("P2 eddy warm cache not published (%s)", _e_wcp)
         # …and into the warm LIBRARY, when the eddy state is affirmatively
@@ -14459,6 +14517,10 @@ def _fem_transient_sliding_band_once(
                         _br_repro = ""
                 _xm_pub = {"eddy_method": str(_eddy_method),
                            "demag_seeded": bool(_dm_seeded),
+                           "br_accepted": bool(_wcp["br_accepted"]),
+                           "br_settled": bool(_br_settled and (
+                               _eddy_verdict is True)),
+                           "duty_state": bool(_WANT_WARM_PUBLISH_CTX.get()),
                            "mat_fp": str(_noload_material_fingerprint())}
                 # the Br map's lineage temperature travels with the state
                 # (library and catalog copy; `_br_carry_hot_refusal`)

@@ -20,6 +20,7 @@ is how reset links get pointed at an attacker's domain.
 """
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import smtplib
@@ -244,17 +245,69 @@ def reset_mail(to: str, url: str, zh: bool = False) -> tuple[str, str]:
 
 # ── rate limiting ────────────────────────────────────────────────────────────
 
+def _limits_file():
+    from motor_ai_sim import users as U
+    return U._USERS_FILE.parent / ".sign_in_limits.json"
+
+
 class Limiter:
     """Sliding-window failure counter: `max_hits` within `window_s` locks the
-    key for `lock_s` after the last hit.  In-memory, per process."""
+    key for `lock_s` after the last hit.
 
-    def __init__(self, max_hits: int, window_s: float, lock_s: float):
+    In memory, per process.  With a ``store`` name the hits live in
+    ``.sign_in_limits.json`` beside ``users.json`` instead (keys hashed), so a
+    restart does not forget them and every process counts the same account.
+    A store that cannot be written falls back to memory: it never decides
+    about a sign-in by failing."""
+
+    MAX_KEYS = 20000
+
+    def __init__(self, max_hits: int, window_s: float, lock_s: float, store: str = ""):
         self.max_hits, self.window_s, self.lock_s = max_hits, window_s, lock_s
+        self._store = store
         self._hits: dict[str, list[float]] = {}
         self._lock = threading.Lock()
 
+    def _key(self, key: str) -> str:
+        return hashlib.sha256(key.encode("utf-8")).hexdigest()[:32] if self._store else key
+
+    def _trim(self, hits: dict) -> None:
+        """Expired keys go; over the cap the keys hit longest ago follow, never the recent ones."""
+        now, keep = time.time(), max(self.window_s, self.lock_s)
+        for k in [k for k, lst in hits.items() if not lst or now - lst[-1] >= keep]:
+            del hits[k]
+        if len(hits) > self.MAX_KEYS:
+            for k in sorted(hits, key=lambda k: hits[k][-1])[:len(hits) - self.MAX_KEYS * 9 // 10]:
+                del hits[k]
+
+    def _stored(self) -> dict:
+        if not self._store:
+            return {}
+        from motor_ai_sim.json_store import read_json
+        doc = read_json(_limits_file(), {})
+        part = doc.get(self._store) if isinstance(doc, dict) else None
+        return part if isinstance(part, dict) else {}
+
+    def _change(self, fn) -> bool:
+        """Apply ``fn`` to this limiter's hits in the store -> was it written."""
+        from motor_ai_sim.json_store import mutate_json
+
+        def _fn(doc):
+            doc = doc if isinstance(doc, dict) else {}
+            hits = doc.get(self._store)
+            doc[self._store] = hits = hits if isinstance(hits, dict) else {}
+            fn(hits)
+            self._trim(hits)
+            return doc
+        try:
+            mutate_json(_limits_file(), _fn, default={}, indent=0)
+            return True
+        except Exception as e:                                  # noqa: BLE001
+            log.warning("sign-in limits: the store was not written (%s)", type(e).__name__)
+            return False
+
     def blocked(self, key: str) -> bool:
-        now = time.time()
+        now, key = time.time(), self._key(key)
         with self._lock:
             lst = [t for t in self._hits.get(key, [])
                    if now - t < max(self.window_s, self.lock_s)]
@@ -262,32 +315,41 @@ class Limiter:
                 self._hits[key] = lst
             else:
                 self._hits.pop(key, None)
-            recent = [t for t in lst if now - t < self.window_s]
-            return len(recent) >= self.max_hits and now - lst[-1] < self.lock_s
+        lst = sorted(lst + [t for t in self._stored().get(key, []) if now - t < max(self.window_s, self.lock_s)])
+        recent = [t for t in lst if now - t < self.window_s]
+        return len(recent) >= self.max_hits and now - lst[-1] < self.lock_s
 
     def hit(self, key: str) -> None:
+        now, key = time.time(), self._key(key)
+        if self._store and self._change(lambda hits: hits.setdefault(key, []).append(now)):
+            return
         with self._lock:
-            self._hits.setdefault(key, []).append(time.time())
-            if len(self._hits) > 20000:                     # pragma: no cover
-                self._hits.clear()
+            self._hits.setdefault(key, []).append(now)
+            if len(self._hits) > self.MAX_KEYS:
+                self._trim(self._hits)
 
     def clear(self, key: str) -> None:
+        key = self._key(key)
         with self._lock:
             self._hits.pop(key, None)
+        if key in self._stored():
+            self._change(lambda hits: hits.pop(key, None))
 
     def reset_all(self) -> None:
         with self._lock:
             self._hits.clear()
+        if self._stored():
+            self._change(lambda hits: hits.clear())
 
 
 #: Login failures: per account (any IP) and per IP (any account).
-LOGIN_ACCOUNT = Limiter(max_hits=8, window_s=900.0, lock_s=900.0)
+LOGIN_ACCOUNT = Limiter(max_hits=8, window_s=900.0, lock_s=900.0, store="login_account")
 LOGIN_IP = Limiter(max_hits=30, window_s=900.0, lock_s=900.0)
 #: Bad / expired mailed links and link-page form posts, per IP.
 LINK_IP = Limiter(max_hits=30, window_s=600.0, lock_s=600.0)
 #: Mail-sending requests (register, resend, reset request).
 MAIL_IP = Limiter(max_hits=10, window_s=3600.0, lock_s=3600.0)
-MAIL_ACCOUNT = Limiter(max_hits=3, window_s=3600.0, lock_s=3600.0)
+MAIL_ACCOUNT = Limiter(max_hits=3, window_s=3600.0, lock_s=3600.0, store="mail_account")
 #: Well-formed sign-ups per IP (any address) — on top of MAIL_IP, so one
 #: address cannot mint many unverified accounts (the MCP sign-up path sends
 #: agents' users here).
@@ -296,8 +358,12 @@ SIGNUP_IP = Limiter(max_hits=5, window_s=3600.0, lock_s=3600.0)
 #: and at most one registration; an AI service registers from a shared address, hence the wider hour.
 OAUTH_AUTHORIZE_IP = Limiter(max_hits=30, window_s=900.0, lock_s=900.0)
 OAUTH_REGISTER_IP = Limiter(max_hits=20, window_s=3600.0, lock_s=3600.0)
+#: Refused token requests: per client at one address, and per address over all clients (an AI service serves many people from one).
+OAUTH_TOKEN_CLIENT = Limiter(max_hits=20, window_s=900.0, lock_s=900.0)
+OAUTH_TOKEN_IP = Limiter(max_hits=200, window_s=900.0, lock_s=900.0)
 
 
 def reset_limits() -> None:
-    for lim in (LOGIN_ACCOUNT, LOGIN_IP, MAIL_IP, MAIL_ACCOUNT, SIGNUP_IP, LINK_IP, OAUTH_AUTHORIZE_IP, OAUTH_REGISTER_IP):
+    for lim in (LOGIN_ACCOUNT, LOGIN_IP, MAIL_IP, MAIL_ACCOUNT, SIGNUP_IP, LINK_IP, OAUTH_AUTHORIZE_IP, OAUTH_REGISTER_IP,
+                OAUTH_TOKEN_CLIENT, OAUTH_TOKEN_IP):
         lim.reset_all()

@@ -83,7 +83,8 @@ const UploadDialog: React.FC<{ open: boolean; busy: boolean; onClose: () => void
     );
   };
 
-const ProjectModel3D: React.FC<{ projectId: string; motors: ReadonlyArray<{ die: string; config: string }>; language?: string; controller?: boolean }> = ({ projectId, motors, language, controller = false }) => {
+const ProjectModel3D: React.FC<{ projectId: string; motors: ReadonlyArray<{ die: string; config: string }>; language?: string; controller?: boolean;
+  /** the page in the chat's frame: look and download only (no upload, history, marks or NDA signing) */ viewOnly?: boolean }> = ({ projectId, motors, language, controller = false, viewOnly = false }) => {
   const { t, ready, i18n } = useTranslation('model3d');
   // remembered across reloads (owner rule: every page remembers where the user was): per project the source chosen and the revision
   // picked, and Show archived; a picked revision that has gone (archived, not visible) falls back to the latest.  With no choice made
@@ -117,7 +118,7 @@ const ProjectModel3D: React.FC<{ projectId: string; motors: ReadonlyArray<{ die:
     let live = true;
     (async () => {
       try {
-        const r = await fetch(`${base(projectId)}${showArchived ? '?archived=1' : ''}`);
+        const r = await fetch(`${base(projectId)}${showArchived && !viewOnly ? '?archived=1' : ''}`);
         if (!r.ok) { if (live) setErr(await failure(r)); return; }
         const j = (await r.json()) as ProjectModelList;
         if (!live) return;
@@ -137,7 +138,7 @@ const ProjectModel3D: React.FC<{ projectId: string; motors: ReadonlyArray<{ die:
   const framelessOn = frameless && canFrameless;
   const tree = useMemo(() => modelTree(groups, framelessOn, t('project.otherParts'), undefined, categoryLabeller(i18n.language)), [groups, framelessOn, t, i18n.language]);
   const filtered = useMemo(() => (framelessOn ? notFrameless(groups) : null), [groups, framelessOn]);
-  const staff = !!list?.can_upload;
+  const staff = !viewOnly && !!list?.can_upload;
   const date = (iso: string) => { try { return new Date(iso).toLocaleDateString(language || undefined); } catch { return iso.slice(0, 10); } };
 
   const upload = async (file: File, revision: string, note: string, visible: boolean) => {
@@ -223,7 +224,7 @@ const ProjectModel3D: React.FC<{ projectId: string; motors: ReadonlyArray<{ die:
         <Box sx={{ ...viewerFrameSx, border: '1px solid var(--line-soft)', borderRadius: 1.5, overflow: 'hidden' }}>
           {linked.length === 0
             ? <Typography sx={{ p: 2, fontSize: 13, color: 'var(--text-3)' }}>{t('project.noLinkedMotor')}</Typography>
-            : <Model3DPanel only={linked} />}
+            : <Model3DPanel only={linked} viewOnly={viewOnly} />}
         </Box>
       )}
 

@@ -402,8 +402,8 @@ def create_user(email: str, password: Optional[str], role: str = "user",
     agent = password is None
     if agent and role not in ("user", "engineer"):
         raise ValueError("agent role must be user or engineer")
-    if not agent and len(password or "") < 8:
-        raise ValueError("password must be at least 8 characters")
+    if not agent:
+        check_password_policy(password or "", email)
     if role not in ROLES:
         raise ValueError(f"role must be one of {ROLES}")
     with _LOCK:
@@ -448,8 +448,7 @@ def contains_agent_recipient(message) -> bool:
 
 def set_password(email: str, password: str) -> None:
     email = _norm(email)
-    if len(password or "") < 8:
-        raise ValueError("password must be at least 8 characters")
+    check_password_policy(password, email)
     with _LOCK:
         users = _load()
         if email not in users:
@@ -1672,7 +1671,8 @@ def verify_token(token: str, *, renew: bool = False) -> TokenResult:
 
     `renew=True` additionally mints a replacement token (same sid, exp pushed
     to now + _TOKEN_TTL_S) when the presented one is inside RENEW_WINDOW_S of
-    expiry, so a session in daily use never runs out under the user.
+    expiry, so a session in daily use never runs out under the user.  A token
+    without a sid is never renewed: nothing issues one any more, it runs out.
     """
     if not token or not isinstance(token, str):
         return TokenResult("malformed")
@@ -1742,12 +1742,11 @@ def verify_token(token: str, *, renew: bool = False) -> TokenResult:
         S.maybe_sweep_idle()
 
     renewed = None
-    if renew and exp and (exp - time.time()) < RENEW_WINDOW_S:
+    if renew and sid and exp and (exp - time.time()) < RENEW_WINDOW_S:
         try:
-            renewed = issue_token(email, sid=sid or None)
-            if sid:
-                from motor_ai_sim import sessions as S
-                S.extend(sid, time.time() + _TOKEN_TTL_S)
+            renewed = issue_token(email, sid=sid)
+            from motor_ai_sim import sessions as S
+            S.extend(sid, time.time() + _TOKEN_TTL_S)
         except Exception as e:                              # pragma: no cover
             log.warning("auth: token renewal failed for %s (%s: %s)",
                         email, type(e).__name__, e)

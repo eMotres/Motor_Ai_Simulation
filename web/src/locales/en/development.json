@@ -1,4 +1,5 @@
 {
+  "embed": {"documents": "Documents", "model": "3-D model", "openApp": "Open in AeroStator", "signIn": "Sign in", "signedOut": "Sign in to AeroStator to see this project.", "closed": "This project is not available for your account.", "retry": "Try again"},
   "orgTree": {"count": "{count} projects"},
   "openComments": "Open comments",
   "openComment": "Open comment",

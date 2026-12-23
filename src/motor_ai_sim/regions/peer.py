@@ -39,9 +39,9 @@ TIMEOUT_S = 4.0
 #: The peer API lives under this prefix on both servers.
 PREFIX = "/api/peer/v1"
 
+#: nonce -> the moment its request goes stale; until then the same nonce is a replay.
 _NONCES: Dict[str, float] = {}
 _NONCE_LOCK = threading.Lock()
-_NONCE_MAX = 20000
 
 
 def reset_nonces() -> None:
@@ -99,13 +99,12 @@ def verify(method: str, path: str, headers: Mapping[str, str], body: bytes = b""
     if not sig or not hmac.compare_digest(sig, want):
         return False, "bad_signature"
     with _NONCE_LOCK:
-        for k in [k for k, v in _NONCES.items() if v < t - SKEW_S]:
+        for k in [k for k, v in _NONCES.items() if v < t]:
             _NONCES.pop(k, None)
         if nonce in _NONCES:
             return False, "replay"
-        if len(_NONCES) >= _NONCE_MAX:
-            _NONCES.clear()
-        _NONCES[nonce] = t
+        # No cap: only the configured peer gets here (the signature is checked above), and an entry lives minutes.
+        _NONCES[nonce] = float(int(ts) + SKEW_S)
     return True, "ok"
 
 

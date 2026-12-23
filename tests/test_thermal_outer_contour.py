@@ -95,3 +95,51 @@ def test_a_full_disk_keeps_only_the_outer_ring():
     seed = bnd[rr.mean(axis=0) > 0.9 * R1]
     contour = outer_contour_facets(mesh, bnd, seed, np.array([], int))
     assert np.array_equal(np.sort(contour), np.sort(seed))
+
+
+def _solve_disc(mesh, **surface):
+    """The notched wedge as a conducting sector, heated at a fixed total."""
+    from motor_ai_sim.simulation.thermal_solver_2d import solve_steady_thermal
+
+    a, b, c = (mesh.p[:, mesh.t[i]] for i in range(3))
+    area = 0.5 * np.abs((b - a)[0] * (c - a)[1] - (b - a)[1] * (c - a)[0])
+    q = np.full(mesh.t.shape[1], 100.0 / (area.sum() * 0.1))
+    return solve_steady_thermal(
+        mesh.p, mesh.t, np.ones(mesh.t.shape[1], int), np.full(mesh.t.shape[1], 25.0), q,
+        drop_tags=[], r_housing_m=R1, rotor_outer_m=R0, stator_inner_m=R0, gap_k=0.0,
+        h_conv=0.0, t_ambient=40.0, length_m=0.1,
+        surfaces=[{"name": "outer", "h": 0.0, "t_sink": 40.0, **surface}])
+
+
+def test_the_envelope_film_does_not_grow_with_the_notch_depth(monkeypatch):
+    """Still air and radiation (2026-12-23): deeper notches lengthen the wall and
+    give the room nothing more: same watts over the same area at the same film."""
+    import tests.test_thermal_outer_contour as me
+
+    a_env = 2.0 * math.pi * R1 * 0.1
+    env = {"envelope": {"h": 10.0, "area_m2": a_env}, "symmetry_mult": 4}
+    walls, contours, before = [], [], []
+    for depth in (0.09, 0.08, 0.065):
+        monkeypatch.setattr(me, "R_NOTCH", depth)
+        mesh = me._notched_ring(20, 121)       # no grid line on a notch bottom
+        s = _solve_disc(mesh, **env)["surfaces"][0]
+        assert s["area_m2"] == pytest.approx(a_env / 4)
+        assert s["h_conv"] == pytest.approx(10.0)
+        assert s["heat_removed_W"] == pytest.approx(100.0, rel=1e-3)
+        assert s["heat_removed_W"] == pytest.approx(
+            s["h_conv"] * s["area_m2"] * (s["t_mean_c"] - 40.0), rel=1e-3)
+        walls.append(s["t_mean_c"])
+        contours.append(s["contour_area_m2"])
+        before.append(_solve_disc(mesh, h=10.0)["surfaces"][0]["t_mean_c"])
+    assert contours[0] < contours[1] < contours[2]
+    assert max(walls) - min(walls) < 0.01             # the envelope does not see the depth
+    assert before[0] > before[1] > before[2]          # the whole contour did
+
+
+def test_a_strong_film_on_the_contour_is_not_the_envelope_s():
+    """The larger of the two carries the heat, and says which one it was."""
+    mesh = _notched_ring(20, 121)
+    env = {"envelope": {"h": 7.0, "area_m2": 2.0 * math.pi * R1 * 0.1}, "symmetry_mult": 4}
+    both, alone = _solve_disc(mesh, h=60.0, **env), _solve_disc(mesh, h=60.0)
+    assert "contour_area_m2" not in both["surfaces"][0]
+    assert both["surfaces"][0] == alone["surfaces"][0]

@@ -236,11 +236,16 @@ def test_result_marks_group_the_results_computed_for_another_name():
 
 
 def test_a_name_of_another_die_is_no_mark():
+    """Other poles or another OD give no mark even if the motor itself had them before: that is a new sheet, a die record
+    of its own, never a changed configuration.  Everything a configuration can change still gives one."""
     now = "CILN28 200_65 16F4SY"
     other = {"peak": {"em": {"designation": "CILN28 80_12 60R4SY"}}, "cont": {"em": {"designation": "CILN42 200_65 16F4SY"}}}
     assert MD.result_marks(now, other) == []
     same = {"rated": {"em": {"designation": "CIANF28 200_60 16F4SY", "computed_at": "t1"}}}      # other letters and stack, the same die
     assert [m["computed_for"] for m in MD.result_marks(now, {**other, **same})] == ["CIANF28 200_60 16F4SY"]
+    for changed in ("CILN28 200_60 16F4SY", "CILN28 200_65 17F4SY", "CILN28 200_65 16R4SY", "CILN28 200_65 16F2S2PY",
+                    "CILN28 200_65 16F4SD"):                                     # stack, turns, wire, connection, delta
+        assert [m["computed_for"] for m in MD.result_marks(now, {"rated": {"em": {"designation": changed}}})] == [changed]
 
 
 def test_staff_see_results_computed_for_another_name_customers_and_the_factory_do_not(route, monkeypatch):

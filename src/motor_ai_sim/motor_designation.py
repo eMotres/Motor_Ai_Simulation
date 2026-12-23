@@ -489,7 +489,9 @@ def compare(result_designation: Optional[str], current_designation: Optional[str
 
 
 def _same_die(a: Optional[str], b: Optional[str]) -> bool:
-    """Whether two names have the same poles and stator OD; True when one of them cannot be read (it says nothing)."""
+    """Whether two names have the same poles and stator OD; True when one of them cannot be read (it says nothing).
+    Other poles or another OD is a new sheet, so a new die record, never a changed configuration: that is why
+    :func:`result_marks` may drop such a name without hiding a real change of the motor."""
     x, y = parse(str(a or "")), parse(str(b or ""))
     return not x or not y or (x["poles"], x["od"]) == (y["poles"], y["od"])
 

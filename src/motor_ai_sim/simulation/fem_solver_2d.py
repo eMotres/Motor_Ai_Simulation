@@ -5878,6 +5878,15 @@ def _fem_transient_sliding_band_once(
     if _six_scale is not None:
         P_cu = float(P_cu) * _six_k_cu
         R_phase = float(R_phase) * _six_k_cu
+    # THE CIRCUIT IS ONE BRANCH.  `R_phase` is the resistance between the
+    # winding's terminals, R_branch / n_parallel.  Every current of this solve
+    # (the imposed `_IA`..., the phasor start, the unknowns of the voltage
+    # drive) is the current of ONE of the n_parallel branches, and psi is one
+    # branch's flux linkage, so the row v = R·i + dψ/dt takes the BRANCH
+    # resistance.  With the terminal one the resistive drop of a winding with
+    # parallel paths was n_parallel times too small: 2S at 60 A and 2P at 120 A
+    # are the same machine and must read V and V/2 (they read 3.9 % apart).
+    R_branch = float(R_phase) * float(n_parallel)
     # NOMINAL section = every STRIP's rectangle.  A strip is wire_width ×
     # wire_height and there are num_wires × wire_split of them per slot, so the
     # copper the parameters describe grows with the split exactly as the drawn
@@ -8369,7 +8378,7 @@ def _fem_transient_sliding_band_once(
     # the source so a hand-written one is scaled by the voltage it actually
     # applies rather than by an argument it never used.
     _drv = _P2Drive(
-        p2=_p2, psi=_psi2, f_mag=f_mag2, Pa=_Pa2, Pb=_Pb2, R_phase=R_phase,
+        p2=_p2, psi=_psi2, f_mag=f_mag2, Pa=_Pa2, Pb=_Pb2, R_phase=R_branch,
         v_phase_peak=float(getattr(_src, "v_phase_peak", None) or v_phase_peak),
         n_dof=N2, pic_tol=_PIC_TOL2, dt=dt, log=log,
         ed_con=(_ed_con if eddy else None), G=_G2, Msig=_Msig2, Msd=_Msd2,
@@ -8426,8 +8435,8 @@ def _fem_transient_sliding_band_once(
                                -((_Laa + _Lba) * _iqA + (_Lab + _Lbb) * _iqB),
                                _thal)
             _Vd, _Vq = _park(_V0['A'], _V0['B'], _V0['C'], _thal)
-            _Mdq = np.array([[R_phase - _w * _Lqd, -_w * _Lqq],
-                             [_w * _Ldd, R_phase + _w * _Ldq]])
+            _Mdq = np.array([[R_branch - _w * _Lqd, -_w * _Lqq],
+                             [_w * _Ldd, R_branch + _w * _Ldq]])
             try:
                 _idq = np.linalg.solve(
                     _Mdq, np.array([_Vd, _Vq - _w * _psi_pm_d]))
@@ -8472,7 +8481,7 @@ def _fem_transient_sliding_band_once(
         # THE CONTROLLER'S CURRENT LOOP (owner 2026-09-29): a closed-loop
         # bridge source is tuned on the inductances just measured here.
         if hasattr(_src, "configure_current_loop"):
-            _src.configure_current_loop(R_phase=float(R_phase),
+            _src.configure_current_loop(R_phase=float(R_branch),
                                         L_d=float(_Ldd), L_q=float(_Lqq))
         # ── SETTLE ADAPTED TO THIS MACHINE'S L/R (user 2026-09-02) ──────
         # The PWM settle used to be a flat 2 periods, validated on a machine
@@ -8488,9 +8497,9 @@ def _fem_transient_sliding_band_once(
         # pinned 10-period march (its Aitken anchoring already handles long τ,
         # and every regression number was produced with it) — and an EXPLICIT
         # SB_V_SETTLE_PERIODS turns the rule off for everyone.
-        if _settle.adaptive_tau_mult is not None and R_phase > 0:
+        if _settle.adaptive_tau_mult is not None and R_branch > 0:
             _tau_mult = float(_settle.adaptive_tau_mult)
-            _tau_e = max(float(_Ldd), float(_Lqq)) / float(R_phase)
+            _tau_e = max(float(_Ldd), float(_Lqq)) / float(R_branch)
             _T_e = 1.0 / max(float(f_elec), 1e-9)
             _need = int(_m.ceil(_tau_mult * _tau_e / _T_e))
             _sp_pwm = int(min(_settle.periods_cap,
@@ -8518,7 +8527,7 @@ def _fem_transient_sliding_band_once(
         if _settle.dc_orbit_solve and _dc_win:
             _dc_starts = {int(_k0): int(_k1) for _k1, _k0 in _dc_win.items()}
             _dc_verify_k = max(_dc_win)
-            _dc_orbit = _DcOrbitSolve(R_phase=float(R_phase),
+            _dc_orbit = _DcOrbitSolve(R_phase=float(R_branch),
                                       correcting=bool(_settle.dc_orbit_correct))
             log.info("P2 vdrive DC-orbit solve: %d whole settling period(s), "
                      "%s", len(_dc_win),
@@ -14756,7 +14765,8 @@ def _fem_transient_sliding_band_once(
     # Periodic by construction on an imposed-current window (the predecessor
     # of frame 0 is frame N−1); a run with a solved settling prefix / eddy
     # warm-up measures frame 0 against the frame it actually followed.
-    # ψ and I are per-branch (sc_psi = L·NS/n_par).  Each voltage sample sits
+    # ψ and I are per-branch (sc_psi = L·NS/n_par), so the drop is the BRANCH
+    # resistance times the branch current.  Each voltage sample sits
     # at its step's MIDPOINT: `V_rotor_angle_deg` carries those angles.
     _dts_v = (np.asarray(_dt_steps, float) if len(_dt_steps) == len(_psiA)
               else np.full(len(_psiA), float(dt)))
@@ -14764,7 +14774,7 @@ def _fem_transient_sliding_band_once(
     def _vser(psi, cur, j):
         _pv = (None if _pre_frame is None
                else (_pre_frame["psi"][j], _pre_frame["I"][j]))
-        return _step_voltage_series(psi, cur, R_phase, _dts_v, _pv)
+        return _step_voltage_series(psi, cur, R_branch, _dts_v, _pv)
     if _psiA:
         (_vA, _iAm), (_vB, _iBm), (_vC, _iCm) = (
             _vser(_psiA, _IA, 0), _vser(_psiB, _IB, 1), _vser(_psiC, _IC, 2))
@@ -14782,7 +14792,7 @@ def _fem_transient_sliding_band_once(
         _pw_v = (_vA * _iAm + _vB * _iBm + _vC * _iCm)
         P_elec_in2 = float(np.sum(_pw_v * _dts_v) / np.sum(_dts_v)) \
             * float(n_parallel)
-        _P_R2 = float(np.sum(R_phase * (_iAm ** 2 + _iBm ** 2 + _iCm ** 2)
+        _P_R2 = float(np.sum(R_branch * (_iAm ** 2 + _iBm ** 2 + _iCm ** 2)
                              * _dts_v) / np.sum(_dts_v)) * float(n_parallel)
     else:
         P_elec_in2 = 0.0

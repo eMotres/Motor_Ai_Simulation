@@ -42,6 +42,10 @@ def extract_pdf_text(pdf):
         return "\n".join(page.get_text() for page in doc)
 
 
+# A PDF string literal escapes its brackets: this is how the heading "English (EN)" stands in the raw file.
+EN_MARKER = rb"English \(EN\)"
+
+
 def cid_pdf_marker(text):
     from reportlab.pdfbase.cidfonts import UnicodeCIDFont
     return UnicodeCIDFont("STSong-Light").formatForPdf(text).encode("ascii")
@@ -106,7 +110,7 @@ def test_specimen_pdf_for_signed_in_user_has_headers_blanks_hash_and_writes_noth
     pdf_text = extract_pdf_text(pdf)
     if pdf_text is None:
         zh_marker = cid_pdf_marker("保密协议")
-        assert b"English (EN)" in pdf and zh_marker in pdf and pdf.index(b"English (EN)") < pdf.index(zh_marker)
+        assert EN_MARKER in pdf and zh_marker in pdf and pdf.index(EN_MARKER) < pdf.index(zh_marker)
         assert b"/STSong-Light" in pdf
     else:
         assert "Between MOTRES d.o.o." in pdf_text and "保密协议" in pdf_text
@@ -139,7 +143,7 @@ def test_specimen_pdf_zh_cn_works_and_writes_nothing(env, monkeypatch):
     pdf_text = extract_pdf_text(r.content)
     if pdf_text is None:
         zh_marker = cid_pdf_marker("保密协议")
-        assert b"English (EN)" in r.content and zh_marker in r.content and r.content.index(b"English (EN)") < r.content.index(zh_marker)
+        assert EN_MARKER in r.content and zh_marker in r.content and r.content.index(EN_MARKER) < r.content.index(zh_marker)
         assert b"/STSong-Light" in r.content
     else:
         assert pdf_text.index("Between MOTRES d.o.o.") < pdf_text.index("保密协议")

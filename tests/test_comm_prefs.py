@@ -425,8 +425,11 @@ def test_email_html_has_no_external_images_or_trackers_and_no_unpublished_matter
         assert hosts <= {"aerostator.com", "emotres.com"}, hosts
     for p in (_ROOT / "config" / "mail").glob("*.md"):
         txt = p.read_text(encoding="utf-8").lower()
-        for banned in ("l155", "ø200", "patent", "pct", "unpublished", "ciano"):
+        for banned in ("l155", "ø200", "patent", "pct", "unpublished"):
             assert banned not in txt, (p.name, banned)
+        # the letter names the announced motors (#336) and no other one
+        named = set(__import__("re").findall(r"ciano\w*(?: \w+)?", txt))
+        assert named <= {"ciano14 40", "ciano14 50", "ciano28 85"}, (p.name, named)
 
 
 def test_users_who_unsubscribed_are_skipped(mail, capsys):

@@ -89,7 +89,7 @@ Windows workstation, so a value proven there is the value that ships.
 | `OIDC_CLIENTS` | *(empty)* | which applications are on: a comma-separated part of `chat,shop,erp` |
 | `OIDC_CLIENT_CHAT_SECRET_SHA256`, `…_SHOP_…`, `…_ERP_…` | *(empty)* | SHA-256 of the application's secret (never the secret itself); without it the application stays off |
 | `OIDC_KEYS_FILE` | `oidc_keys.json` beside `users.json` | the signing keys, made by the server at the first use (0600) |
-| `MOTRES_CHAT_CALLS_SECRET` | *(unset = off)* | the secret (32 characters or more) with which the chat server signs its requests ([docs/CHAT_PROJECT_FILES.md](../docs/CHAT_PROJECT_FILES.md), [docs/OPENID_CONNECT.md](../docs/OPENID_CONNECT.md)); its own, used for nothing else. Unset = `/api/integrations/chat/*` is a 404 |
+| `MOTRES_CHAT_CALLS_SECRET` | *(unset = off)* | the secret (32 characters or more) with which the chat server signs its requests ([docs/CHAT_PROJECT_FILES.md](../docs/CHAT_PROJECT_FILES.md), [docs/OPENID_CONNECT.md](../docs/OPENID_CONNECT.md), [docs/CHAT_LETTERS.md](../docs/CHAT_LETTERS.md)); its own, used for nothing else. Unset = `/api/integrations/chat/*` is a 404 |
 | `ANTHROPIC_API_KEY` | *(empty)* | in-app support assistant; empty = a flagged mock reply |
 | `DUTY_CYCLE_ENABLED` | *(unset = off)* | the duty cycle inside the coupled loop — see below |
 

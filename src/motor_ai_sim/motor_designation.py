@@ -488,16 +488,24 @@ def compare(result_designation: Optional[str], current_designation: Optional[str
     return {"computed_for": str(result_designation), "now": str(current_designation)}
 
 
+def _same_die(a: Optional[str], b: Optional[str]) -> bool:
+    """Whether two names have the same poles and stator OD; True when one of them cannot be read (it says nothing)."""
+    x, y = parse(str(a or "")), parse(str(b or ""))
+    return not x or not y or (x["poles"], x["od"]) == (y["poles"], y["od"])
+
+
 def result_marks(current_designation: Optional[str], results: Mapping[str, Any]) -> List[Dict[str, Any]]:
     """The stored results of one motor that were computed for ANOTHER designation (owner 2026-11-17: a result keeps its
     own name, never a silent relabel).  ``results`` is ``{duty: {kind: entry}}`` (``duty_results.index`` of one
     configuration).  One row per earlier name, ``{"computed_for", "now", "results": [{"duty", "kind", "computed_at"}]}``,
-    sorted by name; a result without a stamp gives no row (unknown is not "different")."""
+    sorted by name; a result without a stamp gives no row (unknown is not "different").  A name of another die (poles or
+    stator OD) is no earlier name of this motor either - some ``em`` rows were stamped with the motor that was open - and
+    gives no row; the stored row keeps it."""
     marks: Dict[str, Dict[str, Any]] = {}
     for duty, kinds in sorted((results or {}).items()):
         for kind, entry in sorted((kinds or {}).items()) if isinstance(kinds, Mapping) else ():
             mark = compare(entry.get("designation") if isinstance(entry, Mapping) else None, current_designation)
-            if mark:
+            if mark and _same_die(mark["computed_for"], mark["now"]):
                 row = marks.setdefault(mark["computed_for"], {**mark, "results": []})
                 row["results"].append({"duty": str(duty), "kind": str(kind), "computed_at": entry.get("computed_at")})
     return [marks[k] for k in sorted(marks)]

@@ -19,6 +19,7 @@ from datetime import datetime
 from typing import Optional
 
 from fastapi import APIRouter, Body, Depends, HTTPException
+from pydantic import BaseModel
 
 from motor_ai_sim import admin_audit as _AA
 from motor_ai_sim.auth import require_admin, require_admin_or_token

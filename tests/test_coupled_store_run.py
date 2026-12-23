@@ -182,7 +182,7 @@ def test_a_duty_changed_during_the_solve_is_not_overwritten(shop, monkeypatch):
     ("store_run_steps", {"n_steps_per_period": 48}),
     ("store_run_steps", {"n_steps_per_period": ...}),
     ("store_run_steps", {"drive": "pwm", "inverter": {"n_steps_per_period": 72}}),
-    ("store_run_steps", {"drive": "pwm", "inverter": {"f_carrier_hz": 1000.0}}),
+    ("store_run_steps", {"drive": "pwm", "geo": '{"num_poles": 14}', "inverter": {"f_carrier_hz": 1000.0}}),
     ("store_run_gap_layers", {"gap_layers": 1}),
     ("store_run_materials", {"mat": '{"assignment": {"magnet": "F45SH"}}'}),
 ])

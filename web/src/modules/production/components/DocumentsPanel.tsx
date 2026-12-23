@@ -15,6 +15,7 @@ import {
 } from '../../../lib/productionLink';
 import { DEFAULT_CLOSED, DOCUMENT_TOPICS, groupDocuments, isDocumentTopic, stepChipLabel, stepsOfDocuments, topicContext, topicOf, validClosedGroups, type TopicGroup } from '../documentTopics';
 import DocumentsArchive from './DocumentsArchive';
+import PublicDocDialog from './PublicDocDialog';
 import UploadRows from '../../../components/common/UploadRows';
 import { useUploadQueue } from '../../../lib/useUploadQueue';
 import { useRememberedView } from '../../../lib/useRememberedView';
@@ -57,6 +58,7 @@ const DocumentsPanel: React.FC<{
   const fileRef = useRef<HTMLInputElement>(null);
   const [partId, setPartId] = useState('');
   const [err, setErr] = useState<string | null>(null);
+  const [siteDoc, setSiteDoc] = useState<DocumentRec | null>(null);      // the document in the "on the site" window (global admins)
   const byId = new Map(parts.map((p) => [p.id, p]));
   // the assembly steps (not for a project viewer, who has no Assembly tab): the chips of a row and the "named by a step" topic rule
   const [steps, setSteps] = useState<AssemblyStep[]>([]);
@@ -282,6 +284,11 @@ const DocumentsPanel: React.FC<{
                           label={d.superseded_by ? t('docs.supersededBy', { name: d.superseded_by.name, rev: d.superseded_by.revision }) : t('docs.superseded')}
                           title={t('docs.supersededTip')} sx={{ ml: 1, height: 18, fontSize: 10 }} />
                       )}
+                      {d.public && (
+                        <Chip size="small" color={d.public.state === 'live' ? 'success' : 'warning'} data-testid="doc-public" data-state={d.public.state}
+                          label={t(`docs.site.chip.${d.public.state}`)} title={t(`docs.site.chipTip.${d.public.state}`, { sku: d.public.sku, rev: d.public.revision })}
+                          sx={{ ml: 1, height: 18, fontSize: 10 }} />
+                      )}
                       {/* the assembly steps that show this file: a click opens that step */}
                       {docSteps.length > 0 && (
                         <Box data-testid="doc-steps" sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap', mt: 0.5 }}>
@@ -343,6 +350,11 @@ const DocumentsPanel: React.FC<{
                           {t('docs.markInvoice')}
                         </Button>
                       )}
+                      {isAdmin && (d.public || (/\.pdf$/i.test(d.name) && !d.price_restricted)) && (
+                        <Button size="small" data-testid="doc-site" title={t('docs.site.tip')} sx={{ textTransform: 'none', fontSize: 11 }} onClick={() => setSiteDoc(d)}>
+                          {t(d.public?.state === 'waiting' ? 'docs.site.showNew' : 'docs.site.button')}
+                        </Button>
+                      )}
                       <Button size="small" sx={{ textTransform: 'none', fontSize: 11 }}
                         onClick={() => void downloadFile(ctx.die, ctx.config, d.file_id, d.name).catch((e) => setErr(t('failed', { reason: String(e) })))}>
                         {t('docs.download')}
@@ -360,6 +372,7 @@ const DocumentsPanel: React.FC<{
           )}
         </>
       )}
+      {siteDoc && <PublicDocDialog key={siteDoc.id} ctx={ctx} doc={siteDoc} onClose={() => setSiteDoc(null)} onDone={() => { setSiteDoc(null); ctx.reload(); }} />}
     </Box>
   );
 };

@@ -678,6 +678,17 @@ def step_object_registry(ctx: Ctx) -> None:
                       "registry locators follow the die name")
 
 
+def step_public_documents(ctx: Ctx) -> None:
+    """The documents of the public site (``<shared>/public_documents/registry.json``): the public ids stay, their source follows."""
+    from motor_ai_sim.production import public_documents as PD
+    try:
+        path = PD.store_path()
+    except Exception:                                       # noqa: BLE001
+        return
+    _json_file_rename(ctx, "public_documents", path, lambda doc: PD.rename_die_in(doc, ctx.old, ctx.new),
+                      "public documents follow the die name")
+
+
 def step_motor_tests(ctx: Ctx) -> None:
     """The Tests store (``<shared>/motor_tests/<die>/<config>/tests.json``): same folder naming as production."""
     from motor_ai_sim.motor_tests import store as MT
@@ -814,7 +825,7 @@ def step_manual(ctx: Ctx) -> None:
 #: workspace-level steps, then the shared-catalog ones (``glob_scope``)
 LOCAL_STEPS = (step_folder, step_derived_from, step_fields, step_duty_results,
                step_context, step_workspace_memory, step_catalog_cards, step_die_archive)
-GLOBAL_STEPS = (step_grants, step_die_access, step_projects, step_production, step_motor_revisions, step_display_state, step_production_lifecycle, step_tombstone, step_object_registry, step_motor_tests, step_cad,
+GLOBAL_STEPS = (step_grants, step_die_access, step_projects, step_production, step_motor_revisions, step_display_state, step_production_lifecycle, step_tombstone, step_object_registry, step_public_documents, step_motor_tests, step_cad,
                 step_manual)
 #: configuration archive (coordinator 2026-11-22; round 3 of #820): the new name archived first, the old name dropped last
 ARCHIVE_STEPS = (step_config_archive_publish, step_config_archive)

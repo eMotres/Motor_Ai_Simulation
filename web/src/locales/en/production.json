@@ -379,6 +379,68 @@
     "home": "Home"
   },
   "docs": {
+    "site": {
+      "button": "On the site",
+      "title": "Document on the public site",
+      "tip": "Shows this PDF on the public site as the manual, declaration or datasheet of a shop product. Anyone can read it without signing in. A newer file of the document is not shown until you say yes to it here.",
+      "inside": "What the PDF tells about itself ({pages} pages)",
+      "insideTip": "Every visitor who downloads the file can read this. Red: a person, an e-mail address, a path on a computer or an internal name. Clean the file and upload it again if a visitor should not see it.",
+      "flag": {
+        "path": "A path on a computer",
+        "email": "An e-mail address",
+        "person": "The name of a person",
+        "internal_name": "An internal name of the motor"
+      },
+      "attachments": "Attached files",
+      "sku": "Shop SKU",
+      "kind": "Kind",
+      "kinds": {
+        "manual": "Manual",
+        "declaration": "Declaration",
+        "datasheet": "Datasheet"
+      },
+      "revision": "Revision",
+      "order": "Order",
+      "orderTip": "Place in the list on the product page: the smallest number is first.",
+      "titleIn": {
+        "en": "Title in English",
+        "sl": "Title in Slovenian",
+        "zh": "Title in Chinese"
+      },
+      "show": "Show on the site",
+      "save": "Save",
+      "showNew": "Show the new version",
+      "off": "Take off the site",
+      "close": "Close",
+      "offConfirm": "Take the document off the site? The link stops working at once and works again when a document is shown for the same product and kind.",
+      "replaceConfirm": "Another document is on the site as {sku} / {kind}. Show this one instead? The link stays the same.",
+      "waitingText": "The site still shows the previous file, revision {rev}. Check this one before it replaces it.",
+      "blockedText": "The document is marked, but visitors do not get it now: the file or its status in Production changed after the approval.",
+      "chip": {
+        "live": "On the site",
+        "waiting": "New version waits",
+        "blocked": "Not shown on the site"
+      },
+      "chipTip": {
+        "live": "On the public site: {sku}, revision {rev}",
+        "waiting": "The public site still shows the previous file ({sku}, revision {rev}). Open it and say yes to the new one.",
+        "blocked": "Marked for the public site ({sku}, revision {rev}), but the file or its status changed, so visitors do not get it."
+      },
+      "refused": {
+        "archived": "The document is archived.",
+        "priced": "A document with prices or of an order is never shown on the site.",
+        "internal": "The document is internal. Take the internal mark off first.",
+        "superseded": "The document was replaced. Open the current one.",
+        "not_pdf": "Only a PDF can be shown on the site.",
+        "too_large": "The PDF is too large (50 MB at most).",
+        "encrypted_pdf": "The PDF is encrypted. Save it without a password or protection and upload it again.",
+        "unreadable_pdf": "The PDF cannot be read. Save it again and upload it.",
+        "file_changed": "The file changed after this window opened. Close it and open it again.",
+        "marked_elsewhere": "The document is already on the site for another product or kind. Take it off there first.",
+        "die_name_in_title": "The title holds the internal name of the motor.",
+        "wrong_region": "Documents of the public site are set on aerostator.com."
+      }
+    },
     "none": "No documents.",
     "upload": "Upload",
     "uploadQueued": "Queued",

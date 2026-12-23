@@ -6,7 +6,7 @@ import type { RescaledLine } from './costRescale';
 import type {
   AssemblyProcessView, AssemblyStep, AssemblyTree, Bilingual, BomImportPlan, BomRow, CostsData, CostRowSave, CertStatus, DocumentRec, ExtraCost, Member, MemberRole, Part, PartFiles, ProcessSection, Production, Proposal, Revision, RevisionPreview, SupersedePair,
   ProductionAccess, CategoriesData, NestingSettings, OrderDetail, OrderSummary, SupplierForm, SupplierRec, InvoiceEdit, InvoiceAssistReport, InvoiceUndoResult, InvoiceProposal, InvoiceProposalSummary, Thread, TranslationRef, Lang, ProcurementData, ProcurementLine, ScheduleData, ScheduleBaseline, TimelineData, OrderSendPreview, OrderSendRecord, OrderPlacePreview, OrderPlaceResult, ScopePreview, MyQuotes, MyQuote, SupplierOrder, QuoteImport, OrderQuotations, QuoteValues, OurQuotes, MyPartsProduction,
-  OrderLineFiles } from './types';
+  OrderLineFiles, PublicApproval, PublicMark, PublicReview } from './types';
 
 const API = (import.meta.env.VITE_API_URL ?? 'http://localhost:8001') as string;
 
@@ -314,6 +314,14 @@ export const productionApi = {
   /** Take a wrongly uploaded document out of the lists (reason required; the file and the row stay; `restore` brings it back). */
   archiveDocument: (die: string, config: string, docId: string, body: { reason: string } | { restore: true }) =>
     call<DocumentRec>('POST', `${base(die, config)}/documents/${enc(docId)}/archive`, body),
+
+  /** The public site (global admins): look at a document, say yes to it, take it down. */
+  publicReview: (die: string, config: string, docId: string) =>
+    call<PublicReview>('GET', `${base(die, config)}/documents/${enc(docId)}/public`),
+  publicApprove: (die: string, config: string, docId: string, body: PublicApproval) =>
+    call<PublicMark>('PUT', `${base(die, config)}/documents/${enc(docId)}/public`, body),
+  publicTakeDown: (die: string, config: string, docId: string) =>
+    call<PublicMark>('DELETE', `${base(die, config)}/documents/${enc(docId)}/public`),
 
   /** Factory invoice -> reviewed proposal (owner 2026-11-30): price editors only (the same check as PUT costs). */
   invoices: async (die: string, config: string) =>

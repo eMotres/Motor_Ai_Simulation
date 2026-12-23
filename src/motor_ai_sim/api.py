@@ -155,6 +155,7 @@ from motor_ai_sim.routes.compute_nodes import (
     router as compute_nodes_router, admin_router as compute_nodes_admin_router)
 from motor_ai_sim.routes.support import router as support_router
 from motor_ai_sim.routes.public_motors import router as public_motors_router
+from motor_ai_sim.routes.public_documents import router as public_documents_router
 from motor_ai_sim.routes.modules import router as modules_router
 from motor_ai_sim.routes.messages import router as messages_router
 from motor_ai_sim.routes.system_graph import router as system_graph_router
@@ -465,6 +466,7 @@ app.include_router(compute_nodes_router)
 app.include_router(compute_nodes_admin_router)
 app.include_router(support_router)
 app.include_router(public_motors_router)   # GET /api/public/motors: the landing page's motor preview (anonymous)
+app.include_router(public_documents_router)   # GET /api/public/documents: manuals and declarations for the public site (anonymous)
 app.include_router(modules_router)
 app.include_router(messages_router)   # GET /api/messages/unread: unread-message counts for the main menu (owner 2026-10-28)
 # /api/system/graph - the Simulations > System view (engineer + admin, read-only)
@@ -504,6 +506,7 @@ from motor_ai_sim.production.orders_all import router as orders_all_router; app.
 from motor_ai_sim.production.shop_routes import router as shop_orders_router; app.include_router(shop_orders_router)   # shop orders: outside purchases, never sent (2026-12-17)
 from motor_ai_sim.production.stock_routes import router as stock_router; app.include_router(stock_router)   # stock: to_stock of received shop orders + corrections (2026-12-17)
 from motor_ai_sim.production.confirm_routes import router as confirm_router; app.include_router(confirm_router)   # confirmation of every production change (2026-12-17)
+from motor_ai_sim.production.public_document_routes import router as public_document_admin_router; app.include_router(public_document_admin_router)   # a document on the public site: admin only (2026-12-23)
 app.include_router(production_admin_router)
 # Development projects share the Production module's authentication conventions.
 from motor_ai_sim.development.routes import router as development_router

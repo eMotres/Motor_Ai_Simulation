@@ -3081,10 +3081,13 @@ _WANT_WARM_PUBLISH_CTX = _ctxv.ContextVar("sb_want_warm_publish", default=False)
 # WHICH MAGNET A DEMAG RUN STARTS FROM (2026-12-23).  A run that is asked for
 # the magnet's Br loss starts from an UNDAMAGED magnet: the loss it reports is
 # then this operating point's own, not one inherited from a harder or a failed
-# run.  The transient route sets this True for every run except one that NAMED
-# a stored state (``demag_start=stored``).  True = the eddy history may still be
-# seeded, the Br map never; the full demag pre-pass runs.
-_UNDAMAGED_MAGNET_CTX = _ctxv.ContextVar("sb_undamaged_magnet", default=False)
+# run.  True (every caller's default, a direct one in a job included) = the eddy
+# history may still be seeded, from the warm library and from the previous run
+# of the process alike; the Br map never, and the full demag pre-pass runs.  The
+# transient route sets it False only for a run that NAMED a stored state
+# (``demag_start=stored``).  A sweep evaluation (SB_SEED_FROM_PREVIOUS) is
+# outside of it: it continues its previous point.
+_UNDAMAGED_MAGNET_CTX = _ctxv.ContextVar("sb_undamaged_magnet", default=True)
 
 
 # A FAST DC MODE IS LEFT TO THE MARCH (2026-10-31).  The TP-EEC exists for a

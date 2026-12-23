@@ -317,12 +317,15 @@ pytestmark_slow = pytest.mark.slow
 
 def _run() -> Dict[str, Any]:
     set_request_materials(OVERRIDE)
+    # the carried magnet is what these legs measure, so they name it
+    tok = F._UNDAMAGED_MAGNET_CTX.set(False)
     try:
         # the warm seed is the MARCH's (TDM solves the orbit and ignores it)
         return fem_transient_sliding_band(geo_override=dict(GEO_30MM), rpm=RPM,
                                           connection=CONNECTION, eddy_method="march",
                                           **CASE)
     finally:
+        F._UNDAMAGED_MAGNET_CTX.reset(tok)
         set_request_materials(None)
 
 
@@ -467,13 +470,15 @@ def test_interactive_continues_the_same_machine_magnet(legs):
 # the irreversible de-rating, so a colder run regains the reversible part from
 # the card at its own magnet temperature and keeps the irreversible loss — and
 # a run that is colder must never "heal" the stored map.
-def _run_at(t_mag: float) -> Dict[str, Any]:
+def _run_at(t_mag: float, undamaged: bool = False) -> Dict[str, Any]:
     set_request_materials(OVERRIDE)
+    tok = F._UNDAMAGED_MAGNET_CTX.set(undamaged)
     try:
         return fem_transient_sliding_band(
             geo_override=dict(GEO_30MM), rpm=RPM, connection=CONNECTION,
             eddy_method="march", **dict(CASE, magnet_temp_c=float(t_mag)))
     finally:
+        F._UNDAMAGED_MAGNET_CTX.reset(tok)
         set_request_materials(None)
 
 
@@ -512,6 +517,48 @@ def test_a_colder_run_keeps_the_irreversible_loss_and_regains_the_reversible(
     assert _t(c) <= _t(f) * (1.0 + 1e-6)
     # and it was checked in one period, not re-built in a full pre-pass
     assert int(c["demag_prepass_frames"]) < int(h["demag_prepass_frames"])
+
+
+# ── (d3) cold -> hot from an undamaged magnet: the default start ────────────
+@pytest.fixture(scope="module", params=["seed", "library"])
+def cold_hot(request) -> Dict[str, Dict[str, Any]]:
+    """A cold point, then a hot one at the same current in one process, and the
+    hot one alone, over each carrier: the process seed and the warm library."""
+    from motor_ai_sim.simulation import warm_library as _W
+    before = os.environ.get("SB_WARM_LIB")
+    os.environ["SB_WARM_LIB"] = "1" if request.param == "library" else "0"
+    out: Dict[str, Dict[str, Any]] = {}
+    try:
+        _clear_warm_cache(); _W.clear()
+        out["cold"] = _run_at(67.0, undamaged=True)
+        out["hot_after"] = _run_at(130.0, undamaged=True)
+        _clear_warm_cache(); _W.clear()
+        out["hot_alone"] = _run_at(130.0, undamaged=True)
+    finally:
+        _clear_warm_cache(); _W.clear()
+        if before is None:
+            os.environ.pop("SB_WARM_LIB", None)
+        else:
+            os.environ["SB_WARM_LIB"] = before
+    return out
+
+
+@pytestmark_slow
+def test_a_hot_point_after_a_cold_one_is_the_hot_point_alone(cold_hot):
+    c, a, h = cold_hot["cold"], cold_hot["hot_after"], cold_hot["hot_alone"]
+    for d in (c, a, h):
+        assert d["demag_seeded"] is False and d.get("demag_seed_from") is None
+    # the eddy history is still used: the guard is on the magnet alone
+    assert a["warm_seeded"] is True
+    assert _br(a) == pytest.approx(_br(h), abs=0.05)
+    assert _t(a) == pytest.approx(_t(h), rel=3e-3)
+    # the case can tell: the cold point's magnet is not the hot one's
+    assert _br(c) > _br(h) + 0.1
+
+
+def test_an_undamaged_magnet_is_the_default_of_every_caller():
+    import contextvars
+    assert contextvars.Context().run(F._UNDAMAGED_MAGNET_CTX.get) is True
 
 
 # ── (e) the warm LIBRARY: many settled states, interactive reuse ────────────
@@ -561,6 +608,7 @@ def test_library_round_trip_and_pick(lib_on):
     op80 = W.op_digest({"I": 80.0, "gam": 20.0, "rpm": 15000.0})
     s60, s80 = _state(rng, 60.0, 0.0), _state(rng, 80.0, 20.0)
     W.store(s60, key=key, op=op60, origin="interactive", br_repro_op=op60,
+            extra_meta={"br_accepted": True},
             demag_history={"prepass_periods": 7,
                            "last_torque": {"T_mean": 1.0, "ripple_pct": 2.0}})
     W.store(s80, key=key, op=op80, origin="sweep", br_repro_op="")
@@ -602,6 +650,7 @@ def test_sweep_lineage_never_replaces_a_reproducible_map(lib_on):
     op = W.op_digest({"I": 60.0, "gam": 0.0, "rpm": 15000.0})
     good = _state(rng, 60.0, 0.0)
     W.store(good, key=key, op=op, origin="interactive", br_repro_op=op,
+            extra_meta={"br_accepted": True},
             demag_history={"prepass_periods": 7,
                            "last_torque": {"T_mean": 1.0, "ripple_pct": 2.0}})
     W.store(_state(rng, 60.0, 0.0), key=key, op=op, origin="sweep", br_repro_op="")

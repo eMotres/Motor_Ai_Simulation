@@ -66,6 +66,7 @@ def client(tmp_path, monkeypatch):
                                  for c in ("opt1", "opt2", "opt3", "nogrant")}})
     monkeypatch.setattr(access, "require_signed_in",
                         lambda request: IDENTITIES[request.headers.get("x-user")])
+    monkeypatch.setattr(access, "_staff_account", lambda email: email in ("admin@example.test", "engineer@example.test"))
     die_dir = tmp_path / "catalog"
     die_dir.mkdir()
     (die_dir / "opt1.yaml").write_text(DUTY_SOLVED, encoding="utf-8")
@@ -114,11 +115,54 @@ def test_member_sees_variants_in_project_order_with_stored_points_only(client):
 
 
 def test_show_all_adds_trial_and_selected_variant_is_echoed(client):
-    body = get(client, "owner", "?show_all=true").json()
+    body = get(client, "engineer", "?show_all=true").json()
     assert [v["config"] for v in body["variants"]] == ["opt1", "opt2", "opt3"]
     assert body["variants"][2]["status"] == "trial"
     picked = get(client, "owner", "?die=die&config=opt2").json()
     assert picked["selected"] == {"die": "die", "config": "opt2"}
+
+
+@pytest.mark.parametrize("who", ["customer", "owner", "pengineer"])
+def test_show_all_has_no_effect_for_anybody_but_staff(client, who):
+    """A trial variant is staff's: a project "owner" / "engineer" role is often the customer's and does not open it."""
+    assert get(client, who, "?show_all=true").json() == get(client, who).json()
+    assert get(client, who, "?die=die&config=opt3&show_all=true").status_code == 404
+    listed = client.get("/api/projects/alpha/motors?show_all=true", headers={"x-user": who}).json()["motors"]
+    assert "opt3" not in [m["config"] for m in listed]
+    for path in ("view", "sim", "report"):
+        assert client.get(f"/api/projects/alpha/motors/{path}?die=die&config=opt3&show_all=true", headers={"x-user": who}).status_code == 404
+
+
+@pytest.mark.parametrize("who,trial", [("engineer", True), ("customer", False), ("owner", False), ("pengineer", False)])
+def test_project_card_order_status_and_snapshots_name_a_trial_variant_to_staff_only(client, monkeypatch, who, trial):
+    from starlette.requests import Request
+    from motor_ai_sim.development import routes, spec_order
+    store.mutate_project("alpha", lambda doc: doc.update(motor_history=[{"die": "die", "config": "opt3", "action": "linked"}]))
+    project, user = store.get_project("alpha"), IDENTITIES[who]
+    card = routes._summary(project, user)
+    assert ("opt3" in json.dumps(card["linked_motors"])) is trial and "opt1" in json.dumps(card["linked_motors"])
+    assert ("motor_history" in card) is trial
+    assert ("opt3" in json.dumps(spec_order._motor_names(user, project))) is trial
+    assert len(store.get_project("alpha")["linked_motors"]) == 4                     # the stored project is untouched
+    for config in ("opt1", "opt3"):
+        store.save_snapshot("alpha", {
+            "id": f"snapshot-{config}", "version": 1, "created_at": "2026-10-23T00:00:00Z",
+            "access_scope": {"kind": "catalog", "die": "die", "config": config, "grant_key": f"die/{config}"},
+            "machine": {"die_name": "die", "config_name": config, "die": {}, "configuration": {}}, "results": []})
+    monkeypatch.setattr(routes, "_snapshot_catalog_visible", lambda *args: True)
+    monkeypatch.setattr(access, "require_project", lambda *args, **kwargs: (user, project, "customer"))
+    rows = routes.list_snapshots(Request({"type": "http", "headers": []}), "alpha")["snapshots"]
+    assert sorted(row["config"] for row in rows) == (["opt1", "opt3"] if trial else ["opt1"])
+
+
+def test_an_agent_acting_for_staff_gets_no_trial_variant(client, monkeypatch):
+    from motor_ai_sim import auth
+    token = auth._AGENT_USER.set({"email": "engineer@example.test"})
+    try:
+        assert access.shows_trials(IDENTITIES["engineer"], True) is False
+    finally:
+        auth._AGENT_USER.reset(token)
+    assert access.shows_trials(IDENTITIES["engineer"], True) is True
 
 
 @pytest.mark.parametrize("who,expected", [("admin", 200), ("engineer", 200), ("customer", 200),
@@ -130,9 +174,9 @@ def test_access_matrix(client, who, expected):
 def test_motor_without_grant_is_not_reachable_even_by_name(client):
     assert get(client, "customer", "?die=die&config=nogrant").status_code == 404
     assert get(client, "customer", "?die=die&config=missing").status_code == 404
-    # a trial variant is not selectable until the caller asks for all versions
-    assert get(client, "customer", "?die=die&config=opt3").status_code == 404
-    assert get(client, "customer", "?die=die&config=opt3&show_all=true").status_code == 200
+    # a trial variant is not selectable until staff ask for all versions
+    assert get(client, "engineer", "?die=die&config=opt3").status_code == 404
+    assert get(client, "engineer", "?die=die&config=opt3&show_all=true").status_code == 200
 
 
 def test_customer_read_is_audited_but_engineer_read_is_not(client):

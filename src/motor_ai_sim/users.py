@@ -1796,6 +1796,14 @@ def ensure_account_id(email: str) -> str:
         return rec["account_id"]
 
 
+def email_of_account_id(account_id: str) -> Optional[str]:
+    """The address of the account with this permanent id (``ensure_account_id``), or None.  Raises StoreUnavailable like ``_load``."""
+    wanted = str(account_id or "")
+    if not wanted:
+        return None
+    return next((e for e, rec in _load().items() if isinstance(rec, dict) and rec.get("account_id") == wanted), None)
+
+
 def fill_name_if_missing(email: str, name: str) -> bool:
     """Write ``name`` (the profile name Google gave) into an account that has none; an account that has one keeps it.  True when it wrote."""
     email = _norm(email)

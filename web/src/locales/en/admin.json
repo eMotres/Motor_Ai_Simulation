@@ -250,6 +250,8 @@
     "org": "Organization",
     "cancel": "Cancel",
     "open": "Open project page",
+    "chat": "Files in the chat",
+    "chatTip": "On: members of this project see its documents and 3-D models in the chat too, by the same rules as here. Files with prices are never shown there.",
     "saved": "Project updated",
     "account": "Account",
     "roleLabel": "Role",

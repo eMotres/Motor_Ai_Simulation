@@ -37,6 +37,7 @@ export const projectCompletenessLabel = (value?: ProjectCompletenessLike): strin
 export const validProjectId = (value: string): boolean => /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value.trim().toLowerCase());
 
 export const adminProjectPaths = {
+  chat: (id: string) => `/api/admin/projects/${encodeURIComponent(id)}/chat`,
   members: (id: string) => `/api/admin/projects/${encodeURIComponent(id)}/members`,
   member: (id: string, email: string) => `/api/admin/projects/${encodeURIComponent(id)}/members?email=${encodeURIComponent(email)}`,
   motors: (id: string) => `/api/admin/projects/${encodeURIComponent(id)}/motors`,

@@ -1,0 +1,162 @@
+"""The files of a project for the chat server (owner 2026-12-23: every chat project is a project here, its files and models stay here
+and are open to the people of that chat).  Server to server, never from a browser; the signature is ``chat_calls``.
+
+    GET /api/integrations/chat/projects/{id}/files              documents and 3-D models the named person may see
+    GET /api/integrations/chat/projects/{id}/files/{file_id}    the bytes; ``view=glb``: the 3-D view of a model
+
+AeroStator decides per call, per person and per file, by the rules of the project page; the chat's own roles add nothing.  Closed here
+in addition: price-restricted and archived files, for everybody.  A project answers only while an admin has linked it to the chat
+(``PUT /api/admin/projects/{id}/chat``, default off) and it is not archived.  Contract: docs/CHAT_PROJECT_FILES.md.
+"""
+from __future__ import annotations
+
+import logging
+from typing import Any, Dict, List, Tuple
+
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import JSONResponse, Response
+
+from motor_ai_sim import chat_calls as CC
+from motor_ai_sim.development import access, documents, project_model3d as PM, store
+
+log = logging.getLogger(__name__)
+PREFIX = "/api/integrations/chat"
+router = APIRouter(prefix=PREFIX, tags=["chat-integration"], include_in_schema=False)
+
+_NO_STORE = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
+_DOC, _MODEL = "d-", "m-"
+
+
+def _refusal(e: CC.Refused) -> JSONResponse:
+    return JSONResponse({"error": e.code}, status_code=e.status, headers=_NO_STORE)
+
+
+def _call(request: Request, allowed: Tuple[str, ...] = ()) -> Tuple[Dict[str, Any], str, Dict[str, str]]:
+    """The signature, then the person and the agent of one GET -> (user, agent, the query)."""
+    pairs = request.query_params.multi_items()
+    q = dict(pairs)
+    CC.verify(request.method, CC.target_of(request), request.headers, q.get("n", ""))
+    if len(q) != len(pairs) or set(q) - {"person", "agent", "n", *allowed}:
+        raise CC.Refused(422, "bad_request")
+    agent = CC.clean_agent(q.get("agent"))
+    return CC.person(q.get("person", "")), agent, q
+
+
+def _project(user: Dict[str, Any], project_id: str) -> Dict[str, Any]:
+    """The project when it is linked to the chat, not archived, and this person may open it; otherwise one and the same answer."""
+    from motor_ai_sim import display_state as DS
+    try:
+        _user, project, _role = access.project_for(user, project_id)
+    except HTTPException as e:
+        raise CC.Refused(404, "no_project") from e
+    if project.get("chat_linked") is not True or project.get("status") == "closed":
+        raise CC.Refused(404, "no_project")
+    if DS.effective("project", DS.object_key("project", project_id=project_id), project.get("status"))["state"] == "archived":
+        raise CC.Refused(404, "no_project")
+    return project
+
+
+def _document_rows(user: Dict[str, Any], project: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Superseded is judged like on the page, over everything the person sees there; then the price-restricted rows go."""
+    staff = access.is_engineer(user)
+    rows = documents._visible(store.load_documents(project["id"]), staff, prices=access.sees_prices(user, project))
+    old = {g["revision"] for g in documents.releases(project, rows)["groups"] if g["superseded"]}
+    out = []
+    for r in rows:
+        if r.get("price_restricted"):
+            continue
+        superseded = documents._label(r) in old
+        out.append({"id": _DOC + str(r["id"]), "kind": "document", "name": r.get("name"), "folder": r.get("folder"),
+                    "revision": r.get("revision"), "size": r.get("size"), "sha256": r.get("sha256"), "uploaded_at": r.get("uploaded_at"),
+                    "uploader": documents._public(r, False)["uploader"], "internal": bool(staff and r.get("internal")),
+                    "superseded": superseded, "download": staff or not superseded or documents.SUPERSEDED_SINGLE_DOWNLOAD, "view": False})
+    return out
+
+
+def _factory(user: Dict[str, Any]) -> bool:
+    """The factory never sees the project's 3-D model (``project_model3d._context``)."""
+    return str(user.get("role") or "").lower() == "oem"
+
+
+def _model_rows(user: Dict[str, Any], project: Dict[str, Any]) -> List[Dict[str, Any]]:
+    from motor_ai_sim.production import step_glb
+    if _factory(user):
+        return []
+    staff = access.is_engineer(user)
+    rows = PM.visible_rows(PM.load_rows(project["id"]), staff)
+    if not rows:
+        return []
+    download = PM._can_download(user, staff)
+    return [{"id": _MODEL + str(r["id"]), "kind": "model", "name": r.get("name"), "folder": None, "revision": r.get("revision"),
+             "size": r.get("size"), "sha256": r.get("sha256"), "uploaded_at": r.get("uploaded_at"),
+             "uploader": PM._public(r, False)["uploader"], "internal": bool(staff and not r.get("visible_to_customer")),
+             "superseded": False, "download": download, "view": int(r.get("size") or 0) <= step_glb.MAX_STEP_BYTES} for r in rows]
+
+
+@router.get("/projects/{project_id}/files")
+def project_files(request: Request, project_id: str):
+    try:
+        user, agent, _q = _call(request)
+        with CC.acting(user, agent):
+            project = _project(user, project_id)
+            files = _document_rows(user, project) + _model_rows(user, project)
+    except CC.Refused as e:
+        return _refusal(e)
+    files.sort(key=lambda r: str(r["uploaded_at"] or ""), reverse=True)
+    return JSONResponse({"project_id": project_id, "title": project.get("title"), "files": files}, headers=_NO_STORE)
+
+
+#: refusals of the page's own code -> the code of this contract
+_CODES = {403: "superseded", 404: "no_file", 413: "too_large", 503: "log_unavailable"}
+
+
+def _refused(e: HTTPException) -> CC.Refused:
+    if isinstance(e.detail, dict) and e.detail.get("code") == "nda_required":
+        return CC.Refused(403, "nda_required")
+    return CC.Refused(e.status_code, _CODES.get(e.status_code, "failed"))
+
+
+def _glb(request: Request, user: Dict[str, Any], project_id: str, model_id: str, agent: str) -> Response:
+    from motor_ai_sim.production import step_glb
+    staff = access.is_engineer(user)
+    row = PM._find(project_id, model_id, staff)
+    path = PM._file_path(project_id, model_id)
+    if path is None:
+        raise HTTPException(status_code=404)
+    if path.stat().st_size > step_glb.MAX_STEP_BYTES:
+        raise HTTPException(status_code=413)
+    PM._trace(request, user, project_id, row, "project_model3d_view", CC.trace(agent))
+    gzipped = step_glb.wants_gzip(request.headers.get("accept-encoding"))
+    try:
+        body = step_glb.view_body(path, model_id, store.path_for(project_id) / PM.VIEW_CACHE_DIR,
+                                  labels=staff or PM._names_shown(row), gzipped=gzipped)
+    except step_glb.StepConversionError as e:
+        raise CC.Refused(e.status, "view_failed") from e
+    headers = {**_NO_STORE, "Vary": "Accept-Encoding", **({"Content-Encoding": "gzip"} if gzipped else {})}
+    return Response(content=body, media_type="model/gltf-binary", headers=headers)
+
+
+@router.get("/projects/{project_id}/files/{file_id}")
+def project_file(request: Request, project_id: str, file_id: str):
+    try:
+        user, agent, q = _call(request, ("view",))
+        view = q.get("view")
+        if view not in (None, "glb"):
+            raise CC.Refused(422, "bad_request")
+        with CC.acting(user, agent):
+            project = _project(user, project_id)
+            staff = access.is_engineer(user)
+            kind, key = file_id[:2], file_id[2:]
+            if kind == _DOC and view is None:
+                if any(r.get("id") == key and r.get("price_restricted") for r in store.load_documents(project_id)):
+                    raise CC.Refused(404, "no_file")
+                return documents.serve(request, user, project_id, project, staff, key, archived=False, extra=CC.trace(agent))
+            if kind == _MODEL and not _factory(user):
+                if view == "glb":
+                    return _glb(request, user, project_id, key, agent)
+                return PM.serve_step(request, user, project_id, staff, key, archived=False, extra=CC.trace(agent))
+            raise CC.Refused(404, "no_file")
+    except CC.Refused as e:
+        return _refusal(e)
+    except HTTPException as e:
+        return _refusal(_refused(e))

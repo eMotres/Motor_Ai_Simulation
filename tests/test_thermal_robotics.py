@@ -237,8 +237,9 @@ def test_a_the_housing_film_is_convection_plus_radiation(robot):
     # On a small machine in still air radiation is not a correction: it carries
     # MORE than the convection does.
     assert o["h_rad"] > o["h_conv"]
+    # Three figures printed to 0.01 W each: their sum closes to 0.015.
     assert b["housing_convection_W"] + b["housing_radiation_W"] == pytest.approx(
-        b["housing_W"], abs=0.01)
+        b["housing_W"], abs=0.015)
 
 
 def test_a1_the_contour_is_the_drawing_s_own(robot):
@@ -447,8 +448,10 @@ def test_b1e_heat_path_both_shares_one_housing(hp_both, hp_housing):
     # the rotor, so the bearings carry heat INTO the rotor (measured −0.6 W),
     # which is physics, not a sign error.
     assert hp["bearings"]["heat_W"] != 0.0
+    # The seat is on the SHAFT; the rotor iron may sit on the other side of
+    # the housing temperature by a tenth of a degree.
     assert (hp["bearings"]["heat_W"] > 0.0) == (
-        hp_both["components"]["rotor"]["avg"] > hp["t_body_c"])
+        hp_both["components"]["shaft"]["avg"] > hp["t_body_c"])
     # ONE body: what reaches it through the OD and through the bearings is
     # what it hands the room.
     assert hp["heat_to_room_W"] == pytest.approx(

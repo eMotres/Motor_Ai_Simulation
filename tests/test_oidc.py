@@ -13,7 +13,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from motor_ai_sim import agent_keys, auth_email as E, oauth as O, oidc as C, sessions as S, users as U
+from motor_ai_sim import agent_keys, auth, auth_email as E, oauth as O, oidc as C, sessions as S, users as U
 from motor_ai_sim.routes import account as RA
 from motor_ai_sim.routes import auth_local as RL
 from motor_ai_sim.routes import oauth as R
@@ -89,6 +89,7 @@ def _sign_on(web, cid="erp", hdr=None, **kw):
     """The whole way -> the token answer."""
     hdr = hdr or _login()[1]
     ver, p = _params(cid, **kw)
+    web.cookies.clear()                                 # another browser: the cookie of an earlier sign-on would answer at once
     rid = _rid(web.get("/oauth/authorize", params=p))
     j = web.post(f"/api/oauth/requests/{rid}/sign-on", headers=hdr).json()
     r = _token(web, cid, ver, _q(j["redirect"])["code"])
@@ -376,6 +377,7 @@ def test_two_regions_that_both_claim_the_account(web, caplog):
 
 def _code(web, cid="erp", hdr=None):
     ver, p = _params(cid)
+    web.cookies.clear()
     rid = _rid(web.get("/oauth/authorize", params=p))
     return ver, _q(web.post(f"/api/oauth/requests/{rid}/sign-on", headers=hdr or _login()[1]).json()["redirect"])["code"]
 
@@ -424,7 +426,8 @@ def test_refresh_only_for_the_chat(web):
     assert _refresh(web, a["refresh_token"], "erp").json()["error"] == "unsupported_grant_type"
 
 
-def test_our_tokens_open_neither_the_api_nor_mcp(web):
+def test_our_tokens_open_neither_the_api_nor_mcp(web, monkeypatch):
+    monkeypatch.setattr(auth, "_ADMIN_EMAILS", {"admin@example.com"})       # as on the server: nobody is the local developer
     out = _sign_on(web, "chat")
     for t in (out["access_token"], out["id_token"], out["refresh_token"]):
         assert O.verify_access(t)[0] is None

@@ -99,7 +99,12 @@ def solve_steady_thermal(
     entry may add ``"facets": "outer"|"bore"`` to act on that surface's facets
     under its own name (a second film, reported separately), and may give a
     whole-machine ``"G_W_per_K"`` (+ ``"symmetry_mult"``) instead of ``h``: the
-    film is then G spread over the facets the mesh really has.
+    film is then G spread over the facets the mesh really has.  ``"envelope":
+    {"h", "area_m2"}`` (+ ``"symmetry_mult"``) adds a second film that knows only
+    the CONVEX ENVELOPE of the surface (whole-machine m²): the facets carry the
+    larger of ``h`` x contour and ``envelope.h`` x envelope, and when the envelope
+    is the larger one the surface reports that film and that area
+    (``contour_area_m2`` beside it), so the heat identity below still holds.
 
     ``k_radial_elem`` is the per-element RADIAL conductivity; ``k_elem`` is then
     read as the CIRCUMFERENTIAL one.  Pass ``None`` (the default) for a fully
@@ -501,6 +506,17 @@ def solve_steady_thermal(
             _sym_s = max(int(s.get("symmetry_mult", 1) or 1), 1)
             h = (float(s["G_W_per_K"]) / (_a_pm * L * _sym_s)
                  if _a_pm > 0.0 else 0.0)
+        # A film of the convex envelope (still air, radiation): a notch wall adds
+        # facets but no room to give heat to, so h·A is the envelope's.
+        _env = s.get("envelope")
+        _env_out: Optional[Dict[str, float]] = None
+        if _env is not None and fset.size:
+            _a_fac = float(np.sum(FacetBasis(mesh, ElementTriP1(), facets=fset).dx)) * L
+            _a_env = float(_env["area_m2"]) / max(int(s.get("symmetry_mult", 1) or 1), 1)
+            _g_env = float(_env["h"]) * _a_env
+            if _a_fac > 0.0 and _g_env > h * _a_fac:
+                h = _g_env / _a_fac
+                _env_out = {"h": float(_env["h"]), "area": _a_env}
         if h <= 0.0 or fset.size == 0:
             active.append({"name": name, "h": h, "t_sink": ts, "facets": fset,
                            "basis": None})
@@ -517,8 +533,8 @@ def solve_steady_thermal(
             _nd["diag"] += float(_c.sum())
             _nd["fed_by"].append(name)
         active.append({"name": name, "h": h, "t_sink": ts, "facets": fset,
-                       "basis": fb, "node": (None if _nd is None
-                                             else _nd["name"])})
+                       "basis": fb, "envelope": _env_out,
+                       "node": (None if _nd is None else _nd["name"])})
 
     # ── 2a'. VOLUME SINKS: a heat path that leaves along the third dimension ──
     # See the docstring.  A lumped G [W/K] between the mean temperature of a set
@@ -827,6 +843,10 @@ def solve_steady_thermal(
                          "t_mean_c": (t_int / area_pm if area_pm > 0.0
                                       else None),
                          "n_facets": int(a["facets"].size)})
+        if a.get("envelope"):
+            surf_out[-1].update(h_conv=a["envelope"]["h"],
+                                area_m2=a["envelope"]["area"],
+                                contour_area_m2=area_pm * L)
 
     # The volume sinks, measured the same way and in the same (wedge) watts.
     # ∫T dA over a P1 field is exact as area × the vertex mean, so the sink's

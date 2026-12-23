@@ -201,6 +201,19 @@ def test_sign_verify_roundtrip_and_refusals(env):
     assert P.verify("GET", "/p", forged)[1] == "bad_signature"
 
 
+def test_a_request_signed_before_the_start_of_the_process_is_stale(env):
+    mp = env["mp"]
+    _multi(mp, "eu")
+    now = time.time()
+    mp.setattr(P, "_STARTED", now - 60)
+    before = P.sign_headers("GET", "/p", secret=SECRET, region="us", now=now - 90)
+    after = P.sign_headers("GET", "/p", secret=SECRET, region="us", now=now - 30)
+    assert P.verify("GET", "/p", before, now=now) == (False, "stale")
+    assert P.verify("GET", "/p", after, now=now) == (True, "ok")
+    mp.setattr(P, "_STARTED", now)                                         # the first second of a new process
+    assert P.verify("GET", "/p", P.sign_headers("GET", "/p", secret=SECRET, region="us", now=now), now=now) == (True, "ok")
+
+
 def test_client_is_none_when_single_and_signs_when_multi(env):
     mp = env["mp"]
     assert P.get("/health") is None                                       # single-region: nothing is sent

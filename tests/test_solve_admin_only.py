@@ -321,6 +321,7 @@ DATA_MODULES = frozenset({
     "owner_queue",                      # the owner's question queue: agent items in, owner answers out, only records - computes nothing
     "designation",                      # the standard motor name read off the stored parameters - computes nothing
     "certification",                    # the project's certification form and the standards list it chooses from - computes nothing
+    "public_documents",                 # the approved documents of a shop SKU for the public site: list and file, GET / HEAD - computes nothing
 })
 #: Router modules that can compute: every route in them is admin-only or reviewed above.
 COMPUTE_MODULES = frozenset({
@@ -589,6 +590,7 @@ MCP_DECISIONS = {
     "list_catalog": "read", "get_catalog_entry": "read", "list_machines": "read", "get_machine_performance": "read",
     "check_fit": "read",               # compares saved duty results with the requirements: "Nothing is simulated"
     "get_design": "read", "get_job": "read", "get_design_result": "read", "open_in_configure": "read",
+    "get_confirmations": "read",       # the person's own open confirmations in his productions; the answer route refuses agents
     "get_spec_form": "order", "get_order_status": "order", "create_order": "order", "update_spec": "order", "submit_spec": "order",
 }
 

@@ -273,7 +273,9 @@ bearings:
     friction:
       # SKF table 2, series 617 / 618 / 628 / 637 / 638.
       R1: 4.7e-7
+      R2: 1.7
       S1: 6.50e-3
+      S2: 0.78
       K_z: 3.1
       mu_sl: 0.05
       ball_density_ratio: 1.0
@@ -298,6 +300,8 @@ bearings:
         stiffness_n_per_m: {type: estimate, note: "APPROXIMATE — a thin-section deep groove under light radial load"}
         friction.R1: {type: datasheet, src: skf_friction, note: "SKF table 2, series 617/618/628/637/638"}
         friction.S1: {type: datasheet, src: skf_friction, note: "SKF table 2, series 617/618/628/637/638"}
+        friction.R2: {type: datasheet, src: skf_friction, note: "SKF table 2a, series 617/618/628/637/638"}
+        friction.S2: {type: datasheet, src: skf_friction, note: "SKF table 2a, series 617/618/628/637/638"}
         friction.K_z: {type: datasheet, src: skf_friction, note: "3.1 deep groove"}
         friction.mu_sl: {type: datasheet, src: skf_friction, note: "grease-lubricated ball bearing"}
         friction.ball_density_ratio: {type: derived, note: "1.0 = steel balls (plain SKF)"}
@@ -341,6 +345,8 @@ bearings:
         stiffness_n_per_m: {type: estimate, note: "APPROXIMATE — a thin-section deep groove under light radial load"}
         friction.R1: {type: datasheet, src: skf_friction, note: "SKF table 2, series 617/618/628/637/638 (the 61811-2RS1's rolling/sliding terms)"}
         friction.S1: {type: datasheet, src: skf_friction, note: "SKF table 2, series 617/618/628/637/638"}
+        friction.R2: {type: datasheet, src: skf_friction, note: "SKF table 2a, series 617/618/628/637/638"}
+        friction.S2: {type: datasheet, src: skf_friction, note: "SKF table 2a, series 617/618/628/637/638"}
         friction.K_z: {type: datasheet, src: skf_friction, note: "3.1 deep groove"}
         friction.mu_sl: {type: datasheet, src: skf_friction, note: "grease-lubricated ball bearing"}
         friction.ball_density_ratio: {type: derived, note: "1.0 = steel balls"}
@@ -350,7 +356,9 @@ bearings:
       # terms are the 61811-2RS1's; only the seal drag (98 % of the 2RS1 pair's
       # measured torque) is gone.
       R1: 4.7e-7
+      R2: 1.7
       S1: 6.50e-3
+      S2: 0.78
       K_z: 3.1
       mu_sl: 0.05
       ball_density_ratio: 1.0
@@ -394,11 +402,15 @@ bearings:
         stiffness_n_per_m: {type: estimate, note: "APPROXIMATE"}
         friction.R1: {type: datasheet, src: skf_friction, note: "SKF table 2, series 618"}
         friction.S1: {type: datasheet, src: skf_friction, note: "SKF table 2, series 618"}
+        friction.R2: {type: datasheet, src: skf_friction, note: "SKF table 2a, series 617/618/628/637/638"}
+        friction.S2: {type: datasheet, src: skf_friction, note: "SKF table 2a, series 617/618/628/637/638"}
         friction.ball_density_ratio: {type: derived, note: "1.0 = steel balls"}
       revision: {n: 1, date: "2026-09-28", by: catalog-stage-1, why: "envelope added; verify/APPROXIMATE comments moved to prov"}
     friction:
       R1: 4.7e-7
+      R2: 1.7
       S1: 6.50e-3
+      S2: 0.78
       K_z: 3.1
       mu_sl: 0.05
       ball_density_ratio: 1.0
@@ -437,11 +449,15 @@ bearings:
         stiffness_n_per_m: {type: estimate, note: "APPROXIMATE — a miniature bearing is SOFT, and on a small machine it, not the shaft, sets the first critical speed"}
         friction.R1: {type: datasheet, src: skf_friction, note: "SKF table 2, series 618"}
         friction.S1: {type: datasheet, src: skf_friction, note: "SKF table 2, series 618"}
+        friction.R2: {type: datasheet, src: skf_friction, note: "SKF table 2a, series 617/618/628/637/638"}
+        friction.S2: {type: datasheet, src: skf_friction, note: "SKF table 2a, series 617/618/628/637/638"}
         friction.ball_density_ratio: {type: derived, note: "1.0 = steel balls"}
       revision: {n: 1, date: "2026-09-28", by: catalog-stage-1, why: "envelope added; verify/APPROXIMATE comments moved to prov"}
     friction:
       R1: 4.7e-7
+      R2: 1.7
       S1: 6.50e-3
+      S2: 0.78
       K_z: 3.1
       mu_sl: 0.05
       ball_density_ratio: 1.0
@@ -478,13 +494,17 @@ bearings:
         stiffness_n_per_m: {type: estimate, note: "APPROXIMATE, NOT SKF-published (SKF publishes no bearing stiffness; every stiffness_n_per_m in this file is our own estimate). Scaled down from 618/8-2Z's 1.5e7 N/m by the much smaller d_m/section (3.5 vs 12 mm); order-of-magnitude only, first thing to check if a rotordynamics answer on this bearing looks wrong."}
         friction.R1: {type: datasheet, src: skf_friction, verify: true, note: "borrowed from the 617/618/628/637/638 family row, not SKF-published for W 638/2-2Z"}
         friction.S1: {type: datasheet, src: skf_friction, verify: true, note: "borrowed from the 617/618/628/637/638 family row, not SKF-published for W 638/2-2Z"}
+        friction.R2: {type: datasheet, src: skf_friction, note: "SKF table 2a, series 617/618/628/637/638"}
+        friction.S2: {type: datasheet, src: skf_friction, note: "SKF table 2a, series 617/618/628/637/638"}
         friction.ball_density_ratio: {type: derived, note: "1.0 = stainless steel, same density category as bearing steel"}
       revision: {n: 1, date: "2026-09-28", by: catalog-stage-1, why: "envelope added; APPROXIMATE comment moved to prov"}
     friction:
       # SKF table 2, series 617 / 618 / 628 / 637 / 638 (see header note) — same
       # constants as the other 618/638-family deep groove cards in this file.
       R1: 4.7e-7
+      R2: 1.7
       S1: 6.50e-3
+      S2: 0.78
       K_z: 3.1
       mu_sl: 0.05
       ball_density_ratio: 1.0
@@ -740,11 +760,15 @@ bearings:
         stiffness_n_per_m: {type: estimate, note: "APPROXIMATE"}
         friction.R1: {type: datasheet, src: skf_friction, verify: true, note: "deep groove, general row — catalogue value to verify"}
         friction.S1: {type: datasheet, src: skf_friction, verify: true, note: "deep groove, general row — catalogue value to verify"}
+        friction.R2: {type: datasheet, src: skf_friction, note: "SKF table 2a, series 60, 630"}
+        friction.S2: {type: datasheet, src: skf_friction, note: "SKF table 2a, series 60, 630"}
         friction.ball_density_ratio: {type: derived, note: "Si3N4 3.2 / bearing steel 7.85 = 0.408"}
       revision: {n: 1, date: "2026-09-28", by: catalog-stage-1, why: "envelope added; verify/APPROXIMATE comments moved to prov"}
     friction:
       R1: 4.3e-7
+      R2: 1.7
       S1: 4.25e-3
+      S2: 14.6
       K_z: 3.1
       mu_sl: 0.05
       ball_density_ratio: 0.408
@@ -780,11 +804,15 @@ bearings:
         stiffness_n_per_m: {type: estimate, note: "APPROXIMATE"}
         friction.R1: {type: datasheet, src: skf_friction, note: "SKF table 2, series 618"}
         friction.S1: {type: datasheet, src: skf_friction, note: "SKF table 2, series 618"}
+        friction.R2: {type: datasheet, src: skf_friction, note: "SKF table 2a, series 617/618/628/637/638"}
+        friction.S2: {type: datasheet, src: skf_friction, note: "SKF table 2a, series 617/618/628/637/638"}
         friction.ball_density_ratio: {type: derived, note: "1.0 = steel balls"}
       revision: {n: 2, date: "2026-11-23", by: US-cambridge, why: "C, C0 and limiting speed read on the SKF product page (n 1: 2026-10-28, orchestrator, the bearing of the built CIANO20 200_50)"}
     friction:
       R1: 4.7e-7
+      R2: 1.7
       S1: 6.50e-3
+      S2: 0.78
       K_z: 3.1
       mu_sl: 0.05
       ball_density_ratio: 1.0
@@ -826,13 +854,17 @@ bearings:
         stiffness_n_per_m: {type: estimate, note: "APPROXIMATE"}
         friction.R1: {type: datasheet, src: skf_friction, note: "SKF table 2a, series 62, 622: R1 3.9e-7 (R2 1.7), read 2026-12-23"}
         friction.S1: {type: datasheet, src: skf_friction, note: "SKF table 2a, series 62, 622: S1 3.23e-3 (S2 36.5), read 2026-12-23"}
+        friction.R2: {type: datasheet, src: skf_friction, note: "SKF table 2a, series 62, 622"}
+        friction.S2: {type: datasheet, src: skf_friction, note: "SKF table 2a, series 62, 622"}
         friction.K_z: {type: datasheet, src: skf_friction, note: "SKF table 4, deep groove ball bearings single and double row: 3.1, read 2026-12-23"}
         friction.mu_sl: {type: estimate, note: "0.05 as on the other deep groove cards"}
         friction.ball_density_ratio: {type: derived, note: "1.0 = steel balls"}
       revision: {n: 1, date: "2026-12-23", by: US-c200-50, why: "request of US · crhf75 for M1-L200-15t (6209 ZZ at both ends), via the coordinator"}
     friction:
       R1: 3.9e-7
+      R2: 1.7
       S1: 3.23e-3
+      S2: 36.5
       K_z: 3.1
       mu_sl: 0.05
       ball_density_ratio: 1.0
@@ -874,13 +906,17 @@ bearings:
         stiffness_n_per_m: {type: estimate, note: "APPROXIMATE, TAKEN OVER from the 61814-2RZ card (same series and size)"}
         friction.R1: {type: datasheet, src: skf_friction, note: "SKF table 2, series 618 - TAKEN OVER from the 61814-2RZ card: the SKF model constants are per series, applied here to an NTN bearing of the same series and size"}
         friction.S1: {type: datasheet, src: skf_friction, note: "SKF table 2, series 618 - TAKEN OVER from the 61814-2RZ card"}
+        friction.R2: {type: datasheet, src: skf_friction, note: "SKF table 2a, series 617/618/628/637/638"}
+        friction.S2: {type: datasheet, src: skf_friction, note: "SKF table 2a, series 617/618/628/637/638"}
         friction.K_z: {type: datasheet, src: skf_friction, note: "TAKEN OVER from the 61814-2RZ card"}
         friction.mu_sl: {type: estimate, note: "TAKEN OVER from the 61814-2RZ card"}
         friction.ball_density_ratio: {type: derived, note: "1.0 = steel balls"}
       revision: {n: 1, date: "2026-12-23", by: US-c200-50, why: "owner 2026-12-23: the built CIANO20 200_50 has ZZ bearings; SKF makes no 61814-2Z (PR #843), so the card is a maker that lists one"}
     friction:
       R1: 4.7e-7
+      R2: 1.7
       S1: 6.50e-3
+      S2: 0.78
       K_z: 3.1
       mu_sl: 0.05
       ball_density_ratio: 1.0
@@ -919,11 +955,15 @@ bearings:
         stiffness_n_per_m: {type: estimate, note: "APPROXIMATE"}
         friction.R1: {type: datasheet, src: skf_friction, note: "SKF table 2, series 618"}
         friction.S1: {type: datasheet, src: skf_friction, note: "SKF table 2, series 618"}
+        friction.R2: {type: datasheet, src: skf_friction, note: "SKF table 2a, series 617/618/628/637/638"}
+        friction.S2: {type: datasheet, src: skf_friction, note: "SKF table 2a, series 617/618/628/637/638"}
         friction.ball_density_ratio: {type: derived, note: "1.0 = steel balls"}
       revision: {n: 1, date: "2026-10-28", by: orchestrator, why: "the bearing of CIANO42 150_30 (production BOM)"}
     friction:
       R1: 4.7e-7
+      R2: 1.7
       S1: 6.50e-3
+      S2: 0.78
       K_z: 3.1
       mu_sl: 0.05
       ball_density_ratio: 1.0

@@ -44,6 +44,10 @@ def extract_pdf_text(pdf):
         return text, has_cjk_font
 
 
+# A PDF string literal escapes its brackets: this is how the heading "English (EN)" stands in the raw file.
+EN_MARKER = rb"English \(EN\)"
+
+
 def cid_pdf_marker(text):
     from reportlab.pdfbase.cidfonts import UnicodeCIDFont
     return UnicodeCIDFont("STSong-Light").formatForPdf(text).encode("ascii")
@@ -174,7 +178,7 @@ def test_signing_writes_the_record_unlocks_the_step_and_stores_the_pdf(env, monk
     pdf_text, has_cjk_font = extract_pdf_text(pdf)
     if pdf_text is None:
         zh_marker = cid_pdf_marker("保密协议")
-        assert b"English (EN)" in pdf and zh_marker in pdf and pdf.index(b"English (EN)") < pdf.index(zh_marker)
+        assert EN_MARKER in pdf and zh_marker in pdf and pdf.index(EN_MARKER) < pdf.index(zh_marker)
         assert b"/STSong-Light" in pdf
     else:
         assert "Between MOTRES d.o.o." in pdf_text and "保密协议" in pdf_text
@@ -368,7 +372,7 @@ def test_signing_stores_the_hash_of_exactly_the_rendered_variant_and_the_pdf_has
         pdf_text, has_cjk_font = extract_pdf_text(pdf)
         if pdf_text is None:
             zh_marker = cid_pdf_marker("当事方")
-            assert b"English (EN)" in pdf and zh_marker in pdf and pdf.index(b"English (EN)") < pdf.index(zh_marker)
+            assert EN_MARKER in pdf and zh_marker in pdf and pdf.index(EN_MARKER) < pdf.index(zh_marker)
             assert b"/STSong-Light" in pdf
         else:
             assert "Parties." in pdf_text and "当事方" in pdf_text

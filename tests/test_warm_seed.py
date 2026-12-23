@@ -26,7 +26,7 @@ between coupled passes) an interactive run seeded by a state of the SAME
 geometry and mesh carries that state's Br map — the irreversible fraction —
 and verifies it with one checking pre-pass period instead of the whole
 pre-pass: ``test_interactive_continues_the_same_machine_magnet`` and the
-hot -> cold pair below say so out loud.
+carried-magnet cases below say so out loud.
 """
 from __future__ import annotations
 
@@ -433,7 +433,7 @@ def test_interactive_continues_the_same_machine_magnet(legs):
     published last: a sweep lineage's magnet has no pre-pass of its own (the
     library never marks one reproducible either), and it is never carried —
     the interactive run re-runs the whole pre-pass.  The legacy slot's own
-    carry is pinned by the hot -> cold test below."""
+    carry is pinned by the carried-magnet cases below."""
     from motor_ai_sim.simulation import warm_library as _W
     d = legs["flag_off"]
     if not _W.enabled():
@@ -466,11 +466,11 @@ def test_interactive_continues_the_same_machine_magnet(legs):
         f"two interactive runs disagree by {100.0 * (t1 - t0) / t0:+.3f} %")
 
 
-# ── (d2) hot -> cold: the carried magnet keeps its IRREVERSIBLE loss only ────
-# The coordinator's physics point (2026-10-31): the stored map must hold only
-# the irreversible de-rating, so a colder run regains the reversible part from
-# the card at its own magnet temperature and keeps the irreversible loss — and
-# a run that is colder must never "heal" the stored map.
+# ── (d2) the carried magnet: continued at its own point, never from a hotter one ─
+# The stored map holds the irreversible de-rating alone.  A run that names the
+# stored magnet continues it at the same point and into a hotter one; since
+# 2026-11-04 (`_br_carry_hot_refusal`) a map ratcheted on a hotter magnet is
+# NOT given to a colder run, whose loss is then its own.
 def _run_at(t_mag: float, undamaged: bool = False) -> Dict[str, Any]:
     set_request_materials(OVERRIDE)
     tok = F._UNDAMAGED_MAGNET_CTX.set(undamaged)
@@ -488,13 +488,14 @@ def hot_cold() -> Dict[str, Dict[str, Any]]:
     out: Dict[str, Dict[str, Any]] = {}
     _clear_warm_cache()
     out["hot"] = _run_at(130.0)            # publishes its magnet
-    out["cold_carried"] = _run_at(67.0)    # carries the 130 C map
+    out["hot_again"] = _run_at(130.0)      # the same point: continues it
+    out["cold_after"] = _run_at(67.0)      # a hotter parent: refused
     _clear_warm_cache()
-    out["cold_fresh"] = _run_at(67.0)      # nothing carried
+    out["cold_fresh"] = _run_at(67.0)      # nothing to continue
+    out["hot_after"] = _run_at(130.0)      # a colder parent: continued
     _clear_warm_cache()
-    print("\n--- hot -> cold, measured on this machine ---")
-    for _n in ("hot", "cold_carried", "cold_fresh"):
-        _d = out[_n]
+    print("\n--- the stored magnet, measured on this machine ---")
+    for _n, _d in out.items():
         print("  %-12s T_avg %.6g Nm | Br kept %.4f %% | seeded %s | pre-pass %d"
               % (_n, _t(_d), _br(_d), _d.get("demag_seeded"),
                  int(_d["demag_prepass_frames"])))
@@ -502,29 +503,80 @@ def hot_cold() -> Dict[str, Dict[str, Any]]:
 
 
 @pytestmark_slow
-def test_a_colder_run_keeps_the_irreversible_loss_and_regains_the_reversible(
-        hot_cold):
-    h, c, f = hot_cold["hot"], hot_cold["cold_carried"], hot_cold["cold_fresh"]
-    assert c["demag_seeded"] is True and f["demag_seeded"] is False
-    # never heals: the 67 C ratchet cannot move a 130 C map, so the carried
-    # run's magnet keeps exactly the hot run's irreversible loss …
-    assert _br(c) == pytest.approx(_br(h), abs=1e-6)
-    # … which is at least the loss a fresh 67 C run builds by itself
-    assert _br(c) <= _br(f) + 1e-6
-    # the reversible part comes back with the card's own alpha_Br: the carried
-    # cold machine is stronger than the hot one, and no stronger than a fresh
-    # cold one (equal when the hot run lost nothing extra)
-    assert _t(c) > _t(h)
-    assert _t(c) <= _t(f) * (1.0 + 1e-6)
-    # and it was checked in one period, not re-built in a full pre-pass
-    assert int(c["demag_prepass_frames"]) < int(h["demag_prepass_frames"])
+def test_the_same_point_again_continues_the_stored_magnet(hot_cold):
+    h, a = hot_cold["hot"], hot_cold["hot_again"]
+    assert h["demag_seeded"] is False and a["demag_seeded"] is True
+    src = a.get("demag_seed_from") or {}
+    assert src.get("same_geometry") is True and src.get("same_operating_point") is True
+    assert _br(a) == pytest.approx(_br(h), abs=0.05)
+    assert _t(a) == pytest.approx(_t(h), rel=3e-3)
+    # checked by a pre-pass of its own, shorter than the full one
+    assert 0 < int(a["demag_prepass_frames"]) < int(h["demag_prepass_frames"])
 
 
-# ── (d3) cold -> hot from an undamaged magnet: the default start ────────────
+@pytestmark_slow
+def test_a_colder_run_does_not_take_the_magnet_of_a_hotter_one(hot_cold):
+    h, c, f = hot_cold["hot"], hot_cold["cold_after"], hot_cold["cold_fresh"]
+    assert c["demag_seeded"] is False and c.get("demag_seed_from") is None
+    # the eddy history is still used: the rule is about the magnet alone
+    assert c["warm_seeded"] is True
+    assert _br(c) == pytest.approx(_br(f), abs=0.05)
+    assert _t(c) == pytest.approx(_t(f), rel=3e-3)
+    # the case can tell: the hot magnet lost more than the cold one
+    assert _br(h) < _br(f) - 0.1
+
+
+@pytestmark_slow
+def test_a_hotter_run_continues_the_magnet_of_a_colder_one(hot_cold):
+    h, a = hot_cold["hot"], hot_cold["hot_after"]
+    assert a["demag_seeded"] is True
+    assert (a.get("demag_seed_from") or {}).get("same_geometry") is True
+    # it goes on de-rating from there and ends where the hot point ends
+    assert _br(a) == pytest.approx(_br(h), abs=0.05)
+    assert _t(a) == pytest.approx(_t(h), rel=3e-3)
+
+
+@pytestmark_slow
+def test_the_route_answers_which_magnet_the_run_started_from(monkeypatch):
+    """The EM route, unstubbed: the default start, then the same request naming
+    the stored magnet."""
+    from motor_ai_sim.routes import simulation as sim
+    monkeypatch.setenv("SB_WARM_LIB", "1")
+    from motor_ai_sim.simulation import warm_library as _W
+    ask = dict(n_steps_per_period=12, n_periods=1.0, gamma_deg=0.0, I_phase_rms=60.0,
+               rpm=RPM, connection=CONNECTION, daxis_deg=60.0, mesh_size_mm=1.4,
+               min_size_mm=0.35, gap_layers=1.0, n_sectors=2, structured_gap=True,
+               iron_template=True, geo_mesh=True, coil_temp_c=120.0,
+               magnet_temp_c=130.0, eddy=True, rotor_eddy=True, demag=True,
+               ledger=False, geo=json.dumps(dict(GEO_30MM)))
+    sim.clear_simulation_caches(reason="stored magnet")
+    _clear_warm_cache(); _W.clear()
+    set_request_materials(OVERRIDE)
+    try:
+        first = sim.get_fem_transient(**ask)["summary"]
+        again = sim.get_fem_transient(**ask, demag_start="stored")["summary"]
+        default = sim.get_fem_transient(**ask)["summary"]
+    finally:
+        set_request_materials(None)
+        _clear_warm_cache(); _W.clear()
+        sim.clear_simulation_caches(reason="stored magnet done")
+    for _n, _s in (("first", first), ("stored", again), ("default", default)):
+        print("  %-8s %s | seeded %s | T_avg %s Nm | Br loss %s %%" % (
+            _n, _s.get("demag_start"), _s.get("demag_seeded"), _s.get("T_em_avg_Nm"),
+            (_s.get("demag") or {}).get("loss_pct")))
+    assert [s["demag_start"] for s in (first, again, default)] == [
+        "undamaged", "stored", "undamaged"]
+    assert (again.get("demag_seed_from") or {}).get("same_geometry") is True
+    assert again["T_em_avg_Nm"] == pytest.approx(first["T_em_avg_Nm"], rel=3e-3)
+    assert again["demag"]["loss_pct"] == pytest.approx(first["demag"]["loss_pct"], abs=0.05)
+
+
+# ── (d3) from an undamaged magnet, the default start: cold -> hot -> cold ────
 @pytest.fixture(scope="module", params=["seed", "library"])
 def cold_hot(request) -> Dict[str, Dict[str, Any]]:
-    """A cold point, then a hot one at the same current in one process, and the
-    hot one alone, over each carrier: the process seed and the warm library."""
+    """A cold point, then a hot one at the same current in one process, the hot
+    one alone, and a cold one after it, over each carrier: the process seed and
+    the warm library."""
     from motor_ai_sim.simulation import warm_library as _W
     before = os.environ.get("SB_WARM_LIB")
     os.environ["SB_WARM_LIB"] = "1" if request.param == "library" else "0"
@@ -535,6 +587,8 @@ def cold_hot(request) -> Dict[str, Dict[str, Any]]:
         out["hot_after"] = _run_at(130.0, undamaged=True)
         _clear_warm_cache(); _W.clear()
         out["hot_alone"] = _run_at(130.0, undamaged=True)
+        # only the hot point's state is there to be taken
+        out["cold_after"] = _run_at(67.0, undamaged=True)
     finally:
         _clear_warm_cache(); _W.clear()
         if before is None:
@@ -555,6 +609,17 @@ def test_a_hot_point_after_a_cold_one_is_the_hot_point_alone(cold_hot):
     assert _t(a) == pytest.approx(_t(h), rel=3e-3)
     # the case can tell: the cold point's magnet is not the hot one's
     assert _br(c) > _br(h) + 0.1
+
+
+@pytestmark_slow
+def test_a_cold_point_after_a_hot_one_is_the_cold_point_alone(cold_hot):
+    # the cold-start pass of a coupled run is solved right after the hot ones
+    c, a, h = cold_hot["cold"], cold_hot["cold_after"], cold_hot["hot_alone"]
+    assert a["demag_seeded"] is False and a.get("demag_seed_from") is None
+    assert a["warm_seeded"] is True
+    assert _br(a) == pytest.approx(_br(c), abs=0.05)
+    assert _t(a) == pytest.approx(_t(c), rel=3e-3)
+    assert _br(a) > _br(h) + 0.1
 
 
 def test_an_undamaged_magnet_is_the_default_of_every_caller():

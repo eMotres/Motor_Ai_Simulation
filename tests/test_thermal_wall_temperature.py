@@ -345,8 +345,9 @@ def test_the_wall_temperature_is_what_a_still_air_film_iterates_on(l13):
 def test_still_air_alone_cannot_hold_this_machine_and_the_numbers_say_why(l13):
     """The result the mount exists to fix, stated in watts.
 
-    The L13's housing is π·0.085·0.013 ≈ 3.5e-3 m² of cylinder (a little more
-    with the stator's outer cuts opened to the air).  At the still-air pair —
+    The L13 gives still air its envelope, π·0.085·0.013 ≈ 3.5e-3 m² of cylinder;
+    the film given by hand here washes the whole drawn contour, walls of the outer
+    cuts included.  At the still-air pair —
     h_conv ≈ 6, h_rad ≈ 8.3 at ΔT 60 K — that surface can hand the room ~3 W
     against the duty's 63.7 W: under 5 %.  So the solve run with the housing as
     the machine's ONLY path lands at a temperature no insulation class survives,
@@ -357,11 +358,16 @@ def test_still_air_alone_cannot_hold_this_machine_and_the_numbers_say_why(l13):
     sym = SYM
     area_machine = housing["area_m2"] * sym
     cylinder = math.pi * GEO_L13["stator_diameter"] * 1e-3 * 0.013
-    assert cylinder <= area_machine < 1.35 * cylinder, (area_machine, cylinder)
+    from motor_ai_sim.cadquery_geometry import CadQueryMotor
+    m = CadQueryMotor()
+    m.set_parameters(dict(GEO_L13))
+    drawn = m.get_2d_polygons(rotor_angle_deg=0.0)["stator"].exterior.length * 1e-3 * 0.013
+    assert area_machine == pytest.approx(drawn, rel=0.01)
+    assert area_machine > cylinder
 
-    # what that area removes at a wall a machine could actually run at
+    # what still air removes at a wall a machine could actually run at
     seed = l13["seed"]
-    at_100c = seed["h_total"] * area_machine * (T_WALL_SEED_C - T_AMBIENT_C)
+    at_100c = seed["h_total"] * cylinder * (T_WALL_SEED_C - T_AMBIENT_C)
     assert at_100c == pytest.approx(3.0, abs=1.0)
     assert at_100c < 0.06 * P_TOTAL_W
 

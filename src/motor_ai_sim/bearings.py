@@ -500,10 +500,22 @@ def friction(card: BearingCard, rpm: float, f_r_n: float,
 
     # ── rolling, M_rr = Phi_ish . Phi_rs . G_rr . (n.nu)^0.6 ─────────────────
     r1 = float(fx.get("R1", 0.0))
-    is_ac = (card.type or "").lower().startswith("angular")
+    b_type = (card.type or "").lower()
+    is_ac = b_type.startswith("angular")
+    # A deep groove ball carries F_a at the contact angle the load itself opens,
+    # alpha_F = 24.6 (F_a/C_0)^0.24 degrees (SKF table 1a); it needs R2, S2 and C_0.
+    dg_axial = (b_type.startswith("deep") and fa > 0.0 and "R2" in fx
+                and "S2" in fx and float(card.C0_kn or 0.0) > 0.0)
+    alpha_f = (24.6 * (fa / (float(card.C0_kn) * 1000.0)) ** 0.24
+               if dg_axial else None)
     ball_ratio = float(fx.get("ball_density_ratio", 1.0))
     f_g = 0.0
-    if is_ac or ("R3" in fx and fa > 0.0):
+    if dg_axial:
+        g_rr = r1 * dm ** 1.96 * (
+            fr + float(fx["R2"]) * fa / math.sin(math.radians(alpha_f))) ** 0.54
+        rr_form = ("SKF table 1a deep groove axial form: "
+                   "R1.d_m^1.96.[F_r + R2.F_a/sin(alpha_F)]^0.54")
+    elif is_ac or ("R3" in fx and fa > 0.0):
         # SKF table 2 axial forms.  F_g is the ball CENTRIFUGAL load and it goes
         # as n^2 — above ~15 000 rpm on a 60 mm d_m it is the whole answer.
         # ball_density_ratio is OUR extension for hybrids (Si3N4 is 0.41x the
@@ -522,7 +534,7 @@ def friction(card: BearingCard, rpm: float, f_r_n: float,
             rr_form += " with F_a carried as an EQUIVALENT RADIAL load"
             notes.append(
                 f"'{card.name}' is a deep groove card with no axial constants "
-                f"(R2/R3/S2) on it, and an axial load of {fa:.0f} N was given: "
+                f"(R2, S2, C0) on it, and an axial load of {fa:.0f} N was given: "
                 f"it is carried as an equivalent radial load, which OVER-reads "
                 f"the rolling term and UNDER-reads the sliding one. Add the SKF "
                 f"axial row to the card for a proper answer.")
@@ -541,7 +553,13 @@ def friction(card: BearingCard, rpm: float, f_r_n: float,
 
     # ── sliding, M_sl = G_sl . mu_sl ─────────────────────────────────────────
     s1 = float(fx.get("S1", 0.0))
-    if is_ac or ("S2" in fx and fa > 0.0):
+    if dg_axial:
+        g_sl = s1 * dm ** -0.145 * (
+            fr ** 5 + float(fx["S2"]) * dm ** 1.5 * fa ** 4
+            / math.sin(math.radians(alpha_f))) ** (1.0 / 3.0)
+        sl_form = ("SKF table 1a deep groove axial form: "
+                   "S1.d_m^-0.145.[F_r^5 + S2.d_m^1.5.F_a^4/sin(alpha_F)]^(1/3)")
+    elif is_ac or ("S2" in fx and fa > 0.0 and not b_type.startswith("deep")):
         s2 = float(fx.get("S2", 0.0))
         g_sl = s1 * dm ** 0.26 * ((fr + f_g) ** (4.0 / 3.0)
                                   + s2 * fa ** (4.0 / 3.0))
@@ -579,6 +597,7 @@ def friction(card: BearingCard, rpm: float, f_r_n: float,
         "F_r_N": fr,
         "F_a_N": fa,
         "F_g_N": f_g,
+        "alpha_F_deg": alpha_f,
         "ball_density_ratio": ball_ratio,
         "nu_mm2_s": nu,
         "nu_source": nu_src,

@@ -99,6 +99,11 @@ catalog_sources:
     file: "docs/measurements/2026-08-04_noload_decomposition_150mm.md"
     page: "§4.1"
     read: "2026-08-04"
+  ntn_6814zz_5k:
+    doc: "NTN Europe, Technical data 6814ZZ/5K, single row deep groove ball bearing, pressed steel cage, shields on both sides (3 pages): d 70, D 90, B 10 mm, rs min 0.6, clearance CN, mass 0.137 kg, C 13 400 N, C0 11 900 N, Cu 795 N, f0 16.1, grease limiting speed 41 400 deg/s (= 6900 r/min), Tmin 233.15 K, Tmax 423.15 K, da min 74, Da max 86, ra max 0.6 mm"
+    url: "https://docs.rs-online.com/905c/A700000014895765.pdf"
+    page: "RS Components 699-088 (NTN 6814ZZ/5K) datasheet link"
+    read: "2026-12-23"
   distributor:
     doc: "Distributor listings of SKF bearings (RS Components uk.rs-online.com 2076983 / 2076971, Rubix uk.rubix.com G1321001180)"
     url: "https://uk.rs-online.com/web/p/ball-bearings/2076983"
@@ -785,6 +790,56 @@ bearings:
       non-contact: the loss model takes no seal drag (seals: shields), the property
       that matters for the losses.  SKF lists no metal-shielded 61814 (no -2Z), so
       this is the card for a "ZZ" 61814 too.  Not bench-validated.
+  6814ZZ:
+    description: "NTN 6814ZZ (61814 with metal shields, 'ZZ') - deep groove, series 618, shields both sides, CN clearance (the built CIANO20 200_50, owner 2026-12-23: «200_50 ZZ»)"
+    type: deep_groove
+    d: 70
+    D: 90
+    B: 10
+    d_m: 80
+    balls: steel
+    seals: shields          # metal shields with a gap to the inner ring: no seal drag
+    default_lubricant: MT47
+    n_limit_grease_rpm: 6900
+    n_limit_oil_air_rpm: null    # shielded, greased for life
+    C_kn: 13.4
+    C0_kn: 11.9
+    stiffness_n_per_m: 1.2e+8
+    catalog:
+      manufacturer: NTN
+      part_number: 6814ZZ/5K
+      status: active
+      sources: [ntn_6814zz_5k, skf_friction]
+      prov:
+        d: {type: datasheet, src: ntn_6814zz_5k, note: "70 mm"}
+        D: {type: datasheet, src: ntn_6814zz_5k, note: "90 mm"}
+        B: {type: datasheet, src: ntn_6814zz_5k, note: "10 mm"}
+        d_m: {type: derived, note: "(d + D) / 2"}
+        n_limit_grease_rpm: {type: datasheet, src: ntn_6814zz_5k, note: "grease lubrication limit speed 41 400 deg/s = 6900 r/min (lower than SKF 61814-2RZ's 7500)"}
+        C_kn: {type: datasheet, src: ntn_6814zz_5k, note: "13 400 000 mN"}
+        C0_kn: {type: datasheet, src: ntn_6814zz_5k, note: "11 900 000 mN"}
+        default_lubricant: {type: estimate, note: "TAKEN OVER from the 61814-2RZ card; NTN's standard fill is not named on the sheet"}
+        stiffness_n_per_m: {type: estimate, note: "APPROXIMATE, TAKEN OVER from the 61814-2RZ card (same series and size)"}
+        friction.R1: {type: datasheet, src: skf_friction, note: "SKF table 2, series 618 - TAKEN OVER from the 61814-2RZ card: the SKF model constants are per series, applied here to an NTN bearing of the same series and size"}
+        friction.S1: {type: datasheet, src: skf_friction, note: "SKF table 2, series 618 - TAKEN OVER from the 61814-2RZ card"}
+        friction.K_z: {type: datasheet, src: skf_friction, note: "TAKEN OVER from the 61814-2RZ card"}
+        friction.mu_sl: {type: estimate, note: "TAKEN OVER from the 61814-2RZ card"}
+        friction.ball_density_ratio: {type: derived, note: "1.0 = steel balls"}
+      revision: {n: 1, date: "2026-12-23", by: US-c200-50, why: "owner 2026-12-23: the built CIANO20 200_50 has ZZ bearings; SKF makes no 61814-2Z (PR #843), so the card is a maker that lists one"}
+    friction:
+      R1: 4.7e-7
+      S1: 6.50e-3
+      K_z: 3.1
+      mu_sl: 0.05
+      ball_density_ratio: 1.0
+    note: >-
+      A 61814 with metal shields (JIS designation 6814ZZ), the bearing of the built
+      CIANO20 200_50 (owner 2026-12-23).  Dimensions, C, C0 and the grease limiting
+      speed are NTN's (6814ZZ/5K, CN clearance); the friction constants are SKF's
+      series-618 row, the same as on 61814-2RZ, so the computed losses equal that
+      card's at the same load and speed.  The bearing actually fitted may be of
+      another maker: its own limiting speed and load ratings then apply.  Not
+      bench-validated.
   61810-2Z:
     description: "SKF 61810-2Z (6810ZZ) — deep groove, series 618, metal shields both sides (CIANO42 150_30, production BOM '6810 ZZ' 2026-10-28)"
     type: deep_groove

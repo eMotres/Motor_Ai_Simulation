@@ -138,12 +138,20 @@ def test_c_the_two_ways_out_add_back_to_what_the_rotor_makes(thermal_result):
 
 def test_d_every_share_is_of_the_rotors_own_generation(thermal_result):
     sp = _split((thermal_result.get("cooling") or {}).get("heat_budget") or {})
-    if abs(sp["rotor_W"]) <= 1e-9:
+    # The shares are taken from the unrounded watts, the block prints the watts
+    # to 3 decimals: on a rotor of a few milliwatts those last digits are whole
+    # percents, so the tolerance follows them (and is 0.15 on any larger one).
+    last, rotor = 5e-4, abs(sp["rotor_W"])
+    if rotor <= 2 * last:
         pytest.skip("this machine's rotor makes no measurable loss")
     for w, p in (("gap_W", "gap_pct"), ("bore_W", "bore_pct"),
                  ("axial_shaft_ends_W", "axial_shaft_ends_pct")):
         assert sp[p] == pytest.approx(
-            100.0 * sp[w] / sp["rotor_W"], abs=0.15), (w, sp[w], sp[p])
-    # the two 2-D paths carry everything the axial one does not
+            100.0 * sp[w] / sp["rotor_W"],
+            abs=max(0.15, 0.05 + 100.0 * last * (1.0 + abs(sp[w]) / rotor)
+                    / (rotor - last))), (w, sp[w], sp[p])
+    # the two 2-D paths carry everything the axial one does not, to the closure
+    # test_c allows
     assert (sp["gap_pct"] + sp["bore_pct"]
-            + (sp["axial_shaft_ends_pct"] or 0.0)) == pytest.approx(100.0, abs=2.0)
+            + (sp["axial_shaft_ends_pct"] or 0.0)) == pytest.approx(
+                100.0, abs=max(2.0, 100.0 * 0.5 / rotor))

@@ -84,6 +84,10 @@ MOTOR_GEO_KEYS = (
     "magnet_fill_up", "magnet_fill_down", "magnet_fill_radius", "magnet_lamination",
 )
 
+# Stored duties made before the loss-balance/source corrections must be marked
+# as older builds when their catalog build signatures are compared.
+LOSS_BALANCE_BASIS = "loss_balance_2026_11_29_v1"
+
 
 def _motor_key_overrides(cfg_doc: Optional[dict]) -> Dict[str, float]:
     """The configuration's own MOTOR_GEO_KEYS overrides (numbers only; a null or absent key = the die's value)."""
@@ -1593,6 +1597,7 @@ def _build_sig_of(die_doc: dict, cfg_doc: dict, materials: dict) -> str:
     import hashlib
     import json as _json
     src = {
+        "loss_balance_basis": LOSS_BALANCE_BASIS,
         "geo": die_doc.get("geometry") or {},
         "ov": cfg_doc.get("geometry_overrides") or {},
         "winding": cfg_doc.get("winding") or {},
@@ -1612,6 +1617,8 @@ def _build_sig_of(die_doc: dict, cfg_doc: dict, materials: dict) -> str:
         # result computed before the edit is on an older build.  Absent block =
         # the signature every configuration had before.
         **({"coil": cfg_doc["coil_overrides"]} if cfg_doc.get("coil_overrides") else {}),
+        # External terminal resistance changes the controller's AC boundary.
+        **({"terminals": cfg_doc["terminals"]} if cfg_doc.get("terminals") else {}),
     }
     return hashlib.sha1(
         _json.dumps(src, sort_keys=True, default=str).encode()).hexdigest()[:12]

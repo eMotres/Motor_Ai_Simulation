@@ -457,6 +457,115 @@ def test_a_production_run_never_sees_the_site_key_and_leaves_the_holds(A, tmp_pa
     assert st["holds"] == held and "agent1" not in st
 
 
+# ── one revision with an explicit key (2026-12-23) ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+WHO = ("CIANO28 80", "L8-F450")
+
+
+@pytest.mark.parametrize("method,path", [("POST", P + "revisions/preview"), ("POST", P + "revisions"), ("PUT", P + "files/f1/share")])
+def test_a_revision_is_open_only_with_the_key_and_only_for_the_named_production(A, method, path):
+    assert A.production_refusal(method, path)                                              # plain --production
+    assert A.production_refusal(method, path, {}, WHO) is None
+    assert "take" in A.production_refusal(method, path, {"X-Take-Id": "tk_1"}, WHO)
+    for other in (("CIANO28 80", "L8-F451"), ("CIANO28", "L8-F450"), ("L8-F450", "CIANO28 80")):
+        assert "/".join(other) in A.production_refusal(method, path, {}, other)
+
+
+@pytest.mark.parametrize("method,path", [
+    ("POST", P + "revisions/1.2/ack"), ("POST", P + "revisions/1.2"), ("POST", P + "revisions/1.2/publish"), ("POST", P + "revisions/1.2/resend"), ("PUT", P + "revisions"),
+    ("PATCH", P + "revisions/1.2"), ("DELETE", P + "revisions/1.2"), ("DELETE", P + "revisions"), ("POST", P + "revisions/preview/x"), ("POST", P + "revisions%2Fpreview"),
+    ("POST", P + "members"), ("POST", P + "orders/o1/send"), ("POST", "/api/take"),
+    ("POST", P + "files/f1/share"), ("DELETE", P + "files/f1/share"), ("PUT", P + "files/f1"), ("PUT", P + "files/share"), ("PUT", P + "files/f1/share/x"),
+    ("PUT", P + "files/f1%2Fshare"), ("PUT", "/api/projects/prj_1/files/f1/share")])
+def test_the_key_opens_nothing_else(A, method, path):
+    assert A.production_refusal(method, path, {}, WHO)
+
+
+def test_the_revision_routes_the_key_knows_are_all_there_are(A):
+    """A new revision route must be judged here: only the preview and the publication are open."""
+    import re
+    text = (ROOT / "src/motor_ai_sim/production/routes.py").read_text(encoding="utf-8")
+    assert set(re.findall(r'@router\.(\w+)\("/\{die\}/\{config\}/(revisions[^"]*)"', text)) == {
+        ("get", "revisions"), ("post", "revisions/preview"), ("post", "revisions"), ("post", "revisions/{rev_number}/ack")}
+
+
+@pytest.fixture()
+def revisions():
+    """A stand-in for the site that answers a publication with the codes of ``plan`` in turn ("drop" = the connection ends without an answer), then 200."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    seen, plan = [], []
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a): pass
+        def do_POST(self):
+            self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            seen.append(self.path)
+            code = plan.pop(0) if plan and self.path.endswith("/revisions") else 200
+            if code == "drop":
+                self.close_connection = True
+                return
+            self.send_response(code); self.send_header("Content-Length", "2"); self.end_headers(); self.wfile.write(b"{}")
+    srv = HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield "http://127.0.0.1:%d" % srv.server_address[1], seen, plan
+    srv.shutdown(); srv.server_close()
+
+
+@pytest.mark.parametrize("answers,codes,notes", [
+    ([200], [200, 403, 403], [200]), ([201], [201, 403, 403], [201]),
+    ([422, 200], [422, 200, 403], [422, 200]),                                            # the site refused: nothing was published, it does not count
+    ([500], [500, 403, 403], [500]), (["drop"], [502, 403, 403], ["no answer"])])         # it may have been published: it counts
+def test_one_publication_per_lease_and_any_number_of_previews(A, revisions, answers, codes, notes):
+    import urllib.error, urllib.request
+    api, seen, plan = revisions
+    plan += answers
+    said = []
+
+    def post(at, path, token):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(at + path, method="POST", data=b"{}", headers={"Authorization": "Bearer " + token}), timeout=20) as r:
+                return r.status
+        except urllib.error.HTTPError as e:
+            return e.code
+    with A.production_gate(api, "emk_secret", WHO, said.append) as (at, token):
+        assert [post(at, P + "revisions/preview", token) for _ in range(3)] == [200, 200, 200]
+        assert [post(at, P + "revisions", token) for _ in range(3)] == codes
+        assert said == notes and len([p for p in seen if p.endswith("/revisions")]) == len(notes)     # a refused one never reached the site
+        assert post(at, P + "revisions/preview", token) == 200
+        assert post(at, "/api/production/OTHER/L8-F450/revisions", token) == 403
+    with A.production_gate(api, "emk_secret") as (at, token):
+        assert post(at, P + "revisions/preview", token) == 403 and post(at, P + "revisions", token) == 403
+
+
+def test_the_key_needs_production_and_one_whole_name(A, monkeypatch, capsys):
+    import sys
+    for argv in (["--publish-revision", "D/C"], ["--read-only", "--publish-revision", "D/C"], ["--production", "--publish-revision", "D"],
+                 ["--production", "--publish-revision", "D/C/x"], ["--production", "--publish-revision", "/C"]):
+        monkeypatch.setattr(sys, "argv", ["agent-account", "run", *argv, "--", "true"])
+        with pytest.raises(SystemExit) as e:
+            A.main()
+        assert e.value.code == 2
+    assert "only with --production" in capsys.readouterr().err
+    assert not A.LOG.exists() and not A.STATE.exists()                                      # nothing was leased
+
+
+def test_the_log_names_the_session_and_the_production(A, monkeypatch, revisions):
+    import sys
+    api, seen, _plan = revisions
+    monkeypatch.setenv("MOTRES_API", api)
+    monkeypatch.setattr(A, "site_takes", lambda *a, **k: [])
+    monkeypatch.setattr(A, "workspace_leftovers", lambda *a, **k: {})
+    call = ("import os, urllib.request as u; u.urlopen(u.Request(os.environ['MOTRES_API'] + '%s', method='POST', data=b'{}', "
+            "headers={'Authorization': 'Bearer ' + os.environ['MOTRES_AGENT_KEY']}))" % (P + "revisions"))
+    monkeypatch.setattr(sys, "argv", ["agent-account", "run", "--production", "--publish-revision", "/".join(WHO), "--session", "writer", "--wait-min", "0", "--",
+                                      sys.executable, "-c", call])
+    assert A.main() == 0
+    rows = [x.split("\t")[1:] for x in A.LOG.read_text().splitlines()]
+    assert ["lease-publish-revision", "agent1", "writer", "CIANO28 80/L8-F450"] in rows and ["publish-revision", "agent1", "writer", "CIANO28 80/L8-F450", "200"] in rows
+    assert seen == [P + "revisions"] and "emk_" not in A.LOG.read_text()
+
+
 # ── the site's daily limit (2026-12-23): the answers are shared for 5 minutes and a 429 is waited out ──────────────────────────────────────────────────────
 
 @pytest.fixture()

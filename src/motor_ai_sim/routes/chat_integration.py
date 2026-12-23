@@ -6,6 +6,8 @@ signature is ``chat_calls``.
     GET /api/integrations/chat/projects/{id}/files/{file_id}    the bytes; ``view=glb``: the 3-D view of a model
     POST /api/integrations/chat/people/status                   are these accounts still in order, and from when on do old sign-ins and
                                                                 keys not count (``sign_on_people``; docs/OPENID_CONNECT.md)
+    POST /api/integrations/chat/letters                         the letter to somebody added to a project of the chat
+    GET /api/integrations/chat/letters/template                 its text (``chat_letters``; docs/CHAT_LETTERS.md)
 
 AeroStator decides per call, per person and per file, by the rules of the project page; the chat's own roles add nothing.  Closed here
 in addition: price-restricted and archived files, for everybody.  A project answers only while an admin has linked it to the chat
@@ -33,6 +35,7 @@ _DOC, _MODEL = "d-", "m-"
 _MAX_PEOPLE = 200
 #: 200 ids of 128 characters are about 26 KB
 _MAX_BODY = 64 * 1024
+_MAX_LETTER = 8 * 1024
 
 
 def _refusal(e: CC.Refused) -> JSONResponse:
@@ -203,3 +206,32 @@ def _status(subs: list) -> Dict[str, Dict[str, Any]]:
         return sign_on_people.status("chat", subs)
     except (oauth.OAuthError, users.StoreUnavailable) as e:
         raise CC.Refused(503, "unavailable") from e
+
+
+@router.get("/letters/template")
+def letter_template(request: Request):
+    from motor_ai_sim import chat_letters
+    try:
+        pairs = request.query_params.multi_items()
+        CC.verify("GET", CC.target_of(request), request.headers, dict(pairs).get("n", ""))
+        if [k for k, _v in pairs] != ["n"]:
+            raise CC.Refused(422, "bad_request")
+        return JSONResponse(chat_letters.template(), headers=_NO_STORE)
+    except CC.Refused as e:
+        return _refusal(e)
+
+
+@router.post("/letters")
+async def letter(request: Request):
+    from motor_ai_sim import chat_letters
+    try:
+        raw = await CC.read_body(request, _MAX_LETTER)
+        d = _body(raw)
+        n = d.pop("n", None)
+        CC.verify("POST", CC.target_of(request), request.headers, n if isinstance(n, str) else "", raw)
+        return JSONResponse(await run_in_threadpool(chat_letters.send, d), headers=_NO_STORE)
+    except CC.Refused as e:
+        return _refusal(e)
+    except chat_letters.Refused as e:
+        wait = {"Retry-After": str(e.retry_after)} if e.retry_after else {}
+        return JSONResponse({"error": e.code}, status_code=e.status, headers={**_NO_STORE, **wait})

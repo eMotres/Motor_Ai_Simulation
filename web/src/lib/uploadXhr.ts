@@ -1,6 +1,8 @@
 /** Multipart upload through XMLHttpRequest, the only browser API that reports the bytes SENT (fetch does not).
  *  Auth, answers and the refusal / idle notices follow the fetch wrapper (lib/apiAuth.ts); credentials stay as fetch's default
  *  (same-origin cookies only: the API is called with a Bearer header, never with cookies). */
+import { framedRefusal } from './framed.ts';
+
 // apiAuth is loaded when a file is sent: it reads `window` at import time, and the API modules are also imported by node tests
 const auth = () => import('./apiAuth');
 
@@ -18,6 +20,8 @@ export class UploadNetworkError extends Error { constructor() { super('Network e
 /** POST `form` to `url`; resolves with the status and the parsed JSON (null when the answer is not JSON) for ANY HTTP status,
  *  so the caller maps errors exactly as it does for fetch.  Rejects with UploadAborted / UploadNetworkError. */
 export async function xhrPost(url: string, form: FormData, o: XhrUploadOptions = {}): Promise<XhrAnswer> {
+  const refused = framedRefusal('POST', url);
+  if (refused) return { status: refused.status, body: await refused.json() };
   const { authTokenForUrl, noteApiAnswer } = await auth();
   const token = await authTokenForUrl(url);
   if (o.signal?.aborted) throw new UploadAborted();

@@ -7,6 +7,8 @@
  *  - Only view choices are stored: ids of tabs, sections, projects and steps.  Never a secret, token, password or key.
  *  Pure functions (no React) so they run under `node --test`; the hook lives in useRememberedView.ts. */
 
+import { isFramed } from './framed.ts';
+
 export const VIEW_PREFIX = 'view.';
 
 /** Keys that must never be used for view memory. */
@@ -15,7 +17,8 @@ const FORBIDDEN = /token|secret|password|passwd|credential|api[-_.]?key|bearer|s
 export interface ViewStorage { getItem(key: string): string | null; setItem(key: string, value: string): void; removeItem(key: string): void }
 
 function defaultStorage(): ViewStorage | null {
-  try { return typeof localStorage === 'undefined' ? null : localStorage; } catch { return null; }
+  // inside the chat's frame the view belongs to the frame: the ordinary tabs of this browser keep their own
+  try { return isFramed() ? sessionStorage : typeof localStorage === 'undefined' ? null : localStorage; } catch { return null; }
 }
 
 /** `view.<scope>`: scope is a dotted page path, e.g. `development.<user email>` or `admin.section`. */

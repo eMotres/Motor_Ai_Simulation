@@ -10,6 +10,8 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Box, Button, CircularProgress, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 import HelpTip from '../../../components/common/HelpTip';
+import { OwnTabButton } from '../../../components/common/FramedShell';
+import { isFramed } from '../../../lib/framed';
 import { productionApi } from '../api';
 import type { ProductionLink } from '../../../lib/productionLink';
 import type { ProductionAccess } from '../types';
@@ -55,13 +57,13 @@ const ShareLinkEntry: React.FC<{ link: ProductionLink; children: React.ReactNode
         {state.kind === 'none' && (
           <>
             <Typography sx={{ fontSize: 14 }}>{state.requested ? t('access.requested') : t('access.none')}</Typography>
-            {!state.requested && (
+            {!state.requested && (isFramed() ? <OwnTabButton variant="contained" label={t('access.request')} testId="framed-request-access" /> : (
               <Button size="small" variant="contained" disabled={busy} sx={{ textTransform: 'none' }} onClick={request}>
                 {t('access.request')}
               </Button>
-            )}
+            ))}
             <HelpTip title={t('access.tip')} />
-            <Button size="small" sx={{ textTransform: 'none' }} href="/">{t('access.home')}</Button>
+            {!isFramed() && <Button size="small" sx={{ textTransform: 'none' }} href="/">{t('access.home')}</Button>}
           </>
         )}
       </Box>

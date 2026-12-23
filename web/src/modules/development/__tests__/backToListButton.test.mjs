@@ -102,7 +102,8 @@ test('Projects tab: exactly ONE return to the project list, for every role and e
   // the title row now starts with the title itself: no empty slot left before it
   assert.ok(page.includes("<Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1.5, flexWrap: 'wrap' }}><Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flex: 1"));
   // the header button is not behind a role or a tab: it sits in <HeaderTabs> outside every view / role condition
-  const block = page.slice(page.indexOf('<HeaderTabs tab="development">'), page.indexOf('<SubTabs'));
+  // (the one exception: the chat's frame shows a single project and has no list to return to)
+  const block = page.slice(page.indexOf('<HeaderTabs tab="development">'), page.indexOf('<SubTabs')).replace('{!isFramed() && <BackToListButton', '<BackToListButton');
   assert.ok(!/&&\s*<BackToListButton|\?\s*<BackToListButton/.test(block), 'not conditional');
 });
 

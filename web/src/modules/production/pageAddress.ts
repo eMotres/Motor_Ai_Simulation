@@ -4,7 +4,7 @@
  *  - Documents tab entered by a shared documents link: that link.
  *  - A tab entered by a link: that link.
  *  - otherwise: `null` = nothing to write; `'/'` = go back to the app root (the bar still holds a production link). */
-import { appLinkPath } from '../../lib/appLink';
+import { appLinkPath, type ProductionTabId } from '../../lib/appLink';
 import { productionLinkPath } from '../../lib/productionLink';
 
 export interface PageAddressInput {
@@ -12,6 +12,8 @@ export interface PageAddressInput {
   link?: { since?: string; ids?: string[]; invalidIds?: true } | null; initialTab?: string; itemId?: string;
   /** the 3D tab's selection as a link item (`step.<id>` / `part.<id>`, see helpers.modelItemOf), or null for the whole model */
   modelItem?: string | null;
+  /** inside the chat's frame every tab has its address: the frame may not go back to the app root */
+  framed?: boolean;
 }
 
 export function pageAddress(i: PageAddressInput): string | null | 'ROOT' {
@@ -25,5 +27,6 @@ export function pageAddress(i: PageAddressInput): string | null | 'ROOT' {
   if (!i.hasEntryLink && i.initialTab && i.tab === i.initialTab) {
     return appLinkPath({ kind: 'production', die: i.die, config: i.config, tab: i.initialTab as never, ...(i.itemId && i.initialTab !== 'assembly' && i.initialTab !== '3d' ? { item: i.itemId } : {}) });
   }
+  if (i.framed) return appLinkPath({ kind: 'production', die: i.die, config: i.config, tab: i.tab as ProductionTabId });
   return 'ROOT';
 }

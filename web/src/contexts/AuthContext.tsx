@@ -15,6 +15,7 @@ import IdleSignedOutNotice from '../components/auth/IdleSignedOutNotice';
 import { pendingEmailLink, requestedAuthMode } from '../lib/localAuth';
 import { meFailureAction, meResponseUsable, meRetryDelayMs } from '../lib/authFallback';
 import { addressAfterSignIn, isAppLinkPath, rememberReturnTo, takeReturnTo } from '../lib/appLink';
+import { isFramed, offerOwnTab } from '../lib/framed';
 import { isEmbedPath } from '../lib/embedPage';
 import { applyLandingMotor } from '../lib/landingMotorApply';
 
@@ -148,7 +149,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // A mailed ?verify= / ?reset= link opens the dialog, which consumes it; so
   // does ?signup=1 / ?signin=1 (the links the MCP discovery tools hand out).
   const [loginOpen, setLoginOpen] = useState<boolean>(
-    () => !embedded && (pendingEmailLink() !== null || (requestedAuthMode() !== null && !getStoredUser())));
+    () => !embedded && !isFramed() && (pendingEmailLink() !== null || (requestedAuthMode() !== null && !getStoredUser())));
   const [loginOpts, setLoginOpts] = useState<SignInOptions>(
     () => ({ mode: requestedAuthMode() ?? 'signin' }));
   // A link to a page of the app (a production or one of its tabs, a development project, a motor step - the links in the activity
@@ -159,6 +160,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const shareDialogShown = React.useRef(false);
   useEffect(() => {
     if (shareDialogShown.current || !resolved || user || !enforced) return;
+    if (isFramed()) return;                                            // signing in happens in a tab of its own (components/common/FramedShell)
     if (!isAppLinkPath(window.location.pathname, window.location.search)) return;
     try { rememberReturnTo(window.sessionStorage, window.location.pathname, window.location.search); } catch { /* storage blocked */ }
     shareDialogShown.current = true;
@@ -301,6 +303,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [loadRole]);
 
   const signIn = useCallback(async (opts?: SignInOptions) => {
+    if (isFramed()) { offerOwnTab(); return; }
     setLoginOpts({ mode: opts?.mode ?? 'signin', tab: opts?.tab, returnTo: opts?.returnTo });
     setLoginOpen(true);
   }, []);
@@ -341,7 +344,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       {children}
       <LoginDialog open={loginOpen} onClose={() => setLoginOpen(false)} onSignedIn={onSignedIn}
         initialMode={loginOpts.mode} initialTab={loginOpts.tab} returnTo={loginOpts.returnTo} />
-      <IdleSignedOutNotice open={idleClosed && !user && !embedded} onClose={() => setIdleClosed(false)}
+      <IdleSignedOutNotice open={idleClosed && !user && !embedded && !isFramed()} onClose={() => setIdleClosed(false)}
         onSignIn={() => { setIdleClosed(false); void signIn(); }} />
       <Snackbar open={storeBusy} anchorOrigin={{ vertical: 'bottom', horizontal: 'left' }}>
         <Alert severity="warning" variant="outlined" sx={{ fontSize: 12, py: 0.25 }}>

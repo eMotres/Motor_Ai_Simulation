@@ -3,7 +3,15 @@
 // whole motor store (and everything it imports) into the first-load bundle.  motorStore.ts
 // re-exports both names, so every existing import keeps working.
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { createJSONStorage, persist } from 'zustand/middleware';
+import { framedStartTab, framedTabAllowed, isFramed, offerOwnTab } from '../lib/framed';
+
+// In the chat's frame (lib/framed): the app starts on the project, and its page is not remembered for the ordinary tabs of this browser.
+const framed = isFramed();
+const forThisPage = (): Storage => {
+  const kept = new Map<string, string>();
+  return { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => { kept.set(k, v); }, removeItem: (k: string) => { kept.delete(k); } } as Storage;
+};
 
 // Component visibility keys
 export type CompKey = 'stator' | 'rotor' | 'magnets' | 'coils' | 'shaft' | 'sleeve' | 'in_band' | 'out_band' | 'wire_insulation' | 'slot_insulation';
@@ -63,7 +71,7 @@ export const useUIStore = create<UIState>()(
   persist(
     (set) => ({
       sidebarOpen: true,
-      activeTab: 'motors',
+      activeTab: (framed ? framedStartTab(window.location.pathname) : 'motors') as UIState['activeTab'],
       showWireframe: false,
       showAxes: true,
       showGrid: true,
@@ -91,7 +99,7 @@ export const useUIStore = create<UIState>()(
       setSelectedPart: (key) => set({ selectedPart: key }),
 
       toggleSidebar: () => set((state) => ({ sidebarOpen: !state.sidebarOpen })),
-      setActiveTab: (tab) => set({ activeTab: tab }),
+      setActiveTab: (tab) => { if (framed && !framedTabAllowed(tab)) offerOwnTab(); else set({ activeTab: tab }); },
       toggleWireframe: () => set((state) => ({ showWireframe: !state.showWireframe })),
       toggleAxes: () => set((state) => ({ showAxes: !state.showAxes })),
       toggleGrid: () => set((state) => ({ showGrid: !state.showGrid })),
@@ -133,6 +141,7 @@ export const useUIStore = create<UIState>()(
     {
       name: 'motor-ui-storage',
       version: 2,
+      ...(framed ? { storage: createJSONStorage(forThisPage) } : {}),
       // v1: the FEM sliding-band air domains (in_band/out_band) used to default visible and were
       // drawn as big translucent disks covering the whole motor — it looked like a geometry glitch.
       // Force them off once for users who persisted the old default; they remain toggleable.

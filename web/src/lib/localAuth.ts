@@ -6,6 +6,7 @@
 // every API call carries. Rights (role/admin) always live server-side in
 // config/users.json + ADMIN_EMAILS — nothing here is trusted for authorization.
 import { resolveLegalUrl, signupPayload, type LegalLang } from './legalLogic';
+import { isFramed } from './framed.ts';
 import { handoffFromLocation, ticketEmail } from './regionRedirect';
 
 const API = (import.meta.env.VITE_API_URL ?? 'http://localhost:8001').replace(/\/$/, '');
@@ -43,9 +44,9 @@ export function setSessionRole(role: { isAdmin: boolean; enforced: boolean }): v
 }
 
 /** True when this session may write the SHARED server config: the backend is
- *  unenforced (local dev) or the account is admin. */
+ *  unenforced (local dev) or the account is admin.  Never from a frame (lib/framed). */
 export function canWriteServer(): boolean {
-  return !_role.enforced || _role.isAdmin;
+  return !isFramed() && (!_role.enforced || _role.isAdmin);
 }
 
 export function getStoredUser(): SessionUser | null {

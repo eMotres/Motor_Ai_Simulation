@@ -5,6 +5,7 @@ import base64
 import hashlib
 import json
 import secrets
+import socket
 import time
 from urllib.parse import parse_qs, urlencode, urlsplit
 
@@ -800,6 +801,27 @@ def test_disabling_ends_everything_for_good(web, monkeypatch):
     _patch(web, monkeypatch, disabled=False)
     assert S.get(sid)["revoked"] and ended == [WHO]
     assert _userinfo(web, out) == 401 and _refresh(web, out["refresh_token"]).json()["error"] == "invalid_grant"
+
+
+def test_sign_out_and_blocking_call_nobody(web, monkeypatch):
+    """No back channel: the applications find out when they ask, so an application that is down delays nobody here."""
+    _, one = _login()
+    _, two = _login()
+    out = [_sign_on(web, c, hdr=h) for c, h in (("chat", one), ("shop", one), ("erp", two))]
+    called = []
+
+    def no(*a, **k):
+        called.append(a)
+        raise OSError("no network in this test")
+
+    monkeypatch.setattr(socket, "getaddrinfo", no)
+    monkeypatch.setattr(socket.socket, "connect", no)
+    monkeypatch.setattr(socket.socket, "connect_ex", no)
+    assert web.post("/api/auth/logout", headers=one).status_code == 200
+    assert [_userinfo(web, o) for o in out] == [401, 401, 200]
+    _patch(web, monkeypatch, disabled=True)
+    assert _userinfo(web, out[2]) == 401
+    assert called == []
 
 
 def test_a_password_change_is_a_new_sign_in_of_this_session(web):

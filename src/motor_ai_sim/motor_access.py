@@ -50,6 +50,7 @@ from typing import Optional
 
 from motor_ai_sim.auth import ANON_OWNER, caller_identity
 from motor_ai_sim.config import DEFAULT_CONFIG_PATH
+from motor_ai_sim.safe_paths import request_path
 
 import contextlib as _contextlib
 import contextvars as _contextvars
@@ -904,7 +905,7 @@ def _config_path_check(request) -> None:
     # configuration gets (403 before 404 for a non-admin).
     if request.method not in ("GET", "HEAD"):
         return
-    path = request.url.path
+    path = request_path(request)
     if path.startswith(SELF_GATED_PREFIXES) or path.endswith(SELF_GATED_SUFFIXES) or _project_motor_route(path):
         return
     from fastapi import HTTPException

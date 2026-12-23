@@ -30,6 +30,7 @@ from typing import Optional
 logger = logging.getLogger(__name__)
 
 from motor_ai_sim import client_ip as _client_ip
+from motor_ai_sim.safe_paths import request_path
 from fastapi import Header, HTTPException
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
@@ -1151,7 +1152,7 @@ _INTERNAL_PATHS = frozenset({"/api/worker/state", "/api/worker/drain"})
 
 
 def _deploy_loopback(request: Request) -> bool:
-    path = request.url.path
+    path = request_path(request)
     if path not in _DEPLOY_LOOPBACK_PATHS:
         return False
     host = request.client.host if request.client else ""
@@ -1191,7 +1192,7 @@ class RoleGateMiddleware(BaseHTTPMiddleware):
 
     async def dispatch(self, request: Request, call_next):
         _authz = request.headers.get("authorization")
-        path = request.url.path
+        path = request_path(request)
         is_agent_key = (path == "/api" or path.startswith("/api/")) and _is_agent_key_header(_authz)
         if request.method != "OPTIONS" and (is_agent_key or not _deploy_loopback(request)):
             closed = not public_exhibit() and not anonymous_allowed(path, request.method)

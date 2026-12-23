@@ -231,19 +231,77 @@ def test_a_the_housing_film_is_convection_plus_radiation(robot):
     assert b["housing_W"] == pytest.approx(
         o["h_total"] * o["area_m2"] * (o["t_wall_c"] - o["t_sink_c"]),
         rel=0.02), (o, b["housing_W"])
-    # …and the housing is the Ø85 machine's own outer boundary — the area the
-    # SOLVER walked, not a cylinder assumed here.  It is a little larger than the
-    # plain πDL (3.47e-3 m²) because this stator has outer cuts, and those walls
-    # are open to the room exactly like the rest of the boundary; what would be
-    # wrong is an area of a different ORDER, which is what a wedge counted once
-    # or four times over looks like.
-    _cyl = math.pi * 0.085 * 0.013
-    assert _cyl <= o["area_m2"] <= 1.3 * _cyl, o["area_m2"]
+    # …and the area is the ENVELOPE of the Ø85 machine: this stator has outer
+    # cuts, and their walls see each other and standing air, not the room.
+    assert o["area_m2"] == pytest.approx(math.pi * 0.085 * 0.013, abs=1e-6)
     # On a small machine in still air radiation is not a correction: it carries
     # MORE than the convection does.
     assert o["h_rad"] > o["h_conv"]
     assert b["housing_convection_W"] + b["housing_radiation_W"] == pytest.approx(
         b["housing_W"], abs=0.01)
+
+
+def test_a1_the_contour_is_the_drawing_s_own(robot):
+    """The boundary the SOLVER walked against the stator outline it was meshed
+    from — the exact figure, so a wedge counted once or four times over, a lost
+    notch wall and a swept-in cut line all fail here."""
+    from motor_ai_sim.cadquery_geometry import CadQueryMotor
+
+    m = CadQueryMotor()
+    m.set_parameters(dict(L13_GEO))
+    st = m.get_2d_polygons(rotor_angle_deg=0.0)["stator"]
+    drawn = st.exterior.length * 1e-3 * L13_GEO["motor_length"] * 1e-3
+    assert robot["cooling"]["outer"]["contour_area_m2"] == pytest.approx(
+        drawn, rel=0.01)
+
+
+def _outer_surface(monkeypatch, geo, **over):
+    """What the route hands the conduction solve for the OD, per pass."""
+    from motor_ai_sim.routes import thermal as th
+    from motor_ai_sim.simulation import thermal_solver_2d as ts
+
+    seen, real = [], ts.solve_steady_thermal
+
+    def spy(*a, **k):
+        seen.append(dict(k["surfaces"][0]))
+        return real(*a, **k)
+
+    monkeypatch.setattr(ts, "solve_steady_thermal", spy)
+    th._FIELD_CACHE.clear()
+    r = _solve(**{**ROBOT, "geo": json.dumps({**L13_GEO, **geo}), **over})
+    return seen, r["cooling"]["outer"]
+
+
+def test_a3_only_still_air_and_the_housing_read_the_notches(em_run, monkeypatch):
+    """Still air: the envelope.  A housing: the iron arcs.  A film the caller
+    or a coolant gives stays on the whole contour, as it was."""
+    s, _ = _outer_surface(monkeypatch, {})
+    assert all(x["h"] == 0.0 and x["envelope"]["h"] > 0.0 for x in s)
+    s, o = _outer_surface(monkeypatch, {}, heat_path="housing")
+    assert all(x["facets"] == "outer_od" and "envelope" not in x for x in s)
+    assert o["area_m2"] < math.pi * 0.085 * 0.013
+    for mode in (dict(cooling_mode="manual", h_conv=300.0),
+                 dict(cooling_mode="air", air_speed_mps=20.0),
+                 dict(cooling_mode="liquid", flow_lpm=5.0)):
+        s, _ = _outer_surface(monkeypatch, {}, bore_mode="none", **mode)
+        assert all(set(x) == {"name", "h", "t_sink"} for x in s), (mode, s)
+
+
+def test_a4_air_at_rest_and_slow_air_never_cool_less_than_still_air(
+        em_run, monkeypatch):
+    from motor_ai_sim.simulation import cooling_models as cm
+
+    def film(v):
+        _, o = _outer_surface(monkeypatch, {}, cooling_mode="air",
+                              bore_mode="none", air_speed_mps=v)
+        return o["h_conv"] * o["area_m2"], o
+
+    g0, o0 = film(0.0)
+    assert o0["area_m2"] == pytest.approx(math.pi * 0.085 * 0.013, abs=1e-6)
+    assert o0["h_conv"] == pytest.approx(cm.NATURAL_CONVECTION_H)
+    g1, _ = film(0.3)
+    g2, _ = film(1.0)
+    assert g0 <= g1 * (1.0 + 1e-6) and g1 < g2
 
 
 def test_a2_the_bore_is_open_and_unventilated(robot):

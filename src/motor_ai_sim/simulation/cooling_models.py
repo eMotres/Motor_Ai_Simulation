@@ -127,6 +127,21 @@ JACKET_CHANNEL_W_M = 0.010
 #: model are talking about the same housing.
 NATURAL_CONVECTION_H = 7.0
 
+#: A STATOR WITH OUTER NOTCHES IN STILL AIR gives heat to the room as its CONVEX
+#: ENVELOPE π·D·L, not as its contour (``still_air_envelope``).  Radiation: the
+#: notch walls mostly see each other, and what leaves the notch leaves through its
+#: opening, which lies on the envelope.  Convection: the still-air boundary layer
+#: (≈ D/Nu, some 5 mm on Ø85) is as wide as the notch opening, so the notch holds
+#: warm air.  K. Ben Abdelmlek, F. Ben Nejma, "Impact of grooved cylinder on heat
+#: transfer by natural convection in cylindrical geometry", Advances in Mechanical
+#: Engineering 14 (2022), doi 10.1177/16878132221119906: a groove in a horizontal
+#: cylinder LOWERS the total natural-convection heat, by up to 9.4 % (triangular)
+#: and 9.3–12.4 % (small round pair), Ra 1e3–1e6.  So the smooth cylinder is the
+#: most a notched one can give; the loss itself is not taken off here (one or two
+#: grooves there, a dozen on a stator).
+STILL_AIR_ENVELOPE_NOTE = (
+    "a stator with outer notches: still air and radiation act on the envelope π·D·L, not on the notch walls")
+
 #: Stefan–Boltzmann constant σ [W/m²·K⁴] — the 2019 SI definition, exact.
 STEFAN_BOLTZMANN = 5.670374419e-8
 
@@ -413,6 +428,17 @@ def outer_manual(*, h_conv: float, t_ambient_c: float,
                     note="h supplied by the caller; sink held at ambient")
 
 
+def cross_flow_h(*, air_speed_mps: float, t_ambient_c: float, d_housing_m: float,
+                 props: Optional[FluidProps] = None) -> Tuple[float, float, float]:
+    """``(h, Re, Nu)`` of the forced film alone, no still-air floor."""
+    p = props or air_properties(t_ambient_c)
+    d = max(float(d_housing_m), 1e-4)
+    v = max(float(air_speed_mps), 0.0)
+    re = v * d / p.nu if v > 0.0 else 0.0
+    nu = churchill_bernstein_nu(re, p.pr) if re > 1.0 else 0.0
+    return (nu * p.k / d if nu else 0.0), re, nu
+
+
 def outer_air(*, air_speed_mps: float, t_ambient_c: float, d_housing_m: float,
               area_m2: float = 0.0, heat_w: float = 0.0,
               props: Optional[FluidProps] = None) -> Dict[str, Any]:
@@ -424,12 +450,9 @@ def outer_air(*, air_speed_mps: float, t_ambient_c: float, d_housing_m: float,
     temperature (film-temperature refinement is inside the correlation's own
     scatter here).
     """
-    p = props or air_properties(t_ambient_c)
-    d = max(float(d_housing_m), 1e-4)
     v = max(float(air_speed_mps), 0.0)
-    re = v * d / p.nu if v > 0.0 else 0.0
-    nu = churchill_bernstein_nu(re, p.pr) if re > 1.0 else 0.0
-    h_forced = nu * p.k / d if nu else 0.0
+    h_forced, re, nu = cross_flow_h(air_speed_mps=v, t_ambient_c=t_ambient_c,
+                                    d_housing_m=d_housing_m, props=props)
     h = max(h_forced, NATURAL_CONVECTION_H)
     forced = h_forced > NATURAL_CONVECTION_H
     return _surface("air", h_conv=h, t_sink_c=t_ambient_c,
@@ -1176,7 +1199,8 @@ def mount_path(*, g_w_per_k: float,
 
 HEAT_PATHS = ("housing", "shaft", "both", "none")
 
-#: Stator OD ↔ housing contact, W/m²·K on the OD area π·D·L_stack.  A press or
+#: Stator OD ↔ housing contact, W/m²·K on the iron arcs of the OD (π·D·L_stack
+#: when the stator has no outer notches).  A press or
 #: bonded fit of laminations in an aluminium housing is quoted at roughly
 #: 1000–5000 W/m²·K; the lower-middle of that band.
 HOUSING_CONTACT_H = 2000.0
@@ -1300,9 +1324,12 @@ def sleeve_contact_path(*, r_od_m: float, stack_m: float,
             "wall_mm": t * 1e3, "k_sleeve": float(k_sleeve)}
 
 
-def housing_contact_g(*, d_stator_m: float, stack_m: float) -> float:
-    """Stator OD → housing, W/K: ``HOUSING_CONTACT_H`` over π·D·L_stack."""
-    return HOUSING_CONTACT_H * math.pi * float(d_stator_m) * float(stack_m)
+def housing_contact_g(*, d_stator_m: float, stack_m: float,
+                      contact_fraction: float = 1.0) -> float:
+    """Stator OD → housing, W/K: ``HOUSING_CONTACT_H`` over the iron arcs of
+    π·D·L_stack (``contact_fraction`` of it: a notch wall touches no housing)."""
+    return (HOUSING_CONTACT_H * math.pi * float(d_stator_m) * float(stack_m)
+            * float(contact_fraction))
 
 
 def bearing_path(*, d_out_m: float, d_in_m: float, k_shaft: float,

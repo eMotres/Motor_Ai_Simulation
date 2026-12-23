@@ -8929,9 +8929,9 @@ def _cr_scaled_map(em: Dict[str, Any], factor: float) -> Dict[str, Any]:
 
     The current-scaling twin of ``routes.thermal._scaled_copper_map``, and it is
     deliberately ONE factor over the whole copper: ``factor`` already carries
-    both ``s**2`` and the copper's own rho ratio, the map does not carry the
-    DC/AC split per ELEMENT, and the thermal solve spreads the copper total
-    uniformly over the coil domain anyway (``q_cu`` in ``solve_thermal_field``).
+    both ``s**2`` and the copper's own temperature law, and the map does not
+    carry the DC/AC split per ELEMENT (the thermal solve keeps the map's spread
+    over the conductors, ``routes.thermal._copper_heat_shape``).
     Iron, magnet, shaft and sleeve losses are untouched — they do not move with
     the winding's current at a fixed field to first order, which is the
     approximation ``coupled_continuous_rating`` states out loud.

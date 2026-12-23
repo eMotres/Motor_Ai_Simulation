@@ -70,6 +70,8 @@ ACTIVITY_WRITE_INTERVAL_S = 60.0
 #: How often a process sweeps the registry for idle sessions nobody returns to.
 SWEEP_EVERY_S = 300.0
 IDLE_REASON = "idle_timeout"
+#: Ended on purpose: a sign-out, a password change, an administrator.
+EXPLICIT_REASON = "explicit"
 #: The event log is trimmed to its second half when it grows past this.
 _EVENTS_MAX_BYTES = 20 * 1024 * 1024
 
@@ -231,13 +233,15 @@ def revoke(sid: str) -> Optional[dict]:
             return None
         rec["revoked"] = True
         rec["revoked_at"] = time.time()
+        rec["revoked_reason"] = EXPLICIT_REASON
         d[sid] = rec
         _save(d)
         return rec
 
 
 def revoke_all(email: str, *, keep_sid: str = "") -> int:
-    """Revoke every live session of an account → how many were revoked.
+    """Revoke every live session of an account → how many were revoked.  A session already closed for idling is not counted,
+    but it takes the explicit reason too: the applications signed on through it end with it.
     ``keep_sid``: the one session that stays (the one changing its own password)."""
     email = _norm(email)
     with _LOCK:
@@ -245,14 +249,17 @@ def revoke_all(email: str, *, keep_sid: str = "") -> int:
             d = _load()
         except StoreUnavailable:
             return 0
-        n = 0
+        n, changed = 0, False
         for sid, rec in d.items():
-            if isinstance(rec, dict) and _norm(rec.get("email")) == email \
-                    and not rec.get("revoked") and not (keep_sid and sid == keep_sid):
+            if not isinstance(rec, dict) or _norm(rec.get("email")) != email or (keep_sid and sid == keep_sid):
+                continue
+            live = not rec.get("revoked")
+            if live or rec.get("revoked_reason") == IDLE_REASON:
                 rec["revoked"] = True
                 rec["revoked_at"] = time.time()
-                n += 1
-        if n:
+                rec["revoked_reason"] = EXPLICIT_REASON
+                n, changed = n + live, True
+        if changed:
             _save(d)
         return n
 

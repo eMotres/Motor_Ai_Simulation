@@ -180,7 +180,9 @@ def test_a_duty_changed_during_the_solve_is_not_overwritten(shop, monkeypatch):
     ("store_run_point", {"I_phase_rms": 31.0}),
     ("store_run_hold", {"hold_torque": ...}),
     ("store_run_steps", {"n_steps_per_period": 48}),
-    ("store_run_steps", {"inverter": {"n_steps_per_period": 72}}),
+    ("store_run_steps", {"n_steps_per_period": ...}),
+    ("store_run_steps", {"drive": "pwm", "inverter": {"n_steps_per_period": 72}}),
+    ("store_run_steps", {"drive": "pwm", "inverter": {"f_carrier_hz": 1000.0}}),
     ("store_run_gap_layers", {"gap_layers": 1}),
     ("store_run_materials", {"mat": '{"assignment": {"magnet": "F45SH"}}'}),
 ])
@@ -189,6 +191,15 @@ def test_what_can_be_known_is_refused_before_the_solve(shop, code, over):
         shop.run(**over)
     assert e.value.status_code == 422 and e.value.detail["error_code"] == code
     assert shop.calls == []
+
+
+def test_the_steps_a_run_will_solve():
+    assert run_save.steps_of({"n_steps_per_period": 96}) == (96.0, "n_steps_per_period")
+    # a bridge does not solve the sine count; without a count of its own it takes 20 samples of each carrier period
+    pwm = {"drive": "pwm", "n_steps_per_period": 96, "rpm": 3000, "geo": '{"num_poles": 14}'}
+    assert run_save.steps_of({**pwm, "inverter": {"n_steps_per_period": 240}}) == (240.0, "inverter.n_steps_per_period")
+    for f_c, steps in ((1000.0, 60.0), (20000.0, 1140.0)):
+        assert run_save.steps_of({**pwm, "inverter": {"f_carrier_hz": f_c}}) == (steps, "inverter.n_steps_per_period")
 
 
 def test_an_unknown_duty_another_machine_and_a_missing_right_stop_before_the_solve(shop, monkeypatch):

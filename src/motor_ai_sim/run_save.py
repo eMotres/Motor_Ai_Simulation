@@ -8,7 +8,8 @@ refused save is reported beside the answer (``stored_run: {"ok": false, "code", 
 What is filed: a steady run inside its limits, or a run at the instant a limit is reached, MARKED as time-limited (the
 mesh note and the duty's note say which part, the limit, the seconds and the starting temperature).  A runaway, a loop
 that did not settle, a magnet over its limit and a Br loss at or over the limit are refused, and so is a run below the
-settings of a final point (:data:`MIN_STEPS`, :data:`GAP_ROWS`).
+settings of a final point (:data:`MIN_STEPS`, :data:`GAP_ROWS`).  Those settings are asked twice: of the request before the
+solve (:func:`steps_of`) and of the answer after it (:func:`check_settings`).
 
 The three saves follow one another: ``duty`` (the point, its settings and summary), ``result`` (the table's numbers),
 ``run`` (the waveforms).  ``filed`` of the report names the ones that are in the record, also when a later one was refused.
@@ -19,7 +20,7 @@ import copy
 import json
 import logging
 import math
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from motor_ai_sim import demag_limit as _dml
 
@@ -242,6 +243,25 @@ def _solved_geo_sig(body: Dict[str, Any]) -> str:
     return _geo_sig(g)
 
 
+def steps_of(body: Dict[str, Any]) -> Tuple[Optional[float], str]:
+    """The steps per period this run will solve and the field that sets them.
+
+    The solver delivers the count it is asked for: a count that does not divide the slip ring raises the ring.  A sine run
+    takes the request's own count (named by then, also when the request left it out); a bridge takes
+    ``inverter.n_steps_per_period``, else the carrier's rule.
+    """
+    from motor_ai_sim.routes import coupled as _rc
+    if _rc._coupled_drive(body) not in _rc._BRIDGE_DRIVES:
+        return num(body.get("n_steps_per_period")), "n_steps_per_period"
+    inv = body.get("inverter") if isinstance(body.get("inverter"), dict) else {}
+    field = "inverter.n_steps_per_period"
+    if inv.get("n_steps_per_period") is not None:
+        return num(inv["n_steps_per_period"]), field
+    f_c = num(inv.get("f_carrier_hz")) or num(_rc._drive_carrier(body, default=True)["hz"])
+    f_el = (num(body.get("rpm")) or 0.0) * _rc._pole_pairs(body) / 60.0
+    return (float(_rc._pwm_steps_per_period(f_c, f_el)) if f_c and f_el else None), field
+
+
 def prepare(body: Dict[str, Any], authorization: Optional[str], *, recorded: bool, refuse) -> Dict[str, Any]:
     """Everything that can refuse the save before the solve.  ``refuse(message, fields, code)`` builds the route's 422."""
     from motor_ai_sim import takes as _tk
@@ -260,10 +280,10 @@ def prepare(body: Dict[str, Any], authorization: Optional[str], *, recorded: boo
     if _solve_to(body) == "continuous":
         raise refuse("store_run files a run at the duty's own current; a search for the continuous current ends at another one.",
                      ["solve_to"], "store_run_search")
-    steps = [num(v) for v in (body.get("n_steps_per_period"), (body.get("inverter") or {}).get("n_steps_per_period")) if v is not None]
-    if any(v is None or v < MIN_STEPS for v in steps):
-        raise refuse("store_run files a final point: send n_steps_per_period %d or more." % MIN_STEPS,
-                     ["n_steps_per_period"], "store_run_steps")
+    steps, field = steps_of(body)
+    if steps is None or steps < MIN_STEPS:
+        raise refuse("store_run files a final point: send %s %d or more (this run would use %s)."
+                     % (field, MIN_STEPS, "no stated number" if steps is None else "%g" % steps), [field], "store_run_steps")
     rows = resolve_gap_layers(body.get("gap_layers"))[0]
     if rows != GAP_ROWS:
         raise refuse("store_run files a final point: send gap_layers %d (this run would use %g)." % (GAP_ROWS, rows),

@@ -102,6 +102,23 @@ def test_a_changed_operating_point_solves_again(client, sandbox, monkeypatch):
     assert calls["em"] == 2, "a different current must not be a history hit"
 
 
+def test_a_named_coldest_start_is_another_result(client, sandbox, monkeypatch):
+    """2026-12-23: an answer without the cold start is not served for a request
+    that names one, nor the answer of another start temperature."""
+    calls = _fake_the_halves(monkeypatch)
+    body = {**LOOP_BODY, "I_phase_rms": 20.06}
+
+    def _go(**kw):
+        out = client.post("/api/coupled/run", json={**body, **kw}).json()
+        return calls["em"], bool(out.get("served_from_history"))
+
+    assert _go() == (1, False)
+    assert _go(br_cold_start_c=-20) == (2, False)
+    assert _go(br_cold_start_c=-40) == (3, False)
+    assert _go(br_cold_start_c=-20) == (3, True)
+    assert _go() == (3, True)
+
+
 def test_record_false_never_reads_or_writes_history(client, sandbox, monkeypatch):
     calls = _fake_the_halves(monkeypatch)
     body = {**LOOP_BODY, "run_id": "run-g", "I_phase_rms": 20.04, "record": False}

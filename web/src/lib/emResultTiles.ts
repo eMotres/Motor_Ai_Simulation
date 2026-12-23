@@ -35,6 +35,8 @@ export interface EmTileSummary {
   magnet_temp_source?: string | null;
   magnet_card?: string | null;
   magnet_card_temp_c?: number | null;
+  /** the card's coercivity grows with temperature (ferrite): the worst state for the Br loss is the coldest start */
+  magnet_weakest_cold?: boolean | null;
   magnet_Br_used_T?: number | null;
   magnet_knee_used_kA_m?: number | null;
   /** the assigned grade's maximum working temperature, and the flag a run solved above it carries
@@ -143,7 +145,13 @@ export interface EmTileSummary {
   coupling?: {
     coil_temp_c?: number | null;
     magnet_temp_c?: number | null;
-    br_loss?: { loss_pct?: number | null; limit_pct?: number | null; over?: boolean | null; start?: string | null } | null;
+    br_loss?: {
+      loss_pct?: number | null; limit_pct?: number | null; over?: boolean | null; start?: string | null;
+      /** the magnet temperature loss_pct was solved at */
+      magnet_temp_c?: number | null;
+      /** a magnet that is weakest cold only: the same current at the coldest start the request named */
+      cold_start?: { judged?: boolean | null; magnet_temp_c?: number | null; loss_pct?: number | null; over?: boolean | null } | null;
+    } | null;
     /** the extra motor loss the carrier adds over the same point on a sine (PWM only) */
     motor_pwm_loss_W?: number | null;
     controller?: {
@@ -252,6 +260,23 @@ const row = (...ts: (EmTileSpec | null)[]): EmTileSpec[] => ts.filter((x): x is 
 /** The largest Br loss by volume a point may have, %.  The solver's own constant is demag_limit.BR_LOSS_LIMIT_PCT
  *  (the test compares the two); a record that names its limit is judged by that one. */
 export const BR_LOSS_LIMIT_PCT = 2;
+
+/** The Br loss tile: the greater of the run's loss and the cold start's, with the magnet temperature it was judged at in the
+ *  tooltip.  A ferrite whose cold start was not judged is never green: its hot point says nothing about the worst state. */
+export function brLossTile(s: EmTileSummary): EmTileSpec {
+  const rec = s.coupling?.br_loss, cold = rec?.cold_start;
+  const limit = num(rec?.limit_pct) ?? BR_LOSS_LIMIT_PCT;
+  const hotLoss = num(s.demag?.loss_pct), coldLoss = cold?.judged ? num(cold.loss_pct) : null;
+  const atCold = coldLoss != null && (hotLoss == null || coldLoss > hotLoss);
+  const loss = atCold ? coldLoss : hotLoss;
+  const T = atCold ? num(cold?.magnet_temp_c) : num(rec?.magnet_temp_c) ?? num(s.magnet_temp_used_c);
+  const coldOpen = loss != null && coldLoss == null && (cold != null || s.magnet_weakest_cold === true);
+  const at = magnetTempTip(loss == null ? null : T);
+  return { id: 'brLoss', labelKey: 'emTiles.brLoss', tipKey: 'emTiles.brLossTip', tipVars: { limit, ...at.tipVars },
+    tipExtraKeys: [...(at.tipExtraKeys ?? []), ...(coldOpen ? ['emTiles.brLossColdOpen'] : [])], unit: '%', d: 2,
+    value: loss, display: loss == null ? '—' : undefined,
+    level: loss == null ? undefined : loss > limit ? 'bad' : coldOpen ? undefined : 'ok' };
+}
 
 /** Tooltip line naming the magnet temperature a tile's number is at (owner 2026-11-03: the voltages and psi_PM of a duty are at
  *  the duty's magnet temperature, a bench comparison is at another one; nothing said which).  The line is a locale key the
@@ -506,7 +531,6 @@ export function emTileRows(s: EmTileSummary, view: EmTileView = {}): EmTileSpec[
     return { id: t.id, labelKey: t.labelKey, tipKey: t.tipKey, tipVars: { limit: _n(limit) },
       unit: t.unit, d: t.d, value: t.value, display: t.display, level: t.level };
   };
-  const brLoss = num(s.demag?.loss_pct), brLimit = num(s.coupling?.br_loss?.limit_pct) ?? BR_LOSS_LIMIT_PCT;
   const r3 = row(
     tile(tempEmTile('tWinding', 'configurePropeller.tWinding', 'configurePropeller.tWindingTip',
       num(s.coupling?.coil_temp_c), lim.winding_C)),
@@ -524,10 +548,8 @@ export function emTileRows(s: EmTileSummary, view: EmTileView = {}): EmTileSpec[
             br: num(s.magnet_Br_used_T) != null ? (num(s.magnet_Br_used_T) as number).toFixed(3) : '—',
             knee: num(s.magnet_knee_used_kA_m) != null ? _n(num(s.magnet_knee_used_kA_m) as number) : '—' } }),
     // the magnets' Br loss of the same run beside their temperature (owner 2026-12-23); "—" when the record holds none
-    num(s.coupling?.magnet_temp_c) == null && num(s.magnet_temp_used_c) == null && brLoss == null ? null
-      : { id: 'brLoss', labelKey: 'emTiles.brLoss', tipKey: 'emTiles.brLossTip', tipVars: { limit: brLimit }, unit: '%', d: 2,
-          value: brLoss, display: brLoss == null ? '—' : undefined,
-          level: brLoss == null ? undefined : brLoss > brLimit ? 'bad' : 'ok' },
+    num(s.coupling?.magnet_temp_c) == null && num(s.magnet_temp_used_c) == null && num(s.demag?.loss_pct) == null ? null
+      : brLossTile(s),
     // what the stored thermal map states beside the two temperatures: the housing (never hotter than the winding it carries),
     // the air over it or the coolant of a liquid jacket - a tile only when the map states it
     tile(tempEmTile('tHousing', 'configurePropeller.tHousing', 'configurePropeller.tHousingTip',
@@ -640,6 +662,8 @@ export function emTileRows(s: EmTileSummary, view: EmTileView = {}): EmTileSpec[
   // ── 8 demag · saturation · total (Configure's product convention) ─────────
   const dmLoss = num(s.demag?.loss_pct), droop = num(s.saturation?.droop_pct);
   const dmKept = dmLoss != null ? 100 - dmLoss : null;
+  // one verdict on one loss: this tile is never greener than the Br loss tile above
+  const brJudged = brLossTile(s);
   const corner = num(s.demag?.br_corner?.br_pct) ?? num(s.demag?.br_worst_pct);
   const k3dFlux = num(s.end3d?.k_flux);
   const k3dInh = s.end3d?.inherited === true;
@@ -649,7 +673,7 @@ export function emTileRows(s: EmTileSummary, view: EmTileView = {}): EmTileSpec[
       tipExtraKeys: num(s.demag?.area_derated_pct) != null ? ['emTiles.fromRun', 'emTiles.demagArea'] : ['emTiles.fromRun'],
       tipVars: { area: num(s.demag?.area_derated_pct) != null ? _n2(num(s.demag?.area_derated_pct) as number) : '-' },
       unit: '%', d: 2, value: dmKept,
-      level: dmLoss == null ? undefined : dmLoss < 1 ? 'ok' : dmLoss <= brLimit ? 'warn' : 'bad' }),
+      level: dmLoss == null ? undefined : brJudged.level !== 'ok' ? brJudged.level : dmLoss < 1 ? 'ok' : 'warn' }),
     tile({ id: 'brCorner', labelKey: 'configure.brCorner', tipKey: 'emTiles.brCornerTip', unit: '%', d: 1,
       tipExtraKeys: num(s.demag?.br_corner?.r_mm) != null && num(s.demag?.br_corner?.theta_deg) != null
         ? ['emTiles.brCornerAt'] : undefined,

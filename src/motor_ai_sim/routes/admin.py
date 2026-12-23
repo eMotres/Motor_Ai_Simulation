@@ -809,7 +809,7 @@ def list_invites(_admin: dict = Depends(require_admin)):
 
 @router.delete("/invites/{email}")
 def revoke_invite(email: str, _admin: dict = Depends(require_admin)):
-    """Withdraw an invite: the registry row goes, every session of it is revoked.
+    """Withdraw an invite: the registry row goes; every session, agent key and connected app of it is revoked.
 
     The account stops being able to sign in as itself — and if the person signs
     in with Google again they are an unknown address, i.e. `free` with NOTHING
@@ -822,9 +822,9 @@ def revoke_invite(email: str, _admin: dict = Depends(require_admin)):
     are removed through DELETE /api/auth/users/{email}, deliberately.
     """
     _AA.record(_AA.actor_of(_admin), "user.invite_revoke", str(email), subject=str(email), details=None)
-    from motor_ai_sim import sessions as S
     from motor_ai_sim import users as U
     from motor_ai_sim import workspace as W
+    from motor_ai_sim.routes.auth_local import _revoke_access
     email = (email or "").strip().lower()
     if U.get_user(email) is None:
         raise HTTPException(status_code=404, detail=f"user '{email}' not found")
@@ -832,7 +832,7 @@ def revoke_invite(email: str, _admin: dict = Depends(require_admin)):
         raise HTTPException(status_code=404, detail=(
             f"'{email}' was not invited — delete it through "
             "DELETE /api/auth/users/{email} if that is what you mean"))
-    n = S.revoke_all(email)
+    n = _revoke_access(email)["sessions"]
     U.delete_user(email)
     root = W.workspaces_root()
     ws_dir = (root / W.workspace_id(email)) if root is not None else None

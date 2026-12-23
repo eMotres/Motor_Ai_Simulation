@@ -162,6 +162,23 @@ def test_disabling_ends_everything_and_enabling_gives_nothing_back(env):
         assert works() == [False, False, False]
 
 
+def test_a_withdrawn_invite_ends_everything(env):
+    U.create_user(BOSS, PW, role="admin")
+    U.invite_user("guest@example.com", by=BOSS)
+    works = _everything_of("guest@example.com")
+    assert works() == [True, True, True]
+    assert client.delete("/api/admin/invites/guest@example.com", headers=_boss()).status_code == 200
+    assert works() == [False, False, False]
+
+
+def test_a_key_needs_an_account_behind_it(env):
+    works = _everything_of(WHO)
+    U.delete_user(WHO)
+    assert works() == [False, False, False]
+    assert U.get_user(BOSS) is None                                         # a listed administrator needs no record
+    assert agent_keys.verify("Bearer " + agent_keys.create_key(BOSS, "k")[0])[1] == "ok"
+
+
 # ── the peer nonce table ─────────────────────────────────────────────────────
 
 def test_a_nonce_is_kept_until_its_request_goes_stale(monkeypatch):

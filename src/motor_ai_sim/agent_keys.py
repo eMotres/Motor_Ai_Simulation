@@ -313,12 +313,14 @@ def verify(authorization: Optional[str]) -> Tuple[Optional[Principal], str]:
 
 
 def _account_disabled(email: str) -> bool:
-    """A disabled account's keys stop working with its sessions.  An unreadable registry cannot prove the account is enabled:
-    the key is refused for the outage (fail closed; the caller retries), never accepted unchecked."""
+    """A disabled account's keys stop working with its sessions, and so do the keys of an account that is gone (only a listed
+    administrator may have no record).  An unreadable registry cannot prove the account is enabled: the key is refused for the
+    outage (fail closed; the caller retries), never accepted unchecked."""
     try:
-        from motor_ai_sim import users as _users
-        u = _users._load().get(_users._norm(email))     # the STRICT read: get_user swallows an outage as "no such account"
-        return bool(u and u.get("disabled"))
+        from motor_ai_sim import auth as _auth, users as _users
+        ident = _users._norm(email)
+        u = _users._load().get(ident)                   # the STRICT read: get_user swallows an outage as "no such account"
+        return bool(u.get("disabled")) if isinstance(u, dict) else ident not in _auth._ADMIN_EMAILS
     except Exception:                                   # noqa: BLE001
         return True
 

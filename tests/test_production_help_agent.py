@@ -156,11 +156,11 @@ def test_real_production_docs_obey_member_rights_at_each_content_boundary():
                               (owner, engineer, factory, named, scoped)):
         localized = HA.render(HA.rights_of({"email": email}, production), "zh-CN")
         assert "<!--" not in localized
-        for prompt in (english, localized):
+        for prompt, edit_text in ((english, "its prices are the BOM prices"), (localized, "订单价格即为 BOM 价格")):
             if email in ("owner", "named"):
-                assert "Apply prices to the BOM" in prompt and "Copy to cost" in prompt
+                assert edit_text in prompt and "Copy to cost" in prompt
             else:
-                assert "Apply prices to the BOM" not in prompt and "Copy to cost" not in prompt
+                assert edit_text not in prompt and "Copy to cost" not in prompt
             if email in ("owner", "engineer", "named"):
                 assert "**Receive**" in prompt
             else:

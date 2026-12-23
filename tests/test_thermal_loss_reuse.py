@@ -292,6 +292,46 @@ def test_the_answer_states_the_eddy_share_of_its_copper(run_snapshot,
     assert 0.0 < out["P_cu_ac_exact_W"] < out["P_cu_exact_W"]
 
 
+def test_the_copper_heat_is_put_where_the_map_has_it(run_snapshot, no_em_solve,
+                                                     monkeypatch):
+    """The conduction solve gets the map's own copper pattern at the reported
+    total, not an even spread: element by element, one common factor."""
+    import numpy as np
+
+    from motor_ai_sim.routes import thermal as th
+    from motor_ai_sim.simulation import thermal_solver_2d as ts
+
+    real, runs = ts.solve_steady_thermal, []
+
+    def _spy(P_m, tri, tags, k_elem, q_elem, **kw):
+        c = np.asarray(kw["coil_mask"])
+        x, y = np.asarray(P_m)[:, np.asarray(tri)[:, c]]
+        area = 0.5 * np.abs((x[1] - x[0]) * (y[2] - y[0])
+                            - (x[2] - x[0]) * (y[1] - y[0]))
+        runs.append((np.array(q_elem, float)[c], area, c))
+        return real(P_m, tri, tags, k_elem, q_elem, **kw)
+
+    monkeypatch.setattr(ts, "solve_steady_thermal", _spy)
+    cap = {}
+    out = th.solve_thermal_field(**_req(), _em_capture=cap)
+
+    q, area, coil = runs[0]
+    dens = np.asarray(cap["em"]["loss_density_per_tri"], float)[coil]
+    assert dens.max() / dens.min() > 1.05, "this run's copper loss is even"
+    assert q / dens == pytest.approx(np.full(q.size, (q / dens).mean()), rel=1e-9)
+    assert out["copper_heat_spread"]["source"] == "loss map"
+    assert out["copper_heat_spread"]["max_over_mean"] > 1.0
+
+    # the total is what an even spread puts in
+    monkeypatch.setattr(th, "_copper_heat_shape", lambda *a, **k: None)
+    flat = th.solve_thermal_field(**_req(), _em_capture={})
+    assert flat["copper_heat_spread"]["source"] == "uniform"
+    q_even = runs[1][0]
+    assert q_even == pytest.approx(np.full(q.size, q_even[0]))
+    assert float((q * area).sum()) == pytest.approx(
+        float((q_even * area).sum()), rel=1e-9)
+
+
 def test_a_thermal_cache_hit_says_it_never_looked(run_snapshot, no_em_solve):
     """The thermal cache key does not carry the loss SOURCE — deliberately.
 

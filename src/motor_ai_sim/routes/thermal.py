@@ -3215,9 +3215,9 @@ def _scaled_copper_map(em: Dict[str, Any], *, t_ref_c: float, t_c: float):
             # One factor over the whole winding: the map does not carry the
             # DC/AC split per ELEMENT, and inventing a distribution for it would
             # be exactly the guesswork this module refuses elsewhere.  The
-            # thermal solve spreads the copper total uniformly over the coil
-            # domain anyway (`q_cu` in `solve_thermal_field`), so the effective
-            # factor keeps the picture consistent with the number beside it.
+            # thermal solve takes the spread over the conductors from this map
+            # (`_copper_heat_shape`) and the total from `P_cu_exact_W`, so the
+            # effective factor keeps the picture and the number together.
             ld[_coil] *= eff
         out["loss_density_per_tri"] = ld.tolist()
     # Both spellings of every copper total move together — the rounded display
@@ -3237,6 +3237,29 @@ def _scaled_copper_map(em: Dict[str, Any], *, t_ref_c: float, t_c: float):
             out[_ac_key] = float(em[_ac_key]) / r
     return out, {"rho_ratio": float(r), "effective": float(eff),
                  "p_cu_dc_ref_W": float(p_dc), "p_cu_ac_ref_W": float(p_ac)}
+
+
+def _copper_heat_shape(loss_density: Any, area_m2: Any, is_coil: Any) -> Any:
+    """Where in the winding the copper loss is made: density over its mean.
+
+    One number per coil element (in the order of ``is_coil``), area mean exactly
+    1, off the loss map's own σE².  The eddy loss crowds into the conductors next
+    to the slot opening, so the hottest conductor is not the one a uniform loss
+    would name.  ``None`` = the map states no usable pattern (totals only, a
+    negative or a non-finite entry) and the caller keeps the uniform density.
+    """
+    import numpy as _np
+
+    m = _np.asarray(is_coil, bool)
+    w = _np.asarray(loss_density, float)
+    a = _np.asarray(area_m2, float)
+    if not m.any() or w.shape != m.shape or a.shape != m.shape:
+        return None
+    w, a = w[m], a[m]
+    total = float((w * a).sum())
+    if not (_np.isfinite(w).all() and (w >= 0.0).all() and total > 0.0):
+        return None
+    return w * (float(a.sum()) / total)
 
 
 # ---------------------------------------------------------------------------
@@ -4751,8 +4774,8 @@ def solve_thermal_field(
     # payload that predates the exact one.
     Pcu = float(em.get("P_cu_exact_W", em.get("P_cu_W", 0.0)) or 0.0)
     # ONE SIX-PHASE SET OPEN: the copper heat sits in the active set's slots
-    # only, and this model spreads the copper uniformly over EVERY slot (q_cu
-    # below).  So the conservative basis is used — every slot at the hottest
+    # only, and that case is solved with the copper spread uniformly over EVERY
+    # slot (q_cu below).  So the conservative basis is used — every slot at the hottest
     # set's loss density, P_cu × the run's factor — and the result says so.
     # (A per-slot model would put the active set's density in its own slots
     # and only the open set's AC/proximity heat in the others.)
@@ -4907,6 +4930,22 @@ def solve_thermal_field(
     is_steel = (tags == DOM_STATOR) | (tags == DOM_ROTOR)
     is_mag = (tags == DOM_MAG_N) | (tags == DOM_MAG_S)
     is_coil = (tags == DOM_COIL)
+
+    # WHERE IN THE WINDING THE COPPER LOSS IS MADE (2026-12-23).  The total stays
+    # ``q_cu`` times the copper (end turns included); the map's own σE² says how
+    # it is spread over the conductors.  Uniform before that: on the 200 mm motor
+    # with 23 % of eddy loss the hottest conductor read 7 K too cold and the mean
+    # 2 K too hot.  One six-phase set open keeps the conservative uniform basis.
+    _cu_shape = None
+    if _cu_heat_f == 1.0:
+        _tv = verts[tris]                               # (n, 3, 2)
+        _cu_shape = _copper_heat_shape(
+            loss_dens,
+            0.5 * _np.abs((_tv[:, 1, 0] - _tv[:, 0, 0])
+                          * (_tv[:, 2, 1] - _tv[:, 0, 1])
+                          - (_tv[:, 2, 0] - _tv[:, 0, 0])
+                          * (_tv[:, 1, 1] - _tv[:, 0, 1])),
+            is_coil)
 
     # ── the retaining sleeve, as its OWN anisotropic domain ──────────────────
     # User 2026-09-07: "its thermal conductivity is very poor in the radial
@@ -6237,7 +6276,9 @@ def solve_thermal_field(
                 k_coil = slot_k_eff if winding_lumps_liner else slot_k_used
             k_elem[is_coil] = k_coil
             k_rad_elem[is_coil] = k_coil
-            q_elem[is_coil] = q_cu             # copper loss density (overwrites eddy)
+            # copper: the total of `q_cu`, spread as the loss map has it
+            q_elem[is_coil] = (q_cu if _cu_shape is None
+                               else q_cu * _cu_shape)
 
             # THE NAMED AIR.  Each of these carries its own conductivity and no
             # heat source: none of them is lossy (σ = 0 in the insulations,
@@ -7481,6 +7522,12 @@ def solve_thermal_field(
         # (`thermal_duty_cycle.cu_loss_ratio`).
         "P_cu_ac_exact_W": float(em.get("P_cu_ac_exact_W",
                                         em.get("P_cu_ac_solve_W")) or 0.0),
+        # how that copper heat is spread over the conductors: by the loss map's
+        # own density, or uniformly when the map has no pattern of its own
+        "copper_heat_spread": {
+            "source": "uniform" if _cu_shape is None else "loss map",
+            "max_over_mean": (1.0 if _cu_shape is None
+                              else round(float(_cu_shape.max()), 3))},
         # the copper heat the conduction solve deposited — P_cu itself unless
         # a six-phase set is open (then every slot at the hottest set's density)
         **({"P_cu_heat_W": round(float(Pcu_heat), 3),

@@ -308,10 +308,10 @@
     "tipNoDate": "完整性能档案",
     "olderBuild": "旧版本",
     "someDuty": "至少一个工作点",
-    "olderBuildTip": "工作点结果（{duties}）按旧版本计算。请加载当前版本、重新计算并保存。",
+    "olderBuildTip": "已保存的工作点结果（{duties}）已过期：按旧版本计算，或已有更新的耦合计算结果。请加载当前版本、重新计算并保存。",
     "summary": "{cards}/{total} 档案",
     "summaryTip": "{total} 个配置中有 {cards} 个具备完整性能档案卡。此数量不代表结果使用当前版本。",
-    "summaryOlderBuildTip": "{cards} 个配置（共 {total} 个）具备完整性能档案卡。{configs} 的工作点结果按旧版本计算。请加载当前版本、重新计算并保存。"
+    "summaryOlderBuildTip": "{cards} 个配置（共 {total} 个）具备完整性能档案卡。{configs} 已保存的工作点结果已过期：按旧版本计算，或已有更新的耦合计算结果。请加载当前版本、重新计算并保存。"
   },
   "system": {
     "mode": {

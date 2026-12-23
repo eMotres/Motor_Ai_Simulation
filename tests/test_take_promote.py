@@ -405,6 +405,23 @@ def test_a_duty_solved_with_another_material_than_its_configuration_names_is_war
     assert tp.report([x for x in takes.active() if x["id"] == same["id"]][0])["warnings"] == []
 
 
+def test_a_recomputed_duty_whose_saved_run_is_still_the_old_one_is_warned_and_still_saved(lab):
+    p = lab.shared / ("%s.yaml" % CFG)
+    doc = yaml.safe_load(p.read_text(encoding="utf-8"))
+    doc["duties"][0]["runs"] = {"current": {"recorded_at": "2026-11-01T10:05:00", "summary": {"rpm": 3000.0, "gamma_deg": 10.0, "I_phase_rms_A": 40.0}}}
+    p.write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8")
+    t = lab.take(A)
+    assert tp.report(takes.active()[0])["superseded_runs"] == []
+    with lab.as_(A, t["id"]):
+        row = _row(5.5, 92.0) | {"computed_at": "2026-11-30T10:00:00", "drive": "sine", "point": {"rpm": 3000.0, "I_phase_rms": 40.0, "gamma_deg": 10.0}}
+        assert dr.record(DIE, CFG, "peak", "coupled", row)
+    rep = tp.report(takes.active()[0])
+    want = [{"config": CFG, "duty": "peak", "drive": "current", "recorded_at": "2026-11-01T10:05:00", "reason": "newer_coupled", "coupled_at": "2026-11-30T10:00:00"}]
+    assert rep["superseded_runs"] == want and any("the saved run (current, 2026-11-01T10:05:00) is older" in x for x in rep["lines"])
+    out = _promote(lab, t)
+    assert out["saved"] and out["superseded_runs"] == want
+
+
 def test_the_recompute_list_has_the_results_solved_on_an_older_build_and_says_why(lab):
     """2026-12-09: an admin sheet write moved the build of every duty of a die; the list showed nothing because only the older_sheet mark was read"""
     cfg_path = lab.shared / f"{CFG}.yaml"

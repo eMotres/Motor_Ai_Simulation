@@ -30,12 +30,25 @@ const API = import.meta.env.VITE_API_URL ?? 'http://localhost:8001';
 export type Drive = 'current' | 'voltage' | 'pwm_voltage' | 'bldc_current'
                   | 'custom_current';
 
+/** Why a saved run is not its duty's latest answer (server run_currency): a coupled result of the same operating point was
+ *  solved after it, or it is a coupled run from before the air-gap heat-transfer correction. */
+export interface RunSuperseded { reason: string; coupled_at?: string | null }
+
+/** The words the run chip's tooltip uses for a stale run. */
+export const staleRunWords = (r: { superseded?: RunSuperseded | null }): string =>
+  r.superseded?.reason === 'newer_coupled'
+    ? `a newer coupled result exists${r.superseded.coupled_at ? ` (${r.superseded.coupled_at})` : ''}; save the run again`
+    : r.superseded?.reason === 'before_gap_fix'
+      ? 'solved before the air-gap heat-transfer correction'
+      : 'solved on a different build/materials';
+
 /** What the catalog tree and the persisted list say about a stored run. */
 export interface StoredRunMeta {
   drive: string;
   primary?: boolean;
   recorded_at?: string | null;
   stale?: boolean;
+  superseded?: RunSuperseded | null;
   ripple_pct?: number | null;
   f_switch_hz?: number | null;
   steps?: number | null;
@@ -92,7 +105,7 @@ export function setDutyRuns(key: string | null, runs: StoredRun[]): void {
   mem.set(key, box);
   const meta: StoredRunMeta[] = runs.map(r => ({
     drive: r.drive, primary: r.primary, recorded_at: r.recorded_at,
-    stale: r.stale, assignment_sig: r.assignment_sig,
+    stale: r.stale, superseded: r.superseded, assignment_sig: r.assignment_sig,
     ripple_pct: r.ripple_pct
       ?? (r.result?.ripple_pct as number | undefined)
       ?? (r.summary?.T_ripple_pct as number | undefined) ?? null,

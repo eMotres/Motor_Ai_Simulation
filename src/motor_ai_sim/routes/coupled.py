@@ -5601,6 +5601,24 @@ def _coupled_summary(block: Dict[str, Any], solve_to: str) -> str:
         return "coupled run"
 
 
+def _name_older_saved_run(out: Dict[str, Any]) -> None:
+    """Say in the answer that the duty's SAVED run is older than it (2026-12-23).
+
+    The loop files the per-duty ledger, never the run record the catalog shows;
+    without ``saved_run_older`` a recompute read as saved.  Nothing on an errand
+    (``record: false``): that answer is not this duty's.
+    """
+    from motor_ai_sim import run_recording as _rr
+    if _rr.suppressed():
+        return
+    from motor_ai_sim import duty_results as _dr, run_currency as _rc
+    ctx = _dr.active_context()
+    older = _rc.of_duty(*ctx) if ctx else []
+    if older:
+        out["saved_run_older"] = {"die": ctx[0], "config": ctx[1],
+                                  "duty": ctx[2], "runs": older}
+
+
 def _load_coupled_history_entry(entry: Dict[str, Any],
                                 payload: Dict[str, Any]) -> Dict[str, Any]:
     """``run_history.register_loader`` hook AND the shared tail of a
@@ -5625,15 +5643,19 @@ def _load_coupled_history_entry(entry: Dict[str, Any],
     out["computed_at"] = entry.get("computed_at")
     out["history_key"] = entry.get("key")
     try:
-        _remember_last({k: v for k, v in out.items()
-                        if k not in ("transient", "thermal", "served_from_history",
-                                    "history_key")},
+        # Filed under the time it was SOLVED, not the later moment the history
+        # stored it: the same answer must not read as newer than itself.
+        _remember_last({**{k: v for k, v in out.items()
+                           if k not in ("transient", "thermal", "served_from_history",
+                                        "history_key")},
+                        "computed_at": payload.get("computed_at") or entry.get("computed_at")},
                        alt_carrier=bool(entry.get("alt_carrier")))
     except Exception:                                       # noqa: BLE001
         log.debug("coupled: history load could not update /last", exc_info=True)
     log.info("coupled: %s served from history (computed %s); the duty-cycle "
              "regime row was not re-filed (known gap)",
              entry.get("key"), entry.get("computed_at"))
+    _name_older_saved_run(out)
     return out
 
 
@@ -8356,6 +8378,7 @@ def _run(body: Dict[str, Any],
               else " — %s" % _ttl.headline(time_to_limit)))
     if history_key is not None:
         out["history_key"] = history_key
+    _name_older_saved_run(out)
     return out
 
 

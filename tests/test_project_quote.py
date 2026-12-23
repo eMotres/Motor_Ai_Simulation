@@ -428,8 +428,9 @@ def _invite(client, email, role="customer", who="owner", **extra):
 
 
 @pytest.mark.parametrize("who", ("owner", "owner2", "admin"))
-def test_an_ordinary_owner_gets_every_member_and_pending_invite_with_the_flag(client, who):
+def test_an_ordinary_owner_gets_every_member_and_pending_invite_with_the_flag(client, who, monkeypatch):
     """The summary of an ordinary (non-staff) owner holds only his own member record; the switches need the whole list."""
+    monkeypatch.setattr(access, "_staff_account", lambda email: email == "admin@example.test")
     assert _invite(client, "later@example.test", "engineer", sees_prices=True).status_code == 200
     assert _switch(client, "viewer@example.test", True).status_code == 200
     listed = _switches(client, who)

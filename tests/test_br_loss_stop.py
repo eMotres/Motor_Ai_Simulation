@@ -211,9 +211,9 @@ def test_s1_is_unverified_when_every_current_loses_too_much(monkeypatch):
 def test_the_stored_record_keeps_the_verdict_and_old_ones_gain_nothing():
     b = {"loss_pct": 4.5, "limit_pct": 2.0, "over": True, "start": "undamaged"}
     assert duty_results.compact_coupled(
-        {"converged": True, "br_loss": b})["br_loss"] == b
+        {"coupling": {"converged": True, "br_loss": b}})["br_loss"] == b
     assert "br_loss" not in (duty_results.compact_coupled(
-        {"converged": True}) or {})
+        {"coupling": {"converged": True}}) or {})
 
 
 def test_the_loss_is_named_as_a_loss_not_as_a_part():
@@ -282,4 +282,4 @@ def test_fresh_and_the_default_both_start_undamaged():
     from motor_ai_sim.routes import coupled as cp
     p = inspect.signature(sim.get_fem_transient).parameters["demag_start"]
     assert p.default == "undamaged"
-    assert '"undamaged"' in inspect.getsource(cp._em_run)
+    assert '"undamaged"' in inspect.getsource(cp._em_run_in)

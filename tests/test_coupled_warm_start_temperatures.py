@@ -275,7 +275,8 @@ def test_the_lineage_temperature_survives_the_warm_cache_file(tmp_path,
                    "mscale": 1.0},
           "I": 40.0, "rpm": 3000.0, "gam": 10.0, "geo_fp": "g", "nsect": 2,
           "br_val": np.ones(4), "br_cen": np.zeros((4, 2)),
-          "br_tag": np.ones(4, int), "br_tmax_c": 175.0}
+          "br_tag": np.ones(4, int), "br_tmax_c": 175.0,
+          "br_accepted": True}
     fs._warm_cache_store(wc)
     monkeypatch.setattr(fs, "_SB_WARM_CACHE", {})      # force the disk read
     back = fs._warm_cache_load()

@@ -526,7 +526,8 @@ def _pub(rng, **over):
            "br_repro_op": "op1",
            "demag_history": {"prepass_periods": 3,
                              "last_torque": {"T_mean": 1.0, "ripple_pct": 2.0}},
-           "extra_meta": {"eddy_method": "tdm", "demag_seeded": False}}
+           "extra_meta": {"eddy_method": "tdm", "demag_seeded": False,
+                          "br_accepted": True}}
     pub.update(over)
     return pub
 

@@ -87,6 +87,7 @@ def test_br_map_round_trips_through_the_npz():
         "br_val": np.clip(rng.random(n_mag), 0.0, 1.0),
         "br_cen": rng.random((n_mag, 2)) * 1e-2,
         "br_tag": np.array([300 + (i % 3) for i in range(n_mag)], int),
+        "br_accepted": True,              # left by a run that was accepted
     }
     try:
         F._warm_cache_store(wc)

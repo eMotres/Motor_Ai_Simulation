@@ -146,17 +146,18 @@ def test_a_full_table_keeps_a_client_with_an_authorization_in_progress(client, m
     assert sorted(_store()["clients"]) == sorted(ids)
 
 
-def test_the_proposed_nginx_limits_are_not_wired_in():
-    """The proposal is for the owner to review: nothing the deploy runs may load it, and it alone starts no deploy."""
-    proposal = ROOT / "deploy" / "nginx_rate_limits_proposed.conf"
-    text = proposal.read_text(encoding="utf-8")
-    for needed in ("limit_req_zone", "limit_req ", "/api/auth/login", "/api/auth/register", "link/", "/oauth/register"):
-        assert needed in text, needed
-    assert "nginx_rate_limits_proposed" not in (ROOT / "deploy" / "Dockerfile.web").read_text(encoding="utf-8")
-    assert "limit_req" not in (ROOT / "deploy" / "nginx.conf").read_text(encoding="utf-8")
-    import importlib.util
-    spec = importlib.util.spec_from_file_location("plan_deploy", ROOT / "deploy" / "plan_deploy.py")
-    plan = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(plan)
-    assert not plan._back(["deploy/nginx_rate_limits_proposed.conf"])
-    assert not plan._web(["deploy/nginx_rate_limits_proposed.conf"])
+def test_the_per_address_limits_of_the_edge_are_on():
+    """Proposed in #614, switched on by the owner on 2026-11-08: each sign-in address has its own rate, the answer is 429."""
+    import re
+    conf = (ROOT / "deploy" / "nginx.conf").read_text(encoding="utf-8")
+    zones = set(re.findall(r"limit_req_zone \$binary_remote_addr zone=(\w+):", conf))
+    used = {}
+    for path, body in re.findall(r"\n    location ([^{\n]+)\{(.*?)\n    \}", conf, re.S):
+        m = re.search(r"\n\s*limit_req zone=(\w+)", body)
+        if m:
+            used[m.group(1)] = path
+    assert zones == set(used) == {"auth_login", "auth_register", "auth_links", "oauth_auth", "oauth_reg"}
+    for zone, address in (("auth_login", "/api/auth/login"), ("auth_register", "/api/auth/register"), ("auth_links", "link/"),
+                          ("oauth_auth", "/oauth/authorize"), ("oauth_reg", "/oauth/register")):
+        assert address in used[zone], (zone, used[zone])
+    assert "\nlimit_req_status 429;" in conf

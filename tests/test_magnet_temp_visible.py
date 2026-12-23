@@ -242,7 +242,8 @@ def test_a_typed_sweep_is_validated_at_its_own_temperature_and_not_seeded(monkey
     full = {"n_sectors": 2, "gap_layers": 1, "end_winding": 0.0, "rotor_eddy": False, "hi_fidelity": False, "structured_gap": False,
             "airgap_macro": False, "iron_template": True, "geo_mesh": True, "element_order": 2, "demag": False, "cfg_fp": "fp",
             "sampling_purpose": "optimization", "coil_temp_c": 120.0}
-    result = {"points": [{"feasible": True, "current_a": 10.0, "gamma_deg": 0.0, "overrides": {"tooth_width": 2.0}, "T_em_Nm": 1.0}],
+    result = {"points": [{"feasible": True, "current_a": 10.0, "gamma_deg": 0.0, "overrides": {"tooth_width": 2.0}, "T_em_Nm": 1.0,
+                          "shaft_convention": O._SHAFT_CONVENTION}],
               "steps_per_period": 48, "scan_params": {**full, "magnet": {"requested": 60.0, "used_c": 60.0, "source": "typed"}}}
     cache = {}
     monkeypatch.setattr(O, "_EVAL_CACHE", cache)

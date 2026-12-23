@@ -2378,10 +2378,17 @@ def note_em_pointer(die: str, cfg: str, duty: str,
     the electromagnetic source of truth; this entry only stamps that it exists
     and when it was saved, so the report's Sources page can date the column the
     same way it dates the thermal and mechanical ones.
+
+    The column belongs to the STORED motor, so its name is read from the stored
+    die and configuration: nothing was solved here, and the live machine may be
+    another motor by the time the result is saved.
     """
+    from motor_ai_sim import motor_designation as _md
+    st = _md.stamp(str(die), str(cfg))
     return record(die, cfg, duty, "em",
                   {"source": "duty.result/summary in the configuration yaml",
-                   "saved_at": saved_at, "build_sig": build_sig})
+                   "saved_at": saved_at, "build_sig": build_sig,
+                   "designation": (st.get("designation") or None) if st.get("complete") else None})
 
 
 def kinds_present(entry: Dict[str, Any]) -> List[str]:

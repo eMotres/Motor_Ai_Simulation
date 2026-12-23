@@ -17,7 +17,7 @@ from tests.test_no_implicit_die import CFG, DIE, GEO, MATS, _yaml, cat      # no
 
 STATOR = {"tooth2_width": 4.5, "cut_width": 1.2}
 BODY = {"die": DIE, "config": CFG, "duty": "rated", "I_phase_rms": 30.0, "rpm": 3000.0, "gamma_deg": 0.0,
-        "n_steps_per_period": 96, "hold_torque": False, "store_run": True}
+        "n_steps_per_period": 96, "gap_layers": 2, "hold_torque": False, "store_run": True}
 SUMMARY = {"shaft_convention": "fe_on_shaft_k3d_v1", "op_mode": "motor", "drive": "current", "I_phase_rms_A": 30.0,
            "rpm": 3000.0, "gamma_deg": 0.0, "T_shaft_Nm": 10.0, "T_field_k_Nm": 10.4, "T_em_avg_Nm": 10.5,
            "P_mech_W": 3141.6, "P_mech_extra_W": 41.6, "P_bearings_W": 30.0, "P_windage_W": 11.6,
@@ -83,7 +83,7 @@ def test_a_steady_run_is_filed_with_the_numbers_of_the_editors_save(shop):
     shop.edit(note="keep me", mesh={"sim.coilTemp": 60, "mesh.meshSize": 1.5, "sim.stepsPP": 48})
     out = shop.run()
     done = out["stored_run"]
-    assert done["ok"] is True, done
+    assert done["ok"] is True and done["filed"] == ["duty", "result", "run"], done
     assert "stored_run" not in shop.answer and "_geoSig" not in shop.answer["transient"]["summary"]   # the history object
     assert "store_run" not in shop.calls[-1]                                                         # nor its key
     d = shop.duty()
@@ -121,12 +121,16 @@ def test_a_time_limited_run_is_filed_marked(shop):
     ("br_loss", {}, {"br_loss": {"loss_pct": 0.1, "cold_start": {"judged": True, "loss_pct": 3.0}}}),
     ("operating_point_moved", {"I_phase_rms_A": 31.0}, {}),
     ("numbers_missing", {"T_shaft_Nm": None}, {}),
+    ("not_final_settings", {"n_steps_per_period": 95}, {}),
+    ("not_final_settings", {"n_steps_per_period": None}, {}),
+    ("not_final_settings", {"gap_layers_effective": 1.0}, {}),
 ])
 def test_an_answer_that_is_no_result_is_refused_and_not_lost(shop, code, summary, coupling):
     shop.answer = _answer(summary, coupling)
     before = shop.path.read_bytes()
     out = shop.run()
     assert out["stored_run"]["ok"] is False and out["stored_run"]["code"] == code, out["stored_run"]
+    assert out["stored_run"]["filed"] == []
     assert out["transient"] is shop.answer["transient"]
     assert shop.path.read_bytes() == before
 
@@ -137,6 +141,21 @@ def test_an_unverified_run_writes_none_of_the_three(shop, monkeypatch):
     before = shop.path.read_bytes()
     assert shop.run()["stored_run"]["code"] == "result_not_verified"
     assert shop.path.read_bytes() == before
+
+
+@pytest.mark.parametrize("fails, filed", [("_upsert_duty", []), ("record_duty_result", ["duty"]),
+                                          ("record_duty_run", ["duty", "result"])])
+@pytest.mark.parametrize("error, code", [(HTTPException(409, detail={"code": "taken", "message": "taken by another"}), "taken"),
+                                         (OSError("disk"), "save_failed")])
+def test_a_save_refused_half_way_names_what_is_in_the_record(shop, monkeypatch, fails, filed, error, code):
+    def no(*_a, **_k):
+        raise error
+    monkeypatch.setattr(fam, fails, no)
+    done = shop.run()["stored_run"]
+    assert (done["ok"], done["code"], done["filed"]) == (False, code, filed)
+    assert done["message"].startswith("Filed only in part (in the duty: %s)" % ", ".join(filed)) is bool(filed)
+    d = shop.duty()
+    assert ("torque_nm" in d, "result" in d, "runs" in d) == tuple(k in filed for k in ("duty", "result", "run"))
 
 
 def test_a_duty_changed_during_the_solve_is_not_overwritten(shop, monkeypatch):
@@ -157,6 +176,9 @@ def test_a_duty_changed_during_the_solve_is_not_overwritten(shop, monkeypatch):
     ("store_run_search", {"solve_to": "S1"}),
     ("store_run_point", {"I_phase_rms": 31.0}),
     ("store_run_hold", {"hold_torque": ...}),
+    ("store_run_steps", {"n_steps_per_period": 48}),
+    ("store_run_steps", {"inverter": {"n_steps_per_period": 72}}),
+    ("store_run_gap_layers", {"gap_layers": 1}),
     ("store_run_materials", {"mat": '{"assignment": {"magnet": "F45SH"}}'}),
 ])
 def test_what_can_be_known_is_refused_before_the_solve(shop, code, over):

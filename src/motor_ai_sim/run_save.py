@@ -7,7 +7,11 @@ refused save is reported beside the answer (``stored_run: {"ok": false, "code", 
 
 What is filed: a steady run inside its limits, or a run at the instant a limit is reached, MARKED as time-limited (the
 mesh note and the duty's note say which part, the limit, the seconds and the starting temperature).  A runaway, a loop
-that did not settle, a magnet over its limit and a Br loss at or over the limit are refused.
+that did not settle, a magnet over its limit and a Br loss at or over the limit are refused, and so is a run below the
+settings of a final point (:data:`MIN_STEPS`, :data:`GAP_ROWS`).
+
+The three saves follow one another; ``filed`` of the report names the ones that are in the record, also when a later one
+was refused.
 """
 from __future__ import annotations
 
@@ -15,7 +19,7 @@ import copy
 import json
 import logging
 import math
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from motor_ai_sim import demag_limit as _dml
 
@@ -26,6 +30,9 @@ SHAFT_CONVENTION = "fe_on_shaft_k3d_v1"
 POINT_TOL = {"current_arms": 0.02, "rpm": 0.5, "gamma_deg": 0.02}
 HEAVY_KEYS = ("frames", "field", "demag_field", "demag_coef_per_tri")
 LIMIT_MATCH_K = 0.5
+#: A stored result is a final point: steps per electrical period at least this, gap rows on each side exactly this.
+MIN_STEPS = 96
+GAP_ROWS = 2
 
 
 class SaveRefused(Exception):
@@ -164,6 +171,15 @@ def check_answer(out: Dict[str, Any], accepted: bool) -> Optional[Dict[str, Any]
     return mark
 
 
+def check_settings(s: Dict[str, Any]) -> None:
+    """Refuse a run that was solved below the settings of a final point, by what the SOLVE states, not the request."""
+    steps, rows = num(s.get("n_steps_per_period")), num(s.get("gap_layers_effective"))
+    if steps is None or steps < MIN_STEPS or rows != GAP_ROWS:
+        raise SaveRefused("not_final_settings", "A stored result needs %d or more steps per period and %d gap rows per side; this "
+                                                "run states %s and %s; it is not filed."
+                                                % (MIN_STEPS, GAP_ROWS, *("nothing" if v is None else "%g" % v for v in (steps, rows))))
+
+
 def check_point(s: Dict[str, Any], entry: Dict[str, Any]) -> None:
     for key, solved in (("current_arms", "I_phase_rms_A"), ("rpm", "rpm"), ("gamma_deg", "gamma_deg")):
         want, got = num(entry.get(key)), num(s.get(solved))
@@ -232,6 +248,7 @@ def prepare(body: Dict[str, Any], authorization: Optional[str], *, recorded: boo
     from motor_ai_sim.config import get_config
     from motor_ai_sim.routes import family as _fam
     from motor_ai_sim.routes.coupled import _solve_to
+    from motor_ai_sim.mesh_settings import resolve_gap_layers
     names = {k: str(body.get(k) or "").strip() for k in ("die", "config", "duty")}
     missing = [k for k, v in names.items() if not v]
     if missing:
@@ -243,6 +260,14 @@ def prepare(body: Dict[str, Any], authorization: Optional[str], *, recorded: boo
     if _solve_to(body) == "continuous":
         raise refuse("store_run files a run at the duty's own current; a search for the continuous current ends at another one.",
                      ["solve_to"], "store_run_search")
+    steps = [num(v) for v in (body.get("n_steps_per_period"), (body.get("inverter") or {}).get("n_steps_per_period")) if v is not None]
+    if any(v is None or v < MIN_STEPS for v in steps):
+        raise refuse("store_run files a final point: send n_steps_per_period %d or more." % MIN_STEPS,
+                     ["n_steps_per_period"], "store_run_steps")
+    rows = resolve_gap_layers(body.get("gap_layers"))[0]
+    if rows != GAP_ROWS:
+        raise refuse("store_run files a final point: send gap_layers %d (this run would use %g)." % (GAP_ROWS, rows),
+                     ["gap_layers"], "store_run_gap_layers")
     die, cfg = _fam._check_name(names["die"], "die"), _fam._check_name(names["config"], "configuration")
     who = _fam._require_catalog_write_core(authorization)
     who["take_id"] = _tk._REQ_TAKE_ID.get()
@@ -279,7 +304,8 @@ def prepare(body: Dict[str, Any], authorization: Optional[str], *, recorded: boo
             "assignment_sig": assignment_signature(asked) or None}
 
 
-def _file(plan: Dict[str, Any], out: Dict[str, Any], accepted: bool) -> Dict[str, Any]:
+def _file(plan: Dict[str, Any], out: Dict[str, Any], accepted: bool, filed: List[str]) -> Dict[str, Any]:
+    """The three saves; each one that is in the record is added to ``filed``, which outlives a refusal of the next."""
     from motor_ai_sim.result_verification import assess
     from motor_ai_sim.routes import family as _fam
     die, cfg, duty, who = plan["die"], plan["config"], plan["duty"], plan["who"]
@@ -292,6 +318,7 @@ def _file(plan: Dict[str, Any], out: Dict[str, Any], accepted: bool) -> Dict[str
     if any((entry.get(k) or 0) != (plan["point"][k] or 0) for k in plan["point"]):
         raise SaveRefused("duty_changed", "The duty was changed while the run was solving; nothing is filed.")
     check_point(s, entry)
+    check_settings(s)
     s["_geoSig"] = plan["geo_sig"]
     when = transient.get("computed_at") or out.get("computed_at")
     if when:
@@ -316,10 +343,13 @@ def _file(plan: Dict[str, Any], out: Dict[str, Any], accepted: bool) -> Dict[str
                          torque_nm=shaft["torque_nm"], power_kw=shaft["power_kw"], mesh=settings, summary=s,
                          note=duty_note(entry.get("note"), text["duty"]), assignment_sig=plan["assignment_sig"])
     _fam._upsert_duty(_fam.DutyCreate(die=die, config=cfg, duty=spec), who, may_move=False)
+    filed.append("duty")
     _fam.record_duty_result(_fam.DutyResult(die=die, config=cfg, duty=duty, result=result, geo_sig=plan["geo_sig"],
                                             drive=drive, assignment_sig=plan["assignment_sig"]), who)
+    filed.append("result")
     r = _fam.record_duty_run(_fam.DutyRunSave(die=die, config=cfg, duty=duty, drive=drive, settings=settings, summary=s,
                                               payload=payload, assignment_sig=plan["assignment_sig"]), who)
+    filed.append("run")
     log.info("run_save: %s/%s/%s filed from the coupled run of %s%s", die, cfg, duty, when,
              " (time-limited)" if mark else "")
     return {"ok": True, "die": die, "config": cfg, "duty": duty, "drive": drive, "primary": r.get("primary"),
@@ -327,19 +357,25 @@ def _file(plan: Dict[str, Any], out: Dict[str, Any], accepted: bool) -> Dict[str
             "power_kw": shaft["power_kw"], "result": result, "time_limited": mark}
 
 
+def _partly(filed: List[str]) -> str:
+    """The first words of a refusal that came after some of the saves were already made."""
+    return "" if not filed else "Filed only in part (in the duty: %s); the next save did not finish. " % ", ".join(filed)
+
+
 def store(plan: Dict[str, Any], out: Dict[str, Any], accepted: bool) -> Dict[str, Any]:
     """File the answer; never raises (the solve is worth more than the save)."""
     from fastapi import HTTPException
-    where = {k: plan[k] for k in ("die", "config", "duty")}
+    filed: List[str] = []
+    where = {**{k: plan[k] for k in ("die", "config", "duty")}, "filed": filed}
     try:
-        return _file(plan, out, accepted)
+        return {**_file(plan, out, accepted, filed), "filed": filed}
     except SaveRefused as exc:
         return {"ok": False, "code": exc.code, "message": exc.message, **where}
     except HTTPException as exc:
         d = exc.detail if isinstance(exc.detail, dict) else {"message": str(exc.detail)}
         return {"ok": False, "code": d.get("code") or d.get("error") or "http_%s" % exc.status_code,
-                "message": d.get("message") or str(exc.detail), **where}
+                "message": _partly(filed) + (d.get("message") or str(exc.detail)), **where}
     except Exception as exc:  # noqa: BLE001 - reported beside the answer
         log.exception("run_save: %s/%s/%s could not be filed", plan["die"], plan["config"], plan["duty"])
-        return {"ok": False, "code": "save_failed", "message": "The run is finished but could not be filed (%s)."
-                                                               % type(exc).__name__, **where}
+        return {"ok": False, "code": "save_failed",
+                "message": _partly(filed) + "The run is finished but could not be filed (%s)." % type(exc).__name__, **where}

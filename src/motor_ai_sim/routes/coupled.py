@@ -5979,7 +5979,7 @@ def _with_stored_run(out: Dict[str, Any], plan: Dict[str, Any]) -> Dict[str, Any
     from motor_ai_sim import run_currency as _rc, run_save as _rsave
     done = _rsave.store(plan, out, _answer_accepted(out))
     out = {**out, "stored_run": done}
-    if done.get("ok"):
+    if done["filed"]:
         older = _rc.of_duty(plan["die"], plan["config"], plan["duty"])
         out.pop("saved_run_older", None)
         if older:

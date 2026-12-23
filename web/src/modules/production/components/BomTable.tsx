@@ -44,7 +44,8 @@ import { useContentLang } from './BilingualText';
 import { ExtraDetailPanel, PartDetailPanel } from './PartCard';
 import { AssemblyGraph } from './AssemblyGraph';
 import { downloadBomXlsx, productionApi } from '../api';
-import { applyRescaled } from '../costRescale';
+import { applyRescaled, withoutHeld } from '../costRescale';
+import OrderPriceLink from './OrderPriceLink';
 import { eurBeside, eurText, rateText } from '../eurView';
 import { useEurRates } from '../useEurRates';
 import {
@@ -88,7 +89,6 @@ import type {
   ProcurementLine,
   ProdCtx,
   Thread,
-  PriceSuggestion,
 } from '../types';
 import { NARROW } from '../../../lib/narrowLayout';
 
@@ -197,8 +197,6 @@ const BomTable: React.FC<BomTableProps> = ({
 
   const [draftRows, setDraftRows] = useState<BomRow[]>(rows);
   const [costRows, setCostRows] = useState<CostRow[]>([]);
-  const [suggestions, setSuggestions] = useState<Record<string, PriceSuggestion>>({});          // marks: a newer order price differs from the BOM's (price right only)
-  const [applying, setApplying] = useState<string | null>(null);
   const [extras, setExtras] = useState<ExtraCost[]>([]);
   // the ONE assembly cost per motor (owner 2026-12-01): its own entry, saved on its own (PUT /assembly-cost), motor list only
   const [asmAmount, setAsmAmount] = useState('');
@@ -224,18 +222,6 @@ const BomTable: React.FC<BomTableProps> = ({
   const setPicked = (f: ReadonlySet<string> | ((s0: ReadonlySet<string>) => ReadonlySet<string>)) => update((o) => withPicked(o, typeof f === 'function' ? f(o.picked) : f));
   const [confirmClear, setConfirmClear] = useState<number | null>(null);          // "Clear the selection of N parts?"
   const pressClearButton = () => { const r = pressClear(ord); if (r.confirm !== null) setConfirmClear(r.confirm); else update(() => r.state); };
-  const loadSuggestions = useCallback(() => {
-    if (!ctx.canOrder || ctx.role === 'oem') { setSuggestions({}); return; }
-    void productionApi.priceSuggestions(ctx.die, ctx.config, ctx.list).then(setSuggestions).catch(() => setSuggestions({}));
-  }, [ctx.die, ctx.config, ctx.list, ctx.canOrder, ctx.role]);
-  useEffect(() => { loadSuggestions(); }, [loadSuggestions]);
-  const applySuggestion = async (partId: string, orderId: string) => {
-    setApplying(partId);
-    try {
-      await productionApi.applyPricesToBom(ctx.die, ctx.config, orderId, false, [partId]);
-      loadSuggestions(); onPartChanged?.(); ctx.reload();
-    } catch (e) { setMsg(e instanceof Error ? e.message : String(e)); } finally { setApplying(null); }
-  };
   const loadCats = useCallback(() => { if (canPickRef.current) void productionApi.categories(ctx.die, ctx.config).then(setCats).catch(() => setCats(null)); }, [ctx.die, ctx.config]);
   const canEditRef = useRef(false);
   const canPickRef = useRef(false);
@@ -605,13 +591,13 @@ const BomTable: React.FC<BomTableProps> = ({
     setMsg(null);
     try {
       const bomChanged = canEdit && draftRows.some((r, i) => !rows[i] || rows[i].qty_per_motor !== r.qty_per_motor || !!rows[i].per_order !== !!r.per_order || (rows[i].fixed_qty ?? 0) !== (r.fixed_qty ?? 0));
-      let rowsToSave = costRows;
+      let rowsToSave = withoutHeld(costRows);
       let rescaledCount = 0;
       if (bomChanged) {
         const saved = await productionApi.saveBom(ctx.die, ctx.config, draftRows, ctx.list);
         // a changed quantity per motor kept the piece price and moved the price per motor on the server: never write the old line price back
         rescaledCount = saved?.rescaled?.length ?? 0;
-        rowsToSave = applyRescaled(costRows, saved?.rescaled);
+        rowsToSave = withoutHeld(applyRescaled(costRows, saved?.rescaled), saved?.from_order?.map((x) => x.part_id));
       }
       if (hasCostAccess) {
         await productionApi.saveCosts(ctx.die, ctx.config, {
@@ -797,6 +783,7 @@ const BomTable: React.FC<BomTableProps> = ({
                       type="number"
                       value={unitPrice !== null ? unitPrice : ''}
                       placeholder={t('costs.missing')}
+                      disabled={!!crow?.order_lock}
                       onChange={(e) => handleUnitPriceChange(r.part_id, e.target.value)}
                       InputProps={{
                         endAdornment: (
@@ -820,17 +807,7 @@ const BomTable: React.FC<BomTableProps> = ({
                   ) : (
                     <span style={{ color: '#f87171' }}>{t('costs.missing')}</span>
                   )}
-                  {suggestions[r.part_id] && (
-                    <Box data-testid="price-mark" sx={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 0.5, mt: 0.25, fontSize: 11, color: '#b45309' }}>
-                      <Tooltip title={suggestions[r.part_id].others.length ? t('prices.others', { list: suggestions[r.part_id].others.map((o) => `${o.number} ${o.piece_price} ${o.currency}`).join(', ') }) : ''}>
-                        <span>{suggestions[r.part_id].bom
-                          ? t('prices.mark', { number: suggestions[r.part_id].order.number, order: formatMoney(suggestions[r.part_id].stored, suggestions[r.part_id].currency), bom: formatMoney(suggestions[r.part_id].bom?.unit_price ?? null, suggestions[r.part_id].bom?.currency ?? currency) })
-                          : t('prices.markNone', { number: suggestions[r.part_id].order.number, order: formatMoney(suggestions[r.part_id].stored, suggestions[r.part_id].currency) })}</span>
-                      </Tooltip>
-                      <Button size="small" sx={{ textTransform: 'none', fontSize: 11, minWidth: 0, py: 0 }} disabled={applying === r.part_id} data-testid="price-apply"
-                        onClick={() => void applySuggestion(r.part_id, suggestions[r.part_id].order.id)}>{t('prices.apply')}</Button>
-                    </Box>
-                  )}
+                  {crow?.order_lock && <Box><OrderPriceLink lock={crow.order_lock} onOpen={onOpenOrder} /></Box>}
                 </>
               );
 
@@ -941,6 +918,7 @@ const BomTable: React.FC<BomTableProps> = ({
                             select
                             size="small"
                             value={currency}
+                            disabled={!!crow?.order_lock}
                             onChange={(e) => handleCurrencyChange(r.part_id, e.target.value)}
                             sx={{ width: 85 }}
                           >
@@ -1311,6 +1289,7 @@ const BomTable: React.FC<BomTableProps> = ({
             orderQuantity={orderQuantity}
             allParts={parts}
             costRow={costMap.get(selectedPart.id)}
+            onOpenOrder={onOpenOrder}
             perOrder={serviceIds.has(selectedPart.id) || !!draftRows.find((r) => r.part_id === selectedPart.id)?.per_order}
             procurementLine={procMap.get(selectedPart.id)}
             categories={cats}

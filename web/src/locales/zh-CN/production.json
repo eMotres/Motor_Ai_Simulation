@@ -226,6 +226,7 @@
     "downloadStep": "下载 STEP"
   },
   "bomExcel": {
+    "priceHeld": "未采用价格：由订单 {number} 决定。",
     "upload": "上传 Excel",
     "download": "下载 Excel",
     "downloadFactory": "下载 BOM（Excel）",
@@ -1057,6 +1058,7 @@
     "changesRemoved": "移除：{names}"
   },
   "invoice": {
+    "held": "仅采用了交期，价格由已下单的订单决定：{list}",
     "open": "发票",
     "tip": "服务器代理读取工厂发票，为此清单提出价格和交期建议。确认行之前不会更改任何内容；发票和建议仅对有权编辑成本的人可见。",
     "title": "发票建议",
@@ -1201,7 +1203,7 @@
     "savePrices": "保存价格",
     "fromInvoice": "从发票填入",
     "totals": "合计金额",
-    "pricesTip": "本订单的价格：仅对可编辑价格的人可见；不会出现在 Excel 或 ZIP 中。",
+    "pricesTip": "本订单的价格：仅对可编辑价格的人可见；不会出现在 Excel 或 ZIP 中。下单后，这些价格即为 BOM 价格，只能在此处更改。",
     "attachments": "附件",
     "attach": "添加文件",
     "reference": "付款参考",
@@ -1209,7 +1211,7 @@
     "paidOn": "付款日期",
     "reason": "原因",
     "paidNote": "仅为状态标记：此处不付款，也不保存银行信息。",
-    "cancelNote": "订单将以已取消和此原因保留在列表中。它写入采购状态的内容保持不变。",
+    "cancelNote": "订单将以已取消和此原因保留在列表中。它写入采购状态的内容保持不变。其价格保留在 BOM 中，并可在 BOM 中编辑。",
     "cancelDraftNote": "草稿将被取消并保留在列表中。",
     "cancelledNote": "已取消：{reason}",
     "status": {
@@ -1272,7 +1274,7 @@
     "supplierNone": "尚未选定",
     "needSupplier": "请先选择制造商。",
     "revert": "退回草稿",
-    "revertNote": "用于误标为“已下单”的订单(未付款、未收货):采购行恢复为之前的内容,订单重新变为草稿。",
+    "revertNote": "用于误标为“已下单”的订单(未付款、未收货):采购行恢复为之前的内容,订单重新变为草稿。价格保留在 BOM 中,在订单再次下单之前可在 BOM 中编辑。",
     "priceHistory": "价格历史",
     "totalIncomplete": "{lines} 行中 {priced} 行有价格",
     "totalIncompleteTip": "此订单中有些行还没有价格：总价只包括有价格的行。",
@@ -1295,16 +1297,8 @@
     },
     "priceReason": "价格变更原因",
     "priceReasonHint": "请填写原因（至少 3 个字符），然后点击“保存价格”。",
-    "applyBom": "将价格应用到 BOM",
-    "applyNothing": "BOM 已是这些价格。",
-    "applyOld": "BOM 现价",
-    "applyNew": "本订单价格",
-    "applyDo": "应用",
-    "applyBasis": "电机 BOM 存储的是单价 × 每台电机用量。",
-    "applySkip": {
-      "not_in_bom": "不在 BOM 中",
-      "no_quantity_per_motor": "BOM 中没有每台电机用量"
-    },
+    "placedQtyTip": "已下单订单的数量：不得少于已收数量。全部收货后如需更多，请新建订单。",
+    "saveQuantities": "保存数量",
     "add": {
       "button": "添加位置",
       "title": "向 {number} 添加位置",
@@ -1337,7 +1331,7 @@
     "removeLast": "不能删除最后一个位置:请改为删除草稿。",
     "savedNote": "已保存。文件包随新位置更新;排样将重新生成(状态见下方)。",
     "positionsNoRight": "订单位置只能由拥有订单权限的人更改。",
-    "positionsLockedRevert": "已下单的订单不能更改位置。请先退回草稿再更改位置。",
+    "positionsLockedRevert": "已下单的订单不能增减零件，但可以更改数量和价格。如需增减零件，请先退回草稿。",
     "positionsLocked": "此订单的位置不能更改。",
     "undo": "撤销",
     "remove": "删除",
@@ -1430,12 +1424,10 @@
     "source": "价格来自 {number}({date})",
     "kind": {
       "order": "某订单",
-      "invoice": "某发票"
+      "invoice": "某发票",
+      "offer": "报价"
     },
-    "mark": "{number} 为 {order},BOM 为 {bom}",
-    "markNone": "{number} 为 {order},BOM 暂无价格",
-    "apply": "应用",
-    "others": "更早的订单:{list}"
+    "locked": "{number} 已下单：此价格只能在订单中更改。"
   },
   "spec": {
     "download": "下载表格",

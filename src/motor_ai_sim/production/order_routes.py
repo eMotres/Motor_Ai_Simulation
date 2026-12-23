@@ -290,7 +290,8 @@ async def revert_order(request: Request, die: str, config: str, order_id: str):
 
 @router.patch("/{die}/{config}/orders/{order_id}")
 async def edit_order(request: Request, die: str, config: str, order_id: str):
-    """A draft: ``items`` (positions with ``part_id``, ``spares``, ``qty``), ``motors``, ``supplier_id``, ``notes``.  Later: ``notes`` only."""
+    """A draft: ``items`` (positions with ``part_id``, ``spares``, ``qty``), ``motors``, ``supplier_id``, ``notes``.  Later: ``notes``, and ``quantities``
+    (``{part_id: quantity}``, not below what is received)."""
     user, production = _writer(request, die, config)
     body = await _json(request)
     current = O.get_order(die, config, order_id)
@@ -300,9 +301,11 @@ async def edit_order(request: Request, die: str, config: str, order_id: str):
     allowed = await run_in_threadpool(O.allowed_suppliers, access.is_admin(user), production, die, config)
     updated = await run_in_threadpool(_flow, F.update_order, die, config, order_id, R._email(user), body, list_name, R._bom_file(list_name),
                                       R._list_order_qty(production, list_name), allowed)
-    R._audit(R._email(user), die, config, "update", "order", order_id, {"edited": sorted(k for k in (body or {}) if k in ("items", "motors", "supplier_id", "notes", "supplier_note")),
+    R._audit(R._email(user), die, config, "update", "order", order_id, {"edited": sorted(k for k in (body or {}) if k in ("items", "motors", "quantities", "supplier_id", "notes", "supplier_note")),
                                                                        "number": updated.get("number"), "status": updated["status"]})
-    if {"items", "motors"} & set(body or {}):
+    if "quantities" in (body or {}):
+        R._touch(die, config)
+    if {"items", "motors", "quantities"} & set(body or {}):
         await run_in_threadpool(NS.schedule, die, config, order_id)                   # the quantities changed: nest again (the cache answers an unchanged set)
     return F.public(die, config, updated, access.can_see_order_prices(user, production))
 
@@ -375,37 +378,15 @@ async def order_attachment(request: Request, die: str, config: str, order_id: st
 
 @router.put("/{die}/{config}/orders/{order_id}/prices")
 async def order_prices(request: Request, die: str, config: str, order_id: str):
-    """Prices per line, typed in (``{"lines": {part_id: {unit_price, currency}}}``): their own file, only for who passes ``can_edit_costs``."""
+    """Prices per line, typed in (``{"lines": {part_id: {unit_price, currency}}}``): their own file, only for who passes ``can_edit_costs``.  The prices of a
+    placed order go into the BOM (``order_bom``)."""
     user, production = _writer(request, die, config)
     _price_right(user, production)
     body = await _json(request)
     await run_in_threadpool(_flow, F.set_prices, die, config, order_id, R._email(user), body)
     R._audit(R._email(user), die, config, "update", "order_prices", order_id, {"parts": sorted(((body or {}).get("lines") or {}))})
+    R._touch(die, config)
     return F.public(die, config, O.get_order(die, config, order_id), True)
-
-
-@router.get("/{die}/{config}/bom/price-suggestions")
-async def bom_price_suggestions(request: Request, die: str, config: str):
-    """For the BOM: the parts whose newest placed order price differs from the BOM price (``?list=tooling`` for the tooling list).  Only who holds the price right;
-    everybody else gets an empty answer - the marks do not exist for an engineer without the right."""
-    user, production = _editor(request, die, config)
-    if not access.can_see_order_prices(user, production):
-        return {"suggestions": {}}
-    return {"suggestions": await run_in_threadpool(F.price_suggestions, die, config, bool(R._list_name(request)))}
-
-
-@router.post("/{die}/{config}/orders/{order_id}/prices/apply-to-bom")
-async def order_prices_to_bom(request: Request, die: str, config: str, order_id: str, dry_run: bool = False):
-    """*Apply prices to the BOM* (explicit, the price right): body ``{"parts"?: [part_id...]}``; ``?dry_run=1`` lists old -> new and writes nothing.  The BOM cost of each
-    line is written by the same code as the invoice confirm and the row records this order as its source; the audit names the order."""
-    user, production = _editor(request, die, config)
-    _price_right(user, production)
-    body = await _json(request)
-    out = await run_in_threadpool(_flow, F.apply_prices_to_bom, die, config, order_id, R._email(user), body, dry_run or bool(isinstance(body, dict) and body.get("dry_run")))
-    if not out["dry_run"] and out["changes"]:
-        R._audit(R._email(user), die, config, "update", "order_to_bom", order_id, {"number": out["order"]["number"], "list": out["list"], "changes": out["changes"]})
-        R._touch(die, config)
-    return out
 
 
 @router.post("/{die}/{config}/orders/{order_id}/prices/from-invoice")
@@ -416,6 +397,7 @@ async def order_prices_from_invoice(request: Request, die: str, config: str, ord
     body = await _json(request)
     await run_in_threadpool(_flow, F.prices_from_invoice, die, config, order_id, R._email(user), str((body or {}).get("doc_id") or ""))
     R._audit(R._email(user), die, config, "update", "order_prices", order_id, {"from_invoice": str((body or {}).get("doc_id") or "")})
+    R._touch(die, config)
     return F.public(die, config, O.get_order(die, config, order_id), True)
 
 

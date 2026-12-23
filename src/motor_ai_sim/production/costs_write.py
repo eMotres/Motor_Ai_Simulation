@@ -3,8 +3,8 @@
 ``costs.json`` (motor list) / ``costs_tooling.json`` (tooling list) hold the BOM's CURRENT price of a part: on the motor list ``unit_price`` is the price of the
 line PER MOTOR (piece price x quantity per motor, as ``compute_cost_summary`` adds it once per row; a per-order row: the price of the whole order's quantity),
 on the tooling list the price of one piece.  Two things
-write it from outside the cost sheet: the invoice proposal's confirm and an order's *Apply prices to the BOM*; both go through here, so a price is stored and
-converted one way and every such row says where it came from (``price_source``).
+write it from outside the cost sheet: the invoice proposal's confirm and a placed order (``order_bom``: its price is the BOM price); both go through here, so a
+price is stored and converted one way and every such row says where it came from (``price_source``).
 
 ``price_source`` = ``{"kind": "invoice" | "order", ..., "unit_price", "currency", "at", "by"}``.  It describes the row only while the row still holds the
 price / currency it recorded (``source_of_row``): a price typed over it in the cost sheet makes it stale, and a stale source is never shown or compared.

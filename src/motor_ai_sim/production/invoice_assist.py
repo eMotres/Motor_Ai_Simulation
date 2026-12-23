@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
-from motor_ai_sim.production import costs_write, invoice, models, store
+from motor_ai_sim.production import costs_write, invoice, models, order_bom, store
 
 PRICE_RATIO = 3.0
 _HOLD_FLAGS = ("review", "ambiguous", "qty_mismatch", "no_qty")
@@ -34,10 +34,18 @@ def doubt_of(line: dict, old: Optional[dict], tooling: bool) -> Optional[str]:
     if piece is not None and isinstance(old, dict) and isinstance(old.get("unit_price"), (int, float)):
         if old.get("currency") and line.get("currency") and old["currency"] != line["currency"]:
             return "currency_differs"
-        prev = costs_write.piece_of(old, int(line.get("qty_per_motor") or 0), tooling)
+        prev = _prev_piece(line, old, tooling)
         if prev and prev > 0 and not (1.0 / PRICE_RATIO <= piece / prev <= PRICE_RATIO):
             return "price_jump"
     return None
+
+
+def _prev_piece(line: dict, old: dict, tooling: bool) -> Optional[float]:
+    """The piece price the BOM row holds now; a per-order row holds the price of its whole quantity."""
+    if line.get("price_basis") != "per_order":
+        return costs_write.piece_of(old, int(line.get("qty_per_motor") or 0), tooling)
+    price, piece, whole = old.get("unit_price"), line.get("piece_price"), line.get("unit_price")
+    return round(price * piece / whole, 6) if isinstance(price, (int, float)) and piece and whole else None
 
 
 def _names(catalog: list[dict]) -> dict:
@@ -45,7 +53,7 @@ def _names(catalog: list[dict]) -> dict:
 
 
 def _row(line: dict, names: dict, old: Optional[dict], tooling: bool) -> dict:
-    prev = costs_write.piece_of(old, int(line.get("qty_per_motor") or 0), tooling) if isinstance(old, dict) else None
+    prev = _prev_piece(line, old, tooling) if isinstance(old, dict) else None
     return {"line_id": line["line_id"], "part_id": line["part_id"], "part": names.get(line["part_id"], {}),
             "source_text": (line.get("source") or {}).get("text") or "", "match": "name" if "review" in (line.get("flags") or []) else "part_number",
             "piece_price": line.get("piece_price"), "currency": line.get("currency"), "lead_time_days": line.get("lead_time_days"),
@@ -63,9 +71,12 @@ def run(die: str, config: str, doc: dict, who: str, list_name: str, bom_file: st
         return report
     names = _names(invoice.bom_catalog(die, config, bom_file, order_qty, per_motor_total=not list_name))
     olds = _old_rows(die, config, tooling)
+    held = order_bom.locks(die, config, tooling)
     safe, asked = [], []
     for ln in prop["lines"]:
         why = doubt_of(ln, olds.get(ln["part_id"]), tooling)
+        if not why and ln.get("piece_price") is not None and ln["part_id"] in held:
+            why = "price_from_order"                                # a placed order holds the part: its price is changed in the order
         (asked if why else safe).append((ln, why))
     picked = {}
     for ln, _ in safe:
@@ -99,9 +110,14 @@ def undo(die: str, config: str, proposal_id: str, who: str) -> dict:
         if not mine:
             continue
 
-        def put(d, mine=mine):
+        held = order_bom.locks(die, config, tooling)
+
+        def put(d, mine=mine, held=held):
             rows = d.setdefault("rows", [])
             for c in mine:
+                if c["part_id"] in held:
+                    skipped.append({"part_id": c["part_id"], "what": "price", "reason": "price_from_order"})
+                    continue
                 row = next((r for r in rows if isinstance(r, dict) and r.get("part_id") == c["part_id"]), None)
                 if row is None or row.get("unit_price") != c["new"]["unit_price"] or row.get("currency") != c["new"]["currency"]:
                     skipped.append({"part_id": c["part_id"], "what": "price", "reason": "changed_since"})

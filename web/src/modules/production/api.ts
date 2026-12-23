@@ -4,8 +4,8 @@ import { xhrPost, type XhrUploadOptions } from '../../lib/uploadXhr';
 import { errorInfo, productionDocumentsZipPath, supersededPrompt, productionProcessDocumentFilename, productionProcessDocumentPath, productionZipFilename, safeFileName, unwrapList } from './helpers';
 import type { RescaledLine } from './costRescale';
 import type {
-  AssemblyProcessView, AssemblyStep, AssemblyTree, Bilingual, BomImportPlan, BomRow, CostRow, CostsData, CertStatus, DocumentRec, ExtraCost, Member, MemberRole, Part, PartFiles, ProcessSection, Production, Proposal, Revision, RevisionPreview, SupersedePair,
-  ProductionAccess, CategoriesData, NestingSettings, OrderDetail, OrderSummary, SupplierForm, SupplierRec, InvoiceEdit, InvoiceAssistReport, InvoiceUndoResult, InvoiceProposal, InvoiceProposalSummary, Thread, TranslationRef, Lang, ProcurementData, ProcurementLine, ScheduleData, ScheduleBaseline, TimelineData, ApplyToBom, PriceSuggestion, OrderSendPreview, OrderSendRecord, OrderPlacePreview, OrderPlaceResult, ScopePreview, MyQuotes, MyQuote, SupplierOrder, QuoteImport, OrderQuotations, QuoteValues, OurQuotes, MyPartsProduction,
+  AssemblyProcessView, AssemblyStep, AssemblyTree, Bilingual, BomImportPlan, BomRow, CostsData, CostRowSave, CertStatus, DocumentRec, ExtraCost, Member, MemberRole, Part, PartFiles, ProcessSection, Production, Proposal, Revision, RevisionPreview, SupersedePair,
+  ProductionAccess, CategoriesData, NestingSettings, OrderDetail, OrderSummary, SupplierForm, SupplierRec, InvoiceEdit, InvoiceAssistReport, InvoiceUndoResult, InvoiceProposal, InvoiceProposalSummary, Thread, TranslationRef, Lang, ProcurementData, ProcurementLine, ScheduleData, ScheduleBaseline, TimelineData, OrderSendPreview, OrderSendRecord, OrderPlacePreview, OrderPlaceResult, ScopePreview, MyQuotes, MyQuote, SupplierOrder, QuoteImport, OrderQuotations, QuoteValues, OurQuotes, MyPartsProduction,
   OrderLineFiles } from './types';
 
 const API = (import.meta.env.VITE_API_URL ?? 'http://localhost:8001') as string;
@@ -237,7 +237,7 @@ export const productionApi = {
   removeMissingBomLines: (die: string, config: string) => call<{ removed: Array<{ list: string; part_id: string }> }>('POST', `${base(die, config)}/bom/remove-missing`, {}),
   /** Editors: the production's order quantity; the motor list's per-motor order totals follow, per-order rows and the tooling list do not. */
   setOrderQuantity: (die: string, config: string, orderQuantity: number) => call<{ order_quantity: number; previous: number | null }>('PATCH', `${base(die, config)}/order-quantity`, { order_quantity: orderQuantity }),
-  saveBom: (die: string, config: string, rows: BomRow[], list?: 'tooling') => call<{ rescaled?: RescaledLine[] }>('PUT', `${base(die, config)}/bom${lq(list)}`, { rows }),
+  saveBom: (die: string, config: string, rows: BomRow[], list?: 'tooling') => call<{ rescaled?: RescaledLine[]; from_order?: Array<{ part_id: string }> }>('PUT', `${base(die, config)}/bom${lq(list)}`, { rows }),
   /** Without planId: the preview, nothing is written.  With the plan_id of that preview: apply it. */
   importBom: (die: string, config: string, file: File, list?: 'tooling', planId?: string) => {
     const f = new FormData();
@@ -252,7 +252,7 @@ export const productionApi = {
     call<{ tree: AssemblyTree; parts: Part[] }>('POST', `${base(die, config)}/assembly/default`, {}),
 
   costs: (die: string, config: string, list?: 'tooling') => call<CostsData>('GET', `${base(die, config)}/costs${lq(list)}`),
-  saveCosts: (die: string, config: string, data: { rows: CostRow[]; extras: ExtraCost[]; margin_pct: number }, list?: 'tooling') =>
+  saveCosts: (die: string, config: string, data: { rows: CostRowSave[]; extras: ExtraCost[]; margin_pct: number }, list?: 'tooling') =>
     call<CostsData>('PUT', `${base(die, config)}/costs${lq(list)}`, data),
 
   /** The ONE assembly cost per motor; `{ amount: null }` clears it.  403 order_right_required without the orders and prices right. */
@@ -322,7 +322,7 @@ export const productionApi = {
   readInvoice: (die: string, config: string, docId: string, list?: 'tooling') =>
     call<InvoiceProposal>('POST', `${base(die, config)}/invoices/${enc(docId)}/read${lq(list)}`),
   confirmInvoice: (die: string, config: string, id: string, body: { all: true } | { lines: InvoiceEdit[] }) =>
-    call<{ proposal: InvoiceProposal }>('POST', `${base(die, config)}/invoices/${enc(id)}/confirm`, body),
+    call<{ proposal: InvoiceProposal; skipped?: Array<{ part_id: string; order: string }> }>('POST', `${base(die, config)}/invoices/${enc(id)}/confirm`, body),
   /** The help assistant's step: read the invoice document, write the safe lines, answer read / set / left (same right as the other invoice routes). */
   assistInvoice: (die: string, config: string, docId: string) =>
     call<InvoiceAssistReport>('POST', `${base(die, config)}/invoices/${enc(docId)}/assist`),
@@ -368,7 +368,7 @@ export const productionApi = {
     call<{ order: OrderSummary }>('POST', `${base(die, config)}/orders/${enc(id)}/placed`, orderedOn ? { ordered_on: orderedOn } : {}),
   revertOrder: (die: string, config: string, id: string, reason: string) => call<OrderDetail>('POST', `${base(die, config)}/orders/${enc(id)}/revert`, { reason }),
   order: (die: string, config: string, id: string) => call<OrderDetail>('GET', `${base(die, config)}/orders/${enc(id)}`),
-  editOrder: (die: string, config: string, id: string, patch: { items?: Array<{ part_id: string; qty?: number; spares?: number }>; motors?: number; supplier_id?: string; notes?: string; supplier_note?: string }) =>
+  editOrder: (die: string, config: string, id: string, patch: { items?: Array<{ part_id: string; qty?: number; spares?: number }>; quantities?: Record<string, number>; motors?: number; supplier_id?: string; notes?: string; supplier_note?: string }) =>
     call<OrderDetail>('PATCH', `${base(die, config)}/orders/${enc(id)}`, patch),
   deleteOrder: (die: string, config: string, id: string) => call<{ deleted: { id: string } }>('DELETE', `${base(die, config)}/orders/${enc(id)}`),
   cancelOrder: (die: string, config: string, id: string, reason: string) => call<{ order: OrderSummary }>('POST', `${base(die, config)}/orders/${enc(id)}/cancel`, { reason }),
@@ -400,16 +400,11 @@ export const productionApi = {
     return r.blob();
   },
   runNesting: (die: string, config: string, id: string) => call<OrderDetail>('POST', `${base(die, config)}/orders/${enc(id)}/nesting/run`, {}),
-  priceSuggestions: async (die: string, config: string, list?: 'tooling') =>
-    (await call<{ suggestions: Record<string, PriceSuggestion> }>('GET', `${base(die, config)}/bom/price-suggestions${lq(list)}`)).suggestions,
   setOrderPrices: (die: string, config: string, id: string, lines: Record<string, { unit_price: number; currency: string }>, reason?: string) =>
     call<OrderDetail>('PUT', `${base(die, config)}/orders/${enc(id)}/prices`, { lines, ...(reason ? { reason } : {}) }),
-  /** *Apply prices to the BOM*: the BOM cost of each chosen priced line (all by default); `dryRun` lists old -> new and writes nothing. */
   /** take the "was X (invoice)" note off a line whose price a supplier quote replaced (the price and its history stay) */
   dismissReplacedPrice: (die: string, config: string, id: string, partId: string) =>
     call<OrderDetail>('POST', `${base(die, config)}/orders/${enc(id)}/prices/${enc(partId)}/dismiss-replaced`),
-  applyPricesToBom: (die: string, config: string, id: string, dryRun: boolean, parts?: string[]) =>
-    call<ApplyToBom>('POST', `${base(die, config)}/orders/${enc(id)}/prices/apply-to-bom${dryRun ? '?dry_run=1' : ''}`, parts ? { parts } : {}),
   orderPricesFromInvoice: (die: string, config: string, id: string, docId: string) =>
     call<OrderDetail>('POST', `${base(die, config)}/orders/${enc(id)}/prices/from-invoice`, { doc_id: docId }),
   discardOrder: (die: string, config: string, id: string) => call<{ order: OrderSummary }>('POST', `${base(die, config)}/orders/${enc(id)}/discard`, {}),

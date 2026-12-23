@@ -615,6 +615,8 @@ async def update_part(request: Request, die: str, config: str, part_id: str):
         # now a service of the order: its BOM line is per order, its price the order's total (the cost of the order does not change)
         turned = costs_write.to_per_order(die, config, part_id, _list_order_qty(_production or {}, ""))
         if turned:
+            from motor_ai_sim.production import order_bom
+            order_bom.link(die, config, False, [part_id], _email(user), "line_per_order")      # a placed order's price: now the order's line total
             _audit(_email(user), die, config, "update", "bom_line_per_order", part_id, turned)
     _touch(die, config)
     _audit(_email(user), die, config, "update", "part", part_id, {"patch": body})
@@ -849,7 +851,9 @@ def _with_spec(out: dict, production: dict, die: str, config: str) -> dict:
 @router.put("/{die}/{config}/bom")
 async def save_bom(request: Request, die: str, config: str):
     """The list's rows.  Motor list: a priced part whose quantity per motor changes keeps its PIECE price and its stored per-motor price follows
-    (``costs_write.rescale_for_qty``, owner 2026-12-16); the answer's ``rescaled`` lists those lines so the page can say the line price changed."""
+    (``costs_write.rescale_for_qty``, owner 2026-12-16); the answer's ``rescaled`` lists those lines so the page can say the line price changed.  A changed
+    or added line whose price comes from a placed order is brought in line with the order (``order_bom``)."""
+    from motor_ai_sim.production import order_bom
     user, _production = require_editor_with_full_view(request, die, config)
     list_name = _list_name(request)
     body = await _json_or_form(request)
@@ -865,12 +869,19 @@ async def save_bom(request: Request, die: str, config: str):
     cleaned = models.normalize_bom_rows(rows, part_ids)
     store.save_file(die, config, _bom_file(list_name), {"rows": cleaned})
     rescaled = [] if list_name else costs_write.rescale_for_qty(die, config, before, cleaned)
+    linked = order_bom.link(die, config, bool(list_name), order_bom.lines_changed(before, cleaned), _email(user), "bom_quantity")
+    for ch in linked:
+        known = next((r for r in rescaled if r["part_id"] == ch["part_id"]), None)
+        if known:
+            known.update(new={"unit_price": ch["new"]["unit_price"]}, currency=ch["new"]["currency"], piece_price=ch["new"]["piece_price"])
     _touch(die, config)
     _audit(_email(user), die, config, "update", "bom", "bom" + (":" + list_name if list_name else ""), {"rows": cleaned})
     if rescaled:
         _audit(_email(user), die, config, "update", "costs_rescale", "costs", {"why": "quantity per motor changed; the piece price is kept",
                                                                                "changes": rescaled})
     out: Dict[str, Any] = {"rescaled": rescaled}
+    if linked:
+        out["from_order"] = [{"part_id": ch["part_id"], "unit_price": ch["new"]["unit_price"], "currency": ch["new"]["currency"]} for ch in linked]
     # a row sent back as GET /bom gave it is no mistake: its derived line_total is never reported, and its cost-row keys (unit_price,
     # currency, note) only when they DIFFER from the stored cost row - those are saved with PUT /costs, not here (2026-12-17)
     changed = _cost_keys_changed(body.get("rows") if isinstance(body, dict) else [], die, config, list_name)
@@ -1056,6 +1067,7 @@ async def import_bom_xlsx(request: Request, die: str, config: str):
 
 
 def _import_bom_file(user: dict, production: dict, die: str, config: str, list_name: str, data: bytes, filename: str, plan_id: str) -> dict:
+    from motor_ai_sim.production import order_bom
     who = _email(user)
     bom_file, costs_file = _bom_file(list_name), _costs_file(list_name)
     bom_before = store.load_file(die, config, bom_file).get("rows", [])
@@ -1063,7 +1075,7 @@ def _import_bom_file(user: dict, production: dict, die: str, config: str, list_n
     plan = bom_xlsx.build_plan(
         bom_xlsx.parse_workbook(data), store.load_file(die, config, "parts.json").get("parts", []), bom_before,
         store.load_file(die, config, _bom_file("" if list_name else "tooling")).get("rows", []),
-        costs_before.get("rows", []), list_name)
+        costs_before.get("rows", []), list_name, order_bom.locks(die, config, bool(list_name)))
     if not plan_id:
         return bom_xlsx.public_plan(plan)
     if plan_id != plan["plan_id"]:
@@ -1083,6 +1095,7 @@ def _import_bom_file(user: dict, production: dict, die: str, config: str, list_n
     costs_changed = bom_xlsx.changes_costs(plan)
     if costs_changed:
         store.mutate_file(die, config, costs_file, lambda d: bom_xlsx.apply_to_costs(d, plan))
+    order_bom.link(die, config, bool(list_name), order_bom.lines_changed(bom_before, store.load_file(die, config, bom_file).get("rows", [])), who, "bom_quantity")
 
     # the file as uploaded stays with the production; internal, because it may carry prices the factory never sees
     file_id = secrets.token_urlsafe(16)
@@ -1120,6 +1133,8 @@ def get_costs(request: Request, die: str, config: str):
     order_qty = _list_order_qty(production, list_name)
 
     cost_map = {r["part_id"]: r for r in costs.get("rows", []) if isinstance(r, dict) and r.get("part_id")}
+    from motor_ai_sim.production import order_bom
+    held = order_bom.locks(die, config, bool(list_name)) if access.can_see_order_prices(user, production) else {}
     rows_out = []
     for br in bom_rows:
         if not isinstance(br, dict):
@@ -1135,6 +1150,8 @@ def get_costs(request: Request, die: str, config: str):
             rows_out.append(nr)
         else:
             rows_out.append({"part_id": pid, "unit_price": None, "currency": "CNY", "note": None})
+        if pid in held:
+            rows_out[-1]["order_lock"] = held[pid]            # a placed order holds the part: its price is changed in that order only
 
     summary = models.compute_cost_summary(
         bom_rows,
@@ -1158,7 +1175,9 @@ def get_costs(request: Request, die: str, config: str):
 async def save_costs(request: Request, die: str, config: str):
     """Motor list: ``unit_price`` is the price of the line PER MOTOR (piece price x qty_per_motor), not the price of one piece; tooling list: the price of one
     piece.  A row may send ``piece_price`` instead: it is converted with the part's quantity per motor (``costs_write.resolve_piece_prices``); a row whose
-    ``unit_price`` and ``piece_price`` disagree, a per-order line and a part outside the list are refused (422)."""
+    ``unit_price`` and ``piece_price`` disagree, a per-order line and a part outside the list are refused (422).  The price of a part that a placed order
+    holds comes from the order: another price or currency for it is refused (409 ``price_from_order``), a row that leaves ``unit_price`` out keeps it."""
+    from motor_ai_sim.production import order_bom
     user, production = require_member_with_full_view(request, die, config)
     from motor_ai_sim.production import access
     if not access.can_edit_costs(user, production):
@@ -1170,7 +1189,11 @@ async def save_costs(request: Request, die: str, config: str):
         if isinstance(body, dict) and isinstance(body.get("rows"), list) and any(isinstance(r, dict) and r.get("piece_price") is not None for r in body["rows"]):
             bom_now = (store.load_file(die, config, _bom_file(list_name)) or {}).get("rows", [])
             body = {**body, "rows": costs_write.resolve_piece_prices(body["rows"], bom_now, bool(list_name))}
+        if isinstance(body, dict):
+            body = {**body, "rows": order_bom.keep_locked(die, config, bool(list_name), body.get("rows") or [])}
         costs = models.normalize_costs(body)
+    except order_bom.PriceLocked as exc:
+        raise HTTPException(status_code=409, detail={"code": exc.code, "message": str(exc), "parts": exc.parts})
     except ValueError as exc:                    # an unknown currency or a piece price that cannot be converted is refused loudly, never stored or summed
         raise HTTPException(status_code=422, detail=str(exc))
     for extra in costs["extras"]:

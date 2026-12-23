@@ -80,7 +80,7 @@ def test_who_may_upload_and_on_which_order(env, monkeypatch):
     monkeypatch.setattr(U, "is_agent", lambda email: email == ADMIN)
     assert _ours(client, h, oid, ADMIN).status_code == 404                   # an agent account: no
     monkeypatch.setattr(U, "is_agent", lambda email: False)
-    r = client.post(P + "/order", headers=h[ADMIN], json={"supplier_id": a["id"], "items": [{"part_id": "pt_cnc1"}]})
+    r = client.post(P + "/order", headers=h[ADMIN], json={"supplier_id": a["id"], "items": [{"part_id": "pt_cnc2"}]})
     assert _ours(client, h, r.json()["order"]["id"]).status_code == 409      # a draft order
 
 

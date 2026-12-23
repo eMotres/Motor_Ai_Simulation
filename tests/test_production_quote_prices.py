@@ -51,6 +51,11 @@ def _order(client, h, a, items=("pt_cnc1", "pt_mag"), place=True):
     return oid
 
 
+def _receive_all(client, h, oid, pid):
+    r = client.post(P + f"/orders/{oid}/receive", headers=h[ADMIN], json={"part_id": pid, "qty": _line(client, h, oid, pid)["qty"]})
+    assert r.status_code == 200, r.text
+
+
 def _line(client, h, oid, pid, who=ADMIN):
     return next(ln for ln in client.get(P + f"/orders/{oid}", headers=h[who]).json()["lines"] if ln["part_id"] == pid)
 
@@ -70,6 +75,7 @@ def test_a_saved_quote_is_his_draft_until_he_submits(env):
     costs_before = store.load_file(D, C, "costs.json")
     assert client.put(P + "/offers/mine/pt_cnc1", headers=h[SUP], json=Q).status_code == 200
     assert _line(client, h, oid, "pt_cnc1")["price"] is None and MAILS == []                    # nothing in the order, no mail
+    assert store.load_file(D, C, "costs.json") == costs_before                                  # nor in the BOM
     mine = _mine(client, h, oid)
     ln = next(x for x in mine["lines"] if x["part_id"] == "pt_cnc1")
     assert ln["pending"] is True and ln["price_now"] == {"unit_price": 30.0, "currency": "CNY", "qty_break": 10} and mine["pending"] == 1
@@ -81,7 +87,7 @@ def test_a_saved_quote_is_his_draft_until_he_submits(env):
     assert p["unit_price"] == 30.0 and p["source"] == "quote" and p["qty_break"] == 10
     mine = _mine(client, h, oid)
     assert mine["pending"] == 0 and mine["submitted_at"] and next(x for x in mine["lines"] if x["part_id"] == "pt_cnc1")["submitted"]["unit_price"] == 30.0
-    assert len(MAILS) == 1 and store.load_file(D, C, "costs.json") == costs_before                # costs only through "Apply prices to the BOM"
+    assert len(MAILS) == 1
     # his next change is a draft again
     client.put(P + "/offers/mine/pt_cnc1", headers=h[SUP], json={**Q, "breaks": [{"qty": 10, "unit_price": 28.0}]})
     assert _line(client, h, oid, "pt_cnc1")["price"]["unit_price"] == 30.0 and _mine(client, h, oid)["pending"] == 1 and len(MAILS) == 1
@@ -133,7 +139,9 @@ def test_a_resubmit_keeps_our_later_price_unless_his_quote_changed(env):
 def test_a_submit_touches_only_that_order_and_only_his_placed_orders(env):
     client, h, a = env
     o1 = _order(client, h, a, items=("pt_cnc1",))
+    _receive_all(client, h, o1, "pt_cnc1")                                                      # the part is ordered again only after that
     o2 = _order(client, h, a, items=("pt_cnc1",))
+    _receive_all(client, h, o2, "pt_cnc1")
     draft = _order(client, h, a, items=("pt_cnc1",), place=False)
     client.put(P + "/offers/mine/pt_cnc1", headers=h[SUP], json=Q)
     assert _submit(client, h, o1).status_code == 200
@@ -207,3 +215,24 @@ def test_the_orders_list_total_only_for_who_sees_order_prices(env):
     assert client.get(P + "/orders", headers=h[OEM]).status_code in (403, 404)
     assert client.get(P + "/orders", headers=h[SUP]).status_code == 404
     assert "300" not in json.dumps(client.get(P + "/offers/orders", headers=h[SUP]).json())
+
+
+def test_a_submit_puts_the_price_into_the_bom_and_tells_him_nothing_of_it(env):
+    """Owner 2026-12-22: the placed order's price is the BOM price; a saved quote is not a price yet."""
+    from motor_ai_sim.production import store
+    client, h, a = env
+    oid = _order(client, h, a)
+    client.put(P + "/offers/mine/pt_cnc1", headers=h[SUP], json=Q)
+    row = lambda: next((r for r in (store.load_file(D, C, "costs.json") or {}).get("rows", []) if r["part_id"] == "pt_cnc1"), {})     # noqa: E731
+    before = row()
+    assert (before.get("price_source") or {}).get("order_id") != oid                            # his draft
+    r = _submit(client, h, oid)
+    assert r.status_code == 200, r.text
+    after = row()
+    per = next(b for b in store.load_file(D, C, "bom.json")["rows"] if b["part_id"] == "pt_cnc1")["qty_per_motor"]
+    assert after["price_source"]["order_id"] == oid and after["price_source"]["origin"] == "quote" and after["currency"] == "CNY"
+    assert after["unit_price"] == after["price_source"]["piece_price"] * per if "piece_price" in after["price_source"] else after["unit_price"] in (30.0 * per, 24.5 * per)
+    assert "bom" not in r.text.lower() and "price_source" not in r.text
+    offer = next(o for p in client.get(P + "/offers", headers=h[ADMIN]).json()["parts"] if p["part_id"] == "pt_cnc1" for o in p["offers"])
+    r = client.post(P + f"/offers/{offer['id']}/copy-to-costs", headers=h[ADMIN], json={"qty": 120})
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "price_from_order"

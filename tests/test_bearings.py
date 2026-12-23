@@ -468,12 +468,10 @@ def test_hybrid_ball_factor_lowers_the_centrifugal_term():
 
 
 def test_a_deep_groove_card_never_swallows_an_axial_load_silently():
-    """The 618-series cards carry only SKF's radial row.  Given a preload they
-    must carry it AND say what that costs in accuracy — a dropped load would be
-    an efficiency that is quietly too good."""
+    """A dropped load would be an efficiency that is quietly too good.  The form
+    itself is checked in tests/test_bearing_axial_load.py."""
     f = brg.friction(brg.get_bearing("61814-2RS1"), rpm=3000.0, f_r_n=20.0,
                      f_a_n=300.0, temp_c=70.0)
-    assert any("equivalent radial" in n for n in f["notes"])
     bare = brg.friction(brg.get_bearing("61814-2RS1"), rpm=3000.0, f_r_n=20.0,
                         temp_c=70.0)
     assert f["M_total_Nm"] > bare["M_total_Nm"]

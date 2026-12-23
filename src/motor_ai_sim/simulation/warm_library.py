@@ -50,12 +50,15 @@ replaced on every run, never trimmed; a run only READS them (no LRU touch).
 """
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import hashlib
 import json
 import logging
 import os
 import tempfile
 import time
+import uuid
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 
@@ -151,6 +154,136 @@ def _entry_path(key: str, op: str) -> Path:
     return lib_dir() / ("%s_%s.npz" % (key, op))
 
 
+# ── A COUPLED RUN'S STATES ARE ON TRIAL UNTIL IT IS ACCEPTED (2026-12-23) ─────
+# A coupled electro-thermal run solves at temperatures it is still searching.
+# A run that then diverged, or was refused, used to leave the states of its hot
+# passes here, irreversible Br loss included, and the next run of the machine
+# started from a magnet damaged by a point nobody accepted.  So inside
+# :func:`run_scope` a state is written as PROVISIONAL (``run`` = the scope's
+# token): only that run reads it (its next pass continues the eddy history),
+# and when the scope closes the one state the run KEPT is stored as accepted
+# and every other file of the run is removed.  A Br map without
+# ``br_accepted`` - every entry written before this rule - is never offered:
+# such an entry still gives its eddy history, which the settle test judges.
+_RUN_CTX: "contextvars.ContextVar[Optional[str]]" = contextvars.ContextVar(
+    "warm_library_run", default=None)
+_PROVISIONAL_MAX_AGE_S = 24 * 3600.0
+
+
+def run_token() -> Optional[str]:
+    """The coupled run this solve belongs to, or None."""
+    return _RUN_CTX.get()
+
+
+def strip_br(wc: Dict[str, Any]) -> Dict[str, Any]:
+    """``wc`` without its Br map: the eddy history alone."""
+    return {k: v for k, v in wc.items()
+            if not (k.startswith("br_") or k == "demag_history")}
+
+
+class RunScope:
+    """What one coupled run has solved so far; see :func:`run_scope`."""
+
+    def __init__(self, token: str):
+        self.token = token
+        self._kept: Optional[Tuple[Path, Dict[str, Any]]] = None
+        self._catalog: Optional[Tuple[Path, Dict[str, Any]]] = None
+        self._kept_catalog: Optional[Tuple[Path, Dict[str, Any]]] = None
+        self.accepted = False
+
+    def _files(self) -> List[Path]:
+        try:
+            d = lib_dir()
+            return list(d.glob("*.run-%s.npz" % self.token)) if d.is_dir() else []
+        except Exception:       # noqa: BLE001
+            return []
+
+    def latest(self) -> Tuple[Any, Any]:
+        """The state of the pass just solved, for :meth:`keep`."""
+        metas = [m for m in (_read_meta(p) for p in self._files())
+                 if m is not None and m.get("duty_state")]
+        m = max(metas, key=lambda x: x.get("created", 0.0)) if metas else None
+        return (None if m is None else (Path(m["_path"]), m)), self._catalog
+
+    def keep(self, state: Optional[Tuple[Any, Any]] = None) -> None:
+        """The run answers with the pass just solved, or with the earlier one
+        ``state`` (:meth:`latest`) was taken after."""
+        kept, self._kept_catalog = state or self.latest()
+        if kept is not None:
+            self._kept = kept
+
+    def accept(self) -> None:
+        self.accepted = True
+
+    def close(self) -> None:
+        """Store what was kept if the run was accepted; drop the rest."""
+        try:
+            if self.accepted and self._kept is not None and enabled():
+                p, m = self._kept
+                wc = load(m)
+                if wc is not None:
+                    drop = ("schema", "key", "op", "origin", "created", "meta",
+                            "I", "rpm", "gam", "geo_fp", "nspp_req", "nsect",
+                            "has_br", "br_repro_op", "demag_history", "msrc",
+                            "run", "duty_state")
+                    extra = {k: v for k, v in m.items()
+                             if not k.startswith("_") and k not in drop}
+                    extra["br_accepted"] = bool(m.get("br_settled"))
+                    store(wc, key=m["key"], op=m["op"], origin=m["origin"],
+                          br_repro_op=m.get("br_repro_op") or "",
+                          demag_history=m.get("demag_history"), extra_meta=extra)
+            if self.accepted and self._kept_catalog is not None:
+                p, pub = self._kept_catalog
+                extra = dict(pub.get("extra_meta") or {})
+                extra["br_accepted"] = bool(extra.get("br_settled"))
+                store_at(p, pub["wc"], key=pub["key"], op=pub["op"],
+                         origin=pub["origin"],
+                         br_repro_op=pub.get("br_repro_op") or "",
+                         demag_history=pub.get("demag_history"), extra_meta=extra)
+        except Exception as e:       # noqa: BLE001 — an accelerator, never a failure
+            log.info("warm library: the run's state not stored (%s)", e)
+        for f in self._files():
+            try:
+                f.unlink()
+            except OSError:
+                pass
+
+
+_SCOPES: Dict[str, RunScope] = {}
+
+
+@contextlib.contextmanager
+def run_scope():
+    """Everything stored inside belongs to ONE coupled run (above)."""
+    sc = RunScope(uuid.uuid4().hex[:12])
+    _SCOPES[sc.token] = sc
+    tok = _RUN_CTX.set(sc.token)
+    try:
+        yield sc
+    finally:
+        _RUN_CTX.reset(tok)
+        _SCOPES.pop(sc.token, None)
+        sc.close()
+
+
+def current_scope() -> Optional[RunScope]:
+    return _SCOPES.get(_RUN_CTX.get() or "")
+
+
+def hold_catalog(p: Any, pub: Mapping[str, Any]) -> bool:
+    """Inside a coupled run: keep the duty's catalog state until the run is
+    accepted.  True = held (the caller writes nothing)."""
+    sc = current_scope()
+    if sc is None:
+        return False
+    sc._catalog = (Path(p), dict(pub))
+    return True
+
+
+def _visible(m: Mapping[str, Any]) -> bool:
+    return not m.get("run") or m.get("run") == _RUN_CTX.get()
+
+
 def _read_meta(p: Path) -> Optional[Dict[str, Any]]:
     try:
         with np.load(p, allow_pickle=False) as z:
@@ -180,11 +313,19 @@ def candidates(key: str) -> List[Dict[str, Any]]:
         out = []
         for p in d.glob("%s_*.npz" % key):
             m = _read_meta(p)
-            if m is not None and m.get("key") == key:
-                out.append(m)
+            if m is not None and m.get("key") == key and _visible(m):
+                out.append(_offer(m))
         return out
     except Exception:       # noqa: BLE001
         return []
+
+
+def _offer(m: Dict[str, Any]) -> Dict[str, Any]:
+    """The entry as a seed: its Br map only when its run was accepted."""
+    if m.get("br_accepted") is not True:
+        m["has_br"], m["br_repro_op"] = False, ""
+        m["_br_withheld"] = True
+    return m
 
 
 def catalog_enabled() -> bool:
@@ -272,9 +413,9 @@ def catalog_candidates(key: str, *, roots: Optional[Iterable[Any]] = None,
                     continue
                 seen.add(real)
                 m = _read_meta(p)
-                if m is not None and m.get("key") == key:
+                if m is not None and m.get("key") == key and _visible(m):
                     m["_catalog"] = True
-                    out.append(m)
+                    out.append(_offer(m))
         return out
     except Exception:       # noqa: BLE001
         return []
@@ -346,6 +487,8 @@ def load(meta: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
         if msrc:
             wc["msrc"] = msrc
         wc["lib"] = {k: v for k, v in m.items() if not k.startswith("_")}
+        if meta.get("_br_withheld"):
+            wc = strip_br(wc)
         if not meta.get("_catalog"):
             try:
                 os.utime(p, None)
@@ -465,6 +608,13 @@ def store(wc: Mapping[str, Any], *, key: str, op: str, origin: str,
         d = lib_dir()
         d.mkdir(parents=True, exist_ok=True)
         p = _entry_path(key, op)
+        run = _RUN_CTX.get()
+        if run:
+            return _write(p.with_name("%s.run-%s.npz" % (p.stem, run)), wc,
+                          key=key, op=op, origin=origin, br_repro_op=br_repro_op,
+                          demag_history=demag_history,
+                          extra_meta=dict(extra_meta or {}, run=run,
+                                          br_accepted=False))
         has_br = wc.get("br_val") is not None
         if has_br and not br_repro_op and p.is_file():
             # A sweep lineage's magnet (continued across geometries/currents)
@@ -518,6 +668,12 @@ def trim() -> Dict[str, int]:
         for t in d.glob("*.tmp"):
             try:
                 if now - t.stat().st_mtime > 600:
+                    t.unlink()
+            except OSError:
+                pass
+        for t in d.glob("*.run-*.npz"):       # a run whose process died
+            try:
+                if now - t.stat().st_mtime > _PROVISIONAL_MAX_AGE_S:
                     t.unlink()
             except OSError:
                 pass

@@ -927,6 +927,11 @@ export function fmtSecs(s: number | null | undefined): string {
   return `${m} m ${String(Math.round(s - m * 60)).padStart(2, '0')} s`;
 }
 
+/** The Br loss limit among the judged parts (demag_limit.PART). */
+const BR_LOSS_PART = 'magnet_br';
+const partWords = (part: string | null | undefined): string =>
+  part === BR_LOSS_PART ? 'magnet Br loss' : part ?? 'a part';
+
 /** "Runs 2 m 40 s from cold, 1 m 05 s from rated, then the winding reaches
  *  200 °C" — and `null` when there is nothing to say.
  *
@@ -939,15 +944,16 @@ export function timeToLimitLine(t: TimeToLimit | null | undefined):
   if (!t || t.within_limits) return null;
   const part = t.limiting_part ?? 'a part';
   const lim = t.limits_c?.[part];
-  const ends = `then the ${part} reaches${lim == null ? ' its limit'
-    : ` ${Math.round(lim)} °C`}`;
+  const ends = part === BR_LOSS_PART
+    ? `then the ${partWords(part)} limit${lim == null ? '' : ` (magnet at ${Math.round(lim)} °C)`}`
+    : `then the ${part} reaches${lim == null ? ' its limit' : ` ${Math.round(lim)} °C`}`;
   const runs: string[] = [];
   const cold = t.starts?.cold?.time_to_limit_s;
   const rated = t.starts?.rated?.time_to_limit_s;
   if (cold != null) runs.push(`${fmtSecs(cold)} from cold`);
   if (rated != null) runs.push(`${fmtSecs(rated)} from rated`);
   if (!runs.length) {
-    return `No time to the ${part} limit: this network settles below it`;
+    return `No time to the ${partWords(part)} limit: this network settles below it`;
   }
   return `Runs ${runs.join(', ')}, ${ends}`;
 }
@@ -1054,7 +1060,7 @@ export function continuousRatingLine(c: CouplingBlock | null | undefined):
   if (r.ok && r.feasible === false && cp) {
     const rpmRef = r.reference?.rpm;
     const lead = `S1 at ${rpmRef != null ? `${Math.round(rpmRef)} rpm` : 'this speed'}`
-      + `: none (${r.limiting_part ?? 'a part'}); `;
+      + `: none (${partWords(r.limiting_part)}); `;
     if (cp.feasible && cp.rpm != null && cp.I_cont_A_rms != null) {
       const p = cp.power?.P_shaft_W ?? cp.power?.P_mech_W;
       // A point the real pass did not confirm says by how much it missed.
@@ -1079,16 +1085,17 @@ export function continuousRatingLine(c: CouplingBlock | null | undefined):
   const parts: string[] = [`${r.I_cont_A_rms.toFixed(1)} A rms`];
   if (r.limiting_part) {
     const lim = r.limits_c?.[r.limiting_part];
-    parts.push(`limited by ${r.limiting_part}`
+    parts.push(`limited by ${partWords(r.limiting_part)}`
       + (lim == null ? '' : ` ${Math.round(lim)} °C`));
     // THE VERIFICATION STATUS (owner 2026-09-21, second addendum) — the whole
     // reason this pass exists: a reader must see whether the current beside
     // it was CONFIRMED by a real electromagnetic pass or is still the
     // network's own estimate.
     if (r.verified === true) {
-      const actual = r.temperatures_c?.[r.limiting_part];
+      const judged = r.limiting_part === BR_LOSS_PART ? 'magnet' : r.limiting_part;
+      const actual = r.temperatures_c?.[judged];
       parts.push(`FEM-verified${actual == null ? ''
-        : ` (${r.limiting_part} ${actual.toFixed(1)} °C)`}`);
+        : ` (${judged} ${actual.toFixed(1)} °C)`}`);
     } else if (r.verified === false) {
       parts.push(`estimate, not verified (${r.note ?? 'see the tooltip'})`);
     }

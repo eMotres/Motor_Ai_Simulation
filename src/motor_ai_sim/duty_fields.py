@@ -1149,8 +1149,11 @@ def save_warm_active(pub: Optional[Dict[str, Any]]) -> Optional[str]:
             log.debug("duty_fields: no active duty — warm state not stored")
             return None
         from motor_ai_sim.simulation import warm_library as _wl
+        path = warm_path(ctx[0], ctx[1], ctx[2])
+        if _wl.hold_catalog(path, pub):       # a coupled run: written when it is accepted
+            return None
         out = _wl.store_at(
-            warm_path(ctx[0], ctx[1], ctx[2]), pub["wc"],
+            path, pub["wc"],
             key=pub["key"], op=pub["op"], origin=pub["origin"],
             br_repro_op=pub.get("br_repro_op") or "",
             demag_history=pub.get("demag_history"),

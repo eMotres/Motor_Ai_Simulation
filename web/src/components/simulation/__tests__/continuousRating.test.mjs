@@ -407,3 +407,12 @@ test('a missed continuous point says by how much, and nothing at all says so too
     'S1 at 4000 rpm: none (magnet); no speed down to 400 rpm holds under this '
     + 'cooling — it needs more cooling');
 });
+
+test('a rating limited by the magnet Br loss says so in words', () => {
+  const line = continuousRatingLine({ continuous_rating: { ...RATING,
+    verified: true, limiting_part: 'magnet_br',
+    limits_c: { ...RATING.limits_c, magnet_br: 172 },
+    temperatures_c: { winding: 103.0, magnet: 171.6 } } });
+  assert.equal(line, 'S1: 34.4 A rms · limited by magnet Br loss 172 °C · '
+    + 'FEM-verified (magnet 171.6 °C)');
+});

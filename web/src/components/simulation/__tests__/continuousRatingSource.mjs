@@ -10,7 +10,12 @@ const names = new Set(['continuousRatingLine', 'continuousRatingTip', 's1Results
 const declarations = source.statements.filter(node => ts.isFunctionDeclaration(node)
   && names.has(node.name?.text));
 if (declarations.length !== names.size) throw new Error('Missing production S1 function');
-const js = ts.transpileModule(declarations.map(node => node.getText(source)).join('\n'), {
+// …and the constants they call
+const helpers = new Set(['BR_LOSS_PART', 'partWords']);
+const constants = source.statements.filter(node => ts.isVariableStatement(node)
+  && node.declarationList.declarations.some(d => helpers.has(d.name.getText(source))));
+if (constants.length !== helpers.size) throw new Error('Missing production S1 constant');
+const js = ts.transpileModule([...constants, ...declarations].map(node => node.getText(source)).join('\n'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText;
 const exports = {};

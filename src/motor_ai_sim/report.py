@@ -20564,7 +20564,7 @@ def time_to_limit_words(rec: Optional[Dict[str, Any]]) -> str:
         return ""
     part = str(blk.get("limiting_part") or "")
     lim = _numf((blk.get("limits_c") or {}).get(part))
-    tail = " (%s%s)" % (part or "the limiting part",
+    tail = " (%s%s)" % (_br_part_words(part) or "the limiting part",
                         "" if lim is None else ", %s" % _fmt(lim, 0, "°C"))
     parts: List[str] = []
     for start, word in (("cold", "from cold"), ("rated", "from rated")):
@@ -20576,6 +20576,11 @@ def time_to_limit_words(rec: Optional[Dict[str, Any]]) -> str:
         return ("no time is quoted: the step response of this point settles "
                 "below the limit%s" % tail)
     return " / ".join(parts) + tail + ttl_residual_words(blk)
+
+
+def _br_part_words(part: Any) -> str:
+    from motor_ai_sim.demag_limit import part_words
+    return part_words(part)
 
 
 def time_to_limit_clause(rec: Optional[Dict[str, Any]], part: str) -> str:
@@ -20693,7 +20698,8 @@ def continuous_rating_words(rec: Optional[Dict[str, Any]]) -> str:
     q = _numf((blk.get("temperatures_c") or {}).get(part))
     lim = _numf((blk.get("limits_c") or {}).get(part))
     tail = ((" — %s %s / %s °C" % (part, _fmt(q, 1, ""), _fmt(lim, 0, "")))
-            if q is not None and lim is not None else " — %s" % part)
+            if q is not None and lim is not None
+            else " — %s" % _br_part_words(part))
     return "%s A rms%s" % (_fmt(i, 1, ""), tail)
 
 
@@ -20778,7 +20784,7 @@ def continuous_rating_limit_words(rec: Optional[Dict[str, Any]]) -> str:
         return ""
     q = _numf((blk.get("temperatures_c") or {}).get(part))
     lim = _numf((blk.get("limits_c") or {}).get(part))
-    base = (part if q is None or lim is None
+    base = (_br_part_words(part) if q is None or lim is None
             else "%s, %s / %s °C" % (part, _fmt(q, 1, ""), _fmt(lim, 0, "")))
     return base + continuous_rating_clause(rec)
 

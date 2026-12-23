@@ -70,6 +70,7 @@ import math
 from dataclasses import dataclass
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
+from motor_ai_sim import demag_limit as _dml
 from motor_ai_sim import thermal_duty_cycle as tdc
 from motor_ai_sim.thermal_capacities import NODES
 from motor_ai_sim.thermal_duty_cycle import DutyCycleError
@@ -93,6 +94,7 @@ PART_QUANTITY: Dict[str, str] = {
     "bearing": "the bearing seat",
     "housing": "the housing (heat_path) — touch temperature",
     "structure": "the bearing structure (heat_path='shaft') — touch temperature",
+    "magnet_br": "the magnet's Br loss",
 }
 
 #: A part is "over its limit" only past this much — a tenth of a kelvin over a
@@ -149,7 +151,8 @@ class PartLimit:
 
     @property
     def over(self) -> bool:
-        return self.over_by_k > OVER_TOL_K
+        # the Br limit is given only when a solved pass was over it
+        return self.over_by_k > (0.0 if self.part == _dml.PART else OVER_TOL_K)
 
     def as_target(self) -> tdc.Target:
         return (self.part, self.node, float(self.limit_c), float(self.offset_k))
@@ -457,7 +460,20 @@ def part_label(part: str) -> str:
     """
     if part in ("housing", "structure"):
         return "%s (touch %.0f °C)" % (part, TOUCH_LIMIT_C)
+    if part == _dml.PART:
+        return "magnet Br loss (%s)" % _dml.words()
     return str(part)
+
+
+def reaches_words(part: str, limit_c: Optional[float]) -> str:
+    """"the winding reaches 200 °C"; for the Br loss its own percentage, and
+    the magnet temperature it is reached at."""
+    if part == _dml.PART:
+        return "the magnet's Br loss reaches %s%s" % (
+            _dml.words(), "" if limit_c is None
+            else " (magnet at %.1f °C)" % limit_c)
+    return "the %s reaches %s" % (
+        part, "%g °C" % limit_c if limit_c is not None else "its limit")
 
 
 #: Mirrors ``cooling_models.TOUCH_LIMIT_C`` — not imported at module load (this
@@ -487,6 +503,8 @@ def headline(block: Optional[Mapping[str, Any]]) -> str:
             times.append("%s from %s" % (fmt_seconds(t), _start_words(start)))
     head = ("over the %s limit by %s K" % (part_label(part), "%.0f" % over)
             if (part and over is not None) else "over a limit")
+    if part == _dml.PART:
+        head = "over the %s limit" % part_label(part)
     if not times:
         return ("%s — the step response of this network never reaches %s, so no "
                 "time is quoted" % (head, "%g °C" % lim if lim else "it"))
@@ -552,11 +570,9 @@ def limited_line(block: Optional[Mapping[str, Any]], *,
     runs = "%s from cold" % fmt_seconds(lim["t_cold_s"])
     if lim["t_rated_s"] is not None:
         runs += " (%s from rated)" % fmt_seconds(lim["t_rated_s"])
-    return ("Runs %s at this power and cooling, then the %s reaches %s — the "
+    return ("Runs %s at this power and cooling, then %s — the "
             "numbers below are the machine at that moment"
-            % (runs, lim["part"],
-               "%g °C" % lim["limit_c"] if lim["limit_c"] is not None
-               else "its limit"))
+            % (runs, reaches_words(lim["part"], lim["limit_c"])))
 
 
 def panel_line(block: Optional[Mapping[str, Any]]) -> str:
@@ -576,6 +592,9 @@ def panel_line(block: Optional[Mapping[str, Any]]) -> str:
         return ("No time to the %s limit: the step response settles below %s"
                 % (part or "limit",
                    "%g °C" % lim if lim is not None else "it"))
+    if part == _dml.PART:
+        return "Runs %s, then %s" % (", ".join(times),
+                                     reaches_words(part, lim))
     return ("Runs %s, then %s reaches %s"
             % (", ".join(times), part or "a part",
                "%g °C" % lim if lim is not None else "its limit"))
@@ -689,6 +708,17 @@ def _one_start(segment: tdc.Segment, network: tdc.Network,
     horizon then escalates until every target has been reached or nothing is
     moving any more, because ΣC/ΣG is an estimate and not an answer.
     """
+    # A magnet that starts at or above the temperature its Br loss reaches the
+    # limit at has no time at all: the crossing is the start itself.
+    past = {p.part: {"reaches": True, "time_s": 0.0, "state_c": dict(T0 or {})}
+            for p in over if p.part == _dml.PART
+            and _num((T0 or {}).get(p.node)) is not None
+            and float((T0 or {})[p.node]) + float(p.offset_k)
+            >= float(p.limit_c)}
+    if past:
+        return {"targets": past, "at_start": True,
+                "t_horizon_s": 0.0, "settled": False,
+                "end_state_c": dict(T0 or {})}
     targets = [p.as_target() for p in over]
     C = tdc.merged_capacities(caps, network)
     horizons: List[float] = [FIRST_HORIZON_S]
@@ -713,6 +743,8 @@ def _parts_block(rec: Mapping[str, Any], over: Sequence[PartLimit]
     rows: List[Dict[str, Any]] = []
     best: Optional[Tuple[float, str]] = None
     for p in over:
+        if rec.get("at_start") and p.part not in rec["targets"]:
+            continue        # nothing was integrated: nothing to say about it
         t = dict((rec.get("targets") or {}).get(p.part) or {})
         row: Dict[str, Any] = {
             "part": p.part,
@@ -730,6 +762,10 @@ def _parts_block(rec: Mapping[str, Any], over: Sequence[PartLimit]
             row["note"] = ("%s reaches %g °C after %s"
                            % (row["quantity"], p.limit_c,
                               fmt_seconds(row["time_to_limit_s"])))
+            if p.part == _dml.PART:
+                row["note"] = "%s after %s" % (
+                    reaches_words(p.part, p.limit_c),
+                    fmt_seconds(row["time_to_limit_s"]))
             # THE STATE AT THE CROSSING travels with the row: it is what the
             # "limited" mode reports as the machine (owner 2026-09-18), and it
             # must be the instant this very row is about.

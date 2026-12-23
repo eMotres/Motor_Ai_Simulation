@@ -5,6 +5,7 @@
  *     the first-load bundle and needs no engineering code;
  *   - anybody signed in, or a backend that does not enforce auth (the local dev server)
  *     -> `App`, the whole workspace, as a LAZY chunk;
+ *   - /embed/project/<id> -> the read-only project page for the chat's frame, signed in or not;
  *   - /agent-consent, /preferences and the legal texts (/terms, /privacy, /platform-agreement) -> their own small pages, also lazy.
  *
  * Why: the workspace pulls three.js, recharts, the flow editor, the FEM viewers and the
@@ -23,6 +24,7 @@ import { showsLandingShell } from './lib/rootGate';
 import { watchChunkImport } from './lib/chunkReload';
 import { resolveSchemasRoute } from './lib/schemasRoute';
 import { parseAppLink } from './lib/appLink';
+import { embedProjectId, isEmbedPath } from './lib/embedPage';
 import AgreementHost from './components/agreement/AgreementHost';
 import TermsUpdateLine from './components/auth/TermsUpdateLine';
 
@@ -35,6 +37,9 @@ const MotorNamesPage = lazy(watchChunkImport(() => import('./components/help/Mot
 const LegalPage = lazy(watchChunkImport(() => import('./components/auth/LegalPage')));
 // the door behind a shared production-documents link: asks the server whether the caller is a member before the workspace opens
 const ShareLinkEntry = lazy(watchChunkImport(() => import('./modules/production/components/ShareLinkEntry')));
+
+// one project, read-only, for the frame beside the chat (/embed/project/<id>, owner 2026-12-23)
+const ProjectEmbed = lazy(watchChunkImport(() => import('./modules/development/components/ProjectEmbed')));
 
 const Loading: React.FC = () => (
   <div role="status" aria-live="polite" style={{
@@ -64,6 +69,7 @@ const Root: React.FC = () => {
   const legalKind = matchLegalPage(path);
   if (legalKind) return <Suspense fallback={<Loading />}><LegalPage kind={legalKind} /></Suspense>;
   if (/^(?:\/zh-cn)?\/motor-names\/?$/i.test(path)) return <Suspense fallback={<Loading />}><MotorNamesPage /></Suspense>;
+  if (isEmbedPath(path)) return <Suspense fallback={<Loading />}><ProjectEmbed projectId={embedProjectId(path)} /></Suspense>;
   if (showsLandingShell(!!user, resolved, enforced)) return <LandingShell />;
   // A link to a production page or one of its tabs (owner 2026-10-19, 2026-10-26): the link grants nothing, the server decides (a stranger gets a
   // one-line "request access" page with no names).  A signed-out visitor got the landing above, with the sign-in dialog open.

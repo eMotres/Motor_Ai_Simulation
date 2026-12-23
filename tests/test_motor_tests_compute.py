@@ -290,7 +290,8 @@ def test_the_solve_runs_in_a_sandbox_workspace_with_the_stored_machine_and_never
     pt = {"name": "bench 1", "mode": "motor", "rpm": 1000.0, "current_arms": 50.0, "gamma_deg": 21.0}
     sandbox = tmp_path / "sandbox"
     answer, mesh_block = compute._solve(DIE, CONFIG, pt, {"authorization": None}, sandbox, "runX")
-    assert answer == {"summary": {"rpm": 1000.0}}
+    assert answer["summary"]["rpm"] == 1000.0
+    assert "motor_length:50" in answer["summary"]["_geoSig"] and "num_slots:24" in answer["summary"]["_geoSig"]   # the machine it was solved on
     assert mesh_block == {"mesh.meshSize": 1.0, "mesh.nSectors": 2}                         # the reference duty's fidelity
     kw = seen["kw"]
     assert kw["I_phase_rms"] == 50.0 and kw["gamma_deg"] == 21.0 and kw["ledger"] is False and kw["run_id"] == "runX"
@@ -300,3 +301,39 @@ def test_the_solve_runs_in_a_sandbox_workspace_with_the_stored_machine_and_never
     assert sim["current_a"] == 50.0 and sim["gamma_deg"] == 21.0 and sim["rpm"] == 1000.0
     assert seen["cfg"]["geometry"]["num_slots"] == 24 and seen["cfg"]["geometry"]["motor_length"] == 50.0
     assert WS.workspace().root != sandbox                                                   # the caller's workspace is back
+
+
+FULL_GEO = {"num_slots": 24, "num_poles": 20, "stator_diameter": 200.0, "motor_length": 50.0, "core_thickness": 8.0, "slot_height": 20.0, "tooth_width": 9.0,
+            "tooth2_width": 9.0, "cut_width": 3.0, "air_gap": 1.0, "magnet_height": 6.0}
+
+
+@pytest.mark.parametrize("solved_length,filed", [(50.0, True), (60.0, False)])
+def test_a_locked_die_takes_the_point_by_its_own_stamp_whatever_machine_is_live(env, monkeypatch, solved_length, filed):
+    """The solve ran on the stored machine in a sandbox: the user's live machine (another one here) must not decide where the result goes."""
+    from motor_ai_sim.routes import simulation as SIM
+    client, h, root, queue = env
+    f = root / DIE / "die.yaml"
+    f.write_text(yaml.safe_dump({**yaml.safe_load(f.read_text("utf-8")), "geometry": FULL_GEO}, sort_keys=False), encoding="utf-8")
+    client.post(BASE + "/compute", headers=h[ADMIN], json={"actions": [_action(1491, 21.0, die=DIE, config=CONFIG)]})
+    (rec, work), = queue.parked
+    f.write_text(yaml.safe_dump({**yaml.safe_load(f.read_text("utf-8")), "locked": True}, sort_keys=False), encoding="utf-8")
+    from motor_ai_sim.routes import family as fam
+    assert not fam.live_target_problems(DIE, CONFIG)["ok"]                                  # another machine is on the bench
+    monkeypatch.setattr(SIM, "get_fem_transient", lambda **kw: {"summary": {"rpm": kw["rpm"], "T_em_avg_Nm": 4.2}})
+    if filed:
+        work()
+        assert _stored(root)["test 1491 rpm 21 A"]["summary"]["T_em_avg_Nm"] == 4.2
+        return
+    real = compute._config_doc
+
+    def other_machine(pay, point, ref, ws):
+        cf = real(pay, point, ref, ws)
+        doc = yaml.safe_load(cf.read_text("utf-8"))
+        doc["geometry"]["motor_length"] = solved_length
+        cf.write_text(yaml.safe_dump(doc), encoding="utf-8")
+        return cf
+    monkeypatch.setattr(compute, "_config_doc", other_machine)
+    with pytest.raises(HTTPException) as e:
+        work()
+    assert e.value.detail["code"] == "result_machine_mismatch"
+    assert "summary" not in _stored(root)["test 1491 rpm 21 A"]

@@ -209,12 +209,25 @@ def _solve(die: str, config: str, point: Dict[str, Any], w: Dict[str, Any], tmp:
     user_ws = _wsm.workspace()
     sb = _wsm.Workspace(id=f"{user_ws.id}.mtc.{run_id}", email=user_ws.email, root=tmp, shared_root=user_ws.shared_root)
     with _wsm.use_workspace(sb):
-        _config_doc(pay, point, ref, sb)
+        cf = _config_doc(pay, point, ref, sb)
         mesh = _fam.duty_mesh_patch(ref)
         kw = _solve_kwargs(point, pay, ref, mesh, run_id)
         with _rr.no_record():
             answer = _sim.get_fem_transient(**kw)
+        _stamp_machine(answer, cf)
     return answer, (dict(ref["mesh"]) if ref and isinstance(ref.get("mesh"), dict) else None)
+
+
+def _stamp_machine(answer: Any, cf: Path) -> None:
+    """State on the summary the machine it was solved on (``_geoSig``, as the editor's Save does): the duty save checks a result against its destination by
+    this stamp, and without one it would judge the user's LIVE machine, which this solve never used."""
+    import yaml
+    from motor_ai_sim.routes.presets import _geo_sig
+    summary = answer.get("summary") if isinstance(answer, dict) else None
+    if isinstance(summary, dict) and summary:
+        sig = _geo_sig((yaml.safe_load(cf.read_text(encoding="utf-8")) or {}).get("geometry") or {})
+        if sig:
+            summary["_geoSig"] = sig
 
 
 def _save(die: str, config: str, point: Dict[str, Any], answer: Any, mesh_block: Optional[Dict[str, Any]],

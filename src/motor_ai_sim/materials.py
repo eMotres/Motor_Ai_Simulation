@@ -1044,9 +1044,11 @@ LEGACY_MAGNET_CARDS: Dict[str, Tuple[str, float]] = {
     "N45EH_150C": ("N45EH", 150.0),
     "N45EH_180C": ("N45EH", 180.0),
     "F45SH_120C": ("F45SH", 120.0),
+    "F45SH_150C": ("F45SH", 150.0),
     "F52SH_30C": ("F52SH", 30.0),
     "F52SH_80C": ("F52SH", 80.0),
     "F52SH_120C": ("F52SH", 120.0),
+    "F52SH_150C": ("F52SH", 150.0),
 }
 
 

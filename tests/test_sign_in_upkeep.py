@@ -50,6 +50,16 @@ def test_a_session_keeps_the_visitors_address_not_the_proxys(env):
     assert len(kept) == 2 and "" not in kept
 
 
+# ── renewal ──────────────────────────────────────────────────────────────────
+
+def test_only_a_token_of_a_session_is_renewed(env):
+    left = 3 * 86400                                    # inside the renewal window
+    sid = S.create(WHO, expires=time.time() + left, login_method="password")
+    for tok, renewed in ((U.issue_token(WHO, sid=sid, ttl_s=left), True), (U.issue_token(WHO, ttl_s=left), False)):
+        me = client.get("/api/me", headers={"Authorization": f"Bearer {tok}"}).json()
+        assert me["email"] == WHO and ("renewedToken" in me) is renewed
+
+
 # ── sign-in counters ─────────────────────────────────────────────────────────
 
 def test_the_account_counter_outlives_a_restart(env):

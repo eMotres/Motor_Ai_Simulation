@@ -5929,10 +5929,23 @@ def run(body: Dict[str, Any] = Body(default_factory=dict),
     iterates this machine's temperatures onto another duty's point is not a
     calibration run, it is a mistake with a longer runtime.
 
+    ``store_run`` (default absent).  ``true`` files the finished run into the
+    duty named by ``die`` / ``config`` / ``duty`` with the three saves of the
+    editor's own Save (``run_save``): checked before the solve, reported as
+    ``stored_run`` beside the answer, never part of the kept history entry.
+
     Everything below is the contract the loop always had.
     """
     body, preset_rec = _with_mesh_preset(body)
     body = _with_eddy_steps(body)
+    from motor_ai_sim import run_save as _rsave
+    save_plan = None
+    if "store_run" in body:
+        if _rsave.wanted(body):
+            save_plan = _rsave.prepare(body, authorization,
+                                       recorded=_record_wanted(body),
+                                       refuse=lambda m, f, c: _refuse(m, f, code=c))
+        body = {k: v for k, v in body.items() if k != "store_run"}
     tok = None if _record_wanted(body) else _rr.suppress()
     # A LIMIT SEARCH files its own answer (``coupled_limit``); the solves inside it must not re-file the duty's thermal / em_run / rotor_stress / modes /
     # critical_speeds with the limit point's numbers (found 2026-11-30: 190.33 A filed over a 145.2 A duty).
@@ -5951,11 +5964,28 @@ def run(body: Dict[str, Any] = Body(default_factory=dict),
                 _scope.accept()
         if preset_rec is not None and isinstance(out, dict):
             out["mesh_preset"] = preset_rec
+        if save_plan is not None:
+            out = _with_stored_run(out, save_plan)
         return out
     finally:
         _rr.restore_limit_maps(tok_maps)
         _rr.restore_kinds(tok_kinds)
         _rr.restore(tok)
+
+
+def _with_stored_run(out: Dict[str, Any], plan: Dict[str, Any]) -> Dict[str, Any]:
+    """A COPY of the answer with ``stored_run``: the answer object itself is the
+    history entry and stays what the solve made it."""
+    from motor_ai_sim import run_currency as _rc, run_save as _rsave
+    done = _rsave.store(plan, out, _answer_accepted(out))
+    out = {**out, "stored_run": done}
+    if done.get("ok"):
+        older = _rc.of_duty(plan["die"], plan["config"], plan["duty"])
+        out.pop("saved_run_older", None)
+        if older:
+            out["saved_run_older"] = {**{k: plan[k] for k in ("die", "config", "duty")},
+                                      "runs": older}
+    return out
 
 
 def _answer_accepted(out: Any) -> bool:

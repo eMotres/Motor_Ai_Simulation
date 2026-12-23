@@ -70,6 +70,22 @@ def signature(key: str, method: str, target: str, ts: str, body_sha256: str) -> 
     return "sha256=" + hmac.new(key.encode("utf-8"), text, hashlib.sha256).hexdigest()
 
 
+async def read_body(request: Any, limit: int) -> bytes:
+    """The body of a call, never more than ``limit`` bytes of it: it is read before anybody knows who sent it.  404 while no secret is
+    set, 413 ``too_large``."""
+    if not secret():
+        raise Refused(404, "not_found")
+    declared = request.headers.get("content-length") or ""
+    if declared.isdigit() and int(declared) > limit:
+        raise Refused(413, "too_large")
+    raw = bytearray()
+    async for part in request.stream():
+        raw += part
+        if len(raw) > limit:
+            raise Refused(413, "too_large")
+    return bytes(raw)
+
+
 def verify(method: str, target: str, headers: Mapping[str, str], n: str, body: bytes = b"", *, now: Optional[float] = None) -> None:
     """Raises ``Refused``: 404 while no secret is set, else 401 ``stale`` / ``bad_signature`` / ``replay``.  ``n`` is remembered only
     after a valid signature, so a stranger cannot use up a real one."""

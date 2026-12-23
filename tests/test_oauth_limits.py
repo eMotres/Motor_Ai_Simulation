@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import secrets
+from pathlib import Path
 
 import pytest
 from fastapi import FastAPI
@@ -14,6 +15,7 @@ from motor_ai_sim import agent_keys, auth_email as E, oauth as O
 from motor_ai_sim.routes import oauth as R
 
 REDIRECT = "https://claude.ai/api/mcp/auth_callback"
+ROOT = Path(__file__).resolve().parents[1]
 
 
 @pytest.fixture

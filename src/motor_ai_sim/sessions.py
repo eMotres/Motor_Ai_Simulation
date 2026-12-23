@@ -271,13 +271,17 @@ def revoke_all(email: str, *, keep_sid: str = "") -> int:
 
 
 def proved(sid: str, at: float) -> None:
-    """The person of this session has just entered the password again (changing it): their sign-in counts as new from ``at`` on."""
+    """The person of this session has just entered the password again (changing it): their sign-in counts as new from ``at`` on.
+    The password is already changed, so a store that is busy is logged and nothing else: the sign-in then keeps its earlier time."""
     with _LOCK:
-        d = _load()
-        rec = d.get(sid)
-        if isinstance(rec, dict):
-            rec["auth_at"] = float(at)
-            _save(d)
+        try:
+            d = _load()
+            rec = d.get(sid)
+            if isinstance(rec, dict):
+                rec["auth_at"] = float(at)
+                _save(d)
+        except (StoreUnavailable, OSError) as e:
+            log.warning("sessions: a repeated password was not noted (%s)", type(e).__name__)
 
 
 def extend(sid: str, expires: float) -> None:

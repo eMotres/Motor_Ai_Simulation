@@ -836,6 +836,24 @@ def test_a_password_change_is_a_new_sign_in_of_this_session(web):
     assert c["auth_time"] >= before and c["auth_method"] == "password"          # ... and are answered by the session that goes on
 
 
+@pytest.mark.parametrize("name, error", [("_load", S.StoreUnavailable), ("_save", PermissionError)])
+def test_a_changed_password_is_answered_also_while_the_store_is_busy(web, monkeypatch, name, error):
+    sid, hdr = _login()
+    before = S.get(sid).get("auth_at")
+    real = S.proved
+
+    def busy(*a):
+        def down(*a, **k):
+            raise error("busy")
+        with monkeypatch.context() as m:
+            m.setattr(S, name, down)
+            real(*a)
+    monkeypatch.setattr(S, "proved", busy)
+    r = web.post("/api/auth/password", headers=hdr, json={"old_password": PW, "new_password": PW + " new"})
+    assert r.status_code == 200, r.text
+    assert U.check_login(WHO, PW + " new") and S.get(sid).get("auth_at") == before
+
+
 def test_registering_from_the_sign_in_of_an_application(web, monkeypatch):
     sent = []
     monkeypatch.setattr(RL, "_check_domain", lambda e: None)
@@ -895,6 +913,20 @@ def test_the_state_of_a_person_and_of_nobody(chat):
     r = _status(chat, [sub, "f" * 32])
     assert r.json()["people"] == {sub: {"state": "active", "sessions_since": None, "keys_since": None}, "f" * 32: UNKNOWN}
     assert WHO not in r.text and r.headers["cache-control"] == "no-store"
+
+
+def test_the_largest_question_is_answered_and_a_larger_body_is_not_read(chat, monkeypatch):
+    assert _status(chat, [f"{i:0128d}" for i in range(200)]).status_code == 200
+    monkeypatch.setattr(CC, "verify", lambda *a, **k: pytest.fail("read to the end"))
+    big = b"x" * (64 * 1024 + 1)
+
+    def parts():                                        # no length given: it is counted while it comes in
+        for _ in range(64):
+            yield b"x" * 4096
+    for r in (chat.post(STATUS, content=big), chat.post(STATUS, content=parts())):
+        assert r.status_code == 413 and r.json() == {"error": "too_large"} and r.headers["cache-control"] == "no-store"
+    monkeypatch.delenv("MOTRES_CHAT_CALLS_SECRET")
+    assert chat.post(STATUS, content=big).status_code == 404
 
 
 def test_a_person_who_uses_only_another_application_is_unknown_to_the_chat(chat):

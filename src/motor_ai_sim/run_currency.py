@@ -1,0 +1,147 @@
+"""Is a duty's SAVED RUN still its latest answer?
+
+A duty keeps its numbers in two places: the configuration yaml (``duties[].result`` and one record per excitation under
+``duties[].runs``, written when somebody presses Save) and the per-duty ledger (:mod:`motor_ai_sim.duty_results`, written by
+the solve itself).  A coupled recompute files the ledger row and leaves the saved run alone, so the catalog kept showing the
+old run with nothing to say a newer answer existed (2026-12-23).
+
+:func:`superseded` compares the two and never rewrites anything.  It speaks only when it knows: the coupled row states the
+operating point it was solved at, and that point is the run's.  A row without a point, or at another point, says nothing.
+"""
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any, Dict, Iterable, List, Optional
+
+#: The per-gap air-gap heat transfer (``cooling_models.GAP_MODEL``) entered the code at this moment (UTC): a COUPLED run solved earlier
+#: used the former formula.  Judged on the run's own solve time only, never on the time it was saved.
+GAP_FIX_AT = "2026-12-23T07:24:29+00:00"
+
+#: Saved-run excitation -> the coupled record's (``duty_results._entry_drive``).  The others have no coupled answer to compare with.
+_COUPLED_DRIVE = {"current": "sine", "pwm_voltage": "pwm"}
+
+
+def when(stamp: Any) -> Optional[datetime]:
+    """A stored time stamp as naive server time (an aware one is converted); ``None`` when it cannot be read."""
+    try:
+        t = datetime.fromisoformat(str(stamp).strip().replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    return t.astimezone().replace(tzinfo=None) if t.tzinfo else t
+
+
+def _num(v: Any) -> Optional[float]:
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    return f if f == f else None
+
+
+def _dict(v: Any) -> Dict[str, Any]:
+    return v if isinstance(v, dict) else {}
+
+
+def _close(a: Iterable[Any], b: Iterable[Any], rel: float, absolute: float) -> bool:
+    """Does any stated value of ``a`` equal any stated value of ``b``?"""
+    xs, ys = [x for x in map(_num, a) if x is not None], [y for y in map(_num, b) if y is not None]
+    return any(abs(x - y) <= max(absolute, rel * max(abs(x), abs(y))) for x in xs for y in ys)
+
+
+def _same_point(duty: Dict[str, Any], run: Dict[str, Any], row: Dict[str, Any]) -> bool:
+    summ, pt = _dict(run.get("summary")), _dict(row.get("point"))
+    first = lambda *v: [next((x for x in v if x is not None), None)]          # noqa: E731
+    # The current is matched on what was ASKED or on where it ended: a held torque moves it, and a continuous-rating run
+    # reports the rated current while the duty (and the row's point) keep the requested one.
+    return (_close(first(summ.get("rpm"), duty.get("rpm")), [pt.get("rpm")], 0.0, 0.5)
+            and _close(first(summ.get("gamma_deg"), duty.get("gamma_deg")), [pt.get("gamma_deg", 0.0)], 0.0, 0.05)
+            and _close([summ.get("I_phase_rms_A"), duty.get("current_arms")],
+                       [pt.get("I_phase_rms"), _dict(row.get("hold_torque")).get("I_phase_rms_A")], 1e-3, 0.0))
+
+
+def _coupled_row(kinds: Any, drive: str) -> Optional[Dict[str, Any]]:
+    """The ledger's coupled row for this excitation: the row itself, or the sinusoid a PWM row keeps beside it."""
+    from motor_ai_sim.duty_results import _entry_drive
+    want = _COUPLED_DRIVE.get(drive)
+    row = _dict(kinds).get("coupled")
+    for r in (row, _dict(row).get("reference_sine")):
+        if want and isinstance(r, dict) and _entry_drive(r) == want:
+            return r
+    return None
+
+
+def superseded(duty: Any, drive: str, kinds: Any) -> Optional[Dict[str, Any]]:
+    """Why the saved run of ``duty`` for ``drive`` is not its latest answer, or ``None``.
+
+    ``kinds`` is the duty's ledger node (``duty_results.get(die, cfg).get(duty)``).  ``{"reason": "newer_coupled",
+    "coupled_at"}``: a coupled result of the same operating point was solved after the run.  ``{"reason":
+    "before_gap_fix"}``: the run came from a coupled solve made before the air-gap heat-transfer correction."""
+    duty = _dict(duty)
+    run = _dict(duty.get("runs")).get(drive)
+    if not isinstance(run, dict):
+        return None
+    mine = when(run.get("computed_at")) or when(run.get("recorded_at"))
+    row = _coupled_row(kinds, drive)
+    if row is not None and mine is not None:
+        at = when(row.get("computed_at"))
+        if at is not None and at > mine and _same_point(duty, run, row):
+            return {"reason": "newer_coupled", "coupled_at": row.get("computed_at")}
+    solved = when(run.get("computed_at"))
+    if run.get("coupled") and solved is not None and solved < when(GAP_FIX_AT):
+        return {"reason": "before_gap_fix"}
+    return None
+
+
+def view(duty: Any, drive: str, kinds: Any) -> Dict[str, Any]:
+    """The keys a served run row adds: ``superseded`` when it is, ``solver`` when the run's solver version is known (a run saved
+    before the stamp existed has none: unknown, and it stays so)."""
+    run = _dict(_dict(_dict(duty).get("runs")).get(drive))
+    sup = superseded(duty, drive, kinds)
+    return {**({"superseded": sup} if sup else {}),
+            **({"solver": dict(run["solver"])} if isinstance(run.get("solver"), dict) and run["solver"] else {})}
+
+
+def stamp(die: str, cfg: str, duty: str, *sources: Any) -> Dict[str, Any]:
+    """What a NEW run record says about its solve: ``computed_at`` (the first of ``sources``, payload or summary, that states
+    it), ``solver`` and ``coupled`` taken from the ledger row the SAME solve filed.  The version of the server that saves is not
+    the version that solved, so without such a row the solver stays unknown.  Never raises."""
+    at = next((str(s["computed_at"]) for s in sources if isinstance(s, dict) and s.get("computed_at")), None)
+    if at is None:
+        return {}
+    out: Dict[str, Any] = {"computed_at": at}
+    try:
+        from motor_ai_sim import duty_results as _dr
+        kinds = _dr.get(die, cfg).get(duty) or {}
+        for kind in ("coupled", "coupled_limit", "em_run"):
+            row = kinds.get(kind)
+            if isinstance(row, dict) and str(row.get("computed_at")) == at:
+                if isinstance(row.get("solver"), dict) and row["solver"]:
+                    out.setdefault("solver", dict(row["solver"]))
+                if kind != "em_run":
+                    out["coupled"] = True
+    except Exception:                                       # noqa: BLE001 - a stamp never fails a save
+        pass
+    return out
+
+
+def of_duty(die: str, cfg: str, duty: str) -> List[Dict[str, Any]]:
+    """Every saved run of one stored duty that is not its latest answer: ``[{drive, recorded_at, reason, ...}]``.  ``[]`` when there is
+    none, or when the duty cannot be read (this accompanies an answer, it never fails one)."""
+    try:
+        from motor_ai_sim import duty_results as _dr
+        from motor_ai_sim.routes import family as _fam
+        doc = _fam._load_yaml(_fam._cfg_file(die, cfg), "configuration")
+        entry = next((d for d in (doc.get("duties") or []) if isinstance(d, dict) and str(d.get("name")) == str(duty)), None)
+        return rows(entry, _dr.get(die, cfg).get(str(duty)))
+    except Exception:                                       # noqa: BLE001
+        return []
+
+
+def rows(entry: Any, kinds: Any) -> List[Dict[str, Any]]:
+    """:func:`of_duty` over a duty entry and a ledger node already in hand."""
+    out = []
+    for drive, run in _dict(_dict(entry).get("runs")).items():
+        sup = superseded(entry, drive, kinds)
+        if sup:
+            out.append({"drive": drive, "recorded_at": run.get("recorded_at"), **sup})
+    return out

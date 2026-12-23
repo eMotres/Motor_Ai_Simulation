@@ -64,6 +64,14 @@ test('stale: the saved result or a stored run is from another build', () => {
   assert.deepEqual(pointsOf(c, true).map((p) => p.stale), [true, false, true]);
 });
 
+test('stale: a run with a newer coupled result says so, not "older build"', () => {
+  const d = duty('p', { runs: [run('current', { stale: true, superseded: { reason: 'newer_coupled' } })] });
+  const c = cfg([d]);
+  assert.equal(isStale(d, c), true);
+  assert.match(pointTip(d, c, word), /not the latest answer/);
+  assert.doesNotMatch(pointTip(d, c, word), /older build/);
+});
+
 test('stale: every spelling of the current build counts (build_sig_aliases, owner 2026-11-11)', () => {
   const c = { ...cfg([duty('a', { result: { build_sig: 'OLD' } }), duty('b', { result: { build_sig: 'OTHER' } })]),
               build_sig_aliases: ['B1', 'OLD'] };

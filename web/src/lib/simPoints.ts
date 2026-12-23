@@ -29,6 +29,8 @@ import { buildSigMoved } from './catalogCardStaleness.ts';
 /** One stored run of a duty, as the TREE describes it (no payload). */
 export interface TreeRun {
   drive: string; primary?: boolean; stale?: boolean; has_payload?: boolean;
+  /** why the run is not the point's latest answer (server run_currency); such a run is `stale` too */
+  superseded?: { reason: string } | null;
 }
 
 /** A duty row of `GET /api/family/tree` — the fields the switcher reads. */
@@ -153,7 +155,11 @@ export function pointTip(d: TreeDuty, cfg: TreeCfg, driveName: (id: string) => s
   if (drives.length) bits.push(drives.map(driveName).join(' + '));
   const more = extra?.(d);
   if (more) bits.push(more);
-  if (isStale(d, cfg)) bits.push('⚠ computed on an older build — load, Run, then Save');
+  if (isStale(d, cfg)) {
+    bits.push((d.runs ?? []).some((r) => r?.superseded)
+      ? '⚠ the saved run is not the latest answer — load, Run, then Save'
+      : '⚠ computed on an older build — load, Run, then Save');
+  }
   return bits.join(' · ');
 }
 

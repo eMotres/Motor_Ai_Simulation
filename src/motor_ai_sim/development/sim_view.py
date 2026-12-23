@@ -73,22 +73,23 @@ def _num(v: Any) -> Optional[float]:
     return f if f == f and f not in (float("inf"), float("-inf")) else None
 
 
-def _run_meta(r: dict, drive: str, prim: str, build_sig) -> dict:
+def _run_meta(r: dict, drive: str, prim: str, build_sig, superseded: Optional[dict] = None) -> dict:
     from motor_ai_sim.routes.family import build_sig_moved
     st = r.get("settings") if isinstance(r.get("settings"), dict) else {}
     summ = r.get("summary") if isinstance(r.get("summary"), dict) else {}
     res = r.get("result") if isinstance(r.get("result"), dict) else {}
     return {
         "drive": drive, "primary": drive == prim, "recorded_at": r.get("recorded_at"),
-        "stale": build_sig_moved(r.get("build_sig"), build_sig),
+        "stale": build_sig_moved(r.get("build_sig"), build_sig) or bool(superseded),
+        **({"superseded": superseded} if superseded else {}),
         "ripple_pct": _num(res.get("ripple_pct", summ.get("T_ripple_pct"))),
         "f_switch_hz": _num(st.get("sim.fSwitch")), "steps": _num(st.get("sim.stepsPP")),
         "has_payload": bool(r.get("payload_file")),
     }
 
 
-def _duty_row(d: dict, family, build_sig, k_now: Optional[float] = None) -> dict:
-    from motor_ai_sim import voltage_3d
+def _duty_row(d: dict, family, build_sig, k_now: Optional[float] = None, stored: Optional[dict] = None) -> dict:
+    from motor_ai_sim import run_currency, voltage_3d
     prim = family._primary_drive(d)
     vpk = voltage_3d.peak(d, k_now)
     res = d.get("result") if isinstance(d.get("result"), dict) else {}
@@ -96,7 +97,7 @@ def _duty_row(d: dict, family, build_sig, k_now: Optional[float] = None) -> dict
     for drive in family._RUN_DRIVES:
         r = (d.get("runs") or {}).get(drive)
         if isinstance(r, dict):
-            runs.append(_run_meta(r, drive, prim, build_sig))
+            runs.append(_run_meta(r, drive, prim, build_sig, run_currency.superseded(d, drive, stored)))
     stale = family.build_sig_moved(res.get("build_sig"), build_sig)
     return {
         "name": d.get("name"), "mode": d.get("mode", "motor"),
@@ -136,7 +137,8 @@ def points_for(open_die: str, config: str, cfg: dict, die_doc: dict, stored: Opt
         "die": open_die, "config": config,
         "phases": 6 if str(w.get("phases") or "3").strip() == "6" else 3,
         "default_duty": family.config_rated_duty(cfg, classes),
-        "duties": [_duty_row(d, family, build_sig, k_now) for d in duties],
+        "duties": [_duty_row(d, family, build_sig, k_now, stored.get(str(d["name"])) if isinstance(stored, dict) else None)
+                   for d in duties],
     }
 
 

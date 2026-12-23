@@ -844,3 +844,46 @@ def test_unverified_run_saved_on_purpose_carries_the_flag(dies):
     assert _duty_doc(dies)["runs"]["current"]["verification"]["status"] == "reject"
     rows = client.get(f"/api/family/duty_runs/{DIE}/{CFG}/{DUTY}").json()
     assert rows["runs"][0]["verification"]["status"] == "reject"
+
+
+# ── a run that is no longer the duty's latest answer (run_currency) ──────────
+
+def _file_coupled(tmp_path, monkeypatch, at, **row):
+    from motor_ai_sim import duty_results as dr
+    node = {DUTY: {"coupled": {"computed_at": at, "drive": "sine", "solver": {"commit": "abc1234"},
+                               "point": {"rpm": 6000.0, "I_phase_rms": 85.0, "gamma_deg": 12.0}, **row}}}
+    store = tmp_path / ".duty_results.json"              # a real ledger file: the tree reads it through its digest and memo
+    store.write_text(json.dumps({"version": dr.VERSION, "results": {DIE: {CFG: node}}}), encoding="utf-8")
+    monkeypatch.setattr(dr, "store_path", lambda: store)
+
+
+def _served(drive="current"):
+    tree = client.get("/api/family/tree").json()
+    cfg = next(c for d in tree["dies"] if d["name"] == DIE for c in d["configs"] if c["name"] == CFG)
+    row = next(r for d in cfg["duties"] if d["name"] == DUTY for r in d["runs"] if r["drive"] == drive)
+    many = next(r for r in client.get(f"/api/family/duty_runs/{DIE}/{CFG}/{DUTY}").json()["runs"] if r["drive"] == drive)
+    return row, many, client.get(f"/api/family/duty_run/{DIE}/{CFG}/{DUTY}/{drive}").json()
+
+
+def test_a_newer_coupled_result_marks_the_saved_run_everywhere_and_rewrites_nothing(dies, tmp_path, monkeypatch):
+    _save_everything("current", 95.5)
+    _save_everything("pwm_voltage", 91.0)
+    before = (dies / DIE / f"{CFG}.yaml").read_bytes()
+    assert all(r["stale"] is False and "superseded" not in r for r in _served())
+    _file_coupled(tmp_path, monkeypatch, "2999-01-01T00:00:00")
+    for r in _served():
+        assert r["stale"] is True and r["superseded"] == {"reason": "newer_coupled", "coupled_at": "2999-01-01T00:00:00"}
+    assert all("superseded" not in r for r in _served("pwm_voltage"))
+    assert (dies / DIE / f"{CFG}.yaml").read_bytes() == before
+
+
+def test_a_new_run_record_carries_its_solve_time_and_the_solver_of_that_solve(dies, tmp_path, monkeypatch):
+    _file_coupled(tmp_path, monkeypatch, "2026-09-02T11:00:00")            # the payload's own computed_at
+    _save_everything("current", 95.5)
+    run = _duty_doc(dies)["runs"]["current"]
+    assert run["computed_at"] == "2026-09-02T11:00:00" and run["solver"] == {"commit": "abc1234"} and run["coupled"] is True
+    for r in _served():
+        assert r["solver"] == {"commit": "abc1234"} and r["superseded"] == {"reason": "before_gap_fix"}
+    _save_result("current", 96.0)                                           # new numbers without a solve time: unknown again
+    run = _duty_doc(dies)["runs"]["current"]
+    assert not {"computed_at", "solver", "coupled"} & set(run)

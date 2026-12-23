@@ -29,7 +29,7 @@ def round_run(sandbox):  # noqa: F811
 
 
 @pytest.mark.parametrize("over", [{}, {"heat_path": "housing"},
-                                  {"cooling_mode": "air", "air_speed_mps": 0.0}])
+                                  {"cooling_mode": "air", "bore_mode": "none", "air_speed_mps": 0.0}])
 def test_the_surface_is_the_one_it_always_was(round_run, monkeypatch, over):
     from motor_ai_sim.routes import thermal as th
     from motor_ai_sim.simulation import thermal_solver_2d as ts

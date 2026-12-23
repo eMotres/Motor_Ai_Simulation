@@ -64,8 +64,10 @@ class Group:
     def caps(self, role: str, email: str = "") -> frozenset:
         """What a member of this role may see (see collect.INTERNAL / COSTS / PRICES; the last is by member, so it needs ``email``)."""
         if self.kind == "project":
-            base = frozenset({C.INTERNAL}) if role in ("owner", "engineer") else frozenset()
             who = str(email or "").strip().lower()
+            # internal lines (trial motors, motor links, the internal notes): MOTRES staff by account, never a project role - a customer is
+            # the project "owner" and his people are project "engineers"; the project page hides the internal notes from them the same way
+            base = frozenset({C.INTERNAL}) if who in self.staff_emails else frozenset()
             if who in self.price_emails:
                 base = base | {C.PRICES}
             if who in self.staff_emails:

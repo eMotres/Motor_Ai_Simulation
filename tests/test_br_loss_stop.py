@@ -8,7 +8,9 @@ What can go wrong and is pinned here:
       Br loss — and the S1 search accepts no current past the loss limit;
   (c) the limit temperature is found with at most `TEMP_MAX_PROBES` passes;
   (d) a solve starts from an UNDAMAGED magnet, `fresh` too, and says so;
-  (e) a Br map is offered as a start only from a run whose result was accepted.
+  (e) a Br map is offered as a start only from a run whose result was accepted;
+  (f) a magnet that is weakest COLD (ferrite) is judged at the coldest start the
+      request names, and without one the record says it was not judged.
 
 The solver is faked; its loss law is the measured shape (1.1 % at 169 °C,
 4.5 % at 180 °C).
@@ -72,7 +74,7 @@ def test_the_next_current_stays_between_two_solved_points():
 
 # ---------------------------------------------------------- the coupled loop
 
-def _fake(monkeypatch, *, law, block):
+def _fake(monkeypatch, *, law, block, stamp=None):
     from motor_ai_sim.routes import coupled as cp
     from motor_ai_sim.routes.simulation import _BACKGROUND_RUN
     seen = {"em": [], "br_limit": []}
@@ -84,7 +86,9 @@ def _fake(monkeypatch, *, law, block):
         return {"summary": {"P_loss_total_W": 700.0, "T_em_avg_Nm": 5.0,
                             "rpm": 1000.0, "coil_temp_C": float(coil_temp_c),
                             "demag": {"loss_pct": law(t)},
-                            "demag_start": "undamaged"},
+                            "demag_start": "undamaged",
+                            **({"magnet_temp_used_c": t, **stamp}
+                               if stamp else {})},
                 "I_phase_rms_solved_A": 20.0}
 
     def _th(body, cooling, **_k):
@@ -153,6 +157,99 @@ def test_a_steady_run_only_marks_the_loss(client, monkeypatch):
     c = _run(client)
     assert "limited" not in c and c["br_loss"]["over"] is True
     assert not any(x[2] for x in seen["em"])
+
+
+# ------------------------------------------- a magnet that is weakest cold
+
+_FERRITE = {"magnet_weakest_cold": True}
+
+
+def _loss_grows_colder(t: float) -> float:
+    return 0.1 if t > 0.0 else 3.2
+
+
+def test_the_verdict_names_the_temperature_it_was_judged_at():
+    v = dml.verdict({"demag": {"loss_pct": 1.0}, "magnet_temp_used_c": 118.4})
+    assert v["magnet_temp_c"] == 118.4 and "cold_start" not in v
+
+
+def test_only_a_card_that_grows_with_temperature_is_weakest_cold(monkeypatch):
+    from types import SimpleNamespace
+    from motor_ai_sim.routes import simulation as sim
+
+    def _stamp(beta):
+        card = SimpleNamespace(
+            temperature_c=20.0, Br=0.4, h_knee=None, max_working_temp_c=None,
+            beta_hcj_pct_per_k=beta)
+        card.at_temperature = lambda t: card
+        monkeypatch.setattr(sim, "_assigned_magnet_card",
+                            lambda ov=None: ("card", card))
+        return sim._magnet_temperature_stamp(60.0)
+    assert _stamp(0.2)["magnet_weakest_cold"] is True
+    assert "magnet_weakest_cold" not in _stamp(-0.5)
+    assert "magnet_weakest_cold" not in _stamp(None)
+
+
+def test_a_ferrite_without_a_start_temperature_is_not_judged_cold(
+        client, monkeypatch):
+    seen = _fake(monkeypatch, law=_loss_grows_colder, block=_ttl_block(),
+                 stamp=_FERRITE)
+    c = _run(client)
+    assert c["br_loss"]["cold_start"] == {"judged": False}
+    assert c["br_loss"]["over"] is False
+    assert not any(x[2] for x in seen["em"])        # no pass was spent
+
+
+def test_a_ferrite_fine_hot_is_over_from_the_cold_start(client, monkeypatch):
+    seen = _fake(monkeypatch, law=_loss_grows_colder, block=_ttl_block(),
+                 stamp=_FERRITE)
+    c = _run(client, br_cold_start_c=-20)
+    b = c["br_loss"]
+    assert b["loss_pct"] == 0.1 and b["magnet_temp_c"] > 0.0
+    assert b["cold_start"] == {"judged": True, "magnet_temp_c": -20.0,
+                               "loss_pct": 3.2, "over": True,
+                               "I_phase_rms_A": 20.0}
+    assert b["over"] is True
+    assert [x for x in seen["em"] if x[2]] == [(-20.0, -20.0, True)]
+    assert duty_class._holds_its_current(
+        {"br_loss": b, "time_to_limit": {"within_limits": True}}) is False
+
+
+def test_the_start_temperature_changes_nothing_on_a_neodymium_magnet(
+        client, monkeypatch):
+    seen = _fake(monkeypatch, law=lambda t: 0.02, block=_ttl_block())
+    c = _run(client, br_cold_start_c=-20)
+    assert "cold_start" not in c["br_loss"]
+    assert not any(x[2] for x in seen["em"])
+
+
+def test_no_colder_temperature_is_searched_on_a_ferrite(client, monkeypatch):
+    seen = _fake(monkeypatch, law=lambda t: 4.0,
+                 block=_ttl_block_magnet_limits(), stamp=_FERRITE)
+    c = _run(client, solve_to="limits")
+    assert c["br_loss"]["over"] is True and "search" not in c["br_loss"]
+    assert not any(x[2] for x in seen["em"])
+
+
+def test_a_refused_cold_pass_is_said_not_guessed(monkeypatch):
+    from fastapi import HTTPException
+    from motor_ai_sim.routes import coupled as cp
+
+    def _em(*_a, **_k):
+        raise HTTPException(status_code=422, detail="no")
+    monkeypatch.setattr(cp, "_em_run", _em)
+    assert cp._br_cold_start_step({}, {"I_phase_rms_solved_A": 5.0}, -20.0) == {
+        "judged": False, "magnet_temp_c": -20.0}
+
+
+def test_a_start_temperature_that_is_no_number_is_refused():
+    from fastapi import HTTPException
+    from motor_ai_sim.routes import coupled as cp
+    assert cp._br_cold_start_c({}) is None
+    assert cp._br_cold_start_c({"br_cold_start_c": "-40"}) == -40.0
+    with pytest.raises(HTTPException) as e:
+        cp._br_cold_start_c({"br_cold_start_c": "cold"})
+    assert e.value.status_code == 422
 
 
 # ------------------------------------------------------------------- the S1

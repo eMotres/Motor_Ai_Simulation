@@ -8,9 +8,15 @@ card temperature, this loss.
 
 The threshold is stated here and nowhere else; it is one for every motor.
 
-Pure arithmetic: no solver, no route.  The loss only grows with temperature and
-with current and it grows roughly exponentially near the knee, so both searches
-work on ln(loss).
+Pure arithmetic: no solver, no route.  The loss grows with current and, on a
+magnet whose coercivity falls with temperature (NdFeB, SmCo), with temperature,
+roughly exponentially near the knee, so both searches work on ln(loss).
+
+A FERRITE IS THE OTHER WAY ROUND: its coercivity grows with temperature, so the
+worst state is the coldest start and a hot point says nothing about it.  The
+search for a temperature is not made for such a card; its verdict carries
+``cold_start``, the loss of the same current at the start temperature the
+request names.  None is assumed: without one the verdict says "not judged".
 """
 from __future__ import annotations
 
@@ -63,14 +69,42 @@ def close(loss: Optional[float]) -> bool:
             and float(loss) >= CLOSE_FRACTION * BR_LOSS_LIMIT_PCT)
 
 
-def verdict(summary: Optional[Mapping[str, Any]]) -> Optional[dict]:
-    """``{loss_pct, limit_pct, over, start}`` of a solved run, or ``None``."""
+def weakest_cold(summary: Optional[Mapping[str, Any]]) -> bool:
+    """The run's magnet loses more Br the COLDER it is (ferrite)."""
+    return (summary or {}).get("magnet_weakest_cold") is True
+
+
+def verdict(summary: Optional[Mapping[str, Any]],
+            cold_start: Optional[Mapping[str, Any]] = None) -> Optional[dict]:
+    """``{loss_pct, limit_pct, over, start}`` of a solved run, or ``None``;
+    ``magnet_temp_c`` is the magnet temperature the loss was solved at.
+
+    A magnet weakest cold also gets ``cold_start``: the judged one handed in
+    (:func:`cold_verdict`), else ``{"judged": False}``.  ``over`` is then True
+    when either of the two is."""
     loss = loss_pct(summary)
     if loss is None:
         return None
-    return {"loss_pct": round(loss, 3), "limit_pct": BR_LOSS_LIMIT_PCT,
-            "over": over(loss),
-            "start": (summary or {}).get("demag_start") or "undamaged"}
+    out = {"loss_pct": round(loss, 3), "limit_pct": BR_LOSS_LIMIT_PCT,
+           "over": over(loss),
+           "start": (summary or {}).get("demag_start") or "undamaged"}
+    t = _num((summary or {}).get("magnet_temp_used_c"))
+    if t is not None:
+        out["magnet_temp_c"] = t
+    if weakest_cold(summary):
+        out["cold_start"] = dict(cold_start or {"judged": False})
+        out["over"] = out["over"] or out["cold_start"].get("over") is True
+    return out
+
+
+def cold_verdict(loss: Optional[float], *, temp_c: float,
+                 current_a: Optional[float]) -> dict:
+    """The loss of one pass with the magnets at the start temperature."""
+    if loss is None:
+        return {"judged": False, "magnet_temp_c": float(temp_c)}
+    return {"judged": True, "magnet_temp_c": float(temp_c),
+            "loss_pct": round(float(loss), 3), "over": over(loss),
+            "I_phase_rms_A": current_a}
 
 
 def words() -> str:

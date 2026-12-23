@@ -623,6 +623,7 @@ def test_rotation(web, monkeypatch):
     C._write_keys(ks)
     assert jwt.get_unverified_header(_sign_on(web)["id_token"])["kid"] != old
     _claims(web, out["id_token"])                       # the token of the old key is still good
+    ks[0]["use_from"] = time.time() - C.KEY_KEEP_S - 100
     ks[-1]["use_from"] = time.time() - C.KEY_KEEP_S - 1
     C._write_keys(ks)
     C.rotate_keys()
@@ -759,6 +760,7 @@ def test_the_method_is_said_only_when_it_is_known(web, method, said, amr):
     assert c.get("auth_method") == said and c.get("amr") == amr and c["auth_time"] == int(S.get(sid)["created"])
     shown = {r["sid"]: r["loginMethod"] for r in web.get("/api/auth/sessions", headers=hdr).json()["sessions"]}
     assert shown[sid] == (said or "")
+    web.cookies.clear()                                 # else the cookie answers at once
     rid = _rid(web.get("/oauth/authorize", params=_params(max_age="3600")[1]))
     j = web.post(f"/api/oauth/requests/{rid}/sign-on", headers=hdr).json()
     assert ("redirect" in j) is (method == "password")  # only a sign-in that happened here answers max_age
@@ -785,7 +787,7 @@ def test_a_password_set_by_an_administrator_opens_no_application(web, monkeypatc
     rid = _rid(web.get("/oauth/authorize", params=_params()[1]))
     r = web.post(f"/api/oauth/requests/{rid}/sign-on", headers=hdr)
     assert r.status_code == 403 and "own password" in r.json()["detail"]
-    U.reset_password(U.issue_link_token(WHO, "reset"), "a password of my own 7")
+    U.reset_password(WHO, "a password of my own 7")
     assert _sign_on(web)["id_token"]
 
 
@@ -827,7 +829,7 @@ def test_registering_from_the_sign_in_of_an_application(web, monkeypatch):
     assert O.consume_continuation(secret, email) == rid
     U.mark_verified(email)
     assert "redirect" in web.post(f"/api/oauth/requests/{rid}/sign-on", headers=_login(email)[1]).json()
-    body |= {"email": "late@example.com", "return_to": "/agent-consent?request=nothing-like-it"}
+    body |= {"email": "late@example.com", "return_to": "/agent-consent?request=no-such-request-at-all"}
     assert web.post("/api/auth/register", json=body).status_code == 410
 
 

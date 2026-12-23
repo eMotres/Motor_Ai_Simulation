@@ -82,7 +82,7 @@ The key file and the account ids belong in the backup of the account store, and 
 | event | what follows |
 |---|---|
 | sign-out in AeroStator, or `/oauth/logout` | the session and every sign-on made from it end; an application sees it at its next refresh, `userinfo` or `prompt=none` |
-| password change or reset, session revoked by an administrator | the same; the session in which the person changed the password goes on with a new `auth_time` |
+| password change or reset, session revoked by an administrator | the same; the session in which the person changed the password goes on with a new `auth_time` and answers the applications when they ask again |
 | "Sign out everywhere" | the same for every session |
 | the same with "the account was taken over" (the person's or an administrator's own word) | also its agent keys and connected AI apps; `keys_since` moves (below) |
 | account disabled or deleted | the same as a sign-out, for good: enabling the account again gives no old sign-in or key back |

@@ -115,10 +115,11 @@ def _ip(request: Optional[Request]) -> str:
 
 
 def end_all_sessions(email: str, keep_sid: str = "", *, taken_over: bool = False, at: Optional[float] = None) -> dict:
-    """Every sign-in of an account ends, here and in our other applications (but ``keep_sid``).  ``taken_over`` = somebody else used
-    the account: its agent keys and OAuth grants end too, and the applications end the keys they gave out themselves."""
+    """Every sign-in of an account ends, here (but ``keep_sid``) and in our other applications, which ask that session again.
+    ``taken_over`` = somebody else used the account: its agent keys and OAuth grants end too, and the applications end the keys they
+    gave out themselves."""
     from motor_ai_sim import oidc, sign_on_people
-    out = {"sessions": S.revoke_all(email, keep_sid=keep_sid), "sign_on_grants": oidc.end_all_grants(email, keep_sid)}
+    out = {"sessions": S.revoke_all(email, keep_sid=keep_sid), "sign_on_grants": oidc.end_all_grants(email)}
     sign_on_people.ended(email, taken_over=taken_over, at=at)
     return out | (_end_keys(email) if taken_over else {})
 

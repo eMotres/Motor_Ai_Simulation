@@ -655,22 +655,19 @@ def end_grants(email: str, sid: str) -> int:
     return hit["n"]
 
 
-def end_all_grants(email: str, keep_sid: str = "") -> int:
-    """Every application grant and unused code of the account ends, but those of the session ``keep_sid`` -> how many grants."""
+def end_all_grants(email: str) -> int:
+    """Every application grant and unused code of the account ends -> how many grants."""
     if not _o.store_path().is_file():
         return 0
     owner = _o._norm_email(email)
     hit = {"n": 0}
 
-    def _mine(r):
-        return r["owner"] == owner and not (keep_sid and r["sid"] == keep_sid)
-
     def _fn(d):
         for g in d["oidc_grants"].values():
-            if _mine(g) and not g.get("revoked_at"):
+            if g["owner"] == owner and not g.get("revoked_at"):
                 g["revoked_at"] = _now()
                 hit["n"] += 1
-        for k in [k for k, r in d["oidc_codes"].items() if _mine(r)]:
+        for k in [k for k, r in d["oidc_codes"].items() if r["owner"] == owner]:
             del d["oidc_codes"][k]
     _mutate(_fn)
     return hit["n"]

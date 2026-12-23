@@ -177,7 +177,7 @@ def project_file(request: Request, project_id: str, file_id: str):
 def _body(raw: bytes) -> Dict[str, Any]:
     try:
         d = json.loads(raw)
-    except ValueError:
+    except (ValueError, RecursionError):                     # not JSON, or nested deeper than anybody means
         return {}
     return d if isinstance(d, dict) else {}
 

@@ -8118,34 +8118,8 @@ def _run(body: Dict[str, Any],
                     field = _field_pwm
                     converged = bool(converged) and bool(fin.get("converged"))
                 if _cr_s1:
-                    _part = str(continuous_rating.get("limiting_part") or "")
-                    _lim_c = _ccr._num((continuous_rating.get("limits_c") or {})
-                                       .get(_part))
-                    _node = ("winding" if _part == "winding" else
-                             "magnet" if _part in ("magnet", _dml.PART)
-                             else _part)
-                    _act = _ccr._num(((field or {}).get("components") or {})
-                                     .get(_node, {}).get("max"))
-                    _amb = _ccr._num((cooling or {}).get("ambient_temp"))
-                    _amb = 25.0 if _amb is None else _amb
-                    _pwm_cr: Dict[str, Any] = {
-                        "limiting_part": _part, "limit_c": _lim_c,
-                        "actual_c": _act,
-                        "margin_K": (None if (_lim_c is None or _act is None)
-                                     else round(_lim_c - _act, 2))}
-                    if (_lim_c is not None and _act is not None
-                            and _act > _lim_c and _act > _amb):
-                        _pwm_cr["I_cont_pwm_estimate_A"] = round(
-                            float(continuous_rating["I_cont_A_rms"])
-                            * math.sqrt(max(_lim_c - _amb, 1e-6)
-                                        / max(_act - _amb, 1e-6)), 3)
-                        _pwm_cr["note"] = (
-                            "with the controller's PWM losses the %s reaches "
-                            "%.1f °C, %.1f K over its limit at the S1 current; "
-                            "the first-order PWM-corrected current is an "
-                            "estimate, not re-searched"
-                            % (_part, _act, _act - _lim_c))
-                    continuous_rating["pwm"] = _pwm_cr
+                    continuous_rating["pwm"] = _pwm_rating_check(
+                        continuous_rating, field, cooling)
                 if _state_phase != "limit":
                     # THE VERDICT ON THE PASS REPORTED LAST (2026-10-30, G1-L170:
                     # magnets at 240 °C after the PWM pass, limit 180, while
@@ -8922,6 +8896,40 @@ def _cr_duty_cooling() -> Tuple[Dict[str, Any], str]:
     except Exception as exc:  # noqa: BLE001 — a store read never fails a solve
         log.debug("continuous_rating: no duty defaults", exc_info=True)
         return {}, "the duty's stored thermal setup could not be read (%s)" % exc
+
+
+def _pwm_rating_check(continuous_rating: Dict[str, Any],
+                      field: Optional[Dict[str, Any]],
+                      cooling: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """The S1 point under the controller's PWM losses: the limiting part's own
+    temperature on that pass's map against the limit it was rated to.
+
+    The part is read the way the rating judged it (``field_reading``): a RATED
+    winding (``winding_basis = "mean"``) on the coils' mean.  Read on the hottest
+    conductor instead, every rated point was "over its limit" by the hot spot's
+    own offset, and the corrected current was cut for it.
+    """
+    part = str(continuous_rating.get("limiting_part") or "")
+    lim_c = _ccr._num((continuous_rating.get("limits_c") or {}).get(part))
+    act = _ccr.field_reading(
+        field or {}, "magnet" if part == _dml.PART else part,
+        winding_mean=(continuous_rating.get("winding_basis") == "mean"))
+    amb = _ccr._num((cooling or {}).get("ambient_temp"))
+    amb = 25.0 if amb is None else amb
+    out: Dict[str, Any] = {
+        "limiting_part": part, "limit_c": lim_c, "actual_c": act,
+        "margin_K": (None if (lim_c is None or act is None)
+                     else round(lim_c - act, 2))}
+    if (lim_c is not None and act is not None and act > lim_c and act > amb):
+        out["I_cont_pwm_estimate_A"] = round(
+            float(continuous_rating["I_cont_A_rms"])
+            * math.sqrt(max(lim_c - amb, 1e-6) / max(act - amb, 1e-6)), 3)
+        out["note"] = (
+            "with the controller's PWM losses the %s reaches "
+            "%.1f °C, %.1f K over its limit at the S1 current; "
+            "the first-order PWM-corrected current is an "
+            "estimate, not re-searched" % (part, act, act - lim_c))
+    return out
 
 
 def _cr_scaled_map(em: Dict[str, Any], factor: float) -> Dict[str, Any]:

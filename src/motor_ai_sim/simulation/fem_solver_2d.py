@@ -14974,6 +14974,14 @@ def _fem_transient_sliding_band_once(
             _P_circ = 0.0
     if not _is_delta:
         _P_circ = 0.0                # star cannot circulate: no closed loop
+    if _P_circ > 0.0:
+        # The loop current burns in the same copper, so its loss is part of
+        # P_cu_W and of the loss total, which the efficiency and the thermal
+        # model read.  Until now it was only in P_cu_circulating_W and in the
+        # solver's own P_cu_total_solve_W: no total contained it.
+        P_cu_ser2 = [c + _P_circ for c in P_cu_ser2]
+        P_tot_ser2 = [t + _P_circ for t in P_tot_ser2]
+        P_loss_avg2 = float(np.mean(P_tot_ser2)) if P_tot_ser2 else 0.0
     # TERMINAL line-to-line voltage, per connection, off the solved waveforms
     # rather than sqrt(3)x a phase peak.  Neither connection puts the winding's
     # zero-sequence EMF on the terminals: star cancels it line-to-line, delta

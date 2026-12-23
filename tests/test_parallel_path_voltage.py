@@ -141,3 +141,26 @@ def test_the_closed_delta_burns_the_same_in_series_and_in_parallel(closed_delta)
     assert lp["X"] == pytest.approx(ls["X"] / 4.0, rel=5e-3)
     assert lp["I"] == pytest.approx(2.0 * ls["I"], rel=0.02)
     assert lp["P"] == pytest.approx(ls["P"], rel=0.03)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("connection", ["2S", "2P"])
+def test_the_loop_loss_is_in_the_copper_and_in_the_total(
+        imposed_current, closed_delta, connection):
+    """The same coil current gives the same field, so a delta burns what the
+    star burns plus the loss of the current round its closed loop.  That loss
+    was reported on a line of its own and contained in no total: neither in
+    P_cu_W, which the thermal model takes as the heat of the winding, nor in
+    the loss total and the efficiency."""
+    star, delta = imposed_current[connection], closed_delta[connection]
+    loop = sum(3.0 * r["E_rms_V"] ** 2 * r["R_ohm"]
+               / (r["R_ohm"] ** 2 + r["X_ohm"] ** 2)
+               for r in delta["circulating_harmonics"])
+    assert loop > 0.0
+    copper = float(np.mean(_series(delta, "P_cu_W")) - np.mean(_series(star, "P_cu_W")))
+    assert copper == pytest.approx(loop, rel=0.05)       # the rows are rounded
+    total = float(np.mean(_series(delta, "P_loss_total_W"))
+                  - np.mean(_series(star, "P_loss_total_W")))
+    assert total == pytest.approx(copper, rel=1e-6)
+    assert delta["P_loss_total_avg_W"] == pytest.approx(
+        float(np.mean(_series(delta, "P_loss_total_W"))), abs=1e-3)

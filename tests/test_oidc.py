@@ -241,6 +241,29 @@ def test_an_old_sign_in_is_not_enough(web, kw):
     assert "redirect" in web.post(f"/api/oauth/requests/{rid}/sign-on", headers=_login()[1]).json()
 
 
+def test_linking_an_account_always_takes_a_new_sign_in(web):
+    """``max_age=0`` (ERP, when it links an account): a session opened a moment ago is too old, and auth_time is the new sign-in's."""
+    sid, hdr = _login()
+    _age(sid, 5)
+    _with_cookie(web, hdr)
+    assert _q(web.get("/oauth/authorize", params=_params(prompt="none", max_age="0")[1]).headers["location"])["error"] == "login_required"
+    asked = time.time()
+    ver, p = _params(max_age="0")
+    rid = _rid(web.get("/oauth/authorize", params=p))
+    assert web.post(f"/api/oauth/requests/{rid}/sign-on", headers=hdr).json() == {"reauth": True}
+    time.sleep(0.01)
+    new, hdr2 = _login()
+    code = _q(web.post(f"/api/oauth/requests/{rid}/sign-on", headers=hdr2).json()["redirect"])["code"]
+    c = _claims(web, _token(web, "erp", ver, code).json()["id_token"])
+    assert c["auth_time"] == int(S.get(new)["created"]) >= int(asked) > int(S.get(sid)["created"])
+    assert c["amr"] == ["pwd"]
+
+
+def test_auth_time_is_there_without_max_age(web):
+    sid, hdr = _login()
+    assert _claims(web, _sign_on(web, hdr=hdr)["id_token"])["auth_time"] == int(S.get(sid)["created"])
+
+
 def _age(sid, s):
     with S._LOCK:
         d = S._load()
@@ -305,10 +328,17 @@ def _set(email=WHO, drop=(), **kw):
 
 def test_an_address_nobody_confirmed_is_not_called_verified(web):
     _set(drop=("email_verified",))
-    out = _sign_on(web)
-    assert _claims(web, out["id_token"])["email_verified"] is False
+    out = _sign_on(web, scope="openid email")
+    c = _claims(web, out["id_token"])
+    assert c["email"] == WHO and c["email_verified"] is False and "name" not in c
     u = web.get("/oauth/userinfo", headers={"Authorization": f"Bearer {out['access_token']}"}).json()
     assert u["email"] == WHO and u["email_verified"] is False
+
+
+def test_a_confirmed_address_is_called_verified(web):
+    _set(email_verified=True)
+    c = _claims(web, _sign_on(web, scope="openid email")["id_token"])
+    assert c["email"] == WHO and c["email_verified"] is True
 
 
 def test_an_account_of_another_region_is_told_so(web):

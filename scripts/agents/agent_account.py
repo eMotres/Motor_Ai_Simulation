@@ -36,6 +36,10 @@ are).  The rule is enforced, not on honour: the command never gets the site key.
 MOTRES_AGENT_KEY is a one-lease token for that gate only; the gate forwards what ``production_refusal`` allows (a list of what is allowed, so a new route is closed
 until it is added) and answers 403 ``production_lease`` to everything else: takes, die and configuration routes, solves, the specification configuration, members,
 and the routes that mail or message a supplier.
+UPLOADS (2026-12-23, coordinator; two sessions waited with finished drawings): the same lease may upload a document of a production (POST .../documents, with
+``part_id`` to put it on a part), archive one (POST .../documents/{id}/archive), and list, view, upload and change (visibility, part names, note, archive) the 3-D model of a
+project (/api/projects/{id}/model3d).  Each is one exact path.  Nothing is deleted this way; sharing a file, publishing a revision, the document's own settings
+(internal or not, section, name) and every other project route stay closed.
 
 THE SITE'S DAILY LIMIT (2026-12-23, coordinator: one watcher used up the 2,000 requests a day of all four accounts).  Every run asked for the takes and for
 all four workspaces, and again every 20 s while it waited.  The answers are now kept in ``site_cache.json`` for SITE_TTL_S (5 min) and shared by all sessions;
@@ -288,6 +292,12 @@ def api_get(path, method="GET", env=None, opener=None, body=None):
 
 #: what ``--production`` may WRITE: the segment after ``/api/production/{die}/{config}/``
 PRODUCTION_WRITES = frozenset({"parts", "bom", "costs", "assembly-cost", "procurement", "order", "order-quantity", "orders", "shop-orders", "invoices"})
+#: ... and the exact routes it may use besides those, ``*`` = one segment (an id): documents and the project's 3-D model.  Not a prefix on purpose: a neighbour
+#: (documents/archive-replaced, PATCH documents/{id} that can show an internal file to the factory, model3d/{id}/download) stays closed
+PRODUCTION_ROUTES = frozenset({
+    ("POST", "/api/production/*/*/documents"), ("POST", "/api/production/*/*/documents/*/archive"),
+    ("GET", "/api/projects/*/model3d"), ("GET", "/api/projects/*/model3d/*/model.glb"),
+    ("POST", "/api/projects/*/model3d"), ("PATCH", "/api/projects/*/model3d/*")})
 #: ... and may read besides ``/api/production``
 PRODUCTION_READS = ("/api/production", "/api/orders", "/api/stock")
 #: request headers the gate passes on; ``X-Take-Id`` is refused, the rest is dropped
@@ -308,6 +318,12 @@ def production_path(target):
     return segs, "/" + "/".join(quote(x, safe="") for x in segs) + (("?" + u.query) if u.query else "")
 
 
+def production_route(method, segs):
+    """Whether the request is one of ``PRODUCTION_ROUTES``, segment by segment."""
+    return any(m == method and len(want) == len(segs) and all(w in ("*", s) for w, s in zip(want, segs))
+               for m, want in ((m, p[1:].split("/")) for m, p in PRODUCTION_ROUTES))
+
+
 def production_refusal(method, target, headers=None):
     """Why a request is not one of a ``--production`` lease, or None when it is."""
     if any(str(k).lower() == "x-take-id" for k in (headers or {})):
@@ -316,12 +332,15 @@ def production_refusal(method, target, headers=None):
     if split is None:
         return "a path that is not plain"
     segs = split[0]
+    if production_route(method, segs):
+        return None
     if method in ("GET", "HEAD"):
-        return None if "/" + "/".join(segs[:2]) in PRODUCTION_READS else "it reads %s only" % ", ".join(PRODUCTION_READS)
+        return None if "/" + "/".join(segs[:2]) in PRODUCTION_READS else "it reads %s and a project's model3d only" % ", ".join(PRODUCTION_READS)
     if method not in ("POST", "PUT", "PATCH", "DELETE"):
         return "method %s" % method
     if segs[:2] != ["api", "production"] or len(segs) < 5 or segs[4] not in PRODUCTION_WRITES:
-        return "it writes /api/production/{die}/{config}/<%s> only" % " | ".join(sorted(PRODUCTION_WRITES))
+        return "it writes /api/production/{die}/{config}/<%s> and %s only" % (
+            " | ".join(sorted(PRODUCTION_WRITES)), ", ".join(sorted("%s %s" % r for r in PRODUCTION_ROUTES if r[0] != "GET")))
     if segs[4] == "order" and segs[5:6] == ["suppliers"]:
         return "the supplier list of a production is not an order write"
     if segs[4] == "orders" and segs[6:7] in (["send"], ["place"]):
@@ -407,7 +426,7 @@ def main():
     r = sub.add_parser("run"); r.add_argument("--session", default=os.environ.get("AGENT_SESSION", "unknown"))
     r.add_argument("--ttl-min", type=float, default=180); r.add_argument("--wait-min", type=float, default=10)
     mode = r.add_mutually_exclusive_group()
-    mode.add_argument("--production", action="store_true", help="writes to a production's parts, BOM, orders and prices only (enforced): may use an account "
+    mode.add_argument("--production", action="store_true", help="writes to a production's parts, BOM, orders, prices and documents and a project's 3-D model only (enforced): may use an account "
                                                                 "holding other sessions' takes; never records holds")
     mode.add_argument("--read-only", action="store_true", help="GET-only work: may use an account holding other sessions' takes; never records holds")
     r.add_argument("argv", nargs=argparse.REMAINDER)

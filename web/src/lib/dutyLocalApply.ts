@@ -15,6 +15,7 @@
 //     the browser that pressed ▶ already made them.
 // One implementation, so a fix to the load order can never reach one path and
 // not the other.
+import { stored2d } from './linePeak3d';
 import { applyDutyCycleBlock, applyDutySettingsBlock } from './dutySnapshot';
 import {
   rememberDieSettings, restoreDieMeshSettings, restoreDieSettings,
@@ -464,7 +465,11 @@ export async function applyDutyLocal(die: string, cfg: string, duty: string | nu
     const T = Number(dd.torque_nm) || 0;
     const Pmech = dd.power_kw != null ? Number(dd.power_kw) * 1000 : T * omega;
     const mass = Number(rr.mass_kg) || 0;
-    const Vlpk = Number(rr.v_ll_peak_v) || 0;
+    // a result stamped with end3d_k was saved WITH the factor: the summary gets the 2-D value and the factor, so the card's
+    // 3-D toggle applies it exactly once (lib/linePeak3d)
+    const line = stored2d(rr.v_ll_peak_v, rr as { end3d_k?: number | null });
+    const phase = stored2d(rr.v_phase_peak_v, rr as { end3d_k?: number | null });
+    const Vlpk = line.v2d ?? 0;
     const ploss = Number(rr.loss_w) || 0;
     const summary: Record<string, unknown> = {
       rpm, I_phase_rms_A: Number(sim.current_a) || 0,
@@ -484,9 +489,9 @@ export async function applyDutyLocal(die: string, cfg: string, duty: string | nu
       P_core_W: rr.p_core_w ?? undefined,
       P_stranded_W: rr.p_stranded_w ?? undefined,
       P_solid_W: rr.p_solid_w ?? undefined,
-      V_phase_peak_V: rr.v_phase_peak_v ?? undefined,
-      V_phase_rms_V: rr.v_phase_peak_v != null
-        ? Number(rr.v_phase_peak_v) / Math.SQRT2 : undefined,   // sinusoid approx
+      V_phase_peak_V: phase.v2d ?? undefined,
+      V_phase_rms_V: phase.v2d != null ? phase.v2d / Math.SQRT2 : undefined,   // sinusoid approx
+      ...(line.k !== null ? { end3d: { k_flux: line.k, V_line_peak_corrected_V: Vlpk * line.k } } : {}),
       J_coil_A_per_mm2: rr.j_coil_a_mm2 ?? undefined,
       efficiency: rr.efficiency_pct != null ? Number(rr.efficiency_pct) / 100 : 0,
       mass_total_kg: mass, mass_components: [],

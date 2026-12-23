@@ -104,7 +104,7 @@ function subscribeFamilyCatalogRefresh(refresh: () => void): () => void {
 }
 
 interface DutyResult {
-  efficiency_pct?: number; ripple_pct?: number; v_ll_peak_v?: number;
+  efficiency_pct?: number; ripple_pct?: number; v_ll_peak_v?: number; end3d_k?: number;
   loss_w?: number; loss_mech_w?: number; loss_mech_derived?: boolean;
   mass_kg?: number; mass_active_kg?: number; mass_partial?: boolean; mass_partial_reason?: string; recorded_at?: string;
   p_core_w?: number; p_stranded_w?: number; p_solid_w?: number;

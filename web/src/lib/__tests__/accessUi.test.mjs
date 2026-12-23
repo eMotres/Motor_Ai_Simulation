@@ -108,7 +108,7 @@ t('card summary: none / partial / all', () => {
 // -- role "engineer" (owner 2026-10-14): Configure only, or the whole simulation ------------------------------------------
 
 const ALL_TABS = ['motors', 'geometry', 'materials', 'mesh', 'simulation', 'static3d', 'mechanical',
-  'thermal', 'controller', 'schemas', 'propellers', 'gears', 'flight', 'sweep', 'comparePoints', 'cost', 'compare', 'model3d', 'production', 'development', 'designer', 'overview', 'admin'];
+  'thermal', 'controller', 'schemas', 'propellers', 'gears', 'flight', 'sweep', 'comparePoints', 'cost', 'compare', 'model3d', 'production', 'development', 'designer', 'orders', 'admin'];   // 'overview' became the Admin section on 2026-12-17; 'orders' took its slot
 
 // what App.tsx computes for a session: signedIn, fullUI (hasSimulationUI) and isAdmin
 const visible = (enforced, isAdmin, role) => {
@@ -122,7 +122,7 @@ t('role user: Motors, Configure, 3D model - nothing else', () => {
 
 t('role engineer: the whole simulation UI, no admin sections, and NO separate 3D model tab (it is Geometry > Full)', () => {
   assert.deepEqual(visible(true, false, 'engineer'), ['motors', 'geometry', 'materials', 'mesh', 'simulation', 'mechanical',
-    'thermal', 'controller', 'schemas', 'propellers', 'gears', 'flight', 'comparePoints', 'compare', 'production', 'development']);
+    'thermal', 'controller', 'schemas', 'propellers', 'gears', 'flight', 'comparePoints', 'compare', 'production', 'development', 'orders']);
   assert.equal(visible(true, false, 'engineer').includes('model3d'), false);
   for (const id of ['admin', 'sweep', 'cost', 'static3d']) assert.equal(visible(true, false, 'engineer').includes(id), false, id);
 });
@@ -225,7 +225,7 @@ t('the "freeze the geometry" hint is the vendor\'s, and only once the tree has a
 t('role oem: not a standard user, no simulation UI; Motors, Configure, 3D model and Production (members only, server-side)', () => {
   assert.equal(A.isStandardUser(true, false, 'oem'), false);
   assert.equal(A.hasSimulationUI(true, false, 'oem'), false);
-  assert.deepEqual(visible(true, false, 'oem'), ['motors', 'compare', 'model3d', 'production']);
+  assert.deepEqual(visible(true, false, 'oem'), ['motors', 'compare', 'model3d', 'production', 'orders']);   // Orders: his own company's orders only (GET /api/orders)
   assert.equal(A.productionVisible(true, false, 'user'), false);
   assert.equal(A.productionVisible(true, false, 'anon'), false);
   assert.equal(A.productionVisible(false, false, 'user'), true);   // unenforced local backend

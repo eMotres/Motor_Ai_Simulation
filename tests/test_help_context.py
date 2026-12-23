@@ -177,6 +177,86 @@ def test_spec_mode_has_no_window_block():
 
 
 
+
+@pytest.mark.parametrize("role,anon,lang", [("anon", True, "en"), ("user", False, "en"), ("engineer", False, "zh-CN")])
+def test_feedback_help_is_fixed_for_normal_prompts_and_localized(role, anon, lang):
+    ctx = C.sanitize_context({"lang": lang}, role)
+    prompt = support.build_system_prompt(role, anon=anon, context=ctx)
+    assert "### Help & feedback guidance" in prompt
+    assert "**Ask**" in prompt and "**My tickets**" in prompt
+    assert ("ticket draft" in prompt if lang == "en" else "\u5de5\u5355\u8349\u7a3f" in prompt)
+
+
+def test_feedback_help_is_not_added_to_spec_mode():
+    prompt = support.build_system_prompt("admin", anon=False, context={"lang": "en"}, spec=True)
+    assert "### Help & feedback guidance" not in prompt
+
+
+def test_orders_menu_uses_authenticated_menu_help_only_for_the_orders_tab(monkeypatch):
+    from motor_ai_sim.production import help_agent as HA
+
+    seen = []
+    monkeypatch.setattr(HA, "menu_block_for", lambda request, lang="en": seen.append((request, lang)) or "\n## Orders menu guidance")
+    req = object()
+    ctx = C.sanitize_context({"lang": "zh-CN", "ui_context": {"tab": "orders"}}, "oem")
+    prompt = support.build_system_prompt("oem", anon=False, context=ctx, request=req)
+    assert "## Orders menu guidance" in prompt
+    assert seen == [(req, "zh-CN")]
+
+    seen.clear()
+    ctx = C.sanitize_context({"lang": "en", "ui_context": {"tab": "motors"}}, "oem")
+    prompt = support.build_system_prompt("oem", anon=False, context=ctx, request=req)
+    assert "Orders menu guidance" not in prompt
+    assert seen == []
+
+
+def test_authorized_spec_chat_gets_project_and_feedback_guides(monkeypatch):
+    from motor_ai_sim.development import access as DA, spec_assistant as A, spec_assistant_routes as SR
+
+    user, project = {"email": "member@example.invalid"}, {"id": "p1"}
+    monkeypatch.setattr(DA, "require_project", lambda _request, _project_id: (user, project, "customer"))
+    monkeypatch.setattr(A, "may_use", lambda _user, _project: True)
+    monkeypatch.setattr(DA, "can_edit_spec", lambda _user, _project: False)
+    seen = {}
+    monkeypatch.setattr(A, "turn", lambda *args, **kwargs: seen.update(kwargs) or {"reply": "ok"})
+    monkeypatch.setattr(SR, "_remember", lambda *_args: None)
+    monkeypatch.setattr(support, "web_search_budget", lambda _identity: None)
+    monkeypatch.setattr(support, "charge_web_search", lambda *_args: None)
+
+    out = support._spec_chat(object(), {"lang": "en", "messages": []}, None, "user", "p1")
+    assert out and out["mode"] == "spec"
+    assert "### Project help for this authorized project" in seen["base_prompt"]
+    assert "superseded" in seen["base_prompt"]
+    assert "### Help & feedback guidance" in seen["base_prompt"]
+    assert "UI_CONTEXT_JSON" not in seen["base_prompt"]
+
+
+def test_normal_project_locator_requires_project_authorization_and_keeps_spec_separate(monkeypatch):
+    from fastapi import HTTPException
+    from motor_ai_sim.development import access as DA
+
+    user, project = {"email": "member@example.invalid"}, {"id": "p1"}
+    calls = []
+    actual_project_block = support._project_help_block
+    monkeypatch.setattr(DA, "require_project", lambda _request, pid: calls.append(pid) or (user, project, "customer"))
+    monkeypatch.setattr(support, "_project_help_block", lambda _lang: "\n### Project help for this authorized project\nPROJECT GUIDE")
+    request = object()
+    assert "PROJECT GUIDE" in support._normal_project_help(request, {"project": {"project_id": "p1"}}, anon=False, lang="en")
+    assert calls == ["p1"]
+    monkeypatch.setattr(DA, "require_project", lambda *_: (_ for _ in ()).throw(HTTPException(404)))
+    assert support._normal_project_help(request, {"project": {"project_id": "p1"}}, anon=False, lang="en") == ""
+
+    assert support._normal_project_help(request, {"project": {"project_id": "x" * 121}}, anon=False, lang="en") == ""
+    assert support._normal_project_help(request, {"project": {"project_id": "p1"}}, anon=True, lang="en") == ""
+    assert support._normal_project_help(request, {"project_id": "p1"}, anon=False, lang="en") == ""
+    monkeypatch.setattr(DA, "require_project", lambda _request, pid: (user, project, "customer"))
+    monkeypatch.setattr(support, "_project_help_block", actual_project_block)
+    localized = support._normal_project_help(request, {"project": {"project_id": "p1"}}, anon=False, lang="zh")
+    assert "\u9879\u76ee" in localized and "# projects" not in localized.lower()
+
+
+
+
 def test_added_size_stays_small():
     ctx = C.sanitize_context({"lang": "en", "ui_context": GEARS | {"record": True}}, "engineer")
     block = C.render_for_model(ctx, role="engineer")

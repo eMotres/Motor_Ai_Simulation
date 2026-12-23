@@ -244,8 +244,9 @@ def _row_part_ids(rows: list) -> set:
     return {str(r.get("part_id")) for r in rows if isinstance(r, dict)}
 
 
-def build_plan(parsed: dict, parts: list, bom_rows: list, other_list_rows: list, cost_rows: list, list_name: str) -> dict:
-    """What the file would change.  Writes nothing; the same inputs always give the same ``plan_id``."""
+def build_plan(parsed: dict, parts: list, bom_rows: list, other_list_rows: list, cost_rows: list, list_name: str, locks: Optional[dict] = None) -> dict:
+    """What the file would change.  Writes nothing; the same inputs always give the same ``plan_id``.  ``locks`` (``order_bom.locks``): the parts whose price
+    comes from a placed order; the file's price for them is not taken, the row says so (``price_from_order`` = the order's number)."""
     errors = list(parsed["errors"])
     in_list = _row_part_ids(bom_rows)
     elsewhere = _row_part_ids(other_list_rows)
@@ -294,7 +295,7 @@ def build_plan(parsed: dict, parts: list, bom_rows: list, other_list_rows: list,
             errors.append({"row": row["row"], "code": "duplicate_part", "value": label})
             continue
         seen_parts.add(pid)
-        plan_rows.append(_existing_row(row, part, bom_by_id.get(pid), costs_by_id.get(pid), list_name))
+        plan_rows.append(_existing_row(row, part, bom_by_id.get(pid), costs_by_id.get(pid), list_name, (locks or {}).get(pid)))
 
     missing = [{"part_id": pid, "name": _part_label(candidates[pid])} for pid in bom_by_id
                if pid in candidates and pid not in seen_parts]
@@ -336,7 +337,7 @@ def _new_row(row: dict, label: str, list_name: str) -> dict:
             "source": {k: row[k] for k in ("name", "name_en", "name_zh")}, "values": values}
 
 
-def _existing_row(row: dict, part: dict, bom_row: Optional[dict], cost: Optional[dict], list_name: str) -> dict:
+def _existing_row(row: dict, part: dict, bom_row: Optional[dict], cost: Optional[dict], list_name: str, lock: Optional[dict] = None) -> dict:
     stored_qty = models.fixed_qty(bom_row) if models.is_per_order(bom_row) else int((bom_row or {}).get("qty_per_motor") or part.get("qty_per_motor") or 1)
     qty = row["qty"] if row["qty"] is not None else stored_qty
     changes: list = []
@@ -369,9 +370,17 @@ def _existing_row(row: dict, part: dict, bom_row: Optional[dict], cost: Optional
 
     stored_price = (cost or {}).get("unit_price")
     price = _unit_price(row, qty, list_name)
-    if price is not None and (stored_price is None or abs(float(stored_price) - price) > 1e-9):
+    new_price = price is not None and (stored_price is None or abs(float(stored_price) - price) > 1e-9)
+    new_currency = bool(row["currency"]) and row["currency"] != (cost or {}).get("currency")
+    refused = None
+    if lock:                                                            # the order's price is no news when it follows the file's new quantity
+        follows = price is not None and stored_price is not None and stored_qty > 0 and abs(float(stored_price) * qty / stored_qty - price) <= 1e-6 * max(1.0, abs(price))
+        if (new_price and not follows) or (new_currency and stored_price is not None):
+            refused = str(lock.get("number") or "")
+        new_price = new_currency = False
+    if new_price:
         change("unit_price", stored_price, price)
-    if row["currency"] and row["currency"] != (cost or {}).get("currency"):
+    if new_currency:
         change("currency", (cost or {}).get("currency"), row["currency"])
     if row["note"] and row["note"] != (cost or {}).get("note"):
         change("note", (cost or {}).get("note"), row["note"])
@@ -380,7 +389,8 @@ def _existing_row(row: dict, part: dict, bom_row: Optional[dict], cost: Optional
     if add_row:
         values["qty"] = qty
     return {"row": row["row"], "action": "update" if changes or add_row else "same", "part_id": str(part["id"]),
-            "name": _part_label(part), "changes": changes, "add_row": add_row, "values": values}
+            "name": _part_label(part), "changes": changes, "add_row": add_row, "values": values,
+            **({"price_from_order": refused} if refused is not None else {})}
 
 
 def translate_texts(plan: dict, translate_fn: Optional[Callable] = None) -> dict:
@@ -496,14 +506,36 @@ def changes_costs(plan: dict) -> bool:
 
 def public_plan(plan: dict) -> dict:
     """The plan as the page shows it: what will change, without the internal apply fields."""
-    rows = [{k: r[k] for k in ("row", "action", "part_id", "name", "changes")} for r in plan["rows"]]
+    rows = [{k: r[k] for k in ("row", "action", "part_id", "name", "changes", "price_from_order") if k in r} for r in plan["rows"]]
     return {**plan, "rows": rows}
 
 
-def build_workbook(parts: list, bom_rows: list, cost_rows: list, list_name: str, assembly: Optional[dict] = None, order_qty: int = 0) -> bytes:
-    """The list as a file that imports back unchanged; with no rows yet it is the empty template."""
+def _spec_sheet(wb, spec: Optional[dict]) -> None:
+    """A last sheet naming the specification configuration when it is not the as-built one (``spec_config``); nothing otherwise.  It has
+    no BOM header, so the import (first sheet with a BOM header) never reads it."""
+    if not spec:
+        return
+    from openpyxl.styles import Font
+    from motor_ai_sim.spreadsheet_text import force_text_cells
+    ws = wb.create_sheet(SPEC_SHEET)
+    ws.append(["Specification / 规格", "%s / %s" % (spec["label"]["en"], spec["label"]["zh"])])
+    ws.cell(row=1, column=1).font = Font(bold=True)
+    ws.column_dimensions["A"].width = 24
+    ws.column_dimensions["B"].width = 90
+    force_text_cells(ws)
+
+
+#: the sheet ``_spec_sheet`` adds
+SPEC_SHEET = "Motor 电机"
+
+
+def build_workbook(parts: list, bom_rows: list, cost_rows: list, list_name: str, assembly: Optional[dict] = None, order_qty: int = 0,
+                   spec_block: Optional[dict] = None) -> bytes:
+    """The list as a file that imports back unchanged; with no rows yet it is the empty template.  On the motor list the components come first, the
+    services and work (tooling, set-up) after them, as on screen."""
     from openpyxl import Workbook
     from openpyxl.styles import Font
+    from motor_ai_sim.production import categories
 
     wb = Workbook()
     ws = wb.active
@@ -515,7 +547,7 @@ def build_workbook(parts: list, bom_rows: list, cost_rows: list, list_name: str,
         cell.font = Font(bold=True)
     by_id = {str(p.get("id")): p for p in parts if isinstance(p, dict)}
     costs = {str(c.get("part_id")): c for c in cost_rows if isinstance(c, dict)}
-    for row in bom_rows:
+    for row in bom_rows if list_name else categories.components_first(bom_rows, parts):
         pid = str(row.get("part_id"))
         part = by_id.get(pid)
         if part is None:
@@ -525,7 +557,7 @@ def build_workbook(parts: list, bom_rows: list, cost_rows: list, list_name: str,
         spec = part.get("spec_i18n") or {}
         cost = costs.get(pid) or {}
         ws.append([
-            pid, name.get("en") or None, name.get("zh") or None, part.get("kind"), models.fixed_qty(row) if models.is_per_order(row) else int(row.get("qty_per_motor") or 1),
+            pid, name.get("en") or None, name.get("zh") or None, models.part_kind(part.get("kind")) or part.get("kind"), models.fixed_qty(row) if models.is_per_order(row) else int(row.get("qty_per_motor") or 1),
             material.get("en") or material.get("zh") or part.get("material") or None,
             spec.get("en") or spec.get("zh") or part.get("spec") or None,
             cost.get("unit_price"), cost.get("currency") if cost.get("unit_price") is not None else None, cost.get("note") or None,
@@ -544,6 +576,7 @@ def build_workbook(parts: list, bom_rows: list, cost_rows: list, list_name: str,
         for column, width in zip("ABCDE", (22, 10, 15, 22, 40)):
             wa.column_dimensions[column].width = width
         force_text_cells(wa)
+    _spec_sheet(wb, spec_block)
     buffer = io.BytesIO()
     wb.save(buffer)
     return buffer.getvalue()
@@ -560,7 +593,7 @@ def _append_factory_rows(ws, rows: list, by_id: dict, part_files: dict, labels: 
         files = part_files.get(pid) or []
         ws.append([
             pid, name.get("en") or None, name.get("zh") or None,
-            ("%s %s" % (cat["en"], cat["zh"])) if cat else None, part.get("kind"),
+            ("%s %s" % (cat["en"], cat["zh"])) if cat else None, models.part_kind(part.get("kind")) or part.get("kind"),
             material.get("en") or None, material.get("zh") or part.get("material") or None,
             spec.get("en") or None, spec.get("zh") or part.get("spec") or None,
             PER_ORDER_TEXT if models.is_per_order(row) else int(row.get("qty_per_motor") or 1), int(row.get("order_total") or 0),
@@ -569,7 +602,7 @@ def _append_factory_rows(ws, rows: list, by_id: dict, part_files: dict, labels: 
         ])
 
 
-def build_factory_workbook(parts: list, bom_rows: list, part_files: dict, list_name: str = "") -> bytes:
+def build_factory_workbook(parts: list, bom_rows: list, part_files: dict, list_name: str = "", spec_block: Optional[dict] = None) -> bytes:
     """The list as the factory reads it on screen (owner 2026-12-02): the part, material, specification, quantity per motor and in the order, category and the
     file names of the drawing and the STEP, in English and Chinese.  NO price of any kind - the book is built from the BOM rows and the parts only, never from the
     costs - and it does not import back (``FACTORY_SHEET``).  ``part_files`` = ``{part_id: [{name, kind}]}`` of what the caller may download."""
@@ -594,7 +627,8 @@ def build_factory_workbook(parts: list, bom_rows: list, part_files: dict, list_n
         if part is not None:
             groups.setdefault(categories.normalize(part.get("category")) or categories.DEFAULT_CATEGORY, []).append(row)
     grouped = any(cid != categories.DEFAULT_CATEGORY for cid in groups)
-    for cid in [c["id"] for c in categories.CATEGORIES if c["id"] in groups]:
+    # the components first, the services and work (tooling, set-up) after them
+    for cid in sorted((c["id"] for c in categories.CATEGORIES if c["id"] in groups), key=categories.is_service):
         if grouped:
             ws.append(["%s %s (%d)" % (labels[cid]["en"], labels[cid]["zh"], len(groups[cid]))])
             for cell in ws[ws.max_row]:
@@ -605,6 +639,7 @@ def build_factory_workbook(parts: list, bom_rows: list, part_files: dict, list_n
     ws.freeze_panes = "A2"
     from motor_ai_sim.spreadsheet_text import force_text_cells
     force_text_cells(ws)
+    _spec_sheet(wb, spec_block)
     buffer = io.BytesIO()
     wb.save(buffer)
     return buffer.getvalue()

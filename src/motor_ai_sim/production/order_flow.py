@@ -4,14 +4,15 @@ Statuses: ``draft`` -> ``ordered`` (``order.mark_placed``: the supplier, the dat
 rows) -> ``paid`` (a STATUS MARK: date, who, a reference text, a proof attached to the order; the application pays nothing and holds no bank data)
 and ``cancelled`` (a draft freely, a later one only with a reason; nothing is deleted).  Receipts are written into the procurement row's own
 ``receipts`` (one truth: the order only reads them back).  A draft is editable and may be deleted (its PO draft is marked cancelled, the number is
-never reused); from ``ordered`` on only the notes, the attachments and the receipts change.  Prices of the lines live in their own file and are
-returned only to who passes ``can_edit_costs``; they are never in the supplier's Excel or ZIP.  Rights are checked in ``order_routes.py``."""
+never reused); from ``ordered`` on only the notes, the attachments, the receipts and the quantity of a part change.  Prices of the lines live in their own
+file and are returned only to who passes ``can_edit_costs``; they are never in the supplier's Excel or ZIP; from ``ordered`` on they ARE the BOM prices
+(``order_bom``).  Rights are checked in ``order_routes.py``."""
 from __future__ import annotations
 
 import datetime
 from typing import Any, Optional
 
-from motor_ai_sim.production import models, order as O, store
+from motor_ai_sim.production import models, order as O, order_bom, store
 
 PRICES_FILE = "order_prices.json"
 MAX_REFERENCE = 200
@@ -45,7 +46,8 @@ def _po_lines(order: dict) -> list[dict]:
 # ── edit ─────────────────────────────────────────────────────────────────────
 
 def update_order(die: str, config: str, order_id: str, who: str, patch: Any, list_name: str, bom_file: str, order_qty: int, allowed: Optional[list]) -> dict:
-    """A draft: positions (add / remove / quantity / spares), the number of motors, the manufacturer, the notes.  Later: only the notes.  Changing
+    """A draft: positions (add / remove / quantity / spares), the number of motors, the manufacturer, the notes.  Later: only the notes, and the quantity of a
+    part (``quantities``, :func:`change_quantities`).  A part a draft gains must not be held by another order.  Changing
     the motors recomputes the totals but keeps hand-set spares and a hand-edited total (shown marked, with the computed value beside it)."""
     from motor_ai_sim.directory import service
     if not isinstance(patch, dict):
@@ -56,6 +58,10 @@ def update_order(die: str, config: str, order_id: str, who: str, patch: Any, lis
     structural = {"items", "motors", "supplier_id"} & set(patch)
     if structural and order["status"] != "draft":
         raise O.OrderError("read_only", "An order that was already placed can only get notes, attachments and receipts.", status=409)
+    if "quantities" in patch:
+        if structural or order["status"] == "draft":
+            raise O.OrderError("bad_form", "quantities is for an order that was placed; a draft takes items.")
+        change_quantities(die, config, order, who, patch["quantities"])
     notes = str(patch["notes"])[:2000] if "notes" in patch else None
     supplier_note = str(patch["supplier_note"])[:2000] if "supplier_note" in patch else None
     new_lines, new_motors, new_supplier = None, None, None
@@ -66,6 +72,11 @@ def update_order(die: str, config: str, order_id: str, who: str, patch: Any, lis
         else:                                                           # only the motors / the manufacturer changed: keep spares and edited totals
             items = [{"part_id": ln["part_id"], "spares": ln.get("spares", 0), **({"qty": ln["qty"]} if ln.get("qty_edited") else {})} for ln in order["lines"]]
         new_lines = O.build_lines(die, config, list_name, bom_file, items, new_motors)
+        have = {ln["part_id"] for ln in order["lines"]}
+        gained = [ln for ln in new_lines if ln["part_id"] not in have]
+        if gained:
+            order_bom.refuse_second(O.list_orders(die, config), order_bom.received_total(die, config, {ln["part_id"] for ln in gained}),
+                                    order.get("list") or "", gained, order_id)
         if "supplier_id" in patch:
             new_supplier = O.chosen_supplier(patch["supplier_id"], allowed)
 
@@ -92,6 +103,61 @@ def update_order(die: str, config: str, order_id: str, who: str, patch: Any, lis
             service.update_document(po["company_id"], po["doc_id"], {"lines": _po_lines(updated)}, actor=who)
         keep = {ln["part_id"] for ln in updated["lines"]}
         _prune_prices(die, config, order_id, keep)
+    return updated
+
+
+def change_quantities(die: str, config: str, order: dict, who: str, wanted: Any) -> dict:
+    """The quantity of parts in a PLACED order (owner 2026-12-22: before the first order of a part is received in full, more of it is ordered by changing the
+    quantity there).  ``{part_id: whole number}``: never below what this order received.  The procurement row, the PO draft and - for a per-order line, whose BOM
+    price is the line total - the BOM price follow; the order's history keeps old -> new and who."""
+    if not isinstance(wanted, dict) or not wanted:
+        raise O.OrderError("bad_form", "quantities: {part_id: quantity} expected.")
+    lines = {ln["part_id"]: ln for ln in order["lines"]}
+    if set(wanted) - set(lines):
+        raise O.OrderError("unknown_part", "That part is not in this order.")
+    got = received_here(die, config, order)
+    moved: dict[str, tuple[int, int]] = {}
+    for pid, v in wanted.items():
+        qty = O._whole(v, 1, "The quantity of a part")
+        if qty + 1e-9 < got.get(pid, 0.0):
+            raise O.OrderError("below_received", "%s: %g are received already; the quantity cannot be less." % (order_bom.part_name(lines[pid]), got[pid]), status=409)
+        if qty != lines[pid]["qty"]:
+            moved[pid] = (int(lines[pid]["qty"]), qty)
+    if not moved:
+        return order
+    stamp = models._now()
+    rows_now: dict[str, tuple[dict, dict]] = {}
+
+    def put(d):
+        for i, r in enumerate(d.get("rows") or []):
+            if not isinstance(r, dict) or r.get("part_id") not in moved:
+                continue
+            total = float(lines[r["part_id"]].get("received_before") or 0) + moved[r["part_id"]][1]
+            row = models.normalize_procurement_line({**r, "qty_ordered": int(total) if total == int(total) else total})
+            row["updated_by"], row["updated_at"] = who, stamp
+            rows_now[r["part_id"]] = (dict(r), dict(row))
+            d["rows"][i] = row
+    store.mutate_file(die, config, "procurement.json", put)
+
+    def apply(o):
+        for ln in o.get("lines") or []:
+            if ln["part_id"] in moved:
+                ln["qty"] = moved[ln["part_id"]][1]
+                ln["qty_edited"] = ln["qty"] != ln.get("qty_computed")
+        for w in o.get("placed_changes") or []:                       # the undo record follows, so that a revert to draft still finds the rows as this order left them
+            was, row = rows_now.get(w.get("part_id")) or (None, None)
+            if row is not None and w.get("new_row") == was:
+                w["new_row"], w["new"] = row, {k: row.get(k) for k in O.PLACED_FIELDS}
+        o.setdefault("history", []).append({"status": o.get("status"), "at": stamp, "by": who,
+                                            "quantities": [{"part_id": pid, "old": q0, "new": q1} for pid, (q0, q1) in moved.items()]})
+    updated = _mutate(die, config, order["id"], apply)
+    po = updated.get("po") or {}
+    if po.get("company_id") and po.get("doc_id"):
+        from motor_ai_sim.directory import service
+        service.update_document(po["company_id"], po["doc_id"], {"lines": _po_lines(updated)}, actor=who)
+    for pid, (q0, q1) in moved.items():
+        store.append_audit(die, config, models.audit_entry(who, "update", "order_quantity", pid, {"order_id": order["id"], "number": order.get("number"), "old": q0, "new": q1}))
+    order_bom.link_order(die, config, updated, set(moved), who, "quantity")
     return updated
 
 
@@ -123,10 +189,7 @@ def delete_order(die: str, config: str, order_id: str, who: str) -> dict:
     def drop(d):
         d["orders"] = [o for o in d.get("orders", []) if o.get("id") != order_id]
         entry = {"id": order_id, "number": order.get("number"), "at": models._now(), "by": who, "lines": len(order["lines"])}
-        tail = str(order.get("number") or "").rsplit("-", 1)[-1]
-        if tail.isdigit() and int(tail) == int(d.get("counter") or 0) and not order.get("placed_at"):
-            d["counter"] = int(d["counter"]) - 1                  # the last number issued and never placed: given back (the record of the deletion stays)
-            entry["returned"] = True
+        # the number is never given back (owner 2026-12-17: one global series; a number once issued names one order only)
         d.setdefault("deleted", []).append(entry)
     store.mutate_file(die, config, O.ORDERS_FILE, drop)
     _prune_prices(die, config, order_id, set())
@@ -161,14 +224,9 @@ def mark_paid(die: str, config: str, order_id: str, who: str, body: Any) -> dict
     return _mutate(die, config, order_id, apply)
 
 
-def received_by_part(die: str, config: str, part_ids: set) -> dict[str, float]:
-    """What the procurement rows hold as received (the receipts, else the simple ``qty_received``): the one truth, read back."""
-    out: dict[str, float] = {}
-    for r in (store.load_file(die, config, "procurement.json") or {}).get("rows", []):
-        if isinstance(r, dict) and r.get("part_id") in part_ids:
-            rec = [x for x in r.get("receipts") or [] if isinstance(x, dict)]
-            out[str(r["part_id"])] = sum(float(x.get("qty") or 0) for x in rec) if rec else float(r.get("qty_received") or 0)
-    return out
+def received_here(die: str, config: str, order: dict) -> dict[str, float]:
+    """What THIS order received of each part: the procurement rows are the one truth, a part ordered again after a full receipt is split by ``received_before``."""
+    return order_bom.received_of(order, O.list_orders(die, config), order_bom.received_total(die, config, {ln["part_id"] for ln in order["lines"]}))
 
 
 def receive(die: str, config: str, order_id: str, who: str, body: Any) -> tuple[dict, dict]:
@@ -185,7 +243,7 @@ def receive(die: str, config: str, order_id: str, who: str, body: Any) -> tuple[
     qty = body.get("qty")
     if isinstance(qty, bool) or not isinstance(qty, (int, float)) or qty <= 0:
         raise O.OrderError("bad_qty", "The received quantity must be a number above 0.")
-    already = received_by_part(die, config, {pid}).get(pid, 0.0)
+    already = received_here(die, config, order).get(pid, 0.0)
     if already + qty > line["qty"] + 1e-9:
         raise O.OrderError("over_received", "More than ordered: %s of %s are received already." % (("%g" % already), line["qty"]))
     day = str(body.get("date") or _today())
@@ -195,8 +253,12 @@ def receive(die: str, config: str, order_id: str, who: str, body: Any) -> tuple[
         rows = d.setdefault("rows", [])
         idx = next((i for i, r in enumerate(rows) if isinstance(r, dict) and r.get("part_id") == pid), None)
         old = dict(rows[idx]) if idx is not None else {"part_id": pid}
+        again = float(line.get("received_before") or 0) > 0                                  # ordered again: the row's order date is the first order's
+        if not old.get("receipts") and float(old.get("qty_received") or 0) > 0:              # a quantity typed without receipts stays, as the first receipt
+            old["receipts"] = [models.normalize_receipt({"date": old.get("received_on") or old.get("ordered_on") or day, "qty": old["qty_received"],
+                                                         "accepted": old["qty_received"], "rejected": 0, "inspector": "", "note": ""}, None)]
         receipt = models.normalize_receipt({"date": day, "qty": qty, "accepted": qty, "rejected": 0, "inspector": who,
-                                            "note": " ".join(str(body.get("note") or "").split())[:300]}, old.get("ordered_on"))
+                                            "note": " ".join(str(body.get("note") or "").split())[:300]}, order.get("placed_on") if again else old.get("ordered_on"))
         row = models.normalize_procurement_line({**old, "receipts": [*(old.get("receipts") or []), receipt]})
         row["updated_by"], row["updated_at"] = who, models._now()
         if idx is None:
@@ -243,7 +305,7 @@ def _prune_prices(die: str, config: str, order_id: str, keep: set) -> None:
 def set_prices(die: str, config: str, order_id: str, who: str, body: Any, source: str = "typed", doc_id: str = "") -> dict:
     """``{"lines": {part_id: {"unit_price", "currency"}}, "reason"?}`` typed in.  A price is a number above 0 with a currency of the cost sheet.  Every CHANGE is
     recorded on the price (``history``: who, when, old -> new, source, reason); once the order is placed (ordered / paid) a typed change needs a ``reason``
-    (422 ``reason_required``).  Writing the same price again changes nothing and records nothing."""
+    (422 ``reason_required``).  Writing the same price again changes nothing and records nothing.  The price of a placed order goes into the BOM (``order_bom``)."""
     order = _find(die, config, order_id)
     if order["status"] == "cancelled":
         raise O.OrderError("cancelled", "A cancelled order cannot get prices.", status=409)
@@ -280,6 +342,7 @@ def set_prices(die: str, config: str, order_id: str, who: str, body: Any, source
         d.setdefault("orders", {}).setdefault(order_id, {}).update(clean)
     if clean:
         store.mutate_file(die, config, PRICES_FILE, put)
+    order_bom.link_order(die, config, order, set(lines), who, "price")          # also for the same price again: the BOM is brought in line if it was not
     return prices_of(die, config, order_id)
 
 
@@ -298,94 +361,6 @@ def prices_from_invoice(die: str, config: str, order_id: str, who: str, doc_id: 
     if not lines:
         raise O.OrderError("no_proposal", "The invoice has no price for the parts of this order.")
     return set_prices(die, config, order_id, who, {"lines": lines}, source="invoice", doc_id=doc_id)
-
-
-# ── apply the order's prices to the BOM ───────────────────────────────────────
-
-def apply_prices_to_bom(die: str, config: str, order_id: str, who: str, body: Any, dry_run: bool = False) -> dict:
-    """The explicit *Apply prices to the BOM* of a user with the price right: writes the BOM cost of each chosen line of the order (``parts``, default all with a
-    price) through ``costs_write.apply_piece_price`` - the same code as the invoice confirm: the motor list stores piece price x quantity per motor, the tooling list
-    the piece price - and stamps each row with ``price_source`` naming this order.  ``dry_run`` lists old -> new and writes nothing.  A part the BOM does not
-    list, or one with no quantity per motor on the motor list, is reported and not written."""
-    from motor_ai_sim.production import costs_write
-    order = _find(die, config, order_id)
-    if order["status"] == "cancelled":
-        raise O.OrderError("cancelled", "A cancelled order cannot be applied to the BOM.", status=409)
-    tooling = bool(order.get("list"))
-    prices = prices_of(die, config, order_id)
-    wanted = (body or {}).get("parts") if isinstance(body, dict) else None
-    if wanted is not None:
-        if not isinstance(wanted, list) or not wanted or any(not isinstance(x, str) for x in wanted):
-            raise O.OrderError("bad_form", "parts: a non-empty list of part ids, or leave it out for every priced line.")
-        unknown = [x for x in wanted if x not in prices]
-        if unknown:
-            raise O.OrderError("no_price", "These parts have no price in this order: %s." % ", ".join(unknown), status=422)
-    chosen = [pid for pid in (wanted if wanted is not None else [ln["part_id"] for ln in order["lines"]]) if pid in prices]
-    if not chosen:
-        raise O.OrderError("no_price", "The order has no price to apply.", status=422)
-    bom_rows = (store.load_file(die, config, "bom_tooling.json" if tooling else "bom.json") or {}).get("rows", [])
-    qty = {str(r.get("part_id")): max(0, int(r.get("qty_per_motor") or 0)) for r in bom_rows if isinstance(r, dict)}
-    cost_rows = {r.get("part_id"): r for r in (store.load_file(die, config, costs_write.cost_file(tooling)) or {}).get("rows", []) if isinstance(r, dict)}
-    items, plan, skipped, unchanged = [], [], [], []
-    for pid in chosen:
-        p = prices[pid]
-        if pid not in qty:
-            skipped.append({"part_id": pid, "why": "not_in_bom"})
-            continue
-        stored = costs_write.stored_price(p["unit_price"], qty[pid], tooling)
-        if stored is None:
-            skipped.append({"part_id": pid, "why": "no_quantity_per_motor"})
-            continue
-        cur = cost_rows.get(pid) or {}
-        if cur.get("unit_price") == stored and cur.get("currency") == p["currency"]:
-            unchanged.append(pid)
-            continue
-        items.append({"part_id": pid, "piece_price": p["unit_price"], "currency": p["currency"], "qty_per_motor": qty[pid]})
-        plan.append({"part_id": pid, "old": {"unit_price": cur.get("unit_price"), "currency": cur.get("currency")},
-                     "new": {"unit_price": stored, "currency": p["currency"], "piece_price": p["unit_price"], "qty_per_motor": qty[pid],
-                             "basis": "per_piece" if tooling else "per_motor"}})
-    out = {"order": {"id": order_id, "number": order.get("number")}, "list": order.get("list") or "", "dry_run": bool(dry_run), "changes": plan, "skipped": skipped, "unchanged": unchanged}
-    if dry_run or not items:
-        return out
-    source = {"kind": "order", "order_id": order_id, "number": order.get("number"), "status": order.get("status"), "placed_on": order.get("placed_on"),
-              "at": models._now(), "by": who}
-    out["changes"] = costs_write.apply_piece_price(die, config, tooling, items, source)
-    return out
-
-
-# ── the BOM's marks: where a newer order price differs ────────────────────────
-
-def price_suggestions(die: str, config: str, tooling: bool) -> dict:
-    """``{part_id: suggestion}`` for the BOM list: a part whose NEWEST PLACED order price (ordered / paid, not cancelled; newest by the day it was placed, then by
-    number) differs from the BOM's cost row - or the BOM has no price.  ``suggestion`` = ``{order: {id, number, placed_on, status}, piece_price, currency,
-    stored (the value the BOM would hold), bom: {unit_price, currency} | None, others: [older orders with a price]}``.  Never applied by itself; the caller
-    holds the price right (the route)."""
-    from motor_ai_sim.production import costs_write
-    bom_rows = (store.load_file(die, config, "bom_tooling.json" if tooling else "bom.json") or {}).get("rows", [])
-    qty = {str(r.get("part_id")): max(0, int(r.get("qty_per_motor") or 0)) for r in bom_rows if isinstance(r, dict)}
-    cost = {r.get("part_id"): r for r in (store.load_file(die, config, costs_write.cost_file(tooling)) or {}).get("rows", []) if isinstance(r, dict)}
-    by_part: dict[str, list] = {}
-    for o in O.list_orders(die, config):
-        if bool(o.get("list")) != tooling or o.get("status") not in ("ordered", "paid"):
-            continue
-        for pid, p in prices_of(die, config, o["id"]).items():
-            if pid in qty and isinstance(p, dict) and p.get("unit_price"):
-                by_part.setdefault(pid, []).append((str(o.get("placed_on") or ""), str(o.get("number") or ""), o, p))
-    out: dict = {}
-    for pid, found in by_part.items():
-        found.sort(key=lambda x: (x[0], x[1]), reverse=True)
-        _day, _num, o, p = found[0]
-        stored = costs_write.stored_price(p["unit_price"], qty[pid], tooling)
-        if stored is None:
-            continue
-        cur = cost.get(pid)
-        if cur and cur.get("unit_price") == stored and cur.get("currency") == p["currency"]:
-            continue
-        out[pid] = {"order": {"id": o["id"], "number": o.get("number"), "placed_on": o.get("placed_on"), "status": o.get("status")},
-                    "piece_price": p["unit_price"], "currency": p["currency"], "stored": stored,
-                    "bom": ({"unit_price": cur.get("unit_price"), "currency": cur.get("currency")} if cur and cur.get("unit_price") is not None else None),
-                    "others": [{"number": x[1], "placed_on": x[0], "piece_price": x[3]["unit_price"], "currency": x[3]["currency"]} for x in found[1:]]}
-    return out
 
 
 # ── what a caller gets ───────────────────────────────────────────────────────
@@ -419,7 +394,8 @@ def revert_to_draft(die: str, config: str, order_id: str, who: str, reason: Any)
     """``ordered`` -> ``draft`` for an order placed by mistake (not paid, nothing received): the procurement fields the "ordered" step wrote are put back from
     the values recorded at that step (an exact undo), the order returns to a draft that can be edited or deleted as usual.  Refused (409, nothing changed)
     when a row was changed since by something else - the answer lists which parts - and for an order that was paid, received or placed before the undo
-    record existed.  Returns ``(order, [{part_id, restored}])``."""
+    record existed.  The order's price stays in the BOM as the last known one and can be edited there again (``order_bom.release``).
+    Returns ``(order, [{part_id, restored}])``."""
     why = " ".join(str(reason or "").split())[:300]
     if not why:
         raise O.OrderError("reason_required", "Say why the order is taken back to a draft.", status=422)
@@ -431,7 +407,7 @@ def revert_to_draft(die: str, config: str, order_id: str, who: str, reason: Any)
         written = _record_from_audit(die, config, order)           # an order placed before the undo record existed: rebuilt from the audit of that step
     if not written:
         raise O.OrderError("no_undo_record", "No record of what the 'ordered' step wrote was found; cancel the order with a reason instead.", status=409)
-    got = received_by_part(die, config, {w["part_id"] for w in written})
+    got = received_here(die, config, order)
     if any(v > 0 for v in got.values()):
         raise O.OrderError("received", "Goods were received against this order; it cannot go back to a draft.", status=409)
     rows = (store.load_file(die, config, "procurement.json") or {}).get("rows", [])
@@ -478,8 +454,12 @@ def revert_to_draft(die: str, config: str, order_id: str, who: str, reason: Any)
         o["status"] = "draft"
         o["placed_at"], o["placed_by"], o["placed_on"] = None, None, None
         o.pop("placed_changes", None)
+        for ln in o.get("lines") or []:
+            ln.pop("received_before", None)
         o.setdefault("history", []).append({"status": "draft", "at": stamp, "by": who, "reverted_from": "ordered", "reason": why})
-    return _mutate(die, config, order_id, back), restored
+    draft = _mutate(die, config, order_id, back)
+    order_bom.release(die, config, order, who, "reverted")
+    return draft, restored
 
 
 def public(die: str, config: str, order: dict, with_prices: bool) -> dict:
@@ -490,20 +470,35 @@ def public(die: str, config: str, order: dict, with_prices: bool) -> dict:
     from motor_ai_sim.production import order_nesting
     out["nesting"] = order_nesting.status(die, config, order["id"])
     out["nesting_settings"] = order_nesting.settings_of(order)
-    got = received_by_part(die, config, {ln["part_id"] for ln in order["lines"]})
-    out["lines"] = [{**ln, "received": got.get(ln["part_id"], 0.0)} for ln in order["lines"]]
+    got = received_here(die, config, order)
+    out["lines"] = [{**{k: v for k, v in ln.items() if k != "received_before"}, "received": got.get(ln["part_id"], 0.0)} for ln in order["lines"]]
     if not with_prices:
         for key in ("payment_reference", "payment_proof"):
             out.pop(key, None)
         out["attachments"] = [a for a in order.get("attachments", []) if a.get("kind") not in ("invoice", "payment_proof")]
         return out
     prices = prices_of(die, config, order["id"])
+    changed: dict = {}
+    if any(p.get("source") == "quote" for p in prices.values() if isinstance(p, dict)):
+        from motor_ai_sim.production import order_quotes
+        changed = order_quotes.part_changes(die, config)
     totals: dict = {}
     lines = []
     for ln in out["lines"]:
         p = prices.get(ln["part_id"])
         if p:
             totals[p["currency"]] = round(totals.get(p["currency"], 0.0) + p["unit_price"] * ln["qty"], 2)
+            if p.get("source") == "quote" and changed.get(ln["part_id"], "") > str(p.get("quoted_at") or "~"):
+                p = {**p, "part_changed": True}                 # quoted before the part changed (owner 2026-12-16, Q4): marked, the price applies
+            if p.get("source") == "quote":
+                from motor_ai_sim.production import order_quotes
+                if order_quotes.break_moved(p, ln["qty"]):
+                    p = {**p, "break_moved": True}              # our quantity edit moved the line to another break: waiting for his submit
+                p = {k: v for k, v in p.items() if k != "breaks"}
         lines.append({**ln, "price": p})
     out["lines"], out["totals"] = lines, totals
+    from motor_ai_sim.production import order_quotes
+    sub = order_quotes.last_submit(die, config, order["id"])
+    if sub:                                                     # the supplier's last submit of prices, and whether its mail reached us
+        out["supplier_submit"] = {"at": sub.get("at"), "by": sub.get("by"), "changes": sub.get("changes"), "mail": (sub.get("mail") or {}).get("result")}
     return out

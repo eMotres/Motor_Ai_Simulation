@@ -961,12 +961,10 @@ def build_sandbox_config(d: Dict[str, Any], ws) -> Path:
     tpl = tpl if isinstance(tpl, dict) else {}
     b, pr, internal = d["base"], d["params"], d.get("internal") or {}
     pay = _payload(b["die"], b["config"], b["duty"])
-    geo = dict(tpl.get("geometry") or {})
-    geo.update(pay.get("geometry") or {})
-    # the template is the USER's live machine: what the catalogue payload does not name (notches off, a bore margin) must not leak into the draft
-    from motor_ai_sim.geometry.motor_geometry import canonical_outer_notches, merge_outer_notches, merge_whole_load_absent
-    merge_outer_notches(geo, pay.get("geometry") or {}, force=True)          # a catalogue /payload is a whole machine whatever fields a sparse die carries
-    merge_whole_load_absent(geo, pay.get("geometry") or {}, force=True)
+    # the template is the USER's live machine: what the catalogue payload (a WHOLE stored machine) does not name (notches off, a bore margin) must not
+    # leak into the draft (``merge_machine``, whole=True; a None value replaces, as the plain update always did)
+    from motor_ai_sim.geometry.motor_geometry import canonical_outer_notches, merge_machine
+    geo = merge_machine(dict(tpl.get("geometry") or {}), pay.get("geometry") or {}, whole=True, keep_none=True, reset="load")
     canonical_outer_notches(geo)
     geo["motor_length"] = float(pr["stack_mm"])
     n0 = internal.get("base_conductors")

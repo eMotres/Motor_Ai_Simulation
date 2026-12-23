@@ -104,6 +104,7 @@ def bom_catalog(die: str, config: str, bom_file: str, order_qty: int, per_motor_
         out.append({"part_id": pid, "name_en": en, "name_zh": zh, "spec": str(part.get("spec") or "")[:120],
                     "material": str(part.get("material") or "")[:80], "qty": total})
         out[-1]["_per_motor"] = per_motor                                  # for the price conversion; never sent to the model
+        out[-1]["_row"] = row
     return out
 
 
@@ -114,6 +115,20 @@ def _col_index(ref: str) -> int:
     for ch in re.sub(r"[^A-Z]", "", ref.upper()):
         n = n * 26 + (ord(ch) - 64)
     return max(0, n - 1)
+
+
+def _xml(raw: bytes):
+    """One XML part of a workbook, parsed with nothing declared: the file may come from a supplier (``quote_import``), so a part with a
+    document type or an entity declaration (never needed in an xlsx) is refused before parsing.  On top of that the parser is the
+    standard library's expat, which does not resolve external entities and refuses entity-expansion bombs; the whole workbook is bounded
+    to 80 MB expanded (``xlsx_to_text``)."""
+    head = raw.lstrip()[:4]
+    if head.startswith((b"\xff\xfe", b"\xfe\xff")) or b"<!DOCTYPE" in raw or b"<!ENTITY" in raw:
+        raise InvoiceError("unreadable", "a workbook part declares a document type")
+    try:
+        return ET.fromstring(raw)
+    except ET.ParseError:
+        raise InvoiceError("unreadable", "a workbook part is not valid XML") from None
 
 
 def xlsx_to_text(data: bytes) -> str:
@@ -127,25 +142,26 @@ def xlsx_to_text(data: bytes) -> str:
         raise InvoiceError("too_large", "workbook expands too much")
     shared: list[str] = []
     if "xl/sharedStrings.xml" in names:
-        root = ET.fromstring(zf.read("xl/sharedStrings.xml"))
-        for si in root.iter("{*}si"):
-            shared.append("".join(t.text or "" for t in si.iter("{*}t")))
+        root = _xml(zf.read("xl/sharedStrings.xml"))
+        # ``iterfind`` and not ``iter``: only the ElementPath calls understand the ``{*}`` namespace wildcard (``iter("{*}si")`` matches nothing)
+        for si in root.iterfind(".//{*}si"):
+            shared.append("".join(t.text or "" for t in si.iterfind(".//{*}t")))
     sheets = sorted(n for n in names if re.fullmatch(r"xl/worksheets/sheet\d+\.xml", n))[:3]
     lines: list[str] = []
     for sheet in sheets:
         lines.append("## " + Path(sheet).stem)
-        root = ET.fromstring(zf.read(sheet))
-        for r_i, row in enumerate(root.iter("{*}row")):
+        root = _xml(zf.read(sheet))
+        for r_i, row in enumerate(root.iterfind(".//{*}row")):
             if r_i >= 600:
                 break
             cells: dict[int, str] = {}
-            for c in row.iter("{*}c"):
+            for c in row.iterfind("{*}c"):
                 v = c.find("{*}v")
                 text = ""
                 if c.get("t") == "s" and v is not None and (v.text or "").isdigit() and int(v.text) < len(shared):
                     text = shared[int(v.text)]
                 elif c.get("t") == "inlineStr":
-                    text = "".join(t.text or "" for t in c.iter("{*}t"))
+                    text = "".join(t.text or "" for t in c.iterfind(".//{*}t"))
                 elif v is not None:
                     text = v.text or ""
                 if text.strip():
@@ -162,8 +178,9 @@ def pdf_page_count(data: bytes) -> int:
     return len(re.findall(rb"/Type\s*/Page(?![a-zA-Z])", data))
 
 
-def file_content(data: bytes, name: str) -> dict:
-    """One content block for the provider from the invoice bytes: a PDF, a picture or the text of a workbook."""
+def file_content(data: bytes, name: str, label: str = "INVOICE") -> dict:
+    """One content block for the provider from the invoice bytes: a PDF, a picture or the text of a workbook (``label`` names the document
+    in the workbook text: ``INVOICE``, or ``QUOTATION`` for ``quote_import``)."""
     import base64
     if not data:
         raise InvoiceError("empty", "empty file")
@@ -184,7 +201,7 @@ def file_content(data: bytes, name: str) -> dict:
         text = xlsx_to_text(data)
         if not text.strip():
             raise InvoiceError("empty", "no cells with text")
-        return {"type": "text", "text": "INVOICE (workbook cells):\n" + text}
+        return {"type": "text", "text": "%s (workbook cells):\n" % label + text}
     raise InvoiceError("unsupported_type", "an invoice is a PDF, a picture (png, jpg, webp, gif) or an xlsx workbook")
 
 
@@ -274,9 +291,10 @@ def _lead(v: Any) -> Optional[int]:
     return int(x)
 
 
-def stored_price(piece: Optional[float], per_motor: int, tooling: bool) -> Optional[float]:
-    """The value ``costs.json`` keeps for an invoice PIECE price (one implementation: ``costs_write.stored_price``)."""
-    return costs_write.stored_price(piece, per_motor, tooling)
+def stored_price(piece: Optional[float], bom_row: dict, tooling: bool) -> tuple[Optional[float], dict]:
+    """``(the value the cost file keeps for an invoice PIECE price, how it was made)`` (one implementation: ``costs_write.order_line_price``); a per-order
+    line takes the price of its whole fixed quantity."""
+    return costs_write.order_line_price(piece, bom_row, models.fixed_qty(bom_row) if models.is_per_order(bom_row) else 0, tooling)
 
 
 def parse_answer(text: str, catalog: list[dict], tooling: bool = False) -> dict:
@@ -328,13 +346,13 @@ def parse_answer(text: str, catalog: list[dict], tooling: bool = False) -> dict:
         if raw.get("match_basis") != "part_number":
             flags.append("review")
         per_motor = int(by_id[pid].get("_per_motor") or 0)
-        keep = stored_price(price, per_motor, tooling)
+        keep, how = stored_price(price, by_id[pid].get("_row") or {"qty_per_motor": per_motor}, tooling)
         if price is not None and keep is None:
             flags.append("no_qty")
         expected = by_id[pid]["qty"]
         if qty is not None and expected and abs(qty - expected) > 1e-9:
             flags.append("qty_mismatch")
-        lines.append({"part_id": pid, "piece_price": price, "qty_per_motor": per_motor, "price_basis": "per_piece" if tooling else "per_motor",
+        lines.append({"part_id": pid, "piece_price": price, "qty_per_motor": per_motor, "price_basis": how["basis"],
                       "unit_price": keep, "currency": cur, "lead_time_days": lead,
                       "ordered_on": invoice_date if lead is not None else None,
                       "qty_invoice": qty, "qty_expected": expected, "flags": flags, "source": source})
@@ -435,7 +453,7 @@ def discard_proposal(die: str, config: str, proposal_id: str, who: str) -> Optio
 
 # ── confirmation ─────────────────────────────────────────────────────────────
 
-def _checked_edit(line: dict, edit: dict, qty_by_part: dict, tooling: bool) -> dict:
+def _checked_edit(line: dict, edit: dict, row_by_part: dict, tooling: bool) -> dict:
     """The values to apply for one line: the proposal's, overridden by the reviewer's correction, all re-validated.
 
     Two price corrections exist and say what they are: ``piece_price`` (the invoice's price per piece; the stored value is derived from
@@ -445,7 +463,7 @@ def _checked_edit(line: dict, edit: dict, qty_by_part: dict, tooling: bool) -> d
     out = {"part_id": line["part_id"], "unit_price": line.get("unit_price"), "piece_price": line.get("piece_price"),
            "currency": line.get("currency"), "lead_time_days": line.get("lead_time_days"), "ordered_on": line.get("ordered_on")}
     if "part_id" in edit:
-        if edit["part_id"] not in qty_by_part:
+        if edit["part_id"] not in row_by_part:
             raise ValueError("%s: part_id is not in this BOM" % lid)
         out["part_id"] = edit["part_id"]
     if "piece_price" in edit and "unit_price" in edit:
@@ -467,12 +485,12 @@ def _checked_edit(line: dict, edit: dict, qty_by_part: dict, tooling: bool) -> d
                 if piece is None or not (0 < piece < MAX_PRICE):
                     raise ValueError("%s: piece_price must be a number above 0" % lid)
                 out["piece_price"] = piece
-        out["qty_per_motor"] = qty_by_part[out["part_id"]]
-        out["unit_price"] = stored_price(out["piece_price"], out["qty_per_motor"], tooling)
+        out["unit_price"], out["how"] = stored_price(out["piece_price"], row_by_part[out["part_id"]], tooling)
         if "piece_price" in edit and out["piece_price"] is not None and out["unit_price"] is None:
             raise ValueError("%s: the BOM row has no quantity per motor, so the piece price cannot be converted; send unit_price "
                              "(the price per motor) instead" % lid)
-    out.setdefault("qty_per_motor", qty_by_part[out["part_id"]])
+    out["qty_per_motor"] = max(0, int(row_by_part[out["part_id"]].get("qty_per_motor") or 0))
+    out.setdefault("how", {**stored_price(None, row_by_part[out["part_id"]], tooling)[1], "piece_price": out["piece_price"]})
     if "currency" in edit:
         code = _text(edit["currency"], 8).upper()
         if code not in models.CURRENCIES:
@@ -500,7 +518,9 @@ def _checked_edit(line: dict, edit: dict, qty_by_part: dict, tooling: bool) -> d
 def confirm(die: str, config: str, proposal_id: str, who: str, selection: Any, now: Optional[str] = None) -> dict:
     """Apply the chosen lines.  ``selection`` is ``{"all": true}`` or ``{"lines": [{"line_id", <corrections>...}]}``; only ``pending``
     lines are applied, each exactly once.  Raises ``LookupError`` (unknown proposal), ``ValueError`` (a bad value, nothing is written) or
-    ``RuntimeError`` (the proposal or its file changed: 409)."""
+    ``RuntimeError`` (the proposal or its file changed: 409).  The price of a part that a placed order holds is not written - it comes from the order
+    (``order_bom``) - its lead time is; ``skipped`` lists those parts with the order's number."""
+    from motor_ai_sim.production import order_bom
     prop = get_proposal(die, config, proposal_id)
     if prop is None:
         raise LookupError("proposal not found")
@@ -528,12 +548,12 @@ def confirm(die: str, config: str, proposal_id: str, who: str, selection: Any, n
         raise ValueError("no pending lines")
     list_name = str(prop.get("list") or "")
     bom_rows = (store.load_file(die, config, "bom_tooling.json" if list_name else "bom.json") or {}).get("rows", [])
-    qty_by_part = {str(r.get("part_id")): max(0, int(r.get("qty_per_motor") or 0)) for r in bom_rows if isinstance(r, dict)}
+    row_by_part = {str(r.get("part_id")): r for r in bom_rows if isinstance(r, dict)}
     checked: dict[str, dict] = {}
     for lid, edit in edits.items():
-        if lines[lid]["part_id"] not in qty_by_part:
+        if lines[lid]["part_id"] not in row_by_part:
             raise ValueError("%s: the part left the BOM" % lid)
-        checked[lid] = _checked_edit(lines[lid], edit, qty_by_part, bool(list_name))
+        checked[lid] = _checked_edit(lines[lid], edit, row_by_part, bool(list_name))
     targets = [c["part_id"] for c in checked.values()]
     if len(set(targets)) != len(targets):
         raise ValueError("two chosen lines point at the same part; choose one of them")
@@ -557,13 +577,16 @@ def confirm(die: str, config: str, proposal_id: str, who: str, selection: Any, n
         _release(die, config, proposal_id, claimed)
         raise RuntimeError("a chosen line was applied meanwhile; reload")
     changes: list[dict] = []
+    held = order_bom.locks(die, config, bool(list_name))
+    skipped = [{"part_id": c["part_id"], "reason": "price_from_order", "order": held[c["part_id"]]["number"]} for c in checked.values()
+               if c["unit_price"] is not None and c["part_id"] in held]
     try:
         # the BOM cost rows: the ONE writer (costs_write), the row says where the price comes from (the invoice document and proposal)
         changes.extend(costs_write.apply_cost_rows(die, config, bool(list_name), [
             {"part_id": c["part_id"], "unit_price": c["unit_price"], "currency": c["currency"],
              "source": {"kind": "invoice", "doc_id": prop.get("doc_id"), "proposal_id": proposal_id, "at": stamp, "by": who},
-             "extra": {"piece_price": c["piece_price"], "qty_per_motor": c["qty_per_motor"], "basis": "per_piece" if list_name else "per_motor"}}
-            for c in checked.values()]))
+             "extra": c["how"]}
+            for c in checked.values() if c["part_id"] not in held]))
 
         def put_procurement(d):
             rows = d.setdefault("rows", [])
@@ -597,12 +620,15 @@ def confirm(die: str, config: str, proposal_id: str, who: str, selection: Any, n
             for ln in p.get("lines", []):
                 if ln["line_id"] in checked:
                     ln["status"] = "applied"
-                    ln["applied"] = checked[ln["line_id"]]
+                    done = {k: v for k, v in checked[ln["line_id"]].items() if k != "how"}
+                    if done["unit_price"] is not None and done["part_id"] in held:
+                        done.update(unit_price=None, price_from_order=held[done["part_id"]]["number"])
+                    ln["applied"] = done
                     ln["applied_by"], ln["applied_at"] = who, stamp
             if all(ln.get("status") == "applied" for ln in p.get("lines", [])):
                 p["status"], p["confirmed_by"], p["confirmed_at"] = "confirmed", who, stamp
     store.mutate_file(die, config, INVOICES_FILE, finish)
-    return {"proposal": get_proposal(die, config, proposal_id), "changes": changes,
+    return {"proposal": get_proposal(die, config, proposal_id), "changes": changes, "skipped": skipped,
             "audit": {"doc_id": prop.get("doc_id"), "sha256": prop.get("sha256"), "proposal_id": proposal_id}}
 
 

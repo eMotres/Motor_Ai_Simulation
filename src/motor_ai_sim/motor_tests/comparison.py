@@ -69,9 +69,13 @@ def _scaled(value: Any, k: Optional[float]) -> Optional[float]:
     return None if v is None else (v if k is None else v * k)
 
 
-#: A no-load point is stored with this terminal current: the duty API refuses 0 A, and anything at or below
-#: ``model_source.NOLOAD_MAX_A`` is read back as a no-load point (the older bench duties carry 0.1 A the same way).
+#: A no-load point is stored with this terminal current: the duty API refuses 0 A, and exactly this current is read back as a
+#: no-load point (``model_source.is_noload_duty``; the older bench duties carry 0.1 A the same way).  Never a threshold.
 NOLOAD_CURRENT_A = 0.1
+
+
+def _is_noload_current(cur: Optional[float]) -> bool:
+    return cur is None or cur <= 0.0 or abs(cur - NOLOAD_CURRENT_A) < 1e-6
 
 
 def gamma_for(model: Optional[Dict[str, Any]], current: float) -> tuple:
@@ -79,7 +83,7 @@ def gamma_for(model: Optional[Dict[str, Any]], current: float) -> tuple:
 
     In order, from the configuration's own stored operating data (nothing is invented):
 
-    1. a no-load point (<= 0.5 A) has no torque current, so 0 deg;
+    1. a no-load point (0 A, or the stored no-load current) has no torque current, so 0 deg;
     2. the stored duty NEAREST in current (log distance; the configuration's ordinary duties first, its test duties only
        when it has no other) - the MTPA angle moves with the current, so the nearest point is the best copy;
     3. the configuration's own ``simulation.gamma_deg`` / default-duty angle;
@@ -87,11 +91,11 @@ def gamma_for(model: Optional[Dict[str, Any]], current: float) -> tuple:
 
     ``source`` is a short EN phrase for the row tooltip."""
     cur = num(current)
-    if cur is None or cur <= 0.5:
+    if _is_noload_current(cur):
         return 0.0, "no-load point"
     duties = [d for d in (model or {}).get("duties") or []
               if isinstance(d, dict) and num(d.get("gamma_deg")) is not None
-              and (num(d.get("current")) or 0) > 0.5]
+              and not _is_noload_current(num(d.get("current")))]
     ordinary = [d for d in duties if str(d.get("kind") or "") != "test"]
     best, best_err = None, None
     for d in (ordinary or duties):
@@ -120,13 +124,13 @@ def _create_duty(die: str, config: str, *, rpm: float, current: float, mode: str
     admin only).  ``body`` is the duty to create (``POST /api/family/duty``'s shape); ``gamma_deg`` comes from the
     configuration's own stored duties (:func:`gamma_for`), ``gamma_source`` says where from."""
     cur = float(current)
-    nm = name or (f"test {int(round(rpm))} rpm" + (" no-load" if cur <= 0.5 else f" {cur:g} A"))
+    nm = name or (f"test {int(round(rpm))} rpm" + (" no-load" if cur <= 0.0 else f" {cur:g} A"))
     gamma, src = gamma_for(model, cur)
     return {"kind": "create_duty", "gamma_source": src,
             "body": {"die": die, "config": config,
                      # a bench point, not a product duty: never a preset or a public card row
                      "duty": {"name": nm[:60], "mode": mode, "rpm": round(float(rpm), 1),
-                              "current_arms": round(max(cur, NOLOAD_CURRENT_A) if cur <= 0.5 else cur, 2),
+                              "current_arms": NOLOAD_CURRENT_A if cur <= 0.0 else round(cur, 2),
                               "gamma_deg": round(gamma, 2), "kind": "test"}}}
 
 

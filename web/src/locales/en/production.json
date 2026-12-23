@@ -11,13 +11,17 @@
   "cancel": "Cancel",
   "save": "Save",
   "saved": "Saved",
+  "savedRescaled": "Saved. The price per motor of {count} line(s) followed the new quantity per motor (the piece price is kept).",
   "edit": "Edit",
   "remove": "Remove",
   "add": "Add",
   "failed": "Failed: {reason}",
   "nda": {
     "required": "Sign the NDA to open this production.",
-    "requiredTip": "Production data is open under the same NDA as the full 3-D model and STEP download."
+    "requiredTip": "Production data is open under the same NDA as the full 3-D model and STEP download.",
+    "sign": "Sign the NDA online",
+    "signedChecking": "You signed the NDA. We are checking your account; this production opens when the check is done.",
+    "signedCheckingTip": "Nothing else is needed unless the line below asks for something. We will also write to you."
   },
   "status": {
     "active": "Active",
@@ -55,7 +59,8 @@
     "certification": "Certification",
     "checklist": "Checklist",
     "orders": "Orders",
-    "specification": "Specification"
+    "specification": "Specification",
+    "quotes": "Quotes"
   },
   "checklist": {
     "tip": "The mass-production checklist is generated from this production: assembly steps, process requirements and test limits, parts, open discussion and missing certification evidence. Only the status and the evidence of an item are kept here; an item whose requirement changed returns to To confirm.",
@@ -145,6 +150,7 @@
       "pair": "The PDF and the STEP must agree on part, motor and revision (only the kind differs): {files}."
     },
     "deleteConfirm": "Delete this part?",
+    "deleteWithBom": "This part still has BOM lines. Delete it together with its BOM lines?",
     "writeLang": "Write in",
     "linkedDocs": "Linked documents",
     "noLinkedDocs": "No linked documents.",
@@ -160,6 +166,12 @@
       "other": "File"
     }
   },
+  "tree": {"count": "{count} productions"},
+  "orderQtyEdit": {"edit": "Change the order quantity", "save": "Save", "cancel": "Cancel", "bad": "A whole number from 0", "tip": "The number of motors in this order. The per-motor lines of the BOM follow it; lines marked per order keep their fixed quantity, and the tooling list does not change."},
+  "ordersAll": {"shop": "shop", "received": "received", "title": "Orders", "tip": "Every order you may see, across all productions. Money only where you see order prices; totals are per currency, never added across currencies. Click a row to open the order in its production.", "search": "Order number", "year": "Year", "any": "Any", "newestFirst": "Newest first", "oldestFirst": "Oldest first", "none": "none", "paid": "paid", "empty": "No orders.", "col": {"number": "Order", "production": "Production", "project": "Project", "supplier": "Supplier", "status": "State", "created": "Created", "placed": "Ordered", "lines": "Lines", "pieces": "Pieces", "total": "Total", "totalEur": "Total, EUR"}},
+  "shopOrders": {"lineTotal": "Line total", "lineTotalTip": "The shop's own price of the whole line, when it differs from quantity × unit price (discount tiers). Empty: quantity × unit price, rounded half up.", "allocation": "Goes to", "allocAll": "all here", "here": "here", "stock": "stock", "allocFor": "Where the {qty} of {line} go", "addAlloc": "Add a production", "toStock": "To stock", "done": "Done", "landed": "Landed cost", "landedTip": "What each production and the stock carry from this order: the goods allocated to it plus its share of the fees, spread by value. The shares add up to the order total to the cent.", "noPrice": "{count} imported lines have no price (0): check them before saving.", "title": "Shop orders", "tip": "Purchases on an outside shop (DigiKey, MISUMI, AliExpress …), recorded so our orders match the ERP. A shop is a name, not a supplier account: nothing is ever sent, and no supplier sees these orders. The total is the purchase: the lines plus the fees.", "new": "New shop order", "shop": "Shop", "shopNumber": "Shop's order number", "orderedOn": "Ordered on", "receivedOn": "Received on", "currency": "Currency", "state": "State", "code": "Shop code", "mpn": "MPN", "description": "Description", "part": "BOM part", "noPart": "not in the BOM", "qty": "Qty", "unitPrice": "Unit price", "removeLine": "Remove the line", "addLine": "Add a line", "paste": "Paste lines (code, description, quantity, unit price) or a DigiKey CSV", "import": "Import", "skipped": "Not imported: {list}", "fee": "Fee", "addFee": "Add a fee", "total": "Total", "notes": "Notes", "close": "Close", "save": "Save", "status": {"ordered": "Ordered", "shipped": "Shipped", "partly_received": "Partly received", "received": "Received", "cancelled": "Cancelled"}, "err": {"allocation": "Allocated + to stock must equal the quantity bought.", "shop": "Name the shop.", "currency": "Choose the currency.", "lines": "Add at least one line.", "lineName": "Every line needs a code or a description.", "qty": "Quantities are whole numbers from 1.", "money": "Prices and fees are numbers from 0."}},
+  "stock": {"partly": "partly received: counted in full", "title": "Stock", "tip": "What was bought on a shop for stock and has arrived (received or partly received shop orders), at its landed unit cost - the goods plus its share of the fees - in the order's currency, plus the corrections. A correction needs a reason and is kept with who made it.", "search": "Code, MPN, description, location or order", "onlyInStock": "Only items in stock", "item": "Item", "qty": "In stock", "unitCost": "Unit cost", "sources": "From orders", "location": "Location", "correct": "Correct", "corrected": "{count} corrections", "delta": "Change (+/-)", "reason": "Reason", "empty": "Nothing in stock."},
+  "confirm": {"title": "To confirm ({count})", "tip": "Every published file and change you must answer. Open a file first: it counts as seen only when you really opened it. Then agree, or disagree and say why. Your answers are kept with the time; an agent cannot answer for you.", "open": "Open", "seen": "Seen", "agree": "Agree", "disagree": "Disagree", "reason": "Why do you disagree?", "send": "Send", "showDone": "Show agreed", "hideDone": "Hide agreed", "baseline": "current file", "was": "was: disagreed - {reason}", "productionLabel": "Confirmations", "line": "Seen {seen}/{n} · Agreed {agreed}/{n} · Disagreed {disagreed} · No answer {none}", "state": {"pending": "not answered", "seen": "seen", "agreed": "agreed", "disagreed": "disagreed"}, "summary": {"agreed": "agreed all", "seen": "seen all", "partly": "partly answered", "disagreed": "disagreed", "no_answer": "no answer", "none": "-"}},
   "bom": {
     "none": "No BOM rows.",
     "part": "Part",
@@ -174,6 +186,8 @@
     "note": "Note",
     "tip": "Order total follows the per-motor quantity and the production order quantity.",
     "unknownPart": "Unknown part",
+    "removeMissing": "Remove lines of deleted parts ({count})",
+    "removeMissingTip": "These BOM lines point at parts that were deleted. They are never offered for ordering; this removes them and their cost rows from both lists.",
     "unitPriceTooling": "Unit price",
     "unitPriceToolingTip": "Price of one piece; the line costs price x quantity.",
     "lineTotalTooling": "Line total (qty x price)",
@@ -187,8 +201,14 @@
       "copper_plate": "Copper plates",
       "fr4_insulation": "FR4 insulation",
       "fastener": "Bolts and fasteners",
-      "other": "Everything else"
+      "print3d": "3D printed parts",
+      "other": "Everything else",
+      "tooling_setup": "Tooling and setup"
     },
+    "servicesHeader": "Services and work (not components)",
+    "servicePriceTip": "Paid once per order: the price in the order column is the total for the whole order, the price per motor is that total divided by the motors.",
+    "orderPrice": "Price / order",
+    "perMotor": "per motor",
     "perOrder": "per order",
     "perOrderTip": "Ordered per order, not per motor (raw material: one sheet covers the batch). The number is the quantity of the whole order; the price of this line is the price of that quantity."
   },
@@ -206,6 +226,7 @@
     "downloadStep": "Download STEP"
   },
   "bomExcel": {
+    "priceHeld": "Price not taken: order {number} holds it.",
     "upload": "Upload Excel",
     "download": "Download Excel",
     "downloadFactory": "Download BOM (Excel)",
@@ -262,8 +283,9 @@
     "note": "Note",
     "missing": "Not set",
     "summaryTitle": "Cost summary",
-    "partsSubtotal": "Parts subtotal",
-    "extraSubtotal": "Extra costs subtotal",
+    "partsSubtotal": "Components",
+    "toolingSubtotal": "Tooling and setup",
+    "extraSubtotal": "Work and other",
     "unitPriceTip": "The cost of this line PER MOTOR: the price of one piece times the quantity per motor.",
     "marginTip": "Our margin on the cost per motor; the selling price is the cost divided by one minus the margin. Never shown to the factory.",
     "assemblyCost": "Assembly cost",
@@ -271,7 +293,7 @@
     "assemblyNote": "Note",
     "assemblySaved": "Assembly cost saved.",
     "assemblyBad": "The assembly cost must be a number, zero or more.",
-    "costPerMotor": "Cost per motor",
+    "costPerMotor": "Total: per motor / whole order",
     "marginPct": "Margin (%)",
     "pricePerMotor": "Price per motor",
     "orderTotals": "Order total ({count} pcs)",
@@ -284,7 +306,7 @@
     "extraName": "Name",
     "amount": "Amount / motor",
     "formula": "Price = Cost / (1 - Margin %)",
-    "missingWarning": "{count} BOM item(s) have missing prices; subtotal is incomplete.",
+    "incomplete": "(incomplete)",
     "save": "Save costs"
   },
   "process": {
@@ -299,6 +321,10 @@
     "operation": "Operation",
     "check": "Check",
     "addStep": "Add step",
+    "template": "Template",
+    "templateTip": "Start the process from a template: its steps replace the steps shown. Saved steps are only replaced after you confirm.",
+    "templateApply": "Use template",
+    "templateReplaceConfirm": "Replace the saved steps of this production with the template's steps?",
     "edit": "Edit",
     "delete": "Delete",
     "editStep": "Step",
@@ -340,6 +366,10 @@
     "stepDocsTooMany": "This step names more documents than the limit of {max} ({n}). Remove some before saving."
   },
   "access": {
+    "line": "Access: {members} members · orders and prices: {rights}",
+    "named": "{count} named",
+    "everyEngineer": "every engineer",
+    "manage": "Manage",
     "none": "You are not on this production.",
     "request": "Request access",
     "requested": "Access requested. The team will get back to you.",
@@ -450,6 +480,7 @@
   "discussion": {
     "active": "With messages",
     "general": "General",
+    "orderThread": "Order {number}",
     "newThread": "New thread",
     "none": "No messages yet.",
     "write": "Write a message",
@@ -1027,6 +1058,7 @@
     "changesRemoved": "Removed: {names}"
   },
   "invoice": {
+    "held": "Only the lead time was taken, a placed order holds the price: {list}",
     "open": "Invoice",
     "tip": "A factory invoice is read by the server agent and proposes prices and lead times for this list. Nothing changes until you confirm lines; the invoice and the proposal are visible only to those who may edit the costs.",
     "title": "Invoice proposal",
@@ -1143,6 +1175,7 @@
     "supplierNone": "Not chosen yet – save as draft"
   },
   "orders": {
+    "numberWas": "was {list}",
     "tip": "The orders made from the BOM. A draft can be edited and deleted; ordering it writes the manufacturer, the date and the quantity into the ordering status; paid is a status mark only (nothing is paid here); a placed order is never deleted, only cancelled with a reason. Prices are visible only to those with the price right and are never in the files sent to the manufacturer.",
     "none": "No orders yet. Select parts in the BOM and press Order.",
     "open": "Open order",
@@ -1166,20 +1199,19 @@
     "receive": "Receive",
     "receiveQty": "Received quantity",
     "unitPrice": "Unit price",
+    "unitPriceEur": "Unit price, EUR",
     "savePrices": "Save prices",
     "fromInvoice": "Fill from invoice",
     "totals": "Totals",
-    "pricesTip": "Prices of this order: only for those who may edit prices; never in the Excel or the ZIP.",
-    "notes": "Internal note (never leaves the app)",
+    "pricesTip": "Prices of this order: only for those who may edit prices; never in the Excel or the ZIP. Once the order is placed, its prices are the BOM prices and are changed only here.",
     "attachments": "Attachments",
     "attach": "Attach file",
     "reference": "Payment reference",
     "proof": "Payment proof",
     "paidOn": "Paid on",
     "reason": "Reason",
-    "orderedNote": "Writes the manufacturer, the order date, the total quantity and the order number into the ordering status of the parts.",
     "paidNote": "Only a status mark: nothing is paid here and no bank data is kept.",
-    "cancelNote": "The order stays in the list as cancelled with this reason. What it wrote into the ordering status stays as it is.",
+    "cancelNote": "The order stays in the list as cancelled with this reason. What it wrote into the ordering status stays as it is. Its prices stay in the BOM and can be edited there.",
     "cancelDraftNote": "The draft is cancelled and stays in the list.",
     "cancelledNote": "Cancelled: {reason}",
     "status": {
@@ -1195,6 +1227,8 @@
       "date": "Date",
       "positions": "Positions",
       "pieces": "Pieces",
+      "total": "Total",
+      "totalEur": "Total, EUR",
       "categories": "Categories",
       "status": "Status",
       "by": "Made by"
@@ -1205,7 +1239,6 @@
       "other": "Other"
     },
     "dialog": {
-      "ordered": "Mark as ordered",
       "paid": "Mark as paid",
       "cancel": "Cancel order",
       "revert": "Revert to draft"
@@ -1241,19 +1274,31 @@
     "supplierNone": "not chosen yet",
     "needSupplier": "Choose the manufacturer first.",
     "revert": "Revert to draft",
-    "revertNote": "For an order marked as ordered by mistake (not paid, nothing received): the procurement rows go back to what they were before, and the order becomes a draft again.",
+    "revertNote": "For an order marked as ordered by mistake (not paid, nothing received): the procurement rows go back to what they were before, and the order becomes a draft again. The prices stay in the BOM and can be edited there until the order is placed again.",
     "priceHistory": "Price history",
-    "priceReason": "Why the price changes",
-    "applyBom": "Apply prices to the BOM",
-    "applyNothing": "The BOM already has these prices.",
-    "applyOld": "BOM now",
-    "applyNew": "From this order",
-    "applyDo": "Apply",
-    "applyBasis": "The motor BOM stores the piece price x the quantity per motor.",
-    "applySkip": {
-      "not_in_bom": "not in the BOM",
-      "no_quantity_per_motor": "no quantity per motor in the BOM"
+    "totalIncomplete": "{priced} of {lines} priced",
+    "totalIncompleteTip": "Some lines of this order have no price yet: the total covers only the priced lines.",
+    "quotePrice": "Quote · {date}",
+    "quotePriceTip": "The supplier's own price, submitted by him for this order (his quote of {date}, the price of his break for {qty} pieces). His next submit replaces it.",
+    "breakMoved": "Quantity changed: waiting for his submit",
+    "breakMovedTip": "The quantity of this line now falls into another quantity break of his quote. The price stays as he submitted it until he submits again.",
+    "supplierSubmit": "Supplier prices submitted {at}",
+    "supplierSubmitNoMail": "Supplier prices submitted {at} - the e-mail did not go out",
+    "supplierSubmitTip": "{by} submitted his prices for this order; {count} line(s) changed. Every change is in the line's price history.",
+    "partChanged": "Part changed after the quote",
+    "partChangedTip": "The part got a new drawing, STEP, revision line or name after the supplier gave this price. The price still applies; ask him to confirm it.",
+    "replaced": "was {price} ({source})",
+    "replacedTip": "The supplier's submitted price replaced this earlier price (its history keeps every step). Remove the note once you have seen it.",
+    "priceSource": {
+      "typed": "typed",
+      "invoice": "invoice",
+      "quote": "earlier quote",
+      "supplier_file": "supplier's file, entered by us"
     },
+    "priceReason": "Why the price changes",
+    "priceReasonHint": "Write the reason (3 characters or more), then press Save prices.",
+    "placedQtyTip": "The quantity of a placed order: never less than what is received. More of the part after everything is received = a new order.",
+    "saveQuantities": "Save quantities",
     "add": {
       "button": "Add position",
       "title": "Add positions to {number}",
@@ -1286,13 +1331,47 @@
     "removeLast": "The last position cannot be removed: delete the draft instead.",
     "savedNote": "Saved. The package files follow the new positions; the nesting is made again (its status is below).",
     "positionsNoRight": "Positions of an order are changed by those with the orders right.",
-    "positionsLockedRevert": "Positions cannot be changed in an order that was placed. Revert it to draft to change positions.",
+    "positionsLockedRevert": "Positions cannot be changed in an order that was placed; quantities and prices can. Revert it to draft to change positions.",
     "positionsLocked": "Positions cannot be changed in this order.",
     "undo": "Undo",
     "remove": "Remove",
     "removeLine": "Remove {name}",
     "new": "new",
     "unsavedLeave": "This order has unsaved changes. Leave without saving them?",
+    "quotations": {
+      "title": "Supplier quotation files",
+      "tip": "Every quotation file read for this order: the supplier's own uploads and the files your side uploaded for him (for example one he sent by e-mail), with the prices the system read from each.",
+      "upload": "Upload the supplier's file",
+      "byUs": "uploaded by {who}",
+      "bySupplier": "uploaded by the supplier ({who})",
+      "accepted": "saved {at}",
+      "waiting": "waiting for a decision",
+      "waitingTip": "Who confirms prices read from a file your side uploaded is not decided yet. The proposal is kept; nothing goes into the order.",
+      "supplierStep": "the supplier checks it",
+      "supplierStepTip": "The supplier sees this proposal on his order, checks it and submits his prices himself.",
+      "confirm": "Enter {count} price(s) into the order"
+    },
+    "place": {
+      "title": "Place the order",
+      "tip": "One click places the order (the manufacturer, the order date, the total quantity and the order number go into the ordering status of the parts), posts the message below in the order's own thread in the Discussion, and sends the e-mail above to the supplier. Nothing goes out before you press the button. Neither text carries a price.",
+      "mailHead": "E-mail to the supplier",
+      "sendMail": "Send this e-mail",
+      "noAddress": "The supplier record has no e-mail address: type one in To, or the order is placed and the message posted without an e-mail.",
+      "messageHead": "Message in the order thread",
+      "readers": "Read by the supplier's members: {list}",
+      "noReaders": "No member of this supplier's company is in the production: only our side reads the message. Set the supplier company of the supplier's member in Production access.",
+      "goMail": "Place, post the message and send the e-mail",
+      "goMessage": "Place and post the message",
+      "done": "Order {number} is placed.",
+      "messagePosted": "The message is in the order thread.",
+      "mailSkipped": "No e-mail was sent.",
+      "mailFailed": "The e-mail did not go out. The order is placed and the message posted without the sentence about the e-mail; send the e-mail again with Send to supplier.",
+      "disabled": {
+        "not_draft": "Only a draft order is placed.",
+        "no_supplier": "Choose the manufacturer first.",
+        "agent": "An agent account cannot place an order with a message to the supplier."
+      }
+    },
     "send": {
       "button": "Send to supplier",
       "title": "Send the order to the supplier",
@@ -1328,7 +1407,9 @@
       "toMissing": "Type the supplier's e-mail address",
       "saveAddress": "Save this address to the supplier record"
     },
-    "supplierNote": "Note to the supplier (goes into the order sheet and the mail)"
+    "lineZip": "Download this position",
+    "lineQty": "{per} per motor × {motors} motors + {spares} spares = {total}",
+    "lineNoFiles": "This part has no current drawing or STEP."
   },
   "rights": {
     "title": "Orders and prices",
@@ -1343,18 +1424,145 @@
     "source": "Price from {number} ({date})",
     "kind": {
       "order": "an order",
-      "invoice": "an invoice"
+      "invoice": "an invoice",
+      "offer": "a quote"
     },
-    "mark": "{number} has {order}, BOM has {bom}",
-    "markNone": "{number} has {order}, BOM has no price",
-    "apply": "Apply",
-    "others": "Older orders: {list}"
+    "locked": "{number} is placed: this price is changed in the order."
   },
   "spec": {
     "download": "Download table",
     "viewConfigure": "As in Configure",
     "viewTable": "Table",
-    "viewTip": "As in Configure: the stored points of this motor, read only. Table: the factory's specification sheet, generated from the same stored results.",
-    "noPoints": "This motor has no stored duty point yet."
+    "viewTip": "As in Configure: the stored points of this motor, read only. Table: the factory's specification sheet, generated from the same stored results. Motor tests: what the factory measures on every motor, with the expected values and the factory limits.",
+    "noPoints": "This motor has no stored duty point yet.",
+    "chip": "Spec: {spec}",
+    "tip": "Spec: {spec} (current); as built: {built}. The specification, the motor view and the generated files show {spec}; this production stays on {built}.",
+    "viewTests": "Motor tests",
+    "downloadTestsXlsx": "Excel",
+    "downloadTestsPdf": "PDF",
+    "tests": {
+      "no": "#",
+      "test": "Test",
+      "method": "Method",
+      "expected": "Expected",
+      "limit": "Limit",
+      "rows": "Rows",
+      "rowsTip": "Which standard checks this production asks for, and a note per check. Rows switched off are listed on the sheet as not requested.",
+      "rowsTitle": "Checks of this production",
+      "note": "Note",
+      "save": "Save",
+      "cancel": "Cancel",
+      "winding": "Winding connection"
+    }
+  },
+  "quotes": {
+    "title": "Supplier quotes",
+    "ourTip": "Every supplier's quote per part, side by side: unit price per quantity break, lead time, MOQ, tooling and validity. Copy to cost writes the price of the break that fits the order quantity into the part's cost row, with this quote as its source.",
+    "stateOnlyTip": "Whether each part is quoted. Prices are shown to the production owner, admins and the holder of the orders right.",
+    "none": "No quote yet.",
+    "mine": "My quotes",
+    "mineTip": "Your price for each of your parts: unit price per quantity, currency, lead time, minimum order, tooling and how long the quote is valid. Only you and MOTRES see it.",
+    "qty": "Quantity",
+    "unitPrice": "Unit price",
+    "addBreak": "Add a quantity",
+    "removeBreak": "Remove",
+    "currency": "Currency",
+    "leadDays": "Lead time (days)",
+    "leadShort": "{d} days",
+    "moq": "MOQ",
+    "nre": "Tooling / NRE",
+    "validUntil": "Valid until",
+    "note": "Note",
+    "save": "Save",
+    "attach": "Attach quotation",
+    "file": "Quotation",
+    "delete": "Delete",
+    "deleteConfirm": "Delete this quote?",
+    "edit": "Edit",
+    "enter": "Enter price",
+    "fromOrder": "On your order",
+    "fromOrderTip": "This part is outside your categories but is a line of an order placed with you: you price it here. Its drawings and messages stay with the factory.",
+    "import": {
+      "button": "Import quotation file",
+      "buttonTip": "Upload your quotation for this order (PDF, picture or Excel). The prices are read from it and shown to you to check; nothing is saved before you confirm.",
+      "reading": "Reading your quotation…",
+      "title": "Quotation for order {number}: {name}",
+      "tip": "The prices below were read from your file. Check each line, correct a price, untick a line you do not want. Save to my prices keeps them as your prices (not yet in the order); Save and submit also puts them into the order at once and MOTRES gets one e-mail.",
+      "col": { "use": "Use", "part": "Part", "qty": "Quantity", "read": "Read from the file", "mine": "Your current price" },
+      "readAs": "In your file: {text}",
+      "from": "from {qty}",
+      "unreadable": "could not be read",
+      "unmatched": "Lines of your file that are not in this order",
+      "save": "Save to my prices ({count})",
+      "saveSubmit": "Save and submit ({count})",
+      "flag": { "review": "check the part", "ambiguous": "found twice", "unreadable": "not readable" },
+      "flagTip": {
+        "review": "This line was matched to the part by its name only, not by its part number. Make sure it is the right part.",
+        "ambiguous": "Your file has more than one line for this part. Check which price is right.",
+        "unreadable": "The price of this line could not be read. Enter it by hand with Enter price."
+      },
+      "error": {
+        "unsupported_type": "This file type cannot be read. Send a PDF, a picture or an Excel file.",
+        "too_large": "The file is too large.",
+        "too_many_pages": "The PDF has too many pages.",
+        "empty": "The file is empty.",
+        "not_configured": "Reading files is not available right now. Enter your prices by hand.",
+        "other": "The file could not be read. Enter your prices by hand, or try another file."
+      }
+    },
+    "orders": {
+      "title": "My orders",
+      "tip": "Orders placed with your company. Enter your price on every line: press Enter price, type the unit price per quantity, the currency and the lead time, and Save. Or press Import quotation file: the prices are read from your file and you check them before anything is saved. Your prices go into the order when you press Submit prices; change them as often as you like before that. An order stays highlighted until every line has a price and all of them are submitted.",
+      "waiting": "{count, plural, one {# line waits for your price} other {# lines wait for your price}}",
+      "order": "Order {number}",
+      "unpriced": "{count, plural, one {# without price} other {# without price}}",
+      "allPriced": "All priced",
+      "note": "Note",
+      "qty": "{qty} pcs",
+      "pending": "{count, plural, one {# price not submitted} other {# prices not submitted}}",
+      "lastSubmit": "Submitted {at}",
+      "submit": "Submit prices",
+      "submitAgain": "Submit again",
+      "submitTip": "Your prices go into this order only when you submit them, all at once, and MOTRES gets one e-mail. Change your prices as often as you like before that.",
+      "submitConfirm": "Submit {count} price(s) for order {number}? They go into the order at once.",
+      "submitWithout": "No price for:",
+      "submitted": "Submitted: {count} price(s) went into the order.",
+      "notSubmitted": "Not submitted",
+      "lineSubmitted": "Submitted",
+      "lineNewTip": "Your price for this line is not in the order yet: press Submit prices.",
+      "lineChangedTip": "You submitted {price} before; your price changed since. Press Submit again.",
+      "noPrice": {
+        "no_quote": "no price yet",
+        "expired": "your quote has expired",
+        "below_break": "quantity below your first break",
+        "currency": "currency not accepted"
+      }
+    },
+    "qtyLine": "{per} per motor · {total} total",
+    "copy": "Copy to cost",
+    "copyTip": "Writes the unit price for {qty} pieces into this part's cost row",
+    "copied": "Copied into the cost row",
+    "state": {
+      "not_quoted": "Not quoted",
+      "quoted": "Quoted",
+      "expired": "Expired"
+    }
+  },
+  "myParts": {
+    "title": "My parts",
+    "tip": "Your parts in every production you work on: drawings, STEP and documents, quantities and your quote state. Download all files of a production in one zip.",
+    "downloadAll": "Download all",
+    "downloadAllProductions": "Download all productions",
+    "ndaRequired": "NDA required",
+    "ordersWaiting": "{count, plural, one {# order line waits for your price} other {# order lines wait for your price}}",
+    "ordersWaitingTip": "Orders placed with you that still have lines without your price. Click to open them and enter the prices.",
+    "col": {
+      "part": "Part",
+      "material": "Material",
+      "finish": "Finish",
+      "qty": "Quantity",
+      "files": "Files",
+      "quote": "Quote"
+    }
   }
 }

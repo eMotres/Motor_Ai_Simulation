@@ -31,7 +31,7 @@ export interface CardMotor extends DieThumb { label: string }
 
 /** The motor of a production: its die, unless it is electronics (controllers have no motor picture) or the die is not in the catalog. */
 export function productionCardMotor(p: { die: string; config: string; product_type?: string }, index: DieIndex | null): CardMotor | null {
-  if (!index || p.product_type === 'electronics') return null;
+  if (!index || (p.product_type ?? 'motor') !== 'motor') return null;
   const die = index.get(dieKey(p.die));
   return die ? { ...die, label: `${p.die} / ${p.config}` } : null;
 }

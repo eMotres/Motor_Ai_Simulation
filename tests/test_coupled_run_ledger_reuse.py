@@ -207,7 +207,9 @@ def test_s1_verify_guess_is_rounded_to_the_panels_one_decimal(
     def _th(body, cooling, *, coil_temp_c, magnet_temp_c, rpm, **_k):
         return {"ok": True,
                "components": {"winding": {"avg": 95.0, "max": 100.0},
-                              "magnet": {"avg": 145.0, "max": 148.0}}}
+                              # 0.5 K under the 150 °C limit: inside the one-sided S1 window [-1 K, 0] (aa30c7a3, #326); 148.0
+                              # (2 K under) is correctly NOT VERIFIED, so the record is never the S1 machine
+                              "magnet": {"avg": 145.0, "max": 149.5}}}
 
     monkeypatch.setattr(cp, "_em_run", _em, raising=True)
     monkeypatch.setattr(cp, "_thermal_solve", _th, raising=True)
@@ -319,6 +321,10 @@ def _panel_probe(client, coupling, *, current=None):
 
 @pytest.mark.parametrize("solve_to", ["steady", "limits", "continuous"])
 def test_a_run_at_the_auto_set_point_is_a_ledger_hit(client, sandbox, solve_to):
+    # Self-contained, like the test below: `sandbox` redirects the other stores but NOT the ledger directory, which lives under
+    # the session's config/ - an entry left by an earlier test or file for a nearby point made this pass or fail by run order
+    # (triage 2026-12-17: it failed in two full runs and passed in a third).  Each case starts from an empty ledger.
+    client.delete("/api/simulation/ledger")
     body = {**LOOP_BODY, "solve_to": solve_to, "max_iter": 3,
            "cold_constants": False}
     r = client.post("/api/coupled/run", json=body)

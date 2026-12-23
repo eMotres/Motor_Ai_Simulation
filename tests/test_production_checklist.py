@@ -16,8 +16,9 @@ def _bi(en, zh=None):
     return {"en": en, "zh": zh if zh is not None else en, "src_lang": "en", "status": {"en": "confirmed", "zh": "confirmed"}}
 
 
-def _seed(env, *, hipot="Hipot 1000 V, 1 s, leakage under 1 mA"):
-    _create(env)
+def _seed(env, *, hipot="Hipot 1000 V, 1 s, leakage under 1 mA", create=True):
+    if create:                                              # a second seed rewrites the files only: creating an existing production is refused (#1202)
+        _create(env)
     store.save_file(DIE, CONFIG, "assembly_process.json", {"steps": [
         {"id": "a1", "n": 1, "title": _bi("Press the coils", "线圈压制"), "kind": "operation", "parts": ["Coil"], "after": [],
          "sections": [], "documents": [], "note": None},
@@ -53,7 +54,9 @@ def test_generator_covers_every_source_with_stable_keys(prod_env):
     _seed(prod_env)
     data = checklist.build(DIE, CONFIG)
     items = _by_key(data)
-    assert {"step:a1", "step:a2", "section:sec_t", "section:sec_g", "part:p1", "part:p2", "part:p3", "thread:th1", "cert:d_cert", "cert:d_int"} == set(items)
+    # sheet:motor_tests = the motor test sheet of the specification (2026-12-15), one item on every motor production
+    assert {"step:a1", "step:a2", "section:sec_t", "section:sec_g", "part:p1", "part:p2", "part:p3", "thread:th1", "cert:d_cert", "cert:d_int",
+            "sheet:motor_tests"} == set(items)
     assert items["step:a1"]["category"] == "assembly" and items["step:a2"]["category"] == "checks"
     assert items["section:sec_t"]["category"] == "tests" and items["section:sec_g"]["category"] == "process"
     assert items["part:p1"]["category"] == "parts" and items["part:p2"]["category"] == "fasteners" and items["part:p3"]["category"] == "packaging"
@@ -94,7 +97,7 @@ def test_status_is_kept_for_unchanged_items_and_resets_when_the_requirement_chan
     assert items["section:sec_t"]["status"] == "done" and not items["section:sec_t"]["open"] and not items["section:sec_t"]["changed"]
     assert items["part:p1"]["status"] == "optional" and items["part:p9"]["status"] == "to_do"
     # the requirement text changes: only that item goes back to "to confirm", the old status is kept for the display
-    _seed(prod_env, hipot="Hipot 1500 V, 1 s, leakage under 0.5 mA")
+    _seed(prod_env, hipot="Hipot 1500 V, 1 s, leakage under 0.5 mA", create=False)
     items = _by_key(c.get(BASE, headers=h).json())
     assert items["section:sec_t"]["status"] == "to_confirm" and items["section:sec_t"]["changed"] is True
     assert items["section:sec_t"]["previous_status"] == "done" and items["section:sec_t"]["open"]

@@ -3377,11 +3377,23 @@ def rescale_map_to_nodes(result: dict, node_temps_c: dict, *,
     """A COPY of ``result`` translated onto ``node_temps_c`` — never in place.
 
     ``node_temps_c`` is ``{"winding": …, "stator": …, "rotor": …, "magnet": …}``
-    in °C.  Each part's field is shifted by the difference between its target
-    and its own mean in this map, so the SHAPE (the hot spot's offset above the
-    mean, the gradient through the liner) is exactly the shape that was solved
-    and only the level moves.  A vertex shared by two domains takes the mean of
-    their shifts, so the field stays continuous where the parts meet.
+    in °C.  Each part's RISE above the map's ambient is scaled by the ratio of
+    its target rise to its own mean rise in this map, ``(target - amb) / (mean -
+    amb)`` (owner 2026-12-21, «Да, масштабируй»): the part's mean lands on its
+    target and its deviations from the mean (the hot spot, the gradient through
+    the liner) shrink in the same proportion as its heating.  Until then each
+    part was only SHIFTED by ``target - mean``, which kept the runaway steady
+    map's full spread and put the cool corners of a strongly shifted part below
+    ambient (M1 take-off: rotor shifted by -292.7 K, pocket air at -68.5 °C);
+    a scaled rise never crosses ambient.  A part with no ambient in the map, no
+    rise to scale (mean within 1 K of ambient) or a target below ambient is
+    still shifted.  A vertex shared by two parts takes the mean of their maps,
+    so the field stays continuous where the parts meet.  The mean
+    is over the distinct PARTS that touch the vertex, never over its triangles
+    (2026-12-21): the triangle count is a property of the mesh, and at the cuts
+    of a periodic wedge a vertex and its image see different fans (M1 take-off:
+    2 rotor + 3 gap triangles at 0°, 2 + 2 at 90°, a 13.3 K step between two
+    nodes the solve had tied).
 
     The copy is MARKED — ``transient_snapshot`` — because it is not a solved
     steady map and nothing downstream may mistake it for one.  Returns the
@@ -3414,19 +3426,43 @@ def rescale_map_to_nodes(result: dict, node_temps_c: dict, *,
     if tris.ndim != 2 or tris.shape[0] != tags.shape[0]:
         return result
 
-    def _tri_shift(tag: int) -> float:
-        node = _SNAPSHOT_NODE_OF_DOMAIN.get(int(tag), "stator")
-        if node == "gap":
+    def _part_shift(part: str) -> float:
+        if part == "gap":
             return 0.5 * (shift.get("rotor", 0.0) + shift.get("stator", 0.0))
-        return float(shift.get(node, shift.get("stator", 0.0)))
+        return float(shift.get(part, shift.get("stator", 0.0)))
 
-    per_tri = _np.array([_tri_shift(t) for t in tags], dtype=float)
-    acc = _np.zeros(T.shape[0], dtype=float)
-    cnt = _np.zeros(T.shape[0], dtype=float)
-    flat = tris.ravel()
-    _np.add.at(acc, flat, _np.repeat(per_tri, tris.shape[1]))
-    _np.add.at(cnt, flat, 1.0)
-    T = T + acc / _np.maximum(cnt, 1.0)
+    try:
+        amb = float(result.get("ambient_temp"))
+    except (TypeError, ValueError):
+        amb = float("nan")
+    means = {str(n): float(comps[n]["avg"]) for n in shift}
+
+    def _part_map(part: str) -> tuple:
+        """``(a, b)`` with the part's new temperature ``a * T + b``: its rise above ambient scaled by target rise / mean rise, or a shift."""
+        if part == "gap":
+            keys = [k for k in ("rotor", "stator") if k in shift]
+        else:
+            keys = [part if part in shift else "stator"] if (part in shift or "stator" in shift) else []
+        if keys and amb == amb and abs(amb) != float("inf"):
+            mean = sum(means[k] for k in keys) / len(keys)
+            target = sum(means[k] + shift[k] for k in keys) / len(keys)
+            if mean - amb >= 1.0 and target - amb >= 0.0:
+                r = (target - amb) / (mean - amb)
+                return r, amb * (1.0 - r)
+        return 1.0, _part_shift(part)
+
+    # the part every triangle rides, then which parts touch each vertex (a set, not a count)
+    parts = sorted({_SNAPSHOT_NODE_OF_DOMAIN.get(int(t), "stator") for t in _np.unique(tags)})
+    part_ix = {p: i for i, p in enumerate(parts)}
+    per_tri_part = _np.array([part_ix[_SNAPSHOT_NODE_OF_DOMAIN.get(int(t), "stator")] for t in tags], dtype=int)
+    touches = _np.zeros((T.shape[0], len(parts)), dtype=bool)
+    for c in range(tris.shape[1]):
+        touches[tris[:, c], per_tri_part] = True
+    part_ab = _np.array([_part_map(p) for p in parts], dtype=float).reshape(len(parts), 2)
+    n_parts = touches.sum(axis=1)
+    a = _np.where(n_parts > 0, (touches @ part_ab[:, 0]) / _np.maximum(n_parts, 1), 1.0)
+    b = _np.where(n_parts > 0, (touches @ part_ab[:, 1]) / _np.maximum(n_parts, 1), 0.0)
+    T = a * T + b
 
     out = dict(result)
     out["temperature_per_node"] = T.tolist()
@@ -3505,14 +3541,19 @@ def rescale_map_to_nodes(result: dict, node_temps_c: dict, *,
         "node_temps_c": {k: round(float(v), 2)
                          for k, v in (node_temps_c or {}).items()},
         "shift_K": {k: round(float(v), 2) for k, v in shift.items()},
+        # how each part was moved (2026-12-21): its rise above ambient_c times scale (1.0 = shifted only)
+        "rule": "scale_rise",
+        "ambient_c": (round(amb, 2) if amb == amb and abs(amb) != float("inf") else None),
+        "scale": {p: round(float(part_ab[i, 0]), 4) for i, p in enumerate(parts)},
         # THE MAP THE COOLING BLOCK BELONGS TO, in the same shape `components`
         # has — so a record written from here is refittable read-only.
         "calibration_components_c": {
             str(k): {"avg": v.get("avg"), "max": v.get("max")}
             for k, v in comps.items() if isinstance(v, dict)},
-        "note": (note or "the last solved map, translated part by part onto the "
-                 "node temperatures of this instant — the field SHAPE is frozen "
-                 "at the solved map's, only its level moves"),
+        "note": (note or "the last solved map, scaled part by part onto the "
+                 "node temperatures of this instant — each part keeps the solved "
+                 "shape of its rise above ambient, scaled by its target rise over "
+                 "its solved rise"),
     }
     return out
 
@@ -7245,6 +7286,8 @@ def solve_thermal_field(
         "n_bore_facets": th.get("n_bore_facets"),
         # the symmetry wedge's cut facets, adiabatic by construction (2026-09-09)
         "n_cut_facets": th.get("n_cut_facets"),
+        # how the cuts were treated (2026-12-21): "periodic" (tied, heat flows through), "adiabatic", or None on a full disk
+        "cut_condition": th.get("cut_condition"), "n_periodic_pairs": th.get("n_periodic_pairs"),
         # How many sectors the solved wedge is of the machine, so the map's
         # tiler (`tileFullRing`) can draw the whole motor (user 2026-09-09:
         # "make the thermal fields cover the whole motor, not just 1/4") — the

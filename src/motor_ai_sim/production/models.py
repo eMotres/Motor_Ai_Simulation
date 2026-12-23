@@ -168,8 +168,11 @@ def _norm_member_role(role: str) -> str:
     return role if role in MEMBER_ROLES else "oem"
 
 
-PRODUCT_TYPES = ("motor", "electronics")
-ROOT_NAMES = {"motor": {"en": "Motor", "zh": "电机整机"}, "electronics": {"en": "Assembly", "zh": "整机"}}
+#: what a production makes: a motor, electronics (the 800 V controller, a meter in a box) or a mechanical ASSEMBLY (a test stand:
+#: frame, cells, purchased parts - owner 2026-12-14, the thrust stand); everything that is not a motor has no motor sub-assemblies
+PRODUCT_TYPES = ("motor", "electronics", "assembly")
+ROOT_NAMES = {"motor": {"en": "Motor", "zh": "电机整机"}, "electronics": {"en": "Assembly", "zh": "整机"},
+              "assembly": {"en": "Assembly", "zh": "整机"}}
 
 
 def product_type_of(production: Optional[dict]) -> str:
@@ -192,7 +195,7 @@ def normalize_production(raw: dict, die: str, config: str) -> dict:
         "current_revision": str(raw.get("current_revision") or "1.0"),
         "share_costs_with_oem": bool(raw.get("share_costs_with_oem", False)),
         "order_rights": raw.get("order_rights") if raw.get("order_rights") in ORDER_RIGHTS_MODES else "legacy",
-        # what is produced (owner 2026-10-18: the 800 V controller is produced here too): a motor or electronics
+        # what is produced (owner 2026-10-18: the 800 V controller is produced here too): a motor, electronics or an assembly
         "product_type": raw.get("product_type") if raw.get("product_type") in PRODUCT_TYPES else "motor",
         "members": members,
         "created_at": str(raw.get("created_at") or _now()),
@@ -222,6 +225,13 @@ def _member_row(m: dict) -> dict:
     rights = clean_rights(m.get("rights"), role)
     if rights:
         row["rights"] = rights
+    from motor_ai_sim.production import scope                  # a factory member limited to part categories (scope.py); absent = everything
+    cats = scope.clean_categories(m.get("categories"), role)
+    if cats is not None:                                       # present = scoped, even when nothing is left (no parts, fail closed)
+        row["categories"] = cats
+    company = scope.clean_company(m.get("company_id"), role)   # the supplier company of a factory member (owner 2026-12-16); absent = none set
+    if company:
+        row["company_id"] = company
     return row
 
 
@@ -348,7 +358,7 @@ def normalize_part(raw: dict, part_id: Optional[str] = None) -> dict:
     out = {
         "id": pid,
         "name": normalize_bilingual(raw.get("name")),
-        "kind": str(raw.get("kind")) if str(raw.get("kind")) in PART_KINDS else "made",
+        "kind": part_kind(raw.get("kind")) or "made",
         "qty_per_motor": max(0, int(raw.get("qty_per_motor") or 1)),
         "material": mat_i18n["zh"] or old_mat,
         "spec": spec_i18n["zh"] or old_spec,
@@ -377,6 +387,17 @@ def normalize_part(raw: dict, part_id: Optional[str] = None) -> dict:
     if magnetisation:
         out["magnetisation"] = magnetisation
     return out
+
+
+#: other words for a kind that were stored through PATCH before it checked the value (the page showed the raw key "parts.kindValue.bought")
+_KIND_ALIASES = {"bought": "purchased"}
+
+
+def part_kind(value: Any) -> Optional[str]:
+    """The kind of a part as one of ``PART_KINDS`` (``bought`` = ``purchased``), or None for anything else."""
+    kind = str(value or "").strip()
+    kind = _KIND_ALIASES.get(kind, kind)
+    return kind if kind in PART_KINDS else None
 
 
 def _text_pair(raw) -> Optional[dict]:
@@ -500,7 +521,9 @@ def match_default_assembly_parent(part_name_en: str, part_name_zh: str = "") -> 
 def ensure_default_assembly(parts: list[dict], die: str = "", config: str = "") -> list[dict]:
     """Ensure parts list contains the default assembly hierarchy if none was defined yet.
     If sub-assemblies (kind='assembly') or parent_ids are already present, preserve them.
+    A service line (tooling, set-up) gets no place in the hierarchy.
     """
+    from motor_ai_sim.production import categories
     if not parts:
         return []
 
@@ -515,6 +538,9 @@ def ensure_default_assembly(parts: list[dict], die: str = "", config: str = "") 
     for p in parts:
         if not isinstance(p, dict):
             continue
+        if categories.is_service_part(p):
+            updated_parts.append(p)
+            continue
         up = dict(p)
         name_en = (up.get("name") or {}).get("en") or ""
         name_zh = (up.get("name") or {}).get("zh") or ""
@@ -528,7 +554,9 @@ def ensure_default_assembly(parts: list[dict], die: str = "", config: str = "") 
 def build_assembly_tree(parts: list[dict], product_type: str = "motor") -> dict:
     """Build hierarchical tree:
     Root ('motor') -> Sub-assemblies -> Leaf parts.  The motor's default sub-assemblies (stator / rotor / housing) are
-    added only for a motor; an electronics production brings its own."""
+    added only for a motor; an electronics production brings its own.  Service lines are no parts of the motor."""
+    from motor_ai_sim.production import categories
+    parts = [p for p in parts if not categories.is_service_part(p)]
     structured_parts = ensure_default_assembly(parts) if product_type == "motor" else parts
     by_parent: dict[str, list[dict]] = {}
     for p in structured_parts:
@@ -555,8 +583,10 @@ def build_assembly_tree(parts: list[dict], product_type: str = "motor") -> dict:
 def compute_assembly_costs(parts: list[dict], cost_rows: list[dict] | dict) -> dict[str, float]:
     """Compute roll-up cost per part/sub-assembly.
     For leaf parts, cost is unit_price.
-    For a sub-assembly, cost is sum of children's unit_price.
+    For a sub-assembly, cost is sum of children's unit_price.  Service lines are not in the assembly.
     """
+    from motor_ai_sim.production import categories
+    parts = [p for p in parts if not categories.is_service_part(p)]
     if isinstance(cost_rows, dict):
         cost_rows = cost_rows.get("rows", [])
     cost_map: dict[str, float] = {}
@@ -747,11 +777,12 @@ def normalize_costs(raw: dict, *, strict: bool = True) -> dict:
 
 def compute_cost_summary(bom_rows: list[dict], cost_rows: list[dict], extras: list[dict],
                          margin_pct: float, order_quantity: int, parts: Optional[list[dict]] = None,
-                         assembly: Optional[dict] = None) -> dict:
+                         assembly: Optional[dict] = None, service_ids: Optional[set] = None) -> dict:
     """Totals of a cost sheet, PER CURRENCY: CNY, EUR and USD are never added into one number (there is no exchange rate
     here).  All lines in one currency: the flat totals as before (+ ``currency``, ``mixed_currency: False`` and a one-entry
     ``by_currency``).  Several currencies: ``mixed_currency: True``, the flat money totals ``None`` and the amounts in
-    ``by_currency`` only."""
+    ``by_currency`` only.  ``service_ids`` = the lines that are no components (``categories.service_part_ids``): they are totalled apart, in
+    ``tooling_subtotal`` (per motor) and ``order_tooling_total``, and are inside the cost per motor."""
     order_quantity = max(0, int(order_quantity or 0))
     try:
         margin_pct = max(0.0, min(99.99, float(margin_pct or 0.0)))
@@ -766,6 +797,7 @@ def compute_cost_summary(bom_rows: list[dict], cost_rows: list[dict], extras: li
     missing_prices_count = 0
     parts_by: dict[str, float] = {}
     extra_by: dict[str, float] = {}
+    tooling_by: dict[str, float] = {}
 
     for br in bom_rows:
         pid = br.get("part_id")
@@ -779,7 +811,8 @@ def compute_cost_summary(bom_rows: list[dict], cost_rows: list[dict], extras: li
             price = float(crow["unit_price"])
             if is_per_order(br) and order_quantity > 0:       # a per-order line is the price of the whole order's quantity: per motor it is that over the motors
                 price /= order_quantity
-            parts_by[cur] = parts_by.get(cur, 0.0) + price
+            into = tooling_by if service_ids and str(pid) in service_ids else parts_by
+            into[cur] = into.get(cur, 0.0) + price
 
     for e in extras:
         if isinstance(e, dict):
@@ -792,23 +825,26 @@ def compute_cost_summary(bom_rows: list[dict], cost_rows: list[dict], extras: li
         assembly_by[asm["currency"]] = asm["amount"]
 
     order = {c: i for i, c in enumerate(CURRENCIES)}
-    currencies = sorted(set(parts_by) | set(extra_by) | set(assembly_by), key=lambda c: (order.get(c, len(order)), c)) or [DEFAULT_CURRENCY]
+    currencies = sorted(set(parts_by) | set(tooling_by) | set(extra_by) | set(assembly_by), key=lambda c: (order.get(c, len(order)), c)) or [DEFAULT_CURRENCY]
     price_factor = 1.0 - (margin_pct / 100.0)
     by_currency = []
     for cur in currencies:
         parts_subtotal = parts_by.get(cur, 0.0)
         extra_subtotal = extra_by.get(cur, 0.0)
         assembly_subtotal = assembly_by.get(cur, 0.0)
-        cost_per_motor = parts_subtotal + extra_subtotal + assembly_subtotal
+        tooling_subtotal = tooling_by.get(cur, 0.0)
+        cost_per_motor = parts_subtotal + tooling_subtotal + extra_subtotal + assembly_subtotal
         price_per_motor = (cost_per_motor / price_factor) if price_factor > 0 else cost_per_motor
         by_currency.append({
             "currency": cur,
             "parts_subtotal": round(parts_subtotal, 2),
+            "tooling_subtotal": round(tooling_subtotal, 2),
             "extra_subtotal": round(extra_subtotal, 2),
             "assembly_subtotal": round(assembly_subtotal, 2),
             "cost_per_motor": round(cost_per_motor, 2),
             "price_per_motor": round(price_per_motor, 2),
             "order_parts_total": round(parts_subtotal * order_quantity, 2),
+            "order_tooling_total": round(tooling_subtotal * order_quantity, 2),
             "order_extra_total": round(extra_subtotal * order_quantity, 2),
             "order_assembly_total": round(assembly_subtotal * order_quantity, 2),
             "order_cost_total": round(cost_per_motor * order_quantity, 2),
@@ -823,7 +859,7 @@ def compute_cost_summary(bom_rows: list[dict], cost_rows: list[dict], extras: li
         warnings.append("Prices are in several currencies (%s); totals are per currency and never added together."
                         % ", ".join(currencies))
 
-    money_keys = ("parts_subtotal", "extra_subtotal", "assembly_subtotal", "cost_per_motor", "price_per_motor", "order_parts_total",
+    money_keys = ("parts_subtotal", "tooling_subtotal", "order_tooling_total", "extra_subtotal", "assembly_subtotal", "cost_per_motor", "price_per_motor", "order_parts_total",
                   "order_extra_total", "order_assembly_total", "order_cost_total", "order_price_total")
     out = {k: (None if mixed else by_currency[0][k]) for k in money_keys}
     out.update({
@@ -836,8 +872,8 @@ def compute_cost_summary(bom_rows: list[dict], cost_rows: list[dict], extras: li
         "by_currency": by_currency,
     })
     # the documented key order (cost lines first, then margin and price) for readers of the JSON
-    keys = ("parts_subtotal", "extra_subtotal", "assembly_subtotal", "cost_per_motor", "margin_pct", "price_per_motor", "order_quantity",
-            "order_parts_total", "order_extra_total", "order_assembly_total", "order_cost_total", "order_price_total", "missing_prices_count",
+    keys = ("parts_subtotal", "tooling_subtotal", "extra_subtotal", "assembly_subtotal", "cost_per_motor", "margin_pct", "price_per_motor", "order_quantity",
+            "order_parts_total", "order_tooling_total", "order_extra_total", "order_assembly_total", "order_cost_total", "order_price_total", "missing_prices_count",
             "warnings", "currency", "mixed_currency", "by_currency")
     return {k: out[k] for k in keys}
 
@@ -946,6 +982,13 @@ def normalize_message(raw: dict) -> dict:
     return out
 
 
+def is_restricted_thread(t: Any) -> bool:
+    """A thread between us and ONE party: an order's thread (its supplier company) or a member's private thread (``private_to``: a
+    disagreement with a change).  Never the ordinary thread of a part or the General thread, never a factory checklist item, never opened
+    to the customer.  Every place that tells the ordinary threads apart uses this (review of #1221)."""
+    return isinstance(t, dict) and bool(t.get("order_id") or t.get("private_to"))
+
+
 def normalize_thread(raw: dict, thread_id: Optional[str] = None) -> dict:
     if not isinstance(raw, dict):
         raw = {}
@@ -957,6 +1000,12 @@ def normalize_thread(raw: dict, thread_id: Optional[str] = None) -> dict:
         "part_id": str(raw.get("part_id")) if raw.get("part_id") else None,
         "created_at": str(raw.get("created_at") or _now()),
         "messages": [normalize_message(m) for m in messages],
+        # the thread of one placed order (owner 2026-12-16): between us and that order's supplier company only (scope.order_thread_visible)
+        **({"order_id": str(raw["order_id"]), "order_number": str(raw.get("order_number") or ""), "supplier_company": str(raw.get("supplier_company") or "")}
+           if raw.get("order_id") else {}),
+        # a thread between us and ONE member (2026-12-17: a disagreement with a published change): scope.order_thread_visible
+        **({"private_to": str(raw["private_to"]).strip().lower(), "confirmation_item": str(raw.get("confirmation_item") or "")}
+           if raw.get("private_to") else {}),
     }
 
 

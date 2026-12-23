@@ -368,7 +368,8 @@ def test_oauth_consent_can_narrow_scopes(env):
     rid = O.start_authorization({"client_id": cl["client_id"], "redirect_uri": "https://claude.ai/cb",
                                  "response_type": "code", "code_challenge": "x" * 43,
                                  "code_challenge_method": "S256"})
-    assert set(O.describe_request(rid)["scopes"]) == set(K.OAUTH_SCOPES)
+    # a request that names no scope asks for the defaults: never projects:submit (submit delegation is the person's explicit choice)
+    assert set(O.describe_request(rid)["scopes"]) == set(K.OAUTH_DEFAULT_SCOPES) and "projects:submit" not in O.describe_request(rid)["scopes"]
     assert "web_api" not in O.describe_request(rid)["scopes"]
     O.decide(rid, A, True, ["catalog:read", "designs:write"])
     code = next(iter(O._load()["codes"].values()))

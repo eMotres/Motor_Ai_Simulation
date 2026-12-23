@@ -223,7 +223,7 @@ def register_client(meta: Dict[str, Any]) -> Dict[str, Any]:
     rtypes = meta.get("response_types") or ["code"]
     if rtypes != ["code"]:
         raise OAuthError("invalid_client_metadata", "response_types must be ['code']")
-    scope = str(meta.get("scope") or " ".join(_keys.OAUTH_SCOPES))
+    scope = str(meta.get("scope") or " ".join(_keys.OAUTH_DEFAULT_SCOPES))
     bad = [s for s in scope.split() if s not in _keys.OAUTH_SCOPES]
     if bad:
         raise OAuthError("invalid_client_metadata", f"unknown scope(s): {bad}")
@@ -325,7 +325,7 @@ def start_authorization(q: Dict[str, str]) -> str:
         raise back("invalid_request", "code_challenge_method must be S256")
     if not (43 <= len(chal) <= 128):
         raise back("invalid_request", "malformed code_challenge")
-    scope = (q.get("scope") or c.get("scope") or " ".join(_keys.OAUTH_SCOPES)).split()
+    scope = (q.get("scope") or c.get("scope") or " ".join(_keys.OAUTH_DEFAULT_SCOPES)).split()
     scope = list(dict.fromkeys(scope))
     if not scope or any(s not in _keys.OAUTH_SCOPES for s in scope):
         raise back("invalid_scope", f"allowed scopes: {' '.join(_keys.OAUTH_SCOPES)}")
@@ -518,6 +518,12 @@ def decide(rid: str, owner: str, approve: bool,
                 raise OAuthError("invalid_scope",
                                  "scopes must be a non-empty subset of the request", 400)
             r["scopes"] = narrowed
+        if approve:
+            from motor_ai_sim import agent_actions as _aa
+            kept, _note = _aa.granted_scopes(r["scopes"], allowed=_keys.OAUTH_SCOPES)   # no projects:submit while delegation is off
+            if not kept:
+                raise OAuthError("invalid_scope", "submit delegation is not available yet; grant the other scopes", 400)
+            r["scopes"] = kept
         out["r"] = r
         if not approve:
             return

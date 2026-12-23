@@ -67,6 +67,7 @@ TOOL_SCOPES: Dict[str, str] = {
     "create_order": "projects:write",
     "update_spec": "projects:write",
     "submit_spec": "projects:write",
+    "get_confirmations": "productions:read",
 }
 
 #: Stage-3 tools that change something (a draft, a queued job) — every other
@@ -448,17 +449,23 @@ def _register_stage3(srv) -> None:
 
 
 def _order(fn, ctx, *args, client: bool = False):
-    """Call a ``development.spec_order`` body as the credential's owner; a caller
-    mistake (``OrderError``) becomes a tool error the agent can read."""
+    """Call a ``development.spec_order`` body as the credential's owner, INSIDE ``acting_as`` like every other tool body: the
+    agent guards (``auth._AGENT_USER``: development.access sees_prices / is_staff / can_manage_prices "an MCP agent: NEVER")
+    apply for the whole call, so an agent holding an admin's or a project owner's credential never acts with that account's
+    staff or price rights (2026-12-17; before, the body ran with the flag unset).  The answer passes the no-price guard like
+    ``_run``'s.  A caller mistake (``OrderError``, ``ToolError``) becomes a tool error the agent can read."""
     from mcp.server.mcpserver.exceptions import ToolError as _SdkToolError
     from motor_ai_sim.development import spec_order as _so
     p = _principal_from(ctx)
     try:
         user = _so.user_for(p.email)
-        if client:
-            return fn(user, *args, client=p.client_name or p.credential_id)
-        return fn(user, *args)
-    except _so.OrderError as e:
+        with _t.acting_as(p):
+            if client:
+                out = fn(user, *args, client=p.client_name or p.credential_id)
+            else:
+                out = fn(user, *args)
+        return _t.no_commercial(out)
+    except (_so.OrderError, _t.ToolError) as e:
         raise _SdkToolError(str(e)) from e
 
 
@@ -549,6 +556,22 @@ def _register_orders(srv) -> None:
         lang: Annotated[Optional[str], Field(description=_LANG)] = "en",
     ) -> Dict[str, Any]:
         return _order(_so.order_status, ctx, project_id, lang)
+
+    _register_confirmations(srv, ro)
+
+
+def _register_confirmations(srv, ro) -> None:
+    """The production confirmations (2026-12-17): an agent may LIST what its person still has to confirm; it can never answer
+    (agent_actions READ; the answer route refuses every agent credential)."""
+    from motor_ai_sim.production import confirmations as _cf
+
+    @srv.tool(annotations=ro, description=(
+        "What the signed-in user still has to confirm in his productions: each "
+        "published file or change he has not agreed to yet (seen, disagreed or "
+        "not answered). Read only: only the person confirms, signed in to "
+        "AeroStator - an agent never answers."))
+    def get_confirmations(ctx: Context) -> Dict[str, Any]:
+        return _order(lambda user: _cf.pending_for(user), ctx)
 
 
 def get_server():
@@ -803,6 +826,16 @@ class McpGate:
                     [("www-authenticate", _oauth.www_authenticate(
                         "insufficient_scope", scope=want,
                         description=f"'{tool}' needs scope {need}"))])
+                return
+            # what the tool DOES (agent_actions): a tool with no class is refused at run time, like a "never" one (fail closed)
+            from motor_ai_sim import agent_actions as _aa
+            if tool not in PUBLIC_TOOLS and _aa.tool_action(tool) == _aa.NEVER:
+                _keys.audit(principal=principal, method="tools/call", tool=tool,
+                            args=_arg_names(args), status=403, note="not for agents")
+                await _send_json(send, 403, _rpc_error(
+                    m.get("id"), -32001, f"'{tool}' is not available to agents",
+                    {"error": "not_for_agents", "tool": tool, "required_action": None,
+                     "user_message": "This action is done by the person, signed in to AeroStator."}))
                 return
             ok, retry = _keys.take_quota(principal.credential_id)
             if not ok:

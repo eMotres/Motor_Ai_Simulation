@@ -17,3 +17,10 @@ t('anything else is not an admin link', () => {
     assert.equal(L.parseAdminLink(bad), null, bad);
   }
 });
+
+t('a Production access link opens one production and round-trips its name', () => {
+  const href = L.productionAccessHref('Thrust Stand', 'U100 voltage meter');
+  assert.deepEqual(L.parseAdminLink(href.slice(1)), { section: 'productionAccess', production: 'Thrust Stand/U100 voltage meter' });
+  assert.equal(L.parseAdminLink('?tab=admin&section=productionAccess&production=noslash'), null);
+  assert.equal(L.parseAdminLink('?tab=admin&section=productionAccess&production=a/<b>'), null);
+});

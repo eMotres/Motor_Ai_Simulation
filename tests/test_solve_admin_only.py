@@ -156,6 +156,7 @@ REVIEWED_NOT_A_SOLVE = {
     "POST /api/family/config/{die}/{cfg}/move": "catalog folder move / rename (worker route), CAD rebuild request (not physics); computes nothing",
     "POST /api/family/config/{die}/{cfg}/rename": "catalog folder move / rename (worker route), CAD rebuild request (not physics); computes nothing",
     "DELETE /api/family/die/{die}": "catalog folder move / rename (worker route), CAD rebuild request (not physics); computes nothing",
+    "PATCH /api/family/config/{die}/{cfg}/built_conductor": "a label of the configuration (round wire of the modelled copper area, built_conductor.py); computes nothing, admin / engineer only",
     "PATCH /api/family/die/{die}": "catalog folder move / rename (worker route), CAD rebuild request (not physics); computes nothing",
     "GET /api/family/die/{die}/part_tree": "catalog folder move / rename (worker route), CAD rebuild request (not physics); computes nothing",
     "GET /api/family/report/progress": "job list / progress / cancel / history of runs that already exist",
@@ -295,6 +296,7 @@ REVIEWED_NOT_A_SOLVE = {
     "GET /api/gears/catalogues": "staff-only Gears page (require_staff), analytic, no FEM, milliseconds; deliberately NOT in the solve:engineer gate (engineers keep using Gears)",
     "GET /api/gears/catalogues/{name}": "staff-only Gears page (require_staff), analytic, no FEM, milliseconds; deliberately NOT in the solve:engineer gate (engineers keep using Gears)",
     "POST /api/gears/template": "staff-only Gears page (require_staff), analytic, no FEM, milliseconds; deliberately NOT in the solve:engineer gate (engineers keep using Gears)",
+    "GET /api/gears/part_tree": "staff-only Gears page (require_staff): the gearbox's share of the part tree (names only, #1008), no FEM, writes nothing",
     "POST /api/gears/drivetrain": "staff-only (require_staff): reads a configuration's SAVED operating points, no FEM, writes nothing; deliberately NOT in the solve gate",
 }
 

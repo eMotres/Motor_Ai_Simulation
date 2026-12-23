@@ -3,7 +3,7 @@ import { serverErrorText } from '../../lib/uploadQueue';
 import type { CatalogController } from './controllerCatalog';
 import { parseActivity } from './stageBarModel';
 import { finalComparison } from '../../lib/resultsPanel';
-import type { ProjectProductionEntry } from './projectProductions';
+import type { LinkableProduction, ProjectProductionEntry } from './projectProductions';
 import type { CostEstimate, CostEstimateAnswer, CostSnapshot, CostSuggestions } from './costEstimate';
 import type { OrderRequest } from './orderRequests';
 import type { ExistingSize } from './odSizes';
@@ -49,6 +49,13 @@ const withFinalNumbers = (answer: MotorPointsAnswer): MotorPointsAnswer => ({
   })),
 });
 
+/** One prepared action of an MCP agent (development/agent_pending.py). */
+export interface AgentPendingAction {
+  id: string; kind: string; what: string; status: 'pending' | 'confirmed' | 'rejected' | 'expired' | 'failed';
+  created_at: string; expires_at: string; agent?: { agent?: string; credential_kind?: string };
+  payload?: { revision?: number };
+}
+
 export const developmentApi = {
   // a 200 that is not the project list (no server answer reached the page, e.g. the app fell back to Local Mode)
   // is an error to show and retry, not a null that crashes the page (2026-10-25: "Cannot read properties of null")
@@ -77,6 +84,10 @@ export const developmentApi = {
   /** The caller has seen the thread up to message `upTo` (the server never moves the mark back). */
   markThreadRead: (id: string, upTo: string) => call<{ last_read_id: string; unread: number }>('POST', `${p(id)}/thread/read`, { up_to: upTo }),
   postMessage: (id: string, text: string, field_ref?: string, scope: { version?: number; revision?: number; row_id?: string; reply_to?: string } = {}, price_restricted = false, staff_only = false) => call<ProjectThreadMessage>('POST', `${p(id)}/thread`, { text, ...(field_ref ? { field_ref } : {}), ...scope, ...(price_restricted ? { price_restricted: true } : {}), ...(staff_only ? { staff_only: true } : {}) }),
+  /** What an MCP agent prepared for the caller and waits for his confirmation (development/agent_pending). */
+  agentPending: async (id: string) => (await call<{ actions: AgentPendingAction[] }>('GET', `${p(id)}/agent-pending`)).actions,
+  confirmAgentPending: (id: string, actionId: string) => call<{ action: AgentPendingAction }>('POST', `${p(id)}/agent-pending/${enc(actionId)}/confirm`, {}),
+  rejectAgentPending: (id: string, actionId: string) => call<{ action: AgentPendingAction }>('POST', `${p(id)}/agent-pending/${enc(actionId)}/reject`, {}),
   resolveMessage: (id: string, messageId: string, resolved: boolean) => call<ProjectThreadMessage>('POST', `${p(id)}/thread/${enc(messageId)}/resolve`, { resolved }),
   /** Documents of a project (production package files): KiCad, fabrication, BOM, 3-D models, drawings. */
   documents: (id: string, archived = false) => call<ProjectDocumentList>('GET', `${p(id)}/documents${archived ? '?archived=true' : ''}`),
@@ -141,6 +152,10 @@ export const developmentApi = {
   snapshots: async (id: string) => (await call<{ snapshots: ProjectSnapshot[] }>('GET', `${p(id)}/snapshots`)).snapshots,
   /** The productions of the project's linked motors, as the caller may see them (owner 2026-11-02; projectProductions.ts). */
   productions: async (id: string) => (await call<{ productions: ProjectProductionEntry[] }>('GET', `${p(id)}/productions`)).productions ?? [],
+  /** Productions that are not catalog motors (boards, assemblies) and that the caller may link here (owner 2026-12-14). */
+  linkableProductions: async (id: string) => (await call<{ productions: LinkableProduction[] }>('GET', `${p(id)}/productions/linkable`)).productions ?? [],
+  linkProduction: (id: string, die: string, config: string) => call<unknown>('POST', `${p(id)}/productions/link`, { die, config }),
+  unlinkProduction: (id: string, die: string, config: string) => call<unknown>('DELETE', `${p(id)}/productions/link?die=${enc(die)}&config=${enc(config)}`),
   /** The public existing sizes the specification form offers (owner 2026-11-25), closest to the preferred diameter first. */
   existingSizes: (id: string, q: { preferredMin?: number; preferredMax?: number; max?: number } = {}) => {
     const qs = [['preferred_min_mm', q.preferredMin], ['preferred_max_mm', q.preferredMax], ['max_mm', q.max]].filter(([, v]) => typeof v === 'number' && Number.isFinite(v) && (v as number) > 0).map(([k, v]) => `${k}=${v}`).join('&');

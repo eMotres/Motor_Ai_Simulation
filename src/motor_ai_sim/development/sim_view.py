@@ -87,8 +87,10 @@ def _run_meta(r: dict, drive: str, prim: str, build_sig) -> dict:
     }
 
 
-def _duty_row(d: dict, family, build_sig) -> dict:
+def _duty_row(d: dict, family, build_sig, k_now: Optional[float] = None) -> dict:
+    from motor_ai_sim import voltage_3d
     prim = family._primary_drive(d)
+    vpk = voltage_3d.peak(d, k_now)
     res = d.get("result") if isinstance(d.get("result"), dict) else {}
     runs = []
     for drive in family._RUN_DRIVES:
@@ -105,6 +107,8 @@ def _duty_row(d: dict, family, build_sig) -> dict:
         # the two numbers a chip's tooltip quotes; the rest of the stored result is the project view's business
         "result": {"efficiency_pct": _num(res.get("efficiency_pct")), "v_ll_peak_v": _num(res.get("v_ll_peak_v")),
                    **({"shaft_conv": 1} if res.get("shaft_conv") == 1 else {})},
+        # the line peak a reader is shown, as the catalog tree serves it (routes.family._shown_line_peak): 3-D corrected once
+        **({"v_ll_peak": {"v": round(float(vpk["v"]), 3), "basis": vpk["basis"], "k": vpk["k"]}} if vpk["v"] is not None else {}),
         "stale": stale or any(x["stale"] for x in runs),
         "primary_drive": prim, "runs": runs,
         "duty_cycle": scrub(d.get("duty_cycle")) if isinstance(d.get("duty_cycle"), dict) else None,
@@ -125,12 +129,14 @@ def points_for(open_die: str, config: str, cfg: dict, die_doc: dict, stored: Opt
         classes = {}
     duties = [d for d in (cfg.get("duties") or [])
               if isinstance(d, dict) and d.get("name") and not is_test_duty(d)]
+    from motor_ai_sim import voltage_3d
+    k_now = voltage_3d.config_k_flux(die_doc, cfg)
     w = cfg.get("winding") if isinstance(cfg.get("winding"), dict) else {}
     return {
         "die": open_die, "config": config,
         "phases": 6 if str(w.get("phases") or "3").strip() == "6" else 3,
         "default_duty": family.config_rated_duty(cfg, classes),
-        "duties": [_duty_row(d, family, build_sig) for d in duties],
+        "duties": [_duty_row(d, family, build_sig, k_now) for d in duties],
     }
 
 

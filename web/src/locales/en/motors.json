@@ -309,7 +309,8 @@
       "ripple": "Torque ripple of the stored point",
       "rippleLow": "Torque ripple, solved below the Simulation preset ({steps} steps per period, {rows} air-gap rows per side; the preset is 96 and 2): a 48-step ripple reads 3-19 % low",
       "battery": "Battery voltage, nominal ({cells} cells; range {min}-{max} V)",
-      "vllPeak": "No battery set: line-line peak voltage of the point",
+      "vllPeak": "No battery set: line-line peak voltage of the point, with the 3-D end-effect correction",
+      "vllPeak2d": "No battery set: line-line peak voltage of the point, 2-D (no 3-D end-effect correction is known for this motor)",
       "current": "Phase current (A rms)",
       "cogging": "Cogging torque, peak to peak (the saved no-load value)",
       "mass": "Motor mass"

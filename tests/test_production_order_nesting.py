@@ -111,6 +111,7 @@ def test_a_part_without_thickness_dxf_or_with_an_open_contour_holds_its_group_on
             p["thickness_mm"] = 1.0
             p["material"], p["material_i18n"] = "", {"en": "", "zh": ""}
     store.save_file(DIE, CONFIG, "parts.json", parts)
+    assert laser["client"].delete(f"{URL}/orders/{oid}", headers=laser["engineer"]).status_code == 200        # a position is in one active order only
     oid2 = order(laser, ["pt_cu1", "pt_cu3"]).json()["order"]["id"]
     assert [b["code"] for b in detail(laser, oid2)["nesting"]["blocked"]] == ["no_material"] and detail(laser, oid2)["nesting"]["status"] == "blocked"
 
@@ -212,6 +213,7 @@ def test_a_cached_result_never_outlives_the_code_and_a_failed_group_is_never_cac
     oid = order(laser, ["pt_cu_open", "pt_fr4"]).json()["order"]["id"]                                # copper fails (open contour), FR4 is made
     n = detail(laser, oid)["nesting"]
     assert n["status"] == "ready" and n["failed"] and not (NS._dir(DIE, CONFIG, n["key"]) / "result.json").exists()
+    assert laser["client"].delete(f"{URL}/orders/{oid}", headers=laser["engineer"]).status_code == 200        # a position is in one active order only
     ok = order(laser, ["pt_cu1", "pt_fr4"]).json()["order"]["id"]                                     # a complete success IS cached
     n2 = detail(laser, ok)["nesting"]
     assert n2["failed"] == [] and (NS._dir(DIE, CONFIG, n2["key"]) / "result.json").is_file()

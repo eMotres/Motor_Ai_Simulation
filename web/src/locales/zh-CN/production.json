@@ -11,13 +11,17 @@
   "cancel": "取消",
   "save": "保存",
   "saved": "已保存",
+  "savedRescaled": "已保存。{count} 行的每台价格已随新的每台数量调整（单件价格保持不变）。",
   "edit": "编辑",
   "remove": "移除",
   "add": "添加",
   "failed": "失败：{reason}",
   "nda": {
     "required": "请先签署保密协议（NDA）后再打开此生产项目。",
-    "requiredTip": "生产数据与完整 3D 模型及 STEP 下载适用同一份保密协议。"
+    "requiredTip": "生产数据与完整 3D 模型及 STEP 下载适用同一份保密协议。",
+    "sign": "在线签署保密协议（NDA）",
+    "signedChecking": "您已签署保密协议，我们正在核实您的账户；核实完成后即可打开此生产项目。",
+    "signedCheckingTip": "除非下方提示需要补充信息，您无需再做任何操作。我们也会通过邮件通知您。"
   },
   "status": {
     "active": "进行中",
@@ -55,7 +59,8 @@
     "certification": "认证",
     "checklist": "检查清单",
     "orders": "订单",
-    "specification": "规格"
+    "specification": "规格",
+    "quotes": "报价"
   },
   "checklist": {
     "tip": "量产检查清单由本生产模块自动生成：装配工序、工艺要求与测试限值、零件、未决讨论和缺失的认证证据。此处只保存各项的状态和证据；要求变更的条目会回到“待确认”。",
@@ -145,6 +150,7 @@
     },
     "partStep": "零件 STEP",
     "deleteConfirm": "删除此零件？",
+    "deleteWithBom": "该零件仍有物料清单行。是否连同其物料清单行一起删除？",
     "writeLang": "书写语言",
     "linkedDocs": "关联文档",
     "noLinkedDocs": "暂无关联文档。",
@@ -160,6 +166,12 @@
       "other": "文件"
     }
   },
+  "tree": {"count": "{count} 个生产"},
+  "orderQtyEdit": {"edit": "修改订单数量", "save": "保存", "cancel": "取消", "bad": "须为 0 或以上的整数", "tip": "本订单的电机数量。BOM 中按每台电机计的行随之变化；标记为按订单的行保持其固定数量，工装清单不变。"},
+  "ordersAll": {"shop": "商城", "received": "已到货", "title": "订单", "tip": "您可查看的所有生产的全部订单。仅在您可查看订单价格时显示金额；合计按币种分列，不跨币种相加。点击一行可在其生产中打开该订单。", "search": "订单号", "year": "年份", "any": "全部", "newestFirst": "最新在前", "oldestFirst": "最早在前", "none": "无", "paid": "已付款", "empty": "暂无订单。", "col": {"number": "订单", "production": "生产", "project": "项目", "supplier": "供应商", "status": "状态", "created": "创建", "placed": "下单", "lines": "行数", "pieces": "件数", "total": "合计", "totalEur": "合计（欧元）"}},
+  "shopOrders": {"lineTotal": "行合计", "lineTotalTip": "商城给出的整行价格，在与数量 × 单价不同时（阶梯折扣）填写。留空：数量 × 单价，四舍五入。", "allocation": "分配到", "allocAll": "全部本生产", "here": "本生产", "stock": "库存", "allocFor": "{line} 的 {qty} 件分配到", "addAlloc": "添加生产", "toStock": "入库", "done": "完成", "landed": "到岸成本", "landedTip": "每个生产和库存从本订单承担的金额：分配给它的货物加上按金额分摊的费用。各份额之和精确到分等于订单合计。", "noPrice": "{count} 行导入时没有价格（为 0）：保存前请检查。", "title": "商城订单", "tip": "在外部商城（DigiKey、MISUMI、AliExpress …）的采购，记录下来使我们的订单与 ERP 一致。商城只是名称，不是供应商账户：不会发送任何内容，供应商也看不到这些订单。合计即采购金额：各行加上费用。", "new": "新建商城订单", "shop": "商城", "shopNumber": "商城订单号", "orderedOn": "下单日期", "receivedOn": "到货日期", "currency": "币种", "state": "状态", "code": "商城编码", "mpn": "制造商型号", "description": "描述", "part": "BOM 零件", "noPart": "不在 BOM 中", "qty": "数量", "unitPrice": "单价", "removeLine": "删除该行", "addLine": "添加一行", "paste": "粘贴行（编码、描述、数量、单价）或 DigiKey CSV", "import": "导入", "skipped": "未导入：{list}", "fee": "费用", "addFee": "添加费用", "total": "合计", "notes": "备注", "close": "关闭", "save": "保存", "status": {"ordered": "已下单", "shipped": "已发货", "partly_received": "部分到货", "received": "已到货", "cancelled": "已取消"}, "err": {"allocation": "分配数量加入库数量必须等于采购数量。", "shop": "请填写商城名称。", "currency": "请选择币种。", "lines": "请至少添加一行。", "lineName": "每行需要编码或描述。", "qty": "数量须为 1 或以上的整数。", "money": "价格和费用须为 0 或以上的数字。"}},
+  "stock": {"partly": "部分到货：按全部计入", "title": "库存", "tip": "在商城为库存采购并已到货的物品（已到货或部分到货的商城订单），按到岸单位成本（货物加上分摊的费用）以订单币种计，并包括修正。修正须填写原因，并记录操作人。", "search": "编码、型号、描述、位置或订单", "onlyInStock": "仅显示有库存", "item": "物品", "qty": "库存", "unitCost": "单位成本", "sources": "来源订单", "location": "位置", "correct": "修正", "corrected": "{count} 次修正", "delta": "变化（+/-）", "reason": "原因", "empty": "暂无库存。"},
+  "confirm": {"title": "待确认（{count}）", "tip": "每个已发布的文件和修改都需要您答复。请先打开文件：只有真正打开后才算已查看。然后表示同意，或不同意并说明原因。您的答复连同时间一起保存；代理不能代您答复。", "open": "打开", "seen": "已查看", "agree": "同意", "disagree": "不同意", "reason": "不同意的原因？", "send": "发送", "showDone": "显示已同意", "hideDone": "隐藏已同意", "baseline": "当前文件", "was": "曾不同意：{reason}", "productionLabel": "确认情况", "line": "已查看 {seen}/{n} · 已同意 {agreed}/{n} · 不同意 {disagreed} · 未答复 {none}", "state": {"pending": "未答复", "seen": "已查看", "agreed": "已同意", "disagreed": "不同意"}, "summary": {"agreed": "全部同意", "seen": "全部已查看", "partly": "部分答复", "disagreed": "不同意", "no_answer": "未答复", "none": "-"}},
   "bom": {
     "none": "暂无物料清单行。",
     "part": "零件",
@@ -169,11 +181,17 @@
     "material": "材料 / 表面",
     "spec": "规格",
     "unitPrice": "单价 / 每台",
+    "orderPrice": "价格 / 每订单",
+    "servicesHeader": "服务与工作（非零部件）",
+    "servicePriceTip": "每个订单支付一次：订单列中的价格是整个订单的总价，每台价格为该总价除以电机台数。",
+    "perMotor": "每台",
     "lineTotal": "单项合计（{count} 台）",
     "currency": "币种",
     "note": "备注",
     "tip": "订单合计由每台数量和生产订单数量得出。",
     "unknownPart": "未知零件",
+    "removeMissing": "删除已删零件的物料行（{count}）",
+    "removeMissingTip": "这些物料清单行指向已删除的零件，不会被列入订单；此操作会从两份清单中删除它们及其成本行。",
     "unitPriceTooling": "单价",
     "unitPriceToolingTip": "单件价格；单项合计 = 单价 × 数量。",
     "lineTotalTooling": "单项合计（数量 × 单价）",
@@ -187,7 +205,9 @@
       "copper_plate": "铜板",
       "fr4_insulation": "FR4 绝缘件",
       "fastener": "螺栓紧固件",
-      "other": "其他"
+      "print3d": "3D 打印件",
+      "other": "其他",
+      "tooling_setup": "模具与调试"
     },
     "perOrder": "每订单",
     "perOrderTip": "按订单而不是按每台电机订购（原材料：一张板料可供整批使用）。数字是整个订单的数量；本行价格即该数量的价格。"
@@ -206,6 +226,7 @@
     "downloadStep": "下载 STEP"
   },
   "bomExcel": {
+    "priceHeld": "未采用价格：由订单 {number} 决定。",
     "upload": "上传 Excel",
     "download": "下载 Excel",
     "downloadFactory": "下载 BOM（Excel）",
@@ -262,8 +283,9 @@
     "note": "备注",
     "missing": "未设置",
     "summaryTitle": "成本汇总",
-    "partsSubtotal": "物料小计",
-    "extraSubtotal": "额外费用小计",
+    "partsSubtotal": "零部件",
+    "toolingSubtotal": "模具与调试",
+    "extraSubtotal": "工作及其他",
     "unitPriceTip": "此行每台电机的成本：单件价格乘以每台用量。",
     "marginTip": "我方在每台成本上的利润率；售价等于成本除以（1 减利润率）。工厂看不到。",
     "assemblyCost": "装配费用",
@@ -271,7 +293,7 @@
     "assemblyNote": "备注",
     "assemblySaved": "装配费用已保存。",
     "assemblyBad": "装配费用必须是不小于零的数字。",
-    "costPerMotor": "每台总成本",
+    "costPerMotor": "合计：每台 / 整个订单",
     "marginPct": "毛利率 (%)",
     "pricePerMotor": "每台售价",
     "orderTotals": "订单总计（{count} 台）",
@@ -284,7 +306,7 @@
     "extraName": "费用名称",
     "amount": "金额 / 每台",
     "formula": "售价 = 成本 / (1 - 毛利率 %)",
-    "missingWarning": "{count} 个物料未设置单价；成本统计不完整。",
+    "incomplete": "（不完整）",
     "save": "保存成本"
   },
   "process": {
@@ -299,6 +321,10 @@
     "operation": "工序",
     "check": "检验",
     "addStep": "添加步骤",
+    "template": "模板",
+    "templateTip": "从模板开始工艺流程：模板的步骤替换当前显示的步骤。已保存的步骤只有在您确认后才会被替换。",
+    "templateApply": "使用模板",
+    "templateReplaceConfirm": "用模板的步骤替换本生产已保存的步骤？",
     "edit": "编辑",
     "delete": "删除",
     "editStep": "步骤",
@@ -340,6 +366,10 @@
     "stepDocsTooMany": "此步骤引用的文件超过上限 {max} 个（当前 {n} 个）。请先移除一些再保存。"
   },
   "access": {
+    "line": "访问权限：{members} 名成员 · 订单与价格：{rights}",
+    "named": "指定 {count} 人",
+    "everyEngineer": "所有工程师",
+    "manage": "管理",
     "none": "您不在此生产项目中。",
     "request": "申请权限",
     "requested": "已提交申请，团队会与您联系。",
@@ -450,6 +480,7 @@
   "discussion": {
     "active": "有消息的话题",
     "general": "综合",
+    "orderThread": "订单 {number}",
     "newThread": "新话题",
     "none": "暂无消息。",
     "write": "写消息",
@@ -1027,6 +1058,7 @@
     "changesRemoved": "移除：{names}"
   },
   "invoice": {
+    "held": "仅采用了交期，价格由已下单的订单决定：{list}",
     "open": "发票",
     "tip": "服务器代理读取工厂发票，为此清单提出价格和交期建议。确认行之前不会更改任何内容；发票和建议仅对有权编辑成本的人可见。",
     "title": "发票建议",
@@ -1143,6 +1175,7 @@
     "supplierNone": "尚未选定 – 存为草稿"
   },
   "orders": {
+    "numberWas": "原编号 {list}",
     "tip": "由 BOM 生成的订单。草稿可编辑和删除；下单会把制造商、日期和数量写入采购状态；“已付款”仅是状态标记（此处不付款）；已下单的订单不会被删除，只能带原因取消。价格仅对有价格权限的人可见，且不会出现在发给制造商的文件中。",
     "none": "还没有订单。在 BOM 中选择零件并点击“订货”。",
     "open": "打开订单",
@@ -1166,20 +1199,19 @@
     "receive": "收货",
     "receiveQty": "收货数量",
     "unitPrice": "单价",
+    "unitPriceEur": "单价（欧元）",
     "savePrices": "保存价格",
     "fromInvoice": "从发票填入",
     "totals": "合计金额",
-    "pricesTip": "本订单的价格：仅对可编辑价格的人可见；不会出现在 Excel 或 ZIP 中。",
-    "notes": "内部备注（不会发送出去）",
+    "pricesTip": "本订单的价格：仅对可编辑价格的人可见；不会出现在 Excel 或 ZIP 中。下单后，这些价格即为 BOM 价格，只能在此处更改。",
     "attachments": "附件",
     "attach": "添加文件",
     "reference": "付款参考",
     "proof": "付款凭证",
     "paidOn": "付款日期",
     "reason": "原因",
-    "orderedNote": "将制造商、下单日期、总数量和订单号写入零件的采购状态。",
     "paidNote": "仅为状态标记：此处不付款，也不保存银行信息。",
-    "cancelNote": "订单将以已取消和此原因保留在列表中。它写入采购状态的内容保持不变。",
+    "cancelNote": "订单将以已取消和此原因保留在列表中。它写入采购状态的内容保持不变。其价格保留在 BOM 中，并可在 BOM 中编辑。",
     "cancelDraftNote": "草稿将被取消并保留在列表中。",
     "cancelledNote": "已取消：{reason}",
     "status": {
@@ -1195,6 +1227,8 @@
       "date": "日期",
       "positions": "明细数",
       "pieces": "件数",
+      "total": "总价",
+      "totalEur": "合计（欧元）",
       "categories": "类别",
       "status": "状态",
       "by": "创建人"
@@ -1205,7 +1239,6 @@
       "other": "其他"
     },
     "dialog": {
-      "ordered": "标记为已下单",
       "paid": "标记为已付款",
       "cancel": "取消订单",
       "revert": "退回草稿"
@@ -1241,19 +1274,31 @@
     "supplierNone": "尚未选定",
     "needSupplier": "请先选择制造商。",
     "revert": "退回草稿",
-    "revertNote": "用于误标为“已下单”的订单(未付款、未收货):采购行恢复为之前的内容,订单重新变为草稿。",
+    "revertNote": "用于误标为“已下单”的订单(未付款、未收货):采购行恢复为之前的内容,订单重新变为草稿。价格保留在 BOM 中,在订单再次下单之前可在 BOM 中编辑。",
     "priceHistory": "价格历史",
-    "priceReason": "价格变更原因",
-    "applyBom": "将价格应用到 BOM",
-    "applyNothing": "BOM 已是这些价格。",
-    "applyOld": "BOM 现价",
-    "applyNew": "本订单价格",
-    "applyDo": "应用",
-    "applyBasis": "电机 BOM 存储的是单价 × 每台电机用量。",
-    "applySkip": {
-      "not_in_bom": "不在 BOM 中",
-      "no_quantity_per_motor": "BOM 中没有每台电机用量"
+    "totalIncomplete": "{lines} 行中 {priced} 行有价格",
+    "totalIncompleteTip": "此订单中有些行还没有价格：总价只包括有价格的行。",
+    "quotePrice": "报价 · {date}",
+    "quotePriceTip": "供应商本人为此订单提交的价格（其 {date} 的报价，采用 {qty} 件档的单价）。他下次提交时会替换此价格。",
+    "breakMoved": "数量已变：等待供应商提交",
+    "breakMovedTip": "此行数量现在落入其报价的另一个数量档。在他再次提交之前，价格保持他提交时的价格。",
+    "supplierSubmit": "供应商已于 {at} 提交价格",
+    "supplierSubmitNoMail": "供应商已于 {at} 提交价格 - 邮件未能发出",
+    "supplierSubmitTip": "{by} 为此订单提交了价格；{count} 行有变化。每次变化都记录在该行的价格历史中。",
+    "partChanged": "报价后零件已变更",
+    "partChangedTip": "供应商给出此价格之后，该零件有了新图纸、STEP、版本记录或名称。价格仍然有效；请让他确认。",
+    "replaced": "原为 {price}（{source}）",
+    "replacedTip": "供应商提交的价格替换了这个原价格（历史记录保留每一步）。看过后可移除此提示。",
+    "priceSource": {
+      "typed": "手动填写",
+      "invoice": "发票",
+      "quote": "之前的报价",
+      "supplier_file": "供应商文件（我方录入）"
     },
+    "priceReason": "价格变更原因",
+    "priceReasonHint": "请填写原因（至少 3 个字符），然后点击“保存价格”。",
+    "placedQtyTip": "已下单订单的数量：不得少于已收数量。全部收货后如需更多，请新建订单。",
+    "saveQuantities": "保存数量",
     "add": {
       "button": "添加位置",
       "title": "向 {number} 添加位置",
@@ -1286,13 +1331,47 @@
     "removeLast": "不能删除最后一个位置:请改为删除草稿。",
     "savedNote": "已保存。文件包随新位置更新;排样将重新生成(状态见下方)。",
     "positionsNoRight": "订单位置只能由拥有订单权限的人更改。",
-    "positionsLockedRevert": "已下单的订单不能更改位置。请先退回草稿再更改位置。",
+    "positionsLockedRevert": "已下单的订单不能增减零件，但可以更改数量和价格。如需增减零件，请先退回草稿。",
     "positionsLocked": "此订单的位置不能更改。",
     "undo": "撤销",
     "remove": "删除",
     "removeLine": "删除 {name}",
     "new": "新",
     "unsavedLeave": "此订单有未保存的更改。不保存就离开吗?",
+    "quotations": {
+      "title": "供应商报价文件",
+      "tip": "为此订单读取的所有报价文件：供应商自己上传的，以及我方替他上传的（例如他通过电子邮件发来的），并显示系统从每个文件读出的价格。",
+      "upload": "上传供应商的文件",
+      "byUs": "由 {who} 上传",
+      "bySupplier": "由供应商上传（{who}）",
+      "accepted": "已于 {at} 保存",
+      "waiting": "等待决定",
+      "waitingTip": "由我方上传的文件中读出的价格由谁确认，尚未决定。建议已保存；不会写入订单。",
+      "supplierStep": "由供应商核对",
+      "supplierStepTip": "供应商会在他的订单上看到此建议，核对后由他本人提交价格。",
+      "confirm": "将 {count} 个价格写入订单"
+    },
+    "place": {
+      "title": "下单",
+      "tip": "一次点击即完成下单（制造商、下单日期、总数量和订单号写入零件的采购状态），在讨论区该订单自己的话题中发布下方消息，并向供应商发送上方的电子邮件。点击按钮之前不会发出任何内容。两段文字都不含价格。",
+      "mailHead": "发给供应商的电子邮件",
+      "sendMail": "发送此邮件",
+      "noAddress": "供应商记录中没有电子邮件地址：请在“收件人”中填写，否则将只下单并发布消息，不发送邮件。",
+      "messageHead": "订单话题中的消息",
+      "readers": "供应商成员可见：{list}",
+      "noReaders": "该供应商公司没有成员在此生产项目中：只有我方能看到这条消息。请在“生产访问”中为供应商的成员设置供应商公司。",
+      "goMail": "下单、发布消息并发送邮件",
+      "goMessage": "下单并发布消息",
+      "done": "订单 {number} 已下单。",
+      "messagePosted": "消息已发布在订单话题中。",
+      "mailSkipped": "未发送电子邮件。",
+      "mailFailed": "电子邮件未能发出。订单已下单，消息已发布（不含关于电子邮件的那句话）；请用“发送给供应商”再次发送邮件。",
+      "disabled": {
+        "not_draft": "只有草稿订单可以下单。",
+        "no_supplier": "请先选择制造商。",
+        "agent": "代理账户不能在下单时向供应商发送消息。"
+      }
+    },
     "send": {
       "button": "发送给供应商",
       "title": "将订单发送给供应商",
@@ -1328,7 +1407,9 @@
       "toMissing": "请输入供应商的电子邮件地址",
       "saveAddress": "将此地址保存到供应商记录"
     },
-    "supplierNote": "给供应商的备注（写入订单表和邮件）"
+    "lineZip": "下载此项",
+    "lineQty": "每台 {per} × {motors} 台 + 备件 {spares} = {total}",
+    "lineNoFiles": "该零件没有当前图纸或 STEP。"
   },
   "rights": {
     "title": "订单与价格",
@@ -1343,18 +1424,145 @@
     "source": "价格来自 {number}({date})",
     "kind": {
       "order": "某订单",
-      "invoice": "某发票"
+      "invoice": "某发票",
+      "offer": "报价"
     },
-    "mark": "{number} 为 {order},BOM 为 {bom}",
-    "markNone": "{number} 为 {order},BOM 暂无价格",
-    "apply": "应用",
-    "others": "更早的订单:{list}"
+    "locked": "{number} 已下单：此价格只能在订单中更改。"
   },
   "spec": {
     "download": "下载表格",
     "viewConfigure": "与 Configure 相同",
     "viewTable": "表格",
-    "viewTip": "与 Configure 相同：该电机的已存工况点，只读。表格：工厂规格表，由同一批已存结果生成。",
-    "noPoints": "该电机还没有已存工况点。"
+    "viewTip": "与 Configure 相同：该电机的已存工况点，只读。表格：工厂规格表，由同一批已存结果生成。 整机测试：工厂对每台电机的测试项目、预期值和工厂判定。",
+    "noPoints": "该电机还没有已存工况点。",
+    "chip": "规格：{spec}",
+    "tip": "规格：{spec}（当前）；实际制造：{built}。规格表、电机视图和生成的文件显示 {spec}；本生产仍按 {built}。",
+    "viewTests": "整机测试",
+    "downloadTestsXlsx": "Excel",
+    "downloadTestsPdf": "PDF",
+    "tests": {
+      "no": "#",
+      "test": "项目",
+      "method": "方法",
+      "expected": "预期值",
+      "limit": "判定",
+      "rows": "项目",
+      "rowsTip": "本生产要求的标准检验项目，以及每项的备注。关闭的项目在表中列为不要求。",
+      "rowsTitle": "本生产的检验项目",
+      "note": "备注",
+      "save": "保存",
+      "cancel": "取消",
+      "winding": "绕组连接"
+    }
+  },
+  "quotes": {
+    "title": "供应商报价",
+    "ourTip": "每个零件所有供应商的报价并排显示：各数量档的单价、交期、最小起订量、模具费和有效期。“复制到成本”会把适合订单数量的档位单价写入该零件的成本行，并记录来源为此报价。",
+    "stateOnlyTip": "各零件是否已报价。价格仅对生产负责人、管理员和持有订单权限的人显示。",
+    "none": "尚无报价。",
+    "mine": "我的报价",
+    "mineTip": "为您的每个零件填写价格：各数量的单价、币种、交期、最小起订量、模具费以及报价有效期。只有您和 MOTRES 能看到。",
+    "qty": "数量",
+    "unitPrice": "单价",
+    "addBreak": "添加数量档",
+    "removeBreak": "删除",
+    "currency": "币种",
+    "leadDays": "交期（天）",
+    "leadShort": "{d} 天",
+    "moq": "最小起订量",
+    "nre": "模具费 / NRE",
+    "validUntil": "有效期至",
+    "note": "备注",
+    "save": "保存",
+    "attach": "上传报价单",
+    "file": "报价单",
+    "delete": "删除",
+    "deleteConfirm": "删除此报价？",
+    "edit": "修改",
+    "enter": "填写价格",
+    "fromOrder": "您的订单",
+    "fromOrderTip": "该零件不属于您的类别，但它是下给您的订单中的一行：请在此报价。它的图纸和消息仍只对工厂可见。",
+    "import": {
+      "button": "导入报价文件",
+      "buttonTip": "上传此订单的报价单（PDF、图片或 Excel）。系统会读取其中的价格供您核对；在您确认之前不会保存任何内容。",
+      "reading": "正在读取您的报价单…",
+      "title": "订单 {number} 的报价单：{name}",
+      "tip": "下面的价格读自您的文件。请逐行核对，修改价格，取消不需要的行。“保存为我的价格”会保存为您的价格（尚未写入订单）；“保存并提交”还会立即把价格写入订单，MOTRES 会收到一封邮件。",
+      "col": { "use": "使用", "part": "零件", "qty": "数量", "read": "从文件读取", "mine": "您当前的价格" },
+      "readAs": "您文件中的内容：{text}",
+      "from": "{qty} 件起",
+      "unreadable": "无法读取",
+      "unmatched": "您文件中不属于此订单的行",
+      "save": "保存为我的价格（{count}）",
+      "saveSubmit": "保存并提交（{count}）",
+      "flag": { "review": "请核对零件", "ambiguous": "出现两次", "unreadable": "无法读取" },
+      "flagTip": {
+        "review": "此行仅按名称而非零件号与零件匹配。请确认是正确的零件。",
+        "ambiguous": "您的文件中此零件有多行。请核对哪个价格正确。",
+        "unreadable": "此行价格无法读取。请用“填写价格”手动输入。"
+      },
+      "error": {
+        "unsupported_type": "无法读取此文件类型。请发送 PDF、图片或 Excel 文件。",
+        "too_large": "文件太大。",
+        "too_many_pages": "PDF 页数太多。",
+        "empty": "文件是空的。",
+        "not_configured": "目前无法读取文件。请手动填写价格。",
+        "other": "无法读取该文件。请手动填写价格，或换一个文件。"
+      }
+    },
+    "orders": {
+      "title": "我的订单",
+      "tip": "下给贵公司的订单。请为每一行填写价格：点击“填写价格”，输入各数量的单价、币种和交期，然后保存。也可以点击“导入报价文件”：系统会从您的文件中读取价格，在保存之前由您核对。点击“提交价格”时，您的价格才会写入订单；提交之前可以随意修改。在每一行都有价格并全部提交之前，订单会一直高亮显示。",
+      "waiting": "{count} 行等待您的报价",
+      "order": "订单 {number}",
+      "unpriced": "{count} 行未报价",
+      "allPriced": "已全部报价",
+      "note": "备注",
+      "qty": "{qty} 件",
+      "pending": "{count} 个价格未提交",
+      "lastSubmit": "已于 {at} 提交",
+      "submit": "提交价格",
+      "submitAgain": "再次提交",
+      "submitTip": "只有在您提交时，您的价格才会一次性写入此订单，MOTRES 会收到一封邮件。提交之前您可以随意修改价格。",
+      "submitConfirm": "为订单 {number} 提交 {count} 个价格？它们会立即写入订单。",
+      "submitWithout": "以下没有价格：",
+      "submitted": "已提交：{count} 个价格已写入订单。",
+      "notSubmitted": "未提交",
+      "lineSubmitted": "已提交",
+      "lineNewTip": "您对此行的价格尚未写入订单：请点击“提交价格”。",
+      "lineChangedTip": "您之前提交的是 {price}；之后您的价格有变化。请点击“再次提交”。",
+      "noPrice": {
+        "no_quote": "尚无价格",
+        "expired": "您的报价已过期",
+        "below_break": "数量低于您的最低档",
+        "currency": "币种不被接受"
+      }
+    },
+    "qtyLine": "每台 {per} · 共 {total}",
+    "copy": "复制到成本",
+    "copyTip": "将 {qty} 件的单价写入该零件的成本行",
+    "copied": "已复制到成本行",
+    "state": {
+      "not_quoted": "未报价",
+      "quoted": "已报价",
+      "expired": "已过期"
+    }
+  },
+  "myParts": {
+    "title": "我的零件",
+    "tip": "您参与的所有生产中的零件：图纸、STEP 和文件、数量以及您的报价状态。可将一个生产的全部文件打包下载。",
+    "downloadAll": "全部下载",
+    "downloadAllProductions": "下载全部生产",
+    "ndaRequired": "需要签署 NDA",
+    "ordersWaiting": "{count} 个订单行等待您的报价",
+    "ordersWaitingTip": "下给您的订单中仍有未报价的行。点击打开并填写价格。",
+    "col": {
+      "part": "零件",
+      "material": "材料",
+      "finish": "表面处理",
+      "qty": "数量",
+      "files": "文件",
+      "quote": "报价"
+    }
   }
 }

@@ -216,7 +216,12 @@ def run_one(overrides: Dict[str, float], current_a: float, steps: int,
     from motor_ai_sim.config import get_config
 
     cfg = get_config()
-    geo = {**dict(cfg.get("geometry", {})), **overrides}
+    # The candidate over the loaded machine through ``merge_geo_override`` (derived fields recomputed from the merged primaries, the optional keys
+    # by ``merge_machine``), not a plain dict merge: the checks below must judge the machine the solver builds, and the solver merges the SAME
+    # candidate (it travels as ``geo=``, below) with ``merge_geo_override`` and its default inference.  So the default here too: a candidate
+    # inherits every registry key (the bore margin, a flat magnet, ...); the notch flag keeps its six-field rule on both sides.
+    from motor_ai_sim.simulation.geometry_2d import merge_geo_override as _mgo_cand
+    geo = _mgo_cand(dict(cfg.get("geometry", {})), dict(overrides or {}))
 
     # Geometry feasibility (winding fits the slot, …).  This used to CLAMP the
     # violating knob and solve the bound instead — which meant the caller got a
@@ -250,6 +255,12 @@ def run_one(overrides: Dict[str, float], current_a: float, steps: int,
     # is dropped, exactly like an unconverged frame.  (The route-side gate in
     # get_fem_transient would also catch it; this is the cheap early exit and it
     # names the violations in the run log.)
+    # The block magnet's own limits (magnet_width > 0 only; [] for every other machine): chamfer below half a side, the iron lip
+    # over the block, the web between pockets, the OD margin - a candidate past them is dropped, not meshed.
+    from motor_ai_sim.geometry_validation import rect_magnet_errors as _rect_errs
+    _rerr = _rect_errs(geo)
+    if _rerr:
+        raise ValueError("block magnet: " + "; ".join(m for _f, m, _x in _rerr))
     from motor_ai_sim.geometry_validation import validate_geometry as _vgeo
     _vres = _vgeo(geo)
     if not _vres.ok:

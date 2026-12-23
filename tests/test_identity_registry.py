@@ -43,6 +43,16 @@ def _builder_readers():
         "wire_omit": winding._wire_omit_int,
         "k_end_by_turns": winding.k_end_by_turns,
         STATOR_OUTER_NOTCHES: mg.stator_outer_notches,
+        # the block magnet: cadquery_geometry._magnet_rect reads these through the registry itself
+        "magnet_width": lambda g: (cq._magnet_rect(g) or (0.0,))[0],
+        "magnet_chamfer": mg._read_magnet_chamfer,
+        "pocket_corner_r": mg._read_pocket_corner_r,
+        "pocket_follows_chamfer": lambda g: 1.0 if cq._rect_pocket_follows(g) else 0.0,
+        # the heel (2026-12-15): cadquery_geometry._magnet_heel reads both through the registry, gated on magnet_width
+        "magnet_heel": mg._read_magnet_heel,
+        "magnet_chamfer_bottom": mg._read_magnet_chamfer_bottom,
+        # the rib-root fillet (2026-12-09): the 2-D builders read cadquery_geometry._rib_root_fillet_r
+        "rotor_rib_root_fillet_r": cq._rib_root_fillet_r,
     }
 
 
@@ -59,13 +69,16 @@ def test_registry_reader_equals_builder_reader(key):
 def test_registry_shape():
     names = registry_keys()
     assert len(names) == len(set(names))
+    rect = {"magnet_width", "magnet_chamfer", "pocket_corner_r", "pocket_follows_chamfer", "magnet_heel", "magnet_chamfer_bottom",
+            "rotor_rib_root_fillet_r"}   # the rib-root fillet (2026-12-09): also a new die key, off = absent
     assert set(names) == {"wire_bore_margin", "magnet_flat", "magnet_pocket_clearance", "sleeve_thickness", "wire_omit",
-                          "k_end_by_turns", STATOR_OUTER_NOTCHES}
-    assert set(registry_keys("die")) == {"wire_bore_margin", "magnet_flat", "magnet_pocket_clearance", "sleeve_thickness"}
+                          "k_end_by_turns", STATOR_OUTER_NOTCHES} | rect
+    assert set(registry_keys("die")) == {"wire_bore_margin", "magnet_flat", "magnet_pocket_clearance", "sleeve_thickness"} | rect
     assert set(registry_keys("config")) == {"wire_omit", "k_end_by_turns"}
     assert registry_keys("flag") == (STATOR_OUTER_NOTCHES,)
     # every pre-registry key keeps its explicit spellings (stored identities include them)
-    assert not any(e.canonicalise_off for e in OPTIONAL_KEYS)
+    # (the block magnet's keys are new, 2026-12-14: no stored record carries them, so their off is stored as absent)
+    assert {e.name for e in OPTIONAL_KEYS if e.canonicalise_off} == rect
     assert tuple(e.name for e in OPTIONAL_KEYS if e.reset_on_whole_load) == WHOLE_LOAD_ABSENT_KEYS
     assert {e.name for e in OPTIONAL_KEYS if e.reset_on_whole_preset} == set(WHOLE_PRESET_ABSENT_KEYS)
     with pytest.raises(KeyError):
@@ -183,14 +196,14 @@ def test_partial_patch_inherits_every_optional_key():
     assert merge_machine(None, None) == {}
 
 
-def test_six_field_delta_inherits_the_bore_margin_notch_keeps_its_six_field_rule():
-    # a six-field stator delta (a sweep candidate) is NOT a whole machine for the strong predicate: it inherits the margin;
-    # the notch flag keeps today's six-field rule in this step
+def test_six_field_delta_is_a_whole_lamination_unless_marked_partial():
+    # F12 held (review of #1144): the legacy rule - six stator fields = a whole lamination - until a caller says whole=False
     base = _whole(wire_bore_margin=0.05, **{STATOR_OUTER_NOTCHES: False})
     six = {k: 2.0 for k in ("stator_diameter", "core_thickness", "slot_height", "tooth_width", "tooth2_width", "cut_width")}
     got = merge_machine(base, six)
-    assert got["wire_bore_margin"] == 0.05
-    assert STATOR_OUTER_NOTCHES not in got
+    assert "wire_bore_margin" not in got and STATOR_OUTER_NOTCHES not in got
+    marked = merge_machine(base, six, whole=False)
+    assert marked["wire_bore_margin"] == 0.05 and marked[STATOR_OUTER_NOTCHES] is False
 
 
 def test_whole_true_false_override_the_inference():
@@ -224,6 +237,8 @@ def test_force_on_the_existing_helpers_is_additive():
 
 def test_canonical_is_identity_for_every_existing_key_and_spelling():
     for e in OPTIONAL_KEYS:
+        if e.canonicalise_off:
+            continue                  # the block magnet's NEW keys: see test_new_keys_store_off_as_absent
         for s in SPELLINGS:
             if s is _ABSENT:
                 continue
@@ -235,6 +250,20 @@ def test_canonical_is_identity_for_every_existing_key_and_spelling():
     for pay in _stored_payloads():
         assert identity_view(pay) == pay
     assert identity_view(None) == {}
+
+
+def test_new_keys_store_off_as_absent():
+    for e in OPTIONAL_KEYS:
+        if not e.canonicalise_off:
+            continue
+        for s in SPELLINGS:
+            if s is _ABSENT:
+                continue
+            view = identity_view({e.name: s, "tooth_width": 2.0})
+            if e.is_off({e.name: s}):
+                assert view == {"tooth_width": 2.0}, (e.name, s)
+            else:
+                assert view == {e.name: e.read({e.name: s}), "tooth_width": 2.0}, (e.name, s)
 
 
 def _same(a, b):

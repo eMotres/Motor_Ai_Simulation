@@ -44,15 +44,20 @@ def test_the_role_matrix_over_the_order_and_cost_routes(team):
     oid = order(team, ["pt_shaft", "pt_cover"], who="owner").json()["order"]["id"]
     new_order = {"supplier_id": team["supplier"], "items": [{"part_id": "pt_bolt"}]}
     cost_body = {"rows": [{"part_id": "pt_cover", "unit_price": 3, "currency": "CNY"}], "extras": [], "margin_pct": 0}
+
+    def make(hd):                                    # a position is in one active order only: the draft goes away again before the next role tries
+        r = c.post(f"{URL}/order", headers=hd, json=new_order)
+        if r.status_code == 200:
+            assert c.delete(f"{URL}/orders/{r.json()['order']['id']}", headers=h["admin"]).status_code == 200
+        return r
     matrix = [                                       # (call, admin, owner, holder, oem without the right, engineer, stranger)
         ("get orders list", lambda hd: c.get(f"{URL}/orders", headers=hd), (200, 200, 200, 403, 200, 404)),
         ("get order detail", lambda hd: c.get(f"{URL}/orders/{oid}", headers=hd), (200, 200, 200, 403, 200, 404)),
         ("get order.xlsx", lambda hd: c.get(f"{URL}/orders/{oid}/order.xlsx", headers=hd), (200, 200, 200, 403, 200, 404)),
         ("get categories", lambda hd: c.get(f"{URL}/categories", headers=hd), (200, 200, 200, 403, 200, 404)),
-        ("post order", lambda hd: c.post(f"{URL}/order", headers=hd, json=new_order), (200, 200, 200, 403, 403, 404)),
+        ("post order", make, (200, 200, 200, 403, 403, 404)),
         ("put order prices", lambda hd: c.put(f"{URL}/orders/{oid}/prices", headers=hd, json={"lines": {"pt_shaft": {"unit_price": 2, "currency": "CNY"}}}), (200, 200, 200, 403, 403, 404)),
         ("patch order", lambda hd: c.patch(f"{URL}/orders/{oid}", headers=hd, json={"notes": "x"}), (200, 200, 200, 403, 403, 404)),
-        ("apply prices to the BOM (dry run)", lambda hd: c.post(f"{URL}/orders/{oid}/prices/apply-to-bom?dry_run=1", headers=hd, json={}), (200, 200, 200, 403, 403, 404)),
         ("get invoices", lambda hd: c.get(f"{URL}/invoices", headers=hd), (200, 200, 200, 403, 403, 404)),
         ("get costs", lambda hd: c.get(f"{URL}/costs", headers=hd), (200, 200, 200, 403, 200, 404)),
         ("put costs", lambda hd: c.put(f"{URL}/costs", headers=hd, json=cost_body), (200, 200, 200, 403, 403, 404)),
@@ -98,7 +103,6 @@ def test_the_holder_orders_end_to_end_and_the_price_source_is_his_to_see(team):
     d = c.get(f"{URL}/orders/{oid}", headers=h).json()
     assert d["totals"] and all(ln["price"] for ln in d["lines"])                           # prices and totals: he holds the right
     assert c.post(f"{URL}/orders/{oid}/ordered", headers=h, json={}).status_code == 200
-    assert c.post(f"{URL}/orders/{oid}/prices/apply-to-bom", headers=h, json={}).status_code == 200
     def sources(payload):
         found = []
         def walk(v):
@@ -155,7 +159,7 @@ def test_an_engineer_in_explicit_mode_reads_the_purchase_prices_and_writes_nothi
     assert c.get(f"{URL}/orders", headers=eng).json()                                      # the list
     assert c.get(f"{URL}/orders/{oid}/order.xlsx", headers=eng).status_code == 200          # the supplier's files: no prices in them, as for everybody
     writes = [("put", "/costs", {"rows": [], "extras": [], "margin_pct": 0}), ("put", f"/orders/{oid}/prices", {"lines": {"pt_shaft": {"unit_price": 1, "currency": "CNY"}}}),
-              ("post", f"/orders/{oid}/prices/apply-to-bom", {}), ("post", "/order", {"supplier_id": team["supplier"], "items": [{"part_id": "pt_bolt"}]}),
+              ("post", "/order", {"supplier_id": team["supplier"], "items": [{"part_id": "pt_bolt"}]}),
               ("patch", f"/orders/{oid}", {"motors": 5}), ("post", f"/orders/{oid}/ordered", {}), ("get", "/invoices", None)]
     for method, path, body in writes:
         r = getattr(c, method)(f"{URL}{path}", headers=eng, **({"json": body} if body is not None else {}))

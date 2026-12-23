@@ -44,10 +44,13 @@ from motor_ai_sim.json_store import lock_for, mutate_json, read_json
 #: and fill / submit its specification.
 SCOPES: Tuple[str, ...] = ("catalog:read", "machines:read", "designs:write",
                            "simulate", "projects:read", "projects:write",
-                           "web_api")
+                           "projects:submit", "productions:read", "web_api")
 # OAuth grants and MCP clients retain their existing scope set. ``web_api`` is
 # an explicit agent-key capability, enabled only for server-allowlisted users.
 OAUTH_SCOPES: Tuple[str, ...] = tuple(s for s in SCOPES if s != "web_api")
+#: What an OAuth client asks for when it names nothing: never ``projects:submit`` - submit delegation is always the person's explicit
+#: choice (agent_actions, owner 2026-12-17).
+OAUTH_DEFAULT_SCOPES: Tuple[str, ...] = tuple(s for s in OAUTH_SCOPES if s != "projects:submit")
 #: What a key gets when the owner ticks nothing: read-only.
 DEFAULT_SCOPES: Tuple[str, ...] = ("catalog:read", "machines:read")
 #: One line per scope — the key dialog and the consent page print these.
@@ -60,9 +63,15 @@ SCOPE_DESCRIPTIONS: Dict[str, str] = {
                 "(daily fair-use limit)",
     "projects:read": "Read the specification form and your own development "
                      "projects (status, completeness, linked motors)",
-    "projects:write": "Open development projects in your name and fill and "
-                      "submit their specification (MOTRES engineers take it "
-                      "from there)",
+    "projects:write": "Open development projects in your name and fill their "
+                      "specification; a submission waits for you to confirm it "
+                      "in AeroStator",
+    "projects:submit": "Submit and confirm for you without asking first "
+                       "(specification submit, order placement, "
+                       "acknowledgements); never commercial terms or "
+                       "agreements",
+    "productions:read": "Read what you still have to confirm in your productions "
+                        "(files and changes); never answers for you",
     "web_api": "Use the normal web API as your account, subject to its role "
                "checks and the same fair-use limits",
 }
@@ -182,6 +191,8 @@ def create_key(owner: str, name: str = "",
     bad = [s for s in sc if s not in SCOPES]
     if bad:
         raise ValueError(f"unknown scope(s): {bad}; allowed: {list(SCOPES)}")
+    from motor_ai_sim import agent_actions as _aa
+    sc, _note = _aa.granted_scopes(sc, allowed=SCOPES)          # projects:submit only while delegation is enabled
     if not sc:
         raise ValueError("at least one scope is required")
     kid = secrets.token_hex(4)

@@ -58,6 +58,15 @@ def _load_context(ws, die: str, config: str, duty: str | None = None) -> None:
     (root / ".family_context.json").write_text(json.dumps(ctx), encoding="utf-8")
 
 
+def _own_motor(ws, die: str, *configs: str) -> None:
+    """A named machine must exist (jobs.check_named_target): the account's own workspace copy of it."""
+    d = Path(str(ws.root)) / "dies" / die
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "die.yaml").write_text(f"name: {die}\n", encoding="utf-8")
+    for c in configs:
+        (d / f"{c}.yaml").write_text(f"name: {c}\ndie: {die}\n", encoding="utf-8")
+
+
 def _run_as(email: str, kind: str, call):
     """Call ``call(seen)`` inside an admitted job of ``kind``, return what ``live_targets`` saw while it ran."""
     ws, use_ws, use_who = _as(email)
@@ -73,6 +82,7 @@ def test_a_request_that_names_the_machine_is_attributed_to_it(jobs_env):
         return J.live_targets()
 
     ws, use_ws, use_who = _as("eng@example.test")
+    _own_motor(ws, "DieX", "L40")
     with use_ws, use_who:
         rows = run(body={"die": "DieX", "config": "L40", "duty": "rated", "current_a": 10})
     assert len(rows) == 1
@@ -96,6 +106,7 @@ def test_query_style_and_request_model_calls_are_attributed_too(jobs_env):
         return J.live_targets()
 
     ws, use_ws, use_who = _as("eng@example.test")
+    _own_motor(ws, "DieQ", "L11", "L12")
     with use_ws, use_who:
         q = by_query(die="DieQ", config="L11", duty="peak")
         m = by_model(req=Req())

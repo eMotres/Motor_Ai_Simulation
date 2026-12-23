@@ -88,6 +88,7 @@
       "qty_mismatch": "数量不同（物料清单 {expected}，发票 {got}）",
       "no_qty": "没有每台用量：价格无法换算",
       "price_jump": "价格与当前价格相差超过 3 倍",
+      "price_from_order": "价格来自已下的订单：请在订单中修改",
       "currency_differs": "币种与 物料清单 行不同",
       "no_match": "不在清单中",
       "unknown_part": "不在清单中",

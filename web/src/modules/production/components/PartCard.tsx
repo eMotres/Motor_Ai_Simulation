@@ -22,11 +22,12 @@ import ViewInArIcon from '@mui/icons-material/ViewInAr';
 import { useTranslation } from 'react-i18next';
 import BilingualText, { BilingualInput, useContentLang } from './BilingualText';
 import PartName from './PartName';
-import { downloadFile, fileObjectUrl, openFileInNewWindow, productionApi } from '../api';
+import { downloadFile, fileObjectUrl, openFileInNewWindow, ProductionApiError, productionApi } from '../api';
+import OrderPriceLink from './OrderPriceLink';
 import { DocPreview } from './FilePreview';
 import PartStepView from './PartStepView';
 import { CategoryField } from './BomCategories';
-import { canEditPrices, canEditProcurement, currentPartStepId, fileKindLabelKey, currentPdfDrawings, partFileWarnings, viewFileTitle, DEFAULT_CURRENCY, displayText, formatMoney, formatReceiptTime, getStatusColor, makeBilingual, partFamilies } from '../helpers';
+import { canEditPrices, canEditProcurement, currentPartStepId, fileKindLabelKey, currentPdfDrawings, partFileWarnings, viewFileTitle, DEFAULT_CURRENCY, displayText, formatMoney, formatReceiptTime, getStatusColor, isServicePart, kindLabelKey, makeBilingual, partFamilies } from '../helpers';
 import type {
   CategoriesData,
   CostRow,
@@ -111,6 +112,8 @@ export interface PartDetailPanelProps {
   procurementLine?: ProcurementLine;
   documents?: DocumentRec[];
   threads?: Thread[];
+  /** the BOM line is of the whole order: its price is the order's, not one motor's */
+  perOrder?: boolean;
   onCostChange?: (partId: string, unitPrice: number | null, currency: string, note: string | null) => void;
   onProcurementSaved?: () => void;
   onChanged: () => void;
@@ -120,6 +123,8 @@ export interface PartDetailPanelProps {
   /** BOM categories (editors only, from the server): the category of this part is set here, not in the table */
   categories?: CategoriesData | null;
   onCategoryChanged?: () => void;
+  /** the order that holds this part's price */
+  onOpenOrder?: (orderId: string) => void;
 }
 
 /** A collapsed section of the part panel: one line with the title and a short state, opened on click. */
@@ -144,6 +149,7 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
   orderQuantity,
   allParts = [],
   costRow,
+  perOrder = false,
   procurementLine,
   documents = [],
   threads = [],
@@ -154,6 +160,7 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
   onShowIn3D,
   categories = null,
   onCategoryChanged,
+  onOpenOrder,
 }) => {
   const { t } = useTranslation('production');
   const ui = useContentLang();
@@ -309,7 +316,14 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
   const remove = async () => {
     if (!window.confirm(t('parts.deleteConfirm'))) return;
     try {
-      await productionApi.deletePart(ctx.die, ctx.config, part.id);
+      try {
+        await productionApi.deletePart(ctx.die, ctx.config, part.id);
+      } catch (e) {
+        // its BOM lines go with it only when the editor says so (never a line left pointing at a deleted part)
+        if (!(e instanceof ProductionApiError && e.code === 'part_in_bom')) throw e;
+        if (!window.confirm(t('parts.deleteWithBom'))) return;
+        await productionApi.deletePart(ctx.die, ctx.config, part.id, true);
+      }
       onChanged();
       onClose?.();
     } catch (e) {
@@ -339,7 +353,7 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
       <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1.5 }}>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
           <PartName name={part.name} bold size={15} />
-          <Chip size="small" label={t(`parts.kindValue.${part.kind}`)} sx={CHIP} />
+          <Chip size="small" label={t(kindLabelKey(part.kind))} sx={CHIP} />
           {parentPart && (
             <Chip
               size="small"
@@ -347,8 +361,12 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
               sx={CHIP}
             />
           )}
-          <Chip size="small" label={`× ${part.qty_per_motor} (${t('parts.qty')})`} sx={CHIP} />
-          <Chip size="small" label={`${t('col.orderQty')}: ${orderTotalParts}`} sx={CHIP} />
+          {perOrder ? <Chip size="small" label={t('bom.perOrder')} sx={CHIP} /> : (
+            <>
+              <Chip size="small" label={`× ${part.qty_per_motor} (${t('parts.qty')})`} sx={CHIP} />
+              <Chip size="small" label={`${t('col.orderQty')}: ${orderTotalParts}`} sx={CHIP} />
+            </>
+          )}
           <Chip size="small" label={t('parts.revision', { rev: part.revision })} sx={CHIP} />
           {ctx.canEdit && !editing && (
             <>
@@ -530,7 +548,7 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
             {t('parts.partStep')}
           </Button>
         )}
-        {onShowIn3D && ctx.productType !== 'electronics' && partFamilies(part.name.en || '').length > 0 && (
+        {onShowIn3D && !isServicePart(part) && (ctx.productType ?? 'motor') === 'motor' && partFamilies(part.name.en || '').length > 0 && (
           <Button size="small" variant="outlined" startIcon={<ViewInArIcon sx={{ fontSize: 16 }} />} data-testid="show-in-3d"
             sx={{ textTransform: 'none', fontSize: 11, py: 0.25 }} onClick={() => onShowIn3D(part.id)}>
             {t('tab3d.show')}
@@ -593,9 +611,10 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
               <TextField
                 size="small"
                 type="number"
-                label={`${t('bom.unitPrice')} (${currency})`}
+                label={`${t(perOrder ? 'bom.orderPrice' : 'bom.unitPrice')} (${currency})`}
                 value={unitPrice !== null ? unitPrice : ''}
                 placeholder={t('costs.missing')}
+                disabled={!!costRow?.order_lock}
                 onChange={(e) => {
                   const val = e.target.value.trim();
                   const num = val === '' ? null : Number(val);
@@ -608,6 +627,7 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
                 size="small"
                 label={t('bom.currency')}
                 value={currency}
+                disabled={!!costRow?.order_lock}
                 onChange={(e) => onCostChange(part.id, unitPrice, e.target.value, note)}
                 sx={{ width: 90 }}
               >
@@ -615,6 +635,7 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
                 <MenuItem value="USD">USD</MenuItem>
                 <MenuItem value="EUR">EUR</MenuItem>
               </TextField>
+              {costRow?.order_lock && <OrderPriceLink lock={costRow.order_lock} onOpen={onOpenOrder} />}
               <TextField
                 size="small"
                 label={t('bom.note')}
@@ -623,7 +644,7 @@ export const PartDetailPanel: React.FC<PartDetailPanelProps> = ({
                 onChange={(e) => onCostChange(part.id, unitPrice, currency, e.target.value)}
                 sx={{ flex: 1, minWidth: 160 }}
               />
-              {unitPrice !== null && (
+              {unitPrice !== null && !perOrder && (
                 <Typography sx={{ fontSize: 12, color: 'var(--text-2)' }}>
                   {t('bom.lineTotal', { count: orderQuantity })}: {formatMoney(unitPrice * orderQuantity, currency)}
                 </Typography>

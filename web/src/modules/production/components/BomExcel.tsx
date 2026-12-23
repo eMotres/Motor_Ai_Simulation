@@ -22,6 +22,7 @@ import {
 import { useTranslation } from 'react-i18next';
 import HelpTip from '../../../components/common/HelpTip';
 import { downloadBomXlsx, productionApi } from '../api';
+import { kindLabelKey } from '../helpers';
 import type { BomImportChange, BomImportPlan, ProdCtx } from '../types';
 
 const ACTION_COLOR: Record<string, string> = { new: '#10b981', update: '#38bdf8', same: 'var(--text-4)' };
@@ -63,7 +64,7 @@ const BomExcel: React.FC<{ ctx: ProdCtx; hasUnsavedEdits: boolean; onDone: () =>
     : t(`bomExcel.field.${c.field}`));
   const value = (c: BomImportChange, v: unknown) => {
     if (v === null || v === undefined || v === '') return '—';
-    return c.field === 'kind' ? t(`parts.kindValue.${String(v)}`, String(v)) : String(v);
+    return c.field === 'kind' ? t(kindLabelKey(String(v))) : String(v);
   };
   const canApply = !!plan && plan.errors.length === 0 && plan.summary.new + plan.summary.update > 0;
   const listed = plan?.rows.filter((r) => r.action !== 'same') ?? [];
@@ -130,6 +131,7 @@ const BomExcel: React.FC<{ ctx: ProdCtx; hasUnsavedEdits: boolean; onDone: () =>
                             {fieldLabel(c)}: {r.action === 'new' ? value(c, c.new) : `${value(c, c.old)} → ${value(c, c.new)}`}
                           </Box>
                         ))}
+                        {r.price_from_order && <Box data-testid="excel-price-held" sx={{ color: '#b45309' }}>{t('bomExcel.priceHeld', { number: r.price_from_order })}</Box>}
                       </TableCell>
                     </TableRow>
                   ))}

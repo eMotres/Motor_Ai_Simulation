@@ -1995,8 +1995,8 @@ def gap_axial_flow(*, air_speed_mps: float, r_rotor_m: float, r_bore_m: float,
     already carries that resistance by conduction, so folding a film in here
     would count it twice.  ``k_eff_axial`` is the transverse conductivity the
     axial flow is worth (Nu_D on D_h, expressed over the clearance as
-    ``Nu_D·k/2``) so the caller can take the larger of it and the
-    Taylor–Couette value instead of adding the two.
+    ``Nu_D·k/2``).  It is REPORTED, never applied: the map conducts across the
+    gap with the Taylor–Couette value alone (``cooling.gap.model``).
 
     ``extra_area_m2`` is free flow cross-section BESIDE the clearance that the
     same stream passes through — on a rotor whose magnet pockets are open to the
@@ -2083,6 +2083,13 @@ def gap_axial_flow(*, air_speed_mps: float, r_rotor_m: float, r_bore_m: float,
 # The air gap
 # ---------------------------------------------------------------------------
 
+#: WHICH GAP MODEL a stored temperature was solved with.  It travels in the gap
+#: block itself, because the record's ``solver`` stamp names the code that SAVED
+#: the row.  A stored gap block WITHOUT ``model`` is the earlier one: its Nu was
+#: twice too large wherever Ta >= 1700 (and is the same number below it).
+GAP_MODEL = "becker_kaye_per_gap"
+
+
 def taylor_couette_gap(*, rpm: float, r_rotor_m: float, r_bore_m: float,
                        t_gap_c: float) -> Dict[str, Any]:
     """Effective cross-gap conductivity of the rotating air gap (Becker–Kaye).
@@ -2090,6 +2097,13 @@ def taylor_couette_gap(*, rpm: float, r_rotor_m: float, r_bore_m: float,
     At rest the gap is still-air conduction.  As the rotor spins, Taylor
     vortices stir it and the effective radial conductivity rises; the Taylor
     number Ta = ω²·r̄·δ³/ν² decides which of the three regimes the gap is in.
+
+    Nu HERE IS PER GAP WIDTH, Nu = h·δ/k, because the caller conducts across the
+    gap elements with ``k_eff`` = Nu·k: laminar Nu = 1, then 0.064·Ta^0.367 and
+    0.205·Ta^0.241 (Becker–Kaye as re-expressed by Romanazzi & Howey, arXiv
+    1502.05902, eq. 4).  The often quoted 0.128 / 0.409 are the SAME data on the
+    hydraulic diameter 2δ, where laminar Nu = 2; until 2026-12-23 they stood
+    here beside a laminar 1, and a stirred gap conducted twice what it does.
 
     TWO THINGS THIS FUNCTION IS STRICT ABOUT, both of which were wrong before:
 
@@ -2110,11 +2124,12 @@ def taylor_couette_gap(*, rpm: float, r_rotor_m: float, r_bore_m: float,
     if ta < 1700.0:
         nu_g, regime = 1.0, "conduction"
     elif ta <= 1.0e4:
-        nu_g, regime = 0.128 * ta ** 0.367, "transitional"
+        nu_g, regime = max(0.064 * ta ** 0.367, 1.0), "transitional"
     else:
-        nu_g, regime = 0.409 * ta ** 0.241, "turbulent"
+        nu_g, regime = 0.205 * ta ** 0.241, "turbulent"
     k_eff = max(nu_g * props.k, props.k)
     return {
+        "model": GAP_MODEL,
         "k_eff": round(float(k_eff), 4),
         "k_air": round(float(props.k), 4),
         "Ta": round(float(ta), 0),
@@ -2123,7 +2138,8 @@ def taylor_couette_gap(*, rpm: float, r_rotor_m: float, r_bore_m: float,
         "r_mean_mm": round(r_mean * 1e3, 3),
         "regime": regime,
         "T_gap_c": round(float(t_gap_c), 1),
-        "note": ("Becker–Kaye Taylor–Couette; δ is the MECHANICAL clearance "
+        "note": ("Becker–Kaye Taylor–Couette, Nu per gap width (laminar = 1); "
+                 "δ is the MECHANICAL clearance "
                  "(stator bore − rotor OD including any retaining sleeve), air "
                  f"properties at {t_gap_c:.0f} °C"),
     }

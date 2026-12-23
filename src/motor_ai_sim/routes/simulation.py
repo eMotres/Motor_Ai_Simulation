@@ -1478,7 +1478,8 @@ def _config_physics_fingerprint(*, with_request_materials: bool) -> str:
         from motor_ai_sim.config import get_config as _gc
         from motor_ai_sim.material_context import get_request_materials as _grm
         _cfg = _gc() or {}
-        _d = {"g": _cfg.get("geometry"), "w": _cfg.get("winding"),
+        from motor_ai_sim.geo_fingerprint import normalise_off_keys as _noff       # "off" of an opt-in key is spelled one way in every hash
+        _d = {"g": _noff(_cfg.get("geometry")), "w": _cfg.get("winding"),
               "m": _em_materials(_cfg.get("materials")), "mag": _cfg.get("magnet"),
               # Per-part accounting state: `excluded` changes the FIELD (the
               # part is solved as air), so two states of the same machine must
@@ -1498,7 +1499,7 @@ def _config_physics_fingerprint(*, with_request_materials: bool) -> str:
         try:
             from motor_ai_sim.services.geometry_service import (
                 get_current_geometry as _gcg)
-            _d["glive"] = _gcg().to_dict()
+            _d["glive"] = _noff(_gcg().to_dict())
         except Exception:
             _d["glive"] = None
         if with_request_materials:
@@ -1596,10 +1597,10 @@ def _geometry_fingerprint_impl(geo_override: Optional[dict] = None, canonical: b
     try:
         import hashlib as _hl, json as _jl
         _GF = _geo_fp_module()
-        _canon = _GF.canonical_geometry if canonical else (lambda g: g)
+        _canon = _GF.canonical_geometry if canonical else _GF.normalise_off_keys      # legacy print: every key kept, but "off" spelled one way
         _g, _glive = snapshot if snapshot is not None else _geometry_snapshot()
         _d = {"g": _canon(_g)}
-        _d["glive"] = None if _glive is None else _canon(dict(_glive) if canonical else _glive)
+        _d["glive"] = None if _glive is None else _canon(dict(_glive))
         if geo_override:
             # Resolve the override into the machine it PRODUCES instead of
             # hashing the raw dict: a kernel run sends the on-screen machine
@@ -2320,6 +2321,59 @@ def _snapshot_machine_record(key_fields=None) -> Optional[Dict[str, Any]]:
         return None
 
 
+def _field_snapshot_entry(field: Dict, sbres: Dict, *, eddy: bool,
+                          n_steps_per_period: int, n_periods: float,
+                          solve_time_s: float,
+                          key_fields: "Optional[OrderedDict]" = None) -> Dict:
+    """One snapshot-store entry: the last-frame field plus the scalars and meta
+    the views (and ``duty_fields.pack_em``) read.  Also what a run of a machine
+    that is not the live one parks for the ``/duty_run`` that stores it."""
+    return {
+        "field": field,
+        # EXACTLY the keys the field-view payload builder reads off the
+        # solver result `d`.  Copied (not referenced) so the snapshot cannot
+        # be mutated from under the view by a later trim of the transient.
+        "scalars": {k: sbres.get(k) for k in (
+            "P_cu_total_solve_W", "P_cu_W", "P_fe_W", "P_mag_eddy_W",
+            "T_avg_Nm", "rpm", "P_elec_in_W", "f_elec_Hz",
+            "P_cu_ac_solve_W", "V_peak", "demag_coef_per_tri",
+            "demag_report",
+            # The end-winding factor this run was BILLED at (2026-09-09).
+            # Not a display number: the open-frame thermal model puts the end
+            # turns in the airflow and their LENGTH is (k_end − 1)·L/2 per
+            # side, so it has to be the run's own k_end — auto-estimated or
+            # typed on the Electromagnetic tab — and not a second estimate
+            # made in the thermal route.  Absent from every snapshot written
+            # before this line, which is why the thermal side falls back to
+            # the same geometry estimator the solver uses for 0 = auto.
+            "end_winding_factor",
+            # One six-phase set open: the copper heat basis of the thermal
+            # map (every slot at the hottest set's density) and its label.
+            "copper_heat_uniform_factor", "copper_heat_basis")},
+        "meta": {
+            "eddy": bool(eddy),
+            "n_steps_per_period": int(n_steps_per_period),
+            "n_periods": float(n_periods),
+            "computed_at": sbres.get("computed_at"),
+            "solve_time_s": round(float(solve_time_s), 1),
+            # The run's OWN key, field by field.  Kept so a view that could
+            # not match the key exactly can still ask for "the last run's
+            # field, whatever it was solved at" and be TOLD what differs
+            # (see `latest_run_field`).  Without this the only honest answer
+            # to a near-miss was to throw the run away and re-solve.
+            "key_fields": (dict(key_fields) if key_fields else None),
+            # WHICH MACHINE, in its INPUTS (2026-09-30).  The key above
+            # names the machine only through a hash of the raw config
+            # (`cfg_fingerprint`), and a hash cannot say "same geometry
+            # inputs, only a stale derived radius moved".  The Thermal tab
+            # takes the LATEST run of the loaded machine and must be able
+            # to answer "is this run of the machine on screen?" on the
+            # inputs alone — see `routes.thermal.latest_em_run`.
+            "machine": _snapshot_machine_record(key_fields),
+        },
+    }
+
+
 def _store_transient_field_snapshot(key: tuple, field: Dict, sbres: Dict,
                                     *, eddy: bool, n_steps_per_period: int,
                                     n_periods: float, solve_time_s: float,
@@ -2330,50 +2384,10 @@ def _store_transient_field_snapshot(key: tuple, field: Dict, sbres: Dict,
     result stays where it is (the transient cache), so this store holds one
     field snapshot, not a second copy of the run."""
     try:
-        _transient_field_snap[key] = {
-            "field": field,
-            # EXACTLY the keys the field-view payload builder reads off the
-            # solver result `d`.  Copied (not referenced) so the snapshot cannot
-            # be mutated from under the view by a later trim of the transient.
-            "scalars": {k: sbres.get(k) for k in (
-                "P_cu_total_solve_W", "P_cu_W", "P_fe_W", "P_mag_eddy_W",
-                "T_avg_Nm", "rpm", "P_elec_in_W", "f_elec_Hz",
-                "P_cu_ac_solve_W", "V_peak", "demag_coef_per_tri",
-                "demag_report",
-                # The end-winding factor this run was BILLED at (2026-09-09).
-                # Not a display number: the open-frame thermal model puts the end
-                # turns in the airflow and their LENGTH is (k_end − 1)·L/2 per
-                # side, so it has to be the run's own k_end — auto-estimated or
-                # typed on the Electromagnetic tab — and not a second estimate
-                # made in the thermal route.  Absent from every snapshot written
-                # before this line, which is why the thermal side falls back to
-                # the same geometry estimator the solver uses for 0 = auto.
-                "end_winding_factor",
-                # One six-phase set open: the copper heat basis of the thermal
-                # map (every slot at the hottest set's density) and its label.
-                "copper_heat_uniform_factor", "copper_heat_basis")},
-            "meta": {
-                "eddy": bool(eddy),
-                "n_steps_per_period": int(n_steps_per_period),
-                "n_periods": float(n_periods),
-                "computed_at": sbres.get("computed_at"),
-                "solve_time_s": round(float(solve_time_s), 1),
-                # The run's OWN key, field by field.  Kept so a view that could
-                # not match the key exactly can still ask for "the last run's
-                # field, whatever it was solved at" and be TOLD what differs
-                # (see `latest_run_field`).  Without this the only honest answer
-                # to a near-miss was to throw the run away and re-solve.
-                "key_fields": (dict(key_fields) if key_fields else None),
-                # WHICH MACHINE, in its INPUTS (2026-09-30).  The key above
-                # names the machine only through a hash of the raw config
-                # (`cfg_fingerprint`), and a hash cannot say "same geometry
-                # inputs, only a stale derived radius moved".  The Thermal tab
-                # takes the LATEST run of the loaded machine and must be able
-                # to answer "is this run of the machine on screen?" on the
-                # inputs alone — see `routes.thermal.latest_em_run`.
-                "machine": _snapshot_machine_record(key_fields),
-            },
-        }
+        _transient_field_snap[key] = _field_snapshot_entry(
+            field, sbres, eddy=eddy, n_steps_per_period=n_steps_per_period,
+            n_periods=n_periods, solve_time_s=solve_time_s,
+            key_fields=key_fields)
         _transient_field_snap.move_to_end(key)
         while len(_transient_field_snap) > _TRANSIENT_SNAP_MAX:
             _transient_field_snap.popitem(last=False)
@@ -5179,6 +5193,12 @@ def get_fem_transient(
                                           #   the parameter a user-copied motor solved with the
                                           #   SHARED config's materials and reported the numbers
                                           #   as the user's own.
+    die:            Optional[str] = None, # ← the catalogue machine this geometry BELONGS to (with ``config``): names the run's
+    config:         Optional[str] = None, #   target (``run_target.from_call``), so the auto end-winding factor bills THAT configuration's
+                                          #   coil edits in any workspace.  Nothing else reads them; omitted = the loaded context, as before.
+    duty:           Optional[str] = None, # ← with ``die`` + ``config``: the DUTY this run is for (2026-12-21).  Its field map
+                                          #   (and warm state) is filed under that duty even when the workspace has
+                                          #   nothing loaded - the agent / headless save path; forces field_snapshot.
 ):
     """Transient FEM analysis — runs N solves per electrical period and
     returns time-resolved T(t), losses(t) and V_phase(t).
@@ -5249,6 +5269,9 @@ def get_fem_transient(
             torque_method, (_get_cfg_tm() or {}).get("simulation", {}))
     except ValueError as _tme:
         raise HTTPException(status_code=422, detail=str(_tme))
+    # A run that names its duty is run to be FILED there: its map is the point.
+    if die and config and duty:
+        field_snapshot = True
     # MESH SETTINGS come only from the Mesh tab (owner 2026-09-30): what the
     # request carries, else the machine's saved Mesh settings, else a labelled
     # last-resort fallback that the result reports (mesh_settings.py).
@@ -5860,6 +5883,19 @@ def get_fem_transient(
         _mseg = None
     if _mseg is not None:
         _sb_key_fields["magnet_segmentation"] = ("mseg", _mseg)
+    # THE COIL an AUTO end-winding factor is billed at (review of #1149): a named configuration's coil / lead edits change k_end, so two configurations
+    # of one geometry must never share an entry.  Only when a configuration's edit applies - every other machine keeps the key it always had.
+    if float(end_winding_factor) <= 0.0:
+        try:
+            from motor_ai_sim.coil_build import coil_identity as _coil_id, coil_parameters as _coil_par
+            from motor_ai_sim.config import get_config as _get_cfg_c
+            _geo_c = dict((_get_cfg_c().get("geometry") or {}))
+            _geo_c.update(_geo_ov or {})
+            _cid = _coil_id(_coil_par(_geo_c))
+        except Exception:  # noqa: BLE001 - the key never fails a run
+            _cid = None
+        if _cid is not None:
+            _sb_key_fields["coil_identity"] = _cid
     _sb_key = tuple(_sb_key_fields.values())
     # Key of the field snapshot this run's last frame belongs under — built ONCE
     # here and used both to store it after the solve and to tell a cache hit
@@ -6088,7 +6124,10 @@ def get_fem_transient(
         from motor_ai_sim.config import get_config as _gc_gate
         _gate_geo = dict((_gc_gate().get("geometry", {})) or {})
         if _geo_ov:
-            _gate_geo = {**_gate_geo, **_geo_ov}
+            # the machine the SOLVER builds (fem_solver_2d merges the same override with merge_geo_override): a plain merge validated
+            # another machine (stale derived fields; a whole lamination's notch flag)
+            from motor_ai_sim.simulation.geometry_2d import merge_geo_override as _mgo_gate
+            _gate_geo = _mgo_gate(_gate_geo, dict(_geo_ov))
         _gate = _vgeo(_gate_geo)
     except HTTPException:
         raise
@@ -6717,8 +6756,37 @@ def get_fem_transient(
         _is_live_machine = ((not _geo_ov or
                              _geo_fp_module().same(_sbres.get("geo_fingerprint"), _geometry_fingerprint(None)))
                             and not _BACKGROUND_RUN.get())
+        # A field of a machine that is NOT the live one (agent / headless
+        # saves by explicit routes, 2026-12-21) is not the view's, but it is
+        # still some duty's map: filed under the duty the request named, else
+        # parked one deep for the /duty_run that stores this run's result.
+        _fld_unfiled = None
+        if not _is_live_machine and not ripple_refine and _six_open is None \
+                and not _BACKGROUND_RUN.get():
+            _fld_unfiled = _fld_snap
         if not _is_live_machine or ripple_refine:
             _fld_snap = None
+        if _fld_unfiled is not None:
+            try:
+                from motor_ai_sim import duty_fields as _df
+                _uentry = _field_snapshot_entry(
+                    _fld_unfiled, _sbres, eddy=bool(eddy),
+                    n_steps_per_period=int(n_steps_per_period),
+                    n_periods=float(n_periods),
+                    solve_time_s=(_t.time()
+                                  - _fem_transient_progress["current"].get(
+                                      "ts_start", _t.time())),
+                    key_fields=_fsnap_fields)
+                if _df.job_duty():
+                    _df.save_active(
+                        "em", _uentry,
+                        geometry_fingerprint=_sbres.get("geo_fingerprint"),
+                        computed_at=_sbres.get("computed_at"))
+                    _df.save_warm_active(_warm_pub)
+                else:
+                    _df.park_unfiled(_uentry)
+            except Exception:      # noqa: BLE001 — never fails a run
+                log.debug("transient: named-run field not filed", exc_info=True)
         if _fld_snap is not None:
             _store_transient_field_snapshot(
                 _fsnap_key, key_fields=_fsnap_fields,
@@ -8043,20 +8111,30 @@ def _magnet_temperature_stamp(magnet_temp_c: Optional[float]) -> dict:
     return out
 
 
-def _demag_with_grade(dsum):
+def _demag_with_grade(dsum, geo: Optional[dict] = None):
     """Attach the nominal/effective GRADE to the demag aggregate.
 
     The number in a NdFeB grade name (N52, F45SH) is (BH)max in MGOe, and the
     kept-energy fraction is exactly (BH)'/(BH) — so nominal × kept is the grade
-    the magnet has effectively become.  Parsed from the ASSIGNED magnet name;
-    a name without digits just skips the grade line."""
+    the magnet has effectively become.  Parsed from the SOLVED magnet's name;
+    a name without digits just skips the grade line.
+
+    The magnet is the one the solve used (``_assigned_magnet_card``: the
+    machine's assignment with the request's ``mat=`` override on top) and
+    ``geo`` is the solved geometry (the caller's ``_geo_cfg``, with the
+    request's ``geo=`` merged in), never the live config: until 2026-12-21 a
+    payload-only run of an N52UH_150C motor was labelled with the live
+    config's magnet and billed the live machine's magnet energy."""
     if not isinstance(dsum, dict):
         return dsum
     out = dict(dsum)
     try:
+        name, card = _assigned_magnet_card()
+    except Exception:   # noqa: BLE001 — garnish, never fatal
+        name, card = None, None
+    name = str(name or "")
+    try:
         import re as _re
-        from motor_ai_sim.config import get_config as _gc
-        name = str((_gc().get("materials") or {}).get("magnet") or "")
         m = _re.search(r"(\d+)", name)
         if m and out.get("bh_kept_vol_pct") is not None:
             g0 = float(m.group(1))
@@ -8072,13 +8150,13 @@ def _demag_with_grade(dsum):
     # section — the integral the % was taken over, so the two cannot disagree.
     try:
         import math as _m2
-        from motor_ai_sim.config import get_config as _gc2
-        from motor_ai_sim.materials import get_material as _gm
         from motor_ai_sim.optimization.design_eval import build_params as _bp
         from motor_ai_sim.masses import cad_areas_m2 as _ca
-        name = str((_gc2().get("materials") or {}).get("magnet") or "")
-        mat = _gm("magnet", name)
-        geo = dict(_gc2().get("geometry") or {})
+        mat = card
+        if geo is None:
+            from motor_ai_sim.config import get_config as _gc2
+            geo = dict(_gc2().get("geometry") or {})
+        geo = dict(geo)
         A = _ca(geo)
         if mat is not None and A and out.get("bh_kept_vol_pct") is not None:
             V = float(A["magnet"]) * float(_bp(geo).stack_length)
@@ -9345,6 +9423,7 @@ def _build_transient_summary(
         "slip_nodes_per_period": int(sbres.get("slip_nodes_per_period", 0) or 0),
         "coil_temp_C":  round(float(sbres.get("coil_temp_C", coil_temp_c)), 1),
         "end_winding_factor": round(float(sbres.get("end_winding_factor", 0.0)), 2),
+        **({"end_winding_coil": sbres["end_winding_coil"]} if isinstance(sbres.get("end_winding_coil"), dict) else {}),
         "mass_total_kg": round(_m_tot, 3),
         "mass_active_kg": round(_m_active, 3),
         "mass_area_source": _masses.get("area_source", ""),
@@ -9366,7 +9445,7 @@ def _build_transient_summary(
         # grade language — kept-energy × the nominal grade number (N52 = 52
         # MGOe) is the grade the magnet has effectively become.  The Br-based
         # flux/torque bound rides along for the drive view.
-        "demag": _demag_with_grade(sbres.get("demag_summary")),
+        "demag": _demag_with_grade(sbres.get("demag_summary"), _geo_cfg),
         # 3D end-effect correction — Stage A k_flux for THIS machine (by
         # geometry fingerprint), with the 2D numbers it corrects: a 13 mm stack
         # on Ø85 spills 7.3 % of its flux past the laminations, and the 2D

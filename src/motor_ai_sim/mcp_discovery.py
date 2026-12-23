@@ -118,6 +118,7 @@ TOOL_SUMMARIES: Dict[str, str] = {
     "update_spec": "Merge answers into a project's specification draft; returns needs_input until it is complete.",
     "submit_spec": "Submit the complete specification; MOTRES engineers review it, simulate and contact you.",
     "get_order_status": "Your own development projects: stage, completeness, submitted version, motors, unread messages.",
+    "get_confirmations": "What you still have to confirm in your productions (files and changes); only you answer, in AeroStator.",
 }
 
 

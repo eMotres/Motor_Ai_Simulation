@@ -6,7 +6,7 @@ import { projectTypePayload, type ProjectType } from './projectType.ts';
  *  company.  The id is never typed (owner 2026-11-11): the server generates it (from the title for staff), makes a customer the
  *  owner and ignores everything else. */
 export function createPayload(staff: boolean, v: { title: string; org: string; id: string; type?: ProjectType }):
-  { id?: string; title?: string; customer_org: string; project_type?: 'controller' } {
+  { id?: string; title?: string; customer_org: string; project_type?: Exclude<ProjectType, 'motor'> } {
   const title = v.title.trim(); const customer_org = v.org.trim();
   // the project type (staff only): a motor project posts exactly what it posted before
   return staff ? { title, customer_org, ...projectTypePayload(staff, v.type ?? 'motor') } : { customer_org };

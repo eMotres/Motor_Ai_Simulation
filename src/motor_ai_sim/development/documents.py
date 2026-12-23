@@ -62,10 +62,10 @@ MAX_ZIP_BYTES = 1024 * 1024 * 1024
 MAX_ZIP_FILES = 2000
 _CHUNK = 1024 * 1024
 _REVISION_MAX = 40
-#: A customer-side member may download a single document of a SUPERSEDED release (shown and logged as superseded).  The owner
-#: was asked on 2026-11-24 whether superseded documents are view-only; set False to refuse those downloads (403) for everyone
-#: but MOTRES staff.  The ZIP of a superseded release is refused for the customer side either way.
-SUPERSEDED_SINGLE_DOWNLOAD = True
+#: Superseded documents are VIEW ONLY for the customer side (owner 2026-12-18: «нужно закрыть их уже давно», after a CAM shop built a
+#: board from an old revision): a single document of a SUPERSEDED release is refused (403) for everyone but MOTRES staff, whatever
+#: the project role.  The ZIP of a superseded release is refused for the customer side as well.  True would allow single downloads.
+SUPERSEDED_SINGLE_DOWNLOAD = False
 #: already compressed - stored, not deflated again
 _STORED_EXT = {".zip", ".7z", ".gz", ".tgz", ".rar", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".pdf", ".xlsx", ".docx", ".3mf"}
 

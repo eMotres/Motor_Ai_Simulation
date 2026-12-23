@@ -21,3 +21,11 @@ export function toggleCategory(picked: ReadonlySet<string>, data: CategoriesData
   else for (const p of ids) next.add(p);
   return next;
 }
+
+/** The chips of the category bar (owner 2026-12-16: only categories with parts): each category of `categories` in its order with the number of
+ *  `partIds` in it (assemblies counted, as before), a category with none left out.  No part at all gives an empty list and the bar is not drawn. */
+export function nonEmptyCategories<C extends { id: string }>(data: CategoriesData | null, categories: readonly C[], partIds: readonly string[]): Array<{ category: C; count: number }> {
+  const counts = new Map<string, number>();
+  for (const pid of partIds) { const id = categoryOf(data, pid).id; counts.set(id, (counts.get(id) ?? 0) + 1); }
+  return categories.map((category) => ({ category, count: counts.get(category.id) ?? 0 })).filter((c) => c.count > 0);
+}

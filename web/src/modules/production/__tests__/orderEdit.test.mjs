@@ -2,7 +2,7 @@
 // ONE save for add / remove / quantity / spares / motors / manufacturer; the last position cannot be removed; a removed one can be undone until saved.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { initEdit, visibleIds, missingParts, totalOf, addParts, addCategory, removePart, undoRemove, summarise, isDirty, saveProblem, payload } from '../orderEdit.ts';
+import { initEdit, visibleIds, missingParts, totalOf, addParts, addCategory, removePart, undoRemove, summarise, isDirty, saveProblem, payload, totalShown, clearEmptyTotal } from '../orderEdit.ts';
 
 const line = (id, per, extra = {}) => ({ part_id: id, position: 1, name: { en: id, zh: id }, category: 'other', qty_per_motor: per, motors: 10, spares: 0, qty_computed: per * 10, qty: per * 10, qty_edited: false, received: 0, production: { die: 'D', config: 'C' }, ...extra });
 const order = (lines = [line('a', 2), line('b', 1)]) => ({ id: 'o1', status: 'draft', motors: 10, supplier: { id: 's1', name: 'S' }, lines, list: '' });
@@ -89,6 +89,33 @@ test('the save payload is ONE body: motors, every position as it should be, the 
   assert.deepEqual(payload(o, s), { motors: 10, items: [{ part_id: 'a', spares: 2, qty: 50 }, { part_id: 'c', spares: 1 }] });
   assert.deepEqual(payload(o, { ...s, supplier: 'none' }).supplier_id, 'none');
   assert.deepEqual(payload(o, { ...s, motors: '12' }).items[0], { part_id: 'a', spares: 2, qty: 50 });
+});
+
+test('the total on the screen follows the spares and the motors at once; a hand-typed one stays', () => {
+  const o = order([line('a', 12, { motors: 2, qty: 24, qty_computed: 24 }), line('h', 1, { qty: 7, qty_edited: true })]); o.motors = 2;
+  let s = initEdit(o); const [a, h] = o.lines;
+  assert.equal(totalShown(a, s), '24');
+  s = { ...s, spares: { ...s.spares, a: '4' } };
+  assert.equal(totalShown(a, s), '28');
+  assert.deepEqual(payload(o, s).items[0], { part_id: 'a', spares: 4 });
+  s = { ...s, motors: '3' };
+  assert.equal(totalShown(a, s), '40');
+  assert.equal(totalShown(h, s), '7');
+  assert.equal(totalShown(a, { ...s, motors: '' }), '');
+  s = { ...s, motors: '2', totals: { ...s.totals, a: '24' } };                          // the old total typed back by hand is a real edit
+  assert.deepEqual(payload(o, s).items[0], { part_id: 'a', spares: 4, qty: 24 });
+});
+
+test('an emptied total goes back to the computation, also one saved as a hand edit', () => {
+  const o = order([line('a', 2, { qty: 99, qty_edited: true }), line('b', 1)]); let s = initEdit(o);
+  assert.equal(isDirty(o, s), false);
+  s = { ...s, totals: { ...s.totals, a: '' } };
+  assert.equal(totalShown(o.lines[0], s), '');
+  s = clearEmptyTotal(s, 'a');
+  assert.equal(totalShown(o.lines[0], s), '20');
+  assert.equal(summarise(o, s).quantities, 1);
+  assert.deepEqual(payload(o, s).items[0], { part_id: 'a', spares: 0 });
+  assert.equal(clearEmptyTotal(s, 'b'), s);
 });
 
 test('a total that equals the computed one is not sent as a hand edit', () => {

@@ -8,21 +8,22 @@ import { Box, Button, Chip, MenuItem, TextField, Tooltip, Typography } from '@mu
 import { useTranslation } from 'react-i18next';
 import HelpTip from '../../../components/common/HelpTip';
 import { productionApi } from '../api';
+import { isServiceCategory } from '../helpers';
 import type { CategoriesData, Part, PartCategory, ProdCtx } from '../types';
 
-export { OTHER, categoryOf, partsInCategory, toggleCategory } from '../categoryPick';
-import { OTHER, categoryOf, partsInCategory } from '../categoryPick';
+export { OTHER, categoryOf, nonEmptyCategories, partsInCategory, toggleCategory } from '../categoryPick';
+import { OTHER, nonEmptyCategories, partsInCategory } from '../categoryPick';
 export const categoryById = (data: CategoriesData | null, id: string): PartCategory | undefined => data?.categories.find((c) => c.id === id);
 const labelOf = (c: PartCategory | undefined, lang: 'en' | 'zh'): string => (c ? (lang === 'zh' ? c.zh : c.en) : '');
 
-/** The legend: one chip per category (colour dot + name + count).  A click TICKS the rows of that category (the full list stays; a second click
+/** The legend: one chip per category that has parts (colour dot + name + count; owner 2026-12-16: a category with none is not drawn).  A click TICKS the rows of that category (the full list stays; a second click
  *  unticks them; several categories add up); the ticked rows are what the Order uses. */
 export const CategoryBar: React.FC<{ ctx: ProdCtx; data: CategoriesData; partIds: string[]; names: Record<string, string>; picked: ReadonlySet<string>; onToggleCategory: (id: string) => void;
   onChanged: () => void; lang: 'en' | 'zh' }> =
   ({ ctx, data, partIds, names, picked, onToggleCategory, onChanged, lang }) => {
     const { t } = useTranslation('production');
-    const counts = new Map<string, number>();
-    for (const pid of partIds) counts.set(categoryOf(data, pid).id, (counts.get(categoryOf(data, pid).id) ?? 0) + 1);
+    const filled = nonEmptyCategories(data, data.categories, partIds);
+    const chips = [...filled.filter((x) => !isServiceCategory(x.category.id)), ...filled.filter((x) => isServiceCategory(x.category.id))];   // the table's order: components first
     const allPicked = (id: string) => { const ids = partsInCategory(data, partIds, id); return ids.length > 0 && ids.every((p) => picked.has(p)); };
     const proposals = partIds.filter((pid) => { const i = data.parts[pid]; return i && !i.assembly && !i.category && i.proposed !== OTHER; });
     const accept = async () => {
@@ -33,12 +34,13 @@ export const CategoryBar: React.FC<{ ctx: ProdCtx; data: CategoriesData; partIds
       for (const pid of proposals) await productionApi.updatePart(ctx.die, ctx.config, pid, { category: data.parts[pid].proposed });
       onChanged();
     };
+    if (chips.length === 0) return null;
     return (
       <Box data-testid="category-bar" sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flexWrap: 'wrap' }}>
-        {data.categories.map((c) => (
+        {chips.map(({ category: c, count }) => (
           <Chip key={c.id} size="small" clickable data-testid={`category-chip-${c.id}`} variant={allPicked(c.id) ? 'filled' : 'outlined'} onClick={() => onToggleCategory(c.id)}
             icon={<span aria-hidden="true" style={{ width: 9, height: 9, borderRadius: 2, background: c.colour, display: 'inline-block', marginLeft: 8 }} />}
-            label={`${labelOf(c, lang)} · ${counts.get(c.id) ?? 0}`} sx={{ height: 22, fontSize: 11.5 }} />
+            label={`${labelOf(c, lang)} · ${count}`} sx={{ height: 22, fontSize: 11.5 }} />
         ))}
         {ctx.canEdit && proposals.length > 0 && (
           <Tooltip title={t('categories.acceptTip')}>

@@ -115,7 +115,7 @@ def test_sigterm_records_the_open_takes_before_the_run_ends(A, tmp_path):
     runner.write_text(textwrap.dedent('''
         import importlib.util, json, sys, time, os
         spec = importlib.util.spec_from_file_location("agent_account", sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
-        m.site_takes = lambda api=None: [{"id": "tk_1", "holder": "agent1@motresres.com", "die": "D", "config": "C", "label": "s-term"}]
+        m.site_takes = lambda api=None, fresh=False: [{"id": "tk_1", "holder": "agent1@motresres.com", "die": "D", "config": "C", "label": "s-term"}]
         sys.argv = ["agent-account", "run", "--session", "s-term", "--", sys.executable, "-c", "import time; time.sleep(60)"]
         sys.exit(m.main())
     '''))
@@ -194,3 +194,489 @@ def test_leftovers_ask_each_account_with_its_own_key_and_skip_clean_and_silent_o
     got = A.workspace_leftovers(api="http://x")
     assert got == {"agent1": {"die": "D", "config": "C", "edited": ["air_gap"]}}
     assert len(seen) == 4
+
+
+# ── read-only leases (2026-12-21): GET-only work is not blocked by other sessions' takes ───────────────────────────────────────────────────────────────────
+
+def lease_ro(A, session, takes, dirty=None):
+    got = A.acquire(session, 600, 4242, takes=takes, say=lambda m: None, dirty=dirty, read_only=True)
+    if got:
+        A.release(got)
+    return got
+
+
+def test_read_only_leases_an_account_that_holds_takes_of_other_sessions(A):
+    """Every account holds another session's parked take: a normal lease gets nothing, a read-only lease still gets one."""
+    takes = [take(a, tid="tk_%s" % a) for a in A.ACCOUNTS]
+    assert lease(A, "writer", takes)[0] is None
+    assert lease_ro(A, "watcher", takes) == "agent1"
+
+
+def test_read_only_prefers_the_accounts_a_writer_cannot_use(A):
+    assert lease_ro(A, "watcher", [take("agent3")]) == "agent3"                           # open takes of another session first
+    assert lease_ro(A, "watcher", [], dirty={"agent2": LEFT}) == "agent2"                # then a dirty workspace
+    assert lease_ro(A, "watcher", []) == "agent1"                                        # then a clean one
+    assert lease_ro(A, "watcher", None) == "agent4"                                      # takes unknown: the last free one
+
+
+def test_read_only_never_leases_a_busy_account_and_marks_its_own_lease(A):
+    import os
+    for a in A.ACCOUNTS[:3]:
+        A._locked(lambda st, a=a: st.update({a: {"session": "x", "pid": os.getpid(), "since": time.time(), "until": time.time() + 600}}))
+    got = A.acquire("watcher", 600, os.getpid(), takes=[take("agent1")], read_only=True)
+    assert got == "agent4" and json.loads(A.STATE.read_text())["agent4"]["read_only"] is True
+    assert A.acquire("watcher2", 600, os.getpid(), takes=[], read_only=True) is None    # all four busy (one of them read-only)
+    assert lease(A, "writer", [])[0] is None                                             # a read-only lease is busy for a writer too
+
+
+def test_api_helper_refuses_a_non_get_under_a_read_only_lease_before_sending(A):
+    sent = []
+    env = {"MOTRES_API": "http://x", "MOTRES_AGENT_KEY": "emk_test", "MOTRES_AGENT_READONLY": "1"}
+    for m in ("POST", "put", "DELETE", "PATCH"):
+        with pytest.raises(PermissionError):
+            A.api_get("/api/take", m, env=env, opener=lambda *a, **k: sent.append(a))
+    assert sent == []
+
+    import io
+
+    class R(io.BytesIO):
+        status = 200
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+    seen = []
+    assert A.api_get("api/threads", env=env, opener=lambda req, timeout=0: (seen.append((req.get_method(), req.full_url)), R(b"{}"))[1]) == (200, "{}")
+    assert seen == [("GET", "http://x/api/threads")]
+    del env["MOTRES_AGENT_READONLY"]
+    A.api_get("api/take", "POST", env=env, opener=lambda req, timeout=0: (seen.append(req.get_method()), R(b"{}"))[1])
+    assert seen[-1] == "POST"                                                            # a normal lease is unchanged
+
+
+def test_a_read_only_run_gets_the_flag_and_records_no_holds(A, tmp_path):
+    import os, subprocess, sys, textwrap
+    home = tmp_path / "home"
+    (home / ".config/motres/agent_keys").mkdir(parents=True)
+    (home / ".config/motres/agent_keys/agent1.key").write_text("emk_test\n")
+    (home / "jobs/agent_accounts").mkdir(parents=True)
+    held = {"holds": {"agent1": {"session": "parked", "takes": ["tk_1"], "at": 1.0}}}
+    (home / "jobs/agent_accounts/leases.json").write_text(json.dumps(held))
+    out = tmp_path / "flag.txt"
+    runner = tmp_path / "runner.py"
+    runner.write_text(textwrap.dedent('''
+        import importlib.util, sys
+        spec = importlib.util.spec_from_file_location("agent_account", sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+        m.site_takes = lambda api=None, fresh=False: [{"id": "tk_1", "holder": "agent1@motresres.com", "die": "D", "config": "C", "label": "parked"}]
+        m.workspace_leftovers = lambda api=None, accounts=None, ask=True: {}
+        sys.argv = ["agent-account", "run", "--read-only", "--session", "watcher", "--wait-min", "0", "--",
+                    sys.executable, "-c", "import os; open(%r, 'w').write(os.environ.get('MOTRES_AGENT_READONLY', '-'))"]
+        sys.exit(m.main())
+    ''' % str(out)))
+    script = str(ROOT / "scripts" / "agents" / "agent_account.py")
+    p = subprocess.run([sys.executable, str(runner), script], env=dict(os.environ, HOME=str(home)), capture_output=True, text=True, timeout=60)
+    assert p.returncode == 0, p.stderr
+    assert "running as agent1@motresres.com (read-only)" in p.stderr
+    assert out.read_text() == "1"
+    st = json.loads((home / "jobs/agent_accounts/leases.json").read_text())
+    assert st["holds"] == held["holds"] and "agent1" not in st                            # holds untouched, lease released
+
+
+# ── production leases (2026-12-22): order / BOM / price writes are not blocked by parked takes, and nothing else passes ─────────────────────────────────────
+
+P = "/api/production/CIANO28%2080/L8-F450/"
+M3 = "/api/projects/prj_1/model3d"
+
+
+def test_production_leases_an_account_with_parked_takes_but_never_a_busy_one(A):
+    import os
+    takes = [take(a, tid="tk_%s" % a) for a in A.ACCOUNTS]
+    assert lease(A, "writer", takes)[0] is None
+    assert A.acquire("orders", 600, os.getpid(), takes=takes, production=True) == "agent1"
+    assert json.loads(A.STATE.read_text())["agent1"]["production"] is True
+    for a in A.ACCOUNTS[1:]:
+        A._locked(lambda st, a=a: st.update({a: {"session": "x", "pid": os.getpid(), "since": time.time(), "until": time.time() + 600}}))
+    assert A.acquire("orders2", 600, os.getpid(), takes=takes, production=True) is None
+
+
+@pytest.mark.parametrize("method,path", [
+    ("POST", P + "parts"), ("PATCH", P + "parts/p1"), ("PUT", P + "bom"), ("PUT", P + "bom?list=tooling"), ("PUT", P + "costs"), ("POST", P + "order"),
+    ("PATCH", P + "orders/o1"), ("POST", P + "orders/o1/placed"), ("PUT", P + "orders/o1/prices"), ("PATCH", P + "order-quantity"), ("POST", P + "shop-orders"),
+    ("GET", P + "documents"), ("GET", "/api/production"), ("GET", "/api/orders?status=draft")])
+def test_production_gate_lets_parts_bom_orders_and_prices_through(A, method, path):
+    assert A.production_refusal(method, path) is None
+
+
+@pytest.mark.parametrize("method,path", [
+    ("POST", "/api/take"), ("DELETE", "/api/take/tk_1"), ("PUT", "/api/family/config"), ("PATCH", "/api/family/die/D"), ("PATCH", "/api/simulation/config"),
+    ("POST", "/api/coupled/run"), ("PUT", "/api/admin/production/D/C/members"), ("POST", "/api/production"), ("PUT", P + "spec_config"),
+    ("PUT", P + "members/a@b.c/rights"), ("POST", P + "revisions"), ("POST", P + "threads"), ("POST", P + "order/suppliers"), ("POST", P + "orders/o1/send"),
+    ("POST", P + "orders/o1/place"), ("POST", P + "orders/o1/%73end"), ("GET", "/api/family/dies"), ("OPTIONS", P + "bom"),
+    ("POST", "/api/production/D/C/bom/../../../../take"), ("POST", "/api/production/D/C/bom/%2e%2e/spec_config"), ("PUT", "/api/production/D/C%2Fspec_config/bom"),
+    ("POST", "/api/production//C/bom/x"), ("PUT", P + "bom/"), ("POST", "http://x" + P + "bom"), ("POST", "//x" + P + "bom")])
+def test_production_gate_refuses_takes_dies_configurations_mail_and_disguised_paths(A, method, path):
+    assert A.production_refusal(method, path)
+
+
+def test_production_gate_refuses_a_take_id_even_on_an_allowed_write(A):
+    assert "take" in A.production_refusal("PUT", P + "bom", {"x-take-id": "tk_1"})
+
+
+def test_every_write_the_gate_allows_is_a_production_route_that_reads_no_machine_and_no_take(A):
+    """The reason such a write may use an account with parked takes.  A production module that starts to read the loaded machine or a take must be judged again."""
+    import re
+    src = ROOT / "src" / "motor_ai_sim" / "production"
+    text = "\n".join(f.read_text(encoding="utf-8") for f in src.glob("*.py"))
+    served = {m.split("/")[0] for m in re.findall(r'@router\.(?:post|put|patch|delete)\("/\{die\}/\{config\}/([^"]+)"', text)}
+    assert A.PRODUCTION_WRITES <= served
+    assert not re.search(r"_require_die_write|take_of_request|motor_ai_sim import takes|get_motor_config|load_config\(|config_file\(\)|_active_ctx|/family/activate", text)
+
+
+@pytest.mark.parametrize("method,path", [
+    ("POST", P + "documents"), ("POST", P + "documents/d1/archive"), ("GET", P + "documents"), ("GET", P + "files/f1"),
+    ("GET", M3), ("GET", M3 + "?archived=1"), ("GET", M3 + "/m1/model.glb"), ("POST", M3), ("PATCH", M3 + "/m1")])
+def test_production_gate_lets_a_document_and_the_project_model_through(A, method, path):
+    assert A.production_refusal(method, path) is None
+    assert "take" in A.production_refusal(method, path, {"X-Take-Id": "tk_1"})
+
+
+@pytest.mark.parametrize("method,path", [
+    ("DELETE", P + "documents"), ("DELETE", P + "documents/d1"), ("DELETE", P + "documents/d1/archive"), ("PATCH", P + "documents/d1"), ("PUT", P + "documents"),
+    ("POST", P + "documents/archive-replaced"), ("POST", P + "documents/d1"), ("POST", P + "documents/d1/send"), ("POST", P + "documents/d1/archive/x"),
+    ("POST", P + "documents/d1%2Farchive"), ("POST", P + "documents/../spec_config"), ("PUT", P + "files/f1/share"), ("POST", P + "revisions"),
+    ("POST", P + "revisions/r1/publish"), ("DELETE", M3), ("DELETE", M3 + "/m1"), ("PUT", M3), ("PATCH", M3), ("POST", M3 + "/m1"), ("PATCH", M3 + "/m1/x"),
+    ("GET", M3 + "/m1/download"), ("POST", M3 + "/../members"), ("GET", "/api/projects"), ("GET", "/api/projects/prj_1"), ("PATCH", "/api/projects/prj_1"),
+    ("GET", "/api/projects/prj_1/spec"), ("PUT", "/api/projects/prj_1/spec"), ("POST", "/api/projects/prj_1/members"), ("POST", "/api/projects/prj_1/messages"),
+    ("POST", "/api/projects/prj_1/documents"), ("GET", "/api/projects/prj_1/prices"), ("POST", "/api/admin/projects/prj_1/model3d")])
+def test_production_gate_refuses_delete_and_the_neighbours_of_the_upload_routes(A, method, path):
+    assert A.production_refusal(method, path)
+
+
+def test_every_upload_route_the_gate_allows_is_served_and_the_project_model_reads_no_machine_and_no_take(A):
+    import re
+    model = (ROOT / "src/motor_ai_sim/development/project_model3d.py").read_text(encoding="utf-8")
+    served = set()
+    for prefix, text in (("/api/production", (ROOT / "src/motor_ai_sim/production/routes.py").read_text(encoding="utf-8")), ("/api/projects", model)):
+        served |= {(m.upper(), prefix + re.sub(r"\{[^}]+\}", "*", p)) for m, p in re.findall(r'@router\.(\w+)\("([^"]+)"', text)}
+    assert A.PRODUCTION_ROUTES <= served
+    assert not re.search(r"_require_die_write|take_of_request|motor_ai_sim import takes|get_motor_config|load_config\(|config_file\(\)|_active_ctx|/family/activate", model)
+
+
+@pytest.fixture()
+def site():
+    """A stand-in for the site: records what arrives, answers 200 (404 for ``missing``, a redirect for ``moved``)."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    seen = []
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a): pass
+        def go(self):
+            body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            seen.append((self.command, self.path, body, dict(self.headers)))
+            self.send_response(404 if "missing" in self.path else 307 if "moved" in self.path else 200)
+            if "moved" in self.path:
+                self.send_header("Location", "/api/take")
+            self.send_header("Content-Length", "2"); self.end_headers(); self.wfile.write(b"{}")
+        do_GET = do_POST = do_PUT = go
+    srv = HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield "http://127.0.0.1:%d" % srv.server_address[1], seen
+    srv.shutdown(); srv.server_close()
+
+
+def test_the_gate_forwards_with_the_site_key_and_stops_the_rest_before_the_site(A, site):
+    import urllib.error, urllib.request
+    api, seen = site
+
+    def call(at, method, path, token, body=None, **head):
+        req = urllib.request.Request(at + path, method=method, data=body, headers={"Authorization": "Bearer " + token, **head})
+        try:
+            with urllib.request.urlopen(req, timeout=20) as r:
+                return r.status, r.read()
+        except urllib.error.HTTPError as e:
+            return e.code, e.read()
+
+    with A.production_gate(api, "emk_secret") as (at, token):
+        assert "emk_" not in token
+        assert call(at, "PUT", P + "bom?list=tooling", token, b'{"rows": []}', **{"Content-Type": "application/json", "X-Other": "1"}) == (200, b"{}")
+        method, path, body, head = seen.pop()
+        assert (method, path, body) == ("PUT", P + "bom?list=tooling", b'{"rows": []}')
+        assert head["Authorization"] == "Bearer emk_secret" and head["Content-Type"] == "application/json" and "X-Other" not in head
+        step = b"--b\r\n\r\nISO-10303-21;\x00\xff\r\n--b--\r\n" * 4000                       # an upload arrives byte for byte with its boundary
+        assert call(at, "POST", M3, token, step, **{"Content-Type": "multipart/form-data; boundary=b"})[0] == 200
+        method, path, body, head = seen.pop()
+        assert (method, path, body, head["Content-Type"]) == ("POST", M3, step, "multipart/form-data; boundary=b")
+        for m, path in (("DELETE", P + "documents/d1"), ("PUT", P + "files/f1/share"), ("DELETE", M3 + "/m1"), ("POST", "/api/projects/prj_1/members")):
+            assert call(at, m, path, token, b"{}")[0] == 403
+        assert call(at, "POST", M3, token, step, **{"X-Take-Id": "tk_1"})[0] == 403
+        code, body = call(at, "POST", "/api/take", token, b"{}")
+        assert code == 403 and json.loads(body)["detail"]["code"] == "production_lease"
+        assert call(at, "PUT", P + "bom", token, b"{}", **{"X-Take-Id": "tk_1"})[0] == 403
+        assert call(at, "PUT", P + "bom", "emk_secret", b"{}")[0] == 401
+        assert seen == []                                                                # none of the refused ones reached the site
+        assert call(at, "GET", P + "parts/missing", token)[0] == 404                      # the site's own answer comes back
+        seen.clear()
+        assert call(at, "PUT", P + "bom/moved", token, b"{}")[0] == 307 and len(seen) == 1   # a redirect is not followed with the key
+    with pytest.raises(OSError):
+        urllib.request.urlopen(at + "/api/production", timeout=5)                        # closed with the lease
+
+
+def test_a_production_run_never_sees_the_site_key_and_leaves_the_holds(A, tmp_path, site):
+    import os, subprocess, sys, textwrap
+    api, seen = site
+    home = tmp_path / "home"
+    (home / ".config/motres/agent_keys").mkdir(parents=True)
+    (home / ".config/motres/agent_keys/agent1.key").write_text("emk_test\n")
+    (home / "jobs/agent_accounts").mkdir(parents=True)
+    held = {"agent1": {"session": "parked", "takes": ["tk_1"], "at": 1.0}}
+    (home / "jobs/agent_accounts/leases.json").write_text(json.dumps({"holds": held}))
+    script = str(ROOT / "scripts" / "agents" / "agent_account.py")
+    out = tmp_path / "env.json"
+    inner = tmp_path / "inner.py"
+    inner.write_text(textwrap.dedent('''
+        import json, os, subprocess, sys
+        api = [sys.executable, sys.argv[1], "api", "--method", "POST", "--json", "{}"]
+        codes = [subprocess.run(api + [p]).returncode for p in ("/api/production/D/C/order", "/api/take")]
+        json.dump({"env": dict(os.environ), "codes": codes}, open(sys.argv[2], "w"))
+    '''))
+    runner = tmp_path / "runner.py"
+    runner.write_text(textwrap.dedent('''
+        import importlib.util, sys
+        spec = importlib.util.spec_from_file_location("agent_account", sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+        m.site_takes = lambda api=None, fresh=False: [{"id": "tk_1", "holder": "agent1@motresres.com", "die": "D", "config": "C", "label": "parked"}]
+        m.workspace_leftovers = lambda api=None, accounts=None, ask=True: {}
+        sys.argv = ["agent-account", "run", "--production", "--session", "orders", "--wait-min", "0", "--", sys.executable, sys.argv[2], sys.argv[1], sys.argv[3]]
+        sys.exit(m.main())
+    '''))
+    p = subprocess.run([sys.executable, str(runner), script, str(inner), str(out)], env=dict(os.environ, HOME=str(home), MOTRES_API=api),
+                       capture_output=True, text=True, timeout=60)
+    assert p.returncode == 0, p.stderr
+    assert "(production writes only)" in p.stderr and "refused under a --production lease" in p.stderr
+    got = json.loads(out.read_text())
+    assert got["codes"] == [0, 1] and [(m, path) for m, path, _b, _h in seen] == [("POST", "/api/production/D/C/order")]
+    assert "emk_test" not in json.dumps(got["env"]) and got["env"]["MOTRES_API"].startswith("http://127.0.0.1:")
+    st = json.loads((home / "jobs/agent_accounts/leases.json").read_text())
+    assert st["holds"] == held and "agent1" not in st
+
+
+# ── one revision with an explicit key (2026-12-23) ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+WHO = ("CIANO28 80", "L8-F450")
+
+
+@pytest.mark.parametrize("method,path", [("POST", P + "revisions/preview"), ("POST", P + "revisions"), ("PUT", P + "files/f1/share")])
+def test_a_revision_is_open_only_with_the_key_and_only_for_the_named_production(A, method, path):
+    assert A.production_refusal(method, path)                                              # plain --production
+    assert A.production_refusal(method, path, {}, WHO) is None
+    assert "take" in A.production_refusal(method, path, {"X-Take-Id": "tk_1"}, WHO)
+    for other in (("CIANO28 80", "L8-F451"), ("CIANO28", "L8-F450"), ("L8-F450", "CIANO28 80")):
+        assert "/".join(other) in A.production_refusal(method, path, {}, other)
+
+
+@pytest.mark.parametrize("method,path", [
+    ("POST", P + "revisions/1.2/ack"), ("POST", P + "revisions/1.2"), ("POST", P + "revisions/1.2/publish"), ("POST", P + "revisions/1.2/resend"), ("PUT", P + "revisions"),
+    ("PATCH", P + "revisions/1.2"), ("DELETE", P + "revisions/1.2"), ("DELETE", P + "revisions"), ("POST", P + "revisions/preview/x"), ("POST", P + "revisions%2Fpreview"),
+    ("POST", P + "members"), ("POST", P + "orders/o1/send"), ("POST", "/api/take"),
+    ("POST", P + "files/f1/share"), ("DELETE", P + "files/f1/share"), ("PUT", P + "files/f1"), ("PUT", P + "files/share"), ("PUT", P + "files/f1/share/x"),
+    ("PUT", P + "files/f1%2Fshare"), ("PUT", "/api/projects/prj_1/files/f1/share")])
+def test_the_key_opens_nothing_else(A, method, path):
+    assert A.production_refusal(method, path, {}, WHO)
+
+
+def test_the_revision_routes_the_key_knows_are_all_there_are(A):
+    """A new revision route must be judged here: only the preview and the publication are open."""
+    import re
+    text = (ROOT / "src/motor_ai_sim/production/routes.py").read_text(encoding="utf-8")
+    assert set(re.findall(r'@router\.(\w+)\("/\{die\}/\{config\}/(revisions[^"]*)"', text)) == {
+        ("get", "revisions"), ("post", "revisions/preview"), ("post", "revisions"), ("post", "revisions/{rev_number}/ack")}
+
+
+@pytest.fixture()
+def revisions():
+    """A stand-in for the site that answers a publication with the codes of ``plan`` in turn ("drop" = the connection ends without an answer), then 200."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    seen, plan = [], []
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a): pass
+        def do_POST(self):
+            self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            seen.append(self.path)
+            code = plan.pop(0) if plan and self.path.endswith("/revisions") else 200
+            if code == "drop":
+                self.close_connection = True
+                return
+            self.send_response(code); self.send_header("Content-Length", "2"); self.end_headers(); self.wfile.write(b"{}")
+    srv = HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield "http://127.0.0.1:%d" % srv.server_address[1], seen, plan
+    srv.shutdown(); srv.server_close()
+
+
+@pytest.mark.parametrize("answers,codes,notes", [
+    ([200], [200, 403, 403], [200]), ([201], [201, 403, 403], [201]),
+    ([422, 200], [422, 200, 403], [422, 200]),                                            # the site refused: nothing was published, it does not count
+    ([500], [500, 403, 403], [500]), (["drop"], [502, 403, 403], ["no answer"])])         # it may have been published: it counts
+def test_one_publication_per_lease_and_any_number_of_previews(A, revisions, answers, codes, notes):
+    import urllib.error, urllib.request
+    api, seen, plan = revisions
+    plan += answers
+    said = []
+
+    def post(at, path, token):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(at + path, method="POST", data=b"{}", headers={"Authorization": "Bearer " + token}), timeout=20) as r:
+                return r.status
+        except urllib.error.HTTPError as e:
+            return e.code
+    with A.production_gate(api, "emk_secret", WHO, said.append) as (at, token):
+        assert [post(at, P + "revisions/preview", token) for _ in range(3)] == [200, 200, 200]
+        assert [post(at, P + "revisions", token) for _ in range(3)] == codes
+        assert said == notes and len([p for p in seen if p.endswith("/revisions")]) == len(notes)     # a refused one never reached the site
+        assert post(at, P + "revisions/preview", token) == 200
+        assert post(at, "/api/production/OTHER/L8-F450/revisions", token) == 403
+    with A.production_gate(api, "emk_secret") as (at, token):
+        assert post(at, P + "revisions/preview", token) == 403 and post(at, P + "revisions", token) == 403
+
+
+def test_the_key_needs_production_and_one_whole_name(A, monkeypatch, capsys):
+    import sys
+    for argv in (["--publish-revision", "D/C"], ["--read-only", "--publish-revision", "D/C"], ["--production", "--publish-revision", "D"],
+                 ["--production", "--publish-revision", "D/C/x"], ["--production", "--publish-revision", "/C"]):
+        monkeypatch.setattr(sys, "argv", ["agent-account", "run", *argv, "--", "true"])
+        with pytest.raises(SystemExit) as e:
+            A.main()
+        assert e.value.code == 2
+    assert "only with --production" in capsys.readouterr().err
+    assert not A.LOG.exists() and not A.STATE.exists()                                      # nothing was leased
+
+
+def test_the_log_names_the_session_and_the_production(A, monkeypatch, revisions):
+    import sys
+    api, seen, _plan = revisions
+    monkeypatch.setenv("MOTRES_API", api)
+    monkeypatch.setattr(A, "site_takes", lambda *a, **k: [])
+    monkeypatch.setattr(A, "workspace_leftovers", lambda *a, **k: {})
+    call = ("import os, urllib.request as u; u.urlopen(u.Request(os.environ['MOTRES_API'] + '%s', method='POST', data=b'{}', "
+            "headers={'Authorization': 'Bearer ' + os.environ['MOTRES_AGENT_KEY']}))" % (P + "revisions"))
+    monkeypatch.setattr(sys, "argv", ["agent-account", "run", "--production", "--publish-revision", "/".join(WHO), "--session", "writer", "--wait-min", "0", "--",
+                                      sys.executable, "-c", call])
+    assert A.main() == 0
+    rows = [x.split("\t")[1:] for x in A.LOG.read_text().splitlines()]
+    assert ["lease-publish-revision", "agent1", "writer", "CIANO28 80/L8-F450"] in rows and ["publish-revision", "agent1", "writer", "CIANO28 80/L8-F450", "200"] in rows
+    assert seen == [P + "revisions"] and "emk_" not in A.LOG.read_text()
+
+
+# ── the site's daily limit (2026-12-23): the answers are shared for 5 minutes and a 429 is waited out ──────────────────────────────────────────────────────
+
+@pytest.fixture()
+def quota_site(A, monkeypatch):
+    """A site that counts its requests: ``seen`` = [(path, key)], ``limited`` = keys answered 429, ``now`` = the clock."""
+    import io, types, urllib.error, urllib.request
+    for a in A.ACCOUNTS:
+        (A.KEYDIR / f"{a}.key").write_text(f"emk_{a}\n")
+    s = types.SimpleNamespace(seen=[], limited={}, now=1000.0, takes=[], unsaved=False)
+
+    class R(io.BytesIO):
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+
+    def fake(req, timeout=0):
+        path, key = req.full_url.replace("http://x", ""), req.get_header("Authorization").split("emk_")[1]
+        s.seen.append((path, key))
+        if key in s.limited:
+            raise urllib.error.HTTPError(req.full_url, 429, "limit", s.limited[key], None)
+        return R(json.dumps({"takes": s.takes} if path == "/api/takes" else
+                            {"unsaved": s.unsaved, "context": {"die": "D", "config": "C"}, "edited": ["air_gap"]}).encode())
+    monkeypatch.setattr(urllib.request, "urlopen", fake)
+    monkeypatch.setattr(A.time, "time", lambda: s.now)
+    monkeypatch.setenv("MOTRES_API", "http://x")
+    return s
+
+
+def test_the_answers_are_asked_once_in_five_minutes(A, quota_site):
+    quota_site.takes = [take("agent1")]
+    for _ in range(5):
+        assert A.site_takes() == quota_site.takes and A.workspace_leftovers() == {}
+    assert len(quota_site.seen) == 1 + len(A.ACCOUNTS)
+    quota_site.now += A.SITE_TTL_S + 1
+    A.site_takes()
+    assert len(quota_site.seen) == 2 + len(A.ACCOUNTS)
+
+
+def test_a_limited_account_is_left_alone_until_its_retry_after(A, quota_site):
+    quota_site.limited = {"agent1": {"Retry-After": "3600"}}
+    assert A.site_takes() == []
+    assert [k for _, k in quota_site.seen] == ["agent1", "agent2"]
+    quota_site.now += A.SITE_TTL_S + 1                                                   # the answer is old, agent1 still waits
+    A.site_takes()
+    assert [k for _, k in quota_site.seen][2:] == ["agent2"]
+    quota_site.now += 3600
+    A.site_takes()
+    assert [k for _, k in quota_site.seen][3:] == ["agent1", "agent2"]
+
+
+def test_with_every_account_limited_the_last_known_list_is_used(A, quota_site):
+    quota_site.takes = [take("agent2")]
+    A.site_takes()
+    quota_site.limited = {a: {} for a in A.ACCOUNTS}
+    quota_site.now += A.SITE_TTL_S + 1
+    assert A.site_takes() == [take("agent2")]
+    n = len(quota_site.seen)
+    assert A.site_takes() == [take("agent2")] and len(quota_site.seen) == n
+
+
+def test_a_writing_run_forgets_its_workspace_and_reads_the_takes_again(A, quota_site, monkeypatch):
+    import sys
+    A.workspace_leftovers(); A.site_takes()
+    n = len(quota_site.seen)
+    monkeypatch.setattr(A.sys, "argv", ["agent-account", "run", "--session", "s", "--", sys.executable, "-c", "pass"])
+    assert A.main() == 0
+    assert [p for p, _ in quota_site.seen[n:]] == ["/api/takes"]
+    quota_site.unsaved = True
+    assert list(A.workspace_leftovers()) == ["agent1"]                             # the leased one is asked again, the other three are not
+
+
+def test_a_read_only_run_asks_for_no_workspace_and_a_waiting_run_asks_once(A, quota_site, monkeypatch):
+    import sys
+    monkeypatch.setattr(A.sys, "argv", ["agent-account", "run", "--read-only", "--session", "s", "--", sys.executable, "-c", "pass"])
+    assert A.main() == 0 and A.main() == 0
+    assert [p for p, _ in quota_site.seen] == ["/api/takes"]
+    quota_site.takes = [take(a, tid="tk_%s" % a) for a in A.ACCOUNTS]                    # all held by others: a writer waits
+    quota_site.seen.clear(); quota_site.now += A.SITE_TTL_S + 1
+    monkeypatch.setattr(A.time, "sleep", lambda d: setattr(quota_site, "now", quota_site.now + d))
+    monkeypatch.setattr(A.sys, "argv", ["agent-account", "run", "--wait-min", "4", "--session", "w", "--", "true"])
+    assert A.main() == 75
+    assert len(quota_site.seen) == 1 + len(A.ACCOUNTS)
+
+
+def _run(A, monkeypatch, session="s", code="pass"):
+    import sys
+    monkeypatch.setattr(A.sys, "argv", ["agent-account", "run", "--session", session, "--wait-min", "0", "--", sys.executable, "-c", code])
+    return A.main()
+
+
+def test_a_repeated_command_that_now_makes_a_take_is_recorded_and_keeps_the_account(A, quota_site, monkeypatch):
+    """The first run fails, the same command runs again at once and takes a motor: the take is recorded and no other session gets the account."""
+    popen, opened = A.subprocess.Popen, []
+
+    def spawn(*a, **k):                                                            # the second run makes the take
+        opened.append(1)
+        if len(opened) == 2:
+            quota_site.takes = [take("agent1", tid="tk_new")]
+        return popen(*a, **k)
+    monkeypatch.setattr(A.subprocess, "Popen", spawn)
+    assert _run(A, monkeypatch, "X") == 0 and _run(A, monkeypatch, "X") == 0
+    holds = json.loads(A.STATE.read_text())["holds"]
+    assert holds["agent1"]["session"] == "X" and holds["agent1"]["takes"] == ["tk_new"]
+    assert lease(A, "Y", A.site_takes())[0] == "agent2"
+    assert lease(A, "X", A.site_takes())[0] == "agent1"
+
+
+def test_a_fresh_reading_without_an_answer_leaves_the_holds(A, quota_site, monkeypatch):
+    A.site_takes()                                                                 # an empty list is known
+    A._locked(lambda st: st.setdefault("holds", {}).update({"agent1": {"session": "s", "takes": ["tk_1"]}}))
+    quota_site.limited = {a: {"Retry-After": "600"} for a in A.ACCOUNTS}
+    assert A.site_takes(fresh=True) is None
+    assert A.site_takes() == []                                                    # the choice at the start still uses the last known list
+    assert _run(A, monkeypatch) == 0
+    assert json.loads(A.STATE.read_text())["holds"]["agent1"]["takes"] == ["tk_1"]

@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 
 from motor_ai_sim import auth, users
 from motor_ai_sim.production import MEMBER_ROLES, access, models, store
+from motor_ai_sim.production import categories as part_categories
 from motor_ai_sim.production.access import _is_admin, load_production
 
 router = APIRouter(prefix="/api/admin/production", tags=["admin-production"])
@@ -52,6 +53,49 @@ def _members_without_nda(production: dict) -> list[str]:
     return out
 
 
+# order numbers unique across all productions (owner 2026-12-17): the duplicates left from the per-production counter, read-only, and the
+# audited renumber of ONE draft no supplier has seen (dry run by default).  Declared before "/{die}/{config}" so the paths never collide.
+@router.get("/order-numbers/duplicates")
+def admin_order_number_duplicates(admin_user: dict = Depends(auth.require_admin)):
+    from motor_ai_sim.production import order_numbers
+    return {"duplicates": order_numbers.duplicates()}
+
+
+@router.post("/order-numbers/renumber")
+async def admin_order_renumber(request: Request, admin_user: dict = Depends(auth.require_admin)):
+    from motor_ai_sim.production import order_numbers
+    body = await request.json()
+    if not isinstance(body, dict) or not all(isinstance(body.get(k), str) and body.get(k) for k in ("die", "config", "order_id")):
+        raise HTTPException(status_code=422, detail="die, config and order_id are required")
+    if load_production(body["die"], body["config"]) is None:
+        raise HTTPException(status_code=404, detail="No such production")
+    try:
+        return order_numbers.renumber(body["die"], body["config"], body["order_id"], str(admin_user.get("email") or ""),
+                                      dry_run=body.get("dry_run", True) is not False)
+    except order_numbers.RenumberError as e:
+        raise HTTPException(status_code=e.status, detail={"code": e.code, "message": str(e)})
+
+
+@router.put("/{die}/{config}/confirmations")
+async def admin_confirmations(request: Request, die: str, config: str, admin_user: dict = Depends(auth.require_admin)):
+    """Switch the confirmation of changes on for one production: {mode: "A" (new revisions only) | "B" (also the current files),
+    engineers: bool, dry_run: bool (default true)}.  The dry run returns how many items each member would get."""
+    from motor_ai_sim.production import confirmations as C
+    production = load_production(die, config)
+    if production is None:
+        raise HTTPException(status_code=404, detail="No such production")
+    body = await request.json()
+    body = body if isinstance(body, dict) else {}
+    try:
+        if C.settings(production)["enabled"] and "mode" not in body:
+            # switched on already: the settings (engineers, exclude, switch off), never the switch-on time / mode / baseline
+            return {"settings": C.update_settings(die, config, production, str(admin_user.get("email") or ""), body)}
+        return C.switch_on(die, config, production, str(admin_user.get("email") or ""), str(body.get("mode") or "A"),
+                           bool(body.get("engineers")), body.get("dry_run", True) is not False)
+    except C.ConfirmError as e:
+        raise HTTPException(status_code=e.status, detail={"code": e.code, "message": str(e)})
+
+
 @router.get("")
 def admin_list(admin_user: dict = Depends(auth.require_admin)):
     return {"productions": _production_list_admin()}
@@ -77,6 +121,13 @@ async def admin_create(request: Request, die: str, config: str, admin_user: dict
 
 
 def _admin_create_unlocked(die, config, body, title, order_quantity, members, share_costs, admin_user):
+    # CREATE only (2026-12-17): this writes a fresh production.json and EMPTY parts / BOM / costs / process / documents / threads /
+    # proposals / revisions.  On an existing production that wiped it; it is refused and nothing is written.  A title is changed through
+    # .../translate/confirm, members through the members routes; there is no force flag.
+    if (store.path_for(die, config) / "production.json").is_file():
+        raise HTTPException(status_code=409, detail={"code": "production_exists",
+                                                     "message": "This production already exists; creating it again would erase its parts, BOM, "
+                                                                "documents and threads. Nothing was changed."})
     production = models.normalize_production({
         "title": title,
         "order_quantity": order_quantity,
@@ -119,12 +170,43 @@ def admin_delete(die: str, config: str, admin_user: dict = Depends(auth.require_
     return {}
 
 
+def _check_company(raw, role: str, who: str) -> None:
+    """The "Supplier company" of a factory member (owner 2026-12-16): a company of the Directory on an oem row; null / "" removes it.  An
+    unknown id is REFUSED, never dropped."""
+    if raw is None or raw == "":
+        return
+    from motor_ai_sim.production import scope
+    if role != "oem":
+        raise HTTPException(status_code=422, detail="Only a factory (oem) member has a supplier company.")
+    cid = scope.clean_company(raw, "oem")
+    from motor_ai_sim.directory import service
+    if not cid or not isinstance(service.get_company(cid), dict):
+        raise HTTPException(status_code=422, detail="company_id of %s: not a company of the Directory" % who)
+
+
 @router.put("/{die}/{config}/members")
 async def admin_set_members(request: Request, die: str, config: str, admin_user: dict = Depends(auth.require_admin)):
     if load_production(die, config) is None:
         raise HTTPException(status_code=404, detail="Production not found")
     body = await request.json()
     incoming = body.get("members") if isinstance(body, dict) else []
+    # "Parts he sees": an unknown category id is REFUSED, never dropped (dropping one would widen or empty a scope silently)
+    stored = {str(m.get("email") or "").strip().lower(): m for m in (load_production(die, config) or {}).get("members") or [] if isinstance(m, dict)}
+    untouched: dict = {}
+    for m in incoming if isinstance(incoming, list) else []:
+        raw = m.get("categories") if isinstance(m, dict) else None
+        em = str(m.get("email") or "").strip().lower() if isinstance(m, dict) else ""
+        if raw is not None and "categories" in (stored.get(em) or {}) and raw == stored[em]["categories"]:
+            untouched[em] = raw                               # an untouched legacy value stays exactly as stored (it reads fail-closed)
+            continue
+        if raw is not None and (not isinstance(raw, list) or any(part_categories.normalize(str(c).strip().lower()) is None for c in raw)):
+            raise HTTPException(status_code=422, detail="categories of %s: a list of %s ([] = no part), or null to remove the limit"
+                                % (m.get("email"), ", ".join(part_categories.known_ids())))
+        if raw is not None and str(m.get("role") or "oem") != "oem":
+            raise HTTPException(status_code=422, detail="Only a factory (oem) member is limited to part categories.")
+    for m in incoming if isinstance(incoming, list) else []:
+        if isinstance(m, dict) and "company_id" in m:
+            _check_company(m.get("company_id"), str(m.get("role") or "oem"), str(m.get("email") or ""))
 
     def put(d):
         # a row that does not mention ``rights`` keeps the rights it has (an older client that sends only email + role must not strip them silently)
@@ -132,8 +214,17 @@ async def admin_set_members(request: Request, die: str, config: str, admin_user:
         rows = []
         for m in (incoming if isinstance(incoming, list) else []):
             old = have.get(str(m.get("email") or "").strip().lower(), {}) if isinstance(m, dict) else {}
-            rows.append({**m, **{k: old[k] for k in ("rights",) if k not in m and old.get(k)}} if isinstance(m, dict) else m)
-        d.update({"members": models.normalize_members(rows), "updated_at": models._now()})
+            keep = {k: old[k] for k in ("rights", "company_id") if k not in m and old.get(k)}     # nor its supplier company
+            if "categories" not in m and old.get("categories") is not None:       # a scope, even an empty one, stays unless null is sent (fail closed)
+                keep["categories"] = old["categories"]
+            rows.append({**m, **keep} if isinstance(m, dict) else m)
+        members = models.normalize_members(rows)
+        for row in members:                                                         # an untouched or omitted stored value: as stored, not cleaned
+            old = have.get(row["email"]) or {}
+            if row.get("role") == "oem" and old.get("categories") is not None and (row["email"] in untouched or not any(
+                    isinstance(m, dict) and str(m.get("email") or "").strip().lower() == row["email"] and "categories" in m for m in incoming)):
+                row["categories"] = old["categories"]
+        d.update({"members": members, "updated_at": models._now()})
     store.mutate_file(die, config, "production.json", put)
     members = (load_production(die, config) or {}).get("members") or []
     store.append_audit(die, config, models.audit_entry(_email(admin_user), "update", "members", f"{die}/{config}", {"members": members}))
@@ -153,21 +244,79 @@ async def admin_add_member(request: Request, die: str, config: str, admin_user: 
         raise HTTPException(status_code=400, detail="email required")
     if role not in MEMBER_ROLES:
         raise HTTPException(status_code=400, detail="invalid role")
+    # "Parts he sees" (scope.py): ``categories`` = a list of category ids for an oem member, [] / null = the whole production; absent = unchanged
+    from motor_ai_sim.production import scope
+    if "categories" in body:
+        raw = body.get("categories")
+        if raw is not None and (not isinstance(raw, list) or any(part_categories.normalize(str(c).strip().lower()) is None for c in raw)):
+            raise HTTPException(status_code=422, detail="categories: a list of %s ([] = no part), or null to remove the limit"
+                                % ", ".join(part_categories.known_ids()))
+        if raw is not None and role != "oem":
+            raise HTTPException(status_code=422, detail="Only a factory (oem) member is limited to part categories.")
+    # "Supplier company": absent = unchanged, null / "" = removed, an id = a company of the Directory
+    if "company_id" in body:
+        _check_company(body.get("company_id"), role, email)
+    seen: dict = {}
 
     def mut(d):
         members = list(d.get("members") or [])
         old_row = next((m for m in members if m.get("email") == email), None)
+        seen["old"] = scope.clean_categories((old_row or {}).get("categories"), str((old_row or {}).get("role") or ""))
         members = [m for m in members if m.get("email") != email]
         row = {"email": email, "role": role}
-        if old_row and old_row.get("rights") and role in ("owner", "engineer"):
+        # an unscoped factory member keeps his orders right on an edit of his own row (a role CHANGE to factory still drops it)
+        if old_row and old_row.get("rights") and (role in ("owner", "engineer") or (role == "oem" and old_row.get("role") == "oem")):
             row["rights"] = models.clean_rights(old_row.get("rights"), role)
+        cats = scope.clean_categories(body.get("categories") if "categories" in body else (old_row or {}).get("categories"), role)
+        if cats is not None:                                    # [] = scoped with no part; only an explicit null removes the limit
+            row["categories"] = cats
+            row.pop("rights", None)                             # a scoped supplier never holds the orders-and-prices right
+        seen["new"] = cats
+        company = scope.clean_company(body.get("company_id") if "company_id" in body else (old_row or {}).get("company_id"), role)
+        if company:
+            row["company_id"] = company
+        seen["company"] = ((old_row or {}).get("company_id"), company)
         members.append(row)
         d["members"] = models._unique_members(members)
         d["updated_at"] = models._now()
 
     store.mutate_file(die, config, "production.json", mut)
-    store.append_audit(die, config, models.audit_entry(_email(admin_user), "update", "members", email, {"role": role}))
+    snap = {"role": role}
+    if seen.get("old") != seen.get("new"):
+        snap["categories"] = {"old": seen.get("old"), "new": seen.get("new")}
+    if seen["company"][0] != seen["company"][1]:
+        snap["company_id"] = {"old": seen["company"][0], "new": seen["company"][1]}
+    store.append_audit(die, config, models.audit_entry(_email(admin_user), "update", "members", email, snap))
     return {}
+
+
+@router.get("/{die}/{config}/scope-preview")
+def admin_scope_preview(die: str, config: str, categories: Optional[str] = None, email: str = "", admin_user: dict = Depends(auth.require_admin)):
+    """What a factory member limited to ``categories`` would see in this production: the exact parts and files, and the parts of those
+    categories that are only PROPOSED (not confirmed, so hidden from him).  Three states, never mixed up: ``categories`` absent = All (the
+    whole production), present but empty = NO part, comma separated ids = those.  With ``email`` of a member: also what he gains and loses
+    against his current setting, and his STORED value as it is (``current_raw``, with ``current_unknown`` ids to repair).  Read only."""
+    from motor_ai_sim.production import scope
+    production = load_production(die, config)
+    if production is None:
+        raise HTTPException(status_code=404, detail="Production not found")
+    cats = None if categories is None else [c for c in (part_categories.normalize(x.strip().lower()) for x in categories.split(",")) if c]
+    out = scope.preview(die, config, cats) if cats is not None else {"categories": None, "whole_production": True}
+    out["choices"] = [{"id": c["id"], "en": c["en"], "zh": c["zh"]} for c in part_categories.CATEGORIES]
+    if email:
+        cur = scope.member_categories(email, production)
+        raw = next((m.get("categories") for m in production.get("members") or []
+                    if isinstance(m, dict) and str(m.get("email") or "").strip().lower() == email.strip().lower()), None)
+        out["current_raw"] = raw
+        out["current_unknown"] = [str(x) for x in (raw if isinstance(raw, list) else [raw] if raw is not None else [])
+                                  if part_categories.normalize(str(x).strip().lower()) is None]
+        if cur is not None and cats is not None:
+            before, after = scope.preview(die, config, cur), out
+            ids = lambda pv, k: {x.get("id") if k == "parts" else x.get("file_id") for x in pv[k]}       # noqa: E731
+            out["gains"] = {k: sorted(ids(after, k) - ids(before, k)) for k in ("parts", "files")}
+            out["loses"] = {k: sorted(ids(before, k) - ids(after, k)) for k in ("parts", "files")}
+        out["current"] = sorted(cur) if cur is not None else None
+    return out
 
 
 @router.delete("/{die}/{config}/members/{email}")

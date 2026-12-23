@@ -9,7 +9,7 @@ import html
 import re
 from typing import Any, Dict, List, Optional
 
-from motor_ai_sim.production import models
+from motor_ai_sim.production import categories, models
 
 
 def _bi(en: str, zh: str) -> dict:
@@ -58,12 +58,67 @@ _DEFAULT_ELECTRONICS = [
     ("t5", "Final inspection and packing", "终检与包装", "operation", [], ["t4"], "", ""),
 ]
 
+#: A small board in a box (owner 2026-12-14, the thrust-stand meters and control unit): the board house builds the PCBA, the box is
+#: drilled and assembled here, then the safety and function tests and the calibration.  Same tuple layout as _DEFAULT.
+_DEFAULT_PCBA_BOX = [
+    ("p1", "Incoming inspection of the PCBA, the box and the purchased parts", "PCBA、外壳与外购件来料检验", "check", ["PCB", "PCBA"], [],
+     "Board-house test report and the BOM / CPL revision on the order.", "制板厂测试报告；订单上的 BOM / CPL 版本。"),
+    ("p2", "PCBA: SMT assembly by the board house", "PCBA：制板厂贴片组装", "operation", ["PCB", "PCBA"], [], "", ""),
+    ("p3", "PCBA: visual inspection and through-hole parts", "PCBA：目检与插件焊接", "check", [], ["p1", "p2"], "", ""),
+    ("p4", "Box: drill and cut per the drilling table", "外壳：按钻孔表钻孔与开孔", "operation", ["Enclosure", "Box", "Panel"], ["p1"],
+     "Positions and sizes from the drilling table of the current revision.", "孔位与尺寸按当前版本的钻孔表。"),
+    ("p5", "Box assembly: board, connectors, wiring, fasteners", "外壳总装：电路板、连接器、接线、紧固件", "operation",
+     ["Connector", "Cable", "Screw", "Nut", "Washer", "Standoff"], ["p3", "p4"], "", ""),
+    ("p6", "Insulation (hipot) test, 100 V", "绝缘耐压测试 100 V", "check", [], ["p5"], "", ""),
+    ("p7", "Functional test", "功能测试", "check", [], ["p6"], "", ""),
+    ("p8", "Calibration and calibration record", "校准与校准记录", "check", [], ["p7"], "", ""),
+    ("p9", "Final inspection, labelling and packing", "终检、贴标与包装", "operation", [], ["p8"], "", ""),
+]
+
+#: A mechanical ASSEMBLY (product_type ``assembly``: a test stand - frame, carriage, cells, purchased parts).  Same tuple layout.
+_DEFAULT_ASSEMBLY = [
+    ("a1", "Incoming inspection of the made and purchased parts", "自制件与外购件来料检验", "check", [], [], "", ""),
+    ("a2", "Sub-assemblies", "部件组装", "operation", [], ["a1"], "", ""),
+    ("a3", "Final assembly", "总装", "operation", [], ["a2"], "Torques per the assembly drawing.", "拧紧力矩按装配图。"),
+    ("a4", "Wiring and electrical connection", "接线与电气连接", "operation", ["Cable", "Connector"], ["a3"], "", ""),
+    ("a5", "Functional check", "功能检查", "check", [], ["a4"], "", ""),
+    ("a6", "Calibration and calibration record", "校准与校准记录", "check", [], ["a5"], "", ""),
+    ("a7", "Final inspection and packing", "终检与包装", "operation", [], ["a6"], "", ""),
+]
+
+#: An empty start: one step for the editor to rename and extend.
+_BLANK = [("b1", "First step", "第一步", "operation", [], [], "", "")]
+
+#: The templates an editor may start the process from (``template_steps``), in the order the screen offers them.
+TEMPLATES: Dict[str, tuple] = {
+    "motor": ("Motor", "电机", _DEFAULT),
+    "controller": ("Power electronics (controller)", "功率电子（控制器）", _DEFAULT_ELECTRONICS),
+    "pcba_box": ("Board in a box (PCBA + box)", "盒装电路板（PCBA + 外壳）", _DEFAULT_PCBA_BOX),
+    "assembly": ("Mechanical assembly", "机械装配", _DEFAULT_ASSEMBLY),
+    "blank": ("Empty start", "空白开始", _BLANK),
+}
+#: the template a production shows while it has no saved steps
+DEFAULT_TEMPLATE = {"motor": "motor", "electronics": "controller", "assembly": "assembly"}
+
 KINDS = ("operation", "check")
 
 
+def templates() -> List[dict]:
+    """``[{id, title}]`` of the templates, in the screen's order."""
+    return [{"id": k, "title": _bi(en, zh)} for k, (en, zh, _t) in TEMPLATES.items()]
+
+
+def template_steps(template: str) -> List[dict]:
+    """The steps of one template (``KeyError`` for an unknown id)."""
+    return _steps_of(TEMPLATES[template][2])
+
+
 def default_steps(product_type: str = "motor") -> List[dict]:
+    return _steps_of(TEMPLATES[DEFAULT_TEMPLATE.get(product_type, "motor")][2])
+
+
+def _steps_of(table) -> List[dict]:
     out = []
-    table = _DEFAULT_ELECTRONICS if product_type == "electronics" else _DEFAULT
     for i, (sid, en, zh, kind, parts, after, nen, nzh) in enumerate(table, 1):
         out.append({"id": sid, "n": i, "title": _bi(en, zh), "kind": kind, "parts": list(parts), "after": list(after),
                     "note": _bi(nen, nzh) if (nen or nzh) else None})
@@ -130,7 +185,8 @@ def resolve_parts(step: dict, parts: List[dict]) -> List[dict]:
     for ref in step.get("parts") or []:
         for p in parts:
             en = ((p.get("name") or {}).get("en") or "")
-            if (p.get("id") == ref or en.startswith(ref)) and p.get("kind") != "assembly" and p not in out:
+            if (p.get("id") == ref or en.startswith(ref)) and p.get("kind") != "assembly" \
+                    and not categories.is_service_part(p) and p not in out:
                 out.append(p)
     return [{"id": p["id"], "name": p.get("name")} for p in out]
 

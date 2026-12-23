@@ -1,4 +1,5 @@
 {
+  "orgTree": {"count": "{count} projects"},
   "openComments": "Open comments",
   "openComment": "Open comment",
   "deliveryConflict": "Commercial requirements and the production plan differ. Review both values below.",
@@ -101,7 +102,6 @@
     "sections": "Specification sections",
     "load": "Load",
     "mission": "Mission",
-    "review": "Review",
     "requiredMark": "Required: needed before the specification can be submitted",
     "stepMissing": "{count} required still missing",
     "simMissingCount": "Simulation minimum: {count} missing",
@@ -626,6 +626,7 @@
   "writeMessage": "Write a project message",
   "send": "Send",
   "noEmail": "Messages stay in this project; email delivery is not enabled.",
+  "threadMoved": "The conversation of this project has moved.",
   "invite": "Invite member",
   "email": "Account email",
   "seesPrices": "Sees prices",
@@ -1192,6 +1193,12 @@
     "server": "On the server now: {running} running, {queued} waiting"
   },
   "productionView": {
+    "link": "Link",
+    "linkLabel": "Link a production",
+    "linkTip": "Productions that are not catalog motors (boards, assemblies) and are not linked to a project yet. The project's members then see them here read-only, like a motor's production.",
+    "unlink": "Unlink",
+    "unlinkTip": "Remove this production from the project. The production itself is not changed.",
+    "unlinkConfirm": "Unlink {name} from this project?",
     "none": "No production for the motors of this project yet.",
     "tip": "Production of each motor linked to this project. Members read tests, visible documents and the discussions opened to them.",
     "revision": "Rev {rev}",
@@ -1216,7 +1223,9 @@
       "load": "Loads"
     },
     "readiness": "Parts {received}/{total} ({pct} %), late {late}",
-    "readinessTip": "Parts received for assembly."
+    "readinessTip": "Parts received for assembly.",
+    "spec": "Spec: {spec}",
+    "specTip": "Spec: {spec} (current); as built: {built}."
   },
   "customerQuote": {
     "nextUnit": "Next unit",
@@ -1485,5 +1494,16 @@
     "loading": "Loading the existing sizes...",
     "none": "No existing size is listed right now.",
     "customHelp": "With a custom diameter the geometry is optimised for your diameter, which takes much longer than a calculation on one of the existing sizes. You can pick the existing sizes instead."
+  },
+  "agentPending": {
+    "title": "Waiting for your confirmation",
+    "tip": "Your AI agent prepared this and cannot do it for you. Confirm runs it as you, only if nothing changed since it was prepared; Reject drops it. Unconfirmed actions expire after 7 days.",
+    "row": "{agent} wants to {what} (open until {until}).",
+    "anAgent": "Your agent",
+    "confirm": "Confirm",
+    "reject": "Reject",
+    "kind": {
+      "spec_submit": "submit the specification (draft revision {revision}) to MOTRES"
+    }
   }
 }

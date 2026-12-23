@@ -307,9 +307,9 @@ def build_lines(die: str, config: str, list_name: str, bom_file: str, items: Any
     if len(items) > MAX_LINES:
         raise OrderError("too_many_items", "At most %d parts in one order." % MAX_LINES)
     rows = [r for r in (store.load_file(die, config, bom_file) or {}).get("rows", []) if isinstance(r, dict)]
-    position = {str(r.get("part_id")): i + 1 for i, r in enumerate(rows)}
     by_row = {str(r.get("part_id")): r for r in rows}
     parts = {str(p.get("id")): p for p in (store.load_file(die, config, "parts.json") or {}).get("parts", []) if isinstance(p, dict)}
+    position = {str(r.get("part_id")): i + 1 for i, r in enumerate(rows if list_name else categories.components_first(rows, parts.values()))}
     docs = [d for d in (store.load_file(die, config, "documents.json") or {}).get("documents", []) if isinstance(d, dict)]
     seen: set = set()
     lines = []
@@ -353,18 +353,17 @@ def build_lines(die: str, config: str, list_name: str, bom_file: str, items: Any
 
 
 def next_number(d: dict, year: Optional[int] = None) -> str:
-    """The readable number of the next order of a production: ``PO-<year>-<running number>``, unique and never reused (the counter is kept in the
-    file even when an order is deleted) - except the number of a DRAFT that was never placed and was the last one issued, which is given back
-    (``order_flow.delete_order``)."""
-    numbered = len([o for o in d.get("orders", []) if isinstance(o, dict) and o.get("number")])
-    kept = len([x for x in d.get("deleted", []) if isinstance(x, dict) and not x.get("returned")])           # a number given back is free again
-    d["counter"] = max(int(d.get("counter") or 0), numbered + kept) + 1
-    return "PO-%d-%03d" % (year or datetime.datetime.now(datetime.timezone.utc).year, d["counter"])
+    """The readable number of the next order: ``PO-<year>-<running number>``, unique across ALL productions and never reused, a deleted or
+    failed order's number included (``order_numbers``, owner 2026-12-17).  ``d`` (this production's orders file) is no longer counted."""
+    from motor_ai_sim.production import order_numbers
+    return order_numbers.allocate(year)
 
 
 def make_order(die: str, config: str, who: str, list_name: str, bom_file: str, company_id: str, items: Any, order_qty: int,
                allowed: Optional[list] = None, motors: Any = None, notes: str = "", supplier_note: str = "") -> dict:
-    """Validate, record the order and its PO draft; returns the stored order.  Raises ``OrderError``."""
+    """Validate, record the order and its PO draft; returns the stored order.  Raises ``OrderError``; a part that another order of this list still holds is
+    refused with that order's number (one active order per BOM position, ``order_bom.active_orders``)."""
+    from motor_ai_sim.production import order_bom
     company = chosen_supplier(company_id, allowed)              # an id outside the caller's set reads exactly like an unknown one
     n_motors = default_motors(order_qty, bool(list_name)) if motors is None else _whole(motors, 1, "The number of motors")
     lines = build_lines(die, config, list_name, bom_file, items, n_motors)
@@ -373,7 +372,10 @@ def make_order(die: str, config: str, who: str, list_name: str, bom_file: str, c
              "po": None, "history": [{"status": "draft", "at": models._now(), "by": who}], "attachments": [],
              "placed_at": None, "placed_by": None, "placed_on": None}
 
+    received = order_bom.received_total(die, config, {ln["part_id"] for ln in lines})
+
     def add(d):
+        order_bom.refuse_second([_normal(o) for o in d.get("orders", []) if isinstance(o, dict)], received, list_name, lines)
         order["number"] = next_number(d)
         d.setdefault("orders", []).append(order)
     store.mutate_file(die, config, ORDERS_FILE, add)
@@ -381,8 +383,7 @@ def make_order(die: str, config: str, who: str, list_name: str, bom_file: str, c
         order["po"] = _po_draft(die, config, who, order) if company["id"] else None            # no manufacturer yet: no PO draft until one is set
     except (ValueError, KeyError, OSError) as exc:             # the Directory refused the PO draft: no order is left behind and the person gets the reason, not a 500
         def drop(d):
-            d["orders"] = [o for o in d.get("orders", []) if o.get("id") != order["id"]]
-            d["counter"] = max(0, int(d.get("counter") or 0) - 1)
+            d["orders"] = [o for o in d.get("orders", []) if o.get("id") != order["id"]]     # its number stays spent (never reused)
         store.mutate_file(die, config, ORDERS_FILE, drop)
         raise OrderError("po_failed", "The draft purchase order could not be saved in the Directory: %s" % str(exc)[:200], status=502) from None
 
@@ -448,7 +449,7 @@ def summary(o: dict) -> dict:
         cats[ln.get("category")] = cats.get(ln.get("category"), 0) + 1
     return {**{k: o.get(k) for k in ("id", "number", "created_at", "created_by", "list", "status", "supplier", "po", "motors", "placed_at", "placed_by",
                                      "placed_on", "cancelled_at", "cancel_reason", "paid_on")},
-            "lines": len(lines), "pieces": sum(int(ln.get("qty") or 0) for ln in lines), "categories": cats, "files": files, "has_package": files > 0}
+            "lines": len(lines), "pieces": sum(int(ln.get("qty") or 0) for ln in lines if not categories.is_service(ln.get("category"))), "categories": cats, "files": files, "has_package": files > 0}
 
 
 #: The procurement-row fields the "ordered" step writes (and a revert restores).
@@ -457,7 +458,10 @@ PLACED_FIELDS = ("supplier", "ordered_on", "qty_ordered", "po_number", "updated_
 
 def mark_placed(die: str, config: str, order_id: str, who: str, ordered_on: Optional[str]) -> tuple[dict, list[dict]]:
     """The explicit "order placed" step: the supplier and the order date go to the procurement rows of the ordered parts (merged into the
-    row, never replacing it).  Returns ``(order, [{part_id, old, new}])``.  ``OrderError`` 409 when it was placed already."""
+    row, never replacing it), and the prices of its lines become the BOM prices (``order_bom``).  A part that was ordered and received before keeps its
+    receipts: the line records how many were there (``received_before``) and the row's ordered quantity is the sum.  Returns
+    ``(order, [{part_id, old, new}])``.  ``OrderError`` 409 when it was placed already, or when another placed order still holds one of its parts."""
+    from motor_ai_sim.production import order_bom
     order = get_order(die, config, order_id)
     if order is None:
         raise OrderError("not_found", "Order not found.", status=404)
@@ -467,17 +471,27 @@ def mark_placed(die: str, config: str, order_id: str, who: str, ordered_on: Opti
         raise OrderError("no_supplier", "Choose the manufacturer of this order before it is marked as ordered.", status=409)
     day = ordered_on or datetime.datetime.now(datetime.timezone.utc).date().isoformat()
     models.validate_iso_date(day, "ordered_on")
+    ids = {ln["part_id"] for ln in order["lines"]}
+    every = list_orders(die, config)
+    order_bom.refuse_second(every, order_bom.received_total(die, config, ids), order.get("list") or "", order["lines"], order_id, order_bom.PLACED)
     stamp = models._now()
     changes: list[dict] = []
     written: list[dict] = []
+    before: dict[str, float] = {}
+    again = {ln["part_id"] for o in every if o.get("placed_at") and (o.get("list") or "") == (order.get("list") or "") for ln in o["lines"]} & ids
 
     def put(d):
         rows = d.setdefault("rows", [])
         for ln in order["lines"]:
             idx = next((i for i, r in enumerate(rows) if isinstance(r, dict) and r.get("part_id") == ln["part_id"]), None)
             old = dict(rows[idx]) if idx is not None else {}
-            row = models.normalize_procurement_line({**old, "part_id": ln["part_id"], "supplier": order["supplier"]["name"], "ordered_on": day,
-                                                     "qty_ordered": ln["qty"], "po_number": order.get("number") or old.get("po_number", "")})
+            receipts = [x for x in old.get("receipts") or [] if isinstance(x, dict)]
+            # ordered again: the receipts of the earlier order stay in the row, so its order date stays the first one
+            got = (sum(float(x.get("qty") or 0) for x in receipts) if receipts else float(old.get("qty_received") or 0)) if ln["part_id"] in again else 0.0
+            before[ln["part_id"]] = got
+            first = min([day, *(str(x) for x in (old.get("ordered_on"), old.get("received_on"), *(r.get("date") for r in receipts)) if x)]) if got > 0 else day
+            row = models.normalize_procurement_line({**old, "part_id": ln["part_id"], "supplier": order["supplier"]["name"], "ordered_on": first,
+                                                     "qty_ordered": ln["qty"] + (int(got) if got == int(got) else got), "po_number": order.get("number") or old.get("po_number", "")})
             row["updated_by"], row["updated_at"] = who, stamp
             if idx is None:
                 rows.append(row)
@@ -496,9 +510,13 @@ def mark_placed(die: str, config: str, order_id: str, who: str, ordered_on: Opti
             if o.get("id") == order_id:
                 o["status"], o["placed_at"], o["placed_by"], o["placed_on"] = "ordered", stamp, who, day
                 o["placed_changes"] = written
+                for ln in o.get("lines") or []:
+                    ln["received_before"] = before.get(ln["part_id"], 0.0)
                 o.setdefault("history", []).append({"status": "ordered", "at": stamp, "by": who, "ordered_on": day})
     store.mutate_file(die, config, ORDERS_FILE, done)
-    return get_order(die, config, order_id), changes
+    placed = get_order(die, config, order_id)
+    order_bom.link_order(die, config, placed, None, who, "placed")
+    return placed, changes
 
 
 # ── the two downloads ────────────────────────────────────────────────────────
@@ -511,8 +529,18 @@ def _both(pair: dict) -> str:
 def unit_words(product_type: str = "motor") -> dict:
     """What an order counts: motors for a motor production, neutral "units 套" for any other product (a controller, an electronics board): the order sheet and the mail use these."""
     if product_type == "motor":
-        return {"en": "motors", "zh": "台电机", "head_total": "Motors 台数", "head_per": "Per motor 每台"}
-    return {"en": "units", "zh": "套", "head_total": "Units 套数", "head_per": "Per unit 每套"}
+        return {"en": "motors", "en_one": "motor", "zh": "台电机", "head_total": "Motors 台数", "head_per": "Per motor 每台"}
+    return {"en": "units", "en_one": "unit", "zh": "套", "head_total": "Units 套数", "head_per": "Per unit 每套"}
+
+
+def count_text(n: Any, product_type: str = "motor") -> dict:
+    """"1 motor" / "10 motors" (English singular for one; Chinese has no plural): the count of an order in the mail, its subject and its message."""
+    w = unit_words(product_type)
+    try:
+        one = int(n) == 1
+    except (TypeError, ValueError):
+        one = False
+    return {"en": "%s %s" % (n, w["en_one"] if one else w["en"]), "zh": "%s %s" % (n, w["zh"])}
 
 
 def build_xlsx(order: dict, production_title: str = "", product_type: str = "motor") -> bytes:
@@ -625,7 +653,7 @@ def build_zip(files: list[dict], dest: Path) -> int:
 def cancel_order(die: str, config: str, order_id: str, who: str, reason: str = "") -> dict:
     """Cancel an order (never deleted).  A draft is cancelled freely; an ordered or paid one only with a reason.  The PO draft in the Directory is
     marked cancelled.  What the order wrote into the procurement rows stays (supplier, order date, quantity): no silent rollback; the order shows
-    cancelled with the reason and the audit has the row."""
+    cancelled with the reason and the audit has the row.  Its price stays in the BOM as the last known one and can be edited there again (``order_bom.release``)."""
     order = get_order(die, config, order_id)
     if order is None:
         raise OrderError("not_found", "Order not found.", status=404)
@@ -646,4 +674,7 @@ def cancel_order(die: str, config: str, order_id: str, who: str, reason: str = "
                 o["status"], o["cancelled_at"], o["cancelled_by"], o["cancel_reason"] = "cancelled", stamp, who, reason
                 o.setdefault("history", []).append({"status": "cancelled", "at": stamp, "by": who, "reason": reason})
     store.mutate_file(die, config, ORDERS_FILE, done)
+    if order["status"] != "draft":
+        from motor_ai_sim.production import order_bom
+        order_bom.release(die, config, order, who, "cancelled")
     return get_order(die, config, order_id)

@@ -23,6 +23,7 @@ const BomInvoice: React.FC<{ ctx: ProdCtx; parts: Part[]; hasUnsavedEdits: boole
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [held, setHeld] = useState<string[]>([]);              // confirmed lines whose price a placed order holds: only their lead time was written
   const [docs, setDocs] = useState<DocumentRec[]>([]);
   const [list, setList] = useState<InvoiceProposalSummary[]>([]);
   const [prop, setProp] = useState<InvoiceProposal | null>(null);
@@ -73,6 +74,7 @@ const BomInvoice: React.FC<{ ctx: ProdCtx; parts: Part[]; hasUnsavedEdits: boole
     if (!lines.length) return;
     const r = await productionApi.confirmInvoice(ctx.die, ctx.config, prop.id, { lines });
     show(r.proposal);
+    setHeld((r.skipped ?? []).map((x) => `${partName(x.part_id)} (${x.order})`));
     onDone();
     await load();
   });
@@ -83,10 +85,11 @@ const BomInvoice: React.FC<{ ctx: ProdCtx; parts: Part[]; hasUnsavedEdits: boole
     <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
       <Button size="small" sx={{ textTransform: 'none' }} disabled={hasUnsavedEdits} onClick={() => setOpen(true)}>{t('invoice.open')}</Button>
       <HelpTip title={t('invoice.tip')} />
-      <Dialog open={open} onClose={busy ? undefined : () => { setOpen(false); setProp(null); setErr(null); }} maxWidth="lg" fullWidth>
+      <Dialog open={open} onClose={busy ? undefined : () => { setOpen(false); setProp(null); setErr(null); setHeld([]); }} maxWidth="lg" fullWidth>
         <DialogTitle sx={{ fontSize: 15 }}>{t('invoice.title')}</DialogTitle>
         <DialogContent sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
           {err && <Alert severity="error" sx={{ fontSize: 12.5 }}>{err}</Alert>}
+          {held.length > 0 && <Alert severity="warning" sx={{ fontSize: 12.5 }} onClose={() => setHeld([])} data-testid="invoice-held">{t('invoice.held', { list: held.join(', ') })}</Alert>}
           {!prop && (
             <>
               <Box sx={{ display: 'flex', gap: 1 }}>
@@ -142,7 +145,9 @@ const BomInvoice: React.FC<{ ctx: ProdCtx; parts: Part[]; hasUnsavedEdits: boole
                         <TableCell>{(() => {
                           const piece = done ? l.piece_price : (d.price.trim() === '' ? null : Number(d.price));
                           if (piece == null || !Number.isFinite(piece)) return '—';
+                          if (l.price_from_order) return l.price_from_order;
                           if (ctx.list) return piece;
+                          if (l.price_basis === 'per_order') return Math.round(piece * l.qty_expected * 1e6) / 1e6;
                           return l.qty_per_motor > 0 ? Math.round(piece * l.qty_per_motor * 1e6) / 1e6 : '—';
                         })()}</TableCell>
                         <TableCell>{done ? l.currency : (
@@ -179,7 +184,7 @@ const BomInvoice: React.FC<{ ctx: ProdCtx; parts: Part[]; hasUnsavedEdits: boole
               <Button size="small" variant="contained" disabled={busy} sx={{ textTransform: 'none' }} onClick={() => { void confirm(true); }}>{t('invoice.confirmAll')}</Button>
             </>
           )}
-          <Button size="small" disabled={busy} sx={{ textTransform: 'none' }} onClick={() => { setOpen(false); setProp(null); setErr(null); }}>{t('cancel')}</Button>
+          <Button size="small" disabled={busy} sx={{ textTransform: 'none' }} onClick={() => { setOpen(false); setProp(null); setErr(null); setHeld([]); }}>{t('cancel')}</Button>
         </DialogActions>
       </Dialog>
     </Box>

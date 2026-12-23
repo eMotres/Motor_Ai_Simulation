@@ -1,21 +1,44 @@
 # Production: orders
 
-You work in the BOM of a production. Orders are made from it.
+<!-- scope:full -->
+<!-- order_reader -->
+Orders are associated with parts from the production's **BOM**. Members who can open the **Orders** tab can review the order list, drawings and goods receipts. The order number and procurement details are also reflected on relevant BOM rows.
+<!-- /order_reader -->
+<!-- /scope:full -->
 
-**Making an order.** In the BOM pick parts by category (or tick single parts), choose a quantity and press **Order this part** / **Make order**. The manufacturer can stay empty: **Not chosen yet – save as draft** keeps a draft without one. The manufacturer comes from the Directory list; **+ Add manufacturer** adds a new company for the administrators to review. You get an **Excel list** and a **ZIP of drawings and models**; nothing is sent to the manufacturer from the app and no price is ever in these files.
-
-**Laser nesting.** Only copper plates and FR4 insulation are nested for laser cutting, one sheet per material and thickness (sheet width 500 mm, gap 1 mm by default; **Sheet width, mm**, **Gap, mm**, **Allow mirroring**). Stator and rotor lamination plates are not laser-cut and are not nested. A part with no thickness or no single DXF holds its group back; the nesting is made in the background and **Make nesting again** repeats it.
-
-**Positions.** While the order is a draft, **Add position** adds parts and **Remove** takes one out (the last one cannot be removed: delete the draft). Quantities can be edited; press **Save changes** (or **Save positions**) before anything else. A placed order cannot change its positions: **Revert to draft** first.
-
-**Life of an order.** Draft → **Mark as ordered** (writes the manufacturer, date, quantity and the order number into the ordering status of the parts) → **Mark as paid** (a status mark only: nothing is paid in the app, no bank data is kept). **Revert to draft** is for an order marked as ordered by mistake (not paid, nothing received). **Cancel order** needs a reason and keeps the order in the list as cancelled; **Delete draft** removes only a draft (its PO draft is cancelled, the number is not reused). **Receive** records the goods receipt (accepted / rejected quantities). Each order has a number; the draft purchase order (PO) sits in the Directory, which only administrators read, so note the number.
+<!-- bom_prices -->
+**Price / motor** is the cost of one motor's BOM line, not a piece price. In **Tooling**, **Unit price** is per piece. **Assembly cost** is one value per motor, added to per-motor cost and multiplied by order quantity.
+<!-- /bom_prices -->
 
 <!-- prices -->
-**Prices.** Prices of an order are visible only to those who may see order prices, and are never in the Excel or the ZIP. **Price history** shows how the price of a part changed and why. **Apply prices to the BOM** (**Apply**) copies the order's piece price into the BOM: the motor BOM stores the piece price × the quantity per motor. Parts that are not in the BOM or have no quantity per motor are skipped and named. **Assembly cost** is one value per motor for the whole production: enter it in the cost summary under the BOM, in the line **Assembly cost** (amount, currency, note). It is added to the cost per motor and multiplied by the order quantity. The owner, administrators and the named member of the manufacturer with the orders right can change it; anyone else who sees prices can only read it. It is also in the BOM Excel export.
+Accounts with order-price visibility can see purchase amounts on orders. **Price history** shows changes and their reasons. The manufacturer does not see the production owner's margin.
+<!-- edit -->
+Once an order is placed, its prices are the BOM prices, scaled by the BOM quantity per motor. The price field in the BOM is then locked and shows the order number: change the price in the order. When the order is cancelled or reverted to a draft, the last price stays in the BOM and can be edited there.
+<!-- /edit -->
 <!-- /prices -->
 
 <!-- edit -->
-**Prices from an invoice.** **Fill from invoice** / **Upload invoice (PDF, xlsx, photo)** reads a factory invoice with the server agent and proposes prices and lead times; nothing changes until **Confirm selected** or **Confirm all**. Lines matched by name are marked **Matched by name: check**; lines not matched to the list are never applied.
+**Create and place an order.** In **BOM**, choose parts or categories, choose a quantity and select **Order this part** / **Make order**. You can leave the manufacturer unselected and choose **Not chosen yet – save as draft**. The app creates an Excel list and a ZIP of available drawings/models. In **Place the order**, review the message and email preview. **Place, post the message and send the e-mail** records the order and sends the shown email; **Place and post the message** records the order without email. Nothing is sent before you choose one of those actions. The email may be sent without the supplier having an email saved by entering **To** in the preview.
+
+**Laser nesting.** Copper plates and FR4 insulation are nested by material and thickness. Stator and rotor laminations are not laser-cut in this nesting. A material group waits if any part is missing its thickness or does not have exactly one valid DXF; nesting runs in the background, and **Make nesting again** retries it.
+
+**Draft positions.** Use **Add position** to add parts and **Remove** to remove a line. Change quantities and select **Save changes** / **Save positions** before continuing. A placed order's positions cannot be edited; use **Revert to draft** only for an order that is not paid and has no receipt.
+
+**Order states.** **Mark as ordered** writes the manufacturer, date, quantity and order number to procurement status. **Mark as paid** is only a status mark. **Cancel order** requires a reason and keeps the cancelled order in the list. **Delete draft** removes a draft only.
+
+**Send to supplier.** After placing an order, **Send to supplier** opens a preview of recipient, CC, subject, text, files and delivery mode. Review the preview and choose **Send**; a repeat send asks for confirmation with **Send again**. A failed or unavailable mail service does not undo the placed order. Files in the package use the current revision.
+
+Authorized order editors can create, edit, place, mark paid, cancel or delete orders, subject to the order state. **Fill from invoice** / **Upload invoice (PDF, xlsx, photo)** proposes extracted order values; review and select **Confirm selected** or **Confirm all** before applying. Lines marked **Matched by name: check** need review; unmatched lines are not applied.
 <!-- /edit -->
 
-**Who can do what.** The owner of the production and administrators can do everything. A named member of the manufacturer (OEM) who was given the orders right can also create, change, place, pay, cancel and delete orders and sees and edits the purchase prices. An engineer can only look: orders, drawings and goods receipts, and the purchase prices, but cannot change them. The OEM's margin is never shown to the manufacturer. If the person asking cannot do something, say who can; never promise an action the rights block below does not allow.
+<!-- scope:full -->
+<!-- order_reader -->
+<!-- receipt_editor -->
+**Receive goods.** Use **Receive** to record total, accepted and rejected quantities for each receipt; accepted plus rejected must equal total received.
+<!-- /receipt_editor -->
+<!-- /order_reader -->
+<!-- /scope:full -->
+
+<!-- scope:full -->
+**Who can do what.** The owner of the production and administrators can do everything. A named member of the manufacturer (OEM) who was given the orders right can also create, change, place, mark paid, cancel and delete orders. Other members can only look, as far as their access allows. If the person asking cannot do something, say who can; never promise an action the rights block does not allow.
+<!-- /scope:full -->

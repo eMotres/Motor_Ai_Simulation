@@ -243,5 +243,23 @@
         ]
       }
     }
+  },
+  "development": {
+    "min_role": "engineer",
+    "subs": [],
+    "docs": ["development"],
+    "keys": {}
+  },
+  "motors": {
+    "min_role": "engineer",
+    "subs": [],
+    "docs": ["motors"],
+    "keys": {}
+  },
+  "compare": {
+    "min_role": "engineer",
+    "subs": [],
+    "docs": ["compare"],
+    "keys": {}
   }
 }

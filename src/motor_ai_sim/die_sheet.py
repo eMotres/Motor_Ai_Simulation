@@ -18,7 +18,13 @@ import json
 from typing import Any, Dict, Mapping, Optional
 
 #: the motor's, not the sheet's (owner rule 2026-11-17): magnet fill, magnet segmentation, the liner
-MOTOR_KEYS = frozenset({"magnet_fill_down", "magnet_fill_up", "magnet_fill_radius", "magnet_lamination", "sleeve_thickness"})
+MOTOR_KEYS = frozenset({"magnet_fill_down", "magnet_fill_up", "magnet_fill_radius", "magnet_lamination", "sleeve_thickness",
+                        # the block magnet's chamfer: the pocket is the sharp block with its own corner radius, so the chamfer
+                        # never moves the lamination (magnet_width and pocket_corner_r do: sheet keys) - EXCEPT with
+                        # pocket_follows_chamfer on, where the pocket is the chamfered outline (see sheet_of)
+                        "magnet_chamfer",
+                        # the heel magnet's bottom chamfer: like magnet_chamfer (2026-12-15)
+                        "magnet_chamfer_bottom"})
 #: computed from the inputs (cadquery_geometry / derived_geometry): compared through their inputs
 DERIVED_KEYS = frozenset({"stator_outer_radius", "stator_inner_radius", "num_slots", "num_poles", "angle_slot", "angle_pole",
                           "slot_pitch", "pole_pitch", "rotor_outer_radius", "rotor_inner_radius", "slot_width"})
@@ -45,10 +51,26 @@ def _canon(v: Any) -> Any:
 def sheet_of(geometry: Mapping[str, Any]) -> Dict[str, Any]:
     """The sheet keys of an effective geometry (die geometry with the configuration's overrides on top), canonical."""
     skip = _free_keys() | MOTOR_KEYS | DERIVED_KEYS | IGNORED_KEYS
+    from motor_ai_sim.geometry.motor_geometry import optional_value
+    if optional_value("pocket_follows_chamfer", geometry) > 0.0:
+        # the pocket follows the magnet's chamfer (opt-in, 2026-12-14): the chamfer cuts the lamination, the corner radius does not
+        skip = (skip - {"magnet_chamfer", "magnet_chamfer_bottom"}) | {"pocket_corner_r"}
+    else:
+        skip = skip | {"pocket_follows_chamfer"}       # an explicit off is the sheet without the key
+    if optional_value("magnet_heel", geometry) > 0.0 and optional_value("magnet_width", geometry) > 0.0:
+        # the heel magnet (2026-12-15): its pocket's bottom sits on the magnet_fill_down rays, so that fill shapes the lamination
+        skip = skip - {"magnet_fill_down"}
+    else:
+        skip = skip | {"magnet_heel", "magnet_chamfer_bottom"}
     out = {k: _canon(v) for k, v in (geometry or {}).items() if k not in skip and v is not None}
     for k, d in DEFAULTS.items():
         if out.get(k) in (None, "", 0.0):
             out[k] = d
+    from motor_ai_sim.geometry.motor_geometry import RIB_ROOT_FILLET, rib_root_fillet_r
+    r = rib_root_fillet_r(geometry)                  # the one definition of "off" (a numeric string is its number); absent when off
+    out.pop(RIB_ROOT_FILLET, None)
+    if r > 0.0:
+        out[RIB_ROOT_FILLET] = _canon(r)
     return {k: v for k, v in out.items() if v is not None}
 
 

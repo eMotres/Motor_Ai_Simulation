@@ -20,7 +20,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
 
-from motor_ai_sim.production import access, categories, models, order as O, order_flow as F, order_nesting as NS, order_send as OS, store
+from motor_ai_sim.production import access, categories, models, order as O, order_flow as F, order_nesting as NS, order_place as OP, order_quotes as OQ, order_send as OS, store
 from motor_ai_sim.production import routes as R
 
 router = APIRouter(prefix="/api/production", tags=["production"])
@@ -85,8 +85,23 @@ async def make_order(request: Request, die: str, config: str):
 
 @router.get("/{die}/{config}/orders")
 def list_orders(request: Request, die: str, config: str):
-    _editor(request, die, config)
-    return {"orders": [O.summary(o) for o in reversed(O.list_orders(die, config))]}
+    """The orders, newest first.  Who sees order prices (``can_see_order_prices``) also gets each order's ``totals`` per currency and how many of
+    its lines are priced (owner 2026-12-16: the total of an order in its row); nobody else gets either."""
+    user, production = _editor(request, die, config)
+    with_prices = access.can_see_order_prices(user, production)
+    out = []
+    for o in reversed(O.list_orders(die, config)):
+        row = O.summary(o)
+        if with_prices:
+            prices = F.prices_of(die, config, o["id"])
+            totals: dict = {}
+            for ln in o.get("lines") or []:
+                p = prices.get(ln["part_id"])
+                if p:
+                    totals[p["currency"]] = round(totals.get(p["currency"], 0.0) + p["unit_price"] * ln["qty"], 2)
+            row.update(totals=totals, priced=sum(1 for ln in o.get("lines") or [] if prices.get(ln["part_id"])))
+        out.append(row)
+    return {"orders": out}
 
 
 @router.get("/{die}/{config}/orders/{order_id}")
@@ -151,6 +166,72 @@ async def download_order_zip(request: Request, die: str, config: str, order_id: 
     return _attachment(data, "%s_package.zip" % (found.get("number") or order_id[-8:]), "application/zip")
 
 
+# ── one order line on its own (owner 2026-12-15: «мне нужно отдельно чертежи и степ-файлы на эти позиции») ───────────────────────────
+
+def _line(request: Request, die: str, config: str, order_id: str, part_id: str) -> tuple[dict, dict, dict, dict, list]:
+    """(user, production, order, line, files) of one line, read only (nothing of the order is written, also for a draft).  ``files`` = the
+    part's CURRENT drawing (PDF) and STEP, one per kind, by the same resolver as the Parts tab (``routes._part_files``: superseded and
+    archived files left out, internal ones hidden by the caller's own rule)."""
+    user, production = _editor(request, die, config)
+    found = O.get_order(die, config, order_id)
+    if found is None:
+        raise HTTPException(status_code=404, detail="Order not found")
+    line = next((ln for ln in found.get("lines") or [] if str(ln.get("part_id")) == part_id), None)
+    if line is None:
+        raise HTTPException(status_code=404, detail="Order line not found")
+    per_part = {o["part_id"]: o["files"] for o in R._part_files(die, config, user, production, found.get("list") or "")}
+    files, seen = [], set()
+    for f in per_part.get(part_id) or []:
+        if f.get("kind") in ("pdf", "step") and f["kind"] not in seen:
+            seen.add(f["kind"])
+            files.append(f)
+    return user, production, found, line, files
+
+
+@router.get("/{die}/{config}/orders/{order_id}/lines/{part_id}")
+def get_order_line(request: Request, die: str, config: str, order_id: str, part_id: str):
+    """One line of an order: the part's name, revision and quantity as ordered, and its current drawing and STEP."""
+    _user, _production, found, line, files = _line(request, die, config, order_id, part_id)
+    return {"order_id": order_id, "number": found.get("number"), "status": found.get("status"), "part_id": part_id,
+            "position": line.get("position"), "name": line.get("name"), "revision": line.get("revision"),
+            "qty_per_motor": line.get("qty_per_motor"), "motors": line.get("motors"), "spares": line.get("spares"), "qty": line.get("qty"),
+            "files": files}
+
+
+@router.get("/{die}/{config}/orders/{order_id}/lines/{part_id}/package.zip")
+async def download_order_line_zip(request: Request, die: str, config: str, order_id: str, part_id: str):
+    """The ZIP of one line: its current drawing and STEP, named like the order package.  404 when the part has no such file."""
+    user, _production, found, line, files = _line(request, die, config, order_id, part_id)
+    if not files:
+        raise HTTPException(status_code=404, detail="This position has no drawing or model.")
+    import io
+    import zipfile
+    part = (line.get("name") or {}).get("en") or (line.get("name") or {}).get("zh") or part_id
+    stem = "%02d_%s" % (int(line.get("position") or 0), O.zip_label(part))
+    label = {"pdf": "drawing", "step": "model"}
+    used: set = set()
+    buf = io.BytesIO()
+    read = []
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for f in files:
+            path = store.read_uploaded_file(die, config, f["file_id"])
+            if path is None:
+                continue
+            ext = __import__("pathlib").Path(f["name"]).suffix.lower() or {"pdf": ".pdf", "step": ".step"}[f["kind"]]
+            rev = line.get("revision")
+            arc = R._unique_zip_name(stem, "%s_%s%s" % (stem, label[f["kind"]] + (("_rev" + rev) if f["kind"] == "pdf" and rev else ""), ext), used)
+            data = path.read_bytes()
+            zf.writestr(arc, data)
+            read.append((f, arc, data))
+    if not read:
+        raise HTTPException(status_code=404, detail="This position has no drawing or model.")
+    extra = {"supplier": found.get("supplier"), "order_id": order_id, "part_id": part_id}
+    for f, arc, data in read:
+        await run_in_threadpool(R._trace_file_read, request, user, die, config, f["file_id"], arc, data, "order_line_package", extra)
+    R._audit(R._email(user), die, config, "download", "order_line_package", order_id, {"part_id": part_id, "files": [f["file_id"] for f, _a, _d in read]})
+    return _attachment(buf.getvalue(), "%s_%s.zip" % (found.get("number") or order_id[-8:], stem), "application/zip")
+
+
 def _flow(fn, *args):
     try:
         return fn(*args)
@@ -178,11 +259,15 @@ async def order_placed(request: Request, die: str, config: str, order_id: str):
     user, _production = _writer(request, die, config)
     body = await _json(request)
     placed, changes = await run_in_threadpool(_flow, O.mark_placed, die, config, order_id, R._email(user), (body or {}).get("ordered_on") if isinstance(body, dict) else None)
+    _audit_placed(user, die, config, order_id, placed, changes)
+    R._touch(die, config)
+    return {"order": O.summary(placed), "changes": changes}
+
+
+def _audit_placed(user: dict, die: str, config: str, order_id: str, placed: dict, changes: list) -> None:
     for ch in changes:
         R._audit(R._email(user), die, config, "update", "order_procurement", ch["part_id"], {"order_id": order_id, "old": ch["old"], "new": ch["new"]})
     R._audit(R._email(user), die, config, "update", "order", order_id, {"status": "ordered", "number": placed.get("number"), "ordered_on": placed["placed_on"]})
-    R._touch(die, config)
-    return {"order": O.summary(placed), "changes": changes}
 
 
 @router.post("/{die}/{config}/orders/{order_id}/revert")
@@ -205,7 +290,8 @@ async def revert_order(request: Request, die: str, config: str, order_id: str):
 
 @router.patch("/{die}/{config}/orders/{order_id}")
 async def edit_order(request: Request, die: str, config: str, order_id: str):
-    """A draft: ``items`` (positions with ``part_id``, ``spares``, ``qty``), ``motors``, ``supplier_id``, ``notes``.  Later: ``notes`` only."""
+    """A draft: ``items`` (positions with ``part_id``, ``spares``, ``qty``), ``motors``, ``supplier_id``, ``notes``.  Later: ``notes``, and ``quantities``
+    (``{part_id: quantity}``, not below what is received)."""
     user, production = _writer(request, die, config)
     body = await _json(request)
     current = O.get_order(die, config, order_id)
@@ -215,9 +301,11 @@ async def edit_order(request: Request, die: str, config: str, order_id: str):
     allowed = await run_in_threadpool(O.allowed_suppliers, access.is_admin(user), production, die, config)
     updated = await run_in_threadpool(_flow, F.update_order, die, config, order_id, R._email(user), body, list_name, R._bom_file(list_name),
                                       R._list_order_qty(production, list_name), allowed)
-    R._audit(R._email(user), die, config, "update", "order", order_id, {"edited": sorted(k for k in (body or {}) if k in ("items", "motors", "supplier_id", "notes", "supplier_note")),
+    R._audit(R._email(user), die, config, "update", "order", order_id, {"edited": sorted(k for k in (body or {}) if k in ("items", "motors", "quantities", "supplier_id", "notes", "supplier_note")),
                                                                        "number": updated.get("number"), "status": updated["status"]})
-    if {"items", "motors"} & set(body or {}):
+    if "quantities" in (body or {}):
+        R._touch(die, config)
+    if {"items", "motors", "quantities"} & set(body or {}):
         await run_in_threadpool(NS.schedule, die, config, order_id)                   # the quantities changed: nest again (the cache answers an unchanged set)
     return F.public(die, config, updated, access.can_see_order_prices(user, production))
 
@@ -290,37 +378,15 @@ async def order_attachment(request: Request, die: str, config: str, order_id: st
 
 @router.put("/{die}/{config}/orders/{order_id}/prices")
 async def order_prices(request: Request, die: str, config: str, order_id: str):
-    """Prices per line, typed in (``{"lines": {part_id: {unit_price, currency}}}``): their own file, only for who passes ``can_edit_costs``."""
+    """Prices per line, typed in (``{"lines": {part_id: {unit_price, currency}}}``): their own file, only for who passes ``can_edit_costs``.  The prices of a
+    placed order go into the BOM (``order_bom``)."""
     user, production = _writer(request, die, config)
     _price_right(user, production)
     body = await _json(request)
     await run_in_threadpool(_flow, F.set_prices, die, config, order_id, R._email(user), body)
     R._audit(R._email(user), die, config, "update", "order_prices", order_id, {"parts": sorted(((body or {}).get("lines") or {}))})
+    R._touch(die, config)
     return F.public(die, config, O.get_order(die, config, order_id), True)
-
-
-@router.get("/{die}/{config}/bom/price-suggestions")
-async def bom_price_suggestions(request: Request, die: str, config: str):
-    """For the BOM: the parts whose newest placed order price differs from the BOM price (``?list=tooling`` for the tooling list).  Only who holds the price right;
-    everybody else gets an empty answer - the marks do not exist for an engineer without the right."""
-    user, production = _editor(request, die, config)
-    if not access.can_see_order_prices(user, production):
-        return {"suggestions": {}}
-    return {"suggestions": await run_in_threadpool(F.price_suggestions, die, config, bool(R._list_name(request)))}
-
-
-@router.post("/{die}/{config}/orders/{order_id}/prices/apply-to-bom")
-async def order_prices_to_bom(request: Request, die: str, config: str, order_id: str, dry_run: bool = False):
-    """*Apply prices to the BOM* (explicit, the price right): body ``{"parts"?: [part_id...]}``; ``?dry_run=1`` lists old -> new and writes nothing.  The BOM cost of each
-    line is written by the same code as the invoice confirm and the row records this order as its source; the audit names the order."""
-    user, production = _editor(request, die, config)
-    _price_right(user, production)
-    body = await _json(request)
-    out = await run_in_threadpool(_flow, F.apply_prices_to_bom, die, config, order_id, R._email(user), body, dry_run or bool(isinstance(body, dict) and body.get("dry_run")))
-    if not out["dry_run"] and out["changes"]:
-        R._audit(R._email(user), die, config, "update", "order_to_bom", order_id, {"number": out["order"]["number"], "list": out["list"], "changes": out["changes"]})
-        R._touch(die, config)
-    return out
 
 
 @router.post("/{die}/{config}/orders/{order_id}/prices/from-invoice")
@@ -331,6 +397,7 @@ async def order_prices_from_invoice(request: Request, die: str, config: str, ord
     body = await _json(request)
     await run_in_threadpool(_flow, F.prices_from_invoice, die, config, order_id, R._email(user), str((body or {}).get("doc_id") or ""))
     R._audit(R._email(user), die, config, "update", "order_prices", order_id, {"from_invoice": str((body or {}).get("doc_id") or "")})
+    R._touch(die, config)
     return F.public(die, config, O.get_order(die, config, order_id), True)
 
 
@@ -455,6 +522,82 @@ async def order_send(request: Request, die: str, config: str, order_id: str):
                                                                          "mode": record["mode"], "files": record["files"]})
     R._touch(die, config)
     return record
+
+
+@router.post("/{die}/{config}/orders/{order_id}/prices/{part_id}/dismiss-replaced")
+def dismiss_replaced_price(request: Request, die: str, config: str, order_id: str, part_id: str):
+    """Take the "was X (invoice)" note off a line whose price a supplier quote replaced (the price and its history stay)."""
+    user, production = _writer(request, die, config)
+    if O.get_order(die, config, order_id) is None or not OQ.dismiss_replaced(die, config, order_id, part_id):
+        raise HTTPException(status_code=404, detail="Nothing to dismiss")
+    R._audit(R._email(user), die, config, "update", "order_price", part_id, {"order_id": order_id, "dismissed": "replaced"})
+    return F.public(die, config, O.get_order(die, config, order_id), access.can_see_order_prices(user, production))
+
+
+# ── place the order and tell the supplier, in one confirmation (owner 2026-12-16; production/order_place.py) ──────────────────────────
+
+@router.get("/{die}/{config}/orders/{order_id}/place/preview")
+async def order_place_preview(request: Request, die: str, config: str, order_id: str):
+    """What the place window shows: the mail exactly as Send would send it, the message of the order thread, who of the supplier reads it, why
+    placing or mailing is not possible, and the ``digest`` the place step sends back.  Nothing is changed or sent."""
+    user, production = _writer(request, die, config)
+    found = O.get_order(die, config, order_id)
+    if found is None:
+        raise HTTPException(status_code=404, detail="Order not found")
+    return await run_in_threadpool(OP.preview, die, config, found, user, production)
+
+
+@router.post("/{die}/{config}/orders/{order_id}/place")
+async def order_place(request: Request, die: str, config: str, order_id: str):
+    """Draft -> Ordered, the message in the order thread and the mail to the supplier, after ONE confirmation of the shown texts.  Body
+    ``{"digest", "ordered_on"?, "mail": {"send": bool, "cc", "subject", "body", "to"?, "save_address"?, "confirm_resend"?}}``.  Refused for an
+    agent account (403 ``agent``) and when the order changed since the preview (409 ``stale_preview``).  A mail that cannot go is refused
+    BEFORE anything changes.  The mail goes before the message: the message says "sent to you by e-mail" only when it was sent; a mail that
+    fails at the mail server leaves the order placed and the message posted without that sentence, and the answer says so (Send again)."""
+    user, production = _writer(request, die, config)
+    if OP.is_agent(user):
+        raise HTTPException(status_code=403, detail={"code": "agent", "message": "An agent account cannot place an order with a message to the supplier; use the plain Ordered step."})
+    found = O.get_order(die, config, order_id)
+    if found is None:
+        raise HTTPException(status_code=404, detail="Order not found")
+    body = await _json(request)
+    body = body if isinstance(body, dict) else {}
+    mail = body.get("mail") if isinstance(body.get("mail"), dict) else {}
+    p = await run_in_threadpool(OP.preview, die, config, found, user, production)
+    if p["disabled"]:
+        raise HTTPException(status_code=409, detail={"code": "cannot_place", "message": "Not possible: %s." % ", ".join(p["disabled"])})
+    if str(body.get("digest") or "") != p["digest"]:
+        raise HTTPException(status_code=409, detail={"code": "stale_preview", "message": "The order changed since the preview; open the window again."})
+    send = mail.get("send") is True
+    if send:                                                              # everything that would refuse the mail is checked before the order moves
+        if p["mail"]["disabled"]:
+            raise HTTPException(status_code=422, detail={"code": "cannot_send", "message": "The mail cannot go: %s." % ", ".join(p["mail"]["disabled"])})
+        if not p["mail"]["to"] and not OS.clean_addresses(mail.get("to")):
+            raise HTTPException(status_code=422, detail={"code": "no_recipient", "message": "Type the supplier's e-mail address in To."})
+        if OS.previous_sends(found) and mail.get("confirm_resend") is not True:
+            raise HTTPException(status_code=409, detail={"code": "already_sent", "message": "This order was already sent; confirm to send it again."})
+    placed, changes = await run_in_threadpool(_flow, O.mark_placed, die, config, order_id, R._email(user), body.get("ordered_on"))
+    _audit_placed(user, die, config, order_id, placed, changes)
+    record: dict = {"result": "skipped"}
+    if send:                                                              # the mail first: the message says "sent by e-mail" only when it was
+        try:
+            tied = {s["id"] for s in O.allowed_suppliers(access.is_admin(user), production, die, config)}
+            record = await run_in_threadpool(OS.send, die, config, O.get_order(die, config, order_id), user, production, cc=mail.get("cc"),
+                                             subject=mail.get("subject"), body=mail.get("body"), confirm_resend=mail.get("confirm_resend") is True,
+                                             to=mail.get("to"), save_address=mail.get("save_address") is True,
+                                             may_save_address=str((placed.get("supplier") or {}).get("id") or "") in tied)
+            R._audit(R._email(user), die, config, "send", "order_mail", order_id, {"to": record["to"], "cc": record["cc"], "result": record["result"],
+                                                                                 "sha256": record["sha256"], "mode": record["mode"], "files": record["files"]})
+        except OS.SendError as exc:                                       # the order is placed; the message goes without the e-mail sentence
+            record = {"result": "failed", "code": exc.code, "message": str(exc)}
+    text = p["message"]["mail" if record.get("result") == "sent" else "no_mail"]
+    posted = await run_in_threadpool(OP.post_message, die, config, placed, R._email(user), text)
+    posted["mailed_text"] = record.get("result") == "sent"
+    if posted["new_thread"]:
+        R._audit(R._email(user), die, config, "create", "thread", posted["thread_id"], {"order_id": order_id})
+    R._audit(R._email(user), die, config, "create", "thread_message", posted["message_id"], {"thread_id": posted["thread_id"]})
+    R._touch(die, config)
+    return {"order": O.summary(placed), "changes": changes, "message": posted, "mail": record}
 
 
 link_router = APIRouter(prefix="/api/order-links", tags=["production"])

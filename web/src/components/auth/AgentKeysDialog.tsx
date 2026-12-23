@@ -3,6 +3,9 @@ import { useTranslation } from 'react-i18next';
 import { Alert, Box, Button, Checkbox, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, Table, TableBody, TableCell, TableHead, TableRow, TextField, Tooltip, Typography } from '@mui/material';
 import { getStoredToken } from '../../lib/localAuth';
 
+/** submit delegation (agent_actions.SUBMIT_SCOPE): never ticked by default, grantable only while the server enables it */
+const SUBMIT_SCOPE = 'projects:submit';
+
 const API = (import.meta.env.VITE_API_URL ?? 'http://localhost:8001').replace(/\/$/, '');
 interface KeyRow { id: string; name: string; prefix: string; scopes: string[]; created_at: number; last_used_at: number | null; active: boolean }
 interface GrantRow { id: string; client_name: string; scopes: string[]; created_at: number; last_used_at: number | null; revoked_at: number | null; active: boolean }
@@ -27,6 +30,9 @@ const AgentKeysDialog: React.FC<{ open: boolean; onClose: () => void; targetEmai
   const [allScopes, setAllScopes] = useState<string[]>([]);
   const [scopeText, setScopeText] = useState<Record<string, string>>({});
   const [simPerDay, setSimPerDay] = useState<number | null | undefined>();
+  // submit delegation (projects:submit) can be granted only while the server enables it; until then the box is shown but disabled
+  const [submitDelegation, setSubmitDelegation] = useState(false);
+  const [scopeNote, setScopeNote] = useState<string | null>(null);
   const [scopes, setScopes] = useState<string[]>([]);
   const [name, setName] = useState('');
   const [fresh, setFresh] = useState<string | null>(null);
@@ -37,12 +43,13 @@ const AgentKeysDialog: React.FC<{ open: boolean; onClose: () => void; targetEmai
   const load = useCallback(async (ticket: number) => {
     setBusy(true); setErr(null);
     try {
-      const data = await call<{ keys: KeyRow[]; scopes: string[]; default_scopes?: string[]; scope_descriptions?: Record<string, string>; limits?: { simulations_per_day?: number | null } }>(keyBase);
+      const data = await call<{ keys: KeyRow[]; scopes: string[]; default_scopes?: string[]; scope_descriptions?: Record<string, string>; limits?: { simulations_per_day?: number | null }; submit_delegation?: boolean }>(keyBase);
       if (ticket !== generation.current) return;
       setRows(data.keys); setAllScopes(data.scopes); setScopeText(data.scope_descriptions ?? {}); setSimPerDay(data.limits?.simulations_per_day);
+      setSubmitDelegation(data.submit_delegation === true);
       // owner 2026-11-29: "Normal web API" is ticked by default wherever it is offered (agent accounts)
       const defaults = [...(data.default_scopes ?? data.scopes), ...(data.scopes.includes('web_api') ? ['web_api'] : [])]
-        .filter((scope, i, all) => all.indexOf(scope) === i);
+        .filter((scope, i, all) => all.indexOf(scope) === i && scope !== SUBMIT_SCOPE);   // submit delegation is never a default
       setScopes((current) => current.filter((scope) => data.scopes.includes(scope)).length ? current.filter((scope) => data.scopes.includes(scope)) : defaults);
       if (!targetEmail) {
         const oauth = await call<{ grants: GrantRow[] }>('/api/oauth/grants');
@@ -57,17 +64,18 @@ const AgentKeysDialog: React.FC<{ open: boolean; onClose: () => void; targetEmai
   useEffect(() => {
     const ticket = ++generation.current;
     setRows([]); setGrants([]); setAllScopes([]); setScopeText({}); setSimPerDay(undefined); setScopes([]); setName(''); setFresh(null); setErr(null); setBusy(false);
+    setSubmitDelegation(false); setScopeNote(null);
     if (open) void load(ticket);
     return () => { generation.current += 1; };
   }, [open, targetEmail, load]);
 
   const close = () => { generation.current += 1; setFresh(null); onClose(); };
   const create = async () => {
-    const ticket = generation.current; setBusy(true); setErr(null); setFresh(null);
+    const ticket = generation.current; setBusy(true); setErr(null); setFresh(null); setScopeNote(null);
     try {
-      const data = await call<{ token: string }>(keyBase, '', { method: 'POST', body: JSON.stringify({ name, scopes }) });
+      const data = await call<{ token: string; scope_note?: string }>(keyBase, '', { method: 'POST', body: JSON.stringify({ name, scopes }) });
       if (ticket !== generation.current) return;
-      setFresh(data.token); setName(''); await load(ticket);
+      setFresh(data.token); setScopeNote(data.scope_note ?? null); setName(''); await load(ticket);
     } catch (error) { if (ticket === generation.current) setErr(error instanceof Error ? error.message : String(error)); }
     finally { if (ticket === generation.current) setBusy(false); }
   };
@@ -87,14 +95,17 @@ const AgentKeysDialog: React.FC<{ open: boolean; onClose: () => void; targetEmai
     </DialogTitle>
     <DialogContent sx={{ pt: '8px !important' }}>
       {err && <Alert severity="error" sx={{ mb: 1, fontSize: 12 }}>{err}</Alert>}
+      {scopeNote && <Alert severity="info" sx={{ mb: 1, fontSize: 12 }}>{scopeNote}</Alert>}
       {fresh && <Alert severity="success" sx={{ mb: 1, fontSize: 12, wordBreak: 'break-all' }} action={<Button size="small" onClick={() => void navigator.clipboard?.writeText(fresh)}>{t('account.copy')}</Button>}>
         {t('account.agentKeyShownOnce')} <code>{fresh}</code>
       </Alert>}
       <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', mb: 1, flexWrap: 'wrap' }}>
         <TextField size="small" label={t('account.agentKeyName')} value={name} onChange={(e) => setName(e.target.value)} placeholder={t('account.agentKeyNamePlaceholder')} sx={{ minWidth: 220 }} />
         {allScopes.map((scope) => <FormControlLabel key={scope} sx={{ '& .MuiFormControlLabel-label': { fontSize: 12 } }}
-          control={<Checkbox size="small" checked={scopes.includes(scope)} onChange={() => setScopes((current) => current.includes(scope) ? current.filter((item) => item !== scope) : [...current, scope])} />}
-          label={<Tooltip arrow title={(scope === 'web_api' ? t('account.agentWebApiDescription') : scopeText[scope] ?? scope) + (scope === 'simulate' && simPerDay !== undefined ? ` — ${simPerDay === null ? t('account.unlimited') : t('account.perDay', { count: simPerDay })}` : '')}><span>{scope === 'web_api' ? t('account.agentWebApiScope') : scope}</span></Tooltip>} />)}
+          control={<Checkbox size="small" checked={scopes.includes(scope)} disabled={scope === SUBMIT_SCOPE && !submitDelegation}
+            onChange={() => setScopes((current) => current.includes(scope) ? current.filter((item) => item !== scope) : [...current, scope])} />}
+          label={<Tooltip arrow title={(scope === 'web_api' ? t('account.agentWebApiDescription') : scopeText[scope] ?? scope) + (scope === 'simulate' && simPerDay !== undefined ? ` — ${simPerDay === null ? t('account.unlimited') : t('account.perDay', { count: simPerDay })}` : '')
+            + (scope === SUBMIT_SCOPE && !submitDelegation ? ` — ${t('account.submitDelegationOff')}` : '')}><span>{scope === 'web_api' ? t('account.agentWebApiScope') : scope}</span></Tooltip>} />)}
         <Button size="small" variant="contained" disabled={busy || !scopes.length} onClick={() => void create()}>{t('account.createAgentKey')}</Button>
         {busy && <CircularProgress size={16} />}
       </Box>

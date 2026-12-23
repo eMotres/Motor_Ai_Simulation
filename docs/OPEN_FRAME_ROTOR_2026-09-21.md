@@ -55,17 +55,26 @@ v_gap     = v_wash / sqrt(K_in + K_out + f_D·L/D_h)
 ```
 
 with `D_h = 2δ` (δ = stator bore − rotor OD), `K_in = 0.5`, `K_out = 1.0`,
-`f_D = 64/Re` laminar and `0.316·Re^-¼` turbulent, `Re = v_gap·D_h/ν`. The
-balance is implicit and is iterated. On the Ø50 (δ 0.25 mm, 15 mm stack) that is
+`f_D = 96/Re` laminar and `0.316·Re^-¼` turbulent, `Re = v_gap·D_h/ν`. (Until
+2026-12-23 the laminar term was the round pipe's `64/Re`; the numbers below and
+in the measurement tables of this note were computed with it.) The balance is
+implicit and is iterated. On the Ø50 (δ 0.25 mm, 15 mm stack) that is
 `L/D_h = 30`, and the answer runs from 0.44 m/s at a 10 m/s wash to 14.9 m/s at
 40 m/s — strongly non-linear, because the laminar friction term shrinks as the
 flow speeds up.
 
-**The model is an enthalpy conductance**, not a film:
+**The model is an enthalpy conductance**, not a film (corrected 2026-12-23):
 
 ```
-Q = ṁ·cp·(T_out − T_in),  T_mean = (T_in + T_out)/2  →  G = 2·ṁ·cp
+Q = ṁ·cp·(T_out − T_in),  T_out = T_in + ε·(T_wall − T_in),  ε = 1 − exp(−NTU)
+G = ṁ·cp·ε/(1 − ε/NTU) on the air's mean temperature
 ```
+
+It was `G = 2·ṁ·cp` (the air's mean taken as `(T_in + T_out)/2`), which holds
+only while the air hardly warms up. A gap of a few tenths of a millimetre brings
+the air to the walls' temperature within a few millimetres (NTU 8 to 30), and the
+old form let the stream carry about twice the heat it can hold: on the 200 mm
+machine it left at 124 °C between walls of 80 and 120 °C.
 
 applied to the gap **air's own elements** against ambient. The wall→air film is
 deliberately not folded in: in a 0.25 mm clearance the meshed gap air already
@@ -290,7 +299,7 @@ conductor it was; the whole budget and both heat splits close; the open rotor
 runs colder than the housed one *and* its rise ratio falls relative to the
 winding's; the network carries `r_gap_flow` / `s_gap_flow` and holds the forced
 faces; and the two correlations behave (larger-of-two, never the sum; a longer
-or narrower gap passes less air; `G = 2·ṁ·cp`; both calibration constants are
+or narrower gap passes less air; the stream never leaves hotter than its walls; both calibration constants are
 1.0 and the module says they await calibration).
 
 `tests/test_thermal_open_frame.py::test_the_budget_still_closes_with_both_new_sinks`

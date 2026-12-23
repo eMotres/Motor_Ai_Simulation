@@ -1823,6 +1823,9 @@ GAP_ENTRANCE_K = 0.5
 #: Exit loss coefficient [-] — the stream discharges its whole velocity head
 #: into the room, K = 1.0.
 GAP_EXIT_K = 1.0
+#: Laminar friction of the gap as a duct, f_D·Re on D_h = 2δ [-]: 96 between two
+#: parallel walls, the limit of an annulus as thin as an air gap (δ/r < 1/40).
+GAP_LAMINAR_F_RE = 96.0
 
 #: Where the free disc goes turbulent: Re_ω = ω·R²/ν (Cobb & Saunders).
 DISC_RE_OMEGA_TURBULENT = 2.4e5
@@ -1990,8 +1993,10 @@ def gap_axial_flow(*, air_speed_mps: float, r_rotor_m: float, r_bore_m: float,
         v_gap     = v_wash / sqrt(K_in + K_out + f_D·L/D_h)
 
     with ``D_h = 2δ`` (the annulus's hydraulic diameter, δ = r_bore − r_rotor),
-    ``f_D = 64/Re`` laminar and ``0.316·Re^(-1/4)`` turbulent, and ``Re =
-    v_gap·D_h/ν`` — so the balance is implicit and is iterated to a per-mille.
+    ``f_D = 96/Re`` laminar (a narrow annulus, i.e. two parallel walls: Shah &
+    London 1978, table 86; 64/Re, which stood here until 2026-12-23, is the round
+    pipe's) and ``0.316·Re^(-1/4)`` turbulent, and ``Re = v_gap·D_h/ν`` — so the
+    balance is implicit and is iterated to a per-mille.
     On the Ø50 machine (δ 0.25 mm, 15 mm of stack, 40 m/s wash) that is L/D_h
     ≈ 30 and a solved v_gap of a few m/s, NOT the free-stream speed — which is
     exactly why it is solved.
@@ -2009,18 +2014,28 @@ def gap_axial_flow(*, air_speed_mps: float, r_rotor_m: float, r_bore_m: float,
     AWAITING the owner's measurements; neither of the two effects above is
     tuned into it.
 
-    WHAT IT RETURNS IS AN ENTHALPY CONDUCTANCE.  Fresh air enters at ambient and
-    leaves at T_out, so in steady state the channel removes ``ṁ·cp·(T_out −
-    T_in)``; taking the air's MEAN temperature as (T_in + T_out)/2 — a linear
-    rise along a channel with a roughly constant wall — that is
+    WHAT IT RETURNS IS AN ENTHALPY CONDUCTANCE, to be applied to the gap AIR's
+    own mean temperature.  Fresh air enters at ambient, warms up between two
+    walls at T_w and leaves at T_out = T_in + ε·(T_w − T_in), ε = 1 − exp(−NTU),
+    so the channel removes ``ṁ·cp·ε·(T_w − T_in)``.  Written on the air's mean
+    temperature over the stack, which is what the 2-D map has, that is
 
-        Q = 2·ṁ·cp·(T_mean − T_ambient)     →    G = 2·ṁ·cp
+        Q = G·(T_mean − T_ambient),    G = ṁ·cp·ε / (1 − ε/NTU)
 
-    and ``G_W_per_K`` is that number, to be applied to the gap AIR's own mean
-    temperature.  The wall→air film is NOT in it: in a 0.25 mm clearance the
-    air is a quarter of a millimetre from both walls and the meshed gap air
-    already carries that resistance by conduction, so folding a film in here
-    would count it twice.  ``k_eff_axial`` is the transverse conductivity the
+    with NTU = 12·(k_eff/δ_free)·A_wall/(ṁ·cp): 12·k/δ is what the map itself
+    conducts from the two walls to the mean of an air layer δ, k_eff its
+    Taylor–Couette conductivity, δ_free the free area over the mean
+    circumference.  The two ends are the familiar ones: G = 2·ṁ·cp where the air
+    hardly warms up (NTU → 0, a linear rise) and G = ṁ·cp where it reaches the
+    walls' temperature inside the stack (NTU → ∞).  An air gap is the second
+    case (NTU 8 to 30).  Until 2026-12-23 it was given the first, and the stream
+    left the machine hotter than both of its walls.
+
+    The wall→air film is NOT folded in: in a 0.25 mm clearance the air is a
+    quarter of a millimetre from both walls and the meshed gap air already
+    carries that resistance by conduction, so a film in here would count it
+    twice (NTU only says how far the stream warms up along the axis the map does
+    not have).  ``k_eff_axial`` is the transverse conductivity the
     axial flow is worth (Nu_D on D_h, expressed over the clearance as
     ``Nu_D·k/2``).  It is REPORTED, never applied: the map conducts across the
     gap with the Taylor–Couette value alone (``cooling.gap.model``).
@@ -2044,7 +2059,7 @@ def gap_axial_flow(*, air_speed_mps: float, r_rotor_m: float, r_bore_m: float,
         for _ in range(60):
             re = max(v_gap * d_h / max(p.nu, 1e-12), 1e-6)
             if re < 2300.0:
-                f_d, regime = 64.0 / re, "laminar duct"
+                f_d, regime = GAP_LAMINAR_F_RE / re, "laminar duct"
             else:
                 f_d, regime = 0.316 * re ** -0.25, "turbulent duct"
             sigma = GAP_ENTRANCE_K + GAP_EXIT_K + f_d * L / d_h
@@ -2057,13 +2072,23 @@ def gap_axial_flow(*, air_speed_mps: float, r_rotor_m: float, r_bore_m: float,
         v_gap *= max(float(OPEN_GAP_FLOW_CALIBRATION), 0.0)
 
     m_dot = p.rho * a_cs * v_gap
-    g = 2.0 * m_dot * p.cp
+    mcp = m_dot * p.cp
+    circ = math.pi * (float(r_bore_m) + float(r_rotor_m))
+    k_gap = p.k * float(taylor_couette_gap(
+        rpm=rpm, r_rotor_m=r_rotor_m, r_bore_m=r_bore_m, t_gap_c=t_air_c)["Nu"])
+    ntu = eff = g = 0.0
+    if mcp > 0.0:
+        ntu = 12.0 * k_gap * circ * L / (a_cs / circ) / mcp
+        eff = -math.expm1(-ntu)
+        g = mcp * eff / (1.0 - eff / ntu) if ntu > 1e-4 else 2.0 * mcp
     nu_d, nu_regime = (pipe_nusselt(re, p.pr) if (v_gap > 0.0 and re > 0.0)
                        else (0.0, "no through-flow"))
     return {
         "mode": ("through-flow" if g > 0.0 else "off"),
         "film_kind": "forced",
         "G_W_per_K": float(g),
+        "ntu": float(ntu),
+        "effectiveness": float(eff),
         "m_dot_kg_s": float(m_dot),
         "air_speed_mps": float(v_wash),
         "gap_speed_mps": float(v_gap),
@@ -2096,7 +2121,9 @@ def gap_axial_flow(*, air_speed_mps: float, r_rotor_m: float, r_bore_m: float,
             + (f"{v_wash:.1f} m/s of wash spends its head on K_in "
                f"{GAP_ENTRANCE_K} + K_out {GAP_EXIT_K} + {regime} friction "
                f"f {f_d:.3f} → v_gap {v_gap:.2f} m/s (Re {re:.0f}), "
-               f"ṁ {m_dot * 1e3:.3f} g/s → G = 2·ṁ·cp = {g:.4f} W/K on the "
+               f"ṁ {m_dot * 1e3:.3f} g/s; NTU {ntu:.1f}, the air leaves after "
+               f"{eff * 100:.0f} % of the rise to the walls → G = ṁ·cp·ε/(1 − "
+               f"ε/NTU) = {g:.4f} W/K on the "
                f"gap air's MEAN temperature.  The full free-stream head is "
                f"assumed at the inlet and the rotor's own disc pumping is NOT "
                f"counted; the velocity AWAITS CALIBRATION."

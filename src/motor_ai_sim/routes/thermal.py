@@ -4336,10 +4336,10 @@ def solve_thermal_field(
         ``cooling_models.gap_axial_flow``).  The through-velocity is SOLVED from
         a pressure balance (the wash's dynamic head against an entrance loss, the
         channel friction over the stack and the exit), not assumed to be the free
-        stream; the model is an enthalpy conductance ``G = 2·ṁ·cp`` on the gap
-        AIR's own elements against ambient, which is the energy balance
-        ``Q = ṁ·cp·(T_out − T_in)`` with the air's mean taken as
-        ``(T_in + T_out)/2``.  The wall→air film is NOT folded in: the meshed gap
+        stream; the model is an enthalpy conductance on the gap AIR's own
+        elements against ambient, ``G = ṁ·cp·ε/(1 − ε/NTU)``: the energy balance
+        ``Q = ṁ·cp·(T_out − T_in)`` of a stream that warms up towards the walls
+        and never past them.  The wall→air film is NOT folded in: the meshed gap
         air already carries it by conduction.  TWO streams, split at the slip
         radius, so the rotor's and the stator's heat splits each close on their
         own half.  When the rotor's magnet pockets run out to the OD
@@ -5669,9 +5669,9 @@ def solve_thermal_field(
     # magnet (`magnet_up_gap`) is part of the same channel, so the magnet's own
     # top face is washed rather than sealed in a pocket.
     #
-    # The model is ONE enthalpy conductance per stream, `2·ṁ·cp` against
-    # ambient, applied to the gap AIR's own elements — see
-    # `cooling_models.gap_axial_flow` for why the factor is two and why the
+    # The model is ONE enthalpy conductance per stream, `ṁ·cp·ε/(1 − ε/NTU)`
+    # against ambient, applied to the gap AIR's own elements — see
+    # `cooling_models.gap_axial_flow` for where that form comes from and why the
     # wall→air film is deliberately NOT folded into it (the meshed gap air
     # already carries that resistance by conduction; folding it in would count
     # it twice).  What the walls can actually hand the stream therefore falls
@@ -6098,7 +6098,7 @@ def solve_thermal_field(
                                   "symmetry_mult": sym})
 
         # THE TWO GAP STREAMS, at this pass's air temperatures (2026-09-21).
-        # `2·ṁ·cp` on the gap air's own elements, split at the slip radius so
+        # One conductance on the gap air's own elements, split at the slip radius so
         # each side of the machine's heat budget can own its half; the rotor
         # stream carries the open magnet recess with it (tags and radius range
         # both), because that air is the same channel.

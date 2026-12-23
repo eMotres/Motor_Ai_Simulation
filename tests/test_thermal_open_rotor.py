@@ -276,6 +276,20 @@ def test_the_gap_stream_energy_balance_closes(client, em_run):
         gf["t_sink_c"] + gf["dT_air_K"], rel=1e-6, abs=1e-6)
 
 
+def test_the_gap_stream_does_not_leave_hotter_than_its_walls(client, em_run):
+    """Air heated between two walls ends between them, whatever its flow.  With
+    ``2·ṁ·cp`` in a gap that brings it to temperature within a millimetre or two
+    it left hotter than both (2026-12-23)."""
+    f = _field(client, frame="open", open_air_speed_mps=WASH)
+    hottest = max(float(f["components"][n]["max"])
+                  for n in ("stator", "winding", "rotor", "magnet", "slot_fill")
+                  if f["components"].get(n))
+    walls = [float(f["components"][n]["avg"]) for n in ("stator", "rotor")]
+    gf = f["cooling"]["gap_flow"]
+    assert gf["t_air_out_c"] < hottest
+    assert gf["t_air_out_c"] < max(walls) + 0.1 * (max(walls) - gf["t_sink_c"])
+
+
 def test_the_open_magnet_recess_is_part_of_the_channel(client, em_run):
     """This fixture's pockets run out to the OD (rotor_hole 0.7, up_gap 0.1 mm).
 
@@ -458,17 +472,20 @@ def test_a_longer_gap_passes_less_air():
     assert still["mode"] == "off"
 
 
-def test_the_gap_conductance_is_twice_the_enthalpy_flow():
-    """``G = 2·ṁ·cp`` — the linear-rise lumping, stated as an identity so a
-    later refactor cannot quietly halve the machine's gap cooling."""
+def test_the_gap_conductance_lies_between_the_two_limits_of_a_stream():
+    """``ṁ·cp`` (the air reaches the walls' temperature inside the stack) to
+    ``2·ṁ·cp`` (it hardly warms up: the linear rise this model used to assume
+    for every gap, until 2026-12-23).  ``test_thermal_gap_stream`` checks the
+    value itself against a marched solution."""
     from motor_ai_sim.simulation import cooling_models as cm
 
     r = cm.gap_axial_flow(air_speed_mps=20.0, r_rotor_m=0.0119,
                           r_bore_m=0.0121, length_m=0.012,
                           t_air_c=80.0, t_ambient_c=30.0)
-    props = cm.air_properties(80.0)
-    assert r["G_W_per_K"] == pytest.approx(2.0 * r["m_dot_kg_s"] * props.cp,
-                                           rel=1e-9)
+    mcp = r["m_dot_kg_s"] * cm.air_properties(80.0).cp
+    assert mcp < r["G_W_per_K"] < 2.0 * mcp
+    e, n = r["effectiveness"], r["ntu"]
+    assert r["G_W_per_K"] == pytest.approx(mcp * e / (1.0 - e / n), rel=1e-9)
 
 
 def test_the_calibration_constants_are_the_physics_and_say_so():

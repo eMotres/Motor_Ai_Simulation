@@ -61,6 +61,7 @@ from motor_ai_sim import admin_audit as _AA
 from motor_ai_sim import email_domain as ED
 from motor_ai_sim.api_errors import ApiError
 from motor_ai_sim.auth import require_admin, resolve_user_detail
+from motor_ai_sim.safe_paths import request_path
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/auth", tags=["auth"])
@@ -760,7 +761,7 @@ def _switch(request: Request, lang: str) -> str:
     other = "en" if lang == "zh-CN" else "zh"
     q = {k: v for k, v in request.query_params.items() if k != "lang"}
     q["lang"] = other
-    return request.url.path + "?" + urlencode(q)
+    return request_path(request) + "?" + urlencode(q)
 
 
 def _urls(lang: str) -> tuple[str, str]:

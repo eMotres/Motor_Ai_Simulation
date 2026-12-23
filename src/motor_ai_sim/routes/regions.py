@@ -42,6 +42,7 @@ from motor_ai_sim.regions import config as RC
 from motor_ai_sim.regions import peer as P
 from motor_ai_sim.regions import status as ST
 from motor_ai_sim.regions import store as RS
+from motor_ai_sim.safe_paths import request_path
 
 router = APIRouter(tags=["regions"])
 
@@ -61,7 +62,8 @@ def region_info() -> Dict[str, Any]:
 
 async def require_peer(request: Request) -> str:
     """A valid signed request from the configured peer, else the same 404 an unknown path gets."""
-    path = request.url.path + (("?" + request.url.query) if request.url.query else "")
+    query = (request.scope.get("query_string") or b"").decode("latin-1")
+    path = request_path(request) + ("?" + query if query else "")
     body = await request.body()
     ok, why = P.verify(request.method, path, request.headers, body)
     if not ok:

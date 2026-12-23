@@ -629,9 +629,11 @@ def install(app) -> None:
     """Latency middleware: time every /api and /mcp request (not the ingest)."""
     from starlette.middleware.base import BaseHTTPMiddleware
 
+    from motor_ai_sim.safe_paths import request_path
+
     class _LatencyMW(BaseHTTPMiddleware):
         async def dispatch(self, request, call_next):
-            p = request.url.path
+            p = request_path(request)
             if not (p.startswith("/api") or p.startswith("/mcp")) \
                     or p == "/api/admin/nodes/metrics":
                 return await call_next(request)

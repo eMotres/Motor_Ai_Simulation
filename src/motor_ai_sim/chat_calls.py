@@ -156,6 +156,6 @@ def trace(agent: str) -> Dict[str, str]:
 
 def target_of(request: Any) -> str:
     """Path and query of a request exactly as sent."""
-    raw = request.scope.get("raw_path") or request.url.path.encode("utf-8")
+    raw = request.scope.get("raw_path") or str(request.scope.get("path") or "").encode("utf-8")
     query = request.scope.get("query_string") or b""
     return (raw + (b"?" + query if query else b"")).decode("latin-1")

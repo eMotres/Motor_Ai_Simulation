@@ -147,7 +147,7 @@ def test_the_door_lets_the_internal_key_through_on_a_closed_server(monkeypatch):
     monkeypatch.setenv("AUTH_SECRET", "unit-test-secret")
 
     def req(path, host, headers=None):
-        return SimpleNamespace(url=SimpleNamespace(path=path), client=SimpleNamespace(host=host), headers=headers or {})
+        return SimpleNamespace(scope={"path": path}, client=SimpleNamespace(host=host), headers=headers or {})
     key = roles.internal_headers()
     assert _deploy_loopback(req("/api/worker/state", "172.18.0.5", key))
     assert _deploy_loopback(req("/api/worker/drain", "172.18.0.5", key))

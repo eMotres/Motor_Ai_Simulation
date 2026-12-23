@@ -31,6 +31,7 @@ from motor_ai_sim import link_pages as LP
 from motor_ai_sim import verification as V
 from motor_ai_sim.auth import require_admin
 from motor_ai_sim.routes.nda import _caller
+from motor_ai_sim.safe_paths import request_path
 from motor_ai_sim.verification import config as C
 from motor_ai_sim.verification import pages as PG
 from motor_ai_sim.verification import service as SV
@@ -108,7 +109,7 @@ def _render(request: Request, token: str, case: dict, *, flash: str = "", kind: 
         pend = [a for a, p in case["emails"]["pending"].items() if p["expires"] > time.time()]
         pending = pend[-1] if pend else ""
     html = PG.page(lang, case, state, token=token, requests=case.get("requests") or [], flash=flash, flash_kind=kind, pending_email=pending,
-                   switch_url=request.url.path + "?lang=" + other, open_url=E.app_url() + ("/zh-cn/" if lang == "zh-CN" else "/"),
+                   switch_url=request_path(request) + "?lang=" + other, open_url=E.app_url() + ("/zh-cn/" if lang == "zh-CN" else "/"),
                    typed=typed, saved=saved)
     return HTMLResponse(html, headers=_HEADERS)
 

@@ -244,7 +244,8 @@ def test_the_step_needs_the_nda_and_the_view_does_not(env):
 
 
 # ── the link ─────────────────────────────────────────────────────────────────
-def test_only_an_admin_links_a_project(env):
+def test_only_an_admin_links_a_project(env, monkeypatch):
+    monkeypatch.setattr(auth, "_ADMIN_EMAILS", {"admin@example.com"})       # as on the server: nobody is the local developer
     url = "/api/admin/projects/p1/chat"
     assert env.put(url, json={"linked": True}).status_code in (401, 403)
     env.app.dependency_overrides[auth.require_admin] = lambda: {"email": STAFF, "role": "admin"}

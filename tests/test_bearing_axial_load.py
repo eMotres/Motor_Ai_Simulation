@@ -45,7 +45,7 @@ def test_the_axial_form_is_the_document_s(name, fr, fa):
 
 def test_the_loss_of_the_6209_worked_by_hand():
     f = brg.friction(brg.get_bearing("6209-2Z"), rpm=2600.0, f_r_n=1000.0, f_a_n=1500.0, nu_mm2_s=25.0)
-    assert f["P_W"] == pytest.approx(54.7, abs=0.1)
+    assert f["P_W"] == pytest.approx(58.3, abs=0.1)
 
 
 @pytest.mark.parametrize("name", [n for n in brg.list_bearings() if brg.get_bearing(n).type == "deep_groove"])

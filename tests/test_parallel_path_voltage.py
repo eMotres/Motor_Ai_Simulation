@@ -110,3 +110,34 @@ def test_half_of_the_voltage_drives_the_same_coils(imposed_voltage):
                                atol=1e-3 * float(np.max(np.abs(_series(s, "I_A")))),
                                rtol=0.0)
     assert p["T_avg_Nm"] == pytest.approx(s["T_avg_Nm"], rel=1e-3)
+
+
+@pytest.fixture(scope="module")
+def closed_delta() -> Dict[str, Dict[str, Any]]:
+    return {"2S": _solve("2S", I_phase_rms=I_COIL, star_delta="delta"),
+            "2P": _solve("2P", I_phase_rms=2.0 * I_COIL, star_delta="delta")}
+
+
+def _loop(d: Dict[str, Any]) -> Dict[str, float]:
+    """The third harmonic round the closed delta, from its EMF and impedance
+    (the reported watts are rounded to 0.1 W, too coarse for a 30 mm motor)."""
+    row, = [r for r in d["circulating_harmonics"]
+            if abs(float(r["harmonic"]) - 3.0) < 1e-6]
+    i_rms = row["E_rms_V"] / math.hypot(row["R_ohm"], row["X_ohm"])
+    return {"X": row["X_ohm"], "I": i_rms, "P": 3.0 * i_rms ** 2 * row["R_ohm"]}
+
+
+@pytest.mark.slow
+def test_the_closed_delta_burns_the_same_in_series_and_in_parallel(closed_delta):
+    """The triplen EMF drives a current round the closed delta.  Through the
+    same coils it is the same coil current: the phase of the 2P winding carries
+    twice the ampere of the 2S one at a quarter of its impedance, and both burn
+    the same power.  With one branch's inductance set against the phase
+    resistance the 2P winding read four times its reactance and about a quarter
+    of its loss."""
+    s, p = closed_delta["2S"], closed_delta["2P"]
+    assert p["L0_mH"] == pytest.approx(s["L0_mH"] / 4.0, rel=2e-3)
+    ls, lp = _loop(s), _loop(p)
+    assert lp["X"] == pytest.approx(ls["X"] / 4.0, rel=5e-3)
+    assert lp["I"] == pytest.approx(2.0 * ls["I"], rel=0.02)
+    assert lp["P"] == pytest.approx(ls["P"], rel=0.03)

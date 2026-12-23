@@ -14919,7 +14919,13 @@ def _fem_transient_sliding_band_once(
                              1e3 * (_La[0] - 0.5 * (_La[1] + _La[2])),
                              _L0s[-1] / max(_La[0] - 0.5 * (_La[1] + _La[2]),
                                             1e-30))
-            _L0 = float(np.mean(_L0s))       # H per phase, rotor-angle averaged
+            # H per phase, rotor-angle averaged.  The probe puts 1 A into every
+            # CONDUCTOR, i.e. n_parallel ampere into the phase, and reads one
+            # branch's flux: per ampere of PHASE current (the level R_phase, Ld
+            # and Lq are given at) it is that ratio / n_parallel.  Taken without
+            # the division next to the terminal R_phase, the circulating loss
+            # of a delta with parallel paths came out ~n_parallel^2 too small.
+            _L0 = float(np.mean(_L0s)) / float(n_parallel)
             _L0_mH = 1e3 * _L0
             # zero-sequence harmonics of psi, straight off the solved waveforms
             _pz = (np.asarray(_psiA, float) + np.asarray(_psiB, float)

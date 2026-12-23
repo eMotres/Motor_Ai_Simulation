@@ -154,6 +154,7 @@ def test_a_duty_changed_during_the_solve_is_not_overwritten(shop, monkeypatch):
     ("store_run_errand", {"six_phase_open_set": 1}),
     ("store_run_errand", {"inverter": {"record_as": "alt_carrier"}}),
     ("store_run_search", {"solve_to": "continuous"}),
+    ("store_run_search", {"solve_to": "S1"}),
     ("store_run_point", {"I_phase_rms": 31.0}),
     ("store_run_hold", {"hold_torque": ...}),
     ("store_run_materials", {"mat": '{"assignment": {"magnet": "F45SH"}}'}),

@@ -231,6 +231,7 @@ def prepare(body: Dict[str, Any], authorization: Optional[str], *, recorded: boo
     from motor_ai_sim import takes as _tk
     from motor_ai_sim.config import get_config
     from motor_ai_sim.routes import family as _fam
+    from motor_ai_sim.routes.coupled import _solve_to
     names = {k: str(body.get(k) or "").strip() for k in ("die", "config", "duty")}
     missing = [k for k, v in names.items() if not v]
     if missing:
@@ -239,7 +240,7 @@ def prepare(body: Dict[str, Any], authorization: Optional[str], *, recorded: boo
     if not recorded or str((body.get("inverter") or {}).get("record_as") or "").strip().lower() == "alt_carrier":
         raise refuse("store_run files the run as the duty's answer; this request says it is not that (record false, one "
                      "winding set open, or a second carrier).", ["store_run"], "store_run_errand")
-    if str(body.get("solve_to") or "").strip().lower() == "continuous":
+    if _solve_to(body) == "continuous":
         raise refuse("store_run files a run at the duty's own current; a search for the continuous current ends at another one.",
                      ["solve_to"], "store_run_search")
     die, cfg = _fam._check_name(names["die"], "die"), _fam._check_name(names["config"], "configuration")

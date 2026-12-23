@@ -706,6 +706,10 @@ def run_one(overrides: Dict[str, float], current_a: float, steps: int,
         "warm_seeded": bool(d.get("warm_seeded", False)),
         "demag_seeded": bool(d.get("demag_seeded", False)),
         "demag_seed_from": d.get("demag_seed_from"),
+        # Where this point's magnet started, in words: a sweep point goes on from the magnet of the previous one (its loss can
+        # only grow along the sweep), so its Br loss is not the loss of this design alone.  Absent when no demag was computed.
+        **({"demag_start": ("previous_point" if d.get("demag_seeded")
+                            else "undamaged")} if d.get("demag_summary") else {}),
         "eddy_warmup_frames": int(d.get("eddy_warmup_frames") or 0),
         "demag_prepass_frames": int(d.get("demag_prepass_frames") or 0),
         # Fix E: a standard eval allowed to continue a state solved at another

@@ -101,7 +101,7 @@ t('the run maps onto Configure\'s rows and tiles, in Configure\'s order', () => 
     ['torque', 'power', 'elecPower', 'mass', 'efficiency', 'tRipple', 'tPerMass', 'pPerMass'],
     ['totalLoss', 'ironLoss', 'copperLoss', 'magnetLoss', 'shaftLoss', 'sleeveLoss', 'bearings', 'windage',
       'statorHeat', 'rotorHeat', 'lossDensity', 'invLoss', 'tj', 'motorEff', 'wallToShaft', 'pContMax'],
-    ['tWinding', 'tMagnet'],
+    ['tWinding', 'tMagnet', 'brLoss'],
     ['dcBusMin', 'vLinePeak', 'vPhasePeak', 'vLineRms', 'vPhaseRms', 'currDensity'],
     ['phaseSection', 'fillFactor', 'leadCable', 'rPhase', 'rLineLine', 'turnsCoil'],
     ['ld', 'lq', 'psiPm', 'lqLd', 'bGapMean', 'lxy', 'iSet', 'vSet'],
@@ -524,6 +524,18 @@ t('a plain run shows the magnet temperature it was solved at, typed or card', ()
   assert.equal(card.labelKey, 'emTiles.tMagnetCard');
   // a run that says nothing about it shows no tile (omission rule)
   assert.equal(one(E.emTileRows(base, VIEW), 'tMagnet'), undefined);
+});
+
+// ── the magnets' Br loss beside their temperature (owner 2026-12-23) ───────
+t('Br loss: red above the solver\'s own limit, "—" on a record without it, kept by the Configure look', () => {
+  const py = readFileSync(new URL('../../../../src/motor_ai_sim/demag_limit.py', import.meta.url), 'utf8');
+  assert.equal(Number(/^BR_LOSS_LIMIT_PCT = ([\d.]+)/m.exec(py)[1]), E.BR_LOSS_LIMIT_PCT);
+  const at = (loss, extra = {}) => one(E.emTileRows({ ...RUN, demag: loss == null ? undefined : { loss_pct: loss }, ...extra }, VIEW), 'brLoss');
+  assert.deepEqual([at(1.99).value, at(1.99).level], [1.99, 'ok']);
+  assert.deepEqual([at(4.498).level, at(4.498).tipVars.limit], ['bad', 2]);
+  assert.deepEqual([at(null).value, at(null).display, at(null).level], [null, '—', undefined]);
+  const s = { ...RUN, demag: { loss_pct: 4.498 } };
+  assert.equal(one(E.configureLook(E.emTileRows(s, VIEW), s), 'brLoss').level, 'bad');
 });
 
 // ── the grade's limit judges the magnet tile (owner 2026-10-30) ────────────

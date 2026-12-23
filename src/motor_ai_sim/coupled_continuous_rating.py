@@ -82,6 +82,7 @@ from dataclasses import dataclass, replace
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from motor_ai_sim import coupled_time_to_limit as _ttl
+from motor_ai_sim import demag_limit as _dml
 from motor_ai_sim import thermal_duty_cycle as tdc
 from motor_ai_sim.thermal_capacities import NODES
 from motor_ai_sim.thermal_duty_cycle import DutyCycleError
@@ -1606,6 +1607,9 @@ def headline(block: Optional[Mapping[str, Any]]) -> str:
         return ("%.1f A rms continuously%s — the %s sits on its %s touch "
                 "limit" % (i or 0.0, tail, part,
                            "%g °C" % lim if lim is not None else "70 °C"))
+    if part == _dml.PART:
+        return ("%.1f A rms continuously%s — the magnet's Br loss sits on its "
+                "%s limit" % (i or 0.0, tail, _dml.words()))
     return ("%.1f A rms continuously%s — the %s sits on %s"
             % (i or 0.0, tail, part,
                "%g °C" % lim if lim is not None else "its limit"))

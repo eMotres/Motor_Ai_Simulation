@@ -4924,6 +4924,13 @@ def typed_magnet_temp_refusal(magnet_temp_c: Any,
     return f"Magnet temperature {t} °C: {why}"
 
 
+def _inherited_magnet(res: Any) -> bool:
+    """Did this stored result START from another run's Br map?  Its loss is
+    then not the point's own, and it does not answer an undamaged start."""
+    s = (res or {}).get("summary") if isinstance(res, dict) else None
+    return bool(isinstance(s, dict) and s.get("demag_seeded"))
+
+
 @router.get("/physics/fem_transient",
             dependencies=[Depends(_typed_magnet_temp_guard)])
 # Migration Stage 4: the ADMISSION point for the heaviest thing this server
@@ -5068,6 +5075,11 @@ def get_fem_transient(
                                           #   snapshots without anyone ever looking at them.
     rotor_eddy:          bool  = True,    # ← field-based magnet/shaft eddy losses
     demag:               bool  = False,   # ← per-element irreversible demagnetisation (de-rates Br → torque)
+    demag_start:         Literal["undamaged", "stored"] = "undamaged",
+                                          # ← the magnet a demag run STARTS from (2026-12-23): undamaged,
+                                          #   so the Br loss is this point's own; "stored" continues the
+                                          #   Br map of an accepted stored state of this machine and the
+                                          #   result names it (demag_seed_from).  ``fresh`` = undamaged.
     torque_filter:       bool  = False,   # deprecated, ignored; raw torque only
     pole_copy:           bool  = False,   # ← bit-identical pole/slot template-copy mesh
     iron_template:       bool  = True,    # ← deterministic template iron (fallback: gmsh)
@@ -5867,6 +5879,12 @@ def get_fem_transient(
                                      round(float(_batt.i_charge_max_a), 4))
     if _geo_ov:   # distinct cache entry per overridden geometry (no-geo key unchanged)
         _sb_key_fields["geo_ov"] = tuple(sorted(_geo_ov.items()))
+    # The magnet the run starts from: only a NAMED stored state is another entry
+    # (an undamaged start keeps the key every run has always had, and an entry
+    # that inherited a Br map is not served for it: `_inherited_magnet`).
+    _undamaged_start = bool(demag and (fresh or demag_start != "stored"))
+    if demag and not _undamaged_start:
+        _sb_key_fields["demag_start"] = ("demag_start", "stored")
     if ripple_refine:   # may step past the requested layers: never a plain entry
         _sb_key_fields["ripple_refine"] = ("ripple_refine", 1)
     # SLICED MAGNETS (2026-11-25): solved with sigma x factor in the field, so a
@@ -5954,7 +5972,9 @@ def get_fem_transient(
     # internal re-entry — the bus-coupling / charge-max outer loops, a background
     # passport probe — may be served the memo, because those revisit the very
     # same operating point dozens of times inside one request.
-    if not fresh and _memo_allowed() and _sb_key in _fem_transient_cache:
+    if (not fresh and _memo_allowed() and _sb_key in _fem_transient_cache
+            and not (_undamaged_start
+                     and _inherited_magnet(_fem_transient_cache[_sb_key]))):
         return _with_live_snapshot_flag(_fem_transient_cache[_sb_key])
     # RESTORE path (page open / tab switch): NEVER recompute.  Hand back the
     # last saved transient — flagged stale if its params differ from those
@@ -6046,6 +6066,8 @@ def get_fem_transient(
     # probes, which have their own memo and their own rules.
     if ledger and not fresh and not _memo_allowed():
         _led = _ledger_lookup(_sb_key)
+        if _undamaged_start and _inherited_magnet((_led or {}).get("result")):
+            _led = None
         if ledger_probe:
             return {"match": _led is not None,
                     "computed_at": (_led or {}).get("computed_at")}
@@ -6158,7 +6180,9 @@ def get_fem_transient(
         # identical one just finished (that is the whole point of pressing Run);
         # the concurrent-duplicate storm it used to absorb is handled by the lock
         # itself and, for the field views, by field_jobs' dedupe queue.
-        if not fresh and _memo_allowed() and _sb_key in _fem_transient_cache:
+        if (not fresh and _memo_allowed() and _sb_key in _fem_transient_cache
+                and not (_undamaged_start
+                         and _inherited_magnet(_fem_transient_cache[_sb_key]))):
             return _with_live_snapshot_flag(_fem_transient_cache[_sb_key])
         # Sliding band for EVERY symmetry (mesh once, slide the rotor).
         # Full (n_sectors=1) has no clean 360° slip mesh here, so it computes
@@ -6257,7 +6281,7 @@ def get_fem_transient(
             except Exception:              # noqa: BLE001
                 pass
         _warm_pub = None
-        _wwp_tok = None
+        _wwp_tok = _umc_tok = None
         try:
             # ONE canonical solve — shared with the optimizer (refine_proc) and
             # the solver.em_transient module via em_transient_eval, so they can
@@ -6279,7 +6303,8 @@ def get_fem_transient(
             # background solve, not a six-phase set open — a failure case of
             # the duty's machine).  The pool carries the flag to its worker.
             from motor_ai_sim.simulation.fem_solver_2d import (
-                _WANT_WARM_PUBLISH_CTX as _WWP)
+                _UNDAMAGED_MAGNET_CTX as _UMC, _WANT_WARM_PUBLISH_CTX as _WWP)
+            _umc_tok = _UMC.set(_undamaged_start)
             _wwp_tok = _WWP.set(bool(field_snapshot) and not ripple_refine
                                 and not _BACKGROUND_RUN.get()
                                 and _six_open is None)
@@ -6338,6 +6363,8 @@ def get_fem_transient(
                 return_field=bool(field_snapshot))
             _WWP.reset(_wwp_tok)
             _wwp_tok = None
+            _UMC.reset(_umc_tok)
+            _umc_tok = None
             # the solver's settled state for the catalog: arrays, kept out of the result payload
             _warm_pub = _sbres.pop("_warm_publish", None)
             _sbres["mesh_settings_source"] = dict(_mesh_src)
@@ -6600,6 +6627,8 @@ def get_fem_transient(
         finally:
             if _wwp_tok is not None:       # the solve raised: drop the opt-in
                 _WWP.reset(_wwp_tok)
+            if _umc_tok is not None:
+                _UMC.reset(_umc_tok)
             # NOT done yet — what follows (animation keyframes, CAD masses, the
             # summary block, the disk save) is seconds to tens of seconds on a
             # big machine, and the panel is still waiting on this response the
@@ -9381,6 +9410,11 @@ def _build_transient_summary(
         "warm_seeded": bool(sbres.get("warm_seeded", False)),
         "demag_seeded": bool(sbres.get("demag_seeded", False)),
         "demag_seed_from": sbres.get("demag_seed_from"),
+        # …said in one word for a demag run: "undamaged", or "stored" when the
+        # Br map of the state named in `demag_seed_from` was continued
+        **({"demag_start": ("stored" if sbres.get("demag_seeded")
+                            else "undamaged")} if "demag_summary" in sbres
+           and sbres.get("demag_summary") else {}),
         "warm_start": sbres.get("warm_start"),
         "efficiency":   round(_eff, 4),
         # Energy-balance diagnostics: the solved terminal power and the solver's

@@ -8711,6 +8711,24 @@ def _effective_cards(block: Any) -> Dict[str, str]:
     return {e: str((r.get(e) or {}).get("card") or "") for e in ("A", "B")}
 
 
+def _same_bearing_seats(before: Dict[str, str], after: Dict[str, str]) -> bool:
+    """Both ends keep their bore, outer diameter and width: another card (a
+    different seal, say) then sits on the seats that were measured.  A card the
+    library does not know, or one without a dimension, is NOT the same seat."""
+    from motor_ai_sim import bearings as _brg
+    for e in ("A", "B"):
+        if before[e] == after[e]:
+            continue
+        try:
+            dims = [(float(k.d), float(k.D), float(k.B)) for k in
+                    (_brg.get_bearing(before[e]), _brg.get_bearing(after[e]))]
+        except (_brg.UnknownBearingError, FileNotFoundError, TypeError, ValueError):
+            return False
+        if min(dims[0]) <= 0 or not all(_num_eq(x, y) for x, y in zip(*dims)):
+            return False
+    return True
+
+
 class BearingEnd(BaseModel):
     """One end of the shaft line."""
     card: Optional[str] = None       # a name in config/bearings_library.yaml
@@ -8752,10 +8770,11 @@ def set_bearings(die: str, cfg: str, req: BearingsPatch,
     ONE key survives it (re-audit R3, 2026-10-20): the CAD ``thermal_path`` —
     the shaft segments, holder sections and areas measured on the assembly,
     which this request has no field for.  It is KEPT while both ends keep
-    their cards (the measured shaft line is still the one built), and
-    INVALIDATED — removed, and the answer says so — when either card changes
-    or the pair is cleared, because then the measured basis describes a
-    bearing seat that no longer exists.
+    their cards, or get cards of the same bore, outer diameter and width (the
+    measured shaft line is still the one built), and INVALIDATED — removed,
+    and the answer says so — when a size changes or the pair is cleared,
+    because then the measured basis describes a bearing seat that no longer
+    exists.
     """
     die, cfg = _check_name(die, "die"), _check_name(cfg, "configuration")
     _require_die_write(die, _w, cfg)
@@ -8832,8 +8851,12 @@ def set_bearings(die: str, cfg: str, req: BearingsPatch,
     _tp_status: Optional[Dict[str, Any]] = None
     if _old.get("thermal_path"):
         _before, _after = _effective_cards(_old), _effective_cards(block)
+        _chg = ", ".join("%s %s -> %s" % (e, _before[e] or "none",
+                                          _after[e] or "none")
+                         for e in ("A", "B") if _before[e] != _after[e])
+        _same_seats = _same_bearing_seats(_before, _after)
         from motor_ai_sim.construction_privacy import may_see_full_construction
-        if _before == _after and not may_see_full_construction(_w.get("authorization")):
+        if _same_seats and not may_see_full_construction(_w.get("authorization")):
             # A caller without the full-construction gate saving its OWN
             # copy (layering: copy-on-write into its workspace; the shared
             # original keeps its basis): the measured basis is not copied to
@@ -8841,16 +8864,17 @@ def set_bearings(die: str, cfg: str, req: BearingsPatch,
             _tp_status = {"status": "withheld",
                           "reason": "the CAD thermal_path is full-construction "
                                     "data and was not copied into this save"}
-        elif _before == _after:
-            # the same pair on the same seats: the measured basis still holds
+        elif _same_seats:
+            # the same seats: the measured basis still holds
             block["thermal_path"] = _old["thermal_path"]
             _tp_status = {"status": "kept",
-                          "reason": "the bearing cards are unchanged (%s / %s)"
-                                    % (_after["A"], _after["B"])}
+                          "reason": ("the bearing changed (%s) with the same "
+                                     "bore, outer diameter and width: the "
+                                     "measured seats still hold" % _chg
+                                     if _chg else
+                                     "the bearing cards are unchanged (%s / %s)"
+                                     % (_after["A"], _after["B"]))}
         else:
-            _chg = ", ".join("%s %s -> %s" % (e, _before[e] or "none",
-                                              _after[e] or "none")
-                             for e in ("A", "B") if _before[e] != _after[e])
             _tp_status = {
                 "status": "invalidated",
                 "reason": ("the bearing changed (%s): the CAD thermal_path was "

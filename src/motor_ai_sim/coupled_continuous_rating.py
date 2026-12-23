@@ -577,8 +577,14 @@ SPEED_LAW = ("at speed ratio r = n/n_ref: iron by its own Bertotti terms "
              "fall with speed), magnet eddy ∝ r² (resistance-limited), shaft "
              "eddy ∝ r^1.5 (skin-limited), mechanical and copper held (the copper's "
              "AC share falls with speed, so holding it is conservative); a "
-             "propeller's housing film follows its slipstream speed and the "
-             "air gap its Taylor number")
+             "propeller's housing film and every other path its air feeds (end "
+             "turns, slot channels, gap stream, holders, rotor windows) follow "
+             "its slipstream speed and the air gap its Taylor number")
+
+#: The network paths that are blown by the same air as the housing film.  On an
+#: open machine they carry most of the heat (three quarters on the 200 mm one).
+WASH_PATHS: Tuple[str, ...] = ("w_open", "r_gap_flow", "s_gap_flow",
+                               "s_holders", "r_channels", "m_channels")
 
 
 def losses_at_speed(loss: Mapping[str, Any], r: float, *,
@@ -623,11 +629,16 @@ def losses_at_speed(loss: Mapping[str, Any], r: float, *,
 
 
 def network_at_speed(net: tdc.Network, *, housing_factor: float = 1.0,
-                     gap_factor: float = 1.0) -> tdc.Network:
-    """``net`` with its FORCED housing film and its gap conductance scaled."""
+                     gap_factor: float = 1.0,
+                     wash_factor: float = 1.0) -> tdc.Network:
+    """``net`` with its FORCED housing film, its gap conductance and the other
+    paths of the propeller's air (:data:`WASH_PATHS`) scaled."""
     g = dict(net.G)
     if "r_s" in g:
         g["r_s"] = float(g["r_s"]) * float(gap_factor)
+    for key in WASH_PATHS:
+        if g.get(key):
+            g[key] = float(g[key]) * float(wash_factor)
     g_fit = dict(net.G_fit)
     for key, kind in (net.film_kind or {}).items():
         if kind == "forced" and key in g_fit:
@@ -643,13 +654,16 @@ def speed_factors(thermal_result: Mapping[str, Any], cooling: Mapping[str, Any],
                   air_speed_at_ratio: Optional[Callable[[float],
                                                         Optional[float]]] = None
                   ) -> Dict[str, float]:
-    """``{housing, gap}`` — how the two speed-dependent films move at ratio r.
+    """``{housing, gap, wash}`` — how the speed-dependent films move at ratio r.
 
     The HOUSING film moves only when the air over it comes from the machine's
     own propeller (a typed air speed, a jacket and still air do not care how
     fast the rotor turns): its slipstream at the new speed, from
     ``air_speed_at_ratio(r)`` when the caller can compute it, else ∝ r (the
-    wake of a propeller at a constant thrust coefficient).  The GAP follows
+    wake of a propeller at a constant thrust coefficient).  The WASH is the
+    same ratio for the other paths that air feeds (:data:`WASH_PATHS`): held at
+    the reference speed they kept most of an open machine's cooling at full
+    strength however slowly its propeller turned.  The GAP follows
     ``cooling_models.taylor_couette_gap`` at the map's own radii.
     """
     from motor_ai_sim.simulation import cooling_models as cm
@@ -682,7 +696,7 @@ def speed_factors(thermal_result: Mapping[str, Any], cooling: Mapping[str, Any],
         k1 = cm.taylor_couette_gap(rpm=rpm_ref * r, r_rotor_m=ri, r_bore_m=ro,
                                    t_gap_c=t_gap)["k_eff"]
         gap = float(k1) / float(k0) if k0 else 1.0
-    return {"housing": house, "gap": gap}
+    return {"housing": house, "gap": gap, "wash": house}
 
 
 def _search_speed(loss: Mapping[str, Any], p_cu_ref_w: float,
@@ -717,7 +731,8 @@ def _search_speed(loss: Mapping[str, Any], p_cu_ref_w: float,
         if key not in cache:
             f = dict(factors_at(key) or {})
             net = network_at_speed(network, housing_factor=f.get("housing", 1.0),
-                                   gap_factor=f.get("gap", 1.0))
+                                   gap_factor=f.get("gap", 1.0),
+                                   wash_factor=f.get("wash", 1.0))
             ls = losses_at_speed(loss, key, hold_iron=hold_iron)
             res = _search_scale(ls, p_cu_ref_w, net, caps, limits, duty,
                                 tol_k=tol_k, s_max=1.0)

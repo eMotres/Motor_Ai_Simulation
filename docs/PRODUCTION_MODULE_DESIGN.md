@@ -214,6 +214,9 @@ All routes require a signed-in caller. Reads fail NDA gate with 403 `nda_require
 | PUT | `/api/production/{die}/{config}/process` | owner/engineer/admin | Replace process sections |
 | POST | `/api/production/{die}/{config}/documents` | owner/engineer/admin | Upload document |
 | GET | `/api/production/{die}/{config}/documents` | members / admin | List documents |
+| GET / PUT / DELETE | `/api/production/{die}/{config}/documents/{doc_id}/public` | global admin | What the PDF tells about itself / show it on the public site (SKU, kind, titles, order, revision, bound to the sha-256) / take it off |
+| GET | `/api/public/documents?motor=<sku>` | anyone | The public documents of a shop SKU (`[]` for an unknown one) |
+| GET | `/api/public/documents/{id}/file` | anyone | The approved PDF, inline, with ETag; the link of a SKU and kind never changes |
 | GET | `/api/production/{die}/{config}/files/{file_id}` | members / admin | Download file (traced) |
 | GET | `/api/production/{die}/{config}/files/{file_id}/model.glb` | same as the download | 3-D view of a STEP file: converted to GLB once (`production/step_glb.py`), cached in `viewcache/`, read traced like a download; 422 for a non-STEP file, 413 over 30 MB |
 | GET | `/api/production/{die}/{config}/part_files?list=tooling` | members / admin (factory with NDA) | Per part of the list: its drawings (pdf, picture) and STEP file the caller may download; the Tooling tab shows them (drawing + rotatable 3-D view) |

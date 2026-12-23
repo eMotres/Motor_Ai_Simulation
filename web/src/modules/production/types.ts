@@ -415,7 +415,31 @@ export interface DocumentRec {
   /** `invoice`: a factory invoice - internal and price-restricted, read only by who may edit the costs */
   kind?: 'invoice';
   price_restricted?: boolean;
+  /** the mark of the public site; sent to a global admin only */
+  public?: PublicMark;
 }
+
+export type PublicDocKind = 'manual' | 'declaration' | 'datasheet';
+export interface PublicTitle { en: string; sl: string; zh: string }
+/** `live`: on the site; `waiting`: replaces a document that is on the site and is not shown yet; `blocked`: marked, but closed in Production right now. */
+export interface PublicMark {
+  id: string;
+  state: 'live' | 'waiting' | 'blocked';
+  sku: string;
+  kind: PublicDocKind;
+  title: PublicTitle;
+  order: number;
+  revision: string;
+}
+/** What an admin sees before the yes: the PDF's own metadata (`flag` = a visitor should probably not read it) and the hash the yes is bound to. */
+export interface PublicReview {
+  sha256: string;
+  bytes: number;
+  pdf: { pages: number; fields: Array<{ key: string; value: string; flag: 'path' | 'email' | 'person' | 'internal_name' | null }>; attachments: string[] };
+  revision: string;
+  public: PublicMark | null;
+}
+export interface PublicApproval { sku: string; kind: PublicDocKind; title: PublicTitle; order: number; revision: string; sha256: string; replace?: true }
 
 export type InvoiceFlag = 'review' | 'ambiguous' | 'qty_mismatch' | 'no_qty';
 export interface InvoiceLine {

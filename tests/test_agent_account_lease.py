@@ -340,7 +340,7 @@ def test_production_gate_lets_a_document_and_the_project_model_through(A, method
 
 
 @pytest.mark.parametrize("method,path", [
-    ("GET", P + "documents/d1/public"), ("PUT", P + "documents/d1/public"), ("DELETE", P + "documents/d1/public"), ("POST", P + "documents/d1/public"),
+    ("PUT", P + "documents/d1/public"), ("DELETE", P + "documents/d1/public"), ("POST", P + "documents/d1/public"),
     ("DELETE", P + "documents"), ("DELETE", P + "documents/d1"), ("DELETE", P + "documents/d1/archive"), ("PATCH", P + "documents/d1"), ("PUT", P + "documents"),
     ("POST", P + "documents/archive-replaced"), ("POST", P + "documents/d1"), ("POST", P + "documents/d1/send"), ("POST", P + "documents/d1/archive/x"),
     ("POST", P + "documents/d1%2Farchive"), ("POST", P + "documents/../spec_config"), ("PUT", P + "files/f1/share"), ("POST", P + "revisions"),

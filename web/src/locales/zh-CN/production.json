@@ -379,6 +379,68 @@
     "home": "首页"
   },
   "docs": {
+    "site": {
+      "button": "网站公开",
+      "title": "公开网站上的文件",
+      "tip": "将此 PDF 作为商店产品的说明书、声明或数据表显示在公开网站上。任何人无需登录即可阅读。文件的新版本在您于此处确认之前不会显示。",
+      "inside": "PDF 自带信息（{pages} 页）",
+      "insideTip": "每位下载文件的访客都能看到这些信息。红色：人名、邮箱地址、电脑路径或内部名称。如不应让访客看到，请清理文件后重新上传。",
+      "flag": {
+        "path": "电脑上的路径",
+        "email": "邮箱地址",
+        "person": "人名",
+        "internal_name": "电机的内部名称"
+      },
+      "attachments": "附带文件",
+      "sku": "商店 SKU",
+      "kind": "类型",
+      "kinds": {
+        "manual": "说明书",
+        "declaration": "声明",
+        "datasheet": "数据表"
+      },
+      "revision": "版本",
+      "order": "顺序",
+      "orderTip": "在产品页列表中的位置：数字最小的排在最前。",
+      "titleIn": {
+        "en": "英文标题",
+        "sl": "斯洛文尼亚文标题",
+        "zh": "中文标题"
+      },
+      "show": "在网站上显示",
+      "save": "保存",
+      "showNew": "显示新版本",
+      "off": "从网站撤下",
+      "close": "关闭",
+      "offConfirm": "将文件从网站撤下？链接会立即失效；为同一产品和类型再次显示文件后，链接会重新生效。",
+      "replaceConfirm": "网站上已有另一份文件：{sku} / {kind}。改为显示此文件？链接保持不变。",
+      "waitingText": "网站仍显示之前的文件，版本 {rev}。替换之前请检查此文件。",
+      "blockedText": "文件已标记，但访客目前无法获取：批准之后，文件或其在生产中的状态发生了变化。",
+      "chip": {
+        "live": "已在网站",
+        "waiting": "新版本待确认",
+        "blocked": "网站未显示"
+      },
+      "chipTip": {
+        "live": "公开网站：{sku}，版本 {rev}",
+        "waiting": "公开网站仍显示之前的文件（{sku}，版本 {rev}）。请打开并确认新文件。",
+        "blocked": "已标记为公开（{sku}，版本 {rev}），但文件或其状态已变化，访客无法获取。"
+      },
+      "refused": {
+        "archived": "文件已归档。",
+        "priced": "含价格或属于订单的文件不会显示在网站上。",
+        "internal": "文件为内部文件。请先取消内部标记。",
+        "superseded": "文件已被替换。请打开当前文件。",
+        "not_pdf": "网站上只能显示 PDF。",
+        "too_large": "PDF 过大（最多 50 MB）。",
+        "encrypted_pdf": "PDF 已加密。请去除密码或保护后重新上传。",
+        "unreadable_pdf": "无法读取 PDF。请重新保存并上传。",
+        "file_changed": "窗口打开后文件已变化。请关闭后重新打开。",
+        "marked_elsewhere": "该文件已在网站上用于其他产品或类型。请先在那里撤下。",
+        "die_name_in_title": "标题包含电机的内部名称。",
+        "wrong_region": "公开网站的文件在 aerostator.com 上设置。"
+      }
+    },
     "none": "暂无文件。",
     "upload": "上传",
     "uploadQueued": "排队中",

@@ -210,9 +210,11 @@ def test_catalogues_match_the_core(client):
     assert r.json() == json.loads(json.dumps(dict(
         materials=list_material_catalogue(), lubricants=list_lubricant_catalogue(),
         bearings=list_bearing_catalogue(), presets=list_preset_catalogue())))
-    for name, count in (("materials", 7), ("lubricants", 6), ("bearings", 12), ("presets", 2)):
+    # The bearing library is shared and grows; count what the core lists, not a number written here.
+    for name, rows in (("materials", list_material_catalogue()), ("lubricants", list_lubricant_catalogue()),
+                       ("bearings", list_bearing_catalogue()), ("presets", list_preset_catalogue())):
         one = client.get(B + "/catalogues/" + name).json()
-        assert list(one) == [name] and len(one[name]) == count == len(r.json()[name])
+        assert list(one) == [name] and len(one[name]) == len(rows) == len(r.json()[name]) > 0
     missing = client.get(B + "/catalogues/absent")
     assert missing.status_code == 404 and "presets" in missing.json()["detail"]["catalogues"]
 

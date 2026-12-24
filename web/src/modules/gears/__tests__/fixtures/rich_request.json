@@ -1026,15 +1026,15 @@
   },
   {
    "bearing_1a": {
-    "B_mm": 6.0,
-    "C0_kn": 1.46,
-    "C_kn": 2.91,
+    "B_mm": 4.0,
+    "C0_kn": 0.585,
+    "C_kn": 1.33,
     "Cu_kn": null,
-    "D_mm": 24.0,
+    "D_mm": 16.0,
     "bearing_type": "deep_groove",
-    "card_name": "61901-2Z",
+    "card_name": "618/8-2Z",
     "contact_angle_deg": 0.0,
-    "d_mm": 12.0,
+    "d_mm": 8.0,
     "e_contamination": 0.5,
     "flags": [],
     "method": "GearBearingSpec",
@@ -1085,8 +1085,8 @@
       "status": "available"
      }
     },
-    "n_limit_rpm": 32000.0,
-    "name": "61901-2Z",
+    "n_limit_rpm": 45000.0,
+    "name": "618/8-2Z",
     "schema_type": "GearBearingSpec",
     "schema_version": 1
    },

@@ -33,7 +33,7 @@ import { shownMass, perMass } from '../../lib/fullMass';
 import { SharedComparisonTable, type SharedComparisonColumn } from './SharedComparisonTable';
 import { bestValueColor, buildComparisonModel, shouldSuppressMixedBasisColor } from './comparisonModel';
 import { savedRowsOf } from './savedRows';
-import { ktFromKv } from '../../lib/kvKt';
+import { ktAtLoad, ktFromKv } from '../../lib/kvKt';
 import { pocketWidth, POCKET_WIDTH_TIP, SLOT_WIDTH_TIP } from '../../lib/pocketWidth';
 import { nsT } from '../../i18n/nsT';
 import { coggingComparable, storedNumber } from '../../lib/coggingPp';
@@ -237,7 +237,7 @@ const RESULT_COLS: ResultCol[] = [
     derive: r => ktFromKv(Number(r.KV_noload_rpm_per_V_line ?? r.KV_rpm_per_V_line),
       String(r.star_delta ?? 'star').toLowerCase().startsWith('d')) ?? NaN },
   { key: 'Kt_load_Nm_per_A',     label: 'Kt at load',  unit: 'N·m/A',  d: 3, better: 'hi',
-    derive: r => Number(r.T_em_avg_Nm) / Number(r.I_phase_rms_A) },
+    derive: r => ktAtLoad(r) ?? NaN },
   // …then the loss breakdown behind its total.
   { key: 'P_core_W',             label: 'Fe loss',     unit: 'W',      d: 1, better: 'lo' },
   { key: 'P_stranded_W',         label: 'Cu loss',     unit: 'W',      d: 1, better: 'lo' },

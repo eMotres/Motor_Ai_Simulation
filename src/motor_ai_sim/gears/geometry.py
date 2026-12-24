@@ -251,8 +251,12 @@ def compute_gear_dimensions(
     # Undercut check (ISO 21771 cl. 5.3, virtual / helical rack limit)
     sin2_at = math.sin(alpha_t) ** 2
     if not gear.is_internal:
-        z_min = 2.0 * gear.ha_star * cos_b / sin2_at
-        x_min = gear.ha_star - (gear.z * sin2_at) / (2.0 * cos_b)
+        # The straight flank of the rack ends where its tip radius begins, not at the tooth height of the gear.
+        depth = gear.hf_star - gear.rho_fp_star * (1.0 - math.sin(math.radians(gear.alpha_n_deg)))
+        if abs(depth - gear.ha_star) < 1e-3:
+            depth = gear.ha_star              # the usual rack: its radius 0.38 is a rounded number
+        z_min = 2.0 * depth * cos_b / sin2_at
+        x_min = depth - (gear.z * sin2_at) / (2.0 * cos_b)
         has_undercut = gear.x < (x_min - 1e-9)
         if has_undercut:
             flags.append("undercut")

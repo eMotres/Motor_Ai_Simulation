@@ -682,3 +682,11 @@ def test_tapered_roller_factors_are_those_of_the_published_bearing():
 def test_size_factor_of_a_shaft_runs_from_one_at_7_5_mm_to_0_8_at_150_mm(d, factor):
     from motor_ai_sim.gears.parts import ShaftSectionSpec, _din743_screening_kf
     assert _din743_screening_kf(ShaftSectionSpec("shaft", d))[2] == pytest.approx(factor, abs=1e-3)
+
+
+@pytest.mark.parametrize("rack, z_min", [({}, 17.10), (dict(hf_star=1.4, rho_fp_star=0.38), 19.66), (dict(ha_star=0.8), 17.10)])
+def test_undercut_goes_by_the_depth_of_the_cutter_not_by_the_height_of_the_tooth(rack, z_min):
+    # Straight flank of the rack: h_f - rho (1 - sin alpha) below the pitch line; z_min = 2 depth / sin^2 alpha.
+    dim = analyze_pair(spur(18, **rack), spur(60)).gear1
+    assert dim.z_min_undercut == pytest.approx(z_min, abs=0.01)
+    assert dim.has_undercut == (z_min > 18.0)

@@ -31,7 +31,7 @@ import HelpTip from '../common/HelpTip';
 import { partMaxLabel } from './resultRows';
 import { shownMass, perMass } from '../../lib/fullMass';
 import { SharedComparisonTable, type SharedComparisonColumn } from './SharedComparisonTable';
-import { bestValueColor, buildComparisonModel, shouldSuppressMixedBasisColor } from './comparisonModel';
+import { bestValueColor, buildComparisonModel, resultNumber, shouldSuppressMixedBasisColor } from './comparisonModel';
 import { savedRowsOf } from './savedRows';
 import { ktAtLoad, ktFromKv } from '../../lib/kvKt';
 import { pocketWidth, POCKET_WIDTH_TIP, SLOT_WIDTH_TIP } from '../../lib/pocketWidth';
@@ -386,8 +386,8 @@ const resultSrc = (r: ResultCol, s: SavedSim): Record<string, unknown> =>
 /** A result column's value: derived where the column defines it, stored otherwise. */
 function resultVal(r: ResultCol, s: SavedSim): number {
   const src = resultSrc(r, s);
-  const raw = r.derive ? r.derive(src) : Number(src?.[r.key]);
-  return Number.isFinite(raw) ? raw : NaN;
+  const raw = r.derive ? r.derive(src) : resultNumber(src, r.key);
+  return raw !== undefined && Number.isFinite(raw) ? raw : NaN;
 }
 
 /** A text column's value — a verdict, a load-case name, a yes/no. */

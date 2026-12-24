@@ -859,8 +859,8 @@ def apply_preset(preset_id: str,
                 "preset '%s' is not a buildable machine — %s"
                 % (_label(p, preset_id), next(iter(_checks))), _invalid)
 
-    try:
-        config = yaml.safe_load(_config_path().read_text(encoding="utf-8"))
+    def _with_preset(content: str) -> str:
+        config = yaml.safe_load(content)
         geo_sec = config.setdefault("geometry", {})
         _written = _resolved(geo_sec)
         geo_sec.clear()
@@ -886,15 +886,13 @@ def apply_preset(preset_id: str,
                 sim_sec["frequency"] = round(float(sim_sec["rpm"]) * _pp / 60.0, 2)
         except Exception:
             pass
-        # Atomic write (temp + replace) so a concurrent reader never catches the
-        # config file mid-truncate and parses it empty (which would nuke it).
-        import os as _os
-        _tmp = _config_path().with_suffix(".yaml.tmp")
-        _tmp.write_text(
-            yaml.dump(config, allow_unicode=True, default_flow_style=False, sort_keys=False),
-            encoding="utf-8",
-        )
-        _os.replace(_tmp, _config_path())
+        return yaml.dump(config, allow_unicode=True, default_flow_style=False, sort_keys=False)
+
+    try:
+        # Read, change and write as one step under the file's lock, and replaced as a
+        # whole: a concurrent reader never catches it half written.
+        from motor_ai_sim.config import edit_config_text
+        edit_config_text(_with_preset, _config_path())
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"failed to write config: {e}")
 

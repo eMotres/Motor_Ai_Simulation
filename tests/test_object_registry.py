@@ -118,6 +118,39 @@ def test_a_rename_keeps_the_ids_and_the_old_names_resolve(stores):
     assert idx.resolve("production", "production", "DIE B/L13") == prd
 
 
+def _rename_in_the_app(stores, die: str, cfg: str, new: str) -> str:
+    """What a configuration rename leaves behind: the file and the registry follow.  -> the id of the motor."""
+    from motor_ai_sim import json_store
+    oid = R.index(stores["registry"]).resolve("item", "catalog", f"{die}/{cfg}")
+    (stores["catalog_root"] / die / f"{cfg}.yaml").rename(stores["catalog_root"] / die / f"{new}.yaml")
+    json_store.mutate_json(R.store_path(stores["registry"]), lambda doc: R.move_config_in(doc, die, cfg, die, new) and None)
+    return oid
+
+
+def test_a_new_motor_under_a_freed_name_gets_its_own_id(stores):
+    """``L12`` becomes ``L13`` and somebody makes a new ``L12``: two motors, two ids - the alias must not lend its id."""
+    R.backfill(**stores)
+    old = _rename_in_the_app(stores, "DIE A", "L12", "L13")
+    _write(stores["catalog_root"] / "DIE A" / "L12.yaml", "name: L12\n")
+    assert R.backfill(**stores)["minted"]["item"] == 1
+    idx = R.index(stores["registry"])
+    new = idx.resolve("item", "catalog", "DIE A/L12")
+    assert new and new != old == idx.resolve("item", "catalog", "DIE A/L13")
+    assert (idx.obj(old)["config"], idx.obj(new)["config"]) == ("L13", "L12")
+    assert R.backfill(**stores)["minted"]["item"] == 0
+
+
+def test_history_under_an_old_name_belongs_to_the_renamed_motor(stores):
+    """A project's history row still says ``DIE B/L40``; the motor is ``L41`` now.  It stays present, under its present name."""
+    R.backfill(**stores)
+    oid = _rename_in_the_app(stores, "DIE B", "L40", "L41")
+    assert R.backfill(**stores)["minted"]["item"] == 0
+    idx = R.index(stores["registry"])
+    assert (idx.obj(oid)["config"], idx.obj(oid)["state"], idx.obj(oid)["layers"]) == ("L41", "present", ["catalog"])
+    beta = idx.resolve("project", "projects", "beta")
+    assert [l["status"] for l in idx.links_from[beta] if l["to"] == oid] == ["unlinked"]
+
+
 def test_the_rename_steps_are_registered():
     from motor_ai_sim import config_move as CM
     from motor_ai_sim import die_rename as DRN

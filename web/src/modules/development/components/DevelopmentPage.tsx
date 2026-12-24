@@ -19,6 +19,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
   import ViewModeToggle, { useViewMode } from '../../../components/common/ViewModeToggle';
   import { VIEW_MODE_KEYS } from '../../../lib/viewMode';
   import ProjectOverview from './ProjectOverview';
+  import ProjectFamily from './ProjectFamily';
   import BackToListButton from '../../../components/common/BackToListButton';
   import { DisplayStateRowControl, DisplayStateFilter, WokeBadge } from '../../../components/common/DisplayStateControl';
   import { activityAfter, filterCounts, filterRows, stateOf, type DisplayFilter, type DisplayState } from '../../../lib/displayState';
@@ -738,6 +739,17 @@ export default function DevelopmentPage() {
       setSelected(updated); setProjects((list) => list.map((p) => (p.id === id ? updated : p))); setPendingType(null);
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
   };
+  const submitParent = async (parent: string) => {
+    if (!selected) return;
+    const id = selected.id; const token = projectToken.current;
+    setBusy(true); setError('');
+    try {
+      const updated = await developmentApi.update(id, { parent_project: parent });
+      setProjects((list) => list.map((p) => (p.id === id ? { ...p, parent_project: updated.parent_project } : p)));
+      if (isCurrentProject(id, token)) setSelected(updated);
+    } catch (e) { if (isCurrentProject(id, token)) setError(e instanceof Error ? e.message : String(e)); }
+    finally { if (isCurrentProject(id, token)) setBusy(false); }
+  };
   const submitRename = async () => {
     const name = renameTo?.trim();
     if (!selected || !name) return;
@@ -844,6 +856,7 @@ export default function DevelopmentPage() {
 </> : view === 'specification' && !motorsTab ? linkMotorButton : null;
   return <Box sx={{ p: 2, overflowY: 'auto', height: '100%', width: '100%' }}>
     <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1.5, flexWrap: 'wrap' }}><Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flex: 1, minWidth: 0, [NARROW]: { flex: '1 1 100%' } }}>{selected.cover_version && <ProjectCover projectId={selected.id} version={selected.cover_version} height={36} alt={selected.title} sx={{ width: 54, flexShrink: 0, mr: 0.5 }} />}<Tooltip title={selected.customer_org || ''}><Typography sx={{ fontSize: 17, fontWeight: 800, color: 'var(--text-0)' }}>{selected.title}</Typography></Tooltip>{canManageGlobally && <Tooltip title={tr('renameProjectTip')}><IconButton size="small" data-testid="rename-project" aria-label={tr('renameProject')} disabled={busy} onClick={() => setRenameTo(selected.title)} sx={{ color: 'var(--text-3)' }}><EditOutlinedIcon sx={{ fontSize: 16 }} /></IconButton></Tooltip>}</Box>{isAdmin ? <ProjectTypeSelect value={projectTypeOf(selected)} busy={busy} onChange={setPendingType} ct={ct} /> : !isMotorProject && <Chip size="small" data-testid="project-type-chip" icon={<ProjectTypeIcon type={projectKind} size={15} />} label={ct(`type.${projectKind}`)} />}{view === 'specification' && isMotorProject && specView.mode && <SpecViewSwitch mode={specView.mode} onChange={specView.byHand} tr={tr} />}{view !== 'specification' && isMotorProject && <Chip size="small" label={tr('completeness', { filled: completeCounts.filled, total: completeCounts.total })} />}{!canEditSpec && view !== 'specification' && isMotorProject && <Tooltip title={tr('specReadOnlyTip')}><Chip size="small" label={tr('specReadOnly')} /></Tooltip>}{staffLists && <DisplayStateRowControl rec={displayStates?.projects[selected.id]} busy={busy} onChange={(next, reason) => setProjectState(selected, next, reason)} />}<HelpTip title={tr(canManageGlobally ? 'projectStatusTip' : 'projectStatusTipCustomer')} />{canManageGlobally && allowedProjectStatuses(canManageGlobally, selected.status).length > 1 ? <><Typography sx={{ fontSize: 12, color: 'var(--text-2)' }}>{tr('statusLabel')}</Typography><Select size="small" value={selected.status} disabled={busy} onChange={(e) => setPendingProjectStatus(proposeProjectStatus(selected.id, selected.status, e.target.value as ProjectSummary['status']))} aria-label={tr('statusLabel')}>{allowedProjectStatuses(canManageGlobally, selected.status).map((s) => <MenuItem key={s} value={s}>{tr(`status.${s}`)}</MenuItem>)}</Select></> : <Typography sx={{ fontSize: 12, color: 'var(--text-2)' }}>{tr('statusLabel')}: {statusText(selected.status, selected.spec_submitted)}</Typography>}{!canManageGlobally && canEditProject && ['spec', 'design', 'simulation'].includes(selected.status) && <Button size="small" disabled={busy} onClick={() => setPendingProjectStatus(proposeProjectStatus(selected.id, selected.status, 'closed'))}>{tr('closeProject')}</Button>}</Box>
+    <ProjectFamily project={selected} projects={projects} staff={canManageGlobally} busy={busy} onOpen={(p) => void loadProject(p)} onParent={(id) => void submitParent(id)} ct={ct} />
     {canEditSpec && <DigestSettings target={{ kind: 'project', id: selected.id }} actions={motorsActions} />}
     
     {error && <Alert severity="error" sx={{ mb: 1 }}>{error}</Alert>}

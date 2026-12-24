@@ -1,8 +1,9 @@
 """Which machines name a catalogue card — the "used by" list.
 
-A walk over the caller's die catalog (``routes.family._dies_dir``, i.e. the
-workspace the rest of the Family API reads), looking at the two places a
-configuration yaml names a card:
+A walk over every die the caller's catalog shows (``family._iter_die_entries``:
+his workspace, the published dies and the shared catalog - a walk of the
+workspace alone said "no machine" for a card the shared motors use), looking at
+the two places a configuration yaml names a card:
 
 * ``bearings: {A: {card, grease}, B: {card, grease}}`` — bearings and their
   grease override (lubricant);
@@ -14,14 +15,7 @@ a navigation aid, not a gate.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Dict, List
-
-import yaml
-
-
-def _dies_dir() -> Path:
-    from motor_ai_sim.routes import family as fam
-    return fam._dies_dir()
+from typing import Any, Callable, Dict, List, Optional
 
 
 def _refs(cfg: Dict[str, Any]) -> Dict[str, List[str]]:
@@ -41,17 +35,18 @@ def _refs(cfg: Dict[str, Any]) -> Dict[str, List[str]]:
     return out
 
 
-def used_by(kind: str, card_id: str) -> List[Dict[str, Any]]:
-    root = _dies_dir()
+def used_by(kind: str, card_id: str,
+            visible: Optional[Callable[[str, str, Path, str], bool]] = None) -> List[Dict[str, Any]]:
+    """``visible(die, configuration, file, layer)`` decides what may be named (the route's access rule)."""
+    from motor_ai_sim import fscache
+    from motor_ai_sim.routes import family as fam
     hits: List[Dict[str, Any]] = []
-    if not root.is_dir():
-        return hits
-    for die_dir in sorted(p for p in root.iterdir() if p.is_dir()):
-        for f in sorted(die_dir.glob("*.yaml")):
-            if f.name == "die.yaml":
+    for die in fam._iter_die_entries():
+        for f in sorted(Path(die["dir"]).glob("*.yaml")):
+            if f.name == "die.yaml" or (visible is not None and not visible(die["name"], f.stem, f, die["layer"])):
                 continue
             try:
-                cfg = yaml.safe_load(f.read_text(encoding="utf-8")) or {}
+                cfg = fscache.read_yaml(f, copy_=False) or {}
             except Exception:                                 # noqa: BLE001
                 continue
             if not isinstance(cfg, dict):
@@ -59,8 +54,8 @@ def used_by(kind: str, card_id: str) -> List[Dict[str, Any]]:
             refs = _refs(cfg).get(kind) or []
             n = refs.count(card_id)
             if n:
-                hits.append({"die": die_dir.name,
-                             "config": str(cfg.get("name") or f.stem),
+                hits.append({"die": die["name"],
+                             "config": f.stem,
                              "count": n,
                              "where": ("bearings" if kind != "device"
                                        else "controller")})

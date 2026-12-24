@@ -1569,12 +1569,12 @@ def test_an_account_keeps_its_own_cards_and_presets(env, monkeypatch):
 
 
 def test_used_by_does_not_name_a_hidden_configuration(env):
-    # (used_by walks the CALLER'S workspace dies: with layering the shared dies are not in it, so only the flat shape lists them)
+    # every die the caller's catalog shows, the shared ones too (until 2026-12-24 only the workspace: the server answered "no machine")
     for who, want in (("admin", [PUB, PRIV]), ("granted", [PUB, PRIV]), ("eng", [PUB]), ("plain", [PUB])):
         r = client.get("/api/catalog/cards/bearing/used_by", params={"id": "618/8-2Z"}, headers=env[who])
         assert r.status_code == 200, r.text
         got = sorted(m["config"] for m in r.json()["machines"])
-        assert got == (want if not env["layered"] else []), who
+        assert got == want, who
         assert PRIV not in got or who in ("admin", "granted"), who
 
 

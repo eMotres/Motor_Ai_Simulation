@@ -32,6 +32,7 @@ import { partMaxLabel } from './resultRows';
 import { shownMass, perMass } from '../../lib/fullMass';
 import { SharedComparisonTable, type SharedComparisonColumn } from './SharedComparisonTable';
 import { bestValueColor, buildComparisonModel, shouldSuppressMixedBasisColor } from './comparisonModel';
+import { savedRowsOf } from './savedRows';
 import { ktFromKv } from '../../lib/kvKt';
 import { pocketWidth, POCKET_WIDTH_TIP, SLOT_WIDTH_TIP } from '../../lib/pocketWidth';
 import { nsT } from '../../i18n/nsT';
@@ -494,9 +495,9 @@ const ComparePanel: React.FC = () => {
   const load = useCallback(() => {
     setLoading(true); setErr(null);
     fetch(`${API}/api/sims/saved`)
-      .then(r => r.json())
-      .then(d => {
-        const list: SavedSim[] = ((d.sims || []) as SavedSim[]).map(withComputed);
+      .then(r => savedRowsOf<SavedSim>(r))
+      .then(rows => {
+        const list = rows.map(withComputed);
         setSims(list);
         // The selection is the USER's, and it survives reloads: no auto-ticking
         // of "the first four" (that fought every attempt to compare a different
@@ -507,7 +508,7 @@ const ComparePanel: React.FC = () => {
           return new Set([...prev].filter(id => ids.has(id)));
         });
       })
-      .catch(e => setErr(String(e)))
+      .catch(e => setErr(String((e as Error)?.message ?? e)))
       .finally(() => setLoading(false));
   }, []);
   useEffect(() => { load(); }, [load]);
@@ -1050,7 +1051,7 @@ const ComparePanel: React.FC = () => {
           onClose={() => setApplyMsg(null)}>{applyMsg}</Alert>}
         <Box sx={{ flex: 1, overflow: 'auto', px: 2, pb: 1 }}>
           {loading && <CircularProgress size={18} sx={{ color: '#3b82f6', m: 2 }} />}
-          {!loading && sims.length === 0 && (
+          {!loading && !err && sims.length === 0 && (
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, m: 2 }}>
               <Typography sx={{ fontSize: 12, color: 'var(--text-3)' }}>
                 No comparison points yet.

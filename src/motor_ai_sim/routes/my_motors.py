@@ -6,6 +6,8 @@ rename or delete it, and share it with everyone when (and only when) they
 choose.  A copy is a SELF-CONTAINED machine snapshot (the same payload the
 family loader applies: die geometry + configuration + duties + winding +
 materials), so it stays intact even if the source die is later edited.
+It would also stay when an access ends: only a motor that is open to every
+account and the person's own designs are copied (``motor_access.may_be_copied``).
 
 Clients have no engineering tabs, so nothing here ever touches the shared
 live config — loading a private motor is a client-side apply, exactly like an
@@ -46,9 +48,9 @@ def __getattr__(name):
 
 
 def _ident(authorization: Optional[str]) -> dict:
-    from motor_ai_sim.auth import caller_identity
+    from motor_ai_sim.auth import ANON_OWNER, caller_identity
     ident = caller_identity(authorization)
-    if not ident.get("id"):
+    if ident.get("id") in (None, "", ANON_OWNER):
         raise HTTPException(status_code=401,
                             detail="sign in to use your motor space")
     return ident
@@ -122,8 +124,11 @@ def duplicate_to_my_space(req: DuplicateReq,
                           authorization: Optional[str] = Header(default=None)):
     """Snapshot a shared catalog machine into the caller's private space."""
     ident = _ident(authorization)
+    from motor_ai_sim import motor_access
     from motor_ai_sim.routes.family import payload as family_payload
-    snap = family_payload(req.die, req.config, req.duty)   # 404s loudly itself
+    snap = family_payload(req.die, req.config, req.duty, authorization)   # 404s loudly itself
+    if not ident.get("is_admin") and not motor_access.may_be_copied(snap["die"], snap["config"]):
+        raise HTTPException(status_code=403, detail=motor_access.NOT_COPIED)
     mid = f"um_{uuid.uuid4().hex[:10]}"
     name = (req.name or f"{req.die} / {req.config}").strip()[:80]
     entry = {
@@ -134,7 +139,7 @@ def duplicate_to_my_space(req: DuplicateReq,
     }
     def _m(d: dict) -> None:
         d.setdefault(ident["id"], {})[mid] = entry
-    mutate_json(_store(), _m, {})
+    mutate_json(_store(), _m, default={})
     log.info("my-motors: '%s' duplicated '%s/%s' as '%s' (%s)",
              ident["id"], req.die, req.config, name, mid)
     return {"status": "ok", "motor": _summary_of(entry)}
@@ -158,7 +163,7 @@ def rename_my_motor(motor_id: str, req: RenameReq,
     _require_own(_load(), ident, motor_id)
     def _m(d: dict) -> None:
         d[ident["id"]][motor_id]["name"] = name
-    mutate_json(_store(), _m, {})
+    mutate_json(_store(), _m, default={})
     return {"status": "ok", "motor": motor_id, "name": name}
 
 
@@ -170,7 +175,7 @@ def share_my_motor(motor_id: str, unshare: bool = False,
     _require_own(_load(), ident, motor_id)
     def _m(d: dict) -> None:
         d[ident["id"]][motor_id]["shared"] = not unshare
-    mutate_json(_store(), _m, {})
+    mutate_json(_store(), _m, default={})
     return {"status": "ok", "motor": motor_id, "shared": not unshare}
 
 
@@ -181,5 +186,5 @@ def delete_my_motor(motor_id: str,
     _require_own(_load(), ident, motor_id)
     def _m(d: dict) -> None:
         d[ident["id"]].pop(motor_id, None)
-    mutate_json(_store(), _m, {})
+    mutate_json(_store(), _m, default={})
     return {"status": "ok", "deleted": motor_id}

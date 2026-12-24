@@ -235,7 +235,7 @@ def _machine_die_index() -> dict:
     return out
 
 
-def _grant_visible_cards(cards: list, authorization: Optional[str]) -> list:
+def _grant_visible_cards(cards: list, authorization: Optional[str], access: Optional[dict] = None) -> list:
     """Drop the cards of dies an account was NOT granted.
 
     Only an account on the per-die grant list (``motor_access.MODE_GRANTED``) is
@@ -243,9 +243,11 @@ def _grant_visible_cards(cards: list, authorization: Optional[str]) -> list:
     card is tied to its die by NAME ("<die>" or "<die> <configuration>", the way
     ``_family_doc_of_motor`` matches it).  A card that names no die of the
     catalogue cannot be tied to a grant, so a granted account does not get it —
-    except a private card the caller owns (their own duplicate)."""
+    except a private card the caller owns (their own duplicate).
+
+    ``access``: judged with this access instead of the caller's."""
     from motor_ai_sim import motor_access as _ma
-    access = _ma.catalog_access(authorization)
+    access = access if access is not None else _ma.catalog_access(authorization)
     if access.get("mode") != _ma.MODE_GRANTED:
         # not grant-filtered, but a card of a PRIVATE configuration still needs
         # a config grant (admins keep everything)
@@ -508,15 +510,15 @@ def _cogging_of_card(card: Optional[dict]) -> Optional[dict]:
         return None
 
 
-def hidden_preset_view(authorization: Optional[str]) -> tuple:
+def hidden_preset_view(authorization: Optional[str], access: Optional[dict] = None) -> tuple:
     """``(preset ids, casefolded names)`` of the presets that describe a
     configuration or a die the caller may not see (``motor_access.config_visible``,
     ``may_see_die``) - found through the catalog cards named ``"<die> <config>"``
     or ``"<die>"`` (an older card) and through a preset carrying that name itself.
     ``(set(), set())`` for admins and when nothing is hidden (one cached stat per
-    configuration file)."""
+    configuration file).  ``access``: judged with this access instead of the caller's."""
     from motor_ai_sim import motor_access as _ma
-    access = _ma.catalog_access(authorization)
+    access = access if access is not None else _ma.catalog_access(authorization)
     if access.get("is_admin"):
         return set(), set()
     names = _ma.hidden_config_names(access) | {
@@ -570,6 +572,18 @@ def load_motor(motor_id: str,
     return result
 
 
+def _may_copy_card(motor: dict, preset: dict, authorization: Optional[str]) -> bool:
+    """``motor_access.may_be_copied`` for a card the caller sees: his own motor, or one that every signed-in account sees."""
+    from motor_ai_sim import motor_access as _ma
+    from motor_ai_sim.routes.presets import _is_hidden_preset, _owner_of as _own
+    everybody = _ma.registered_access()
+    if _is_hidden_preset(preset, hidden_preset_view(authorization, everybody)):
+        return False
+    if _own(_backing_entry(motor)) == _caller_identity(authorization).get("id"):
+        return bool(_ma.drop_private_config_cards([motor], everybody))
+    return bool(_grant_visible_cards([motor], authorization, everybody))
+
+
 @router.post("/{motor_id}/duplicate")
 def duplicate_motor(motor_id: str, body: Optional[dict] = None,
                     authorization: Optional[str] = Header(default=None)):
@@ -579,10 +593,11 @@ def duplicate_motor(motor_id: str, body: Optional[dict] = None,
     duplicate existing motors; the copy lives in a space only they see — card
     visibility 'private', preset owned by them — until they share it.  The
     passport (2D + 3D) is copied verbatim, so their Configure works on the
-    copy instantly, without any solving."""
-    from motor_ai_sim.auth import caller_identity as _cid
+    copy instantly, without any solving.  A motor they see by a grant is not
+    copied (``motor_access.may_be_copied``)."""
+    from motor_ai_sim.auth import ANON_OWNER, caller_identity as _cid
     ident = _cid(authorization)
-    if not ident.get("id"):
+    if ident.get("id") in (None, "", ANON_OWNER):
         raise HTTPException(status_code=401,
                             detail="sign in to duplicate a motor into your space")
     cat = _load()
@@ -596,24 +611,29 @@ def duplicate_motor(motor_id: str, body: Optional[dict] = None,
     import copy as _copy
     import re as _re
     import time as _time
-    from motor_ai_sim.routes.presets import _load_presets, _PRESETS_PATH
+    import uuid as _uuid
+    from motor_ai_sim.routes.presets import _is_hidden_preset, _load_presets, _with_shared, _PRESETS_PATH
     from motor_ai_sim.json_store import mutate_json as _mj
-    presets = _load_presets()
+    presets = _with_shared(_load_presets())           # a card of the shared library has its motor there
     src_preset = presets.get(src.get("preset") or "")
-    if not isinstance(src_preset, dict):
+    if not isinstance(src_preset, dict) or _is_hidden_preset(src_preset, hidden_preset_view(authorization)):
         raise HTTPException(status_code=400,
                             detail=f"motor '{motor_id}' has no preset to copy")
+    if not ident.get("is_admin") and not _may_copy_card(src, src_preset, authorization):
+        from motor_ai_sim.motor_access import NOT_COPIED
+        raise HTTPException(status_code=403, detail=NOT_COPIED)
     _stamp = _time.strftime("%Y%m%d_%H%M%S")
     _who = _re.sub(r"[^a-z0-9]+", "_", str(ident["id"]).split("@")[0].lower())[:16]
-    new_pid = f"usr_{_who}_{_stamp}"
+    new_pid = f"usr_{_who}_{_stamp}_{_uuid.uuid4().hex[:4]}"
     new_mid = f"cat_{new_pid}"
     _name = str((body or {}).get("name") or f"{src.get('name')} · copy").strip()[:80]
     new_preset = _copy.deepcopy(src_preset)
+    new_preset.pop("layer", None)
     new_preset.update({"id": new_pid, "name": _name, "owner": ident["id"],
                        "template": False, "locked": False})
     def _mp(d: dict) -> None:
         d[new_pid] = new_preset
-    _mj(str(_PRESETS_PATH), _mp, {})
+    _mj(str(_PRESETS_PATH), _mp, default={})
     new_card = {k: _copy.deepcopy(v) for k, v in src.items()
                 if k not in ("id", "preset", "name", "visibility")}
     new_card.update({"id": new_mid, "preset": new_pid, "name": _name,

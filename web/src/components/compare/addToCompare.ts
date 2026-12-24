@@ -250,7 +250,7 @@ export async function addMechanicalPointToCompare(name: string): Promise<void> {
       mech_contacts: CONTACT_PAIRS.map((p) => {
         const c = res.contacts?.[p] ?? st.contacts[p];
         if (!c) return `${p}:—`;
-        return `${p}:${c.type}${c.type === 'separation' ? ` µ${c.mu}` : ''}`;
+        return `${p}:${c.type}${c.type === 'separation' ? ` µ${c.mu}` : ''}${c.type === 'keyed' && c.fit_mm != null ? ` fit ${c.fit_mm} mm` : ''}`;
       }).join(' · '),
     }),
   };

@@ -552,6 +552,20 @@ def _internal_rack_approx_yf_ys(gear_spec: GearSpec) -> Tuple[float, float, floa
     return y_f, y_s, q_s
 
 
+# Slip-layer thickness [mm] of ISO 6336-3 over the yield strength [MPa]: structural and through-hardened steel
+_SLIP_LAYER_MM = ((300.0, 0.0833), (400.0, 0.0445), (500.0, 0.0281), (600.0, 0.0194), (800.0, 0.0064), (1000.0, 0.0014))
+
+
+def _slip_layer_mm(mat: GearMaterial) -> float:
+    if mat.heat_treatment == "nitrided":
+        return 0.1005
+    if mat.heat_treatment in ("case_carburised", "induction_hardened"):
+        return 0.0030
+    strength = min(max(mat.yield_strength_MPa, 300.0), 1000.0)
+    (s0, t0), (s1, t1) = next(pair for pair in zip(_SLIP_LAYER_MM, _SLIP_LAYER_MM[1:]) if strength <= pair[1][0])
+    return t0 * (t1 / t0) ** ((strength - s0) / (s1 - s0))
+
+
 def _bending_relative_factors(
     mat: GearMaterial,
     gear_spec: GearSpec,
@@ -569,28 +583,19 @@ def _bending_relative_factors(
         else:
             y_b = max(1.6 * math.log(2.242 / max(m_b, 0.5)), 1.0)
 
-    # Y_drelT (cl. 10 Method B): relative notch sensitivity vs reference test gear q_sT=2.5
+    # Y_drelT (cl. 10 Method B): slip layer and relative stress gradient 0.2 (1 + 2 q_s) against the test gear (q_sT = 2.5)
     ht_type = mat.heat_treatment
-    if ht_type == "nitrided":
-        chi_base = 1.0 + 0.08 * math.sqrt(max(2.0 * q_s, 0.5))
-        chi_ref = 1.0 + 0.08 * math.sqrt(5.0)
-    elif ht_type == "case_carburised" or ht_type == "induction_hardened":
-        chi_base = 1.0 + 0.14 * math.sqrt(max(2.0 * q_s, 0.5))
-        chi_ref = 1.0 + 0.14 * math.sqrt(5.0)
-    else:
-        chi_base = 1.0 + 0.22 * math.sqrt(max(2.0 * q_s, 0.5)) * (800.0 / max(mat.yield_strength_MPa, 250.0)) ** 0.3
-        chi_ref = 1.0 + 0.22 * math.sqrt(5.0) * (800.0 / max(mat.yield_strength_MPa, 250.0)) ** 0.3
-    y_drel_t = chi_base / max(chi_ref, 1e-6)
+    slip = _slip_layer_mm(mat)
+    y_drel_t = (1.0 + math.sqrt(0.2 * slip * (1.0 + 2.0 * q_s))) / (1.0 + math.sqrt(1.2 * slip))
 
-    # Y_RrelT (cl. 11 Method B): surface roughness factor
+    # Y_RrelT (cl. 11 Method B): surface roughness factor, 1 at the roughness of the test gear (10 um)
     rz = max(float(gear_spec.Rz_root_um), 0.1)
-    if rz < 1.0:
-        y_rrel_t = 1.025 if ht_type == "nitrided" else 1.070
+    if ht_type == "nitrided":
+        y_rrel_t = 1.025 if rz < 1.0 else 4.299 - 3.256 * (rz + 1.0) ** 0.0058
+    elif ht_type == "normalized":
+        y_rrel_t = 1.070 if rz < 1.0 else 5.306 - 4.203 * (rz + 1.0) ** 0.01
     else:
-        if ht_type == "nitrided":
-            y_rrel_t = max(1.520 - 0.440 * ((rz + 1.0) ** 0.1), 0.70)
-        else:
-            y_rrel_t = max(1.674 - 0.529 * ((rz + 1.0) ** 0.1), 0.70)
+        y_rrel_t = 1.120 if rz < 1.0 else max(1.674 - 0.529 * (rz + 1.0) ** 0.1, 0.70)
 
     # Y_X (cl. 12): size factor
     m_n = gear_spec.m_n_mm

@@ -457,8 +457,9 @@ def test_flank_safety_hardly_grows_with_the_width_while_the_contact_covers_only_
 
 # ------------------------------------------------------------------ tooth root: ISO 6336-3:2019
 
-def hobbed_root(z_n, x, r_e, *, hf=1.25, rho=0.38, alpha=20.0):
+def hobbed_root(z_n, x, r_e, *, hf=1.25, rho=0.38, alpha=20.0, notch=False):
     """(Y_F, Y_S) of a hobbed spur tooth of module 1 loaded at radius r_e, from the geometry of the cut itself.
+    With notch=True the notch parameter q_s, root chord over twice the fillet radius.
 
     The centre C of the hob tip radius runs at depth d under the rolling line, e beside the middle of the space. The
     fillet point lies on the line from the pitch point P through C. P is turned by psi from the middle of the tooth
@@ -473,6 +474,8 @@ def hobbed_root(z_n, x, r_e, *, hf=1.25, rho=0.38, alpha=20.0):
     reach = d / math.cos(normal - psi) + rho                                            # from P to the fillet point
     chord, height = 2.0 * (r * math.sin(psi) - reach * math.sin(normal)), r * math.cos(psi) - reach * math.cos(normal)
     radius = rho + 2.0 * d ** 2 / (math.cos(normal - psi) * (z_n * math.cos(normal - psi) ** 2 + 2.0 * d))
+    if notch:
+        return chord / (2.0 * radius)
     a_e = math.acos(r * math.cos(a) / r_e)
     load_angle = a_e - ((math.pi / 2.0 + 2.0 * x * math.tan(a)) / z_n + math.tan(a) - a - math.tan(a_e) + a_e)
     arm = r * math.cos(a) / math.cos(load_angle) - height
@@ -581,3 +584,36 @@ def test_two_pairs_share_the_root_load_only_from_a_contact_ratio_of_two_and_the_
             y_f, y_s = hobbed_root(z_n, x_e, r_e, hf=ha + 0.25, rho=0.2)
             assert member.Y_F == pytest.approx(y_f * (0.7 if above else 1.0), rel=1e-6) and member.Y_S == pytest.approx(y_s, rel=1e-6)
             assert (flag in member.flags) == above
+
+
+def test_notch_and_surface_factors_of_the_published_pair():
+    # Report: Y_drelT 0.999/0.994 (q_s 2.426/1.930, case-hardened), Y_RrelT 0.957 at a root roughness of 20 um.
+    res, _, _ = rated(*published_pair(Rz_root_um=20.0), torque=13.4, rpm=2500.0)
+    for member, notch in ((res.gear1_rating, 0.999), (res.gear2_rating, 0.994)):
+        assert (member.Y_drelT, member.Y_RrelT) == pytest.approx((notch, 0.957), abs=6e-4)
+
+
+@pytest.mark.parametrize("steel, slip_layer", [
+    ("18CrNiMo7-6_case_carburised_MQ", 0.0030), ("42CrMo4_nitrided_MQ", 0.1005), ("42CrMo4_induction_MQ", 0.0030),
+    # yield strength 750 and 340 MPa; the published fit 13100 / R^2.1 - (max(600, R) - 600)^0.35 / 1600 is within 2 % of the table
+    ("42CrMo4_through_hardened_MQ", 13100.0 / 750.0 ** 2.1 - 150.0 ** 0.35 / 1600.0), ("C45_normalized_ML", 13100.0 / 340.0 ** 2.1),
+])
+def test_notch_sensitivity_follows_the_slip_layer_of_the_steel(steel, slip_layer):
+    # Slip layers and gradient 0.2 (1 + 2 q_s): MITcalc, "Gear theory", ISO 6336-3 part. The notch depends on the tooth only.
+    gear = spur(40, material_name=steel)
+    res, pair, _ = rated(gear, spur(80, material_name=steel))
+    z_n, _, r_e = virtual_tooth(gear, pair.gear1, pair)
+    q_s = hobbed_root(z_n, -0.03 / (2.0 * math.tan(math.radians(20.0))), r_e, notch=True)
+    factor = (1.0 + math.sqrt(0.2 * slip_layer * (1.0 + 2.0 * q_s))) / (1.0 + math.sqrt(1.2 * slip_layer))
+    assert res.gear1_rating.Y_drelT == pytest.approx(factor, rel=2e-3)
+
+
+@pytest.mark.parametrize("steel, polished, at_4um, at_20um", [
+    ("18CrNiMo7-6_case_carburised_MQ", 1.120, 1.0526, 0.9567), ("42CrMo4_through_hardened_MQ", 1.120, 1.0526, 0.9567),
+    ("C45_normalized_ML", 1.070, 1.0348, 0.9731), ("42CrMo4_nitrided_MQ", 1.025, 1.0125, 0.9850),
+])
+def test_root_roughness_factor_of_each_steel_group(steel, polished, at_4um, at_20um):
+    # 1.12 / 1.07 / 1.025 below 1 um and the three curves: ABS Rules 4-3-1-A1/23.25 (rounded), MITcalc "Gear theory".
+    for roughness, value in ((0.8, polished), (4.0, at_4um), (20.0, at_20um)):
+        res, _, _ = rated(*(spur(z, material_name=steel, Rz_root_um=roughness) for z in (40, 80)))
+        assert res.gear1_rating.Y_RrelT == pytest.approx(value, abs=1e-4)

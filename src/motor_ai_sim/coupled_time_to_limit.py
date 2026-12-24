@@ -505,6 +505,8 @@ def headline(block: Optional[Mapping[str, Any]]) -> str:
             if (part and over is not None) else "over a limit")
     if part == _dml.PART:
         head = "over the %s limit" % part_label(part)
+    if not times and part == _dml.PART:
+        return "%s — how long this point may be held is not computed" % head
     if not times:
         return ("%s — the step response of this network never reaches %s, so no "
                 "time is quoted" % (head, "%g °C" % lim if lim else "it"))
@@ -588,6 +590,8 @@ def panel_line(block: Optional[Mapping[str, Any]]) -> str:
         t = _num((blk or {}).get("time_to_limit_s"))
         if t is not None:
             times.append("%s from %s" % (fmt_seconds(t), _start_words(start)))
+    if not times and part == _dml.PART:
+        return "Over the %s limit; the time to it is not computed" % part_label(part)
     if not times:
         return ("No time to the %s limit: the step response settles below %s"
                 % (part or "limit",
@@ -840,19 +844,52 @@ def solve(*, thermal_result: Mapping[str, Any],
                              float(p.limit_c)))}
         for p in judged if p.over and p.part in ADVISORY_PARTS}
     if not over:
+        # THE TEMPERATURES HOLD; DO THE MAGNETS? (2026-12-24)  "For ever" needs both:
+        # a point inside every temperature limit that loses 2.7 % of its magnets for
+        # good read "may be held for ever".  The loss is this run's own; how long the
+        # magnets last below its limit takes further passes (`routes.coupled`,
+        # solving to the limits), so no time is given here.
+        br = _dml.verdict(em_summary)
+        adv = "".join("; %s" % a["note"] for a in advisories.values())
+        if br and br["over"]:
+            return {
+                **({"advisories": advisories} if advisories else {}),
+                "within_limits": False,
+                "time_to_limit_s": None,
+                "limiting_part": _dml.PART,
+                "limits_c": limits_c,
+                "at_point_c": at_point,
+                "over_by_K": {},
+                "over_parts": [_dml.PART],
+                "judged": [p.part for p in judged] + [_dml.PART],
+                "magnet_loss": br,
+                "note": ("the temperatures are inside their limits, but the magnets "
+                         "lose %.1f %% of their Br for good at this operating point, "
+                         "more than the %s allowed: it may not be held for ever, and "
+                         "how long it may be held is not computed here"
+                         % (br["loss_pct"], _dml.words())) + adv,
+            }
+        cold_open = bool(br) and (br.get("cold_start") or {}).get("judged") is False
         return {
             **({"advisories": advisories} if advisories else {}),
             "within_limits": True,
+            **({"magnet_loss": br} if br else {}),
             "time_to_limit_s": None,
             "limiting_part": None,
             "limits_c": limits_c,
             "at_point_c": at_point,
             "judged": [p.part for p in judged],
             "note": ("every part this machine states a limit for (%s) is inside "
-                     "it at this operating point, so it may be held for ever"
+                     "it at this operating point, %s"
                      % (", ".join(p.part for p in judged
-                                  if p.part not in advisories) or "none"))
-                    + "".join("; %s" % a["note"] for a in advisories.values()),
+                                  if p.part not in advisories) or "none",
+                        "but the irreversible loss of the magnets is not known here: "
+                        "that it may be held is not established" if not br else
+                        "so it may be held once warm; the irreversible loss of these "
+                        "magnets at a cold start is not judged" if cold_open else
+                        "and the magnets keep their Br (loss %.1f %%, %s allowed), so "
+                        "it may be held for ever" % (br["loss_pct"], _dml.words())))
+                    + adv,
         }
 
     net = tdc.network_from_steady(

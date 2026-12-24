@@ -2607,7 +2607,9 @@ def time_to_limit(profile: Profile, network: Network, caps: Mapping[str, Any],
     elif out["s1_established"]:
         out["note"] = ("no part reaches its limit within %.0f s — at this "
                        "operating point the machine settles below every limit, "
-                       "i.e. this point is S1 (continuous)." % t_end)
+                       "i.e. by temperature this point is S1 (continuous); the "
+                       "irreversible loss of the magnets is not judged here."
+                       % t_end)
     elif above:
         out["note"] = ("no part reaches its limit within %.0f s, but the machine "
                        "settles above it (%s): this point is not continuous."

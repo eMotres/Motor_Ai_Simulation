@@ -813,7 +813,9 @@ def revoke_invite(email: str, _admin: dict = Depends(require_admin)):
 
     The account stops being able to sign in as itself — and if the person signs
     in with Google again they are an unknown address, i.e. `free` with NOTHING
-    granted (auth._registry_role), which is the same as being outside.
+    granted (auth._registry_role), which is the same as being outside.  What the
+    address held beside the row (projects, productions, dies) ends with it and is
+    listed in the audit (account_rights).
 
     The WORKSPACE DIRECTORY IS NOT TOUCHED and its path is in the answer: it
     holds the person's own saved work, and deleting a user's data as a side
@@ -833,6 +835,11 @@ def revoke_invite(email: str, _admin: dict = Depends(require_admin)):
             f"'{email}' was not invited — delete it through "
             "DELETE /api/auth/users/{email} if that is what you mean"))
     n = _revoke_access(email)["sessions"]
+    from motor_ai_sim import account_rights
+    try:
+        account_rights.end(email, actor=_AA.actor_of(_admin), reason="invite_withdrawn")
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=f"The account is still there, try again ({exc})")
     U.delete_user(email)
     root = W.workspaces_root()
     ws_dir = (root / W.workspace_id(email)) if root is not None else None

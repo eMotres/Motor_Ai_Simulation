@@ -353,6 +353,17 @@ def set_die_access(die: str, *, visibility: str, clients: Optional[list] = None)
     return get_die_access(die)
 
 
+def drop_client(email: str) -> list[str]:
+    """Take ``email`` out of the client list of every die (its account ended, ``account_rights``); returns those dies.  The visibility stays as set."""
+    email = str(email or "").strip().lower()
+    with _DA_LOCK:
+        dies = sorted(die for die, entry in all_die_access().items() if email in entry["clients"])
+        for die in dies:
+            entry = get_die_access(die)
+            set_die_access(die, visibility=entry["visibility"], clients=[c for c in entry["clients"] if c != email])
+    return dies
+
+
 # ── per-CONFIGURATION access (owner 2026-10-15, two levels since 2026-10-16) ─
 # A configuration has its OWN access status, set beside the die's in Admin ·
 # Motors access.  It lives IN the configuration file as one top-level line

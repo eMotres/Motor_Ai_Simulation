@@ -55,6 +55,19 @@ The logic is in `account_lifecycle.py` and the routes in `routes/account_data.py
   Pseudonymised to `subj_<hmac16>`: MCP audit, auth events (the IP is
   re-hashed and the UA dropped), usage rows in `history.sqlite`, and the admin
   audit. The account is then added to `deleted_subjects.jsonl`.
+* What the address held outside its record ends in the same step
+  (`account_rights.py`): project and production memberships,
+  open invitations, client lists of dies, the approval of the 3-D downloads, an
+  NDA recorded for the address, held motors and their limit. A new account under
+  the same address starts with nothing; a refusal of the 3-D downloads stays.
+  Every item is listed in the admin audit (`user.rights_end`; search the audit
+  by the address), so an administrator can give it back by hand. Messages,
+  documents and audit rows keep their author; the member row moves to
+  `former_members.json` beside the record of the project / production, which
+  gives no access, is part of no answer and is read by the data-use rules of
+  the Platform Agreement. A withdrawn invitation ends the same things.
+  `python -m motor_ai_sim.account_lifecycle leftovers` counts what stands in
+  these stores without an account; it changes nothing.
 * Not covered yet: job-queue history (`jobs`), run history and `cluster`
   records that carry an e-mail. Nothing today links them to a person except
   the e-mail, so they belong in a follow-up.

@@ -57,6 +57,8 @@ ACTIONS = frozenset({
     "user.invite", "user.invite_revoke", "user.motors", "user.nda", "user.data_sharing", "nda.pdf", "user.export",
     "agreement.accept", "agreement.pdf", "agreement.hold", "agreement.hold_release", "agreement.private_request", "legal.pdf",
     "user.password_reset",
+    # everything an account could do beside its own record, listed when it ends with the account (account_rights.py)
+    "user.rights_end",
     # sessions / auth
     "session.list", "session.revoke", "session.revoke_all", "auth_events.read",
     # support / personal data reads
@@ -177,17 +179,17 @@ def _iter_lines() -> Iterable[Dict[str, Any]]:
 
 
 def read(limit: int = 200, *, actor: str = "", action: str = "",
-         subject: str = "") -> List[Dict[str, Any]]:
-    """Newest first, optionally filtered."""
+         subject: str = "", also: str = "") -> List[Dict[str, Any]]:
+    """Newest first, optionally filtered.  ``also``: a second name of the subject (the pseudonym of a deleted account)."""
     want_a = (actor or "").strip().lower()
-    want_s = (subject or "").strip().lower()
+    want_s = {s for s in ((subject or "").strip().lower(), (also or "").strip().lower()) if s}
     out: List[Dict[str, Any]] = []
     for r in reversed(list(_iter_lines())):
         if want_a and r.get("actor") != want_a:
             continue
         if action and not str(r.get("action", "")).startswith(action):
             continue
-        if want_s and r.get("subject") != want_s:
+        if want_s and r.get("subject") not in want_s:
             continue
         out.append(r)
         if len(out) >= max(1, int(limit)):

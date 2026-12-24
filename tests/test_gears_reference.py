@@ -690,3 +690,17 @@ def test_undercut_goes_by_the_depth_of_the_cutter_not_by_the_height_of_the_tooth
     dim = analyze_pair(spur(18, **rack), spur(60)).gear1
     assert dim.z_min_undercut == pytest.approx(z_min, abs=0.01)
     assert dim.has_undercut == (z_min > 18.0)
+
+
+def test_a_duty_without_temperature_says_which_one_was_taken():
+    box = GearboxRequest([planetary()]).build_gearbox()
+    duty = DutySpectrum([DutyBin(4.0, 100.0, 1000.0)])
+    assert "temperature_not_given_70C_assumed" in box.evaluate_spectrum(duty).flags
+    assert "temperature_not_given_70C_assumed" not in box.evaluate_spectrum(duty, temp_C=70.0).flags
+
+
+def test_a_bore_that_does_not_fit_the_sun_is_said():
+    root = analyze_pair(planetary().sun, planetary().planet).gear1.d_f_mm
+    for bore, said in ((root - 2.0, False), (root + 1.0, True)):
+        flags = GearboxRequest([planetary()], through_bore_mm=bore).execute().result.flags
+        assert any(f.startswith("through_bore_does_not_fit_rated_solid:") and f.endswith(".sun") for f in flags) == said

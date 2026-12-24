@@ -2466,7 +2466,8 @@ class Gearbox:
                 [miner_worst_st] + ([therm_res.state] if therm_res else [])),
         )
 
-        all_flags = sorted(set(rep_ev.flags + spec_use.flags + preset_eval.flags))
+        all_flags = sorted(set(rep_ev.flags + spec_use.flags + preset_eval.flags
+                               + (["temperature_not_given_70C_assumed"] if temp_C is None and therm_res is None else [])))
         all_missing = sorted(set(rep_ev.missing_inputs + preset_eval.missing_inputs))
         st_tot = worst_state([ev.state for ev in bin_evals] + [preset_eval.state, miner_worst_st] + ([parts_summary.state] if parts_summary else []) + ([therm_res.state] if therm_res else []))
 

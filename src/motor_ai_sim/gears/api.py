@@ -139,6 +139,17 @@ class GearboxRequest(DictResultMixin):
                        housing_area_m2=self.housing_area_m2,h_conv_W_m2K=self.h_conv_W_m2K,
                        input_shaft_mm=self.input_shaft_mm,output_shaft_mm=self.output_shaft_mm)
 
+    def _bore_misfits(self):
+        """The members a through bore does not fit into: they are rated solid, and the result has to say so."""
+        if self.through_bore_mm is None:
+            return []
+        rated = _bored_stages(self.stages, self.through_bore_mm)
+        return [f'through_bore_does_not_fit_rated_solid:{st.stage_id}.{name}'
+                for st, r in zip(self.stages, rated) if isinstance(st, PlanetaryStageSpec)
+                for name, inner in (('sun', 'rim_thickness_mm'), ('input_shaft_section', 'inner_diameter_mm'),
+                                    ('output_shaft_section', 'inner_diameter_mm'))
+                if getattr(r, name) is not None and getattr(getattr(r, name), inner) is None]
+
     def execute(self):
         gb = self.build_gearbox()
         if self.operation in ('assembly', 'pose'):
@@ -152,6 +163,8 @@ class GearboxRequest(DictResultMixin):
             result = gb.evaluate_point(input_speed_rpm=self.input_speed_rpm,torque_Nm=self.torque_Nm,
                 torque_at=self.torque_at,power_direction=self.power_direction,temp_C=self.temp_C,
                 preset_name=self.preset_name)
+        if self.operation in ('point', 'spectrum'):
+            result.flags = sorted(set(result.flags + self._bore_misfits()))
         return GearboxResponse(self.request_id, self.operation, result,
             core_version=CORE_VERSION, request_hash=request_hash(self),
             member_instances=member_instances(self.stages))

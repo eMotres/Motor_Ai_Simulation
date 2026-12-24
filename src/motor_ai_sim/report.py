@@ -6043,10 +6043,10 @@ def duty_warnings(ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
             "Voltage capability at the empty pack: fewer turns, field weakening at this point, or a higher "
             "minimum pack voltage. Device and insulation stress is the pack maximum plus switching transients.",
             note="limit = the pack minimum; value = the solved line waveform peak, "
-                 "2-D peak × k_3d"
-                 + ("" if not _numf(ctx.get("k_3d")) else
+                 "2-D peak × k_3d,V"
+                 + ("" if not _numf(ctx.get("k_3d_v")) else
                     (" (%s × %s)" % (_fmt(ctx.get("v_line_peak_2d_v"), 1, "V"),
-                                     _fmt(ctx.get("k_3d"), 4))))
+                                     _fmt(ctx.get("k_3d_v"), 4))))
                  + " — the same factor the modulation row below uses"))
     else:
         out.append(dc_link_vs_pack_rule(ctx, duty))
@@ -7680,7 +7680,9 @@ def _pwm_end3d(out: Dict[str, Any], sine: Dict[str, Any],
         base["T_corrected_Nm"] = abs(t2) * float(kt_)
     v2 = _numf(out.get("V_line_peak_V"))
     if v2 is not None:
-        base["V_line_peak_corrected_V"] = v2 * float(k)
+        # the ends take the magnets' part of a loaded voltage only (voltage_3d.load_factor)
+        from motor_ai_sim.voltage_3d import load_factor as _load_k
+        base["V_line_peak_corrected_V"] = v2 * float(_load_k(out, k) or k)
     out["end3d"] = base
 
 
@@ -8939,6 +8941,9 @@ def _warning_context(col: Dict[str, Any], *, mats: Dict[str, Any],
     v_peak, v_peak_2d = _pk3["v"], _pk3["v_2d"]
     if _pk3["basis"] == _V3.BASIS_3D:
         _k3 = _pk3["k"]
+    # what a LOADED voltage of this run is multiplied by: the ends take the magnets' part only (voltage_3d.load_factor)
+    _kv3 = _pk3.get("k_v") or _V3.load_factor(em, _k3)
+    ctx["k_3d_v"] = _kv3
     v_min = _numf((batt or {}).get("v_min"))
     rpm = _numf(em.get("rpm") or col["d"].get("rpm"))
     ctx["v_line_peak_v"], ctx["v_pack_min_v"] = v_peak, v_min
@@ -9009,12 +9014,12 @@ def _warning_context(col: Dict[str, Any], *, mats: Dict[str, Any],
     # above is the waveform's; the quantity a two-level inverter is limited on
     # is the FUNDAMENTAL line voltage, `V1_LL_V` of the stored summary — the
     # exact fundamental amplitude of the terminal waveform, triplen-free in
-    # delta.  It is flux-proportional, so it carries k_3d like every other
+    # delta.  It carries k_3d,V like every other loaded
     # voltage on these pages, and it is compared against 0.9959 x the pack
     # floor.  Measured on the reference motor peak duty: waveform peak passes, m = 1.15+.
     v1_ll = _numf(em.get("V1_LL_V"))
-    if v1_ll is not None and _k3:
-        v1_ll = v1_ll * float(_k3)
+    if v1_ll is not None and _kv3:
+        v1_ll = v1_ll * float(_kv3)
     ctx["v_line_fund_v"] = v1_ll
     if v_min:
         ctx["v_mod_ceiling_v"] = MOD_CEILING_OF_VDC * float(v_min)
@@ -10997,17 +11002,27 @@ def _magnet_lamination_words(em: Optional[Dict[str, Any]]) -> str:
         return ("; SOLID — no lamination modelled, so the magnet loss is the "
                 "whole-block figure" if em else "")
     f = _numf(seg.get("factor"))
+    if not _numf(seg.get("slice_mm")):      # solid, and the solver says what the stack ends leave of the loss (2026-12-24)
+        return ("; SOLID over the %s stack%s"
+                % (_fmt(seg.get("stack_mm") or seg.get("piece_mm"), 0, "mm"),
+                   (", the return of the eddy currents at its ends counted"
+                    if seg.get("end_effect") == "per mode" else ", the magnet loss is the 2-D figure")))
     # `n_bodies` is the number of MAGNET BODIES in the modelled section (the
     # poles), not the slice count — printing it as "5 slices of 5 mm along
     # the 180 mm stack" was the reviewer's item 4 (2026-09-13).  The slices
     # are stack / slice.
     n_sl = _n_slices(seg)
-    return ("; LAMINATED axially into %s slices of %s along the %s stack, "
-            "leaving %s of a solid magnet's loss"
+    return (("; LAMINATED axially into %s slices of %s along the %s stack, "
+             "leaving %s of " + _seg_reference(seg))
             % (_fmt(n_sl, 0) if n_sl else "—",
                _fmt(seg.get("slice_mm"), 1, "mm"),
                _fmt(seg.get("stack_mm"), 0, "mm"),
                _fmt(100.0 * f, 1, "%") if f is not None else "—"))
+
+
+def _seg_reference(seg: Dict[str, Any]) -> str:
+    """What ``factor`` of the segmentation block is a share OF: runs since 2026-12-24 count the ends of every piece."""
+    return ("the loss of an uncut, endless magnet" if seg.get("end_effect") == "per mode" else "a solid magnet's loss")
 
 
 def _n_slices(seg: Dict[str, Any]) -> Optional[int]:
@@ -11507,19 +11522,23 @@ def lamination_text(mats: Dict[str, Any], em: Dict[str, Any]) -> str:
                    ", sheet %s thick" % _fmt(th, 2, "mm")
                    if th else ""))
     seg = _g(em, "magnet_segmentation")
-    if isinstance(seg, dict) and seg.get("factor") is not None:
+    if isinstance(seg, dict) and seg.get("factor") is not None and _numf(seg.get("slice_mm")):
         f = _numf(seg.get("factor"))
         out += ("The magnets are SEGMENTED axially: %s slices of %s along the "
                 "%s stack (%s pole bodies in the modelled section, each %s "
-                "wide), leaving %s of a solid magnet's loss (×%s). %s"
+                "wide), leaving %s of %s (×%s). %s"
                 % (_fmt(_n_slices(seg), 0) if _n_slices(seg) else "—",
                    _fmt(seg.get("slice_mm"), 1, "mm"),
                    _fmt(seg.get("stack_mm"), 0, "mm"),
                    _fmt(seg.get("n_bodies"), 0),
                    _fmt(seg.get("width_mm"), 1, "mm"),
-                   _fmt(100.0 * f, 1, "%") if f is not None else "—",
+                   _fmt(100.0 * f, 1, "%") if f is not None else "—", _seg_reference(seg),
                    _fmt(f, 4) if f is not None else "—",
                    str(seg.get("model") or "")))
+    elif isinstance(seg, dict) and seg.get("end_effect") == "per mode":
+        out += ("The magnets are solid; the return of the eddy currents at the ends of the %s stack is counted: %s of the loss of an "
+                "endless magnet is left." % (_fmt(seg.get("stack_mm") or seg.get("piece_mm"), 0, "mm"),
+                                              _fmt(100.0 * float(seg.get("factor") or 1.0), 1, "%")))
     else:
         out += ("The magnets are solid — no axial segmentation is modelled, so "
                 "the magnet loss is the whole-block figure.")
@@ -11758,7 +11777,8 @@ def em_k3d_note(k3d: Any, end3d: Any = None) -> str:
     # which factor it is: a stored run may still carry the mean gap field (end3d_factors, 2026-12-24)
     _n = factor_name(end3d) if isinstance(end3d, dict) else None
     return ("k_3d = %.4f, the 3-D end-effect factor of this geometry%s; both "
-            "columns are printed above." % (float(k3d), (": " + _n) if _n else ""))
+            "columns are printed above. A loaded voltage loses the magnets' part only: its factor k_3d,V lies "
+            "between k_3d and 1." % (float(k3d), (": " + _n) if _n else ""))
 
 
 def torque_factor_3d(src: Any) -> Optional[float]:
@@ -12047,16 +12067,19 @@ def em_torque_rows(em: Dict[str, Any],
                    kt_basis_note_of(em)])
     # EVERY flux-proportional row carries BOTH columns (reviewer 2026-09-11:
     # a k_3d-corrected peak beside an uncorrected rms read as a crest factor
-    # nobody could reproduce).  The voltages scale with the flux exactly as
-    # the torque does; the current does not, and says so below.
+    # nobody could reproduce).  The current carries no factor, and says so below.
+    # A LOADED voltage loses the magnets' part only (voltage_3d.load_factor, 2026-12-24): its factor lies between k_3d and 1.
+    # The run's 2-D value times the rule of today, not the product an older run stored.
+    from motor_ai_sim.voltage_3d import load_factor as _load_k
+    _kvolt = _load_k(em, k3d) if k3d else None
+
     def _k(v):
         f = _numf(v)
-        return (f * float(k3d)) if (f is not None and k3d) else None
+        return (f * float(_kvolt)) if (f is not None and _kvolt) else None
     tp.append([("%s [V]" % PWM_VPK_LABEL) if _pwm_drive
                else "Line voltage, waveform peak [V]",
                _fmt(_g(em, "V_line_peak_V"), 1),
-               _fmt(_g(em, "end3d.V_line_peak_corrected_V")
-                    or _k(_g(em, "V_line_peak_V")), 1) if k3d else "—"])
+               _fmt(_k(_g(em, "V_line_peak_V")), 1) if k3d else "—"])
     # …and the number the terminals and the insulation actually see, which is
     # the link and not the model peak above it (reviewer 2026-09-15).
     _vdc = _numf((inverter or {}).get("v_dc_V"))
@@ -12155,9 +12178,9 @@ def em_torque_rows(em: Dict[str, Any],
     # Kt falls by k.  Both columns, same as every row above — the old single
     # row put "loaded" in the 2-D column and "no load" in the 3-D one, so the
     # catalog's 27.8 rpm/V (no load, ÷k) matched nothing on this page.
-    def _kd(v):
-        f = _numf(v)
-        return (f / float(k3d)) if (f is not None and k3d) else None
+    def _kd(v, k=None):
+        f, k = _numf(v), (k or k3d)
+        return (f / float(k)) if (f is not None and k) else None
     # The no-load KV is a ψ_PM probe at the magnet CARD's temperature, so it is
     # a machine figure and reads the same under every duty — said in the label,
     # with the duty's own KV walked underneath it (reviewer 2026-09-14).
@@ -12188,7 +12211,7 @@ def em_torque_rows(em: Dict[str, Any],
                 else _kv_why)])
     tp.append(["KV, loaded [rpm/V]" + _sine_tail,
                _fmt(_g(em, "KV_rpm_per_V_line"), 2),
-               _fmt(_kd(_g(em, "KV_rpm_per_V_line")), 2) if k3d else "—"])
+               _fmt(_kd(_g(em, "KV_rpm_per_V_line"), _kvolt), 2) if k3d else "—"])
     # THE RIPPLE THIS RUN MADE, and what kind it is (2026-09-14).  On a PWM
     # duty the figure is dominated by the carrier and is not the low-order
     # ripple the 5 % gate is about — the note says which, because the two
@@ -19095,15 +19118,14 @@ def em_compare_rows(cols: List[Dict[str, Any]], batt: Dict[str, Any]
         rule in section 7 is judged on (user 2026-09-14).  The comparison table
         printed only the 2-D peak, so a reader checking the 563.4 V against a
         549.6 V pack floor saw a failure the rule does not report: the rule uses
-        539.5 V.  The solve's own corrected value first, the product second."""
-        v = _numf(_e(c, "end3d.V_line_peak_corrected_V"))
-        if v is not None:
-            return v
+        539.5 V.  Today's rule on the 2-D peak (voltage_3d), not the product an older run stored."""
         p = _vpk(c)
+        if p["v"] is None:
+            return _numf(_e(c, "end3d.V_line_peak_corrected_V"))
         return p["v"] if p["basis"] == _V3.BASIS_3D else None
 
-    R(("%s × k_3d [V]" % PWM_VPK_LABEL) if _pwm_v
-      else "Line voltage, waveform peak × k_3d [V]", _vpk3, 1)
+    R(("%s × k_3d,V [V]" % PWM_VPK_LABEL) if _pwm_v
+      else "Line voltage, waveform peak × k_3d,V [V]", _vpk3, 1)
     if _pwm_v:
         R(PWM_VDC_LABEL,
           lambda c: (_numf(duty_inverter(c).get("v_dc_V"))
@@ -19121,19 +19143,19 @@ def em_compare_rows(cols: List[Dict[str, Any]], batt: Dict[str, Any]
     # the Development comparison table shows); on a six-phase machine each set
     # sees this voltage.
     R("Phase voltage, waveform peak%s [V]" % (
-        " × k_3d" if any(_numf(_e(c, "end3d.k_flux")) for c in cols) else "")
+        " × k_3d,V" if any(_numf(_e(c, "end3d.k_flux")) for c in cols) else "")
       + (" (each set the same)" if any(_six_cols) else ""),
       lambda c: phase_peak(c.get("em")), 1)
 
     def _v1k(c) -> Optional[float]:
-        """The FUNDAMENTAL line-to-line amplitude with k_3d on it — the only
+        """The FUNDAMENTAL line-to-line amplitude with its 3-D factor on it — the only
         voltage the inverter's modulation limit is about (reviewer 2026-09-14 /
         PWM study §1.7).  The peak row above is the waveform's, harmonics
         included, and on a delta machine it can read LOWER than this."""
-        v, k = _numf(_e(c, "V1_LL_V")), _numf(_e(c, "end3d.k_flux"))
+        v, k = _numf(_e(c, "V1_LL_V")), _V3.load_factor(c.get("em"), _e(c, "end3d.k_flux"))
         return (v * k) if (v is not None and k) else v
 
-    R("Line voltage, fundamental amplitude V1 × k_3d [V]", _v1k, 1)
+    R("Line voltage, fundamental amplitude V1 × k_3d,V [V]", _v1k, 1)
     if batt.get("v_min"):
         # The pack minimum is one number for every column (it is on the cover),
         # so it rides in this label instead of a row of identical cells.
@@ -21507,7 +21529,7 @@ def _limit_rules_rows_full(ex: Dict[str, Any]) -> List[List[str]]:
           % (_fmt(ex.get("v_pack_nom_v"), 1, "V"), DC_LINK_AMBER_NOTE)]
          if str(ex.get("drive") or "") == "pwm" else
          ["Line voltage, waveform peak", _fmt(ex.get("v_pack_min_v"), 1, "V"),
-          "the pack minimum against the solved waveform peak × k_3d — voltage capability, not an "
+          "the pack minimum against the solved waveform peak × k_3d,V — voltage capability, not an "
           "insulation qualification"]),
         ["Line voltage, fundamental vs linear modulation",
          _fmt(ex.get("v_mod_ceiling_v"), 1, "V"),

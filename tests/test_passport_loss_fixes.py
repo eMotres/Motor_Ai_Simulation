@@ -229,6 +229,21 @@ def test_generate_passport_end_to_end(monkeypatch, sd, k0):
         rel=1e-12)
 
 
+def test_a_stored_passport_is_solved_at_96_steps_everywhere(monkeypatch):
+    """The loss table ran at 12 steps and the current sweep at 6 until 2026-12-24; what is shown is solved at 96."""
+    from motor_ai_sim.config import get_config
+    from motor_ai_sim.routes import simulation as sim
+    geo = dict(get_config().get("geometry") or {})
+    for kw, want in (({}, 96), ({"base_steps": pp.QUICK_STEPS, "sweep_steps": pp.QUICK_STEPS}, 48)):
+        stub = _StubSolver("star", float(geo.get("motor_length") or 12.0))
+        monkeypatch.setattr(sim, "get_fem_transient", stub)
+        p = pp.generate_passport(machine={"geometry": geo, "connection": None, "star_delta": "star", "materials": {},
+                                          "end_winding_factor": 2.19},
+                                 I0=30.0, gamma_deg=10.0, rpm0=1000.0, rpms=[500.0, 1000.0], pwm="off", **kw)["passport"]
+        assert {int(c["n_steps_per_period"]) for c in stub.calls} == {want}
+        assert p["steps_per_period"] == {"base": want, "sweeps": want, "current_sweep": want}
+
+
 # ── P22: the torque factor on Kt/Km, the flux factor on KV / ψ_PM, once ────
 
 def _cold(end3d):

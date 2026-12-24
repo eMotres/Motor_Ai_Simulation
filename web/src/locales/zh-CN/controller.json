@@ -851,6 +851,7 @@
     "eddyUnsettled": "涡流预热在启动瞬态趋稳之前结束，此数值偏大。",
     "notSolved": "本次求解未计算：转子涡流已关闭，磁钢与转轴涡流损耗缺失，效率偏乐观。",
     "magnetSeg": "磁钢沿轴向分片（叠长 {stack} mm 分为 {slice} mm 片，涡流回路宽 {width} mm）：二维涡流损耗乘以 {factor}。这是模型值，且为下限。",
+    "magnetEnds": "涡流在每段 {piece} mm 长的磁钢端部折返：按求解场的每个分布分别计算，剩余损耗为无限长磁钢的 {factor} 倍。",
     "magnetSegSigma": "磁钢沿轴向分片（叠长 {stack} mm 分为 {slice} mm 片，涡流回路宽 {width} mm）：场求解中的磁钢电导率乘以 {factor}，仅在片厚远小于趋肤深度时成立。这是模型值，且为下限。",
     "ironBertotti": "定转子硅钢的 Bertotti 损耗，由材料实测曲线拟合；按交变轴向基准，未计入加工劣化。",
     "ironMeasured": "取自制造商实测的损耗表（磁密与频率的函数）并直接插值；按交变轴向基准，未计入加工劣化。",

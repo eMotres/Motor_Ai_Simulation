@@ -14,6 +14,15 @@ export interface Apply3dFields {
   shaft_convention?: string | null;
   /** set on the OUTPUT of apply3dToSummary (the factor it applied): a second call returns the summary unchanged */
   _apply3d_k?: number | null;
+  /** ... and the factor its LOADED voltages took (loadedVoltageK) */
+  _apply3d_kv?: number | null;
+  rpm?: number | null;
+  I_winding_rms_A?: number | null;
+  gamma_deg?: number | null;
+  R_phase_ohm?: number | null;
+  Lq_chord_mH?: number | null;
+  Lq_mH?: number | null;
+  star_delta?: string | null;
   T_em_avg_Nm?: number | null;
   P_mech_W?: number | null;
   P_loss_total_W?: number | null;
@@ -47,7 +56,7 @@ export type TorqueBasis3d = '3-D' | '3-D link' | '3-D flux';
 export const isLinkedFlux = (e3: { k_flux_applied?: unknown } | null | undefined): boolean => e3?.k_flux_applied === 'k_link';
 
 export interface Apply3dFactors {
-  /** the flux factor (voltages, KV, ψ_PM); null = the machine has no 3-D factor */
+  /** the flux factor (KV, ψ_PM, and the magnets' part of a loaded voltage: loadedVoltageK); null = the machine has no 3-D factor */
   k: number | null;
   /** the torque factor: the measured k_T, else the flux factor */
   kq: number | null;
@@ -60,6 +69,30 @@ export function apply3dFactors(summary: Apply3dFields): Apply3dFactors {
   const kTraw = summary.end3d?.k_T;
   const kTmeas = kTraw != null && kTraw > 0.5 && kTraw <= 1.2 ? kTraw : null;
   return { k, kq: kTmeas ?? k, basis: kTmeas != null ? '3-D' : isLinkedFlux(summary.end3d) ? '3-D link' : '3-D flux' };
+}
+
+const fin = (v: unknown): number | null => {
+  if (v == null || typeof v === 'boolean') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+};
+
+/** The 3-D factor of the LOADED voltage of this run, from the flux factor `k` (twin of voltage_3d.load_factor, 2026-12-24): the
+ *  ends of a short stack take flux from the magnets, nothing from the resistive drop and nothing from the field of the winding,
+ *  so k_v = |V - j (1 - k) E| / |V| with E the magnets' no-load voltage at this speed.  1 > k_v > k for a loaded motor, k at no
+ *  load, and k itself when the summary lacks a number it needs. */
+export function loadedVoltageK(s: Apply3dFields, k: number): number {
+  const rpm = fin(s.rpm), kv0 = fin(s.KV_noload_rpm_per_V_line), psi = fin(s.psi_pm_Wb), vLL = fin(s.V1_LL_V);
+  const amps = fin(s.I_winding_rms_A), gamma = fin(s.gamma_deg), ohm = fin(s.R_phase_ohm);
+  const lq = fin(s.Lq_chord_mH) || fin(s.Lq_mH);
+  if (!rpm || !kv0 || !psi || !vLL || rpm <= 0 || kv0 <= 0 || psi <= 0 || vLL <= 0) return k;
+  if (amps == null || amps < 0 || (amps > 0 && (!lq || gamma == null))) return k;
+  const root3 = String(s.star_delta ?? 'star').toLowerCase().startsWith('d') ? 1 : Math.sqrt(3);
+  const v = vLL / root3, e = rpm / kv0 / root3, w = e / psi;
+  const i = amps * Math.SQRT2, g = ((gamma ?? 0) * Math.PI) / 180;
+  const vd = Math.abs(w * (lq ?? 0) * 1e-3 * i * Math.cos(g)) + (ohm ?? 0) * i * Math.abs(Math.sin(g));
+  if (vd >= v) return k;
+  return Math.hypot(vd, Math.sqrt(v * v - vd * vd) - (1 - k) * e) / v;
 }
 
 const mul = (v: number | null | undefined, f: number): number | null | undefined => (v != null ? v * f : v);
@@ -87,15 +120,17 @@ export function apply3dToSummary<T extends Apply3dFields>(summary: T): T {
   const { k, kq: kqRaw } = apply3dFactors(summary);
   if (k == null) return summary;
   const kq = kqRaw ?? k;
+  const kv = loadedVoltageK(summary, k);
   const flux = {
-    V_phase_peak_V: mul(summary.V_phase_peak_V, k),
-    V_phase_rms_V: mul(summary.V_phase_rms_V, k),
-    V_line_peak_V: mul(summary.V_line_peak_V, k),
-    V_line_rms_V: mul(summary.V_line_rms_V, k),
-    V_line_peak_solved_V: mul(summary.V_line_peak_solved_V, k),
-    V_line_rms_solved_V: mul(summary.V_line_rms_solved_V, k),
-    V1_LL_V: mul(summary.V1_LL_V, k),
-    KV_rpm_per_V_line: summary.KV_rpm_per_V_line != null ? summary.KV_rpm_per_V_line / k : summary.KV_rpm_per_V_line,
+    V_phase_peak_V: mul(summary.V_phase_peak_V, kv),
+    V_phase_rms_V: mul(summary.V_phase_rms_V, kv),
+    V_line_peak_V: mul(summary.V_line_peak_V, kv),
+    V_line_rms_V: mul(summary.V_line_rms_V, kv),
+    // the delta tiles read the SOLVER's line values - they move like every loaded voltage above
+    V_line_peak_solved_V: mul(summary.V_line_peak_solved_V, kv),
+    V_line_rms_solved_V: mul(summary.V_line_rms_solved_V, kv),
+    V1_LL_V: mul(summary.V1_LL_V, kv),
+    KV_rpm_per_V_line: summary.KV_rpm_per_V_line != null ? summary.KV_rpm_per_V_line / kv : summary.KV_rpm_per_V_line,
     KV_noload_rpm_per_V_line: summary.KV_noload_rpm_per_V_line != null
       ? summary.KV_noload_rpm_per_V_line / k : summary.KV_noload_rpm_per_V_line,
     psi_pm_Wb: mul(summary.psi_pm_Wb, k),
@@ -104,7 +139,7 @@ export function apply3dToSummary<T extends Apply3dFields>(summary: T): T {
   // efficiency, the per-mass figures, Kt and Km (field part only, the core loss on the shaft) - applying it again would
   // double it.  Only the 2-D field torque and the flux-proportional numbers are scaled here.
   if (isShaftConvention(summary)) {
-    return { ...summary, T_em_avg_Nm: mul(summary.T_em_avg_Nm, kq), ...flux, _apply3d_k: k };
+    return { ...summary, T_em_avg_Nm: mul(summary.T_em_avg_Nm, kq), ...flux, _apply3d_k: k, _apply3d_kv: kv };
   }
   const Pm = summary.P_mech_W != null ? summary.P_mech_W * kq : summary.P_mech_W;
   return {
@@ -116,23 +151,12 @@ export function apply3dToSummary<T extends Apply3dFields>(summary: T): T {
     // the same torque factor on the per-mass figures over the FULL mass (the server's divisor, not ours)
     torque_per_mass_full_Nm_kg: mul(summary.torque_per_mass_full_Nm_kg, kq),
     power_per_mass_full_W_kg: mul(summary.power_per_mass_full_W_kg, kq),
-    V_phase_peak_V: mul(summary.V_phase_peak_V, k),
-    V_phase_rms_V: mul(summary.V_phase_rms_V, k),
-    V_line_peak_V: mul(summary.V_line_peak_V, k),
-    V_line_rms_V: mul(summary.V_line_rms_V, k),
-    // the delta tiles read the SOLVER's line values - flux-proportional like every voltage above
-    V_line_peak_solved_V: mul(summary.V_line_peak_solved_V, k),
-    V_line_rms_solved_V: mul(summary.V_line_rms_solved_V, k),
-    V1_LL_V: mul(summary.V1_LL_V, k),
-    KV_rpm_per_V_line: summary.KV_rpm_per_V_line != null ? summary.KV_rpm_per_V_line / k : summary.KV_rpm_per_V_line,
-    KV_noload_rpm_per_V_line: summary.KV_noload_rpm_per_V_line != null
-      ? summary.KV_noload_rpm_per_V_line / k : summary.KV_noload_rpm_per_V_line,
-    psi_pm_Wb: mul(summary.psi_pm_Wb, k),
+    ...flux,
     // Km and Km/mass are NOT flux-scaled: they carry the torque factor, like the torque
     Km_Nm_sqrtW: mul(summary.Km_Nm_sqrtW, kq),
     Km_per_mass_Nm_sqrtW_kg: mul(summary.Km_per_mass_Nm_sqrtW_kg, kq),
     Km_per_mass_full_Nm_sqrtW_kg: mul(summary.Km_per_mass_full_Nm_sqrtW_kg, kq),
     efficiency: scaledEfficiency(summary, Pm),
-    _apply3d_k: k,
+    _apply3d_k: k, _apply3d_kv: kv,
   };
 }

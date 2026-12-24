@@ -851,6 +851,7 @@
     "eddyUnsettled": "The eddy warm-up ended before the start-up transient settled, so this number is over-read.",
     "notSolved": "Not solved on this run: rotor eddy was off, so magnet and shaft eddy losses are missing and the efficiency is optimistic.",
     "magnetSeg": "The magnets are sliced axially ({slice} mm slices of a {stack} mm stack, loop width {width} mm): the 2-D eddy loss is multiplied by {factor}. A model, and a lower bracket.",
+    "magnetEnds": "The eddy currents turn round at the ends of every {piece} mm long magnet piece: {factor} of the loss of an endless magnet is left, counted for every shape of the solved field.",
     "magnetSegSigma": "The magnets are sliced axially ({slice} mm slices of a {stack} mm stack, loop width {width} mm): the magnet conductivity in the field solve is multiplied by {factor}, valid while a slice is well below the skin depth. A model, and a lower bracket.",
     "ironBertotti": "Bertotti loss in stator and rotor steel, fitted to the material's measured curves; alternating-axis basis, manufacturing degradation not included.",
     "ironMeasured": "From the manufacturer's measured P(B, f) table, interpolated directly; alternating-axis basis, manufacturing degradation not included.",

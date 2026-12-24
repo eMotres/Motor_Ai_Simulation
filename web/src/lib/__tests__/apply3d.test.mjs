@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { apply3dToSummary } from '../apply3d.ts';
+import { apply3dToSummary, loadedVoltageK } from '../apply3d.ts';
 import { pointApply3dK, validK } from '../sweepApply3d.ts';
 
 const base = { T_em_avg_Nm: 10, P_mech_W: 1000, P_loss_total_W: 100, efficiency: 0.9091, end3d: { k_flux: 0.9 } };
@@ -41,4 +41,29 @@ test('a sweep point is scaled by its OWN k, else the loaded machine\'s, and the 
   assert.ok(src.includes('pointApply3dK(p, machineK, readApply3dOn())'));
   assert.equal((src.match(/kOfPoint\(/g) || []).length, 3);                              // the three scaling sites
   assert.ok(!/scale3d\(k3dChart,/.test(src) && /const k3d = kOfPoint\(v, readApply3dK\(\)\)/.test(src));
+});
+
+// ── a loaded voltage loses the magnets' part only (2026-12-24) ──
+// the same machine as tests/test_loaded_voltage_factor.py: 4700 rpm, 10 pole pairs, psi 0.0318, Ld 0.088, Lq 0.0621 mH, 12.2 mOhm
+const loaded = (k = 1, { amps = 166, gamma = 8, sd = 'star' } = {}) => {
+  const w = (2 * Math.PI * 4700) / 60 * 10, i = amps * Math.SQRT2, g = (gamma * Math.PI) / 180;
+  const id = -i * Math.sin(g), iq = i * Math.cos(g), r3 = sd === 'delta' ? 1 : Math.sqrt(3);
+  const v = r3 * Math.hypot(0.0122 * id - w * 0.0621e-3 * iq, 0.0122 * iq + w * (k * 0.0318 + 0.088e-3 * id));
+  return { rpm: 4700, KV_noload_rpm_per_V_line: 4700 / (w * 0.0318 * r3), psi_pm_Wb: 0.0318, V1_LL_V: v, V_line_peak_V: v,
+    KV_rpm_per_V_line: 4700 / v, I_winding_rms_A: amps, gamma_deg: gamma, R_phase_ohm: 0.0122, Lq_chord_mH: 0.0621, star_delta: sd };
+};
+
+test('a loaded voltage takes the factor of the machine with weaker magnets, the no-load constants the flux factor', () => {
+  const k = 0.9534;
+  for (const o of [{}, { sd: 'delta' }, { amps: 212, gamma: 12 }]) {
+    const s = loaded(1, o), want = loaded(k, o).V1_LL_V / s.V1_LL_V;
+    const out = apply3dToSummary({ ...s, end3d: { k_flux: k } });
+    assert.ok(Math.abs(loadedVoltageK(s, k) - want) < 6e-4 && want > k && want < 1);
+    assert.ok(Math.abs(out.V_line_peak_V / s.V_line_peak_V - want) < 6e-4);
+    assert.ok(Math.abs(out.KV_rpm_per_V_line * out.V_line_peak_V - 4700) < 1e-6);
+    assert.ok(Math.abs(out.KV_noload_rpm_per_V_line - s.KV_noload_rpm_per_V_line / k) < 1e-9 && out.psi_pm_Wb === s.psi_pm_Wb * k);
+    assert.equal(out._apply3d_k, k);
+  }
+  assert.ok(Math.abs(loadedVoltageK(loaded(1, { amps: 0 }), k) - k) < 1e-12);
+  assert.equal(loadedVoltageK({ ...loaded(), Lq_chord_mH: null }, k), k);          // a number is missing: the earlier rule
 });

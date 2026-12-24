@@ -46,8 +46,8 @@ def test_the_phase_voltage_carries_the_factor_of_the_line_voltage():
     em = earlier(V_phase_peak_V=60.0, V_line_peak_V=100.0, end3d={"k_flux": K, "V_line_peak_corrected_V": 100.0 * K})
     col = {"duty": "rated", "d": {"name": "rated", "rpm": 3000.0, "mode": "motor"}, "em": em, "result": {}, "res": {}}
     rows = {r[0]: r[1] for r in R.em_compare_rows([col], {})[1]}
-    assert number(rows["Phase voltage, waveform peak × k_3d [V]"]) == pytest.approx(60.0 * K, abs=0.06)
-    assert number(rows["Line voltage, waveform peak × k_3d [V]"]) == pytest.approx(100.0 * K, abs=0.06)
+    assert number(rows["Phase voltage, waveform peak × k_3d,V [V]"]) == pytest.approx(60.0 * K, abs=0.06)
+    assert number(rows["Line voltage, waveform peak × k_3d,V [V]"]) == pytest.approx(100.0 * K, abs=0.06)
     assert R.phase_peak(earlier(V_phase_peak_V=60.0)) == 60.0 and R.phase_peak({}) is None
 
 

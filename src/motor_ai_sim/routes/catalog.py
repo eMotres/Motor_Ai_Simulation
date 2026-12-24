@@ -844,8 +844,8 @@ def generate_motor_passport(motor_id: str, coarse: bool = False,
             # passport's R/copper then describe the real winding.
             "end_winding_factor": float(_psim.get("end_winding_factor") or 0.0),
         }
-        from motor_ai_sim.passport import generate_passport
-        # coarse = a quick rung: fewer steps and three speeds instead of six,
+        from motor_ai_sim.passport import QUICK_STEPS, generate_passport
+        # coarse = a quick rung: 48 steps instead of 96 and three speeds instead of six,
         # but still spanning the MACHINE's own rated speed (passport.py derives
         # them from rpm0 when the list is left out — a fixed 2/4/6 krpm list
         # missed every high-speed build's operating point entirely).
@@ -866,7 +866,7 @@ def generate_motor_passport(motor_id: str, coarse: bool = False,
         _batt = dict(_fam.get("battery") or {}) or None
         _pwm = "off" if coarse else str(pwm or "quick").strip().lower()
         _rpm0 = float(_psim["rpm"]) if _psim.get("rpm") else 0.0
-        kw = (dict(base_steps=6, sweep_steps=6,
+        kw = (dict(base_steps=QUICK_STEPS, sweep_steps=QUICK_STEPS,
                    rpms=([round(f * _rpm0) for f in (0.5, 1.0, 1.5)]
                          if _rpm0 > 0 else [2000.0, 4000.0, 6000.0]))
               if coarse else {})

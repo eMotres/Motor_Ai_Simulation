@@ -585,3 +585,12 @@ t('a plain run past the grade limit shows the magnet tile over its limit', () =>
     magnet_card: 'N52UH', magnet_card_temp_c: 20, magnet_limit_c: 180 }, VIEW), 'tMagnet');
   assert.notEqual(ok.level, 'bad');
 });
+
+test('the ends of a magnet piece are named for a solid and for a sliced magnet', () => {
+  for (const seg of [{ slice_mm: 0, stack_mm: 20 }, { slice_mm: 5, stack_mm: 20, applied_as: 'field_sigma' }]) {
+    const rows = E.emTileRows({ ...RUN, magnet_segmentation: { ...seg, piece_mm: seg.slice_mm || 20, factor: 0.42, end_effect: 'per mode' } });
+    const t = rows.flatMap((r) => r.tiles ?? r).find((x) => x.id === 'magnetLoss');
+    assert.deepEqual(t.tipExtraKeys, ['emTiles.magnetEnds']);
+    assert.equal(t.tipVars.piece, seg.slice_mm || 20);
+  }
+});

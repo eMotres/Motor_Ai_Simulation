@@ -1087,7 +1087,7 @@ def _comparison_projection(duty: dict, stored: dict, k_now: float | None = None)
                 comparison[key + "_2d"] = shown["v_2d"]
         elif k_v is not None:                               # a coupled run's or a terminal peak: 2-D, as solved
             comparison[key + "_2d"] = comparison[key]
-            comparison[key] = comparison[key] * k_v
+            comparison[key] = comparison[key] * (voltage_3d.load_factor(coupled_em, k_v) or k_v)
     return comparison
 
 

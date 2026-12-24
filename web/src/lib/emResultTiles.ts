@@ -65,7 +65,7 @@ export interface EmTileSummary {
     beyond_table_pct?: number | null; beyond_table_hz_pct?: number | null }> | null;
   /** axial magnet slicing: the factor applied to the magnet conductivity in the field solve
    *  (applied_as 'field_sigma', since 2026-11-25), or, on an older run, to the 2-D magnet eddy watts */
-  magnet_segmentation?: { slice_mm?: number | null; stack_mm?: number | null; width_mm?: number | null;
+  magnet_segmentation?: { end_effect?: string; piece_mm?: number | null; slice_mm?: number | null; stack_mm?: number | null; width_mm?: number | null;
     factor?: number | null; applied_as?: string | null } | null;
   P_stranded_W?: number | null;
   P_mag_W?: number | null;
@@ -475,6 +475,8 @@ export function emTileRows(s: EmTileSummary, view: EmTileView = {}): EmTileSpec[
   const ironFormula = ironHalves.some((v) => v.billed === 'formula');
   const seg = s.magnet_segmentation ?? null;
   const segSliced = num(seg?.factor) != null && (num(seg?.slice_mm) ?? 0) > 0 && (num(seg?.factor) as number) < 0.999;
+  // runs since 2026-12-24: the ends of every piece are counted mode by mode, solid magnets included
+  const segEnds = seg?.end_effect === 'per mode' && num(seg?.factor) != null;
   const unsettled = s.eddy_settled === false;
   const wall = num(ctl?.efficiency?.wall_to_shaft);
   const r2 = row(
@@ -495,8 +497,8 @@ export function emTileRows(s: EmTileSummary, view: EmTileView = {}): EmTileSpec[
       level: ironBeyond != null && ironBeyond >= 1 && num(s.P_core_W) != null ? 'warn' : undefined }),
     tile({ id: 'copperLoss', labelKey: 'configure.copperLoss', tipKey: 'emTiles.copperLossTip', unit: 'W', d: 0, value: num(s.P_stranded_W) }),
     tile({ id: 'magnetLoss', labelKey: 'configure.magnetLoss', tipKey: 'emTiles.magnetLossTip',
-      tipExtraKeys: [...(segSliced ? [seg?.applied_as === 'field_sigma' ? 'emTiles.magnetSegSigma' : 'emTiles.magnetSeg'] : []), ...(unsettled && !notSolved ? ['emTiles.eddyUnsettled'] : [])],
-      tipVars: { slice: num(seg?.slice_mm) ?? '-', stack: num(seg?.stack_mm) ?? '-', width: num(seg?.width_mm) ?? '-',
+      tipExtraKeys: [...(segEnds ? ['emTiles.magnetEnds'] : segSliced ? [seg?.applied_as === 'field_sigma' ? 'emTiles.magnetSegSigma' : 'emTiles.magnetSeg'] : []), ...(unsettled && !notSolved ? ['emTiles.eddyUnsettled'] : [])],
+      tipVars: { slice: num(seg?.slice_mm) ?? '-', stack: num(seg?.stack_mm) ?? '-', width: num(seg?.width_mm) ?? '-', piece: num(seg?.piece_mm) ?? '-',
         factor: num(seg?.factor) != null ? (num(seg?.factor) as number).toPrecision(3) : '-' },
       unit: 'W', d: 0,
       value: notSolved ? null : num(s.P_mag_W), blankTipKey: notSolved ? 'emTiles.notSolved' : undefined,

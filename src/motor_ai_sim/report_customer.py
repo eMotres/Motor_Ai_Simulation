@@ -493,7 +493,8 @@ def requirements_rows(req: Mapping[str, Any], cols: Sequence[Mapping[str, Any]],
         peaks = []
         for c in cols:
             em = _em(c)
-            v = _num(_g(em, "end3d.V_line_peak_corrected_V")) or _num(em.get("V_line_peak_V"))
+            from motor_ai_sim import voltage_3d
+            v = voltage_3d.line_peak({"summary": em}) or _num(_g(em, "end3d.V_line_peak_corrected_V"))
             if v is not None:
                 peaks.append((v, c.get("duty")))
         if not peaks:

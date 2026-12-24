@@ -9624,13 +9624,15 @@ def payload(die: str, cfg: str, duty: Optional[str] = None,
                     _s2 = dict(_summ)
                     _T = _s2.get("T_em_avg_Nm")
                     _V = _s2.get("V_line_peak_V")
+                    from motor_ai_sim.voltage_3d import load_factor as _load_k
                     _s2["end3d"] = {
                         **_e3,
                         # torque factor: measured k_T, else k_flux
                         "T_corrected_Nm": (round(float(_T) * float(
                             _e3.get("k_torque") or _e3["k_flux"]), 3)
                                            if _T is not None else None),
-                        "V_line_peak_corrected_V": (round(float(_V) * float(_e3["k_flux"]), 2)
+                        # the ends take the magnets' part of a loaded voltage only
+                        "V_line_peak_corrected_V": (round(float(_V) * float(_load_k(_s2, _e3["k_flux"]) or _e3["k_flux"]), 2)
                                                     if _V else None),
                     }
                     out["duty"]["summary"] = _s2

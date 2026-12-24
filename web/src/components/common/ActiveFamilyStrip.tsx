@@ -733,7 +733,10 @@ const ActiveFamilyStrip: React.FC = () => {
                       j_coil_a_mm2: s.J_coil_A_per_mm2,
                       ...(k3d ? { end3d_k: k3d } : {}),
                       ...(vw && Number.isFinite(Number(vw.KV_rpm_per_V_line))
-                        ? { kv_rpm_per_v: Number(vw.KV_rpm_per_V_line),
+                        // stored under the ONE stamp `end3d_k`, like the voltages above: a loaded KV leaves its own factor
+                        // for the stamp's, so that reader (voltage_3d.kv) gets the 2-D value back exactly
+                        ? { kv_rpm_per_v: Number(vw.KV_rpm_per_V_line)
+                              * (k3d && vw.view_flags?.kv !== 'no-load' && vw._apply3d_kv ? Number(vw._apply3d_kv) / k3d : 1),
                             kv_is_noload: vw.view_flags?.kv === 'no-load' ? 1 : 0 }
                         : {}) } }),
         });

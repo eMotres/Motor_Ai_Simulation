@@ -187,6 +187,18 @@ def test_a_failing_mode_change_aborts_the_replacement(tmp_path, monkeypatch):
     assert t.read_text() == "old" and [p.name for p in tmp_path.iterdir()] == ["q.json"]
 
 
+def test_a_system_without_fchmod_can_save_again(tmp_path, monkeypatch):
+    """Windows before Python 3.13 has no ``os.fchmod``: the second save of the same sweep must work there too."""
+    import os
+    monkeypatch.delattr(ss.os, "fchmod", raising=False)
+    t = tmp_path / "s.json"
+    ss._atomic_write(t, "first")
+    os.chmod(t, 0o640)
+    mode = t.stat().st_mode
+    ss._atomic_write(t, "second")
+    assert t.read_text() == "second" and t.stat().st_mode == mode and list(tmp_path.iterdir()) == [t]
+
+
 def test_no_umask_call_and_a_new_file_gets_the_plain_write_mode(tmp_path, monkeypatch):
     import os
 

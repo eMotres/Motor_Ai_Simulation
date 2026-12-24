@@ -1,0 +1,96 @@
+"""A search stays inside its windows and above the manufacturing floor.
+
+The descent and evolution-strategy workers clamped a value into its window and THEN rounded it to the 0.1 mm grid: a lower bound
+of 0.15 mm (the smallest corner radius that can be made) became 0.1 mm, an upper bound of 2.95 mm became 3.0.  A window that walks
+after its optimum stopped at the minimum of the geometry schema, 0 for a corner radius, and not at the floor it had started from.
+"""
+from __future__ import annotations
+
+import math
+import random
+
+import pytest
+
+from motor_ai_sim.routes import optimization as O
+
+
+@pytest.mark.parametrize("window, x, want", [
+    ({"lo": 0.15, "hi": 2.0, "quant": 0.1}, 0.15, 0.2), ({"lo": 0.15, "hi": 2.0, "quant": 0.1}, -3.0, 0.2),
+    ({"lo": 2.4, "hi": 2.95, "quant": 0.1}, 9.0, 2.9), ({"lo": 0.3, "hi": 0.6, "quant": 0.1}, 0.3, 0.3),
+    ({"lo": 0.3, "hi": 0.6, "quant": 0.1}, 0.3400001, 0.3), ({"lo": 2.41, "hi": 2.47, "quant": 0.1}, 2.44, 2.44),
+    ({"lo": 0.5, "hi": 0.9, "quant": 0.0}, 0.7234, 0.7234), ({"lo": 0.5, "hi": 0.9}, 1.5, 0.9),
+    ({"lo": 7, "hi": 9, "is_int": True}, 8.4, 8.0), ({"lo": 6.5, "hi": 9.4, "is_int": True, "quant": 0.1}, 99, 9.0),
+    ({"lo": 0.0, "hi": None, "quant": 0.1}, 12.34, 12.3)])
+def test_a_value_is_on_the_grid_and_inside_the_window(window, x, want):
+    assert O._grid_value(window, x) == want
+
+
+def test_no_value_ever_leaves_its_window():
+    rnd = random.Random(7)
+    for _ in range(4000):
+        lo = rnd.uniform(0.0, 5.0)
+        hi = lo + rnd.uniform(0.0, 1.5)
+        y = O._grid_value({"lo": lo, "hi": hi, "quant": 0.1}, rnd.uniform(-2.0, 8.0))
+        assert lo - 1e-9 <= y <= hi + 1e-9
+        on_grid = abs(y / 0.1 - round(y / 0.1)) < 1e-6
+        assert on_grid or math.floor(hi / 0.1 + 1e-9) < math.ceil(lo / 0.1 - 1e-9)      # off the grid only when it holds none
+
+
+# ── the two workers, with an analytic machine in the place of the field solve ─────────────────────────────────────────────
+class Machine:
+    """``td`` (torque per mass) as a function of the design; torque rises with the current, efficiency falls."""
+
+    def __init__(self, td, i_ref=10.0):
+        self.td, self.i_ref, self.calls = td, i_ref, []
+
+    def __call__(self, overrides, current_a, *a, **kw):
+        self.calls.append((dict(overrides), float(current_a), kw.get("sampling_purpose")))
+        k = float(current_a) / self.i_ref
+        t = float(self.td(overrides)) * k
+        return {"ok": True, "res": {"T_em_Nm": 3.0 * t, "torque_per_mass_Nm_kg": t, "efficiency": 0.95 - 0.02 * (k - 1.0),
+                                    "T_ripple_pct": 2.0, "V_peak": 10.0, "mass_total_kg": 3.0, "P_loss_total_W": 100.0}}
+
+
+@pytest.fixture
+def run_search(monkeypatch):
+    """``run_search(machine, variables, **request)`` -> the finished state of one real worker."""
+    monkeypatch.setattr(O, "_save_descent_state", lambda *a, **k: None)
+    monkeypatch.setattr(O, "_archive_descent_run", lambda *a, **k: None)
+    seen = {}
+
+    def final(**kw):
+        seen.update(kw)
+        return {"status": "failed", "reason": "not part of this test", "validated": [], "failed": []}
+    monkeypatch.setattr(O, "_finalize_standard_shortlist", final)
+
+    def run(machine, variables, algorithm="cmaes", **req):
+        monkeypatch.setattr(O, "_subprocess_eval", machine)
+        req.setdefault("max_iters", 6)
+        plan = O.prepare_descent(O.DescentRequest(
+            variables=[O.OptVariable(**v) for v in variables], algorithm=algorithm, optimize_gamma=False,
+            operating_point={"current_a": 10.0, "rpm": 3000.0, "gamma_deg": 0.0}, **req))
+        O.begin_descent_state(plan)
+        plan["worker"](*plan["args"], **plan["kwargs"])
+        state = dict(O._descent_state)
+        assert not state.get("error"), state.get("error")
+        state["final_call"] = dict(seen)
+        return state
+    return run
+
+
+@pytest.mark.parametrize("algorithm", ["cmaes", "gradient"])
+def test_a_walking_window_stops_at_the_smallest_radius_that_can_be_made(run_search, algorithm):
+    m = Machine(lambda ov: 10.0 - ov["stator_fillet_r1"])                                # sharper corners look better
+    state = run_search(m, [{"name": "stator_fillet_r1", "min": 0.0, "max": 1.0, "step": 0.1}], algorithm=algorithm,
+                       auto_expand=True, max_rounds=6)
+    radii = [ov["stator_fillet_r1"] for ov, _i, _p in m.calls]
+    assert min(radii) == pytest.approx(0.2)                                             # 0.15 is not on the 0.1 mm grid
+    assert state["best"]["x"]["stator_fillet_r1"] == pytest.approx(0.2)
+
+
+@pytest.mark.parametrize("algorithm", ["cmaes", "gradient"])
+def test_an_upper_bound_off_the_grid_is_never_passed(run_search, algorithm):
+    m = Machine(lambda ov: 10.0 + ov["tooth_width"])
+    run_search(m, [{"name": "tooth_width", "min": 11.04, "max": 11.96, "step": 0.1}], algorithm=algorithm)
+    assert max(ov["tooth_width"] for ov, _i, _p in m.calls) == pytest.approx(11.9)
+    assert min(ov["tooth_width"] for ov, _i, _p in m.calls) == pytest.approx(11.1)

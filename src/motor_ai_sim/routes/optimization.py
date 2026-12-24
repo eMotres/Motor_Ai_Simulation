@@ -5942,6 +5942,28 @@ def _publish_standard_final(result: Dict[str, Any], validation: Dict[str, Any],
     return certified
 
 
+def _grid_value(v: Dict[str, Any], x: float) -> float:
+    """``x`` as a search may use it for the variable ``v``: inside its window AND on its grid (whole numbers for a count,
+    ``quant`` mm otherwise).
+
+    Clamping first and rounding afterwards left the window: 0.15 mm, the smallest corner radius that can be made, became
+    0.1, and a bound off the grid was passed by up to half a step.  A window without a grid value keeps the clamped one."""
+    lo = float(v["lo"])
+    hi = float(v["hi"]) if v.get("hi") is not None else math.inf
+    x = min(hi, max(lo, float(x)))
+    is_int = bool(v.get("is_int"))
+    q = 1.0 if is_int else float(v.get("quant") or 0.0)
+    if q <= 0.0:
+        return x
+    n, eps = round(x / q), 1e-9
+    if n * q > hi + eps:
+        n = math.floor(hi / q + eps)
+    elif n * q < lo - eps:
+        n = math.ceil(lo / q - eps)
+    y = round(n * q, 9)
+    return y if is_int or lo - eps <= y <= hi + eps else x
+
+
 def _boundary_flags(specs, best_x, margin=0.05):
     """Variables whose optimum landed within `margin` of a window edge → the true
     optimum is probably OUTSIDE the ±deviation window.  at_hard_limit = the window
@@ -6088,13 +6110,8 @@ def _descent_worker(var_specs, op, ripple_max, w_eff, w_td, lam,
             v["span0"] = max(float(v["hi"]) - float(v["lo"]), 1e-12)
 
         def _fit(name, val):
-            """Clamp into bounds; round integers; snap mm vars to the 0.1 mm grid."""
-            v = _spec_by[name]
-            val = min(v["hi"], max(v["lo"], val))
-            if v.get("is_int"):
-                return round(val)
-            q = float(v.get("quant", 0.0) or 0.0)
-            return (round(val / q) * q) if q > 0 else val
+            """Inside the window, on the grid (whole numbers; 0.1 mm)."""
+            return _grid_value(_spec_by[name], val)
 
         # Start at the current config value for each variable, clamped to bounds.
         x = {}
@@ -6615,18 +6632,10 @@ def _cmaes_worker(var_specs, op, ripple_max, w_eff, w_td, lam,
             lo = np.array([float(v["lo"]) for v in cur_specs])
             hi = np.array([float(v["hi"]) for v in cur_specs])
             span = np.maximum(hi - lo, 1e-9)
-            is_int = [bool(v.get("is_int")) for v in cur_specs]
-            quant = [float(v.get("quant", 0.0) or 0.0) for v in cur_specs]
 
-            def to_geom(xn, names=names, lo=lo, span=span, is_int=is_int, quant=quant):
+            def to_geom(xn, specs=cur_specs, lo=lo, span=span):
                 phys = lo + np.clip(np.asarray(xn, float), 0.0, 1.0) * span
-                def _q(i):
-                    if is_int[i]:
-                        return float(round(phys[i]))
-                    if quant[i] > 0:                      # mm var → snap to the 0.1 mm grid
-                        return float(round(phys[i] / quant[i]) * quant[i])
-                    return float(phys[i])
-                return {nm: _q(i) for i, nm in enumerate(names)}
+                return {v["name"]: _grid_value(v, float(phys[i])) for i, v in enumerate(specs)}
 
             x0n = np.clip((np.array([float(geo0.get(nm, lo[i])) for i, nm in enumerate(names)]) - lo) / span, 0.0, 1.0)
 
@@ -6940,7 +6949,7 @@ def prepare_descent(req: DescentRequest) -> Dict[str, Any]:
         lo, hi = max(lo, s_lo), min(hi, s_hi)
         # manufacturing floor of the search (0.15 mm minimum fillet); a
         # variable whose current value is below it is left out, never moved
-        from motor_ai_sim.optimization.manufacturing import apply_floor
+        from motor_ai_sim.optimization.manufacturing import apply_floor, optimizer_floor
         _x_cur = get_config().get("geometry", {}).get(v.name)
         lo, hi, _excl = apply_floor(
             v.name, lo, hi, float(_x_cur) if isinstance(_x_cur, (int, float))
@@ -6963,7 +6972,9 @@ def prepare_descent(req: DescentRequest) -> Dict[str, Any]:
         quant = 0.1 if str(meta.get("unit", "")).strip().lower() == "mm" else 0.0
         var_specs.append({"name": v.name, "lo": lo, "hi": hi,
                           "step": step, "is_int": is_int,
-                          "hard_lo": s_lo, "hard_hi": s_hi, "quant": quant})
+                          # the wall a walking window stops at: the schema's minimum AND the manufacturing floor
+                          # (a window that starts at 0.15 mm must not walk to a sharp corner)
+                          "hard_lo": max(s_lo, optimizer_floor(v.name) or s_lo), "hard_hi": s_hi, "quant": quant})
 
     op = {"gamma_deg": float(req.operating_point.gamma_deg),
           "current_a": float(req.operating_point.current_a),
@@ -8728,29 +8739,10 @@ def _auto_worker(plan: Dict[str, Any], run_id: str, bucket: str,
               # in-process pre-fence (no FEM eval spent) — see _auto_reject_block
               "resampled": 0, "prefenced": 0}
 
-    def _fit(i, val):
-        v = specs[i]
-        x = max(float(v["lo"]), float(val))
-        # The upper bound binds too — it is the geometry schema's own maximum,
-        # and a candidate above it is one PUT /api/geometry would refuse.  The
-        # quantisation runs AFTER the clamp and can only move x by half a grid
-        # step inwards from a bound, never out of it.
-        if v.get("hi") is not None:
-            x = min(x, float(v["hi"]))
-        if v["is_int"]:
-            return float(min(int(v["hi"]) if v.get("hi") is not None else 10**9,
-                             max(1, int(round(x)))))
-        q = float(v.get("quant") or 0.0)
-        if q > 0:
-            x = round(x / q) * q
-            if v.get("hi") is not None and x > float(v["hi"]):
-                x -= q                      # the grid never lands outside the fence
-            if x < float(v["lo"]):
-                x += q
-        return float(x)
-
     def to_geom(xv):
-        return {names[i]: _fit(i, float(xv[i])) for i in range(len(names))}
+        # The upper bound binds too — it is the geometry schema's own maximum, and a candidate above it is one
+        # PUT /api/geometry would refuse.
+        return {names[i]: _grid_value(specs[i], float(xv[i])) for i in range(len(names))}
 
     def _eval_at(d, cur, purpose="optimization"):
         o = _subprocess_eval(
@@ -9204,27 +9196,10 @@ def _screen_worker(plan: Dict[str, Any], run_id: str, bucket: str,
     history: List[Dict[str, Any]] = []
     trajectory: List[Dict[str, Any]] = []
 
-    def _fit(nm: str, val: float) -> float:
-        v = spec_by[nm]
-        x = max(float(v["lo"]), float(val))
-        # Same fence as the population runner's _fit: the schema's maximum binds,
-        # so a screening step cannot walk to a geometry the editor would refuse.
-        if v.get("hi") is not None:
-            x = min(x, float(v["hi"]))
-        if v["is_int"]:
-            return float(min(int(v["hi"]) if v.get("hi") is not None else 10**9,
-                             max(1, int(round(x)))))
-        q = float(v.get("quant") or 0.0)
-        if q > 0:
-            x = round(x / q) * q
-            if v.get("hi") is not None and x > float(v["hi"]):
-                x -= q
-            if x < float(v["lo"]):
-                x += q
-        return float(x)
-
     def to_geom(d: Dict[str, float]) -> Dict[str, float]:
-        return {nm: _fit(nm, d[nm]) for nm in names}
+        # Same fence as the population runner's: the schema's maximum binds, so a screening step cannot walk to a
+        # geometry the editor would refuse.
+        return {nm: _grid_value(spec_by[nm], d[nm]) for nm in names}
 
     def _pkey(d: Dict[str, float]):
         return tuple(round(float(d[nm]), 6) for nm in names)

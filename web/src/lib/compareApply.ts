@@ -51,6 +51,10 @@ type Loose = Record<string, unknown>;
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 const text = (v: unknown): string | null => (typeof v === 'string' && v.trim() !== '' ? v.trim() : null);
 
+/** The outer notches are a flag, stamped in `geo_sig` only when they are OFF; a numeric copy of the geometry does not show them. */
+export const smoothOuterDiameter = (p: Loose): boolean =>
+  p.stator_outer_notches === false || String(p.geo_sig ?? '').split('|').includes('stator_outer_notches:0');
+
 /** PURE.  The machine and the operating point a Compare row describes. */
 export function machineOfRow(params: Loose | null | undefined, results?: Loose | null): RowMachine {
   const p = params ?? {};
@@ -67,9 +71,7 @@ export function machineOfRow(params: Loose | null | undefined, results?: Loose |
     if (num(v) !== null) geometry[k] = v as number;
     else if (typeof v === 'boolean' && (GEOMETRY_FLAG_KEYS as readonly string[]).includes(k)) geometry[k] = v;
   }
-  // The outer notches are a flag, stamped in `geo_sig` only when they are OFF; the numeric copy above does not see them.
-  if (Object.keys(geometry).length && !('stator_outer_notches' in geometry)
-      && String(p.geo_sig ?? '').split('|').includes('stator_outer_notches:0')) geometry.stator_outer_notches = false;
+  if (Object.keys(geometry).length && !('stator_outer_notches' in geometry) && smoothOuterDiameter(p)) geometry.stator_outer_notches = false;
   const connection = text(p.connection) ?? text(r.connection);
   const six = (r.six_phase && typeof r.six_phase === 'object') ? r.six_phase as Loose : null;
   const sd = text(p.star_delta) ?? text(r.star_delta);

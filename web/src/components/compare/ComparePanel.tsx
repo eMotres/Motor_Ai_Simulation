@@ -37,7 +37,7 @@ import { pocketWidth, POCKET_WIDTH_TIP, SLOT_WIDTH_TIP } from '../../lib/pocketW
 import { nsT } from '../../i18n/nsT';
 import { coggingComparable, storedNumber } from '../../lib/coggingPp';
 import { isSweepRow, sweepMetricsComparable, shaftConventionComparable } from '../../lib/sweepSettings';
-import { loadCompareRow, machineOfRow } from '../../lib/compareApply';
+import { loadCompareRow, machineOfRow, smoothOuterDiameter } from '../../lib/compareApply';
 import { releaseFamilyContext } from '../../lib/familyContext';
 import { canWriteServer } from '../../lib/localAuth';
 import { guardLoad } from '../../lib/loadGuard';
@@ -52,10 +52,14 @@ interface SavedSim {
   results: Record<string, any>;
 }
 
-/** A saved row with the computed pocket width beside its params (a copy; the stored row is not touched). */
-function withPocketWidth(s: SavedSim): SavedSim {
+/** A saved row with what is computed for display beside its params (a copy; the stored row is not touched): the pocket width, and a
+ *  smooth outer diameter, which a row saved before the flag was stored states only in its stamp. */
+function withComputed(s: SavedSim): SavedSim {
+  if (!s.params) return s;
   const pw = pocketWidth(s.params);
-  return pw == null || !s.params ? s : { ...s, params: { ...s.params, pocket_width: pw } };
+  const smooth = s.params.stator_outer_notches === undefined && smoothOuterDiameter(s.params);
+  if (pw == null && !smooth) return s;
+  return { ...s, params: { ...s.params, ...(pw == null ? {} : { pocket_width: pw }), ...(smooth ? { stator_outer_notches: false } : {}) } };
 }
 
 // ── friendly labels + units for params (fallback = raw key) ─────────────────
@@ -68,6 +72,7 @@ const PARAM_META: Record<string, { label: string; unit?: string; d?: number; tip
   coil_temp_c:        { label: 'Coil temp',     unit: '°C',  d: 0 },
   end_winding_factor: { label: 'k_end',         d: 2 },
   connection:         { label: 'Winding conn.' },
+  star_delta:         { label: 'Star / delta' },
   steps_per_period:   { label: 'Steps/period',  d: 0 },
   field_losses:       { label: 'Field losses' },
   // mesh
@@ -100,6 +105,8 @@ const PARAM_META: Record<string, { label: string; unit?: string; d?: number; tip
   motor_length:       { label: 'Stack length',  unit: 'mm',  d: 1 },
   shaft_height:       { label: 'Shaft h',       unit: 'mm',  d: 2 },
   core_thickness:     { label: 'Core thick.',   unit: 'mm',  d: 2 },
+  // a flag, stored only when it is OFF: a row without it has the notches
+  stator_outer_notches: { label: 'Outer notches' },
   // ── the Mechanical tab's own inputs (2026-09-07) ────────────────────────
   // Prefixed so they can never collide with a geometry key, and grouped apart
   // in the picker: they describe the RUN behind `results.mechanical`, not the
@@ -149,7 +156,7 @@ const LIB_COLS = [
 
 // param groups for the column-picker menu
 const OP_KEYS   = ['I_phase_rms', 'gamma_deg', 'rpm', 'frequency_hz', 'coil_temp_c',
-                   'end_winding_factor', 'connection', 'steps_per_period'];
+                   'end_winding_factor', 'connection', 'star_delta', 'steps_per_period'];
 const MESH_KEYS = ['n_sectors', 'mesh_size_mm', 'min_size_mm'];
 const isMechParam  = (k: string) => k.startsWith('mech_');
 const isThermParam = (k: string) => k.startsWith('therm_');
@@ -404,6 +411,7 @@ const paramUnit  = (k: string) => PARAM_META[k]?.unit;
 const unitGap = (u?: string) => (u === '%' ? '' : ' ');
 function paramFmt(k: string, v: any): string {
   const m = PARAM_META[k];
+  if (k === 'stator_outer_notches') return v === false ? 'off' : 'on';
   if (typeof v === 'number') return fmtNum(v, m?.d ?? 3);
   return v == null ? '—' : String(v);
 }
@@ -488,8 +496,7 @@ const ComparePanel: React.FC = () => {
     fetch(`${API}/api/sims/saved`)
       .then(r => r.json())
       .then(d => {
-        // `pocket_width` is computed here from the row's own wire keys (display only, never stored)
-        const list: SavedSim[] = ((d.sims || []) as SavedSim[]).map(withPocketWidth);
+        const list: SavedSim[] = ((d.sims || []) as SavedSim[]).map(withComputed);
         setSims(list);
         // The selection is the USER's, and it survives reloads: no auto-ticking
         // of "the first four" (that fought every attempt to compare a different

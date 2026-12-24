@@ -11,7 +11,8 @@ import { autoSaveAppliedDesign } from '../lib/appliedAutoSave';
 import type { AppliedSaveResult, ApplyMode } from '../lib/appliedAutoSave';
 import { baselineBody } from '../lib/runSettings';
 import type { RunRequest, RunResolved } from '../lib/runSettings';
-import { geoSignature, setGeoSigGetter } from '../components/common/geoSig';
+import { geoSignature, geoSigsDiffer, setGeoSigGetter } from '../components/common/geoSig';
+import { activeDuty } from '../lib/dutySettings';
 import { geometryApplyOutcome, isOutage } from '../lib/geometryApplyOutcome';
 import { refusalMessage } from '../lib/takes';
 import { dutyApplyInProgress } from '../lib/familyFollow';
@@ -141,13 +142,53 @@ const NOT_ON_SERVER: AppliedSaveResult = {
   ok: false, error: 'the design is not on the server yet, it is written when the server answers again',
 };
 
+const read = async (path: string) => {
+  try { const r = await fetch(`${API_BASE_URL}${path}`); return r.ok ? await r.json() : null; } catch { return null; }
+};
+
+const savedRunPath = (r: OpenedRun) =>
+  `/api/optimization/runs/${encodeURIComponent(r.run_id)}?${new URLSearchParams({ die: r.die, config: r.config })}`;
+
+/**
+ * Why the run on screen must not be applied to the machine on screen; null = no objection.
+ *
+ * A design is a few dimensions of ONE motor.  The charts of a run stay on the page when another motor is loaded, and Apply wrote the
+ * teeth and magnets of the old motor into the new one.  Known here: the motor a saved run is filed under.  Everything else only the
+ * server can tell (`matches_loaded_machine`, asked at this moment); a server that does not say it is not an objection.
+ */
+async function runOfAnotherMotor(): Promise<string | null> {
+  const { openedRun, descentState } = useMotorStore.getState();
+  const on = activeDuty();
+  if (openedRun && on && (on.die !== openedRun.die || on.config !== openedRun.config)) {
+    return `this run belongs to ${openedRun.die} / ${openedRun.config}; load that motor first`;
+  }
+  const now = await read(openedRun ? savedRunPath(openedRun) : '/api/optimization/descent/progress');
+  if (!openedRun && now?.run_id && now.run_id !== (descentState as any)?.run_id) {
+    return 'another run took the place of this one; look at the charts again';
+  }
+  // (an account on its own copy has another machine on screen than the server's: the word says nothing about it)
+  return now?.matches_loaded_machine === false && canWriteServer()
+    ? 'the motor on screen is not the one this run was made on, or its winding, materials or speed changed since; load that motor or run again'
+    : null;
+}
+
+/** The geometry of a design of the run on screen; remembers what was applied (designApplied). */
+async function applyRunGeometry(overrides: Record<string, number>, best: boolean): Promise<OptimizerApplyResult> {
+  const foreign = await runOfAnotherMotor();
+  if (foreign) return { ok: false, error: foreign };
+  const wrote = await applyOptimizerGeometry(overrides);
+  if (wrote.ok) {
+    const s = useMotorStore.getState();
+    useMotorStore.setState({ appliedDesign: { best, run_id: String((s.descentState as any)?.run_id ?? ''),
+      sig: geoSignature(s.geometry as unknown as Record<string, unknown>) } });
+  }
+  return wrote;
+}
+
 // The geometry of an optimiser design through the store (lib/optimizerApply.ts): a refusal stops the whole apply.
 async function applyOptimizerGeometry(overrides: Record<string, number>): Promise<OptimizerApplyResult> {
   // Also while the server is away: the store then shows the design AND queues it, so the reconnect does not take it back.
   const { updateGeometryViaApi } = useMotorStore.getState();
-  const read = async (path: string) => {
-    try { const r = await fetch(`${API_BASE_URL}${path}`); return r.ok ? await r.json() : null; } catch { return null; }
-  };
   return writeOptimizerGeometry(overrides, {
     write: (o) => updateGeometryViaApi(o),
     context: () => read('/api/family/context'),
@@ -312,6 +353,8 @@ interface MotorState {
   openedRun: OpenedRun | null;
   openSavedRun: (run: OpenedRun) => Promise<void>;   // throws with the server's sentence
   closeSavedRun: () => Promise<void>;                // back to the last run
+  /** The design an Apply put on the screen; the cards say "Applied" through designApplied(). */
+  appliedDesign: AppliedDesign | null;
   computeBaselineLine: (opts: { currentBumpPct: number; request: RunRequest; resolved: RunResolved }) => Promise<{ stale: boolean }>;
 
   /** Hydrate sweepConfig from the backend so the selected variables follow the
@@ -321,6 +364,14 @@ interface MotorState {
 
 /** A saved optimisation run and the motor it is filed under (GET /api/optimization/runs). */
 export interface OpenedRun { run_id: string; die: string; config: string }
+
+/** What an Apply wrote: the run, its best design or a picked point, and the geometry that was on screen afterwards. */
+export interface AppliedDesign { run_id: string; best: boolean; sig: string }
+
+/** Is the BEST design of the run on screen the machine on screen?  Another run, another motor or an edit ends it. */
+export const designApplied = (s: Pick<MotorState, 'appliedDesign' | 'descentState' | 'geometry'>): boolean =>
+  !!s.appliedDesign?.best && s.appliedDesign.run_id === String((s.descentState as any)?.run_id ?? '')
+  && !geoSigsDiffer(s.appliedDesign.sig, geoSignature(s.geometry as unknown as Record<string, unknown>));
 
 // Sweep-config ↔ backend sync state (see loadServerSweepConfig + the subscription
 // after the store): _sweepHydrating suppresses echoing a server-driven hydrate
@@ -1045,6 +1096,7 @@ export const useMotorStore = create<MotorState>()(
       descentRunning: false,
       descentState: null,
       openedRun: null,
+      appliedDesign: null,
       descentError: null,
       baselineLine: null,
       baselineBusy: false,
@@ -1224,7 +1276,7 @@ export const useMotorStore = create<MotorState>()(
         }
         const overrides = st?.best?.x || st?.result?.best?.overrides;
         if (!overrides || !Object.keys(overrides).length) return { ok: false, error: 'this run has no geometry to apply' };
-        const wrote = await applyOptimizerGeometry(overrides);
+        const wrote = await applyRunGeometry(overrides, true);
         if (!wrote.ok) { set({ appliedSave: null }); return wrote; }
         restoreDescentEvalParams(st);   // pin the run's eval params into the Simulation tab
         // Persist the OPERATING POINT the design was found at (solved current +
@@ -1277,7 +1329,7 @@ export const useMotorStore = create<MotorState>()(
         }
         const overrides = pt?.overrides;
         if (!overrides || !Object.keys(overrides).length) return { ok: false, error: 'the picked point has no geometry to apply' };
-        const wrote = await applyOptimizerGeometry(overrides);
+        const wrote = await applyRunGeometry(overrides, pt?.recheck_target === 'best');
         if (!wrote.ok) { set({ appliedSave: null }); return wrote; }
         restoreDescentEvalParams(get().descentState);   // pin the run's eval params into the Simulation tab
         const I = (typeof pt?.current_a === 'number') ? pt.current_a : undefined;
@@ -1310,6 +1362,8 @@ export const useMotorStore = create<MotorState>()(
       verifyAndApplyDescentPoint: async (target: 'best' | 'point', pt?: any) => {
         const st: any = get().descentState;
         if (!st || st.running) return { ok: false, error: 'The optimization is still running' };
+        const foreign = await runOfAnotherMotor();      // before the long solve, not after it
+        if (foreign) return { ok: false, error: foreign };
         try {
           // The server looks the point up in the STORED run and re-solves it
           // with the run's pinned settings; the body only names which point.
@@ -1348,11 +1402,11 @@ export const useMotorStore = create<MotorState>()(
           }
         } catch { /* ignore */ }
       },
-      openSavedRun: async ({ run_id, die, config }) => {
-        const r = await fetch(`${API_BASE_URL}/api/optimization/runs/${encodeURIComponent(run_id)}?${new URLSearchParams({ die, config })}`);
+      openSavedRun: async (run) => {
+        const r = await fetch(`${API_BASE_URL}${savedRunPath(run)}`);
         const d = await r.json().catch(() => null);
         if (!r.ok || !d?.state) throw new Error(typeof d?.detail === 'string' ? d.detail : `HTTP ${r.status}`);
-        set({ openedRun: { run_id, die, config }, descentState: d.state, descentRunning: false, descentError: null, appliedSave: null });
+        set({ openedRun: run, descentState: d.state, descentRunning: false, descentError: null, appliedSave: null });
       },
       closeSavedRun: async () => {
         set({ openedRun: null, descentState: null, appliedSave: null });

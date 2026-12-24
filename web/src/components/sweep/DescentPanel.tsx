@@ -22,7 +22,7 @@ import {
   ScatterChart, Scatter, ZAxis, LabelList,
 } from 'recharts';
 import Scatter3D from './Scatter3D';
-import { useMotorStore } from '../../stores/motorStore';
+import { designApplied, useMotorStore } from '../../stores/motorStore';
 import { appliedSaveLine } from '../../lib/appliedAutoSave';
 import type { OptimizerApplyResult } from '../../lib/optimizerApply';
 import { draftNotice } from '../../lib/sweepApplyLocked';
@@ -122,13 +122,11 @@ const DescentPanel: React.FC<{ chartsOnly?: boolean }> = ({ chartsOnly = false }
       ? '6× verified on the current machine (run predates pinning); applied'
       : '6× verified; applied';
     setVerifyMsg(r.ok ? (r.draftFrom ? `${done}. ${draftNotice(r.draftFrom)}` : done) : `Not applied: ${r.error}`);
-    setApplied(r.ok);
   };
   // "Applied" is said only when the geometry was written; a refusal (locked sheet, value out of range) shows the server's reason.
   const applyChecked = async (run: () => Promise<OptimizerApplyResult>): Promise<boolean> => {
     setVerifyMsg(null);
     const r = await run();
-    setApplied(r.ok);
     setVerifyMsg(r.ok ? (r.draftFrom ? draftNotice(r.draftFrom) : null) : `Not applied: ${r.error}`);
     return r.ok;
   };
@@ -155,6 +153,9 @@ const DescentPanel: React.FC<{ chartsOnly?: boolean }> = ({ chartsOnly = false }
   // User-picked scatter point (click-to-select) — when set, "Apply" applies THIS
   // design instead of the optimiser's auto-best.
   const [selectedPt, setSelectedPt] = useState<any | null>(null);
+  // A pick and the line under the buttons belong to the run they were made on.
+  const shownRun = (descentState as any)?.run_id ?? '';
+  useEffect(() => { setSelectedPt(null); setVerifyMsg(null); }, [shownRun]);
   // Objective-chart Y (efficiency) scaling: Auto re-fits to the meaningful designs
   // as the run progresses; Manual fixes a range (the low infeasible points are not
   // informative, so cut them).
@@ -257,7 +258,7 @@ const DescentPanel: React.FC<{ chartsOnly?: boolean }> = ({ chartsOnly = false }
   const [currentBump, setCurrentBump] = useState(10);   // 2nd baseline current = I·(1+pct/100)
   // FEM frames/period and every other solve setting: the run settings above (server-resolved), the SAME the run receives.
   const steps = rs.resolved?.settings.steps_per_period ?? 0;
-  const [applied, setApplied] = useState(false);
+  const applied = useMotorStore(designApplied);
   // Algorithm: CMA-ES (derivative-free, noise-robust, default) vs the original
   // finite-difference gradient descent.
   const [algorithm, setAlgorithm] = useState<'cmaes' | 'gradient'>('cmaes');
@@ -533,7 +534,6 @@ const DescentPanel: React.FC<{ chartsOnly?: boolean }> = ({ chartsOnly = false }
     const rsReq = rs.verify();        // the tabs may have changed since the line was shown: the run uses what the line shows
     if (!rsReq) { setRsStale(RS_STALE); return; }
     setRsStale(null);
-    setApplied(false);
     setLastOptSnapshot(optInputs);   // snapshot the inputs this run launches with
     localRun.current = true;
     try {
@@ -1290,7 +1290,7 @@ const DescentPanel: React.FC<{ chartsOnly?: boolean }> = ({ chartsOnly = false }
                 ripple {selectedPt.ripple != null ? Number(selectedPt.ripple).toFixed(2) : '—'}%
               </Typography>
               <Button variant="text" size="small" color="inherit"
-                onClick={() => { setSelectedPt(null); setApplied(false); }}>clear pick</Button>
+                onClick={() => setSelectedPt(null)}>clear pick</Button>
             </>
           ) : certified ? (
             <Button variant="outlined" color="success" size="small"

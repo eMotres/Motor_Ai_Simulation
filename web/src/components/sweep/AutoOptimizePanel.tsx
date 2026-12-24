@@ -19,7 +19,7 @@ import {
   LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip as RTooltip,
   ResponsiveContainer, ReferenceLine, ScatterChart, Scatter,
 } from 'recharts';
-import { useMotorStore } from '../../stores/motorStore';
+import { designApplied, useMotorStore } from '../../stores/motorStore';
 import { useRunSettings } from '../../lib/useRunSettings';
 import { runSettingsBody } from '../../lib/runSettings';
 import RunSettingsBar from './RunSettingsBar';
@@ -111,11 +111,12 @@ const AutoOptimizePanel: React.FC = () => {
   const [planError, setPlanError] = useState<string | null>(null);
   const [planBusy, setPlanBusy] = useState(false);
   const [launchError, setLaunchError] = useState<string | null>(null);
-  const [applied, setApplied] = useState(false);
+  const applied = useMotorStore(designApplied);
   const [savedPoint, setSavedPoint] = useState<string | null>(null);
   const startedAt = useRef<number | null>(null);
 
   const st: any = descentState || {};
+  useEffect(() => { setSavedPoint(null); setVerifyMsg(null); }, [st.run_id]);   // they belong to the run they were said about
   const auto = st.auto || {};
   const isAuto = !!auto.objective;             // this state came from an auto run
   const running = !!st.running;
@@ -205,7 +206,7 @@ const AutoOptimizePanel: React.FC = () => {
     if (!rs.ready || !rs.resolved) return;
     const rsReq = rs.verify();        // the tabs may have changed since the line was shown: the run uses what the line shows
     if (!rsReq) { setLaunchError('The run settings changed since they were shown. Check the line above and press Run again.'); return; }
-    setLaunchError(null); setApplied(false); setSavedPoint(null);
+    setLaunchError(null); setSavedPoint(null);
     startedAt.current = Date.now();
     try {
       const r = await fetch(`${API}/api/optimization/auto`, {
@@ -740,7 +741,6 @@ const AutoOptimizePanel: React.FC = () => {
                   onClick={async () => {
                     setVerifyMsg(null);
                     const r = await applyDescentBest();   // ok only when the geometry was written
-                    setApplied(r.ok);
                     setVerifyMsg(r.ok ? (r.draftFrom ? draftNotice(r.draftFrom) : null) : `Not applied: ${r.error}`);
                   }}>
                   {applied ? 'Applied to design' : 'Apply to design'}
@@ -756,7 +756,6 @@ const AutoOptimizePanel: React.FC = () => {
                     setVerifying(true); setVerifyMsg(null);
                     const r = await verifyAndApplyDescentPoint('best');
                     setVerifying(false);
-                    setApplied(r.ok);
                     setVerifyMsg(r.ok ? (r.draftFrom ? draftNotice(r.draftFrom) : null) : `Not applied: ${r.error}`);
                   }}>
                   {applied ? 'Applied to design' : verifying ? 'Verifying at 6×…' : 'Verify at 6× & apply'}
@@ -778,7 +777,7 @@ const AutoOptimizePanel: React.FC = () => {
                 </Typography>
               )}
               {verifyMsg && (
-                <Typography variant="caption" color={applied ? 'text.secondary' : 'error'}>{verifyMsg}</Typography>
+                <Typography variant="caption" color={verifyMsg.startsWith('Not') ? 'error' : 'text.secondary'}>{verifyMsg}</Typography>
               )}
             </Box>
 

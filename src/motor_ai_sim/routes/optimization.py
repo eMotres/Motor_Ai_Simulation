@@ -6070,9 +6070,15 @@ def _publish_standard_final(result: Dict[str, Any], validation: Dict[str, Any],
     return certified
 
 
+def _search_grid(unit: Any) -> float:
+    """The grid of a searched value (owner 2026-11-16): 0.1 for a distance in mm, 0.01 for a number without a unit; none otherwise.
+    Only the distances had one, so a search ended on a magnet fill of 0.7796511309269115."""
+    return {"mm": 0.1, "": 0.01}.get(str(unit or "").strip().lower(), 0.0)
+
+
 def _grid_value(v: Dict[str, Any], x: float) -> float:
     """``x`` as a search may use it for the variable ``v``: inside its window AND on its grid (whole numbers for a count,
-    ``quant`` mm otherwise).
+    ``quant`` otherwise: ``_search_grid``).
 
     Clamping first and rounding afterwards left the window: 0.15 mm, the smallest corner radius that can be made, became
     0.1, and a bound off the grid was passed by up to half a step.  A window without a grid value keeps the clamped one."""
@@ -7118,9 +7124,8 @@ def prepare_descent(req: DescentRequest) -> Dict[str, Any]:
         is_int = str(meta.get("type", "float")) == "int"
         if is_int:
             step = max(1.0, round(step))
-        # Manufacturable grid: snap mm-dimensioned variables to 0.1 mm during the
-        # search, so the optimizer only ever evaluates (and returns) round values.
-        quant = 0.1 if str(meta.get("unit", "")).strip().lower() == "mm" else 0.0
+        # Manufacturable grid: the optimizer only ever evaluates (and returns) round values.
+        quant = 0.0 if is_int else _search_grid(meta.get("unit"))
         var_specs.append({"name": v.name, "lo": lo, "hi": hi,
                           "step": step, "is_int": is_int,
                           # the wall a walking window stops at: the schema's minimum AND the manufacturing floor
@@ -8732,8 +8737,8 @@ def _auto_assemble(max_ripple_pct: float, budget_evals: int = 0,
             # hi = None only where the schema declares no maximum.
             "lo": lo, "hi": hi,
             "unit": unit, "is_int": is_int,
-            # Manufacturable grid, not a bound: mm knobs land on 0.1 mm.
-            "quant": 0.1 if unit.strip().lower() == "mm" else 0.0,
+            # Manufacturable grid, not a bound.
+            "quant": 0.0 if is_int else _search_grid(unit),
         })
     if not variables:
         raise HTTPException(status_code=422, detail=(
@@ -9717,7 +9722,7 @@ def _screen_worker(plan: Dict[str, Any], run_id: str, bucket: str,
                     cand[a] = d
             if not cand:
                 log.info("SCREEN: %s — every step quantised back onto the current "
-                         "design (0.1 mm manufacturing grid); nothing to try", label)
+                         "design (grid 0.1 mm, 0.01 without a unit); nothing to try", label)
                 return False
             with _descent_lock:
                 _descent_state["phase"] = phase

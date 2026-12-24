@@ -39,6 +39,11 @@ def test_no_value_ever_leaves_its_window():
         assert on_grid or math.floor(hi / 0.1 + 1e-9) < math.ceil(lo / 0.1 - 1e-9)      # off the grid only when it holds none
 
 
+@pytest.mark.parametrize("unit, grid", [("mm", 0.1), (" MM ", 0.1), ("", 0.01), (None, 0.01), ("deg", 0.0)])
+def test_a_distance_has_a_tenth_and_a_number_without_unit_a_hundredth(unit, grid):
+    assert O._search_grid(unit) == grid
+
+
 # ── the two workers, with an analytic machine in the place of the field solve ─────────────────────────────────────────────
 class Machine:
     """``td`` (torque per mass) as a function of the design; torque rises with the current, efficiency falls."""
@@ -205,3 +210,22 @@ def test_a_start_is_learned_from_this_machine_only(monkeypatch):
     assert O._surrogate_seed_overrides(specs, 5.0, cfg_fp="small") == {"tooth_width": 3.0}
     assert learned_from == small
     assert O._surrogate_seed_overrides(specs, 5.0, cfg_fp="another") is None                    # nothing known about it
+
+
+@pytest.mark.parametrize("algorithm", ["cmaes", "gradient"])
+def test_a_number_without_a_unit_is_searched_in_hundredths(run_search, loaded, algorithm):
+    """A magnet fill of 0.7796511309269115 is no design: nobody makes it, and the rounded one was never solved."""
+    loaded(magnet_fill_down=0.7234)
+    m = Machine(lambda ov: 10.0 - 30.0 * (ov["magnet_fill_down"] - 0.8137) ** 2)
+    state = run_search(m, [{"name": "magnet_fill_down", "min": 0.6, "max": 0.95, "step": 0.05}], algorithm=algorithm, max_iters=12)
+    fills = {ov["magnet_fill_down"] for ov, _i, _p in m.calls}
+    assert 0.7234 in fills                                                               # the loaded machine itself
+    assert all(abs(f * 100.0 - round(f * 100.0)) < 1e-6 for f in fills - {0.7234}), sorted(fills)
+    assert state["best"]["x"]["magnet_fill_down"] == pytest.approx(round(state["best"]["x"]["magnet_fill_down"], 2), abs=1e-9)
+
+
+def test_the_one_click_plan_has_the_same_grid():
+    for mode in ("cmaes", "screen"):
+        for v in O._auto_assemble(5.0, 60, mode)["variables"]:
+            want = 0.0 if v["is_int"] else {"mm": 0.1, "": 0.01}.get(str(v["unit"]).strip().lower(), 0.0)
+            assert v["quant"] == want, v

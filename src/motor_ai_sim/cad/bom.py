@@ -557,7 +557,7 @@ def build_bom(dump, inputs):
         flag = abs(stock - ln) > 0.01
         one = scr_i["volume"] / scr_i["n_solids"]
         sz = "M%g" % m.p("bolt_d")
-        ref = "McMaster 91292A032 (M2 x 0.4)" if sz == "M2" else "DIN 912 %s x 0.45 (Fusion component)" % sz
+        ref = "McMaster 91292A032 (M2 x 0.4)" if sz == "M2" else "DIN 912 %s (Fusion component)" % (thread_name("external", m.p("bolt_d") / 2) or sz)
         note = "model is a plain shank (thread not modelled); density %.0f (%s); CAD reference part %s; head Ø%.1f x %.1f, hex socket %.1f" % (
             rho, rs, ref, m.p("screw_head_d"), m.p("screw_head_h"), m.p("screw_socket_af"))
         if flag:

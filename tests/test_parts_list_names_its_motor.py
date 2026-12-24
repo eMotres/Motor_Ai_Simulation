@@ -153,3 +153,9 @@ def test_the_parts_list_takes_the_bearing_the_model_is_drawn_with(tmp_path):
     assert store.drawn_bearing_cards(eff) == ["A1", "B1"] and asm(eff)["bearing_card"]["d"] == 1             # A is drawn, whatever is written first
     chosen = dict(eff, cad_overrides={store.BEARING_CARD_KEY: "CAD"})
     assert store.drawn_bearing_cards(chosen) == ["CAD"] and asm(chosen)["bearing_card"]["d"] == 3 and asm(chosen)["bearing_card_names"] == ["CAD"]
+
+
+@pytest.mark.parametrize("d,thread", [(2.5, "M2.5x0.45"), (3.0, "M3x0.5"), (4.0, "M4x0.7"), (5.0, "M5x0.8")])
+def test_the_screw_has_the_pitch_of_its_size(d, thread):
+    s = lines(_dump(bolt_d=d, screw_shank_d=d))[0]["screws"]                                             # ISO 261 coarse series
+    assert "DIN 912 %s (Fusion component)" % thread in s["notes"] and "thread %s (ISO 261)" % thread in s["dimensions"]

@@ -86,7 +86,10 @@ def _payload(text: str, src_lang: str, tgt_lang: str) -> dict:
 
 
 def _answer(data: dict) -> tuple[str, str]:
-    """(text, who served it) from an Anthropic (``content`` blocks) or an OpenRouter (``choices``) answer."""
+    """(text, who served it) from an Anthropic (``content`` blocks) or an OpenRouter (``choices``) answer.  An answer that was cut off at the
+    length limit is refused: stored, it would read as the complete text."""
+    if data.get("stop_reason") == "max_tokens" or ((data.get("choices") or [{}])[0] or {}).get("finish_reason") == "length":
+        raise TranslateError("the text is too long: its translation was cut off")
     if isinstance(data.get("content"), list):
         text = "".join(str(b.get("text") or "") for b in data["content"] if isinstance(b, dict) and b.get("type", "text") == "text")
         return text.strip(), "anthropic:" + str(data.get("model") or "")[:40]

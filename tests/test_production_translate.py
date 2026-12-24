@@ -217,3 +217,13 @@ def test_default_provider_is_anthropic_claude_with_the_same_prompt(monkeypatch, 
     with pytest.raises(T.TranslateError) as exc:
         T.translate_text("Shaft", "en", "zh")
     assert "no provider key" in str(exc.value)
+
+
+def test_a_translation_that_was_cut_off_is_refused_not_stored():
+    """At the length limit the service returns the first part of the text; stored, it read as the complete translation."""
+    cut = {"content": [{"type": "text", "text": "Rotor-Bau"}], "stop_reason": "max_tokens", "model": "m"}
+    with pytest.raises(T.TranslateError, match="cut off"):
+        T.translate_text("Rotor assembly", "en", "zh", http_post=lambda p, t: cut)
+    with pytest.raises(T.TranslateError, match="cut off"):
+        T.translate_text("Rotor assembly", "en", "zh", http_post=lambda p, t: {"choices": [{"message": {"content": "x"}, "finish_reason": "length"}]})
+    assert T.translate_text("Rotor", "en", "zh", http_post=lambda p, t: {**cut, "stop_reason": "end_turn"}) == "Rotor-Bau"

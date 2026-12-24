@@ -92,10 +92,24 @@ def friction_w(summary: Any) -> Optional[float]:
     return _num(s.get("P_mech_extra_W")) if b is None and w is None else (b or 0.0) + (w or 0.0)
 
 
+def efficiencies(rotor_w: Any, loss_w: Any, friction: Any, gen: bool) -> Tuple[Optional[float], Optional[float]]:
+    """``(electromagnetic, at the shaft)`` efficiency [%], output over input.  ``rotor_w`` = the power between the machine's own
+    losses and the bearings; ``friction`` = bearings + windage, None = unknown: then there is no efficiency at the shaft.  None also
+    where nothing is delivered."""
+    p, loss, x = _num(rotor_w), _num(loss_w), _num(friction)
+    if p is None or loss is None or loss < 0.0:
+        return None, None
+
+    def eta(f: float) -> Optional[float]:
+        out, put_in = (p - loss, p + f) if gen else (p - f, p + loss)
+        return 100.0 * out / put_in if out > 0.0 and put_in > 0.0 else None
+    return eta(0.0), None if x is None else eta(x)
+
+
 def run_numbers(summary: Any, mode: Optional[str] = None, k: Optional[float] = None,
                 current_a: Optional[float] = None) -> Optional[Dict[str, Any]]:
     """Torque, power and efficiency of ONE run: ``{"torque_nm", "power_w", "efficiency_pct", "loss_w", "friction_w", "basis",
-    "k"}``; None when the summary does not state its torque.  ``mode`` = the duty's; ``k`` = the torque factor of an earlier run
+    "k", "rotor_w", "efficiency_em_pct"}`` (the last two before the bearings); None when the summary does not state its torque.  ``mode`` = the duty's; ``k`` = the torque factor of an earlier run
     (a run on the shaft-side convention carries its own); ``current_a`` = the duty's current, for a run that does not name it."""
     s = _map(summary)
     marked = _sc.has_marker(s)
@@ -119,12 +133,9 @@ def run_numbers(summary: Any, mode: Optional[str] = None, k: Optional[float] = N
     power = None if rotor is None else rotor + (x or 0.0) if gen else max(0.0, rotor - (x or 0.0))
     amps = _num(s.get("I_phase_rms_A"))
     amps = _num(current_a) if amps is None else amps
-    eta = None
-    if rotor is not None and loss is not None and loss >= 0.0 and amps != 0.0:
-        out, put_in = (rotor - loss, power) if gen else (power, rotor + loss)
-        eta = 100.0 * out / put_in if out > 0.0 and put_in > 0.0 else None
-    return {"torque_nm": abs(t), "power_w": power, "efficiency_pct": eta, "loss_w": loss, "friction_w": x, "basis": basis,
-            "k": k_run}
+    em, at_shaft = (None, None) if amps == 0.0 else efficiencies(rotor, loss, x, gen)
+    return {"torque_nm": abs(t), "power_w": power, "efficiency_pct": em if x is None else at_shaft, "loss_w": loss, "friction_w": x,
+            "basis": basis, "k": k_run, "rotor_w": rotor, "efficiency_em_pct": em}
 
 
 def _near(stored: Optional[float], v: Optional[float], unit: float) -> bool:
@@ -152,12 +163,12 @@ def _same_result(d: Mapping[str, Any], s: Mapping[str, Any]) -> bool:
 
 def of(duty: Any, end3d_now: Any = None, role: str = "motor") -> Dict[str, Any]:
     """The headline of one stored duty: ``{"torque_nm", "power_kw", "efficiency_pct", "loss_mech_w", "basis", "k", "k_name"}``,
-    unrounded, None = not known.  ``end3d_now`` = :func:`config_end3d` of its configuration."""
+    unrounded, None = not known, plus ``run`` = the run's own :func:`run_numbers` (None when the numbers are the saved ones).  ``end3d_now`` = :func:`config_end3d` of its configuration."""
     d = _map(duty)
     s, r = _map(d.get("summary")), _map(d.get("result"))
     out: Dict[str, Any] = {
         "torque_nm": _num(d.get("torque_nm")), "power_kw": _num(d.get("power_kw")), "efficiency_pct": _num(r.get("efficiency_pct")),
-        "loss_mech_w": _num(r.get("loss_mech_w")), "basis": AS_STORED, "k": None, "k_name": None}
+        "loss_mech_w": _num(r.get("loss_mech_w")), "basis": AS_STORED, "k": None, "k_name": None, "run": None}
     marked = _sc.has_marker(s)
     k, name = (None, None) if marked else torque_factor(d, end3d_now)
     now = run_numbers(s, str(d.get("mode") or role), k, _num(d.get("current_arms")))
@@ -166,7 +177,7 @@ def of(duty: Any, end3d_now: Any = None, role: str = "motor") -> Dict[str, Any]:
     if marked and now["k"] is not None:
         e3 = _map(s.get("end3d"))
         name = factor_name(e3, _ef.torque_factor(dict(e3))[1])
-    out.update(torque_nm=now["torque_nm"], basis=now["basis"], k=now["k"], k_name=name if now["k"] is not None else None)
+    out.update(torque_nm=now["torque_nm"], basis=now["basis"], k=now["k"], k_name=name if now["k"] is not None else None, run=now)
     if now["power_w"] is not None:
         out["power_kw"] = now["power_w"] / 1000.0
     if not r or _same_result(d, s):
@@ -174,6 +185,15 @@ def of(duty: Any, end3d_now: Any = None, role: str = "motor") -> Dict[str, Any]:
         if now["friction_w"] is not None:
             out["loss_mech_w"] = now["friction_w"]
     return out
+
+
+#: what the torque of each basis is, in the words a page or an export prints beside it
+TORQUE_WORDS = {
+    SHAFT: "shaft torque: the converted torque with its 3-D factor less the core and rotor losses, before the bearings",
+    FIELD_K: "average electromagnetic torque of the generator with the 3-D end-effect factor",
+    EM_3D: "average electromagnetic torque over one electrical period with the 3-D end-effect factor",
+    EM_2D: "average electromagnetic torque over one electrical period, 2-D: no 3-D factor is known for this geometry",
+    AS_STORED: "average electromagnetic torque over one electrical period, as it was saved"}
 
 
 #: the headline keys of a stored duty and where they live

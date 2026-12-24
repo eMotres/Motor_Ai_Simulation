@@ -626,7 +626,7 @@ def test_datasheet_prints_mechanical_rows_only_with_bearings():
     assert {"Bearing loss (W)", "Windage (W)",
             "Total losses incl. mechanical (W)",
             "Shaft efficiency (%)"} <= withb
-    assert "Efficiency (%)" in withb          # the EM row stays, untouched
+    assert "Efficiency (%)" in bare and "Electromagnetic efficiency (%)" in withb          # the EM row stays, and says it is not the headline
 
 
 # ---------------------------------------------------------------------------

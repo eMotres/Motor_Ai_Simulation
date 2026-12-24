@@ -120,7 +120,7 @@ def build_bom_fusion(dump, inputs):
         n_coils = coils["n_solids"]
         cu_g = coil["volume"] * rho_cu * 1e-6
         add("coils", "Coil (edge-wound flat copper strip, bare) - the Fusion coil", "manufactured", n_coils, "pcs", "Copper (bare)",
-            "%d turns of %.1f x %.2f mm strip, conductor length %.1f mm per coil incl. leads" % (round(m.p("num_wires_per_slot")), ww, wh, length),
+            "%d turns of %s x %s mm strip, conductor length %.1f mm per coil incl. leads" % (round(m.p("num_wires_per_slot")), B._num(ww), B._num(wh), length),
             cu_g, "Fusion component Coil (%s, 65 conductor bodies fused into one solid)" % doc_name,
             "BARE copper as drawn (owner rule 2026-10-18); total conductor length %.2f m for %d coils; density %.0f kg/m3 (%s); the volume is the UNION of the "
             "65 Fusion bodies (Fusion's body sum counts the overlaps at the bends twice)" % (length * n_coils / 1000.0, n_coils, rho_cu, cu_src),

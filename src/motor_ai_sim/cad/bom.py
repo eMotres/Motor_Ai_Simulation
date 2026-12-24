@@ -276,6 +276,7 @@ def build_bom(dump, inputs):
         rho_cu, cu_src = density_of(mats.get("Coil", "Copper"), inputs)
         cu_vol = coil["volume"]
         length = cu_vol / (ww * wh)
+        wire = "%s x %s" % (_num(ww), _num(wh))            # every digit: 0.55 mm is a stock thickness, 0.6 mm another one
         n_coils = coils["n_solids"]
         enam_sec = (ww + 2 * ins) * (wh + 2 * ins) - ww * wh
         rho_en, _ = _card_density(cards, "polyimide")
@@ -295,20 +296,20 @@ def build_bom(dump, inputs):
             from motor_ai_sim.winding import derived_n_coils_per_phase
             _n_cpp = derived_n_coils_per_phase(w, _sl)
         add("coils", "Coil (edge-wound flat wire, formed, with two leads)", "manufactured", n_coils, "pcs", "Copper, enamel AIW class 200",
-            "%d turns of %.1f x %.1f mm bare wire (enamel %.2f mm per side), conductor length %.1f mm per coil incl. leads" % (
-                turns, ww, wh, ins, length),
+            "%d turns of %s mm bare wire (enamel %s mm per side), conductor length %.1f mm per coil incl. leads" % (
+                turns, wire, _num(ins), length),
             cu_g + en_g, "CAD coil solid; winding %s" % (w.get("connection", "?")),
             "total conductor length %.2f m for %d coils; copper %.2f g (rho %.0f, %s) + enamel %.2f g (polyimide %.0f kg/m3); "
             "simulation lists %d coils per phase, CAD has %d coils of %d turns (single-layer, 2 per phase); "
-            "length = coil volume / (%.1f x %.1f); lead trimming, insulation of joints, lead ends: to be specified" % (
+            "length = coil volume / (%s); lead trimming, insulation of joints, lead ends: to be specified" % (
                 length * n_coils / 1000.0, n_coils, cu_g * n_coils, rho_cu, cu_src, en_g * n_coils, rho_en,
-                _n_cpp, n_coils, turns, ww, wh),
+                _n_cpp, n_coils, turns, wire),
             sim_g=simg("Copper windings"), tbs_text=None)
         lines[-1]["_cu_g_unit"] = cu_g
         lines[-1]["_length_mm"] = length
         add("wire", "Enamelled flat copper wire (for the coils above)", "material", _r(length * n_coils / 1000.0, 3), "m",
             "Copper, polyamide-imide (AIW) enamel, class N 200 C",
-            "%.1f x %.1f mm bare (nominal size of the stock item), enamelled build %.2f per side" % (ww, wh, ins),
+            "%s mm bare (nominal size of the stock item), enamelled build %s per side" % (wire, _num(ins)),
             None, ("stock item %s (%s), %.1f kg in stock on 2026-09-20" % (stock["code"], stock["spec"], stock["stock_kg"]))
             if stock else "no matching item in wire_stock.yaml",
             "copper %.2f g + enamel %.2f g for the %d coils = %.2f g; mass already counted in the coil line (not added again); "

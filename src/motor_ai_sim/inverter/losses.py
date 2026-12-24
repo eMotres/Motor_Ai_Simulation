@@ -58,7 +58,7 @@ from __future__ import annotations
 
 import logging
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
@@ -1403,6 +1403,32 @@ def solve_controller(req: Dict[str, Any]) -> Dict[str, Any]:
     else:
         warnings_rth = None
     cooling_mode = str(plate.as_dict().get("mode") or "liquid")
+    direct = card.direct_liquid_cooled
+    if direct:
+        if not isinstance(plate, ColdPlate):
+            raise ControllerRefusal(
+                f"{card.part} is cooled by the liquid itself (pin fins in the "
+                "coolant): its datasheet gives only junction to fluid, so an "
+                "air-cooled answer does not exist — choose liquid cooling",
+                ["cooling.mode"], code="direct_liquid_module")
+        r_tim = r_spread = 0.0          # inside R_th(j-f), nothing to add
+        _q_ref = card.r_th_jf_test_flow_lpm
+        _q = plate._per_plate_flow_lpm()
+        if (_q_ref is not None and _q < _q_ref - 1e-9) \
+                or not str(plate.coolant).startswith("water_glycol_50"):
+            warnings.append(
+                f"{card.part}: R_th(j-f) = {r_jc:g} K/W is the datasheet's, "
+                "measured with 50/50 water-glycol"
+                + (f" at {_q_ref:g} L/min" if _q_ref is not None else "")
+                + f"; this run has {plate.coolant} at {_q:g} L/min per module "
+                "and the value is NOT corrected — a smaller flow means a "
+                "hotter junction")
+        if plate.r_override_k_w is not None:
+            warnings.append(
+                f"{card.part} has no cold plate (its pin fins stand in the "
+                "coolant): the stated plate resistance is not used")
+            plate = replace(plate, r_override_k_w=None, r_override_coolant=None,
+                            r_override_flow_lpm=None)
 
     dead_us = _f(req.get("dead_time_us"), "dead_time_us", default=0.5)
     if dead_us < 0.0:
@@ -1475,6 +1501,13 @@ def solve_controller(req: Dict[str, Any]) -> Dict[str, Any]:
         # temperature-independent, so this reproduces the pre-2026-09-22
         # ColdPlate-only result bit-for-bit.
         cp = plate.resistance(t_wall_c=t_case)
+        if direct:
+            # the fluid itself is the reference of R_th(j-f); the cooling
+            # object still gives its mass flow, so its own temperature rise
+            cp = {**cp, "r_k_w": 0.0, "r_film_per_device_k_w": 0.0,
+                  "basis": (f"{card.part}: direct liquid cooling, R_th(j-f) runs "
+                            "from the junction to the fluid — no plate, no "
+                            "interface")}
         r_dev = r_jc + r_tim + r_spread + float(cp.get("r_film_per_device_k_w") or 0.0)
         per_leg = {}
         p_total = 0.0
@@ -1706,6 +1739,11 @@ def solve_controller(req: Dict[str, Any]) -> Dict[str, Any]:
     # PQFN/source-down part's path is pad -> PCB copper -> air; state clearly
     # which resistance the solve actually used) ────────────────────────────
     cooling_notes: List[str] = []
+    if direct:
+        cooling_notes.append(
+            f"{card.part} is direct liquid cooled: T_j = mean coolant "
+            f"temperature + P x R_th(j-f) {r_jc:g} K/W; no thermal interface "
+            "and no cold plate exist in this path")
     if cooling_mode in ("air_forced", "air_still"):
         r_ja = card.r_th_ja_k_w
         if r_ja is not None:
@@ -1801,6 +1839,9 @@ def solve_controller(req: Dict[str, Any]) -> Dict[str, Any]:
                               else card.r_th_jc_basis),
             "r_tim_k_w": r_tim,
             "r_spread_k_w": r_spread,
+            # what the published resistance runs to: the case (grease and a
+            # plate follow), or the coolant itself (nothing follows)
+            "r_th_reference": "fluid" if direct else "case",
             "r_coldplate_k_w": round(float(cp["r_k_w"]), 5),
             "r_film_per_device_k_w": round(
                 float(cp.get("r_film_per_device_k_w") or 0.0), 5),

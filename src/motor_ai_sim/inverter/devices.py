@@ -671,6 +671,29 @@ class DeviceCard:
         return "unpublished"
 
     @property
+    def direct_liquid_cooled(self) -> bool:
+        """The module's own pin fins stand in the coolant (``cooling:
+        direct_liquid_pinfin``, the HybridPACK Drive class).
+
+        Its published resistance then runs from the junction to the COOLING
+        FLUID (R_th,j-f): base plate and film are inside it, and there is no
+        case, no grease and no cold plate to add."""
+        return str(self.doc.get("cooling") or "").strip().lower() == "direct_liquid_pinfin"
+
+    @property
+    def r_th_jf_test_flow_lpm(self) -> Optional[float]:
+        """The coolant flow the datasheet measured R_th,j-f at, L/min —
+        ``thermal.r_th_jf_flow_lpm``, else read from the block's own source
+        line ("... 10 dm3/min ..."); ``None`` when neither names one."""
+        th = self.doc.get("thermal") or {}
+        v = _num(th.get("r_th_jf_flow_lpm"))
+        if v is not None:
+            return v
+        m = re.search(r"(\d+(?:\.\d+)?)\s*(?:dm3|l)\s*/\s*min",
+                      str(th.get("source") or ""), re.IGNORECASE)
+        return float(m.group(1)) if m else None
+
+    @property
     def r_th_ja_k_w(self) -> Optional[float]:
         """Junction-to-ambient resistance, when the card publishes one —
         almost always a BOARD number (a stated PCB copper area/layer count,

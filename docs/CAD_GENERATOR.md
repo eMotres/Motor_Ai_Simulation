@@ -627,6 +627,12 @@ with its component -> root matrix) and the two scripts (`scripts/fusion_150/`: t
   bearing / screw z positions WARN when a Fusion body disagrees with a row (build report `fusion_warnings`), they do not refuse: Fusion is the
   design truth, the rows feed the EM solver. The core sector-area invariant is skipped (the Fusion core has no template sketch).
 * **Length**: the active parts cannot move or stretch, so a build at another `motor_length` than `ref_motor_length` (35) is refused with that reason.
+* **Other dimensions**: a Fusion body keeps the shape it was exported with. Where the store has another tooth, magnet, wire or number of turns, the build
+  prints a WARNING, the manifest lists the rows (`checks.summary.fusion_bodies_differ`) and the model stays "out of date" (`body_differences` in the
+  rebuild status) until the Fusion design is exported again; it is not refused.
+* **Features without template geometry**: two strips per wire row (`wire_split`), empty wire positions (`wire_omit`), a flat or rectangular magnet
+  (`magnet_flat`, `magnet_width`), a rib-root fillet and a stator without outer notches are refused before FreeCAD starts (exit 3), unless the part
+  concerned is a Fusion body (`store.NOT_DRAWN`; a sleeve is refused by the pre-check).
 * **Rows**: `fusion_parts.replaced_rows` (115 Params rows that only the replaced template geometry read: slot, rotor, magnet, coil, screw, seal,
   plate-board rows) are listed in `roles_check.replaced_by_fusion` instead of failing the role check.
 * **Fit** (`FIT_PAIRS_FUSION_ASSEMBLY`): the pairs are judged exactly now (no "approx" ring stand-ins). Kind `design` = an overlap the Fusion design

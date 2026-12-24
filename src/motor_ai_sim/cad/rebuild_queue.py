@@ -93,30 +93,36 @@ def pending(root, layer="shared"):
     return sorted(out, key=lambda r: r.get("requested_at") or 0)
 
 
-def status(root, die, config, current_hash, *, manifest=None, changed=None):
+def status(root, die, config, current_hash, *, manifest=None, changed=None, body_differences=()):
     """What the UI shows about the model of this die/config.
 
     ``state``: ``none`` (no model built), ``current`` (the model was built from the saved motor), ``pending`` (stale; queued or
     waiting for a request), ``building``, ``failed`` (the last build for these edits was refused; ``message`` says why).
     ``stale`` = the model on the server does not reflect the saved motor: other CAD edits, or a simulated dimension was changed
-    after the build (``changed`` = their names; ``None`` = cannot be told, the CAD edits alone decide)."""
+    after the build (``changed`` = their names; ``None`` = cannot be told, the CAD edits alone decide), or a Fusion body in the model
+    was drawn for other dimensions (``body_differences``; a rebuild does not cure it, ``message`` says what does)."""
     if manifest is None:
         return dict(state="none", stale=False, requested=False, message="", built_hash=None, current_hash=current_hash)
     built = manifest.get("cad_overrides_hash") or "none"
-    stale = built != current_hash or bool(changed)
+    differ = [dict(r) for r in body_differences or ()]
+    stale = built != current_hash or bool(changed) or bool(differ)
     rec = read(root, die, config)
     same = bool(rec) and rec.get("overrides_hash") == current_hash
     if not stale:
         return dict(state="current", stale=False, requested=False, message="", built_hash=built, current_hash=current_hash,
-                    changed=changed)
+                    changed=changed, body_differences=[])
     if same and rec.get("state") == "building":
         state = "building"
     elif same and rec.get("state") == "failed":
         state = "failed"
     else:
         state = "pending"
+    message = (rec.get("message") if same and state != "pending" else "") or ""
+    if differ and not message:
+        message = "The model carries Fusion bodies drawn for other dimensions (%s): export the Fusion design again." % "; ".join(
+            "%s: %s %g, the motor has %g" % (r.get("body"), r.get("name"), r.get("body_value"), r.get("motor_value")) for r in differ)
     return dict(state=state, stale=True, requested=bool(same and rec.get("state") in ("pending", "building")),
-                message=(rec.get("message") if same else "") or "", built_hash=built, current_hash=current_hash, changed=changed,
+                message=message, built_hash=built, current_hash=current_hash, changed=changed, body_differences=differ,
                 requested_at=(rec.get("requested_iso") if same else None), requested_by=(rec.get("requested_by") if same else None))
 
 

@@ -136,6 +136,66 @@ DERIVED_EQ = {"stator_outer_radius": "stator_up_r", "stator_inner_radius": "stat
               "num_poles": "num_seg * num_poles_per_segment"}
 NO_CAD = {"wire_split": "strips across the wire width (CAD draws one strip; template requires 1)",
           "wire_parallel": "parallel wires per turn - electrical only, no CAD geometry"}
+# What the simulation draws and the parametric template has no geometry for.  A template part of such a motor is another part, so the build is
+# refused in words, as the pre-check refuses a sleeve; a body that IS the Fusion body (profile.fusion_parts.files) is not the template's business.
+NOT_DRAWN = (
+    ("wire_split", ("Core", "Coil"), lambda v: v > 1, "wire_split = %g: the template draws one strip per wire row, its slot and coil are too narrow"),
+    ("wire_omit", ("Coil",), lambda v: v > 0, "wire_omit = %g: the template fills every position of the wire grid"),
+    ("stator_outer_notches", ("Core",), lambda v: v == 0, "stator_outer_notches is off: the template always cuts the outer notches"),
+    ("magnet_flat", ("RotorCore", "Magnet"), lambda v: v != 0, "magnet_flat is on: the template draws the arc-topped magnet"),
+    ("magnet_width", ("RotorCore", "Magnet"), lambda v: v > 0, "magnet_width = %g: the template draws the wedge magnet, not the rectangular one"),
+    ("rotor_rib_root_fillet_r", ("RotorCore",), lambda v: v > 1e-4, "rotor_rib_root_fillet_r = %g: the template has no fillet at the rib root"),
+)
+_OFF_WORDS = ("", "false", "no", "off", "none")
+
+
+def _flag_or_number(v):
+    """A stored value as a number (a flag may cross YAML as a bool or a word), None when absent or unusable."""
+    if v is None:
+        return None
+    if isinstance(v, str):
+        t = v.strip().lower()
+        if t in _OFF_WORDS or t in ("true", "yes", "on"):
+            return 0.0 if t in _OFF_WORDS else 1.0
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    return f if math.isfinite(f) else None
+
+
+def features_not_drawn(geo, fusion_files=()):
+    """Sentences naming the simulated features of this machine that the template cannot draw (empty = it draws the simulated section)."""
+    out = []
+    for key, bodies, active, text in NOT_DRAWN:
+        v = _flag_or_number((geo or {}).get(key))
+        if v is not None and active(v) and any(b not in fusion_files for b in bodies):
+            out.append(text % v if "%g" in text else text)
+    return out
+
+
+# The simulated dimensions that shape an ACTIVE body.  Where the body is a Fusion STEP a changed value changes nothing in the model: the
+# body keeps the shape it was drawn with (the stack length is refused by the template itself).
+_SECTION = ("num_seg", "num_slots_per_segment", "stator_diameter", "slot_height", "core_thickness")
+_SLOT = ("tooth_width", "insulation_thickness", "wire_width", "wire_spacing_x")
+_POLE = ("air_gap", "num_poles_per_segment", "magnet_height", "magnet_down_height", "magnet_fill_up", "magnet_fill_down", "magnet_fill_radius",
+         "magnet_up_gap")
+ACTIVE_BODY_ROWS = {
+    "Core": _SECTION + _SLOT + ("tooth2_width", "cut_width", "stator_fillet_r", "stator_fillet_r1"),
+    "Coil": _SECTION + _SLOT + ("wire_height", "wire_spacing_y", "num_wires_per_slot"),
+    "RotorCore": _SECTION + _POLE + ("rotor_hole", "rotor_house_height", "rotor_fill_r"),
+    "Magnet": _SECTION + _POLE,
+}
+
+
+def fusion_bodies_differ(report, fusion_files=()):
+    """``[{body, name, body_value, motor_value}]``: dimensions in which a Fusion body of the model is not the simulated motor.  The reference
+    profile holds the values the Fusion bodies were exported with (``freecad_before`` of the pull report)."""
+    return [dict(body=b, name=r["sim_key"], body_value=r["freecad_before"], motor_value=r["sim"])
+            for b, keys in ACTIVE_BODY_ROWS.items() if b in fusion_files
+            for r in report if r["sim_key"] in keys and r.get("freecad_before") is not None and not _eq(r["freecad_before"], r["sim"])]
+
+
 FUSION_MATS = {"Core": "20SW1200", "Coil": "Copper", "RotorCore": "Steel", "Magnet": "Steel (placeholder)"}
 
 
@@ -658,6 +718,7 @@ def make_profile(eff, mp, base_profile=None, fusion_values=None, stamp=None, mot
     mid = motor_id or "%s_%s" % (slug(eff["die"]), eff["variant"])
     stamp = stamp or datetime.datetime.now().isoformat(timespec="seconds")
     fp = parameter_fingerprint(eff, mp)
+    fusion_files = (prof.get("fusion_parts") or {}).get("files") or {}
     kit = eff.get("cad_variant", DEFAULT_CAD_VARIANT) == "frameless"
     if kit:
         prof["cad_variant"] = "frameless"                    # only a frameless profile carries the key: full profiles are unchanged
@@ -686,6 +747,8 @@ def make_profile(eff, mp, base_profile=None, fusion_values=None, stamp=None, mot
                             fusion_differs_from_sim=[r["name"] for r in report if r.get("fusion") is not None
                                                      and not _eq(r["fusion"], r["sim"])],
                             sim_only=[r["name"] for r in report if r.get("freecad") is None],
+                            not_drawn=features_not_drawn(geo, fusion_files),
+                            fusion_bodies_differ=fusion_bodies_differ(report, fusion_files),
                             derived_all_equal=all(d["status"] == "ok" for d in derived)))
     return pj, res
 

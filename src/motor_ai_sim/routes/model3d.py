@@ -83,13 +83,15 @@ def _entry_for(authorization: Optional[str], die: str, config: str) -> dict:
 
 
 def _up_to_date(die: str, config: str) -> Optional[bool]:
-    """Is the model still the motor of today?  False = a simulated dimension was changed after the build, None = cannot be told."""
+    """Is the model the motor of today?  False = a simulated dimension was changed after the build, or a Fusion body in the model was
+    drawn for another one; None = cannot be told."""
     from motor_ai_sim import cad_params as CP
     try:
-        changed = CP.changed_since_build(CP.read_manifest(die, config), CP.read_built_params(die, config), CP.motor_geometry(die, config))
+        man = CP.read_manifest(die, config)
+        changed = CP.changed_since_build(man, CP.read_built_params(die, config), CP.motor_geometry(die, config))
     except Exception:                                          # noqa: BLE001 - the list must open even when a motor's file cannot be read
         return None
-    return None if changed is None else not changed
+    return None if changed is None else not (changed or CP.body_differences(man))
 
 
 @router.get("/models")

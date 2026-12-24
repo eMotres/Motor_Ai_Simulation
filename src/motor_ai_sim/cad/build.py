@@ -143,6 +143,12 @@ def build(args):
         mp = store.load_mapping()
         pj, pull = store.make_profile(eff, mp)
         kind = "store"
+        if pull["summary"]["not_drawn"]:                         # a file of another motor is worse than no file
+            print("build refused (3): the simulated motor has features this template cannot draw: %s" % "; ".join(pull["summary"]["not_drawn"]))
+            return 3
+        for d in pull["summary"]["fusion_bodies_differ"]:
+            print("WARNING: %s is the Fusion body drawn with %s = %s, the motor has %s; the body is not changed, export the Fusion design again" % (
+                d["body"], d["name"], store.number_text(d["body_value"]), store.number_text(d["motor_value"])))
         out_dir = args.out_dir or os.path.join(args.out_root or DEFAULT_OUT_ROOT, args.die, eff["variant"])
     mid = pj["profile"]["motor_id"]
     out_dir = os.path.abspath(out_dir)

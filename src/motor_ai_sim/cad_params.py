@@ -280,6 +280,15 @@ def changed_since_build(manifest: Optional[Dict[str, Any]], built: Optional[Dict
     return changed
 
 
+def body_differences(manifest: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Dimensions in which a Fusion body inside a generated model is not the motor it was built for (the build records them; the
+    body cannot be changed by a rebuild, the Fusion design has to be exported again)."""
+    if (manifest or {}).get("kind") != "store":
+        return []
+    rows = (((manifest or {}).get("checks") or {}).get("summary") or {}).get("fusion_bodies_differ")
+    return [dict(r) for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
+
+
 # ---------------------------------------------------------------------------
 # overrides: format, hash, application
 # ---------------------------------------------------------------------------

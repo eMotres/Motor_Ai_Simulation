@@ -138,7 +138,7 @@ def _status(die: str, cfg: str, overrides: Dict[str, Any]) -> Dict[str, Any]:
     root = CP.cad_root()
     man = CP.read_manifest(die, cfg)
     changed = CP.changed_since_build(man, CP.read_built_params(die, cfg), CP.motor_geometry(die, cfg)) if man else None
-    st = RQ.status(root, die, cfg, CP.overrides_hash(overrides), manifest=man, changed=changed)
+    st = RQ.status(root, die, cfg, CP.overrides_hash(overrides), manifest=man, changed=changed, body_differences=CP.body_differences(man))
     st["layer"] = _layer_of(die)
     return st
 

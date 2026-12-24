@@ -3662,9 +3662,10 @@ conductor:
     # a field with no prov entry is `datasheet` from sources[0]) --
     sources:
       - {"id": "asm_v2", "doc": "ASM Handbook Vol. 2 (1990), Properties of Wrought Aluminum and Aluminum Alloys: 1060-O (62 % IACS, 234 W/mK, Rp0.2 28 MPa), 6061-T6 (43 % IACS, 167 W/mK, 276 MPa, E 68.9 GPa, 896 J/kgK), 7075-T6 (33 % IACS, 130 W/mK, 503 MPa, E 71.7 GPa, 960 J/kgK, 23.6e-6/K)", "read": "2026-09-29"}
+      - {"id": "nbs109", "doc": "NBS Handbook 109, Aluminum Wire Tables (1972), Table 1: EC-H19 0.028264 ohm mm2/m and 0.00403 1/C at 20 C, 6201-T81 0.032840 ohm mm2/m and 0.00347 1/C at 20 C - the same change of resistivity per degree, 1.139e-10 ohm m/C, in both", "url": "https://nvlpubs.nist.gov/nistpubs/Legacy/hb/nbshandbook109.pdf", "read": "2026-12-24"}
     prov:
       poisson_ratio: {"type": "estimate", "note": "0.33 handbook figure", "verify": true, "source": "none"}
-      thermal_alpha: {"type": "estimate", "note": "0.0039 is pure-aluminium's; alloys are lower", "verify": true, "source": "none"}
+      thermal_alpha: {"type": "derived", "src": "nbs109", "note": "1.139e-10 ohm m/C x 24.94 MS/m: the change of resistivity per degree is the same in pure aluminium and in its alloys (Matthiessen's rule; Table 1 shows it for two grades), so a less conductive alloy has the smaller coefficient"}
       permeability: {"type": "estimate", "note": "value kept (non-magnetic)", "verify": true, "source": "none"}
     description: "Aluminium alloy 6061-T6 — general structural / motor shaft"
     sigma: 24940000   # S/m at 20 °C  (conductivity ~43 % IACS)
@@ -3678,7 +3679,7 @@ conductor:
     specific_heat: 896          # J/(kg·K)
     permeability: 0.999991
     wire_type: rectangular
-    thermal_alpha: 0.0039
+    thermal_alpha: 0.00284     # 1/K at 20 °C
 
   Stainless_316L:
     # -- provenance (independent-source audit 2026-09-29; envelope rule:
@@ -3783,9 +3784,10 @@ conductor:
     # a field with no prov entry is `datasheet` from sources[0]) --
     sources:
       - {"id": "asm_v2", "doc": "ASM Handbook Vol. 2 (1990), Properties of Wrought Aluminum and Aluminum Alloys: 1060-O (62 % IACS, 234 W/mK, Rp0.2 28 MPa), 6061-T6 (43 % IACS, 167 W/mK, 276 MPa, E 68.9 GPa, 896 J/kgK), 7075-T6 (33 % IACS, 130 W/mK, 503 MPa, E 71.7 GPa, 960 J/kgK, 23.6e-6/K)", "read": "2026-09-29"}
+      - {"id": "nbs109", "doc": "NBS Handbook 109, Aluminum Wire Tables (1972), Table 1: EC-H19 0.028264 ohm mm2/m and 0.00403 1/C at 20 C, 6201-T81 0.032840 ohm mm2/m and 0.00347 1/C at 20 C - the same change of resistivity per degree, 1.139e-10 ohm m/C, in both", "url": "https://nvlpubs.nist.gov/nistpubs/Legacy/hb/nbshandbook109.pdf", "read": "2026-12-24"}
     prov:
       poisson_ratio: {"type": "estimate", "note": "0.33 handbook figure", "verify": true, "source": "none"}
-      thermal_alpha: {"type": "estimate", "note": "0.0039 is pure-aluminium's; alloys are lower", "verify": true, "source": "none"}
+      thermal_alpha: {"type": "derived", "src": "nbs109", "note": "1.139e-10 ohm m/C x 19.2 MS/m (Matthiessen's rule, see Aluminium_6061)"}
       permeability: {"type": "estimate", "note": "value kept (non-magnetic)", "verify": true, "source": "none"}
     description: "Aluminium alloy 7075-T6 — high-strength structural / motor shaft"
     sigma: 19200000    # S/m at 20 °C  (conductivity ~32 % IACS)
@@ -3799,7 +3801,7 @@ conductor:
     specific_heat: 960   # J/(kg·K)
     permeability: 0.999991
     wire_type: rectangular
-    thermal_alpha: 0.0039
+    thermal_alpha: 0.00219     # 1/K at 20 °C
 
 # ---------------------------------------------------------------------------
 # Electrical insulators / dielectrics (slot liner + wire enamel).

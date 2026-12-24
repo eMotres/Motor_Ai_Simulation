@@ -25,7 +25,7 @@ import re
 import time
 from dataclasses import dataclass, field, fields as dataclass_fields, replace
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Tuple, Literal
+from typing import Any, Dict, Iterable, List, Optional, Tuple, Literal
 
 import yaml
 
@@ -700,6 +700,32 @@ class ConductorMaterial:
     def resistivity(self) -> float:
         """Electrical resistivity [Ω·m]."""
         return 1.0 / self.sigma if self.sigma > 0 else float("inf")
+
+
+def conductivity_at(card: Any, temp_c: Optional[float]) -> Tuple[float, str]:
+    """``(sigma [S/m], basis)`` of a material card at ``temp_c`` °C.
+
+    A card quotes its conductivity at 20 °C.  With a temperature coefficient of
+    resistance on the card (``thermal_alpha``, 1/K at 20 °C — the conductor
+    cards carry it) it is ``sigma / (1 + alpha (T - 20))``, the rule the winding
+    copper has always been taken to its temperature by.  A card without one (the
+    steels), or a run without a temperature, keeps the 20 °C value and the basis
+    says so: no coefficient is guessed.
+    """
+    s20 = float(getattr(card, "sigma", 0.0) or 0.0)
+    if s20 <= 0.0:
+        return 0.0, "the card has no conductivity"
+    if temp_c is None:
+        return s20, "card value at 20 C (no temperature given)"
+    alpha = getattr(card, "thermal_alpha", None)
+    if not alpha:
+        return s20, ("card value at 20 C (the card has no temperature "
+                     "coefficient of resistance)")
+    k = 1.0 + float(alpha) * (float(temp_c) - 20.0)
+    if not (math.isfinite(k) and k > 0.0):
+        raise ValueError("conductivity of %s at %r C: 1 + alpha (T - 20) = %r"
+                         % (getattr(card, "name", "?"), temp_c, k))
+    return s20 / k, "card value at 20 C taken to %.4g C" % float(temp_c)
 
 
 @dataclass

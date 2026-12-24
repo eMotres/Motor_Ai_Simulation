@@ -4736,6 +4736,11 @@ def _fem_transient_sliding_band_once(
                                  # makes a magnet at 163 °C both weaker and closer to
                                  # irreversible loss than the same card quoted at 150 °C.
                                  # Not a torque knob: `magnet_scale` is that.
+    shaft_temp_c: Optional[float] = None,  # SHAFT TEMPERATURE [°C] for its conductivity
+                                 # (materials.conductivity_at).  None = the magnets'
+                                 # temperature of this run: the shaft sits inside the
+                                 # rotor and 20 K between the two move its loss by
+                                 # about 4 %.  A thermal map that knows better sends it.
     rotor_angle0_deg: float = 0.0,   # DIAGNOSTIC: build the rotor PHYSICALLY rotated
                                      # in CAD (magnets+pockets rotated before meshing);
                                      # with 1 step this is a true static solve at that
@@ -6142,20 +6147,49 @@ def _fem_transient_sliding_band_once(
     except Exception:
         _magnet_mat = None
 
-    def _lookup_sigma(name: str) -> float:
+    def _lookup_card(name: str):
         # `insulator` is last so no existing name can change category: copper,
         # the steels and the magnets all resolve before it is reached.  It is in
         # the list at all because the retaining sleeve's material lives there.
         for _cat in ("conductor", "steel", "magnet", "insulator"):
             try:
-                return float(getattr(_lib_mat(_cat, name), "sigma", 0.0) or 0.0)
+                return _lib_mat(_cat, name)
             except Exception:
                 continue
-        return 0.0
+        return None
+
+    def _lookup_sigma(name: str) -> float:
+        return float(getattr(_lookup_card(name), "sigma", 0.0) or 0.0)
 
     _sigma_mag_lib = (float(getattr(_magnet_mat, "sigma", 0.0) or 0.0)
                       if _magnet_mat else 0.0) or SIGMA_NDFEB
-    _sigma_shaft_lib = _lookup_sigma(str(_ma.get("shaft", ""))) or SIGMA_SHAFT
+    # THE SHAFT AT ITS OWN TEMPERATURE (2026-12-24).  A card quotes sigma at
+    # 20 °C; the copper was always taken to its temperature, the shaft never.
+    # An aluminium hub shields itself, so LESS conductivity is a deeper field
+    # and MORE loss (measured on a 200 mm 20-pole machine: sigma x 0.8 -> loss
+    # x 1.19): the loss of a hot shaft was read about 18 % low at 100 °C.
+    # The mesh's skin layer stays on the 20 °C value (`_shaft_skin_material`),
+    # the thinnest skin of the two.
+    _shaft_name = str(_ma.get("shaft", "") or "")
+    _shaft_t = (float(shaft_temp_c) if shaft_temp_c is not None
+                else _run_magnet_temp_c(magnet_temp_c))
+    _sigma_shaft_lib, _shaft_sig_basis = _mat_lib.conductivity_at(
+        _lookup_card(_shaft_name), _shaft_t)
+    if not _sigma_shaft_lib:
+        _sigma_shaft_lib = SIGMA_SHAFT
+        _shaft_sig_basis = ("default of the solver: the assigned shaft has no "
+                            "conductivity on its card")
+    _shaft_sig_rep = {
+        "material": _shaft_name or None,
+        "temp_c": None if _shaft_t is None else round(float(_shaft_t), 2),
+        "temp_source": ("the shaft's own temperature" if shaft_temp_c is not None
+                        else "the magnet temperature of this run"
+                        if _shaft_t is not None else None),
+        "sigma_S_per_m": float("%.5g" % _sigma_shaft_lib),
+        "sigma_20c_S_per_m": float("%.5g" % (
+            float(getattr(_lookup_card(_shaft_name), "sigma", 0.0) or 0.0)
+            or SIGMA_SHAFT)),
+        "basis": _shaft_sig_basis}
     # The sleeve's conductivity, from its assigned material (default
     # T800_UD_60) — the TRANSVERSE value, see SIGMA_SLEEVE.
     _sleeve_mat_name = str(_ma.get("sleeve", "") or "")
@@ -6741,6 +6775,7 @@ def _fem_transient_sliding_band_once(
                            "six_phase": bool(six_phase)},
                 "physics": {"demag": bool(demag),
                             "rotor_eddy": bool(rotor_eddy),
+                            "shaft_sigma": float(_sigma_shaft_lib),
                             "frozen_nu": bool(frozen_nu)},
                 "winding": {"n_parallel": int(n_parallel),
                             "connection": str(connection or ""),
@@ -15698,6 +15733,8 @@ def _fem_transient_sliding_band_once(
         # the shaft skin-layer mesh spec this run was built with (None = the
         # wall was meshed by the CDT alone: rule off, or no rotor conductors)
         "shaft_skin_layer": _skin_info,
+        # the conductivity the shaft was solved with, and at which temperature
+        "shaft_conductivity": _shaft_sig_rep,
         # what a COLD march started from: the static (∂A/∂t = 0) field one
         # step before its first frame, or None (seeded / voltage / frozen-ν)
         "eddy_cold_start": _static_seed_info,
@@ -16053,6 +16090,8 @@ def em_transient_eval(
     magnet_temp_c: Optional[float] = None,   # magnet temperature [°C]; None = the
                                      # assigned card exactly as the library quotes it
                                      # (see fem_transient_sliding_band)
+    shaft_temp_c: Optional[float] = None,    # shaft temperature [°C] for its conductivity;
+                                     # None = the magnets' (see fem_transient_sliding_band)
     end_winding_factor: float = 0.0,
     rotor_eddy: bool = False,
     star_delta: str = None,          # "star" (default) | "delta" — how the three
@@ -16133,6 +16172,7 @@ def em_transient_eval(
         stator_fillet_mm=float(stator_fillet_mm),
         coil_temp_c=float(coil_temp_c),
         magnet_temp_c=(None if magnet_temp_c is None else float(magnet_temp_c)),
+        **({} if shaft_temp_c is None else {"shaft_temp_c": float(shaft_temp_c)}),
         end_winding_factor=float(end_winding_factor),
         rotor_eddy=bool(rotor_eddy), strand_bonding=strand_bonding,
         star_delta=star_delta,

@@ -1005,6 +1005,15 @@ def _f(v: Any, name: str, *, default: Optional[float] = None,
     return x
 
 
+def carrier_shifts(req: Dict[str, Any], topo: Topology) -> Dict[str, float]:
+    """Interleaving of two three-phase inverters on one link: the second one's
+    carrier runs ahead by ``carrier_interleave_deg``.  The ripple block, the DC
+    link and the waveforms all take it from here."""
+    v = float(req.get("carrier_interleave_deg") or 0.0)
+    three = [b for b in topo.bridges if b.kind == "three_phase_2l"]
+    return {three[1].id: v} if v and len(three) == 2 else {}
+
+
 def _ripple_block(req: Dict[str, Any], *, topo: Topology,
                   legs_spec: Dict[Tuple[str, str], Dict[str, float]],
                   m_by_bridge: Dict[str, float], m: float, i_leg_3ph: float,
@@ -1553,12 +1562,13 @@ def solve_controller(req: Dict[str, Any]) -> Dict[str, Any]:
                                 + " or ".join(E_OSS_POLICIES), ["e_oss_policy"])
 
     setups: Dict[str, wf.ModulatorSetup] = {}
+    interleave = carrier_shifts(req, topo)
     for b in topo.bridges:
         setups[b.id] = wf.ModulatorSetup(
             f_elec_hz=f_el, f_carrier_hz=f_sw, v_dc_V=v_dc,
             modulation_index=m_by_bridge[b.id],
             samples_per_carrier=int(req.get("samples_per_carrier") or 24),
-            dead_time_s=dead_s,
+            dead_time_s=dead_s, carrier_shift_deg=interleave.get(b.id, 0.0),
             modulation=(pmod if b.kind == "three_phase_2l" else "sine"))
     u = setups[topo.bridges[0].id].grid()
     leg_current: Dict[Tuple[str, str], np.ndarray] = {}
@@ -1822,7 +1832,7 @@ def solve_controller(req: Dict[str, Any]) -> Dict[str, Any]:
     waves = wf.coil_waveforms(
         bridges=topo.bridges, setup=st0, legs=legs_spec,
         r_ds_ohm=(r_ds + r_lead) / max(n_par, 1),
-        v_sd=_v_sd, dead_samples=dead_n)
+        v_sd=_v_sd, dead_samples=dead_n, carrier_shift_deg=interleave)
     # ── is the link high enough, and still on the empty pack ───────────────
     f_dt = min(2.0 * dead_s * f_sw, 1.0)
     r_mean = float(np.mean([r["r_ds_on_mohm"] for r in per_leg.values()])) * 1e-3

@@ -853,12 +853,13 @@ def solve_igbt_controller(ctx: Dict[str, Any]) -> Dict[str, Any]:
             "(no SPICE table)", ["switching_source"], code="no_spice_table")
 
     setups: Dict[str, wf.ModulatorSetup] = {}
+    interleave = L.carrier_shifts(req, topo)
     for b in topo.bridges:
         setups[b.id] = wf.ModulatorSetup(
             f_elec_hz=f_el, f_carrier_hz=f_sw, v_dc_V=v_dc,
             modulation_index=m_by_bridge[b.id],
             samples_per_carrier=int(req.get("samples_per_carrier") or 24),
-            dead_time_s=dead_s,
+            dead_time_s=dead_s, carrier_shift_deg=interleave.get(b.id, 0.0),
             modulation=(pmod if b.kind == "three_phase_2l" else "sine"))
     u = setups[topo.bridges[0].id].grid()
     leg_current: Dict[Tuple[str, str], np.ndarray] = {}
@@ -1088,7 +1089,8 @@ def solve_igbt_controller(ctx: Dict[str, Any]) -> Dict[str, Any]:
     waves = wf.coil_waveforms(bridges=topo.bridges, setup=st0, legs=legs_spec,
                               r_ds_ohm=(0.5 * (fit_t["r_ohm"] + fit_d["r_ohm"])
                                         + card.r_lead_ohm * include_lead) / max(n_par, 1),
-                              v_sd=_v_sd, dead_samples=wf.dead_samples_for(st0))
+                              v_sd=_v_sd, dead_samples=wf.dead_samples_for(st0),
+                              carrier_shift_deg=interleave)
     waves["device_drop_note"] = (
         "picture only: the conducting device is drawn as a resistance (the mean "
         "IGBT/FWD slope + lead); the thresholds V_CE0/V_F0 are in the loss "

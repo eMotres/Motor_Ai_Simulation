@@ -56,6 +56,9 @@ class ModulatorSetup:
     # "sine" | "svpwm" | "third_harmonic" — ``simulation.pwm.PWM_MODULATIONS``.
     # A three-phase bridge's zero sequence; an H-bridge is always "sine".
     modulation: str = "sine"
+    # the triangle of this bridge runs ahead by this many degrees of the
+    # CARRIER period (interleaving of two inverters on one link)
+    carrier_shift_deg: float = 0.0
 
     @property
     def carriers_per_period(self) -> float:
@@ -81,7 +84,7 @@ class ModulatorSetup:
 def carrier_reference(setup: ModulatorSetup, u: np.ndarray) -> np.ndarray:
     """Triangular carrier in [-1, 1], centre-aligned, on normalised time ``u``."""
     n_car = max(int(round(setup.carriers_per_period)), 1)
-    x = (u * n_car) % 1.0
+    x = (u * n_car + setup.carrier_shift_deg / 360.0) % 1.0
     return 1.0 - 4.0 * np.abs(x - 0.5)
 
 
@@ -288,7 +291,9 @@ def dc_link_current(states: Sequence[np.ndarray],
 def coil_waveforms(*, bridges: Sequence[Any], setup: ModulatorSetup,
                    legs: Dict[Tuple[str, str], Dict[str, float]],
                    r_ds_ohm: float, v_sd: Callable[[np.ndarray], np.ndarray],
-                   dead_samples: int, cap: int = 4000) -> Dict[str, Any]:
+                   dead_samples: int, cap: int = 4000,
+                   carrier_shift_deg: Optional[Dict[str, float]] = None
+                   ) -> Dict[str, Any]:
     """One electrical period of coil voltage and current, per coil.
 
     THE STAGE-2 INTERFACE.  Shape, once, so Stage 2 adds a consumer and not a
@@ -311,6 +316,8 @@ def coil_waveforms(*, bridges: Sequence[Any], setup: ModulatorSetup,
         # keep their own sine references whatever the controller chose.
         b_setup = (setup if b.kind == "three_phase_2l" or setup.modulation == "sine"
                    else replace(setup, modulation="sine"))
+        if (carrier_shift_deg or {}).get(b.id):
+            b_setup = replace(b_setup, carrier_shift_deg=carrier_shift_deg[b.id])
         specs = {lg.name: legs.get((b.id, lg.name)) or {} for lg in b.legs}
         st = bridge_states(b, b_setup, u, {
             k: float(sp.get("v_phase_deg", sp.get("i_phase_deg", 0.0)))

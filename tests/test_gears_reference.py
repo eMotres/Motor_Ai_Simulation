@@ -11,7 +11,7 @@ import pytest
 
 from motor_ai_sim.gears import (
     DutyBin, DutySpectrum, GearSpec, GearboxRequest, PlanetaryStageSpec, analyze_pair, compute_iso6336_load_factors,
-    compute_mesh_forces, get_gear_material,
+    compute_mesh_forces, get_gear_lubricant, get_gear_material, rate_pair_iso6336,
 )
 from motor_ai_sim.gears import gearbox as gearbox_module
 
@@ -440,3 +440,76 @@ def test_flank_safety_hardly_grows_with_the_width_while_the_contact_covers_only_
     assert flag in narrow.load_factors.flags and flag in wide.load_factors.flags
     assert narrow.load_factors.K_Halpha == wide.load_factors.K_Halpha == 1.0
     assert wide.gear1_rating.S_H / narrow.gear1_rating.S_H == pytest.approx(2.0 ** (5.0 / 16.0), rel=0.01)
+
+
+# ------------------------------------------------------------------ tooth root: ISO 6336-3:2019
+
+def hobbed_root(z_n, x, r_e, *, hf=1.25, rho=0.38, alpha=20.0):
+    """(Y_F, Y_S) of a hobbed spur tooth of module 1 loaded at radius r_e, from the geometry of the cut itself.
+
+    The centre C of the hob tip radius runs at depth d under the rolling line, e beside the middle of the space. The
+    fillet point lies on the line from the pitch point P through C. P is turned by psi from the middle of the tooth
+    until the tangent of the fillet makes 30 degrees with the middle line.
+    """
+    a, r, normal = math.radians(alpha), z_n / 2.0, math.radians(60.0)
+    d, e = hf - rho - x, math.pi / 4.0 - hf * math.tan(a) - (1.0 - math.sin(a)) * rho / math.cos(a)
+    lo, hi = 0.0, normal
+    for _ in range(60):
+        psi = 0.5 * (lo + hi)
+        lo, hi = (psi, hi) if e - r * (math.pi / z_n - psi) < d * math.tan(normal - psi) else (lo, psi)
+    reach = d / math.cos(normal - psi) + rho                                            # from P to the fillet point
+    chord, height = 2.0 * (r * math.sin(psi) - reach * math.sin(normal)), r * math.cos(psi) - reach * math.cos(normal)
+    radius = rho + 2.0 * d ** 2 / (math.cos(normal - psi) * (z_n * math.cos(normal - psi) ** 2 + 2.0 * d))
+    a_e = math.acos(r * math.cos(a) / r_e)
+    load_angle = a_e - ((math.pi / 2.0 + 2.0 * x * math.tan(a)) / z_n + math.tan(a) - a - math.tan(a_e) + a_e)
+    arm = r * math.cos(a) / math.cos(load_angle) - height
+    y_f = 6.0 * arm * math.cos(load_angle) / (chord ** 2 * math.cos(a))
+    y_s = (1.2 + 0.13 * chord / arm) * (chord / (2.0 * radius)) ** (1.0 / (1.21 + 2.3 * arm / chord))
+    return y_f, y_s
+
+
+def virtual_tooth(gear, dim, pair):
+    """Tooth number of the virtual spur gear, its contact ratio and the outer radius of single contact in modules."""
+    cos2 = 1.0 - (math.sin(math.radians(gear.beta_deg)) * math.cos(math.radians(20.0))) ** 2                # cos^2 beta_b
+    z_n, eps_n = gear.z / cos2 / math.cos(math.radians(gear.beta_deg)), pair.epsilon_alpha / cos2
+    r_b = 0.5 * z_n * math.cos(math.radians(20.0))
+    r_a = 0.5 * z_n + (dim.d_a_mm - dim.d_mm) / (2.0 * gear.m_n_mm)
+    t = math.sqrt(r_a ** 2 - r_b ** 2) - (eps_n - 1.0) * math.pi * math.cos(math.radians(20.0))
+    return z_n, eps_n, math.hypot(r_b, t)
+
+
+def rated(gear1, gear2, *, torque=5.0, rpm=100.0, n_paths=1, **kw):
+    pair = analyze_pair(gear1, gear2)
+    forces = compute_mesh_forces(mesh_name="mesh", pair_geom=pair, total_torque_gear1_Nm=torque,
+                                 gear1_rel_speed_rpm=rpm, n_parallel_paths=n_paths)
+    kw.setdefault("lubricant", get_gear_lubricant("ISO_VG_220_mineral"))
+    return rate_pair_iso6336(mesh_name="mesh", pair_geom=pair, gear1_spec=gear1, gear2_spec=gear2, mesh_forces=forces,
+                             n1_rel_rpm=rpm, **kw), pair, forces
+
+
+@pytest.mark.parametrize("beta, b, f_eps, y_beta", [
+    (0.0, 14.0, lambda eb, en: 1.0, lambda eb: 1.0),
+    (25.0, 6.0, lambda eb, en: math.sqrt(1.0 - eb + eb / en), lambda eb: (1.0 - eb * 25.0 / 120.0) / math.cos(math.radians(25.0)) ** 3),
+    (25.0, 14.0, lambda eb, en: en ** -0.5, lambda eb: (1.0 - 25.0 / 120.0) / math.cos(math.radians(25.0)) ** 3),
+])
+def test_helical_root_is_loaded_at_the_outer_point_of_single_contact(beta, b, f_eps, y_beta):
+    # Load point, f_epsilon and Y_beta of the 2019 edition: H. Dinner, Gear Technology, June 2021, pp. 58-60.
+    gears = [GearSpec(z, 1.5, b, beta_deg=beta, x=x, tooth_thickness_allowance_mm=0.0) for z, x in ((16, 0.3215), (43, -0.2709))]
+    res, pair, _ = rated(*gears, torque=13.4, allow_zero_backlash=True)
+    assert (pair.epsilon_beta == 0.0) if beta == 0.0 else (pair.epsilon_beta < 1.0) == (b == 6.0)
+    for gear, dim, member in zip(gears, (pair.gear1, pair.gear2), (res.gear1_rating, res.gear2_rating)):
+        z_n, eps_n, r_e = virtual_tooth(gear, dim, pair)
+        y_f, y_s = hobbed_root(z_n, gear.x, r_e)
+        assert member.Y_F == pytest.approx(y_f * f_eps(pair.epsilon_beta, eps_n), rel=1e-6)
+        assert member.Y_S == pytest.approx(y_s, rel=1e-6)
+        assert member.Y_beta == pytest.approx(y_beta(pair.epsilon_beta), rel=1e-9)
+
+
+@pytest.mark.parametrize("eps_beta, eps_alpha_n, share", [
+    (0.0, 1.5, 1.0), (0.0, 2.1, 0.7), (0.1, 1.5, 0.9832), (0.5, 1.5, 0.9129), (0.9, 1.9, 0.7574), (0.5, 2.1, 0.6986),
+    (1.0, 1.6, 0.7906), (1.5, 2.2, 0.6742),
+])
+def test_load_distribution_factor_is_the_published_table(eps_beta, eps_alpha_n, share):
+    # Table of f_epsilon: H. Dinner, KISSsoft, "ISO 6336:2019, changes in root rating", 2020, p. 13.
+    from motor_ai_sim.gears.rating_iso6336 import _load_distribution_factor
+    assert _load_distribution_factor(eps_beta, eps_alpha_n) == pytest.approx(share, abs=6e-5)

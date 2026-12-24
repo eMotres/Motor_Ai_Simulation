@@ -421,7 +421,7 @@ def compute_iso6336_load_factors(
     k_halpha = min(max(k_alpha_raw, 1.0), k_halpha_cap)
     k_falpha = min(max(k_alpha_raw, 1.0), k_falpha_cap)
 
-    # Always "estimated" because fixed Bk=0.2 and solid-cylinder m_red are used.
+    # Always "estimated": deviations from the accuracy grade and the mass of solid cylinders.
     state: ValidityState = "estimated"
     return ISO6336LoadFactors(
         c_prime_N_mm_um=c_prime,
@@ -456,6 +456,14 @@ def compute_iso6336_load_factors(
     )
 
 
+def _load_distribution_factor(epsilon_beta: float, epsilon_alpha_n: float) -> float:
+    """f_epsilon, ISO 6336-3:2019 formulae (10) to (14): the load of the tooth that is rated at its outer point of single contact."""
+    eb = min(max(epsilon_beta, 0.0), 1.0)
+    if eb == 0.0:
+        return 1.0 if epsilon_alpha_n < 2.0 else 0.7
+    return math.sqrt((1.0 - eb) * (1.0 if epsilon_alpha_n < 2.0 else 0.5) + eb / epsilon_alpha_n)
+
+
 def _external_yf_ys_method_b(
     gear_spec: GearSpec,
     gear_dim: GearDimensions,
@@ -463,7 +471,7 @@ def _external_yf_ys_method_b(
     *,
     is_gear1: bool,
 ) -> Tuple[float, float, float]:
-    """Compute (Y_F, Y_S, q_s) for hob-cut external teeth via ISO 6336-3 cl. 6.2 30-deg tangent."""
+    """Compute (Y_F, Y_S, q_s) for hob-cut external teeth via ISO 6336-3:2019 cl. 6.2 30-deg tangent, f_epsilon in Y_F."""
     an = math.radians(gear_spec.alpha_n_deg)
     bb = math.radians(abs(gear_dim.beta_b_deg))
     cos_b = math.cos(math.radians(abs(gear_spec.beta_deg)))
@@ -503,10 +511,8 @@ def _external_yf_ys_method_b(
     t_an = math.sqrt(max(r_an ** 2 - r_bn ** 2, 1e-9))
     eps_an = pair_geom.epsilon_alpha / max(math.cos(bb) ** 2, 1e-6)
     p_bn = math.pi * math.cos(an)
-    # OPSC vs tip interpolated by epsilon_beta in [0, 1]
-    eb = min(max(pair_geom.epsilon_beta, 0.0), 1.0)
-    t_opsc = max(t_an - (eps_an - 1.0) * p_bn, 1e-6)
-    t_en = t_opsc + eb * (t_an - t_opsc)
+    # Spur and helical gears alike; the oblique contact lines of a helical gear are in f_epsilon and Y_beta
+    t_en = max(t_an - (eps_an - 1.0) * p_bn, 1e-6)
     r_en = math.hypot(r_bn, t_en)
     alpha_en = math.acos(min(1.0, r_bn / max(r_en, r_bn)))
     gamma_e = (0.5 * math.pi + 2.0 * x * math.tan(an)) / zn + (math.tan(an) - an) - (
@@ -516,6 +522,7 @@ def _external_yf_ys_method_b(
     h_fe_star = max(r_bn / max(math.cos(alpha_fen), 1e-6) - y_g_star, 0.1)
 
     y_f = (6.0 * h_fe_star * math.cos(alpha_fen)) / max((s_fn_star ** 2) * math.cos(an), 1e-6)
+    y_f *= _load_distribution_factor(pair_geom.epsilon_beta, eps_an)
     q_s = max(s_fn_star / max(2.0 * rho_f_star, 1e-6), 0.1)
     # ISO 6336-3 cl. 7.2: L_a = s_Fn / h_Fe (stress concentration factor Y_S)
     l_ratio = max(s_fn_star / max(h_fe_star, 1e-6), 0.1)
@@ -726,7 +733,8 @@ def rate_pair_iso6336(
     sigma_h1 = z_b * sigma_h0 * k_h_tot
     sigma_h2 = z_d * sigma_h0 * k_h_tot
 
-    y_beta = max(1.0 - min(eb, 1.0) * min(abs(gear1_spec.beta_deg), 30.0) / 120.0, 0.75)
+    beta_y = min(abs(gear1_spec.beta_deg), 30.0)                                       # ISO 6336-3:2019 formula (66)
+    y_beta = (1.0 - min(eb, 1.0) * beta_y / 120.0) / math.cos(math.radians(beta_y)) ** 3
     epsilon_alphan = ea / (math.cos(bb) ** 2)
 
     def _rate_member(

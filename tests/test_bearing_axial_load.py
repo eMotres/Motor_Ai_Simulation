@@ -27,7 +27,9 @@ def _by_the_document(card, rpm, fr, fa, nu):
     g_sl = s1 * dm ** -0.145 * (fr ** 5 + s2 * dm ** 1.5 / sin_a * fa ** 4) ** (1 / 3)
     ish = 1 / (1 + 1.84e-9 * (rpm * dm) ** 1.28 * nu ** 0.64)
     rs = math.exp(-6e-8 * nu * rpm * (card.d + card.D) * math.sqrt(3.1 / (2 * (card.D - card.d))))
-    return ish * rs * g_rr * (rpm * nu) ** 0.6 * 1e-3, g_sl * 0.05 * 1e-3
+    bl = math.exp(-2.6e-8 * (rpm * nu) ** 1.4 * dm)                   # p. 5, mixed lubrication
+    mu = bl * 0.12 + (1 - bl) * 0.05
+    return ish * rs * g_rr * (rpm * nu) ** 0.6 * 1e-3, g_sl * mu * 1e-3
 
 
 @pytest.mark.parametrize("name", sorted(SKF))
@@ -41,6 +43,20 @@ def test_the_axial_form_is_the_document_s(name, fr, fa):
     assert "deep groove axial" in f["rolling_form"] and "deep groove axial" in f["sliding_form"]
     assert f["alpha_F_deg"] == pytest.approx(24.6 * (fa / SKF[name][1]) ** 0.24)
     assert not any("equivalent radial" in n for n in f["notes"])
+
+
+@pytest.mark.parametrize("rpm, factor", [(3000.0, 1.0), (300.0, 1.805), (100.0, 2.243), (10.0, 2.393)])
+def test_a_slow_bearing_slides_on_its_asperities(rpm, factor):
+    """At 100 rpm the film of a 61814 is thin and the sliding part is more than twice the full-film one."""
+    f = brg.friction(brg.get_bearing("61814-2RZ"), rpm=rpm, f_r_n=0.0, f_a_n=300.0, nu_mm2_s=25.0)
+    assert f["mu_sl"] == pytest.approx(0.05 * factor, rel=0.001)
+    _rr, m_sl = _by_the_document(brg.get_bearing("61814-2RZ"), rpm, 0.0, 300.0, 25.0)
+    assert f["M_sl_Nm"] == pytest.approx(m_sl, rel=1e-9)
+
+
+def test_the_breakaway_moment_uses_the_starting_coefficient():
+    f = brg.friction(brg.get_bearing("61814-2RZ"), rpm=0.0, f_r_n=0.0, f_a_n=300.0, nu_mm2_s=25.0)
+    assert f["mu_sl"] == pytest.approx(0.15) and f["M_rr_Nm"] == 0.0 and f["P_W"] == 0.0
 
 
 def test_the_loss_of_the_6209_worked_by_hand():

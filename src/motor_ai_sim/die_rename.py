@@ -18,11 +18,14 @@ This module is the one place that knows the list.  A rename is a TRANSACTION:
 * a finished rename writes one admin-audit entry (``die.rename``) and a log line.
 
 SCOPE.  Stores of the caller's own workspace (results, panel memory, active
-context, "My motors") follow every rename.  Stores of the SHARED catalog (account
-grants, the die access list, projects, production, CAD) follow only when the die
-that is renamed IS the shared catalog's die - a user renaming a private copy in
-his workspace must not retarget what the shared catalog's name means to everybody
-else.  Deploy-managed files that are read-only for the application (the repository's
+context, "My motors", last motor, saved simulations) follow every rename.  When the
+die that is renamed IS the shared catalog's die, the same stores of EVERY workspace
+follow (customers and agents solve the shared motors in their own ledgers) - except in
+a workspace that holds its own die of that name, where the name means that copy.
+Stores of the SHARED catalog (account grants, the die access list, projects,
+production, CAD) follow only in that case too - a user renaming a private copy in his
+workspace must not retarget what the shared catalog's name means to everybody else.
+Deploy-managed files that are read-only for the application (the repository's
 ``cooling_options.yaml``, the passport / propeller-S1 folders) cannot be rewritten
 here; when they name the old die the response lists them under ``manual`` with the
 exact path, so the operator can move them.
@@ -63,6 +66,16 @@ class Ctx:
     changes: List[Dict[str, Any]] = field(default_factory=list)
     manual: List[Dict[str, Any]] = field(default_factory=list)
     configs: List[str] = field(default_factory=list)
+    ws_roots: Optional[List[Path]] = None                            # see ``roots``
+
+    @property
+    def roots(self) -> List[Path]:
+        """The workspaces whose own stores may name the die: the caller's, and for a shared die every one that has no own
+        die of the old or the new name (``config_move.workspace_roots``)."""
+        if self.ws_roots is None:
+            from motor_ai_sim.config_move import workspace_roots
+            self.ws_roots = workspace_roots(self.fam, self.glob_scope, (self.old, self.new), self.src_dir.parent)
+        return self.ws_roots
 
     @property
     def cur(self) -> Path:
@@ -189,6 +202,34 @@ def follow_project_files(ctx: Any, rewrite: Callable[..., bool], names: Callable
                         pid, ctx.actor or "system", action, details))
 
 
+def follow_saved_choices(ctx: Any, rewrite: Callable[..., bool], root: Path, names: Callable[[dict], bool],
+                         retarget: Callable[[dict], Any]) -> None:
+    """Two memories of a workspace that name a motor as ``{"die", "config"}``: the last motor of each account
+    (``.user_prefs.json``, Configure opens it again) and the configuration a saved simulation was made from
+    (``saved_simulations.json`` ``source``: the snapshots of an archived configuration are hidden by it).  ``names`` and
+    ``retarget`` as in :func:`follow_project_files`."""
+    def _last(doc: Any) -> int:
+        n = 0
+        for entry in (doc.values() if isinstance(doc, dict) else []):
+            sel = entry.get("last_motor") if isinstance(entry, dict) else None
+            if isinstance(sel, dict) and names(sel):
+                retarget(sel)
+                n += 1
+        return n
+
+    def _sims(doc: Any) -> int:
+        n = 0
+        for items in (doc.values() if isinstance(doc, dict) else []):
+            for e in (items if isinstance(items, list) else []):
+                src = e.get("source") if isinstance(e, dict) else None
+                if isinstance(src, dict) and names(src):
+                    retarget(src)
+                    n += 1
+        return n
+    rewrite(ctx, "last_motor", root / ".user_prefs.json", _last, "last motor of an account")
+    rewrite(ctx, "saved_simulations", root / "saved_simulations.json", _sims, "source of a saved simulation")
+
+
 def _rename_key(d: Any, old: str, new: str) -> bool:
     if isinstance(d, dict) and old in d:
         if new in d:
@@ -312,36 +353,47 @@ def step_duty_results(ctx: Ctx) -> None:
             return n
         _json_file_rename(ctx, "duty_results", legacy, _m, "results/history key renamed", indent=None)
     # THE SHARED CATALOG'S LEDGER is chosen by what is renamed, not by the request identity: a call without the
-    # verified-admin context (a worker that lost the headers, an in-process call) must not silently miss it.
+    # verified-admin context (a worker that lost the headers, an in-process call) must not silently miss it.  Then every
+    # workspace: a customer or an agent account that solved the shared motor filed the answers in its own ledger.
     from motor_ai_sim import workspace as W
-    forced = DR.shared_store_path() if (ctx.glob_scope and W.layering()) else None
-    with DR.using_store(forced):
-        try:
-            store = DR.store_path()
-        except Exception:                                   # noqa: BLE001
-            return
-        if store.resolve() == legacy.resolve():
-            return
-        rows = DR.die_rows(ctx.old)
-        found = bool(rows["results"] or rows["history"])
-        # always reported - a missing or empty store is visible in the dry run, not silently skipped
-        ctx.add("duty_results", store,
-                "results + per-kind history re-keyed" if found else
-                ("no rows for this die in this store" if rows["exists"] else "store file does not exist"),
-                exists=rows["exists"], rows={"results": rows["results"], "history": rows["history"]})
-        if ctx.dry_run or not found:
-            return
-        if DR.rename_die(ctx.old, ctx.new):
-            def _undo(forced=forced) -> None:
-                with DR.using_store(forced):
-                    DR.rename_die(ctx.new, ctx.old)
-            ctx.undo.append(_undo)
+    stores: List[Optional[Path]] = [None]                    # None = the usual choice of this request
+    if ctx.glob_scope and W.layering():
+        stores = [DR.shared_store_path()] + [r / ".duty_results.json" for r in ctx.roots]
+    seen = {legacy.resolve()}
+    for i, forced in enumerate(stores):
+        with DR.using_store(forced):
+            try:
+                store = DR.store_path()
+            except Exception:                               # noqa: BLE001
+                continue
+            if store.resolve() in seen:
+                continue
+            seen.add(store.resolve())
+            rows = DR.die_rows(ctx.old)
+            found = bool(rows["results"] or rows["history"])
+            # the first one is always reported - a missing or empty store is visible in the dry run, not silently skipped
+            if found or i == 0:
+                ctx.add("duty_results", store,
+                        "results + per-kind history re-keyed" if found else
+                        ("no rows for this die in this store" if rows["exists"] else "store file does not exist"),
+                        exists=rows["exists"], rows={"results": rows["results"], "history": rows["history"]})
+            if ctx.dry_run or not found:
+                continue
+            try:
+                moved = DR.rename_die(ctx.old, ctx.new)
+            except ValueError as exc:
+                raise RenameBlocked(f"{store}: {exc}") from exc
+            if moved:
+                def _undo(forced=forced) -> None:
+                    with DR.using_store(forced):
+                        DR.rename_die(ctx.new, ctx.old)
+                ctx.undo.append(_undo)
 
 
 # ── step 5: the active family context ────────────────────────────────────────
 
 def step_context(ctx: Ctx) -> None:
-    p = ctx.fam._ctx_file()
+    from motor_ai_sim.config_move import _unique_paths
     def _m(doc):
         n = 0
         if isinstance(doc, dict):
@@ -354,14 +406,13 @@ def step_context(ctx: Ctx) -> None:
                 tf["die"] = ctx.new
                 n += 1
         return n
-    _json_file_rename(ctx, "active_context", p, _m, "active die")
+    for p in _unique_paths([ctx.fam._ctx_file()] + [r / ".family_context.json" for r in ctx.roots]):
+        _json_file_rename(ctx, "active_context", p, _m, "active die")
 
 
-# ── step 6: the caller's workspace memories ──────────────────────────────────
+# ── step 6: the memories of the workspaces (``Ctx.roots``) ───────────────────
 
 def step_workspace_memory(ctx: Ctx) -> None:
-    from motor_ai_sim.workspace import root as ws_root
-    base = Path(str(ws_root()))
     # remembered Thermal fields per motor: "<die>|<config>" keys
     def _panel(doc):
         n = 0
@@ -381,8 +432,6 @@ def step_workspace_memory(ctx: Ctx) -> None:
                 entry["motor"] = f"{ctx.new}|{mk.partition('|')[2]}"
                 n += 1
         return n
-    _json_file_rename(ctx, "panel_settings", base / ".panel_settings.json", _panel,
-                      "per-motor Thermal memory re-keyed")
     # "My motors": the provenance link of a private copy
     def _mine(doc):
         n = 0
@@ -393,8 +442,13 @@ def step_workspace_memory(ctx: Ctx) -> None:
                     src["die"] = ctx.new
                     n += 1
         return n
-    _json_file_rename(ctx, "my_motors", base / "user_motors.json", _mine,
-                      "source die of a private copy")
+    for base in ctx.roots:
+        _json_file_rename(ctx, "panel_settings", base / ".panel_settings.json", _panel,
+                          "per-motor Thermal memory re-keyed")
+        _json_file_rename(ctx, "my_motors", base / "user_motors.json", _mine,
+                          "source die of a private copy")
+        follow_saved_choices(ctx, _json_file_rename, base, lambda ref: ref.get("die") == ctx.old,
+                             lambda ref: ref.__setitem__("die", ctx.new))
 
 
 # ── step 7: catalog cards + presets named after the die ──────────────────────

@@ -35,7 +35,8 @@ MOVE retargets (``"<die>/<cfg>"`` -> ``"<target>/<cfg>"``):
   active_context   ``.family_context.json`` of every workspace (die / released_from /
                    transitioned_from)
   workspace memory ``.panel_settings.json`` per-motor Thermal fields, ``user_motors.json``
-                   source links
+                   source links, the last motor of an account, the source of a saved simulation
+                   (a workspace with its OWN die of that name keeps its stores: there the name means that copy)
   catalog cards    ``die`` + name of a card / preset of this configuration
   user_grants      identity ``users.json``: ``motors.configs`` / ``motors.sources`` /
                    ``motors.default``; an account that saw the configuration through the
@@ -84,7 +85,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 from motor_ai_sim.die_rename import (PROJECT_MOTOR_ROWS, _null_cm, _read_bytes, _restore_bytes, follow_project_files,
-                                     walk_replace)
+                                     follow_saved_choices, walk_replace)
 
 log = logging.getLogger(__name__)
 
@@ -236,12 +237,22 @@ def _unique_paths(paths) -> List[Path]:
     return out
 
 
-def workspace_roots(fam: Any, glob_scope: bool) -> List[Path]:
-    """The workspace roots whose stores may name the configuration: the caller's own always; for
-    a shared-catalog die every workspace under ``WORKSPACES_ROOT`` and the process workspace too
-    (customers solve the shared motors in their own workspaces)."""
+def workspace_roots(fam: Any, glob_scope: bool, names: tuple = (), home: Optional[Path] = None) -> List[Path]:
+    """The workspace roots whose stores may name the motor: the caller's own always (an admin reads the shared die first);
+    for a shared-catalog die every workspace under ``WORKSPACES_ROOT`` and the process workspace too (customers solve the
+    shared motors in their own workspaces).
+
+    ``names``: the die names the change is about, ``home``: the ``dies`` folder it happens in.  A workspace that holds its
+    OWN die of one of those names (a private copy) is left out: there the name means the copy, which keeps its name, its
+    results and its memory - and whose rows must not block an admin's change of the shared motor."""
     from motor_ai_sim import workspace as W
-    roots = [Path(str(W.root()))]
+    own = Path(str(W.root()))
+    roots = [own]
+
+    def _reads_shared(d: Path) -> bool:
+        if home is None or _path_key(d) == _path_key(own) or _path_key(d / "dies") == _path_key(Path(home)):
+            return True
+        return not any((d / "dies" / str(n) / "die.yaml").is_file() for n in names)
     if glob_scope and W.layering():
         wr = W.workspaces_root()
         if wr is not None and Path(wr).is_dir():
@@ -250,7 +261,7 @@ def workspace_roots(fam: Any, glob_scope: bool) -> List[Path]:
             roots.append(Path(str(W.process_workspace().root)))
         except Exception:                                   # noqa: BLE001
             pass
-    return _unique_paths(roots)
+    return [r for r in _unique_paths(roots) if _reads_shared(r)]
 
 
 # ── step 1: the configuration's files land in the target die ────────────────
@@ -512,6 +523,7 @@ def step_workspace_memory(ctx: Ctx) -> None:
     for r in ctx.ws_roots:
         _json_rewrite(ctx, "panel_settings", r / ".panel_settings.json", _panel, "per-motor Thermal memory re-keyed")
         _json_rewrite(ctx, "my_motors", r / "user_motors.json", _mine, "source of a private copy")
+        follow_saved_choices(ctx, _json_rewrite, r, lambda ref: ctx.is_pair(ref.get("die"), ref.get("config")), ctx.retarget)
 
 
 # ── step 5: catalog cards + presets of this configuration ───────────────────
@@ -1228,7 +1240,7 @@ def _run_locked(fam: Any, die: str, cfg: str, dst: str, *, src_dir: Path, dst_di
                 copy: bool, glob_scope: bool, actor: str, new_cfg: str, runs_fallback: Optional[Path]) -> Dict[str, Any]:
     preflight(fam, die, cfg, dst, copy=copy, new_cfg=new_cfg, glob_scope=glob_scope)
     ctx = Ctx(fam=fam, die=die, cfg=cfg, dst=dst, src_dir=src_dir, dst_dir=dst_dir, dry_run=dry_run,
-              copy=copy, glob_scope=glob_scope, ws_roots=workspace_roots(fam, glob_scope), actor=actor,
+              copy=copy, glob_scope=glob_scope, ws_roots=workspace_roots(fam, glob_scope, (die, dst), src_dir.parent), actor=actor,
               new_cfg=new_cfg, runs_fallback=runs_fallback)
     if not dry_run:
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")

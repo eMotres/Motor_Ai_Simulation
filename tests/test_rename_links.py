@@ -22,9 +22,11 @@ from tests.test_config_rename import PROJECT as C_PROJECT
 from tests.test_config_rename import SIB as C_SIB
 from tests.test_config_rename import _digest as cfg_digest
 from tests.test_config_rename import _rename as rename_config
+from tests.test_config_rename import layered as cfg_layered  # noqa: F401 - the fixture
 from tests.test_config_rename import world as cfg_world  # noqa: F401 - the fixture
-from tests.test_die_rename import CFG, NEW, OLD, OTHER, PROJECT, _tree_digest
+from tests.test_die_rename import CFG, LAYER_OWN_DIE, LAYER_SHARED_DIE, NEW, OLD, OTHER, PROJECT, _tree_digest
 from tests.test_die_rename import _rename as rename_die
+from tests.test_die_rename import layered as die_layered  # noqa: F401 - the fixture
 from tests.test_die_rename import world as die_world  # noqa: F401 - the fixture
 
 
@@ -97,6 +99,88 @@ def test_a_workspace_die_a_cost_estimate_names_is_linked(die_world):  # noqa: F8
     assert set(DRN.linked_stores(fam, OTHER, die_world / "dies" / OTHER)) - before == {"project_files"}
 
 
+# ── the workspaces: whoever solved, loaded or remembered the shared motor ─────────────────────────────────────────────────
+
+WHO = "alice@example.com"
+MEMORIES = (".duty_results.json", ".family_context.json", ".panel_settings.json", "user_motors.json", ".user_prefs.json",
+            "saved_simulations.json")
+
+
+def _remember(ws: Path, die: str, cfg: str, **other_results) -> None:
+    """Every store of a workspace that names a motor, naming ``die`` / ``cfg``."""
+    _write(ws / ".duty_results.json", {"version": 1, "results": {
+        die: {cfg: {"rated": {"coupled": {"t_max": 88.0}}}}, **other_results}})
+    _write(ws / ".family_context.json", {"die": die, "config": cfg, "duty": "rated"})
+    _write(ws / ".panel_settings.json", {"thermal": {WHO: {"settings": {}, "motor": f"{die}|{cfg}",
+                                                           "by_motor": {f"{die}|{cfg}": {"settings": {"a": 1}}}}}})
+    _write(ws / "user_motors.json", {WHO: {"um_1": {"id": "um_1", "name": "mine", "src": {"die": die, "config": cfg}}}})
+    _write(ws / ".user_prefs.json", {WHO: {"locale": "en", "last_motor": {
+        "ref_id": None, "die": die, "config": cfg, "duty": "rated"}}})
+    _write(ws / "saved_simulations.json", {"local": [{"id": "s1", "name": "a run", "results": {"T": 1.0},
+                                                      "source": {"die": die, "config": cfg, "layer": "shared"}}]})
+
+
+def _remembered(ws: Path) -> dict:
+    ctx, thermal = _read(ws / ".family_context.json"), _read(ws / ".panel_settings.json")["thermal"][WHO]
+    src, last = _read(ws / "user_motors.json")[WHO]["um_1"]["src"], _read(ws / ".user_prefs.json")[WHO]["last_motor"]
+    sim = _read(ws / "saved_simulations.json")["local"][0]["source"]
+    return {"results": {f"{d}|{c}" for d, cs in _read(ws / ".duty_results.json")["results"].items() for c in cs},
+            "context": f"{ctx['die']}|{ctx['config']}", "panel": thermal["motor"], "panel_keys": list(thermal["by_motor"]),
+            "my_motor": f"{src['die']}|{src['config']}", "last_motor": f"{last['die']}|{last['config']}",
+            "saved_simulation": f"{sim['die']}|{sim['config']}"}
+
+
+def _all_name(key: str, *more_results: str) -> dict:
+    return {"results": {key, *more_results}, "context": key, "panel": key, "panel_keys": [key], "my_motor": key,
+            "last_motor": key, "saved_simulation": key}
+
+
+def _private_copy(works: Path, name: str, die: str, cfg: str) -> Path:
+    """The workspace of another account that holds its OWN die of the same name, and remembers that one."""
+    ws = works / name
+    (ws / "dies" / die).mkdir(parents=True)
+    (ws / "dies" / die / "die.yaml").write_text(f"name: {die}\ngeometry: {{}}\n", encoding="utf-8")
+    _remember(ws, die, cfg)
+    return ws
+
+
+def test_a_shared_die_rename_follows_into_every_workspace(die_layered):  # noqa: F811
+    ws, new = die_layered["ws"], "SHAREDA 40 admin"
+    _remember(ws, LAYER_SHARED_DIE, CFG, **{LAYER_OWN_DIE: {CFG: {"rated": {"thermal": {"t_max": 80.0}}}}})
+    copy = _private_copy(ws.parent, "copyholder", LAYER_SHARED_DIE, CFG)
+    before = [(copy / n).read_bytes() for n in MEMORIES]
+    url, h = f"/api/family/die/{LAYER_SHARED_DIE}", die_layered["admin"]
+    dry = die_layered["client"].patch(url + "?dry_run=1", json={"name": new}, headers=h).json()
+    assert {Path(c["where"]).name for c in dry["changes"] if Path(c["where"]).parent == ws} == set(MEMORIES)
+    r = die_layered["client"].patch(url, json={"name": new}, headers=h)
+    assert r.status_code == 200, r.text
+    assert _remembered(ws) == _all_name(f"{new}|{CFG}", f"{LAYER_OWN_DIE}|{CFG}")
+    # an own die of the same name: the name means that copy, which keeps its name - and so do its results
+    assert [(copy / n).read_bytes() for n in MEMORIES] == before
+
+
+def test_a_shared_configuration_rename_leaves_a_private_copy_alone(cfg_layered):  # noqa: F811
+    ws = cfg_layered["ws"]
+    _remember(ws, C_DIE, C_CFG)
+    copy = _private_copy(ws.parent, "copyholder", C_DIE, C_CFG)
+    before = [(copy / n).read_bytes() for n in MEMORIES]
+    r = cfg_layered["client"].post(f"/api/family/config/{C_DIE}/{C_CFG}/rename", json={"name": C_NEW},
+                                   headers=cfg_layered["admin"])
+    assert r.status_code == 200, r.text
+    assert _remembered(ws) == _all_name(f"{C_DIE}|{C_NEW}")
+    assert [(copy / n).read_bytes() for n in MEMORIES] == before
+
+
+def test_a_private_die_of_the_new_name_does_not_block_the_rename(die_layered):  # noqa: F811
+    """Somebody's workspace has a die of the NEW name with results: his own machine.  It is neither merged nor in the way."""
+    ws, new = die_layered["ws"], "SHAREDA 40 admin"
+    own = _private_copy(ws.parent, "copyholder", new, CFG)
+    before = (own / ".duty_results.json").read_bytes()
+    r = die_layered["client"].patch(f"/api/family/die/{LAYER_SHARED_DIE}", json={"name": new}, headers=die_layered["admin"])
+    assert r.status_code == 200, r.text
+    assert (own / ".duty_results.json").read_bytes() == before
+
+
 # ── a failure after all of them puts every one back ───────────────────────────────────────────────────────────────────────
 
 def _boom(_ctx) -> None:
@@ -105,6 +189,7 @@ def _boom(_ctx) -> None:
 
 def test_a_failed_die_rename_restores_the_links(die_world, monkeypatch):  # noqa: F811
     _project_documents(PROJECT, OLD, CFG, (OTHER, "L1"))
+    _remember(die_world / "ws", OLD, CFG)
     before = _tree_digest(die_world)
     monkeypatch.setattr(DRN, "GLOBAL_STEPS", DRN.GLOBAL_STEPS + (_boom,))
     with pytest.raises(RuntimeError, match="disk full"):
@@ -115,6 +200,7 @@ def test_a_failed_die_rename_restores_the_links(die_world, monkeypatch):  # noqa
 def test_a_failed_configuration_rename_restores_the_links(cfg_world, monkeypatch):  # noqa: F811
     from fastapi import HTTPException
     _project_documents(C_PROJECT, C_DIE, C_CFG, (C_DIE, C_SIB))
+    _remember(cfg_world / "ws", C_DIE, C_CFG)
     before = cfg_digest(cfg_world)
     monkeypatch.setattr(CM, "GLOBAL_STEPS", CM.GLOBAL_STEPS + (_boom,))
     with pytest.raises((RuntimeError, HTTPException)):

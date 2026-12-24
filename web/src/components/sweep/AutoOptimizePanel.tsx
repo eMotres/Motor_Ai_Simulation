@@ -24,6 +24,7 @@ import { useRunSettings } from '../../lib/useRunSettings';
 import { runSettingsBody } from '../../lib/runSettings';
 import RunSettingsBar from './RunSettingsBar';
 import { appliedSaveLine } from '../../lib/appliedAutoSave';
+import { draftNotice } from '../../lib/sweepApplyLocked';
 
 /**
  * One-click optimization.
@@ -735,7 +736,11 @@ const AutoOptimizePanel: React.FC = () => {
               {certified ? (
                 <Button variant="outlined" color="success" size="small"
                   startIcon={applied ? <CheckCircleIcon /> : <PlayArrowIcon />} disabled={applied}
-                  onClick={async () => { await applyDescentBest(); setApplied(true); }}>
+                  onClick={async () => {
+                    const r = await applyDescentBest();
+                    setVerifyMsg(r.ok ? (r.draftFrom ? draftNotice(r.draftFrom) : null) : `Not applied: ${r.error}`);
+                    if (r.ok) setApplied(true);
+                  }}>
                   {applied ? 'Applied to design' : 'Apply to design'}
                 </Button>
               ) : (
@@ -749,7 +754,8 @@ const AutoOptimizePanel: React.FC = () => {
                     setVerifying(true); setVerifyMsg(null);
                     const r = await verifyAndApplyDescentPoint('best');
                     setVerifying(false);
-                    if (r.ok) setApplied(true); else setVerifyMsg(`Not applied: ${r.error}`);
+                    if (r.ok) setApplied(true);
+                    setVerifyMsg(r.ok ? (r.draftFrom ? draftNotice(r.draftFrom) : null) : `Not applied: ${r.error}`);
                   }}>
                   {applied ? 'Applied to design' : verifying ? 'Verifying at 6×…' : 'Verify at 6× & apply'}
                 </Button>
@@ -770,7 +776,7 @@ const AutoOptimizePanel: React.FC = () => {
                 </Typography>
               )}
               {verifyMsg && (
-                <Typography variant="caption" color="error">{verifyMsg}</Typography>
+                <Typography variant="caption" color={verifyMsg.startsWith('Not') ? 'error' : 'text.secondary'}>{verifyMsg}</Typography>
               )}
             </Box>
 

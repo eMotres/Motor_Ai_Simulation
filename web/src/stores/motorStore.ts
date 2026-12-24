@@ -12,6 +12,7 @@ import { baselineBody } from '../lib/runSettings';
 import type { RunRequest, RunResolved } from '../lib/runSettings';
 import { geoSignature, setGeoSigGetter } from '../components/common/geoSig';
 import { geometryApplyOutcome } from '../lib/geometryApplyOutcome';
+import { landPoint } from '../lib/sweepApplyLocked';
 import { dutyApplyInProgress } from '../lib/familyFollow';
 import type { GeometryApplyOutcome } from '../lib/geometryApplyOutcome';
 import type {
@@ -100,12 +101,12 @@ function descentApplyMode(st: any, picked: boolean): ApplyMode {
 function descentProvenance(st: any, pt: any | null) {
   const picked = !!pt;
   const m = picked ? pt : (st?.best?.metrics || st?.result?.best || {});
-  const op = st?.auto?.operating_point || {};
+  const op = st?.auto?.operating_point ?? st?.operating_point ?? {};   // every run publishes it; only a one-click run has `auto`
   const I = Number(picked ? pt?.current_a : m?.current_a);
   const g = Number(
     picked ? pt?.gamma_deg
       : (typeof st?.mtpa_gamma_deg === 'number' ? st.mtpa_gamma_deg : m?.gamma_deg));
-  const rpm = Number(op?.rpm ?? st?.rpm);
+  const rpm = Number(op?.rpm);
   return {
     mode: descentApplyMode(st, picked),
     runId: String(st?.run_id ?? ''),
@@ -129,6 +130,34 @@ function descentProvenance(st: any, pt: any | null) {
           ...(m?.shaft_convention === 'fe_on_shaft_k3d_v1' ? { shaft_conv: 1 } : {}) },
     overrides: (picked ? pt?.overrides : (st?.best?.x || st?.result?.best?.overrides)) || {},
   };
+}
+
+/** What an optimiser "Apply" did: not `ok` = nothing was written, neither geometry nor operating point nor archive. */
+export interface DesignApplied {
+  ok: boolean;
+  error?: string;
+  /** The locked machine the design was taken off as a draft (lib/sweepApplyLocked). */
+  draftFrom?: string | null;
+}
+const NOTHING_TO_APPLY: DesignApplied = { ok: false, error: 'the run has no checked design to apply' };
+
+// The geometry FIRST, and only when it landed the rest: a locked die refuses the write without an exception, and the
+// operating point and the archived motor used to follow all the same, with the numbers of a geometry that was not there.
+async function landDesign(overrides: Record<string, number>): Promise<DesignApplied> {
+  const store = useMotorStore.getState();
+  if (!store.connectedToApi) { store.updateGeometry(overrides); return { ok: true }; }
+  try {
+    const { releaseFamilyContext } = await import('../lib/familyContext');
+    return { ok: true, draftFrom: await landPoint(overrides, {
+      update: store.updateGeometryViaApi,
+      context: async () => {
+        try { return await (await fetch(`${API_BASE_URL}/api/family/context`)).json(); } catch { return null; }
+      },
+      release: () => releaseFamilyContext('optimised design applied as a draft'),
+    }) };
+  } catch (e: any) {
+    return { ok: false, error: String(e?.message ?? e) };
+  }
 }
 
 // Applying a design swaps the geometry under the Simulation tab: drop the previous
@@ -265,13 +294,12 @@ interface MotorState {
                        thdPenaltyLambda?: number; thdMaxPct?: number;
                        runSettings?: { preset: string; overrides: Record<string, unknown>; expect_sig?: number; expect_token?: string } }) => Promise<void>;
   cancelDescent: () => Promise<void>;
-  applyDescentBest: () => Promise<void>;
-  applyDescentPoint: (pt: any) => Promise<void>;   // apply a USER-PICKED scatter point
+  applyDescentBest: () => Promise<DesignApplied>;
+  applyDescentPoint: (pt: any) => Promise<DesignApplied>;   // apply a USER-PICKED scatter point
   /** Re-solve a stored optimizer point (the run's best, or a picked cloud
    *  point) at standard 6× on the server; on success apply the VERIFIED
    *  point.  The only Apply path for a preliminary point. */
-  verifyAndApplyDescentPoint: (target: 'best' | 'point', pt?: any) =>
-    Promise<{ ok: boolean; error?: string; provenance?: string }>;
+  verifyAndApplyDescentPoint: (target: 'best' | 'point', pt?: any) => Promise<DesignApplied & { provenance?: string }>;
   /** Outcome of the AUTO-ARCHIVE that every apply performs (see
    *  lib/appliedAutoSave): the new motor's name, or the reason it was not
    *  saved.  The panels show it as one line — an apply whose archiving failed
@@ -1182,11 +1210,11 @@ export const useMotorStore = create<MotorState>()(
         const st: any = get().descentState;
         if (st?.running || st?.final_validation_status !== 'certified' ||
             st?.apply_eligible !== true ||
-            st?.best?.metrics?.cogging_sampling_final_quality_sufficient !== true) return;
+            st?.best?.metrics?.cogging_sampling_final_quality_sufficient !== true) return NOTHING_TO_APPLY;
         const overrides = st?.best?.x || st?.result?.best?.overrides;
-        if (!overrides || !Object.keys(overrides).length) return;
-        if (get().connectedToApi) await get().updateGeometryViaApi(overrides);
-        else get().updateGeometry(overrides);
+        if (!overrides || !Object.keys(overrides).length) return NOTHING_TO_APPLY;
+        const landed = await landDesign(overrides);
+        if (!landed.ok) return landed;
         restoreDescentEvalParams(st);   // pin the run's eval params into the Simulation tab
         // Persist the OPERATING POINT the design was found at (solved current +
         // MTPA γ).  Without this, simulating the saved geometry runs at the
@@ -1222,6 +1250,7 @@ export const useMotorStore = create<MotorState>()(
         // lost.  Saved as a NEW motor; the source motor is not touched.
         set({ appliedSave: { ok: false, busy: true } });
         set({ appliedSave: await autoSaveAppliedDesign(descentProvenance(st, null)) });
+        return landed;
       },
       // Apply a USER-PICKED scatter point (click-to-select on the descent chart) —
       // same geometry + operating-point write as applyDescentBest, but for an
@@ -1231,11 +1260,11 @@ export const useMotorStore = create<MotorState>()(
         // A standard-quality point of a certified run, or one the server has
         // just re-checked at 6× on demand (apply_eligible) — nothing else.
         if (st?.running || pt?.sampling_quality !== 'standard' ||
-            (st?.final_validation_status !== 'certified' && pt?.apply_eligible !== true)) return;
+            (st?.final_validation_status !== 'certified' && pt?.apply_eligible !== true)) return NOTHING_TO_APPLY;
         const overrides = pt?.overrides;
-        if (!overrides || !Object.keys(overrides).length) return;
-        if (get().connectedToApi) await get().updateGeometryViaApi(overrides);
-        else get().updateGeometry(overrides);
+        if (!overrides || !Object.keys(overrides).length) return NOTHING_TO_APPLY;
+        const landed = await landDesign(overrides);
+        if (!landed.ok) return landed;
         restoreDescentEvalParams(get().descentState);   // pin the run's eval params into the Simulation tab
         const I = (typeof pt?.current_a === 'number') ? pt.current_a : undefined;
         const g = (typeof pt?.gamma_deg === 'number') ? pt.gamma_deg : undefined;
@@ -1262,6 +1291,7 @@ export const useMotorStore = create<MotorState>()(
         set({ appliedSave: { ok: false, busy: true } });
         set({ appliedSave: await autoSaveAppliedDesign(
           descentProvenance(get().descentState, pt)) });
+        return landed;
       },
       verifyAndApplyDescentPoint: async (target: 'best' | 'point', pt?: any) => {
         const st: any = get().descentState;
@@ -1284,8 +1314,8 @@ export const useMotorStore = create<MotorState>()(
               || d?.res?.nonlinear_converged !== true) {
             return { ok: false, error: 'Standard 6× convergence or angular-quality stamp is missing' };
           }
-          await get().applyDescentPoint(v);
-          return { ok: true, provenance: d?.provenance };
+          const landed = await get().applyDescentPoint(v);
+          return landed.ok ? { ...landed, provenance: d?.provenance } : landed;
         } catch (e: any) {
           return { ok: false, error: String(e?.message ?? e) };
         }

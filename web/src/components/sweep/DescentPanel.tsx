@@ -24,6 +24,7 @@ import {
 import Scatter3D from './Scatter3D';
 import { useMotorStore } from '../../stores/motorStore';
 import { appliedSaveLine } from '../../lib/appliedAutoSave';
+import { draftNotice } from '../../lib/sweepApplyLocked';
 import SavedRuns from './SavedRuns';
 
 /**
@@ -118,8 +119,15 @@ const DescentPanel: React.FC<{ chartsOnly?: boolean }> = ({ chartsOnly = false }
     setVerifying(false);
     setVerifyMsg(r.ok ? (r.provenance === 'legacy_unpinned'
       ? '6× verified on the current machine (run predates pinning); applied'
-      : '6× verified; applied') : `Not applied: ${r.error}`);
+      : '6× verified; applied') + (r.draftFrom ? `. ${draftNotice(r.draftFrom)}` : '') : `Not applied: ${r.error}`);
     if (r.ok) setApplied(true);
+  };
+  // The run's checked best, or a checked picked point.  "Applied" is said only when the geometry was written.
+  const applyDesign = async (pt?: any): Promise<boolean> => {
+    const r = pt ? await applyDescentPoint(pt) : await applyDescentBest();
+    setVerifyMsg(r.ok ? (r.draftFrom ? draftNotice(r.draftFrom) : null) : `Not applied: ${r.error}`);
+    if (r.ok) setApplied(true);
+    return r.ok;
   };
 
   // Re-hydrate the last run's charts from the backend on mount (survives reload).
@@ -543,7 +551,7 @@ const DescentPanel: React.FC<{ chartsOnly?: boolean }> = ({ chartsOnly = false }
 
   // Manual "continue in the same direction": re-center on the optimum, run once more
   // (Auto-walk off → a single backend round).
-  const continueWalk = async () => { if (!certified) return; await applyDescentBest(); await launch(); };
+  const continueWalk = async () => { if (certified && await applyDesign()) await launch(); };
   // Change-diff actions: warm-start re-uses continueWalk (apply best → relaunch on the
   // new inputs); "from scratch" relaunches from the current geometry; dismiss snoozes.
   const reoptScratch = () => { void launch(); };
@@ -1268,7 +1276,7 @@ const DescentPanel: React.FC<{ chartsOnly?: boolean }> = ({ chartsOnly = false }
             <>
               {certified && selectedPt.sampling_quality === 'standard' ? (
                 <Button variant="outlined" color="success" size="small" startIcon={<PlayArrowIcon />}
-                  onClick={async () => { await applyDescentPoint(selectedPt); setApplied(true); }}>
+                  onClick={() => { void applyDesign(selectedPt); }}>
                   Apply picked point to geometry
                 </Button>
               ) : (
@@ -1290,7 +1298,7 @@ const DescentPanel: React.FC<{ chartsOnly?: boolean }> = ({ chartsOnly = false }
             <Button variant="outlined" color="success" size="small"
               startIcon={applied ? <CheckCircleIcon /> : <PlayArrowIcon />}
               disabled={applied}
-              onClick={async () => { await applyDescentBest(); setApplied(true); }}>
+              onClick={() => { void applyDesign(); }}>
               {applied ? 'Applied to geometry' : 'Apply best to geometry'}
             </Button>
           ) : (

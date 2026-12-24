@@ -19,6 +19,8 @@ from motor_ai_sim import materials as M
 #: d rho / dT of aluminium and its alloys [ohm m / K]: NBS Handbook 109, Table 1
 #: (EC-H19 0.028264 ohm mm2/m x 0.00403, 6201-T81 0.032840 x 0.00347)
 SLOPE_AL = 1.139e-10
+#: fast enough for the 30 mm machine's shaft loss to have digits (20 mW at its rated speed)
+RPM_HI = 60000.0
 
 
 def test_a_card_with_a_coefficient_is_taken_to_the_temperature():
@@ -64,7 +66,7 @@ def _solve(shaft_card=None, **kw):
     tok = F._NO_WARM_CACHE_CTX.set(True)
     try:
         return F.fem_transient_sliding_band(
-            geo_override=dict(T.GEO_30MM), rpm=T.RPM, connection=T.CONNECTION,
+            geo_override=dict(T.GEO_30MM), rpm=RPM_HI, connection=T.CONNECTION,
             end_winding_factor=T.K_END, **dict(T.CASES["p2_eddy"], **kw))
     finally:
         F._NO_WARM_CACHE_CTX.reset(tok)

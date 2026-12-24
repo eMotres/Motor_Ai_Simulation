@@ -792,14 +792,14 @@ def assemble_plane_stress(mesh,
     return basis, K, f_rot, f_eig
 
 
-def recover_stress(mesh, u: np.ndarray, C_elem: np.ndarray,
-                   eps0_elem: Optional[np.ndarray] = None,
-                   order: int = 2) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """(sigma_centroid, sigma_at_peak_sample, von_Mises_max) per element.
+def recover_stress_samples(mesh, u: np.ndarray, C_elem: np.ndarray,
+                           eps0_elem: Optional[np.ndarray] = None,
+                           order: int = 2) -> np.ndarray:
+    """Voigt stress at every recovery sample: ``(3, n_elements, 4)``.
 
-    Sampled at the 3 corners AND the centroid of every element: the centroid
-    value is what the field map shows, the max over the four is what the safety
-    factors are quoted from (a P2 field's peak is at a corner).
+    The samples are the element's centroid (index 0) and its three corners, the
+    vertices ``mesh.t[1]``, ``mesh.t[2]``, ``mesh.t[0]`` (indices 1..3): the
+    peak of a P2 field's stress is at a corner.
     """
     from skfem import Basis as _Basis
 
@@ -818,14 +818,88 @@ def recover_stress(mesh, u: np.ndarray, C_elem: np.ndarray,
     # fit (the sleeve read as hoop COMPRESSION).
     if eps0_elem is not None:
         eps = eps - eps0_elem.T[:, :, None]
-    sig = np.einsum("nij,jnk->ink", C_elem, eps)    # (3, ne, 4)
+    return np.einsum("nij,jnk->ink", C_elem, eps)   # (3, ne, 4)
+
+
+def recover_stress(mesh, u: np.ndarray, C_elem: np.ndarray,
+                   eps0_elem: Optional[np.ndarray] = None,
+                   order: int = 2) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """(sigma_centroid, sigma_at_peak_sample, von_Mises_max) per element.
+
+    The middle one is the tensor at the sample with the largest VON MISES
+    stress.  It belongs to the von Mises criterion only: a magnet cracks on its
+    largest principal tension and a fibre band on its largest hoop stress, and
+    either can sit at another sample of the same element.  Anything that judges
+    a part reads ``worst_stress`` instead.
+    """
+    return _at_von_mises_peak(
+        recover_stress_samples(mesh, u, C_elem, eps0_elem, order=order))
+
+
+def _at_von_mises_peak(sig: np.ndarray
+                       ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """``recover_stress`` on samples already recovered."""
     sxx, syy, sxy = sig[0], sig[1], sig[2]
     vm = np.sqrt(np.maximum(sxx ** 2 - sxx * syy + syy ** 2 + 3.0 * sxy ** 2, 0.0))
     imax = np.argmax(vm, axis=1)
-    idx = np.arange(ne)
+    idx = np.arange(sxx.shape[0])
     sigma_max = np.stack([sxx[idx, imax], syy[idx, imax], sxy[idx, imax]], axis=1)
     sigma_cen = np.stack([sxx[:, 0], syy[:, 0], sxy[:, 0]], axis=1)
     return sigma_cen, sigma_max, vm.max(axis=1)
+
+
+@dataclass(frozen=True)
+class WorstStress:
+    """One number per element for every stress a criterion or a table reads,
+    each one taken at ITS OWN worst recovery sample (``worst_stress``)."""
+    vm: np.ndarray           # largest von Mises
+    p1: np.ndarray           # largest tension (max of the larger principal)
+    p2: np.ndarray           # largest compression (min of the smaller one)
+    hoop: np.ndarray         # largest sigma_theta
+    radial_max: np.ndarray   # largest sigma_r
+    radial_min: np.ndarray   # smallest sigma_r (the clamp)
+    #: signed, at the sample where the magnitude is largest: what a map draws,
+    #: so a compressed element stays compressed on the picture
+    hoop_map: np.ndarray
+    radial_map: np.ndarray
+
+    @property
+    def radial_abs(self) -> np.ndarray:
+        """|sigma_r| at its largest, for a band's transverse check."""
+        return np.maximum(np.abs(self.radial_max), np.abs(self.radial_min))
+
+
+def worst_stress(sig_samples: np.ndarray, phi: np.ndarray) -> WorstStress:
+    """Reduce ``recover_stress_samples`` to one value per element and measure.
+
+    Every measure is looked up over ALL the samples on its own.  Picking one
+    sample first (the one with the largest von Mises stress) and reading the
+    principals and the hoop stress there loses a tensile peak at another corner:
+    corners at (-120, 0, 0), (90, 90, 0), (90, 90, 0) MPa have the largest von
+    Mises stress in the compressed one, and a magnet of 80 MPa tensile strength
+    then read as safe with 1000 / 120 = 8.3 where 90 MPa of tension cracks it.
+
+    ``phi`` is the element's own polar angle, the axis its material is rotated
+    to, so the hoop stress is the stress along the fibre the solve used.
+    """
+    sxx, syy, sxy = sig_samples[0], sig_samples[1], sig_samples[2]
+    vm = np.sqrt(np.maximum(sxx ** 2 - sxx * syy + syy ** 2
+                            + 3.0 * sxy ** 2, 0.0))
+    mid = 0.5 * (sxx + syy)
+    rad = np.sqrt(np.maximum(0.25 * (sxx - syy) ** 2 + sxy ** 2, 0.0))
+    c, s_ = np.cos(phi)[:, None], np.sin(phi)[:, None]
+    srr = sxx * c * c + 2.0 * sxy * c * s_ + syy * s_ * s_
+    stt = sxx * s_ * s_ - 2.0 * sxy * c * s_ + syy * c * c
+    idx = np.arange(sxx.shape[0])
+
+    def _signed(a: np.ndarray) -> np.ndarray:
+        return a[idx, np.argmax(np.abs(a), axis=1)]
+
+    return WorstStress(
+        vm=vm.max(axis=1), p1=(mid + rad).max(axis=1),
+        p2=(mid - rad).min(axis=1), hoop=stt.max(axis=1),
+        radial_max=srr.max(axis=1), radial_min=srr.min(axis=1),
+        hoop_map=_signed(stt), radial_map=_signed(srr))
 
 
 def solve_plane_stress(mesh,
@@ -3567,13 +3641,16 @@ def solve_rotor_stress(polys: dict,
     fields: Dict[str, Any] = {}
     for case, k in cases.items():
         sol = sols[case]
-        _sig_c, sig, vm_max = recover_stress(smesh, sol.u, C_elem, eps0,
-                                             order=order)
+        _samples = recover_stress_samples(smesh, sol.u, C_elem, eps0,
+                                          order=order)
+        _sig_c, sig, _vm_max = _at_von_mises_peak(_samples)
         u = np.stack([sol.u[nodal[0]], sol.u[nodal[1]]], axis=1)
-        sxx, syy, sxy = sig[:, 0], sig[:, 1], sig[:, 2]
-        vm = np.sqrt(np.maximum(sxx ** 2 - sxx * syy + syy ** 2 + 3 * sxy ** 2, 0))
-        p1, p2 = _principals(sig)
-        srr, stt = _polar(sig, phi)
+        # Every stress at its OWN worst sample of the element: the tensor of the
+        # von Mises peak says nothing about where a magnet's tension or a band's
+        # hoop stress is largest (`worst_stress`).
+        ws = worst_stress(_samples, phi)
+        vm, p1, p2, stt = ws.vm, ws.p1, ws.p2, ws.hoop
+        srr_hi, srr_lo, srr_abs = ws.radial_max, ws.radial_min, ws.radial_abs
 
         # ── the safety-factor map, one criterion per part ───────────────────
         # Done HERE and not in the browser: "strength / stress" is only a
@@ -3592,7 +3669,7 @@ def solve_rotor_stress(polys: dict,
             if name == "magnet" and _pk_in is not None and (m & _pk_in).any():
                 m = m & _pk_in              # stresses inside the drawn magnet
             sf_m = element_safety_factor(pm, name, vm[m], p1[m], p2[m],
-                                         srr[m], stt[m])
+                                         srr_abs[m], stt[m])
             sf_tri[m] = sf_m
             # The SAME criterion on the AVERAGED field — the one number the
             # tiles, the tables, the report and the colour bar are all written
@@ -3605,10 +3682,9 @@ def solve_rotor_stress(polys: dict,
             vm_n = _nodal(vm, m)
             p1_n = _nodal(p1, m)
             p2_n = _nodal(p2, m)
-            srr_n = _nodal(srr, m)
             stt_n = _nodal(stt, m)
             sf_n = element_safety_factor(pm, name, vm_n, p1_n, p2_n,
-                                         srr_n, stt_n)
+                                         _nodal(srr_abs, m), stt_n)
             sf_avg = float(sf_n.min())
             sf_per_part[name] = {
                 # THE safety factor: strength over the governing AVERAGED
@@ -3639,15 +3715,15 @@ def solve_rotor_stress(polys: dict,
                 "principal_max_mpa": float(p1_n.max()) * MPA,
                 "principal_min_mpa": float(p2_n.min()) * MPA,
                 "hoop_max_mpa": float(stt_n.max()) * MPA,
-                "radial_min_mpa": float(srr_n.min()) * MPA,
-                "radial_max_mpa": float(srr_n.max()) * MPA,
+                "radial_min_mpa": float(_nodal(srr_lo, m).min()) * MPA,
+                "radial_max_mpa": float(_nodal(srr_hi, m).max()) * MPA,
                 # ...and the UNAVERAGED element peaks beside them, so nothing
                 # is hidden: this is the other half of the same toggle commercial FEM
                 # offers, and the gap between them is the corner singularity.
                 "von_mises_max_unaveraged_mpa": float(vm[m].max()) * MPA,
                 "principal_max_unaveraged_mpa": float(p1[m].max()) * MPA,
                 "hoop_max_unaveraged_mpa": float(stt[m].max()) * MPA,
-                "radial_min_unaveraged_mpa": float(srr[m].min()) * MPA,
+                "radial_min_unaveraged_mpa": float(srr_lo[m].min()) * MPA,
                 "stress_convention": "averaged",
                 "strength_mpa": pm.strength * MPA,
                 "strength_kind": pm.strength_kind,
@@ -3987,8 +4063,8 @@ def solve_rotor_stress(polys: dict,
             # 17-digit expansion of a float32 — a third of the payload size.
             fields[case] = {
                 "vm_per_tri": np.round(vm * MPA, 3).tolist(),
-                "s_hoop_per_tri": np.round(stt * MPA, 3).tolist(),
-                "s_rad_per_tri": np.round(srr * MPA, 3).tolist(),
+                "s_hoop_per_tri": np.round(ws.hoop_map * MPA, 3).tolist(),
+                "s_rad_per_tri": np.round(ws.radial_map * MPA, 3).tolist(),
                 "s_p1_per_tri": np.round(p1 * MPA, 3).tolist(),
                 # Per-element safety factor, already divided by the right
                 # strength for the part the element belongs to.

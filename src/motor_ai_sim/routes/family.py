@@ -1711,32 +1711,44 @@ def _with_mech_loss(d: Dict[str, Any]) -> Any:
     r = d.get("result")
     if not isinstance(r, dict) or r.get("loss_mech_w") is not None:
         return r
-    for run in (d.get("runs") or {}).values():
-        su = (run or {}).get("summary")
-        if not isinstance(su, dict):
+    from motor_ai_sim.duty_headline import friction_w
+    runs = d.get("runs") or {}
+    first = _primary_drive(d)
+    # the duty's own summary, then the run it came from, then the others - a run at another speed has another friction
+    for su in (d.get("summary"), *((runs.get(k) or {}).get("summary") for k in sorted(runs, key=lambda k: k != first))):
+        x = friction_w(su)
+        if x is None or not _same_speed(d.get("rpm"), su.get("rpm")):
             continue
-        brg, wind = su.get("P_bearings_W"), su.get("P_windage_W")
-        if brg is None and wind is None:
-            continue
-        try:
-            out = dict(r)
-            out["loss_mech_w"] = round(float(brg or 0.0) + float(wind or 0.0), 1)
-            out["loss_mech_derived"] = True
-            return out
-        except (TypeError, ValueError):
-            continue
+        return {**r, "loss_mech_w": round(x, 1), "loss_mech_derived": True}
     return r
+
+
+def _same_speed(duty_rpm: Any, run_rpm: Any) -> bool:
+    """Is the run at the duty's speed (0.5 rpm)?  A record that does not name one of them is not refused."""
+    try:
+        return abs(float(duty_rpm) - float(run_rpm)) <= 0.5
+    except (TypeError, ValueError):
+        return True
 
 
 def _terminal_loss_view(d: Dict[str, Any], c: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """``terminals.duty_terminal_budget`` of the duty's stored summary and the configuration's ``terminals:`` block, or
-    None (no block, no summary, no phase current).  Never raises: a malformed block must not sink the tree."""
+    None (no block, no summary, no phase current).  Never raises: a malformed block must not sink the tree.
+
+    ``d`` = the duty with its headline (``duty_headline.view``): the efficiency at the terminals starts from the power and the
+    efficiency printed beside it, not from the 2-D ones of the solve (1 point too high on a short motor)."""
     blk = (c or {}).get("terminals")
     if not blk:
         return None
     try:
         from motor_ai_sim.terminals import duty_terminal_budget
-        return duty_terminal_budget(d.get("summary"), blk)
+        s, h, eta = d.get("summary"), d.get("headline") or {}, (d.get("result") or {}).get("efficiency_pct")
+        if h.get("basis") in ("em_3d", "em_2d") and eta is not None and d.get("power_kw"):
+            from motor_ai_sim.duty_headline import friction_w
+            keys = ("efficiency", "P_mech_W") if friction_w(s) is None else ("efficiency_shaft", "P_shaft_net_W")
+            s = {**{k: v for k, v in s.items() if k not in ("efficiency_shaft", "P_shaft_net_W")},
+                 keys[0]: float(eta) / 100.0, keys[1]: float(d["power_kw"]) * 1000.0}
+        return duty_terminal_budget(s, blk)
     except Exception:                                        # noqa: BLE001
         return None
 
@@ -2559,10 +2571,18 @@ def duty_entry(die: str, cfg: str, duty: str) -> Optional[dict]:
     point they are about to run (``routes.coupled``'s pre-flight reads the duty
     cycle through here).  Returns ``None`` for anything it cannot read: a solver
     must never fail because the catalog was mid-rename.
+
+    Its torque, power and efficiency are the ones the catalog shows
+    (``duty_headline``): a loop that HOLDS the duty's torque aims at the torque
+    its own passes are measured by, not at a 2-D number saved beside it (a
+    generator was driven 3.4 % too hard, a motor saved with the 3-D view off
+    4.9 %).
     """
-    for d in config_duties(die, cfg):
-        if str(d.get("name") or "") == str(duty):
-            return d
+    c = config_doc(die, cfg) or {}
+    for d in (c.get("duties") or []):
+        if isinstance(d, dict) and str(d.get("name") or "") == str(duty):
+            from motor_ai_sim import duty_headline as _DH
+            return _DH.view(d, _DH.config_end3d(_die_doc_for_sig(die), c))
     return None
 
 
@@ -2791,8 +2811,9 @@ def _build_config_row(die: dict, c: dict, name: str, _dr_cfg: dict) -> dict:
     w = c.get("winding") or {}
     _bsigs = _build_sigs(die, c)
     _bsig = _bsigs[0]
-    from motor_ai_sim import voltage_3d as _V3
-    _k3_now = _V3.config_k_flux(die, c)        # the current passport's flux factor, once per configuration (None = 2-D)
+    from motor_ai_sim import duty_headline as _DH, voltage_3d as _V3
+    # the configuration's current 3-D record, read once per row: its flux factor for the voltages, its torque factor for the rest
+    _k3_now, _e3_now = _V3.config_k_flux(die, c), _DH.config_end3d(die, c)
     _role, _role_src = _config_role(c)
     _apps, _apps_err = config_applications(c)
     return {
@@ -2870,8 +2891,11 @@ def _build_config_row(die: dict, c: dict, name: str, _dr_cfg: dict) -> dict:
              # per duty since 2026-09-13; older duties: the run's summary
              "star_delta": (d.get("star_delta")
                             or (d.get("summary") or {}).get("star_delta")),
+             # torque, power and efficiency of the duty's own run, one definition for every reader (duty_headline);
+             # `headline` names the basis and the 3-D factor, and the saved number where it was another one
              "torque_nm": d.get("torque_nm"), "power_kw": d.get("power_kw"),
              "note": d.get("note", ""), "result": _with_mech_loss(d),
+             **({"headline": _hl} if (_hl := d.get("headline")) else {}),
              # the line peak a reader is shown: 3-D corrected exactly once (voltage_3d); absent when nothing is stored
              **({"v_ll_peak": _vp} if (_vp := _shown_line_peak(d, _k3_now)) else {}),
              # The lead / phase-board loss as its own term and the efficiency AT THE TERMINALS, derived at serve time from
@@ -2907,7 +2931,7 @@ def _build_config_row(die: dict, c: dict, name: str, _dr_cfg: dict) -> dict:
              # label every page prints.  Absent when nothing says.
              **_duty_class_kv(str(d.get("name") or ""),
                               _cls.get(str(d.get("name") or "")))}
-            for d in (c.get("duties") or [])
+            for d in (_DH.view(_d, _e3_now, number=_card_number) for _d in (c.get("duties") or []))
         ],
     }
 
@@ -2933,6 +2957,15 @@ def _file_stamp(p: Path) -> Optional[tuple]:
     except OSError:
         return None
     return (st.st_mtime_ns, st.st_size)
+
+
+def _end3d_stamps() -> tuple:
+    """Which version of the 3-D records a row was built with: its torque, power, efficiency and voltage carry their factor."""
+    from motor_ai_sim import end3d_store as _e3s
+    try:
+        return tuple(_file_stamp(p) for p in (_e3s.shared_path(), _e3s.workspace_path()))
+    except Exception:                                        # noqa: BLE001 - no store: a normal state
+        return ()
 
 
 def _row_caller_key(_acc: dict) -> Any:
@@ -2981,7 +3014,7 @@ def _config_row(dd: Path, die_name: str, cf: Path, caller_key: Any, dr_die) -> d
     ``dr_die`` is a zero-argument callable giving the die's stored solver answers (``duty_results.index``): it is only called
     on a rebuild, so a request that rebuilds nothing never touches the 13 MB store."""
     from motor_ai_sim import duty_results as _dr
-    sig = (_file_stamp(dd / "die.yaml"), _file_stamp(cf), _dr.config_digest(die_name, cf.stem))
+    sig = (_file_stamp(dd / "die.yaml"), _file_stamp(cf), _dr.config_digest(die_name, cf.stem), _end3d_stamps())
     key = ("cfg", str(dd), die_name, cf.stem, _WS.workspace().id, _WS.is_verified_admin_request(), caller_key, _take_key())
     hit = _TREE_CACHE.get(key)
     cacheable = sig[0] is not None and sig[1] is not None and sig[2] is not None
@@ -9183,10 +9216,13 @@ def duty_results(die: str, cfg: str, response: Response,
     c = _load_yaml(_cfg_file(die, cfg), "configuration")
     stored = dr.get(die, cfg)
     ctx = dr.active_context()
+    from motor_ai_sim import duty_headline as _DH
+    e3_now = _DH.config_end3d(_die_doc_for_sig(die), c)
     duties = []
     for d in (c.get("duties") or []):
         if not isinstance(d, dict):
             continue
+        d = _DH.view(d, e3_now, number=_card_number)      # the torque and power the catalog row prints
         name = str(d.get("name") or "")
         e = stored.get(name) or {}
         duties.append({
@@ -9503,14 +9539,17 @@ def payload(die: str, cfg: str, duty: Optional[str] = None,
         if found is None:
             raise HTTPException(404, detail=f"duty '{duty}' not found in {die}/{cfg}")
         rpm = float(found.get("rpm") or 0)
-        # A VERBATIM copy of the stored entry, which is how the duty's own
+        # A copy of the stored entry, which is how the duty's own
         # `materials:` dict (its per-duty material picks — DutySpec above)
         # reaches the frontend: `out["duty"]["materials"]` is the DUTY's partial
         # override, `out["materials"]` above is the CONFIGURATION's assignment.
         # Two different things at two different levels — do not merge them here.
         # `duty_cycle` rides along the same way, unchanged: ▶ restores the cycle
         # the duty was defined with, not whatever the last panel held.
-        out["duty"] = dict(found)
+        # Only its torque, power and efficiency are the catalog row's
+        # (duty_headline); a duty without a saved run keeps its own.
+        from motor_ai_sim import duty_headline as _DH
+        out["duty"] = _DH.view(found, _DH.config_end3d({"geometry": geo}, None))
         # The stored per-excitation runs are NOT part of the apply payload:
         # they have their own endpoint (/duty_runs) which gunzips the
         # waveforms with them, and duplicating their settings + summaries here

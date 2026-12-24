@@ -4,7 +4,6 @@ from __future__ import annotations
 import pytest
 from fastapi import HTTPException
 
-
 from motor_ai_sim.routes import optimization as O
 
 GEO = [{"name": "tooth_width", "min": 2.0, "max": 3.0, "mode": "sweep", "step": 0.5}]
@@ -56,3 +55,18 @@ def test_the_journal_of_a_sweep_keeps_its_magnet_temperature_and_its_screen(swee
     monkeypatch.setattr(O._sweep_journal, "create_sweep_journal", lambda *a, **k: written.update(k["request_body"]) or None)
     sweep(magnet_temp_c=20.0, cogging_screen=True)
     assert written["magnet_temp_c"] == 20.0 and written["cogging_screen"] is True
+
+
+@pytest.mark.parametrize("solo", [True, False])
+def test_a_point_whose_evaluation_dies_is_a_failed_point_with_its_reason(sweep, monkeypatch, solo):
+    monkeypatch.setattr(O, "serial_first_decision", lambda *a, **k: (solo, "test"))
+
+    def solve(overrides, current):
+        if overrides.get("tooth_width") in (2.0, 2.5) and current == 20.0:
+            raise RuntimeError("the worker went away")
+    res, _calls = sweep(solve)
+    assert res["n_total_points"] == 6 and (res["n_built"], res["n_failed"]) == (4, 2)
+    dead = [p for p in res["points"] if not p["feasible"]]
+    assert {(p["overrides"]["tooth_width"], p["current_a"], p["gamma_deg"]) for p in dead} == {(2.0, 20.0, 7.0), (2.5, 20.0, 7.0)}
+    assert all("the worker went away" in p["error"] and p["eligible"] is False and p["apply_eligible"] is False for p in dead)
+    assert not set(res["pareto_indices"]) & {res["points"].index(p) for p in dead}

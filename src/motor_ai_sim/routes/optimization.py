@@ -3322,6 +3322,14 @@ def _scan_worker(variables, operating_points, steps, coil_temp_c, ripple_max,
                                         gamma_deg=g)
             return i, _with_cogging(_mk_point(out, ov, I, gi, oi, g, oprpm, fp_before), geo_ov)
 
+        def _dead(i_t, exc):
+            """The failed point of an evaluation that raised: it stays on the chart and in the count with its reason, like any
+            other point that did not solve.  It used to vanish, and the sweep ended with fewer points than it was asked for."""
+            i, (gi, oi, ov, I, opg, _oprpm) = i_t
+            log.warning("sweep point %s at %.4g A failed: %s: %s", ov, I, type(exc).__name__, exc)
+            return i, dict(_point_from_eval({"ok": False, "error": "the evaluation failed: %s" % (str(exc) or type(exc).__name__)},
+                                            ov, I, gi, oi, ripple_max), gamma_deg=float(ov.get("gamma_deg", opg)))
+
         # PREFILL: instantly plot every point already in the cache (from prior
         # sweeps — survives a backend restart via .scan_cache.jsonl) with NO FEM
         # re-run, then compute ONLY the misses.  This is what makes a re-run's
@@ -3430,9 +3438,11 @@ def _scan_worker(variables, operating_points, steps, coil_temp_c, ripple_max,
                 i0, pt0 = _do(misses[0])
                 points[i0] = pt0
                 done += 1
-            except Exception as _e_sf:   # noqa: BLE001 — a dead first point
-                log.warning("sweep: the solo first point failed (%s); the "
-                            "rest fan out cold", _e_sf)
+            except Exception as _e_sf:   # noqa: BLE001 — a dead first point: the rest fan out cold
+                if not _scan_state["cancel"]:
+                    i0, pt0 = _dead(misses[0], _e_sf)
+                    points[i0] = pt0
+                    done += 1
             finally:
                 _solo_ctx["threads"] = None      # the fan-out stays one-thread
             misses = misses[1:]
@@ -3445,7 +3455,7 @@ def _scan_worker(variables, operating_points, steps, coil_temp_c, ripple_max,
         ex = ThreadPoolExecutor(max_workers=_n_pool)
         _sib_tok = _EVAL_SIBLINGS.set(min(len(misses), _n_pool))
         try:
-            futs = [ex.submit(_do, it) for it in misses]
+            futs = {ex.submit(_do, it): it for it in misses}
         finally:
             _EVAL_SIBLINGS.reset(_sib_tok)
         try:
@@ -3471,8 +3481,10 @@ def _scan_worker(variables, operating_points, steps, coil_temp_c, ripple_max,
                 for fut in just_done:
                     try:
                         i, pt = fut.result()
-                    except Exception:      # a single dead eval must not stall the sweep
-                        continue
+                    except Exception as exc:  # noqa: BLE001 - a single dead eval must not stall the sweep
+                        if _scan_state["cancel"]:
+                            continue          # ended by Stop: no failure
+                        i, pt = _dead(futs[fut], exc)
                     points[i] = pt
                     done += 1
                     # SWEEP JOURNAL: mark this point as done

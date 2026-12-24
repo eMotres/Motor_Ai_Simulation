@@ -267,3 +267,11 @@ def test_a_file_that_changes_only_the_quantity_keeps_the_piece_price_like_the_pa
     assert _costs(c, eng)[screw]["unit_price"] == 9.0
     _apply(c, eng, _xlsx(["Name", "Qty", "Unit price"], ["Screw M4", 4, 0.75]))
     assert _costs(c, eng)[screw]["unit_price"] == 3.0
+
+
+def test_a_file_that_changes_only_the_currency_of_a_line_is_applied_as_previewed(prod):
+    c, eng, screw = prod["client"], prod["engineer"], prod["screw"]["id"]
+    data = _xlsx(["Name", "Qty", "Price / motor", "Currency"], ["Screw M4", 6, 3, "USD"])
+    assert [x["field"] for x in _post(c, eng, data).json()["rows"][0]["changes"]] == ["currency"]
+    _apply(c, eng, data)
+    assert (_costs(c, eng)[screw]["unit_price"], _costs(c, eng)[screw]["currency"]) == (3.0, "USD")

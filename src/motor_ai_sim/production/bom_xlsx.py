@@ -514,7 +514,10 @@ def apply_to_costs(costs_doc: dict, plan: dict) -> None:
 
 
 def changes_costs(plan: dict) -> bool:
-    return any(values.get(f) not in (None, "") for values in (r["values"] for r in plan["rows"]) for f in ("unit_price", "note"))
+    """Whether the plan writes the cost file: a price or a note of any line, or another currency of a line that is there already (a new line
+    without a price carries only the default currency: nothing to write)."""
+    return any(values.get(f) not in (None, "") for values in (r["values"] for r in plan["rows"]) for f in ("unit_price", "note")) \
+        or any(c["field"] == "currency" for r in plan["rows"] if r["action"] == "update" for c in r["changes"])
 
 
 def public_plan(plan: dict) -> dict:

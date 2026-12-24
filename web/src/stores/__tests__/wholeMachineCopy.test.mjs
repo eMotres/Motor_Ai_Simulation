@@ -67,5 +67,5 @@ test('the keys are the ones the server resets', async () => {
 
 test('the loads of the page say that they are loads', () => {
   assert.match(read('../../lib/dutyApply.ts'), /updateGeometryViaApi\(p\.geometry, \{ whole: true \}\)/);
-  assert.match(read('../../components/compare/ComparePanel.tsx'), /\{ whole: true, \.\.\.\(winding \? \{ winding \} : \{\}\) \}/);
+  assert.match(read('../../lib/machineLoadDeps.ts'), /\{ whole: true, \.\.\.\(winding \? \{ winding \} : \{\}\) \}/);
 });

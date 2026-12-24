@@ -92,6 +92,26 @@ export function machineOfRow(params: Loose | null | undefined, results?: Loose |
   };
 }
 
+/** PURE.  The machine of a load payload (`GET /api/family/payload`, and the snapshot a private copy keeps of it). */
+export function machineOfPayload(payload: Loose | null | undefined): RowMachine {
+  const p = payload ?? {};
+  const obj = (v: unknown): Loose => (v && typeof v === 'object' ? v as Loose : {});
+  const sim = obj(p.sim), w = obj(p.winding), duty = obj(p.duty);
+  const six = Number(w.phases) === 6;
+  const connection = text(sim.connection);
+  const sd = text(duty.star_delta) ?? text(sim.star_delta);
+  const m = machineOfRow(obj(p.geometry));
+  return { ...m,
+    materials: Object.fromEntries(Object.entries(obj(p.materials))
+      .filter(([k, v]) => (ASSIGNABLE_PARTS as readonly string[]).includes(k) && text(v))) as Record<string, string>,
+    winding: connection ? { connection, phases: six ? 6 : 3,
+      ...(six ? { set1_paths: String(w.set1_paths ?? ''), set_neutrals: text(w.set_neutrals) ?? 'isolated' } : {}) } : null,
+    starDelta: (sd ?? 'star').toLowerCase().startsWith('d') ? 'delta' : 'star',
+    mode: sim.mode === 'motor' || sim.mode === 'generator' ? sim.mode : null,
+    current: num(sim.current_a), gamma: num(sim.gamma_deg), rpm: num(sim.rpm),
+    coilTemp: num(obj(duty.mesh)['sim.coilTemp']) };
+}
+
 export interface CompareLoadDeps {
   /** may this session write the shared machine?  false = the row lands in this browser's own copy */
   canWrite: boolean;

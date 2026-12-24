@@ -9,11 +9,12 @@
  */
 import React, { useEffect, useState } from 'react';
 import { Box, Typography, IconButton, Tooltip, Chip } from '@mui/material';
-import { useMotorStore } from '../../stores/motorStore';
 import { useAuth } from '../../contexts/AuthContext';
 import { TextPromptDialog, ConfirmDialog,
          type TextPromptState, type ConfirmState } from '../common/PromptDialogs';
-import { clearActiveDuty } from '../../lib/dutySettings';
+import { loadCompareRow, machineOfPayload } from '../../lib/compareApply';
+import { guardLoad } from '../../lib/loadGuard';
+import { machineLoadDeps } from '../../lib/machineLoadDeps';
 import { useTranslation } from 'react-i18next';
 import { nsT } from '../../i18n/nsT';
 
@@ -33,7 +34,6 @@ interface MyMotor {
 const MyMotorsPanel: React.FC = () => {
   useTranslation('motors'); // re-render on language change; lazy-loads the namespace
   const { user } = useAuth();
-  const { updateGeometryViaApi } = useMotorStore();
   const [mine, setMine] = useState<MyMotor[]>([]);
   const [shared, setShared] = useState<MyMotor[]>([]);
   const [msg, setMsg] = useState<string | null>(null);
@@ -59,49 +59,21 @@ const MyMotorsPanel: React.FC = () => {
 
   if (!user || (mine.length === 0 && shared.length === 0)) return null;
 
+  // The same road as a Compare row (lib/compareApply): the active die is released first, the geometry goes with its winding, nothing
+  // follows a refusal, and every material and the operating point go with it.  The write used to be taken for done, so after a refusal
+  // the winding and materials of the copy lay on the sheet of the previous motor.
   const applyMotor = async (m: MyMotor) => {
+    if (!(await guardLoad({ die: m.name, config: '', duty: null }))) return;
     setMsg(null);
     try {
       const r = await fetch(`${API}/api/my_motors/${encodeURIComponent(m.id)}/payload`);
       if (!r.ok) throw new Error((await r.json()).detail ?? `HTTP ${r.status}`);
-      const p = await r.json();
-      // A private copy is NOT a catalog duty: stop filing operating-point
-      // edits under whichever duty was selected before, or this motor's
-      // current / rpm / temperature would be written into that duty's
-      // per-duty memory and come back the next time it is opened.
-      try { clearActiveDuty(); } catch { /* memory is a convenience */ }
-      // For the OWNER this apply is a real PUT — a private copy of a catalog
-      // machine (same Ø, same slots/poles, edited magnet) would pass the die
-      // identity guard and be synced INTO the catalog die.  Release the server
-      // context first: no active die, nothing to sync into.
-      const { releaseFamilyContext } = await import('../../lib/familyContext');
-      await releaseFamilyContext(`My motors: ${m.name}`);
-      // Same client-side apply as an ordinary user's ▶ on a shared duty:
-      // local geometry merge (rides as ?geo=), materials overlay (?mat=),
-      // operating point into the panel's persisted values.
-      await updateGeometryViaApi(p.geometry);
-      try {
-        const cur = JSON.parse(localStorage.getItem('mat.assign.local') || '{}');
-        for (const part of ['magnet', 'stator_core', 'rotor_core']) {
-          if (p.materials?.[part]) cur[part] = p.materials[part];
-        }
-        localStorage.setItem('mat.assign.local', JSON.stringify(cur));
-        window.dispatchEvent(new CustomEvent('mat-assign-local-changed'));
-      } catch { /* quota */ }
-      const set = (k: string, v: unknown) => {
-        try { localStorage.setItem('sim.' + k, JSON.stringify(v)); } catch { /* quota */ }
-      };
-      if (p.sim) {
-        set('current', p.sim.current_a); set('gamma', p.sim.gamma_deg);
-        set('rpm', p.sim.rpm); set('frequency', p.sim.frequency);
-        set('opMode', p.sim.mode);
-        if (p.sim.connection) set('connection', p.sim.connection);
-        set('starDelta', (String(p.sim.star_delta ?? 'star').toLowerCase().startsWith('d')) ? 'delta' : 'star');
-      }
-      // Panels re-read their persisted fields (same contract as the catalog
-      // load — prevents the mounted panel's old state writing itself back).
-      window.dispatchEvent(new CustomEvent('sim-settings-restored'));
-      setMsg(`✓ '${m.name}' loaded (your copy)`);
+      const res = await loadCompareRow(m.name, machineOfPayload(await r.json()), machineLoadDeps(`My motors: ${m.name}`));
+      if (!res.ok) { setMsg(`✗ ${res.error}`); return; }
+      // The stored numbers of the previous motor leave the Simulation tab; the panels read their fields again.
+      for (const e of ['sim-design-applied', 'sim-settings-restored', 'family-machine-changed']) window.dispatchEvent(new CustomEvent(e));
+      setMsg(res.incomplete.length ? `✗ '${m.name}' is loaded only in part: ${res.incomplete.join('; ')}. Load it again before a run.`
+        : `✓ '${m.name}' loaded (your copy)`);
     } catch (e: any) { setMsg(`✗ ${e?.message ?? e}`); }
   };
 

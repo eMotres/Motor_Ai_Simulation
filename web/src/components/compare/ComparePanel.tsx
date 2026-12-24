@@ -39,7 +39,7 @@ import { nsT } from '../../i18n/nsT';
 import { coggingComparable, storedNumber } from '../../lib/coggingPp';
 import { isSweepRow, sweepMetricsComparable, shaftConventionComparable } from '../../lib/sweepSettings';
 import { loadCompareRow, machineOfRow, smoothOuterDiameter } from '../../lib/compareApply';
-import { releaseFamilyContext } from '../../lib/familyContext';
+import { machineLoadDeps } from '../../lib/machineLoadDeps';
 import { canWriteServer } from '../../lib/localAuth';
 import { guardLoad } from '../../lib/loadGuard';
 
@@ -457,7 +457,6 @@ const ComparePanel: React.FC = () => {
   const [editId,  setEditId]  = useState<string | null>(null);
   const [editName,setEditName]= useState('');
   const [applyMsg, setApplyMsg] = useState<string | null>(null);
-  const updateGeometryViaApi = useMotorStore(s => s.updateGeometryViaApi);
   const clearStlCache = useMotorStore(s => s.clearStlCache);
   const setActiveTab = useUIStore(s => s.setActiveTab);
   // column-picker for the TOP library table (persisted)
@@ -553,30 +552,7 @@ const ComparePanel: React.FC = () => {
     if (!(await guardLoad({ die: s.name, config: '', duty: null }))) return;
     setErr(null); setApplyMsg(`loading "${s.name}" …`);
     const canWrite = canWriteServer();
-    const res = await loadCompareRow(s.name, machineOfRow(s.params, s.results), {
-      canWrite,
-      release: () => releaseFamilyContext(`Compare apply: ${s.name}`),
-      writeGeometry: (geo, winding) => updateGeometryViaApi(
-        geo as Parameters<typeof updateGeometryViaApi>[0], { whole: true, ...(winding ? { winding } : {}) }),
-      patch: async (path, body) => {
-        try {
-          const r = await fetch(`${API}${path}`, {
-            method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-          });
-          if (r.ok) return null;
-          const d = (await r.json().catch(() => null))?.detail;
-          return `HTTP ${r.status}${typeof d === 'string' ? `: ${d}` : ''}`;
-        } catch (e) { return String((e as Error)?.message ?? e); }
-      },
-      localMaterials: (mats) => {
-        try {
-          const cur = JSON.parse(localStorage.getItem('mat.assign.local') || '{}');
-          localStorage.setItem('mat.assign.local', JSON.stringify({ ...cur, ...mats }));
-        } catch { /* quota */ }
-      },
-      setSim: (k, v) => { try { localStorage.setItem(`sim.${k}`, JSON.stringify(v)); } catch { /* quota */ } },
-      announce: (event, detail) => { window.dispatchEvent(new CustomEvent(event, { detail })); },
-    });
+    const res = await loadCompareRow(s.name, machineOfRow(s.params, s.results), machineLoadDeps(`Compare apply: ${s.name}`));
     if (!res.ok) { setApplyMsg(null); setErr(res.error); return; }
     // k_end belongs to the NEW geometry — re-seed it before the recompute or
     // the copper loss is scaled by the previous design's end-turn length.

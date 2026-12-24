@@ -4838,6 +4838,14 @@ def _fem_transient_sliding_band_once(
                                      # period (None = adaptive).  em_transient_eval's gap
                                      # refinement pins the first solve's ring so the rotor
                                      # angles (and the step snap) do not move.
+    stator_tube: Optional[dict] = None,  # a conducting TUBE / housing on the back of the
+                                     # stator: {"wall_mm": .., "sigma": S/m}.  Not in the mesh:
+                                     # its loss is an estimate from the solved field
+                                     # (simulation/stray_losses.py).  None = the result says
+                                     # "not computed", never zero.
+    end_metal: Optional[dict] = None,  # STATIONARY METAL beside the rotor's end faces:
+                                     # {"gap_mm": distance, or [one end, other end], "sigma": ..}.
+                                     # Same rule; the distance has no default.
     torque_method: Optional[str] = None,  # REPORTED torque: "coulomb" (DEFAULT since
                                      # 2026-09-30: Coulomb virtual-work waveform, mean and
                                      # ripple) or "hybrid_maxwell_ac" (energy / terminal-work
@@ -14011,6 +14019,27 @@ def _fem_transient_sliding_band_once(
     # other filter-like operations.)
     _P_fe_t = (_pcl_s + _pcl_r) * NS + (_ph_s + _ph_r) * NS
     P_fe_ser2 = _P_fe_t.tolist(); P_fe_avg2 = float(np.mean(_P_fe_t))
+    # METAL THE MESH DOES NOT CONTAIN (2026-12-24): a tube on the stator's back and
+    # stationary metal beside the rotor's ends.  Always reported: an estimate where
+    # the part is described, otherwise "not computed" with the reason and with what
+    # an aluminium part would take.  The field solve has no reaction of these parts,
+    # so their loss is billed like the iron's: in the total and off the shaft.
+    from motor_ai_sim.simulation.stray_losses import losses_outside_the_mesh as _outside
+    _mo_s, _mo_r = half["s"]["mesh"], half["r"]["mesh"]
+    _fe_m = mats_full.get(int(DOM_STATOR))
+    _outside_rep = _outside(
+        iron_x=_hsx2, iron_y=_hsy2, iron_tri=_mo_s.p[:, _mo_s.t[:3][:, _iron_s_idx]],
+        iron_bh=(getattr(_fe_m, "bh_curve", None)
+                 or [(0.0, 0.0), (10.0 / (MU0 * max(float(getattr(_fe_m, "mu_r", 1.0)), 1.0)), 10.0)]),
+        magnet_x=_hmx2, magnet_y=_hmy2, magnet_tri=_mo_r.p[:, _mo_r.t[:3][:, _mag_idx]],
+        magnet_hcx=(_Mx_glob * _br_glob)[_mag_idx], magnet_hcy=(_My_glob * _br_glob)[_mag_idx],
+        magnet_areas=areas_r[_mag_idx],
+        magnet_mu_r=next((float(_m.mu_r) for _m in (matr0.get(int(_t)) for _t in half["r"]["cells"])
+                          if _m is not None and (abs(_m.Mx) + abs(_m.My)) > 0), 1.0),
+        r_rotor_m=p.r_rotor_out, r_bore_m=p.r_stator_in, f_elec_hz=f_elec,
+        pole_pairs=int(pole_pairs), n_sectors=int(NS), stack_length_m=p.stack_length,
+        n_periods=float(n_periods), stator_tube=stator_tube, end_metal=end_metal)
+    P_outside_W = sum(float(_b.get("W") or 0.0) for _b in _outside_rep.values())
     # Per-term, per-half split of the iron loss (scaled to the whole machine).
     # Reported rather than re-derived: "the core loss looks low" is answerable
     # only by which TERM is low, and until now nothing downstream could see the
@@ -14445,7 +14474,7 @@ def _fem_transient_sliding_band_once(
     # again (until 2026-11-25 they were multiplied by _seg_k here, after a
     # full-sigma solve).  The SHAFT and the sleeve are untouched: each is one
     # continuous conductor, not a stack of slices.
-    P_tot_ser2 = [c + f + m + s + sl for c, f, m, s, sl in
+    P_tot_ser2 = [c + f + m + s + sl + P_outside_W for c, f, m, s, sl in
                   zip(P_cu_ser2, P_fe_ser2, P_mag_ser2, P_shaft_ser2,
                       P_sleeve_ser2)]
     P_loss_avg2 = float(np.mean(P_tot_ser2)) if P_tot_ser2 else 0.0
@@ -14797,7 +14826,7 @@ def _fem_transient_sliding_band_once(
     _omega_m2 = 2.0 * math.pi * rpm / 60.0
     P_airgap_avg2 = float(Tavg * _omega_m2)
     P_mech_avg2 = P_airgap_avg2 - (P_fe_avg2 + P_mag_avg2 + P_shaft_avg2
-                                   + P_sleeve_avg2)
+                                   + P_sleeve_avg2 + P_outside_W)
     # Terminal (winding) voltage V = R·i + dψ/dt, per STEP, exactly as the
     # time integration sees it (`_step_voltage_series`): the Crank–Nicolson
     # circuit row R·(i_k + i_{k−1})/2 + (ψ_k − ψ_{k−1})/Δt_k, i.e. the EXACT
@@ -15581,6 +15610,10 @@ def _fem_transient_sliding_band_once(
         # Retaining sleeve — all zeros (and absent from the loss map) on the
         # machines that have none, which is all of them but the large-format machine.
         "P_sleeve_eddy_W": P_sleeve_ser2,
+        # {"stator_tube", "end_metal"}: status, watts, reason, and what aluminium would take
+        # (stray_losses.py); watts of an "estimate" are in the totals below, a missing
+        # dimension is "not computed"
+        "losses_outside_mesh": _outside_rep,
         "P_loss_total_W": P_tot_ser2,
         "P_cu_dc_W": P_cu_dc2, "P_cu_ac_W": P_cu_ac_ser2,
         # Coupled σ·∂A/∂t solve (eddy=True) — the REPORTED copper AC / magnet
@@ -16143,6 +16176,9 @@ def em_transient_eval(
                                      # the transient just finished, kept instead of thrown
                                      # away, so the field views can render the run's own
                                      # field instead of re-solving it.
+    stator_tube: Optional[dict] = None,  # tube / housing on the stator's back and stationary
+    end_metal: Optional[dict] = None,    # metal beside the rotor's ends: loss estimates, see
+                                     # fem_transient_sliding_band
     torque_method: Optional[str] = None,  # "coulomb" (default) | "hybrid_maxwell_ac" | None
     gap_refine: bool = False,        # EXPLICIT opt-in only: re-solve with more gap layers per
                                      # side when the Coulomb self-check fails its 5 % gate.
@@ -16173,6 +16209,8 @@ def em_transient_eval(
         coil_temp_c=float(coil_temp_c),
         magnet_temp_c=(None if magnet_temp_c is None else float(magnet_temp_c)),
         **({} if shaft_temp_c is None else {"shaft_temp_c": float(shaft_temp_c)}),
+        **({} if not stator_tube else {"stator_tube": dict(stator_tube)}),
+        **({} if not end_metal else {"end_metal": dict(end_metal)}),
         end_winding_factor=float(end_winding_factor),
         rotor_eddy=bool(rotor_eddy), strand_bonding=strand_bonding,
         star_delta=star_delta,

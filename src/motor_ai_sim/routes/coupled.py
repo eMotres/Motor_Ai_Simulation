@@ -9779,9 +9779,10 @@ def _s1_verify(body: Dict[str, Any], *, cooling: Dict[str, Any], rpm: float,
             _k2 = (_i_br / float(i_solved)) ** 2
             if _mag_v is not None and magnet_temp_c_guess is not None:
                 magnet_temp_c_guess = round(amb + (_mag_v - amb) * _k2, 1)
-            _coil_v = _component(field_v, "winding").get(
-                "mean" if winding_mean else "max")
-            if _ccr._num(_coil_v) is not None:
+            # the coils' AVERAGE, the temperature every EM solve is run at
+            # (`_bulk_temp`): a map names it "avg"
+            _coil_v = _bulk_temp(_component(field_v, "winding"))
+            if _coil_v is not None:
                 coil_temp_c_guess = round(
                     amb + (float(_coil_v) - amb) * _k2, 1)
             i_now = _i_br

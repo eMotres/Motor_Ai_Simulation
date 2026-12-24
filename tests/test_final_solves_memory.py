@@ -66,7 +66,7 @@ def test_every_evaluation_of_a_search_knows_how_many_run_beside_it(monkeypatch):
     from test_optimizer_search_window import Machine
     monkeypatch.setattr(O, "_save_descent_state", lambda *a, **k: None)
     monkeypatch.setattr(O, "_archive_descent_run", lambda *a, **k: None)
-    monkeypatch.setattr(O, "_finalize_standard_shortlist", lambda **k: {"status": "failed", "reason": "-", "validated": [], "failed": []})
+    monkeypatch.setattr(O, "_finalize_standard_shortlist", lambda **k: {"status": "failed", "reason": "-", "cancelled": True})
     monkeypatch.setattr(O, "_job_workers", lambda: 3)
 
     class Told(Machine):

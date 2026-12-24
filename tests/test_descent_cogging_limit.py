@@ -254,7 +254,8 @@ def test_a_final_with_no_cogging_measurement_is_not_certified_when_the_run_measu
 
 
 def test_a_final_over_the_cogging_cap_is_not_certified_and_a_feasible_one_still_wins():
-    out = _finalize(lambda x, c: {"cog": 2.0 if x["g"] == 2 else 0.5}, cap=1.0)
+    # the start design is a little worse: on a tie it would stay the best of the run
+    out = _finalize(lambda x, c: {"cog": 2.0 if x["g"] == 2 else 0.5, "eff": 0.97 if x["g"] else 0.96}, cap=1.0)
     assert out["status"] == "certified" and out["winner"]["x"] == {"g": 1}
     assert [f["overrides"] for f in out["failed"]] == [{"g": 2}]
     assert "hard limit" in out["failed"][0]["reason"]

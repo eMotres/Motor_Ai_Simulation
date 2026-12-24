@@ -52,6 +52,7 @@ def test_the_reference_point_is_solved_at_the_speed_of_its_operating_point(sweep
 def test_the_journal_of_a_sweep_keeps_its_magnet_temperature_and_its_screen(sweep, monkeypatch):
     """What a restart builds from it: tests/test_sweep_resume.py."""
     written = {}
+    monkeypatch.setattr(O._sweep_journal, "load_sweep_journal", lambda *a, **k: None)      # not the one of the test before
     monkeypatch.setattr(O._sweep_journal, "create_sweep_journal", lambda *a, **k: written.update(k["request_body"]) or None)
     sweep(magnet_temp_c=20.0, cogging_screen=True)
     assert written["magnet_temp_c"] == 20.0 and written["cogging_screen"] is True

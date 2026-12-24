@@ -508,7 +508,7 @@ class MotorCtx:
         self.estimate = bool(raw.get("estimate"))
         self.turns, self.strip_mm, self.k, self.f = turns, strip_mm, k, f
         self.drive = s1.resolve_drive(self.m, drive_id)
-        self.lim = s1.limits_of(self.m)
+        self.lim = s1.continuous_limits(self.m)               # the S1 rating's limits: the rated winding temperature, not the insulation class
         self.od_m = float(self.m["thermal_geom"]["statorOD_mm"]) / 1000.0
         cap = board_cap_A if board_cap_A is not None else self.drive.get("I_cont_A")
         self.board_cap_A = float(cap) if cap else None

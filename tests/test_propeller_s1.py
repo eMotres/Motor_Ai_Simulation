@@ -1099,6 +1099,23 @@ def test_the_continuous_line_sits_at_the_rated_winding_and_a_caller_limit_still_
     assert hi["limit"]["rpm"] > r["limit"]["rpm"]
 
 
+def test_every_continuous_verdict_of_a_propeller_motor_uses_the_rated_winding():
+    """Independent review 2026-12-24: for the same motor the S1 rating stopped at the rated 180 °C, the Mission page and the
+    Designer's motor check at the 200 °C insulation class."""
+    from motor_ai_sim import propeller_mission as pm
+    lim = {"I_max_A": 60.0, "rpm_max": 12000.0, "magnet_C": 400.0}
+    m, rated = _model(limits=lim), s1._rated_winding_c()
+    assert s1.limits_of(m)["winding_C"] == 200.0 and rated == 180.0
+    env = s1.continuous_torque(m, 6000.0, 15.0)
+    assert env["limits"]["winding_C"] == rated and env["at"]["T_winding_C"] == pytest.approx(rated, abs=1.0)
+    ctx = pm.MotorCtx(m, turns=7, strip_mm=0.6, k=1.0, f=1.0, drive_id="sine", board_cap_A=None, kv_shown=None)
+    p = ctx.point(6000.0, 1.03 * env["torque_Nm"], 15.0, 25.0, None)
+    assert p["ok"] and rated < p["T_winding_C"] < 200.0 and p["reasons"] == ["winding_temperature"] and not p["continuous"]
+    # a model that states a lower limit of its own is not raised to the rated temperature
+    low = _model(limits={**lim, "winding_C": 155.0})
+    assert s1.continuous_limits(low)["winding_C"] == 155.0
+
+
 def test_an_undeclared_missing_loss_group_refuses_the_point_a_declared_one_does_not(tmp_path):
     # pre-merge review 2026-11-22 H10: an absent group is not 0 W unless the model says so
     m = _model()

@@ -1369,6 +1369,25 @@ def limits_of(m: Mapping[str, Any], winding_limit_c: Optional[float] = None,
             "demag_ref_A": _num(dm.get("I_limit_A")), "demag_ref_magnet_C": _num(dm.get("ref_magnet_C"))}
 
 
+def continuous_limits(m: Mapping[str, Any], winding_limit_c: Optional[float] = None,
+                      magnet_limit_c: Optional[float] = None) -> Dict[str, Any]:
+    """The limits a CONTINUOUS point of a propeller machine is judged by - the S1 rating, the Designer's motor check and the
+    Mission page read them here.
+
+    THE CONTINUOUS LIMIT IS THE RATED WINDING (owner 2026-10-20: «при первой загрузке текущая точка и rated должны
+    совпадать»): the coils at the application's rated temperature (180 °C, ``configure_limits.rated_winding``), not the
+    insulation class, which stays the overheat line.  A model that states a LOWER limit of its own keeps it; a caller's
+    own limit wins over both."""
+    rated = _rated_winding_c()
+    own = _num((m.get("limits") or {}).get("winding_C"))
+    if winding_limit_c is not None or (own is not None and own < rated):
+        return limits_of(m, winding_limit_c, magnet_limit_c)
+    lims = limits_of(m, rated, magnet_limit_c)
+    lims["winding_basis"] = ("rated winding temperature of a propeller machine "
+                             "(%g °C, configure_limits.rated_winding)" % lims["winding_C"])
+    return lims
+
+
 def _fixed_point(m: Mapping[str, Any], rpm: float, q_em: float, h: float, ambient_c: float,
                  cal: Mapping[str, float], drive: Mapping[str, Any], pack: Mapping[str, Any],
                  damping0: float, max_it: int) -> Dict[str, Any]:
@@ -1793,17 +1812,7 @@ def s1_rating(m: Mapping[str, Any], prop: pp.Propeller, *, ambient_c: float = 25
     drv = resolve_drive(m, drive, bc, esc_i_bus_A, esc_i_phase_A)
     drv["board_cooling_basis"] = bc_basis
     pk = resolve_pack(m, pack_v_min, pack_v_max, pack_i_max_A)
-    # THE CONTINUOUS LIMIT IS THE RATED WINDING (owner 2026-10-20: «при первой
-    # загрузке текущая точка и rated должны совпадать»): the S1 line is where a
-    # propeller machine's rated point sits — the coils at the application's rated
-    # temperature (180 °C, configure_limits.rated_winding) — not the insulation
-    # class, which stays the overheat line.  A caller's own limit still wins.
-    if winding_limit_c is None:
-        lims = limits_of(m, _rated_winding_c(), magnet_limit_c)
-        lims["winding_basis"] = ("rated winding temperature of a propeller machine "
-                                 "(%g °C, configure_limits.rated_winding)" % lims["winding_C"])
-    else:
-        lims = limits_of(m, winding_limit_c, magnet_limit_c)
+    lims = continuous_limits(m, winding_limit_c, magnet_limit_c)
     rho = pp.air_density(temp_c=ambient_c, altitude_m=altitude_m)
     prop_end = 1.5 * prop.rpm_range[1]
     hi = float(rpm_max) if rpm_max else min(lims["rpm_max"], prop_end)
@@ -1941,8 +1950,9 @@ def continuous_torque(m: Mapping[str, Any], rpm: float, air_speed_ms: float, *, 
     unless the caller adds it): ``load_point`` at rising torque (steps of ``step_Nm``, then bisection at the last passing step)
     until the winding or magnet limit, the current cap or the voltage at the pack minimum (``voltage_check``) stops it.
     Used to check an opt-in propeller operating point (rpm, power) against the motor (owner 2026-11-22).
+    The limits are the S1 rating's (``continuous_limits``).
     ``torque_Nm`` 0.0 = not even the first step holds; ``stops`` = what the next step breaks."""
-    lims = limits_of(m)
+    lims = continuous_limits(m)
     drv = resolve_drive(m)
     pk = resolve_pack(m)
     h = housing_film(float(air_speed_ms), ambient_c, float(m["thermal_geom"]["statorOD_mm"]) / 1000.0)

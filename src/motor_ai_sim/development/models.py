@@ -408,8 +408,9 @@ def _property_complete(item: Any, prop: dict) -> bool:
 
 def _inverted_pairs(field: dict, value: Any) -> list[tuple[str, str]]:
     """The `ordered_pairs` (lower bound, upper bound) of a structured field whose two stored numbers are inverted.  A pair with a
-    missing / non-numeric side is never reported (partial answers stay allowed); nothing is rewritten."""
-    if not isinstance(value, dict):
+    missing / non-numeric side is never reported (partial answers stay allowed); nothing is rewritten.  `ordered_pairs_unless_value`:
+    the battery window of 2_1 is not in use while the supply is a DC source or AC mains (its stored values are kept, not judged)."""
+    if not isinstance(value, dict) or _choice_holds(field.get("ordered_pairs_unless_value"), value):
         return []
     def number(v: Any) -> bool:
         return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
@@ -418,14 +419,15 @@ def _inverted_pairs(field: dict, value: Any) -> list[tuple[str, str]]:
 
 
 def ordered_pair_errors(draft: dict) -> list[dict]:
-    """A field with `ordered_pairs` (the generator output window 2_13) whose lower bound exceeds its upper bound: a validation error
-    on the lower bound's path, whether or not the field is required.  Unknown answers are skipped."""
+    """A field with `ordered_pairs` (the battery window 2_1, the generator output window 2_13, the ambient window 3_2) whose lower bound
+    exceeds its upper bound: a validation error on the lower bound's path, whether or not the field is required.  Unknown answers and
+    fields that do not apply (the ambient temperature of a liquid-cooled motor) are skipped."""
     errors = []
     for section in schema(int(draft.get("schema_version", 1)))["sections"]:
         area = draft.get("production", {}) if section["id"] == "production" else draft.get("fields", {})
         for field in section["fields"]:
             answer = area.get(field["id"])
-            if not field.get("ordered_pairs") or not isinstance(answer, dict) or answer.get("status") == "not_known_yet":
+            if not field.get("ordered_pairs") or not isinstance(answer, dict) or answer.get("status") == "not_known_yet" or not field_applies(field, draft):
                 continue
             for low, high in _inverted_pairs(field, answer.get("value")):
                 errors.append({"field": f"{field['id']}.{low}", "section": section["id"],

@@ -176,7 +176,10 @@ export interface TransientSummary {
   // the split.
   P_core_terms?: Record<string, { hysteresis_W: number; eddy_W: number;
                                   excess_W: number; k_f: number;
-                                  model?: string }>;
+                                  model?: string; billed?: string;
+                                  table_hz?: number[] | null;
+                                  beyond_table_pct?: number | null;
+                                  beyond_table_hz_pct?: number | null }>;
   /** The core loss per half [W] — the two halves of P_core_W the heat split
    *  below is built on. Absent on runs that predate the split. */
   P_core_stator_W?:    number;

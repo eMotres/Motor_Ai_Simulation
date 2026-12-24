@@ -294,6 +294,25 @@ t('the dq / torque tiles say which method produced them (the meaning differs fro
   assert.deepEqual(one(E.emTileRows(RUN, { rf: 1 }), 'rPhase').tipExtraKeys, ['emTiles.rAtSolve']);
 });
 
+t('iron loss read beyond the measured table is said on the tile and turns it amber', () => {
+  const half = (over) => ({ hysteresis_W: 10, eddy_W: 25, excess_W: 5, model: 'measured_surface', billed: 'table', table_hz: [30, 800], ...over });
+  const tile = (terms) => E.emTileRows({ ...RUN, P_core_W: 50, P_core_terms: terms }, VIEW).flat().find((x) => x.id === 'ironLoss');
+  const far = tile({ stator: half({ beyond_table_pct: 60, beyond_table_hz_pct: 58 }), rotor: half({ hysteresis_W: 2, eddy_W: 6, excess_W: 2, beyond_table_pct: 100 }) });
+  assert.equal(far.level, 'warn');
+  assert.ok(far.tipExtraKeys.includes('emTiles.ironBeyondTable') && far.tipExtraKeys.includes('emTiles.ironMeasured'));
+  assert.equal(far.tipVars.beyond, '68');            // (40 W x 60 % + 10 W x 100 %) / 50 W
+  assert.deepEqual([far.tipVars.f0, far.tipVars.f1], [30, 800]);
+  const inside = tile({ stator: half({ beyond_table_pct: 0.4 }) });
+  assert.equal(inside.level, undefined);
+  assert.ok(!inside.tipExtraKeys.includes('emTiles.ironBeyondTable'));
+  assert.equal(tile({ stator: half({}) }).level, undefined);          // an earlier run states no share: nothing is claimed
+  assert.ok(tile({ stator: half({ billed: 'formula', model: 'bertotti', beyond_table_pct: 0 }) }).tipExtraKeys.includes('emTiles.ironFormulaBilled'));
+  for (const l of ['en', 'zh-CN']) {
+    const d = loc(l).emTiles;
+    assert.ok(/\{beyond\}/.test(d.ironBeyondTable) && /\{f0\}/.test(d.ironBeyondTable) && d.ironFormulaBilled);
+  }
+});
+
 t('every label and tooltip key the tiles use exists in EN and ZH', () => {
   const get = (o, k) => k.split('.').reduce((a, x) => (a == null ? a : a[x]), o);
   const keys = new Set();

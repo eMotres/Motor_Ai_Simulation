@@ -867,6 +867,8 @@
     "benchAlt": "Bench small-signal: {bench} mH.",
     "partTip": "Part mass and its share of the active mass.",
     "partRefTip": "Customer-supplied part: it is in the field and in the losses but not billed in the mass; shown at the mass it was modelled at.",
+    "ironBeyondTable": "{beyond} % of this loss lies beyond the steel's measured table ({f0}-{f1} Hz): a stated extrapolation, not a measurement. It never falls below the table's own trend.",
+    "ironFormulaBilled": "The fitted formula gives more than the measured table here; the larger one is used.",
     "ironSplitStator": "Stator iron {st} W: hysteresis {sh} / eddy {se} / excess {sx} W.",
     "ironSplitRotor": "Rotor iron {rt} W: hysteresis {rh} / eddy {re} / excess {rx} W.",
     "ktTipPeak": "Kt from the KV beside it (from waveform peak: this run carries no no-load KV).",

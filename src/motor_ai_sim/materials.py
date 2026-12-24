@@ -25,7 +25,7 @@ import re
 import time
 from dataclasses import dataclass, field, fields as dataclass_fields, replace
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Tuple, Literal
+from typing import Any, Dict, Iterable, List, Optional, Tuple, Literal
 
 import yaml
 
@@ -212,7 +212,9 @@ class SteelMaterial:
     # check.  Optional: the older library entries do not carry it.
     thickness_mm: Optional[float] = None
 
-    # Bertotti model
+    # The text of the record, a description only: every record with a usable measured table P(B, f) is billed from the table
+    # and the others from the three coefficients, whatever stands here (core_loss_surface.wants_surface, owner 2026-12-24).
+    # Kept as written: the text is part of the material fingerprints of stored states.
     core_loss_model: str = "bertotti"
     core_loss_kh: float = 0.0        # W/(m³·Hz·T²)
     core_loss_kc: float = 0.0        # W/(m³·Hz²·T²)
@@ -698,6 +700,32 @@ class ConductorMaterial:
     def resistivity(self) -> float:
         """Electrical resistivity [Ω·m]."""
         return 1.0 / self.sigma if self.sigma > 0 else float("inf")
+
+
+def conductivity_at(card: Any, temp_c: Optional[float]) -> Tuple[float, str]:
+    """``(sigma [S/m], basis)`` of a material card at ``temp_c`` °C.
+
+    A card quotes its conductivity at 20 °C.  With a temperature coefficient of
+    resistance on the card (``thermal_alpha``, 1/K at 20 °C — the conductor
+    cards carry it) it is ``sigma / (1 + alpha (T - 20))``, the rule the winding
+    copper has always been taken to its temperature by.  A card without one (the
+    steels), or a run without a temperature, keeps the 20 °C value and the basis
+    says so: no coefficient is guessed.
+    """
+    s20 = float(getattr(card, "sigma", 0.0) or 0.0)
+    if s20 <= 0.0:
+        return 0.0, "the card has no conductivity"
+    if temp_c is None:
+        return s20, "card value at 20 C (no temperature given)"
+    alpha = getattr(card, "thermal_alpha", None)
+    if not alpha:
+        return s20, ("card value at 20 C (the card has no temperature "
+                     "coefficient of resistance)")
+    k = 1.0 + float(alpha) * (float(temp_c) - 20.0)
+    if not (math.isfinite(k) and k > 0.0):
+        raise ValueError("conductivity of %s at %r C: 1 + alpha (T - 20) = %r"
+                         % (getattr(card, "name", "?"), temp_c, k))
+    return s20 / k, "card value at 20 C taken to %.4g C" % float(temp_c)
 
 
 @dataclass
@@ -1432,9 +1460,10 @@ def effective_loss_surface(steel: Optional["SteelMaterial"]):
     """The record's MEASURED P(B, f) surface, or ``None`` for the Bertotti path.
 
     One place where "does this steel go through the surface?" is answered, so a
-    test, the solver and a report cannot each decide differently. The surface
-    carries ``effective_bertotti``'s coefficients with it — they are what it
-    blends into outside the measured envelope.
+    test, the solver and a report cannot each decide differently: every record
+    with a usable measured table does (owner 2026-12-24). The surface carries
+    ``effective_bertotti``'s coefficients with it — their frequency law carries
+    it beyond the last measured curve.
     """
     from motor_ai_sim.core_loss_surface import get_surface
     return get_surface(steel, effective_bertotti(steel))

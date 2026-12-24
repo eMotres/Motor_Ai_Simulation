@@ -58,6 +58,12 @@ def _cable_for(area_mm2: float) -> Optional[Dict[str, Any]]:
     return None
 
 
+def _k3_row_name(end3d) -> str:
+    """The row label of the per-length 3-D factor: which factor the numbers are (end3d_factors, 2026-12-24)."""
+    from motor_ai_sim.end3d_names import is_linked
+    return "k, flux linked by the coils" if is_linked(end3d) else "k_flux, mean gap field"
+
+
 def _num(v: Any, d: int = 3) -> Any:
     if isinstance(v, bool) or v is None:
         return None
@@ -564,7 +570,7 @@ def _build_calculator(wb, *, pp: Dict[str, Any], geo: Dict[str, Any],
     R_K3ON = r + 7
     # default: whatever the saved duties used, so the calculator reproduces the
     # card before anything is touched
-    k3_default = 1 if any(_g(d, "result.end3d_k") for d in duties) else 0
+    k3_default = 1 if any(_g(d, "headline.k", "result.end3d_k") for d in duties) else 0
     r = line(R_I, "Phase current", I0, "A rms",
              "rms current per phase", IN, "0.0")
     r = line(R_RPM, "Speed", rpm0, "rpm", "", IN, "0")
@@ -955,7 +961,7 @@ def _build_calculator(wb, *, pp: Dict[str, Any], geo: Dict[str, Any],
             .font = Font(bold=True, size=10)
         pts = sorted((float(a), float(b)) for a, b in kvL.items())
         hrow(ROW_KL, "stack length, mm", [p[0] for p in pts], 2, bold=True)
-        hrow(ROW_KK, "k_flux", [p[1] for p in pts], 4)
+        hrow(ROW_KK, _k3_row_name(pp.get("end3d")), [p[1] for p in pts], 4)
     elif kvL_stale:
         ws.cell(row=ROW_KL - 1, column=1, value="3-D end effect vs stack length")\
             .font = Font(bold=True, size=10)
@@ -1000,6 +1006,10 @@ def build_datasheet(*, die: str, cfg: str, die_doc: Dict[str, Any],
     # the line peak every voltage row shows: 3-D corrected exactly once (voltage_3d, 2026-12-15)
     from motor_ai_sim import voltage_3d as _V3
     _k_now = _V3.config_k_flux(die_doc, cfg_doc)
+    from motor_ai_sim import duty_headline as _DH
+    _e3_now = _DH.config_end3d(die_doc, cfg_doc)
+    from motor_ai_sim import end3d_names as _EN
+    _k_name = _EN.factor_name(_e3_now) if _e3_now else "the current 3-D record" if _k_now else "the factor stored with the duties"
     geo.update(cfg_doc.get("geometry_overrides") or {})
     wind = cfg_doc.get("winding") or {}
     mats = cfg_doc.get("materials") or {}
@@ -1015,6 +1025,10 @@ def build_datasheet(*, die: str, cfg: str, die_doc: Dict[str, Any],
                  or (coupled or {}).get(str(d.get("name") or ""))]
     if _computed:
         duties = _computed
+    # torque, power and efficiency are the ones of the catalogue row: read from the duty's own run, one definition (duty_headline)
+    _heads = [_DH.of(d, _e3_now, role) for d in duties]
+    duties = [_DH.view(d, _e3_now, role) for d in duties]
+    _head = {id(d): h for d, h in zip(duties, _heads)}
     # SHORT-TIME OR CONTINUOUS (owner 2026-10-19), read off each duty's stored
     # coupled record: a CONTINUOUS duty leads the card (it is the rating), a
     # SHORT-TIME one is never shown as the rating — it keeps its own column,
@@ -1166,41 +1180,60 @@ def build_datasheet(*, die: str, cfg: str, die_doc: Dict[str, Any],
         _mech_cache[key] = out
         return out
 
+    def _own_friction(d: Dict[str, Any], key: str) -> Optional[float]:
+        """The bearing or windage loss the duty's own run was billed with; None when it names none or ran at another speed."""
+        v, n0, n = _g(d, "summary." + key), _g(d, "rpm"), _g(d, "summary.rpm")
+        return float(v) if v is not None and (n0 is None or n is None or abs(float(n0) - float(n)) <= 0.5) else None
+
     def _p_bearings(d: Dict[str, Any]) -> Optional[float]:
-        m = _mech(d)
-        return None if not m else float(m.get("P_bearings_W") or 0.0)
+        v, m = _own_friction(d, "P_bearings_W"), _mech(d)
+        return v if v is not None else None if not m else float(m.get("P_bearings_W") or 0.0)
 
     def _p_windage(d: Dict[str, Any]) -> Optional[float]:
-        m = _mech(d)
-        return None if not m else float(m.get("P_windage_W") or 0.0)
+        v, m = _own_friction(d, "P_windage_W"), _mech(d)
+        return v if v is not None else None if not m else float(m.get("P_windage_W") or 0.0)
 
-    def _p_extra(d: Dict[str, Any]) -> float:
-        m = _mech(d)
-        return 0.0 if not m else float(m.get("P_mech_extra_W") or 0.0)
+    def _p_extra(d: Dict[str, Any]) -> Optional[float]:
+        """Bearings + windage of the duty: the run's own numbers, else the analytic model; None = not known, never 0."""
+        parts = [v for v in (_p_bearings(d), _p_windage(d)) if v is not None]
+        return sum(parts) if parts else None
 
-    def _eta_shaft(d: Dict[str, Any]) -> Optional[float]:
-        """Efficiency AT THE SHAFT: the electromagnetic one with the mechanical
-        losses put where they physically sit — between the rotor and the coupling.
+    def _is_gen(d: Dict[str, Any]) -> bool:
+        return str(_g(d, "summary.op_mode") or d.get("mode") or role).lower().startswith("gen")
 
-        Motoring they come off the output, generating they go onto the input,
-        so the same two numbers give ``eta·(1 - x)`` and ``eta/(1 + x)`` with
-        ``x = P_mech_extra / P_mech``.  Deliberately DERIVED from the row above
-        rather than recomputed from a loss sum: the two must never disagree.
-        """
-        if not _has_brg:
-            return None
-        eta = _g(d, "result.efficiency_pct")
-        p_mech = _g(d, "summary.P_mech_W")
-        if p_mech is None:
-            t, n = _g(d, "torque_nm", "summary.T_em_avg_Nm"), _g(d, "rpm")
-            p_mech = (abs(float(t)) * 2 * math.pi * float(n) / 60.0
-                      if (t and n) else None)
-        if eta is None or not p_mech:
-            return None
-        x = _p_extra(d) / abs(float(p_mech))
-        gen = str(d.get("mode") or role).lower().startswith("gen")
-        k = (1.0 / (1.0 + x)) if gen else max(0.0, 1.0 - x)
-        return float(eta) * k
+    def _rotor_w(d: Dict[str, Any]) -> Optional[float]:
+        """The power between the machine's own losses and the bearings [W]: the run's, with its 3-D factor; for a duty saved
+        without a run, its saved power with the friction it was saved with put back."""
+        run = _head[id(d)]["run"]
+        if run:
+            return run["rotor_w"]
+        p, t, n = _g(d, "power_kw"), _g(d, "torque_nm"), _g(d, "rpm")
+        w = abs(float(p)) * 1000.0 if p is not None else abs(float(t)) * 2 * math.pi * float(n) / 60.0 if t and n else None
+        x = float(_g(d, "result.loss_mech_w") or 0.0)
+        return None if w is None else w - x if _is_gen(d) else w + x
+
+    def _effs(d: Dict[str, Any]) -> Tuple[Optional[float], Optional[float]]:
+        """``(electromagnetic, at the shaft)`` [%].  Bearings and windage are taken ONCE: off a motor's output, onto a generator's
+        input.  The saved efficiency already contains them when the save named them (2026-12-24: they were taken off again)."""
+        h, x, gen = _head[id(d)], _p_extra(d), _is_gen(d)
+        run, saved = h["run"], _g(d, "result.efficiency_pct")
+        if run and h["efficiency_pct"] == run["efficiency_pct"]:
+            em = run["efficiency_em_pct"]                # None: nothing is delivered at this point
+            return em, None if em is None else _DH.efficiencies(run["rotor_w"], run["loss_w"], x, gen)[1]
+        w = _rotor_w(d)                                  # a saved number without its run, or of another solve
+        if saved is None or _g(d, "result.loss_mech_w") is not None:
+            return _DH.efficiencies(w, _g(d, "result.loss_w"), None, gen)[0], saved
+        if x is None or not w:
+            return saved, None
+        return saved, float(saved) * (1.0 / (1.0 + x / w) if gen else max(0.0, 1.0 - x / w))
+
+    def _p_elec(d: Dict[str, Any]) -> Optional[float]:
+        """Electrical power at the winding [W], on the same basis as the power of the card."""
+        p, loss = _rotor_w(d), _g(d, "result.loss_w", "summary.P_loss_total_W")
+        if p is None or loss is None:
+            v = _g(d, "summary.P_elec_in_solved_W")
+            return None if v is None else abs(float(v))
+        return abs(p - float(loss)) if _is_gen(d) else abs(p + float(loss))
 
     # ── the CONTROLLER's two numbers (2026-09-22) ───────────────────────────
     # The inverter is a separate machine with a separate efficiency, and the
@@ -1288,7 +1321,11 @@ def build_datasheet(*, die: str, cfg: str, die_doc: Dict[str, Any],
     mass = ([float(_mi["full_kg"]) if (m is not None and not _partial) else m for m in mass_active])
     mass_full_for_km = float(_mi["full_kg"]) if (not _partial and _mi.get("full_kg")) else None
 
-    row("Power (kW)", P_kw, "shaft power at this point", 2, bold=True)
+    def _fine(vals: List[Any]) -> List[Any]:
+        """The digits of the catalogue row: a 6 W motor printed 0.01 kW."""
+        return [_num(v, _DH.decimals(v)) for v in vals]
+
+    row("Power (kW)", _fine(P_kw), "shaft power at this point", 9, bold=True)
     # WHICH SHAFT-POWER CONVENTION EACH COLUMN IS ON (owner 2026-11-25, motor_ai_sim.shaft_convention): a duty solved
     # before it keeps its numbers, so its power and efficiency put every loss on the electrical side
     _conv = [_g(d, "summary.shaft_convention") == "fe_on_shaft_k3d_v1" for d in duties]
@@ -1297,23 +1334,28 @@ def build_datasheet(*, die: str, cfg: str, die_doc: Dict[str, Any],
                                   for c in _conv],
             "on the current basis the core and rotor losses are shaft loads and the 3-D factor applies to the "
             "converted power only; an earlier run is not comparable with it", 0)
-    row("Torque (N·m)", T_nm,
-        "average electromagnetic torque over one electrical period", 2, bold=True)
+    _bases = list(dict.fromkeys(_head[id(d)]["basis"] for d in duties)) or [_DH.AS_STORED]
+    if len(_bases) > 1:
+        row("Torque basis", [{_DH.SHAFT: "shaft", _DH.FIELD_K: "electromagnetic", _DH.EM_3D: "electromagnetic", _DH.EM_2D: "electromagnetic, 2-D",
+                              _DH.AS_STORED: "as saved"}[_head[id(d)]["basis"]] for d in duties],
+            "what the torque of each column is: " + "; ".join(_DH.TORQUE_WORDS[b] for b in _bases), 0)
+    row("Torque (N·m)", _fine(T_nm), _DH.TORQUE_WORDS[_bases[0]] if len(_bases) == 1 else "see the torque basis of each column above", 9, bold=True)
     row("Speed (rpm)", [_g(d, "rpm") for d in duties], "", 0, bold=True)
     poles = int(geo.get("num_poles") or 0)
     row("Electrical frequency (Hz)",
         [(float(_g(d, "rpm") or 0) / 60.0 * poles / 2) if poles else None for d in duties],
         "speed × pole pairs — what the controller and the iron see", 1)
-    row("Efficiency (%)", [_g(d, "result.efficiency_pct") for d in duties],
-        "electromagnetic: rotor power / (rotor power + the copper, iron and "
-        "magnet losses below)"
+    _eta = [_effs(d) for d in duties]
+    row("Electromagnetic efficiency (%)" if _has_brg else "Efficiency (%)", [e[0] for e in _eta],
+        "electromagnetic, between the winding and the rotor: a motor's rotor power / its electrical input, a generator's "
+        "electrical output / its rotor power, with the copper, iron and magnet losses below"
         + (" — the mechanical losses are in the row beneath" if _has_brg else
            "; bearing and windage losses are NOT included"), 2, bold=True)
     if _has_brg:
-        row("Shaft efficiency (%)", [_eta_shaft(d) for d in duties],
+        row("Shaft efficiency (%)", [e[1] for e in _eta],
             "the same number with the BEARING and WINDAGE losses put where they "
             "sit — between the rotor and the coupling. This is what a dynamometer "
-            "on the shaft reads. Analytic (SKF frictional-moment model + windage), "
+            "on the shaft reads, and the efficiency of the catalogue. Analytic (SKF frictional-moment model + windage), "
             "not FEM", 2, bold=True)
     if _has_ctrl:
         row("Inverter efficiency (%)",
@@ -1469,9 +1511,15 @@ def build_datasheet(*, die: str, cfg: str, die_doc: Dict[str, Any],
             "mesh refinement"
             + ("; at " + " / ".join(_locs) + " (rotor frame)" if _locs else ""),
             1)
-    if any(_setting(d, "sim.magnetTempC") is not None for d in duties):
+    from motor_ai_sim.motor_tests.compare import summary_magnet_temp_c
+
+    def _t_magnet(d: Dict[str, Any]) -> Any:
+        """What the run says it was solved at (a coupled run finds its own temperature); the panel's setting only without it."""
+        v = summary_magnet_temp_c(_g(d, "summary"))
+        return v if v is not None else _setting(d, "sim.magnetTempC")
+    if any(_t_magnet(d) is not None for d in duties):
         row("Magnet temperature (°C)",
-            [_setting(d, "sim.magnetTempC") for d in duties],
+            [_t_magnet(d) for d in duties],
             "the temperature the magnets were SOLVED at — Br and the knee field "
             "both ride on it, so a duty solved cold is not the same machine as "
             "the same duty solved hot", 0)
@@ -1484,10 +1532,7 @@ def build_datasheet(*, die: str, cfg: str, die_doc: Dict[str, Any],
          for i in range(len(duties))],
         "active parts only: full mass incomplete" if _partial else _full_what, 2)
     def _kt(i: int) -> Optional[float]:
-        v = _g(duties[i], "summary.Kt_Nm_per_Arms")
-        if v is not None:
-            return float(v)
-        cur = _g(duties[i], "current_arms")
+        cur = _g(duties[i], "summary.I_phase_rms_A", "current_arms")
         return abs(float(T_nm[i])) / float(cur) if (T_nm[i] and cur) else None
 
     from motor_ai_sim import kv_kt as _KK
@@ -1503,19 +1548,26 @@ def build_datasheet(*, die: str, cfg: str, die_doc: Dict[str, Any],
     def _S_kva(d: Dict[str, Any]) -> Optional[float]:
         v = _g(d, "summary.V_phase_rms_V")
         i = _g(d, "current_arms", "summary.I_phase_rms_A")
-        return 3 * float(v) * float(i) / 1000.0 if (v and i) else None
+        # the solve's 2-D voltage with the factor the voltage row of this card carries
+        return 3 * float(v) * float(_V3.peak(d, _k_now)["k"] or 1.0) * float(i) / 1000.0 if (v and i) else None
 
     row("Apparent power (kVA)", [_S_kva(d) for d in duties],
         "3 × phase volts × phase amps — what the inverter must be rated for", 2)
-    row("Power factor",
-        [(abs(float(_g(d, "summary.P_elec_in_solved_W") or 0)) / (_S_kva(d) * 1000.0))
-         if _S_kva(d) else None for d in duties],
-        "electrical power over apparent power; a low value means the inverter "
-        "carries current that does no work", 3)
+    def _pf(d: Dict[str, Any]) -> Optional[float]:
+        """Of the solve itself: its terminal power over its own volts and amps.  The 3-D factor sits on the volts and on the
+        converted power, not on the losses, so a ratio of corrected numbers can pass 1 (1.003 on a 200 mm motor)."""
+        v, i, p = _g(d, "summary.V_phase_rms_V"), _g(d, "current_arms", "summary.I_phase_rms_A"), _g(d, "summary.P_elec_in_solved_W")
+        if v and i and p is not None:
+            return abs(float(p)) / (3.0 * float(v) * float(i))
+        pf = _p_elec(d) / (_S_kva(d) * 1000.0) if _S_kva(d) and _p_elec(d) is not None else None
+        return pf if pf is not None and pf <= 1.0 else None
+
+    row("Power factor", [_pf(d) for d in duties],
+        "electrical power over apparent power, both of the solve; a low value means the "
+        "inverter carries current that does no work", 3)
     if batt.get("v_nom"):
         row(f"DC current at {batt['v_nom']:g} V pack (A)",
-            [(abs(float(_g(d, "summary.P_elec_in_solved_W") or 0)) / float(batt["v_nom"]))
-             or None for d in duties],
+            [((_p_elec(d) or 0.0) / float(batt["v_nom"])) or None for d in duties],
             "average bus current at the nominal pack voltage — sizes the cabling "
             "and the fuse", 1)
     row("Motor constant Km (N·m/√W)",
@@ -1649,7 +1701,7 @@ def build_datasheet(*, die: str, cfg: str, die_doc: Dict[str, Any],
             "as rotating discs, at the mechanical clearance (stator bore minus "
             "the rotor OD including any sleeve). ANALYTIC, not FEM", 2)
         row("Total losses incl. mechanical (W)",
-            [(None if _g(d, "result.loss_w", "summary.P_loss_total_W") is None
+            [(None if _g(d, "result.loss_w", "summary.P_loss_total_W") is None or _p_extra(d) is None
               else float(_g(d, "result.loss_w", "summary.P_loss_total_W"))
               + _p_extra(d)) for d in duties],
             "everything above: copper, iron, magnets and solid parts, bearings "
@@ -1773,7 +1825,7 @@ def build_datasheet(*, die: str, cfg: str, die_doc: Dict[str, Any],
         ("windings between the lines: V_line = V_winding, I_line = √3·I_winding"
          if _delta else
          "isolated neutral: V_line = √3·V_phase, I_line = I_phase"))
-    # the 3-D corrected KV, corrected once (voltage_3d.kv: a stamped result as stored, a 2-D one / k)
+    # the 3-D corrected KV, corrected once (voltage_3d.kv: the 2-D value / the current factor)
     _kvp = next((p for p in (_V3.kv(d, _k_now) for d in duties) if p["v"]), {"v": None, "basis": None})
     kv = _kvp["v"]
     one("Motor constant KV (rpm/V)", kv,
@@ -1792,7 +1844,7 @@ def build_datasheet(*, die: str, cfg: str, die_doc: Dict[str, Any],
                  and float(_g(d, "summary.I_phase_rms_A") or 0) > 0), None)
     if _ktd is not None:
         one("Torque per ampere at this load, T / I (N·m/A rms)",
-            float(_g(_ktd, "summary.T_em_avg_Nm"))
+            abs(float(_g(_ktd, "torque_nm", "summary.T_em_avg_Nm")))
             / float(_g(_ktd, "summary.I_phase_rms_A")),
             "T/I at the duty point; saturation included, so it is not Kt "
             "(the no-load Kt above)", 4)
@@ -1939,11 +1991,13 @@ def build_datasheet(*, die: str, cfg: str, die_doc: Dict[str, Any],
             "the grade's class limit; a typed magnet temperature may not exceed it", 0)
     one("Stator core steel", mats.get("stator_core"))
     one("Rotor core steel", mats.get("rotor_core"))
-    k3 = next((_g(d, "result.end3d_k") for d in duties if _g(d, "result.end3d_k")), None)
+    # the factor the voltages and KV of this sheet are shown with (voltage_3d): the current record's, else the stored stamp
+    k3 = _k_now or next((_g(d, "result.end3d_k") for d in duties if _g(d, "result.end3d_k")), None)
     if k3:
         one("3-D end-effect factor", k3,
-            "flux spilling past the ends of the stack that a 2-D model cannot see "
-            "— torque, back-EMF and KV here already include it", 4)
+            "flux spilling past the ends of the stack that a 2-D model cannot see (%s) "
+            "— torque, back-EMF and KV here already include it; a run on the shaft-side convention keeps the factor it was "
+            "solved with" % _k_name, 4)
     # the factor each duty was actually solved with — it is a property of the
     # winding, so it is shown flat when the duties agree and per duty when they
     # do not (a disagreement is worth seeing, not worth hiding)
@@ -2249,7 +2303,7 @@ def build_datasheet(*, die: str, cfg: str, die_doc: Dict[str, Any],
                 cell.alignment = right
                 cell.border = border
             rc += 1
-            wsc.cell(row=rc, column=1, value="k_flux").border = border
+            wsc.cell(row=rc, column=1, value=_k3_row_name(pp.get("end3d"))).border = border
             for i, (_L, k_) in enumerate(pts):
                 cell = wsc.cell(row=rc, column=2 + i, value=_num(k_, 4))
                 cell.alignment = right
@@ -2392,12 +2446,11 @@ def build_datasheet(*, die: str, cfg: str, die_doc: Dict[str, Any],
          "set — not a scaling formula and not a similar motor. Each duty column is "
          "one transient run over an electrical period."),
         ("Torque",
-         "Average electromagnetic torque, energy (flux-linkage) method, with the "
-         "3-D end-effect factor applied. It is the torque at the rotor, before "
-         "bearing friction."),
+         "; ".join(_DH.TORQUE_WORDS[b] for b in _bases).capitalize()
+         + ". Energy (flux-linkage) method. Bearing friction is not taken off."),
         ("Efficiency",
-         "Rotor power divided by rotor power plus the copper, iron and magnet "
-         "losses listed."
+         "Output over input between the winding and the rotor: a motor's rotor power over that power plus the copper, iron and "
+         "magnet losses listed, a generator's rotor power less these losses over the rotor power."
          + (" SHAFT EFFICIENCY beside it is the same number with the bearing "
             "and windage losses taken off, which is what a dynamometer on the "
             "shaft reads. Those two come from the SKF frictional-moment model "

@@ -199,7 +199,7 @@ def test_the_datasheet_calculator_reads_the_self_rows(tmp_path):
     wb = Workbook()
     _build_calculator(wb, pp=pp, geo={"num_poles": 14}, wind={}, duties=[])
     rows = [[c.value for c in r] for ws in wb.worksheets for r in ws.iter_rows()]
-    kk = next(r for r in rows if r and r[0] == "k_flux")
+    kk = next(r for r in rows if r and str(r[0]).startswith("k_flux"))       # the label names which factor the row holds
     assert [v for v in kk[1:] if isinstance(v, (int, float))] == pytest.approx([KS, 0.973], abs=1e-4)
 
 

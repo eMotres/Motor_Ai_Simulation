@@ -483,6 +483,8 @@ export interface DutyCycleLimits {
   s2_end_state_c?: Record<string, number>;
   s2_winding_hot_end_c?: number;
   s2_note?: string;
+  /** without a time: does the machine settle below every limit? */
+  s2_s1_established?: boolean;
   /** the duty ratio the class allows, against the one that was asked for */
   ed_allowable_pct?: number | null;
   ed_requested_pct?: number | null;

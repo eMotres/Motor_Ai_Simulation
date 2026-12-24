@@ -229,6 +229,57 @@ def end_deficit_check(curve: Sequence[dict], ref_stack_mm: float,
     return out
 
 
+#: the largest relative distance of a row from the straight line psi = a (L - d) before the end length is refused
+LINKAGE_MAX_RESIDUAL = 0.003
+
+
+def linkage_fit(curve: Sequence[dict], pole_pitch_mm: Optional[float] = None) -> dict:
+    """The END LENGTH of the coils' linkage from the rows of a stack-length sweep (physics review 2026-12-23).
+
+    Every millimetre of a stack longer than its two end zones adds the same flux to the coils, so the no-load linkage is a
+    straight line, psi(L) = a (L - d); ``a`` is the long-stack value (what a 2-D model stands for, on THIS 3-D mesh) and
+    ``d`` the length whose flux the two ends lose.  The factor every torque, EMF and voltage carries is then
+    ``k_link(L) = psi(L) / (a L) = 1 - d / L``.  No 2-D model enters.
+
+    Rows: finite ``psi_link_Wb`` at ``END_ZONE_POLE_PITCHES`` pole pitches and longer.  ``verdict``: "OK" (3+ rows within
+    ``LINKAGE_MAX_RESIDUAL`` of the line), "TWO ROWS" (exact line, no residual to judge) or "NOT COMPUTED" with a
+    ``reason`` and ``end_length_mm`` None."""
+    l_min = END_ZONE_POLE_PITCHES * float(pole_pitch_mm) if pole_pitch_mm and pole_pitch_mm > 0 else 0.0
+    pts: Dict[float, float] = {}
+    for r in curve:
+        try:
+            L, psi = float(r["stack_mm"]), float(r["psi_link_Wb"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if math.isfinite(L) and math.isfinite(psi) and L > 0 and psi > 0 and L >= l_min * (1.0 - 1e-9):
+            pts[round(L, 9)] = psi
+    rows = sorted(pts.items())
+    out = dict(rule="psi(L) = a (L - d) over the rows at >= %g pole pitches; k_link(L) = 1 - d / L" % END_ZONE_POLE_PITCHES,
+               rows_mm=[L for L, _ in rows], psi_Wb=[q for _, q in rows], l_min_fit_mm=l_min, n_rows=len(rows),
+               slope_Wb_per_mm=None, end_length_mm=None, max_residual_rel=None, verdict="NOT COMPUTED")
+    if len(rows) < 2:
+        out["reason"] = "fewer than two stack lengths with a coil linkage outside the end zone"
+        return out
+    if rows[-1][0] / rows[0][0] < MIN_SPAN_RATIO:
+        out["reason"] = "the lengths span only %.3f x (< %g)" % (rows[-1][0] / rows[0][0], MIN_SPAN_RATIO)
+        return out
+    x = np.array([L for L, _ in rows])
+    y = np.array([q for _, q in rows])
+    a = float(((x - x.mean()) * (y - y.mean())).sum() / ((x - x.mean()) ** 2).sum())
+    if not (a > 0.0):
+        out["reason"] = "the linkage does not grow with the stack"
+        return out
+    d = float(x.mean() - y.mean() / a)
+    res = float(np.max(np.abs(y - a * (x - d)) / y))
+    out.update(slope_Wb_per_mm=a, max_residual_rel=res)
+    if res > LINKAGE_MAX_RESIDUAL:
+        out["reason"] = "the linkage is not a straight line in L: a row is %.2f %% off (> %.2f %%)" % (
+            100 * res, 100 * LINKAGE_MAX_RESIDUAL)
+        return out
+    out.update(end_length_mm=d, verdict="OK" if len(rows) >= 3 else "TWO ROWS")
+    return out
+
+
 # --------------------------------------------------------------------------
 # one solve
 # --------------------------------------------------------------------------
@@ -773,6 +824,18 @@ def run_stage_a(geo_override: Optional[dict] = None,
               f"{sect2d.meta['n_periodic_curves']} periodic curves", flush=True)
 
     solves: List[dict] = []
+    link_errors: List[str] = []
+
+    def _linkage(ss_: SectorSolve) -> Optional[float]:
+        """What the coils link in this solution [Wb per series circuit]; a failure is recorded, never fatal: the gap
+        factor of the run stays usable without it."""
+        try:
+            from .loaded import coil_linkage, linkage_amplitude, unit_phase_windings
+            un = unit_phase_windings(section, stack_mm=ss_.stack_mm)
+            return linkage_amplitude(coil_linkage(ss_, un))
+        except Exception as exc:                                  # noqa: BLE001 - an extra result, not an input
+            link_errors.append("L = %g mm: %s: %s" % (ss_.stack_mm, type(exc).__name__, str(exc)[:200]))
+            return None
 
     def _record(tag: str, ss: SectorSolve) -> dict:
         pic = ss.sol.picard or {}
@@ -860,6 +923,7 @@ def run_stage_a(geo_override: Optional[dict] = None,
                    B1_mid_T=p_i["B1_mid_T"],
                    k_flux_self=p_i["k_flux_self"],
                    k_flux=p_i["k_flux_self"],   # rescaled once 2D is known
+                   psi_link_Wb=_linkage(ss_i),
                    ndofs=ss_i.sol.ndofs, elements=ss_i.tm.n_elements,
                    wall_s=ss_i.wall_s,
                    picard_converged=(ss_i.sol.picard or {}).get("converged"))
@@ -999,6 +1063,16 @@ def run_stage_a(geo_override: Optional[dict] = None,
                 "not M (see ref2d's docstring); (2) the axial mesh (n_stack) of "
                 "the longer rows.")
 
+    # ---- the flux the coils link --------------------------------------
+    linkage = linkage_fit(curve, math.pi * float(section.mid_r_mm) / max(1, int(section.pole_pairs)))
+    if link_errors:
+        linkage["errors"] = link_errors
+    link_d = linkage.get("end_length_mm")
+    if verbose:
+        print("    linked flux: %s" % (("end length %.3f mm -> k_link = %.4f at %g mm (%s)"
+                                        % (link_d, 1.0 - link_d / section.stack_mm, section.stack_mm, linkage["verdict"]))
+                                       if link_d is not None else "not computed: %s" % linkage.get("reason")), flush=True)
+
     passport = dict(
         version=PASSPORT_VERSION,
         generated_utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -1055,6 +1129,11 @@ def run_stage_a(geo_override: Optional[dict] = None,
         two_d=two_d,
         demag=demag,
         l_stack_curve=curve,
+        # the factor of torque, EMF, KV and voltage: the flux LINKED BY THE COILS (end3d_factors.with_linkage applies it);
+        # k_flux above stays what it was, the mean gap field inside the stack.  Absent when it could not be computed.
+        linkage=linkage,
+        **({} if link_d is None else dict(link_end_length_mm=float(link_d),
+                                          k_link=float(1.0 - link_d / section.stack_mm))),
         k_flux_vs_L_method=(K_FLUX_VS_L_OWN_MID if b1_2d is not None
                             else K_FLUX_VS_L_SELF),
         bracket=bracket,

@@ -1059,14 +1059,14 @@ def _em_detail(doc, D: Dict[str, Any]) -> None:
            widths_cm=[6.4, 3.6, 12.0])
     # The "both columns are printed" footnote belongs to the TORQUE table,
     # which has two of them (reviewer 2026-09-14, B1).
-    _p(doc, R.em_k3d_note(R._g(em, "end3d.k_flux")), size=9.5, italic=True,
+    _p(doc, R.em_k3d_note(R._g(em, "end3d.k_flux"), R._g(em, "end3d")), size=9.5, italic=True,
        color=NOTE)
     _crows = R.em_constant_rows(em, _em_sine(D), _drive(D))
     if len(_crows) > 1:
         _h(doc, "Machine constants", 2)
         _table(doc, _crows, size=10.5, widths_cm=[6.4, 3.6, 12.0])
         _p(doc, R.em_constants_note(R._g(em, "end3d.k_flux"), _drive(D),
-                                    R.torque_factor_3d(em)),
+                                    R.torque_factor_3d(em), R._g(em, "end3d")),
            size=9.5,
            italic=True, color=NOTE)
     # …AND THE SAME CONSTANTS AT 20 °C (owner 2026-09-18) — the numbers a

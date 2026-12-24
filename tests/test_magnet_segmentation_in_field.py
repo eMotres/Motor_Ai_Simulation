@@ -7,6 +7,10 @@ therefore carried the eddy currents, the screening and the drag of an axially
 infinite magnet, and the Coulomb (rotor-side) torque held that drag, while the
 reported loss was the scaled solid-block figure.  Now the magnet bodies are
 solved with sigma_eff = factor * sigma and the watts are not scaled again.
+Since 2026-12-24 that one factor only sets the reaction in the field; the watts
+are read from the solved field mode by mode for pieces of the real length
+(simulation/magnet_ends.py), and "factor" of the report is their share of an
+infinitely long magnet's loss, solid magnets included.
 
 This file is the small synthetic version of the three-variant experiment of the
 audit (a: full sigma, watts x factor; b: sliced, sigma x factor in the field;
@@ -15,7 +19,7 @@ fixture of tests/test_physics_regression.py with coupled eddy + rotor eddy and
 the Coulomb torque, at 60 000 rpm so the magnet eddy is large enough to move
 the torque, 12 steps per period (a fixture, not a final point).
 
-Measured on the branch (job container, 2 cpus), factor 0.199994 (2.0542 mm
+Measured in November (job container, 2 cpus; P_mag_solve of the FIELD), factor 0.199994 (2.0542 mm
 slices of the 10 mm stack):
 
     quantity            solid (a)    sliced (b)   card sigma x k (c)
@@ -107,13 +111,13 @@ def _field_magnet_W(d):
 def test_sliced_magnet_is_solved_with_scaled_sigma_and_not_scaled_twice():
     solid = _solve(dict(T.GEO_30MM), T.OVERRIDE)
     seg0 = solid["magnet_segmentation"]
-    assert float(seg0["factor"]) == 1.0 and "applied_as" not in seg0, seg0
+    assert seg0["field_sigma_factor"] == 1.0 and "applied_as" not in seg0, seg0
     lam = _slice_for(float(seg0["width_mm"]), float(T.GEO_30MM["motor_length"]),
                      TARGET_FACTOR)
     geo = dict(T.GEO_30MM); geo["magnet_lamination"] = lam
     sliced = _solve(geo, T.OVERRIDE)
     seg = sliced["magnet_segmentation"]
-    k = float(seg["factor"])
+    k = float(seg["field_sigma_factor"])
     assert seg["applied_as"] == "field_sigma", seg
     assert k == pytest.approx(TARGET_FACTOR, abs=2e-3), seg
     assert float(seg["sigma_eff_S_per_m"]) == pytest.approx(
@@ -124,22 +128,31 @@ def test_sliced_magnet_is_solved_with_scaled_sigma_and_not_scaled_twice():
     for key in ("T_avg_Nm", "T_avg_coulomb_Nm", "T_avg_maxwell_Nm", "V_peak",
                 "T_ripple_pp_Nm"):
         assert float(sliced[key]) == pytest.approx(float(card[key]), rel=1e-5), key
-    assert float(sliced["P_mag_solve_W"]) == pytest.approx(
-        float(card["P_mag_solve_W"]), abs=2e-3)
-    assert float(sliced["P_mag_linear_W"]) == pytest.approx(
-        float(card["P_mag_linear_W"]), abs=2e-3)
+    assert _field_magnet_W(sliced) == pytest.approx(_field_magnet_W(card), abs=5e-3)
 
-    # no second scaling: the reported magnet loss is the one the field solved
-    assert float(sliced["P_mag_solve_W"]) == pytest.approx(
-        _field_magnet_W(sliced), abs=5e-3)
-    assert float(solid["P_mag_solve_W"]) == pytest.approx(
-        _field_magnet_W(solid), abs=5e-3)
+    # the reported magnet loss is the field's, taken once to pieces of the real length
+    for d in (solid, sliced):
+        s = d["magnet_segmentation"]
+        assert s["end_effect"] == "per mode" and s["n_magnets_solved"] >= 1, s
+        assert float(s["P_field_W"]) == pytest.approx(_field_magnet_W(d), abs=5e-3)
+        assert float(d["P_mag_solve_W"]) == pytest.approx(
+            float(s["field_to_loss"]) * _field_magnet_W(d), rel=2e-3, abs=5e-3)
+        assert float(s["factor"]) == pytest.approx(
+            float(s["field_to_loss"]) * float(s["field_sigma_factor"]), rel=1e-4)
+    # the harmonics are shorter than the magnet: the slices keep MORE than the factor of a uniform field says
+    # (that was the reported loss, low on the unsafe side), and a solid magnet of 10 mm less than an endless one
+    assert float(seg["factor"]) > 1.15 * float(seg["uniform_field_factor"]), seg
+    assert float(seg["factor"]) < float(seg0["factor"]) < 0.95, (seg, seg0)
+    # ...and the frequency-domain route cuts its own (linear, lower) loss by the same rule
+    cut = {k: float(sliced[k]) / float(solid[k]) for k in ("P_mag_solve_W", "P_mag_linear_W")}
+    assert cut["P_mag_linear_W"] == pytest.approx(cut["P_mag_solve_W"], rel=0.15), cut
 
     # directions of the audit's (a) -> (b), with margins well inside the
     # measured moves (+2.0 %, +0.53 %, -0.32 %, +25 %)
-    p_old = float(solid["P_mag_solve_W"]) * k       # what (a) reported
-    p_new = float(sliced["P_mag_solve_W"])
-    assert p_old * 1.005 < p_new < float(solid["P_mag_solve_W"]), (p_old, p_new)
+    p_old = _field_magnet_W(solid) * k              # what (a) reported
+    p_new = _field_magnet_W(sliced)
+    assert p_old * 1.005 < p_new < _field_magnet_W(solid), (p_old, p_new)
+    assert float(sliced["P_mag_solve_W"]) < float(solid["P_mag_solve_W"])
     t0, t1 = float(solid["T_avg_coulomb_Nm"]), float(sliced["T_avg_coulomb_Nm"])
     assert t1 > t0 * 1.0025, (t0, t1)                # less drag in the rotor torque
     sv0 = float(solid["torque_method_diagnostics"]["space_vector_mean_candidate_Nm"])
@@ -182,17 +195,15 @@ def test_warm_meta_gains_the_sigma_mode_only_when_sliced():
     assert m2 != base      # the legacy meta comparison refuses a full-sigma seed
 
 
-def test_cache_tag_only_for_sliced_or_unreadable_lamination():
-    tag = F.MAGNET_SEGMENTATION_PHYSICS
-    for g in ({}, None, {"magnet_lamination": 0}, {"magnet_lamination": 0.0},
-              {"magnet_lamination": None}):
-        assert F.magnet_segmentation_cache_tag(g) is None, g
-    for g in ({"magnet_lamination": 5}, {"magnet_lamination": "2.5"},
+def test_every_machine_carries_the_tag_of_the_magnet_loss_model():
+    """Solid magnets too since 2026-12-24: their loss moved with the end effect of the stack."""
+    assert F.MAGNET_SEGMENTATION_PHYSICS not in ("field_sigma_v1", "")
+    for g in ({}, None, {"magnet_lamination": 0}, {"magnet_lamination": None}, {"magnet_lamination": 5},
               {"magnet_lamination": float("nan")}, {"magnet_lamination": "x"}):
-        assert F.magnet_segmentation_cache_tag(g) == tag, g
+        assert F.magnet_segmentation_cache_tag(g) == F.MAGNET_SEGMENTATION_PHYSICS, g
 
 
-def test_eval_cache_key_moves_only_for_a_sliced_machine(monkeypatch):
+def test_eval_cache_key_carries_the_model_and_separates_a_sliced_machine(monkeypatch):
     from motor_ai_sim.routes import optimization as O
     cfg = {"geometry": dict(T.GEO_30MM)}
     monkeypatch.setattr(O, "get_config", lambda: cfg)
@@ -204,15 +215,14 @@ def test_eval_cache_key_moves_only_for_a_sliced_machine(monkeypatch):
     k_sliced = key({"magnet_lamination": 2.0})
     k_solid_ov = key({"magnet_lamination": 0.0})
     assert k_sliced != k_solid
-    # the solid machine's key has no segmentation term at all: same payload
-    # as before the change (a lamination-0 override is a no-op of the config)
+    # a lamination-0 override is a no-op of the config
     assert k_solid_ov == k_solid
     real_dumps = json.dumps
     seen = []
     monkeypatch.setattr(O.json, "dumps", lambda o, **kw: (seen.append(o), real_dumps(o, **kw))[1])
     key({}); key({"magnet_lamination": 2.0})
     payloads = [p for p in seen if isinstance(p, dict) and "v" in p]
-    assert "mseg" not in payloads[0] and payloads[1]["mseg"] == F.MAGNET_SEGMENTATION_PHYSICS
+    assert payloads[0]["mseg"] == payloads[1]["mseg"] == F.MAGNET_SEGMENTATION_PHYSICS
 
 
 @pytest.mark.slow
@@ -252,7 +262,7 @@ def test_warm_library_key_separates_sliced_states_and_keeps_solid_keys(monkeypat
     id0, id1 = rec["mk"][0][0][2], rec["mk"][1][0][2]
     assert set(id0) == UNSLICED_WMETA_KEYS - {"temp"}, id0
     assert "msig" not in id0
-    k = float(d1["magnet_segmentation"]["factor"])
+    k = float(d1["magnet_segmentation"]["field_sigma_factor"])
     assert id1["msig"] == float("%.6g" % k)
     assert {x: v for x, v in id1.items() if x != "msig"} == id0
     assert real_mk(*rec["mk"][0][0], **rec["mk"][0][1]) != \

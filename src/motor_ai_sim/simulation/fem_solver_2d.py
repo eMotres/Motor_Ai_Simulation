@@ -128,6 +128,7 @@ from motor_ai_sim.simulation.losses import (
     proximity_loss_series as _proximity_loss_series,
     TWO_PI_SQ as _TWO_PI_SQ,
     central_difference as _central_difference,
+    window_derivative as _window_derivative,
     iron_loss_series as _iron_loss_series,
     loss_density_map as _loss_density_map,
     magnet_segmentation as _magnet_segmentation,
@@ -2911,7 +2912,7 @@ def solve_magnetostatics_p2(mesh, cell_tags: np.ndarray,
 # eddy-current (magnetodynamic) solver [S/m].  σ=0 ⇒ no eddy (air, laminated
 # iron).  These move the eddy loss INTO the field solve (J = −σ ∂A/∂t).
 SIGMA_CU_20  = 1.0 / RHO_CU_20   # ≈ 5.80e7  (temperature-corrected at use)
-SIGMA_NDFEB  = 6.7e5             # sintered NdFeB
+SIGMA_NDFEB  = 7.7e5             # sintered NdFeB, 1.30 uOhm m ACROSS the magnetisation
 SIGMA_SHAFT  = 4.5e6             # carbon-steel shaft
 # Hoop-wound T800 UD CFRP retaining sleeve, TRANSVERSE to the fibres — which is
 # the direction the 2-D solver's induced current (J_z, axial) actually flows.
@@ -3659,23 +3660,18 @@ def _wmeta_with_segmentation(wmeta: dict, seg_k: float) -> dict:
     return wmeta
 
 
-#: The magnet-segmentation physics of this solver (2026-11-25: sliced magnets
-#: are solved with sigma x factor IN the field).  Cache keys of SLICED machines
-#: carry it (`magnet_segmentation_cache_tag`) so an evaluation stored by the
-#: old scaled-watts code is never served for them; unsliced keys never do.
-MAGNET_SEGMENTATION_PHYSICS = "field_sigma_v1"
+#: The magnet-loss physics of this solver: 2026-11-25 sliced magnets solved with
+#: sigma x factor IN the field; 2026-12-24 the end effect of the real pieces for
+#: every mode of the solved field, solid magnets included (magnet_ends.py).
+#: Every cache key carries it (`magnet_segmentation_cache_tag`), so an evaluation
+#: stored by an earlier loss model is never served.
+MAGNET_SEGMENTATION_PHYSICS = "piece_modes_v2"
 
 
 def magnet_segmentation_cache_tag(geo: Optional[Mapping]) -> Optional[str]:
-    """``MAGNET_SEGMENTATION_PHYSICS`` for a machine whose effective
-    ``magnet_lamination`` is a positive (or non-finite) number, else None."""
-    try:
-        lam = float((geo or {}).get("magnet_lamination") or 0.0)
-    except (TypeError, ValueError):
-        return MAGNET_SEGMENTATION_PHYSICS
-    if not math.isfinite(lam) or lam > 0.0:
-        return MAGNET_SEGMENTATION_PHYSICS
-    return None
+    """``MAGNET_SEGMENTATION_PHYSICS``, for every machine: a solid magnet is a
+    piece as long as the stack, and its loss moved with the same rule."""
+    return MAGNET_SEGMENTATION_PHYSICS
 
 
 def _seed_field_identity(meta) -> Optional[dict]:
@@ -4736,6 +4732,11 @@ def _fem_transient_sliding_band_once(
                                  # makes a magnet at 163 °C both weaker and closer to
                                  # irreversible loss than the same card quoted at 150 °C.
                                  # Not a torque knob: `magnet_scale` is that.
+    shaft_temp_c: Optional[float] = None,  # SHAFT TEMPERATURE [°C] for its conductivity
+                                 # (materials.conductivity_at).  None = the magnets'
+                                 # temperature of this run: the shaft sits inside the
+                                 # rotor and 20 K between the two move its loss by
+                                 # about 4 %.  A thermal map that knows better sends it.
     rotor_angle0_deg: float = 0.0,   # DIAGNOSTIC: build the rotor PHYSICALLY rotated
                                      # in CAD (magnets+pockets rotated before meshing);
                                      # with 1 step this is a true static solve at that
@@ -4833,6 +4834,14 @@ def _fem_transient_sliding_band_once(
                                      # period (None = adaptive).  em_transient_eval's gap
                                      # refinement pins the first solve's ring so the rotor
                                      # angles (and the step snap) do not move.
+    stator_tube: Optional[dict] = None,  # a conducting TUBE / housing on the back of the
+                                     # stator: {"wall_mm": .., "sigma": S/m}.  Not in the mesh:
+                                     # its loss is an estimate from the solved field
+                                     # (simulation/stray_losses.py).  None = the result says
+                                     # "not computed", never zero.
+    end_metal: Optional[dict] = None,  # STATIONARY METAL beside the rotor's end faces:
+                                     # {"gap_mm": distance, or [one end, other end], "sigma": ..}.
+                                     # Same rule; the distance has no default.
     torque_method: Optional[str] = None,  # REPORTED torque: "coulomb" (DEFAULT since
                                      # 2026-09-30: Coulomb virtual-work waveform, mean and
                                      # ripple) or "hybrid_maxwell_ac" (energy / terminal-work
@@ -6070,6 +6079,9 @@ def _fem_transient_sliding_band_once(
     @BilinearForm
     def _massform(u, v, w):            # ∫ u·v  — for the σ·∂A/∂t eddy term
         return u * v
+    @BilinearForm
+    def _gradform(u, v, w):            # ∫ ∇u·∇v — the modes of a magnet's section
+        return _dot(_grad(u), _grad(v))
     @LinearForm
     def _f1(v, w): return 1.0 * v
     @LinearForm
@@ -6142,20 +6154,49 @@ def _fem_transient_sliding_band_once(
     except Exception:
         _magnet_mat = None
 
-    def _lookup_sigma(name: str) -> float:
+    def _lookup_card(name: str):
         # `insulator` is last so no existing name can change category: copper,
         # the steels and the magnets all resolve before it is reached.  It is in
         # the list at all because the retaining sleeve's material lives there.
         for _cat in ("conductor", "steel", "magnet", "insulator"):
             try:
-                return float(getattr(_lib_mat(_cat, name), "sigma", 0.0) or 0.0)
+                return _lib_mat(_cat, name)
             except Exception:
                 continue
-        return 0.0
+        return None
+
+    def _lookup_sigma(name: str) -> float:
+        return float(getattr(_lookup_card(name), "sigma", 0.0) or 0.0)
 
     _sigma_mag_lib = (float(getattr(_magnet_mat, "sigma", 0.0) or 0.0)
                       if _magnet_mat else 0.0) or SIGMA_NDFEB
-    _sigma_shaft_lib = _lookup_sigma(str(_ma.get("shaft", ""))) or SIGMA_SHAFT
+    # THE SHAFT AT ITS OWN TEMPERATURE (2026-12-24).  A card quotes sigma at
+    # 20 °C; the copper was always taken to its temperature, the shaft never.
+    # An aluminium hub shields itself, so LESS conductivity is a deeper field
+    # and MORE loss (measured on a 200 mm 20-pole machine: sigma x 0.8 -> loss
+    # x 1.19): the loss of a hot shaft was read about 18 % low at 100 °C.
+    # The mesh's skin layer stays on the 20 °C value (`_shaft_skin_material`),
+    # the thinnest skin of the two.
+    _shaft_name = str(_ma.get("shaft", "") or "")
+    _shaft_t = (float(shaft_temp_c) if shaft_temp_c is not None
+                else _run_magnet_temp_c(magnet_temp_c))
+    _sigma_shaft_lib, _shaft_sig_basis = _mat_lib.conductivity_at(
+        _lookup_card(_shaft_name), _shaft_t)
+    if not _sigma_shaft_lib:
+        _sigma_shaft_lib = SIGMA_SHAFT
+        _shaft_sig_basis = ("default of the solver: the assigned shaft has no "
+                            "conductivity on its card")
+    _shaft_sig_rep = {
+        "material": _shaft_name or None,
+        "temp_c": None if _shaft_t is None else round(float(_shaft_t), 2),
+        "temp_source": ("the shaft's own temperature" if shaft_temp_c is not None
+                        else "the magnet temperature of this run"
+                        if _shaft_t is not None else None),
+        "sigma_S_per_m": float("%.5g" % _sigma_shaft_lib),
+        "sigma_20c_S_per_m": float("%.5g" % (
+            float(getattr(_lookup_card(_shaft_name), "sigma", 0.0) or 0.0)
+            or SIGMA_SHAFT)),
+        "basis": _shaft_sig_basis}
     # The sleeve's conductivity, from its assigned material (default
     # T800_UD_60) — the TRANSVERSE value, see SIGMA_SLEEVE.
     _sleeve_mat_name = str(_ma.get("sleeve", "") or "")
@@ -6189,8 +6230,13 @@ def _fem_transient_sliding_band_once(
     # loss is sub-linear in sigma (measured on a 20 000 rpm point: loss x 8.8
     # for sigma x 9.1 between 0.022 and 0.2 of sigma, but x 3.5 for x 5 between
     # 0.2 and 1), so a scaled-sigma solve and a scaled-watts solve differ there
-    # and neither is a 3-D answer.  The R-N factor itself stays a lumped MODEL
-    # pending 3-D validation (simulation/losses.magnet_segmentation).
+    # and neither is a 3-D answer.
+    # THE WATTS are another matter (2026-12-24): that one factor belongs to a
+    # field uniform over the magnet, and the loss of a rotor comes from slot
+    # harmonics much shorter than the magnet, which slices hold back far less.
+    # So the field keeps this factor (it only sets a small reaction) and the
+    # reported loss is read from the solved field mode by mode, for pieces of
+    # the length the magnet has: simulation/magnet_ends.py, `_mag_pieces`.
     _seg_k, _seg_rep = 1.0, {}
     _sigma_mag_eff = _sigma_mag_lib
 
@@ -6255,6 +6301,30 @@ def _fem_transient_sliding_band_once(
                              "error": "segmentation factor unavailable (%s); "
                                       "solved as a SOLID magnet" % (_e_seg,)}
             return 1.0, {}
+
+    def _magnet_pieces(basis_of, whole):
+        """(MagnetPieces or None, why not): the whole magnets of the section,
+        [(tag, element ids)], in the numbering of ``basis_of(ids)``."""
+        from motor_ai_sim.simulation.magnet_ends import MagnetPieces as _MP
+        try:
+            _lam_p = float((geo or {}).get("magnet_lamination", 0.0) or 0.0) * 1e-3
+            _len_p = float(p.stack_length)
+            if math.isfinite(_lam_p) and _lam_p > 0.0:
+                _len_p = min(_lam_p, _len_p)
+            if not whole:
+                return None, "no whole magnet in the modelled section"
+            _mp = _MP(_len_p)
+            for _tg, _ids in whole:
+                _bp = basis_of(np.asarray(_ids, int))
+                _dp = np.unique(_bp.element_dofs)
+                _mp.add_body(_dp,
+                             asm(_gradform, _bp).tocsr()[_dp][:, _dp].toarray(),
+                             asm(_massform, _bp).tocsr()[_dp][:, _dp].toarray())
+            return _mp, ""
+        except Exception as _e_mp:       # noqa: BLE001 — said in the result
+            log.warning("magnet end effect not computed (%s: %s)",
+                        type(_e_mp).__name__, _e_mp)
+            return None, "%s: %s" % (type(_e_mp).__name__, _e_mp)
 
     def _sigma_of_tag(t: int) -> float:
         t = int(t)
@@ -6433,7 +6503,7 @@ def _fem_transient_sliding_band_once(
                 continue
             sb = Basis(half["s"]["mesh"], ElementTriP1(), elements=idx)
             g_s = np.asarray((asm(_massform, sb) * _sig_cu_T) @ _ones_s)
-            nm = (mats_full.get(int(tag)) or FEMMaterial("x")).name
+            nm = getattr(mats_full.get(int(tag)), "name", "x")
             ph = nm[-2] if nm.endswith(("+", "-")) else "A"
             dr = 1.0 if nm.endswith("+") else -1.0
             # "coil_<i>_slot<j>_<phase><+|->" — j identifies the SLOT, and
@@ -6741,6 +6811,7 @@ def _fem_transient_sliding_band_once(
                            "six_phase": bool(six_phase)},
                 "physics": {"demag": bool(demag),
                             "rotor_eddy": bool(rotor_eddy),
+                            "shaft_sigma": float(_sigma_shaft_lib),
                             "frozen_nu": bool(frozen_nu)},
                 "winding": {"n_parallel": int(n_parallel),
                             "connection": str(connection or ""),
@@ -8228,6 +8299,12 @@ def _fem_transient_sliding_band_once(
         # element numbers sum EXACTLY to the per-body watts (cross-checked in a
         # log line after the loop) — this is the same integral, not a second
         # model of it.
+        _mag_pieces, _mag_pieces_no = (
+            _magnet_pieces(lambda _e: Basis(mesh_all, _P2E(), elements=_e),
+                           [(_tg, _ids) for _ky, _tg, _ids, _sg in _bodies
+                            if _ky == "mag" and int(_tg) not in _cut_pair_of])
+            if any(_ky == "mag" for _ky, _tg, _ids, _sg in _bodies)
+            else (None, ""))
         _ed_elems = np.sort(np.unique(np.concatenate(
             [_ids for _ky, _tg, _ids, _sg in _bodies])))
         _ed_basis = Basis(mesh_all, _P2E(), elements=_ed_elems)
@@ -10501,7 +10578,7 @@ def _fem_transient_sliding_band_once(
                                 continue
                             _pc, _ph = _iron_loss_series(
                                 _hx, _hy, _ix, _arh, _mt, p.stack_length, f_elec,
-                                len(_hx), _central_difference(dt),
+                                len(_hx), _window_derivative(dt, _cl),
                                 _mat_lib.effective_bertotti, terms=None,
                                 n_periods=1.0, closed_window=_cl)
                             _tot += (float(np.mean(_pc)) + float(_ph)) * NS
@@ -10929,6 +11006,8 @@ def _fem_transient_sliding_band_once(
     elif eddy and not _vdrive and n_total >= 8:
         log.info("P2 eddy warm cache: COLD start (%s)", _wc_why or "no seed")
     _ed_cu = []; _ed_mag = []; _ed_sh = []   # σ∫E² per frame [W, machine]
+    _ed_m2 = []; _ed_m3 = []   # the whole magnets' 2-D loss and their finite
+                               # pieces', per unit σ and length (magnet_ends)
     _ed_sl = []                              # …and the retaining sleeve's
     _ed_dc2d = []                         # 2-D DC I²R of the same bars [W]
     # Per-frame per-element σE² over the conductor elements [W/m³] — the Loss
@@ -12786,6 +12865,9 @@ def _fem_transient_sliding_band_once(
             if k >= 0:
                 _ed_cu.append(_pg.get("cu", 0.0) * _wsc)
                 _ed_mag.append(_pg.get("mag", 0.0) * _wsc)
+                _me2, _me3 = (_mag_pieces.frame(_dAe) if _mag_pieces is not None
+                              else (0.0, 0.0))
+                _ed_m2.append(_me2); _ed_m3.append(_me3)
                 _ed_sh.append(_pg.get("shaft", 0.0) * _wsc)
                 _ed_sl.append(_pg.get("sleeve", 0.0) * _wsc)
                 # DC reference of the SAME bars: with ∂A/∂t = 0 the constraint
@@ -13611,6 +13693,7 @@ def _fem_transient_sliding_band_once(
                  _hsx2, _hsy2, _hrx2, _hry2, _hcx2, _hcy2, _hmx2, _hmy2,
                  _histA_rot2, _pic_iters, _frame_converged, _bgap2,
                  _ed_cu, _ed_mag, _ed_sh, _ed_sl, _ed_dc2d, _ed_dens_hist,
+                 _ed_m2, _ed_m3,
                  _v_diag["iters"], _v_diag["resid"],
                  _vapp['A'], _vapp['B'], _vapp['C'], _dt_steps)
     # The frame solved immediately before the REPORTED window, captured before
@@ -13853,8 +13936,11 @@ def _fem_transient_sliding_band_once(
     # ── AC copper (proximity/skin) — MUST match P1: DC I²R is already
     #    element-order-independent (same copper_loss_W); the AC part is the
     #    coil proximity loss σ/12·Σ(d_r²·dBr² + d_t²·dBt²), field split into
-    #    radial/tangential (same _prox_eddy_split model P1 uses).  Periodic
-    #    central-difference dB/dt (P2 field is smooth).
+    #    radial/tangential (same _prox_eddy_split model P1 uses).  The window
+    #    is whole electrical periods and the coil stands still, so it closes:
+    #    dB/dt harmonic by harmonic (losses.periodic_derivative).
+    _ddt_closed = _window_derivative(
+        dt, abs(float(n_periods) - round(float(n_periods))) < 1e-9 and round(float(n_periods)) >= 1)
     _sig_cu2, _w_cu2, _h_cu2 = _copper_ac_dims(
         geo, coil_temp_c, f_elec, RHO_CU_20, ALPHA_CU, MU0)
     if _coil_idx.size and _hcx2:
@@ -13863,7 +13949,7 @@ def _fem_transient_sliding_band_once(
         P_cu_ac_ser2, P_cu_ac_avg2 = _proximity_loss_series(
             _hcx2, _hcy2, _coil_idx, _cc, areas_s, _sig_cu2,
             _w_cu2, _h_cu2, p.stack_length, n_total,
-            _central_difference(dt), scale=NS)
+            _ddt_closed, scale=NS)
         if _six_scale is not None and _coil_set_el is not None:
             # the same proximity loss, element by element, split by SET: the
             # open set's strands sit in the active set's field and are heated
@@ -13877,12 +13963,12 @@ def _fem_transient_sliding_band_once(
                     [h[_m6] for h in _hcx2], [h[_m6] for h in _hcy2],
                     _coil_idx[_m6], _cc[:, _m6], areas_s, _sig_cu2,
                     _w_cu2, _h_cu2, p.stack_length, n_total,
-                    _central_difference(dt), scale=NS)[1])
+                    _ddt_closed, scale=NS)[1])
     P_cu_ser2 = [P_cu_dc2 + ac for ac in P_cu_ac_ser2]
 
     # Iron loss: ONE implementation (simulation/losses.py) for both element
     # orders.  The only genuine difference is the dB/dt estimator — the P2
-    # field is smooth in time, so a plain central difference is enough.
+    # field is smooth in time, so it is differentiated as it is.
     _fe_terms_s: dict = {}
     _fe_terms_r: dict = {}
 
@@ -13897,7 +13983,7 @@ def _fem_transient_sliding_band_once(
         return _iron_loss_series(
             hx, hy, idx, areas_half, mat, p.stack_length, f_elec,
             (len(hx) if hx is not None and len(hx) else n_total),
-            _central_difference(dt), _mat_lib.effective_bertotti, terms=terms,
+            _window_derivative(dt, bool(closed)), _mat_lib.effective_bertotti, terms=terms,
             n_periods=float(n_periods if periods is None else periods),
             closed_window=bool(closed))
 
@@ -13976,6 +14062,27 @@ def _fem_transient_sliding_band_once(
     # other filter-like operations.)
     _P_fe_t = (_pcl_s + _pcl_r) * NS + (_ph_s + _ph_r) * NS
     P_fe_ser2 = _P_fe_t.tolist(); P_fe_avg2 = float(np.mean(_P_fe_t))
+    # METAL THE MESH DOES NOT CONTAIN (2026-12-24): a tube on the stator's back and
+    # stationary metal beside the rotor's ends.  Always reported: an estimate where
+    # the part is described, otherwise "not computed" with the reason and with what
+    # an aluminium part would take.  The field solve has no reaction of these parts,
+    # so their loss is billed like the iron's: in the total and off the shaft.
+    from motor_ai_sim.simulation.stray_losses import losses_outside_the_mesh as _outside
+    _mo_s, _mo_r = half["s"]["mesh"], half["r"]["mesh"]
+    _fe_m = mats_full.get(int(DOM_STATOR))
+    _outside_rep = _outside(
+        iron_x=_hsx2, iron_y=_hsy2, iron_tri=_mo_s.p[:, _mo_s.t[:3][:, _iron_s_idx]],
+        iron_bh=(getattr(_fe_m, "bh_curve", None)
+                 or [(0.0, 0.0), (10.0 / (MU0 * max(float(getattr(_fe_m, "mu_r", 1.0)), 1.0)), 10.0)]),
+        magnet_x=_hmx2, magnet_y=_hmy2, magnet_tri=_mo_r.p[:, _mo_r.t[:3][:, _mag_idx]],
+        magnet_hcx=(_Mx_glob * _br_glob)[_mag_idx], magnet_hcy=(_My_glob * _br_glob)[_mag_idx],
+        magnet_areas=areas_r[_mag_idx],
+        magnet_mu_r=next((float(_m.mu_r) for _m in (matr0.get(int(_t)) for _t in half["r"]["cells"])
+                          if _m is not None and (abs(_m.Mx) + abs(_m.My)) > 0), 1.0),
+        r_rotor_m=p.r_rotor_out, r_bore_m=p.r_stator_in, f_elec_hz=f_elec,
+        pole_pairs=int(pole_pairs), n_sectors=int(NS), stack_length_m=p.stack_length,
+        n_periods=float(n_periods), stator_tube=stator_tube, end_metal=end_metal)
+    P_outside_W = sum(float(_b.get("W") or 0.0) for _b in _outside_rep.values())
     # Per-term, per-half split of the iron loss (scaled to the whole machine).
     # Reported rather than re-derived: "the core loss looks low" is answerable
     # only by which TERM is low, and until now nothing downstream could see the
@@ -14006,6 +14113,15 @@ def _fem_transient_sliding_band_once(
             if "surface_selected_candidate" in _tm:
                 _fe_row["surface_selected_candidate"] = _tm[
                     "surface_selected_candidate"]
+            if _tm.get("billed"):
+                # the larger of the table's harmonic sum and the formula is billed (losses.iron_loss_series); both are kept,
+                # and the part that no table covers is stated: an extrapolation is not a measurement
+                _fe_row["billed"] = _tm["billed"]
+                _fe_row["table_W"] = round(_tm["surface_W"] * NS, 3)
+                _fe_row["formula_W"] = round(_tm["bertotti_W"] * NS, 3)
+                _fe_row["table_hz"] = [float(_q) for _q in (_tm.get("table_hz") or ()) if _q is not None]
+                _fe_row["beyond_table_pct"] = round(100.0 * float(_tm.get("envelope_out_frac") or 0.0), 2)
+                _fe_row["beyond_table_hz_pct"] = round(100.0 * float(_tm.get("envelope_out_f_frac") or 0.0), 2)
             _fe_row["window_closed"] = bool(_tm.get("window_closed", False))
             if _half == "rotor":
                 _fe_row["window_electrical_periods"] = float(
@@ -14242,8 +14358,20 @@ def _fem_transient_sliding_band_once(
     # The factor (_seg_k, _seg_rep) was computed from the rotor half's mesh
     # BEFORE the sigma map was assembled, and it is IN the field: every magnet
     # body was solved with sigma_eff = _seg_k * sigma (see `_sigma_of_tag`).
-    # Both magnet routes below (coupled and frequency-domain) therefore
-    # already report the SLICED magnet's watts and are not multiplied again.
+    # The watts of both magnet routes below (coupled and frequency-domain) are
+    # the field's; `_magnet_end_watts` turns them into the watts of pieces as
+    # long as the magnet's really are, from the pattern of that same field.
+    def _magnet_end_watts(two_d, finite, pieces, why_not):
+        """(factor on the field's magnet watts, segmentation report)."""
+        from motor_ai_sim.simulation.magnet_ends import (
+            apply_to_report as _to_rep, loss_share as _share_of)
+        return _to_rep(
+            _seg_rep, share=(None if pieces is None else _share_of(two_d, finite)),
+            sigma_ratio=1.0 / float(_seg_k), why_not=why_not,
+            piece_mm=(float(p.stack_length) if pieces is None
+                      else pieces.piece_m) * 1e3,
+            n_magnets=0 if pieces is None else len(pieces))
+    _mag_end_k = 1.0        # what the coupled solve's magnet map is scaled with
     # magnet + shaft eddy: honest (reaction-included) rotor solve on the
     # rotor-frame A(t) history — the SAME function the P1 path uses.
     # The history is the COMMENSURATE rotor window (rotor_window.py), the same
@@ -14307,12 +14435,20 @@ def _fem_transient_sliding_band_once(
                             for _t_h, _e_h in half["r"]["cells"].items()
                             if int(_t_h) in {int(x) for x in _magt2}]
             _pairs_h, _ = _bisected_magnet_pairs(_mag_items_h)
+            _cut_h = {int(_x) for _pr in _pairs_h for _x in _pr}
+            _pcs_h, _pcs_h_no = _magnet_pieces(
+                lambda _e: Basis(_rm, ElementTriP1(), elements=_e),
+                [(_t_h, _e_h) for _t_h, _e_h in _mag_items_h
+                 if _t_h not in _cut_h])
             P_mag_avg2, P_shaft_avg2, _hf2, _hre_info = _hre_bc(
                 np.asarray(_rm.p, float), np.asarray(_rm.t, int), _tags_r2,
                 _nu_hre, _sigma_of_tag, _magt2, DOM_SHAFT,
                 _hA2, float(_hA2.shape[0]) * dt,
                 float(p.stack_length), float(NS), int(NS), int(_bc_sign),
-                mag_pairs=_pairs_h)
+                mag_pairs=_pairs_h, pieces=_pcs_h)
+            _me_h = _hre_info.pop("magnet_ends", ([], []))
+            _k_h, _seg_h = _magnet_end_watts(_me_h[0], _me_h[1], _pcs_h, _pcs_h_no)
+            P_mag_avg2 = float(P_mag_avg2) * _k_h
             # is the shaft a saturable (magnetic) conductor?  then its figure
             # here is a linear estimate only (no μ(B) modulation)
             _sh_mag = bool(half["r"]["cells"].get(int(DOM_SHAFT)) is not None
@@ -14340,6 +14476,8 @@ def _fem_transient_sliding_band_once(
                 "wall_s": round(_time_hre.time() - _t_hre, 2)})
             P_mag_ser2 = [float(P_mag_avg2)] * n_total
             P_shaft_ser2 = [float(P_shaft_avg2)] * n_total
+            if not (eddy and _ed_cu and rotor_eddy):
+                _seg_rep = _seg_h      # this route's watts are the reported ones
             _lm2 = "field+honest (P2 magnetostatic + coupled rotor eddy)"
             log.info("P2 rotor eddy: mag=%.3f shaft=%.3f W (%d harmonics, "
                      "%s window x%d, %.1f s); iron=%.3f W, copper(dc)=%.1f W",
@@ -14383,7 +14521,11 @@ def _fem_transient_sliding_band_once(
                  P_cu_ac_avg2, P_cu_dc2 + P_cu_ac_prox_avg2,
                  P_cu_ac_prox_avg2, P_cu_dc2)
         if rotor_eddy:
-            P_mag_ser2 = list(_ed_mag); P_mag_avg2 = float(np.mean(_ed_mag))
+            _mag_end_k, _seg_rep = _magnet_end_watts(
+                _ed_m2, _ed_m3, _mag_pieces, _mag_pieces_no)
+            _seg_rep["P_field_W"] = round(float(np.mean(_ed_mag)), 3)
+            P_mag_ser2 = [_mag_end_k * float(_w_m) for _w_m in _ed_mag]
+            P_mag_avg2 = float(np.mean(P_mag_ser2))
             P_shaft_ser2 = list(_ed_sh); P_shaft_avg2 = float(np.mean(_ed_sh))
             if _ed_sl and "sleeve" in _Msig_grp:
                 P_sleeve_ser2 = list(_ed_sl)
@@ -14396,12 +14538,10 @@ def _fem_transient_sliding_band_once(
                       "estimate, not a check — no μ(B) modulation)"
                       if _P_rot_eddy_window.get("shaft_is_linear_estimate")
                       else ""))
-    # Axial segmentation is IN the field (magnet sigma x _seg_k, both routes),
-    # so the magnet watts above are the sliced magnet's and are NOT scaled
-    # again (until 2026-11-25 they were multiplied by _seg_k here, after a
-    # full-sigma solve).  The SHAFT and the sleeve are untouched: each is one
-    # continuous conductor, not a stack of slices.
-    P_tot_ser2 = [c + f + m + s + sl for c, f, m, s, sl in
+    # The magnet watts above are those of pieces of the real axial length (see
+    # `_magnet_end_watts`); nothing scales them again.  The SHAFT and the sleeve
+    # are untouched: each is one continuous conductor, not a stack of slices.
+    P_tot_ser2 = [c + f + m + s + sl + P_outside_W for c, f, m, s, sl in
                   zip(P_cu_ser2, P_fe_ser2, P_mag_ser2, P_shaft_ser2,
                       P_sleeve_ser2)]
     P_loss_avg2 = float(np.mean(P_tot_ser2)) if P_tot_ser2 else 0.0
@@ -14584,9 +14724,10 @@ def _fem_transient_sliding_band_once(
                 _sol_dens = np.zeros(int(mesh_all.t.shape[1]))
                 _sol_dens[_ed_elems] = np.mean(
                     np.asarray(_ed_dens_hist, float), axis=0)
-                # Axial segmentation is in the solved sigma (sigma x _seg_k),
-                # so this sigma*E^2 map already integrates to the reported
-                # sliced-magnet watts; it is not scaled a second time.
+                # the magnets' part carries the end effect of their pieces, so
+                # the map integrates to the reported watts
+                if _mag_end_k != 1.0 and "mag" in _ed_gmask:
+                    _sol_dens[_ed_elems[_ed_gmask["mag"]]] *= _mag_end_k
                 _sol_elems = {_k: _ed_elems[_m]
                               for _k, _m in _ed_gmask.items() if _m.any()}
                 _sol_groups = tuple(_sol_elems.keys())
@@ -14753,7 +14894,7 @@ def _fem_transient_sliding_band_once(
     _omega_m2 = 2.0 * math.pi * rpm / 60.0
     P_airgap_avg2 = float(Tavg * _omega_m2)
     P_mech_avg2 = P_airgap_avg2 - (P_fe_avg2 + P_mag_avg2 + P_shaft_avg2
-                                   + P_sleeve_avg2)
+                                   + P_sleeve_avg2 + P_outside_W)
     # Terminal (winding) voltage V = R·i + dψ/dt, per STEP, exactly as the
     # time integration sees it (`_step_voltage_series`): the Crank–Nicolson
     # circuit row R·(i_k + i_{k−1})/2 + (ψ_k − ψ_{k−1})/Δt_k, i.e. the EXACT
@@ -15537,6 +15678,10 @@ def _fem_transient_sliding_band_once(
         # Retaining sleeve — all zeros (and absent from the loss map) on the
         # machines that have none, which is all of them but the large-format machine.
         "P_sleeve_eddy_W": P_sleeve_ser2,
+        # {"stator_tube", "end_metal"}: status, watts, reason, and what aluminium would take
+        # (stray_losses.py); watts of an "estimate" are in the totals below, a missing
+        # dimension is "not computed"
+        "losses_outside_mesh": _outside_rep,
         "P_loss_total_W": P_tot_ser2,
         "P_cu_dc_W": P_cu_dc2, "P_cu_ac_W": P_cu_ac_ser2,
         # Coupled σ·∂A/∂t solve (eddy=True) — the REPORTED copper AC / magnet
@@ -15689,6 +15834,8 @@ def _fem_transient_sliding_band_once(
         # the shaft skin-layer mesh spec this run was built with (None = the
         # wall was meshed by the CDT alone: rule off, or no rotor conductors)
         "shaft_skin_layer": _skin_info,
+        # the conductivity the shaft was solved with, and at which temperature
+        "shaft_conductivity": _shaft_sig_rep,
         # what a COLD march started from: the static (∂A/∂t = 0) field one
         # step before its first frame, or None (seeded / voltage / frozen-ν)
         "eddy_cold_start": _static_seed_info,
@@ -16044,6 +16191,8 @@ def em_transient_eval(
     magnet_temp_c: Optional[float] = None,   # magnet temperature [°C]; None = the
                                      # assigned card exactly as the library quotes it
                                      # (see fem_transient_sliding_band)
+    shaft_temp_c: Optional[float] = None,    # shaft temperature [°C] for its conductivity;
+                                     # None = the magnets' (see fem_transient_sliding_band)
     end_winding_factor: float = 0.0,
     rotor_eddy: bool = False,
     star_delta: str = None,          # "star" (default) | "delta" — how the three
@@ -16095,6 +16244,9 @@ def em_transient_eval(
                                      # the transient just finished, kept instead of thrown
                                      # away, so the field views can render the run's own
                                      # field instead of re-solving it.
+    stator_tube: Optional[dict] = None,  # tube / housing on the stator's back and stationary
+    end_metal: Optional[dict] = None,    # metal beside the rotor's ends: loss estimates, see
+                                     # fem_transient_sliding_band
     torque_method: Optional[str] = None,  # "coulomb" (default) | "hybrid_maxwell_ac" | None
     gap_refine: bool = False,        # EXPLICIT opt-in only: re-solve with more gap layers per
                                      # side when the Coulomb self-check fails its 5 % gate.
@@ -16124,6 +16276,9 @@ def em_transient_eval(
         stator_fillet_mm=float(stator_fillet_mm),
         coil_temp_c=float(coil_temp_c),
         magnet_temp_c=(None if magnet_temp_c is None else float(magnet_temp_c)),
+        **({} if shaft_temp_c is None else {"shaft_temp_c": float(shaft_temp_c)}),
+        **({} if not stator_tube else {"stator_tube": dict(stator_tube)}),
+        **({} if not end_metal else {"end_metal": dict(end_metal)}),
         end_winding_factor=float(end_winding_factor),
         rotor_eddy=bool(rotor_eddy), strand_bonding=strand_bonding,
         star_delta=star_delta,

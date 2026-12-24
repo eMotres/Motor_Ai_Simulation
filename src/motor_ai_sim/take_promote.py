@@ -72,9 +72,11 @@ def yaml_diff(a: Any, b: Any, path: Tuple[str, ...] = ()) -> List[Tuple[Tuple[st
 
 
 def _load(p: Path) -> Any:
-    import yaml
+    """The document, parsed once per version of the file (``fscache``, a private copy): a save checks the same files twice, the second time
+    while every other save of the catalogue waits, and the biggest configuration costs the plain reader 5 s each time."""
+    from motor_ai_sim import fscache
     try:
-        return yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+        return fscache.read_yaml(p) or {}
     except (OSError, ValueError, yaml.YAMLError):
         return {}
 
@@ -290,7 +292,7 @@ def material_warnings(take: dict, files: list) -> list:
         if f.get("status") == "removed" or name == "die.yaml" or not name.endswith(".yaml"):
             continue
         try:
-            doc = yaml.safe_load((cur / name).read_text(encoding="utf-8")) or {}
+            doc = _load(cur / name)
         except Exception:                                   # noqa: BLE001 - an unreadable file is the change list's business, not a warning's
             continue
         mats = doc.get("materials") if isinstance(doc.get("materials"), dict) else {}
@@ -310,7 +312,7 @@ def superseded_run_rows(take: dict, results: list) -> list:
     for cfg, duty in sorted({(r["config"], r["duty"]) for r in results if r["kind"] == "coupled" and r["status"] != "removed"}):
         p = _tk.dies_layer_dir(take["id"]) / die / ("%s.yaml" % cfg)
         try:
-            doc = yaml.safe_load((p if p.is_file() else _shared_die(die) / p.name).read_text(encoding="utf-8")) or {}
+            doc = _load(p if p.is_file() else _shared_die(die) / p.name)
         except Exception:                                   # noqa: BLE001 - an unreadable file is the change list's business, not a warning's
             continue
         entry = next((d for d in doc.get("duties") or [] if isinstance(d, dict) and str(d.get("name")) == duty), None)
@@ -496,7 +498,10 @@ def promote(take: dict, by: str, *, live_ok: bool, dry_run: bool = False) -> dic
             except _cm.MoveBlocked as exc:
                 return {"ok": False, "dry_run": True, "problems": [{"code": "rename_refused", "message": str(exc)}], **summary}
         return {"ok": True, "dry_run": True, "problems": [], **summary}
-    with _promote_lock():
+    # The catalogue first (one save at a time, ``catalog_lock``), then the promotion: `_apply` compares the whole tree before and after its own
+    # writes, so a save of ANY other motor in between looked like a change outside this take and rolled everything back.
+    from motor_ai_sim.catalog_lock import hold as _catalog_save
+    with _catalog_save("the save of a take"), _promote_lock():
         again = plan(take)                                    # the checks again under the lock: nobody else promoted meanwhile
         if again["problems"]:
             code, msg, extra = again["problems"][0]

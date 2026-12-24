@@ -7,15 +7,17 @@ the 150 mm's stator loss sits. This file guards the replacement.
 
 Three tiers, in this order:
 
-* **Anchors** — at every measured (B, f) point of all three audited records the
+* **Anchors** — at every measured (B, f) point of the records in use the
   model must return the manufacturer's own number. That is near-exact BY
   CONSTRUCTION (PCHIP interpolates its data), which is the point: the pin says
   the construction is still the one that has that property, so a future
   "smoothing" that starts averaging the data away fails here first.
 * **The envelope** — the tables are a staircase, not a rectangle. Outside them
-  the answer is a BLEND into the Bertotti extrapolation, and the thing that has
-  to hold is that the value and its first derivative cross the boundary without
-  a step. A kink there is a fake gradient, and the optimizer would find it.
+  the answer is an EXTRAPOLATION from the table's own edge value, and the things
+  that have to hold are that the value and its first derivative cross the
+  boundary without a step (a kink there is a fake gradient, and the optimizer
+  would find it), and that beyond the last measured frequency the answer never
+  falls below the table's own trend (owner 2026-12-24).
 * **The sum over harmonics** — a measured point is a SINUSOID. Turning a
   machine's real locus into a sum of them is an assumption (loss superposition)
   and these tests state what it does and does not preserve: a pure sinusoid
@@ -37,9 +39,10 @@ from motor_ai_sim.simulation.losses import (
     TWO_PI_SQ, central_difference, iron_loss_series,
 )
 
-# The records that opted in — audited tables, datasheet anchors verified in
-# tests/test_materials_fit.py. Everything else in the library stays on Bertotti.
-SURFACE_STEELS = ["B15AHV950M", "B10AHV900M", "20RSW175"]
+# The records the current motors use. Since 2026-12-24 EVERY record with a usable
+# table is billed from it (TABLE_STEELS); 20SW1200 was on the formula before.
+SURFACE_STEELS = ["B15AHV950M", "B10AHV900M", "20RSW175", "20SW1200"]
+TABLE_STEELS = SURFACE_STEELS + ["JFE_10JNEX900", "JFE_Steel_20JNEH1200", "Somaloy_700HR_5P"]
 
 # The 150 mm 24s28p's own electrical frequency (28 poles, 4000 rpm).
 F_OP = 933.33
@@ -68,12 +71,12 @@ class TestAnchors:
             f"anchor off by {worst*100:.3g} % over {n} points")
 
     def test_the_tally_is_the_whole_measured_body(self):
-        """All three records together — a truncated ingest shows up here."""
+        """The records in use together — a truncated ingest shows up here."""
         counts = {n: effective_loss_surface(get_steel(n)).n_points
                   for n in SURFACE_STEELS}
         assert counts == {"B15AHV950M": 217, "B10AHV900M": 406,
-                          "20RSW175": 505}
-        assert sum(counts.values()) == 1128
+                          "20RSW175": 505, "20SW1200": 269}
+        assert sum(counts.values()) == 1397
 
     def test_the_saturation_under_read_is_closed(self):
         """The gap this change exists to close, measured on the steel and the
@@ -138,8 +141,8 @@ class TestEnvelope:
         """Value AND slope continuous at B = B_env(f).
 
         The blend weight is a smoothstep of the distance outside, whose value
-        and derivative are both zero at the boundary — so the surface hands over
-        to the Bertotti extrapolation tangentially. A step here would be a
+        and derivative are both zero at the boundary — so the trend hands over
+        to the formula's law tangentially. A step here would be a
         discontinuity in the objective; a kink would be a discontinuity in its
         gradient, which is worse, because a descent method follows it.
         """
@@ -175,22 +178,63 @@ class TestEnvelope:
         assert abs((p[2] + d_in * h) - (p[3] - d_out * h)) < 1e-6
         assert abs(d_in - d_out) < 5e-3 * max(1.0, abs(d_in))
 
-    def test_far_outside_the_answer_IS_the_bertotti_extrapolation(self):
-        """The blend completes: past B_BLEND_FACTOR·B_env the measured surface
-        has no say left, so nothing is claimed as measured that was not."""
+    def test_far_above_the_measured_induction_the_law_of_the_formula_carries_the_edge_value(self):
+        """Past B_BLEND_FACTOR·B_env the ratio of the fitted formula is applied
+        to the table's own value at its edge — not the formula's LEVEL, which
+        reads 14-17 % below the 20SW1200 table at 800 Hz and 1.5-1.6 T."""
         from motor_ai_sim.core_loss_surface import B_BLEND_FACTOR
         for name in SURFACE_STEELS:
             surf = effective_loss_surface(get_steel(name))
-            for f, mult in ((F_OP, B_BLEND_FACTOR * 1.01),
-                            (F_OP, 2.0), (30.0, 3.0)):
-                b = surf.envelope_b(f) * mult
-                assert float(surf.w_per_m3(np.array([b]), f)[0]) == pytest.approx(
-                    float(surf.bertotti_w_per_m3(np.array([b]), f)[0]), rel=1e-9)
-        # …and an octave past the top of the frequency table, at any induction.
-        surf = effective_loss_surface(get_steel("B15AHV950M"))
-        f = float(surf.f[-1]) * 2.5
-        assert float(surf.w_per_m3(np.array([0.3]), f)[0]) == pytest.approx(
-            float(surf.bertotti_w_per_m3(np.array([0.3]), f)[0]), rel=1e-9)
+            for f, mult in ((700.0, B_BLEND_FACTOR * 1.01), (700.0, 2.0), (60.0, 3.0)):
+                be = surf.envelope_b(f)
+                p_e, p = (float(surf.w_per_m3(np.array([b]), f)[0]) for b in (be, be * mult))
+                q_e, q = (float(surf.bertotti_w_per_m3(np.array([b]), f)[0]) for b in (be, be * mult))
+                assert p / p_e == pytest.approx(q / q_e, rel=1e-9), (name, f, mult)
+
+    @staticmethod
+    def _cut(name, f_max):
+        s = get_steel(name)
+        low = type(s)(**{**s.__dict__, "name": f"{name} cut at {f_max:g} Hz",
+                         "core_loss_curves": {k: v for k, v in s.core_loss_curves.items() if float(k[:-2]) <= f_max}})
+        return s, effective_loss_surface(low)
+
+    @pytest.mark.parametrize("name", ["B15AHV950M", "B10AHV900M", "20RSW175", "JFE_Steel_20JNEH1200"])
+    def test_beyond_the_last_frequency_the_card_is_met_and_never_fallen_below_its_trend(self, name):
+        """The steels whose tables go on, cut at 800 Hz where the 20SW1200 card ends, against their own measurements up to
+        5 kHz.  The old rule handed over to the LEVEL of the fitted formula."""
+        s, surf = self._cut(name, 800.0)
+        f_e = float(surf.f[-1])
+        ratio = []
+        for fk, curve in s.core_loss_curves.items():
+            f = float(fk[:-2])
+            if not f_e < f <= 5000.0:
+                continue
+            B = np.array([p[0] for p in curve if 0.5 <= p[0] <= surf.envelope_b(f)])
+            if not B.size:
+                continue
+            got = surf.w_per_m3(B, f)
+            trend = np.exp(surf._ln_surface(np.log(B), f))
+            assert np.all(got >= trend * (1.0 - 1e-12)), (name, f)
+            meas = np.array([p[1] for p in curve if p[0] in B]) * s.density
+            ratio.extend(got / meas)
+        ratio = np.array(ratio)
+        assert ratio.size > 10
+        assert 0.97 < ratio.mean() < 1.10, (name, ratio.mean())
+        assert ratio.min() > 0.90, (name, ratio.min())
+
+    def test_the_main_steel_is_not_billed_below_its_own_card_at_the_table_end(self):
+        """20SW1200 at 1.5 T: 72.98 W/kg at 800 Hz on the card, 62.6 from the formula; and the 40 mm motors run at 1500-1700 Hz,
+        beyond the table: the trend of the card is the floor there."""
+        s = get_steel("20SW1200")
+        surf = effective_loss_surface(s)
+        rho = s.density
+        assert float(surf.w_per_m3(np.array([1.5]), 800.0)[0]) / rho == pytest.approx(72.98, rel=1e-6)
+        assert float(surf.bertotti_w_per_m3(np.array([1.5]), 800.0)[0]) / rho < 0.88 * 72.98
+        for f in (1000.0, 1600.0, 5000.0):
+            for b in (0.2, 1.0, 1.5):
+                p = float(surf.w_per_m3(np.array([b]), f)[0])
+                assert p >= float(np.exp(surf._ln_surface(np.log(np.array([b])), f)[0])) * (1 - 1e-12)
+            assert p > 1.10 * float(surf.bertotti_w_per_m3(np.array([1.5]), f)[0])
 
     # The ONE place the manufacturer's own table goes down: B10AHV900M's 50 Hz
     # curve reads 2.361 W/kg at 1.717 T and 2.346 W/kg at 1.737 T — a 0.6 %
@@ -222,7 +266,7 @@ class TestEnvelope:
         band narrower than ~1.25 makes 20RSW175 DIP between 1.62 and 1.68 T at
         933 Hz. A change that narrows the band is expected to fail here.
         """
-        for name in SURFACE_STEELS:
+        for name in TABLE_STEELS:
             surf = effective_loss_surface(get_steel(name))
             dip = self.KNOWN_DIP.get(name)
             B = np.exp(np.linspace(math.log(0.02), math.log(2.6), 2000))
@@ -230,30 +274,41 @@ class TestEnvelope:
                       12000.0, 40000.0):
                 p = surf.w_per_m3(B, f)
                 ok = np.diff(p) > 0
-                if dip and f == dip[0]:
+                if dip and f <= dip[0]:               # the first curve is carried down to the frequencies below it
                     ok |= (B[:-1] > dip[1]) & (B[1:] < dip[2])
                 assert np.all(ok), f"{name}: dP/dB <= 0 at {f} Hz"
             for b in (0.1, 0.5, 1.0, 1.5, 1.9):
+                if b < 0.5 and name not in ("B15AHV950M", "B10AHV900M", "20RSW175"):
+                    continue          # 0.01 W/kg on a card at 30 and at 50 Hz, or curves that start at 0.5 T: milliwatts
                 f = np.exp(np.linspace(math.log(20.0), math.log(40000.0), 400))
                 p = np.array([surf.w_per_m3(np.array([b]), ff)[0] for ff in f])
                 assert np.all(np.diff(p) > 0), f"{name}: dP/df <= 0 at {b} T"
 
 
 class TestActivation:
-    """Per record, by the record's own field — nothing else moves."""
+    """One method for all steels: a usable table is used, whatever the record's field says (owner 2026-12-24)."""
 
-    def test_only_the_audited_records_opt_in(self):
+    def test_every_record_with_a_usable_table_is_billed_from_it(self):
         from motor_ai_sim.materials import list_materials
         on = [n for n in list_materials()["steel"] if wants_surface(get_steel(n))]
-        assert sorted(on) == sorted(SURFACE_STEELS)
+        assert sorted(on) == sorted(TABLE_STEELS)
+        assert all(effective_loss_surface(get_steel(n)) is not None for n in on)
 
-    def test_a_steel_with_curves_but_no_opt_in_stays_on_bertotti(self):
-        """20SW1200 carries 10 measured curves and 269 points. It is NOT opted
-        in — its table has not been audited against a datasheet — so it must
-        still get exactly the three-coefficient answer it was validated on."""
+    def test_the_field_of_the_record_cannot_switch_the_table_off(self):
+        """20SW1200 carries 10 measured curves and 269 points; its record says ``bertotti``."""
         s = get_steel("20SW1200")
-        assert len(s.core_loss_curves) == 10
-        assert effective_loss_surface(s) is None
+        assert len(s.core_loss_curves) == 10 and s.core_loss_model == "bertotti"
+        surf = effective_loss_surface(s)
+        assert surf is not None and surf.n_points == 269
+
+    @pytest.mark.parametrize("name", TABLE_STEELS)
+    def test_every_card_is_met_at_every_measured_point(self, name):
+        s = get_steel(name)
+        surf = effective_loss_surface(s)
+        rho = s.density if s.core_loss_curve_unit == "w_per_kg" else 1.0
+        for fk, curve in s.core_loss_curves.items():
+            B, P = (np.array([p[i] for p in curve if p[0] > 0 and p[1] > 0]) for i in (0, 1))
+            assert surf.w_per_m3(B, float(fk[:-2])) == pytest.approx(P * rho, rel=1e-9), (name, fk)
 
     def test_an_opt_in_without_enough_table_falls_back_loudly(self, caplog):
         s = get_steel("B15AHV950M")
@@ -290,7 +345,13 @@ class TestHarmonicSummation:
             X, Y, np.arange(X.shape[1]), np.full(X.shape[1], kf_area),
             steel, 1.0, self.F, X.shape[0], central_difference(dt),
             lambda m: effective_bertotti(m), terms=terms, n_periods=n_periods)
-        return float(np.mean(cl)) + pc, terms
+        tot = float(np.mean(cl)) + pc
+        # what is billed is the larger of the table's sum and the formula (a single sine can sit a few per cent above the
+        # card in the fit); the summation rules below are the TABLE's
+        if "surface_W" not in terms:
+            return tot, terms
+        assert tot == pytest.approx(max(terms["surface_W"], terms["bertotti_W"]), rel=1e-10)
+        return terms["surface_W"], terms
 
     def test_a_pure_sinusoid_gives_the_surface_value(self):
         """One component, one harmonic, unit volume: the answer must BE
@@ -304,7 +365,7 @@ class TestHarmonicSummation:
             tot, terms = self._run(X, np.zeros_like(X), s)
             want = float(surf.w_per_m3(np.array([b / kf]), self.F)[0]) * kf
             assert tot == pytest.approx(want, rel=1e-10)
-            assert terms["model"] == "measured_surface"
+            assert terms["model"] == ("measured_surface" if terms["billed"] == "table" else "bertotti")
             assert terms["fundamental_only_W"] == pytest.approx(want, rel=1e-10)
 
     def test_the_two_axes_are_summed_independently(self):
@@ -356,7 +417,7 @@ class TestHarmonicSummation:
         want_eddy = (kc / TWO_PI_SQ) * float(np.mean(np.sum(d ** 2, axis=1))) * kf
         assert terms["eddy_W"] == pytest.approx(want_eddy, rel=1e-10)
         assert terms["hysteresis_W"] + terms["excess_W"] + terms["eddy_W"] \
-            == pytest.approx(tot, rel=1e-10)
+            == pytest.approx(max(tot, terms["bertotti_W"]), rel=1e-10)
 
     def test_the_kf_algebra_survives(self):
         """B_steel = B/k_f evaluated on the steel volume k_f·V — the lamination
@@ -372,8 +433,11 @@ class TestHarmonicSummation:
             want = float(surf.w_per_m3(np.array([1.0 / kf]), self.F)[0]) * kf
             assert tot == pytest.approx(want, rel=1e-10)
 
-    def test_a_non_opted_in_steel_is_bit_identical_to_the_old_path(self):
-        s = get_steel("20SW1200")
+    def test_a_steel_without_a_table_keeps_the_formula(self):
+        import dataclasses
+        full = get_steel("20SW1200")
+        k = effective_bertotti(full)
+        s = dataclasses.replace(full, name="no table", core_loss_curves={}, core_loss_kh=k[0], core_loss_kc=k[1], core_loss_ke=k[2])
         kh, kc, ke = effective_bertotti(s)
         kf = s.stacking_factor
         X = _sine_history(self.N, {1: 1.0, 7: 0.05})
@@ -384,8 +448,33 @@ class TestHarmonicSummation:
         b2 = ((X.max(0) - X.min(0)) * 0.5) ** 2 / kf ** 2
         hyst = float(np.sum(kh * self.F * b2)) * kf
         exc = float(np.sum(ke * self.F ** 1.5 * b2 ** 0.75)) * kf
-        assert terms["model"] == "bertotti"
+        assert terms["model"] == "bertotti" and "billed" not in terms
         assert tot == pytest.approx(eddy + hyst + exc, rel=1e-12)
+
+    def test_the_main_steel_is_billed_harmonic_by_harmonic_from_its_card(self):
+        """One method for all steels: the same sum a steel of the other family gets, and the part beyond 800 Hz is stated."""
+        s = get_steel("20SW1200")
+        kf = s.stacking_factor
+        X = _sine_history(self.N, {1: 1.4, 5: 0.10})
+        tot, terms = self._run(X, np.zeros_like(X), s)
+        surf = effective_loss_surface(s)
+        one, five = (float(surf.w_per_m3(np.array([a / kf]), m * self.F)[0]) * kf for a, m in ((1.4, 1), (0.10, 5)))
+        assert tot == pytest.approx(one + five, rel=1e-9)
+        assert terms["model"] == "measured_surface" and terms["billed"] == "table"
+        assert terms["table_hz"] == (30.0, 800.0)
+        assert terms["envelope_out_frac"] == pytest.approx(five / (one + five), rel=1e-6)
+        assert terms["envelope_out_f_frac"] == pytest.approx(five / (one + five), rel=1e-6)
+        assert tot > terms["bertotti_W"]
+
+    def test_the_larger_of_table_and_formula_is_billed_and_named(self):
+        s = get_steel("20SW1200")
+        X = _sine_history(self.N, {1: 1.0})
+        big = lambda m: tuple(3.0 * q for q in effective_bertotti(m))          # noqa: E731 - a formula that reads more
+        terms = {}
+        cl, rest = iron_loss_series(X, np.zeros_like(X), np.array([0]), np.ones(1), s, 1.0, self.F, self.N,
+                                    central_difference(1.0 / (self.F * self.N)), big, terms=terms, closed_window=True)
+        assert terms["billed"] == "formula" and terms["model"] == "bertotti"
+        assert float(np.mean(cl)) + rest == pytest.approx(terms["bertotti_W"], rel=1e-9) and terms["bertotti_W"] > terms["surface_W"]
 
     def test_the_leakage_guard_does_nothing_to_a_closed_window(self):
         """A capture that closes on itself must go through the DFT untouched.

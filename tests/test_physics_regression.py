@@ -786,9 +786,9 @@ def test_axial_slices_cut_the_magnet_eddy_loss_by_the_modelled_factor(
     seg = d.get("magnet_segmentation") or {}
     assert seg.get("slice_mm") == 5.0 and seg.get("n_bodies", 0) > 0, seg
     assert seg["stack_mm"] == pytest.approx(GEO_30MM["motor_length"])
-    k = float(seg["factor"])
+    k = float(seg["field_sigma_factor"])
     assert 0.0 < k < 1.0, seg
-    # the model, recomputed from the run's own measured width
+    # the model of the reaction in the field, recomputed from the run's own measured width
     assert k == pytest.approx(
         magnet_segmentation_factor(5.0, seg["width_mm"],
                                    GEO_30MM["motor_length"]), rel=1e-4), seg
@@ -809,11 +809,18 @@ def test_axial_slices_cut_the_magnet_eddy_loss_by_the_modelled_factor(
                                         end_winding_factor=K_END, **kw)
     finally:
         set_request_materials(None)
+    seg0 = d0["magnet_segmentation"]
+    got, solid = float(seg["P_field_W"]), float(seg0["P_field_W"])
+    assert 0.99 * k * solid <= got <= 1.5 * k * solid, (
+        f"field: {solid:.6g} W solid x {k:.4g} = {solid * k:.6g} W, got {got:.6g} W (band 0.99..1.5 x)")
+    # THE WATTS (2026-12-24): the solved field mode by mode, for pieces of the real length (magnet_ends).  Both runs carry
+    # their own share of an endless magnet's loss, so the two are in the ratio of the shares while the loss is resistive.
+    r = float(seg["factor"]) / float(seg0["factor"])
+    assert k < r < 1.0, (seg, seg0)
     for key in ("P_mag_solve_W", "P_mag_linear_W"):
         got, solid = float(d[key]), float(d0[key])
-        assert 0.99 * k * solid <= got <= 1.5 * k * solid, (
-            f"{key}: {solid:.6g} W solid x {k:.4g} = "
-            f"{solid * k:.6g} W, got {got:.6g} W (band 0.99..1.5 x)")
+        assert 0.97 * r * solid <= got <= 1.2 * r * solid, (
+            f"{key}: {solid:.6g} W solid x {r:.4g} = {solid * r:.6g} W, got {got:.6g} W")
     assert float(d["P_shaft_solve_W"]) == pytest.approx(
         float(d0["P_shaft_solve_W"]), rel=0.05, abs=ATOL["P_shaft_solve_W"]), \
         "the shaft is one continuous conductor — slicing magnets cannot cut it"

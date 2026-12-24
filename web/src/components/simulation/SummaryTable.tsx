@@ -18,7 +18,7 @@ import { assignmentSignature } from '../../lib/dutyMaterials';
 import { fetchBearingLosses } from '../../lib/machineBearings';
 import type { BearingLosses } from '../../lib/machineBearings';
 import { useMotorStore } from '../../stores/motorStore';
-import { end3dStatusOf, end3dStatusView } from '../../lib/end3dStatus';
+import { end3dFactorView, end3dStatusOf, end3dStatusView } from '../../lib/end3dStatus';
 import { couplingLine, couplingTooltip, coupledStateLine,
          coupledStateTip, continuousRatingLine,
          continuousRatingTip, s1ResultsAtLine,
@@ -27,7 +27,7 @@ import type { CouplingBlock } from './coupledApi';
 import SineVsInverterTable from './SineVsInverterTable';
 import SaveContinuousPointButton from './SaveContinuousPointButton';
 import EmResultTiles from './EmResultTiles';
-import { apply3dToSummary, isShaftConvention } from '../../lib/apply3d';
+import { apply3dToSummary, isLinkedFlux, isShaftConvention } from '../../lib/apply3d';
 import type { EmMech } from '../../lib/emResultTiles';
 import { useTranslation } from 'react-i18next';
 import { nsT } from '../../i18n/nsT';
@@ -176,7 +176,10 @@ export interface TransientSummary {
   // the split.
   P_core_terms?: Record<string, { hysteresis_W: number; eddy_W: number;
                                   excess_W: number; k_f: number;
-                                  model?: string }>;
+                                  model?: string; billed?: string;
+                                  table_hz?: number[] | null;
+                                  beyond_table_pct?: number | null;
+                                  beyond_table_hz_pct?: number | null }>;
   /** The core loss per half [W] — the two halves of P_core_W the heat split
    *  below is built on. Absent on runs that predate the split. */
   P_core_stator_W?:    number;
@@ -282,6 +285,8 @@ export interface TransientSummary {
              *  same machine (slots/poles/OD) is served, flagged, until Stage A
              *  is re-run (user 2026-09-03: keep it, highlight it) */
             inherited?: boolean; inherited_from?: string; inherited_note?: string;
+            /** what k_flux is: 'k_link' = the flux linked by the coils, else the mean gap field (end3d_factors) */
+            k_flux_applied?: string | null;
             /** the Stage A 2-D check: verified / unverified / failed / invalid (2026-11-25; absent on older passports) */
             k_flux_status?: string | null;
             machine?: string; T_corrected_Nm: number;
@@ -697,7 +702,7 @@ const SummaryTable: React.FC<Props> = ({ summary, loading, fromSweep, liveOp, re
   const kTraw = summary.end3d?.k_T;
   const kTmeas = kTraw != null && kTraw > 0.5 && kTraw <= 1.2 ? kTraw : null;
   const kTq = kTmeas ?? k3d;
-  const ktBasis = kTmeas != null ? '3-D' : '3-D flux';
+  const ktBasis = kTmeas != null ? '3-D' : isLinkedFlux(summary.end3d) ? '3-D link' : '3-D flux';
   const s = (() => {
     // a summary on the shaft-side convention already carries the torque factor in its shaft-side numbers (the server's,
     // lib/apply3d.ts): the 3-D view is the only one it has, so the toggle does not take it back to 2-D
@@ -948,6 +953,17 @@ const SummaryTable: React.FC<Props> = ({ summary, loading, fromSweep, liveOp, re
             </Button>
           </span>
         </Tooltip>
+        {(() => {
+          // which factor it is: the flux linked by the coils, or the gap field standing in for it
+          const v = k3d != null ? end3dFactorView(summary.end3d) : null;
+          return v ? (
+            <Tooltip title={tx(v.tipKey)}>
+              <Typography component="span" sx={{ fontSize: 11, color: v.color, cursor: 'help' }}>
+                {tx(v.labelKey)}
+              </Typography>
+            </Tooltip>
+          ) : null;
+        })()}
         {(() => {
           // ONE short label + its tooltip: the 2-D check status of the 3-D factor (no caption line)
           const st = k3d != null ? end3dStatusOf(summary.end3d) : null;

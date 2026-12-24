@@ -241,6 +241,39 @@ def flux_linkage(ls: LoadedSolve, units: Dict[str, WindingT]) -> Dict[str, float
     return out
 
 
+def coil_linkage(ss, units: Dict[str, WindingT]) -> Dict[str, float]:
+    """The same pairing ``lambda = integral(T_1 . B) dV`` on a SCALAR-potential solution (Stage A's ``SectorSolve``).
+
+    Stage A solves the no-load machine in phi, whose B = -mu grad(phi) + mu0 M is available at every quadrature point;
+    T_1 is a given field, so no vector potential is needed to know what the coils link.  Only the elements the winding's
+    source field reaches are integrated (its radial band, the stack and the end-turn band), the rest of the integral is
+    zero by construction.  Multipliers as in :func:`flux_linkage`."""
+    from skfem import Basis
+
+    sol, mesh = ss.sol, ss.tm.mesh
+    r = np.hypot(mesh.p[0], mesh.p[1])[mesh.t]
+    z = np.abs(mesh.p[2])[mesh.t]
+    r0 = min(float(w.r_grid[0]) for w in units.values())
+    r1 = max(float(w.r_grid[-1]) for w in units.values())
+    z1 = max(float(w.stack_half_m + w.h_ew_m) for w in units.values())
+    pad = r.max(axis=0) - r.min(axis=0)                   # a straight edge sags below its two end radii
+    el = np.nonzero((r.max(axis=0) + pad >= r0) & (r.min(axis=0) - pad <= r1) & (z.min(axis=0) < z1))[0]
+    if el.size == 0:
+        return {ph: 0.0 for ph in units}
+    Bq, dx = sol.B_quadrature(el)                         # (3, nel, nqp), (nel, nqp)
+    xq = np.asarray(Basis(mesh, sol.basis.elem, elements=el).global_coordinates())
+    k = 2.0 * max(int(ss.section.n_sectors), 1)
+    return {ph: float(((wt.field()(xq) * Bq).sum(axis=0) * dx).sum() * k) for ph, wt in units.items()}
+
+
+def linkage_amplitude(lam: Dict[str, float]) -> float:
+    """The amplitude of the three phase linkages at one rotor position: the length of their space vector, free of a common
+    part.  At a fixed rotor position it scales with the linked flux, whatever the position is."""
+    v = [float(lam[ph]) for ph in PHASES]
+    m = sum(v) / len(v)
+    return math.sqrt(2.0 / 3.0 * sum((x - m) ** 2 for x in v))
+
+
 def flux_linkage_axial_split(ls: LoadedSolve, units: Dict[str, WindingT]
                              ) -> Dict[str, dict]:
     """lambda split at the end of the stack: what 2D can represent, and what it cannot.

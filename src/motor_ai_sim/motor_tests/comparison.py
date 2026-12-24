@@ -51,12 +51,13 @@ def _k3(model: Dict[str, Any], what: str = "flux") -> tuple:
     k = f.get("k_flux") if what == "flux" else f.get("k_torque")
     if k is None:
         return None, "not corrected yet", None
+    linked = f.get("k_flux_applied") == "k_link"          # the flux linked by the coils (end3d_factors)
     if what == "flux":
-        src = f.get("source") or "Stage A"
+        src = "flux linked by the coils" if linked else f.get("source") or "Stage A"
     elif f.get("torque_basis") == "3-D":
         src = "measured k_T"
     else:
-        src = "Stage A flux factor"
+        src = "flux linked by the coils" if linked else "Stage A flux factor"
     clause = "corrected"
     if f.get("inherited"):
         src += ", earlier geometry"

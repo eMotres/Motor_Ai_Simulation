@@ -182,13 +182,21 @@ def emf_fundamental(d: Dict[str, Any]) -> Optional[float]:
     return terminal_fundamental(d)
 
 
+#: Steps per electrical period of every solve a stored passport is made of: what Configure and the datasheet show is a
+#: final value, and those are solved at 96 or more (rule of 2026-11-17).  Until 2026-12-24 the loss table ran at 12 and
+#: the current sweep at 6 steps: 6 harmonics at most, below the tooth and carrier-free ripple the iron, the wire and the
+#: magnets lose their watts in.  A quick rung (``coarse``) runs at the optimiser's 48 and says so in ``steps_per_period``.
+FINAL_STEPS = 96
+QUICK_STEPS = 48
+
+
 def generate_passport(
     *,
     I0: Optional[float] = None,
     gamma_deg: Optional[float] = None,
     rpms: Optional[List[float]] = None,
-    base_steps: int = 12,
-    sweep_steps: int = 12,
+    base_steps: int = FINAL_STEPS,
+    sweep_steps: int = FINAL_STEPS,
     mesh_size_mm: Optional[float] = None,   # None = the machine's saved Mesh setting
     machine: Optional[Dict[str, Any]] = None,
     rpm0: Optional[float] = None,
@@ -408,7 +416,7 @@ def generate_passport(
     # steps ≥ 48 on the BASE point only (user 2026-08-25: "you won't catch the
     # ripple with 12 points"): the passport quotes the rated-point torque ripple,
     # and ripple needs the fine grid; the sweeps stay coarse — they feed only
-    # AVERAGED quantities, where 12 steps sit within ~0.2 % of 40 (measured).
+    # AVERAGED quantities; since 2026-12-24 all of them run at the same count.
     A = run(I0, eddy=True, steps=max(48, base_steps), demag=True)
     # ≥ 24 steps: the EMF is read as the DFT fundamental, and with 6 samples
     # per period the 5th and 7th harmonics alias straight onto it.  A no-load
@@ -474,7 +482,7 @@ def generate_passport(
                                    "demag_keep_pct": []}
 
     def _cur_point(I: float) -> float:
-        d = run(I, eddy=False, steps=max(6, base_steps // 2), demag=True)
+        d = run(I, eddy=False, steps=max(6, base_steps), demag=True)
         s = d.get("summary", {}) or {}
         dm = s.get("demag") or {}
         keep = 100.0 - float(dm.get("loss_pct") or 0.0)
@@ -675,6 +683,8 @@ def generate_passport(
         # The Mesh settings every solve of this passport used, where each came
         # from, and a note when a labelled fallback was needed.
         "mesh_settings": {"mesh_size_mm": mesh_size_mm, "n_sectors": NSECT, **_MESH},
+        "steps_per_period": {"base": max(48, int(base_steps)), "sweeps": int(sweep_steps),
+                             "current_sweep": max(6, int(base_steps))},
         "mesh_settings_source": dict(_msrc),
         "mesh_settings_note": _mesh_note,
         "N0": N0, "L0_mm": L0, "wireH0_mm": wireH0,

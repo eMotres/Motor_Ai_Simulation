@@ -273,19 +273,29 @@ def _outer_surface(monkeypatch, geo, **over):
     return seen, r["cooling"]["outer"]
 
 
-def test_a3_only_still_air_and_the_housing_read_the_notches(em_run, monkeypatch):
-    """Still air: the envelope.  A housing: the iron arcs.  A film the caller
-    or a coolant gives stays on the whole contour, as it was."""
+def test_a3_the_film_of_a_housed_machine_never_acts_on_the_notch_walls(em_run, monkeypatch):
+    """Air at rest or in motion: the envelope.  A housing: the iron arcs.  A film the
+    caller or a coolant gives stays on the whole contour, as it was; so does moving
+    air on an OPEN machine."""
     s, _ = _outer_surface(monkeypatch, {})
     assert all(x["h"] == 0.0 and x["envelope"]["h"] > 0.0 for x in s)
     s, o = _outer_surface(monkeypatch, {}, heat_path="housing")
     assert all(x["facets"] == "outer_od" and "envelope" not in x for x in s)
     assert o["area_m2"] < math.pi * 0.085 * 0.013
     for mode in (dict(cooling_mode="manual", h_conv=300.0),
-                 dict(cooling_mode="air", air_speed_mps=20.0),
+                 dict(cooling_mode="air", air_speed_mps=20.0, frame="open", open_air_speed_mps=5.0),
                  dict(cooling_mode="liquid", flow_lpm=5.0)):
         s, _ = _outer_surface(monkeypatch, {}, bore_mode="none", **mode)
         assert all(set(x) == {"name", "h", "t_sink"} for x in s), (mode, s)
+
+
+def test_a3b_moving_air_meets_the_housing_and_not_the_notches(em_run, monkeypatch):
+    s, o = _outer_surface(monkeypatch, {}, cooling_mode="air", bore_mode="none", air_speed_mps=20.0)
+    assert all(x["h"] == 0.0 and x["envelope"]["h"] > 0.0 for x in s)
+    assert o["area_m2"] == pytest.approx(math.pi * 0.085 * 0.013, abs=1e-6)
+    assert o["contour_area_m2"] > 1.2 * o["area_m2"] and "the housing over the stack" in o["note"]
+    assert o["heat_removed_W"] == pytest.approx(o["h_conv"] * o["area_m2"] * (o["t_wall_c"] - AMBIENT_C)
+                                                if o.get("t_wall_c") is not None else o["heat_removed_W"], rel=0.02)
 
 
 def test_a4_air_at_rest_and_slow_air_never_cool_less_than_still_air(

@@ -19,7 +19,7 @@ const EmResultTiles: React.FC<{
   /** copper ρ(T) ratio of the R view (1 = at the solve temperature) */
   rf?: number;
   /** which 3-D factor the torque (so Kt / Km) carries, null for the raw 2-D solve */
-  k3dBasis?: '3-D' | '3-D flux' | null;
+  k3dBasis?: '3-D' | '3-D link' | '3-D flux' | null;
   /** bearings + windage of the run (analytic block); null = the machine has no bearing model */
   mech?: EmMech | null;
   /** housing / air / coolant temperatures of the stored thermal map (a stored point only) */

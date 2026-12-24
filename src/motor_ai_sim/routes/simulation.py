@@ -5202,6 +5202,10 @@ def get_fem_transient(
                                           #   is what phase 2's EM↔thermal loop will
                                           #   iterate on; today it is the manual knob.
     end_winding_factor:  float = 0.0,     # ← 0 = auto-estimate from geometry
+    tube_wall_mm:        Optional[float] = None,  # ← wall of an aluminium tube / housing on the stator [mm]
+    end_metal_gap_mm:    Optional[float] = None,  # ← rotor end face to the nearest stationary metal [mm];
+                                          #   not given = that eddy loss reads "not computed"
+                                          #   (simulation/stray_losses.py) and no key changes
     component_mesh:      str   = "",      # ← JSON {comp: size_mm} per-part mesh size
     eddy:                bool  = False,   # ← coupled σ·∂A/∂t eddy-current solve (P2, 11e1469):
                                           #   the currents in copper/magnets/shaft become part of
@@ -6019,6 +6023,15 @@ def get_fem_transient(
         # operating point (2026-09-22, coil_temp_c already at one decimal
         # a few lines up — this was the other half of the same mismatch).
         _sb_key_fields["magnet_temp_c"] = round(float(magnet_temp_c), 1)
+    # A tube on the stator, metal beside the rotor's ends: only a run that
+    # describes them is another entry (same rule as above).
+    _outside_kw = {}
+    if tube_wall_mm is not None:
+        _sb_key_fields["tube_wall_mm"] = round(float(tube_wall_mm), 3)
+        _outside_kw["stator_tube"] = {"wall_mm": float(tube_wall_mm)}
+    if end_metal_gap_mm is not None:
+        _sb_key_fields["end_metal_gap_mm"] = round(float(end_metal_gap_mm), 3)
+        _outside_kw["end_metal"] = {"gap_mm": float(end_metal_gap_mm)}
     if _batt is not None:
         _sb_key_fields["battery"] = ("batt", round(_batt.v_oc, 4),
                                      round(_batt.r_pack_ohm, 7),
@@ -6474,7 +6487,7 @@ def get_fem_transient(
                 n_sectors=int(n_sectors), stator_fillet_mm=float(stator_fillet_mm),
                 coil_temp_c=float(coil_temp_c),
                 magnet_temp_c=(None if magnet_temp_c is None else float(magnet_temp_c)),
-                end_winding_factor=float(end_winding_factor),
+                end_winding_factor=float(end_winding_factor), **_outside_kw,
                 rotor_eddy=bool(rotor_eddy), demag=bool(demag),
                 torque_filter=bool(torque_filter), pole_copy=bool(pole_copy),
                 iron_template=bool(iron_template), geo_mesh=bool(geo_mesh),
@@ -6670,7 +6683,7 @@ def get_fem_transient(
                             # reference's only allowed difference is the drive.
                             magnet_temp_c=(None if magnet_temp_c is None
                                            else float(magnet_temp_c)),
-                            end_winding_factor=float(end_winding_factor),
+                            end_winding_factor=float(end_winding_factor), **_outside_kw,
                             # ROTOR eddy: the reference must carry whatever the
                             # voltage run carried.  It used to be force-dropped
                             # on BOTH, because the solver dropped it on every
@@ -8771,6 +8784,12 @@ def _build_transient_summary(
     # Carbon-fibre retaining sleeve — 0.0 on every machine without one, and on
     # a stored result that predates the feature (`_mean` of a missing key).
     _Psleeve = _mean("P_sleeve_eddy_W")
+    # Metal the mesh does not contain (simulation/stray_losses.py): a tube on the
+    # stator, stationary metal beside the rotor's ends.  Watts only where the part
+    # is described; "not computed" is no zero and stays in the summary as such.
+    _outside = {_k: _v for _k, _v in (sbres.get("losses_outside_mesh") or {}).items()
+                if isinstance(_v, dict)}
+    _Pout = sum(float(_v.get("W") or 0.0) for _v in _outside.values())
     # DC (I²R) copper alone for the motor constant below: Km's definition uses
     # the OHMIC loss — the price of torque — not the frequency-dependent AC
     # add-on, so Km stays a property of the winding, not of the speed.
@@ -8806,7 +8825,8 @@ def _build_transient_summary(
     # _Pmag + _Pshaft + _Psleeve, but it is REPORTED as the complement of this
     # one against the reported total, so the two cells can never round apart
     # from the Total-loss tile they are billed against.
-    _P_stator = _Pcu + _Pfe_s
+    # The tube and the covers stand still: their watts leave on this side too.
+    _P_stator = _Pcu + _Pfe_s + _Pout
 
     # Voltage figures from the ACTUAL waveforms.  The old shortcuts
     # (rms = pk/√2, line = √3·phase) hold only for a pure balanced sinusoid:
@@ -8854,7 +8874,7 @@ def _build_transient_summary(
 
     # Total INCLUDES shaft eddy so the breakdown sums to the same loss the solver's
     # energy-balanced P_mech subtracts (else the card's Mech-power ≠ Σ losses).
-    _ploss = _Pcu + _Pfe + _Pmag + _Pshaft + _Psleeve
+    _ploss = _Pcu + _Pfe + _Pmag + _Pshaft + _Psleeve + _Pout
     # Efficiency = shaft out / (shaft out + EVERY loss the card reports).  The
     # solved-circuit P_elec_in_W is NOT the denominator: the 2-D circuit only
     # carries the losses that live in the field solve (active-length copper +
@@ -9533,6 +9553,9 @@ def _build_transient_summary(
         # nothing about a part the user can see in the 3-D view.  Absent (None)
         # when the machine has no sleeve, so no card grows an empty row.
         "P_sleeve_W":   (round(_Psleeve, 4) if _Psleeve else None),
+        # {stator_tube, end_metal}: status, watts, reason, what aluminium would take
+        **({"losses_outside_mesh": _outside} if _outside else {}),
+        **({"P_outside_W": round(_Pout, 2)} if _Pout else {}),
         # "P_solid_W above is a zero that means NOT SOLVED, not no loss."
         # Imposed-voltage runs used to be exactly that: the solver force-dropped
         # the conducting rotor on every one of them, and the missing watts
@@ -9691,13 +9714,12 @@ def _build_transient_summary(
         # on Ø85 spills 7.3 % of its flux past the laminations, and the 2D
         # solve cannot see it.
         # The TORQUE carries the torque factor — the measured k_T, else the
-        # flux factor (owner 2026-09-30); the voltage the flux factor.
+        # flux factor (owner 2026-09-30); the LOADED voltage loses the magnets' part only (voltage_3d.load_factor).
         "end3d": (lambda _r: (None if not _r else {
             **_r,
             "T_corrected_Nm": round(_Tavg * float(_r.get("k_torque")
                                                   or _r["k_flux"]), 3),
-            "V_line_peak_corrected_V": (
-                round(_Vlpk * float(_r["k_flux"]), 2) if _Vlpk else None),
+            "V_line_peak_corrected_V": None,        # set below: it needs the finished summary
         }))(_e3rec),
         # said out loud when another geometry's passport was NOT lent (stack length differs): the card shows 2-D
         **({"end3d_note": _e3diag["note"]} if _e3diag.get("note") else {}),
@@ -9763,6 +9785,10 @@ def _build_transient_summary(
     }
     # NET FORCE ON THE ROTOR (the bearing load of an unbalanced field): the
     # means on the summary, the per-frame Fx/Fy beside them.  Full ring only.
+    if _summary_out.get("end3d") and _Vlpk:
+        from motor_ai_sim.voltage_3d import load_factor as _load_k
+        _kf = _summary_out["end3d"]["k_flux"]
+        _summary_out["end3d"]["V_line_peak_corrected_V"] = round(_Vlpk * float(_load_k(_summary_out, _kf) or _kf), 2)
     if isinstance(sbres.get("rotor_net_force"), dict):
         _summary_out["rotor_net_force"] = dict(sbres["rotor_net_force"])
     if sbres.get("copper_heat_uniform_factor") is not None:

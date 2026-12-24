@@ -348,3 +348,30 @@ def test_the_tree_signature_falls_when_the_duty_results_store_moves(catalog):
     assert fam._tree_signature(False) != before, (
         "a coupled run touches no yaml — without the store in the signature "
         "the memoised tree would keep serving the row from before it")
+
+
+# -- a store that cannot be read (results review, 2026-12-24) -------------------------------------------------------------
+
+def test_a_damaged_store_is_kept_before_the_next_result_is_written(store):
+    """It was read as empty and written back with one result: every stored result of the workspace was gone."""
+    p = store / ".duty_results.json"
+    broken = '{"version": 1, "results": {"A die": {"L10": {"rated": {"em"'
+    p.write_text(broken, encoding="utf-8")
+    assert dr.record("B die", "L12", "rated", "thermal", {"t_max": 90.0}) is True
+    kept = list(store.glob(".duty_results.json.damaged-*"))
+    assert len(kept) == 1 and kept[0].read_text(encoding="utf-8") == broken
+    assert dr.get("B die", "L12")["rated"]["thermal"]["t_max"] == 90.0
+    assert "_unreadable" not in p.read_text(encoding="utf-8")
+    assert dr.record("B die", "L12", "peak", "thermal", {"t_max": 95.0}) is True          # a good store: nothing more is kept
+    assert len(list(store.glob(".duty_results.json.damaged-*"))) == 1
+
+
+def test_a_store_that_cannot_be_kept_is_not_written_over(store, monkeypatch):
+    p = store / ".duty_results.json"
+    p.write_text("{ broken", encoding="utf-8")
+
+    def no(*_a, **_k):
+        raise OSError("no space left")
+    monkeypatch.setattr(dr.shutil, "copy2", no)
+    assert dr.record("B die", "L12", "rated", "thermal", {"t_max": 90.0}) is False
+    assert p.read_text(encoding="utf-8") == "{ broken"

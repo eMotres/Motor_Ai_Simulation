@@ -7,6 +7,9 @@ old run with nothing to say a newer answer existed (2026-12-23).
 
 :func:`superseded` compares the two and never rewrites anything.  It speaks only when it knows: the coupled row states the
 operating point it was solved at, and that point is the run's.  A row without a point, or at another point, says nothing.
+
+The same question has a second half: is the saved run still a run of THIS duty?  A save of the operating point alone (or a new
+sine run beside an older PWM one) leaves the earlier numbers under a point they were not solved at (:func:`other_point`).
 """
 from __future__ import annotations
 
@@ -59,6 +62,26 @@ def _same_point(duty: Dict[str, Any], run: Dict[str, Any], row: Dict[str, Any]) 
                        [pt.get("I_phase_rms"), _dict(row.get("hold_torque")).get("I_phase_rms_A")], 1e-3, 0.0))
 
 
+#: A run is taken as the duty's when its inputs are this close (the web's save, ActiveFamilyStrip ``runMatches``, accepts the
+#: same): current A and share of it, speed 1/min, load angle deg.  The half digit is the rounding of the stored duty.
+POINT_TOL_A, POINT_TOL_REL, POINT_TOL_RPM, POINT_TOL_DEG = 0.5, 2e-3, 1.0, 0.05
+
+
+def other_point(duty: Any, run: Any) -> Optional[Dict[str, Any]]:
+    """The operating point ``run`` was solved at (``{"current_arms", "rpm", "gamma_deg"}``) when the duty states another one now;
+    ``None`` = the same point, or one of the two is not stated."""
+    d, s = _dict(duty), _dict(_dict(run).get("summary"))
+    want = {k: _num(d.get(k)) for k in ("current_arms", "rpm", "gamma_deg")}
+    amps = [x for x in (_num(s.get("I_terminal_rms_A")), _num(s.get("I_phase_rms_A"))) if x is not None]
+    rpm, gamma = _num(s.get("rpm")), _num(s.get("gamma_deg"))
+    far = lambda a, b, tol: a is not None and b is not None and abs(a - b) > tol          # noqa: E731
+    tol_a = max(POINT_TOL_A, POINT_TOL_REL * abs(want["current_arms"] or 0.0)) + 5e-4
+    if (far(want["rpm"], rpm, POINT_TOL_RPM + 0.05) or far(want["gamma_deg"], gamma, POINT_TOL_DEG + 5e-4)
+            or (amps and all(far(want["current_arms"], a, tol_a) for a in amps))):
+        return {"current_arms": amps[0] if amps else None, "rpm": rpm, "gamma_deg": gamma}
+    return None
+
+
 def _coupled_row(kinds: Any, drive: str) -> Optional[Dict[str, Any]]:
     """The ledger's coupled row for this excitation: the row itself, or the sinusoid a PWM row keeps beside it."""
     from motor_ai_sim.duty_results import _entry_drive
@@ -74,7 +97,8 @@ def superseded(duty: Any, drive: str, kinds: Any) -> Optional[Dict[str, Any]]:
     """Why the saved run of ``duty`` for ``drive`` is not its latest answer, or ``None``.
 
     ``kinds`` is the duty's ledger node (``duty_results.get(die, cfg).get(duty)``).  ``{"reason": "newer_coupled",
-    "coupled_at"}``: a coupled result of the same operating point was solved after the run.  ``{"reason":
+    "coupled_at"}``: a coupled result of the same operating point was solved after the run.  ``{"reason": "other_point",
+    "current_arms", "rpm", "gamma_deg"}``: the run was solved at that point and the duty states another one now.  ``{"reason":
     "before_gap_fix"}``: the run came from a coupled solve made before the air-gap heat-transfer correction."""
     duty = _dict(duty)
     run = _dict(duty.get("runs")).get(drive)
@@ -86,6 +110,9 @@ def superseded(duty: Any, drive: str, kinds: Any) -> Optional[Dict[str, Any]]:
         at = when(row.get("computed_at"))
         if at is not None and at > mine and _same_point(duty, run, row):
             return {"reason": "newer_coupled", "coupled_at": row.get("computed_at")}
+    elsewhere = other_point(duty, run)
+    if elsewhere:
+        return {"reason": "other_point", **elsewhere}
     solved = when(run.get("computed_at"))
     if run.get("coupled") and solved is not None and solved < when(GAP_FIX_AT):
         return {"reason": "before_gap_fix"}

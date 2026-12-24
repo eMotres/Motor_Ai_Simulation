@@ -166,6 +166,9 @@ def apply_to_summary(summary: Mapping[str, Any],
     delta = new - raw
     out["P_core_rotor_open_window_raw_W"] = raw
     out["P_core_rotor_W"] = round(new, 1)
+    if isinstance(out.get("P_core_rotor_window"), Mapping):
+        # the watts are no longer the open window's: the mark names what stands in for them
+        out["P_core_rotor_window"] = dict(out["P_core_rotor_window"], replaced_by=sel.get("candidate"))
     for k in _SUMMARY_LOSS_KEYS:
         v = _num(out.get(k))
         if v is not None:

@@ -569,6 +569,37 @@ class TestHarmonicSummation:
                      + (kc / TWO_PI_SQ) * np.mean(d ** 2, axis=0))
         assert abs(want[0] / want[1] - bert[0] / bert[1]) / (bert[0] / bert[1]) > 0.05
 
+    def test_the_map_reads_each_rotor_element_on_its_own_window(self):
+        """Rotor elements billed on their open window are drawn from it, the others from the closed one."""
+        from motor_ai_sim.simulation.losses import loss_density_map, surface_loss_density
+        s = get_steel("B15AHV950M")
+        n = 32
+        long_ = np.concatenate([_sine_history(3 * n, {3: 0.9}), _sine_history(3 * n, {3: 0.4})], axis=1)
+        one = _sine_history(n, {1: 0.7})
+        few = np.array([False, True, False])
+        kw = dict(
+            n_stator_elems=1, n_elems=4, hist_sx=[], hist_sy=[],
+            hist_mx=[], hist_my=[], hist_cx=[], hist_cy=[],
+            iron_s_idx=np.array([], int), iron_r_idx=np.array([0, 1, 2]),
+            mag_idx=np.array([], int), coil_idx=np.array([], int),
+            areas_s=np.ones(1), areas_r=np.ones(3),
+            coil_centroids=np.zeros((0, 0)), steel_s=None, steel_r=s,
+            bertotti=lambda m: effective_bertotti(m),
+            f_elec_hz=100.0, stack_length_m=0.05, sector_scale=1.0,
+            P_fe_avg=10.0, P_mag_avg=0.0, P_cu_dc=0.0, P_cu_ac_avg=0.0,
+            sigma_cu=5.8e7, d_cu_r=1e-3, d_cu_t=1e-3,
+            ddt=lambda A, qp=None: central_difference(1e-4)(A), n_periods_rotor=3.0)
+        dens, _, _ = loss_density_map(hist_rx=long_, hist_ry=np.zeros_like(long_),
+                                      rotor_open=(few, one, np.zeros_like(one)), **kw)
+        surf, kf = effective_loss_surface(s), s.stacking_factor
+        want = np.zeros(3)
+        want[~few] = surface_loss_density(long_, np.zeros_like(long_), surf, 1.0 / kf, 100.0, 3.0,
+                                          legacy_comparator=False)
+        want[few] = surface_loss_density(one, np.zeros_like(one), surf, 1.0 / kf, 100.0, 1.0,
+                                         legacy_comparator=False)
+        assert dens[1:] / dens[1] == pytest.approx(want / want[0], rel=1e-12)
+        assert float(np.sum(dens)) * 0.05 == pytest.approx(10.0, rel=1e-12)
+
     def test_leaving_the_envelope_is_logged_once_and_loudly(self, caplog):
         """A tooth driven past the table's top point must not be reported as if
         it had been measured. One WARNING per half per solve, naming the worst

@@ -14,7 +14,7 @@ import pytest
 from motor_ai_sim.simulation import losses
 from motor_ai_sim.simulation.rotor_window import (
     assemble_history, commensurate_rotor_window, model_window_count,
-    observed_period_electrical, pole_pair_image_maps)
+    observed_period_electrical, partial_image_maps, pole_pair_image_maps, window_verdict)
 
 
 @pytest.mark.parametrize("pp,ns,sign,m,q", [
@@ -137,6 +137,106 @@ def test_non_periodic_mesh_keeps_the_open_window_and_says_why():
         bc_sign=sign, theta_rad=np.arange(n) * step, window_periods=1.0)
     assert not r["closed"]
     assert "not pole-pair periodic" in r["reason"]
+
+
+def _loss(X, Y, periods, closed):
+    """Per-element classical-like loss and the terms of a formula-only steel."""
+    class Steel:
+        name, stacking_factor = "test", 1.0
+    n, dt = X.shape[0], periods / 1000.0 / X.shape[0]
+    terms = {}
+    ser, rest = losses.iron_loss_series(
+        X, Y, np.arange(X.shape[1]), np.ones(X.shape[1]), Steel(), 1.0, 1000.0, n,
+        losses.window_derivative(dt, closed), lambda m: (0.0, 1e-3, 0.0),
+        terms=terms, n_periods=periods, closed_window=closed)
+    return float(np.mean(ser)) + rest, terms
+
+
+def test_a_few_elements_without_an_image_leave_the_window_closed_for_the_others():
+    """One element off its image: its orbit is billed apart, all others exactly as in the long solve."""
+    pp, ns, sign, n = 7, 2, -1, 24
+    pts = _rotor_points(pp, ns)
+    pts[:, 3] *= 1.001
+    step = 2 * math.pi / pp / n
+    Xl, Yl = _rotor_history(pts, np.arange(7 * n) * step, pp)
+    areas = np.ones(pts.shape[1])
+    orbit = np.arange(3, pts.shape[1] // 2, 3)          # the same place in every pole, at this radius
+    orbit = np.union1d(orbit, [0])
+    areas[orbit] = 1e-4                                  # surface slivers: far below the area limit
+    kw = dict(pole_pairs=pp, n_sectors=ns, bc_sign=sign,
+              theta_rad=np.arange(n) * step, window_periods=1.0)
+    r = commensurate_rotor_window(list(Xl[:n]), list(Yl[:n]), pts,
+                                  np.arange(pts.shape[1]), areas, **kw)
+    assert r["closed"] and r["method"] == "pole_pair_image_mapping_partial"
+    few = r["unmatched_mask"]
+    np.testing.assert_array_equal(np.flatnonzero(few), orbit)
+    np.testing.assert_allclose(r["X"], Xl[:, ~few], atol=1e-9)
+    np.testing.assert_allclose(r["Y"], Yl[:, ~few], atol=1e-9)
+    v = window_verdict(dict(r, unmatched_loss_pct=1.5))
+    assert v == {"state": "partial", "reason": r["reason"], "unmatched_elements": 7,
+                 "unmatched_area_pct": r["unmatched_area_pct"], "unmatched_loss_pct": 1.5}
+    # the same mesh with the elements at their full size: a sixth of the iron, the whole rotor stays open
+    r = commensurate_rotor_window(list(Xl[:n]), list(Yl[:n]), pts,
+                                  np.arange(pts.shape[1]), np.ones(pts.shape[1]), **kw)
+    assert not r["closed"] and "unmatched_mask" not in r
+    assert r["unmatched_elements"] == 7
+    assert r["unmatched_area_pct"] == pytest.approx(100.0 / 6.0, abs=1e-3)
+    assert window_verdict(r)["state"] == "open"
+
+
+def test_a_periodic_mesh_is_untouched_by_the_partial_path(monkeypatch):
+    import motor_ai_sim.simulation.rotor_window as rw
+    monkeypatch.setattr(rw, "partial_image_maps", lambda *a, **k: pytest.fail("not for a periodic mesh"))
+    pp, n = 7, 12
+    pts = _rotor_points(pp, 2)
+    step = 2 * math.pi / pp / n
+    X, Y = _rotor_history(pts, np.arange(n) * step, pp)
+    r = rw.commensurate_rotor_window(
+        list(X), list(Y), pts, np.arange(pts.shape[1]), np.ones(pts.shape[1]),
+        pole_pairs=pp, n_sectors=2, bc_sign=-1, theta_rad=np.arange(n) * step, window_periods=1.0)
+    assert r["method"] == "pole_pair_image_mapping" and "unmatched_elements" not in r
+    maps, _ = pole_pair_image_maps(pts, np.arange(pts.shape[1]), np.ones(pts.shape[1]), 2, -1, n * step, 7)
+    assert np.array_equal(r["X"], assemble_history(X, Y, maps)[0])
+    assert window_verdict(r) == {"state": "closed"}
+    # ... and on that mesh the partial search finds the very same maps
+    matched, same = partial_image_maps(pts, np.arange(pts.shape[1]), np.ones(pts.shape[1]), 2, -1, n * step, 7)
+    assert matched.all()
+    for a, b in zip(maps, same):
+        assert all(np.array_equal(u, v) for u, v in zip(a, b))
+
+
+def test_a_run_without_rotor_iron_claims_nothing():
+    assert window_verdict(None) is None
+    assert window_verdict({"closed": False, "no_rotor_iron": True}) is None
+
+
+def test_the_two_parts_of_one_half_add_up():
+    a = {"hysteresis_W": 1.0, "eddy_W": 2.0, "excess_W": 1.0, "surface_W": 4.0, "bertotti_W": 3.0,
+         "envelope_out_frac": 0.1, "window_closed": True, "billed": "table", "surface_detrended_candidate_W": None}
+    losses.add_iron_terms(a, {"hysteresis_W": 0.5, "eddy_W": 0.25, "excess_W": 0.25, "surface_W": 1.0, "bertotti_W": 0.5,
+                              "envelope_out_frac": 0.6, "window_closed": False, "billed": "formula",
+                              "surface_detrended_candidate_W": 0.7})
+    assert [a[k] for k in ("hysteresis_W", "eddy_W", "excess_W", "surface_W", "bertotti_W")] == [1.5, 2.25, 1.25, 5.0, 3.5]
+    assert a["envelope_out_frac"] == pytest.approx(0.2)
+    assert a["window_closed"] is True and a["billed"] == "table" and a["surface_detrended_candidate_W"] is None
+
+
+def test_the_elements_read_apart_keep_the_open_windows_over_read_only():
+    """Closed for the many + open for the few lies between the long solve and the open window."""
+    pp, n = 7, 48
+    pts = _rotor_points(pp, 2)
+    pts[:, 3] *= 1.001
+    step = 2 * math.pi / pp / n
+    Xl, Yl = _rotor_history(pts, np.arange(7 * n) * step, pp)
+    matched, maps = partial_image_maps(pts, np.arange(pts.shape[1]), np.ones(pts.shape[1]), 2, -1, n * step, 7)
+    Xq, Yq = assemble_history(Xl[:n, matched], Yl[:n, matched], maps)
+    long_, _ = _loss(Xl, Yl, 7.0, True)
+    many, _ = _loss(Xq, Yq, 7.0, True)
+    exact, _ = _loss(Xl[:, matched], Yl[:, matched], 7.0, True)
+    few, _ = _loss(Xl[:n, ~matched], Yl[:n, ~matched], 1.0, False)
+    whole_open, _ = _loss(Xl[:n], Yl[:n], 1.0, False)
+    assert many == pytest.approx(exact, rel=1e-9)
+    assert abs(many + few - long_) < abs(whole_open - long_)
 
 
 def test_misaligned_or_partial_windows_are_refused():

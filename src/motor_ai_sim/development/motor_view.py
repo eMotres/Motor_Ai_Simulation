@@ -864,8 +864,8 @@ def build_panel(duty_summary: Any, kept: Dict[str, Any], thermal: Optional[Dict[
             for k in _PANEL_LOOP_KEYS:
                 if _num(final.get(k)) is not None:
                     base[k] = _num(final[k])
-            # the mark on a chopped drive's iron loss belongs to the watts beside it: the loop's own, or none
-            for k in ("P_core_beyond_table_hz_pct", "P_core_provisional"):
+            # the marks on the iron loss belong to the watts beside them: the loop's own, or none
+            for k in ("P_core_beyond_table_hz_pct", "P_core_provisional", "P_core_rotor_window"):
                 base.pop(k, None)
                 if em.get(k) is not None:
                     base[k] = em[k]

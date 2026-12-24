@@ -31,7 +31,14 @@ itself pole-pair periodic, i.e. every rotated iron-element centroid lands on an
 iron-element centroid. That is checked per element (tolerance 1e-6 of the
 smallest element size); the iron-template and geo meshes the product builds
 pass it to ~1e-13 (measured on the 30 mm fixture, the Ø40 L12 and the L155,
-sector and full ring). If it fails — a mesh that is not periodic — this module
+sector and full ring).
+
+A FEW ELEMENTS WITHOUT AN IMAGE. The gap ring does not divide by the pole
+number at every step count, and a handful of rotor elements at the surface then
+differ from pole to pole. The window is closed for all the others, and these few
+are named (``unmatched_mask``, ``unmatched_area_pct``): the caller bills them on
+their own one-period window. Nothing is borrowed from a neighbour. Above
+``MAX_UNMATCHED_AREA`` of the iron the mesh is simply not periodic: this module
 says so and the caller keeps the raw one-period window with the flag
 ``closed = False``: an honest open window, never a filtered one.
 
@@ -74,10 +81,14 @@ import numpy as np
 __all__ = ["model_window_count", "pole_pair_image_maps", "assemble_history",
            "observed_period_electrical", "commensurate_rotor_window",
            "assemble_scalar_history", "commensurate_rotor_potential_window",
-           "period_shift_map"]
+           "period_shift_map", "partial_image_maps", "window_verdict"]
 
 #: Centroid match tolerance, relative to the smallest iron element's size.
 MATCH_REL_TOL = 1e-6
+
+#: Largest share of the rotor iron's area that may lack an exact image while the
+#: window is still closed for the rest. Above it the whole rotor stays open.
+MAX_UNMATCHED_AREA = 0.01
 
 
 def model_window_count(pole_pairs: int, n_sectors: int, bc_sign: int,
@@ -120,6 +131,28 @@ def pole_pair_image_maps(centroids: np.ndarray, iron_idx: np.ndarray,
                        bijective=True)
 
 
+def _nearest_images(cen: np.ndarray, tree, a: float, ns: int
+                    ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """(distance, index, sector folds) of every point's image one rotation ``a`` on."""
+    n = int(cen.shape[1])
+    phi = 2.0 * math.pi / ns
+    c, sn = math.cos(a), math.sin(a)
+    xr = np.vstack([c * cen[0] - sn * cen[1], sn * cen[0] + c * cen[1]])
+    best_d = np.full(n, np.inf)
+    best_j = np.zeros(n, int)
+    best_f = np.zeros(n, int)
+    for f in range(ns):
+        b = -f * phi
+        cb, sb = math.cos(b), math.sin(b)
+        z = np.vstack([cb * xr[0] - sb * xr[1], sb * xr[0] + cb * xr[1]])
+        d, j = tree.query(z.T)
+        better = d < best_d
+        best_d[better] = d[better]
+        best_j[better] = j[better]
+        best_f[better] = f
+    return best_d, best_j, best_f
+
+
 def _image_maps(cen: np.ndarray, tol: float, n_sectors: int, bc_sign: int,
                 window_rot_rad: float, q: int, info: Dict, *, bijective: bool):
     """Core of the image search on any point set (element centroids, nodes).
@@ -142,20 +175,7 @@ def _image_maps(cen: np.ndarray, tol: float, n_sectors: int, bc_sign: int,
     worst = 0.0
     for k in range(1, int(q)):
         a = k * float(window_rot_rad)
-        c, sn = math.cos(a), math.sin(a)
-        xr = np.vstack([c * cen[0] - sn * cen[1], sn * cen[0] + c * cen[1]])
-        best_d = np.full(n, np.inf)
-        best_j = np.zeros(n, int)
-        best_f = np.zeros(n, int)
-        for f in range(ns):
-            b = -f * phi
-            cb, sb = math.cos(b), math.sin(b)
-            z = np.vstack([cb * xr[0] - sb * xr[1], sb * xr[0] + cb * xr[1]])
-            d, j = tree.query(z.T)
-            better = d < best_d
-            best_d[better] = d[better]
-            best_j[better] = j[better]
-            best_f[better] = f
+        best_d, best_j, best_f = _nearest_images(cen, tree, a, ns)
         worst = max(worst, float(best_d.max()))
         if not np.all(best_d < tol) or (bijective
                                         and np.unique(best_j).size != n):
@@ -172,6 +192,50 @@ def _image_maps(cen: np.ndarray, tol: float, n_sectors: int, bc_sign: int,
         maps.append((best_j, ang, sign))
     info.update({"max_match_distance_m": worst, "tolerance_m": tol})
     return maps, info
+
+
+def partial_image_maps(centroids: np.ndarray, iron_idx: np.ndarray,
+                       areas: np.ndarray, n_sectors: int, bc_sign: int,
+                       window_rot_rad: float, q: int
+                       ) -> Tuple[np.ndarray, List[Tuple[np.ndarray, np.ndarray,
+                                                         np.ndarray]]]:
+    """``(matched, maps)`` when not every iron element has its image.
+
+    ``matched`` (mask over ``iron_idx``) holds the elements whose image is exact
+    at EVERY k = 1..q−1 and is itself matched, so each map is a permutation of
+    the matched set; ``maps`` are those of :func:`pole_pair_image_maps`, on the
+    matched elements alone. Same search, same tolerance.
+    """
+    from scipy.spatial import cKDTree
+    idx = np.asarray(iron_idx, int)
+    cen = np.asarray(centroids, float)[:, idx]
+    h = float(np.sqrt(np.min(np.asarray(areas, float)[idx])))
+    tol = MATCH_REL_TOL * max(h, 1e-12)
+    ns = max(1, int(n_sectors))
+    phi = 2.0 * math.pi / ns
+    s = -1 if (int(bc_sign) < 0 and ns > 1) else 1
+    tree = cKDTree(cen.T)
+    matched = np.ones(idx.size, bool)
+    rows = []
+    for k in range(1, int(q)):
+        a = k * float(window_rot_rad)
+        d, j, f = _nearest_images(cen, tree, a, ns)
+        ok = d < tol
+        ok &= np.bincount(j[ok], minlength=idx.size)[j] <= 1
+        matched &= ok
+        rows.append((j, f, a))
+    while True:                              # an image must be matched itself
+        kept = matched.copy()
+        for j, _f, _a in rows:
+            kept &= matched[j]
+        if np.array_equal(kept, matched):
+            break
+        matched = kept
+    pos = np.cumsum(matched) - 1             # column of a matched element
+    maps = [(pos[j[matched]], f[matched] * phi - a,
+             np.where(f[matched] % 2 == 1, s, 1).astype(float))
+            for j, f, a in rows]
+    return matched, maps
 
 
 def assemble_history(X: np.ndarray, Y: np.ndarray,
@@ -224,7 +288,9 @@ def commensurate_rotor_window(hist_x: Sequence, hist_y: Sequence,
 
     Returns ``{"closed": bool, "X", "Y", "q", "window_periods_total",
     "method", "reason", ...}``. ``closed=False`` means: keep the raw one-period
-    window and say so — never a filter.
+    window and say so — never a filter. With ``unmatched_mask`` in the answer
+    ``X`` / ``Y`` hold the matched elements only (the mask is over ``iron_idx``)
+    and the caller bills the masked ones on their raw one-period window.
     """
     out: Dict = {"closed": False, "q": 1, "method": "open_one_period_window",
                  "reason": None, "window_periods_captured": float(window_periods)}
@@ -252,12 +318,43 @@ def commensurate_rotor_window(hist_x: Sequence, hist_y: Sequence,
             out["reason"] = ("rotor mesh is not pole-pair periodic (%d iron "
                              "elements without an exact image at k=%s)"
                              % (info.get("unmatched", -1), info.get("failed_k")))
-            return out
-        Xq, Yq = assemble_history(X, Y, maps)
-        out.update({"closed": True, "X": Xq, "Y": Yq,
-                    "method": "pole_pair_image_mapping"})
+            matched, maps = partial_image_maps(
+                centroids, iron_idx, areas, n_sectors, bc_sign, theta_w, q)
+            ar = np.asarray(areas, float)[np.asarray(iron_idx, int)]
+            share = float(ar[~matched].sum() / ar.sum())
+            out.update({"unmatched_elements": int(np.sum(~matched)),
+                        "unmatched_area_pct": round(100.0 * share, 4)})
+            if share > MAX_UNMATCHED_AREA:
+                return out
+            Xq, Yq = assemble_history(X[:, matched], Y[:, matched], maps)
+            out.update({"closed": True, "X": Xq, "Y": Yq,
+                        "unmatched_mask": ~matched,
+                        "method": "pole_pair_image_mapping_partial"})
+        else:
+            Xq, Yq = assemble_history(X, Y, maps)
+            out.update({"closed": True, "X": Xq, "Y": Yq,
+                        "method": "pole_pair_image_mapping"})
     per = observed_period_electrical(out["X"], out["Y"], q * M)
     out["observed_period_electrical"] = (None if per is None else str(per))
+    return out
+
+
+def window_verdict(window: Optional[Dict]) -> Optional[Dict]:
+    """What a result says about its rotor window, in one small block:
+    ``state`` "closed" / "partial" (a few elements billed on their open window,
+    with their share of the area and of the watts) / "open" (the whole rotor,
+    with the reason). ``None`` when the run has no rotor iron."""
+    if not window or window.get("no_rotor_iron"):
+        return None
+    if not window.get("closed"):
+        state = "open"
+    else:
+        state = "partial" if window.get("unmatched_elements") else "closed"
+    out = {"state": state}
+    if state != "closed":
+        out.update({k: window[k] for k in (
+            "reason", "unmatched_elements", "unmatched_area_pct",
+            "unmatched_loss_pct") if window.get(k) is not None})
     return out
 
 

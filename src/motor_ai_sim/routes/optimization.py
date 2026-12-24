@@ -7479,10 +7479,37 @@ def _descent_recheck_inputs(st: Dict[str, Any], req: DescentValidateRequest
     return point, args, provenance
 
 
+def _settings_of_run(st: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
+    """The hard limits a STORED run was judged by (kept with it by ``begin_descent_state``); everything else off."""
+    held = _capture_run_settings(judged=False)
+    for group, kept in (("limits", "objective_limits"), ("cogging_limit", "cogging_limit"),
+                        ("mech_limit", "mech_limit"), ("demag_limit", "demag_limit")):
+        rec = st.get(kept)
+        if isinstance(rec, dict):
+            held[group].update({k: rec[k] for k in held[group] if rec.get(k) is not None})
+    return held
+
+
+#: What the no-load cogging solve of a design takes over from the load solve of the same design.
+_COGGING_EVAL_KEYS = ("mesh_size_mm", "min_size_mm", "n_sectors", "pole_copy", "torque_filter", "end_winding_factor", "gap_layers",
+                      "structured_gap", "airgap_macro", "iron_template", "geo_mesh", "element_order")
+
+
+def _recheck_solve(**args) -> Dict[str, Any]:
+    """The final solve of one stored point, with the cogging and the rotor check when the run has these limits."""
+    out = _subprocess_eval(sampling_purpose="cogging_quality", **args)
+    if not _standard_quality(out)[0]:
+        return out
+    dd, lock = args["overrides"], threading.Lock()
+    return _attach_rotor_sf(_attach_cogging(out, dd, {}, lock, {k: args[k] for k in _COGGING_EVAL_KEYS}), dd, {}, lock)
+
+
 @router.post("/descent/validate_point")
 def descent_validate_point(req: DescentValidateRequest):
     """Re-solve one stored optimizer point (the best, or a picked cloud point)
-    at standard 6× resolution; the answer is what Apply may write."""
+    at standard 6× resolution; the answer is what Apply may write.  The point is
+    judged by the hard limits of ITS run, like a finalist: a design the final
+    check of the run refused must not come back certified through this door."""
     with _descent_lock:
         st = dict(_descent_state)
     point, args, provenance = _descent_recheck_inputs(st, req)
@@ -7493,10 +7520,13 @@ def descent_validate_point(req: DescentValidateRequest):
             raise HTTPException(status_code=409,
                                 detail="A point of this run is already being re-checked")
         _descent_recheck_running[ws] = key
+    _held = _RUN_SETTINGS.set(_settings_of_run(st))
     try:
         # the re-check solves at the wire cell the run used (its stored stamp), not at whatever the machine's block says now
-        out = _with_run_coil(_subprocess_eval, st.get("mesh_preset"))(sampling_purpose="cogging_quality", **args)
+        out = _with_run_coil(_recheck_solve, st.get("mesh_preset"))(**args)
         good, reason = _standard_quality(out)
+        if good:
+            good, reason = _final_feasibility(out["res"])
         if not good:
             raise HTTPException(status_code=422,
                                 detail=f"Standard 6× re-check failed: {reason}")
@@ -7540,6 +7570,7 @@ def descent_validate_point(req: DescentValidateRequest):
             "res": r, "run_id": req.run_id, "sampling_purpose": "cogging_quality",
             "provenance": provenance})
     finally:
+        _RUN_SETTINGS.reset(_held)
         with _descent_recheck_lock:
             if _descent_recheck_running.get(ws) == key:
                 _descent_recheck_running.pop(ws, None)

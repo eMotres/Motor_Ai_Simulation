@@ -125,24 +125,29 @@ def test_every_optimizer_eval_and_cache_call_explicitly_names_purpose():
         if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
             for node in ast.walk(fn):
                 owner[id(node)] = fn.name
+
+    def called(node):
+        f = node.func
+        if isinstance(f, ast.Call) and isinstance(f.func, ast.Name) and f.func.id == "_with_run_coil":
+            f = f.args[0]                       # _with_run_coil(_subprocess_eval, record)(...)
+        return f.id if isinstance(f, ast.Name) else ""
+
     calls = [node for node in ast.walk(tree)
-             if isinstance(node, ast.Call)
-             and isinstance(node.func, ast.Name)
-             and node.func.id in ("_subprocess_eval", "_eval_cache_key")]
+             if isinstance(node, ast.Call) and called(node) in ("_subprocess_eval", "_eval_cache_key")]
     assert len(calls) >= 10  # sweep, descent, current probes and auto search
     dynamic = 0
     standard = set()
     for call in calls:
         purpose = [kw.value for kw in call.keywords
                    if kw.arg == "sampling_purpose"]
-        assert len(purpose) == 1, (call.func.id, call.lineno)
+        assert len(purpose) == 1, (called(call), call.lineno)
         if isinstance(purpose[0], ast.Constant) and purpose[0].value == "cogging_quality":
-            # Only the Sweep point's Apply check and the on-demand re-check of a
-            # stored optimizer point solve at final (cogging) quality by
-            # construction; the workers pass it as their `purpose`.
+            # Only the Sweep point's Apply check, the on-demand re-check of a
+            # stored optimizer point and the no-load cogging solve are at final
+            # (cogging) quality by construction; the workers pass it as their `purpose`.
             standard.add(owner.get(id(call)))
         elif isinstance(purpose[0], ast.Constant):
-            assert purpose[0].value == "optimization", (call.func.id, call.lineno)
+            assert purpose[0].value == "optimization", (called(call), call.lineno)
         else:
             # The four worker-local _eval_at closures and screen cache key
             # explicitly forward the caller's validated purpose so final
@@ -151,4 +156,4 @@ def test_every_optimizer_eval_and_cache_call_explicitly_names_purpose():
             assert purpose[0].id == "purpose"
             dynamic += 1
     assert dynamic == 5
-    assert standard == {"scan_validate_point", "descent_validate_point"}
+    assert standard == {"scan_validate_point", "_recheck_solve", "_attach_cogging"}

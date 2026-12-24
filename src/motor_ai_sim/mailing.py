@@ -54,7 +54,10 @@ MAX_CONSECUTIVE_FAILURES = 5
 
 def template_dir() -> Path:
     env = (os.environ.get("MAIL_TEMPLATE_DIR") or "").strip()
-    return Path(env) if env else Path(__file__).resolve().parents[2] / "config" / "mail"
+    if env:
+        return Path(env)
+    from motor_ai_sim.propeller import seeded_config_path
+    return seeded_config_path("mail")
 
 
 def check_campaign(campaign: str) -> str:

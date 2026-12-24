@@ -21,6 +21,8 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import yaml
 
+from motor_ai_sim.propeller import seeded_config_path
+
 __all__ = ["SpiceModel", "SpiceModelError", "model_for", "spice_dir",
            "read_manifest", "list_manifests"]
 
@@ -29,8 +31,8 @@ class SpiceModelError(RuntimeError):
     """The part has no usable SPICE model (missing, encrypted, mismatched)."""
 
 
-_REPO = Path(__file__).resolve().parents[4]
-_DIR = _REPO / "config" / "devices" / "spice"
+#: ``config/`` in a checkout, ``config-seed/`` in the deployed image.
+_DIR = seeded_config_path("devices", "spice")
 
 _SHA_CACHE: Dict[Tuple[str, float], str] = {}
 

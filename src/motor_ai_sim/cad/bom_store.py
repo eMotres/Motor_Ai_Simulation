@@ -40,14 +40,14 @@ def assemble(eff, profile, materials_library=None, bearings_library=None, wire_s
                 bcard = v[used[0]]
         bcard = bcard or _yaml(blib).get(used[0])
     ws_path = wire_stock or DEFAULT_WIRE_STOCK
-    stock = (_yaml(ws_path).get("wires") or []) if os.path.exists(ws_path) else []
+    ws = _yaml(ws_path) if os.path.exists(ws_path) else {}
     comps, total, src = [], None, "no config yaml"
     cfg_file = os.path.join(eff["dies_dir"], eff["die"], eff["config"])
     if os.path.exists(cfg_file):
         comps, total, src = bom.sim_components_from_config(cfg_file)
     return dict(die=eff["die"], config=eff["variant"], motor_id=profile["profile"]["motor_id"], materials=profile["profile"]["materials"],
                 cad_variant=(profile["profile"].get("cad_variant") or eff.get("cad_variant") or "full"),
-                cards=cards, bearing_card=bcard, wire_stock=stock, winding=eff.get("winding"), sim_materials=eff.get("materials") or {},
+                cards=cards, bearing_card=bcard, wire_stock=ws.get("wires") or [], wire_stock_date=str(ws.get("updated") or ""), winding=eff.get("winding"), sim_materials=eff.get("materials") or {},
                 sim_components=comps, sim_total_kg=total, sim_source=src,
                 provenance=dict(store_files={k: v["sha256"][:12] for k, v in (eff.get("files") or {}).items()}))
 

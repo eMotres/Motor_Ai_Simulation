@@ -121,6 +121,55 @@ def density_of(material, inputs):
     raise KeyError("no density for material %r" % material)
 
 
+def card_text(cards, name):
+    """What the materials library says a named material is ("Shougang 20SW1200 - non-oriented electrical steel, 0.20 mm"), else its name."""
+    d = " ".join(str((cards.get(name) or {}).get("description") or "").split())
+    return "simulation material card %s%s" % (name, ": " + d if d else "")
+
+
+def lamination(steel, cards, L, warns):
+    """Sheet count, mass per mm3 of model solid and the texts of a lamination stack, all from the library card of ITS OWN steel (stator and
+    rotor may have different ones)."""
+    sc = cards.get(steel, {})
+    kf = float(sc.get("stacking_factor") or 0.95)
+    rho = float(sc.get("density") or 7650)
+    t = _sheet_thickness(sc)
+    n = max(1, int(round(L * kf / t)))
+    if abs(L * kf / t - n) > 0.05:
+        w = "stack %.2f mm x k_f %.3f / %.2f mm = %.2f sheets, rounded to %d" % (L, kf, t, L * kf / t, n)
+        if w not in warns:
+            warns.append(w)
+    note = ("%d sheets = round(L %.0f mm x k_f %.2f / %.2f mm); k_f %.2f = stacking_factor of card %s in "
+            "materials_library.yaml (the factor the simulation masses use), real coating thickness gives %.3f mm per "
+            "sheet incl. coating; mass = model solid x k_f x %.0f kg/m3 (%s)" % (n, L, kf, t, kf, steel, L / n, rho, steel))
+    return dict(n=n, t=t, g_mm3=kf * rho * 1e-6, note=note, source=card_text(cards, steel))
+
+
+def magnet_kind(card):
+    """The magnet family in words, from the description of its card."""
+    d = str((card or {}).get("description") or "").lower()
+    return "sintered ferrite, ground" if "ferrite" in d else "iron nitride" if "iron nitride" in d else "sintered NdFeB, ground, coated"
+
+
+def magnet_card_text(card, name):
+    t = (card or {}).get("temperature_c")
+    return "simulation magnet card %s%s" % (name, " (data at %g C)" % t if isinstance(t, (int, float)) else "")
+
+
+def conductor_name(material):
+    m = str(material or "").lower()
+    return "Copper" if "copper" in m else "Aluminium" if "alumin" in m else str(material)
+
+
+def shaft_tube_mm2(m):
+    """Section of the simulation's stand-in shaft (a tube of wall ``shaft_height`` inside the rotor bore), None when the model lacks the rows."""
+    try:
+        r = m.p("rotor_down_r") - m.p("rotor_house_height")
+        return math.pi * (r * r - max(0.0, r - m.p("shaft_height")) ** 2)
+    except KeyError:
+        return None
+
+
 # ------------------------------------------------------------------------------------------------------ model reading
 class Model:
     """Dump entries by role: bodies, array instances, placed copies; anything unclaimed stays in `unclaimed`."""
@@ -203,38 +252,27 @@ def build_bom(dump, inputs):
     fus = set(dump.get("fusion_bodies") or [])            # bodies that ARE the Fusion solids (template A.7.6 - A.7.8)
     seat_r = m.p("shaft_seat_r") if "shaft_seat_r" in m.params else m.p("rotor_down_r") - m.p("rotor_house_height")
     steel = inputs["sim_materials"].get("stator_core") or "20SW1200"
-    sc = cards.get(steel, {})
-    kf = float(sc.get("stacking_factor") or 0.95)
-    rho_fe = float(sc.get("density") or 7650)
-    t_sheet = _sheet_thickness(sc)
-    n_sheets = int(round(L * kf / t_sheet))
-    if abs(L * kf / t_sheet - n_sheets) > 0.05:
-        warns.append("stack %.2f mm x k_f %.3f / %.2f mm = %.2f sheets, rounded to %d" % (L, kf, t_sheet, L * kf / t_sheet, n_sheets))
-    lam_note = ("%d sheets = round(L %.0f mm x k_f %.2f / %.2f mm); k_f %.2f = stacking_factor of card %s in "
-                "materials_library.yaml (the factor the simulation masses use), real coating thickness gives %.3f mm per "
-                "sheet incl. coating; mass = model solid x k_f x %.0f kg/m3 (%s)" % (
-                    n_sheets, L, kf, t_sheet, kf, steel, L / n_sheets, rho_fe, steel))
     sim = sim_by_name(inputs)
     simg = lambda k: (sim[k]["mass_kg"] * 1000.0) if k in sim else None
 
     core = m.get("Core")
     if core:
-        mass = core["volume"] * kf * rho_fe * 1e-6
+        lam = lamination(steel, cards, L, warns)
         so = _num(2 * m.p("stator_up_r"), 2)
         bore = _num(2 * m.p("stator_down_r"), 2)
-        add("stator_lam", "Stator lamination (laser-cut / stamped, stacked)", "manufactured", n_sheets, "pcs", steel,
-            "OD %s mm, bore %s mm, %d slots, sheet %.2f mm, stack %.0f mm" % (so, bore, round(m.p("num_seg") * 6), t_sheet, L),
-            mass / n_sheets, "JFE 20SW1200 non-oriented, 0.20 mm", lam_note + "; model 'Core' = one solid, %d electrical segments "
+        add("stator_lam", "Stator lamination (laser-cut / stamped, stacked)", "manufactured", lam["n"], "pcs", steel,
+            "OD %s mm, bore %s mm, %d slots, sheet %.2f mm, stack %.0f mm" % (so, bore, round(m.p("num_seg") * 6), lam["t"], L),
+            core["volume"] * lam["g_mm3"] / lam["n"], lam["source"], lam["note"] + "; model 'Core' = one solid, %d electrical segments "
             "(num_seg) - segmenting / bonding of the stack: to be specified" % round(m.p("num_seg")),
             sim_g=simg("Stator core"), tbs_text="stack bonding / segment joining (welding, cleat, bonding varnish) not named in the model or the simulation")
     rot = m.get("RotorCore")
     if rot:
-        mass = rot["volume"] * kf * rho_fe * 1e-6
         steel_r = inputs["sim_materials"].get("rotor_core") or steel
-        add("rotor_lam", "Rotor lamination (magnet pockets, key), stacked", "manufactured", n_sheets, "pcs", steel_r,
+        lam = lamination(steel_r, cards, L, warns)
+        add("rotor_lam", "Rotor lamination (magnet pockets, key), stacked", "manufactured", lam["n"], "pcs", steel_r,
             "OD %s mm, bore %s mm, %d magnet pockets, sheet %.2f mm, stack %.0f mm" % (
-                _num(2 * m.p("rotor_up_r"), 2), _num(2 * seat_r, 2), round(m.p("rotor_poles")), t_sheet, L),
-            mass / n_sheets, "JFE 20SW1200 non-oriented, 0.20 mm", lam_note, sim_g=simg("Rotor back-iron"))
+                _num(2 * m.p("rotor_up_r"), 2), _num(2 * seat_r, 2), round(m.p("rotor_poles")), lam["t"], L),
+            rot["volume"] * lam["g_mm3"] / lam["n"], lam["source"], lam["note"], sim_g=simg("Rotor back-iron"))
 
     # ---- magnets -----------------------------------------------------------------------------------------------
     mag_label = "Magnet"
@@ -253,10 +291,10 @@ def build_bom(dump, inputs):
             for lbl in ("MagnetStack", "MagnetArray"):
                 m.get(lbl)
             n_mag = round(m.p("rotor_poles")) * slices
-        add("magnets", "Permanent magnet (sintered NdFeB, ground, coated)", "manufactured (custom shape)", n_mag, "pcs", mcard,
+        add("magnets", "Permanent magnet (%s)" % magnet_kind(cards.get(mcard)), "manufactured (custom shape)", n_mag, "pcs", mcard,
             "%.2f x %.2f x %.0f mm bounding box (width x radial x length), wedge section %.2f mm2, edge fillet %.1f mm, %d poles" % (
                 w, h, ln, sec, m.params.get("magnet_edge_fillet", 0.2), round(m.p("rotor_poles"))),
-            mag["volume"] * rho_m * 1e-6, "simulation magnet card %s (Br at 120 C)" % mcard,
+            mag["volume"] * rho_m * 1e-6, magnet_card_text(cards.get(mcard), mcard),
             ("one piece per pole over the full stack length %.0f mm; segmentation: %s; density %.0f kg/m3 (%s); coating, "
              "magnetisation direction and tolerances: to be specified" % (
                  ln, "none (magnet_lamination = 0, solid magnet in the simulation)" if not seg else "%.0f" % seg, rho_m, rho_src))
@@ -273,6 +311,7 @@ def build_bom(dump, inputs):
         ww, wh = m.p("wire_width"), m.p("wire_height")
         ins = m.p("insulation_thickness")
         turns = round(m.p("num_wires_per_slot"))
+        cond = conductor_name(mats.get("Coil", "Copper"))
         rho_cu, cu_src = density_of(mats.get("Coil", "Copper"), inputs)
         cu_vol = coil["volume"]
         length = cu_vol / (ww * wh)
@@ -283,7 +322,8 @@ def build_bom(dump, inputs):
         rho_en = rho_en or 1420.0
         cu_g = cu_vol * rho_cu * 1e-6
         en_g = length * enam_sec * rho_en * 1e-6
-        stock = _wire_stock_item(inputs.get("wire_stock") or [], ww, wh)
+        stock = _wire_stock_item(inputs.get("wire_stock") or [], ww, wh) if cond == "Copper" else None      # the stock table is copper wire
+        stock_date = " on %s" % inputs["wire_stock_date"] if inputs.get("wire_stock_date") else ""
         w = inputs.get("winding", {})
         # coils per phase: DERIVED from the model's slot count when it carries one (the stored copy can lag behind
         # the machine); the stored value only when the model gives no slot count
@@ -295,26 +335,26 @@ def build_bom(dump, inputs):
         if _sl > 0:
             from motor_ai_sim.winding import derived_n_coils_per_phase
             _n_cpp = derived_n_coils_per_phase(w, _sl)
-        add("coils", "Coil (edge-wound flat wire, formed, with two leads)", "manufactured", n_coils, "pcs", "Copper, enamel AIW class 200",
+        add("coils", "Coil (edge-wound flat wire, formed, with two leads)", "manufactured", n_coils, "pcs", "%s, enamel AIW class 200" % cond,
             "%d turns of %s mm bare wire (enamel %s mm per side), conductor length %.1f mm per coil incl. leads" % (
                 turns, wire, _num(ins), length),
             cu_g + en_g, "CAD coil solid; winding %s" % (w.get("connection", "?")),
-            "total conductor length %.2f m for %d coils; copper %.2f g (rho %.0f, %s) + enamel %.2f g (polyimide %.0f kg/m3); "
-            "simulation lists %d coils per phase, CAD has %d coils of %d turns (single-layer, 2 per phase); "
+            "total conductor length %.2f m for %d coils; %s %.2f g (rho %.0f, %s) + enamel %.2f g (polyimide %.0f kg/m3); "
+            "simulation lists %d coils per phase, CAD has %d coils of %d turns (single-layer, %s per phase); "
             "length = coil volume / (%s); lead trimming, insulation of joints, lead ends: to be specified" % (
-                length * n_coils / 1000.0, n_coils, cu_g * n_coils, rho_cu, cu_src, en_g * n_coils, rho_en,
-                _n_cpp, n_coils, turns, wire),
+                length * n_coils / 1000.0, n_coils, cond.lower(), cu_g * n_coils, rho_cu, cu_src, en_g * n_coils, rho_en,
+                _n_cpp, n_coils, turns, _num(n_coils / 3.0, 2), wire),
             sim_g=simg("Copper windings"), tbs_text=None)
         lines[-1]["_cu_g_unit"] = cu_g
         lines[-1]["_length_mm"] = length
-        add("wire", "Enamelled flat copper wire (for the coils above)", "material", _r(length * n_coils / 1000.0, 3), "m",
-            "Copper, polyamide-imide (AIW) enamel, class N 200 C",
+        add("wire", "Enamelled flat %s wire (for the coils above)" % cond.lower(), "material", _r(length * n_coils / 1000.0, 3), "m",
+            "%s, polyamide-imide (AIW) enamel, class N 200 C" % cond,
             "%s mm bare (nominal size of the stock item), enamelled build %s per side" % (wire, _num(ins)),
-            None, ("stock item %s (%s), %.1f kg in stock on 2026-09-20" % (stock["code"], stock["spec"], stock["stock_kg"]))
+            None, ("stock item %s (%s), %.1f kg in stock%s" % (stock["code"], stock["spec"], stock["stock_kg"], stock_date))
             if stock else "no matching item in wire_stock.yaml",
-            "copper %.2f g + enamel %.2f g for the %d coils = %.2f g; mass already counted in the coil line (not added again); "
+            "%s %.2f g + enamel %.2f g for the %d coils = %.2f g; mass already counted in the coil line (not added again); "
             "scrap allowance: to be specified; the stock spec carries no '/200' mark - class 200 follows from the AIW enamel type" % (
-                cu_g * n_coils, en_g * n_coils, n_coils, (cu_g + en_g) * n_coils), in_total=False)
+                cond.lower(), cu_g * n_coils, en_g * n_coils, n_coils, (cu_g + en_g) * n_coils), in_total=False)
 
     # ---- shaft -------------------------------------------------------------------------------------------------
     sh = m.get("Shaft")
@@ -355,13 +395,14 @@ def build_bom(dump, inputs):
 
         rho, rs = density_of(mat, inputs)
         sim_mat = inputs["sim_materials"].get("shaft")
+        tube = shaft_tube_mm2(m)
         add("shaft", "Shaft (stepped, drive flats, M-thread tip)", "manufactured", 1, "pcs", shaft_mat_label,
             "length %.1f mm, max Ø%.2f mm, journal Ø%.1f, bore Ø%.1f, drive flats %.1f mm across x %.1f long, chamfers %.1f mm" % (
                 ln, w, m.p("bearing_d"), 2 * (m.p("shaft_bore_r") if "shaft_bore_r" in m.params else m.p("shaft_seat_r") - m.p("shaft_height")),
                 m.p("shaft_flat_w"), m.p("shaft_flat_len"), m.p("shaft_chamfer")),
             sh["volume"] * rho * 1e-6, "model; simulation shaft slot " + ("= %s" % sim_mat if sim_mat else "not set in %s.yaml" % cfg),
-            "density %.0f (%s); simulation shaft is a hollow tube 50 mm2 x stack and sits outside the active mass; thread pitch / "
-            "heat treatment / surface: to be specified" % (rho, rs), sim_g=simg("Shaft"),
+            "density %.0f (%s); simulation shaft is a hollow tube%s x stack and sits outside the active mass; thread pitch / "
+            "heat treatment / surface: to be specified" % (rho, rs, " %.0f mm2" % tube if tube else ""), sim_g=simg("Shaft"),
             tbs_text="thread type and pitch on the tip, heat treatment, surface finish")
 
     # ---- holders, rings, Prop_fix -----------------------------------------------------------------------------------
@@ -718,13 +759,17 @@ def _explain(lines, comp, inputs, m):
                    "and %+.1f g of parts it does not model." % (comp["bom_total_g"], comp["sim_total_g"], d_tot, five["diff_g"], comp["extra_parts_g"]))
     sh = rows.get("Shaft")
     if sh and "shaft" in by:
-        out.append("Shaft %+.1f g: the simulation shaft is a hollow tube of 50 mm2 section x stack length (%.1f g); the CAD shaft is the real stepped "
-                   "part (%s), so the CAD value is the one to buy against." % (sh["diff_g"], sh["sim_g"], by["shaft"]["dimensions"].split(", journal")[0]))
+        tube = shaft_tube_mm2(m)
+        out.append("Shaft %+.1f g: the simulation shaft is a hollow tube%s x stack length (%.1f g); the CAD shaft is the real stepped "
+                   "part (%s), so the CAD value is the one to buy against." % (
+                       sh["diff_g"], " of %.0f mm2 section" % tube if tube else "", sh["sim_g"], by["shaft"]["dimensions"].split(", journal")[0]))
     cu = rows.get("Copper windings")
     if cu and "coils" in by:
-        ln = by["coils"]["_length_mm"]
-        out.append("Copper %+.1f g (%+.1f %%): the simulation takes the straight slot copper (126 mm2 x stack) times an end-winding factor; the CAD coil is the "
-                   "modelled conductor, %.1f mm per turn incl. the two leads." % (cu["diff_g"], cu["diff_pct"], ln / max(1, round(m.p("num_wires_per_slot")))))
+        ln, turns = by["coils"]["_length_mm"], max(1, round(m.p("num_wires_per_slot")))
+        slot_mm2 = 2 * by["coils"]["qty"] * turns * m.p("wire_width") * m.p("wire_height")
+        out.append("%s %+.1f g (%+.1f %%): the simulation takes the straight slot conductor (%.0f mm2 x stack) times an end-winding factor; the CAD coil is the "
+                   "modelled conductor, %.1f mm per turn incl. the two leads." % (
+                       by["coils"]["material"].split(",")[0], cu["diff_g"], cu["diff_pct"], slot_mm2, ln / turns))
     for nm in ("Stator core", "Rotor back-iron", "Magnets"):
         r = rows.get(nm)
         if r:

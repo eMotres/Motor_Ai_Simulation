@@ -63,3 +63,51 @@ def test_the_wire_size_keeps_its_digits(w, h, text):
     assert "6 turns of %s bare wire (enamel 0.035 mm per side)" % text in k["coils"]["dimensions"]
     assert k["wire"]["dimensions"].startswith(text + " bare") and "0.035 per side" in k["wire"]["dimensions"]
     assert k["coils"]["total_mass_g"] == pytest.approx(6 * (w * h * 300.0 * 8940 + 300.0 * ((w + .07) * (h + .07) - w * h) * 1420) * 1e-6, abs=2e-3)
+
+
+def test_each_lamination_is_of_its_own_steel():
+    k, b = lines(sim_materials=dict(stator_core="20SW1200", rotor_core="B15AHV950M", magnet="F52SH"))
+    s, r = k["stator_lam"], k["rotor_lam"]
+    assert (s["qty"], r["qty"]) == (48, 61) and "sheet 0.20 mm" in s["dimensions"] and "sheet 0.15 mm" in r["dimensions"]    # 10 x 0.95 / 0.2, 10 x 0.92 / 0.15
+    assert s["total_mass_g"] == pytest.approx(2512.0 * 0.95 * 7650e-6, abs=5e-3) and r["total_mass_g"] == pytest.approx(875.4 * 0.92 * 7600e-6, abs=5e-3)
+    assert "Shougang 20SW1200" in s["source"] and "Baosteel B15AHV950M" in r["source"]                    # the maker of the card, not a fixed one
+    assert not any("JFE" in str(l["source"]) for l in b["lines"])
+
+
+def test_a_steel_without_a_card_is_named_and_nothing_more():
+    k, _ = lines(sim_materials=dict(stator_core="M330", magnet="F52SH"))
+    assert k["stator_lam"]["source"] == "simulation material card M330" and k["rotor_lam"]["material"] == "M330"
+
+
+@pytest.mark.parametrize("card,words,rho", [("F52SH", "sintered NdFeB", 7600), ("Ferrite_F45", "sintered ferrite", 4900)])
+def test_the_magnet_is_the_magnet_of_the_motor(card, words, rho):
+    k, _ = lines(sim_materials=dict(stator_core="20SW1200", magnet=card))
+    m = k["magnets"]
+    assert m["part"].startswith("Permanent magnet (" + words) and m["source"] == "simulation magnet card %s (data at 20 C)" % card
+    assert m["total_mass_g"] == pytest.approx(14 * 72.05 * rho * 1e-6, abs=2e-3)
+
+
+def test_an_aluminium_winding_is_not_called_copper():
+    from motor_ai_sim.modules import motor_mass as MM
+    stock = [dict(code="1", spec="SFT-AIW 0.55*2", thickness_mm=0.55, width_mm=2.0, insulation="AIW", stock_kg=5.6)]
+    k, _ = lines(materials=dict(MATS, Coil="Aluminium"), wire_stock=stock)
+    assert k["coils"]["material"].startswith("Aluminium,") and k["wire"]["part"].startswith("Enamelled flat aluminium wire")
+    assert k["wire"]["material"].startswith("Aluminium,") and k["wire"]["source"].startswith("no matching item")          # the stock is copper wire
+    got = MM._BOM_COIL.search(k["coils"]["notes"])                                                       # the full mass reads the enamel from here
+    assert float(got.group(1)) == pytest.approx(6 * 330.0 * 2800e-6, abs=5e-3) and float(got.group(2)) > 0
+    c, _ = lines(wire_stock=stock, wire_stock_date="2026-12-01")
+    assert MM._BOM_COIL.search(c["coils"]["notes"]) and c["wire"]["source"] == "stock item 1 (SFT-AIW 0.55*2), 5.6 kg in stock on 2026-12-01"
+    assert lines(wire_stock=stock)[0]["wire"]["source"].endswith("5.6 kg in stock")                        # no date is better than a false one
+
+
+def test_coils_per_phase_and_the_explained_areas_are_counted():
+    comps = [dict(name="Copper windings (Cu)", mass_kg=0.015), dict(name="Shaft (Steel)", mass_kg=0.003)]
+    k, b = lines(sim_components=comps, sim_total_kg=0.018)
+    assert "(single-layer, 2 per phase)" in k["coils"]["notes"]
+    text = " ".join(b["comparison"]["explain"])
+    assert "slot conductor (79 mm2 x stack)" in text and "tube of 36 mm2 section" in text                 # 12 legs x 6 x 1.1; pi (3.9^2 - 1.9^2)
+    assert "hollow tube 36 mm2 x stack" in k["shaft"]["notes"]
+    d = _dump()
+    coils = next(e for e in d["entries"] if e["label"] == "Coils")
+    coils["n_solids"] = 12
+    assert "(single-layer, 4 per phase)" in lines(d)[0]["coils"]["notes"]

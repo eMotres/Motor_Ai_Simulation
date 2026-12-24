@@ -1,4 +1,5 @@
 {
+  "tree": {"parts": "Subprojects:", "partOf": "Part of", "main": "Main project", "tip": "The project this one is a part of. It only arranges the list of projects: members, files and the specification stay separate. Staff only.", "open": "Show the subprojects", "close": "Hide the subprojects", "count": "Subprojects: {count}"},
   "type": {
     "label": "Project type",
     "motor": "Motor",

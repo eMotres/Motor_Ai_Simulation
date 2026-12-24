@@ -18,6 +18,8 @@ export interface ProjectSummary {
   quote_shared?: boolean;
   /** the project has a timeline and the caller may read it (GET /api/projects/{id}/timeline) */
   timeline_ready?: boolean;
+  /** the project this one is a part of; absent = a main project, or the caller may not open the parent */
+  parent_project?: string;
   created_at?: string; updated_at?: string;
 }
 export type Localized = string | { en?: string; 'zh-CN'?: string };

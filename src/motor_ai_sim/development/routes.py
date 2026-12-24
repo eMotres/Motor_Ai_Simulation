@@ -141,6 +141,8 @@ def _summary(project: dict, user: dict) -> dict:
     draft = store.load_json(project["id"], "draft.json", {"draft": {"fields": {}, "mission_profile": [], "mission_profile_status": "missing", "production": {}, "provenance": {}}, "revision": 0})
     projection = {k: copy.deepcopy(v) for k, v in project.items() if k not in ("notes", "pending_invites", "cover", "pending_audit")}
     projection["linked_motors"] = copy.deepcopy(access.visible_motor_links(user, project))      # a trial variant is staff's
+    from motor_ai_sim.development import project_tree as TREE
+    TREE.apply(projection, TREE.shown(project, store.get_project, lambda parent: access.can_view(user, parent)))
     cover = project.get("cover")
     projection["cover_version"] = cover.get("version") if isinstance(cover, dict) else None     # the image: GET /{id}/cover
     if not engineer:
@@ -582,6 +584,13 @@ def create_project_for(user: dict, body: dict, *, audit_details: dict | None = N
         kind = PT.parse(body.get(PT.KEY)) if staff and not auto_named else None
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
+    from motor_ai_sim.development import project_tree as TREE
+    try:                                                # staff may create a project as a part of another one
+        parent = TREE.parse(body.get(TREE.KEY)) if staff and not auto_named else ""
+        if parent:
+            TREE.check("", parent, store.list_projects())
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
     if staff and auto_named:
         # the assistant creates the project for staff too: named like a customer's, then from its specification
         body = {"title": self_service.NEW_PROJECT_TITLE, "customer_org": body.get("customer_org")}
@@ -613,6 +622,7 @@ def create_project_for(user: dict, body: dict, *, audit_details: dict | None = N
                 project["owner_engineer"] = ""           # nobody is in charge yet; Motres staff see every project and pick it up
             if kind:
                 PT.apply(project, kind)                 # a motor project carries no key: byte-identical to before
+            TREE.apply(project, parent)                 # a main project carries no key either
             store.create_project(project)
             break
         except FileExistsError:
@@ -647,7 +657,7 @@ async def update_project(request: Request, project_id: str):
     body = await request.json()
     if not isinstance(body, dict):
         raise HTTPException(status_code=400, detail="Expected JSON object")
-    allowed = {"title", "customer_org", "owner_engineer", "status", "notes", "project_type"}
+    allowed = {"title", "customer_org", "owner_engineer", "status", "notes", "project_type", "parent_project"}
     if set(body) - allowed:
         raise HTTPException(status_code=422, detail="Unsupported project fields")
     from motor_ai_sim.development import project_type as PT
@@ -662,6 +672,15 @@ async def update_project(request: Request, project_id: str):
             raise HTTPException(status_code=422, detail=str(exc))
     else:
         kind = None
+    from motor_ai_sim.development import project_tree as TREE
+    parent = None
+    if TREE.KEY in body:                                # where the project hangs in the tree: MOTRES staff's
+        if not access.is_engineer(user):
+            raise HTTPException(status_code=403, detail="Engineer access required for the parent project")
+        try:
+            parent = TREE.parse(body.pop(TREE.KEY))
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc))
     from motor_ai_sim.development import status_change_allowed
     if "status" in body and (not (access.is_engineer(user) or role in ("owner", "engineer"))
                              or not status_change_allowed(access.is_engineer(user), str(project.get("status") or "spec"),
@@ -686,11 +705,18 @@ async def update_project(request: Request, project_id: str):
             d["auto_title"] = False                     # a name staff gave stays
         if kind is not None:
             PT.apply(d, kind)
+        if parent is not None:
+            TREE.apply(d, parent)
         d["updated_at"] = models.now()
     from motor_ai_sim.development.motors import transaction
     with transaction():
+        if parent:
+            try:
+                TREE.check(project_id, parent, store.list_projects())
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc))
         store.mutate_project(project_id, mutate)
-    changed = sorted(body) + ([PT.KEY] if kind is not None else [])
+    changed = sorted(body) + ([PT.KEY] if kind is not None else []) + ([TREE.KEY] if parent is not None else [])
     store.append_audit(project_id, _email(user), "update", "project", project_id,
                        {"fields": sorted(changed)} | ({PT.KEY: {"from": type_from, "to": kind}} if kind is not None else {}))
     return _summary(store.get_project(project_id), user)

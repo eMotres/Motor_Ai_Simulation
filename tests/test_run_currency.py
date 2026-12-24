@@ -57,6 +57,32 @@ def test_held_torque_and_continuous_rating_match_on_the_requested_current():
     assert _sup(run={"summary": {**RUN["summary"], "I_phase_rms_A": 67.17}})["reason"] == "newer_coupled"
 
 
+def test_a_run_of_another_operating_point_is_marked():
+    """The current of a duty is changed and saved without a run: its old numbers stand under a point they were not solved at."""
+    d = copy.deepcopy(DUTY)
+    d["current_arms"] = 75.0
+    assert rc.superseded(d, "current", {}) == {"reason": "other_point", "current_arms": 60.91, "rpm": 3000.0, "gamma_deg": 0.0}
+    for moved in ({"rpm": 3300.0}, {"gamma_deg": 10.0}):
+        assert rc.superseded({**DUTY, **moved}, "current", {})["reason"] == "other_point"
+    assert rc.view({**DUTY, "rpm": 3300.0}, "current", None)["superseded"]["rpm"] == 3000.0
+
+
+@pytest.mark.parametrize("duty,summary", [
+    ({"current_arms": 61.3}, {}), ({"rpm": 3000.9}, {}), ({"gamma_deg": 0.04}, {}),       # what the save itself accepts as this point
+    ({}, {"I_phase_rms_A": 35.17, "I_terminal_rms_A": 60.91}),                            # delta: the duty states the line current
+    ({"current_arms": None}, {}), ({}, {"I_phase_rms_A": None}), ({}, {"rpm": None}), ({"rpm": None, "gamma_deg": None}, {}),     # unknown
+])
+def test_the_same_or_an_unstated_point_is_not_marked(duty, summary):
+    d = {**DUTY, **duty, "runs": {"current": {**RUN, "summary": {**RUN["summary"], **summary}}}}
+    assert rc.superseded(d, "current", {}) is None
+
+
+def test_an_older_pwm_run_beside_a_new_sine_run_is_marked_alone():
+    d = {**DUTY, "current_arms": 75.0, "runs": {"current": {**RUN, "summary": {**RUN["summary"], "I_phase_rms_A": 75.0}}, "pwm_voltage": RUN}}
+    assert rc.superseded(d, "current", {}) is None
+    assert rc.superseded(d, "pwm_voltage", {})["reason"] == "other_point"
+
+
 def test_each_excitation_is_judged_by_its_own_answer():
     pwm = {"drive": "pwm", "reference_sine": {**ROW, "computed_at": "2026-12-22T12:00:00"}}
     assert _sup(row=pwm, drive="pwm_voltage")["coupled_at"] == "2026-12-23T12:00:00"

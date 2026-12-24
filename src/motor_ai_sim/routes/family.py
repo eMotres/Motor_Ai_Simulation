@@ -2033,6 +2033,11 @@ def _store_run(die: str, cfg: str, cfg_doc: dict, entry: dict, drive: str, *,
     if not isinstance(runs, dict):
         runs = {}
     prev = runs.get(drive) if isinstance(runs.get(drive), dict) else {}
+    if summary is None and result is None and payload is None and any(prev.get(k) for k in ("summary", "result", "payload_file")):
+        # Settings alone are the definition of the NEXT run.  The stored numbers keep the settings, the build stamp and the time
+        # they were solved with: a new stamp here called an older build's run current.
+        entry["runs"] = runs
+        return prev
     rec: dict = {"recorded_at": datetime.now().isoformat(timespec="seconds")}
     try:
         rec["build_sig"] = _build_sig(_load_yaml(_die_file(die), "die"), cfg_doc)
@@ -2101,6 +2106,14 @@ def _store_run(die: str, cfg: str, cfg_doc: dict, entry: dict, drive: str, *,
     return rec
 
 
+def _first_num(*vals: Any) -> Any:
+    """The first stated number of ``vals``; without one, the last value as it stands."""
+    for v in vals:
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v):
+            return v
+    return vals[-1] if vals else None
+
+
 def _run_rows(build_sig: Any, entry: dict, stored: Any = None) -> list[dict]:
     """What the TREE says about a duty's stored runs — never a payload.
     ``stored`` is the duty's ledger node: a coupled result newer than the run marks it (``run_currency``)."""
@@ -2127,9 +2140,10 @@ def _run_rows(build_sig: Any, entry: dict, stored: Any = None) -> list[dict]:
             **cur,
             "ripple_pct": res.get("ripple_pct", summ.get("T_ripple_pct")),
             "f_switch_hz": st.get("sim.fSwitch"),
-            "steps": st.get("sim.stepsPP"),
-            # the air-gap rows per side of the run (the catalog row mutes a ripple solved below the Simulation preset)
-            "gap_layers": st.get("mesh.gapLayers"),
+            # What the solve DELIVERED (the ring raises a count that does not divide it; a preset may have replaced the panel's), else
+            # what was asked.  The catalog row mutes a ripple solved below the Simulation preset by these two.
+            "steps": _first_num(summ.get("n_steps_per_period"), st.get("sim.stepsPP")),
+            "gap_layers": _first_num(summ.get("gap_layers_effective"), st.get("mesh.gapLayers")),
             "has_payload": bool(r.get("payload_file")),
             **({"verification": r["verification"]} if isinstance(r.get("verification"), dict) else {}),
         })
@@ -4521,6 +4535,20 @@ def require_live_target(die: str, cfg: str, what: str) -> None:
             "target": {"die": die, "config": cfg}, "context": r["context"], "diffs": r["diffs"]})
 
 
+def _card_number(v: Any) -> float:
+    """A duty's torque / power as it is stored: 0.01, and never fewer than four significant digits (a 6.3 W point was 0.01 kW)."""
+    x = float(v)
+    if not math.isfinite(x):
+        raise HTTPException(422, detail=f"not a number: {v!r}")
+    return round(x, 2 if x == 0.0 else max(2, 3 - math.floor(math.log10(abs(x)))))
+
+
+#: What ``_upsert_duty`` writes, keeps or drops by its own rules; every other key of a stored duty survives a re-save untouched.
+_DUTY_SAVE_KEYS = frozenset((
+    "name", "mode", "saved_at", "current_arms", "rpm", "gamma_deg", "note", "kind", "torque_nm", "power_kw", "star_delta",
+    "result", "primary_drive", "mesh", "summary", "materials", "duty_cycle", "solved_on", "runs"))
+
+
 @one_save_at_a_time
 def _upsert_duty(req: DutyCreate, _w: dict, *, may_move: bool = True, check_target: bool = False) -> dict:
     """``POST /duty``.  ``may_move``: a save whose live machine is another
@@ -4779,8 +4807,9 @@ def _upsert_duty(req: DutyCreate, _w: dict, *, may_move: bool = True, check_targ
             "or pass from_current=true with the Simulation tab set up"))
     if not (float(d.current_arms) > 0 and float(d.rpm) > 0):
         raise HTTPException(422, detail="current_arms and rpm must be positive")
-    duties = [x for x in (c.get("duties") or []) if x.get("name") != dname]
-    prev = next((x for x in (c.get("duties") or []) if x.get("name") == dname), None)
+    duties = list(c.get("duties") or [])
+    _at = next((i for i, x in enumerate(duties) if x.get("name") == dname), None)
+    prev = duties[_at] if _at is not None else None
     entry = {"name": dname, "mode": d.mode,
              "saved_at": datetime.now().isoformat(timespec="seconds"),
              "current_arms": round(float(d.current_arms), 3),
@@ -4804,9 +4833,9 @@ def _upsert_duty(req: DutyCreate, _w: dict, *, may_move: bool = True, check_targ
     tq = d.torque_nm if d.torque_nm is not None else (prev or {}).get("torque_nm")
     pw = d.power_kw if d.power_kw is not None else (prev or {}).get("power_kw")
     if tq is not None:
-        entry["torque_nm"] = round(float(tq), 2)
+        entry["torque_nm"] = _card_number(tq)
     if pw is not None:
-        entry["power_kw"] = round(float(pw), 2)
+        entry["power_kw"] = _card_number(pw)
     # The terminal connection this duty was solved with, ON THE DUTY (user
     # 2026-09-13: "don't forget to save star or delta"): the run's
     # own summary says it; a save without a run keeps the previous value,
@@ -4889,7 +4918,17 @@ def _upsert_duty(req: DutyCreate, _w: dict, *, may_move: bool = True, check_targ
         _store_run(die, cfg, c, entry, _drive,
                    settings=d.mesh, summary=d.summary,
                    assignment_sig=d.assignment_sig)
-    duties.append(entry)
+    # A key this save does not know (``duty_class`` / ``continuous_source`` of a saved continuous point, whatever a later writer
+    # adds) belongs to somebody else and stays.  "This is the continuous point" is said of ONE operating point: it goes when the
+    # point moves.
+    _moved = prev is not None and any(entry.get(k) != prev.get(k) for k in ("mode", "current_arms", "rpm", "gamma_deg"))
+    for k, v in (prev or {}).items():
+        if k not in entry and k not in _DUTY_SAVE_KEYS and not (_moved and k in ("duty_class", "continuous_source")):
+            entry[k] = v
+    if _at is None:
+        duties.append(entry)
+    else:
+        duties[_at] = entry      # in its place: "the first duty" is what a configuration without a named default shows
     c["duties"] = duties
     # A configuration written before `star_delta` existed names no terminal
     # connection; the live winding this duty was just solved with does.  Fill
@@ -4977,6 +5016,8 @@ def record_duty_result(req: DutyResult, _w: dict = Depends(require_catalog_write
             res[k] = round(float(v), 3)
         except (TypeError, ValueError):
             raise HTTPException(422, detail=f"result field '{k}' is not a number: {v!r}")
+        if not math.isfinite(res[k]):                  # stored, it would make every answer that carries this duty unreadable (JSON)
+            raise HTTPException(422, detail=f"result field '{k}' is not a finite number: {v!r}")
     if not res:
         raise HTTPException(422, detail=(
             "empty result — expected at least one of: " + ", ".join(_RESULT_KEYS)))
@@ -5338,9 +5379,9 @@ def save_continuous_point(die: str, cfg: str, duty: str,
             "computed_at": rec.get("computed_at")},
     }
     if t_em is not None:
-        entry["torque_nm"] = round(abs(t_em), 2)
+        entry["torque_nm"] = _card_number(abs(t_em))
     if p_shaft is not None:
-        entry["power_kw"] = round(abs(p_shaft) / 1000.0, 2)
+        entry["power_kw"] = _card_number(abs(p_shaft) / 1000.0)
     for k in ("star_delta", "materials", "mesh"):
         if src.get(k):
             entry[k] = src[k]

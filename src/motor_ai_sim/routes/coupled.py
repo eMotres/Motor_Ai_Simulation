@@ -6676,6 +6676,12 @@ def _run(body: Dict[str, Any],
                                   _dc_msg))
                     refusal_code = "last_pass_dc_unconverged"
                     log.warning("coupled: %s", refusal)
+                    # …and it IS that pass's machine (2026-12-24): the record
+                    # printed the torque, the losses and the temperatures of the
+                    # refused run under this sentence.
+                    em = last_pass["em"]
+                    em_at = (last_pass["coil_temp_c"],
+                             last_pass["magnet_temp_c"])
                     break
                 if not _quot and _dcnote and _dcnote not in dc_notes:
                     # Recorded once, on the loop's own block: the run goes on,
@@ -7565,6 +7571,34 @@ def _run(body: Dict[str, Any],
                     hold_at = (_t_c, _t_m)
                     if abs(hold_err) <= hold["tol_pct"]:
                         break
+            # THE DC OF THIS PASS (2026-12-24): the loop judges every pass on the
+            # direct current its bridge left in the phases, the S1 passes and the
+            # final PWM passes too; the pass at the limit becomes the record and
+            # was not judged.
+            if limited and _em_lim and inverter is not None:
+                _ok, _quot, _dc, _band, _dcnote = _pwm_dc_verdict(
+                    inverter, _em_lim.get("summary") or {})
+                if not _ok:
+                    refusal = ("the final pass at the limit left unsettled DC "
+                               "at coil %.1f °C / magnet %s °C (%s A, more than "
+                               "the %.2f A this run may be billed on) — the "
+                               "temperatures above are the loop's own last "
+                               "pass, not the state at the limit"
+                               % (_t_c, ("—" if _t_m is None
+                                         else "%.1f" % _t_m), _dc,
+                                  float(_band or 0.0)))
+                    refusal_code = "limited_pass_refused"
+                    log.warning("coupled: %s", refusal)
+                    limited = _em_lim = None
+                    if hold_on:
+                        hold_i = _i_loop
+                        hold_err, hold_at = _hold_loop
+                        body = dict(body, I_phase_rms=hold_i)
+                else:
+                    if not _quot and _dcnote and _dcnote not in dc_notes:
+                        dc_notes.append(_dcnote)
+                        log.warning("coupled: %s", _dcnote)
+                    ripple_quotable = ripple_quotable and _quot
             if (hold_on and limited and _em_lim
                     and abs(hold_i - _i_loop) > 1e-3):
                 # The crossing above was found on the loop's own map, solved

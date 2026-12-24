@@ -20,6 +20,7 @@ import math
 import os
 import re
 import threading
+from collections.abc import MutableMapping
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import List, Optional, Dict, Any, Tuple, Literal, Callable
@@ -810,6 +811,69 @@ _OPT_JOB = _ctxv_o.ContextVar("optimizer_job_token", default=None)
 _RUN_MAGNET_T = _ctxv_o.ContextVar("optimizer_run_magnet_temp_c", default=None)
 #: the range a magnet temperature may be asked for (the Simulation field's own); NaN / Infinity fail it
 _MAGNET_T_MIN, _MAGNET_T_MAX = -60.0, 350.0
+#: The objective settings (penalties, hard limits) of the run this thread works for: ``{group name: dict}``, set by ``_OptimizerJob``.
+_RUN_SETTINGS = _ctxv_o.ContextVar("optimizer_run_settings", default=None)
+_RUN_SETTING_GROUPS: "List[_RunSettings]" = []
+
+
+class _RunSettings(MutableMapping):
+    """One group of objective settings of a run, under its old module-level name.
+
+    Several people may each have a run going (the job queue runs more than one campaign at a time), and a plain module dict was
+    ONE for all of them: starting a second run replaced the limits and the ripple weight the first one was being judged by.
+    Outside a run the group is the workspace's own (what ``begin_descent_state`` writes).  A run takes its own copy when it is
+    started and every eval thread of it reads that copy; what the run changes (the ripple ramp) also shows in the workspace's."""
+
+    def __init__(self, name: str, **defaults: Any) -> None:
+        self._name = str(name)
+        self._ws = _WSP.ws_map("optimization.run_settings." + self._name, 16, seed=lambda: dict(defaults))
+        _RUN_SETTING_GROUPS.append(self)
+
+    def _target(self):
+        run = _RUN_SETTINGS.get()
+        return self._ws if run is None else run[self._name]
+
+    def __getitem__(self, key):
+        return self._target()[key]
+
+    def __setitem__(self, key, value) -> None:
+        self._ws[key] = value
+        run = _RUN_SETTINGS.get()
+        if run is not None:
+            run[self._name][key] = value
+
+    def __delitem__(self, key) -> None:
+        del self._target()[key]
+
+    def __iter__(self):
+        return iter(list(self._target()))
+
+    def __len__(self) -> int:
+        return len(self._target())
+
+    def __repr__(self) -> str:                                  # pragma: no cover
+        return "<%s %r>" % (self._name, dict(self))
+
+
+def _capture_run_settings() -> Dict[str, Dict[str, Any]]:
+    """The objective settings as they stand for the caller, for the run it is about to start."""
+    return {g._name: dict(g) for g in _RUN_SETTING_GROUPS}
+
+
+def _bind_run_settings(fn):
+    """``fn`` run with the objective settings as they stand NOW (the worker may wait in the job queue for a long time)."""
+    held = _capture_run_settings()
+
+    @functools.wraps(fn)
+    def _run(*a, **kw):
+        tok = _RUN_SETTINGS.set(held)
+        try:
+            return fn(*a, **kw)
+        finally:
+            _RUN_SETTINGS.reset(tok)
+    return _run
+
+
 _opt_jobs_cond = threading.Condition()
 _opt_jobs_inflight: Dict[int, int] = {}          # token -> evals in flight
 _opt_jobs_kind: Dict[int, str] = {}              # token -> "scan" / "descent" / …
@@ -843,6 +907,7 @@ class _OptimizerJob:
     def __init__(self, kind: str, binding: "Optional[_MB.MachineBinding]" = None,
                  magnet_temp_c: Optional[float] = None):
         self.kind = str(kind or "")
+        self._settings_tok = None
         self._magnet_t = magnet_temp_c
         self._magnet_tok = None
         self.token: Optional[int] = None
@@ -862,6 +927,8 @@ class _OptimizerJob:
         self._ctx_tok = _OPT_JOB.set(self.token)
         if self._magnet_t is not None:
             self._magnet_tok = _RUN_MAGNET_T.set(float(self._magnet_t))
+        if _RUN_SETTINGS.get() is None:
+            self._settings_tok = _RUN_SETTINGS.set(_capture_run_settings())
         # THE MACHINE THIS RUN STARTED ON (incident 2026-10-29, see
         # machine_binding): every eval of the campaign - pool workers included,
         # they run in a copy of this context - is checked against it.  A caller
@@ -902,6 +969,12 @@ class _OptimizerJob:
             except (ValueError, RuntimeError):
                 pass
             self._magnet_tok = None
+        if self._settings_tok is not None:
+            try:
+                _RUN_SETTINGS.reset(self._settings_tok)
+            except (ValueError, RuntimeError):
+                pass
+            self._settings_tok = None
         if self._bind_tok is not None:
             try:
                 _MB.CURRENT.reset(self._bind_tok)
@@ -5192,29 +5265,29 @@ def _make_bline(base_m: Dict[str, Any], bump_m: Dict[str, Any],
             **({"shaft_conv": 1} if base_m.get("shaft_convention") == "fe_on_shaft_k3d_v1" else {})}
 
 
-_RIPPLE_PEN_LAM = {"v": 0.0, "v0": 0.0}
+_RIPPLE_PEN_LAM = _RunSettings("ripple_penalty", v=0.0, v0=0.0)
 # "v"  = the LIVE ripple-penalty weight _descent_cost reads (escalated across
 #        box-walk rounds by the continuation ramp below).
 # "v0" = the run's INITIAL weight from DescentRequest.ripple_penalty_lambda; the
 #        ramp is disabled when v0 == 0 (ripple then stays a chart-only gate).
-# One descent runs at a time, so a module global is safe.
+# This group and the ones below belong to ONE run (``_RunSettings``): runs of other people go on at the same time.
 _RIPPLE_RAMP      = 2.0    # ×λ per box-walk round while ripple is still over the gate
 _RIPPLE_RAMP_CAP  = 16.0   # λ never exceeds v0·cap (bounded escalation)
 _RIPPLE_OVER_TOL  = 0.3    # %-points slack before a design counts as "over the gate"
-_THD_PEN = {"lam": 0.0, "max": 5.0}   # >0 → _descent_cost penalises THD_LL_pct over
-                                      # thd_max_pct (same per-run-global pattern)
-# Opt-in objective + HARD limits (per-run globals, the same pattern; 0 = off).  A design that
+_THD_PEN = _RunSettings("thd_penalty", lam=0.0, max=5.0)   # >0 → _descent_cost penalises THD_LL_pct over
+                                      # thd_max_pct
+# Opt-in objective + HARD limits (0 = off).  A design that
 # breaks a limit costs _HARD_LIMIT_COST plus its relative overshoot, so it never beats a feasible
 # one and the search still sees which way to go.  "mode" None/"" = the request's own objective.
-_RUN_LIMITS = {"mode": "", "eff_min": 0.0, "j_max": 0.0, "vll_max": 0.0}
+_RUN_LIMITS = _RunSettings("limits", mode="", eff_min=0.0, j_max=0.0, vll_max=0.0)
 _HARD_LIMIT_COST = 1000.0
-# Opt-in cogging measurement of the run (same per-run-global pattern): steps 0 = not measured,
+# Opt-in cogging measurement of the run: steps 0 = not measured,
 # max 0 = no cap.  Set together with _RUN_LIMITS by begin_descent_state, cleared with it.
-_COG_LIMIT = {"max": 0.0, "steps": 0}
-# Opt-in rotor mechanics limit (same per-run-global pattern): sf_min 0 = off.
-_MECH_LIMIT = {"sf_min": 0.0, "rpm": 0.0, "mesh_mm": 1.0, "timeout_s": 0.0}
-# Opt-in demagnetisation limit (same per-run-global pattern): max_pct 0 = off.
-_DEMAG_LIMIT = {"max_pct": 0.0}
+_COG_LIMIT = _RunSettings("cogging_limit", max=0.0, steps=0)
+# Opt-in rotor mechanics limit: sf_min 0 = off.
+_MECH_LIMIT = _RunSettings("mech_limit", sf_min=0.0, rpm=0.0, mesh_mm=1.0, timeout_s=0.0)
+# Opt-in demagnetisation limit: max_pct 0 = off.
+_DEMAG_LIMIT = _RunSettings("demag_limit", max_pct=0.0)
 
 
 def _reports_demag(asked: bool) -> bool:
@@ -6946,11 +7019,10 @@ def prepare_descent(req: DescentRequest) -> Dict[str, Any]:
 
 
 def begin_descent_state(plan: Dict[str, Any]) -> None:
-    """Install a prepared run (``prepare_descent``): the per-run penalty
-    globals and the fresh ``_descent_state`` - exactly what ``descent_start``
+    """Install a prepared run (``prepare_descent``): its objective settings
+    and the fresh ``_descent_state`` - exactly what ``descent_start``
     did inline before its worker thread starts."""
-    # Ripple penalty (per-run; one descent at a time → module global is safe).
-    # v0 is the INITIAL weight; the box-walk ramp escalates "v" from it.
+    # v0 is the INITIAL ripple weight; the box-walk ramp escalates "v" from it.
     _RIPPLE_PEN_LAM["v"] = plan["ripple_pen0"]
     _RIPPLE_PEN_LAM["v0"] = plan["ripple_pen0"]
     _THD_PEN["lam"], _THD_PEN["max"] = plan["thd_pen"]
@@ -6980,7 +7052,7 @@ def descent_start(req: DescentRequest):
     threading.Thread(
         target=_WSP.bind(_JOBS.as_job(           # Stage 3 + Stage 4: workspace + slot
             "optimizer.descent", priority=_JOBS.Priority.CAMPAIGN,
-            run_id=req.run_id)(plan["worker"])),
+            run_id=req.run_id)(_bind_run_settings(plan["worker"]))),
         args=plan["args"], kwargs=plan["kwargs"],
         daemon=True).start()
     return plan["response"]

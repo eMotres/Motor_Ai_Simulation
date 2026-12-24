@@ -813,6 +813,15 @@ def _num_poles(motor) -> Optional[int]:
         return None
 
 
+def _contact_sig(contacts: Dict[str, Any]) -> tuple:
+    """The contact settings as a cache key: type and friction of every pair, and
+    the fit of a keyed hub, which is another machine at another fit."""
+    return tuple(sorted(
+        (str(k), str(v.get("type")), round(float(v.get("mu") or 0.0), 4))
+        + ((round(float(v["fit_mm"]), 5),) if v.get("fit_mm") is not None else ())
+        for k, v in contacts.items() if isinstance(v, dict)))
+
+
 def _cache_key(geo_ov, assign, rpm, osf, interf, mesh_mm, order, contacts,
                cases: str = "three", loads: str = "centrifugal",
                torque_nm: float = 0.0,
@@ -839,8 +848,7 @@ def _cache_key(geo_ov, assign, rpm, osf, interf, mesh_mm, order, contacts,
             round(float(rotor_temp_c), 4), round(float(sleeve_temp_c), 4),
             # The contact settings ARE the model, not a display option: a
             # bonded magnet and a separated one are different machines.
-            tuple(sorted((k, v.type, round(float(v.mu), 4))
-                         for k, v in contacts.items())))
+            _contact_sig({k: v.as_dict() for k, v in contacts.items()}))
     # The PER-PART temperatures (2026-09-08) extend the key only when they were
     # actually asked for — the same rule every other optional field on this
     # router follows.  A request that names none is keyed exactly as it was
@@ -967,7 +975,7 @@ def rotor_stress(
     field: bool = Query(default=True, description="include the stress field map"),
     contacts: Optional[str] = Query(
         default=None,
-        description='JSON {pair: {"type": separation|bonded|sliding, "mu": 0}}; '
+        description='JSON {pair: {"type": separation|bonded|sliding|keyed, "mu": 0}}, a keyed hub with "fit_mm"; '
                     'omitted pairs keep the default (separation everywhere '
                     'except shaft_rotor, which is a bonded press-fit hub)'),
     lift_off_solves: int = Query(
@@ -1221,8 +1229,7 @@ def rotor_stress(
                    # a 20 °C toggle.
                    "rotor_temp_c": float(rotor_temp_c),
                    "sleeve_temp_c": float(sleeve_temp_c),
-                   "contacts": {k: {"type": v.type, "mu": v.mu}
-                                for k, v in cspec.items()}}
+                   "contacts": {k: v.as_dict() for k, v in cspec.items()}}
         # Only when they were given, so a panel restoring from /last cannot find
         # a per-part override it never set (2026-09-08).
         for _field, _v in part_temps.items():
@@ -1524,7 +1531,7 @@ def limit_speed(
     order: int = Query(default=2, ge=1, le=2),
     contacts: Optional[str] = Query(
         default=None,
-        description='JSON {pair: {"type": separation|bonded|sliding, "mu": 0}}; '
+        description='JSON {pair: {"type": separation|bonded|sliding|keyed, "mu": 0}}, a keyed hub with "fit_mm"; '
                     'same contract as /rotor_stress'),
     loads: str = Query(
         default="both",
@@ -1812,8 +1819,7 @@ def limit_speed(
                    "loads": load_mode, "torque_nm": float(torque or 0.0),
                    "rotor_temp_c": float(rotor_temp_c),
                    "sleeve_temp_c": float(sleeve_temp_c),
-                   "contacts": {k: {"type": v.type, "mu": v.mu}
-                                for k, v in cspec.items()},
+                   "contacts": {k: v.as_dict() for k, v in cspec.items()},
                    "target_sf": float(target_sf)}
         for _field, _v in part_temps.items():
             _params[f"{_field}_temp_c"] = _v
@@ -1924,10 +1930,7 @@ _LIMIT_SPEED_AUTO_CACHE = _WSP.ws_map("mechanical.limit_speed_auto_cache",
 
 def _limit_speed_auto_cache_key(fp: Optional[str], out: Dict[str, Any],
                                 pull_key: tuple = ()) -> tuple:
-    contacts = out.get("contacts") or {}
-    c_sig = tuple(sorted(
-        (str(k), str(v.get("type")), round(float(v.get("mu") or 0.0), 4))
-        for k, v in contacts.items() if isinstance(v, dict)))
+    c_sig = _contact_sig(out.get("contacts") or {})
     thermal = out.get("thermal") or {}
     part_temps = thermal.get("part_temps_c") or {}
 
@@ -2041,7 +2044,8 @@ def _auto_limit_speed(out: Dict[str, Any], geo: Optional[str],
                         if str(k) in ("rotor_core", "magnet", "shaft")
                         and v is not None}
         cspec = {str(k): ctc.ContactSpec(str(v.get("type") or "separation"),
-                                         float(v.get("mu") or 0.0))
+                                         float(v.get("mu") or 0.0),
+                                         v.get("fit_mm"))
                 for k, v in (out.get("contacts") or {}).items()
                 if isinstance(v, dict)}
 
@@ -2140,7 +2144,8 @@ def _refile_with_limit_speed(out: Dict[str, Any],
             "loads": out.get("loads"), "torque_nm": out.get("torque_nm"),
             "rotor_temp_c": (thermal.get("rotor_temp_c")),
             "sleeve_temp_c": (thermal.get("sleeve_temp_c")),
-            "contacts": {str(k): {"type": v.get("type"), "mu": v.get("mu")}
+            "contacts": {str(k): {f: v[f] for f in ("type", "mu", "fit_mm")
+                                  if f in v}
                         for k, v in (out.get("contacts") or {}).items()
                         if isinstance(v, dict)},
         }

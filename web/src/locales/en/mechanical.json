@@ -51,6 +51,11 @@
     "fromZero": "from 0 rpm",
     "notKnown": "not known"
   },
+  "hub": {
+    "keyed": "Keyed",
+    "fit": "fit, mm radial",
+    "fitTip": "Cold radial fit of the hub in the rotor bore: plus is interference, minus is clearance, 0 is line to line. A hub that is hotter or grows more than the ring adds to it. Left empty, the joint is line to line and heat does not change it."
+  },
   "scope": {
     "static": "Static strength: fatigue and repeated start-stop loading are not computed",
     "staticTip": "Every safety factor here is strength over stress under one steady load. Cracks that grow over many start-stop cycles or under the torque ripple need a fatigue strength, a mean-stress rule and a cycle count; friction under a repeated load needs its history. None of these is in the model.",
@@ -62,6 +67,10 @@
     "hubGluedTip": "The ring and the hub are solved as one piece. Keys, screws or a press fit cannot pull the ring inwards, so with such a joint the ring is stressed more at speed than shown here. Keys and screws add their own stress, and a press fit adds hoop tension already at standstill.",
     "hubGluedIdle": "Hub joint solved as glued",
     "hubGluedIdleTip": "The ring and the hub are solved as one piece. At the solved speed the joint does not pull on the ring.",
+    "hubKeyed": "Hub joint solved as keyed: it presses, it does not pull. Radial fit at temperature {fit} mm",
+    "hubKeyedTip": "The hub presses on the ring where the two touch and lets go where they part. Keys keep the ring centred and carry the torque, spread evenly over the bore. The local stress at a key, a screw or a pin is not in the model.",
+    "hubKeyedNoFit": "Hub fit not given: taken line to line, the heat in this joint is not counted",
+    "hubKeyedNoFitTip": "The hub is solved as keyed: it presses, it does not pull, and at speed the ring carries itself. A hot aluminium hub grows more than the steel ring and can press on it from inside; that depends on the cold fit to a few hundredths of a millimetre. Enter the radial fit under Contacts.",
     "part": {
       "rotor": "Rotor iron",
       "magnet": "Magnets",

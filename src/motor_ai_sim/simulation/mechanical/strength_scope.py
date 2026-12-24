@@ -15,7 +15,7 @@ Three things used to be missing from the answer beside it:
 
 The hub joint is the fourth: solved ``bonded`` the ring and the hub are one
 piece, and at speed the joint then PULLS the ring inwards.  A press fit or a row
-of keys cannot pull.
+of keys cannot pull; ``keyed`` is the joint that knows it (``keyed_joint``).
 
 ``strength_scope`` and ``hub_joint`` only state facts about a finished solve.
 They change no number.
@@ -104,11 +104,13 @@ def hub_joint(cases: Dict[str, Any], case_rpm: Dict[str, float]
     if not rows:
         return None
     rpm, itf = max(rows, key=lambda r: r[0])
-    glued = str(itf.get("type")) != "separation"
+    glued = str(itf.get("type")) not in ("separation", "keyed")
     peak = max(-float(itf.get("pressure_min_mpa") or 0.0), 0.0) if glued else 0.0
     mean = max(-float(itf.get("pressure_mean_mpa") or 0.0), 0.0) if glued else 0.0
     if peak < HUB_TENSION_MIN_MPA:
         peak = mean = 0.0
     return {"type": str(itf.get("type")), "assumed_glued": glued, "rpm": rpm,
             "tension_max_mpa": peak, "tension_mean_mpa": mean,
-            "open_fraction": itf.get("open_fraction")}
+            "open_fraction": itf.get("open_fraction"),
+            # a keyed hub: the radial fit it was solved with, mm, + interference
+            **{k: itf[k] for k in ("fit_given", "fit_cold_mm", "fit_effective_mm") if k in itf}}

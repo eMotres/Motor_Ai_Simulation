@@ -94,8 +94,9 @@ export interface PartResult {
 
 /** Fusion-360 terminology, and the user's default (2026-09-05): every
  *  interface is Separation unless it is a press fit. */
-export type ContactType = 'separation' | 'bonded' | 'sliding';
-export interface ContactSpec { type: ContactType; mu: number }
+export type ContactType = 'separation' | 'bonded' | 'sliding' | 'keyed';
+/** `fit_mm`: the cold RADIAL fit of a keyed hub, + interference, - clearance. */
+export interface ContactSpec { type: ContactType; mu: number; fit_mm?: number }
 
 export const CONTACT_PAIRS = [
   'magnet_rotor', 'sleeve_rotor', 'sleeve_magnet', 'shaft_rotor',

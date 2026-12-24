@@ -25,10 +25,14 @@ export interface HubJoint {
   tension_max_mpa: number;
   tension_mean_mpa: number;
   open_fraction?: number | null;
+  /** a keyed hub: its radial fit at the solved temperatures, mm, + interference */
+  fit_effective_mm?: number | null;
+  /** false: nobody gave the fit; the joint was taken line to line and heat was not counted in it */
+  fit_given?: boolean;
 }
 
 export interface ScopeLine {
-  key: 'static' | 'missing' | 'overTemp' | 'hubGlued' | 'hubGluedIdle';
+  key: 'static' | 'missing' | 'overTemp' | 'hubGlued' | 'hubGluedIdle' | 'hubKeyed' | 'hubKeyedNoFit';
   tone: 'note' | 'warn' | 'bad';
   part?: string;
   /** mode names of the `missing` line, translated by the caller */
@@ -37,6 +41,7 @@ export interface ScopeLine {
   rpm?: number;
   tempC?: number;
   limitC?: number;
+  fitMm?: number;
 }
 
 export function scopeLines(
@@ -57,6 +62,9 @@ export function scopeLines(
     out.push(hub.tension_mean_mpa > 0
       ? { key: 'hubGlued', tone: 'warn', mpa: hub.tension_mean_mpa, rpm: hub.rpm }
       : { key: 'hubGluedIdle', tone: 'warn' });
+  } else if (hub?.type === 'keyed') {
+    out.push(hub.fit_given === false ? { key: 'hubKeyedNoFit', tone: 'warn' }
+      : { key: 'hubKeyed', tone: 'note', fitMm: hub.fit_effective_mm ?? 0 });
   }
   out.push({ key: 'static', tone: 'note' });
   return out;

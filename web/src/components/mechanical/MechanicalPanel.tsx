@@ -232,7 +232,7 @@ const shortContacts = (v: unknown): string => {
     .replace(/^sleeve_magnet:/, 's/m:').replace(/^sleeve_rotor:/, 's/r:')
     .replace(/^magnet_rotor:/, 'm/r:').replace(/^shaft_rotor:/, 'sh/r:')
     .replace('separation', 'sep').replace('bonded', 'bond')
-    .replace('sliding', 'slide')).join(' · ');
+    .replace('sliding', 'slide').replace('keyed', 'key')).join(' · ');
 };
 
 /** What was SET.  Anything identical in every row collapses into the table's
@@ -1118,21 +1118,36 @@ const MechanicalPanel: React.FC = () => {
                   </Typography>
                 </Tooltip>
                 <Select size="small" value={contacts[pair].type}
-                  onChange={(e) => setPair(pair, { type: e.target.value as ContactType })}
+                  onChange={(e) => setPair(pair, { type: e.target.value as ContactType, fit_mm: undefined })}
                   sx={{ minWidth: 96 }}>
                   <MenuItem value="separation" sx={{ fontSize: 11 }}>Separation</MenuItem>
                   <MenuItem value="bonded" sx={{ fontSize: 11 }}>Bonded</MenuItem>
                   <MenuItem value="sliding" sx={{ fontSize: 11 }}>Sliding</MenuItem>
+                  {pair === 'shaft_rotor' && (
+                    <MenuItem value="keyed" sx={{ fontSize: 11 }}>{tx('hub.keyed')}</MenuItem>
+                  )}
                 </Select>
                 <Tooltip title="Coulomb friction coefficient, used only by a Separation contact. 0.2 is the panel's default — the usual dry steel-on-composite figure — because a torque cannot cross a frictionless separation joint at all, so µ = 0 answers 'the poles are not held' before the solver starts. Set it to 0 for the conservative sleeve-sizing question, where friction does not help anyway.">
                   <span>
                     <TextField label="µ" size="small" value={String(contacts[pair].mu)}
-                      disabled={contacts[pair].type !== 'separation'}
+                      disabled={contacts[pair].type !== 'separation' && contacts[pair].type !== 'keyed'}
                       onChange={(e) => setPair(pair, { mu: Number(e.target.value) || 0 })}
                       sx={{ width: 62 }}
                       InputLabelProps={{ style: { fontSize: 11 } }} />
                   </span>
                 </Tooltip>
+                {contacts[pair].type === 'keyed' && (
+                  <Tooltip title={tx('hub.fitTip')}>
+                    {/* committed on leaving the box: a minus sign alone is not a number yet */}
+                    <TextField label={tx('hub.fit')} size="small" type="number"
+                      key={String(contacts[pair].fit_mm ?? '')}
+                      defaultValue={String(contacts[pair].fit_mm ?? '')}
+                      onBlur={(e) => setPair(pair, { fit_mm: e.target.value.trim() === '' ? undefined : Number(e.target.value) })}
+                      inputProps={{ step: 0.005, min: -1, max: 1 }}
+                      sx={{ width: 104 }}
+                      InputLabelProps={{ style: { fontSize: 11 } }} />
+                  </Tooltip>
+                )}
               </Box>
             );
           })}
@@ -1212,7 +1227,7 @@ const MechanicalPanel: React.FC = () => {
           const text = tx(`scope.${l.key}`, {
             part: l.part ? tx(`scope.part.${l.part}`) : '',
             modes: (l.modes ?? []).map((m) => tx(`scope.mode.${m}`)).join(', '),
-            mpa: fmt(l.mpa, 1), rpm: Math.round(l.rpm ?? 0).toLocaleString(),
+            mpa: fmt(l.mpa, 1), fit: fmt(l.fitMm, 3), rpm: Math.round(l.rpm ?? 0).toLocaleString(),
             temp: fmt(l.tempC, 0), limit: fmt(l.limitC, 0) });
           return (
             <Tooltip key={`${l.key}-${l.part ?? ''}`} title={tx(`scope.${l.key}Tip`)}>

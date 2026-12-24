@@ -246,10 +246,11 @@ def retention_fail_reasons(sol, ifaces: Dict[str, Any],
                            equilibrium: Optional[Dict[str, Any]] = None
                            ) -> List[str]:
     """Why this case's SEPARATION answer is not a retained rotor — empty when
-    it is.  Only joints of type ``separation`` are judged: a model with none
-    has nothing that could fail to retain."""
+    it is.  Only joints that can open are judged (``separation`` and a keyed
+    hub): a model with none has nothing that could fail to retain."""
     sep = {lb: v for lb, v in (ifaces or {}).items()
-           if v and v.get("type") == "separation" and v.get("n_facets")}
+           if v and v.get("type") in ("separation", "keyed")
+           and v.get("n_facets")}
     if not sep:
         return []
     reasons: List[str] = []
@@ -3154,12 +3155,17 @@ def solve_rotor_stress(polys: dict,
             magnet_axis1[mm] = math.atan2(float(cen[mm, 1].mean()),
                                           float(cen[mm, 0].mean())) + 0.5 * math.pi
     strain_any = False        # some part WOULD strain freely (dT and a CTE)
+    # a hub that can press on the ring presses harder when it grows more
+    _hub = (contacts or {}).get("shaft_rotor")
+    hub_keyed = ("shaft" in present and getattr(_hub, "type", None) == "keyed"
+                 and _hub.fit_mm is not None)
     for name, m in present.items():
         pm = mech[name]
         dT = float(dT_part.get(name, 0.0))
         a1, a2 = pm.cte_pair()
         if (pm.cte_source == "missing" and dT != 0.0
-                and (has_sleeve or thermal_model == "free_expansion")):
+                and (has_sleeve or thermal_model == "free_expansion"
+                     or (hub_keyed and name in ("rotor", "shaft")))):
             # (only where the strain would be USED: under band_fit a
             # sleeveless rotor's CTE changes nothing, so no note either)
             # NEVER a 422: a shaft card written before this field existed must
@@ -3273,6 +3279,7 @@ def solve_rotor_stress(polys: dict,
 
     # ── what the solve CARRIES (2026-09-09) ─────────────────────────────────
     thermal_active = False
+    no_load_note: Optional[str] = None
     band_gap_m = 0.0                 # an opened fit, radial, m
     if thermal_model == "band_fit":
         # The user's rule: the temperature acts on the band's fit and nowhere
@@ -3294,7 +3301,7 @@ def solve_rotor_stress(polys: dict,
                 f"{PART_ASSIGNMENT_KEY[n]} {part_temp_c[n]:.0f} °C"
                 for n in present if abs(dT_part.get(n, 0.0)) > 0)
             thermal_applied_as = "none — no retaining band"
-            thermal_notes.append(
+            no_load_note = (
                 f"no retaining band: the temperatures ({hot_map}) are not a "
                 "mechanical load — the rotor's temperature only changes a "
                 "band's fit pressure (the magnets sit in an epoxy bed and an "
@@ -3338,6 +3345,20 @@ def solve_rotor_stress(polys: dict,
         if _sel.any():
             cs.pair_g0 = np.array(cs.pair_g0, dtype=float, copy=True)
             cs.pair_g0[_sel] += band_gap_m
+    # …and a keyed hub's fit, cold plus what the temperatures add to it.
+    from motor_ai_sim.simulation.mechanical import keyed_joint as _kj
+    hub_fit = _kj.apply_hub_fit(cs, mech, dT_part,
+                                heat_changes_fit=thermal_model == "band_fit")
+    if hub_fit is not None and abs(hub_fit["thermal_growth_mm"]) > 1e-12:
+        _hub_txt = (f"hub fit: {hub_fit['fit_cold_mm']:+.4f} mm radial cold is "
+                    f"{hub_fit['fit_effective_mm']:+.4f} mm at temperature")
+        thermal_applied_as = (f"{thermal_applied_as}; {_hub_txt}"
+                              if thermal_active else
+                              f"{_hub_txt}; every part solved as drawn at "
+                              f"{ref_temp_c:g} °C")
+        thermal_active = True
+    elif no_load_note is not None:
+        thermal_notes.append(no_load_note)
     smesh = cs.mesh                                 # interfaces duplicated
     basis, K, f_rot, f_eig = assemble_plane_stress(
         smesh, C_elem, rho_elem, eps0, order=order)
@@ -3580,7 +3601,7 @@ def solve_rotor_stress(polys: dict,
                                       load_steps=SPIN_LOAD_STEPS)
             if retry.converged:
                 sol = retry
-            elif any(sp.type == "separation" and float(sp.mu) > 0.0
+            elif any(sp.type in ctc.ONE_SIDED and float(sp.mu) > 0.0
                      for sp in spec.values()):
                 _log.warning("contact: neither the one-shot nor the %d-step spin "
                              "ramp settled at %g rpm — re-solving the separation "
@@ -3982,6 +4003,10 @@ def solve_rotor_stress(polys: dict,
                 "lift_off": (bool(ofrac > open_verdict) if it.unilateral
                              else bool(_pct(tn, 95) > 0.0)),
             }
+            if hub_fit is not None and label == "shaft_rotor":
+                ifaces[label].update(
+                    hub_fit, key_torque_nm=float(sol.key_torque_n_m_per_m)
+                    * L_stack * n_sym)
             if (_pk_g0 is not None and it.unilateral
                     and PART_MAGNET in (it.part_a, it.part_b)):
                 # open at standstill BY DESIGN across a drawn clearance

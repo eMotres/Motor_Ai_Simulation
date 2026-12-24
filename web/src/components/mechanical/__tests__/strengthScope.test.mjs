@@ -33,12 +33,15 @@ test('a glued hub joint is named with the pull it puts on the ring', () => {
   assert.deepEqual(scopeLines({ hub_joint: hub })[0], { key: 'hubGlued', tone: 'warn', mpa: 3.2, rpm: 5640 });
   assert.equal(scopeLines({ hub_joint: { ...hub, tension_mean_mpa: 0 } })[0].key, 'hubGluedIdle');
   assert.deepEqual(scopeLines({ hub_joint: { ...hub, assumed_glued: false } }).map((l) => l.key), ['static']);
+  assert.deepEqual(scopeLines({ hub_joint: { ...hub, type: 'keyed', assumed_glued: false, fit_effective_mm: 0.078 } })[0],
+    { key: 'hubKeyed', tone: 'note', fitMm: 0.078 });
+  assert.equal(scopeLines({ hub_joint: { ...hub, type: 'keyed', assumed_glued: false, fit_given: false } })[0].key, 'hubKeyedNoFit');
 });
 
 test('every line and every mode has its words in both languages', () => {
   for (const lng of ['en', 'zh-CN']) {
     const d = JSON.parse(readFileSync(new URL(`../../../locales/${lng}/mechanical.json`, import.meta.url), 'utf8'));
-    for (const k of ['static', 'missing', 'overTemp', 'hubGlued', 'hubGluedIdle']) {
+    for (const k of ['static', 'missing', 'overTemp', 'hubGlued', 'hubGluedIdle', 'hubKeyed', 'hubKeyedNoFit']) {
       assert.ok(d.scope[k] && d.scope[`${k}Tip`], `${lng} scope.${k}`);
     }
     for (const m of ['tension', 'compression', 'fibre_tension', 'transverse_tension',

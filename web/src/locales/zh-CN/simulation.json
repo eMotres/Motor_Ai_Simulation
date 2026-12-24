@@ -664,5 +664,6 @@
   "propMissionExtendBelow": "试验以下曲线，%",
   "propMissionExtendBelowTip": "按此比例将目录曲线延伸到最低试验转速以下，沿用最低试验行的推力和扭矩系数（外推，有标记）。0 = 关闭；不超过最高试验转速。",
   "propMissionFlag_extrapolated_below_test": "曲线在最低试验转速 {rpm} rpm 以下为外推（系数不变）；该转速以下的点为估算。",
+  "propMissionOutdated": "该结果由旧版模型计算。请重新运行以获得当前数值。",
   "propMissionKind_duties": "基于已存工况的估算"
 }

@@ -95,3 +95,16 @@ compares every deterministic field of two existing `optimize()` inputs with the 
   provenance), `<run_id>.progress.json` (while queued/running, or a run whose terminal write failed), and the stage-2 optimiser
   records `<run_id>.opt/seed<k>/<opt run id>.jsonl` (`propeller-eval-1`, one line per evaluation incl. failures) + `.run.json`,
   linked from the mission result by `refined[k].optimizer_run_id`. Retention removes the oldest beyond 100 ended runs per workspace.
+
+## Model version 2 (review 2026-12-24)
+Runs carry `version`; the page marks a run of another version.
+- **Cooling air.** Motor in the slipstream: `hypot(V cos a, V sin a + 2 s v_i)` with the slipstream factor s of the motor (its bench value, else 0.4),
+  the same rule as the S1 rating. Before: flight speed plus the full induced velocity (hover: s = 0.5), and a fixed 5 m/s for the thrust limits.
+- **Tip Mach number** in level flight = advancing blade, `hypot(pi n D + V cos a, V sin a) / a`. Before: rotation only.
+- **Continuous limits** = `propeller_s1.continuous_limits` (winding 180 degC, or what the configuration states). Before: the insulation class, 200 degC.
+- **Battery presets** in ohm * Ah: li-ion 0.062, LiPo / LiHV 0.012. Before: 0.015 / 0.004, the resistance of a cell without its capacity.
+- **Section data.** The flags of an own propeller's curve carry the speeds they cover; speeds with unsolved elements are left out.
+
+Still open (choices): own propellers (calculated) and catalogue propellers (measured) share one ranking although the calculated hover power is 5 to 43 %
+too high at blade Reynolds numbers of 80,000 to 50,000; the open-circuit voltage is linear in the state of charge (a li-ion cell at 15 % has about 3.4 V,
+the line gives 3.0 V); no wind, no climb, no reserve besides `usable`.

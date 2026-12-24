@@ -40,6 +40,11 @@ export function runMotorRadiusMm(motor: RunMotor | null | undefined, motors: rea
   return d != null && d > 0 ? d / 2 : null;
 }
 
+/** A stored run of another model version: its numbers are those of that version (the server states the present one with the options). */
+export function runIsOutdated(runVersion: string | null | undefined, currentVersion: string | null | undefined): boolean {
+  return !!currentVersion && runVersion !== currentVersion;
+}
+
 /** The Designer's operating point that IS the run's motor (same die and configuration); the first one when the Designer has none for it. */
 export function draftOperatingPoint(motor: RunMotor | null | undefined, points: Readonly<Record<string, { die: string; config: string }>>): string {
   const names = Object.keys(points);

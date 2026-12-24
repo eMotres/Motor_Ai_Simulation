@@ -37,7 +37,10 @@ from motor_ai_sim import propeller_s1 as s1
 
 log = logging.getLogger(__name__)
 
-MODEL_VERSION = "propeller-mission-1"
+#: 2 (2026-12-24): the motor's own slipstream factor for the cooling air in every flight state, the tip Mach number with the flight speed,
+#: the continuous limits of the S1 rating (winding 180 degC), battery resistance presets in ohm * Ah.  Runs keep the version they were
+#: computed with; the page marks a run of another version.
+MODEL_VERSION = "propeller-mission-2"
 G0 = 9.80665
 KAPPA = 1.15                    # induced-power factor of the momentum / energy method (the study's value)
 #: Forward flight: the same propeller at another shaft power turns at rpm ~ P^(1/3) (constant C_T / C_P, P ~ n^3; an estimate).

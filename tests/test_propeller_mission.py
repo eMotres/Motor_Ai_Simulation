@@ -980,3 +980,8 @@ def test_the_battery_presets_are_the_resistance_of_a_cell_times_its_capacity():
     # 1000 W from the pack: 52.2 A at 19.2 V; with the old preset 47.5 A at 21.1 V
     st = pm.pack_state(pk, 1000.0, "mean")
     assert st["V_V"] == pytest.approx(19.18, abs=0.05) and st["I_bus_A"] == pytest.approx(52.2, abs=0.3)
+
+
+def test_the_corrected_numbers_carry_a_new_model_version():
+    """Review 2026-12-24: a stored run keeps the numbers of the model it was computed with; the page compares its version with this one."""
+    assert pm.MODEL_VERSION == "propeller-mission-2"

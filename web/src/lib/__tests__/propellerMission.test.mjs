@@ -219,3 +219,10 @@ t('an own propeller says at which speeds its curve leaves the section data', () 
   assert.deepEqual(M.sectionDataRanges(['re_outside_tables', 'static_data_only']), []);     // a run stored before the ranges
   assert.deepEqual(M.sectionDataRanges(undefined), []);
 });
+
+t('a run stored by another version of the model is marked', () => {
+  assert.equal(M.runIsOutdated('propeller-mission-1', 'propeller-mission-2'), true);
+  assert.equal(M.runIsOutdated('propeller-mission-2', 'propeller-mission-2'), false);
+  assert.equal(M.runIsOutdated(undefined, 'propeller-mission-2'), true);
+  assert.equal(M.runIsOutdated('propeller-mission-1', undefined), false);      // the options are not loaded yet
+});

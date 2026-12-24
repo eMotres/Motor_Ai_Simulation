@@ -8,7 +8,7 @@ import { useTranslation } from 'react-i18next';
 
 import { Panel } from './DesignerParts';
 import { BestCard, KvGrid, MCheck, MField, MotorPicker, ObjectiveChart, RefinedCard, ResultTable, RowDetails } from './MissionParts';
-import { DEFAULT_FORM, DRAFT_PREFIX, OBJECTIVES, buildBody, draftName, draftOperatingPoint, errorKey, motorKey, pdLow, pdShown, pickRow, runMotorRadiusMm, sanitizeForm, serverFieldKey, sortRows, statusKey, validRunId, withPdHigh } from '../../lib/propellerMission';
+import { DEFAULT_FORM, DRAFT_PREFIX, OBJECTIVES, buildBody, draftName, draftOperatingPoint, errorKey, motorKey, pdLow, pdShown, pickRow, runIsOutdated, runMotorRadiusMm, sanitizeForm, serverFieldKey, sortRows, statusKey, validRunId, withPdHigh } from '../../lib/propellerMission';
 import type { MissionForm, SortKey } from '../../lib/propellerMission';
 import type { Vector } from '../../lib/propellerDesign';
 import * as api from '../../lib/propellerMissionApi';
@@ -279,6 +279,7 @@ export default function MissionPage() {
               </Box>
               <KvGrid items={[['id', run.run_id], [t('propMissionMass'), `${res.mission.mass_kg.toFixed(2)} kg`], [t('propMissionEnergy'), `${res.mission.pack.E_usable_Wh.toFixed(0)} Wh`],
                 [t('propMissionPassing'), `${res.counts.passed} / ${res.counts.total}`]]} testId="mission-run-cells" />
+              {runIsOutdated(run.version, opts?.version) && <Alert severity="warning" sx={{ py: 0, fontSize: 12 }} data-testid="mission-outdated">{t('propMissionOutdated')}</Alert>}
               {(run.motor.kind === 'estimate' || run.motor.kind === 'duties') && <Alert severity="warning" sx={{ py: 0, fontSize: 12 }}>{t('propMissionEstimateResult')}</Alert>}
               {!refined && res.own_family?.requested && res.own_family.in_window === 0 && (
                 <Alert severity="info" sx={{ py: 0, fontSize: 12 }} data-testid="mission-own-outside">

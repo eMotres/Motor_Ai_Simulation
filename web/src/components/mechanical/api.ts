@@ -885,12 +885,7 @@ export const fmt = (v: number | null | undefined, d = 1): string =>
   (v === null || v === undefined || !Number.isFinite(v)) ? '—' : v.toFixed(d);
 
 /** Colour for a safety factor: this is the whole point of the tab. */
-export function sfAccent(sf: number | null | undefined): string {
-  if (sf === null || sf === undefined || !Number.isFinite(sf)) return 'var(--text-0)';
-  if (sf < 1.0) return '#f87171';
-  if (sf < 1.5) return '#fbbf24';
-  return '#4ade80';
-}
+export { sfAccent } from './sfLimits';
 
 /* ═══════════════════════════════════════════════════════════════════════════
  * Modal — 2-D in-plane modes, and the shaft's critical speeds

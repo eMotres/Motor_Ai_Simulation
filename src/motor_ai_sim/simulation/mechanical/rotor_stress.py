@@ -3227,18 +3227,21 @@ def solve_rotor_stress(polys: dict,
                 f"the fit has OPENED at temperature: the effective interference "
                 f"is {interference_effective_mm:+.4f} mm, i.e. the band's bore "
                 "has grown past the rotor. The sleeve is no longer clamping"
-                + (" — solved with the band merely resting on the rotor (zero "
-                   "interference); at speed the iron's own growth is what "
-                   "closes it" if thermal_model == "band_fit" else "") + ".")
+                + (" — solved with that gap between them: the band carries "
+                   "nothing until the rotor has grown into it at speed"
+                   if thermal_model == "band_fit" else "") + ".")
 
     # ── what the solve CARRIES (2026-09-09) ─────────────────────────────────
     thermal_active = False
+    band_gap_m = 0.0                 # an opened fit, radial, m
     if thermal_model == "band_fit":
         # The user's rule: the temperature acts on the band's fit and nowhere
         # else.  Every part is solved as drawn; the band is pre-stretched by
-        # the fit AT TEMPERATURE.  A fit that has opened cannot pull the rotor
-        # outward, so it is carried as zero, and the note above says so.
+        # the fit AT TEMPERATURE.  A fit that has opened pre-stretches nothing;
+        # it is a GAP, and the sleeve's pairs carry it below.
         eps0 = _band_eps0(max(interference_effective_mm, 0.0))
+        band_gap_m = (max(-interference_effective_mm, 0.0) * 1e-3
+                      if has_sleeve else 0.0)
         thermal_active = bool(has_sleeve and abs(interference_effective_mm
                                                  - interference_mm) > 1e-12)
         if thermal_active:
@@ -3284,6 +3287,17 @@ def solve_rotor_stress(polys: dict,
     _pk_g0 = _pkc.pair_gaps(cs, polys_all)
     if _pk_g0 is not None:
         cs.pair_g0 = _pk_g0
+    # …and so is a sleeve fit that has opened: the band stands off by that much
+    # and touches only once the rotor has grown into it.  Before 2026-12-24 it
+    # was solved resting on the rotor and carried load from the first rpm.
+    if band_gap_m > 0.0:
+        _on_band = np.array([PART_SLEEVE in (it.part_a, it.part_b)
+                             for it in cs.interfaces], dtype=bool)
+        _sel = _on_band[np.asarray(cs.pair_iface, dtype=np.int64)] \
+            & cs.pair_unilateral
+        if _sel.any():
+            cs.pair_g0 = np.array(cs.pair_g0, dtype=float, copy=True)
+            cs.pair_g0[_sel] += band_gap_m
     smesh = cs.mesh                                 # interfaces duplicated
     basis, K, f_rot, f_eig = assemble_plane_stress(
         smesh, C_elem, rho_elem, eps0, order=order)
@@ -3439,7 +3453,8 @@ def solve_rotor_stress(polys: dict,
     # over from the previous case would shut pairs whose stress-free gap is the
     # whole drawn air and pull the magnet into the iron by it.  None — every
     # other machine — keeps the warm start it always had.
-    _pk_open0 = (~(_pk_g0 > 0.0)) if _pk_g0 is not None else None
+    _pk_open0 = (~(cs.pair_g0 > 0.0)) if np.any(cs.pair_g0 > 0.0) else (
+        np.ones(cs.n_pairs, dtype=bool) if _pk_g0 is not None else None)
     if _pk_open0 is not None:
         warm = _pk_open0.copy()
     sols: Dict[str, Any] = {}

@@ -553,7 +553,11 @@ def _eval_cache_key(overrides: Dict[str, float], current_a: float, steps: int,
         # the digest of the solver's sources and of the material cards' content (optimization/physics_stamp), and
         # ``sim`` what the evaluation reads from the Simulation block because no caller passes it (the excitation,
         # the coupled eddy solve ...): a point solved with a block current was served for a sinusoidal one.
-        "v": 9,
+        # v10 (2026-12-24, owner): the iron loss is the sum over the harmonics of the card's measured table for every
+        # steel (20SW1200 was on the three-coefficient formula, 20-30 % lower), and a delta winding's loop loss is in
+        # the copper loss; an older entry ranks candidates by the earlier losses.  ``phys`` tells the two apart as well;
+        # the version says it without the sources at hand.
+        "v": 10,
         "phys": _physics_stamp.identity(),
         "sim": _config_solve_inputs(),
         "sampling_purpose": sampling_purpose,

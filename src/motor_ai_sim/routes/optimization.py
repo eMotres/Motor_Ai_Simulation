@@ -2482,11 +2482,36 @@ def _refuse_cogging_alone(measured: bool) -> None:
         raise ValueError("a cogging limit needs cogging_pp = true (the no-load solve that measures it)")
 
 
+def _sweep_axis(lo: float, hi: float, step: float) -> List[float]:
+    """The values of one swept variable: from ``lo`` in steps, never past ``hi``, as the page counts them (``buildGrid``).  A
+    value a rounding error away from ``hi`` is ``hi``.  Half a step was allowed beyond it: 1.0 to 2.0 in steps of 0.35 solved
+    2.05, a value nobody had asked for."""
+    n = int(math.floor((hi - lo) / step + 1e-3))
+    vals = [lo + i * step for i in range(n + 1)]
+    if abs(vals[-1] - hi) < step * 1e-3:
+        vals[-1] = hi
+    return vals
+
+
+def _refuse_cut_grid(variables: List[Dict[str, Any]], max_geom: int) -> None:
+    """422 when the variables define more geometries than the sweep may solve.  The grid was cut at the limit without a word, and
+    the chart of the first ``max_geom`` geometries looked like the whole range."""
+    n = 1
+    for v in variables:
+        if v.get("name") in ("current_a", "rpm"):
+            continue
+        lo, hi, st = float(v["min"]), float(v["max"]), float(v.get("step") or 0.0)
+        n *= 1 if hi <= lo else (len(_sweep_axis(lo, hi, st)) if v.get("mode") == "sweep" and st > 0 else 4)
+    if n > max_geom:
+        raise HTTPException(status_code=422, detail=(
+            "this sweep has %d geometries, %d are allowed: take larger steps, narrower ranges or fewer variables" % (n, max_geom)))
+
+
 def _enumerate_geometries(variables: List[Dict[str, Any]], max_geom: int,
                           n_opt: int, seed: int) -> List[Dict[str, float]]:
     """Build the candidate geometry list: sweep vars take their grid values
     (min:step:max), optimize vars take n_opt evenly-spaced values; the Cartesian
-    product is capped (deterministic subsample) at max_geom."""
+    product, at most ``max_geom`` (a request beyond it is refused before it gets here: ``_refuse_cut_grid``)."""
     import numpy as np, itertools
     gvars = [v for v in variables if v.get("name") not in ("current_a", "rpm")]
     if not gvars:
@@ -2495,8 +2520,7 @@ def _enumerate_geometries(variables: List[Dict[str, Any]], max_geom: int,
     for v in gvars:
         lo, hi = float(v["min"]), float(v["max"])
         if v.get("mode") == "sweep" and float(v.get("step", 0)) > 0 and hi > lo:
-            st = float(v["step"])
-            vals = list(np.arange(lo, hi + st * 0.5, st))
+            vals = _sweep_axis(lo, hi, float(v["step"]))
         elif hi > lo:
             vals = list(np.linspace(lo, hi, max(2, int(n_opt))))
         else:
@@ -4001,6 +4025,7 @@ def prepare_scan(req: ScanRequest) -> Dict[str, Any]:
     # 48-frame floor here would mask that policy. Independent PWM/carrier
     # resolution guards remain in place.
     max_geom = max(1, min(int(req.max_geometries), 400))
+    _refuse_cut_grid(variables, max_geom)
     mesh_size, min_size, _mesh_clamped = _mesh_sizes(req, _preset_rec)
     # FEM symmetry — single source: the Mesh tab (same build the Simulation uses),
     # so the sweep's ripple matches the Simulation for an identical geometry.

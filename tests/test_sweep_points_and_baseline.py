@@ -70,3 +70,21 @@ def test_a_point_whose_evaluation_dies_is_a_failed_point_with_its_reason(sweep, 
     assert {(p["overrides"]["tooth_width"], p["current_a"], p["gamma_deg"]) for p in dead} == {(2.0, 20.0, 7.0), (2.5, 20.0, 7.0)}
     assert all("the worker went away" in p["error"] and p["eligible"] is False and p["apply_eligible"] is False for p in dead)
     assert not set(res["pareto_indices"]) & {res["points"].index(p) for p in dead}
+
+
+@pytest.mark.parametrize("lo, hi, step, want", [
+    (1.0, 2.0, 0.35, [1.0, 1.35, 1.7]), (2.0, 3.0, 0.5, [2.0, 2.5, 3.0]), (0.4, 0.6, 0.1, [0.4, 0.5, 0.6]),
+    (120.2082, 127.2792, 7.0711, [120.2082, 127.2792]), (1.0, 1.05, 0.2, [1.0]), (0.1, 0.7, 0.2, [0.1, 0.3, 0.5, 0.7])])
+def test_the_values_of_a_swept_variable_end_at_the_upper_one(lo, hi, step, want):
+    got = O._enumerate_geometries([{"name": "tooth_width", "min": lo, "max": hi, "step": step, "mode": "sweep"}], 400, 4, 1)
+    assert [g["tooth_width"] for g in got] == pytest.approx(want, abs=1e-9)
+
+
+def test_a_grid_beyond_the_limit_is_refused_and_not_cut():
+    two = [O.OptVariable(name="tooth_width", min=2.0, max=3.0, step=0.1, mode="sweep"),
+           O.OptVariable(name="magnet_height", min=5.0, max=6.0, step=0.5, mode="sweep")]
+    ops = [{"current_a": 20.0, "gamma_deg": 0.0, "rpm": 1000.0}]
+    with pytest.raises(HTTPException) as refused:
+        O.prepare_scan(O.ScanRequest(variables=two, operating_points=ops, max_geometries=24))
+    assert refused.value.status_code == 422 and "33 geometries, 24 are allowed" in refused.value.detail
+    assert O.prepare_scan(O.ScanRequest(variables=two, operating_points=ops, max_geometries=33))["args"][5] == 33

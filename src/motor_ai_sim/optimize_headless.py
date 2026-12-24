@@ -500,7 +500,10 @@ def run_sweep(O, body: Dict[str, Any], *, frozen: List[str] = (),
         O._refuse_die_defining(req)
     except Exception as e:  # noqa: BLE001 - the route's 422
         raise Refused(str(getattr(e, "detail", e)))
-    plan = O.prepare_scan(req)
+    try:
+        plan = O.prepare_scan(req)
+    except O.HTTPException as e:          # the route's refusal of the request
+        raise Refused(str(e.detail))
     if plan["dropped"]:
         raise Refused("variables the app would drop: " + "; ".join(
             f"{d['name']} ({d['reason']})" for d in plan["dropped"]))

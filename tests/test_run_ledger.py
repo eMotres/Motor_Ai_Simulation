@@ -189,6 +189,83 @@ def test_a_geometry_override_reaches_the_solver(sim, solver):
     assert len(solver) == 2
 
 
+# ── (c2) a result of another release is never an answer, and never lost ─────
+# 2026-12-24: the key holds the machine and the operating point, not the model.
+# After a release that corrected a loss the same request was answered with the
+# very loss it corrected, labelled "identical parameters".
+
+def _made_by(path, version):
+    """Rewrite the stored entry as if ``version`` of the code had made it."""
+    with gzip.open(path, "rt", encoding="utf-8") as fh:
+        blob = json.load(fh)
+    blob["code_version"] = version
+    blob["result"]["T_avg_Nm"] = 9.999
+    with gzip.open(path, "wt", encoding="utf-8") as fh:
+        json.dump(blob, fh)
+
+
+def _versions(ledger_dir):
+    out = {}
+    for name in _files(ledger_dir):
+        with gzip.open(ledger_dir / name, "rt", encoding="utf-8") as fh:
+            blob = json.load(fh)
+        out[blob.get("code_version")] = blob["result"]["T_avg_Nm"]
+    return out
+
+
+@pytest.mark.parametrize("older", ["0" * 40, None])
+def test_a_result_of_another_release_is_solved_again(sim, solver, ledger_dir,
+                                                     older):
+    """``None``: an entry written before the version was recorded."""
+    from motor_ai_sim.run_history import code_version
+    sim.get_fem_transient(**RUN)
+    _made_by(ledger_dir / _files(ledger_dir)[0], older)
+
+    assert sim.get_fem_transient_ledger_match(**RUN)["match"] is False
+    again = sim.get_fem_transient(**RUN)
+    assert len(solver) == 2 and not again.get("ledger_hit")
+    # the older result is still there, beside the new one
+    assert _versions(ledger_dir) == {older: 9.999, code_version(): 1.234}
+
+    third = sim.get_fem_transient(**RUN)
+    assert len(solver) == 2 and third["ledger_hit"] is True
+    assert third["T_avg_Nm"] == 1.234
+
+
+def test_solving_again_after_a_release_deletes_nothing(sim, solver, ledger_dir,
+                                                       monkeypatch):
+    """A full ring of the older release and the same points solved again: the
+    two sets are counted apart, so every old number can still be opened."""
+    monkeypatch.setattr(sim, "_LEDGER_KEEP_PER_GEO", 2)
+    points = [{**RUN, "I_phase_rms": a} for a in (10.0, 11.0)]
+    for p in points:
+        sim.get_fem_transient(**p)
+    for name in _files(ledger_dir):
+        _made_by(ledger_dir / name, "0" * 40)
+    for p in points:
+        assert not sim.get_fem_transient(**p).get("ledger_hit")
+    assert len(solver) == 4 and len(_files(ledger_dir)) == 4
+    for p in points:
+        assert sim.get_fem_transient(**p)["ledger_hit"] is True
+
+
+def test_going_back_to_the_older_release_finds_its_own_results(
+        sim, solver, ledger_dir, monkeypatch):
+    from motor_ai_sim import run_history
+    monkeypatch.setattr(run_history, "code_version", lambda: "a" * 40)
+    sim.get_fem_transient(**RUN)
+    monkeypatch.setattr(run_history, "code_version", lambda: "b" * 40)
+    sim.get_fem_transient(**RUN)
+    assert len(solver) == 2
+    monkeypatch.setattr(run_history, "code_version", lambda: "a" * 40)
+    assert sim.get_fem_transient(**RUN)["ledger_hit"] is True
+    # ...and "Recompute" there replaces that release's result, not the other's
+    sim.get_fem_transient(fresh=True, **RUN)
+    assert set(_versions(ledger_dir)) == {"a" * 40, "b" * 40}
+    assert sim.get_fem_transient(**RUN)["ledger_hit"] is True
+    assert len(solver) == 3
+
+
 # ── (d) fresh=true is the card's "Recompute" ────────────────────────────────
 
 def test_fresh_always_solves_and_replaces_the_entry(sim, solver, ledger_dir):

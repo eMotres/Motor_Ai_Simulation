@@ -3801,19 +3801,30 @@ def _ledger_lookup(sb_key: tuple) -> Optional[Dict]:
 
     The key is re-checked against the file's own copy after loading: a hash
     collision, or a key whose JSON rendering changed under a code edit, must
-    read as "no result", never as somebody else's numbers.
+    read as "no result", never as somebody else's numbers.  And so must a result
+    of ANOTHER RELEASE: a corrected loss or torque model was otherwise answered
+    with the very number it corrects, under "identical parameters".  The rule of
+    the other histories (``run_history``); the entry stays in the History list,
+    marked, where a person can still open it (`_ledger_set_aside`).
     """
     import gzip as _gz
+    from motor_ai_sim.run_history import code_version as _cv
     try:
         _d = _ledger_dir()
         if not _d.exists():
             return None
         # By hash, whatever machine prefix it was written under — the key check
-        # below is the authority, the prefix is only there for the trim.
-        for p in sorted(_d.glob("*-%s.json.gz" % _ledger_key_hash(sb_key))):
+        # below is the authority, the prefix is only there for the trim.  The
+        # second star: an entry of this release that another one set aside.
+        for p in sorted(_d.glob("*-%s*.json.gz" % _ledger_key_hash(sb_key)),
+                        key=lambda q: q.stat().st_mtime, reverse=True):
             with _gz.open(p, "rt", encoding="utf-8") as fh:
                 blob = _json.load(fh)
             if _retuple_from_list(blob.get("key")) == tuple(sb_key):
+                if blob.get("code_version") != _cv():
+                    log.info("run ledger: %s was computed by another version "
+                             "of the code — not served", p.name)
+                    continue
                 return blob
             log.warning("run ledger: %s holds a DIFFERENT key than the one "
                         "asked for — ignoring it (never serving a near miss)",
@@ -3822,6 +3833,25 @@ def _ledger_lookup(sb_key: tuple) -> Optional[Dict]:
     except Exception as _e:     # noqa: BLE001 — a broken ledger must never
         log.warning("run ledger read failed (%s) — solving instead", _e)
         return None
+
+
+def _ledger_set_aside(p) -> None:
+    """Keep the entry of ANOTHER release that holds the name ``p``: it moves to
+    ``<name>.<its version>.json.gz`` instead of being overwritten, stays in the
+    History list and can still be opened.  An entry of this release is left for
+    the write to replace, as "Recompute" always did."""
+    import gzip as _gz
+    from motor_ai_sim.run_history import code_version as _cv
+    if not p.is_file():
+        return
+    try:
+        with _gz.open(p, "rt", encoding="utf-8") as fh:
+            was = _json.load(fh).get("code_version")
+    except Exception:       # noqa: BLE001 — unreadable: nothing to keep
+        return
+    if was != _cv():
+        _os_t.replace(p, p.with_name("%s.%s.json.gz" % (
+            p.name[:-len(".json.gz")], str(was or "older")[:12])))
 
 
 def _ledger_write(sb_key: tuple, result: Dict, key_fields: "OrderedDict") -> None:
@@ -3838,6 +3868,7 @@ def _ledger_write(sb_key: tuple, result: Dict, key_fields: "OrderedDict") -> Non
     read frames.
     """
     import gzip as _gz
+    from motor_ai_sim.run_history import code_version as _cv
     try:
         _d = _ledger_dir()
         _d.mkdir(parents=True, exist_ok=True)
@@ -3852,12 +3883,14 @@ def _ledger_write(sb_key: tuple, result: Dict, key_fields: "OrderedDict") -> Non
             "computed_at": result.get("computed_at"),
             "geo_fingerprint": result.get("geo_fingerprint"),
             "mat_signature": _ledger_mat_signature(),
+            "code_version": _cv(),
             "result": stripped,
         }
         p = _ledger_path_for(sb_key, result.get("geo_fingerprint"))
         tmp = p.with_suffix(".tmp")
         with _gz.open(tmp, "wt", encoding="utf-8") as fh:
             _json.dump(blob, fh, default=_json_default)
+        _ledger_set_aside(p)
         _os_t.replace(tmp, p)       # atomic: a half-written entry is never read
         _ledger_trim()
     except Exception as _e:     # noqa: BLE001 — bookkeeping never kills a run
@@ -3884,6 +3917,7 @@ def _ledger_entries() -> list:
                     "computed_at": blob.get("computed_at"),
                     "geo_fingerprint": blob.get("geo_fingerprint"),
                     "mat_signature": blob.get("mat_signature"),
+                    "code_version": blob.get("code_version"),
                     "bytes": p.stat().st_size,
                     "mtime": p.stat().st_mtime,
                 })
@@ -3918,7 +3952,11 @@ def _ledger_trim() -> None:
                 st = p.stat()
             except Exception:   # noqa: BLE001
                 continue
-            files.append((p, p.name.split("-", 1)[0], st.st_mtime, st.st_size))
+            # What another release computed and this one set aside is counted
+            # apart: it neither pushes out nor is pushed out by the new runs.
+            _aside = ".older" if p.name.count(".") > 2 else ""
+            files.append((p, p.name.split("-", 1)[0] + _aside,
+                          st.st_mtime, st.st_size))
         files.sort(key=lambda f: f[2], reverse=True)     # newest first
         _seen: Dict[str, int] = {}
         doomed, kept = [], []
@@ -7100,7 +7138,11 @@ def _ledger_row_view(e: Dict[str, Any]) -> Dict[str, Any]:
     filename stem `POST .../ledger/{key}/load` takes back), `summary` (built
     from the NAMED key fields the entry already carries — the same "why did
     it not match" fields `_ledger_write` stores, read here for a human line
-    instead of a diff), `computed_at`."""
+    instead of a diff), `computed_at`.  ``current`` as in `/api/history`: False =
+    computed by another release, said in the line too — it can be opened, a Run
+    is never answered with it."""
+    from motor_ai_sim.run_history import code_version as _cv
+    current = e.get("code_version") == _cv()
     kf = dict(e.get("key_fields") or {})
     bits = []
     if kf.get("I_phase_rms") is not None:
@@ -7112,12 +7154,14 @@ def _ledger_row_view(e: Dict[str, Any]) -> Dict[str, Any]:
     if kf.get("drive") and kf["drive"] not in ("current", None):
         bits.append(str(kf["drive"]))
     summary = ", ".join(bits) if bits else "EM transient"
+    if not current:
+        summary += " · older version"
     key = str(e.get("file") or "")
     if key.endswith(".json.gz"):
         key = key[: -len(".json.gz")]
     return {"key": key, "kind": "simulation.fem_transient",
             "summary": summary, "computed_at": e.get("computed_at"),
-            "geo_fingerprint": e.get("geo_fingerprint")}
+            "geo_fingerprint": e.get("geo_fingerprint"), "current": current}
 
 
 @router.get("/ledger/recent")
@@ -7157,6 +7201,8 @@ def load_run_ledger_entry(key: str):
     out["history_key"] = key
     out["restored"] = False
     out["stale"] = False
+    from motor_ai_sim.run_history import code_version as _cv
+    out["older_version"] = blob.get("code_version") != _cv()
     # WHICH MACHINE, same check the restore path makes above (`_live_geo_fp`
     # in the `restore` branch): a History row can be weeks old, and loading
     # it onto a DIFFERENT

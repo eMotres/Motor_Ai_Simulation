@@ -136,3 +136,24 @@ def test_a_start_outside_the_window_is_moved_and_said(run_search, loaded, algori
     assert m.calls[0][0] == {"tooth_width": 10.1}
     assert [e for e in state["range_events"] if e["side"] == "start"] == [
         {"iter": 0, "name": "tooth_width", "side": "start", "from": 9.0, "to": 10.1}]
+
+
+# ── the line A-B when the run is asked for a torque ───────────────────────────────────────────────────────────────────────
+@pytest.mark.parametrize("algorithm", ["cmaes", "gradient"])
+def test_with_a_torque_target_point_b_is_above_the_current_of_point_a(run_search, algorithm):
+    m = Machine(lambda ov: 10.0)                                    # 30 N*m at the requested 10 A: 40 N*m need 13.33 A
+    state = run_search(m, [{"name": "tooth_width", "min": 10.0, "max": 12.0, "step": 0.1}], algorithm=algorithm,
+                       target_torque_nm=40.0, current_bump_pct=10.0)
+    assert [i for _o, i, _p in m.calls[:3]] == pytest.approx([10.0, 40.0 / 3.0, 1.1 * 40.0 / 3.0])      # probe, A, B
+    line = state["baseline_line"]
+    assert line["current_b"] / line["current_a"] == pytest.approx(1.1)
+    assert state["final_call"]["base_current"] == pytest.approx(40.0 / 3.0)
+    assert state["final_call"]["bump_current"] == pytest.approx(1.1 * 40.0 / 3.0)
+
+
+@pytest.mark.parametrize("algorithm", ["cmaes", "gradient"])
+def test_without_a_torque_target_the_currents_are_the_requested_ones(run_search, algorithm):
+    m = Machine(lambda ov: 10.0)
+    state = run_search(m, [{"name": "tooth_width", "min": 10.0, "max": 12.0, "step": 0.1}], algorithm=algorithm)
+    assert [i for _o, i, _p in m.calls[:2]] == pytest.approx([10.0, 11.0])
+    assert state["final_call"]["bump_current"] == pytest.approx(11.0)

@@ -5345,6 +5345,12 @@ def _make_bline(base_m: Dict[str, Any], bump_m: Dict[str, Any],
             **({"shaft_conv": 1} if base_m.get("shaft_convention") == "fe_on_shaft_k3d_v1" else {})}
 
 
+def _bumped_current(base: Dict[str, Any], requested: float, bump_pct: float) -> float:
+    """The current of point B of the baseline line: ``bump_pct`` above the one point A was SOLVED at.  A run with a torque
+    target solves A at the current that gives the torque; B above the REQUESTED current was then 5 to 20 % above A, not 10."""
+    return float(base.get("current_a") or requested) * (1.0 + max(0.0, float(bump_pct)) / 100.0)
+
+
 _RIPPLE_PEN_LAM = _RunSettings("ripple_penalty", v=0.0, v0=0.0)
 # "v"  = the LIVE ripple-penalty weight _descent_cost reads (escalated across
 #        box-walk rounds by the continuation ramp below).
@@ -6244,7 +6250,7 @@ def _descent_worker(var_specs, op, ripple_max, w_eff, w_td, lam,
             # requested (the standing rule is baseline_line only).  The auto and
             # screen workers abort loudly on exactly this; the descent workers
             # predate that fix and used to swallow it.
-            bb = _eval_at(x, I * (1.0 + max(0.0, float(current_bump_pct)) / 100.0))
+            bb = _eval_at(x, _bumped_current(base, I, current_bump_pct))
             n_evals += 1
             if not bb.get("ok"):
                 with _descent_lock:
@@ -6477,7 +6483,7 @@ def _descent_worker(var_specs, op, ripple_max, w_eff, w_td, lam,
             coarse_base=base, base_x=x,
             base_current=float(base.get("current_a") or I),
             bump_pct=current_bump_pct,
-            bump_current=I * (1.0 + max(0.0, float(current_bump_pct)) / 100.0),
+            bump_current=_bumped_current(base, I, current_bump_pct),
             evaluate=lambda d, cur: _eval_at(d, cur, _FINAL_PURPOSE),
             score=lambda m, b: _descent_cost(
                 m, b, ripple_max, w_eff, w_td, lam, v_peak_limit),
@@ -6715,8 +6721,7 @@ def _cmaes_worker(var_specs, op, ripple_max, w_eff, w_td, lam,
                     # no baseline line → _descent_cost would silently run the
                     # legacy product objective for the whole run.  Abort loudly
                     # instead (mirrors the auto/screen workers).
-                    bb = _eval_at(x_start,
-                                  I * (1.0 + max(0.0, float(current_bump_pct)) / 100.0))
+                    bb = _eval_at(x_start, _bumped_current(base, I, current_bump_pct))
                     n_evals += 1
                     if not bb.get("ok"):
                         with _descent_lock:
@@ -6901,7 +6906,7 @@ def _cmaes_worker(var_specs, op, ripple_max, w_eff, w_td, lam,
             coarse_base=base, base_x=baseline_x,
             base_current=float(base.get("current_a") or I),
             bump_pct=current_bump_pct,
-            bump_current=I * (1.0 + max(0.0, float(current_bump_pct)) / 100.0),
+            bump_current=_bumped_current(base, I, current_bump_pct),
             evaluate=lambda d, cur: _eval_at(d, cur, _FINAL_PURPOSE),
             score=lambda m, b: _descent_cost(
                 m, b, ripple_max, w_eff, w_td, lam, v_peak_limit),

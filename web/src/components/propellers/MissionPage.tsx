@@ -3,7 +3,7 @@
  *  with the Kv chosen per propeller, stage 2 refines the best own propeller with the Designer's optimiser against the mission objective.
  *  A run is a job of the server's queue; the page polls its state.  Everything is an estimate and the page says so. */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Box, Button, Chip, CircularProgress, LinearProgress, MenuItem, Select, Table, TableBody, TableCell, TableHead, TableRow, Tooltip, Typography } from '@mui/material';
+import { Alert, Box, Button, Chip, CircularProgress, LinearProgress, MenuItem, Select, Table, TableBody, TableCell, TableHead, TableRow, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 
 import { Panel } from './DesignerParts';

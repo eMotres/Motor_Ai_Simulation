@@ -11,7 +11,7 @@ export interface MissionOptions {
   motors: MotorEntry[]; batteries: Record<string, BatteryPreset>; objectives: Objective[]; strips: Strip[]; note: string; version: string; estimate_label: string;
   defaults: Record<string, Record<string, unknown>>;
 }
-export interface MotorInfo { kind: 's1' | 'estimate'; name: string; die?: string | null; config?: string | null; card_id?: string | null; label?: string; flags?: string[]; model_sha256?: string }
+export interface MotorInfo { kind: 's1' | 'estimate' | 'duties'; name: string; die?: string | null; config?: string | null; card_id?: string | null; label?: string; flags?: string[]; model_sha256?: string }
 export interface MissionRun {
   run_id: string; status: 'queued' | 'running' | 'done' | 'stopped' | 'failed' | 'interrupted'; position?: number; created_utc: string; motor: MotorInfo; inputs: Record<string, unknown>;
   version: string; done?: number; total?: number; line?: string; error?: string; elapsed_s?: number; result?: MissionResult;

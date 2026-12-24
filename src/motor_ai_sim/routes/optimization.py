@@ -566,6 +566,19 @@ def _eval_cache_key(overrides: Dict[str, float], current_a: float, steps: int,
         _mseg = None
     if _mseg is not None:
         payload["mseg"] = _mseg
+    if float(end_winding_factor or 0.0) <= 0.0:
+        # THE COIL an automatic end-winding factor is billed at.  The configuration's own bend radius, overhang and leads
+        # (``coil_overrides`` / ``cad_overrides``) move the copper length, its loss and its mass; they are no geometry key, so
+        # two configurations of one sheet shared their points.  A tag only where such an edit applies to THIS geometry.
+        try:
+            from motor_ai_sim.coil_build import coil_identity, coil_parameters
+            _geo_coil = dict(get_config().get("geometry") or {})
+            _geo_coil.update(overrides or {})
+            _coil = coil_identity(coil_parameters(_geo_coil))
+        except Exception:  # noqa: BLE001 — a key must never fail on a config hiccup
+            _coil = None
+        if _coil is not None:
+            payload["coil"] = _coil
     _cr_run = _RUN_COIL_REL.get()
     if _cr_run is not None:                      # a run at another wire cell than the stored block never shares an entry with one at it
         payload["cr"] = round(float(_cr_run), 4)

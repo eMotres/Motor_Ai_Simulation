@@ -10,7 +10,9 @@ from __future__ import annotations
 import copy
 
 import pytest
+import yaml
 
+from motor_ai_sim import coil_build as CB
 from motor_ai_sim import materials as ML
 from motor_ai_sim.optimization import physics_stamp as PS
 from motor_ai_sim.routes import optimization as O
@@ -150,3 +152,30 @@ def test_a_sweep_of_another_solver_does_not_seed_the_cache(monkeypatch):
     finally:
         with O._scan_lock:
             O._scan_state["result"] = saved
+
+
+# ── the coil of the configuration ────────────────────────────────────────────
+def test_the_configurations_own_coil_is_part_of_the_key(monkeypatch, tmp_path):
+    """Two configurations of one sheet with other bend radii have another copper length; the sibling without edits keeps the
+    key of a machine without a name, and a candidate the edits do not apply to carries no tag."""
+    from motor_ai_sim.routes import family as fam
+    geo = {k: v for k, v in dict(O.get_config().get("geometry") or {}).items() if v is not None}
+    die = tmp_path / "dies" / "sheet"
+    die.mkdir(parents=True)
+    for name, doc in (("die", {"name": "sheet", "geometry": geo}), ("plain", {"name": "plain", "die": "sheet"}),
+                      ("bent", {"name": "bent", "die": "sheet", "coil_overrides": {"wire_beng_r": 2.0}}),
+                      ("wide", {"name": "wide", "die": "sheet", "coil_overrides": {"wire_beng_r": 2.5}})):
+        (die / (name + ".yaml")).write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8")
+    monkeypatch.setattr(fam, "_DIES_DIR", tmp_path / "dies")
+
+    def key(config, **ov):
+        CB.clear_cache()
+        ctx = {"die": "sheet", "config": config} if config else {}
+        monkeypatch.setattr(CB, "context_with_source", lambda: (ctx, "workspace"))
+        PS.forget_for_tests()
+        return O._eval_cache_key({"magnet_height": 0.9 * float(geo["magnet_height"]), **ov}, 10.0, 48, 80.0, 1.0, 0.0, 1.2,
+                                 0.12, 2, None, False, "fp")
+    assert key("plain") == key(None)
+    assert len({key("plain"), key("bent"), key("wide")}) == 3
+    other_tooth = {"tooth_width": 0.9 * float(geo["tooth_width"])}        # the coil inputs differ from the stored machine's
+    assert key("bent", **other_tooth) == key("plain", **other_tooth)

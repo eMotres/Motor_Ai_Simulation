@@ -23,8 +23,9 @@ carries `film_kind`).
 
 Areas are measured on this cross-section (`rotor` core annulus, `magnet`
 sections) × the model's symmetry × `end_face_sides`, exactly as the robotics
-mode's still-air faces are. The film is the **larger** of two mechanisms, never
-their sum:
+mode's still-air faces are. The film joins two mechanisms by the cube rule,
+`h = (h_disc³ + h_plate³)^(1/3)` (since 2026-12-24; until then it was the larger
+of the two, never their sum):
 
 | mechanism | correlation | length |
 |---|---|---|
@@ -35,6 +36,71 @@ Floored at `NATURAL_CONVECTION_H` (7 W/m²·K). **No radiation term**: an open
 rotor face sees the end plate, the standoff pins and the propeller, not the
 room, and a view factor of 1 would over-read it. The disc film is there whenever
 the machine turns, so an open rotor is never at the still-air floor.
+
+**Why the cube rule (2026-12-24).** The laminar flow over a disc that turns in an
+axial stream has an exact solution (von Kármán with an outer stagnation flow).
+Solved for every ratio of stream to rotation at Pr 0.707, its film agrees with the
+cube rule within 2 %; the larger of the two alone is up to 20 % low, a plain sum up
+to 59 % high. On the 80 mm drone motor both films are of the same size, so the old
+rule cost the rotor a fifth of its face cooling. The free-disc film already IS the
+disc's own pumping; no term is missing for it. The step of the disc film at
+Re_ω 2.4·10⁵ (+71 %) is bridged by the mean over the laminar core and the
+turbulent rim.
+
+**Behind the bearing holder (2026-12-24).** A holder with windows leaves only a
+share φ of the face in the stream (`bearings.thermal_path.rotor_face_open_fraction`).
+Over that share both films act at the full speed of the stream; over the rest the
+face turns in front of a standing wall, a clearance `s` away
+(`rotor_face_clearance_mm: {A, B}`):
+
+```
+h = φ·(h_disc³ + h_plate³)^(1/3) + (1 − φ)·g(s·√(ω/ν))·h_disc
+```
+
+`g` is `cooling_models.DISC_BEHIND_WALL`, from the exact laminar flow between a
+turning and a standing disc (Batchelor 1951, Lance & Rogers 1962; Pr 0.707; each
+disc at one temperature, no net flow through the gap):
+
+| s·√(ω/ν) | heat off the rotor, over the free disc's | heat into the wall, over the free disc's | g = the difference |
+|---:|---:|---:|---:|
+| 2 | 1.56 | 1.52 | 0.05 |
+| 3 | 1.10 | 0.96 | 0.15 |
+| 4 | 0.93 | 0.64 | 0.29 |
+| 6 | 0.86 | 0.28 | 0.58 |
+| 8 | 0.90 | 0.12 | 0.78 |
+| 10 | 0.98 | 0.04 | 0.94 |
+
+A narrow clearance only conducts into the holder, a wide one is a free disc again.
+Whatever the clearance, the rotor gives off at least 0.86 of the free disc's heat;
+what goes into the holder is left out here, because the holder is warm (about 1 K on
+the magnets of the 80 mm motor). Between 10 and 12 upwards the equations have more
+than one solution (0.82 to 1.00), so 0.94 is held. A clearance that is not stated is
+taken as wide, and `cooling.end_faces.notes` says so. Until then the whole face stood
+in a stream of the speed φ·v, which gave the covered part of the face the stream's
+film as well.
+
+### 1a. The turning hub's own surfaces — stated, never guessed (2026-12-24)
+
+The webs and flanges the rotor sits on turn in the same air. The cross-section
+cannot tell whether that air reaches them, and a hole in it does not mean an open
+bore: two cups closed by their webs, a drum open at both ends and a tube with a
+propeller bolted over one mouth show the same section. So the configuration's
+construction data say it, in `bearings.thermal_path.rotor_hub` (millimetres):
+
+| key | meaning |
+|---|---|
+| `face_mm2: {A, B}` | outer faces of the hub beside the rotor iron and the magnets (those are counted already) |
+| `open_fraction: {A, B}` | share of these faces in front of the holder's windows; not stated: none |
+| `clearance_mm: {A, B}` | axial clearance to the holder where it is solid; not stated: the covered part counts nothing |
+| `bore` | `open` or `closed` |
+| `mouth_mm2: {A, B}` | free section of the opening at each end |
+
+Not stated is **closed**, and `cooling.hub_air` says which was used. The faces are
+reported in `cooling.end_faces.rotor.hub` and are part of the rotor's own watts. An
+open bore gets the speed its two mouths let through (an entrance and an exit loss at
+each, `½ρv² = 1.5·½ρ(Q/A_A)² + 1.5·½ρ(Q/A_B)²`), one closed mouth lets nothing
+through, and the film inside is `bore_air`. These numbers are measured on the
+assembly: an answer to a caller without the agreement does not carry them.
 
 The **winding's** and the **stator core's** end faces are deliberately *not*
 added on an open frame: the end turns already have `cooling.end_windings` in
@@ -55,17 +121,26 @@ v_gap     = v_wash / sqrt(K_in + K_out + f_D·L/D_h)
 ```
 
 with `D_h = 2δ` (δ = stator bore − rotor OD), `K_in = 0.5`, `K_out = 1.0`,
-`f_D = 64/Re` laminar and `0.316·Re^-¼` turbulent, `Re = v_gap·D_h/ν`. The
-balance is implicit and is iterated. On the Ø50 (δ 0.25 mm, 15 mm stack) that is
+`f_D = 96/Re` laminar and `0.316·Re^-¼` turbulent, `Re = v_gap·D_h/ν`. (Until
+2026-12-23 the laminar term was the round pipe's `64/Re`; the numbers below and
+in the measurement tables of this note were computed with it.) The balance is
+implicit and is iterated. On the Ø50 (δ 0.25 mm, 15 mm stack) that is
 `L/D_h = 30`, and the answer runs from 0.44 m/s at a 10 m/s wash to 14.9 m/s at
 40 m/s — strongly non-linear, because the laminar friction term shrinks as the
 flow speeds up.
 
-**The model is an enthalpy conductance**, not a film:
+**The model is an enthalpy conductance**, not a film (corrected 2026-12-23):
 
 ```
-Q = ṁ·cp·(T_out − T_in),  T_mean = (T_in + T_out)/2  →  G = 2·ṁ·cp
+Q = ṁ·cp·(T_out − T_in),  T_out = T_in + ε·(T_wall − T_in),  ε = 1 − exp(−NTU)
+G = ṁ·cp·ε/(1 − ε/NTU) on the air's mean temperature
 ```
+
+It was `G = 2·ṁ·cp` (the air's mean taken as `(T_in + T_out)/2`), which holds
+only while the air hardly warms up. A gap of a few tenths of a millimetre brings
+the air to the walls' temperature within a few millimetres (NTU 8 to 30), and the
+old form let the stream carry about twice the heat it can hold: on the 200 mm
+machine it left at 124 °C between walls of 80 and 120 °C.
 
 applied to the gap **air's own elements** against ambient. The wall→air film is
 deliberately not folded in: in a 0.25 mm clearance the meshed gap air already
@@ -119,8 +194,9 @@ directions and are stated rather than tuned into it:
 * the **full** free-stream head is taken as available at the gap mouth (the
   inlet treated as a stagnation region discharging to static ambient) —
   optimistic;
-* the rotor's own **disc pumping**, which drags air through its own clearance
-  and adds to this flow, is not counted at all — pessimistic.
+* the rotor's own **disc pumping** — listed here as missing until 2026-12-24. It
+  is not: along the end faces it is the free-disc film itself, and through the
+  clearance it drives nothing, because both mouths sit at the same radius.
 
 ## 5. Validation
 
@@ -191,6 +267,26 @@ figure and **with both calibration constants left at their physics-derived
 Read the other way: the photo's winding max (201 °C) puts the wash at ≈ 12 m/s,
 and at that wash the model's magnet (120.3 °C) sits 5 K above the IR reading —
 which is the right side of it, because the IR reading is a lower bound.
+
+**The same picture on 2026-12-24.** Two errors had stood in the September model:
+the gap stream left hotter than the walls that heated it (it is now limited by what
+it can take up), and the larger of two films stood where they join by the cube rule.
+The motor also has its bearings and holders in the solve now (measured on the
+assembly). New loss maps at two speeds of the likely range (Optimization preset, 48
+steps per period, so a check and not a final point), the wash chosen so that the
+hottest copper reads the picture's 200 °C:
+
+| assumed point | wash m/s | winding mean/max | magnet mean/max | ratio |
+|---|---:|---:|---:|---:|
+| 13 000 rpm, 43.84 A | 8.1 | 196.9 / 200.0 | 125.7 / 127.2 | 0.57 |
+| 17 000 rpm, 45 A | 10.6 | 196.3 / 200.0 | 128.2 / 129.9 | 0.59 |
+| **photo** | — | **≈ 200 (max 201.0)** | **≥ 115.5** | **≥ 0.50** |
+
+The model agrees with the picture: the wash is inside the owner's 10–12 m/s at the
+faster point, and the magnets read 12 to 14 K above a reading that is a lower bound.
+It is not proof of the rotor side: a lower bound cannot say whether 12 K are too
+many. A reading on a blackened spot of the rotor, or on the inner ring of a bearing,
+with the speed and the current written down, would.
 
 ### 5b. Ø50 (CIANO14 50 edited / L15), the record that started this
 
@@ -290,7 +386,7 @@ conductor it was; the whole budget and both heat splits close; the open rotor
 runs colder than the housed one *and* its rise ratio falls relative to the
 winding's; the network carries `r_gap_flow` / `s_gap_flow` and holds the forced
 faces; and the two correlations behave (larger-of-two, never the sum; a longer
-or narrower gap passes less air; `G = 2·ṁ·cp`; both calibration constants are
+or narrower gap passes less air; the stream never leaves hotter than its walls; both calibration constants are
 1.0 and the module says they await calibration).
 
 `tests/test_thermal_open_frame.py::test_the_budget_still_closes_with_both_new_sinks`

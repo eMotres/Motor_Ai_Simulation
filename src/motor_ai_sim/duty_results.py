@@ -1452,7 +1452,7 @@ _DC_SPEC_KEYS = ("kind", "cycle_s", "ed_pct", "ed_given", "t_on_s", "rest_duty",
 _DC_SEGMENT_KEYS = ("duty", "t_s", "rpm", "coil_ref_c", "total_W", "losses_W",
                     "note")
 _DC_NETWORK_KEYS = ("G_W_per_K", "areas_m2", "C_J_per_K", "cp_sources",
-                    "t_ambient_c", "t_mount_c", "emissivity", "d_housing_m",
+                    "t_ambient_c", "t_mount_c", "sink_c", "emissivity", "d_housing_m",
                     "hot_spot_offset_K", "merged", "h_sources", "calibration",
                     # WHICH of the internal links was fitted to the map, which
                     # carries the interface's own formula and which is a merge

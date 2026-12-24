@@ -75,7 +75,9 @@ FAST = {
 #: measure.  The cure is more air, not less current — the module's own note
 #: above says the current has to stay high enough for copper to be a real share
 #: of the loss.
-AIR = {"cooling_mode": "air", "ambient_temp": 30.0, "air_speed_mps": 45.0}
+#: 65 m/s since 2026-12-24, by the same reasoning: the air of a housed stator meets
+#: the housing's envelope, not the walls of the outer notches (1.25 times the area here).
+AIR = {"cooling_mode": "air", "ambient_temp": 30.0, "air_speed_mps": 65.0}
 RUN_ID = "2026-09-07T10:00:00"
 
 #: PINNED materials (2026-09-09) — the sandbox-leak family once more.  The

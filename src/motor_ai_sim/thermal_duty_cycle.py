@@ -141,8 +141,10 @@ except Exception:                                      # noqa: BLE001
     ALPHA_CU_PER_K = 0.00393
 T_CU_REF_C = 20.0
 
-#: Cycle-map convergence: the periodic state is reached when no node's
-#: cycle-start temperature moves by more than this between two cycles.
+#: Cycle-map convergence: the periodic state is reached when no node is farther
+#: than this from the state that repeats itself (2026-12-24; until then: when no
+#: node MOVED by more than this in one cycle, which a rotor of hours in a cycle of
+#: a minute does while it is still 9 K away).
 PERIODIC_TOL_K = 0.05
 
 #: Below this ΔT two nodes are not distinguishable and the conductance between
@@ -1040,6 +1042,13 @@ class Network:
     char_len_m: Dict[str, float] = field(default_factory=dict)
     t_ambient_c: float = 25.0
     t_mount_c: float = 25.0
+    #: ``{external flow: °C}`` for the paths that do NOT end in the room: the
+    #: coolant of a liquid jacket (``housing``), of a liquid bore (``bore``) and
+    #: of the jacket on the bearing holders' rims (``stator_coolant``,
+    #: ``rotor_coolant``).  It is the temperature at the INLET: the stream warms
+    #: by Q/(ṁ·cp) on its way, so against the inlet the path stays linear in the
+    #: heat, against the outlet of one map it does not (2026-12-24).
+    sink_c: Dict[str, float] = field(default_factory=dict)
     emissivity: float = EMISSIVITY_DEFAULT
     d_housing_m: float = 0.0
     hot_spot_offset_k: float = 0.0
@@ -1077,6 +1086,22 @@ class Network:
     def rep(self, node: str) -> str:
         return self.node_of.get(node, node)
 
+    def sink(self, flow: str) -> float:
+        """The temperature this external flow ends at."""
+        return float(self.sink_c.get(flow, self.t_ambient_c))
+
+    @property
+    def t_start_c(self) -> float:
+        """A machine that has been standing: the warmest of the room and its
+        coolants, because the pump runs before the motor does."""
+        return max([float(self.t_ambient_c), *map(float, self.sink_c.values())])
+
+    @property
+    def t_coldest_c(self) -> float:
+        """The coldest thing the machine touches."""
+        return min([float(self.t_ambient_c), float(self.t_mount_c),
+                    *map(float, self.sink_c.values())])
+
     def link_kinds(self) -> Dict[str, str]:
         """``{w_s|r_s|m_r: kind}`` — one word per internal link."""
         return {k: str(v.get("kind") or "") for k, v in self.links.items()}
@@ -1088,6 +1113,8 @@ class Network:
             "areas_m2": {k: round(float(v), 6) for k, v in self.areas.items()},
             "t_ambient_c": round(self.t_ambient_c, 2),
             "t_mount_c": round(self.t_mount_c, 2),
+            **({"sink_c": {k: round(float(v), 2) for k, v in self.sink_c.items()}}
+               if self.sink_c else {}),
             "emissivity": self.emissivity,
             "d_housing_m": round(self.d_housing_m, 5),
             "hot_spot_offset_K": round(self.hot_spot_offset_k, 2),
@@ -1311,6 +1338,17 @@ def network_from_steady(thermal_result: Mapping[str, Any], *,
 
     means = {n: _avg(n) for n in NODES}
     notes: List[str] = []
+
+    # THE PATHS THAT END IN A COOLANT (2026-12-24).  A liquid jacket and a liquid
+    # bore run on their own inlet temperature, not on the room's: with 65 °C
+    # coolant in a 40 °C room the network settled 20 K below its own map and
+    # quoted times for a machine that starts 25 K colder than it does.
+    sink: Dict[str, float] = {}
+    for _flow, _blk in (("housing", outer), ("bore", dict(cooling.get("inner") or {}))):
+        if (str(_blk.get("mode") or "").strip().lower() == "liquid"
+                and _blk.get("t_in_c") is not None
+                and abs(float(_blk["t_in_c"]) - t_amb) > SINK_TOL_K):
+            sink[_flow] = float(_blk["t_in_c"])
 
     P_cu = float(res.get("P_cu_exact_W") or budget.get("coil_W") or 0.0)
     P_mag = float(res.get("P_mag_eddy_W") or 0.0)
@@ -1552,13 +1590,32 @@ def network_from_steady(thermal_result: Mapping[str, Any], *,
 
     G["s_mount"] = max(float(mount_g_w_per_k or 0.0), 0.0)
     dt_rotor = means["rotor"] - t_amb
-    G["r_bore"] = bore_w / dt_rotor if abs(dt_rotor) > 1e-6 else 0.0
+    _dt_bore = means["rotor"] - sink.get("bore", t_amb)
+    G["r_bore"] = bore_w / _dt_bore if abs(_dt_bore) > 1e-6 else 0.0
     G["r_shaft"] = shaft_w / dt_rotor if abs(dt_rotor) > 1e-6 else 0.0
     G["r_bearings"] = bearings_w / dt_rotor if abs(dt_rotor) > 1e-6 else 0.0
     if _bn_delta:
         G["r_bearings"] += float(_bn_delta.get("G_rotor_air_W_per_K") or 0.0)
         G["s_holders"] = float(_bn_delta.get("G_stator_air_W_per_K") or 0.0)
         G["r_s_holders"] = float(_bn_delta.get("G_rotor_stator_W_per_K") or 0.0)
+        # The holders' rims in the JACKET: their share leaves the room's sum and
+        # ends in the coolant, at the map's own watts.
+        _t_rim = _bn_delta.get("coolant_sink_c")
+        if _t_rim is not None and abs(float(_t_rim) - t_amb) > SINK_TOL_K:
+            _t_in = sink.get("housing", float(_t_rim))
+            for _node, _of, _flow, _g in (
+                    ("rotor", "r_bearings", "rotor_coolant",
+                     float(_bn_delta.get("G_rotor_coolant_W_per_K") or 0.0)),
+                    ("stator", "s_holders", "stator_coolant",
+                     float(_bn_delta.get("G_stator_coolant_W_per_K") or 0.0))):
+                if _g <= 0.0:
+                    continue
+                _w = _g * (means[_node] - float(_t_rim))
+                _dt = means[_node] - _t_in
+                _fit = _w > 0.0 and _dt > 1.0
+                G[_of] = max(G[_of] - _g, 0.0)
+                G[_flow] = _w / _dt if _fit else _g
+                sink[_flow] = _t_in if _fit else float(_t_rim)
         links["bearing_node"] = {
             "kind": "physical", "nodes": ["rotor", "stator", "ambient"],
             "G_W_per_K": round(G["r_bearings"] + G["s_holders"]
@@ -1642,8 +1699,14 @@ def network_from_steady(thermal_result: Mapping[str, Any], *,
     if wblk.get("max") is not None and wblk.get("avg") is not None:
         hot_off = float(wblk["max"]) - float(wblk["avg"])
 
-    housing_G = (housing_w / (means["stator"] - t_amb)
-                 if abs(means["stator"] - t_amb) > 1e-6 else None)
+    _dt_house = means["stator"] - sink.get("housing", t_amb)
+    housing_G = housing_w / _dt_house if abs(_dt_house) > 1e-6 else None
+    if sink:
+        notes.append(
+            "%s to the coolant at its inlet temperature (%s), not to the %.1f °C "
+            "room" % (", ".join(sorted(sink)),
+                      ", ".join("%.1f °C" % v for v in sorted(set(sink.values()))),
+                      t_amb))
 
     # ── WHAT THE MAP SAYS EACH SURFACE PATH IS WORTH (2026-09-20) ───────────
     # Until today every surface path was re-computed from a NATURAL-convection
@@ -1723,7 +1786,7 @@ def network_from_steady(thermal_result: Mapping[str, Any], *,
 
     net = Network(
         G=G, areas=areas, char_len_m=chars, t_ambient_c=t_amb,
-        t_mount_c=t_mount, emissivity=eps, d_housing_m=d_h,
+        t_mount_c=t_mount, sink_c=sink, emissivity=eps, d_housing_m=d_h,
         hot_spot_offset_k=hot_off, node_of=node_of, merged=tuple(merged),
         links=links, housing_G_fixed=housing_G, notes=notes,
         G_fit=G_fit, t_fit_c=t_fit, film_kind=film,
@@ -1875,7 +1938,8 @@ def _flows(T: Mapping[str, float], network: Network) -> Dict[str, float]:
 
     Keys: ``housing``, ``mount``, ``bore``, ``shaft_ends``, the four
     ``*_ends`` side faces, the open frame's ``winding_open`` and (since
-    2026-09-21) ``rotor_gap_flow`` / ``stator_gap_flow``, and the internal
+    2026-09-21) ``rotor_gap_flow`` / ``stator_gap_flow``, the holders' rims in
+    the jacket (``stator_coolant`` / ``rotor_coolant``), and the internal
     ``w_s``/``r_s``/``m_r`` (positive = from the hotter node to the colder one,
     in the order of :data:`_PAIRS`).
     """
@@ -1884,9 +1948,9 @@ def _flows(T: Mapping[str, float], network: Network) -> Dict[str, float]:
     tr = float(T[network.rep("rotor")])
     tw = float(T[network.rep("winding")])
     out: Dict[str, float] = {
-        "housing": still_air_G(ts, network, "housing") * (ts - amb),
+        "housing": still_air_G(ts, network, "housing") * (ts - network.sink("housing")),
         "mount": float(network.G.get("s_mount") or 0.0) * (ts - mnt),
-        "bore": float(network.G.get("r_bore") or 0.0) * (tr - amb),
+        "bore": float(network.G.get("r_bore") or 0.0) * (tr - network.sink("bore")),
         "shaft_ends": float(network.G.get("r_shaft") or 0.0) * (tr - amb),
         "bearings": float(network.G.get("r_bearings") or 0.0) * (tr - amb),
         # THE OPEN FRAME (2026-09-20): the end turns in the airflow and the
@@ -1903,6 +1967,10 @@ def _flows(T: Mapping[str, float], network: Network) -> Dict[str, float]:
         "stator_gap_flow": float(network.G.get("s_gap_flow") or 0.0) * (ts - amb),
         # THE ROTOR'S AXIAL PATHS (2026-10-19) — see ``network_from_steady``.
         "stator_holders": float(network.G.get("s_holders") or 0.0) * (ts - amb),
+        "stator_coolant": float(network.G.get("stator_coolant") or 0.0) * (
+            ts - network.sink("stator_coolant")),
+        "rotor_coolant": float(network.G.get("rotor_coolant") or 0.0) * (
+            tr - network.sink("rotor_coolant")),
         "rotor_channels": float(network.G.get("r_channels") or 0.0) * (tr - amb),
         "magnet_channels": float(network.G.get("m_channels") or 0.0) * (
             float(T[network.rep("magnet")]) - amb),
@@ -1930,14 +1998,17 @@ _FLOW_NODE: Dict[str, str] = {
     "rotor_gap_flow": "rotor", "stator_gap_flow": "stator",
     "stator_holders": "stator", "rotor_channels": "rotor",
     "magnet_channels": "magnet",
+    "stator_coolant": "stator", "rotor_coolant": "rotor",
 }
 EXTERNAL_FLOWS: Tuple[str, ...] = tuple(_FLOW_NODE)
 #: Which side of the machine each external path belongs to (for the split).
 STATOR_SIDE_FLOWS = ("housing", "mount", "winding_ends", "stator_ends",
-                     "winding_open", "stator_gap_flow", "stator_holders")
+                     "winding_open", "stator_gap_flow", "stator_holders",
+                     "stator_coolant")
 ROTOR_SIDE_FLOWS = ("bore", "shaft_ends", "bearings", "rotor_ends",
                     "magnet_ends",
-                    "rotor_gap_flow", "rotor_channels", "magnet_channels")
+                    "rotor_gap_flow", "rotor_channels", "magnet_channels",
+                    "rotor_coolant")
 
 
 def _derivatives(seg: Segment, T: Mapping[str, float], network: Network,
@@ -2004,7 +2075,7 @@ def integrate_profile(profile: Profile, network: Network,
     C = merged_capacities(caps, network)
     active = network.active_nodes
     t_start = (profile.t_start_c if profile.t_start_c is not None
-               else network.t_ambient_c)
+               else network.t_start_c)
     state = {r: float(t_start) for r in active}
     if T0:
         for n, v in T0.items():
@@ -2095,6 +2166,16 @@ def _trapz(t: Sequence[float], y: Sequence[float]) -> float:
                      for i in range(1, len(t))))
 
 
+def time_mean(t: Sequence[float], y: Sequence[float]) -> float:
+    """The mean over TIME.  A short pull carries as many samples as the long rest
+    after it, so the mean over the samples reads a winding up to 8 K too hot."""
+    span = float(t[-1]) - float(t[0])
+    return _trapz(t, y) / span if span > 0.0 else float(y[-1])
+
+
+#: a coolant this close to the room is the room (K)
+SINK_TOL_K = 0.05
+
 #: a fitted magnet-root conductance more than this many times below the closed form is refused (a bond line takes 2-3 off the closed form, not 20)
 M_R_FIT_FLOOR_RATIO = 20.0
 
@@ -2135,7 +2216,7 @@ def steady_state_checked(segment: Segment, network: Network, caps: Mapping[str, 
     state = dict(T0 or {})
     prof = Profile("S1", (replace(segment, t_s=max(2.0 * tau, 1.0)),),
                    cycle_s=max(2.0 * tau, 1.0),
-                   t_start_c=(network.t_ambient_c if not state else None))
+                   t_start_c=(network.t_start_c if not state else None))
     last: Optional[Dict[str, float]] = None
     delta = float("inf")
     for _ in range(max(int(max_chunks), 2)):
@@ -2172,6 +2253,11 @@ def periodic_steady_state(profile: Profile, network: Network,
     to within a fraction of a kelvin), and the acceleration is verified by one
     more real cycle rather than trusted.
 
+    That a cycle hardly moves the machine is not enough: a slow rotor moves by
+    millikelvins per cycle on its way up.  So the way that is LEFT is computed from
+    the slope of the cycle map (:func:`_way_left`), taken, and judged.
+    ``n_cycles`` counts the cycles marched, not the ones the slope took.
+
     Refuses ``duty_cycle_no_periodic_state`` when the temperature runs away or
     the cycle cap is reached while still rising: an answer that says "185 °C"
     for a machine that is heading for 600 °C is the worst possible output.
@@ -2183,18 +2269,20 @@ def periodic_steady_state(profile: Profile, network: Network,
             "Use time_to_limit() for an S2 pull.")
     n_max = int(n_cycles_max or profile.n_cycles_max or 200)
     t_start = (profile.t_start_c if profile.t_start_c is not None
-               else network.t_ambient_c)
+               else network.t_start_c)
     state = dict(T0 or {n: float(t_start) for n in NODES})
     history: List[Dict[str, float]] = []
     residual = float("inf")
     peaks: List[float] = []
     n_done = 0
+    slope: Any = None
+    last_left: Optional[float] = None
 
     for i in range(n_max):
         tr = integrate_profile(profile, network, caps, state, n_cycles=1,
                                samples_per_segment=samples_per_segment,
                                stop_above_c=RUNAWAY_C)
-        end = tr.final_state()
+        start, end = dict(state), tr.final_state()
         n_done = i + 1
         peak = max(tr.hot_spot_c)
         peaks.append(peak)
@@ -2209,13 +2297,25 @@ def periodic_steady_state(profile: Profile, network: Network,
         history.append(dict(end))
         state = dict(end)
         if residual < float(tol_k):
-            break
+            left, slope = _way_left(profile, network, caps, start, end, slope)
+            if left is not None:
+                residual = max(abs(v) for v in left.values())
+                if residual < float(tol_k):
+                    break
+                there = {n: end[n] + left[n] for n in NODES}
+                if (max(there.values()) <= RUNAWAY_C
+                        and min(there.values()) >= network.t_coldest_c - 1.0):
+                    state = there
+                    history.clear()
+                    if last_left is not None and residual > 0.2 * last_left:
+                        slope = None              # it has moved: take it anew
+                    last_left = residual
+            continue
         if aitken and len(history) >= 3:
             # The coldest thing this machine touches: an accelerated state below
             # it is an extrapolation and not a temperature (see `_aitken`).
             acc = _aitken(history[-3], history[-2], history[-1],
-                          floor_c=min(float(network.t_ambient_c),
-                                      float(network.t_mount_c)) - 1.0)
+                          floor_c=network.t_coldest_c - 1.0)
             if acc is not None:
                 state = acc
     else:
@@ -2241,14 +2341,40 @@ def periodic_steady_state(profile: Profile, network: Network,
         "start_state_c": {n: round(float(state[n]), 3) for n in NODES},
         "peak_c": {n: round(max(last.T_c[n]), 2) for n in NODES},
         "min_c": {n: round(min(last.T_c[n]), 2) for n in NODES},
-        "mean_c": {n: round(sum(last.T_c[n]) / len(last.T_c[n]), 2)
+        "mean_c": {n: round(time_mean(last.t_s, last.T_c[n]), 2)
                    for n in NODES},
         "winding_hot_peak_c": round(max(last.hot_spot_c), 2),
-        "winding_hot_mean_c": round(sum(last.hot_spot_c)
-                                    / len(last.hot_spot_c), 2),
+        "winding_hot_mean_c": round(time_mean(last.t_s, last.hot_spot_c), 2),
         "closure_pct": round(last.closure_pct, 4),
         "trace": last,
     }
+
+
+def _way_left(profile: Profile, network: Network, caps: Mapping[str, Any],
+              start: Mapping[str, float], end: Mapping[str, float], slope: Any
+              ) -> Tuple[Optional[Dict[str, float]], Any]:
+    """``({node: K} from the END of this cycle to the state that repeats itself, the
+    slope used)`` — one Newton step on the cycle map ``x → F(x)``: with its slope
+    ``J`` the fixed point lies ``(1 − J)⁻¹·(F(x) − x)`` from ``x``.  ``J`` costs one
+    cycle per node; a ``slope`` of an earlier call is used again.  ``None`` when
+    there is no such state to go to (a slope of one or more: it runs away)."""
+    import numpy as np
+    act = network.active_nodes
+    if slope is None:
+        cols = []
+        for r in act:
+            x = {n: float(start[n]) + (1.0 if network.rep(n) == r else 0.0)
+                 for n in NODES}
+            y = integrate_profile(profile, network, caps, x, n_cycles=1,
+                                  samples_per_segment=2).final_state()
+            cols.append([y[a] - end[a] for a in act])
+        slope = np.array(cols, float).T
+    if not np.all(np.isfinite(slope)) or max(abs(np.linalg.eigvals(slope))) >= 1.0:
+        return None, None
+    step = np.linalg.solve(np.eye(len(act)) - slope,
+                           [end[a] - start[a] for a in act])
+    at = {a: float(start[a]) + float(d) for a, d in zip(act, step)}
+    return {n: at[network.rep(n)] - float(end[n]) for n in NODES}, slope
 
 
 def _aitken(a: Mapping[str, float], b: Mapping[str, float],
@@ -2319,6 +2445,26 @@ def _runaway_stop_c(limits) -> float:
     return max([RUNAWAY_C] + [v + 100.0 for v in vals])
 
 
+#: Under this drift [K/h] a machine MAY have settled.  It proves nothing by itself:
+#: a small derivative over a long time constant can be a long way still to go.
+SETTLED_DRIFT_K_PER_H = 1.0
+
+
+def _settles_at(seg: Segment, network: Network, caps: Mapping[str, Any],
+                end_state: Mapping[str, float], drift_k_per_h: float
+                ) -> Optional[Dict[str, float]]:
+    """Where this point comes to rest, marched on from ``end_state``.  ``None`` while
+    it still moves, and when it never rests (its copper outruns its cooling)."""
+    if not drift_k_per_h < SETTLED_DRIFT_K_PER_H:
+        return None
+    try:
+        state, ok = steady_state_checked(
+            seg, network, caps, T0={n: end_state[network.rep(n)] for n in NODES})
+    except DutyCycleError:
+        return None
+    return state if ok else None
+
+
 def time_to_limit(profile: Profile, network: Network, caps: Mapping[str, Any],
                   *, limits: Optional[Mapping[str, float]] = None,
                   T0: Optional[Mapping[str, float]] = None,
@@ -2328,8 +2474,16 @@ def time_to_limit(profile: Profile, network: Network, caps: Mapping[str, Any],
 
     The S2 question.  The winding is judged on its HOT SPOT (mean + the
     calibration map's constant offset); every other node on its own mean.
-    ``None`` with ``"this point is S1"`` when nothing is reached — the machine
-    settles below every limit and may run for ever.
+    ``None`` with ``s1_established`` and ``"this point is S1"`` when the machine
+    SETTLES below every limit: it may run for ever.
+
+    That nothing was reached within the horizon is not enough (2026-12-24): the
+    horizon was ten times the whole machine against its cooling, and a rotor
+    behind its air gap warms up many times more slowly than that.  So the horizon
+    covers the slowest part, the resting state itself is what gets judged, and a
+    machine that rests above a limit is integrated on until it crosses.  With a
+    horizon of the caller's own (``t_max_s``) it stays at that horizon, and
+    ``s1_established`` is False unless the machine has settled in it.
     """
     from scipy.integrate import solve_ivp
 
@@ -2338,13 +2492,14 @@ def time_to_limit(profile: Profile, network: Network, caps: Mapping[str, Any],
     active = network.active_nodes
     seg = profile.segments[0]
     t_start = (profile.t_start_c if profile.t_start_c is not None
-               else network.t_ambient_c)
+               else network.t_start_c)
     state = {r: float(t_start) for r in active}
     for n, v in (T0 or {}).items():
         if network.rep(n) in state:
             state[network.rep(n)] = float(v)
     t_end = float(t_max_s if t_max_s is not None
-                  else max(seg.t_s, 10.0 * _time_constant(network, C)))
+                  else max(seg.t_s, 10.0 * _time_constant(network, C),
+                           10.0 * _slow_time_constant(network, C)))
 
     def rhs(_t, y):
         st = {r: float(y[i]) for i, r in enumerate(active)}
@@ -2379,17 +2534,47 @@ def time_to_limit(profile: Profile, network: Network, caps: Mapping[str, Any],
     _runaway.terminal = True
     _runaway.direction = 1.0
 
-    sol = solve_ivp(rhs, (0.0, t_end), [state[r] for r in active],
-                    method="LSODA", rtol=1e-9, atol=1e-9, events=events + [_runaway],
-                    dense_output=True, max_step=max(t_end / 200.0, 1e-6))
-    if not sol.success:
-        raise DutyCycleError("duty_cycle_integration_failed",
-                             "the S2 integration failed: %s" % sol.message)
-    runaway_t = (float(sol.t_events[-1][0]) if len(sol.t_events[-1])
-                 else None)
-    hits = [(float(te[0]), names[i]) for i, te in
-            enumerate(sol.t_events[:-1]) if len(te)]
-    end_state = {r: float(sol.y[i][-1]) for i, r in enumerate(active)}
+    def _over(st: Mapping[str, float]) -> List[str]:
+        """The parts at or above their limit in this state, in words."""
+        hot = {n: st[network.rep(n)]
+               + (network.hot_spot_offset_k if n == "winding" else 0.0) for n in lims}
+        return ["%s %.0f °C" % (n, hot[n]) for n in lims if hot[n] >= float(lims[n])]
+
+    # A part that STARTS at or above its limit has no time left (2026-12-24): only a
+    # rising crossing is an event, so such a pull used to read "never reaches it", or
+    # gave the second crossing of a part that had first cooled down.  The hottest
+    # against its limit is named.
+    start = {n: state[network.rep(n)]
+             + (network.hot_spot_offset_k if n == "winding" else 0.0) for n in lims}
+    at_start = sorted((n for n in lims if start[n] >= float(lims[n])),
+                      key=lambda n: float(lims[n]) - start[n])
+
+    rest: Optional[Dict[str, float]] = None
+    above: List[str] = []
+    for _ in range(6):
+        sol = solve_ivp(rhs, (0.0, t_end), [state[r] for r in active],
+                        method="LSODA", rtol=1e-9, atol=1e-9,
+                        events=events + [_runaway],
+                        dense_output=True, max_step=max(t_end / 200.0, 1e-6))
+        if not sol.success:
+            raise DutyCycleError("duty_cycle_integration_failed",
+                                 "the S2 integration failed: %s" % sol.message)
+        runaway_t = (float(sol.t_events[-1][0]) if len(sol.t_events[-1])
+                     else None)
+        hits = [(0.0, n) for n in at_start] + sorted(
+            (float(te[0]), names[i]) for i, te in enumerate(sol.t_events[:-1])
+            if len(te) and names[i] not in at_start)
+        end_state = {r: float(sol.y[i][-1]) for i, r in enumerate(active)}
+        if hits or runaway_t is not None:
+            break
+        drift = 3600.0 * max(abs(v) for v in _derivatives(
+            seg, end_state, network, C)[0].values())
+        rest = _settles_at(seg, network, caps, end_state, drift)
+        above = [] if rest is None else _over(rest)
+        if (t_max_s is not None or (rest is not None and not above)
+                or _over(end_state)):
+            break
+        t_end *= 4.0
     out = {
         "s2_time_to_limit_s": None,
         "s2_limiting_part": None,
@@ -2401,22 +2586,38 @@ def time_to_limit(profile: Profile, network: Network, caps: Mapping[str, Any],
         "winding_hot_end_c": round(end_state[network.rep("winding")]
                                    + network.hot_spot_offset_k, 2),
         "limits_c": {k: float(v) for k, v in lims.items()},
+        "s1_established": bool(rest is not None and not above),
+        "settles_at_c": (None if rest is None else
+                         {n: round(float(rest[n]), 2) for n in NODES}),
         "note": "",
     }
     if hits:
-        t_hit, part = min(hits)
+        t_hit, part = hits[0]
         out["s2_time_to_limit_s"] = round(t_hit, 3)
         out["s2_limiting_part"] = part
         out["note"] = ("%s reaches %.0f °C after %.1f s from %.0f °C"
-                       % (part, lims[part], t_hit, t_start))
+                       % (part, lims[part], t_hit, t_start)
+                       if not at_start else
+                       "%s is at %.0f °C at the start, its limit is %.0f °C: no "
+                       "time is left" % (part, start[part], lims[part]))
         if runaway_t is not None:
             out["note"] += ("; the machine has no equilibrium at this point — "
                             "it passes %.0f °C after %.1f s and the "
                             "integration stops there" % (_stop_c, runaway_t))
-    else:
+    elif out["s1_established"]:
         out["note"] = ("no part reaches its limit within %.0f s — at this "
                        "operating point the machine settles below every limit, "
-                       "i.e. this point is S1 (continuous)." % t_end)
+                       "i.e. by temperature this point is S1 (continuous); the "
+                       "irreversible loss of the magnets is not judged here."
+                       % t_end)
+    elif above:
+        out["note"] = ("no part reaches its limit within %.0f s, but the machine "
+                       "settles above it (%s): this point is not continuous."
+                       % (t_end, ", ".join(above)))
+    else:
+        out["note"] = ("no part reaches its limit within %.0f s, and the machine "
+                       "has not settled by then: whether this point is "
+                       "continuous is not established." % t_end)
     return out
 
 
@@ -2453,13 +2654,15 @@ def time_to_limits(segment: Segment, network: Network, caps: Mapping[str, Any],
     than saying so.
 
     Returns ``{"targets": {label: {...}}, "t_horizon_s", "end_state_c",
-    "settled": bool}``.
+    "settled": bool}``.  ``settled`` means the machine comes to rest with every
+    target it has not reached still under its limit (2026-12-24: until then a
+    drift under 1 K/h was enough, which a slow rotor passes on its way up).
     """
     from scipy.integrate import solve_ivp
 
     C = merged_capacities(caps, network)
     active = network.active_nodes
-    state = {r: float(network.t_ambient_c) for r in active}
+    state = {r: float(network.t_start_c) for r in active}
     for n, v in (T0 or {}).items():
         if network.rep(n) in state:
             state[network.rep(n)] = float(v)
@@ -2514,10 +2717,18 @@ def time_to_limits(segment: Segment, network: Network, caps: Mapping[str, Any],
             "the step response could not be integrated: %s" % sol.message)
 
     end_state = {r: float(sol.y[i][-1]) for i, r in enumerate(active)}
-    # SETTLED?  The last derivative, in kelvin per hour — under a kelvin an hour
-    # nothing is going to move again, and an asymptote may be quoted.
+    # SETTLED?  Where the machine comes to rest, and whether what has not been
+    # reached stays unreached there; only then may an asymptote be quoted.
     d_end, _P, _F = _derivatives(segment, end_state, network, C)
     drift_k_per_h = max(abs(v) for v in d_end.values()) * 3600.0
+    # …a target it STARTS at or above is reached at once (2026-12-24): only a rising
+    # crossing is an event, and a warm start past the limit used to read "never".
+    at_start = {i for i, (_lb, n, l, o) in enumerate(targets)
+                if state[network.rep(n)] + float(o) >= float(l)}
+    open_ = [t for i, t in enumerate(targets)
+             if i not in at_start and not len(sol.t_events[i])]
+    rest = (_settles_at(segment, network, caps, end_state, drift_k_per_h)
+            if open_ and runaway_t is None else None)
 
     out: Dict[str, Any] = {
         "t_horizon_s": round(t_end, 3),
@@ -2525,13 +2736,19 @@ def time_to_limits(segment: Segment, network: Network, caps: Mapping[str, Any],
         # machine is (by construction) NOT settled.
         "runaway_at_s": (None if runaway_t is None else round(runaway_t, 3)),
         "end_state_c": {n: round(end_state[network.rep(n)], 2) for n in NODES},
-        "settled": bool(drift_k_per_h < 1.0 and runaway_t is None),
+        "settled": (bool(rest is not None and all(rest[n] + float(o) < float(l)
+                                                  for _lb, n, l, o in open_))
+                    if open_ else
+                    bool(drift_k_per_h < SETTLED_DRIFT_K_PER_H and runaway_t is None)),
         "drift_K_per_h": round(drift_k_per_h, 4),
         "start_state_c": {n: round(state[network.rep(n)], 2) for n in NODES},
         "targets": {},
     }
     for i, (label, node, lim, off) in enumerate(targets):
         te = sol.t_events[i]
+        ye = sol.y_events[i]
+        if i in at_start:           # over it from the first moment: the start IS the crossing
+            te, ye = [0.0], [[state[r] for r in active]]
         end_c = end_state[network.rep(node)] + float(off)
         blk: Dict[str, Any] = {
             "node": str(node), "limit_c": float(lim),
@@ -2546,7 +2763,6 @@ def time_to_limits(segment: Segment, network: Network, caps: Mapping[str, Any],
             # owner asked for is the MACHINE at that moment, so every node is
             # read off the same crossing — this part at its limit by
             # construction, the others wherever the trajectory has put them.
-            ye = sol.y_events[i]
             if ye is not None and len(ye):
                 blk["state_c"] = {
                     n: round(float(ye[0][active.index(network.rep(n))]), 2)
@@ -2554,7 +2770,8 @@ def time_to_limits(segment: Segment, network: Network, caps: Mapping[str, Any],
         else:
             blk["reaches"] = False
             blk["time_s"] = None
-            blk["asymptote_c"] = (round(end_c, 2) if out["settled"] else None)
+            blk["asymptote_c"] = (round(rest[str(node)] + float(off), 2)
+                                  if out["settled"] else None)
         out["targets"][str(label)] = blk
     return out
 
@@ -2566,7 +2783,8 @@ def _slow_time_constant(network: Network, C: Mapping[str, float]) -> float:
     carries by name are counted at a boundary (the internal links and the rotor's / stator's own ground paths): a missing one makes the estimate LONGER
     (conservative: only the integration horizon depends on it)."""
     nodes = [n for n in NODES if float(C.get(n) or 0.0) > 0.0]
-    ground = {"rotor": ("r_bore", "r_shaft", "r_bearings", "r_channels"), "stator": ("s_mount", "s_holders"), "magnet": ("m_channels",)}
+    ground = {"rotor": ("r_bore", "r_shaft", "r_bearings", "r_channels", "rotor_coolant"), "stator": ("s_mount", "s_holders", "stator_coolant"),
+              "magnet": ("m_channels",)}
     worst = 0.0
     k = len(nodes)
     for mask in range(1, (1 << k) - 1):
@@ -2589,6 +2807,8 @@ def _time_constant(network: Network, C: Mapping[str, float]) -> float:
          + float(network.G.get("r_shaft") or 0.0)
          + float(network.G.get("r_bearings") or 0.0)
          + float(network.G.get("s_holders") or 0.0)
+         + float(network.G.get("stator_coolant") or 0.0)
+         + float(network.G.get("rotor_coolant") or 0.0)
          + float(network.G.get("r_channels") or 0.0)
          + float(network.G.get("m_channels") or 0.0)
          + still_air_G(network.t_ambient_c + 60.0, network, "housing")

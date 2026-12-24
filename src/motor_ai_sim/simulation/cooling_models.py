@@ -84,7 +84,7 @@ loop; they are deliberately stateless so the loop lives with the solver.
 from __future__ import annotations
 
 import math
-from typing import Any, Dict, Mapping, NamedTuple, Optional, Tuple
+from typing import Any, Dict, Mapping, NamedTuple, Optional, Sequence, Tuple
 
 
 class FluidProps(NamedTuple):
@@ -141,6 +141,9 @@ NATURAL_CONVECTION_H = 7.0
 #: grooves there, a dozen on a stator).
 STILL_AIR_ENVELOPE_NOTE = (
     "a stator with outer notches: still air and radiation act on the envelope π·D·L, not on the notch walls")
+#: …and moving air on a HOUSED machine: it meets the housing, never the notches.
+HOUSED_ENVELOPE_NOTE = (
+    "a housed stator with outer notches: the air meets the housing over the stack, π·D·L, not the notch walls")
 
 #: Stefan–Boltzmann constant σ [W/m²·K⁴] — the 2019 SI definition, exact.
 STEFAN_BOLTZMANN = 5.670374419e-8
@@ -1781,9 +1784,8 @@ def slot_channels_path(*, air_speed_mps: float, t_ambient_c: float,
 #
 #   * ``rotor_end_faces_open`` — the rotor's axial faces (iron + magnet ends) in
 #     forced convection.  They are a disc spinning at the machine's own speed
-#     INSIDE an axial stream, so the film is the larger of the rotating-disc and
-#     the flat-plate cross-flow value — the two mechanisms do not add, and
-#     taking the larger is the standard conservative reading of a mixed film;
+#     INSIDE an axial stream, so the film is the rotating disc's and the flat
+#     plate's together, blended by the cube rule (``turning_face_h``);
 #   * ``gap_axial_flow`` — the clearance as a short annular DUCT the wash blows
 #     through, with the through-velocity SOLVED from the pressure balance rather
 #     than assumed, and a mass flow that fixes how many watts the gap air can
@@ -1797,10 +1799,9 @@ def slot_channels_path(*, air_speed_mps: float, t_ambient_c: float,
 #:
 #: The velocity itself is a pressure balance and not a guess: the wash's dynamic
 #: head ½ρv² drives the gap against an entrance loss, an exit loss and the
-#: channel friction over the stack (see that function).  Two effects the balance
-#: does NOT carry pull in opposite directions and are both stated there — the
-#: full free-stream head is assumed available at the inlet (optimistic), while
-#: the rotor's own disc pumping, which adds flow, is not counted (pessimistic).
+#: channel friction over the stack (see that function).  The full free-stream
+#: head is assumed available at the inlet, which is the optimistic end; the
+#: rotor's own disc pumping drives nothing through the clearance.
 #:
 #: 1.0 = the balance as solved.  IT AWAITS CALIBRATION against the owner's
 #: thermal photographs of the open Ø50 machine (magnet surface temperature at a
@@ -1823,6 +1824,9 @@ GAP_ENTRANCE_K = 0.5
 #: Exit loss coefficient [-] — the stream discharges its whole velocity head
 #: into the room, K = 1.0.
 GAP_EXIT_K = 1.0
+#: Laminar friction of the gap as a duct, f_D·Re on D_h = 2δ [-]: 96 between two
+#: parallel walls, the limit of an annulus as thin as an air gap (δ/r < 1/40).
+GAP_LAMINAR_F_RE = 96.0
 
 #: Where the free disc goes turbulent: Re_ω = ω·R²/ν (Cobb & Saunders).
 DISC_RE_OMEGA_TURBULENT = 2.4e5
@@ -1834,7 +1838,13 @@ def rotating_disc_nu(re_omega: float, pr: float = _AIR_PR) -> Tuple[float, str]:
     The free-disc correlations, average over the face::
 
         Re_ω < 2.4e5   Nu = 0.36 · Re_ω^(1/2)        (laminar, Cobb & Saunders)
-        Re_ω ≥ 2.4e5   Nu = 0.015 · Re_ω^(4/5)       (turbulent, Dorfman)
+        Re_ω ≥ 2.4e5   Nu = 0.36 · Re_ω^(1/2) · x² + 0.015 · Re_ω^(4/5) · (1 − x^2.6)
+
+    The second line is a turbulent ring round a core that stays laminar out to
+    r_c, where ω·r_c²/ν = 2.4e5, x = r_c/R: the area average of the two local
+    films (Kreith, Principles of Heat Transfer; the turbulent local film grows
+    as r^0.6, hence 2.6).  Until 2026-12-24 the turbulent value stood for the
+    whole face from 2.4e5 on, a step of +71 % there.
 
     with ``Re_ω = ω·R²/ν`` and ``Nu = h·R/k`` — both on the disc RADIUS, which
     is the length the boundary layer grows along.  Pr enters only through the
@@ -1851,7 +1861,50 @@ def rotating_disc_nu(re_omega: float, pr: float = _AIR_PR) -> Tuple[float, str]:
         return 0.0, "at rest"
     if re < DISC_RE_OMEGA_TURBULENT:
         return 0.36 * re ** 0.5, "rotating disc (laminar)"
-    return 0.015 * re ** 0.8, "rotating disc (turbulent)"
+    x2 = DISC_RE_OMEGA_TURBULENT / re                       # (r_c/R)²
+    return (0.36 * re ** 0.5 * x2 + 0.015 * re ** 0.8 * (1.0 - x2 ** 1.3),
+            "rotating disc (turbulent round a laminar core)")
+
+
+def turning_face_h(h_disc: float, h_stream: float) -> float:
+    """The film of a face that turns AND stands in a stream [W/m²·K].
+
+    ``(h_disc³ + h_stream³)^(1/3)`` — Churchill's cube rule, the one
+    ``_mixed_nusselt`` uses for the bore.  It is not a fit to this machine: the
+    laminar flow over a disc turning in an axial stream has an exact similarity
+    solution (von Kármán's equations with an outer strain, Hannah 1947, Tien &
+    Tsuji 1965), and solved for Pr 0.707 over stream-to-rotation ratios a/ω of
+    0.05 to 4 the cube rule is within 2 % of it, while the larger of the two
+    alone is up to 20 % low and their sum up to 59 % high.
+    """
+    return (max(float(h_disc), 0.0) ** 3 + max(float(h_stream), 0.0) ** 3) ** (1.0 / 3.0)
+
+
+#: What a turning disc with a STANDING WALL in front of it gives off to the AIR,
+#: over the free disc's film, against the clearance s·√(ω/ν) [-].  Not measured
+#: and not fitted: the exact laminar flow between a turning and a standing disc
+#: (Batchelor 1951, Lance & Rogers 1962), each at one temperature, Pr 0.707, the
+#: heat that leaves the turning one less the heat that arrives at the wall.  A gap
+#: thinner than the boundary layers only conducts into the wall (0); a wide one is
+#: a free disc again.  From 12 on the equations have several solutions, 0.82 to
+#: 1.00, so the value at 10 is held.
+DISC_BEHIND_WALL: Tuple[Tuple[float, float], ...] = (
+    (0.0, 0.0), (1.0, 0.006), (2.0, 0.047), (3.0, 0.147), (4.0, 0.291),
+    (5.0, 0.444), (6.0, 0.579), (7.0, 0.689), (8.0, 0.781), (9.0, 0.862),
+    (10.0, 0.940))
+
+
+def disc_behind_wall(clearance_m: Optional[float], omega: float, nu: float) -> float:
+    """:data:`DISC_BEHIND_WALL` at this clearance and speed; a clearance nobody
+    states is taken as wide."""
+    last = DISC_BEHIND_WALL[-1]
+    if clearance_m is None:
+        return last[1]
+    x = max(float(clearance_m), 0.0) * math.sqrt(max(float(omega), 0.0) / max(float(nu), 1e-12))
+    for (x0, y0), (x1, y1) in zip(DISC_BEHIND_WALL, DISC_BEHIND_WALL[1:]):
+        if x <= x1:
+            return y0 + (y1 - y0) * (x - x0) / (x1 - x0)
+    return last[1]
 
 
 def flat_plate_forced_nu(re_l: float, pr: float) -> Tuple[float, str]:
@@ -1878,6 +1931,8 @@ def flat_plate_forced_nu(re_l: float, pr: float) -> Tuple[float, str]:
 def rotor_end_faces_open(*, air_speed_mps: float, rpm: float, t_wall_c: float,
                          t_ambient_c: float, area_m2: float, radius_m: float,
                          n_faces: int = 2, name: str = "rotor end face",
+                         holder: Sequence[Tuple[float, float, Optional[float]]] = (
+                             (1.0, 1.0, None),),
                          props: Optional[FluidProps] = None) -> Dict[str, Any]:
     """A rotor axial face of an OPEN machine, as a lumped conductance [W/K].
 
@@ -1888,7 +1943,7 @@ def rotor_end_faces_open(*, air_speed_mps: float, rpm: float, t_wall_c: float,
     caller's sink bookkeeping and its payload block do not have to know which of
     the two films it asked for.
 
-    TWO MECHANISMS, and the LARGER is taken:
+    TWO MECHANISMS on the same face, blended by the cube rule:
 
       * the face is a DISC spinning at the machine's speed — ``rotating_disc_nu``
         on ``Re_ω = ω·R²/ν``, ``h = Nu·k/R``.  This one is there whenever the
@@ -1897,12 +1952,24 @@ def rotor_end_faces_open(*, air_speed_mps: float, rpm: float, t_wall_c: float,
       * the face is a PLATE in the propeller stream — ``flat_plate_forced_nu`` on
         ``Re_D = v·2R/ν``, ``h = Nu·k/(2R)``.
 
-    Taking ``max`` rather than a sum is the deliberate under-read this module
-    takes everywhere: the two boundary layers occupy the same face and the
-    superposition of a rotating and a cross-flow layer is weaker than the sum of
-    the two (the usual mixed-convection blend, ``(h₁ⁿ + h₂ⁿ)^(1/n)``, sits
-    between them).  Below both sits ``NATURAL_CONVECTION_H``, the same floor the
+    They share one boundary layer, so they do not add; ``turning_face_h`` says
+    where the cube rule comes from.  Until 2026-12-24 the larger of the two was
+    taken alone.  Below it sits ``NATURAL_CONVECTION_H``, the same floor the
     other two open-frame paths carry.
+
+    BEHIND A BEARING HOLDER (2026-12-24).  ``holder`` says what stands in front of
+    the face, end by end: ``(share of the area, share of THAT which lies in front
+    of the holder's windows, clearance to the holder where it is solid [m])``.  In
+    front of a window the face is in the stream, both films above.  Behind the
+    solid part no stream reaches it, and its own film is what
+    :func:`disc_behind_wall` leaves of the free disc's: the part of the heat that
+    crosses the gap into the holder is not counted as gone, because the holder is
+    warm.  Until then the whole face stood in a stream slowed down by the covered
+    share.
+
+    THE DISC'S OWN PUMPING IS IN HERE: the free-disc film exists because the
+    turning face draws air in along the axis (0.8845·√(ν·ω), von Kármán) and
+    throws it off at the rim.  There is no second term to add for it.
 
     NO RADIATION — see ``rotating_disc_nu``.  ``OPEN_ROTOR_FACE_H_CALIBRATION``
     multiplies the result and is 1.0 AWAITING the owner's measurements.
@@ -1920,14 +1987,23 @@ def rotor_end_faces_open(*, air_speed_mps: float, rpm: float, t_wall_c: float,
     re_l = v * 2.0 * r / max(p.nu, 1e-12)
     nu_p, reg_p = flat_plate_forced_nu(re_l, p.pr)
     h_plate = nu_p * p.k / (2.0 * r)
-    if h_disc >= h_plate:
-        h_forced, regime, nu, re = h_disc, reg_d, nu_d, re_omega
-    else:
-        h_forced, regime, nu, re = h_plate, reg_p, nu_p, re_l
-    h_forced *= max(float(OPEN_ROTOR_FACE_H_CALIBRATION), 0.0)
-    h = max(h_forced, NATURAL_CONVECTION_H)
+    h_forced = turning_face_h(h_disc, h_plate)
+    nu, re = (nu_d, re_omega) if h_disc >= h_plate else (nu_p, re_l)   # the stronger one's
+    regime = " + ".join(r_ for h_, r_ in ((h_disc, reg_d), (h_plate, reg_p)) if h_ > 0.0)
+    cal = max(float(OPEN_ROTOR_FACE_H_CALIBRATION), 0.0)
+    h_forced *= cal
+    h_open = max(h_forced, NATURAL_CONVECTION_H)
     if h_forced <= NATURAL_CONVECTION_H:
         regime = "at rest" if (v <= 0.0 and omega <= 0.0) else "natural (floor)"
+    # the two parts of the face, each with its own film
+    whole = sum(max(float(s), 0.0) for s, _, _ in holder) or 1.0
+    in_stream = behind = 0.0
+    for s, opening, gap_m in holder:
+        s = max(float(s), 0.0) / whole
+        phi = min(max(float(opening), 0.0), 1.0)
+        in_stream += s * phi
+        behind += s * (1.0 - phi) * disc_behind_wall(gap_m, omega, p.nu)
+    h = in_stream * h_open + behind * h_disc * cal
     g = h * a * n
     dt = float(t_wall_c) - float(t_ambient_c)
     if a <= 0.0 or n <= 0:
@@ -1936,9 +2012,12 @@ def rotor_end_faces_open(*, air_speed_mps: float, rpm: float, t_wall_c: float,
     else:
         note = (f"{n} × {a * 1e4:.1f} cm² of {name} in the wash: rotating disc "
                 f"at {abs(float(rpm)):.0f} rpm (Re_ω {re_omega:.2e}, h "
-                f"{h_disc:.0f}) vs flat plate at {v:.1f} m/s (Re_D "
-                f"{re_l:.2e}, h {h_plate:.0f}) → {regime}, h {h:.0f} W/m²·K → "
-                f"{g:.3f} W/K.  No radiation (the face sees the end plate and "
+                f"{h_disc:.0f}) with flat plate at {v:.1f} m/s (Re_D "
+                f"{re_l:.2e}, h {h_plate:.0f}), cube rule → h {h_open:.0f} W/m²·K"
+                + (f" on the {100.0 * in_stream:.0f} % of it the bearing holder "
+                   f"leaves open, {behind / (1.0 - in_stream):.2f} of the disc's film "
+                   f"behind the rest: mean h {h:.0f}" if in_stream < 1.0 - 1e-9 else "")
+                + f" → {g:.3f} W/K.  No radiation (the face sees the end plate and "
                 f"the propeller, not the room).  Films AWAIT CALIBRATION "
                 f"against the owner's thermal photographs.")
     return {
@@ -1951,6 +2030,8 @@ def rotor_end_faces_open(*, air_speed_mps: float, rpm: float, t_wall_c: float,
         "h_total": float(h),
         "h_disc": float(h_disc),
         "h_plate": float(h_plate),
+        "h_in_stream": float(h_open),
+        "share_in_stream": float(in_stream),
         "re": float(re),
         "re_omega": float(re_omega),
         "re_plate": float(re_l),
@@ -1990,37 +2071,50 @@ def gap_axial_flow(*, air_speed_mps: float, r_rotor_m: float, r_bore_m: float,
         v_gap     = v_wash / sqrt(K_in + K_out + f_D·L/D_h)
 
     with ``D_h = 2δ`` (the annulus's hydraulic diameter, δ = r_bore − r_rotor),
-    ``f_D = 64/Re`` laminar and ``0.316·Re^(-1/4)`` turbulent, and ``Re =
-    v_gap·D_h/ν`` — so the balance is implicit and is iterated to a per-mille.
+    ``f_D = 96/Re`` laminar (a narrow annulus, i.e. two parallel walls: Shah &
+    London 1978, table 86; 64/Re, which stood here until 2026-12-23, is the round
+    pipe's) and ``0.316·Re^(-1/4)`` turbulent, and ``Re = v_gap·D_h/ν`` — so the
+    balance is implicit and is iterated to a per-mille.
     On the Ø50 machine (δ 0.25 mm, 15 mm of stack, 40 m/s wash) that is L/D_h
     ≈ 30 and a solved v_gap of a few m/s, NOT the free-stream speed — which is
     exactly why it is solved.
 
-    TWO EFFECTS THE BALANCE DOES NOT CARRY, and they pull opposite ways:
+    TWO EFFECTS THE BALANCE DOES NOT CARRY:
 
       * the FULL free-stream head is taken as available at the inlet, i.e. the
         gap mouth is treated as a stagnation region discharging to static
         ambient.  That is the optimistic end;
-      * the rotor's own DISC PUMPING — a spinning rotor drags air through its
-        own clearance and adds to this flow — is not counted at all.  That is
-        the pessimistic end.
+      * the rotor's own DISC PUMPING.  It is left out because it drives nothing
+        THROUGH the clearance: both mouths sit at the same radius, so the
+        turning faces raise the pressure at both alike.  What it does to the
+        faces is in their film (``rotor_end_faces_open``).
 
     ``OPEN_GAP_FLOW_CALIBRATION`` multiplies the solved velocity and is 1.0
     AWAITING the owner's measurements; neither of the two effects above is
     tuned into it.
 
-    WHAT IT RETURNS IS AN ENTHALPY CONDUCTANCE.  Fresh air enters at ambient and
-    leaves at T_out, so in steady state the channel removes ``ṁ·cp·(T_out −
-    T_in)``; taking the air's MEAN temperature as (T_in + T_out)/2 — a linear
-    rise along a channel with a roughly constant wall — that is
+    WHAT IT RETURNS IS AN ENTHALPY CONDUCTANCE, to be applied to the gap AIR's
+    own mean temperature.  Fresh air enters at ambient, warms up between two
+    walls at T_w and leaves at T_out = T_in + ε·(T_w − T_in), ε = 1 − exp(−NTU),
+    so the channel removes ``ṁ·cp·ε·(T_w − T_in)``.  Written on the air's mean
+    temperature over the stack, which is what the 2-D map has, that is
 
-        Q = 2·ṁ·cp·(T_mean − T_ambient)     →    G = 2·ṁ·cp
+        Q = G·(T_mean − T_ambient),    G = ṁ·cp·ε / (1 − ε/NTU)
 
-    and ``G_W_per_K`` is that number, to be applied to the gap AIR's own mean
-    temperature.  The wall→air film is NOT in it: in a 0.25 mm clearance the
-    air is a quarter of a millimetre from both walls and the meshed gap air
-    already carries that resistance by conduction, so folding a film in here
-    would count it twice.  ``k_eff_axial`` is the transverse conductivity the
+    with NTU = 12·(k_eff/δ_free)·A_wall/(ṁ·cp): 12·k/δ is what the map itself
+    conducts from the two walls to the mean of an air layer δ, k_eff its
+    Taylor–Couette conductivity, δ_free the free area over the mean
+    circumference.  The two ends are the familiar ones: G = 2·ṁ·cp where the air
+    hardly warms up (NTU → 0, a linear rise) and G = ṁ·cp where it reaches the
+    walls' temperature inside the stack (NTU → ∞).  An air gap is the second
+    case (NTU 8 to 30).  Until 2026-12-23 it was given the first, and the stream
+    left the machine hotter than both of its walls.
+
+    The wall→air film is NOT folded in: in a 0.25 mm clearance the air is a
+    quarter of a millimetre from both walls and the meshed gap air already
+    carries that resistance by conduction, so a film in here would count it
+    twice (NTU only says how far the stream warms up along the axis the map does
+    not have).  ``k_eff_axial`` is the transverse conductivity the
     axial flow is worth (Nu_D on D_h, expressed over the clearance as
     ``Nu_D·k/2``).  It is REPORTED, never applied: the map conducts across the
     gap with the Taylor–Couette value alone (``cooling.gap.model``).
@@ -2044,7 +2138,7 @@ def gap_axial_flow(*, air_speed_mps: float, r_rotor_m: float, r_bore_m: float,
         for _ in range(60):
             re = max(v_gap * d_h / max(p.nu, 1e-12), 1e-6)
             if re < 2300.0:
-                f_d, regime = 64.0 / re, "laminar duct"
+                f_d, regime = GAP_LAMINAR_F_RE / re, "laminar duct"
             else:
                 f_d, regime = 0.316 * re ** -0.25, "turbulent duct"
             sigma = GAP_ENTRANCE_K + GAP_EXIT_K + f_d * L / d_h
@@ -2057,13 +2151,23 @@ def gap_axial_flow(*, air_speed_mps: float, r_rotor_m: float, r_bore_m: float,
         v_gap *= max(float(OPEN_GAP_FLOW_CALIBRATION), 0.0)
 
     m_dot = p.rho * a_cs * v_gap
-    g = 2.0 * m_dot * p.cp
+    mcp = m_dot * p.cp
+    circ = math.pi * (float(r_bore_m) + float(r_rotor_m))
+    k_gap = p.k * float(taylor_couette_gap(
+        rpm=rpm, r_rotor_m=r_rotor_m, r_bore_m=r_bore_m, t_gap_c=t_air_c)["Nu"])
+    ntu = eff = g = 0.0
+    if mcp > 0.0:
+        ntu = 12.0 * k_gap * circ * L / (a_cs / circ) / mcp
+        eff = -math.expm1(-ntu)
+        g = mcp * eff / (1.0 - eff / ntu) if ntu > 1e-4 else 2.0 * mcp
     nu_d, nu_regime = (pipe_nusselt(re, p.pr) if (v_gap > 0.0 and re > 0.0)
                        else (0.0, "no through-flow"))
     return {
         "mode": ("through-flow" if g > 0.0 else "off"),
         "film_kind": "forced",
         "G_W_per_K": float(g),
+        "ntu": float(ntu),
+        "effectiveness": float(eff),
         "m_dot_kg_s": float(m_dot),
         "air_speed_mps": float(v_wash),
         "gap_speed_mps": float(v_gap),
@@ -2096,10 +2200,11 @@ def gap_axial_flow(*, air_speed_mps: float, r_rotor_m: float, r_bore_m: float,
             + (f"{v_wash:.1f} m/s of wash spends its head on K_in "
                f"{GAP_ENTRANCE_K} + K_out {GAP_EXIT_K} + {regime} friction "
                f"f {f_d:.3f} → v_gap {v_gap:.2f} m/s (Re {re:.0f}), "
-               f"ṁ {m_dot * 1e3:.3f} g/s → G = 2·ṁ·cp = {g:.4f} W/K on the "
+               f"ṁ {m_dot * 1e3:.3f} g/s; NTU {ntu:.1f}, the air leaves after "
+               f"{eff * 100:.0f} % of the rise to the walls → G = ṁ·cp·ε/(1 − "
+               f"ε/NTU) = {g:.4f} W/K on the "
                f"gap air's MEAN temperature.  The full free-stream head is "
-               f"assumed at the inlet and the rotor's own disc pumping is NOT "
-               f"counted; the velocity AWAITS CALIBRATION."
+               f"assumed at the inlet; the velocity AWAITS CALIBRATION."
                if g > 0.0 else
                "no wash, so nothing is blown through the clearance and the gap "
                "is the closed Taylor-Couette conductor it has always been")),

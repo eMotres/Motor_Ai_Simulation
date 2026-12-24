@@ -9527,6 +9527,8 @@ def duty_cycle(body: Dict[str, Any] = Body(default_factory=dict),
                 "s2_end_state_c": s2["end_state_c"],
                 "s2_winding_hot_end_c": s2["winding_hot_end_c"],
                 "s2_note": s2["note"],
+                # without a time: does the machine settle below every limit?
+                "s2_s1_established": s2["s1_established"],
             })
 
             # THE SAME PULL FROM A WARM MACHINE.  "How long may it pull" has as

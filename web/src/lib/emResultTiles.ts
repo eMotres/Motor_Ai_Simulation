@@ -476,7 +476,7 @@ export function emTileRows(s: EmTileSummary, view: EmTileView = {}): EmTileSpec[
   const seg = s.magnet_segmentation ?? null;
   const segSliced = num(seg?.factor) != null && (num(seg?.slice_mm) ?? 0) > 0 && (num(seg?.factor) as number) < 0.999;
   // runs since 2026-12-24: the ends of every piece are counted mode by mode, solid magnets included
-  const segEnds = seg?.end_effect === 'per mode' && num(seg?.factor) != null;
+  const segEnds = /^per mode$/.test(seg?.end_effect ?? '') && num(seg?.factor) != null;
   const unsettled = s.eddy_settled === false;
   const wall = num(ctl?.efficiency?.wall_to_shaft);
   const r2 = row(

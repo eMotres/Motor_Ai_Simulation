@@ -450,10 +450,8 @@ def set_notice(message: Dict[str, str], minutes: float) -> Dict[str, Any]:
     now = time.time()
     d = {"message": {"en": str(message.get("en") or "")[:300], "zh": str(message.get("zh") or "")[:300]},
          "at": now + 0.0, "until": now + max(1.0, min(120.0, float(minutes))) * 60.0}
-    p = _notice_path()
-    tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps(d), encoding="utf-8")
-    tmp.replace(p)
+    from motor_ai_sim.json_store import atomic_write_json
+    atomic_write_json(_notice_path(), d)                       # a temporary name of its own: two at once do not take each other's file away
     return d
 
 

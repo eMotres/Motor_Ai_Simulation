@@ -268,6 +268,12 @@ def _live_jobs_strict(die: str) -> List[Dict[str, str]]:
     import os
     out: List[Dict[str, str]] = []
     from motor_ai_sim import jobs as _J
+    from motor_ai_sim import roles
+    if roles.is_api():                                      # the queue of THIS process is empty: the worker runs the jobs
+        from motor_ai_sim import worker_client
+        for r in worker_client.live_runs():
+            if same_name(r.get("die"), die):
+                out.append({"die": die, "config": str(r.get("config") or ""), "where": f"{r.get('kind')} ({r.get('state')})"})
     q = _J.queue()
     recs = q.live_records() if hasattr(q, "live_records") else q.list_for_owner("", limit=500, is_admin=True)
     for r in recs:

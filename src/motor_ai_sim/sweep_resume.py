@@ -126,8 +126,9 @@ def _resume_sweep_in_workspace(ws_dir: str) -> None:
              journal.total_points)
 
     try:
-        from motor_ai_sim.routes.optimization import _config_fingerprint
-        current_fp = _config_fingerprint()
+        from motor_ai_sim.routes.optimization import _bind_materials, _config_fingerprint
+        # the sweep's own materials are part of the machine it was started on; a restart has no request to read them from
+        current_fp = _bind_materials(_config_fingerprint, (journal.request_body or {}).get("materials"))()
     except Exception:
         log.debug("could not compute current fingerprint for resume check")
         current_fp = "nofp"
@@ -175,7 +176,7 @@ def _enqueue_resume_sweep(ws_dir: str, journal) -> None:
     """
     from motor_ai_sim import sweep_journal as _journal
     from motor_ai_sim.routes.optimization import (
-        _scan_worker, _scan_state, _scan_lock, _scan_thread_set)
+        _bind_materials, _scan_worker, _scan_state, _scan_lock, _scan_thread_set)
     from motor_ai_sim import workspace as _WSP
     from motor_ai_sim import jobs as _JOBS
     import threading
@@ -233,8 +234,10 @@ def _enqueue_resume_sweep(ws_dir: str, journal) -> None:
             cogging_pp=True, cogging_max_nm=req_body.get("cogging_max_nm", 0.0),
             efficiency_min_pct=req_body.get("efficiency_min_pct", 0.0),
             torque_min_nm=req_body.get("torque_min_nm", 0.0))
-        if req_body.get("magnet_temp_c") is not None:
-            worker_kwargs["magnet_temp_c"] = req_body["magnet_temp_c"]
+    if req_body.get("magnet_temp_c") is not None:
+        worker_kwargs["magnet_temp_c"] = req_body["magnet_temp_c"]
+    if req_body.get("cogging_screen"):
+        worker_kwargs["cogging_screen"] = True
 
     log.info("resuming sweep %s: %d of %d points already done",
              run_id, len(journal.done_points), journal.total_points)
@@ -263,7 +266,7 @@ def _enqueue_resume_sweep(ws_dir: str, journal) -> None:
             "optimizer.scan",
             priority=_JOBS.Priority.CAMPAIGN,
             run_id=run_id,
-        )(_scan_worker)),
+        )(_bind_materials(_scan_worker, req_body.get("materials")))),
         args=(variables, operating_points, steps, coil_temp, ripple_max,
              max_geom, seed, run_id),
         kwargs=worker_kwargs,

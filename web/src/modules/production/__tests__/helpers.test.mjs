@@ -466,6 +466,24 @@ t('assembly cost roll-up: sub-assembly cost is the sum of children', () => {
   assert.equal(sNode.line_total, 1750);
 });
 
+t('assembly cost roll-up: a per-order line counts per motor, an assembly inside another one counts once', () => {
+  const name = (en) => ({ en, zh: en });
+  const parts = [
+    { id: 'sub_s', name: name('Stator assembly'), kind: 'assembly', parent_id: 'motor' },
+    { id: 'sub_w', name: name('Wound core'), kind: 'assembly', parent_id: 'sub_s' },
+    { id: 'p_core', name: name('Stator core'), kind: 'made', parent_id: 'sub_w' },
+    { id: 'p_pad', name: name('Gap pad sheet'), kind: 'purchased', parent_id: 'sub_s' },
+  ];
+  const costRows = [{ part_id: 'p_core', unit_price: 100, currency: 'CNY' }, { part_id: 'p_pad', unit_price: 300, currency: 'CNY' }];
+  const bom = [{ part_id: 'p_core', qty_per_motor: 1, order_total: 10 }, { part_id: 'p_pad', qty_per_motor: 0, order_total: 3, per_order: true, fixed_qty: 3 }];
+  const rollups = H.calcAssemblyRollup(parts, costRows, bom, 10);
+  assert.equal(rollups.get('p_pad'), 30);                                      // 300 for the whole order of 10 motors
+  assert.equal(rollups.get('sub_s'), 130);
+  assert.equal(rollups.get('motor'), 130);                                     // the wound core is inside the stator assembly already
+  assert.equal(H.calcCostSummary(bom, costRows, [], 0, 10).by_currency[0].cost_per_motor, 130);   // the same number as the summary under the table
+  assert.equal(H.buildAssemblyTree(parts, costRows, 10, bom).sub_assemblies[0].node.unit_price, 130);
+});
+
 t('formatReceiptTime: formats ISO timestamp or returns date/dash', () => {
   assert.equal(H.formatReceiptTime('2026-10-17T14:30:00Z'), '2026-10-17 14:30');
   assert.equal(H.formatReceiptTime('2026-10-17T09:15'), '2026-10-17 09:15');
@@ -981,4 +999,15 @@ t('the BOM numbers: components count on without the tooling lines, which have nu
   const rows = ['a', 't', 'b', 'u'].map((part_id) => ({ part_id }));
   assert.deepEqual(H.bomRowNumbers(rows, new Set(['t', 'u'])), ['1', 'S1', '2', 'S2']);
   assert.deepEqual(H.bomRowNumbers(rows, new Set()), ['1', '2', '3', '4']);
+});
+
+test('the part card orders what the line orders: a per-order line has its fixed quantity, and only a changed number is sent', () => {
+  assert.equal(H.partOrderQty({ qty_per_motor: 4 }, 10), 40);
+  assert.equal(H.partOrderQty({ qty_per_motor: 0, per_order: true, fixed_qty: 3 }, 10), 3);
+  assert.deepEqual(H.quantityPatch({ qty_per_motor: 4 }, ' 4 '), {});
+  assert.deepEqual(H.quantityPatch({ qty_per_motor: 4 }, '6'), { qty_per_motor: 6 });
+  assert.deepEqual(H.quantityPatch({ qty_per_motor: 0, per_order: true }, '6'), {});
+  assert.equal(JSON.stringify(H.quantityPatch({ qty_per_motor: 4 }, 'four')), '{"qty_per_motor":null}');   // the server refuses it with the reason
+  assert.equal(H.buildAssemblyTree([{ id: 'c', name: { en: 'Coil', zh: '线圈' }, kind: 'made', qty_per_motor: 0, per_order: true, fixed_qty: 3 }])
+    .sub_assemblies.flatMap((s) => s.children).find((n) => n.id === 'c')?.qty_per_motor, 0);
 });

@@ -152,6 +152,38 @@ def test_the_peak_stops_at_the_br_loss_before_the_magnet_card(
     assert "Br" in c["limited"]["line"] and "2 %" in c["limited"]["line"]
 
 
+def test_a_refused_pass_at_the_loss_limit_leaves_the_loops_current(
+        client, monkeypatch):
+    """The held torque needs less current with the colder magnets of the Br
+    limit.  That pass is refused, so the record is the loop's own last pass —
+    and the held current and its torque have to be that pass's too."""
+    from fastapi import HTTPException
+    from motor_ai_sim.routes import coupled as cp
+    from motor_ai_sim.routes.simulation import _BACKGROUND_RUN
+    from tests.test_coupled_hold_torque import _torque
+    seen = _fake(monkeypatch, law=loss_at, block=_ttl_block_magnet_limits())
+    refused = []
+
+    def _em(body, *, coil_temp_c, magnet_temp_c, **_k):
+        i, t = float(body["I_phase_rms"]), float(magnet_temp_c)
+        if any(seen["br_limit"]) and not _BACKGROUND_RUN.get():
+            refused.append(i)
+            raise HTTPException(status_code=422, detail="no")
+        return {"summary": {"P_loss_total_W": 700.0, "rpm": 1000.0,
+                            "T_em_avg_Nm": _torque(i, t), "I_phase_rms_A": i,
+                            "coil_temp_C": float(coil_temp_c),
+                            "demag": {"loss_pct": loss_at(t)}}}
+    monkeypatch.setattr(cp, "_em_run", _em)
+    c = _run(client, solve_to="limits", torque_nm=8.0, max_iter=8)
+    assert refused and "limited" not in c
+    last = [r for r in c["history"] if not r.get("phase")][-1]
+    assert abs(refused[-1] / last["I_phase_rms_A"] - 1.0) > 1e-3
+    assert c["hold_torque"]["I_phase_rms_A"] == last["I_phase_rms_A"]
+    assert c["hold_torque"]["torque_nm"] == pytest.approx(last["T_em_Nm"],
+                                                          abs=1e-3)
+    assert c["hold_torque"]["magnet_temp_c"] == last["T_magnet_in"]
+
+
 def test_a_steady_run_only_marks_the_loss(client, monkeypatch):
     seen = _fake(monkeypatch, law=lambda t: 4.5, block=_ttl_block())
     c = _run(client)
@@ -297,7 +329,7 @@ def _s1(monkeypatch, loss_of_i, *, t_wdg=lambda i: 179.0 * (i / 60.0) ** 2):
     monkeypatch.setattr(cp, "_thermal_solve", _th)
     out = cp._s1_verify(
         {"I_phase_rms": 60.0}, cooling={"ambient_temp": 30.0}, rpm=3000.0,
-        inverter=None, i_estimate=60.0, coil_temp_c_guess=170.0,
+        inverter=None, i_estimate=60.0, coil_temp_c_guess=179.0,
         magnet_temp_c_guess=172.0, limiting_part="winding", limit_c=180.0)
     return out, seen
 

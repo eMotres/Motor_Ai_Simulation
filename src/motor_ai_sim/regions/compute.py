@@ -20,7 +20,6 @@ tests; stage 2 wires it into the job queue (regions/foreign.py).
 """
 from __future__ import annotations
 
-import json
 import os
 import re
 import secrets
@@ -156,22 +155,18 @@ def outbound_path() -> Path:
 
 
 def _load_out() -> Dict[str, Any]:
-    try:
-        d = json.loads(outbound_path().read_text(encoding="utf-8"))
-        return d if isinstance(d, dict) else {}
-    except (OSError, ValueError):
-        return {}
+    """One that cannot be read shows as empty and ``_save_out`` refuses to replace it: the entries are the only link
+    between a finished result and its owner."""
+    from motor_ai_sim.json_store import load_dict
+    return load_dict(outbound_path())
 
 
 def _save_out(d: Dict[str, Any]) -> None:
-    from motor_ai_sim.private_files import chmod_private, ensure_private_dir, open_private
+    from motor_ai_sim.json_store import save_dict
+    from motor_ai_sim.private_files import ensure_private_dir
     p = outbound_path()
     ensure_private_dir(p.parent)
-    tmp = p.with_name(p.name + ".%d.tmp" % os.getpid())
-    with open_private(tmp, "w") as f:
-        json.dump(d, f, indent=1, sort_keys=True)
-    os.replace(tmp, p)
-    chmod_private(p)
+    save_dict(p, d, sort_keys=True)                     # 0600, atomic
 
 
 def register_outbound(token: str, *, run_id: str, owner: str, ws_id: str, target: Optional[dict] = None,

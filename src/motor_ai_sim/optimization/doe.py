@@ -130,9 +130,8 @@ def run_doe(n: int = 60, current_a: float = 150.0, band: float = 0.35, n_sectors
                              **({"shaft_conv": 1} if r.get("shaft_convention") == "fe_on_shaft_k3d_v1" else {})})
             log(f"  DOE {done}/{n}  (ok {len(recs)})")
 
-    with open(doe_path(), "w", encoding="utf-8") as fh:
-        for r in recs:
-            fh.write(json.dumps(r, default=float) + "\n")
+    from motor_ai_sim.json_store import atomic_write_text
+    atomic_write_text(doe_path(), "".join(json.dumps(r, default=float) + "\n" for r in recs))
     log(f"wrote {len(recs)} evals -> {doe_path()}")
     return recs
 

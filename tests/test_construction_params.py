@@ -361,7 +361,7 @@ def test_rebuild_status_follows_the_manifest_hash_and_the_worker(env, monkeypatc
     # the worker builds the request; a refused build comes back as `failed` with the template's words
     class P:
         returncode, stdout = 3, "build refused/failed (3): pre-check failed: ring too thick"
-    monkeypatch.setattr(RQ.subprocess, "run", lambda *a, **k: P())
+    monkeypatch.setattr(RQ, "_build", lambda *a, **k: (P.returncode, P.stdout))
     done = RQ.run_one(env["cad"], RQ.pending(env["cad"])[0])
     assert done["state"] == "failed" and "pre-check failed" in done["message"]
     st = client.get(CP, headers=env["admin"]).json()["rebuild"]

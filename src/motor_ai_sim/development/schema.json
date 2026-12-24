@@ -640,6 +640,23 @@
           "unit": "V",
           "required": true,
           "allow_not_known_yet": true,
+          "ordered_pairs": [
+            [
+              "voltage_min_V",
+              "voltage_nominal_V"
+            ],
+            [
+              "voltage_nominal_V",
+              "voltage_max_V"
+            ]
+          ],
+          "ordered_pairs_unless_value": {
+            "property": "supply_type",
+            "equals_any": [
+              "dc_source",
+              "ac_mains"
+            ]
+          },
           "properties": [
             {
               "id": "chemistry",
@@ -1608,6 +1625,12 @@
           "required": true,
           "applies_when_cooling_medium": ["air"],
           "allow_not_known_yet": true,
+          "ordered_pairs": [
+            [
+              "temperature_min_C",
+              "temperature_max_C"
+            ]
+          ],
           "properties": [
             {
               "id": "temperature_min_C",

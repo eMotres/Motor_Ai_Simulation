@@ -125,7 +125,7 @@ def test_a_rated_pass_is_judged_on_the_winding_mean(client, monkeypatch):
     # hot spot; verified only if the mean is what is read
     seen = _fake_verify(monkeypatch,
                         winding_max_at=lambda i: 184.6 if i < 17.0 else 430.0,
-                        magnet_max_at=lambda i: 95.0)
+                        magnet_max_at=lambda i: 120.0)   # as the rating gave
     _ttl_by_current(monkeypatch, over_from_a=19.0)
     c = _run(client, solve_to="continuous")
     cr = c["continuous_rating"]

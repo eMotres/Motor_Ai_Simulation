@@ -198,13 +198,13 @@ _INV = {"f_carrier_hz": 24000.0, "v_phase_peak_V": V_SINE, "v_dc_V": 22.2,
         "sources": {}}
 
 
-def _run(drop):
+def _run(drop, bearing_c=None):
     return cp._pwm_final_passes(
         {"I_phase_rms": I_T, "gamma_deg": 0.0}, cooling={}, rpm=12857.0,
         inverter=dict(_INV), ctl=_Ctl(drop),
         sine_em={"summary": {"V1_seed_peak_V": V_SINE,
                              "V1_seed_delta_deg": DELTA_DEG}},
-        coil_c=COIL_SINE, magnet_c=100.0, bearing_c=None, i_body=I_T,
+        coil_c=COIL_SINE, magnet_c=100.0, bearing_c=bearing_c, i_body=I_T,
         i_target=I_T, tol=1.0, adjust_temps=True)
 
 
@@ -255,6 +255,26 @@ def test_third_pass_only_for_the_current(monkeypatch):
                               sine_bearing_c=None, tol=1.0, t_wall_s=1.0)
     assert blk["n_pwm_passes"] == 3 and blk["current_extra_pass"] is True
     assert blk["final_point_error_pct"] == pytest.approx(e[2], abs=1e-3)
+
+
+def test_a_failed_pass_gives_the_bearing_temperature_back(monkeypatch):
+    """A failure that is not a refusal left the pass's bearing temperature set,
+    and the friction of whatever this worker solved next was billed at it."""
+    from motor_ai_sim import mech_losses as ml
+
+    _rig(monkeypatch)
+    seen = []
+
+    def _boom(body, **_k):
+        seen.append(ml.BEARING_TEMP_C.get())
+        raise RuntimeError("out of memory")
+
+    monkeypatch.setattr(cp, "_em_run", _boom)
+    before = ml.BEARING_TEMP_C.get()
+    with pytest.raises(RuntimeError):
+        _run(drop=DROP, bearing_c=71.5)
+    assert seen == [71.5]
+    assert ml.BEARING_TEMP_C.get() == before
 
 
 def test_no_third_pass_for_a_temperature_residual_alone(monkeypatch):

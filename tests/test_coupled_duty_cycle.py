@@ -399,20 +399,21 @@ def test_the_loop_closes_on_the_ratio_and_the_temperatures_together(
     assert r.status_code == 200, r.text[:600]
     c = r.json()["coupling"]
 
-    # 120 -> ED 30 -> 130; the correction then flips sign, so the loop halves
-    # its own step (the adaptive damping it has always had) and lands on 129.
-    assert faked_loop["coil_in"] == [120.0, 130.0, 129.0]
+    # 120 -> ED 30 -> 130; the correction swings back by a fifth, which a full
+    # step serves best (2026-12-24, `SWING_BACK_OK`): 128.0, a third of a kelvin
+    # from this machine's own answer, 154 / 1.2 = 128.33.
+    assert faked_loop["coil_in"] == [120.0, 130.0, 128.0]
     assert [round(x["ed_allowable_pct"], 2)
-            for x in faked_loop["regimes"]] == [30.0, 28.0, 28.2]
+            for x in faked_loop["regimes"]] == [30.0, 28.0, 28.4]
     assert c["converged"] is True and c["iterations"] == 3
     # the pair REPORTED is the pair the last run was solved at…
-    assert c["coil_temp_c"] == 129.0
+    assert c["coil_temp_c"] == 128.0
     # …and the regime rides with it
-    assert c["duty_cycle"]["ed_allowable_pct"] == 28.2
+    assert c["duty_cycle"]["ed_allowable_pct"] == 28.4
     assert c["duty_cycle"]["ed_requested_pct"] == 25.0
     assert c["duty_cycle"]["fits_requested"] is True
     # every pass's find is in the history the panel plots
-    assert [row["ed_allowable_pct"] for row in c["history"]] == [30.0, 28.0, 28.2]
+    assert [row["ed_allowable_pct"] for row in c["history"]] == [30.0, 28.0, 28.4]
 
 
 def test_the_temperature_fed_back_is_the_cycle_s_and_not_the_maps(

@@ -111,10 +111,13 @@ def parse_answer(text: str, cat: List[dict]) -> Dict[str, Any]:
         for b in x.get("breaks") or []:
             if isinstance(b, dict):
                 q, p = INV._num(b.get("qty")), INV._num(b.get("unit_price"))
-                if q is not None and p is not None:
-                    breaks.append({"qty": int(q) if q == int(q) else q, "unit_price": p})
-        if len(breaks) == 1 and not breaks[0].get("qty"):
+                if p is not None:
+                    breaks.append({"qty": (int(q) if q == int(q) else q) if q else None, "unit_price": p})
+        if len(breaks) == 1 and not breaks[0]["qty"]:               # one price without a quantity: the price for the quantity of the order line
             breaks[0]["qty"] = int(known[pid].get("qty") or 1)
+        elif any(not b["qty"] for b in breaks):                     # among several prices one has no quantity: it cannot be placed, he checks the line
+            breaks = [b for b in breaks if b["qty"]]
+            flags.append("review")
         breaks.sort(key=lambda b: b["qty"])
         body = {"breaks": breaks, "currency": (str(x.get("currency") or "").strip().upper() or top_cur or ""),
                 "lead_time_days": INV._lead(x.get("lead_time_days")), "moq": INV._num(x.get("moq")),

@@ -183,3 +183,59 @@ def test_the_default_text_has_a_greeting_and_a_signature_in_both_languages_and_o
     import io
     cells = [str(c.value) for row in load_workbook(io.BytesIO(sheet)).active.iter_rows() for c in row if c.value]
     assert "Pack the plates flat." in cells and "INTERNAL ONLY" not in cells
+
+
+def test_a_manufacturer_added_without_an_address_never_gets_the_address_of_our_own_person(env, smtp):
+    """The note of a company added from the order form names who of our side added it: that address is not the supplier's."""
+    from motor_ai_sim.directory import service
+    r = env["client"].post(f"{URL}/order/suppliers", headers=env["engineer"], json={"legal_name": "No Mail Machining Ltd", "country": "CN", "role": "supplier"})
+    assert r.status_code == 200, r.text
+    sid = r.json()["supplier"]["id"]
+    assert "engineer@example.com" in service.get_company(sid)["notes"]                                  # who added it stays in the record
+    oid = order(env, ["pt_shaft"], supplier=sid).json()["order"]["id"]
+    p = _preview(env, oid).json()
+    assert p["to"] is None and p["to_missing"] is True
+    assert _send(env, oid).json()["detail"]["code"] == "no_recipient" and smtp.msgs == []
+    # an older record without the e-mail field: the contact line of the note is still found
+    service.update_company(sid, {"notes": "Added from the order of production A / B by us@ours.example. Contact: Ms Lin, sales@maker.example"})
+    assert _preview(env, oid).json()["to"] == "sales@maker.example"
+
+
+def new_drawing(pid="pt_shaft", file_id="f_pdf_shaft2", data=b"%PDF-1.4 the corrected drawing", per_motor=None):
+    """The part gets a corrected drawing (revision C) and, when given, another quantity per motor, after the draft was made."""
+    put_file(file_id, data)
+
+    def part_now(d):
+        for p in d["parts"]:
+            if p["id"] == pid:
+                p["drawing_files"], p["revision"] = [{"file_id": file_id, "kind": "pdf", "name": "%s new.pdf" % pid}], "C"
+
+    def row_now(d):
+        for r in d["rows"]:
+            if r["part_id"] == pid and per_motor is not None:
+                r["qty_per_motor"] = per_motor
+    store.mutate_file(DIE, CONFIG, "parts.json", part_now)
+    store.mutate_file(DIE, CONFIG, "bom.json", row_now)
+    return data
+
+
+def test_a_draft_is_sent_with_the_drawing_and_the_quantity_of_today(env, smtp):
+    """What the mail carries is what the order's own downloads give: the current drawing, never the one recorded when the draft was made."""
+    import io
+    import zipfile
+    from openpyxl import load_workbook
+    from motor_ai_sim.directory import service
+    oid = _draft(env, ids=("pt_shaft",))
+    data = new_drawing(per_motor=3)
+    pv = _preview(env, oid).json()
+    assert any(n.endswith("_drawing_revC.pdf") for n in pv["files"][1]["contains"]) and "x 30" in pv["body"]
+    assert _send(env, oid).status_code == 200
+    sheet, package = [p_.get_content() for p_ in smtp.msgs[0].iter_attachments()]
+    z = zipfile.ZipFile(io.BytesIO(package))
+    assert [z.read(n) for n in z.namelist() if n.endswith(".pdf")] == [data]
+    assert any(30 in [c.value for c in row] for row in load_workbook(io.BytesIO(sheet)).active.iter_rows())
+    got = env["client"].get(f"{URL}/orders/{oid}/package.zip", headers=env["engineer"]).content
+    assert hashlib.sha256(got).hexdigest() == hashlib.sha256(package).hexdigest()                            # the download and the mail: the same bytes
+    line = next(x for x in store.load_file(DIE, CONFIG, "orders.json")["orders"] if x["id"] == oid)["lines"][0]
+    assert line["qty"] == 30 and line["files"]["pdf"][0]["file_id"] == "f_pdf_shaft2" and line["revision"] == "C"
+    assert [ln["qty"] for ln in service.get_company(env["supplier"])["documents"][-1]["lines"]] == [30]       # the PO draft in the Directory follows

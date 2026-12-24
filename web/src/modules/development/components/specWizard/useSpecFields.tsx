@@ -13,7 +13,7 @@ import type { LoadType } from '../../missionProfileState';
 import type { SpecificationField } from '../../specificationLayout';
 import { optionsMinWidth, specFieldLabelSx, specGridSx, specGroupHeaderSx, visibleProperties } from '../../specGrid';
 import { OWN_DESIGN, applyControllerChoice, batteryVsController, catalogBrands, controllerLimits, controllerLimitsLine, linkedController, powerDevicesUnknown, prefillProvenance, statedPowerDevices, type CatalogController } from '../../controllerCatalog';
-import { storedOverspeedRpm } from '../../speedLimits';
+import { pointAboveMaximum, storedOverspeedRpm } from '../../speedLimits';
 import { matchesFieldReference, productionFallback } from '../../reviewPresentation';
 import { answerWithUnknown, fieldAnswer, fieldAnswerComplete, type FieldAnswer, fieldApplies, invertedPairs, fieldRequired, propertyRequired, setFieldAnswer, rangeWorst, withS1DerivedPower, type SpecDraft } from '../../wizardState';
 import { keyPointsSlotState } from '../../keyPoints';
@@ -148,7 +148,10 @@ export function useSpecFields(c: SpecFieldsContext) {
     const next = { ...objectValue, [propId]: value };
     setAnswer(f, v2 && f.id === '1_4' ? withS1DerivedPower(next) : next, prod);
   };
+  /** The operating point that runs faster than the "maximum" speed (1_6), else null. */
+  const aboveMaximum = (f: SpecificationField) => (f.id === '1_6' ? pointAboveMaximum(draftRef.current, { continuous: tr('keyPoints.s1'), peak: tr('keyPoints.peak') }) : null);
   const fieldMessages = (f: SpecificationField, answer: { value?: unknown; status?: string }, required: boolean) => <>
+    {aboveMaximum(f) && <Typography role="alert" data-testid="max-below-point" sx={{ color: 'error.main', fontSize: 11 }}>{tr('wizard.maxBelowPoint', { name: aboveMaximum(f)!.name, value: aboveMaximum(f)!.speed })}</Typography>}
     {answer.status !== 'not_known_yet' && invertedPairs(f, answer.value).length > 0 && <Typography role="alert" data-testid="inverted-window" sx={{ color: 'error.main', fontSize: 11 }}>{tr('wizard.windowInverted')}</Typography>}
     {fieldErrors[f.id] && <Typography role="alert" sx={{ color: 'error.main', fontSize: 11 }}>{fieldErrors[f.id]}</Typography>}
     {required && !fieldAnswerComplete(f, { ...answer, not_known_yet: answer.status === 'not_known_yet' } as FieldAnswer) && <Typography role="alert" sx={{ color: 'error.main', fontSize: 11 }}>{tr('requiredMissing')}</Typography>}

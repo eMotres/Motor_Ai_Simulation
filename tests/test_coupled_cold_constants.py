@@ -187,6 +187,21 @@ def test_kt_km_carry_the_flux_factor_when_k_T_is_not_measured(client, monkeypatc
                                                                  abs=1e-6)
 
 
+@pytest.mark.parametrize("said, want", [
+    ("3-D, linked flux", "3-D, linked flux"),
+    ("3-D, flux factor", "3-D, flux factor"),
+    (None, "3-D, flux factor"),
+    ("2-D", "3-D, flux factor")])
+def test_the_constants_keep_the_name_of_the_factor_of_the_run(client, monkeypatch,
+                                                              said, want):
+    """2026-12-24 (A5): the factor of the flux linked by the coils was filed
+    under the name of the gap-field factor."""
+    _fake(monkeypatch, summary={**COLD_SUMMARY, "end3d": {
+        "k_flux": 0.98, "k_torque": 0.98, "torque_basis": said}})
+    k = _run(client)["constants_20c"]
+    assert k["torque_basis"] == want and k["k_torque"] == pytest.approx(0.98)
+
+
 def test_a_measured_torque_factor_goes_on_kt_and_km_once(client, monkeypatch):
     _fake(monkeypatch, summary={**COLD_SUMMARY,
                                 "end3d": {"k_flux": 0.9, "k_T": 0.98}})

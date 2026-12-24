@@ -619,6 +619,7 @@
     "subject": "主题",
     "cancel": "取消",
     "sendPublish": "发布 {rev}",
+    "when": { "now": "立即发送", "not_his_parts": "与其零件无关，不通知" },
     "digestNote": "版本和确认请求会立即出现在生产中。邮件每天发送一次，与其他所有变更合并在一封摘要中。",
     "urgentMail": "紧急：立即发送邮件",
     "sendPublishUrgent": "发布 {rev} 并立即发送邮件",
@@ -1392,6 +1393,7 @@
     },
     "removeLast": "不能删除最后一个位置:请改为删除草稿。",
     "savedNote": "已保存。文件包随新位置更新;排样将重新生成(状态见下方)。",
+    "changedMeanwhile": "该订单在您打开后已被更改。您已输入但未保存的内容已丢失；请核对订单后重新输入。",
     "positionsNoRight": "订单位置只能由拥有订单权限的人更改。",
     "positionsLockedRevert": "已下单的订单不能增减零件，但可以更改数量和价格。如需增减零件，请先退回草稿。",
     "positionsLocked": "此订单的位置不能更改。",
@@ -1452,6 +1454,7 @@
       "modeLink": "资料包超过 {limit}：邮件附下载链接，不附文件。",
       "previous": "已于 {at} 由 {by} 发送给 {to}。",
       "confirmAgain": "再次点击按钮以重新发送。",
+      "changed": "打开此窗口后订单已更改。现在显示的是当前将要发送的邮件；请核对后再次点击“发送”。",
       "send": "发送",
       "sendAgain": "再次发送",
       "result": {

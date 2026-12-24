@@ -51,7 +51,10 @@ def _fake_solver(monkeypatch, t_at, body="housing"):
                 "I_phase_rms_solved_A": i}
 
     def _th(b, cooling, **kw):
-        return _field(t_at(float(b["I_phase_rms"])), body=body)
+        # the coils follow the current: 115 °C mean at the estimate
+        i = float(b["I_phase_rms"])
+        return _field(t_at(i), body=body,
+                      winding=30.0 + 90.0 * (i / 8.095) ** 2)
 
     monkeypatch.setattr(cp, "_em_run", _em, raising=True)
     monkeypatch.setattr(cp, "_thermal_solve", _th, raising=True)
@@ -60,7 +63,7 @@ def _fake_solver(monkeypatch, t_at, body="housing"):
 
 def _verify(**kw):
     args = dict(cooling={"ambient_temp": 25.0}, rpm=1200.0, inverter=None,
-                i_estimate=8.095, coil_temp_c_guess=90.0,
+                i_estimate=8.095, coil_temp_c_guess=115.0,
                 magnet_temp_c_guess=80.0, limiting_part="housing",
                 limit_c=70.0)
     args.update(kw)

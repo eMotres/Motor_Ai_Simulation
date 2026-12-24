@@ -752,3 +752,76 @@ def test_one_save_adds_removes_and_changes_quantities_motors_and_the_manufacture
     # a part that is not in the BOM list, and a part chosen twice, are refused
     assert c.patch(f"{URL}/orders/{o['id']}", headers=h, json={"items": [{"part_id": "pt_nope"}]}).status_code == 422
     assert c.patch(f"{URL}/orders/{o['id']}", headers=h, json={"items": [{"part_id": "pt_lam"}, {"part_id": "pt_lam"}]}).status_code == 422
+
+
+def _bom_and_drawing_move(pid="pt_shaft", per_motor=3):
+    """After the draft was made the list says another quantity per motor and the part has a corrected drawing."""
+    put_file("f_pdf_new", PDF + b"corrected")
+    store.mutate_file(DIE, CONFIG, "bom.json", lambda d: [r.update(qty_per_motor=per_motor) for r in d["rows"] if r["part_id"] == pid] and None)
+    store.mutate_file(DIE, CONFIG, "parts.json", lambda d: [p.update(drawing_files=[{"file_id": "f_pdf_new", "kind": "pdf", "name": "new.pdf"}]) for p in d["parts"] if p["id"] == pid] and None)
+
+
+def stored(oid):
+    return next(o for o in store.load_file(DIE, CONFIG, "orders.json")["orders"] if o["id"] == oid)
+
+
+def test_the_page_of_a_draft_shows_what_its_order_sheet_says(env):
+    o = order(env, ["pt_shaft", "pt_cover"], qty={"pt_cover": 25}).json()["order"]
+    _bom_and_drawing_move()
+    _bom_and_drawing_move("pt_cover")
+    page = {ln["part_id"]: ln for ln in env["client"].get(f"{URL}/orders/{o['id']}", headers=env["engineer"]).json()["lines"]}
+    assert (page["pt_shaft"]["qty"], page["pt_shaft"]["files"]["pdf"][0]["file_id"]) == (30, "f_pdf_new")
+    assert (page["pt_cover"]["qty"], page["pt_cover"]["qty_edited"], page["pt_cover"]["qty_computed"]) == (25, True, 30)       # a total typed by hand stays
+    rows = xlsx_cells(env, o["id"])
+    head = next(r for r in rows if r and r[0] and str(r[0]).startswith("No."))
+    assert [r[head.index("Total 合计")] for r in rows[rows.index(head) + 1:]] == [30, 25]
+
+
+def test_the_plain_ordered_step_keeps_the_shown_quantity_and_records_the_current_drawing(env):
+    o = order(env, ["pt_shaft"]).json()["order"]
+    _bom_and_drawing_move()
+    assert env["client"].post(f"{URL}/orders/{o['id']}/ordered", headers=env["engineer"], json={}).status_code == 200
+    line = stored(o["id"])["lines"][0]
+    assert line["files"]["pdf"][0]["file_id"] == "f_pdf_new" and (line["qty"], line["qty_per_motor"]) == (20, 2)
+    assert next(r for r in store.load_file(DIE, CONFIG, "procurement.json")["rows"] if r["part_id"] == "pt_shaft")["qty_ordered"] == 20
+    # an order that was placed keeps what was ordered, whatever changes later
+    store.mutate_file(DIE, CONFIG, "parts.json", lambda d: [p.update(drawing_files=[]) for p in d["parts"] if p["id"] == "pt_shaft"] and None)
+    before = stored(o["id"])
+    assert env["client"].get(f"{URL}/orders/{o['id']}", headers=env["engineer"]).status_code == 200 and stored(o["id"]) == before
+
+
+def test_a_part_that_left_the_list_does_not_hold_back_the_drawings_of_the_others(env):
+    o = order(env, ["pt_shaft", "pt_cover"]).json()["order"]
+    _bom_and_drawing_move()
+    store.mutate_file(DIE, CONFIG, "bom.json", lambda d: d.update(rows=[r for r in d["rows"] if r["part_id"] != "pt_cover"]))
+    got = env["client"].get(f"{URL}/orders/{o['id']}/package.zip", headers=env["engineer"])
+    z = zipfile.ZipFile(io.BytesIO(got.content))
+    pdfs = {n.split("/")[0]: z.read(n) for n in z.namelist() if n.endswith(".pdf")}
+    assert pdfs == {"01_Rotor shaft": PDF + b"corrected", "02_End cover": PDF + b"pt_cover"}
+    assert [ln["qty"] for ln in stored(o["id"])["lines"]] == [20, 20]                                      # the quantities stay as recorded
+
+
+def test_the_refresh_of_a_draft_never_overwrites_a_step_made_meanwhile(env, monkeypatch):
+    """Two people: one downloads the sheet while the other places the order.  The placed order keeps the lines it was placed with."""
+    from motor_ai_sim.production import order as O
+    o = order(env, ["pt_shaft"]).json()["order"]
+    _bom_and_drawing_move()
+    real = O.build_lines
+
+    def meanwhile(*a, **k):
+        lines = real(*a, **k)
+        store.mutate_file(DIE, CONFIG, "orders.json", lambda d: [x.update(status="ordered") for x in d["orders"] if x["id"] == o["id"]] and None)
+        return lines
+    monkeypatch.setattr(O, "build_lines", meanwhile)
+    assert env["client"].get(f"{URL}/orders/{o['id']}/order.xlsx", headers=env["engineer"]).status_code == 200
+    assert (stored(o["id"])["status"], stored(o["id"])["lines"][0]["qty"]) == ("ordered", 20)
+
+
+def test_a_file_for_a_cancelled_order_is_refused_before_it_is_stored(env):
+    c, h = env["client"], env["admin"]
+    o = mk(env, ["pt_shaft"])
+    store.mutate_file(DIE, CONFIG, "orders.json", lambda d: next(x for x in d["orders"] if x["id"] == o["id"]).update(status="cancelled"))
+    before = len(store.load_file(DIE, CONFIG, "documents.json")["documents"])
+    r = c.post(f"{URL}/orders/{o['id']}/attachments", headers=h, data={"kind": "other"}, files={"file": ("x.pdf", b"%PDF-1.4 x")})
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "cancelled"
+    assert len(store.load_file(DIE, CONFIG, "documents.json")["documents"]) == before

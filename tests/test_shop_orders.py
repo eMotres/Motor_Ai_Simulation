@@ -204,3 +204,11 @@ def test_half_a_cent_rounds_up_and_an_entered_line_total_wins():
     assert S.line_cents({"qty": 100, "unit_price": 0.02, "line_total": 1.75}) == 175           # a discount tier: the shop's extended price
     o = {"currency": "EUR", "fees": [], "lines": [{"line_id": "a", "qty": 100, "unit_price": 0.02, "line_total": 1.75, "to_stock": 100, "allocations": []}]}
     assert S.total(o) == 1.75 and S.landed(o)[0]["landed_cents"] == 175
+
+
+@pytest.mark.parametrize("cell, qty", [("10", 10), ("10.0", 10), ("10,00", 10), ("1,000", 1000), ("1.000", 1000), ("12 500", 12500), ("1,234,567", 1234567),
+                                       ("25 pcs", 25), ("8 个", 8), ("1.5", None), ("2,5", None), ("-5", None), ("5x10", None), ("0", None), ("", None)])
+def test_a_quantity_cell_is_read_as_written_or_not_at_all(cell, qty):
+    """"10.0" is ten, not a hundred; a fraction, a minus sign or a second number is listed as not read, never joined into another number."""
+    got = S.parse_lines("Description\tQuantity\tUnit Price\nNut\t%s\t0.10" % cell)
+    assert [ln["qty"] for ln in got["lines"]] == ([qty] if qty else []) and len(got["skipped"]) == (0 if qty else 1)

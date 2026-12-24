@@ -184,3 +184,15 @@ def test_old_umami_path_type_falls_back_to_url(env, headers):
     r = client.get("/api/admin/analytics", headers=headers["admin"])
     assert r.status_code == 200, r.text
     assert r.json()["pages"] == [{"name": "/old", "count": 3}]
+
+
+def test_the_country_of_the_verification_case_is_shown(monkeypatch):
+    """The feed asked the store for a function that does not exist and swallowed the error: the country was never there."""
+    from motor_ai_sim import nda as N
+    from motor_ai_sim.verification import store as VS
+    monkeypatch.setattr(N, "read_records", lambda limit=200: [])
+    monkeypatch.setattr(VS, "cases_of", lambda user: [{"created": 1, "application": {"country": "fr"}},
+                                                      {"created": 2, "application": {"country": "de"}}])
+    assert AN.resolve_user_country(ALICE) == "DE"
+    monkeypatch.setattr(VS, "cases_of", lambda user: [])
+    assert AN.resolve_user_country(ALICE) == ""

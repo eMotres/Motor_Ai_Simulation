@@ -7,7 +7,7 @@ import io
 from openpyxl import load_workbook
 
 from motor_ai_sim.production import bom_xlsx, models, order as O, store
-from tests.test_production_order import CONFIG, DIE, URL, env, order, part, put_file  # noqa: F401
+from tests.test_production_order import CONFIG, DIE, URL, env, order, part, put_file, xlsx_cells  # noqa: F401
 from tests.test_production_access import ADMIN, OEM_NDA, prod_env  # noqa: F401
 
 
@@ -57,3 +57,24 @@ def test_the_factory_excel_says_per_order_and_the_editor_file_round_trips_the_fi
     doc = {"rows": [dict(rows[0]), dict(rows[1])]}
     bom_xlsx.apply_to_bom(doc, {"rows": [{"part_id": "a", "add_row": False, "values": {"qty": 5}}]}, 10)
     assert doc["rows"][0] == {"part_id": "a", "qty_per_motor": 0, "order_total": 5, "per_order": True, "fixed_qty": 5}
+
+
+def test_the_order_tracker_needs_the_fixed_quantity_of_a_per_order_line():
+    """It took 1 per motor for such a line: three sheets for a batch of 10 motors showed "0 / 10" and one received sheet never counted as enough or as short."""
+    row = {"part_id": "a", "qty_per_motor": 0, "order_total": 3, "per_order": True, "fixed_qty": 3}
+    got = models.enrich_procurement_row({"part_id": "a", "receipts": [{"date": "2026-12-01", "qty": 3, "accepted": 3, "rejected": 0}]}, bom_row=row, part={"id": "a", "qty_per_motor": 1}, order_quantity=10)
+    assert got["qty_needed"] == 3 and got["qty_per_motor"] == 0 and got["status"] == "received"
+    assert models.enrich_procurement_row({"part_id": "a"}, bom_row={"part_id": "a", "qty_per_motor": 2}, part=None, order_quantity=10)["qty_needed"] == 20
+
+
+def test_the_order_sheet_says_per_order_instead_of_zero_per_motor(env):
+    def per_order(d):
+        for r in d["rows"]:
+            if r["part_id"] == "pt_cover":
+                r.clear()
+                r.update({"part_id": "pt_cover", "qty_per_motor": 0, "order_total": 3, "per_order": True, "fixed_qty": 3})
+    store.mutate_file(DIE, CONFIG, "bom.json", per_order)
+    made = order(env, ["pt_cover", "pt_shaft"]).json()["order"]
+    rows = {str(r[1]).split("\n")[0]: r for r in xlsx_cells(env, made["id"]) if str(r[0] or "").isdigit()}
+    assert rows["End cover"][6:10] == [bom_xlsx.PER_ORDER_TEXT, None, 0, 3]                          # it read "0 per motor, 10 motors, total 3"
+    assert rows["Rotor shaft"][6:10] == [2, 10, 0, 20]

@@ -3,10 +3,10 @@
  * the server would send: To (the supplier record's address), CC (editable), Reply-To, subject (editable), the body (editable), the files with their sizes, whether
  * prices ride along, attachment or link, and the earlier sends (a second send asks to confirm).  Send is disabled, with the reason, when it is not possible.
  */
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Alert, Box, Button, Checkbox, CircularProgress, FormControlLabel, Dialog, DialogActions, DialogContent, DialogTitle, TextField, Typography } from '@mui/material';
 import { useTranslation } from 'react-i18next';
-import { productionApi } from '../api';
+import { productionApi, ProductionApiError } from '../api';
 import type { OrderSendPreview, OrderSendRecord, ProdCtx } from '../types';
 
 export const sizeText = (bytes: number): string => (bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
@@ -24,26 +24,30 @@ const OrderSendDialog: React.FC<{ ctx: ProdCtx; orderId: string; open: boolean; 
   const [done, setDone] = useState<OrderSendRecord | null>(null);
   const [confirmAgain, setConfirmAgain] = useState(false);
 
+  const load = useCallback((live: () => boolean) => productionApi.orderSendPreview(ctx.die, ctx.config, orderId).then((p) => {
+    if (!live()) return;
+    setPv(p); setTo(p.to ?? ''); setSaveAddr(false); setCc(p.cc.join(', ')); setSubject(p.subject); setBody(p.body);
+  }).catch((e) => { if (live()) setErr(t('failed', { reason: e instanceof Error ? e.message : String(e) })); }), [ctx.die, ctx.config, orderId, t]);
+
   useEffect(() => {
     if (!open) return undefined;
     let live = true;
     setPv(null); setErr(null); setDone(null); setConfirmAgain(false);
-    productionApi.orderSendPreview(ctx.die, ctx.config, orderId).then((p) => {
-      if (!live) return;
-      setPv(p); setTo(p.to ?? ''); setSaveAddr(false); setCc(p.cc.join(', ')); setSubject(p.subject); setBody(p.body);
-    }).catch((e) => { if (live) setErr(t('failed', { reason: e instanceof Error ? e.message : String(e) })); });
+    void load(() => live);
     return () => { live = false; };
-  }, [open, ctx.die, ctx.config, orderId, t]);
+  }, [open, load]);
 
   const send = async () => {
     if (!pv) return;
     setBusy(true); setErr(null);
     try {
-      const rec = await productionApi.sendOrderMail(ctx.die, ctx.config, orderId, { to: to.trim(), save_address: saveAddr, cc: cc.split(/[,;\s]+/).filter(Boolean), subject, body, confirm_resend: confirmAgain });
+      const rec = await productionApi.sendOrderMail(ctx.die, ctx.config, orderId, { ...(pv.digest ? { digest: pv.digest } : {}), to: to.trim(), save_address: saveAddr, cc: cc.split(/[,;\s]+/).filter(Boolean), subject, body, confirm_resend: confirmAgain });
       setDone(rec); onSent();
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
-      if (/already_sent|already sent/i.test(msg)) setConfirmAgain(true); else setErr(t('failed', { reason: msg }));
+      if (/already_sent|already sent/i.test(msg)) setConfirmAgain(true);
+      else if (e instanceof ProductionApiError && e.code === 'stale_preview') { await load(() => true); setErr(t('orders.send.changed')); }      // the mail as it would go now, to look at again
+      else setErr(t('failed', { reason: msg }));
     } finally { setBusy(false); }
   };
 

@@ -2,7 +2,7 @@
 // ONE save for add / remove / quantity / spares / motors / manufacturer; the last position cannot be removed; a removed one can be undone until saved.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { initEdit, visibleIds, missingParts, totalOf, addParts, addCategory, removePart, undoRemove, summarise, isDirty, saveProblem, payload, totalShown, clearEmptyTotal } from '../orderEdit.ts';
+import { initEdit, visibleIds, missingParts, totalOf, addParts, addCategory, removePart, undoRemove, summarise, isDirty, saveProblem, payload, totalShown, clearEmptyTotal, sameBase, carryPrices } from '../orderEdit.ts';
 
 const line = (id, per, extra = {}) => ({ part_id: id, position: 1, name: { en: id, zh: id }, category: 'other', qty_per_motor: per, motors: 10, spares: 0, qty_computed: per * 10, qty: per * 10, qty_edited: false, received: 0, production: { die: 'D', config: 'C' }, ...extra });
 const order = (lines = [line('a', 2), line('b', 1)]) => ({ id: 'o1', status: 'draft', motors: 10, supplier: { id: 's1', name: 'S' }, lines, list: '' });
@@ -12,9 +12,21 @@ const bom = [{ part_id: 'a', qty_per_motor: 2 }, { part_id: 'b', qty_per_motor: 
 test('the picker offers the BOM parts that are not in the order, never an assembly, and shows the total it would get', () => {
   const o = order(); const s = initEdit(o);
   assert.deepEqual(missingParts(bom, data, o, s).map((c) => c.part_id), ['c', 'd', 'e']);
-  assert.equal(totalOf(4, 10, 0, false), 40);
-  assert.equal(totalOf(4, 10, 3, false), 43);
-  assert.equal(totalOf(4, 10, 0, true), 4);                                     // a tooling list is per list, not per motor
+  assert.equal(totalOf({ qty_per_motor: 4 }, 10, 0, false), 40);
+  assert.equal(totalOf({ qty_per_motor: 4 }, 10, 3, false), 43);
+  assert.equal(totalOf({ qty_per_motor: 4 }, 10, 0, true), 4);                  // a tooling list is per list, not per motor
+});
+
+test('a line ordered per ORDER shows its fixed quantity plus the spares, whatever the motors; so does a tooling line', () => {
+  assert.equal(totalOf({ qty_per_motor: 0, per_order: true, fixed_qty: 3 }, 10, 0, false), 3);     // it showed 0, and the order could not be made
+  assert.equal(totalOf({ qty_per_motor: 0, per_order: true, fixed_qty: 3 }, 10, 1, false), 4);
+  const o = order([line('sheet', 0, { per_order: true, spares: 1, qty_computed: 4, qty: 4 }), line('b', 1)]); let s = initEdit(o);
+  assert.equal(totalShown(o.lines[0], s), '4');
+  s = { ...s, spares: { ...s.spares, sheet: '2' }, motors: '20' };
+  assert.equal(totalShown(o.lines[0], s), '5');
+  assert.deepEqual(payload(o, s).items[0], { part_id: 'sheet', spares: 2 });                       // the server computes the same 5: no hand-typed total
+  const tool = { ...order([line('jig', 2, { motors: 1, qty_computed: 2, qty: 2 })]), list: 'tooling', motors: 1 };
+  assert.equal(totalShown(tool.lines[0], { ...initEdit(tool), motors: '3' }), '2');
 });
 
 test('add by part: the position joins the order with no spares, once; the picker no longer offers it', () => {
@@ -130,4 +142,30 @@ test('what cannot be saved is named: motors, spares, a quantity', () => {
   assert.equal(saveProblem(o, { ...s, motors: '0' }), 'motors');
   assert.equal(saveProblem(o, { ...s, spares: { ...s.spares, a: '-1' } }), 'spares');
   assert.equal(saveProblem(o, { ...s, totals: { ...s.totals, a: '1.5' } }), 'qty');
+});
+
+test('the order read again while its nesting runs keeps what was typed; a change of the positions by somebody else does not', () => {
+  const o = { ...order(), version: 'v1', nesting: { status: 'running' } };
+  assert.equal(sameBase(null, o), false);                                                    // opened: the working copy is made
+  const again = { ...order(), version: 'v1', nesting: { status: 'ready' }, history: [{}] };
+  assert.equal(sameBase(o, again), true);
+  assert.equal(sameBase(o, { ...again, version: 'v2', motors: 12 }), false);
+  assert.equal(sameBase(o, { ...again, status: 'ordered' }), false);
+  assert.equal(sameBase({ ...o, version: undefined }, { ...again, version: undefined }), true);
+  assert.equal(sameBase({ ...o, version: undefined }, { ...again, version: undefined, lines: [line('a', 2, { qty: 21, qty_edited: true }), line('b', 1)] }), false);
+});
+
+test('a typed price stays while the saved one does not change; a new saved price takes its place', () => {
+  const priced = (a, b) => ({ ...order(), lines: [line('a', 2, { price: a }), line('b', 1, { price: b })] });
+  const before = priced({ unit_price: 3, currency: 'CNY' }, null);
+  const typed = { a: { unit_price: '3.5', currency: 'CNY' }, b: { unit_price: '7', currency: 'EUR' } };
+  assert.deepEqual(carryPrices({}, null, before), { a: { unit_price: '3', currency: 'CNY' }, b: { unit_price: '', currency: 'CNY' } });
+  assert.deepEqual(carryPrices(typed, before, priced({ unit_price: 3, currency: 'CNY' }, null)), typed);
+  assert.deepEqual(carryPrices(typed, before, priced({ unit_price: 4, currency: 'CNY' }, null)), { a: { unit_price: '4', currency: 'CNY' }, b: typed.b });
+});
+
+test('the save names the version of the order it was made from', () => {
+  const o = { ...order(), version: 'v1' };
+  assert.equal(payload(o, { ...initEdit(o), motors: '12' }).version, 'v1');
+  assert.equal('version' in payload(order(), initEdit(order())), false);
 });

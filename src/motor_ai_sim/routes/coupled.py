@@ -79,7 +79,9 @@ always did.  The same block, plus the parameters, is the answer of
 """
 from __future__ import annotations
 
+import contextvars
 import functools
+import hashlib
 import json
 import logging
 import math
@@ -153,11 +155,16 @@ DEFAULT_TOL_K = 2.0
 #: 461.7 A) the thermal answer was the SAME 108.4 / 126.3 °C from iteration 2
 #: on while a fixed 0.5 crept toward it for five transients (23 min).  So the
 #: default is 1.0 (plain substitution) and the loop HALVES its own step the
-#: moment a correction grows or flips sign — the two signatures of a gain that
-#: is not small.  A caller may still pin `damping` explicitly.
+#: moment a correction grows or swings back by more than a third — the two
+#: signatures of a gain that is not small.  A caller may still pin `damping`.
 DEFAULT_DAMPING = 1.0
 #: The damping the loop falls back to when the iteration oscillates or grows.
 DAMPING_ON_OSCILLATION = 0.5
+#: How much of the previous correction the new one may swing back before the step
+#: is halved.  A pass with the gain g leaves |g| of the error after a full step
+#: and |1 + g| / 2 after a half one, and the half step is the better one only
+#: below g = -1/3.
+SWING_BACK_OK = 1.0 / 3.0
 
 #: How far the bearing seat temperature the last run was billed at may sit
 #: from the seat the final map produces, for the loop to count as converged
@@ -1233,7 +1240,7 @@ _EM_SHAFT_KEYS = ("P_mech_W", "op_mode", "rpm") + tuple(__import__(
 #: settle says so.
 _EM_VERDICT_KEYS = ("eddy_method", "eddy_method_requested", "eddy_method_note",
                     "eddy_settled", "demag_settled", "steady_state",
-                    "steady_state_note", "qualified")
+                    "steady_state_note", "qualified", "nonlinear_converged")
 
 
 #: The duty-cycle kinds that are an IMPULSE: the machine does not stay at the
@@ -1882,10 +1889,15 @@ def _cold_constants(em: Dict[str, Any], *, body: Dict[str, Any],
         kT = None
     # Owner 2026-09-30 (refining #90): an existing 3-D result is used — the
     # measured k_T, else the flux factor k_flux — so Kt/Km follow the torque.
+    # The flux factor keeps the name its run gave it (end3d_factors.enrich):
+    # the flux linked by the coils where the sheet has it, else the gap field.
     from motor_ai_sim.end3d_factors import BASIS_2D, BASIS_FLUX, BASIS_MEASURED
     kTq = kT if kT is not None else k3
+    _said = str((s.get("end3d") or {}).get("torque_basis") or "")
     torque_basis = (BASIS_MEASURED if kT is not None else
-                    (BASIS_FLUX if k3 is not None else BASIS_2D))
+                    BASIS_2D if k3 is None else
+                    _said if _said not in ("", BASIS_2D, BASIS_MEASURED) else
+                    BASIS_FLUX)
 
     def _n(key):
         v = s.get(key)
@@ -2549,14 +2561,14 @@ def _pwm_final_passes(body: Dict[str, Any], *, cooling: Dict[str, Any],
                 log.warning("coupled: PWM pass %d — %s", k, _sel.get("reason"))
         except HTTPException as exc:
             ctl.restore(st)
-            _ml.BEARING_TEMP_C.reset(tok)
             out["refusal"] = ("controller PWM pass %d refused at coil %.1f °C: "
                               "%s" % (k, c_in, _detail_text(exc)))
             out["refusal_code"] = ("pwm_final_first_refused" if k == 1
                                    else "pwm_final_later_refused")
             log.warning("coupled: %s", out["refusal"])
             break
-        _ml.BEARING_TEMP_C.reset(tok)
+        finally:                        # on every way out, as in the loop
+            _ml.BEARING_TEMP_C.reset(tok)
         _drv_k, _exc_k = _pass_excitation(inv, ctl)
         d_tj = ctl.step(em_k, it=k, phase="pwm_final")
         _progress.update(phase="controller PWM pass %d/%d — thermal with the "
@@ -3507,14 +3519,14 @@ def _controller_settings(body: Dict[str, Any], *, rpm: float,
         raise _refuse("controller.dead_time_us cannot be negative",
                       ["controller.dead_time_us"])
     v_gs_on = float(_pick("v_gs_on_V", st_set.get("v_gs_on_V"),
-                          (_ge_on if _igbt else 18.0),
+                          (_ge_on if _igbt else card.v_gs_on_default_V),
                           "the duty's stored controller solve",
                           "the card's recommended gate-on voltage"))
     v_gs_off = float(_pick("v_gs_off_V", st_set.get("v_gs_off_V"),
-                           (_ge_off if _igbt else 0.0),
+                           (_ge_off if _igbt else card.v_gs_off_default_V),
                            "the duty's stored controller solve",
                            ("the card's gate-off reference" if _igbt
-                            else "a 0 V gate-off drive")))
+                            else "the card's published gate-off voltage")))
     r_g = _pick("r_g_ext_ohm", st_set.get("r_g_ext_ohm"), None,
                 "the duty's stored controller solve",
                 "the datasheet's own R_G,ext")
@@ -3581,7 +3593,8 @@ def _controller_settings(body: Dict[str, Any], *, rpm: float,
         src["cooling"] = "the request"
     else:
         src["cooling"] = "the module's default micro-channel coldplate"
-    _tim_default = DEFAULT_TIM_K_W
+    _tim_default = (DEFAULT_TIM_K_W if _igbt
+                    else float(card.request_defaults()["r_tim_k_w"]))
     if _igbt and card.r_th_cs_k_w is not None:
         _tim_default = float(card.r_th_cs_k_w)       # datasheet R_th(c-s)
     r_tim = float(_pick("r_tim_k_w", st_set.get("r_tim_k_w"), _tim_default,
@@ -4132,6 +4145,14 @@ def _em_call(fn, kw: Dict[str, Any]) -> Dict[str, Any]:
         raise
 
 
+#: The electromagnetic passes of THIS run that failed for a reason outside the
+#: machine (the server's memory, a machine swapped under the run) instead of
+#: being refused.  A run that has one is reported and never filed: the same Run
+#: was then answered from the history with the same failure.
+_FAILED_PASSES: "contextvars.ContextVar[Optional[List[str]]]" = (
+    contextvars.ContextVar("coupled_failed_passes", default=None))
+
+
 def _em_run(body: Dict[str, Any], *, coil_temp_c: float,
             magnet_temp_c: Optional[float],
             inverter: Optional[Dict[str, Any]] = None,
@@ -4184,6 +4205,12 @@ def _em_run(body: Dict[str, Any], *, coil_temp_c: float,
         return _em_run_in(body, coil_temp_c=coil_temp_c,
                           magnet_temp_c=magnet_temp_c, inverter=inverter,
                           controller=controller, fresh=fresh, ledger=ledger)
+    except HTTPException as exc:
+        _failed = _FAILED_PASSES.get()
+        if _failed is not None and (exc.status_code >= 500
+                                    or exc.status_code == 409):
+            _failed.append(_detail_text(exc))
+        raise
     finally:
         if _ltok is not None:
             _sim_l._LXY_REUSE_CTX.reset(_ltok)
@@ -5056,7 +5083,9 @@ def _hold_record(plan: Dict[str, Any], *, i_now: float,
                 **({"target_nm": plan["target_nm"]}
                    if plan.get("target_nm") is not None else {}),
                 "note": plan.get("note")}
-    t_last = None if not pts else float(pts[-1][1])
+    # the reported pass's own torque: the last solved one may have been refused
+    t_last = (float(plan["target_nm"]) * (1.0 + float(err_pct) / 100.0)
+              if err_pct is not None else float(pts[-1][1]) if pts else None)
     held = err_pct is not None and abs(float(err_pct)) <= float(plan["tol_pct"])
     blk: Dict[str, Any] = {
         "basis": "held_torque",
@@ -5122,6 +5151,34 @@ def _bearing_temp(field: Dict[str, Any]) -> Optional[tuple]:
     """
     from motor_ai_sim import mech_losses as ml
     return ml.bearing_temp_from_map(field)
+
+
+def _still_to_go(history: Optional[List[Dict[str, Any]]]) -> str:
+    """How far a loop that ran out of passes still is from its answer, as the
+    end of a sentence; ``""`` when two passes cannot say it.
+
+    The residual is only the NEXT step.  With the ratio ``q`` of the last two
+    corrections and the step ``s`` taken between them, the way left from the last
+    solved temperature is ``s d / (1 - q)``: at a gain of 0.9, ten residuals.
+    """
+    rows = [r for r in history or () if not r.get("phase")][-2:]
+    if len(rows) < 2:
+        return ""
+    left: List[str] = []
+    for part, key in (("the winding", "coil"), ("the magnets", "magnet")):
+        try:
+            d0, d1 = (float(r["T_%s_out" % key]) - float(r["T_%s_in" % key])
+                      for r in rows)
+        except (KeyError, TypeError, ValueError):
+            continue
+        if not d0 or abs(d1) < 0.1:
+            continue
+        if d1 / d0 >= 1.0:
+            return "; the corrections do not get smaller from pass to pass"
+        left.append("%s %+.0f K" % (part, float(rows[0].get("damping_used")
+                                                or 1.0) * d1 / (1.0 - d1 / d0)))
+    return ("; at the pace of the last two passes about this much is left: "
+            + ", ".join(left) if left else "")
 
 
 def _bulk_temp(comp: Dict[str, Any]) -> Optional[float]:
@@ -5648,8 +5705,70 @@ def _coupled_body_bool(body: Dict[str, Any], key: str, default: bool = False) ->
     return bool(v)
 
 
+def _machine_inputs(body: Dict[str, Any], *, answer: bool,
+                    authorization: Optional[str] = None) -> Dict[str, str]:
+    """What the coupled answer reads of the MACHINE and ``cfg`` leaves out:
+    that print is the ELECTROMAGNETIC machine (it drops the insulation cards on
+    purpose and knows a material by its name only).  One short hash per block,
+    so a miss can be said by name.
+
+    * ``insulation`` — the slot and wire insulation cards (thermal map);
+    * ``cards`` — the VALUES of the material and bearing cards;
+    * ``bearings`` — the configuration's bearings (friction, the seat);
+    * ``limits`` — its winding limits and its application (time to the limit,
+      S1, the rated basis);
+
+    and with ``answer`` (the finished answer, not the sine state inside it):
+
+    * ``drive`` — its saved Controller settings, the battery, the duty's own
+      controller record: what a drive reads when the request does not say;
+    * ``mechanical`` — the caller's saved Mechanical settings, when asked.
+    """
+    from motor_ai_sim.config import get_config
+    from motor_ai_sim.routes.simulation import (_EM_INERT_PARTS,
+                                                _card_values_print)
+
+    def _safe(f: Any) -> Any:
+        try:
+            return f()
+        except Exception as exc:  # noqa: BLE001 — a key never fails a solve
+            log.debug("coupled: a key block was not read: %s", exc)
+            return "unread"
+
+    cfg = _safe(lambda: dict(get_config() or {}))
+    cfg = cfg if isinstance(cfg, dict) else {}
+
+    def _bearings() -> Any:
+        from motor_ai_sim.mech_losses import machine_bearings
+        return machine_bearings()[0]
+
+    blocks: Dict[str, Any] = {
+        "insulation": {p: (cfg.get("materials") or {}).get(p)
+                       for p in _EM_INERT_PARTS},
+        "cards": _safe(_card_values_print),
+        "bearings": _safe(_bearings),
+        "limits": [_winding_limit_for(body), _winding_peak_limit_for(body),
+                   _active_application()]}
+    if answer and _coupled_drive(body) in ("pwm", "inverter"):
+        def _saved() -> Any:
+            from motor_ai_sim.inverter import drive_source as _DS
+            rec = _duty_controller_record()
+            return [_DS.controller_block_for(), cfg.get("battery"),
+                    [rec.get(k) for k in ("device", "settings", "topology")]]
+        blocks["drive"] = _safe(_saved)
+    if answer and body.get("mechanical"):
+        def _panel() -> Any:
+            from motor_ai_sim.routes.mechanical import _mech_panel_settings
+            return _mech_panel_settings(authorization)
+        blocks["mechanical"] = _safe(_panel)
+    return {k: hashlib.md5(json.dumps(v, sort_keys=True, default=str)
+                           .encode()).hexdigest()[:12]
+            for k, v in blocks.items()}
+
+
 def _coupled_canonical(body: Dict[str, Any], cooling: Dict[str, Any],
-                       solve_to: str, max_iter: int) -> Dict[str, Any]:
+                       solve_to: str, max_iter: int,
+                       authorization: Optional[str] = None) -> Dict[str, Any]:
     """Every field that can change the coupled answer — the key the brief
     asks for, spelled out field by field:
 
@@ -5683,6 +5802,8 @@ def _coupled_canonical(body: Dict[str, Any], cooling: Dict[str, Any],
       (absent) body key can still be different runs if the user's stored
       Thermal tab changed between them, and only the resolved block sees
       that.
+    * ``machine`` — what the thermal, limit, drive and mechanical halves read
+      of the machine besides (:func:`_machine_inputs`).
     * ``solve_to`` / ``max_iter`` — already inside ``body`` too; pulled out
       explicitly so a future rename/alias inside the body can never quietly
       stop being keyed.
@@ -5699,15 +5820,19 @@ def _coupled_canonical(body: Dict[str, Any], cooling: Dict[str, Any],
         "cfg": _config_physics_fingerprint(with_request_materials=True),
         "body": _RH.round_floats(body_norm),
         "cooling": _RH.round_floats(dict(cooling or {})),
+        "machine": _machine_inputs(body, answer=True,
+                                   authorization=authorization),
         "solve_to": str(solve_to),
         "max_iter": int(max_iter),
     }
 
 
 def _coupled_history_key(body: Dict[str, Any], cooling: Dict[str, Any],
-                         solve_to: str, max_iter: int) -> str:
+                         solve_to: str, max_iter: int,
+                         authorization: Optional[str] = None) -> str:
     return _RH.make_key("coupled.run",
-                        _coupled_canonical(body, cooling, solve_to, max_iter))
+                        _coupled_canonical(body, cooling, solve_to, max_iter,
+                                           authorization))
 
 
 def _coupled_summary(block: Dict[str, Any], solve_to: str) -> str:
@@ -5819,6 +5944,7 @@ def _sine_state_canonical(body: Dict[str, Any], cooling: Dict[str, Any],
         "cfg": _config_physics_fingerprint(with_request_materials=True),
         "body": _RH.round_floats(body_norm),
         "cooling": _RH.round_floats(dict(cooling or {})),
+        "machine": _machine_inputs(body, answer=False),
         "solve_to": str(solve_to),
         "max_iter": int(max_iter),
     }
@@ -5842,6 +5968,11 @@ def _sine_state_miss_reason(body: Dict[str, Any], cooling: Dict[str, Any],
         for k in ("solve_to", "max_iter"):
             if p.get(k) != want[k]:
                 return "a sine state of this machine exists but %s differs" % k
+        pm = p.get("machine") or {}
+        for k, v in want["machine"].items():
+            if pm.get(k) != v:
+                return ("a sine state of this machine exists but its %s changed"
+                        % k)
         pc, wc = p.get("cooling") or {}, want["cooling"]
         for k in sorted(set(pc) | set(wc)):
             if pc.get(k) != wc.get(k):
@@ -5996,6 +6127,8 @@ def _answer_accepted(out: Any) -> bool:
         return False
     if c.get("warning_code") not in (None, "limited_operation"):
         return False
+    if (c.get("em") or {}).get("nonlinear_converged") is False:
+        return False
     return bool(c.get("converged")
                 or (c.get("limited") or {}).get("em_run") is True)
 
@@ -6038,6 +6171,8 @@ def _run(body: Dict[str, Any],
     that serves ``/progress``.
     """
     t0 = time.time()
+    failed_passes: List[str] = []
+    _FAILED_PASSES.set(failed_passes)
     run_id = str(body.get("run_id") or "")
     # A cancel that arrived BEFORE this run started is honoured, not discarded:
     # the id is a fresh nonce per Run (the panel's ``runNonce``), so a pending
@@ -6207,7 +6342,8 @@ def _run(body: Dict[str, Any],
     history_fresh = _coupled_body_bool(body, "fresh", False)
     history_key: Optional[str] = None
     if not _rr.suppressed():
-        history_key = _coupled_history_key(body, cooling, solve_to, max_iter)
+        history_key = _coupled_history_key(body, cooling, solve_to, max_iter,
+                                           authorization)
         if not history_fresh:
             history_hit = _COUPLED_HISTORY.get(history_key)
             if history_hit is not None:
@@ -6574,6 +6710,12 @@ def _run(body: Dict[str, Any],
                                   _dc_msg))
                     refusal_code = "last_pass_dc_unconverged"
                     log.warning("coupled: %s", refusal)
+                    # …and it IS that pass's machine (2026-12-24): the record
+                    # printed the torque, the losses and the temperatures of the
+                    # refused run under this sentence.
+                    em = last_pass["em"]
+                    em_at = (last_pass["coil_temp_c"],
+                             last_pass["magnet_temp_c"])
                     break
                 if not _quot and _dcnote and _dcnote not in dc_notes:
                     # Recorded once, on the loop's own block: the run goes on,
@@ -7026,14 +7168,20 @@ def _run(body: Dict[str, Any],
             # say how far the answer still was; `converged` says whether that is
             # inside `tol_K`.
             # ADAPTIVE step: plain substitution until the corrections misbehave.
-            # A correction that GROWS or FLIPS SIGN against the previous one is
-            # an iteration with gain near or above 1; from then on the step is
-            # halved (and stays halved — a loop that oscillated once is not
-            # trusted with a full step again).  A caller's explicit `damping`
-            # below 1 is honoured as the ceiling either way.
+            # A correction that GROWS, or that SWINGS BACK by more than
+            # `SWING_BACK_OK` of the previous one, is an iteration a full step
+            # does not serve; from then on the step is halved (and stays halved
+            # — a loop that oscillated once is not trusted with a full step
+            # again).  A smaller swing converges fast by itself (2026-12-24: the
+            # magnets' first correction leaves an arbitrary guess, -15.3 K then
+            # +3.1 K on a 40 mm motor; it halved every later step of the WINDING
+            # and the loop took six passes, two of them for nothing).  A caller's
+            # explicit `damping` below 1 is honoured as the ceiling either way.
             if prev_d is not None:
                 for d_new, d_old in ((d_coil, prev_d[0]), (d_mag, prev_d[1])):
-                    if d_old and (d_new * d_old < 0.0 or abs(d_new) > abs(d_old)):
+                    if d_old and (abs(d_new) > abs(d_old)
+                                  or (d_new * d_old < 0.0 and abs(d_new)
+                                      > SWING_BACK_OK * abs(d_old))):
                         damping_eff = min(damping_eff, DAMPING_ON_OSCILLATION)
             prev_d = (d_coil, d_mag)
             history[-1]["damping_used"] = round(float(damping_eff), 3)
@@ -7325,7 +7473,7 @@ def _run(body: Dict[str, Any],
             # torque and, when it misses, re-solved at the SAME temperatures
             # with the corrected current — at most HOLD_LIMIT_MAX_PASSES
             # times.  A re-solve that is refused keeps the pass before it.
-            _i_loop = hold_i
+            _i_loop, _hold_loop = hold_i, (hold_err, hold_at)
             _pt_known = _reuse_lim      # the reused pass is already in the list
             while hold_on and limited and _em_lim:
                 _t_l = _shaft_torque_nm(_em_lim.get("summary") or {})[0]
@@ -7445,6 +7593,11 @@ def _run(body: Dict[str, Any],
                         refusal_code = "limited_pass_refused"
                         log.warning("coupled: %s", refusal)
                         limited = _em_lim = None
+                        # …and so are the current and its torque
+                        if hold_on:
+                            hold_i = _i_loop
+                            hold_err, hold_at = _hold_loop
+                            body = dict(body, I_phase_rms=hold_i)
                         break
                     finally:
                         _ml.BEARING_TEMP_C.reset(_tok)
@@ -7458,6 +7611,34 @@ def _run(body: Dict[str, Any],
                     hold_at = (_t_c, _t_m)
                     if abs(hold_err) <= hold["tol_pct"]:
                         break
+            # THE DC OF THIS PASS (2026-12-24): the loop judges every pass on the
+            # direct current its bridge left in the phases, the S1 passes and the
+            # final PWM passes too; the pass at the limit becomes the record and
+            # was not judged.
+            if limited and _em_lim and inverter is not None:
+                _ok, _quot, _dc, _band, _dcnote = _pwm_dc_verdict(
+                    inverter, _em_lim.get("summary") or {})
+                if not _ok:
+                    refusal = ("the final pass at the limit left unsettled DC "
+                               "at coil %.1f °C / magnet %s °C (%s A, more than "
+                               "the %.2f A this run may be billed on) — the "
+                               "temperatures above are the loop's own last "
+                               "pass, not the state at the limit"
+                               % (_t_c, ("—" if _t_m is None
+                                         else "%.1f" % _t_m), _dc,
+                                  float(_band or 0.0)))
+                    refusal_code = "limited_pass_refused"
+                    log.warning("coupled: %s", refusal)
+                    limited = _em_lim = None
+                    if hold_on:
+                        hold_i = _i_loop
+                        hold_err, hold_at = _hold_loop
+                        body = dict(body, I_phase_rms=hold_i)
+                else:
+                    if not _quot and _dcnote and _dcnote not in dc_notes:
+                        dc_notes.append(_dcnote)
+                        log.warning("coupled: %s", _dcnote)
+                    ripple_quotable = ripple_quotable and _quot
             if (hold_on and limited and _em_lim
                     and abs(hold_i - _i_loop) > 1e-3):
                 # The crossing above was found on the loop's own map, solved
@@ -7655,7 +7836,8 @@ def _run(body: Dict[str, Any],
                     body, cooling=cooling, rpm=rpm_eff,
                     coil_temp_c=t_coil, magnet_temp_c=t_mag,
                     duty=duty_name, mode=str(body.get("mode") or "motor"),
-                    time_to_limit=time_to_limit, pwm=inverter is not None)
+                    time_to_limit=time_to_limit, pwm=inverter is not None,
+                    bearing_temp_c=t_brg)
             except Exception:  # noqa: BLE001 — never fails the loop's own answer
                 log.debug("coupled: the continuous rating could not be found",
                           exc_info=True)
@@ -7731,7 +7913,9 @@ def _run(body: Dict[str, Any],
                             limiting_part=part, limit_c=float(lim_c),
                             controller=ctl,
                             winding_mean=(continuous_rating.get(
-                                "winding_basis") == "mean"))
+                                "winding_basis") == "mean"),
+                            bearing_temp_c=t_brg,
+                            limits=continuous_rating.get("limits_c"))
                     except HTTPException as exc:
                         v = None
                         continuous_rating["verified"] = False
@@ -7770,8 +7954,8 @@ def _run(body: Dict[str, Any],
                         continuous_rating["verification_trial"] = {
                             "verified": False,
                             "passes": v.get("passes"),
-                            "limiting_part": part,
-                            "limit_c": float(lim_c),
+                            "limiting_part": v.get("limiting_part") or part,
+                            "limit_c": v.get("limit_c") or float(lim_c),
                             "actual_c": v.get("actual_c"),
                             "miss_K": v.get("miss_K"),
                             **({"br_loss_pct": v["br_loss_pct"]}
@@ -7803,16 +7987,20 @@ def _run(body: Dict[str, Any],
                             "I_cont_A_rms", i_est)
                         continuous_rating["temperatures_c"] = dict(
                             continuous_rating.get("temperatures_c") or {})
-                        if v.get("actual_c") is not None:
-                            continuous_rating["temperatures_c"][part] = round(
-                                float(v["actual_c"]), 2)
+                        # every judged part off the verified map, and the one
+                        # it stopped at: the network may have named another
+                        continuous_rating["temperatures_c"].update(
+                            v.get("readings_c") or {})
+                        continuous_rating["limiting_part"] = (
+                            v.get("limiting_part") or part)
+                        continuous_rating["settled"] = v.get("settled")
+                        continuous_rating["residual_K"] = v.get("residual_K")
                         if v.get("limiting_part") == _dml.PART:
                             # THE Br LOSS LIMITS, below every temperature card
                             _mag_v = _ccr.field_reading(v["field"], "magnet")
                             if _mag_v is not None:
                                 continuous_rating["temperatures_c"][
                                     "magnet"] = round(float(_mag_v), 2)
-                            continuous_rating["limiting_part"] = _dml.PART
                             continuous_rating["limits_c"] = {
                                 **(continuous_rating.get("limits_c") or {}),
                                 _dml.PART: v["magnet_temp_c"]}
@@ -7847,6 +8035,10 @@ def _run(body: Dict[str, Any],
                         t_coil = v["coil_temp_c"]
                         t_mag = v["magnet_temp_c"]
                         em_at = (t_coil, t_mag)
+                        if v.get("inverter") is not None:
+                            # …with the fundamental THIS pass ran at
+                            inverter = v["inverter"]
+                            v1_ran = float(inverter["v_phase_peak_V"])
                         if v.get("register"):
                             em_passes.append(_register_answer_pass(
                                 "s1_verify", **v["register"]))
@@ -7859,8 +8051,12 @@ def _run(body: Dict[str, Any],
                             # left None, the record's `magnet_temp_max_c` fell
                             # back to the SETPOINT loop's map — a hottest magnet
                             # (86.7 °C) under a magnet temperature (92.3 °C) of
-                            # another solve in one column.
-                            "T_coil_out": None, "T_magnet_out": None,
+                            # another solve in one column.  The magnets are read
+                            # as they went in, at their hottest element.
+                            **{"T_%s_out" % q: (
+                                None if (v.get("map_c") or {}).get(q) is None
+                                else round(float(v["map_c"][q]), 2))
+                               for q in ("coil", "magnet", "bearing")},
                             "T_magnet_max": _component(field, "magnet").get("max"),
                             "P_loss_W": _s_v.get("P_loss_total_W"),
                             "T_em_Nm": _s_v.get("T_em_avg_Nm"),
@@ -7875,7 +8071,8 @@ def _run(body: Dict[str, Any],
                             # rating say which T_j / inverter watts go with
                             # the S1 machine.
                             history[-1].update({
-                                "I_phase_rms_solved_A": v.get("I_cont_A_rms"),
+                                "I_phase_rms_solved_A": em.get(
+                                    "I_phase_rms_solved_A"),
                                 "T_junction_c": v.get("controller_t_j_c"),
                                 "d_T_junction_K": v.get(
                                     "controller_t_j_residual_K"),
@@ -7957,7 +8154,7 @@ def _run(body: Dict[str, Any],
                 _cp_verify_continuous_point(
                     body, continuous_rating, _cp, cooling=cooling,
                     inverter=inverter, controller=ctl, t_coil=t_coil,
-                    t_mag=t_mag)
+                    t_mag=t_mag, t_brg=t_brg)
             if continuous_rating:
                 # The first headline is the network estimate.  Rebuild it
                 # after verification so a failed or missing pass cannot leave
@@ -7975,7 +8172,8 @@ def _run(body: Dict[str, Any],
         # the same machine/point/cooling goes straight to the PWM.
         if (sine_key is not None and sine_reused is None and inverter is None
                 and history and em and field and not runaway
-                and refusal is None and not _rr.suppressed()):
+                and refusal is None and not failed_passes
+                and not _rr.suppressed()):
             try:
                 _SINE_STATE_HISTORY.put(
                     sine_key,
@@ -8359,6 +8557,21 @@ def _run(body: Dict[str, Any],
     # printed as 0 W is an efficiency nobody measured (the house rule the
     # /api/bearings/losses route and the summary already follow).
     _last_summary = (em.get("summary") or {}) if isinstance(em, dict) else {}
+    # THE FIELD of the reported pass (2026-12-24): a time step whose iteration
+    # stayed above its tolerance is averaged into every number of this record.
+    # The Simulation card says so about its own run; the coupled answer, and
+    # the S1 current found with it, did not.
+    field_open: Optional[str] = None
+    if _last_summary.get("nonlinear_converged") is False:
+        _n_open = len(_last_summary.get("nonlinear_unconverged_frames") or [])
+        field_open = (
+            "the magnetic field of the reported pass did not converge%s "
+            "(residual %.1e, tolerance %.1e): its torque ripple and iron loss "
+            "are indicative"
+            % (" in %d time step(s)" % _n_open if _n_open else "",
+               _f(_last_summary, "nonlinear_resid_max", 0.0),
+               _f(_last_summary, "nonlinear_tol", 0.0)))
+        log.warning("coupled: %s", field_open)
     _mech_top: Dict[str, Any] = {}
     for _k in ("bearing_temp_c", "bearing_temp_source", "bearing_temp_note",
                "P_bearings_W", "P_windage_W", "P_mech_extra_W",
@@ -8582,8 +8795,9 @@ def _run(body: Dict[str, Any],
         # of the block so nobody has to read the history to find it.
         **({"dc_notes": list(dc_notes)} if dc_notes else {}),
         **({"warning_code": ("limited_operation" if limited and not refusal
-                             else refusal_code)}
-           if (refusal_code or limited) else {}),
+                             else refusal_code or "field_not_converged")}
+           if (refusal_code or limited or (field_open and converged
+                                           and not runaway)) else {}),
         # A LIMITED run is not an unconverged one, and must not be described as
         # one: the loop stopped deliberately, at a moment the user asked for.
         # The sentence is the block's own — one line, the model in the tooltip.
@@ -8591,11 +8805,10 @@ def _run(body: Dict[str, Any],
                     refusal if refusal else
                     "thermal runaway: no equilibrium at this operating point — "
                     "more cooling or less current" if runaway else
-                    (None if converged else
+                    (field_open if converged else
                      "stopped after %d electromagnetic run(s) without settling "
-                     "inside %g K — raise max_iter, or read the residual below "
-                     "as the honest uncertainty on these temperatures"
-                     % (n_em, tol))),
+                     "inside %g K%s — raise max_iter"
+                     % (n_em, tol, _still_to_go(history)))),
     }
     written = _attach_coupling(em, block)
 
@@ -8641,12 +8854,12 @@ def _run(body: Dict[str, Any],
     # ``history_key`` is the one computed before anything was solved — the
     # inputs it was built from (body, cooling, solve_to, max_iter) are fixed
     # for the whole loop, so it is still the right key for what just ran.
-    if history_key is not None:
+    if history_key is not None and not failed_passes:
         try:
             _COUPLED_HISTORY.put(
                 history_key,
                 params=_coupled_canonical(body_key, cooling, solve_to,
-                                          max_iter),
+                                          max_iter, authorization),
                 summary=_coupled_summary(block, solve_to),
                 payload=out,
                 extra={"alt_carrier": bool(inverter and
@@ -9278,7 +9491,8 @@ def _cp_verify_continuous_point(body: Dict[str, Any],
                                 cooling: Dict[str, Any],
                                 inverter: Optional[Dict[str, Any]],
                                 controller: Optional["_ControllerLoop"],
-                                t_coil: float, t_mag: Optional[float]) -> None:
+                                t_coil: float, t_mag: Optional[float],
+                                t_brg: Optional[float] = None) -> None:
     """Confirm ``block["continuous_point"]`` (``cp``, edited in place) with
     real EM + thermal passes (:func:`_s1_verify`).
 
@@ -9346,7 +9560,8 @@ def _cp_verify_continuous_point(body: Dict[str, Any],
                                  else round(float(temps.get("magnet", t_mag)),
                                             1)),
             limiting_part=part, limit_c=limits[part], controller=controller,
-            max_passes=passes, winding_mean=_wm)
+            max_passes=passes, winding_mean=_wm, bearing_temp_c=t_brg,
+            limits=limits)
 
     v: Optional[Dict[str, Any]] = None
     last: Optional[Tuple[Dict[str, Any], float, float]] = None
@@ -9522,13 +9737,29 @@ _S1_AIM_K = 0.5
 _S1_MAX_PASSES = 3
 
 
+def _temp_at_current(seen: List[Tuple[float, float]], i: float,
+                     ambient_c: float) -> float:
+    """A part's temperature at the current ``i`` (0.1 K, the panel's own
+    precision) from the maps solved so far: a line in I² through the last two,
+    a square law from the ambient while there is one."""
+    i2, t2 = seen[-1]
+    slope = (t2 - ambient_c) / (i2 * i2)
+    if len(seen) >= 2:
+        i1, t1 = seen[-2]
+        if abs(i2 * i2 - i1 * i1) > 1e-6 * i2 * i2 and (t2 - t1) * (i2 - i1) > 0.0:
+            slope = (t2 - t1) / (i2 * i2 - i1 * i1)
+    return round(t2 + slope * (i * i - i2 * i2), 1)
+
+
 def _s1_verify(body: Dict[str, Any], *, cooling: Dict[str, Any], rpm: float,
                inverter: Optional[Dict[str, Any]], i_estimate: float,
                coil_temp_c_guess: float, magnet_temp_c_guess: Optional[float],
                limiting_part: str, limit_c: float,
                max_passes: Optional[int] = None,
                controller: Optional["_ControllerLoop"] = None,
-               winding_mean: bool = False
+               winding_mean: bool = False,
+               bearing_temp_c: Optional[float] = None,
+               limits: Optional[Mapping[str, Any]] = None
                ) -> Dict[str, Any]:
     """CONFIRM the S1 network estimate with a real EM pass, at the current
     the estimate found — never trust the network alone.
@@ -9586,16 +9817,56 @@ def _s1_verify(body: Dict[str, Any], *, cooling: Dict[str, Any], rpm: float,
     loop's own passes do; the last pass's remaining step is the record's
     ``t_j_residual_K``.  A pass that refuses puts the controller back to
     the last pass that solved.
+
+    ``bearing_temp_c`` — the seat the first pass is billed at (the loop's last
+    one); every pass after it is billed at its predecessor's own map, both
+    halves alike, exactly as the loop does.  ``None`` = the machine's saved
+    bearing temperature.
+
+    ``limits`` — the card limit of EVERY judged part (the rating's
+    ``limits_c``).  The network may name the wrong part, so a current holds only
+    when no part of the real map is over its own limit; the next one is the
+    least any part allows, and ``limiting_part`` is the part it stopped at.
+
+    A PASS ALSO HAS TO AGREE WITH ITSELF, as every pass of the loop does: the
+    temperatures it was solved at against the ones its own map gives, inside the
+    loop's tolerances.  One that does not is solved again at the map's while
+    passes remain; what is left is in ``residual_K``.
+
+    A VOLTAGE-FED PASS DRAWS ITS OWN CURRENT.  That one is judged and reported,
+    never the requested one, and the next fundamental comes from the loop's own
+    regulator through the passes already solved.  ``i_now`` is the terminal
+    current, the inverter's target and the drawn current are the winding's.
     """
+    from motor_ai_sim import mech_losses as _ml
+
     amb = _ccr._num((cooling or {}).get("ambient_temp"))
     if amb is None:
         amb = 25.0
+    t_brg = _ccr._num(bearing_temp_c)
     i_now = float(i_estimate)
     last: Dict[str, Any] = {}
-    touch = limiting_part in _ccr.SLOW_PARTS
+    # terminal over winding current, and what the loop's inverter draws
+    k_line, i_drawn, v1_pts = 1.0, None, []        # type: float, Any, List[tuple]
+    if inverter is not None:
+        from motor_ai_sim.routes.simulation import _effective_star_delta as _esd
+        k_line = math.sqrt(3.0) if _esd(body.get("star_delta")) == "delta" else 1.0
+        i_drawn = (_ccr._num(inverter.get("target_I_phase_rms_A"))
+                   or (_ccr._num(body.get("I_phase_rms")) or i_now) / k_line)
     if max_passes is None:
-        max_passes = _ccr.TOUCH_MAX_PASSES if touch else _S1_MAX_PASSES
-    trials: List[Tuple[float, float]] = []
+        max_passes = (_ccr.TOUCH_MAX_PASSES if limiting_part in _ccr.SLOW_PARTS
+                      else _S1_MAX_PASSES)
+    judged = {str(p): float(v) for p, v in (limits or {}).items()
+              if _ccr._num(v) is not None}
+    judged[limiting_part] = float(limit_c)
+
+    def _under(p: str) -> float:
+        """How far under its limit a part may sit and still be AT it [K]."""
+        return (_ccr.TOUCH_UNDER_TOL_K if p in _ccr.SLOW_PARTS
+                else _S1_UNDER_TOL_K)
+
+    trials: Dict[str, List[Tuple[float, float]]] = {}
+    seen: Dict[str, List[Tuple[float, float]]] = {}
     # THE Br LOSS OF EVERY PASS (owner 2026-12-23): a current whose magnets
     # lose more than `demag_limit.BR_LOSS_LIMIT_PCT` is not accepted.  Once one
     # pass is over it the current is searched on the loss instead, for at most
@@ -9603,7 +9874,8 @@ def _s1_verify(body: Dict[str, Any], *, cooling: Dict[str, Any], rpm: float,
     br_trials: List[Tuple[float, float]] = []
     safe: Optional[Dict[str, Any]] = None
     _extra = _dml.CURRENT_MAX_EXTRA if int(max_passes) > 1 else 0
-    for k in range(max(int(max_passes), 1) + _extra):
+    _again = False
+    for k in range(max(int(max_passes), 1) + _extra + 1):
         _progress.update(phase="S1 verification %d/%d — EM at %.1f A"
                                % (k + 1, max_passes, i_now))
         body_at = dict(body)
@@ -9611,56 +9883,64 @@ def _s1_verify(body: Dict[str, Any], *, cooling: Dict[str, Any], rpm: float,
         inv_at = None
         if inverter is not None:
             # THE FUNDAMENTAL, not the current, is what a PWM run is actually
-            # fed — scaled by the same ratio the current moved by, as a
-            # STARTING guess for this one pass, exactly as "AT THE LIMIT"
-            # drives its own extra pass with the loop's inverter rather than
-            # re-regulating it: one pass, and whatever current it actually
-            # draws is recorded, not chased to an exact target.
-            inv_at = dict(inverter)
-            ratio = (i_now / float(inverter.get("target_I_phase_rms_A") or i_now
-                                   or 1.0))
-            if _ccr._num(inv_at.get("v_phase_peak_V")):
-                inv_at["v_phase_peak_V"] = float(inv_at["v_phase_peak_V"]) * ratio
-            inv_at["target_I_phase_rms_A"] = i_now
+            # fed, and it is mostly back-EMF: the regulator's step, not a
+            # fundamental in proportion to the current.
+            inv_at = dict(inverter, target_I_phase_rms_A=i_now / k_line)
+            _aim = _regulate_v1(dict(inv_at, i_tol_pct=0.0), i_drawn, v1_pts)
+            for _q in ("v_phase_peak_V", "v_phase_peak_at_modulation_ceiling"):
+                if _q in (_aim or {}):
+                    inv_at[_q] = _aim[_q]
         _ctl_st = controller.state() if controller is not None else None
         try:
             if controller is not None:
-                controller.reseed(i_now)
-            em_v = _em_run(body_at, coil_temp_c=coil_temp_c_guess,
-                           magnet_temp_c=magnet_temp_c_guess, inverter=inv_at,
-                           controller=controller)
-            _map_v, _src_v = None, None
-            if inv_at is not None:
-                # THE RUN'S OWN LOSS MAP, handed over exactly as the loop's
-                # passes hand theirs: a voltage-fed run's map is not findable
-                # by a lookup keyed on a requested sine current.
-                try:
-                    _map_v, _src_v = _pwm_loss_map(
-                        body_at, em_v, inv_at, coil_temp_c=coil_temp_c_guess,
-                        magnet_temp_c=magnet_temp_c_guess,
-                        controller=controller)
-                except _NoLossMap:
-                    em_v = _em_run(body_at, coil_temp_c=coil_temp_c_guess,
-                                   magnet_temp_c=magnet_temp_c_guess,
-                                   inverter=inv_at, controller=controller,
-                                   fresh=True)
+                controller.reseed(i_now / k_line)
+            _tok = _ml.BEARING_TEMP_C.set(t_brg)
+            try:
+                em_v = _em_run(body_at, coil_temp_c=coil_temp_c_guess,
+                               magnet_temp_c=magnet_temp_c_guess, inverter=inv_at,
+                               controller=controller)
+                _map_v, _src_v = None, None
+                if inv_at is not None:
+                    _dc = _pwm_dc_verdict(inv_at, em_v.get("summary") or {})
+                    if not _dc[0]:
+                        raise _refuse(
+                            "the S1 verification run did not settle: %s A of DC "
+                            "is left, more than the %.2f A it may be billed on"
+                            % (_dc[2], float(_dc[3] or 0.0)), ["drive"],
+                            code="pwm_dc_unconverged")
+                    # THE RUN'S OWN LOSS MAP, handed over exactly as the loop's
+                    # passes hand theirs: a voltage-fed run's map is not findable
+                    # by a lookup keyed on a requested sine current.
                     try:
                         _map_v, _src_v = _pwm_loss_map(
-                            body_at, em_v, inv_at,
-                            coil_temp_c=coil_temp_c_guess,
+                            body_at, em_v, inv_at, coil_temp_c=coil_temp_c_guess,
                             magnet_temp_c=magnet_temp_c_guess,
                             controller=controller)
-                    except _NoLossMap as _nm:
-                        raise _refuse(
-                            "the S1 verification run left no per-element loss "
-                            "map (%s)" % _nm.reason, ["drive"],
-                            code="pwm_no_loss_map")
+                    except _NoLossMap:
+                        em_v = _em_run(body_at, coil_temp_c=coil_temp_c_guess,
+                                       magnet_temp_c=magnet_temp_c_guess,
+                                       inverter=inv_at, controller=controller,
+                                       fresh=True)
+                        try:
+                            _map_v, _src_v = _pwm_loss_map(
+                                body_at, em_v, inv_at,
+                                coil_temp_c=coil_temp_c_guess,
+                                magnet_temp_c=magnet_temp_c_guess,
+                                controller=controller)
+                        except _NoLossMap as _nm:
+                            raise _refuse(
+                                "the S1 verification run left no per-element loss "
+                                "map (%s)" % _nm.reason, ["drive"],
+                                code="pwm_no_loss_map")
+            finally:
+                _ml.BEARING_TEMP_C.reset(_tok)
             _progress.update(phase="S1 verification %d/%d — thermal"
                                    % (k + 1, max_passes))
             _cap_v: Dict[str, Any] = {}
             field_v = _thermal_solve(
                 body_at, cooling, coil_temp_c=coil_temp_c_guess,
                 magnet_temp_c=magnet_temp_c_guess, rpm=rpm,
+                bearing_temp_c=t_brg,
                 n_steps_per_period=(inv_at["n_steps_per_period"]
                                     if inv_at is not None else None),
                 em_map=_map_v, em_loss_source=_src_v, capture=_cap_v)
@@ -9675,31 +9955,47 @@ def _s1_verify(body: Dict[str, Any], *, cooling: Dict[str, Any], rpm: float,
                             "verification trial stands; S1 remains unverified"
                             % (k + 1, _detail_text(exc)))
             break
+        # …and the seat this map gives is the next pass's.
+        _seat_in, _seat_v = t_brg, _bearing_temp(field_v)
+        if _seat_v is not None:
+            t_brg = float(_seat_v[0])
         _d_tj_v = None
         if controller is not None:
             # THE DEVICES AT THE S1 CURRENT: re-converged on this pass.
             _d_tj_v = controller.step(em_v, it=k + 1, phase="s1_verify")
         i_solved = _ccr._num((em_v.get("summary") or {}).get("I_phase_rms_A")) \
             or _ccr._num(em_v.get("I_phase_rms_solved_A")) or i_now
+        if inv_at is not None:
+            inverter = inv_at
+            i_drawn = (_ccr._num(em_v.get("I_phase_rms_solved_A"))
+                       or i_now / k_line)
+            i_solved = i_drawn * k_line
+        # EVERY judged part off THIS pass's real map — the winding / magnet
+        # from the components, the housing / structure from the heat path's
+        # solved body node (`field_reading`) — and the current each allows.
+        readings = {p: _ccr.field_reading(field_v, p, winding_mean=winding_mean)
+                    for p in judged}
+        misses = {p: round(t - judged[p], 3) for p, t in readings.items()
+                  if t is not None}
+        allowed: Dict[str, float] = {}
+        for p in misses:
+            trials.setdefault(p, []).append((float(i_solved),
+                                             float(readings[p])))
+            allowed[p] = _ccr.touch_next_current(
+                trials[p], limit_c=judged[p], ambient_c=amb,
+                aim_k=(_ccr.TOUCH_AIM_K if p in _ccr.SLOW_PARTS
+                       else _S1_AIM_K))
+        # ONE-SIDED (2026-10-19): a verified S1 point is never OVER a limit —
+        # two-sided ±3 K let a "verified" point sit up to 3 K over, which the
+        # record's own time to the limit then calls short-time — and at most
+        # `_under` under it (the rated point is the coils AT 180 °C, not
+        # somewhere below it).
+        _over = any(m > 0.0 for m in misses.values())
         node = limiting_part
-        # The part's own reading off THIS pass's real map — the winding /
-        # magnet hot spot from the components, the housing / structure from
-        # the heat path's solved body node (`field_reading`).
-        actual = _ccr.field_reading(field_v, limiting_part,
-                                    winding_mean=winding_mean)
-        miss = None if actual is None else round(actual - float(limit_c), 3)
-        if miss is None:
-            _held = False
-        elif touch:
-            _held = (-_ccr.TOUCH_UNDER_TOL_K <= miss
-                     <= _ccr.TOUCH_OVER_TOL_K)
-        else:
-            # ONE-SIDED (2026-10-19): a verified S1 point is never OVER its
-            # limit — two-sided ±3 K let a "verified" point sit up to 3 K over,
-            # which the record's own time to the limit then calls short-time —
-            # and at most `_S1_UNDER_TOL_K` under (the rated point is the coils
-            # AT 180 °C, not somewhere below it).
-            _held = -_S1_UNDER_TOL_K <= miss <= 0.0
+        if node in misses and (_over or misses[node] < -_under(node)):
+            node = min(allowed, key=lambda p: allowed[p])
+        actual, miss = readings.get(node), misses.get(node)
+        _held = (miss is not None and not _over and miss >= -_under(node))
         _loss = _dml.loss_pct(em_v.get("summary"))
         _mag_v = _ccr.field_reading(field_v, "magnet")
         _over_br = _dml.over(_loss)
@@ -9708,15 +10004,30 @@ def _s1_verify(body: Dict[str, Any], *, cooling: Dict[str, Any], rpm: float,
         if _loss is not None and (_over_br or br_trials):
             br_trials.append((float(i_solved), float(_loss)))
         _inside = (bool(br_trials) and not _over_br and miss is not None
-                   and miss <= (_ccr.TOUCH_OVER_TOL_K if touch else 0.0)
+                   and not _over
                    and (_mag_v is None or magnet_temp_c_guess is None
                         or _mag_v <= float(magnet_temp_c_guess) + 2.0))
         _by_br = False
         if _inside and not _held and _dml.close(_loss):
             _held = _by_br = True
-        last = {"verified": _held,
+        # THE PASS AGAINST ITSELF: what it was solved at, what its map gives.
+        # The magnets at their hottest element, the temperature S1 judges.
+        own = {"coil": _bulk_temp(_component(field_v, "winding")),
+               "magnet": _mag_v,
+               "bearing": None if _seat_v is None else float(_seat_v[0])}
+        _at = {"coil": coil_temp_c_guess, "magnet": magnet_temp_c_guess,
+               "bearing": _seat_in}
+        residual = {q: round(abs(float(own[q]) - float(_at[q])), 2)
+                    for q in _at if _at[q] is not None and own[q] is not None}
+        _settled = all(r <= (BEARING_TOL_K if q == "bearing" else DEFAULT_TOL_K)
+                       for q, r in residual.items())
+        last = {"verified": _held, "limiting_part": node,
+                "limit_c": judged[node],
+                "readings_c": {p: round(float(t), 2)
+                               for p, t in readings.items() if t is not None},
+                "map_c": own, "residual_K": residual, "settled": _settled,
                 "passes": k + 1, "miss_K": miss, "I_cont_A_rms": round(i_solved, 3),
-                "em": em_v, "field": field_v,
+                "em": em_v, "field": field_v, "inverter": inv_at,
                 "coil_temp_c": coil_temp_c_guess,
                 "magnet_temp_c": magnet_temp_c_guess,
                 "actual_c": actual,
@@ -9764,25 +10075,11 @@ def _s1_verify(body: Dict[str, Any], *, cooling: Dict[str, Any], rpm: float,
             _i_br = _dml.next_current(
                 br_trials, magnet_rise_k=float(
                     (_mag_v if _mag_v is not None else amb) - amb))
-            if actual is not None:
-                # never past the current the temperature card allows
-                trials.append((float(i_solved), float(actual)))
-                _i_br = min(_i_br, _ccr.touch_next_current(
-                    trials, limit_c=float(limit_c), ambient_c=amb,
-                    **({} if touch else {"aim_k": _S1_AIM_K})))
-            # …and the temperatures follow the current, from this pass's map
-            _k2 = (_i_br / float(i_solved)) ** 2
-            if _mag_v is not None and magnet_temp_c_guess is not None:
-                magnet_temp_c_guess = round(amb + (_mag_v - amb) * _k2, 1)
-            _coil_v = _component(field_v, "winding").get(
-                "mean" if winding_mean else "max")
-            if _ccr._num(_coil_v) is not None:
-                coil_temp_c_guess = round(
-                    amb + (float(_coil_v) - amb) * _k2, 1)
-            i_now = _i_br
-            continue
-        if last["verified"] or actual is None or k >= max_passes - 1:
-            if actual is None:
+            # never past the current the temperature cards allow
+            i_next = min([_i_br, *allowed.values()])
+        elif (miss is None or k >= max_passes - 1
+              or (last["verified"] and _settled)):
+            if miss is None:
                 last["note"] = ("the verification map carries no %s reading, "
                                 "so the miss could not be judged" % node)
             elif not last["verified"]:
@@ -9792,15 +10089,25 @@ def _s1_verify(body: Dict[str, Any], *, cooling: Dict[str, Any], rpm: float,
                                 "unverified" % (abs(miss), "over" if miss > 0
                                                   else "under", k + 1))
             break
-        # A correction, from the REAL map's readings: the square law first,
-        # the secant through the real readings once there are two.
-        trials.append((float(i_solved), float(actual)))
-        if touch:
-            i_now = _ccr.touch_next_current(trials, limit_c=float(limit_c),
-                                            ambient_c=amb)
-            continue
-        i_now = _ccr.touch_next_current(trials, limit_c=float(limit_c),
-                                        ambient_c=amb, aim_k=_S1_AIM_K)
+        else:
+            # a correction from the REAL map's readings (the square law first,
+            # the secant through them once there are two) — or the same current
+            # again, at the temperatures its own map gave
+            i_next = i_now if last["verified"] else min(allowed.values())
+            if last["verified"] and not _again:
+                # that pass is not taken from the search for the current
+                _again, max_passes = True, int(max_passes) + 1
+        # …and the temperatures follow the current, from the real maps.
+        for q in ("coil", "magnet"):
+            if own[q] is not None:
+                seen.setdefault(q, []).append((float(i_solved), float(own[q])))
+        if own["magnet"] is not None and magnet_temp_c_guess is not None:
+            magnet_temp_c_guess = _temp_at_current(seen["magnet"], i_next, amb)
+        if node == "winding" and winding_mean and not br_trials:
+            coil_temp_c_guess = round(judged[node], 1)     # the coils AT it
+        elif own["coil"] is not None:
+            coil_temp_c_guess = _temp_at_current(seen["coil"], i_next, amb)
+        i_now = i_next
     return last
 
 
@@ -9916,7 +10223,8 @@ def _continuous_rating_for_loop(body: Dict[str, Any], *, cooling: Dict[str, Any]
                                 magnet_temp_c: Optional[float], duty: str,
                                 mode: str,
                                 time_to_limit: Optional[Dict[str, Any]] = None,
-                                pwm: bool = False
+                                pwm: bool = False,
+                                bearing_temp_c: Optional[float] = None
                                 ) -> Optional[Dict[str, Any]]:
     """The S1 rating for ``solve_to: continuous`` — ONE condition (this duty's
     own cooling, no patch), from the pass the loop already made.
@@ -9958,6 +10266,9 @@ def _continuous_rating_for_loop(body: Dict[str, Any], *, cooling: Dict[str, Any]
     point["coil_temp_c"] = float(coil_temp_c)
     point["magnet_temp_c"] = (None if magnet_temp_c is None
                               else float(magnet_temp_c))
+    if bearing_temp_c is not None:
+        # the friction heat of these maps at the loop's own seat
+        point["bearing_temp_c"] = float(bearing_temp_c)
 
     capture: Dict[str, Any] = {}
     try:

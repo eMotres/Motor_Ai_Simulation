@@ -179,9 +179,12 @@ def test_administrators_engineers_and_agent_accounts_take_a_motor_and_nobody_els
 
 
 def test_a_take_that_exists_works_on_for_its_holder_and_only_our_own_side_is_told_to_take(stack):
-    c, plain = stack, stack.hdr(CUST)
+    from motor_ai_sim import users as U
     from motor_ai_sim.routes import family
+    c, plain = stack, stack.hdr(CUST)
+    U.set_motor_grants(CUST, all_motors=False, dies=[], configs=[f"{DIE}/{CFG}"])               # a motor he may see, as when he took it
     t = takes.create(DIE, CFG, "config", CUST, "", "from before", family.catalog_fingerprint(DIE, CFG))
+    dr.seed_take_ledger(t)
     assert c.get(f"/api/take/{t['id']}", headers=plain).json()["take"]["holder"] == CUST
     assert c.get(f"/api/take/{t['id']}/report", headers=plain).status_code == 200
     assert c.delete(f"/api/take/{t['id']}", headers=plain).status_code == 200 and takes.active() == []

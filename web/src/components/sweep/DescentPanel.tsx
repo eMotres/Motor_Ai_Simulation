@@ -93,6 +93,10 @@ const Group: React.FC<{ label: string; children: React.ReactNode }> = ({ label, 
   </Box>
 );
 
+/** Why the final check refused: the reason of the run and of every design that dropped out. */
+const finalReasons = (v: any): string => [v?.reason, ...(v?.failed || []).map((f: any) =>
+  `${Object.entries(f.overrides || {}).map(([k, x]) => `${k}=${x}`).join(', ')}: ${f.reason}`)].filter(Boolean).join(' · ');
+
 const RS_STALE = 'The run settings changed since they were shown. Check the line above and press Run again.';
 
 const DescentPanel: React.FC<{ chartsOnly?: boolean }> = ({ chartsOnly = false }) => {
@@ -884,8 +888,16 @@ const DescentPanel: React.FC<{ chartsOnly?: boolean }> = ({ chartsOnly = false }
       </>)}
 
       {st.final_validation_status === 'failed' && (
-        <Typography variant="caption" color="error" sx={{ display: 'block', mb: 1 }}>
-          Final 6× validation failed; verify a point at 6× to apply it.
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mb: 1 }}>
+          <Typography variant="caption" color="error">
+            Final 6× validation failed; verify a point at 6× to apply it.
+          </Typography>
+          <HelpTip title={finalReasons(st.final_validation)} />
+        </Box>
+      )}
+      {st.final_validation_status === 'certified' && st.final_validation?.start_is_best && (
+        <Typography variant="caption" sx={{ display: 'block', color: '#f59e0b', mb: 1 }}>
+          {shaftTx('optimizerStartStaysBest')}
         </Typography>
       )}
       {st.final_validation_status === 'certified' && (st.final_validation?.dropped_count ?? 0) > 0 && (
@@ -893,8 +905,7 @@ const DescentPanel: React.FC<{ chartsOnly?: boolean }> = ({ chartsOnly = false }
           <Typography variant="caption" sx={{ color: '#f59e0b' }}>
             {st.final_validation.dropped_count} finalist(s) failed 6× and dropped out
           </Typography>
-          <HelpTip title={(st.final_validation.failed || []).map((f: any) =>
-            `${Object.entries(f.overrides || {}).map(([k, v]) => `${k}=${v}`).join(', ')}: ${f.reason}`).join(' · ')} />
+          <HelpTip title={finalReasons(st.final_validation)} />
         </Box>
       )}
 

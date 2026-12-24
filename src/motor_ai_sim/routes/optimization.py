@@ -5927,7 +5927,18 @@ def _finalize_standard_shortlist(
                     failed=failed, shortlist_count=len(shortlisted))
     validated.sort(key=lambda row: row["cost"])
     winner = validated[0]
-    return {"status": "certified", "reason": "", "sampling_purpose": _FINAL_PURPOSE,
+    # THE START DESIGN TAKES PART.  It is solved at the same quality (baseline A) and it is what the run was asked to improve; a
+    # shortlisted design the final numbers put below it used to be certified as "best".  On a tie the start stays: nothing is won.
+    start_is_best = False
+    if _final_feasibility(base_a["res"])[0]:
+        cost0, F0 = score(base_a["res"], standard_base)
+        if math.isfinite(float(cost0)) and math.isfinite(float(F0)) and float(cost0) <= winner["cost"]:
+            start_is_best = True
+            winner = {"x": dict(base_x), "current_a": float(base_current), "res": base_a["res"],
+                      "cost": float(cost0), "F": float(F0), "out": base_a}
+            log.info("final validation: no shortlisted design is better than the start design (cost %.6g against %.6g)",
+                     float(cost0), validated[0]["cost"])
+    return {"status": "certified", "reason": "", "sampling_purpose": _FINAL_PURPOSE, "start_is_best": start_is_best,
             "shortlist_limit": int(limit), "shortlist_count": len(shortlisted),
             "validated": validated, "failed": failed, "winner": winner,
             "baseline": standard_base, "baseline_bump": base_b["res"],
@@ -5944,6 +5955,7 @@ def _publish_standard_final(result: Dict[str, Any], validation: Dict[str, Any],
     public = {k: validation.get(k) for k in (
         "status", "reason", "sampling_purpose", "shortlist_limit",
         "shortlist_count", "shortlist_only", "timings")}
+    public["start_is_best"] = bool(validation.get("start_is_best"))     # no shortlisted design beat the start design
     public["validated_count"] = len(validation.get("validated") or [])
     # Finalists that failed their standard solve and DROPPED OUT (the run still
     # certifies from the others) — by name, with the reason, never silently.

@@ -110,6 +110,44 @@ def test_one_failing_finalist_drops_out_and_is_reported(monkeypatch):
     assert O._descent_state["apply_eligible"] is True
 
 
+def _ranked(cost_of, evaluate=_out):
+    """The final ranking with ``cost_of[g]`` as the cost of design g (0 = the start design)."""
+    points = [{"kind": "cmaes", "overrides": {"g": 2}, "current_a": 10.0, "eff": 0.8, "td": 4.0, "ripple": 4.0,
+               "v_peak": 2.0, "thd": 1.0}]
+    of_eff = {0.50: 0, 0.70: 1, 0.95: 2, 0.9: 1, 0.8: 2}
+    return O._finalize_standard_shortlist(
+        points=points, best_x={"g": 1}, best_metrics={"efficiency": 0.9, "current_a": 10.0},
+        coarse_base={"efficiency": 0.5, "_bline": {"w_td": 1.0, "w_eff": 1.0}}, base_x={"g": 0},
+        base_current=10.0, bump_pct=10.0, evaluate=evaluate,
+        score=lambda m, b: (cost_of[of_eff[m["efficiency"]]], -cost_of[of_eff[m["efficiency"]]]))
+
+
+def test_a_design_that_is_worse_than_the_start_design_is_not_the_best_of_the_run(monkeypatch):
+    """The start design is solved at the same final quality.  A winner below it was certified and offered for Apply."""
+    final = _ranked({0: 0.0, 1: 0.0006, 2: 0.004})
+    assert final["status"] == "certified" and final["start_is_best"] is True
+    assert final["winner"]["x"] == {"g": 0} and final["winner"]["current_a"] == 10.0 and final["winner"]["F"] == 0.0
+    assert [v["x"] for v in final["validated"]] == [{"g": 1}, {"g": 2}]                 # still reported
+    monkeypatch.setattr(O, "_descent_state", {"cancel": False})
+    result = {"best": {"overrides": {"g": 1}}}
+    assert O._publish_standard_final(result, final, [])
+    assert result["best"]["x"] == {"g": 0} and result["final_validation"]["start_is_best"] is True
+    # a tie: nothing is gained, the start design stays
+    assert _ranked({0: 0.0, 1: 0.0, 2: 0.004})["start_is_best"] is True
+
+
+def test_a_better_design_wins_and_a_start_design_that_breaks_a_limit_does_not_take_part():
+    final = _ranked({0: 0.0, 1: -0.01, 2: 0.004})
+    assert final["start_is_best"] is False and final["winner"]["x"] == {"g": 1}
+    saved = dict(O._RUN_LIMITS)
+    try:
+        O._RUN_LIMITS["eff_min"] = 0.6                              # the start design has 50 %
+        final = _ranked({0: 0.0, 1: 0.0006, 2: 0.004})
+        assert final["start_is_best"] is False and final["winner"]["x"] == {"g": 1}
+    finally:
+        O._RUN_LIMITS.update(saved)
+
+
 def test_standard_quality_requires_explicit_purpose_convergence_and_resolution():
     good = _out({"g": 1}, 10.0)
     assert O._standard_quality(good)[0]

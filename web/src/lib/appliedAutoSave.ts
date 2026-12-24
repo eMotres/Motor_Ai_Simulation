@@ -14,7 +14,8 @@
 //     geometry validator clamped is reported instead of filed silently;
 //   * a failed save is LOUD.  The caller shows the reason; the apply stands.
 
-import { getActiveMotor, readMeshSettings, readSimSettings } from '../components/common/motorSettings';
+import { presetOnScreen, readMeshSettings, readSimSettings } from '../components/common/motorSettings';
+import { activeDuty } from './dutySettings';
 
 const API = import.meta.env.VITE_API_URL ?? 'http://localhost:8001';
 
@@ -63,10 +64,13 @@ function numbersOnly(o?: Record<string, unknown>): Record<string, number> | unde
  * succeeded — it is returned, and the card shows it.
  */
 export async function autoSaveAppliedDesign(prov: ApplyProvenance): Promise<AppliedSaveResult> {
-  const active = getActiveMotor();
+  // The server writes the design INTO the preset named as its source, so that must be the one on screen: a saved copy of another
+  // motor stays as it is, and a design made on a catalogue point is named after that point.
+  const active = presetOnScreen();
+  const catalog = active ? null : activeDuty();
   const body = {
     mode: prov.mode,
-    source_name: active?.name ?? '',
+    source_name: active?.name ?? (catalog ? `${catalog.die} / ${catalog.config}` : ''),
     source_id: active?.id ?? '',
     run_id: prov.runId ?? '',
     objective: prov.objective ?? '',

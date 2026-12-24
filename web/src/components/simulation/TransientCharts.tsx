@@ -23,6 +23,8 @@ import { geoSigsDiffer, geoSignature } from '../common/geoSig';
 import { assignmentSignature } from '../../lib/dutyMaterials';
 import { activeDuty, dutyKey } from '../../lib/dutySettings';
 import { lastTransientOf, markLastTransientOf, restoreActiveStoredRun } from '../../lib/dutyRuns';
+import { isDelta, lineVoltages } from '../../lib/lineVoltages';
+import { refinedFitsRun, type RippleRefined } from '../../lib/rippleAccuracy';
 // THE REQUEST BODY of an Electromagnetic run — shared with the Thermal tab,
 // which builds the same one when it has to make the run its own solve was
 // missing.  See lib/emRunPayload.
@@ -732,6 +734,9 @@ const TransientCharts: React.FC<Props> = ({ gamma_deg = 0, I_phase_rms = 85, onS
       try { window.dispatchEvent(new CustomEvent('sim-ripple-refine-state', { detail })); } catch { /* SSR */ }
     };
     say({ busy: true });
+    // the run and the catalogue point on the card at this moment: the answer comes minutes later and belongs to them alone
+    const asked = dataRef.current, pointOf = () => { const a = activeDuty(); return a ? dutyKey(a.die, a.config, a.duty) : null; };
+    const askedPoint = pointOf();
     try {
       const p: Record<string, unknown> = {
         ...buildEmRunPayload({
@@ -754,6 +759,11 @@ const TransientCharts: React.FC<Props> = ({ gamma_deg = 0, I_phase_rms = 85, onS
       }
       const blk = (j.result?.raw as { ripple_refined?: unknown } | undefined)?.ripple_refined;
       if (!blk) throw new Error('no refined ripple in the answer');
+      const now = dataRef.current;
+      if (!refinedFitsRun(blk as RippleRefined, now?.summary?.T_em_avg_Nm,
+        now?.computed_at === asked?.computed_at && now?._geoSig === asked?._geoSig && pointOf() === askedPoint)) {
+        throw new Error('the point on the card is not the one that was refined; run it, then refine again');
+      }
       setData((prev) => {
         if (!prev?.summary) return prev;
         const next = { ...prev, summary: { ...prev.summary, ripple_refined: blk } } as TransientPayload;
@@ -1100,15 +1110,12 @@ const TransientCharts: React.FC<Props> = ({ gamma_deg = 0, I_phase_rms = 85, onS
       P_tot: data.P_loss_total_W[i],
       I_A:   data.I_A[i], I_B: data.I_B[i], I_C: data.I_C[i],
       V_A:   data.V_A[i], V_B: data.V_B[i], V_C: data.V_C[i],
-      // Line-to-line voltages — what a wye-connected inverter actually applies.
-      // Zero-sequence (triplen) content cancels in the differences by physics;
-      // any SHAPE difference between the three pairs is phase unbalance.
-      V_AB:  (Number.isFinite(data.V_A[i]) && Number.isFinite(data.V_B[i]))
-               ? data.V_A[i] - data.V_B[i] : 0,
-      V_BC:  (Number.isFinite(data.V_B[i]) && Number.isFinite(data.V_C[i]))
-               ? data.V_B[i] - data.V_C[i] : 0,
-      V_CA:  (Number.isFinite(data.V_C[i]) && Number.isFinite(data.V_A[i]))
-               ? data.V_C[i] - data.V_A[i] : 0,
+      // Line-to-line voltages — what the inverter actually applies (star: the
+      // differences, delta: the windings, lib/lineVoltages).  Zero-sequence
+      // (triplen) content is gone in both; any SHAPE difference between the
+      // three pairs is phase unbalance.
+      ...(([V_AB, V_BC, V_CA]) => ({ V_AB, V_BC, V_CA }))(
+        lineVoltages(data.V_A[i], data.V_B[i], data.V_C[i], isDelta(data.summary?.star_delta))),
       // What the SOURCE applied at this step — the inverter's pole voltage
       // under PWM, the commanded current for the imposed-current sources
       // (where the solver ships no arrays because the current IS the applied
@@ -1457,13 +1464,13 @@ const TransientCharts: React.FC<Props> = ({ gamma_deg = 0, I_phase_rms = 85, onS
     return { rows: rows.map(r => ({ ...r, pct: v1 > 1e-9 ? (100 * r.amp / v1) : 0 })), v1, thd, thdLL };
   }, [data]);
 
-  // Line-to-line voltage harmonic spectrum — DFT of the ACTUAL differences
-  // V_A−V_B / V_B−V_C / V_C−V_A (3-pair magnitude average, same convention as
+  // Line-to-line voltage harmonic spectrum — DFT of the ACTUAL line voltages
+  // of the chart above (lib/lineVoltages; 3-pair magnitude average, same convention as
   // the backend summary THD_LL).  Triplen (3/9/15…) orders cancel in the
   // differences by physics, so their bars sit at ≈0 here — the visual proof of
   // why THD_LL excludes them; residual triplen bars expose phase unbalance.
   // The THD of this spectrum IS the line-to-line THD a sinusoidal FOC drive
-  // fights, and V₁_LL ≈ √3·V₁_phase.
+  // fights, and V₁_LL ≈ √3·V₁_phase in star, V₁_phase in delta.
   const vllHarm = React.useMemo(() => {
     if (!data?.V_A?.length || !data?.V_B?.length || !data?.V_C?.length
         || data.V_B.length !== data.V_A.length
@@ -1472,12 +1479,9 @@ const TransientCharts: React.FC<Props> = ({ gamma_deg = 0, I_phase_rms = 85, onS
     const P = Math.max(1, Math.round(data.n_periods || 1));
     const hMax = Math.floor(N / (2 * P)) - 1;
     if (hMax < 1) return null;
-    const f = (x: number) => (Number.isFinite(x) ? x : 0);
-    const pairs = [
-      data.V_A.map((a, i) => f(a) - f(data.V_B[i])),
-      data.V_B.map((b, i) => f(b) - f(data.V_C[i])),
-      data.V_C.map((c, i) => f(c) - f(data.V_A[i])),
-    ];
+    const delta = isDelta(data.summary?.star_delta);
+    const line = data.V_A.map((a, i) => lineVoltages(a, data.V_B[i], data.V_C[i], delta));
+    const pairs = [0, 1, 2].map((k) => line.map((v) => v[k]));
     const rows = [];
     for (let h = 1; h <= hMax; h++) {
       const w = (2 * Math.PI * h * P) / N;
@@ -1990,7 +1994,7 @@ const TransientCharts: React.FC<Props> = ({ gamma_deg = 0, I_phase_rms = 85, onS
               Line-to-line voltages V_AB / V_BC / V_CA
               {vllHarm && <span style={{ color: 'var(--text-4)', fontWeight: 400 }}>
                 {'  ·  '}V₁_LL ≈ {vllHarm.v1.toFixed(1)} V</span>}
-              <Tooltip title="The voltages a wye-connected inverter actually applies between terminal pairs. Zero-sequence (triplen) harmonics cancel in the differences, so these waveforms are cleaner than the phase ones. In a perfectly balanced model the three curves are identical time-shifted copies — visible shape/amplitude differences between them are phase unbalance (e.g. sector-mesh seams)." placement="top">
+              <Tooltip title="The voltages the inverter actually applies between terminal pairs (star: the difference of two windings; delta: the winding itself). Zero-sequence (triplen) harmonics do not reach the terminals, so these waveforms are cleaner than the phase ones. In a perfectly balanced model the three curves are identical time-shifted copies — visible shape/amplitude differences between them are phase unbalance (e.g. sector-mesh seams)." placement="top">
                 <span style={{ color: 'var(--text-4)', marginLeft: 6, fontSize: 11, cursor: 'help' }}>ⓘ</span>
               </Tooltip>
             </Typography>

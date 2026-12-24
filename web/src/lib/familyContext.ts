@@ -15,6 +15,7 @@
 import { canWriteServer } from './localAuth';
 import { clearActiveDuty } from './dutySettings';
 import { clearDutyRuns } from './dutyRuns';
+import { leaveSavedMotor } from '../components/common/motorSettings';
 
 const API = import.meta.env.VITE_API_URL ?? 'http://localhost:8001';
 
@@ -26,7 +27,9 @@ export async function releaseFamilyContext(reason: string): Promise<void> {
   // …and the duty's saved-run list with it: the Simulation panel's run selector
   // must not offer the PWM run of a duty that is no longer on screen.
   try { clearDutyRuns(); } catch { /* memory is a convenience */ }
-  if (!canWriteServer()) return;          // ordinary user: server context is the owner's
+  // …and a private preset the user saved: the machine that comes next is not it.
+  const saved = leaveSavedMotor();
+  if (!canWriteServer()) { saved.done(); return; }          // ordinary user: server context is the owner's
   try {
     const r = await fetch(`${API}/api/family/deactivate`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -40,7 +43,9 @@ export async function releaseFamilyContext(reason: string): Promise<void> {
       throw new Error(`cannot release the active die (${why}) — sign in again and retry`);
     }
     window.dispatchEvent(new CustomEvent('family-changed'));
+    saved.done();
   } catch (e) {
+    saved.back();
     if (e instanceof Error && /release the active die/.test(e.message)) throw e;
     // backend away: a failed release is fatal for the same reason
     throw new Error('cannot reach the server to release the active die — the load was not applied');

@@ -580,22 +580,29 @@ def build_assembly_tree(parts: list[dict], product_type: str = "motor") -> dict:
     }
 
 
-def compute_assembly_costs(parts: list[dict], cost_rows: list[dict] | dict) -> dict[str, float]:
-    """Compute roll-up cost per part/sub-assembly.
-    For leaf parts, cost is unit_price.
+def compute_assembly_costs(parts: list[dict], cost_rows: list[dict] | dict, bom_rows: Optional[list] = None, order_quantity: int = 0) -> dict[str, float]:
+    """Compute roll-up cost per part/sub-assembly, per motor.
+    For leaf parts, cost is unit_price (a per-order line of ``bom_rows``: its price over the ``order_quantity``, as ``compute_cost_summary`` counts it).
     For a sub-assembly, cost is sum of children's unit_price.  Service lines are not in the assembly.
+    Prices in several currencies are never added: there is then no roll-up at all (the totals per currency are in the cost summary).
     """
     from motor_ai_sim.production import categories
     parts = [p for p in parts if not categories.is_service_part(p)]
+    known = {str(p.get("id")) for p in parts if isinstance(p, dict)}
     if isinstance(cost_rows, dict):
         cost_rows = cost_rows.get("rows", [])
+    per_order = {str(r.get("part_id")) for r in bom_rows or [] if is_per_order(r)} if order_quantity > 0 else set()
     cost_map: dict[str, float] = {}
+    currencies: set = set()
     for cr in cost_rows or []:
-        if isinstance(cr, dict) and cr.get("part_id") and cr.get("unit_price") is not None:
+        if isinstance(cr, dict) and str(cr.get("part_id") or "") in known and cr.get("unit_price") is not None:
             try:
-                cost_map[cr["part_id"]] = float(cr["unit_price"])
+                cost_map[cr["part_id"]] = float(cr["unit_price"]) / (order_quantity if str(cr["part_id"]) in per_order else 1)
             except (ValueError, TypeError):
-                pass
+                continue
+            currencies.add(normalize_currency(cr.get("currency")))
+    if len(currencies) > 1:
+        return {}
 
     children_map: dict[str, list[dict]] = {}
     for p in parts:
@@ -626,7 +633,9 @@ def compute_assembly_costs(parts: list[dict], cost_rows: list[dict] | dict) -> d
         if not changed:
             break
 
-    motor_children = [p for p in parts if isinstance(p, dict) and (p.get("parent_id") == "motor" or p.get("kind") == "assembly")]
+    # an assembly inside another assembly is in that one's sum already
+    motor_children = [p for p in parts if isinstance(p, dict) and (p.get("parent_id") == "motor"
+                                                                   or (p.get("kind") == "assembly" and str(p.get("parent_id") or "") not in known))]
     rollup["motor"] = round(sum(rollup.get(c["id"], 0.0) for c in motor_children), 2)
 
     return rollup

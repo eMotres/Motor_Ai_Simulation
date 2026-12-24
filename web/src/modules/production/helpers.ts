@@ -616,11 +616,15 @@ export function ensureDefaultAssemblyParts(parts: readonly Part[]): Part[] {
   return [...subMap.values(), ...updated];
 }
 
+/** Costs per motor of every part and assembly.  A per-order line of `bomRows` counts with its price over the motors, as the summary does (`calcCostSummary`). */
 export function calcAssemblyRollup(
   parts: readonly Part[],
   costRows: readonly CostRow[],
+  bomRows: readonly BomRow[] = [],
+  orderQuantity = 0,
 ): Map<string, number> {
-  const costMap = new Map(costRows.map((r) => [r.part_id, Number(r.unit_price) || 0]));
+  const perOrder = new Set(orderQuantity > 0 ? bomRows.filter((r) => r.per_order).map((r) => r.part_id) : []);
+  const costMap = new Map(costRows.map((r) => [r.part_id, (Number(r.unit_price) || 0) / (perOrder.has(r.part_id) ? orderQuantity : 1)]));
   const rollup = new Map<string, number>();
 
   // Leaf costs
@@ -657,8 +661,9 @@ export function calcAssemblyRollup(
     if (!changed) break;
   }
 
-  // Motor total
-  const motorChildren = parts.filter((p) => p.parent_id === 'motor' || p.kind === 'assembly');
+  // Motor total: an assembly inside another assembly is in that one's sum already
+  const known = new Set(parts.map((p) => p.id));
+  const motorChildren = parts.filter((p) => p.parent_id === 'motor' || (p.kind === 'assembly' && !known.has(p.parent_id ?? '')));
   const motorSum = Math.round(motorChildren.reduce((acc, c) => acc + (rollup.get(c.id) ?? 0), 0) * 100) / 100;
   rollup.set('motor', motorSum);
 
@@ -669,9 +674,10 @@ export function buildAssemblyTree(
   parts: readonly Part[],
   costRows: readonly CostRow[] = [],
   orderQuantity = 1,
+  bomRows: readonly BomRow[] = [],
 ): AssemblyTree {
   const structuredParts = ensureDefaultAssemblyParts(parts.filter((p) => !isServicePart(p)));
-  const rollups = calcAssemblyRollup(structuredParts, costRows);
+  const rollups = calcAssemblyRollup(structuredParts, costRows, bomRows, orderQuantity);
 
   const byParent = new Map<string, Part[]>();
   for (const p of structuredParts) {

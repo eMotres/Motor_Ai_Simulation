@@ -739,7 +739,7 @@ def get_assembly(request: Request, die: str, config: str):
     tree = models.build_assembly_tree(parts, ptype)
     from motor_ai_sim.production import access
     costs = store.load_file(die, config, "costs.json") if access.can_view_costs(user, production) else {}
-    cost_rollup = models.compute_assembly_costs(parts, costs) if costs else {}
+    cost_rollup = models.compute_assembly_costs(parts, costs, store.load_file(die, config, _bom_file("")).get("rows", []), _list_order_qty(production, "")) if costs else {}
     return {
         "tree": tree,
         "parts": models.ensure_default_assembly(parts, die, config) if ptype == "motor" else parts,

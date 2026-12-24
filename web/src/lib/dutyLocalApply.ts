@@ -25,7 +25,7 @@ import {
   setActiveDuty, ASSIGN_KEY,
 } from './dutySettings';
 import {
-  applyStoredRun, clearDutyRuns, clearLastTransient, driveLabel, fetchDutyRuns, setDutyRuns,
+  applyStoredRun, clearDutyRuns, clearLastTransient, driveLabel, fetchDutyRuns, lastTransientOf, setDutyRuns,
   setPickedRun, type StoredRun,
 } from './dutyRuns';
 import {
@@ -448,8 +448,10 @@ export async function applyDutyLocal(die: string, cfg: string, duty: string | nu
   }
   // No stored waveforms for this point.  On ANOTHER machine the cached run
   // belongs to the one just left: drop it, so neither the open charts nor a
-  // reload can present it under this motor's name (owner 2026-11-11).
-  if (changed) clearLastTransient();
+  // reload can present it under this motor's name (owner 2026-11-11).  The same
+  // for another POINT of the same motor: its summary went on the card while the
+  // charts below kept the waveforms, losses and voltages of the point before.
+  if (changed || lastTransientOf() !== opKey) clearLastTransient();
   if (dd.summary && typeof dd.summary === 'object') {
     window.dispatchEvent(new CustomEvent('sim-apply-summary',
       { detail: { summary: dd.summary, source: 'stored-summary' } }));

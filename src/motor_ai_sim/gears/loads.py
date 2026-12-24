@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from .common import DictResultMixin, ValidityState, require_number
 from .geometry import PairGeometryResult
@@ -298,46 +298,67 @@ def planet_bearing_reaction(
     n_bearings_per_planet: int = 1,
     bearing_spacing_mm: float = 0.0,
     centrifugal_force_N: float = 0.0,
+    axial_forces_opposed: bool = True,
+    mesh_plane_offsets_mm: Tuple[float, float] = (0.0, 0.0),
 ) -> BearingReactionLoad:
     """Resultant nominal and worst-branch loads on one planet bearing set.
 
     Note: ``speed_rpm`` is ``|n_planet - n_carrier|`` (relative to carrier), NOT
     the planet's absolute orbital spin.
 
-    Radial direction (outward positive): the sun mesh pushes the planet outward, the ring mesh inward, and the
-    orbiting mass pulls outward with ``m * a * omega_carrier^2``. The mass force is the same for every planet,
-    so it is not multiplied by K_gamma.
+    Statics of one planet in the carrier frame, contact points at the sun side and at the ring side:
+
+    * tangential: both meshes push the same way, ``F_tw(sun) + F_tw(ring)``;
+    * radial (outward positive): the sun mesh pushes outward, the ring mesh inward, and the orbiting mass pulls
+      outward with ``m * a * omega_carrier^2`` (the same for every planet, so not multiplied by K_gamma);
+    * axial: with one helix hand on the planet the two thrusts are opposed and their couples about the tangential
+      axis add up; with opposite hands on a stepped planet (``axial_forces_opposed=False``) it is the reverse.
+
+    With two bearings the couple loads both seats in the RADIAL direction, one with +M/L and one with -M/L. It adds
+    to the radial component of the resultant, not at a right angle to the whole resultant.
+    ``mesh_plane_offsets_mm``: middle of the sun mesh and of the ring mesh, measured along the axis from the middle
+    between the bearings (a stepped planet has its two gears side by side).
     """
     require_number("centrifugal_force_N", centrifugal_force_N, minimum=0.)
     d_p1 = d_w_planet_sp_mm
     d_p2 = d_w_planet_pr_mm if d_w_planet_pr_mm is not None else d_p1
+    s1, s2 = mesh_plane_offsets_mm
+    hand = 1.0 if axial_forces_opposed else -1.0
 
-    ft_sum_nom = mf_sp.F_tw_N + mf_pr.F_tw_N
-    fr_diff_nom = mf_sp.F_r_N - mf_pr.F_r_N + centrifugal_force_N
-    f_rad_nom = math.hypot(ft_sum_nom, fr_diff_nom)
-    f_ax_nom = abs(mf_sp.F_a_N - mf_pr.F_a_N)
+    def _planet(ft1: float, fr1: float, fa1: float, ft2: float, fr2: float, fa2: float):
+        """(resultant N, thrust N, whole couple N mm, its part from the thrust N mm, seat loads N)."""
+        ft, fr = ft1 + ft2, fr1 - fr2 + centrifugal_force_N
+        tilt_helix = 0.5 * (fa1 * d_p1 + hand * fa2 * d_p2)
+        m_ft, m_fr = ft1 * s1 + ft2 * s2, fr1 * s1 - fr2 * s2
+        if n_bearings_per_planet == 2 and bearing_spacing_mm > 0.0:
+            # Both ends, and both senses of the thrust: which way it points depends on the hand and on the torque.
+            seats = [math.hypot(0.5 * ft + end * m_ft / bearing_spacing_mm,
+                                0.5 * fr + end * (m_fr + sense * tilt_helix) / bearing_spacing_mm)
+                     for end in (1.0, -1.0) for sense in (1.0, -1.0)]
+        else:
+            seats = [math.hypot(ft, fr) / max(n_bearings_per_planet, 1)]
+        return (math.hypot(ft, fr), abs(fa1 - hand * fa2), math.hypot(m_ft, abs(m_fr) + abs(tilt_helix)),
+                tilt_helix, seats)
 
-    ft_sum_worst = mf_sp.F_tw_worst_branch_N + mf_pr.F_tw_worst_branch_N
-    fr_diff_worst = mf_sp.F_r_worst_branch_N - mf_pr.F_r_worst_branch_N + centrifugal_force_N
-    f_rad_worst = math.hypot(ft_sum_worst, fr_diff_worst)
-    f_ax_worst = abs(mf_sp.F_a_worst_branch_N - mf_pr.F_a_worst_branch_N)
-
-    m_tilt_worst_Nm = 0.5 * (mf_sp.F_a_worst_branch_N * d_p1 + mf_pr.F_a_worst_branch_N * d_p2) / 1000.0
+    f_rad_nom, f_ax_nom, _, _, seats_nom = _planet(
+        mf_sp.F_tw_N, mf_sp.F_r_N, mf_sp.F_a_N, mf_pr.F_tw_N, mf_pr.F_r_N, mf_pr.F_a_N)
+    f_rad_worst, f_ax_worst, m_worst_Nmm, tilt_worst_Nmm, seats_worst = _planet(
+        mf_sp.F_tw_worst_branch_N, mf_sp.F_r_worst_branch_N, mf_sp.F_a_worst_branch_N,
+        mf_pr.F_tw_worst_branch_N, mf_pr.F_r_worst_branch_N, mf_pr.F_a_worst_branch_N)
+    # Friction follows the mean load of the two bearings, the life the more loaded one.
+    f_rad_nom_brg = math.fsum(seats_nom) / len(seats_nom)
+    f_rad_worst_brg = max(seats_worst)
+    n_total_brg = max(n_bearings_per_planet, 1) * n_planets
+    m_tilt_worst_Nm = m_worst_Nmm / 1000.0
 
     flags: List[str] = []
-    if n_bearings_per_planet == 2 and bearing_spacing_mm > 0.0:
-        f_couple_nom = (0.5 * (mf_sp.F_a_N * d_p1 + mf_pr.F_a_N * d_p2)) / bearing_spacing_mm
-        f_couple_worst = (m_tilt_worst_Nm * 1000.0) / bearing_spacing_mm
-        f_rad_nom_brg = math.hypot(0.5 * f_rad_nom, f_couple_nom)
-        f_rad_worst_brg = math.hypot(0.5 * f_rad_worst, f_couple_worst)
-        n_total_brg = 2 * n_planets
-    else:
-        div = max(n_bearings_per_planet, 1)
-        f_rad_nom_brg = f_rad_nom / div
-        f_rad_worst_brg = f_rad_worst / div
-        n_total_brg = div * n_planets
-        if m_tilt_worst_Nm > 1e-6:
-            flags.append("helical_planet_overturning_moment_present")
+    state: ValidityState = "valid"
+    if s1 != 0.0 or s2 != 0.0:
+        state = "estimated"
+        flags.append("stepped_planet_gears_assumed_side_by_side_centred_between_bearings")
+    if len(seats_worst) == 1 and m_tilt_worst_Nm > 1e-6:
+        flags.append("helical_planet_overturning_moment_present" if abs(tilt_worst_Nmm) > 1e-3
+                     else "stepped_planet_overturning_moment_present")
 
     return BearingReactionLoad(
         role="planet",
@@ -348,7 +369,7 @@ def planet_bearing_reaction(
         speed_rpm=abs(float(planet_rel_rpm)),
         overturning_moment_Nm=m_tilt_worst_Nm,
         n_identical_bearings=n_total_brg,
-        state="valid",
+        state=state,
         applicability_evidence={
             "planet_relative_speed_rpm": abs(float(planet_rel_rpm)),
             "nominal_pin_force_N": f_rad_nom,

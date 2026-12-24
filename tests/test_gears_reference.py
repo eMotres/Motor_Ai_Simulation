@@ -108,3 +108,50 @@ def test_a_standing_carrier_has_no_mass_force():
     stage, load = planet_load(0.0)
     sp, pr = stage.mesh_forces["sun_planet"], stage.mesh_forces["planet_ring"]
     assert load.F_r_N == pytest.approx(math.hypot(sp.F_tw_N + pr.F_tw_N, sp.F_r_N - pr.F_r_N), rel=1e-9)
+
+
+def seat_loads(ft1, fr1, fa1, r1, s1, ft2, fr2, fa2, r2, s2, spacing, mass_force=0.0):
+    """Two bearings at -L/2 and +L/2, moments about each seat. fa1, fa2 are signed along the axis.
+
+    The sun touches the planet at -r1 (radial) and pushes it outward, the ring touches at +r2 and pushes it inward;
+    an axial force fa at the radial position rho turns the planet in the radial-axial plane with -rho * fa.
+    """
+    m_ft = ft1 * s1 + ft2 * s2
+    m_fr = fr1 * s1 - fr2 * s2 - (-r1 * fa1 + r2 * fa2)
+    ft, fr = ft1 + ft2, fr1 - fr2 + mass_force
+    return [math.hypot(ft / 2 + end * m_ft / spacing, fr / 2 + end * m_fr / spacing) for end in (1.0, -1.0)]
+
+
+def helical_planetary(beta=20.0, hand2=None, b2=16.0):
+    """40/20/80 or, with hand2, a stepped planet 40/20 + 20/80 whose second gear has the hand hand2."""
+    kw = dict(m=1.0, b=12.0)
+    if hand2 is None:
+        gears = (spur(40, beta_deg=beta, **kw), spur(20, beta_deg=-beta, **kw), spur(80, beta_deg=-beta, is_internal=True, **kw))
+        extra = {}
+    else:
+        gears = (spur(40, beta_deg=beta, **kw), spur(20, beta_deg=-beta, **kw),
+                 spur(80, beta_deg=hand2 * beta, is_internal=True, m=1.0, b=b2))
+        extra = dict(planet2=spur(20, beta_deg=hand2 * beta, m=1.0, b=b2))
+    return PlanetaryStageSpec("stage", *gears, stage_id="stage", n_bearings_per_planet=2, planet_bearing_spacing_mm=22.0, **extra)
+
+
+@pytest.mark.parametrize("case", ["simple", "stepped_same_hand", "stepped_opposite_hands"])
+def test_two_planet_bearings_carry_the_couple_of_the_helical_thrust_in_the_radial_plane(case):
+    spec = helical_planetary(hand2={"simple": None, "stepped_same_hand": -1.0, "stepped_opposite_hands": 1.0}[case])
+    result = GearboxRequest([spec], input_speed_rpm=600.0, torque_Nm=10.0, torque_at="output").execute().result
+    stage = result.stage_results[0]
+    load = next(b for b in stage.bearing_loads if b.role == "planet")
+    sp, pr = stage.mesh_forces["sun_planet"], stage.mesh_forces["planet_ring"]
+    r1, r2 = stage.pair_geometries["sun_planet"].d_w2_mm / 2, stage.pair_geometries["planet_ring"].d_w1_mm / 2
+    assert sp.F_a_N == pytest.approx(sp.F_t_N * math.tan(math.radians(20.0)), rel=1e-9) and sp.F_a_N > 10.0
+    # Same hand on the planet: the ring pushes against the sun's thrust. Opposite hands: the same way.
+    ring_thrust = pr.F_a_N if case == "stepped_opposite_hands" else -pr.F_a_N
+    s1, s2 = (0.0, 0.0) if case == "simple" else (-8.0, 6.0)        # 12 mm and 16 mm gears face to face, centred
+    mass_force = load.applicability_evidence.get("planet_centrifugal_force_N", 0.0)
+    both_senses = [seat_loads(sp.F_tw_N, sp.F_r_N, sense * sp.F_a_N, r1, s1, pr.F_tw_N, pr.F_r_N, sense * ring_thrust, r2, s2,
+                              22.0, mass_force) for sense in (1.0, -1.0)]
+    assert load.F_r_worst_branch_N == pytest.approx(max(max(seats) for seats in both_senses), rel=1e-9)
+    assert load.F_r_N == pytest.approx(sum(sum(seats) for seats in both_senses) / 4, rel=1e-9)
+    assert load.F_a_N == pytest.approx(abs(sp.F_a_N + ring_thrust), rel=1e-9, abs=1e-9)
+    carrier = next(b for b in stage.bearing_loads if b.role == "output")
+    assert carrier.F_a_N == pytest.approx(3 * abs(sp.F_a_N + ring_thrust), rel=1e-9, abs=1e-9)

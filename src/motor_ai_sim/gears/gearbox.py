@@ -1128,13 +1128,16 @@ def _evaluate_planetary_stage(
     p_sp_rel = t_s_mesh * w_s_rel_rad
     p_pr_rel = (t_s_mesh * u) * w_r_rel_rad
     prev_p_brg = -1.0
+    # One helix hand on the planet: the sun and the ring push it in opposite axial directions. Two hands on a
+    # stepped planet: both push the same way.
+    opposed_thrust = stage.planet2 is None or stage.planet.beta_deg * stage.planet2.beta_deg >= 0.0
 
     def _member_axial_thrust_N(member: str, f_a_sp: float, f_a_pr: float) -> float:
         if member == "sun":
             return f_a_sp * stage.n_planets
         if member == "ring":
             return f_a_pr * stage.n_planets
-        return abs(f_a_sp - f_a_pr) * stage.n_planets
+        return abs(f_a_sp - f_a_pr if opposed_thrust else f_a_sp + f_a_pr) * stage.n_planets
 
     converged_fp = False
     fp_residual = math.inf
@@ -1194,6 +1197,10 @@ def _evaluate_planetary_stage(
             n_bearings_per_planet=stage.n_bearings_per_planet,
             bearing_spacing_mm=stage.planet_bearing_spacing_mm,
             centrifugal_force_N=f_centrifugal,
+            axial_forces_opposed=opposed_thrust,
+            # A stepped planet has its two gears face to face, as the assembly shows them.
+            mesh_plane_offsets_mm=((0.0, 0.0) if stage.planet2 is None
+                                   else (-0.5 * stage.planet2.b_mm, 0.5 * stage.planet.b_mm)),
         )
         b_loads: List[BearingReactionLoad] = [planet_brg_load]
         b_ratings: List[BearingLifeResult] = []
@@ -2202,14 +2209,9 @@ class Gearbox:
                 # Rate optional mechanical parts at worst duty bin & shock load
                 wsr = bin_evals[worst_idx].stage_results[s_idx]
                 w_p_load = next((bl for bl in wsr.bearing_loads if bl.role == "planet"), None)
-                w_pin_force = (
-                    float(w_p_load.applicability_evidence.get(
-                        "worst_branch_pin_force_N",
-                        w_p_load.F_r_worst_branch_N * st_spec.n_bearings_per_planet,
-                    ))
-                    if w_p_load is not None
-                    else 0.0
-                )
+                # The pin sees each bearing's own load: with a tilting couple the more loaded one decides.
+                w_pin_force = (w_p_load.F_r_worst_branch_N * st_spec.n_bearings_per_planet
+                               if w_p_load is not None else 0.0)
                 if st_spec.planet_pin is not None and w_p_load is not None:
                     part_records.append(rate_planet_pin(
                         st_spec.planet_pin,
@@ -2220,6 +2222,8 @@ class Gearbox:
                         n_bearings=st_spec.n_bearings_per_planet,
                         bearing_spacing_mm=(st_spec.planet_bearing_spacing_mm if st_spec.planet_bearing_spacing_mm > 0.0 else None),
                     ))
+                    part_records[-1].flags.extend(
+                        f"{flag}_not_in_pin_bending" for flag in w_p_load.flags if flag.endswith("overturning_moment_present"))
                 if st_spec.carrier is not None and w_p_load is not None:
                     part_records.append(rate_carrier(
                         st_spec.carrier,
@@ -2244,14 +2248,6 @@ class Gearbox:
                         min_sf_duty=preset.min_S_F_duty,
                         min_sf_static=preset.min_S_F_static,
                     ))
-                mf_sp_w = wsr.mesh_forces["sun_planet"]
-                mf_pr_w = wsr.mesh_forces["planet_ring"]
-                def _w_axial(mem: str) -> float:
-                    if mem == "sun":
-                        return abs(mf_sp_w.F_a_N) * st_spec.n_planets
-                    if mem == "ring":
-                        return abs(mf_pr_w.F_a_N) * st_spec.n_planets
-                    return abs(mf_sp_w.F_a_N - mf_pr_w.F_a_N) * st_spec.n_planets
                 for role,member,section in (("input",st_spec.input_member,st_spec.input_shaft_section),
                                             ("output",st_spec.output_member,st_spec.output_shaft_section)):
                     if section is None: continue

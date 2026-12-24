@@ -428,16 +428,18 @@ _K_RS_OIL_BATH = 3.0e-8      # low-level oil bath / oil jet (not modelled yet)
 def _seal_moment(card: BearingCard) -> Tuple[float, bool, str]:
     """``(M_seal [N.mm], is_estimate, note)`` for ONE bearing, both seals.
 
-    SKF table 3.  Shields (2Z/Z) and open bearings are exactly zero — a shield
-    does not touch the inner ring, so it has no drag to model; the 2RZ
-    low-friction seal has no row of its own here and is taken as half the RS1
-    value and flagged.
+    SKF table 3, which is for CONTACT seals.  Shields (2Z/Z), the 2RZ seal and
+    open bearings are exactly zero: neither a shield nor an RZ seal touches the
+    inner ring (SKF's product pages give "sealing type: non-contact" for 2RZ),
+    so there is no drag to model.
     """
     s = (card.seals or "none").lower()
     if s in ("none", "open", ""):
         return 0.0, False, "open bearing — no seal drag"
     if s in ("shields", "shield", "2z", "z"):
         return 0.0, False, "metal shields do not touch the inner ring — no seal drag"
+    if s in ("low_friction", "2rz", "rz"):
+        return 0.0, False, "RZ seals do not touch the inner ring — no seal drag"
     ks1, ks2, beta = card.seal_ks1, card.seal_ks2, card.seal_beta
     if ks1 is None or ks2 is None or beta is None:
         return 0.0, True, (
@@ -445,10 +447,6 @@ def _seal_moment(card: BearingCard) -> Tuple[float, bool, str]:
             f"(SKF table 3) — seal drag is reported as ZERO and this answer is "
             f"an UNDER-read; add the constants to the card")
     m = float(ks1) * card.ds ** float(beta) + float(ks2)
-    if s in ("low_friction", "2rz", "rz"):
-        return 0.5 * m, True, (
-            "2RZ low-friction seal: SKF publishes no row for it, so HALF the "
-            "RS1 value is used — an ESTIMATE")
     return m, False, "SKF table 3, contact seals, both seals of one bearing"
 
 

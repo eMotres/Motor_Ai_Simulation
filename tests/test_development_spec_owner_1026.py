@@ -30,6 +30,33 @@ def test_a_larger_stored_overspeed_wins_a_smaller_one_does_not():
     assert kept["overspeed_rpm"] == 10800 and kept["runaway_rpm"] == 14000 and kept["proof_or_runaway"] == "1.2 x max"
 
 
+def _point(name, speed, duration="continuous"):
+    return {"row_id": name, "name": name, "torque_Nm": 5.0, "speed_rpm": speed, "duration_s": duration, "voltage_V": None}
+
+
+def test_a_maximum_speed_below_an_operating_point_is_refused_at_submit_and_counts_as_open():
+    points = [_point("Cruise", 6000), _point("Sprint", 8200, 30)]
+    draft = _draft(**{"1_6": {"maximum_rpm": 7000}, "key_points": points})                      # the rotor would be checked at 7000 rpm
+    mine = [e for e in models.validation_errors(draft) if e["field"].startswith("1_6")]
+    assert [e["field"] for e in mine] == ["1_6.maximum_rpm"] and mine[0]["section"] == "1"
+    assert "7000 rpm" in mine[0]["message"] and "Sprint" in mine[0]["message"] and "8200 rpm" in mine[0]["message"]
+    ok = _draft(**{"1_6": {"maximum_rpm": 8200}, "key_points": points})                          # equal is right
+    assert not [e for e in models.validation_errors(ok) if e["field"].startswith("1_6")]
+    assert models.completeness(ok)["sections"]["1"]["answered"] == models.completeness(draft)["sections"]["1"]["answered"] + 1
+
+
+def test_the_speed_check_waits_for_both_sides_and_reads_older_answers():
+    points = [_point("Cruise", 6000)]
+    assert models.speed_limit_errors(_draft(key_points=points)) == []                            # no maximum speed yet
+    assert models.speed_limit_errors(_draft(**{"1_6": {"maximum_rpm": 5000}})) == []             # no point yet
+    later = _draft(**{"1_6": {"maximum_rpm": 5000}, "key_points": points})
+    later["fields"]["key_points"]["status"] = "not_known_yet"
+    assert models.speed_limit_errors(later) == []
+    assert models.speed_limit_errors(_draft(**{"1_6": {"maximum_rpm": 5000, "overspeed_rpm": 6500}, "key_points": points})) == []   # checked at 6500 rpm
+    old = _draft(**{"1_6": {"maximum_rpm": 5000}, "1_4": {"torque_Nm": 5, "speed_rpm": {"minimum": 4000, "maximum": 6000}}})         # an S1 point only
+    assert len(models.speed_limit_errors(old)) == 1
+
+
 def test_only_maximum_speed_is_required_of_the_speed_field():
     field = models._field_map(2)["1_6"][1]
     assert field["label"]["en"] == "Maximum speed"

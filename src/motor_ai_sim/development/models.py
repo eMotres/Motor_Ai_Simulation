@@ -480,6 +480,23 @@ def od_size_errors(draft: dict) -> list[dict]:
             for i, item in enumerate(sizes) if _valid_size(item) and item["od_mm"] > limit]
 
 
+def speed_limit_errors(draft: dict) -> list[dict]:
+    """The maximum speed (1_6) against the operating points.  It is asked as "the single highest speed the motor ever sees" and the mechanics are
+    checked at exactly that speed (``proof_speed_rpm``), so an operating point above it contradicts it: the rotor would be checked too slow.  The
+    error names the fastest point.  Nothing is judged while one side is open or "not known yet"."""
+    if int(draft.get("schema_version", 1)) < 2:
+        return []
+    top, points = proof_speed_rpm(draft), (draft.get("fields") or {}).get(KEY_POINTS_FIELD)
+    if top is None or (isinstance(points, dict) and points.get("status") == "not_known_yet"):
+        return []
+    speeds = [(_worst_number(row.get("speed_rpm")) or 0.0, str(row.get("name") or "").strip()) for row in key_points_effective(draft)]
+    speed, name = max(speeds, key=lambda s: s[0], default=(0.0, ""))
+    if speed <= top:
+        return []
+    return [{"field": "1_6.maximum_rpm", "section": "1",
+             "message": f"The maximum speed {top:g} rpm is below the operating point \"{name}\" at {speed:g} rpm; the mechanics are checked at the maximum speed"}]
+
+
 def od_choice(draft: Any) -> dict:
     """What the computing session needs of the diameter choice: ``{"od_mode", "od_preferred_mm", "od_max_mm", "accepted_sizes"}`` (``od_max_mm`` = the stated diameter: the hard limit in "existing", the diameter itself in "custom").
 
@@ -1202,6 +1219,8 @@ def completeness(draft: dict) -> dict:
                     valid = _answer_complete(answer, section_fields[section_id][field_id])
                 if field_id == "3_1" and valid and cooling_load_errors(draft):
                     valid = False
+                if field_id == "1_6" and valid and speed_limit_errors(draft):
+                    valid = False
                 if field_id == "key_points" and schema_version == 2:
                     valid = key_points_slot_complete(draft)
             status = (draft.get("mission_profile_status", "missing") if section_id == "mission_profile"
@@ -1289,6 +1308,7 @@ def validation_errors(draft: dict) -> list[dict]:
     errors.extend(cooling_load_errors(draft))
     errors.extend(ordered_pair_errors(draft))
     errors.extend(od_size_errors(draft))
+    errors.extend(speed_limit_errors(draft))
     for sim in simulation_minimum_errors(draft):  # the simulation minimum: "not known yet" is refused here
         # a filled but incomplete answer already carries its own, more exact errors (`2_1.voltage_nominal_V`, `key_points[0].name`)
         if any(str(e.get("field", "")).startswith((sim["field"] + ".", sim["field"] + "[")) for e in errors):

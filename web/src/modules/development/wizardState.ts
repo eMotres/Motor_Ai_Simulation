@@ -2,6 +2,7 @@ import type { Completeness, SchemaField, SchemaSection } from './types';
 import type { SpecificationField } from './specificationLayout';
 import { coolingMedium } from './specChoices.ts';
 import { KEY_POINTS_ID, keyPointsSlotState, keyPointsValid, type KeyPoint } from './keyPoints.ts';
+import { pointAboveMaximum } from './speedLimits.ts';
 
 export interface FieldAnswer { value?: unknown; status?: 'filled' | 'not_known_yet' | 'missing'; not_known_yet?: boolean }
 export type SpecDraft = Record<string, unknown> & { fields?: Record<string, FieldAnswer>; mission_profile?: Array<Record<string, unknown>>; mission_profile_status?: 'filled' | 'not_known_yet' | 'missing' };
@@ -232,6 +233,7 @@ export function sectionAnswerCounts(section: SchemaSection, rawDraft: SpecDraft)
     const answer = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as FieldAnswer : { value: raw };
     if (answer.status === 'not_known_yet' || answer.not_known_yet === true) counts.unknown++;
     else if (answer.status === 'missing') counts.missing++;
+    else if (field.id === '1_6' && pointAboveMaximum(draft)) counts.invalid++;          // an operating point runs faster than the "maximum" speed
     else if (fieldAnswerComplete(field, answer)) counts.answered++;
     else if (answer.value !== undefined && answer.value !== null && answer.value !== '') counts.invalid++;
     else counts.missing++;

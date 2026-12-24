@@ -3846,6 +3846,33 @@ def _ledger_path_for(sb_key: tuple, geo_fp: Optional[str]):
                             % (str(geo_fp or "nogeo"), _ledger_key_hash(sb_key)))
 
 
+def _made_with() -> Dict[str, str]:
+    """What a stored run depends on and its key does not hold, beside the
+    version of the code: the VALUES of the material and bearing cards, the
+    configuration's bearings (the shaft power and the efficiency) and the
+    configured eddy method."""
+    def _safe(f):
+        try:
+            return f()
+        except Exception as _e:     # noqa: BLE001 — never fails a run
+            log.debug("run ledger: a stamp was not read: %s", _e)
+            return "unread"
+
+    def _bearings() -> str:
+        import hashlib as _hl
+        from motor_ai_sim.mech_losses import machine_bearings
+        return _hl.md5(_json.dumps(machine_bearings()[0], sort_keys=True,
+                                   default=str).encode()).hexdigest()[:12]
+
+    def _eddy() -> str:
+        from motor_ai_sim.config import get_config as _gc
+        from motor_ai_sim.simulation.time_periodic import resolve_eddy_method
+        return resolve_eddy_method(
+            None, dict((_gc() or {}).get("simulation") or {}))
+    return {"cards": _safe(_card_values_print), "bearings": _safe(_bearings),
+            "eddy_method": _safe(_eddy)}
+
+
 def _ledger_lookup(sb_key: tuple) -> Optional[Dict]:
     """The stored result for EXACTLY this key, or None.
 
@@ -3875,7 +3902,13 @@ def _ledger_lookup(sb_key: tuple) -> Optional[Dict]:
                     log.info("run ledger: %s was computed by another version "
                              "of the code — not served", p.name)
                     continue
-                return blob
+                was, now = blob.get("made_with") or {}, _made_with()
+                if was == now:
+                    return blob
+                log.info("run ledger: %s was made with other %s — not served",
+                         p.name, ", ".join(k for k in now
+                                           if was.get(k) != now[k]))
+                continue
             log.warning("run ledger: %s holds a DIFFERENT key than the one "
                         "asked for — ignoring it (never serving a near miss)",
                         p.name)
@@ -3934,6 +3967,7 @@ def _ledger_write(sb_key: tuple, result: Dict, key_fields: "OrderedDict") -> Non
             "geo_fingerprint": result.get("geo_fingerprint"),
             "mat_signature": _ledger_mat_signature(),
             "code_version": _cv(),
+            "made_with": result.get("_made_with") or _made_with(),
             "result": stripped,
         }
         p = _ledger_path_for(sb_key, result.get("geo_fingerprint"))
@@ -6252,6 +6286,8 @@ def get_fem_transient(
             "geometry_validation": _gate.to_dict(),
         })
 
+    # read BEFORE the solve: a card edited while it runs belongs to the next one
+    _made = _made_with()
     # Serialise concurrent identical solves.  A duplicate request (shares the
     # run_id) or a React dev double-invoke would otherwise run a SECOND full
     # sliding-band solve in parallel AND clobber the shared progress global
@@ -6837,6 +6873,7 @@ def get_fem_transient(
         # background tab was indistinguishable from a failed update).
         from datetime import datetime as _dtm
         _sbres["computed_at"] = _dtm.now().isoformat(timespec="seconds")
+        _sbres["_made_with"] = _made
         # …and stamp WHICH MACHINE produced it.  This rides with the result into
         # the cache AND onto disk (.last_transient.json), so a restore after a
         # preset switch / a YAML edit / a back-end restart can be compared

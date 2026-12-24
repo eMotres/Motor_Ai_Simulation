@@ -468,3 +468,42 @@ def test_reordering_and_float_noise_do_not_change_the_key(sim, solver, ledger_di
     sim.get_fem_transient(**noisy)
     assert len(solver) == 1, "float noise below the key's rounding re-solved"
     assert len(_files(ledger_dir)) == 1
+
+
+# ── (i) what the key does not hold: the cards, the bearings, the method ─────
+
+def _changed(what, monkeypatch):
+    if what == "card":
+        import dataclasses
+        from motor_ai_sim import materials
+        real = materials.get_material
+
+        def _edited(cat, name):
+            card = real(cat, name)
+            return (dataclasses.replace(card, density=card.density + 10.0)
+                    if cat == "steel" else card)
+        monkeypatch.setattr(materials, "get_material", _edited)
+    elif what == "bearings":
+        from motor_ai_sim import mech_losses
+        monkeypatch.setattr(mech_losses, "machine_bearings", lambda *a: (
+            {"A": {"designation": "6804-2RS1"}}, "die", "cfg"))
+    else:
+        monkeypatch.setenv("SB_EDDY_METHOD", "march")
+
+
+@pytest.mark.parametrize("what", ("card", "bearings", "eddy method"))
+def test_a_run_is_not_served_after_its_inputs_changed(sim, solver, ledger_dir,
+                                                      monkeypatch, what):
+    """2026-12-24: after an edited material card, other bearings or another eddy
+    method the same request answered with the old numbers and the words
+    "identical parameters"."""
+    sim.get_fem_transient(**RUN)
+    with monkeypatch.context() as mp:
+        _changed(what, mp)
+        out = sim.get_fem_transient(**RUN)
+        assert not out.get("ledger_hit") and len(solver) == 2, what
+        assert sim.get_fem_transient(**RUN)["ledger_hit"] is True
+        assert len(solver) == 2
+    assert not sim.get_fem_transient(**RUN).get("ledger_hit")
+    assert len(solver) == 3
+    assert len(_files(ledger_dir)) == 1, "one point, one entry"

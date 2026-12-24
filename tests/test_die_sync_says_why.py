@@ -123,6 +123,39 @@ def test_an_edit_the_sheet_did_not_follow_does_not_make_every_later_save_a_stran
     assert _ctx(tmp_path)["machine_sig"]
 
 
+def test_an_edit_that_met_a_busy_catalogue_says_so_and_the_next_edit_writes_the_sheet(cat, tmp_path, monkeypatch):
+    """The geometry is saved before the sheet follows: a save of somebody else that takes too long must not look like nothing happened."""
+    import threading
+
+    from motor_ai_sim import catalog_lock as CL
+    monkeypatch.setenv("MOTRES_OBJECT_REGISTRY_ROOT", str(tmp_path / "registry"))
+    monkeypatch.setattr(CL, "CLICK_WAIT_S", 0.05)
+    _unlock(cat)
+    before = (cat / DIE / "die.yaml").read_bytes()
+    held, done = threading.Event(), threading.Event()
+
+    def other():
+        with CL.LOCK:
+            held.set()
+            done.wait(10)
+
+    t = threading.Thread(target=other)
+    t.start()
+    assert held.wait(5)
+    first, report = dict(BASE, tooth_width=4.4), {}
+    try:
+        assert fam.sync_active_die_geometry(dict(first), prev_geo=dict(BASE), report=report) is None
+    finally:
+        done.set()
+        t.join(5)
+    assert report["skipped"]["reason"] == "busy" and DIE in report["skipped"]["message"]
+    assert (cat / DIE / "die.yaml").read_bytes() == before
+    report = {}
+    assert fam.sync_active_die_geometry(dict(first, rotor_house_height=1.5), prev_geo=dict(first), report=report) == DIE
+    g = _yaml(cat / DIE / "die.yaml")["geometry"]
+    assert (g["tooth_width"], g["rotor_house_height"]) == (4.4, 1.5) and "skipped" not in report
+
+
 def test_a_locked_skip_records_nothing_so_an_unlock_never_adopts_the_edits_made_while_locked(cat, tmp_path):
     first = dict(BASE, tooth_width=4.4)
     assert fam.sync_active_die_geometry(dict(first), prev_geo=dict(BASE), report={}) is None      # locked

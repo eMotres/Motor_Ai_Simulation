@@ -449,8 +449,9 @@ def new_revision(lineage_id: str, *, reason: str, who: dict, actor: str, new_die
     from motor_ai_sim.routes import family
     from motor_ai_sim import config_archive as CA
     # lifecycle BEFORE revisions, the one order (round 4 of #820): the copy below admits through auto-link, which takes the
-    # lifecycle lock, and a shared configuration rename holds lifecycle while it rewrites revisions.json
-    with CA.lifecycle_lock(), _lock():
+    # lifecycle lock, and a shared configuration rename holds lifecycle while it rewrites revisions.json.  The catalogue before
+    # both: a rename holds it when it asks for lifecycle, and the copy, the freeze and their undo below are catalogue saves
+    with family.catalog_save("a new product revision"), CA.lifecycle_lock(), _lock():
         lin = get_lineage(lineage_id)
         if lin is None:
             raise HTTPException(404, detail="motor lineage not found")

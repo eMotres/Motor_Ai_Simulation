@@ -23,9 +23,7 @@ import math
 import os
 import sys
 import threading
-import contextlib
 import contextvars
-import functools
 import hashlib
 import logging
 import re
@@ -42,7 +40,7 @@ from motor_ai_sim.applications import APPLICATIONS, config_applications, default
 from motor_ai_sim.auth import caller_identity, require_admin
 from motor_ai_sim.config import get_config
 from motor_ai_sim.duty_kind import TEST_KIND as TEST_DUTY_KIND, is_test_duty
-from motor_ai_sim.file_lock import store_lock
+from motor_ai_sim.catalog_lock import CatalogBusy, hold as catalog_save, one_save_at_a_time
 from motor_ai_sim import workspace as _WS
 from motor_ai_sim.workspace import layering as _ws_layering
 from motor_ai_sim.workspace import resolve_die_dir as _ws_resolve_die_dir
@@ -54,39 +52,6 @@ from motor_ai_sim.motor_access import (MODE_ANONYMOUS, MODE_GRANTED,
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/family", tags=["family"])
 
-
-def _catalog_save_path() -> Path:
-    from motor_ai_sim.display_state import registry_root
-    return registry_root() / "catalog_save"
-
-
-#: ONE catalogue save at a time, in every process (``file_lock``).  A save is "load the document, change a part, write the
-#: document": two saves of one motor that overlap would each write what they had READ, and the later one would drop the change of
-#: the earlier one without a word.  Re-entrant: a route that calls another saving function takes it twice in one thread.
-_CATALOG_SAVE = store_lock(_catalog_save_path)
-#: How long a save waits for the one before it.  Bounded, so that two locks taken in the opposite order can never hang a request.
-_SAVE_WAIT_S = 45.0
-
-
-@contextlib.contextmanager
-def catalog_save():
-    """Hold the catalogue for one "load, change, save" (see ``_CATALOG_SAVE``).  A save that cannot start in time is refused (503)
-    with nothing written, never merged from an old copy."""
-    if not _CATALOG_SAVE.acquire(timeout=_SAVE_WAIT_S):
-        raise HTTPException(503, detail="another save of the catalogue is still running; nothing was changed - save again in a moment")
-    try:
-        yield
-    finally:
-        _CATALOG_SAVE.release()
-
-
-def one_save_at_a_time(fn):
-    """Decorator of every function that loads, changes and saves a die or configuration document (:func:`catalog_save`)."""
-    @functools.wraps(fn)
-    def run(*args, **kwargs):
-        with catalog_save():
-            return fn(*args, **kwargs)
-    return run
 
 # Migration Stage 1: the die catalog lives in the caller's WORKSPACE, resolved
 # per call.  With no workspace set that is ``Path(DEFAULT_CONFIG_PATH).parent /
@@ -1220,6 +1185,15 @@ def _load_yaml(p: Path, what: str) -> dict:
         raise HTTPException(500, detail=f"{what} file {p.name} is unreadable: {e}")
 
 
+#: libyaml writes the same text as the pure-Python writer in a third of the time.  The biggest configuration of the catalogue
+#: (2.4 MB, 85 duties) takes 1 s instead of 3, and it is written while every other save waits (``catalog_lock``).
+_YAML_DUMPER = getattr(yaml, "CSafeDumper", yaml.SafeDumper)
+
+
+def _dump_yaml(d: dict, f) -> None:
+    yaml.dump(d, f, Dumper=_YAML_DUMPER, sort_keys=False, allow_unicode=True)
+
+
 def _save_yaml(p: Path, d: dict, history_note: Optional[str] = None) -> None:
     # A configuration that is a FROZEN product revision (Rev A once Rev B exists) is read-only for good - one check here covers
     # every route that would rewrite it (owner 2026-10-27, motor_revisions).
@@ -1280,7 +1254,7 @@ def _save_yaml(p: Path, d: dict, history_note: Optional[str] = None) -> None:
     tmp = p.with_name(f"{p.stem}.{os.getpid()}-{threading.get_ident()}.tmp")
     try:
         with open(tmp, "w", encoding="utf-8") as f:
-            yaml.safe_dump(d, f, sort_keys=False, allow_unicode=True)
+            _dump_yaml(d, f)
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise
@@ -6647,12 +6621,37 @@ def _sync_skipped(report: Optional[dict], reason: str, text: str) -> None:
         report.setdefault("skipped", {"reason": reason, "message": text})
 
 
-@one_save_at_a_time
 def sync_active_die_geometry(saved_geo: dict,
                              prev_geo: Optional[dict] = None, *,
                              allow_transition: bool = True,
                              report: Optional[dict] = None,
                              allow_new_die: bool = False) -> Optional[str]:
+    """:func:`_sync_active_die_geometry` as one save of the catalogue.  The geometry itself is saved already when this runs, so a
+    catalogue that is busy for too long does not raise here: the sheet did not follow, the answer says so, and the machine on
+    screen stays known as an edit of this die (the next edit writes the sheet)."""
+    try:
+        with catalog_save("the sheet of the loaded die"):
+            return _sync_active_die_geometry(saved_geo, prev_geo, allow_transition=allow_transition, report=report,
+                                             allow_new_die=allow_new_die)
+    except CatalogBusy:
+        ctx = _read_ctx() or {}
+        die = str(ctx.get("die") or "")
+        _sync_skipped(report, "busy", "another save of the catalogue was still running: the sheet of die '%s' does not have this edit yet; "
+                      "change the geometry once more to write it" % die)
+        try:
+            known = _load_yaml(_die_file(die), "die").get("geometry") or {}
+            if prev_geo and (_sig_matches(ctx.get("machine_sig"), known, prev_geo) or not _is_foreign_save({"geometry": known}, prev_geo)):
+                _record_machine_sig(die, str(ctx.get("config") or ""), _machine_sig(known, {k: v for k, v in dict(saved_geo or {}).items() if v is not None}))
+        except Exception:                                   # noqa: BLE001 - the note above is the answer; the signature only helps the next edit
+            log.debug("family: machine signature not recorded for a busy catalogue", exc_info=True)
+        return None
+
+
+def _sync_active_die_geometry(saved_geo: dict,
+                              prev_geo: Optional[dict] = None, *,
+                              allow_transition: bool = True,
+                              report: Optional[dict] = None,
+                              allow_new_die: bool = False) -> Optional[str]:
     """Refresh the ACTIVE die's geometry snapshot after a geometry save.
 
     ``allow_transition=False`` (2026-11-09): a save that WOULD move the active configuration to another

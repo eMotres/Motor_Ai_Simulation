@@ -390,3 +390,53 @@ def test_mesh_stiffness_does_not_depend_on_which_gear_is_named_first():
     (a, _, _), (b, _, _) = (load_factors(spur(25, x=0.3), spur(50), torque=30.0),
                             load_factors(spur(50), spur(25, x=0.3), torque=60.0))
     assert a.c_prime_N_mm_um == pytest.approx(b.c_prime_N_mm_um, rel=1e-12)
+
+
+def test_misalignment_without_adjustment_is_the_helix_tolerance():
+    # ABS Rules 4-3-1 Appendix 1 (follows ISO 6336-1): f_ma = 1.0 F_beta without adjustment, crowning or end relief.
+    # F_beta of the published ISO 1328-1:2013 example (class 5, m_n 3 mm, z 30, b 30 mm): 9.57 um.
+    gear = spur(30, m=3.0, b=30.0, accuracy_grade=5)
+    lf, _, _ = load_factors(gear, gear, torque=100.0)
+    assert lf.f_ma_um == pytest.approx(9.57, abs=0.005) and lf.f_ma_source == "estimated"
+
+
+def pinion_deflection_um(b, d, load, meshes, slices=2000):
+    """Flank deviation of a solid steel pinion by twist (torque of all meshes, taken off evenly along b, driven at one end)."""
+    shear_modulus, polar = 206000.0 / (2.0 * 1.3), math.pi * d ** 4 / 32.0
+    dx, angle = b / slices, 0.0
+    for i in range(slices):
+        angle += meshes * load * (b - (i + 0.5) * dx) * d / 2.0 / (shear_modulus * polar) * dx
+    return 1000.0 * angle * d / 2.0
+
+
+@pytest.mark.parametrize("planets", [3, 4])
+def test_shaft_deflection_of_a_sun_is_its_twist_by_all_planets(planets):
+    # The constant 0.023 um mm/N of ISO 6336-1 holds for (b/d)^2 of a pinion with one mesh: 0.7 twist + 0.3 bending.
+    b, d = 14.0, 12.0
+    lf, _, forces = load_factors(spur(12, x=0.4, b=b), spur(24, b=b), torque=4.0 * planets, n_paths=planets)
+    load = forces.k_gamma * forces.F_t_N / b
+    assert lf.f_sh_um == pytest.approx(0.7 * planets * 0.023 * (b / d) ** 2 * load, rel=1e-9)
+    assert lf.f_sh_um == pytest.approx(pinion_deflection_um(b, d, load, planets), rel=0.01)
+
+
+@pytest.mark.parametrize("z1, z2, b", [(20, 60, 20.0), (60, 20, 20.0), (40, 80, 10.0)])
+def test_shaft_deflection_of_a_pair_is_that_of_the_smaller_gear(z1, z2, b):
+    # ABS Rules 4-3-1 Appendix 1: f_sh0 = 0.023 (b/d1)^2, at least 0.005 um mm/N; f_sh = f_sh0 F_t K_A K_gamma K_v / b.
+    lf, _, forces = load_factors(spur(z1, b=b), spur(z2, b=b), torque=0.5 * z1, rpm=1500.0)
+    constant = max(0.023 * (b / min(z1, z2)) ** 2, 0.005)
+    assert lf.K_v > 1.0 and lf.f_sh_um == pytest.approx(constant * forces.F_t_N / b * lf.K_v, rel=1e-9)
+
+
+def test_flank_safety_hardly_grows_with_the_width_while_the_contact_covers_only_a_part():
+    # K_Hbeta = 2 sqrt(F_betay c_gb / (2 F_m/b)) with c_gb ~ (F_m/b)^(1/4) below 100 N/mm. With the misalignment kept,
+    # sigma_H^2 ~ (F/b) K_Hbeta ~ b^(-1 + 1/2 - 1/8): twice the width gives 2^(5/16) = 1.24 times the flank safety.
+    def rating(b):
+        gears = [spur(z, m=0.6, b=b, is_internal=z == 100, accuracy_grade=4) for z in (20, 40, 100)]      # K_Halpha = 1
+        stage = PlanetaryStageSpec("stage", *gears, stage_id="stage", sun_planet_f_ma_um=10.0, sun_planet_f_sh_um=0.0)
+        request = GearboxRequest([stage], input_speed_rpm=1.0, torque_Nm=40.0, torque_at="output")
+        return request.execute().result.stage_results[0].pair_ratings["sun_planet"]
+    narrow, wide = rating(8.0), rating(16.0)
+    flag = "contact_over_part_of_the_face_width"
+    assert flag in narrow.load_factors.flags and flag in wide.load_factors.flags
+    assert narrow.load_factors.K_Halpha == wide.load_factors.K_Halpha == 1.0
+    assert wide.gear1_rating.S_H / narrow.gear1_rating.S_H == pytest.approx(2.0 ** (5.0 / 16.0), rel=0.01)

@@ -230,12 +230,12 @@
     "dtGearboxMass": "Analytical gearbox mass.",
     "dtTotalMass": "Motor plus gearbox.",
     "dtTorquePerMass": "Output torque per total mass.",
-    "f_ma_um": "Mesh misalignment f_ma of this pair in micrometres, as the engineer states it. Empty = the core estimates it (flagged as estimated); 0 means supplied: no misalignment.",
-    "sun_planet_f_ma_um": "Mesh misalignment f_ma of the sun-planet mesh in micrometres, as the engineer states it. Empty = the core estimates it (flagged as estimated); 0 means supplied: no misalignment.",
-    "planet_ring_f_ma_um": "Mesh misalignment f_ma of the planet-ring mesh in micrometres, as the engineer states it. Empty = the core estimates it (flagged as estimated); 0 means supplied: no misalignment.",
-    "f_sh_um": "Shaft / pin deflection f_sh of this pair in micrometres, as the engineer states it. It is one value for every load of the duty: enter the conservative maximum deflection. Empty = the core uses its placeholder estimate (flagged as estimated); 0 means supplied: no deflection.",
-    "sun_planet_f_sh_um": "Shaft / pin deflection f_sh of the sun-planet mesh in micrometres, as the engineer states it. It is one value for every load of the duty: enter the conservative maximum deflection. Empty = the core uses its placeholder estimate (flagged as estimated); 0 means supplied: no deflection.",
-    "planet_ring_f_sh_um": "Shaft / pin deflection f_sh of the planet-ring mesh in micrometres, as the engineer states it. It is one value for every load of the duty: enter the conservative maximum deflection. Empty = the core uses its placeholder estimate (flagged as estimated); 0 means supplied: no deflection."
+    "f_ma_um": "Mesh misalignment f_ma of this pair in micrometres, as the engineer states it. Empty = the helix tolerance of the accuracy grade (flagged as estimated); 0 means supplied: no misalignment.",
+    "sun_planet_f_ma_um": "Mesh misalignment f_ma of the sun-planet mesh in micrometres, as the engineer states it. Empty = the helix tolerance of the accuracy grade (flagged as estimated); 0 means supplied: no misalignment.",
+    "planet_ring_f_ma_um": "Mesh misalignment f_ma of the planet-ring mesh in micrometres, as the engineer states it. Empty = the helix tolerance of the accuracy grade (flagged as estimated); 0 means supplied: no misalignment.",
+    "f_sh_um": "Shaft / pin deflection f_sh of this pair in micrometres, as the engineer states it. It is one value for every load of the duty: enter the conservative maximum deflection. Empty = twist and bending of the smaller gear itself, computed for each load, without the shafts and pins (flagged as estimated); 0 means supplied: no deflection.",
+    "sun_planet_f_sh_um": "Shaft / pin deflection f_sh of the sun-planet mesh in micrometres, as the engineer states it. It is one value for every load of the duty: enter the conservative maximum deflection. Empty = twist and bending of the smaller gear itself, computed for each load, without the shafts and pins (flagged as estimated); 0 means supplied: no deflection.",
+    "planet_ring_f_sh_um": "Shaft / pin deflection f_sh of the planet-ring mesh in micrometres, as the engineer states it. It is one value for every load of the duty: enter the conservative maximum deflection. Empty = twist and bending of the smaller gear itself, computed for each load, without the shafts and pins (flagged as estimated); 0 means supplied: no deflection."
   },
   "gear": {
     "z": "Teeth",

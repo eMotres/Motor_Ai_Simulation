@@ -372,20 +372,29 @@ def compute_iso6336_load_factors(
 
     # ISO 6336-1 cl. 7.5 Method C K_Hbeta / K_Fbeta
     if f_ma_um is None:
-        # Estimated housing/shaft/carrier misalignment from ISO grade + nominal elastic allowance
-        f_ma = 0.5 * f_pt + 0.08 * b_eff
+        # Gears without adjustment, crowning or end relief: f_ma = 1.0 F_beta of the coarser gear
+        f_ma = max(t[2] for t in tolerances)
         flags.append("misalignment_f_ma_estimated_rigid_carrier_caveat")
         missing.append("f_ma_um_including_shaft_housing_deflection")
     else:
         f_ma = float(f_ma_um)
-    f_sh = (0.023 * f_m_per_mm * (b_eff / max(g1.d_mm, 1.0)) ** 2 * 10.0
-            if f_sh_um is None else float(f_sh_um))  # legacy placeholder or supplied [um]
+    if f_sh_um is None:
+        # Pinion of a plain pair: 0.023 (b/d1)^2, of which 0.7 is twist and 0.3 bending. A sun is twisted by the torque
+        # of all its planets, while their radial forces cancel: 0.7 p (b/d_sun)^2. Shaft overhang is not known here.
+        slenderness = (b_eff / min(g1.d_mm, g2.d_mm)) ** 2
+        if not g2.is_internal:
+            slenderness = max(slenderness, 0.7 * mesh_forces.n_parallel_paths * (b_eff / g1.d_mm) ** 2)
+        f_sh = max(0.023 * slenderness, 0.005) * f_m_per_mm * k_v
+    else:
+        f_sh = float(f_sh_um)
     f_bx = 1.33 * f_sh + f_ma
     f_by = f_bx - running_in(f_bx, helix=True)
     # Method C face load ratio: ratio_hb = (F_by * c_gamma_beta) / (2 * F_m / b);
     # for ratio_hb <= 1 full contact width gives peak/mean = 1 + ratio_hb, else partial contact gives 2*sqrt(ratio_hb).
     ratio_hb = (f_by * c_gb) / (2.0 * max(f_m_per_mm * k_v, 1.0))
     k_hbeta = (1.0 + ratio_hb) if ratio_hb <= 1.0 else (2.0 * math.sqrt(ratio_hb))
+    if ratio_hb > 1.0:
+        flags.append("contact_over_part_of_the_face_width")            # share 2 / K_Hbeta: more width adds little capacity
 
     h_tooth = (gear1_spec.ha_star + gear1_spec.hf_star) * g1.m_n_mm
     b_over_h = max(b_eff / max(h_tooth, 0.1), 3.0)  # ISO 6336-1 cl. 7.6 minimum b/h = 3

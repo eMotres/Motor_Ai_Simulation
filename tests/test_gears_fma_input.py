@@ -59,7 +59,7 @@ def settled(value):
 
 # Requests: captured before any production source edit, base commit 9c8ecf44. Responses: digest of the settled record,
 # written by tests/gears_goldens.py after a change of the numbers that is meant.
-LEGACY_GOLDENS = {'reviewer_6': {'request': '31fcab9efea14df688a4184a358e32d11d54f2c5562df1378edd18e792a68193', 'response': '3e7e334c7975af733fa1561867f33d337d566bdd3ddb6605501cd26c1dfac53e'}, 'reviewer_2': {'request': '82e55e1884806d9d9f3d85b940c8d2869a1fc9fd8941add0e1edcfa0da38163a', 'response': 'd2b20cf3dd67eb20c57a91a135bca22dc35646759db37fabd6e82a8a32a29a4a'}, 'pair': {'request': '3b1ab443f1751db9a249e70dfc701b929ef2e2369d4704b0b6824d1d86e46987', 'response': '8c227aef717fcffddb038c07542db4dc3f7471b26f2c28f49614116336c86664'}, 'helical': {'request': '0441d04ab61d8b1614850e2a5fe92f418808c37a025ad44ccbe2dcd7bc189993', 'response': '15d46cbf88c1773b6d0a057d063b252409730dcda0a66ec909aba252966746e9'}, 'internal': {'request': '21d2548c3de106979a55424a8b5d8be313b098fa4f162e962f0b680293622073', 'response': 'bbeb177d406fe2faf3a44549dd501b0c5164a3eb834ed43477a57081f195583e'}, 'planetary': {'request': '5b1b10c802d7b46f2927ebe96867ede71e178236e5b29f8115be36fd2fea1fea', 'response': '27c5b0a419722322ef16c8ec04e03fd38db7b2e6b69343407c1b29370ebe8695'}, 'compound': {'request': '39e4d4fe67f21a926887adef1b61372909fae4bea42aea04dc416e9ed14a9e0d', 'response': 'c0eee26eacae98e0a87dec27ba90a3778f1b9fb776afd2261d0efaa5d0f9650e'}}
+LEGACY_GOLDENS = {'reviewer_6': {'request': '31fcab9efea14df688a4184a358e32d11d54f2c5562df1378edd18e792a68193', 'response': '9c24551d5527bc346c75a12c9422b6930c8d9ebdb986d16273b81cc797811d55'}, 'reviewer_2': {'request': '82e55e1884806d9d9f3d85b940c8d2869a1fc9fd8941add0e1edcfa0da38163a', 'response': '0d56d540fa114a2c311ecb71a18a427df0bb7421a7054e020c84eee85d4ef537'}, 'pair': {'request': '3b1ab443f1751db9a249e70dfc701b929ef2e2369d4704b0b6824d1d86e46987', 'response': 'd006fa05e4b76b94e2bc990e1f1708397e07b344e128174ac7dc0f946126683e'}, 'helical': {'request': '0441d04ab61d8b1614850e2a5fe92f418808c37a025ad44ccbe2dcd7bc189993', 'response': '3d5a677d424c3c731c36931f1658820a68e05f552db6fe209aa2ea26e55cdc6e'}, 'internal': {'request': '21d2548c3de106979a55424a8b5d8be313b098fa4f162e962f0b680293622073', 'response': '122c20e83693c16ab5caf39f3eb7630bbfb6c948b64dfa41c2e8d6e92758bc37'}, 'planetary': {'request': '5b1b10c802d7b46f2927ebe96867ede71e178236e5b29f8115be36fd2fea1fea', 'response': '37b4dd07bd794e5746cd963591d9cd5ac280d6eb00cce4dbc403a77d8723f1fe'}, 'compound': {'request': '39e4d4fe67f21a926887adef1b61372909fae4bea42aea04dc416e9ed14a9e0d', 'response': 'b4e4ae0c4e3c1ae1205a438b18a4a205a0deb15b928421ebeea1dfbe5de9b4e3'}}
 
 
 @pytest.mark.parametrize("name,req", list(legacy_cases()))
@@ -166,7 +166,7 @@ def test_mesh_inputs_are_independent_through_stage_and_spectrum(compound, field,
 def test_method_c_independent_hand_oracle(supplied):
     # Existing strength fixture: z20/40, m2, b16, T1=12 Nm; standstill => Kv=1.
     # Ft=2*12000/40=600 N; Fm/b=600/16=37.5 N/mm; KA=Kgamma=1.
-    # f_sh=.023*37.5*(16/40)^2*10=1.38 um; Fbx=1.8354+supplied um.
+    # f_sh=max(.023*(16/40)^2,.005)*37.5=.1875 um; Fbx=.249375+supplied um.
     # y_beta=min(.15*Fbx,6); Fby=Fbx-y_beta. 0/1 um: full contact;
     # 10/100 um: partial contact; 100 um also exercises the running-in cap.
     a=GearSpec(20,2.,16.,tooth_thickness_allowance_mm=.03)
@@ -183,7 +183,7 @@ def test_method_c_independent_hand_oracle(supplied):
              -60.*math.sin(alpha))/(2.*math.pi*math.cos(alpha))
     c_prime=.8*.975*.375**.25/(.04723+.15551/20.+.25791/40.)  # rack dedendum 1.25, 37.5 of 100 N/mm
     c_beta=.85*c_prime*(.75*epsilon+.25)  # N/(mm*um), not crowning C_beta
-    fbx=1.8354+supplied
+    fbx=.249375+supplied
     fby=fbx-min(.15*fbx,6.)
     ratio=fby*c_beta/75.
     kh=1.+ratio if ratio<=1. else 2.*math.sqrt(ratio)
@@ -215,12 +215,12 @@ def test_robot_joint_example_reports_actual_response_without_qualification():
         return req.execute().result.stage_results[0]
     baseline,aligned,ten = evaluate(None),evaluate(1.),evaluate(10.)
     a,b,c=[r.pair_ratings["sun_planet"] for r in (baseline,aligned,ten)]
-    for r in (baseline,aligned,ten):  # Method C written out: partial contact, case-hardened running-in
+    for r in (baseline,aligned,ten):  # Method C written out with the running-in of case-hardened flanks
         lf=r.pair_ratings["sun_planet"].load_factors
         fbx=1.33*lf.f_sh_um+lf.f_ma_um
         ratio=(fbx-min(.15*fbx,6.))*lf.c_gamma_beta_N_mm_um/(2.*lf.K_v*r.mesh_forces["sun_planet"].F_t_N/10.5)
-        assert ratio > 1.
-        assert lf.K_Hbeta == pytest.approx(2.*math.sqrt(ratio),rel=1e-9)
+        assert lf.K_Hbeta == pytest.approx(2.*math.sqrt(ratio) if ratio > 1. else 1.+ratio,rel=1e-9)
+        assert ("contact_over_part_of_the_face_width" in lf.flags) == (ratio > 1.) == (r is not aligned)
     assert b.load_factors.f_ma_um == 1. and c.load_factors.f_ma_um == 10.
     assert b.min_S_H > a.min_S_H
     assert b.min_S_H > c.min_S_H

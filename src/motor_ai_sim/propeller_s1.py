@@ -1381,12 +1381,19 @@ def continuous_limits(m: Mapping[str, Any], winding_limit_c: Optional[float] = N
 
     THE CONTINUOUS LIMIT IS THE RATED WINDING (owner 2026-10-20: «при первой загрузке текущая точка и rated должны
     совпадать»): the coils at the application's rated temperature (180 °C, ``configure_limits.rated_winding``), not the
-    insulation class, which stays the overheat line.  A model that states a LOWER limit of its own keeps it; a caller's
-    own limit wins over both."""
+    insulation class, which stays the overheat line.  A model that states a LOWER limit of its own keeps it.  The limit the
+    catalogued configuration states (``limits.winding_c``, ``winding_limit``; owner 2026-10-26: one winding limit for every
+    verdict of a project) wins over both, a caller's own limit over all."""
+    if winding_limit_c is not None:
+        return limits_of(m, winding_limit_c, magnet_limit_c)
+    from motor_ai_sim import winding_limit as _wl
+    stated = _wl.for_config(m.get("die"), m.get("config"))
+    if stated is not None:
+        return {**limits_of(m, stated, magnet_limit_c), "winding_basis": _wl.basis_words(stated)}
     rated = _rated_winding_c()
     own = _num((m.get("limits") or {}).get("winding_C"))
-    if winding_limit_c is not None or (own is not None and own < rated):
-        return limits_of(m, winding_limit_c, magnet_limit_c)
+    if own is not None and own < rated:
+        return limits_of(m, None, magnet_limit_c)
     lims = limits_of(m, rated, magnet_limit_c)
     lims["winding_basis"] = ("rated winding temperature of a propeller machine "
                              "(%g °C, configure_limits.rated_winding)" % lims["winding_C"])

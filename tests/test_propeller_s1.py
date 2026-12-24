@@ -1140,6 +1140,36 @@ def test_every_continuous_verdict_of_a_propeller_motor_uses_the_rated_winding():
     assert s1.continuous_limits(low)["winding_C"] == 155.0
 
 
+def test_the_winding_limit_a_configuration_states_reaches_the_propeller_rating(tmp_path, monkeypatch):
+    """Owner 2026-10-26: one winding limit for every verdict of a project (``limits.winding_c``).  The propeller S1 rating did not
+    read it (independent review 2026-12-24): Configure's tile showed it, the S1 line stood at the rated 180 °C."""
+    from motor_ai_sim import propeller_mission as pm
+    from motor_ai_sim import winding_limit as wl
+    monkeypatch.setattr(wl, "for_config", lambda die, cfg: 150.0 if (die, cfg) == ("TEST DIE", "L1") else None)
+    m, prop = _model(), _prop(tmp_path)
+    r = _run(m, prop, magnet_limit_c=400.0)
+    assert r["limits"]["winding_C"] == 150.0 and "project's winding limit" in r["limits"]["winding_basis"]
+    assert r["limit"]["binding"] == "winding" and r["limit"]["T_winding_C"] == pytest.approx(150.0, abs=1.0)
+    assert s1.continuous_torque(m, 6000.0, 15.0)["limits"]["winding_C"] == 150.0
+    assert pm.MotorCtx(m, turns=7, strip_mm=0.6, k=1.0, f=1.0, drive_id="sine", board_cap_A=None, kv_shown=None).lim["winding_C"] == 150.0
+    assert _run(m, prop, winding_limit_c=200.0, magnet_limit_c=400.0)["limits"]["winding_C"] == 200.0          # a caller's own limit
+
+
+def test_a_stored_answer_follows_the_winding_limit_and_the_board_model(client, wired, monkeypatch):
+    """The stamp of a stored S1 answer covered neither (independent review 2026-12-24): after a change of the rated temperature
+    the page kept the old rating until a code file of the list changed."""
+    from pathlib import Path
+    from motor_ai_sim.routes import propellers as R
+    ask = lambda: client.get("/api/propellers/syn_s1/s1", params={"die": "TEST DIE", "config": "L1", "n": 21}).json()     # noqa: E731
+    a = ask()
+    assert a["limits"]["winding_C"] == 180.0
+    monkeypatch.setattr(s1, "_rated_winding_c", lambda: 60.0)
+    b = ask()
+    assert b["limits"]["winding_C"] == 60.0 and b["limit"]["rpm"] < a["limit"]["rpm"]
+    src = Path(R.__file__).resolve().parents[1]
+    assert "passport_v1/stage3.py" in R._S1_CODE and all((src / f).is_file() for f in R._S1_CODE)
+
+
 def test_an_undeclared_missing_loss_group_refuses_the_point_a_declared_one_does_not(tmp_path):
     # pre-merge review 2026-11-22 H10: an absent group is not 0 W unless the model says so
     m = _model()

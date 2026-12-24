@@ -1882,10 +1882,15 @@ def _cold_constants(em: Dict[str, Any], *, body: Dict[str, Any],
         kT = None
     # Owner 2026-09-30 (refining #90): an existing 3-D result is used — the
     # measured k_T, else the flux factor k_flux — so Kt/Km follow the torque.
+    # The flux factor keeps the name its run gave it (end3d_factors.enrich):
+    # the flux linked by the coils where the sheet has it, else the gap field.
     from motor_ai_sim.end3d_factors import BASIS_2D, BASIS_FLUX, BASIS_MEASURED
     kTq = kT if kT is not None else k3
+    _said = str((s.get("end3d") or {}).get("torque_basis") or "")
     torque_basis = (BASIS_MEASURED if kT is not None else
-                    (BASIS_FLUX if k3 is not None else BASIS_2D))
+                    BASIS_2D if k3 is None else
+                    _said if _said not in ("", BASIS_2D, BASIS_MEASURED) else
+                    BASIS_FLUX)
 
     def _n(key):
         v = s.get(key)

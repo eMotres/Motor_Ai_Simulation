@@ -3621,6 +3621,9 @@ def _append_run_journal(result: Dict) -> None:
                    "demag": result.get("demag"), "eddy": result.get("eddy_coupled")},
             "metrics": {k: _num(s.get(k)) for k in _mkeys if s.get(k) is not None},
             "end3d_k": _num((s.get("end3d") or {}).get("k_flux")) if isinstance(s.get("end3d"), dict) else None,
+            # which factor it is ("k_link" = the flux linked by the coils; absent = the mean gap field of an earlier rule)
+            **({"end3d_factor": str(s["end3d"]["k_flux_applied"])}
+               if isinstance(s.get("end3d"), dict) and s["end3d"].get("k_flux_applied") else {}),
             # the shaft-power convention of P / eta / densities above (1 = core loss on the shaft, the factor on the
             # converted power; absent = an earlier row) and where its losses sit
             **({"shaft_conv": 1, "shaft_basis": {k: s.get(k) for k in (
@@ -8003,6 +8006,24 @@ def _end3d_pick(store: dict, geo_fp: str, geo: Optional[dict] = None) -> Optiona
     return next((store[_f] for _f in prints[1:] if isinstance(store.get(_f), dict)), None)
 
 
+def _end3d_with_class_linkage(rec: dict, store: dict, geo: Optional[dict], desc: Optional[str] = None) -> dict:
+    """``rec`` plus the end length of the coils' linkage from another passport of the same machine class (slots / poles /
+    OD), when neither the record itself nor ``config/end3d_linkage.json`` has one.  The length belongs to the sheet, not to
+    the stack, so any measured stack of the class gives it; marked ``link_inherited`` (``end3d_factors.with_linkage``)."""
+    from motor_ai_sim import end3d_factors as _e3f
+    known = getattr(_e3f, "linkage_end_length", None)       # no rule of the linkage in this build: the record as it is
+    if known is None or known(geo, rec) is not None:
+        return rec
+    desc = desc or (rec.get("machine") if isinstance(rec.get("machine"), str) else None) or _machine_desc(geo)
+    have = [v for v in store.values() if isinstance(v, dict) and desc and v.get("machine") == desc
+            and v.get("link_end_length_mm") is not None]
+    if not have:
+        return rec
+    src = max(have, key=lambda v: str(v.get("adopted_utc") or v.get("generated_utc") or ""))
+    return {**rec, "link_end_length_mm": src["link_end_length_mm"], "linkage": src.get("linkage"), "link_inherited": True,
+            "link_note": "the end length of the linkage comes from another 3-D run of this machine class (%s)" % desc}
+
+
 def _end3d_lookup(geo_fp: Optional[str], geo: Optional[dict] = None,
                   exact: bool = False, diag: Optional[dict] = None) -> Optional[dict]:
     """The Stage A end-effect passport for THIS machine, or None.
@@ -8018,7 +8039,11 @@ def _end3d_lookup(geo_fp: Optional[str], geo: Optional[dict] = None,
     table entries and own-stack scalars, the newest winning a repeated length).  A geometry without a passport of its own
     takes the measured point within 5 % of its stack length, else the curve interpolated between its neighbours inside the
     measured span - never extrapolated.  Outside the span the answer is None and, if `diag` is given, `diag["note"]` names
-    the span ("no 3-D factor", never a silent borrow)."""
+    the span ("no 3-D factor", never a silent borrow).
+
+    Whatever is found leaves through ``end3d_factors.enrich``: when the end length of the coils' LINKAGE is known for the
+    sheet, the applied scalar is the linked-flux factor at this stack and says so (``k_flux_applied``); a machine that has
+    only such a record, and no usable gap-field passport, gets a block from it (never with ``exact``)."""
     if not geo_fp:
         return None
     try:
@@ -8032,9 +8057,16 @@ def _end3d_lookup(geo_fp: Optional[str], geo: Optional[dict] = None,
         if isinstance(rec, dict):
             # + the torque factor (measured k_T, else k_flux) — owner
             # 2026-09-30, motor_ai_sim/end3d_factors.py
-            return _e3_enrich(dict(rec), geo_fp, geo)
+            return _e3_enrich(_end3d_with_class_linkage(dict(rec), store, geo), geo_fp, geo)
         if exact:
             return None
+
+        def _link_only():
+            # no usable gap-field passport: a record of the coils' linkage is a 3-D result of this machine all the same
+            from motor_ai_sim import end3d_factors as _e3f
+            _block = getattr(_e3f, "linkage_block", None)
+            b = _block(geo) if _block is not None else None
+            return _e3_enrich(b, geo_fp, geo) if b else None
         # No passport for THIS geometry.  User 2026-09-03: the coefficient must
         # not vanish the moment a slot or a magnet is edited — keep the last
         # one measured on the SAME machine (slots/poles/OD) and say it needs a
@@ -8047,7 +8079,7 @@ def _end3d_lookup(geo_fp: Optional[str], geo: Optional[dict] = None,
                  if isinstance(v, dict) and v.get("machine") == desc
                  and v.get("k_flux") is not None]
         if not cands:
-            return None
+            return _link_only()
         stack = _geo_stack_mm(geo)
         _when = lambda v: str(v.get("adopted_utc") or v.get("generated_utc") or "")  # noqa: E731
         curve = _end3d_machine_curve(cands, _when)
@@ -8058,6 +8090,9 @@ def _end3d_lookup(geo_fp: Optional[str], geo: Optional[dict] = None,
             if max(stack / end[0], end[0] / stack) <= _END3D_NEAREST_MAX_RATIO:
                 hit, nearest_end = (end[1], "nearest, outside span"), end
         if hit is None:
+            _lo = _link_only()
+            if _lo is not None:
+                return _lo
             if diag is not None:
                 if not stack:
                     why = "this geometry has no stack length"
@@ -8095,7 +8130,7 @@ def _end3d_lookup(geo_fp: Optional[str], geo: Optional[dict] = None,
         _bases = {str((vv or {}).get("k_flux_applied") or "k_flux") for _kk, vv in cands}
         _mixed = (" The machine-class curve mixes passports applied on different bases (%s)." % ", ".join(sorted(_bases))
                   if len(_bases) > 1 else "")
-        v = {kk: vv for kk, vv in v.items() if kk not in _drop}
+        v = _end3d_with_class_linkage({kk: vv for kk, vv in v.items() if kk not in _drop}, store, geo, desc)
         return _e3_enrich({**v, "k_flux": float(kf), "k_flux_passport": v.get("k_flux"), "inherited": True,
                 "k_flux_status": "unverified",
                 "inherited_from": k, "inherited_stack_basis": basis, "inherited_for_stack_mm": float(stack),

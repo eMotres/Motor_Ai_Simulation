@@ -526,3 +526,25 @@ def test_load_distribution_factor_is_the_published_table(eps_beta, eps_alpha_n, 
     # Table of f_epsilon: H. Dinner, KISSsoft, "ISO 6336:2019, changes in root rating", 2020, p. 13.
     from motor_ai_sim.gears.rating_iso6336 import _load_distribution_factor
     assert _load_distribution_factor(eps_beta, eps_alpha_n) == pytest.approx(share, abs=6e-5)
+
+
+@pytest.mark.parametrize("b, relief, f_zca", [
+    (14.0, (0.0, 0.0), 1.2), (14.0, (4.0, 4.0), 1.07), (14.0, (4.0, 0.0), 1.2), (6.0, (0.0, 0.0), 1.2),
+])
+def test_helical_flank_without_modification_has_the_contact_factor_of_the_2019_edition(b, relief, f_zca):
+    # f_ZCa 1.2 / 1.07 and its line over epsilon_beta: H. Dinner, Gear Technology, June 2021, table 5 and figure 2.
+    gears = [GearSpec(z, 1.5, b, beta_deg=25.0, x=x, tooth_thickness_allowance_mm=0.03, tip_relief_um=ca)
+             for z, x, ca in ((16, 0.3215, relief[0]), (43, -0.2709, relief[1]))]
+    res, pair, _ = rated(*gears)
+    # Spur value: curvature at the pitch point against the inner points of single contact B (pinion) and D (wheel).
+    a_t = math.atan(math.tan(math.radians(20.0)) / math.cos(math.radians(25.0)))
+    r_b1, r_b2 = (0.5 * z * 1.5 / math.cos(math.radians(25.0)) * math.cos(a_t) for z in (16, 43))
+    a_wt, pitch = math.acos((r_b1 + r_b2) / pair.a_w_mm), 2.0 * math.pi * r_b1 / 16
+    line = pair.a_w_mm * math.sin(a_wt)
+    curvature = lambda rho1: rho1 * (line - rho1)
+    at_b = math.sqrt((0.5 * pair.gear1.d_a_mm) ** 2 - r_b1 ** 2) - pitch
+    at_d = line - math.sqrt((0.5 * pair.gear2.d_a_mm) ** 2 - r_b2 ** 2) + pitch
+    overlap = min(b * math.sin(math.radians(25.0)) / (1.5 * math.pi), 1.0)
+    for member, inner in ((res.gear1_rating, at_b), (res.gear2_rating, at_d)):
+        spur_value = math.sqrt(curvature(r_b1 * math.tan(a_wt)) / curvature(inner))
+        assert member.Z_B_or_D == pytest.approx(max(1.0, (1.0 - overlap) * spur_value + overlap * math.sqrt(f_zca)), rel=1e-6)

@@ -707,26 +707,27 @@ def rate_pair_iso6336(
         z_eps = math.sqrt(1.0 / ea)
     z_beta = 1.0 / math.sqrt(max(math.cos(beta), 1.0e-9))  # ISO 6336-2:2019 cl. 9
 
-    # Single-pair tooth contact factors Z_B and Z_D (Method B, cl. 10)
+    # Single-pair tooth contact factors Z_B and Z_D (Method B, cl. 6.3): spur M1 and M2, linear in epsilon_beta up to
+    # sqrt(f_ZCa) at full overlap. f_ZCa of the 2019 edition: 1.2 without flank modification, 1.07 with relief at both
+    # ends of the path of contact; 1.0 needs a load distribution program and is not claimed here.
     t1_tan = math.sqrt(max((g1.d_a_mm / g1.d_b_mm) ** 2 - 1.0, 0.0))
     t2_tan = math.sqrt(max((g2.d_a_mm / g2.d_b_mm) ** 2 - 1.0, 0.0))
-    if eb >= 1.0:
-        z_b, z_d = 1.0, 1.0
+    if pair_geom.is_internal_mesh:
+        d1_in = t1_tan - 2.0 * math.pi / g1.z
+        d2_in = t2_tan + (ea - 1.0) * 2.0 * math.pi / g2.z
+        m1 = math.tan(awt) / math.sqrt(max(d1_in * d2_in, 1e-6))
+        m2 = 1.0
     else:
-        if pair_geom.is_internal_mesh:
-            d1_in = t1_tan - 2.0 * math.pi / g1.z
-            d2_in = t2_tan + (ea - 1.0) * 2.0 * math.pi / g2.z
-            m1 = math.tan(awt) / math.sqrt(max(d1_in * d2_in, 1e-6))
-            m2 = 1.0
-        else:
-            d1_in = t1_tan - 2.0 * math.pi / g1.z
-            d2_in = t2_tan - (ea - 1.0) * 2.0 * math.pi / g2.z
-            m1 = math.tan(awt) / math.sqrt(max(d1_in * d2_in, 1e-6))
-            d2_in_b = t2_tan - 2.0 * math.pi / g2.z
-            d1_in_b = t1_tan - (ea - 1.0) * 2.0 * math.pi / g1.z
-            m2 = math.tan(awt) / math.sqrt(max(d2_in_b * d1_in_b, 1e-6))
-        z_b = max(1.0, m1 - eb * (m1 - 1.0))
-        z_d = max(1.0, m2 - eb * (m2 - 1.0))
+        d1_in = t1_tan - 2.0 * math.pi / g1.z
+        d2_in = t2_tan - (ea - 1.0) * 2.0 * math.pi / g2.z
+        m1 = math.tan(awt) / math.sqrt(max(d1_in * d2_in, 1e-6))
+        d2_in_b = t2_tan - 2.0 * math.pi / g2.z
+        d1_in_b = t1_tan - (ea - 1.0) * 2.0 * math.pi / g1.z
+        m2 = math.tan(awt) / math.sqrt(max(d2_in_b * d1_in_b, 1e-6))
+    relieved = all(a.tip_relief_um > 0.0 or b.root_relief_um > 0.0
+                   for a, b in ((gear1_spec, gear2_spec), (gear2_spec, gear1_spec)))
+    z_full, overlap = math.sqrt(1.07 if relieved else 1.2), min(eb, 1.0)
+    z_b, z_d = (max(1.0, m + overlap * (z_full - m)) for m in (m1, m2))
 
     u = pair_geom.u_ratio
     u_term = ((u - 1.0) / u) if pair_geom.is_internal_mesh else ((u + 1.0) / u)

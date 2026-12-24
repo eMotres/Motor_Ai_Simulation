@@ -76,3 +76,42 @@ def test_a_switch_alone_is_an_edit_of_the_source_motor(editor, before, after):
     stored = editor.stored()
     for k in ("stator_outer_notches", "magnet_width"):
         assert stored.get(k) == after.get(k)
+
+
+# ── the editor's auto-save ──────────────────────────────────────────────────
+
+def _numbers(g):
+    return {k: v for k, v in g.items() if not isinstance(v, bool)}           # what the web client sends (motorSettings.ts)
+
+
+def _autosave(geometry, **kw):
+    from motor_ai_sim.routes import presets as pre_mod
+    pre_mod.save_motor_settings("m", pre_mod.SettingsPatch(geometry=geometry, **kw), authorization=ALICE)
+
+
+def test_the_autosave_drops_an_optional_key_the_machine_no_longer_has(editor):
+    editor.save({**GEO, "magnet_width": 4.0, "wire_bore_margin": 0.05})
+    _autosave(_numbers(editor.geometry))
+    assert editor.stored() == GEO
+
+
+@pytest.mark.parametrize("before, after", [({}, {"stator_outer_notches": False}), ({"stator_outer_notches": False}, {})],
+                         ids=["switched off", "switched on"])
+def test_the_autosave_stores_the_notch_switch_of_the_live_machine(editor, before, after):
+    editor.save({**GEO, **before})
+    editor.geometry.update(after)
+    _autosave(_numbers(editor.geometry))
+    assert editor.stored() == {**GEO, **after}
+
+
+def test_an_autosave_of_another_machine_leaves_the_stored_switch_alone(editor):
+    """The numbers are not the live configuration's (another tab loaded a motor meanwhile): nothing says what the switch is."""
+    editor.save({**GEO, "stator_outer_notches": False})
+    _autosave({**GEO, "tooth_width": 5.0})
+    assert editor.stored() == {**GEO, "tooth_width": 5.0, "stator_outer_notches": False}
+
+
+def test_a_partial_patch_changes_only_what_it_names(editor):
+    editor.save({**GEO, "magnet_width": 4.0, "stator_outer_notches": False})
+    _autosave({"tooth_width": 5.0})
+    assert editor.stored() == {**GEO, "magnet_width": 4.0, "stator_outer_notches": False, "tooth_width": 5.0}

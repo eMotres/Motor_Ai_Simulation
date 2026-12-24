@@ -1387,6 +1387,34 @@ def archive_applied_design(req: ArchiveAppliedRequest,
                             "not identified)")}
 
 
+def _settings_geometry(old: dict, patch: dict) -> dict:
+    """The geometry a settings save stores: ``patch`` over ``old`` by the one merge rule of a machine (``merge_machine``).
+
+    The editor's auto-save sends the numbers of its WHOLE machine.  An optional key it is silent on is switched off; laid over the old record
+    with a plain dict update the old value stayed, and the stored motor kept, say, the block magnet the user had just removed.  A partial
+    patch changes what it names and nothing else.
+
+    The editor sends numbers only, so it cannot name a switch (``stator_outer_notches``).  When its numbers are exactly those of the live
+    configuration, that configuration is the machine being saved and says what the switches are; otherwise the stored switch stands."""
+    from motor_ai_sim.geometry.motor_geometry import STATOR_OUTER_NOTCHES, merge_machine, registry_keys
+
+    def _numbers(g: dict) -> dict:
+        return {k: v for k, v in g.items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
+    named = dict(patch or {})
+    try:
+        from motor_ai_sim.config import get_config
+        live = dict((get_config() or {}).get("geometry") or {})
+    except Exception:                                          # noqa: BLE001 - an unreadable live machine proves nothing
+        live = {}
+    is_live = bool(live) and _numbers(live) == _numbers(named)
+    if is_live:
+        named.update({k: live[k] for k in registry_keys() if k not in named and live.get(k) is not None})
+    merged = merge_machine(old, named)
+    if not is_live and STATOR_OUTER_NOTCHES not in named and STATOR_OUTER_NOTCHES in old:
+        merged[STATOR_OUTER_NOTCHES] = old[STATOR_OUTER_NOTCHES]
+    return merged
+
+
 @router.post("/{preset_id}/settings")
 def save_motor_settings(preset_id: str, patch: SettingsPatch,
                         authorization: Optional[str] = Header(default=None)):
@@ -1415,7 +1443,7 @@ def save_motor_settings(preset_id: str, patch: SettingsPatch,
         if not p:
             return
         if patch.geometry is not None:
-            p["geometry"] = {**(p.get("geometry") or {}), **patch.geometry}
+            p["geometry"] = _settings_geometry(p.get("geometry") or {}, patch.geometry)
         if patch.mesh is not None:
             p["mesh"] = {**(p.get("mesh") or {}), **patch.mesh}
         if patch.simulation is not None:

@@ -233,30 +233,40 @@ def shaft_bearing_split(
     role_prefix: str,
     f_t_mesh_N: float = 0.0,
     axial_on_both: bool = False,
+    pitch_radius_mm: float = 0.0,
 ) -> List[BearingReactionLoad]:
     """Compute radial/axial bearing reactions on a two-bearing shaft (beam lever rule).
 
-    Radial bearing load combines transverse tooth force resultant ``hypot(F_tw, F_r)``
-    unless ``f_t_mesh_N`` is zero (already pre-combined resultant).
+    The tangential and the radial tooth force lie in two planes through the shaft axis. The axial force acts at the
+    pitch circle, so its couple ``F_a * pitch_radius_mm`` bends the shaft in the radial plane: +couple/span at one
+    bearing, -couple/span at the other. Which bearing gets the plus depends on the helix hand, the torque direction
+    and the side of bearing A, which is not an input: both bearings are taken with the unfavourable sign.
     """
-    f_trans_N = math.hypot(float(f_t_mesh_N), float(f_r_mesh_N))
+    f_t, f_r = float(f_t_mesh_N), float(f_r_mesh_N)
+    couple = abs(float(f_a_mesh_N)) * float(pitch_radius_mm)
+    has_span = span_mm is not None and span_mm > 0.0
     flags: List[str] = []
     missing: List[str] = []
-    if span_mm is None or span_mm <= 0.0 or gear_offset_from_a_mm is None:
-        f_a_rad = 0.5 * f_trans_N
-        f_b_rad = 0.5 * f_trans_N
-        state: ValidityState = "estimated"
+    state: ValidityState = "valid"
+    if not has_span or gear_offset_from_a_mm is None:
+        part_a = part_b = 0.5
+        state = "estimated"
         flags.append("simplified_equal_bearing_radial_split")
-        if span_mm is None or span_mm <= 0.0:
+        if not has_span:
             missing.append("bearing_span_mm")
         if gear_offset_from_a_mm is None:
             missing.append("gear_offset_from_a_mm")
     else:
-        a = float(gear_offset_from_a_mm)
-        b_arm = float(span_mm) - a
-        f_b_rad = abs(f_trans_N * a / float(span_mm))
-        f_a_rad = abs(f_trans_N * b_arm / float(span_mm))
-        state = "valid"
+        part_b = float(gear_offset_from_a_mm) / float(span_mm)
+        part_a = 1.0 - part_b
+    f_couple = 0.0
+    if couple > 0.0:
+        if has_span:
+            f_couple = couple / float(span_mm)
+            flags.append("helical_couple_taken_with_the_unfavourable_sign_at_both_bearings")
+        else:
+            flags.append("helical_couple_not_in_the_bearing_load")
+    f_a_rad, f_b_rad = (math.hypot(f_t * part, abs(f_r * part) + f_couple) for part in (part_a, part_b))
 
     fa_a = 0.5 * f_a_mesh_N if axial_on_both else f_a_mesh_N
     fa_b = 0.5 * f_a_mesh_N if axial_on_both else 0.0
@@ -285,6 +295,29 @@ def shaft_bearing_split(
             flags=list(flags),
         ),
     ]
+
+
+def shaft_peak_bending_Nm(
+    *,
+    f_t_N: float,
+    f_r_N: float,
+    f_a_N: float,
+    pitch_radius_mm: float,
+    span_mm: float,
+    gear_offset_from_a_mm: float,
+) -> float:
+    """Largest bending moment of a two-bearing shaft with one gear, thrust couple in the unfavourable sense.
+
+    Gear between the bearings: ``F a (L-a)/L`` in each plane, and in the radial plane a jump of the couple at the
+    gear, at most ``couple * max(a, L-a)/L`` on one side. Overhung gear: the moment at the nearer bearing.
+    """
+    a, rest = float(gear_offset_from_a_mm), float(span_mm) - float(gear_offset_from_a_mm)
+    couple = abs(float(f_a_N)) * float(pitch_radius_mm)
+    if a >= 0.0 and rest >= 0.0:
+        lever, couple_part = a * rest / float(span_mm), couple * max(a, rest) / float(span_mm)
+    else:
+        lever, couple_part = max(-a, -rest), couple
+    return math.hypot(f_t_N * lever, abs(f_r_N) * lever + couple_part) * 1.0e-3
 
 
 def planet_bearing_reaction(

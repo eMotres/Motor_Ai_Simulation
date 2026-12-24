@@ -155,3 +155,46 @@ def test_two_planet_bearings_carry_the_couple_of_the_helical_thrust_in_the_radia
     assert load.F_a_N == pytest.approx(abs(sp.F_a_N + ring_thrust), rel=1e-9, abs=1e-9)
     carrier = next(b for b in stage.bearing_loads if b.role == "output")
     assert carrier.F_a_N == pytest.approx(3 * abs(sp.F_a_N + ring_thrust), rel=1e-9, abs=1e-9)
+
+
+# ------------------------------------------------------------------ helical pair: the axial force acts at the pitch circle
+
+def beam(ft, fr, couple, a, span):
+    """Two supports at 0 and span, tooth force at a, couple in the radial plane: (R_A, R_B, largest bending moment N mm)."""
+    ra = (ft * (span - a) / span, (fr * (span - a) + couple) / span)          # moments about B
+    rb = (ft * a / span, (fr * a - couple) / span)                            # moments about A
+    ends = [0.0, a, span] if 0.0 <= a <= span else sorted((0.0, a, span))
+    bending = 0.0
+    for left, right in zip(ends, ends[1:]):
+        for x in (left + 1e-9, right - 1e-9):
+            m = [0.0, 0.0]
+            for i, (r_a, force, r_b) in enumerate(((ra[0], ft, rb[0]), (ra[1], fr, rb[1]))):
+                m[i] = (r_a * x if x > 0.0 else 0.0) + (r_b * (x - span) if x > span else 0.0) - (force * (x - a) if x > a else 0.0)
+            if x > a:
+                m[1] -= couple
+            bending = max(bending, math.hypot(*m))
+    return math.hypot(*ra), math.hypot(*rb), bending
+
+
+@pytest.mark.parametrize("offset", [10.0, 20.0, 48.0])                        # off centre, in the middle, overhung
+def test_helical_pair_bearings_and_shaft_carry_the_couple_of_the_axial_force(offset):
+    from motor_ai_sim.gears import GearBearingSpec, PairStageSpec, ShaftSectionSpec
+    card = GearBearingSpec("ball 15x32x9", d_mm=15.0, D_mm=32.0, B_mm=9.0, C_kn=5.85, C0_kn=2.85, Cu_kn=0.12)
+    kw = dict(m=2.0, b=16.0)
+    stage = PairStageSpec("pair", spur(20, beta_deg=25.0, **kw), spur(40, beta_deg=-25.0, **kw), stage_id="pair",
+                          bearing_1a=card, bearing_1b=card, bearing_2a=card, bearing_2b=card,
+                          shaft1_span_mm=40.0, shaft1_offset_mm=offset, shaft2_span_mm=40.0, shaft2_offset_mm=20.0,
+                          shaft1_section=ShaftSectionSpec("shaft1", 15.0))
+    req = GearboxRequest([stage], operation="spectrum", spectrum=DutySpectrum([DutyBin(40.0, 300.0, 100.0)]), request_id="r")
+    result = req.execute().result
+    point = result.bin_evaluations[0].stage_results[0]
+    mesh, geom = point.mesh_forces["main_mesh"], point.pair_geometries["main_mesh"]
+    loads = {b.role: b.F_r_N for b in point.bearing_loads}
+    for shaft, d_w, a in (("input", geom.d_w1_mm, offset), ("output", geom.d_w2_mm, 20.0)):
+        senses = [beam(mesh.F_tw_N, mesh.F_r_N, sign * mesh.F_a_N * d_w / 2, a, 40.0) for sign in (1.0, -1.0)]
+        assert loads[shaft + "_A"] == pytest.approx(max(s[0] for s in senses), rel=1e-6)
+        assert loads[shaft + "_B"] == pytest.approx(max(s[1] for s in senses), rel=1e-6)
+        if shaft == "input":
+            record = next(p for p in result.parts_summary.parts if p.part_name == "shaft1")
+            assert record.stress_summary["sigma_ba_MPa"] == pytest.approx(
+                max(s[2] for s in senses) / (math.pi * 15.0 ** 3 / 32.0), rel=1e-6)

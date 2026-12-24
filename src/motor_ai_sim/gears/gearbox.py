@@ -30,7 +30,7 @@ from .kinematics import (
     pair_kinematics,
     planetary_kinematics,
 )
-from .loads import BearingReactionLoad, MeshForces, compute_mesh_forces, planet_bearing_reaction, shaft_bearing_split
+from .loads import BearingReactionLoad, MeshForces, compute_mesh_forces, planet_bearing_reaction, shaft_bearing_split, shaft_peak_bending_Nm
 from .losses import (
     MeshLossResult,
     PlanetaryEfficiencyResult,
@@ -848,6 +848,7 @@ def _evaluate_pair_stage(
                     span_mm=stage.shaft1_span_mm,
                     gear_offset_from_a_mm=stage.shaft1_offset_mm,
                     role_prefix="input",
+                    pitch_radius_mm=0.5 * geom.d_w1_mm,
                 )
             )
         if stage.bearing_2a or stage.bearing_2b:
@@ -860,6 +861,7 @@ def _evaluate_pair_stage(
                     span_mm=stage.shaft2_span_mm,
                     gear_offset_from_a_mm=stage.shaft2_offset_mm,
                     role_prefix="output",
+                    pitch_radius_mm=0.5 * geom.d_w2_mm,
                 )
             )
         for bl in bl_i:
@@ -1956,22 +1958,20 @@ class Gearbox:
 
                 wsr = bin_evals[worst_idx].stage_results[s_idx]
                 w_mf = wsr.mesh_forces["main_mesh"]
-                f_trans_w = math.hypot(w_mf.F_tw_N, w_mf.F_r_N)
                 fa_w = abs(w_mf.F_a_N)
 
-                def _pair_shaft_moment_Nm(span_mm: Optional[float], offset_mm: Optional[float]) -> Tuple[float, bool]:
+                def _pair_shaft_moment_Nm(span_mm: Optional[float], offset_mm: Optional[float], d_w_mm: float) -> Tuple[float, bool]:
                     if span_mm is None or span_mm <= 0.0:
                         return 0.0, False
-                    l_s = float(span_mm)
-                    a_s = float(offset_mm) if offset_mm is not None else 0.5 * l_s
-                    if 0.0 <= a_s <= l_s:
-                        return f_trans_w * (a_s * (l_s - a_s) / l_s) * 1.0e-3, True
-                    arm = abs(a_s - l_s) if a_s > l_s else abs(a_s)
-                    return f_trans_w * arm * 1.0e-3, True
+                    return shaft_peak_bending_Nm(
+                        f_t_N=w_mf.F_tw_N, f_r_N=w_mf.F_r_N, f_a_N=w_mf.F_a_N, pitch_radius_mm=0.5 * d_w_mm,
+                        span_mm=span_mm, gear_offset_from_a_mm=offset_mm if offset_mm is not None else 0.5 * span_mm,
+                    ), True
 
                 if st_spec.shaft1_section is not None:
                     t1_d = abs(wsr.member_torques_Nm["gear1"])
-                    m1_d, has_span1 = _pair_shaft_moment_Nm(st_spec.shaft1_span_mm, st_spec.shaft1_offset_mm)
+                    m1_d, has_span1 = _pair_shaft_moment_Nm(st_spec.shaft1_span_mm, st_spec.shaft1_offset_mm,
+                                                              wsr.pair_geometries["main_mesh"].d_w1_mm)
                     rec1 = rate_shaft_din743(
                         st_spec.shaft1_section,
                         torque_duty_Nm=t1_d,
@@ -1990,7 +1990,8 @@ class Gearbox:
                     part_records.append(rec1)
                 if st_spec.shaft2_section is not None:
                     t2_d = abs(wsr.member_torques_Nm["gear2"])
-                    m2_d, has_span2 = _pair_shaft_moment_Nm(st_spec.shaft2_span_mm, st_spec.shaft2_offset_mm)
+                    m2_d, has_span2 = _pair_shaft_moment_Nm(st_spec.shaft2_span_mm, st_spec.shaft2_offset_mm,
+                                                              wsr.pair_geometries["main_mesh"].d_w2_mm)
                     rec2 = rate_shaft_din743(
                         st_spec.shaft2_section,
                         torque_duty_Nm=t2_d,

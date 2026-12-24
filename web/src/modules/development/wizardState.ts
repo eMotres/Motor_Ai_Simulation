@@ -2,6 +2,7 @@ import type { Completeness, SchemaField, SchemaSection } from './types';
 import type { SpecificationField } from './specificationLayout';
 import { coolingMedium } from './specChoices.ts';
 import { KEY_POINTS_ID, keyPointsSlotState, keyPointsValid, type KeyPoint } from './keyPoints.ts';
+import { pointAboveMaximum } from './speedLimits.ts';
 
 export interface FieldAnswer { value?: unknown; status?: 'filled' | 'not_known_yet' | 'missing'; not_known_yet?: boolean }
 export type SpecDraft = Record<string, unknown> & { fields?: Record<string, FieldAnswer>; mission_profile?: Array<Record<string, unknown>>; mission_profile_status?: 'filled' | 'not_known_yet' | 'missing' };
@@ -93,19 +94,20 @@ export function answerNamespace(section: SchemaSection, field: SchemaField): 'fi
   return (field as SpecificationField).storage_namespace ?? (section.id === 'production' || section.production ? 'production' : 'fields');
 }
 /** The `ordered_pairs` (lower, upper) of a structured field whose two stored numbers are inverted (lower > upper).  A pair with a
- *  blank / non-numeric side is never reported, so partial answers stay valid; the same rule as the backend's `_inverted_pairs`. */
-export function invertedPairs(field: Pick<SchemaField, 'ordered_pairs'>, value: unknown): Array<[string, string]> {
-  if (!field.ordered_pairs?.length || !value || typeof value !== 'object' || Array.isArray(value)) return [];
+ *  blank / non-numeric side is never reported, so partial answers stay valid; the same rule as the backend's `_inverted_pairs`.
+ *  `ordered_pairs_unless_value`: the battery window (2_1) is not in use while the supply is a DC source or AC mains. */
+export function invertedPairs(field: Pick<SchemaField, 'ordered_pairs' | 'ordered_pairs_unless_value'>, value: unknown): Array<[string, string]> {
+  if (!field.ordered_pairs?.length || !value || typeof value !== 'object' || Array.isArray(value) || choiceHolds(field.ordered_pairs_unless_value, value)) return [];
   const record = value as Record<string, unknown>;
   const num = (v: unknown) => typeof v === 'number' && Number.isFinite(v);
   return field.ordered_pairs.filter(([low, high]) => num(record[low]) && num(record[high]) && (record[low] as number) > (record[high] as number));
 }
 /** Ids of fields whose answer holds an inverted window, wherever they sit: not a required-field matter, so they are listed apart
- *  (an unknown answer is skipped).  The submit button reports them like the backend's validation errors. */
+ *  (an unknown answer and a field that does not apply are skipped).  The submit button reports them like the backend's validation errors. */
 export function invertedWindowFieldIds(sections: SchemaSection[], draft: SpecDraft): string[] {
   return sections.flatMap((s) => s.fields ?? []).filter((f) => {
     const answer = fieldAnswer(draft, f.id);
-    return answer.status !== 'not_known_yet' && answer.not_known_yet !== true && invertedPairs(f, answer.value).length > 0;
+    return answer.status !== 'not_known_yet' && answer.not_known_yet !== true && fieldApplies(f, draft) && invertedPairs(f, answer.value).length > 0;
   }).map((f) => f.id);
 }
 export function fieldValueValid(field: SchemaField, value: unknown): boolean {
@@ -232,6 +234,7 @@ export function sectionAnswerCounts(section: SchemaSection, rawDraft: SpecDraft)
     const answer = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as FieldAnswer : { value: raw };
     if (answer.status === 'not_known_yet' || answer.not_known_yet === true) counts.unknown++;
     else if (answer.status === 'missing') counts.missing++;
+    else if (field.id === '1_6' && pointAboveMaximum(draft)) counts.invalid++;          // an operating point runs faster than the "maximum" speed
     else if (fieldAnswerComplete(field, answer)) counts.answered++;
     else if (answer.value !== undefined && answer.value !== null && answer.value !== '') counts.invalid++;
     else counts.missing++;

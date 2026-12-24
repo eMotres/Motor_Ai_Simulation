@@ -58,8 +58,8 @@ const OrderAddPicker: React.FC<{ open: boolean; onClose: () => void; data: AddDa
                     <span aria-hidden="true" style={{ width: 9, height: 9, borderRadius: 2, background: cat?.colour ?? 'var(--line)', display: 'inline-block' }} />
                     <Box sx={{ width: 130, color: 'var(--text-3)' }}>{catLabel(categoryOf(cats, c.part_id).id)}</Box>
                     <Box sx={{ flex: 1 }}>{nameOf(c.part_id)}</Box>
-                    <Box sx={{ width: 110 }}>{t('orders.add.perMotor', { n: c.qty_per_motor })}</Box>
-                    <Box sx={{ width: 110, fontWeight: 600 }}>{t('orders.add.total', { n: totalOf(c.qty_per_motor, motors, 0, tooling) })}</Box>
+                    <Box sx={{ width: 110 }}>{c.per_order ? t('bom.perOrder') : t('orders.add.perMotor', { n: c.qty_per_motor })}</Box>
+                    <Box sx={{ width: 110, fontWeight: 600 }}>{t('orders.add.total', { n: totalOf(c, motors, 0, tooling) })}</Box>
                     <Button size="small" sx={{ textTransform: 'none' }} data-testid="order-add-one" onClick={() => setEdit(addParts(edit, [c.part_id]))}>{t('orders.add.one')}</Button>
                   </Box>
                 );

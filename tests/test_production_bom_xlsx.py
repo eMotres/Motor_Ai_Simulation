@@ -241,3 +241,45 @@ def test_audit_records_before_and_after_and_keeps_prices_out_of_the_bom_entry(pr
     assert [r["qty_per_motor"] for r in bom_event["snapshot"]["before"] if r["part_id"] == prod["shaft"]["id"]] == [1]
     assert "unit_price" not in json.dumps(bom_event["snapshot"])
     assert [e for e in events if e["entity"] == "costs"][-1]["snapshot"]["source"] == "excel"
+
+
+def _costs(c, headers) -> dict:
+    return {r["part_id"]: r for r in c.get(f"{BASE}/costs", headers=headers).json()["rows"]}
+
+
+def test_a_file_that_changes_only_the_quantity_keeps_the_piece_price_like_the_page(prod):
+    """6 screws at 3.00 EUR per motor = 0.50 each: 8 per motor cost 4.00, whether the quantity is changed on the page or in a file."""
+    c, eng, screw = prod["client"], prod["engineer"], prod["screw"]["id"]
+    preview = _post(c, eng, _xlsx(["Name", "Qty"], ["Screw M4", 8])).json()
+    assert {x["field"]: (x["old"], x["new"]) for x in preview["rows"][0]["changes"]} == {"qty": (6, 8), "unit_price": (3.0, 4.0)}       # the person sees it first
+    _apply(c, eng, _xlsx(["Name", "Qty"], ["Screw M4", 8]))
+    assert _bom(c, eng)[screw]["qty_per_motor"] == 8 and (_costs(c, eng)[screw]["unit_price"], _costs(c, eng)[screw]["currency"]) == (4.0, "EUR")
+    # our own export with only the quantity cell changed: the old price is still in the file, the piece price is kept
+    wb = load_workbook(io.BytesIO(c.get(f"{BASE}/bom.xlsx", headers=eng).content))
+    ws = wb.active
+    ws.cell(next(r for r in range(2, ws.max_row + 1) if ws.cell(r, 1).value == screw), 5).value = 10
+    buffer = io.BytesIO()
+    wb.save(buffer)
+    _apply(c, eng, buffer.getvalue())
+    assert _costs(c, eng)[screw]["unit_price"] == 5.0
+    # a price typed in the file wins, per motor or per piece
+    _apply(c, eng, _xlsx(["Name", "Qty", "Price / motor"], ["Screw M4", 12, 9]))
+    assert _costs(c, eng)[screw]["unit_price"] == 9.0
+    _apply(c, eng, _xlsx(["Name", "Qty", "Unit price"], ["Screw M4", 4, 0.75]))
+    assert _costs(c, eng)[screw]["unit_price"] == 3.0
+
+
+def test_a_file_that_changes_only_the_currency_of_a_line_is_applied_as_previewed(prod):
+    c, eng, screw = prod["client"], prod["engineer"], prod["screw"]["id"]
+    data = _xlsx(["Name", "Qty", "Price / motor", "Currency"], ["Screw M4", 6, 3, "USD"])
+    assert [x["field"] for x in _post(c, eng, data).json()["rows"][0]["changes"]] == ["currency"]
+    _apply(c, eng, data)
+    assert (_costs(c, eng)[screw]["unit_price"], _costs(c, eng)[screw]["currency"]) == (3.0, "USD")
+
+
+@pytest.mark.parametrize("text", ["1,000", "2.000", "1,000 pcs"])
+def test_a_quantity_with_a_thousands_separator_is_refused_not_read_as_one(prod, text):
+    plan = _post(prod["client"], prod["engineer"], _xlsx(["Name", "Qty"], ["Screw M4", text])).json()
+    assert [(e["code"], e["value"]) for e in plan["errors"]] == [("bad_qty", text)]
+    fine = _post(prod["client"], prod["engineer"], _xlsx(["Name", "Qty"], ["Screw M4", "8,0"])).json()
+    assert fine["errors"] == [] and fine["rows"][0]["changes"][0]["new"] == 8

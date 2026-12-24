@@ -634,3 +634,20 @@ def test_cost_view_rule_single_helper():
     assert oem == {"summary": {"cost_per_motor": 1, "by_currency": [{"currency": "CNY", "cost_per_motor": 1}]}}
     assert access.costs_for_caller({"email": "viewer@x.test", "role": "user"}, shared, payload) == {}
     assert access.costs_for_caller({"email": "e@x.test", "role": "user"}, shared, payload) is payload
+
+
+@pytest.mark.parametrize("bad", ["1,5", "twelve", "NaN", "Infinity"])
+def test_a_price_that_is_no_number_is_refused_not_stored_as_missing(prod_env, setup_production_with_bom, bad):
+    """"1,5" was answered with 200 and stored as "no price", an extra cost of "15,50" as 0."""
+    client, engineer = prod_env["client"], prod_env["engineer"]
+    p1 = setup_production_with_bom["p1"]["id"]
+    url = f"/api/production/{DIE}/{CONFIG}/costs"
+    good = {"rows": [{"part_id": p1, "unit_price": 100.0, "currency": "CNY"}],
+            "extras": [{"id": "x", "name": {"en": "Packaging", "zh": "包装", "src_lang": "en"}, "amount": 15.0}], "margin_pct": 20.0}
+    assert client.put(url, headers=engineer, json=good).status_code == 200
+    for body in (dict(good, rows=[{"part_id": p1, "unit_price": bad, "currency": "CNY"}]), dict(good, extras=[dict(good["extras"][0], amount=bad)]), dict(good, margin_pct=bad)):
+        r = client.put(url, headers=engineer, json=body)
+        assert r.status_code == 422 and "must be a number" in r.text, r.text
+    kept = store.load_file(DIE, CONFIG, "costs.json")
+    assert kept["rows"][0]["unit_price"] == 100.0 and kept["extras"][0]["amount"] == 15.0 and kept["margin_pct"] == 20.0
+    assert client.put(url, headers=engineer, json=dict(good, rows=[{"part_id": p1, "unit_price": "", "currency": "CNY"}])).status_code == 200      # emptied: no price

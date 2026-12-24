@@ -102,6 +102,16 @@ def _item(key: str, category: str, item: tuple, requirement: tuple, how: str, re
     }
 
 
+def _quantity(part: dict, tooling: bool, row: Optional[dict]) -> tuple:
+    """(en, zh) quantity of a part as its LINE in the list says it, the number that is ordered: per motor, or once for the whole order (a
+    per-order line, and every line of the tooling list).  A part in no list shows the number of its own record."""
+    if row is not None and (tooling or models.is_per_order(row)):
+        n = models.fixed_qty(row) if models.is_per_order(row) else max(1, int(row.get("qty_per_motor") or 1))
+        return "Quantity for the whole order: %d" % n, "整个订单用量：%d" % n
+    n = int((part if row is None else row).get("qty_per_motor") or 1)
+    return "Quantity per unit: %d" % n, "每台用量：%d" % n
+
+
 def _revision_info(production: dict, revisions: list) -> dict:
     number = str((production or {}).get("current_revision") or "1.0")
     date = None
@@ -115,9 +125,10 @@ def generate(die: str, config: str, *, include_internal: bool = True) -> dict:
     """The current checklist as ``{revision, items}`` (no statuses yet), read from the production's stored files.
 
     ``include_internal`` False (the factory) leaves out the certification documents marked internal."""
-    from motor_ai_sim.production import access, store
+    from motor_ai_sim.production import access, order_bom, store
 
     production = access.load_production(die, config) or {}
+    lines = order_bom.part_lines(die, config)
     parts = [p for p in (store.load_file(die, config, "parts.json").get("parts") or []) if isinstance(p, dict)]
     process = store.load_file(die, config, "process.json").get("sections") or []
     sections = [s for s in process if isinstance(s, dict)]
@@ -200,14 +211,14 @@ def generate(die: str, config: str, *, include_internal: bool = True) -> dict:
         fastener = bool(_FASTENER_RE.search(probe)) and not packaging
         if not (mat[0] or spec[0] or packaging or fastener):
             continue
-        qty = int(p.get("qty_per_motor") or 1)
         en = ["Material: %s" % mat[0]] if mat[0] else []
         zh = ["材料：%s" % mat[1]] if mat[1] else []
         if spec[0]:
             en.append("Specification / finish: %s" % spec[0])
             zh.append("规格 / 表面处理：%s" % spec[1])
-        en.append("Quantity per unit: %d; drawing revision %s" % (qty, p.get("revision") or "1.0"))
-        zh.append("每台用量：%d；图纸版本 %s" % (qty, p.get("revision") or "1.0"))
+        qty_en, qty_zh = _quantity(p, *(lines.get(str(p.get("id"))) or (False, None)))
+        en.append("%s; drawing revision %s" % (qty_en, p.get("revision") or "1.0"))
+        zh.append("%s；图纸版本 %s" % (qty_zh, p.get("revision") or "1.0"))
         add("part:%s" % p.get("id"), "packaging" if packaging else "fasteners" if fastener else "parts", name,
             ("\n".join(en), "\n".join(zh)), "part", "factory" if p.get("kind") == "made" else "supplier",
             "part %s" % p.get("id"), source_kind="part")

@@ -555,14 +555,16 @@ def _mail_who(project: dict, user: dict) -> str:
 
 def _notify_staff(subject: str, project_id: str, user: dict) -> None:
     """One internal mail when a customer opens a project or submits a specification, so no request waits for the daily report.  Staff's own
-    actions send nothing, and mail trouble never blocks the customer."""
+    actions send nothing, and mail trouble never blocks the customer.  Both callers also send the owner's decision mail
+    (``owner_decision_mail``), so this one leaves only when the staff address is another person's."""
     if access.is_engineer(user):
         return
     try:
         from motor_ai_sim import auth_email as E, nda
+        from motor_ai_sim.development import owner_decision_mail
         to = nda.admin_address()
-        if not to:
-            return
+        if not to or to.strip().lower() == owner_decision_mail.owner_address().strip().lower():
+            return                                          # the same person gets the decision mail of this very event
         project = store.get_project(project_id) or {}
         body = "\n".join((subject, "", f"Project: {project.get('title') or project_id}", f"Company: {project.get('customer_org') or '-'}",
                           f"Account: {_email(user)}", "", f"{E.app_url()}/projects/{project_id}/specification", ""))

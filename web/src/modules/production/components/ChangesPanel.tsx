@@ -92,7 +92,7 @@ const ChangesPanel: React.FC<{ revisions: Revision[]; currentRevision: string; c
               onChange={(e) => { setUrgent(e.target.checked); setPreview((p) => (p ? { ...p, will_send: e.target.checked && p.will_send, mode: e.target.checked ? 'urgent' : 'digest' } : p)); }} />} />
           <Typography sx={{ fontSize: 12, color: 'var(--text-3)' }}>{t('changes.recipients', { count: preview?.recipients.length ?? 0 })}</Typography>
           <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap', my: 0.5 }}>
-            {(preview?.recipients ?? []).map((r) => <Chip key={r.email} size="small" label={`${r.email} · ${t(`role.${r.role}`, { defaultValue: r.role })}`} sx={{ fontSize: 11 }} />)}
+            {(preview?.recipients ?? []).map((r) => <Chip key={r.email} size="small" label={`${r.email} · ${t(`role.${r.role}`, { defaultValue: r.role })}${r.when ? ` · ${t(`changes.when.${r.when}`)}` : ''}`} sx={{ fontSize: 11 }} />)}
           </Box>
           <Typography sx={{ fontSize: 12, color: 'var(--text-3)', mt: 1 }}>{t('changes.subject')}</Typography>
           <Typography sx={{ fontSize: 13, fontWeight: 600 }}>{preview?.subject}</Typography>

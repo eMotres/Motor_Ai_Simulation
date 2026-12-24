@@ -23,8 +23,8 @@ import { PartDetailPanel, ExtraDetailPanel } from './PartCard';
 import { useRememberedView } from '../../../lib/useRememberedView';
 import { canEditPrices, canViewCosts } from '../helpers';
 import OrderAddPicker, { type AddData } from './OrderAddPicker';
-import { initEdit, isDirty, missingParts, payload, removePart, saveProblem, summarise, totalOf, undoRemove, type EditState, clearEmptyTotal, totalShown } from '../orderEdit';
-import { productionApi } from '../api';
+import { carryPrices, initEdit, isDirty, missingParts, payload, removePart, sameBase, saveProblem, summarise, totalOf, undoRemove, type EditState, type TypedPrice, clearEmptyTotal, totalShown } from '../orderEdit';
+import { productionApi, ProductionApiError } from '../api';
 import { incomplete, totalText } from '../orderTotals';
 import { eurText, rateText, toEur, totalsToEur } from '../eurView';
 import { useEurRates } from '../useEurRates';
@@ -59,7 +59,12 @@ const OrdersPanel: React.FC<{ ctx: ProdCtx; openId: string | null; onOpen: (id: 
       else if (openId) setDetail(await productionApi.order(ctx.die, ctx.config, openId));
       await loadList(); onChanged();
       return r;
-    } catch (e) { fail(e); return null; } finally { setBusy(false); }
+    } catch (e) {
+      // somebody else saved this order since it was opened: nothing was written; the page takes the order as it is now and says so
+      const now = openId && e instanceof ProductionApiError && e.code === 'changed_meanwhile' ? await productionApi.order(ctx.die, ctx.config, openId).catch(() => null) : null;
+      if (now) setDetail(now); else fail(e);
+      return null;
+    } finally { setBusy(false); }
   };
 
   if (!openId) {
@@ -151,15 +156,25 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
   const [reason, setReason] = useState('');
   const [proof, setProof] = useState('');
   const [qtys, setQtys] = useState<Record<string, string>>({});      // the quantities of a PLACED order while they are edited (a draft has its own working copy)
-  const [prices, setPrices] = useState<Record<string, { unit_price: string; currency: string }>>({});
+  const [prices, setPrices] = useState<Record<string, TypedPrice>>({});
   const file = useRef<HTMLInputElement>(null);
   const [nest, setNest] = useState<NestingSettings | null>(null);
   const [attachKind, setAttachKind] = useState<'invoice' | 'payment_proof' | 'other'>('invoice');
-  useEffect(() => {
+  const shown = useRef<OrderDetail | null>(null);                     // the order that the typed values on the screen were made from
+  const ownSave = useRef(false);
+  const [moved, setMoved] = useState(false);                          // typed values went because the order was changed elsewhere
+  useEffect(() => {                                                   // the same order read again (a nesting in work, a download): what is typed and not saved stays
     if (!order) return;
-    setEdit(initEdit(order)); setNest(order.nesting_settings ?? null); setLastRefusal(false); setQtys({});
-    setPrices(Object.fromEntries(order.lines.map((l) => [l.part_id, { unit_price: l.price ? String(l.price.unit_price) : '', currency: l.price?.currency ?? 'CNY' }])));
-  }, [order]);
+    const before = shown.current;
+    shown.current = order;
+    if (!sameBase(before, order)) {
+      if (before && !ownSave.current && (isDirty(before, edit) || Object.keys(qtys).length > 0)) setMoved(true);
+      setEdit(initEdit(order)); setLastRefusal(false); setQtys({});
+    }
+    ownSave.current = false;
+    if (JSON.stringify(before?.nesting_settings) !== JSON.stringify(order.nesting_settings)) setNest(order.nesting_settings ?? null);
+    setPrices((typed) => carryPrices(typed, before, order));
+  }, [order]);                                                        // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { void productionApi.suppliers(ctx.die, ctx.config).then(setSuppliers).catch(() => undefined); }, [ctx.die, ctx.config]);
   // a nesting that is queued or running is read again every few seconds until it is ready (it is made in the background)
   const pending = order?.nesting?.status === 'queued' || order?.nesting?.status === 'running';
@@ -193,7 +208,7 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
   const motors = edit.motors;
   const problem = saveProblem(order, edit);
   const sum = summarise(order, edit);
-  const saveChanges = () => run(async () => { await productionApi.editOrder(ctx.die, ctx.config, id, payload(order, edit)); setSavedNote(true); });
+  const saveChanges = () => run(async () => { setMoved(false); await productionApi.editOrder(ctx.die, ctx.config, id, payload(order, edit)); ownSave.current = true; setSavedNote(true); });
   const leave = () => { if (dirty && !window.confirm(t('orders.unsavedLeave'))) return; onBack(); };
   const navigate = (action: () => void) => { if (cardCostBusy || (dirty && !window.confirm(t('orders.unsavedLeave')))) return; action(); };
   const selectLine = (partId: string | null) => {
@@ -207,10 +222,10 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
     setAddErr('');
     const list = order.list ? ('tooling' as const) : undefined;
     void Promise.all([productionApi.bom(ctx.die, ctx.config, list), productionApi.parts(ctx.die, ctx.config), productionApi.categories(ctx.die, ctx.config)])
-      .then(([rows, ps, cats]) => setAddData({ bom: rows.map((r) => ({ part_id: r.part_id, qty_per_motor: r.qty_per_motor })), parts: Object.fromEntries(ps.map((p) => [p.id, p])), cats }))
+      .then(([rows, ps, cats]) => setAddData({ bom: rows.map((r) => ({ part_id: r.part_id, qty_per_motor: r.qty_per_motor, per_order: r.per_order, fixed_qty: r.fixed_qty })), parts: Object.fromEntries(ps.map((p) => [p.id, p])), cats }))
       .catch((e) => setAddErr(t('failed', { reason: e instanceof Error ? e.message : String(e) })));
   };
-  const extra = (pid: string) => ({ name: addData?.parts[pid]?.name, per: addData?.bom.find((r) => r.part_id === pid)?.qty_per_motor ?? 0 });
+  const extra = (pid: string) => ({ name: addData?.parts[pid]?.name, row: addData?.bom.find((r) => r.part_id === pid) ?? { part_id: pid, qty_per_motor: 0 } });
   const remove = (pid: string) => { const r = removePart(order, edit, pid); setEdit(r.state); setLastRefusal(r.refused === 'last'); };
   const addable = addData ? missingParts(addData.bom, addData.cats, order, edit).length : null;
   const sumText = [sum.added ? t('orders.sum.added', { count: sum.added }) : '', sum.removed ? t('orders.sum.removed', { count: sum.removed }) : '', sum.quantities ? t('orders.sum.quantities', { count: sum.quantities }) : '',
@@ -270,6 +285,7 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
         )}
       </Box>
       {err && <Alert severity="error" sx={{ fontSize: 12.5 }}>{err}</Alert>}
+      {moved && <Alert severity="warning" sx={{ fontSize: 12.5 }} onClose={() => setMoved(false)} data-testid="order-changed-meanwhile">{t('orders.changedMeanwhile')}</Alert>}
       {order.status === 'cancelled' && <Alert severity="warning" sx={{ fontSize: 12.5 }}>{t('orders.cancelledNote', { reason: order.cancel_reason || '—' })}</Alert>}
       <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', alignItems: 'center' }}>
         {draftEdit && <>
@@ -293,7 +309,7 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
         {!draft && <Typography sx={{ fontSize: 12, color: 'var(--text-3)' }}>{t('orders.motorsShown', { n: order.motors })}</Typography>}
         {open && <TextField size="small" type="date" label={t('orders.receivedOn')} value={recvDay} onChange={(e) => setRecvDay(e.target.value)} InputLabelProps={{ shrink: true }} sx={{ width: 160 }} inputProps={{ 'data-testid': 'order-received-on' }} />}
         {qtyEdit && Object.keys(newQtys).length > 0 && <Button size="small" variant="contained" disabled={busy || !qtysOk} sx={btn} data-testid="order-save-quantities"
-          onClick={() => void run(() => productionApi.editOrder(ctx.die, ctx.config, id, { quantities: newQtys }))}>{t('orders.saveQuantities')}</Button>}
+          onClick={() => void run(async () => { setMoved(false); await productionApi.editOrder(ctx.die, ctx.config, id, { quantities: newQtys, ...(order.version ? { version: order.version } : {}) }); ownSave.current = true; })}>{t('orders.saveQuantities')}</Button>}
       </Box>
       {draftEdit && dirty && <Alert severity="info" sx={{ fontSize: 12.5 }} data-testid="order-change-summary">{t('orders.sum.line', { what: sumText })}{problem ? ` · ${t(`orders.problem.${problem}`)}` : ''}</Alert>}
       {draftEdit && lastRefusal && <Alert severity="warning" sx={{ fontSize: 12.5 }} onClose={() => setLastRefusal(false)} data-testid="order-last-refused">{t('orders.removeLast')}</Alert>}
@@ -326,8 +342,8 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
                 sx={{ cursor: gone ? undefined : 'pointer', ...(gone ? { opacity: 0.55, '& td:not(:last-child)': { textDecoration: 'line-through' } } : {}) }}>
                 <TableCell>{l.position}</TableCell>
                 <TableCell>{nameOf(l)}</TableCell>
-                <TableCell>{l.qty_per_motor}</TableCell>
-                <TableCell>{draftEdit ? motors : l.motors}</TableCell>
+                <TableCell>{l.per_order ? t('bom.perOrder') : l.qty_per_motor}</TableCell>
+                <TableCell>{l.per_order ? '' : draftEdit ? motors : l.motors}</TableCell>
                 <TableCell>{draftEdit ? <TextField size="small" value={edit.spares[l.part_id] ?? ''} disabled={gone} onClick={(e) => e.stopPropagation()} onChange={(e) => setEdit({ ...edit, spares: { ...edit.spares, [l.part_id]: e.target.value } })} sx={{ width: 70 }} inputProps={{ 'aria-label': t('orders.spares') }} /> : l.spares}</TableCell>
                 <TableCell>
                   {draftEdit ? <TextField size="small" value={totalShown(l, edit)} disabled={gone} onBlur={() => setEdit((s) => clearEmptyTotal(s, l.part_id))} onClick={(e) => e.stopPropagation()} onChange={(e) => setEdit({ ...edit, totals: { ...edit.totals, [l.part_id]: e.target.value } })} sx={{ width: 80 }} inputProps={{ 'aria-label': t('orders.total') }} />
@@ -392,10 +408,10 @@ const OrderView: React.FC<{ ctx: ProdCtx; order: OrderDetail | null; lang: 'en' 
               <TableRow key={`new-${pid}`} data-testid="order-line-new">
                 <TableCell>{order.lines.length + i + 1}</TableCell>
                 <TableCell>{(x.name && (x.name[lang] || x.name.en || x.name.zh)) || pid} <Chip size="small" color="info" label={t('orders.new')} sx={{ ml: 0.5, height: 18, fontSize: 10 }} /></TableCell>
-                <TableCell>{x.per}</TableCell>
-                <TableCell>{motors}</TableCell>
+                <TableCell>{x.row.per_order ? t('bom.perOrder') : x.row.qty_per_motor}</TableCell>
+                <TableCell>{x.row.per_order ? '' : motors}</TableCell>
                 <TableCell><TextField size="small" value={edit.spares[pid] ?? ''} onChange={(e) => setEdit({ ...edit, spares: { ...edit.spares, [pid]: e.target.value } })} sx={{ width: 70 }} inputProps={{ 'aria-label': t('orders.spares') }} /></TableCell>
-                <TableCell>{Number.isFinite(sp) ? totalOf(x.per, Number(motors) || 0, sp, !!order.list) : '—'}</TableCell>
+                <TableCell>{Number.isFinite(sp) ? totalOf(x.row, Number(motors) || 0, sp, !!order.list) : '—'}</TableCell>
                 {hasPrices && <TableCell />}
                 {eur && <TableCell />}
                 <TableCell><Button size="small" sx={btn} color="inherit" startIcon={<DeleteOutlineIcon sx={{ fontSize: 16 }} />} disabled={busy} data-testid="order-line-remove" onClick={() => remove(pid)}>{t('orders.remove')}</Button></TableCell>

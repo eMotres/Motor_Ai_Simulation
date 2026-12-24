@@ -237,7 +237,10 @@ def _motor_label(die: str, config: str) -> str:
 
 def _motor_label_docs(die: str, config: str, die_doc: dict, cfg: dict) -> str:
     dims = _motor_dimensions_docs(die_doc, cfg)
-    return f"{dims['diameter_mm']} mm Â· {dims['slots']} slots / {dims['poles']} poles Â· {dims['stack_mm']} mm stack"
+    parts = [f"{dims['diameter_mm']} mm" if dims["diameter_mm"] is not None else "",
+             " / ".join(f"{dims[k]} {k}" for k in ("slots", "poles") if dims[k] is not None),
+             f"{dims['stack_mm']} mm stack" if dims["stack_mm"] is not None else ""]
+    return " · ".join(p for p in parts if p) or f"{die} / {config}"
 
 
 def _motor_dimensions(die: str, config: str) -> dict:

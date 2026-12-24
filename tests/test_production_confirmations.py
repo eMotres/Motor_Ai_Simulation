@@ -211,3 +211,22 @@ def test_switched_off_or_superseded_nothing_is_asked_and_the_disagreement_stays_
         d["confirmations"]["enabled"] = False
     store.mutate_file(DIE, CONFIG, "production.json", off)
     assert c.get(f"{URL}/confirmations/mine", headers=env["oem_nda"]).json() == {"enabled": False, "items": []}
+
+
+def test_a_disagreement_is_one_message_however_often_he_opens_the_line_again(env):
+    _switch(env, "A")
+    _publish("1.1", changes=[{"en": "Shaft length 42 mm", "zh": "轴长 42 毫米", "part_id": "pt_shaft"}])
+
+    def said():
+        return [m for t in store.load_file(DIE, CONFIG, "threads.json")["threads"] if t.get("confirmation_item") == "1.1:c:0" for m in t["messages"]]
+    assert _ans(env, "oem_nda", "1.1:c:0", "disagreed", "too long").status_code == 200 and len(said()) == 1
+    r = _ans(env, "oem_nda", "1.1:c:0", "seen")
+    assert r.status_code == 200 and r.json()["item"]["state"] == "disagreed" and len(said()) == 1      # it was posted a second time
+    assert _ans(env, "oem_nda", "1.1:c:0", "disagreed", "still too long").status_code == 200 and len(said()) == 2
+
+
+def test_the_baseline_never_asks_for_a_document_that_was_archived(env):
+    before = env["client"].put(ADMIN_URL, headers=env["admin"], json={"mode": "B"}).json()["baseline_files"]
+    store.mutate_file(DIE, CONFIG, "documents.json", lambda d: d["documents"].append(
+        {"id": "doc_old", "file_id": "f_pdf_old", "name": "old.pdf", "archived": True, "internal": False, "part_id": "pt_shaft"}))
+    assert env["client"].put(ADMIN_URL, headers=env["admin"], json={"mode": "B"}).json()["baseline_files"] == before

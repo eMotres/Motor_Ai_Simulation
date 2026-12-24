@@ -336,7 +336,7 @@ def switch_on(die: str, config: str, production: dict, who: str, mode: str, engi
     if mode == "B":
         docs = (store.load_file(die, config, "documents.json") or {}).get("documents", [])
         for d in docs:
-            if isinstance(d, dict) and d.get("file_id") and d.get("status") != "superseded" and not d.get("internal"):
+            if isinstance(d, dict) and d.get("file_id") and not models.is_stale_doc(d) and not d.get("internal"):
                 baseline.append({"doc_id": d.get("id"), "file_id": d.get("file_id"), "name": d.get("name"), "version": d.get("version") or "",
                                  "part_id": d.get("part_id") or ""})
     revisions = [r for r in (store.load_file(die, config, "revisions.json") or {}).get("revisions", []) if isinstance(r, dict)]

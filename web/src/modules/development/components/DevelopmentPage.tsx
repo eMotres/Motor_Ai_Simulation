@@ -32,6 +32,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
   import { canApplyMigrationPreview, migrationS1Candidate, type MigrationPreviewView } from '../migrationPresentation';
   import { formatDiffLabel, formatDiffValue, semanticSpecificationDiff } from '../specificationDiff';
   import { createDraftSaveCoordinator, invertedWindowFieldIds, mergeDraftAfterApply, requiredFieldIds, wizardCompleteness, withSpecDefaults, type SpecDraft } from '../wizardState';
+import { pointAboveMaximum } from '../speedLimits';
   import type { CatalogController } from '../controllerCatalog';
   import { submitFailureKind, submitFailureKey } from '../submitFailure';
   import { MotorOpenActions } from '../MotorOpenActions';
@@ -584,7 +585,7 @@ export default function DevelopmentPage() {
   const specView = useSpecViewMode(user?.email ? developmentViewScope(user.email) : null, selected?.id ?? null, spec ? spec.draft as SpecDraft : null, reveal);
   const onSubmitSpec = async () => {
     if (!selected || !spec) return;
-    const missing = [...requiredFieldIds(sections, draftRef.current), ...invertedWindowFieldIds(sections, draftRef.current)];    if (missing.length) {      setSubmitError(missing.map((id) => `${label(sections.flatMap((s) => s.fields).find((f) => f.id === id)?.short_label ?? id)}: ${tr('validationError')}`));      setFieldErrors(Object.fromEntries(missing.map((id) => [id, tr('validationError')])));      revealField(missing[0]);      return;    }
+    const missing = [...new Set([...requiredFieldIds(sections, draftRef.current), ...invertedWindowFieldIds(sections, draftRef.current), ...(pointAboveMaximum(draftRef.current) ? ['1_6'] : [])])];    if (missing.length) {      setSubmitError(missing.map((id) => `${label(sections.flatMap((s) => s.fields).find((f) => f.id === id)?.short_label ?? id)}: ${tr('validationError')}`));      setFieldErrors(Object.fromEntries(missing.map((id) => [id, tr('validationError')])));      revealField(missing[0]);      return;    }
     if (saveTimer.current) { clearTimeout(saveTimer.current); saveTimer.current = null; }
     setBusy(true); setSubmitError([]); setSubmitConflict(false); setFieldErrors({}); setSubmittedVersion(null);
     const token = projectToken.current;

@@ -281,3 +281,16 @@ def test_receipt_timestamp_and_completion_rule(setup_assembly_env):
     assert row["status"] == "received"
     assert row["received_qty"] == 20.0
     assert row["received_on"] == "2026-10-17T14:45:00Z"
+
+
+def test_the_roll_up_counts_a_nested_assembly_once_and_never_adds_two_currencies():
+    """An assembly inside another assembly was added to the motor twice, yuan and euro were added into one number, and a line priced for the whole
+    order counted in full for every motor (the cost summary beside it divides it by the motors)."""
+    parts = [{"id": "stator", "kind": "assembly", "parent_id": "motor"}, {"id": "wound", "kind": "assembly", "parent_id": "stator"},
+             {"id": "core", "kind": "made", "parent_id": "wound"}, {"id": "pad", "kind": "purchased", "parent_id": "stator"}]
+    costs = [{"part_id": "core", "unit_price": 100.0, "currency": "CNY"}, {"part_id": "pad", "unit_price": 300.0, "currency": "CNY"}]
+    bom = [{"part_id": "core", "qty_per_motor": 1}, {"part_id": "pad", "qty_per_motor": 0, "per_order": True, "fixed_qty": 3}]
+    got = models.compute_assembly_costs(parts, costs, bom, 10)
+    assert got["wound"] == 100.0 and got["pad"] == 30.0 and got["stator"] == 130.0 and got["motor"] == 130.0
+    assert got["motor"] == models.compute_cost_summary(bom, costs, [], 0.0, 10)["cost_per_motor"]
+    assert models.compute_assembly_costs(parts, [costs[0], {**costs[1], "currency": "EUR"}], bom, 10) == {}

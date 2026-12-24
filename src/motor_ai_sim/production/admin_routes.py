@@ -109,7 +109,10 @@ async def admin_create(request: Request, die: str, config: str, admin_user: dict
     title = body.get("title")
     if not isinstance(title, dict):
         raise HTTPException(status_code=400, detail="title required")
-    order_quantity = int(body.get("order_quantity") or 0)
+    try:
+        order_quantity = int(body.get("order_quantity") or 0)
+    except (TypeError, ValueError, OverflowError):
+        raise HTTPException(status_code=422, detail="order_quantity: a whole number") from None
     members = models.normalize_members(body.get("members"))
     share_costs = bool(body.get("share_costs_with_oem", False))
     from motor_ai_sim import config_archive as _CA
@@ -189,7 +192,9 @@ async def admin_set_members(request: Request, die: str, config: str, admin_user:
     if load_production(die, config) is None:
         raise HTTPException(status_code=404, detail="Production not found")
     body = await request.json()
-    incoming = body.get("members") if isinstance(body, dict) else []
+    incoming = body.get("members") if isinstance(body, dict) else None
+    if not isinstance(incoming, list):                         # an empty list removes everybody; a body without the list is a mistake
+        raise HTTPException(status_code=422, detail="members: the complete list of members")
     # "Parts he sees": an unknown category id is REFUSED, never dropped (dropping one would widen or empty a scope silently)
     stored = {str(m.get("email") or "").strip().lower(): m for m in (load_production(die, config) or {}).get("members") or [] if isinstance(m, dict)}
     untouched: dict = {}

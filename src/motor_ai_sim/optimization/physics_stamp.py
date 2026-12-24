@@ -7,7 +7,8 @@ of a candidate changed, and a repeated sweep still drew points of both sides on 
 
 * :func:`solver_digest` - the sources that take part in an evaluation, found through their imports, so a new module counts
   from the day it is imported.  Modules that carry, store or show a result without computing it are left out by name
-  (``_SERVICE``): a release that changes a page, a report or an account must not throw computed points away.
+  (``_SERVICE``): a release that changes a page, a report or an account must not throw computed points away.  Of a source only
+  the program counts: comments, docstrings, blank lines and line breaks do not (a message text does, it is part of the program).
 * :func:`cards_digest` - the content of every material card the evaluation process will read for the loaded machine (the
   configuration names the cards, it does not hold their curves).
 
@@ -15,6 +16,7 @@ Neither raises: a key must never fail on a source file or a card that cannot be 
 """
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 import re
@@ -100,6 +102,21 @@ def solver_modules() -> Dict[str, Path]:
     return found
 
 
+def _program(data: bytes) -> bytes:
+    """The program in a source, without what does not run: comments, docstrings, layout.  A source that is not read as Python
+    counts as it stands."""
+    try:
+        tree = ast.parse(data)
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and node.body:
+                first = node.body[0]
+                if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant) and isinstance(first.value.value, str):
+                    del node.body[0]
+        return ast.dump(tree, annotate_fields=False).encode("utf-8", "surrogatepass")
+    except (SyntaxError, ValueError, RecursionError):
+        return data.replace(b"\r\n", b"\n")
+
+
 _lock = threading.Lock()
 _solver: Optional[str] = None
 _cards: Dict[str, Tuple[float, str]] = {}
@@ -108,14 +125,14 @@ _CARDS_TTL_S = 1.0
 
 
 def solver_digest() -> str:
-    """The digest of the solver's sources (once per process: they do not change while it runs)."""
+    """The digest of the solver's sources (once per process, about 2 s: they do not change while it runs)."""
     global _solver
     with _lock:
         if _solver is None:
             try:
                 h = hashlib.sha256()
                 for name, path in sorted(solver_modules().items()):
-                    h.update(name.encode() + b"\0" + path.read_bytes().replace(b"\r\n", b"\n") + b"\0")
+                    h.update(name.encode() + b"\0" + _program(path.read_bytes()) + b"\0")
                 _solver = h.hexdigest()[:16]
             except Exception:               # noqa: BLE001 - no readable sources: the build is the next best identity
                 from motor_ai_sim.run_history import code_version

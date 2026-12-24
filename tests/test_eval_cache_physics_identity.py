@@ -50,6 +50,18 @@ def test_a_changed_solver_source_is_another_key(monkeypatch, tmp_path):
     assert _key() != before
 
 
+def test_a_comment_or_a_docstring_keeps_the_computed_points():
+    """A release that only explains the solver better must not throw the stored points away."""
+    code = b'def r(a, b):\n    return a / b\n\n\nclass K:\n    x = 1.0\n'
+    told = (b'"""What this module is."""\r\n# the resistance of one path\r\ndef r(a, b):\r\n    """a by b."""\r\n\r\n'
+            b'    return (a /    # both in ohm\r\n            b)\r\n\r\nclass K:\r\n    "a class"\r\n    x = 1.0\r\n')
+    assert PS._program(code) == PS._program(told) == PS._program(b"\xef\xbb\xbf" + code)
+    for other in (code.replace(b"a / b", b"a * b"), code.replace(b"1.0", b"1.01"), code.replace(b"x = ", b"y = "),
+                  code.replace(b"    return", b"    a = 2\n    return")):
+        assert PS._program(other) != PS._program(code)
+    assert PS._program(b"def (:\r\n") == b"def (:\n"                    # not Python: as it stands
+
+
 def test_the_digest_covers_what_an_evaluation_computes_with():
     short = {m[len("motor_ai_sim."):] for m in PS.solver_modules()}
     for name in ("optimization.refine_proc", "optimization.design_eval", "routes.simulation", "simulation.fem_solver_2d",

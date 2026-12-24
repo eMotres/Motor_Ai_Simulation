@@ -1442,11 +1442,14 @@ def enrich_procurement_row(
     need_by = row.get("need_by") or row.get("due_on") or default_need_by or None
     due_on = row.get("due_on") or need_by
 
-    qty_per_motor = max(0, int((bom_row or {}).get("qty_per_motor") or (part or {}).get("qty_per_motor") or 1))
+    per_order = is_per_order(bom_row)
+    qty_per_motor = 0 if per_order else max(0, int((bom_row or {}).get("qty_per_motor") or (part or {}).get("qty_per_motor") or 1))
     order_quantity = max(0, int(order_quantity or 0))
 
     if row.get("qty_ordered") is not None and float(row["qty_ordered"]) > 0:
         qty_needed = float(row["qty_ordered"])
+    elif per_order:                                                  # a line of the whole order: its fixed quantity, whatever the number of motors
+        qty_needed = float(fixed_qty(bom_row))
     else:
         qty_needed = float(qty_per_motor * order_quantity)
 

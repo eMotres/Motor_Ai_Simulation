@@ -57,3 +57,11 @@ def test_the_factory_excel_says_per_order_and_the_editor_file_round_trips_the_fi
     doc = {"rows": [dict(rows[0]), dict(rows[1])]}
     bom_xlsx.apply_to_bom(doc, {"rows": [{"part_id": "a", "add_row": False, "values": {"qty": 5}}]}, 10)
     assert doc["rows"][0] == {"part_id": "a", "qty_per_motor": 0, "order_total": 5, "per_order": True, "fixed_qty": 5}
+
+
+def test_the_order_tracker_needs_the_fixed_quantity_of_a_per_order_line():
+    """It took 1 per motor for such a line: three sheets for a batch of 10 motors showed "0 / 10" and one received sheet never counted as enough or as short."""
+    row = {"part_id": "a", "qty_per_motor": 0, "order_total": 3, "per_order": True, "fixed_qty": 3}
+    got = models.enrich_procurement_row({"part_id": "a", "receipts": [{"date": "2026-12-01", "qty": 3, "accepted": 3, "rejected": 0}]}, bom_row=row, part={"id": "a", "qty_per_motor": 1}, order_quantity=10)
+    assert got["qty_needed"] == 3 and got["qty_per_motor"] == 0 and got["status"] == "received"
+    assert models.enrich_procurement_row({"part_id": "a"}, bom_row={"part_id": "a", "qty_per_motor": 2}, part=None, order_quantity=10)["qty_needed"] == 20

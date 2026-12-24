@@ -93,7 +93,7 @@ def _operating(d: pd.Design, op: str, rpm: Any, power_W: Any, flight: bool, diam
     except s1.S1Error as exc:
         return d, {"status": "unchecked", "reason": str(exc)}
     basis = "flight speed over the housing, no slipstream credit" if air else "still air, no slipstream credit"
-    if not flight and isinstance(diameter_in, (int, float)) and not isinstance(diameter_in, bool) and diameter_in > 0:
+    if not flight and isinstance(diameter_in, (int, float)) and not isinstance(diameter_in, bool) and 1.0 <= diameter_in <= 1000.0:
         # review 2026-12-24: still air refused hover points the S1 rating of the same motor allows (40 mm motor, 9,000 rpm: 0 N*m)
         air, f = _hover_air(o.torque_limit_Nm * o.rated_rpm_ref * math.pi / 30.0, diameter_in, s1.model_slipstream(m)[1])
         basis = "own slipstream in hover, figure of merit %g, slipstream factor %g" % (CHECK_FIGURE_OF_MERIT, f)

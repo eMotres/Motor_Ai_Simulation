@@ -134,6 +134,10 @@ def test_the_motor_check_of_a_hover_point_counts_the_propellers_own_slipstream(m
     assert pda._operating(D, "L12", 12000.0, 600.0, False, 10)[1]["air_speed_ms"] == pytest.approx(0.4 * wake(600.0, 10), rel=1e-4)
     assert pda._operating(D, "L12", 12000.0, 600.0, True, 10)[1]["air_speed_ms"] == 17.0   # flight: the flight speed, as before
     assert pda._operating(D, "L12", 12000.0, 600.0, False, 10, 40.0)[1]["air_speed_ms"] == 40.0
+    for odd in (1e-200, 0, -3, 10 ** 400, "10", None):                               # no propeller of that size: no credit, no crash
+        with pytest.raises(pda.ApiProblem) as e:
+            pda._operating(D, "L12", 12000.0, 600.0, False, odd)
+        assert e.value.detail["motor_check"]["air_speed_ms"] == 0.0
     # through the request: the diameter of the vector reaches the check
     monkeypatch.setattr(s1, "load_model", lambda die, cfg: {"thermal_calibration": {"slipstream_factor": 0.53}})
     rec = pda.evaluate(pd.seed_vector(D, 10, 2), "L12", rpm=12000.0, power_W=600.0)

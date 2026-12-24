@@ -137,6 +137,7 @@ def factors_from_end3d(end3d: Optional[Dict[str, Any]], source: str = "Stage A",
     ``inherited_note`` and the passport ``date``; ``current`` False = the block is the one stored with a duty, not the
     configuration's present passport; ``stale`` = either of the two."""
     from motor_ai_sim import end3d_factors as E
+    from motor_ai_sim.end3d_names import factor_name
     e = end3d if isinstance(end3d, dict) else {}
     raw = e.get("k_flux")
     k = E.accepted_factor(raw, "k_flux")
@@ -150,6 +151,8 @@ def factors_from_end3d(end3d: Optional[Dict[str, Any]], source: str = "Stage A",
     inherited = bool(e.get("inherited"))
     when = str(e.get("adopted_utc") or e.get("generated_utc") or "")[:10] or None
     return {"k_flux": k, "k_torque": kt if kt is not None else k, "torque_basis": basis, "source": source,
+            # which factor the applied one is: the flux linked by the coils, or the gap field that stands in for it
+            "k_flux_applied": e.get("k_flux_applied"), "factor": factor_name(e),
             "inherited": inherited, "inherited_note": (str(e["inherited_note"]) if e.get("inherited_note") else None),
             "date": when, "current": bool(current), "stale": inherited or not current}
 

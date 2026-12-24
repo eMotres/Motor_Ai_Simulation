@@ -9365,7 +9365,8 @@ def datasheet(die: str, cfg: str, authorization: str = Header(default=None)):
                     and abs(float(p.get("N0") or 0)
                             - float(g.get("num_wires_per_slot") or 0)) < 1e-6)
             if same:
-                passport = dict(hit["passport"])
+                from motor_ai_sim.end3d_names import linked_passport
+                passport = dict(linked_passport(hit["passport"]))
                 # the angle the passport was measured at — the datasheet's
                 # calculator has to say that it cannot vary it
                 gam = hit.get("gamma_deg")

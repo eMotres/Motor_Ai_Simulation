@@ -135,7 +135,7 @@ export interface EmTileSummary {
     br_worst_pct?: number | null;
   } | null;
   saturation?: { droop_pct?: number | null; T_linear_Nm?: number | null } | null;
-  end3d?: { k_flux?: number | null; inherited?: boolean | null; T_corrected_Nm?: number | null;
+  end3d?: { k_flux?: number | null; k_flux_applied?: string | null; inherited?: boolean | null; T_corrected_Nm?: number | null;
     V_line_peak_corrected_V?: number | null } | null;
   /** the part masses ("Stator core (B10AHV900M)" — the material is in the name) */
   mass_components?: Array<{
@@ -177,8 +177,8 @@ export interface EmTileSummary {
 export interface EmTileView {
   /** copper ρ(T) ratio the card is showing (1 = R at the solve temperature) */
   rf?: number;
-  /** '3-D' | '3-D flux' when the 3-D correction is applied, null for the raw 2-D solve */
-  k3dBasis?: '3-D' | '3-D flux' | null;
+  /** which 3-D factor the torque numbers carry when the correction is applied, null for the raw 2-D solve */
+  k3dBasis?: '3-D' | '3-D link' | '3-D flux' | null;
   /** The mechanical half of the loss picture (bearings + windage, analytic SKF — NOT the field
    *  solve): the run's own block, else the live fetch for runs stored before it existed.
    *  `extra_W` null = the machine has NO bearing model: the friction is UNKNOWN, not zero.
@@ -347,7 +347,8 @@ export function emWarning(s: EmTileSummary): {
 export function emTileRows(s: EmTileSummary, view: EmTileView = {}): EmTileSpec[][] {
   const rfRaw = num(view.rf);
   const rf = rfRaw != null && rfRaw > 0 ? rfRaw : 1;
-  const k3d = view.k3dBasis ? [view.k3dBasis === '3-D' ? 'configure.ktTip3d' : 'configure.ktTipFlux'] : ['configure.ktTip2d'];
+  const k3d = view.k3dBasis ? [view.k3dBasis === '3-D' ? 'configure.ktTip3d'
+    : view.k3dBasis === '3-D link' ? 'configure.ktTipLink' : 'configure.ktTipFlux'] : ['configure.ktTip2d'];
   const torqueMethod = torqueMethodKey(s);
   const pLoss = num(s.P_loss_total_W);
   const isDelta = String(s.star_delta ?? 'star').toLowerCase().startsWith('d');
@@ -691,6 +692,7 @@ export function emTileRows(s: EmTileSummary, view: EmTileView = {}): EmTileSpec[
         : (dmKept * satKept) / 100 > 95 ? 'ok' : (dmKept * satKept) / 100 > 85 ? 'warn' : 'bad' }),
     tile({ id: 'end3d', labelKey: 'configure.end3d', tipKey: 'emTiles.end3dTip',
       tipExtraKeys: [...(num(s.end3d?.T_corrected_Nm) != null ? ['emTiles.end3dCorrected'] : []),
+        ...(k3dFlux != null ? [s.end3d?.k_flux_applied === 'k_link' ? 'emTiles.end3dLinked' : 'emTiles.end3dGap'] : []),
         ...(k3dInh ? ['emTiles.end3dInherited'] : [])],
       tipVars: { k: k3dFlux != null ? k3dFlux.toFixed(3) : '-',
         t: num(s.end3d?.T_corrected_Nm) != null ? _n2(num(s.end3d?.T_corrected_Nm) as number) : '-' },

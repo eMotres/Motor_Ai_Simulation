@@ -95,6 +95,13 @@ const readApply3dK = (): number | null => {
     return Number.isFinite(k) && k > 0 && k <= 1.2 ? k : null;
   } catch { return null; }
 };
+/** which factor the loaded machine's 3-D number is (end3d_factors.factor_name) */
+const readFactorName = (): string => {
+  try {
+    const s = JSON.parse(localStorage.getItem('sim.lastSummary') || 'null');
+    return s?.end3d?.k_flux_applied === 'k_link' ? 'flux linked by the coils' : 'mean gap field inside the stack';
+  } catch { return 'mean gap field inside the stack'; }
+};
 // What the 3-D factor does to one design's numbers — the SAME rule as the
 // Simulation summary: flux-proportional quantities × k, losses kept 2-D,
 // η recomputed from the corrected shaft power.
@@ -1255,7 +1262,7 @@ const SweepStudyPanel: React.FC = () => {
               summary ("3D" button) — so a current scaled off this chart lands on
               the same shaft power over there (2026-09-08: 500 → 487.46 kW). */}
           {k3dChart != null && (
-            <span title={`Torque, power, voltages and the densities are multiplied by the machine's 3-D end-effect factor k_flux = ${k3dChart.toFixed(4)}, exactly as the Simulation summary does while its "3D" button is on (losses stay 2-D, η is recomputed). Switch the button off in Simulation to see the raw 2-D solver numbers here too.`}
+            <span title={`Torque, power, voltages and the densities are multiplied by the machine's 3-D end-effect factor k = ${k3dChart.toFixed(4)} (${readFactorName()}), exactly as the Simulation summary does while its "3D" button is on (losses stay 2-D, η is recomputed). Switch the button off in Simulation to see the raw 2-D solver numbers here too.`}
               style={{ marginLeft: 8, color: 'var(--text-3)', cursor: 'help' }}>
               · 3D ×{k3dChart.toFixed(3)}
             </span>

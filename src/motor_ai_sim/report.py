@@ -11739,7 +11739,7 @@ EM_NO_SNAPSHOT = (
     "The field snapshot of this run is not stored.")
 
 
-def em_k3d_note(k3d: Any) -> str:
+def em_k3d_note(k3d: Any, end3d: Any = None) -> str:
     """The one line under the TORQUE table that says what the 3-D column is.
 
     It belongs to that table and to no other: the machine-constants table below
@@ -11748,8 +11748,11 @@ def em_k3d_note(k3d: Any) -> str:
     """
     if not k3d:
         return EM_NO_PASSPORT
-    return ("k_3d = %.4f, the 3-D end-effect factor of this geometry; both "
-            "columns are printed above." % float(k3d))
+    from motor_ai_sim.end3d_names import factor_name
+    # which factor it is: a stored run may still carry the mean gap field (end3d_factors, 2026-12-24)
+    _n = factor_name(end3d) if isinstance(end3d, dict) else None
+    return ("k_3d = %.4f, the 3-D end-effect factor of this geometry%s; both "
+            "columns are printed above." % (float(k3d), (": " + _n) if _n else ""))
 
 
 def torque_factor_3d(src: Any) -> Optional[float]:
@@ -11757,14 +11760,16 @@ def torque_factor_3d(src: Any) -> Optional[float]:
     measured k_T, else the Stage A flux factor k_flux, else None (plain 2-D).
     Owner 2026-09-30 («если были старые расчёты 3D — применяй пока их»):
     torque, rotor power, torque per mass and Kt / Km all carry THIS factor, so
-    they stay consistent; KV, ψ_PM and the voltages keep k_flux.  See
+    they stay consistent; KV, ψ_PM and the voltages keep k_flux.  Since
+    2026-12-24 the applied flux factor is that of the flux LINKED BY THE COILS
+    when it is known for the sheet, else the mean gap field (named).  See
     motor_ai_sim/end3d_factors.py."""
     from motor_ai_sim.end3d_factors import torque_factor
     return torque_factor(_g(src or {}, "end3d"))[0]
 
 
 def torque_basis_3d(src: Any) -> str:
-    """"3-D" (measured k_T), "3-D, flux factor" or "2-D"."""
+    """"3-D" (measured k_T), "3-D, linked flux", "3-D, flux factor" (gap field) or "2-D"."""
     from motor_ai_sim.end3d_factors import torque_factor
     return torque_factor(_g(src or {}, "end3d"))[1]
 
@@ -11783,6 +11788,7 @@ def cold_torque_constants(c: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     any earlier rule (k_flux on Kt, a declared stand-in, plain 2-D) reads the
     same and the factor is applied exactly once."""
     from motor_ai_sim.end3d_factors import BASIS_2D, BASIS_FLUX, BASIS_MEASURED
+    from motor_ai_sim.end3d_names import BASIS_LINK
     c = c or {}
     two = dict(c.get("two_d") or {})
     kT = _numf(c.get("k_torque"))
@@ -11791,7 +11797,8 @@ def cold_torque_constants(c: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     from motor_ai_sim.end3d_factors import accepted_factor
     k3 = accepted_factor(c.get("k_3d"), "constants_20c.k_3d")
     k = kT if measured else k3
-    basis = BASIS_MEASURED if measured else (BASIS_FLUX if k else BASIS_2D)
+    basis = BASIS_MEASURED if measured else (
+        (BASIS_LINK if str(c.get("torque_basis") or "") == BASIS_LINK else BASIS_FLUX) if k else BASIS_2D)
     delta = str((c.get("point") or {}).get("star_delta")
                 or two.get("star_delta") or "star").lower().startswith("d")
 
@@ -11814,7 +11821,7 @@ def kt_basis_note(k: Optional[float], basis: Optional[str] = None) -> str:
 
 
 def em_constants_note(k3d: Any, drive: str = "sine",
-                      k_t: Optional[float] = None) -> str:
+                      k_t: Optional[float] = None, end3d: Any = None) -> str:
     """…and the one under the MACHINE CONSTANTS table, which has one column.
 
     Kt, Km, Km per mass and the two densities carry k_3d — the same correction
@@ -11837,16 +11844,20 @@ def em_constants_note(k3d: Any, drive: str = "sine",
         return ("2-D only (no end-effect correction): every constant above is "
                 "the 2-D value as solved." + tail)
     from motor_ai_sim.end3d_factors import BASIS_FLUX, BASIS_MEASURED, basis_note
+    from motor_ai_sim.end3d_names import BASIS_LINK, is_linked
     kq = float(k_t) if k_t else float(k3d)
-    _b = BASIS_MEASURED if (k_t and abs(float(k_t) - float(k3d)) > 1e-12) else BASIS_FLUX
+    _lk = is_linked(end3d if isinstance(end3d, dict) else None)
+    _b = (BASIS_MEASURED if (k_t and abs(float(k_t) - float(k3d)) > 1e-12)
+          else BASIS_LINK if _lk else BASIS_FLUX)
     # Kt itself is formed from the no-load KV (Kt = 11.695 / KV, owner 2026-11-05), so it carries KV's flux factor; the
     # torque-proportional rows are T / I at load, Km, Km per mass and the densities (EMF audit 2026-11-07: the note said
     # Kt carried k_T while the Kt row beside it carried k_flux).
-    return ("Kt is formed from the no-load KV, which carries the flux factor "
-            "k_flux = %.4f; T / I at this load, Km, Km per mass and the two "
+    return ("Kt is formed from the no-load KV, which carries the %s "
+            "= %.4f; T / I at this load, Km, Km per mass and the two "
             "densities above are %s; the inductances, resistances, flux linkage "
             "and mean |B| are the 2-D values as solved."
-            % (float(k3d), basis_note(kq, _b)) + tail)
+            % (("factor of the flux linked by the coils, k_link" if _lk else "flux factor k_flux"),
+               float(k3d), basis_note(kq, _b)) + tail)
 
 
 def em_operating_rows(em: Dict[str, Any], d_duty: Dict[str, Any],
@@ -13146,14 +13157,14 @@ def _em_page(st, em, em_src, d_duty, brg, snap, em_run, geo, mats,
                       [175, 95, CONTENT_W - 270], header=True, size=8.8))
     # The k_3d footnote belongs to the TORQUE table above, which really has
     # two columns (reviewer 2026-09-14, B1).
-    out.append(_para(em_k3d_note(_g(em, "end3d.k_flux")), st["note"]))
+    out.append(_para(em_k3d_note(_g(em, "end3d.k_flux"), _g(em, "end3d")), st["note"]))
     _crows = em_constant_rows(em, em_sine, drive)
     if len(_crows) > 1:
         out.append(_para("Machine constants", st["h2"]))
         out.append(_table([[r[0], r[1], _para(r[2], st["cell"])] for r in _crows],
                           [175, 95, CONTENT_W - 270], header=True, size=8.8))
         out.append(_para(em_constants_note(_g(em, "end3d.k_flux"), drive,
-                                           torque_factor_3d(em)),
+                                           torque_factor_3d(em), _g(em, "end3d")),
                          st["note"]))
     # ── …AND THE SAME CONSTANTS AT 20 °C (owner 2026-09-18) ─────────────────
     # Its OWN subsection, because it answers a different question from the table
@@ -18668,14 +18679,15 @@ def glossary_rows(em: Dict[str, Any],
     Header row included.
     """
     k3d = _g(em, "end3d.k_flux")
+    from motor_ai_sim.end3d_names import factor_name as _factor_name
     return [
         ["Symbol", "What it is"],
         ["gamma (γ)",
          "Current angle from the q-axis, electrical degrees: i_d = −√2·I·sin γ, i_q = √2·I·cos γ "
          "(positive γ = negative i_d). An input of the duty."],
         *((["k_3d (this machine: %s)" % _fmt(k3d, 4),
-            "3-D end-effect factor on the 2-D slice: k_flux on EMF, KV and voltages; k_T (else k_flux) on "
-            "torque, power, Kt and Km; none on losses."],) if k3d else ()),
+            "3-D end-effect factor on the 2-D slice (here: %s): on EMF, KV and voltages; k_T (else the same factor) on "
+            "torque, power, Kt and Km; none on losses." % _factor_name(_g(em, "end3d"))],) if k3d else ()),
         ["p99.5 / p05",
          "A field percentile beside its peak: a gauge of how singular the peak is, not a sizing number."],
         ["Safety factor (SF)",
@@ -19008,6 +19020,10 @@ def em_compare_rows(cols: List[Dict[str, Any]], batt: Dict[str, Any]
         # convention a motor's is the shaft torque, a little under the row above
         R("Torque at the rotor [N·m]", lambda c: run_torque(c["em"], c["d"])["t"], 3)
     R("End-effect factor k_3d", lambda c: _e(c, "end3d.k_flux"), 4)
+    if any(_numf(_e(c, "end3d.k_flux")) for c in cols):
+        from motor_ai_sim.end3d_names import factor_name as _fn3
+        rows.append(["…which factor"] + _col_vals(cols, lambda c: (
+            _fn3(_e(c, "end3d")) if _numf(_e(c, "end3d.k_flux")) else None)))
     # TWO POWERS, named (reviewer 2026-09-11: "Shaft power 569.661 kW on one
     # page, 553.946 on another, 552.49 on a third").  The 2-D rotor power, the
     # same times the end-effect factor, and what leaves the coupling after the

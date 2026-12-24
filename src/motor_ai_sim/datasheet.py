@@ -58,6 +58,12 @@ def _cable_for(area_mm2: float) -> Optional[Dict[str, Any]]:
     return None
 
 
+def _k3_row_name(end3d) -> str:
+    """The row label of the per-length 3-D factor: which factor the numbers are (end3d_factors, 2026-12-24)."""
+    from motor_ai_sim.end3d_names import is_linked
+    return "k, flux linked by the coils" if is_linked(end3d) else "k_flux, mean gap field"
+
+
 def _num(v: Any, d: int = 3) -> Any:
     if isinstance(v, bool) or v is None:
         return None
@@ -955,7 +961,7 @@ def _build_calculator(wb, *, pp: Dict[str, Any], geo: Dict[str, Any],
             .font = Font(bold=True, size=10)
         pts = sorted((float(a), float(b)) for a, b in kvL.items())
         hrow(ROW_KL, "stack length, mm", [p[0] for p in pts], 2, bold=True)
-        hrow(ROW_KK, "k_flux", [p[1] for p in pts], 4)
+        hrow(ROW_KK, _k3_row_name(pp.get("end3d")), [p[1] for p in pts], 4)
     elif kvL_stale:
         ws.cell(row=ROW_KL - 1, column=1, value="3-D end effect vs stack length")\
             .font = Font(bold=True, size=10)
@@ -1002,6 +1008,8 @@ def build_datasheet(*, die: str, cfg: str, die_doc: Dict[str, Any],
     _k_now = _V3.config_k_flux(die_doc, cfg_doc)
     from motor_ai_sim import duty_headline as _DH
     _e3_now = _DH.config_end3d(die_doc, cfg_doc)
+    from motor_ai_sim import end3d_names as _EN
+    _k_name = _EN.factor_name(_e3_now) if _e3_now else "the current 3-D record" if _k_now else "the factor stored with the duties"
     geo.update(cfg_doc.get("geometry_overrides") or {})
     wind = cfg_doc.get("winding") or {}
     mats = cfg_doc.get("materials") or {}
@@ -1817,7 +1825,7 @@ def build_datasheet(*, die: str, cfg: str, die_doc: Dict[str, Any],
         ("windings between the lines: V_line = V_winding, I_line = √3·I_winding"
          if _delta else
          "isolated neutral: V_line = √3·V_phase, I_line = I_phase"))
-    # the 3-D corrected KV, corrected once (voltage_3d.kv: a stamped result as stored, a 2-D one / k)
+    # the 3-D corrected KV, corrected once (voltage_3d.kv: the 2-D value / the current factor)
     _kvp = next((p for p in (_V3.kv(d, _k_now) for d in duties) if p["v"]), {"v": None, "basis": None})
     kv = _kvp["v"]
     one("Motor constant KV (rpm/V)", kv,
@@ -1983,11 +1991,13 @@ def build_datasheet(*, die: str, cfg: str, die_doc: Dict[str, Any],
             "the grade's class limit; a typed magnet temperature may not exceed it", 0)
     one("Stator core steel", mats.get("stator_core"))
     one("Rotor core steel", mats.get("rotor_core"))
-    k3 = next((_g(d, "result.end3d_k") for d in duties if _g(d, "result.end3d_k")), None)
+    # the factor the voltages and KV of this sheet are shown with (voltage_3d): the current record's, else the stored stamp
+    k3 = _k_now or next((_g(d, "result.end3d_k") for d in duties if _g(d, "result.end3d_k")), None)
     if k3:
         one("3-D end-effect factor", k3,
-            "flux spilling past the ends of the stack that a 2-D model cannot see "
-            "— torque, back-EMF and KV here already include it", 4)
+            "flux spilling past the ends of the stack that a 2-D model cannot see (%s) "
+            "— torque, back-EMF and KV here already include it; a run on the shaft-side convention keeps the factor it was "
+            "solved with" % _k_name, 4)
     # the factor each duty was actually solved with — it is a property of the
     # winding, so it is shown flat when the duties agree and per duty when they
     # do not (a disagreement is worth seeing, not worth hiding)
@@ -2293,7 +2303,7 @@ def build_datasheet(*, die: str, cfg: str, die_doc: Dict[str, Any],
                 cell.alignment = right
                 cell.border = border
             rc += 1
-            wsc.cell(row=rc, column=1, value="k_flux").border = border
+            wsc.cell(row=rc, column=1, value=_k3_row_name(pp.get("end3d"))).border = border
             for i, (_L, k_) in enumerate(pts):
                 cell = wsc.cell(row=rc, column=2 + i, value=_num(k_, 4))
                 cell.alignment = right

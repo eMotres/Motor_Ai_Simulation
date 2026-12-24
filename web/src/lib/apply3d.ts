@@ -2,7 +2,8 @@
 // (the Electromagnetic tab's card and the stored point's panel), so the same run reads the same number in both.
 //
 // Flux-proportional numbers are rescaled by k_flux, the torque numbers (torque, rotor power, the densities, Kt, Km) by the MEASURED
-// k_T when this machine has one, else by k_flux.  Losses are kept 2-D (conservative: the true efficiency sits at or above the
+// k_T when this machine has one, else by k_flux.  k_flux is the factor of the flux LINKED BY THE COILS when the server knows it for
+// the sheet (`end3d.k_flux_applied` = 'k_link'), else the mean gap field inside the stack, which reads 1 to 4 % low (2026-12-24).  Losses are kept 2-D (conservative: the true efficiency sits at or above the
 // shown one); ratios (ripple, koefs, saturation droop) are k-invariant and stay untouched.  KV = rpm/V rises as V falls.
 // Pure: no React, no fetch.  Moved out of SummaryTable.tsx unchanged (owner 2026-09-30 for the factors, 2026-09-13 for the delta
 // line values); the battery-charge block stays there because only that card has one.
@@ -36,8 +37,14 @@ export interface Apply3dFields {
   Km_per_mass_full_Nm_sqrtW_kg?: number | null;
   /** the summary's own direction of power ('generator' = mechanical power comes IN; the server quotes its numbers positive) */
   op_mode?: string | null;
-  end3d?: { k_flux?: number | null; k_T?: number | null } | null;
+  end3d?: { k_flux?: number | null; k_T?: number | null; k_flux_applied?: string | null } | null;
 }
+
+/** Which 3-D factor the torque numbers carry: the measured k_T, the flux linked by the coils, or the mean gap field. */
+export type TorqueBasis3d = '3-D' | '3-D link' | '3-D flux';
+
+/** True when the applied flux factor is that of the flux linked by the coils (twin of end3d_factors.is_linked). */
+export const isLinkedFlux = (e3: { k_flux_applied?: unknown } | null | undefined): boolean => e3?.k_flux_applied === 'k_link';
 
 export interface Apply3dFactors {
   /** the flux factor (voltages, KV, ψ_PM); null = the machine has no 3-D factor */
@@ -45,14 +52,14 @@ export interface Apply3dFactors {
   /** the torque factor: the measured k_T, else the flux factor */
   kq: number | null;
   /** which of the two the torque numbers carry */
-  basis: '3-D' | '3-D flux';
+  basis: TorqueBasis3d;
 }
 
 export function apply3dFactors(summary: Apply3dFields): Apply3dFactors {
   const k = summary.end3d?.k_flux ?? null;
   const kTraw = summary.end3d?.k_T;
   const kTmeas = kTraw != null && kTraw > 0.5 && kTraw <= 1.2 ? kTraw : null;
-  return { k, kq: kTmeas ?? k, basis: kTmeas != null ? '3-D' : '3-D flux' };
+  return { k, kq: kTmeas ?? k, basis: kTmeas != null ? '3-D' : isLinkedFlux(summary.end3d) ? '3-D link' : '3-D flux' };
 }
 
 const mul = (v: number | null | undefined, f: number): number | null | undefined => (v != null ? v * f : v);

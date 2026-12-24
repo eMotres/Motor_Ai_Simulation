@@ -478,8 +478,10 @@ def get_references(authorization: Optional[str] = Header(default=None)):
             # the FULL passport card behind this machine ({die, config, date}) or None
             "card": _ps.card_of(m.get("name"), _l0_mm(m)),
             "passport": m["passport"]} for m in cards]        # new dicts: the cache is never mutated
+    from motor_ai_sim.end3d_names import linked_passport
     for o in out:
-        o["passport"] = _with_full_mass(o["passport"], o.get("card"))
+        # the 3-D factor of a stored passport is read by today's rule: the flux linked by the coils where it is known
+        o["passport"] = linked_passport(_with_full_mass(o["passport"], o.get("card")))
         # The no-load cogging torque of the machine behind the card (owner 2026-10-26); absent when none is saved.
         _cg = _cogging_of_card(o.get("card"))
         if _cg:
@@ -940,7 +942,8 @@ def generate_motor_passport(motor_id: str, coarse: bool = False,
                 "md = p.get('model') or {}\n"
                 "out = {k: p.get(k) for k in ('k_flux', 'k_flux_self',\n"
                 "                             'generated_utc', 'l_stack_curve',\n"
-                "                             'k_flux_vs_L_method', 'two_d', 'version')}\n"
+                "                             'k_flux_vs_L_method', 'two_d', 'version',\n"
+                "                             'k_link', 'link_end_length_mm', 'linkage')}\n"
                 "out['materials'] = mm.get('materials')\n"
                 "out['plan'] = est['plan']\n"
                 "out['estimate'] = {k: est.get(k) for k in ('seconds', 'seconds_worst', 'rows')}\n"
@@ -1002,9 +1005,15 @@ def generate_motor_passport(motor_id: str, coarse: bool = False,
             # the machine's passport goes to the SHARED store: every account sees it (owner 2026-10-27)
             from motor_ai_sim import end3d_store as _e3_store
             _e3_store.put_shared(_fp, _e3)
+            # the store keeps what was measured; what the passport applies is decided by the one rule of every reader
+            from motor_ai_sim.end3d_factors import enrich as _e3_enrich
+            _e3 = _e3_enrich(_e3, _fp, machine["geometry"])
         result["passport"]["end3d"] = (
             None if _e3 is None else
             {"k_flux": _e3["k_flux"],
+             # which factor it is: "k_link" = the flux linked by the coils, else the mean gap field (end3d_factors)
+             **{_k: _e3[_k] for _k in ("k_flux_applied", "k_flux_gap", "link_end_length_mm", "link_inherited")
+                if _e3.get(_k) is not None},
              **({"stack_mm": _e3["stack_mm"]} if _e3.get("stack_mm") else {}),
              "k_flux_vs_L": _e3.get("k_flux_vs_L") or None,
              **({"k_flux_vs_L_method": _e3["k_flux_vs_L_method"]}
@@ -1074,7 +1083,8 @@ def get_motor_passport(motor_id: str,
     from motor_ai_sim import passport_store as _ps
     _tmp = [{"name": motor.get("name"), "passport": passport}]
     _ps.attach(_tmp)
-    return _tmp[0]["passport"]
+    from motor_ai_sim.end3d_names import linked_passport
+    return linked_passport(_tmp[0]["passport"])
 
 
 # ---------------------------------------------------------------------------

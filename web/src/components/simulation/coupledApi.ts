@@ -250,7 +250,7 @@ export interface CouplingBlock {
 /** The 20 °C block.  `two_d` is what the solver produced; `k3d` holds the
  *  3-D-corrected values: Ψ_PM × k_3d and KV ÷ k_3d (flux factor), and Kt, Km,
  *  Km/mass × k_torque — the measured k_T, else k_flux (owner 2026-09-30).
- *  `torque_basis` says which: '3-D' | '3-D, flux factor' | '2-D'. */
+ *  `torque_basis` says which: '3-D' | '3-D, linked flux' | '3-D, flux factor' | '2-D'. */
 export interface ColdConstants {
   coil_temp_c: number;
   magnet_temp_c: number;
@@ -260,7 +260,7 @@ export interface ColdConstants {
   /** the factor on Kt / Km: measured k_T, else k_flux, else null */
   k_torque?: number | null;
   /** what kt / km below are */
-  torque_basis?: '3-D' | '3-D, flux factor' | '2-D' | null;
+  torque_basis?: '3-D' | '3-D, linked flux' | '3-D, flux factor' | '2-D' | null;
   two_d?: Record<string, number | string>;
   k3d?: Record<string, number>;
   /** the four a catalogue prints — corrected where there is a passport */

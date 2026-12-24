@@ -47,7 +47,7 @@ export function panelMech(s: Record<string, unknown>): EmMech | null {
 
 /** The summary the tiles are drawn from: the saved run with the machine's 3-D end-effect applied, as the Electromagnetic card
  *  and the ordinary Configure show it by default (lib/apply3d.ts), and the basis its torque numbers (Kt, Km) carry. */
-export function panelSummary(panel: StoredPanel): { summary: EmTileSummary; k3dBasis: '3-D' | '3-D flux' | null } {
+export function panelSummary(panel: StoredPanel): { summary: EmTileSummary; k3dBasis: '3-D' | '3-D link' | '3-D flux' | null } {
   const raw = panel.summary as EmTileSummary & Apply3dFields;
   const f = apply3dFactors(raw);
   return f.k != null ? { summary: apply3dToSummary(raw) as EmTileSummary, k3dBasis: f.basis } : { summary: raw, k3dBasis: null };

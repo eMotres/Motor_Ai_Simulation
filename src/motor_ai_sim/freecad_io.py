@@ -677,13 +677,15 @@ def build_macro_bundle(geo: Dict[str, Any], label: str, safe: str,
 # .FCStd reader (import path)
 # ─────────────────────────────────────────────────────────────────────────────
 
-def read_fcstd_params(data: bytes) -> Dict[str, float]:
+def read_fcstd_params(data: bytes, unread: Optional[List[str]] = None) -> Dict[str, float]:
     """alias → numeric value from every spreadsheet in the document.
 
     Reads what FreeCAD SAVED — aliases survive edits, added rows, renames of
-    the sheet itself.  Non-numeric cells (notes the user typed) are skipped;
-    a numeric cell whose alias matches nothing on our side is reported by the
-    caller, not silently dropped.
+    the sheet itself.  A cell with a formula (``=2 * wire_height + 0.1 mm``) is
+    calculated from the cells it names; a cell that gives no number (a note the
+    user typed, a formula we cannot follow) is left out and its alias goes into
+    ``unread``.  A numeric cell whose alias matches nothing on our side is
+    reported by the caller, not silently dropped.
 
     Read through the bounded streaming reader of ``motor_ai_sim.cad.store`` (security review 2026-10-20, F5): the expanded
     Document.xml, its element count and its aliased cells are capped, so a small archive cannot expand into memory."""
@@ -693,16 +695,29 @@ def read_fcstd_params(data: bytes) -> Dict[str, float]:
     except KeyError:
         raise ValueError("not a FreeCAD document: Document.xml is missing")
     out: Dict[str, float] = {}
+    left: Dict[str, str] = {}                                  # cells that are no plain number
     for alias, content in cells:
         raw = (content or "").strip()
         # FreeCAD may store '=<expr>' for computed cells; a plain number is the
         # common case.  Units typed into the cell ("7.1 mm") are tolerated.
         m = re.match(r"^=?\s*(-?\d+(?:[.,]\d+)?(?:[eE][+-]?\d+)?)\s*(?:mm|deg)?\s*$",
                      raw)
-        if not m:
-            continue
-        try:
+        if m:
             out[str(alias)] = float(m.group(1).replace(",", "."))
-        except ValueError:
-            continue
+        else:
+            left[str(alias)] = raw
+    formulas = {a: set(re.findall(r"[A-Za-z_][A-Za-z0-9_]*", raw)) for a, raw in left.items() if raw.startswith("=")}
+    for _level in range(_cs.MAX_DEPENDENCY_DEPTH):             # a formula may name other formulas: each pass settles one level
+        ready = [a for a, names in formulas.items() if not names & left.keys()]
+        if not ready:
+            break
+        for alias in ready:
+            names = formulas.pop(alias)
+            try:
+                out[alias] = _cs.evaluate({**{n: repr(out[n]) for n in names if n in out}, alias: left[alias]})[alias]
+            except ValueError:
+                continue                                       # stays in ``left``: what depends on it is not read either
+            del left[alias]
+    if unread is not None:
+        unread.extend(sorted(left))
     return out

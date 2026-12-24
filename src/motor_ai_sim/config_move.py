@@ -40,11 +40,12 @@ MOVE retargets (``"<die>/<cfg>"`` -> ``"<target>/<cfg>"``):
   user_grants      identity ``users.json``: ``motors.configs`` / ``motors.sources`` /
                    ``motors.default``; an account that saw the configuration through the
                    OLD die gets the configuration grant on the new one (access is kept)
-  projects         ``linked_motors``, ``motor_history``, ``grant_removal_candidates``,
-                   ``project_motor_grants`` (key + ``grant_key``), the motor snapshots'
+  projects         ``linked_motors``, ``linked_productions``, ``motor_history``, ``grant_removal_candidates``,
+                   ``order_requests``, ``project_motor_grants`` (key + ``grant_key``), the motor snapshots'
                    name and access scope, ``projects/index.json``; a ``motor.move`` audit line
   cost_estimate    ``settings.target_motor`` of every project's live cost estimate (its ``revision`` goes up,
                    so an editor holding the old one gets a conflict instead of writing the old name back)
+  project_timeline ``production`` of every project's timeline: the motor whose production drives the forecast (same rule)
   production, motor_tests, cad_models, cad_rebuild_queue: their per-configuration folders and the
                    ``die`` / ``config`` their JSON records name
   motor_revisions  (rename only, see above)
@@ -82,7 +83,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
-from motor_ai_sim.die_rename import _null_cm, _read_bytes, _restore_bytes, walk_replace
+from motor_ai_sim.die_rename import (PROJECT_MOTOR_ROWS, _null_cm, _read_bytes, _restore_bytes, follow_project_files,
+                                     walk_replace)
 
 log = logging.getLogger(__name__)
 
@@ -595,7 +597,7 @@ def step_grants(ctx: Ctx) -> None:
 def _rewrite_project(ctx: Ctx, project: dict) -> int:
     from motor_ai_sim.development import motors as M
     n = 0
-    for block in ("linked_motors", "motor_history", "grant_removal_candidates"):
+    for block in PROJECT_MOTOR_ROWS:
         for row in project.get(block) or []:
             if isinstance(row, dict) and ctx.is_pair(row.get("die"), row.get("config")):
                 ctx.retarget(row)
@@ -982,46 +984,13 @@ def step_remove_source(ctx: Ctx) -> None:
     ctx.undo.append(_undo)
 
 
-def step_cost_estimates(ctx: Ctx) -> None:
-    """Every project's live cost estimate (``<project>/cost_estimate/estimate.json``) names the motor it prices in
-    ``settings.target_motor``.  Its ``revision`` goes up with the rewrite: an editor holding the old revision gets
-    the usual conflict instead of saving the old name back.  The estimate's snapshots are frozen: not rewritten."""
+def step_project_files(ctx: Ctx) -> None:
+    """The live cost estimate (``settings.target_motor``) and the timeline (``production``) of every project that names this
+    configuration; their ``revision`` goes up (``die_rename.follow_project_files``)."""
     if ctx.copy:
         return
-    from motor_ai_sim import json_store
-    from motor_ai_sim.development import cost_estimate_store as CS
-    from motor_ai_sim.development import store as PS
-    try:
-        projects = PS.list_projects()
-    except Exception:                                       # noqa: BLE001 - no project store: nothing to do
-        return
-
-    def _m(doc: Any) -> int:
-        settings = doc.get("settings") if isinstance(doc, dict) else None
-        target = settings.get("target_motor") if isinstance(settings, dict) else None
-        if not (isinstance(target, dict) and ctx.is_pair(target.get("die"), target.get("config"))):
-            return 0
-        ctx.retarget(target)
-        try:
-            doc["revision"] = int(doc.get("revision") or 0) + 1
-        except (TypeError, ValueError):
-            pass
-        return 1
-    for project in projects:
-        pid = str(project.get("id") or "")
-        if not PS.valid_id(pid):
-            continue
-        try:
-            path = PS._file(pid, CS.ESTIMATE)
-        except ValueError:
-            continue
-        if not path.is_file():
-            continue
-        with (_null_cm() if ctx.dry_run else json_store.lock_for(path)):
-            if _json_rewrite(ctx, "cost_estimate", path, _m, "target motor") and not ctx.dry_run:
-                ctx.after.append(lambda pid=pid: CS.audit(pid, ctx.actor or "system", "target_motor.follow",
-                                                          {"from": ctx.old_key, "to": ctx.new_key,
-                                                           "why": f"config.{ctx.mode}"}))
+    follow_project_files(ctx, _json_rewrite, lambda ref: ctx.is_pair(ref.get("die"), ref.get("config")), ctx.retarget,
+                         {"from": ctx.old_key, "to": ctx.new_key, "why": f"config.{ctx.mode}"})
 
 
 def step_motor_revisions(ctx: Ctx) -> None:
@@ -1177,7 +1146,7 @@ def step_config_archive(ctx: Ctx) -> None:
 
 LOCAL_STEPS = (step_files, step_optimization_runs, step_fields, step_duty_results, step_context, step_workspace_memory,
                step_catalog_cards)
-GLOBAL_STEPS = (step_grants, step_projects, step_cost_estimates, step_production_spec_config, step_production,
+GLOBAL_STEPS = (step_grants, step_projects, step_project_files, step_production_spec_config, step_production,
                 step_motor_tests, step_motor_revisions, step_display_state, step_production_lifecycle, step_object_registry, step_public_documents, step_cad,
                 step_manual)
 #: configuration archive (coordinator 2026-11-22; round 3 of #820): the new name archived first, the old name dropped LAST,

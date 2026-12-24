@@ -135,6 +135,60 @@ def _json_file_rename(ctx: Ctx, store: str, path: Path, mutate: Callable[[Any], 
     return True
 
 
+#: the lists of ``project.json`` whose rows name a motor as ``{"die", "config"}``: one list for the die rename and for the move of
+#: a configuration (``config_move.py``) - a new list of that shape is added HERE.
+PROJECT_MOTOR_ROWS = ("linked_motors", "linked_productions", "motor_history", "grant_removal_candidates", "order_requests")
+
+
+def follow_project_files(ctx: Any, rewrite: Callable[..., bool], names: Callable[[dict], bool],
+                         retarget: Callable[[dict], Any], details: Dict[str, Any]) -> None:
+    """The documents of a project that point at ONE motor: the live cost estimate (``settings.target_motor``, the motor it
+    prices) and the timeline (``production``, the motor whose production drives the forecast).  ``names`` tells whether such a
+    reference is the renamed motor, ``retarget`` rewrites it.  Both documents count their edits in ``revision``: it goes up with
+    the rewrite, so an editor holding the old one gets the usual conflict instead of saving the old name back.  The frozen
+    snapshots of an estimate are not rewritten.  Shared by the die rename and by ``config_move.py``."""
+    from motor_ai_sim import json_store
+    from motor_ai_sim.development import cost_estimate_store as CS
+    from motor_ai_sim.development import store as PS
+    from motor_ai_sim.development import timeline_routes as TR
+
+    def _target(doc: dict) -> Any:
+        settings = doc.get("settings")
+        return settings.get("target_motor") if isinstance(settings, dict) else None
+    files = (("cost_estimate", CS.ESTIMATE, "target motor", _target, CS.audit, "target_motor.follow"),
+             ("project_timeline", TR.TIMELINE, "production of the forecast", lambda doc: doc.get("production"),
+              TR.audit, "production.follow"))
+    try:
+        projects = PS.list_projects()
+    except Exception:                                       # noqa: BLE001 - no project store: nothing to do
+        return
+    for project in projects:
+        pid = str(project.get("id") or "")
+        if not PS.valid_id(pid):
+            continue
+        for store, name, what, reference, audit, action in files:
+            def _m(doc: Any, reference=reference) -> int:
+                ref = reference(doc) if isinstance(doc, dict) else None
+                if not (isinstance(ref, dict) and names(ref)):
+                    return 0
+                retarget(ref)
+                try:
+                    doc["revision"] = int(doc.get("revision") or 0) + 1
+                except (TypeError, ValueError):
+                    pass
+                return 1
+            try:
+                path = PS._file(pid, name)
+            except ValueError:
+                continue
+            if not path.is_file():
+                continue
+            with (_null_cm() if ctx.dry_run else json_store.lock_for(path)):
+                if rewrite(ctx, store, path, _m, what) and not ctx.dry_run:
+                    ctx.after.append(lambda pid=pid, audit=audit, action=action: audit(
+                        pid, ctx.actor or "system", action, details))
+
+
 def _rename_key(d: Any, old: str, new: str) -> bool:
     if isinstance(d, dict) and old in d:
         if new in d:
@@ -410,18 +464,11 @@ def step_projects(ctx: Ctx) -> None:
 
     def _rewrite(project: dict) -> int:
         n = 0
-        for row in project.get("linked_motors") or []:
-            if isinstance(row, dict) and str(row.get("die") or "").casefold() == low:
-                row["die"] = ctx.new
-                n += 1
-        for row in project.get("motor_history") or []:
-            if isinstance(row, dict) and str(row.get("die") or "").casefold() == low:
-                row["die"] = ctx.new
-                n += 1
-        for row in project.get("grant_removal_candidates") or []:
-            if isinstance(row, dict) and str(row.get("die") or "").casefold() == low:
-                row["die"] = ctx.new
-                n += 1
+        for block in PROJECT_MOTOR_ROWS:
+            for row in project.get(block) or []:
+                if isinstance(row, dict) and str(row.get("die") or "").casefold() == low:
+                    row["die"] = ctx.new
+                    n += 1
         ledger = project.get("project_motor_grants")
         if isinstance(ledger, dict):
             for key in list(ledger):
@@ -521,6 +568,14 @@ def step_projects(ctx: Ctx) -> None:
             if not ctx.dry_run:
                 PS.save_index(idx)
                 ctx.undo.append(lambda: _restore_bytes(index_path, idx_raw))
+
+
+def step_project_files(ctx: Ctx) -> None:
+    """The live cost estimate and the timeline of every project that names a motor of this die."""
+    follow_project_files(ctx, _json_file_rename,
+                         lambda ref: str(ref.get("die") or "").casefold() == ctx.old.casefold(),
+                         lambda ref: ref.__setitem__("die", ctx.new),
+                         {"from": ctx.old, "to": ctx.new, "why": "die.rename"})
 
 
 class _null_cm:
@@ -825,14 +880,14 @@ def step_manual(ctx: Ctx) -> None:
 #: workspace-level steps, then the shared-catalog ones (``glob_scope``)
 LOCAL_STEPS = (step_folder, step_derived_from, step_fields, step_duty_results,
                step_context, step_workspace_memory, step_catalog_cards, step_die_archive)
-GLOBAL_STEPS = (step_grants, step_die_access, step_projects, step_production, step_motor_revisions, step_display_state, step_production_lifecycle, step_tombstone, step_object_registry, step_public_documents, step_motor_tests, step_cad,
+GLOBAL_STEPS = (step_grants, step_die_access, step_projects, step_project_files, step_production, step_motor_revisions, step_display_state, step_production_lifecycle, step_tombstone, step_object_registry, step_public_documents, step_motor_tests, step_cad,
                 step_manual)
 #: configuration archive (coordinator 2026-11-22; round 3 of #820): the new name archived first, the old name dropped last
 ARCHIVE_STEPS = (step_config_archive_publish, step_config_archive)
 
 
 #: the shared-catalog stores that name a die: a WORKSPACE rename does not rewrite them, so it is refused while any names the die
-LINK_STEPS = ("step_grants", "step_die_access", "step_projects", "step_production", "step_motor_revisions",
+LINK_STEPS = ("step_grants", "step_die_access", "step_projects", "step_project_files", "step_production", "step_motor_revisions",
               "step_display_state", "step_production_lifecycle", "step_motor_tests", "step_cad")
 
 

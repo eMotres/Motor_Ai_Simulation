@@ -386,23 +386,37 @@ def _effective(run_id: str, file_status: str) -> str:
     return {"queued": "queued", "running": "running", "cancelled": "stopped", "interrupted": "interrupted", "failed": "failed", "done": "interrupted"}.get(st, st)
 
 
+def _read_run(folder: Path, run_id: str) -> Optional[Dict[str, Any]]:
+    """The run's document with the state a poll shows, or None when there is none.  A run that ends writes its finished file, removes the
+    progress file and leaves the queue; it may do so between the looks here (review 2026-12-24: such a poll was an error, "not found" or
+    "interrupted", and the page stopped following a finished run).  So any other answer than "queued" / "running" looks a second time."""
+    for second in (False, True):
+        try:
+            return json.loads((folder / (run_id + ".run.json")).read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            pass
+        try:
+            j = json.loads((folder / (run_id + ".progress.json")).read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            continue
+        j["status"] = _effective(run_id, str(j.get("status")))
+        if second or j["status"] in ("queued", "running"):
+            return {k: v for k, v in j.items() if k != "result"}
+    return None
+
+
 def get_run(run_id: str) -> Dict[str, Any]:
     """The stored run (inputs, motor and model kind, results) or, while it waits / runs, its state and progress.  Only the caller's own
     workspace is read: a foreign or missing id is the same 404."""
     _check_id(run_id)
-    folder = _runs_dir()
-    done = folder / (run_id + ".run.json")
-    if done.is_file():
-        return json.loads(done.read_text(encoding="utf-8"))
-    prog = folder / (run_id + ".progress.json")
-    if prog.is_file():
-        j = json.loads(prog.read_text(encoding="utf-8"))
-        j["status"] = _effective(run_id, str(j.get("status")))
+    j = _read_run(_runs_dir(), run_id)
+    if j is None:
+        raise ApiProblem(404, "no stored mission run %s" % run_id)
+    if j.get("status") == "queued":
         rec = _J.queue().status(run_id)
         if rec is not None and rec.state == "queued":
             j["position"] = rec.position
-        return {k: v for k, v in j.items() if k != "result"}
-    raise ApiProblem(404, "no stored mission run %s" % run_id)
+    return j
 
 
 def stop_run(run_id: str) -> Dict[str, Any]:
@@ -437,14 +451,16 @@ def list_runs() -> Dict[str, Any]:
         if f.name.endswith(".progress.json") and f.name[: -len(".progress.json")] in stored:
             continue                                                    # one row per run: the stored run wins
         try:
-            j = json.loads(f.read_text(encoding="utf-8"))
+            j = _read_run(folder, f.name.rsplit(".", 2)[0])
         except (OSError, ValueError):
+            continue
+        if j is None:
             continue
         res = j.get("result") or {}
         rows = res.get("results") or []
         top = rows[0] if rows and rows[0].get("passed") else None
         ref = (res.get("refined") or [None])[0]
-        out.append({"run_id": j.get("run_id"), "created_utc": j.get("created_utc"), "status": _effective(str(j.get("run_id")), str(j.get("status"))),
+        out.append({"run_id": j.get("run_id"), "created_utc": j.get("created_utc"), "status": j.get("status"),
                     "objective": (j.get("inputs") or {}).get("objective"),
                     "motor": {k: (j.get("motor") or {}).get(k) for k in ("name", "kind", "die", "config", "card_id")},
                     "done": j.get("done"), "total": j.get("total") or (res.get("counts") or {}).get("total"),

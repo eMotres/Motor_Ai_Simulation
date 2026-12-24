@@ -4,9 +4,9 @@ import { Box, Button, Chip, MenuItem, Paper, Select, Table, TableBody, TableCell
 import { CartesianGrid, Legend, Line, LineChart, ReferenceArea, ReferenceLine, ResponsiveContainer, Scatter, ScatterChart, Tooltip as RcTooltip, XAxis, YAxis } from 'recharts';
 import { useTranslation } from 'react-i18next';
 
-import { fmt, fmt2, gPerW, round2, groupRows, keyFlags, outOfBounds, paretoFront, parseNumber, planformPolygon, profileRows, GROUP_KEYS } from '../../lib/propellerDesign';
+import { curveProblems, fmt, fmt2, gPerW, round2, groupRows, keyFlags, outOfBounds, paretoFront, parseNumber, planformPolygon, profileRows, rowProblems, GROUP_KEYS } from '../../lib/propellerDesign';
 import type { EvalRecord, RunRecord, VarRow, Vector } from '../../lib/propellerDesign';
-import type { Curve, Geometry } from '../../lib/propellerDesignApi';
+import type { Curve, CurveRow, Geometry } from '../../lib/propellerDesignApi';
 
 const LINE = 'var(--line)';
 const TXT = { fontSize: 10, fill: 'var(--text-3)' };
@@ -72,7 +72,8 @@ export function VariablesPanel({ rows, vector, onChange, onReset }: { rows: VarR
   );
 }
 
-export function PlanformChart({ geo, motorRadiusMm }: { geo: Geometry | null; motorRadiusMm: number }) {
+/** ``motorRadiusMm`` null = the motor's size is not known: no motor band is drawn. */
+export function PlanformChart({ geo, motorRadiusMm }: { geo: Geometry | null; motorRadiusMm: number | null }) {
   const { t } = useTranslation('simulation');
   if (!geo) return null;
   const poly = planformPolygon(geo.outline);
@@ -84,9 +85,13 @@ export function PlanformChart({ geo, motorRadiusMm }: { geo: Geometry | null; mo
   return (
     <Panel title={t('propChartPlanform')} tip={t('propChartPlanformTip')}>
       <svg viewBox={`0 0 ${W} ${H}`} style={{ width: '100%', maxHeight: 150 }} role="img" aria-label={t('propChartPlanform')} data-testid="prop-planform">
-        <rect x={0} y={0} width={sx(motorRadiusMm)} height={H} fill="var(--brand)" opacity={0.12} />
-        <line x1={sx(motorRadiusMm)} x2={sx(motorRadiusMm)} y1={0} y2={H} stroke="var(--brand)" strokeDasharray="3 3" />
-        <text x={sx(motorRadiusMm) + 3} y={11} style={TXT}>{t('propMotorBand')}</text>
+        {motorRadiusMm != null && (
+          <>
+            <rect x={0} y={0} width={sx(motorRadiusMm)} height={H} fill="var(--brand)" opacity={0.12} />
+            <line x1={sx(motorRadiusMm)} x2={sx(motorRadiusMm)} y1={0} y2={H} stroke="var(--brand)" strokeDasharray="3 3" />
+            <text x={sx(motorRadiusMm) + 3} y={11} style={TXT}>{t('propMotorBand')}</text>
+          </>
+        )}
         <path d={d} fill="var(--text-3)" fillOpacity={0.25} stroke="var(--text-1)" strokeWidth={1} />
       </svg>
       <ResponsiveContainer width="100%" height={120}>
@@ -95,7 +100,7 @@ export function PlanformChart({ geo, motorRadiusMm }: { geo: Geometry | null; mo
           <XAxis dataKey="r_mm" type="number" domain={[0, 'dataMax']} tick={TXT} unit=" mm" />
           <YAxis tick={TXT} width={38} />
           <RcTooltip formatter={(v) => [`${fmt2(Number(v))}°`, t('propChartTwist')]} labelFormatter={(r) => `${fmt2(Number(r))} mm`} contentStyle={{ background: 'var(--panel)', fontSize: 12 }} />
-          <ReferenceLine x={motorRadiusMm} stroke="var(--brand)" strokeDasharray="3 3" />
+          {motorRadiusMm != null && <ReferenceLine x={motorRadiusMm} stroke="var(--brand)" strokeDasharray="3 3" />}
           <Line type="monotone" dataKey="twist" stroke="var(--text-1)" dot={false} isAnimationActive={false} />
         </LineChart>
       </ResponsiveContainer>
@@ -187,9 +192,27 @@ export function ProfileChart({ r, motorRadiusMm }: { r: EvalRecord | null; motor
   );
 }
 
+/** The section-data flags of a speed curve with the speeds they cover (the Designer's curve and an own propeller of the Mission page). */
+export function CurveProblems({ problems, testId }: { problems: ReadonlyArray<{ flag: string; from: number; to: number }>; testId: string }) {
+  const { t } = useTranslation('simulation');
+  if (!problems.length) return null;
+  return (
+    <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap', my: 0.5 }} data-testid={testId}>
+      {problems.map((x) => (
+        <Tooltip key={x.flag} title={t(`propFlagTip_${x.flag}`)}>
+          <Chip size="small" color="warning" variant="outlined" label={t('propCurveProblem', { what: t(`propFlag_${x.flag}`), from: Math.round(x.from), to: Math.round(x.to) })} />
+        </Tooltip>
+      ))}
+    </Box>
+  );
+}
+
 export function CurveChart({ c }: { c: Curve | null }) {
   const { t } = useTranslation('simulation');
   if (!c) return null;
+  // a speed the evaluation would refuse as a design point keeps an open red mark on both lines (review 2026-11-24, 3e)
+  const mark = (p: { cx?: number; cy?: number; index?: number; payload?: CurveRow }) => (
+    rowProblems(p.payload?.flags).length ? <circle key={p.index} cx={p.cx} cy={p.cy} r={3} fill="var(--panel)" stroke="#d32f2f" /> : <g key={p.index} />);
   return (
     <Panel title={t('propChartCurves')} tip={t('propChartCurvesTip')}>
       <ResponsiveContainer width="100%" height={170}>
@@ -201,10 +224,11 @@ export function CurveChart({ c }: { c: Curve | null }) {
           <RcTooltip contentStyle={{ background: 'var(--panel)', fontSize: 12 }} />
           <Legend wrapperStyle={{ fontSize: 11 }} />
           <ReferenceLine yAxisId="q" y={c.torque_limit_Nm} stroke="#d32f2f" strokeDasharray="4 3" label={{ value: t('propChartLimit'), fontSize: 10, fill: '#d32f2f' }} />
-          <Line yAxisId="q" name={t('propChartTorque')} type="monotone" dataKey="torque_Nm" stroke="var(--brand)" dot={false} isAnimationActive={false} />
-          <Line yAxisId="t" name={t('propTileThrust')} type="monotone" dataKey="thrust_N" stroke="var(--text-2)" dot={false} isAnimationActive={false} />
+          <Line yAxisId="q" name={t('propChartTorque')} type="monotone" dataKey="torque_Nm" stroke="var(--brand)" dot={mark} isAnimationActive={false} />
+          <Line yAxisId="t" name={t('propTileThrust')} type="monotone" dataKey="thrust_N" stroke="var(--text-2)" dot={mark} isAnimationActive={false} />
         </LineChart>
       </ResponsiveContainer>
+      <CurveProblems problems={curveProblems(c.rows)} testId="prop-curve-problems" />
     </Panel>
   );
 }

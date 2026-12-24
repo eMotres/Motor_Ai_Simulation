@@ -29,6 +29,28 @@ export function motorKey(m: MotorEntry): string {
   return m.id ? m.id : `s1:${m.die}|${m.config}`;
 }
 
+/** What a stored run says about its motor (the part these helpers need). */
+export interface RunMotor { card_id?: string | null; die?: string | null; config?: string | null }
+
+/** The outer radius [mm] of a run's motor from its picker row; null when no row states a diameter (the page then draws no motor band). */
+export function runMotorRadiusMm(motor: RunMotor | null | undefined, motors: readonly MotorEntry[]): number | null {
+  if (!motor) return null;
+  const same = (m: MotorEntry) => (motor.card_id ? m.id === motor.card_id : !!motor.die && m.die === motor.die && m.config === motor.config);
+  const d = motors.find((m) => same(m) && m.diameter_mm != null)?.diameter_mm;
+  return d != null && d > 0 ? d / 2 : null;
+}
+
+/** A stored run of another model version: its numbers are those of that version (the server states the present one with the options). */
+export function runIsOutdated(runVersion: string | null | undefined, currentVersion: string | null | undefined): boolean {
+  return !!currentVersion && runVersion !== currentVersion;
+}
+
+/** The Designer's operating point that IS the run's motor (same die and configuration); the first one when the Designer has none for it. */
+export function draftOperatingPoint(motor: RunMotor | null | undefined, points: Readonly<Record<string, { die: string; config: string }>>): string {
+  const names = Object.keys(points);
+  return names.find((n) => !!motor?.die && points[n].die === motor.die && points[n].config === motor.config) ?? names[0] ?? 'L12';
+}
+
 export interface MotorGroup { die: string; motors: MotorEntry[] }
 
 /** Picker rows grouped by die (diameter for a motor with no die) and filtered by a search text over name, die and configuration.  A greyed
@@ -248,6 +270,15 @@ export interface CandidateResult {
   vector?: Record<string, number | string> | null; objectives: Partial<Record<Objective, number | null>>; objective_value: number | null;
   tw_cont?: number; tw_peak?: number; points?: { hover: Point | null; cruise: Point | null; hover_end?: Point | null; cruise_end?: Point | null }; failures: Failure[]; passed: boolean;
 }
+/** Where the curve of an own propeller leaves the section data: its flags `name:lowest-highest` rpm of the three data limits.  Runs stored
+ *  before 2026-12-24 carry the names without speeds and give none. */
+export function sectionDataRanges(flags: readonly string[] | undefined): Array<{ flag: string; from: number; to: number }> {
+  return ['polar_alpha_gap', 'polar_beyond_table', 're_outside_tables'].flatMap((flag) => {
+    const m = (flags ?? []).map((f) => f.match(/^([a-z_]+):(\d+)-(\d+)$/)).find((x) => x?.[1] === flag);
+    return m ? [{ flag, from: Number(m[2]), to: Number(m[3]) }] : [];
+  });
+}
+
 export interface Alternative { turns: number; kv_rpm_per_V: number | null; objectives: CandidateResult['objectives']; tw_cont?: number; tw_peak?: number; passed?: boolean }
 export interface Refined {
   from_id: string; from_name: string; seed_vector: Record<string, number | string>; seed_value: number | null; best_vector: Record<string, number | string> | null;

@@ -324,7 +324,8 @@ def get_s1_route(prop_id: str,
                                 pack_i_max_A=pack_i_max_A, authorization=authorization))
 
 #: the code an S1 answer is computed by: a deploy that changes it invalidates every stored answer
-_S1_CODE = ("propeller_s1.py", "propeller.py", "simulation/cooling_models.py", "routes/propellers.py")
+#: (``passport_v1/stage3.py`` = the board's current limit in the propeller wash)
+_S1_CODE = ("propeller_s1.py", "propeller.py", "simulation/cooling_models.py", "passport_v1/stage3.py", "routes/propellers.py")
 
 
 def s1_answer(prop_id: str, die: str, config: str, *, ambient_c: float = 25.0, altitude_m: float = 0.0,
@@ -335,8 +336,9 @@ def s1_answer(prop_id: str, die: str, config: str, *, ambient_c: float = 25.0, a
     """The S1 answer of ``GET /{prop_id}/s1`` WITHOUT the caller gate (the route and ``configure_load`` check it).
 
     STORED (``answer_store``, namespace ``s1``): computed once per version of its inputs - the S1 model file, the
-    propeller's card, the cooling registry and the code - and read back in milliseconds after that.  A drive the
-    model does not carry is a 422 that NAMES it and lists ``drives_available``, so a client can fall back."""
+    propeller's card, the winding limit the rating is judged by and the code - and read back in milliseconds after
+    that.  A drive the model does not carry is a 422 that NAMES it and lists ``drives_available``, so a client can
+    fall back."""
     from pathlib import Path as _P
     from motor_ai_sim import answer_store as _as
     from motor_ai_sim import fscache as _fsc
@@ -348,6 +350,8 @@ def s1_answer(prop_id: str, die: str, config: str, *, ambient_c: float = 25.0, a
     prop = _get(prop_id)
     try:
         model = s1.load_model(die, config)
+        # the limit is stated outside the files below (the project's rated table, the configuration's own yaml)
+        winding_c = s1.continuous_limits(model)["winding_C"]
     except s1.S1ModelNotFound as exc:
         raise HTTPException(status_code=404, detail=str(exc))
     except s1.S1Error as exc:
@@ -360,7 +364,7 @@ def s1_answer(prop_id: str, die: str, config: str, *, ambient_c: float = 25.0, a
             "message": f"the S1 model of {die} {config} carries no drive {d!r}; available: {', '.join(available)}"})
     src = _P(__file__).resolve().parents[1]
     stamp = _fsc.stamp_of([model.get("_path"), getattr(prop, "source_path", "")]
-                          + [src / f for f in _S1_CODE], salt="s1-1")
+                          + [src / f for f in _S1_CODE], salt="s1-2 winding %g" % winding_c)
     r6 = lambda v: None if v is None else round(float(v), 6)    # noqa: E731 - 50.4 and 12*4.2 are one pack
     key = {"prop": prop_id, "die": die, "config": config, "ambient_c": r6(ambient_c), "altitude_m": r6(altitude_m),
            "position": position, "factor": r6(factor), "n": n, "drive": d, "esc_bus": r6(esc_i_bus_max_A),

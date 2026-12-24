@@ -290,6 +290,19 @@ def test_a_private_die_of_the_new_name_does_not_block_the_rename(die_layered):  
     assert (own / ".duty_results.json").read_bytes() == before
 
 
+# ── the saved versions of a configuration ─────────────────────────────────────────────────────────────────────────────────
+
+def test_a_rename_takes_only_its_own_saved_versions(cfg_world):  # noqa: F811
+    """``<name>.<stamp>.yaml``: a configuration whose name begins with this one and a dot keeps its versions."""
+    from motor_ai_sim.routes import family as fam
+    hist = Path(str(fam._dies_dir())) / ".history" / C_DIE
+    longer = hist / f"{C_CFG}.5.20261101-070300.yaml"
+    longer.write_text(f"name: {C_CFG}.5\n", encoding="utf-8")
+    rename_config()
+    assert longer.is_file() and not (hist / f"{C_NEW}.5.20261101-070300.yaml").exists()
+    assert (hist / f"{C_NEW}.20261101-070300.yaml").is_file()
+
+
 # ── two writers at once ───────────────────────────────────────────────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("rewrite", [DRN._json_file_rename, CM._json_rewrite], ids=["die rename", "configuration move"])

@@ -318,8 +318,10 @@ def _taken(d: Path, name: str, own: str) -> Optional[str]:
 
 
 def _history_files(ctx: Ctx) -> List[Path]:
+    """The saved versions of THIS configuration, ``<cfg>.<stamp>[.note].yaml``, read by the catalogue's own rule: a plain
+    ``L12.*`` also takes the versions of a configuration ``L12.5``."""
     h = ctx.src_dir.parent / ".history" / ctx.die
-    return sorted(h.glob(f"{ctx.cfg}.*.yaml")) if h.is_dir() else []
+    return sorted(p for p in h.glob("*.yaml") if ctx.fam._hist_parse_stamp(p.name, ctx.cfg)) if h.is_dir() else []
 
 
 def step_files(ctx: Ctx) -> None:

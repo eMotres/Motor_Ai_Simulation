@@ -308,12 +308,19 @@ interface MotorState {
    *  must never look like an apply that was archived. */
   appliedSave: (AppliedSaveResult & { busy?: boolean }) | null;
   loadLastDescent: () => Promise<void>;   // re-hydrate the last run's charts from the backend
+  /** The saved run shown in the optimiser's charts; null = the last run of this workspace. */
+  openedRun: OpenedRun | null;
+  openSavedRun: (run: OpenedRun) => Promise<void>;   // throws with the server's sentence
+  closeSavedRun: () => Promise<void>;                // back to the last run
   computeBaselineLine: (opts: { currentBumpPct: number; request: RunRequest; resolved: RunResolved }) => Promise<{ stale: boolean }>;
 
   /** Hydrate sweepConfig from the backend so the selected variables follow the
    *  user across browsers; seeds the server if it has none yet but this browser does. */
   loadServerSweepConfig: () => Promise<void>;
 }
+
+/** A saved optimisation run and the motor it is filed under (GET /api/optimization/runs). */
+export interface OpenedRun { run_id: string; die: string; config: string }
 
 // Sweep-config ↔ backend sync state (see loadServerSweepConfig + the subscription
 // after the store): _sweepHydrating suppresses echoing a server-driven hydrate
@@ -1037,6 +1044,7 @@ export const useMotorStore = create<MotorState>()(
       // ── Gradient / coordinate descent ───────────────────────────────────────
       descentRunning: false,
       descentState: null,
+      openedRun: null,
       descentError: null,
       baselineLine: null,
       baselineBusy: false,
@@ -1100,7 +1108,7 @@ export const useMotorStore = create<MotorState>()(
         // a number that did not exist).
         const element_order = 2;
 
-        set({ descentRunning: true, descentError: null, descentState: null });
+        set({ descentRunning: true, descentError: null, descentState: null, openedRun: null });
         try {
           const res = await fetch(`${API_BASE_URL}/api/optimization/descent/start`, {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -1333,10 +1341,22 @@ export const useMotorStore = create<MotorState>()(
           const r = await fetch(`${API_BASE_URL}/api/optimization/descent/progress`);
           if (!r.ok) return;
           const st = await r.json();
+          // Both cards ask every few seconds.  A saved run the user opened stays until it is closed or a run starts.
+          if (get().openedRun && !st?.running) return;
           if (st && (st.running || ((st.history?.length ?? 0) > 0) || ((st.points?.length ?? 0) > 0))) {
-            set({ descentState: st, descentRunning: !!st.running });
+            set({ descentState: st, descentRunning: !!st.running, openedRun: null });
           }
         } catch { /* ignore */ }
+      },
+      openSavedRun: async ({ run_id, die, config }) => {
+        const r = await fetch(`${API_BASE_URL}/api/optimization/runs/${encodeURIComponent(run_id)}?${new URLSearchParams({ die, config })}`);
+        const d = await r.json().catch(() => null);
+        if (!r.ok || !d?.state) throw new Error(typeof d?.detail === 'string' ? d.detail : `HTTP ${r.status}`);
+        set({ openedRun: { run_id, die, config }, descentState: d.state, descentRunning: false, descentError: null, appliedSave: null });
+      },
+      closeSavedRun: async () => {
+        set({ openedRun: null, descentState: null, appliedSave: null });
+        await get().loadLastDescent();
       },
       loadServerSweepConfig: async () => {
         // Server-side sweep config so the selected variables follow the user

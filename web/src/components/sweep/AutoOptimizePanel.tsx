@@ -88,7 +88,7 @@ const AutoOptimizePanel: React.FC = () => {
   const rs = useRunSettings('auto');
   const rsKey = JSON.stringify(rs.request?.overrides ?? null);
   const { connectedToApi, descentState, loadLastDescent, applyDescentBest, cancelDescent,
-          appliedSave, verifyAndApplyDescentPoint } = useMotorStore();
+          appliedSave, verifyAndApplyDescentPoint, openedRun } = useMotorStore();
   const [verifying, setVerifying] = useState(false);
   const [verifyMsg, setVerifyMsg] = useState<string | null>(null);
 
@@ -215,6 +215,7 @@ const AutoOptimizePanel: React.FC = () => {
       });
       const j = await r.json().catch(() => null);
       if (!r.ok) { if (r.status === 409) rs.refresh(); throw new Error(j?.detail ?? `HTTP ${r.status}`); }
+      useMotorStore.setState({ openedRun: null });   // the new run takes the place of a saved one
       await loadLastDescent();
     } catch (e: any) {
       setLaunchError(String(e?.message ?? e));
@@ -762,7 +763,7 @@ const AutoOptimizePanel: React.FC = () => {
                 </Button>
               )}
                <Button variant="outlined" size="small" startIcon={<BookmarkAddIcon />}
-                 disabled={!certified}
+                 disabled={!certified || !!openedRun}   // the server files the point of ITS last run, not of the saved one on screen
                 onClick={savePoint}>
                 Save as Compare point
               </Button>

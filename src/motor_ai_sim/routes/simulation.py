@@ -7345,8 +7345,14 @@ def _bench_cache_path():
     return _ws_root() / ".bench_ldq.json"
 
 
-def _bench_key(fp: str, conn: str, i_probe: float = _BENCH_I_PROBE_ARMS) -> str:
-    return "%s_C%s_I%.2f" % (fp, conn or "cfg", float(i_probe))
+def _bench_key(fp: str, conn: str, i_probe: float = _BENCH_I_PROBE_ARMS,
+               cards: Optional[str] = None) -> str:
+    """The machine, its connection, the probe current AND its magnet, steel and
+    conductor: the print is the geometry alone, so after a new magnet or steel
+    the old one's Ld, Lq and ψ_PM answered for it."""
+    return "%s_C%s_I%.2f_M%s" % (
+        fp, conn or "cfg", float(i_probe),
+        cards or _card_values_print(em_only=True))
 
 
 def _bench_read(fp: Optional[str], conn: Optional[str],
@@ -7361,9 +7367,10 @@ def _bench_read(fp: Optional[str], conn: Optional[str],
             conn = (_gc0().get("winding") or {}).get("connection") or ""
         import json as _j
         _all = _j.loads(_bench_cache_path().read_text(encoding="utf-8"))
+        _cards = _card_values_print(em_only=True)
         # the entry written under this fingerprint, else under its legacy49 alias (written 2026-11-15 .. 2026-11-25)
         for _f in _geo_fp_module().accepted(fp):
-            _hit = _all.get(_bench_key(_f, str(conn or ""), i_probe))
+            _hit = _all.get(_bench_key(_f, str(conn or ""), i_probe, _cards))
             if _hit:
                 return _hit
         return None
@@ -7380,6 +7387,7 @@ def _bench_compute(geo_ov: Optional[dict], conn: str,
     from motor_ai_sim.simulation.fem_solver_2d import (em_transient_eval,
                                                        noload_psi_pm)
     _fp = _geometry_fingerprint(geo_ov)
+    _cards = _card_values_print(em_only=True)
     # The MACHINE BEING PROBED, not whatever is loaded: with an override in
     # hand the pole count, symmetry and mesh scale must come from IT, or a
     # catalog motor is probed with the live machine's sector count and mesh
@@ -7452,7 +7460,7 @@ def _bench_compute(geo_ov: Optional[dict], conn: str,
             _all = _j.loads(_cpath.read_text(encoding="utf-8"))
         except Exception:
             pass
-        _all[_bench_key(_fp, conn, i_probe)] = {
+        _all[_bench_key(_fp, conn, i_probe, _cards)] = {
             k: v for k, v in out.items() if k != "cached"}
         _cpath.write_text(_j.dumps(_all, indent=1, ensure_ascii=False),
                           encoding="utf-8")

@@ -625,3 +625,19 @@ def test_a_save_that_adopts_another_stack_renames_with_everything(world, monkeyp
     doc = fam._load_yaml(fam._cfg_file(DIE, "L110"), "configuration")
     assert doc["name"] == "L110" and doc["geometry_overrides"]["motor_length"] == 110
     assert DR.get(DIE, "L110")[DUTY]["thermal"]["t_max"] == 75.0
+
+
+def test_the_loaded_motor_is_written_whole(world, monkeypatch):
+    """A write that stops half way (a full disk, a killed process) leaves the record of before, not half a file."""
+    fam._write_ctx(json.dumps({"die": DIE, "config": CFG, "duty": DUTY}))
+    before, real = fam._ctx_file().read_bytes(), Path.write_text
+
+    def half(self, text, *a, **k):
+        real(self, text[:9], *a, **k)
+        raise OSError("no space left")
+    with monkeypatch.context() as m:
+        m.setattr(Path, "write_text", half)
+        with pytest.raises(OSError):
+            fam._write_ctx(json.dumps({"die": DIE, "config": SIB, "duty": DUTY}))
+    assert fam._ctx_file().read_bytes() == before and fam._read_ctx()["config"] == CFG
+    assert not [f for f in fam._ctx_file().parent.iterdir() if f.name.endswith(".tmp")]

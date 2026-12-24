@@ -5460,7 +5460,7 @@ def rename_duty(die: str, cfg: str, duty: str, req: DutyDuplicate,
             and ctx.get("duty") == duty):
         import json as _json
         ctx["duty"] = new
-        _ctx_file().write_text(_json.dumps(ctx), encoding="utf-8")
+        _write_ctx(_json.dumps(ctx), encoding="utf-8")
     # …AND SO DO THE DUTY'S ANSWERS (2026-09-16).  Both stores address a duty
     # by its NAME — `duty_results` by the key itself, `duty_fields` by the
     # folder the name hashes to — and this route moved neither, so a rename
@@ -5550,6 +5550,17 @@ def _ctx_file() -> Path:
     return _ws_root() / ".family_context.json"
 
 
+def _write_ctx(text: str, encoding: str = "utf-8") -> None:
+    """The loaded motor, written whole: a page that read during a plain write found half a file, that is "no motor loaded"."""
+    p = _ctx_file()
+    tmp = p.with_name(f"{p.name}.{os.getpid()}-{threading.get_ident()}.tmp")
+    try:
+        tmp.write_text(text, encoding=encoding)
+        os.replace(tmp, p)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 def __getattr__(name):
     _r = {"_DIES_DIR": _dies_dir, "_CTX_FILE": _ctx_file}.get(name)
     if _r is None:
@@ -5609,7 +5620,7 @@ def release_context(reason: str, by: Optional[str] = None) -> Optional[str]:
     released and why.  Returns the die that was active, or None."""
     ctx = _read_ctx() or {}
     import json as _json
-    _ctx_file().write_text(_json.dumps({
+    _write_ctx(_json.dumps({
         "die": None, "config": None, "duty": None,
         "released_from": ctx.get("die"),
         # WHICH configuration and duty were loaded, so the released strip can
@@ -6142,7 +6153,7 @@ def _auto_transition_die(die: str, cfg: Optional[str], duty: Optional[str],
     _repick_die_windings(target, skip_locked=not created)
     import json as _json
     at = datetime.now().isoformat(timespec="seconds")
-    _ctx_file().write_text(_json.dumps({
+    _write_ctx(_json.dumps({
         "die": target, "config": target_cfg, "duty": duty, "at": at,
         "transitioned_from": {"die": die, "at": at, "diffs": diffs},
     }), encoding="utf-8")
@@ -6357,7 +6368,7 @@ def _transition_config_to_own_die(die: str, cfg: Optional[str], duty: Optional[s
         _autolink_new_config(target, target_cfg, None, copied_from=die, source_config=cfg, transition=True)
     import json as _json
     at = datetime.now().isoformat(timespec="seconds")
-    _ctx_file().write_text(_json.dumps({
+    _write_ctx(_json.dumps({
         "die": target, "config": target_cfg, "duty": duty, "at": at,
         "transitioned_from": {"die": die, "at": at, "diffs": diffs,
                               "reason": reason, "others": list(others)},
@@ -6436,7 +6447,7 @@ def _move_duty_save(die: str, cfg: str, duty: str, live_geo: dict, live_build: d
     if target and same:
         import json as _json
         at = datetime.now().isoformat(timespec="seconds")
-        _ctx_file().write_text(_json.dumps({
+        _write_ctx(_json.dumps({
             "die": target, "config": same, "duty": duty, "at": at,
             "transitioned_from": {"die": die, "config": cfg, "at": at, "diffs": diffs,
                                   "reason": "build_differs", "others": []},
@@ -6579,7 +6590,7 @@ def _record_machine_sig(die: str, cfg: str, sig: str) -> None:
     import json as _json
     ctx["machine_sig"] = sig
     try:
-        _ctx_file().write_text(_json.dumps(ctx), encoding="utf-8")
+        _write_ctx(_json.dumps(ctx), encoding="utf-8")
     except OSError as ex:
         log.warning("family: could not record the machine signature of '%s/%s': %s", die, cfg, ex)
 
@@ -7287,7 +7298,7 @@ def activate(req: Activate, _w: dict = Depends(require_catalog_write)):
         _design_sig = catalog_design_sig(die, cfg)           # which version of the motor this workspace is loading (a later take compares it)
     except Exception:                                        # noqa: BLE001 - the sig is bookkeeping, never a reason to refuse a load
         _design_sig = None
-    _ctx_file().write_text(
+    _write_ctx(
         json.dumps({"die": die, "config": cfg, "duty": req.duty,
                     "at": datetime.now().isoformat(timespec="seconds"),
                     **({"design_sig": _design_sig} if _design_sig else {})}),
@@ -7448,7 +7459,7 @@ def reattach(req: Reattach, _w: dict = Depends(require_catalog_write)):
             "lamination; save it as a NEW die instead of re-attaching."
             % (die, "; ".join(f"{x['label']} {x['die']} → {x['live']}" for x in diffs))))
     import json as _json
-    _ctx_file().write_text(
+    _write_ctx(
         _json.dumps({"die": die, "config": cfg, "duty": duty,
                      "at": datetime.now().isoformat(timespec="seconds")}),
         encoding="utf-8")
@@ -7557,7 +7568,7 @@ def save_as_new_die(req: SaveAsNewDie, _w: dict = Depends(require_catalog_write)
     _autolink_new_config(name, cfg_name, _w, copied_from=(rel.get("released_from") or None),
                          source_config=(rel.get("released_config") or None))
     import json as _json
-    _ctx_file().write_text(
+    _write_ctx(
         _json.dumps({"die": name, "config": cfg_name, "duty": duty_name,
                      "at": datetime.now().isoformat(timespec="seconds")}),
         encoding="utf-8")

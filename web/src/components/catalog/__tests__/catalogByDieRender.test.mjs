@@ -108,19 +108,23 @@ test('the rated line quotes the point marked rated, not the first water point', 
   assert.ok(!html.includes('>0.01<'), html);
 });
 
-test('the widths: the characteristics line up (fixed grid) and fit beside the rest at 1456 and 2000 px; at 390 px the table scrolls', async () => {
+test('the widths: the characteristics line up (fixed grid) and fit beside the rest at 1456 and 2000 px; on a phone a motor is a card inside the screen', async () => {
   // A static check of the emitted styles and the column constants: no DOM measures here (no DOM library in the repository).
   const i18n = m.makeI18n('en'); await ready(i18n);
   const html = m.render(i18n, { dies, isAdmin: true, overview });
-  const grids = [...html.matchAll(/grid-template-columns:([^;}]+)/g)].map((x) => x[1].trim());
+  const all = [...html.matchAll(/grid-template-columns:([^;}]+)/g)].map((x) => x[1].trim());
+  const PHONE = 'repeat(3, minmax(0, 1fr))';                             // the phone's own rule: three columns that shrink with the screen
+  assert.ok(all.includes(PHONE), all.join(' | '));
+  const grids = all.filter((g) => g !== PHONE);
   assert.ok(grids.length >= 1 && grids.every((g) => g === grids[0]), `one grid for the header and every row: ${[...new Set(grids)]}`);
   const px = grids[0].split(/\s+/).map((x) => Number(x.replace('px', '')));
   assert.equal(px.length, 10);                                           // the designation + 9 characteristics
   const chars = px.reduce((a, b) => a + b, 0) + 8 * (px.length - 1);    // + the column gaps
   const REST_MIN = 320, PAGE_PAD = 2 * 24;                              // the "everything else" part, the page padding
   for (const w of [1456, 2000]) assert.ok(chars + 8 + REST_MIN + PAGE_PAD <= w, `${w}px: ${chars} + ${REST_MIN}`);
-  assert.ok(chars + 8 + REST_MIN + PAGE_PAD > 390);                         // ... and at a phone width it cannot fit:
-  assert.match(html, /overflow-x:auto/);                                  // the table scrolls inside the catalog, the page does not
+  assert.ok(chars + 8 + REST_MIN + PAGE_PAD > 390);                         // ... and at a phone width it cannot fit: there every value
+  assert.match(decode(html), /data-testid="by-die-v-power" data-caption="Power, kW"/);   // carries its own caption
+  assert.match(html, /@media \(max-width:767\.95px\)\{[^@]*::before\{content:attr\(data-caption\)/);
   // the "everything else" part wraps under the characteristics first (a wrapping row; the chars block never shrinks)
   const wrapClasses = new Set([...html.matchAll(/\.(css-[a-z0-9]+)\{[^}]*flex-wrap:wrap/g)].map((x) => x[1]));
   const rowClasses = [...html.matchAll(/class="MuiBox-root (css-[a-z0-9]+)" data-testid="by-die-motor"/g)].map((x) => x[1]);
@@ -128,12 +132,11 @@ test('the widths: the characteristics line up (fixed grid) and fit beside the re
   assert.equal((html.match(/data-testid="by-die-header"/g) || []).length, 1);          // ONE header for the page, not per family
   assert.match(html, /position:sticky/);
   // the header sticks to the TAB's scroller (under the Motors title line): the catalog box itself has no overflow on a
-  // desktop (it would capture the sticky header and let it scroll away, browser finding on #738); only the phone rule has it
+  // desktop (it would capture the sticky header and let it scroll away, browser finding on #738), on a phone neither
   const rootCls = html.match(/class="MuiBox-root (css-[a-z0-9]+)" data-testid="catalog-by-die"/)[1];
   const rule = html.slice(html.indexOf(`.${rootCls}{`));
   const base = rule.slice(0, rule.indexOf('}') + 1);
   assert.ok(!/overflow/.test(base), base);
-  assert.match(rule.slice(0, 400), /@media \(max-width:767\.95px\)\{\.css-[a-z0-9]+\{overflow-x:auto;/);
 });
 
 test('the row menus carry every action of the list view, each calling the right handler with the right motor', async () => {
@@ -262,7 +265,7 @@ test('browser findings on #739/#740: the header sticks flush under the title lin
   const rule = html.slice(html.indexOf(`.${hdrCls}{`)); const base = rule.slice(0, rule.indexOf('}'));
   assert.match(base, /position:sticky/); assert.match(base, /top:-24px/);
   const app = readFileSync(resolve(src, 'App.tsx'), 'utf8');
-  assert.match(app, /<Box sx=\{\{ p: 3, overflowY: 'auto', height: '100%' \}\}>\s*<MotorsCatalog \/>/);   // p: 3 = the 24 px it offsets
+  assert.match(app, /<Box sx=\{\{ p: 3, overflowY: 'auto', height: '100%', '@media \(max-width:767\.95px\)': \{ p: 1 \} \}\}>\s*<MotorsCatalog \/>/);   // p: 3 = the 24 px it offsets
   // the "old" mark is one short chip (label "old"), the long reason only in its tooltip
   assert.match(decode(html), /data-testid="by-die-old"[^>]*>|aria-label="[^"]*"[^>]*data-testid="by-die-old"/);
   assert.ok(!decode(html).includes('>no link: newest locked<'), 'never the sentence in the cell');

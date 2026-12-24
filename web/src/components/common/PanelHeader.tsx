@@ -48,6 +48,10 @@ export const PanelHeader: React.FC<HeaderProps> = ({ label, tabs, testId }) => {
       '@media (max-width:599.95px)': {
         '&:has([data-header-tabs]:not(:empty)):has([data-header-right]:empty) > [data-header-label], &:has([data-header-tabs]:not(:empty)):has([data-header-right]:empty) > [data-header-spacer]': { display: 'none' },
         '&:has([data-header-tabs]:not(:empty))': { px: 1 },
+        // the motor list: its controls fill several lines, they begin at the left edge and use the whole width (owner 2026-12-24)
+        '&:has([data-testid="motors-controls"])': { px: 1, py: 0.5 },
+        '&:has([data-testid="motors-controls"]) > [data-header-label], &:has([data-testid="motors-controls"]) > [data-header-spacer]': { display: 'none' },
+        '&:has([data-testid="motors-controls"]) > [data-header-right]': { flex: '1 1 100%', justifyContent: 'flex-start' },
       },
     }}>
       <Typography data-header-label variant="subtitle2" sx={{ whiteSpace: 'nowrap' }}>{label}</Typography>

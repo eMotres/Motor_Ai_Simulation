@@ -159,7 +159,7 @@ const MotorsCatalog: React.FC = () => {
       {/* the controls sit IN the title line (owner 2026-11-17: no tall band that holds only controls); they wrap there when
           they do not fit */}
       <HeaderRight tab="motors">
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flexWrap: 'wrap', justifyContent: 'flex-end' }} data-testid="motors-controls">
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flexWrap: 'wrap', justifyContent: { xs: 'flex-start', sm: 'flex-end' }, minWidth: 0 }} data-testid="motors-controls">
           {dieMsg && (
             <Typography sx={{ fontSize: 11, color: dieMsg.startsWith('✗') ? '#f87171' : '#34d399' }}>{dieMsg}</Typography>
           )}

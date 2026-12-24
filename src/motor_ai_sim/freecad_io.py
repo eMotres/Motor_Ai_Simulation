@@ -105,9 +105,11 @@ def _extrude(poly, length_mm: float) -> "Any":
 def build_solids(geo: Dict[str, Any]) -> Dict[str, Any]:
     """name → cq Shape for every part of the machine, extruded by the stack.
 
-    The SOLVER's polygons, not a separate display model.  Coils and magnets are
-    compounds (312 conductor polygons as one object keeps the FreeCAD tree
-    usable).  Insulation is skipped — sub-0.2 mm shells triple the file size
+    The SOLVER's polygons, not a separate display model, and the same parts as
+    the DXF bundle (``_DXF_PART_KEYS``) — a retaining sleeve included: without it
+    a housing or a rotor drawn around this file has the wrong air gap.  Coils and
+    magnets are compounds (312 conductor polygons as one object keeps the FreeCAD
+    tree usable).  Insulation is skipped — sub-0.2 mm shells triple the file size
     and add nothing a housing designer needs.
     """
     cq = _cq()
@@ -119,10 +121,10 @@ def build_solids(geo: Dict[str, Any]) -> Dict[str, Any]:
     L = float(geo.get("motor_length", 30.0))
 
     out: Dict[str, Any] = {}
-    for name, key in (("Stator", "stator"), ("Rotor", "rotor"), ("Shaft", "shaft")):
+    for layer, key in _DXF_PART_KEYS:
         p = polys.get(key)
         if p is not None and getattr(p, "area", 0.0) > 0.0:
-            out[name] = _extrude(p, L)
+            out[layer.capitalize()] = _extrude(p, L)
     mags = [mp for mp, _sign in (polys.get("magnets") or [])]
     if mags:
         out["Magnets"] = cq.Compound.makeCompound([_extrude(m, L) for m in mags])
@@ -141,6 +143,7 @@ def build_solids(geo: Dict[str, Any]) -> Dict[str, Any]:
 _COLORS = {                       # packed RGBA the FreeCAD viewer uses
     "Stator":  0x8090A0FF,        # steel grey-blue
     "Rotor":   0x707890FF,
+    "Sleeve":  0x404850FF,        # retaining ring, dark
     "Shaft":   0xB0B0B0FF,
     "Magnets": 0xC03030FF,        # red
     "Coils":   0xC08020FF,        # copper

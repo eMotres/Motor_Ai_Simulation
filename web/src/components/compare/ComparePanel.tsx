@@ -37,6 +37,9 @@ import { pocketWidth, POCKET_WIDTH_TIP, SLOT_WIDTH_TIP } from '../../lib/pocketW
 import { nsT } from '../../i18n/nsT';
 import { coggingComparable, storedNumber } from '../../lib/coggingPp';
 import { isSweepRow, sweepMetricsComparable, shaftConventionComparable } from '../../lib/sweepSettings';
+import { loadCompareRow, machineOfRow } from '../../lib/compareApply';
+import { releaseFamilyContext } from '../../lib/familyContext';
+import { canWriteServer } from '../../lib/localAuth';
 
 const API = import.meta.env.VITE_API_URL ?? 'http://localhost:8001';
 
@@ -533,100 +536,61 @@ const ComparePanel: React.FC = () => {
   // optimum but not get back to it, and after a solver change (lamination, say)
   // a stored row cannot be re-checked at all.
   //
-  // Same path "Apply picked point" uses in the sweep panel: geometry via the
-  // API, operating point into the sim config, then the two events that make the
-  // Simulation tab drop its stale summary and re-solve.
+  // The rules (what of a row is geometry, which materials may be sent, what follows a refusal) are in lib/compareApply.
   const applyPoint = async (s: SavedSim) => {
-    const p: Record<string, any> = s.params || {};
-    // geometry only — params also carries the operating point and mesh settings
-    const NON_GEOM = new Set([
-      'I_phase_rms', 'gamma_deg', 'rpm', 'coil_temp_c', 'end_winding_factor',
-      'connection', 'steps_per_period', 'n_sectors', 'element_order',
-      'mesh_size_mm', 'min_size_mm', 'gap_layers', 'frequency_hz',
-      'pocket_width',   // computed for display from the wire keys, not a geometry input
-    ]);
-    const geo: Record<string, number> = {};
-    const mats: Record<string, string> = {};
-    for (const [k, v] of Object.entries(p)) {
-      if (k.startsWith('mat_') && typeof v === 'string' && v) { mats[k.slice(4)] = v; continue; }
-      // The Mechanical and Thermal tabs' inputs are numbers too (a proof rpm, a
-      // coolant flow, an ambient), and this loop treats every unlisted number as
-      // a DIMENSION — so without the prefix guard applying a thermal row would
-      // push `therm_ambient_c: 40` into the geometry as a new parameter.  They
-      // are prefixed precisely so one test excludes all of them, today and for
-      // whatever the next tab adds.
-      if (isMechParam(k) || isThermParam(k)) continue;
-      if (!NON_GEOM.has(k) && typeof v === 'number' && Number.isFinite(v)) geo[k] = v;
-    }
-    if (!Object.keys(geo).length) { setErr(`"${s.name}" carries no geometry to apply`); return; }
-    setErr(null); setApplyMsg(`applying "${s.name}" …`);
-    try {
-      // A Compare row is a whole machine, not an edit of the active die — and
-      // it does not know which die it came from.  Release the context BEFORE
-      // the geometry write, or the die sync files this machine into whatever
-      // die was active (2026-09-01 22:33: G2-L40 written over the 85 mm die).
-      const { releaseFamilyContext } = await import('../../lib/familyContext');
-      await releaseFamilyContext(`Compare apply: ${s.name}`);
-      await updateGeometryViaApi(geo as any);
-      // MATERIALS — a design is its geometry AND what it is made of. Applying the
-      // shape alone would re-check a Fe16N2 result against whatever magnet is
-      // currently assigned, with nothing on screen to say so. Points saved before
-      // materials were snapshotted have none; those keep the current assignment
-      // and the message below says exactly that, rather than pretending.
-      let matNote = '';
-      const matNames = Object.keys(mats);
-      if (matNames.length) {
-        for (const [part, name] of Object.entries(mats)) {
-          const r = await fetch(`${API}/api/materials`, {
-            method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ part, material: name }),
+    setErr(null); setApplyMsg(`loading "${s.name}" …`);
+    const canWrite = canWriteServer();
+    const res = await loadCompareRow(s.name, machineOfRow(s.params, s.results), {
+      canWrite,
+      release: () => releaseFamilyContext(`Compare apply: ${s.name}`),
+      writeGeometry: (geo, winding) => updateGeometryViaApi(
+        geo as Parameters<typeof updateGeometryViaApi>[0], winding ? { winding } : undefined),
+      patch: async (path, body) => {
+        try {
+          const r = await fetch(`${API}${path}`, {
+            method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
           });
-          if (!r.ok) throw new Error(`material ${part}=${name}: HTTP ${r.status}`);
-        }
-        matNote = ` · materials: ${mats.magnet ?? '—'}`;
-        // Direct PATCHes bypass the assignment hook's broadcast — without this
-        // the solver's ?mat= instance keeps the previous machine's materials
-        // (see FamilyCatalog.applyDuty, 2026-09-02).
-        try { window.dispatchEvent(new CustomEvent('mat-assign-changed')); } catch { /* SSR */ }
-      } else {
-        matNote = ' · no materials stored — kept the current assignment';
-      }
-      const I = Number(p.I_phase_rms), g = Number(p.gamma_deg);
-      if (Number.isFinite(I) || Number.isFinite(g)) {
-        await fetch(`${API}/api/simulation/config`, {
-          method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            ...(Number.isFinite(I) ? { max_current: I } : {}),
-            ...(Number.isFinite(g) ? { phase_offset_deg: g } : {}),
-          }),
-        });
-        window.dispatchEvent(new CustomEvent('sim-operating-point',
-          { detail: { current: I, gamma: g } }));
-      }
-      if (Number.isFinite(Number(p.rpm))) localStorage.setItem('sim.rpm', JSON.stringify(Number(p.rpm)));
-      if (Number.isFinite(Number(p.coil_temp_c))) localStorage.setItem('sim.coilTemp', JSON.stringify(Number(p.coil_temp_c)));
-      // k_end belongs to the NEW geometry — re-seed it before the recompute or
-      // the copper loss is scaled by the previous design's end-turn length.
+          if (r.ok) return null;
+          const d = (await r.json().catch(() => null))?.detail;
+          return `HTTP ${r.status}${typeof d === 'string' ? `: ${d}` : ''}`;
+        } catch (e) { return String((e as Error)?.message ?? e); }
+      },
+      localMaterials: (mats) => {
+        try {
+          const cur = JSON.parse(localStorage.getItem('mat.assign.local') || '{}');
+          localStorage.setItem('mat.assign.local', JSON.stringify({ ...cur, ...mats }));
+        } catch { /* quota */ }
+      },
+      setSim: (k, v) => { try { localStorage.setItem(`sim.${k}`, JSON.stringify(v)); } catch { /* quota */ } },
+      announce: (event, detail) => { window.dispatchEvent(new CustomEvent(event, { detail })); },
+    });
+    if (!res.ok) { setApplyMsg(null); setErr(res.error); return; }
+    // k_end belongs to the NEW geometry — re-seed it before the recompute or
+    // the copper loss is scaled by the previous design's end-turn length.
+    if (canWrite) {
       try {
         const dc = await (await fetch(`${API}/api/config`)).json();
         const k = Number(dc?.end_winding_factor);
         if (Number.isFinite(k) && k > 0) localStorage.setItem('sim.endWinding', JSON.stringify(+k.toFixed(3)));
       } catch { /* the Simulation panel re-seeds on the geometry change anyway */ }
-      // GEOMETRY REBUILD — updateGeometryViaApi refreshes the parametric view
-      // from the store, but the STL cache is keyed on the old parameters and
-      // would keep showing the previous machine in the 3D view. Drop it so the
-      // next look rebuilds. Best-effort: a stale cache is a cosmetic problem,
-      // failing the whole apply over it is not.
-      try { await clearStlCache(); } catch { /* cosmetic only */ }
-      // Applying a SAVED design does not solve it again — see motorStore's
-      // announceAppliedDesign for why the automatic recompute was removed.
-      window.dispatchEvent(new CustomEvent('sim-design-applied'));
-      setApplyMsg(`✓ "${s.name}" applied${matNote} — geometry rebuilt; press Run in Simulation to solve it`);
-      setActiveTab('simulation');
-    } catch (e: any) {
-      setApplyMsg(null);
-      setErr(`Apply failed: ${String(e?.message ?? e)} — nothing was changed`);
     }
+    // GEOMETRY REBUILD — updateGeometryViaApi refreshes the parametric view
+    // from the store, but the STL cache is keyed on the old parameters and
+    // would keep showing the previous machine in the 3D view. Drop it so the
+    // next look rebuilds. Best-effort: a stale cache is a cosmetic problem,
+    // failing the whole apply over it is not.
+    try { await clearStlCache(); } catch { /* cosmetic only */ }
+    // Applying a SAVED design does not solve it again — see motorStore's
+    // announceAppliedDesign for why the automatic recompute was removed.
+    for (const e of ['sim-design-applied', 'sim-settings-restored', 'family-machine-changed']) window.dispatchEvent(new CustomEvent(e));
+    if (res.incomplete.length) {
+      setApplyMsg(null);
+      setErr(`"${s.name}" is loaded only in part: ${res.incomplete.join('; ')}. Load it again before a run.`);
+      return;
+    }
+    setApplyMsg(`✓ "${s.name}" is loaded; press Run in Simulation to solve it`
+      + (res.notStored.length ? `. Not stored in this point, kept from the previous motor: ${res.notStored.join(', ')}` : ''));
+    setActiveTab('simulation');
   };
 
   const del = (id: string) =>

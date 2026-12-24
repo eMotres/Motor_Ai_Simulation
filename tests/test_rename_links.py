@@ -9,6 +9,7 @@ Everything lives in the throwaway trees of those two modules.  Synthetic names o
 from __future__ import annotations
 
 import json
+import shutil
 import threading
 from pathlib import Path
 from types import SimpleNamespace
@@ -290,6 +291,44 @@ def test_a_private_die_of_the_new_name_does_not_block_the_rename(die_layered):  
     assert (own / ".duty_results.json").read_bytes() == before
 
 
+# ── the product revision ──────────────────────────────────────────────────────────────────────────────────────────────────
+
+def _revision_a(world: Path, monkeypatch, die: str, cfg: str) -> Path:
+    """Rev A of the motor, with the snapshot of its two documents.  -> the snapshot folder."""
+    from motor_ai_sim import motor_revisions as MR
+    monkeypatch.setenv("MOTRES_MOTOR_REVISIONS_ROOT", str(world / "revisions"))
+    snap = world / "revisions" / "snapshots" / "line1" / "A"
+    snap.mkdir(parents=True)
+    shutil.copyfile(world / "dies" / die / "die.yaml", snap / "die.yaml")
+    shutil.copyfile(world / "dies" / die / f"{cfg}.yaml", snap / "config.yaml")
+    _write(world / "revisions" / "revisions.json", {"lineages": {"line1": {
+        "id": "line1", "title": MR._title(die, cfg), "revisions": [{"rev": "A", "die": die, "config": cfg, "frozen": False, "snapshot": {
+            "taken_at": "2026-12-01T10:00:00Z", "die_sha256": MR._sha(snap / "die.yaml"),
+            "config_sha256": MR._sha(snap / "config.yaml")}}]}}})
+    return snap
+
+
+def test_a_die_rename_keeps_the_revision_intact(die_world, monkeypatch):  # noqa: F811
+    """The snapshot matched the live documents before the rename.  Only the name changed, so it still does."""
+    from motor_ai_sim import motor_revisions as MR
+    snap = _revision_a(die_world, monkeypatch, OLD, CFG)
+    assert MR._intact(MR.find(OLD, CFG)[1]) is True
+    rename_die(die_world)
+    lin, rev = MR.find(NEW, CFG)
+    assert lin["title"] == MR._title(NEW, CFG) and MR._intact(rev) is True
+    assert rev["snapshot"]["die_sha256"] == MR._sha(snap / "die.yaml") == MR._sha(die_world / "dies" / NEW / "die.yaml")
+
+
+def test_a_die_rename_does_not_hide_an_edit_made_since_the_revision(die_world, monkeypatch):  # noqa: F811
+    from motor_ai_sim import motor_revisions as MR
+    snap = _revision_a(die_world, monkeypatch, OLD, CFG)
+    live = die_world / "dies" / OLD / f"{CFG}.yaml"
+    live.write_text(live.read_text(encoding="utf-8") + "note: changed since\n", encoding="utf-8")
+    held = (snap / "config.yaml").read_bytes()
+    rename_die(die_world)
+    assert MR._intact(MR.find(NEW, CFG)[1]) is False and (snap / "config.yaml").read_bytes() == held
+
+
 # ── the saved versions of a configuration ─────────────────────────────────────────────────────────────────────────────────
 
 def test_a_rename_takes_only_its_own_saved_versions(cfg_world):  # noqa: F811
@@ -342,6 +381,7 @@ def test_a_failed_die_rename_restores_the_links(die_world, monkeypatch):  # noqa
     _remember(die_world / "ws", OLD, CFG)
     _digest_records(die_world, monkeypatch, OLD, CFG, (NEW, CFG))
     _purchase(die_world, ELSEWHERE, [(OLD, CFG), ELSEWHERE])
+    _revision_a(die_world, monkeypatch, OLD, CFG)
     before = _tree_digest(die_world)
     monkeypatch.setattr(DRN, "GLOBAL_STEPS", DRN.GLOBAL_STEPS + (_boom,))
     with pytest.raises(RuntimeError, match="disk full"):

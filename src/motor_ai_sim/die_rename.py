@@ -36,6 +36,7 @@ Every change descriptor is ``{"store": <short name>, "where": <path or key>,
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import logging
 import os
@@ -67,6 +68,7 @@ class Ctx:
     manual: List[Dict[str, Any]] = field(default_factory=list)
     configs: List[str] = field(default_factory=list)
     ws_roots: Optional[List[Path]] = None                            # see ``roots``
+    was: Dict[str, str] = field(default_factory=dict)                # sha256 of the die's documents before the rename
 
     @property
     def roots(self) -> List[Path]:
@@ -333,9 +335,10 @@ def step_folder(ctx: Ctx) -> None:
         if hist_dst.exists():
             raise RenameBlocked(f"catalog history folder '.history/{ctx.new}' already exists")
         ctx.add("catalog_history", hist_src, "history folder moves with the die")
+    originals = {p.name: p.read_bytes() for p in src.glob("*.yaml")}
+    ctx.was = {n: hashlib.sha256(b).hexdigest() for n, b in originals.items()}
     if ctx.dry_run:
         return
-    originals = {p.name: p.read_bytes() for p in src.glob("*.yaml")}
     src.rename(dst)
     ctx.undo.append(lambda: (dst.rename(src),
                              [_restore_bytes(src / n, b) for n, b in originals.items()]))
@@ -776,14 +779,38 @@ def step_production(ctx: Ctx) -> None:
 
 
 def step_motor_revisions(ctx: Ctx) -> None:
-    """The product revision records (``<shared>/motor_revisions/revisions.json``, Rev A / Rev B ...) name their die."""
+    """The product revision records (``<shared>/motor_revisions/revisions.json``, Rev A / Rev B ...) name their die.  A lineage
+    title that is still the automatic ``"<die> · <cfg>"`` follows, and a snapshot that matched the live documents is taken again
+    from the renamed ones (only the names differ), so the integrity check of the revision keeps reading "intact" - as the rename
+    of a configuration does (``config_move.step_motor_revisions``)."""
     from motor_ai_sim import motor_revisions as MR
     try:
         path = MR._file()
     except Exception:                                       # noqa: BLE001
         return
-    _json_file_rename(ctx, "motor_revisions", path, lambda doc: MR.rename_die_in(doc, ctx.old, ctx.new),
-                      "product revision records follow the die name")
+
+    def _follow(doc: Any) -> int:
+        lineages = doc.get("lineages") if isinstance(doc, dict) else None
+        for lin in (lineages.values() if isinstance(lineages, dict) else []):
+            for rev in lin.get("revisions") or []:
+                if rev.get("die") != ctx.old:
+                    continue
+                cfg = str(rev.get("config") or "")
+                if lin.get("title") == MR._title(ctx.old, cfg):
+                    lin["title"] = MR._title(ctx.new, cfg)
+                snap = rev.get("snapshot") if isinstance(rev.get("snapshot"), dict) else {}
+                folder = MR.root() / "snapshots" / str(lin.get("id") or "") / str(rev.get("rev") or "")
+                for kind, live in (("config", f"{cfg}.yaml"), ("die", "die.yaml")):
+                    held = folder / f"{kind}.yaml"
+                    if ctx.dry_run or not held.is_file() or snap.get(f"{kind}_sha256") != ctx.was.get(live):
+                        continue
+                    raw = _read_bytes(held)
+                    shutil.copyfile(ctx.dst_dir / live, held)
+                    ctx.undo.append(lambda p=held, b=raw: _restore_bytes(p, b))
+                    rev["snapshot"] = snap = dict(snap, retaken_at=MR._now(), retaken_for=f"rename of the die '{ctx.old}'",
+                                                  **{f"{kind}_sha256": MR._sha(held)})
+        return MR.rename_die_in(doc, ctx.old, ctx.new)
+    _json_file_rename(ctx, "motor_revisions", path, _follow, "product revision records follow the die name")
 
 
 def step_production_lifecycle(ctx: Ctx) -> None:

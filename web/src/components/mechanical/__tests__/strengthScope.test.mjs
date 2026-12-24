@@ -2,11 +2,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { scopeLines } from '../strengthScope.ts';
+import { savedContacts, scopeLines } from '../strengthScope.ts';
 
 const scope = (o = {}) => ({ static_only: true, not_computed: ['fatigue', 'repeated_loading'],
   modes: [], missing: [], strength_temp_c: 20, hotter_than_card: [], over_temperature: [],
   complete: true, ...o });
+
+test('a stored bonded hub nobody picked is the old default and is dropped', () => {
+  const mag = { type: 'separation', mu: 0.2 };
+  assert.deepEqual(savedContacts({ magnet_rotor: mag, shaft_rotor: { type: 'bonded', mu: 0 } }), { magnet_rotor: mag });
+  const picked = { shaft_rotor: { type: 'bonded', mu: 0, chosen: true } };
+  assert.deepEqual(savedContacts(picked), picked);
+  assert.deepEqual(savedContacts({ shaft_rotor: { type: 'separation', mu: 0 } }), { shaft_rotor: { type: 'separation', mu: 0 } });
+  assert.deepEqual(savedContacts(null), {});
+});
 
 test('no result, no line; an old result says only that the load is static', () => {
   assert.deepEqual(scopeLines(null), []);

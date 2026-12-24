@@ -349,15 +349,30 @@ class ContactSpec:
 
 
 #: The user's default, 2026-09-05: "ours are all Separated by default".
-#: shaft <-> rotor core is the exception — it is a press-fit / keyed hub, which
-#: is a bonded joint by construction, and modelling it as separation would let
-#: the hub rattle inside the bore for no physical reason.
+#: shaft <-> rotor core is keyed (2026-12-24): keys, screws and a press fit push
+#: and carry the torque, they do not pull.  It was bonded before, and the hub
+#: then held the ring back at speed: on a spoke rotor the rib at the bore read
+#: less than half of its stress.  A glued or one-piece hub is ``bonded`` when the
+#: caller says so.
 DEFAULT_CONTACTS: Dict[str, ContactSpec] = {
     "magnet_rotor": ContactSpec("separation", 0.0),
     "sleeve_rotor": ContactSpec("separation", 0.0),
     "sleeve_magnet": ContactSpec("separation", 0.0),
-    "shaft_rotor": ContactSpec("bonded", 0.0),
+    "shaft_rotor": ContactSpec("keyed", 0.0),
 }
+
+
+def saved_contacts(saved: Any) -> Dict[str, Any]:
+    """Contact settings a page stored, without the old default of the hub.
+
+    Until 2026-12-24 the page wrote every pair, so a stored bonded hub says only
+    that nobody touched it.  A hub joint somebody picked carries ``chosen``.
+    """
+    out = dict(saved) if isinstance(saved, dict) else {}
+    hub = out.get("shaft_rotor")
+    if isinstance(hub, dict) and hub.get("type") == "bonded" and not hub.get("chosen"):
+        out.pop("shaft_rotor")
+    return out
 
 
 class ContactConfigError(ValueError):

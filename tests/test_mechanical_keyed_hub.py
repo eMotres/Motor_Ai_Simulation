@@ -1,7 +1,7 @@
 """A hub keyed into the bore presses on the ring and never pulls it.
 
-The default hub joint is ``bonded``: ring and hub are one piece, and at speed
-the hub holds the ring back with a tension that keys, screws or a press fit
+A ``bonded`` hub, the default until 2026-12-24, makes ring and hub one piece: at
+speed the hub holds the ring back with a tension that keys, screws or a press fit
 cannot carry.  The stress of the thin iron at the bore is then read too low.
 
 Hand references: two rings with a radial fit on a common joint (Lame plus spin),
@@ -80,9 +80,9 @@ def test_an_open_hub_leaves_the_ring_to_itself(fit):
 
 
 def test_the_glued_hub_reads_the_ring_too_low():
-    """What the default joint does to the same ring: the size of the point."""
-    _o, glued = _solve(30000.0, None)
-    _o, keyed = _solve(30000.0, _keyed())
+    """What a bonded joint does to the same ring: the size of the point."""
+    _o, glued = _solve(30000.0, {"shaft_rotor": ctc.ContactSpec("bonded", 0.0)})
+    _o, keyed = _solve(30000.0, None)                     # the default
     ratio = (keyed["parts"]["rotor"]["hoop_max_mpa"]
              / glued["parts"]["rotor"]["hoop_max_mpa"])
     assert glued["interfaces"]["shaft_rotor"]["pressure_mean_mpa"] < -1.0
@@ -178,11 +178,24 @@ def test_a_wrong_fit_is_refused_by_name(raw, field):
     assert err.value.field_name == field
 
 
-def test_the_default_hub_is_unchanged():
+def test_the_hub_is_keyed_unless_the_caller_says_bonded():
     assert ctc.parse_contacts(None)["shaft_rotor"].as_dict() == {
-        "type": "bonded", "mu": 0.0}
+        "type": "keyed", "mu": 0.0}
+    glued = ctc.parse_contacts({"shaft_rotor": {"type": "bonded"}})
+    assert glued["shaft_rotor"].type == "bonded"
     spec = ctc.parse_contacts('{"shaft_rotor": {"type": "keyed", "fit_mm": -0.02}}')
     assert spec["shaft_rotor"].as_dict() == {"type": "keyed", "mu": 0.0, "fit_mm": -0.02}
+
+
+def test_a_stored_bonded_hub_nobody_picked_is_the_old_default():
+    mag = {"type": "separation", "mu": 0.2}
+    hub = {"type": "bonded", "mu": 0}
+    assert ctc.saved_contacts({"magnet_rotor": mag, "shaft_rotor": hub}) == {
+        "magnet_rotor": mag}
+    picked = {"shaft_rotor": {**hub, "chosen": True}}
+    assert ctc.saved_contacts(picked) == picked
+    assert ctc.parse_contacts(picked)["shaft_rotor"].type == "bonded"
+    assert ctc.saved_contacts(None) == {}
 
 
 def test_another_fit_is_another_answer_in_the_cache():

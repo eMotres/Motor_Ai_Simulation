@@ -96,7 +96,8 @@ export interface PartResult {
  *  interface is Separation unless it is a press fit. */
 export type ContactType = 'separation' | 'bonded' | 'sliding' | 'keyed';
 /** `fit_mm`: the cold RADIAL fit of a keyed hub, + interference, - clearance. */
-export interface ContactSpec { type: ContactType; mu: number; fit_mm?: number }
+/** `chosen`: somebody picked this hub joint; a stored bonded hub without it is the default of before 2026-12-24. */
+export interface ContactSpec { type: ContactType; mu: number; fit_mm?: number; chosen?: boolean }
 
 export const CONTACT_PAIRS = [
   'magnet_rotor', 'sleeve_rotor', 'sleeve_magnet', 'shaft_rotor',
@@ -118,9 +119,9 @@ export const DEFAULT_CONTACTS: Record<ContactPair, ContactSpec> = {
   magnet_rotor: { type: 'separation', mu: 0.2 },
   sleeve_rotor: { type: 'separation', mu: 0.2 },
   sleeve_magnet: { type: 'separation', mu: 0.2 },
-  // A press-fit / keyed hub is a bonded joint by construction; letting it
-  // rattle inside the bore would be modelling a machine nobody built.
-  shaft_rotor: { type: 'bonded', mu: 0 },
+  // Keys, screws and a press fit push and carry the torque, they do not pull.
+  // A bonded hub holds the ring back at speed and hides the stress at the bore.
+  shaft_rotor: { type: 'keyed', mu: 0 },
 };
 
 export const CONTACT_LABEL: Record<ContactPair, string> = {

@@ -977,7 +977,7 @@ def rotor_stress(
         default=None,
         description='JSON {pair: {"type": separation|bonded|sliding|keyed, "mu": 0}}, a keyed hub with "fit_mm"; '
                     'omitted pairs keep the default (separation everywhere '
-                    'except shaft_rotor, which is a bonded press-fit hub)'),
+                    'except shaft_rotor, which is a keyed hub: it presses and carries torque, it does not pull)'),
     lift_off_solves: int = Query(
         default=6, ge=0, le=8,
         description="extra nonlinear solves the lift-off bisection may spend; "
@@ -2273,8 +2273,9 @@ def run_rotor_stress_at(temps: Dict[str, float],
 
     contacts = route_params.get("contacts")
     if contacts is None:
-        c = ps.get("contacts")
-        if isinstance(c, dict) and c:
+        from motor_ai_sim.simulation.mechanical.contact import saved_contacts
+        c = saved_contacts(ps.get("contacts"))
+        if c:
             import json as _json
             contacts = _json.dumps(c)
     elif isinstance(contacts, dict):

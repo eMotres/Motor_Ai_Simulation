@@ -1095,7 +1095,7 @@ const MechanicalPanel: React.FC = () => {
         </Box>
         {/* ── contacts: one row per interface ─────────────────────────── */}
         <Box sx={{ display: 'flex', gap: 1.5, alignItems: 'center', flexWrap: 'wrap', mt: 1 }}>
-          <Tooltip title="How each interface is joined, in Fusion terms. Separation: the surfaces may open and slide but not penetrate — compression crosses, tension does not. Bonded: welded, both tension and shear cross. Sliding: cannot separate, free to slide. Nothing here re-solves on its own; press Solve.">
+          <Tooltip title="How each interface is joined, in Fusion terms. Separation: the surfaces may open and slide but not penetrate — compression crosses, tension does not. Bonded: welded, both tension and shear cross. Sliding: cannot separate, free to slide. Keyed (the hub only): presses and carries the torque, does not pull. Nothing here re-solves on its own; press Solve.">
             <Typography sx={{ ...lbl, fontWeight: 700, cursor: 'help', borderBottom: '1px dotted var(--text-4)' }}>
               Contacts
             </Typography>
@@ -1111,7 +1111,7 @@ const MechanicalPanel: React.FC = () => {
             return (
               <Box key={pair} sx={{ display: 'flex', gap: 0.5, alignItems: 'center' }}>
                 <Tooltip title={pair === 'shaft_rotor'
-                  ? 'Shaft to rotor bore. Bonded by default: this is a press-fit / keyed hub, and letting it rattle in the bore would model a machine nobody built.'
+                  ? 'Shaft to rotor bore. Keyed by default: keys, screws or a press fit push and carry the torque, they cannot pull. Choose Bonded only for a hub that is glued or one piece with the ring: at speed it holds the ring back, and the stress at the bore reads lower.'
                   : `${CONTACT_LABEL[pair]}. Separation by default.${nf === 0 ? ' These two parts do not touch in the current cross-section.' : ''}`}>
                   <Typography sx={{ ...lbl, opacity: nf === 0 ? 0.4 : 1 }}>
                     {CONTACT_LABEL[pair]}

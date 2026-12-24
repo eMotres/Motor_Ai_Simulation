@@ -69,3 +69,11 @@ export function scopeLines(
   out.push({ key: 'static', tone: 'note' });
   return out;
 }
+
+/** Stored contact settings without the old default of the hub (bonded, written by every page before 2026-12-24).
+ *  A hub joint somebody picked carries `chosen` and stays. */
+export function savedContacts<T extends object>(saved: T | null | undefined): Partial<T> {
+  const out = { ...(saved ?? {}) } as Record<string, { type?: string; chosen?: boolean } | undefined>;
+  if (out.shaft_rotor?.type === 'bonded' && !out.shaft_rotor.chosen) delete out.shaft_rotor;
+  return out as Partial<T>;
+}

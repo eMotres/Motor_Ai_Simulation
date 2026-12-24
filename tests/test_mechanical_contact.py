@@ -332,13 +332,13 @@ def test_sliding_ties_the_normal_and_frees_the_tangent(rings):
 # contact settings parsing — the client-facing validation rule
 # ---------------------------------------------------------------------------
 
-def test_the_default_is_separation_everywhere_but_the_shaft():
+def test_the_default_is_separation_everywhere_and_a_keyed_hub():
     d = ct.parse_contacts(None)
     assert d["magnet_rotor"].type == "separation" and d["magnet_rotor"].mu == 0.0
     assert d["sleeve_rotor"].type == "separation"
     assert d["sleeve_magnet"].type == "separation"
-    # a press-fit / keyed hub, not a joint that may rattle in the bore
-    assert d["shaft_rotor"].type == "bonded"
+    # keys, screws or a press fit: pushes, carries the torque, does not pull
+    assert d["shaft_rotor"].type == "keyed"
 
 
 @pytest.mark.parametrize("payload, field", [

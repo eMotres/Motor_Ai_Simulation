@@ -177,3 +177,30 @@ def test_zip_uses_process_pdf_and_only_renderer_unavailability_falls_back(prod_e
                                           headers=prod_env["engineer"])
     zip_error = prod_env["client"].get(url, headers=prod_env["engineer"])
     assert direct_error.status_code == 500 and zip_error.status_code == 500
+
+
+def test_a_minus_sign_stays_in_the_printed_process(prod_env):
+    """The embedded font has no U+2212: a tolerance of minus 0.02 mm was printed without its sign."""
+    fitz = pytest.importorskip("fitz")
+    _create(prod_env)
+    _configure_synthetic_process()
+    store.mutate_file(DIE, CONFIG, "process.json", lambda d: d["sections"][0].update(
+        body={"en": "Bore \u22120.02 mm", "zh": "\u5b54 \u22120.02 mm"}, tables=[[["Fit", "Value"], ["Shaft", "\u22120.05"]]], tables_i18n={}))
+    url = "/api/production/%s/%s/process_document?lang=%s&download=true"
+    for lang in ("en", "zh"):
+        r = prod_env["client"].get(url % (DIE, CONFIG, lang), headers=prod_env["engineer"])
+        assert r.status_code == 200, r.text
+        pdf = fitz.open(stream=r.content, filetype="pdf")
+        text = "\n".join(page.get_text() for page in pdf)
+        pdf.close()
+        assert "-0.02 mm" in text and "-0.05" in text, lang
+
+
+def test_the_parser_hands_a_printable_minus_to_the_page():
+    pytest.importorskip("reportlab")
+    from motor_ai_sim.production import process_pdf as PP
+    parser = PP._ProcessHtmlParser(PP._styles("Helvetica"), {}, 400, 600, "en")
+    parser.feed("<p>Bore \u22120.02 mm</p>")
+    parser.close()
+    text = parser.story[0].text if hasattr(parser.story[0], "text") else parser.story[0].getPlainText()
+    assert "-0.02 mm" in text and "\u2212" not in text

@@ -185,6 +185,7 @@
   "propChartCurvesTip": "等转速步长下的扭矩和推力，并叠加电机扭矩上限；曲线与上限相交处即工作转速。",
   "propChartTorque": "扭矩，N·m",
   "propChartLimit": "扭矩上限",
+  "propCurveProblem": "{what}：{from} 至 {to} rpm",
   "propZones": "按制造后的各区",
   "propZonesTip": "所选翼型、制造限值前后的厚度比、后缘厚度以及起作用的限值。",
   "propZoneCol": "区域",

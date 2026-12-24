@@ -4,9 +4,9 @@ import { Box, Button, Chip, MenuItem, Paper, Select, Table, TableBody, TableCell
 import { CartesianGrid, Legend, Line, LineChart, ReferenceArea, ReferenceLine, ResponsiveContainer, Scatter, ScatterChart, Tooltip as RcTooltip, XAxis, YAxis } from 'recharts';
 import { useTranslation } from 'react-i18next';
 
-import { fmt, fmt2, gPerW, round2, groupRows, keyFlags, outOfBounds, paretoFront, parseNumber, planformPolygon, profileRows, GROUP_KEYS } from '../../lib/propellerDesign';
+import { curveProblems, fmt, fmt2, gPerW, round2, groupRows, keyFlags, outOfBounds, paretoFront, parseNumber, planformPolygon, profileRows, rowProblems, GROUP_KEYS } from '../../lib/propellerDesign';
 import type { EvalRecord, RunRecord, VarRow, Vector } from '../../lib/propellerDesign';
-import type { Curve, Geometry } from '../../lib/propellerDesignApi';
+import type { Curve, CurveRow, Geometry } from '../../lib/propellerDesignApi';
 
 const LINE = 'var(--line)';
 const TXT = { fontSize: 10, fill: 'var(--text-3)' };
@@ -190,6 +190,10 @@ export function ProfileChart({ r, motorRadiusMm }: { r: EvalRecord | null; motor
 export function CurveChart({ c }: { c: Curve | null }) {
   const { t } = useTranslation('simulation');
   if (!c) return null;
+  const problems = curveProblems(c.rows);
+  // a speed the evaluation would refuse as a design point keeps an open red mark on both lines (review 2026-11-24, 3e)
+  const mark = (p: { cx?: number; cy?: number; index?: number; payload?: CurveRow }) => (
+    rowProblems(p.payload?.flags).length ? <circle key={p.index} cx={p.cx} cy={p.cy} r={3} fill="var(--panel)" stroke="#d32f2f" /> : <g key={p.index} />);
   return (
     <Panel title={t('propChartCurves')} tip={t('propChartCurvesTip')}>
       <ResponsiveContainer width="100%" height={170}>
@@ -201,10 +205,19 @@ export function CurveChart({ c }: { c: Curve | null }) {
           <RcTooltip contentStyle={{ background: 'var(--panel)', fontSize: 12 }} />
           <Legend wrapperStyle={{ fontSize: 11 }} />
           <ReferenceLine yAxisId="q" y={c.torque_limit_Nm} stroke="#d32f2f" strokeDasharray="4 3" label={{ value: t('propChartLimit'), fontSize: 10, fill: '#d32f2f' }} />
-          <Line yAxisId="q" name={t('propChartTorque')} type="monotone" dataKey="torque_Nm" stroke="var(--brand)" dot={false} isAnimationActive={false} />
-          <Line yAxisId="t" name={t('propTileThrust')} type="monotone" dataKey="thrust_N" stroke="var(--text-2)" dot={false} isAnimationActive={false} />
+          <Line yAxisId="q" name={t('propChartTorque')} type="monotone" dataKey="torque_Nm" stroke="var(--brand)" dot={mark} isAnimationActive={false} />
+          <Line yAxisId="t" name={t('propTileThrust')} type="monotone" dataKey="thrust_N" stroke="var(--text-2)" dot={mark} isAnimationActive={false} />
         </LineChart>
       </ResponsiveContainer>
+      {problems.length > 0 && (
+        <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap', mt: 0.5 }} data-testid="prop-curve-problems">
+          {problems.map((x) => (
+            <Tooltip key={x.flag} title={t(`propFlagTip_${x.flag}`)}>
+              <Chip size="small" color="warning" variant="outlined" label={t('propCurveProblem', { what: t(`propFlag_${x.flag}`), from: Math.round(x.from), to: Math.round(x.to) })} />
+            </Tooltip>
+          ))}
+        </Box>
+      )}
     </Panel>
   );
 }

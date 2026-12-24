@@ -138,3 +138,16 @@ t('convergence is the best feasible value so far per generation', () => {
   assert.deepEqual(c.map((x) => x.best), [null, 20, 25]);
   assert.deepEqual(c.map((x) => [x.feasible, x.total]), [[0, 2], [1, 2], [2, 2]]);
 });
+
+t('the speed curve names the speeds whose numbers are no design point (review 2026-11-24, 3e: the flags were hidden from the curve)', () => {
+  const rows = [
+    { rpm: 5000, flags: ['polar_estimated', 'unconverged_elements:2', 'uninduced_estimate:2'] },
+    { rpm: 6000, flags: ['polar_estimated'] },
+    { rpm: 7000, flags: ['unconverged_elements:1', 're_outside_tables'] },
+    { rpm: 8000 },
+  ];
+  assert.deepEqual(P.curveProblems(rows), [{ flag: 'unconverged_elements', from: 5000, to: 7000, n: 2 }, { flag: 're_outside_tables', from: 7000, to: 7000, n: 1 }]);
+  assert.deepEqual(P.rowProblems(rows[1].flags), []);
+  assert.deepEqual(P.rowProblems(undefined), []);
+  assert.deepEqual(P.curveProblems([]), []);
+});

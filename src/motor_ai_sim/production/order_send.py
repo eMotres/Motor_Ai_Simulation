@@ -56,14 +56,18 @@ def attach_limit() -> int:
 
 # ── who gets it ──────────────────────────────────────────────────────────────
 
+#: the sentence ``order.add_supplier`` writes into the notes: it names the person of OUR side who added the company, never an address of the supplier
+_ADDED_BY = re.compile(r"Added from the order of production .*? by \S+@\S+", re.S)
+
+
 def supplier_email(company_id: str) -> Optional[str]:
     """The address of a supplier record: its ``email`` field; for a company added from the order form (its contact line went into the notes) the first address in
-    the notes.  None when the record has none (the Send button is then disabled, with that reason)."""
+    the notes, the address of the person who added the company left out.  None when the record has none (the Send button is then disabled, with that reason)."""
     from motor_ai_sim.directory import service
     c = service.get_company(company_id) if company_id else None
     if not isinstance(c, dict):
         return None
-    for text in (c.get("email"), c.get("notes")):
+    for text in (c.get("email"), _ADDED_BY.sub(" ", str(c.get("notes") or ""))):
         m = _EMAIL.search(str(text or ""))
         if m:
             return m.group(0).lower()

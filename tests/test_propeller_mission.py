@@ -11,6 +11,7 @@ import pytest
 
 from motor_ai_sim import jobs as J
 from motor_ai_sim import motor_access as ma
+from motor_ai_sim import propeller as pp
 from motor_ai_sim import propeller_mission as pm
 from motor_ai_sim import propeller_mission_api as pma
 from motor_ai_sim import propeller_optimize as po
@@ -112,6 +113,54 @@ def test_flight_v0_is_the_static_curve_and_cruise_costs_less_than_hover_at_speed
     cr = pm.rotor_flight(rows, 0.3, W, 4, 0.05, 15.0, 1.225)
     assert cr["T_N"] > T and cr["tilt_deg"] > 0 and cr["P_shaft_W"] < hov["P_shaft_W"]   # translational lift: less power than hover
     assert "error" in pm.rotor_flight(rows, 0.3, 1000.0, 4, 0.05, 0.0, 1.225)         # thrust outside the curve
+
+
+def test_the_motor_is_cooled_by_the_same_slipstream_as_in_the_s1_rating():
+    """Independent review 2026-12-24: hover and cruise took flight speed + v_h as the air at the motor (1.25 times the S1 rating's air
+    at the default place), the thrust limits and the Kv check a fixed 5 m/s whatever the propeller."""
+    class AirCtx(FakeCtx):
+        def __init__(self, slip=None):
+            super().__init__()
+            self.airs = []
+            if slip:
+                self.m = {**self.m, "thermal_calibration": {"slipstream_factor": slip}}
+
+        def point(self, rpm, q, air, amb, v_min):
+            self.airs.append((rpm, air))
+            return super().point(rpm, q, air, amb, v_min)
+
+    D, rho = 0.3, 1.225
+    cfg, ms = _ms()
+    ms["rho"] = rho
+    rows = _curve(D, 0.10, 0.045, 12000.0)
+    area = math.pi * D * D / 4.0
+    for slip, f in ((None, 0.4), (0.53, 0.53)):                                    # the default place behind the hub; a model's calibrated factor
+        ctx = AirCtx(slip)
+        hov = pm.flight_point(ctx, rows, D, ms, 0.0, "mean")
+        T = ms["W_N"] / ms["n_rot"]
+        assert ctx.airs[-1][1] == pytest.approx(f * math.sqrt(2.0 * T / (rho * area))) and hov["point"]["air_ms"] == ctx.airs[-1][1]
+        # cruise: the edgewise and the axial part of the flight speed, the slipstream of the induced velocity AT that speed
+        ctx = AirCtx(slip)
+        pm.flight_point(ctx, rows, D, ms, 15.0, "mean")
+        drag = 0.5 * rho * 15.0 ** 2 * ms["f_m2"]
+        a, T = math.atan2(drag, ms["W_N"]), math.hypot(drag, ms["W_N"]) / ms["n_rot"]
+        vi = 1.0
+        for _ in range(500):
+            vi = 0.5 * vi + 0.5 * T / (2.0 * rho * area * math.hypot(15.0 * math.cos(a), 15.0 * math.sin(a) + vi))
+        assert ctx.airs[-1][1] == pytest.approx(math.hypot(15.0 * math.cos(a), 15.0 * math.sin(a) + 2.0 * f * vi), rel=1e-6)
+        # the thrust limits: each curve row in its own slipstream; the Kv check: at the peak thrust
+        by_rpm = {r[0]: f * math.sqrt(2.0 * r[1] / (rho * area)) for r in rows}
+        ctx = AirCtx(slip)
+        pm.thrust_limits(ctx, rows, D, ms)
+        assert ctx.airs and all(air == pytest.approx(by_rpm[rpm]) for rpm, air in ctx.airs)
+        ctx = AirCtx(slip)
+        pk = pm.peak_headroom(ctx, rows, D, ms, cfg)
+        assert pk["curve_reaches"] and ctx.airs[-1][1] == pytest.approx(f * math.sqrt(2.0 * pk["thrust_required_N"] / (rho * area)))
+    # the hover value is the propeller module's own cooling air (what the S1 rating asks for)
+    prop = pp.get_propeller("tmotor_g32x11")
+    T = pp.thrust_N(prop, 3000.0, rho)
+    for f in (0.4, 0.53):
+        assert pm.motor_air_ms(f, prop.diameter_m, rho, T) == pytest.approx(pp.cooling_air_speed_ms(prop, 3000.0, rho, factor=f))
 
 
 # ---------------------------------------------------------------- validation

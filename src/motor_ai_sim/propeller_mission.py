@@ -313,10 +313,31 @@ def cut_at_mach(rows: Sequence[Row], D_m: float, a_snd: float, limit: float) -> 
     return [r for r in rows if tip_mach_at(D_m, r[0], 0.0, a_snd) <= limit + 1e-12]
 
 
+def slip_factor(m: Mapping[str, Any]) -> float:
+    """Share of the developed wake that reaches the motor, as in the S1 rating: the model's calibrated factor, else the default position's."""
+    pos, fac, _src = s1.model_slipstream(m)
+    return pp.position_factor(pos, fac)[0]
+
+
+def motor_air_ms(slip: float, D_m: float, rho: float, T_N: float, V: float = 0.0, tilt_deg: float = 0.0,
+                 v_i: Optional[float] = None) -> float:
+    """Air speed over the motor [m/s]: the vector sum of the flight speed and the slipstream at the motor's place.
+
+    The slipstream is the one the S1 rating cools the same motor with: ``slip`` (``slip_factor``) x the developed wake, 2 v_i along
+    the shaft (``propeller.cooling_air_speed_ms``).  The rotor is tilted forward by ``tilt_deg``, so V cos a blows across the shaft
+    and V sin a along it.  ``v_i`` = the induced velocity at the disc in this flight state (``rotor_flight``); None = hover,
+    sqrt(T / (2 rho A)), where the answer equals ``propeller.cooling_air_speed_ms`` with the same factor."""
+    if v_i is None:
+        v_i = math.sqrt(max(T_N, 0.0) / (2.0 * rho * math.pi * D_m * D_m / 4.0))
+    a = math.radians(tilt_deg)
+    return math.hypot(V * math.cos(a), V * math.sin(a) + 2.0 * slip * v_i)
+
+
 def rotor_flight(rows: Sequence[Row], D_m: float, W_N: float, n_rot: int, f_m2: float, V: float, rho: float) -> Dict[str, Any]:
     """One rotor of a multirotor in steady level flight at ``V``: tilt a = atan(drag / weight), T = sqrt(W^2 + drag^2) / n,
     Glauert induced velocity, P = kappa T v_i + P0 (1 + 4.65 mu^2) + T V sin a with the profile power P0 taken from the
-    propeller's own static curve.  At V = 0 the power is the static curve's.  ``error`` when the thrust is outside the curve."""
+    propeller's own static curve.  At V = 0 the power is the static curve's.  ``v_h`` = the induced velocity of a hover at this
+    thrust, ``v_i`` = the one at ``V`` (smaller).  ``error`` when the thrust is outside the curve."""
     drag = 0.5 * rho * V * V * f_m2
     a = math.atan2(drag, W_N)
     T = math.hypot(W_N, drag) / n_rot
@@ -329,7 +350,7 @@ def rotor_flight(rows: Sequence[Row], D_m: float, W_N: float, n_rot: int, f_m2: 
     area = math.pi * D_m * D_m / 4.0
     v_h = math.sqrt(T / (2.0 * rho * area))
     if V <= 0:
-        return {"V": 0.0, "tilt_deg": 0.0, "T_N": T, "rpm": rpm_h, "q_Nm": q_h, "P_shaft_W": p_h, "mu": 0.0, "v_h": v_h,
+        return {"V": 0.0, "tilt_deg": 0.0, "T_N": T, "rpm": rpm_h, "q_Nm": q_h, "P_shaft_W": p_h, "mu": 0.0, "v_h": v_h, "v_i": v_h,
                 "FM": T * v_h / p_h if p_h > 0 else None}
     p0 = max(p_h - KAPPA * T * v_h, 0.05 * p_h)
     vi = v_h
@@ -339,7 +360,7 @@ def rotor_flight(rows: Sequence[Row], D_m: float, W_N: float, n_rot: int, f_m2: 
     p = KAPPA * T * vi + p0 * (1.0 + 4.65 * mu * mu) + T * V * math.sin(a)
     rpm = rpm_h * (p / p_h) ** RPM_POWER_EXP
     q = p / (2.0 * math.pi * rpm / 60.0)
-    return {"V": V, "tilt_deg": math.degrees(a), "T_N": T, "rpm": rpm, "q_Nm": q, "P_shaft_W": p, "mu": mu, "v_h": v_h,
+    return {"V": V, "tilt_deg": math.degrees(a), "T_N": T, "rpm": rpm, "q_Nm": q, "P_shaft_W": p, "mu": mu, "v_h": v_h, "v_i": vi,
             "FM": T * v_h / p_h if p_h > 0 else None}
 
 
@@ -1080,13 +1101,15 @@ def flight_point(ctx: MotorCtx, rows: Sequence[Row], D_m: float, ms: Mapping[str
     fl = rotor_flight(rows, D_m, ms["W_N"], ms["n_rot"], ms["f_m2"], V, ms["rho"])
     if "error" in fl:
         return {"ok": False, "reason": "thrust_outside_curve", "detail": fl["error"], "V_ms": V}
-    sp = solve_pack_point(ctx, ms, fl["rpm"], fl["q_Nm"], V + fl["v_h"], which, headroom)
+    air = motor_air_ms(slip_factor(ctx.m), D_m, ms["rho"], fl["T_N"], V, fl["tilt_deg"], fl["v_i"])
+    sp = solve_pack_point(ctx, ms, fl["rpm"], fl["q_Nm"], air, which, headroom)
     if not sp["ok"]:
         return {"ok": False, "reason": sp["reason"], "detail": sp["detail"], "V_ms": V, "flight": fl, "last_V": sp.get("last_V")}
     mp, st = sp["mp"], sp["pack"]
     summ = _pt_summary(ms, D_m, fl, mp, st)
     summ["P_elec_W"] = ms["n_rot"] * mp["P_elec_W"] + ms["avionics_W"]
     summ["pack_iterations"] = sp["iterations"]
+    summ["air_ms"] = air
     reasons = list(mp["reasons"])
     if summ["tip_mach"] > ms["tip_mach"] + 1e-9:
         reasons.append("tip_mach")
@@ -1123,17 +1146,17 @@ def _limit_row(rows: Sequence[Row], test: Callable[[Row], Optional[Dict[str, Any
     return best
 
 
-def thrust_limits(ctx: MotorCtx, rows: Sequence[Row], ms: Mapping[str, Any]) -> Dict[str, Any]:
+def thrust_limits(ctx: MotorCtx, rows: Sequence[Row], D_m: float, ms: Mapping[str, Any]) -> Dict[str, Any]:
     """Highest thrust per rotor the motor holds continuously (temperatures, current limits, board cap, voltage at the end of
-    discharge, the pack solved with the motor) and the highest it reaches at all (voltage and the model's current limit only), at
-    5 m/s air over the housing."""
+    discharge, the pack solved with the motor) and the highest it reaches at all (voltage and the model's current limit only),
+    standing still in the propeller's own slipstream at that thrust (``motor_air_ms``, the air of the S1 rating)."""
     cache: Dict[float, Optional[Dict[str, Any]]] = {}
     verifs: set = set()
 
     def cached(row: Row) -> Optional[Dict[str, Any]]:
         if row[0] not in cache:
             _chk(ms)
-            sp = solve_pack_point(ctx, ms, row[0], row[2], 5.0, "end", 0.0)
+            sp = solve_pack_point(ctx, ms, row[0], row[2], motor_air_ms(slip_factor(ctx.m), D_m, ms["rho"], row[1]), "end", 0.0)
             cache[row[0]] = sp["mp"] if sp["ok"] else None
             if sp["ok"]:
                 verifs.add(sp["mp"].get("verification"))
@@ -1209,9 +1232,10 @@ def speed_scan(ctx: MotorCtx, rows: Sequence[Row], D_m: float, ms: Mapping[str, 
             "points": [{"V_ms": q["V_ms"], "ok": q["ok"], "pass": bool(q.get("pass")), "reason": q.get("reason")} for q in pts]}
 
 
-def peak_headroom(ctx: MotorCtx, rows: Sequence[Row], ms: Mapping[str, Any], cfg: Mapping[str, Any]) -> Dict[str, Any]:
+def peak_headroom(ctx: MotorCtx, rows: Sequence[Row], D_m: float, ms: Mapping[str, Any], cfg: Mapping[str, Any]) -> Dict[str, Any]:
     """The Kv check: the peak-thrust point (T/W peak; the top of the curve when the curve does not reach it) must be reachable at the
-    END-of-discharge pack voltage under load, lowered by the headroom, with the motor and the pack solved together.  ``verification``:
+    END-of-discharge pack voltage under load, lowered by the headroom, with the motor and the pack solved together and the motor in the
+    propeller's own slipstream at that thrust (``motor_air_ms``).  ``verification``:
     an ``unverified`` voltage check never counts as headroom held (unless the run allows it explicitly)."""
     req = float(cfg["flight"]["tw_peak"]) * ms["W_N"] / ms["n_rot"]
     pk = at_thrust(rows, req)
@@ -1219,7 +1243,8 @@ def peak_headroom(ctx: MotorCtx, rows: Sequence[Row], ms: Mapping[str, Any], cfg
     if pk is None:
         pk = (rows[-1][0], rows[-1][2])
     rpm, q = pk
-    sp = solve_pack_point(ctx, ms, rpm, q, 5.0, "end", float(cfg["kv"]["headroom"]))
+    air = motor_air_ms(slip_factor(ctx.m), D_m, ms["rho"], req if reaches else rows[-1][1])
+    sp = solve_pack_point(ctx, ms, rpm, q, air, "end", float(cfg["kv"]["headroom"]))
     info = {"rpm": rpm, "torque_Nm": q, "curve_reaches": reaches, "thrust_required_N": req, "verification": None, "status": None}
     if not sp["ok"]:
         return {**info, "held": False, "reason": sp["reason"]}
@@ -1237,10 +1262,10 @@ def choose_for_candidate(bank: MotorBank, rows: Sequence[Row], D_m: float, ms: M
     """The inner Kv step for one propeller (``choose_turns`` with ``peak_headroom``).  Returns (chosen option, headroom held, peak check)."""
     def reachable(n: int) -> bool:
         _chk(ms)
-        return bool(peak_headroom(bank.ctx(n), rows, ms, cfg)["held"])
+        return bool(peak_headroom(bank.ctx(n), rows, D_m, ms, cfg)["held"])
 
     opt, ok = choose_turns(bank.options, reachable)
-    info = peak_headroom(bank.ctx(int(opt["turns"])), rows, ms, cfg) if opt else {}
+    info = peak_headroom(bank.ctx(int(opt["turns"])), rows, D_m, ms, cfg) if opt else {}
     return opt, ok, info
 
 
@@ -1274,7 +1299,7 @@ def evaluate_candidate(cand: Mapping[str, Any], bank: MotorBank, ms: Mapping[str
         return {**base, "passed": False, "failures": failures, "objectives": {}, "objective_value": None, "checks": {}}
     ctx = bank.ctx(int(opt["turns"]))
     if turns_override is not None:
-        pk_info = peak_headroom(ctx, rows, ms, cfg)
+        pk_info = peak_headroom(ctx, rows, D_m, ms, cfg)
         held = bool(pk_info["held"])
     if not held:
         if pk_info.get("reason") == "drive_bus_window":
@@ -1291,7 +1316,7 @@ def evaluate_candidate(cand: Mapping[str, Any], bank: MotorBank, ms: Mapping[str
     cru = flight_point(ctx, rows, D_m, ms, cru_v, "mean") if not cfg["flight"]["best_speed"] else None
     hov_end = flight_point(ctx, rows, D_m, ms, 0.0, "end", h)
     cru_end = flight_point(ctx, rows, D_m, ms, cru_v, "end", h) if not cfg["flight"]["best_speed"] else None
-    lim = thrust_limits(ctx, rows, ms)
+    lim = thrust_limits(ctx, rows, D_m, ms)
     W4 = ms["W_N"] / ms["n_rot"]
     tw_cont = lim["cont"]["thrust_N"] / W4 if lim["cont"] else 0.0
     tw_peak = lim["peak"]["thrust_N"] / W4 if lim["peak"] else 0.0

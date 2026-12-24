@@ -385,10 +385,10 @@ def _state_at(model: CycleModel, t_on_s: float,
     end = tr.final_state()
     return {
         "winding_hot_peak_c": round(max(tr.hot_spot_c), 2),
-        "winding_hot_mean_c": round(sum(tr.hot_spot_c) / len(tr.hot_spot_c), 2),
+        "winding_hot_mean_c": round(tdc.time_mean(tr.t_s, tr.hot_spot_c), 2),
         "magnet_peak_c": round(max(tr.T_c["magnet"]), 2),
         "peak_c": {n: round(max(tr.T_c[n]), 2) for n in NODES},
-        "mean_c": {n: round(sum(tr.T_c[n]) / len(tr.T_c[n]), 2) for n in NODES},
+        "mean_c": {n: round(tdc.time_mean(tr.t_s, tr.T_c[n]), 2) for n in NODES},
         "end_c": {n: round(float(end[n]), 2) for n in NODES},
         "_trace": tr,
     }
@@ -871,7 +871,7 @@ def _cycle_block(trace, model: CycleModel, *, converged: Optional[bool],
                  n_cycles: int, residual_k: Optional[float], note: str,
                  max_samples: int) -> Dict[str, Any]:
     def _mean(xs):
-        return sum(xs) / len(xs) if xs else None
+        return tdc.time_mean(trace.t_s, xs) if xs else None
 
     out: Dict[str, Any] = {
         "converged": converged,

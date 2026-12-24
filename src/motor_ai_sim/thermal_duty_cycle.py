@@ -141,8 +141,10 @@ except Exception:                                      # noqa: BLE001
     ALPHA_CU_PER_K = 0.00393
 T_CU_REF_C = 20.0
 
-#: Cycle-map convergence: the periodic state is reached when no node's
-#: cycle-start temperature moves by more than this between two cycles.
+#: Cycle-map convergence: the periodic state is reached when no node is farther
+#: than this from the state that repeats itself (2026-12-24; until then: when no
+#: node MOVED by more than this in one cycle, which a rotor of hours in a cycle of
+#: a minute does while it is still 9 K away).
 PERIODIC_TOL_K = 0.05
 
 #: Below this ΔT two nodes are not distinguishable and the conductance between
@@ -2164,6 +2166,13 @@ def _trapz(t: Sequence[float], y: Sequence[float]) -> float:
                      for i in range(1, len(t))))
 
 
+def time_mean(t: Sequence[float], y: Sequence[float]) -> float:
+    """The mean over TIME.  A short pull carries as many samples as the long rest
+    after it, so the mean over the samples reads a winding up to 8 K too hot."""
+    span = float(t[-1]) - float(t[0])
+    return _trapz(t, y) / span if span > 0.0 else float(y[-1])
+
+
 #: a coolant this close to the room is the room (K)
 SINK_TOL_K = 0.05
 
@@ -2244,6 +2253,11 @@ def periodic_steady_state(profile: Profile, network: Network,
     to within a fraction of a kelvin), and the acceleration is verified by one
     more real cycle rather than trusted.
 
+    That a cycle hardly moves the machine is not enough: a slow rotor moves by
+    millikelvins per cycle on its way up.  So the way that is LEFT is computed from
+    the slope of the cycle map (:func:`_way_left`), taken, and judged.
+    ``n_cycles`` counts the cycles marched, not the ones the slope took.
+
     Refuses ``duty_cycle_no_periodic_state`` when the temperature runs away or
     the cycle cap is reached while still rising: an answer that says "185 °C"
     for a machine that is heading for 600 °C is the worst possible output.
@@ -2261,12 +2275,14 @@ def periodic_steady_state(profile: Profile, network: Network,
     residual = float("inf")
     peaks: List[float] = []
     n_done = 0
+    slope: Any = None
+    last_left: Optional[float] = None
 
     for i in range(n_max):
         tr = integrate_profile(profile, network, caps, state, n_cycles=1,
                                samples_per_segment=samples_per_segment,
                                stop_above_c=RUNAWAY_C)
-        end = tr.final_state()
+        start, end = dict(state), tr.final_state()
         n_done = i + 1
         peak = max(tr.hot_spot_c)
         peaks.append(peak)
@@ -2281,7 +2297,20 @@ def periodic_steady_state(profile: Profile, network: Network,
         history.append(dict(end))
         state = dict(end)
         if residual < float(tol_k):
-            break
+            left, slope = _way_left(profile, network, caps, start, end, slope)
+            if left is not None:
+                residual = max(abs(v) for v in left.values())
+                if residual < float(tol_k):
+                    break
+                there = {n: end[n] + left[n] for n in NODES}
+                if (max(there.values()) <= RUNAWAY_C
+                        and min(there.values()) >= network.t_coldest_c - 1.0):
+                    state = there
+                    history.clear()
+                    if last_left is not None and residual > 0.2 * last_left:
+                        slope = None              # it has moved: take it anew
+                    last_left = residual
+            continue
         if aitken and len(history) >= 3:
             # The coldest thing this machine touches: an accelerated state below
             # it is an extrapolation and not a temperature (see `_aitken`).
@@ -2312,14 +2341,40 @@ def periodic_steady_state(profile: Profile, network: Network,
         "start_state_c": {n: round(float(state[n]), 3) for n in NODES},
         "peak_c": {n: round(max(last.T_c[n]), 2) for n in NODES},
         "min_c": {n: round(min(last.T_c[n]), 2) for n in NODES},
-        "mean_c": {n: round(sum(last.T_c[n]) / len(last.T_c[n]), 2)
+        "mean_c": {n: round(time_mean(last.t_s, last.T_c[n]), 2)
                    for n in NODES},
         "winding_hot_peak_c": round(max(last.hot_spot_c), 2),
-        "winding_hot_mean_c": round(sum(last.hot_spot_c)
-                                    / len(last.hot_spot_c), 2),
+        "winding_hot_mean_c": round(time_mean(last.t_s, last.hot_spot_c), 2),
         "closure_pct": round(last.closure_pct, 4),
         "trace": last,
     }
+
+
+def _way_left(profile: Profile, network: Network, caps: Mapping[str, Any],
+              start: Mapping[str, float], end: Mapping[str, float], slope: Any
+              ) -> Tuple[Optional[Dict[str, float]], Any]:
+    """``({node: K} from the END of this cycle to the state that repeats itself, the
+    slope used)`` — one Newton step on the cycle map ``x → F(x)``: with its slope
+    ``J`` the fixed point lies ``(1 − J)⁻¹·(F(x) − x)`` from ``x``.  ``J`` costs one
+    cycle per node; a ``slope`` of an earlier call is used again.  ``None`` when
+    there is no such state to go to (a slope of one or more: it runs away)."""
+    import numpy as np
+    act = network.active_nodes
+    if slope is None:
+        cols = []
+        for r in act:
+            x = {n: float(start[n]) + (1.0 if network.rep(n) == r else 0.0)
+                 for n in NODES}
+            y = integrate_profile(profile, network, caps, x, n_cycles=1,
+                                  samples_per_segment=2).final_state()
+            cols.append([y[a] - end[a] for a in act])
+        slope = np.array(cols, float).T
+    if not np.all(np.isfinite(slope)) or max(abs(np.linalg.eigvals(slope))) >= 1.0:
+        return None, None
+    step = np.linalg.solve(np.eye(len(act)) - slope,
+                           [end[a] - start[a] for a in act])
+    at = {a: float(start[a]) + float(d) for a, d in zip(act, step)}
+    return {n: at[network.rep(n)] - float(end[n]) for n in NODES}, slope
 
 
 def _aitken(a: Mapping[str, float], b: Mapping[str, float],

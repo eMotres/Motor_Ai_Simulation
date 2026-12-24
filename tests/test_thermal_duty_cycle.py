@@ -498,6 +498,39 @@ def test_a_start_over_the_limit_has_no_time_left_even_if_the_machine_cools_down(
     assert iron["reaches"] is False and rec["settled"] is True
 
 
+def _pulsed_winding(c_rotor):
+    """A winding on a stator, 100 W for 10 s in a cycle of 60 s, and a rotor of its own losses behind an air gap: linear, so the
+    mean over the cycle is the steady state of the mean losses."""
+    net = dc.Network(
+        G={"w_s": 2.0, "r_s": 0.1, "m_r": 0.0, "s_mount": 1.0, "r_bore": 0.0, "r_shaft": 0.0},
+        areas={}, t_ambient_c=20.0, t_mount_c=20.0,
+        node_of={"winding": "winding", "stator": "stator", "rotor": "rotor", "magnet": "rotor"},
+        merged=(("magnet", "rotor"),))
+    seg = lambda name, t, w: dc.Segment(name, t, {"winding": w, "stator": 0.0, "rotor": 5.0, "magnet": 0.0},
+                                        rpm=1000.0, copper_feedback=False)
+    prof = dc.Profile("S3", (seg("pull", 10.0, 100.0), seg("rest", 50.0, 0.0)), cycle_s=60.0, t_start_c=20.0)
+    return net, prof, {"winding": 30.0, "stator": 60.0, "rotor": c_rotor, "magnet": 0.0}
+
+
+def test_a_slow_rotor_is_followed_to_where_the_cycle_repeats_itself():
+    """Time constant 20,000 s in a cycle of 60 s: it moved by less than the tolerance per cycle while it was kelvins away."""
+    net, prof, caps_ = _pulsed_winding(2000.0)
+    rec = dc.periodic_steady_state(prof, net, caps_)
+    t_s = 20.0 + (100.0 / 6.0 + 5.0) / 1.0
+    assert rec["converged"] and rec["residual_K"] < dc.PERIODIC_TOL_K
+    assert rec["mean_c"]["rotor"] == pytest.approx(t_s + 5.0 / 0.1, abs=0.1)
+    # and it does not depend on where it started
+    hot = dc.periodic_steady_state(prof, net, caps_, T0={n: 150.0 for n in dc.NODES})
+    assert hot["mean_c"]["rotor"] == pytest.approx(rec["mean_c"]["rotor"], abs=0.1)
+
+
+def test_the_cycle_mean_is_the_mean_over_time():
+    net, prof, caps_ = _pulsed_winding(50.0)
+    rec = dc.periodic_steady_state(prof, net, caps_)
+    # it read the 10 s of the pull with the weight of the 50 s of the rest
+    assert rec["mean_c"]["winding"] == pytest.approx(20.0 + (100.0 / 6.0 + 5.0) + (100.0 / 6.0) / 2.0, abs=0.1)
+
+
 def test_the_S3_cycle_reaches_a_periodic_state_and_the_budget_closes(net_robot,
                                                                     caps):
     """25 % of 60 s at the peak, resting unpowered, mount 2 W/K at 40 °C."""

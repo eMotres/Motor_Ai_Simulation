@@ -9031,9 +9031,10 @@ def _dc_cycle_block(trace, *, decimated: Dict[str, Any],
                     hot_offset_k: float) -> Dict[str, Any]:
     """One integrated cycle, as the stored record holds it (B.3)."""
     from motor_ai_sim.thermal_capacities import NODES
+    from motor_ai_sim.thermal_duty_cycle import time_mean
 
     def _mean(xs):
-        return sum(xs) / len(xs) if xs else None
+        return time_mean(trace.t_s, xs) if xs else None
 
     out: Dict[str, Any] = {
         "converged": converged,

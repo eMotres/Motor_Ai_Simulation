@@ -557,7 +557,7 @@ const ComparePanel: React.FC = () => {
       canWrite,
       release: () => releaseFamilyContext(`Compare apply: ${s.name}`),
       writeGeometry: (geo, winding) => updateGeometryViaApi(
-        geo as Parameters<typeof updateGeometryViaApi>[0], winding ? { winding } : undefined),
+        geo as Parameters<typeof updateGeometryViaApi>[0], { whole: true, ...(winding ? { winding } : {}) }),
       patch: async (path, body) => {
         try {
           const r = await fetch(`${API}${path}`, {

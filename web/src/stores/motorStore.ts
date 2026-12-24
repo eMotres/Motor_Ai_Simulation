@@ -5,6 +5,7 @@ import { persist } from 'zustand/middleware';
 import { syncActiveMotor } from '../components/common/motorSettings';
 import { setGeoGetter } from '../lib/apiAuth';
 import { geoOverrideBody } from '../lib/geometryFlag';
+import { mergeMachine } from '../lib/mergeMachine';
 import { canWriteServer, getStoredUser } from '../lib/localAuth';
 import { autoSaveAppliedDesign } from '../lib/appliedAutoSave';
 import type { AppliedSaveResult, ApplyMode } from '../lib/appliedAutoSave';
@@ -244,8 +245,11 @@ interface MotorState {
   // with the geometry (PUT /api/geometry/load) and the server writes both as
   // one change, so the previous machine's winding is never validated against
   // the incoming slot count.
+  //
+  // `opts.whole` says the same about a load without a winding, for the copy of
+  // an account that does not write the server's machine (lib/mergeMachine).
   updateGeometryViaApi: (params: Partial<MotorGeometryParams>,
-                         opts?: { winding?: Record<string, unknown> }) => Promise<GeometryApplyOutcome>;
+                         opts?: { winding?: Record<string, unknown>; whole?: boolean }) => Promise<GeometryApplyOutcome>;
   resetGeometryViaApi: () => Promise<void>;
   fetchFullConfigFromApi: () => Promise<void>;
   
@@ -525,7 +529,7 @@ export const useMotorStore = create<MotorState>()(
         // happens at compute time server-side.
         if (!canWriteServer()) {
           set((s) => ({
-            geometry: { ...(s.geometry as Record<string, unknown>), ...params } as MotorGeometryParams,
+            geometry: mergeMachine(s.geometry, params, opts?.whole || opts?.winding ? true : undefined),
             geometryParamErrors: null,
             isLoading: false,
             isGeometryUpdating: true,

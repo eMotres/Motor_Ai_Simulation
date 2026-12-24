@@ -6515,13 +6515,19 @@ def _descent_worker(var_specs, op, ripple_max, w_eff, w_td, lam,
         _archive_descent_run(_final)     # …and survives the NEXT run (see the archive)
 
 
-def _surrogate_seed_overrides(var_specs, ripple_max, min_n=20):
+def _surrogate_seed_overrides(var_specs, ripple_max, min_n=20, cfg_fp: Optional[str] = None):
     """Bayesian warm-start: the geometry the RandomForest surrogate predicts best
     over current-convention accumulated evals (config/.opt_dataset.jsonl).  Returns {var: value}
-    clamped to each variable's current window, or None if there isn't enough data."""
+    clamped to each variable's current window, or None if there isn't enough data.
+
+    ``cfg_fp``: the machine of the run; only its own evaluations are learned from (the same rule as ``_auto_warm_start``).
+    The history holds every machine optimised in this workspace: the torque cut below, 60 % of the largest torque in it, left
+    only the biggest of them, and the start of a small machine was then its tooth and magnet width."""
     try:
         from motor_ai_sim.optimization import surrogate as _surr
         recs = _surr.load_dataset(_dataset_path())
+        if cfg_fp is not None:
+            recs = [r for r in recs if str(r.get("cfg_fp") or "") == str(cfg_fp)]
         # New runs use the marked basis. Keep the historical all-unmarked warm
         # start until any current-convention evaluation exists in the history.
         convention = 1 if any(r.get("shaft_conv") == 1 for r in recs) else None
@@ -6677,7 +6683,7 @@ def _cmaes_worker(var_specs, op, ripple_max, w_eff, w_td, lam,
             # surrogate predicts best over all accumulated evals — a learned-good region
             # instead of the current design.  Silent fall-back to current geom if <20 evals.
             if surrogate_seed and rnd == 0:
-                _seed_ov = _surrogate_seed_overrides(cur_specs, ripple_max)
+                _seed_ov = _surrogate_seed_overrides(cur_specs, ripple_max, cfg_fp=_config_fingerprint())
                 if _seed_ov:
                     x0n = np.clip((np.array([float(_seed_ov.get(nm, geo0.get(nm, lo[i])))
                                              for i, nm in enumerate(names)]) - lo) / span, 0.0, 1.0)

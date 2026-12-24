@@ -170,3 +170,36 @@ def test_the_line_drawn_before_a_run_is_solved_at_the_speed_of_the_run(monkeypat
                                                current_bump_pct=10.0))
     assert seen == [({}, 10.0, 5210.0), ({}, pytest.approx(11.0), 5210.0)]
     assert out["baseline_line"]["current_b"] == pytest.approx(11.0)
+
+
+# ── the start from what was learned (surrogate) ───────────────────────────────────────────────────────────────────────────
+def test_the_learned_start_moves_the_search_and_not_the_baseline(run_search, loaded, monkeypatch):
+    loaded(tooth_width=11.36)
+    asked = {}
+
+    def learned(specs, ripple_max, min_n=20, cfg_fp=None):
+        asked["cfg_fp"] = cfg_fp
+        return {"tooth_width": 10.2}
+    monkeypatch.setattr(O, "_surrogate_seed_overrides", learned)
+    m = Machine(lambda ov: 10.0 + 0.1 * ov["tooth_width"])
+    state = run_search(m, [{"name": "tooth_width", "min": 10.0, "max": 12.0, "step": 0.1}], surrogate_seed=True, max_iters=1)
+    assert state["seeded_from_surrogate"] is True and asked["cfg_fp"] == O._config_fingerprint()
+    assert [ov["tooth_width"] for ov, _i, _p in m.calls[:2]] == [11.36, 11.36]                 # A and B: the loaded machine
+    assert state["final_call"]["base_x"] == {"tooth_width": 11.36}
+
+
+def test_a_start_is_learned_from_this_machine_only(monkeypatch):
+    from motor_ai_sim.optimization import surrogate as S
+    small = [{"cfg_fp": "small", "overrides": {"tooth_width": 3.0 + 0.01 * i}, "torque": 5.0} for i in range(25)]
+    big = [{"cfg_fp": "big", "overrides": {"tooth_width": 11.0 + 0.01 * i}, "torque": 400.0} for i in range(90)]
+    learned_from = []
+
+    def suggest(recs, **kw):
+        learned_from[:] = recs
+        return {"ok": True, "suggestions": [{"overrides": dict(recs[0]["overrides"])}]}
+    monkeypatch.setattr(S, "load_dataset", lambda *a: big + small)
+    monkeypatch.setattr(S, "suggest", suggest)
+    specs = [{"name": "tooth_width", "lo": 2.0, "hi": 12.0}]
+    assert O._surrogate_seed_overrides(specs, 5.0, cfg_fp="small") == {"tooth_width": 3.0}
+    assert learned_from == small
+    assert O._surrogate_seed_overrides(specs, 5.0, cfg_fp="another") is None                    # nothing known about it

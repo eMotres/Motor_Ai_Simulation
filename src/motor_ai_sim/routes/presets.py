@@ -358,6 +358,32 @@ def _enrich_card_entry(entry: dict, geo: dict, sim: dict, met: dict) -> None:
         entry["ripple_pct"] = round(rip, 1)
 
 
+#: The card fields this module writes from the preset.  A rewrite owns them completely: one it leaves out (no honest line-to-line voltage, no
+#: save time) is deliberately absent and must not come back from the row it replaces.
+_CARD_PROJECTED = frozenset((
+    "id", "diameter_mm", "name", "topology", "slots", "poles", "rpm", "current_a", "T_avg_Nm", "ripple_pct", "gamma_deg", "description",
+    "preset", "owner", "locked", "thumb_svg", "length_mm", "wire", "magnet", "steel", "power_w", "efficiency_pct", "voltage_pk_v", "mass_kg",
+    "geo_sig", "updated_at", "saved_at"))
+#: Fields that are decisions about the MOTOR, taken elsewhere (the share switch, Configure's typed limits, the tier): true of the motor
+#: whatever its geometry is now.
+_CARD_DECISIONS = ("visibility", "configure_limits", "tier")
+
+
+def _carried_card_fields(old: Optional[dict], entry: dict, same_machine: bool) -> dict:
+    """What a rewritten card keeps of the row it replaces.
+
+    The card is not only this module's: ``routes/catalog`` stores the characterised passport, the share switch and the typed Configure limits
+    on it, a re-baseline its reference numbers.  The decisions stay always; everything else (a passport, reference numbers: results of the
+    machine the row described) stays only while the row still describes the same machine - results beside another geometry would be stale."""
+    out: dict = {}
+    for k, v in (old or {}).items():
+        if k in entry or k in _CARD_PROJECTED:
+            continue
+        if same_machine or k in _CARD_DECISIONS:
+            out[k] = v
+    return out
+
+
 def _upsert_catalog_entry(preset_id: str, preset: dict, gen_thumb: bool = True) -> None:
     """Add/update a Motors-catalog card for this preset so saved motors show
     up in the Motors tab and can be re-loaded.
@@ -367,7 +393,8 @@ def _upsert_catalog_entry(preset_id: str, preset: dict, gen_thumb: bool = True) 
     take seconds, and a whole-file write from a document read before that is a
     window in which another motor saved concurrently disappears.  Only this
     card's row is replaced; every other row comes from the file as it stands at
-    the moment of writing.
+    the moment of writing.  Of its own row it keeps what other writers put there
+    (`_carried_card_fields`).  ``gen_thumb=False`` = the geometry was not touched.
     """
     if _catalog_path().exists():
         try:
@@ -439,7 +466,10 @@ def _upsert_catalog_entry(preset_id: str, preset: dict, gen_thumb: bool = True) 
         d.setdefault("tiers", []); d.setdefault("diameters_mm", []); d.setdefault("motors", [])
         if dia and dia not in d["diameters_mm"]:
             d["diameters_mm"] = sorted(set([*d["diameters_mm"], dia]))
-        d["motors"] = [m for m in d["motors"] if m.get("id") != cid] + [entry]
+        old = next((m for m in d["motors"] if m.get("id") == cid), None)
+        same = not gen_thumb or bool(entry["geo_sig"] and (old or {}).get("geo_sig") == entry["geo_sig"])
+        row = {**entry, **_carried_card_fields(old, entry, same)}
+        d["motors"] = [m for m in d["motors"] if m.get("id") != cid] + [row]
     try:
         _mutate_json(_catalog_path(), _m, default={})
     except Exception:

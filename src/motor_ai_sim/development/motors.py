@@ -1088,6 +1088,27 @@ def _comparison_projection(duty: dict, stored: dict, k_now: float | None = None)
     return comparison
 
 
+def _one_headline(comparison: dict, duty: dict, end3d_now: dict | None) -> dict:
+    """Torque, power, efficiency and torque per mass of a row are the ones the catalogue, the datasheet and the report print
+    (``duty_headline``): the row took its own way to them and stood beside the catalogue with the electromagnetic efficiency for the
+    shaft one (200 mm motor: 97.09 against 96.96 %), a power before the bearings, or another factor.  A duty without a run of its
+    own, or whose saved torque is not this run's, keeps what the projection found."""
+    from motor_ai_sim import duty_headline
+    h = duty_headline.of(duty, end3d_now)
+    if h["basis"] == duty_headline.AS_STORED:
+        return comparison
+    was = _number(comparison.get("torque_nm"))
+    if was and _number(comparison.get("torque_to_mass_nm_kg")) is not None and h["basis"] in (duty_headline.EM_2D, duty_headline.EM_3D):
+        comparison["torque_to_mass_nm_kg"] = comparison["torque_to_mass_nm_kg"] * h["torque_nm"] / abs(was)
+    comparison["torque_nm"] = h["torque_nm"]
+    for key, value in (("power_w", None if h["power_kw"] is None else h["power_kw"] * 1000.0), ("efficiency_pct", h["efficiency_pct"])):
+        if value is not None:
+            comparison[key] = value
+        elif key == "efficiency_pct":                       # nothing is delivered: no efficiency, not 0 %
+            comparison.pop(key, None)
+    return comparison
+
+
 def _results(die: str, config: str, cfg: dict, stored_by_duty: dict | None = None,
              configure_duties: set[str] | None = None, *, own_only: bool = False) -> list[dict]:
     """One row per duty of the configuration.
@@ -1112,11 +1133,12 @@ def _results(die: str, config: str, cfg: dict, stored_by_duty: dict | None = Non
         cogging_keys = {}
     from motor_ai_sim.duty_kind import is_test_duty
     try:   # the configuration's current 3-D factor for the voltages, the one the catalogue row is shown with
-        from motor_ai_sim import voltage_3d
+        from motor_ai_sim import duty_headline, voltage_3d
         from motor_ai_sim.routes import family as _family
-        k_now = voltage_3d.config_k_flux(_family._die_doc_for_sig(die), cfg)
+        _die_doc = _family._die_doc_for_sig(die)
+        k_now, e3_now = voltage_3d.config_k_flux(_die_doc, cfg), duty_headline.config_end3d(_die_doc, cfg)
     except Exception:  # noqa: BLE001 - the factor stored with each run still applies
-        k_now = None
+        k_now, e3_now = None, None
     out = []
     for duty in cfg.get("duties") or []:
         if not isinstance(duty, dict): continue
@@ -1155,7 +1177,8 @@ def _results(die: str, config: str, cfg: dict, stored_by_duty: dict | None = Non
                     "electromagnetic": em,
                     "stored_results": {str(kind): _metric_projection(row) for kind, row in stored_duty.items()
                                        if isinstance(row, dict) and _metric_projection(row)},
-                    "comparison": {**_comparison_projection({**duty, "result": primary_result}, stored_duty, k_now), **cogging_keys}})
+                    "comparison": {**_one_headline(_comparison_projection({**duty, "result": primary_result}, stored_duty, k_now),
+                                                   {**duty, "result": primary_result}, e3_now), **cogging_keys}})
     return out
 
 

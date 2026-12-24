@@ -9,7 +9,9 @@ Everything lives in the throwaway trees of those two modules.  Synthetic names o
 from __future__ import annotations
 
 import json
+import threading
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -179,6 +181,34 @@ def test_a_private_die_of_the_new_name_does_not_block_the_rename(die_layered):  
     r = die_layered["client"].patch(f"/api/family/die/{LAYER_SHARED_DIE}", json={"name": new}, headers=die_layered["admin"])
     assert r.status_code == 200, r.text
     assert (own / ".duty_results.json").read_bytes() == before
+
+
+# ── two writers at once ───────────────────────────────────────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("rewrite", [DRN._json_file_rename, CM._json_rewrite], ids=["die rename", "configuration move"])
+def test_a_save_during_the_rename_is_not_lost(tmp_path, rewrite):
+    """Somebody saves the same store while the rename holds its document: both changes are in the file afterwards."""
+    from motor_ai_sim import json_store
+    p = tmp_path / "store.json"
+    _write(p, {"motor": "old", "other": 0})
+    reading, saved = threading.Event(), threading.Event()
+
+    def somebody_else() -> None:
+        reading.wait(5.0)
+        json_store.mutate_json(p, lambda d: d.__setitem__("other", 1), default={})
+        saved.set()
+
+    def follow(doc: dict) -> int:
+        reading.set()
+        saved.wait(0.5)                          # without the store's lock the other save lands here
+        doc["motor"] = "new"
+        return 1
+    ctx = SimpleNamespace(dry_run=False, undo=[], add=lambda *a, **k: None, backup=lambda *a, **k: None)
+    t = threading.Thread(target=somebody_else, daemon=True)
+    t.start()
+    assert rewrite(ctx, "x", p, follow, "name")
+    t.join(5.0)
+    assert _read(p) == {"motor": "new", "other": 1}
 
 
 # ── a failure after all of them puts every one back ───────────────────────────────────────────────────────────────────────

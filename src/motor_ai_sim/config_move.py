@@ -171,24 +171,26 @@ class Ctx:
 def _json_rewrite(ctx: Ctx, store: str, path: Path, mutate: Callable[[Any], int], what: str,
                   indent: Optional[int] = 2) -> bool:
     """Read JSON ``path``, let ``mutate`` rewrite it in place (returns how many places), back it
-    up, write it atomically, register the undo.  A missing / corrupt / unchanged file is skipped."""
-    raw = _read_bytes(path)
-    if raw is None:
+    up, write it atomically, register the undo.  A missing / corrupt / unchanged file is skipped.
+    Under the store's own lock, as ``die_rename._json_file_rename``: a save in between is not lost."""
+    if not path.is_file():
         return False
-    try:
-        doc = json.loads(raw.decode("utf-8"))
-    except (ValueError, UnicodeDecodeError):
-        return False
-    n = mutate(doc)
-    if not n:
-        return False
-    ctx.add(store, path, f"{what} ({n})")
-    if ctx.dry_run:
-        return True
-    ctx.backup(path, raw)
     from motor_ai_sim import json_store
-    json_store.atomic_write_json(path, doc, indent=indent)
-    ctx.undo.append(lambda p=path, b=raw: _restore_bytes(p, b))
+    with (_null_cm() if ctx.dry_run else json_store.lock_for(path)):
+        raw = _read_bytes(path)
+        try:
+            doc = json.loads((raw or b"").decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            return False
+        n = mutate(doc)
+        if not n:
+            return False
+        ctx.add(store, path, f"{what} ({n})")
+        if ctx.dry_run:
+            return True
+        ctx.backup(path, raw)
+        json_store.atomic_write_json(path, doc, indent=indent)
+        ctx.undo.append(lambda p=path, b=raw: _restore_bytes(p, b))
     return True
 
 

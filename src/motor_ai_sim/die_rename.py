@@ -128,23 +128,27 @@ def _json_file_rename(ctx: Ctx, store: str, path: Path, mutate: Callable[[Any], 
                       what: str, indent: Optional[int] = 2) -> bool:
     """Read ``path`` (JSON), let ``mutate`` rewrite the document in place (returns how many
     places it changed), write it back atomically, register the undo.  A missing / corrupt /
-    unchanged file is skipped.  Returns True when something changed (or would)."""
-    raw = _read_bytes(path)
-    if raw is None:
+    unchanged file is skipped.  Returns True when something changed (or would).
+
+    The whole of it under the store's own lock (``json_store.lock_for``, the one every other writer of these files
+    takes): the rename runs while people work, and a save landing between this read and this write was overwritten."""
+    if not path.is_file():
         return False
-    try:
-        doc = json.loads(raw.decode("utf-8"))
-    except (ValueError, UnicodeDecodeError):
-        return False
-    n = mutate(doc)
-    if not n:
-        return False
-    ctx.add(store, path, f"{what} ({n})")
-    if ctx.dry_run:
-        return True
     from motor_ai_sim import json_store
-    json_store.atomic_write_json(path, doc, indent=indent)
-    ctx.undo.append(lambda p=path, b=raw: _restore_bytes(p, b))
+    with (_null_cm() if ctx.dry_run else json_store.lock_for(path)):
+        raw = _read_bytes(path)
+        try:
+            doc = json.loads((raw or b"").decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            return False
+        n = mutate(doc)
+        if not n:
+            return False
+        ctx.add(store, path, f"{what} ({n})")
+        if ctx.dry_run:
+            return True
+        json_store.atomic_write_json(path, doc, indent=indent)
+        ctx.undo.append(lambda p=path, b=raw: _restore_bytes(p, b))
     return True
 
 

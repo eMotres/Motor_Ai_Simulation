@@ -14,6 +14,9 @@ import { geoSignature, setGeoSigGetter } from '../components/common/geoSig';
 import { geometryApplyOutcome } from '../lib/geometryApplyOutcome';
 import { dutyApplyInProgress } from '../lib/familyFollow';
 import type { GeometryApplyOutcome } from '../lib/geometryApplyOutcome';
+import { designNotOnServer, writeOptimizerGeometry } from '../lib/optimizerApply';
+import type { OptimizerApplyResult } from '../lib/optimizerApply';
+import { releaseFamilyContext } from '../lib/familyContext';
 import type {
   MotorGeometryParams,
   MaterialAssignments,
@@ -129,6 +132,26 @@ function descentProvenance(st: any, pt: any | null) {
           ...(m?.shaft_convention === 'fe_on_shaft_k3d_v1' ? { shaft_conv: 1 } : {}) },
     overrides: (picked ? pt?.overrides : (st?.best?.x || st?.result?.best?.overrides)) || {},
   };
+}
+
+// The archive snapshots the SERVER's geometry; while the design still waits in the offline queue that is the previous one.
+const NOT_ON_SERVER: AppliedSaveResult = {
+  ok: false, error: 'the design is not on the server yet, it is written when the server answers again',
+};
+
+// The geometry of an optimiser design through the store (lib/optimizerApply.ts): a refusal stops the whole apply.
+async function applyOptimizerGeometry(overrides: Record<string, number>): Promise<OptimizerApplyResult> {
+  // Also while the server is away: the store then shows the design AND queues it, so the reconnect does not take it back.
+  const { updateGeometryViaApi } = useMotorStore.getState();
+  const read = async (path: string) => {
+    try { const r = await fetch(`${API_BASE_URL}${path}`); return r.ok ? await r.json() : null; } catch { return null; }
+  };
+  return writeOptimizerGeometry(overrides, {
+    write: (o) => updateGeometryViaApi(o),
+    context: () => read('/api/family/context'),
+    sweepRunning: async () => (await read('/api/optimization/scan/progress'))?.running === true,
+    release: releaseFamilyContext,
+  });
 }
 
 // Applying a design swaps the geometry under the Simulation tab: drop the previous
@@ -265,13 +288,15 @@ interface MotorState {
                        thdPenaltyLambda?: number; thdMaxPct?: number;
                        runSettings?: { preset: string; overrides: Record<string, unknown>; expect_sig?: number; expect_token?: string } }) => Promise<void>;
   cancelDescent: () => Promise<void>;
-  applyDescentBest: () => Promise<void>;
-  applyDescentPoint: (pt: any) => Promise<void>;   // apply a USER-PICKED scatter point
+  /** Both answer what really happened: `ok: false` = the server refused the geometry and NOTHING of the design was written
+   *  (no operating point, no archive).  A panel may say "applied" only on `ok`. */
+  applyDescentBest: () => Promise<OptimizerApplyResult>;
+  applyDescentPoint: (pt: any) => Promise<OptimizerApplyResult>;   // apply a USER-PICKED scatter point
   /** Re-solve a stored optimizer point (the run's best, or a picked cloud
    *  point) at standard 6× on the server; on success apply the VERIFIED
    *  point.  The only Apply path for a preliminary point. */
   verifyAndApplyDescentPoint: (target: 'best' | 'point', pt?: any) =>
-    Promise<{ ok: boolean; error?: string; provenance?: string }>;
+    Promise<OptimizerApplyResult & { provenance?: string }>;
   /** Outcome of the AUTO-ARCHIVE that every apply performs (see
    *  lib/appliedAutoSave): the new motor's name, or the reason it was not
    *  saved.  The panels show it as one line — an apply whose archiving failed
@@ -1182,11 +1207,13 @@ export const useMotorStore = create<MotorState>()(
         const st: any = get().descentState;
         if (st?.running || st?.final_validation_status !== 'certified' ||
             st?.apply_eligible !== true ||
-            st?.best?.metrics?.cogging_sampling_final_quality_sufficient !== true) return;
+            st?.best?.metrics?.cogging_sampling_final_quality_sufficient !== true) {
+          return { ok: false, error: 'the best design of this run is not validated' };
+        }
         const overrides = st?.best?.x || st?.result?.best?.overrides;
-        if (!overrides || !Object.keys(overrides).length) return;
-        if (get().connectedToApi) await get().updateGeometryViaApi(overrides);
-        else get().updateGeometry(overrides);
+        if (!overrides || !Object.keys(overrides).length) return { ok: false, error: 'this run has no geometry to apply' };
+        const wrote = await applyOptimizerGeometry(overrides);
+        if (!wrote.ok) { set({ appliedSave: null }); return wrote; }
         restoreDescentEvalParams(st);   // pin the run's eval params into the Simulation tab
         // Persist the OPERATING POINT the design was found at (solved current +
         // MTPA γ).  Without this, simulating the saved geometry runs at the
@@ -1221,7 +1248,9 @@ export const useMotorStore = create<MotorState>()(
         // backend restart from gone — that is how a day of optimization was
         // lost.  Saved as a NEW motor; the source motor is not touched.
         set({ appliedSave: { ok: false, busy: true } });
-        set({ appliedSave: await autoSaveAppliedDesign(descentProvenance(st, null)) });
+        set({ appliedSave: designNotOnServer(overrides, get().pendingGeometryEdits)
+          ? NOT_ON_SERVER : await autoSaveAppliedDesign(descentProvenance(st, null)) });
+        return wrote;
       },
       // Apply a USER-PICKED scatter point (click-to-select on the descent chart) —
       // same geometry + operating-point write as applyDescentBest, but for an
@@ -1231,11 +1260,13 @@ export const useMotorStore = create<MotorState>()(
         // A standard-quality point of a certified run, or one the server has
         // just re-checked at 6× on demand (apply_eligible) — nothing else.
         if (st?.running || pt?.sampling_quality !== 'standard' ||
-            (st?.final_validation_status !== 'certified' && pt?.apply_eligible !== true)) return;
+            (st?.final_validation_status !== 'certified' && pt?.apply_eligible !== true)) {
+          return { ok: false, error: 'the picked point is not validated' };
+        }
         const overrides = pt?.overrides;
-        if (!overrides || !Object.keys(overrides).length) return;
-        if (get().connectedToApi) await get().updateGeometryViaApi(overrides);
-        else get().updateGeometry(overrides);
+        if (!overrides || !Object.keys(overrides).length) return { ok: false, error: 'the picked point has no geometry to apply' };
+        const wrote = await applyOptimizerGeometry(overrides);
+        if (!wrote.ok) { set({ appliedSave: null }); return wrote; }
         restoreDescentEvalParams(get().descentState);   // pin the run's eval params into the Simulation tab
         const I = (typeof pt?.current_a === 'number') ? pt.current_a : undefined;
         const g = (typeof pt?.gamma_deg === 'number') ? pt.gamma_deg : undefined;
@@ -1260,8 +1291,9 @@ export const useMotorStore = create<MotorState>()(
         // Same archive as the best-point apply: a hand-picked design is exactly
         // as easy to lose, and it is usually the one the engineer chose on purpose.
         set({ appliedSave: { ok: false, busy: true } });
-        set({ appliedSave: await autoSaveAppliedDesign(
-          descentProvenance(get().descentState, pt)) });
+        set({ appliedSave: designNotOnServer(overrides, get().pendingGeometryEdits)
+          ? NOT_ON_SERVER : await autoSaveAppliedDesign(descentProvenance(get().descentState, pt)) });
+        return wrote;
       },
       verifyAndApplyDescentPoint: async (target: 'best' | 'point', pt?: any) => {
         const st: any = get().descentState;
@@ -1284,8 +1316,8 @@ export const useMotorStore = create<MotorState>()(
               || d?.res?.nonlinear_converged !== true) {
             return { ok: false, error: 'Standard 6× convergence or angular-quality stamp is missing' };
           }
-          await get().applyDescentPoint(v);
-          return { ok: true, provenance: d?.provenance };
+          const wrote = await get().applyDescentPoint(v);
+          return wrote.ok ? { ...wrote, provenance: d?.provenance } : wrote;
         } catch (e: any) {
           return { ok: false, error: String(e?.message ?? e) };
         }

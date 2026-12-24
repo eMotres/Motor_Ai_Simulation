@@ -410,7 +410,7 @@ def rotor_eddy_solver_bc(
     sigma_of_tag, mag_tags: Sequence[int], shaft_tag: int,
     A_hist: np.ndarray, period_s: float, L: float, NS: float,
     n_sectors: int, bc_sign: int,
-    mag_pairs: Sequence[Tuple[int, int]] = (),
+    mag_pairs: Sequence[Tuple[int, int]] = (), pieces=None,
 ) -> Tuple[float, float, List[float], Dict]:
     """The frequency-domain rotor eddy loss on the COUPLED SOLVE'S OWN terms
     (2026-09-25): per-element reluctivity ``nu_elem`` (the solve's converged
@@ -430,6 +430,8 @@ def rotor_eddy_solver_bc(
     saturable conductor — the wall of a steel shaft — is outside it, so on a
     magnetic shaft the shaft figure is a linear estimate, not a cross-check of
     the coupled value (docs/EDDY_TIME_INTEGRATION_2026-09-25.md §3).
+    ``pieces`` (magnet_ends.MagnetPieces on this mesh's nodes) is given every
+    harmonic's dA/dt; ``info["magnet_ends"]`` returns its two loss lists.
     Returns (P_magnet_W, P_shaft_W, freqs_used, info)."""
     ne = t.shape[1]; Nn = p.shape[1]
     sig = np.array([float(sigma_of_tag(int(tg))) for tg in tags])
@@ -501,6 +503,8 @@ def rotor_eddy_solver_bc(
     prep = None
     P_g = {"mag": 0.0, "shaft": 0.0}
     used: List[float] = []
+    if pieces is not None:
+        info["magnet_ends"] = ([], [])
     for k in range(1, Ah.shape[0]):
         a_k = 1.0 if k == nyq else 2.0
         Abk = a_k * Ah[k]
@@ -511,6 +515,9 @@ def rotor_eddy_solver_bc(
             prep = _PreparedHarmonicEddy(p, t, nu_elem, sig, [], bred,
                                          cols=cols, Pm=Pm)
         A, E0 = prep.solve([0.0] * len(cols), omega, Abk[brep])
+        if pieces is not None:
+            for _lst, _v in zip(info["magnet_ends"], pieces.frame(omega * A)):
+                _lst.append(_v)
         Ael = A[t].mean(axis=0)
         E0e = (np.where(e_body >= 0, E0[np.maximum(e_body, 0)] * e_sgn, 0.0)
                if len(cols) else np.zeros(ne))

@@ -5083,6 +5083,7 @@ def _pt(out: Dict[str, Any], kind: str):
             # they are already in the eval result.  ~40 bytes more per point.
             "p_loss_w": r.get("P_loss_total_W"),
             "v_peak": r.get("V_peak"),
+            "v_line_peak": r.get("V_line_peak_V"),     # what the voltage limit of a run is checked on
             "j_coil": r.get("J_coil_A_per_mm2"),
             "overrides": {k: v for k, v in ov.items() if k != "gamma_deg"},
             "current_a": out.get("current_a") or r.get("current_a"),
@@ -5243,6 +5244,7 @@ def _defined_cogging(m: Dict[str, Any]) -> Optional[float]:
 
 
 _COGGING_TEMP_C = 20.0     # owner rule: cogging is measured at 20 C
+_COG_SCALE_FLOOR_NM = 1e-3  # smallest reference cogging [N*m] the min_cogging objective is normalised by
 _COGGING_RPM = 100.0       # no current, no eddy: the speed only sets the time axis
 
 
@@ -5345,25 +5347,35 @@ def _attach_rotor_sf(o: Dict[str, Any], dd: Dict[str, float], memo: Dict[tuple, 
     return o
 
 
-def _limit_violation(m: Dict[str, Any]) -> float:
-    """Summed relative overshoot of the hard limits the run set (0.0 = feasible).  A limit that is
-    on and whose metric is missing or not finite counts as broken (1.0): it is never assumed met."""
-    def _over(key, limit, below):
+def _limit_breaches(m: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """The hard limits of the run that ``m`` breaks: ``{"key", "limit", "below", "value", "over"}`` per limit, ``over`` = the
+    relative overshoot.  A limit that is on and whose metric is missing or not finite counts as broken (value None, over 1.0):
+    it is never assumed met.  Empty = feasible."""
+    out: List[Dict[str, Any]] = []
+    for key, limit, below in (("efficiency", _RUN_LIMITS["eff_min"], True),
+                              ("J_coil_A_per_mm2", _RUN_LIMITS["j_max"], False),
+                              ("V_line_peak_V", _RUN_LIMITS["vll_max"], False),
+                              ("cogging_pp_Nm", _COG_LIMIT["max"], False),
+                              ("rotor_sf", _MECH_LIMIT["sf_min"], True),
+                              ("demag_share_pct", _DEMAG_LIMIT["max_pct"], False)):
         if limit <= 0.0:
-            return 0.0
+            continue
         try:
             v = float(m.get(key))
         except (TypeError, ValueError):
-            return 1.0
+            v = float("nan")
         if not math.isfinite(v):
-            return 1.0
-        return max(0.0, (limit - v) / limit) if below else max(0.0, (v - limit) / limit)
-    return (_over("efficiency", _RUN_LIMITS["eff_min"], True)
-            + _over("J_coil_A_per_mm2", _RUN_LIMITS["j_max"], False)
-            + _over("V_line_peak_V", _RUN_LIMITS["vll_max"], False)
-            + _over("cogging_pp_Nm", _COG_LIMIT["max"], False)
-            + _over("rotor_sf", _MECH_LIMIT["sf_min"], True)
-            + _over("demag_share_pct", _DEMAG_LIMIT["max_pct"], False))
+            out.append({"key": key, "limit": float(limit), "below": below, "value": None, "over": 1.0})
+            continue
+        over = (limit - v) / limit if below else (v - limit) / limit
+        if over > 0.0:
+            out.append({"key": key, "limit": float(limit), "below": below, "value": v, "over": over})
+    return out
+
+
+def _limit_violation(m: Dict[str, Any]) -> float:
+    """Summed relative overshoot of the hard limits the run set (0.0 = feasible, see ``_limit_breaches``)."""
+    return sum(b["over"] for b in _limit_breaches(m))
 
 
 def _defined_ripple_pct(metrics: Dict[str, Any]) -> Optional[float]:
@@ -5463,7 +5475,9 @@ def _descent_cost(m: Dict[str, Any], base: Dict[str, Any],
             pen += 1e6
             cog = 0.0
         ref = _defined_cogging(base) if isinstance(base, dict) else None
-        scale = ref if ref is not None and ref > 0.0 else 1.0
+        # A start design with almost no cogging must not blow the normalised term past the penalties (a design that
+        # breaks a hard limit then beat a feasible one): the scale never drops below _COG_SCALE_FLOOR_NM.
+        scale = max(ref, _COG_SCALE_FLOOR_NM) if ref is not None and ref > 0.0 else 1.0
         # Cogging is an EXTRA objective BESIDE the torque / efficiency ranking, never instead of
         # it (owner 2026-11-22): the legacy product ranking (efficiency and torque per mass
         # relative to the start design, the same F as the default fallback) stays in the cost.
@@ -5520,11 +5534,30 @@ def _standard_quality(out: Dict[str, Any]) -> tuple[bool, str]:
     return True, ""
 
 
+def _final_feasibility(res: Dict[str, Any]) -> tuple[bool, str]:
+    """Acceptance gate of a FINAL design: a penalty guides the search, it never certifies.  The torque ripple must be
+    defined, a run that measures cogging needs a finite valid measurement, and no hard limit of the run may be broken."""
+    if _defined_ripple_pct(res) is None:
+        return False, "undefined torque ripple"
+    if _cogging_on() and _defined_cogging(res) is None:
+        return False, ("no valid no-load cogging measurement (%s)"
+                       % (res.get("cogging_error") or "missing"))
+    broken = _limit_breaches(res)
+    if broken:
+        return False, "hard limit violated: " + "; ".join(
+            "%s %s (%s %.6g)" % (b["key"], "missing" if b["value"] is None else "%.6g" % b["value"],
+                                 "min" if b["below"] else "max", b["limit"]) for b in broken)
+    return True, ""
+
+
 def _point_as_metrics(pt: Dict[str, Any]) -> Dict[str, Any]:
-    """The objective fields retained on each preliminary chart point."""
+    """The objective and hard-limit fields retained on each preliminary chart point."""
     return {"torque_per_mass_Nm_kg": pt.get("td"),
             "efficiency": pt.get("eff"), "T_ripple_pct": pt.get("ripple"),
             "V_peak": pt.get("v_peak"), "THD_LL_pct": pt.get("thd"),
+            # Without these two a limit on current density or line voltage read "missing" on EVERY cloud point, so the
+            # shortlist could not tell a feasible design from a broken one.
+            "J_coil_A_per_mm2": pt.get("j_coil"), "V_line_peak_V": pt.get("v_line_peak"),
             **({"cogging_pp_Nm": pt.get("cogging_pp")} if "cogging_pp" in pt else {}),
             **({"rotor_sf": pt.get("rotor_sf")} if "rotor_sf" in pt else {}),
             **({"demag_share_pct": pt.get("demag_share_pct")} if "demag_share_pct" in pt else {})}
@@ -5542,7 +5575,8 @@ def _finalize_standard_shortlist(
 
     The shortlist is explicitly a *shortlist*, not a proof of a global 6x
     optimum.  Fail closed if either reference fails or if NO finalist passes;
-    a finalist that fails its standard solve DROPS OUT (it is listed in
+    a finalist that fails its standard solve, or whose final numbers break a
+    hard limit of the run (``_final_feasibility``), DROPS OUT (it is listed in
     ``failed`` with its reason) and the winner is chosen among the others
     (review 2026-09-24, item 5a: one failing finalist used to kill the run).
 
@@ -5666,6 +5700,10 @@ def _finalize_standard_shortlist(
         if out is None:
             failed.append({"overrides": x, "current_a": current, "reason": why})
             continue
+        feasible, why = _final_feasibility(out["res"])
+        if not feasible:
+            failed.append({"overrides": x, "current_a": current, "reason": why})
+            continue
         cost, F = score(out["res"], standard_base)
         if not math.isfinite(float(cost)) or not math.isfinite(float(F)):
             failed.append({"overrides": x, "current_a": current,
@@ -5681,7 +5719,7 @@ def _finalize_standard_shortlist(
                     "; ".join("%s @ %.4g A: %s" % (f["overrides"], f["current_a"],
                                                     f["reason"]) for f in failed))
     if not validated:
-        return dict(initial, reason="no shortlisted design passed standard FEM",
+        return dict(initial, reason="no shortlisted design passed standard FEM and the final acceptance gate",
                     failed=failed, shortlist_count=len(shortlisted))
     validated.sort(key=lambda row: row["cost"])
     winner = validated[0]

@@ -1301,6 +1301,9 @@ def _evaluate_planetary_stage(
         pf.efficiency_total = None
         pf.flags.append("planetary_equilibrium_not_converged")
 
+    # A simple planet tooth is bent to both sides, by the sun and by the ring, in every turn. On a stepped planet
+    # each gear has one mate, so its teeth are bent to one side only.
+    bent_to_both_sides = stage.planet2 is None
     r_sp = rate_pair_iso6336(
         mesh_name="sun_planet",
         pair_geom=sp_geom,
@@ -1315,7 +1318,7 @@ def _evaluate_planetary_stage(
         cycles_1=(member_cycles or {}).get("sun", stage.n_planets*abs(v_s_rpm)*60.*required_life_h),
         cycles_2=(member_cycles or {}).get("planet", abs(w_p_rel_rpm)*60.*required_life_h),
         K_A=K_A,
-        gear2_is_planet_idler=True,
+        gear2_is_planet_idler=bent_to_both_sides,
         min_S_H=min_S_H,
         min_S_F=min_S_F,
     )
@@ -1333,7 +1336,7 @@ def _evaluate_planetary_stage(
         cycles_1=(member_cycles or {}).get("planet2" if stage.planet2 else "planet", abs(w_p_rel_rpm)*60.*required_life_h),
         cycles_2=(member_cycles or {}).get("ring", stage.n_planets*abs(v_r_rpm)*60.*required_life_h),
         K_A=K_A,
-        gear1_is_planet_idler=True,
+        gear1_is_planet_idler=bent_to_both_sides,
         min_S_H=min_S_H,
         min_S_F=min_S_F,
     )

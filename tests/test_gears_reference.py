@@ -198,3 +198,21 @@ def test_helical_pair_bearings_and_shaft_carry_the_couple_of_the_axial_force(off
             record = next(p for p in result.parts_summary.parts if p.part_name == "shaft1")
             assert record.stress_summary["sigma_ba_MPa"] == pytest.approx(
                 max(s[2] for s in senses) / (math.pi * 15.0 ** 3 / 32.0), rel=1e-6)
+
+
+# ------------------------------------------------------------------ alternating bending: only a tooth with two mates
+
+def test_only_a_simple_planet_has_the_alternating_bending_factor():
+    # The same 20-tooth planet twice: once between sun and ring, once as a stepped planet of two equal gears.
+    # Same forces, same tooth; the stepped one is bent to one side only, so its root is stronger by 1 / 0.7
+    # (ABS Gears 4-3-1 App. 1: 0.7 for idler gears, 1.0 for teeth loaded on one flank).
+    def root_safety(stage):
+        req = GearboxRequest([stage], input_speed_rpm=600.0, torque_Nm=10.0, torque_at="output")
+        r = req.execute().result.stage_results[0].pair_ratings
+        return r["sun_planet"].gear2_rating.S_F, r["planet_ring"].gear1_rating.S_F, r["sun_planet"].gear1_rating.S_F
+
+    simple = root_safety(planetary())
+    stepped = root_safety(planetary(planet2=spur(20)))
+    assert stepped[0] / simple[0] == pytest.approx(1.0 / 0.7, rel=1e-3)
+    assert stepped[1] / simple[1] == pytest.approx(1.0 / 0.7, rel=1e-3)
+    assert stepped[2] / simple[2] == pytest.approx(1.0, rel=1e-3)             # the sun is the same in both

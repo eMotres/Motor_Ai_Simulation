@@ -63,6 +63,9 @@ export interface EmTileSummary {
     billed?: 'table' | 'formula' | string; table_hz?: number[] | null;
     /** the share of the watts read outside the measured table (an extrapolation), and of these beyond its frequencies */
     beyond_table_pct?: number | null; beyond_table_hz_pct?: number | null }> | null;
+  /** chopped drives only: the share of the iron loss beyond the table's last frequency, and whether it makes the figure provisional */
+  P_core_beyond_table_hz_pct?: number | null;
+  P_core_provisional?: boolean | null;
   /** axial magnet slicing: the factor applied to the magnet conductivity in the field solve
    *  (applied_as 'field_sigma', since 2026-11-25), or, on an older run, to the 2-D magnet eddy watts */
   magnet_segmentation?: { end_effect?: string; piece_mm?: number | null; slice_mm?: number | null; stack_mm?: number | null; width_mm?: number | null;
@@ -472,6 +475,7 @@ export function emTileRows(s: EmTileSummary, view: EmTileView = {}): EmTileSpec[
   const ironBeyond = ironSum > 0
     ? ironHalves.reduce((a, v) => a + ironTot(v) * (v.beyond_table_pct as number), 0) / ironSum : null;
   const ironHz = ironHalves.find((v) => (v.table_hz ?? []).length === 2)?.table_hz ?? null;
+  const ironProvisional = s.P_core_provisional === true;
   const ironFormula = ironHalves.some((v) => v.billed === 'formula');
   const seg = s.magnet_segmentation ?? null;
   const segSliced = num(seg?.factor) != null && (num(seg?.slice_mm) ?? 0) > 0 && (num(seg?.factor) as number) < 0.999;
@@ -486,15 +490,16 @@ export function emTileRows(s: EmTileSummary, view: EmTileView = {}): EmTileSpec[
       tipVars: { em: _n(pLoss ?? 0), mech: _n(mech?.extra_W ?? 0) }, unit: 'W', d: 0,
       value: bal?.lossAll ?? pLoss }),
     tile({ id: 'ironLoss', labelKey: 'configure.ironLoss', tipKey: 'emTiles.ironLossTip',
-      tipExtraKeys: hs || hr ? [ironSurface ? 'emTiles.ironMeasured' : 'emTiles.ironBertotti',
+      tipExtraKeys: hs || hr || ironProvisional ? [...(ironProvisional ? ['emTiles.ironProvisional'] : []),
+        ...(hs || hr ? [ironSurface ? 'emTiles.ironMeasured' : 'emTiles.ironBertotti'] : []),
         ...(ironBeyond != null && ironBeyond >= 1 ? ['emTiles.ironBeyondTable'] : []),
         ...(ironFormula ? ['emTiles.ironFormulaBilled'] : []),
         ...(hs ? ['emTiles.ironSplitStator'] : []), ...(hr ? ['emTiles.ironSplitRotor'] : [])] : undefined,
       tipVars: { st: hs?.tot ?? '-', sh: hs?.h ?? '-', se: hs?.e ?? '-', sx: hs?.x ?? '-',
         rt: hr?.tot ?? '-', rh: hr?.h ?? '-', re: hr?.e ?? '-', rx: hr?.x ?? '-',
-        beyond: ironBeyond != null ? ironBeyond.toFixed(0) : '-', f0: ironHz?.[0] ?? '-', f1: ironHz?.[1] ?? '-' },
+        prov: num(s.P_core_beyond_table_hz_pct)?.toFixed(0) ?? '-', beyond: ironBeyond != null ? ironBeyond.toFixed(0) : '-', f0: ironHz?.[0] ?? '-', f1: ironHz?.[1] ?? '-' },
       unit: 'W', d: 0, value: num(s.P_core_W),
-      level: ironBeyond != null && ironBeyond >= 1 && num(s.P_core_W) != null ? 'warn' : undefined }),
+      level: (ironProvisional || (ironBeyond != null && ironBeyond >= 1)) && num(s.P_core_W) != null ? 'warn' : undefined }),
     tile({ id: 'copperLoss', labelKey: 'configure.copperLoss', tipKey: 'emTiles.copperLossTip', unit: 'W', d: 0, value: num(s.P_stranded_W) }),
     tile({ id: 'magnetLoss', labelKey: 'configure.magnetLoss', tipKey: 'emTiles.magnetLossTip',
       tipExtraKeys: [...(segEnds ? ['emTiles.magnetEnds'] : segSliced ? [seg?.applied_as === 'field_sigma' ? 'emTiles.magnetSegSigma' : 'emTiles.magnetSeg'] : []), ...(unsettled && !notSolved ? ['emTiles.eddyUnsettled'] : [])],

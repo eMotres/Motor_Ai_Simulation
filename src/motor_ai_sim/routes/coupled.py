@@ -780,8 +780,13 @@ _BRIDGE_DRIVES = ("pwm", "inverter")
 #: (20.7); below ~16 the passport's own note applies — "reads LOW on every
 #: ripple-driven number" — and the G2-L40 block that was taken at 4.5 is the
 #: worked example of what that produces.  20 is the study's resolution, so a
-#: coupled PWM run is comparable with the numbers already measured.
+#: coupled PWM run is comparable with the numbers already measured.  It is the
+#: LEAST number used: see ``_pwm_steps_per_period``.
 PWM_SAMPLES_PER_CARRIER = 20
+
+#: The slip ring of the pole-periodic mesh is a multiple of 24 nodes per
+#: electrical period (``fem_solver_2d._ring_on_24_grid``) AND of the step count.
+_RING_GRID = 24
 
 #: The mixed settle schedule the B5 fix ships with: a coarse prefix, then whole
 #: FINE electrical periods with the period-mean DC anchor.  ``fine`` solves the
@@ -932,14 +937,23 @@ def _duty_summary() -> Dict[str, Any]:
 
 def _pwm_steps_per_period(f_carrier_hz: float, f_elec_hz: float) -> int:
     """The study's resolution rule: ``PWM_SAMPLES_PER_CARRIER`` FEM steps per
-    carrier period, i.e. ``round(f_c/f_el) · 20`` steps per ELECTRICAL period.
+    carrier period, or the next whole number that makes the steps per ELECTRICAL
+    period a multiple of 24.
+
+    Off that multiple the solver has to raise the ring to the common multiple of
+    the two: 25 carriers x 20 = 500 steps ran on 3000 nodes per period, 25 x 24 =
+    600 steps run on 600.  A carrier count that 20 already suits (every multiple
+    of 6) keeps its count.
 
     The carrier is snapped to a whole number per electrical period by the
     source itself (synchronous modulation), so the count is built on the
     snapped carrier and not on the asked-for frequency.
     """
     nc = max(int(round(float(f_carrier_hz) / max(float(f_elec_hz), 1e-9))), 1)
-    return int(nc * PWM_SAMPLES_PER_CARRIER)
+    spc = PWM_SAMPLES_PER_CARRIER
+    while (nc * spc) % _RING_GRID:
+        spc += 1
+    return int(nc * spc)
 
 
 #: How far UNDER the modulator's own ceiling a regulator step may aim
@@ -1020,7 +1034,8 @@ def _inverter_settings(body: Dict[str, Any], *, rpm: float) -> Dict[str, Any]:
         drive is defined;
       * the bus — the Controller's manual V_dc, else the machine's battery
         ``v_nom`` (``_drive_v_dc``);
-      * the frame count — the study's 20 samples per carrier;
+      * the frame count — the study's 20 samples per carrier, or the next number
+        that suits the slip ring (``_pwm_steps_per_period``);
       * the fundamental — the duty's own saved ``V1_seed_peak_V`` /
         ``V1_seed_delta_deg``, which is what a current-drive run of this point
         measured the terminals at.
@@ -1204,8 +1219,9 @@ def _inverter_settings(body: Dict[str, Any], *, rpm: float) -> Dict[str, Any]:
 _INV_SOURCES = {
     "f_carrier_hz": "the Controller settings (carrier)",
     "v_dc_V": "the machine's battery v_nom",
-    "n_steps_per_period": ("the study's rule: %d FEM steps per carrier period"
-                           % PWM_SAMPLES_PER_CARRIER),
+    "n_steps_per_period": ("the study's rule: %d FEM steps per carrier period, "
+                           "or the next number that makes the period a multiple "
+                           "of %d" % (PWM_SAMPLES_PER_CARRIER, _RING_GRID)),
     "v_phase_peak_V": "the duty's saved summary (V1_seed_peak_V)",
 }
 _INV_HINTS = {
@@ -1240,7 +1256,8 @@ _EM_SHAFT_KEYS = ("P_mech_W", "op_mode", "rpm") + tuple(__import__(
 #: settle says so.
 _EM_VERDICT_KEYS = ("eddy_method", "eddy_method_requested", "eddy_method_note",
                     "eddy_settled", "demag_settled", "steady_state",
-                    "steady_state_note", "qualified", "nonlinear_converged")
+                    "steady_state_note", "qualified", "nonlinear_converged",
+                    "P_core_beyond_table_hz_pct", "P_core_provisional")
 
 
 #: The duty-cycle kinds that are an IMPULSE: the machine does not stay at the

@@ -195,10 +195,11 @@ def test_what_can_be_known_is_refused_before_the_solve(shop, code, over):
 
 def test_the_steps_a_run_will_solve():
     assert run_save.steps_of({"n_steps_per_period": 96}) == (96.0, "n_steps_per_period")
-    # a bridge does not solve the sine count; without a count of its own it takes 20 samples of each carrier period
+    # a bridge does not solve the sine count; without a count of its own it takes 20 samples of each carrier period,
+    # or the next number that makes the period a multiple of 24 (3 and 57 carriers here)
     pwm = {"drive": "pwm", "n_steps_per_period": 96, "rpm": 3000, "geo": '{"num_poles": 14}'}
     assert run_save.steps_of({**pwm, "inverter": {"n_steps_per_period": 240}}) == (240.0, "inverter.n_steps_per_period")
-    for f_c, steps in ((1000.0, 60.0), (20000.0, 1140.0)):
+    for f_c, steps in ((1000.0, 72.0), (20000.0, 1368.0)):
         assert run_save.steps_of({**pwm, "inverter": {"f_carrier_hz": f_c}}) == (steps, "inverter.n_steps_per_period")
 
 

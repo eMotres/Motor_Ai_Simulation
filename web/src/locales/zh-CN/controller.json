@@ -876,6 +876,7 @@
     "partTip": "部件质量及其占有效质量的比例。",
     "partRefTip": "客户自备部件：参与场计算和损耗，但不计入质量；按其建模质量显示。",
     "ironBeyondTable": "其中 {beyond} % 超出该硅钢片实测损耗表的范围（{f0}-{f1} Hz）：为注明的外推值，并非实测；外推值不低于损耗表自身的趋势。",
+    "ironProvisional": "暂定值：其中 {prov} % 来自高于该硅钢片最高实测频率的逆变器谐波，这部分仍随时间步长变化。",
     "ironFormulaBilled": "此处拟合公式的结果大于实测损耗表，采用较大者。",
     "ironSplitStator": "定子铁损 {st} W：磁滞 {sh} / 涡流 {se} / 附加 {sx} W。",
     "ironSplitRotor": "转子铁损 {rt} W：磁滞 {rh} / 涡流 {re} / 附加 {rx} W。",

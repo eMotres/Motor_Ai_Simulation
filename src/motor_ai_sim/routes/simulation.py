@@ -9507,6 +9507,10 @@ def _build_transient_summary(
         # reads low" is only answerable by the split, and the card had no way to
         # show it.  {stator|rotor: hysteresis_W, eddy_W, excess_W, k_f}.
         "P_core_terms": sbres.get("P_fe_terms") or {},
+        # chopped drives only (None otherwise): the share of the core loss read beyond the steel table's last frequency, and
+        # whether that makes the figure provisional (losses.iron_provisional)
+        "P_core_beyond_table_hz_pct": sbres.get("P_fe_beyond_table_hz_pct"),
+        "P_core_provisional": sbres.get("P_fe_provisional"),
         # The core loss, per half — the two numbers the heat split below is
         # built on, reported in their own right because "which side is the iron
         # loss in" is a cooling question the Core tile could not answer.

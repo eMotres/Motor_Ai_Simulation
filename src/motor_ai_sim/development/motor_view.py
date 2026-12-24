@@ -864,6 +864,11 @@ def build_panel(duty_summary: Any, kept: Dict[str, Any], thermal: Optional[Dict[
             for k in _PANEL_LOOP_KEYS:
                 if _num(final.get(k)) is not None:
                     base[k] = _num(final[k])
+            # the mark on a chopped drive's iron loss belongs to the watts beside it: the loop's own, or none
+            for k in ("P_core_beyond_table_hz_pct", "P_core_provisional"):
+                base.pop(k, None)
+                if em.get(k) is not None:
+                    base[k] = em[k]
             _rescale_to_loop(base, before)
         if not em_from and em_overlaid:
             em_from = "coupled"

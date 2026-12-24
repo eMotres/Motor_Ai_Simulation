@@ -24,8 +24,9 @@ So the loop learns a second drive, and this file pins what that must mean:
   (c) THE DEFAULTS ARE NAMED.  The carrier is the CONTROLLER's (since
       2026-09-24; the retired ``sim.fSwitch`` is only its migration tier), the
       bus is the pack's ``v_nom``, the frame count is the study's 20 samples per
-      carrier, and the fundamental is the duty's own ``V1_seed_peak_V``.  Each
-      is recorded with WHERE it came from.
+      carrier or the next number that suits the slip ring, and the fundamental
+      is the duty's own ``V1_seed_peak_V``.  Each is recorded with WHERE it came
+      from.
   (d) AN UNSETTLED RUN IS REFUSED BY NAME.  ``pwm_dc_unconverged`` is a 422 with
       its own ``error_code`` — B5 measured 43-45 A of spurious DC reporting 55 %
       torque ripple where the settled orbit reads 25 %, and a coupled run's
@@ -249,10 +250,10 @@ def test_pwm_sends_the_routes_own_pwm_voltage_arguments(loop):
     # peak run's three hours) for a number the loop never reads — the report
     # compares against `reference_sine`, the duty's own settled sine answer.
     assert kw["harm_ref"] is False
-    # THE RESOLUTION RULE: 20 FEM steps per carrier period.  f_el = 20000 rpm x
-    # 5 pole pairs / 60 = 1 666.7 Hz, so 24 kHz is 14 carriers and 280 steps —
-    # the study's own `gp24` resolution.
-    assert kw["n_steps_per_period"] == 280
+    # THE RESOLUTION RULE: 20 FEM steps per carrier period, or the next number
+    # that makes the period a multiple of 24.  f_el = 20000 rpm x 5 pole pairs /
+    # 60 = 1 666.7 Hz, so 24 kHz is 14 carriers: 280 is off the grid, 336 is on.
+    assert kw["n_steps_per_period"] == 336
     inv = out["coupling"]["inverter"]
     assert inv["f_carrier_hz"] == 24000.0 and inv["v_dc_V"] == 750.4
     assert inv["sources"]["f_carrier_hz"].startswith("the Controller")
@@ -260,6 +261,25 @@ def test_pwm_sends_the_routes_own_pwm_voltage_arguments(loop):
     assert inv["sources"]["v_dc_V"].startswith("the machine")
     assert "20 FEM steps per carrier" in inv["sources"]["n_steps_per_period"]
     assert inv["sources"]["v_phase_peak_V"].startswith("the duty")
+
+
+def test_the_step_rule_suits_the_slip_ring():
+    # Off the 24-node grid the solver raises the ring to the common multiple:
+    # 25 carriers x 20 ran on 3000 nodes per period, 23 x 20 on 2760.
+    from motor_ai_sim.routes import coupled as cp
+    from motor_ai_sim.simulation.fem_solver_2d import _ring_on_24_grid
+    f_el = 1000.0
+    for nc in range(1, 61):
+        steps = cp._pwm_steps_per_period(nc * f_el, f_el)
+        spc = steps / nc
+        assert steps % 24 == 0 and spc == int(spc) and 20 <= spc <= 24, nc
+        assert _ring_on_24_grid(steps, 24, 5, 1) == steps, nc
+        if (nc * 20) % 24 == 0:
+            assert steps == nc * 20, nc      # these points do not move
+    got = {nc: cp._pwm_steps_per_period(nc * f_el, f_el)
+           for nc in (9, 12, 14, 16, 17, 18, 19, 23, 24, 25)}
+    assert got == {9: 216, 12: 240, 14: 336, 16: 336, 17: 408, 18: 360,
+                   19: 456, 23: 552, 24: 480, 25: 600}
 
 
 def test_the_request_outranks_every_default(loop):
@@ -702,7 +722,7 @@ def test_the_pwm_map_is_handed_to_the_thermal_solve_not_looked_up(loop):
     # sentence is the whole claim this feature makes.
     assert "per element" in src["note"] and "scaled from a total" in src["note"]
     # …and the thermal call is at the PWM run's own frame count.
-    assert kw["n_steps_per_period"] == 280
+    assert kw["n_steps_per_period"] == 336
 
 
 def test_the_snapshot_probe_demands_an_exact_pwm_key(loop):
@@ -1348,7 +1368,7 @@ def test_a_seed_over_the_compensated_ceiling_is_refused_by_name_not_clamped(loop
 
 
 def test_the_l155_seed_is_well_inside_and_nothing_about_it_moves(loop):
-    """The L155 rated duty — 280 steps / 14 carriers on a 750.4 V link — sits at
+    """The L155 rated duty — 336 steps / 14 carriers on a 750.4 V link — sits at
     572.14 V against a compensated ceiling of 701.5 V.  A ceiling that bit there
     would be the fix breaking the case it was not about."""
     cp, seen = loop
@@ -1359,7 +1379,7 @@ def test_the_l155_seed_is_well_inside_and_nothing_about_it_moves(loop):
                                               "v_delta_deg": 34.259}},
                                 rpm=20000.0)
     assert inv["carriers_per_period"] == 14
-    assert inv["n_steps_per_period"] == 280
+    assert inv["n_steps_per_period"] == 336
     assert inv["v_phase_peak_max_V"] == pytest.approx(701.50, abs=0.05)
     # 18 % of headroom: the regulator's whole ±40 % band on the low side and
     # most of it on the high side is untouched by the clamp.

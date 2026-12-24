@@ -65,5 +65,5 @@ def put_shared(fp: str, entry: dict) -> bool:
     try:
         mutate_json(path, _put, default={}, indent=1)
     except StoreUnreadable as exc:
-        raise StoreUnreadable(f"{path.name} cannot be read as a store of 3-D factors; nothing was written - restore the file first") from exc
+        raise StoreUnreadable(f"{path.name} cannot be read as a store of 3-D factors; nothing was changed - restore the file first") from exc
     return bool(seen.get("replaced"))

@@ -548,3 +548,36 @@ def test_helical_flank_without_modification_has_the_contact_factor_of_the_2019_e
     for member, inner in ((res.gear1_rating, at_b), (res.gear2_rating, at_d)):
         spur_value = math.sqrt(curvature(r_b1 * math.tan(a_wt)) / curvature(inner))
         assert member.Z_B_or_D == pytest.approx(max(1.0, (1.0 - overlap) * spur_value + overlap * math.sqrt(f_zca)), rel=1e-6)
+
+
+# Published worked example: KISSsoft tutorial 8 "Verifying a cylindrical gear pair" (03/2017), report on pp. 14-22.
+# 3.5 kW, 2500 rpm, m_n 1.5, 25 deg, 16/43 teeth, b 14/14.5 mm, x 0.3215/-0.2709, thickness allowance -0.067/-0.062 mm.
+
+def published_pair(**kw):
+    return [GearSpec(z, 1.5, b, beta_deg=25.0, x=x, rho_fp_star=0.3, tooth_thickness_allowance_mm=thinning, accuracy_grade=8, **kw)
+            for z, b, x, thinning in ((16, 14.0, 0.3215, 0.067), (43, 14.5, -0.2709, 0.062))]
+
+
+def test_root_of_the_published_pair_is_that_of_the_thinned_tooth():
+    # x_E 0.2601/-0.3275; Y_F 1.38/1.68 without f_epsilon (2006 edition), Y_S 2.14/1.84, contact ratio 1.359.
+    res, pair, _ = rated(*published_pair(), torque=13.4, rpm=2500.0)
+    assert pair.epsilon_alpha == pytest.approx(1.359, abs=0.002)
+    f_epsilon = math.sqrt(math.cos(math.radians(23.399)) ** 2 / 1.359)
+    for gear, dim, member, x_e, y_f, y_s in zip(published_pair(), (pair.gear1, pair.gear2), (res.gear1_rating, res.gear2_rating),
+                                                (0.2601, -0.3275), (1.38, 1.68), (2.14, 1.84)):
+        assert member.Y_F / f_epsilon == pytest.approx(y_f, rel=0.01) and member.Y_S == pytest.approx(y_s, rel=0.01)
+        z_n, _, r_e = virtual_tooth(gear, dim, pair)
+        assert (member.Y_F / f_epsilon, member.Y_S) == pytest.approx(hobbed_root(z_n, x_e, r_e, rho=0.3), rel=2e-3)
+
+
+def test_two_pairs_share_the_root_load_only_from_a_contact_ratio_of_two_and_the_result_says_so():
+    flag = "root_load_shared_by_two_pairs_contact_ratio_above_2"
+    for ha, above in ((1.0, False), (1.35, True)):
+        res, pair, _ = rated(*(spur(z, ha_star=ha, hf_star=ha + 0.25, rho_fp_star=0.2) for z in (40, 80)))
+        assert (pair.epsilon_alpha >= 2.0) == above
+        for gear, dim, member in zip((spur(40), spur(80)), (pair.gear1, pair.gear2), (res.gear1_rating, res.gear2_rating)):
+            z_n, _, r_e = virtual_tooth(gear, dim, pair)
+            x_e = -0.03 / (2.0 * math.tan(math.radians(20.0)))
+            y_f, y_s = hobbed_root(z_n, x_e, r_e, hf=ha + 0.25, rho=0.2)
+            assert member.Y_F == pytest.approx(y_f * (0.7 if above else 1.0), rel=1e-6) and member.Y_S == pytest.approx(y_s, rel=1e-6)
+            assert (flag in member.flags) == above

@@ -6,6 +6,7 @@ all loaded parts (12-13), presets, catalogue gearbox, and spectrum fallback test
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 
 import pytest
 
@@ -368,8 +369,14 @@ def test_review_iso6336_ys_factor_and_unsafe_gates():
         mesh_name="sf", pair_geom=geom, gear1_spec=g1, gear2_spec=g2,
         mesh_forces=mf, n1_rel_rpm=1000.0, lubricant=lube, temp_C=70.0,
     )
-    assert rat.gear1_rating.Y_S == pytest.approx(1.8159748217, rel=1e-6)
     assert rat.gear1_rating.sigma_H0_MPa == pytest.approx(364.07237653, rel=1e-5)
+    # The pinned Y_S is that of the nominal tooth; the thinned one is in test_gears_reference.py.
+    nominal = [replace(g, tooth_thickness_allowance_mm=0.0) for g in (g1, g2)]
+    rat_nominal = rate_pair_iso6336(
+        mesh_name="sf", pair_geom=analyze_pair(*nominal), gear1_spec=nominal[0], gear2_spec=nominal[1],
+        mesh_forces=mf, n1_rel_rpm=1000.0, lubricant=lube, temp_C=70.0,
+    )
+    assert rat_nominal.gear1_rating.Y_S == pytest.approx(1.8159748217, rel=1e-6)
 
     # 2. internal_root_gate.json: supplying shaper_cutter_z0=20 must NOT let unimplemented internal root pass!
     r80 = GearSpec(z=80, m_n_mm=1.0, b_mm=10.0, is_internal=True, tooth_thickness_allowance_mm=0.02)

@@ -484,7 +484,8 @@ def _external_yf_ys_method_b(
 
     hf_s = gear_spec.hf_star
     rho_fp = gear_spec.rho_fp_star
-    x = gear_spec.x
+    # Thinning for backlash is a smaller profile shift x_E of the hob. The 2019 edition rates the root with it always.
+    x = gear_spec.x - gear_spec.tooth_thickness_allowance_mm / (2.0 * gear_spec.m_n_mm * math.tan(an))
 
     # ISO 6336-3 eq. (19)-(22)
     e_val = 0.25 * math.pi - hf_s * math.tan(an) - (1.0 - math.sin(an)) * rho_fp / math.cos(an)
@@ -512,7 +513,7 @@ def _external_yf_ys_method_b(
 
     # Outer point of single pair contact on virtual spur gear (ISO 6336-3 cl. 6.2.1)
     r_bn = 0.5 * zn * math.cos(an)
-    r_an = 0.5 * zn + gear_spec.ha_star + x - (gear_dim.tip_shortening_k_mm / gear_spec.m_n_mm)
+    r_an = 0.5 * zn + gear_spec.ha_star + gear_spec.x - (gear_dim.tip_shortening_k_mm / gear_spec.m_n_mm)
     t_an = math.sqrt(max(r_an ** 2 - r_bn ** 2, 1e-9))
     eps_an = pair_geom.epsilon_alpha / max(math.cos(bb) ** 2, 1e-6)
     p_bn = math.pi * math.cos(an)
@@ -793,6 +794,8 @@ def rate_pair_iso6336(
             bend_state: ValidityState = "unsupported"
         else:
             y_f, y_s, q_s = _external_yf_ys_method_b(spec, dim, pair_geom, is_gear1=(name == "gear1" or not spec.is_internal))
+            if epsilon_alphan >= 2.0:                                                      # f_epsilon <= 0.7071 in Y_F
+                m_flags.append("root_load_shared_by_two_pairs_contact_ratio_above_2")
             bend_state = "unsupported" if (domain_unsupported or thin_rim_unsupported) else ("estimated" if m_missing else "valid")
 
         y_b, y_drel_t, y_rrel_t, y_x = _bending_relative_factors(mat, spec, q_s)

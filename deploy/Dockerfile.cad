@@ -51,6 +51,8 @@ RUN test -f cad/reference/CIANO14_40_12.json \
  || { echo "the 'private' build context has no cad/reference (see the header of deploy/Dockerfile.cad)" >&2; exit 1; }
 COPY src/motor_ai_sim/cad/ src/motor_ai_sim/cad/
 COPY src/motor_ai_sim/routes/_validation.py src/motor_ai_sim/routes/fusion.py src/motor_ai_sim/routes/
+# the small stdlib-only helpers the CAD package imports; without them the parts list of a build is lost (tests/test_cad_image_is_complete.py)
+COPY src/motor_ai_sim/spreadsheet_text.py src/motor_ai_sim/sleeve.py src/motor_ai_sim/winding.py src/motor_ai_sim/
 COPY config/fusion_param_map.yaml config/motor_config.yaml config/bearings_library.yaml config/
 ARG GIT_SHA=unknown
 RUN echo "${GIT_SHA}" > /app/GIT_SHA

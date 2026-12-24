@@ -8158,10 +8158,18 @@ def field(
         shaft_ext_sides=shaft_ext_sides,
         **_open_kw, **_robot_kw, **_mount_kw,
         magnet_temp_c=magnet_temp_c)
-    from motor_ai_sim.routes.simulation import _config_physics_fingerprint
+    from motor_ai_sim.routes.simulation import (_config_physics_fingerprint,
+                                                _parse_geo_override)
+    # The configuration's BEARING block (cards, preload, the holder and hub data)
+    # is a heat source and several heat paths of this map, and the fingerprint
+    # above holds none of it: without it a map solved with the old pair was
+    # served back after the pair was changed.
+    _mech_k = _resolve_mech_losses(_parse_geo_override(geo), rpm=rpm)
     _history_key = _RH.make_key("thermal.field", {
         "cfg": _config_physics_fingerprint(with_request_materials=True),
         "geo": geo,
+        "bearings": [_mech_k.get("assignment"),
+                     round(float(_mech_k.get("P_bearings_W") or 0.0), 3)],
         "params": _RH.round_floats(_hist_params),
         "mode": mode,
         # The EM run the map is of: a new run at the same point (another demag

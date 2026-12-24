@@ -100,6 +100,26 @@ def test_a_changed_field_solves_again(client):
     assert _fake_solve.calls == 2
 
 
+def test_a_map_is_of_the_bearings_it_was_solved_with(client, monkeypatch):
+    """Another pair, or other holder data, is another map: it used to be served
+    the old one back, because the key held nothing of the bearing block."""
+    from motor_ai_sim.routes import thermal as th
+
+    block = {"A": {"card": "61814-2RS1"}, "B": {"card": "61814-2RS1"}}
+    monkeypatch.setattr(th, "_resolve_mech_losses", lambda *a, **k: {
+        "assignment": block, "P_bearings_W": 6.0})
+    p = {**_params(25.06), "rpm": 3000.0}
+    client.get("/api/thermal/field", params=p)
+    client.get("/api/thermal/field", params=p)
+    assert _fake_solve.calls == 1                            # the same machine: loaded
+    block = {**block, "B": {"card": "61815-2RS1"}}
+    client.get("/api/thermal/field", params=p)
+    assert _fake_solve.calls == 2, "another bearing was served the old map"
+    block = {**block, "thermal_path": {"A": {"holder": {"film_area_mm2": 9000}}}}
+    client.get("/api/thermal/field", params=p)
+    assert _fake_solve.calls == 3, "other holder data were served the old map"
+
+
 def test_history_list_endpoint_shows_the_newest_entry(client):
     r = client.get("/api/thermal/field", params=_params(25.05))
     key = r.json()["history_key"]

@@ -81,7 +81,9 @@ def _refs(m: float, ang: np.ndarray, phases_rad: List[float], mod: str) -> np.nd
     if mod == "svpwm":
         r = r - 0.5 * (r.max(axis=0) + r.min(axis=0))
     elif mod == "third_harmonic":
-        r = r + (m / 6.0) * np.cos(3.0 * (ang - phases_rad[0]))
+        # the references are cosines: the injection that flattens their peak is -m/6 cos 3x
+        # (+m/6 belongs to a SINE reference); the same sign as simulation.pwm.zero_sequence
+        r = r - (m / 6.0) * np.cos(3.0 * (ang - phases_rad[0]))
     return r
 
 

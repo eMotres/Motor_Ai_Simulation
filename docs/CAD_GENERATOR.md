@@ -854,10 +854,12 @@ python -m motor_ai_sim.cad.rebuild_queue list --root /srv/motres/shared/cad     
 ```
 
 (inside the `motres-cad` image, with the store mounted as in "Rebuild" above). Requests of a user's workspace die are listed but not
-built unless the worker is given `--include-layer`. The UI compares the manifest's `cad_overrides_hash` with the saved overrides: a model
+built unless the worker is given `--include-layer`. The status compares the manifest's `cad_overrides_hash` with the saved overrides, and
+the simulated dimensions the model draws with the ones it was built from (manifest `geo_sig`; `changed` lists their names): a model
 that does not carry them yet stays on screen with the badge "rebuild queued" / "rebuilding" / "model out of date" (with a "Rebuild now"
 button) / "rebuild failed" (with the build's message); when the new model passes every check the badge goes away and the viewer loads
-the new GLB (it reloads on a changed `glb_sha256`).
+the new GLB (it reloads on a changed `glb_sha256`). A changed dimension does not request a rebuild by itself. `GET /api/model3d/models`
+says the same per model as `up_to_date` (`null` = cannot be told: a model installed from a Fusion file, or an old manifest).
 
 **THE part tree** is `src/motor_ai_sim/part_tree.py`: ids, EN / zh-CN names, groups and order of every part, and the GLB nodes that draw it.
 Geometry Full, Materials Full, the 3-D model's parts list (`GET /api/model3d/{die}/{config}/parts`, names only, after the NDA), the

@@ -228,6 +228,59 @@ def read_manifest(die: str, config: str, root: Optional[Path] = None) -> Optiona
 
 
 # ---------------------------------------------------------------------------
+# is the model on the server still the motor?
+# ---------------------------------------------------------------------------
+
+def motor_geometry(die: str, config: str) -> Dict[str, Any]:
+    """The geometry the build reads for this motor: the die's, updated by the configuration's overrides."""
+    from motor_ai_sim.routes import family as fam
+    ddir = fam._die_dir(die)
+    geo = dict(fam._load_yaml(ddir / "die.yaml", "die").get("geometry") or {})
+    geo.update(fam._load_yaml(ddir / f"{config}.yaml", "configuration").get("geometry_overrides") or {})
+    return geo
+
+
+def changed_since_build(manifest: Optional[Dict[str, Any]], built: Optional[Dict[str, Any]],
+                        geometry: Dict[str, Any]) -> Optional[List[str]]:
+    """The simulated dimensions the model draws that are not the ones it was built from (``[]`` = the model is the motor).
+
+    The build records the machine it was given (manifest ``geo_sig``); compared here value by value, primary parameters with a row
+    in the model's sheet only: a derived value, a hidden one or an electrical one does not make the solid old.  ``None`` = cannot be
+    told: a model installed from a Fusion file was not made from the store, and an old manifest carries no signature."""
+    sig = str((manifest or {}).get("geo_sig") or "")
+    if not sig or not built or (manifest or {}).get("kind") != "store":
+        return None
+    from motor_ai_sim import geo_fingerprint as GF
+    from motor_ai_sim.routes._validation import DERIVED_GEOMETRY_NAMES
+    from motor_ai_sim.routes.fusion import FUSION_EXCLUDED_NAMES, _name_map
+    names = _name_map()
+
+    def numbers(items) -> Dict[str, float]:
+        out: Dict[str, float] = {}
+        for k, v in items:
+            if isinstance(v, bool):
+                continue
+            try:
+                out[str(k)] = float(v)
+            except (TypeError, ValueError):
+                continue
+        return out
+    then = numbers(part.partition(":")[::2] for part in sig.split("|"))
+    now = numbers((k, v) for k, v in (geometry or {}).items() if isinstance(v, (int, float)))
+    changed = []
+    for k in sorted(set(then) | set(now)):
+        if k in DERIVED_GEOMETRY_NAMES or k in FUSION_EXCLUDED_NAMES or names.get(k, k) not in built:
+            continue
+        if k in then and k in now:
+            same = abs(then[k] - now[k]) <= 1e-6 * max(1.0, abs(then[k]), abs(now[k]))
+        else:                                                          # a key added to the schema later, still at what absent means
+            same = k in GF.DEFAULT_OF and GF._is_default(k, then.get(k, now.get(k)))
+        if not same:
+            changed.append(k)
+    return changed
+
+
+# ---------------------------------------------------------------------------
 # overrides: format, hash, application
 # ---------------------------------------------------------------------------
 

@@ -82,6 +82,16 @@ def _entry_for(authorization: Optional[str], die: str, config: str) -> dict:
     return e
 
 
+def _up_to_date(die: str, config: str) -> Optional[bool]:
+    """Is the model still the motor of today?  False = a simulated dimension was changed after the build, None = cannot be told."""
+    from motor_ai_sim import cad_params as CP
+    try:
+        changed = CP.changed_since_build(CP.read_manifest(die, config), CP.read_built_params(die, config), CP.motor_geometry(die, config))
+    except Exception:                                          # noqa: BLE001 - the list must open even when a motor's file cannot be read
+        return None
+    return None if changed is None else not changed
+
+
 @router.get("/models")
 def list_models(authorization: Optional[str] = Header(default=None)):
     """The built models of the motors this caller may open, and whether this caller may download the STEP."""
@@ -98,6 +108,7 @@ def list_models(authorization: Optional[str] = Header(default=None)):
     for m in models:
         if not m["available"]:
             continue
+        m["up_to_date"] = _up_to_date(m["die"], m["config"])
         # WHAT THIS CALLER SEES (owner 2026-10-15): the full model with the NDA gate passed, else ONLY the simplified one - never a fallback to full
         if full:
             m["view"], m["view_reason"] = "full", ""

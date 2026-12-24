@@ -357,3 +357,15 @@ def test_dynamic_factor_is_at_most_two_outside_the_resonance_range():
     k_v = [load_factors(*gears, torque=6.0, rpm=n * n_e1)[0].K_v for n in (0.55, 1.0, 1.15, 1.151, 1.5, 3.0)]
     assert k_v[0] == k_v[4] == k_v[5] == 2.0
     assert k_v[1] == k_v[2] > 2.0 and k_v[3] == pytest.approx(k_v[2], rel=0.01)          # no step at the end of the range
+
+
+@pytest.mark.parametrize("planets", [1, 3, 4])
+def test_resonance_speed_of_a_sun_is_that_of_the_sun_against_all_its_planets(planets):
+    # Equations of motion on the line of action, planets in phase: m_s x_s'' = -p k (x_s - x_p), m_p x_p'' = -k (x_p - x_s).
+    lf, pair, _ = load_factors(spur(20), spur(30), torque=6.0 * planets, n_paths=planets)
+    w = lf.applicability_evidence["n_E1_rpm"] * math.pi / 30.0 * 20                       # tooth mesh frequency [rad/s]
+    mass = lambda d: math.pi / 32.0 * 7850.0 * (d * 1e-3) ** 4 * 1e-3 / (0.5e-3 * d * math.cos(math.radians(20.0))) ** 2
+    m_s, m_p, k = mass(20.0), mass(30.0), lf.c_gamma_alpha_N_mm_um * 1e6
+    x_s, x_p = 1.0, -m_s / (planets * m_p)                                              # no net momentum
+    assert m_s * w ** 2 * x_s == pytest.approx(planets * k * (x_s - x_p), rel=1e-9)
+    assert m_p * w ** 2 * x_p == pytest.approx(k * (x_p - x_s), rel=1e-9)

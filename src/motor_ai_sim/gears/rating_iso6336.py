@@ -292,20 +292,17 @@ def compute_iso6336_load_factors(
         pair_geom=pair_geom, E1_MPa=E1_MPa, E2_MPa=E2_MPa
     )
 
-    # Reduced mass per unit face width [kg/mm] for solid cylinders (ISO 6336-1 cl. 6.4)
-    # m_red = (pi/8) * (d_m1/d_b1)^2 * ...; for solid wheels m* = (pi/8) * rho * d^2 * 1e-9 / cos^2(alpha_t)...
-    # Using solid-cylinder polar inertia J* = (pi/32)*rho*d^4/1e12, m_red = J*/r_b^2 [kg/mm]
+    # Reduced mass per unit face width [kg/mm] of solid cylinders (ISO 6336-1 cl. 6.4), J* = (pi/32) rho d^4, m* = J*/r_b^2.
+    # A sun swings against all its planets at once: 1/m_red = p/m*_sun + 1/m*_planet. The ring is taken as fixed.
     r_b1_m = 0.5 * g1.d_b_mm * 1.0e-3
     r_b2_m = 0.5 * g2.d_b_mm * 1.0e-3
     j1_per_mm = (math.pi / 32.0) * rho1_kg_m3 * ((g1.d_mm * 1.0e-3) ** 4) * 1.0e-3
     j2_per_mm = (math.pi / 32.0) * rho2_kg_m3 * ((g2.d_mm * 1.0e-3) ** 4) * 1.0e-3
     m1_star = j1_per_mm / max(r_b1_m ** 2, 1e-12)
     m2_star = j2_per_mm / max(r_b2_m ** 2, 1e-12)
-    m_red = m1_star if g2.is_internal else (m1_star * m2_star) / max(m1_star + m2_star, 1e-12)
+    m_red = m1_star if g2.is_internal else (m1_star * m2_star) / max(m1_star + mesh_forces.n_parallel_paths * m2_star, 1e-12)
 
-    # Resonance speed n_E1 [rpm] (ISO 6336-1 cl. 6.4.3): c_gamma in N/(mm*um) = 1e6 N/(m*mm)
-    # c_gamma [N/(mm*um)] -> 1e6 * c_ga [N/(m*mm)] = 1e6 N/(mm * m)? Wait:
-    # c_ga in N/(mm*um) = 1e6 N/(mm*m) => (N/m) per mm face width = 1e6 * c_ga!
+    # Resonance speed n_E1 [rpm] (ISO 6336-1 cl. 6.4.3); c_gamma [N/(mm um)] = 1e6 N/m per mm of face width
     omega_n = math.sqrt((1.0e6 * c_ga) / max(m_red, 1e-9))
     n_e1 = (30.0 / math.pi) * omega_n / g1.z
     res_N = abs(float(n1_rel_rpm)) / max(n_e1, 1e-6)

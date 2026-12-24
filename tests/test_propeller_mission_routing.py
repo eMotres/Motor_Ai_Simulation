@@ -103,7 +103,7 @@ _BASE_WORKER_PREFIXES = (
     "/api/controller", "/api/system", "/api/kernel",
     "/api/jobs", "/api/history", "/api/sims",
     "/api/geometry", "/api/config", "/api/winding", "/api/mesh", "/api/parts",
-    "/api/family/report",
+    "/api/family/report", "/api/flight/runs",
     "/mcp",
 )
 

@@ -36,7 +36,8 @@ SAMPLE_S = 2.0
 #: from the existing 2 s _tick(); this just controls write frequency.
 ATTRIB_FLUSH_S = 12.0
 _LOCK = threading.RLock()
-_ACTIVE: Dict[str, "Meter"] = {}
+#: ``id(meter)`` -> the meter of a running job.  Not by run id: two accounts may use the same one at the same time (``jobs``).
+_ACTIVE: Dict[int, "Meter"] = {}
 _SAMPLER: Optional[threading.Thread] = None
 _ATTRIB_FLUSHER: Optional[threading.Thread] = None
 _LAST_TREE: Optional[float] = None
@@ -177,7 +178,7 @@ class Meter:
         self.last_rate_cores = 0.0
 
     def live(self) -> Dict[str, Any]:
-        return {"cpu_s": round(self.cpu_s, 1), "peak_rss": self.peak_rss,
+        return {"machine": self.machine, "cpu_s": round(self.cpu_s, 1), "peak_rss": self.peak_rss,
                 "wall_s": round(time.time() - self.t0, 1),
                 "cpu_rate": round(self.last_rate_cores, 3), "rss": int(self.last_rss)}
 
@@ -222,9 +223,15 @@ def child_finished(pid: int, cpu_s: Optional[float] = None) -> None:
             c["done"] = True
 
 
+def _meter_of(run_id: str, user: str = "") -> Optional["Meter"]:
+    """The meter of this run of this account; of whoever runs it when the account has none.  Called with ``_LOCK`` held."""
+    same = [m for m in _ACTIVE.values() if m.run_id == str(run_id)]
+    return next((m for m in same if m.user == str(user or "")), same[0] if same else None)
+
+
 def _children_split(delta: float, minute: int) -> tuple:
-    """(cpu per metered run id, CPU credited directly to un-metered owners)."""
-    by_run: Dict[str, float] = {}
+    """(cpu per meter, CPU credited directly to un-metered owners)."""
+    by_run: Dict[int, float] = {}
     orphan = 0.0
     left = max(0.0, delta)
     for pid, c in list(_CHILDREN.items()):
@@ -242,9 +249,9 @@ def _children_split(delta: float, minute: int) -> tuple:
                 _CHILDREN.pop(pid, None)
         if got <= 0.0:
             continue
-        rid = c["run_id"]
-        if rid and rid in _ACTIVE:
-            by_run[rid] = by_run.get(rid, 0.0) + got
+        meter = _meter_of(c["run_id"], c["user"]) if c["run_id"] else None
+        if meter is not None:
+            by_run[id(meter)] = by_run.get(id(meter), 0.0) + got
             continue
         orphan += got
         key = (minute, node_name(), c["user"], c["client"])
@@ -270,7 +277,7 @@ def _tick(fast: bool = False, own: Optional["Meter"] = None) -> None:
         delta = 0.0 if _LAST_TREE is None else max(0.0, now_tree - _LAST_TREE)
         _LAST_TREE = now_tree
         minute = int(time.time() // 60) * 60
-        child_by_run: Dict[str, float] = {}
+        child_by_run: Dict[int, float] = {}
         if not fast and _CHILDREN:
             child_by_run, orphan = _children_split(delta, minute)
             delta = max(0.0, delta - orphan)
@@ -291,7 +298,7 @@ def _tick(fast: bool = False, own: Optional["Meter"] = None) -> None:
                 continue
             tc = _thread_cpu(m.native_id)
             weights.append(max(0.0, tc - m.thread_cpu_last)
-                           + child_by_run.get(m.run_id, 0.0))
+                           + child_by_run.get(id(m), 0.0))
             m.thread_cpu_last = tc
             m.peak_rss = max(m.peak_rss, rss)
             m.last_rss = rss
@@ -448,7 +455,7 @@ def start(rec: Any, sampler: bool = True) -> Optional[Meter]:
         with _LOCK:
             _tick(fast=True)        # close the previous interval before joining
             m = Meter(rec)
-            _ACTIVE[m.run_id] = m
+            _ACTIVE[id(m)] = m
         if sampler:
             _ensure_sampler()
         return m
@@ -462,7 +469,7 @@ def finish(m: Optional[Meter], state: str) -> Optional[Dict[str, Any]]:
     try:
         with _LOCK:
             _tick(fast=True, own=m)
-            _ACTIVE.pop(m.run_id, None)
+            _ACTIVE.pop(id(m), None)
         row = {"run_id": m.run_id, "ts_start": m.t0, "ts_end": time.time(),
                "user": m.user, "client": m.client, "kind": m.kind,
                "machine": m.machine, "node": m.node,
@@ -477,9 +484,9 @@ def finish(m: Optional[Meter], state: str) -> Optional[Dict[str, Any]]:
         return None
 
 
-def live(run_id: str) -> Optional[Dict[str, Any]]:
+def live(run_id: str, user: str = "") -> Optional[Dict[str, Any]]:
     with _LOCK:
-        m = _ACTIVE.get(str(run_id))
+        m = _meter_of(run_id, user)
         return m.live() if m else None
 
 

@@ -6,6 +6,8 @@ GET  /api/worker/state   what this process is doing: its live status (jobs, requ
 POST /api/worker/drain   {"on": true}  take no NEW job; queued and running ones finish.  {"on": false} lifts it.
                          The deploy script drains right before it restarts the worker (and only when it is idle), so a
                          restart never meets a running computation.
+POST /api/worker/state   {"stop": {"run_id", "owner"}}  the Admin panel's Stop: the panel is served by the API process, the
+                         job and its queue live here.
 
 Not routed by nginx (``roles.WORKER_PREFIXES`` has no ``/api/worker``): only a direct loopback call inside the container
 or a request carrying the deployment's internal key (``roles.internal_key``) gets in - the same door the stage-1 live
@@ -45,7 +47,7 @@ def _live_activity():
     try:
         return _JOBS.live_targets()
     except Exception:                       # noqa: BLE001 - the state answer must not depend on it
-        return []
+        return None                         # "could not say", not "nothing runs": the archive of a motor asks (worker_client.live_runs)
 
 
 def _recent_failures():
@@ -97,3 +99,21 @@ def worker_drain(request: Request, body: Optional[Dict[str, Any]] = Body(default
     draining = _JOBS.set_draining(on)
     live = L.local_snapshot(include_users=False)
     return {"draining": draining, "jobs": live["jobs"], "requests_total": live["requests_total"]}
+
+
+def stop_listed_job(run_id: str, owner: str = "") -> Dict[str, Any]:
+    """Stop a job of the admin list.  ``owner`` = whose row it is: two accounts may be at the same run number, and only the
+    chosen one is stopped - also when it has ended in the meantime.  Without it: whoever runs this id."""
+    try:
+        return _JOBS.cancel_run(run_id, requester=owner, is_admin=not owner)
+    except _JOBS.NotOwner:
+        return {"cancelled": False, "run_id": run_id, "found": False}
+
+
+@router.post("/api/worker/state")
+def worker_act(request: Request, body: Optional[Dict[str, Any]] = Body(default=None)) -> Dict[str, Any]:
+    _require(request)
+    stop = (body or {}).get("stop")
+    if not isinstance(stop, dict) or not stop.get("run_id"):
+        raise HTTPException(422, detail='{"stop": {"run_id": ..., "owner": ...}}')
+    return {"stop": stop_listed_job(str(stop["run_id"]), str(stop.get("owner") or ""))}

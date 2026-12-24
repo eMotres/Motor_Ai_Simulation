@@ -33,6 +33,7 @@ import {
 } from 'recharts';
 import { useTranslation } from 'react-i18next';
 import HelpTip from '../common/HelpTip';
+import { stopListedJob } from '../../lib/stopListedJob';
 import {
   mergeNodeSeries, mergeLoadSeries, isCollectingHistory, serverLabel, threadsUsed,
   cpuTooltipValue, memTooltipValue, ramNowLabel, parseServerSeriesKey, clusterLine,
@@ -273,9 +274,10 @@ const LiveLoadPanel: React.FC<{ remote?: string }> = ({ remote }) => {
   const fmtHHMM = (ts: number) => new Date(ts * 1000).toLocaleTimeString(undefined,
     { hour: '2-digit', minute: '2-digit' });
 
-  const stop = async (runId: string) => {
+  const stop = async (runId: string, owner: string) => {
     if (!window.confirm(`Stop job ${runId}?`)) return;
-    await fetch(`${API}/api/admin/cluster/jobs/${encodeURIComponent(runId)}/stop`, { method: 'POST' });
+    const problem = await stopListedJob(API, runId, owner);
+    if (problem) window.alert(problem);
     void load(range);
   };
 
@@ -328,7 +330,7 @@ const LiveLoadPanel: React.FC<{ remote?: string }> = ({ remote }) => {
   // ── "Now" process-monitor table: jobs + outside-app containers/host, one
   // unified sortable table, grouped by node with a totals row per node. ────
   const jobRows: ProcRow[] = (data?.snapshot.items ?? []).map((j) => ({
-    procKey: `job:${j.run_id}`, isJob: true, user: j.owner, job: j.kind, state: j.state,
+    procKey: `job:${j.owner}:${j.run_id}`, isJob: true, user: j.owner, job: j.kind, state: j.state,
     client: j.agent ? `🤖 ${j.agent}` : 'web', node: j.node ?? '—',
     cpuPct: j.cpu_pct_server ?? null, memPct: j.mem_pct_server ?? null,
     rss: j.rss ?? null, threads: j.cpu_rate ?? null,
@@ -624,7 +626,7 @@ const LiveLoadPanel: React.FC<{ remote?: string }> = ({ remote }) => {
               <TableCell>
                 {!remote && entry.row.isJob && entry.row.state === 'running' && (
                   <Button size="small" color="error" sx={{ p: 0, minWidth: 0, fontSize: 11 }}
-                    onClick={() => void stop(entry.row.runId!)}>Stop</Button>
+                    onClick={() => void stop(entry.row.runId!, entry.row.user)}>Stop</Button>
                 )}
               </TableCell>
             </TableRow>

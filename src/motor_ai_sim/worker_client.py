@@ -11,7 +11,7 @@ import json
 import logging
 import urllib.error
 import urllib.request
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from motor_ai_sim import roles
 
@@ -19,6 +19,10 @@ log = logging.getLogger(__name__)
 
 STATE_PATH = "/api/worker/state"
 DRAIN_PATH = "/api/worker/drain"
+
+
+class WorkerSilent(RuntimeError):
+    """The compute worker did not answer.  "Nothing runs" and "nobody could be asked" are two different answers."""
 
 
 def _call(method: str, path: str, body: Optional[Dict[str, Any]] = None, timeout: float = 2.0) -> Optional[Dict[str, Any]]:
@@ -44,3 +48,20 @@ def fetch_state(timeout: float = 2.0) -> Optional[Dict[str, Any]]:
 
 def set_drain(on: bool, timeout: float = 5.0) -> Optional[Dict[str, Any]]:
     return _call("POST", DRAIN_PATH, {"on": bool(on)}, timeout=timeout)
+
+
+def live_runs(timeout: float = 5.0) -> List[Dict[str, Any]]:
+    """The queued and running computations that belong to a machine (``jobs.live_targets`` of the worker: kind, state, die, config).
+    Raises :class:`WorkerSilent` when they cannot be read."""
+    rows = (fetch_state(timeout=timeout) or {}).get("activity")
+    if not isinstance(rows, list):
+        raise WorkerSilent("the compute worker did not say what is running")
+    return [r for r in rows if isinstance(r, dict)]
+
+
+def stop_job(run_id: str, owner: str = "", timeout: float = 10.0) -> Dict[str, Any]:
+    """Stop one job of the worker's queue (the Admin panel's button)."""
+    out = _call("POST", STATE_PATH, {"stop": {"run_id": str(run_id), "owner": str(owner or "")}}, timeout=timeout)
+    if not isinstance((out or {}).get("stop"), dict):
+        raise WorkerSilent("the compute service did not answer - the job was not stopped")
+    return out["stop"]

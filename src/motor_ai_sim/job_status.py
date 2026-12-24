@@ -93,9 +93,16 @@ def _launcher(now: float) -> Dict[str, Any]:
 
 
 def _app_jobs() -> List[Dict[str, Any]]:
-    """The application's own queued and running records of this process (``jobs.JobRecord.target`` names the motor)."""
+    """The application's own queued and running records (``jobs.JobRecord.target`` names the motor).  They live in the process
+    that computes: the web process asks it (deploy stage 2), its own queue is always empty."""
     out: List[Dict[str, Any]] = []
     try:
+        from motor_ai_sim import roles
+        if roles.is_api():
+            from motor_ai_sim import cluster_monitor as CM
+            return [_job({"tag": r.get("run_id"), "state": r.get("state"), "kind": r.get("kind"), "session": r.get("owner"),
+                          "die": r.get("die"), "configuration": r.get("config"), "started_at": _iso(r.get("started_at")),
+                          "submitted_at": _iso(r.get("queued_at"))}, "app", _region()) for r in CM.jobs_view().get("items") or []]
         from motor_ai_sim import jobs as J
         q = J.queue()
         recs = q.live_records() if hasattr(q, "live_records") else q.list_for_owner("", limit=500, is_admin=True)

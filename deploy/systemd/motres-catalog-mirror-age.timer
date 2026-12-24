@@ -1,0 +1,11 @@
+[Unit]
+Description=Age of the US copy of the motor library, every 15 minutes
+
+[Timer]
+# between two passes of the mirror job (*:0/15), never in the middle of one
+OnCalendar=*:08/15
+Persistent=true
+Unit=motres-catalog-mirror-age.service
+
+[Install]
+WantedBy=timers.target

@@ -28,6 +28,7 @@ from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Header, HTTPException
 
+from motor_ai_sim import campaign_hooks  # noqa: F401  (Stop and "never started" for the optimiser and the 3-D solve)
 from motor_ai_sim import jobs as _JOBS
 from motor_ai_sim import progress as _PROG
 from motor_ai_sim import workspace as _WSP
@@ -50,7 +51,7 @@ def _with_progress(rec: "_JOBS.JobRecord") -> Dict[str, Any]:
     is the honest answer to "how far did it get" half an hour later.
     """
     out = rec.public()
-    e = _PROG.registry().entry(rec.run_id)
+    e = _PROG.registry().entry(rec.run_id, owner=rec.owner)
     if e is not None:
         out["progress"] = e.snapshot()
         out["progress"]["kind"] = e.kind
@@ -102,7 +103,8 @@ def get_job(run_id: str) -> Dict[str, Any]:
     answer does not tell whether somebody else's run exists.
     """
     rec = _JOBS.queue().status(run_id)
-    if rec is None:
+    if rec is None or not _may_read(rec.owner):
+        # not in the queue, or only a run of another account by the same id
         from motor_ai_sim import compute_nodes as _CN
         rj = _CN.get_job(run_id)
         if rj is not None:
@@ -112,12 +114,12 @@ def get_job(run_id: str) -> Dict[str, Any]:
         # It may still have a progress entry - a solve that never went through
         # the queue (a nested one, or a route not yet admitted) still reports.
         e = _PROG.registry().entry(run_id)
-        if e is None or (e.owner and not _may_read(e.owner)):
+        # An entry WITHOUT an owner is not public either: knowing a run id is
+        # not the right to read it.  Only an admin sees such an entry.
+        if e is None or not _may_read(e.owner):
             raise HTTPException(status_code=404, detail="no such run")
         return {"run_id": run_id, "state": "unknown", "kind": e.kind,
                 "progress": {**e.snapshot(), "kind": e.kind}}
-    if not _may_read(rec.owner):
-        raise HTTPException(status_code=404, detail="no such run")
     out = _with_progress(rec)
     if getattr(rec, "not_recorded", None):                       # a result of this run was not stored (the take rule): the answer says it like the run's own did
         from motor_ai_sim import run_recording as _rr
@@ -154,7 +156,7 @@ def cancel_job(run_id: str,
     if rec is not None:
         # The kinds that need more than a flag — the optimizer's eval
         # subprocesses, static3d's worker — hang their own hook off the queue
-        # (``jobs.register_cancel_hook``); it has already run by now.
+        # (``campaign_hooks``); it has already run by now.
         out["kind"] = rec.kind
         out["state"] = rec.state
     return out

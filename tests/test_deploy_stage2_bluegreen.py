@@ -47,7 +47,9 @@ case "$1" in
   stop)     shift; for c in "$@"; do rm -f "$FAKE/running/$c"; done;;
   rm)       exit 0;;
   create)   echo cid123;;
-  cp)       dest=${@: -1}; mkdir -p "$dest/assets";;
+  cp)       dest=${@: -1}; mkdir -p "$dest/assets"
+            [ -e "$FAKE/cp_fails" ] && exit 1          # a full disk: half a copy and an error
+            echo "{\"build\": \"$(cat "$FAKE/web_build" 2>/dev/null)\"}" > "$dest/build.json";;
   run)      if echo "$*" | grep -q -- '--entrypoint nginx'; then exit "$(cat "$FAKE/nginx_image_t_rc" 2>/dev/null || echo 0)"; fi
             echo SIGNEW;;
   ps)       ls "$FAKE/running" 2>/dev/null;;
@@ -58,7 +60,7 @@ case "$1" in
       build) svc=${@: -1}
              case "$svc" in
                api-image) touch "$FAKE/images/deploy-api_$BUILD_SHA";;
-               web)       touch "$FAKE/images/deploy-web_latest";;
+               web)       touch "$FAKE/images/deploy-web_latest"; echo "$BUILD_ID" > "$FAKE/web_build";;
              esac
              [ -e "$FAKE/build_fails" ] && exit 1; exit 0;;
       up)  svc=${@: -1}; ctr="deploy-$svc-1"; touch "$FAKE/running/$ctr"
@@ -144,6 +146,7 @@ if echo "$*" | grep -q -- ' -w '; then printf 200; exit 0; fi
 case "$url" in
   */api/health) [ -e "$FAKE/edge_health" ] && cat "$FAKE/edge_health" || exit 7;;
   */api/worker/state) echo '{"detail":"internal only"}';;
+  */build.json*) cat "$MOTRES_WEB/current/build.json" 2>/dev/null;;     # what the web container serves
   *) exit 0;;
 esac
 '''
@@ -500,6 +503,106 @@ def test_a_new_worker_that_never_gets_healthy_is_rolled_back(st):
     assert r.returncode == 6 and "ROLLBACK of the worker to aaa111" in r.stdout
     assert st.state()["WORKER_SHA"] == "aaa111"
     assert st.log().count("--no-deps worker") == 2
+
+
+# ── deploy_module.sh: the pages ───────────────────────────────────────────────────────────────────────────────────────
+
+links = pytest.mark.skipif(os.name == "nt", reason="needs symbolic links")
+
+
+def _pages_world(st: Stack, old="aaa111"):
+    """Live stack on `old` with its pages published; a release tree of the next version waits as a tar."""
+    _worker_world(st, old)
+    (st.app / ".deployed_commit").write_text(old)
+    (st.app / "marker").write_text("old tree")
+    b = st.web / "builds" / old
+    (b / "assets").mkdir(parents=True)
+    (b / "build.json").write_text(json.dumps({"build": old}))
+    (st.web / "current").symlink_to(f"builds/{old}")
+    tree = st.tmp / "tree"
+    (tree / "deploy" / "node-agent").mkdir(parents=True)
+    (tree / "deploy" / "node-agent" / "motres_node_agent.py").write_text("# new agent")
+    (tree / "marker").write_text("new tree")
+    subprocess.run(["tar", "-cf", str(st.tmp / "tree.tar"), "-C", str(tree), "."], check=True)
+    (st.tmp / "agent").mkdir()
+    (st.bin / "systemctl").write_text('#!/bin/bash\necho "systemctl $*" >> "$FAKE/log"\n[ "$1" = is-enabled ] && exit 1\nexit 0\n')
+    (st.bin / "systemctl").chmod(0o755)
+
+
+def _release(st: Stack, mode: str, live=None, new="bbb222", old="aaa111", maxwait="0"):
+    (st.fake / "live.json").write_text(json.dumps(live or IDLE))
+    e = dict(st.env(), MOTRES_TARBALL=str(st.tmp / "tree.tar"), MOTRES_NODE_AGENT=str(st.tmp / "agent"), API_SETTLE_S="0", DRAIN_MIN_S="0")
+    return subprocess.run([BASH, (DEPLOY / "deploy_module.sh").as_posix(), new, old, mode, "all", maxwait],
+                          env=e, capture_output=True, text=True, timeout=120)
+
+
+def _served(st: Stack) -> str:
+    return json.loads((st.web / "current" / "build.json").read_text())["build"]
+
+
+@links
+def test_the_pages_are_published_and_checked_by_their_build(st):
+    _pages_world(st)
+    r = _release(st, "web")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert _served(st) == "bbb222" and "pages: bbb222" in r.stdout
+    assert (st.app / ".deployed_commit").read_text().strip() == "bbb222" and (st.app / "marker").read_text() == "new tree"
+
+
+@links
+def test_pages_that_could_not_be_published_are_never_noted_as_deployed(st):
+    """The copy out of the image fails (full disk): the previous pages stay, they also answer 200 - and the release said "deployed"."""
+    _pages_world(st)
+    (st.fake / "cp_fails").touch()
+    r = _release(st, "web")
+    assert r.returncode == 6 and "web publish failed" in r.stdout, r.stdout + r.stderr
+    assert _served(st) == "aaa111"
+    assert (st.app / ".deployed_commit").read_text().strip() == "aaa111", "the next release starts from what is live"
+    assert (st.app / "marker").read_text() == "old tree"
+    assert not list((st.web / "builds").glob("*.tmp"))
+
+
+@links
+def test_pages_that_answer_another_build_are_rolled_back(st):
+    _pages_world(st)
+    (st.bin / "curl").write_text(CURL_SHIM.replace('cat "$MOTRES_WEB/current/build.json" 2>/dev/null', "echo '{\"build\": \"aaa111\"}'"),
+                                 newline="\n")
+    r = _release(st, "web")
+    assert r.returncode == 6 and "answer build 'aaa111', not bbb222" in r.stdout, r.stdout + r.stderr
+    assert _served(st) == "aaa111" and (st.app / ".deployed_commit").read_text().strip() == "aaa111"
+
+
+@links
+def test_the_api_stays_when_only_the_pages_failed_and_the_repeat_is_named(st):
+    _pages_world(st)
+    (st.fake / "cp_fails").touch()
+    r = _release(st, "webapi")
+    assert r.returncode == 6 and "deploy_module.sh bbb222 bbb222 web" in r.stdout, r.stdout + r.stderr
+    assert "ROLLBACK of the API" not in r.stdout and st.state()["ACTIVE"] == "green" and _served(st) == "aaa111"
+    (st.fake / "cp_fails").unlink()
+    r = _release(st, "web", old="bbb222")
+    assert r.returncode == 0 and _served(st) == "bbb222", r.stdout + r.stderr
+
+
+@links
+def test_the_live_pages_survive_the_clean_up_of_old_builds(st):
+    """The copy keeps the date of the image: a version built long ago (a way back) must not be "older than the last ten"."""
+    _pages_world(st)
+    for i in range(12):
+        (st.web / "builds" / f"n{i:02d}" / "assets").mkdir(parents=True)
+    (st.bin / "docker").write_text(DOCKER_SHIM.replace('> "$dest/build.json";;', '> "$dest/build.json"; touch -d "2020-01-01" "$dest";;'),
+                                   newline="\n")
+    r = _release(st, "web")
+    assert r.returncode == 0 and _served(st) == "bbb222", r.stdout + r.stderr
+
+
+@links
+def test_the_node_agent_is_installed_also_when_the_worker_has_to_wait(st):
+    _pages_world(st)
+    r = _release(st, "full", live=BUSY)
+    assert r.returncode == 7 and "WORKER PENDING" in r.stdout, r.stdout + r.stderr
+    assert (st.tmp / "agent" / "motres_node_agent.py").read_text() == "# new agent"
+    assert "systemctl restart motres-node-agent" in st.log()
 
 
 def test_mode_worker_without_its_image_is_refused(st):

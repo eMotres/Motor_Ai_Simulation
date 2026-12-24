@@ -46,7 +46,7 @@ token-, password- and key-like strings before storing.
 | `POST /api/admin/nodes/{id}/revoke`, `DELETE /api/admin/nodes/{id}` | admin |
 | `GET /api/admin/nodes/{id}/history?range=24h\|7d` | admin |
 | `GET /api/admin/cluster/app` | admin — API p50/p95 (5 min), MCP calls/min + 429s, job queue |
-| `POST /api/admin/cluster/jobs/{run_id}/stop` | admin |
+| `POST /api/admin/cluster/jobs/{run_id}/stop` `{owner}` | admin — stops that account's run in the compute worker; 503 when the worker does not answer |
 
 ## Install on a server
 

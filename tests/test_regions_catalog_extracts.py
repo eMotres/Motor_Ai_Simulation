@@ -548,3 +548,13 @@ def test_name_ok_rules():
     assert CM.name_ok("peak 1x9 mm") and CM.name_ok("rated 120\u0421 wire 80C NdFeB") and CM.name_ok("85 \u00b0C") and CM.name_ok("a" * 120)
     for bad in ("", "a" * 121, "x\ty", "x\x00y", "a@b.com", "/srv/motres/x", "C:\\Users\\x", "run.json", 5, None):
         assert not CM.name_ok(bad)
+
+
+def test_the_linkage_of_the_coils_crosses_as_two_numbers():
+    """The second server works out the same factor from ``link_end_length_mm`` alone; the check with its reasons stays on EU."""
+    counts = {}
+    entry = {"k_flux": 0.95, "k_link": 0.913, "link_end_length_mm": 4.2,
+             "linkage": {"passed": False, "reason": "the ends touch at 12 mm", "rows_mm": [12, 24]}}
+    assert CM.clean_passport(entry, counts) == {"k_flux": 0.95, "k_link": 0.913, "link_end_length_mm": 4.2}
+    assert counts["scrubbed"] == 1
+    assert CM.clean_passport({"k_link": "free text", "link_end_length_mm": "C:/x"}, {}) == {}

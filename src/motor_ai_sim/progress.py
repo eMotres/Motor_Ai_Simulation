@@ -437,7 +437,8 @@ class _Entry:
 
     @property
     def running(self) -> bool:
-        return bool(self.tracker.running or self.raw.get("running"))
+        return bool(self.tracker.running or self.raw.get("running")
+                    or any(isinstance(d, dict) and d.get("running") for d in self.extra.values()))
 
     def snapshot(self) -> Dict[str, Any]:
         """The progress payload for this run, in the invariant shape.
@@ -506,20 +507,23 @@ def _route_matches(entry_route: str, want: str) -> bool:
 
 
 class ProgressRegistry:
-    """run id → :class:`_Entry`, TTL-evicted.
+    """(run id, owner) → :class:`_Entry`, TTL-evicted.
 
-    Deliberately NOT per workspace.  A run id is unique across the server (it is
-    a uuid stem, or whatever nonce the client sent), the entries are tiny, and
-    keeping ONE map is what lets ``GET /api/jobs`` answer for every route at
-    once.  Isolation is by the OWNER field, checked where it matters — on the
-    listing and on cancel — rather than by having four maps that each have to be
-    searched anyway.
+    Deliberately NOT per workspace: the entries are tiny, and keeping ONE map is
+    what lets ``GET /api/jobs`` answer for every route at once.
+
+    The OWNER is part of the key because a run id is not unique across the server:
+    it is whatever the client sent, and the Simulate page sends the number of the
+    run in that browser (1, 2, 3 ...).  Two accounts at the same number used to
+    share one entry, so one watched the other's frames.  An id without an owner
+    means the run of the account that asks, and somebody else's only when the
+    asking account has none.
     """
 
     def __init__(self, ttl_s: Optional[float] = None,
                  cap: int = DEFAULT_CAP) -> None:
         self._lock = threading.RLock()
-        self._e: "OrderedDict[str, _Entry]" = OrderedDict()
+        self._e: "OrderedDict[tuple, _Entry]" = OrderedDict()
         self._ttl = ttl_s
         self._cap = int(cap)
 
@@ -540,10 +544,10 @@ class ProgressRegistry:
         ttl = self.ttl_s
         dropped = 0
         with self._lock:
-            for rid in [k for k, e in self._e.items()
+            for key in [k for k, e in self._e.items()
                         if not e.running and not e.is_default
                         and (now - e.touched) > ttl]:
-                self._e.pop(rid, None)
+                self._e.pop(key, None)
                 dropped += 1
             while len(self._e) > self._cap:
                 # Oldest first, and never a live one — a full registry must
@@ -563,22 +567,30 @@ class ProgressRegistry:
         rid = str(run_id or "")
         if not rid:
             return None
+        owner = str(owner or "")
+        asks = owner or _who_asks()
         self.sweep()
         with self._lock:
-            e = self._e.get(rid)
+            # the run of the one who asks; else an entry opened before its owner was known
+            e = self._e.get((rid, asks)) or self._e.get((rid, ""))
+            if e is None and not owner:
+                same = [x for (r, _o), x in self._e.items() if r == rid]
+                e = max(same, key=lambda x: (x.running, x.touched)) if same else None
             if e is None and create:
                 e = _Entry(rid, route=route, owner=owner, ws_id=ws_id,
                            is_default=is_default)
-                self._e[rid] = e
+                self._e[(rid, owner)] = e
             if e is not None:
                 if route and not e.route:
                     e.route = str(route)
                 if owner and not e.owner:
-                    e.owner = str(owner)
+                    self._e.pop((rid, ""), None)
+                    e.owner = owner
+                    self._e[(rid, owner)] = e
                 if ws_id and not e.ws_id:
                     e.ws_id = str(ws_id)
                 e.touch()
-                self._e.move_to_end(rid)
+                self._e.move_to_end((rid, e.owner))
             return e
 
     def tracker(self, run_id: str, **kw: Any) -> ProgressTracker:
@@ -599,10 +611,19 @@ class ProgressRegistry:
         account is solving something else in the same router.
         """
         self.sweep()
+        ws = _workspace_id() if owner else ""
+
+        def _mine(e: _Entry) -> bool:
+            if not owner or e.owner == owner:
+                return True
+            # A router's DEFAULT entry carries no owner: it belongs to a
+            # workspace, and only that workspace's callers poll it.  Any other
+            # entry without an owner is nobody's to show.
+            return not e.owner and e.is_default and e.ws_id == ws
+
         with self._lock:
             cands = [e for e in self._e.values()
-                     if _route_matches(e.route, route)
-                     and (not owner or not e.owner or e.owner == owner)
+                     if _route_matches(e.route, route) and _mine(e)
                      and (include_default or not e.is_default)]
         if not cands:
             return None
@@ -684,6 +705,18 @@ def current_run() -> Optional[str]:
     return v[0] if v else None
 
 
+def _who_asks() -> str:
+    """The account a bare run id is about: the owner of the run this call is inside, else the caller."""
+    v = _RUN.get()
+    if v and v[2]:
+        return str(v[2])
+    try:
+        from motor_ai_sim import jobs as _jobs
+        return _jobs.current_owner()
+    except Exception:                                   # noqa: BLE001
+        return ""
+
+
 @contextmanager
 def use_run(run_id: str, route: str = "", owner: str = "",
             ws_id: str = "") -> Iterator[Optional[str]]:
@@ -704,6 +737,15 @@ def use_run(run_id: str, route: str = "", owner: str = "",
         _RUN.reset(token)
 
 
+def _workspace_id() -> str:
+    """The workspace this call belongs to (``process`` when there is none)."""
+    try:
+        from motor_ai_sim import workspace as _WSP
+        return _WSP.workspace().id
+    except Exception:                                   # noqa: BLE001
+        return "process"
+
+
 def _default_key(route: str) -> str:
     """The per-(route, workspace) default entry — today's module global.
 
@@ -711,25 +753,24 @@ def _default_key(route: str) -> str:
     do not share a store; keyed with a prefix that cannot collide with a run id
     because the two live in one map.
     """
-    try:
-        from motor_ai_sim import workspace as _WSP
-        ws = _WSP.workspace().id
-    except Exception:                                   # noqa: BLE001
-        ws = "process"
-    return "default:%s:%s" % (route, ws)
+    return "default:%s:%s" % (route, _workspace_id())
 
 
 def _resolve(route: str) -> _Entry:
     """The entry the module-level ``_progress`` of ``route`` means right now."""
     reg = registry()
-    rid = current_run()
-    if rid:
-        e = reg.entry(rid, create=True, route=route)
+    run = _RUN.get()
+    if run and run[0]:
+        # The entry of a run that was silent for longer than the TTL (between
+        # two stages of a long job) was swept: it comes back WITH its owner, or
+        # his own poll would no longer find it.
+        rid, _kind, owner, ws_id = run
+        e = reg.entry(rid, create=True, route=route, owner=owner, ws_id=ws_id)
         if e is not None:
             return e
-    key = _default_key(route)
-    e = reg.entry(key, create=True, route=route, is_default=True)
-    return e if e is not None else _Entry(key, route=route, is_default=True)
+    key, ws = _default_key(route), _workspace_id()
+    e = reg.entry(key, create=True, route=route, ws_id=ws, is_default=True)
+    return e if e is not None else _Entry(key, route=route, ws_id=ws, is_default=True)
 
 
 class RouteProgress:
@@ -880,8 +921,9 @@ def route_progress(route: str) -> RouteProgress:
 def poll(route: str, run_id: str = "") -> Dict[str, Any]:
     """What ``GET /api/<route>/progress`` answers.
 
-    * ``?run_id=`` — THAT run, whoever started it (a progress counter is a
-      status read, like the three routes that were already ungated);
+    * ``?run_id=`` — THAT run: the caller's own by this id, and if he has none
+      the one of whoever started it (a progress counter is a status read, like
+      the three routes that were already ungated);
     * no argument — the CALLER's newest run in this router, falling back to the
       router's default tracker.  That fall-back is the compatibility promise:
       today's frontend polls with no argument and must keep working.

@@ -42,6 +42,8 @@ def test_role_defaults_to_all_and_only_api_refuses_compute(monkeypatch):
     "/mcp", "/api/sims/saved", "/api/history", "/api/controller/solve", "/api/system/run", "/api/kernel/run",
     "/api/catalog/CIANO28/passport",          # minutes of FEM inside the request
     "/api/family/die/CIANO14 50 vadim",       # die rename / delete: the shared catalog is read-only in the API containers
+    "/api/flight/runs", "/api/flight/runs/flt-0123456789/stop",       # a long flight is a job of the queue
+    "/api/family/activate", "/api/family/cancel_running",             # they ask what runs in the workspace
 ])
 def test_worker_paths(path):
     assert roles.is_worker_path(path)
@@ -57,6 +59,8 @@ def test_worker_paths(path):
     "/api/catalog/CIANO28/load", "/api/catalog/CIANO28/passport/x", "/api/catalog/cards",
     "/api/family/die", "/api/family/die/CIANO14 50/duplicate", "/api/family/die/X/lock", "/api/family/die/X/audience",
     "/api/family/die_name",
+    "/api/flight/run", "/api/flight/options", "/api/flight/runsheet",
+    "/api/family/deactivate", "/api/family/reattach", "/api/family/activate/x",
 ])
 def test_api_paths(path):
     assert not roles.is_worker_path(path)

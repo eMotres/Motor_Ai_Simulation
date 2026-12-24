@@ -43,6 +43,7 @@ log = logging.getLogger(__name__)
 ENV_DIR = "MOTRES_FOREIGN_JOBS_DIR"
 ENV_SLOTS = "MOTRES_FOREIGN_SLOTS"
 MAX_PENDING = 4                  # queued + running foreign jobs this server holds at once (back-pressure to the home server)
+MAX_INTERRUPTED = 3              # a job that was cut off with its worker this often is not started again
 MAX_INPUT_BYTES = 1 << 20
 MAX_RESULT_BYTES = 8 << 20
 TICK_S = 20.0
@@ -189,9 +190,11 @@ def _run(token: str) -> None:
     ok, result, err = True, None, ""
     try:
         fn = J.HANDLERS[job["kind"]]
-        result = fn(dict(job.get("inputs") or {}))
-        if len(json.dumps(result, separators=(",", ":"), default=str)) > MAX_RESULT_BYTES:
-            ok, result, err = False, None, "result too large"
+        text = json.dumps(fn(dict(job.get("inputs") or {})), separators=(",", ":"), default=str)
+        if len(text) > MAX_RESULT_BYTES:
+            ok, err = False, "result too large"
+        else:
+            result = json.loads(text)                       # plain JSON from here on: the job file and the hand-back take nothing else
     except Exception as exc:                                # noqa: BLE001 - the job failed; say so, never crash the loop
         ok, result, err = False, None, type(exc).__name__ + ": " + str(exc)[:200]
     end = time.time()
@@ -221,6 +224,16 @@ def handback(job: Dict[str, Any], now: Optional[float] = None) -> bool:
     return False
 
 
+def _interrupted(job: Dict[str, Any], t: float) -> None:
+    """A job that was running when the worker stopped: back to the queue, and ``failed`` after ``MAX_INTERRUPTED`` times (it may be
+    what stops the worker).  Left "running" it held one of the ``MAX_PENDING`` places for a day, and its owner waited as long."""
+    n = int(job.get("interrupted") or 0) + 1
+    job.update(interrupted=n, state="queued", started_at=0.0)
+    if n >= MAX_INTERRUPTED:
+        job.update(state="failed", ended_at=round(t, 1), result=None, error="interrupted %d times" % n, tries=0, next_at=0.0)
+    _write(job)
+
+
 def tick(now: Optional[float] = None) -> Dict[str, int]:
     """One pass of the worker loop (also callable from a test): delete expired jobs, retry due hand-backs, start queued
     jobs while there is room, and sweep the home server's outbound tokens."""
@@ -237,10 +250,8 @@ def tick(now: Optional[float] = None) -> Dict[str, int]:
                 _delete(tok)
                 out["expired"] += 1
                 continue
-        if job.get("state") == "running" and tok not in _THREADS and CP.foreign_job_expired(float(job.get("started_at") or 0), t):
-            _delete(tok)                                     # a worker restart killed it long ago
-            out["expired"] += 1
-            continue
+        if job.get("state") == "running" and tok not in _THREADS:
+            _interrupted(job, t)                             # this loop runs in one process: no thread = cut off by a restart
         if job.get("state") in ("done", "failed") and float(job.get("next_at") or 0.0) <= t:
             if handback(job, t):
                 out["handbacks"] += 1

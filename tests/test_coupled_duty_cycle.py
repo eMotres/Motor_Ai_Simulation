@@ -145,6 +145,33 @@ def test_the_s2_question_is_how_long_the_pull_may_last(areas):
     # …and the magnets, which have a 13 mm stack to heat, are nowhere near it
     assert r["magnet_peak_c"] < r["coil_temp_c"]
     assert r["feasible"] is True and r["unlimited"] is False
+    assert r["s2_s1_established"] is False
+
+
+def test_a_pull_is_unlimited_only_when_the_machine_settles_below_every_limit(
+        areas, monkeypatch):
+    from tests.test_thermal_duty_cycle import RATED_MAP
+    m = _model(dict(S2), areas, summary=RATED_SUMMARY, thermal=RATED_MAP)
+    m.network.G["s_mount"] = 3.0                # bolted to something cool
+    r = cdc.solve_regime(m, samples_per_segment=12)
+    assert r["t_on_allowable_s"] is None and r["unlimited"] is True
+    assert r["fits_requested"] is True and "S1" in r["note"]
+    assert "unlimited" in cdc.progress_words(1, r, None, None)
+    # the same answer without the proof (a machine still on its way after the last
+    # horizon): the length is not known, and nothing says "for ever"
+    real = tdc.time_to_limit
+
+    def unproven(*a, **kw):
+        return dict(real(*a, **kw), s1_established=False, t_horizon_s=1000.0,
+                    note="not established")
+    monkeypatch.setattr(cdc.tdc, "time_to_limit", unproven)
+    r = cdc.solve_regime(m, samples_per_segment=12)
+    assert r["t_on_allowable_s"] is None and r["unlimited"] is False
+    assert r["fits_requested"] is True          # 2 s lie within the 1000 s it was followed
+    assert r["note"] == "not established"
+    assert "unknown" in cdc.progress_words(1, r, None, None)
+    m.requested_t_on_s = 5000.0
+    assert cdc.solve_regime(m, samples_per_segment=12)["fits_requested"] is None
 
 
 def test_a_pull_longer_than_the_machine_allows_does_not_fit(areas):

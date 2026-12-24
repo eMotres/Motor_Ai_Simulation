@@ -2319,6 +2319,26 @@ def _runaway_stop_c(limits) -> float:
     return max([RUNAWAY_C] + [v + 100.0 for v in vals])
 
 
+#: Under this drift [K/h] a machine MAY have settled.  It proves nothing by itself:
+#: a small derivative over a long time constant can be a long way still to go.
+SETTLED_DRIFT_K_PER_H = 1.0
+
+
+def _settles_at(seg: Segment, network: Network, caps: Mapping[str, Any],
+                end_state: Mapping[str, float], drift_k_per_h: float
+                ) -> Optional[Dict[str, float]]:
+    """Where this point comes to rest, marched on from ``end_state``.  ``None`` while
+    it still moves, and when it never rests (its copper outruns its cooling)."""
+    if not drift_k_per_h < SETTLED_DRIFT_K_PER_H:
+        return None
+    try:
+        state, ok = steady_state_checked(
+            seg, network, caps, T0={n: end_state[network.rep(n)] for n in NODES})
+    except DutyCycleError:
+        return None
+    return state if ok else None
+
+
 def time_to_limit(profile: Profile, network: Network, caps: Mapping[str, Any],
                   *, limits: Optional[Mapping[str, float]] = None,
                   T0: Optional[Mapping[str, float]] = None,
@@ -2328,8 +2348,16 @@ def time_to_limit(profile: Profile, network: Network, caps: Mapping[str, Any],
 
     The S2 question.  The winding is judged on its HOT SPOT (mean + the
     calibration map's constant offset); every other node on its own mean.
-    ``None`` with ``"this point is S1"`` when nothing is reached — the machine
-    settles below every limit and may run for ever.
+    ``None`` with ``s1_established`` and ``"this point is S1"`` when the machine
+    SETTLES below every limit: it may run for ever.
+
+    That nothing was reached within the horizon is not enough (2026-12-24): the
+    horizon was ten times the whole machine against its cooling, and a rotor
+    behind its air gap warms up many times more slowly than that.  So the horizon
+    covers the slowest part, the resting state itself is what gets judged, and a
+    machine that rests above a limit is integrated on until it crosses.  With a
+    horizon of the caller's own (``t_max_s``) it stays at that horizon, and
+    ``s1_established`` is False unless the machine has settled in it.
     """
     from scipy.integrate import solve_ivp
 
@@ -2344,7 +2372,8 @@ def time_to_limit(profile: Profile, network: Network, caps: Mapping[str, Any],
         if network.rep(n) in state:
             state[network.rep(n)] = float(v)
     t_end = float(t_max_s if t_max_s is not None
-                  else max(seg.t_s, 10.0 * _time_constant(network, C)))
+                  else max(seg.t_s, 10.0 * _time_constant(network, C),
+                           10.0 * _slow_time_constant(network, C)))
 
     def rhs(_t, y):
         st = {r: float(y[i]) for i, r in enumerate(active)}
@@ -2379,17 +2408,37 @@ def time_to_limit(profile: Profile, network: Network, caps: Mapping[str, Any],
     _runaway.terminal = True
     _runaway.direction = 1.0
 
-    sol = solve_ivp(rhs, (0.0, t_end), [state[r] for r in active],
-                    method="LSODA", rtol=1e-9, atol=1e-9, events=events + [_runaway],
-                    dense_output=True, max_step=max(t_end / 200.0, 1e-6))
-    if not sol.success:
-        raise DutyCycleError("duty_cycle_integration_failed",
-                             "the S2 integration failed: %s" % sol.message)
-    runaway_t = (float(sol.t_events[-1][0]) if len(sol.t_events[-1])
-                 else None)
-    hits = [(float(te[0]), names[i]) for i, te in
-            enumerate(sol.t_events[:-1]) if len(te)]
-    end_state = {r: float(sol.y[i][-1]) for i, r in enumerate(active)}
+    def _over(st: Mapping[str, float]) -> List[str]:
+        """The parts at or above their limit in this state, in words."""
+        hot = {n: st[network.rep(n)]
+               + (network.hot_spot_offset_k if n == "winding" else 0.0) for n in lims}
+        return ["%s %.0f °C" % (n, hot[n]) for n in lims if hot[n] >= float(lims[n])]
+
+    rest: Optional[Dict[str, float]] = None
+    above: List[str] = []
+    for _ in range(6):
+        sol = solve_ivp(rhs, (0.0, t_end), [state[r] for r in active],
+                        method="LSODA", rtol=1e-9, atol=1e-9,
+                        events=events + [_runaway],
+                        dense_output=True, max_step=max(t_end / 200.0, 1e-6))
+        if not sol.success:
+            raise DutyCycleError("duty_cycle_integration_failed",
+                                 "the S2 integration failed: %s" % sol.message)
+        runaway_t = (float(sol.t_events[-1][0]) if len(sol.t_events[-1])
+                     else None)
+        hits = [(float(te[0]), names[i]) for i, te in
+                enumerate(sol.t_events[:-1]) if len(te)]
+        end_state = {r: float(sol.y[i][-1]) for i, r in enumerate(active)}
+        if hits or runaway_t is not None:
+            break
+        drift = 3600.0 * max(abs(v) for v in _derivatives(
+            seg, end_state, network, C)[0].values())
+        rest = _settles_at(seg, network, caps, end_state, drift)
+        above = [] if rest is None else _over(rest)
+        if (t_max_s is not None or (rest is not None and not above)
+                or _over(end_state)):         # above it from the start: no crossing
+            break
+        t_end *= 4.0
     out = {
         "s2_time_to_limit_s": None,
         "s2_limiting_part": None,
@@ -2401,6 +2450,9 @@ def time_to_limit(profile: Profile, network: Network, caps: Mapping[str, Any],
         "winding_hot_end_c": round(end_state[network.rep("winding")]
                                    + network.hot_spot_offset_k, 2),
         "limits_c": {k: float(v) for k, v in lims.items()},
+        "s1_established": bool(rest is not None and not above),
+        "settles_at_c": (None if rest is None else
+                         {n: round(float(rest[n]), 2) for n in NODES}),
         "note": "",
     }
     if hits:
@@ -2413,10 +2465,18 @@ def time_to_limit(profile: Profile, network: Network, caps: Mapping[str, Any],
             out["note"] += ("; the machine has no equilibrium at this point — "
                             "it passes %.0f °C after %.1f s and the "
                             "integration stops there" % (_stop_c, runaway_t))
-    else:
+    elif out["s1_established"]:
         out["note"] = ("no part reaches its limit within %.0f s — at this "
                        "operating point the machine settles below every limit, "
                        "i.e. this point is S1 (continuous)." % t_end)
+    elif above:
+        out["note"] = ("no part reaches its limit within %.0f s, but the machine "
+                       "settles above it (%s): this point is not continuous."
+                       % (t_end, ", ".join(above)))
+    else:
+        out["note"] = ("no part reaches its limit within %.0f s, and the machine "
+                       "has not settled by then: whether this point is "
+                       "continuous is not established." % t_end)
     return out
 
 
@@ -2453,7 +2513,9 @@ def time_to_limits(segment: Segment, network: Network, caps: Mapping[str, Any],
     than saying so.
 
     Returns ``{"targets": {label: {...}}, "t_horizon_s", "end_state_c",
-    "settled": bool}``.
+    "settled": bool}``.  ``settled`` means the machine comes to rest with every
+    target it has not reached still under its limit (2026-12-24: until then a
+    drift under 1 K/h was enough, which a slow rotor passes on its way up).
     """
     from scipy.integrate import solve_ivp
 
@@ -2514,10 +2576,13 @@ def time_to_limits(segment: Segment, network: Network, caps: Mapping[str, Any],
             "the step response could not be integrated: %s" % sol.message)
 
     end_state = {r: float(sol.y[i][-1]) for i, r in enumerate(active)}
-    # SETTLED?  The last derivative, in kelvin per hour — under a kelvin an hour
-    # nothing is going to move again, and an asymptote may be quoted.
+    # SETTLED?  Where the machine comes to rest, and whether what has not been
+    # reached stays unreached there; only then may an asymptote be quoted.
     d_end, _P, _F = _derivatives(segment, end_state, network, C)
     drift_k_per_h = max(abs(v) for v in d_end.values()) * 3600.0
+    open_ = [t for t, te in zip(targets, sol.t_events) if not len(te)]
+    rest = (_settles_at(segment, network, caps, end_state, drift_k_per_h)
+            if open_ and runaway_t is None else None)
 
     out: Dict[str, Any] = {
         "t_horizon_s": round(t_end, 3),
@@ -2525,7 +2590,10 @@ def time_to_limits(segment: Segment, network: Network, caps: Mapping[str, Any],
         # machine is (by construction) NOT settled.
         "runaway_at_s": (None if runaway_t is None else round(runaway_t, 3)),
         "end_state_c": {n: round(end_state[network.rep(n)], 2) for n in NODES},
-        "settled": bool(drift_k_per_h < 1.0 and runaway_t is None),
+        "settled": (bool(rest is not None and all(rest[n] + float(o) < float(l)
+                                                  for _lb, n, l, o in open_))
+                    if open_ else
+                    bool(drift_k_per_h < SETTLED_DRIFT_K_PER_H and runaway_t is None)),
         "drift_K_per_h": round(drift_k_per_h, 4),
         "start_state_c": {n: round(state[network.rep(n)], 2) for n in NODES},
         "targets": {},
@@ -2554,7 +2622,8 @@ def time_to_limits(segment: Segment, network: Network, caps: Mapping[str, Any],
         else:
             blk["reaches"] = False
             blk["time_s"] = None
-            blk["asymptote_c"] = (round(end_c, 2) if out["settled"] else None)
+            blk["asymptote_c"] = (round(rest[str(node)] + float(off), 2)
+                                  if out["settled"] else None)
         out["targets"][str(label)] = blk
     return out
 

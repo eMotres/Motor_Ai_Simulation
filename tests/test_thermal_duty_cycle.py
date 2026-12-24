@@ -416,6 +416,67 @@ def test_a_point_that_never_reaches_the_limit_says_this_is_S1(net_robot, caps):
     assert out["s2_time_to_limit_s"] is None
     assert out["s2_limiting_part"] is None
     assert "S1" in out["note"]
+    # it SETTLES below every limit, and that is what makes it continuous
+    assert out["s1_established"] is True
+    assert all(out["settles_at_c"][n] < lim for n, lim in out["limits_c"].items())
+
+
+# A winding behind a weak link: 2 W through 0.01 W/K to a stator held by 1 W/K at
+# 35 °C.  It comes to rest at 35 + 2/1 + 2/0.01 = 237 °C, far above its 200 °C, and
+# with C J/K it gets there with a time constant of C/0.01 s, while the machine as a
+# whole against its cooling (what the horizon was made of) counts C/1 s.
+def _slow_winding():
+    net = dc.Network(
+        G={"w_s": 0.01, "r_s": 0.0, "m_r": 0.0, "s_mount": 1.0, "r_bore": 0.0,
+           "r_shaft": 0.0},
+        areas={}, t_ambient_c=35.0, t_mount_c=35.0,
+        node_of={"winding": "winding", "stator": "stator", "rotor": "stator",
+                 "magnet": "stator"},
+        merged=(("rotor", "stator"), ("magnet", "stator")))
+    seg = dc.Segment("weak", 100.0, {"winding": 2.0, "stator": 0.0, "rotor": 0.0,
+                                     "magnet": 0.0}, rpm=1000.0, copper_feedback=False)
+    return net, seg
+
+
+def test_no_limit_within_the_horizon_is_not_yet_a_continuous_point():
+    net, seg = _slow_winding()
+    caps_ = {"winding": 1000.0, "stator": 0.1, "rotor": 0.1, "magnet": 0.1}
+    prof = dc.Profile("S2", (seg,), cycle_s=100.0, t_start_c=35.0)
+    out = dc.time_to_limit(prof, net, caps_, limits={"winding": 200.0})
+    # it used to say "this point is S1" after 1 000 s, with the winding at 56 °C
+    exact = -1000.0 / 0.01 * math.log(1.0 - (200.0 - 37.0) / 200.0)
+    assert out["s2_time_to_limit_s"] == pytest.approx(exact, rel=0.02)      # 168 700 s
+    assert out["s2_limiting_part"] == "winding" and out["s1_established"] is False
+    # over a horizon of the caller's own nothing is reached, and nothing is claimed
+    short = dc.time_to_limit(prof, net, caps_, limits={"winding": 200.0}, t_max_s=1.0e4)
+    assert short["s2_time_to_limit_s"] is None and short["s1_established"] is False
+    assert "S1" not in short["note"] and "not established" in short["note"]
+
+
+def test_a_small_drift_is_not_a_settled_machine():
+    net, seg = _slow_winding()
+    caps_ = {"winding": 10000.0, "stator": 0.1, "rotor": 0.1, "magnet": 0.1}
+    # 2 W into 10 000 J/K: 0.72 K an hour from the first second on
+    rec = dc.time_to_limits(seg, net, caps_, [("hot", "winding", 200.0, 0.0)],
+                            t_max_s=1000.0)
+    assert rec["drift_K_per_h"] < 1.0
+    assert rec["settled"] is False
+    assert rec["targets"]["hot"]["asymptote_c"] is None          # it said 37.2 °C
+    # the same machine with a limit it never reaches: settled, and WHERE it settles
+    rec = dc.time_to_limits(seg, net, caps_, [("hot", "winding", 300.0, 0.0)],
+                            t_max_s=1000.0)
+    assert rec["settled"] is True
+    assert rec["targets"]["hot"]["asymptote_c"] == pytest.approx(237.0, abs=0.1)
+
+
+def test_a_machine_above_its_limit_from_the_start_is_not_called_continuous():
+    net, seg = _slow_winding()
+    caps_ = {"winding": 1000.0, "stator": 0.1, "rotor": 0.1, "magnet": 0.1}
+    prof = dc.Profile("S2", (seg,), cycle_s=100.0, t_start_c=35.0)
+    out = dc.time_to_limit(prof, net, caps_, limits={"winding": 200.0},
+                           T0={"winding": 230.0, "stator": 37.0})
+    assert out["s2_time_to_limit_s"] is None and out["s1_established"] is False
+    assert "S1" not in out["note"]
 
 
 def test_the_S3_cycle_reaches_a_periodic_state_and_the_budget_closes(net_robot,

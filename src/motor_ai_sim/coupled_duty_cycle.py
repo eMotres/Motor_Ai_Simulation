@@ -433,6 +433,8 @@ def _s2_times(model: CycleModel) -> Dict[str, Any]:
         "s2_winding_hot_end_c": cold["winding_hot_end_c"],
         "s2_end_state_c": cold["end_state_c"],
         "s2_note": cold["note"],
+        # no limit reached is "for ever" only when the machine settles below them
+        "s2_s1_established": bool(cold.get("s1_established")),
     })
     if model.rated_state_c:
         warm = _time_to_limit(model, T0=model.rated_state_c)
@@ -613,9 +615,10 @@ def _regime_s2(model: CycleModel, *, samples_per_segment: int,
         "magnet_limit_source": model.magnet_limit_source,
         "hot_spot_offset_K": round(model.hot_spot_offset_k, 2),
         # An S2 that never reaches a limit is not infeasible — it is a point the
-        # machine may hold for ever, which the model says by finding no hit.
+        # machine may hold for ever, IF it settles below every limit (2026-12-24;
+        # until then finding no hit within the horizon was taken for that).
         "feasible": True,
-        "unlimited": not feasible,
+        "unlimited": bool(not feasible and times.get("s2_s1_established")),
         **times,
     }
     # The pull the temperatures are taken at: the ALLOWABLE one when there is a
@@ -631,10 +634,16 @@ def _regime_s2(model: CycleModel, *, samples_per_segment: int,
     out["magnet_temp_c"] = (None if t_mag is None else round(float(t_mag), 2))
     out["winding_hot_peak_c"] = st.get("winding_hot_peak_c")
     out["magnet_peak_c"] = st.get("magnet_peak_c")
+    # Without a limit in sight the model vouches for its own horizon, and for more
+    # only when the machine settles.
     out["fits_requested"] = (None if asked is None else
-                             (True if not feasible
-                              else bool(float(asked) <= float(t_allow) + 1e-9)))
-    if not feasible:
+                             bool(float(asked) <= float(t_allow) + 1e-9) if feasible
+                             else True if out["unlimited"]
+                             or float(asked) <= float(times.get("s2_horizon_s") or 0.0)
+                             else None)
+    if not feasible and not out["unlimited"]:
+        out["note"] = str(times.get("s2_note") or "")
+    elif not feasible:
         out["note"] = ("no part reaches its limit at this point: the machine "
                        "settles below every one of them, so the pull may last "
                        "as long as the application wants it to (this point is "
@@ -732,7 +741,8 @@ def progress_words(pass_no: int, regime: Mapping[str, Any],
     else:
         t = regime.get("t_on_allowable_s")
         head = ("on-time %s allowable"
-                % ("unlimited" if t is None else "%.1f s" % float(t)))
+                % ("%.1f s" % float(t) if t is not None else
+                   "unlimited" if regime.get("unlimited", True) else "of unknown length"))
     if coil_from is None or coil_to is None:
         return "pass %d: %s" % (int(pass_no), head)
     return ("pass %d: %s, coil %.0f → %.0f °C"

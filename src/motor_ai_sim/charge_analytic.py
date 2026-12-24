@@ -116,12 +116,15 @@ def k_end_info(pp: Dict[str, Any]) -> "tuple[float, Optional[str]]":
     """``(k, flag)``: the 3-D end-effect factor of the passport at its own length ``L0_mm``, and the short stale flag
     (``end3d_factors.STALE_KL_FLAG``) when a stored per-length table was refused as written before the 2026-11-24 fix.
 
+    - a block whose applied factor is the flux LINKED by the coils (``k_flux_applied`` = "k_link") gives 1 - d / L at
+      any length;
     - the scalar ``k_flux`` is the factor at the passport's own ``stack_mm``: used when ``L0_mm`` is within 5 % of it;
     - otherwise a MARKED table (``k_flux_vs_L_method``, #869) is the right per-length answer: interpolated at ``L0_mm``
       (clamped to its span);
     - a stale table (no marker) lends only its reference row: the scalar is used (with the flag), or, with no scalar,
       that row at ``L0_mm`` (with the flag); with nothing usable the answer is 1.0 WITH the flag when a stale table was
       there (never a silent 1.0), without a flag only when the machine has no Stage-A measurement at all."""
+    from motor_ai_sim import end3d_factors as _E3F
     from motor_ai_sim.end3d_factors import STALE_KL_FLAG, accepted_factor, k_flux_table
     e3 = pp.get("end3d") or {}
     try:
@@ -132,6 +135,12 @@ def k_end_info(pp: Dict[str, Any]) -> "tuple[float, Optional[str]]":
         own = float(e3.get("stack_mm") or 0.0)
     except (TypeError, ValueError):
         own = 0.0
+    # the flux linked by the coils loses one length per sheet: the factor at any stack, no table and no clamp.
+    # (``k_link`` belongs to the linked-flux factor of end3d_factors; without it no block carries that factor.)
+    if hasattr(_E3F, "k_link") and _E3F.is_linked(e3) and L0 > 0:
+        k = _E3F.k_link(e3.get("link_end_length_mm"), L0)
+        if k is not None:
+            return k, None
     scalar = accepted_factor(e3.get("k_flux"), "k_flux")
     table, stale = k_flux_table(e3)
     if scalar is not None and own > 0 and L0 > 0 and abs(L0 - own) <= 0.05 * L0:

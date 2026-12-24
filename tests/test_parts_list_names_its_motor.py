@@ -177,3 +177,36 @@ def test_the_40_mm_motor_keeps_its_board():
     k, _ = lines(_dump(stator_up_r=20.0))
     assert "40.05" in k["board"]["dimensions"] and k["board"]["total_mass_g"] == 4.0 and k["pins"]["part"] == "Phase pin CIANO40-PIN-C rev 7"
     assert k["pins"]["qty"] == 3 and k["pins"]["total_mass_g"] > 0
+
+
+def _other_coil(d):
+    """The model carries a Fusion coil of 9 turns 2 x 0.3; the motor has 6 turns 2 x 0.55."""
+    for e in d["entries"]:
+        if e["label"] in ("Coil", "Coils"):
+            e["volume"] = 9 * 2.0 * 0.3 * 50.0 * e["n_solids"]
+    return d, [dict(body="Coil", name="num_wires_per_slot", body_value=9.0, motor_value=6.0), dict(body="Coil", name="wire_height", body_value=0.3, motor_value=0.55)]
+
+
+def test_a_fusion_coil_of_another_winding_is_not_listed_as_the_coil_of_the_motor():
+    d, differ = _other_coil(_dump())
+    k, b = lines(d, bodies_differ=differ)
+    c, w = k["coils"], k["wire"]
+    assert "conductor length 450.0 mm per coil" in c["dimensions"]                                       # the drawn body, not 270 / (2 x 0.55)
+    for l in (c, w):
+        assert l["notes"].startswith("NOT THE PART OF THIS MOTOR") and "num_wires_per_slot 9 (the motor has 6)" in l["notes"] and l["to_be_specified"]
+    assert any(t.startswith("Coil: the Fusion body") for t in b["to_be_specified"]) and any("export the Fusion design again" in t for t in b["warnings"])
+    assert not k["stator_lam"]["notes"].startswith("NOT") and not lines()[0]["coils"]["to_be_specified"]
+
+
+def test_the_build_hands_the_difference_to_the_parts_list(tmp_path, monkeypatch):
+    from motor_ai_sim.cad import bom_store
+    d, differ = _other_coil(_dump(wire_height=0.55))
+    p = tmp_path / "dump.json"
+    p.write_text(__import__("json").dumps(d), encoding="utf-8")
+    eff = dict(die="D", config="L.yaml", variant="L", dies_dir=str(tmp_path), material_cards=dict(CARDS), materials=dict(stator_core="20SW1200", magnet="F52SH"),
+               winding={}, bearings={}, files={})
+    none = str(tmp_path / "none")
+    info = bom_store.write(str(p), eff, {"profile": {"motor_id": "x", "materials": MATS}}, str(tmp_path / "x"), materials_library=none, bearings_library=none,
+                           wire_stock=none, bodies_differ=differ)
+    assert any("wire_height 0.3 (the motor has 0.55)" in w for w in info["warnings"])
+    assert "NOT THE PART OF THIS MOTOR" in (tmp_path / "x_BOM.csv").read_text(encoding="utf-8-sig")

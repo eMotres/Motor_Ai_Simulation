@@ -19,8 +19,9 @@ def _yaml(path):
     return yaml.safe_load(open(path, encoding="utf-8")) or {}
 
 
-def assemble(eff, profile, materials_library=None, bearings_library=None, wire_stock=None):
-    """Plain-data inputs of bom.build_bom for one effective machine (store.load_effective) and its profile."""
+def assemble(eff, profile, materials_library=None, bearings_library=None, wire_stock=None, bodies_differ=()):
+    """Plain-data inputs of bom.build_bom for one effective machine (store.load_effective) and its profile.  ``bodies_differ`` = the rows of
+    ``store.fusion_bodies_differ`` (Fusion bodies in the model that were drawn for other dimensions)."""
     cards = dict(eff.get("material_cards") or {})
     lib_path = materials_library or store.default_materials_library()
     extra = list(EXTRA_CARDS) + [e["material"] for e in ((profile["profile"].get("fusion_parts") or {}).get("extras") or [])
@@ -48,7 +49,7 @@ def assemble(eff, profile, materials_library=None, bearings_library=None, wire_s
     return dict(die=eff["die"], config=eff["variant"], motor_id=profile["profile"]["motor_id"], materials=profile["profile"]["materials"],
                 cad_variant=(profile["profile"].get("cad_variant") or eff.get("cad_variant") or "full"),
                 cards=cards, bearing_card=bcard, bearing_card_names=used, wire_stock=ws.get("wires") or [], wire_stock_date=str(ws.get("updated") or ""), winding=eff.get("winding"), sim_materials=eff.get("materials") or {},
-                sim_components=comps, sim_total_kg=total, sim_source=src,
+                bodies_differ=list(bodies_differ or ()), sim_components=comps, sim_total_kg=total, sim_source=src,
                 provenance=dict(store_files={k: v["sha256"][:12] for k, v in (eff.get("files") or {}).items()}))
 
 

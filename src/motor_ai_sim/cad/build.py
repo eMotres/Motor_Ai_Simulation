@@ -62,7 +62,7 @@ def _fc(script, env, args, gui=False):
     return code, st
 
 
-def _bom(work, mid, fcstd, eff, pj, args):
+def _bom(work, mid, fcstd, eff, pj, args, bodies_differ=()):
     """Bill of materials next to the STEP (bom.py / bom_store.py).  Never refuses the build: a failure is recorded in the manifest."""
     from . import bom_store
     dump = os.path.join(work, mid + "_bom_model_dump.json")
@@ -71,7 +71,7 @@ def _bom(work, mid, fcstd, eff, pj, args):
         print("BOM skipped: model dump failed (%s): %s" % (code, st.get("message")))
         return dict(ok=False, message=st.get("message"))
     try:
-        info = bom_store.write(dump, eff, pj, os.path.join(work, mid))
+        info = bom_store.write(dump, eff, pj, os.path.join(work, mid), bodies_differ=bodies_differ)
     except Exception as e:                                           # a BOM problem must not lose a good model
         print("BOM skipped: %s: %s" % (type(e).__name__, e))
         return dict(ok=False, message="%s: %s" % (type(e).__name__, e))
@@ -198,7 +198,7 @@ def build(args):
                 return code
         bom_info = None
         if kind == "store" and not args.no_bom and not args.no_step:
-            bom_info = _bom(work, mid, fcstd, eff, pj, args)
+            bom_info = _bom(work, mid, fcstd, eff, pj, args, pull["summary"]["fusion_bodies_differ"])
         simp = None
         if not args.no_simplified and not args.no_step:
             simp = _simplified(work, mid, fcstd, args)

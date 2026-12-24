@@ -257,6 +257,35 @@ def _extra(model, pattern):
     return [e for e in model.entries if e["label"] not in model.claimed and rx.search(e["label"])]
 
 
+#: active body -> the lines made of it
+BODY_LINES = {"Core": ("stator_lam",), "RotorCore": ("rotor_lam",), "Magnet": ("magnets",), "Coil": ("coils", "wire")}
+
+
+def drawn_wire(inputs, ww, wh):
+    """Strip width and height of the coil body that is in the model: the motor's, unless the body is a Fusion one drawn with another strip."""
+    was = {d["name"]: float(d["body_value"]) for d in inputs.get("bodies_differ") or [] if d["body"] == "Coil"}
+    return was.get("wire_width", ww), was.get("wire_height", wh)
+
+
+def mark_other_bodies(lines, tbs, warns, inputs):
+    """A Fusion body drawn for other dimensions than the motor's (``store.fusion_bodies_differ``) is said in its lines, in the open points and
+    in the warnings: length and mass of such a line are those of the drawn body, not of the part to make."""
+    by = {l["key"]: l for l in lines}
+    for body, keys in BODY_LINES.items():
+        rows = [d for d in inputs.get("bodies_differ") or [] if d["body"] == body]
+        if not rows:
+            continue
+        what = ", ".join("%s %s (the motor has %s)" % (d["name"], _num(d["body_value"], 4), _num(d["motor_value"], 4)) for d in rows)
+        for k in keys:
+            if k in by:
+                by[k]["notes"] = "NOT THE PART OF THIS MOTOR: the Fusion body in the model was drawn with %s; length and mass of this line are " \
+                                 "those of the drawn body. %s" % (what, by[k]["notes"])
+                by[k]["to_be_specified"] = True
+        text = "%s: the Fusion body in the model was drawn with %s - export the Fusion design again" % (body, what)
+        tbs.append(text)
+        warns.append(text)
+
+
 # ------------------------------------------------------------------------------------------------------ the BOM
 def build_bom(dump, inputs):
     if (dump.get("meta") or {}).get("motor_bom_mode") == "fusion_assembly":    # A.7.9 (G2): the passive parts are Fusion bodies (profile.fusion_parts.extras)
@@ -351,10 +380,11 @@ def build_bom(dump, inputs):
         cond = conductor_name(mats.get("Coil", "Copper"))
         rho_cu, cu_src = density_of(mats.get("Coil", "Copper"), inputs)
         cu_vol = coil["volume"]
-        length = cu_vol / (ww * wh)
+        dw, dh = drawn_wire(inputs, ww, wh)
+        length = cu_vol / (dw * dh)
         wire = "%s x %s" % (_num(ww), _num(wh))            # every digit: 0.55 mm is a stock thickness, 0.6 mm another one
         n_coils = coils["n_solids"]
-        enam_sec = (ww + 2 * ins) * (wh + 2 * ins) - ww * wh
+        enam_sec = (dw + 2 * ins) * (dh + 2 * ins) - dw * dh
         rho_en, _ = _card_density(cards, "polyimide")
         rho_en = rho_en or 1420.0
         cu_g = cu_vol * rho_cu * 1e-6
@@ -380,7 +410,7 @@ def build_bom(dump, inputs):
             "simulation lists %d coils per phase, CAD has %d coils of %d turns (single-layer, %s per phase); "
             "length = coil volume / (%s); lead trimming, insulation of joints, lead ends: to be specified" % (
                 length * n_coils / 1000.0, n_coils, cond.lower(), cu_g * n_coils, rho_cu, cu_src, en_g * n_coils, rho_en,
-                _n_cpp, n_coils, turns, _num(n_coils / 3.0, 2), wire),
+                _n_cpp, n_coils, turns, _num(n_coils / 3.0, 2), "%s x %s" % (_num(dw), _num(dh))),
             sim_g=simg("Copper windings"), tbs_text=None)
         lines[-1]["_cu_g_unit"] = cu_g
         lines[-1]["_length_mm"] = length
@@ -727,6 +757,7 @@ def build_bom(dump, inputs):
             "volume %.1f mm3, bbox %s" % (e["volume"], [round(x, 2) for x in e["bbox"]]), None, "model",
             "no rule in bom_core.build_bom: add one (material, source)", tbs_text="classify model object " + e["label"])
 
+    mark_other_bodies(lines, tbs, warns, inputs)
     for i, ln_ in enumerate(lines, 1):
         ln_["item"] = i
 

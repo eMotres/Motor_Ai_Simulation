@@ -113,7 +113,8 @@ def build_bom_fusion(dump, inputs):
         strip = (inputs.get("materials") or {}).get("Coil", "Copper")
         cond = B.conductor_name(strip)
         rho_cu, cu_src = B.density_of(strip, inputs)
-        length = coil["volume"] / (ww * wh)
+        dw, dh = B.drawn_wire(inputs, ww, wh)
+        length = coil["volume"] / (dw * dh)
         n_coils = coils["n_solids"]
         cu_g = coil["volume"] * rho_cu * 1e-6
         add("coils", "Coil (edge-wound flat %s strip, bare) - the Fusion coil" % cond.lower(), "manufactured", n_coils, "pcs", "%s (bare)" % cond,
@@ -176,6 +177,7 @@ def build_bom_fusion(dump, inputs):
         add("x_" + e["label"], "UNCLASSIFIED model object: " + e["label"], "unknown", e["n_solids"], "solids", "?",
             "volume %.1f mm3, bbox %s" % (e["volume"], [round(x, 2) for x in e["bbox"]]), None, "model", "no rule in bom_fusion.build_bom_fusion",
             tbs_text="classify model object " + e["label"])
+    B.mark_other_bodies(lines, tbs, warns, inputs)
     for i, ln_ in enumerate(lines, 1):
         ln_["item"] = i
     totals = B._totals(lines)

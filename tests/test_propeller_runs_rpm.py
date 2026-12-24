@@ -113,6 +113,33 @@ def test_motor_check_refuses_what_the_motor_cannot_hold(monkeypatch):
     assert pda._operating(D, "L12", None, None, True) == (D, None)
 
 
+def test_the_motor_check_of_a_hover_point_counts_the_propellers_own_slipstream(monkeypatch):
+    """Review 2026-12-24: in hover the check took still air, so the Designer refused points the S1 rating of the same motor allows
+    (40 mm motor at 9,000 to 12,000 rpm: 0 N*m).  Air = slipstream factor x sqrt(2T/(rho A)), T from the shaft power at a poor
+    figure of merit; the motor's own factor when it has one."""
+    seen = []
+    monkeypatch.setattr(s1, "load_model", lambda die, cfg: {"thermal_calibration": {"slipstream_factor": 0.53}})
+    monkeypatch.setattr(s1, "continuous_torque", lambda m, rpm, air, **k: (seen.append(air), {"torque_Nm": 0.05 * air, "stops": None})[1])
+
+    def wake(P, D_in):
+        A = math.pi * (D_in * 0.0254) ** 2 / 4.0
+        T = (0.5 * P) ** (2.0 / 3.0) * (2.0 * 1.225 * A) ** (1.0 / 3.0)
+        return math.sqrt(2.0 * T / (1.225 * A))
+    _, mc = pda._operating(D, "L12", 12000.0, 600.0, False, 10)                      # refused before: 0 N*m in still air
+    assert mc["status"] == "ok" and mc["air_speed_ms"] == pytest.approx(0.53 * wake(600.0, 10), rel=1e-4)
+    assert seen == [mc["air_speed_ms"]]
+    _, mc13 = pda._operating(D, "L12", 12000.0, 600.0, False, 13)                    # a larger disc blows slower
+    assert mc13["air_speed_ms"] < mc["air_speed_ms"]
+    monkeypatch.setattr(s1, "load_model", lambda die, cfg: {})                       # no bench factor: the default position, 0.4
+    assert pda._operating(D, "L12", 12000.0, 600.0, False, 10)[1]["air_speed_ms"] == pytest.approx(0.4 * wake(600.0, 10), rel=1e-4)
+    assert pda._operating(D, "L12", 12000.0, 600.0, True, 10)[1]["air_speed_ms"] == 17.0   # flight: the flight speed, as before
+    assert pda._operating(D, "L12", 12000.0, 600.0, False, 10, 40.0)[1]["air_speed_ms"] == 40.0
+    # through the request: the diameter of the vector reaches the check
+    monkeypatch.setattr(s1, "load_model", lambda die, cfg: {"thermal_calibration": {"slipstream_factor": 0.53}})
+    rec = pda.evaluate(pd.seed_vector(D, 10, 2), "L12", rpm=12000.0, power_W=600.0)
+    assert rec["motor_check"]["air_speed_ms"] == pytest.approx(mc["air_speed_ms"], rel=1e-9)
+
+
 def test_stored_run_settings_file_and_runs_routes(monkeypatch):
     monkeypatch.setattr(s1, "load_model", lambda die, cfg: (_ for _ in ()).throw(s1.S1ModelNotFound("none")))
 

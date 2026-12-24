@@ -56,10 +56,25 @@ def _design(polar_source: Any = None, compressibility: Any = None) -> pd.Design:
     return d
 
 
-def _operating(d: pd.Design, op: str, rpm: Any, power_W: Any, flight: bool) -> tuple:
+#: figure of merit the motor check gives a propeller that is not designed yet: a poor one, so the air it counts on is the least there is
+CHECK_FIGURE_OF_MERIT = 0.5
+
+
+def _hover_air(shaft_W: float, diameter_in: Any, factor: Optional[float]) -> tuple:
+    """(air speed at the motor, factor) in the slipstream of a hovering propeller that takes ``shaft_W``: momentum theory with
+    ``CHECK_FIGURE_OF_MERIT``, times the slipstream factor of the S1 rating (the motor's own, else the default position)."""
+    from motor_ai_sim import propeller as pp
+    f, _ = pp.position_factor(None, factor)
+    area = math.pi * (float(diameter_in) * 0.0254) ** 2 / 4.0
+    v_i = (CHECK_FIGURE_OF_MERIT * max(shaft_W, 0.0) / (2.0 * pp.RHO_ISA * area)) ** (1.0 / 3.0)       # P FM = 2 rho A v_i^3
+    return f * 2.0 * v_i, f
+
+
+def _operating(d: pd.Design, op: str, rpm: Any, power_W: Any, flight: bool, diameter_in: Any = None, v_inf: Any = 0.0) -> tuple:
     """Opt-in operating point (rpm and / or shaft power, owner 2026-11-22) and its motor check.  Returns (design, motor_check):
-    the check is the motor's S1 continuous torque at that rpm with the flight speed over the housing (no slipstream credit);
-    a point the motor cannot hold is refused (422); no S1 model = ``unchecked`` (the run says so)."""
+    the check is the motor's S1 continuous torque at that rpm.  Air over the housing: the flight speed in flight (no slipstream
+    credit); in hover the slipstream of the propeller being designed (``diameter_in``, ``_hover_air``), as in the S1 rating of the
+    same motor.  A point the motor cannot hold is refused (422); no S1 model = ``unchecked`` (the run says so)."""
     if rpm is None and power_W is None:
         return d, None
     if op not in d.operating_points:
@@ -77,10 +92,17 @@ def _operating(d: pd.Design, op: str, rpm: Any, power_W: Any, flight: bool) -> t
         return d, {"status": "unchecked", "reason": "no S1 model of %s %s on this server" % (o.die, o.config)}
     except s1.S1Error as exc:
         return d, {"status": "unchecked", "reason": str(exc)}
+    basis = "flight speed over the housing, no slipstream credit" if air else "still air, no slipstream credit"
+    if not flight and isinstance(diameter_in, (int, float)) and not isinstance(diameter_in, bool) and diameter_in > 0:
+        # review 2026-12-24: still air refused hover points the S1 rating of the same motor allows (40 mm motor, 9,000 rpm: 0 N*m)
+        air, f = _hover_air(o.torque_limit_Nm * o.rated_rpm_ref * math.pi / 30.0, diameter_in, s1.model_slipstream(m)[1])
+        basis = "own slipstream in hover, figure of merit %g, slipstream factor %g" % (CHECK_FIGURE_OF_MERIT, f)
+        if isinstance(v_inf, (int, float)) and not isinstance(v_inf, bool) and math.isfinite(v_inf) and v_inf > air:
+            air, basis = float(v_inf), "flight speed over the housing, no slipstream credit"
     env = s1.continuous_torque(m, o.rated_rpm_ref, air)
     mc = {"status": "ok" if o.torque_limit_Nm <= env["torque_Nm"] else "exceeds", "rpm": o.rated_rpm_ref,
           "torque_needed_Nm": o.torque_limit_Nm, "torque_continuous_Nm": env["torque_Nm"], "air_speed_ms": air,
-          "air_basis": "flight speed over the housing, no slipstream credit" if air else "still air, no slipstream credit",
+          "air_basis": basis,
           "stops": env["stops"], "model": "S1 %s %s" % (o.die, o.config)}
     if mc["status"] == "exceeds":
         raise ApiProblem(422, {"message": "the motor cannot hold %.3f N*m continuously at %.0f rpm (S1: %.3f N*m)"
@@ -173,8 +195,8 @@ def evaluate(vec: Any, op: str, v_inf: float = 0.0, polar_source: Any = None, fl
     d = _design(polar_source, compressibility)
     if not isinstance(flight, bool):
         raise ApiProblem(422, "flight must be true or false")
-    d, mc = _operating(d, op, rpm, power_W, flight)
     v = _clean_vector(vec)
+    d, mc = _operating(d, op, rpm, power_W, flight, v.get("diameter_in"), v_inf)
     if op not in d.operating_points:
         raise ApiProblem(422, "unknown operating point %r; known: %s" % (op, sorted(d.operating_points)))
     if not (isinstance(v_inf, (int, float)) and math.isfinite(v_inf) and 0.0 <= v_inf <= 60.0):
@@ -288,7 +310,7 @@ def optimize(vec: Any, op: str, pop: Any = 12, generations: Any = 6, seed: Any =
         raise ApiProblem(422, "min_safety_factor must be a number")
     if not isinstance(flight, bool):
         raise ApiProblem(422, "flight must be true or false")
-    d, mc = _operating(d, op, rpm, power_W, flight)
+    d, mc = _operating(d, op, rpm, power_W, flight, v.get("diameter_in"))
     kw: Dict[str, Any] = {"pop": pop, "generations": generations, "seed": seed, "enforce_tip_mach": enforce_tip_mach,
                           "tip_mach_limit": tip_mach_limit, "store_dir": _draft_dir() / "_runs"}
     if objectives is not None:

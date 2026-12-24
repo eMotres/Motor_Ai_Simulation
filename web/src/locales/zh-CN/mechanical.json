@@ -46,5 +46,9 @@
     "mpaError": "0 < p ≤ 5 MPa",
     "badge": "磁拉力 {mpa} MPa",
     "summary": "磁拉力，{source}：气隙面峰值 {peak} MPa，平均 {mean} MPa，每极 {perPole} kN；面积分与磁场校核比 {ratio}。"
+  },
+  "liftOff": {
+    "fromZero": "从 0 rpm 起",
+    "notKnown": "未知"
   }
 }

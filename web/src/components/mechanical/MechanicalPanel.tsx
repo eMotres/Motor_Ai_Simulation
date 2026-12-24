@@ -58,6 +58,7 @@ import { pullMpaError } from '../../lib/mechPull';
  *  first part of this panel that is translated (EN + zh-CN). */
 const tx = nsT('mechanical');
 import type { MechView } from './fieldAdapters';
+import { liftOffView } from './liftOff';
 import SolveGate from '../common/SolveGate';
 
 /** Tooltip on a Select: keep the hint UNDER the menu the Select opens (MUI
@@ -626,11 +627,15 @@ const MechanicalPanel: React.FC = () => {
     return out;
   }, []);
 
-  const liftOffText = (key: string): string => {
-    const v = res?.lift_off_rpm?.[key];
-    if (v === null || v === undefined) return '—';
-    if (v <= 0) return 'from 0 rpm';
-    return `${Math.round(v).toLocaleString()} rpm`;
+  /** text and colour of a lift-off tile; `needRpm` = the speed it must reach shut */
+  const liftOffTile = (key: string, needRpm: number): { text: string; colour: string } => {
+    const v = liftOffView(res?.lift_off_rpm?.[key], res?.lift_off_status?.[key], needRpm);
+    const rpm = `${Math.round(v.rpm ?? 0).toLocaleString()} rpm`;
+    const text = { speed: rpm, above: `> ${rpm}`, none: '—',
+      standstill: tx('liftOff.fromZero'), unknown: tx('liftOff.notKnown') }[v.kind];
+    const colour = { good: '#4ade80', bad: '#f87171', warn: '#fbbf24',
+      neutral: 'var(--text-0)' }[v.tone];
+    return { text, colour };
   };
 
   /* Which cases this RESULT has, read off the answer instead of assumed.
@@ -1317,8 +1322,8 @@ const MechanicalPanel: React.FC = () => {
               <Box>
                 <Typography sx={lbl}>Magnet lift-off</Typography>
                 <Typography sx={{ fontSize: 13, fontWeight: 700, fontFamily: 'monospace',
-                  color: (res.lift_off_rpm.magnet_rotor ?? 0) > res.rpm ? '#4ade80' : '#f87171' }}>
-                  {liftOffText('magnet_rotor')}
+                  color: liftOffTile('magnet_rotor', res.rpm).colour }}>
+                  {liftOffTile('magnet_rotor', res.rpm).text}
                 </Typography>
               </Box>
             </Tooltip>
@@ -1327,8 +1332,8 @@ const MechanicalPanel: React.FC = () => {
                 <Box>
                   <Typography sx={lbl}>Sleeve lift-off</Typography>
                   <Typography sx={{ fontSize: 13, fontWeight: 700, fontFamily: 'monospace',
-                    color: (res.lift_off_rpm.sleeve_rotor ?? 0) > res.overspeed_rpm ? '#4ade80' : '#f87171' }}>
-                    {liftOffText('sleeve_rotor')}
+                    color: liftOffTile('sleeve_rotor', res.overspeed_rpm).colour }}>
+                    {liftOffTile('sleeve_rotor', res.overspeed_rpm).text}
                   </Typography>
                 </Box>
               </Tooltip>

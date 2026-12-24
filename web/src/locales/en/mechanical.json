@@ -46,5 +46,9 @@
     "mpaError": "0 < p ≤ 5 MPa",
     "badge": "pull {mpa} MPa",
     "summary": "Magnetic pull, {source}: {peak} MPa peak, {mean} MPa mean on the gap faces, {perPole} kN per pole; surface against field check {ratio}."
+  },
+  "liftOff": {
+    "fromZero": "from 0 rpm",
+    "notKnown": "not known"
   }
 }

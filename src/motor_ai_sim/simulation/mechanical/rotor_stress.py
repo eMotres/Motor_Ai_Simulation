@@ -2642,6 +2642,65 @@ def _torque_path(ifaces: Dict[str, Any], torque_nm: float, sol,
             "capacity_nm": cap}
 
 
+def contact_settled(sol) -> bool:
+    """The contact solve ended in a state a separation joint can be in: its
+    active set settled and no closed separable pair pulls."""
+    return bool(sol.converged) and bool(getattr(sol, "consistent", True))
+
+
+def lift_off_search(solved: Dict[float, Optional[float]], solve_open,
+                    threshold: float, steps: int = 4) -> Dict[str, Any]:
+    """Where a separation joint lifts off, from SETTLED solves only.
+
+    ``solved`` maps the load multiplier k (speed squared over the analysed
+    speed squared) of every case already solved to the open share of the joint,
+    ``None`` where that solve did not settle: an unsettled active set says
+    nothing about the joint, neither "open" nor "shut".  ``solve_open(k)`` makes
+    one more solve and returns ``(open share or None, "ok" | "failed" |
+    "budget")``.
+
+    Returns ``{"status", "k", "bracket"}``.  ``status`` is ``found`` (``k`` =
+    the open end of ``bracket``, both ends settled), ``from_standstill``
+    (``k`` = 0), ``not_observed`` (shut at every solved speed), ``failed`` (a
+    solve the answer needs did not settle) or ``not_computed`` (no solves left
+    to bracket it)."""
+    ks = sorted(solved)
+    known = [(k, solved[k]) for k in ks if solved[k] is not None]
+    unknown = [k for k in ks if solved[k] is None]
+    opened = [k for k, f in known if f > threshold]
+    if not opened:
+        # the highest speed says "shut" only if it was really solved
+        ok = bool(known) and not (unknown and unknown[-1] > known[-1][0])
+        return {"status": "not_observed" if ok else "failed",
+                "k": None, "bracket": None}
+    hi = opened[0]
+    shut = [k for k, f in known if k < hi and f <= threshold]
+    if hi <= 0.0:
+        return {"status": "from_standstill", "k": 0.0, "bracket": None}
+    if shut:
+        lo = shut[-1]
+    else:
+        if 0.0 in solved:
+            return {"status": "failed", "k": None, "bracket": None}
+        f0, why = solve_open(0.0)
+        if f0 is None:
+            return {"status": "failed" if why == "failed" else "not_computed",
+                    "k": None, "bracket": None}
+        if f0 > threshold:
+            return {"status": "from_standstill", "k": 0.0, "bracket": None}
+        lo = 0.0
+    for _ in range(int(steps)):
+        mid = 0.5 * (lo + hi)
+        f, _why = solve_open(mid)
+        if f is None:
+            break                  # neither end may move on an unsettled solve
+        if f > threshold:
+            hi = mid
+        else:
+            lo = mid
+    return {"status": "found", "k": hi, "bracket": (lo, hi)}
+
+
 def solve_rotor_stress(polys: dict,
                        assignments: Optional[dict],
                        rpm: float,
@@ -3384,7 +3443,9 @@ def solve_rotor_stress(polys: dict,
     if _pk_open0 is not None:
         warm = _pk_open0.copy()
     sols: Dict[str, Any] = {}
-    of_cache: Dict[float, Dict[str, float]] = {}
+    #: open share per joint at every solved k; None where the solve did not
+    #: settle, because such a state says nothing about a joint
+    of_cache: Dict[float, Optional[Dict[str, float]]] = {}
 
     def _run(k: float, warm_set, phase: Optional[str] = None):
         # `use_centrifugal` is a multiplier, not a branch: loads='torque' is the
@@ -3521,7 +3582,7 @@ def solve_rotor_stress(polys: dict,
                             "contact iterations")
         warm = sol.closed if _pk_open0 is None else _pk_open0.copy()
         sols[case] = sol
-        of_cache[k] = _open_fracs(sol)
+        of_cache[k] = _open_fracs(sol) if contact_settled(sol) else None
     led.phase("post-processing (stress recovery, safety factors)")
 
     # Rotor OD nodes — the air-gap closure is their radial growth.
@@ -4103,30 +4164,37 @@ def solve_rotor_stress(polys: dict,
     # so the crossing is bracketed by the cases already solved and then bisected
     # with a hard budget of ``lift_off_solves`` extra solves.
     lift_off: Dict[str, Any] = {}
+    #: why a number is there or not: ``lift_off_search`` for a separation joint,
+    #: "tension" / "no_tension" for a tie, "absent" / "not_applicable" else
+    lift_off_state: Dict[str, Any] = {}
     budget = max(int(lift_off_solves), 0)
 
-    def _of(k: float, label: str) -> float:
+    def _of(k: float, label: str) -> Tuple[Optional[float], str]:
         nonlocal budget
         if k not in of_cache:
             if budget <= 0:
-                return float("nan")
+                return None, "budget"
             budget -= 1
-            of_cache[k] = _open_fracs(
-                _run(k, warm, f"lift-off search: {label}"))
-        return of_cache[k].get(label, 0.0)
+            _s = _run(k, warm, f"lift-off search: {label}")
+            of_cache[k] = _open_fracs(_s) if contact_settled(_s) else None
+        fr = of_cache[k]
+        return ((None, "failed") if fr is None
+                else (float(fr.get(label, 0.0)), "ok"))
 
-    k_over = overspeed_factor ** 2
     lift_off_na: Dict[str, str] = {}
     for it in cs.interfaces:
         label = it.label
         if it.n_facets == 0 or rpm <= 0:
             lift_off[label] = None
+            lift_off_state[label] = {
+                "status": "absent" if it.n_facets == 0 else "not_applicable"}
             continue
         if (_pk_g0 is not None and it.unilateral
                 and PART_MAGNET in (it.part_a, it.part_b)):
             # open at standstill BY DESIGN: the drawn clearance (2026-11-25)
             lift_off[label] = None
             lift_off_na[label] = "n/a: drawn clearance"
+            lift_off_state[label] = {"status": "not_applicable"}
             continue
         if not it.unilateral:
             # A bonded/sliding tie never opens — report the speed at which it
@@ -4137,46 +4205,28 @@ def solve_rotor_stress(polys: dict,
             tens = [k_ for cn, k_ in cases.items()
                     if results[cn]["interfaces"][label]["lift_off"]]
             lift_off[label] = (rpm * math.sqrt(min(tens)) if tens else None)
+            lift_off_state[label] = {"status": "tension" if tens
+                                     else "no_tension"}
             continue
-        if case_mode == "single":
-            # Only k = 1 has been solved.  If the joint is still shut at the one
-            # speed we were asked about, that is the honest answer — "not up to
-            # this speed" — and nothing above it may be claimed.  If it HAS
-            # opened, bracket downwards: k = 0 costs one of the budgeted solves,
-            # and it is only spent on a joint that has actually let go.
-            f1 = of_cache[1.0][label]
-            if f1 <= open_verdict:
-                lift_off[label] = None
-                continue
-            f0 = _of(0.0, label)
-            if not np.isfinite(f0):
-                lift_off[label] = None       # no budget left to bracket it
-                continue
-            if f0 > open_verdict:
-                lift_off[label] = 0.0
-                continue
-            lo, hi = 0.0, 1.0
-        else:
-            f0, f1, f2 = (of_cache[0.0][label], of_cache[1.0][label],
-                          of_cache[k_over][label])
-            if f0 > open_verdict:
-                lift_off[label] = 0.0
-                continue
-            lo, hi = (0.0, 1.0) if f1 > open_verdict else (
-                (1.0, k_over) if f2 > open_verdict else (None, None))
-            if lo is None:
-                lift_off[label] = None       # beyond overspeed
-                continue
-        for _ in range(4):
-            mid = 0.5 * (lo + hi)
-            v = _of(mid, label)
-            if not np.isfinite(v):
-                break
-            if v > open_verdict:
-                hi = mid
-            else:
-                lo = mid
-        lift_off[label] = rpm * math.sqrt(hi)
+        # In single-speed mode only k = 1 has been solved.  If the joint is
+        # still shut there, that is the honest answer — "not up to this speed" —
+        # and nothing above it may be claimed.  If it HAS opened, the search
+        # brackets downwards: k = 0 costs one of the budgeted solves, and it is
+        # only spent on a joint that has actually let go.
+        _known = {k_: (None if of_cache[k_] is None
+                       else float(of_cache[k_].get(label, 0.0)))
+                  for k_ in cases.values()}
+        _found = lift_off_search(_known, lambda k_, lb=label: _of(k_, lb),
+                                 open_verdict)
+        lift_off[label] = (None if _found["k"] is None
+                           else rpm * math.sqrt(_found["k"]))
+        lift_off_state[label] = {
+            "status": _found["status"],
+            "bracket_rpm": ([rpm * math.sqrt(_k) for _k in _found["bracket"]]
+                            if _found["bracket"] else None),
+            "solved_to_rpm": max((rpm * math.sqrt(_k) for _k, _f in
+                                  _known.items() if _f is not None),
+                                 default=None)}
 
     # ── the one number a sector does NOT read the same way (2026-09-09) ──────
     # `rotor_od_growth_um` is the largest radial growth of the nodes within
@@ -4347,6 +4397,7 @@ def solve_rotor_stress(polys: dict,
                       for n, pm in mech.items()},
         "cases": results,
         "lift_off_rpm": lift_off,
+        "lift_off_status": lift_off_state,
         # meshed vs drawn part areas, machine scale (2026-10-25, B1)
         "mass_check": {k: v for k, v in mass_check.items()},
     }

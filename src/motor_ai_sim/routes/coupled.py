@@ -5061,7 +5061,9 @@ def _hold_record(plan: Dict[str, Any], *, i_now: float,
                 **({"target_nm": plan["target_nm"]}
                    if plan.get("target_nm") is not None else {}),
                 "note": plan.get("note")}
-    t_last = None if not pts else float(pts[-1][1])
+    # the reported pass's own torque: the last solved one may have been refused
+    t_last = (float(plan["target_nm"]) * (1.0 + float(err_pct) / 100.0)
+              if err_pct is not None else float(pts[-1][1]) if pts else None)
     held = err_pct is not None and abs(float(err_pct)) <= float(plan["tol_pct"])
     blk: Dict[str, Any] = {
         "basis": "held_torque",
@@ -7330,7 +7332,7 @@ def _run(body: Dict[str, Any],
             # torque and, when it misses, re-solved at the SAME temperatures
             # with the corrected current — at most HOLD_LIMIT_MAX_PASSES
             # times.  A re-solve that is refused keeps the pass before it.
-            _i_loop = hold_i
+            _i_loop, _hold_loop = hold_i, (hold_err, hold_at)
             _pt_known = _reuse_lim      # the reused pass is already in the list
             while hold_on and limited and _em_lim:
                 _t_l = _shaft_torque_nm(_em_lim.get("summary") or {})[0]
@@ -7450,6 +7452,11 @@ def _run(body: Dict[str, Any],
                         refusal_code = "limited_pass_refused"
                         log.warning("coupled: %s", refusal)
                         limited = _em_lim = None
+                        # …and so are the current and its torque
+                        if hold_on:
+                            hold_i = _i_loop
+                            hold_err, hold_at = _hold_loop
+                            body = dict(body, I_phase_rms=hold_i)
                         break
                     finally:
                         _ml.BEARING_TEMP_C.reset(_tok)

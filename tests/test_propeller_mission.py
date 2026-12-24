@@ -163,6 +163,22 @@ def test_the_motor_is_cooled_by_the_same_slipstream_as_in_the_s1_rating():
         assert pm.motor_air_ms(f, prop.diameter_m, rho, T) == pytest.approx(pp.cooling_air_speed_ms(prop, 3000.0, rho, factor=f))
 
 
+def test_the_tip_mach_number_of_level_flight_is_the_advancing_blades():
+    """Independent review 2026-12-24: the flight speed of a rotor flying edgewise adds to the tip speed of the advancing blade; the
+    root of the sum of squares (0.4 % at 15 m/s) is the formula of a propeller flying along its shaft."""
+    D, a = 0.3, 340.3
+    rot = math.pi * D * 9000.0 / 60.0
+    assert pm.tip_mach_at(D, 9000.0, 0.0, a) == pytest.approx(rot / a)
+    assert pm.tip_mach_at(D, 9000.0, 20.0, a) == pytest.approx((rot + 20.0) / a)
+    assert pm.tip_mach_at(D, 9000.0, 20.0, a, 90.0) == pytest.approx(math.hypot(rot, 20.0) / a)          # along the shaft: the old value
+    cfg, ms = _ms()
+    rows = _curve(D, 0.10, 0.045, 12000.0)
+    fp = pm.flight_point(FakeCtx(), rows, D, ms, 20.0, "mean")["point"]
+    tilt = math.atan2(0.5 * ms["rho"] * 20.0 ** 2 * ms["f_m2"], ms["W_N"])
+    rot = math.pi * D * fp["rpm"] / 60.0
+    assert fp["tip_mach"] == pytest.approx(math.hypot(rot + 20.0 * math.cos(tilt), 20.0 * math.sin(tilt)) / ms["a_snd"])
+
+
 # ---------------------------------------------------------------- validation
 def _body(**over):
     b = {"motor": {"die": "TEST DIE", "config": "L1"}, "battery": {"cells_s": 6, "capacity_ah": 16.0},

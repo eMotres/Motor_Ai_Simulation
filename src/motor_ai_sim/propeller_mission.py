@@ -304,8 +304,12 @@ def at_rpm(rows: Sequence[Row], rpm: float) -> Optional[Tuple[float, float]]:
     return None
 
 
-def tip_mach_at(D_m: float, rpm: float, v_ms: float, a_snd: float) -> float:
-    return math.hypot(math.pi * D_m * rpm / 60.0, v_ms) / a_snd
+def tip_mach_at(D_m: float, rpm: float, v_ms: float, a_snd: float, tilt_deg: float = 0.0) -> float:
+    """Highest Mach number at the blade tip of a rotor in level flight.  The rotor flies edgewise, tilted forward by ``tilt_deg`` only:
+    the advancing blade meets its own rotational speed PLUS the in-plane flight speed V cos a, and V sin a across it (helicopter
+    practice: M_adv = M_tip (1 + mu)).  hypot(rotational, V) holds for a propeller flying along its shaft, not here."""
+    a = math.radians(tilt_deg)
+    return math.hypot(math.pi * D_m * rpm / 60.0 + v_ms * math.cos(a), v_ms * math.sin(a)) / a_snd
 
 
 def cut_at_mach(rows: Sequence[Row], D_m: float, a_snd: float, limit: float) -> List[Row]:
@@ -1090,7 +1094,7 @@ def _pt_summary(ms: Mapping[str, Any], D_m: float, fl: Mapping[str, Any], mp: Ma
             "shaft_W": mp.get("shaft_W"), "current_A": mp.get("current_A"), "pack_power_W": pack.get("P_draw_W"),
             "pack_current_A": pack.get("I_bus_A"), "pack_V": pack.get("V_V"), "motor_eta": mp.get("eta_motor"),
             "T_winding_C": mp.get("T_winding_C"), "T_magnet_C": mp.get("T_magnet_C"), "voltage_status": mp.get("voltage_status"),
-            "verification": mp.get("verification"), "tip_mach": tip_mach_at(D_m, fl["rpm"], fl["V"], ms["a_snd"]), "mu": fl.get("mu")}
+            "verification": mp.get("verification"), "tip_mach": tip_mach_at(D_m, fl["rpm"], fl["V"], ms["a_snd"], fl["tilt_deg"]), "mu": fl.get("mu")}
 
 
 def flight_point(ctx: MotorCtx, rows: Sequence[Row], D_m: float, ms: Mapping[str, Any], V: float, which: str = "mean",

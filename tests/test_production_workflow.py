@@ -104,6 +104,11 @@ def test_proposal_lifecycle_and_revisions(prod_env):
     rev_number = prop_impl["linked_revision"]
     assert rev_number is not None
 
+    # a second click, or a late "reject", publishes nothing more and does not touch the decision
+    for action in ("implement", "reject", "accept"):
+        again = client.post(f"/api/production/{DIE}/{CONFIG}/proposals/{prop_id}/{action}", headers=engineer)
+        assert again.status_code == 409 and rev_number in again.json()["detail"], action
+
     # Verify revision in revisions list
     revs_res = client.get(f"/api/production/{DIE}/{CONFIG}/revisions", headers=oem_nda)
     assert revs_res.status_code == 200

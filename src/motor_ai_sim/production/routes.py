@@ -3175,6 +3175,8 @@ async def _decide_proposal(request: Request, die: str, config: str, proposal_id:
     def mut(d):
         for p in d.setdefault("proposals", []):
             if isinstance(p, dict) and p.get("id") == proposal_id:
+                if p.get("status") == "implemented":                 # its revision is published: a second click must not publish another one
+                    raise HTTPException(status_code=409, detail="This proposal is implemented already (revision %s)." % (p.get("linked_revision") or "-"))
                 p["status"] = action
                 p["resolved_at"] = _now()
                 if note:

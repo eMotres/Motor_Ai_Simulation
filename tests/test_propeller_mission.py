@@ -963,3 +963,20 @@ def test_the_own_curve_says_at_which_speeds_it_leaves_the_section_data_and_drops
     assert flags == ["prandtl_glauert:2000-9000", "re_outside_tables:2000-4000"]
     # the load at the dropped speed comes from its neighbours, not from the value that reads high
     assert pm.at_rpm(rows, 6000.0)[0] < 1.3 * 1e-7 * 6000.0 ** 2
+
+
+def test_the_battery_presets_are_the_resistance_of_a_cell_times_its_capacity():
+    """Review 2026-12-24: the presets carried the resistance of one cell (0.015 and 0.004 ohm) in a field that is ohm * Ah, so a pack
+    sagged four times too little: a 6S 8 Ah li-ion pack had 11 mohm instead of 46 mohm."""
+    from motor_ai_sim import charge_analytic
+    for chem, ah, lo, hi in (("li-ion-21700", 4.5, 10.0, 20.0), ("lipo", 5.0, 1.0, 4.0), ("lihv", 5.0, 1.0, 4.0)):
+        mohm = 1000.0 * pm.CHEMISTRIES[chem]["r_cell_ohm_ah"] / ah
+        assert lo <= mohm <= hi, "%s: %.2f mohm for a cell of %g Ah" % (chem, mohm, ah)
+    # the battery module of the charging pages describes the same li-ion cell
+    assert 1000.0 * pm.CHEMISTRIES["li-ion-21700"]["r_cell_ohm_ah"] / 4.5 == pytest.approx(charge_analytic._R_INT_DEFAULT_MOHM["nmc"], rel=0.25)
+    cfg = pm.validate_inputs({"motor": {"die": "A", "config": "B"}, "battery": {"cells_s": 6, "capacity_ah": 8.0}})
+    pk = pm.battery_numbers(cfg["battery"])
+    assert 1000.0 * pk["R_pack_ohm"] == pytest.approx(46.5, abs=0.1)
+    # 1000 W from the pack: 52.2 A at 19.2 V; with the old preset 47.5 A at 21.1 V
+    st = pm.pack_state(pk, 1000.0, "mean")
+    assert st["V_V"] == pytest.approx(19.18, abs=0.05) and st["I_bus_A"] == pytest.approx(52.2, abs=0.3)

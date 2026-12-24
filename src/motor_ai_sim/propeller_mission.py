@@ -52,9 +52,13 @@ MODULATION = 0.95               # estimate models: share of the pack voltage the
 CHEMISTRIES: Dict[str, Dict[str, Any]] = {
     # r_cell_ohm_ah: internal resistance of one series position times the pack capacity [ohm * Ah]; the pack's R is
     # S * r_cell_ohm_ah / capacity_Ah (more parallel cells, less resistance).  Editable in the UI.
-    "li-ion-21700": {"label": "Li-ion 21700", "v_nom": 3.6, "v_min": 2.8, "v_max": 4.2, "wh_per_kg": 250.0, "r_cell_ohm_ah": 0.015},
-    "lipo": {"label": "LiPo", "v_nom": 3.7, "v_min": 3.5, "v_max": 4.2, "wh_per_kg": 160.0, "r_cell_ohm_ah": 0.004},
-    "lihv": {"label": "LiHV", "v_nom": 3.85, "v_min": 3.5, "v_max": 4.35, "wh_per_kg": 170.0, "r_cell_ohm_ah": 0.004},
+    # The presets since 2026-12-24 (before, the resistance of ONE cell stood here without its capacity: 0.015 and 0.004):
+    #   li-ion       0.062: a 4.5 Ah 21700 power cell, at most 13.8 mohm DC (10 A for 10 s, the manufacturer's product page);
+    #   LiPo, LiHV   0.012: a 22 Ah 6S drone pack, at most 3 mohm for the whole pack (its data sheet) = 0.011; new 5 Ah cells
+    #                       1 to 4 mohm at 22 degC (published guide) = 0.005 to 0.020.
+    "li-ion-21700": {"label": "Li-ion 21700", "v_nom": 3.6, "v_min": 2.8, "v_max": 4.2, "wh_per_kg": 250.0, "r_cell_ohm_ah": 0.062},
+    "lipo": {"label": "LiPo", "v_nom": 3.7, "v_min": 3.5, "v_max": 4.2, "wh_per_kg": 160.0, "r_cell_ohm_ah": 0.012},
+    "lihv": {"label": "LiHV", "v_nom": 3.85, "v_min": 3.5, "v_max": 4.35, "wh_per_kg": 170.0, "r_cell_ohm_ah": 0.012},
 }
 
 

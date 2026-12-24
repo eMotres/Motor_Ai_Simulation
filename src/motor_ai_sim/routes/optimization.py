@@ -1575,11 +1575,19 @@ def _final_resolution(steps: int, gap_layers, overrides: Optional[Dict[str, Any]
             max(float(_resolve_gap_layers(gap_layers)[0]), rows, _FINAL_MIN_ROWS))
 
 
+#: What the second gap row costs beside the frames: 40 mm 12s14p 366 s at 48 / 1 against 1348 s at 108 / 2, 200 mm 24s28p 169 s
+#: against 639 s (2026-12-24, periodic method, one thread) = 1.64 and 1.68 times the ratio of the frames.
+_FINAL_ROWS_TIME = 1.65
+
+
 def _final_solves_quote(s_per_eval: float, steps: int, gap_layers, workers: int, finalists: int = 3) -> Dict[str, Any]:
     """What the final validation of a run costs: baseline A alone, then baseline B and the finalists together, each at the final
-    resolution.  A solve's time grows with its frames; ``s_per_eval`` is the price of one evaluation of the search."""
+    resolution.  A solve's time grows with its frames and with the finer gap; ``s_per_eval`` is the price of one evaluation of the
+    search."""
     fs, rows = _final_resolution(int(steps), gap_layers)
     one = float(s_per_eval) * fs / float(max(1, int(steps)))
+    if rows > float(_resolve_gap_layers(gap_layers)[0]) + 1e-9:
+        one *= _FINAL_ROWS_TIME
     together = max(1, min(1 + int(finalists), int(workers)))
     return {"n_solves": 2 + int(finalists), "steps_per_period": fs, "gap_layers": rows, "s_per_solve": round(one, 2),
             "wall_seconds": int(round(one * (1 + math.ceil((1 + int(finalists)) / float(together))))),

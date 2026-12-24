@@ -92,9 +92,22 @@ def test_the_quote_of_a_one_click_run_counts_the_final_solves():
         cost, ev = plan["cost"], plan["eval"]
         fin = cost["final_solves"]
         assert fin["steps_per_period"] >= 96 and fin["gap_layers"] >= 2.0 and fin["n_solves"] == 5
-        assert fin["s_per_solve"] == pytest.approx(cost["s_per_eval"] * fin["steps_per_period"] / ev["steps_per_period"], abs=0.02)
+        finer = O._FINAL_ROWS_TIME if fin["gap_layers"] > float(O._resolve_gap_layers(ev["gap_layers"])[0]) else 1.0
+        assert fin["s_per_solve"] == pytest.approx(cost["s_per_eval"] * fin["steps_per_period"] / ev["steps_per_period"] * finer, abs=0.02)
         assert cost["est_cpu_seconds"] == int(round(plan["budget_evals"] * cost["s_per_eval"])) + fin["cpu_seconds"]
         assert cost["est_wall_seconds"] > fin["wall_seconds"] >= 2 * int(fin["s_per_solve"])
+
+
+@pytest.mark.parametrize("search_s, final_s", [(366.2, 1348.1), (169.3, 639.1)])
+def test_the_quote_of_a_final_solve_is_what_it_took(monkeypatch, search_s, final_s):
+    """Two machines, 48 steps with one gap row against 108 with two; without the finer gap the quote was 40 % too low."""
+    monkeypatch.setattr(O, "_final_resolution", lambda *a, **k: (108, 2.0))
+    assert O._final_solves_quote(search_s, 48, 1.0, 4)["s_per_solve"] == pytest.approx(final_s, rel=0.05)
+
+
+def test_the_quote_of_a_run_that_has_two_gap_rows_already_counts_the_frames_only(monkeypatch):
+    monkeypatch.setattr(O, "_final_resolution", lambda *a, **k: (108, 2.0))
+    assert O._final_solves_quote(100.0, 108, 2.0, 4)["s_per_solve"] == pytest.approx(100.0)
 
 
 def test_an_evaluation_reports_the_memory_it_took():

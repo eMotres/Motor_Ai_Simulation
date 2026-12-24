@@ -1313,7 +1313,11 @@ def build_datasheet(*, die: str, cfg: str, die_doc: Dict[str, Any],
     mass = ([float(_mi["full_kg"]) if (m is not None and not _partial) else m for m in mass_active])
     mass_full_for_km = float(_mi["full_kg"]) if (not _partial and _mi.get("full_kg")) else None
 
-    row("Power (kW)", P_kw, "shaft power at this point", 2, bold=True)
+    def _fine(vals: List[Any]) -> List[Any]:
+        """The digits of the catalogue row: a 6 W motor printed 0.01 kW."""
+        return [_num(v, _DH.decimals(v)) for v in vals]
+
+    row("Power (kW)", _fine(P_kw), "shaft power at this point", 9, bold=True)
     # WHICH SHAFT-POWER CONVENTION EACH COLUMN IS ON (owner 2026-11-25, motor_ai_sim.shaft_convention): a duty solved
     # before it keeps its numbers, so its power and efficiency put every loss on the electrical side
     _conv = [_g(d, "summary.shaft_convention") == "fe_on_shaft_k3d_v1" for d in duties]
@@ -1327,7 +1331,7 @@ def build_datasheet(*, die: str, cfg: str, die_doc: Dict[str, Any],
         row("Torque basis", [{_DH.SHAFT: "shaft", _DH.FIELD_K: "electromagnetic", _DH.EM_3D: "electromagnetic", _DH.EM_2D: "electromagnetic, 2-D",
                               _DH.AS_STORED: "as saved"}[_head[id(d)]["basis"]] for d in duties],
             "what the torque of each column is: " + "; ".join(_DH.TORQUE_WORDS[b] for b in _bases), 0)
-    row("Torque (N·m)", T_nm, _DH.TORQUE_WORDS[_bases[0]] if len(_bases) == 1 else "see the torque basis of each column above", 2, bold=True)
+    row("Torque (N·m)", _fine(T_nm), _DH.TORQUE_WORDS[_bases[0]] if len(_bases) == 1 else "see the torque basis of each column above", 9, bold=True)
     row("Speed (rpm)", [_g(d, "rpm") for d in duties], "", 0, bold=True)
     poles = int(geo.get("num_poles") or 0)
     row("Electrical frequency (Hz)",

@@ -51,6 +51,13 @@ def _num(v: Any) -> Optional[float]:
     return f if math.isfinite(f) else None
 
 
+def decimals(v: Any) -> int:
+    """The decimals a torque or a power is stored and shown with: two, and never fewer than four significant digits (a 6.3 W point
+    read 0.01 kW)."""
+    x = _num(v)
+    return 2 if not x else max(2, 3 - math.floor(math.log10(abs(x))))
+
+
 def _map(v: Any) -> Mapping[str, Any]:
     return v if isinstance(v, Mapping) else {}
 

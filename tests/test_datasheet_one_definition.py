@@ -111,6 +111,11 @@ def test_columns_on_different_bases_say_so():
     assert rows["Torque basis"][0] in ("shaft", "as saved") and rows["Torque basis"][1] == "electromagnetic"
 
 
+def test_a_small_motor_keeps_its_digits():
+    rows, _ = card(duty(earlier(t=0.02, loss=1.5, amps=2.0), torque=0.02, power=0.02 * W / 1000, eta=None, loss=1.5))
+    assert rows["Power (kW)"][0] == pytest.approx(K * 0.02 * W / 1000, rel=5e-4) and rows["Torque (N·m)"][0] == pytest.approx(0.019)
+
+
 def test_nothing_delivered_has_no_efficiency_on_the_card(bearings):
     rows, _ = card(duty(earlier(t=0.0, amps=0.0), torque=0.0, power=0.0, eta=0.0), **bearings)
     assert rows["Electromagnetic efficiency (%)"][0] in (None, "—", "-", "") and rows["Shaft efficiency (%)"][0] in (None, "—", "-", "")

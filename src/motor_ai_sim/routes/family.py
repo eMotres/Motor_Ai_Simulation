@@ -4547,7 +4547,8 @@ def _card_number(v: Any) -> float:
     x = float(v)
     if not math.isfinite(x):
         raise HTTPException(422, detail=f"not a number: {v!r}")
-    return round(x, 2 if x == 0.0 else max(2, 3 - math.floor(math.log10(abs(x)))))
+    from motor_ai_sim.duty_headline import decimals
+    return round(x, decimals(x))
 
 
 #: What ``_upsert_duty`` writes, keeps or drops by its own rules; every other key of a stored duty survives a re-save untouched.

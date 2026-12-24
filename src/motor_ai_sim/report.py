@@ -247,6 +247,14 @@ def _fmt(v: Any, d: int = 2, unit: str = "") -> str:
     return f"{s} {unit}".strip()
 
 
+def _fmt_card(v: Any, unit: str = "") -> str:
+    """A torque or a power of page 1 and the overview with the digits of the
+    catalogue row: two decimals, never fewer than four significant digits (a
+    6 W motor read "0.01 kW")."""
+    from motor_ai_sim.duty_headline import decimals
+    return _fmt(v, decimals(_num(v, 9)), unit)
+
+
 def _g(node: Any, *paths: str, default: Any = None) -> Any:
     """First present value along dotted paths ('summary.T_em_avg_Nm')."""
     for p in paths:
@@ -10348,6 +10356,41 @@ def shaft_view(em: Dict[str, Any], brg: Optional[Dict[str, Any]],
     return out
 
 
+def run_torque(em: Optional[Dict[str, Any]], d: Optional[Dict[str, Any]] = None,
+               role: str = "motor") -> Dict[str, Any]:
+    """THE torque of a duty in this document [N·m], the one the catalogue, the
+    datasheet and the project table print (``motor_ai_sim.duty_headline``):
+    ``{"t", "t_2d", "basis"}``.
+
+    A motor on the shaft-side convention states its SHAFT torque; a generator,
+    and every earlier run, the 2-D average times the 3-D torque factor.  Page 1
+    multiplied the 2-D average of a shaft-side motor instead, and stood 0.7 %
+    above every other page.  A duty without a run gives the number saved with
+    it AS SAVED: nobody knows whether a factor is in it, so none is put on.
+    """
+    from motor_ai_sim import duty_headline as _DH
+    em, d = em or {}, d or {}
+    run = _DH.run_numbers(em, str(d.get("mode") or role or "motor"), torque_factor_3d(em),
+                          _numf(d.get("current_arms")))
+    if run is not None:
+        return {"t": run["torque_nm"], "t_2d": abs(_numf(em.get("T_em_avg_Nm")) or 0.0)
+                if _numf(em.get("T_em_avg_Nm")) is not None else None, "basis": run["basis"]}
+    t = _numf(_g(em, "T_em_avg_Nm"))                        # a marked summary without its shaft side: its 2-D average
+    if t is not None:
+        return {"t": abs(t), "t_2d": abs(t), "basis": _DH.EM_2D}
+    t = _numf(d.get("torque_nm"))
+    return {"t": None if t is None else abs(t), "t_2d": None, "basis": _DH.AS_STORED}
+
+
+def phase_peak(em: Optional[Dict[str, Any]]) -> Optional[float]:
+    """The phase voltage peak of a run WITH its 3-D flux factor, like the line
+    peak beside it and like the project table; the 2-D one only when the run
+    has no factor.  The cover and the comparison printed the 2-D value without
+    a word, 4 to 6 % above the project table (2026-12-24)."""
+    from motor_ai_sim import voltage_3d as _V3
+    return _V3.phase_peak({"summary": em or {}})
+
+
 def _decap(s: str) -> str:
     """Sentence-case a quantity for mid-sentence use, KEEPING its symbols.
 
@@ -10384,18 +10427,23 @@ def headline_rows(role: str, d_duty: Dict[str, Any], em: Dict[str, Any],
     configuration names no bearings — an "efficiency" that quietly excludes
     friction must never wear the same label as one that includes it.
     """
-    T2d = _g(em, "T_em_avg_Nm") or _g(d_duty, "torque_nm")
+    from motor_ai_sim import duty_headline as _DH
+    _rt = run_torque(em, d_duty, role)
+    T2d = _rt["t_2d"]
     # the headline torque and power carry the TORQUE factor: measured k_T,
     # else k_flux (owner 2026-09-30)
     k3d = torque_factor_3d(em)
     _kclause = kt_basis_note_of(em)
     P_mech = _g(em, "P_mech_W")
-    if P_mech is None and T2d and _g(d_duty, "rpm"):
-        P_mech = abs(float(T2d)) * 2 * math.pi * float(_g(d_duty, "rpm")) / 60.0
+    _em_p = em
+    if P_mech is None and _rt["t"] and _g(d_duty, "rpm"):
+        P_mech = (T2d if T2d is not None else _rt["t"]) * 2 * math.pi * float(_g(d_duty, "rpm")) / 60.0
+        if T2d is None:                  # the number saved with the duty: no factor is put on it a second time
+            k3d, _em_p = None, {k: v for k, v in em.items() if k != "end3d"}
     gen = str(d_duty.get("mode") or role).lower().startswith("gen")
     # ONE power balance for the whole document (`shaft_view`): the card's and
     # the catalog's numbers, generator-aware.
-    sv = shaft_view({**em, "P_mech_W": P_mech} if P_mech is not None else em,
+    sv = shaft_view({**_em_p, "P_mech_W": P_mech} if P_mech is not None else em,
                     brg, "generator" if gen else "motor")
     P_shaft = sv["P_shaft_W"] if sv["P_shaft_W"] is not None else sv["P_rotor_W"]
 
@@ -10432,9 +10480,14 @@ def headline_rows(role: str, d_duty: Dict[str, Any], em: Dict[str, Any],
     headline = [
         ["", "", ""],
         ["Torque at the rotor",
-         _fmt(float(T2d) * float(k3d) if (T2d and k3d) else T2d, 2, "N·m"),
-         ("2-D average %s; %s" % (_fmt(T2d, 2, "N·m"), _kclause)
-          if (T2d and k3d) else
+         _fmt_card(_rt["t"], "N·m"),
+         ("shaft torque before the bearings: the 2-D average %s, %s, less the "
+          "core and rotor losses" % (_fmt(T2d, 2, "N·m"), _kclause)
+          if _rt["basis"] == _DH.SHAFT else
+          "2-D average %s; %s" % (_fmt(T2d, 2, "N·m"), _kclause)
+          if (T2d and _rt["basis"] in (_DH.EM_3D, _DH.FIELD_K)) else
+          "as it was saved with the duty: no stored run states it"
+          if (_rt["basis"] == _DH.AS_STORED and _rt["t"] is not None) else
           "2-D electromagnetic average over one electrical period; no 3-D "
           "passport, so no end-effect correction")],
         # THE SPEED THE THREE NUMBERS BELOW BELONG TO (user 2026-09-14).  The
@@ -10444,8 +10497,11 @@ def headline_rows(role: str, d_duty: Dict[str, Any], em: Dict[str, Any],
         ["Speed", _fmt(_g(em, "rpm") or _g(d_duty, "rpm"), 0, "rpm"),
          "the speed every number in this table belongs to"
          + (" (duty '%s')" % d_duty.get("name") if d_duty.get("name") else "")],
-        [("Shaft power" if sv["P_shaft_W"] is not None else "Rotor power, 2-D"),
-         _fmt((P_shaft or 0) / 1000.0 if P_shaft else None, 2, "kW"),
+        # "2-D" ONLY WHEN IT IS: with a factor in it the row used to wear the
+        # same name as the uncorrected power of the tables below
+        [("Shaft power" if sv["P_shaft_W"] is not None else
+          "Rotor power" if k3d else "Rotor power, 2-D"),
+         _fmt_card((P_shaft or 0) / 1000.0 if P_shaft else None, "kW"),
          (_kclause if k3d else
           "2-D only, no end-effect correction")
          + ((", plus bearings and windage — what the prime mover must supply"
@@ -10543,7 +10599,8 @@ def key_point_rows(role: str, cols: List[Dict[str, Any]],
     rows.append(["Speed"] + [pick(h, "Speed") for h in per])
     rows.append(["Torque at the rotor"] + [pick(h, "Torque") for h in per])
     _shaft = all(any(k.startswith("Shaft power") for k in h) for h in per) and per
-    rows.append(["Shaft power" if _shaft else "Rotor power, 2-D"]
+    rows.append(["Shaft power" if _shaft else
+                 "Rotor power, 2-D" if all("Rotor power" not in h for h in per) else "Rotor power"]
                 + [pick(h, "Shaft power") if any(k.startswith("Shaft power") for k in h)
                    else pick(h, "Rotor power") for h in per])
     _dl = all(str(_g(c.get("em") or {}, "star_delta") or "").lower().startswith("d")
@@ -10553,7 +10610,7 @@ def key_point_rows(role: str, cols: List[Dict[str, Any]],
                                                for c in cols) else "")]
                 + [overview_current(c.get("em") or {}, c["d"]) for c in cols])
     rows.append(["Phase voltage, peak"] + [
-        _fmt(_g(c.get("em") or {}, "V_phase_peak_V"), 1, "V") for c in cols])
+        _fmt(phase_peak(c.get("em")), 1, "V") for c in cols])
     _eff_lbl = [("Shaft efficiency" if k.startswith("Shaft") else
                  "Electromagnetic efficiency")
                 for h in per for k in h if "efficiency" in k]
@@ -11876,7 +11933,7 @@ def em_operating_rows(em: Dict[str, Any], d_duty: Dict[str, Any],
             f"{_fmt(_isa, 1, 'A rms')} / "
             f"{_fmt(_isa * math.sqrt(2) if _isa else None, 1, 'A peak')}",
             "Phase voltage peak (each set = machine)",
-            _fmt(_g(em, "V_phase_peak_V"), 1, "V")])
+            _fmt(phase_peak(em), 1, "V")])
     return rows
 
 
@@ -16135,24 +16192,18 @@ def duty_cycle_torques(cols: Optional[List[Dict[str, Any]]]
                        ) -> Dict[str, float]:
     """Shaft torque [N·m] per duty NAME, for the cycle's profile figure.
 
-    The duty entry's own ``torque_nm`` first — it is what the configuration
-    says this point is for, and what the catalog and the datasheet print — and
-    the run's own 2-D mean times the 3-D end-effect factor when the entry
-    carries none, which is the same arithmetic page 1 uses for shaft power.
-    A duty whose torque is unknown is simply absent, so the figure can say so
-    rather than draw a zero.
+    The torque of the duty's run by the document's one definition
+    (:func:`run_torque`, what page 1, the catalog and the datasheet print);
+    the entry's own saved ``torque_nm`` when no run states one.  A duty whose
+    torque is unknown is simply absent, so the figure can say so rather than
+    draw a zero.
     """
     out: Dict[str, float] = {}
     for c in (cols or []):
         name = str(c.get("duty") or "")
         if not name:
             continue
-        t = _numf((c.get("d") or {}).get("torque_nm"))
-        if t is None:
-            em = c.get("em") or {}
-            t2d = _numf(_g(em, "T_em_avg_Nm"))
-            if t2d is not None:
-                t = t2d * (torque_factor_3d(em) or 1.0)
+        t = run_torque(c.get("em"), c.get("d"))["t"]
         if t is not None:
             out[name] = float(t)
     return out
@@ -18404,13 +18455,9 @@ def duty_overview_rows(cols: List[Dict[str, Any]],
         # `current_arms` — what the duty was ASKED for — so page 2 said
         # 179.9 N·m, 267.07 kW and 562.1 A where page 1 said 171.63 N·m,
         # 254.81 kW and the run solved 544.3 A.  One duty, one torque: the
-        # cover's own, which is the 2-D average times k_3d.
+        # cover's own (`run_torque`).
         _em_c = c.get("em") or {}
-        _k_c = torque_factor_3d(_em_c)
-        _t_c = _numf(_g(_em_c, "end3d.T_corrected_Nm"))
-        if _t_c is None:
-            _t2 = _numf(_g(_em_c, "T_em_avg_Nm")) or _numf(d.get("torque_nm"))
-            _t_c = (_t2 * _k_c) if (_t2 is not None and _k_c) else _t2
+        _t_c = run_torque(_em_c, d)["t"]
         _sv_c = shaft_view(_em_c, c.get("brg"), d.get("mode"))
         _p_c = _sv_c["P_shaft_W"] if _sv_c["P_shaft_W"] is not None \
             else _sv_c["P_rotor_W"]
@@ -18421,10 +18468,10 @@ def duty_overview_rows(cols: List[Dict[str, Any]],
             # prints for it is the settled cycle's rather than a steady state.
             str(d.get("mode") or "motor") + duty_class_mark(c),
             _fmt(_g(_em_c, "rpm") or d.get("rpm"), 0, "rpm"),
-            _fmt(_t_c, 2, "N·m"),
-            _fmt(_p_c / 1000.0 if _p_c else _numf(d.get("power_kw")), 2, "kW"),
+            _fmt_card(_t_c, "N·m"),
+            _fmt_card(_p_c / 1000.0 if _p_c else _numf(d.get("power_kw")), "kW"),
             overview_current(_em_c, d),
-            _fmt(_g(_em_c, "V_phase_peak_V"), 1, "V"),
+            _fmt(phase_peak(_em_c), 1, "V"),
             _fmt(d.get("gamma_deg"), 1, "°"),
             supply_words(c),
             ", ".join(have) or "nothing yet",
@@ -18873,12 +18920,20 @@ def em_compare_rows(cols: List[Dict[str, Any]], batt: Dict[str, Any]
         pk = p * float(k) if k else p
         return pk + x / 1000.0 if gen else max(0.0, pk - x / 1000.0)
 
+    def _t2d(c) -> Optional[float]:
+        """The 2-D torque: the run's, else the saved one with the factor its result was stamped with taken out again."""
+        t = _numf(_e(c, "T_em_avg_Nm"))
+        if t is not None:
+            return t
+        t, k = _numf(c["d"].get("torque_nm")), _numf(_g(c["d"], "result.end3d_k"))
+        return t / k if (t is not None and k) else t
+
     def _pk(c) -> Optional[float]:
         # the 2-D rotor power T*w (on the shaft-side convention that is P_field_W;
         # its P_mech_W is the shaft side)
         p = _e(c, "P_field_W") if _sc_marked(c["em"]) else _e(c, "P_mech_W")
         if p is None:
-            t, n = c["d"].get("torque_nm"), c["d"].get("rpm")
+            t, n = _t2d(c), c["d"].get("rpm")
             p = (abs(float(t)) * 2 * math.pi * float(n) / 60.0
                  if (t and n) else None)
         return abs(float(p)) / 1000.0 if p is not None else None
@@ -18946,8 +19001,12 @@ def em_compare_rows(cols: List[Dict[str, Any]], batt: Dict[str, Any]
             six_phase_words(six_phase_block(c["em"]))
             if six_phase_block(c["em"]) else "3-phase")))
     R("Torque, 2-D [N·m]",
-      lambda c: _e(c, "T_em_avg_Nm") or c["d"].get("torque_nm"), 3)
+      _t2d, 3)
     R("Torque × k_3d [N·m]", lambda c: _e(c, "end3d.T_corrected_Nm"), 3)
+    if any(_sc_marked(c["em"]) for c in cols):
+        # the torque of page 1, the catalog and the datasheet: on the shaft-side
+        # convention a motor's is the shaft torque, a little under the row above
+        R("Torque at the rotor [N·m]", lambda c: run_torque(c["em"], c["d"])["t"], 3)
     R("End-effect factor k_3d", lambda c: _e(c, "end3d.k_flux"), 4)
     # TWO POWERS, named (reviewer 2026-09-11: "Shaft power 569.661 kW on one
     # page, 553.946 on another, 552.49 on a third").  The 2-D rotor power, the
@@ -19039,9 +19098,10 @@ def em_compare_rows(cols: List[Dict[str, Any]], batt: Dict[str, Any]
     # THE PHASE VOLTAGE PEAK on every duty (owner 2026-10-25: the same number
     # the Development comparison table shows); on a six-phase machine each set
     # sees this voltage.
-    R("Phase voltage, waveform peak [V]" + (" (each set the same)"
-                                            if any(_six_cols) else ""),
-      lambda c: _e(c, "V_phase_peak_V"), 1)
+    R("Phase voltage, waveform peak%s [V]" % (
+        " × k_3d" if any(_numf(_e(c, "end3d.k_flux")) for c in cols) else "")
+      + (" (each set the same)" if any(_six_cols) else ""),
+      lambda c: phase_peak(c.get("em")), 1)
 
     def _v1k(c) -> Optional[float]:
         """The FUNDAMENTAL line-to-line amplitude with k_3d on it — the only
@@ -19322,7 +19382,8 @@ def battery_current_rows(cols: List[Dict[str, Any]], batt: Optional[Dict[str, An
               is not None for c in cols) and bool(cols)
     _motor_only = any(not pts[id(c)]["modelled"] for c in cols)
     row("Direction", lambda c: "charge (regeneration)" if pts[id(c)]["generating"] else "discharge")
-    row("Shaft power [kW]" if _sh else "Rotor power, 2-D [kW]",
+    row("Shaft power [kW]" if _sh else
+        "Rotor power [kW]" if any(torque_factor_3d(c.get("em")) for c in cols) else "Rotor power, 2-D [kW]",
         lambda c: _fmt(None if pts[id(c)]["p_shaft_w"] is None else abs(pts[id(c)]["p_shaft_w"]) / 1000.0, 2))
     row("Motor efficiency, at the shaft [%]" if _sh else "EM efficiency, EM losses only [%]",
         lambda c: _fmt(None if pts[id(c)]["eta_motor"] is None else 100.0 * pts[id(c)]["eta_motor"], 2))

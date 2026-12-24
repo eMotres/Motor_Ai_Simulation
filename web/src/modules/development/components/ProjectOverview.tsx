@@ -84,6 +84,23 @@ const ProjectOverview: React.FC<ProjectOverviewProps> = (props) => {
   </Box>;
 };
 
+/** The list on a phone: the fixed columns alone (720 px) were the whole table, so the project and the customer column got no width at all and
+ *  the names stood one letter per line.  A row is two lines there, the name first, then what the other columns say; nothing scrolls sideways. */
+const PHONE_ROWS = {
+  display: 'block',
+  '& colgroup, & thead': { display: 'none' },
+  '& tbody': { display: 'block' },
+  '& tbody tr': { display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 1.25, rowGap: 0.5, px: 1.5, py: 1, borderBottom: '1px solid var(--panel)' },
+  '& tbody td': { display: 'block', width: 'auto', p: 0, border: 0, textAlign: 'left' },
+  '& tbody td:empty, & tbody td[data-col="role"]': { display: 'none' },
+  '& tbody td[data-col="title"]': { flex: '1 1 0', minWidth: 0, fontSize: 14 },
+  '& tbody td[data-col="customer"]': { order: 1, flex: '1 0 100%', overflowWrap: 'anywhere' },
+  '& tbody td[data-col="stage"], & tbody td[data-col="required"], & tbody td[data-col="updated"]': { order: 2 },
+  '& tbody td[data-col="required"]': { flex: '1 1 90px', maxWidth: 160 },
+  '& tbody td[data-col="updated"]': { ml: 'auto' },
+  '& tbody td[colspan]': { flex: '1 1 100%' },
+} as const;
+
 const ProjectGroup: React.FC<ProjectOverviewProps & { type: ProjectType }> = ({ projects, mode, unread, email, language, onOpen, t, rowExtra, type }) => {
   const dieIndex = useDieIndex(mode === 'cards');   // the catalog's dies, for the motor picture of each card
   const { isAdmin, role } = useAuth();
@@ -106,19 +123,19 @@ const ProjectGroup: React.FC<ProjectOverviewProps & { type: ProjectType }> = ({ 
     const c = numbers(p), n = unread(p), role = memberRoleOf(p, email);
     return (
       <TableRow key={p.id} hover tabIndex={0} sx={{ cursor: 'pointer' }} onClick={() => onOpen(p)} onKeyDown={keyOpen(() => onOpen(p))}>
-        <TableCell sx={{ color: 'var(--text-0)', fontWeight: 600, overflowWrap: 'anywhere', pl: child ? 5 : undefined }}>{p.title}<UnreadBadge count={n} /></TableCell>
-        {rowExtra && <TableCell onClick={(e) => e.stopPropagation()}>{rowExtra(p)}</TableCell>}
-        <TableCell sx={{ color: 'var(--text-2)' }}>{p.customer_org}</TableCell>
-        <TableCell align="center"><Chip size="small" label={statusLabel(p.status, p.spec_submitted)} sx={{ height: 18, fontSize: 10.5, fontWeight: 700, bgcolor: 'var(--panel)', color: 'var(--text-2)' }} /></TableCell>
-        <TableCell>
+        <TableCell data-col="title" sx={{ color: 'var(--text-0)', fontWeight: 600, overflowWrap: 'anywhere', pl: child ? 5 : undefined }}>{p.title}<UnreadBadge count={n} /></TableCell>
+        {rowExtra && <TableCell data-col="state" onClick={(e) => e.stopPropagation()}>{rowExtra(p)}</TableCell>}
+        <TableCell data-col="customer" sx={{ color: 'var(--text-2)' }}>{p.customer_org}</TableCell>
+        <TableCell data-col="stage" align="center"><Chip size="small" label={statusLabel(p.status, p.spec_submitted)} sx={{ height: 18, fontSize: 10.5, fontWeight: 700, bgcolor: 'var(--panel)', color: 'var(--text-2)' }} /></TableCell>
+        <TableCell data-col="required">
           {type === 'motor' && <Tooltip title={t('completeness', { filled: c.filled, total: c.total })}>
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
               <Typography sx={{ fontSize: 12, color: 'var(--text-2)' }}>{c.filled}/{c.total}</Typography><Bar filled={c.filled} total={c.total} />
             </Box>
           </Tooltip>}
         </TableCell>
-        <TableCell align="center" sx={{ color: 'var(--text-2)' }}>{role ? t(`memberRole.${role}`) : ''}</TableCell>
-        <TableCell align="right" sx={{ color: 'var(--text-3)', whiteSpace: 'nowrap' }}>{dateOf(p.updated_at, language)}</TableCell>
+        <TableCell data-col="role" align="center" sx={{ color: 'var(--text-2)' }}>{role ? t(`memberRole.${role}`) : ''}</TableCell>
+        <TableCell data-col="updated" align="right" sx={{ color: 'var(--text-3)', whiteSpace: 'nowrap' }}>{dateOf(p.updated_at, language)}</TableCell>
       </TableRow>
     );
   };
@@ -154,10 +171,10 @@ const ProjectGroup: React.FC<ProjectOverviewProps & { type: ProjectType }> = ({ 
       <Paper sx={{ bgcolor: 'var(--panel-2)', border: '1px solid var(--line-soft)', borderRadius: 1.5, overflow: 'auto' }}>
         <Table size="small" sx={{
           tableLayout: 'fixed',                         /* the same column widths in every group, whatever the titles */
-          /* Phone: keep the columns readable and scroll the table sideways (the Paper scrolls). */
-          [NARROW]: { minWidth: 720 },
+          minWidth: 1000,                               /* the fixed columns take 720 px: below this the Paper scrolls, the names keep 160 px */
           '& td, & th': { borderColor: 'var(--panel)', fontSize: 12.5 },
           '& th': { color: 'var(--text-3)', fontWeight: 700, textTransform: 'uppercase', fontSize: 10, letterSpacing: '0.04em' },
+          [NARROW]: { minWidth: 0, ...PHONE_ROWS },
         }}>
           <colgroup>
             <col style={{ width: '24%' }} />{rowExtra && <col style={{ width: 230 }} />}<col style={{ width: '16%' }} />

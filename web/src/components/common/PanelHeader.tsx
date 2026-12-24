@@ -56,7 +56,9 @@ export const PanelHeader: React.FC<HeaderProps> = ({ label, tabs, testId }) => {
         {tabs}
       </Box>
       <Box data-header-spacer sx={{ flex: 1, order: { xs: 1, sm: 0 } }} />
-      <Box ref={setRight} data-header-right sx={{ display: 'flex', alignItems: 'center', gap: 1, order: { xs: 2, sm: 0 }, '&:empty': { display: 'none' } }} />
+      <Box ref={setRight} data-header-right sx={{ display: 'flex', alignItems: 'center', gap: 1, order: { xs: 2, sm: 0 }, '&:empty': { display: 'none' },
+        // phone width: actions that do not fit beside each other go to the next line instead of over the edge of the screen
+        '@media (max-width:599.95px)': { flexWrap: 'wrap', justifyContent: 'flex-end', minWidth: 0, maxWidth: '100%', '& .MuiButton-root': { whiteSpace: 'nowrap' } } }} />
     </Box>
   );
 };

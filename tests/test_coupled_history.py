@@ -119,6 +119,85 @@ def test_a_named_coldest_start_is_another_result(client, sandbox, monkeypatch):
     assert _go() == (3, True)
 
 
+def _change(what, monkeypatch, tmp_path):
+    """One thing the coupled answer reads of the machine, changed."""
+    from motor_ai_sim import bearings, config, mech_losses
+    from motor_ai_sim.routes import coupled as cp
+    if what == "limits":
+        monkeypatch.setattr(cp, "_winding_limit_for", lambda body: 180.0)
+    elif what == "bearings":
+        monkeypatch.setattr(mech_losses, "machine_bearings", lambda *a: (
+            {"A": {"designation": "6804-2RS1"}}, "die", "cfg"))
+    elif what == "steel card":
+        import dataclasses
+        from motor_ai_sim import materials
+        real = materials.get_material
+
+        def _edited(cat, name):
+            card = real(cat, name)
+            return (dataclasses.replace(card, density=card.density + 10.0)
+                    if cat == "steel" else card)
+        monkeypatch.setattr(materials, "get_material", _edited)
+    elif what == "bearing card":
+        p = tmp_path / "bearings_library.yaml"
+        p.write_bytes(bearings._lib_path().read_bytes() + b"\n# edited\n")
+        monkeypatch.setattr(bearings, "_LIB_PATH", p)
+    else:
+        import copy
+        doc = copy.deepcopy(config.get_config())
+        doc.setdefault("materials", {})["slot_insulation"] = "another liner"
+        monkeypatch.setattr(config, "get_config", lambda *a, **k: doc)
+
+
+@pytest.mark.parametrize("n, what", enumerate(
+    ("limits", "bearings", "steel card", "bearing card", "insulation")))
+def test_a_changed_machine_is_another_answer(client, sandbox, monkeypatch,
+                                             tmp_path, n, what):
+    """2026-12-24: the electromagnetic print has none of these, so a repeat
+    after a new winding limit, other bearings, an edited card or another slot
+    liner was answered with the old temperatures and the old S1 current."""
+    from motor_ai_sim.routes import coupled as cp
+    calls = _fake_the_halves(monkeypatch)
+    body = {**LOOP_BODY, "I_phase_rms": 20.21 + 0.01 * n}
+
+    def _go():
+        out = client.post("/api/coupled/run", json=body).json()
+        return calls["em"], bool(out.get("served_from_history"))
+
+    sine = cp._sine_state_key(body, {}, "steady", 1)
+    assert _go() == (1, False)
+    assert _go() == (1, True)
+    with monkeypatch.context() as mp:
+        _change(what, mp, tmp_path)
+        assert _go() == (2, False)
+        assert cp._sine_state_key(body, {}, "steady", 1) != sine
+    assert _go() == (2, True)
+
+
+def test_the_controller_and_the_mechanics_are_in_the_answers_key_only(
+        client, sandbox, monkeypatch):
+    """What only the drive or the rotor stress reads is part of the finished
+    answer, never of the sine state both drives share."""
+    from motor_ai_sim.inverter import drive_source
+    from motor_ai_sim.routes import coupled as cp
+    from motor_ai_sim.routes import mechanical as mech
+    pwm = {**LOOP_BODY, "drive": "pwm"}
+    rotor = {**LOOP_BODY, "mechanical": True}
+
+    def _keys(body):
+        return (cp._coupled_history_key(body, {}, "steady", 1),
+                cp._sine_state_key(body, {}, "steady", 1))
+
+    before = _keys(pwm), _keys(rotor), _keys(LOOP_BODY)
+    monkeypatch.setattr(drive_source, "controller_block_for",
+                        lambda *a: {"dead_time_us": 9.0})
+    monkeypatch.setattr(mech, "_mech_panel_settings", lambda *a: {"osf": 1.7})
+    after = _keys(pwm), _keys(rotor), _keys(LOOP_BODY)
+    assert after[0][0] != before[0][0] and after[0][1] == before[0][1]
+    assert after[1][0] != before[1][0] and after[1][1] == before[1][1]
+    assert after[2] == before[2]
+
+
 def test_record_false_never_reads_or_writes_history(client, sandbox, monkeypatch):
     calls = _fake_the_halves(monkeypatch)
     body = {**LOOP_BODY, "run_id": "run-g", "I_phase_rms": 20.04, "record": False}

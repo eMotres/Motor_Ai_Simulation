@@ -1464,6 +1464,53 @@ def _em_materials(m):
     return {k: v for k, v in m.items() if k not in _EM_INERT_PARTS}
 
 
+def _card_values_print(*, em_only: bool = False) -> str:
+    """The VALUES behind this machine's material names, as the solve resolves
+    them (library, private overlay, the administrator's edits, this request's
+    own props), and the bearing cards.
+
+    `_config_physics_fingerprint` holds the NAMES: an edited card left every
+    stored answer standing.  ``em_only`` leaves out the parts the field does
+    not see and the bearings."""
+    import dataclasses as _dc
+    import hashlib as _hl
+    from motor_ai_sim import materials as _ml
+    from motor_ai_sim.config import get_material_assignments as _gma
+    ov = _get_request_materials_safe() or {}
+    names = {**(_gma() or {}), **(ov.get("assignment") or {})}
+    props = ov.get("materials") or {}
+    cards: Dict[str, Any] = {}
+    for part in sorted(names):
+        if em_only and part in _EM_INERT_PARTS:
+            continue
+        name, card = str(names[part] or ""), None
+        try:
+            own = props.get(name)
+            if own:
+                card = _ml.material_from_dict(own.get("category"), name, own)
+            else:
+                for cat in _ml.PART_CATEGORIES.get(part, _ml._ALL_CATEGORIES):
+                    try:
+                        card = _ml.get_material(cat, name)
+                        break
+                    except KeyError:
+                        continue
+        except Exception:      # noqa: BLE001 — a key never fails a run
+            log.debug("card print: %s=%s was not read", part, name)
+        cards[part] = _dc.asdict(card) if _dc.is_dataclass(card) else name
+    h = _hl.md5(_json.dumps(
+        cards, sort_keys=True,
+        default=lambda o: o.tolist() if hasattr(o, "tolist") else str(o)
+    ).encode())
+    if not em_only:
+        from motor_ai_sim import bearings as _brg
+        try:
+            h.update(_brg._lib_path().read_bytes())
+        except OSError:
+            h.update(b"-")
+    return h.hexdigest()[:12]
+
+
 def _config_physics_fingerprint(*, with_request_materials: bool) -> str:
     """md5 of the shared config the SOLVE depends on but the URL doesn't carry.
 

@@ -80,6 +80,7 @@ always did.  The same block, plus the parameters, is the answer of
 from __future__ import annotations
 
 import functools
+import hashlib
 import json
 import logging
 import math
@@ -5655,8 +5656,70 @@ def _coupled_body_bool(body: Dict[str, Any], key: str, default: bool = False) ->
     return bool(v)
 
 
+def _machine_inputs(body: Dict[str, Any], *, answer: bool,
+                    authorization: Optional[str] = None) -> Dict[str, str]:
+    """What the coupled answer reads of the MACHINE and ``cfg`` leaves out:
+    that print is the ELECTROMAGNETIC machine (it drops the insulation cards on
+    purpose and knows a material by its name only).  One short hash per block,
+    so a miss can be said by name.
+
+    * ``insulation`` — the slot and wire insulation cards (thermal map);
+    * ``cards`` — the VALUES of the material and bearing cards;
+    * ``bearings`` — the configuration's bearings (friction, the seat);
+    * ``limits`` — its winding limits and its application (time to the limit,
+      S1, the rated basis);
+
+    and with ``answer`` (the finished answer, not the sine state inside it):
+
+    * ``drive`` — its saved Controller settings, the battery, the duty's own
+      controller record: what a drive reads when the request does not say;
+    * ``mechanical`` — the caller's saved Mechanical settings, when asked.
+    """
+    from motor_ai_sim.config import get_config
+    from motor_ai_sim.routes.simulation import (_EM_INERT_PARTS,
+                                                _card_values_print)
+
+    def _safe(f: Any) -> Any:
+        try:
+            return f()
+        except Exception as exc:  # noqa: BLE001 — a key never fails a solve
+            log.debug("coupled: a key block was not read: %s", exc)
+            return "unread"
+
+    cfg = _safe(lambda: dict(get_config() or {}))
+    cfg = cfg if isinstance(cfg, dict) else {}
+
+    def _bearings() -> Any:
+        from motor_ai_sim.mech_losses import machine_bearings
+        return machine_bearings()[0]
+
+    blocks: Dict[str, Any] = {
+        "insulation": {p: (cfg.get("materials") or {}).get(p)
+                       for p in _EM_INERT_PARTS},
+        "cards": _safe(_card_values_print),
+        "bearings": _safe(_bearings),
+        "limits": [_winding_limit_for(body), _winding_peak_limit_for(body),
+                   _active_application()]}
+    if answer and _coupled_drive(body) in ("pwm", "inverter"):
+        def _saved() -> Any:
+            from motor_ai_sim.inverter import drive_source as _DS
+            rec = _duty_controller_record()
+            return [_DS.controller_block_for(), cfg.get("battery"),
+                    [rec.get(k) for k in ("device", "settings", "topology")]]
+        blocks["drive"] = _safe(_saved)
+    if answer and body.get("mechanical"):
+        def _panel() -> Any:
+            from motor_ai_sim.routes.mechanical import _mech_panel_settings
+            return _mech_panel_settings(authorization)
+        blocks["mechanical"] = _safe(_panel)
+    return {k: hashlib.md5(json.dumps(v, sort_keys=True, default=str)
+                           .encode()).hexdigest()[:12]
+            for k, v in blocks.items()}
+
+
 def _coupled_canonical(body: Dict[str, Any], cooling: Dict[str, Any],
-                       solve_to: str, max_iter: int) -> Dict[str, Any]:
+                       solve_to: str, max_iter: int,
+                       authorization: Optional[str] = None) -> Dict[str, Any]:
     """Every field that can change the coupled answer — the key the brief
     asks for, spelled out field by field:
 
@@ -5690,6 +5753,8 @@ def _coupled_canonical(body: Dict[str, Any], cooling: Dict[str, Any],
       (absent) body key can still be different runs if the user's stored
       Thermal tab changed between them, and only the resolved block sees
       that.
+    * ``machine`` — what the thermal, limit, drive and mechanical halves read
+      of the machine besides (:func:`_machine_inputs`).
     * ``solve_to`` / ``max_iter`` — already inside ``body`` too; pulled out
       explicitly so a future rename/alias inside the body can never quietly
       stop being keyed.
@@ -5706,15 +5771,19 @@ def _coupled_canonical(body: Dict[str, Any], cooling: Dict[str, Any],
         "cfg": _config_physics_fingerprint(with_request_materials=True),
         "body": _RH.round_floats(body_norm),
         "cooling": _RH.round_floats(dict(cooling or {})),
+        "machine": _machine_inputs(body, answer=True,
+                                   authorization=authorization),
         "solve_to": str(solve_to),
         "max_iter": int(max_iter),
     }
 
 
 def _coupled_history_key(body: Dict[str, Any], cooling: Dict[str, Any],
-                         solve_to: str, max_iter: int) -> str:
+                         solve_to: str, max_iter: int,
+                         authorization: Optional[str] = None) -> str:
     return _RH.make_key("coupled.run",
-                        _coupled_canonical(body, cooling, solve_to, max_iter))
+                        _coupled_canonical(body, cooling, solve_to, max_iter,
+                                           authorization))
 
 
 def _coupled_summary(block: Dict[str, Any], solve_to: str) -> str:
@@ -5826,6 +5895,7 @@ def _sine_state_canonical(body: Dict[str, Any], cooling: Dict[str, Any],
         "cfg": _config_physics_fingerprint(with_request_materials=True),
         "body": _RH.round_floats(body_norm),
         "cooling": _RH.round_floats(dict(cooling or {})),
+        "machine": _machine_inputs(body, answer=False),
         "solve_to": str(solve_to),
         "max_iter": int(max_iter),
     }
@@ -5849,6 +5919,11 @@ def _sine_state_miss_reason(body: Dict[str, Any], cooling: Dict[str, Any],
         for k in ("solve_to", "max_iter"):
             if p.get(k) != want[k]:
                 return "a sine state of this machine exists but %s differs" % k
+        pm = p.get("machine") or {}
+        for k, v in want["machine"].items():
+            if pm.get(k) != v:
+                return ("a sine state of this machine exists but its %s changed"
+                        % k)
         pc, wc = p.get("cooling") or {}, want["cooling"]
         for k in sorted(set(pc) | set(wc)):
             if pc.get(k) != wc.get(k):
@@ -6214,7 +6289,8 @@ def _run(body: Dict[str, Any],
     history_fresh = _coupled_body_bool(body, "fresh", False)
     history_key: Optional[str] = None
     if not _rr.suppressed():
-        history_key = _coupled_history_key(body, cooling, solve_to, max_iter)
+        history_key = _coupled_history_key(body, cooling, solve_to, max_iter,
+                                           authorization)
         if not history_fresh:
             history_hit = _COUPLED_HISTORY.get(history_key)
             if history_hit is not None:
@@ -8674,7 +8750,7 @@ def _run(body: Dict[str, Any],
             _COUPLED_HISTORY.put(
                 history_key,
                 params=_coupled_canonical(body_key, cooling, solve_to,
-                                          max_iter),
+                                          max_iter, authorization),
                 summary=_coupled_summary(block, solve_to),
                 payload=out,
                 extra={"alt_carrier": bool(inverter and

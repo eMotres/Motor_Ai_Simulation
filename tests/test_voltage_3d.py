@@ -28,8 +28,9 @@ def _cfg(*duties):
 def test_stamped_result_is_corrected_once_by_the_current_factor():
     # 2026-12-24: the stamp says by what the stored number was multiplied, so its 2-D value is known; the CURRENT factor of the
     # machine (the flux linked by the coils) is applied to that, once.  No current factor: the number stays as stored.
-    assert V.peak(STAMPED, None) == {"v": 90.0, "v_2d": pytest.approx(100.0), "k": 0.9, "basis": "3d", "source": "result"}
-    assert V.peak(STAMPED, K_NOW) == {"v": pytest.approx(92.0), "v_2d": pytest.approx(100.0), "k": K_NOW, "basis": "3d",
+    assert V.peak(STAMPED, None) == {"v": 90.0, "v_2d": pytest.approx(100.0), "k": 0.9, "k_v": 0.9,
+                                     "basis": "3d", "source": "result"}
+    assert V.peak(STAMPED, K_NOW) == {"v": pytest.approx(92.0), "v_2d": pytest.approx(100.0), "k": K_NOW, "k_v": K_NOW, "basis": "3d",
                                       "source": "result"}
 
 
@@ -38,9 +39,9 @@ def test_unstamped_result_takes_the_current_factor_else_its_summary_factor_else_
     with_summary_k = {**PLAIN, "summary": {"V_line_peak_V": 100.0, "end3d": {"k_flux": 0.95}}}
     assert V.peak(with_summary_k, None)["v"] == pytest.approx(95.0)
     assert V.peak(with_summary_k, K_NOW)["v"] == pytest.approx(92.0)          # the current passport wins
-    assert V.peak(PLAIN, None) == {"v": 100.0, "v_2d": 100.0, "k": None, "basis": "2d", "source": "result"}
+    assert V.peak(PLAIN, None) == {"v": 100.0, "v_2d": 100.0, "k": None, "k_v": None, "basis": "2d", "source": "result"}
     assert V.peak(SUMMARY_ONLY, None)["v"] == pytest.approx(95.0) and V.peak(SUMMARY_ONLY)["source"] == "summary"
-    assert V.peak({}, K_NOW) == {"v": None, "v_2d": None, "k": None, "basis": None, "source": None}
+    assert V.peak({}, K_NOW) == {"v": None, "v_2d": None, "k": None, "k_v": None, "basis": None, "source": None}
     assert V.peak(PLAIN, 3.0)["basis"] == "2d"                                   # a factor outside the band is refused
     assert V.phase_peak(STAMPED, None) == 54.0
     assert V.phase_peak(STAMPED, K_NOW) == pytest.approx(55.2) and V.phase_peak(PLAIN, K_NOW) == pytest.approx(55.2)

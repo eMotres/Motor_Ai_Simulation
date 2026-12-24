@@ -1,7 +1,4 @@
-// node --test — the pure rule of lib/geometryApplyOutcome.ts, restated here
-// verbatim (the repo's convention for node tests: `node --test` cannot load
-// the TS modules, so the pure function under test is re-stated and kept in
-// sync — see sweepResumeNotice.test.mjs for the same pattern).
+// node --test — the pure rule of lib/geometryApplyOutcome.ts.
 //
 // Bug this exists for (owner, 2026-09-19, CIANO14 50 / L15): the Sweep
 // study's "Apply to geometry" PUT the picked point's tooth_width /
@@ -15,22 +12,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-function geometryApplyOutcome(status, requestedFields, namedIssues) {
-  if (status >= 200 && status < 300) return { ok: true, refused: [] };
-  if (status === 422 || status === 423 || status === 500) {
-    const requested = new Set(requestedFields);
-    const named = (namedIssues || [])
-      .filter((i) => i && typeof i.field === 'string' && i.field && requested.has(String(i.field)))
-      .map((i) => ({
-        field: String(i.field),
-        reason: String(i.reason ?? i.message ?? 'rejected'),
-      }));
-    const refused = named.length ? named
-      : requestedFields.map((f) => ({ field: f, reason: 'rejected' }));
-    return { ok: refused.length === 0, refused };
-  }
-  return { ok: true, refused: [] };
-}
+import { geometryApplyOutcome, isOutage, loadStopReason } from '../geometryApplyOutcome.ts';
 
 test('a 200 is always ok, regardless of what was requested', () => {
   const o = geometryApplyOutcome(200, ['tooth_width', 'magnet_fill_up'], null);
@@ -90,4 +72,16 @@ test('an empty overrides request is always ok (nothing was asked for)', () => {
   // No requested field named tooth_width etc. — the generic issue does not
   // match anything the caller asked for, so nothing of THEIRS was refused.
   assert.deepEqual(o, { ok: true, refused: [] });
+});
+
+test('every answered status is a refusal with the server\'s sentence, never an outage', () => {
+  for (const status of [400, 401, 403, 404, 409, 422, 423, 429, 500]) {
+    assert.equal(isOutage(status), false, `status ${status}`);
+    const o = geometryApplyOutcome(status, ['tooth_width', 'cut_width'], null, 'held by somebody');
+    assert.deepEqual(o, { ok: false, refused: [{ field: '(geometry)', reason: 'held by somebody' }] }, `status ${status}`);
+    assert.equal(loadStopReason('D', 'C', o), 'geometry of D / C was refused - held by somebody');
+  }
+  // fields the server named win over the sentence
+  assert.deepEqual(geometryApplyOutcome(423, ['tooth_width'], [{ field: 'tooth_width', reason: 'locked' }], 'x').refused,
+    [{ field: 'tooth_width', reason: 'locked' }]);
 });

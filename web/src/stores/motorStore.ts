@@ -12,7 +12,8 @@ import type { AppliedSaveResult, ApplyMode } from '../lib/appliedAutoSave';
 import { baselineBody } from '../lib/runSettings';
 import type { RunRequest, RunResolved } from '../lib/runSettings';
 import { geoSignature, setGeoSigGetter } from '../components/common/geoSig';
-import { geometryApplyOutcome } from '../lib/geometryApplyOutcome';
+import { geometryApplyOutcome, isOutage } from '../lib/geometryApplyOutcome';
+import { refusalMessage } from '../lib/takes';
 import { dutyApplyInProgress } from '../lib/familyFollow';
 import type { GeometryApplyOutcome } from '../lib/geometryApplyOutcome';
 import { designNotOnServer, writeOptimizerGeometry } from '../lib/optimizerApply';
@@ -606,33 +607,32 @@ export const useMotorStore = create<MotorState>()(
             });
             return geometryApplyOutcome(423, Object.keys(params), bad);
           }
-          // 500 = the server ANSWERED and blew up inside the route.  It is not
-          // an outage, so it must not go down the network path below: that one
-          // marks the backend disconnected and queues the edit, App's 5 s
-          // reconnect loop replays the queue, the PUT 500s again, the edit is
-          // re-applied locally … forever.  Live on production 2026-09-16 the
-          // Geometry tab BLINKED at ~6 s (nginx: a wall of `PUT /api/geometry
-          // → 500 [Errno 13] Permission denied: 'cadquery_cache'`), because
-          // every replay rewrote the geometry object and rebuilt the viewer.
-          // A broken route gets ONE red line naming it, and no retry.
+          // Any other ANSWER that is not a write: 500 (the route blew up), 401 /
+          // 403 (not signed in, not allowed), 409 (held by somebody), 400, 429.
+          // It is not an outage, so it must not go down the network path below:
+          // that one marks the backend disconnected and queues the edit, App's
+          // 5 s reconnect loop replays the queue, the PUT is refused again, the
+          // edit is re-applied locally … forever.  Live on production 2026-09-16
+          // the Geometry tab BLINKED at ~6 s (nginx: a wall of `PUT
+          // /api/geometry → 500 [Errno 13] Permission denied:
+          // 'cadquery_cache'`), because every replay rewrote the geometry object
+          // and rebuilt the viewer.  A refusal gets ONE red line naming it, and
+          // no retry.
           // 502/503/504 stay on the outage path on purpose — those come from
           // nginx while the API restarts, and replaying then is exactly right.
-          if (response.status === 500) {
-            let detail = '';
-            try { detail = String((await response.json())?.detail ?? ''); } catch { /* non-JSON */ }
+          if (!response.ok && !isOutage(response.status)) {
+            const detail = refusalMessage(await response.json().catch(() => null), '');
+            const why = (response.status >= 500 ? `The server could not save this edit (${response.status})`
+              : `The server refused this edit (${response.status})`) + (detail ? ` — ${detail}` : '');
             set({
               isLoading: false,
               isGeometryUpdating: false,
               connectedToApi: true,           // it answered — the backend is up
-              pendingGeometryEdits: null,     // never replay into a broken route
-              error: `The server could not save this edit (500)${detail ? ` — ${detail}` : ''}`,
-              geometryParamErrors: [{
-                field: '', value: null, kind: 'field',
-                message: `The server could not save this edit (500)`
-                  + `${detail ? ` — ${detail}` : ''}. Nothing was written.`,
-              }],
+              pendingGeometryEdits: null,     // never replay into a refusal
+              error: why,
+              geometryParamErrors: [{ field: '', value: null, kind: 'field', message: `${why}. Nothing was written.` }],
             });
-            return geometryApplyOutcome(500, Object.keys(params), null);
+            return geometryApplyOutcome(response.status, Object.keys(params), null, why);
           }
           if (!response.ok) {
             throw new Error(`HTTP error! status: ${response.status}`);
@@ -682,7 +682,7 @@ export const useMotorStore = create<MotorState>()(
           syncActiveMotor();   // auto-save the geometry edit into "my" motor
           return geometryApplyOutcome(response.status, Object.keys(params), null);
         } catch (error) {
-          // NETWORK death only — a 422/423 refusal returned above and never
+          // NETWORK death only — an answered refusal returned above and never
           // lands here.  The edit is kept twice: applied to the local copy so
           // the form and every ?geo=-carrying solve show what was typed, AND
           // queued in pendingGeometryEdits for fetchGeometryFromApi's

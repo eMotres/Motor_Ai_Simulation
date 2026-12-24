@@ -155,6 +155,38 @@ def test_an_owned_run_is_not_returned_to_another_callers_no_arg_poll():
 # (c) the no-argument compatibility promise
 # ---------------------------------------------------------------------------
 
+def test_the_no_arg_poll_never_shows_another_workspaces_default_tracker():
+    """A solve that reports outside a run id fills the default tracker of ITS
+    workspace.  That tracker has no owner, and an entry without an owner used
+    to match every caller: one account's bar was shown to everybody."""
+    ws_a, who_a = _as("a@x.com")
+    with ws_a, who_a:
+        P.route_progress("thermal").start(9, "conduction", kind="field")
+        assert P.poll("thermal")["running"] is True          # his own: shown
+    ws_b, who_b = _as("b@x.com")
+    with ws_b, who_b:
+        assert P.poll("thermal")["running"] is False
+
+
+def test_the_no_arg_poll_never_shows_a_run_without_an_owner():
+    P.registry().tracker("system-run", route="thermal").start(5, "warm-up")
+    ws_b, who_b = _as("b@x.com")
+    with ws_b, who_b:
+        assert P.poll("thermal")["running"] is False
+
+
+def test_a_run_whose_entry_was_swept_comes_back_with_its_owner(monkeypatch):
+    ws_a, who_a = _as("a@x.com")
+    with ws_a, who_a:
+        ws_id = WS.workspace().id
+        with P.use_run("long-run", route="coupled.loop", owner="a@x.com", ws_id=ws_id):
+            P.registry().clear()                             # the TTL sweep between two silent stages
+            P.route_progress("coupled").start(3, "thermal half")
+        e = P.registry().entry("long-run")
+        assert (e.owner, e.ws_id) == ("a@x.com", ws_id)
+        assert P.poll("coupled")["running"] is True
+
+
 def test_the_no_arg_form_answers_before_anything_has_run(client):
     """A strip that mounts on a cold server must render, not guard for keys."""
     for path in ("/api/thermal/progress", "/api/mechanical/progress",

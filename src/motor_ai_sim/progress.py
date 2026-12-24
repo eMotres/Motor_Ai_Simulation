@@ -599,10 +599,19 @@ class ProgressRegistry:
         account is solving something else in the same router.
         """
         self.sweep()
+        ws = _workspace_id() if owner else ""
+
+        def _mine(e: _Entry) -> bool:
+            if not owner or e.owner == owner:
+                return True
+            # A router's DEFAULT entry carries no owner: it belongs to a
+            # workspace, and only that workspace's callers poll it.  Any other
+            # entry without an owner is nobody's to show.
+            return not e.owner and e.is_default and e.ws_id == ws
+
         with self._lock:
             cands = [e for e in self._e.values()
-                     if _route_matches(e.route, route)
-                     and (not owner or not e.owner or e.owner == owner)
+                     if _route_matches(e.route, route) and _mine(e)
                      and (include_default or not e.is_default)]
         if not cands:
             return None
@@ -704,6 +713,15 @@ def use_run(run_id: str, route: str = "", owner: str = "",
         _RUN.reset(token)
 
 
+def _workspace_id() -> str:
+    """The workspace this call belongs to (``process`` when there is none)."""
+    try:
+        from motor_ai_sim import workspace as _WSP
+        return _WSP.workspace().id
+    except Exception:                                   # noqa: BLE001
+        return "process"
+
+
 def _default_key(route: str) -> str:
     """The per-(route, workspace) default entry — today's module global.
 
@@ -711,25 +729,24 @@ def _default_key(route: str) -> str:
     do not share a store; keyed with a prefix that cannot collide with a run id
     because the two live in one map.
     """
-    try:
-        from motor_ai_sim import workspace as _WSP
-        ws = _WSP.workspace().id
-    except Exception:                                   # noqa: BLE001
-        ws = "process"
-    return "default:%s:%s" % (route, ws)
+    return "default:%s:%s" % (route, _workspace_id())
 
 
 def _resolve(route: str) -> _Entry:
     """The entry the module-level ``_progress`` of ``route`` means right now."""
     reg = registry()
-    rid = current_run()
-    if rid:
-        e = reg.entry(rid, create=True, route=route)
+    run = _RUN.get()
+    if run and run[0]:
+        # The entry of a run that was silent for longer than the TTL (between
+        # two stages of a long job) was swept: it comes back WITH its owner, or
+        # his own poll would no longer find it.
+        rid, _kind, owner, ws_id = run
+        e = reg.entry(rid, create=True, route=route, owner=owner, ws_id=ws_id)
         if e is not None:
             return e
-    key = _default_key(route)
-    e = reg.entry(key, create=True, route=route, is_default=True)
-    return e if e is not None else _Entry(key, route=route, is_default=True)
+    key, ws = _default_key(route), _workspace_id()
+    e = reg.entry(key, create=True, route=route, ws_id=ws, is_default=True)
+    return e if e is not None else _Entry(key, route=route, ws_id=ws, is_default=True)
 
 
 class RouteProgress:

@@ -198,6 +198,40 @@ def test_the_controller_and_the_mechanics_are_in_the_answers_key_only(
     assert after[2] == before[2]
 
 
+@pytest.mark.parametrize("status, amps, filed", (
+    (500, 20.31, False), (409, 20.32, False), (422, 20.33, True)))
+def test_a_run_stopped_by_the_server_is_not_filed(client, sandbox, monkeypatch,
+                                                  status, amps, filed):
+    """2026-12-24: a pass that ran out of memory stopped the loop, the run was
+    filed with its first pass as the answer, and the next identical Run was
+    served that instead of being solved.  A machine that REFUSES a pass (422)
+    refuses it every time: that answer stays filed."""
+    from fastapi import HTTPException
+    from motor_ai_sim.routes import coupled as cp
+    em_run = cp._em_run
+    calls = _fake_the_halves(monkeypatch)
+    solve, broken = cp._em_run, [True]
+
+    def _in(body, **kw):
+        if calls["em"] % 2 and broken[0]:
+            calls["em"] += 1
+            raise HTTPException(status_code=status, detail="pass not solved")
+        for k in ("fresh", "ledger"):
+            kw.pop(k, None)
+        return solve(body, **kw)
+
+    monkeypatch.setattr(cp, "_em_run_in", _in)
+    monkeypatch.setattr(cp, "_em_run", em_run)
+    body = {**LOOP_BODY, "I_phase_rms": amps, "max_iter": 2}
+    first = client.post("/api/coupled/run", json=body).json()
+    assert first["coupling"]["warning_code"] == "last_pass_em_refused"
+    assert calls["em"] == 2
+    broken[0] = False
+    again = client.post("/api/coupled/run", json=body).json()
+    assert bool(again.get("served_from_history")) is filed
+    assert calls["em"] == (2 if filed else 4)
+
+
 def test_record_false_never_reads_or_writes_history(client, sandbox, monkeypatch):
     calls = _fake_the_halves(monkeypatch)
     body = {**LOOP_BODY, "run_id": "run-g", "I_phase_rms": 20.04, "record": False}

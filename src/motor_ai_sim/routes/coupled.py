@@ -79,6 +79,7 @@ always did.  The same block, plus the parameters, is the answer of
 """
 from __future__ import annotations
 
+import contextvars
 import functools
 import hashlib
 import json
@@ -4138,6 +4139,14 @@ def _em_call(fn, kw: Dict[str, Any]) -> Dict[str, Any]:
         raise
 
 
+#: The electromagnetic passes of THIS run that failed for a reason outside the
+#: machine (the server's memory, a machine swapped under the run) instead of
+#: being refused.  A run that has one is reported and never filed: the same Run
+#: was then answered from the history with the same failure.
+_FAILED_PASSES: "contextvars.ContextVar[Optional[List[str]]]" = (
+    contextvars.ContextVar("coupled_failed_passes", default=None))
+
+
 def _em_run(body: Dict[str, Any], *, coil_temp_c: float,
             magnet_temp_c: Optional[float],
             inverter: Optional[Dict[str, Any]] = None,
@@ -4190,6 +4199,12 @@ def _em_run(body: Dict[str, Any], *, coil_temp_c: float,
         return _em_run_in(body, coil_temp_c=coil_temp_c,
                           magnet_temp_c=magnet_temp_c, inverter=inverter,
                           controller=controller, fresh=fresh, ledger=ledger)
+    except HTTPException as exc:
+        _failed = _FAILED_PASSES.get()
+        if _failed is not None and (exc.status_code >= 500
+                                    or exc.status_code == 409):
+            _failed.append(_detail_text(exc))
+        raise
     finally:
         if _ltok is not None:
             _sim_l._LXY_REUSE_CTX.reset(_ltok)
@@ -6120,6 +6135,8 @@ def _run(body: Dict[str, Any],
     that serves ``/progress``.
     """
     t0 = time.time()
+    failed_passes: List[str] = []
+    _FAILED_PASSES.set(failed_passes)
     run_id = str(body.get("run_id") or "")
     # A cancel that arrived BEFORE this run started is honoured, not discarded:
     # the id is a fresh nonce per Run (the panel's ``runNonce``), so a pending
@@ -8079,7 +8096,8 @@ def _run(body: Dict[str, Any],
         # the same machine/point/cooling goes straight to the PWM.
         if (sine_key is not None and sine_reused is None and inverter is None
                 and history and em and field and not runaway
-                and refusal is None and not _rr.suppressed()):
+                and refusal is None and not failed_passes
+                and not _rr.suppressed()):
             try:
                 _SINE_STATE_HISTORY.put(
                     sine_key,
@@ -8745,7 +8763,7 @@ def _run(body: Dict[str, Any],
     # ``history_key`` is the one computed before anything was solved — the
     # inputs it was built from (body, cooling, solve_to, max_iter) are fixed
     # for the whole loop, so it is still the right key for what just ran.
-    if history_key is not None:
+    if history_key is not None and not failed_passes:
         try:
             _COUPLED_HISTORY.put(
                 history_key,

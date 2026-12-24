@@ -7,6 +7,7 @@
  * is a sleeve sized off nothing.
  */
 import { shaftCouplingTorqueNm } from '../../lib/shaftCoupling';
+import { noTorqueReason } from '../../lib/holderTorque';
 export { shaftCouplingTorqueNm };
 const API = (import.meta.env.VITE_API_URL ?? 'http://localhost:8001') as string;
 const BASE = `${API.replace(/\/$/, '')}/api/mechanical`;
@@ -1192,6 +1193,8 @@ export interface HolderStrengthResponse {
   bearing_bore_mm: number;
   thrust_n: number;
   torque_nm: number;
+  /** 'given', or where the server found the motor's own torque (stored result, last run, duty point) */
+  torque_source?: string;
   t_working_c: number;
   press_fit: {
     interference_um: number;
@@ -1252,6 +1255,10 @@ export async function fetchBearingFit(params: {
   }
 }
 
+/** The motor asked about has no stored torque and none was given. */
+export interface HolderStrengthRefusal { no_torque: string }
+
+/** `torque_nm` left out: the server takes the torque of the motor's loaded duty. */
 export async function fetchHolderStrength(params: {
   die?: string | null;
   config?: string | null;
@@ -1263,7 +1270,7 @@ export async function fetchHolderStrength(params: {
   motor_dia?: number;
   bearing?: string;
   signal?: AbortSignal;
-}): Promise<HolderStrengthResponse | null> {
+}): Promise<HolderStrengthResponse | HolderStrengthRefusal | null> {
   const q = new URLSearchParams();
   if (params.die) q.set('die', params.die);
   if (params.config) q.set('config', params.config);
@@ -1277,6 +1284,10 @@ export async function fetchHolderStrength(params: {
 
   try {
     const res = await fetch(`${BASE}/holder_strength?${q.toString()}`, { signal: params.signal });
+    if (res.status === 422) {
+      const why = noTorqueReason(await res.json().catch(() => null));
+      return why ? { no_torque: why } : null;
+    }
     if (!res.ok) return null;
     return await res.json();
   } catch {

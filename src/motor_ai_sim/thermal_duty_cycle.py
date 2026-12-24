@@ -202,6 +202,22 @@ def cu_rho_ratio(t_c: float, t_ref_c: float = T_CU_REF_C) -> float:
     return float(num) / float(den if abs(den) > 1e-12 else 1e-12)
 
 
+def cu_loss_ratio(t_c: float, t_ref_c: float,
+                  ac_fraction: Optional[float] = 0.0) -> float:
+    """P_Cu(T)/P_Cu(T_ref) at a fixed current, by the law of the loss map.
+
+    The ohmic part follows ρ_Cu; the eddy loss solved inside the conductors is
+    resistance-limited and follows 1/ρ_Cu (``routes.thermal._scaled_copper_map``
+    moves the map by the same law).  ``ac_fraction`` is the eddy share of the
+    copper AT ``t_ref_c``; 0 puts the whole copper on ρ.  A winding with 20 %
+    of eddy loss at 180 °C makes 0.61 of its hot loss at 20 °C by ρ alone and
+    0.82 of it by the two laws, which is what a pull from cold starts on.
+    """
+    q = cu_rho_ratio(t_c) / cu_rho_ratio(t_ref_c)
+    x = min(max(float(ac_fraction or 0.0), 0.0), 1.0)
+    return (1.0 - x) * q + x / q if x > 0.0 else q
+
+
 # ---------------------------------------------------------------------------
 # Still-air films — the adapters
 # ---------------------------------------------------------------------------
@@ -324,6 +340,10 @@ class Segment:
     #: for a like-for-like comparison against a 2-D map, which was itself solved
     #: at ONE fixed coil temperature.
     copper_feedback: bool = True
+    #: The share of the winding watts that is EDDY loss solved in the conductors,
+    #: at ``coil_ref_c``: it falls as 1/ρ_Cu while the ohmic share rises as
+    #: ρ_Cu (:func:`cu_loss_ratio`).  0 = a map that does not state it.
+    cu_ac_fraction: float = 0.0
 
     @property
     def total_W(self) -> float:
@@ -431,6 +451,12 @@ def losses_by_node(summary: Mapping[str, Any],
             "there is nothing to integrate.",
             "Re-run the operating point on the Simulation tab and save the duty "
             "again.")
+    # How much of it is eddy loss solved in the conductors, at the temperature
+    # the watts above are billed at: that share moves as 1/ρ_Cu, not as ρ_Cu.
+    # A map that does not state it leaves the whole copper on ρ_Cu.
+    p_w_ac = (float(th.get("P_cu_ac_exact_W") or 0.0)
+              if th.get("P_cu_exact_W") is not None else 0.0)
+    p_w_ac = min(max(p_w_ac, 0.0), p_w)
 
     terms = dict(s.get("P_core_terms") or {})
 
@@ -562,6 +588,8 @@ def losses_by_node(summary: Mapping[str, Any],
         "magnet": round(p_mag, 4),
         "split": split,
         "coil_ref_c": float(s.get("coil_temp_C") or th.get("coil_temp_c") or 20.0),
+        # the eddy share of ``winding`` at ``coil_ref_c`` (``cu_loss_ratio``)
+        "cu_ac_fraction": round(p_w_ac / p_w, 6),
         "rpm": float(s.get("rpm") or th.get("rpm") or 0.0),
         "notes": notes,
         "basis": {"P_cu_source": ("thermal map (P_cu_exact_W)"
@@ -676,7 +704,8 @@ def normalise_spec(block: Mapping[str, Any], duties: Any, *,
                 "or pick a duty with rpm > 0.")
         return Segment(nm, t, node_watts(loss),
                        coil_ref_c=float(loss["coil_ref_c"]), rpm=rpm,
-                       note="; ".join(loss["notes"]))
+                       note="; ".join(loss["notes"]),
+                       cu_ac_fraction=float(loss.get("cu_ac_fraction") or 0.0))
 
     if kind == "S1":
         nm = blk.get("duty") or calib
@@ -1837,7 +1866,7 @@ def _seg_powers(seg: Segment, T: Mapping[str, float],
     out = {n: float(seg.losses.get(n, 0.0)) for n in NODES}
     if out["winding"] and seg.copper_feedback:
         tw = float(T[network.rep("winding")])
-        out["winding"] *= (cu_rho_ratio(tw) / cu_rho_ratio(seg.coil_ref_c))
+        out["winding"] *= cu_loss_ratio(tw, seg.coil_ref_c, seg.cu_ac_fraction)
     return out
 
 

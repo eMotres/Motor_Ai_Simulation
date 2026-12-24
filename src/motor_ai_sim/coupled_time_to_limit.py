@@ -618,7 +618,8 @@ def _segment(em_summary: Mapping[str, Any], thermal_result: Mapping[str, Any],
     return tdc.Segment(str(duty or "this point"), t_s=1.0,
                        losses=tdc.node_watts(loss),
                        coil_ref_c=float(loss["coil_ref_c"]), rpm=rpm,
-                       note="; ".join(loss["notes"]))
+                       note="; ".join(loss["notes"]),
+                       cu_ac_fraction=float(loss.get("cu_ac_fraction") or 0.0))
 
 
 def _fit_residual(segment: tdc.Segment, network: tdc.Network,
@@ -692,8 +693,8 @@ def _fit_residual(segment: tdc.Segment, network: tdc.Network,
                      "at %.1f °C while the map came back at %.1f °C, so "
                      "ρ_Cu(T) re-scales the copper by %.2f×"
                      % (float(segment.coil_ref_c), t_w,
-                        tdc.cu_rho_ratio(t_w)
-                        / tdc.cu_rho_ratio(float(segment.coil_ref_c)))))),
+                        tdc.cu_loss_ratio(t_w, float(segment.coil_ref_c),
+                                          segment.cu_ac_fraction))))),
     }
 
 

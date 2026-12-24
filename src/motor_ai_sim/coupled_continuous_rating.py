@@ -40,14 +40,14 @@ and the thermal map solved from its loss field at ``I_ref``, ``rpm_ref``,
    drift with current — weakly, because the magnet field dominates both on a
    surface-magnet machine, but not by nothing.  Nothing here feeds Br(T) back
    either.  The copper's OWN temperature dependence is not held: the segment
-   carries ``copper_feedback``, so the whole copper loss is re-referenced by
-   ``ρ_Cu(T_w)/ρ_Cu(coil_ref)`` at every step of the settle, which makes the
-   steady state nonlinear and is why it is marched to rather than solved.  (The
-   DC/AC split that :func:`routes.thermal._scaled_copper_map` applies — the
-   proximity share going as 1/ρ — is NOT applied to the segment: the network
-   bills one copper number.  On this machine the solved AC share is 7 % of the
-   copper, so the two laws differ by a per cent at 250 °C; the difference is
-   reported as ``copper_law``.)
+   carries ``copper_feedback``, so the copper loss is re-referenced from
+   ``coil_ref`` to ``T_w`` at every step of the settle, which makes the steady
+   state nonlinear and is why it is marched to rather than solved.  The law is
+   the loss map's own (:func:`routes.thermal._scaled_copper_map`): the ohmic
+   share goes as ρ_Cu, the eddy share solved in the conductors as 1/ρ_Cu
+   (:func:`thermal_duty_cycle.cu_loss_ratio`).  Until 2026-12-23 the whole
+   copper went as ρ_Cu; with an eddy share of 18-23 % that made a pull from
+   cold to the winding limit read 8-20 % too long.
 
 3. **Bisect.**  ``s`` is bisected until the first part's judged quantity sits on
    its limit within :data:`TOL_K`.  The function is monotone — more current is
@@ -57,7 +57,7 @@ and the thermal map solved from its loss field at ``I_ref``, ``rpm_ref``,
    conductances: its gap ``k_eff``, its wall films, its hot-spot offset, all
    evaluated at the reference temperatures.  At ``s* = 1.6`` those are the
    conductances of a machine 100 K cooler than the one being reported.  So the
-   loss map is REBUILT with the copper scaled by ``s*²·ρ_Cu(T_w)/ρ_Cu(coil_ref)``,
+   loss map is REBUILT with the copper scaled by ``s*²`` and that law at ``T_w``,
    the 2-D thermal FEM is re-solved under the same cooling, the network is
    re-fitted to THAT map and ``s*`` is searched again — until it moves by less
    than :data:`REL_TOL`.  Two or three FEM thermal solves per condition, and the
@@ -463,10 +463,10 @@ def reference_point(em_summary: Mapping[str, Any],
 # ---------------------------------------------------------------------------
 
 #: What the copper does with the current, in words — printed beside every row.
-COPPER_LAW = ("copper ∝ s²·ρ_Cu(T_w)/ρ_Cu(coil_ref): the DC and the solved AC "
-              "share are scaled by ONE law (the network bills one copper "
-              "number), so the proximity share's own 1/ρ dependence is not "
-              "separated here")
+COPPER_LAW = ("copper ∝ s²: the ohmic share follows ρ_Cu(T_w)/ρ_Cu(coil_ref), "
+              "the eddy share solved in the conductors its inverse, as in the "
+              "loss map (a map that does not state the eddy share: the whole "
+              "copper on ρ_Cu)")
 
 #: The share of the reference run's MAGNET and SHAFT eddy loss that is left
 #: with NO current (the slotting harmonics of the magnets' own field).  The
@@ -560,7 +560,8 @@ def _segment_at(loss: Mapping[str, Any], p_cu_ref_w: float, s: float,
     return tdc.Segment(str(duty or "continuous"), t_s=1.0, losses=watts,
                        coil_ref_c=float(loss["coil_ref_c"]),
                        rpm=float(loss.get("rpm") or 0.0),
-                       note="; ".join(loss.get("notes") or ()))
+                       note="; ".join(loss.get("notes") or ()),
+                       cu_ac_fraction=float(loss.get("cu_ac_fraction") or 0.0))
 
 
 # ---------------------------------------------------------------------------
@@ -576,8 +577,14 @@ SPEED_LAW = ("at speed ratio r = n/n_ref: iron by its own Bertotti terms "
              "fall with speed), magnet eddy ∝ r² (resistance-limited), shaft "
              "eddy ∝ r^1.5 (skin-limited), mechanical and copper held (the copper's "
              "AC share falls with speed, so holding it is conservative); a "
-             "propeller's housing film follows its slipstream speed and the "
-             "air gap its Taylor number")
+             "propeller's housing film and every other path its air feeds (end "
+             "turns, slot channels, gap stream, holders, rotor windows) follow "
+             "its slipstream speed and the air gap its Taylor number")
+
+#: The network paths that are blown by the same air as the housing film.  On an
+#: open machine they carry most of the heat (three quarters on the 200 mm one).
+WASH_PATHS: Tuple[str, ...] = ("w_open", "r_gap_flow", "s_gap_flow",
+                               "s_holders", "r_channels", "m_channels")
 
 
 def losses_at_speed(loss: Mapping[str, Any], r: float, *,
@@ -622,11 +629,16 @@ def losses_at_speed(loss: Mapping[str, Any], r: float, *,
 
 
 def network_at_speed(net: tdc.Network, *, housing_factor: float = 1.0,
-                     gap_factor: float = 1.0) -> tdc.Network:
-    """``net`` with its FORCED housing film and its gap conductance scaled."""
+                     gap_factor: float = 1.0,
+                     wash_factor: float = 1.0) -> tdc.Network:
+    """``net`` with its FORCED housing film, its gap conductance and the other
+    paths of the propeller's air (:data:`WASH_PATHS`) scaled."""
     g = dict(net.G)
     if "r_s" in g:
         g["r_s"] = float(g["r_s"]) * float(gap_factor)
+    for key in WASH_PATHS:
+        if g.get(key):
+            g[key] = float(g[key]) * float(wash_factor)
     g_fit = dict(net.G_fit)
     for key, kind in (net.film_kind or {}).items():
         if kind == "forced" and key in g_fit:
@@ -642,13 +654,16 @@ def speed_factors(thermal_result: Mapping[str, Any], cooling: Mapping[str, Any],
                   air_speed_at_ratio: Optional[Callable[[float],
                                                         Optional[float]]] = None
                   ) -> Dict[str, float]:
-    """``{housing, gap}`` — how the two speed-dependent films move at ratio r.
+    """``{housing, gap, wash}`` — how the speed-dependent films move at ratio r.
 
     The HOUSING film moves only when the air over it comes from the machine's
     own propeller (a typed air speed, a jacket and still air do not care how
     fast the rotor turns): its slipstream at the new speed, from
     ``air_speed_at_ratio(r)`` when the caller can compute it, else ∝ r (the
-    wake of a propeller at a constant thrust coefficient).  The GAP follows
+    wake of a propeller at a constant thrust coefficient).  The WASH is the
+    same ratio for the other paths that air feeds (:data:`WASH_PATHS`): held at
+    the reference speed they kept most of an open machine's cooling at full
+    strength however slowly its propeller turned.  The GAP follows
     ``cooling_models.taylor_couette_gap`` at the map's own radii.
     """
     from motor_ai_sim.simulation import cooling_models as cm
@@ -681,7 +696,7 @@ def speed_factors(thermal_result: Mapping[str, Any], cooling: Mapping[str, Any],
         k1 = cm.taylor_couette_gap(rpm=rpm_ref * r, r_rotor_m=ri, r_bore_m=ro,
                                    t_gap_c=t_gap)["k_eff"]
         gap = float(k1) / float(k0) if k0 else 1.0
-    return {"housing": house, "gap": gap}
+    return {"housing": house, "gap": gap, "wash": house}
 
 
 def _search_speed(loss: Mapping[str, Any], p_cu_ref_w: float,
@@ -716,7 +731,8 @@ def _search_speed(loss: Mapping[str, Any], p_cu_ref_w: float,
         if key not in cache:
             f = dict(factors_at(key) or {})
             net = network_at_speed(network, housing_factor=f.get("housing", 1.0),
-                                   gap_factor=f.get("gap", 1.0))
+                                   gap_factor=f.get("gap", 1.0),
+                                   wash_factor=f.get("wash", 1.0))
             ls = losses_at_speed(loss, key, hold_iron=hold_iron)
             res = _search_scale(ls, p_cu_ref_w, net, caps, limits, duty,
                                 tol_k=tol_k, s_max=1.0)
@@ -1021,7 +1037,9 @@ def _power_block(ref: Mapping[str, Any], loss: Mapping[str, Any],
     rpm = _num(ref.get("rpm")) or 0.0
     coil_ref = float(loss["coil_ref_c"])
     r = (tdc.cu_rho_ratio(float(t_w_c)) / tdc.cu_rho_ratio(coil_ref))
-    p_cu = float(p_cu_ref_w) * float(s) * float(s) * r
+    p_cu = (float(p_cu_ref_w) * float(s) * float(s)
+            * tdc.cu_loss_ratio(float(t_w_c), coil_ref,
+                                loss.get("cu_ac_fraction")))
     p_other = float(sum(_held_watts(loss, s).values()))
     p_loss_em = p_cu + p_other
     out: Dict[str, Any] = {
@@ -1281,8 +1299,8 @@ def rate(*, thermal_result: Mapping[str, Any],
             break
         t_w = float(search["state_c"][net.rep("winding")])
         factor = ((float(s_star) ** 2 if s_star is not None else 1e-6)
-                  * tdc.cu_rho_ratio(t_w)
-                  / tdc.cu_rho_ratio(float(loss["coil_ref_c"])))
+                  * tdc.cu_loss_ratio(t_w, float(loss["coil_ref_c"]),
+                                      loss.get("cu_ac_fraction")))
         try:
             nxt = resolve(factor)
         except DutyCycleError:

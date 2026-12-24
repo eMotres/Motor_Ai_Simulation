@@ -870,6 +870,34 @@ def test_route_solves_caches_and_lists(synth_dir, monkeypatch, tmp_path):
     assert c.get("/api/controller/history").json()["entries"]
 
 
+def test_a_corrected_card_is_solved_again_not_served_from_history(
+        synth_dir, monkeypatch):
+    """A card can be corrected in place (overwrite, no deploy).  The run key
+    must carry the card's content, or the old losses come back for the new
+    numbers."""
+    import copy
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from motor_ai_sim.routes import controller as rc
+    monkeypatch.setattr(rc, "_HISTORY", rc._RH.history_for("controller.solve"))
+    app = FastAPI(); app.include_router(rc.router)
+    c = TestClient(app)
+    body = _synth_request(i_phase_rms_A=101.0)
+    first = c.post("/api/controller/solve?fresh=true", json=body).json()
+    again = c.post("/api/controller/solve", json=body).json()
+    assert again["cached"] is True
+
+    card = copy.deepcopy(_synthetic_card())
+    for q in card["r_ds_on"]["curves"][0]["points"]:
+        q["r_mohm"] = 2.0 * R_SYN_MOHM
+    dv.write_card(card, overwrite=True)
+    fixed = c.post("/api/controller/solve", json=body).json()
+    assert fixed["cached"] is False
+    assert fixed["losses"]["conduction_W"] == pytest.approx(
+        2.0 * first["losses"]["conduction_W"], rel=1e-3)
+
+
 # ---------------------------------------------------------------------------
 # p_ac_W is resolved from the duty — never typed (owner 2026-09-22 production
 # bug: "Error: p_ac_W is required" on the Controller tab, CIANO14 50 edited /

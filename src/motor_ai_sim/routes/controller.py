@@ -32,6 +32,8 @@ the duty record, from the request, or from a stated default.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import math
 import time
@@ -1122,8 +1124,20 @@ _KEY_FIELDS_OPTIONAL = ("switching_source", "r_g_off_ext_ohm", "l_sigma_nH",
                         "_six_slot_set", "_six_lxy_pct")
 
 
+def _card_digest(part: Any) -> Optional[str]:
+    """A fingerprint of the device card's CONTENT.  A card can be corrected in
+    place (the catalogue's overwrite, no deploy), and an answer computed from
+    the old numbers must not be served for the new ones."""
+    try:
+        doc = _dev.get_device(str(part or "")).doc
+    except Exception:                                       # noqa: BLE001
+        return None                       # an unknown part: the solve refuses it
+    blob = json.dumps(doc, sort_keys=True, default=str, separators=(",", ":"))
+    return hashlib.sha1(blob.encode("utf-8")).hexdigest()[:12]
+
+
 def _history_key(req: Dict[str, Any]) -> str:
-    p: Dict[str, Any] = {}
+    p: Dict[str, Any] = {"card": _card_digest(req.get("device"))}
     for k in _KEY_FIELDS:
         p[k] = _RH.round_floats(req.get(k), 6) if req.get(k) is not None else None
     for k in _KEY_FIELDS_OPTIONAL:

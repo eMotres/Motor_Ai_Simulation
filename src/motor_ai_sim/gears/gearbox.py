@@ -740,6 +740,19 @@ def _root_life_without_reversal(result: MinerDamageResult) -> MinerDamageResult:
     return result
 
 
+def _bearings_not_given(loads: List[BearingReactionLoad], specs: Dict[str, Optional[GearBearingSpec]],
+                        fields: Dict[str, str]) -> List[str]:
+    """Stage fields of the bearings that carry load but are not given, although another bearing of the stage is.
+
+    Loads under 5 % of the largest bearing load of the stage are not counted: the thrusts of sun and ring on a simple
+    planet cancel up to the mesh loss.
+    """
+    if all(spec is None for spec in specs.values()):
+        return []
+    load = {bl.role: max(bl.F_r_worst_branch_N, bl.F_a_worst_branch_N) for bl in loads}
+    return [fields[role] for role, force in load.items() if specs[role] is None and force > 0.05 * max(load.values())]
+
+
 # ---------------------------------------------------------------------------
 # Stage Evaluator & Gearbox Chain
 # ---------------------------------------------------------------------------
@@ -986,6 +999,12 @@ def _evaluate_pair_stage(
         eff = None
         ml.state = worst_state([ml.state, "unsupported"])
         flags.append("mesh_efficiency_unavailable")
+
+    unrated = _bearings_not_given(b_loads, brg_map, {
+        "input_A": "bearing_1a", "input_B": "bearing_1b", "output_A": "bearing_2a", "output_B": "bearing_2b"})
+    if unrated:
+        flags.append("bearing_load_without_a_rated_bearing")
+        missing.extend(unrated)
 
     rating = rate_pair_iso6336(
         mesh_name="main_mesh",
@@ -1313,6 +1332,13 @@ def _evaluate_planetary_stage(
         pf.state = "failed"
         pf.efficiency_total = None
         pf.flags.append("planetary_equilibrium_not_converged")
+
+    unrated = _bearings_not_given(b_loads, {"planet": stage.planet_bearing, "input": stage.input_bearing,
+                                            "output": stage.output_bearing},
+                                  {role: f"{role}_bearing" for role in ("planet", "input", "output")})
+    if unrated:
+        flags.append("bearing_load_without_a_rated_bearing")
+        missing.extend(unrated)
 
     # A simple planet tooth is bent to both sides, by the sun and by the ring, in every turn. On a stepped planet
     # each gear has one mate, so its teeth are bent to one side only.

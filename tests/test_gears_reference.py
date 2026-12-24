@@ -625,3 +625,29 @@ def test_rim_factor_of_a_pinion_goes_by_the_tooth_height_and_that_of_a_ring_by_t
     # ISO 6336-3 cl. 9, formulas as in MITcalc "Gear theory"; both reach 1 at their limit: s_R = 1.2 h_t, s_R = 3.5 m_n.
     res, _, _ = rated(spur(20, rim_thickness_mm=rim), spur(80, is_internal=True, rim_thickness_mm=rim))
     assert (res.gear1_rating.Y_B, res.gear2_rating.Y_B) == pytest.approx((on_the_pinion, on_the_ring), rel=1e-9)
+
+
+# ------------------------------------------------------------------ a bearing that carries load but is not given is named
+
+@pytest.mark.parametrize("given, not_given", [
+    (("1b",), {"bearing_1a"}), (("1a",), {"bearing_1b"}), (("1a", "1b"), set()), (("1a", "1b", "2a"), {"bearing_2b"}), ((), set()),
+])
+def test_the_second_bearing_of_a_shaft_is_missing_when_only_one_is_given(given, not_given):
+    from motor_ai_sim.gears import GearBearingSpec, PairStageSpec
+    card = GearBearingSpec("ball 15x32x9", d_mm=15.0, D_mm=32.0, B_mm=9.0, C_kn=5.85, C0_kn=2.85, Cu_kn=0.12)
+    stage = PairStageSpec("pair", spur(20, beta_deg=25.0), spur(40, beta_deg=-25.0), stage_id="pair", shaft1_span_mm=40.0,
+                          shaft1_offset_mm=20.0, shaft2_span_mm=40.0, shaft2_offset_mm=20.0, **{f"bearing_{g}": card for g in given})
+    result = GearboxRequest([stage], input_speed_rpm=300.0, torque_Nm=5.0).execute().result
+    named = {m for m in result.missing_inputs if m.startswith("bearing_")}
+    assert named == not_given
+    assert ("bearing_load_without_a_rated_bearing" in result.flags) == bool(not_given)
+
+
+def test_the_thrust_of_a_helical_sun_needs_an_input_bearing():
+    from motor_ai_sim.gears import GearBearingSpec
+    card = GearBearingSpec("ball 8x16x5", d_mm=8.0, D_mm=16.0, B_mm=5.0, C_kn=1.33, C0_kn=0.57, Cu_kn=0.024)
+    for stage, named in ((replace(helical_planetary(), planet_bearing=card), {"input_bearing"}), (planetary(planet_bearing=card), set()),
+                         (replace(helical_planetary(), input_bearing=card), {"planet_bearing"}), (helical_planetary(), set())):
+        result = GearboxRequest([stage], input_speed_rpm=300.0, torque_Nm=5.0).execute().result
+        assert {m for m in result.missing_inputs if m.endswith("_bearing")} == named
+        assert ("bearing_load_without_a_rated_bearing" in result.flags) == bool(named)

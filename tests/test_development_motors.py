@@ -484,3 +484,11 @@ def test_run_temperatures_read_the_em_runs_fixed_coil_and_magnet_temperatures():
     assert got == {"coil_temp_c": 22.0, "magnet_temp_c": 20.0}          # the runner's used value first, first block first
     assert motors._run_temperatures({"magnet_temp_C": 21}, {"coil_temp_c": 30}) == {"magnet_temp_c": 21, "coil_temp_c": 30}
     assert motors._run_temperatures(None, {"coil_temp_c": True, "magnet_temp_c": float("nan")}) == {}
+
+
+def test_the_label_of_a_motor_is_plain_text_without_empty_values():
+    from motor_ai_sim.development import motors
+    die = {"geometry": {"stator_diameter": 80, "num_slots": 12, "num_poles": 14}}
+    assert motors._motor_label_docs("D", "L12", die, {"geometry_overrides": {"motor_length": 12}}) == "80 mm \u00b7 12 slots / 14 poles \u00b7 12 mm stack"
+    assert motors._motor_label_docs("D", "L12", die, {}) == "80 mm \u00b7 12 slots / 14 poles"
+    assert motors._motor_label_docs("D", "L12", {}, {}) == "D / L12"

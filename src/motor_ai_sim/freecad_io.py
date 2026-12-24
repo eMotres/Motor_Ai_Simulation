@@ -465,13 +465,16 @@ def _write_dxf_minimal(parts: List[Tuple[str, Any]]) -> bytes:
 
 
 def macro_rows(geo: Dict[str, Any]) -> List[Tuple[str, Any, str, str]]:
-    """(name, value, unit, description) for the PRIMARY parameters — the exact
-    set the Fusion channel exports, taken from its own ``_rows()`` so the two
-    channels can never drift.  Names are OUR geometry keys (not the Fusion
-    rename map): the FCStd import reads the sheet back by these aliases."""
-    from motor_ai_sim.routes.fusion import _rows
+    """(name, value, unit, description) for the PRIMARY parameters of ``geo``.
+
+    The rows of the Fusion channel WITHOUT any machine's Fusion map: names and
+    values are both OURS, because the FCStd import reads the sheet back by these
+    aliases.  A map entry may rename a parameter, divide its value by a scale or
+    say that Fusion has no variable for it; with such a map the sheet used to
+    carry Fusion's value under our name, and lacked the unmapped rows."""
+    from motor_ai_sim.routes.fusion import rows_of
     return [(our_key, value, unit, desc)
-            for _fusion_name, our_key, value, unit, desc in _rows()]
+            for _name, our_key, value, unit, desc in rows_of(dict(geo), {})]
 
 
 def write_parameters_csv(rows: List[Tuple[str, Any, str, str]]) -> bytes:

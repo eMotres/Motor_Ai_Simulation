@@ -566,20 +566,15 @@ def full_param_rows(die: str, config: str) -> list:
     import yaml
     from motor_ai_sim import cad_params as CP
     from motor_ai_sim.routes import family as fam
-    from motor_ai_sim.routes import freecad as FC
     from motor_ai_sim.routes import fusion as FU
-    from motor_ai_sim.routes._validation import DERIVED_GEOMETRY_NAMES
     ddir = fam._die_dir(die)
     dy = yaml.safe_load((ddir / "die.yaml").read_text(encoding="utf-8")) or {}
     cy = yaml.safe_load((ddir / ("%s.yaml" % config)).read_text(encoding="utf-8")) or {}
     geo = dict(dy.get("geometry") or {})
     geo.update(cy.get("geometry_overrides") or {})
-    names = FU._name_map()
     out = []
-    for k, v, unit, desc in FC._params_rows(geo):
-        if k in DERIVED_GEOMETRY_NAMES or k in FU.FUSION_EXCLUDED_NAMES:
-            continue
-        out.append((names.get(k, k), "mm" if unit == "mm" else "", v, desc))
+    for name, k, v, unit, desc in FU.rows_of(geo, FU._specs(die, config)):      # this motor's own names and scales
+        out.append((name, unit, v, (("motor_ai_sim:" + k + " ") if name != k else "") + desc))
     built = CP.read_built_params(die, config)
     if built is not None:
         from motor_ai_sim.modules import motor_mass as _mm

@@ -225,10 +225,14 @@ def _rows():
     user parameter nobody may edit only clutters the list.  Same for the
     explicit exclusions in FUSION_EXCLUDED_NAMES.  The import still accepts and
     ignores both kinds of row, so an older CSV round-trips unchanged."""
+    return rows_of(dict(get_config().get("geometry") or {}), _specs())
+
+
+def rows_of(geo: Dict[str, Any], specs: Dict[str, Dict[str, Any]]):
+    """``_rows`` for ANY machine: its geometry and its own map (``_specs(die, config)``: renames, scales, keys without a
+    Fusion variable).  A file for Fusion must never be written with another machine's names."""
     from motor_ai_sim.routes.freecad import _params_rows
     from motor_ai_sim.routes._validation import DERIVED_GEOMETRY_NAMES
-    geo = dict(get_config().get("geometry") or {})
-    specs = _specs()
     out = []
     for k, v, unit, desc in _params_rows(geo):
         if k in DERIVED_GEOMETRY_NAMES or k in FUSION_EXCLUDED_NAMES:

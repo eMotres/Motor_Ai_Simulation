@@ -181,6 +181,7 @@ class _CountingBowl:
                 "nonlinear_converged": True,
                 "cogging_sampling_purpose": purpose,
                 "cogging_sampling_final_quality_sufficient": True,
+                "n_steps_per_period_solved": a[0], "gap_layers_per_side": kw["gap_layers"],
                 "eddy_settled": True,
                 "steady_state": True,
                 "qualified": True,

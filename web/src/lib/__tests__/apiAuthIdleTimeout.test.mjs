@@ -196,3 +196,23 @@ test('relative page requests are not treated as a separately hosted API', async 
   await window.fetch('https://api.example.test.evil.example/api/me');
   assert.deepEqual(calls, [null, 'Bearer separate-api-token', 'Bearer separate-api-token', null]);
 });
+
+test('a sweep, a search and their state carry the materials of the page, other requests do not', async () => {
+  const urls = [];
+  const window = {
+    __fetchAuthInstalled: false,
+    fetch: async (input) => { urls.push(String(input)); return new Response('{}', { status: 200 }); },
+    dispatchEvent() {},
+  };
+  const auth = loadAuth(window);
+  auth.installFetchAuth();
+  auth.setMatGetter(() => '{"assignment":{"magnet":"A"}}');
+  const api = 'http://localhost:8001/api/';
+  const own = ['simulation/physics', 'optimization/scan', 'optimization/scan/progress', 'optimization/scan/apply_point',
+    'optimization/descent/start', 'optimization/descent/progress', 'optimization/auto', 'optimization/auto/plan', 'optimization/refine',
+    'optimization/doe/start', 'optimization/saved/x/open', 'optimization/run-settings/resolve?mode=sweep'];
+  const plain = ['materials', 'optimization/runs', 'optimization/variables', 'sweep/config'];
+  for (const p of [...own, ...plain]) await window.fetch(api + p, { method: 'POST' });
+  const mat = encodeURIComponent('{"assignment":{"magnet":"A"}}');
+  assert.deepEqual(urls, [...own.map((p) => `${api}${p}${p.includes('?') ? '&' : '?'}mat=${mat}`), ...plain.map((p) => api + p)]);
+});

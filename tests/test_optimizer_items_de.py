@@ -208,6 +208,7 @@ def _final(purpose, flag, settled=True):
     return {"ok": True, "res": {"T_em_Nm": 1.0, "nonlinear_converged": True,
                                 "cogging_sampling_purpose": purpose,
                                 "cogging_sampling_final_quality_sufficient": flag,
+                                "n_steps_per_period_solved": 108, "gap_layers_per_side": 2.0,
                                 "eddy_settled": settled}}
 
 
@@ -249,6 +250,7 @@ def _std(x, current):
         "T_ripple_pct": 4.0, "current_a": current, "nonlinear_converged": True,
         "cogging_sampling_purpose": "standard",
         "cogging_sampling_final_quality_sufficient": True,
+        "n_steps_per_period_solved": 108, "gap_layers_per_side": 2.0,
         "eddy_settled": True}}
 
 
@@ -322,6 +324,7 @@ def _std_eval(**kw):
         "mass_total_kg": 0.15, "torque_per_mass_Nm_kg": 1.67,
         "P_loss_total_W": 12.0, "nonlinear_converged": True, "eddy_settled": True,
         "cogging_sampling_purpose": "standard",
+        "n_steps_per_period_solved": 108, "gap_layers_per_side": 2.0,
         "cogging_sampling_final_quality_sufficient": True}}
 
 
@@ -345,7 +348,9 @@ def test_legacy_run_best_is_rechecked_with_its_own_eval_settings(stored):
     assert kw["sampling_purpose"] == "cogging_quality"
     assert kw["overrides"] == {"magnet_fill_up": 0.62}
     assert (kw["current_a"], kw["gamma_deg"], kw["rpm"]) == (32.0, 6.0, 15000.0)
-    assert kw["steps"] == 48 and kw["n_sectors"] == 2 and kw["mesh_size_mm"] == 1.0
+    assert kw["n_sectors"] == 2 and kw["mesh_size_mm"] == 1.0
+    # Apply writes it as a result: the run searched at 48 steps and one gap row, the re-check is a final solve
+    assert (kw["steps"], kw["gap_layers"]) == O._final_resolution(48, 1.0) and kw["steps"] >= 96 and kw["gap_layers"] == 2.0
     assert got["provenance"] == "legacy_unpinned"
     p = got["point"]
     assert p["apply_eligible"] is True and p["sampling_quality"] == "standard"
@@ -404,6 +409,55 @@ def test_recheck_refuses_running_or_other_run_and_failed_quality(stored, monkeyp
         O.descent_validate_point(O.DescentValidateRequest(run_id="r-1"))
     assert ei.value.status_code == 422
     assert not O._descent_recheck_running          # in-flight marker cleared
+
+
+@pytest.mark.parametrize("limit, measured, word", [
+    ({"objective_limits": {"mode": "", "eff_min": 0.9, "j_max": 0.0, "vll_max": 0.0}}, {}, "efficiency 0.85 (min 0.9)"),
+    ({"objective_limits": {"mode": "", "eff_min": 0.0, "j_max": 10.0, "vll_max": 0.0}}, {"J_coil_A_per_mm2": 12.0},
+     "J_coil_A_per_mm2 12 (max 10)"),
+    ({"demag_limit": {"max_pct": 1.0}}, {"demag_share_pct": 2.17}, "demag_share_pct 2.17 (max 1)"),
+    ({"demag_limit": {"max_pct": 1.0}}, {}, "demag_share_pct missing (max 1)"),
+])
+def test_a_point_that_breaks_a_hard_limit_of_its_run_is_not_certified_by_the_recheck(stored, monkeypatch, limit, measured, word):
+    """The final check of a run refuses such a design; "verify and apply" then certified the same design without the limit."""
+    st, calls, _ = stored
+    asked = []
+    monkeypatch.setattr(O, "_subprocess_eval", lambda **kw: calls.append(kw) or asked.append(O._reports_demag(False))
+                        or dict(_std_eval(), res=dict(_std_eval()["res"], **measured)))
+    req = O.DescentValidateRequest(run_id="r-1", target="best")
+    assert O.descent_validate_point(req)["point"]["apply_eligible"] is True                 # a run without limits: as before
+    st.update(limit)
+    with pytest.raises(HTTPException) as ei:
+        O.descent_validate_point(req)
+    assert ei.value.status_code == 422 and word in str(ei.value.detail), ei.value.detail
+    assert asked == [False, "demag_limit" in limit]                      # the solve was told to report what the limit needs
+    assert len(st["rechecks"]) == 1 and not O._descent_recheck_running and O._RUN_SETTINGS.get() is None
+
+
+def test_the_recheck_measures_the_cogging_and_the_rotor_of_a_run_that_limits_them(stored, monkeypatch):
+    st, _, _ = stored
+    cogging, sf = [0.4], [1.8]
+
+    def solve(overrides, current_a, steps, *a, **kw):
+        out = _std_eval()
+        if current_a == 0.0:
+            assert steps == 144 and kw["gap_layers"] == 2.0 and kw["magnet_temp_c"] == 20.0
+            out["res"].update(T_ripple_pp_Nm=cogging[0], n_steps_per_period_solved=steps)
+        return out
+    monkeypatch.setattr(O, "_subprocess_eval", solve)
+    monkeypatch.setattr(O, "_rotor_sf_of", lambda dd, rpm, mesh, *a: {"sf": sf[0], "error": None})
+    st.update(cogging_limit={"max": 0.5, "steps": 144}, mech_limit={"sf_min": 1.5, "rpm": 6000.0, "mesh_mm": 1.0})
+    req = O.DescentValidateRequest(run_id="r-1", target="best")
+    got = O.descent_validate_point(req)
+    assert got["res"]["cogging_pp_Nm"] == 0.4 and got["res"]["rotor_sf"] == 1.8
+    cogging[0] = 0.6
+    with pytest.raises(HTTPException) as ei:
+        O.descent_validate_point(req)
+    assert "cogging_pp_Nm 0.6 (max 0.5)" in str(ei.value.detail)
+    cogging[0], sf[0] = 0.4, 1.2
+    with pytest.raises(HTTPException) as ei:
+        O.descent_validate_point(req)
+    assert "rotor_sf 1.2 (min 1.5)" in str(ei.value.detail)
 
 
 def test_run_without_eval_settings_is_refused(stored):

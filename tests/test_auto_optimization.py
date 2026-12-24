@@ -578,7 +578,7 @@ class TestBudgetScalesWithDimension:
         p = _plan()
         c = p["cost"]
         assert c["n_evals_max"] == p["budget_evals"]
-        assert c["est_cpu_seconds"] == int(round(p["budget_evals"] * c["s_per_eval"]))
+        assert c["est_cpu_seconds"] == int(round(p["budget_evals"] * c["s_per_eval"])) + c["final_solves"]["cpu_seconds"]
 
 
 class _FEMReached(Exception):

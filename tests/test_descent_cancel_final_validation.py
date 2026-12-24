@@ -6,6 +6,7 @@ from __future__ import annotations
 import pytest
 
 from motor_ai_sim.routes import optimization as O
+from tests.test_points_cloud_and_scoring import _CountingBowl, offline  # noqa: F401 - the fixture
 
 
 @pytest.fixture()
@@ -57,3 +58,35 @@ def test_a_failed_validation_still_wipes_the_best(state):
     result = {"best": {"x": {"a": 1.0}}}
     O._publish_standard_final(result, {"status": "failed", "reason": "no shortlisted design passed standard FEM"}, [])
     assert state["final_validation_status"] == "failed" and result["best"] is None and "final 6x FEM validation failed" in state["error"]
+
+
+# ── the one-click modes ─────────────────────────────────────────────────────
+
+def _one_click(mode, monkeypatch, solve):
+    plan = O._auto_assemble(5.0, 60, mode)
+    monkeypatch.setattr(O, "_subprocess_eval", solve)
+    (O._screen_worker if mode == "screen" else O._auto_worker)(plan, "test", "local", "test_point")
+
+
+@pytest.mark.parametrize("mode", ["screen", "cmaes"])
+def test_every_solve_of_a_one_click_run_is_one_that_stop_can_end(offline, mode):
+    """``/descent/cancel`` kills the solves whose owner is "descent".  Those of the one-click modes had none: after Stop a whole
+    generation went on to its end, up to an hour of work nobody reads."""
+    bowl, owners = _CountingBowl({"tooth_width": (1.0, 0.6)}), []
+    bowl.I = O._auto_assemble(5.0, 60, mode)["operating_point"]["current_a"]
+    _one_click(mode, offline, lambda *a, **kw: owners.append(kw.get("owner")) or bowl(*a, **kw))
+    assert len(owners) > 4 and set(owners) == {"descent"}
+
+
+@pytest.mark.parametrize("mode", ["screen", "cmaes"])
+@pytest.mark.parametrize("stopped", [True, False])
+def test_a_run_stopped_at_its_baseline_does_not_blame_the_design(offline, state, mode, stopped):
+    def solve(*a, **kw):
+        O._descent_state["cancel"] = stopped
+        return {"ok": False, "error": "eval subprocess was killed"}
+    _one_click(mode, offline, solve)
+    assert state["running"] is False and state["phase"] == "done"
+    if stopped:
+        assert state["error"] is None
+    else:
+        assert "the CURRENT design does not evaluate" in state["error"]

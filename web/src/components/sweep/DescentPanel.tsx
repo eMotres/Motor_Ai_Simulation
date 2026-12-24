@@ -95,6 +95,10 @@ const Group: React.FC<{ label: string; children: React.ReactNode }> = ({ label, 
   </Box>
 );
 
+/** Why the final check refused: the reason of the run and of every design that dropped out. */
+const finalReasons = (v: any): string => [v?.reason, ...(v?.failed || []).map((f: any) =>
+  `${Object.entries(f.overrides || {}).map(([k, x]) => `${k}=${x}`).join(', ')}: ${f.reason}`)].filter(Boolean).join(' · ');
+
 const RS_STALE = 'The run settings changed since they were shown. Check the line above and press Run again.';
 
 const DescentPanel: React.FC<{ chartsOnly?: boolean }> = ({ chartsOnly = false }) => {
@@ -378,6 +382,8 @@ const DescentPanel: React.FC<{ chartsOnly?: boolean }> = ({ chartsOnly = false }
     for (const e of rangeEvents) latest.set(`${e.name}:${e.side}`, e);
     return Array.from(latest.values());
   })();
+  // 'start' = the loaded value lay outside its window and the run began at the nearest one inside
+  const nExtended = rangeSummary.filter((e: any) => e.side !== 'start').length;
 
   // ── Re-optimize suggestion: what changed since the last optimization? ────────
   // Snapshot the inputs at launch (in `launch`), then diff the live inputs against
@@ -841,9 +847,11 @@ const DescentPanel: React.FC<{ chartsOnly?: boolean }> = ({ chartsOnly = false }
           Structured chips (one per variable), explanation in the ⓘ tooltip. */}
       {rangeSummary.length > 0 && (
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.6, mb: 1, flexWrap: 'wrap' }}>
-          <Typography variant="caption" sx={{ color: '#f59e0b', fontWeight: 600 }}>
-            Auto-extended · {rangeSummary.length}
-          </Typography>
+          {nExtended > 0 && (
+            <Typography variant="caption" sx={{ color: '#f59e0b', fontWeight: 600 }}>
+              Auto-extended · {nExtended}
+            </Typography>
+          )}
           <HelpTip title="What the optimizer auto-adjusted during the run. 'var → [lo … hi]' = window re-centered on the round's best (box-walk); 'var grew [lo … hi]' = a pinned edge grown into fresh territory; 'min/max a → b' = one edge extended (gradient); 'ripple λ a → b' = ripple penalty escalated because ripple was still over the limit (penalty continuation). You set initial ranges + a starting λ — the algorithm moves both on its own." />
           {rangeSummary.map((e: any) => {
             const isRamp = e.side === 'ramp';
@@ -855,6 +863,7 @@ const DescentPanel: React.FC<{ chartsOnly?: boolean }> = ({ chartsOnly = false }
                 ? `${e.name} → [${e.to} … ${e.to_hi}]`
                 : isGrow
                   ? `${e.name} grew [${e.to} … ${e.to_hi}]`
+                  : e.side === 'start' ? `${e.name} start ${e.from ?? '—'} → ${e.to}`
                   : `${e.name} ${e.side === 'high' ? 'max' : 'min'} ${e.from} → ${e.to}`;
             return (
               <Chip key={`${e.name}:${e.side}`} size="small" variant="outlined"
@@ -883,8 +892,16 @@ const DescentPanel: React.FC<{ chartsOnly?: boolean }> = ({ chartsOnly = false }
       </>)}
 
       {st.final_validation_status === 'failed' && (
-        <Typography variant="caption" color="error" sx={{ display: 'block', mb: 1 }}>
-          Final 6× validation failed; verify a point at 6× to apply it.
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, mb: 1 }}>
+          <Typography variant="caption" color="error">
+            Final 6× validation failed; verify a point at 6× to apply it.
+          </Typography>
+          <HelpTip title={finalReasons(st.final_validation)} />
+        </Box>
+      )}
+      {st.final_validation_status === 'certified' && st.final_validation?.start_is_best && (
+        <Typography variant="caption" sx={{ display: 'block', color: '#f59e0b', mb: 1 }}>
+          {shaftTx('optimizerStartStaysBest')}
         </Typography>
       )}
       {st.final_validation_status === 'certified' && (st.final_validation?.dropped_count ?? 0) > 0 && (
@@ -892,8 +909,7 @@ const DescentPanel: React.FC<{ chartsOnly?: boolean }> = ({ chartsOnly = false }
           <Typography variant="caption" sx={{ color: '#f59e0b' }}>
             {st.final_validation.dropped_count} finalist(s) failed 6× and dropped out
           </Typography>
-          <HelpTip title={(st.final_validation.failed || []).map((f: any) =>
-            `${Object.entries(f.overrides || {}).map(([k, v]) => `${k}=${v}`).join(', ')}: ${f.reason}`).join(' · ')} />
+          <HelpTip title={finalReasons(st.final_validation)} />
         </Box>
       )}
 

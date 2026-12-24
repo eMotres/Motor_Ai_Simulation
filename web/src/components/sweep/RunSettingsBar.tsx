@@ -39,7 +39,8 @@ const RunSettingsBar: React.FC<{ rs: RunSettingsState }> = ({ rs }) => {
   const st = r?.settings;
   const clamps = r ? r.clamps.map(c => `${c.key}: ${String(c.requested)} → ${String(c.used)} (${c.reason})`) : [];
   const diff = r ? Object.entries(r.differs).map(([k, d]) => `${k}: ${String(d.current)} (${r.preset_label} ${String(d.preset)})`) : [];
-  const fin = r?.finalist_note ? [tx('runSettingsFinalists', { n: r.finalist_note.min_steps, run: r.finalist_note.run_steps })] : [];
+  const fin = r?.finalist_note ? [tx('runSettingsFinalists', { n: r.finalist_note.min_steps, run: r.finalist_note.run_steps,
+    rows: r.finalist_note.min_rows, runRows: r.finalist_note.run_rows })] : [];
   const why = r && st ? stepsReason(Number(st.steps_per_period), rs.stepsSource, Number(r.geometry?.num_slots), Number(r.geometry?.num_poles)) : null;
   const reason = why && r && r.label !== 'optimization' ? tx({
     ripple_grade: 'runSettingsReasonRipple', ripple_grade_unrecorded: 'runSettingsReasonRippleUnrecorded', eddy_default: 'runSettingsReasonEddy',

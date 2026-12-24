@@ -51,7 +51,10 @@ def test_c_a_scan_that_already_named_its_machine_is_left_alone(tmp_path, monkeyp
     assert saved["machine"] == {"fingerprint": "deadbeef", "die": "OTHER"}
 
 
-def test_d_the_progress_payload_says_what_is_loaded_now():
+def test_d_the_progress_payload_says_what_is_loaded_now(monkeypatch):
+    # no sweep of an earlier test on the page: its swept values would be blanked in the stamp
+    monkeypatch.setitem(opt._scan_state, "result", None)  # noqa: SLF001
+    monkeypatch.setitem(opt._scan_state, "machine", None)  # noqa: SLF001
     out = opt.scan_progress()
     assert out["machine_now"]["fingerprint"] == opt._config_fingerprint()  # noqa: SLF001
 

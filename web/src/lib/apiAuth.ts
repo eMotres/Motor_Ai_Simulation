@@ -58,7 +58,7 @@ export function setGeoGetter(fn: (() => string | null) | null): void {
 
 // ── Per-request material override (multi-user, Stage 2b) ────────────────────
 // Sends the signed-in user's assignment + the props of any non-built-in material
-// in use, as `mat=` on simulation PHYSICS requests, so the FEM solve uses the
+// in use, as `mat=` on simulation PHYSICS and OPTIMISER requests, so the FEM solve uses the
 // user's own materials. No-op when only built-ins are assigned (getter → null).
 let matGetter: (() => string | null) | null = null;
 
@@ -96,6 +96,11 @@ export function currentMatJson(): string | null {
 // the FEM mesh build. Endpoints that don't declare `geo` simply ignore it.
 const COMPUTE_RE =
   /\/api\/(geometry\/mesh(2d|_extruded)?|simulation\/(physics(\/[a-z0-9_]+)?|mesh\/build2d(_sliding_band)?))(\?|$)/;
+
+// Requests whose answer depends on the MATERIALS the page works with: every solve of the Simulation tab, and the sweeps and
+// searches with their state (a chart belongs to the machine with these materials).
+const MATERIALS_RE =
+  /\/api\/(simulation\/physics|optimization\/(scan|descent|auto|refine|doe|saved|run-settings)(\/|\?|$))/;
 
 /** The Bearer token the fetch wrapper below would attach to `url` (null: none - signed out, idle-closed token, or not our API).
  *  For transports that cannot go through fetch (an XMLHttpRequest with upload progress); keeps the same rule in one place. */
@@ -191,15 +196,15 @@ export function installFetchAuth(): void {
           input = input instanceof Request ? new Request(newUrl, input) : newUrl;
         }
       }
-      // Stage 2b: material override on simulation physics requests. Recompute the
-      // URL from the current input (it may have been rewritten by the geo block).
+      // Stage 2b: material override on simulation physics and optimiser requests.
+      // Recompute the URL from the current input (it may have been rewritten by the geo block).
       if (matGetter) {
         const cur =
           typeof input === 'string' ? input
           : input instanceof URL ? input.href
           : input instanceof Request ? input.url
           : String(input);
-        if (isApiUrl(cur) && /\/api\/simulation\/physics/.test(cur) && !/[?&]mat=/.test(cur)) {
+        if (isApiUrl(cur) && MATERIALS_RE.test(cur) && !/[?&]mat=/.test(cur)) {
           const mat = matGetter();
           if (mat) {
             const newUrl = cur + (cur.includes('?') ? '&' : '?') + 'mat=' + encodeURIComponent(mat);

@@ -30,7 +30,9 @@ show an unreadable store as empty (``read_json``); a write must never START from
 that empty document, because it would replace everything the file still holds with
 the one new entry.  ``mutate_json`` therefore reads with ``read_json_strict``: only
 a missing (or empty) file is an empty store, anything else is
-:class:`StoreUnreadable` and the file stays as it is.
+:class:`StoreUnreadable` and the file stays as it is.  A module that keeps its own
+"load, change, save" pair uses ``load_dict`` / ``save_dict``: the empty document that
+stands for a store nobody could read is marked, and ``save_dict`` refuses it.
 """
 from __future__ import annotations
 
@@ -104,7 +106,7 @@ def read_json(path: Path, default: Any = None) -> Any:
         return default
 
 
-def read_json_strict(path: Path, default: Any = None) -> Any:
+def read_json_strict(path: Path, default: Any = None, *, tries: int = _STRICT_READ_TRIES) -> Any:
     """The document a WRITE is built from.
 
     ``default`` only when there is nothing to lose: the file does not exist, or it
@@ -114,7 +116,7 @@ def read_json_strict(path: Path, default: Any = None) -> Any:
     """
     p = Path(path)
     last: Optional[BaseException] = None
-    for attempt in range(_STRICT_READ_TRIES):
+    for attempt in range(max(1, tries)):
         if attempt:
             time.sleep(_STRICT_READ_WAIT_S * 2 ** (attempt - 1))
         try:
@@ -133,11 +135,40 @@ def read_json_strict(path: Path, default: Any = None) -> Any:
             last = exc
     if last is None:
         return default
-    log.error("%s exists but cannot be read (%s: %s): the change is refused and "
-              "the file is left as it is", p, type(last).__name__, last)
+    log.error("%s exists but cannot be read (%s: %s); it is left as it is and "
+              "no change is written to it", p, type(last).__name__, last)
     raise StoreUnreadable(
         "%s cannot be read (%s); nothing was changed" % (p.name, type(last).__name__)
     ) from last
+
+
+class UnreadDocument(dict):
+    """The empty document that stands for a store which exists and could NOT be read.
+    A page may show it; :func:`save_dict` refuses it."""
+
+
+def load_dict(path: Path) -> dict:
+    """The store's document, for showing it and for "load, change, save".
+
+    No file = ``{}``.  A file that cannot be read, or that holds something else than
+    one JSON object, = an empty :class:`UnreadDocument`: never an exception for a
+    page, and never the start of a write.
+    """
+    try:
+        doc = read_json_strict(path, {}, tries=2)
+    except StoreUnreadable:
+        return UnreadDocument()
+    if not isinstance(doc, dict):
+        log.error("%s does not hold a JSON object; it is left as it is", path)
+        return UnreadDocument()
+    return doc
+
+
+def save_dict(path: Path, doc: dict, *, indent: int = 1, sort_keys: bool = False) -> None:
+    """Write a document that came from :func:`load_dict` (or a new one), atomically."""
+    if isinstance(doc, UnreadDocument):
+        raise StoreUnreadable("%s could not be read; nothing was changed" % Path(path).name)
+    atomic_write_text(path, json.dumps(doc, indent=indent, ensure_ascii=False, sort_keys=sort_keys))
 
 
 def _temp_path(p: Path) -> Path:

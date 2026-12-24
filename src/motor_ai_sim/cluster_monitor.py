@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-import json
 import logging
 import os
 import re
@@ -100,21 +99,14 @@ def _hash(tok: str) -> str:
 
 
 def _load_nodes() -> Dict[str, Dict[str, Any]]:
-    try:
-        return json.loads(_nodes_file().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
+    """The registry; one that cannot be read shows as empty and ``_save_nodes`` refuses to replace it."""
+    from motor_ai_sim.json_store import load_dict
+    return load_dict(_nodes_file())
 
 
 def _save_nodes(nodes: Dict[str, Dict[str, Any]]) -> None:
-    p = _nodes_file()
-    tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps(nodes, indent=1), encoding="utf-8")
-    os.replace(tmp, p)
-    try:
-        os.chmod(p, 0o600)
-    except OSError:
-        pass
+    from motor_ai_sim.json_store import save_dict
+    save_dict(_nodes_file(), nodes)                     # 0600, atomic
 
 
 _ID_RE = re.compile(r"[^a-z0-9_-]+")

@@ -499,27 +499,30 @@ def _tombstones_file() -> Path:
     return Path(str(_config.DEFAULT_CONFIG_PATH)).parent / _TOMBSTONES_FILENAME
 
 
+#: {path: the last list that was read}: what is answered while the file cannot be
+#: read, so that a removed die does not come back for everyone in that moment.
+_TOMBSTONES_SEEN: Dict[str, Dict[str, Any]] = {}
+
+
 def _load_tombstones() -> Dict[str, Any]:
+    from motor_ai_sim.json_store import UnreadDocument, load_dict
     p = _tombstones_file()
-    try:
-        import json
-        raw = json.loads(p.read_text(encoding="utf-8"))
-        return raw if isinstance(raw, dict) else {}
-    except FileNotFoundError:
-        return {}
-    except Exception:                                       # noqa: BLE001
-        log.warning("workspace: could not read %s", p, exc_info=True)
-        return {}
+    data = load_dict(p)
+    if isinstance(data, UnreadDocument):
+        return dict(_TOMBSTONES_SEEN.get(str(p)) or {})
+    _TOMBSTONES_SEEN[str(p)] = dict(data)
+    return data
 
 
-def _write_tombstones(data: Dict[str, Any]) -> None:
-    import json
+def _edit_tombstones(change: Callable[[Dict[str, Any]], None]) -> None:
+    """One change under the file's lock; a list that cannot be read is refused, never written over."""
+    from motor_ai_sim.json_store import mutate_json
     p = _tombstones_file()
-    p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, indent=2, sort_keys=True, ensure_ascii=False),
-                    encoding="utf-8")
-    tmp.replace(p)
+
+    def _sorted(data: Dict[str, Any]) -> Dict[str, Any]:
+        change(data)
+        return {k: data[k] for k in sorted(data)}
+    _TOMBSTONES_SEEN[str(p)] = dict(mutate_json(p, _sorted, default={}))
 
 
 def is_tombstoned(die: str) -> bool:
@@ -532,22 +535,18 @@ def is_tombstoned(die: str) -> bool:
 def add_tombstone(die: str, by: str = "") -> None:
     """Hide a shared die for every caller — the admin's DELETE, recorded."""
     import datetime
-    data = _load_tombstones()
-    data[str(die)] = {"by": str(by or ""),
-                       "at": datetime.datetime.now(datetime.timezone.utc)
-                       .strftime("%Y-%m-%dT%H:%M:%SZ")}
-    _write_tombstones(data)
+    entry = {"by": str(by or ""),
+             "at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+    _edit_tombstones(lambda data: data.__setitem__(str(die), entry))
     log.warning("workspace: shared die '%s' tombstoned by %s", die, by or "?")
 
 
 def remove_tombstone(die: str) -> bool:
     """Undo :func:`add_tombstone` — the die reappears for everyone.  ``True``
     iff it had been tombstoned."""
-    data = _load_tombstones()
-    if str(die) not in data:
+    if str(die) not in _load_tombstones():
         return False
-    del data[str(die)]
-    _write_tombstones(data)
+    _edit_tombstones(lambda data: data.pop(str(die), None))
     log.warning("workspace: shared die '%s' tombstone removed — restored", die)
     return True
 

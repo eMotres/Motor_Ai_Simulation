@@ -13,7 +13,6 @@ Reads never raise: an unreadable file is an empty layer.
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 from typing import Dict
 
@@ -52,12 +51,11 @@ def load() -> Dict[str, dict]:
 
 def put_shared(fp: str, entry: dict) -> bool:
     """Write one entry into the shared store (atomic replace); returns whether it replaced one."""
-    path = shared_path()
-    store = _read(path)
-    replaced = fp in store
-    store[str(fp)] = entry
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(store, ensure_ascii=False, indent=1), encoding="utf-8")
-    os.replace(tmp, path)
-    return replaced
+    from motor_ai_sim.json_store import mutate_json
+    seen = {}
+
+    def _put(store: dict) -> None:
+        seen["replaced"] = str(fp) in store
+        store[str(fp)] = entry
+    mutate_json(shared_path(), _put, default={}, indent=1)     # an unreadable store is refused, never written over
+    return bool(seen.get("replaced"))

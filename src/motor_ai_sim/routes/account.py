@@ -56,15 +56,16 @@ def set_my_name(body: dict = Body(...), authorization: Optional[str] = Header(de
 # who picks 中文 on one machine gets it on the next.  One small JSON file beside
 # the panel settings, keyed by e-mail (``shared`` when auth is not enforced).
 # The web keeps localStorage as the fallback when this answers anything but 200.
-import json as _json
 import os as _os
-import threading as _threading
 
 from fastapi import Body, HTTPException
 
+from motor_ai_sim.file_lock import store_lock as _store_lock
+from motor_ai_sim.json_store import load_dict as _load_dict, save_dict as _save_dict
+
 #: Locales the web ships (web/src/locales/<code>/).  EN is the source.
 SUPPORTED_LOCALES = ("en", "zh-CN")
-_PREF_LOCK = _threading.Lock()
+_PREF_LOCK = _store_lock(lambda: _prefs_path())
 
 
 def _prefs_path() -> str:
@@ -73,12 +74,8 @@ def _prefs_path() -> str:
 
 
 def _prefs_load() -> dict:
-    try:
-        with open(_prefs_path(), encoding="utf-8") as f:
-            d = _json.load(f)
-        return d if isinstance(d, dict) else {}
-    except Exception:  # noqa: BLE001 — missing/corrupt store = no preferences
-        return {}
+    """Missing or unreadable = no preferences; an unreadable store is not written over (``_save_dict``)."""
+    return _load_dict(_prefs_path())
 
 
 @router.get("/api/me/preferences")
@@ -105,11 +102,7 @@ def put_preferences(body: dict = Body(...),
     with _PREF_LOCK:
         d = _prefs_load()
         d.setdefault(who, {})["locale"] = loc
-        p = _prefs_path()
-        tmp = f"{p}.tmp{_os.getpid()}"
-        with open(tmp, "w", encoding="utf-8") as f:
-            _json.dump(d, f, indent=1, ensure_ascii=False)
-        _os.replace(tmp, p)
+        _save_dict(_prefs_path(), d)
     return {"user": who, "locale": loc}
 
 
@@ -220,11 +213,7 @@ def put_last_motor(body: dict = Body(...),
         data = _prefs_load()
         previous = (data.get(who) or {}).get("last_motor")
         data.setdefault(who, {})["last_motor"] = selection
-        path = _prefs_path()
-        tmp = f"{path}.tmp{_os.getpid()}"
-        with open(tmp, "w", encoding="utf-8") as f:
-            _json.dump(data, f, indent=1, ensure_ascii=False)
-        _os.replace(tmp, path)
+        _save_dict(_prefs_path(), data)
     # The account's Thermal cooling belongs to the motor it is loaded for: a
     # different motor moves it to that motor's application (robot -> Robotics,
     # propeller -> its own propeller, ...).  The answer rides back so the

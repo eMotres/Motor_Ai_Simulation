@@ -124,21 +124,15 @@ def _f(name: str) -> Path:
 
 
 def _load(name: str) -> Any:
-    try:
-        return json.loads(_f(name).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
+    """One store; one that cannot be read shows as empty and ``_save`` refuses to replace it (a heartbeat writes the node
+    list, so one unreadable moment used to forget every node and its token)."""
+    from motor_ai_sim.json_store import load_dict
+    return load_dict(_f(name))
 
 
 def _save(name: str, data: Any) -> None:
-    p = _f(name)
-    tmp = p.with_name(p.name + ".tmp")
-    tmp.write_text(json.dumps(data, indent=1), encoding="utf-8")
-    os.replace(tmp, p)
-    try:
-        os.chmod(p, 0o600)
-    except OSError:
-        pass
+    from motor_ai_sim.json_store import save_dict
+    save_dict(_f(name), data)                           # 0600, atomic
 
 
 def audit(event: str, **kw: Any) -> None:

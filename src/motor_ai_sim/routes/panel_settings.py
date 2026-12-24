@@ -35,15 +35,17 @@ from __future__ import annotations
 
 import json
 import os
-import threading
 import time
 from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Body, Header, HTTPException, Path
 
+from motor_ai_sim.file_lock import store_lock
+from motor_ai_sim.json_store import load_dict, save_dict
+
 router = APIRouter(prefix="/api/panel_settings", tags=["panel-settings"])
 
-_LOCK = threading.Lock()
+_LOCK = store_lock(lambda: _store_path())     # per workspace file, also between the processes
 _PANELS = ("mechanical", "thermal", "simulation", "mesh", "sweep")
 _MAX_KEYS = 200
 _MAX_BYTES = 64 * 1024
@@ -68,23 +70,12 @@ def _store_path() -> str:
 
 
 def _load() -> Dict[str, Any]:
-    p = _store_path()
-    try:
-        with open(p, encoding="utf-8") as f:
-            d = json.load(f)
-        return d if isinstance(d, dict) else {}
-    except FileNotFoundError:
-        return {}
-    except Exception:  # noqa: BLE001 — a corrupt store is an empty store, never a 500
-        return {}
+    """The store; one that cannot be read shows as empty (never a 500) and ``_save`` refuses to replace it."""
+    return load_dict(_store_path())
 
 
 def _save(d: Dict[str, Any]) -> None:
-    p = _store_path()
-    tmp = f"{p}.tmp{os.getpid()}"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(d, f, indent=1, ensure_ascii=False)
-    os.replace(tmp, p)
+    save_dict(_store_path(), d)
 
 
 def _who(authorization: Optional[str]) -> str:

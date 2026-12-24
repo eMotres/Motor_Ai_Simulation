@@ -41,7 +41,6 @@ a second copy of the rule per route is how such rules drift apart.
 """
 from __future__ import annotations
 
-import json
 import os
 import re
 import threading
@@ -275,22 +274,14 @@ def die_access_file() -> Path:
 
 
 def _load_die_access() -> dict:
-    try:
-        with open(_DIE_ACCESS_FILE, encoding="utf-8") as f:
-            d = json.load(f)
-    except FileNotFoundError:
-        return {}
-    except Exception:
-        return {}          # unreadable → treat as "nothing set" (fail private)
-    return d if isinstance(d, dict) else {}
+    """Unreadable = "nothing set" (fail private) for a reader; ``_save_die_access`` refuses to replace such a file."""
+    from motor_ai_sim.json_store import load_dict
+    return load_dict(_DIE_ACCESS_FILE)
 
 
 def _save_die_access(d: dict) -> None:
-    _DIE_ACCESS_FILE.parent.mkdir(parents=True, exist_ok=True)
-    tmp = _DIE_ACCESS_FILE.with_suffix(".tmp")
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(d, f, indent=1, ensure_ascii=False, sort_keys=True)
-    tmp.replace(_DIE_ACCESS_FILE)
+    from motor_ai_sim.json_store import save_dict
+    save_dict(_DIE_ACCESS_FILE, d, sort_keys=True)
 
 
 def normalize_die_access(raw: Optional[dict]) -> dict:

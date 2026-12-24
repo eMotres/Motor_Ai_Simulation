@@ -210,10 +210,18 @@ def follow_project_files(ctx: Any, rewrite: Callable[..., bool], names: Callable
 
 def follow_saved_choices(ctx: Any, rewrite: Callable[..., bool], root: Path, names: Callable[[dict], bool],
                          retarget: Callable[[dict], Any]) -> None:
-    """Two memories of a workspace that name a motor as ``{"die", "config"}``: the last motor of each account
-    (``.user_prefs.json``, Configure opens it again) and the configuration a saved simulation was made from
-    (``saved_simulations.json`` ``source``: the snapshots of an archived configuration are hidden by it).  ``names`` and
-    ``retarget`` as in :func:`follow_project_files`."""
+    """What a workspace has saved about a motor it names as ``{"die", "config"}``: the last motor of each account
+    (``.user_prefs.json``, Configure opens it again), the configuration a saved simulation was made from
+    (``saved_simulations.json`` ``source``: the snapshots of an archived configuration are hidden by it), the motor a saved
+    design starts from (``agent_designs/*/design.json`` ``base``: it is computed from that motor's files) with its
+    alternatives, and the motor of a node of a saved system graph (``system_graphs/*.json``).  ``names`` and ``retarget``
+    as in :func:`follow_project_files`."""
+    def _rows(rows: Any) -> int:
+        hit = [r for r in (rows if isinstance(rows, list) else []) if isinstance(r, dict) and names(r)]
+        for ref in hit:
+            retarget(ref)
+        return len(hit)
+
     def _last(doc: Any) -> int:
         n = 0
         for entry in (doc.values() if isinstance(doc, dict) else []):
@@ -234,6 +242,17 @@ def follow_saved_choices(ctx: Any, rewrite: Callable[..., bool], root: Path, nam
         return n
     rewrite(ctx, "last_motor", root / ".user_prefs.json", _last, "last motor of an account")
     rewrite(ctx, "saved_simulations", root / "saved_simulations.json", _sims, "source of a saved simulation")
+
+    def _design(doc: Any) -> int:
+        return _rows([doc.get("base")]) + _rows(doc.get("alternatives")) if isinstance(doc, dict) else 0
+
+    def _graph(doc: Any) -> int:
+        nodes = doc.get("nodes") if isinstance(doc, dict) else None
+        return _rows([node.get("parameters") for node in (nodes if isinstance(nodes, list) else []) if isinstance(node, dict)])
+    for p in sorted((root / "agent_designs").glob("*/design.json")):
+        rewrite(ctx, "agent_designs", p, _design, "motor of a saved design")
+    for p in sorted((root / "system_graphs").glob("*.json")):
+        rewrite(ctx, "system_graphs", p, _graph, "motor of a system graph")
 
 
 def follow_digest(ctx: Any, rewrite: Callable[..., bool], names: Callable[[dict], bool], retarget: Callable[[dict], Any]) -> None:

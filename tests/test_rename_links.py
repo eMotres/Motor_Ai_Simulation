@@ -213,7 +213,8 @@ def test_a_configuration_rename_carries_who_gets_the_mails(cfg_world, monkeypatc
 
 WHO = "alice@example.com"
 MEMORIES = (".duty_results.json", ".family_context.json", ".panel_settings.json", "user_motors.json", ".user_prefs.json",
-            "saved_simulations.json")
+            "saved_simulations.json", "agent_designs/d-0123456789ab/design.json", "system_graphs/mine.json")
+STAYS = {"die": "ANOTHER 60", "config": "L9"}
 
 
 def _remember(ws: Path, die: str, cfg: str, **other_results) -> None:
@@ -228,21 +229,31 @@ def _remember(ws: Path, die: str, cfg: str, **other_results) -> None:
         "ref_id": None, "die": die, "config": cfg, "duty": "rated"}}})
     _write(ws / "saved_simulations.json", {"local": [{"id": "s1", "name": "a run", "results": {"T": 1.0},
                                                       "source": {"die": die, "config": cfg, "layer": "shared"}}]})
+    _write(ws / "agent_designs" / "d-0123456789ab" / "design.json", {
+        "id": "d-0123456789ab", "owner": WHO, "base": {"die": die, "config": cfg, "duty": "rated", "slots": 12},
+        "alternatives": [dict(STAYS), {"die": die, "config": cfg, "duty": "peak"}]})
+    _write(ws / "system_graphs" / "mine.json", {"name": "mine", "edges": [], "nodes": [
+        {"id": "motor", "parameters": {"die": die, "config": cfg}}, {"id": "prop", "parameters": {"diameter_in": 10.0}},
+        {"id": "motor2", "parameters": dict(STAYS)}]})
 
 
 def _remembered(ws: Path) -> dict:
     ctx, thermal = _read(ws / ".family_context.json"), _read(ws / ".panel_settings.json")["thermal"][WHO]
     src, last = _read(ws / "user_motors.json")[WHO]["um_1"]["src"], _read(ws / ".user_prefs.json")[WHO]["last_motor"]
     sim = _read(ws / "saved_simulations.json")["local"][0]["source"]
+    design, nodes = _read(ws / MEMORIES[6]), _read(ws / MEMORIES[7])["nodes"]
+    assert design["alternatives"][0] == STAYS and nodes[2]["parameters"] == STAYS          # another motor is not touched
+    alt, node = design["alternatives"][1], nodes[0]["parameters"]
     return {"results": {f"{d}|{c}" for d, cs in _read(ws / ".duty_results.json")["results"].items() for c in cs},
             "context": f"{ctx['die']}|{ctx['config']}", "panel": thermal["motor"], "panel_keys": list(thermal["by_motor"]),
             "my_motor": f"{src['die']}|{src['config']}", "last_motor": f"{last['die']}|{last['config']}",
-            "saved_simulation": f"{sim['die']}|{sim['config']}"}
+            "saved_simulation": f"{sim['die']}|{sim['config']}", "graph": f"{node['die']}|{node['config']}",
+            "design": f"{design['base']['die']}|{design['base']['config']}", "design_alternative": f"{alt['die']}|{alt['config']}"}
 
 
 def _all_name(key: str, *more_results: str) -> dict:
     return {"results": {key, *more_results}, "context": key, "panel": key, "panel_keys": [key], "my_motor": key,
-            "last_motor": key, "saved_simulation": key}
+            "last_motor": key, "saved_simulation": key, "graph": key, "design": key, "design_alternative": key}
 
 
 def _private_copy(works: Path, name: str, die: str, cfg: str) -> Path:
@@ -261,7 +272,7 @@ def test_a_shared_die_rename_follows_into_every_workspace(die_layered):  # noqa:
     before = [(copy / n).read_bytes() for n in MEMORIES]
     url, h = f"/api/family/die/{LAYER_SHARED_DIE}", die_layered["admin"]
     dry = die_layered["client"].patch(url + "?dry_run=1", json={"name": new}, headers=h).json()
-    assert {Path(c["where"]).name for c in dry["changes"] if Path(c["where"]).parent == ws} == set(MEMORIES)
+    assert {Path(c["where"]).relative_to(ws).as_posix() for c in dry["changes"] if ws in Path(c["where"]).parents} == set(MEMORIES)
     r = die_layered["client"].patch(url, json={"name": new}, headers=h)
     assert r.status_code == 200, r.text
     assert _remembered(ws) == _all_name(f"{new}|{CFG}", f"{LAYER_OWN_DIE}|{CFG}")

@@ -5387,6 +5387,13 @@ def _make_bline(base_m: Dict[str, Any], bump_m: Dict[str, Any],
             **({"shaft_conv": 1} if base_m.get("shaft_convention") == "fe_on_shaft_k3d_v1" else {})}
 
 
+def _end_without_reference(reason: str) -> None:
+    """A run that ends because one of its two reference solves (the baseline A, or B at the higher current) gave no result.  When
+    it was STOPPED the solve was killed: nothing is wrong with the design, and the run ends without an error."""
+    with _descent_lock:
+        _descent_state["error"] = None if _descent_state.get("cancel") else reason
+
+
 def _bumped_current(base: Dict[str, Any], requested: float, bump_pct: float) -> float:
     """The current of point B of the baseline line: ``bump_pct`` above the one point A was SOLVED at.  A run with a torque
     target solves A at the current that gives the torque; B above the REQUESTED current was then 5 to 20 % above A, not 10."""
@@ -6293,8 +6300,7 @@ def _descent_worker(var_specs, op, ripple_max, w_eff, w_td, lam,
         n_evals = 0
         b = evalx(x); n_evals += 1
         if not b.get("ok"):
-            with _descent_lock:
-                _descent_state.update(error=f"baseline eval failed: {b.get('error')}")
+            _end_without_reference(f"baseline eval failed: {b.get('error')}")
             return
         base = b["res"]
         all_pts: List[Dict[str, Any]] = []   # every eval with metrics → a cloud point
@@ -6311,12 +6317,8 @@ def _descent_worker(var_specs, op, ripple_max, w_eff, w_td, lam,
             bb = _eval_at(x, _bumped_current(base, I, current_bump_pct))
             n_evals += 1
             if not bb.get("ok"):
-                with _descent_lock:
-                    _descent_state.update(error="baseline bump eval (point B) "
-                                          "failed: %s — cannot build the "
-                                          "baseline line, refusing to fall back "
-                                          "to a different objective"
-                                          % bb.get("error"))
+                _end_without_reference("baseline bump eval (point B) failed: %s — cannot build the baseline line, refusing "
+                                       "to fall back to a different objective" % bb.get("error"))
                 return
             base["_bline"] = _make_bline(base, bb["res"], current_bump_pct)
             # Point B is a fully paid-for eval with metrics; it belongs in
@@ -6772,8 +6774,7 @@ def _cmaes_worker(var_specs, op, ripple_max, w_eff, w_td, lam,
                 _save_descent_state()
                 b = evalx(x_start); n_evals += 1
                 if not b.get("ok"):
-                    with _descent_lock:
-                        _descent_state.update(error=f"baseline eval failed: {b.get('error')}", running=False)
+                    _end_without_reference(f"baseline eval failed: {b.get('error')}")
                     return
                 base = b["res"]
                 baseline_x = dict(x_start)
@@ -6789,13 +6790,8 @@ def _cmaes_worker(var_specs, op, ripple_max, w_eff, w_td, lam,
                     bb = _eval_at(x_start, _bumped_current(base, I, current_bump_pct))
                     n_evals += 1
                     if not bb.get("ok"):
-                        with _descent_lock:
-                            _descent_state.update(
-                                error="baseline bump eval (point B) failed: %s "
-                                      "— cannot build the baseline line, "
-                                      "refusing to fall back to a different "
-                                      "objective" % bb.get("error"),
-                                running=False)
+                        _end_without_reference("baseline bump eval (point B) failed: %s — cannot build the baseline line, "
+                                               "refusing to fall back to a different objective" % bb.get("error"))
                         return
                     base["_bline"] = _make_bline(base, bb["res"], current_bump_pct)
                     _bb_pub = bb          # published below, next to point A
@@ -8892,6 +8888,7 @@ def _auto_worker(plan: Dict[str, Any], run_id: str, bucket: str,
             # per candidate: a switch toggled mid-run must not change the physics
             # under a search that is already half-converged.
             demag=bool(ev.get("demag", False)),
+            owner="descent",                     # Stop ends these solves too, not only the ones of /descent/start
             sampling_purpose=purpose)
         if o.get("ok") and isinstance(o.get("res"), dict):
             o["res"]["current_a"] = float(cur)
@@ -8933,12 +8930,8 @@ def _auto_worker(plan: Dict[str, Any], run_id: str, bucket: str,
         x_base = dict(zip(names, x0))        # the loaded machine itself, no value rounded (see _start_design)
         b = _eval_at(x_base, I); n_evals += 1
         if not b.get("ok"):
-            with _descent_lock:
-                _descent_state.update(
-                    error=("baseline eval failed — the CURRENT design does not "
-                           "evaluate at this operating point: {}".format(b.get("error"))),
-                    running=False, phase="done")
-            _save_descent_state()
+            _end_without_reference("baseline eval failed — the CURRENT design does not "
+                                   "evaluate at this operating point: {}".format(b.get("error")))
             return
         base = b["res"]
         _pub_pt(all_pts, b, "baseline")
@@ -8955,14 +8948,10 @@ def _auto_worker(plan: Dict[str, Any], run_id: str, bucket: str,
             # Without point B there is no line, hence no perpendicular metric —
             # and the standing rule forbids silently falling back to another
             # objective.  Stop and say why.
-            with _descent_lock:
-                _descent_state.update(
-                    error=("baseline LINE failed — the second reference sim at "
-                           "I x {:.2f} did not evaluate ({}), so the perpendicular-"
-                           "distance objective has no reference to measure against."
-                           .format(1.0 + bump / 100.0, bb.get("error"))),
-                    running=False, phase="done")
-            _save_descent_state()
+            _end_without_reference("baseline LINE failed — the second reference sim at "
+                                   "I x {:.2f} did not evaluate ({}), so the perpendicular-"
+                                   "distance objective has no reference to measure against."
+                                   .format(1.0 + bump / 100.0, bb.get("error")))
             return
 
         cost0, F0 = _descent_cost(base, base, ripple_max, 1.0, 1.0, 1.0, 1e9)
@@ -9390,6 +9379,7 @@ def _screen_worker(plan: Dict[str, Any], run_id: str, bucket: str,
             # per candidate: a switch toggled mid-run must not change the physics
             # under a search that is already half-converged.
             demag=bool(ev.get("demag", False)),
+            owner="descent",                     # Stop ends these solves too, not only the ones of /descent/start
             sampling_purpose=purpose)
         if purpose == "optimization":
             state["n_evals"] += 1
@@ -9498,12 +9488,8 @@ def _screen_worker(plan: Dict[str, Any], run_id: str, bucket: str,
         x_cur = dict(x0)                     # the loaded machine itself, no value rounded (see _start_design)
         b = _eval_at(x_cur, I)
         if not b.get("ok"):
-            with _descent_lock:
-                _descent_state.update(
-                    error=("baseline eval failed — the CURRENT design does not "
-                           "evaluate at this operating point: {}".format(b.get("error"))),
-                    running=False, phase="done")
-            _save_descent_state()
+            _end_without_reference("baseline eval failed — the CURRENT design does not "
+                                   "evaluate at this operating point: {}".format(b.get("error")))
             return
         base = b["res"]
         memo[_pkey(x_cur)] = base
@@ -9512,14 +9498,10 @@ def _screen_worker(plan: Dict[str, Any], run_id: str, bucket: str,
         bump = float(plan["current_bump_pct"])
         bb = _eval_at(x_cur, I * (1.0 + bump / 100.0))
         if not bb.get("ok"):
-            with _descent_lock:
-                _descent_state.update(
-                    error=("baseline LINE failed — the second reference sim at "
-                           "I x {:.2f} did not evaluate ({}), so the perpendicular-"
-                           "distance objective has no reference to measure against."
-                           .format(1.0 + bump / 100.0, bb.get("error"))),
-                    running=False, phase="done")
-            _save_descent_state()
+            _end_without_reference("baseline LINE failed — the second reference sim at "
+                                   "I x {:.2f} did not evaluate ({}), so the perpendicular-"
+                                   "distance objective has no reference to measure against."
+                                   .format(1.0 + bump / 100.0, bb.get("error")))
             return
         base["_bline"] = _make_bline(base, bb["res"], bump)
         _pub_pt(all_pts, bb, "baseline_bump")   # point B is a measured design too

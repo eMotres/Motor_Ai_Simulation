@@ -594,7 +594,7 @@ async def order_place(request: Request, die: str, config: str, order_id: str):
             raise HTTPException(status_code=422, detail={"code": "no_recipient", "message": "Type the supplier's e-mail address in To."})
         if OS.previous_sends(found) and mail.get("confirm_resend") is not True:
             raise HTTPException(status_code=409, detail={"code": "already_sent", "message": "This order was already sent; confirm to send it again."})
-    placed, changes = await run_in_threadpool(_flow, O.mark_placed, die, config, order_id, R._email(user), body.get("ordered_on"))
+    placed, changes = await run_in_threadpool(_flow, O.mark_placed, die, config, order_id, R._email(user), body.get("ordered_on"), found)
     _audit_placed(user, die, config, order_id, placed, changes)
     record: dict = {"result": "skipped"}
     if send:                                                              # the mail first: the message says "sent by e-mail" only when it was
@@ -606,7 +606,7 @@ async def order_place(request: Request, die: str, config: str, order_id: str):
                                              may_save_address=str((placed.get("supplier") or {}).get("id") or "") in tied)
             R._audit(R._email(user), die, config, "send", "order_mail", order_id, {"to": record["to"], "cc": record["cc"], "result": record["result"],
                                                                                  "sha256": record["sha256"], "mode": record["mode"], "files": record["files"]})
-        except OS.SendError as exc:                                       # the order is placed; the message goes without the e-mail sentence
+        except (OS.SendError, O.OrderError) as exc:                       # the order is placed; the message goes without the e-mail sentence
             record = {"result": "failed", "code": exc.code, "message": str(exc)}
     text = p["message"]["mail" if record.get("result") == "sent" else "no_mail"]
     posted = await run_in_threadpool(OP.post_message, die, config, placed, R._email(user), text)

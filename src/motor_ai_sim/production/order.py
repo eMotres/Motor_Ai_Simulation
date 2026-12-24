@@ -8,13 +8,15 @@ their sha256 and a download is refused if a file changed since the order was mad
 from __future__ import annotations
 
 import datetime
+import functools
 import hashlib
 import io
 import re
 import zipfile
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
+from motor_ai_sim import json_store
 from motor_ai_sim.production import categories, models, store
 
 ORDERS_FILE = "orders.json"
@@ -31,6 +33,17 @@ class OrderError(ValueError):
     def __init__(self, code: str, message: str, status: int = 422):
         super().__init__(message)
         self.code, self.status = code, status
+
+
+def one_at_a_time(fn: Callable) -> Callable:
+    """The steps on the orders of ONE production wait for each other (two clicks, two people, two server processes).  A step reads the order, checks its state
+    and then writes several files - the order, the procurement rows, the PO draft, the prices in the BOM -, so the next one must see what it left.  This lock is
+    always the OUTER one: the locks of the files are taken inside it, and no mail is sent under it."""
+    @functools.wraps(fn)
+    def run(die: str, config: str, *args: Any, **kwargs: Any) -> Any:
+        with json_store.lock_for(store.path_for(die, config) / "orders.flow"):
+            return fn(die, config, *args, **kwargs)
+    return run
 
 
 # ── the Directory side ───────────────────────────────────────────────────────
@@ -375,6 +388,7 @@ def next_number(d: dict, year: Optional[int] = None) -> str:
     return order_numbers.allocate(year)
 
 
+@one_at_a_time
 def make_order(die: str, config: str, who: str, list_name: str, bom_file: str, company_id: str, items: Any, order_qty: int,
                allowed: Optional[list] = None, motors: Any = None, notes: str = "", supplier_note: str = "") -> dict:
     """Validate, record the order and its PO draft; returns the stored order.  Raises ``OrderError``; a part that another order of this list still holds is
@@ -472,17 +486,21 @@ def summary(o: dict) -> dict:
 PLACED_FIELDS = ("supplier", "ordered_on", "qty_ordered", "po_number", "updated_by", "updated_at")
 
 
-def mark_placed(die: str, config: str, order_id: str, who: str, ordered_on: Optional[str]) -> tuple[dict, list[dict]]:
+@one_at_a_time
+def mark_placed(die: str, config: str, order_id: str, who: str, ordered_on: Optional[str], shown: Optional[dict] = None) -> tuple[dict, list[dict]]:
     """The explicit "order placed" step: the supplier and the order date go to the procurement rows of the ordered parts (merged into the
     row, never replacing it), and the prices of its lines become the BOM prices (``order_bom``).  A part that was ordered and received before keeps its
     receipts: the line records how many were there (``received_before``) and the row's ordered quantity is the sum.  Returns
-    ``(order, [{part_id, old, new}])``.  ``OrderError`` 409 when it was placed already, or when another placed order still holds one of its parts."""
+    ``(order, [{part_id, old, new}])``.  ``OrderError`` 409 when it was placed already, or when another placed order still holds one of its parts.
+    ``shown``: the order as the person confirmed it; refused when the stored one says something else by now."""
     from motor_ai_sim.production import order_bom
     order = get_order(die, config, order_id)
     if order is None:
         raise OrderError("not_found", "Order not found.", status=404)
     if order.get("status") != "draft":
         raise OrderError("already_placed", "Only a draft can be marked as ordered.", status=409)
+    if shown is not None and any(order.get(k) != shown.get(k) for k in ("lines", "motors", "supplier", "supplier_note")):
+        raise OrderError("stale_preview", "The order changed since the preview; open the window again.", status=409)
     if not (order.get("supplier") or {}).get("id"):
         raise OrderError("no_supplier", "Choose the manufacturer of this order before it is marked as ordered.", status=409)
     day = ordered_on or datetime.datetime.now(datetime.timezone.utc).date().isoformat()
@@ -668,6 +686,7 @@ def build_zip(files: list[dict], dest: Path) -> int:
     return dest.stat().st_size
 
 
+@one_at_a_time
 def cancel_order(die: str, config: str, order_id: str, who: str, reason: str = "") -> dict:
     """Cancel an order (never deleted).  A draft is cancelled freely; an ordered or paid one only with a reason.  The PO draft in the Directory is
     marked cancelled.  What the order wrote into the procurement rows stays (supplier, order date, quantity): no silent rollback; the order shows

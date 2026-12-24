@@ -291,3 +291,36 @@ def test_a_drawing_replaced_after_the_preview_refuses_the_click_and_the_next_one
     assert data in [z.read(n) for n in z.namelist()]
     line = store.load_file(D, C, "orders.json")["orders"][0]["lines"][0]
     assert line["files"]["pdf"][0]["file_id"] == "fileCncDrwNew00000" and line["revision"] == "B"               # what was ordered is on record
+
+
+def test_a_package_that_breaks_after_the_order_moved_still_answers_and_posts_the_message(env, monkeypatch):
+    """The order is placed at that moment: the person gets the answer "placed, the mail did not go" and the supplier his message without the e-mail sentence, not an error page."""
+    from motor_ai_sim.production import order as O, order_send
+    client, h, _a, _b = env
+    pv = _preview(client, h)
+
+    def gone(*a, **k):
+        raise O.OrderError("file_changed", "A file of this order changed or is gone since the order was made; make a new order.", status=409)
+    monkeypatch.setattr(order_send, "send", gone)
+    r = _place(client, h, pv)
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert out["order"]["status"] == "ordered" and out["mail"]["result"] == "failed" and out["mail"]["code"] == "file_changed" and SENT == []
+    th = _order_thread()
+    assert len(th["messages"]) == 1 and "e-mail" not in th["messages"][0]["text"]["en"] and out["message"]["mailed_text"] is False
+
+
+def test_what_somebody_saves_between_the_check_and_the_placing_is_not_placed_unseen(env, monkeypatch):
+    from motor_ai_sim.production import order_place, store
+    client, h, _a, _b = env
+    pv = _preview(client, h)
+    real = order_place.preview
+
+    def preview_then_edit(*a, **k):                                         # the digest is checked on this answer; right after it another person saves
+        out = real(*a, **k)
+        store.mutate_file(D, C, "orders.json", lambda d: d["orders"][0]["lines"][0].update(qty=11, qty_edited=True))
+        return out
+    monkeypatch.setattr(order_place, "preview", preview_then_edit)
+    r = _place(client, h, pv)
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "stale_preview" and SENT == [] and _order_thread() is None
+    assert store.load_file(D, C, "orders.json")["orders"][0]["status"] == "draft"

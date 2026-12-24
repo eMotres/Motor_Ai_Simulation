@@ -45,6 +45,7 @@ def _po_lines(order: dict) -> list[dict]:
 
 # ── edit ─────────────────────────────────────────────────────────────────────
 
+@O.one_at_a_time
 def update_order(die: str, config: str, order_id: str, who: str, patch: Any, list_name: str, bom_file: str, order_qty: int, allowed: Optional[list]) -> dict:
     """A draft: positions (add / remove / quantity / spares), the number of motors, the manufacturer, the notes.  Later: only the notes, and the quantity of a
     part (``quantities``, :func:`change_quantities`).  A part a draft gains must not be held by another order.  Changing
@@ -165,6 +166,7 @@ def change_quantities(die: str, config: str, order: dict, who: str, wanted: Any)
 _QTY_FIELDS = ("qty_per_motor", "per_order", "motors", "spares", "qty_computed", "qty", "qty_edited")
 
 
+@O.one_at_a_time
 def refresh_files(die: str, config: str, order_id: str, list_name: str, bom_file: str, keep_quantities: bool = False) -> dict:
     """A draft's package is made from the CURRENT files: the file names and hashes are recorded again (an ordered one keeps what was ordered).
     ``keep_quantities``: the quantities stay as they are on the order (the plain "ordered" step, which shows no preview).  Written only while the order is
@@ -194,6 +196,7 @@ def refresh_files(die: str, config: str, order_id: str, list_name: str, bom_file
     return updated
 
 
+@O.one_at_a_time
 def delete_order(die: str, config: str, order_id: str, who: str) -> dict:
     """Only a draft: it leaves the list, its PO draft is marked cancelled, a record of the fact stays (and the number is never reused)."""
     order = _find(die, config, order_id)
@@ -216,6 +219,7 @@ def delete_order(die: str, config: str, order_id: str, who: str) -> dict:
 
 # ── paid, received ───────────────────────────────────────────────────────────
 
+@O.one_at_a_time
 def mark_paid(die: str, config: str, order_id: str, who: str, body: Any) -> dict:
     """A status mark: ``paid_on`` (default today), a ``reference`` text and the id of a ``proof`` document attached to this order.  Only from
     ``ordered``.  No bank detail is accepted or stored."""
@@ -247,6 +251,7 @@ def received_here(die: str, config: str, order: dict) -> dict[str, float]:
     return order_bom.received_of(order, O.list_orders(die, config), order_bom.received_total(die, config, {ln["part_id"] for ln in order["lines"]}))
 
 
+@O.one_at_a_time
 def receive(die: str, config: str, order_id: str, who: str, body: Any) -> tuple[dict, dict]:
     """A goods receipt of one position (``part_id``, ``qty``, ``date`` default today, ``note``), partly or fully, written into the procurement row's
     own receipts.  Only for an ordered or paid order; never more than ordered."""
@@ -290,6 +295,7 @@ def receive(die: str, config: str, order_id: str, who: str, body: Any) -> tuple[
 
 # ── attachments ──────────────────────────────────────────────────────────────
 
+@O.one_at_a_time
 def add_attachment(die: str, config: str, order_id: str, who: str, doc: dict, kind: str) -> dict:
     """Record a production document (internal + price-restricted, like an invoice) as an attachment of the order."""
     order = _find(die, config, order_id)
@@ -320,6 +326,7 @@ def _prune_prices(die: str, config: str, order_id: str, keep: set) -> None:
     store.mutate_file(die, config, PRICES_FILE, put)
 
 
+@O.one_at_a_time
 def set_prices(die: str, config: str, order_id: str, who: str, body: Any, source: str = "typed", doc_id: str = "") -> dict:
     """``{"lines": {part_id: {"unit_price", "currency"}}, "reason"?}`` typed in.  A price is a number above 0 with a currency of the cost sheet.  Every CHANGE is
     recorded on the price (``history``: who, when, old -> new, source, reason); once the order is placed (ordered / paid) a typed change needs a ``reason``
@@ -408,6 +415,7 @@ def _record_from_audit(die: str, config: str, order: dict) -> list[dict]:
                                         "old": {**old, "po_number": None}, "new": {**new, "po_number": number}}
     return [w for w in out.values() if w["part_id"] in {ln["part_id"] for ln in order["lines"]}]
 
+@O.one_at_a_time
 def revert_to_draft(die: str, config: str, order_id: str, who: str, reason: Any) -> tuple[dict, list[dict]]:
     """``ordered`` -> ``draft`` for an order placed by mistake (not paid, nothing received): the procurement fields the "ordered" step wrote are put back from
     the values recorded at that step (an exact undo), the order returns to a draft that can be edited or deleted as usual.  Refused (409, nothing changed)

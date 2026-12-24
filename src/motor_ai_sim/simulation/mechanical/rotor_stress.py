@@ -242,7 +242,9 @@ _CASE_SF_KEYS = ("sf_min", "sf_min_unaveraged", "sf_min_p05")
 def retention_fail_reasons(sol, ifaces: Dict[str, Any],
                            retention: Optional[Dict[str, Any]],
                            torque_path: Optional[Dict[str, Any]],
-                           loaded: bool) -> List[str]:
+                           loaded: bool,
+                           equilibrium: Optional[Dict[str, Any]] = None
+                           ) -> List[str]:
     """Why this case's SEPARATION answer is not a retained rotor — empty when
     it is.  Only joints of type ``separation`` are judged: a model with none
     has nothing that could fail to retain."""
@@ -284,6 +286,15 @@ def retention_fail_reasons(sol, ifaces: Dict[str, Any],
         reasons.append(f"magnet retention: {verdict}")
     if torque_path and torque_path.get("held") is False:
         reasons.append(f"torque path: {torque_path.get('verdict')}")
+    # A magnet whose contact forces do not add up to its load is not held by
+    # what the answer says holds it.
+    from motor_ai_sim.simulation.mechanical import pocket_clearance as _pkc
+    off = float((equilibrium or {}).get("max_rel") or 0.0)
+    if off > _pkc.EQUILIBRIUM_FAIL:
+        reasons.append(
+            f"magnet equilibrium: the contact forces of a magnet miss its load "
+            f"by {100.0 * off:.2g} % (limit "
+            f"{100.0 * _pkc.EQUILIBRIUM_FAIL:.2g} %)")
     return reasons
 
 
@@ -3752,16 +3763,19 @@ def solve_rotor_stress(polys: dict,
         forces = ctc.interface_forces(cs, sol)
         _pk_eq = None
         # Only where it is valid: a separation magnet joint (a bonded one is
-        # tied, its "contact forces" are tie multipliers) on the FULL rotor (a
-        # sector's cut faces carry cyclic-tie forces this sum does not see).
+        # tied, its "contact forces" are tie multipliers).
         _mr_spec = spec.get("magnet_rotor")
-        if (_pk_g0 is not None and rm.magnet_id_tri is not None and n_sym == 1
+        if (rm.magnet_id_tri is not None
                 and _mr_spec is not None and _mr_spec.type == "separation"):
-            # every magnet in a drawn clearance is held by its pairs alone:
-            # its load and their forces must balance (2026-11-25)
+            # Every magnet is held by its pairs alone, with a drawn clearance
+            # or without: its load and their forces must balance (2026-11-25).
+            # The load is the whole of it, the gap shear on an exposed magnet
+            # face included.
             _f_case = f_rot * (omega ** 2 * k * float(use_centrifugal)) + f_eig
             if pull_active:
                 _f_case = _f_case + f_pull
+            if use_torque:
+                _f_case = _f_case + f_torque
             _pk_eq = _pkc.magnet_equilibrium(cs, sol, basis, _f_case,
                                              rm.magnet_id_tri)
             if _pk_eq is not None and _pk_eq["max_rel"] > _pkc.EQUILIBRIUM_TOL:
@@ -4050,7 +4064,7 @@ def solve_rotor_stress(polys: dict,
                    or bool(use_torque and torque_nm) or pull_active)
         _why = retention_fail_reasons(sol, ifaces,
                                       results[case]["magnet_retention"],
-                                      torque_path, _loaded)
+                                      torque_path, _loaded, _pk_eq)
         if _why:
             mark_not_retained(
                 results[case], _why,

@@ -14,11 +14,18 @@ Everything is read from the passport's own measurements:
     dP_*(rpm)     the PWM block              (only when pwm=True)
     V1            Vemf0 x rpm + the loaded drop, the passport's own law
 
-and then the charge arithmetic is three lines:
+and then the charge arithmetic is four lines:
 
-    P_charge = |T|*omega - P_loss                     (IDEAL BRIDGE)
+    P_shaft  = |T|*omega + iron + magnet loss         (what drives the shaft)
+    P_charge = P_shaft - P_loss                       (IDEAL BRIDGE)
     V_bus    = (V_oc + sqrt(V_oc^2 + 4*P*R_pack)) / 2 (exact fixed point)
     I_charge = P_charge / V_bus
+
+The sweep torque is a field torque solved without eddy currents, so |T|*omega
+is the converted power.  Iron and magnet loss brake the shaft and are paid on
+top of it (``shaft_convention.py``, generator: P = k*G + D, E = P - L): they
+lower the efficiency, never the power into the pack.  The copper loss and what
+the carrier adds (dP_*) are fed electrically and do come off that power.
 
 with three ways to be infeasible, and the caller is told which: the bus cannot
 synthesise the fundamental (modulation), the pack will not take the current
@@ -365,7 +372,10 @@ def charge_at(pp: Dict[str, Any], batt: Optional[Dict[str, Any]],
     if not pack:
         return None
     m = machine_point(pp, I, rpm, pwm=pwm, f_sw_Hz=f_sw_Hz)
-    P = m["P_mech_W"] - m["P_loss_W"]
+    # the losses of the rotation itself are paid by the shaft (module docstring)
+    P_drag = (m["P_fe_W"] - m["dP_fe_W"]) + (m["P_mag_W"] - m["dP_mag_W"])
+    P_shaft = m["P_mech_W"] + P_drag
+    P = P_shaft - m["P_loss_W"]
     R = pack["R_pack_ohm"]
     voc = pack["v_oc_V"]
     disc = voc * voc + 4.0 * P * R
@@ -381,15 +391,15 @@ def charge_at(pp: Dict[str, Any], batt: Optional[Dict[str, Any]],
         limited = "pack"
     return {
         "I_A": I, "rpm": rpm,
-        "T_Nm": m["T_Nm"], "P_mech_W": m["P_mech_W"],
+        # P_mech_W is what the shaft takes; P_gap_W the converted power T*omega
+        "T_Nm": m["T_Nm"], "P_mech_W": P_shaft, "P_gap_W": m["P_mech_W"],
         "P_loss_W": m["P_loss_W"], "P_cu_W": m["P_cu_W"],
         "P_fe_W": m["P_fe_W"], "P_mag_W": m["P_mag_W"],
         "P_charge_W": P, "I_charge_A": I_ch,
         "V_oc_V": voc, "V_bus_V": v_bus, "V_rise_V": v_bus - voc,
         "C_rate": (abs(I_ch) / pack["capacity_ah"]
                    if pack["capacity_ah"] > 1e-9 else None),
-        "eta_charge": (max(0.0, P) / m["P_mech_W"]
-                       if m["P_mech_W"] > 1.0 else None),
+        "eta_charge": (max(0.0, P) / P_shaft if P_shaft > 1.0 else None),
         "R_pack_ohm": R, "P_pack_r_loss_W": I_ch * I_ch * R,
         "V1_peak_V": m["V1_peak_V"], "modulation_index": mi,
         "V1_max_peak_V": 0.5 * M_LIMIT * v_bus,

@@ -3523,8 +3523,11 @@ def _scan_worker(variables, operating_points, steps, coil_temp_c, ripple_max,
         # baseline = current motor at operating point 0 (real FEM) — skipped on
         # a Stop so the partial result shows immediately, and skipped unless the
         # request asked for it (with_baseline; a cached eval is still attached).
+        # "The current motor at operating point 0" is at that point's SPEED as well: it was solved at the speed of the loaded
+        # configuration, and an anchor at 3000 rpm beside a family swept at 9000 rpm says nothing about the family.
+        _bR = float(operating_points[0]["rpm"]) if operating_points[0].get("rpm") else None
         _bck0 = _cache_key({}, float(operating_points[0].get("current_a", 85.0)),
-                           float(operating_points[0].get("gamma_deg", 0.0)))
+                           float(operating_points[0].get("gamma_deg", 0.0)), _bR)
         if (_scan_state["cancel"] or _src_changed
                 or (not with_baseline and _EVAL_CACHE.get(_bck0) is None)):
             baseline = {"feasible": False, "fem": True, "overrides": {}}
@@ -3536,7 +3539,7 @@ def _scan_worker(variables, operating_points, steps, coil_temp_c, ripple_max,
             # op γ = 12° the anchor was a different operating point than the
             # family it anchors, labeled as the same one.
             _bG = float(operating_points[0].get("gamma_deg", 0.0))
-            _bck = _cache_key({}, _bI, _bG)
+            _bck = _cache_key({}, _bI, _bG, _bR)
             base_out = _EVAL_CACHE.get(_bck)
             if base_out is None:
                 base_out = _subprocess_eval({}, _bI, steps, coil_temp_c, n_periods=_NPER,
@@ -3549,6 +3552,7 @@ def _scan_worker(variables, operating_points, steps, coil_temp_c, ripple_max,
                                        airgap_macro=airgap_macro,
                                        iron_template=iron_template, geo_mesh=geo_mesh,
                                        element_order=element_order, demag=demag,
+                                       rpm=_bR, owner="scan",
                                        magnet_temp_c=magnet_temp_c,
                                        **({"ripple_pct_gate": False} if cogging_screen else {}),
                                        **({"report_demag_loss": True} if cogging_pp and demag else {}),
@@ -3556,6 +3560,8 @@ def _scan_worker(variables, operating_points, steps, coil_temp_c, ripple_max,
                 if base_out and base_out.get("ok"):
                     _store_eval(_bck, base_out)
             baseline = _point_from_eval(base_out, {}, _bI, -1, 0, ripple_max)
+            baseline["gamma_deg"] = _bG
+            baseline["rpm"] = _bR or float((get_config().get("simulation") or {}).get("rpm", 0.0) or 0.0)
             if not (cogging_pp and demag):
                 baseline.pop("demag_loss_pct", None)
             if _cog is not None and baseline.get("feasible"):

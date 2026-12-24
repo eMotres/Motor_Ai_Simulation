@@ -1235,7 +1235,7 @@ _EM_SHAFT_KEYS = ("P_mech_W", "op_mode", "rpm") + tuple(__import__(
 #: settle says so.
 _EM_VERDICT_KEYS = ("eddy_method", "eddy_method_requested", "eddy_method_note",
                     "eddy_settled", "demag_settled", "steady_state",
-                    "steady_state_note", "qualified")
+                    "steady_state_note", "qualified", "nonlinear_converged")
 
 
 #: The duty-cycle kinds that are an IMPULSE: the machine does not stay at the
@@ -6093,6 +6093,8 @@ def _answer_accepted(out: Any) -> bool:
         return False
     if c.get("warning_code") not in (None, "limited_operation"):
         return False
+    if (c.get("em") or {}).get("nonlinear_converged") is False:
+        return False
     return bool(c.get("converged")
                 or (c.get("limited") or {}).get("em_run") is True)
 
@@ -8481,6 +8483,21 @@ def _run(body: Dict[str, Any],
     # printed as 0 W is an efficiency nobody measured (the house rule the
     # /api/bearings/losses route and the summary already follow).
     _last_summary = (em.get("summary") or {}) if isinstance(em, dict) else {}
+    # THE FIELD of the reported pass (2026-12-24): a time step whose iteration
+    # stayed above its tolerance is averaged into every number of this record.
+    # The Simulation card says so about its own run; the coupled answer, and
+    # the S1 current found with it, did not.
+    field_open: Optional[str] = None
+    if _last_summary.get("nonlinear_converged") is False:
+        _n_open = len(_last_summary.get("nonlinear_unconverged_frames") or [])
+        field_open = (
+            "the magnetic field of the reported pass did not converge%s "
+            "(residual %.1e, tolerance %.1e): its torque ripple and iron loss "
+            "are indicative"
+            % (" in %d time step(s)" % _n_open if _n_open else "",
+               _f(_last_summary, "nonlinear_resid_max", 0.0),
+               _f(_last_summary, "nonlinear_tol", 0.0)))
+        log.warning("coupled: %s", field_open)
     _mech_top: Dict[str, Any] = {}
     for _k in ("bearing_temp_c", "bearing_temp_source", "bearing_temp_note",
                "P_bearings_W", "P_windage_W", "P_mech_extra_W",
@@ -8704,8 +8721,9 @@ def _run(body: Dict[str, Any],
         # of the block so nobody has to read the history to find it.
         **({"dc_notes": list(dc_notes)} if dc_notes else {}),
         **({"warning_code": ("limited_operation" if limited and not refusal
-                             else refusal_code)}
-           if (refusal_code or limited) else {}),
+                             else refusal_code or "field_not_converged")}
+           if (refusal_code or limited or (field_open and converged
+                                           and not runaway)) else {}),
         # A LIMITED run is not an unconverged one, and must not be described as
         # one: the loop stopped deliberately, at a moment the user asked for.
         # The sentence is the block's own — one line, the model in the tooltip.
@@ -8713,7 +8731,7 @@ def _run(body: Dict[str, Any],
                     refusal if refusal else
                     "thermal runaway: no equilibrium at this operating point — "
                     "more cooling or less current" if runaway else
-                    (None if converged else
+                    (field_open if converged else
                      "stopped after %d electromagnetic run(s) without settling "
                      "inside %g K — raise max_iter, or read the residual below "
                      "as the honest uncertainty on these temperatures"

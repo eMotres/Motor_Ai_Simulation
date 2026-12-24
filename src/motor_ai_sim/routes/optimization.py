@@ -10252,20 +10252,28 @@ class AutoPointRequest(BaseModel):
 def auto_save_compare_point(req: AutoPointRequest, request: Request):
     """Re-file the last auto result as a Compare point (the panel's explicit
     'Save as Compare point' button).  Same builder the run uses on completion,
-    so a manual save and an automatic one are the same row."""
+    so a manual save and an automatic one are the same row.
+
+    The row holds the geometry and the materials of the LOADED machine with the winner's values laid over it, so the loaded machine
+    must still be the run's; its mesh, steps and temperatures are the run's own, not what the tabs say now."""
     with _descent_lock:
-        result = dict(_descent_state.get("result") or {})
-        auto = dict(_descent_state.get("auto") or {})
+        st = dict(_descent_state)
+    result = dict(st.get("result") or {})
+    auto = dict(st.get("auto") or {})
     if not result or not result.get("auto"):
         raise HTTPException(status_code=404,
                             detail="no finished auto-optimization to save")
     if (result.get("final_validation") or {}).get("status") != "certified":
         raise HTTPException(status_code=409,
                             detail="final standard 6x validation did not pass")
+    if st.get("machine_fp") and st["machine_fp"] != _config_fingerprint(tuple(st.get("machine_fp_excl") or ())):
+        raise HTTPException(status_code=409, detail="the loaded machine is not the one this optimization ran on; "
+                                                    "load that machine to save the result")
     plan = _auto_assemble(float(auto.get("max_ripple_pct", 5.0)),
                           int(auto.get("budget_evals", 0) or 0),
                           str(auto.get("mode") or _AUTO_DEFAULT_MODE))
     plan["operating_point"] = auto.get("operating_point") or plan["operating_point"]
+    plan["eval"].update({k: v for k, v in (st.get("eval_params") or {}).items() if k in plan["eval"] and v is not None})
     try:
         from motor_ai_sim.routes.saved_sims import bucket_for
         bucket = bucket_for(request)

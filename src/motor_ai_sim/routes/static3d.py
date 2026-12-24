@@ -45,6 +45,7 @@ from motor_ai_sim import jobs as _JOBS
 from motor_ai_sim.auth import require_admin
 from motor_ai_sim import progress as _PROG
 from motor_ai_sim import workspace as _WSP
+from motor_ai_sim.propeller import seeded_config_path
 from motor_ai_sim.simulation.static3d import viewer as V
 
 log = logging.getLogger(__name__)
@@ -52,8 +53,9 @@ log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/static3d", tags=["static3d"])
 
 _ROOT = Path(__file__).resolve().parents[3]
-_PRESETS_PATH = _ROOT / "config" / "motor_presets.json"
-_PASSPORT_PATH = _ROOT / "config" / "end_effect_3d.json"
+# Both are read only: ``config/`` in a checkout, ``config-seed/`` in the deployed image.
+_PRESETS_PATH = seeded_config_path("motor_presets.json")
+_PASSPORT_PATH = seeded_config_path("end_effect_3d.json")
 # The staged-3D cache goes beside the config THIS PROCESS is pointed at
 # (``MOTOR_AI_SIM_CONFIG``): it is the only one of the three that is WRITTEN
 # (`_cache_paths` / `mkdir` at solve time), and pinned to the repo's own config/

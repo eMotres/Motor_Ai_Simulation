@@ -45,7 +45,8 @@ def stage2_block(full_dir: Path, repo: Path, L_mm: float,
                  k_T_rule: str = "stage_b_inherited") -> Dict[str, Any]:
     import re
     from motor_ai_sim.end3d_verdict import BASIS_K_FLUX, applied_flux_factor
-    ee = _load(repo / "config" / "end_effect_3d.json") or {}
+    from motor_ai_sim.propeller import seeded_config_path
+    ee = _load(seeded_config_path("end_effect_3d.json", base=repo)) or {}
     sb = ee.get("stage_b") or {}
     lsf = ((sb.get("long_stack_honesty_test") or {}).get("the_inductive_end_effect_factor") or {})
     a, b = lsf.get("fit_a_uH_per_mm"), lsf.get("fit_b_uH")

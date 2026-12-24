@@ -800,10 +800,18 @@ def solve_steady_thermal(
                     s_["t_sink"] = float(t_node[_j])
     else:
         T = _solve_tied(K.tocsr(), f, per_slave, per_master, spsolve)
-    n_bad = int((~np.isfinite(T)).sum())          # >0 ⇒ a still-disconnected island
+    # NO ANSWER IS REFUSED, NOT FILLED IN (2026-12-24).  A part that no conduction
+    # path joins to a cooled surface has no steady temperature, and one loss that is
+    # not a number spoils the whole map: the solve returns no number, or an absurd
+    # one.  Until then such points were set to the ambient temperature, so a machine
+    # without an answer read as a cold one.
+    n_bad = int((~(np.abs(T) < 1e5)).sum())
     if n_bad:
-        T = np.nan_to_num(T, nan=float(t_ambient),
-                          posinf=float(t_ambient), neginf=float(t_ambient))
+        raise ValueError(
+            "%d of %d temperature points of this cross-section have no steady "
+            "temperature: a part of it is not joined to any cooled surface, or a "
+            "loss or a conductivity in it is not a number.  No temperatures are "
+            "given." % (n_bad, T.size))
 
     # ── 4. per-element heat flux  q = -K ∇T  (the same tensor as the form) ─────
     gradT = basis.interpolate(T).grad            # (2, n_elem, n_qp)
@@ -965,7 +973,7 @@ def solve_steady_thermal(
         "n_slip_ties": int(len(tie_a)),
         "slip_tie_W": float(tie_w),
         "coil_boundary_W": float(coil_w),
-        "n_nonfinite": int(n_bad),
+        "n_nonfinite": 0,                 # anything else is refused above
         "surfaces": surf_out,
         "sinks": sink_out,
         # The lumped nodes (2026-09-26): what each one hands its OWN sink, in

@@ -178,6 +178,14 @@ def bridge_states(bridge: Any, setup: ModulatorSetup, u: np.ndarray,
             for k, lg in enumerate(bridge.legs)}
 
 
+def on_ladder(f: Callable[[float], float], x: np.ndarray, n: int = 257) -> np.ndarray:
+    """``f`` on every point of ``x`` (>= 0) through ``n`` card look-ups and
+    straight lines between them.  A period at a few hertz holds a million
+    samples; one look-up each took minutes."""
+    ladder = np.linspace(0.0, max(float(np.max(x)) if x.size else 0.0, 1e-9), n)
+    return np.interp(x, ladder, [f(float(v)) for v in ladder])
+
+
 def dead_samples_for(setup: ModulatorSetup) -> int:
     """How many grid samples one dead-time window occupies.
 

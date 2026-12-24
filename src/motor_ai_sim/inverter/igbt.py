@@ -1101,7 +1101,7 @@ def solve_igbt_controller(ctx: Dict[str, Any]) -> Dict[str, Any]:
     n0 = max(int(topo.bridges[0].devices_parallel), 1)
 
     def _v_sd(arr: np.ndarray) -> np.ndarray:
-        return np.array([card.v_f_V(float(x) / n0, min(tj_d, t_cap)) for x in arr])
+        return wf.on_ladder(lambda x: card.v_f_V(x / n0, min(tj_d, t_cap)), arr)
 
     waves = wf.coil_waveforms(bridges=topo.bridges, setup=st0, legs=legs_spec,
                               r_ds_ohm=(0.5 * (fit_t["r_ohm"] + fit_d["r_ohm"])

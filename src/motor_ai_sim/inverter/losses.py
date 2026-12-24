@@ -1858,7 +1858,7 @@ def solve_controller(req: Dict[str, Any]) -> Dict[str, Any]:
 
     def _v_sd(arr: np.ndarray) -> np.ndarray:
         n0 = max(int(topo.bridges[0].devices_parallel), 1)
-        return np.array([_vsd1(float(x) / n0) for x in arr])
+        return wf.on_ladder(lambda x: _vsd1(x / n0), arr)
 
     dead_n = wf.dead_samples_for(st0)
     if dead_us > 0 and dead_n < 1:

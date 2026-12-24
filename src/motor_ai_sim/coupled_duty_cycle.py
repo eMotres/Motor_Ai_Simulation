@@ -671,7 +671,9 @@ def _limit_words(model: CycleModel, part: Optional[str], pull: bool = False) -> 
 def _start_words(model: CycleModel) -> str:
     t0 = model.profile.t_start_c
     if t0 is None:
-        return "%.0f °C ambient" % float(model.network.t_ambient_c)
+        net = model.network
+        return "%.0f °C %s" % (float(net.t_start_c), (
+            "coolant" if net.t_start_c > net.t_ambient_c else "ambient"))
     return "%.0f °C" % float(t0)
 
 

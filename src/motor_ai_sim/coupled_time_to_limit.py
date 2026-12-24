@@ -866,11 +866,13 @@ def solve(*, thermal_result: Mapping[str, Any],
     seg = _segment(em_summary, thermal_result, duty)
 
     starts: Dict[str, Any] = {}
-    cold_T0 = {n: float(net.t_ambient_c) for n in NODES}
+    cold_T0 = {n: float(net.t_start_c) for n in NODES}
     for name, T0, why in (
         ("cold", cold_T0,
-         "every node at the ambient / coolant inlet %.1f °C — the machine was "
-         "switched on just now" % float(net.t_ambient_c)),
+         "every node at the %s %.1f °C — the machine was "
+         "switched on just now" % (
+             "coolant inlet" if net.t_start_c > net.t_ambient_c else "ambient",
+             float(net.t_start_c))),
         ("rated", (dict(rated_state_c) if rated_state_c else None),
          str(rated_source or "")),
     ):

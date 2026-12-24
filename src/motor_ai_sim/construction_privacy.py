@@ -325,7 +325,8 @@ BUDGET_PUBLIC_KEYS = frozenset({
     "n_islands_stator", "note", "heat_to_air_W", "detail"})
 #: Paths of the fitted transient network that ride on the CAD basis.
 CAD_NETWORK_G = frozenset({"r_bearings", "s_holders", "r_s_holders",
-                           "r_channels", "m_channels"})
+                           "r_channels", "m_channels",
+                           "stator_coolant", "rotor_coolant"})
 CAD_SURFACES = frozenset({"rotor_ends", "magnet_ends"})
 #: Lines of a time-averaged split (``thermal_duty_cycle.average_split``) that
 #: are, or isolate by subtraction, a CAD-derived path.

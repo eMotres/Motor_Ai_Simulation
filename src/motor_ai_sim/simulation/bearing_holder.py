@@ -850,10 +850,11 @@ def network(*, ends: Sequence[Mapping[str, Any]], k_shaft: float, rpm: float,
                 + brg["G_annulus_W_per_K"])
         g_r = 1.0 / (1.0 / g_shaft_in + 1.0 / g_rr + 1.0 / g_fit_o)
         # With a wetted rim the coolant joins the AIR side of the delta (both
-        # are sinks outside the machine; the coolant's is the ambient the
-        # route was handed in manual mode or the jacket's mean film in liquid
-        # mode, reported as ``coolant_sink_c``) and the rim adds its own
-        # stator ↔ coolant leg.
+        # are sinks outside the machine) and the rim adds its own stator ↔
+        # coolant leg.  The two are not at one temperature when the jacket runs
+        # on its own coolant (``coolant_sink_c``), so what goes to the COOLANT is
+        # stated beside the sums: a lumped model that sent it to the room had
+        # 19 to 32 % of the losses of such a machine out of balance (2026-12-24).
         g_a = float(film["G_W_per_K"]) + g_hc
         g_sig = max(g_r + g_hs + g_a, 1e-12)
         delta = {"G_rotor_air_W_per_K": g_r * g_a / g_sig,
@@ -876,6 +877,8 @@ def network(*, ends: Sequence[Mapping[str, Any]], k_shaft: float, rpm: float,
                                 g_holder_air=g_a)}
         if g_cool > 0.0:
             delta["coolant_sink_c"] = t_cool
+            delta["G_rotor_coolant_W_per_K"] = g_r * g_hc / g_sig
+            delta["G_stator_coolant_W_per_K"] = g_hs * g_hc / g_sig + g_cs
         reports.append({"end": nm, "card": card.get("name"), "P_friction_W": p_w,
                         "delta": delta,
                         "G_holder_to_coolant_W_per_K": g_cool,
@@ -947,11 +950,17 @@ def summarize(solved: Mapping[str, Any], net: Mapping[str, Any],
             "delta": rep.get("delta") or {},
         })
     _dl = [e.get("delta") or {} for e in out_ends]
+    _rims = [float(d["coolant_sink_c"]) for d in _dl
+             if d.get("coolant_sink_c") is not None]
     return {"ends": out_ends, "t_bearing_max_c": t_max,
-            "delta": {k: round(sum(float(d.get(k) or 0.0) for d in _dl), 6)
-                      for k in ("G_rotor_air_W_per_K", "G_rotor_stator_W_per_K",
-                                "G_stator_air_W_per_K", "P_to_rotor_W",
-                                "P_to_stator_W", "P_to_air_W")},
+            "delta": {**{k: round(sum(float(d.get(k) or 0.0) for d in _dl), 6)
+                         for k in ("G_rotor_air_W_per_K", "G_rotor_stator_W_per_K",
+                                   "G_stator_air_W_per_K", "P_to_rotor_W",
+                                   "P_to_stator_W", "P_to_air_W")
+                         + (("G_rotor_coolant_W_per_K",
+                             "G_stator_coolant_W_per_K") if _rims else ())},
+                      # one jacket, so one temperature for both ends
+                      **({"coolant_sink_c": round(_rims[0], 3)} if _rims else {})},
             "shaft_to_bearings_W": round(sum(e["shaft_to_bearing_W"] for e in out_ends), 4),
             "stator_to_holders_W": round(sum(e["stator_to_holder_W"] for e in out_ends), 4),
             "holders_to_air_W": round(sum(e["holder_to_air_W"] for e in out_ends), 4),

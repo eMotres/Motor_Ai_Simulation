@@ -1040,6 +1040,13 @@ class Network:
     char_len_m: Dict[str, float] = field(default_factory=dict)
     t_ambient_c: float = 25.0
     t_mount_c: float = 25.0
+    #: ``{external flow: °C}`` for the paths that do NOT end in the room: the
+    #: coolant of a liquid jacket (``housing``), of a liquid bore (``bore``) and
+    #: of the jacket on the bearing holders' rims (``stator_coolant``,
+    #: ``rotor_coolant``).  It is the temperature at the INLET: the stream warms
+    #: by Q/(ṁ·cp) on its way, so against the inlet the path stays linear in the
+    #: heat, against the outlet of one map it does not (2026-12-24).
+    sink_c: Dict[str, float] = field(default_factory=dict)
     emissivity: float = EMISSIVITY_DEFAULT
     d_housing_m: float = 0.0
     hot_spot_offset_k: float = 0.0
@@ -1077,6 +1084,22 @@ class Network:
     def rep(self, node: str) -> str:
         return self.node_of.get(node, node)
 
+    def sink(self, flow: str) -> float:
+        """The temperature this external flow ends at."""
+        return float(self.sink_c.get(flow, self.t_ambient_c))
+
+    @property
+    def t_start_c(self) -> float:
+        """A machine that has been standing: the warmest of the room and its
+        coolants, because the pump runs before the motor does."""
+        return max([float(self.t_ambient_c), *map(float, self.sink_c.values())])
+
+    @property
+    def t_coldest_c(self) -> float:
+        """The coldest thing the machine touches."""
+        return min([float(self.t_ambient_c), float(self.t_mount_c),
+                    *map(float, self.sink_c.values())])
+
     def link_kinds(self) -> Dict[str, str]:
         """``{w_s|r_s|m_r: kind}`` — one word per internal link."""
         return {k: str(v.get("kind") or "") for k, v in self.links.items()}
@@ -1088,6 +1111,8 @@ class Network:
             "areas_m2": {k: round(float(v), 6) for k, v in self.areas.items()},
             "t_ambient_c": round(self.t_ambient_c, 2),
             "t_mount_c": round(self.t_mount_c, 2),
+            **({"sink_c": {k: round(float(v), 2) for k, v in self.sink_c.items()}}
+               if self.sink_c else {}),
             "emissivity": self.emissivity,
             "d_housing_m": round(self.d_housing_m, 5),
             "hot_spot_offset_K": round(self.hot_spot_offset_k, 2),
@@ -1311,6 +1336,17 @@ def network_from_steady(thermal_result: Mapping[str, Any], *,
 
     means = {n: _avg(n) for n in NODES}
     notes: List[str] = []
+
+    # THE PATHS THAT END IN A COOLANT (2026-12-24).  A liquid jacket and a liquid
+    # bore run on their own inlet temperature, not on the room's: with 65 °C
+    # coolant in a 40 °C room the network settled 20 K below its own map and
+    # quoted times for a machine that starts 25 K colder than it does.
+    sink: Dict[str, float] = {}
+    for _flow, _blk in (("housing", outer), ("bore", dict(cooling.get("inner") or {}))):
+        if (str(_blk.get("mode") or "").strip().lower() == "liquid"
+                and _blk.get("t_in_c") is not None
+                and abs(float(_blk["t_in_c"]) - t_amb) > SINK_TOL_K):
+            sink[_flow] = float(_blk["t_in_c"])
 
     P_cu = float(res.get("P_cu_exact_W") or budget.get("coil_W") or 0.0)
     P_mag = float(res.get("P_mag_eddy_W") or 0.0)
@@ -1552,13 +1588,32 @@ def network_from_steady(thermal_result: Mapping[str, Any], *,
 
     G["s_mount"] = max(float(mount_g_w_per_k or 0.0), 0.0)
     dt_rotor = means["rotor"] - t_amb
-    G["r_bore"] = bore_w / dt_rotor if abs(dt_rotor) > 1e-6 else 0.0
+    _dt_bore = means["rotor"] - sink.get("bore", t_amb)
+    G["r_bore"] = bore_w / _dt_bore if abs(_dt_bore) > 1e-6 else 0.0
     G["r_shaft"] = shaft_w / dt_rotor if abs(dt_rotor) > 1e-6 else 0.0
     G["r_bearings"] = bearings_w / dt_rotor if abs(dt_rotor) > 1e-6 else 0.0
     if _bn_delta:
         G["r_bearings"] += float(_bn_delta.get("G_rotor_air_W_per_K") or 0.0)
         G["s_holders"] = float(_bn_delta.get("G_stator_air_W_per_K") or 0.0)
         G["r_s_holders"] = float(_bn_delta.get("G_rotor_stator_W_per_K") or 0.0)
+        # The holders' rims in the JACKET: their share leaves the room's sum and
+        # ends in the coolant, at the map's own watts.
+        _t_rim = _bn_delta.get("coolant_sink_c")
+        if _t_rim is not None and abs(float(_t_rim) - t_amb) > SINK_TOL_K:
+            _t_in = sink.get("housing", float(_t_rim))
+            for _node, _of, _flow, _g in (
+                    ("rotor", "r_bearings", "rotor_coolant",
+                     float(_bn_delta.get("G_rotor_coolant_W_per_K") or 0.0)),
+                    ("stator", "s_holders", "stator_coolant",
+                     float(_bn_delta.get("G_stator_coolant_W_per_K") or 0.0))):
+                if _g <= 0.0:
+                    continue
+                _w = _g * (means[_node] - float(_t_rim))
+                _dt = means[_node] - _t_in
+                _fit = _w > 0.0 and _dt > 1.0
+                G[_of] = max(G[_of] - _g, 0.0)
+                G[_flow] = _w / _dt if _fit else _g
+                sink[_flow] = _t_in if _fit else float(_t_rim)
         links["bearing_node"] = {
             "kind": "physical", "nodes": ["rotor", "stator", "ambient"],
             "G_W_per_K": round(G["r_bearings"] + G["s_holders"]
@@ -1642,8 +1697,14 @@ def network_from_steady(thermal_result: Mapping[str, Any], *,
     if wblk.get("max") is not None and wblk.get("avg") is not None:
         hot_off = float(wblk["max"]) - float(wblk["avg"])
 
-    housing_G = (housing_w / (means["stator"] - t_amb)
-                 if abs(means["stator"] - t_amb) > 1e-6 else None)
+    _dt_house = means["stator"] - sink.get("housing", t_amb)
+    housing_G = housing_w / _dt_house if abs(_dt_house) > 1e-6 else None
+    if sink:
+        notes.append(
+            "%s to the coolant at its inlet temperature (%s), not to the %.1f °C "
+            "room" % (", ".join(sorted(sink)),
+                      ", ".join("%.1f °C" % v for v in sorted(set(sink.values()))),
+                      t_amb))
 
     # ── WHAT THE MAP SAYS EACH SURFACE PATH IS WORTH (2026-09-20) ───────────
     # Until today every surface path was re-computed from a NATURAL-convection
@@ -1723,7 +1784,7 @@ def network_from_steady(thermal_result: Mapping[str, Any], *,
 
     net = Network(
         G=G, areas=areas, char_len_m=chars, t_ambient_c=t_amb,
-        t_mount_c=t_mount, emissivity=eps, d_housing_m=d_h,
+        t_mount_c=t_mount, sink_c=sink, emissivity=eps, d_housing_m=d_h,
         hot_spot_offset_k=hot_off, node_of=node_of, merged=tuple(merged),
         links=links, housing_G_fixed=housing_G, notes=notes,
         G_fit=G_fit, t_fit_c=t_fit, film_kind=film,
@@ -1875,7 +1936,8 @@ def _flows(T: Mapping[str, float], network: Network) -> Dict[str, float]:
 
     Keys: ``housing``, ``mount``, ``bore``, ``shaft_ends``, the four
     ``*_ends`` side faces, the open frame's ``winding_open`` and (since
-    2026-09-21) ``rotor_gap_flow`` / ``stator_gap_flow``, and the internal
+    2026-09-21) ``rotor_gap_flow`` / ``stator_gap_flow``, the holders' rims in
+    the jacket (``stator_coolant`` / ``rotor_coolant``), and the internal
     ``w_s``/``r_s``/``m_r`` (positive = from the hotter node to the colder one,
     in the order of :data:`_PAIRS`).
     """
@@ -1884,9 +1946,9 @@ def _flows(T: Mapping[str, float], network: Network) -> Dict[str, float]:
     tr = float(T[network.rep("rotor")])
     tw = float(T[network.rep("winding")])
     out: Dict[str, float] = {
-        "housing": still_air_G(ts, network, "housing") * (ts - amb),
+        "housing": still_air_G(ts, network, "housing") * (ts - network.sink("housing")),
         "mount": float(network.G.get("s_mount") or 0.0) * (ts - mnt),
-        "bore": float(network.G.get("r_bore") or 0.0) * (tr - amb),
+        "bore": float(network.G.get("r_bore") or 0.0) * (tr - network.sink("bore")),
         "shaft_ends": float(network.G.get("r_shaft") or 0.0) * (tr - amb),
         "bearings": float(network.G.get("r_bearings") or 0.0) * (tr - amb),
         # THE OPEN FRAME (2026-09-20): the end turns in the airflow and the
@@ -1903,6 +1965,10 @@ def _flows(T: Mapping[str, float], network: Network) -> Dict[str, float]:
         "stator_gap_flow": float(network.G.get("s_gap_flow") or 0.0) * (ts - amb),
         # THE ROTOR'S AXIAL PATHS (2026-10-19) — see ``network_from_steady``.
         "stator_holders": float(network.G.get("s_holders") or 0.0) * (ts - amb),
+        "stator_coolant": float(network.G.get("stator_coolant") or 0.0) * (
+            ts - network.sink("stator_coolant")),
+        "rotor_coolant": float(network.G.get("rotor_coolant") or 0.0) * (
+            tr - network.sink("rotor_coolant")),
         "rotor_channels": float(network.G.get("r_channels") or 0.0) * (tr - amb),
         "magnet_channels": float(network.G.get("m_channels") or 0.0) * (
             float(T[network.rep("magnet")]) - amb),
@@ -1930,14 +1996,17 @@ _FLOW_NODE: Dict[str, str] = {
     "rotor_gap_flow": "rotor", "stator_gap_flow": "stator",
     "stator_holders": "stator", "rotor_channels": "rotor",
     "magnet_channels": "magnet",
+    "stator_coolant": "stator", "rotor_coolant": "rotor",
 }
 EXTERNAL_FLOWS: Tuple[str, ...] = tuple(_FLOW_NODE)
 #: Which side of the machine each external path belongs to (for the split).
 STATOR_SIDE_FLOWS = ("housing", "mount", "winding_ends", "stator_ends",
-                     "winding_open", "stator_gap_flow", "stator_holders")
+                     "winding_open", "stator_gap_flow", "stator_holders",
+                     "stator_coolant")
 ROTOR_SIDE_FLOWS = ("bore", "shaft_ends", "bearings", "rotor_ends",
                     "magnet_ends",
-                    "rotor_gap_flow", "rotor_channels", "magnet_channels")
+                    "rotor_gap_flow", "rotor_channels", "magnet_channels",
+                    "rotor_coolant")
 
 
 def _derivatives(seg: Segment, T: Mapping[str, float], network: Network,
@@ -2004,7 +2073,7 @@ def integrate_profile(profile: Profile, network: Network,
     C = merged_capacities(caps, network)
     active = network.active_nodes
     t_start = (profile.t_start_c if profile.t_start_c is not None
-               else network.t_ambient_c)
+               else network.t_start_c)
     state = {r: float(t_start) for r in active}
     if T0:
         for n, v in T0.items():
@@ -2095,6 +2164,9 @@ def _trapz(t: Sequence[float], y: Sequence[float]) -> float:
                      for i in range(1, len(t))))
 
 
+#: a coolant this close to the room is the room (K)
+SINK_TOL_K = 0.05
+
 #: a fitted magnet-root conductance more than this many times below the closed form is refused (a bond line takes 2-3 off the closed form, not 20)
 M_R_FIT_FLOOR_RATIO = 20.0
 
@@ -2135,7 +2207,7 @@ def steady_state_checked(segment: Segment, network: Network, caps: Mapping[str, 
     state = dict(T0 or {})
     prof = Profile("S1", (replace(segment, t_s=max(2.0 * tau, 1.0)),),
                    cycle_s=max(2.0 * tau, 1.0),
-                   t_start_c=(network.t_ambient_c if not state else None))
+                   t_start_c=(network.t_start_c if not state else None))
     last: Optional[Dict[str, float]] = None
     delta = float("inf")
     for _ in range(max(int(max_chunks), 2)):
@@ -2183,7 +2255,7 @@ def periodic_steady_state(profile: Profile, network: Network,
             "Use time_to_limit() for an S2 pull.")
     n_max = int(n_cycles_max or profile.n_cycles_max or 200)
     t_start = (profile.t_start_c if profile.t_start_c is not None
-               else network.t_ambient_c)
+               else network.t_start_c)
     state = dict(T0 or {n: float(t_start) for n in NODES})
     history: List[Dict[str, float]] = []
     residual = float("inf")
@@ -2214,8 +2286,7 @@ def periodic_steady_state(profile: Profile, network: Network,
             # The coldest thing this machine touches: an accelerated state below
             # it is an extrapolation and not a temperature (see `_aitken`).
             acc = _aitken(history[-3], history[-2], history[-1],
-                          floor_c=min(float(network.t_ambient_c),
-                                      float(network.t_mount_c)) - 1.0)
+                          floor_c=network.t_coldest_c - 1.0)
             if acc is not None:
                 state = acc
     else:
@@ -2366,7 +2437,7 @@ def time_to_limit(profile: Profile, network: Network, caps: Mapping[str, Any],
     active = network.active_nodes
     seg = profile.segments[0]
     t_start = (profile.t_start_c if profile.t_start_c is not None
-               else network.t_ambient_c)
+               else network.t_start_c)
     state = {r: float(t_start) for r in active}
     for n, v in (T0 or {}).items():
         if network.rep(n) in state:
@@ -2521,7 +2592,7 @@ def time_to_limits(segment: Segment, network: Network, caps: Mapping[str, Any],
 
     C = merged_capacities(caps, network)
     active = network.active_nodes
-    state = {r: float(network.t_ambient_c) for r in active}
+    state = {r: float(network.t_start_c) for r in active}
     for n, v in (T0 or {}).items():
         if network.rep(n) in state:
             state[network.rep(n)] = float(v)
@@ -2635,7 +2706,8 @@ def _slow_time_constant(network: Network, C: Mapping[str, float]) -> float:
     carries by name are counted at a boundary (the internal links and the rotor's / stator's own ground paths): a missing one makes the estimate LONGER
     (conservative: only the integration horizon depends on it)."""
     nodes = [n for n in NODES if float(C.get(n) or 0.0) > 0.0]
-    ground = {"rotor": ("r_bore", "r_shaft", "r_bearings", "r_channels"), "stator": ("s_mount", "s_holders"), "magnet": ("m_channels",)}
+    ground = {"rotor": ("r_bore", "r_shaft", "r_bearings", "r_channels", "rotor_coolant"), "stator": ("s_mount", "s_holders", "stator_coolant"),
+              "magnet": ("m_channels",)}
     worst = 0.0
     k = len(nodes)
     for mask in range(1, (1 << k) - 1):
@@ -2658,6 +2730,8 @@ def _time_constant(network: Network, C: Mapping[str, float]) -> float:
          + float(network.G.get("r_shaft") or 0.0)
          + float(network.G.get("r_bearings") or 0.0)
          + float(network.G.get("s_holders") or 0.0)
+         + float(network.G.get("stator_coolant") or 0.0)
+         + float(network.G.get("rotor_coolant") or 0.0)
          + float(network.G.get("r_channels") or 0.0)
          + float(network.G.get("m_channels") or 0.0)
          + still_air_G(network.t_ambient_c + 60.0, network, "housing")

@@ -75,3 +75,32 @@ def test_the_coils_follow_the_current_the_br_loss_brings_down(monkeypatch):
     i = out["I_cont_A_rms"]
     assert i < 58.5
     assert out["coil_temp_c"] == pytest.approx(_winding(i), abs=2.0)
+
+
+# ------------------------------------------------------------- the bearing seat
+
+def test_both_halves_of_a_pass_are_billed_at_one_bearing_seat(monkeypatch):
+    """The friction the EM summary bills and the friction heat the map carries
+    belong to one seat: the loop's on the first pass, the last map's after it."""
+    seen = _solver(monkeypatch, seat=lambda i: 95.0 + i,
+                   winding=lambda i: 1.10 * _winding(i))    # one correction
+    out = _verify(bearing_temp_c=121.0)
+    assert out["verified"] is True and len(seen["em"]) >= 2
+    given = [r["bearing"] for r in seen["em"]]
+    assert given == [r["bearing"] for r in seen["th"]]
+    assert given[0] == 121.0
+    assert given[1] == pytest.approx(95.0 + 60.0)
+    assert ml.BEARING_TEMP_C.get() is None
+
+
+def test_a_refused_pass_leaves_no_bearing_seat_behind(monkeypatch):
+    from fastapi import HTTPException
+    _solver(monkeypatch, seat=lambda i: 90.0)
+
+    def _refused(*_a, **_k):
+        assert ml.BEARING_TEMP_C.get() == 121.0
+        raise HTTPException(status_code=422, detail="no")
+    monkeypatch.setattr(cp, "_em_run", _refused)
+    with pytest.raises(HTTPException):
+        _verify(bearing_temp_c=121.0)
+    assert ml.BEARING_TEMP_C.get() is None

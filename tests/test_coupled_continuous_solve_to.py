@@ -111,8 +111,9 @@ def _fake_rating(monkeypatch, *, block=None):
     calls = []
 
     def _rate(body, *, cooling, rpm, coil_temp_c, magnet_temp_c, duty, mode,
-              time_to_limit=None, pwm=False):
+              time_to_limit=None, pwm=False, bearing_temp_c=None):
         calls.append({"cooling": dict(cooling or {}), "duty": duty,
+                      "bearing_temp_c": bearing_temp_c,
                       "mode": mode, "rpm": rpm, "coil_temp_c": coil_temp_c,
                       "magnet_temp_c": magnet_temp_c,
                       "time_to_limit": dict(time_to_limit or {})})

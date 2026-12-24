@@ -7660,7 +7660,8 @@ def _run(body: Dict[str, Any],
                     body, cooling=cooling, rpm=rpm_eff,
                     coil_temp_c=t_coil, magnet_temp_c=t_mag,
                     duty=duty_name, mode=str(body.get("mode") or "motor"),
-                    time_to_limit=time_to_limit, pwm=inverter is not None)
+                    time_to_limit=time_to_limit, pwm=inverter is not None,
+                    bearing_temp_c=t_brg)
             except Exception:  # noqa: BLE001 — never fails the loop's own answer
                 log.debug("coupled: the continuous rating could not be found",
                           exc_info=True)
@@ -7736,7 +7737,8 @@ def _run(body: Dict[str, Any],
                             limiting_part=part, limit_c=float(lim_c),
                             controller=ctl,
                             winding_mean=(continuous_rating.get(
-                                "winding_basis") == "mean"))
+                                "winding_basis") == "mean"),
+                            bearing_temp_c=t_brg)
                     except HTTPException as exc:
                         v = None
                         continuous_rating["verified"] = False
@@ -7962,7 +7964,7 @@ def _run(body: Dict[str, Any],
                 _cp_verify_continuous_point(
                     body, continuous_rating, _cp, cooling=cooling,
                     inverter=inverter, controller=ctl, t_coil=t_coil,
-                    t_mag=t_mag)
+                    t_mag=t_mag, t_brg=t_brg)
             if continuous_rating:
                 # The first headline is the network estimate.  Rebuild it
                 # after verification so a failed or missing pass cannot leave
@@ -9283,7 +9285,8 @@ def _cp_verify_continuous_point(body: Dict[str, Any],
                                 cooling: Dict[str, Any],
                                 inverter: Optional[Dict[str, Any]],
                                 controller: Optional["_ControllerLoop"],
-                                t_coil: float, t_mag: Optional[float]) -> None:
+                                t_coil: float, t_mag: Optional[float],
+                                t_brg: Optional[float] = None) -> None:
     """Confirm ``block["continuous_point"]`` (``cp``, edited in place) with
     real EM + thermal passes (:func:`_s1_verify`).
 
@@ -9351,7 +9354,7 @@ def _cp_verify_continuous_point(body: Dict[str, Any],
                                  else round(float(temps.get("magnet", t_mag)),
                                             1)),
             limiting_part=part, limit_c=limits[part], controller=controller,
-            max_passes=passes, winding_mean=_wm)
+            max_passes=passes, winding_mean=_wm, bearing_temp_c=t_brg)
 
     v: Optional[Dict[str, Any]] = None
     last: Optional[Tuple[Dict[str, Any], float, float]] = None
@@ -9533,7 +9536,8 @@ def _s1_verify(body: Dict[str, Any], *, cooling: Dict[str, Any], rpm: float,
                limiting_part: str, limit_c: float,
                max_passes: Optional[int] = None,
                controller: Optional["_ControllerLoop"] = None,
-               winding_mean: bool = False
+               winding_mean: bool = False,
+               bearing_temp_c: Optional[float] = None
                ) -> Dict[str, Any]:
     """CONFIRM the S1 network estimate with a real EM pass, at the current
     the estimate found — never trust the network alone.
@@ -9591,10 +9595,18 @@ def _s1_verify(body: Dict[str, Any], *, cooling: Dict[str, Any], rpm: float,
     loop's own passes do; the last pass's remaining step is the record's
     ``t_j_residual_K``.  A pass that refuses puts the controller back to
     the last pass that solved.
+
+    ``bearing_temp_c`` — the seat the first pass is billed at (the loop's last
+    one); every pass after it is billed at its predecessor's own map, both
+    halves alike, exactly as the loop does.  ``None`` = the machine's saved
+    bearing temperature.
     """
+    from motor_ai_sim import mech_losses as _ml
+
     amb = _ccr._num((cooling or {}).get("ambient_temp"))
     if amb is None:
         amb = 25.0
+    t_brg = _ccr._num(bearing_temp_c)
     i_now = float(i_estimate)
     last: Dict[str, Any] = {}
     touch = limiting_part in _ccr.SLOW_PARTS
@@ -9631,41 +9643,46 @@ def _s1_verify(body: Dict[str, Any], *, cooling: Dict[str, Any], rpm: float,
         try:
             if controller is not None:
                 controller.reseed(i_now)
-            em_v = _em_run(body_at, coil_temp_c=coil_temp_c_guess,
-                           magnet_temp_c=magnet_temp_c_guess, inverter=inv_at,
-                           controller=controller)
-            _map_v, _src_v = None, None
-            if inv_at is not None:
-                # THE RUN'S OWN LOSS MAP, handed over exactly as the loop's
-                # passes hand theirs: a voltage-fed run's map is not findable
-                # by a lookup keyed on a requested sine current.
-                try:
-                    _map_v, _src_v = _pwm_loss_map(
-                        body_at, em_v, inv_at, coil_temp_c=coil_temp_c_guess,
-                        magnet_temp_c=magnet_temp_c_guess,
-                        controller=controller)
-                except _NoLossMap:
-                    em_v = _em_run(body_at, coil_temp_c=coil_temp_c_guess,
-                                   magnet_temp_c=magnet_temp_c_guess,
-                                   inverter=inv_at, controller=controller,
-                                   fresh=True)
+            _tok = _ml.BEARING_TEMP_C.set(t_brg)
+            try:
+                em_v = _em_run(body_at, coil_temp_c=coil_temp_c_guess,
+                               magnet_temp_c=magnet_temp_c_guess, inverter=inv_at,
+                               controller=controller)
+                _map_v, _src_v = None, None
+                if inv_at is not None:
+                    # THE RUN'S OWN LOSS MAP, handed over exactly as the loop's
+                    # passes hand theirs: a voltage-fed run's map is not findable
+                    # by a lookup keyed on a requested sine current.
                     try:
                         _map_v, _src_v = _pwm_loss_map(
-                            body_at, em_v, inv_at,
-                            coil_temp_c=coil_temp_c_guess,
+                            body_at, em_v, inv_at, coil_temp_c=coil_temp_c_guess,
                             magnet_temp_c=magnet_temp_c_guess,
                             controller=controller)
-                    except _NoLossMap as _nm:
-                        raise _refuse(
-                            "the S1 verification run left no per-element loss "
-                            "map (%s)" % _nm.reason, ["drive"],
-                            code="pwm_no_loss_map")
+                    except _NoLossMap:
+                        em_v = _em_run(body_at, coil_temp_c=coil_temp_c_guess,
+                                       magnet_temp_c=magnet_temp_c_guess,
+                                       inverter=inv_at, controller=controller,
+                                       fresh=True)
+                        try:
+                            _map_v, _src_v = _pwm_loss_map(
+                                body_at, em_v, inv_at,
+                                coil_temp_c=coil_temp_c_guess,
+                                magnet_temp_c=magnet_temp_c_guess,
+                                controller=controller)
+                        except _NoLossMap as _nm:
+                            raise _refuse(
+                                "the S1 verification run left no per-element loss "
+                                "map (%s)" % _nm.reason, ["drive"],
+                                code="pwm_no_loss_map")
+            finally:
+                _ml.BEARING_TEMP_C.reset(_tok)
             _progress.update(phase="S1 verification %d/%d — thermal"
                                    % (k + 1, max_passes))
             _cap_v: Dict[str, Any] = {}
             field_v = _thermal_solve(
                 body_at, cooling, coil_temp_c=coil_temp_c_guess,
                 magnet_temp_c=magnet_temp_c_guess, rpm=rpm,
+                bearing_temp_c=t_brg,
                 n_steps_per_period=(inv_at["n_steps_per_period"]
                                     if inv_at is not None else None),
                 em_map=_map_v, em_loss_source=_src_v, capture=_cap_v)
@@ -9680,6 +9697,10 @@ def _s1_verify(body: Dict[str, Any], *, cooling: Dict[str, Any], rpm: float,
                             "verification trial stands; S1 remains unverified"
                             % (k + 1, _detail_text(exc)))
             break
+        # …and the seat this map gives is the next pass's.
+        _seat_v = _bearing_temp(field_v)
+        if _seat_v is not None:
+            t_brg = float(_seat_v[0])
         _d_tj_v = None
         if controller is not None:
             # THE DEVICES AT THE S1 CURRENT: re-converged on this pass.
@@ -9922,7 +9943,8 @@ def _continuous_rating_for_loop(body: Dict[str, Any], *, cooling: Dict[str, Any]
                                 magnet_temp_c: Optional[float], duty: str,
                                 mode: str,
                                 time_to_limit: Optional[Dict[str, Any]] = None,
-                                pwm: bool = False
+                                pwm: bool = False,
+                                bearing_temp_c: Optional[float] = None
                                 ) -> Optional[Dict[str, Any]]:
     """The S1 rating for ``solve_to: continuous`` — ONE condition (this duty's
     own cooling, no patch), from the pass the loop already made.
@@ -9964,6 +9986,9 @@ def _continuous_rating_for_loop(body: Dict[str, Any], *, cooling: Dict[str, Any]
     point["coil_temp_c"] = float(coil_temp_c)
     point["magnet_temp_c"] = (None if magnet_temp_c is None
                               else float(magnet_temp_c))
+    if bearing_temp_c is not None:
+        # the friction heat of these maps at the loop's own seat
+        point["bearing_temp_c"] = float(bearing_temp_c)
 
     capture: Dict[str, Any] = {}
     try:

@@ -7514,6 +7514,14 @@ def _with_pareto(st: Dict[str, Any]) -> Dict[str, Any]:
     return st
 
 
+def run_matches_loaded_machine(st: Dict[str, Any]) -> Optional[bool]:
+    """Was this run made on the machine that is loaded now?  The same test as the re-check before Apply, the run's own variables
+    left out.  None = the run carries no fingerprint, it cannot be told."""
+    if not st.get("machine_fp"):
+        return None
+    return st["machine_fp"] == _config_fingerprint(tuple(st.get("machine_fp_excl") or ()))
+
+
 @router.get("/descent/progress")
 def descent_progress():
     with _descent_lock:
@@ -7526,6 +7534,8 @@ def descent_progress():
         out = _with_pareto(dict(_descent_state))
         if isinstance(out.get("mesh_preset"), dict):
             out["mesh_preset"] = _descent_solved_stamp(out)
+        if not out.get("running"):                             # the page applies nothing of a run of another machine
+            out["matches_loaded_machine"] = run_matches_loaded_machine(out)
         return _json_sane(out)
 
 

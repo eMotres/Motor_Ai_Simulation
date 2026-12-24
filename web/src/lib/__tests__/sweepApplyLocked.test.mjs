@@ -100,9 +100,9 @@ test('the optimiser applies nothing else when the geometry did not land', () => 
   const store = src('stores/motorStore.ts');
   for (const name of ['applyDescentBest: async', 'applyDescentPoint: async']) {
     const body = store.slice(store.indexOf(name), store.indexOf(name) + 2600);
-    const landed = body.indexOf('await landDesign(overrides)');
-    assert.ok(landed > 0 && landed < body.indexOf('/api/simulation/config'), name);
-    assert.ok(body.slice(landed).startsWith('await landDesign(overrides);\n        if (!landed.ok) return landed;'), name);
+    const wrote = body.indexOf('await applyRunGeometry(overrides');
+    assert.ok(wrote > 0 && wrote < body.indexOf('/api/simulation/config'), name);
+    assert.match(body.slice(wrote), /^await applyRunGeometry\(overrides, [^;]+\);\s+if \(!wrote\.ok\) \{ set\(\{ appliedSave: null \}\); return wrote; \}/, name);
   }
   for (const panel of ['DescentPanel', 'AutoOptimizePanel']) {
     const text = src(`components/sweep/${panel}.tsx`);

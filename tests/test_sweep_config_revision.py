@@ -6,6 +6,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from motor_ai_sim import json_store
 from motor_ai_sim.routes import sweep_config as SC
 
 
@@ -80,7 +81,7 @@ def test_a_save_that_did_not_reach_the_disk_is_not_reported_as_saved(client, mon
 
     def full(*a, **k):
         raise OSError("no space left")
-    monkeypatch.setattr(SC.os, "replace", full)
+    monkeypatch.setattr(json_store.os, "replace", full)
     r = client.put("/api/sweep/config?expected_revision=1", json=_cfg("second", 2))
     assert r.status_code == 500 and r.json()["revision"] == 1
     monkeypatch.undo()

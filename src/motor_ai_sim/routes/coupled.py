@@ -3519,14 +3519,14 @@ def _controller_settings(body: Dict[str, Any], *, rpm: float,
         raise _refuse("controller.dead_time_us cannot be negative",
                       ["controller.dead_time_us"])
     v_gs_on = float(_pick("v_gs_on_V", st_set.get("v_gs_on_V"),
-                          (_ge_on if _igbt else 18.0),
+                          (_ge_on if _igbt else card.v_gs_on_default_V),
                           "the duty's stored controller solve",
                           "the card's recommended gate-on voltage"))
     v_gs_off = float(_pick("v_gs_off_V", st_set.get("v_gs_off_V"),
-                           (_ge_off if _igbt else 0.0),
+                           (_ge_off if _igbt else card.v_gs_off_default_V),
                            "the duty's stored controller solve",
                            ("the card's gate-off reference" if _igbt
-                            else "a 0 V gate-off drive")))
+                            else "the card's published gate-off voltage")))
     r_g = _pick("r_g_ext_ohm", st_set.get("r_g_ext_ohm"), None,
                 "the duty's stored controller solve",
                 "the datasheet's own R_G,ext")
@@ -3593,7 +3593,8 @@ def _controller_settings(body: Dict[str, Any], *, rpm: float,
         src["cooling"] = "the request"
     else:
         src["cooling"] = "the module's default micro-channel coldplate"
-    _tim_default = DEFAULT_TIM_K_W
+    _tim_default = (DEFAULT_TIM_K_W if _igbt
+                    else float(card.request_defaults()["r_tim_k_w"]))
     if _igbt and card.r_th_cs_k_w is not None:
         _tim_default = float(card.r_th_cs_k_w)       # datasheet R_th(c-s)
     r_tim = float(_pick("r_tim_k_w", st_set.get("r_tim_k_w"), _tim_default,

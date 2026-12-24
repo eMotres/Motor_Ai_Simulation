@@ -13,7 +13,6 @@ All file ops are best-effort — a missing/corrupt store never crashes the API.
 from __future__ import annotations
 
 import json
-import os
 import threading
 from pathlib import Path
 from typing import Any, Dict, Optional
@@ -22,6 +21,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 from motor_ai_sim.auth import resolve_user
+from motor_ai_sim.json_store import load_dict, lock_for, save_dict
 
 router = APIRouter(prefix="/api/sweep", tags=["sweep-config"])
 
@@ -66,11 +66,7 @@ def _save_all(store: Dict[str, dict]) -> bool:
     """Write every user's config in one step (a reader never sees half a file: it would read "nothing stored" and the next save
     would drop everybody else's).  False when it could not be written; never crashes the API over a config write."""
     try:
-        path = _store()
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_name(path.name + ".tmp")
-        tmp.write_text(json.dumps(store, indent=2, ensure_ascii=False), encoding="utf-8")
-        os.replace(tmp, path)
+        save_dict(_store(), store, indent=2)      # refuses the empty document of a store that could not be read
         return True
     except Exception:  # noqa: BLE001
         return False
@@ -118,8 +114,8 @@ async def put_sweep_config(request: Request, expected_revision: Optional[int] = 
         return {"status": "error", "detail": "invalid JSON body"}
     if not isinstance(body, dict):
         return {"status": "error", "detail": "config must be an object"}
-    with _LOCK:
-        store = _load_all()
+    with _LOCK, lock_for(_store()):
+        store = load_dict(_store())
         bucket = _bucket(request)
         current = store.get(bucket)
         cur_rev = _revision_of(current)

@@ -174,3 +174,23 @@ def test_run_carries_the_catalogue_fingerprint_and_a_listing_shows_a_changed_she
     (dies / DIE / "die.yaml").write_text(yaml.safe_dump(d), encoding="utf-8")
     run = client.get("/api/optimization/runs", params=q, headers=hdr["admin"]).json()["runs"][0]
     assert run["catalog_changed"] is True
+
+
+def test_a_run_says_whether_it_belongs_to_the_loaded_machine(dies, hdr, monkeypatch):
+    """The page applies nothing of a run of another machine; the run's own variables do not make another machine."""
+    from motor_ai_sim.routes import optimization as O
+    asked = []
+    monkeypatch.setattr(O, "_config_fingerprint", lambda excl=(): asked.append(tuple(excl)) or "abc123")
+    monkeypatch.setattr(O, "_refresh_descent_state_from_disk", lambda *a, **k: None)
+    for run_id, more, want in (("same", {"machine_fp_excl": ["magnet_height"]}, True), ("other", {"machine_fp": "zzz"}, False),
+                               ("old", {"machine_fp": None}, None)):
+        st = _state(run_id, **more)
+        assert _imp(hdr["admin"], st).status_code == 200
+        got = client.get(f"/api/optimization/runs/{run_id}", params={"die": DIE, "config": CFG}, headers=hdr["admin"]).json()
+        assert got["matches_loaded_machine"] is want and "matches_loaded_machine" not in got["state"]
+        monkeypatch.setattr(O, "_descent_state", dict(st))
+        assert client.get("/api/optimization/descent/progress", headers=hdr["admin"]).json()["matches_loaded_machine"] is want
+    assert ("magnet_height",) in asked
+    monkeypatch.setattr(O, "_descent_state", dict(_state("on"), running=True))
+    monkeypatch.setattr(O, "_descent_external", [None])
+    assert "matches_loaded_machine" not in client.get("/api/optimization/descent/progress", headers=hdr["admin"]).json()

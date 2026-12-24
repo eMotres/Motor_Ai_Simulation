@@ -520,7 +520,14 @@ def get_sim_config():
 
 @router.patch("/config")
 def update_sim_config(patch: SimConfigPatch):
-    """Update simulation parameters in motor_config.yaml."""
+    """Update simulation parameters in motor_config.yaml: read, change, write are one step beside the other saves of that file."""
+    from motor_ai_sim.config import config_path as _cfg_path
+    from motor_ai_sim.json_store import lock_for
+    with lock_for(str(_cfg_path())):
+        return _update_sim_config(patch)
+
+
+def _update_sim_config(patch: SimConfigPatch):
     import re
     from pathlib import Path
     from motor_ai_sim.config import clear_config_cache

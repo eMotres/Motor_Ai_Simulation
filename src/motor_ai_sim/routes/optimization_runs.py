@@ -96,7 +96,8 @@ def open_saved_run(run_id: str, die: str, config: str, authorization: str = Head
         raise HTTPException(422, detail=str(e))
     if rec is None:
         raise HTTPException(404, detail=f"no saved optimisation run '{run_id}' on {die}/{config}")
-    return rec
+    from motor_ai_sim.routes.optimization import run_matches_loaded_machine
+    return {**rec, "matches_loaded_machine": run_matches_loaded_machine(rec.get("state") or {})}
 
 
 @router.post("/import")

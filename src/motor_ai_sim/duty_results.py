@@ -351,9 +351,14 @@ def _now() -> str:
 # ---------------------------------------------------------------------------
 
 
+#: the mark of a document that stands for a store file nobody could read: :func:`_write_all` keeps that file before it writes
+_UNREADABLE = "_unreadable"
+
+
 def read_all() -> Dict[str, Any]:
     """The whole store, or an empty one.  A corrupt file reads as empty —
-    losing a convenience is not worth 500-ing a report."""
+    losing a convenience is not worth 500-ing a report.  Such a document
+    carries :data:`_UNREADABLE`, so a writer never wipes the file it stands for."""
     p = store_path()
     try:
         d = json.loads(p.read_text(encoding="utf-8"))
@@ -362,10 +367,20 @@ def read_all() -> Dict[str, Any]:
     except Exception as exc:                                # noqa: BLE001
         log.warning("duty_results: %s is unreadable (%s) — treated as empty",
                     p, exc)
-        return {"version": VERSION, "results": {}}
+        return {"version": VERSION, "results": {}, _UNREADABLE: True}
     if not isinstance(d, dict) or not isinstance(d.get("results"), dict):
-        return {"version": VERSION, "results": {}}
+        return {"version": VERSION, "results": {}, **({_UNREADABLE: True} if d else {})}
     return d
+
+
+def _keep_unreadable(p: Path) -> None:
+    """Copy the store file that could not be read beside itself (``<name>.damaged-<time>``); raises when that fails.  The next
+    result was written over it: every stored result of the workspace was gone."""
+    if not p.exists():
+        return
+    aside = p.with_name(f"{p.name}.damaged-{datetime.now().strftime('%Y%m%dT%H%M%S%f')}")
+    shutil.copy2(p, aside)
+    log.error("duty_results: %s could not be read; it is kept as %s and a new store is started - restore it by hand", p, aside.name)
 
 
 def _write_all(doc: Dict[str, Any]) -> bool:
@@ -374,6 +389,9 @@ def _write_all(doc: Dict[str, Any]) -> bool:
         with _STORE_LOCK:
             p.parent.mkdir(parents=True, exist_ok=True)
             tmp = p.with_name(p.name + f".tmp{os.getpid()}")
+            if doc.get(_UNREADABLE):
+                _keep_unreadable(p)                         # cannot be kept = cannot be written over (False below)
+                doc.pop(_UNREADABLE)
             doc["version"] = VERSION
             doc["updated_at"] = _now()
             with open(tmp, "w", encoding="utf-8") as fh:

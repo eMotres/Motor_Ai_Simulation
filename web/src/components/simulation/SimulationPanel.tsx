@@ -18,6 +18,7 @@ import {
 import ShowChartIcon from '@mui/icons-material/ShowChart';
 import { useMotorStore, useUIStore } from '../../stores/motorStore';
 import { geoSigsDiffer, geoSignature } from '../common/geoSig';
+import { lastRunOfThisMachine } from '../../lib/lastRun';
 import { windingConnections } from '../../lib/referencePassports';
 import { currentGeoJson, currentMatJson } from '../../lib/apiAuth';
 import PlayArrowIcon    from '@mui/icons-material/PlayArrow';
@@ -1179,8 +1180,7 @@ const SimulationPanel: React.FC<{ active?: boolean }> = ({ active = false }) => 
       // Seed from the last run's measured Kt when there is one.
       let I = current > 0 ? current : 100;
       try {
-        const raw = localStorage.getItem('sim.lastSummary');
-        const ls = raw ? JSON.parse(raw) : null;
+        const ls = lastRunOfThisMachine();
         if (ls && Math.abs(fitTorqueOf(ls)) > 0 && Number(ls.I_phase_rms_A) > 0) {
           I = Ttar * Number(ls.I_phase_rms_A) / Math.abs(fitTorqueOf(ls));
         }
@@ -1191,8 +1191,7 @@ const SimulationPanel: React.FC<{ active?: boolean }> = ({ active = false }) => 
       // automatically.  A flat "reuse the current" shortcut ate a +0.4 %
       // target edit and returned identical numbers (user report).
       try {
-        const raw = localStorage.getItem('sim.lastSummary');
-        const ls = raw ? JSON.parse(raw) : null;
+        const ls = lastRunOfThisMachine();
         const Tl = ls ? Math.abs(fitTorqueOf(ls)) : NaN;
         const Il = ls ? Number(ls.I_phase_rms_A) : NaN;
         if (Number.isFinite(Tl) && Tl > 0 && Il > 0
@@ -1582,7 +1581,7 @@ const SimulationPanel: React.FC<{ active?: boolean }> = ({ active = false }) => 
   const device: 'cpu' | 'cuda' = 'cpu';
 
   // ── derived winding values ────────────────────────────────────────────────
-  const I_coil_rms  = current / nParallel;                   // Arms per coil
+  const I_coil_rms  = current / (starDelta === 'delta' ? Math.sqrt(3) : 1) / nParallel;   // Arms per coil; in delta a winding carries the line ÷√3
   const I_coil_peak = I_coil_rms * Math.sqrt(2);             // A peak per coil
 
   // ── job state ─────────────────────────────────────────────────────────────
@@ -2558,7 +2557,7 @@ const SimulationPanel: React.FC<{ active?: boolean }> = ({ active = false }) => 
                 inputProps={{ step: 5, min: 0, max: 500 }} disabled={isRunning}
                 InputProps={{ endAdornment: <HelpTip title={
                   `TERMINAL phase current. With ${connection} (${nParallel} parallel `
-                  + `path${nParallel > 1 ? 's' : ''}) each coil carries I/${nParallel}: `
+                  + `path${nParallel > 1 ? 's' : ''}) each coil carries I/${nParallel}${starDelta === 'delta' ? '/√3 (delta)' : ''}: `
                   + `I coil = ${I_coil_rms.toFixed(1)} Arms (${I_coil_peak.toFixed(1)} A peak) → sent to solver. `
                   + `Comparing with commercial FEM: its winding must have Number of Parallel `
                   + `Branches = ${nParallel}, else Maxwell drives every coil at the full `

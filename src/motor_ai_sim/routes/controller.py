@@ -788,7 +788,9 @@ def _switch_current_for(topology: Optional[str], die: Optional[str],
 
     A switch conducts the leg current for about half the period, so its own
     full-period rms is ``I_leg / sqrt(2)`` — the same definition the solve
-    reports, so the table and the result cannot disagree.
+    reports, so the table and the result cannot disagree.  A bridge that holds
+    only some of the winding's parallel paths carries only their share
+    (``losses.solve_controller``'s own wiring rule).
     """
     d = _duty_defaults(die, config, duty)
     i_ph = d.get("i_phase_rms_A")
@@ -796,11 +798,19 @@ def _switch_current_for(topology: Optional[str], die: Optional[str],
         return None, None
     sd = str(d.get("star_delta") or "star")
     preset = str(topology or "one_3ph").strip().lower()
-    root3 = math.sqrt(3.0)
-    if preset == "h_bridge":
-        i_leg = float(i_ph)                    # the coil current, both legs
-    else:
-        i_leg = float(i_ph) * (root3 if sd == "delta" else 1.0)
+    if d.get("six_phase") and preset not in ("h_bridge", "custom"):
+        preset = "two_3ph_sets"                # the solve's own automatic choice
+    share = 1.0
+    v = _live_machine({"die": d.get("die"), "config": d.get("config")})["values"]
+    a_par = max(int(_num(v.get("winding_n_parallel")) or 1), 1)
+    cpp = int(_num(v.get("num_slots")) or 0) // (6 if v.get("single_layer") else 3)
+    if a_par > 1 and cpp and cpp % a_par == 0 and preset not in ("one_3ph", "custom"):
+        n_ser = cpp // a_par
+        k = 1 if preset == "h_bridge" else max(cpp // 2, 1)
+        share = (k // n_ser if k % n_ser == 0 else 1) / a_par
+    i_leg = float(i_ph) * share
+    if preset != "h_bridge" and sd == "delta":
+        i_leg *= math.sqrt(3.0)
     where = (f"{d.get('die')} · {d.get('config')} · {d.get('duty')}"
              if d.get("die") else "the loaded duty")
     return i_leg / math.sqrt(2.0), where

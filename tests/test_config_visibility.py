@@ -1515,6 +1515,59 @@ def test_presets_of_a_hidden_configuration_do_not_exist_for_others(env):
         assert {"other", "p_cat_priv", "p_cat_pub"} <= ids, who
 
 
+def test_a_card_or_preset_named_by_its_die_alone_follows_the_die(env):
+    """Older cards and presets carry the die's name without a configuration: they belong to that die, so an account the die is not open to gets the answer of a
+    card / preset that does not exist, on every read, as in the listing."""
+    from motor_ai_sim import users as U
+    from motor_ai_sim.routes import catalog as cat, presets as pre
+    U.create_user("nodie@example.com", "password-nodie", role="user", name="No die")                       # registered, nothing granted
+    env["nodie"] = {"Authorization": f"Bearer {U.issue_token('nodie@example.com')}"}
+    cards, presets = _cards(), _presets()
+    for cid, name in (("cat_old", DIE), ("cat_free", "A name of no die")):
+        cards["motors"].append({**cards["motors"][0], "id": cid, "name": name, "preset": "p_" + cid})
+        presets["p_" + cid] = {"id": "p_" + cid, "name": name, "owner": "admin", "geometry": {"stator_diameter": 40.0}, "simulation": {}}
+    base = env["tmp"] / "srv" / "shared" if env["layered"] else env["tmp"]
+    (base / "motor_catalog.json").write_text(json.dumps(cards), encoding="utf-8")
+    (base / "motor_presets.json").write_text(json.dumps(presets), encoding="utf-8")
+    cat._REF_CACHE.update({"key": None, "cards": []})
+    no, yes = env["nodie"], env["eng"]                                                                     # ENG holds the die's grant
+    assert "cat_old" not in [m["id"] for m in client.get("/api/catalog", headers=no).json()["motors"]]
+    assert "cat_old" in [m["id"] for m in client.get("/api/catalog", headers=yes).json()["motors"]]
+    listed = {p["id"] for p in client.get("/api/presets", headers=no).json()["presets"]}
+    assert "p_cat_old" not in listed and "other" in listed
+    assert "p_cat_old" in {p["id"] for p in client.get("/api/presets", headers=yes).json()["presets"]}
+    for method, path in (("GET", "/api/presets/{p}"), ("POST", "/api/presets/{p}/apply"), ("POST", "/api/presets/{p}/open"), ("GET", "/api/catalog/{c}/passport"),
+                         ("GET", "/api/catalog/{c}/configure_context"), ("POST", "/api/catalog/{c}/load"), ("POST", "/api/catalog/{c}/duplicate")):
+        r = client.request(method, path.format(p="p_cat_old", c="cat_old"), headers=no)
+        assert r.status_code == 404, (method, path, r.status_code)
+        gone = client.request(method, path.format(p="p_cat_abc", c="cat_abc"), headers=no)
+        assert r.json()["detail"] == gone.json()["detail"].replace("_abc", "_old"), path
+    assert client.get("/api/presets/p_cat_old", headers=yes).json()["geometry"] == {"stator_diameter": 40.0}
+    assert client.get("/api/catalog/cat_old/passport", headers=yes).status_code == 200
+    # a card that names no die cannot be tied to a grant: a granted account's listing leaves it out, an account with all motors sees it
+    for who, want in ((no, 404), (yes, 404), (env["plain"], 200)):
+        assert ("cat_free" in [m["id"] for m in client.get("/api/catalog", headers=who).json()["motors"]]) is (want == 200)
+        assert client.get("/api/catalog/cat_free/passport", headers=who).status_code == want
+
+
+def test_an_account_keeps_its_own_cards_and_presets(env, monkeypatch):
+    """A motor an account saved itself stays there for it whatever its name."""
+    from motor_ai_sim import users as U
+    from motor_ai_sim.routes import presets as pre
+    if not env["layered"]:                                           # the card of a saved motor goes into the test's catalogue, never into config/
+        monkeypatch.setitem(pre.__dict__, "_CATALOG_PATH", env["tmp"] / "motor_catalog.json")
+    U.create_user("nodie@example.com", "password-nodie", role="user", name="No die")
+    no = {"Authorization": f"Bearer {U.issue_token('nodie@example.com')}"}
+    r = client.post("/api/presets", json={"name": "My own motor", "geometry": {"stator_diameter": 41.0}}, headers=no)
+    assert r.status_code == 200, r.text
+    pid = r.json()["id"]
+    assert pid in {p["id"] for p in client.get("/api/presets", headers=no).json()["presets"]}
+    assert client.get("/api/presets/" + pid, headers=no).json()["geometry"]["stator_diameter"] == 41.0
+    assert client.get("/api/catalog/cat_%s/passport" % pid, headers=no).json()["detail"].endswith("generate it first")      # found; no passport made yet
+    other = client.get("/api/catalog/cat_%s/passport" % pid, headers=env["eng"])                      # another granted account: no such card in its listing
+    assert other.status_code == 404 and other.json()["detail"].endswith("not found")
+
+
 def test_used_by_does_not_name_a_hidden_configuration(env):
     # (used_by walks the CALLER'S workspace dies: with layering the shared dies are not in it, so only the flat shape lists them)
     for who, want in (("admin", [PUB, PRIV]), ("granted", [PUB, PRIV]), ("eng", [PUB]), ("plain", [PUB])):

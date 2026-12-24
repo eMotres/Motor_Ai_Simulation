@@ -1,5 +1,6 @@
 """Sign-in upkeep: the address written to the session log, sign-in counters that outlive a restart, one password rule for every
-way to set a password, the peer nonce table, headers of served images, limits on refused token requests."""
+way to set a password, one counter for every place that asks for the current one, the end of an account at every administrator's
+route, the peer nonce table, headers of served images, limits on refused token requests."""
 from __future__ import annotations
 
 import json
@@ -107,6 +108,75 @@ def test_every_way_to_set_a_password_applies_the_same_rule(env, bad):
     with pytest.raises(U.PasswordPolicyError):
         U.set_password(new, bad)
     assert U.check_login(new, PW) is not None
+
+
+# ── the current password, asked again ────────────────────────────────────────
+
+@pytest.mark.parametrize("path, body", [
+    ("/api/auth/password", lambda pw: {"old_password": pw, "new_password": "another good password"}),
+    ("/api/account/deletion", lambda pw: {"password": pw}),
+])
+def test_a_wrong_current_password_counts_like_a_failed_sign_in(env, path, body):
+    r = client.post("/api/auth/login", json={"email": WHO, "password": PW})
+    h = {"Authorization": "Bearer " + r.json()["token"]}
+    for i in range(E.LOGIN_ACCOUNT.max_hits):
+        assert client.post(path, headers=h, json=body(f"not the password {i}")).status_code == 403
+    assert client.post(path, headers=h, json=body(PW)).status_code == 429
+    assert client.post("/api/auth/login", json={"email": WHO, "password": PW}).status_code == 429       # the same counter
+    assert client.get("/api/me", headers=h).json()["email"] == WHO                                      # the session goes on
+
+
+# ── the end of an account ────────────────────────────────────────────────────
+
+BOSS = "owner@example.com"
+
+
+def _everything_of(who):
+    """A session, an agent key and a connected app of the account -> what each of them is answered with now."""
+    sid = S.create(who, expires=time.time() + 86400, login_method="password")
+    session, key, out = U.issue_token(who, sid=sid), agent_keys.create_key(who, "k")[0], {}
+
+    def seed(d):
+        g = {"id": "g1", "client_id": "c1", "owner": who, "scopes": list(agent_keys.DEFAULT_SCOPES)}
+        d["grants"]["g1"] = g
+        out.update(O._mint(g))
+    O._mutate(seed)
+
+    def works():
+        me = client.get("/api/me", headers={"Authorization": f"Bearer {session}"}).json()
+        return [bool(me.get("email")), agent_keys.verify("Bearer " + key)[1] == "ok", O.verify_access(out["access_token"])[1] == "ok"]
+    return works
+
+
+def _boss():
+    return {"Authorization": "Bearer " + U.issue_token(BOSS, sid=S.create(BOSS, expires=time.time() + 86400, login_method="password"))}
+
+
+def test_disabling_ends_everything_and_enabling_gives_nothing_back(env):
+    U.create_user(BOSS, PW, role="admin")
+    works = _everything_of(WHO)
+    assert works() == [True, True, True]
+    for off in (True, False):
+        r = client.post(f"/api/admin/users/{WHO}/disable", headers=_boss(), json={"disabled": off})
+        assert r.status_code == 200 and U.get_user(WHO)["disabled"] is off
+        assert works() == [False, False, False]
+
+
+def test_a_withdrawn_invite_ends_everything(env):
+    U.create_user(BOSS, PW, role="admin")
+    U.invite_user("guest@example.com", by=BOSS)
+    works = _everything_of("guest@example.com")
+    assert works() == [True, True, True]
+    assert client.delete("/api/admin/invites/guest@example.com", headers=_boss()).status_code == 200
+    assert works() == [False, False, False]
+
+
+def test_a_key_needs_an_account_behind_it(env):
+    works = _everything_of(WHO)
+    U.delete_user(WHO)
+    assert works() == [False, False, False]
+    assert U.get_user(BOSS) is None                                         # a listed administrator needs no record
+    assert agent_keys.verify("Bearer " + agent_keys.create_key(BOSS, "k")[0])[1] == "ok"
 
 
 # ── the peer nonce table ─────────────────────────────────────────────────────

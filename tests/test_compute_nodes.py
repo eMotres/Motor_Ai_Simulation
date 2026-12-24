@@ -130,6 +130,19 @@ def test_add_node_returns_token_once_and_install_command():
     assert d["token"] not in listed
 
 
+@pytest.mark.parametrize("region, base", [("eu", "https://aerostator.com"), ("us", "https://us.aerostator.com")])
+def test_install_commands_name_the_public_address_of_the_region(monkeypatch, region, base):
+    for k in ("PUBLIC_API_URL", "MOTRES_REGION_BASE_URL_EU", "MOTRES_REGION_BASE_URL_US"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("MOTRES_REGION", region)
+    hdr = {"Authorization": "ua", "Host": base.split("//")[1]}
+    got = client.post("/api/nodes", json={"name": "n"}, headers=hdr).json()["install"]
+    assert got["script"].startswith("curl -fsSL %s/api/nodes/worker/install.sh " % base) and "--url %s " % base in got["script"]
+    assert "MOTRES_URL=%s " % base in got["docker"] and "http://" not in str(got)
+    monkeypatch.setenv("PUBLIC_API_URL", "https://nodes.example.com/")
+    assert "--url https://nodes.example.com " in client.post("/api/nodes", json={"name": "n2"}, headers=hdr).json()["install"]["script"]
+
+
 def test_worker_paths_pass_the_door_and_user_paths_do_not():
     assert auth.anonymous_allowed("/api/nodes/jobs/lease")
     assert auth.anonymous_allowed("/api/nodes/jobs/run-abc/progress")

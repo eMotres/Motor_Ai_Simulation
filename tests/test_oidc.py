@@ -930,6 +930,11 @@ def test_the_largest_question_is_answered_and_a_larger_body_is_not_read(chat, mo
     assert chat.post(STATUS, content=big).status_code == 404
 
 
+def test_a_body_nested_without_end_is_refused_like_any_other(chat):
+    r = chat.post(STATUS, content=b"[" * 60_000, headers={CC.H_TS: str(int(time.time())), CC.H_SIG: "sha256=" + "0" * 64})
+    assert r.status_code == 401 and r.json() == {"error": "bad_signature"}
+
+
 def test_a_person_who_uses_only_another_application_is_unknown_to_the_chat(chat):
     assert _state(chat, _sub(chat, "erp")) == UNKNOWN
 

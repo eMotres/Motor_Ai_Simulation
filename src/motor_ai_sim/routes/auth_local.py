@@ -143,6 +143,18 @@ def _locked(email: str, ip: str) -> None:
             "too many failed sign-ins — wait 15 minutes and try again"))
 
 
+def own_password_ok(email: str, password: str, request: Optional[Request]) -> bool:
+    """The signed-in person proves the password once more (a new password, the deletion of the account).  A wrong one counts like a
+    failed sign-in, in the same two counters: 429 when they are full."""
+    ip, email = _ip(request), U._norm(email)
+    _locked(email, ip)
+    if U.check_login(email, password) is not None:
+        return True
+    E.LOGIN_ACCOUNT.hit(email)
+    E.LOGIN_IP.hit(ip)
+    return False
+
+
 def _elsewhere(email: str) -> Optional[str]:
     """The other region's name when this server must not serve ``email`` (regions/routing.py), else None.  Never
     raises: a broken directory means "serve here", exactly as before stage 3."""
@@ -1066,6 +1078,17 @@ class GoogleReq(BaseModel):
     accept_label: str = ""
 
 
+def _first_use(credential: str, exp) -> None:
+    """A Google credential gives one thing once: a session here or a hand-off ticket to the other region."""
+    from motor_ai_sim import google_credentials as GC
+    try:
+        first = GC.spend(credential, exp)
+    except GC.StoreUnavailable:
+        raise HTTPException(503, detail="auth store busy", headers={"Retry-After": "2"})
+    if not first:
+        raise HTTPException(401, detail="Google token was used already - sign in with Google again")
+
+
 @router.post("/google")
 def google_login(req: GoogleReq, request: Request):
     """Exchange a Google ID token (1-hour life) for OUR 30-day HS256 token.
@@ -1089,6 +1112,7 @@ def google_login(req: GoogleReq, request: Request):
     elsewhere = _elsewhere(email) or _peer_hosts(email)
     if elsewhere:
         from motor_ai_sim.regions import handoff as H
+        _first_use(req.credential, claims.get("exp"))
         ticket = H.mint(email, elsewhere, method="google")
         S.record_event("login_redirected", email=email, reason="region:" + elsewhere + (":handoff" if ticket else ""),
                        ip=_ip(request), path="/api/auth/google")
@@ -1102,13 +1126,7 @@ def google_login(req: GoogleReq, request: Request):
         raise HTTPException(503, detail="auth store busy", headers={"Retry-After": "2"})
     if role == "__disabled__":
         raise HTTPException(403, detail="this account is disabled")
-    from motor_ai_sim import google_credentials as GC
-    try:
-        first_use = GC.spend(req.credential, claims.get("exp"))
-    except GC.StoreUnavailable:
-        raise HTTPException(503, detail="auth store busy", headers={"Retry-After": "2"})
-    if not first_use:
-        raise HTTPException(401, detail="Google token was used already - sign in with Google again")
+    _first_use(req.credential, claims.get("exp"))
     # Same address by password and by Google = one account.  Google's proof
     # of the mailbox verifies a pending password account (and discards its
     # unproven password — see users.link_google).
@@ -1335,7 +1353,7 @@ def change_password(req: SelfPassword, request: Request,
     if moved:                                                # a migrated account changes its password at home
         from motor_ai_sim.regions import routing as RR
         raise RR.refuse(moved, signin=True, reason="password")
-    if U.check_login(me["email"], req.old_password) is None:
+    if not own_password_ok(me["email"], req.old_password, request):
         raise HTTPException(403, detail="current password does not match")
     try:
         U.check_password_policy(req.new_password, me["email"])

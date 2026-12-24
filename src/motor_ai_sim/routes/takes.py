@@ -197,16 +197,33 @@ def take_motor(req: TakeRequest, authorization: str = Header(default=None), _w: 
     return {"take": _tk.view(t), "fingerprint": fp, "live": live, "kept_workspace": kept, "edited": state["edited"], "layer": {"configurations_copied": seeded, "files_copied": files}}
 
 
+def _own_side(who: dict) -> bool:
+    """Our own side: administrators, engineers and agent accounts."""
+    from motor_ai_sim import users as _users
+    rank = _auth._ROLE_RANK.get(str((who.get("user") or {}).get("role") or ""), -1)
+    return bool(who.get("is_admin") or rank >= _auth._ROLE_RANK["engineer"] or _users.is_agent(_fam._who_ident(who)))
+
+
+def _shown(takes: list, who: dict) -> list:
+    """The takes this account is told of: our own side all of them, anybody else those of the motors he may see - the take of a hidden motor is not
+    there for him, like the motor itself."""
+    from motor_ai_sim import motor_access as _ma
+    if _own_side(who):
+        return takes
+    acc = _ma.catalog_access(who.get("authorization"))
+    return [t for t in takes if _ma.may_see_config(acc, str(t.get("die")), str(t.get("config") or ""))]
+
+
 @router.get("/takes")
 def list_takes(_w: dict = Depends(_fam.require_catalog_write)):
-    """Every active take: who holds which motor, since when, for what.  Open to every signed-in account (a held motor must be explainable)."""
+    """Every active take of a motor the caller may see: who holds it, since when, for what (a held motor must be explainable)."""
     doc = _tk.read()
     ident = _fam._who_ident(_w)
     can = bool(_w.get("is_admin")) and is_approver(ident)
     req = _tk.take_of_request()
     # ``account`` / ``request_take``: what the server sees for THIS request - the account behind the credential and the take the X-Take-Id selects (null without the
     # header): the one place a session can check that its header is read the way it expects
-    out = {"takes": [_tk.view(t) for t in _tk.active()], "can_manage": can, "me": ident, "account": _tk.current_account(), "request_take": req["id"] if req else None}
+    out = {"takes": [_tk.view(t) for t in _shown(_tk.active(), _w)], "can_manage": can, "me": ident, "account": _tk.current_account(), "request_take": req["id"] if req else None}
     if can:                                                    # what the admin page edits: the switch, the approver list, the per-account limits
         out.update({"settings": {"enforce": _tk.setting("enforce", "agents"), "approvers": _tk.setting("approvers", None)},
                     "limits": doc.get("limits") or {}, "default_limit": _tk.DEFAULT_TAKE_LIMIT})
@@ -224,7 +241,7 @@ def my_workspace(authorization: Optional[str] = Header(default=None), _w: dict =
 
 @router.get("/take/{take_id}")
 def get_take(take_id: str, _w: dict = Depends(_fam.require_catalog_write)):
-    t = next((x for x in _tk.active() if x.get("id") == take_id), None)
+    t = next((x for x in _shown(_tk.active(), _w) if x.get("id") == take_id), None)
     if t is None:
         raise HTTPException(404, detail="No such active take.")
     drift = _fam.catalog_fingerprint(t["die"], t["config"], t.get("scope") or "config") != t.get("fingerprint")
@@ -274,6 +291,14 @@ def set_take_setting(req: SettingRequest, _a=Depends(require_approver)):
 def set_take_limit(req: LimitRequest, _a=Depends(require_approver)):
     """An administrator sets how many motors one account may hold at once (``limit`` null / 0 = back to the default, 1)."""
     return {"limits": _tk.set_limit(req.account.strip().lower(), req.limit, _a["email"])}
+
+
+def _plan_view(plan: dict, who: dict) -> dict:
+    """The plan of an asked rename for this caller.  A row names an account, a project or a production that follows the new name: our own side reads
+    the rows, any other holder which stores follow."""
+    if _own_side(who):
+        return {"changes": plan.get("changes"), "manual": plan.get("manual")}
+    return {part: [{"store": name} for name in dict.fromkeys(str(row.get("store") or "") for row in plan.get(part) or [])] for part in ("changes", "manual")}
 
 
 def _active_take(take_id: str) -> dict:
@@ -339,6 +364,8 @@ def promote_take(take_id: str, req: PromoteRequest, dry_run: Optional[str] = Non
         out = _tp.promote(t, ident, live_ok=bool(live["ok"]), dry_run=dry)
     except _tk.TakeError as e:
         raise _refuse(e)
+    if out.get("rename_plan"):
+        out["rename_plan"] = _plan_view(out["rename_plan"], _w)
     return out
 
 
@@ -374,7 +401,7 @@ def take_rename(take_id: str, req: RenameRequest, _w: dict = Depends(_fam.requir
         raise HTTPException(409, detail={"code": "rename_refused", "message": str(exc)})
     _tk.update(take_id, rename={"config": cfg, "to": new, "at": _tk._now(), "by": ident}, approval=None)
     _tk.audit("rename_asked", ident, take=take_id, die=t["die"], config=cfg, to=new)
-    return {"rename": {"from": cfg, "to": new}, "plan": {"changes": plan.get("changes"), "manual": plan.get("manual")}, "needs_approval": True}
+    return {"rename": {"from": cfg, "to": new}, "plan": _plan_view(plan, _w), "needs_approval": True}
 
 
 @router.delete("/take/{take_id}/rename")

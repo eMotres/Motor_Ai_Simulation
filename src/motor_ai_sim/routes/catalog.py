@@ -510,15 +510,17 @@ def _cogging_of_card(card: Optional[dict]) -> Optional[dict]:
 
 def hidden_preset_view(authorization: Optional[str]) -> tuple:
     """``(preset ids, casefolded names)`` of the presets that describe a
-    configuration the caller may not see (``motor_access.config_visible``) -
-    found through the catalog cards named ``"<die> <config>"`` and through a
-    preset carrying that name itself.  ``(set(), set())`` for admins and when
-    nothing is hidden (one cached stat per configuration file)."""
+    configuration or a die the caller may not see (``motor_access.config_visible``,
+    ``may_see_die``) - found through the catalog cards named ``"<die> <config>"``
+    or ``"<die>"`` (an older card) and through a preset carrying that name itself.
+    ``(set(), set())`` for admins and when nothing is hidden (one cached stat per
+    configuration file)."""
     from motor_ai_sim import motor_access as _ma
     access = _ma.catalog_access(authorization)
     if access.get("is_admin"):
         return set(), set()
-    names = _ma.hidden_config_names(access)
+    names = _ma.hidden_config_names(access) | {
+        k for k, die in _machine_die_index().items() if k == str(die).casefold() and not _ma.may_see_die(access, die)}
     if not names:
         return set(), set()
     ids: set = set()
@@ -538,9 +540,17 @@ def hidden_preset_view(authorization: Optional[str]) -> tuple:
 def _config_hidden_card(motor: dict, authorization: Optional[str]) -> bool:
     """True when the card describes a configuration the caller may not see
     (motor_access.drop_private_config_cards) - such a card is, for them, a card
-    that does not exist."""
+    that does not exist.  So is a card their own listing leaves out: somebody
+    else's private card, a card of a die they were not granted, and for a granted
+    account a card that names no die (``get_catalog``)."""
     from motor_ai_sim import motor_access as _ma
-    return not _ma.drop_private_config_cards([motor], _ma.catalog_access(authorization))
+    from motor_ai_sim.routes.presets import _owner_of as _own
+    access = _ma.catalog_access(authorization)
+    if not access.get("is_admin") and _own(_backing_entry(motor)) != _caller_identity(authorization).get("id"):
+        if (motor.get("visibility") or "public") == "private":
+            return True
+        return not _grant_visible_cards([motor], authorization)
+    return not _ma.drop_private_config_cards([motor], access)
 
 
 @router.post("/{motor_id}/load")

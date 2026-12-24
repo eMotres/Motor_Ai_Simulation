@@ -1699,11 +1699,12 @@ def solve_controller(req: Dict[str, Any]) -> Dict[str, Any]:
     # ── DC link ────────────────────────────────────────────────────────────
     states, currents, avg_states = [], [], []
     for b in topo.bridges:
-        st = setups[b.id]
+        v_ph = {lg.name: legs_spec[(b.id, lg.name)]["v_phase_deg"] for lg in b.legs}
+        on = wf.bridge_states(b, setups[b.id], u, v_ph)
+        avg = wf.bridge_states(b, setups[b.id], u, v_ph, average=True)
         for lg in b.legs:
-            spec = legs_spec[(b.id, lg.name)]
-            states.append(wf.switch_states(st, u, spec["v_phase_deg"]))
-            avg_states.append(wf.switch_average(st, u, spec["v_phase_deg"]))
+            states.append(on[lg.name])
+            avg_states.append(avg[lg.name])
             currents.append(leg_current[(b.id, lg.name)])
     # the bus MEAN takes the cell-exact on-times (the grid-snapped `states`
     # bias it at low modulation) and the bridge's own loss; the ripple stays

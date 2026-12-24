@@ -38,7 +38,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 
 __all__ = ["ModulatorSetup", "carrier_reference", "leg_duty", "switch_states",
-           "switch_average",
+           "switch_average", "bridge_states",
            "leg_terminal_voltage", "dc_link_current", "dead_time_error_V",
            "coil_waveforms", "dead_samples_for"]
 
@@ -155,6 +155,24 @@ def switch_average(setup: ModulatorSetup, u: np.ndarray, phase_deg: float,
     # the on-part of a crossing cell: the positive end's share of the span
     frac = np.where(g0 > 0.0, g0, g1) / span
     return np.where(both_on, 1.0, np.where(cross, np.clip(frac, 0.0, 1.0), 0.0))
+
+
+def bridge_states(bridge: Any, setup: ModulatorSetup, u: np.ndarray,
+                  v_phase_deg: Dict[str, float], *,
+                  average: bool = False) -> Dict[str, np.ndarray]:
+    """``{leg name: high-side state}`` of one bridge (``average``: the exact
+    on-share per cell, :func:`switch_average`).
+
+    Every leg compares its own reference with the carrier, except in a BIPOLAR
+    H-bridge: there the two diagonals switch together, so the second leg is the
+    complement of the first and the coil sees +V_dc or -V_dc, never zero
+    (Mohan, Undeland, Robbins, Power Electronics, 3rd ed., section 8-3-2)."""
+    fn = switch_average if average else switch_states
+    first = fn(setup, u, v_phase_deg[bridge.legs[0].name])
+    if bridge.kind == "h_bridge" and getattr(bridge, "modulation", None) == "bipolar":
+        return {bridge.legs[0].name: first, bridge.legs[1].name: 1.0 - first}
+    return {lg.name: (first if k == 0 else fn(setup, u, v_phase_deg[lg.name]))
+            for k, lg in enumerate(bridge.legs)}
 
 
 def dead_samples_for(setup: ModulatorSetup) -> int:
@@ -293,14 +311,17 @@ def coil_waveforms(*, bridges: Sequence[Any], setup: ModulatorSetup,
         # keep their own sine references whatever the controller chose.
         b_setup = (setup if b.kind == "three_phase_2l" or setup.modulation == "sine"
                    else replace(setup, modulation="sine"))
+        specs = {lg.name: legs.get((b.id, lg.name)) or {} for lg in b.legs}
+        st = bridge_states(b, b_setup, u, {
+            k: float(sp.get("v_phase_deg", sp.get("i_phase_deg", 0.0)))
+            for k, sp in specs.items()})
         for lg in b.legs:
             key = (b.id, lg.name)
-            spec = legs.get(key) or {}
+            spec = specs[lg.name]
             ip = float(spec.get("i_peak_A", 0.0))
             i_ph = float(spec.get("i_phase_deg", 0.0))
-            v_ph = float(spec.get("v_phase_deg", i_ph))
             i = ip * np.sin(2.0 * math.pi * u + math.radians(i_ph))
-            s = switch_states(b_setup, u, v_ph)
+            s = st[lg.name]
             leg_i[key] = i
             leg_v[key] = leg_terminal_voltage(setup, u, s, i,
                                               r_ds_ohm=r_ds_ohm, v_sd=v_sd,

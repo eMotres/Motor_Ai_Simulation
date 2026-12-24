@@ -4579,6 +4579,26 @@ _DUTY_SAVE_KEYS = frozenset((
     "result", "primary_drive", "mesh", "summary", "materials", "duty_cycle", "solved_on", "runs"))
 
 
+def _follow_stack_name(die: str, cfg: str, doc: dict, _w: dict) -> Optional[str]:
+    """The new name of a just saved configuration whose L-number no longer says its stack ("L12" holding 20 mm), or None (it does,
+    the name is free-form, the right name is taken, or the rename is refused: the catalog then shows its "name is not the stack" chip).
+
+    The rename is THE rename (:func:`_config_rename`): the results, the project links, the grants and the production of the motor
+    follow it.  The save used to move the file and its runs only, and everything else stayed under a name that no longer existed."""
+    new = _lname_fix(cfg, (doc.get("geometry_overrides") or {}).get("motor_length"))
+    if new:
+        new = _caller_config_name(die, new, _w.get("authorization"))
+    if not new or _cfg_file(die, new).exists():
+        return None
+    try:
+        _config_rename(die, cfg, new, dry=False, _w=_w)
+    except HTTPException as exc:
+        log.warning("family: configuration '%s/%s' keeps its name, '%s' would follow its stack: %s", die, cfg, new, exc.detail)
+        return None
+    log.info("family: configuration '%s/%s' renamed to '%s' — the L-number follows the defined stack", die, cfg, new)
+    return new
+
+
 @one_save_at_a_time
 def _upsert_duty(req: DutyCreate, _w: dict, *, may_move: bool = True, check_target: bool = False) -> dict:
     """``POST /duty``.  ``may_move``: a save whose live machine is another
@@ -4976,41 +4996,13 @@ def _upsert_duty(req: DutyCreate, _w: dict, *, may_move: bool = True, check_targ
                      "machine: %s", die, cfg, _lw_sd)
     except Exception:      # noqa: BLE001 — a fill-in must never fail a save
         log.debug("star_delta fill skipped", exc_info=True)
-    # The L-number follows the stack whenever this save DEFINED or CHANGED the
-    # build (an unlocked configuration adopting a re-tuned stack — see above):
-    # an "L12" holding 20 mm is exactly the lie this rename prevents.  Renaming
-    # is skipped when the target name is taken; the catalog then shows its
-    # "⚠ name ≠ stack" chip instead of silently keeping a wrong name.
-    if _defined_build or _build_adopted:
-        _fixn = _lname_fix(cfg, (c.get("geometry_overrides") or {}).get("motor_length"))
-        if _fixn:
-            _fixn = _caller_config_name(die, _fixn, _w.get("authorization"))
-        if _fixn and not _cfg_file(die, _fixn).exists():
-            _oldn, cfg = cfg, _fixn
-            c["name"] = cfg
-            # The runs folder is named after the configuration — it has to
-            # follow the rename, exactly as rename_config does it.
-            _refile_config_runs(die, c, _oldn, cfg, copy=False)
-            if _cc_fix:
-                _alias_count_only(_die_doc_for_sig(die), c, _cc_old)
-            _save_yaml(_cfg_file(die, cfg), c, history_note=_coil_note(_cc_fix))
-            p.unlink()
-            ctx = _read_ctx() or {}
-            if ctx.get("die") == die and ctx.get("config") == _oldn:
-                import json as _json
-                ctx["config"] = cfg
-                _ctx_file().write_text(_json.dumps(ctx), encoding="utf-8")
-            log.info("family: configuration '%s/%s' renamed to '%s' — the "
-                     "L-number follows the defined stack", die, _oldn, cfg)
-            log.info("family: duty '%s/%s/%s' saved (%s, %.1f Arms @ %.0f rpm, γ=%.2f°)",
-                     die, cfg, dname, d.mode, d.current_arms, d.rpm, d.gamma_deg)
-            return _with_slot_warning({"ok": True, "die": die, "config": cfg, "renamed_to": cfg,
-                                       "drive": _drive, "primary": _is_primary,
-                                       **({"coil_count_corrected": _cc_fix} if _cc_fix else {}),
-                                       **({"coil_count_stale": _cc_stale} if _cc_stale else {})}, c)
     if _cc_fix:
         _alias_count_only(_die_doc_for_sig(die), c, _cc_old)
     _save_yaml(p, c, history_note=_coil_note(_cc_fix))
+    renamed = _follow_stack_name(die, cfg, c, _w) if (_defined_build or _build_adopted) else None
+    if renamed:
+        cfg = renamed
+        c = _load_yaml(_cfg_file(die, cfg), "configuration")
     log.info("family: duty '%s/%s/%s' saved (%s, %.1f Arms @ %.0f rpm, γ=%.2f°, "
              "%s run, %s)", die, cfg, dname, d.mode, d.current_arms, d.rpm,
              d.gamma_deg, _drive,
@@ -5019,7 +5011,7 @@ def _upsert_duty(req: DutyCreate, _w: dict, *, may_move: bool = True, check_targ
     # bare tick: a PWM save that quietly left the sine numbers standing is
     # correct but indistinguishable from one that did nothing.
     return _with_slot_warning({"ok": True, "die": die, "config": cfg, "drive": _drive,
-                               "primary": _is_primary,
+                               "primary": _is_primary, **({"renamed_to": cfg} if renamed else {}),
                                **({"coil_count_corrected": _cc_fix} if _cc_fix else {}),
                                        **({"coil_count_stale": _cc_stale} if _cc_stale else {})}, c)
 

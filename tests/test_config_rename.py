@@ -580,3 +580,48 @@ def test_an_unreadable_production_record_blocks_the_rename(world):
     assert (dies / f"{CFG}.yaml").is_file() and not (dies / f"{NEW}.yaml").exists()
     assert p.read_text(encoding="utf-8") == "{not json"
     assert (world / "production" / _safe_slug(DIE) / _safe_slug(CFG) / "production.json").is_file()
+
+
+# ── the rename a save makes by itself: the L-number follows the stack (results review, 2026-12-24) ──────────────────
+#: the sibling "L100" of this tree holds a 90 mm stack
+def _sib_doc():
+    return fam._load_yaml(fam._cfg_file(DIE, SIB), "configuration")
+
+
+def test_a_name_that_follows_its_stack_takes_everything_along(world):
+    """The save moved the file and its runs only: the results, the project link, the grants and the production stayed under a name
+    that no longer existed."""
+    from motor_ai_sim import duty_results as DR
+    from motor_ai_sim.development import store as PS
+    assert fam._follow_stack_name(DIE, SIB, _sib_doc(), ADMIN) == "L90"
+    assert fam._cfg_file(DIE, "L90").is_file() and not fam._cfg_file(DIE, SIB).exists()
+    assert DR.get(DIE, "L90")[DUTY]["thermal"]["t_max"] == 75.0 and not DR.get(DIE, SIB)
+    linked = {m["config"] for m in PS.get_project(PROJECT)["linked_motors"]}
+    assert linked == {CFG, "L90"}
+    assert f"{DIE}/L90" in _read_json(world / "users.json")[BYSTANDER]["motors"]["configs"]
+
+
+def test_a_refused_rename_leaves_the_saved_motor_where_it_is(world, monkeypatch):
+    monkeypatch.setattr(fam, "_die_in_take", lambda die: True)              # a motor's identity is not changed inside a take
+    before = _digest(world)
+    assert fam._follow_stack_name(DIE, SIB, _sib_doc(), ADMIN) is None
+    assert _digest(world) == before
+    monkeypatch.setattr(fam, "_die_in_take", lambda die: False)
+    fam._cfg_file(DIE, "L90").write_text("name: L90\n", encoding="utf-8")       # the right name is taken
+    assert fam._follow_stack_name(DIE, SIB, _sib_doc(), ADMIN) is None
+    assert fam._cfg_file(DIE, SIB).is_file()
+
+
+def test_a_save_that_adopts_another_stack_renames_with_everything(world, monkeypatch):
+    from motor_ai_sim import duty_results as DR
+    live = {"geometry": {**GEO, "motor_length": 110, "wire_width": 6.6, "wire_spacing_x": 0.2, "insulation_thickness": 0.3},
+            "winding": {"connection": "4S-2P", "star_delta": "star"}, "materials": {"assignment": {"magnet": "N52UH"}}}
+    monkeypatch.setattr(fam, "_live_cfg", lambda: live)
+    monkeypatch.setattr(fam, "_acting_account", lambda *_a, **_k: ("A", "owner@example.com"))
+    fam._write_ctx(json.dumps({"die": DIE, "config": SIB, "duty": DUTY}))       # loaded in the editor, then saved from there
+    out = fam.upsert_duty(fam.DutyCreate(die=DIE, config=SIB, allow_move=True, duty=fam.DutySpec(
+        name=DUTY, mode="motor", current_arms=100.0, rpm=3000.0, gamma_deg=10.0, from_current=True)), _w=ADMIN)
+    assert out["renamed_to"] == "L110" and out["config"] == "L110"
+    doc = fam._load_yaml(fam._cfg_file(DIE, "L110"), "configuration")
+    assert doc["name"] == "L110" and doc["geometry_overrides"]["motor_length"] == 110
+    assert DR.get(DIE, "L110")[DUTY]["thermal"]["t_max"] == 75.0

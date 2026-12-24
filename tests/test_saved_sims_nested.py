@@ -132,3 +132,32 @@ def test_tab_inputs_ride_in_params_as_they_were_sent(client):
     assert p["mech_loads"] == "both"
     assert p["mech_torque_nm"] == pytest.approx(183.0)
     assert p["therm_bore_mode"] == "none"
+
+
+# ── a store that cannot be read is not an empty store ───────────────────────
+
+@pytest.mark.parametrize("write", [
+    lambda c: c.post("/api/sims/saved", json={"name": "new", "params": {}, "results": {}}),
+    lambda c: c.patch("/api/sims/saved/sim_1", json={"name": "new"}),
+    lambda c: c.delete("/api/sims/saved/sim_1"),
+    lambda c: c.delete("/api/sims/saved"),
+], ids=["save", "rename", "delete", "clear"])
+def test_no_write_replaces_a_library_that_cannot_be_read(client, write):
+    """Every write puts the whole document back.  A truncated file read as empty, so the next save left one entry and nobody else's."""
+    broken = '{"somebody": [{"id": "sim_1", "name": "kept"}], "somebody else": ['
+    saved_sims._store().write_text(broken, encoding="utf-8")
+    assert write(client).status_code == 500
+    assert saved_sims._store().read_text(encoding="utf-8") == broken
+    assert client.get("/api/sims/saved").json() == {"sims": []}            # reading still never fails
+
+
+def test_an_empty_file_holds_nothing_to_lose(client):
+    saved_sims._store().write_text("", encoding="utf-8")
+    assert client.post("/api/sims/saved", json={"name": "first", "params": {}, "results": {}}).status_code == 200
+    assert [s["name"] for s in client.get("/api/sims/saved").json()["sims"]] == ["first"]
+
+
+def test_the_library_lock_is_the_stores_own_lock(client):
+    """One lock per file, shared with every other writer of it (and across processes where there are several)."""
+    from motor_ai_sim.json_store import lock_for
+    assert saved_sims._LOCK._core() is lock_for(saved_sims._store())._core()

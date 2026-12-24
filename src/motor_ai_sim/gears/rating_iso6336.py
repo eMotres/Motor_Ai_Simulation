@@ -186,6 +186,17 @@ def iso1328_tolerances_um(*, m_n_mm: float, d_mm: float, b_mm: float, grade: int
     return f_pt * step, f_f_alpha * step, f_beta * step
 
 
+def _running_in_um(mat: GearMaterial, deviation_um: float, v_m_s: float, *, helix: bool = False) -> float:
+    """Running-in allowance of one gear [um], ISO 6336-1: y_alpha of a pitch or profile deviation, y_beta of F_betax."""
+    if mat.heat_treatment in ("case_carburised", "induction_hardened", "nitrided"):
+        return min((0.15 if helix else 0.075) * deviation_um, 6.0 if helix else 3.0)
+    share, limit = (320.0, 25600.0) if helix else (160.0, 12800.0)                    # through-hardened, normalised steel
+    y = min(share / mat.sigma_Hlim_MPa, 1.0) * deviation_um
+    if v_m_s > 5.0:
+        y = min(y, limit / mat.sigma_Hlim_MPa * (1.0 if v_m_s <= 10.0 else 0.5))
+    return y
+
+
 def compute_mesh_stiffness_method_b(
     *,
     pair_geom: PairGeometryResult,
@@ -245,7 +256,7 @@ def compute_iso6336_load_factors(
 
     f_ma_um replaces only the manufacturing/assembly misalignment estimate.
     f_sh_um replaces only the shaft/pin deflection misalignment contribution
-    before multiplication by 1.33. The running-in approximation remains;
+    before multiplication by 1.33. The running-in allowance is still taken off;
     do not supply a total effective F_bx/F_by or double-count misalignment.
     None preserves the legacy estimate; zero is an explicit supplied value.
     """
@@ -272,7 +283,6 @@ def compute_iso6336_load_factors(
     flags: List[str] = [
         *(["simplified:placeholder_shaft_bending_f_sh"] if f_sh_um is None else []),
         "simplified:solid_cylinder_mass_and_fixed_Bk=0.2",
-        "simplified:estimated_running_in_y_alpha_y_beta",
     ]
     missing: List[str] = []
     g1, g2 = pair_geom.gear1, pair_geom.gear2
@@ -311,10 +321,15 @@ def compute_iso6336_load_factors(
            for g, spec in ((g1, gear1_spec), (g2, gear2_spec))):
         flags.append("gear_outside_the_range_of_iso1328_1_tolerances")
 
+    materials = [get_gear_material(spec.material_name) for spec in (gear1_spec, gear2_spec)]
+
+    def running_in(deviation_um: float, **kw: bool) -> float:                         # mean allowance of the two steels
+        return 0.5 * sum(_running_in_um(m, deviation_um, mesh_forces.pitch_line_velocity_m_s, **kw) for m in materials)
+
     # ISO 6336-1 cl. 6.5 Method B K_v
     f_m_per_mm = max(K_A * mesh_forces.k_gamma * mesh_forces.F_t_N / max(b_eff, 1e-6), 1.0)
-    # Effective pitch / profile deviations after running-in y_p, y_f (approx ~ 0.1 * f_p for hardened)
-    f_peff = max(f_pb * 0.9, 1.0)
+    f_pb_eff = f_pb - running_in(f_pb)
+    f_peff = f_pb_eff
     ca_tip = max(gear1_spec.tip_relief_um, gear2_spec.tip_relief_um)
     b_p = (c_prime * max(f_peff - ca_tip, 0.0)) / f_m_per_mm
     b_f = (c_prime * max(f_peff - ca_tip, 0.0)) / f_m_per_mm
@@ -358,8 +373,7 @@ def compute_iso6336_load_factors(
     f_sh = (0.023 * f_m_per_mm * (b_eff / max(g1.d_mm, 1.0)) ** 2 * 10.0
             if f_sh_um is None else float(f_sh_um))  # legacy placeholder or supplied [um]
     f_bx = 1.33 * f_sh + f_ma
-    y_beta = min(0.15 * f_bx, 6.0)
-    f_by = max(f_bx - y_beta, 0.0)
+    f_by = f_bx - running_in(f_bx, helix=True)
     # Method C face load ratio: ratio_hb = (F_by * c_gamma_beta) / (2 * F_m / b);
     # for ratio_hb <= 1 full contact width gives peak/mean = 1 + ratio_hb, else partial contact gives 2*sqrt(ratio_hb).
     ratio_hb = (f_by * c_gb) / (2.0 * max(f_m_per_mm * k_v, 1.0))
@@ -371,15 +385,14 @@ def compute_iso6336_load_factors(
     k_fbeta = k_hbeta ** n_f
 
     # ISO 6336-1:2019 cl. 8.3 Method B K_Halpha / K_Falpha and upper bounds
-    y_alpha = min(0.075 * f_pb, 3.0)
     f_t_h = f_m_per_mm * k_v * k_hbeta
     ea = pair_geom.epsilon_alpha
     eb = pair_geom.epsilon_beta
     eg = pair_geom.epsilon_gamma
     if eg <= 2.0:
-        k_alpha_raw = 0.5 * eg * (0.9 + 0.4 * (c_ga * max(f_pb - y_alpha, 0.0)) / max(f_t_h, 1.0))
+        k_alpha_raw = 0.5 * eg * (0.9 + 0.4 * (c_ga * f_pb_eff) / max(f_t_h, 1.0))
     else:
-        k_alpha_raw = 0.9 + 0.4 * math.sqrt(2.0 * (eg - 1.0) / eg) * (c_ga * max(f_pb - y_alpha, 0.0)) / max(f_t_h, 1.0)
+        k_alpha_raw = 0.9 + 0.4 * math.sqrt(2.0 * (eg - 1.0) / eg) * (c_ga * f_pb_eff) / max(f_t_h, 1.0)
     if eb <= 0.0:
         z_eps_sq = (4.0 - ea) / 3.0
     elif eb < 1.0:
@@ -391,8 +404,7 @@ def compute_iso6336_load_factors(
     k_halpha = min(max(k_alpha_raw, 1.0), k_halpha_cap)
     k_falpha = min(max(k_alpha_raw, 1.0), k_falpha_cap)
 
-    # Always "estimated" because fixed Bk=0.2,
-    # solid-cylinder m_red, and approximate running-in y_alpha/y_beta are used.
+    # Always "estimated" because fixed Bk=0.2 and solid-cylinder m_red are used.
     state: ValidityState = "estimated"
     return ISO6336LoadFactors(
         c_prime_N_mm_um=c_prime,

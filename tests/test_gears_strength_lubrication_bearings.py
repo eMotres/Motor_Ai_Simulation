@@ -608,7 +608,7 @@ def test_r2_blockers_iso6336_parts_lube_compound_and_validation():
         pair_geom=geom_12, mesh_forces=mf_dyn, gear1_spec=GearSpec(z=20, m_n_mm=1.0, b_mm=10.0, accuracy_grade=10),
         gear2_spec=GearSpec(z=40, m_n_mm=1.0, b_mm=10.0, accuracy_grade=10), n1_rel_rpm=0.90 * n_e1_d,
     )
-    b_pf = (lf_res.c_prime_N_mm_um * max(max(lf_res.f_pb_um * 0.9, 1.0), 0.0)) / 10.0
+    b_pf = lf_res.c_prime_N_mm_um * 0.925 * lf_res.f_pb_um / 10.0  # running-in 0.075 f_pb of case-hardened flanks
     assert lf_res.K_v == pytest.approx(1.0 + 0.32 * b_pf + 0.34 * b_pf + 0.90 * 0.2, rel=1e-9)
 
     # ISO 6336-2:2019 Z_beta = 1/sqrt(cos beta)

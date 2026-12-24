@@ -286,3 +286,33 @@ def test_a_gear_outside_the_tolerance_standard_is_said(change):
     inside, _, _ = load_factors(spur(20), spur(40))
     outside, _, _ = load_factors(replace(spur(20), **change), replace(spur(40), m_n_mm=change.get("m_n_mm", 1.0)))
     assert name not in inside.flags and name in outside.flags
+
+
+HARD, SOFT = "18CrNiMo7-6_case_carburised_MQ", "42CrMo4_through_hardened_MQ"
+
+
+@pytest.mark.parametrize("steel1, steel2, f_ma, rpm, y_beta", [
+    (HARD, HARD, 20.0, 100.0, 0.15 * 20.0),
+    (HARD, HARD, 100.0, 100.0, 6.0),
+    (SOFT, SOFT, 20.0, 100.0, 320.0 / 730.0 * 20.0),
+    (HARD, SOFT, 20.0, 100.0, 0.5 * (0.15 * 20.0 + 320.0 / 730.0 * 20.0)),
+    (SOFT, SOFT, 100.0, 3000.0, 25600.0 / 730.0),                                       # 7.9 m/s
+    (SOFT, SOFT, 100.0, 6000.0, 12800.0 / 730.0),                                       # 15.7 m/s
+])
+def test_the_running_in_of_a_misaligned_flank_depends_on_the_steel(steel1, steel2, f_ma, rpm, y_beta):
+    # ABS Rules 4-3-1 Appendix 1 (follows ISO 6336-1): y_beta = 0.15 F_betax up to 6 um for hardened flanks,
+    # 320 / sigma_Hlim F_betax for through-hardened steel with a limit above 5 m/s; the mean of both gears.
+    lf, _, forces = load_factors(spur(25, m=2.0, material_name=steel1), spur(50, m=2.0, material_name=steel2),
+                                 torque=20.0, rpm=rpm, f_ma_um=f_ma, f_sh_um=0.0)
+    ratio = (f_ma - y_beta) * lf.c_gamma_beta_N_mm_um / (2.0 * lf.K_v * forces.F_t_N / 12.0)
+    assert lf.K_Hbeta == pytest.approx(2.0 * math.sqrt(ratio) if ratio > 1.0 else 1.0 + ratio, rel=1e-9)
+
+
+@pytest.mark.parametrize("steel, y_alpha", [(HARD, 0.075 * 20.0), (SOFT, 160.0 / 730.0 * 20.0)])
+def test_the_running_in_of_the_pitch_deviation_depends_on_the_steel(steel, y_alpha):
+    # Same rule, y_alpha = 0.075 f_pb up to 3 um for hardened flanks, 160 / sigma_Hlim f_pb for through-hardened steel.
+    lf, pair, forces = load_factors(spur(25, m=2.0, material_name=steel), spur(50, m=2.0, material_name=steel),
+                                    torque=60.0, f_ma_um=0.0, f_sh_um=0.0, f_pb_um=20.0)
+    k = 0.5 * pair.epsilon_gamma * (0.9 + 0.4 * lf.c_gamma_alpha_N_mm_um * (20.0 - y_alpha) / (forces.F_t_N / 12.0))
+    assert 1.0 < k < pair.epsilon_gamma / (0.25 * pair.epsilon_alpha + 0.75)
+    assert lf.K_v == 1.0 and lf.K_Falpha == pytest.approx(k, rel=1e-9)

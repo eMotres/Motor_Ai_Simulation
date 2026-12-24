@@ -316,3 +316,44 @@ def test_the_running_in_of_the_pitch_deviation_depends_on_the_steel(steel, y_alp
     k = 0.5 * pair.epsilon_gamma * (0.9 + 0.4 * lf.c_gamma_alpha_N_mm_um * (20.0 - y_alpha) / (forces.F_t_N / 12.0))
     assert 1.0 < k < pair.epsilon_gamma / (0.25 * pair.epsilon_alpha + 0.75)
     assert lf.K_v == 1.0 and lf.K_Falpha == pytest.approx(k, rel=1e-9)
+
+
+def k_v_terms(lf, w, *, grade, relief=None, m=1.0):
+    """B_p, B_f and B_k of a case-hardened spur pair (ABS Rules 4-3-1 Appendix 1, follows ISO 6336-1 Method B)."""
+    form = (0.55 * m + 5.0) * math.sqrt(2.0) ** (grade - 5)                             # ISO 1328-1:2013 profile form
+    effective = lambda f: f - min(0.075 * f, 3.0)
+    if relief is None:
+        relief = (1500.0 / 97.0 - 18.45) ** 2 / 18.0 + 1.5                              # tip relief by running in
+    c = lf.c_prime_N_mm_um / w
+    return c * effective(lf.f_pb_um), c * effective(form), abs(1.0 - c * relief) if grade <= 6 else 1.0
+
+
+@pytest.mark.parametrize("ratio, cv", [
+    (0.3, lambda p, f, k, e: 1.0 + 0.3 * (0.32 * p + 0.34 * f + 0.23 * k)),
+    (1.0, lambda p, f, k, e: 1.0 + 0.32 * p + 0.34 * f + 0.90 * k),
+    (1.8, lambda p, f, k, e: 0.47 * p + 0.47 * f + 0.875 + 0.125 * math.sin(math.pi * (e - 2.0))),
+])
+@pytest.mark.parametrize("grade, reliefs, effective_relief", [
+    (6, {}, None),
+    (8, {}, None),
+    (6, dict(tip1=6.0, tip2=6.0), 6.0),
+    (6, dict(tip1=20.0), (1500.0 / 97.0 - 18.45) ** 2 / 18.0 + 1.5),                    # the relief of one tip does not help
+    (6, dict(tip1=10.0, root1=5.0, tip2=4.0, root2=3.0), 9.0),                          # min(10 + 3, 4 + 5)
+])
+def test_dynamic_factor_of_method_b(ratio, cv, grade, reliefs, effective_relief):
+    gears = [spur(z, b=12.0, accuracy_grade=grade, tip_relief_um=reliefs.get(f"tip{i}", 0.0),
+                  root_relief_um=reliefs.get(f"root{i}", 0.0)) for i, z in ((1, 25), (2, 50))]
+    slow, _, _ = load_factors(*gears, torque=30.0, rpm=1.0)
+    lf, pair, forces = load_factors(*gears, torque=30.0, rpm=ratio * slow.applicability_evidence["n_E1_rpm"])
+    assert 1.5 < pair.epsilon_gamma < 2.0 and forces.F_t_N / 12.0 > 100.0
+    terms = k_v_terms(lf, forces.F_t_N / 12.0, grade=grade, relief=effective_relief)
+    assert lf.K_v == pytest.approx(max(cv(*terms, pair.epsilon_gamma), 1.0), rel=1e-9)
+
+
+def test_dynamic_factor_is_at_most_two_outside_the_resonance_range():
+    # ISO 6336-1:2019, see H. Dinner, Gear Technology, June 2021, p. 56.
+    gears = [spur(25, accuracy_grade=11), spur(50, accuracy_grade=11)]
+    n_e1 = load_factors(*gears, torque=6.0, rpm=1.0)[0].applicability_evidence["n_E1_rpm"]
+    k_v = [load_factors(*gears, torque=6.0, rpm=n * n_e1)[0].K_v for n in (0.55, 1.0, 1.15, 1.151, 1.5, 3.0)]
+    assert k_v[0] == k_v[4] == k_v[5] == 2.0
+    assert k_v[1] == k_v[2] > 2.0 and k_v[3] == pytest.approx(k_v[2], rel=0.01)          # no step at the end of the range

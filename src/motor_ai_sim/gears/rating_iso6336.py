@@ -282,7 +282,7 @@ def compute_iso6336_load_factors(
 
     flags: List[str] = [
         *(["simplified:placeholder_shaft_bending_f_sh"] if f_sh_um is None else []),
-        "simplified:solid_cylinder_mass_and_fixed_Bk=0.2",
+        "simplified:solid_cylinder_mass",
     ]
     missing: List[str] = []
     g1, g2 = pair_geom.gear1, pair_geom.gear2
@@ -329,31 +329,36 @@ def compute_iso6336_load_factors(
     # ISO 6336-1 cl. 6.5 Method B K_v
     f_m_per_mm = max(K_A * mesh_forces.k_gamma * mesh_forces.F_t_N / max(b_eff, 1e-6), 1.0)
     f_pb_eff = f_pb - running_in(f_pb)
-    f_peff = f_pb_eff
-    ca_tip = max(gear1_spec.tip_relief_um, gear2_spec.tip_relief_um)
-    b_p = (c_prime * max(f_peff - ca_tip, 0.0)) / f_m_per_mm
-    b_f = (c_prime * max(f_peff - ca_tip, 0.0)) / f_m_per_mm
-    # C_v coefficients (ISO 6336-1 cl. 6.5.3)
-    if pair_geom.epsilon_gamma <= 2.0:
-        cv1, cv2, cv3, cv4 = 0.32, 0.34, 0.23, 0.90
-        cv5, cv6, cv7 = 0.47, 0.47, 0.75
+    f_f_alpha = max(t[1] for t in tolerances)
+    b_p = c_prime * f_pb_eff / f_m_per_mm
+    b_f = c_prime * (f_f_alpha - running_in(f_f_alpha)) / f_m_per_mm
+    # Relief acts in B_k only: the smaller sum of tip relief and opposite root relief (2019 edition); a tip without a
+    # design value has the relief it gets by running in. Teeth coarser than grade 6 gain nothing from relief.
+    c_a = [(m.sigma_Hlim_MPa / 97.0 - 18.45) ** 2 / 18.0 + 1.5 for m in materials]
+    reliefs = [(s.tip_relief_um, s.root_relief_um) for s in (gear1_spec, gear2_spec)]
+    if any(tip or root for tip, root in reliefs):
+        (tip1, root1), (tip2, root2) = reliefs
+        c_a_eff = min((tip1 or c_a[0]) + root2, (tip2 or c_a[1]) + root1)
     else:
-        eg_frac = min(pair_geom.epsilon_gamma - 2.0, 1.0)
-        cv1 = 0.32
-        cv2 = 0.57 / max(pair_geom.epsilon_gamma - 0.3, 1.0)
-        cv3 = 0.096 / max(pair_geom.epsilon_gamma - 1.56, 0.3)
-        cv4 = (0.57 - 0.05 * pair_geom.epsilon_gamma) / max(pair_geom.epsilon_gamma - 1.44, 0.4)
-        cv5 = 0.47
-        cv6 = 0.12 / max(pair_geom.epsilon_gamma - 1.74, 0.2)
-        cv7 = 0.75 if pair_geom.epsilon_gamma <= 2.5 else (0.125 * math.sin(math.pi * eg_frac) + 0.875)
+        c_a_eff = 0.5 * sum(c_a)
+    fine = max(gear1_spec.accuracy_grade, gear2_spec.accuracy_grade) <= 6
+    b_k = abs(1.0 - c_prime * c_a_eff / f_m_per_mm) if fine else 1.0
+    # C_v coefficients (ISO 6336-1 cl. 6.5.3)
+    eg = pair_geom.epsilon_gamma
+    if eg <= 2.0:
+        cv1, cv2, cv3, cv4, cv5, cv6 = 0.32, 0.34, 0.23, 0.90, 0.47, 0.47
+    else:
+        cv1, cv2, cv3 = 0.32, 0.57 / (eg - 0.3), 0.096 / (eg - 1.56)
+        cv4, cv5, cv6 = (0.57 - 0.05 * eg) / (eg - 1.44), 0.47, 0.12 / (eg - 1.74)
+    cv7 = 0.75 if eg <= 1.5 else 1.0 if eg > 2.5 else 0.125 * math.sin(math.pi * (eg - 2.0)) + 0.875
 
-    c_v_k = cv1 * b_p + cv2 * b_f + cv3 * 0.2
+    c_v_k = cv1 * b_p + cv2 * b_f + cv3 * b_k
     # ISO 6336-1:2019 cl. 6.5.2 subcritical resonance limit N_S
     n_s = 0.85 if f_m_per_mm >= 100.0 else (0.5 + 0.35 * math.sqrt(max(f_m_per_mm, 0.0) / 100.0))
-    k_res = 1.0 + cv1 * b_p + cv2 * b_f + cv4 * 0.2
-    k_sup = cv5 * b_p + cv6 * b_f + cv7
+    k_res = 1.0 + cv1 * b_p + cv2 * b_f + cv4 * b_k
+    k_sup = min(cv5 * b_p + cv6 * b_f + cv7, 2.0)                      # 2019 edition: at most 2 outside the resonance range
     if res_N <= n_s:
-        k_v = 1.0 + c_v_k * res_N
+        k_v = min(1.0 + c_v_k * res_N, 2.0)
     elif res_N <= 1.15:
         k_v = k_res
     elif res_N >= 1.5:

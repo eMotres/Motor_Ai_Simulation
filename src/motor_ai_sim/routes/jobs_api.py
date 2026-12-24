@@ -112,7 +112,9 @@ def get_job(run_id: str) -> Dict[str, Any]:
         # It may still have a progress entry - a solve that never went through
         # the queue (a nested one, or a route not yet admitted) still reports.
         e = _PROG.registry().entry(run_id)
-        if e is None or (e.owner and not _may_read(e.owner)):
+        # An entry WITHOUT an owner is not public either: knowing a run id is
+        # not the right to read it.  Only an admin sees such an entry.
+        if e is None or not _may_read(e.owner):
             raise HTTPException(status_code=404, detail="no such run")
         return {"run_id": run_id, "state": "unknown", "kind": e.kind,
                 "progress": {**e.snapshot(), "kind": e.kind}}

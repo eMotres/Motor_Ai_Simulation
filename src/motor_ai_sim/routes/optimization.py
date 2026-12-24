@@ -37,6 +37,7 @@ from motor_ai_sim.config import get_config
 from motor_ai_sim.optimization import run_pareto_search
 from motor_ai_sim.optimization import pareto as _pareto
 from motor_ai_sim.optimization import eval_log as _eval_log
+from motor_ai_sim.optimization import physics_stamp as _physics_stamp
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/optimization", tags=["optimization"])
@@ -391,6 +392,16 @@ def end_winding_pin(sim: Dict[str, Any]) -> float:
     return k if math.isfinite(k) and k > 0.0 else 0.0
 
 
+def _config_solve_inputs() -> Dict[str, Any]:
+    """The inputs of an evaluation that come from the loaded machine's Simulation block and from no caller
+    (``refine_proc.config_inputs``).  Never raises: a block the solve itself refuses is only another identity."""
+    try:
+        from motor_ai_sim.optimization.refine_proc import config_inputs
+        return config_inputs(dict(get_config().get("simulation") or {}))
+    except Exception as e:  # noqa: BLE001
+        return {"unreadable": type(e).__name__}
+
+
 def _eval_cache_key(overrides: Dict[str, float], current_a: float, steps: int,
                     coil_temp_c: float, n_periods: float, gamma_deg: float,
                     mesh_size_mm: float, min_size_mm: float, n_sectors: int,
@@ -437,7 +448,15 @@ def _eval_cache_key(overrides: Dict[str, float], current_a: float, steps: int,
         # (motor_ai_sim.shaft_convention) - the core loss is a shaft load, the
         # sleeve loss is counted; a v7 entry holds the earlier efficiency,
         # power and torque per mass.  No conversion on read.
-        "v": 8,
+        # v9 (2026-12-24): the version is no longer how a change of the solver is told.  It was raised by hand and
+        # was not raised when the resistance in the voltage equation, the loop loss of a delta and the end-winding
+        # factor of a candidate changed, so a repeated sweep mixed points of both sides on one chart.  ``phys`` is
+        # the digest of the solver's sources and of the material cards' content (optimization/physics_stamp), and
+        # ``sim`` what the evaluation reads from the Simulation block because no caller passes it (the excitation,
+        # the coupled eddy solve ...): a point solved with a block current was served for a sinusoidal one.
+        "v": 9,
+        "phys": _physics_stamp.identity(),
+        "sim": _config_solve_inputs(),
         "sampling_purpose": sampling_purpose,
         # Physics the CALLER pinned for the whole run (rpm / connection / demag
         # / eddy from a descent plan).  A pinned run solves the pinned values no
@@ -2980,6 +2999,7 @@ def _scan_worker(variables, operating_points, steps, coil_temp_c, ripple_max,
         # MAGNET TEMPERATURE of this sweep as the server resolves it (requested / used / source / card): stamped on every point and
         # in scan_params.  Blank = the card as written; nothing about the solve changes.
         _mag_rec = _magnet_record(magnet_temp_c)
+        _phys0 = _physics_stamp.identity()      # the solver and the material cards this sweep starts with
 
         def _mk_point(out, ov, I, gi, oi, g, rpm=None, source_fp=None):
             pt = _point_from_eval(out, ov, I, gi, oi, ripple_max)
@@ -3459,6 +3479,8 @@ def _scan_worker(variables, operating_points, steps, coil_temp_c, ripple_max,
                              "cfg_fp": (_bind.fingerprint_full if _bind is not None
                                         else _config_fingerprint()),
                              "validation_provenance_version": 1,
+                             # the solver and the material cards the sweep started with (seed_cache)
+                             "physics": _phys0,
                              "sampling_purpose": "optimization"},
         }
         if _cog is not None:        # absent unless asked: the saved sweep keeps what was measured
@@ -4352,6 +4374,10 @@ def seed_cache(req: SeedCacheRequest):
                          "— its exact solver settings are unknown, so seeding "
                          "it would file the points under the wrong key. Re-run "
                          "the sweep once; new results seed fine."}
+    if sp.get("physics") != _physics_stamp.identity():
+        return {"seeded": 0, "cache_size": len(_EVAL_CACHE),
+                "error": "the stored sweep was solved by another version of the solver or with other material cards; "
+                         "its points are not the answer of the present one. Re-run the sweep."}
     if isinstance(sp.get("magnet"), dict) and sp["magnet"].get("requested") is not None:
         return {"seeded": 0, "cache_size": len(_EVAL_CACHE),
                 "error": "the stored sweep was solved at a typed magnet temperature (%g C); its cache keys carry it and are not "
@@ -4403,10 +4429,9 @@ def seed_cache(req: SeedCacheRequest):
 def clear_cache():
     """Wipe the persistent FEM eval cache (memory + .scan_cache.jsonl) so the NEXT
     sweep recomputes EVERY point from scratch.  The cache normally makes re-running
-    the same grid instant (deterministic inputs → same outputs); this is the explicit
-    "give me fresh numbers" escape hatch for when the inputs are identical but the
-    solver code changed (the key can't see code edits).  Wired to the sweep panel's
-    "Clear result" button, so Clear → Run always recomputes."""
+    the same grid instant (deterministic inputs → same outputs; a change of the solver or
+    of a material card is part of the key); this is the explicit "give me fresh numbers"
+    button.  Wired to the sweep panel's "Clear result" button, so Clear → Run always recomputes."""
     with _eval_cache_lock:
         n = len(_EVAL_CACHE)
         _EVAL_CACHE.clear()

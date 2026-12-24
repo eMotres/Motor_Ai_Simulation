@@ -19,8 +19,9 @@ log = logging.getLogger(__name__)
 _KERNEL = None
 
 
-def _excitation_args(sim: Dict[str, Any]) -> Dict[str, Any]:
-    """The EXCITATION SOURCE a candidate is evaluated on, from the shared config.
+def _excitation_args(sim: Dict[str, Any], say: bool = True) -> Dict[str, Any]:
+    """The EXCITATION SOURCE a candidate is evaluated on, from the shared config
+    (``say`` False: without the log line about a source that is replaced).
 
     Each source's extra parameters travel ONLY with that source: the transient
     route refuses a ``v_bus`` that arrives with a current drive rather than
@@ -35,10 +36,11 @@ def _excitation_args(sim: Dict[str, Any]) -> Dict[str, Any]:
     whole study.
     """
     d = str(sim.get("drive", "current") or "current")
+    _log = log.warning if say else log.debug
     if d == "custom_current":
-        log.warning("optimizer: the Simulation tab's excitation is an imposed "
-                    "custom waveform, which is not in the shared config — "
-                    "candidates are evaluated on the SINUSOIDAL current drive")
+        _log("optimizer: the Simulation tab's excitation is an imposed "
+             "custom waveform, which is not in the shared config — "
+             "candidates are evaluated on the SINUSOIDAL current drive")
         return {"drive": "current"}
     if d == "pwm_voltage":
         # A PWM candidate needs ≥4 solve steps per carrier (the route refuses
@@ -63,15 +65,31 @@ def _excitation_args(sim: Dict[str, Any]) -> Dict[str, Any]:
             return {"drive": d,
                     "v_bus": float(_vd or sim.get("v_bus", 0.0) or 0.0),
                     "f_switch": float(_fc or sim.get("f_switch", 0.0) or 0.0)}
-        log.warning("optimizer: the Simulation tab's excitation is the PWM "
-                    "inverter (f_switch %s Hz), which cannot be resolved at the "
-                    "optimizer's step count — candidates are evaluated on the "
-                    "SINUSOIDAL current drive at the same operating point "
-                    "(OPT_ALLOW_PWM=1 overrides)", sim.get("f_switch"))
+        _log("optimizer: the Simulation tab's excitation is the PWM "
+             "inverter (f_switch %s Hz), which cannot be resolved at the "
+             "optimizer's step count — candidates are evaluated on the "
+             "SINUSOIDAL current drive at the same operating point "
+             "(OPT_ALLOW_PWM=1 overrides)", sim.get("f_switch"))
         return {"drive": "current"}
     if d == "bldc_current":
         return {"drive": d, "i_block": float(sim.get("i_block", 0.0) or 0.0)}
     return {"drive": d}
+
+
+def config_inputs(sim: Dict[str, Any]) -> Dict[str, Any]:
+    """What an evaluation takes from the loaded machine's Simulation block because no caller passes it: the coupled eddy
+    solve, the excitation with its parameters, how the eddy steady state is reached and how the torque is read.
+
+    The key of a stored evaluation carries exactly this (``routes/optimization._eval_cache_key``): a switch that
+    :func:`run_one` reads and the key does not hold lets a point solved with a block current be served for a sinusoidal one.
+    A parameter that belongs to another source is left out, so writing it changes no key."""
+    from motor_ai_sim.simulation.time_periodic import resolve_eddy_method
+    from motor_ai_sim.simulation.virtual_work_torque import resolve_torque_method
+    out = {"eddy": bool(sim.get("eddy", False)), **_excitation_args(sim, say=False),
+           "eddy_method": resolve_eddy_method(None, sim), "torque_method": resolve_torque_method(None, sim)}
+    if out["drive"] in ("voltage", "pwm_voltage"):
+        out.update({k: float(sim.get(k, 0.0) or 0.0) for k in ("v_phase_peak", "v_delta_deg")})
+    return out
 
 # ── mesh budget for ONE candidate eval (triangles) ───────────────────────────
 # The optimizer samples the whitelist without a range box, so a candidate can be

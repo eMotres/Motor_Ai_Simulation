@@ -271,3 +271,23 @@ def test_one_motor_is_singular(env):
     assert "1 motor." in pv["message"]["mail"]["en"] and "1 motors" not in json.dumps(pv)
     assert pv["mail"]["subject"].endswith("1 motor")
     assert O.count_text(10)["en"] == "10 motors" and O.count_text(1, "controller")["en"] == "1 unit" and O.count_text(3)["zh"] == "3 台电机"
+
+
+def test_a_drawing_replaced_after_the_preview_refuses_the_click_and_the_next_one_carries_the_new_drawing(env):
+    from motor_ai_sim.production import store
+    client, h, _a, _b = env
+    pv = _preview(client, h)
+    data = b"%PDF-1.4 the corrected housing"
+    store.save_uploaded_file(D, C, "fileCncDrwNew00000", data)
+    with store.revision_scope(D, C):                                                                         # what the publish of the next revision does
+        store.mutate_file(D, C, "parts.json", lambda d: d["parts"][0].update(drawing_files=[{"file_id": "fileCncDrwNew00000", "name": "Housing_M1_drawing_revB.pdf", "kind": "pdf"}], revision="B"))
+    r = _place(client, h, pv)
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "stale_preview" and SENT == []
+    assert _place(client, h, _preview(client, h)).status_code == 200 and len(SENT) == 1
+    import io
+    import zipfile
+    package = [a.get_content() for a in SENT[0].iter_attachments()][1]
+    z = zipfile.ZipFile(io.BytesIO(package))
+    assert data in [z.read(n) for n in z.namelist()]
+    line = store.load_file(D, C, "orders.json")["orders"][0]["lines"][0]
+    assert line["files"]["pdf"][0]["file_id"] == "fileCncDrwNew00000" and line["revision"] == "B"               # what was ordered is on record

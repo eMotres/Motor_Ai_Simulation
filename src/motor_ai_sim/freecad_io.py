@@ -35,6 +35,7 @@ from __future__ import annotations
 import csv
 import io
 import logging
+import math
 import re
 import zipfile
 from typing import Any, Dict, Iterable, List, Optional, Tuple
@@ -151,17 +152,62 @@ def _xml_escape(s: str) -> str:
             .replace(">", "&gt;").replace('"', "&quot;"))
 
 
+def _text_cell(text: Any) -> str:
+    """Content of a TEXT cell as FreeCAD stores it: a leading apostrophe, so a
+    description never turns into a number or a formula."""
+    return _xml_escape("'" + str(text)) if str(text) else ""
+
+
 def _sheet_cells(params: List[Tuple[str, Any, str, str]]) -> str:
     rows = ['<Cell address="A1" content="%s" /><Cell address="B1" content="%s" />'
             '<Cell address="C1" content="%s" /><Cell address="D1" content="%s" />'
-            % tuple(_xml_escape(h) for h in _SHEET_HEADER)]
+            % tuple(_text_cell(h) for h in _SHEET_HEADER)]
     for i, (name, value, unit, desc) in enumerate(params, start=2):
-        rows.append('<Cell address="A%d" content="%s" />' % (i, _xml_escape(name)))
+        rows.append('<Cell address="A%d" content="%s" />' % (i, _text_cell(name)))
         rows.append('<Cell address="B%d" content="%s" alias="%s" />'
                     % (i, _xml_escape(value), _xml_escape(name)))
-        rows.append('<Cell address="C%d" content="%s" />' % (i, _xml_escape(unit)))
-        rows.append('<Cell address="D%d" content="%s" />' % (i, _xml_escape(desc)))
+        rows.append('<Cell address="C%d" content="%s" />' % (i, _text_cell(unit)))
+        rows.append('<Cell address="D%d" content="%s" />' % (i, _text_cell(desc)))
     return "\n".join(rows)
+
+
+_VISIBLE = ('<Property name="Visibility" type="App::PropertyBool">'
+            '<Bool value="true"/></Property>')
+#: FreeCAD's isometric view direction as an Inventor rotation (axis, angle).
+_ISO_AXIS_ANGLE = (0.742906, 0.307722, 0.594473, 1.216999)
+
+
+def _camera_settings(solids: Dict[str, Any]) -> str:
+    """Isometric orthographic camera that frames all solids (Inventor ASCII).
+
+    GuiDocument.xml must END with a ``<Camera>`` element: without it FreeCAD
+    gives up on the whole file, and the document opens with every solid hidden.
+    """
+    lo, hi = [-100.0] * 3, [100.0] * 3
+    boxes = []
+    for s in solids.values():
+        try:
+            b = s.BoundingBox()
+            boxes.append((b.xmin, b.ymin, b.zmin, b.xmax, b.ymax, b.zmax))
+        except Exception:  # noqa: BLE001 - only the first view depends on it
+            continue
+    if boxes:
+        lo = [min(b[i] for b in boxes) for i in range(3)]
+        hi = [max(b[i + 3] for b in boxes) for i in range(3)]
+    c = [(a + b) / 2.0 for a, b in zip(lo, hi)]
+    diag = max(math.dist(lo, hi), 1.0)
+    dist = 2.0 * diag
+    ax, ay, az, ang = _ISO_AXIS_ANGLE
+    # the camera looks along its own -z: position = centre + dist x (rotated z axis)
+    k, si, co = 1.0 - math.cos(ang), math.sin(ang), math.cos(ang)
+    d = (ax * az * k + ay * si, ay * az * k - ax * si, co + az * az * k)
+    pos = [c[i] + dist * d[i] for i in range(3)]
+    return ("#Inventor V2.1 ascii\n\nOrthographicCamera {\n"
+            "  viewportMapping ADJUST_CAMERA\n"
+            "  position %.6f %.6f %.6f\n  orientation %.6f %.6f %.6f  %.6f\n"
+            "  nearDistance %.3f\n  farDistance %.3f\n  aspectRatio 1\n"
+            "  focalDistance %.3f\n  height %.3f\n\n}\n"
+            % (*pos, ax, ay, az, ang, dist - diag, dist + diag, dist, 1.15 * diag))
 
 
 def write_fcstd(solids: Dict[str, Any],
@@ -169,15 +215,21 @@ def write_fcstd(solids: Dict[str, Any],
                 label: str) -> bytes:
     """Assemble the .FCStd ZIP in memory.  Layout follows what FreeCAD itself
     writes (SchemaVersion 4, one BREP per Part::Feature, spreadsheet cells in
-    a ``Spreadsheet::PropertySheet``); verified against documents saved by
-    FreeCAD 0.20/0.21/1.0 — the reader has been format-stable for years."""
+    a ``Spreadsheet::PropertySheet``).
+
+    Checked by OPENING the file in FreeCAD 1.1.3, console and GUI (2026-12-24).
+    Three things its reader insists on, each of which failed silently before:
+    ``<Cells xlink="1">`` announces an ``<XLinks>`` child (without the child the
+    sheet comes up EMPTY, so the round trip could not work); the GUI part ends
+    with ``<Camera>`` (without it the file is dropped); and visibility is a
+    stored property (without it every solid is hidden)."""
     names = list(solids)
     objects_decl = ['<Object type="Spreadsheet::Sheet" name="Parameters" />']
     objects_data = ['''<Object name="Parameters">
 <Properties Count="2">
 <Property name="Label" type="App::PropertyString"><String value="Parameters"/></Property>
 <Property name="cells" type="Spreadsheet::PropertySheet">
-<Cells Count="%d" xlink="1">
+<Cells Count="%d">
 %s
 </Cells>
 </Property>
@@ -192,11 +244,12 @@ def write_fcstd(solids: Dict[str, Any],
         breps[fn] = buf.getvalue()
         objects_decl.append('<Object type="Part::Feature" name="%s" />' % nm)
         objects_data.append('''<Object name="%s">
-<Properties Count="2">
+<Properties Count="3">
 <Property name="Label" type="App::PropertyString"><String value="%s"/></Property>
 <Property name="Shape" type="Part::PropertyPartShape"><Part file="%s"/></Property>
+%s
 </Properties>
-</Object>''' % (nm, nm, fn))
+</Object>''' % (nm, nm, fn, _VISIBLE))
 
     doc = '''<?xml version='1.0' encoding='utf-8'?>
 <Document SchemaVersion="4" ProgramVersion="0.21R" FileVersion="1">
@@ -216,17 +269,20 @@ def write_fcstd(solids: Dict[str, Any],
     gui_objs = []
     for nm in names:
         gui_objs.append('''<ViewProvider name="%s" expanded="0">
-<Properties Count="1">
+<Properties Count="2">
 <Property name="ShapeColor" type="App::PropertyColor"><PropertyColor value="%d"/></Property>
+%s
 </Properties>
-</ViewProvider>''' % (nm, _COLORS.get(nm, 0x999999FF)))
+</ViewProvider>''' % (nm, _COLORS.get(nm, 0x999999FF), _VISIBLE))
     gui = '''<?xml version='1.0' encoding='utf-8'?>
 <Document SchemaVersion="1">
 <ViewProviderData Count="%d">
 %s
 </ViewProviderData>
+<Camera settings="%s"/>
 </Document>
-''' % (len(names), "\n".join(gui_objs))
+''' % (len(names), "\n".join(gui_objs),
+       _xml_escape(_camera_settings(solids)).replace("\n", "&#10;"))
 
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:

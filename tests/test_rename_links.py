@@ -302,6 +302,56 @@ def test_a_private_die_of_the_new_name_does_not_block_the_rename(die_layered):  
     assert (own / ".duty_results.json").read_bytes() == before
 
 
+# ── the motor cards: tied to their motor by the name alone ─────────────────────────────────────────────────────────────────
+
+def _cards(base: Path, die: str, cfg: str) -> None:
+    _write(base / "motor_catalog.json", {"tiers": [], "diameters_mm": [], "motors": [
+        {"id": "c1", "name": f"{die} {cfg}", "passport": {"passport": {"L0_mm": 12.0}}}, {"id": "c2", "name": "ANOTHER 60 L9"},
+        {"id": "c3", "name": "a name of its own", "die": die, "config": cfg}]})
+    _write(base / "motor_presets.json", {"p1": {"id": "p1", "name": f"{die} {cfg}"}, "p2": {"id": "p2", "name": "ANOTHER 60 L9"}})
+
+
+def _card_names(base: Path) -> list:
+    cards, presets = _read(base / "motor_catalog.json")["motors"], _read(base / "motor_presets.json")
+    return [c["name"] for c in cards] + [f"{cards[2]['die']} {cards[2]['config']}"] + [p["name"] for p in presets.values()]
+
+
+def _named(die: str, cfg: str) -> list:
+    return [f"{die} {cfg}", "ANOTHER 60 L9", "a name of its own", f"{die} {cfg}", f"{die} {cfg}", "ANOTHER 60 L9"]
+
+
+def _card_places(world, die: str, cfg: str) -> tuple:
+    """The reference cards every account reads, the cards of a workspace, and those beside a private copy of the die."""
+    places = (world["shared"], world["ws"], _private_copy(world["ws"].parent, "copyholder", die, cfg))
+    for base in places:
+        _cards(base, die, cfg)
+    return places
+
+
+def test_the_reference_cards_follow_a_die_rename(die_layered):  # noqa: F811
+    new = "SHAREDA 40 admin"
+    shared, ws, copy = _card_places(die_layered, LAYER_SHARED_DIE, CFG)
+    r = die_layered["client"].patch(f"/api/family/die/{LAYER_SHARED_DIE}", json={"name": new}, headers=die_layered["admin"])
+    assert r.status_code == 200, r.text
+    assert _card_names(shared) == _card_names(ws) == _named(new, CFG) and _card_names(copy) == _named(LAYER_SHARED_DIE, CFG)
+
+
+def test_the_reference_cards_follow_a_configuration_rename(cfg_layered):  # noqa: F811
+    shared, ws, copy = _card_places(cfg_layered, C_DIE, C_CFG)
+    r = cfg_layered["client"].post(f"/api/family/config/{C_DIE}/{C_CFG}/rename", json={"name": C_NEW}, headers=cfg_layered["admin"])
+    assert r.status_code == 200, r.text
+    assert _card_names(shared) == _card_names(ws) == _named(C_DIE, C_NEW) and _card_names(copy) == _named(C_DIE, C_CFG)
+
+
+def test_a_rename_in_a_workspace_leaves_the_reference_cards_alone(die_layered):  # noqa: F811
+    shared, ws, new = die_layered["shared"], die_layered["ws"], "OWNA 40 alice"
+    _cards(shared, LAYER_OWN_DIE, CFG)
+    _cards(ws, LAYER_OWN_DIE, CFG)
+    r = die_layered["client"].patch(f"/api/family/die/{LAYER_OWN_DIE}", json={"name": new}, headers=die_layered["alice"])
+    assert r.status_code == 200, r.text
+    assert _card_names(ws) == _named(new, CFG) and _card_names(shared) == _named(LAYER_OWN_DIE, CFG)
+
+
 # ── the product revision ──────────────────────────────────────────────────────────────────────────────────────────────────
 
 def _revision_a(world: Path, monkeypatch, die: str, cfg: str) -> Path:

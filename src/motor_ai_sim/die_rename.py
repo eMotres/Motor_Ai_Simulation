@@ -563,29 +563,38 @@ def _card_name(name: str, old: str, new: str, configs: List[str]) -> Optional[st
     return None
 
 
-def step_catalog_cards(ctx: Ctx) -> None:
+def follow_cards(ctx: Any, rewrite: Callable[..., bool], roots: List[Path], fix: Callable[[dict], int]) -> None:
+    """The motor cards (``motor_catalog.json``) and presets (``motor_presets.json``): the caller's own, those of the workspaces
+    ``roots`` and, for a motor of the shared catalogue (``ctx.glob_scope``), the reference cards and templates every account
+    reads (``<shared>/...``).  A card is tied to its motor by the name (``"<die> <config>"``) and nothing else, so it follows
+    wherever it is stored.  ``fix`` rewrites one card and returns how many of its values changed; ``rewrite`` is the JSON writer
+    of the calling module.  Shared by the die rename and by ``config_move.py``."""
+    from motor_ai_sim import workspace as W
+    from motor_ai_sim.config_move import _unique_paths
     from motor_ai_sim.routes import catalog as CAT
     from motor_ai_sim.routes import presets as PRE
-    def _cards(doc):
+    bases = list(roots) + ([Path(str(W.shared_root()))] if ctx.glob_scope and W.layering() else [])
+
+    def _all(cards: Any) -> int:
+        return sum(fix(m) for m in cards if isinstance(m, dict))
+    for p in _unique_paths([CAT._catalog_path()] + [b / "motor_catalog.json" for b in bases]):
+        rewrite(ctx, "catalog_cards", p, lambda doc: _all((doc.get("motors") if isinstance(doc, dict) else None) or []), "card name")
+    for p in _unique_paths([PRE._presets_path()] + [b / "motor_presets.json" for b in bases]):
+        rewrite(ctx, "presets", p, lambda doc: _all(doc.values() if isinstance(doc, dict) else []), "preset name")
+
+
+def step_catalog_cards(ctx: Ctx) -> None:
+    def _fix(m: dict) -> int:
         n = 0
-        for m in (doc.get("motors") if isinstance(doc, dict) else []) or []:
-            if isinstance(m, dict) and isinstance(m.get("name"), str):
-                nn = _card_name(m["name"], ctx.old, ctx.new, ctx.configs)
-                if nn:
-                    m["name"] = nn
-                    n += 1
+        if m.get("die") == ctx.old:
+            m["die"] = ctx.new
+            n += 1
+        name = _card_name(m["name"], ctx.old, ctx.new, ctx.configs) if isinstance(m.get("name"), str) else None
+        if name:
+            m["name"] = name
+            n += 1
         return n
-    def _presets(doc):
-        n = 0
-        for m in (doc.values() if isinstance(doc, dict) else []):
-            if isinstance(m, dict) and isinstance(m.get("name"), str):
-                nn = _card_name(m["name"], ctx.old, ctx.new, ctx.configs)
-                if nn:
-                    m["name"] = nn
-                    n += 1
-        return n
-    _json_file_rename(ctx, "catalog_cards", CAT._catalog_path(), _cards, "card name")
-    _json_file_rename(ctx, "presets", PRE._presets_path(), _presets, "preset name")
+    follow_cards(ctx, _json_file_rename, ctx.roots, _fix)
 
 
 # ── shared-catalog steps (glob_scope only) ───────────────────────────────────

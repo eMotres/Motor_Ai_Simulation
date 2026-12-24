@@ -87,7 +87,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
-from motor_ai_sim.die_rename import (PROJECT_MOTOR_ROWS, _null_cm, _read_bytes, _restore_bytes, follow_digest,
+from motor_ai_sim.die_rename import (PROJECT_MOTOR_ROWS, _null_cm, _read_bytes, _restore_bytes, follow_cards, follow_digest,
                                      follow_project_files, follow_saved_choices, follow_shop_allocations, rewrite_records)
 
 log = logging.getLogger(__name__)
@@ -541,14 +541,10 @@ def step_workspace_memory(ctx: Ctx) -> None:
 def step_catalog_cards(ctx: Ctx) -> None:
     if ctx.copy:
         return
-    from motor_ai_sim.routes import catalog as CAT
-    from motor_ai_sim.routes import presets as PRE
     old_name = f"{ctx.die} {ctx.cfg}".casefold()
 
-    def _fix(m) -> int:
+    def _fix(m: dict) -> int:
         n = 0
-        if not isinstance(m, dict):
-            return 0
         if ctx.is_pair(m.get("die"), m.get("config")):
             ctx.retarget(m)
             n += 1
@@ -556,12 +552,7 @@ def step_catalog_cards(ctx: Ctx) -> None:
             m["name"] = f"{ctx.dst} {ctx.new_cfg}"
             n += 1
         return n
-    _json_rewrite(ctx, "catalog_cards", CAT._catalog_path(),
-                  lambda doc: sum(_fix(m) for m in ((doc.get("motors") if isinstance(doc, dict) else []) or [])),
-                  "card die / name")
-    _json_rewrite(ctx, "presets", PRE._presets_path(),
-                  lambda doc: sum(_fix(m) for m in (doc.values() if isinstance(doc, dict) else [])),
-                  "preset die / name")
+    follow_cards(ctx, _json_rewrite, ctx.ws_roots, _fix)
 
 
 # ── shared-catalog steps ─────────────────────────────────────────────────────

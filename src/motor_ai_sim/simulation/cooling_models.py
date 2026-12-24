@@ -141,6 +141,9 @@ NATURAL_CONVECTION_H = 7.0
 #: grooves there, a dozen on a stator).
 STILL_AIR_ENVELOPE_NOTE = (
     "a stator with outer notches: still air and radiation act on the envelope π·D·L, not on the notch walls")
+#: …and moving air on a HOUSED machine: it meets the housing, never the notches.
+HOUSED_ENVELOPE_NOTE = (
+    "a housed stator with outer notches: the air meets the housing over the stack, π·D·L, not the notch walls")
 
 #: Stefan–Boltzmann constant σ [W/m²·K⁴] — the 2019 SI definition, exact.
 STEFAN_BOLTZMANN = 5.670374419e-8

@@ -6122,17 +6122,22 @@ def solve_thermal_field(
                             "G_W_per_K": float(_hp_film["G_W_per_K"]),
                             "t_sink_c": float(ambient_temp),
                             "symmetry_mult": sym}]
-        # A notched stator's still-air film acts on the envelope; moving air
-        # still washes the whole contour, so there the larger of the two counts.
+        # A notched stator's still-air film acts on the envelope.  Moving air washes
+        # the whole contour of an OPEN machine (there the larger of the two counts);
+        # a HOUSED one shows it the housing, which covers the notches (2026-12-24:
+        # until then their walls were cooled too, 1.56 times the area on a 200 mm
+        # stator).
+        _covered = cooling_mode == "robotics" or (
+            cooling_mode == "air" and frame == "housed")
         _outer_facets: Dict[str, Any] = {}
         if _hp_housing:
             h_eff = float(_cm3.HOUSING_CONTACT_H)
             if _notch_fraction is not None:
                 _outer_facets = {"facets": "outer_od"}
         elif _notch_fraction is not None and (
-                cooling_mode == "robotics" or cooling.get("regime") == "natural"):
+                _covered or cooling.get("regime") == "natural"):
             _outer_facets = {
-                "h": (0.0 if cooling_mode == "robotics" else _cm3.cross_flow_h(
+                "h": (0.0 if _covered else _cm3.cross_flow_h(
                     air_speed_mps=air_speed_mps, t_ambient_c=ambient_temp,
                     d_housing_m=2.0 * R_house)[0]),
                 "envelope": {"h": float(h_eff),
@@ -6586,7 +6591,9 @@ def solve_thermal_field(
         _os = _by_name.get("outer", {})
         if _os.get("contour_area_m2") is not None:
             cooling["contour_area_m2"] = round(float(_os["contour_area_m2"]) * sym, 6)
-            cooling["note"] = "%s; %s" % (cooling.get("note") or "", _cm3.STILL_AIR_ENVELOPE_NOTE)
+            cooling["note"] = "%s; %s" % (cooling.get("note") or "", (
+                _cm3.HOUSED_ENVELOPE_NOTE if cooling.get("regime") == "forced"
+                else _cm3.STILL_AIR_ENVELOPE_NOTE))
         else:                          # slow air on the whole contour gives more
             h_eff = float(_os.get("h_conv") or 0.0)
             cooling["h_conv"] = round(h_eff, 2)

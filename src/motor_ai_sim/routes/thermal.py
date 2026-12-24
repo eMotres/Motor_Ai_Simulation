@@ -4467,7 +4467,7 @@ def solve_thermal_field(
     between two things that are not).  There are no EM frames in the bar any
     more, because there is no EM solve in this function any more.  The
     coolant-outlet iteration re-uses the SAME conduction step and only renames
-    the phase ("conduction pass 2/4 — outlet 47.3 °C"), so a run that needed
+    the phase ("conduction pass 2 — outlet 47.3 °C"), so a run that needed
     four passes does not make the bar longer than the one that needed one.
     Local, not global, on purpose: ``solve_coupled`` runs up to twelve of these
     and offsets the numbers itself, so this function never has to know it is in a
@@ -4695,7 +4695,7 @@ def solve_thermal_field(
     # multi-frame eddy transient; that solve is gone — the loss map is taken from
     # an Electromagnetic run — so what is left to wait for is the conduction
     # solve and the post-processing.  The coolant-outlet iteration re-uses the
-    # SAME conduction step and only renames the phase ("conduction pass 2/4"), so
+    # SAME conduction step and only renames the phase ("conduction pass 2"), so
     # a run that needed four passes does not make the bar longer than one that
     # needed one.
     # A study blackboard can carry a key called "progress" (modules.solvers
@@ -6074,19 +6074,19 @@ def solve_thermal_field(
     # 6. steady thermal solve — drop ALL air (outer + gap + slip band); the rotor
     # is reconnected to the stator by an explicit gap conductance bridge.
     #
-    # Up to FOUR passes when a coolant outlet is in play (see `_iterating`): the
+    # Several passes when a coolant outlet is in play (see `_iterating`): the
     # sink is the mean film temperature (T_in + T_out)/2 and T_out = T_in +
     # P/(ṁ·cp), where P is the heat that surface actually removes — a number only
     # the conduction solve can produce.  The loss map above is NOT re-fetched:
     # the losses do not depend on the coolant's outlet temperature at fixed
     # copper temperature.
     from motor_ai_sim.simulation.thermal_solver_2d import solve_steady_thermal
-    MAX_PASSES = 4
+    # It stops when the boundary has settled, and a boundary that does not settle is
+    # refused below (2026-12-24: until then the fourth pass was the answer, however
+    # far it still moved).
+    MAX_PASSES = 20
     OUTLET_TOL_C = 0.5
-    # The passes the bar will NAME (it does not lengthen for them — they share
-    # one step): a machine with no coolant outlet solves exactly once.
-    _n_passes = MAX_PASSES if _iterating else 1
-    _report(0, phase="conduction pass 1/%d" % _n_passes)
+    _report(0, phase="conduction pass 1")
     _t_solve = time.time()
     th: Dict[str, Any] = {}
     cooling = bore_cooling = None
@@ -6355,15 +6355,15 @@ def solve_thermal_field(
 
         if passes > 1:
             if _outlet_iterating:
-                _phase = ("conduction pass %d/%d — outlet %.1f °C"
-                          % (passes, _n_passes,
+                _phase = ("conduction pass %d — outlet %.1f °C"
+                          % (passes,
                              float((bore_cooling if "bore" in _outlet_iterating
                                     else cooling).get("t_out_c") or 0.0)))
             else:
                 # A still-air machine has no outlet to report; what moves between
                 # its passes is the WALL the film is evaluated at.
-                _phase = ("conduction pass %d/%d — housing wall %.1f °C"
-                          % (passes, _n_passes, float(_t_wall["outer"])))
+                _phase = ("conduction pass %d — housing wall %.1f °C"
+                          % (passes, float(_t_wall["outer"])))
             _report(0, phase=_phase)
         try:
             th = solve_steady_thermal(
@@ -6500,6 +6500,12 @@ def solve_thermal_field(
                         _n, (_sk_by_name.get(_n) or {}).get("t_mean_c")))
         if _d < OUTLET_TOL_C:
             break
+    else:
+        raise HTTPException(status_code=422, detail={
+            "error": "the cooling of this machine did not settle: after %d passes the "
+                     "coolant or a cooled wall still moves by %.1f °C from one pass to "
+                     "the next, so no temperatures are given" % (passes, _d),
+            "error_code": "thermal_not_settled", "invalid_parameters": []})
 
     # Re-state the surfaces with the heat they ACTUALLY removed and the areas the
     # solver measured, so what the payload reports is the converged boundary

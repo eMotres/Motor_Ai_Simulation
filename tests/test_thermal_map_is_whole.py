@@ -2,7 +2,7 @@
 
 Until then a point without an answer was set to the ambient temperature and the result was still "ok", so a machine that has no steady
 temperature read as a cold one; and the loop between the map and its cooling stopped after the fourth pass without saying that it had not
-settled.  The copper heat was divided by the nominal volume of the strips instead of the copper the mesh really has.
+settled.
 """
 from __future__ import annotations
 
@@ -33,3 +33,21 @@ def test_the_route_refuses_such_a_map_instead_of_answering(client, em_run, monke
     r = client.get("/api/thermal/field", params=_req(ambient_temp=21.0))
     assert r.status_code == 422, r.text[:400]
     assert "no steady temperature" in r.json()["detail"]["error"]
+
+
+def test_a_cooling_loop_that_does_not_settle_is_refused(client, em_run, monkeypatch):  # noqa: F811
+    from motor_ai_sim.simulation import thermal_solver_2d as ts
+    real, n = ts.solve_steady_thermal, [0]
+
+    def restless(*a, **kw):
+        th = real(*a, **kw)
+        n[0] += 1
+        for s in th["surfaces"]:
+            if s["name"] == "outer":
+                s["heat_removed_W"] *= 1.0 + 9.0 * (n[0] % 2)          # ten times the heat into the coolant on every second pass
+        return th
+    monkeypatch.setattr(ts, "solve_steady_thermal", restless)
+    r = client.get("/api/thermal/field", params=_req(cooling_mode="liquid", fluid="water", fluid_temp_in_c=22.0, flow_lpm=0.2))
+    assert r.status_code == 422, r.text[:400]
+    d = r.json()["detail"]
+    assert d["error_code"] == "thermal_not_settled" and "did not settle" in d["error"]

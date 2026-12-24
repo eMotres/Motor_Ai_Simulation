@@ -14,6 +14,13 @@ import math
 import numpy as np
 
 
+def ring_of(pm, a: float, b: float) -> tuple:
+    """The ring a..b (mm) of a part card, per metre of stack: a laminated core
+    has the stacking factor's share of the sheet's stiffness and weight."""
+    k = pm.stacking_factor
+    return a, b, pm.E * k, pm.nu, pm.density * k
+
+
 def joint_pressure(inner, outer, rpm: float, fit_mm: float = 0.0) -> float:
     """Contact pressure of the joint, Pa; negative = the joint pulls.
 

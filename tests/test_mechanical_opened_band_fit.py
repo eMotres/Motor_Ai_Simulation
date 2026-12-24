@@ -13,7 +13,7 @@ from shapely.geometry import Point
 
 from motor_ai_sim.simulation.mechanical import contact as ctc
 from motor_ai_sim.simulation.mechanical import rotor_stress as rs
-from tests._ring_closed_form import joint_pressure
+from tests._ring_closed_form import joint_pressure, ring_of
 
 A, B, C = 20.0, 50.0, 53.0              # mm: bore, joint, outside of the band
 FIT, COLD = 0.033, -40.0                 # mm radial at 20 C, degC
@@ -26,7 +26,7 @@ BAND = {"category": "insulator", "density": 1600.0, "youngs_modulus_gpa": 215.0,
 def _rings():
     fe = rs.part_mech("rotor", IRON)
     gap = fe.cte_1 * (20.0 - COLD) * B - FIT                  # mm, radial
-    return (A, B, fe.E, fe.nu, fe.density), (
+    return ring_of(fe, A, B), (
         B, C, BAND["youngs_modulus_gpa"] * 1e9, BAND["poisson_ratio"],
         BAND["density"]), gap
 

@@ -15,7 +15,7 @@ from shapely.geometry import Point
 from motor_ai_sim.simulation.mechanical import contact as ctc
 from motor_ai_sim.simulation.mechanical import rotor_stress as rs
 from motor_ai_sim.simulation.mechanical.strength_scope import strength_scope
-from tests._ring_closed_form import joint_pressure
+from tests._ring_closed_form import joint_pressure, ring_of
 
 STEEL = "20SW1200"
 HUB = "Aluminium_6061"
@@ -103,8 +103,7 @@ def _solve(kind: str, **kw):
 
 def test_a_glued_hub_says_how_hard_it_pulls_the_ring_inwards():
     al, fe = rs.part_mech("shaft", HUB), rs.part_mech("rotor", STEEL)
-    exact = -joint_pressure((A, B, al.E, al.nu, al.density),
-                            (B, C, fe.E, fe.nu, fe.density), 1.2 * RPM)
+    exact = -joint_pressure(ring_of(al, A, B), ring_of(fe, B, C), 1.2 * RPM)
     assert exact > 0.0                                       # it does pull
     out = _solve("bonded")
     hub = out["hub_joint"]

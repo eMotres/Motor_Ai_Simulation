@@ -16,7 +16,7 @@ from shapely.geometry import Point
 
 from motor_ai_sim.simulation.mechanical import contact as ctc
 from motor_ai_sim.simulation.mechanical import rotor_stress as rs
-from tests._ring_closed_form import joint_pressure
+from tests._ring_closed_form import joint_pressure, ring_of
 
 
 # ---------------------------------------------------------------------------
@@ -82,7 +82,7 @@ def _lift_off_exact() -> float:
     """rpm at which the pressure of the shrunk band has fallen to zero (Lame).
     It falls with the square of the speed."""
     fe = rs.part_mech("rotor", IRON)
-    ring = (A, B, fe.E, fe.nu, fe.density)
+    ring = ring_of(fe, A, B)
     band = (B, C, BAND["youngs_modulus_gpa"] * 1e9, BAND["poisson_ratio"],
             BAND["density"])
     p0, p1 = (joint_pressure(ring, band, n, FIT) for n in (0.0, RPM))

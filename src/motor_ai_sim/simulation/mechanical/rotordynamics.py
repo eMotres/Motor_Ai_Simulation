@@ -529,13 +529,14 @@ def stack_properties(polys: dict, assignments: Optional[dict],
         pm = mech.get(name)
         if pm is None:
             continue
-        mass = float((area[m] * pm.density).sum())
+        rho = pm.density * pm.stacking_factor     # a laminated core per m of stack
+        mass = float((area[m] * rho).sum())
         out.parts[name] = mass
         if pid == PART_SHAFT:
             out.m_shaft_per_l = mass
             continue
         out.m_per_l += mass
-        out.Ip_per_l += float((area[m] * pm.density * r2[m]).sum())
+        out.Ip_per_l += float((area[m] * rho * r2[m]).sum())
         if pid == PART_ROTOR:
             # Only the lamination is a candidate bending member; magnets sit in
             # pockets and the sleeve is a hoop, neither carries axial bending.

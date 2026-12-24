@@ -182,5 +182,7 @@ def test_the_steel_answer_does_not_move(solved):
     vm = np.sqrt(sxx ** 2 - sxx * syy + syy ** 2 + 3 * sxy ** 2).max(axis=1)
     iron = np.asarray(out["field"]["domain_per_tri"]) == rs.PART_ROTOR
     part = out["cases"][out["primary_case"]]["parts"]["rotor"]
+    # `seen` has the stiffness per metre of stack, the answer is in the metal
+    metal = out["materials"]["rotor"]["stacking_factor"]
     assert part["von_mises_max_unaveraged_mpa"] == pytest.approx(
-        vm[iron].max(), rel=1e-6)
+        vm[iron].max() / metal, rel=1e-6)

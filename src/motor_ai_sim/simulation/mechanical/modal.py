@@ -48,9 +48,11 @@ ASSUMPTIONS — read these before trusting a frequency
   density would have put copper where there is iron.  The copper area is the
   UNION of the coil polygons the magnetic FEM meshes (``coil_copper_area_total_m2``),
   so it is the same copper the rest of the project weighs.
-* Lamination is ignored in-plane (the standard 2-D assumption), the material is
-  linear elastic, and there is no damping — these are undamped natural
-  frequencies, not resonant amplitudes.
+* A laminated core counts per metre of stack with the stacking factor of its
+  card, stiffness and mass alike (2026-12-24): a bare core keeps its
+  frequencies, one that carries magnets or copper sits a little lower.  The
+  material is linear elastic, and there is no damping — these are undamped
+  natural frequencies, not resonant amplitudes.
 
 Units: geometry in mm on the way in, metres inside, hertz on the way out.
 """
@@ -759,8 +761,8 @@ def solve_modes(polys: dict,
             pm = mech.get(name)
             if pm is None:
                 raise MissingMechanicalProperty(name, "(unassigned)", "material")
-            C_elem[m] = part_C(pm, phi[m])
-            rho_elem[m] = pm.density
+            C_elem[m] = part_C(pm, phi[m]) * pm.stacking_factor
+            rho_elem[m] = pm.density * pm.stacking_factor
         mats = {n: pm for n, pm in mech.items()}
     else:
         led.phase("mesh build (gmsh)")
@@ -768,8 +770,8 @@ def solve_modes(polys: dict,
         pm = _stator_material(assignments, material_overrides)
         ne = mesh.t.shape[1]
         part_tri = np.full(ne, PART_STATOR, dtype=np.int8)
-        C_elem = part_C(pm, np.zeros(ne))
-        rho_elem = np.full(ne, pm.density)
+        C_elem = part_C(pm, np.zeros(ne)) * pm.stacking_factor
+        rho_elem = np.full(ne, pm.density * pm.stacking_factor)
         mats = {"stator": pm}
         if winding_mass:
             nsm_idx, nsm_mass, m_cu = winding_nsm(

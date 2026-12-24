@@ -489,8 +489,9 @@ def test_bonded_contact_reproduces_the_welded_v1_solve(live, live_bonded,
     for name, pid in (("rotor", 0), ("magnet", 1), ("sleeve", 2), ("shaft", 3)):
         m = part_tri == pid
         if m.any():
-            C[m] = rs.part_C(mech[name], phi[m])
-            rho[m] = mech[name].density
+            # per metre of stack: a laminated core is k_f metal (2026-12-24)
+            C[m] = rs.part_C(mech[name], phi[m]) * mech[name].stacking_factor
+            rho[m] = mech[name].density * mech[name].stacking_factor
     eps0 = np.zeros((ne, 3))
     m = part_tri == ct.PART_SLEEVE
     e = -(LIVE_INTERF * 1e-3) / rm.r_sleeve_mean_m
@@ -507,7 +508,10 @@ def test_bonded_contact_reproduces_the_welded_v1_solve(live, live_bonded,
     monkeypatch.setattr(rs, "recover_stress_samples",
                         lambda *a, **k: seen.append(real(*a, **k)) or seen[-1])
     rs.solve_plane_stress(mesh, C, rho, omega, eps0, order=2)
-    v1 = rs.worst_stress(seen[-1], phi)
+    # ... and in the metal of the core, not averaged over its coating.
+    samples = np.array(seen[-1], copy=True)
+    samples[:, part_tri == ct.PART_ROTOR] /= mech["rotor"].stacking_factor
+    v1 = rs.worst_stress(samples, phi)
 
     rated = live_bonded["cases"]["rated"]["parts"]
     for name, pid in (("rotor", 0), ("magnet", 1), ("sleeve", 2), ("shaft", 3)):

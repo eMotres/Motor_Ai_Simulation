@@ -389,6 +389,11 @@ class PartMech:
     #: Highest temperature the card allows (a band's matrix, a magnet's class),
     #: °C; None = the card names none.  Above it the strength has no basis.
     max_temp_c: Optional[float] = None
+    #: Share of the stack length that is metal; the rest is coating and air.
+    #: ``E`` and ``density`` above are the SHEET's.  Per metre of stack a
+    #: laminated core has this share of the stiffness and of the weight, and the
+    #: stress in the sheet is 1/this of the stress averaged over the stack.
+    stacking_factor: float = 1.0
 
     @property
     def orthotropic(self) -> bool:
@@ -488,6 +493,19 @@ def _raw_material(category_hint: Sequence[str], name: str) -> Tuple[str, dict]:
         "material not found in config/materials_library.yaml")
 
 
+def _stacking_factor(part: str, category: str, raw: dict) -> float:
+    """The share of the stack that is metal: < 1 for a laminated core only.
+
+    The card's own ``stacking_factor`` with the default the card reader has
+    (``materials.Steel``), i.e. the number the mass table
+    (``masses.part_material``) and the magnetic model use."""
+    if (part not in ("rotor", "stator_core") or category != "steel"
+            or str(raw.get("form", "laminated")).lower() == "solid"):
+        return 1.0
+    k = float(raw.get("stacking_factor", 0.97) or 1.0)
+    return k if 0.0 < k <= 1.0 else 1.0
+
+
 def part_mech(part: str, material_name: str,
               overrides: Optional[dict] = None) -> PartMech:
     """Build the mechanical card for one part.
@@ -556,6 +574,7 @@ def part_mech(part: str, material_name: str,
         cte_source=cte_src,
         source_note=str(raw.get("description") or ""),
         max_temp_c=float(t_max) if t_max is not None else None,
+        stacking_factor=_stacking_factor(part, cat, raw),
     )
 
 
@@ -3049,8 +3068,20 @@ def solve_rotor_stress(polys: dict,
         if pm is None:
             raise MissingMechanicalProperty(name, "(unassigned)", "material")
         C_elem[m] = part_C(pm, phi[m])
-        rho_elem[m] = pm.density
+        rho_elem[m] = pm.density * pm.stacking_factor
         present[name] = m
+    # A laminated core (2026-12-24).  The solve is per metre of STACK, and only
+    # the metal in it carries: k_f of the sheet's stiffness and weight.  The
+    # stresses are then read with the sheet's own stiffness, i.e. in the metal.
+    # A core that carries only itself keeps its stress; the share that comes
+    # from the magnets, the band, the hub, the torque and the pull is 1/k_f of
+    # what a solid core would show.
+    C_metal = C_elem
+    for name, m in present.items():
+        if mech[name].stacking_factor != 1.0:
+            if C_metal is C_elem:
+                C_metal = C_elem.copy()
+            C_elem[m] *= mech[name].stacking_factor
 
     # ── the parts the mesh carries ARE the machine's (2026-10-25, B1) ───────
     # Every mass, every body force and every stress below is integrated over
@@ -3737,7 +3768,7 @@ def solve_rotor_stress(polys: dict,
     fields: Dict[str, Any] = {}
     for case, k in cases.items():
         sol = sols[case]
-        _samples = recover_stress_samples(smesh, sol.u, C_elem, eps0,
+        _samples = recover_stress_samples(smesh, sol.u, C_metal, eps0,
                                           order=order)
         _sig_c, sig, _vm_max = _at_von_mises_peak(_samples)
         u = np.stack([sol.u[nodal[0]], sol.u[nodal[1]]], axis=1)
@@ -3832,14 +3863,16 @@ def solve_rotor_stress(polys: dict,
                 # EXTENSIVE: the sector holds 1/n of the part, so the machine's
                 # mass is n times the wedge's (2026-09-09).  Every stress above
                 # is intensive and is the same number either way.
-                "mass_kg": (float((area[_m_all] * pm.density).sum() * L) * n_sym
+                "mass_kg": (float((area[_m_all] * pm.density
+                                   * pm.stacking_factor).sum() * L) * n_sym
                             if L > 0 else None),
                 # …and the same part's mass off the DRAWN cross-section, which
                 # does not depend on the mesh or on the symmetry (2026-10-25).
                 # The two agree to ``MASS_CHECK_TOL`` or the solve says so in
                 # ``mass_check`` (a sector is refused outright).
                 "mass_drawn_kg": (float(mass_check["drawn_mm2"].get(name, 0.0)
-                                        * 1e-6 * pm.density * L)
+                                        * 1e-6 * pm.density
+                                        * pm.stacking_factor * L)
                                   if L > 0 and name in mass_check["drawn_mm2"]
                                   else None),
             }
@@ -4393,6 +4426,9 @@ def solve_rotor_stress(polys: dict,
                      for it in cs.interfaces},
         "materials": {n: {"material": pm.material,
                           "density": pm.density,
+                          # share of the stack length that is metal; the
+                          # stresses are those in the metal
+                          "stacking_factor": pm.stacking_factor,
                           "youngs_modulus_gpa": pm.E / 1e9,
                           "youngs_modulus_transverse_gpa":
                               (pm.E_transverse / 1e9 if pm.E_transverse else None),

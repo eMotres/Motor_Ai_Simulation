@@ -739,8 +739,11 @@ def _component_max(thermal: dict, *names: str) -> float | int | None:
     return None
 
 
-def _comparison_projection(duty: dict, stored: dict) -> dict:
+def _comparison_projection(duty: dict, stored: dict, k_now: float | None = None) -> dict:
     """Project one duty from its primary catalog row and compact stored results.
+
+    ``k_now`` = the configuration's current 3-D flux factor (``voltage_3d.config_k_flux``) for the two voltage peaks; without it
+    the factor the run was stored with.
 
     Source precedence is field-specific.  Only top-level primary values, the
     compact coupled ``em`` block and thermal component maxima are
@@ -1059,13 +1062,29 @@ def _comparison_projection(duty: dict, stored: dict) -> dict:
         except Exception:  # noqa: BLE001 - k_flux is the documented fallback
             kt = k3
         comparison["k_3d"] = k3
-        _scaled = ((("v_phase_peak_v", k3), ("v_line_peak_v", k3)) if _sc_row else
-                   (("torque_nm", kt), ("power_w", kt), ("torque_to_mass_nm_kg", kt),
-                    ("v_phase_peak_v", k3), ("v_line_peak_v", k3)))
+        _scaled = () if _sc_row else (("torque_nm", kt), ("power_w", kt), ("torque_to_mass_nm_kg", kt))
         for key, factor in _scaled:
             if isinstance(comparison.get(key), (int, float)) and not isinstance(comparison.get(key), bool):
                 comparison[key + "_2d"] = comparison[key]
                 comparison[key] = comparison[key] * factor
+    # THE VOLTAGE PEAKS, corrected exactly once (voltage_3d, owner 2026-12-15): the stored result of a save with the 3-D view on
+    # carries its factor already (``result.end3d_k``).  Scaled once more here, the phase peak read 4 to 6 % low.
+    from motor_ai_sim import voltage_3d
+    k_v = accepted_factor(k_now, "k_now") if k_now is not None else None
+    k_v = k3 if k_v is None else k_v
+    generic_line = primary_selected is not None and primary_selected is primary_generic
+    for key, which, own in (("v_phase_peak_v", voltage_3d.PHASE, _first(primary, "v_phase_peak_v") is not None),
+                            ("v_line_peak_v", voltage_3d.LINE, generic_line and comparison.get("line_peak_source") == primary_generic[0])):
+        if comparison.get(key) is None:
+            continue
+        shown = voltage_3d.peak(duty, k_v, which=which) if own else {"v": None}
+        if shown["v"] is not None:
+            comparison[key] = shown["v"]
+            if shown["k"] is not None:
+                comparison[key + "_2d"] = shown["v_2d"]
+        elif k_v is not None:                               # a coupled run's or a terminal peak: 2-D, as solved
+            comparison[key + "_2d"] = comparison[key]
+            comparison[key] = comparison[key] * k_v
     return comparison
 
 
@@ -1092,6 +1111,12 @@ def _results(die: str, config: str, cfg: dict, stored_by_duty: dict | None = Non
     except Exception:  # noqa: BLE001 - a display number must never fail the project list
         cogging_keys = {}
     from motor_ai_sim.duty_kind import is_test_duty
+    try:   # the configuration's current 3-D factor for the voltages, the one the catalogue row is shown with
+        from motor_ai_sim import voltage_3d
+        from motor_ai_sim.routes import family as _family
+        k_now = voltage_3d.config_k_flux(_family._die_doc_for_sig(die), cfg)
+    except Exception:  # noqa: BLE001 - the factor stored with each run still applies
+        k_now = None
     out = []
     for duty in cfg.get("duties") or []:
         if not isinstance(duty, dict): continue
@@ -1130,7 +1155,7 @@ def _results(die: str, config: str, cfg: dict, stored_by_duty: dict | None = Non
                     "electromagnetic": em,
                     "stored_results": {str(kind): _metric_projection(row) for kind, row in stored_duty.items()
                                        if isinstance(row, dict) and _metric_projection(row)},
-                    "comparison": {**_comparison_projection({**duty, "result": primary_result}, stored_duty), **cogging_keys}})
+                    "comparison": {**_comparison_projection({**duty, "result": primary_result}, stored_duty, k_now), **cogging_keys}})
     return out
 
 

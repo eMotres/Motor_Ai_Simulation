@@ -12,7 +12,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from motor_ai_sim import auth
-from motor_ai_sim.gears import (DutyBin, DutySpectrum, GearSpec, GearboxRequest, GearboxResponse, PairStageSpec,
+from motor_ai_sim.gears import (CORE_VERSION, DutyBin, DutySpectrum, GearSpec, GearboxRequest, GearboxResponse, PairStageSpec,
                                 PlanetaryStageSpec, list_bearing_catalogue, list_lubricant_catalogue,
                                 list_material_catalogue, list_preset_catalogue)
 from motor_ai_sim.routes.gears import router
@@ -85,7 +85,7 @@ def test_role_gate_prefix_registered():
 def envelope_ok(payload, operation, request):
     assert payload["schema_type"] and payload["schema_version"] == 1
     assert payload["operation"] == operation and payload["request_id"] == request.request_id
-    assert payload["core_version"] == "gear-core-r4"
+    assert payload["core_version"] == CORE_VERSION
     assert payload["request_hash"] == GearboxResponse.from_dict(payload).request_hash
     json.dumps(payload, allow_nan=False)
 
@@ -210,9 +210,11 @@ def test_catalogues_match_the_core(client):
     assert r.json() == json.loads(json.dumps(dict(
         materials=list_material_catalogue(), lubricants=list_lubricant_catalogue(),
         bearings=list_bearing_catalogue(), presets=list_preset_catalogue())))
-    for name, count in (("materials", 7), ("lubricants", 6), ("bearings", 12), ("presets", 2)):
+    # The bearing library is shared and grows; count what the core lists, not a number written here.
+    for name, rows in (("materials", list_material_catalogue()), ("lubricants", list_lubricant_catalogue()),
+                       ("bearings", list_bearing_catalogue()), ("presets", list_preset_catalogue())):
         one = client.get(B + "/catalogues/" + name).json()
-        assert list(one) == [name] and len(one[name]) == count == len(r.json()[name])
+        assert list(one) == [name] and len(one[name]) == len(rows) == len(r.json()[name]) > 0
     missing = client.get(B + "/catalogues/absent")
     assert missing.status_code == 404 and "presets" in missing.json()["detail"]["catalogues"]
 

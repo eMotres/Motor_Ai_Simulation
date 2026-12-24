@@ -464,6 +464,24 @@ def test_the_recessed_magnet_solves_at_every_gap(hole, gap):
     assert iface["gap_max_um"] > 1e-3, iface
 
 
+@pytest.mark.parametrize("hub", ["bonded", "keyed"])
+def test_a_mesh_that_is_not_balanced_to_the_last_digit_still_settles(hub):
+    """The page's order 2.  The merged points of this drawing leave 1e-6 of the
+    spin load over; the correction that settles the contact refused such a rotor
+    and a sound machine came back as "not retained"."""
+    out = rs.solve_rotor_stress(
+        _ciano50_polys(0.9, 0.3), CIANO50_ASSIGN, 20000.0, 1.0, 0.0,
+        stack_length_mm=float(CIANO50["motor_length"]),
+        mesh_size_mm=3.0, order=2, with_field=False,
+        contacts={"magnet_rotor": ctc.ContactSpec("separation", 0.0),
+                  "shaft_rotor": ctc.ContactSpec(hub, 0.0)},
+        lift_off_solves=0, case_mode="single", loads="centrifugal")
+    case = out["cases"][out["primary_case"]]
+    assert case["contact"]["converged"]
+    assert case["contact"]["magnet_equilibrium"]["max_rel"] < 1e-3
+    assert case["parts"]["rotor"]["safety_factor"] > 1.0
+
+
 @pytest.mark.parametrize("gap", [0.05, 0.1, 0.3])
 def test_the_recessed_magnets_are_held_by_the_pocket_walls(gap):
     """Retention is the WEDGE, at every recess — the same answer as at gap 0.

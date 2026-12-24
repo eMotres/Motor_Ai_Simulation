@@ -5497,6 +5497,12 @@ OPEN_FRACTION_LIMIT_PCT = 50.0
 RETENTION_PAIRS = ("sleeve_magnet", "magnet_rotor")
 
 
+def _can_open(itf: Any) -> bool:
+    """A joint that presses and cannot pull: a separation joint or a keyed hub."""
+    kind = str((itf or {}).get("type") or "") if isinstance(itf, dict) else ""
+    return kind.startswith("separ") or kind == "keyed"
+
+
 def retention_interface(case: Dict[str, Any]) -> Tuple[Optional[str],
                                                        Optional[Dict[str, Any]]]:
     """``(label, interface)`` of the joint that holds the magnets on, or
@@ -9126,7 +9132,7 @@ def _warning_context(col: Dict[str, Any], *, mats: Dict[str, Any],
         for _lbl, _if in sorted((ms.get("interfaces") or {}).items()):
             if not isinstance(_if, dict):
                 continue
-            if str(_if.get("type") or "").startswith("separ"):
+            if _can_open(_if):
                 continue
             _in_tension = bool(_if.get("lift_off"))
             _at = _numf(_lo.get(_lbl))
@@ -17804,7 +17810,7 @@ def mech_contact_rows(case: Dict[str, Any],
         if not isinstance(i, dict):
             continue
         bad = bool(i.get("lift_off"))
-        unilateral = str(i.get("type") or "").startswith("separ")
+        unilateral = _can_open(i)
         if unilateral and label != _ret_lbl:
             # A pair that retains nothing cannot lift off ANYTHING: it is
             # reported as what it is, an open fraction, and the reader is told
@@ -17829,7 +17835,7 @@ def mech_contact_rows(case: Dict[str, Any],
         if not v:
             continue
         _i = (case.get("interfaces") or {}).get(label) or {}
-        if not str(_i.get("type") or "").startswith("separ"):
+        if not _can_open(_i):
             # A BONDED tie does not open — it goes into tension, which is the
             # speed at which a real press fit (which cannot pull) would have let
             # go.  Calling that "lift-off" was the same word for two different

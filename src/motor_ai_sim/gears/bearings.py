@@ -201,14 +201,15 @@ def equivalent_bearing_loads(
     if spec.is_roller:
         if spec.bearing_type == "tapered_roller":
             p_exp = 10.0 / 3.0
-            e_lim, x_ac, y_ac, y0_ac = _angular_contact_factors(spec.contact_angle_deg or 15.0)
-            if fr <= 0.0 or (fa / fr) > e_lim:
-                x_val, y_val = x_ac, y_ac
+            # ISO 281 and ISO 76, single-row radial roller bearings with a contact angle
+            tan_a = math.tan(math.radians(spec.contact_angle_deg or 15.0))
+            if fr <= 0.0 or (fa / fr) > 1.5 * tan_a:
+                x_val, y_val = 0.4, 0.4 / tan_a
                 p_eq = max(x_val * fr + y_val * fa, 0.0)
             else:
                 x_val, y_val = 1.0, 0.0
                 p_eq = fr
-            p0_eq = max(0.5 * fr + y0_ac * fa, fr)
+            p0_eq = max(0.5 * fr + 0.22 / tan_a * fa, fr)
             if fa_raw < -1.0e-9:
                 flags.append("reversed_axial_load_requires_opposing_tapered_pair")
             return p_eq, p0_eq, x_val, y_val, p_exp, flags
@@ -323,8 +324,8 @@ def iso281_a_iso(
             term_k = 1.5859 - 1.2348 / (k ** 0.19087)
         else:
             term_k = 1.5859 - 1.2348 / (k ** 0.071739)
-        inner = max(term_k, 0.0) ** (9.0 / 8.0) * (ratio ** 0.4)
-        a_iso = 0.1 * ((1.0 - inner) ** -9.0) if inner < 0.99 else 50.0
+        inner = max(term_k, 0.0) * ratio ** 0.4
+        a_iso = 0.1 * (1.0 - inner) ** -9.185 if inner < 0.99 else 50.0
 
     return min(max(a_iso, 0.1), 50.0)
 

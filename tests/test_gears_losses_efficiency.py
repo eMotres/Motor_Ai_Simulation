@@ -256,6 +256,7 @@ def test_r2_b3_planetary_fixed_point_self_consistency():
         d_w_planet_sp_mm=sr.pair_geometries["sun_planet"].d_w2_mm,
         d_w_planet_pr_mm=sr.pair_geometries["planet_ring"].d_w1_mm,
         n_bearings_per_planet=2,
+        centrifugal_force_N=sr.bearing_loads[0].applicability_evidence["planet_centrifugal_force_N"],
     )
     assert sr.bearing_loads[0].F_r_N == pytest.approx(recomputed_bl.F_r_N, rel=1e-9)
     assert sr.bearing_loads[0].F_r_worst_branch_N == pytest.approx(recomputed_bl.F_r_worst_branch_N, rel=1e-9)

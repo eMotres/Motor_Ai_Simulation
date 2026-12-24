@@ -71,7 +71,7 @@ export default function StageEditor({ state, onChange, errors, catalogues }: Pro
             </>)}
             {[...F_MA_KEYS[s.kind], ...F_SH_KEYS[s.kind]].map((k) => (
               <NumField key={k} label={t(`l.${k}`)} tip={t(`tip.${k}`)} value={s[k]} width={92} step={0.5} testId={`gears-${i}-${k}`}
-                error={errors[`/stages/${i}/${k}`]} onChange={(v) => setStage(i, { [k]: v >= 0 ? v : 0 })} onClear={() => setStage(i, { [k]: undefined })} />
+                error={errors[`/stages/${i}/${k}`]} onChange={(v) => setStage(i, { [k]: v })} onClear={() => setStage(i, { [k]: undefined })} />
             ))}
             <Box sx={{ flex: 1 }} />
             <Tooltip title={t('l.up')}><span><IconButton size="small" disabled={i === 0} aria-label={t('l.up')} onClick={() => move(i, -1)}><ArrowUpwardIcon fontSize="small" /></IconButton></span></Tooltip>

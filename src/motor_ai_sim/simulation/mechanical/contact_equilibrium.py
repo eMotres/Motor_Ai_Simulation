@@ -15,6 +15,12 @@ import scipy.sparse as sp
 
 EQUILIBRIUM_RTOL = 1e-8
 
+#: Unbalance of a free rotor that its rigid border may take, as a part of the
+#: load.  A drawn rotor is never balanced to the last digit: points merged by the
+#: mesher leave about 1e-6 of the spin load over, and the ordinary solve carries
+#: that in its border.  A torque or a force nobody holds is orders larger.
+FREE_UNBALANCE_RTOL = 1e-4
+
 
 def equilibrate(K, f, cs, basis, g0, u_seat, hold, solve_fn):
     """Return a force-balanced state, or None without changing the caller.
@@ -30,6 +36,7 @@ def equilibrate(K, f, cs, basis, g0, u_seat, hold, solve_fn):
     # not a strength or convergence pass. Include both Coulomb cone edges.
     from scipy.optimize import linprog
     import warnings
+    keyed = c.keyed_pairs(cs)
     body = c._part_bodies(cs)
     body_dof = c._dof_components(basis, body, cs.mesh)
     fixed = set(body[hold.vertices]) if hold is not None else set()
@@ -41,8 +48,8 @@ def equilibrate(K, f, cs, basis, g0, u_seat, hold, solve_fn):
         ina = body_dof[cs.pair_dofs[:, 0]] == b
         inb = body_dof[cs.pair_dofs[:, 2]] == b
         pairs = np.flatnonzero(ina ^ inb)
-        if np.any(~cs.pair_unilateral[pairs]):
-            continue  # bilateral connection already supplies the restraint
+        if np.any(~cs.pair_unilateral[pairs] | keyed[pairs]):
+            continue  # a tie or the keys of a hub already supply the restraint
         dx = np.flatnonzero((body_dof == b) & (np.arange(basis.N) % 2 == 0))
         xy = basis.doflocs[:, dx].T
         center = xy.mean(axis=0)
@@ -91,9 +98,10 @@ def equilibrate(K, f, cs, basis, g0, u_seat, hold, solve_fn):
     R, _ = c._rigid_basis(basis, lab, cs.mesh,
                          hold.vertices if hold is not None else None,
                          cyc.vertices if cyc is not None else None)
-    # A border may choose a reference for a self-equilibrated body. It may
-    # never absorb a real applied force or couple on an unsupported body.
-    if R.shape[1] and np.linalg.norm(R.T @ f) > 1e-9 * max(np.linalg.norm(f), 1e-30):
+    # A border may choose a reference for a self-equilibrated body and take the
+    # unbalance of its mesh. It may never absorb a real applied force or couple
+    # on an unsupported body.
+    if R.shape[1] and np.linalg.norm(R.T @ f) > FREE_UNBALANCE_RTOL * max(np.linalg.norm(f), 1e-30):
         return None
     blocks = [sp.csr_matrix(R.T), Gn, Gt]
     nh = hold.n_rows if hold is not None else 0
@@ -112,6 +120,9 @@ def equilibrate(K, f, cs, basis, g0, u_seat, hold, solve_fn):
                     np.tile([1, -rot[1, 0], -rot[1, 1]], m)]
         blocks.append(sp.coo_matrix((val, (np.repeat(np.arange(nc), 3), col)),
                                     shape=(nc, ndof)))
+    keys = c.key_rows(cs, ndof)
+    if keys is not None:
+        blocks.append(keys.G)
     C = sp.vstack(blocks, format="csr") * row_scale
     D = sp.diags(np.maximum(K.diagonal(), scale * .01))
     u = np.zeros(ndof)
@@ -240,5 +251,7 @@ def equilibrate(K, f, cs, basis, g0, u_seat, hold, solve_fn):
     off += len(pt)
     ln[ids], lt[ids] = fn, ft
     return dict(u=u, gap=all_gap, slip=all_slip, lam_n=ln, lam_t=lt,
-                hold_mult=lm[off:off + nh], cyclic_mult=lm[off + nh:],
+                hold_mult=lm[off:off + nh],
+                cyclic_mult=lm[off + nh:off + nh + nc],
+                key_mult=lm[off + nh + nc:],
                 iterations=iterations, equilibrium_residual_rel=err)

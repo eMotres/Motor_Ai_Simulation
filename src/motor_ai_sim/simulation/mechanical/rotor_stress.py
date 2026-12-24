@@ -242,12 +242,15 @@ _CASE_SF_KEYS = ("sf_min", "sf_min_unaveraged", "sf_min_p05")
 def retention_fail_reasons(sol, ifaces: Dict[str, Any],
                            retention: Optional[Dict[str, Any]],
                            torque_path: Optional[Dict[str, Any]],
-                           loaded: bool) -> List[str]:
+                           loaded: bool,
+                           equilibrium: Optional[Dict[str, Any]] = None
+                           ) -> List[str]:
     """Why this case's SEPARATION answer is not a retained rotor — empty when
-    it is.  Only joints of type ``separation`` are judged: a model with none
-    has nothing that could fail to retain."""
+    it is.  Only joints that can open are judged (``separation`` and a keyed
+    hub): a model with none has nothing that could fail to retain."""
     sep = {lb: v for lb, v in (ifaces or {}).items()
-           if v and v.get("type") == "separation" and v.get("n_facets")}
+           if v and v.get("type") in ("separation", "keyed")
+           and v.get("n_facets")}
     if not sep:
         return []
     reasons: List[str] = []
@@ -284,6 +287,15 @@ def retention_fail_reasons(sol, ifaces: Dict[str, Any],
         reasons.append(f"magnet retention: {verdict}")
     if torque_path and torque_path.get("held") is False:
         reasons.append(f"torque path: {torque_path.get('verdict')}")
+    # A magnet whose contact forces do not add up to its load is not held by
+    # what the answer says holds it.
+    from motor_ai_sim.simulation.mechanical import pocket_clearance as _pkc
+    off = float((equilibrium or {}).get("max_rel") or 0.0)
+    if off > _pkc.EQUILIBRIUM_FAIL:
+        reasons.append(
+            f"magnet equilibrium: the contact forces of a magnet miss its load "
+            f"by {100.0 * off:.2g} % (limit "
+            f"{100.0 * _pkc.EQUILIBRIUM_FAIL:.2g} %)")
     return reasons
 
 
@@ -375,6 +387,14 @@ class PartMech:
     cte_2: Optional[float] = None
     cte_source: str = "missing"     # 'card' | 'missing'
     source_note: str = ""
+    #: Highest temperature the card allows (a band's matrix, a magnet's class),
+    #: °C; None = the card names none.  Above it the strength has no basis.
+    max_temp_c: Optional[float] = None
+    #: Share of the stack length that is metal; the rest is coating and air.
+    #: ``E`` and ``density`` above are the SHEET's.  Per metre of stack a
+    #: laminated core has this share of the stiffness and of the weight, and the
+    #: stress in the sheet is 1/this of the stress averaged over the stack.
+    stacking_factor: float = 1.0
 
     @property
     def orthotropic(self) -> bool:
@@ -474,6 +494,19 @@ def _raw_material(category_hint: Sequence[str], name: str) -> Tuple[str, dict]:
         "material not found in config/materials_library.yaml")
 
 
+def _stacking_factor(part: str, category: str, raw: dict) -> float:
+    """The share of the stack that is metal: < 1 for a laminated core only.
+
+    The card's own ``stacking_factor`` with the default the card reader has
+    (``materials.Steel``), i.e. the number the mass table
+    (``masses.part_material``) and the magnetic model use."""
+    if (part not in ("rotor", "stator_core") or category != "steel"
+            or str(raw.get("form", "laminated")).lower() == "solid"):
+        return 1.0
+    k = float(raw.get("stacking_factor", 0.97) or 1.0)
+    return k if 0.0 < k <= 1.0 else 1.0
+
+
 def part_mech(part: str, material_name: str,
               overrides: Optional[dict] = None) -> PartMech:
     """Build the mechanical card for one part.
@@ -522,6 +555,9 @@ def part_mech(part: str, material_name: str,
     if st is None:
         st = raw.get("transverse_tensile_strength_mpa")
     cte1, cte2, cte_src = _read_cte(raw)
+    t_max = raw.get("max_service_temp_c")
+    if t_max is None:
+        t_max = raw.get("max_working_temp_c")
     return PartMech(
         part=part,
         material=material_name,
@@ -538,6 +574,8 @@ def part_mech(part: str, material_name: str,
         cte_2=cte2,
         cte_source=cte_src,
         source_note=str(raw.get("description") or ""),
+        max_temp_c=float(t_max) if t_max is not None else None,
+        stacking_factor=_stacking_factor(part, cat, raw),
     )
 
 
@@ -792,14 +830,14 @@ def assemble_plane_stress(mesh,
     return basis, K, f_rot, f_eig
 
 
-def recover_stress(mesh, u: np.ndarray, C_elem: np.ndarray,
-                   eps0_elem: Optional[np.ndarray] = None,
-                   order: int = 2) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """(sigma_centroid, sigma_at_peak_sample, von_Mises_max) per element.
+def recover_stress_samples(mesh, u: np.ndarray, C_elem: np.ndarray,
+                           eps0_elem: Optional[np.ndarray] = None,
+                           order: int = 2) -> np.ndarray:
+    """Voigt stress at every recovery sample: ``(3, n_elements, 4)``.
 
-    Sampled at the 3 corners AND the centroid of every element: the centroid
-    value is what the field map shows, the max over the four is what the safety
-    factors are quoted from (a P2 field's peak is at a corner).
+    The samples are the element's centroid (index 0) and its three corners, the
+    vertices ``mesh.t[1]``, ``mesh.t[2]``, ``mesh.t[0]`` (indices 1..3): the
+    peak of a P2 field's stress is at a corner.
     """
     from skfem import Basis as _Basis
 
@@ -818,14 +856,88 @@ def recover_stress(mesh, u: np.ndarray, C_elem: np.ndarray,
     # fit (the sleeve read as hoop COMPRESSION).
     if eps0_elem is not None:
         eps = eps - eps0_elem.T[:, :, None]
-    sig = np.einsum("nij,jnk->ink", C_elem, eps)    # (3, ne, 4)
+    return np.einsum("nij,jnk->ink", C_elem, eps)   # (3, ne, 4)
+
+
+def recover_stress(mesh, u: np.ndarray, C_elem: np.ndarray,
+                   eps0_elem: Optional[np.ndarray] = None,
+                   order: int = 2) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """(sigma_centroid, sigma_at_peak_sample, von_Mises_max) per element.
+
+    The middle one is the tensor at the sample with the largest VON MISES
+    stress.  It belongs to the von Mises criterion only: a magnet cracks on its
+    largest principal tension and a fibre band on its largest hoop stress, and
+    either can sit at another sample of the same element.  Anything that judges
+    a part reads ``worst_stress`` instead.
+    """
+    return _at_von_mises_peak(
+        recover_stress_samples(mesh, u, C_elem, eps0_elem, order=order))
+
+
+def _at_von_mises_peak(sig: np.ndarray
+                       ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """``recover_stress`` on samples already recovered."""
     sxx, syy, sxy = sig[0], sig[1], sig[2]
     vm = np.sqrt(np.maximum(sxx ** 2 - sxx * syy + syy ** 2 + 3.0 * sxy ** 2, 0.0))
     imax = np.argmax(vm, axis=1)
-    idx = np.arange(ne)
+    idx = np.arange(sxx.shape[0])
     sigma_max = np.stack([sxx[idx, imax], syy[idx, imax], sxy[idx, imax]], axis=1)
     sigma_cen = np.stack([sxx[:, 0], syy[:, 0], sxy[:, 0]], axis=1)
     return sigma_cen, sigma_max, vm.max(axis=1)
+
+
+@dataclass(frozen=True)
+class WorstStress:
+    """One number per element for every stress a criterion or a table reads,
+    each one taken at ITS OWN worst recovery sample (``worst_stress``)."""
+    vm: np.ndarray           # largest von Mises
+    p1: np.ndarray           # largest tension (max of the larger principal)
+    p2: np.ndarray           # largest compression (min of the smaller one)
+    hoop: np.ndarray         # largest sigma_theta
+    radial_max: np.ndarray   # largest sigma_r
+    radial_min: np.ndarray   # smallest sigma_r (the clamp)
+    #: signed, at the sample where the magnitude is largest: what a map draws,
+    #: so a compressed element stays compressed on the picture
+    hoop_map: np.ndarray
+    radial_map: np.ndarray
+
+    @property
+    def radial_abs(self) -> np.ndarray:
+        """|sigma_r| at its largest, for a band's transverse check."""
+        return np.maximum(np.abs(self.radial_max), np.abs(self.radial_min))
+
+
+def worst_stress(sig_samples: np.ndarray, phi: np.ndarray) -> WorstStress:
+    """Reduce ``recover_stress_samples`` to one value per element and measure.
+
+    Every measure is looked up over ALL the samples on its own.  Picking one
+    sample first (the one with the largest von Mises stress) and reading the
+    principals and the hoop stress there loses a tensile peak at another corner:
+    corners at (-120, 0, 0), (90, 90, 0), (90, 90, 0) MPa have the largest von
+    Mises stress in the compressed one, and a magnet of 80 MPa tensile strength
+    then read as safe with 1000 / 120 = 8.3 where 90 MPa of tension cracks it.
+
+    ``phi`` is the element's own polar angle, the axis its material is rotated
+    to, so the hoop stress is the stress along the fibre the solve used.
+    """
+    sxx, syy, sxy = sig_samples[0], sig_samples[1], sig_samples[2]
+    vm = np.sqrt(np.maximum(sxx ** 2 - sxx * syy + syy ** 2
+                            + 3.0 * sxy ** 2, 0.0))
+    mid = 0.5 * (sxx + syy)
+    rad = np.sqrt(np.maximum(0.25 * (sxx - syy) ** 2 + sxy ** 2, 0.0))
+    c, s_ = np.cos(phi)[:, None], np.sin(phi)[:, None]
+    srr = sxx * c * c + 2.0 * sxy * c * s_ + syy * s_ * s_
+    stt = sxx * s_ * s_ - 2.0 * sxy * c * s_ + syy * c * c
+    idx = np.arange(sxx.shape[0])
+
+    def _signed(a: np.ndarray) -> np.ndarray:
+        return a[idx, np.argmax(np.abs(a), axis=1)]
+
+    return WorstStress(
+        vm=vm.max(axis=1), p1=(mid + rad).max(axis=1),
+        p2=(mid - rad).min(axis=1), hoop=stt.max(axis=1),
+        radial_max=srr.max(axis=1), radial_min=srr.min(axis=1),
+        hoop_map=_signed(stt), radial_map=_signed(srr))
 
 
 def solve_plane_stress(mesh,
@@ -1045,6 +1157,8 @@ def free_radial_growth(mesh,
 from motor_ai_sim.simulation.mechanical.contact import (  # noqa: E402,F401
     PART_MAGNET, PART_NAMES, PART_ROTOR, PART_SHAFT, PART_SLEEVE,
     interface_facets)   # re-exported: callers have imported it from here since v1
+from motor_ai_sim.simulation.mechanical.strength_scope import (  # noqa: E402
+    hub_joint, strength_scope)
 
 
 @dataclass
@@ -2557,6 +2671,65 @@ def _torque_path(ifaces: Dict[str, Any], torque_nm: float, sol,
             "capacity_nm": cap}
 
 
+def contact_settled(sol) -> bool:
+    """The contact solve ended in a state a separation joint can be in: its
+    active set settled and no closed separable pair pulls."""
+    return bool(sol.converged) and bool(getattr(sol, "consistent", True))
+
+
+def lift_off_search(solved: Dict[float, Optional[float]], solve_open,
+                    threshold: float, steps: int = 4) -> Dict[str, Any]:
+    """Where a separation joint lifts off, from SETTLED solves only.
+
+    ``solved`` maps the load multiplier k (speed squared over the analysed
+    speed squared) of every case already solved to the open share of the joint,
+    ``None`` where that solve did not settle: an unsettled active set says
+    nothing about the joint, neither "open" nor "shut".  ``solve_open(k)`` makes
+    one more solve and returns ``(open share or None, "ok" | "failed" |
+    "budget")``.
+
+    Returns ``{"status", "k", "bracket"}``.  ``status`` is ``found`` (``k`` =
+    the open end of ``bracket``, both ends settled), ``from_standstill``
+    (``k`` = 0), ``not_observed`` (shut at every solved speed), ``failed`` (a
+    solve the answer needs did not settle) or ``not_computed`` (no solves left
+    to bracket it)."""
+    ks = sorted(solved)
+    known = [(k, solved[k]) for k in ks if solved[k] is not None]
+    unknown = [k for k in ks if solved[k] is None]
+    opened = [k for k, f in known if f > threshold]
+    if not opened:
+        # the highest speed says "shut" only if it was really solved
+        ok = bool(known) and not (unknown and unknown[-1] > known[-1][0])
+        return {"status": "not_observed" if ok else "failed",
+                "k": None, "bracket": None}
+    hi = opened[0]
+    shut = [k for k, f in known if k < hi and f <= threshold]
+    if hi <= 0.0:
+        return {"status": "from_standstill", "k": 0.0, "bracket": None}
+    if shut:
+        lo = shut[-1]
+    else:
+        if 0.0 in solved:
+            return {"status": "failed", "k": None, "bracket": None}
+        f0, why = solve_open(0.0)
+        if f0 is None:
+            return {"status": "failed" if why == "failed" else "not_computed",
+                    "k": None, "bracket": None}
+        if f0 > threshold:
+            return {"status": "from_standstill", "k": 0.0, "bracket": None}
+        lo = 0.0
+    for _ in range(int(steps)):
+        mid = 0.5 * (lo + hi)
+        f, _why = solve_open(mid)
+        if f is None:
+            break                  # neither end may move on an unsettled solve
+        if f > threshold:
+            hi = mid
+        else:
+            lo = mid
+    return {"status": "found", "k": hi, "bracket": (lo, hi)}
+
+
 def solve_rotor_stress(polys: dict,
                        assignments: Optional[dict],
                        rpm: float,
@@ -2896,8 +3069,20 @@ def solve_rotor_stress(polys: dict,
         if pm is None:
             raise MissingMechanicalProperty(name, "(unassigned)", "material")
         C_elem[m] = part_C(pm, phi[m])
-        rho_elem[m] = pm.density
+        rho_elem[m] = pm.density * pm.stacking_factor
         present[name] = m
+    # A laminated core (2026-12-24).  The solve is per metre of STACK, and only
+    # the metal in it carries: k_f of the sheet's stiffness and weight.  The
+    # stresses are then read with the sheet's own stiffness, i.e. in the metal.
+    # A core that carries only itself keeps its stress; the share that comes
+    # from the magnets, the band, the hub, the torque and the pull is 1/k_f of
+    # what a solid core would show.
+    C_metal = C_elem
+    for name, m in present.items():
+        if mech[name].stacking_factor != 1.0:
+            if C_metal is C_elem:
+                C_metal = C_elem.copy()
+            C_elem[m] *= mech[name].stacking_factor
 
     # ── the parts the mesh carries ARE the machine's (2026-10-25, B1) ───────
     # Every mass, every body force and every stress below is integrated over
@@ -2970,12 +3155,17 @@ def solve_rotor_stress(polys: dict,
             magnet_axis1[mm] = math.atan2(float(cen[mm, 1].mean()),
                                           float(cen[mm, 0].mean())) + 0.5 * math.pi
     strain_any = False        # some part WOULD strain freely (dT and a CTE)
+    # a hub that can press on the ring presses harder when it grows more
+    _hub = (contacts or {}).get("shaft_rotor")
+    hub_keyed = ("shaft" in present and getattr(_hub, "type", None) == "keyed"
+                 and _hub.fit_mm is not None)
     for name, m in present.items():
         pm = mech[name]
         dT = float(dT_part.get(name, 0.0))
         a1, a2 = pm.cte_pair()
         if (pm.cte_source == "missing" and dT != 0.0
-                and (has_sleeve or thermal_model == "free_expansion")):
+                and (has_sleeve or thermal_model == "free_expansion"
+                     or (hub_keyed and name in ("rotor", "shaft")))):
             # (only where the strain would be USED: under band_fit a
             # sleeveless rotor's CTE changes nothing, so no note either)
             # NEVER a 422: a shaft card written before this field existed must
@@ -3083,18 +3273,22 @@ def solve_rotor_stress(polys: dict,
                 f"the fit has OPENED at temperature: the effective interference "
                 f"is {interference_effective_mm:+.4f} mm, i.e. the band's bore "
                 "has grown past the rotor. The sleeve is no longer clamping"
-                + (" — solved with the band merely resting on the rotor (zero "
-                   "interference); at speed the iron's own growth is what "
-                   "closes it" if thermal_model == "band_fit" else "") + ".")
+                + (" — solved with that gap between them: the band carries "
+                   "nothing until the rotor has grown into it at speed"
+                   if thermal_model == "band_fit" else "") + ".")
 
     # ── what the solve CARRIES (2026-09-09) ─────────────────────────────────
     thermal_active = False
+    no_load_note: Optional[str] = None
+    band_gap_m = 0.0                 # an opened fit, radial, m
     if thermal_model == "band_fit":
         # The user's rule: the temperature acts on the band's fit and nowhere
         # else.  Every part is solved as drawn; the band is pre-stretched by
-        # the fit AT TEMPERATURE.  A fit that has opened cannot pull the rotor
-        # outward, so it is carried as zero, and the note above says so.
+        # the fit AT TEMPERATURE.  A fit that has opened pre-stretches nothing;
+        # it is a GAP, and the sleeve's pairs carry it below.
         eps0 = _band_eps0(max(interference_effective_mm, 0.0))
+        band_gap_m = (max(-interference_effective_mm, 0.0) * 1e-3
+                      if has_sleeve else 0.0)
         thermal_active = bool(has_sleeve and abs(interference_effective_mm
                                                  - interference_mm) > 1e-12)
         if thermal_active:
@@ -3107,7 +3301,7 @@ def solve_rotor_stress(polys: dict,
                 f"{PART_ASSIGNMENT_KEY[n]} {part_temp_c[n]:.0f} °C"
                 for n in present if abs(dT_part.get(n, 0.0)) > 0)
             thermal_applied_as = "none — no retaining band"
-            thermal_notes.append(
+            no_load_note = (
                 f"no retaining band: the temperatures ({hot_map}) are not a "
                 "mechanical load — the rotor's temperature only changes a "
                 "band's fit pressure (the magnets sit in an epoxy bed and an "
@@ -3140,6 +3334,31 @@ def solve_rotor_stress(polys: dict,
     _pk_g0 = _pkc.pair_gaps(cs, polys_all)
     if _pk_g0 is not None:
         cs.pair_g0 = _pk_g0
+    # …and so is a sleeve fit that has opened: the band stands off by that much
+    # and touches only once the rotor has grown into it.  Before 2026-12-24 it
+    # was solved resting on the rotor and carried load from the first rpm.
+    if band_gap_m > 0.0:
+        _on_band = np.array([PART_SLEEVE in (it.part_a, it.part_b)
+                             for it in cs.interfaces], dtype=bool)
+        _sel = _on_band[np.asarray(cs.pair_iface, dtype=np.int64)] \
+            & cs.pair_unilateral
+        if _sel.any():
+            cs.pair_g0 = np.array(cs.pair_g0, dtype=float, copy=True)
+            cs.pair_g0[_sel] += band_gap_m
+    # …and a keyed hub's fit, cold plus what the temperatures add to it.
+    from motor_ai_sim.simulation.mechanical import keyed_joint as _kj
+    hub_fit = _kj.apply_hub_fit(cs, mech, dT_part,
+                                heat_changes_fit=thermal_model == "band_fit")
+    if hub_fit is not None and abs(hub_fit["thermal_growth_mm"]) > 1e-12:
+        _hub_txt = (f"hub fit: {hub_fit['fit_cold_mm']:+.4f} mm radial cold is "
+                    f"{hub_fit['fit_effective_mm']:+.4f} mm at temperature")
+        thermal_applied_as = (f"{thermal_applied_as}; {_hub_txt}"
+                              if thermal_active else
+                              f"{_hub_txt}; every part solved as drawn at "
+                              f"{ref_temp_c:g} °C")
+        thermal_active = True
+    elif no_load_note is not None:
+        thermal_notes.append(no_load_note)
     smesh = cs.mesh                                 # interfaces duplicated
     basis, K, f_rot, f_eig = assemble_plane_stress(
         smesh, C_elem, rho_elem, eps0, order=order)
@@ -3295,11 +3514,14 @@ def solve_rotor_stress(polys: dict,
     # over from the previous case would shut pairs whose stress-free gap is the
     # whole drawn air and pull the magnet into the iron by it.  None — every
     # other machine — keeps the warm start it always had.
-    _pk_open0 = (~(_pk_g0 > 0.0)) if _pk_g0 is not None else None
+    _pk_open0 = (~(cs.pair_g0 > 0.0)) if np.any(cs.pair_g0 > 0.0) else (
+        np.ones(cs.n_pairs, dtype=bool) if _pk_g0 is not None else None)
     if _pk_open0 is not None:
         warm = _pk_open0.copy()
     sols: Dict[str, Any] = {}
-    of_cache: Dict[float, Dict[str, float]] = {}
+    #: open share per joint at every solved k; None where the solve did not
+    #: settle, because such a state says nothing about a joint
+    of_cache: Dict[float, Optional[Dict[str, float]]] = {}
 
     def _run(k: float, warm_set, phase: Optional[str] = None):
         # `use_centrifugal` is a multiplier, not a branch: loads='torque' is the
@@ -3379,7 +3601,7 @@ def solve_rotor_stress(polys: dict,
                                       load_steps=SPIN_LOAD_STEPS)
             if retry.converged:
                 sol = retry
-            elif any(sp.type == "separation" and float(sp.mu) > 0.0
+            elif any(sp.type in ctc.ONE_SIDED and float(sp.mu) > 0.0
                      for sp in spec.values()):
                 _log.warning("contact: neither the one-shot nor the %d-step spin "
                              "ramp settled at %g rpm — re-solving the separation "
@@ -3436,7 +3658,7 @@ def solve_rotor_stress(polys: dict,
                             "contact iterations")
         warm = sol.closed if _pk_open0 is None else _pk_open0.copy()
         sols[case] = sol
-        of_cache[k] = _open_fracs(sol)
+        of_cache[k] = _open_fracs(sol) if contact_settled(sol) else None
     led.phase("post-processing (stress recovery, safety factors)")
 
     # Rotor OD nodes — the air-gap closure is their radial growth.
@@ -3567,13 +3789,16 @@ def solve_rotor_stress(polys: dict,
     fields: Dict[str, Any] = {}
     for case, k in cases.items():
         sol = sols[case]
-        _sig_c, sig, vm_max = recover_stress(smesh, sol.u, C_elem, eps0,
-                                             order=order)
+        _samples = recover_stress_samples(smesh, sol.u, C_metal, eps0,
+                                          order=order)
+        _sig_c, sig, _vm_max = _at_von_mises_peak(_samples)
         u = np.stack([sol.u[nodal[0]], sol.u[nodal[1]]], axis=1)
-        sxx, syy, sxy = sig[:, 0], sig[:, 1], sig[:, 2]
-        vm = np.sqrt(np.maximum(sxx ** 2 - sxx * syy + syy ** 2 + 3 * sxy ** 2, 0))
-        p1, p2 = _principals(sig)
-        srr, stt = _polar(sig, phi)
+        # Every stress at its OWN worst sample of the element: the tensor of the
+        # von Mises peak says nothing about where a magnet's tension or a band's
+        # hoop stress is largest (`worst_stress`).
+        ws = worst_stress(_samples, phi)
+        vm, p1, p2, stt = ws.vm, ws.p1, ws.p2, ws.hoop
+        srr_hi, srr_lo, srr_abs = ws.radial_max, ws.radial_min, ws.radial_abs
 
         # ── the safety-factor map, one criterion per part ───────────────────
         # Done HERE and not in the browser: "strength / stress" is only a
@@ -3592,7 +3817,7 @@ def solve_rotor_stress(polys: dict,
             if name == "magnet" and _pk_in is not None and (m & _pk_in).any():
                 m = m & _pk_in              # stresses inside the drawn magnet
             sf_m = element_safety_factor(pm, name, vm[m], p1[m], p2[m],
-                                         srr[m], stt[m])
+                                         srr_abs[m], stt[m])
             sf_tri[m] = sf_m
             # The SAME criterion on the AVERAGED field — the one number the
             # tiles, the tables, the report and the colour bar are all written
@@ -3605,10 +3830,9 @@ def solve_rotor_stress(polys: dict,
             vm_n = _nodal(vm, m)
             p1_n = _nodal(p1, m)
             p2_n = _nodal(p2, m)
-            srr_n = _nodal(srr, m)
             stt_n = _nodal(stt, m)
             sf_n = element_safety_factor(pm, name, vm_n, p1_n, p2_n,
-                                         srr_n, stt_n)
+                                         _nodal(srr_abs, m), stt_n)
             sf_avg = float(sf_n.min())
             sf_per_part[name] = {
                 # THE safety factor: strength over the governing AVERAGED
@@ -3639,15 +3863,15 @@ def solve_rotor_stress(polys: dict,
                 "principal_max_mpa": float(p1_n.max()) * MPA,
                 "principal_min_mpa": float(p2_n.min()) * MPA,
                 "hoop_max_mpa": float(stt_n.max()) * MPA,
-                "radial_min_mpa": float(srr_n.min()) * MPA,
-                "radial_max_mpa": float(srr_n.max()) * MPA,
+                "radial_min_mpa": float(_nodal(srr_lo, m).min()) * MPA,
+                "radial_max_mpa": float(_nodal(srr_hi, m).max()) * MPA,
                 # ...and the UNAVERAGED element peaks beside them, so nothing
                 # is hidden: this is the other half of the same toggle commercial FEM
                 # offers, and the gap between them is the corner singularity.
                 "von_mises_max_unaveraged_mpa": float(vm[m].max()) * MPA,
                 "principal_max_unaveraged_mpa": float(p1[m].max()) * MPA,
                 "hoop_max_unaveraged_mpa": float(stt[m].max()) * MPA,
-                "radial_min_unaveraged_mpa": float(srr[m].min()) * MPA,
+                "radial_min_unaveraged_mpa": float(srr_lo[m].min()) * MPA,
                 "stress_convention": "averaged",
                 "strength_mpa": pm.strength * MPA,
                 "strength_kind": pm.strength_kind,
@@ -3660,14 +3884,16 @@ def solve_rotor_stress(polys: dict,
                 # EXTENSIVE: the sector holds 1/n of the part, so the machine's
                 # mass is n times the wedge's (2026-09-09).  Every stress above
                 # is intensive and is the same number either way.
-                "mass_kg": (float((area[_m_all] * pm.density).sum() * L) * n_sym
+                "mass_kg": (float((area[_m_all] * pm.density
+                                   * pm.stacking_factor).sum() * L) * n_sym
                             if L > 0 else None),
                 # …and the same part's mass off the DRAWN cross-section, which
                 # does not depend on the mesh or on the symmetry (2026-10-25).
                 # The two agree to ``MASS_CHECK_TOL`` or the solve says so in
                 # ``mass_check`` (a sector is refused outright).
                 "mass_drawn_kg": (float(mass_check["drawn_mm2"].get(name, 0.0)
-                                        * 1e-6 * pm.density * L)
+                                        * 1e-6 * pm.density
+                                        * pm.stacking_factor * L)
                                   if L > 0 and name in mass_check["drawn_mm2"]
                                   else None),
             }
@@ -3676,16 +3902,19 @@ def solve_rotor_stress(polys: dict,
         forces = ctc.interface_forces(cs, sol)
         _pk_eq = None
         # Only where it is valid: a separation magnet joint (a bonded one is
-        # tied, its "contact forces" are tie multipliers) on the FULL rotor (a
-        # sector's cut faces carry cyclic-tie forces this sum does not see).
+        # tied, its "contact forces" are tie multipliers).
         _mr_spec = spec.get("magnet_rotor")
-        if (_pk_g0 is not None and rm.magnet_id_tri is not None and n_sym == 1
+        if (rm.magnet_id_tri is not None
                 and _mr_spec is not None and _mr_spec.type == "separation"):
-            # every magnet in a drawn clearance is held by its pairs alone:
-            # its load and their forces must balance (2026-11-25)
+            # Every magnet is held by its pairs alone, with a drawn clearance
+            # or without: its load and their forces must balance (2026-11-25).
+            # The load is the whole of it, the gap shear on an exposed magnet
+            # face included.
             _f_case = f_rot * (omega ** 2 * k * float(use_centrifugal)) + f_eig
             if pull_active:
                 _f_case = _f_case + f_pull
+            if use_torque:
+                _f_case = _f_case + f_torque
             _pk_eq = _pkc.magnet_equilibrium(cs, sol, basis, _f_case,
                                              rm.magnet_id_tri)
             if _pk_eq is not None and _pk_eq["max_rel"] > _pkc.EQUILIBRIUM_TOL:
@@ -3774,6 +4003,10 @@ def solve_rotor_stress(polys: dict,
                 "lift_off": (bool(ofrac > open_verdict) if it.unilateral
                              else bool(_pct(tn, 95) > 0.0)),
             }
+            if hub_fit is not None and label == "shaft_rotor":
+                ifaces[label].update(
+                    hub_fit, key_torque_nm=float(sol.key_torque_n_m_per_m)
+                    * L_stack * n_sym)
             if (_pk_g0 is not None and it.unilateral
                     and PART_MAGNET in (it.part_a, it.part_b)):
                 # open at standstill BY DESIGN across a drawn clearance
@@ -3974,7 +4207,7 @@ def solve_rotor_stress(polys: dict,
                    or bool(use_torque and torque_nm) or pull_active)
         _why = retention_fail_reasons(sol, ifaces,
                                       results[case]["magnet_retention"],
-                                      torque_path, _loaded)
+                                      torque_path, _loaded, _pk_eq)
         if _why:
             mark_not_retained(
                 results[case], _why,
@@ -3987,8 +4220,8 @@ def solve_rotor_stress(polys: dict,
             # 17-digit expansion of a float32 — a third of the payload size.
             fields[case] = {
                 "vm_per_tri": np.round(vm * MPA, 3).tolist(),
-                "s_hoop_per_tri": np.round(stt * MPA, 3).tolist(),
-                "s_rad_per_tri": np.round(srr * MPA, 3).tolist(),
+                "s_hoop_per_tri": np.round(ws.hoop_map * MPA, 3).tolist(),
+                "s_rad_per_tri": np.round(ws.radial_map * MPA, 3).tolist(),
                 "s_p1_per_tri": np.round(p1 * MPA, 3).tolist(),
                 # Per-element safety factor, already divided by the right
                 # strength for the part the element belongs to.
@@ -4013,30 +4246,37 @@ def solve_rotor_stress(polys: dict,
     # so the crossing is bracketed by the cases already solved and then bisected
     # with a hard budget of ``lift_off_solves`` extra solves.
     lift_off: Dict[str, Any] = {}
+    #: why a number is there or not: ``lift_off_search`` for a separation joint,
+    #: "tension" / "no_tension" for a tie, "absent" / "not_applicable" else
+    lift_off_state: Dict[str, Any] = {}
     budget = max(int(lift_off_solves), 0)
 
-    def _of(k: float, label: str) -> float:
+    def _of(k: float, label: str) -> Tuple[Optional[float], str]:
         nonlocal budget
         if k not in of_cache:
             if budget <= 0:
-                return float("nan")
+                return None, "budget"
             budget -= 1
-            of_cache[k] = _open_fracs(
-                _run(k, warm, f"lift-off search: {label}"))
-        return of_cache[k].get(label, 0.0)
+            _s = _run(k, warm, f"lift-off search: {label}")
+            of_cache[k] = _open_fracs(_s) if contact_settled(_s) else None
+        fr = of_cache[k]
+        return ((None, "failed") if fr is None
+                else (float(fr.get(label, 0.0)), "ok"))
 
-    k_over = overspeed_factor ** 2
     lift_off_na: Dict[str, str] = {}
     for it in cs.interfaces:
         label = it.label
         if it.n_facets == 0 or rpm <= 0:
             lift_off[label] = None
+            lift_off_state[label] = {
+                "status": "absent" if it.n_facets == 0 else "not_applicable"}
             continue
         if (_pk_g0 is not None and it.unilateral
                 and PART_MAGNET in (it.part_a, it.part_b)):
             # open at standstill BY DESIGN: the drawn clearance (2026-11-25)
             lift_off[label] = None
             lift_off_na[label] = "n/a: drawn clearance"
+            lift_off_state[label] = {"status": "not_applicable"}
             continue
         if not it.unilateral:
             # A bonded/sliding tie never opens — report the speed at which it
@@ -4047,46 +4287,28 @@ def solve_rotor_stress(polys: dict,
             tens = [k_ for cn, k_ in cases.items()
                     if results[cn]["interfaces"][label]["lift_off"]]
             lift_off[label] = (rpm * math.sqrt(min(tens)) if tens else None)
+            lift_off_state[label] = {"status": "tension" if tens
+                                     else "no_tension"}
             continue
-        if case_mode == "single":
-            # Only k = 1 has been solved.  If the joint is still shut at the one
-            # speed we were asked about, that is the honest answer — "not up to
-            # this speed" — and nothing above it may be claimed.  If it HAS
-            # opened, bracket downwards: k = 0 costs one of the budgeted solves,
-            # and it is only spent on a joint that has actually let go.
-            f1 = of_cache[1.0][label]
-            if f1 <= open_verdict:
-                lift_off[label] = None
-                continue
-            f0 = _of(0.0, label)
-            if not np.isfinite(f0):
-                lift_off[label] = None       # no budget left to bracket it
-                continue
-            if f0 > open_verdict:
-                lift_off[label] = 0.0
-                continue
-            lo, hi = 0.0, 1.0
-        else:
-            f0, f1, f2 = (of_cache[0.0][label], of_cache[1.0][label],
-                          of_cache[k_over][label])
-            if f0 > open_verdict:
-                lift_off[label] = 0.0
-                continue
-            lo, hi = (0.0, 1.0) if f1 > open_verdict else (
-                (1.0, k_over) if f2 > open_verdict else (None, None))
-            if lo is None:
-                lift_off[label] = None       # beyond overspeed
-                continue
-        for _ in range(4):
-            mid = 0.5 * (lo + hi)
-            v = _of(mid, label)
-            if not np.isfinite(v):
-                break
-            if v > open_verdict:
-                hi = mid
-            else:
-                lo = mid
-        lift_off[label] = rpm * math.sqrt(hi)
+        # In single-speed mode only k = 1 has been solved.  If the joint is
+        # still shut there, that is the honest answer — "not up to this speed" —
+        # and nothing above it may be claimed.  If it HAS opened, the search
+        # brackets downwards: k = 0 costs one of the budgeted solves, and it is
+        # only spent on a joint that has actually let go.
+        _known = {k_: (None if of_cache[k_] is None
+                       else float(of_cache[k_].get(label, 0.0)))
+                  for k_ in cases.values()}
+        _found = lift_off_search(_known, lambda k_, lb=label: _of(k_, lb),
+                                 open_verdict)
+        lift_off[label] = (None if _found["k"] is None
+                           else rpm * math.sqrt(_found["k"]))
+        lift_off_state[label] = {
+            "status": _found["status"],
+            "bracket_rpm": ([rpm * math.sqrt(_k) for _k in _found["bracket"]]
+                            if _found["bracket"] else None),
+            "solved_to_rpm": max((rpm * math.sqrt(_k) for _k, _f in
+                                  _known.items() if _f is not None),
+                                 default=None)}
 
     # ── the one number a sector does NOT read the same way (2026-09-09) ──────
     # `rotor_od_growth_um` is the largest radial growth of the nodes within
@@ -4229,6 +4451,9 @@ def solve_rotor_stress(polys: dict,
                      for it in cs.interfaces},
         "materials": {n: {"material": pm.material,
                           "density": pm.density,
+                          # share of the stack length that is metal; the
+                          # stresses are those in the metal
+                          "stacking_factor": pm.stacking_factor,
                           "youngs_modulus_gpa": pm.E / 1e9,
                           "youngs_modulus_transverse_gpa":
                               (pm.E_transverse / 1e9 if pm.E_transverse else None),
@@ -4256,7 +4481,12 @@ def solve_rotor_stress(polys: dict,
                           "note": pm.source_note}
                       for n, pm in mech.items()},
         "cases": results,
+        # what the factors above cover, and how the hub was idealised
+        "strength_scope": strength_scope({n: mech[n] for n in present},
+                                         part_temp_c),
+        "hub_joint": hub_joint(results, case_rpm),
         "lift_off_rpm": lift_off,
+        "lift_off_status": lift_off_state,
         # meshed vs drawn part areas, machine scale (2026-10-25, B1)
         "mass_check": {k: v for k, v in mass_check.items()},
     }

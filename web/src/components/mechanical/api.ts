@@ -8,6 +8,8 @@
  */
 import { shaftCouplingTorqueNm } from '../../lib/shaftCoupling';
 import { noTorqueReason } from '../../lib/holderTorque';
+import type { LiftOffInfo } from './liftOff';
+import type { HubJoint, StrengthScope } from './strengthScope';
 export { shaftCouplingTorqueNm };
 const API = (import.meta.env.VITE_API_URL ?? 'http://localhost:8001') as string;
 const BASE = `${API.replace(/\/$/, '')}/api/mechanical`;
@@ -92,8 +94,10 @@ export interface PartResult {
 
 /** Fusion-360 terminology, and the user's default (2026-09-05): every
  *  interface is Separation unless it is a press fit. */
-export type ContactType = 'separation' | 'bonded' | 'sliding';
-export interface ContactSpec { type: ContactType; mu: number }
+export type ContactType = 'separation' | 'bonded' | 'sliding' | 'keyed';
+/** `fit_mm`: the cold RADIAL fit of a keyed hub, + interference, - clearance. */
+/** `chosen`: somebody picked this hub joint; a stored bonded hub without it is the default of before 2026-12-24. */
+export interface ContactSpec { type: ContactType; mu: number; fit_mm?: number; chosen?: boolean }
 
 export const CONTACT_PAIRS = [
   'magnet_rotor', 'sleeve_rotor', 'sleeve_magnet', 'shaft_rotor',
@@ -115,9 +119,9 @@ export const DEFAULT_CONTACTS: Record<ContactPair, ContactSpec> = {
   magnet_rotor: { type: 'separation', mu: 0.2 },
   sleeve_rotor: { type: 'separation', mu: 0.2 },
   sleeve_magnet: { type: 'separation', mu: 0.2 },
-  // A press-fit / keyed hub is a bonded joint by construction; letting it
-  // rattle inside the bore would be modelling a machine nobody built.
-  shaft_rotor: { type: 'bonded', mu: 0 },
+  // Keys, screws and a press fit push and carry the torque, they do not pull.
+  // A bonded hub holds the ring back at speed and hides the stress at the bore.
+  shaft_rotor: { type: 'keyed', mu: 0 },
 };
 
 export const CONTACT_LABEL: Record<ContactPair, string> = {
@@ -531,6 +535,12 @@ export interface RotorStress {
   materials: Record<string, MechMaterial>;
   cases: Record<CaseName, CaseResult>;
   lift_off_rpm: Record<string, number | null>;
+  /** why a lift-off speed is there or not; absent on answers stored before it */
+  lift_off_status?: Record<string, LiftOffInfo>;
+  /** which failure modes the factors cover; absent on older answers */
+  strength_scope?: StrengthScope;
+  /** how the ring sits on its hub in this answer; null without a hub */
+  hub_joint?: HubJoint | null;
   field?: FieldPayload;
   solve_time_s?: number;
   /** seconds the BACKEND spent on this answer, measured around the geometry
@@ -877,12 +887,7 @@ export const fmt = (v: number | null | undefined, d = 1): string =>
   (v === null || v === undefined || !Number.isFinite(v)) ? '—' : v.toFixed(d);
 
 /** Colour for a safety factor: this is the whole point of the tab. */
-export function sfAccent(sf: number | null | undefined): string {
-  if (sf === null || sf === undefined || !Number.isFinite(sf)) return 'var(--text-0)';
-  if (sf < 1.0) return '#f87171';
-  if (sf < 1.5) return '#fbbf24';
-  return '#4ade80';
-}
+export { sfAccent } from './sfLimits';
 
 /* ═══════════════════════════════════════════════════════════════════════════
  * Modal — 2-D in-plane modes, and the shaft's critical speeds

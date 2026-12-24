@@ -92,6 +92,11 @@ LOCAL_OD_MM = 1.0
 #: magnet's load is reported as a warning on the case.
 EQUILIBRIUM_TOL = 1e-3
 
+#: ... and above this one the case is a FAIL without a safety factor: the
+#: contact forces do not carry the magnet, so the stress beside it is wrong by
+#: at least that share, which is already the second decimal of a factor.
+EQUILIBRIUM_FAIL = 1e-2
+
 #: The key ``mechanical_polys`` adds to a polygons dict.  Its presence is the
 #: whole switch: every solver hook reads it and does nothing without it.
 POCKET_KEY = "mech_pocket_clearance"
@@ -510,14 +515,20 @@ def pair_gaps(cs, polys: Optional[dict]) -> Optional[np.ndarray]:
 
 def magnet_equilibrium(cs, sol, basis, f: np.ndarray,
                        magnet_id_tri: np.ndarray) -> Optional[Dict[str, Any]]:
-    """Per magnet: ``|F_body + sum of the contact forces on it| / |F_body|``.
+    """Per magnet: ``|F_body + sum of the contact forces on it|`` over what the
+    magnet carries — the larger of its own load ``|F_body|`` and half the sum of
+    its contact forces' magnitudes, i.e. the clamp a magnet passes on when the
+    torque squeezes it between two pole pieces.
 
-    A magnet in a drawn clearance is held by nothing but its contact pairs, so
-    the vector sum of the load on its own dofs (``f``: spin, pull, eigenstrain —
-    the torque is on the iron) and of the forces its pairs put on it must
-    vanish.  The contact forces are the solve's own (``lam_n`` along the pair
-    normal, ``force_t`` along its tangent), taken on the magnet's side of each
-    pair.  None when no magnet carries a load (standstill)."""
+    A magnet on a separation joint is held by nothing but its contact pairs, so
+    the vector sum of the load on its own dofs (``f``: spin, pull, eigenstrain
+    and, where the magnet's own face sees the air gap, its share of the torque)
+    and of the forces its pairs put on it must vanish.  The contact forces are
+    the solve's own (``lam_n`` along the pair normal, ``force_t`` along its
+    tangent), taken on the magnet's side of each pair.  On a sector a magnet
+    that touches a cut face also hangs on the cyclic ties, which this sum does
+    not see: such a magnet is left out.  None when no magnet is left or none
+    carries anything (standstill)."""
     from motor_ai_sim.simulation.mechanical.contact import PART_MAGNET
     mid = np.asarray(magnet_id_tri)
     t = cs.mesh.t
@@ -533,15 +544,23 @@ def magnet_equilibrium(cs, sol, basis, f: np.ndarray,
     ia = np.array([it.part_a == PART_MAGNET for it in cs.interfaces], dtype=bool)
     ib = np.array([it.part_b == PART_MAGNET for it in cs.interfaces], dtype=bool)
     iface = np.asarray(cs.pair_iface, dtype=np.int64)
+    cyc = getattr(cs, "cyclic", None)
+    on_cut = np.zeros(nv, dtype=bool)
+    if cyc is not None:
+        on_cut[np.asarray(cyc.vertices, dtype=np.int64)] = True
     rows = []
     for j in np.unique(mid[mid >= 0]):
+        if on_cut[np.unique(t[:, mid == j])].any():
+            continue
         dofs = np.unique(basis.element_dofs[:, mid == j].ravel())
         fb = np.array([float(f[dofs[dofs % 2 == 0]].sum()),
                        float(f[dofs[dofs % 2 == 1]].sum())])
         on_a = ia[iface] & (vmag[cs.pair_va] == j)
         on_b = ib[iface] & (vmag[cs.pair_vb] == j)
         fc = fa[on_a].sum(axis=0) - fa[on_b].sum(axis=0)
-        load = float(np.hypot(*fb))
+        clamp = 0.5 * float(np.hypot(fa[on_a, 0], fa[on_a, 1]).sum()
+                            + np.hypot(fa[on_b, 0], fa[on_b, 1]).sum())
+        load = max(float(np.hypot(*fb)), clamp)
         if load <= 0.0:
             continue
         rows.append(float(np.hypot(*(fb + fc))) / load)

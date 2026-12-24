@@ -57,6 +57,7 @@ import type {
   RotordynamicsResult,
 } from '../components/mechanical/api';
 import type { MechView } from '../components/mechanical/fieldAdapters';
+import { savedContacts } from '../components/mechanical/strengthScope';
 
 const msg = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
@@ -483,7 +484,7 @@ export const useMechanicalStore = create<MechanicalState>()((set, get) => ({
     return v === 'em' || v === 'uniform' ? v : 'none';
   })(),
   pullMpa: readMech('pullMpa', ''),
-  contacts: { ...DEFAULT_CONTACTS, ...readMech('contacts', {}) },
+  contacts: { ...DEFAULT_CONTACTS, ...savedContacts(readMech<Partial<Record<ContactPair, ContactSpec>>>('contacts', {})) },
 
   // Whatever this browser stacked last time, re-validated: what is in
   // localStorage was written by a previous version of this app.
@@ -540,7 +541,7 @@ export const useMechanicalStore = create<MechanicalState>()((set, get) => ({
   },
 
   setContact: (pair, patch) => {
-    const next = { ...get().contacts, [pair]: { ...get().contacts[pair], ...patch } };
+    const next = { ...get().contacts, [pair]: { ...get().contacts[pair], ...patch, ...(pair === 'shaft_rotor' ? { chosen: true } : {}) } };
     set({ contacts: next });
     writeMech('contacts', next);
   },
@@ -574,6 +575,9 @@ export const useMechanicalStore = create<MechanicalState>()((set, get) => ({
       // reach the table (`adoptSettings` only checks the shape is an array).
       if ('compareRows' in adopted) {
         adopted.compareRows = normalizeLocalRows(adopted.compareRows);
+      }
+      if ('contacts' in adopted) {
+        adopted.contacts = { ...DEFAULT_CONTACTS, ...savedContacts(adopted.contacts as Record<ContactPair, ContactSpec>) };
       }
       if (Object.keys(adopted).length) set(adopted as Partial<MechanicalState>);
     } catch { /* offline: localStorage already seeded the state */ }

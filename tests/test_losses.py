@@ -13,7 +13,8 @@ import numpy as np
 import pytest
 
 from motor_ai_sim.simulation.losses import (
-    DEFAULT_STACKING_FACTOR, TWO_PI_SQ, central_difference, iron_loss_series,
+    DEFAULT_STACKING_FACTOR, IRON_PROVISIONAL_PCT, TWO_PI_SQ, central_difference, iron_loss_series,
+    iron_provisional,
 )
 
 # Hand-picked coefficients so every expected number is computable on paper.
@@ -901,3 +902,27 @@ class TestTheViewIsServedABlankAir:
             "(skip class 0 + every unmodelled class, no iso-line on clamped "
             "values) or route them through buildFieldView: "
             + str(consumers - {"fem-types.ts", "fieldView.ts"}))
+
+
+# ---------------------------------------------------------------------------
+# the mark on a chopped drive's iron loss
+# ---------------------------------------------------------------------------
+
+def _half(watts, hz_pct):
+    return {"hysteresis_W": 0.25 * watts, "eddy_W": 0.5 * watts, "excess_W": 0.25 * watts, "beyond_table_hz_pct": hz_pct}
+
+
+def test_the_share_beyond_the_tables_frequencies_is_weighted_by_the_watts_of_each_half():
+    pct, mark = iron_provisional({"stator": _half(90.0, 2.0), "rotor": _half(10.0, 100.0)})
+    assert pct == pytest.approx(11.8) and mark is True
+
+
+def test_the_iron_is_provisional_from_the_threshold_on():
+    assert iron_provisional({"stator": _half(10.0, IRON_PROVISIONAL_PCT)}) == (IRON_PROVISIONAL_PCT, True)
+    assert iron_provisional({"stator": _half(10.0, IRON_PROVISIONAL_PCT - 0.2)})[1] is False
+
+
+def test_nothing_is_claimed_when_no_half_states_its_share():
+    no_share = {"stator": {"hysteresis_W": 5.0, "eddy_W": 5.0, "excess_W": 0.0, "model": "bertotti"}}
+    for terms in (None, {}, no_share, {"stator": _half(0.0, 50.0)}):
+        assert iron_provisional(terms) == (None, None)

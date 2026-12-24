@@ -1256,7 +1256,8 @@ _EM_SHAFT_KEYS = ("P_mech_W", "op_mode", "rpm") + tuple(__import__(
 #: settle says so.
 _EM_VERDICT_KEYS = ("eddy_method", "eddy_method_requested", "eddy_method_note",
                     "eddy_settled", "demag_settled", "steady_state",
-                    "steady_state_note", "qualified", "nonlinear_converged")
+                    "steady_state_note", "qualified", "nonlinear_converged",
+                    "P_core_beyond_table_hz_pct", "P_core_provisional")
 
 
 #: The duty-cycle kinds that are an IMPULSE: the machine does not stay at the

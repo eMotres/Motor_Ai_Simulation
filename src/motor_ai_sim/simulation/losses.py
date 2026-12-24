@@ -237,6 +237,27 @@ def surface_loss_density(
     return raw_out
 
 
+#: Share of a chopped drive's iron watts [%] read beyond the last measured frequency from which the figure is provisional.
+#: The carrier's tail does not converge with the time step there, so those watts can be wrong by their whole amount and the
+#: share IS the possible error; 5 % is the accuracy a final point is held to elsewhere (steps per period, gap rings).
+IRON_PROVISIONAL_PCT = 5.0
+
+
+def iron_provisional(terms: Optional[dict]) -> Tuple[Optional[float], Optional[bool]]:
+    """``(share beyond the table's frequencies [%], provisional)`` of a chopped drive's iron loss.
+
+    ``terms`` is the per-half split a run reports (``P_fe_terms``); the halves are weighted by the watts they bill.
+    ``(None, None)`` when no half states its share: a steel with no measured table, or a record from before the share.
+    """
+    rows = [(sum(float(h.get(k) or 0.0) for k in ("hysteresis_W", "eddy_W", "excess_W")), float(h["beyond_table_hz_pct"]))
+            for h in (terms or {}).values() if h.get("beyond_table_hz_pct") is not None]
+    total = sum(w for w, _ in rows)
+    if total <= 0.0:
+        return None, None
+    pct = sum(w * s for w, s in rows) / total
+    return round(pct, 1), bool(pct >= IRON_PROVISIONAL_PCT)
+
+
 def iron_loss_series(
     hist_x: Sequence,
     hist_y: Sequence,

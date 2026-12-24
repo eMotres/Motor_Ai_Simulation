@@ -313,6 +313,21 @@ t('iron loss read beyond the measured table is said on the tile and turns it amb
   }
 });
 
+t('an inverter run whose iron loss reaches past the table is marked provisional, with or without the split', () => {
+  const tile = (over) => E.emTileRows({ ...RUN, P_core_W: 50, P_core_terms: null, ...over }, VIEW).flat().find((x) => x.id === 'ironLoss');
+  const on = tile({ P_core_provisional: true, P_core_beyond_table_hz_pct: 57.4 });
+  assert.equal(on.level, 'warn');
+  assert.deepEqual(on.tipExtraKeys, ['emTiles.ironProvisional']);
+  assert.equal(on.tipVars.prov, '57');
+  const split = { stator: { hysteresis_W: 10, eddy_W: 25, excess_W: 5, model: 'measured_surface', billed: 'table', table_hz: [30, 800], beyond_table_pct: 60 } };
+  assert.equal(tile({ P_core_terms: split, P_core_provisional: true, P_core_beyond_table_hz_pct: 58 }).tipExtraKeys[0], 'emTiles.ironProvisional');
+  for (const off of [{ P_core_provisional: false, P_core_beyond_table_hz_pct: 2 }, { P_core_provisional: null }, {}]) {
+    assert.equal(tile(off).level, undefined);
+    assert.ok(!(tile(off).tipExtraKeys ?? []).includes('emTiles.ironProvisional'));
+  }
+  for (const l of ['en', 'zh-CN']) assert.ok(/\{prov\}/.test(loc(l).emTiles.ironProvisional));
+});
+
 t('every label and tooltip key the tiles use exists in EN and ZH', () => {
   const get = (o, k) => k.split('.').reduce((a, x) => (a == null ? a : a[x]), o);
   const keys = new Set();

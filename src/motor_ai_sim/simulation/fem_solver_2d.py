@@ -130,6 +130,7 @@ from motor_ai_sim.simulation.losses import (
     central_difference as _central_difference,
     window_derivative as _window_derivative,
     iron_loss_series as _iron_loss_series,
+    iron_provisional as _iron_provisional,
     loss_density_map as _loss_density_map,
     magnet_segmentation as _magnet_segmentation,
 )
@@ -14129,6 +14130,10 @@ def _fem_transient_sliding_band_once(
                     if _rw.get("closed") else n_periods)
                 _fe_row["window_method"] = _rw.get("method")
             _fe_break[_half] = _fe_row
+    # A chopped drive's carrier harmonics reach past every loss table, and that tail does not converge with the time step:
+    # the figure is marked (losses.iron_provisional).  None on a source with no carrier.
+    _fe_beyond_hz_pct, _fe_provisional = (
+        _iron_provisional(_fe_break) if _carriers else (None, None))
     # The OLD one-period rotor window, kept as a labelled DIAGNOSTIC (never
     # selected, never a fallback): its raw total (what c582449 selected) and,
     # for a measured-surface steel, its legacy ramp-removed total (what 68de0ca
@@ -15880,6 +15885,8 @@ def _fem_transient_sliding_band_once(
         "magnet_segmentation": _seg_rep,
         "P_fe_avg_W": round(float(P_fe_avg2), 3),
         "P_fe_terms": _fe_break,   # {stator|rotor: hyst/eddy/excess/k_f/model}
+        "P_fe_beyond_table_hz_pct": _fe_beyond_hz_pct,
+        "P_fe_provisional": _fe_provisional,
         "P_fe_raw_window_candidate_avg_W": P_fe_raw_window_candidate_avg2,
         "P_fe_detrended_candidate_avg_W": P_fe_detrended_candidate_avg2,
         "P_fe_surface_selected_candidate": (

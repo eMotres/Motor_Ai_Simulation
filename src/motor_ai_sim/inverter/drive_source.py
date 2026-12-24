@@ -281,6 +281,23 @@ def battery_v_dc(cfg_doc: Optional[Dict[str, Any]]
     return None, None
 
 
+def empty_pack_v(cfg_doc: Optional[Dict[str, Any]],
+                 v_dc: Any) -> Optional[float]:
+    """The configuration's EMPTY pack [V], to hold the operating point against.
+
+    ``v_min`` is the discharged pack at its terminals (the cells' cut-off, a
+    value under load), so no further sag is taken off.  ``None`` when the pack
+    names no minimum, or when the link in use lies outside the pack's own
+    window: then something else feeds the bridge."""
+    batt = (cfg_doc or {}).get("battery")
+    if not isinstance(batt, dict):
+        return None
+    lo, hi, v = _pos(batt.get("v_min")), _pos(batt.get("v_max")), _pos(v_dc)
+    if lo is None or v is None or v < lo or (hi is not None and v > hi * 1.001):
+        return None
+    return lo
+
+
 def resolve_v_dc(cfg_doc: Optional[Dict[str, Any]], *,
                  request: Any = None,
                  request_words: str = "the request",

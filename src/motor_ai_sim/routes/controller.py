@@ -32,6 +32,8 @@ the duty record, from the request, or from a stated default.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import math
 import time
@@ -77,8 +79,38 @@ def _refuse(message: str, fields: Optional[List[str]] = None,
 # The machine
 # ---------------------------------------------------------------------------
 
+def _named_machine(die: Any, cfg: Any) -> Optional[Tuple[Dict[str, Any], Dict[str, Any], str]]:
+    """``(geometry, winding, its name)`` of a configuration a request NAMES,
+    read from the catalog — ``None`` when it names none, names the one that is
+    loaded (the live machine then stands, unsaved edits included) or cannot be
+    read."""
+    if not (die and cfg):
+        return None
+    ctx = _DR.active_context()
+    if ctx and (str(die), str(cfg)) == (ctx[0], ctx[1]):
+        return None
+    try:
+        from motor_ai_sim.motor_designation import geometry_of
+        from motor_ai_sim.routes import family as _fam
+        cfg_doc = _fam.config_doc(str(die), str(cfg))
+        if not isinstance(cfg_doc, dict):
+            return None
+        geo = geometry_of(_fam._load_yaml(_fam._die_file(str(die)), "die"), cfg_doc)
+    except Exception:                                       # noqa: BLE001
+        return None
+    if _num(geo.get("num_slots")) is None or _num(geo.get("num_poles")) is None:
+        return None
+    return geo, dict(cfg_doc.get("winding") or {}), f"{die} / {cfg}"
+
+
 def _live_machine(body: Dict[str, Any]) -> Dict[str, Any]:
-    """Slots, poles, layers and connection — request first, live config second."""
+    """Slots, poles, layers and connection — request first, then the
+    configuration the request names, then the loaded machine.
+
+    A request that names another configuration than the loaded one gets THAT
+    motor: its duty record supplies the current and the power, and the pole
+    count of whatever is loaded would put them at a wrong frequency, on a wrong
+    coil map and on wrong parallel paths."""
     out: Dict[str, Any] = {}
     src: Dict[str, str] = {}
     try:
@@ -88,19 +120,23 @@ def _live_machine(body: Dict[str, Any]) -> Dict[str, Any]:
         wnd = dict(cfg.get("winding", {}) or {})
     except Exception:                                       # noqa: BLE001
         geo, wnd = {}, {}
+    whose = "the loaded machine's"
+    named = _named_machine(body.get("die"), body.get("config"))
+    if named is not None:
+        geo, wnd, whose = named[0], named[1], f"{named[2]}:"
     for key, live, default in (("num_slots", geo.get("num_slots"), None),
                                ("num_poles", geo.get("num_poles"), None)):
         if body.get(key) is not None:
             out[key], src[key] = body[key], "the request"
         elif live is not None:
-            out[key], src[key] = live, "the loaded machine's geometry"
+            out[key], src[key] = live, f"{whose} geometry"
         else:
             out[key], src[key] = default, "not available"
     if body.get("single_layer") is not None:
         out["single_layer"], src["single_layer"] = bool(body["single_layer"]), "the request"
     else:
         out["single_layer"] = int(wnd.get("layers") or 1) == 1
-        src["single_layer"] = "the loaded machine's winding block"
+        src["single_layer"] = f"{whose} winding block"
     out["winding_layout"] = body.get("winding_layout")
     if out["winding_layout"]:
         src["winding_layout"] = "the request"
@@ -111,7 +147,7 @@ def _live_machine(body: Dict[str, Any]) -> Dict[str, Any]:
         src["winding_n_parallel"] = "the request"
     elif wnd.get("n_parallel") is not None:
         out["winding_n_parallel"] = int(wnd.get("n_parallel") or 1)
-        src["winding_n_parallel"] = "the loaded machine's winding block"
+        src["winding_n_parallel"] = f"{whose} winding block"
     return {"values": out, "sources": src, "winding": wnd}
 
 
@@ -291,7 +327,7 @@ def _duty_defaults(die: Optional[str], cfg: Optional[str],
         out["rpm"] = float(rpm)
         src["rpm"] = "the duty's point"
         try:
-            poles = float(_live_machine({})["values"]["num_poles"] or 0)
+            poles = float(_live_machine({"die": die, "config": cfg})["values"]["num_poles"] or 0)
             if poles:
                 out["f_elec_hz"] = float(rpm) / 60.0 * (poles / 2.0)
                 src["f_elec_hz"] = "rpm x pole pairs"
@@ -752,7 +788,9 @@ def _switch_current_for(topology: Optional[str], die: Optional[str],
 
     A switch conducts the leg current for about half the period, so its own
     full-period rms is ``I_leg / sqrt(2)`` — the same definition the solve
-    reports, so the table and the result cannot disagree.
+    reports, so the table and the result cannot disagree.  A bridge that holds
+    only some of the winding's parallel paths carries only their share
+    (``losses.solve_controller``'s own wiring rule).
     """
     d = _duty_defaults(die, config, duty)
     i_ph = d.get("i_phase_rms_A")
@@ -760,11 +798,19 @@ def _switch_current_for(topology: Optional[str], die: Optional[str],
         return None, None
     sd = str(d.get("star_delta") or "star")
     preset = str(topology or "one_3ph").strip().lower()
-    root3 = math.sqrt(3.0)
-    if preset == "h_bridge":
-        i_leg = float(i_ph)                    # the coil current, both legs
-    else:
-        i_leg = float(i_ph) * (root3 if sd == "delta" else 1.0)
+    if d.get("six_phase") and preset not in ("h_bridge", "custom"):
+        preset = "two_3ph_sets"                # the solve's own automatic choice
+    share = 1.0
+    v = _live_machine({"die": d.get("die"), "config": d.get("config")})["values"]
+    a_par = max(int(_num(v.get("winding_n_parallel")) or 1), 1)
+    cpp = int(_num(v.get("num_slots")) or 0) // (6 if v.get("single_layer") else 3)
+    if a_par > 1 and cpp and cpp % a_par == 0 and preset not in ("one_3ph", "custom"):
+        n_ser = cpp // a_par
+        k = 1 if preset == "h_bridge" else max(cpp // 2, 1)
+        share = (k // n_ser if k % n_ser == 0 else 1) / a_par
+    i_leg = float(i_ph) * share
+    if preset != "h_bridge" and sd == "delta":
+        i_leg *= math.sqrt(3.0)
     where = (f"{d.get('die')} · {d.get('config')} · {d.get('duty')}"
              if d.get("die") else "the loaded duty")
     return i_leg / math.sqrt(2.0), where
@@ -1119,11 +1165,25 @@ _KEY_FIELDS_OPTIONAL = ("switching_source", "r_g_off_ext_ohm", "l_sigma_nH",
                         "thd_limit_pct", "ripple_sampling",
                         "ripple_voltage_angle_deg", "ripple_samples_per_carrier",
                         # 2026-09-28: six-phase winding (sets + its own L_xy)
-                        "_six_slot_set", "_six_lxy_pct")
+                        "_six_slot_set", "_six_lxy_pct",
+                        # 2026-12-24: the empty pack the point is held against
+                        "_pack_v_min_V")
+
+
+def _card_digest(part: Any) -> Optional[str]:
+    """A fingerprint of the device card's CONTENT.  A card can be corrected in
+    place (the catalogue's overwrite, no deploy), and an answer computed from
+    the old numbers must not be served for the new ones."""
+    try:
+        doc = _dev.get_device(str(part or "")).doc
+    except Exception:                                       # noqa: BLE001
+        return None                       # an unknown part: the solve refuses it
+    blob = json.dumps(doc, sort_keys=True, default=str, separators=(",", ":"))
+    return hashlib.sha1(blob.encode("utf-8")).hexdigest()[:12]
 
 
 def _history_key(req: Dict[str, Any]) -> str:
-    p: Dict[str, Any] = {}
+    p: Dict[str, Any] = {"card": _card_digest(req.get("device"))}
     for k in _KEY_FIELDS:
         p[k] = _RH.round_floats(req.get(k), 6) if req.get(k) is not None else None
     for k in _KEY_FIELDS_OPTIONAL:
@@ -1136,7 +1196,9 @@ def _history_key(req: Dict[str, Any]) -> str:
     # 2026-09-27: the default basis moved to the vendor SPICE model for every
     # device with a table (and the datasheet fallback's R_G / V_dc rules were
     # corrected) — no earlier result may be served for a new solve.
-    p["loss_basis_rev"] = "spice-uniform-2026-09-27"
+    # 2026-12-24: interface default, direct cooling, the card's own gate drive,
+    # the link check — same rule.
+    p["loss_basis_rev"] = "controller-review-2026-12-24"
     p["cooling"] = _RH.round_floats(dict(req.get("cooling") or {}), 6)
     p["par_by_bridge"] = sorted(
         f"{k}={v}" for k, v in (req.get("devices_parallel_by_bridge") or {}).items())
@@ -1279,6 +1341,9 @@ def _build_request(body: Dict[str, Any],
                        if duty.get("v_dc_V") is not None else None))
     if _vd["V"] is not None:
         req["v_dc_V"], sources["v_dc_V"] = _vd["V"], _vd["source"]
+        empty = _DS.empty_pack_v(cfg_doc, _vd["V"])
+        if empty is not None:
+            req["_pack_v_min_V"] = empty
     _fc = _DS.resolve_carrier(
         cfg_doc, duty=(duty.get("duty") or body.get("duty")),
         request=body.get("f_carrier_hz"),
@@ -1287,6 +1352,23 @@ def _build_request(body: Dict[str, Any],
                        if duty.get("f_carrier_hz") is not None else None))
     req["f_carrier_hz"], sources["f_carrier_hz"] = _fc["hz"], _fc["source"]
     req["_origins"] = {"f_carrier_hz": _fc["origin"], "v_dc_V": _vd["origin"]}
+
+    # THE RECORD'S m BELONGS TO THE RECORD'S BUS.  The machine needs the same
+    # volts at this point whatever feeds it, so on another bus (the battery,
+    # an empty pack typed into the DC-link box, a saved manual V_dc) the index
+    # is m * V_record / V_dc.  Kept unchanged it would say that a point fits a
+    # bus on which it does not, and give the bridge a wrong power factor.
+    if (req.get("modulation_index") is not None
+            and body.get("modulation_index") is None
+            and duty.get("modulation_index") is not None):
+        v_rec, v_now = _num(duty.get("v_dc_V")), _num(req.get("v_dc_V"))
+        if v_rec and v_now and v_rec > 0 and v_now > 0 \
+                and abs(v_rec / v_now - 1.0) > 1e-6:
+            req["modulation_index"] = float(duty["modulation_index"]) * v_rec / v_now
+            sources["modulation_index"] = (
+                f"{sources['modulation_index']}; {float(duty['modulation_index']):.4g} "
+                f"at that run's {v_rec:.4g} V bus, the same machine voltage on "
+                f"{v_now:.4g} V")
 
     # ── MODULATION INDEX / POWER FACTOR (owner 2026-09-22, production,
     # Controller -> Solve on a duty solved with plain sine current: "Error:
@@ -1353,7 +1435,7 @@ def _build_request(body: Dict[str, Any],
                         f"{v1_where}: cos phi = P_elec / (3 * V1_rms * "
                         "I1_rms)")
 
-    defaults = {"device": (body.get("device") or ctrl.get("device") or _default_device()),
+    defaults = {"device": (body.get("device") or ctrl.get("device") or None),
                 "devices_parallel": (body.get("devices_parallel")
                                      or ctrl.get("devices_parallel") or 1),
                 "topology": (body.get("topology") or ctrl.get("topology")
@@ -1502,7 +1584,6 @@ def _standalone_request(body: Dict[str, Any]) -> Tuple[Dict[str, Any], Dict[str,
         if body.get(k) is not None and body.get(k) != "":
             req[k] = body[k]
             sources[k] = "the request (standalone run)"
-    req.setdefault("device", _default_device())
     req.setdefault("e_oss_policy", "included_in_eon")
     cooling = dict(body.get("cooling") or {})
     cooling.setdefault("mode", "liquid")
@@ -1511,9 +1592,13 @@ def _standalone_request(body: Dict[str, Any]) -> Tuple[Dict[str, Any], Dict[str,
     return req, sources
 
 
-def _default_device() -> str:
-    rows = [r for r in _dev.list_devices() if not r.get("error")]
-    return str(rows[0]["part"]) if rows else ""
+def _need_device(req: Dict[str, Any]) -> None:
+    """A controller without a chosen device is refused, as the coupled run
+    refuses it.  The first card of the list used to stand in for it: in the
+    alphabet that is an 800 A IGBT module, whatever the motor."""
+    if not str(req.get("device") or "").strip():
+        raise _refuse("no power device is chosen — choose one in the device "
+                      "catalogue", ["device"], code="no_device")
 
 
 @router.post("/solve")
@@ -1540,6 +1625,7 @@ def post_solve(body: Dict[str, Any] = Body(default={}),
         raise _refuse(
             "no machine is loaded — open a motor before solving the controller",
             ["num_slots", "num_poles"], code="no_machine")
+    _need_device(req)
     # ``p_ac_W`` is never typed by anyone: the route resolves it, together
     # with the phase current, from the duty's own electromagnetic record.
     if req.get("p_ac_W") is None or req.get("i_phase_rms_A") is None:
@@ -1632,6 +1718,7 @@ def _post_solve_standalone(body: Dict[str, Any], fresh: bool,
                            t0: float) -> Dict[str, Any]:
     """``POST /solve`` with ``standalone: true`` — see :func:`_standalone_request`."""
     req, sources = _standalone_request(body)
+    _need_device(req)
     key = _history_key(req)
     if not fresh:
         hit = _HISTORY.get(key)
@@ -1672,9 +1759,10 @@ def _rebuild_topology(req: Dict[str, Any]):
     if req.get("standalone"):
         from motor_ai_sim.inverter.losses import standalone_coils
         n_inv = int(req.get("n_inverters") or 1)
+        shift = req.get("phase_shift_deg")          # a typed 0 deg is a value
         topo = build_topology(
             preset="two_3ph" if n_inv == 2 else "one_3ph",
-            coils=standalone_coils(n_inv, float(req.get("phase_shift_deg") or 30.0)),
+            coils=standalone_coils(n_inv, 30.0 if shift is None else float(shift)),
             star_delta="star", device=req.get("device"),
             devices_parallel=int(req.get("devices_parallel") or 1),
             v_dc_V=req.get("v_dc_V"))

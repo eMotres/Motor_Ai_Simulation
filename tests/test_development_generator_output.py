@@ -112,3 +112,31 @@ def test_inverted_window_blocks_an_otherwise_complete_submission():
 
 def test_v1_has_no_ordered_pairs():
     assert not any(f.get("ordered_pairs") for sec in models.schema(1)["sections"] for f in sec["fields"])
+
+
+def _errors_of(field, value, **more):
+    draft = _draft(None, status="missing")
+    draft["fields"] = {field: {"status": "filled", "value": value}, **more}
+    return [e["field"] for e in models.ordered_pair_errors(models.normalize_draft(draft))]
+
+
+def test_a_battery_window_the_wrong_way_round_is_refused():
+    good = {"supply_type": "battery", "voltage_min_V": 600, "voltage_nominal_V": 700, "voltage_max_V": 800}
+    assert _errors_of("2_1", good) == []
+    assert _errors_of("2_1", {**good, "voltage_min_V": 750}) == ["2_1.voltage_min_V"]          # the winding would be chosen for 750 V
+    assert _errors_of("2_1", {**good, "voltage_max_V": 650}) == ["2_1.voltage_nominal_V"]
+    assert _errors_of("2_1", {"voltage_nominal_V": 700, "voltage_max_V": 650}) == ["2_1.voltage_nominal_V"]   # no type stated = battery
+    field = models._field_map(2)["2_1"][1]
+    assert models._answer_complete({"status": "filled", "value": good}, field) is True
+    assert models._answer_complete({"status": "filled", "value": {**good, "voltage_min_V": 750}}, field) is False
+    # what is stored for the battery is not judged while the supply is another one
+    assert _errors_of("2_1", {**good, "voltage_min_V": 750, "supply_type": "dc_source", "dc_source_V": 48}) == []
+    assert _errors_of("2_1", {**good, "voltage_min_V": 750, "supply_type": "ac_mains"}) == []
+
+
+def test_an_ambient_window_the_wrong_way_round_is_refused_where_it_is_asked():
+    assert _errors_of("3_2", {"temperature_min_C": 45, "temperature_max_C": 20}) == ["3_2.temperature_min_C"]
+    assert _errors_of("3_2", {"temperature_min_C": -20, "temperature_max_C": 45}) == []
+    assert _errors_of("3_2", {"temperature_max_C": 45}) == []
+    liquid = {"3_1": {"status": "filled", "value": {"cooling_medium": "liquid", "inlet_temperature_C": 60}}}
+    assert _errors_of("3_2", {"temperature_min_C": 45, "temperature_max_C": 20}, **liquid) == []

@@ -19,11 +19,13 @@ import {
   LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip as RTooltip,
   ResponsiveContainer, ReferenceLine, ScatterChart, Scatter,
 } from 'recharts';
-import { useMotorStore } from '../../stores/motorStore';
+import { designApplied, useMotorStore } from '../../stores/motorStore';
 import { useRunSettings } from '../../lib/useRunSettings';
 import { runSettingsBody } from '../../lib/runSettings';
 import RunSettingsBar from './RunSettingsBar';
 import { appliedSaveLine } from '../../lib/appliedAutoSave';
+import { lineWeightText } from '../../lib/lineWeights';
+import { draftNotice } from '../../lib/sweepApplyLocked';
 
 /**
  * One-click optimization.
@@ -78,6 +80,7 @@ type Plan = {
     s_per_eval: number; s_per_eval_source: string; n_samples: number;
     n_evals_max: number; parallel_workers: number;
     est_wall_seconds: number; est_cpu_seconds: number;
+    final_solves?: { n_solves: number; steps_per_period: number; gap_layers: number; s_per_solve: number };
   };
 };
 
@@ -87,7 +90,7 @@ const AutoOptimizePanel: React.FC = () => {
   const rs = useRunSettings('auto');
   const rsKey = JSON.stringify(rs.request?.overrides ?? null);
   const { connectedToApi, descentState, loadLastDescent, applyDescentBest, cancelDescent,
-          appliedSave, verifyAndApplyDescentPoint } = useMotorStore();
+          appliedSave, verifyAndApplyDescentPoint, openedRun } = useMotorStore();
   const [verifying, setVerifying] = useState(false);
   const [verifyMsg, setVerifyMsg] = useState<string | null>(null);
 
@@ -110,11 +113,12 @@ const AutoOptimizePanel: React.FC = () => {
   const [planError, setPlanError] = useState<string | null>(null);
   const [planBusy, setPlanBusy] = useState(false);
   const [launchError, setLaunchError] = useState<string | null>(null);
-  const [applied, setApplied] = useState(false);
+  const applied = useMotorStore(designApplied);
   const [savedPoint, setSavedPoint] = useState<string | null>(null);
   const startedAt = useRef<number | null>(null);
 
   const st: any = descentState || {};
+  useEffect(() => { setSavedPoint(null); setVerifyMsg(null); }, [st.run_id]);   // they belong to the run they were said about
   const auto = st.auto || {};
   const isAuto = !!auto.objective;             // this state came from an auto run
   const running = !!st.running;
@@ -204,7 +208,7 @@ const AutoOptimizePanel: React.FC = () => {
     if (!rs.ready || !rs.resolved) return;
     const rsReq = rs.verify();        // the tabs may have changed since the line was shown: the run uses what the line shows
     if (!rsReq) { setLaunchError('The run settings changed since they were shown. Check the line above and press Run again.'); return; }
-    setLaunchError(null); setApplied(false); setSavedPoint(null);
+    setLaunchError(null); setSavedPoint(null);
     startedAt.current = Date.now();
     try {
       const r = await fetch(`${API}/api/optimization/auto`, {
@@ -214,6 +218,7 @@ const AutoOptimizePanel: React.FC = () => {
       });
       const j = await r.json().catch(() => null);
       if (!r.ok) { if (r.status === 409) rs.refresh(); throw new Error(j?.detail ?? `HTTP ${r.status}`); }
+      useMotorStore.setState({ openedRun: null });   // the new run takes the place of a saved one
       await loadLastDescent();
     } catch (e: any) {
       setLaunchError(String(e?.message ?? e));
@@ -393,6 +398,8 @@ const AutoOptimizePanel: React.FC = () => {
               + (cost.s_per_eval_source === 'measured'
                 ? `(measured on this machine, ${cost.n_samples} evals)`
                 : '(estimated — this machine has not timed an eval yet)')
+              + (cost.final_solves ? `, then ${cost.final_solves.n_solves} final solves at ${cost.final_solves.steps_per_period} steps/period, `
+                + `${fmt(cost.final_solves.s_per_solve, 1)} s each` : '')
               + ` → ≈ ${humanSeconds(cost.est_wall_seconds)} wall clock on ${cost.parallel_workers} parallel `
               + `workers (${humanSeconds(cost.est_cpu_seconds)} CPU). The budget is a hard cap, not a guess.`} />
           </Box>
@@ -640,9 +647,8 @@ const AutoOptimizePanel: React.FC = () => {
             {/* Verdict is ONE line; the reasoning lives in the tooltip — the
                 standing UI rule (no text walls, details on hover). The first
                 version was a paragraph and the user rightly objected. */}
-            {/* F ≤ 0 is not the whole answer.  On this machine the perpendicular
-                metric's normal is 99.9998 % along the EFFICIENCY axis (1 pp of η
-                = 4.97 Nm/kg = half the machine's torque density) and ripple below
+            {/* F ≤ 0 is not the whole answer.  The perpendicular metric can lie
+                almost along the EFFICIENCY axis (lib/lineWeights.ts) and ripple below
                 the gate earns exactly nothing — so a run can score F ≤ 0 while its
                 own cloud holds designs that are better on torque, ripple AND
                 efficiency.  When it does, the card says so on the same line. */}
@@ -652,8 +658,8 @@ const AutoOptimizePanel: React.FC = () => {
                 + `just raising current. The ripple limit ${fmt(auto.max_ripple_pct, 2)}% sits below the `
                 + `current design's own ${fmt(base.T_ripple_pct, 2)}%, so the optimizer had to buy ripple `
                 + `with torque. Raise the limit, or accept the trade on purpose. `
-                + `F weighs efficiency ≈500× torque density on this machine (1 pp of η = 4.97 Nm/kg) `
-                + `and gives no credit for ripple below the gate, so it answers "did we beat raising `
+                + `F${lineWeightText(st.baseline_line || result?.baseline_line) ? `: ${lineWeightText(st.baseline_line || result?.baseline_line)}; it` : ''} `
+                + `gives no credit for ripple below the gate, so it answers "did we beat raising `
                 + `the current", not "did we find anything better". `
                 + (nDom > 0
                   ? `${nDom} of this run's own candidates, at its own operating point, are at least as `
@@ -735,7 +741,11 @@ const AutoOptimizePanel: React.FC = () => {
               {certified ? (
                 <Button variant="outlined" color="success" size="small"
                   startIcon={applied ? <CheckCircleIcon /> : <PlayArrowIcon />} disabled={applied}
-                  onClick={async () => { await applyDescentBest(); setApplied(true); }}>
+                  onClick={async () => {
+                    setVerifyMsg(null);
+                    const r = await applyDescentBest();   // ok only when the geometry was written
+                    setVerifyMsg(r.ok ? (r.draftFrom ? draftNotice(r.draftFrom) : null) : `Not applied: ${r.error}`);
+                  }}>
                   {applied ? 'Applied to design' : 'Apply to design'}
                 </Button>
               ) : (
@@ -749,13 +759,13 @@ const AutoOptimizePanel: React.FC = () => {
                     setVerifying(true); setVerifyMsg(null);
                     const r = await verifyAndApplyDescentPoint('best');
                     setVerifying(false);
-                    if (r.ok) setApplied(true); else setVerifyMsg(`Not applied: ${r.error}`);
+                    setVerifyMsg(r.ok ? (r.draftFrom ? draftNotice(r.draftFrom) : null) : `Not applied: ${r.error}`);
                   }}>
                   {applied ? 'Applied to design' : verifying ? 'Verifying at 6×…' : 'Verify at 6× & apply'}
                 </Button>
               )}
                <Button variant="outlined" size="small" startIcon={<BookmarkAddIcon />}
-                 disabled={!certified}
+                 disabled={!certified || !!openedRun}   // the server files the point of ITS last run, not of the saved one on screen
                 onClick={savePoint}>
                 Save as Compare point
               </Button>
@@ -770,7 +780,7 @@ const AutoOptimizePanel: React.FC = () => {
                 </Typography>
               )}
               {verifyMsg && (
-                <Typography variant="caption" color="error">{verifyMsg}</Typography>
+                <Typography variant="caption" color={verifyMsg.startsWith('Not') ? 'error' : 'text.secondary'}>{verifyMsg}</Typography>
               )}
             </Box>
 

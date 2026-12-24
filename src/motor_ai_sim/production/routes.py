@@ -24,7 +24,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response, StreamingResponse
 
-from motor_ai_sim import auth, model3d, users
+from motor_ai_sim import auth, json_store, model3d, users
 from motor_ai_sim.production import bom_xlsx, categories, costs_write, store, models, access, unread, project_link, revision_alert, remarks, superseded_links, spec_config
 from motor_ai_sim.production import scope
 from motor_ai_sim.production.access import (
@@ -483,6 +483,63 @@ def request_access(request: Request, die: str, config: str):
 
 # ── parts ────────────────────────────────────────────────────────────────────
 
+def _with_line_quantity(die: str, config: str, parts: list) -> list:
+    """The parts with the quantity of their LINE in the list (motor list first, then tooling): the number that is ordered, priced and printed.
+    The part record holds one of its own from the day it was made, and an edit of the list never reached it.  A per-order line says so
+    (``per_order`` + ``fixed_qty``, 0 per motor); a part in no list (an assembly) keeps its own number."""
+    from motor_ai_sim.production import order_bom
+    lines = order_bom.part_lines(die, config)
+
+    def one(p: Any) -> Any:
+        row = (lines.get(str(p.get("id"))) or (False, None))[1] if isinstance(p, dict) else None
+        if row is None:
+            return p
+        if models.is_per_order(row):
+            return {**p, "qty_per_motor": 0, "per_order": True, "fixed_qty": models.fixed_qty(row)}
+        return {**p, "qty_per_motor": max(0, int(row.get("qty_per_motor") or 1))}
+    return [one(p) for p in parts]
+
+
+def _whole_quantity(value: Any) -> int:
+    """A quantity as it was typed on the part: a whole number from 0.  Anything else is refused, never stored."""
+    try:
+        number = float("nan") if isinstance(value, bool) else float(str(value).strip())
+    except (TypeError, ValueError):
+        number = float("nan")
+    if not 0 <= number <= 1_000_000 or number != int(number):
+        raise HTTPException(status_code=422, detail="qty_per_motor: a whole number from 0")
+    return int(number)
+
+
+def _quantity_sent(die: str, config: str, part_id: str, value: Any) -> tuple:
+    """What a quantity sent with a part means: ``(the number for the part's record or None, (tooling list?, new quantity of its line) or None)``.
+    Refused: a line that has one quantity for the whole order (it belongs to the list), no quantity at all, and the number of an old part record
+    that no longer agrees with the list (a page opened before the list was changed would take the list back without anybody seeing it)."""
+    from motor_ai_sim.production import order_bom
+    qty = _whole_quantity(value)
+    tooling, row = order_bom.part_lines(die, config).get(part_id) or (False, None)
+    if row is None:
+        return qty, None
+    record = next((p for p in store.load_file(die, config, "parts.json").get("parts", []) or [] if isinstance(p, dict) and p.get("id") == part_id), {})
+    try:
+        old: Optional[int] = int(float(record.get("qty_per_motor")))
+    except (TypeError, ValueError):
+        old = None
+    if models.is_per_order(row):
+        if qty not in (0, old):
+            raise HTTPException(status_code=422, detail="qty_per_motor: this line has one quantity for the whole order; change it in the parts list")
+        return None, None
+    now = max(0, int(row.get("qty_per_motor") or 1))
+    if qty == now:
+        return qty, None
+    if qty < 1:
+        raise HTTPException(status_code=422, detail="qty_per_motor: a whole number from 1; a part that is not needed is taken off the list")
+    if qty == old:
+        raise HTTPException(status_code=409, detail="The parts list says %d per motor for this part, its old record %d. Reload the page and "
+                                                    "change the quantity in the parts list." % (now, old))
+    return qty, (tooling, qty)
+
+
 @router.get("/{die}/{config}/parts")
 def list_parts(request: Request, die: str, config: str):
     user, production = require_member_with_full_view(request, die, config)
@@ -495,6 +552,7 @@ def list_parts(request: Request, die: str, config: str):
         docs = [d for d in docs if isinstance(d, dict) and sc.doc_visible(d)]
     out = [models.resolve_part_files(p, docs, stale, internal_ok) if isinstance(p, dict) else p for p in parts]
     out = [{**p, "kind": models.part_kind(p["kind"]) or p["kind"]} if isinstance(p, dict) and p.get("kind") else p for p in out]
+    out = _with_line_quantity(die, config, out)
     return dict(data, parts=out if sc is None else [sc.part_view(p) for p in out if isinstance(p, dict)])
 
 
@@ -531,8 +589,11 @@ async def create_part(request: Request, die: str, config: str):
 
 @router.patch("/{die}/{config}/parts/{part_id}")
 async def update_part(request: Request, die: str, config: str, part_id: str):
+    """The fields of a part.  Its quantity per motor is the one of its line in the list: a change here changes the line, with its order total
+    and the piece price kept, exactly like the same change in the table (``save_bom``)."""
     user, _production = require_editor_with_full_view(request, die, config)
     body = await _json_or_form(request)
+    record_qty, line_change = _quantity_sent(die, config, part_id, body["qty_per_motor"]) if "qty_per_motor" in body else (None, None)
 
     def mut(d):
         parts = d.setdefault("parts", [])
@@ -550,6 +611,9 @@ async def update_part(request: Request, die: str, config: str, part_id: str):
                             updated[k] = models.part_kind(body[k])
                             if updated[k] is None:
                                 raise HTTPException(status_code=422, detail="kind: one of %s" % ", ".join(models.PART_KINDS))
+                        elif k == "qty_per_motor":
+                            if record_qty is not None:
+                                updated[k] = record_qty
                         elif k == "optional_step":
                             updated[k] = models.normalize_part({"optional_step": body[k]}).get("optional_step")      # {file_id, name?} only
                         else:
@@ -611,6 +675,19 @@ async def update_part(request: Request, die: str, config: str, part_id: str):
     store.mutate_file(die, config, "parts.json", mut)
     if replaced_links:
         superseded_links.archive_replaced(die, config, replaced_links)
+    if line_change is not None:
+        list_name = "tooling" if line_change[0] else ""
+        order_qty, before, after = _list_order_qty(_production or {}, list_name), [], []
+
+        def set_line(d):
+            rows = [r for r in d.get("rows", []) or [] if isinstance(r, dict)]
+            before[:] = [dict(r) for r in rows]
+            for r in rows:
+                if str(r.get("part_id")) == part_id and not models.is_per_order(r):
+                    r.update(qty_per_motor=line_change[1], order_total=line_change[1] * order_qty)
+            after[:] = [dict(r) for r in rows]
+        store.mutate_file(die, config, _bom_file(list_name), set_line)
+        _quantities_changed(die, config, list_name, before, after, _email(user))
     if categories.is_service(categories.normalize(body.get("category"))):
         # now a service of the order: its BOM line is per order, its price the order's total (the cost of the order does not change)
         turned = costs_write.to_per_order(die, config, part_id, _list_order_qty(_production or {}, ""))
@@ -620,7 +697,7 @@ async def update_part(request: Request, die: str, config: str, part_id: str):
             _audit(_email(user), die, config, "update", "bom_line_per_order", part_id, turned)
     _touch(die, config)
     _audit(_email(user), die, config, "update", "part", part_id, {"patch": body})
-    parts = store.load_file(die, config, "parts.json").get("parts", [])
+    parts = _with_line_quantity(die, config, store.load_file(die, config, "parts.json").get("parts", []))
     for p in parts:
         if p.get("id") == part_id:
             return p
@@ -739,7 +816,7 @@ def get_assembly(request: Request, die: str, config: str):
     tree = models.build_assembly_tree(parts, ptype)
     from motor_ai_sim.production import access
     costs = store.load_file(die, config, "costs.json") if access.can_view_costs(user, production) else {}
-    cost_rollup = models.compute_assembly_costs(parts, costs) if costs else {}
+    cost_rollup = models.compute_assembly_costs(parts, costs, store.load_file(die, config, _bom_file("")).get("rows", []), _list_order_qty(production, "")) if costs else {}
     return {
         "tree": tree,
         "parts": models.ensure_default_assembly(parts, die, config) if ptype == "motor" else parts,
@@ -840,6 +917,23 @@ def get_bom(request: Request, die: str, config: str):
     }), production, die, config)
 
 
+def _quantities_changed(die: str, config: str, list_name: str, before: list, after: list, who: str) -> tuple:
+    """What follows a change of the list's quantities, wherever it was made (the table, a part's card): the piece price of a priced line is kept,
+    a line whose price comes from a placed order is brought in line with the order, and both are recorded.  Returns ``(rescaled, linked)``."""
+    from motor_ai_sim.production import order_bom
+    rescaled = [] if list_name else costs_write.rescale_for_qty(die, config, before, after)
+    linked = order_bom.link(die, config, bool(list_name), order_bom.lines_changed(before, after), who, "bom_quantity")
+    for ch in linked:
+        known = next((r for r in rescaled if r["part_id"] == ch["part_id"]), None)
+        if known:
+            known.update(new={"unit_price": ch["new"]["unit_price"]}, currency=ch["new"]["currency"], piece_price=ch["new"]["piece_price"])
+    _audit(who, die, config, "update", "bom", "bom" + (":" + list_name if list_name else ""), {"rows": after})
+    if rescaled:
+        _audit(who, die, config, "update", "costs_rescale", "costs", {"why": "quantity per motor changed; the piece price is kept",
+                                                                      "changes": rescaled})
+    return rescaled, linked
+
+
 def _with_spec(out: dict, production: dict, die: str, config: str) -> dict:
     """The BOM names the specification configuration when it is not the as-built one (``spec_config``); no key otherwise."""
     spec = spec_config.block_for(production, die, config)
@@ -853,7 +947,6 @@ async def save_bom(request: Request, die: str, config: str):
     """The list's rows.  Motor list: a priced part whose quantity per motor changes keeps its PIECE price and its stored per-motor price follows
     (``costs_write.rescale_for_qty``, owner 2026-12-16); the answer's ``rescaled`` lists those lines so the page can say the line price changed.  A changed
     or added line whose price comes from a placed order is brought in line with the order (``order_bom``)."""
-    from motor_ai_sim.production import order_bom
     user, _production = require_editor_with_full_view(request, die, config)
     list_name = _list_name(request)
     body = await _json_or_form(request)
@@ -868,17 +961,8 @@ async def save_bom(request: Request, die: str, config: str):
     rows, ignored = _complete_bom_rows(rows, before, _list_order_qty(_production, list_name))
     cleaned = models.normalize_bom_rows(rows, part_ids)
     store.save_file(die, config, _bom_file(list_name), {"rows": cleaned})
-    rescaled = [] if list_name else costs_write.rescale_for_qty(die, config, before, cleaned)
-    linked = order_bom.link(die, config, bool(list_name), order_bom.lines_changed(before, cleaned), _email(user), "bom_quantity")
-    for ch in linked:
-        known = next((r for r in rescaled if r["part_id"] == ch["part_id"]), None)
-        if known:
-            known.update(new={"unit_price": ch["new"]["unit_price"]}, currency=ch["new"]["currency"], piece_price=ch["new"]["piece_price"])
+    rescaled, linked = _quantities_changed(die, config, list_name, before, cleaned, _email(user))
     _touch(die, config)
-    _audit(_email(user), die, config, "update", "bom", "bom" + (":" + list_name if list_name else ""), {"rows": cleaned})
-    if rescaled:
-        _audit(_email(user), die, config, "update", "costs_rescale", "costs", {"why": "quantity per motor changed; the piece price is kept",
-                                                                               "changes": rescaled})
     out: Dict[str, Any] = {"rescaled": rescaled}
     if linked:
         out["from_order"] = [{"part_id": ch["part_id"], "unit_price": ch["new"]["unit_price"], "currency": ch["new"]["currency"]} for ch in linked]
@@ -2145,7 +2229,6 @@ async def upload_document(request: Request, die: str, config: str):
     sc = scope.for_request(user, _production, die, config)
     if sc is not None and (not sc.has_part(part_id) or form.get("step_id") or form.get("section") or form.get("kind")):
         raise scope.not_found()                             # a category-scoped supplier uploads to one of his parts, nothing else
-    file_id = await _store_upload(user, die, config, uploaded)
     step_id = form.get("step_id")
     step_id = str(step_id).strip()[:40] if step_id else None
     if step_id and not all(c.isalnum() or c in "-_" for c in step_id):
@@ -2163,12 +2246,14 @@ async def upload_document(request: Request, die: str, config: str):
             raise HTTPException(status_code=422, detail="cert_status: %s expected" % " | ".join(models.CERT_STATUSES))
         internal = str(form.get("internal") or "true").strip().lower() not in ("0", "false", "no", "off")
         raw.update(section=section, group=str(form.get("group") or ""), cert_status=cert_status, internal=internal)
+    kind = str(form.get("kind") or "").strip().lower()
+    if kind and (kind != "invoice" or section):
+        raise HTTPException(status_code=422, detail="kind: 'invoice' expected (not with a certification section)")
+    # stored only after every check above: a refused request leaves no file that nothing refers to
+    file_id = await _store_upload(user, die, config, uploaded)
     doc = models.normalize_document(raw, file_id, _email(user), str(uploaded.filename or "unnamed"),
                                     part_id if part_id else None)
-    kind = str(form.get("kind") or "").strip().lower()
     if kind:
-        if kind != "invoice" or section:
-            raise HTTPException(status_code=422, detail="kind: 'invoice' expected (not with a certification section)")
         # a factory invoice (owner 2026-11-30): ours and about money - internal (hidden from the factory and project viewers on every
         # read path) and price-restricted; only who passes can_edit_costs reads it or its proposal (production/invoice.py)
         doc.update(kind="invoice", internal=True, price_restricted=True)
@@ -3091,6 +3176,8 @@ async def _decide_proposal(request: Request, die: str, config: str, proposal_id:
     def mut(d):
         for p in d.setdefault("proposals", []):
             if isinstance(p, dict) and p.get("id") == proposal_id:
+                if p.get("status") == "implemented":                 # its revision is published: a second click must not publish another one
+                    raise HTTPException(status_code=409, detail="This proposal is implemented already (revision %s)." % (p.get("linked_revision") or "-"))
                 p["status"] = action
                 p["resolved_at"] = _now()
                 if note:
@@ -3295,27 +3382,31 @@ def _publish_revision(die: str, config: str, user: dict, summary: dict, changes:
     ALL OR NOTHING (owner 2026-12-04, after 1.6 of a live production was half written): everything is checked first (the pairs, the change line); the files
     are archived and the parts relinked, then the revision record and the current revision are written; if any of those writes fails, every file written so far
     is put back and the error is raised - no revision record is left behind.  Once the record exists nothing after it can fail the call: the alert is best effort
-    (a failed alert is logged and audited, ``finish_publish`` completes it)."""
-    existing = store.load_file(die, config, "revisions.json").get("revisions", [])
-    number = models.next_revision_number(existing)
-    _require_change_line(changes, supersedes or [])
-    files = _revision_files(die, config, existing, supersedes or [], number=number)
-    revision = models.normalize_revision({
-        "number": number,
-        "author_email": _email(user),
-        "summary": summary,
-        "changes": changes,
-        "files": files,
-    })
-    snapshots = {name: copy.deepcopy(store.load_file(die, config, name)) for name in ("documents.json", "parts.json", "production.json")}
-    try:
-        if files["superseded"]:
-            _mark_superseded(die, config, files["superseded"], number)
-        store.mutate_file(die, config, "revisions.json", lambda d: d.setdefault("revisions", []).append(revision))
-        store.mutate_file(die, config, "production.json", lambda d: d.update({"current_revision": number, "updated_at": _now()}))
-    except BaseException:
-        _roll_back_publish(die, config, number, snapshots)
-        raise
+    (a failed alert is logged and audited, ``finish_publish`` completes it).
+
+    ONE AT A TIME: from the number to the record a second publish of the same production waits, so two revisions never get one number and the files put back
+    after a failure are never those of somebody else's revision.  The alert (mails) runs outside this lock."""
+    with json_store.lock_for(store.path_for(die, config) / "revisions.flow"):
+        existing = store.load_file(die, config, "revisions.json").get("revisions", [])
+        number = models.next_revision_number(existing)
+        _require_change_line(changes, supersedes or [])
+        files = _revision_files(die, config, existing, supersedes or [], number=number)
+        revision = models.normalize_revision({
+            "number": number,
+            "author_email": _email(user),
+            "summary": summary,
+            "changes": changes,
+            "files": files,
+        })
+        snapshots = {name: copy.deepcopy(store.load_file(die, config, name)) for name in ("documents.json", "parts.json", "production.json")}
+        try:
+            if files["superseded"]:
+                _mark_superseded(die, config, files["superseded"], number)
+            store.mutate_file(die, config, "revisions.json", lambda d: d.setdefault("revisions", []).append(revision))
+            store.mutate_file(die, config, "production.json", lambda d: d.update({"current_revision": number, "updated_at": _now()}))
+        except BaseException:
+            _roll_back_publish(die, config, number, snapshots)
+            raise
     try:
         _touch(die, config)
         _audit(_email(user), die, config, "publish_revision", "revision", number, {"revision": revision})

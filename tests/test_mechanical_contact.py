@@ -332,13 +332,13 @@ def test_sliding_ties_the_normal_and_frees_the_tangent(rings):
 # contact settings parsing — the client-facing validation rule
 # ---------------------------------------------------------------------------
 
-def test_the_default_is_separation_everywhere_but_the_shaft():
+def test_the_default_is_separation_everywhere_and_a_keyed_hub():
     d = ct.parse_contacts(None)
     assert d["magnet_rotor"].type == "separation" and d["magnet_rotor"].mu == 0.0
     assert d["sleeve_rotor"].type == "separation"
     assert d["sleeve_magnet"].type == "separation"
-    # a press-fit / keyed hub, not a joint that may rattle in the bore
-    assert d["shaft_rotor"].type == "bonded"
+    # keys, screws or a press fit: pushes, carries the torque, does not pull
+    assert d["shaft_rotor"].type == "keyed"
 
 
 @pytest.mark.parametrize("payload, field", [
@@ -465,7 +465,8 @@ def live_bonded(live):
         contacts=allb, lift_off_solves=0)
 
 
-def test_bonded_contact_reproduces_the_welded_v1_solve(live, live_bonded):
+def test_bonded_contact_reproduces_the_welded_v1_solve(live, live_bonded,
+                                                       monkeypatch):
     """(c) the regression guard.
 
     Tying BOTH directions of every duplicated node pair — the two vertex dofs
@@ -488,8 +489,9 @@ def test_bonded_contact_reproduces_the_welded_v1_solve(live, live_bonded):
     for name, pid in (("rotor", 0), ("magnet", 1), ("sleeve", 2), ("shaft", 3)):
         m = part_tri == pid
         if m.any():
-            C[m] = rs.part_C(mech[name], phi[m])
-            rho[m] = mech[name].density
+            # per metre of stack: a laminated core is k_f metal (2026-12-24)
+            C[m] = rs.part_C(mech[name], phi[m]) * mech[name].stacking_factor
+            rho[m] = mech[name].density * mech[name].stacking_factor
     eps0 = np.zeros((ne, 3))
     m = part_tri == ct.PART_SLEEVE
     e = -(LIVE_INTERF * 1e-3) / rm.r_sleeve_mean_m
@@ -499,9 +501,17 @@ def test_bonded_contact_reproduces_the_welded_v1_solve(live, live_bonded):
     eps0[m, 2] = -2.0 * e * s * c
 
     omega = LIVE_RPM * 2.0 * math.pi / 60.0
-    v1 = rs.solve_plane_stress(mesh, C, rho, omega, eps0, order=2)
-    _srr, stt_v1 = rs._polar(v1.sigma_tri_max, phi)
-    p1_v1, _ = rs._principals(v1.sigma_tri_max)
+    # The reference is read the way the solver reads itself: each stress at its
+    # own worst recovery sample of the element (2026-12-24), not all of them at
+    # the sample with the largest von Mises stress.
+    seen, real = [], rs.recover_stress_samples
+    monkeypatch.setattr(rs, "recover_stress_samples",
+                        lambda *a, **k: seen.append(real(*a, **k)) or seen[-1])
+    rs.solve_plane_stress(mesh, C, rho, omega, eps0, order=2)
+    # ... and in the metal of the core, not averaged over its coating.
+    samples = np.array(seen[-1], copy=True)
+    samples[:, part_tri == ct.PART_ROTOR] /= mech["rotor"].stacking_factor
+    v1 = rs.worst_stress(samples, phi)
 
     rated = live_bonded["cases"]["rated"]["parts"]
     for name, pid in (("rotor", 0), ("magnet", 1), ("sleeve", 2), ("shaft", 3)):
@@ -512,11 +522,11 @@ def test_bonded_contact_reproduces_the_welded_v1_solve(live, live_bonded):
         # has to be compared on the field the solver produces and not on the
         # averaged one the tables print (2026-09-10).
         for key, ref in (("hoop_max_unaveraged_mpa",
-                          float(stt_v1[mm].max()) * 1e-6),
+                          float(v1.hoop[mm].max()) * 1e-6),
                          ("von_mises_max_unaveraged_mpa",
-                          float(v1.vm_tri[mm].max()) * 1e-6),
+                          float(v1.vm[mm].max()) * 1e-6),
                          ("principal_max_unaveraged_mpa",
-                          float(p1_v1[mm].max()) * 1e-6)):
+                          float(v1.p1[mm].max()) * 1e-6)):
             got = rated[name][key]
             assert abs(got - ref) <= 0.01 * max(abs(ref), 1.0), \
                 f"{name}.{key}: bonded contact {got:.3f} vs welded v1 {ref:.3f} MPa"

@@ -20,11 +20,12 @@ import math
 import os
 import re
 import threading
+from collections.abc import MutableMapping
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import List, Optional, Dict, Any, Tuple, Literal, Callable
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, model_validator
 
 from motor_ai_sim import jobs as _JOBS
@@ -36,9 +37,68 @@ from motor_ai_sim.config import get_config
 from motor_ai_sim.optimization import run_pareto_search
 from motor_ai_sim.optimization import pareto as _pareto
 from motor_ai_sim.optimization import eval_log as _eval_log
+from motor_ai_sim.optimization import physics_stamp as _physics_stamp
+from motor_ai_sim.material_context import get_request_materials, set_request_materials
 
 log = logging.getLogger(__name__)
-router = APIRouter(prefix="/api/optimization", tags=["optimization"])
+
+
+def _own_materials(ov: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """What the materials of a request (``?mat=``) change on the stored machine, or None when they change nothing.
+
+    The page sends its whole assignment every time: the machine's, with the user's own choices and those of the chosen duty over
+    it.  A run is bound to the stored machine (its fingerprint, the key of every evaluated point, the chart a point belongs to), so
+    only a difference may count - a request without one must give exactly the machine it always gave."""
+    if not ov:
+        return None
+    from motor_ai_sim import materials as _ml
+    from motor_ai_sim import part_states as _ps
+    from motor_ai_sim.config import get_material_assignments
+    canon = lambda n: _ml.canonical_material_name(str(n))      # noqa: E731
+    stored = {**_ml.DEFAULT_PART_MATERIAL, **{str(k): str(v) for k, v in (get_material_assignments() or {}).items() if v}}
+    assign = {str(k): str(v) for k, v in (ov.get("assignment") or {}).items()
+              if v and canon(v) != canon(stored.get(str(k), ""))}
+
+    def _in_library(name: str, props: Dict[str, Any]) -> bool:
+        """The library of the evaluation process gives this very card."""
+        try:
+            cat = props["category"]
+            return _ml.get_material(cat, name) == _ml.material_from_dict(cat, name, props)
+        except Exception:  # noqa: BLE001 - not in the library, or not comparable: the card travels with the request
+            return False
+    used = set(assign.values()) | set(stored.values())
+    cards = {str(n): p for n, p in (ov.get("materials") or {}).items() if str(n) in used and not _in_library(str(n), p or {})}
+    have = _ps.config_part_states()
+    parts = {k: v for k, v in _ps.normalize_states(ov.get("parts")).items() if v != have.get(k, _ps.INCLUDED)}
+    return {k: v for k, v in (("assignment", assign), ("materials", cards), ("parts", parts)) if v} or None
+
+
+async def _own_materials_dep(mat: Optional[str] = Query(default=None)):
+    """The materials of the page for every route of the optimiser, reduced to what they change (``_own_materials``).  They were
+    read by no route here: a magnet or a steel chosen for a duty, or by a user who does not write the shared machine, was in the
+    Simulation numbers and not in the search beside them.  A name nobody can resolve is not refused here - the evaluation refuses
+    it, by name - because this also stands before the Stop button and the state of a running search."""
+    from motor_ai_sim.routes._validation import parse_mat_override
+    set_request_materials(_own_materials(parse_mat_override(mat)))
+
+
+def _bind_materials(fn, held: Any = ...):
+    """``fn`` run with the materials of the request that starts it (a campaign works in a thread of its own, whose context is empty;
+    its evaluation threads copy it).  ``held``: these instead (a sweep continued after a restart has no request)."""
+    own = get_request_materials() if held is ... else (held or None)
+
+    @functools.wraps(fn)
+    def _run(*a, **kw):
+        before = get_request_materials()
+        set_request_materials(own)
+        try:
+            return fn(*a, **kw)
+        finally:
+            set_request_materials(before)
+    return _run
+
+
+router = APIRouter(prefix="/api/optimization", tags=["optimization"], dependencies=[Depends(_own_materials_dep)])
 
 # ── FEM background state ──────────────────────────────────────────────────────
 # Migration Stage 3: ONE CAMPAIGN PER WORKSPACE, not one per server.  These four
@@ -250,6 +310,42 @@ def _eval_cache_path() -> str:
     return os.path.abspath(os.path.join(_config_dir_o(), ".scan_cache.jsonl"))
 
 
+def _winding_beyond_label(cfg) -> Dict[str, Any]:
+    """What a solve reads from the winding block besides the connection: two coil sides per slot, a layout written by
+    hand, the split into two three-phase sets.  Empty for an automatic single-layer three-phase winding, so the print of
+    such a machine is the one its stored sweeps carry."""
+    from motor_ai_sim.simulation.geometry_2d import build_winding_layout
+    w, g = dict(cfg.get("winding") or {}), dict(cfg.get("geometry") or {})
+    out: Dict[str, Any] = {}
+    layers = int(float(w.get("layers") or 1))
+    if layers != 1:
+        out["layers"] = layers
+    raw = str(w.get("layout") or "").strip()
+    if raw:
+        seg = float(g.get("num_seg") or 0)
+        slots = int(g.get("num_slots") or round(seg * float(g.get("num_slots_per_segment") or 0)))
+        poles = int(g.get("num_poles") or round(seg * float(g.get("num_poles_per_segment") or 0)))
+        if slots <= 0 or poles <= 0:
+            out["layout"] = raw
+        else:
+            used, auto = (build_winding_layout(slots, poles // 2, single_layer=layers == 1, layout_str=s)
+                          for s in (raw, None))
+            if used != auto:                     # an explicit copy of the automatic winding is the automatic winding
+                out["layout"] = "|".join(p if d > 0 else p.lower() for p, d in used)
+    if int(float(w.get("phases") or 3)) == 6:
+        out.update(phases=6, set1_paths=str(w.get("set1_paths") or ""),
+                   set_neutrals=str(w.get("set_neutrals") or "isolated"))
+    return out
+
+
+def _parts_not_included() -> Dict[str, str]:
+    """The parts of the machine that are not simply "included": an excluded part is solved as air, a reference part (the
+    customer's) leaves the mass.  Empty for an ordinary machine."""
+    from motor_ai_sim import part_states as _ps
+    return {k: v for k, v in _ps.config_part_states().items()
+            if v != _ps.INCLUDED and k not in _ps.ALWAYS_INCLUDED_PARTS}
+
+
 def _config_fingerprint(exclude_geo_keys=()) -> str:
     """Hash the physics config a FEM eval depends on (geometry baseline, winding,
     materials, magnet, rpm) so a Geometry / Materials / speed edit invalidates the
@@ -282,7 +378,10 @@ def _config_fingerprint(exclude_geo_keys=()) -> str:
             "star_delta": _effective_star_delta(None),
             "strand_bonding": _effective_bonding(None) or "auto",
         }
-        wind_res = {"connection": str(_conn or ""), "n_parallel": int(_npar or 1)}
+        wind_res = {"connection": str(_conn or ""), "n_parallel": int(_npar or 1),
+                    **_winding_beyond_label(cfg)}
+        _parts = _parts_not_included()
+        _own = get_request_materials()          # what a run has instead of the machine's own materials (None = nothing)
         # SWEPT KEYS ARE NOT THE MACHINE.  A sweep over magnet_height sets
         # magnet_height on every point; the base value in the config is not
         # part of anything the sweep measured.  With it in the hash, "sweep
@@ -301,7 +400,9 @@ def _config_fingerprint(exclude_geo_keys=()) -> str:
                 # into every solve — without this block a Mesh-tab edit (e.g. a
                 # per-component size) left .scan_cache.jsonl valid and re-sweeps
                 # served stale-mesh results instantly and silently.
-                "mesh": cfg.get("mesh")}
+                "mesh": cfg.get("mesh"),
+                **({"parts": _parts} if _parts else {}),
+                **({"own_materials": _own} if _own else {})}
         return hashlib.md5(json.dumps(phys, sort_keys=True, default=str).encode()).hexdigest()[:16]
     except Exception:  # noqa: BLE001
         return "nofp"
@@ -390,6 +491,16 @@ def end_winding_pin(sim: Dict[str, Any]) -> float:
     return k if math.isfinite(k) and k > 0.0 else 0.0
 
 
+def _config_solve_inputs() -> Dict[str, Any]:
+    """The inputs of an evaluation that come from the loaded machine's Simulation block and from no caller
+    (``refine_proc.config_inputs``).  Never raises: a block the solve itself refuses is only another identity."""
+    try:
+        from motor_ai_sim.optimization.refine_proc import config_inputs
+        return config_inputs(dict(get_config().get("simulation") or {}))
+    except Exception as e:  # noqa: BLE001
+        return {"unreadable": type(e).__name__}
+
+
 def _eval_cache_key(overrides: Dict[str, float], current_a: float, steps: int,
                     coil_temp_c: float, n_periods: float, gamma_deg: float,
                     mesh_size_mm: float, min_size_mm: float, n_sectors: int,
@@ -436,7 +547,19 @@ def _eval_cache_key(overrides: Dict[str, float], current_a: float, steps: int,
         # (motor_ai_sim.shaft_convention) - the core loss is a shaft load, the
         # sleeve loss is counted; a v7 entry holds the earlier efficiency,
         # power and torque per mass.  No conversion on read.
-        "v": 8,
+        # v9 (2026-12-24): the version is no longer how a change of the solver is told.  It was raised by hand and
+        # was not raised when the resistance in the voltage equation, the loop loss of a delta and the end-winding
+        # factor of a candidate changed, so a repeated sweep mixed points of both sides on one chart.  ``phys`` is
+        # the digest of the solver's sources and of the material cards' content (optimization/physics_stamp), and
+        # ``sim`` what the evaluation reads from the Simulation block because no caller passes it (the excitation,
+        # the coupled eddy solve ...): a point solved with a block current was served for a sinusoidal one.
+        # v10 (2026-12-24, owner): the iron loss is the sum over the harmonics of the card's measured table for every
+        # steel (20SW1200 was on the three-coefficient formula, 20-30 % lower), and a delta winding's loop loss is in
+        # the copper loss; an older entry ranks candidates by the earlier losses.  ``phys`` tells the two apart as well;
+        # the version says it without the sources at hand.
+        "v": 10,
+        "phys": _physics_stamp.identity(),
+        "sim": _config_solve_inputs(),
         "sampling_purpose": sampling_purpose,
         # Physics the CALLER pinned for the whole run (rpm / connection / demag
         # / eddy from a descent plan).  A pinned run solves the pinned values no
@@ -507,6 +630,19 @@ def _eval_cache_key(overrides: Dict[str, float], current_a: float, steps: int,
         _mseg = None
     if _mseg is not None:
         payload["mseg"] = _mseg
+    if float(end_winding_factor or 0.0) <= 0.0:
+        # THE COIL an automatic end-winding factor is billed at.  The configuration's own bend radius, overhang and leads
+        # (``coil_overrides`` / ``cad_overrides``) move the copper length, its loss and its mass; they are no geometry key, so
+        # two configurations of one sheet shared their points.  A tag only where such an edit applies to THIS geometry.
+        try:
+            from motor_ai_sim.coil_build import coil_identity, coil_parameters
+            _geo_coil = dict(get_config().get("geometry") or {})
+            _geo_coil.update(overrides or {})
+            _coil = coil_identity(coil_parameters(_geo_coil))
+        except Exception:  # noqa: BLE001 — a key must never fail on a config hiccup
+            _coil = None
+        if _coil is not None:
+            payload["coil"] = _coil
     _cr_run = _RUN_COIL_REL.get()
     if _cr_run is not None:                      # a run at another wire cell than the stored block never shares an entry with one at it
         payload["cr"] = round(float(_cr_run), 4)
@@ -800,6 +936,7 @@ _SCAN_WORKERS = _scan_worker_count()   # 8 on the 12-core workstation, 6 on the 
 # Evals outside a registered job (a Sweep point's Apply check, the baseline
 # line button, a picked point's re-check) are single solves and are not
 # throttled, exactly like an interactive Simulation run.
+import contextlib as _contextlib_o
 import contextvars as _ctxv_o
 import itertools as _itertools_o
 
@@ -810,6 +947,73 @@ _OPT_JOB = _ctxv_o.ContextVar("optimizer_job_token", default=None)
 _RUN_MAGNET_T = _ctxv_o.ContextVar("optimizer_run_magnet_temp_c", default=None)
 #: the range a magnet temperature may be asked for (the Simulation field's own); NaN / Infinity fail it
 _MAGNET_T_MIN, _MAGNET_T_MAX = -60.0, 350.0
+#: The objective settings (penalties, hard limits) of the run this thread works for: ``{group name: dict}``, set by ``_OptimizerJob``.
+_RUN_SETTINGS = _ctxv_o.ContextVar("optimizer_run_settings", default=None)
+_RUN_SETTING_GROUPS: "List[_RunSettings]" = []
+
+
+class _RunSettings(MutableMapping):
+    """One group of objective settings of a run, under its old module-level name.
+
+    Several people may each have a run going (the job queue runs more than one campaign at a time), and a plain module dict was
+    ONE for all of them: starting a second run replaced the limits and the ripple weight the first one was being judged by.
+    Outside a run the group is the workspace's own (what ``begin_descent_state`` writes).  A run takes its own copy when it is
+    started and every eval thread of it reads that copy; what the run changes (the ripple ramp) also shows in the workspace's."""
+
+    def __init__(self, name: str, **defaults: Any) -> None:
+        self._name = str(name)
+        self._off = dict(defaults)
+        self._ws = _WSP.ws_map("optimization.run_settings." + self._name, 16, seed=lambda: dict(defaults))
+        _RUN_SETTING_GROUPS.append(self)
+
+    def _target(self):
+        run = _RUN_SETTINGS.get()
+        return self._ws if run is None else run[self._name]
+
+    def __getitem__(self, key):
+        return self._target()[key]
+
+    def __setitem__(self, key, value) -> None:
+        self._ws[key] = value
+        run = _RUN_SETTINGS.get()
+        if run is not None:
+            run[self._name][key] = value
+
+    def __delitem__(self, key) -> None:
+        del self._target()[key]
+
+    def __iter__(self):
+        return iter(list(self._target()))
+
+    def __len__(self) -> int:
+        return len(self._target())
+
+    def __repr__(self) -> str:                                  # pragma: no cover
+        return "<%s %r>" % (self._name, dict(self))
+
+
+def _capture_run_settings(judged: bool = True) -> Dict[str, Dict[str, Any]]:
+    """The objective settings as they stand for the caller, for the run it is about to start.  ``judged=False`` = none of them:
+    a sweep, a refinement and a screening study only report, and the limits of a search must not reach their evaluations."""
+    return {g._name: dict(g if judged else g._off) for g in _RUN_SETTING_GROUPS}
+
+
+def _bind_run_settings(fn, judged: bool = True):
+    """``fn`` run with the objective settings as they stand NOW (the worker may wait in the job queue for a long time);
+    ``judged=False``: with none (see ``_capture_run_settings``).  The materials of the request go with them."""
+    held = _capture_run_settings(judged)
+    fn = _bind_materials(fn)
+
+    @functools.wraps(fn)
+    def _run(*a, **kw):
+        tok = _RUN_SETTINGS.set(held)
+        try:
+            return fn(*a, **kw)
+        finally:
+            _RUN_SETTINGS.reset(tok)
+    return _run
+
+
 _opt_jobs_cond = threading.Condition()
 _opt_jobs_inflight: Dict[int, int] = {}          # token -> evals in flight
 _opt_jobs_kind: Dict[int, str] = {}              # token -> "scan" / "descent" / …
@@ -843,6 +1047,7 @@ class _OptimizerJob:
     def __init__(self, kind: str, binding: "Optional[_MB.MachineBinding]" = None,
                  magnet_temp_c: Optional[float] = None):
         self.kind = str(kind or "")
+        self._settings_tok = None
         self._magnet_t = magnet_temp_c
         self._magnet_tok = None
         self.token: Optional[int] = None
@@ -862,6 +1067,8 @@ class _OptimizerJob:
         self._ctx_tok = _OPT_JOB.set(self.token)
         if self._magnet_t is not None:
             self._magnet_tok = _RUN_MAGNET_T.set(float(self._magnet_t))
+        if _RUN_SETTINGS.get() is None:
+            self._settings_tok = _RUN_SETTINGS.set(_capture_run_settings(judged=self.kind != "scan"))
         # THE MACHINE THIS RUN STARTED ON (incident 2026-10-29, see
         # machine_binding): every eval of the campaign - pool workers included,
         # they run in a copy of this context - is checked against it.  A caller
@@ -902,6 +1109,12 @@ class _OptimizerJob:
             except (ValueError, RuntimeError):
                 pass
             self._magnet_tok = None
+        if self._settings_tok is not None:
+            try:
+                _RUN_SETTINGS.reset(self._settings_tok)
+            except (ValueError, RuntimeError):
+                pass
+            self._settings_tok = None
         if self._bind_tok is not None:
             try:
                 _MB.CURRENT.reset(self._bind_tok)
@@ -1120,9 +1333,43 @@ _EVAL_THREAD_KEYS = ("MKL_NUM_THREADS", "OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS
                      "NUMEXPR_NUM_THREADS", "VECLIB_MAXIMUM_THREADS")
 
 
-# Evals the sweep fan-out runs at the same time (set around its submits; the
+# Evals a fan-out runs at the same time (set around its submits; the
 # workspace pool copies the context into its workers).  None = a single eval.
 _EVAL_SIBLINGS = _ctxv_o.ContextVar("eval_siblings", default=None)
+
+
+@_contextlib_o.contextmanager
+def _evals_together(n: int):
+    """The evaluations submitted inside run up to ``n`` at a time.  Each one's memory guard then counts on the n-th part of the
+    container and changes to the marching method when its solve does not fit.  Only the sweep said it: every other fan-out let each
+    of its solves count on the whole container, and the container was killed with all of them (five searches, most of them in their
+    final solves, after hours of work)."""
+    tok = _EVAL_SIBLINGS.set(max(1, int(n)))
+    try:
+        yield
+    finally:
+        _EVAL_SIBLINGS.reset(tok)
+
+
+def _free_memory_mb() -> Optional[float]:
+    """Memory the evaluations may still take (MB): what is left under the container's limit or free on the machine, the smaller of
+    the two.  ``None`` when neither can be read."""
+    try:
+        from motor_ai_sim.solve_pool import _mem_available
+        left = _mem_available()
+    except Exception:  # noqa: BLE001 - planning only
+        return None
+    return None if left is None else float(left) / 2.0 ** 20
+
+
+def _fit_in_memory(n: int, need_mb: Any) -> int:
+    """``n`` evaluations at a time, or as many as the free memory holds when each needs ``need_mb`` (MEASURED on one of them, at the
+    same steps and gap rows); one at least.  The 0.85 is the share the solver's own guard allows, the 1.05 the spread of the meshes
+    of neighbouring designs.  Need or memory unknown: ``n``."""
+    need, free = _pareto._f(need_mb), _free_memory_mb()
+    if not need or need <= 0 or not free or free <= 0:
+        return max(1, int(n))
+    return max(1, min(int(n), int(0.85 * free / (1.05 * need))))
 
 
 # The wire cell (coil_rel) a RUN solves with when it is not the one in the machine's stored Mesh block: the Optimization / Simulation
@@ -1311,7 +1558,65 @@ def eval_hang_cap(median_s: float, expect_s: float, sampling_purpose: str) -> fl
     if sampling_purpose == _FINAL_PURPOSE:
         cap = min(_FINAL_CAP_MAX_S, max(cap, _FINAL_COST_FACTOR * max(4.0 * median_s, 3.0 * expect_s)))
     return cap
+
+
 _FINAL_OK_PURPOSES = ("cogging_quality", "standard")
+#: Owner rule 2026-11-17 for everything that is stored or shown as a RESULT (a search runs at 48 steps and one row).
+_FINAL_MIN_STEPS, _FINAL_MIN_ROWS = 96, 2.0
+
+
+def _final_resolution(steps: int, gap_layers, overrides: Optional[Dict[str, Any]] = None) -> tuple[int, float]:
+    """``(steps per electrical period, gap rows per side)`` a FINAL evaluation is ordered with: the Simulation preset's for this
+    machine (96 or more steps, nine per cogging cycle; two rows) and never fewer than the run itself used.
+
+    The finals kept the search's one row, and the solver raised their steps only to six per cogging cycle: 72 or 80 on a
+    12-slot / 14-pole or 24-slot / 28-pole machine.  At 72 steps the ripple under load reads up to 14 % low and the cogging up
+    to 19 % (steps-per-period study 2026-11-16); from 96 on the error is within 5 %."""
+    from motor_ai_sim import mesh_presets as _MP
+    geo = dict(get_config().get("geometry") or {}, **(overrides or {}))
+    rows = float(_MP.load()["presets"]["simulation"]["gap_layers"]["value"])
+    return (max(int(steps), int(_MP.steps_for("simulation", geo)), _FINAL_MIN_STEPS),
+            max(float(_resolve_gap_layers(gap_layers)[0]), rows, _FINAL_MIN_ROWS))
+
+
+#: What the second gap row costs beside the frames: 40 mm 12s14p 366 s at 48 / 1 against 1348 s at 108 / 2, 200 mm 24s28p 169 s
+#: against 639 s (2026-12-24, periodic method, one thread) = 1.64 and 1.68 times the ratio of the frames.
+_FINAL_ROWS_TIME = 1.65
+
+
+def _final_solves_quote(s_per_eval: float, steps: int, gap_layers, workers: int, finalists: int = 3) -> Dict[str, Any]:
+    """What the final validation of a run costs: baseline A alone, then baseline B and the finalists together, each at the final
+    resolution.  A solve's time grows with its frames and with the finer gap; ``s_per_eval`` is the price of one evaluation of the
+    search."""
+    fs, rows = _final_resolution(int(steps), gap_layers)
+    one = float(s_per_eval) * fs / float(max(1, int(steps)))
+    if rows > float(_resolve_gap_layers(gap_layers)[0]) + 1e-9:
+        one *= _FINAL_ROWS_TIME
+    together = max(1, min(1 + int(finalists), int(workers)))
+    return {"n_solves": 2 + int(finalists), "steps_per_period": fs, "gap_layers": rows, "s_per_solve": round(one, 2),
+            "wall_seconds": int(round(one * (1 + math.ceil((1 + int(finalists)) / float(together))))),
+            "cpu_seconds": int(round(one * (2 + int(finalists))))}
+
+
+def _eval_resolution(purpose: str, steps: int, gap_layers, overrides: Optional[Dict[str, Any]] = None):
+    """The pair ONE evaluation of a run is ordered with: the run's own for a candidate, ``_final_resolution`` for a final solve."""
+    return _final_resolution(steps, gap_layers, overrides) if purpose in _FINAL_OK_PURPOSES else (int(steps), gap_layers)
+
+
+def _final_sampling(r: Dict[str, Any]) -> tuple[bool, str]:
+    """Is ``r`` sampled as a final result: a final purpose, six raw samples per cogging cycle, and the DELIVERED steps and gap
+    rows (what the solver reports, never what was ordered) at the owner's minimum?"""
+    if r.get("cogging_sampling_purpose") not in _FINAL_OK_PURPOSES:
+        return False, "FEM result did not use final-quality (cogging) sampling"
+    if r.get("cogging_sampling_final_quality_sufficient") is not True:
+        return False, "raw angular sampling is below final-quality resolution"
+    for key, least, what in (("n_steps_per_period_solved", _FINAL_MIN_STEPS, "steps per electrical period"),
+                             ("gap_layers_per_side", _FINAL_MIN_ROWS, "gap rows per side")):
+        got = _pareto._f(r.get(key))
+        if got is None or got < least - 1e-9:
+            return False, "solved with %s %s; a final result needs %g" % ("an unknown number of" if got is None else "%g" % got,
+                                                                         what, least)
+    return True, ""
 
 
 # ── FIX E: a standard re-solve continues the optimization run's warm state ───
@@ -1670,6 +1975,7 @@ def _subprocess_eval(overrides: Dict[str, float], current_a: float, steps: int,
     # that machine and filed under this run.  Refuse it before it costs a core;
     # nothing is logged - it was never computed.
     _mb = _MB.current()
+    _own = get_request_materials()
     _bkeys = tuple(k for k in (overrides or {}) if k != "gamma_deg")
     _bound_fp = (_mb.fingerprint_full or None) if _mb is not None else None
     if _mb is not None:
@@ -1717,6 +2023,8 @@ def _subprocess_eval(overrides: Dict[str, float], current_a: float, steps: int,
                           else {"connection": str(connection)}),
                        # opt-in unexcited no-load eval (Sweep "Cogging pp"); absent otherwise
                        **({"no_load": True} if no_load else {}),
+                       # the run's own materials (absent: the stored machine's, read by the process itself)
+                       **({"materials": _own} if _own else {}),
                        **({"report_demag_loss": True} if _reports_demag(report_demag_loss) else {})})
     import time as _t_eval
     # What this eval was solved WITH -- provenance for the eval log (schema 2).
@@ -1734,6 +2042,7 @@ def _subprocess_eval(overrides: Dict[str, float], current_a: float, steps: int,
         "rpm": (None if rpm is None else float(rpm)),
         "magnet_temp_c": (None if magnet_temp_c is None else float(magnet_temp_c)),
         "n_parallel": n_parallel, "connection": connection,
+        **({"materials": {**_own, "materials": sorted(_own.get("materials") or {})}} if _own else {}),      # the cards by name
     }
     # One CPU budget across concurrent optimizer jobs (item 4): wait for this
     # job's slot BEFORE the clock starts, so a queued eval is neither timed nor
@@ -2143,7 +2452,7 @@ def refine_designs(req: RefineRequest):
     t = threading.Thread(target=_WSP.bind(_JOBS.as_job(          # Stage 4: queue slot
                              "optimizer.refine",
                              priority=_JOBS.Priority.CAMPAIGN,
-                             run_id=req.run_id)(_refine_worker)),
+                             run_id=req.run_id)(_bind_run_settings(_refine_worker, judged=False))),
                          args=(designs, steps, _sim_coil_temp_c(req.coil_temp_c), req.run_id),
                          daemon=True)
     t.start()
@@ -2250,11 +2559,36 @@ def _refuse_cogging_alone(measured: bool) -> None:
         raise ValueError("a cogging limit needs cogging_pp = true (the no-load solve that measures it)")
 
 
+def _sweep_axis(lo: float, hi: float, step: float) -> List[float]:
+    """The values of one swept variable: from ``lo`` in steps, never past ``hi``, as the page counts them (``buildGrid``).  A
+    value a rounding error away from ``hi`` is ``hi``.  Half a step was allowed beyond it: 1.0 to 2.0 in steps of 0.35 solved
+    2.05, a value nobody had asked for."""
+    n = int(math.floor((hi - lo) / step + 1e-3))
+    vals = [lo + i * step for i in range(n + 1)]
+    if abs(vals[-1] - hi) < step * 1e-3:
+        vals[-1] = hi
+    return vals
+
+
+def _refuse_cut_grid(variables: List[Dict[str, Any]], max_geom: int) -> None:
+    """422 when the variables define more geometries than the sweep may solve.  The grid was cut at the limit without a word, and
+    the chart of the first ``max_geom`` geometries looked like the whole range."""
+    n = 1
+    for v in variables:
+        if v.get("name") in ("current_a", "rpm"):
+            continue
+        lo, hi, st = float(v["min"]), float(v["max"]), float(v.get("step") or 0.0)
+        n *= 1 if hi <= lo else (len(_sweep_axis(lo, hi, st)) if v.get("mode") == "sweep" and st > 0 else 4)
+    if n > max_geom:
+        raise HTTPException(status_code=422, detail=(
+            "this sweep has %d geometries, %d are allowed: take larger steps, narrower ranges or fewer variables" % (n, max_geom)))
+
+
 def _enumerate_geometries(variables: List[Dict[str, Any]], max_geom: int,
                           n_opt: int, seed: int) -> List[Dict[str, float]]:
     """Build the candidate geometry list: sweep vars take their grid values
     (min:step:max), optimize vars take n_opt evenly-spaced values; the Cartesian
-    product is capped (deterministic subsample) at max_geom."""
+    product, at most ``max_geom`` (a request beyond it is refused before it gets here: ``_refuse_cut_grid``)."""
     import numpy as np, itertools
     gvars = [v for v in variables if v.get("name") not in ("current_a", "rpm")]
     if not gvars:
@@ -2263,8 +2597,7 @@ def _enumerate_geometries(variables: List[Dict[str, Any]], max_geom: int,
     for v in gvars:
         lo, hi = float(v["min"]), float(v["max"])
         if v.get("mode") == "sweep" and float(v.get("step", 0)) > 0 and hi > lo:
-            st = float(v["step"])
-            vals = list(np.arange(lo, hi + st * 0.5, st))
+            vals = _sweep_axis(lo, hi, float(v["step"]))
         elif hi > lo:
             vals = list(np.linspace(lo, hi, max(2, int(n_opt))))
         else:
@@ -2372,6 +2705,8 @@ def _point_from_eval(out: Dict[str, Any], ov: Dict[str, float], I: float,
     return {"overrides": ov, "current_a": I, "geom_id": gi, "op_index": oi,
             "fem": True, "feasible": False, "eligible": False,
             "final_validation_status": "failed", "apply_eligible": False,
+            # the machine was changed under the sweep: no verdict on this geometry (the points never started say the same)
+            **({"source_changed": True} if out.get("source_changed") else {}),
             "error": out.get("error", "eval failed")}
 
 
@@ -2833,8 +3168,14 @@ def _scan_worker(variables, operating_points, steps, coil_temp_c, ripple_max,
                 _req_body.update({"cogging_pp": True, "cogging_max_nm": float(cogging_max_nm),
                                   "efficiency_min_pct": float(efficiency_min_pct),
                                   "torque_min_nm": float(torque_min_nm)})
-                if magnet_temp_c is not None:
-                    _req_body["magnet_temp_c"] = float(magnet_temp_c)
+            # Both change the SOLVE of a point and belong to every sweep that set them: they were kept only beside cogging_pp (the
+            # temperature) or never (the screen), so a continued sweep solved its second half with other magnets.
+            if magnet_temp_c is not None:
+                _req_body["magnet_temp_c"] = float(magnet_temp_c)
+            if cogging_screen:
+                _req_body["cogging_screen"] = True
+            if get_request_materials():         # the sweep's own materials: a continued one has no request to read them from
+                _req_body["materials"] = get_request_materials()
             _total_pts = len(_enumerate_geometries(variables, int(max_geom), n_opt=4, seed=seed)) * len(operating_points)
             if with_baseline:
                 _total_pts += 1
@@ -2907,6 +3248,7 @@ def _scan_worker(variables, operating_points, steps, coil_temp_c, ripple_max,
         # MAGNET TEMPERATURE of this sweep as the server resolves it (requested / used / source / card): stamped on every point and
         # in scan_params.  Blank = the card as written; nothing about the solve changes.
         _mag_rec = _magnet_record(magnet_temp_c)
+        _phys0 = _physics_stamp.identity()      # the solver and the material cards this sweep starts with
 
         def _mk_point(out, ov, I, gi, oi, g, rpm=None, source_fp=None):
             pt = _point_from_eval(out, ov, I, gi, oi, ripple_max)
@@ -3085,6 +3427,14 @@ def _scan_worker(variables, operating_points, steps, coil_temp_c, ripple_max,
                                         gamma_deg=g)
             return i, _with_cogging(_mk_point(out, ov, I, gi, oi, g, oprpm, fp_before), geo_ov)
 
+        def _dead(i_t, exc):
+            """The failed point of an evaluation that raised: it stays on the chart and in the count with its reason, like any
+            other point that did not solve.  It used to vanish, and the sweep ended with fewer points than it was asked for."""
+            i, (gi, oi, ov, I, opg, _oprpm) = i_t
+            log.warning("sweep point %s at %.4g A failed: %s: %s", ov, I, type(exc).__name__, exc)
+            return i, dict(_point_from_eval({"ok": False, "error": "the evaluation failed: %s" % (str(exc) or type(exc).__name__)},
+                                            ov, I, gi, oi, ripple_max), gamma_deg=float(ov.get("gamma_deg", opg)))
+
         # PREFILL: instantly plot every point already in the cache (from prior
         # sweeps — survives a backend restart via .scan_cache.jsonl) with NO FEM
         # re-run, then compute ONLY the misses.  This is what makes a re-run's
@@ -3193,9 +3543,11 @@ def _scan_worker(variables, operating_points, steps, coil_temp_c, ripple_max,
                 i0, pt0 = _do(misses[0])
                 points[i0] = pt0
                 done += 1
-            except Exception as _e_sf:   # noqa: BLE001 — a dead first point
-                log.warning("sweep: the solo first point failed (%s); the "
-                            "rest fan out cold", _e_sf)
+            except Exception as _e_sf:   # noqa: BLE001 — a dead first point: the rest fan out cold
+                if not _scan_state["cancel"]:
+                    i0, pt0 = _dead(misses[0], _e_sf)
+                    points[i0] = pt0
+                    done += 1
             finally:
                 _solo_ctx["threads"] = None      # the fan-out stays one-thread
             misses = misses[1:]
@@ -3208,7 +3560,7 @@ def _scan_worker(variables, operating_points, steps, coil_temp_c, ripple_max,
         ex = ThreadPoolExecutor(max_workers=_n_pool)
         _sib_tok = _EVAL_SIBLINGS.set(min(len(misses), _n_pool))
         try:
-            futs = [ex.submit(_do, it) for it in misses]
+            futs = {ex.submit(_do, it): it for it in misses}
         finally:
             _EVAL_SIBLINGS.reset(_sib_tok)
         try:
@@ -3234,8 +3586,10 @@ def _scan_worker(variables, operating_points, steps, coil_temp_c, ripple_max,
                 for fut in just_done:
                     try:
                         i, pt = fut.result()
-                    except Exception:      # a single dead eval must not stall the sweep
-                        continue
+                    except Exception as exc:  # noqa: BLE001 - a single dead eval must not stall the sweep
+                        if _scan_state["cancel"]:
+                            continue          # ended by Stop: no failure
+                        i, pt = _dead(futs[fut], exc)
                     points[i] = pt
                     done += 1
                     # SWEEP JOURNAL: mark this point as done
@@ -3290,8 +3644,11 @@ def _scan_worker(variables, operating_points, steps, coil_temp_c, ripple_max,
         # baseline = current motor at operating point 0 (real FEM) — skipped on
         # a Stop so the partial result shows immediately, and skipped unless the
         # request asked for it (with_baseline; a cached eval is still attached).
+        # "The current motor at operating point 0" is at that point's SPEED as well: it was solved at the speed of the loaded
+        # configuration, and an anchor at 3000 rpm beside a family swept at 9000 rpm says nothing about the family.
+        _bR = float(operating_points[0]["rpm"]) if operating_points[0].get("rpm") else None
         _bck0 = _cache_key({}, float(operating_points[0].get("current_a", 85.0)),
-                           float(operating_points[0].get("gamma_deg", 0.0)))
+                           float(operating_points[0].get("gamma_deg", 0.0)), _bR)
         if (_scan_state["cancel"] or _src_changed
                 or (not with_baseline and _EVAL_CACHE.get(_bck0) is None)):
             baseline = {"feasible": False, "fem": True, "overrides": {}}
@@ -3303,7 +3660,7 @@ def _scan_worker(variables, operating_points, steps, coil_temp_c, ripple_max,
             # op γ = 12° the anchor was a different operating point than the
             # family it anchors, labeled as the same one.
             _bG = float(operating_points[0].get("gamma_deg", 0.0))
-            _bck = _cache_key({}, _bI, _bG)
+            _bck = _cache_key({}, _bI, _bG, _bR)
             base_out = _EVAL_CACHE.get(_bck)
             if base_out is None:
                 base_out = _subprocess_eval({}, _bI, steps, coil_temp_c, n_periods=_NPER,
@@ -3316,6 +3673,7 @@ def _scan_worker(variables, operating_points, steps, coil_temp_c, ripple_max,
                                        airgap_macro=airgap_macro,
                                        iron_template=iron_template, geo_mesh=geo_mesh,
                                        element_order=element_order, demag=demag,
+                                       rpm=_bR, owner="scan",
                                        magnet_temp_c=magnet_temp_c,
                                        **({"ripple_pct_gate": False} if cogging_screen else {}),
                                        **({"report_demag_loss": True} if cogging_pp and demag else {}),
@@ -3323,6 +3681,8 @@ def _scan_worker(variables, operating_points, steps, coil_temp_c, ripple_max,
                 if base_out and base_out.get("ok"):
                     _store_eval(_bck, base_out)
             baseline = _point_from_eval(base_out, {}, _bI, -1, 0, ripple_max)
+            baseline["gamma_deg"] = _bG
+            baseline["rpm"] = _bR or float((get_config().get("simulation") or {}).get("rpm", 0.0) or 0.0)
             if not (cogging_pp and demag):
                 baseline.pop("demag_loss_pct", None)
             if _cog is not None and baseline.get("feasible"):
@@ -3386,6 +3746,8 @@ def _scan_worker(variables, operating_points, steps, coil_temp_c, ripple_max,
                              "cfg_fp": (_bind.fingerprint_full if _bind is not None
                                         else _config_fingerprint()),
                              "validation_provenance_version": 1,
+                             # the solver and the material cards the sweep started with (seed_cache)
+                             "physics": _phys0,
                              "sampling_purpose": "optimization"},
         }
         if _cog is not None:        # absent unless asked: the saved sweep keeps what was measured
@@ -3511,6 +3873,12 @@ def _resolve_run_settings(rs, mode: str, body_magnet=None):
         _why = typed_magnet_temp_refusal(mt)      # the same limit the Simulation run refuses
         if _why:
             raise HTTPException(status_code=422, detail=_why)
+    # What the FINAL designs of this run are solved with (a sweep has none).  A display note: not part of the digest or the token.
+    _st = out["settings"]
+    _n, _rows = _final_resolution(_st["steps_per_period"], _st["gap_layers"])
+    out["finalist_note"] = (None if mode == "sweep" or (_n, _rows) == (int(_st["steps_per_period"]), float(_st["gap_layers"])) else
+                            {"min_steps": _n, "run_steps": int(_st["steps_per_period"]), "min_rows": _rows,
+                             "run_rows": float(_st["gap_layers"]), "reason": "simulation_preset"})
     if rs.expect_token is not None and str(rs.expect_token) != str(out["token"]):
         raise HTTPException(status_code=409, detail=(
             "the run settings changed since the panel showed them (the machine now resolves to other settings, e.g. the sectors); "
@@ -3738,6 +4106,7 @@ def prepare_scan(req: ScanRequest) -> Dict[str, Any]:
     # 48-frame floor here would mask that policy. Independent PWM/carrier
     # resolution guards remain in place.
     max_geom = max(1, min(int(req.max_geometries), 400))
+    _refuse_cut_grid(variables, max_geom)
     mesh_size, min_size, _mesh_clamped = _mesh_sizes(req, _preset_rec)
     # FEM symmetry — single source: the Mesh tab (same build the Simulation uses),
     # so the sweep's ripple matches the Simulation for an identical geometry.
@@ -3893,7 +4262,7 @@ def scan_designs(req: ScanRequest):
     # spawns and the stores it writes are all that caller's.
     _new_scan_thread = threading.Thread(target=_WSP.bind(_JOBS.as_job(
                          "optimizer.scan", priority=_JOBS.Priority.CAMPAIGN,
-                         run_id=req.run_id)(_scan_worker)),
+                         run_id=req.run_id)(_bind_materials(_scan_worker))),
                      args=plan["args"],
                      # The machine the sweep is requested ON: the worker may
                      # wait in the job queue and must not adopt whatever is
@@ -4080,12 +4449,13 @@ def _scan_validation_inputs(result: Dict[str, Any], req: ScanValidateRequest
             point["source_cfg_fp"] == source_fp
     if not machine_ok:
         raise HTTPException(status_code=409, detail=_machine_changed_detail(machine, swept))
+    steps, rows = _final_resolution(steps, sp["gap_layers"], geo_ov)      # a point that is validated is a final point
     args = {"overrides": geo_ov, "current_a": current, "steps": steps,
             "coil_temp_c": sp["coil_temp_c"], "n_periods": 1.0,
             "gamma_deg": gamma, "rpm": rpm,
             "mesh_size_mm": sp["mesh_size_mm"], "min_size_mm": sp["min_size_mm"],
             "pole_copy": sp["pole_copy"], "torque_filter": sp["torque_filter"],
-            "n_sectors": sp["n_sectors"], "gap_layers": sp["gap_layers"],
+            "n_sectors": sp["n_sectors"], "gap_layers": rows,
             "end_winding_factor": sp["end_winding"], "rotor_eddy": sp["rotor_eddy"],
             "hi_fidelity": sp["hi_fidelity"], "structured_gap": sp["structured_gap"],
             "airgap_macro": sp["airgap_macro"], "iron_template": sp["iron_template"],
@@ -4279,6 +4649,10 @@ def seed_cache(req: SeedCacheRequest):
                          "— its exact solver settings are unknown, so seeding "
                          "it would file the points under the wrong key. Re-run "
                          "the sweep once; new results seed fine."}
+    if sp.get("physics") != _physics_stamp.identity():
+        return {"seeded": 0, "cache_size": len(_EVAL_CACHE),
+                "error": "the stored sweep was solved by another version of the solver or with other material cards; "
+                         "its points are not the answer of the present one. Re-run the sweep."}
     if isinstance(sp.get("magnet"), dict) and sp["magnet"].get("requested") is not None:
         return {"seeded": 0, "cache_size": len(_EVAL_CACHE),
                 "error": "the stored sweep was solved at a typed magnet temperature (%g C); its cache keys carry it and are not "
@@ -4330,10 +4704,9 @@ def seed_cache(req: SeedCacheRequest):
 def clear_cache():
     """Wipe the persistent FEM eval cache (memory + .scan_cache.jsonl) so the NEXT
     sweep recomputes EVERY point from scratch.  The cache normally makes re-running
-    the same grid instant (deterministic inputs → same outputs); this is the explicit
-    "give me fresh numbers" escape hatch for when the inputs are identical but the
-    solver code changed (the key can't see code edits).  Wired to the sweep panel's
-    "Clear result" button, so Clear → Run always recomputes."""
+    the same grid instant (deterministic inputs → same outputs; a change of the solver or
+    of a material card is part of the key); this is the explicit "give me fresh numbers"
+    button.  Wired to the sweep panel's "Clear result" button, so Clear → Run always recomputes."""
     with _eval_cache_lock:
         n = len(_EVAL_CACHE)
         _EVAL_CACHE.clear()
@@ -4408,7 +4781,7 @@ def doe_start(req: DoeRequest):
                 _doe_state["running"] = False
 
     threading.Thread(target=_WSP.bind(_JOBS.as_job(          # Stage 3 + Stage 4
-        "optimizer.doe", priority=_JOBS.Priority.CAMPAIGN)(_worker)),
+        "optimizer.doe", priority=_JOBS.Priority.CAMPAIGN)(_bind_run_settings(_worker, judged=False))),
         daemon=True).start()
     return {"started": True, "n": int(req.n)}
 
@@ -5083,16 +5456,13 @@ def _pt(out: Dict[str, Any], kind: str):
             # they are already in the eval result.  ~40 bytes more per point.
             "p_loss_w": r.get("P_loss_total_W"),
             "v_peak": r.get("V_peak"),
+            "v_line_peak": r.get("V_line_peak_V"),     # what the voltage limit of a run is checked on
             "j_coil": r.get("J_coil_A_per_mm2"),
             "overrides": {k: v for k, v in ov.items() if k != "gamma_deg"},
             "current_a": out.get("current_a") or r.get("current_a"),
             "gamma_deg": ov.get("gamma_deg"),
-            # "standard" is the UI's label for FINAL quality: a final-purpose
-            # re-solve with >= 6 raw samples per cogging cycle.
-            "sampling_quality": ("standard" if r.get("cogging_sampling_purpose")
-                                 in _FINAL_OK_PURPOSES
-                                 and r.get("cogging_sampling_final_quality_sufficient") is True
-                                 else "preliminary"),
+            # "standard" is the UI's label for FINAL quality (``_final_sampling``).
+            "sampling_quality": "standard" if _final_sampling(r)[0] else "preliminary",
             # Only in a run that measures cogging (absent otherwise: the point is unchanged).
             **({"cogging_pp": r.get("cogging_pp_Nm")} if "cogging_pp_Nm" in r else {}),
             **({"rotor_sf": r.get("rotor_sf")} if "rotor_sf" in r else {}),
@@ -5191,29 +5561,42 @@ def _make_bline(base_m: Dict[str, Any], bump_m: Dict[str, Any],
             **({"shaft_conv": 1} if base_m.get("shaft_convention") == "fe_on_shaft_k3d_v1" else {})}
 
 
-_RIPPLE_PEN_LAM = {"v": 0.0, "v0": 0.0}
+def _end_without_reference(reason: str) -> None:
+    """A run that ends because one of its two reference solves (the baseline A, or B at the higher current) gave no result.  When
+    it was STOPPED the solve was killed: nothing is wrong with the design, and the run ends without an error."""
+    with _descent_lock:
+        _descent_state["error"] = None if _descent_state.get("cancel") else reason
+
+
+def _bumped_current(base: Dict[str, Any], requested: float, bump_pct: float) -> float:
+    """The current of point B of the baseline line: ``bump_pct`` above the one point A was SOLVED at.  A run with a torque
+    target solves A at the current that gives the torque; B above the REQUESTED current was then 5 to 20 % above A, not 10."""
+    return float(base.get("current_a") or requested) * (1.0 + max(0.0, float(bump_pct)) / 100.0)
+
+
+_RIPPLE_PEN_LAM = _RunSettings("ripple_penalty", v=0.0, v0=0.0)
 # "v"  = the LIVE ripple-penalty weight _descent_cost reads (escalated across
 #        box-walk rounds by the continuation ramp below).
 # "v0" = the run's INITIAL weight from DescentRequest.ripple_penalty_lambda; the
 #        ramp is disabled when v0 == 0 (ripple then stays a chart-only gate).
-# One descent runs at a time, so a module global is safe.
+# This group and the ones below belong to ONE run (``_RunSettings``): runs of other people go on at the same time.
 _RIPPLE_RAMP      = 2.0    # ×λ per box-walk round while ripple is still over the gate
 _RIPPLE_RAMP_CAP  = 16.0   # λ never exceeds v0·cap (bounded escalation)
 _RIPPLE_OVER_TOL  = 0.3    # %-points slack before a design counts as "over the gate"
-_THD_PEN = {"lam": 0.0, "max": 5.0}   # >0 → _descent_cost penalises THD_LL_pct over
-                                      # thd_max_pct (same per-run-global pattern)
-# Opt-in objective + HARD limits (per-run globals, the same pattern; 0 = off).  A design that
+_THD_PEN = _RunSettings("thd_penalty", lam=0.0, max=5.0)   # >0 → _descent_cost penalises THD_LL_pct over
+                                      # thd_max_pct
+# Opt-in objective + HARD limits (0 = off).  A design that
 # breaks a limit costs _HARD_LIMIT_COST plus its relative overshoot, so it never beats a feasible
 # one and the search still sees which way to go.  "mode" None/"" = the request's own objective.
-_RUN_LIMITS = {"mode": "", "eff_min": 0.0, "j_max": 0.0, "vll_max": 0.0}
+_RUN_LIMITS = _RunSettings("limits", mode="", eff_min=0.0, j_max=0.0, vll_max=0.0)
 _HARD_LIMIT_COST = 1000.0
-# Opt-in cogging measurement of the run (same per-run-global pattern): steps 0 = not measured,
+# Opt-in cogging measurement of the run: steps 0 = not measured,
 # max 0 = no cap.  Set together with _RUN_LIMITS by begin_descent_state, cleared with it.
-_COG_LIMIT = {"max": 0.0, "steps": 0}
-# Opt-in rotor mechanics limit (same per-run-global pattern): sf_min 0 = off.
-_MECH_LIMIT = {"sf_min": 0.0, "rpm": 0.0, "mesh_mm": 1.0, "timeout_s": 0.0}
-# Opt-in demagnetisation limit (same per-run-global pattern): max_pct 0 = off.
-_DEMAG_LIMIT = {"max_pct": 0.0}
+_COG_LIMIT = _RunSettings("cogging_limit", max=0.0, steps=0)
+# Opt-in rotor mechanics limit: sf_min 0 = off.
+_MECH_LIMIT = _RunSettings("mech_limit", sf_min=0.0, rpm=0.0, mesh_mm=1.0, timeout_s=0.0)
+# Opt-in demagnetisation limit: max_pct 0 = off.
+_DEMAG_LIMIT = _RunSettings("demag_limit", max_pct=0.0)
 
 
 def _reports_demag(asked: bool) -> bool:
@@ -5243,6 +5626,7 @@ def _defined_cogging(m: Dict[str, Any]) -> Optional[float]:
 
 
 _COGGING_TEMP_C = 20.0     # owner rule: cogging is measured at 20 C
+_COG_SCALE_FLOOR_NM = 1e-3  # smallest reference cogging [N*m] the min_cogging objective is normalised by
 _COGGING_RPM = 100.0       # no current, no eddy: the speed only sets the time axis
 
 
@@ -5250,15 +5634,16 @@ def _attach_cogging(o: Dict[str, Any], dd: Dict[str, float], memo: Dict[tuple, D
                     lock, eval_kw: Dict[str, Any]) -> Dict[str, Any]:
     """Add the candidate's no-load cogging torque to a successful load eval (opt-in run only).
 
-    One extra solve per GEOMETRY (memo: the target-torque rescale, the final re-solve and the
-    baseline reuse it), run in the caller's own worker, so it never adds a parallel process.  The
-    value is kept only at final sampling quality (>= 6 raw samples per cogging cycle); otherwise
-    ``cogging_pp_Nm`` is None and a cap or the objective treats the design as broken."""
+    One extra solve per GEOMETRY and number of gap rows (memo: the target-torque rescale and the baseline reuse it; a final
+    re-solve has its own two rows), run in the caller's own worker, so it never adds a parallel process.  The
+    value is kept only at final sampling quality (>= 6 raw samples per cogging cycle) and with every ordered step delivered;
+    otherwise ``cogging_pp_Nm`` is None and a cap or the objective treats the design as broken.  ``cogging_steps_per_period``
+    is the number the solver delivered."""
     if not _cogging_on() or not isinstance(o, dict) or not o.get("ok") \
             or not isinstance(o.get("res"), dict):
         return o
     geo = {k: v for k, v in dd.items() if k != "gamma_deg"}
-    key = tuple(sorted((k, round(float(v), 6)) for k, v in geo.items()))
+    key = (eval_kw.get("gap_layers"),) + tuple(sorted((k, round(float(v), 6)) for k, v in geo.items()))
     steps = int(_COG_LIMIT["steps"])
     with lock:
         rec = memo.get(key)
@@ -5267,10 +5652,13 @@ def _attach_cogging(o: Dict[str, Any], dd: Dict[str, float], memo: Dict[tuple, D
                              rotor_eddy=False, demag=False, magnet_temp_c=_COGGING_TEMP_C,
                              rpm=_COGGING_RPM, ripple_pct_gate=False,
                              sampling_purpose="cogging_quality", owner="descent", **eval_kw)
-        pp, err = None, None
+        pp, err, got = None, None, None
         if c.get("ok") and isinstance(c.get("res"), dict):
             r = c["res"]
-            if r.get("cogging_sampling_final_quality_sufficient") is True:
+            got = r.get("n_steps_per_period_solved")
+            if got is not None and int(got) < steps:
+                err = "cogging solve delivered %d of the %d ordered steps" % (int(got), steps)
+            elif r.get("cogging_sampling_final_quality_sufficient") is True:
                 pp = _defined_cogging({"cogging_pp_Nm": r.get("T_ripple_pp_Nm")})
                 if pp is None:
                     err = "cogging solve gave no finite pk-pk torque"
@@ -5278,11 +5666,11 @@ def _attach_cogging(o: Dict[str, Any], dd: Dict[str, float], memo: Dict[tuple, D
                 err = "cogging solve below final sampling quality"
         else:
             err = "cogging solve failed: %s" % c.get("error")
-        rec = {"pp": pp, "error": err}
+        rec = {"pp": pp, "error": err, "steps": steps if got is None else int(got)}
         with lock:
             memo[key] = rec
     o["res"]["cogging_pp_Nm"] = rec["pp"]
-    o["res"]["cogging_steps_per_period"] = steps
+    o["res"]["cogging_steps_per_period"] = rec["steps"]
     if rec["error"]:
         o["res"]["cogging_error"] = rec["error"]
     return o
@@ -5345,25 +5733,35 @@ def _attach_rotor_sf(o: Dict[str, Any], dd: Dict[str, float], memo: Dict[tuple, 
     return o
 
 
-def _limit_violation(m: Dict[str, Any]) -> float:
-    """Summed relative overshoot of the hard limits the run set (0.0 = feasible).  A limit that is
-    on and whose metric is missing or not finite counts as broken (1.0): it is never assumed met."""
-    def _over(key, limit, below):
+def _limit_breaches(m: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """The hard limits of the run that ``m`` breaks: ``{"key", "limit", "below", "value", "over"}`` per limit, ``over`` = the
+    relative overshoot.  A limit that is on and whose metric is missing or not finite counts as broken (value None, over 1.0):
+    it is never assumed met.  Empty = feasible."""
+    out: List[Dict[str, Any]] = []
+    for key, limit, below in (("efficiency", _RUN_LIMITS["eff_min"], True),
+                              ("J_coil_A_per_mm2", _RUN_LIMITS["j_max"], False),
+                              ("V_line_peak_V", _RUN_LIMITS["vll_max"], False),
+                              ("cogging_pp_Nm", _COG_LIMIT["max"], False),
+                              ("rotor_sf", _MECH_LIMIT["sf_min"], True),
+                              ("demag_share_pct", _DEMAG_LIMIT["max_pct"], False)):
         if limit <= 0.0:
-            return 0.0
+            continue
         try:
             v = float(m.get(key))
         except (TypeError, ValueError):
-            return 1.0
+            v = float("nan")
         if not math.isfinite(v):
-            return 1.0
-        return max(0.0, (limit - v) / limit) if below else max(0.0, (v - limit) / limit)
-    return (_over("efficiency", _RUN_LIMITS["eff_min"], True)
-            + _over("J_coil_A_per_mm2", _RUN_LIMITS["j_max"], False)
-            + _over("V_line_peak_V", _RUN_LIMITS["vll_max"], False)
-            + _over("cogging_pp_Nm", _COG_LIMIT["max"], False)
-            + _over("rotor_sf", _MECH_LIMIT["sf_min"], True)
-            + _over("demag_share_pct", _DEMAG_LIMIT["max_pct"], False))
+            out.append({"key": key, "limit": float(limit), "below": below, "value": None, "over": 1.0})
+            continue
+        over = (limit - v) / limit if below else (v - limit) / limit
+        if over > 0.0:
+            out.append({"key": key, "limit": float(limit), "below": below, "value": v, "over": over})
+    return out
+
+
+def _limit_violation(m: Dict[str, Any]) -> float:
+    """Summed relative overshoot of the hard limits the run set (0.0 = feasible, see ``_limit_breaches``)."""
+    return sum(b["over"] for b in _limit_breaches(m))
 
 
 def _defined_ripple_pct(metrics: Dict[str, Any]) -> Optional[float]:
@@ -5463,7 +5861,9 @@ def _descent_cost(m: Dict[str, Any], base: Dict[str, Any],
             pen += 1e6
             cog = 0.0
         ref = _defined_cogging(base) if isinstance(base, dict) else None
-        scale = ref if ref is not None and ref > 0.0 else 1.0
+        # A start design with almost no cogging must not blow the normalised term past the penalties (a design that
+        # breaks a hard limit then beat a feasible one): the scale never drops below _COG_SCALE_FLOOR_NM.
+        scale = max(ref, _COG_SCALE_FLOOR_NM) if ref is not None and ref > 0.0 else 1.0
         # Cogging is an EXTRA objective BESIDE the torque / efficiency ranking, never instead of
         # it (owner 2026-11-22): the legacy product ranking (efficiency and torque per mass
         # relative to the start design, the same F as the default fallback) stays in the cost.
@@ -5496,10 +5896,9 @@ def _standard_quality(out: Dict[str, Any]) -> tuple[bool, str]:
     r = out.get("res") or {}
     if r.get("nonlinear_converged") is not True:
         return False, "nonlinear convergence is unconfirmed"
-    if r.get("cogging_sampling_purpose") not in _FINAL_OK_PURPOSES:
-        return False, "FEM result did not use final-quality (cogging) sampling"
-    if r.get("cogging_sampling_final_quality_sufficient") is not True:
-        return False, "raw angular sampling is below final-quality resolution"
+    sampled, why = _final_sampling(r)
+    if not sampled:
+        return False, why
     # A coupled-eddy result must be SETTLED to certify — the same rule the
     # Sweep Apply check and the on-demand re-check apply (owner 2026-09-24:
     # the winner validation used to certify a capped cold baseline A).
@@ -5520,11 +5919,30 @@ def _standard_quality(out: Dict[str, Any]) -> tuple[bool, str]:
     return True, ""
 
 
+def _final_feasibility(res: Dict[str, Any]) -> tuple[bool, str]:
+    """Acceptance gate of a FINAL design: a penalty guides the search, it never certifies.  The torque ripple must be
+    defined, a run that measures cogging needs a finite valid measurement, and no hard limit of the run may be broken."""
+    if _defined_ripple_pct(res) is None:
+        return False, "undefined torque ripple"
+    if _cogging_on() and _defined_cogging(res) is None:
+        return False, ("no valid no-load cogging measurement (%s)"
+                       % (res.get("cogging_error") or "missing"))
+    broken = _limit_breaches(res)
+    if broken:
+        return False, "hard limit violated: " + "; ".join(
+            "%s %s (%s %.6g)" % (b["key"], "missing" if b["value"] is None else "%.6g" % b["value"],
+                                 "min" if b["below"] else "max", b["limit"]) for b in broken)
+    return True, ""
+
+
 def _point_as_metrics(pt: Dict[str, Any]) -> Dict[str, Any]:
-    """The objective fields retained on each preliminary chart point."""
+    """The objective and hard-limit fields retained on each preliminary chart point."""
     return {"torque_per_mass_Nm_kg": pt.get("td"),
             "efficiency": pt.get("eff"), "T_ripple_pct": pt.get("ripple"),
             "V_peak": pt.get("v_peak"), "THD_LL_pct": pt.get("thd"),
+            # Without these two a limit on current density or line voltage read "missing" on EVERY cloud point, so the
+            # shortlist could not tell a feasible design from a broken one.
+            "J_coil_A_per_mm2": pt.get("j_coil"), "V_line_peak_V": pt.get("v_line_peak"),
             **({"cogging_pp_Nm": pt.get("cogging_pp")} if "cogging_pp" in pt else {}),
             **({"rotor_sf": pt.get("rotor_sf")} if "rotor_sf" in pt else {}),
             **({"demag_share_pct": pt.get("demag_share_pct")} if "demag_share_pct" in pt else {})}
@@ -5542,7 +5960,8 @@ def _finalize_standard_shortlist(
 
     The shortlist is explicitly a *shortlist*, not a proof of a global 6x
     optimum.  Fail closed if either reference fails or if NO finalist passes;
-    a finalist that fails its standard solve DROPS OUT (it is listed in
+    a finalist that fails its standard solve, or whose final numbers break a
+    hard limit of the run (``_final_feasibility``), DROPS OUT (it is listed in
     ``failed`` with its reason) and the winner is chosen among the others
     (review 2026-09-24, item 5a: one failing finalist used to kill the run).
 
@@ -5638,12 +6057,21 @@ def _finalize_standard_shortlist(
         return dict(_early, shortlist_count=len(shortlisted))
     jobs = [(dict(base_x), float(bump_current))] + [(dict(x), float(c))
                                                      for x, c in shortlisted]
-    n_par = max(1, min(len(jobs), _job_workers()))
+    # AS MANY AT A TIME AS THE MEMORY HOLDS.  A final solve keeps one matrix factor per frame and takes two to three times the memory
+    # of an evaluation of the search, on which the memory of a job is reserved.  Baseline A has just been solved alone at this very
+    # resolution: its measured need decides.
+    _need = base_a["res"].get("peak_rss_mb")
+    n_want = max(1, min(len(jobs), _job_workers()))
+    n_par = _fit_in_memory(n_want, _need)
+    if n_par < n_want:
+        log.info("final validation: %d solve(s) at a time instead of %d: one needs %.1f GB, %.1f GB are free",
+                 n_par, n_want, float(_need) / 1024.0, float(_free_memory_mb() or 0.0) / 1024.0)
+    timings["one_solve_mb"] = _need
     _t1 = _t_fin.monotonic()
     if n_par == 1:
         outs = [checked(x, c) for x, c in jobs]
     else:
-        with _FinPool(max_workers=n_par) as _pool:
+        with _evals_together(n_par), _FinPool(max_workers=n_par) as _pool:
             outs = list(_pool.map(lambda xc: checked(xc[0], xc[1]), jobs))
     timings["parallel_wave_s"] = round(_t_fin.monotonic() - _t1, 1)
     timings["parallel_jobs"] = len(jobs)
@@ -5666,6 +6094,10 @@ def _finalize_standard_shortlist(
         if out is None:
             failed.append({"overrides": x, "current_a": current, "reason": why})
             continue
+        feasible, why = _final_feasibility(out["res"])
+        if not feasible:
+            failed.append({"overrides": x, "current_a": current, "reason": why})
+            continue
         cost, F = score(out["res"], standard_base)
         if not math.isfinite(float(cost)) or not math.isfinite(float(F)):
             failed.append({"overrides": x, "current_a": current,
@@ -5681,11 +6113,22 @@ def _finalize_standard_shortlist(
                     "; ".join("%s @ %.4g A: %s" % (f["overrides"], f["current_a"],
                                                     f["reason"]) for f in failed))
     if not validated:
-        return dict(initial, reason="no shortlisted design passed standard FEM",
+        return dict(initial, reason="no shortlisted design passed standard FEM and the final acceptance gate",
                     failed=failed, shortlist_count=len(shortlisted))
     validated.sort(key=lambda row: row["cost"])
     winner = validated[0]
-    return {"status": "certified", "reason": "", "sampling_purpose": _FINAL_PURPOSE,
+    # THE START DESIGN TAKES PART.  It is solved at the same quality (baseline A) and it is what the run was asked to improve; a
+    # shortlisted design the final numbers put below it used to be certified as "best".  On a tie the start stays: nothing is won.
+    start_is_best = False
+    if _final_feasibility(base_a["res"])[0]:
+        cost0, F0 = score(base_a["res"], standard_base)
+        if math.isfinite(float(cost0)) and math.isfinite(float(F0)) and float(cost0) <= winner["cost"]:
+            start_is_best = True
+            winner = {"x": dict(base_x), "current_a": float(base_current), "res": base_a["res"],
+                      "cost": float(cost0), "F": float(F0), "out": base_a}
+            log.info("final validation: no shortlisted design is better than the start design (cost %.6g against %.6g)",
+                     float(cost0), validated[0]["cost"])
+    return {"status": "certified", "reason": "", "sampling_purpose": _FINAL_PURPOSE, "start_is_best": start_is_best,
             "shortlist_limit": int(limit), "shortlist_count": len(shortlisted),
             "validated": validated, "failed": failed, "winner": winner,
             "baseline": standard_base, "baseline_bump": base_b["res"],
@@ -5702,6 +6145,7 @@ def _publish_standard_final(result: Dict[str, Any], validation: Dict[str, Any],
     public = {k: validation.get(k) for k in (
         "status", "reason", "sampling_purpose", "shortlist_limit",
         "shortlist_count", "shortlist_only", "timings")}
+    public["start_is_best"] = bool(validation.get("start_is_best"))     # no shortlisted design beat the start design
     public["validated_count"] = len(validation.get("validated") or [])
     # Finalists that failed their standard solve and DROPPED OUT (the run still
     # certifies from the others) — by name, with the reason, never silently.
@@ -5752,6 +6196,59 @@ def _publish_standard_final(result: Dict[str, Any], validation: Dict[str, Any],
                                   error="final 6x FEM validation failed: " +
                                   str(validation.get("reason") or "unknown error"))
     return certified
+
+
+def _search_grid(unit: Any) -> float:
+    """The grid of a searched value (owner 2026-11-16): 0.1 for a distance in mm, 0.01 for a number without a unit; none otherwise.
+    Only the distances had one, so a search ended on a magnet fill of 0.7796511309269115."""
+    return {"mm": 0.1, "": 0.01}.get(str(unit or "").strip().lower(), 0.0)
+
+
+def _grid_value(v: Dict[str, Any], x: float) -> float:
+    """``x`` as a search may use it for the variable ``v``: inside its window AND on its grid (whole numbers for a count,
+    ``quant`` otherwise: ``_search_grid``).
+
+    Clamping first and rounding afterwards left the window: 0.15 mm, the smallest corner radius that can be made, became
+    0.1, and a bound off the grid was passed by up to half a step.  A window without a grid value keeps the clamped one."""
+    lo = float(v["lo"])
+    hi = float(v["hi"]) if v.get("hi") is not None else math.inf
+    x = min(hi, max(lo, float(x)))
+    is_int = bool(v.get("is_int"))
+    q = 1.0 if is_int else float(v.get("quant") or 0.0)
+    if q <= 0.0:
+        return x
+    n, eps = round(x / q), 1e-9
+    if n * q > hi + eps:
+        n = math.floor(hi / q + eps)
+    elif n * q < lo - eps:
+        n = math.ceil(lo / q - eps)
+    y = round(n * q, 9)
+    return y if is_int or lo - eps <= y <= hi + eps else x
+
+
+def _start_design(specs, geo: Dict[str, Any]) -> Dict[str, float]:
+    """The start design of a search = the LOADED machine: its own values, not their neighbours on the 0.1 mm grid.
+
+    The baseline point and the line A-B stand for the design the run is asked to improve.  Rounded, 0.35 mm of wire height
+    became 0.3 mm (a seventh of the copper), and every candidate was judged against a machine nobody has.  Only a value
+    outside its window is moved to the nearest one the search may use, and that is published (``range_events``)."""
+    x: Dict[str, float] = {}
+    moved = []
+    for v in specs:
+        nm, own = v["name"], geo.get(v["name"])
+        val = float(own) if isinstance(own, (int, float)) and not isinstance(own, bool) else None
+        hi = float(v["hi"]) if v.get("hi") is not None else math.inf
+        if val is not None and float(v["lo"]) - 1e-9 <= val <= hi + 1e-9:
+            x[nm] = val
+            continue
+        x[nm] = _grid_value(v, float(v["lo"]) if val is None else val)
+        moved.append({"iter": 0, "name": nm, "side": "start", "from": val, "to": round(x[nm], 6)})
+    if moved:
+        log.warning("search start differs from the loaded machine: %s",
+                    ", ".join("%s %s -> %g" % (m["name"], m["from"], m["to"]) for m in moved))
+        with _descent_lock:
+            _descent_state.setdefault("range_events", []).extend(moved)
+    return x
 
 
 def _boundary_flags(specs, best_x, margin=0.05):
@@ -5846,7 +6343,7 @@ def _mtpa_gamma_sweep(geom, ref_I, steps, coil_temp, mesh_size, min_size, n_sect
                              sampling_purpose="optimization", **(run_settings or {}))
         return (float(gc), float(o["res"].get("T_em_Nm", 0.0) or 0.0)) if o.get("ok") else None
 
-    with ThreadPoolExecutor(max_workers=_job_workers()) as ex:
+    with _evals_together(min(len(cand), _job_workers())), ThreadPoolExecutor(max_workers=_job_workers()) as ex:
         pts = [p for p in ex.map(_one, cand) if p]
     if not pts:
         return None
@@ -5900,18 +6397,10 @@ def _descent_worker(var_specs, op, ripple_max, w_eff, w_td, lam,
             v["span0"] = max(float(v["hi"]) - float(v["lo"]), 1e-12)
 
         def _fit(name, val):
-            """Clamp into bounds; round integers; snap mm vars to the 0.1 mm grid."""
-            v = _spec_by[name]
-            val = min(v["hi"], max(v["lo"], val))
-            if v.get("is_int"):
-                return round(val)
-            q = float(v.get("quant", 0.0) or 0.0)
-            return (round(val / q) * q) if q > 0 else val
+            """Inside the window, on the grid (whole numbers; 0.1 mm)."""
+            return _grid_value(_spec_by[name], val)
 
-        # Start at the current config value for each variable, clamped to bounds.
-        x = {}
-        for v in var_specs:
-            x[v["name"]] = _fit(v["name"], float(geo0.get(v["name"], v["lo"])))
+        x = _start_design(var_specs, geo0)
 
         _torque_tol = 0.02       # probe within ±2 % of target → accept, no 2nd solve
         warm = [I]               # warm-start probe current (last geometry's rated current)
@@ -5926,12 +6415,13 @@ def _descent_worker(var_specs, op, ripple_max, w_eff, w_td, lam,
                        iron_template=iron_template, geo_mesh=geo_mesh, element_order=element_order)
 
         def _eval_at(d, cur, purpose="optimization"):
-            o = _subprocess_eval(d, cur, steps, coil_temp, n_periods=1.0,
+            n_steps, rows = _eval_resolution(purpose, steps, gap_layers, d)
+            o = _subprocess_eval(d, cur, n_steps, coil_temp, n_periods=1.0,
                                  gamma_deg=g, mesh_size_mm=mesh_size,
                                  min_size_mm=min_size, n_sectors=n_sectors,
                                  pole_copy=pole_copy, torque_filter=torque_filter,
                                  end_winding_factor=end_winding, rotor_eddy=rotor_eddy,
-                                 gap_layers=gap_layers, structured_gap=structured_gap,
+                                 gap_layers=rows, structured_gap=structured_gap,
                                  airgap_macro=airgap_macro,
                                  iron_template=iron_template, geo_mesh=geo_mesh,
                                  element_order=element_order,
@@ -5947,7 +6437,7 @@ def _descent_worker(var_specs, op, ripple_max, w_eff, w_td, lam,
                 o["res"]["current_a"] = float(cur)   # record solved current in best
             if isinstance(o, dict):
                 o["overrides"] = dict(d)             # stamp design → chart click-to-apply
-            return _attach_rotor_sf(_attach_cogging(o, d, _cog_memo, _cog_lock, _cog_kw), d, _sf_memo, _cog_lock)
+            return _attach_rotor_sf(_attach_cogging(o, d, _cog_memo, _cog_lock, dict(_cog_kw, gap_layers=rows)), d, _sf_memo, _cog_lock)
 
         def evalx(xx):
             # Target-torque: probe at the WARM-START current (the last geometry's
@@ -5999,8 +6489,7 @@ def _descent_worker(var_specs, op, ripple_max, w_eff, w_td, lam,
         n_evals = 0
         b = evalx(x); n_evals += 1
         if not b.get("ok"):
-            with _descent_lock:
-                _descent_state.update(error=f"baseline eval failed: {b.get('error')}")
+            _end_without_reference(f"baseline eval failed: {b.get('error')}")
             return
         base = b["res"]
         all_pts: List[Dict[str, Any]] = []   # every eval with metrics → a cloud point
@@ -6014,15 +6503,11 @@ def _descent_worker(var_specs, op, ripple_max, w_eff, w_td, lam,
             # requested (the standing rule is baseline_line only).  The auto and
             # screen workers abort loudly on exactly this; the descent workers
             # predate that fix and used to swallow it.
-            bb = _eval_at(x, I * (1.0 + max(0.0, float(current_bump_pct)) / 100.0))
+            bb = _eval_at(x, _bumped_current(base, I, current_bump_pct))
             n_evals += 1
             if not bb.get("ok"):
-                with _descent_lock:
-                    _descent_state.update(error="baseline bump eval (point B) "
-                                          "failed: %s — cannot build the "
-                                          "baseline line, refusing to fall back "
-                                          "to a different objective"
-                                          % bb.get("error"))
+                _end_without_reference("baseline bump eval (point B) failed: %s — cannot build the baseline line, refusing "
+                                       "to fall back to a different objective" % bb.get("error"))
                 return
             base["_bline"] = _make_bline(base, bb["res"], current_bump_pct)
             # Point B is a fully paid-for eval with metrics; it belongs in
@@ -6147,7 +6632,8 @@ def _descent_worker(var_specs, op, ripple_max, w_eff, w_td, lam,
             # ── central finite-difference gradient (parallel) ───────────────
             grad: Dict[str, float] = {}
             futs = {}
-            with ThreadPoolExecutor(max_workers=_job_workers()) as ex:
+            with _evals_together(min(2 * len(var_specs), _job_workers())), \
+                    ThreadPoolExecutor(max_workers=_job_workers()) as ex:
                 for v in var_specs:
                     for sign in (+1, -1):
                         xx = dict(best["x"])
@@ -6247,7 +6733,7 @@ def _descent_worker(var_specs, op, ripple_max, w_eff, w_td, lam,
             coarse_base=base, base_x=x,
             base_current=float(base.get("current_a") or I),
             bump_pct=current_bump_pct,
-            bump_current=I * (1.0 + max(0.0, float(current_bump_pct)) / 100.0),
+            bump_current=_bumped_current(base, I, current_bump_pct),
             evaluate=lambda d, cur: _eval_at(d, cur, _FINAL_PURPOSE),
             score=lambda m, b: _descent_cost(
                 m, b, ripple_max, w_eff, w_td, lam, v_peak_limit),
@@ -6279,13 +6765,19 @@ def _descent_worker(var_specs, op, ripple_max, w_eff, w_td, lam,
         _archive_descent_run(_final)     # …and survives the NEXT run (see the archive)
 
 
-def _surrogate_seed_overrides(var_specs, ripple_max, min_n=20):
+def _surrogate_seed_overrides(var_specs, ripple_max, min_n=20, cfg_fp: Optional[str] = None):
     """Bayesian warm-start: the geometry the RandomForest surrogate predicts best
     over current-convention accumulated evals (config/.opt_dataset.jsonl).  Returns {var: value}
-    clamped to each variable's current window, or None if there isn't enough data."""
+    clamped to each variable's current window, or None if there isn't enough data.
+
+    ``cfg_fp``: the machine of the run; only its own evaluations are learned from (the same rule as ``_auto_warm_start``).
+    The history holds every machine optimised in this workspace: the torque cut below, 60 % of the largest torque in it, left
+    only the biggest of them, and the start of a small machine was then its tooth and magnet width."""
     try:
         from motor_ai_sim.optimization import surrogate as _surr
         recs = _surr.load_dataset(_dataset_path())
+        if cfg_fp is not None:
+            recs = [r for r in recs if str(r.get("cfg_fp") or "") == str(cfg_fp)]
         # New runs use the marked basis. Keep the historical all-unmarked warm
         # start until any current-convention evaluation exists in the history.
         convention = 1 if any(r.get("shaft_conv") == 1 for r in recs) else None
@@ -6354,12 +6846,13 @@ def _cmaes_worker(var_specs, op, ripple_max, w_eff, w_td, lam,
                        iron_template=iron_template, geo_mesh=geo_mesh, element_order=element_order)
 
         def _eval_at(dd, cur, purpose="optimization"):
-            o = _subprocess_eval(dd, cur, steps, coil_temp, n_periods=1.0,
+            n_steps, rows = _eval_resolution(purpose, steps, gap_layers, dd)
+            o = _subprocess_eval(dd, cur, n_steps, coil_temp, n_periods=1.0,
                                  gamma_deg=g, mesh_size_mm=mesh_size,
                                  min_size_mm=min_size, n_sectors=n_sectors,
                                  pole_copy=pole_copy, torque_filter=torque_filter,
                                  end_winding_factor=end_winding, rotor_eddy=rotor_eddy,
-                                 gap_layers=gap_layers, structured_gap=structured_gap,
+                                 gap_layers=rows, structured_gap=structured_gap,
                                  airgap_macro=airgap_macro,
                                  iron_template=iron_template, geo_mesh=geo_mesh,
                                  element_order=element_order,
@@ -6375,7 +6868,7 @@ def _cmaes_worker(var_specs, op, ripple_max, w_eff, w_td, lam,
                 o["res"]["current_a"] = float(cur)
             if isinstance(o, dict):
                 o["overrides"] = dict(dd)            # stamp design → chart click-to-apply
-            return _attach_rotor_sf(_attach_cogging(o, dd, _cog_memo, _cog_lock, _cog_kw), dd, _sf_memo, _cog_lock)
+            return _attach_rotor_sf(_attach_cogging(o, dd, _cog_memo, _cog_lock, dict(_cog_kw, gap_layers=rows)), dd, _sf_memo, _cog_lock)
 
         def evalx(d):
             # Target-torque with warm-start + ±2 % band: probe at the warm-start
@@ -6427,26 +6920,21 @@ def _cmaes_worker(var_specs, op, ripple_max, w_eff, w_td, lam,
             lo = np.array([float(v["lo"]) for v in cur_specs])
             hi = np.array([float(v["hi"]) for v in cur_specs])
             span = np.maximum(hi - lo, 1e-9)
-            is_int = [bool(v.get("is_int")) for v in cur_specs]
-            quant = [float(v.get("quant", 0.0) or 0.0) for v in cur_specs]
 
-            def to_geom(xn, names=names, lo=lo, span=span, is_int=is_int, quant=quant):
+            def to_geom(xn, specs=cur_specs, lo=lo, span=span):
                 phys = lo + np.clip(np.asarray(xn, float), 0.0, 1.0) * span
-                def _q(i):
-                    if is_int[i]:
-                        return float(round(phys[i]))
-                    if quant[i] > 0:                      # mm var → snap to the 0.1 mm grid
-                        return float(round(phys[i] / quant[i]) * quant[i])
-                    return float(phys[i])
-                return {nm: _q(i) for i, nm in enumerate(names)}
+                return {v["name"]: _grid_value(v, float(phys[i])) for i, v in enumerate(specs)}
 
+            if rnd == 0:
+                x_start = _start_design(cur_specs, geo0)
+                geo0 = {**geo0, **x_start}
             x0n = np.clip((np.array([float(geo0.get(nm, lo[i])) for i, nm in enumerate(names)]) - lo) / span, 0.0, 1.0)
 
             # Bayesian warm-start (surrogate seed): start round 0 from the geometry the
             # surrogate predicts best over all accumulated evals — a learned-good region
             # instead of the current design.  Silent fall-back to current geom if <20 evals.
             if surrogate_seed and rnd == 0:
-                _seed_ov = _surrogate_seed_overrides(cur_specs, ripple_max)
+                _seed_ov = _surrogate_seed_overrides(cur_specs, ripple_max, cfg_fp=_config_fingerprint())
                 if _seed_ov:
                     x0n = np.clip((np.array([float(_seed_ov.get(nm, geo0.get(nm, lo[i])))
                                              for i, nm in enumerate(names)]) - lo) / span, 0.0, 1.0)
@@ -6459,7 +6947,7 @@ def _cmaes_worker(var_specs, op, ripple_max, w_eff, w_td, lam,
                     with _descent_lock:
                         _descent_state["phase"] = "mtpa"
                     _save_descent_state()
-                    _gm = _mtpa_gamma_sweep(to_geom(x0n), I, steps, coil_temp, mesh_size, min_size, n_sectors,
+                    _gm = _mtpa_gamma_sweep(x_start, I, steps, coil_temp, mesh_size, min_size, n_sectors,
                                             element_order=element_order,
                                             run_settings=_mtpa_settings(
                                                 mtpa_run_settings, pole_copy=pole_copy,
@@ -6474,13 +6962,12 @@ def _cmaes_worker(var_specs, op, ripple_max, w_eff, w_td, lam,
                 with _descent_lock:
                     _descent_state["phase"] = "baseline"
                 _save_descent_state()
-                b = evalx(to_geom(x0n)); n_evals += 1
+                b = evalx(x_start); n_evals += 1
                 if not b.get("ok"):
-                    with _descent_lock:
-                        _descent_state.update(error=f"baseline eval failed: {b.get('error')}", running=False)
+                    _end_without_reference(f"baseline eval failed: {b.get('error')}")
                     return
                 base = b["res"]
-                baseline_x = dict(b.get("overrides") or to_geom(x0n))
+                baseline_x = dict(x_start)
                 _bb_pub: Optional[Dict[str, Any]] = None
                 # ── Baseline (current-only) line: 2nd FEM sim of the START geometry
                 #    at I·(1+bump) → point B; A–B fixes the perpendicular-distance
@@ -6490,17 +6977,11 @@ def _cmaes_worker(var_specs, op, ripple_max, w_eff, w_td, lam,
                     # no baseline line → _descent_cost would silently run the
                     # legacy product objective for the whole run.  Abort loudly
                     # instead (mirrors the auto/screen workers).
-                    bb = _eval_at(to_geom(x0n),
-                                  I * (1.0 + max(0.0, float(current_bump_pct)) / 100.0))
+                    bb = _eval_at(x_start, _bumped_current(base, I, current_bump_pct))
                     n_evals += 1
                     if not bb.get("ok"):
-                        with _descent_lock:
-                            _descent_state.update(
-                                error="baseline bump eval (point B) failed: %s "
-                                      "— cannot build the baseline line, "
-                                      "refusing to fall back to a different "
-                                      "objective" % bb.get("error"),
-                                running=False)
+                        _end_without_reference("baseline bump eval (point B) failed: %s — cannot build the baseline line, "
+                                               "refusing to fall back to a different objective" % bb.get("error"))
                         return
                     base["_bline"] = _make_bline(base, bb["res"], current_bump_pct)
                     _bb_pub = bb          # published below, next to point A
@@ -6508,7 +6989,7 @@ def _cmaes_worker(var_specs, op, ripple_max, w_eff, w_td, lam,
                         _descent_state["baseline_line"] = dict(base["_bline"])
                         _eval_log.set_baseline_line(base["_bline"])
                 cost0, F0 = _descent_cost(base, base, ripple_max, w_eff, w_td, lam, v_peak_limit)
-                best = {"x": to_geom(x0n), "metrics": base, "cost": cost0, "F": F0}
+                best = {"x": dict(x_start), "metrics": base, "cost": cost0, "F": F0}
                 history.append(_hrow(0, base, cost0, F0, best["x"]))
                 _pub_pt(all_pts, b, "baseline")
                 if _bb_pub is not None:
@@ -6523,9 +7004,12 @@ def _cmaes_worker(var_specs, op, ripple_max, w_eff, w_td, lam,
                                       variables=[{"name": v["name"], "lo": v["lo"], "hi": v["hi"],
                                                   "step": v["step"]} for v in cur_specs])
 
+            # ONE variable: the library caps the step at a third of the range and cannot apply that cap in one dimension ("not yet
+            # initialized (dimension needed)"): the search ended with that error, its solved points paid.  The walls hold without it.
             es = cma.CMAEvolutionStrategy(list(x0n), 0.25,
                                           {"bounds": [0.0, 1.0], "maxiter": int(max_iters),
-                                           "verbose": -9, "seed": 12345})
+                                           "verbose": -9, "seed": 12345,
+                                           **({"maxstd": math.inf} if len(x0n) == 1 else {})})
             it_round = 0
             cancelled = False
             # Early stopping: end the round once the best cost stops improving for
@@ -6550,7 +7034,8 @@ def _cmaes_worker(var_specs, op, ripple_max, w_eff, w_td, lam,
                         break
                 sols = es.ask()
                 cost_by_i = {}
-                with ThreadPoolExecutor(max_workers=_job_workers()) as ex:
+                with _evals_together(min(len(sols), _job_workers())), \
+                        ThreadPoolExecutor(max_workers=_job_workers()) as ex:
                     futs = {ex.submit(evalx, to_geom(s)): i for i, s in enumerate(sols)}
                     for fut in as_completed(futs):
                         i = futs[fut]
@@ -6676,7 +7161,7 @@ def _cmaes_worker(var_specs, op, ripple_max, w_eff, w_td, lam,
             coarse_base=base, base_x=baseline_x,
             base_current=float(base.get("current_a") or I),
             bump_pct=current_bump_pct,
-            bump_current=I * (1.0 + max(0.0, float(current_bump_pct)) / 100.0),
+            bump_current=_bumped_current(base, I, current_bump_pct),
             evaluate=lambda d, cur: _eval_at(d, cur, _FINAL_PURPOSE),
             score=lambda m, b: _descent_cost(
                 m, b, ripple_max, w_eff, w_td, lam, v_peak_limit),
@@ -6752,7 +7237,7 @@ def prepare_descent(req: DescentRequest) -> Dict[str, Any]:
         lo, hi = max(lo, s_lo), min(hi, s_hi)
         # manufacturing floor of the search (0.15 mm minimum fillet); a
         # variable whose current value is below it is left out, never moved
-        from motor_ai_sim.optimization.manufacturing import apply_floor
+        from motor_ai_sim.optimization.manufacturing import apply_floor, optimizer_floor
         _x_cur = get_config().get("geometry", {}).get(v.name)
         lo, hi, _excl = apply_floor(
             v.name, lo, hi, float(_x_cur) if isinstance(_x_cur, (int, float))
@@ -6770,12 +7255,13 @@ def prepare_descent(req: DescentRequest) -> Dict[str, Any]:
         is_int = str(meta.get("type", "float")) == "int"
         if is_int:
             step = max(1.0, round(step))
-        # Manufacturable grid: snap mm-dimensioned variables to 0.1 mm during the
-        # search, so the optimizer only ever evaluates (and returns) round values.
-        quant = 0.1 if str(meta.get("unit", "")).strip().lower() == "mm" else 0.0
+        # Manufacturable grid: the optimizer only ever evaluates (and returns) round values.
+        quant = 0.0 if is_int else _search_grid(meta.get("unit"))
         var_specs.append({"name": v.name, "lo": lo, "hi": hi,
                           "step": step, "is_int": is_int,
-                          "hard_lo": s_lo, "hard_hi": s_hi, "quant": quant})
+                          # the wall a walking window stops at: the schema's minimum AND the manufacturing floor
+                          # (a window that starts at 0.15 mm must not walk to a sharp corner)
+                          "hard_lo": max(s_lo, optimizer_floor(v.name) or s_lo), "hard_hi": s_hi, "quant": quant})
 
     op = {"gamma_deg": float(req.operating_point.gamma_deg),
           "current_a": float(req.operating_point.current_a),
@@ -6908,11 +7394,10 @@ def prepare_descent(req: DescentRequest) -> Dict[str, Any]:
 
 
 def begin_descent_state(plan: Dict[str, Any]) -> None:
-    """Install a prepared run (``prepare_descent``): the per-run penalty
-    globals and the fresh ``_descent_state`` - exactly what ``descent_start``
+    """Install a prepared run (``prepare_descent``): its objective settings
+    and the fresh ``_descent_state`` - exactly what ``descent_start``
     did inline before its worker thread starts."""
-    # Ripple penalty (per-run; one descent at a time → module global is safe).
-    # v0 is the INITIAL weight; the box-walk ramp escalates "v" from it.
+    # v0 is the INITIAL ripple weight; the box-walk ramp escalates "v" from it.
     _RIPPLE_PEN_LAM["v"] = plan["ripple_pen0"]
     _RIPPLE_PEN_LAM["v0"] = plan["ripple_pen0"]
     _THD_PEN["lam"], _THD_PEN["max"] = plan["thd_pen"]
@@ -6942,7 +7427,7 @@ def descent_start(req: DescentRequest):
     threading.Thread(
         target=_WSP.bind(_JOBS.as_job(           # Stage 3 + Stage 4: workspace + slot
             "optimizer.descent", priority=_JOBS.Priority.CAMPAIGN,
-            run_id=req.run_id)(plan["worker"])),
+            run_id=req.run_id)(_bind_run_settings(plan["worker"]))),
         args=plan["args"], kwargs=plan["kwargs"],
         daemon=True).start()
     return plan["response"]
@@ -6983,6 +7468,7 @@ def descent_baseline(req: BaselineRequest):
                                 geo_mesh=bool(getattr(req, "geo_mesh", True)),
                                 element_order=int(getattr(req, "element_order", 2) or 2),
                                 magnet_temp_c=req.magnet_temp_c,
+                                rpm=(float(req.operating_point.rpm) or None),     # the run's speed, not the configuration's
                                 sampling_purpose="optimization")
 
     _ev = _with_run_coil(_ev, _rs_rec)       # the run's own wire cell (coil_rel) too, so the baseline is the run's baseline
@@ -7032,6 +7518,14 @@ def _with_pareto(st: Dict[str, Any]) -> Dict[str, Any]:
     return st
 
 
+def run_matches_loaded_machine(st: Dict[str, Any]) -> Optional[bool]:
+    """Was this run made on the machine that is loaded now?  The same test as the re-check before Apply, the run's own variables
+    left out.  None = the run carries no fingerprint, it cannot be told."""
+    if not st.get("machine_fp"):
+        return None
+    return st["machine_fp"] == _config_fingerprint(tuple(st.get("machine_fp_excl") or ()))
+
+
 @router.get("/descent/progress")
 def descent_progress():
     with _descent_lock:
@@ -7044,6 +7538,8 @@ def descent_progress():
         out = _with_pareto(dict(_descent_state))
         if isinstance(out.get("mesh_preset"), dict):
             out["mesh_preset"] = _descent_solved_stamp(out)
+        if not out.get("running"):                             # the page applies nothing of a run of another machine
+            out["matches_loaded_machine"] = run_matches_loaded_machine(out)
         return _json_sane(out)
 
 
@@ -7155,8 +7651,9 @@ def _descent_recheck_inputs(st: Dict[str, Any], req: DescentValidateRequest
         provenance = "pinned"
     else:
         provenance = "legacy_unpinned"
+    steps, rows = _final_resolution(int(ep["steps_per_period"]), ep.get("gap_layers"), ov)      # Apply writes a final point
     args = {"overrides": ov, "current_a": cur,
-            "steps": int(ep["steps_per_period"]),
+            "steps": steps,
             "coil_temp_c": float(ep.get("coil_temp_c", 120.0)), "n_periods": 1.0,
             "gamma_deg": g, "rpm": rpm,
             "mesh_size_mm": float(ep.get("mesh_size_mm", 4.0)),
@@ -7164,7 +7661,7 @@ def _descent_recheck_inputs(st: Dict[str, Any], req: DescentValidateRequest
             "n_sectors": int(ep.get("n_sectors", -1)),
             "pole_copy": ep.get("pole_copy"),
             "torque_filter": bool(ep.get("torque_filter", False)),
-            "gap_layers": _resolve_gap_layers(ep.get("gap_layers"))[0],
+            "gap_layers": rows,
             "end_winding_factor": float(ep.get("end_winding_factor", 0.0)),
             "rotor_eddy": bool(ep.get("rotor_eddy", True)),
             "structured_gap": bool(ep.get("structured_gap", False)),
@@ -7181,10 +7678,37 @@ def _descent_recheck_inputs(st: Dict[str, Any], req: DescentValidateRequest
     return point, args, provenance
 
 
+def _settings_of_run(st: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
+    """The hard limits a STORED run was judged by (kept with it by ``begin_descent_state``); everything else off."""
+    held = _capture_run_settings(judged=False)
+    for group, kept in (("limits", "objective_limits"), ("cogging_limit", "cogging_limit"),
+                        ("mech_limit", "mech_limit"), ("demag_limit", "demag_limit")):
+        rec = st.get(kept)
+        if isinstance(rec, dict):
+            held[group].update({k: rec[k] for k in held[group] if rec.get(k) is not None})
+    return held
+
+
+#: What the no-load cogging solve of a design takes over from the load solve of the same design.
+_COGGING_EVAL_KEYS = ("mesh_size_mm", "min_size_mm", "n_sectors", "pole_copy", "torque_filter", "end_winding_factor", "gap_layers",
+                      "structured_gap", "airgap_macro", "iron_template", "geo_mesh", "element_order")
+
+
+def _recheck_solve(**args) -> Dict[str, Any]:
+    """The final solve of one stored point, with the cogging and the rotor check when the run has these limits."""
+    out = _subprocess_eval(sampling_purpose="cogging_quality", **args)
+    if not _standard_quality(out)[0]:
+        return out
+    dd, lock = args["overrides"], threading.Lock()
+    return _attach_rotor_sf(_attach_cogging(out, dd, {}, lock, {k: args[k] for k in _COGGING_EVAL_KEYS}), dd, {}, lock)
+
+
 @router.post("/descent/validate_point")
 def descent_validate_point(req: DescentValidateRequest):
     """Re-solve one stored optimizer point (the best, or a picked cloud point)
-    at standard 6× resolution; the answer is what Apply may write."""
+    at standard 6× resolution; the answer is what Apply may write.  The point is
+    judged by the hard limits of ITS run, like a finalist: a design the final
+    check of the run refused must not come back certified through this door."""
     with _descent_lock:
         st = dict(_descent_state)
     point, args, provenance = _descent_recheck_inputs(st, req)
@@ -7195,10 +7719,13 @@ def descent_validate_point(req: DescentValidateRequest):
             raise HTTPException(status_code=409,
                                 detail="A point of this run is already being re-checked")
         _descent_recheck_running[ws] = key
+    _held = _RUN_SETTINGS.set(_settings_of_run(st))
     try:
         # the re-check solves at the wire cell the run used (its stored stamp), not at whatever the machine's block says now
-        out = _with_run_coil(_subprocess_eval, st.get("mesh_preset"))(sampling_purpose="cogging_quality", **args)
+        out = _with_run_coil(_recheck_solve, st.get("mesh_preset"))(**args)
         good, reason = _standard_quality(out)
+        if good:
+            good, reason = _final_feasibility(out["res"])
         if not good:
             raise HTTPException(status_code=422,
                                 detail=f"Standard 6× re-check failed: {reason}")
@@ -7242,6 +7769,7 @@ def descent_validate_point(req: DescentValidateRequest):
             "res": r, "run_id": req.run_id, "sampling_purpose": "cogging_quality",
             "provenance": provenance})
     finally:
+        _RUN_SETTINGS.reset(_held)
         with _descent_recheck_lock:
             if _descent_recheck_running.get(ws) == key:
                 _descent_recheck_running.pop(ws, None)
@@ -8350,8 +8878,8 @@ def _auto_assemble(max_ripple_pct: float, budget_evals: int = 0,
             # hi = None only where the schema declares no maximum.
             "lo": lo, "hi": hi,
             "unit": unit, "is_int": is_int,
-            # Manufacturable grid, not a bound: mm knobs land on 0.1 mm.
-            "quant": 0.1 if unit.strip().lower() == "mm" else 0.0,
+            # Manufacturable grid, not a bound.
+            "quant": 0.0 if is_int else _search_grid(unit),
         })
     if not variables:
         raise HTTPException(status_code=422, detail=(
@@ -8396,6 +8924,7 @@ def _auto_assemble(max_ripple_pct: float, budget_evals: int = 0,
             2.0                                              # baseline pair
             + math.ceil(n_screen / float(workers))           # opening screen
             + 2.0 * _rounds)                                 # descent + polish
+        final_solves = _final_solves_quote(rate["s_per_eval"], steps_pp, ev["gap_layers"], workers)
         return {
             "objective": "baseline_line",      # STANDING RULE — not configurable
             "mode": "screen",
@@ -8431,8 +8960,9 @@ def _auto_assemble(max_ripple_pct: float, budget_evals: int = 0,
                 "n_samples": rate["n_samples"],
                 "n_evals_max": budget,
                 "parallel_workers": workers,
-                "est_wall_seconds": int(round(est_wall)),
-                "est_cpu_seconds": int(round(budget * rate["s_per_eval"])),
+                "final_solves": final_solves,
+                "est_wall_seconds": int(round(est_wall)) + final_solves["wall_seconds"],
+                "est_cpu_seconds": int(round(budget * rate["s_per_eval"])) + final_solves["cpu_seconds"],
             },
         }
 
@@ -8462,6 +8992,7 @@ def _auto_assemble(max_ripple_pct: float, budget_evals: int = 0,
     workers = max(1, min(_optimizer_share(_optimizer_active_jobs() + 1), pop))
     waves = int(math.ceil(pop / float(workers)))
     est_wall = 2.0 * rate["s_per_eval"] + generations * waves * rate["s_per_eval"]
+    final_solves = _final_solves_quote(rate["s_per_eval"], steps_pp, ev["gap_layers"], workers)
 
     return {
         "objective": "baseline_line",          # STANDING RULE — not configurable
@@ -8486,8 +9017,9 @@ def _auto_assemble(max_ripple_pct: float, budget_evals: int = 0,
             "n_samples": rate["n_samples"],
             "n_evals_max": budget,
             "parallel_workers": workers,
-            "est_wall_seconds": int(round(est_wall)),
-            "est_cpu_seconds": int(round(budget * rate["s_per_eval"])),
+            "final_solves": final_solves,
+            "est_wall_seconds": int(round(est_wall)) + final_solves["wall_seconds"],
+            "est_cpu_seconds": int(round(budget * rate["s_per_eval"])) + final_solves["cpu_seconds"],
         },
     }
 
@@ -8541,37 +9073,19 @@ def _auto_worker(plan: Dict[str, Any], run_id: str, bucket: str,
               # in-process pre-fence (no FEM eval spent) — see _auto_reject_block
               "resampled": 0, "prefenced": 0}
 
-    def _fit(i, val):
-        v = specs[i]
-        x = max(float(v["lo"]), float(val))
-        # The upper bound binds too — it is the geometry schema's own maximum,
-        # and a candidate above it is one PUT /api/geometry would refuse.  The
-        # quantisation runs AFTER the clamp and can only move x by half a grid
-        # step inwards from a bound, never out of it.
-        if v.get("hi") is not None:
-            x = min(x, float(v["hi"]))
-        if v["is_int"]:
-            return float(min(int(v["hi"]) if v.get("hi") is not None else 10**9,
-                             max(1, int(round(x)))))
-        q = float(v.get("quant") or 0.0)
-        if q > 0:
-            x = round(x / q) * q
-            if v.get("hi") is not None and x > float(v["hi"]):
-                x -= q                      # the grid never lands outside the fence
-            if x < float(v["lo"]):
-                x += q
-        return float(x)
-
     def to_geom(xv):
-        return {names[i]: _fit(i, float(xv[i])) for i in range(len(names))}
+        # The upper bound binds too — it is the geometry schema's own maximum, and a candidate above it is one
+        # PUT /api/geometry would refuse.
+        return {names[i]: _grid_value(specs[i], float(xv[i])) for i in range(len(names))}
 
     def _eval_at(d, cur, purpose="optimization"):
+        n_steps, rows = _eval_resolution(purpose, int(ev["steps_per_period"]), float(ev["gap_layers"]), d)
         o = _subprocess_eval(
-            d, cur, int(ev["steps_per_period"]), float(ev["coil_temp_c"]),
+            d, cur, n_steps, float(ev["coil_temp_c"]),
             n_periods=1.0, gamma_deg=g,
             mesh_size_mm=float(ev["mesh_size_mm"]), min_size_mm=float(ev["min_size_mm"]),
             n_sectors=int(ev["n_sectors"]), pole_copy=ev["pole_copy"],
-            torque_filter=bool(ev["torque_filter"]), gap_layers=float(ev["gap_layers"]),
+            torque_filter=bool(ev["torque_filter"]), gap_layers=rows,
             end_winding_factor=float(ev["end_winding_factor"]),
             rotor_eddy=bool(ev["rotor_eddy"]), structured_gap=bool(ev["structured_gap"]),
             airgap_macro=bool(ev["airgap_macro"]), iron_template=bool(ev["iron_template"]),
@@ -8581,6 +9095,7 @@ def _auto_worker(plan: Dict[str, Any], run_id: str, bucket: str,
             # per candidate: a switch toggled mid-run must not change the physics
             # under a search that is already half-converged.
             demag=bool(ev.get("demag", False)),
+            owner="descent",                     # Stop ends these solves too, not only the ones of /descent/start
             sampling_purpose=purpose)
         if o.get("ok") and isinstance(o.get("res"), dict):
             o["res"]["current_a"] = float(cur)
@@ -8619,19 +9134,16 @@ def _auto_worker(plan: Dict[str, Any], run_id: str, bucket: str,
             _descent_state["phase"] = "baseline"
         _save_descent_state()
 
-        b = _eval_at(to_geom(x0), I); n_evals += 1
+        x_base = dict(zip(names, x0))        # the loaded machine itself, no value rounded (see _start_design)
+        b = _eval_at(x_base, I); n_evals += 1
         if not b.get("ok"):
-            with _descent_lock:
-                _descent_state.update(
-                    error=("baseline eval failed — the CURRENT design does not "
-                           "evaluate at this operating point: {}".format(b.get("error"))),
-                    running=False, phase="done")
-            _save_descent_state()
+            _end_without_reference("baseline eval failed — the CURRENT design does not "
+                                   "evaluate at this operating point: {}".format(b.get("error")))
             return
         base = b["res"]
         _pub_pt(all_pts, b, "baseline")
         bump = float(plan["current_bump_pct"])
-        bb = _eval_at(to_geom(x0), I * (1.0 + bump / 100.0))
+        bb = _eval_at(x_base, I * (1.0 + bump / 100.0))
         n_evals += 1
         if bb.get("ok"):
             base["_bline"] = _make_bline(base, bb["res"], bump)
@@ -8643,18 +9155,14 @@ def _auto_worker(plan: Dict[str, Any], run_id: str, bucket: str,
             # Without point B there is no line, hence no perpendicular metric —
             # and the standing rule forbids silently falling back to another
             # objective.  Stop and say why.
-            with _descent_lock:
-                _descent_state.update(
-                    error=("baseline LINE failed — the second reference sim at "
-                           "I x {:.2f} did not evaluate ({}), so the perpendicular-"
-                           "distance objective has no reference to measure against."
-                           .format(1.0 + bump / 100.0, bb.get("error"))),
-                    running=False, phase="done")
-            _save_descent_state()
+            _end_without_reference("baseline LINE failed — the second reference sim at "
+                                   "I x {:.2f} did not evaluate ({}), so the perpendicular-"
+                                   "distance objective has no reference to measure against."
+                                   .format(1.0 + bump / 100.0, bb.get("error")))
             return
 
         cost0, F0 = _descent_cost(base, base, ripple_max, 1.0, 1.0, 1.0, 1e9)
-        best = {"x": to_geom(x0), "metrics": base, "cost": cost0, "F": F0}
+        best = {"x": dict(x_base), "metrics": base, "cost": cost0, "F": F0}
         history.append({"iter": 0, **_msum(base), "cost": round(cost0, 5),
                         "F": round(F0, 5),
                         "x": {k: round(float(v), 4) for k, v in best["x"].items()}})
@@ -8815,7 +9323,8 @@ def _auto_worker(plan: Dict[str, Any], run_id: str, bucket: str,
                     _descent_state["best"] = _bstate()
                     _descent_state["current"] = _msum(best["metrics"])
 
-            with ThreadPoolExecutor(max_workers=_job_workers()) as pool:
+            with _evals_together(min(len(sols), _job_workers())), \
+                    ThreadPoolExecutor(max_workers=_job_workers()) as pool:
                 futs = {pool.submit(_eval_at, to_geom(s), I): i
                         for i, s in enumerate(sols) if i not in cost_by_i}
                 for fut in as_completed(futs):
@@ -8903,7 +9412,7 @@ def _auto_worker(plan: Dict[str, Any], run_id: str, bucket: str,
         _save_descent_state()
         validation = _finalize_standard_shortlist(
             points=all_pts, best_x=best["x"], best_metrics=best["metrics"],
-            coarse_base=base, base_x=to_geom(x0), base_current=I,
+            coarse_base=base, base_x=x_base, base_current=I,
             bump_pct=bump, evaluate=lambda d, cur: _eval_at(d, cur, _FINAL_PURPOSE),
             score=lambda m, b: _descent_cost(m, b, ripple_max, 1.0, 1.0, 1.0, 1e9),
             publish=lambda out: _pub_pt(all_pts, out, "final_baseline"))
@@ -9017,27 +9526,11 @@ def _screen_worker(plan: Dict[str, Any], run_id: str, bucket: str,
     history: List[Dict[str, Any]] = []
     trajectory: List[Dict[str, Any]] = []
 
-    def _fit(nm: str, val: float) -> float:
-        v = spec_by[nm]
-        x = max(float(v["lo"]), float(val))
-        # Same fence as the population runner's _fit: the schema's maximum binds,
-        # so a screening step cannot walk to a geometry the editor would refuse.
-        if v.get("hi") is not None:
-            x = min(x, float(v["hi"]))
-        if v["is_int"]:
-            return float(min(int(v["hi"]) if v.get("hi") is not None else 10**9,
-                             max(1, int(round(x)))))
-        q = float(v.get("quant") or 0.0)
-        if q > 0:
-            x = round(x / q) * q
-            if v.get("hi") is not None and x > float(v["hi"]):
-                x -= q
-            if x < float(v["lo"]):
-                x += q
-        return float(x)
-
-    def to_geom(d: Dict[str, float]) -> Dict[str, float]:
-        return {nm: _fit(nm, d[nm]) for nm in names}
+    def moved(d: Dict[str, float], steps: Dict[str, float]) -> Dict[str, float]:
+        """``d`` with the variables of ``steps`` moved by them, each onto its grid and inside its window (the schema's
+        maximum binds, so a step cannot walk to a geometry the editor would refuse).  The others keep their value: a
+        start value off the grid is the loaded machine's own and moves only when the search moves it."""
+        return {**d, **{nm: _grid_value(spec_by[nm], d[nm] + s) for nm, s in steps.items()}}
 
     def _pkey(d: Dict[str, float]):
         return tuple(round(float(d[nm]), 6) for nm in names)
@@ -9078,12 +9571,13 @@ def _screen_worker(plan: Dict[str, Any], run_id: str, bucket: str,
             else:
                 state["n_cache_pre"] += 1
             return out
+        n_steps, rows = _eval_resolution(purpose, int(ev["steps_per_period"]), float(ev["gap_layers"]), d)
         o = _subprocess_eval(
-            d, cur, int(ev["steps_per_period"]), float(ev["coil_temp_c"]),
+            d, cur, n_steps, float(ev["coil_temp_c"]),
             n_periods=1.0, gamma_deg=g,
             mesh_size_mm=float(ev["mesh_size_mm"]), min_size_mm=float(ev["min_size_mm"]),
             n_sectors=int(ev["n_sectors"]), pole_copy=ev["pole_copy"],
-            torque_filter=bool(ev["torque_filter"]), gap_layers=float(ev["gap_layers"]),
+            torque_filter=bool(ev["torque_filter"]), gap_layers=rows,
             end_winding_factor=float(ev["end_winding_factor"]),
             rotor_eddy=bool(ev["rotor_eddy"]), structured_gap=bool(ev["structured_gap"]),
             airgap_macro=bool(ev["airgap_macro"]), iron_template=bool(ev["iron_template"]),
@@ -9093,6 +9587,7 @@ def _screen_worker(plan: Dict[str, Any], run_id: str, bucket: str,
             # per candidate: a switch toggled mid-run must not change the physics
             # under a search that is already half-converged.
             demag=bool(ev.get("demag", False)),
+            owner="descent",                     # Stop ends these solves too, not only the ones of /descent/start
             sampling_purpose=purpose)
         if purpose == "optimization":
             state["n_evals"] += 1
@@ -9152,7 +9647,8 @@ def _screen_worker(plan: Dict[str, Any], run_id: str, bucket: str,
         if not todo:
             return
         from concurrent.futures import as_completed
-        with ThreadPoolExecutor(max_workers=max(1, _job_workers())) as pool:
+        with _evals_together(min(len(todo), _job_workers())), \
+                ThreadPoolExecutor(max_workers=max(1, _job_workers())) as pool:
             futs = {pool.submit(_eval_at, dict(d), I): k for k, d in todo.items()}
             for fut in as_completed(futs):
                 k = futs[fut]
@@ -9198,15 +9694,11 @@ def _screen_worker(plan: Dict[str, Any], run_id: str, bucket: str,
             _descent_state["phase"] = "baseline"
         _save_descent_state()
 
-        x_cur = to_geom(x0)
+        x_cur = dict(x0)                     # the loaded machine itself, no value rounded (see _start_design)
         b = _eval_at(x_cur, I)
         if not b.get("ok"):
-            with _descent_lock:
-                _descent_state.update(
-                    error=("baseline eval failed — the CURRENT design does not "
-                           "evaluate at this operating point: {}".format(b.get("error"))),
-                    running=False, phase="done")
-            _save_descent_state()
+            _end_without_reference("baseline eval failed — the CURRENT design does not "
+                                   "evaluate at this operating point: {}".format(b.get("error")))
             return
         base = b["res"]
         memo[_pkey(x_cur)] = base
@@ -9215,14 +9707,10 @@ def _screen_worker(plan: Dict[str, Any], run_id: str, bucket: str,
         bump = float(plan["current_bump_pct"])
         bb = _eval_at(x_cur, I * (1.0 + bump / 100.0))
         if not bb.get("ok"):
-            with _descent_lock:
-                _descent_state.update(
-                    error=("baseline LINE failed — the second reference sim at "
-                           "I x {:.2f} did not evaluate ({}), so the perpendicular-"
-                           "distance objective has no reference to measure against."
-                           .format(1.0 + bump / 100.0, bb.get("error"))),
-                    running=False, phase="done")
-            _save_descent_state()
+            _end_without_reference("baseline LINE failed — the second reference sim at "
+                                   "I x {:.2f} did not evaluate ({}), so the perpendicular-"
+                                   "distance objective has no reference to measure against."
+                                   .format(1.0 + bump / 100.0, bb.get("error")))
             return
         base["_bline"] = _make_bline(base, bb["res"], bump)
         _pub_pt(all_pts, bb, "baseline_bump")   # point B is a measured design too
@@ -9312,11 +9800,9 @@ def _screen_worker(plan: Dict[str, Any], run_id: str, bucket: str,
             wave, side = [], {}
             for nm in subset:
                 for sgn, tag in ((+1.0, "plus"), (-1.0, "minus")):
-                    d = dict(cur["x"])
-                    d[nm] = d[nm] + sgn * deltas[nm]
-                    if d[nm] < float(spec_by[nm]["lo"]) - 1e-12:
+                    if cur["x"][nm] + sgn * deltas[nm] < float(spec_by[nm]["lo"]) - 1e-12:
                         continue          # −δ would leave the physical half-line
-                    d = to_geom(d)
+                    d = moved(cur["x"], {nm: sgn * deltas[nm]})
                     if _pkey(d) == _pkey(cur["x"]):
                         continue          # quantised back onto the current point
                     side[(nm, tag)] = d
@@ -9331,6 +9817,11 @@ def _screen_worker(plan: Dict[str, Any], run_id: str, bucket: str,
                     continue
                 (c_plus if tag == "plus" else c_minus)[nm] = c
                 (F_plus if tag == "plus" else F_minus)[nm] = F
+            # the step really taken: from a value off the grid, or against a bound, it is not the ordered one
+            for nm in subset:
+                took = [abs(side[(nm, t)][nm] - cur["x"][nm]) for t, m in (("plus", c_plus), ("minus", c_minus)) if nm in m]
+                if took:
+                    deltas[nm] = sum(took) / len(took)
             rows = _screen_rows(subset, [deltas[nm] for nm in subset], cur["cost"],
                                 c_plus, c_minus, F_plus, F_minus)
             noise = _screen_noise_floor(rows)
@@ -9367,15 +9858,12 @@ def _screen_worker(plan: Dict[str, Any], run_id: str, bucket: str,
                 return False
             cand = {}
             for a in _SCREEN_ALPHAS:
-                d = dict(cur["x"])
-                for nm, s in step.items():
-                    d[nm] = d[nm] + a * s
-                d = to_geom(d)
+                d = moved(cur["x"], {nm: a * s for nm, s in step.items()})
                 if _pkey(d) != _pkey(cur["x"]):
                     cand[a] = d
             if not cand:
                 log.info("SCREEN: %s — every step quantised back onto the current "
-                         "design (0.1 mm manufacturing grid); nothing to try", label)
+                         "design (grid 0.1 mm, 0.01 without a unit); nothing to try", label)
                 return False
             with _descent_lock:
                 _descent_state["phase"] = phase
@@ -9638,7 +10126,7 @@ def _auto_compare_point(bucket: str, name: str, plan: Dict[str, Any],
     b = result.get("baseline") or {}
 
     params = {}
-    for part, mat in (cfg.get("materials") or {}).items():
+    for part, mat in {**(cfg.get("materials") or {}), **((get_request_materials() or {}).get("assignment") or {})}.items():
         if isinstance(mat, str) and mat:
             params["mat_{}".format(part)] = mat
     params.update({
@@ -9804,7 +10292,7 @@ def auto_start(req: AutoOptRequest, request: Request):
             "run_id": req.run_id, "error": None, "cancel": False})
 
     worker = _screen_worker if plan["mode"] == "screen" else _auto_worker
-    threading.Thread(target=_WSP.bind(worker),    # Stage 3: carry the workspace
+    threading.Thread(target=_WSP.bind(_bind_run_settings(worker)),    # Stage 3: carry the workspace
                      args=(plan, req.run_id, bucket, name),
                      **({"kwargs": {"run_magnet_temp_c": float(plan["eval"]["magnet_temp_c"])}}
                         if plan["eval"].get("magnet_temp_c") is not None else {}),
@@ -9905,20 +10393,28 @@ class AutoPointRequest(BaseModel):
 def auto_save_compare_point(req: AutoPointRequest, request: Request):
     """Re-file the last auto result as a Compare point (the panel's explicit
     'Save as Compare point' button).  Same builder the run uses on completion,
-    so a manual save and an automatic one are the same row."""
+    so a manual save and an automatic one are the same row.
+
+    The row holds the geometry and the materials of the LOADED machine with the winner's values laid over it, so the loaded machine
+    must still be the run's; its mesh, steps and temperatures are the run's own, not what the tabs say now."""
     with _descent_lock:
-        result = dict(_descent_state.get("result") or {})
-        auto = dict(_descent_state.get("auto") or {})
+        st = dict(_descent_state)
+    result = dict(st.get("result") or {})
+    auto = dict(st.get("auto") or {})
     if not result or not result.get("auto"):
         raise HTTPException(status_code=404,
                             detail="no finished auto-optimization to save")
     if (result.get("final_validation") or {}).get("status") != "certified":
         raise HTTPException(status_code=409,
                             detail="final standard 6x validation did not pass")
+    if st.get("machine_fp") and st["machine_fp"] != _config_fingerprint(tuple(st.get("machine_fp_excl") or ())):
+        raise HTTPException(status_code=409, detail="the loaded machine is not the one this optimization ran on; "
+                                                    "load that machine to save the result")
     plan = _auto_assemble(float(auto.get("max_ripple_pct", 5.0)),
                           int(auto.get("budget_evals", 0) or 0),
                           str(auto.get("mode") or _AUTO_DEFAULT_MODE))
     plan["operating_point"] = auto.get("operating_point") or plan["operating_point"]
+    plan["eval"].update({k: v for k, v in (st.get("eval_params") or {}).items() if k in plan["eval"] and v is not None})
     try:
         from motor_ai_sim.routes.saved_sims import bucket_for
         bucket = bucket_for(request)

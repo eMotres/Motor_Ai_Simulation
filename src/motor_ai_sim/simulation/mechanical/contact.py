@@ -290,6 +290,9 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 import scipy.sparse as sp
 
+from motor_ai_sim.simulation.mechanical.keyed_joint import (
+    MAX_FIT_MM, key_rows, keyed_pairs)
+
 log = logging.getLogger(__name__)
 
 
@@ -311,7 +314,12 @@ PART_NAMES: Dict[int, str] = {PART_ROTOR: "rotor", PART_MAGNET: "magnet",
 # Contact settings
 # ---------------------------------------------------------------------------
 
-CONTACT_TYPES = ("separation", "bonded", "sliding")
+CONTACT_TYPES = ("separation", "bonded", "sliding", "keyed")
+
+#: Joints that can press and cannot pull.  ``keyed`` (the hub only, 2026-12-24)
+#: is a separation joint whose keys centre the ring and carry the torque: see
+#: ``keyed_joint``.
+ONE_SIDED = ("separation", "keyed")
 
 #: Which two parts each contact pair joins, A first (A is the side the normal
 #: points AWAY from, i.e. the part that would fly off).
@@ -329,21 +337,42 @@ PAIR_ORDER: Tuple[str, ...] = ("magnet_rotor", "sleeve_rotor", "sleeve_magnet",
 class ContactSpec:
     type: str = "separation"
     mu: float = 0.0
+    #: ``keyed`` only: the cold RADIAL fit, mm, + = interference, - = clearance.
+    #: None = nobody gave one: line to line, and heat does not change it.
+    fit_mm: Optional[float] = None
 
     def as_dict(self) -> Dict[str, Any]:
-        return {"type": self.type, "mu": float(self.mu)}
+        d: Dict[str, Any] = {"type": self.type, "mu": float(self.mu)}
+        if self.fit_mm is not None:
+            d["fit_mm"] = float(self.fit_mm)
+        return d
 
 
 #: The user's default, 2026-09-05: "ours are all Separated by default".
-#: shaft <-> rotor core is the exception — it is a press-fit / keyed hub, which
-#: is a bonded joint by construction, and modelling it as separation would let
-#: the hub rattle inside the bore for no physical reason.
+#: shaft <-> rotor core is keyed (2026-12-24): keys, screws and a press fit push
+#: and carry the torque, they do not pull.  It was bonded before, and the hub
+#: then held the ring back at speed: on a spoke rotor the rib at the bore read
+#: less than half of its stress.  A glued or one-piece hub is ``bonded`` when the
+#: caller says so.
 DEFAULT_CONTACTS: Dict[str, ContactSpec] = {
     "magnet_rotor": ContactSpec("separation", 0.0),
     "sleeve_rotor": ContactSpec("separation", 0.0),
     "sleeve_magnet": ContactSpec("separation", 0.0),
-    "shaft_rotor": ContactSpec("bonded", 0.0),
+    "shaft_rotor": ContactSpec("keyed", 0.0),
 }
+
+
+def saved_contacts(saved: Any) -> Dict[str, Any]:
+    """Contact settings a page stored, without the old default of the hub.
+
+    Until 2026-12-24 the page wrote every pair, so a stored bonded hub says only
+    that nobody touched it.  A hub joint somebody picked carries ``chosen``.
+    """
+    out = dict(saved) if isinstance(saved, dict) else {}
+    hub = out.get("shaft_rotor")
+    if isinstance(hub, dict) and hub.get("type") == "bonded" and not hub.get("chosen"):
+        out.pop("shaft_rotor")
+    return out
 
 
 class ContactConfigError(ValueError):
@@ -393,6 +422,24 @@ def parse_contacts(raw: Any) -> Dict[str, ContactSpec]:
             raise ContactConfigError(
                 f"contacts.{label}.type",
                 f"contact type {typ!r} is not one of {', '.join(CONTACT_TYPES)}")
+        if typ == "keyed" and label != "shaft_rotor":
+            raise ContactConfigError(
+                f"contacts.{label}.type",
+                "only the hub in the rotor bore (shaft_rotor) can be keyed")
+        fit_raw = val.get("fit_mm")
+        try:
+            fit = None if fit_raw is None else float(fit_raw)
+        except (TypeError, ValueError):
+            raise ContactConfigError(f"contacts.{label}.fit_mm",
+                                     f"fit_mm must be a number, got {fit_raw!r}")
+        if fit is not None and typ != "keyed":
+            raise ContactConfigError(
+                f"contacts.{label}.fit_mm",
+                f"a fit belongs to a keyed hub; this joint is {typ!r}")
+        if fit is not None and not abs(fit) <= MAX_FIT_MM:
+            raise ContactConfigError(
+                f"contacts.{label}.fit_mm",
+                f"the radial fit must lie within +-{MAX_FIT_MM:g} mm, got {fit}")
         mu_raw = val.get("mu", val.get("friction", 0.0))
         try:
             mu = float(mu_raw if mu_raw is not None else 0.0)
@@ -404,7 +451,7 @@ def parse_contacts(raw: Any) -> Dict[str, ContactSpec]:
                 f"contacts.{label}.mu",
                 f"mu must be between 0 and 2, got {mu} — a Coulomb coefficient "
                 "above ~1 already means the surfaces gall rather than slide")
-        out[label] = ContactSpec(typ, mu)
+        out[label] = ContactSpec(typ, mu, fit)
     return out
 
 
@@ -490,7 +537,7 @@ class Interface:
 
     @property
     def unilateral(self) -> bool:
-        return self.spec.type == "separation"
+        return self.spec.type in ONE_SIDED
 
 
 @dataclass
@@ -529,6 +576,9 @@ class ContactSystem:
     pair_unilateral: np.ndarray = field(default_factory=lambda: np.zeros(0, bool))
     pair_tie_tangent: np.ndarray = field(default_factory=lambda: np.zeros(0, bool))
     pair_mu: np.ndarray = field(default_factory=lambda: np.zeros(0))
+    #: pairs of a keyed hub: one-sided like a separation joint, and the two
+    #: sides stay linked through the key rows even when every pair is open
+    pair_keyed: np.ndarray = field(default_factory=lambda: np.zeros(0, bool))
 
     # --- cyclic symmetry (2026-09-09) ---------------------------------------
     #: The cut-face ties of a SECTOR model, or None for the full 360° rotor.
@@ -764,8 +814,9 @@ def build_contact_system(mesh, part_tri: np.ndarray,
         shape=(n_fac, n_pair))
 
     typ = np.array([cs.interfaces[i].spec.type for i in cs.pair_iface])
-    cs.pair_unilateral = typ == "separation"
+    cs.pair_unilateral = np.isin(typ, ONE_SIDED)
     cs.pair_tie_tangent = typ == "bonded"
+    cs.pair_keyed = typ == "keyed"
     cs.pair_mu = np.array([cs.interfaces[i].spec.mu for i in cs.pair_iface])
     # Nothing is dropped on a full model — see the field's docstring; a sector
     # solve fills this in afterwards, from the geometry of its cut faces.
@@ -952,6 +1003,9 @@ class ContactSolution:
     globalized_steps: int = 0
     #: Original force/constraint residual at the final corrected step, if used.
     equilibrium_residual_rel: Optional[float] = None
+    #: moment the keys of a keyed hub put on the ring, N·m per metre of stack;
+    #: it is part of ``force_t`` too, spread evenly over the bore (2026-12-24)
+    key_torque_n_m_per_m: float = 0.0
 
 
 def pair_weights(cs: ContactSystem) -> np.ndarray:
@@ -1418,6 +1472,7 @@ def _loose_pairs(cs: ContactSystem, body: np.ndarray, body_dof: np.ndarray,
     """
     out = np.zeros(cs.n_pairs, dtype=bool)
     va, vb = body[cs.pair_va], body[cs.pair_vb]
+    tied = ~uni | keyed_pairs(cs)                # ties, and the keys of a hub
     reg = SEAT_REG * np.eye(3)
     limit = SEAT_LOOSE_FRAC * max(r_out, 1e-12)
     for b in np.unique(body):
@@ -1440,8 +1495,8 @@ def _loose_pairs(cs: ContactSystem, body: np.ndarray, body_dof: np.ndarray,
         cross = in_a ^ in_b
         if not cross.any():
             continue
-        if (cross & (~uni)).any():
-            continue                     # a bonded / sliding tie holds it
+        if (cross & tied).any():
+            continue                     # a tie or a key holds it
         # Is there anywhere for it to GO?  The question this test asks is not
         # "is this part free" in the abstract but "should it be re-seated", and
         # seating moves a part onto a pair it already has (module docstring).
@@ -1844,6 +1899,14 @@ def solve_contact(K, f: np.ndarray, cs: ContactSystem, basis,
         cyc_vertices = np.asarray(cyc.vertices, dtype=np.int64)
     cyc_mult = np.zeros(n_cyc)
 
+    # ── the KEYS of a keyed hub (2026-12-24): like the hold and cyclic rows,
+    # bilateral and load-independent.  They keep the ring and the hub linked
+    # when every pair of the joint is open.
+    keys = key_rows(cs, ndof)
+    linked = keyed_pairs(cs)
+    n_key = keys.n_rows if keys is not None else 0
+    key_mult = np.zeros(n_key)
+
     seen: set = set()
     flips = np.zeros(npair, dtype=np.int32)
     #: widest gap each pair has ever flipped across — the freeze below is only
@@ -1964,7 +2027,7 @@ def solve_contact(K, f: np.ndarray, cs: ContactSystem, basis,
         if loose.any():
             flips[loose] = 0
             frozen[loose] = False
-        lab = _components(cs, closed & ~loose, nv)
+        lab = _components(cs, (closed & ~loose) | linked, nv)
         R, _ncomp = _rigid_basis(basis, lab, cs.mesh,
                                  hold.vertices if hold is not None else None,
                                  cyclic_vertices=cyc_vertices)
@@ -1994,6 +2057,8 @@ def solve_contact(K, f: np.ndarray, cs: ContactSystem, basis,
             blocks.append(G_hold)
         if G_cyc is not None:
             blocks.append(G_cyc)
+        if n_key:
+            blocks.append(keys.G * s)
         Call = sp.vstack(blocks, format="csr")
 
         # -- unilateral part: normal spring + tangential stick/regularisation --
@@ -2044,7 +2109,10 @@ def solve_contact(K, f: np.ndarray, cs: ContactSystem, basis,
             hold_mult = mult[nr + pn.size + pt.size:
                              nr + pn.size + pt.size + n_hold]
         if n_cyc:
-            cyc_mult = mult[nr + pn.size + pt.size + n_hold:]
+            cyc_mult = mult[nr + pn.size + pt.size + n_hold:
+                            nr + pn.size + pt.size + n_hold + n_cyc]
+        if n_key:
+            key_mult = mult[-n_key:]
 
         # gaps and slips of EVERY pair, from the displacement field
         rel = u[cs.pair_dofs[:, 2:4]] - u[cs.pair_dofs[:, 0:2]]
@@ -2334,7 +2402,8 @@ def solve_contact(K, f: np.ndarray, cs: ContactSystem, basis,
                         lam_t=lam_t.copy(), gap=gap.copy(), slip=slip.copy(),
                         closed=closed.copy(), stick=stick.copy(), g0=g0.copy(),
                         u_seat=u_seat.copy(), kt_sec=kt_sec.copy(),
-                        hold_mult=np.array(hold_mult), tbad=tbad_cur,
+                        hold_mult=np.array(hold_mult),
+                        key_mult=np.array(key_mult), tbad=tbad_cur,
                         ten=ten_cur, tfrac=tfrac_cur)
 
         # ── active set: a pair is closed iff it is penetrating ──────────────
@@ -2483,6 +2552,7 @@ def solve_contact(K, f: np.ndarray, cs: ContactSystem, basis,
             gap, slip = best["gap"], best["slip"]
             closed, stick = best["closed"], best["stick"]
             g0, u_seat, hold_mult = best["g0"], best["u_seat"], best["hold_mult"]
+            key_mult = best["key_mult"]
             kt_sec = best["kt_sec"]
             viol = best["viol"]
             ten_cur, tfrac_cur, tbad_cur = best["ten"], best["tfrac"], best["tbad"]
@@ -2516,6 +2586,7 @@ def solve_contact(K, f: np.ndarray, cs: ContactSystem, basis,
                 lam_n, lam_t = corrected["lam_n"], corrected["lam_t"]
                 hold_mult = corrected["hold_mult"]
                 cyc_mult = corrected["cyclic_mult"]
+                key_mult = corrected["key_mult"]
                 closed = ~uni | (gap <= 0.)
                 cone = muc * np.maximum(-lam_n, 0.)
                 stick = ~uni | (np.abs(kp * slip) <= cone)
@@ -2591,6 +2662,13 @@ def solve_contact(K, f: np.ndarray, cs: ContactSystem, basis,
     clamp = uni & closed & (muc > 0)
     lam_t[clamp] = np.clip(lam_t[clamp], -cone_final[clamp], cone_final[clamp])
 
+    # what the keys carry, on the pairs they are spread over — after the clamp,
+    # because no friction cone bounds a key
+    key_torque = 0.0
+    if n_key:
+        lam_t = lam_t + key_mult @ keys.tang
+        key_torque = float(key_mult @ keys.torque)
+
     slip_state = np.zeros(npair, dtype=np.int8)          # ST_OPEN
     slip_state[closed] = ST_STICK
     slip_state[slipping] = ST_SLIP
@@ -2605,7 +2683,7 @@ def solve_contact(K, f: np.ndarray, cs: ContactSystem, basis,
     hold_torque = float((hold_mult * hold.arm).sum()) if (hold is not None
                                                           and n_hold) else 0.0
 
-    lab = _components(cs, closed, nv)
+    lab = _components(cs, closed | linked, nv)
     main = np.bincount(lab).argmax()
     lab_dof_final = _dof_components(basis, lab, cs.mesh)
     f_final = f + f_ramp if _ramp else f
@@ -2704,7 +2782,8 @@ def solve_contact(K, f: np.ndarray, cs: ContactSystem, basis,
         tension_frac=float(tfrac_cur), n_tensile_pairs=int(ten_cur[2]),
         consistent=bool(consistent), cycled=bool(cycled),
         globalized_steps=globalized_steps,
-        equilibrium_residual_rel=equilibrium_residual_rel)
+        equilibrium_residual_rel=equilibrium_residual_rel,
+        key_torque_n_m_per_m=key_torque)
 
 
 # ---------------------------------------------------------------------------

@@ -540,8 +540,8 @@ const BomTable: React.FC<BomTableProps> = ({
 
   // Build assembly tree
   const assemblyTree = useMemo(() => {
-    return buildAssemblyTree(parts, priceRows, orderQuantity);
-  }, [parts, priceRows, orderQuantity]);
+    return buildAssemblyTree(parts, priceRows, orderQuantity, draftRows);
+  }, [parts, priceRows, orderQuantity, draftRows]);
 
   const handleAddPresetExtra = (p: { en: string; zh: string; defaultAmount: number }) => {
     const newExtra: ExtraCost = {

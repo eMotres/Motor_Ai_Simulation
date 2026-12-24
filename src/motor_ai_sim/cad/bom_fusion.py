@@ -71,30 +71,25 @@ def build_bom_fusion(dump, inputs):
     L = m.p("motor_length")
     doc_name = (dump.get("meta") or {}).get("motor_fusion_document") or "Fusion document"
     steel = inputs["sim_materials"].get("stator_core") or "B15AHV950M"
-    sc = cards.get(steel, {})
-    kf = float(sc.get("stacking_factor") or 0.95)
-    rho_fe = float(sc.get("density") or 7650)
-    t_sheet = B._sheet_thickness(sc)
-    n_sheets = int(round(L * kf / t_sheet))
-    lam_note = ("%d sheets = round(L %.0f mm x k_f %.2f / %.2f mm); k_f %.2f = stacking_factor of card %s in materials_library.yaml (the factor the "
-                "simulation masses use); mass = Fusion solid x k_f x %.0f kg/m3 (%s)" % (n_sheets, L, kf, t_sheet, kf, steel, rho_fe, steel))
     sim = B.sim_by_name(inputs)
     simg = lambda k: (sim[k]["mass_kg"] * 1000.0) if k in sim else None
 
     core = m.get("Core")
     if core:
-        add("stator_lam", "Stator lamination (laser-cut / stamped, stacked) - the Fusion core", "manufactured", n_sheets, "pcs", steel,
+        lam = B.lamination(steel, cards, L, warns)
+        add("stator_lam", "Stator lamination (laser-cut / stamped, stacked) - the Fusion core", "manufactured", lam["n"], "pcs", steel,
             "OD %s mm, bore %s mm, %d slots, sheet %.2f mm, stack %.0f mm" % (
-                B._num(2 * m.p("stator_up_r"), 2), B._num(2 * m.p("stator_down_r"), 2), round(m.p("num_seg") * 6), t_sheet, L),
-            core["volume"] * kf * rho_fe * 1e-6 / n_sheets, "Fusion component Core (%s), material per owner decision 2026-10-18: Baosteel %s "
-            "(the Fusion label 20SW1200 is wrong)" % (doc_name, steel), lam_note, sim_g=simg("Stator core"), tbs_text=TBS["stator_lam"])
+                B._num(2 * m.p("stator_up_r"), 2), B._num(2 * m.p("stator_down_r"), 2), round(m.p("num_seg") * 6), lam["t"], L),
+            core["volume"] * lam["g_mm3"] / lam["n"], "Fusion component Core (%s), %s (the material label in Fusion is not used)" % (doc_name, lam["source"]),
+            lam["note"], sim_g=simg("Stator core"), tbs_text=TBS["stator_lam"])
     rot = m.get("RotorCore")
     if rot:
         steel_r = inputs["sim_materials"].get("rotor_core") or steel
-        add("rotor_lam", "Rotor lamination (magnet pockets, keys), stacked - the Fusion rotor", "manufactured", n_sheets, "pcs", steel_r,
+        lam = B.lamination(steel_r, cards, L, warns)
+        add("rotor_lam", "Rotor lamination (magnet pockets, keys), stacked - the Fusion rotor", "manufactured", lam["n"], "pcs", steel_r,
             "OD %s mm, bore %s mm, %d magnet pockets, sheet %.2f mm, stack %.0f mm" % (
-                B._num(2 * m.p("rotor_up_r"), 2), B._num(2 * (m.p("rotor_down_r") - m.p("rotor_house_height")), 2), round(m.p("rotor_poles")), t_sheet, L),
-            rot["volume"] * kf * rho_fe * 1e-6 / n_sheets, "Fusion component Rotor (%s)" % doc_name, lam_note, sim_g=simg("Rotor back-iron"))
+                B._num(2 * m.p("rotor_up_r"), 2), B._num(2 * (m.p("rotor_down_r") - m.p("rotor_house_height")), 2), round(m.p("rotor_poles")), lam["t"], L),
+            rot["volume"] * lam["g_mm3"] / lam["n"], "Fusion component Rotor (%s), %s" % (doc_name, lam["source"]), lam["note"], sim_g=simg("Rotor back-iron"))
     mag = m.get("Magnet")
     mags = m.instances("Magnet")
     if mag and mags:
@@ -106,7 +101,7 @@ def build_bom_fusion(dump, inputs):
         for lbl in ("MagnetStack", "MagnetArray"):
             m.get(lbl)
         n_mag = round(m.p("rotor_poles")) * slices
-        add("magnets", "Permanent magnet (sintered NdFeB, ground, coated) - Fusion slices", "manufactured (custom shape)", n_mag, "pcs", mcard,
+        add("magnets", "Permanent magnet (%s) - Fusion slices" % B.magnet_kind(cards.get(mcard)), "manufactured (custom shape)", n_mag, "pcs", mcard,
             "%.2f x %.2f x %.0f mm bounding box (width x radial x length), %d poles x %d axial slices" % (w, h, ln, round(m.p("rotor_poles")), slices),
             mag["volume"] * rho_m * 1e-6, "Fusion component Magnet (%s, %d slices of %.0f mm per pole); simulation magnet card %s" % (doc_name, slices, ln, mcard),
             "every pole is a stack of %d axial slices of %.0f mm (Fusion mag_step; the simulation loss model uses magnet_lamination = 5 mm); density %.0f kg/m3 (%s); "
@@ -115,14 +110,17 @@ def build_bom_fusion(dump, inputs):
     coils = m.instances("Coil")
     if coil and coils:
         ww, wh = m.p("wire_width"), m.p("wire_height")
-        rho_cu, cu_src = B.density_of("Copper", inputs)
-        length = coil["volume"] / (ww * wh)
+        strip = (inputs.get("materials") or {}).get("Coil", "Copper")
+        cond = B.conductor_name(strip)
+        rho_cu, cu_src = B.density_of(strip, inputs)
+        dw, dh = B.drawn_wire(inputs, ww, wh)
+        length = coil["volume"] / (dw * dh)
         n_coils = coils["n_solids"]
         cu_g = coil["volume"] * rho_cu * 1e-6
-        add("coils", "Coil (edge-wound flat copper strip, bare) - the Fusion coil", "manufactured", n_coils, "pcs", "Copper (bare)",
-            "%d turns of %.1f x %.2f mm strip, conductor length %.1f mm per coil incl. leads" % (round(m.p("num_wires_per_slot")), ww, wh, length),
+        add("coils", "Coil (edge-wound flat %s strip, bare) - the Fusion coil" % cond.lower(), "manufactured", n_coils, "pcs", "%s (bare)" % cond,
+            "%d turns of %s x %s mm strip, conductor length %.1f mm per coil incl. leads" % (round(m.p("num_wires_per_slot")), B._num(ww), B._num(wh), length),
             cu_g, "Fusion component Coil (%s, 65 conductor bodies fused into one solid)" % doc_name,
-            "BARE copper as drawn (owner rule 2026-10-18); total conductor length %.2f m for %d coils; density %.0f kg/m3 (%s); the volume is the UNION of the "
+            "BARE conductor as drawn (owner rule 2026-10-18); total conductor length %.2f m for %d coils; density %.0f kg/m3 (%s); the volume is the UNION of the "
             "65 Fusion bodies (Fusion's body sum counts the overlaps at the bends twice)" % (length * n_coils / 1000.0, n_coils, rho_cu, cu_src),
             sim_g=simg("Copper windings"), tbs_text=TBS["coils"])
         lines[-1]["_cu_g_unit"] = cu_g
@@ -179,6 +177,7 @@ def build_bom_fusion(dump, inputs):
         add("x_" + e["label"], "UNCLASSIFIED model object: " + e["label"], "unknown", e["n_solids"], "solids", "?",
             "volume %.1f mm3, bbox %s" % (e["volume"], [round(x, 2) for x in e["bbox"]]), None, "model", "no rule in bom_fusion.build_bom_fusion",
             tbs_text="classify model object " + e["label"])
+    B.mark_other_bodies(lines, tbs, warns, inputs)
     for i, ln_ in enumerate(lines, 1):
         ln_["item"] = i
     totals = B._totals(lines)

@@ -10,8 +10,12 @@ What :func:`redact` does to a message, in this order:
 
 * ``Authorization: Bearer <x>`` / ``Bearer <x>``          -> ``Bearer [REDACTED]``
 * any JWT (``eyJ….….…``)                                   -> ``[JWT]``
-* our own credentials: agent keys ``emk_…``, OAuth ``emo_…`` / ``emr_…``
+* our own credentials: agent keys ``emk_…``, OAuth ``emo_…`` / ``emr_…``, single sign-in ``eoa_…`` / ``eor_…``, node
+  tokens ``mnode_…`` / ``mcnode_…``, owner-queue agents ``oq_…``
                                                            -> ``emk_[REDACTED]``
+* a link that is itself the credential: the ids in ``/api/auth/link/r|v/<id>``, a supplier's ``/api/order-links/<token>``,
+  the preference, digest and verification links, and ``?t= / ?verify= / ?reset= / ?unsubscribe= / ?handoff= / ?key=``
+                                                           -> ``/api/auth/link/r/[REDACTED]``
 * ``password=… / token=… / secret=… / api_key=… / code=…`` in query strings,
   ``k=v`` pairs and JSON (``"password": "…"``)             -> ``[REDACTED]``
 * every IPv4 / IPv6 address (validated with :mod:`ipaddress`, so a clock time
@@ -25,7 +29,7 @@ IPv4s without the salt.  E-mail addresses are NOT redacted: they are the
 account identifier the operator needs to answer a support request, and they
 are pseudonymised at account deletion / retention instead.
 
-:class:`RedactingFilter` applies it to a ``LogRecord``; :func:`install`
+:class:`RedactingFilter` applies it to a ``LogRecord``, its traceback included; :func:`install`
 attaches it to every handler of the root logger and of uvicorn's loggers.
 """
 from __future__ import annotations
@@ -43,7 +47,12 @@ _REDACTED = "[REDACTED]"
 
 _BEARER_RE = re.compile(r"(?i)\b(bearer)\s+[A-Za-z0-9._~+/=-]{6,}")
 _JWT_RE = re.compile(r"\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}")
-_OWN_TOKEN_RE = re.compile(r"\b(em[kor]_)[A-Za-z0-9_-]{6,}")
+_OWN_TOKEN_RE = re.compile(r"\b(em[kor]_|(?:eo[ar]_|mc?node_|oq_)(?=[A-Za-z0-9_-]{16}))[A-Za-z0-9_-]{6,}")
+# A path segment or a query value that everybody who reads it can use.
+_LINK_PATH_RE = re.compile(
+    r"(/link/[rv]/|/api/(?:order-links|comm-prefs|verification/reply|support/handoff)/|/api/digest/unsubscribe/[^/\s?'\"]+/)"
+    r"[^/\s?&'\"]{6,}")
+_LINK_QUERY_RE = re.compile(r"([?&](?:t|verify|reset|unsubscribe|handoff|key)=)(?!\d+(?![^&\s'\"]))[^&\s'\"]{6,}")
 _SECRET_KEYS = (r"password|passwd|pwd|new_password|old_password|secret|client_secret|"
                 r"token|access_token|refresh_token|id_token|credential|api[_-]?key|"
                 r"apikey|authorization|code_verifier|code|nl_confirm|"
@@ -123,6 +132,8 @@ def redact(text: str) -> str:
         s = _BEARER_RE.sub(lambda m: f"{m.group(1)} {_REDACTED}", text)
         s = _JWT_RE.sub("[JWT]", s)
         s = _OWN_TOKEN_RE.sub(lambda m: m.group(1) + _REDACTED, s)
+        s = _LINK_PATH_RE.sub(lambda m: m.group(1) + _REDACTED, s)
+        s = _LINK_QUERY_RE.sub(lambda m: m.group(1) + _REDACTED, s)
         s = _KV_RE.sub(lambda m: f"{m.group(1)}={_REDACTED}", s)
         s = _JSON_RE.sub(lambda m: f"{m.group(1)}{m.group(2)}{_REDACTED}{m.group(4)}", s)
         s = _IPV4_RE.sub(_ip_sub, s)
@@ -132,9 +143,12 @@ def redact(text: str) -> str:
         return text
 
 
+_TRACEBACKS = logging.Formatter()
+
+
 class RedactingFilter(logging.Filter):
     """Rewrite ``record.msg`` with :func:`redact` applied to the formatted
-    message.  Always returns True — it edits, it never drops."""
+    message, and the traceback under it.  Always returns True — it edits, it never drops."""
 
     def filter(self, record: logging.LogRecord) -> bool:   # noqa: A003
         try:
@@ -153,8 +167,17 @@ class RedactingFilter(logging.Filter):
             else:
                 record.msg = red
                 record.args = None
-        if record.exc_text:
-            record.exc_text = redact(record.exc_text)
+        try:
+            # A filter runs before its handler formats the record.  The text of the exception ("... for url: /x?token=...")
+            # does not exist yet then, so it is made here; every formatter prints this text instead of its own.
+            if record.exc_info and not record.exc_text and isinstance(record.exc_info, tuple) and record.exc_info[0]:
+                record.exc_text = _TRACEBACKS.formatException(record.exc_info)
+            if record.exc_text:
+                record.exc_text = redact(record.exc_text)
+            if record.stack_info:
+                record.stack_info = redact(record.stack_info)
+        except Exception:                                   # noqa: BLE001 - a log line must never break its caller
+            pass
         return True
 
 

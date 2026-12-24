@@ -580,22 +580,29 @@ def build_assembly_tree(parts: list[dict], product_type: str = "motor") -> dict:
     }
 
 
-def compute_assembly_costs(parts: list[dict], cost_rows: list[dict] | dict) -> dict[str, float]:
-    """Compute roll-up cost per part/sub-assembly.
-    For leaf parts, cost is unit_price.
+def compute_assembly_costs(parts: list[dict], cost_rows: list[dict] | dict, bom_rows: Optional[list] = None, order_quantity: int = 0) -> dict[str, float]:
+    """Compute roll-up cost per part/sub-assembly, per motor.
+    For leaf parts, cost is unit_price (a per-order line of ``bom_rows``: its price over the ``order_quantity``, as ``compute_cost_summary`` counts it).
     For a sub-assembly, cost is sum of children's unit_price.  Service lines are not in the assembly.
+    Prices in several currencies are never added: there is then no roll-up at all (the totals per currency are in the cost summary).
     """
     from motor_ai_sim.production import categories
     parts = [p for p in parts if not categories.is_service_part(p)]
+    known = {str(p.get("id")) for p in parts if isinstance(p, dict)}
     if isinstance(cost_rows, dict):
         cost_rows = cost_rows.get("rows", [])
+    per_order = {str(r.get("part_id")) for r in bom_rows or [] if is_per_order(r)} if order_quantity > 0 else set()
     cost_map: dict[str, float] = {}
+    currencies: set = set()
     for cr in cost_rows or []:
-        if isinstance(cr, dict) and cr.get("part_id") and cr.get("unit_price") is not None:
+        if isinstance(cr, dict) and str(cr.get("part_id") or "") in known and cr.get("unit_price") is not None:
             try:
-                cost_map[cr["part_id"]] = float(cr["unit_price"])
+                cost_map[cr["part_id"]] = float(cr["unit_price"]) / (order_quantity if str(cr["part_id"]) in per_order else 1)
             except (ValueError, TypeError):
-                pass
+                continue
+            currencies.add(normalize_currency(cr.get("currency")))
+    if len(currencies) > 1:
+        return {}
 
     children_map: dict[str, list[dict]] = {}
     for p in parts:
@@ -626,7 +633,9 @@ def compute_assembly_costs(parts: list[dict], cost_rows: list[dict] | dict) -> d
         if not changed:
             break
 
-    motor_children = [p for p in parts if isinstance(p, dict) and (p.get("parent_id") == "motor" or p.get("kind") == "assembly")]
+    # an assembly inside another assembly is in that one's sum already
+    motor_children = [p for p in parts if isinstance(p, dict) and (p.get("parent_id") == "motor"
+                                                                   or (p.get("kind") == "assembly" and str(p.get("parent_id") or "") not in known))]
     rollup["motor"] = round(sum(rollup.get(c["id"], 0.0) for c in motor_children), 2)
 
     return rollup
@@ -684,17 +693,27 @@ def normalize_currency(raw: Any, *, strict: bool = False) -> str:
     return code[:8]
 
 
+def _amount(value: Any, what: str, strict: bool) -> Optional[float]:
+    """A typed amount of money: ``None`` for an empty value.  ``strict`` (every save) refuses what is no number - ``1,5``, a word, NaN, infinity - with
+    ``ValueError``: it used to be stored as "no price" or 0 without a word.  A read gives ``None`` for it."""
+    if value is None or str(value).strip() == "":
+        return None
+    try:
+        x = float(value) if not isinstance(value, bool) else float("nan")
+    except (ValueError, TypeError):
+        x = float("nan")
+    if float("-inf") < x < float("inf"):
+        return x
+    if strict:
+        raise ValueError("%s must be a number like 12.5, not %r" % (what, str(value)[:24]))
+    return None
+
+
 def normalize_cost_row(raw: dict, *, strict: bool = False) -> dict:
     if not isinstance(raw, dict):
         raw = {}
     pid = str(raw.get("part_id") or raw.get("bom_row_id") or "").strip()
-    price_raw = raw.get("unit_price")
-    unit_price: Optional[float] = None
-    if price_raw is not None and str(price_raw).strip() != "":
-        try:
-            unit_price = float(price_raw)
-        except (ValueError, TypeError):
-            unit_price = None
+    unit_price = _amount(raw.get("unit_price"), "part %s: unit_price" % pid, strict)
     currency = normalize_currency(raw.get("currency"), strict=strict)
     note = str(raw.get("note") or "").strip() or None
     return {
@@ -710,10 +729,7 @@ def normalize_extra_cost(raw: dict, *, strict: bool = False) -> dict:
         raw = {}
     eid = str(raw.get("id") or _new_id("ec"))
     name = normalize_bilingual(raw.get("name"))
-    try:
-        amount = max(0.0, float(raw.get("amount") or 0.0))
-    except (ValueError, TypeError):
-        amount = 0.0
+    amount = max(0.0, _amount(raw.get("amount"), "extra cost: the amount", strict) or 0.0)
     cur = normalize_currency(raw.get("currency"), strict=strict)
     note = raw.get("note")
     return {
@@ -747,7 +763,7 @@ def normalize_assembly_cost(raw: Any, *, strict: bool = False) -> Optional[dict]
 
 
 def normalize_costs(raw: dict, *, strict: bool = True) -> dict:
-    """A cost sheet as it is SAVED: every line's currency is checked (``ValueError`` on an unknown code)."""
+    """A cost sheet as it is SAVED: every line's currency and amount is checked (``ValueError`` on an unknown code, on a price that is no number)."""
     if not isinstance(raw, dict):
         raw = {}
     rows = raw.get("rows") or []
@@ -763,10 +779,7 @@ def normalize_costs(raw: dict, *, strict: bool = True) -> dict:
     if not isinstance(extras, list):
         extras = []
     norm_extras = [normalize_extra_cost(e, strict=strict) for e in extras if isinstance(e, dict)]
-    try:
-        margin_pct = max(0.0, min(99.99, float(raw.get("margin_pct") or 0.0)))
-    except (ValueError, TypeError):
-        margin_pct = 0.0
+    margin_pct = max(0.0, min(99.99, _amount(raw.get("margin_pct"), "margin_pct", strict) or 0.0))
     return {
         "rows": norm_rows,
         "extras": norm_extras,
@@ -1442,11 +1455,14 @@ def enrich_procurement_row(
     need_by = row.get("need_by") or row.get("due_on") or default_need_by or None
     due_on = row.get("due_on") or need_by
 
-    qty_per_motor = max(0, int((bom_row or {}).get("qty_per_motor") or (part or {}).get("qty_per_motor") or 1))
+    per_order = is_per_order(bom_row)
+    qty_per_motor = 0 if per_order else max(0, int((bom_row or {}).get("qty_per_motor") or (part or {}).get("qty_per_motor") or 1))
     order_quantity = max(0, int(order_quantity or 0))
 
     if row.get("qty_ordered") is not None and float(row["qty_ordered"]) > 0:
         qty_needed = float(row["qty_ordered"])
+    elif per_order:                                                  # a line of the whole order: its fixed quantity, whatever the number of motors
+        qty_needed = float(fixed_qty(bom_row))
     else:
         qty_needed = float(qty_per_motor * order_quantity)
 

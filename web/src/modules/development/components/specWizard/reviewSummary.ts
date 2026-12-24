@@ -116,8 +116,9 @@ export function reviewItems(step: WizardStep, draft: SpecDraft, o: { lang: strin
       if (text) out.push({ id: field.id, label, value: text, wide: text.length > 26 });
       continue;
     }
-    // a field with ordered bounds names its quantity even when only one is stored ("Lowest AC voltage 380 V", never a bare number)
-    const text = formatValue(field as Shape, answer.value, lang, t, { labelAll: !!field.ordered_pairs?.length });
+    // a field with an upper bound the page does not ask names its quantity even when only one is stored ("Lowest AC voltage 380 V", never a bare number)
+    const hiddenBound = (field.ordered_pairs ?? []).some(([, high]) => (field.properties?.find((p) => p.id === high) as { ui_hidden?: boolean } | undefined)?.ui_hidden);
+    const text = formatValue(field as Shape, answer.value, lang, t, { labelAll: hiddenBound });
     // a field with ordered bounds shows its ONE worst-case value per quantity; the other stored bounds sit in a tooltip, and
     // only when nothing else is stored do they read as the value (labelled, never presented as the worst case)
     const others = hiddenCompanions(field, answer.value, lang, t);

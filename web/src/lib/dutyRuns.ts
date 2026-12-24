@@ -30,17 +30,8 @@ const API = import.meta.env.VITE_API_URL ?? 'http://localhost:8001';
 export type Drive = 'current' | 'voltage' | 'pwm_voltage' | 'bldc_current'
                   | 'custom_current';
 
-/** Why a saved run is not its duty's latest answer (server run_currency): a coupled result of the same operating point was
- *  solved after it, or it is a coupled run from before the air-gap heat-transfer correction. */
-export interface RunSuperseded { reason: string; coupled_at?: string | null }
-
-/** The words the run chip's tooltip uses for a stale run. */
-export const staleRunWords = (r: { superseded?: RunSuperseded | null }): string =>
-  r.superseded?.reason === 'newer_coupled'
-    ? `a newer coupled result exists${r.superseded.coupled_at ? ` (${r.superseded.coupled_at})` : ''}; save the run again`
-    : r.superseded?.reason === 'before_gap_fix'
-      ? 'solved before the air-gap heat-transfer correction'
-      : 'solved on a different build/materials';
+export { staleRunWords, type RunSuperseded } from './staleRun';
+import type { RunSuperseded } from './staleRun';
 
 /** What the catalog tree and the persisted list say about a stored run. */
 export interface StoredRunMeta {
@@ -110,7 +101,9 @@ export function setDutyRuns(key: string | null, runs: StoredRun[]): void {
       ?? (r.result?.ripple_pct as number | undefined)
       ?? (r.summary?.T_ripple_pct as number | undefined) ?? null,
     f_switch_hz: (r.settings?.['sim.fSwitch'] as number | undefined) ?? null,
-    steps: (r.settings?.['sim.stepsPP'] as number | undefined) ?? null,
+    // what the solve delivered, not what the panel asked for
+    steps: (r.summary?.n_steps_per_period as number | undefined)
+      ?? (r.settings?.['sim.stepsPP'] as number | undefined) ?? null,
     has_payload: !!r.payload,
   }));
   try { localStorage.setItem(META_KEY, JSON.stringify({ key, at: Date.now(), runs: meta })); }

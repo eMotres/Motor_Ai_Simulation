@@ -51,7 +51,7 @@ def test_a_former_sheet_card_is_reproduced_point_for_point(name):
     assert new.alpha_br_pct_per_k == old["alpha_br_pct_per_k"]
     assert new.beta_hcj_pct_per_k == old["beta_hcj_pct_per_k"]
     assert new.max_working_temp_c == old["max_working_temp_c"]
-    assert (new.sigma, new.density) == (old["sigma"], old["density"])
+    assert new.density == old["density"]        # the conductivity: tests/test_magnet_conductivity.py
     assert _curve(new.bh_curve) == _curve(old["bh_curve"])
 
 

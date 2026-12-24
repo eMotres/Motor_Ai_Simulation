@@ -11,8 +11,8 @@ MODELS
 * ``bemt-1`` — any propeller with a blade geometry (own-family vectors, propeller-2 catalogue entries):
   ``propeller_bemt.solve(..., v_inf=v_axial)`` with the polar the entry asks for (own vectors: mfoil tables + Prandtl-Glauert, the
   Mission choice).  Measured bias against UIUC APC 11x5.5 at about 6,000 rpm, J 0.22-0.35 (``tests/test_propeller_validation_uiuc.py``):
-  CT -2 %, CP -7 %, efficiency +0.03 with the mfoil tables; the static CT is about 28 % low at the low blade Reynolds numbers.  Above
-  J 0.35 the model is not validated (``valid`` stays true, flag ``j_above_validated``).
+  CT -2 %, CP -6 %, efficiency +0.03 with the mfoil tables; static CT -1 % at blade Reynolds numbers of 50,000 to 80,000, -22 % at 23,000.
+  Above J 0.35 the model is not validated (``valid`` stays true, flag ``j_above_validated``).
 * ``static-coeff`` — catalogue entries with published static tests only: the static C_T, C_P at this rpm.  At an axial speed above zero
   there is NO measured basis, the thrust is overestimated, and the result says ``valid: false`` with flag
   ``static_coefficients_in_axial_flow``.
@@ -73,7 +73,7 @@ def validity(prop: PropLike) -> Dict[str, Any]:
         return {"id": p.id, "model": MODEL_BEMT, "axial_flow": True, "J_max_validated": J_MAX_VALIDATED, "rpm_range": None,
                 "tip_mach_limit": TIP_MACH_LIMIT, "diameter_m": p.diameter_m,
                 "notes": ["blade-element momentum, axial inflow only (no edgewise flow)",
-                          "UIUC APC 11x5.5, J 0.22-0.35: CT -2 %, CP -7 % (mfoil tables); static CT about -28 % at low Re"]}
+                          "UIUC APC 11x5.5, J 0.22-0.35: CT -2 %, CP -6 % (mfoil tables); static CT -1 % at blade Re 50,000-80,000, -22 % at 23,000"]}
     if not p.selectable:
         raise AxialError("%s has neither a blade geometry nor usable test data" % p.id)
     return {"id": p.id, "model": MODEL_STATIC, "axial_flow": False, "J_max_validated": 0.0, "rpm_range": p.rpm_range,

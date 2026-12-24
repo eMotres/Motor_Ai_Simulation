@@ -23,6 +23,14 @@ export function comparisonNumber(value: unknown): number | undefined {
   const n = Number(value);
   return Number.isFinite(n) ? n : undefined;
 }
+/** the eddy losses a run without a conducting rotor stores as 0 */
+const SOLID_LOSS = new Set(['P_solid_W', 'P_mag_W', 'P_shaft_W', 'P_sleeve_W']);
+/** A number of a stored result.  An empty field is no number (`Number(null)` is 0: an undefined ripple read 0 % and won the column), and
+ *  a rotor loss of a run that did not solve the conducting rotor (`solid_loss_not_solved`) is a 0 that means "not solved". */
+export function resultNumber(result: Record<string, unknown> | null | undefined, key: string): number | undefined {
+  if (result?.solid_loss_not_solved === true && SOLID_LOSS.has(key)) return undefined;
+  return comparisonNumber(result?.[key]);
+}
 export function buildComparisonModel<T>(rows: T[], columns: ComparisonColumn<T>[],
     sameValue: (a: unknown, b: unknown) => boolean = Object.is): ComparisonModel<T> {
   const inputColumns = columns.filter((c) => c.kind === 'input' && rows.some((r) => c.value(r) !== undefined));

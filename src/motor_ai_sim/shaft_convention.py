@@ -84,14 +84,16 @@ def torque_side(method: Optional[str]) -> str:
 
 def drag(*, torque_method: Optional[str], eddy_coupled: bool, rotor_eddy_coupled: bool,
          p_fe: float, p_mag: float, p_shaft: float, p_sleeve: float,
-         p_cu_ac_solved: float = 0.0) -> Dict[str, Any]:
+         p_cu_ac_solved: float = 0.0, p_outside: float = 0.0) -> Dict[str, Any]:
     """Which losses sit where for ONE run (every loss argument is the REPORTED value).
 
     Returns ``{"D_W", "terms", "side", "rotor_in_field", "rotor_embedded_W",
     "stator_embedded_W"}``:
 
-    * ``D_W`` = the losses supplied from the SHAFT side: the core loss and every rotor
-      loss (magnet, shaft, sleeve), solved in the field or not;
+    * ``D_W`` = the losses supplied from the SHAFT side: the core loss, every rotor
+      loss (magnet, shaft, sleeve), solved in the field or not, and the loss in metal
+      outside the mesh (``p_outside``: a tube on the stator, metal beside the rotor's
+      ends), which no solved torque contains;
     * ``rotor_embedded_W`` = the rotor eddy loss already inside a ROTOR-side torque
       (solved in the field: its drag is in the force on the rotor);
     * ``stator_embedded_W`` = the solved copper AC already inside a STATOR-side torque
@@ -106,7 +108,7 @@ def drag(*, torque_method: Optional[str], eddy_coupled: bool, rotor_eddy_coupled
     rotor = _f(p_mag) + _f(p_shaft) + _f(p_sleeve)
     terms = ("fe", "mag", "shaft", "sleeve")
     return {
-        "D_W": _f(p_fe) + rotor, "terms": terms, "side": side, "rotor_in_field": rotor_in_field,
+        "D_W": _f(p_fe) + rotor + _f(p_outside), "terms": terms, "side": side, "rotor_in_field": rotor_in_field,
         "rotor_embedded_W": rotor if (side == "rotor" and rotor_in_field) else 0.0,
         "stator_embedded_W": _f(p_cu_ac_solved) if (side == "stator" and eddy_coupled) else 0.0,
     }
@@ -120,7 +122,9 @@ def drag_of_result(res: Mapping[str, Any], *, p_fe: float, p_mag: float, p_shaft
     rotor = bool(res.get("rotor_eddy_solved")) if "rotor_eddy_solved" in res else eddy
     return drag(torque_method=res.get("torque_method"), eddy_coupled=eddy, rotor_eddy_coupled=rotor,
                 p_fe=p_fe, p_mag=p_mag, p_shaft=p_shaft, p_sleeve=p_sleeve,
-                p_cu_ac_solved=_f(res.get("P_cu_ac_solve_W")) if eddy else 0.0)
+                p_cu_ac_solved=_f(res.get("P_cu_ac_solve_W")) if eddy else 0.0,
+                p_outside=sum(_f(b.get("W")) for b in (res.get("losses_outside_mesh") or {}).values()
+                              if isinstance(b, Mapping)))
 
 
 def balance(*, t_field_nm: float, rpm: float, k: Optional[float], d_w: float,
@@ -200,7 +204,8 @@ def drag_of_summary(summary: Mapping[str, Any]) -> Dict[str, Any]:
     rotor_in_field = bool(summary.get("shaft_rotor_in_field"))
     rotor = _f(summary.get("P_mag_W")) + _f(summary.get("P_shaft_W")) + _f(summary.get("P_sleeve_W"))
     return {
-        "D_W": _f(summary.get("P_core_W")) + rotor, "terms": ("fe", "mag", "shaft", "sleeve"),
+        "D_W": _f(summary.get("P_core_W")) + rotor + _f(summary.get("P_outside_W")),
+        "terms": ("fe", "mag", "shaft", "sleeve"),
         "side": side, "rotor_in_field": rotor_in_field,
         "rotor_embedded_W": rotor if (side == "rotor" and rotor_in_field) else 0.0,
         "stator_embedded_W": _f(summary.get("P_cu_ac_field_W")) if side == "stator" else 0.0,

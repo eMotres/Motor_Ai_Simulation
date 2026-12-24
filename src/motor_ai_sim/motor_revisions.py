@@ -403,7 +403,7 @@ def _lock_config_and_die(die: str, config: str) -> Dict[str, bool]:
     Returns what was changed (``{"config": True, "die": True}``) so a failed new revision can put it back."""
     from motor_ai_sim.routes import family
     changed = {"config": False, "die": False}
-    with writes_allowed():
+    with family.catalog_save(), writes_allowed():
         c = family._load_yaml(family._cfg_file(die, config), "configuration")
         if c.get("locked") is not True:
             c["locked"] = True
@@ -420,7 +420,7 @@ def _lock_config_and_die(die: str, config: str) -> Dict[str, bool]:
 def _unlock_again(die: str, config: str, changed: Dict[str, bool]) -> None:
     from motor_ai_sim.routes import family
     try:
-        with writes_allowed():
+        with family.catalog_save(), writes_allowed():
             if changed.get("config"):
                 c = family._load_yaml(family._cfg_file(die, config), "configuration")
                 c["locked"] = False
@@ -449,8 +449,9 @@ def new_revision(lineage_id: str, *, reason: str, who: dict, actor: str, new_die
     from motor_ai_sim.routes import family
     from motor_ai_sim import config_archive as CA
     # lifecycle BEFORE revisions, the one order (round 4 of #820): the copy below admits through auto-link, which takes the
-    # lifecycle lock, and a shared configuration rename holds lifecycle while it rewrites revisions.json
-    with CA.lifecycle_lock(), _lock():
+    # lifecycle lock, and a shared configuration rename holds lifecycle while it rewrites revisions.json.  The catalogue before
+    # both: a rename holds it when it asks for lifecycle, and the copy, the freeze and their undo below are catalogue saves
+    with family.catalog_save("a new product revision"), CA.lifecycle_lock(), _lock():
         lin = get_lineage(lineage_id)
         if lin is None:
             raise HTTPException(404, detail="motor lineage not found")

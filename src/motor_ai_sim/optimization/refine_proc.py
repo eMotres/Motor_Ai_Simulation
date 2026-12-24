@@ -19,8 +19,9 @@ log = logging.getLogger(__name__)
 _KERNEL = None
 
 
-def _excitation_args(sim: Dict[str, Any]) -> Dict[str, Any]:
-    """The EXCITATION SOURCE a candidate is evaluated on, from the shared config.
+def _excitation_args(sim: Dict[str, Any], say: bool = True) -> Dict[str, Any]:
+    """The EXCITATION SOURCE a candidate is evaluated on, from the shared config
+    (``say`` False: without the log line about a source that is replaced).
 
     Each source's extra parameters travel ONLY with that source: the transient
     route refuses a ``v_bus`` that arrives with a current drive rather than
@@ -35,10 +36,11 @@ def _excitation_args(sim: Dict[str, Any]) -> Dict[str, Any]:
     whole study.
     """
     d = str(sim.get("drive", "current") or "current")
+    _log = log.warning if say else log.debug
     if d == "custom_current":
-        log.warning("optimizer: the Simulation tab's excitation is an imposed "
-                    "custom waveform, which is not in the shared config — "
-                    "candidates are evaluated on the SINUSOIDAL current drive")
+        _log("optimizer: the Simulation tab's excitation is an imposed "
+             "custom waveform, which is not in the shared config — "
+             "candidates are evaluated on the SINUSOIDAL current drive")
         return {"drive": "current"}
     if d == "pwm_voltage":
         # A PWM candidate needs ≥4 solve steps per carrier (the route refuses
@@ -63,15 +65,31 @@ def _excitation_args(sim: Dict[str, Any]) -> Dict[str, Any]:
             return {"drive": d,
                     "v_bus": float(_vd or sim.get("v_bus", 0.0) or 0.0),
                     "f_switch": float(_fc or sim.get("f_switch", 0.0) or 0.0)}
-        log.warning("optimizer: the Simulation tab's excitation is the PWM "
-                    "inverter (f_switch %s Hz), which cannot be resolved at the "
-                    "optimizer's step count — candidates are evaluated on the "
-                    "SINUSOIDAL current drive at the same operating point "
-                    "(OPT_ALLOW_PWM=1 overrides)", sim.get("f_switch"))
+        _log("optimizer: the Simulation tab's excitation is the PWM "
+             "inverter (f_switch %s Hz), which cannot be resolved at the "
+             "optimizer's step count — candidates are evaluated on the "
+             "SINUSOIDAL current drive at the same operating point "
+             "(OPT_ALLOW_PWM=1 overrides)", sim.get("f_switch"))
         return {"drive": "current"}
     if d == "bldc_current":
         return {"drive": d, "i_block": float(sim.get("i_block", 0.0) or 0.0)}
     return {"drive": d}
+
+
+def config_inputs(sim: Dict[str, Any]) -> Dict[str, Any]:
+    """What an evaluation takes from the loaded machine's Simulation block because no caller passes it: the coupled eddy
+    solve, the excitation with its parameters, how the eddy steady state is reached and how the torque is read.
+
+    The key of a stored evaluation carries exactly this (``routes/optimization._eval_cache_key``): a switch that
+    :func:`run_one` reads and the key does not hold lets a point solved with a block current be served for a sinusoidal one.
+    A parameter that belongs to another source is left out, so writing it changes no key."""
+    from motor_ai_sim.simulation.time_periodic import resolve_eddy_method
+    from motor_ai_sim.simulation.virtual_work_torque import resolve_torque_method
+    out = {"eddy": bool(sim.get("eddy", False)), **_excitation_args(sim, say=False),
+           "eddy_method": resolve_eddy_method(None, sim), "torque_method": resolve_torque_method(None, sim)}
+    if out["drive"] in ("voltage", "pwm_voltage"):
+        out.update({k: float(sim.get(k, 0.0) or 0.0) for k in ("v_phase_peak", "v_delta_deg")})
+    return out
 
 # ── mesh budget for ONE candidate eval (triangles) ───────────────────────────
 # The optimizer samples the whitelist without a range box, so a candidate can be
@@ -331,14 +349,8 @@ def run_one(overrides: Dict[str, float], current_a: float, steps: int,
     # module the Simulation tab uses), inside this isolated subprocess. The module
     # -> get_fem_transient -> em_transient_eval; the geo override means it won't
     # touch the user's saved simulation. result.raw is the sliding-band dict.
-    # Arm the mesh budget for THIS candidate (process == candidate here; the
-    # __main__ path below runs one eval per subprocess).  The kernel seam
-    # catches every exception and returns ok=False (ResultIR.failed), so the
-    # call below cannot raise past the disarm — an in-process caller (tests)
-    # gets the budget disarmed again either way.
     from motor_ai_sim.simulation import geo_mesh as _geo_mesh_mod
     from motor_ai_sim.simulation import fem_solver_2d as _fs_cand
-    _geo_mesh_mod.set_tri_budget(_MESH_TRI_BUDGET)
     # Fix E provenance: which schedule the state this standard eval may
     # continue was solved at (read BEFORE the solve publishes its own).
     _across = (os.environ.get("SB_SEED_ACROSS_STEPS") == "1"
@@ -350,18 +362,7 @@ def run_one(overrides: Dict[str, float], current_a: float, steps: int,
             _parent_nspp = int((_wm.get("meta") or {}).get("nspp"))
         except Exception:                               # noqa: BLE001
             _parent_nspp = None
-    # Fixes A + B: the candidate scope covers exactly this solve.  Set/reset
-    # like the mesh budget beside it — the kernel seam catches every exception,
-    # so the reset below always runs.
-    _cand_tok = _fs_cand._OPT_CANDIDATE.set(bool(optimizer_candidate))
-    # DEMAG METHOD (owner 2026-10-04): an optimizer CANDIDATE evaluation
-    # (sampling_purpose "optimization") takes the adaptive two-window demag
-    # shortcut — explicitly, here and nowhere else; a standard / final-quality
-    # evaluation (the verification of the chosen candidates) keeps the full
-    # pre-pass.  The result says which (`qualified` False for the shortcut).
-    _dm_tok = _fs_cand._TDM_DEMAG_REQUEST.set(
-        "shortcut" if sampling_purpose == "optimization" else None)
-    _out = _kernel().run("solver.em_transient", {
+    _payload = {
         "n_steps_per_period": nspp, "n_periods": nper, "gamma_deg": float(gamma_deg),
         "sampling_purpose": sampling_purpose,
         "I_phase_rms": float(current_a), "rpm": float(rpm),
@@ -425,10 +426,25 @@ def run_one(overrides: Dict[str, float], current_a: float, steps: int,
         "demag": bool(_demag),   # per-element irreversible demag (doubles the frames)
         "component_mesh": json.dumps(_component_mesh_for_run(cfg)),
         "sliding_band": True, "fresh": True, "geo": json.dumps(overrides),
-    })
-    _fs_cand._OPT_CANDIDATE.reset(_cand_tok)
-    _fs_cand._TDM_DEMAG_REQUEST.reset(_dm_tok)
-    _geo_mesh_mod.set_tri_budget(None)
+    }
+    # The mesh budget and the candidate scope (fixes A + B) cover exactly this solve.  They are taken off again also when the
+    # call raises: a caller in the same process (the kernel module, a test) otherwise went on with a candidate's settings, and
+    # an ordinary simulation after it took the demag shortcut of a candidate.
+    _geo_mesh_mod.set_tri_budget(_MESH_TRI_BUDGET)
+    _cand_tok = _fs_cand._OPT_CANDIDATE.set(bool(optimizer_candidate))
+    # DEMAG METHOD (owner 2026-10-04): an optimizer CANDIDATE evaluation
+    # (sampling_purpose "optimization") takes the adaptive two-window demag
+    # shortcut — explicitly, here and nowhere else; a standard / final-quality
+    # evaluation (the verification of the chosen candidates) keeps the full
+    # pre-pass.  The result says which (`qualified` False for the shortcut).
+    _dm_tok = _fs_cand._TDM_DEMAG_REQUEST.set(
+        "shortcut" if sampling_purpose == "optimization" else None)
+    try:
+        _out = _kernel().run("solver.em_transient", _payload)
+    finally:
+        _fs_cand._OPT_CANDIDATE.reset(_cand_tok)
+        _fs_cand._TDM_DEMAG_REQUEST.reset(_dm_tok)
+        _geo_mesh_mod.set_tri_budget(None)
     # TWO failure carriers, and both must be read.  The kernel ENVELOPE's ok is
     # False only when the module itself threw (Kernel.run's fault isolation);
     # when the module caught the solver's exception and degraded gracefully it
@@ -830,10 +846,31 @@ def run_one(overrides: Dict[str, float], current_a: float, steps: int,
     }
 
 
+def _peak_memory_mb() -> Optional[float]:
+    """The most memory this process ever held (MB), ``None`` where the system does not tell.  The final solves of a run read it
+    from the first of them to know how many fit the memory together."""
+    try:
+        import resource
+        import sys as _sys
+        kb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / (1024.0 if _sys.platform == "darwin" else 1.0)
+        return round(kb / 1024.0, 1)
+    except Exception:  # noqa: BLE001 - not a POSIX system
+        pass
+    try:
+        import psutil
+        mi = psutil.Process().memory_info()
+        return round(float(getattr(mi, "peak_wset", 0) or mi.rss) / 2.0 ** 20, 1)
+    except Exception:  # noqa: BLE001 - only a figure for the planning
+        return None
+
+
 if __name__ == "__main__":
     import sys, json
     spec = json.loads(sys.stdin.read())
     try:
+        if spec.get("materials"):               # what the run has instead of the machine's own materials
+            from motor_ai_sim.material_context import set_request_materials
+            set_request_materials(spec["materials"])
         res = run_one(spec["overrides"], spec["current_a"],
                       spec.get("steps", 40), spec.get("coil_temp_c", 120.0),
                       n_periods=spec.get("n_periods", 1.0),
@@ -862,6 +899,7 @@ if __name__ == "__main__":
                                                         False)),
                       no_load=bool(spec.get("no_load", False)),
                       report_demag_loss=bool(spec.get("report_demag_loss", False)))
+        res["peak_rss_mb"] = _peak_memory_mb()
         sys.stdout.write("@@RESULT@@" + json.dumps({"ok": True, "res": res}))
     except Exception as e:  # noqa: BLE001
         sys.stdout.write("@@RESULT@@" + json.dumps(

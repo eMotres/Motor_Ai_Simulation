@@ -193,3 +193,15 @@ def test_the_workbook_reader_reads_shared_strings_and_inline_cells():
                                                 '</sheetData></worksheet>' % ns)
     text = invoice.xlsx_to_text(buf.getvalue())
     assert "Housing\t31.5\tCNY" in text and "Bearing" in text
+
+
+def test_a_price_printed_without_a_quantity_is_the_price_for_the_quantity_of_the_order_line():
+    """The reader is told so; the line used to come out empty.  Among several prices one without a quantity cannot be placed: the line is marked for his check."""
+    from motor_ai_sim.production import quote_import as Q
+    cat = [{"part_id": "pt_a", "qty": 20}, {"part_id": "pt_b", "qty": 5}]
+    answer = {"currency": "CNY", "lines": [
+        {"description": "A", "part_id": "pt_a", "match_basis": "part_number", "breaks": [{"qty": None, "unit_price": 4.2}]},
+        {"description": "B", "part_id": "pt_b", "match_basis": "part_number", "breaks": [{"unit_price": 9}, {"qty": 100, "unit_price": 7}]}]}
+    got = {x["part_id"]: x for x in Q.parse_answer(json.dumps(answer), cat)["lines"]}
+    assert got["pt_a"]["values"]["breaks"] == [{"qty": 20, "unit_price": 4.2}] and got["pt_a"]["flags"] == []
+    assert got["pt_b"]["values"]["breaks"] == [{"qty": 100, "unit_price": 7.0}] and got["pt_b"]["flags"] == ["review"]

@@ -311,3 +311,65 @@ def test_an_archived_or_replaced_document_never_enters_files_new_or_released():
         store.mutate_file(DIE, CFG, "documents.json", lambda d: d["documents"].append(late))
         third = publish(notify=False)
         assert all(f["doc_id"] != "doc_6" for f in third["files"]["new"]) and "doc_6" not in third["files"]["released"]       # (the 2999 upload dates of this test stay "after the last revision")
+
+
+# ── two people publish at the same time ──────────────────────────────────────
+
+def _run(*steps):
+    """Each step in a thread of its own; returns the errors."""
+    import threading
+    errors: list = []
+
+    def run(step):
+        try:
+            step()
+        except Exception as exc:                                                         # noqa: BLE001 - the test looks at it
+            errors.append(exc)
+    threads = [threading.Thread(target=run, args=(s,)) for s in steps]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(30)
+    return errors
+
+
+def test_two_revisions_published_at_the_same_time_get_two_numbers(monkeypatch):
+    import threading
+    barrier, real = threading.Barrier(2, timeout=1.5), models.next_revision_number
+
+    def slow(existing):                                                                  # both have read the list before either writes
+        number = real(existing)
+        try:
+            barrier.wait()
+        except threading.BrokenBarrierError:
+            pass
+        return number
+    with production():
+        monkeypatch.setattr(models, "next_revision_number", slow)
+        assert _run(lambda: publish("first", urgent=False), lambda: publish("second", urgent=False)) == []
+        numbers = [r["number"] for r in store.load_file(DIE, CFG, "revisions.json")["revisions"]]
+        assert len(numbers) == 2 and len(set(numbers)) == 2
+        assert store.load_file(DIE, CFG, "production.json")["current_revision"] == max(numbers)
+
+
+def test_a_failed_publish_takes_back_its_own_files_and_not_those_of_the_next_revision(monkeypatch):
+    import threading
+    real, other = store.mutate_file, []
+    pair = [{"old_doc_id": "doc_1", "new_doc_id": "doc_2"}]
+
+    def failing(die, config, name, fn):
+        if name == "production.json" and not other:                                      # the first publish: its last write fails, while somebody else publishes
+            other.append(threading.Thread(target=publish, args=("second",), kwargs={"supersedes": pair, "urgent": False}))
+            other[0].start()
+            other[0].join(1.5)
+            raise OSError("no space left")
+        return real(die, config, name, fn)
+    with production(docs=[doc(1, "shaft_40_v1.2.pdf"), doc(2, "shaft_40_v1.3.pdf", uploaded="2026-11-15T09:00:00")]):
+        monkeypatch.setattr(store, "mutate_file", failing)
+        with pytest.raises(OSError):
+            publish("first", urgent=False)
+        other[0].join(30)
+        revisions = store.load_file(DIE, CFG, "revisions.json")["revisions"]
+        assert [r["summary"]["en"] for r in revisions] == ["second"]
+        assert store.load_file(DIE, CFG, "production.json")["current_revision"] == revisions[0]["number"]
+        assert store.load_file(DIE, CFG, "documents.json")["documents"][0]["status"] == "superseded"        # the drawing the second one replaced

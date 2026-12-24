@@ -2,7 +2,9 @@ import logging
 import math
 import os
 import re
+import shutil
 import threading
+import time
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Optional
@@ -17,6 +19,7 @@ from motor_ai_sim.auth import caller_identity
 from motor_ai_sim.auth_email import Limiter
 from motor_ai_sim.config import get_config, clear_config_cache, config_path as _resolve_cfg_path
 from motor_ai_sim import workspace as _WSG
+from motor_ai_sim.json_store import lock_for
 from motor_ai_sim.safe_paths import request_path
 from motor_ai_sim.workspace import root as _ws_root_g
 from motor_ai_sim.routes._validation import (
@@ -43,6 +46,35 @@ router = APIRouter(prefix="/api/geometry")
 
 class GeometryUpdateModel(BaseModel):
     model_config = ConfigDict(extra="allow")
+
+
+def _write_live_config(path: Path, config: dict) -> None:
+    """Replace the live configuration in ONE step, as ``PATCH /api/mesh/config``
+    does.  Written in place it is empty and then half a machine for as long as
+    the YAML takes, and a solve that starts in that moment reads it."""
+    text = yaml.dump(config, allow_unicode=True, default_flow_style=False,
+                     sort_keys=False)
+    tmp = path.with_name("%s.%d-%d.tmp" % (path.name, os.getpid(),
+                                           threading.get_ident()))
+    tmp.write_text(text, encoding="utf-8")
+    try:
+        shutil.copymode(path, tmp)
+    except OSError:
+        pass
+    for attempt in range(6):
+        try:
+            os.replace(tmp, path)
+            return
+        except OSError as exc:          # Windows: a reader has the file open
+            last = exc
+            time.sleep(0.02 * 2 ** attempt)
+    # never a lost edit: the caller believes it is saved
+    log.warning("%s could not be replaced (%s) - written in place", path, last)
+    path.write_text(text, encoding="utf-8")
+    try:
+        tmp.unlink()
+    except OSError:
+        pass
 
 
 def check_geometry_submission(submitted_raw: dict, base: "dict | None" = None) -> "dict[str, list]":
@@ -164,8 +196,12 @@ def update_geometry(update: GeometryUpdateModel, request: Request = None,
             raise HTTPException(403, detail="an agent account never creates a die: the owner saves a new die explicitly")
     allow = True if allow_die_transition is None else (
         str(allow_die_transition).strip().lower() not in ("0", "false", "no", "off"))
-    return _update_geometry(update, request, reconcile_winding=True, allow_die_transition=allow,
-                            allow_new_die=new_die_ok)
+    # one writer at a time: this route and the winding PATCH both read the file,
+    # change their part of it and write the whole of it back
+    from motor_ai_sim.api import WINDING_LOCK
+    with WINDING_LOCK:
+        return _update_geometry(update, request, reconcile_winding=True, allow_die_transition=allow,
+                                allow_new_die=new_die_ok)
 
 
 class MachineLoadModel(BaseModel):
@@ -322,69 +358,69 @@ def _update_geometry(update: GeometryUpdateModel, request: Request = None, *,
 
         # Persist changes to YAML so they survive server restarts
         config_path = Path(str(_resolve_cfg_path()))
-        with open(config_path, "r", encoding="utf-8") as f:
-            config = yaml.safe_load(f)
-        geometry_section = config.setdefault("geometry", {})
-        # `key in geometry_section` is the guard that stops a typo from being
-        # written — guard 1 above has already refused every name the server
-        # does not know.  A knob the SERVER owns but this file predates
-        # (SCHEMA_FALLBACK, e.g. wire_parallel on a config saved before it
-        # existed) is known and must be creatable, or the Geometry tab accepts
-        # the edit and the next reload silently reverts it.
-        from motor_ai_sim.routes._validation import SCHEMA_FALLBACK
-        # The SAME merge as the live object (``merge_machine``): a whole-machine save (a catalogue load) silent on the notch flag is a NOTCHED
-        # stator and one silent on the bore margin has none (the previous machine's values must not survive); a partial edit inherits them.
-        # Only keys the block already has (or the server owns, SCHEMA_FALLBACK) are written.
-        _section_keys = set(geometry_section)
-        _merged_section = merge_machine(geometry_section, _submitted_all, whole=whole, reset="load")
-        for key in [k for k in _merged_section if k not in _section_keys and k not in SCHEMA_FALLBACK]:
-            _merged_section.pop(key, None)
-        geometry_section.clear()
-        geometry_section.update(_merged_section)
-        # The notch flag is stored only when OFF (absent = on), so saving a
-        # notched machine writes the block it always wrote and every hash over
-        # it (`_geometry_fingerprint`, the passports) stays what it was.
-        from motor_ai_sim.geometry.motor_geometry import canonical_outer_notches, canonical_rib_root_fillet
-        canonical_outer_notches(geometry_section)
-        canonical_rib_root_fillet(geometry_section)
-        # Recompute the DERIVED raw fields that shadow the formulas.  The YAML
-        # stores both num_seg/num_*_per_segment AND flattened num_poles/
-        # num_slots/angle_* — the solver path reads the flattened ones, so a
-        # segment-count edit that skips this left e.g. num_poles at the OLD
-        # value: a 20-pole rotor driven at the 28-pole frequency (T garbage)
-        # with the 28-pole winding layout.
-        try:
-            _ns = float(geometry_section.get("num_seg", 0) or 0)
-            _pps = float(geometry_section.get("num_poles_per_segment", 0) or 0)
-            _sps = float(geometry_section.get("num_slots_per_segment", 0) or 0)
-            if _ns > 0 and _pps > 0 and "num_poles" in geometry_section:
-                geometry_section["num_poles"] = int(round(_ns * _pps))
-                if "angle_pole" in geometry_section:
-                    geometry_section["angle_pole"] = 360.0 / (_ns * _pps)
-            if _ns > 0 and _sps > 0 and "num_slots" in geometry_section:
-                geometry_section["num_slots"] = int(round(_ns * _sps))
-                if "angle_slot" in geometry_section:
-                    geometry_section["angle_slot"] = 360.0 / (_ns * _sps)
-        except Exception:
-            pass
-        # ...and, behind the switch, EVERY derived field the block carries (the
-        # radii, slot_width, pitches), not just the counts and angles.  This is
-        # the root of the stale die files (2026-09-30): an edit of slot_height
-        # rewrote slot_height here and left stator_inner_radius at the old
-        # value, then sync_active_die_geometry copied that block into die.yaml.
-        # On by default (MOTOR_AI_SIM_FRESH_DERIVED=0 disables); it moves
-        # _geometry_fingerprint for machines whose stored copies were stale —
-        # see motor_geometry.fresh_derived_on_write and the migration re-key.
-        try:
-            from motor_ai_sim.geometry.motor_geometry import (
-                fresh_derived_on_write, refresh_derived_geometry)
-            if fresh_derived_on_write():
-                geometry_section = refresh_derived_geometry(geometry_section)
-                config["geometry"] = geometry_section
-        except Exception:   # noqa: BLE001 — never fail the save on the refresh
-            log.exception("geometry PUT: derived refresh failed (save proceeds)")
-        with open(config_path, "w", encoding="utf-8") as f:
-            yaml.dump(config, f, allow_unicode=True, default_flow_style=False, sort_keys=False)
+        with lock_for(config_path):              # read, change, write: one step beside the mesh, winding and preset saves
+            with open(config_path, "r", encoding="utf-8") as f:
+                config = yaml.safe_load(f)
+            geometry_section = config.setdefault("geometry", {})
+            # `key in geometry_section` is the guard that stops a typo from being
+            # written — guard 1 above has already refused every name the server
+            # does not know.  A knob the SERVER owns but this file predates
+            # (SCHEMA_FALLBACK, e.g. wire_parallel on a config saved before it
+            # existed) is known and must be creatable, or the Geometry tab accepts
+            # the edit and the next reload silently reverts it.
+            from motor_ai_sim.routes._validation import SCHEMA_FALLBACK
+            # The SAME merge as the live object (``merge_machine``): a whole-machine save (a catalogue load) silent on the notch flag is a NOTCHED
+            # stator and one silent on the bore margin has none (the previous machine's values must not survive); a partial edit inherits them.
+            # Only keys the block already has (or the server owns, SCHEMA_FALLBACK) are written.
+            _section_keys = set(geometry_section)
+            _merged_section = merge_machine(geometry_section, _submitted_all, whole=whole, reset="load")
+            for key in [k for k in _merged_section if k not in _section_keys and k not in SCHEMA_FALLBACK]:
+                _merged_section.pop(key, None)
+            geometry_section.clear()
+            geometry_section.update(_merged_section)
+            # The notch flag is stored only when OFF (absent = on), so saving a
+            # notched machine writes the block it always wrote and every hash over
+            # it (`_geometry_fingerprint`, the passports) stays what it was.
+            from motor_ai_sim.geometry.motor_geometry import canonical_outer_notches, canonical_rib_root_fillet
+            canonical_outer_notches(geometry_section)
+            canonical_rib_root_fillet(geometry_section)
+            # Recompute the DERIVED raw fields that shadow the formulas.  The YAML
+            # stores both num_seg/num_*_per_segment AND flattened num_poles/
+            # num_slots/angle_* — the solver path reads the flattened ones, so a
+            # segment-count edit that skips this left e.g. num_poles at the OLD
+            # value: a 20-pole rotor driven at the 28-pole frequency (T garbage)
+            # with the 28-pole winding layout.
+            try:
+                _ns = float(geometry_section.get("num_seg", 0) or 0)
+                _pps = float(geometry_section.get("num_poles_per_segment", 0) or 0)
+                _sps = float(geometry_section.get("num_slots_per_segment", 0) or 0)
+                if _ns > 0 and _pps > 0 and "num_poles" in geometry_section:
+                    geometry_section["num_poles"] = int(round(_ns * _pps))
+                    if "angle_pole" in geometry_section:
+                        geometry_section["angle_pole"] = 360.0 / (_ns * _pps)
+                if _ns > 0 and _sps > 0 and "num_slots" in geometry_section:
+                    geometry_section["num_slots"] = int(round(_ns * _sps))
+                    if "angle_slot" in geometry_section:
+                        geometry_section["angle_slot"] = 360.0 / (_ns * _sps)
+            except Exception:
+                pass
+            # ...and, behind the switch, EVERY derived field the block carries (the
+            # radii, slot_width, pitches), not just the counts and angles.  This is
+            # the root of the stale die files (2026-09-30): an edit of slot_height
+            # rewrote slot_height here and left stator_inner_radius at the old
+            # value, then sync_active_die_geometry copied that block into die.yaml.
+            # On by default (MOTOR_AI_SIM_FRESH_DERIVED=0 disables); it moves
+            # _geometry_fingerprint for machines whose stored copies were stale —
+            # see motor_geometry.fresh_derived_on_write and the migration re-key.
+            try:
+                from motor_ai_sim.geometry.motor_geometry import (
+                    fresh_derived_on_write, refresh_derived_geometry)
+                if fresh_derived_on_write():
+                    geometry_section = refresh_derived_geometry(geometry_section)
+                    config["geometry"] = geometry_section
+            except Exception:   # noqa: BLE001 — never fail the save on the refresh
+                log.exception("geometry PUT: derived refresh failed (save proceeds)")
+            _write_live_config(config_path, config)
 
         if _audit is not None:
             # WHO and WHAT, not just the diff.  Two machine-identity clobbers
@@ -430,14 +466,13 @@ def _update_geometry(update: GeometryUpdateModel, request: Request = None, *,
             if applied:
                 fixes = {a["target"]: _clamped[a["target"]] for a in applied}
                 params = update_current_geometry(_whole=False, **fixes)
-                with open(config_path, "r", encoding="utf-8") as f:
-                    config = yaml.safe_load(f)
-                gs = config.setdefault("geometry", {})
-                for k, v in fixes.items():
-                    gs[k] = v
-                with open(config_path, "w", encoding="utf-8") as f:
-                    yaml.dump(config, f, allow_unicode=True,
-                              default_flow_style=False, sort_keys=False)
+                with lock_for(config_path):              # read, change, write: one step beside the mesh, winding and preset saves
+                    with open(config_path, "r", encoding="utf-8") as f:
+                        config = yaml.safe_load(f)
+                    gs = config.setdefault("geometry", {})
+                    for k, v in fixes.items():
+                        gs[k] = v
+                    _write_live_config(config_path, config)
                 clear_config_cache()
         except Exception as _ce:   # noqa: BLE001
             # Never silent: if this block dies AFTER update_current_geometry()
@@ -624,36 +659,36 @@ def add_parameter(req: AddParameterRequest):
 
     try:
         config_path = Path(str(_resolve_cfg_path()))
-        with open(config_path, "r", encoding="utf-8") as f:
-            config = yaml.safe_load(f)
+        with lock_for(config_path):              # read, change, write: one step beside the mesh, winding and preset saves
+            with open(config_path, "r", encoding="utf-8") as f:
+                config = yaml.safe_load(f)
 
-        # Add to geometry section with default value
-        value = int(req.default_value) if req.type == "int" else float(req.default_value)
-        config.setdefault("geometry", {})[name] = value
+            # Add to geometry section with default value
+            value = int(req.default_value) if req.type == "int" else float(req.default_value)
+            config.setdefault("geometry", {})[name] = value
 
-        # Add to geometry_schema section
-        config.setdefault("geometry_schema", {})[name] = {
-            "label": req.label,
-            "unit": req.unit,
-            "type": req.type,
-            "min": int(req.min) if req.type == "int" else float(req.min),
-            "max": int(req.max) if req.type == "int" else float(req.max),
-            "step": int(req.step) if req.type == "int" else float(req.step),
-            "group": req.group,
-            "description": req.description,
-        }
-
-        # If group is new, add it to parameter_groups
-        groups = config.setdefault("parameter_groups", {})
-        if req.group not in groups:
-            max_order = max((g.get("order", 0) for g in groups.values()), default=0)
-            groups[req.group] = {
-                "label": req.group.replace("_", " ").title(),
-                "order": max_order + 1,
+            # Add to geometry_schema section
+            config.setdefault("geometry_schema", {})[name] = {
+                "label": req.label,
+                "unit": req.unit,
+                "type": req.type,
+                "min": int(req.min) if req.type == "int" else float(req.min),
+                "max": int(req.max) if req.type == "int" else float(req.max),
+                "step": int(req.step) if req.type == "int" else float(req.step),
+                "group": req.group,
+                "description": req.description,
             }
 
-        with open(config_path, "w", encoding="utf-8") as f:
-            yaml.dump(config, f, allow_unicode=True, default_flow_style=False, sort_keys=False)
+            # If group is new, add it to parameter_groups
+            groups = config.setdefault("parameter_groups", {})
+            if req.group not in groups:
+                max_order = max((g.get("order", 0) for g in groups.values()), default=0)
+                groups[req.group] = {
+                    "label": req.group.replace("_", " ").title(),
+                    "order": max_order + 1,
+                }
+
+            _write_live_config(config_path, config)
 
         # Reload everything
         clear_config_cache()
@@ -690,22 +725,22 @@ def delete_parameter(name: str):
             protected=True)])
     try:
         config_path = Path(str(_resolve_cfg_path()))
-        with open(config_path, "r", encoding="utf-8") as f:
-            config = yaml.safe_load(f)
+        with lock_for(config_path):              # read, change, write: one step beside the mesh, winding and preset saves
+            with open(config_path, "r", encoding="utf-8") as f:
+                config = yaml.safe_load(f)
 
-        removed = False
-        if name in config.get("geometry", {}):
-            del config["geometry"][name]
-            removed = True
-        if name in config.get("geometry_schema", {}):
-            del config["geometry_schema"][name]
-            removed = True
+            removed = False
+            if name in config.get("geometry", {}):
+                del config["geometry"][name]
+                removed = True
+            if name in config.get("geometry_schema", {}):
+                del config["geometry_schema"][name]
+                removed = True
 
-        if not removed:
-            raise HTTPException(status_code=404, detail=f"Parameter '{name}' not found")
+            if not removed:
+                raise HTTPException(status_code=404, detail=f"Parameter '{name}' not found")
 
-        with open(config_path, "w", encoding="utf-8") as f:
-            yaml.dump(config, f, allow_unicode=True, default_flow_style=False, sort_keys=False)
+            _write_live_config(config_path, config)
 
         clear_config_cache()
         import motor_ai_sim.services.geometry_service as gs

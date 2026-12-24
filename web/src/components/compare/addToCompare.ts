@@ -15,7 +15,10 @@
  * always been, so every row already stored keeps rendering unchanged.
  */
 import { readMeshSettings, readSimSettings } from '../common/motorSettings';
-import { liveGeoSig } from '../common/geoSig';
+import { geoSigsDiffer, liveGeoSig } from '../common/geoSig';
+import { currentGeoJson, currentMatJson } from '../../lib/apiAuth';
+import { assignmentSignature } from '../../lib/dutyMaterials';
+import { rowParams } from './rowParams';
 import { isStale, useMechanicalStore } from '../../stores/mechanicalStore';
 import { effectiveBoreMode, useThermalStore } from '../../stores/thermalStore';
 import { CONTACT_PAIRS } from '../mechanical/api';
@@ -36,64 +39,27 @@ const API = import.meta.env.VITE_API_URL ?? 'http://localhost:8001';
  * instead of quoting a different motor's current and angle.
  */
 async function buildParams(summary?: Record<string, unknown>): Promise<Record<string, unknown>> {
-  const sim  = readSimSettings()  as Record<string, unknown>;
-  const mesh = readMeshSettings() as Record<string, unknown>;
-  const geometry: Record<string, number> = {};
-  try {
-    const cfg = await (await fetch(`${API}/api/config`)).json();
-    for (const [k, v] of Object.entries(cfg?.geometry ?? {})) {
-      if (typeof v === 'number') geometry[k] = v;
-    }
-  } catch { /* best-effort: the operating point alone is still comparable */ }
   // The operating point must be the one the RESULTS were solved at, not whatever
   // the panel is set to now — the two drift apart as soon as the user edits I or γ
   // without re-running (the summary card flags exactly that as "stale"), and a
   // comparison row pairing one design's inputs with another's outputs is a lie.
-  const s = (summary ?? readShownSummary()) as Record<string, unknown>;
-  const solved = (v: unknown, fallback: unknown) => (Number.isFinite(Number(v)) ? Number(v) : fallback);
-  // MATERIALS are part of the design, not decoration: the same geometry with a
-  // different magnet or steel is a different machine and a different row. They
-  // were missing from the snapshot, so a stored point could be applied back as
-  // geometry only and silently picked up whatever materials happened to be
-  // assigned at the time — which is how a Fe16N2 result gets re-checked against
-  // NdFeB without a word. Prefixed so they never collide with a geometry key.
-  const materials: Record<string, string> = {};
+  // The rules are in rowParams.ts.
+  const geo = currentGeoJson();
+  let config: { geometry?: Record<string, unknown> | null; materials?: Record<string, unknown> | null } | null = null;
   try {
-    const cfg = await (await fetch(`${API}/api/config`)).json();
-    for (const [part, name] of Object.entries(cfg?.materials ?? {})) {
-      if (typeof name === 'string' && name) materials[`mat_${part}`] = name;
-    }
-  } catch { /* best-effort — a point without materials is still comparable */ }
-  return {
-    ...materials,
-    // The machine stamp rides WITH the point, exactly as the geometry fields do
-    // — one string that says "this row's numbers were solved on this motor", so
-    // a stored point can be checked instead of assumed.  `geo_sig` is the
-    // geometry captured above; `geo_sig_solved` is the stamp of the RUN whose
-    // results this row carries.  They differ when the user edited the machine
-    // and did not re-run, which is precisely the row that must not be believed.
-    // Both read in the STORE's dialect (`liveGeoSig` / the run's own stamp), so
-    // the two are comparable with `===`; the flat geometry fields below stay in
-    // the config's dialect because they are display columns, not identity.
-    geo_sig:        liveGeoSig(),
-    geo_sig_solved: (s._geoSig as string) ?? '',
-    // operating point
-    I_phase_rms:        solved(s.I_phase_rms_A, sim.max_current),
-    gamma_deg:          solved(s.gamma_deg,     sim.phase_offset_deg),
-    rpm:                solved(s.rpm,           sim.rpm),
-    frequency_hz:       sim.frequency,
-    coil_temp_c:        solved(s.coil_temp_C,   sim.coil_temp_c),
-    end_winding_factor: solved(s.end_winding_factor, sim.end_winding_factor),
-    connection:         sim.connection,
-    star_delta:         sim.star_delta ?? s.star_delta ?? 'star',
-    steps_per_period:   sim.steps_per_period,
-    // mesh
-    n_sectors:    mesh.n_sectors,
-    mesh_size_mm: mesh.mesh_size_mm,
-    min_size_mm:  mesh.min_size_mm,
-    // geometry
-    ...geometry,
-  };
+    // `geo=` like every solve of this browser: without it an ordinary user's row would carry the dimensions of the machine in the
+    // server's config, not of the one on his screen.
+    const r = await fetch(`${API}/api/config${geo ? `?geo=${encodeURIComponent(geo)}` : ''}`);
+    if (r.ok) config = await r.json();
+  } catch { /* the browser's own copy below */ }
+  if (!config?.geometry && geo) {
+    try { config = { ...(config ?? {}), geometry: JSON.parse(geo) }; } catch { /* the operating point alone is still comparable */ }
+  }
+  return rowParams({
+    summary: summary ?? readShownSummary(),
+    sim: readSimSettings(), mesh: readMeshSettings(), config,
+    materialsNow: assignmentSignature(currentMatJson()), geoSig: liveGeoSig(),
+  });
 }
 
 /** The summary the user is actually LOOKING at — the VIEW copy the summary
@@ -152,7 +118,7 @@ export async function addCurrentPointToCompare(name: string): Promise<void> {
   // being wrong, permanently, in a store that outlives the session.  Refuse.
   const solved = String(params.geo_sig_solved || '');
   const live   = String(params.geo_sig || '');
-  if (solved && live && solved !== live) {
+  if (solved && live && geoSigsDiffer(solved, live)) {   // by value, never as strings
     throw new Error(
       'These results were solved on a DIFFERENT machine than the one loaded — '
       + 'the point would pair this geometry with another motor\'s numbers. '
@@ -203,7 +169,7 @@ function emSummaryIfLive(): Record<string, unknown> {
   if (!Number.isFinite(Number(s.T_em_avg_Nm))) return {};
   const solved = String(s._geoSig ?? '');
   const live = liveGeoSig();
-  if (solved && live && solved !== live) return {};
+  if (solved && live && geoSigsDiffer(solved, live)) return {};
   return s;
 }
 
@@ -284,7 +250,7 @@ export async function addMechanicalPointToCompare(name: string): Promise<void> {
       mech_contacts: CONTACT_PAIRS.map((p) => {
         const c = res.contacts?.[p] ?? st.contacts[p];
         if (!c) return `${p}:—`;
-        return `${p}:${c.type}${c.type === 'separation' ? ` µ${c.mu}` : ''}`;
+        return `${p}:${c.type}${c.type === 'separation' ? ` µ${c.mu}` : ''}${c.type === 'keyed' && c.fit_mm != null ? ` fit ${c.fit_mm} mm` : ''}`;
       }).join(' · '),
     }),
   };

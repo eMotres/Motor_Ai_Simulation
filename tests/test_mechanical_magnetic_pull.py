@@ -637,7 +637,8 @@ def test_f_density_k_body_force_is_not_the_pull():
     answers are not.
     """
     p = P_PULL_MPA * 1e6
-    rho = rs.part_mech("rotor", SP_ASSIGN["rotor_core"]).density
+    iron = rs.part_mech("rotor", SP_ASSIGN["rotor_core"])
+    rho = iron.density * iron.stacking_factor       # per metre of stack
     mom = _iron_first_moment_m3()
     f_pull_per_m = p * 2 * math.pi * SP_R_OD * 1e-3
     w = math.sqrt(f_pull_per_m / ((K_STUDY - 1.0) * rho * mom))

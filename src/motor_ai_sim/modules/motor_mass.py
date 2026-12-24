@@ -318,7 +318,7 @@ FULL_MASS_BASIS = ("the FULL assembled motor: the app's active parts (masses.com
                    "Magnets are the nominal magnet (CAD-only assembly clearances are air).")
 
 _BOM_NUM = re.compile(r"density\s+(\d+(?:\.\d+)?)")
-_BOM_COIL = re.compile(r"copper\s+(\d+(?:\.\d+)?)\s*g.*?enamel\s+(\d+(?:\.\d+)?)\s*g", re.I | re.S)
+_BOM_COIL = re.compile(r"(?:copper|alumini?um)\s+(\d+(?:\.\d+)?)\s*g.*?enamel\s+(\d+(?:\.\d+)?)\s*g", re.I | re.S)
 
 
 @dataclass

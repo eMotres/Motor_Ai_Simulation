@@ -171,7 +171,9 @@ def _numbers(card) -> dict:
     nums = {}
     for t in (25.0, 100.0, 175.0):
         nums[f"r_ds_on_ohm@{t}"] = repr(card.r_ds_on_ohm(t, 18.0))
-    e = card.e_switch(i_d_A=100.0, t_j_c=125.0, v_dc_V=600.0, source="datasheet")
+    # recorded at an 18 V gate, which was the function's default at the time
+    e = card.e_switch(i_d_A=100.0, t_j_c=125.0, v_dc_V=600.0, source="datasheet",
+                      v_gs_on_V=18.0)
     nums["e_switch_datasheet"] = {k: repr(e[k]) for k in ("e_on_J", "e_off_J", "e_fr_J")}
     nums["r_th_jc_k_w"] = repr(card.r_th_jc_k_w)
     nums["i_d_rating_100"] = repr(card.i_d_rating(100.0).get("i_a"))

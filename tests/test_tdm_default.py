@@ -198,6 +198,23 @@ def test_optimizer_candidates_take_the_shortcut_and_final_evaluations_full(monke
     assert _run_one_seen_request(monkeypatch, "cogging_quality") == [None]
 
 
+def test_a_candidate_solve_that_raises_leaves_none_of_its_settings_behind(monkeypatch):
+    """An ordinary simulation later in the same process took the demag shortcut, the candidate scope and the mesh budget."""
+    from motor_ai_sim.optimization import refine_proc as R
+    from motor_ai_sim.simulation import geo_mesh as GM
+
+    class _Raises:
+        def run(self, capability, payload):
+            assert FS._TDM_DEMAG_REQUEST.get() == "shortcut" and FS._OPT_CANDIDATE.get() and GM.tri_budget()
+            raise MemoryError("out of memory")
+    monkeypatch.setattr(R, "_kernel", lambda: _Raises())
+    before = (FS._OPT_CANDIDATE.get(), FS._TDM_DEMAG_REQUEST.get(), GM.tri_budget())
+    with pytest.raises(MemoryError):
+        R.run_one({}, 50.0, 8, 100.0, mesh_size_mm=4.0, min_size_mm=0.3, n_sectors=4, rpm=3000.0,
+                  sampling_purpose="optimization", optimizer_candidate=True)
+    assert (FS._OPT_CANDIDATE.get(), FS._TDM_DEMAG_REQUEST.get(), GM.tri_budget()) == before == (False, None, None)
+
+
 def test_only_refine_proc_requests_the_shortcut():
     """Nothing else in src/ may select the shortcut: the request ContextVar is
     set only in optimization/refine_proc.py (fem_solver_2d defines it)."""

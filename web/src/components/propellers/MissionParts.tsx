@@ -7,10 +7,9 @@ import { useTranslation } from 'react-i18next';
 
 import { fmt } from '../../lib/propellerDesign';
 import type { Geometry } from '../../lib/propellerDesignApi';
-import { chartData, failureMessage, motorGroups, motorKey, msToKmh, stripText, tableRow } from '../../lib/propellerMission';
+import { chartData, failureMessage, motorGroups, motorKey, msToKmh, sectionDataRanges, stripText, tableRow } from '../../lib/propellerMission';
 import type { Alternative, CandidateResult, MotorEntry, Objective, Point, Refined, SortKey } from '../../lib/propellerMission';
-import { PlanformChart, ZoneTable } from './DesignerParts';
-import { Panel } from './DesignerParts';
+import { CurveProblems, Panel, PlanformChart, ZoneTable } from './DesignerParts';
 
 const TXT = { fontSize: 10, fill: 'var(--text-3)' };
 const SERIES = ['#1f77b4', '#d62728', '#2ca02c', '#9467bd', '#ff7f0e', '#17becf', '#8c564b', '#e377c2'];
@@ -248,6 +247,7 @@ export function RowDetails({ row, alternatives }: { row: CandidateResult | null;
             {t('propMissionFlag_extrapolated_below_test', { rpm: Math.round(row.tested_rpm?.[0] ?? 0) })}
           </Alert>
         )}
+        {row.source === 'own' && <CurveProblems problems={sectionDataRanges(row.flags)} testId="mission-section-data" />}
         {row.strip && (row.strip.low_stock || row.strip.check) && (
           <Alert severity="warning" sx={{ py: 0, mb: 0.5, fontSize: 11 }}>
             {[row.strip.low_stock ? t('propMissionStripLow', { kg: row.strip.stock_kg }) : '', row.strip.check ? t('propMissionStripCheck') : ''].filter(Boolean).join(' ')}
@@ -294,7 +294,7 @@ export function RowDetails({ row, alternatives }: { row: CandidateResult | null;
 
 /** Stage 2: the optimised own propeller next to the stage-1 best, the winding it needs, its blade geometry (the Designer's own plots) and
  *  the button that saves it as a Designer draft. */
-export function RefinedCard({ refined, objective, geo, motorRadiusMm, onSave, saveMsg, busy }: { refined: Refined; objective: Objective; geo: Geometry | null; motorRadiusMm: number;
+export function RefinedCard({ refined, objective, geo, motorRadiusMm, onSave, saveMsg, busy }: { refined: Refined; objective: Objective; geo: Geometry | null; motorRadiusMm: number | null;
   onSave: () => void; saveMsg: string | null; busy: boolean }) {
   const { t } = useTranslation('simulation');
   const fv = (v: number | null) => (v === null ? '-' : objective === 'top_speed_ms' ? fmt(msToKmh(v), 1) : fmt(v, objective === 'hover_g_per_w' ? 2 : 1));
@@ -317,6 +317,7 @@ export function RefinedCard({ refined, objective, geo, motorRadiusMm, onSave, sa
                 [t('propMissionEvaluated'), refined.n_evaluations], [t('propMissionFeasible'), refined.n_feasible], [t('propMissionPop'), refined.settings.pop], [t('propMissionGen'), refined.settings.generations]]} />
             )}
             {r && <CheckList checks={r.checks} />}
+            {r && <CurveProblems problems={sectionDataRanges(r.flags)} testId="mission-refined-section-data" />}
             <Box sx={{ mt: 1 }}><PlanformChart geo={geo} motorRadiusMm={motorRadiusMm} /></Box>
             <Box sx={{ mt: 1 }}><ZoneTable geo={geo} /></Box>
             <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', mt: 1 }}>

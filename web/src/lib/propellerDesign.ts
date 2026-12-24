@@ -160,6 +160,24 @@ export function keyFlags(flags: readonly string[]): string[] {
   return KEY_FLAGS.filter((f) => names.has(f));
 }
 
+/** The flags with which the evaluation refuses a point as a design point (``propeller_design.evaluate_candidate``): the speed curve marks
+ *  the speeds that carry one - an element without a momentum solution, for example, is counted with a load that reads high. */
+export const CURVE_PROBLEM_FLAGS = ['unconverged_elements', 'w_re_not_converged', 'polar_alpha_gap', 'polar_beyond_table', 're_outside_tables'] as const;
+
+/** The problem flags of one curve row (none = the row is a normal point; an older answer without flags too). */
+export function rowProblems(flags: readonly string[] | undefined): string[] {
+  const names = new Set((flags ?? []).map((f) => f.split(':')[0]));
+  return CURVE_PROBLEM_FLAGS.filter((f) => names.has(f));
+}
+
+/** Per problem flag the lowest and the highest speed that carry it, in the order of ``CURVE_PROBLEM_FLAGS``. */
+export function curveProblems(rows: ReadonlyArray<{ rpm: number; flags?: string[] }>): Array<{ flag: string; from: number; to: number; n: number }> {
+  return CURVE_PROBLEM_FLAGS.flatMap((flag) => {
+    const rpm = rows.filter((r) => rowProblems(r.flags).includes(flag)).map((r) => r.rpm);
+    return rpm.length ? [{ flag, from: Math.min(...rpm), to: Math.max(...rpm), n: rpm.length }] : [];
+  });
+}
+
 export function fmt(v: number | null | undefined, digits = 2): string {
   return v == null || !Number.isFinite(v) ? '—' : v.toFixed(digits);
 }

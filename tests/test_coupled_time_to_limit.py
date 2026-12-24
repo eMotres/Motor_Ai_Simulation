@@ -166,6 +166,24 @@ def test_a_point_inside_every_limit_reports_no_time_at_all(caps, areas):
     assert ttl.panel_line(out) == ""
 
 
+def test_for_ever_needs_the_magnets_as_well_as_the_temperatures(caps, areas):
+    """A point at 172 °C magnets, inside every temperature limit, lost 2.7 % of its Br for good and read "may be held for ever"."""
+    def ask(**summary):
+        return ttl.solve(thermal_result=RATED_MAP, em_summary={**RATED_SUMMARY, **summary},
+                         limits=_limits(("winding", "winding", 200.0, 2.4, 106.1)), caps=caps, geometry=L13_GEO, side_areas=areas,
+                         d_housing_m=D_HOUSING_M, cooling={"mount_g_w_per_k": 2.0, "mount_temp_c": 40.0}, duty="rated")
+    over = ask(demag={"loss_pct": 2.7})
+    assert over["within_limits"] is False and over["limiting_part"] == "magnet_br" and over["time_to_limit_s"] is None
+    assert "2.7 %" in over["note"] and "may not be held for ever" in over["note"]
+    assert ttl.limiting(over) is None                        # no time, so no machine "at the limit" is made up
+    assert "not computed" in ttl.headline(over) and "not computed" in ttl.panel_line(over)
+    good = ask(demag={"loss_pct": 0.4})
+    assert good["within_limits"] is True and "may be held for ever" in good["note"] and good["magnet_loss"]["over"] is False
+    for unknown in (ask(demag=None), ask(demag={"loss_pct": 0.4}, magnet_weakest_cold=True)):
+        assert unknown["within_limits"] is True and "for ever" not in unknown["note"]
+    assert "is not known" in ask(demag=None)["note"]
+
+
 def test_half_a_kelvin_over_is_not_over():
     """The rounding of the number that produced it, not an answer."""
     p = ttl.PartLimit("winding", "winding", 200.0, 0.0, 200.3, "")

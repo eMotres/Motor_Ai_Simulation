@@ -173,6 +173,14 @@ def _live_jobs() -> List[Dict[str, str]]:
     brings the die back into the listing."""
     out: List[Dict[str, str]] = []
     try:
+        from motor_ai_sim import roles
+        if roles.is_api():                                  # the queue of THIS process is empty: the worker runs the jobs
+            from motor_ai_sim import worker_client
+            out += [{"die": str(r["die"]), "where": f"{r.get('kind')} ({r.get('state')})"}
+                    for r in worker_client.live_runs() if r.get("die")]
+    except Exception:                                       # noqa: BLE001
+        pass
+    try:
         from motor_ai_sim import jobs as _J
         q = _J.queue()
         recs = q.live_records() if hasattr(q, "live_records") else q.list_for_owner("", limit=500, is_admin=True)

@@ -340,16 +340,20 @@ def test_shipped_models_load_and_rate_with_their_default_propellers():
     m = s1.load_model("CIANO14 40 new", "L12")
     r = s1.s1_rating(m, pp.get_propeller("tmotor_fpv_10x5"))
     # a system rating: the propeller motor's board sits in the wash (the machine decides, no
-    # user choice, 2026-10-15) - L12 + tmotor_fpv_10x5: 3726 g, demag binds (was 2587 g with the
-    # controller binding at the 'favourable' card limit)
+    # user choice, 2026-10-15) - L12 + tmotor_fpv_10x5: the rated winding (180 °C, owner 2026-10-20)
+    # binds at 3621 g (was 2587 g with the controller binding at the 'favourable' card limit)
     assert r["drive"]["board_cooling"] == "slipstream"
-    assert r["limit"] and r["limit"]["binding"] == "demag"
+    assert r["limit"] and r["limit"]["binding"] == "winding"
+    assert r["limit"]["T_winding_C"] == pytest.approx(180.0, abs=0.5)
     assert 3000.0 < r["limit"]["rpm"] < 20000.0
     card = m["sine_controller"]["i_board_limit_A"]["favourable"]
     assert card == pytest.approx(26.1, abs=0.01)         # the 45 °C card, unchanged
     assert r["limit"]["current_A"] <= r["limit"]["controller_limit_A"] + 1e-6
     assert r["limit"]["controller_limit_A"] > card       # wash + 25 °C air on the board
-    assert r["limit"]["thrust_g"] == pytest.approx(3726.0, abs=15.0)
+    assert r["limit"]["thrust_g"] == pytest.approx(3621.0, abs=15.0)
+    # at the insulation class (200 °C, given by the caller) the demagnetisation current binds first
+    top = s1.s1_rating(m, pp.get_propeller("tmotor_fpv_10x5"), winding_limit_c=report.PROJECT_INSULATION_C)["limit"]
+    assert top["binding"] == "demag" and top["thrust_g"] == pytest.approx(3726.0, abs=15.0)
 
 
 # ---------------------------------------------------------------------------
@@ -420,6 +424,70 @@ def _exporter():
     return mod
 
 
+def _anchor_files(tmp_path, geom, true, factor=None):
+    """Three coupled anchors made by a network of known constants.  ``factor``: the slipstream factor the thermal solve took, recorded
+    by it as ``cooling_air_source`` (``passport_full.py propanchor``); None = an old anchor that records no air."""
+    prop = pp.get_propeller("tmotor_fpv_10x5")
+    files = []
+    for n, p_cu, p_r, p_t in ((6000.0, 3.2, 0.8, 6.8), (8500.0, 9.5, 1.4, 16.0), (9800.0, 15.0, 1.8, 24.0)):
+        op = pp.operating_point(prop, n, pp.air_density(temp_c=25.0), factor=factor)
+        h = s1.housing_film(op["air_speed_ms"], 25.0, float(geom["statorOD_mm"]) / 1000.0)
+        t = s1.temperatures(geom, p_cu, p_r, p_t, h, 25.0, true)
+        a = {"rpm": n, "ambient_c": 25.0, "propeller": "tmotor_fpv_10x5", "passes": [{
+            "I_rms": 10.0, "error": None, "torque_miss": 0.0,
+            "components": {"winding": {"max": t["winding"], "avg": t["winding"] - 0.5},
+                           "magnet": {"max": t["magnet"], "avg": t["magnet"]}, "stator": {"avg": t["housing"]}},
+            **({"cooling_air_source": {"air_speed_ms": op["air_speed_ms"], "slipstream_factor": op["slipstream_factor"]}} if factor else {}),
+            "coupling": {"em": {"P_stranded_W": p_cu}},
+            "cooling": {"heat_budget": {"losses_W": p_t, "rotor_heat_split": {"rotor_W": p_r}}}}]}
+        f = tmp_path / f"anchor_{n:.0f}.json"
+        f.write_text(json.dumps(a), encoding="utf-8")
+        files.append(str(f))
+    return files
+
+
+@pytest.mark.parametrize("factor", [None, 0.53])
+def test_the_calibration_fit_takes_the_air_the_anchors_were_solved_with(tmp_path, factor):
+    """Review 2026-12-24: the fit recomputed the air of every anchor at the default slipstream factor 0.4, so an anchor solved with a
+    motor's calibrated factor was fitted with an air speed 25 % too low (its film constants came out 17 % too high)."""
+    true = {"housing_film_factor": 1.4, "winding_air_area_m2": 3.0e-3, "rotor_air_area_m2": 1.2e-3}
+    model = {k: v for k, v in _model().items() if k != "_path"}
+    mf, out = tmp_path / "m.json", tmp_path / "out.json"
+    mf.write_text(json.dumps(model), encoding="utf-8")
+    files = _anchor_files(tmp_path, model["thermal_geom"], true, factor)
+    assert _exporter().main(["calibrate", str(mf), "--out", str(out)] + sum((["--anchor", f] for f in files), [])) == 0
+    cal = json.loads(out.read_text(encoding="utf-8"))["thermal_calibration"]
+    for k, v in true.items():
+        assert cal[k] == pytest.approx(v, rel=0.02), k
+    assert [r["slipstream_factor"] for r in cal["anchors"]] == [factor or 0.4] * 3
+    assert "slipstream factor %g," % (factor or 0.4) in cal["basis"]
+
+
+def test_a_new_network_does_not_lose_the_bench_slipstream_factor_silently(tmp_path):
+    """Review 2026-12-24: ``calibrate`` without ``--bench`` replaced the calibration block and with it the slipstream factor fitted to
+    bench runs; the S1 fell back to 0.4 (a 40 mm motor: 3352 g instead of 3621 g).  A new fit was also dated 2026-10-11."""
+    import time
+    true = {"housing_film_factor": 1.4, "winding_air_area_m2": 3.0e-3, "rotor_air_area_m2": 1.2e-3}
+    model = {k: v for k, v in _model(thermal_calibration={"slipstream_factor": 0.53, "slipstream_factor_status": "bench"}).items() if k != "_path"}
+    mf, out, bench = tmp_path / "m.json", tmp_path / "out.json", tmp_path / "bench.json"
+    mf.write_text(json.dumps(model), encoding="utf-8")
+    run = ["calibrate", str(mf), "--out", str(out)] + sum((["--anchor", f] for f in _anchor_files(tmp_path, model["thermal_geom"], true)), [])
+    days = {time.strftime("%Y-%m-%d", time.gmtime())}
+    with pytest.raises(SystemExit) as stop:
+        _exporter().main(run)
+    assert "0.53" in str(stop.value) and "--bench" in str(stop.value) and not out.exists()
+    # the factor fitted again on the new network goes in with --bench
+    bench.write_text(json.dumps({"slipstream_factor": 0.47, "status": "bench", "basis": "test"}), encoding="utf-8")
+    assert _exporter().main(run + ["--bench", str(bench)]) == 0
+    m2 = json.loads(out.read_text(encoding="utf-8"))
+    assert s1.model_slipstream(m2)[1] == pytest.approx(0.47)
+    days.add(time.strftime("%Y-%m-%d", time.gmtime()))
+    assert any("fitted %s to" % d in m2["thermal_calibration"]["basis"] for d in days)
+    # or it is dropped on purpose
+    assert _exporter().main(run + ["--no-bench"]) == 0
+    assert "slipstream_factor" not in json.loads(out.read_text(encoding="utf-8"))["thermal_calibration"]
+
+
 @needs_private_s1
 def test_calibration_fit_recovers_known_constants(tmp_path):
     """Anchors made by a known calibrated network: the fit gives the constants back
@@ -448,7 +516,7 @@ def test_calibration_fit_recovers_known_constants(tmp_path):
         files.append(str(f))
     out = tmp_path / "out.json"
     fit, check = files, files[2]          # the check row: reported, not fitted
-    assert ex.main(["calibrate", str(mf), "--out", str(out), "--check", check]
+    assert ex.main(["calibrate", str(mf), "--out", str(out), "--no-bench", "--check", check]
                    + sum((["--anchor", f] for f in fit), [])) == 0
     cal = json.loads(out.read_text(encoding="utf-8"))["thermal_calibration"]
     for k, v in true.items():
@@ -805,6 +873,30 @@ def test_voltage_binds_the_s1_point_at_a_low_pack(tmp_path):
                                                        rel=1e-4)        # at the iterate, within the 0.01 K tolerance
 
 
+def test_continuous_torque_heats_the_motor_with_the_field_weakening_current():
+    """Independent review 2026-12-24: the current limit saw the deeper field weakening at the pack's minimum voltage, the winding
+    temperature did not (it was the grid current's), and the search ended at 3 N*m whatever the motor."""
+    lim = {"I_max_A": 60.0, "rpm_max": 12000.0, "magnet_C": 400.0}
+    w = 2 * math.pi * 4000.0 / 60.0 * PP_PAIRS
+    low = 0.8 * w * PSI_PM * math.sqrt(3) / 0.9                 # the no-load voltage alone needs field weakening at 4000 rpm
+    m = _sys_model(limits=lim, battery={"v_min": low, "v_nom": 1.02 * low, "v_max": 1.05 * low})
+    env = s1.continuous_torque(m, 4000.0, 15.0)
+    assert env["at"]["voltage"] == "deeper_fw" and env["at"]["T_winding_C"] == pytest.approx(s1._rated_winding_c(), abs=1.0)
+    p = s1.load_point(m, 4000.0, env["torque_Nm"], env["h_W_m2K"], 25.0, None, low)
+    assert p["current_A"] > 1.1 * p["I_grid_A"] and p["current_A"] == pytest.approx(env["at"]["current_A"], rel=1e-6)
+    assert p["losses_W"]["cu_dc"] == pytest.approx(3 * p["current_A"] ** 2 * s1.resistance(m, p["T_winding_C"]), rel=1e-4)
+    # the same motor on a pack that needs no field weakening holds clearly more; without a re-check the point is the grid's
+    free = s1.continuous_torque(_sys_model(limits=lim), 4000.0, 15.0)
+    assert free["at"]["voltage"] == "ok" and free["torque_Nm"] > 1.1 * env["torque_Nm"]
+    bare = s1.load_point(m, 4000.0, env["torque_Nm"], env["h_W_m2K"], 25.0)
+    assert bare["current_A"] == bare["I_grid_A"] <= p["I_grid_A"] and bare["T_winding_C"] < p["T_winding_C"] - 20.0
+    # a stronger motor (ten times the torque per ampere) is searched to its own limit
+    g = _model()["grid"]
+    big = _model(limits=lim, grid={**g, "T_Nm": [[10.0 * x for x in r] for r in g["T_Nm"]]})
+    r = s1.continuous_torque(big, 4000.0, 15.0)
+    assert r["torque_Nm"] > 3.05 and r["at"]["T_winding_C"] == pytest.approx(s1._rated_winding_c(), abs=1.0)
+
+
 def test_demag_limit_follows_the_magnet_temperature(tmp_path):
     card = {"name": "T", "T_ref_C": 20.0, "Br_ref_T": 1.44, "alpha_br_pct_per_K": -0.12,
             "Hcj_ref_A_m": 1.592e6, "beta_hcj_pct_per_K": -0.55, "mu_rec": 1.05, "knee_fraction": 0.97}
@@ -971,8 +1063,8 @@ def test_shipped_models_carry_the_system_data_and_qualify_their_limits():
     prop = pp.get_propeller("tmotor_fpv_10x5")
     for drive in ("sine", "si_48k"):
         L = s1.s1_rating(l12, prop, drive=drive)["limit"]
-        # the controller binds at the board model's 25 °C limit (above the 45 °C card)
-        assert L["binding"] == "demag" and 25.0 < L["current_A"] <= L["controller_limit_A"] + 1e-6   # board in the wash
+        # the rated winding binds, below the board model's 25 °C limit (above the 45 °C card)
+        assert L["binding"] == "winding" and 25.0 < L["current_A"] <= L["controller_limit_A"] + 1e-6   # board in the wash
         assert L["controller_limit_A"] > 26.1
         assert L["drive_feasibility"] == "checked" and "slipstream_bench" in L["flags"]
         assert "slipstream_uncalibrated" not in L["flags"] and L["cooling"]["slipstream_factor"] == pytest.approx(0.53)
@@ -1099,6 +1191,53 @@ def test_the_continuous_line_sits_at_the_rated_winding_and_a_caller_limit_still_
     assert hi["limit"]["rpm"] > r["limit"]["rpm"]
 
 
+def test_every_continuous_verdict_of_a_propeller_motor_uses_the_rated_winding():
+    """Independent review 2026-12-24: for the same motor the S1 rating stopped at the rated 180 °C, the Mission page and the
+    Designer's motor check at the 200 °C insulation class."""
+    from motor_ai_sim import propeller_mission as pm
+    lim = {"I_max_A": 60.0, "rpm_max": 12000.0, "magnet_C": 400.0}
+    m, rated = _model(limits=lim), s1._rated_winding_c()
+    assert s1.limits_of(m)["winding_C"] == 200.0 and rated == 180.0
+    env = s1.continuous_torque(m, 6000.0, 15.0)
+    assert env["limits"]["winding_C"] == rated and env["at"]["T_winding_C"] == pytest.approx(rated, abs=1.0)
+    ctx = pm.MotorCtx(m, turns=7, strip_mm=0.6, k=1.0, f=1.0, drive_id="sine", board_cap_A=None, kv_shown=None)
+    p = ctx.point(6000.0, 1.03 * env["torque_Nm"], 15.0, 25.0, None)
+    assert p["ok"] and rated < p["T_winding_C"] < 200.0 and p["reasons"] == ["winding_temperature"] and not p["continuous"]
+    # a model that states a lower limit of its own is not raised to the rated temperature
+    low = _model(limits={**lim, "winding_C": 155.0})
+    assert s1.continuous_limits(low)["winding_C"] == 155.0
+
+
+def test_the_winding_limit_a_configuration_states_reaches_the_propeller_rating(tmp_path, monkeypatch):
+    """Owner 2026-10-26: one winding limit for every verdict of a project (``limits.winding_c``).  The propeller S1 rating did not
+    read it (independent review 2026-12-24): Configure's tile showed it, the S1 line stood at the rated 180 °C."""
+    from motor_ai_sim import propeller_mission as pm
+    from motor_ai_sim import winding_limit as wl
+    monkeypatch.setattr(wl, "for_config", lambda die, cfg: 150.0 if (die, cfg) == ("TEST DIE", "L1") else None)
+    m, prop = _model(), _prop(tmp_path)
+    r = _run(m, prop, magnet_limit_c=400.0)
+    assert r["limits"]["winding_C"] == 150.0 and "project's winding limit" in r["limits"]["winding_basis"]
+    assert r["limit"]["binding"] == "winding" and r["limit"]["T_winding_C"] == pytest.approx(150.0, abs=1.0)
+    assert s1.continuous_torque(m, 6000.0, 15.0)["limits"]["winding_C"] == 150.0
+    assert pm.MotorCtx(m, turns=7, strip_mm=0.6, k=1.0, f=1.0, drive_id="sine", board_cap_A=None, kv_shown=None).lim["winding_C"] == 150.0
+    assert _run(m, prop, winding_limit_c=200.0, magnet_limit_c=400.0)["limits"]["winding_C"] == 200.0          # a caller's own limit
+
+
+def test_a_stored_answer_follows_the_winding_limit_and_the_board_model(client, wired, monkeypatch):
+    """The stamp of a stored S1 answer covered neither (independent review 2026-12-24): after a change of the rated temperature
+    the page kept the old rating until a code file of the list changed."""
+    from pathlib import Path
+    from motor_ai_sim.routes import propellers as R
+    ask = lambda: client.get("/api/propellers/syn_s1/s1", params={"die": "TEST DIE", "config": "L1", "n": 21}).json()     # noqa: E731
+    a = ask()
+    assert a["limits"]["winding_C"] == 180.0
+    monkeypatch.setattr(s1, "_rated_winding_c", lambda: 60.0)
+    b = ask()
+    assert b["limits"]["winding_C"] == 60.0 and b["limit"]["rpm"] < a["limit"]["rpm"]
+    src = Path(R.__file__).resolve().parents[1]
+    assert "passport_v1/stage3.py" in R._S1_CODE and all((src / f).is_file() for f in R._S1_CODE)
+
+
 def test_an_undeclared_missing_loss_group_refuses_the_point_a_declared_one_does_not(tmp_path):
     # pre-merge review 2026-11-22 H10: an absent group is not 0 W unless the model says so
     m = _model()
@@ -1121,3 +1260,20 @@ def test_loss_group_declarations_are_validated():
                 {"loss_groups_zero": ["steel"]}):                              # unknown group
         with pytest.raises(s1.S1Error):
             s1.validate_model({**m, **bad})
+
+
+def test_thin_air_cools_less(tmp_path):
+    """The altitude changed the load of the propeller and not the film of the motor (review 2026-12-24)."""
+    from motor_ai_sim import propeller as pp
+    sea = s1.housing_film(12.0, 20.0, 0.08)
+    assert s1.housing_film(12.0, 20.0, 0.08, pp.air_density(temp_c=20.0)) == pytest.approx(sea, rel=1e-12)
+    high = s1.housing_film(12.0, 20.0, 0.08, pp.air_density(temp_c=20.0, altitude_m=3000.0))
+    assert 0.76 < high / sea < 0.83                              # (p / p0) ^ 0.5 to 0.6 with p / p0 = 0.692
+    # the same torque and wash at 3000 m: the motor is hotter
+    m = s1.validate_model(_model())
+    load = lambda rpm, rho, position, factor: {"torque_Nm": 0.2, "air_speed_ms": 10.0, "thrust_N": 5.0, "shaft_power_W": 0.2 * rpm * math.pi / 30.0, "rpm": rpm,
+                                              "wake_velocity_ms": 0.0, "slipstream_position": "behind", "slipstream_factor": 1.0, "rho_kg_m3": rho,
+                                              "extrapolated": False, "power_estimated": False}
+    t = [s1.solve_point(m, None, 4000.0, ambient_c=20.0, rho=pp.air_density(temp_c=20.0, altitude_m=z), lims=s1.continuous_limits(m),
+                        load=load)["T_winding_C"] for z in (0.0, 3000.0)]
+    assert t[1] - 20.0 > 1.1 * (t[0] - 20.0)

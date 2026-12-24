@@ -32,6 +32,15 @@ def _load(p: Path) -> Optional[Dict[str, Any]]:
 #  stage 2 — 3-D factors
 # ─────────────────────────────────────────────────────────────────────────────
 
+def _linked_factor(run: Dict[str, Any], L_mm: float) -> Optional[Dict[str, Any]]:
+    """``{"k", "end_length_mm", "source"}`` of the flux linked by the coils for this stack: the Stage A run's own end length,
+    else the repository's record of the machine; None when neither exists."""
+    from motor_ai_sim.end3d_names import linked_factor
+    m = run.get("machine") if isinstance(run.get("machine"), dict) else {}
+    geo = {"num_slots": m.get("num_slots"), "num_poles": m.get("num_poles"), "stator_diameter": m.get("stator_od_mm")}
+    return linked_factor(geo, {k: run.get(k) for k in ("link_end_length_mm", "linkage")}, L_mm)
+
+
 def stage2_block(full_dir: Path, repo: Path, L_mm: float,
                  k_T_rule: str = "stage_b_inherited") -> Dict[str, Any]:
     import re
@@ -136,6 +145,19 @@ def stage2_block(full_dir: Path, repo: Path, L_mm: float,
                                      float(own.get("k_flux_raw") or float("nan"))))
         out["k_psi"]["labels"] = ["3-D", "no-load", "quick fidelity",
                                   "k_flux_self (2-D check %s)" % str(own.get("k_flux_verdict")).lower()]
+    # psi, EMF and torque carry the flux the coils LINK; the gap mean above stands in for it only while the linkage of the
+    # sheet is not computed (end3d_factors, 2026-12-24)
+    _run = _load(full_dir / ("stage_a_L%g.json" % L_mm)) or {}
+    _lk = _linked_factor(_run, L_mm)
+    if _lk:
+        out["k_psi"].update({
+            "k_gap": out["k_psi"].get("value"), "value": _lk["k"], "basis": "k_link",
+            "link_end_length_mm": _lk["end_length_mm"],
+            "method": ("flux LINKED BY THE COILS in the 3-D no-load field over that of a stack without ends: "
+                       "1 - d / L with the end length d = %.3f mm of this sheet (%s); the mean gap field inside the stack, "
+                       "applied until 2026-12-24, is kept as k_gap" % (_lk["end_length_mm"], _lk["source"])),
+            "labels": ["3-D", "no-load", "flux linked by the coils"]})
+        kpsi = _lk["k"]
     if logp.exists():
         out["k_psi"]["sweep_note"] = ("7-point L-sweep stopped after 6 mm (69 min per "
                                       "warm-started length under load); 12 and 20 mm solved, "

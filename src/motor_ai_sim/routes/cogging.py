@@ -27,6 +27,7 @@ from pydantic import BaseModel, Field
 
 from motor_ai_sim import cogging as C
 from motor_ai_sim import jobs as _JOBS
+from motor_ai_sim.catalog_lock import one_save_at_a_time
 from motor_ai_sim.routes import family as _F
 from motor_ai_sim.routes.simulation import _material_override_dep, _parse_geo_override
 
@@ -85,6 +86,7 @@ def _stored(die: str, cfg: str) -> Dict[str, Any]:
         return {}
 
 
+@one_save_at_a_time
 def _save(die: str, cfg: str, run: Dict[str, Any], who: dict) -> Dict[str, Any]:
     """Write ``run`` as the configuration's ``cogging:`` block (the caller has passed the write gate)."""
     die_doc, cfg_doc, die, cfg = _docs(die, cfg)

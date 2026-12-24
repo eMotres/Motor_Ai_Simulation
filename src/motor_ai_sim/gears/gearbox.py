@@ -30,7 +30,7 @@ from .kinematics import (
     pair_kinematics,
     planetary_kinematics,
 )
-from .loads import BearingReactionLoad, MeshForces, compute_mesh_forces, planet_bearing_reaction, shaft_bearing_split
+from .loads import BearingReactionLoad, MeshForces, compute_mesh_forces, planet_bearing_reaction, shaft_bearing_split, shaft_peak_bending_Nm
 from .losses import (
     MeshLossResult,
     PlanetaryEfficiencyResult,
@@ -718,6 +718,41 @@ def _gear_cylinder_mass_and_inertia(spec: GearSpec, mat: GearMaterial) -> Tuple[
     return mass, inertia
 
 
+def _governing_planet_flank(by_flank: Dict[str, MinerDamageResult]) -> MinerDamageResult:
+    """The flank that limits a simple planet: an unrated one first, then the one with the larger Miner damage."""
+    side = max(by_flank, key=lambda key: (by_flank[key].damage_D is None, by_flank[key].damage_D or 0.0))
+    result = by_flank[side]
+    result.applicability_evidence["governing_flank"] = side
+    result.applicability_evidence["damage_by_flank"] = {key: res.damage_D for key, res in by_flank.items()}
+    return result
+
+
+def _root_life_without_reversal(result: MinerDamageResult) -> MinerDamageResult:
+    """The duty turns the torque round: the root is bent to both sides, and how often is not an input.
+
+    The damage of the pulsating stress stays as a number, but it is no life for such a duty.
+    """
+    result.state = worst_state([result.state, "unsupported"])
+    result.predicted_life_hours = None
+    result.flags = [f for f in result.flags if f != "zero_fatigue_damage_under_miner_model"]
+    result.flags.append("root_life_does_not_cover_the_torque_reversal")
+    result.missing_inputs.append("torque_reversal_history")
+    return result
+
+
+def _bearings_not_given(loads: List[BearingReactionLoad], specs: Dict[str, Optional[GearBearingSpec]],
+                        fields: Dict[str, str]) -> List[str]:
+    """Stage fields of the bearings that carry load but are not given, although another bearing of the stage is.
+
+    Loads under 5 % of the largest bearing load of the stage are not counted: the thrusts of sun and ring on a simple
+    planet cancel up to the mesh loss.
+    """
+    if all(spec is None for spec in specs.values()):
+        return []
+    load = {bl.role: max(bl.F_r_worst_branch_N, bl.F_a_worst_branch_N) for bl in loads}
+    return [fields[role] for role, force in load.items() if specs[role] is None and force > 0.05 * max(load.values())]
+
+
 # ---------------------------------------------------------------------------
 # Stage Evaluator & Gearbox Chain
 # ---------------------------------------------------------------------------
@@ -839,6 +874,7 @@ def _evaluate_pair_stage(
                     span_mm=stage.shaft1_span_mm,
                     gear_offset_from_a_mm=stage.shaft1_offset_mm,
                     role_prefix="input",
+                    pitch_radius_mm=0.5 * geom.d_w1_mm,
                 )
             )
         if stage.bearing_2a or stage.bearing_2b:
@@ -851,6 +887,7 @@ def _evaluate_pair_stage(
                     span_mm=stage.shaft2_span_mm,
                     gear_offset_from_a_mm=stage.shaft2_offset_mm,
                     role_prefix="output",
+                    pitch_radius_mm=0.5 * geom.d_w2_mm,
                 )
             )
         for bl in bl_i:
@@ -963,6 +1000,12 @@ def _evaluate_pair_stage(
         ml.state = worst_state([ml.state, "unsupported"])
         flags.append("mesh_efficiency_unavailable")
 
+    unrated = _bearings_not_given(b_loads, brg_map, {
+        "input_A": "bearing_1a", "input_B": "bearing_1b", "output_A": "bearing_2a", "output_B": "bearing_2b"})
+    if unrated:
+        flags.append("bearing_load_without_a_rated_bearing")
+        missing.extend(unrated)
+
     rating = rate_pair_iso6336(
         mesh_name="main_mesh",
         pair_geom=geom,
@@ -1074,6 +1117,12 @@ def _evaluate_planetary_stage(
     w_p_rel_rpm = sp_rpm["planet_rel_carrier"]
     w_p_abs_rpm = sp_rpm["planet_abs"]
 
+    # Mass force of one orbiting planet (blank mass, both gears of a stepped planet): it loads the planet's own
+    # bearing and pin, although the forces of equally spaced planets cancel at the carrier.
+    m_planet = sum(_gear_cylinder_mass_and_inertia(g, get_gear_material(g.material_name))[0]
+                   for g in (stage.planet, stage.planet2) if g is not None)
+    f_centrifugal = m_planet * (sp_geom.a_w_mm * 1.0e-3) * w_c ** 2
+
     # Iterative fixed-point convergence of planetary mesh torques, mesh losses,
     # carrier-frame power balance, and bearing friction (B3).
     u = kin.stationary_carrier_ratio_u or (stage.ring.z / stage.sun.z)
@@ -1113,13 +1162,16 @@ def _evaluate_planetary_stage(
     p_sp_rel = t_s_mesh * w_s_rel_rad
     p_pr_rel = (t_s_mesh * u) * w_r_rel_rad
     prev_p_brg = -1.0
+    # One helix hand on the planet: the sun and the ring push it in opposite axial directions. Two hands on a
+    # stepped planet: both push the same way.
+    opposed_thrust = stage.planet2 is None or stage.planet.beta_deg * stage.planet2.beta_deg >= 0.0
 
     def _member_axial_thrust_N(member: str, f_a_sp: float, f_a_pr: float) -> float:
         if member == "sun":
             return f_a_sp * stage.n_planets
         if member == "ring":
             return f_a_pr * stage.n_planets
-        return abs(f_a_sp - f_a_pr) * stage.n_planets
+        return abs(f_a_sp - f_a_pr if opposed_thrust else f_a_sp + f_a_pr) * stage.n_planets
 
     converged_fp = False
     fp_residual = math.inf
@@ -1178,6 +1230,11 @@ def _evaluate_planetary_stage(
             d_w_planet_pr_mm=pr_geom.d_w1_mm,
             n_bearings_per_planet=stage.n_bearings_per_planet,
             bearing_spacing_mm=stage.planet_bearing_spacing_mm,
+            centrifugal_force_N=f_centrifugal,
+            axial_forces_opposed=opposed_thrust,
+            # A stepped planet has its two gears face to face, as the assembly shows them.
+            mesh_plane_offsets_mm=((0.0, 0.0) if stage.planet2 is None
+                                   else (-0.5 * stage.planet2.b_mm, 0.5 * stage.planet.b_mm)),
         )
         b_loads: List[BearingReactionLoad] = [planet_brg_load]
         b_ratings: List[BearingLifeResult] = []
@@ -1215,7 +1272,7 @@ def _evaluate_planetary_stage(
                                 math.fsum(math.sin(math.radians(a)) for a in kin.planet_angles_deg))
         radial = {"sun":vector_sum*math.hypot(mf_sp.F_tw_N,mf_sp.F_r_N),
                   "ring":vector_sum*math.hypot(mf_pr.F_tw_N,mf_pr.F_r_N),
-                  "carrier":vector_sum*math.hypot(mf_sp.F_tw_N+mf_pr.F_tw_N,mf_sp.F_r_N-mf_pr.F_r_N)}
+                  "carrier":vector_sum*math.hypot(mf_sp.F_tw_N+mf_pr.F_tw_N,mf_sp.F_r_N-mf_pr.F_r_N+f_centrifugal)}
         for role,member,bspec in (("input",stage.input_member,stage.input_bearing),
                                   ("output",stage.output_member,stage.output_bearing)):
             rpm=abs(sp_rpm[member])
@@ -1276,6 +1333,16 @@ def _evaluate_planetary_stage(
         pf.efficiency_total = None
         pf.flags.append("planetary_equilibrium_not_converged")
 
+    unrated = _bearings_not_given(b_loads, {"planet": stage.planet_bearing, "input": stage.input_bearing,
+                                            "output": stage.output_bearing},
+                                  {role: f"{role}_bearing" for role in ("planet", "input", "output")})
+    if unrated:
+        flags.append("bearing_load_without_a_rated_bearing")
+        missing.extend(unrated)
+
+    # A simple planet tooth is bent to both sides, by the sun and by the ring, in every turn. On a stepped planet
+    # each gear has one mate, so its teeth are bent to one side only.
+    bent_to_both_sides = stage.planet2 is None
     r_sp = rate_pair_iso6336(
         mesh_name="sun_planet",
         pair_geom=sp_geom,
@@ -1290,7 +1357,7 @@ def _evaluate_planetary_stage(
         cycles_1=(member_cycles or {}).get("sun", stage.n_planets*abs(v_s_rpm)*60.*required_life_h),
         cycles_2=(member_cycles or {}).get("planet", abs(w_p_rel_rpm)*60.*required_life_h),
         K_A=K_A,
-        gear2_is_planet_idler=True,
+        gear2_is_planet_idler=bent_to_both_sides,
         min_S_H=min_S_H,
         min_S_F=min_S_F,
     )
@@ -1308,7 +1375,7 @@ def _evaluate_planetary_stage(
         cycles_1=(member_cycles or {}).get("planet2" if stage.planet2 else "planet", abs(w_p_rel_rpm)*60.*required_life_h),
         cycles_2=(member_cycles or {}).get("ring", stage.n_planets*abs(v_r_rpm)*60.*required_life_h),
         K_A=K_A,
-        gear1_is_planet_idler=True,
+        gear1_is_planet_idler=bent_to_both_sides,
         min_S_H=min_S_H,
         min_S_F=min_S_F,
     )
@@ -1933,22 +2000,20 @@ class Gearbox:
 
                 wsr = bin_evals[worst_idx].stage_results[s_idx]
                 w_mf = wsr.mesh_forces["main_mesh"]
-                f_trans_w = math.hypot(w_mf.F_tw_N, w_mf.F_r_N)
                 fa_w = abs(w_mf.F_a_N)
 
-                def _pair_shaft_moment_Nm(span_mm: Optional[float], offset_mm: Optional[float]) -> Tuple[float, bool]:
+                def _pair_shaft_moment_Nm(span_mm: Optional[float], offset_mm: Optional[float], d_w_mm: float) -> Tuple[float, bool]:
                     if span_mm is None or span_mm <= 0.0:
                         return 0.0, False
-                    l_s = float(span_mm)
-                    a_s = float(offset_mm) if offset_mm is not None else 0.5 * l_s
-                    if 0.0 <= a_s <= l_s:
-                        return f_trans_w * (a_s * (l_s - a_s) / l_s) * 1.0e-3, True
-                    arm = abs(a_s - l_s) if a_s > l_s else abs(a_s)
-                    return f_trans_w * arm * 1.0e-3, True
+                    return shaft_peak_bending_Nm(
+                        f_t_N=w_mf.F_tw_N, f_r_N=w_mf.F_r_N, f_a_N=w_mf.F_a_N, pitch_radius_mm=0.5 * d_w_mm,
+                        span_mm=span_mm, gear_offset_from_a_mm=offset_mm if offset_mm is not None else 0.5 * span_mm,
+                    ), True
 
                 if st_spec.shaft1_section is not None:
                     t1_d = abs(wsr.member_torques_Nm["gear1"])
-                    m1_d, has_span1 = _pair_shaft_moment_Nm(st_spec.shaft1_span_mm, st_spec.shaft1_offset_mm)
+                    m1_d, has_span1 = _pair_shaft_moment_Nm(st_spec.shaft1_span_mm, st_spec.shaft1_offset_mm,
+                                                              wsr.pair_geometries["main_mesh"].d_w1_mm)
                     rec1 = rate_shaft_din743(
                         st_spec.shaft1_section,
                         torque_duty_Nm=t1_d,
@@ -1967,7 +2032,8 @@ class Gearbox:
                     part_records.append(rec1)
                 if st_spec.shaft2_section is not None:
                     t2_d = abs(wsr.member_torques_Nm["gear2"])
-                    m2_d, has_span2 = _pair_shaft_moment_Nm(st_spec.shaft2_span_mm, st_spec.shaft2_offset_mm)
+                    m2_d, has_span2 = _pair_shaft_moment_Nm(st_spec.shaft2_span_mm, st_spec.shaft2_offset_mm,
+                                                              wsr.pair_geometries["main_mesh"].d_w2_mm)
                     rec2 = rate_shaft_din743(
                         st_spec.shaft2_section,
                         torque_duty_Nm=t2_d,
@@ -2009,6 +2075,11 @@ class Gearbox:
                 bins_p2f, bins_p2h, p2f_facs, p2h_facs, st_p2f, st_p2h, fl_p2, mi_p2 = (
                     [], [], [], [], [], [], [], []
                 )
+                # The two flanks of a simple planet tooth have different mates: with a positive sun torque one
+                # flank meets the sun and the other the ring, a reversed torque swaps them (ISO 6336-6: the
+                # damage adds up on one physical flank, never across the two).
+                planet_flanks = {side: dict(bins=[], factors=[], states=[], flags=[], missing=[])
+                                 for side in ("sun_mesh_at_positive_sun_torque", "ring_mesh_at_positive_sun_torque")}
                 brg_p_bins, brg_in_bins, brg_out_bins = [], [], []
                 assembly_states = [worst_state([ev.stage_results[s_idx].kinematics.state, (ev.stage_results[s_idx].planetary_power_flow.state if ev.stage_results[s_idx].planetary_power_flow is not None else "valid")]) for ev in bin_evals]
                 assembly_flags = [f for ev in bin_evals for f in ev.stage_results[s_idx].kinematics.flags]
@@ -2016,6 +2087,10 @@ class Gearbox:
                 for states in (st_sf, st_sh, st_pf, st_ph, st_rh, st_p2f, st_p2h): states.extend(assembly_states)
                 for flags in (fl_sf, fl_sh, fl_pf, fl_ph, fl_rh, fl_p2): flags.extend(assembly_flags)
                 for missing in (mi_sf, mi_sh, mi_pf, mi_ph, mi_rh, mi_p2): missing.extend(assembly_missing)
+                for flank in planet_flanks.values():
+                    flank["states"].extend(assembly_states)
+                    flank["flags"].extend(assembly_flags)
+                    flank["missing"].extend(assembly_missing)
                 miner_results.append(miner_damage_from_cycles(
                     target_name=f"{st_spec.name}.ring", mechanism="bending_root",
                     bins=[(0., None)], block_hours=sum(b.duration_h for b in spec_use.bins),
@@ -2084,16 +2159,15 @@ class Gearbox:
                             st_pf.extend([pg_pr.state, rp2.bending_state])
                             fl_pf.extend(rp2.flags); mi_pf.extend(rp2.missing_inputs)
 
-                        if rp1.sigma_H_MPa >= rp2.sigma_H_MPa:
-                            bins_ph.append((rp1.sigma_H_MPa, cpm_planet, b.duration_h))
-                            ph_facs.append(rp1.Z_L * rp1.Z_v * rp1.Z_R)
-                            st_ph.extend([pg_sp.state, rp1.pitting_state])
-                            fl_ph.extend(rp1.flags); mi_ph.extend(rp1.missing_inputs)
-                        else:
-                            bins_ph.append((rp2.sigma_H_MPa, cpm_planet, b.duration_h))
-                            ph_facs.append(rp2.Z_L * rp2.Z_v * rp2.Z_R)
-                            st_ph.extend([pg_pr.state, rp2.pitting_state])
-                            fl_ph.extend(rp2.flags); mi_ph.extend(rp2.missing_inputs)
+                        flank_1, flank_2 = planet_flanks.values()
+                        if sr.member_torques_Nm["sun"] < 0.0:
+                            flank_1, flank_2 = flank_2, flank_1
+                        for flank, rp, pg_state in ((flank_1, rp1, pg_sp.state), (flank_2, rp2, pg_pr.state)):
+                            flank["bins"].append((rp.sigma_H_MPa, cpm_planet, b.duration_h))
+                            flank["factors"].append(rp.Z_L * rp.Z_v * rp.Z_R)
+                            flank["states"].extend([pg_state, rp.pitting_state])
+                            flank["flags"].extend(rp.flags)
+                            flank["missing"].extend(rp.missing_inputs)
 
                     bins_rh.append((rr.sigma_H_MPa, cpm_ring, b.duration_h))
                     rh_facs.append(rr.Z_L * rr.Z_v * rr.Z_R)
@@ -2126,11 +2200,20 @@ class Gearbox:
                     mechanism="bending_root", allowable_factors=pf_facs,
                     upstream_states=st_pf, upstream_flags=fl_pf, upstream_missing=mi_pf,
                 ))
-                miner_results.append(evaluate_gear_miner_spectrum(
-                    target_name=p1_target, material=mat_p, bins=bins_ph,
-                    mechanism="pitting_flank", allowable_factors=ph_facs,
-                    upstream_states=st_ph, upstream_flags=fl_ph, upstream_missing=mi_ph,
-                ))
+                if is_comp_st:
+                    miner_results.append(evaluate_gear_miner_spectrum(
+                        target_name=p1_target, material=mat_p, bins=bins_ph,
+                        mechanism="pitting_flank", allowable_factors=ph_facs,
+                        upstream_states=st_ph, upstream_flags=fl_ph, upstream_missing=mi_ph,
+                    ))
+                else:
+                    miner_results.append(_governing_planet_flank({
+                        side: evaluate_gear_miner_spectrum(
+                            target_name=p1_target, material=mat_p, bins=flank["bins"],
+                            mechanism="pitting_flank", allowable_factors=flank["factors"],
+                            upstream_states=flank["states"], upstream_flags=flank["flags"],
+                            upstream_missing=flank["missing"],
+                        ) for side, flank in planet_flanks.items()}))
                 if is_comp_st:
                     miner_results.append(evaluate_gear_miner_spectrum(
                         target_name=f"{st_spec.name}.planet2", material=mat_p2, bins=bins_p2f,
@@ -2169,14 +2252,9 @@ class Gearbox:
                 # Rate optional mechanical parts at worst duty bin & shock load
                 wsr = bin_evals[worst_idx].stage_results[s_idx]
                 w_p_load = next((bl for bl in wsr.bearing_loads if bl.role == "planet"), None)
-                w_pin_force = (
-                    float(w_p_load.applicability_evidence.get(
-                        "worst_branch_pin_force_N",
-                        w_p_load.F_r_worst_branch_N * st_spec.n_bearings_per_planet,
-                    ))
-                    if w_p_load is not None
-                    else 0.0
-                )
+                # The pin sees each bearing's own load: with a tilting couple the more loaded one decides.
+                w_pin_force = (w_p_load.F_r_worst_branch_N * st_spec.n_bearings_per_planet
+                               if w_p_load is not None else 0.0)
                 if st_spec.planet_pin is not None and w_p_load is not None:
                     part_records.append(rate_planet_pin(
                         st_spec.planet_pin,
@@ -2187,6 +2265,8 @@ class Gearbox:
                         n_bearings=st_spec.n_bearings_per_planet,
                         bearing_spacing_mm=(st_spec.planet_bearing_spacing_mm if st_spec.planet_bearing_spacing_mm > 0.0 else None),
                     ))
+                    part_records[-1].flags.extend(
+                        f"{flag}_not_in_pin_bending" for flag in w_p_load.flags if flag.endswith("overturning_moment_present"))
                 if st_spec.carrier is not None and w_p_load is not None:
                     part_records.append(rate_carrier(
                         st_spec.carrier,
@@ -2211,14 +2291,6 @@ class Gearbox:
                         min_sf_duty=preset.min_S_F_duty,
                         min_sf_static=preset.min_S_F_static,
                     ))
-                mf_sp_w = wsr.mesh_forces["sun_planet"]
-                mf_pr_w = wsr.mesh_forces["planet_ring"]
-                def _w_axial(mem: str) -> float:
-                    if mem == "sun":
-                        return abs(mf_sp_w.F_a_N) * st_spec.n_planets
-                    if mem == "ring":
-                        return abs(mf_pr_w.F_a_N) * st_spec.n_planets
-                    return abs(mf_sp_w.F_a_N - mf_pr_w.F_a_N) * st_spec.n_planets
                 for role,member,section in (("input",st_spec.input_member,st_spec.input_shaft_section),
                                             ("output",st_spec.output_member,st_spec.output_shaft_section)):
                     if section is None: continue
@@ -2298,6 +2370,21 @@ class Gearbox:
                       for role, identity in stage_member_ids(st).items()}
         for result in miner_results:
             result.target_id = target_ids[result.target_name]
+
+        # A tooth that is bent to one side per turn is bent to the other side when the torque reverses. Simple planet
+        # teeth are rated for full alternation anyway (0.7), the ring root has no rating at all.
+        for s_idx, st_spec in enumerate(self.stages):
+            driver = "gear1" if isinstance(st_spec, PairStageSpec) else "sun"
+            senses = {math.copysign(1.0, ev.stage_results[s_idx].member_torques_Nm[driver])
+                      for b, ev in zip(spec_use.bins, bin_evals)
+                      if b.duration_h > 0.0 and b.torque_out_Nm != 0.0}
+            if len(senses) < 2:
+                continue
+            one_sided = ("gear1", "gear2") if driver == "gear1" else (
+                ("sun", "planet1", "planet2") if st_spec.planet2 is not None else ("sun",))
+            for result in miner_results:
+                if result.mechanism == "bending_root" and result.target_name in {f"{st_spec.name}.{role}" for role in one_sided}:
+                    _root_life_without_reversal(result)
 
         peak_records = self._peak_ratings(spec_use, peak_out, t_eval, preset)
         peak_lookup = {(r.target_id,r.mechanism):r for r in peak_records}
@@ -2379,7 +2466,8 @@ class Gearbox:
                 [miner_worst_st] + ([therm_res.state] if therm_res else [])),
         )
 
-        all_flags = sorted(set(rep_ev.flags + spec_use.flags + preset_eval.flags))
+        all_flags = sorted(set(rep_ev.flags + spec_use.flags + preset_eval.flags
+                               + (["temperature_not_given_70C_assumed"] if temp_C is None and therm_res is None else [])))
         all_missing = sorted(set(rep_ev.missing_inputs + preset_eval.missing_inputs))
         st_tot = worst_state([ev.state for ev in bin_evals] + [preset_eval.state, miner_worst_st] + ([parts_summary.state] if parts_summary else []) + ([therm_res.state] if therm_res else []))
 
@@ -2481,7 +2569,16 @@ class Gearbox:
                     if spectrum.peak_torque_out_Nm is None: rec.flags.append("peak_torque_assumed_from_preset_shock_factor")
                     key=(identity,mechanism)
                     prev=found.get(key)
-                    if prev is None or rec.stress_peak_MPa>prev.stress_peak_MPa: found[key]=rec
+                    if prev is None: found[key]=rec
+                    else:
+                        # The static check takes the higher stress; the fatigue part the mesh with the larger damage
+                        # (the two meshes of a planet have their own lubricant factors).
+                        static=rec if rec.stress_peak_MPa>prev.stress_peak_MPa else prev
+                        fatigue=max((prev,rec),key=lambda r:(r.damage_D is None,r.damage_D or 0.,r.stress_peak_MPa))
+                        found[key]=replace(static,capacity_cycles=fatigue.capacity_cycles,damage_D=fatigue.damage_D,
+                            fatigue_state=fatigue.fatigue_state,state=worst_state([static.static_state,fatigue.fatigue_state]),
+                            missing_inputs=list(dict.fromkeys(static.missing_inputs+fatigue.missing_inputs)),
+                            flags=list(dict.fromkeys(static.flags+fatigue.flags)))
         return list(found.values())
 
     def to_transmission_ir(

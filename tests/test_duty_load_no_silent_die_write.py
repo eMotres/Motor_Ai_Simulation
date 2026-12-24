@@ -202,8 +202,8 @@ def test_solved_on_survives_an_operating_point_resave(dies, tmp_path):
                 gamma_deg=0.0)
     fam.upsert_duty(fam.DutyCreate(die=DIE, config=CFG, duty=spec), _w={})
     c = yaml.safe_load((dies / DIE / f"{CFG}.yaml").read_text(encoding="utf-8"))
-    assert c["duties"][-1]["solved_on"]["source"] == "coupled"
+    assert next(d for d in c["duties"] if d["name"] == "rated")["solved_on"]["source"] == "coupled"
     fam.upsert_duty(fam.DutyCreate(die=DIE, config=CFG, duty=dict(
         spec, summary={"_geoSig": SIG})), _w={})
     c = yaml.safe_load((dies / DIE / f"{CFG}.yaml").read_text(encoding="utf-8"))
-    assert "solved_on" not in c["duties"][-1]
+    assert "solved_on" not in next(d for d in c["duties"] if d["name"] == "rated")

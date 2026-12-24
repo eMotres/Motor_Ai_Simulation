@@ -82,6 +82,18 @@ def _entry_for(authorization: Optional[str], die: str, config: str) -> dict:
     return e
 
 
+def _up_to_date(die: str, config: str) -> Optional[bool]:
+    """Is the model the motor of today?  False = a simulated dimension was changed after the build, or a Fusion body in the model was
+    drawn for another one; None = cannot be told."""
+    from motor_ai_sim import cad_params as CP
+    try:
+        man = CP.read_manifest(die, config)
+        changed = CP.changed_since_build(man, CP.read_built_params(die, config), CP.motor_geometry(die, config))
+    except Exception:                                          # noqa: BLE001 - the list must open even when a motor's file cannot be read
+        return None
+    return None if changed is None else not (changed or CP.body_differences(man))
+
+
 @router.get("/models")
 def list_models(authorization: Optional[str] = Header(default=None)):
     """The built models of the motors this caller may open, and whether this caller may download the STEP."""
@@ -98,6 +110,7 @@ def list_models(authorization: Optional[str] = Header(default=None)):
     for m in models:
         if not m["available"]:
             continue
+        m["up_to_date"] = _up_to_date(m["die"], m["config"])
         # WHAT THIS CALLER SEES (owner 2026-10-15): the full model with the NDA gate passed, else ONLY the simplified one - never a fallback to full
         if full:
             m["view"], m["view_reason"] = "full", ""
@@ -566,20 +579,15 @@ def full_param_rows(die: str, config: str) -> list:
     import yaml
     from motor_ai_sim import cad_params as CP
     from motor_ai_sim.routes import family as fam
-    from motor_ai_sim.routes import freecad as FC
     from motor_ai_sim.routes import fusion as FU
-    from motor_ai_sim.routes._validation import DERIVED_GEOMETRY_NAMES
     ddir = fam._die_dir(die)
     dy = yaml.safe_load((ddir / "die.yaml").read_text(encoding="utf-8")) or {}
     cy = yaml.safe_load((ddir / ("%s.yaml" % config)).read_text(encoding="utf-8")) or {}
     geo = dict(dy.get("geometry") or {})
     geo.update(cy.get("geometry_overrides") or {})
-    names = FU._name_map()
     out = []
-    for k, v, unit, desc in FC._params_rows(geo):
-        if k in DERIVED_GEOMETRY_NAMES or k in FU.FUSION_EXCLUDED_NAMES:
-            continue
-        out.append((names.get(k, k), "mm" if unit == "mm" else "", v, desc))
+    for name, k, v, unit, desc in FU.rows_of(geo, FU._specs(die, config)):      # this motor's own names and scales
+        out.append((name, unit, v, (("motor_ai_sim:" + k + " ") if name != k else "") + desc))
     built = CP.read_built_params(die, config)
     if built is not None:
         from motor_ai_sim.modules import motor_mass as _mm
@@ -599,11 +607,12 @@ def get_full_params_csv(die: str, config: str, request: Request, authorization: 
     def body(stamp, name):
         import csv
         import io
+        from motor_ai_sim.cad.store import number_text
         buf = io.StringIO()
         w = csv.writer(buf, lineterminator="\n")
         w.writerow(["Name", "Unit", "Expression", "Value", "Comment", "Favorite"])
         for n, unit, v, desc in rows:
-            num = "%g" % v
+            num = number_text(v)
             from motor_ai_sim.spreadsheet_text import csv_safe_row
             w.writerow(csv_safe_row([n, unit, num, num, ("%s [%s]" % (desc, stamp["download_id"])).strip(), "False"]))
         return buf.getvalue().encode("utf-8-sig")

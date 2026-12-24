@@ -26,3 +26,18 @@ export function kvFromKt(kt: number | null | undefined, delta = false): number |
   if (typeof kt !== 'number' || !Number.isFinite(kt) || kt <= 0) return null;
   return (KT_TIMES_KV / kt) * (delta ? Math.sqrt(3) : 1);
 }
+
+const amps = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : null);
+
+/** "Kt at load": the torque of a solved run per A rms of PHASE (winding) current - the ampere of the Kt shown beside it, and the one the
+ *  server's `Kt_Nm_per_Arms` uses.  `I_phase_rms_A` of a run summary is the TERMINAL current in both connections, so in delta the winding
+ *  carries it / √3.  null without a torque or without current. */
+export function ktAtLoad(s: {
+  T_em_avg_Nm?: number | null; I_phase_rms_A?: number | null; I_winding_rms_A?: number | null; star_delta?: string | null;
+}): number | null {
+  const T = s.T_em_avg_Nm;
+  const terminal = amps(s.I_phase_rms_A);
+  const delta = String(s.star_delta ?? 'star').toLowerCase().startsWith('d');
+  const I = delta ? amps(s.I_winding_rms_A) ?? (terminal != null ? terminal / Math.sqrt(3) : null) : terminal;
+  return typeof T === 'number' && Number.isFinite(T) && I != null ? T / I : null;
+}

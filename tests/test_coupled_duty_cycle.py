@@ -145,6 +145,33 @@ def test_the_s2_question_is_how_long_the_pull_may_last(areas):
     # …and the magnets, which have a 13 mm stack to heat, are nowhere near it
     assert r["magnet_peak_c"] < r["coil_temp_c"]
     assert r["feasible"] is True and r["unlimited"] is False
+    assert r["s2_s1_established"] is False
+
+
+def test_a_pull_is_unlimited_only_when_the_machine_settles_below_every_limit(
+        areas, monkeypatch):
+    from tests.test_thermal_duty_cycle import RATED_MAP
+    m = _model(dict(S2), areas, summary=RATED_SUMMARY, thermal=RATED_MAP)
+    m.network.G["s_mount"] = 3.0                # bolted to something cool
+    r = cdc.solve_regime(m, samples_per_segment=12)
+    assert r["t_on_allowable_s"] is None and r["unlimited"] is True
+    assert r["fits_requested"] is True and "S1" in r["note"]
+    assert "unlimited" in cdc.progress_words(1, r, None, None)
+    # the same answer without the proof (a machine still on its way after the last
+    # horizon): the length is not known, and nothing says "for ever"
+    real = tdc.time_to_limit
+
+    def unproven(*a, **kw):
+        return dict(real(*a, **kw), s1_established=False, t_horizon_s=1000.0,
+                    note="not established")
+    monkeypatch.setattr(cdc.tdc, "time_to_limit", unproven)
+    r = cdc.solve_regime(m, samples_per_segment=12)
+    assert r["t_on_allowable_s"] is None and r["unlimited"] is False
+    assert r["fits_requested"] is True          # 2 s lie within the 1000 s it was followed
+    assert r["note"] == "not established"
+    assert "unknown" in cdc.progress_words(1, r, None, None)
+    m.requested_t_on_s = 5000.0
+    assert cdc.solve_regime(m, samples_per_segment=12)["fits_requested"] is None
 
 
 def test_a_pull_longer_than_the_machine_allows_does_not_fit(areas):
@@ -399,20 +426,21 @@ def test_the_loop_closes_on_the_ratio_and_the_temperatures_together(
     assert r.status_code == 200, r.text[:600]
     c = r.json()["coupling"]
 
-    # 120 -> ED 30 -> 130; the correction then flips sign, so the loop halves
-    # its own step (the adaptive damping it has always had) and lands on 129.
-    assert faked_loop["coil_in"] == [120.0, 130.0, 129.0]
+    # 120 -> ED 30 -> 130; the correction swings back by a fifth, which a full
+    # step serves best (2026-12-24, `SWING_BACK_OK`): 128.0, a third of a kelvin
+    # from this machine's own answer, 154 / 1.2 = 128.33.
+    assert faked_loop["coil_in"] == [120.0, 130.0, 128.0]
     assert [round(x["ed_allowable_pct"], 2)
-            for x in faked_loop["regimes"]] == [30.0, 28.0, 28.2]
+            for x in faked_loop["regimes"]] == [30.0, 28.0, 28.4]
     assert c["converged"] is True and c["iterations"] == 3
     # the pair REPORTED is the pair the last run was solved at…
-    assert c["coil_temp_c"] == 129.0
+    assert c["coil_temp_c"] == 128.0
     # …and the regime rides with it
-    assert c["duty_cycle"]["ed_allowable_pct"] == 28.2
+    assert c["duty_cycle"]["ed_allowable_pct"] == 28.4
     assert c["duty_cycle"]["ed_requested_pct"] == 25.0
     assert c["duty_cycle"]["fits_requested"] is True
     # every pass's find is in the history the panel plots
-    assert [row["ed_allowable_pct"] for row in c["history"]] == [30.0, 28.0, 28.2]
+    assert [row["ed_allowable_pct"] for row in c["history"]] == [30.0, 28.0, 28.4]
 
 
 def test_the_temperature_fed_back_is_the_cycle_s_and_not_the_maps(

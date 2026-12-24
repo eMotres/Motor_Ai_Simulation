@@ -33,11 +33,11 @@
      "index": 0,
      "note": "",
      "objectives": {
-      "cooling_air_axial_ms": 2.6585577556166995,
-      "thrust_per_shaft_W": 0.053791357110370634
+      "cooling_air_axial_ms": 2.611120609639202,
+      "thrust_per_shaft_W": 0.05475938829641451
      },
-     "rpm": 10275.68387293356,
-     "tip_mach": 0.48191024901384655,
+     "rpm": 10104.409802155627,
+     "tip_mach": 0.4738778171953068,
      "vector": {
       "airfoil_mid": "naca4-4410",
       "airfoil_root": "naca4-4412",
@@ -82,11 +82,11 @@
      "index": 1,
      "note": "",
      "objectives": {
-      "cooling_air_axial_ms": 2.581116500906976,
-      "thrust_per_shaft_W": 0.05082115564673879
+      "cooling_air_axial_ms": 2.556193348454766,
+      "thrust_per_shaft_W": 0.05193762253526724
      },
-     "rpm": 9975.565102430302,
-     "tip_mach": 0.46783524308573365,
+     "rpm": 9885.592586608092,
+     "tip_mach": 0.4636157012975233,
      "vector": {
       "airfoil_mid": "naca4-4410",
       "airfoil_root": "naca4-4412",
@@ -131,11 +131,11 @@
      "index": 2,
      "note": "",
      "objectives": {
-      "cooling_air_axial_ms": 3.3209042588020403,
-      "thrust_per_shaft_W": 0.04793183507544262
+      "cooling_air_axial_ms": 3.298021894445071,
+      "thrust_per_shaft_W": 0.04842307825423942
      },
-     "rpm": 12683.627660922279,
-     "tip_mach": 0.5948382842502701,
+     "rpm": 12600.575046034914,
+     "tip_mach": 0.5909432728022198,
      "vector": {
       "airfoil_mid": "naca4-4410",
       "airfoil_root": "naca4-4412",
@@ -168,6 +168,7 @@
       "hub_shape_not_modelled",
       "manufacturing_limits_unconfirmed",
       "no_wake_contraction",
+      "polar_alpha_gap",
       "polar_beyond_table",
       "polar_viscous_model_mfoil",
       "prandtl_glauert",
@@ -179,11 +180,11 @@
      "index": 3,
      "note": "",
      "objectives": {
-      "cooling_air_axial_ms": 2.5547370120944923,
-      "thrust_per_shaft_W": 0.041584862039478344
+      "cooling_air_axial_ms": 2.3382727134829815,
+      "thrust_per_shaft_W": 0.0459995410422307
      },
-     "rpm": 9873.31077181067,
-     "tip_mach": 0.4630397072809149,
+     "rpm": 9092.156209792256,
+     "tip_mach": 0.42640502737487324,
      "vector": {
       "airfoil_mid": "naca4-4410",
       "airfoil_root": "naca4-4412",
@@ -228,11 +229,11 @@
      "index": 4,
      "note": "",
      "objectives": {
-      "cooling_air_axial_ms": 2.6661919906077802,
-      "thrust_per_shaft_W": 0.05370855637274947
+      "cooling_air_axial_ms": 2.6145706284681745,
+      "thrust_per_shaft_W": 0.054743567128171806
      },
-     "rpm": 10302.484646409952,
-     "tip_mach": 0.4831671548878967,
+     "rpm": 10116.140257254367,
+     "tip_mach": 0.4744279534789432,
      "vector": {
       "airfoil_mid": "naca4-4410",
       "airfoil_root": "naca4-4412",
@@ -262,7 +263,6 @@
      "flags": [
       "band_partly_inside_hub",
       "design_inputs_unconfirmed",
-      "high_tip_mach",
       "hub_shape_not_modelled",
       "manufacturing_limits_unconfirmed",
       "no_wake_contraction",
@@ -278,11 +278,11 @@
      "index": 5,
      "note": "",
      "objectives": {
-      "cooling_air_axial_ms": 3.353325956074848,
-      "thrust_per_shaft_W": 0.04781258706358889
+      "cooling_air_axial_ms": 3.3299286812350815,
+      "thrust_per_shaft_W": 0.04830356751856923
      },
-     "rpm": 12804.71797138468,
-     "tip_mach": 0.600517192086449,
+     "rpm": 12719.814989126413,
+     "tip_mach": 0.596535401888536,
      "vector": {
       "airfoil_mid": "naca4-4410",
       "airfoil_root": "naca4-4412",
@@ -328,11 +328,11 @@
      "index": 6,
      "note": "",
      "objectives": {
-      "cooling_air_axial_ms": 3.8954552221450873,
-      "thrust_per_shaft_W": 0.046150993558171156
+      "cooling_air_axial_ms": 3.8562874743600473,
+      "thrust_per_shaft_W": 0.04673901730588373
      },
-     "rpm": 14758.986805098008,
-     "tip_mach": 0.6921687251562303,
+     "rpm": 14617.952807148718,
+     "tip_mach": 0.6855544958833559,
      "vector": {
       "airfoil_mid": "naca4-4410",
       "airfoil_root": "naca4-4412",
@@ -377,11 +377,11 @@
      "index": 7,
      "note": "",
      "objectives": {
-      "cooling_air_axial_ms": 2.5838694308863026,
-      "thrust_per_shaft_W": 0.051009704279488866
+      "cooling_air_axial_ms": 2.5595542708816312,
+      "thrust_per_shaft_W": 0.05204568232040896
      },
-     "rpm": 9985.817063549111,
-     "tip_mach": 0.4683160407821925,
+     "rpm": 9898.04365139543,
+     "tip_mach": 0.4641996328203641,
      "vector": {
       "airfoil_mid": "naca4-4410",
       "airfoil_root": "naca4-4412",
@@ -491,10 +491,10 @@
      "index": 0,
      "note": "",
      "objectives": {
-      "thrust_per_shaft_W": 0.053791357110370634
+      "thrust_per_shaft_W": 0.05475938829641451
      },
-     "rpm": 10275.68387293356,
-     "tip_mach": 0.48191024901384655,
+     "rpm": 10104.409802155627,
+     "tip_mach": 0.4738778171953068,
      "vector": {
       "airfoil_mid": "naca4-4410",
       "airfoil_root": "naca4-4412",
@@ -531,7 +531,6 @@
       "manufacturing_limits_unconfirmed",
       "no_wake_contraction",
       "polar_alpha_gap",
-      "polar_beyond_table",
       "polar_viscous_model_mfoil",
       "prandtl_glauert",
       "profile_at_disc",
@@ -544,7 +543,7 @@
      "index": 1,
      "note": "",
      "objectives": {
-      "thrust_per_shaft_W": 0.04408780638705029
+      "thrust_per_shaft_W": 0.0441359857591893
      },
      "rpm": 17716.5,
      "tip_mach": 0.8308705320472657,
@@ -588,17 +587,16 @@
       "prandtl_glauert",
       "prandtl_glauert_faded_post_stall",
       "profile_at_disc",
-      "root_flow_not_validated",
-      "tip_mach_beyond_polar_model"
+      "root_flow_not_validated"
      ],
      "generation": 0,
      "index": 2,
      "note": "",
      "objectives": {
-      "thrust_per_shaft_W": 0.042152035342975264
+      "thrust_per_shaft_W": 0.0426544229272899
      },
-     "rpm": 14986.697280246828,
-     "tip_mach": 0.7028479182044981,
+     "rpm": 14889.698846682888,
+     "tip_mach": 0.6982988740872615,
      "vector": {
       "airfoil_mid": "naca4-4410",
       "airfoil_root": "naca4-4412",
@@ -620,7 +618,7 @@
       "twist_deg@0.85": 3.952176342273644,
       "twist_deg@1": 3.952176342273644
      },
-     "violation": 2.0
+     "violation": 1.0
     },
     {
      "constraints_met": false,
@@ -696,10 +694,10 @@
      "index": 4,
      "note": "",
      "objectives": {
-      "thrust_per_shaft_W": 0.053791357110370634
+      "thrust_per_shaft_W": 0.05475938829641451
      },
-     "rpm": 10275.68387293356,
-     "tip_mach": 0.48191024901384655,
+     "rpm": 10104.409802155627,
+     "tip_mach": 0.4738778171953068,
      "vector": {
       "airfoil_mid": "naca4-4410",
       "airfoil_root": "naca4-4412",
@@ -749,7 +747,7 @@
      "index": 5,
      "note": "",
      "objectives": {
-      "thrust_per_shaft_W": 0.04462921667394045
+      "thrust_per_shaft_W": 0.04477797492324698
      },
      "rpm": 17716.5,
      "tip_mach": 0.8308705320472657,
@@ -798,10 +796,10 @@
      "index": 6,
      "note": "",
      "objectives": {
-      "thrust_per_shaft_W": 0.05354302684937501
+      "thrust_per_shaft_W": 0.05428635527146125
      },
-     "rpm": 10314.050180719385,
-     "tip_mach": 0.4837095566966676,
+     "rpm": 10180.95544966904,
+     "tip_mach": 0.47746766411063263,
      "vector": {
       "airfoil_mid": "naca4-4410",
       "airfoil_root": "naca4-4412",

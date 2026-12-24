@@ -25,10 +25,13 @@ def _cfg(*duties):
 
 # ── the helper ────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-def test_stamped_result_is_shown_as_stored_never_corrected_again():
-    for k in (K_NOW, None):
-        p = V.peak(STAMPED, k)
-        assert p == {"v": 90.0, "v_2d": pytest.approx(100.0), "k": 0.9, "basis": "3d", "source": "result"}
+def test_stamped_result_is_corrected_once_by_the_current_factor():
+    # 2026-12-24: the stamp says by what the stored number was multiplied, so its 2-D value is known; the CURRENT factor of the
+    # machine (the flux linked by the coils) is applied to that, once.  No current factor: the number stays as stored.
+    assert V.peak(STAMPED, None) == {"v": 90.0, "v_2d": pytest.approx(100.0), "k": 0.9, "k_v": 0.9,
+                                     "basis": "3d", "source": "result"}
+    assert V.peak(STAMPED, K_NOW) == {"v": pytest.approx(92.0), "v_2d": pytest.approx(100.0), "k": K_NOW, "k_v": K_NOW, "basis": "3d",
+                                      "source": "result"}
 
 
 def test_unstamped_result_takes_the_current_factor_else_its_summary_factor_else_stays_2d():
@@ -36,11 +39,12 @@ def test_unstamped_result_takes_the_current_factor_else_its_summary_factor_else_
     with_summary_k = {**PLAIN, "summary": {"V_line_peak_V": 100.0, "end3d": {"k_flux": 0.95}}}
     assert V.peak(with_summary_k, None)["v"] == pytest.approx(95.0)
     assert V.peak(with_summary_k, K_NOW)["v"] == pytest.approx(92.0)          # the current passport wins
-    assert V.peak(PLAIN, None) == {"v": 100.0, "v_2d": 100.0, "k": None, "basis": "2d", "source": "result"}
+    assert V.peak(PLAIN, None) == {"v": 100.0, "v_2d": 100.0, "k": None, "k_v": None, "basis": "2d", "source": "result"}
     assert V.peak(SUMMARY_ONLY, None)["v"] == pytest.approx(95.0) and V.peak(SUMMARY_ONLY)["source"] == "summary"
-    assert V.peak({}, K_NOW) == {"v": None, "v_2d": None, "k": None, "basis": None, "source": None}
+    assert V.peak({}, K_NOW) == {"v": None, "v_2d": None, "k": None, "k_v": None, "basis": None, "source": None}
     assert V.peak(PLAIN, 3.0)["basis"] == "2d"                                   # a factor outside the band is refused
-    assert V.phase_peak(STAMPED, K_NOW) == 54.0 and V.phase_peak(PLAIN, K_NOW) == pytest.approx(55.2)
+    assert V.phase_peak(STAMPED, None) == 54.0
+    assert V.phase_peak(STAMPED, K_NOW) == pytest.approx(55.2) and V.phase_peak(PLAIN, K_NOW) == pytest.approx(55.2)
 
 
 # ── the same number in every reader ───────────────────────────────────────────────────────────────────────────────────
@@ -52,7 +56,7 @@ def k_now(monkeypatch):
     return box
 
 
-EXPECT = {K_NOW: {"stamped": 90.0, "plain": 92.0}, None: {"stamped": 90.0, "plain": 100.0}}
+EXPECT = {K_NOW: {"stamped": 92.0, "plain": 92.0}, None: {"stamped": 90.0, "plain": 100.0}}
 
 
 @pytest.mark.parametrize("k", [K_NOW, None])
@@ -106,7 +110,7 @@ def test_motor_spec_and_mcp(k):
     rows = motor_spec._duty_rows(PLAIN, None, k)
     assert next(r["value"] for r in rows if r["key"] == "v_min_V") == pytest.approx(EXPECT[k]["plain"], abs=0.06)
     rows = motor_spec._duty_rows(STAMPED, None, k)
-    assert next(r["value"] for r in rows if r["key"] == "v_min_V") == pytest.approx(90.0, abs=0.06)
+    assert next(r["value"] for r in rows if r["key"] == "v_min_V") == pytest.approx(EXPECT[k]["stamped"], abs=0.06)
     table = {"duties": {"peak": None, "optimal": {"name": "plain", "voltage_basis": "3d" if k else "2d"}}}
     assert any("Battery Voltage" in n["en"] for n in motor_spec.build_notes(table)) is (k is None)
 
@@ -120,7 +124,8 @@ KV_SUMMARY = {"name": "summary", "rpm": 3000, "summary": {"KV_noload_rpm_per_V_l
 
 
 def test_kv_helper():
-    assert V.kv(KV_STAMPED, K_NOW)["v"] == 50.0 and V.kv(KV_STAMPED, K_NOW)["v_2d"] == pytest.approx(45.0)   # never divided again
+    assert V.kv(KV_STAMPED, None)["v"] == 50.0 and V.kv(KV_STAMPED, None)["v_2d"] == pytest.approx(45.0)
+    assert V.kv(KV_STAMPED, K_NOW)["v"] == pytest.approx(45.0 / K_NOW)                     # divided once, by the current factor
     assert V.kv(KV_PLAIN, K_NOW)["v"] == pytest.approx(45.0 / K_NOW) and V.kv(KV_PLAIN, K_NOW)["basis"] == "3d"
     assert V.kv(KV_PLAIN, None) == {"v": 45.0, "v_2d": 45.0, "k": None, "basis": "2d", "source": "result", "noload": True}
     assert V.kv(KV_SUMMARY, None)["v"] == pytest.approx(50.0) and V.kv(KV_SUMMARY)["noload"] is True

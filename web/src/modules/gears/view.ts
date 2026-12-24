@@ -79,7 +79,7 @@ export function reasonParts(reason: string): { kind: string; subject: string; st
 
 /** The limitations the core lists (CORE_API_AND_LIMITATIONS.md "Limitations the UI must show"); text lives in locales gears.json. */
 export const LIMITATIONS = [
-  'internalRoot', 'reversal', 'staticAllowables', 'outOfDomain', 'helicalYF', 'unqualifiedModels', 'estimates',
+  'internalRoot', 'reversal', 'staticAllowables', 'outOfDomain', 'unqualifiedModels', 'estimates',
   'forces', 'bearingAggregate', 'outlines', 'irMotoringOnly',
 ] as const;
 export type LimitationId = typeof LIMITATIONS[number];

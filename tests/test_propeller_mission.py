@@ -11,6 +11,7 @@ import pytest
 
 from motor_ai_sim import jobs as J
 from motor_ai_sim import motor_access as ma
+from motor_ai_sim import propeller as pp
 from motor_ai_sim import propeller_mission as pm
 from motor_ai_sim import propeller_mission_api as pma
 from motor_ai_sim import propeller_optimize as po
@@ -112,6 +113,70 @@ def test_flight_v0_is_the_static_curve_and_cruise_costs_less_than_hover_at_speed
     cr = pm.rotor_flight(rows, 0.3, W, 4, 0.05, 15.0, 1.225)
     assert cr["T_N"] > T and cr["tilt_deg"] > 0 and cr["P_shaft_W"] < hov["P_shaft_W"]   # translational lift: less power than hover
     assert "error" in pm.rotor_flight(rows, 0.3, 1000.0, 4, 0.05, 0.0, 1.225)         # thrust outside the curve
+
+
+def test_the_motor_is_cooled_by_the_same_slipstream_as_in_the_s1_rating():
+    """Independent review 2026-12-24: hover and cruise took flight speed + v_h as the air at the motor (1.25 times the S1 rating's air
+    at the default place), the thrust limits and the Kv check a fixed 5 m/s whatever the propeller."""
+    class AirCtx(FakeCtx):
+        def __init__(self, slip=None):
+            super().__init__()
+            self.airs = []
+            if slip:
+                self.m = {**self.m, "thermal_calibration": {"slipstream_factor": slip}}
+
+        def point(self, rpm, q, air, amb, v_min, rho=None):
+            self.airs.append((rpm, air))
+            return super().point(rpm, q, air, amb, v_min)
+
+    D, rho = 0.3, 1.225
+    cfg, ms = _ms()
+    ms["rho"] = rho
+    rows = _curve(D, 0.10, 0.045, 12000.0)
+    area = math.pi * D * D / 4.0
+    for slip, f in ((None, 0.4), (0.53, 0.53)):                                    # the default place behind the hub; a model's calibrated factor
+        ctx = AirCtx(slip)
+        hov = pm.flight_point(ctx, rows, D, ms, 0.0, "mean")
+        T = ms["W_N"] / ms["n_rot"]
+        assert ctx.airs[-1][1] == pytest.approx(f * math.sqrt(2.0 * T / (rho * area))) and hov["point"]["air_ms"] == ctx.airs[-1][1]
+        # cruise: the edgewise and the axial part of the flight speed, the slipstream of the induced velocity AT that speed
+        ctx = AirCtx(slip)
+        pm.flight_point(ctx, rows, D, ms, 15.0, "mean")
+        drag = 0.5 * rho * 15.0 ** 2 * ms["f_m2"]
+        a, T = math.atan2(drag, ms["W_N"]), math.hypot(drag, ms["W_N"]) / ms["n_rot"]
+        vi = 1.0
+        for _ in range(500):
+            vi = 0.5 * vi + 0.5 * T / (2.0 * rho * area * math.hypot(15.0 * math.cos(a), 15.0 * math.sin(a) + vi))
+        assert ctx.airs[-1][1] == pytest.approx(math.hypot(15.0 * math.cos(a), 15.0 * math.sin(a) + 2.0 * f * vi), rel=1e-6)
+        # the thrust limits: each curve row in its own slipstream; the Kv check: at the peak thrust
+        by_rpm = {r[0]: f * math.sqrt(2.0 * r[1] / (rho * area)) for r in rows}
+        ctx = AirCtx(slip)
+        pm.thrust_limits(ctx, rows, D, ms)
+        assert ctx.airs and all(air == pytest.approx(by_rpm[rpm]) for rpm, air in ctx.airs)
+        ctx = AirCtx(slip)
+        pk = pm.peak_headroom(ctx, rows, D, ms, cfg)
+        assert pk["curve_reaches"] and ctx.airs[-1][1] == pytest.approx(f * math.sqrt(2.0 * pk["thrust_required_N"] / (rho * area)))
+    # the hover value is the propeller module's own cooling air (what the S1 rating asks for)
+    prop = pp.get_propeller("tmotor_g32x11")
+    T = pp.thrust_N(prop, 3000.0, rho)
+    for f in (0.4, 0.53):
+        assert pm.motor_air_ms(f, prop.diameter_m, rho, T) == pytest.approx(pp.cooling_air_speed_ms(prop, 3000.0, rho, factor=f))
+
+
+def test_the_tip_mach_number_of_level_flight_is_the_advancing_blades():
+    """Independent review 2026-12-24: the flight speed of a rotor flying edgewise adds to the tip speed of the advancing blade; the
+    root of the sum of squares (0.4 % at 15 m/s) is the formula of a propeller flying along its shaft."""
+    D, a = 0.3, 340.3
+    rot = math.pi * D * 9000.0 / 60.0
+    assert pm.tip_mach_at(D, 9000.0, 0.0, a) == pytest.approx(rot / a)
+    assert pm.tip_mach_at(D, 9000.0, 20.0, a) == pytest.approx((rot + 20.0) / a)
+    assert pm.tip_mach_at(D, 9000.0, 20.0, a, 90.0) == pytest.approx(math.hypot(rot, 20.0) / a)          # along the shaft: the old value
+    cfg, ms = _ms()
+    rows = _curve(D, 0.10, 0.045, 12000.0)
+    fp = pm.flight_point(FakeCtx(), rows, D, ms, 20.0, "mean")["point"]
+    tilt = math.atan2(0.5 * ms["rho"] * 20.0 ** 2 * ms["f_m2"], ms["W_N"])
+    rot = math.pi * D * fp["rpm"] / 60.0
+    assert fp["tip_mach"] == pytest.approx(math.hypot(rot + 20.0 * math.cos(tilt), 20.0 * math.sin(tilt)) / ms["a_snd"])
 
 
 # ---------------------------------------------------------------- validation
@@ -358,7 +423,7 @@ class FakeCtx:
         self.lim = {"I_max_A": 1e9, "winding_C": 200.0, "magnet_C": 150.0}
         self.drive, self.board_cap_A, self.k, self.f, self.kv, self.m, self.estimate = {}, None, 1.0, 1.0, 400.0, {"R_phase_ohm": 0.01}, False
 
-    def point(self, rpm, q, air, amb, v_min):
+    def point(self, rpm, q, air, amb, v_min, rho=None):
         self.calls.append(v_min)
         if v_min is not None and v_min < self.v_ok:
             return {"ok": False, "state": "voltage_infeasible", "status": "infeasible"}
@@ -580,6 +645,37 @@ def test_stop_through_the_queue_ends_a_started_run_as_stopped(stub):
     assert st in ("stopped", "done")
     if s["stopping"]:
         assert st == "stopped"
+
+
+@pytest.mark.parametrize("at", ["is_file", "read_text", "_effective"])
+def test_a_poll_at_the_moment_the_run_ends_finds_the_finished_run(stub, monkeypatch, at):
+    """Review 2026-12-24: a run writes its finished file, removes the progress file and leaves the queue.  A poll that had looked for the
+    finished file just before that got an error, "no stored mission run" or "interrupted", and the page stopped following a complete run."""
+    from pathlib import Path
+    rid = pma.start_run(_body(), [], ACCESS, background=False)["run_id"]
+    done, prog = stub / "runs" / (rid + ".run.json"), stub / "runs" / (rid + ".progress.json")
+    text = done.read_text(encoding="utf-8")
+
+    def end():
+        done.write_text(text, encoding="utf-8")
+        prog.unlink(missing_ok=True)
+    if at == "_effective":                                       # it ends while the queue is asked: the queue no longer works on it
+        monkeypatch.setattr(pma, "_effective", lambda rid_, st: st if st == "done" else (end(), "interrupted")[1])
+    else:                                                        # it ends just before the progress file is looked at
+        orig = getattr(Path, at)
+
+        def hooked(self, *a, **k):
+            if self == prog:
+                end()
+            return orig(self, *a, **k)
+        monkeypatch.setattr(Path, at, hooked)
+    for ask in (lambda: pma.get_run(rid)["status"], lambda: {r["run_id"]: r["status"] for r in pma.list_runs()["runs"]}.get(rid)):
+        done.unlink()
+        prog.write_text(json.dumps({"run_id": rid, "status": "running", "done": 1, "total": 3}), encoding="utf-8")
+        if at == "is_file":
+            monkeypatch.setattr(pma._J.queue(), "status", lambda rid_: type("Rec", (), {"state": "running", "position": 0}))
+        assert ask() == ("done" if done.is_file() else "running")
+        end()
 
 
 # ---------------------------------------------------------------- retention and delete
@@ -871,3 +967,63 @@ def test_card_without_a_link_field_gets_it_from_passport_store(monkeypatch):
     assert pm.card_link({"name": "D1", "card": None, "passport": {"passport": {"L0_mm": 12.0}}}) is None   # a served None stays None
     idx = {"d1 l12": ("D1", "L12")}
     assert pm.card_entry(card, idx)["kind"] == pm.KIND_S1
+
+
+def test_the_own_curve_says_at_which_speeds_it_leaves_the_section_data_and_drops_unsolved_speeds(monkeypatch):
+    """Review 2026-12-24: the flags of the blade-element model were merged over all speeds, a speed with elements that found no momentum
+    solution (their load reads high) was a normal point of the curve, and the page showed neither."""
+    from types import SimpleNamespace as NS
+    from motor_ai_sim import propeller_bemt as pb, propeller_design as pd
+    monkeypatch.setattr(pd, "check_candidate", lambda design, vec: [])
+    monkeypatch.setattr(pd, "build_propeller", lambda design, vec: NS(blade=None))
+    monkeypatch.setattr(pb, "polar_for", lambda prop: None)
+
+    def solve(blade, blades, rpm, rho, V, polar=None, temp_c=None):
+        flags = ["prandtl_glauert"]
+        if rpm < 5000:
+            flags.append("re_outside_tables")
+        if rpm == 6000:
+            flags += ["unconverged_elements:2", "uninduced_estimate:2"]
+        if rpm == 7000:
+            flags.append("w_re_not_converged")
+        return NS(thrust_N=1e-7 * rpm ** 2 * (3.0 if rpm == 6000 else 1.0), torque_Nm=1e-9 * rpm ** 2, flags=tuple(flags))
+    monkeypatch.setattr(pb, "solve", solve)
+    ms = {"tip_mach": 0.7, "a_snd": 346.0, "rho": 1.184, "ambient_c": 25.0}
+    rows, flags = pm.own_curve({"vector": {"blades": 2}, "D_in": 20.0}, None, ms, 1000.0)
+    assert [r[0] for r in rows] == [2000.0, 3000.0, 4000.0, 5000.0, 8000.0, 9000.0]
+    assert flags == ["prandtl_glauert:2000-9000", "re_outside_tables:2000-4000"]
+    # the load at the dropped speed comes from its neighbours, not from the value that reads high
+    assert pm.at_rpm(rows, 6000.0)[0] < 1.3 * 1e-7 * 6000.0 ** 2
+
+
+def test_the_battery_presets_are_the_resistance_of_a_cell_times_its_capacity():
+    """Review 2026-12-24: the presets carried the resistance of one cell (0.015 and 0.004 ohm) in a field that is ohm * Ah, so a pack
+    sagged four times too little: a 6S 8 Ah li-ion pack had 11 mohm instead of 46 mohm."""
+    from motor_ai_sim import charge_analytic
+    for chem, ah, lo, hi in (("li-ion-21700", 4.5, 10.0, 20.0), ("lipo", 5.0, 1.0, 4.0), ("lihv", 5.0, 1.0, 4.0)):
+        mohm = 1000.0 * pm.CHEMISTRIES[chem]["r_cell_ohm_ah"] / ah
+        assert lo <= mohm <= hi, "%s: %.2f mohm for a cell of %g Ah" % (chem, mohm, ah)
+    # the battery module of the charging pages describes the same li-ion cell
+    assert 1000.0 * pm.CHEMISTRIES["li-ion-21700"]["r_cell_ohm_ah"] / 4.5 == pytest.approx(charge_analytic._R_INT_DEFAULT_MOHM["nmc"], rel=0.25)
+    cfg = pm.validate_inputs({"motor": {"die": "A", "config": "B"}, "battery": {"cells_s": 6, "capacity_ah": 8.0}})
+    pk = pm.battery_numbers(cfg["battery"])
+    assert 1000.0 * pk["R_pack_ohm"] == pytest.approx(46.5, abs=0.1)
+    # 1000 W from the pack: 52.2 A at 19.2 V; with the old preset 47.5 A at 21.1 V
+    st = pm.pack_state(pk, 1000.0, "mean")
+    assert st["V_V"] == pytest.approx(19.18, abs=0.05) and st["I_bus_A"] == pytest.approx(52.2, abs=0.3)
+
+
+def test_the_corrected_numbers_carry_a_new_model_version():
+    """Review 2026-12-24: a stored run keeps the numbers of the model it was computed with; the page compares its version with this one."""
+    assert pm.MODEL_VERSION == "propeller-mission-2"
+
+
+def test_the_motor_of_a_mission_is_cooled_by_the_air_of_its_altitude(monkeypatch):
+    """The density of the mission reached the propeller and not the motor's film (review 2026-12-24)."""
+    seen = []
+    real = pm.s1.housing_film
+    monkeypatch.setattr(pm.s1, "housing_film", lambda v, t, d, rho=None: seen.append(rho) or real(v, t, d, rho))
+    _cfg, ms = _ms()
+    ctx = pm.MotorCtx(_raw(), turns=10, strip_mm=1.0, k=1.0, f=1.0, drive_id="sine", board_cap_A=None, kv_shown=None)
+    pm.solve_pack_point(ctx, ms, 4000.0, 0.1, 10.0, "end")
+    assert seen and all(r == ms["rho"] for r in seen)

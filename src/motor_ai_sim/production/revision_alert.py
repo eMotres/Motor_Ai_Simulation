@@ -109,12 +109,26 @@ def build(die: str, config: str, production: dict, revision: dict) -> Dict[str, 
 
 
 def preview(die: str, config: str, production: dict, revision: dict, urgent: bool = False) -> Dict[str, Any]:
-    """The mail text and the recipients.  ``mode`` says when it leaves: ``digest`` (listed in the members' next daily digest; nothing is
-    mailed now) or ``urgent`` (mailed at once)."""
+    """The mail text and the recipients.  ``mode`` says when it leaves: ``digest`` (listed in the members' next daily digest) or ``urgent``
+    (mailed at once).  ``when`` of a recipient says it for him when he differs: ``now`` (a supplier limited to his part categories gets no
+    daily digest, his shorter notice is mailed at the publish) or ``not_his_parts`` (the revision does not touch his parts: no notice)."""
     a = build(die, config, production, revision)
+    for r in a["recipients"]:
+        when = _when(die, config, production, revision, r["email"])
+        if when:
+            r["when"] = when
     a["mode"] = "urgent" if urgent else "digest"
     a["will_send"] = bool(urgent) and auth_email.smtp_configured()
     return a
+
+
+def _when(die: str, config: str, production: dict, revision: dict, email: str) -> Optional[str]:
+    """``now`` | ``not_his_parts`` for a supplier limited to part categories, ``None`` for everybody else (the rule of ``deliver``)."""
+    from motor_ai_sim.production import scope
+    cats = scope.member_categories(email, production)
+    if cats is None:
+        return None
+    return "now" if scope.cached(die, config, cats).revision_touches(revision) else OUT_OF_SCOPE
 
 
 def _thread_target(die: str, config: str, revision: dict) -> Optional[str]:

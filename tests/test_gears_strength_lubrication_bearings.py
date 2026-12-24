@@ -6,6 +6,7 @@ all loaded parts (12-13), presets, catalogue gearbox, and spectrum fallback test
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 
 import pytest
 
@@ -368,8 +369,14 @@ def test_review_iso6336_ys_factor_and_unsafe_gates():
         mesh_name="sf", pair_geom=geom, gear1_spec=g1, gear2_spec=g2,
         mesh_forces=mf, n1_rel_rpm=1000.0, lubricant=lube, temp_C=70.0,
     )
-    assert rat.gear1_rating.Y_S == pytest.approx(1.8159748217, rel=1e-6)
     assert rat.gear1_rating.sigma_H0_MPa == pytest.approx(364.07237653, rel=1e-5)
+    # The pinned Y_S is that of the nominal tooth; the thinned one is in test_gears_reference.py.
+    nominal = [replace(g, tooth_thickness_allowance_mm=0.0) for g in (g1, g2)]
+    rat_nominal = rate_pair_iso6336(
+        mesh_name="sf", pair_geom=analyze_pair(*nominal), gear1_spec=nominal[0], gear2_spec=nominal[1],
+        mesh_forces=mf, n1_rel_rpm=1000.0, lubricant=lube, temp_C=70.0,
+    )
+    assert rat_nominal.gear1_rating.Y_S == pytest.approx(1.8159748217, rel=1e-6)
 
     # 2. internal_root_gate.json: supplying shaper_cutter_z0=20 must NOT let unimplemented internal root pass!
     r80 = GearSpec(z=80, m_n_mm=1.0, b_mm=10.0, is_internal=True, tooth_thickness_allowance_mm=0.02)
@@ -608,8 +615,9 @@ def test_r2_blockers_iso6336_parts_lube_compound_and_validation():
         pair_geom=geom_12, mesh_forces=mf_dyn, gear1_spec=GearSpec(z=20, m_n_mm=1.0, b_mm=10.0, accuracy_grade=10),
         gear2_spec=GearSpec(z=40, m_n_mm=1.0, b_mm=10.0, accuracy_grade=10), n1_rel_rpm=0.90 * n_e1_d,
     )
-    b_pf = (lf_res.c_prime_N_mm_um * max(max(lf_res.f_pb_um * 0.9, 1.0), 0.0)) / 10.0
-    assert lf_res.K_v == pytest.approx(1.0 + 0.32 * b_pf + 0.34 * b_pf + 0.90 * 0.2, rel=1e-9)
+    b_p = lf_res.c_prime_N_mm_um * 0.925 * lf_res.f_pb_um / 10.0  # running-in 0.075 f_pb of case-hardened flanks
+    b_f = lf_res.c_prime_N_mm_um * 0.925 * (0.55 + 5.0) * 2.0 ** 2.5 / 10.0  # profile form, class 10; no relief: B_k = 1
+    assert lf_res.K_v == pytest.approx(1.0 + 0.32 * b_p + 0.34 * b_f + 0.90, rel=1e-9)
 
     # ISO 6336-2:2019 Z_beta = 1/sqrt(cos beta)
     g1_h = GearSpec(z=20, m_n_mm=1.0, b_mm=10.0, beta_deg=30.0, hand="right")
@@ -676,7 +684,13 @@ def test_r2_blockers_iso6336_parts_lube_compound_and_validation():
     assert "cmp.input_bearing" in brg_roles and "cmp.output_bearing" in brg_roles
 
     # B7: Compound compliance, backlash, and dual axial envelope (40/20/30/90, q=1.5)
-    assert ev_cmp.torsional_stiffness_out_Nm_rad == pytest.approx(927285.7507777407, rel=1e-6)
+    # c' of ISO 6336-1 Method B with the rack factor (0.975) and the low-load factor; base circle levers
+    st_c, k = ev_cmp.stage_results[0], []
+    for mesh, q_prime in (("sun_planet", .04723+.15551/20+.25791/40), ("planet_ring", .04723+.15551/30)):
+        load = st_c.mesh_forces[mesh].F_t_N/10.  # N/mm, below 100
+        k.append(.8*.975*(load/100.)**.25/q_prime*(.75*st_c.pair_geometries[mesh].epsilon_alpha+.25)*10e6)
+    lever = (1.5*20.+45.)*math.cos(math.radians(20.))*1e-3
+    assert ev_cmp.torsional_stiffness_out_Nm_rad == pytest.approx(3*lever**2/(1.5**2/k[0]+1./k[1]), rel=1e-6)
     assert ev_cmp.backlash_out_deg == pytest.approx(0.07639437268410976, rel=1e-6)
     assert ev_cmp.envelope_length_mm == pytest.approx(20.0, abs=1e-9)
 

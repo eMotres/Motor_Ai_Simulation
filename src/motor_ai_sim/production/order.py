@@ -8,13 +8,16 @@ their sha256 and a download is refused if a file changed since the order was mad
 from __future__ import annotations
 
 import datetime
+import functools
 import hashlib
 import io
+import json
 import re
 import zipfile
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
+from motor_ai_sim import json_store
 from motor_ai_sim.production import categories, models, store
 
 ORDERS_FILE = "orders.json"
@@ -31,6 +34,25 @@ class OrderError(ValueError):
     def __init__(self, code: str, message: str, status: int = 422):
         super().__init__(message)
         self.code, self.status = code, status
+
+
+def one_at_a_time(fn: Callable) -> Callable:
+    """The steps on the orders of ONE production wait for each other (two clicks, two people, two server processes).  A step reads the order, checks its state
+    and then writes several files - the order, the procurement rows, the PO draft, the prices in the BOM -, so the next one must see what it left.  This lock is
+    always the OUTER one: the locks of the files are taken inside it, and no mail is sent under it."""
+    @functools.wraps(fn)
+    def run(die: str, config: str, *args: Any, **kwargs: Any) -> Any:
+        with json_store.lock_for(store.path_for(die, config) / "orders.flow"):
+            return fn(die, config, *args, **kwargs)
+    return run
+
+
+def version_of(order: dict) -> str:
+    """The state of what a person edits on an order (positions, quantities, motors, manufacturer, notes): the page sends back the version its edit was made on,
+    and the edit is refused when somebody else changed the order since.  The files of the parts are not in it: a replaced drawing does not stand in the way of an edit."""
+    basis = [order.get("status"), order.get("motors"), (order.get("supplier") or {}).get("id"), order.get("notes") or "", order.get("supplier_note") or "",
+             [[ln.get("part_id"), ln.get("qty"), ln.get("spares"), bool(ln.get("qty_edited"))] for ln in order.get("lines") or []]]
+    return hashlib.sha256(json.dumps(basis, ensure_ascii=False).encode("utf-8")).hexdigest()[:16]
 
 
 # ── the Directory side ───────────────────────────────────────────────────────
@@ -352,6 +374,22 @@ def build_lines(die: str, config: str, list_name: str, bom_file: str, items: Any
     return lines
 
 
+def with_current_files(die: str, config: str, lines: list[dict]) -> list[dict]:
+    """The same lines, each with the CURRENT files and revision of its part; names and quantities stay as recorded, a part that is gone keeps everything."""
+    parts = {str(p.get("id")): p for p in (store.load_file(die, config, "parts.json") or {}).get("parts", []) if isinstance(p, dict)}
+    docs = [d for d in (store.load_file(die, config, "documents.json") or {}).get("documents", []) if isinstance(d, dict)]
+    out = []
+    for ln in lines:
+        part = parts.get(str(ln.get("part_id")))
+        if part is None:
+            out.append(ln)
+            continue
+        files = part_files(die, config, part, docs, categories.describe(part)["effective"])
+        out.append({**ln, "revision": str(part.get("revision") or ""),
+                    "files": {k: [{"file_id": f["file_id"], "name": f["name"], "sha256": _sha(f["path"])} for f in v] for k, v in files.items()}})
+    return out
+
+
 def next_number(d: dict, year: Optional[int] = None) -> str:
     """The readable number of the next order: ``PO-<year>-<running number>``, unique across ALL productions and never reused, a deleted or
     failed order's number included (``order_numbers``, owner 2026-12-17).  ``d`` (this production's orders file) is no longer counted."""
@@ -359,6 +397,7 @@ def next_number(d: dict, year: Optional[int] = None) -> str:
     return order_numbers.allocate(year)
 
 
+@one_at_a_time
 def make_order(die: str, config: str, who: str, list_name: str, bom_file: str, company_id: str, items: Any, order_qty: int,
                allowed: Optional[list] = None, motors: Any = None, notes: str = "", supplier_note: str = "") -> dict:
     """Validate, record the order and its PO draft; returns the stored order.  Raises ``OrderError``; a part that another order of this list still holds is
@@ -456,17 +495,21 @@ def summary(o: dict) -> dict:
 PLACED_FIELDS = ("supplier", "ordered_on", "qty_ordered", "po_number", "updated_by", "updated_at")
 
 
-def mark_placed(die: str, config: str, order_id: str, who: str, ordered_on: Optional[str]) -> tuple[dict, list[dict]]:
+@one_at_a_time
+def mark_placed(die: str, config: str, order_id: str, who: str, ordered_on: Optional[str], shown: Optional[dict] = None) -> tuple[dict, list[dict]]:
     """The explicit "order placed" step: the supplier and the order date go to the procurement rows of the ordered parts (merged into the
     row, never replacing it), and the prices of its lines become the BOM prices (``order_bom``).  A part that was ordered and received before keeps its
     receipts: the line records how many were there (``received_before``) and the row's ordered quantity is the sum.  Returns
-    ``(order, [{part_id, old, new}])``.  ``OrderError`` 409 when it was placed already, or when another placed order still holds one of its parts."""
+    ``(order, [{part_id, old, new}])``.  ``OrderError`` 409 when it was placed already, or when another placed order still holds one of its parts.
+    ``shown``: the order as the person confirmed it; refused when the stored one says something else by now."""
     from motor_ai_sim.production import order_bom
     order = get_order(die, config, order_id)
     if order is None:
         raise OrderError("not_found", "Order not found.", status=404)
     if order.get("status") != "draft":
         raise OrderError("already_placed", "Only a draft can be marked as ordered.", status=409)
+    if shown is not None and any(order.get(k) != shown.get(k) for k in ("lines", "motors", "supplier", "supplier_note")):
+        raise OrderError("stale_preview", "The order changed since the preview; open the window again.", status=409)
     if not (order.get("supplier") or {}).get("id"):
         raise OrderError("no_supplier", "Choose the manufacturer of this order before it is marked as ordered.", status=409)
     day = ordered_on or datetime.datetime.now(datetime.timezone.utc).date().isoformat()
@@ -548,6 +591,7 @@ def build_xlsx(order: dict, production_title: str = "", product_type: str = "mot
     words = unit_words(product_type)
     from openpyxl import Workbook
     from openpyxl.styles import Alignment, Font, PatternFill
+    from motor_ai_sim.production.bom_xlsx import PER_ORDER_TEXT
     from motor_ai_sim.spreadsheet_text import force_text_cells
 
     cat = {c["id"]: c for c in categories.CATEGORIES}
@@ -572,8 +616,9 @@ def build_xlsx(order: dict, production_title: str = "", product_type: str = "mot
         f = ln.get("files") or {}
         c = cat.get(ln["category"]) or cat["other"]
         pdf = "; ".join(x["name"] for x in f.get("pdf", []))
+        per, motors = (PER_ORDER_TEXT, "") if ln.get("per_order") else (ln.get("qty_per_motor", ""), ln.get("motors", ""))      # a fixed quantity, not 0 x motors
         ws.append(["%02d" % ln["position"], _both(ln["name"]), "%s / %s" % (c["en"], c["zh"]), _both(ln["material"]), _both(ln["coating"]),
-                   ln.get("magnetisation", ""), ln.get("qty_per_motor", ""), ln.get("motors", ""), ln.get("spares", 0), ln["qty"], ln["revision"],
+                   ln.get("magnetisation", ""), per, motors, ln.get("spares", 0), ln["qty"], ln["revision"],
                    ("%s (rev %s)" % (pdf, ln["revision"])) if pdf else "", "; ".join(x["name"] for x in f.get("step", [])),
                    "; ".join(x["name"] for x in f.get("dxf", [])), _both(ln["spec"])])
     for row in ws.iter_rows(min_row=head_row + 1):
@@ -650,6 +695,7 @@ def build_zip(files: list[dict], dest: Path) -> int:
     return dest.stat().st_size
 
 
+@one_at_a_time
 def cancel_order(die: str, config: str, order_id: str, who: str, reason: str = "") -> dict:
     """Cancel an order (never deleted).  A draft is cancelled freely; an ordered or paid one only with a reason.  The PO draft in the Directory is
     marked cancelled.  What the order wrote into the procurement rows stays (supplier, order date, quantity): no silent rollback; the order shows

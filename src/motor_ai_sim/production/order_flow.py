@@ -45,16 +45,21 @@ def _po_lines(order: dict) -> list[dict]:
 
 # ── edit ─────────────────────────────────────────────────────────────────────
 
+@O.one_at_a_time
 def update_order(die: str, config: str, order_id: str, who: str, patch: Any, list_name: str, bom_file: str, order_qty: int, allowed: Optional[list]) -> dict:
     """A draft: positions (add / remove / quantity / spares), the number of motors, the manufacturer, the notes.  Later: only the notes, and the quantity of a
     part (``quantities``, :func:`change_quantities`).  A part a draft gains must not be held by another order.  Changing
-    the motors recomputes the totals but keeps hand-set spares and a hand-edited total (shown marked, with the computed value beside it)."""
+    the motors recomputes the totals but keeps hand-set spares and a hand-edited total (shown marked, with the computed value beside it).
+    ``version`` (``order.version_of``, optional): the state the edit was made on; an edit names every position, so on another state it would silently undo
+    what somebody else saved, and it is refused (409 ``changed_meanwhile``)."""
     from motor_ai_sim.directory import service
     if not isinstance(patch, dict):
         raise O.OrderError("bad_form", "A JSON object is expected.")
     order = _find(die, config, order_id)
     if order["status"] == "cancelled":
         raise O.OrderError("cancelled", "A cancelled order cannot be changed.", status=409)
+    if patch.get("version") is not None and str(patch["version"]) != O.version_of(order):
+        raise O.OrderError("changed_meanwhile", "This order was changed since you opened it. Nothing was saved; check the order as it is now and enter your change again.", status=409)
     structural = {"items", "motors", "supplier_id"} & set(patch)
     if structural and order["status"] != "draft":
         raise O.OrderError("read_only", "An order that was already placed can only get notes, attachments and receipts.", status=409)
@@ -161,21 +166,41 @@ def change_quantities(die: str, config: str, order: dict, who: str, wanted: Any)
     return updated
 
 
-def refresh_files(die: str, config: str, order_id: str, list_name: str, bom_file: str) -> dict:
-    """A draft's package is made from the CURRENT files: the file names and hashes are recorded again (an ordered one keeps what was ordered)."""
+#: what a line says about its quantity: the plain "ordered" step takes the current files and texts of a part but never moves these
+_QTY_FIELDS = ("qty_per_motor", "per_order", "motors", "spares", "qty_computed", "qty", "qty_edited")
+
+
+@O.one_at_a_time
+def refresh_files(die: str, config: str, order_id: str, list_name: str, bom_file: str, keep_quantities: bool = False) -> dict:
+    """A draft's package is made from the CURRENT files: the file names and hashes are recorded again (an ordered one keeps what was ordered).
+    ``keep_quantities``: the quantities stay as they are on the order (the plain "ordered" step, which shows no preview).  Written only while the order is
+    still the draft that was read: an edit or a placing that came in between is never overwritten.  The lines of its PO draft follow the quantities."""
     order = _find(die, config, order_id)
     if order["status"] != "draft":
         return order
     items = [{"part_id": ln["part_id"], "spares": ln.get("spares", 0), **({"qty": ln["qty"]} if ln.get("qty_edited") else {})} for ln in order["lines"]]
     try:
         lines = O.build_lines(die, config, list_name, bom_file, items, order["motors"])
-    except O.OrderError:
-        return order                                                    # a part left the BOM: the order keeps what it recorded
+    except O.OrderError:                                                # a part left the BOM: names and quantities stay as recorded, the files are the current ones
+        lines, keep_quantities = O.with_current_files(die, config, order["lines"]), False
+    if keep_quantities:
+        was = {ln["part_id"]: ln for ln in order["lines"]}
+        lines = [{**{k: v for k, v in ln.items() if k not in _QTY_FIELDS}, **{k: was[ln["part_id"]][k] for k in _QTY_FIELDS if k in was[ln["part_id"]]}} for ln in lines]
+    if lines == order["lines"]:
+        return order
+
     def put(o):
-        o["lines"] = lines
-    return _mutate(die, config, order_id, put)
+        if o.get("status") == "draft" and O._normal(o)["lines"] == order["lines"]:
+            o["lines"] = lines
+    updated = _mutate(die, config, order_id, put)
+    po = updated.get("po") or {}
+    if po.get("company_id") and po.get("doc_id") and _po_lines(updated) != _po_lines(order):
+        from motor_ai_sim.directory import service
+        service.update_document(po["company_id"], po["doc_id"], {"lines": _po_lines(updated)}, actor="system")
+    return updated
 
 
+@O.one_at_a_time
 def delete_order(die: str, config: str, order_id: str, who: str) -> dict:
     """Only a draft: it leaves the list, its PO draft is marked cancelled, a record of the fact stays (and the number is never reused)."""
     order = _find(die, config, order_id)
@@ -198,6 +223,7 @@ def delete_order(die: str, config: str, order_id: str, who: str) -> dict:
 
 # ── paid, received ───────────────────────────────────────────────────────────
 
+@O.one_at_a_time
 def mark_paid(die: str, config: str, order_id: str, who: str, body: Any) -> dict:
     """A status mark: ``paid_on`` (default today), a ``reference`` text and the id of a ``proof`` document attached to this order.  Only from
     ``ordered``.  No bank detail is accepted or stored."""
@@ -229,6 +255,7 @@ def received_here(die: str, config: str, order: dict) -> dict[str, float]:
     return order_bom.received_of(order, O.list_orders(die, config), order_bom.received_total(die, config, {ln["part_id"] for ln in order["lines"]}))
 
 
+@O.one_at_a_time
 def receive(die: str, config: str, order_id: str, who: str, body: Any) -> tuple[dict, dict]:
     """A goods receipt of one position (``part_id``, ``qty``, ``date`` default today, ``note``), partly or fully, written into the procurement row's
     own receipts.  Only for an ordered or paid order; never more than ordered."""
@@ -272,6 +299,7 @@ def receive(die: str, config: str, order_id: str, who: str, body: Any) -> tuple[
 
 # ── attachments ──────────────────────────────────────────────────────────────
 
+@O.one_at_a_time
 def add_attachment(die: str, config: str, order_id: str, who: str, doc: dict, kind: str) -> dict:
     """Record a production document (internal + price-restricted, like an invoice) as an attachment of the order."""
     order = _find(die, config, order_id)
@@ -302,6 +330,7 @@ def _prune_prices(die: str, config: str, order_id: str, keep: set) -> None:
     store.mutate_file(die, config, PRICES_FILE, put)
 
 
+@O.one_at_a_time
 def set_prices(die: str, config: str, order_id: str, who: str, body: Any, source: str = "typed", doc_id: str = "") -> dict:
     """``{"lines": {part_id: {"unit_price", "currency"}}, "reason"?}`` typed in.  A price is a number above 0 with a currency of the cost sheet.  Every CHANGE is
     recorded on the price (``history``: who, when, old -> new, source, reason); once the order is placed (ordered / paid) a typed change needs a ``reason``
@@ -390,6 +419,7 @@ def _record_from_audit(die: str, config: str, order: dict) -> list[dict]:
                                         "old": {**old, "po_number": None}, "new": {**new, "po_number": number}}
     return [w for w in out.values() if w["part_id"] in {ln["part_id"] for ln in order["lines"]}]
 
+@O.one_at_a_time
 def revert_to_draft(die: str, config: str, order_id: str, who: str, reason: Any) -> tuple[dict, list[dict]]:
     """``ordered`` -> ``draft`` for an order placed by mistake (not paid, nothing received): the procurement fields the "ordered" step wrote are put back from
     the values recorded at that step (an exact undo), the order returns to a draft that can be edited or deleted as usual.  Refused (409, nothing changed)
@@ -467,6 +497,8 @@ def public(die: str, config: str, order: dict, with_prices: bool) -> dict:
     currency ONLY when ``with_prices`` (the caller passes ``can_edit_costs``)."""
     out = dict(order)
     out.pop("placed_changes", None)                      # the undo record is internal
+    out.pop("sending", None)                             # the mark of a mail that is on its way (order_send)
+    out["version"] = O.version_of(order)                 # an edit sends it back (update_order)
     from motor_ai_sim.production import order_nesting
     out["nesting"] = order_nesting.status(die, config, order["id"])
     out["nesting_settings"] = order_nesting.settings_of(order)

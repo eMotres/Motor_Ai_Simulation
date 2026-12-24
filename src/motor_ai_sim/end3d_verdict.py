@@ -43,6 +43,9 @@ from typing import Any, Dict, Mapping, Optional
 
 BASIS_K_FLUX = "k_flux"
 BASIS_SELF = "k_flux_self"
+#: the keys of the coils' linkage a Stage A result carries (``simulation.static3d.end_effect``): stored beside the gap
+#: factor, applied at read time by ``end3d_factors.with_linkage``
+LINKAGE_KEYS = ("k_link", "link_end_length_mm", "linkage")
 RULE_END_DEFICIT = "end deficit"
 RULE_MID_PLANE = "mid-plane (old)"
 RULE_NONE = "no 2-D leg"
@@ -251,7 +254,8 @@ def store_fields(sa: Mapping[str, Any]) -> Dict[str, Any]:
             "k_flux_applied": af["basis"], "k_flux_verdict": af["verdict"],
             "k_flux_status": status_of(sa.get("two_d"), af),
             "k_flux_vs_L": tabs.get("k_flux_vs_L") or {},
-            **{k_: tabs[k_] for k_ in ("k_flux_vs_L_method", "k_flux_vs_L_raw") if tabs.get(k_)}}
+            **{k_: tabs[k_] for k_ in ("k_flux_vs_L_method", "k_flux_vs_L_raw") if tabs.get(k_)},
+            **{k_: sa[k_] for k_ in LINKAGE_KEYS if sa.get(k_) is not None}}
 
 
 def stack_mm_of_stage_a(sa: Any) -> Optional[float]:

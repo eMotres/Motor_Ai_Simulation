@@ -1,6 +1,7 @@
 # US server: mirror the OPEN catalog from EU (docs/regions/DESIGN.md sections 7, 12; install note: docs/regions/INSTALL_US_MIRROR.md).
 # plan -> rsync over WireGuard from EU's read-only module -> apply (delete, verify, merge the per-die extracts).
-# Refuses to run (exit 2, unit "failed") when the US copy has local edits; exit 75 = EU or rsync did not answer, retried at the next tick.
+# Refuses to run (exit 2, unit "failed") when the US copy has local edits; exit 75 = EU or rsync did not answer, retried at the next tick;
+# exit 8 = that has been going on for more than 6 hours, the copy stands still (unit "failed").
 [Unit]
 Description=AeroStator US catalog mirror (open library from EU)
 After=docker.service network-online.target

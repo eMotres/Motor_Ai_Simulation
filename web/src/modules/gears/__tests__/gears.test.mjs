@@ -228,6 +228,8 @@ t('planet bearing fit rule: OD <= root diameter - 3 module', () => {
   const st = P.humanoidJoint().stages[0];            // planet z32, m0.5: root 14.75, max OD 13.25
   assert.ok(Math.abs(P.planetRootDiameter(st.gears.planet) - 14.75) < 1e-9);
   assert.ok(Math.abs(P.maxPlanetBearingOd(st.gears.planet) - 13.25) < 1e-9);
+  const deep = { ...st.gears.planet, extra: { hf_star: 1.4 } };       // a record with a deeper rack: root 14.6
+  assert.ok(Math.abs(P.planetRootDiameter(deep) - 14.6) < 1e-9);
   assert.equal(P.planetBearingMisfit(st, 16).od, 16);            // 618/8: OD 16 does not fit
   assert.ok(Math.abs(P.planetBearingMisfit(st, 16).max - 13.25) < 1e-9);
   assert.equal(P.planetBearingMisfit(st, 5), null);              // W 638/2: OD 5 fits

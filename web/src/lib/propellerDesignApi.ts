@@ -19,7 +19,7 @@ export interface ZoneReport {
   te_thickness_mm: number; le_radius_mm: number; active_limits: string[]; flags: string[];
 }
 export interface Geometry { outline: OutlinePoint[]; zones: ZoneReport[]; banner: string }
-export interface CurveRow { rpm: number; thrust_N: number; torque_Nm: number; shaft_power_W: number; air_speed_ms: number | null; tip_mach: number }
+export interface CurveRow { rpm: number; thrust_N: number; torque_Nm: number; shaft_power_W: number; air_speed_ms: number | null; tip_mach: number; flags?: string[] }
 export interface Curve { torque_limit_Nm: number; rated_rpm_ref: number; rows: CurveRow[]; tip_mach_limit: number }
 export interface SweepRow { value: number | string; valid: boolean; violations?: Violation[]; objectives?: EvalRecord['objectives']; constraints_met?: boolean; rpm?: number; tip_mach?: number; design_id?: string }
 export interface DraftInfo { name: string; saved_at: string | null; operating_point: string | null; diameter_in: number | null; blades: number | null }

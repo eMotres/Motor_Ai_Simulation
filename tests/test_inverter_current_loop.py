@@ -11,6 +11,7 @@ from __future__ import annotations
 import math
 
 import numpy as np
+import pytest
 
 from motor_ai_sim.inverter.coupling import DeviceDrop, build_inverter_source
 from motor_ai_sim.simulation.excitation import Feedback
@@ -114,3 +115,46 @@ def test_an_impossible_setpoint_is_flagged_as_overmodulation():
 def test_closed_loop_bridge_measures_but_never_corrects_the_dc_orbit():
     _, src = _run(periods=1)
     assert src.settle_policy().dc_orbit_correct is False
+
+
+def _loop(modulation, m, delta_deg, *, carriers=60, v_bus=800.0):
+    """The regulator alone on a commanded vector (no current error): one period."""
+    from types import SimpleNamespace
+
+    from motor_ai_sim.inverter.coupling import CurrentController
+    zero = {"A": 0.0, "B": 0.0, "C": 0.0}
+    cc = CurrentController(
+        modulator=SimpleNamespace(carriers=carriers, v_bus=v_bus, modulation=modulation),
+        R=0.01, L_d=1e-4, L_q=1e-4, f_sw_hz=20e3, bw_hz=1e3, daxis_deg=17.0,
+        v1_peak=m * v_bus / 2.0, v1_delta_deg=delta_deg)
+    exc = SimpleNamespace(pole_pairs=1, currents=lambda _th: zero)
+    for j in range(carriers):
+        cc._sample(j, None, j * 360.0 / carriers, exc)
+    legs = np.array([[2.0 * cc.duty[j][k] - 1.0 for k in "ABC"] for j in range(carriers)
+                     if j in cc.duty])
+    return cc, legs
+
+
+def test_the_third_harmonic_sits_on_the_voltage_vector_not_on_the_rotor():
+    """The 1/6 injection flattens the leg reference to sqrt(3)/2 m at ANY angle
+    between the voltage vector and the d-axis; placed on the rotor angle it adds
+    to the peak instead and the legs clip long before m = 2/sqrt(3)."""
+    m = 1.10
+    for delta in (0.0, 35.0, 90.0, 118.0, 160.0):
+        cc, legs = _loop("third_harmonic", m, delta)
+        assert np.abs(legs).max() <= math.sqrt(3.0) / 2.0 * m + 1e-6, delta
+        _, plain = _loop("sine", 0.5, delta)
+        _, inj = _loop("third_harmonic", 0.5, delta)
+        # what the winding sees (leg differences) is the plain sine's
+        assert inj[:, 0] - inj[:, 1] == pytest.approx(plain[:, 0] - plain[:, 1], abs=1e-9)
+        assert not cc.report()["overmodulation"]
+
+
+def test_a_plain_sine_above_its_linear_range_is_flagged():
+    """Sine-triangle clips from m = 1; the regulator keeps its V_bus/sqrt(3)
+    ceiling, but the report says that the legs clip."""
+    cc, legs = _loop("sine", 1.08, 90.0)
+    assert np.abs(legs).max() == pytest.approx(1.0)      # the legs do clip
+    assert cc.report()["overmodulation"]
+    assert not _loop("sine", 0.99, 90.0)[0].report()["overmodulation"]
+    assert not _loop("svpwm", 1.15, 90.0)[0].report()["overmodulation"]

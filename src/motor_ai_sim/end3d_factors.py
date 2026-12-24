@@ -7,16 +7,37 @@ torque AND for Kt / Km, so that torque and Kt stay consistent:
 1. a MEASURED torque factor k_T (Stage B / Stage D co-energy virtual work) of
    this geometry — or, flagged ``inherited``, of an earlier geometry of the
    same machine at the same stack length;
-2. otherwise the Stage A flux factor k_flux, labelled "3-D, flux factor
-   (k_T not measured)";
-3. otherwise nothing: plain 2-D.
+2. otherwise the LINKED-FLUX factor k_link: the flux the coils link in 3-D
+   divided by the 2-D one (see below), labelled "3-D, linked flux";
+3. otherwise the mean GAP FIELD inside the stack, labelled "3-D, flux factor"
+   (named, because it reads low, see below);
+4. otherwise nothing: plain 2-D.
 
-KV and ψ_PM keep k_flux in every case — the flux factor is what Stage A
-measures.  Voltages keep k_flux too.  So does Kt, the NO-LOAD torque constant:
-it is formed from KV (``kv_kt``: Kt = 11.695 / KV, owner 2026-11-05), so it
-carries KV's factor and the pair always agrees.  Torque at a load point,
-T / I at that load ("Kt at load"), Km and Km per mass are torque-proportional
-and carry the torque factor above.
+KV, ψ_PM, the voltages and Kt, the NO-LOAD torque constant formed from KV
+(``kv_kt``: Kt = 11.695 / KV, owner 2026-11-05), take the same flux factor:
+k_link, else the gap field.  Torque at a load point, T / I at that load ("Kt at
+load"), Km and Km per mass are torque-proportional and carry the torque factor
+above.
+
+WHY THE LINKED FLUX (physics review 2026-12-23, owner 2026-12-24 «Надо все
+исправить»).  Until then the gap field stood for the linkage: the axial mean of
+the gap fundamental INSIDE the stack over the 2-D one.  The flux that leaves the
+magnets beyond the stack end still enters the teeth from their end faces and is
+linked by the coils; the mean inside the stack does not see it, so torque, EMF
+and voltage of a short motor read 1 to 4 % low - the voltage on the unsafe side.
+The linkage psi(L) of a sheet grows linearly with the stack once the two ends no
+longer see each other, psi(L) = a (L - d), so
+
+    k_link(L) = psi(L) / (a L) = 1 - d / L
+
+with ONE length d per sheet, the ``link_end_length_mm`` of a Stage A passport
+or of a record in ``config/end3d_linkage.json``.  No 2-D model enters (the slope
+a is the long-stack value of the same 3-D mesh).
+
+In a block that went through :func:`enrich` the applied scalar stays under the
+key every reader multiplies with, ``k_flux``, and ``k_flux_applied`` names what
+it is: "k_link", "k_flux" (gap field) or "k_flux_self".  The gap factor stays
+beside it as ``k_flux_gap``.  A STORED block is never rewritten.
 
 Every reader applies a stored factor only inside :data:`FACTOR_BAND`
 (:func:`accepted_factor`): both sides of 1 are physical, so a factor above 1 is
@@ -33,6 +54,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -42,8 +64,15 @@ _CONFIG = Path(__file__).resolve().parents[2] / "config"
 
 #: Short labels (one per printed value) and the one-clause explanations.
 BASIS_MEASURED = "3-D"
+BASIS_LINK = "3-D, linked flux"
 BASIS_FLUX = "3-D, flux factor"
 BASIS_2D = "2-D"
+
+#: ``k_flux_applied`` of a block whose applied scalar is the factor of the flux LINKED BY THE COILS (the other two values
+#: are ``end3d_verdict.BASIS_K_FLUX`` and ``BASIS_SELF``, both the gap field)
+APPLIED_LINK = "k_link"
+#: ``k_flux_vs_L_method`` of a per-length table formed from the end length of the linkage, k(L) = 1 - d / L
+K_FLUX_VS_L_LINKAGE = "linkage"
 
 
 def _num(v: Any) -> Optional[float]:
@@ -180,6 +209,199 @@ def measured_k_T(fingerprint: Optional[str], geo: Optional[Dict[str, Any]] = Non
     return None
 
 
+def _linkage_file() -> Path:
+    return _CONFIG / "end3d_linkage.json"
+
+
+_LINK_CACHE: Dict[str, Any] = {"key": None, "records": []}
+
+#: the keys that tell two sheets of one size and pole count apart (a record belongs to ONE sheet; another sheet of the
+#: same slots, poles and OD borrows it, flagged)
+_SHEET_KEYS = ("stator_inner_radius", "air_gap", "magnet_height", "tooth_width", "rotor_house_height")
+
+
+def _linkage_records() -> List[Dict[str, Any]]:
+    """The end lengths of the coils' linkage this repository holds (``config/end3d_linkage.json``): research results of the
+    application's own 3-D solver, like the k_T records, not per-workspace state."""
+    f = _linkage_file()
+    try:
+        st = f.stat()
+        key = (str(f), st.st_mtime_ns, st.st_size)
+        if _LINK_CACHE["key"] != key:
+            recs = []
+            for r in (json.loads(f.read_text(encoding="utf-8")).get("records") or []):
+                d = _num((r or {}).get("end_length_mm")) if isinstance(r, dict) else None
+                if d is not None and math.isfinite(d):
+                    recs.append({**r, "end_length_mm": d})
+            _LINK_CACHE.update(key=key, records=recs)
+        return list(_LINK_CACHE["records"])
+    except Exception:                                             # noqa: BLE001 - no record is a normal state
+        log.debug("end3d_factors: end3d_linkage.json unreadable", exc_info=True)
+        return []
+
+
+def _machine_of(geo: Optional[Dict[str, Any]], end3d: Optional[Dict[str, Any]] = None) -> Optional[Tuple[int, int, float]]:
+    """``(slots, poles, OD mm)`` of a geometry, else of the block's own machine text ("24s/20p OD 200")."""
+    g = geo if isinstance(geo, dict) else {}
+    try:
+        ns = int(g.get("num_seg") or 0)
+        slots = ns * int(g.get("num_slots_per_segment") or 0) or int(g.get("num_slots") or 0)
+        poles = ns * int(g.get("num_poles_per_segment") or 0) or int(g.get("num_poles") or 0)
+        od = float(g.get("stator_diameter") or 0.0) or 2.0 * float(g.get("stator_outer_radius") or 0.0)
+    except (TypeError, ValueError):
+        slots = poles = 0
+        od = 0.0
+    if slots and poles and od:
+        return slots, poles, od
+    txt = (end3d or {}).get("machine") if isinstance(end3d, dict) else None
+    m = re.match(r"\s*(\d+)s/(\d+)p OD ([0-9.]+)", txt) if isinstance(txt, str) else None
+    return (int(m.group(1)), int(m.group(2)), float(m.group(3))) if m else None
+
+
+def _stack_of(geo: Optional[Dict[str, Any]], end3d: Optional[Dict[str, Any]] = None) -> Optional[float]:
+    """The stack length [mm] a factor is wanted at: the length a lent block was asked for, else the geometry's, else the
+    block's own."""
+    e = end3d if isinstance(end3d, dict) else {}
+    g = geo if isinstance(geo, dict) else {}
+    for v in ((e.get("inherited_for_stack_mm") if e.get("inherited") else None), g.get("motor_length"), e.get("stack_mm")):
+        f = _num(v)
+        if f is not None and math.isfinite(f) and f > 0:
+            return f
+    return None
+
+
+def linkage_end_length(geo: Optional[Dict[str, Any]] = None, end3d: Optional[Dict[str, Any]] = None
+                       ) -> Optional[Dict[str, Any]]:
+    """``{"end_length_mm", "source", "stacks_mm", "inherited", "note"}`` of the coils' linkage of this machine, or None.
+
+    1. the length its own Stage A passport measured (``link_end_length_mm``, with the block's ``linkage`` check);
+    2. a record of ``config/end3d_linkage.json`` for the same slots, poles and OD (0.5 mm); of several the one whose sheet
+       matches (:data:`_SHEET_KEYS`), a record of another sheet of that size is lent and says so."""
+    e = end3d if isinstance(end3d, dict) else {}
+    own = _num(e.get("link_end_length_mm"))
+    if own is not None and math.isfinite(own):
+        lk = e.get("linkage") if isinstance(e.get("linkage"), dict) else {}
+        return {"end_length_mm": own, "source": "Stage A, flux linked by the coils",
+                "stacks_mm": list(lk.get("rows_mm") or []),
+                "inherited": bool(e.get("inherited") or e.get("link_inherited")), "note": e.get("link_note")}
+    who = _machine_of(geo, e)
+    if who is None:
+        return None
+    slots, poles, od = who
+    g = geo if isinstance(geo, dict) else {}
+    best = None
+    for r in _linkage_records():
+        m = r.get("machine") or {}
+        try:
+            if not (int(m["num_slots"]) == slots and int(m["num_poles"]) == poles
+                    and abs(float(m["stator_od_mm"]) - od) <= 0.5):
+                continue
+        except (KeyError, TypeError, ValueError):
+            continue
+        sheet = r.get("sheet") or {}
+        pairs = [(_num(sheet.get(q)), _num(g.get(q))) for q in _SHEET_KEYS]
+        known = [(a, b) for a, b in pairs if a is not None and b is not None]
+        same = bool(known) and all(abs(a - b) <= max(0.02, 0.01 * abs(a)) for a, b in known)
+        if best is None or (same and not best[0]):
+            best = (same, r)
+    if best is None:
+        return None
+    same, r = best
+    return {"end_length_mm": r["end_length_mm"], "source": str(r.get("source") or "config/end3d_linkage.json"),
+            "stacks_mm": [q.get("stack_mm") for q in (r.get("rows") or []) if isinstance(q, dict)],
+            "inherited": not same,
+            "note": (None if same else
+                     "the end length was computed on another sheet of this size and pole count (%ds/%dp OD %g)"
+                     % (slots, poles, od))}
+
+
+def k_link(end_length_mm: Any, stack_mm: Any) -> Optional[float]:
+    """The linked-flux factor 1 - d / L of a stack, inside :data:`FACTOR_BAND` (else None)."""
+    d, L = _num(end_length_mm), _num(stack_mm)
+    if d is None or L is None or not (math.isfinite(d) and math.isfinite(L) and L > 0):
+        return None
+    return accepted_factor(1.0 - d / L, "k_link")
+
+
+def is_linked(end3d: Optional[Dict[str, Any]]) -> bool:
+    """True when the applied flux factor of the block is that of the flux linked by the coils."""
+    return isinstance(end3d, dict) and str(end3d.get("k_flux_applied") or "") == APPLIED_LINK
+
+
+def factor_name(end3d: Optional[Dict[str, Any]]) -> str:
+    """What the applied flux factor of this block IS, in the words a page or an export prints beside the number."""
+    e = end3d if isinstance(end3d, dict) else {}
+    if accepted_factor(e.get("k_flux"), "k_flux") is None:
+        return "none (2-D)"
+    return "flux linked by the coils" if is_linked(e) else "mean gap field inside the stack (linked flux not computed)"
+
+
+def with_linkage(end3d: Optional[Dict[str, Any]], geo: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
+    """The block with the linked-flux factor as its applied scalar when the machine's end length is known, else unchanged.
+
+    ``k_flux`` = 1 - d / L at the stack the block stands for, ``k_flux_applied`` = "k_link", the former scalar as
+    ``k_flux_gap`` and the per-length table on the same basis (:data:`K_FLUX_VS_L_LINKAGE`; the measured gap rows stay as
+    ``k_flux_vs_L_raw``), so the scalar and the table never disagree.  Idempotent; a new dict, the input is not changed."""
+    if not isinstance(end3d, dict) or is_linked(end3d):
+        return end3d
+    d = linkage_end_length(geo, end3d)
+    L = _stack_of(geo, end3d)
+    k = k_link(d["end_length_mm"], L) if d else None
+    if k is None:
+        return end3d
+    out = dict(end3d)
+    gap = _num(out.get("k_flux"))
+    if gap is not None:
+        out["k_flux_gap"] = gap
+    raw = out.get("k_flux_vs_L") if isinstance(out.get("k_flux_vs_L"), dict) else {}
+    lens = [q for q in (_num(a) for a in raw) if q is not None and math.isfinite(q) and q > 0]
+    rows = {}
+    for q in sorted(set(lens) | {float(L)}):
+        kq = k_link(d["end_length_mm"], q)
+        if kq is not None:
+            rows["%g" % q] = round(kq, 5)
+    if raw and not out.get("k_flux_vs_L_raw"):
+        out["k_flux_vs_L_raw"] = raw
+    out.update(k_flux=k, k_link=k, k_flux_applied=APPLIED_LINK, link_end_length_mm=float(d["end_length_mm"]),
+               link_source=d["source"], link_stack_mm=float(L), link_inherited=bool(d["inherited"]),
+               k_flux_vs_L=rows, k_flux_vs_L_method=K_FLUX_VS_L_LINKAGE)
+    if d.get("note"):
+        out["link_note"] = d["note"]
+    # the 2-D check of the run speaks about the GAP factor; the linkage does not use the 2-D model at all
+    if out.get("k_flux_status"):
+        out["k_flux_gap_status"] = out.pop("k_flux_status")
+    return out
+
+
+def linkage_block(geo: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """A 3-D block for a machine WITHOUT a gap-field passport but with a record of its linkage, or None."""
+    who = _machine_of(geo)
+    L = _stack_of(geo)
+    if who is None or L is None:
+        return None
+    out = with_linkage({"machine": "%ds/%dp OD %g" % who, "stack_mm": L, "k_flux_self": None,
+                        "fidelity": "linked flux only (config/end3d_linkage.json)"}, geo)
+    return out if is_linked(out) else None
+
+
+def linked_passport(outer: Any) -> Any:
+    """A stored motor passport (what Configure and the datasheet's calculator rescale: ``{slots, poles, geo, passport}``) with
+    its ``end3d`` block on the linked flux, when the end length of that machine is known.  A copy; the stored card is not
+    touched, and a passport without a 3-D block stays 2-D."""
+    inner = outer.get("passport") if isinstance(outer, dict) else None
+    e = inner.get("end3d") if isinstance(inner, dict) else None
+    if not isinstance(e, dict) or is_linked(e):
+        return outer
+    try:
+        geo = {"num_slots": int(outer.get("slots") or 0), "num_poles": int(outer.get("poles") or 0),
+               "stator_diameter": 2.0 * float((outer.get("geo") or {}).get("statorOR_mm") or 0.0),
+               "motor_length": inner.get("L0_mm")}
+    except (TypeError, ValueError):
+        return outer
+    e2 = with_linkage(e, geo)
+    return outer if e2 is e else {**outer, "passport": {**inner, "end3d": e2}}
+
+
 def torque_factor(end3d: Optional[Dict[str, Any]]) -> Tuple[Optional[float], str]:
     """``(k, basis)`` for torque, Kt, Km, Km per mass and every torque- or
     power-derived number of a run whose ``end3d`` block is given."""
@@ -192,7 +414,7 @@ def torque_factor(end3d: Optional[Dict[str, Any]]) -> Tuple[Optional[float], str
         return k, BASIS_MEASURED
     kf = accepted_factor(e.get("k_flux"), "k_flux")
     if kf is not None:
-        return kf, BASIS_FLUX
+        return kf, (BASIS_LINK if is_linked(e) else BASIS_FLUX)
     return None, BASIS_2D
 
 
@@ -200,6 +422,8 @@ def basis_note(k: Optional[float], basis: str) -> str:
     """The one clause a report row / the tooltip carries."""
     if basis == BASIS_MEASURED and k:
         return "3-D corrected with the measured torque factor k_T = %.4f" % k
+    if basis == BASIS_LINK and k:
+        return "3-D with the flux linked by the coils, k_link = %.4f" % k
     if basis == BASIS_FLUX and k:
         return ("3-D with the flux factor k_flux = %.4f (k_T not measured)" % k)
     return "2-D — no 3-D result for this geometry"
@@ -207,12 +431,12 @@ def basis_note(k: Optional[float], basis: str) -> str:
 
 def enrich(end3d: Optional[Dict[str, Any]], fingerprint: Optional[str],
            geo: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
-    """The passport block plus the torque factor fields: ``k_T`` (+ source /
-    inherited) when one was measured, and ``k_torque`` / ``torque_basis``
-    always.  None stays None."""
+    """The passport block with the linked-flux factor as its applied scalar when the machine's end length is known
+    (:func:`with_linkage`), plus the torque factor fields: ``k_T`` (+ source / inherited) when one was measured, and
+    ``k_torque`` / ``torque_basis`` always.  None stays None."""
     if not isinstance(end3d, dict):
         return end3d
-    out = dict(end3d)
+    out = dict(with_linkage(end3d, geo))
     if _num(out.get("k_T")) is None:
         # a passport inherited from an earlier geometry looks its k_T up
         # under that geometry's fingerprint first - but only a k_T measured at THIS stack length (5 %) may ride with
@@ -240,7 +464,8 @@ def enrich(end3d: Optional[Dict[str, Any]], fingerprint: Optional[str],
 #: A table with more than one row and without one of these was written before the 2026-11-24 fix: every row but the
 #: reference one used the REFERENCE length's 3-D mid-plane / 2-D ratio, so k_flux(L) came out nearly flat in L.
 #: "self_applied": the rows are k_flux_self, stored when the scalar applied is k_flux_self (end3d_verdict.applied_table)
-K_FLUX_VS_L_METHODS_OK = frozenset({"own_mid_ratio", "self_no_2d", "self_applied"})
+#: "linkage": the rows are 1 - d / L, the factor of the flux linked by the coils (:func:`with_linkage`)
+K_FLUX_VS_L_METHODS_OK = frozenset({"own_mid_ratio", "self_no_2d", "self_applied", K_FLUX_VS_L_LINKAGE})
 #: The one short flag a reader shows for such a table (EN; the web carries its own EN + zh-CN string).
 STALE_KL_FLAG = "k(L) computed before 2026-11-24: recompute"
 

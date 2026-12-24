@@ -9,6 +9,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -210,7 +211,10 @@ def test_mirror_script_is_a_safe_plan_rsync_apply_chain():
     assert "ssh" not in re.sub(r"#.*", "", sh).replace("flock", "")                  # rsync daemon over WireGuard, no shell on EU
     assert "--files-from" in sh and "--delete" not in re.sub(r"#.*", "", sh) and "10.77.0.1" in sh
     code = re.sub(r"#.*", "", sh)
-    assert code.index("}\" plan") < code.index("--files-from") < code.index("}\" apply")
+    before, chain = code.split("}\" plan", 1)
+    assert 0 < chain.index("--files-from") < chain.index("}\" apply")
+    # the one `apply` before `plan` only records what a run that was cut off had fetched
+    assert before.count("}\" apply") == 1 and re.search(r'if \[ -e "\$HOST/unfinished" \]; then(?:(?!\nfi\n).)*\}" apply', before, re.S)
     assert "flock -n" in sh and "exit 2" in sh and "exit 3" in sh
     bash = shutil.which("bash")
     if bash:
@@ -417,14 +421,20 @@ def test_us_backup_lists_cut_out_the_library_and_foreign_jobs():
     assert "motres-box" not in svc                                                   # never the EU Storage Box
 
 
-def _run_script(tmp_path, *, plan_rc=0, apply_rc=0, rsync_rc=0, fetch="dies/PUB/die.yaml\n"):
+def _run_script(tmp_path, *, plan_rc=0, apply_rc=0, rsync_rc=0, fetch="dies/PUB/die.yaml\n", last_ok_h=None, unfinished=False):
     """Run scripts/mirror_catalog_us.sh under bash with fake install / chown / flock / rsync / bluegreen: record what it does."""
     bash = shutil.which("bash")
     if not bash:
         pytest.skip("no bash")
-    bindir, work, log = tmp_path / "bin", tmp_path / "work", tmp_path / "calls.log"
+    bindir, work, log, host = tmp_path / "bin", tmp_path / "work", tmp_path / "calls.log", tmp_path / "host"
     bindir.mkdir(parents=True)
     work.mkdir(parents=True)
+    host.mkdir()
+    if last_ok_h is not None:
+        (host / "last_ok").touch()
+        os.utime(host / "last_ok", (time.time() - last_ok_h * 3600,) * 2)
+    if unfinished:
+        (host / "unfinished").touch()
 
     def tool(name, body):
         f = bindir / name
@@ -439,7 +449,8 @@ def _run_script(tmp_path, *, plan_rc=0, apply_rc=0, rsync_rc=0, fetch="dies/PUB/
                        f'case "$*" in *" plan"*) printf "{fetch}" > "{work.as_posix()}/fetch.txt"; exit {plan_rc};; '
                        f'*" apply"*) exit {apply_rc};; esac\n')
     env = {**os.environ, "PATH": bindir.as_posix() + os.pathsep + os.environ["PATH"], "MOTRES_MIRROR_DIR": work.as_posix(),
-           "MOTRES_SHARED": (tmp_path / "shared").as_posix(), "RSYNC": rs.as_posix(), "MOTRES_BLUEGREEN": bg.as_posix()}
+           "MOTRES_SHARED": (tmp_path / "shared").as_posix(), "RSYNC": rs.as_posix(), "MOTRES_BLUEGREEN": bg.as_posix(),
+           "MOTRES_MIRROR_HOST_DIR": host.as_posix()}
     r = subprocess.run([bash, str(ROOT / "scripts/mirror_catalog_us.sh")], capture_output=True, text=True, env=env, timeout=60)
     calls = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
     return r.returncode, calls, r.stdout + r.stderr
@@ -450,7 +461,8 @@ def test_script_fetches_as_the_app_user_and_never_creates_root_files(tmp_path):
     rc, calls, out = _run_script(tmp_path)
     assert rc == 0, out
     assert any(c.startswith("install -d -o 10001 -g 10001 -m 0750 ") and c.endswith("/work") for c in calls)
-    assert any(c.startswith("chown 10001:10001 ") and c.endswith(".lock") for c in calls)
+    assert not any(c.startswith("chown ") for c in calls) and not (tmp_path / "work/.lock").exists()     # root's lock is not in the app's folder
+    assert (tmp_path / "host/lock").exists() and (tmp_path / "host/last_ok").exists()
     (rs,) = [c for c in calls if c.startswith("rsync ")]
     assert "--chown=10001:10001" in rs and "--chmod=D755,F644" in rs and "--files-from=" in rs
     assert not re.search(r"(^| )-[a-zA-Z]*[ra]", rs.split("--")[0].replace("rsync", "", 1)) and "--delete" not in rs
@@ -465,9 +477,46 @@ def test_script_exit_codes_failed_delete_is_non_zero_and_refusals_stop_before_rs
         rc, calls, out = _run_script(tmp_path / f"p{plan_rc}", plan_rc=plan_rc)
         assert rc == want and not any(c.startswith("rsync ") for c in calls) and not any(c.endswith(" apply") for c in calls)
     rc, calls, out = _run_script(tmp_path / "rs", rsync_rc=23)
-    assert rc == 75 and not any(c.endswith(" apply") for c in calls)                    # rsync failed: apply never runs
+    assert rc == 0 and calls[-1].endswith(" apply")                # rsync complained, yet every file matches the manifest: complete
     rc, calls, out = _run_script(tmp_path / "empty", fetch="")
     assert rc == 0 and not any(c.startswith("rsync ") for c in calls)                  # nothing to fetch: no rsync at all
+
+
+def test_an_rsync_that_breaks_off_is_recorded_and_is_not_a_local_edit(world):
+    """What arrived must be in the state file, or the next plan calls it a local edit and the mirror stands still for ever."""
+    MI.main(["plan", "--init"])
+    _rsync(world)
+    MI.main(["apply"])
+    for rel in ("dies/PUB/L1.yaml", "dies/PUB/die.yaml"):
+        (world["eu"] / rel).write_text("name: PUB\nnew: 1\n", encoding="utf-8")
+    assert MI.main(["plan"]) == MI.EXIT_OK
+    shutil.copy2(world["eu"] / "dies/PUB/L1.yaml", world["us"] / "dies/PUB/L1.yaml")            # one of two, then the line breaks
+    assert MI.main(["apply"]) == MI.EXIT_VERIFY
+    assert MI.main(["plan"]) == MI.EXIT_OK                                                       # without the apply above: EXIT_EDITS
+    assert (world["work"] / "fetch.txt").read_text(encoding="utf-8").split() == ["dies/PUB/die.yaml"]
+
+
+def test_script_records_what_a_broken_rsync_brought(tmp_path):
+    rc, calls, out = _run_script(tmp_path, rsync_rc=30, apply_rc=5)
+    assert rc == 75 and calls[-1].endswith(" apply"), out
+    assert not (tmp_path / "host/unfinished").exists()
+
+
+def test_script_records_first_when_the_run_before_was_cut_off(tmp_path):
+    rc, calls, out = _run_script(tmp_path, unfinished=True)
+    steps = [c.split()[-1] for c in calls if c.startswith("bluegreen")]
+    assert rc == 0 and steps == ["apply", "plan", "apply"], out
+    assert not (tmp_path / "host/unfinished").exists()
+
+
+def test_script_a_passing_failure_that_lasts_is_a_failure(tmp_path):
+    assert _run_script(tmp_path / "a", plan_rc=4, last_ok_h=5)[0] == 75
+    rc, _calls, out = _run_script(tmp_path / "b", plan_rc=4, last_ok_h=7)
+    assert rc == 8 and "STANDS STILL" in out
+    rc, _calls, out = _run_script(tmp_path / "c", rsync_rc=30, apply_rc=5, last_ok_h=7)
+    assert rc == 8 and "STANDS STILL" in out
+    assert _run_script(tmp_path / "d", last_ok_h=7)[0] == 0                                     # a complete run ends it
+    assert time.time() - (tmp_path / "d/host/last_ok").stat().st_mtime < 60
 
 
 def test_install_note_lists_the_owner_variables_and_every_step():

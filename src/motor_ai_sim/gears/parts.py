@@ -227,8 +227,8 @@ class ShaftSectionSpec(DictResultMixin):
 def _din743_screening_kf(spec: ShaftSectionSpec) -> Tuple[float, float, float, bool]:
     """Return (K_f_b, K_f_t, K_size_2, is_simplified) at DIN 743 screening level."""
     d = spec.diameter_mm
-    # DIN 743-2 technological / geometrical size factor K2 approximation for bending/torsion
-    k_size = max(1.0 - 0.2 * math.log10(max(d, 7.5) / 7.5), 0.70)
+    # DIN 743-2 geometrical size factor K2 for bending and torsion: 1 up to 7.5 mm, 0.8 from 150 mm
+    k_size = max(1.0 - 0.2 * math.log10(max(d, 7.5) / 7.5) / math.log10(20.0), 0.80)
     if spec.K_f_bending is not None and spec.K_f_torsion is not None:
         return float(spec.K_f_bending), float(spec.K_f_torsion), k_size, False
 

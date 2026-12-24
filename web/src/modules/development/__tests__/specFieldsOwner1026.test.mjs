@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { submitFailureKind, submitFailureKey, canSubmitSpec, SUBMIT_FAILURE_KEYS } from '../submitFailure.ts';
-import { maximumSpeedRpm, proofSpeedRpm, storedOverspeedRpm } from '../speedLimits.ts';
+import { maximumSpeedRpm, pointAboveMaximum, proofSpeedRpm, storedOverspeedRpm } from '../speedLimits.ts';
 import { buildSpecificationCards, CONSTRUCTION_FIELDS } from '../specificationLayout.ts';
 import * as W from '../wizardState.ts';
 import { specViewSource } from './specSources.mjs';
@@ -62,6 +62,22 @@ test('Maximum speed is the ONE speed limit; the proof speed is that speed, a lar
   assert.match(page, /wizard\.storedOverspeed/);   // the stored value is shown read-only in the field's tooltip
   // the value is not an operating point: nothing in the page derives a voltage or KV check from it
   assert.doesNotMatch(page, /maximumSpeedRpm|proofSpeedRpm/);
+});
+
+test('a maximum speed below an operating point is a contradiction: shown on the field, counted as open, refused by the submit button', () => {
+  const point = (name, speed_rpm) => ({ row_id: name, name, torque_Nm: 5, speed_rpm, duration_s: 'continuous', voltage_V: null });
+  const with_ = (max, extra = {}) => draft({ '1_6': filled({ maximum_rpm: max }), key_points: filled([point('Cruise', 6000), point('Sprint', 8200)]), ...extra });
+  assert.deepEqual(pointAboveMaximum(with_(7000)), { name: 'Sprint', speed: 8200 });
+  assert.equal(pointAboveMaximum(with_(8200)), null);                                             // equal is right
+  assert.equal(pointAboveMaximum(draft({ '1_6': filled({ maximum_rpm: 7000 }) })), null);           // no point yet
+  assert.equal(pointAboveMaximum(with_(7000, { key_points: { status: 'not_known_yet', value: [point('Sprint', 8200)] } })), null);
+  assert.equal(pointAboveMaximum(draft({ '1_6': filled({ maximum_rpm: 7000, overspeed_rpm: 9000 }), key_points: filled([point('Sprint', 8200)]) })), null);
+  assert.equal(pointAboveMaximum(draft({ '1_6': filled({ maximum_rpm: 5000 }), '1_4': filled({ torque_Nm: 5, speed_rpm: 6000 }) }), { continuous: 'S1', peak: 'Peak' }).name, 'S1');
+  const section = { ...schema.sections.find((s) => s.fields?.some((f) => f.id === '1_6')) };
+  const open = W.sectionAnswerCounts(section, with_(7000)), good = W.sectionAnswerCounts(section, with_(8200));
+  assert.equal(open.invalid, good.invalid + 1); assert.equal(open.answered, good.answered - 1);
+  assert.match(page, /pointAboveMaximum\(draftRef\.current\) \? \['1_6'\]/);
+  for (const loc of [en, zh]) assert.match(get(loc, 'wizard.maxBelowPoint'), /\{name\}.*\{value\} rpm/);
 });
 
 test('Prototypes is the ONE quantity: default 1, counted as filled, pre-series and series per year are not asked', () => {

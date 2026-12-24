@@ -128,6 +128,25 @@ def test_resume_establishes_scan_state_ownership_before_starting_worker(monkeypa
     assert captured["kwargs"]["element_order"] == 2
 
 
+def test_a_continued_sweep_solves_with_the_magnets_and_the_screen_it_started_with(monkeypatch):
+    body = {"variables": [], "operating_points": [{"current_a": 0.0, "gamma_deg": 0.0, "rpm": 1000.0}], "steps_per_period": 120,
+            "magnet_temp_c": 20.0, "cogging_screen": True}
+    monkeypatch.setattr(_opt, "_config_fingerprint", lambda *a, **kw: "fp-match")
+    for given, want in ((body, (20.0, True)), ({k: v for k, v in body.items() if k not in ("magnet_temp_c", "cogging_screen")},
+                                               (None, None))):
+        got = {}
+        monkeypatch.setattr(_opt, "_scan_worker", lambda *a, **k: got.update(k, ran=True))
+        _write_journal(sweep_id="screen-%s" % want[0], done_points=[0], request_body=given)
+        _resume._RESUMED_THIS_PROCESS.clear()
+        _opt._scan_state["running"] = False         # the worker of the case before is a stand-in and never says that it ended
+        _resume.resume_incomplete_sweeps()
+        for _ in range(100):
+            if got.get("ran"):
+                break
+            time.sleep(0.02)
+        assert got["ran"] and (got.get("magnet_temp_c"), got.get("cogging_screen")) == want
+
+
 def test_finished_journal_is_left_alone_not_marked_stale(monkeypatch):
     """A journal that already recorded its own outcome must not be relabeled
     'stale' just because it is not resumable."""

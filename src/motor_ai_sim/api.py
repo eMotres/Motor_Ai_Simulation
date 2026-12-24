@@ -92,7 +92,7 @@ from typing import Optional
 from pydantic import BaseModel
 
 from motor_ai_sim.config import (get_config, get_material_assignments,
-                                 clear_config_cache,
+                                 clear_config_cache, edit_config_text,
                                  DEFAULT_CONFIG_PATH as _DEFAULT_CONFIG_PATH)
 from motor_ai_sim.routes.geometry import router as geometry_router
 from motor_ai_sim.routes.pipeline import router as pipeline_router
@@ -360,6 +360,18 @@ async def _unknown_material_handler(request, exc: UnknownMaterialError):
 # (docs/I18N.md).  Existing clients keep reading `detail`.
 from motor_ai_sim import api_errors as _api_errors  # noqa: E402
 _api_errors.install(app)
+
+
+# A store file that exists but cannot be read is never written over
+# (json_store.mutate_json): the change is refused, and the person is told that
+# nothing was saved instead of getting a bare 500.
+from motor_ai_sim.json_store import StoreUnreadable as _StoreUnreadable  # noqa: E402
+
+
+@app.exception_handler(_StoreUnreadable)
+async def _store_unreadable_handler(request, exc: _StoreUnreadable):
+    return JSONResponse(status_code=503,
+                        content=_api_errors.error_body(503, str(exc)))
 
 
 app.include_router(geometry_router)
@@ -721,6 +733,20 @@ def get_materials():
         raise HTTPException(status_code=500, detail=str(e))
 
 
+def _yaml_text(value: str) -> str:
+    """A text as ONE YAML value: as it is when YAML reads the same text back, quoted
+    when it does not (a colon, a ``#``, a line break, a name that is a number)."""
+    import json as _json
+    import yaml as _yaml
+    s = str(value)
+    try:
+        if "\n" not in s and _yaml.safe_load(f"k: {s}") == {"k": s}:
+            return s
+    except _yaml.YAMLError:
+        pass
+    return _json.dumps(s, ensure_ascii=False)
+
+
 def _set_material_in_yaml(content: str, part: str, material: str):
     """Set `part: <material>` inside the `materials:` top-level block.
 
@@ -734,6 +760,7 @@ def _set_material_in_yaml(content: str, part: str, material: str):
     Returns (new_content, wrote_bool).
     """
     lines = content.splitlines(keepends=True)
+    material = _yaml_text(material)
     in_materials = False
     replaced = False
     result = []
@@ -780,11 +807,12 @@ def update_material(assignment: MaterialAssignment):
     from motor_ai_sim.routes import family as _fam
     _take_cfg = _fam.take_material_target(assignment.part)          # inside a take the assignment also goes into the layer's configuration (409 when it is locked: before anything is written)
     try:
-        content = _config_path().read_text(encoding="utf-8")
-        new_content, replaced = _set_material_in_yaml(content, assignment.part, assignment.material)
-        if not replaced:
-            raise ValueError(f"Key '{assignment.part}' not found under materials: in config")
-        _config_path().write_text(new_content, encoding="utf-8")
+        def _assign(content: str) -> str:
+            new_content, replaced = _set_material_in_yaml(content, assignment.part, assignment.material)
+            if not replaced:
+                raise ValueError(f"Key '{assignment.part}' not found under materials: in config")
+            return new_content
+        edit_config_text(_assign, _config_path())
         clear_config_cache()
         # A different steel / magnet is a DIFFERENT MACHINE: the field, the
         # losses and the torque all move.  The physics caches are keyed on a
@@ -897,10 +925,9 @@ def update_part_state(assignment: PartStateAssignment):
             status_code=400,
             detail=f"Unknown state '{assignment.state}'. Valid: {list(STATES)}")
     try:
-        content = _config_path().read_text(encoding="utf-8")
-        _config_path().write_text(
-            _set_part_state_in_yaml(content, assignment.part, assignment.state),
-            encoding="utf-8")
+        edit_config_text(
+            lambda content: _set_part_state_in_yaml(content, assignment.part, assignment.state),
+            _config_path())
         clear_config_cache()
         # A part turned to air (or handed back to the customer) changes the
         # magnetic circuit AND every mass — the same "different machine" as a
@@ -1468,7 +1495,21 @@ def _write_winding_updates(updates: dict) -> None:
     motor_config.yaml (and the simulation.connection mirror), then flush
     the config and simulation caches.  Shared by PATCH /api/winding/config
     and the connection re-pick (``reconcile_live_winding``)."""
-    content = _config_path().read_text(encoding="utf-8")
+    edit_config_text(lambda content: _winding_text(content, updates), _config_path())
+    clear_config_cache()
+    # A winding change (connection / layers / layout) alters the field & torque,
+    # so flush the simulation caches (mesh / field / transient) like a geometry edit.
+    if {"connection", "layers", "layout", "phases", "set1_paths",
+            "set_neutrals"} & set(updates):
+        try:
+            from motor_ai_sim.routes.simulation import clear_simulation_caches
+            clear_simulation_caches(reason="winding changed")
+        except Exception:
+            pass
+
+
+def _winding_text(content: str, updates: dict) -> str:
+    """The machine file's text with ``updates`` in its winding block; 422 when a key is not there."""
     lines   = content.splitlines(keepends=True)
     in_winding = False
     in_sim     = False
@@ -1534,17 +1575,7 @@ def _write_winding_updates(updates: dict) -> None:
             detail=f"Keys not found in winding: block: {missing}"
         )
 
-    _config_path().write_text(''.join(result), encoding="utf-8")
-    clear_config_cache()
-    # A winding change (connection / layers / layout) alters the field & torque,
-    # so flush the simulation caches (mesh / field / transient) like a geometry edit.
-    if {"connection", "layers", "layout", "phases", "set1_paths",
-            "set_neutrals"} & set(updates):
-        try:
-            from motor_ai_sim.routes.simulation import clear_simulation_caches
-            clear_simulation_caches(reason="winding changed")
-        except Exception:
-            pass
+    return ''.join(result)
 
 
 @app.patch("/api/winding/config")
@@ -1720,27 +1751,24 @@ def get_mesh_presets():
 def update_mesh_config(patch: MeshConfigPatch):
     """Persist mesh parameters into motor_config.yaml (adds keys if missing), so
     they are permanent and used by every consumer — not just the browser."""
-    import yaml as _yaml, os as _os
+    import yaml as _yaml
     updates = {k: v for k, v in patch.model_dump().items() if v is not None}
     if not updates:
         raise HTTPException(status_code=400, detail="No fields to update")
-    try:
-        config = _yaml.safe_load(_config_path().read_text(encoding="utf-8")) or {}
-        # GUARD: write_text is not atomic (truncate-then-write), so a concurrent
-        # reader can catch the file mid-write and parse an EMPTY config.  Writing
-        # that back would nuke geometry/simulation/winding (data loss).  Never
-        # persist a config that lost its core sections — bail instead.
+
+    def _with_mesh(content: str) -> str:
+        config = _yaml.safe_load(content) or {}
+        # GUARD: a writer that empties the file before it fills it can be caught
+        # half way, and an EMPTY config is what this reads then.  Writing that back
+        # would nuke geometry/simulation/winding (data loss).  Never persist a
+        # config that lost its core sections — bail instead.
         if "geometry" not in config:
             raise HTTPException(status_code=503,
                 detail="config read incomplete (concurrent write) — mesh not saved, retry")
         config.setdefault("mesh", {}).update(updates)
-        # Atomic write: temp file + os.replace, so readers never see a partial.
-        _tmp = _config_path().with_suffix(".yaml.tmp")
-        _tmp.write_text(
-            _yaml.dump(config, allow_unicode=True, default_flow_style=False, sort_keys=False),
-            encoding="utf-8",
-        )
-        _os.replace(_tmp, _config_path())
+        return _yaml.dump(config, allow_unicode=True, default_flow_style=False, sort_keys=False)
+    try:
+        edit_config_text(_with_mesh, _config_path())
         clear_config_cache()
     except HTTPException:
         raise

@@ -157,3 +157,28 @@ def test_the_stored_motor_view_follows_the_production_not_the_catalog_grants(pro
     assert c.get(base, headers=prod_env["oem_no_nda"]).status_code in (403, 404)
     assert c.get(base + "/nope/field/em", headers=prod_env["oem_nda"]).status_code == 404       # a duty the motor does not have
     assert c.get(base + "/rated/field/em", headers=prod_env["non_member"]).status_code == 404
+
+
+def test_the_table_and_the_test_sheet_read_the_rated_duty_from_the_same_records(monkeypatch):
+    """The sheet left the coupled records out: a duty named "rated" that is short-time by its record was still tested as the rated one."""
+    from motor_ai_sim import duty_results, materials, workspace
+    from motor_ai_sim.motor_tests import model_source
+    from motor_ai_sim.production import motor_test_sheet, spec_config
+    from motor_ai_sim.routes import family
+    stored = {"rated": {"coupled": {"summary": {"steady": False}}, "em": {}}, "peak": {"em": {}}}
+    seen = {}
+    monkeypatch.setattr(spec_config, "spec_motor", lambda production, die, config: seen.setdefault("shared", []).append(workspace._SHARED_FIRST.get()) or (die, config))
+    monkeypatch.setattr(family, "_load_yaml", lambda p, what: DIE if what == "die" else CFG)
+    monkeypatch.setattr(family, "_die_file", lambda die: "d")
+    monkeypatch.setattr(family, "_cfg_file", lambda die, config: "c")
+    monkeypatch.setattr(duty_results, "get", lambda die, config: stored)
+    monkeypatch.setattr(materials, "_load", lambda: {})
+    monkeypatch.setattr(model_source, "from_docs", lambda *a, **k: {})
+    monkeypatch.setattr(motor_spec_routes, "_sheet_settings", lambda die, config: {})
+    monkeypatch.setattr(motor_test_sheet, "build_sheet", lambda **k: {})
+    real = motor_spec.build_table
+    monkeypatch.setattr(motor_spec, "build_table", lambda **k: seen.setdefault("coupled", []).append(k.get("coupled")) or real(**k))
+    motor_spec_routes._table("T 1", "L12", {})
+    motor_spec_routes._test_sheet("T 1", "L12", {"product_type": "motor"})
+    assert seen["coupled"] == [{"rated": stored["rated"]["coupled"]}] * 2
+    assert seen["shared"] and all(seen["shared"])                # both are read from the saved catalog, whoever asks

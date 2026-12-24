@@ -311,7 +311,9 @@ def test_optimiser_gate_and_cache_version():
     assert O._cogging_limits_ok(dict(pt, op_mode="generator"), 0.0, 0.0, 0.97) is True
     assert O._cogging_limits_ok({"T_em_Nm": 1.0}, 0.0, 0.0, 0.97) is True
     src = Path(O.__file__).read_text(encoding="utf-8")
-    assert '"v": 8,' in src and "if p.get(\"shaft_convention\") != _SHAFT_CONVENTION:" in src
+    # v9: a change of the solver or of a material card changes the key by itself (tests/test_eval_cache_physics_identity.py)
+    assert '"v": 10,' in src and '"phys": _physics_stamp.identity(),' in src
+    assert "if p.get(\"shaft_convention\") != _SHAFT_CONVENTION:" in src
 
 
 def test_presets_card_power_is_never_the_diagnostic_balance():

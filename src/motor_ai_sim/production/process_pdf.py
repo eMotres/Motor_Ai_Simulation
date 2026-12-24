@@ -111,6 +111,11 @@ def _styles(font_name: str):
     }
 
 
+def _printable(text: str) -> str:
+    """The embedded CJK font has no U+2212: a minus sign would vanish and "\u22120.02 mm" print as "0.02 mm"."""
+    return text.replace("\u2212", "-")
+
+
 class _ProcessHtmlParser(HTMLParser):
     """Translate the renderer's limited HTML vocabulary into ReportLab flowables."""
 
@@ -180,7 +185,7 @@ class _ProcessHtmlParser(HTMLParser):
 
     def handle_data(self, data: str) -> None:
         if self.capture:
-            self.fragments.append(escape(data))
+            self.fragments.append(escape(_printable(data)))
 
     def _add_block(self, tag: str, text: str) -> None:
         from reportlab.platypus import Paragraph, Spacer, Image
@@ -193,7 +198,7 @@ class _ProcessHtmlParser(HTMLParser):
                 self.story.append(Image(str(image["path"]), width=self.max_width,
                                         height=self.max_height, kind="bound", hAlign="LEFT"))
                 if image.get("name"):
-                    self.story.append(Paragraph(escape(str(image["name"])), self.styles["cell"]))
+                    self.story.append(Paragraph(escape(_printable(str(image["name"]))), self.styles["cell"]))
                 self.story.append(Spacer(1, 4))
 
     def _add_table(self) -> None:

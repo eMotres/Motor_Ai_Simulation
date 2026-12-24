@@ -147,7 +147,7 @@ def test_the_no_load_solve_is_0_A_20_C_and_once_per_geometry(monkeypatch):
     memo, lock = {}, threading.Lock()
     kw = {"mesh_size_mm": 1.6, "min_size_mm": 0.3, "n_sectors": 2, "gap_layers": 1}
     o1 = O._attach_cogging(_load_out(), {"tooth_width": 23.3, "gamma_deg": 3.6}, memo, lock, kw)
-    o2 = O._attach_cogging(_load_out(), {"tooth_width": 23.3}, memo, lock, kw)   # rescale / final re-solve
+    o2 = O._attach_cogging(_load_out(), {"tooth_width": 23.3}, memo, lock, kw)   # the torque rescale, the baseline
     assert len(solver.calls) == 1
     geo, cur, steps, coil, ckw = solver.calls[0]
     assert geo == {"tooth_width": 23.3} and cur == 0.0 and steps == 144 and coil == 20.0
@@ -157,6 +157,27 @@ def test_the_no_load_solve_is_0_A_20_C_and_once_per_geometry(monkeypatch):
     for o in (o1, o2):
         assert o["res"]["cogging_pp_Nm"] == 0.9 and o["res"]["cogging_steps_per_period"] == 144
         assert "cogging_error" not in o["res"]
+
+
+def test_a_final_design_has_its_own_cogging_solve_with_two_gap_rows(monkeypatch):
+    solver = _Solver()
+    monkeypatch.setattr(O, "_subprocess_eval", solver)
+    O._COG_LIMIT.update(max=0.0, steps=144)
+    memo, lock = {}, threading.Lock()
+    for rows in (1.0, 2.0, 1.0, 2.0):
+        O._attach_cogging(_load_out(), {"tooth_width": 23.3}, memo, lock, {"gap_layers": rows})
+    assert [c[4]["gap_layers"] for c in solver.calls] == [1.0, 2.0]
+
+
+@pytest.mark.parametrize("delivered, kept", [(144, 0.9), (168, 0.9), (120, None)])
+def test_the_delivered_cogging_steps_are_reported_and_fewer_than_ordered_are_not_kept(monkeypatch, delivered, kept):
+    solver = _Solver(res={"T_ripple_pp_Nm": 0.9, "cogging_sampling_final_quality_sufficient": True,
+                          "n_steps_per_period_solved": delivered})
+    monkeypatch.setattr(O, "_subprocess_eval", solver)
+    O._COG_LIMIT.update(max=1.0, steps=144)
+    res = O._attach_cogging(_load_out(), {"tooth_width": 23.3}, {}, threading.Lock(), {})["res"]
+    assert res["cogging_pp_Nm"] == kept and res["cogging_steps_per_period"] == delivered
+    assert ("120 of the 144 ordered steps" in res.get("cogging_error", "")) is (kept is None)
 
 
 def test_off_means_no_extra_solve_and_an_unchanged_result(monkeypatch):
@@ -198,3 +219,89 @@ def test_points_and_summaries_carry_cogging_only_when_measured():
     assert pt["cogging_pp"] == 0.7
     assert O._point_as_metrics(pt)["cogging_pp_Nm"] == 0.7
     assert O._msum(meas["res"])["cogging_pp_Nm"] == 0.7
+
+
+# ── the final acceptance gate: a penalty guides the search, it never certifies ────────────────────────────────
+
+def _final_out(cog=0.5, eff=0.97, error=None, **more):
+    res = {"efficiency": eff, "torque_per_mass_Nm_kg": 4.0, "T_ripple_pct": 5.0, "T_em_Nm": 1.0,
+           "current_a": 10.0, "nonlinear_converged": True, "cogging_sampling_purpose": "standard",
+           "cogging_sampling_final_quality_sufficient": True, "eddy_settled": True,
+           "n_steps_per_period_solved": 108, "gap_layers_per_side": 2.0,
+           "cogging_pp_Nm": cog}
+    res.update(more)
+    if error:
+        res["cogging_error"] = error
+    return {"ok": True, "res": res}
+
+
+def _finalize(evaluate_cog, cap=0.0, steps=144):
+    O._COG_LIMIT.update(max=cap, steps=steps)
+    points = [{"kind": "cmaes", "overrides": {"g": 2}, "current_a": 10.0, "eff": 0.8, "td": 4.0,
+               "ripple": 4.0, "v_peak": 2.0, "thd": 1.0}]
+    return O._finalize_standard_shortlist(
+        points=points, best_x={"g": 1}, best_metrics={"efficiency": 0.9, "current_a": 10.0},
+        coarse_base={"efficiency": 0.5, "_bline": {"w_td": 1.0, "w_eff": 1.0}}, base_x={"g": 0},
+        base_current=10.0, bump_pct=10.0,
+        evaluate=lambda x, current: _final_out(**evaluate_cog(x, current)),
+        score=lambda m, b: (-float(m["efficiency"]), float(m["efficiency"])))
+
+
+def test_a_final_with_no_cogging_measurement_is_not_certified_when_the_run_measures_it():
+    out = _finalize(lambda x, c: {"cog": None, "error": "cogging solve failed: boom"} if x["g"] else {"cog": 0.5})
+    assert out["status"] == "failed" and out["failed"]
+    assert "cogging" in out["failed"][0]["reason"]
+
+
+def test_a_final_over_the_cogging_cap_is_not_certified_and_a_feasible_one_still_wins():
+    # the start design is a little worse: on a tie it would stay the best of the run
+    out = _finalize(lambda x, c: {"cog": 2.0 if x["g"] == 2 else 0.5, "eff": 0.97 if x["g"] else 0.96}, cap=1.0)
+    assert out["status"] == "certified" and out["winner"]["x"] == {"g": 1}
+    assert [f["overrides"] for f in out["failed"]] == [{"g": 2}]
+    assert "hard limit" in out["failed"][0]["reason"]
+    allover = _finalize(lambda x, c: {"cog": 2.0 if x["g"] else 0.5}, cap=1.0)
+    assert allover["status"] == "failed"
+
+
+def test_an_unrelated_run_without_cogging_is_unchanged():
+    out = _finalize(lambda x, c: {"cog": None}, steps=0)
+    assert out["status"] == "certified"
+
+
+def test_a_final_with_an_undefined_ripple_is_not_certified():
+    out = _finalize(lambda x, c: {"T_ripple_pct": None} if x["g"] else {}, steps=0)
+    assert out["status"] == "failed"
+    assert {f["reason"] for f in out["failed"]} == {"undefined torque ripple"}
+
+
+@pytest.mark.parametrize("limits,bad,key", [
+    ({"eff_min": 0.96}, {"eff": 0.95}, "efficiency"),
+    ({"j_max": 12.0}, {"J_coil_A_per_mm2": 12.5}, "J_coil_A_per_mm2"),
+    ({"vll_max": 480.0}, {"V_line_peak_V": 520.0}, "V_line_peak_V"),
+])
+def test_a_final_that_breaks_a_hard_limit_of_the_run_is_dropped_by_name(limits, bad, key):
+    good = {"J_coil_A_per_mm2": 11.0, "V_line_peak_V": 460.0}
+    O._RUN_LIMITS.update(limits)
+    out = _finalize(lambda x, c: {**good, **(bad if x["g"] else {})}, steps=0)
+    assert out["status"] == "failed" and len(out["failed"]) == 2
+    assert all(key in f["reason"] and "hard limit violated" in f["reason"] for f in out["failed"])
+
+
+def test_the_shortlist_can_tell_a_feasible_cloud_point_from_a_broken_one():
+    """A chart point carries every value a hard limit is checked on: a point inside the limits costs no penalty and a broken
+    one is behind it.  (Current density and line voltage used to read "missing" on every point, so all of them looked broken.)"""
+    O._RUN_LIMITS.update(j_max=12.0, vll_max=480.0)
+    inside = O._point_as_metrics(O._pt({"ok": True, "overrides": {}, "res": _m(V_line_peak_V=470.0)}, "cmaes"))
+    broken = O._point_as_metrics(O._pt({"ok": True, "overrides": {}, "res": _m(V_line_peak_V=700.0, efficiency=0.99)}, "cmaes"))
+    assert O._limit_violation(inside) == 0.0
+    assert O._limit_violation(broken) == pytest.approx((700.0 - 480.0) / 480.0)
+    base = _m()
+    assert O._descent_cost(inside, base, 6.0, 1.0, 1.0, 1.0)[0] < 900 < O._descent_cost(broken, base, 6.0, 1.0, 1.0, 1.0)[0]
+
+
+def test_a_near_zero_start_cogging_does_not_let_a_broken_design_win():
+    base = _m(cogging_pp_Nm=1e-6)
+    feasible, _ = _cost(_m(cogging_pp_Nm=0.002), base=base, mode="min_cogging")
+    O._RUN_LIMITS["eff_min"] = 0.90
+    broken, _ = O._descent_cost(_m(cogging_pp_Nm=1e-7, efficiency=0.89), base, 6.0, 1.0, 1.0, 1.0)
+    assert feasible < broken

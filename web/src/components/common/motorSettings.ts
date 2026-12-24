@@ -9,6 +9,9 @@
 const API = import.meta.env.VITE_API_URL ?? 'http://localhost:8001';
 
 import { geoSigsDiffer, geoSignature, liveGeoSig } from './geoSig';
+import { currentGeoJson } from '../../lib/apiAuth';
+import { activeDuty } from '../../lib/dutySettings';
+import { geoOverrideBody } from '../../lib/geometryFlag';
 
 // [localStorage suffix, preset key].  localStorage values are JSON-encoded.
 const MESH_MAP: [string, string][] = [
@@ -108,8 +111,55 @@ export function setActiveMotor(m: ActiveMotor | null): void {
     if (m) localStorage.setItem('motor.active', JSON.stringify(m));
     else localStorage.removeItem('motor.active');
   } catch { /* ignore */ }
+  if (_syncTimer) { clearTimeout(_syncTimer); _syncTimer = null; }   // a write that waits belongs to the motor being left
   resetSyncSignature();   // a different motor: the autosave's memory is void
   try { window.dispatchEvent(new CustomEvent('motor:active-changed', { detail: m })); } catch { /* ignore */ }
+}
+
+/** The account's own working preset: it holds whatever is on the screen, so a load may stay in it. */
+const WORKING_ID = 'my_motor';
+
+/** The preset the machine on screen belongs to.  With a catalogue point loaded a SAVED preset is not it (the panel says so too,
+ *  SaveToMotorButton): nothing of that motor may be written into it. */
+export function presetOnScreen(): ActiveMotor | null {
+  const active = getActiveMotor();
+  return active && active.id !== WORKING_ID && activeDuty() ? null : active;
+}
+
+/**
+ * ANOTHER MACHINE IS ABOUT TO BE LOADED: a preset the user saved stops being the auto-save target.
+ *
+ * "Save as new motor" makes the new preset active, and nothing ever ended that: every motor loaded afterwards was auto-saved into it
+ * 0.9 s after its first change, and an applied optimiser design named it as its source, which the server overwrites in place.  Called
+ * BEFORE the first write of the load; `back` when the load did not happen, `done` when it did (the working preset takes over, as on a
+ * fresh page).
+ */
+export function leaveSavedMotor(): { back: () => void; done: () => void } {
+  const left = getActiveMotor();
+  if (!left || left.id === WORKING_ID) return { back: () => {}, done: () => {} };
+  setActiveMotor(null);
+  return {
+    back: () => { if (!getActiveMotor()) setActiveMotor(left); },
+    done: () => { void ensureActiveMotor(); },
+  };
+}
+
+/** The geometry of the machine on screen.  An account that works on its own copy names it (`?geo=`): the server's config holds another
+ *  machine there, and that one was saved.  null = could not be read. */
+async function geometryOnScreen(): Promise<Record<string, number | boolean> | null> {
+  const geo = currentGeoJson();
+  try {
+    const r = await fetch(`${API}/api/config${geo ? `?geo=${encodeURIComponent(geo)}` : ''}`);
+    return r.ok ? geoOverrideBody((await r.json())?.geometry) : null;
+  } catch { return null; }
+}
+
+/** What a save as a WHOLE preset sends: nothing for the account whose machine is the server's (it takes its own), else the copy. */
+async function geometryToSave(): Promise<{ geometry?: Record<string, number | boolean> }> {
+  if (!currentGeoJson()) return {};
+  const geometry = await geometryOnScreen();
+  if (!geometry) throw new Error('the geometry on screen could not be read, nothing was saved');
+  return { geometry };
 }
 
 /** Seed the browser-side mesh + sim from a loaded preset, and mark it active.
@@ -138,7 +188,7 @@ export async function ensureActiveMotor(): Promise<ActiveMotor | null> {
   try {
     const r = await fetch(`${API}/api/presets`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id: 'my_motor', name: 'My motor',
+      body: JSON.stringify({ id: WORKING_ID, name: 'My motor', ...(await geometryToSave()),
         mesh: readMeshSettings(), simulation: readSimSettings() }),
     });
     // 403 = "my_motor" already exists and belongs to someone else (or is
@@ -150,7 +200,7 @@ export async function ensureActiveMotor(): Promise<ActiveMotor | null> {
       return null;
     }
     const d = await r.json();
-    const m = { id: d.id ?? 'my_motor', name: 'My motor' };
+    const m = { id: d.id ?? WORKING_ID, name: 'My motor' };
     setActiveMotor(m);
     return m;
   } catch { return null; }
@@ -171,7 +221,7 @@ export async function ensureActiveMotor(): Promise<ActiveMotor | null> {
 let _syncTimer: ReturnType<typeof setTimeout> | null = null;
 let _lastSyncSig: string | null = null;
 export function syncActiveMotor(): void {
-  const active = getActiveMotor();
+  const active = presetOnScreen();
   if (!active) return;
   // A WORKING COPY (someone else's motor, or a locked one) never auto-saves.
   // The backend would refuse each write, and retrying every 0.9 s would turn a
@@ -180,10 +230,10 @@ export function syncActiveMotor(): void {
   if (active.readOnly) return;
   if (_syncTimer) clearTimeout(_syncTimer);
   _syncTimer = setTimeout(async () => {
+    _syncTimer = null;
     try {
-      const cfg = await fetch(`${API}/api/config`).then(r => r.json()).catch(() => null);
-      const geometry: Record<string, number> = {};
-      if (cfg?.geometry) for (const [k, v] of Object.entries(cfg.geometry)) if (typeof v === 'number') geometry[k] = v;
+      const geometry = await geometryOnScreen();
+      if (!geometry || presetOnScreen()?.id !== active.id) return;   // unknown, or another motor was loaded meanwhile
       const mesh = readMeshSettings(), simulation = readSimSettings();
       // The geometry hash the preset gets stamped with — the same construction
       // every other stamp in the app uses, so a consumer can compare a preset's
@@ -237,7 +287,7 @@ export async function openMotor(presetId: string, name: string): Promise<boolean
 export async function createMotorFromCurrent(name: string): Promise<ActiveMotor> {
   const r = await fetch(`${API}/api/presets`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name, mesh: readMeshSettings(), simulation: readSimSettings(),
+    body: JSON.stringify({ name, ...(await geometryToSave()), mesh: readMeshSettings(), simulation: readSimSettings(),
       metrics: readSimMetrics() }),
   });
   if (!r.ok) throw new Error(`HTTP ${r.status}: ${await r.text()}`);
@@ -260,7 +310,7 @@ export async function overwriteActiveMotor(): Promise<ActiveMotor> {
   }
   const r = await fetch(`${API}/api/presets`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ id: active.id, name: active.name,
+    body: JSON.stringify({ id: active.id, name: active.name, ...(await geometryToSave()),
       mesh: readMeshSettings(), simulation: readSimSettings(), metrics: readSimMetrics() }),
   });
   if (!r.ok) {

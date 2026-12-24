@@ -29,7 +29,7 @@ import { sweepResumeNoticeText } from '../../lib/sweepResumeNotice';
 import type { SweepResumeInfo } from '../../lib/sweepResumeNotice';
 import { readCurrentUnit, formatCurrent } from '../../lib/sweepCurrentUnit';
 import { readAllowNewLamination } from '../../lib/releasedContext';
-import { planLockedApply, refusedText, draftNotice } from '../../lib/sweepApplyLocked';
+import { landPoint, draftNotice } from '../../lib/sweepApplyLocked';
 import { releaseFamilyContext } from '../../lib/familyContext';
 import { useRunSettings } from '../../lib/useRunSettings';
 import { runSettingsBody } from '../../lib/runSettings';
@@ -94,6 +94,13 @@ const readApply3dK = (): number | null => {
     const k = Number(s?.end3d?.k_flux);
     return Number.isFinite(k) && k > 0 && k <= 1.2 ? k : null;
   } catch { return null; }
+};
+/** which factor the loaded machine's 3-D number is (end3d_factors.factor_name) */
+const readFactorName = (): string => {
+  try {
+    const s = JSON.parse(localStorage.getItem('sim.lastSummary') || 'null');
+    return s?.end3d?.k_flux_applied === 'k_link' ? 'flux linked by the coils' : 'mean gap field inside the stack';
+  } catch { return 'mean gap field inside the stack'; }
 };
 // What the 3-D factor does to one design's numbers — the SAME rule as the
 // Simulation summary: flux-proportional quantities × k, losses kept 2-D,
@@ -1075,25 +1082,19 @@ const SweepStudyPanel: React.FC = () => {
       // configuration refused tooth_width/magnet_fill_up (423) and this
       // function still said "✓ applied" for the whole design — only the
       // operating point (the PATCH below, which no lock touches) had moved.
-      let geomOutcome: { ok: boolean; refused: { field: string; reason: string }[] } | null = null;
-      if (p.overrides && Object.keys(p.overrides).length) geomOutcome = await updateGeometryViaApi(p.overrides);
       // A LOCKED die/configuration (423) refuses lamination keys: a different
       // lamination is a different die.  Keep the point as a NEW die (the road a
       // duty save takes since #514) and say so - never a silent no-op (owner
       // 2026-10-30: PUT /api/geometry 423 twice, "Apply does nothing").
       let draftFrom: string | null = null;
-      if (geomOutcome && !geomOutcome.ok) {
-        let ctx: any = null;
-        try { ctx = await (await fetch(`${API}/api/family/context`)).json(); } catch { /* judged below */ }
-        const plan = planLockedApply(ctx, geomOutcome.refused,
-                                     { sweepRunning: running });
-        if (plan.kind === 'blocked') throw new Error(plan.text);
-        await releaseFamilyContext('sweep point applied as a draft');
-        geomOutcome = await updateGeometryViaApi(p.overrides);
-        if (!geomOutcome.ok) {
-          throw new Error(`the point was refused even with no die loaded - ${refusedText(geomOutcome.refused)}`);
-        }
-        draftFrom = plan.from;
+      if (p.overrides && Object.keys(p.overrides).length) {
+        draftFrom = await landPoint(p.overrides, {
+          update: updateGeometryViaApi, sweepRunning: running,
+          context: async () => {
+            try { return await (await fetch(`${API}/api/family/context`)).json(); } catch { return null; }
+          },
+          release: () => releaseFamilyContext('sweep point applied as a draft'),
+        });
       }
       const opResponse = await fetch(`${API}/api/simulation/config`, {
         method: 'PATCH', headers: { 'Content-Type': 'application/json' },
@@ -1165,16 +1166,9 @@ const SweepStudyPanel: React.FC = () => {
       // the raw stored Arms value here used to read "I = 49.4975 A" right next
       // to a card reading "70 A peak" for the identical operating point.
       const iShown = formatCurrent(Number(p.I) || 0, readCurrentUnit());
-      if (geomOutcome && !geomOutcome.ok) {
-        const names = geomOutcome.refused.map(r => r.field).join(', ') || 'the swept geometry';
-        setApplyMsg(`⚠ operating point applied (I=${iShown} · γ=${p.g}°) — geometry NOT applied: `
-          + `${names} refused by the active die/configuration lock. Unlock it in the Motors `
-          + `catalog (admin) or load another configuration, then apply again.`);
-      } else {
-        setApplyMsg(`✓ applied${ovStr ? ': ' + ovStr : ' (base geometry)'} · I=${iShown} · γ=${p.g}° `
-          + `— its own sweep-resolution numbers are shown in Simulation; Run there for the standard result`
-          + (newDieMsg ? `. ${newDieMsg}` : ''));
-      }
+      setApplyMsg(`✓ applied${ovStr ? ': ' + ovStr : ' (base geometry)'} · I=${iShown} · γ=${p.g}° `
+        + `— its own sweep-resolution numbers are shown in Simulation; Run there for the standard result`
+        + (newDieMsg ? `. ${newDieMsg}` : ''));
       // ARCHIVE IT — a picked sweep design is applied into the editor and would
       // otherwise live only there until someone remembered to save it.  New
       // motor, never the source one; the failure (if any) is shown, not swallowed.
@@ -1255,7 +1249,7 @@ const SweepStudyPanel: React.FC = () => {
               summary ("3D" button) — so a current scaled off this chart lands on
               the same shaft power over there (2026-09-08: 500 → 487.46 kW). */}
           {k3dChart != null && (
-            <span title={`Torque, power, voltages and the densities are multiplied by the machine's 3-D end-effect factor k_flux = ${k3dChart.toFixed(4)}, exactly as the Simulation summary does while its "3D" button is on (losses stay 2-D, η is recomputed). Switch the button off in Simulation to see the raw 2-D solver numbers here too.`}
+            <span title={`Torque, power, voltages and the densities are multiplied by the machine's 3-D end-effect factor k = ${k3dChart.toFixed(4)} (${readFactorName()}), exactly as the Simulation summary does while its "3D" button is on (losses stay 2-D, η is recomputed). Switch the button off in Simulation to see the raw 2-D solver numbers here too.`}
               style={{ marginLeft: 8, color: 'var(--text-3)', cursor: 'help' }}>
               · 3D ×{k3dChart.toFixed(3)}
             </span>

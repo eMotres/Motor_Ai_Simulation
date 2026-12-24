@@ -235,7 +235,7 @@ def resolve_user_country(email: str, user_rec: Optional[dict] = None) -> str:
         pass
     try:
         from motor_ai_sim.verification import store as VS
-        case = VS.case_for_user(email)
+        case = VS.latest_of(email)
         if case and (case.get("application") or {}).get("country"):
             return str(case["application"]["country"]).strip().upper()
     except Exception:
@@ -512,20 +512,23 @@ def fetch_live_events(limit: int = 50, page_view_events: Optional[list[dict]] = 
                 "details": det,
                 "country": "",
             })
-        with JU._LOCK:
-            for rid, meter in list(JU._ACTIVE.items()):
-                t0 = float(meter.t0)
-                iso = datetime.fromtimestamp(t0, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-                det = f"{meter.kind} · {meter.machine} (running)"
-                events.append({
-                    "id": f"job-active-{rid}",
-                    "type": "run_started",
-                    "user": meter.user,
-                    "ts": t0,
-                    "iso": iso,
-                    "details": det,
-                    "country": "",
-                })
+        # The running ones from the process that runs them (this one may be the web process, which runs none).
+        from motor_ai_sim import cluster_monitor as CM
+        for it in CM.jobs_view().get("items") or []:
+            if it.get("state") != "running":
+                continue
+            t0 = now - float(it.get("elapsed_s") or 0.0)
+            u = str(it.get("owner") or "")
+            what = " · ".join(x for x in (str(it.get("kind") or ""), str(it.get("machine") or "")) if x) or "job"
+            events.append({
+                "id": f"job-active-{u}-{it.get('run_id')}",
+                "type": "run_started",
+                "user": u,
+                "ts": t0,
+                "iso": datetime.fromtimestamp(t0, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "details": f"{what} (running)",
+                "country": "",
+            })
     except Exception:
         pass
 

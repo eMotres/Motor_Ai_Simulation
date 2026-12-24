@@ -19,6 +19,24 @@ def test_mfoil_tables_cover_every_airfoil_option(design):
     assert options <= set(tp.airfoils())
 
 
+def test_the_tables_hold_every_point_the_section_solver_converged_at():
+    """Review 2026-12-24: a table ended at the first gap of two failed angles, so the computed stall above it was lost and the extension
+    started a stall at 5 to 8 deg.  Every whole degree between the ends is a row or is named as failed, and every section has the same
+    nine Reynolds numbers."""
+    import math
+    tp = pb.TablePolar.from_dir(pb.MFOIL_POLAR_DIR)
+    assert len(tp.airfoils()) == 8
+    for name, tabs in tp._by.items():
+        assert [t.re for t in tabs] == [2e4, 3e4, 5e4, 7e4, 1e5, 2e5, 3e5, 4.5e5, 6e5], name
+        for t in tabs:
+            rows, failed = {round(math.degrees(a)) for a in t.alpha}, {round(math.degrees(g)) for g in t.gaps}
+            assert rows | failed == set(range(min(rows), max(rows) + 1)) and not rows & failed, (name, t.re)
+    # the tip section at Re 50,000: 0.58 at 10 deg before, 1.30 in the solver's own output; its lift peaks at 10 to 11 deg
+    lift = {a: float(tp.eval("naca4-4408", math.radians(a), 5.0e4, 0.0, 0.08)[0]) for a in (5, 8, 10, 11, 13)}
+    assert lift[10] == pytest.approx(1.300, abs=0.002) and lift[8] == pytest.approx(1.149, abs=0.002)
+    assert lift[5] < lift[8] < lift[10] and lift[13] < lift[11]
+
+
 def test_mfoil_polar_static_evaluation_is_flagged(design):
     d = pd.with_polar_source(design, "mfoil_table")
     rec = pd.evaluate_candidate(d, pd.seed_vector(d, 10, 3), "L12")

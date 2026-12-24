@@ -105,3 +105,17 @@ test('R2-03: the generator output voltage is ONE worst-case value per quantity -
   assert.match(wizardSource('useSpecFields.tsx'), /hiddenCompanions\(f, objectValue, lang, tr\)/);
   assert.match(wizardSource('ReviewStep.tsx'), /item\.title/);
 });
+
+test('a battery or ambient window the wrong way round is invalid on the page, only where it is in use', () => {
+  const battery = { supply_type: 'battery', voltage_min_V: 750, voltage_nominal_V: 700, voltage_max_V: 800 }, ids = (fields) => W.invertedWindowFieldIds(schema.sections, draft(fields));
+  assert.deepEqual(ids({ '2_1': filled(battery) }), ['2_1']);
+  assert.equal(W.fieldAnswerComplete(field('2_1'), filled(battery)), false);
+  assert.equal(W.fieldAnswerComplete(field('2_1'), filled({ ...battery, voltage_min_V: 600 })), true);
+  assert.deepEqual(ids({ '2_1': filled({ ...battery, supply_type: 'dc_source', dc_source_V: 48 }) }), []);
+  const ambient = { temperature_min_C: 45, temperature_max_C: 20 };
+  assert.deepEqual(ids({ '3_2': filled(ambient) }), ['3_2']);
+  assert.deepEqual(ids({ '3_2': filled(ambient), '3_1': filled({ cooling_medium: 'liquid', inlet_temperature_C: 60 }) }), []);
+  // one stored value still reads as the plain value in the review
+  const d = draft({ '3_2': filled({ temperature_max_C: 45 }) });
+  assert.doesNotMatch(reviewItems(step('cooling'), d, { lang: 'en', t: tr }).find((i) => i.id === '3_2').value, /ambient/i);
+});

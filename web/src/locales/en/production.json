@@ -619,6 +619,7 @@
     "subject": "Subject",
     "cancel": "Cancel",
     "sendPublish": "Publish {rev}",
+    "when": { "now": "mailed at once", "not_his_parts": "not his parts, no notice" },
     "digestNote": "The revision and the acknowledgement request appear in the production at once. The e-mail goes out once a day, in one digest with everything else that changed.",
     "urgentMail": "Urgent: mail now",
     "sendPublishUrgent": "Publish {rev} and mail now",
@@ -1392,6 +1393,7 @@
     },
     "removeLast": "The last position cannot be removed: delete the draft instead.",
     "savedNote": "Saved. The package files follow the new positions; the nesting is made again (its status is below).",
+    "changedMeanwhile": "This order was changed since you opened it. What you had typed and not saved is gone; check the order and enter it again.",
     "positionsNoRight": "Positions of an order are changed by those with the orders right.",
     "positionsLockedRevert": "Positions cannot be changed in an order that was placed; quantities and prices can. Revert it to draft to change positions.",
     "positionsLocked": "Positions cannot be changed in this order.",
@@ -1452,6 +1454,7 @@
       "modeLink": "The package is over {limit}: the mail carries a download link instead of the file.",
       "previous": "Already sent {at} by {by} to {to}.",
       "confirmAgain": "Press the button again to send it once more.",
+      "changed": "The order changed since you opened this window. This is the mail as it would go now; check it and press Send again.",
       "send": "Send",
       "sendAgain": "Send again",
       "result": {

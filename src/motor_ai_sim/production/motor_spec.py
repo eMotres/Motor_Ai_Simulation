@@ -202,8 +202,11 @@ def build_table(*, die: str, config: str, die_doc: Mapping[str, Any], cfg_doc: M
     geo = dict(die_doc.get("geometry") or {})
     geo.update({k: v for k, v in (cfg_doc.get("geometry_overrides") or {}).items() if v is not None})
     wind = cfg_doc.get("winding") or {}
-    duties = [d for d in (cfg_doc.get("duties") or []) if isinstance(d, Mapping) and not is_test_duty(d)
-              and _computed(d, coupled)]
+    # torque, power and efficiency of the catalogue row, the datasheet and the report: one definition (duty_headline)
+    from motor_ai_sim import duty_headline
+    e3_now = duty_headline.config_end3d(die_doc, cfg_doc)
+    duties = [duty_headline.view(d, e3_now) for d in (cfg_doc.get("duties") or [])
+              if isinstance(d, Mapping) and not is_test_duty(d) and _computed(d, coupled)]
     classes = {str(d.get("name") or ""): _dcl.classify(d, coupled.get(str(d.get("name") or ""))) for d in duties}
     peak, rated = pick_duties(duties, classes)
 

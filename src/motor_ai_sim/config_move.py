@@ -35,18 +35,23 @@ MOVE retargets (``"<die>/<cfg>"`` -> ``"<target>/<cfg>"``):
   active_context   ``.family_context.json`` of every workspace (die / released_from /
                    transitioned_from)
   workspace memory ``.panel_settings.json`` per-motor Thermal fields, ``user_motors.json``
-                   source links
+                   source links, the last motor of an account, the source of a saved simulation
+                   (a workspace with its OWN die of that name keeps its stores: there the name means that copy)
   catalog cards    ``die`` + name of a card / preset of this configuration
   user_grants      identity ``users.json``: ``motors.configs`` / ``motors.sources`` /
                    ``motors.default``; an account that saw the configuration through the
                    OLD die gets the configuration grant on the new one (access is kept)
-  projects         ``linked_motors``, ``motor_history``, ``grant_removal_candidates``,
-                   ``project_motor_grants`` (key + ``grant_key``), the motor snapshots'
+  projects         ``linked_motors``, ``linked_productions``, ``motor_history``, ``grant_removal_candidates``,
+                   ``order_requests``, ``project_motor_grants`` (key + ``grant_key``), the motor snapshots'
                    name and access scope, ``projects/index.json``; a ``motor.move`` audit line
   cost_estimate    ``settings.target_motor`` of every project's live cost estimate (its ``revision`` goes up,
                    so an editor holding the old one gets a conflict instead of writing the old name back)
+  project_timeline ``production`` of every project's timeline: the motor whose production drives the forecast (same rule)
   production, motor_tests, cad_models, cad_rebuild_queue: their per-configuration folders and the
                    ``die`` / ``config`` their JSON records name
+  shop_allocations the purchases of OTHER productions that name this one (``shop_orders.json``)
+  digests          the activity digest of the production (``digest/store.py``): who receives it and how, its
+                   period, the draft that waits
   motor_revisions  (rename only, see above)
   production_spec_config  (rename only) the ``spec_config`` of every OTHER production of the die that reads its
                    specification from this configuration, and the ``old`` / ``new`` of its history rows; a MOVE is
@@ -82,7 +87,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
-from motor_ai_sim.die_rename import _null_cm, _read_bytes, _restore_bytes, walk_replace
+from motor_ai_sim.die_rename import (PROJECT_MOTOR_ROWS, _null_cm, _read_bytes, _restore_bytes, follow_cards, follow_digest,
+                                     follow_project_files, follow_saved_choices, follow_shop_allocations, rewrite_records)
 
 log = logging.getLogger(__name__)
 
@@ -168,37 +174,42 @@ class Ctx:
 def _json_rewrite(ctx: Ctx, store: str, path: Path, mutate: Callable[[Any], int], what: str,
                   indent: Optional[int] = 2) -> bool:
     """Read JSON ``path``, let ``mutate`` rewrite it in place (returns how many places), back it
-    up, write it atomically, register the undo.  A missing / corrupt / unchanged file is skipped."""
-    raw = _read_bytes(path)
-    if raw is None:
+    up, write it atomically, register the undo.  A missing / corrupt / unchanged file is skipped.
+    Under the store's own lock, as ``die_rename._json_file_rename``: a save in between is not lost."""
+    if not path.is_file():
         return False
-    try:
-        doc = json.loads(raw.decode("utf-8"))
-    except (ValueError, UnicodeDecodeError):
-        return False
-    n = mutate(doc)
-    if not n:
-        return False
-    ctx.add(store, path, f"{what} ({n})")
-    if ctx.dry_run:
-        return True
-    ctx.backup(path, raw)
     from motor_ai_sim import json_store
-    json_store.atomic_write_json(path, doc, indent=indent)
-    ctx.undo.append(lambda p=path, b=raw: _restore_bytes(p, b))
+    with (_null_cm() if ctx.dry_run else json_store.lock_for(path)):
+        raw = _read_bytes(path)
+        try:
+            doc = json.loads((raw or b"").decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            return False
+        n = mutate(doc)
+        if not n:
+            return False
+        ctx.add(store, path, f"{what} ({n})")
+        if ctx.dry_run:
+            return True
+        ctx.backup(path, raw)
+        json_store.atomic_write_json(path, doc, indent=indent)
+        ctx.undo.append(lambda p=path, b=raw: _restore_bytes(p, b))
     return True
 
 
 def _walk_records(ctx: Ctx, obj: Any) -> int:
     """Rewrite, in place, what a JSON record of the configuration's OWN folder (production, tests, CAD) names:
-    a move rewrites every ``die`` (as ``die_rename.walk_replace``), a rename every ``config`` equal to the old
+    a move rewrites the ``die`` of a mapping that names no configuration or this one (a purchase allocated to ANOTHER
+    configuration of the source die stays with that one: it does not move), a rename every ``config`` equal to the old
     name in a mapping whose ``die`` is absent or the configuration's die.  Returns how many values changed."""
-    if not ctx.renaming:
-        return walk_replace(obj, ctx.die, ctx.dst)
     n = 0
     if isinstance(obj, dict):
-        if (isinstance(obj.get("config"), str) and obj["config"] == ctx.cfg
-                and str(obj.get("die") or ctx.die).casefold() == ctx.die.casefold()):
+        cfg = obj.get("config")
+        if not ctx.renaming:
+            if obj.get("die") == ctx.die and (not isinstance(cfg, str) or cfg.casefold() in ("", ctx.cfg.casefold())):
+                obj["die"] = ctx.dst
+                n += 1
+        elif cfg == ctx.cfg and str(obj.get("die") or ctx.die).casefold() == ctx.die.casefold():
             obj["config"] = ctx.new_cfg
             n += 1
         for v in obj.values():
@@ -234,12 +245,22 @@ def _unique_paths(paths) -> List[Path]:
     return out
 
 
-def workspace_roots(fam: Any, glob_scope: bool) -> List[Path]:
-    """The workspace roots whose stores may name the configuration: the caller's own always; for
-    a shared-catalog die every workspace under ``WORKSPACES_ROOT`` and the process workspace too
-    (customers solve the shared motors in their own workspaces)."""
+def workspace_roots(fam: Any, glob_scope: bool, names: tuple = (), home: Optional[Path] = None) -> List[Path]:
+    """The workspace roots whose stores may name the motor: the caller's own always (an admin reads the shared die first);
+    for a shared-catalog die every workspace under ``WORKSPACES_ROOT`` and the process workspace too (customers solve the
+    shared motors in their own workspaces).
+
+    ``names``: the die names the change is about, ``home``: the ``dies`` folder it happens in.  A workspace that holds its
+    OWN die of one of those names (a private copy) is left out: there the name means the copy, which keeps its name, its
+    results and its memory - and whose rows must not block an admin's change of the shared motor."""
     from motor_ai_sim import workspace as W
-    roots = [Path(str(W.root()))]
+    own = Path(str(W.root()))
+    roots = [own]
+
+    def _reads_shared(d: Path) -> bool:
+        if home is None or _path_key(d) == _path_key(own) or _path_key(d / "dies") == _path_key(Path(home)):
+            return True
+        return not any((d / "dies" / str(n) / "die.yaml").is_file() for n in names)
     if glob_scope and W.layering():
         wr = W.workspaces_root()
         if wr is not None and Path(wr).is_dir():
@@ -248,7 +269,7 @@ def workspace_roots(fam: Any, glob_scope: bool) -> List[Path]:
             roots.append(Path(str(W.process_workspace().root)))
         except Exception:                                   # noqa: BLE001
             pass
-    return _unique_paths(roots)
+    return [r for r in _unique_paths(roots) if _reads_shared(r)]
 
 
 # ── step 1: the configuration's files land in the target die ────────────────
@@ -297,8 +318,10 @@ def _taken(d: Path, name: str, own: str) -> Optional[str]:
 
 
 def _history_files(ctx: Ctx) -> List[Path]:
+    """The saved versions of THIS configuration, ``<cfg>.<stamp>[.note].yaml``, read by the catalogue's own rule: a plain
+    ``L12.*`` also takes the versions of a configuration ``L12.5``."""
     h = ctx.src_dir.parent / ".history" / ctx.die
-    return sorted(h.glob(f"{ctx.cfg}.*.yaml")) if h.is_dir() else []
+    return sorted(p for p in h.glob("*.yaml") if ctx.fam._hist_parse_stamp(p.name, ctx.cfg)) if h.is_dir() else []
 
 
 def step_files(ctx: Ctx) -> None:
@@ -510,6 +533,7 @@ def step_workspace_memory(ctx: Ctx) -> None:
     for r in ctx.ws_roots:
         _json_rewrite(ctx, "panel_settings", r / ".panel_settings.json", _panel, "per-motor Thermal memory re-keyed")
         _json_rewrite(ctx, "my_motors", r / "user_motors.json", _mine, "source of a private copy")
+        follow_saved_choices(ctx, _json_rewrite, r, lambda ref: ctx.is_pair(ref.get("die"), ref.get("config")), ctx.retarget)
 
 
 # ── step 5: catalog cards + presets of this configuration ───────────────────
@@ -517,14 +541,10 @@ def step_workspace_memory(ctx: Ctx) -> None:
 def step_catalog_cards(ctx: Ctx) -> None:
     if ctx.copy:
         return
-    from motor_ai_sim.routes import catalog as CAT
-    from motor_ai_sim.routes import presets as PRE
     old_name = f"{ctx.die} {ctx.cfg}".casefold()
 
-    def _fix(m) -> int:
+    def _fix(m: dict) -> int:
         n = 0
-        if not isinstance(m, dict):
-            return 0
         if ctx.is_pair(m.get("die"), m.get("config")):
             ctx.retarget(m)
             n += 1
@@ -532,12 +552,7 @@ def step_catalog_cards(ctx: Ctx) -> None:
             m["name"] = f"{ctx.dst} {ctx.new_cfg}"
             n += 1
         return n
-    _json_rewrite(ctx, "catalog_cards", CAT._catalog_path(),
-                  lambda doc: sum(_fix(m) for m in ((doc.get("motors") if isinstance(doc, dict) else []) or [])),
-                  "card die / name")
-    _json_rewrite(ctx, "presets", PRE._presets_path(),
-                  lambda doc: sum(_fix(m) for m in (doc.values() if isinstance(doc, dict) else [])),
-                  "preset die / name")
+    follow_cards(ctx, _json_rewrite, ctx.ws_roots, _fix)
 
 
 # ── shared-catalog steps ─────────────────────────────────────────────────────
@@ -595,7 +610,7 @@ def step_grants(ctx: Ctx) -> None:
 def _rewrite_project(ctx: Ctx, project: dict) -> int:
     from motor_ai_sim.development import motors as M
     n = 0
-    for block in ("linked_motors", "motor_history", "grant_removal_candidates"):
+    for block in PROJECT_MOTOR_ROWS:
         for row in project.get(block) or []:
             if isinstance(row, dict) and ctx.is_pair(row.get("die"), row.get("config")):
                 ctx.retarget(row)
@@ -735,16 +750,7 @@ def _config_folder_move(ctx: Ctx, store: str, root: Path, old_dir: Path, new_dir
         ctx.undo.append(lambda: new_dir.rename(old_dir))
     else:
         new_dir = old_dir
-    from motor_ai_sim import json_store
-    for rel, raw in originals.items():
-        p = new_dir / rel
-        try:
-            doc = json.loads((raw or b"{}").decode("utf-8"))
-        except (ValueError, UnicodeDecodeError):
-            continue
-        if _walk_records(ctx, doc):
-            json_store.atomic_write_json(p, doc)
-            ctx.undo.append(lambda p=p, b=raw: _restore_bytes(p, b))
+    rewrite_records(ctx, new_dir, originals, lambda doc: _walk_records(ctx, doc))
     if audit is not None:
         ctx.after.append(audit)
 
@@ -982,46 +988,33 @@ def step_remove_source(ctx: Ctx) -> None:
     ctx.undo.append(_undo)
 
 
-def step_cost_estimates(ctx: Ctx) -> None:
-    """Every project's live cost estimate (``<project>/cost_estimate/estimate.json``) names the motor it prices in
-    ``settings.target_motor``.  Its ``revision`` goes up with the rewrite: an editor holding the old revision gets
-    the usual conflict instead of saving the old name back.  The estimate's snapshots are frozen: not rewritten."""
+def step_project_files(ctx: Ctx) -> None:
+    """The live cost estimate (``settings.target_motor``) and the timeline (``production``) of every project that names this
+    configuration; their ``revision`` goes up (``die_rename.follow_project_files``)."""
     if ctx.copy:
         return
-    from motor_ai_sim import json_store
-    from motor_ai_sim.development import cost_estimate_store as CS
-    from motor_ai_sim.development import store as PS
-    try:
-        projects = PS.list_projects()
-    except Exception:                                       # noqa: BLE001 - no project store: nothing to do
-        return
+    follow_project_files(ctx, _json_rewrite, lambda ref: ctx.is_pair(ref.get("die"), ref.get("config")), ctx.retarget,
+                         {"from": ctx.old_key, "to": ctx.new_key, "why": f"config.{ctx.mode}"})
 
-    def _m(doc: Any) -> int:
-        settings = doc.get("settings") if isinstance(doc, dict) else None
-        target = settings.get("target_motor") if isinstance(settings, dict) else None
-        if not (isinstance(target, dict) and ctx.is_pair(target.get("die"), target.get("config"))):
-            return 0
-        ctx.retarget(target)
-        try:
-            doc["revision"] = int(doc.get("revision") or 0) + 1
-        except (TypeError, ValueError):
-            pass
-        return 1
-    for project in projects:
-        pid = str(project.get("id") or "")
-        if not PS.valid_id(pid):
-            continue
-        try:
-            path = PS._file(pid, CS.ESTIMATE)
-        except ValueError:
-            continue
-        if not path.is_file():
-            continue
-        with (_null_cm() if ctx.dry_run else json_store.lock_for(path)):
-            if _json_rewrite(ctx, "cost_estimate", path, _m, "target motor") and not ctx.dry_run:
-                ctx.after.append(lambda pid=pid: CS.audit(pid, ctx.actor or "system", "target_motor.follow",
-                                                          {"from": ctx.old_key, "to": ctx.new_key,
-                                                           "why": f"config.{ctx.mode}"}))
+
+def step_shop_allocations(ctx: Ctx) -> None:
+    """The purchases of other productions that were allocated to this configuration's production."""
+    if ctx.copy:
+        return
+    from motor_ai_sim.production import store as PR
+    slug = PR._safe_slug
+    die, cfg = (ctx.die, ctx.cfg) if ctx.dry_run else (ctx.dst, ctx.new_cfg)
+    try:
+        own = PR.production_root() / slug(die) / slug(cfg)
+    except Exception:                                       # noqa: BLE001
+        return
+    follow_shop_allocations(ctx, _json_rewrite, own, lambda ref: ctx.is_pair(ref.get("die"), ref.get("config")), ctx.retarget)
+
+
+def step_digest(ctx: Ctx) -> None:
+    """The activity digest of the configuration's production; a copy has no production."""
+    if not ctx.copy:
+        follow_digest(ctx, _json_rewrite, lambda ref: ctx.is_pair(ref["die"], ref["config"]), ctx.retarget)
 
 
 def step_motor_revisions(ctx: Ctx) -> None:
@@ -1177,8 +1170,8 @@ def step_config_archive(ctx: Ctx) -> None:
 
 LOCAL_STEPS = (step_files, step_optimization_runs, step_fields, step_duty_results, step_context, step_workspace_memory,
                step_catalog_cards)
-GLOBAL_STEPS = (step_grants, step_projects, step_cost_estimates, step_production_spec_config, step_production,
-                step_motor_tests, step_motor_revisions, step_display_state, step_production_lifecycle, step_object_registry, step_public_documents, step_cad,
+GLOBAL_STEPS = (step_grants, step_projects, step_project_files, step_production_spec_config, step_production,
+                step_shop_allocations, step_digest, step_motor_tests, step_motor_revisions, step_display_state, step_production_lifecycle, step_object_registry, step_public_documents, step_cad,
                 step_manual)
 #: configuration archive (coordinator 2026-11-22; round 3 of #820): the new name archived first, the old name dropped LAST,
 #: after the source file is gone - a reader never sees either name active while the files move
@@ -1259,7 +1252,7 @@ def _run_locked(fam: Any, die: str, cfg: str, dst: str, *, src_dir: Path, dst_di
                 copy: bool, glob_scope: bool, actor: str, new_cfg: str, runs_fallback: Optional[Path]) -> Dict[str, Any]:
     preflight(fam, die, cfg, dst, copy=copy, new_cfg=new_cfg, glob_scope=glob_scope)
     ctx = Ctx(fam=fam, die=die, cfg=cfg, dst=dst, src_dir=src_dir, dst_dir=dst_dir, dry_run=dry_run,
-              copy=copy, glob_scope=glob_scope, ws_roots=workspace_roots(fam, glob_scope), actor=actor,
+              copy=copy, glob_scope=glob_scope, ws_roots=workspace_roots(fam, glob_scope, (die, dst), src_dir.parent), actor=actor,
               new_cfg=new_cfg, runs_fallback=runs_fallback)
     if not dry_run:
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")

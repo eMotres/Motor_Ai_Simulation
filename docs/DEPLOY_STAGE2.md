@@ -74,6 +74,8 @@ is not a worker path, or if a worker prefix names no route.
 | `/api/geometry`, `/api/config`, `/api/winding`, `/api/mesh`, `/api/parts`, `/api/materials` (the assignment) - they read and write the workspace's live in-memory machine that the solvers read | `/api/health`, `/api/version`, `/api/notice`, `/api/admin/live` |
 | `/api/family/report` - reads the four solver routers' last-result stores | |
 | `/api/catalog/{id}/passport` - minutes of FEM inside the request | |
+| `/api/family/activate`, `/api/family/cancel_running` - loading a motor asks what runs in the workspace, and refuses or stops it (2026-12-24; on the API the answer was always "nothing") | `/api/family/deactivate`, `/api/family/reattach` |
+| `/api/flight/runs` - long flights are jobs of the queue (2026-12-24; on the API every start was refused) | `/api/flight/run` - the short flight, answered inside its request |
 | `/mcp` - an agent's `simulate` queues a job and `get_job` reads it back from the same queue | |
 
 Consequences the owner should know: (a) the whole simulation workbench (and MCP) is served by the process that is restarted
@@ -96,7 +98,8 @@ may run only once runs in exactly one place.
 |---|---|---|
 | the job queue: waiting / running / cancelled sets, per-account fairness counters, 512 records | `jobs.InProcessQueue` | exists **only in the worker** (admission guard refuses in the API role). `GET /api/jobs`, cancel and every progress route are worker paths, so a poll always reaches the process that holds the run |
 | job record files `<ws>/.jobs.json` (written on submit / finish; a crash leaves `queued` / `running`) | `jobs._save`, `live_status._jobs` | atomic replace; the worker marks leftovers `interrupted` at start (`recover_stale_records`) so a crash can never hold the next deploy's idle check for ever; the worker's live status counts its in-memory queue, not the files |
-| progress registry, field-view gate and dedupe, solve pool (child processes), job-usage meter and its sampler threads | `progress`, `field_jobs`, `solve_pool`, `job_usage` | all created lazily by a job -> worker only. Admin -> Servers asks the worker for its queue (`cluster_monitor.jobs_view` -> `GET /api/worker/state`); CPU accounting now sees a process tree that contains only jobs |
+| progress registry, field-view gate and dedupe, solve pool (child processes), job-usage meter and its sampler threads | `progress`, `field_jobs`, `solve_pool`, `job_usage` | all created lazily by a job -> worker only. Admin -> Servers asks the worker for its queue (`cluster_monitor.jobs_view` -> `GET /api/worker/state`) and stops a job there (`worker_client.stop_job` -> `POST /api/worker/state`); CPU accounting now sees a process tree that contains only jobs |
+| "is this motor being computed?" asked on the API: the archive of a configuration or a die, the running work per motor in the admin's Motors list, the activity feed | `config_archive`, `die_archive`, `job_status`, `routes/admin_analytics` | `worker_client.live_runs` / `cluster_monitor.jobs_view` (2026-12-24). A worker that does not answer is `WorkerSilent`, never "nothing runs": the archive of a configuration answers 503 then |
 | optimizer campaign slots (`_scan_state`, `_scan_lock`, DOE / descent / auto state), static-3D solve worker, report progress | `routes/optimization`, `routes/static3d`, `report_progress` | worker paths (start, progress, cancel) - one process holds the state and its three routes |
 | the "last result" slots, the geometry singleton, the FEM / thermal / mechanical caches (per workspace) | `workspace.WorkspaceState` | live in the worker; the routes that read or write them are worker paths; **cross-process changes are announced** - see 2.3 |
 | BYO remote jobs (`remote_jobs.json`) | `compute_nodes` | file store, lock now cross-process (2.4) |
@@ -171,7 +174,7 @@ Verified with real
 | append-only logs (`auth_events.jsonl`, `mcp_audit.jsonl`, `api.log`) | all | `O_APPEND` single-line writes; the "trim to the second half" at 20 MB can race with an append - a lost audit line, accepted |
 | per-workspace stores of the solvers (`.last_*`, ledger, scan cache) | worker only | single writer |
 | `production/` store, `verification/` store, `support_store` tickets / chats, `nda_signatures.jsonl`, `data_sharing_audit`, `agent_keys.json`, `oauth_grants.json` | API only (colours overlap only while the old one drains in-flight requests) | **not locked**: the overlap is the drain window and the old colour receives no new request; residual risk, see 6 |
-| `motor_config.yaml` of a workspace: `PATCH /api/materials|parts|winding|mesh` (worker) vs `family.activate -> update_mesh_config` (API, admin only) | both | not locked; admin-only operations, seconds apart; residual risk |
+| `motor_config.yaml` of a workspace: `PATCH /api/materials|parts|winding|mesh`, `family.activate -> update_mesh_config` (worker), presets (API) | both | **locked**, written as a whole (`config.edit_config_text`, 2026-12-24); the geometry routes still write it themselves |
 
 ### 2.5 SSE, websockets, long polls
 

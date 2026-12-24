@@ -844,7 +844,7 @@ const DutyCycleEditor: React.FC = () => {
                 ) : (
                   <Tooltip {...TIP_PROPS} title={lim.s2_note ?? ''}>
                     <Typography sx={{ ...lbl, cursor: 'help', fontFamily: 'monospace' }}>
-                      {tx('s2SettlesBelowEveryLimit')}
+                      {lim.s2_s1_established === false ? tx('s2NoTimeFound') : tx('s2SettlesBelowEveryLimit')}
                     </Typography>
                   </Tooltip>
                 )}

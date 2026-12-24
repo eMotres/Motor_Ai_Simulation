@@ -183,3 +183,11 @@ def test_other_modes_keep_the_end_caps_off(em_run):
     for f in (openf, robot):
         assert f["cooling"]["housing_end_faces"]["mode"] == "off"
         assert f["cooling"]["heat_budget"]["housing_end_faces_W"] == 0.0
+
+
+def test_a_joint_in_still_air_alone_settles_on_one_wall_temperature(em_run):
+    """Its wall jumped 1369, 139, 1792, 89 C from pass to pass and the fourth pass was the answer: a winding of 112 C where 30 W leave
+    through still air only.  The balance is near 600 C."""
+    f = _solve(cooling_mode="robotics", end_faces="none")
+    assert 540.0 < f["components"]["stator"]["avg"] < 610.0
+    assert f["components"]["winding"]["avg"] > f["components"]["stator"]["avg"]

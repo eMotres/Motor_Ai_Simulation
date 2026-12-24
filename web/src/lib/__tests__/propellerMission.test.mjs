@@ -197,3 +197,32 @@ test('third review: failure messages are translation keys with parameters, never
   assert.equal(M.failureMessage({ rule: 'hover_end', detail: 'x', params: { reason: 'motor_voltage_infeasible', V: null } }).key, 'propMissionPointReason_motor');
   assert.equal(M.failureMessage({ rule: 'no_curve', detail: 'English' }), null);
 });
+
+t('the refined propeller is drawn and stored with the motor of its run, not with a fixed 40 mm L12', () => {
+  // the band the motor covers: half the picker row's diameter; unknown = no band
+  assert.equal(M.runMotorRadiusMm({ card_id: 'cat_c', die: null, config: null }, motors), 15);
+  assert.equal(M.runMotorRadiusMm({ card_id: null, die: 'CIANO14 40', config: 'L12' }, motors), 20);
+  assert.equal(M.runMotorRadiusMm({ card_id: null, die: 'OLD DIE', config: 'L1' }, motors), null);
+  assert.equal(M.runMotorRadiusMm({ card_id: 'gone' }, motors), null);
+  assert.equal(M.runMotorRadiusMm(null, motors), null);
+  // the draft opens in the Designer at the operating point of the same motor
+  const points = { L12: { die: 'CIANO14 40', config: 'L12' }, L20: { die: 'CIANO14 40', config: 'L20' } };
+  assert.equal(M.draftOperatingPoint({ die: 'CIANO14 40', config: 'L20' }, points), 'L20');
+  assert.equal(M.draftOperatingPoint({ die: 'OTHER', config: 'L20' }, points), 'L12');
+  assert.equal(M.draftOperatingPoint({ card_id: 'cat_b', die: null, config: null }, points), 'L12');
+  assert.equal(M.draftOperatingPoint(null, {}), 'L12');
+});
+
+t('an own propeller says at which speeds its curve leaves the section data', () => {
+  const flags = ['polar_beyond_table:2000-9500', 'prandtl_glauert:2000-9500', 're_outside_tables:2000-5500'];
+  assert.deepEqual(M.sectionDataRanges(flags), [{ flag: 'polar_beyond_table', from: 2000, to: 9500 }, { flag: 're_outside_tables', from: 2000, to: 5500 }]);
+  assert.deepEqual(M.sectionDataRanges(['re_outside_tables', 'static_data_only']), []);     // a run stored before the ranges
+  assert.deepEqual(M.sectionDataRanges(undefined), []);
+});
+
+t('a run stored by another version of the model is marked', () => {
+  assert.equal(M.runIsOutdated('propeller-mission-1', 'propeller-mission-2'), true);
+  assert.equal(M.runIsOutdated('propeller-mission-2', 'propeller-mission-2'), false);
+  assert.equal(M.runIsOutdated(undefined, 'propeller-mission-2'), true);
+  assert.equal(M.runIsOutdated('propeller-mission-1', undefined), false);      // the options are not loaded yet
+});

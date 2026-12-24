@@ -447,11 +447,60 @@ def test_presets_produce_the_right_amount_of_silicon(preset, bridges, switches):
     assert all(len(v) == 1 for v in per_bridge.values())
 
 
-def test_two_inverters_report_the_measured_electrical_shift():
-    coils = tp.coils_from_winding(12, 10)
+@pytest.mark.parametrize("slots, poles, single_layer, shift", [
+    (12, 10, True, 0.0),      # A = coils 1 and 4, 180 deg apart, wound opposite
+    (12, 14, True, 0.0),
+    (12, 10, False, 30.0),    # the dual three-phase 12-slot / 10-pole winding
+    (12, 14, False, 30.0),
+    (24, 28, False, 30.0),
+    (24, 22, True, 30.0),
+    (12, 8, True, 0.0),
+])
+def test_two_inverters_report_the_measured_electrical_shift(
+        slots, poles, single_layer, shift):
+    """Read phase by phase.  Over a whole balanced set the coil phasors sum to
+    ZERO, so an angle of that sum is rounding noise (it read 263 deg here)."""
+    coils = tp.coils_from_winding(slots, poles, single_layer=single_layer)
     t = tp.build_topology(preset="two_3ph", coils=coils)
-    assert t.bridges[1].phase_shift_deg != 0.0
+    assert t.bridges[1].phase_shift_deg == pytest.approx(shift, abs=1e-6)
     assert any("deg electrical" in n for n in t.notes)
+
+
+def test_a_split_that_is_not_two_balanced_sets_is_refused():
+    """9 slots / 8 poles: the odd coils hold phases A, B, C as 2, 2, 1."""
+    coils = tp.coils_from_winding(9, 8, single_layer=False)
+    with pytest.raises(tp.TopologyError) as exc:
+        tp.build_topology(preset="two_3ph", coils=coils)
+    assert "unequal number of coils per phase" in str(exc.value)
+
+
+def test_a_custom_mapping_of_two_inverters_gets_its_real_shift():
+    """The same two sets as the preset, typed by hand, are the same circuit."""
+    coils = tp.coils_from_winding(12, 10, single_layer=False)
+    mapping = [{"coil": c.index, "bridge": "INV1" if c.index % 2 else "INV2",
+                "leg": c.phase} for c in coils]
+    t = tp.build_topology(preset="custom", coils=coils, mapping=mapping)
+    by_id = {b.id: b for b in t.bridges}
+    assert by_id["INV1"].phase_shift_deg == 0.0
+    assert by_id["INV2"].phase_shift_deg == pytest.approx(30.0, abs=1e-6)
+
+
+def test_the_capacitor_current_uses_the_real_set_shift(synth_dir):
+    """Two inverters on sets that are IN PHASE switch together: the link
+    carries twice the ripple of one of them.  A wrong shift hid part of it."""
+    one = lo.solve_controller(_synth_request(topology="one_3ph"))
+    two = lo.solve_controller(_synth_request(topology="two_3ph",
+                                             set_split="power_split"))
+    assert two["topology"]["bridges"][1]["phase_shift_deg"] == 0.0
+    assert two["dc_link"]["i_cap_rms_A"] == pytest.approx(
+        one["dc_link"]["i_cap_rms_A"], rel=0.02)
+
+
+def test_a_typed_zero_shift_is_drawn_as_zero():
+    from motor_ai_sim.routes import controller as rc
+    topo = rc._rebuild_topology({"standalone": True, "n_inverters": 2,
+                                 "phase_shift_deg": 0.0})
+    assert topo.bridges[1].phase_shift_deg == 0.0
 
 
 def test_custom_mapping_refuses_a_coil_driven_twice():
@@ -870,6 +919,34 @@ def test_route_solves_caches_and_lists(synth_dir, monkeypatch, tmp_path):
     assert c.get("/api/controller/history").json()["entries"]
 
 
+def test_a_corrected_card_is_solved_again_not_served_from_history(
+        synth_dir, monkeypatch):
+    """A card can be corrected in place (overwrite, no deploy).  The run key
+    must carry the card's content, or the old losses come back for the new
+    numbers."""
+    import copy
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from motor_ai_sim.routes import controller as rc
+    monkeypatch.setattr(rc, "_HISTORY", rc._RH.history_for("controller.solve"))
+    app = FastAPI(); app.include_router(rc.router)
+    c = TestClient(app)
+    body = _synth_request(i_phase_rms_A=101.0)
+    first = c.post("/api/controller/solve?fresh=true", json=body).json()
+    again = c.post("/api/controller/solve", json=body).json()
+    assert again["cached"] is True
+
+    card = copy.deepcopy(_synthetic_card())
+    for q in card["r_ds_on"]["curves"][0]["points"]:
+        q["r_mohm"] = 2.0 * R_SYN_MOHM
+    dv.write_card(card, overwrite=True)
+    fixed = c.post("/api/controller/solve", json=body).json()
+    assert fixed["cached"] is False
+    assert fixed["losses"]["conduction_W"] == pytest.approx(
+        2.0 * first["losses"]["conduction_W"], rel=1e-3)
+
+
 # ---------------------------------------------------------------------------
 # p_ac_W is resolved from the duty — never typed (owner 2026-09-22 production
 # bug: "Error: p_ac_W is required" on the Controller tab, CIANO14 50 edited /
@@ -914,6 +991,22 @@ def _solve(body):
     app = FastAPI(); app.include_router(rc.router)
     c = TestClient(app)
     return c.post("/api/controller/solve?fresh=true", json=body)
+
+
+def test_no_device_is_refused_never_replaced_by_the_first_card(synth_dir, monkeypatch):
+    """With nothing chosen the route took the first card of the list (an 800 A
+    IGBT module) and answered as if the user had chosen it."""
+    from motor_ai_sim.routes import controller as rc
+    monkeypatch.setattr(rc, "_HISTORY", rc._RH.history_for("controller.solve"))
+    _patch_duty(monkeypatch, {}, {}, {})
+    for body in (_duty_solve_body(device=None, i_phase_rms_A=50.0, p_ac_W=1000.0, v_dc_V=100.0),
+                 {"standalone": True, "v_dc_V": 100.0, "i_phase_rms_A": 50.0,
+                  "f_elec_hz": 250.0, "f_carrier_hz": 20_000.0,
+                  "modulation_index": 0.8, "power_factor": 0.9}):
+        r = _solve(body)
+        assert r.status_code == 422, r.text
+        d = r.json()["detail"]
+        assert d["error"] == "no_device" and d["fields"] == ["device"]
 
 
 def test_p_ac_w_resolves_from_a_steady_coupled_record(synth_dir, monkeypatch):
@@ -1320,13 +1413,38 @@ def test_modulation_index_resolves_from_the_dutys_own_pwm_record(
     """A duty actually solved with PWM knows its own modulation index —
     that real number wins over anything this route could derive."""
     node = _sine_node(inv_extra={"v_dc_V": 750.4, "m": 0.87})
-    _patch_duty(monkeypatch, node, cfg_doc={"battery": _BATTERY})
+    _patch_duty(monkeypatch, node, cfg_doc={})       # the record's own bus
     r = _solve(_duty_solve_body(power_factor=None, v_dc_V=None))
     assert r.status_code == 200, r.text
     out = r.json()
+    assert out["point"]["v_dc_V"] == pytest.approx(750.4)
     assert out["point"]["modulation_index"] == pytest.approx(0.87, abs=1e-3)
     assert "PWM" in out["sources"]["modulation_index"] or \
         "inverter block" in out["sources"]["modulation_index"]
+
+
+def test_a_pwm_records_modulation_index_moves_with_the_bus(synth_dir, monkeypatch):
+    """The machine needs the same volts at the same point: m 0.96 on 800 V is
+    m 1.28 on the empty 600 V pack - over the linear range, and it must say so.
+    The displacement power factor belongs to the machine and does not move."""
+    node = _sine_node(rpm=6000.0, T_Nm=60.0, P_loss_W=1500.0, i_A=60.0,
+                      inv_extra={"v_dc_V": 800.0, "m": 0.96})
+    _patch_duty(monkeypatch, node, cfg_doc={})
+    full = _solve(_duty_solve_body(power_factor=None, v_dc_V=None)).json()
+    r = _solve(_duty_solve_body(power_factor=None, v_dc_V=600.0))
+    assert r.status_code == 200, r.text
+    low = r.json()
+    assert full["point"]["modulation_index"] == pytest.approx(0.96, abs=1e-3)
+    assert low["point"]["modulation_index"] == pytest.approx(1.28, abs=1e-3)
+    assert low["point"]["power_factor"] == pytest.approx(
+        full["point"]["power_factor"], abs=1e-3)
+    assert "800 V" in low["sources"]["modulation_index"]
+    assert "600 V" in low["sources"]["modulation_index"]
+    assert any("modulat" in w.lower() for w in low["warnings"]), low["warnings"]
+    # a typed index is the caller's own number and is never moved
+    typed = _solve(_duty_solve_body(power_factor=None, v_dc_V=600.0,
+                                    modulation_index=0.5)).json()
+    assert typed["point"]["modulation_index"] == pytest.approx(0.5, abs=1e-3)
 
 
 def _rms_pf(v1_peak, i1_rms, p_ac):

@@ -203,7 +203,7 @@ def _describe(spec: dict, lang: str, *, field_id: str = "", top: bool = False) -
     if spec.get("required_any"):
         out["at_least_one_of"] = spec["required_any"]
     if spec.get("ordered_pairs"):
-        out["ordered_pairs"] = spec["ordered_pairs"]
+        out["ordered_pairs"] = spec["ordered_pairs"]          # [lowest, highest]: refused at submit when the first is above the second
     if spec.get("properties"):
         out["properties"] = [_describe(p, lang, field_id=field_id) for p in spec["properties"]
                              if (field_id, p["id"]) not in EXCLUDED_PROPERTIES]

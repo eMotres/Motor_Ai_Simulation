@@ -22,6 +22,8 @@ t('adding a part gives it values from the stage, removing it makes it derived ag
   assert.equal(car.pin_diameter_mm, 8); assert.equal(car.n_posts, 3); assert.equal(car.n_plates, 2);
   const fix = E.defaultPart('ring_rim_fixation', s);
   assert.equal(fix.b_ring_mm, 4); assert.equal(fix.m_n_mm, 0.5); assert.equal(fix.d_f_ring_mm, 56.25);   // 0.5 x (110 + 2.5)
+  const ring = { ...stage().gears.ring, x: 0.5, extra: { hf_star: 1.4 } };                      // the server's root circle: m (z + 2 (1.4 - 0.5))
+  assert.equal(E.defaultPart('ring_rim_fixation', { ...stage(), gears: { ...stage().gears, ring } }).d_f_ring_mm, 55.9);
   s = E.setPart(s, 'planet_pin', null);
   assert.equal(E.getPart(s, 'planet_pin'), null);
   assert.equal(s.extra.n_bearings_per_planet, 2);                                          // untouched

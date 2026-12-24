@@ -246,7 +246,9 @@ const FemFieldChart: React.FC<Props> = ({ gamma_deg = 0, rotor_angle_deg = 0,
         // 2026-09-05 with "reading 'toFixed'" — they were simply absent).
         A_z_min: 0, A_z_max: 0, B_mag_max: 0,
         T_em_Nm: Number(t.summary?.T_em_avg_Nm ?? 0), P_cu_W: computedNumber(t.summary?.P_stranded_W),
-        P_fe_W: computedNumber(t.summary?.P_core_W), P_mag_eddy_W: computedNumber(t.summary?.P_solid_W),
+        P_fe_W: computedNumber(t.summary?.P_core_W), 
+        // the magnets alone; a run from before the split has only magnets + shaft + sleeve
+        P_mag_eddy_W: computedNumber(t.summary?.P_mag_W ?? t.summary?.P_solid_W),
         P_loss_total_W: computedNumber(t.summary?.P_loss_total_W), P_mech_W: Number(t.summary?.P_mech_W ?? (t.summary?.shaft_convention === 'fe_on_shaft_k3d_v1' ? NaN : 0)),
         ...(t.summary?.shaft_convention === 'fe_on_shaft_k3d_v1' ? { shaft_convention: t.summary.shaft_convention } : {}),
         efficiency: computedNumber(t.summary?.efficiency), freq_Hz: 0, rpm: Number(t.summary?.rpm ?? 0),

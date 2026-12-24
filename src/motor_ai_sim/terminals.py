@@ -249,11 +249,18 @@ def duty_terminal_budget(
         return None
     if not info["stated"]:
         return None
+    # ``I_phase_rms_A`` is the terminal current the run was ASKED for.  A voltage /
+    # PWM / waveform run also stores the current it FOUND, and the leads carry that
+    # one.  It is the current of one winding: the line of a delta carries sqrt(3) of
+    # it.  A stored answer that is no positive number gives no budget, never the request.
+    solved = s.get("I_phase_rms_solved_A")
     try:
-        cur = float(s.get("I_phase_rms_A"))
+        cur = float(s.get("I_phase_rms_A") if solved is None else solved)
     except (TypeError, ValueError):
         return None
-    if not cur > 0.0:
+    if solved is not None and str(s.get("star_delta") or "star").lower().startswith("d"):
+        cur *= math.sqrt(3.0)
+    if not (math.isfinite(cur) and cur > 0.0):
         return None
     blk = terminals_block or {}
     t_src = "terminals.lead_temp_c"

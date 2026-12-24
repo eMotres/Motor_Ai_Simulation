@@ -51,6 +51,27 @@ def test_notice_expires(monkeypatch, tmp_path):
     assert L.read_notice() is None
 
 
+def test_two_notices_at_the_same_moment_are_both_accepted(monkeypatch, tmp_path):
+    """The release script and an administrator: with one temporary name for both, one of them took the file of the other away."""
+    import threading
+    _reset(monkeypatch, tmp_path)
+    failed = []
+
+    def announce(who):
+        for _ in range(150):
+            try:
+                L.set_notice({"en": who}, minutes=2)
+            except OSError as exc:
+                failed.append(exc)
+    threads = [threading.Thread(target=announce, args=("w%d" % i,)) for i in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert not failed
+    assert L.read_notice()["message"]["en"].startswith("w") and [p.name for p in tmp_path.iterdir()] == ["notice.json"]
+
+
 def test_routes_admin_or_loopback(monkeypatch, tmp_path):
     _reset(monkeypatch, tmp_path)
     from fastapi import FastAPI

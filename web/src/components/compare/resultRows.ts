@@ -603,7 +603,7 @@ export function mechanicalInputsFromResult(
     put(out, 'contacts', pairs.map((p) => {
       const c = stress?.contacts?.[p] ?? st.contacts[p];
       if (!c) return `${p}:—`;
-      return `${p}:${c.type}${c.type === 'separation' ? ` µ${c.mu}` : ''}`;
+      return `${p}:${c.type}${c.type === 'separation' ? ` µ${c.mu}` : ''}${c.type === 'keyed' && c.fit_mm != null ? ` fit ${c.fit_mm} mm` : ''}`;
     }).join(' · '));
   }
   // The band is the part the whole tab is about; which one it is belongs

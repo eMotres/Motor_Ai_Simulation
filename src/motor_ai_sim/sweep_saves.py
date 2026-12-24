@@ -262,7 +262,7 @@ def _atomic_write(target: Path, text: str) -> None:
     either the old file or the whole new one, never a half-written one.
 
     EXISTING target: the temporary file is private (``mkstemp``: 0600) while the content is written, then gets the target's
-    mode (``fchmod``) BEFORE the rename; if the target cannot be read or the mode cannot be applied the replacement is
+    mode (``fchmod``, ``chmod`` where the system has none) BEFORE the rename; if the target cannot be read or the mode cannot be applied the replacement is
     ABORTED (old file stays, temporary file removed, error raised).  Owner / group are copied best effort.
     NEW target: the temporary file is created with ``os.open(..., 0o666)`` so the kernel applies the umask exactly as for a
     plainly written file (no computed mode; the process umask is never read or changed)."""
@@ -280,7 +280,10 @@ def _atomic_write(target: Path, text: str) -> None:
             fh.write(text)
             fh.flush()
             if st is not None:
-                os.fchmod(fh.fileno(), st.st_mode & 0o7777)
+                if hasattr(os, "fchmod"):
+                    os.fchmod(fh.fileno(), st.st_mode & 0o7777)
+                else:                                           # Windows before Python 3.13
+                    os.chmod(name, st.st_mode & 0o7777)
                 if hasattr(os, "fchown"):
                     try:
                         os.fchown(fh.fileno(), st.st_uid, st.st_gid)

@@ -111,8 +111,9 @@ def _fake_rating(monkeypatch, *, block=None):
     calls = []
 
     def _rate(body, *, cooling, rpm, coil_temp_c, magnet_temp_c, duty, mode,
-              time_to_limit=None, pwm=False):
+              time_to_limit=None, pwm=False, bearing_temp_c=None):
         calls.append({"cooling": dict(cooling or {}), "duty": duty,
+                      "bearing_temp_c": bearing_temp_c,
                       "mode": mode, "rpm": rpm, "coil_temp_c": coil_temp_c,
                       "magnet_temp_c": magnet_temp_c,
                       "time_to_limit": dict(time_to_limit or {})})
@@ -169,12 +170,12 @@ def test_continuous_stops_the_loop_exactly_as_limits_does(client, monkeypatch):
     # unchanged by asking for the rating.
     assert seen["coil_in"][:2] == [120.0, 200.0], seen["coil_in"]
     assert c["limited"]["part"] == "winding"
-    # …and the S1 verification ran on top, at the rating's OWN estimated
+    # …and the S1 verification ran on top, first at the rating's OWN estimated
     # winding temperature (103.0 °C from _RATING_BLOCK) — the fake thermal
-    # solve never settles near the magnet's 149.7 °C card, so it used its
-    # full pass budget (three since 2026-10-19) and reported the miss rather
-    # than a false "verified".
-    assert seen["coil_in"][2:] == [103.0, 103.0, 103.0]
+    # solve holds the winding at 430 °C, 230 K over its card at any current,
+    # so it used its full pass budget (three since 2026-10-19) and reported
+    # the miss rather than a false "verified".
+    assert seen["coil_in"][2] == 103.0 and len(seen["coil_in"][2:]) == 3
     cr = c["continuous_rating"]
     assert cr["verified"] is False
     assert cr["verification_passes"] == 3
@@ -184,7 +185,8 @@ def test_continuous_stops_the_loop_exactly_as_limits_does(client, monkeypatch):
     assert c["coil_temp_c"] == 200.0
     assert cr["record_is_s1"] is False
     assert cr["verification_status"] == "failed"
-    assert cr["verification_trial"]["actual_c"] == 95.0
+    assert cr["verification_trial"]["limiting_part"] == "winding"
+    assert cr["verification_trial"]["actual_c"] == 430.0
     assert cr["I_cont_A_rms"] == _RATING_BLOCK["I_cont_A_rms"]
     assert "NOT VERIFIED" in cr["headline"]
     # …and the setpoint's own story survives, unabbreviated.
@@ -302,9 +304,15 @@ def _fake_verify(monkeypatch, *, winding_max_at, magnet_max_at):
     return seen
 
 
+def _coils_at(i):
+    """Hottest coil of a winding that carries the rating's own 103 °C mean at
+    the rating's own 34.36 A and follows I² from the 30 °C air."""
+    return 35.0 + 73.0 * (i / 34.36) ** 2
+
+
 def test_a_verification_within_3k_is_accepted_in_one_pass(client, monkeypatch):
     _fake_rating(monkeypatch, block=dict(_RATING_BLOCK))    # magnet, 149.7 °C
-    seen = _fake_verify(monkeypatch, winding_max_at=lambda i: 100.0,
+    seen = _fake_verify(monkeypatch, winding_max_at=_coils_at,
                         magnet_max_at=lambda i: 149.2)       # 0.5 K under
     c = _run(client, solve_to="continuous")
     cr = c["continuous_rating"]
@@ -334,7 +342,7 @@ def test_a_miss_over_3k_triggers_one_correction_pass_and_can_converge(
     # under 30 A, where this fixture settles comfortably inside the card.
     def magnet_fn(i):
         return 200.0 if i > 30.0 else 149.2
-    seen = _fake_verify(monkeypatch, winding_max_at=lambda i: 50.0,
+    seen = _fake_verify(monkeypatch, winding_max_at=_coils_at,
                         magnet_max_at=magnet_fn)
     c = _run(client, solve_to="continuous")
     cr = c["continuous_rating"]

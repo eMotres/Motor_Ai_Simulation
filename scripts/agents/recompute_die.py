@@ -12,17 +12,20 @@ no account is named in this file), or give ``--rows-file`` (the answer saved as 
 An EMPTY list ends the run: "nothing to recompute".
 
 What one job does is the RECIPE (``--recipe``, a python file copied into the job folder as ``recipe.py``; the contract below).  The helper adds nothing to the
-physics: the recipe is where the Simulation preset, the points, the coupled thermal + mechanics of the key points and the cogging (20 C, 120 steps or more) live, and
-it is what saves into the SAME motor through a take (a configuration take per job: ``POST /api/take``, ``X-Take-Id`` on every call, the promote path of the take).
+physics: the recipe is where the Simulation preset, the points, the coupled thermal + mechanics of the key points and the cogging (20 C, 120 steps or more) live.
+A job has NO network, so it only computes and leaves its results in ``result.json`` (without that file the job counts as failed).  Saving into the SAME motor is the
+second step: the session that holds the take reads ``result.json`` and saves through the site under ``agent-account run`` (``~/jobs/RECIPE_recompute_and_save.md``).
 When a row of the older sheet is replaced the mark goes with it (the server files a fresh row); ``GET /api/takes/recompute`` is the check that the list is empty.
 
     python3 recipe.py --die "<die>" --config "<config>" --stale stale.json --out result.json
 
-``stale.json`` = ``[{"config", "duty", "kind", "reason": "older_sheet" | "older_build", "older_sheet": {...} | "stored_build_sig": ...}]`` of that configuration; the recipe exits 0 when every row was recomputed and saved.
+``stale.json`` = ``[{"config", "duty", "kind", "reason": "older_sheet" | "older_build", "older_sheet": {...} | "stored_build_sig": ...}]`` of that configuration; the recipe exits 0 when every row was recomputed and is in ``result.json``.
+Every job starts with a fresh copy of the material and wire library.  A job of the same name that waits or runs is left alone; an older ``result.json`` becomes ``result.json.before``.
 Priority ``background`` (nobody waits for it); the size of a job is ``--cpus`` / ``--mem`` (default 4 / 12)."""
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -49,7 +52,9 @@ def plan(rows: List[dict]) -> List[dict]:
 
 
 def job_tag(die: str, config: str) -> str:
-    return "recompute-%s-%s" % (slug(die), slug(config))
+    """The folder and job name; the launcher takes 40 characters at most, a longer one ends in a check sum of the full names."""
+    tag = "recompute-%s-%s" % (slug(die), slug(config))
+    return tag if len(tag) <= 40 else "%s-%s" % (tag[:33].rstrip("-"), hashlib.sha256(("%s\n%s" % (die, config)).encode()).hexdigest()[:6])
 
 
 def write_job(entry: dict, die: str, recipe: Path, session: str, cpus: int, mem: int) -> Path:
@@ -57,10 +62,12 @@ def write_job(entry: dict, die: str, recipe: Path, session: str, cpus: int, mem:
     tag = job_tag(die, entry["config"])
     d = JOBS / tag
     d.mkdir(parents=True, exist_ok=True)
+    if (d / "result.json").exists():
+        (d / "result.json").replace(d / "result.json.before")
     (d / "stale.json").write_text(json.dumps(entry["rows"], indent=1), encoding="utf-8")
     (d / "recipe.py").write_bytes(recipe.read_bytes())
     (d / "job.json").write_text(json.dumps({
-        "schema": 1, "die": die, "configuration": entry["config"], "kind": "recompute", "session": session, "points_total": len(entry["rows"]),
+        "schema": 1, "die": die, "configuration": entry["config"], "kind": "recompute", "session": session, "points_total": len(entry["rows"]), "result": "result.json",
         "note": "recompute after a whole-motor save (sheet changed): %s" % ", ".join(entry["duties"])}, indent=1), encoding="utf-8")
     run = d / "run.sh"
     run.write_text("#!/bin/bash\ncd /job\npython3 recipe.py --die %s --config %s --stale stale.json --out result.json\n" % (shlex.quote(die), shlex.quote(entry["config"])), encoding="utf-8")
@@ -73,6 +80,32 @@ Runner = Callable[[List[str]], "subprocess.CompletedProcess"]
 
 def _run(cmd: List[str]) -> "subprocess.CompletedProcess":
     return subprocess.run(cmd, capture_output=True, text=True)
+
+
+LAUNCHER = ["sudo", "-n", "motres-agent-job"]                   # -n: never wait for a password
+
+
+def _last_line(r) -> str:
+    return ((r.stdout or "").strip() or (r.stderr or "").strip()).split("\n")[-1]
+
+
+def queue(entry: dict, die: str, recipe: Path, session: str, cpus: int, mem: int, run: Runner) -> str:
+    """Create and submit the job of one configuration; returns "" or why it was not queued."""
+    tag = job_tag(die, entry["config"])
+    r = run(LAUNCHER + ["status", tag])
+    try:
+        busy = [x["state"] for x in json.loads(r.stdout or "[]") if x.get("state") in ("queued", "launching", "assigned", "running")]
+    except (ValueError, KeyError, AttributeError, TypeError):
+        busy = ["state unknown: " + _last_line(r)]
+    if r.returncode != 0 or busy:                               # its folder is in use: never written over
+        return "left alone, %s" % (busy[0] if busy else _last_line(r))
+    d = write_job(entry, die, recipe, session, cpus, mem)
+    for cmd in (["prep", tag], ["submit", tag, str(cpus), str(mem), "app", "background"]):      # prep: submit alone would keep the library copy of an earlier job
+        r = run(LAUNCHER + cmd)
+        if r.returncode != 0:
+            return "%s failed: %s" % (cmd[0], _last_line(r) or "exit %d" % r.returncode)
+    print("  %s: %s" % (d.name, _last_line(r) or "queued"))
+    return ""
 
 
 def fetch_rows(die: str, env: Optional[Dict[str, str]] = None, opener: Optional[Callable] = None) -> List[dict]:
@@ -96,12 +129,14 @@ def main(argv: Optional[List[str]] = None, run: Runner = _run) -> int:
     ap.add_argument("die")
     ap.add_argument("--apply", action="store_true", help="create the job folders and queue them (default: dry run)")
     ap.add_argument("--recipe", help="the python file one job runs (see the module text)")
-    ap.add_argument("--rows-file", help="the list as JSON instead of the sandbox")
+    ap.add_argument("--rows-file", help="the list as JSON (or the site's whole answer) instead of asking the site")
     ap.add_argument("--session", default="US · software")
     ap.add_argument("--cpus", type=int, default=4)
     ap.add_argument("--mem", type=int, default=12)
     a = ap.parse_args(argv)
     rows = json.loads(Path(a.rows_file).read_text(encoding="utf-8")) if a.rows_file else fetch_rows(a.die)
+    if isinstance(rows, dict):                                  # the site's whole answer, as saved
+        rows = rows["rows"]
     jobs = plan(rows)
     if not jobs:
         print("nothing to recompute: %s has no result marked 'older sheet' and none solved on an older build." % a.die)
@@ -116,13 +151,15 @@ def main(argv: Optional[List[str]] = None, run: Runner = _run) -> int:
     if not a.recipe or not Path(a.recipe).is_file():
         print("--apply needs --recipe <file>: the job's compute + save steps are the recipe's (see the module text).", file=sys.stderr)
         return 2
-    for j in jobs:
-        d = write_job(j, a.die, Path(a.recipe), a.session, a.cpus, a.mem)
-        r = run(["sudo", "motres-agent-job", "submit", d.name, str(a.cpus), str(a.mem), "app", "background"])
-        print("  %s: %s" % (d.name, (r.stdout or r.stderr).strip().splitlines()[-1] if (r.stdout or r.stderr).strip() else "queued" if r.returncode == 0 else "failed"))
-        if r.returncode != 0:
-            return 1
-    return 0
+    tags = [job_tag(a.die, j["config"]) for j in jobs]
+    not_queued = {}
+    for j, tag in zip(jobs, tags):
+        why = "two configurations give this job name" if tags.count(tag) > 1 else queue(j, a.die, Path(a.recipe), a.session, a.cpus, a.mem, run)
+        if why:
+            not_queued[j["config"]] = "%s: %s" % (tag, why)
+    for config, why in not_queued.items():
+        print("NOT queued: %s (%s)" % (config, why), file=sys.stderr)
+    return 1 if not_queued else 0
 
 
 if __name__ == "__main__":

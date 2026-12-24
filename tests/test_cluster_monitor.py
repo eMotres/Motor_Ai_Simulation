@@ -30,6 +30,7 @@ def _sample(cpu=50.0, **extra):
 def _iso(tmp_path, monkeypatch):
     monkeypatch.setenv("CLUSTER_MONITOR_DIR", str(tmp_path))
     CM.reset_memory()
+    U._USER_ACC.clear()                                     # computing time of the jobs an earlier test file ran in this minute
     yield
     CM.reset_memory()
 

@@ -3,7 +3,11 @@ the result of the BASE code (``origin/pre-migration-freeze-2026-09-15`` before t
 ``tests/data/propeller_optimize_golden_mission_pr.json``.  Excluded: the run id, the elapsed time and the store path (the only values that
 differ from run to run).  Floats compare to a relative 1e-12 (the same machine code gives the same bits; the margin only covers another
 libm), everything else exactly.  The inputs: the family design with the mfoil tables and Prandtl-Glauert, the 12 in seed, op L12, the real
-blade-element evaluator (no callback)."""
+blade-element evaluator (no callback).
+
+2026-12-24: the section tables got the converged points they had lost (``test_propeller_mfoil_flight``), so the numbers of both inputs moved
+(first evaluation: thrust per shaft watt 0.05379 -> 0.05476 N/W).  The file was written again with the code BEFORE that review and the new
+tables; the present code gives the same."""
 from __future__ import annotations
 
 import json

@@ -90,7 +90,11 @@ export interface Part {
   id: string;
   name: Bilingual;
   kind: 'made' | 'purchased' | 'consumable' | 'assembly';
+  /** the quantity of the part's line in the list, the number that is ordered (0 for a line with one quantity for the whole order) */
   qty_per_motor: number;
+  /** the part's line has one quantity for the whole order: `fixed_qty` */
+  per_order?: boolean;
+  fixed_qty?: number;
   material: string;
   spec: string;
   material_i18n?: Record<Lang, string>;
@@ -578,7 +582,8 @@ export interface Revision {
 /** The exact message the publish would send (nothing is sent or written by asking for it). */
 export interface RevisionPreview {
   number: string; subject: string; body: string; link: string; will_send: boolean; mode?: 'digest' | 'urgent';
-  recipients: Array<{ email: string; role: string }>;
+  /** `when`: a supplier limited to part categories gets his notice at the publish, or none when his parts are not touched */
+  recipients: Array<{ email: string; role: string; when?: 'now' | 'not_his_parts' }>;
   files: { new: RevisionFileRow[]; superseded: RevisionFileRow[] };
 }
 
@@ -663,6 +668,7 @@ export interface OrderSummary { id: string; number: string; created_at: string; 
   /** only for who sees order prices (owner 2026-12-16): the order's total per currency and how many of its lines are priced */
   totals?: Record<string, number>; priced?: number }
 export interface OrderLine { part_id: string; position: number; name: { en: string; zh: string }; category: string; qty_per_motor: number; motors: number; spares: number;
+  /** ordered per ORDER: a fixed quantity that does not follow the motors (`qty_per_motor` is 0) */ per_order?: boolean;
   qty_computed: number; qty: number; qty_edited: boolean; received: number; production: { die: string; config: string };
   price?: { unit_price: number; currency: string; source: string; doc_id: string | null; by?: string; at?: string; history?: PriceChange[];
     /** a supplier quote (owner 2026-12-16): its break and date; "replaced" = what the line had before, shown until dismissed; "part_changed" = quoted before the part changed */
@@ -678,6 +684,8 @@ export interface NestingState { key?: string | null; status: 'queued' | 'running
 export interface NestingSettings { default_width_mm: number; sheet_width_mm: Record<string, number>; gap_mm: number; mirror: boolean }
 export interface OrderDetail extends Omit<OrderSummary, 'lines' | 'pieces' | 'categories' | 'files' | 'has_package'> {
   lines: OrderLine[]; notes: string; supplier_note?: string; attachments: OrderAttachment[];
+  /** the state of the positions, motors, manufacturer and notes; an edit sends it back and is refused when somebody saved in between */
+  version?: string;
   /** earlier numbers of this order (an admin gave a draft a fresh global number, 2026-12-17); staff see "was PO-…" */
   number_was?: string[];
   /** the supplier's last submit of prices (owner 2026-12-16), and whether its mail reached our side */
@@ -693,6 +701,8 @@ export interface OrderSendPreview {
   prices: { included: boolean; line_en: string; line_zh: string };
   previous_sends: Array<{ at: string; by: string; to: string; result: string; sha256: string | null; mode: string }>;
   disabled: string[]; can_send: boolean;
+  /** what the window showed (lines, recipient, package): sent back with Send, refused when the order changed since */
+  digest?: string;
 }
 /** The place window (owner 2026-12-16): the mail as Send shows it, the message of the order thread, who of the supplier reads it, and the digest to send back. */
 export interface OrderPlacePreview {

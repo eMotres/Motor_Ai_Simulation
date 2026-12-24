@@ -3216,7 +3216,7 @@ class TestTheClientReviewOf20260914:
                           "V_line_peak_corrected_V": 539.54}}},
         ], {})[1])
         assert rows["Line voltage, waveform peak, 2-D [V]"] == ["403.5", "563.4"]
-        assert rows["Line voltage, waveform peak × k_3d [V]"] == ["386.4",
+        assert rows["Line voltage, waveform peak × k_3d,V [V]"] == ["386.4",
                                                                   "539.5"]
 
     def test_without_a_stored_corrected_value_it_is_the_product(self):
@@ -3226,7 +3226,7 @@ class TestTheClientReviewOf20260914:
             {"duty": "peak", "d": {}, "res": {}, "em": {
                 "V_line_peak_V": 563.4, "end3d": {"k_flux": 0.9576}}},
         ], {})[1])
-        assert rows["Line voltage, waveform peak × k_3d [V]"] == ["539.5"]
+        assert rows["Line voltage, waveform peak × k_3d,V [V]"] == ["539.5"]
 
     # ── 8 · the droop names its line, and says when it is a floor ───────────
     SAT = {"T_em_avg_Nm": 187.855,
@@ -5874,7 +5874,7 @@ class TestBl4NoRowMixesTwoRuns:
                 # the model peak of a voltage-fed run is the winding voltage
                 # the field gives back, not a terminal waveform.
                 ("%s, 2-D [V]" % R.PWM_VPK_LABEL,
-                 "%s × k_3d [V]" % R.PWM_VPK_LABEL)):
+                 "%s × k_3d,V [V]" % R.PWM_VPK_LABEL)):
             a, b = _f(rows[two_d][0]), _f(rows[times_k][0])
             assert abs(b - a * self.K) < 0.01, (
                 "%r is %s where this run's own 2-D value times k_3d is %s"

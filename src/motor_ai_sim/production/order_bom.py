@@ -28,6 +28,12 @@ def bom_rows(die: str, config: str, tooling: bool) -> dict[str, dict]:
     return {str(r.get("part_id")): r for r in _rows(die, config, "bom_tooling.json" if tooling else "bom.json")}
 
 
+def part_lines(die: str, config: str) -> dict[str, tuple[bool, dict]]:
+    """``{part_id: (tooling list?, its row)}``: the line a part is ordered by; the motor list wins for a part that stands in both."""
+    return {**{pid: (True, r) for pid, r in bom_rows(die, config, True).items()},
+            **{pid: (False, r) for pid, r in bom_rows(die, config, False).items()}}
+
+
 def _age(o: dict) -> tuple:
     """Newest last: the day an order was placed, then the moment, then its number."""
     return str(o.get("placed_on") or ""), str(o.get("placed_at") or ""), str(o.get("number") or "")

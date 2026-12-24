@@ -77,10 +77,11 @@ def _network_fixture():
     return result, net
 
 
-def _recover(pub_net, mesh):
+def _recover(pub_net, mesh, rpm=1000.0):
     """Astra's arithmetic, from the PUBLIC answer only.  ``None`` when there is
-    nothing to start from."""
-    from motor_ai_sim.simulation.cooling_models import air_properties
+    nothing to start from.  The face film adds the turning disc to the stream by
+    the cube rule (2026-12-24); the disc's share is known from radius and speed."""
+    from motor_ai_sim.simulation.cooling_models import air_properties, rotating_disc_nu
     from motor_ai_sim.simulation.sb_domains import DOM_MAG_N, DOM_ROTOR
     try:
         p_mag = pub_net["calibration"]["P_mag_W"]
@@ -98,6 +99,8 @@ def _recover(pub_net, mesh):
     h = (p_mag - p_link) / (wall - sink) / area / 2
     pr = air_properties((wall + sink) / 2)
     d = radius * 2
+    h_disc = rotating_disc_nu(rpm * math.pi / 30 * radius ** 2 / pr.nu)[0] * pr.k / radius
+    h = max(h ** 3 - h_disc ** 3, 0.0) ** (1 / 3)
     re_ = (h * d / (.664 * pr.k * pr.pr ** (1 / 3))) ** 2
     return re_ * pr.nu / d / 12.0
 

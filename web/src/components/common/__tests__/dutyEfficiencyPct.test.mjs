@@ -26,6 +26,14 @@ test('a duty without computed total loss has no efficiency instead of a zero-los
   assert.equal(dutyEfficiencyPct({ P_loss_total_W: null }, 1000), null);
 });
 
+test('a point that delivers nothing has no efficiency; 0 % is never stored', () => {
+  const marked = { shaft_convention: 'fe_on_shaft_k3d_v1', op_mode: 'motor', P_loss_total_W: 40 };
+  assert.equal(dutyEfficiencyPct(marked, -10), null);
+  assert.equal(dutyEfficiencyPct({ P_loss_total_W: 40, efficiency: 0 }, 0), null);
+  assert.equal(dutyEfficiencyPct({ P_loss_total_W: 40, P_bearings_W: 200, P_windage_W: 0 }, 100), null);   // friction above the rotor power
+  assert.equal(dutyEfficiencyPct({ op_mode: 'generator', P_loss_total_W: 40 }, 30), null);                 // losses above the input
+});
+
 /* ── worked example: motoring, rotor 100 kW, EM loss 3 kW, mech loss 300 W ── */
 /* pElec = pm + loss = 103000; pShaft = pm - extra = 99700
  * eta_shaft = pShaft / pElec = 99700 / 103000 = 96.7961165... % */

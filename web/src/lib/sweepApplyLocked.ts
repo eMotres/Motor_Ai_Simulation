@@ -72,6 +72,36 @@ export function planLockedApply(
   return { kind: 'draft', from: where };
 }
 
+/** What `landPoint` does to the page and the server; injected, so the rule is tested without either. */
+export interface LandPointDeps {
+  /** `PUT /api/geometry` (motorStore.updateGeometryViaApi): it resolves also when the server refused. */
+  update: (overrides: Record<string, number>) =>
+    Promise<{ ok: boolean; refused: ReadonlyArray<RefusedField> } | null | undefined | void>;
+  /** `GET /api/family/context`, null when it cannot be read. */
+  context: () => Promise<FamilyCtxLike | null>;
+  /** lib/familyContext.releaseFamilyContext */
+  release: () => Promise<void>;
+  sweepRunning?: boolean;
+}
+
+/**
+ * Write the geometry of a computed point onto the machine on screen.  Returns the locked machine it was taken off as a
+ * draft (null = written where it was) and THROWS when the geometry did not land: an operating point, an "applied" mark
+ * and an archived motor that follow a refused geometry all describe a machine nobody computed.
+ */
+export async function landPoint(overrides: Record<string, number>, deps: LandPointDeps): Promise<string | null> {
+  const first = await deps.update(overrides);
+  if (!first || first.ok) return null;
+  const plan = planLockedApply(await deps.context(), first.refused, { sweepRunning: deps.sweepRunning === true });
+  if (plan.kind === 'blocked') throw new Error(plan.text);
+  await deps.release();
+  const again = await deps.update(overrides);
+  if (again && !again.ok) {
+    throw new Error(`the point was refused even with no die loaded - ${refusedText(again.refused)}`);
+  }
+  return plan.from;
+}
+
 /** The line after a point landed on the machine on screen as a draft. */
 export function draftNotice(from: string): string {
   return `${from} is locked - the point is applied to the machine on screen as a draft; ${from} is untouched. `

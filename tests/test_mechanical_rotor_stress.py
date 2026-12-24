@@ -514,17 +514,18 @@ def test_separation_opens_the_pockets_and_names_what_carries_the_magnets(
     ret = rated["magnet_retention"]
     assert ret["verdict"] and ret["magnet_centrifugal_kn_per_m"] > 0
     assert max(v for v in ret["share"].values() if v is not None) > 0.8
-    # the shaft is BONDED, so it cannot open — but it can be pulled, and on a
-    # rotor spinning this fast it is: that is the warning v1 gave too.
-    assert sandbox_result["cases"]["rated"]["interfaces"]["shaft_rotor"][
-        "open_fraction"] == 0.0
+    # the hub is KEYED: it cannot hold the ring back, so on a rotor spinning
+    # this fast the joint opens and carries nothing but the torque
+    hub = rated["interfaces"]["shaft_rotor"]
+    assert hub["type"] == "keyed" and hub["open_fraction"] > 0.9
+    assert hub["pressure_min_mpa"] >= -1e-6
 
 
 def test_interface_verdict_follows_the_contact_type(sandbox_result):
     """v2: the verdict is what the CONTACT did, not what a stress percentile
     suggests.
 
-    A ``separation`` pair can actually open, so its verdict is geometric — half
+    A ``separation`` pair or a keyed hub can actually open, so its verdict is geometric — half
     the arc gone — and its pressure can never be negative.  A ``bonded`` tie
     cannot open, so it keeps the v1 test: is it holding tension?
     """
@@ -534,7 +535,7 @@ def test_interface_verdict_follows_the_contact_type(sandbox_result):
                 continue
             assert i["normal_min_mpa"] <= i["normal_p95_mpa"] <= i["normal_max_mpa"] + 1e-9, name
             assert 0.0 <= i["open_fraction"] <= 1.0, name
-            if i["type"] == "separation":
+            if i["type"] in ("separation", "keyed"):
                 assert i["pressure_min_mpa"] >= -1e-6, f"{case}/{name} pulled"
                 assert i["lift_off"] == (i["open_fraction"] > 0.5), f"{case}/{name}"
             else:

@@ -349,7 +349,7 @@ def parse_lines(text: str) -> Dict[str, Any]:
         price = price_text(cell("unit_price"))
         try:
             line = {"code": _text(cell("code"), 80), "mpn": _text(cell("mpn"), 80), "description": _text(cell("description"), 300),
-                    "qty": _qty(re.sub(r"[^\d]", "", cell("qty")) or "x"), "unit_price": _money(price or 0, "The unit price")}
+                    "qty": _qty(qty_text(cell("qty")) or "x"), "unit_price": _money(price or 0, "The unit price")}
         except ShopOrderError as e:
             skipped.append({"row": n, "reason": str(e)})
             continue
@@ -362,6 +362,13 @@ def parse_lines(text: str) -> Dict[str, Any]:
             break
     # no_price: lines read without a price (no price column, or an empty cell): they would be saved at 0 - the page says so
     return {"lines": lines, "skipped": skipped, "no_price": no_price}
+
+
+def qty_text(raw: str) -> str:
+    """A quantity cell as a plain whole number: spaces and a unit word dropped ("10 pcs"), three digits after a separator are thousands ("1,000" -> "1000"),
+    zero decimals are none ("10.00" -> "10").  A fraction, a minus sign or a second number is no quantity: "" (the row is listed with the reason)."""
+    m = re.fullmatch(r"(\d{1,3}(?:[.,]\d{3})+|\d+)(?:[.,]0{1,2})?(?:[^\d.,-]\D*)?", re.sub(r"\s", "", str(raw or "")))
+    return re.sub(r"[.,]", "", m.group(1)) if m else ""
 
 
 def price_text(raw: str) -> str:

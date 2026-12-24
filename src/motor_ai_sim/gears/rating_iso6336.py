@@ -172,19 +172,29 @@ class MinerDamageResult(DictResultMixin):
     flags: List[str] = field(default_factory=list)
 
 
-def _iso1328_deviations_um(m_n_mm: float, d_mm: float, grade: int) -> Tuple[float, float]:
-    """Approximate ISO 1328-1 single-pitch (f_pt) and base-pitch (f_pb) tolerances [um].
+def iso1328_tolerances_um(*, m_n_mm: float, d_mm: float, b_mm: float, grade: int) -> Tuple[float, float, float]:
+    """ISO 1328-1:2013 flank tolerances of one gear [um]: single pitch f_pT, profile form f_f_alpha_T, total helix F_beta_T.
 
-    Uses the standard geometric progression step ``sqrt(2)^(grade - 5)`` from
-    the grade-5 single-pitch formula ``f_pt5 = 0.3*m_n + 0.2*sqrt(d) + 4.0``
-    (without copying standard tables). Explicit values can always override this estimate.
+    Class 5 values, times ``sqrt(2)`` per class; the accuracy grade of a gear is this flank tolerance class.
+    Unrounded; explicit values can always override the estimate.
     """
-    q = min(max(int(grade), 3), 12)
-    step = math.sqrt(2.0) ** (q - 5)
-    f_pt5 = 0.3 * m_n_mm + 0.2 * math.sqrt(max(d_mm, 1.0)) + 4.0
-    f_pt = f_pt5 * step
-    f_pb = f_pt * math.cos(math.radians(20.0))
-    return f_pt, f_pb
+    step = math.sqrt(2.0) ** (int(grade) - 5)
+    root_d, root_b = math.sqrt(d_mm), math.sqrt(b_mm)
+    f_pt = 0.001 * d_mm + 0.4 * m_n_mm + 5.0
+    f_f_alpha = 0.55 * m_n_mm + 5.0
+    f_beta = math.hypot(0.05 * root_d + 0.35 * root_b + 4.0, 0.07 * root_d + 0.45 * root_b + 4.0)  # slope, form
+    return f_pt * step, f_f_alpha * step, f_beta * step
+
+
+def _running_in_um(mat: GearMaterial, deviation_um: float, v_m_s: float, *, helix: bool = False) -> float:
+    """Running-in allowance of one gear [um], ISO 6336-1: y_alpha of a pitch or profile deviation, y_beta of F_betax."""
+    if mat.heat_treatment in ("case_carburised", "induction_hardened", "nitrided"):
+        return min((0.15 if helix else 0.075) * deviation_um, 6.0 if helix else 3.0)
+    share, limit = (320.0, 25600.0) if helix else (160.0, 12800.0)                    # through-hardened, normalised steel
+    y = min(share / mat.sigma_Hlim_MPa, 1.0) * deviation_um
+    if v_m_s > 5.0:
+        y = min(y, limit / mat.sigma_Hlim_MPa * (1.0 if v_m_s <= 10.0 else 0.5))
+    return y
 
 
 def compute_mesh_stiffness_method_b(
@@ -193,9 +203,14 @@ def compute_mesh_stiffness_method_b(
     E1_MPa: float = 206000.0,
     E2_MPa: float = 206000.0,
     solid_blank: bool = True,
+    hf_stars: Tuple[float, float] = (1.25, 1.25),
+    specific_load_N_mm: float = 100.0,
 ) -> Tuple[float, float, float]:
-    """Compute (c_prime, c_gamma_alpha, c_gamma_beta) [N/(mm*um)] per ISO 6336-1 cl. 9.3.2."""
-    g1, g2 = pair_geom.gear1, pair_geom.gear2
+    """Compute (c_prime, c_gamma_alpha, c_gamma_beta) [N/(mm*um)] per ISO 6336-1 cl. 9.3.2.
+
+    ``specific_load_N_mm`` is F_t K_A K_gamma / b: below 100 N/mm the contact is softer, c' ~ (load / 100)^0.25.
+    """
+    g1, g2 = sorted((pair_geom.gear1, pair_geom.gear2), key=lambda g: (g.is_internal, g.z))   # index 1 is the pinion
     beta = math.radians(abs(g1.beta_deg))
     bb = math.radians(abs(g1.beta_b_deg))
     cos_b = math.cos(beta)
@@ -217,9 +232,9 @@ def compute_mesh_stiffness_method_b(
     c_th = 1.0 / max(q_prime, 1e-6)
     c_m = 0.8
     c_r = 1.0 if solid_blank else 0.85
-    c_b = 1.0 - 0.02 * (20.0 - g1.alpha_n_deg)
+    c_b = (1.0 + 0.5 * (1.2 - 0.5 * sum(hf_stars))) * (1.0 - 0.02 * (20.0 - g1.alpha_n_deg))  # mean basic rack factor
     e_eff = 2.0 * E1_MPa * E2_MPa / (E1_MPa + E2_MPa)
-    c_prime = c_th * c_m * c_r * c_b * cos_b * (e_eff / 206000.0)
+    c_prime = c_th * c_m * c_r * c_b * cos_b * (e_eff / 206000.0) * min(specific_load_N_mm / 100.0, 1.0) ** 0.25
     c_gamma_alpha = c_prime * (0.75 * pair_geom.epsilon_alpha + 0.25)
     c_gamma_beta = 0.85 * c_gamma_alpha
     return c_prime, c_gamma_alpha, c_gamma_beta
@@ -246,7 +261,7 @@ def compute_iso6336_load_factors(
 
     f_ma_um replaces only the manufacturing/assembly misalignment estimate.
     f_sh_um replaces only the shaft/pin deflection misalignment contribution
-    before multiplication by 1.33. The running-in approximation remains;
+    before multiplication by 1.33. The running-in allowance is still taken off;
     do not supply a total effective F_bx/F_by or double-count misalignment.
     None preserves the legacy estimate; zero is an explicit supplied value.
     """
@@ -272,95 +287,114 @@ def compute_iso6336_load_factors(
 
     flags: List[str] = [
         *(["simplified:placeholder_shaft_bending_f_sh"] if f_sh_um is None else []),
-        "simplified:solid_cylinder_mass_and_fixed_Bk=0.2",
-        "simplified:estimated_running_in_y_alpha_y_beta",
+        "simplified:solid_cylinder_mass",
     ]
     missing: List[str] = []
     g1, g2 = pair_geom.gear1, pair_geom.gear2
     b_eff = min(gear1_spec.b_mm, gear2_spec.b_mm)
 
+    f_m_per_mm = max(K_A * mesh_forces.k_gamma * mesh_forces.F_t_N / max(b_eff, 1e-6), 1.0)
     c_prime, c_ga, c_gb = compute_mesh_stiffness_method_b(
-        pair_geom=pair_geom, E1_MPa=E1_MPa, E2_MPa=E2_MPa
+        pair_geom=pair_geom, E1_MPa=E1_MPa, E2_MPa=E2_MPa,
+        hf_stars=(gear1_spec.hf_star, gear2_spec.hf_star), specific_load_N_mm=f_m_per_mm,
     )
 
-    # Reduced mass per unit face width [kg/mm] for solid cylinders (ISO 6336-1 cl. 6.4)
-    # m_red = (pi/8) * (d_m1/d_b1)^2 * ...; for solid wheels m* = (pi/8) * rho * d^2 * 1e-9 / cos^2(alpha_t)...
-    # Using solid-cylinder polar inertia J* = (pi/32)*rho*d^4/1e12, m_red = J*/r_b^2 [kg/mm]
+    # Reduced mass per unit face width [kg/mm] of solid cylinders (ISO 6336-1 cl. 6.4), J* = (pi/32) rho d^4, m* = J*/r_b^2.
+    # A sun swings against all its planets at once: 1/m_red = p/m*_sun + 1/m*_planet. The ring is taken as fixed.
     r_b1_m = 0.5 * g1.d_b_mm * 1.0e-3
     r_b2_m = 0.5 * g2.d_b_mm * 1.0e-3
     j1_per_mm = (math.pi / 32.0) * rho1_kg_m3 * ((g1.d_mm * 1.0e-3) ** 4) * 1.0e-3
     j2_per_mm = (math.pi / 32.0) * rho2_kg_m3 * ((g2.d_mm * 1.0e-3) ** 4) * 1.0e-3
     m1_star = j1_per_mm / max(r_b1_m ** 2, 1e-12)
     m2_star = j2_per_mm / max(r_b2_m ** 2, 1e-12)
-    m_red = m1_star if g2.is_internal else (m1_star * m2_star) / max(m1_star + m2_star, 1e-12)
+    m_red = m1_star if g2.is_internal else (m1_star * m2_star) / max(m1_star + mesh_forces.n_parallel_paths * m2_star, 1e-12)
 
-    # Resonance speed n_E1 [rpm] (ISO 6336-1 cl. 6.4.3): c_gamma in N/(mm*um) = 1e6 N/(m*mm)
-    # c_gamma [N/(mm*um)] -> 1e6 * c_ga [N/(m*mm)] = 1e6 N/(mm * m)? Wait:
-    # c_ga in N/(mm*um) = 1e6 N/(mm*m) => (N/m) per mm face width = 1e6 * c_ga!
+    # Resonance speed n_E1 [rpm] (ISO 6336-1 cl. 6.4.3); c_gamma [N/(mm um)] = 1e6 N/m per mm of face width
     omega_n = math.sqrt((1.0e6 * c_ga) / max(m_red, 1e-9))
     n_e1 = (30.0 / math.pi) * omega_n / g1.z
     res_N = abs(float(n1_rel_rpm)) / max(n_e1, 1e-6)
 
-    q_worst = max(gear1_spec.accuracy_grade, gear2_spec.accuracy_grade)
-    fpt_est, fpb_est = _iso1328_deviations_um(g1.m_n_mm, 0.5 * (g1.d_mm + g2.d_mm), q_worst)
-    f_pt = float(f_pt_um) if f_pt_um is not None else fpt_est
-    f_pb = float(f_pb_um) if f_pb_um is not None else fpb_est
+    # ISO 6336-1: the larger deviation of the two gears counts; the base pitch deviation is f_pt cos(alpha_t).
+    tolerances = [iso1328_tolerances_um(m_n_mm=g.m_n_mm, d_mm=g.d_mm, b_mm=spec.b_mm, grade=spec.accuracy_grade)
+                  for g, spec in ((g1, gear1_spec), (g2, gear2_spec))]
+    f_pt = float(f_pt_um) if f_pt_um is not None else max(t[0] for t in tolerances)
+    f_pb = float(f_pb_um) if f_pb_um is not None else f_pt * math.cos(math.radians(g1.alpha_t_deg))
     if f_pt_um is None or f_pb_um is None:
         flags.append("iso1328_pitch_deviations_estimated_from_grade")
+    if any(spec.accuracy_grade > 11 or g.d_mm < 5.0 or g.m_n_mm < 0.5 or spec.b_mm < 4.0  # scope of ISO 1328-1:2013
+           for g, spec in ((g1, gear1_spec), (g2, gear2_spec))):
+        flags.append("gear_outside_the_range_of_iso1328_1_tolerances")
+
+    materials = [get_gear_material(spec.material_name) for spec in (gear1_spec, gear2_spec)]
+
+    def running_in(deviation_um: float, **kw: bool) -> float:                         # mean allowance of the two steels
+        return 0.5 * sum(_running_in_um(m, deviation_um, mesh_forces.pitch_line_velocity_m_s, **kw) for m in materials)
 
     # ISO 6336-1 cl. 6.5 Method B K_v
-    f_m_per_mm = max(K_A * mesh_forces.k_gamma * mesh_forces.F_t_N / max(b_eff, 1e-6), 1.0)
-    # Effective pitch / profile deviations after running-in y_p, y_f (approx ~ 0.1 * f_p for hardened)
-    f_peff = max(f_pb * 0.9, 1.0)
-    ca_tip = max(gear1_spec.tip_relief_um, gear2_spec.tip_relief_um)
-    b_p = (c_prime * max(f_peff - ca_tip, 0.0)) / f_m_per_mm
-    b_f = (c_prime * max(f_peff - ca_tip, 0.0)) / f_m_per_mm
-    # C_v coefficients (ISO 6336-1 cl. 6.5.3)
-    if pair_geom.epsilon_gamma <= 2.0:
-        cv1, cv2, cv3, cv4 = 0.32, 0.34, 0.23, 0.90
-        cv5, cv6, cv7 = 0.47, 0.47, 0.75
+    f_pb_eff = f_pb - running_in(f_pb)
+    f_f_alpha = max(t[1] for t in tolerances)
+    b_p = c_prime * f_pb_eff / f_m_per_mm
+    b_f = c_prime * (f_f_alpha - running_in(f_f_alpha)) / f_m_per_mm
+    # Relief acts in B_k only: the smaller sum of tip relief and opposite root relief (2019 edition); a tip without a
+    # design value has the relief it gets by running in. Teeth coarser than grade 6 gain nothing from relief.
+    c_a = [(m.sigma_Hlim_MPa / 97.0 - 18.45) ** 2 / 18.0 + 1.5 for m in materials]
+    reliefs = [(s.tip_relief_um, s.root_relief_um) for s in (gear1_spec, gear2_spec)]
+    if any(tip or root for tip, root in reliefs):
+        (tip1, root1), (tip2, root2) = reliefs
+        c_a_eff = min((tip1 or c_a[0]) + root2, (tip2 or c_a[1]) + root1)
     else:
-        eg_frac = min(pair_geom.epsilon_gamma - 2.0, 1.0)
-        cv1 = 0.32
-        cv2 = 0.57 / max(pair_geom.epsilon_gamma - 0.3, 1.0)
-        cv3 = 0.096 / max(pair_geom.epsilon_gamma - 1.56, 0.3)
-        cv4 = (0.57 - 0.05 * pair_geom.epsilon_gamma) / max(pair_geom.epsilon_gamma - 1.44, 0.4)
-        cv5 = 0.47
-        cv6 = 0.12 / max(pair_geom.epsilon_gamma - 1.74, 0.2)
-        cv7 = 0.75 if pair_geom.epsilon_gamma <= 2.5 else (0.125 * math.sin(math.pi * eg_frac) + 0.875)
+        c_a_eff = 0.5 * sum(c_a)
+    fine = max(gear1_spec.accuracy_grade, gear2_spec.accuracy_grade) <= 6
+    b_k = abs(1.0 - c_prime * c_a_eff / f_m_per_mm) if fine else 1.0
+    # C_v coefficients (ISO 6336-1 cl. 6.5.3)
+    eg = pair_geom.epsilon_gamma
+    if eg <= 2.0:
+        cv1, cv2, cv3, cv4, cv5, cv6 = 0.32, 0.34, 0.23, 0.90, 0.47, 0.47
+    else:
+        cv1, cv2, cv3 = 0.32, 0.57 / (eg - 0.3), 0.096 / (eg - 1.56)
+        cv4, cv5, cv6 = (0.57 - 0.05 * eg) / (eg - 1.44), 0.47, 0.12 / (eg - 1.74)
+    cv7 = 0.75 if eg <= 1.5 else 1.0 if eg > 2.5 else 0.125 * math.sin(math.pi * (eg - 2.0)) + 0.875
 
-    c_v_k = cv1 * b_p + cv2 * b_f + cv3 * 0.2
+    c_v_k = cv1 * b_p + cv2 * b_f + cv3 * b_k
     # ISO 6336-1:2019 cl. 6.5.2 subcritical resonance limit N_S
     n_s = 0.85 if f_m_per_mm >= 100.0 else (0.5 + 0.35 * math.sqrt(max(f_m_per_mm, 0.0) / 100.0))
-    k_res = 1.0 + cv1 * b_p + cv2 * b_f + cv4 * 0.2
-    k_sup = cv5 * b_p + cv6 * b_f + cv7
-    if res_N <= n_s:
-        k_v = 1.0 + c_v_k * res_N
-    elif res_N <= 1.15:
+    k_res = 1.0 + cv1 * b_p + cv2 * b_f + cv4 * b_k
+    if n_s < res_N <= 1.15:
         k_v = k_res
-    elif res_N >= 1.5:
-        k_v = k_sup
     else:
-        k_v = k_sup + (k_res - k_sup) * (1.5 - res_N) / (1.5 - 1.15)
+        k_v = 1.0 + c_v_k * res_N if res_N <= n_s else cv5 * b_p + cv6 * b_f + cv7
+        if k_v > 2.0:                                                  # 2019 edition: at most 2 outside the resonance range
+            k_v = 2.0
+            flags.append("dynamic_factor_capped_at_2_outside_the_resonance_range")
+        if 1.15 < res_N < 1.5:
+            k_v += (k_res - k_v) * (1.5 - res_N) / (1.5 - 1.15)
     k_v = max(k_v, 1.0)
 
     # ISO 6336-1 cl. 7.5 Method C K_Hbeta / K_Fbeta
     if f_ma_um is None:
-        # Estimated housing/shaft/carrier misalignment from ISO grade + nominal elastic allowance
-        f_ma = 0.5 * f_pt + 0.08 * b_eff
+        # Gears without adjustment, crowning or end relief: f_ma = 1.0 F_beta of the coarser gear
+        f_ma = max(t[2] for t in tolerances)
         flags.append("misalignment_f_ma_estimated_rigid_carrier_caveat")
         missing.append("f_ma_um_including_shaft_housing_deflection")
     else:
         f_ma = float(f_ma_um)
-    f_sh = (0.023 * f_m_per_mm * (b_eff / max(g1.d_mm, 1.0)) ** 2 * 10.0
-            if f_sh_um is None else float(f_sh_um))  # legacy placeholder or supplied [um]
+    if f_sh_um is None:
+        # Pinion of a plain pair: 0.023 (b/d1)^2, of which 0.7 is twist and 0.3 bending. A sun is twisted by the torque
+        # of all its planets, while their radial forces cancel: 0.7 p (b/d_sun)^2. Shaft overhang is not known here.
+        slenderness = (b_eff / min(g1.d_mm, g2.d_mm)) ** 2
+        if not g2.is_internal:
+            slenderness = max(slenderness, 0.7 * mesh_forces.n_parallel_paths * (b_eff / g1.d_mm) ** 2)
+        f_sh = max(0.023 * slenderness, 0.005) * f_m_per_mm * k_v
+    else:
+        f_sh = float(f_sh_um)
     f_bx = 1.33 * f_sh + f_ma
-    y_beta = min(0.15 * f_bx, 6.0)
-    f_by = max(f_bx - y_beta, 0.0)
+    f_by = f_bx - running_in(f_bx, helix=True)
     # Method C face load ratio: ratio_hb = (F_by * c_gamma_beta) / (2 * F_m / b);
     # for ratio_hb <= 1 full contact width gives peak/mean = 1 + ratio_hb, else partial contact gives 2*sqrt(ratio_hb).
     ratio_hb = (f_by * c_gb) / (2.0 * max(f_m_per_mm * k_v, 1.0))
     k_hbeta = (1.0 + ratio_hb) if ratio_hb <= 1.0 else (2.0 * math.sqrt(ratio_hb))
+    if ratio_hb > 1.0:
+        flags.append("contact_over_part_of_the_face_width")            # share 2 / K_Hbeta: more width adds little capacity
 
     h_tooth = (gear1_spec.ha_star + gear1_spec.hf_star) * g1.m_n_mm
     b_over_h = max(b_eff / max(h_tooth, 0.1), 3.0)  # ISO 6336-1 cl. 7.6 minimum b/h = 3
@@ -368,15 +402,14 @@ def compute_iso6336_load_factors(
     k_fbeta = k_hbeta ** n_f
 
     # ISO 6336-1:2019 cl. 8.3 Method B K_Halpha / K_Falpha and upper bounds
-    y_alpha = min(0.075 * f_pb, 3.0)
     f_t_h = f_m_per_mm * k_v * k_hbeta
     ea = pair_geom.epsilon_alpha
     eb = pair_geom.epsilon_beta
     eg = pair_geom.epsilon_gamma
     if eg <= 2.0:
-        k_alpha_raw = 0.5 * eg * (0.9 + 0.4 * (c_ga * max(f_pb - y_alpha, 0.0)) / max(f_t_h, 1.0))
+        k_alpha_raw = 0.5 * eg * (0.9 + 0.4 * (c_ga * f_pb_eff) / max(f_t_h, 1.0))
     else:
-        k_alpha_raw = 0.9 + 0.4 * math.sqrt(2.0 * (eg - 1.0) / eg) * (c_ga * max(f_pb - y_alpha, 0.0)) / max(f_t_h, 1.0)
+        k_alpha_raw = 0.9 + 0.4 * math.sqrt(2.0 * (eg - 1.0) / eg) * (c_ga * f_pb_eff) / max(f_t_h, 1.0)
     if eb <= 0.0:
         z_eps_sq = (4.0 - ea) / 3.0
     elif eb < 1.0:
@@ -388,8 +421,7 @@ def compute_iso6336_load_factors(
     k_halpha = min(max(k_alpha_raw, 1.0), k_halpha_cap)
     k_falpha = min(max(k_alpha_raw, 1.0), k_falpha_cap)
 
-    # Always "estimated" because fixed Bk=0.2,
-    # solid-cylinder m_red, and approximate running-in y_alpha/y_beta are used.
+    # Always "estimated": deviations from the accuracy grade and the mass of solid cylinders.
     state: ValidityState = "estimated"
     return ISO6336LoadFactors(
         c_prime_N_mm_um=c_prime,
@@ -416,12 +448,25 @@ def compute_iso6336_load_factors(
             "N_s": n_s,
             "m_red_kg_mm": m_red,
             "K_v_method": "Method B (ISO 6336-1:2019 cl. 6.5)",
+            **({} if g2.is_internal or mesh_forces.n_parallel_paths == 1 else {"K_v_planets": (
+                "All planets mesh in phase: the full exciting force acts on the sun."
+                if g1.z % mesh_forces.n_parallel_paths == 0 else
+                "The planets mesh one after the other (sun teeth not divisible by the number of planets): their exciting "
+                "forces partly cancel, K_v is on the safe side. The resonance speed is the same.")}),
             "K_Hbeta_method": "Method C (ISO 6336-1:2019 cl. 7.5)",
             "K_alpha_method": "Method B (ISO 6336-1:2019 cl. 8.3)",
         },
         missing_inputs=missing,
         flags=flags,
     )
+
+
+def _load_distribution_factor(epsilon_beta: float, epsilon_alpha_n: float) -> float:
+    """f_epsilon, ISO 6336-3:2019 formulae (10) to (14): the load of the tooth that is rated at its outer point of single contact."""
+    eb = min(max(epsilon_beta, 0.0), 1.0)
+    if eb == 0.0:
+        return 1.0 if epsilon_alpha_n < 2.0 else 0.7
+    return math.sqrt((1.0 - eb) * (1.0 if epsilon_alpha_n < 2.0 else 0.5) + eb / epsilon_alpha_n)
 
 
 def _external_yf_ys_method_b(
@@ -431,7 +476,7 @@ def _external_yf_ys_method_b(
     *,
     is_gear1: bool,
 ) -> Tuple[float, float, float]:
-    """Compute (Y_F, Y_S, q_s) for hob-cut external teeth via ISO 6336-3 cl. 6.2 30-deg tangent."""
+    """Compute (Y_F, Y_S, q_s) for hob-cut external teeth via ISO 6336-3:2019 cl. 6.2 30-deg tangent, f_epsilon in Y_F."""
     an = math.radians(gear_spec.alpha_n_deg)
     bb = math.radians(abs(gear_dim.beta_b_deg))
     cos_b = math.cos(math.radians(abs(gear_spec.beta_deg)))
@@ -439,7 +484,8 @@ def _external_yf_ys_method_b(
 
     hf_s = gear_spec.hf_star
     rho_fp = gear_spec.rho_fp_star
-    x = gear_spec.x
+    # Thinning for backlash is a smaller profile shift x_E of the hob. The 2019 edition rates the root with it always.
+    x = gear_spec.x - gear_spec.tooth_thickness_allowance_mm / (2.0 * gear_spec.m_n_mm * math.tan(an))
 
     # ISO 6336-3 eq. (19)-(22)
     e_val = 0.25 * math.pi - hf_s * math.tan(an) - (1.0 - math.sin(an)) * rho_fp / math.cos(an)
@@ -467,14 +513,12 @@ def _external_yf_ys_method_b(
 
     # Outer point of single pair contact on virtual spur gear (ISO 6336-3 cl. 6.2.1)
     r_bn = 0.5 * zn * math.cos(an)
-    r_an = 0.5 * zn + gear_spec.ha_star + x - (gear_dim.tip_shortening_k_mm / gear_spec.m_n_mm)
+    r_an = 0.5 * zn + gear_spec.ha_star + gear_spec.x - (gear_dim.tip_shortening_k_mm / gear_spec.m_n_mm)
     t_an = math.sqrt(max(r_an ** 2 - r_bn ** 2, 1e-9))
     eps_an = pair_geom.epsilon_alpha / max(math.cos(bb) ** 2, 1e-6)
     p_bn = math.pi * math.cos(an)
-    # OPSC vs tip interpolated by epsilon_beta in [0, 1]
-    eb = min(max(pair_geom.epsilon_beta, 0.0), 1.0)
-    t_opsc = max(t_an - (eps_an - 1.0) * p_bn, 1e-6)
-    t_en = t_opsc + eb * (t_an - t_opsc)
+    # Spur and helical gears alike; the oblique contact lines of a helical gear are in f_epsilon and Y_beta
+    t_en = max(t_an - (eps_an - 1.0) * p_bn, 1e-6)
     r_en = math.hypot(r_bn, t_en)
     alpha_en = math.acos(min(1.0, r_bn / max(r_en, r_bn)))
     gamma_e = (0.5 * math.pi + 2.0 * x * math.tan(an)) / zn + (math.tan(an) - an) - (
@@ -484,6 +528,7 @@ def _external_yf_ys_method_b(
     h_fe_star = max(r_bn / max(math.cos(alpha_fen), 1e-6) - y_g_star, 0.1)
 
     y_f = (6.0 * h_fe_star * math.cos(alpha_fen)) / max((s_fn_star ** 2) * math.cos(an), 1e-6)
+    y_f *= _load_distribution_factor(pair_geom.epsilon_beta, eps_an)
     q_s = max(s_fn_star / max(2.0 * rho_f_star, 1e-6), 0.1)
     # ISO 6336-3 cl. 7.2: L_a = s_Fn / h_Fe (stress concentration factor Y_S)
     l_ratio = max(s_fn_star / max(h_fe_star, 1e-6), 0.1)
@@ -507,6 +552,20 @@ def _internal_rack_approx_yf_ys(gear_spec: GearSpec) -> Tuple[float, float, floa
     return y_f, y_s, q_s
 
 
+# Slip-layer thickness [mm] of ISO 6336-3 over the yield strength [MPa]: structural and through-hardened steel
+_SLIP_LAYER_MM = ((300.0, 0.0833), (400.0, 0.0445), (500.0, 0.0281), (600.0, 0.0194), (800.0, 0.0064), (1000.0, 0.0014))
+
+
+def _slip_layer_mm(mat: GearMaterial) -> float:
+    if mat.heat_treatment == "nitrided":
+        return 0.1005
+    if mat.heat_treatment in ("case_carburised", "induction_hardened"):
+        return 0.0030
+    strength = min(max(mat.yield_strength_MPa, 300.0), 1000.0)
+    (s0, t0), (s1, t1) = next(pair for pair in zip(_SLIP_LAYER_MM, _SLIP_LAYER_MM[1:]) if strength <= pair[1][0])
+    return t0 * (t1 / t0) ** ((strength - s0) / (s1 - s0))
+
+
 def _bending_relative_factors(
     mat: GearMaterial,
     gear_spec: GearSpec,
@@ -517,6 +576,8 @@ def _bending_relative_factors(
     h_t = (gear_spec.ha_star + gear_spec.hf_star) * gear_spec.m_n_mm
     if gear_spec.rim_thickness_mm is None:
         y_b = 1.0
+    elif gear_spec.is_internal:
+        y_b = max(1.15 * math.log(8.324 / max(gear_spec.rim_thickness_mm / gear_spec.m_n_mm, 1.75)), 1.0)
     else:
         m_b = gear_spec.rim_thickness_mm / max(h_t, 1e-6)
         if m_b >= 1.2:
@@ -524,28 +585,19 @@ def _bending_relative_factors(
         else:
             y_b = max(1.6 * math.log(2.242 / max(m_b, 0.5)), 1.0)
 
-    # Y_drelT (cl. 10 Method B): relative notch sensitivity vs reference test gear q_sT=2.5
+    # Y_drelT (cl. 10 Method B): slip layer and relative stress gradient 0.2 (1 + 2 q_s) against the test gear (q_sT = 2.5)
     ht_type = mat.heat_treatment
-    if ht_type == "nitrided":
-        chi_base = 1.0 + 0.08 * math.sqrt(max(2.0 * q_s, 0.5))
-        chi_ref = 1.0 + 0.08 * math.sqrt(5.0)
-    elif ht_type == "case_carburised" or ht_type == "induction_hardened":
-        chi_base = 1.0 + 0.14 * math.sqrt(max(2.0 * q_s, 0.5))
-        chi_ref = 1.0 + 0.14 * math.sqrt(5.0)
-    else:
-        chi_base = 1.0 + 0.22 * math.sqrt(max(2.0 * q_s, 0.5)) * (800.0 / max(mat.yield_strength_MPa, 250.0)) ** 0.3
-        chi_ref = 1.0 + 0.22 * math.sqrt(5.0) * (800.0 / max(mat.yield_strength_MPa, 250.0)) ** 0.3
-    y_drel_t = chi_base / max(chi_ref, 1e-6)
+    slip = _slip_layer_mm(mat)
+    y_drel_t = (1.0 + math.sqrt(0.2 * slip * (1.0 + 2.0 * q_s))) / (1.0 + math.sqrt(1.2 * slip))
 
-    # Y_RrelT (cl. 11 Method B): surface roughness factor
+    # Y_RrelT (cl. 11 Method B): surface roughness factor, 1 at the roughness of the test gear (10 um)
     rz = max(float(gear_spec.Rz_root_um), 0.1)
-    if rz < 1.0:
-        y_rrel_t = 1.025 if ht_type == "nitrided" else 1.070
+    if ht_type == "nitrided":
+        y_rrel_t = 1.025 if rz < 1.0 else 4.299 - 3.256 * (rz + 1.0) ** 0.0058
+    elif ht_type == "normalized":
+        y_rrel_t = 1.070 if rz < 1.0 else 5.306 - 4.203 * (rz + 1.0) ** 0.01
     else:
-        if ht_type == "nitrided":
-            y_rrel_t = max(1.520 - 0.440 * ((rz + 1.0) ** 0.1), 0.70)
-        else:
-            y_rrel_t = max(1.674 - 0.529 * ((rz + 1.0) ** 0.1), 0.70)
+        y_rrel_t = 1.120 if rz < 1.0 else max(1.674 - 0.529 * (rz + 1.0) ** 0.1, 0.70)
 
     # Y_X (cl. 12): size factor
     m_n = gear_spec.m_n_mm
@@ -663,26 +715,27 @@ def rate_pair_iso6336(
         z_eps = math.sqrt(1.0 / ea)
     z_beta = 1.0 / math.sqrt(max(math.cos(beta), 1.0e-9))  # ISO 6336-2:2019 cl. 9
 
-    # Single-pair tooth contact factors Z_B and Z_D (Method B, cl. 10)
+    # Single-pair tooth contact factors Z_B and Z_D (Method B, cl. 6.3): spur M1 and M2, linear in epsilon_beta up to
+    # sqrt(f_ZCa) at full overlap. f_ZCa of the 2019 edition: 1.2 without flank modification, 1.07 with relief at both
+    # ends of the path of contact; 1.0 needs a load distribution program and is not claimed here.
     t1_tan = math.sqrt(max((g1.d_a_mm / g1.d_b_mm) ** 2 - 1.0, 0.0))
     t2_tan = math.sqrt(max((g2.d_a_mm / g2.d_b_mm) ** 2 - 1.0, 0.0))
-    if eb >= 1.0:
-        z_b, z_d = 1.0, 1.0
+    if pair_geom.is_internal_mesh:
+        d1_in = t1_tan - 2.0 * math.pi / g1.z
+        d2_in = t2_tan + (ea - 1.0) * 2.0 * math.pi / g2.z
+        m1 = math.tan(awt) / math.sqrt(max(d1_in * d2_in, 1e-6))
+        m2 = 1.0
     else:
-        if pair_geom.is_internal_mesh:
-            d1_in = t1_tan - 2.0 * math.pi / g1.z
-            d2_in = t2_tan + (ea - 1.0) * 2.0 * math.pi / g2.z
-            m1 = math.tan(awt) / math.sqrt(max(d1_in * d2_in, 1e-6))
-            m2 = 1.0
-        else:
-            d1_in = t1_tan - 2.0 * math.pi / g1.z
-            d2_in = t2_tan - (ea - 1.0) * 2.0 * math.pi / g2.z
-            m1 = math.tan(awt) / math.sqrt(max(d1_in * d2_in, 1e-6))
-            d2_in_b = t2_tan - 2.0 * math.pi / g2.z
-            d1_in_b = t1_tan - (ea - 1.0) * 2.0 * math.pi / g1.z
-            m2 = math.tan(awt) / math.sqrt(max(d2_in_b * d1_in_b, 1e-6))
-        z_b = max(1.0, m1 - eb * (m1 - 1.0))
-        z_d = max(1.0, m2 - eb * (m2 - 1.0))
+        d1_in = t1_tan - 2.0 * math.pi / g1.z
+        d2_in = t2_tan - (ea - 1.0) * 2.0 * math.pi / g2.z
+        m1 = math.tan(awt) / math.sqrt(max(d1_in * d2_in, 1e-6))
+        d2_in_b = t2_tan - 2.0 * math.pi / g2.z
+        d1_in_b = t1_tan - (ea - 1.0) * 2.0 * math.pi / g1.z
+        m2 = math.tan(awt) / math.sqrt(max(d2_in_b * d1_in_b, 1e-6))
+    relieved = all(a.tip_relief_um > 0.0 or b.root_relief_um > 0.0
+                   for a, b in ((gear1_spec, gear2_spec), (gear2_spec, gear1_spec)))
+    z_full, overlap = math.sqrt(1.07 if relieved else 1.2), min(eb, 1.0)
+    z_b, z_d = (max(1.0, m + overlap * (z_full - m)) for m in (m1, m2))
 
     u = pair_geom.u_ratio
     u_term = ((u - 1.0) / u) if pair_geom.is_internal_mesh else ((u + 1.0) / u)
@@ -694,7 +747,8 @@ def rate_pair_iso6336(
     sigma_h1 = z_b * sigma_h0 * k_h_tot
     sigma_h2 = z_d * sigma_h0 * k_h_tot
 
-    y_beta = max(1.0 - min(eb, 1.0) * min(abs(gear1_spec.beta_deg), 30.0) / 120.0, 0.75)
+    beta_y = min(abs(gear1_spec.beta_deg), 30.0)                                       # ISO 6336-3:2019 formula (66)
+    y_beta = (1.0 - min(eb, 1.0) * beta_y / 120.0) / math.cos(math.radians(beta_y)) ** 3
     epsilon_alphan = ea / (math.cos(bb) ** 2)
 
     def _rate_member(
@@ -747,6 +801,8 @@ def rate_pair_iso6336(
             bend_state: ValidityState = "unsupported"
         else:
             y_f, y_s, q_s = _external_yf_ys_method_b(spec, dim, pair_geom, is_gear1=(name == "gear1" or not spec.is_internal))
+            if epsilon_alphan >= 2.0:                                                      # f_epsilon <= 0.7071 in Y_F
+                m_flags.append("root_load_shared_by_two_pairs_contact_ratio_above_2")
             bend_state = "unsupported" if (domain_unsupported or thin_rim_unsupported) else ("estimated" if m_missing else "valid")
 
         y_b, y_drel_t, y_rrel_t, y_x = _bending_relative_factors(mat, spec, q_s)

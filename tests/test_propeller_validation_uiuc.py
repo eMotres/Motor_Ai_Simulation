@@ -12,18 +12,22 @@ the directory is absent.  Download the four files above into that directory unde
 What the model is given: the measured chord and twist; the AIRFOIL IS ASSUMED (NACA 4412 at the root zone, 4408 outboard - APC does
 not publish its sections), so part of the bias below is the airfoil, not the momentum model.
 
-Measured bias pinned here (2026-11-24, this branch), model minus measurement at about 6,000 rpm:
+Measured bias pinned here (2026-11-24; mfoil row 2026-12-24), model minus measurement at about 6,000 rpm:
 
 ==================  ==============  ==============  ==================  ====================
 polar source        CT, J 0.2-0.35  CP, J 0.2-0.35  efficiency (abs.)   static CT, >= 4000 rpm
 ==================  ==============  ==============  ==================  ====================
-mfoil_table + PG    -2 %            -7 %            +0.026              -28 %
+mfoil_table + PG    -2 %            -6 %            +0.026              -1 %
 flatplate_model     -38 %           -44 %           +0.059              -19 %
 ==================  ==============  ==============  ==================  ====================
 
 ``flatplate_model`` is the family's stored default polar: its flight thrust and power are about 40 % low against this measurement (the
-ratio, i.e. efficiency, much less so).  Numbers from it are rankings, not values.  The static row is low with both sources: the blade
-Reynolds numbers at 4,000-6,500 rpm lie below the tables, so hover numbers are not usable until low-Re polars exist.
+ratio, i.e. efficiency, much less so).  Numbers from it are rankings, not values.
+
+The static row of the mfoil tables was -28 % until 2026-12-24.  Most of the low-Reynolds tables ended at 5 to 8 deg, at the first gap of
+two failed angles, although the solver had converged again above it (4408 at Re 50,000: cl 1.30 at 10 deg, the table gave 0.58), and nine
+computed tables were not shipped.  With every converged point in the tables the static thrust is -1 % and the static power -3 % at blade
+Reynolds numbers of 50,000 to 80,000 (4,000 to 6,500 rpm), -5 % / -3 % at 42,000 and -22 % / -11 % at 23,000.
 
 How the pin relates to the check given to the owner on 2026-11-23 (CT -5 %, CP -9 %, efficiency +0.02 with the mfoil tables): same
 geometry file, same assumed airfoil zones (4412 root / 4408 outboard), same air (1.225 kg/m3, 20 C), same data file kt0471.  That check
@@ -32,16 +36,16 @@ quoted ONE point (J 0.263); this test takes the MEAN over J 0.22-0.35, and the e
 =====  ======  ======  ==========
 J      CT      CP      efficiency
 =====  ======  ======  ==========
-0.220  -8.7 %  -10.1 % +0.009
-0.242  -6.7 %  -9.4 %  +0.014
-0.263  -4.9 %  -8.5 %  +0.019     <- the 2026-11-23 point
+0.220  -7.3 %  -8.9 %  +0.009
+0.242  -6.0 %  -8.8 %  +0.014
+0.263  -4.7 %  -8.2 %  +0.019     <- the 2026-11-23 point
 0.284  -2.3 %  -6.9 %  +0.027
 0.304  +0.3 %  -5.2 %  +0.033
 0.327  +3.6 %  -3.0 %  +0.039
 0.349  +3.9 %  -2.9 %  +0.042
 =====  ======  ======  ==========
 
-The kernel changes of the same review moved the point at J 0.263 by less than 0.01 %.  So -5 / -9 / +0.02 (one point) and -2 / -7 / +0.026
+The kernel changes of the same review moved the point at J 0.263 by less than 0.01 %.  So -5 / -8 / +0.02 (one point) and -2 / -6 / +0.026
 (band mean) describe the same model; the per-point maxima are pinned too (``MAX_POINT``), so a model that keeps the mean but spreads the
 error is caught.
 
@@ -83,15 +87,15 @@ R = 11 * 0.0254 / 2.0
 J_BAND = (0.2, 0.35)
 
 #: mean relative bias (model / measured - 1) and the allowed band around it; efficiency as an absolute difference
-PINNED = {                                       # measured on this branch 2026-11-24 (job propfix15); centre, allowed +-
-    "mfoil": {"ct": (-0.021, 0.04), "cp": (-0.066, 0.04), "eta": (0.026, 0.02), "static_ct": (-0.283, 0.12)},
+PINNED = {                                       # measured 2026-11-24 (job propfix15), mfoil row 2026-12-24 (completed tables); centre, allowed +-
+    "mfoil": {"ct": (-0.018, 0.04), "cp": (-0.063, 0.04), "eta": (0.026, 0.02), "static_ct": (-0.010, 0.04)},
     "flatplate": {"ct": (-0.380, 0.06), "cp": (-0.441, 0.06), "eta": (0.059, 0.03), "static_ct": (-0.188, 0.12)},
 }
 
 
 #: largest per-point error allowed (absolute: relative for CT / CP, difference for efficiency); today's values in the comment
 MAX_POINT = {
-    "mfoil": {"max_ct": 0.12, "max_cp": 0.14, "max_eta": 0.06, "max_static_ct": 0.45},        # 0.087, 0.101, 0.042, 0.372
+    "mfoil": {"max_ct": 0.12, "max_cp": 0.14, "max_eta": 0.06, "max_static_ct": 0.08},        # 0.073, 0.089, 0.042, 0.032
     "flatplate": {"max_ct": 0.47, "max_cp": 0.51, "max_eta": 0.09, "max_static_ct": 0.30},    # 0.410, 0.455, 0.063, 0.209
 }
 

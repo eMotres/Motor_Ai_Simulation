@@ -185,6 +185,7 @@
   "propChartCurvesTip": "Torque and thrust at constant speed steps with the motor's torque limit; where the curve crosses the limit is the operating speed.",
   "propChartTorque": "Torque, N·m",
   "propChartLimit": "Torque limit",
+  "propCurveProblem": "{what}: {from} to {to} rpm",
   "propZones": "Zones as manufactured",
   "propZonesTip": "Chosen airfoil, thickness ratio before and after the manufacturing limits, trailing-edge thickness and the limit that is active.",
   "propZoneCol": "Zone",
@@ -322,7 +323,8 @@
   "runSettingsDemag": "demag",
   "runSettingsOn": "on",
   "runSettingsOff": "off",
-  "runSettingsFinalists": "finalists need at least {n} steps per period (6 samples per cogging cycle); a finalist whose slip ring has no suitable divisor keeps the run's {run} and is flagged insufficient",
+  "optimizerStartStaysBest": "No design of this run is better than the start design at the final check; the start design stays the best.",
+  "runSettingsFinalists": "final designs need {n} steps per period and {rows} gap rows per side (Simulation preset; the search runs at {run} and {runRows}); one that does not get them is not certified",
   "runSettingsMachine": "stored on the machine",
   "runSettingsHelp": "The run uses exactly the values the Mesh and Simulation tabs hold now: steps per period, gap rows, wire cell, mesh sizes and sectors. They are labelled by the server (Optimization preset, Simulation preset, or custom) and cannot be changed here: use Change in Mesh. The other settings are shown with where they come from.",
   "runSettingsStale": "The run settings changed since they were shown. They are refreshed; check them and press Run again.",
@@ -663,5 +665,6 @@
   "propMissionExtendBelow": "Curve below test, %",
   "propMissionExtendBelowTip": "Continue catalogue curves below the lowest tested rpm by this share, with the thrust and torque coefficients of the lowest tested row (an extrapolation, marked). 0 = off; never above the highest tested rpm.",
   "propMissionFlag_extrapolated_below_test": "The curve is extrapolated below the lowest tested {rpm} rpm (constant coefficients); points below it are estimates.",
+  "propMissionOutdated": "Computed with an older version of the model. Run it again for current numbers.",
   "propMissionKind_duties": "estimate from stored duties"
 }

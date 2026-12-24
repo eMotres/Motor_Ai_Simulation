@@ -11,7 +11,7 @@ Example:
 
 import os
 from pathlib import Path
-from typing import Optional, Union
+from typing import Callable, Optional, Union
 
 # Try to import omegaconf for YAML config loading
 try:
@@ -80,7 +80,8 @@ def config_path() -> Path:
 # is never remembered" (the API served a cached 0 while the YAML said 10) and "I
 # changed the material and nothing happened". Same fix the materials library got.
 #
-# {str(path): [config, mtime|None, checked_at]}
+# {str(path): [config, mtime|None, checked_at]} - the mtime is the one read BEFORE the
+# file was parsed: a save that lands during the parse then shows as a change.
 _config_cache: dict = {}
 # Probe the file at most this often — a stat() per call would be wasteful inside
 # the FEM loops, and a second of staleness has never mattered here.
@@ -123,23 +124,53 @@ def load_config(config_path: Optional[Union[str, Path]] = None,
     if not config_path.exists():
         raise FileNotFoundError(f"Config file not found: {config_path}")
 
+    # Before the parse, not after: with the stat() behind it, a save that landed in
+    # between left the OLD machine in the cache under the NEW file's time, and every
+    # later read was answered from there until the next edit.
+    try:
+        _mtime = config_path.stat().st_mtime
+    except OSError:
+        _mtime = None
+
     if HAS_OMEGACONF:
         config = OmegaConf.load(config_path)
         # Resolve any interpolations
         OmegaConf.resolve(config)
     else:
         import yaml
-        with open(config_path, 'r') as f:
+        with open(config_path, 'r', encoding='utf-8') as f:
             config = yaml.safe_load(f)
 
-    try:
-        _mtime = config_path.stat().st_mtime
-    except OSError:
-        _mtime = None
     import time as _t
     _config_cache[_key] = [config, _mtime, _t.time()]
 
     return config
+
+
+def edit_config_text(change: Callable[[str], Optional[str]],
+                     config_path: Optional[Union[str, Path]] = None) -> bool:
+    """Read the machine file, let ``change`` turn its text into the new text, write it: ONE step.
+
+    Every panel stores its own block of the same file, and each used to read the file,
+    change its block and write the WHOLE file back.  Two saves that arrive together (the
+    mesh and the winding of one page) then lost the first one, and the writers that
+    emptied the file before filling it left a moment in which a reader found a machine
+    without geometry.  Here the file's own lock (``json_store.lock_for``, also between the
+    processes) covers read, change and write, and the file is replaced as a whole.
+
+    ``change`` may raise (nothing is written) or return ``None`` / the same text (nothing
+    to write).  Returns whether the file was written; the parsed copy is dropped then.
+    """
+    from motor_ai_sim.json_store import atomic_write_text, lock_for
+    p = Path(config_path) if config_path is not None else _active_config_path()
+    with lock_for(p):
+        old = p.read_text(encoding="utf-8")
+        new = change(old)
+        if new is None or new == old:
+            return False
+        atomic_write_text(p, new)
+    clear_config_cache()
+    return True
 
 
 def get_config(config_path: Optional[Union[str, Path]] = None,

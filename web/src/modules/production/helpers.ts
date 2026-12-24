@@ -616,11 +616,15 @@ export function ensureDefaultAssemblyParts(parts: readonly Part[]): Part[] {
   return [...subMap.values(), ...updated];
 }
 
+/** Costs per motor of every part and assembly.  A per-order line of `bomRows` counts with its price over the motors, as the summary does (`calcCostSummary`). */
 export function calcAssemblyRollup(
   parts: readonly Part[],
   costRows: readonly CostRow[],
+  bomRows: readonly BomRow[] = [],
+  orderQuantity = 0,
 ): Map<string, number> {
-  const costMap = new Map(costRows.map((r) => [r.part_id, Number(r.unit_price) || 0]));
+  const perOrder = new Set(orderQuantity > 0 ? bomRows.filter((r) => r.per_order).map((r) => r.part_id) : []);
+  const costMap = new Map(costRows.map((r) => [r.part_id, (Number(r.unit_price) || 0) / (perOrder.has(r.part_id) ? orderQuantity : 1)]));
   const rollup = new Map<string, number>();
 
   // Leaf costs
@@ -657,21 +661,32 @@ export function calcAssemblyRollup(
     if (!changed) break;
   }
 
-  // Motor total
-  const motorChildren = parts.filter((p) => p.parent_id === 'motor' || p.kind === 'assembly');
+  // Motor total: an assembly inside another assembly is in that one's sum already
+  const known = new Set(parts.map((p) => p.id));
+  const motorChildren = parts.filter((p) => p.parent_id === 'motor' || (p.kind === 'assembly' && !known.has(p.parent_id ?? '')));
   const motorSum = Math.round(motorChildren.reduce((acc, c) => acc + (rollup.get(c.id) ?? 0), 0) * 100) / 100;
   rollup.set('motor', motorSum);
 
   return rollup;
 }
 
+/** Pieces of a part the order needs: a per-order line has one quantity for the whole order, any other line its quantity per motor times the motors. */
+export const partOrderQty = (part: Pick<Part, 'qty_per_motor' | 'per_order' | 'fixed_qty'>, orderQuantity: number): number =>
+  (part.per_order ? Math.max(1, part.fixed_qty ?? 1) : part.qty_per_motor * orderQuantity);
+
+/** The quantity of the part form as it is sent: only when it was changed there, never for a per-order line (its quantity belongs to the table).  What is no
+ *  number goes out as "no number", and the server refuses it with the reason. */
+export const quantityPatch = (part: Pick<Part, 'qty_per_motor' | 'per_order'>, typed: string): { qty_per_motor?: number } =>
+  (part.per_order || typed.trim() === String(part.qty_per_motor) ? {} : { qty_per_motor: Number(typed.trim()) });
+
 export function buildAssemblyTree(
   parts: readonly Part[],
   costRows: readonly CostRow[] = [],
   orderQuantity = 1,
+  bomRows: readonly BomRow[] = [],
 ): AssemblyTree {
   const structuredParts = ensureDefaultAssemblyParts(parts.filter((p) => !isServicePart(p)));
-  const rollups = calcAssemblyRollup(structuredParts, costRows);
+  const rollups = calcAssemblyRollup(structuredParts, costRows, bomRows, orderQuantity);
 
   const byParent = new Map<string, Part[]>();
   for (const p of structuredParts) {

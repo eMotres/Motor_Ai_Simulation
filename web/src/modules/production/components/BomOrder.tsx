@@ -9,6 +9,7 @@ import { useTranslation } from 'react-i18next';
 import HelpTip from '../../../components/common/HelpTip';
 import { todayLocal } from '../../../lib/today';
 import { productionApi } from '../api';
+import { totalOf } from '../orderEdit';
 import { orderReason, preselectSupplier } from '../orderReadiness';
 import type { BomRow, OrderSummary, Part, ProdCtx, SupplierForm, SupplierRec } from '../types';
 import OrderPlaceDialog from './OrderPlaceDialog';
@@ -48,7 +49,7 @@ const BomOrder: React.FC<{ ctx: ProdCtx; parts: Part[]; rows: BomRow[]; picked: 
     const lines = rows.filter((r) => picked.has(r.part_id));
     const nameOf = (id: string) => { const p = parts.find((x) => x.id === id); return p ? (p.name[lang] || p.name.en || p.name.zh || id) : id; };
     const sparesOf = (r: BomRow) => Number(spares[r.part_id] || 0);
-    const computed = (r: BomRow) => (tooling ? Math.max(0, r.qty_per_motor) : Math.max(0, r.qty_per_motor) * (Number(motors) || 0)) + sparesOf(r);
+    const computed = (r: BomRow) => totalOf(r, Number(motors) || 0, sparesOf(r), tooling);
     const qtyOf = (r: BomRow) => qty[r.part_id] ?? String(computed(r));
     const motorsOk = Number.isInteger(Number(motors)) && Number(motors) > 0;
     const reason = orderReason({ picked: lines.length, supplier, motorsOk,

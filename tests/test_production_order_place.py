@@ -271,3 +271,56 @@ def test_one_motor_is_singular(env):
     assert "1 motor." in pv["message"]["mail"]["en"] and "1 motors" not in json.dumps(pv)
     assert pv["mail"]["subject"].endswith("1 motor")
     assert O.count_text(10)["en"] == "10 motors" and O.count_text(1, "controller")["en"] == "1 unit" and O.count_text(3)["zh"] == "3 台电机"
+
+
+def test_a_drawing_replaced_after_the_preview_refuses_the_click_and_the_next_one_carries_the_new_drawing(env):
+    from motor_ai_sim.production import store
+    client, h, _a, _b = env
+    pv = _preview(client, h)
+    data = b"%PDF-1.4 the corrected housing"
+    store.save_uploaded_file(D, C, "fileCncDrwNew00000", data)
+    with store.revision_scope(D, C):                                                                         # what the publish of the next revision does
+        store.mutate_file(D, C, "parts.json", lambda d: d["parts"][0].update(drawing_files=[{"file_id": "fileCncDrwNew00000", "name": "Housing_M1_drawing_revB.pdf", "kind": "pdf"}], revision="B"))
+    r = _place(client, h, pv)
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "stale_preview" and SENT == []
+    assert _place(client, h, _preview(client, h)).status_code == 200 and len(SENT) == 1
+    import io
+    import zipfile
+    package = [a.get_content() for a in SENT[0].iter_attachments()][1]
+    z = zipfile.ZipFile(io.BytesIO(package))
+    assert data in [z.read(n) for n in z.namelist()]
+    line = store.load_file(D, C, "orders.json")["orders"][0]["lines"][0]
+    assert line["files"]["pdf"][0]["file_id"] == "fileCncDrwNew00000" and line["revision"] == "B"               # what was ordered is on record
+
+
+def test_a_package_that_breaks_after_the_order_moved_still_answers_and_posts_the_message(env, monkeypatch):
+    """The order is placed at that moment: the person gets the answer "placed, the mail did not go" and the supplier his message without the e-mail sentence, not an error page."""
+    from motor_ai_sim.production import order as O, order_send
+    client, h, _a, _b = env
+    pv = _preview(client, h)
+
+    def gone(*a, **k):
+        raise O.OrderError("file_changed", "A file of this order changed or is gone since the order was made; make a new order.", status=409)
+    monkeypatch.setattr(order_send, "send", gone)
+    r = _place(client, h, pv)
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert out["order"]["status"] == "ordered" and out["mail"]["result"] == "failed" and out["mail"]["code"] == "file_changed" and SENT == []
+    th = _order_thread()
+    assert len(th["messages"]) == 1 and "e-mail" not in th["messages"][0]["text"]["en"] and out["message"]["mailed_text"] is False
+
+
+def test_what_somebody_saves_between_the_check_and_the_placing_is_not_placed_unseen(env, monkeypatch):
+    from motor_ai_sim.production import order_place, store
+    client, h, _a, _b = env
+    pv = _preview(client, h)
+    real = order_place.preview
+
+    def preview_then_edit(*a, **k):                                         # the digest is checked on this answer; right after it another person saves
+        out = real(*a, **k)
+        store.mutate_file(D, C, "orders.json", lambda d: d["orders"][0]["lines"][0].update(qty=11, qty_edited=True))
+        return out
+    monkeypatch.setattr(order_place, "preview", preview_then_edit)
+    r = _place(client, h, pv)
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "stale_preview" and SENT == [] and _order_thread() is None
+    assert store.load_file(D, C, "orders.json")["orders"][0]["status"] == "draft"

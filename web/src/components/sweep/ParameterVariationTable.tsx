@@ -30,6 +30,9 @@ import { useDieContext } from '../common/useDieContext';
 import { dieKeyLabel } from '../../lib/releasedContext';
 import { openGeometryHelpWindow } from '../../lib/geometryHelpWindow';
 import { flagValue } from '../../lib/geometryFlag';
+import { canWriteServer } from '../../lib/localAuth';
+import { recalculateOutcome } from '../../lib/recalculateOutcome';
+import type { GeometryApplyOutcome } from '../../lib/geometryApplyOutcome';
 import { useWireStock } from '../materials/useWireStock';
 import { stockHint } from '../../lib/wireStock';
 import { useTranslation } from 'react-i18next';
@@ -226,7 +229,7 @@ const ParameterVariationTable: React.FC = () => {
   // Initialise / sync local values when geometry loads from server
   // Only reset keys that are NOT dirty (i.e. not pending recalc)
   const [dirtyKeys, setDirtyKeys] = useState<Set<string>>(new Set());
-  const [showSaved, setShowSaved] = useState(false);
+  const [saved, setSaved] = useState<{ error: boolean; message: string } | null>(null);
   const [helpError, setHelpError] = useState<string | null>(null);
   const handleHelpClick = useCallback(() => {
     const err = openGeometryHelpWindow();
@@ -297,13 +300,20 @@ const ParameterVariationTable: React.FC = () => {
 
     // a FLAG rides as a boolean on the wire (the server's own type for it)
     const body = pending as unknown as Record<string, number | string>;
+    let outcome: GeometryApplyOutcome | null = null;
     if (connectedToApi) {
-      await updateGeometryViaApi(body);   // PUT → persists to config.yaml + rebuild
+      outcome = await updateGeometryViaApi(body);   // PUT → persists to config.yaml + rebuild
     } else {
       updateGeometry(body);
     }
+    const now = useMotorStore.getState();
+    const said = recalculateOutcome({ outcome, queued: !!now.pendingGeometryEdits, writesServer: canWriteServer() });
+    setSaved(said);
+    if (said.keepTyped) return;
+    // the field shows what was stored: the server may have pulled a value back to what fits
+    const stored = now.geometry as unknown as Record<string, number | boolean>;
+    setLocalValues(prev => ({ ...prev, ...Object.fromEntries(Object.keys(pending).filter(k => stored[k] !== undefined).map(k => [k, stored[k]])) }));
     setDirtyKeys(new Set());
-    setShowSaved(true);
   }, [dirtyKeys, localValues, connectedToApi, updateGeometryViaApi, updateGeometry]);
 
   // A die-defining edit under an active die used to stop here for a confirm
@@ -627,10 +637,10 @@ const ParameterVariationTable: React.FC = () => {
       ))}
 
       <Snackbar
-        open={showSaved}
-        autoHideDuration={2500}
-        onClose={() => setShowSaved(false)}
-        message="Geometry changes applied & saved to config"
+        open={!!saved}
+        autoHideDuration={saved?.error ? 8000 : 2500}
+        onClose={() => setSaved(null)}
+        message={saved?.message ?? ''}
       />
       <Snackbar
         open={!!optError}

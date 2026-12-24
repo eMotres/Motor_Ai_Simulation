@@ -15,6 +15,7 @@ laws, and the route answering honestly when a machine has no bearings.
 """
 from __future__ import annotations
 
+import copy
 import math
 
 import pytest
@@ -119,14 +120,16 @@ def test_w638_2_2z_loads_and_has_no_seal_drag():
     assert sc["ok"] is True
 
 
-def test_low_friction_seal_is_flagged_as_an_estimate():
-    """2RZ gets half the RS1 value and SAYS it is an estimate — a number the
-    reader must be able to discount."""
-    f = brg.friction(brg.get_bearing("6010-2RZ/HC5C3"), rpm=3000.0, f_r_n=50.0,
-                     temp_c=70.0)
-    assert f["seal_estimate"] is True
-    assert f["M_seal_Nm"] > 0.0
-    assert any("ESTIMATE" in n for n in f["notes"])
+def test_an_rz_seal_does_not_touch_the_ring():
+    """2RZ is a non-contact seal (SKF product pages), so it drags like a shield:
+    not at all.  It was billed with half the moment of a 2RS1."""
+    card = brg.get_bearing("6010-2RZ/HC5C3")
+    f = brg.friction(card, rpm=3000.0, f_r_n=50.0, temp_c=70.0)
+    assert f["M_seal_Nm"] == 0.0 and f["seal_estimate"] is False
+    shielded = copy.deepcopy(card)
+    shielded.seals = "shields"
+    assert brg.friction(shielded, rpm=3000.0, f_r_n=50.0,
+                        temp_c=70.0)["M_total_Nm"] == f["M_total_Nm"]
 
 
 # ---------------------------------------------------------------------------
@@ -626,7 +629,7 @@ def test_datasheet_prints_mechanical_rows_only_with_bearings():
     assert {"Bearing loss (W)", "Windage (W)",
             "Total losses incl. mechanical (W)",
             "Shaft efficiency (%)"} <= withb
-    assert "Efficiency (%)" in withb          # the EM row stays, untouched
+    assert "Efficiency (%)" in bare and "Electromagnetic efficiency (%)" in withb          # the EM row stays, and says it is not the headline
 
 
 # ---------------------------------------------------------------------------

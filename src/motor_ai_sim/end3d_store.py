@@ -8,14 +8,16 @@ Two layers, keyed by the same ``routes.simulation._geometry_fingerprint``:
 * the WORKSPACE store ``<workspace>/end_effect_passports.json`` - the older per-account file; still read, and an entry
   there wins over the shared one for the same fingerprint (a local re-measurement).
 
-Reads never raise: an unreadable file is an empty layer.
+Reads never raise: an unreadable file is an empty layer.  Writes do (:class:`StoreUnreadable`): written back as empty it would
+take the factor of every other machine with it.
 """
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 from typing import Dict
+
+from motor_ai_sim.json_store import StoreUnreadable, mutate_json
 
 FILE = "end_effect_passports.json"
 
@@ -51,13 +53,17 @@ def load() -> Dict[str, dict]:
 
 
 def put_shared(fp: str, entry: dict) -> bool:
-    """Write one entry into the shared store (atomic replace); returns whether it replaced one."""
-    path = shared_path()
-    store = _read(path)
-    replaced = fp in store
-    store[str(fp)] = entry
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(store, ensure_ascii=False, indent=1), encoding="utf-8")
-    os.replace(tmp, path)
-    return replaced
+    """Write one entry into the shared store (atomic replace, under the store's lock); returns whether it replaced one.
+    Every other entry stays as it is; a store that cannot be read is refused (:class:`StoreUnreadable`), never written over."""
+    path, seen = shared_path(), {}
+
+    def _put(store: dict) -> None:
+        if not isinstance(store, dict):
+            raise StoreUnreadable("not a store of 3-D factors")
+        seen["replaced"] = str(fp) in store
+        store[str(fp)] = entry
+    try:
+        mutate_json(path, _put, default={}, indent=1)
+    except StoreUnreadable as exc:
+        raise StoreUnreadable(f"{path.name} cannot be read as a store of 3-D factors; nothing was changed - restore the file first") from exc
+    return bool(seen.get("replaced"))

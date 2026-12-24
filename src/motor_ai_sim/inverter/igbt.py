@@ -59,6 +59,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 
 from motor_ai_sim.inverter import waveforms as wf
+from motor_ai_sim.inverter.link_voltage import link_voltage_block
 from motor_ai_sim.inverter.devices import (CardError, DeviceCard, _num,
                                            interp)
 
@@ -393,6 +394,41 @@ class IgbtModuleCard(DeviceCard):
             self._cache[key] = _curves((self.doc.get("switching") or {}).get(name))
         return self._cache[key]
 
+    def _out_of_data(self, *, i_A: float, v_dc_V: float,
+                     r_g: Sequence[Optional[float]]) -> Dict[str, str]:
+        """``{code: text}``: every reason why the losses at this point are not
+        inside what the card publishes (empty = they are)."""
+        sw = self.doc.get("switching") or {}
+        out: Dict[str, str] = {}
+        i_e = min(pts[-1][0] for n in ("e_on", "e_off", "e_rr")
+                  for _, pts in self._e_curves(n))
+        i_v = min(pts[-1][0] for _, pts in self._vce() + self._vf())
+        if i_A > i_e * 1.02:
+            out["current"] = (f"{i_A:.0f} A in one device is above the {i_e:.0f} A of the "
+                              "switching-energy curves, extrapolated")
+        if i_A > i_v * 1.02:
+            out["on_state"] = (f"{i_A:.0f} A in one device is above the {i_v:.0f} A of the "
+                               "on-state curves, extrapolated")
+        v_ref = float(sw["v_cc_ref_V"])
+        if abs(float(v_dc_V) / v_ref - 1.0) > 0.05:
+            out["bus"] = (f"the switching energies are the {v_ref:g} V ones, scaled to "
+                          f"{float(v_dc_V):g} V by the usual power law")
+        ref = _num(sw.get("r_g_ref_ohm"))
+        xs = [float(x) for x in ((sw.get("r_g") or {}).get("r_g_ohm") or [])]
+        for r in r_g:
+            if r is None or ref is None or abs(float(r) / ref - 1.0) <= 0.05:
+                continue
+            if len(xs) < 2:
+                out["gate_resistance"] = (f"the switching energies are those at a gate "
+                                          f"resistance of {ref:g} ohm, not {float(r):g} ohm")
+            elif float(r) < 0.95 * xs[0] or float(r) > 1.05 * xs[-1]:
+                edge = xs[0] if float(r) < xs[0] else xs[-1]
+                out["gate_resistance"] = (
+                    f"the gate resistance of {float(r):g} ohm is "
+                    f"{'below' if float(r) < edge else 'above'} the {edge:g} ohm of the "
+                    "switching-energy figure, extrapolated")
+        return out
+
     def _rg_ratio(self, name: str, r_g: Optional[float], t_j_c: float
                   ) -> Tuple[float, Optional[str]]:
         """E(R_G)/E(R_G,ref) at this T_j from the card's E vs R_G figures."""
@@ -431,7 +467,8 @@ class IgbtModuleCard(DeviceCard):
     def energies(self, *, i_A: float, t_j_igbt_c: float, t_j_diode_c: float,
                  v_dc_V: float, r_g_on_ohm: Optional[float] = None,
                  r_g_off_ohm: Optional[float] = None) -> Dict[str, Any]:
-        """``{e_on_J, e_off_J, e_rr_J, extrapolated, notes}`` at one device current."""
+        """``{e_on_J, e_off_J, e_rr_J, extrapolated, out_of_data, notes}`` at one
+        device current."""
         sw = self.doc.get("switching") or {}
         sc = sw.get("scaling") or {}
         v_ref = float(sw["v_cc_ref_V"])
@@ -453,6 +490,8 @@ class IgbtModuleCard(DeviceCard):
                 out["notes"].append(note)
             out[name + "_J"] = max(e_mj, 0.0) * 1e-3 * kv * k_rg
         out["extrapolated"] = above
+        out["out_of_data"] = self._out_of_data(i_A=i, v_dc_V=v_dc_V,
+                                               r_g=(r_g_on_ohm, r_g_off_ohm))
         out["notes"].insert(0, f"bus scaling (V_dc/{v_ref:g} V)^{k_v:g} = {vr ** k_v:.4f} "
                                f"on E_on/E_off, ^{k_rr:g} = {vr ** k_rr:.4f} on E_rr "
                                f"[{sc.get('voltage_rule') or 'card rule'}]")
@@ -470,6 +509,7 @@ class IgbtModuleCard(DeviceCard):
                           r_g_off_ohm=r_g_off_ext_ohm)
         return {"e_on_J": e["e_on_J"], "e_off_J": e["e_off_J"], "e_fr_J": e["e_rr_J"],
                 "extrapolated": e["extrapolated"], "extrapolated_below": False,
+                "out_of_data": e["out_of_data"],
                 "notes": e["notes"], "switching_energy_source": "curves"}
 
     def e_oss_J(self, v_dc_V: float) -> Optional[float]:
@@ -514,6 +554,19 @@ class IgbtModuleCard(DeviceCard):
             log.debug("device catalog_ref unavailable", exc_info=True)
         return out
 
+    def request_defaults(self) -> Dict[str, Any]:
+        """What :func:`solve_igbt_controller` takes for the fields a request
+        leaves blank (the page's placeholders)."""
+        from motor_ai_sim.inverter import losses as L
+        v_on, v_off = self.gate_reference()
+        r_cs = self.r_th_cs_k_w
+        return {
+            "r_g_ext_ohm": self.r_g_ref_ohm,
+            "v_gs_on_V": v_on, "v_gs_off_V": v_off,
+            "dead_time_us": DEFAULT_DEAD_TIME_US,
+            "r_tim_k_w": L.DEFAULT_TIM_K_W if r_cs is None else float(r_cs),
+        }
+
     def row(self, *, i_switch_rms_A: Optional[float] = None) -> Dict[str, Any]:
         rat = self.doc.get("ratings") or {}
         v800 = lambda f, t: round(f(800.0, t), 3)           # noqa: E731
@@ -554,6 +607,7 @@ class IgbtModuleCard(DeviceCard):
             "image": self.doc.get("image"),
             "package_svg": self.package_outline_svg(),
             "footprint": _footprint(self.doc),
+            "defaults": self.request_defaults(),
             "suggested_parallel": (None if i_switch_rms_A is None else
                                    self.suggested_parallel(i_switch_rms_A)),
             "datasheet_url": self.doc.get("datasheet_url"),
@@ -596,6 +650,7 @@ def igbt_leg_losses(*, card: IgbtModuleCard, i_leg: np.ndarray, duty: np.ndarray
 
     e_on, e_off, e_rr = [], [], []
     extrapolated = False
+    outside: Dict[str, str] = {}
     notes: List[str] = []
     for x in ladder:
         e = card.energies(i_A=float(x), t_j_igbt_c=t_j_igbt_c,
@@ -603,6 +658,7 @@ def igbt_leg_losses(*, card: IgbtModuleCard, i_leg: np.ndarray, duty: np.ndarray
                           r_g_on_ohm=r_g_on, r_g_off_ohm=r_g_off)
         e_on.append(e["e_on_J"]); e_off.append(e["e_off_J"]); e_rr.append(e["e_rr_J"])
         extrapolated = extrapolated or bool(e["extrapolated"])
+        outside.update(e["out_of_data"])
         if not notes:
             notes = list(e["notes"])
     k = float(f_sw) * n
@@ -633,6 +689,7 @@ def igbt_leg_losses(*, card: IgbtModuleCard, i_leg: np.ndarray, duty: np.ndarray
         "i_device_peak_A": i_max,
         "dead_time_fraction": f_td,
         "extrapolated": extrapolated,
+        "out_of_data": outside,
         "notes": notes,
     }
 
@@ -796,12 +853,13 @@ def solve_igbt_controller(ctx: Dict[str, Any]) -> Dict[str, Any]:
             "(no SPICE table)", ["switching_source"], code="no_spice_table")
 
     setups: Dict[str, wf.ModulatorSetup] = {}
+    interleave = L.carrier_shifts(req, topo)
     for b in topo.bridges:
         setups[b.id] = wf.ModulatorSetup(
             f_elec_hz=f_el, f_carrier_hz=f_sw, v_dc_V=v_dc,
             modulation_index=m_by_bridge[b.id],
             samples_per_carrier=int(req.get("samples_per_carrier") or 24),
-            dead_time_s=dead_s,
+            dead_time_s=dead_s, carrier_shift_deg=interleave.get(b.id, 0.0),
             modulation=(pmod if b.kind == "three_phase_2l" else "sine"))
     u = setups[topo.bridges[0].id].grid()
     leg_current: Dict[Tuple[str, str], np.ndarray] = {}
@@ -874,12 +932,28 @@ def solve_igbt_controller(ctx: Dict[str, Any]) -> Dict[str, Any]:
         tj_d += 0.6 * (new_d - tj_d)
     converged = iters < _MAX_ITER and not diverged
 
+    if f_el < L.LOW_OUTPUT_HZ and not diverged:
+        hold = (0.0, 0.0)
+        for b in topo.bridges:
+            npb = max(int(b.devices_parallel), 1)
+            i_top = max(abs(legs_spec[(b.id, lg.name)]["i_peak_A"]) for lg in b.legs)
+            h = igbt_leg_losses(card=card, i_leg=np.full(4, i_top),
+                                duty=np.full(4, min(0.5 * (1.0 + m_by_bridge[b.id]), 1.0)),
+                                n_par=npb, f_sw=f_sw, t_j_igbt_c=min(tj_t, t_cap),
+                                t_j_diode_c=min(tj_d, t_cap), v_dc=v_dc, r_g_on=r_g,
+                                r_g_off=r_g_off, dead_time_s=dead_s,
+                                include_lead=include_lead)
+            hold = max(hold, (t_case + (h["p_total_W"] * r_pos + h["p_igbt_W"] * r_jc_t) / npb,
+                              h["p_igbt_W"] / npb))
+        warnings.append(L.standstill_warning(
+            f_el=f_el, p_dev_W=hold[1], t_hold_c=hold[0], t_avg_c=max(tj_t, tj_d),
+            t_lim_c=card.t_j_max_c))
+
     # ── per leg / per bridge ───────────────────────────────────────────────
     split = {k: 0.0 for k in ("igbt_conduction_W", "diode_conduction_W", "lead_W",
                               "on_W", "off_W", "rr_W")}
     bridges_out: List[Dict[str, Any]] = []
     i_t_rms = i_d_rms = i_pk = 0.0
-    extrapolated = False
     card_notes: List[str] = []
     fwd_num = fwd_den = 0.0
     for b in topo.bridges:
@@ -897,7 +971,6 @@ def solve_igbt_controller(ctx: Dict[str, Any]) -> Dict[str, Any]:
             i_t_rms = max(i_t_rms, r["i_igbt_rms_A"])
             i_d_rms = max(i_d_rms, r["i_diode_rms_A"])
             i_pk = max(i_pk, r["i_device_peak_A"])
-            extrapolated = extrapolated or r["extrapolated"]
             fwd_num += r["forward_share"] * r["i_leg_rms_A"] ** 2
             fwd_den += r["i_leg_rms_A"] ** 2
             if not card_notes:
@@ -942,10 +1015,12 @@ def solve_igbt_controller(ctx: Dict[str, Any]) -> Dict[str, Any]:
     # ── DC link ────────────────────────────────────────────────────────────
     states, avg_states, currents = [], [], []
     for b in topo.bridges:
+        v_ph = {lg.name: legs_spec[(b.id, lg.name)]["v_phase_deg"] for lg in b.legs}
+        on = wf.bridge_states(b, setups[b.id], u, v_ph)
+        avg = wf.bridge_states(b, setups[b.id], u, v_ph, average=True)
         for lg in b.legs:
-            spec = legs_spec[(b.id, lg.name)]
-            states.append(wf.switch_states(setups[b.id], u, spec["v_phase_deg"]))
-            avg_states.append(wf.switch_average(setups[b.id], u, spec["v_phase_deg"]))
+            states.append(on[lg.name])
+            avg_states.append(avg[lg.name])
             currents.append(leg_current[(b.id, lg.name)])
     # the bus MEAN takes the cell-exact on-times (grid-snapped states bias it
     # at low modulation) plus the bridge's own loss; the ripple stays on the
@@ -975,9 +1050,7 @@ def solve_igbt_controller(ctx: Dict[str, Any]) -> Dict[str, Any]:
         warnings.append(f"a junction ran past the hottest {card.part} curve "
                         f"({t_cap:.0f} degC): the characteristics were held there; the "
                         "T_j reported is the unclamped one (a LOWER bound)")
-    if extrapolated:
-        warnings.append(f"each device carries more current than the {card.part} "
-                        "switching-energy curves cover — linearly extrapolated")
+    warnings += L.out_of_data_warnings(card.part, per_leg.values())
     if dead_given is None:
         warnings.append(f"dead time {DEFAULT_DEAD_TIME_US:g} us is this module's stated "
                         "IGBT default (none was given)")
@@ -996,6 +1069,21 @@ def solve_igbt_controller(ctx: Dict[str, Any]) -> Dict[str, Any]:
                                  f_sw=f_sw, pmod=pmod, lag_deg=ctx["lag_deg"],
                                  sd=ctx["sd"], warnings=warnings)
 
+    # ── is the link high enough, and still on the empty pack ───────────────
+    et, ed = min(tj_t, t_cap), min(tj_d, t_cap)
+
+    def _drop_of(n: int):
+        def drop(i: float, d: float) -> float:
+            w = min(max(d - dead_s * f_sw, 0.0), 1.0)
+            return (w * card.v_ce_V(i / n, et) + (1.0 - w) * card.v_f_V(i / n, ed)
+                    + card.r_lead_ohm * include_lead * i / n)
+        return drop
+
+    link_out = link_voltage_block(
+        topo=topo, legs_spec=legs_spec, m_by_bridge=m_by_bridge, v_dc=v_dc,
+        f_sw=f_sw, dead_s=dead_s, m_lin=ctx["m_lin"], pmod=pmod, drop_of=_drop_of,
+        pack_v_min=req.get("_pack_v_min_V"), warnings=warnings)
+
     # ── the linear forms, at the solved temperatures ───────────────────────
     i_fit = max(i_pk, 1.0)
     fit_t = card.linear_fit("igbt", min(tj_t, t_cap), i_fit)
@@ -1013,12 +1101,13 @@ def solve_igbt_controller(ctx: Dict[str, Any]) -> Dict[str, Any]:
     n0 = max(int(topo.bridges[0].devices_parallel), 1)
 
     def _v_sd(arr: np.ndarray) -> np.ndarray:
-        return np.array([card.v_f_V(float(x) / n0, min(tj_d, t_cap)) for x in arr])
+        return wf.on_ladder(lambda x: card.v_f_V(x / n0, min(tj_d, t_cap)), arr)
 
     waves = wf.coil_waveforms(bridges=topo.bridges, setup=st0, legs=legs_spec,
                               r_ds_ohm=(0.5 * (fit_t["r_ohm"] + fit_d["r_ohm"])
                                         + card.r_lead_ohm * include_lead) / max(n_par, 1),
-                              v_sd=_v_sd, dead_samples=wf.dead_samples_for(st0))
+                              v_sd=_v_sd, dead_samples=wf.dead_samples_for(st0),
+                              carrier_shift_deg=interleave)
     waves["device_drop_note"] = (
         "picture only: the conducting device is drawn as a resistance (the mean "
         "IGBT/FWD slope + lead); the thresholds V_CE0/V_F0 are in the loss "
@@ -1083,7 +1172,7 @@ def solve_igbt_controller(ctx: Dict[str, Any]) -> Dict[str, Any]:
             "r_th_jc_diode_k_w": r_jc_d,
             "r_th_jc_basis": card.r_th_jc_basis,
             "r_th_cs_k_w": r_cs, "r_th_cs_basis": r_cs_basis,
-            "r_tim_k_w": r_cs,
+            "r_tim_k_w": r_cs, "r_tim_basis": r_cs_basis,
             "r_spread_k_w": r_spread,
             "r_coldplate_k_w": round(float(cp["r_k_w"]), 5),
             "r_film_per_device_k_w": round(float(cp.get("r_film_per_device_k_w") or 0.0), 5),
@@ -1120,6 +1209,7 @@ def solve_igbt_controller(ctx: Dict[str, Any]) -> Dict[str, Any]:
             "r_lead_mohm": round(card.r_lead_ohm * 1e3, 4),
         },
         "ripple": ripple_out,
+        "link_voltage": link_out,
         "efficiency": {
             "inverter": None if eta_inv is None else round(eta_inv, 5),
             "inverter_definition": ("(P_ac - P_loss) / P_ac — generator: the machine's "

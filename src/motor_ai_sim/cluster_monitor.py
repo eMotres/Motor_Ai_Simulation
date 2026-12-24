@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-import json
 import logging
 import os
 import re
@@ -100,21 +99,14 @@ def _hash(tok: str) -> str:
 
 
 def _load_nodes() -> Dict[str, Dict[str, Any]]:
-    try:
-        return json.loads(_nodes_file().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
+    """The registry; one that cannot be read shows as empty and ``_save_nodes`` refuses to replace it."""
+    from motor_ai_sim.json_store import load_dict
+    return load_dict(_nodes_file())
 
 
 def _save_nodes(nodes: Dict[str, Dict[str, Any]]) -> None:
-    p = _nodes_file()
-    tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps(nodes, indent=1), encoding="utf-8")
-    os.replace(tmp, p)
-    try:
-        os.chmod(p, 0o600)
-    except OSError:
-        pass
+    from motor_ai_sim.json_store import save_dict
+    save_dict(_nodes_file(), nodes)                     # 0600, atomic
 
 
 _ID_RE = re.compile(r"[^a-z0-9_-]+")
@@ -586,12 +578,15 @@ def jobs_view(local: bool = False) -> Dict[str, Any]:
     for it in snap.get("items") or []:
         body = it.get("body") if isinstance(it.get("body"), dict) else {}
         agent = body.get("agent") if isinstance(body.get("agent"), dict) else None
+        target = it.get("target") if isinstance(it.get("target"), dict) else {}
         row = {"run_id": it.get("run_id"), "owner": it.get("owner"),
                "kind": it.get("kind"), "state": it.get("state"),
                "position": it.get("position"), "elapsed_s": it.get("elapsed_s"),
                "waited_s": it.get("waited_s"),
+               "die": target.get("die"), "config": target.get("config"),
+               "queued_at": it.get("queued_at"), "started_at": it.get("started_at"),
                "agent": (agent or {}).get("client_name") if agent else None}
-        e = _P.registry().entry(str(it.get("run_id") or ""))
+        e = _P.registry().entry(str(it.get("run_id") or ""), owner=str(it.get("owner") or ""))
         if e is not None:
             p = e.snapshot()
             row["eta_s"] = p.get("eta_s")
@@ -599,8 +594,9 @@ def jobs_view(local: bool = False) -> Dict[str, Any]:
             row["phase"] = redact(str(p.get("phase") or ""))
         try:
             from motor_ai_sim import job_usage as _U
-            lv = _U.live(str(it.get("run_id") or ""))
+            lv = _U.live(str(it.get("run_id") or ""), str(it.get("owner") or ""))
             if lv:
+                row["machine"] = lv.get("machine") or ""
                 row["cpu_s"] = lv["cpu_s"]
                 # current rate (cores in use right now) and current RSS --
                 # NOT the cumulative cpu_s / peak_rss above. routes/cluster.py

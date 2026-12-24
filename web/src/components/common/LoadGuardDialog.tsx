@@ -7,7 +7,7 @@ import { useTranslation } from 'react-i18next';
 import { Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle } from '@mui/material';
 import HelpTip from './HelpTip';
 import { subscribeLoadAsk, watchRuns, type LoadAsk } from '../../lib/loadGuard';
-import { stakeItems } from '../../lib/unsavedWork';
+import { stakeItems, targetLabel } from '../../lib/unsavedWork';
 
 const LoadGuardDialog: React.FC = () => {
   const { t } = useTranslation('common');
@@ -39,7 +39,7 @@ const LoadGuardDialog: React.FC = () => {
     <Dialog open onClose={() => { if (!busy) ask.cancel(); }}
       PaperProps={{ sx: { bgcolor: 'var(--panel-2)', border: '1px solid var(--line-soft)', borderRadius: 2, minWidth: 380 } }}>
       <DialogTitle sx={{ color: 'var(--text-0)', fontSize: '0.95rem', fontWeight: 700 }}>
-        {t('loadGuard.title', { target: `${ask.target.die} / ${ask.target.config}` })}
+        {t('loadGuard.title', { target: targetLabel(ask.target) })}
       </DialogTitle>
       <DialogContent>
         <Box sx={{ fontSize: 12.5, color: 'var(--text-2)', display: 'flex', alignItems: 'center', gap: 0.5 }}>

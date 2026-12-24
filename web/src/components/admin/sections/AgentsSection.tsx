@@ -5,6 +5,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Box, Paper, Typography, Button, Table, TableBody, TableCell, TableHead, TableRow } from '@mui/material';
 import RefreshIcon from '@mui/icons-material/Refresh';
 import HelpTip from '../../common/HelpTip';
+import { stopListedJob } from '../../../lib/stopListedJob';
 
 const API = (import.meta.env.VITE_API_URL ?? 'http://localhost:8001') as string;
 const PANEL = { bgcolor: 'var(--panel-2)', border: '1px solid var(--line-soft)', borderRadius: 1.5 } as const;
@@ -42,14 +43,17 @@ const AgentsSection: React.FC = () => {
   const load = useCallback(async () => {
     try {
       const r = await fetch(`${API}/api/admin/cluster/app`);
-      setApp(r.ok ? await r.json() : null); setErr(null);
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);       // an empty table would read as "nothing is running"
+      setApp(await r.json()); setErr(null);
     } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
   }, []);
   useEffect(() => { void load(); const t = setInterval(() => void load(), 10000); return () => clearInterval(t); }, [load]);
 
-  const stopJob = async (rid: string) => {
-    if (!window.confirm(`Stop job ${rid}?`)) return;
-    await fetch(`${API}/api/admin/cluster/jobs/${encodeURIComponent(rid)}/stop`, { method: 'POST' }); void load();
+  const stopJob = async (j: Job) => {
+    if (!window.confirm(`Stop job ${j.run_id}?`)) return;
+    const problem = await stopListedJob(API, j.run_id, j.owner);
+    if (problem) window.alert(problem);
+    void load();
   };
 
   return (
@@ -84,14 +88,14 @@ const AgentsSection: React.FC = () => {
               <TableRow><TableCell colSpan={8} sx={{ color: 'var(--text-4)' }}>idle</TableCell></TableRow>
             )}
             {app?.jobs.items.map((j) => (
-              <TableRow key={j.run_id}>
+              <TableRow key={`${j.owner} ${j.run_id}`}>
                 <TableCell>{j.owner}</TableCell><TableCell>{j.kind}</TableCell>
                 <TableCell>{j.state}{j.state === 'queued' && j.position ? ` #${j.position}` : ''}</TableCell>
                 <TableCell>{j.agent || '—'}</TableCell>
                 <TableCell>{dur(j.state === 'running' ? j.elapsed_s : j.waited_s)}</TableCell>
                 <TableCell>{j.cpu_s != null ? Math.round(j.cpu_s) : '—'}</TableCell>
                 <TableCell>{dur(j.eta_s)}</TableCell>
-                <TableCell><Button size="small" color="error" onClick={() => void stopJob(j.run_id)}>Stop</Button></TableCell>
+                <TableCell><Button size="small" color="error" onClick={() => void stopJob(j)}>Stop</Button></TableCell>
               </TableRow>
             ))}
           </TableBody>

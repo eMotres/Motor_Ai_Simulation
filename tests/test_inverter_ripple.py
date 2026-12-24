@@ -17,18 +17,36 @@ def _closed_form(m: float, mod: str) -> float:
     """Per-phase ripple rms of a three-phase VSI, isolated neutral, high pulse
     ratio (Hava/Kerkman/Lipo 1999; Holtz's per-carrier ripple integral):
     I = V_dc/(24 L f_sw) * m * sqrt(3/2 - (4 sqrt3/pi) m + c4 m^2),
-    c4 = 9/8 (sine), 27/16 - 81 sqrt3/(64 pi) (SVPWM); m on the V_dc/2 basis."""
-    c4 = 9.0 / 8.0 if mod == "sine" else 27.0 / 16.0 - 81.0 * math.sqrt(3.0) / (64.0 * math.pi)
+    c4 = 9/8 (sine), 27/16 - 81 sqrt3/(64 pi) (SVPWM), 1 (1/6 third harmonic);
+    m on the V_dc/2 basis."""
+    c4 = {"sine": 9.0 / 8.0, "third_harmonic": 1.0,
+          "svpwm": 27.0 / 16.0 - 81.0 * math.sqrt(3.0) / (64.0 * math.pi)}[mod]
     return V / (24.0 * L * FSW) * m * math.sqrt(
         1.5 - 4.0 * math.sqrt(3.0) / math.pi * m + c4 * m * m)
 
 
 @pytest.mark.parametrize("mod,m", [("sine", 0.3), ("sine", 0.8), ("sine", 1.0),
-                                   ("svpwm", 0.5), ("svpwm", 0.9), ("svpwm", 1.15)])
+                                   ("svpwm", 0.5), ("svpwm", 0.9), ("svpwm", 1.15),
+                                   ("third_harmonic", 0.5), ("third_harmonic", 0.9),
+                                   ("third_harmonic", 1.15)])
 def test_ripple_matches_the_analytic_per_carrier_integral(mod, m):
     r = rp.pwm_ripple(v_dc_V=V, modulation_index=m, f1_hz=50.0, f_sw_hz=FSW,
                       modulation=mod, l_d_H=L, sampling="regular_symmetric")
     assert r["ripple_rms_A"] == pytest.approx(_closed_form(m, mod), rel=5e-3)
+
+
+def test_the_third_harmonic_flattens_the_reference_peak():
+    """The 1/6 injection exists to LOWER the peak: sqrt(3)/2 m, so the legs stay
+    inside +-1 up to m = 2/sqrt(3); the opposite sign gives 7/6 m and clips."""
+    import numpy as np
+    ang = np.linspace(0.0, 2.0 * math.pi, 7201)
+    ph = [0.0, 2.0 * math.pi / 3.0, -2.0 * math.pi / 3.0]
+    for m in (0.6, 1.0, 2.0 / math.sqrt(3.0)):
+        r = rp._refs(m, ang, ph, "third_harmonic")
+        assert np.abs(r).max() == pytest.approx(math.sqrt(3.0) / 2.0 * m, rel=1e-4)
+        # the common mode cannot reach an isolated winding
+        assert (r[0] - r[1]) == pytest.approx(
+            m * (np.cos(ang - ph[0]) - np.cos(ang - ph[1])), abs=1e-9)
 
 
 def test_reference_case_dual_three_phase():

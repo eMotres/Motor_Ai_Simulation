@@ -1101,7 +1101,7 @@ def adopt_entry(sa: Dict[str, Any], note: str = "") -> Tuple[str, Dict[str, Any]
         raise ValueError("the Stage A result carries no k_flux")
     # the factor the store applies is decided ONCE from the run's 2-D verdict (end3d_verdict): the real k_flux unless
     # the check failed / the 2-D leg is invalid; the real k_flux always stays beside it (k_flux_raw)
-    from motor_ai_sim.end3d_verdict import BASIS_SELF, applied_flux_factor, stack_mm_of_stage_a
+    from motor_ai_sim.end3d_verdict import BASIS_SELF, LINKAGE_KEYS, applied_flux_factor, stack_mm_of_stage_a
     af = applied_flux_factor(k_raw, sa.get("k_flux_self"), sa.get("two_d"), sa.get("version"), sa.get("generated_utc"))
     k = af["value"] if af["value"] is not None else k_raw
     if not (0.5 < k <= 1.0):
@@ -1137,6 +1137,8 @@ def adopt_entry(sa: Dict[str, Any], note: str = "") -> Tuple[str, Dict[str, Any]
         "k_flux_vs_L": curve or None,
         # how the per-length rows were formed (end_effect.K_FLUX_VS_L_*); absent on a result from before the 2026-11-24 fix
         **({k_: tabs[k_] for k_ in ("k_flux_vs_L_method", "k_flux_vs_L_raw") if tabs.get(k_)}),
+        # the flux linked by the coils: the end length every reader forms the applied factor from (end3d_factors)
+        **{k_: sa[k_] for k_ in LINKAGE_KEYS if sa.get(k_) is not None},
         "materials": m.get("materials"),
         "mesh": {kk: md.get(kk) for kk in ("h_gap_mm", 'h_solid_mm', "mesh_rule", "box_z_mm", "iron_stack_kf")
                  if kk in md} or None,
@@ -1159,7 +1161,10 @@ def adopt_passport(body: AdoptPassport, _admin: dict = Depends(require_admin)):
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
     from motor_ai_sim import end3d_store as _e3_store
-    replaced = _e3_store.put_shared(fp, entry)     # shared: the passport is the machine's, every account reads it
+    try:
+        replaced = _e3_store.put_shared(fp, entry)     # shared: the passport is the machine's, every account reads it
+    except _e3_store.StoreUnreadable as e:
+        raise HTTPException(status_code=500, detail=str(e))
     log.info("static3d: adopted Stage A passport %s (%s, k_flux %.4f, replaced=%s)",
              fp[:12], entry["machine"], entry["k_flux"], replaced)
     return {"ok": True, "fingerprint": fp, "replaced": replaced, "entry": entry}

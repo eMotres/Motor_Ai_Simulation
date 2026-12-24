@@ -24,6 +24,7 @@ import { useRunSettings } from '../../lib/useRunSettings';
 import { runSettingsBody } from '../../lib/runSettings';
 import RunSettingsBar from './RunSettingsBar';
 import { appliedSaveLine } from '../../lib/appliedAutoSave';
+import { lineWeightText } from '../../lib/lineWeights';
 import { draftNotice } from '../../lib/sweepApplyLocked';
 
 /**
@@ -643,9 +644,8 @@ const AutoOptimizePanel: React.FC = () => {
             {/* Verdict is ONE line; the reasoning lives in the tooltip — the
                 standing UI rule (no text walls, details on hover). The first
                 version was a paragraph and the user rightly objected. */}
-            {/* F ≤ 0 is not the whole answer.  On this machine the perpendicular
-                metric's normal is 99.9998 % along the EFFICIENCY axis (1 pp of η
-                = 4.97 Nm/kg = half the machine's torque density) and ripple below
+            {/* F ≤ 0 is not the whole answer.  The perpendicular metric can lie
+                almost along the EFFICIENCY axis (lib/lineWeights.ts) and ripple below
                 the gate earns exactly nothing — so a run can score F ≤ 0 while its
                 own cloud holds designs that are better on torque, ripple AND
                 efficiency.  When it does, the card says so on the same line. */}
@@ -655,8 +655,8 @@ const AutoOptimizePanel: React.FC = () => {
                 + `just raising current. The ripple limit ${fmt(auto.max_ripple_pct, 2)}% sits below the `
                 + `current design's own ${fmt(base.T_ripple_pct, 2)}%, so the optimizer had to buy ripple `
                 + `with torque. Raise the limit, or accept the trade on purpose. `
-                + `F weighs efficiency ≈500× torque density on this machine (1 pp of η = 4.97 Nm/kg) `
-                + `and gives no credit for ripple below the gate, so it answers "did we beat raising `
+                + `F${lineWeightText(st.baseline_line || result?.baseline_line) ? `: ${lineWeightText(st.baseline_line || result?.baseline_line)}; it` : ''} `
+                + `gives no credit for ripple below the gate, so it answers "did we beat raising `
                 + `the current", not "did we find anything better". `
                 + (nDom > 0
                   ? `${nDom} of this run's own candidates, at its own operating point, are at least as `

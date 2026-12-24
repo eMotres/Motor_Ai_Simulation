@@ -26,6 +26,7 @@ import { designApplied, useMotorStore } from '../../stores/motorStore';
 import { appliedSaveLine } from '../../lib/appliedAutoSave';
 import type { OptimizerApplyResult } from '../../lib/optimizerApply';
 import { draftNotice } from '../../lib/sweepApplyLocked';
+import { lineWeightText } from '../../lib/lineWeights';
 import SavedRuns from './SavedRuns';
 
 /**
@@ -1091,9 +1092,9 @@ const DescentPanel: React.FC<{ chartsOnly?: boolean }> = ({ chartsOnly = false }
               {/* The Pareto answer, one line, next to the objective's own. */}
               {pareto && (
                 <Tooltip placement="top" title={
-                  `F is the perpendicular distance above the baseline line; on this machine its `
-                  + `normal is 99.9998% along the efficiency axis (1 pp of η = 4.97 Nm/kg ≈ half this `
-                  + `machine's torque density) and ripple below the gate earns nothing — so F ≤ 0 does `
+                  `F is the perpendicular distance above the baseline line`
+                  + `${lineWeightText(bline) ? `; ${lineWeightText(bline)}` : ''}, `
+                  + `and ripple below the gate earns nothing — so F ≤ 0 does `
                   + `NOT mean "nothing better". ▲ marks candidates at least as good as the starting `
                   + `design on torque, ripple AND efficiency; ${pareto.n_front ?? 0} of `
                   + `${pareto.n_candidates ?? 0} are on the non-dominated front. Only this run's own `

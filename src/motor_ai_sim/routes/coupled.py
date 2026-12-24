@@ -155,11 +155,16 @@ DEFAULT_TOL_K = 2.0
 #: 461.7 A) the thermal answer was the SAME 108.4 / 126.3 °C from iteration 2
 #: on while a fixed 0.5 crept toward it for five transients (23 min).  So the
 #: default is 1.0 (plain substitution) and the loop HALVES its own step the
-#: moment a correction grows or flips sign — the two signatures of a gain that
-#: is not small.  A caller may still pin `damping` explicitly.
+#: moment a correction grows or swings back by more than a third — the two
+#: signatures of a gain that is not small.  A caller may still pin `damping`.
 DEFAULT_DAMPING = 1.0
 #: The damping the loop falls back to when the iteration oscillates or grows.
 DAMPING_ON_OSCILLATION = 0.5
+#: How much of the previous correction the new one may swing back before the step
+#: is halved.  A pass with the gain g leaves |g| of the error after a full step
+#: and |1 + g| / 2 after a half one, and the half step is the better one only
+#: below g = -1/3.
+SWING_BACK_OK = 1.0 / 3.0
 
 #: How far the bearing seat temperature the last run was billed at may sit
 #: from the seat the final map produces, for the loop to count as converged
@@ -7134,14 +7139,20 @@ def _run(body: Dict[str, Any],
             # say how far the answer still was; `converged` says whether that is
             # inside `tol_K`.
             # ADAPTIVE step: plain substitution until the corrections misbehave.
-            # A correction that GROWS or FLIPS SIGN against the previous one is
-            # an iteration with gain near or above 1; from then on the step is
-            # halved (and stays halved — a loop that oscillated once is not
-            # trusted with a full step again).  A caller's explicit `damping`
-            # below 1 is honoured as the ceiling either way.
+            # A correction that GROWS, or that SWINGS BACK by more than
+            # `SWING_BACK_OK` of the previous one, is an iteration a full step
+            # does not serve; from then on the step is halved (and stays halved
+            # — a loop that oscillated once is not trusted with a full step
+            # again).  A smaller swing converges fast by itself (2026-12-24: the
+            # magnets' first correction leaves an arbitrary guess, -15.3 K then
+            # +3.1 K on a 40 mm motor; it halved every later step of the WINDING
+            # and the loop took six passes, two of them for nothing).  A caller's
+            # explicit `damping` below 1 is honoured as the ceiling either way.
             if prev_d is not None:
                 for d_new, d_old in ((d_coil, prev_d[0]), (d_mag, prev_d[1])):
-                    if d_old and (d_new * d_old < 0.0 or abs(d_new) > abs(d_old)):
+                    if d_old and (abs(d_new) > abs(d_old)
+                                  or (d_new * d_old < 0.0 and abs(d_new)
+                                      > SWING_BACK_OK * abs(d_old))):
                         damping_eff = min(damping_eff, DAMPING_ON_OSCILLATION)
             prev_d = (d_coil, d_mag)
             history[-1]["damping_used"] = round(float(damping_eff), 3)

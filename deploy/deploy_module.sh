@@ -24,12 +24,13 @@
 # reason) between `drain on` and the end of the worker restart - a worker must never be left refusing new jobs.
 #
 # Exit codes: 0 done, 2 usage, 3 PREV is not the deployed commit (or no cutover yet), 5 build / start failed (nothing
-# switched), 6 a check failed after the switch (rolled back), 7 api/web done, worker pending.
+# switched), 6 a check failed after the switch, or the pages could not be published (rolled back), 7 api/web done, worker pending.
 set -uo pipefail
 SHA=${1:?sha}; PREV=${2:?prev}; MODE=${3:?mode}; MODULES=${4:-all}; MAXWAIT=${5:-20}
 APP=${MOTRES_APP:-/opt/motres/app}
 RUN=${MOTRES_RUN:-/srv/motres/run}
 WEB=${MOTRES_WEB:-/srv/motres/web}
+AGENT=${MOTRES_NODE_AGENT:-/opt/motres-node-agent}
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 BG="bash $HERE/bluegreen.sh"
 PYTHON=${PYTHON:-python3}
@@ -131,7 +132,7 @@ if [ $WANT_API = 1 ]; then
   fi
   api_call DELETE /api/admin/notice "{}" 2>/dev/null || true
   # the old colour finishes the requests it has (never killed), then stops
-  if $BG drain-old 30 "${DRAIN_MAX_S:-1800}"; then $BG stop-old; else echo "NOTE: the old API colour still serves a request - left running; later: bash $HERE/bluegreen.sh drain-old && bash $HERE/bluegreen.sh stop-old"; fi
+  if $BG drain-old "${DRAIN_MIN_S:-30}" "${DRAIN_MAX_S:-1800}"; then $BG stop-old; else echo "NOTE: the old API colour still serves a request - left running; later: bash $HERE/bluegreen.sh drain-old && bash $HERE/bluegreen.sh stop-old"; fi
   systemctl is-enabled motres-cad-rebuild >/dev/null 2>&1 && systemctl restart motres-cad-rebuild
   echo "$SHA" > $APP/.deployed_commit
   . "$RUN/state.env"; echo "api: api-$ACTIVE is live on $SHA"
@@ -146,9 +147,10 @@ publish_web() {
   mkdir -p $WEB/builds
   local B=$WEB/builds/$SHA cid
   rm -rf $B.tmp
-  cid=$("$DOCKER" create deploy-web:latest) && "$DOCKER" cp $cid:/usr/share/nginx/html $B.tmp && "$DOCKER" rm $cid >/dev/null || return 1
+  cid=$("$DOCKER" create deploy-web:latest) && "$DOCKER" cp $cid:/usr/share/nginx/html $B.tmp && "$DOCKER" rm $cid >/dev/null \
+    || { rm -rf $B.tmp; return 1; }
   [ -n "$PREV_WEB" ] && [ -d "$WEB/$PREV_WEB/assets" ] && cp -aln "$WEB/$PREV_WEB/assets/." $B.tmp/assets/ 2>/dev/null
-  rm -rf $B && mv $B.tmp $B
+  rm -rf $B && mv $B.tmp $B && touch $B          # (the copy keeps the image's old date: "the last 10" below must not drop what is live)
   ln -sfn builds/$SHA $WEB/current.new && mv -T $WEB/current.new $WEB/current
   ls -1dt $WEB/builds/*/ 2>/dev/null | tail -n +11 | xargs -r rm -rf          # keep the last 10 builds
 }
@@ -159,8 +161,18 @@ web_rollback() {
   [ -n "$PREV_WEB" ] && ln -sfn $PREV_WEB $WEB/current.new && mv -T $WEB/current.new $WEB/current
   (cd $APP/deploy && "$DOCKER" compose up -d --no-build --no-deps web 2>&1 | tail -2)
 }
+# The pages are live when the edge answers with THIS build.  A 200 alone says nothing: after a publish that failed (full disk, no
+# image) the previous pages answer it too, and the release was noted as deployed.
+pages_build() { "$CURL" -s -m 10 "https://aerostator.com/build.json?deploy=$SHA" | "$PYTHON" -c "import json,sys; print(json.load(sys.stdin).get('build',''))" 2>/dev/null; }
+web_failed() {
+  echo "$1"
+  [ $WANT_API = 0 ] && restore_tree              # pages only: the tree, with its .deployed_commit, goes back too
+  web_rollback
+  [ $WANT_API = 1 ] && echo "the API is on $SHA, the pages are the previous ones.  Repeat the pages:  bash $HERE/deploy_module.sh $SHA $SHA web"
+  exit 6
+}
 if [ $WANT_WEB = 1 ]; then
-  publish_web || { echo "web publish failed"; }
+  publish_web || web_failed "web publish failed"
   new_sig=$("$DOCKER" run --rm --entrypoint sh deploy-web:latest -c "$(declare -f web_conf_sig); web_conf_sig")
   old_sig=$("$DOCKER" exec deploy-web-1 sh -c "$(declare -f web_conf_sig); web_conf_sig" 2>/dev/null || true)
   if [ "$new_sig" != "$old_sig" ] || ! "$DOCKER" exec deploy-web-1 grep -q /srv/web/current /etc/nginx/webroot.conf 2>/dev/null; then
@@ -168,10 +180,18 @@ if [ $WANT_WEB = 1 ]; then
   else
     echo "web published without restart: current -> $(readlink $WEB/current)"
   fi
-  code=$("$CURL" -s -o /dev/null -w '%{http_code}' https://aerostator.com/build.json)
-  [ "$code" = 200 ] || { echo "web check failed ($code)"; web_rollback; exit 6; }
+  b=""
+  for i in $(seq 1 12); do b=$(pages_build); [ "$b" = "$SHA" ] && break; nap 5; done
+  [ "$b" = "$SHA" ] || web_failed "web check failed: the pages answer build '${b:-none}', not $SHA"
   [ $WANT_API = 0 ] && echo "$SHA" > $APP/.deployed_commit
-  echo "pages: $("$CURL" -s https://aerostator.com/build.json)"
+  echo "pages: $b"
+fi
+
+# the node agent ships with the tree (no restart of the app containers involved).  Before the worker part: that one may end
+# with WORKER PENDING, and its follow-up run has no tree of its own - the agent then stayed on the old version.
+if [ $NEED_TREE = 1 ] && [ -d "$AGENT" ]; then
+  sed -i "s/\r$//" $APP/deploy/node-agent/*.sh $APP/deploy/node-agent/*.py 2>/dev/null
+  install -m 0755 $APP/deploy/node-agent/motres_node_agent.py "$AGENT/motres_node_agent.py" && systemctl restart motres-node-agent
 fi
 
 # 4) THE WORKER.  Restarted only when idle: wait for idle, drain (no new job), look again, restart, verify.
@@ -241,9 +261,3 @@ if [ $WANT_WORKER = 1 ]; then
 fi
 . "$RUN/state.env"; echo "$WORKER_SHA" > $APP/.worker_commit       # what the worker really runs (plan_deploy's 3rd argument)
 echo "deployed $SHA mode=$MODE"; $BG state
-
-# the node agent ships with the tree (no restart of the app containers involved)
-if [ $NEED_TREE = 1 ] && [ -d /opt/motres-node-agent ]; then
-  sed -i "s/\r$//" $APP/deploy/node-agent/*.sh $APP/deploy/node-agent/*.py 2>/dev/null
-  install -m 0755 $APP/deploy/node-agent/motres_node_agent.py /opt/motres-node-agent/motres_node_agent.py && systemctl restart motres-node-agent
-fi

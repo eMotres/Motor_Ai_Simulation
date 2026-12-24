@@ -183,8 +183,6 @@ const ControllerPanel: React.FC = () => {
     setDevices(d.devices);
     setSwitchCurrent({ i_switch_rms_A: d.i_switch_rms_A,
                        basis: d.i_switch_rms_basis, note: d.suggestion_note });
-    const first = d.devices.find(x => !x.error);
-    if (first) setDevice(p => p || first.part);
   };
 
   useEffect(() => { void (async () => {
@@ -628,7 +626,7 @@ const ControllerPanel: React.FC = () => {
             </>)}
             <Row label={tx('device')} tip={tx('thePowerDeviceFromTheCatalogue')}>
               <TextField select size="small" value={device} onChange={e => setDevice(e.target.value)}
-                sx={{ width: 190 }}>
+                error={devices.length > 0 && !device} sx={{ width: 190 }}>
                 {devices.filter(d => !d.error).map(d =>
                   <MenuItem key={d.part} value={d.part} sx={{ fontSize: 12 }}>{d.part}</MenuItem>)}
               </TextField>

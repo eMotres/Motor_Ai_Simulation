@@ -993,6 +993,22 @@ def _solve(body):
     return c.post("/api/controller/solve?fresh=true", json=body)
 
 
+def test_no_device_is_refused_never_replaced_by_the_first_card(synth_dir, monkeypatch):
+    """With nothing chosen the route took the first card of the list (an 800 A
+    IGBT module) and answered as if the user had chosen it."""
+    from motor_ai_sim.routes import controller as rc
+    monkeypatch.setattr(rc, "_HISTORY", rc._RH.history_for("controller.solve"))
+    _patch_duty(monkeypatch, {}, {}, {})
+    for body in (_duty_solve_body(device=None, i_phase_rms_A=50.0, p_ac_W=1000.0, v_dc_V=100.0),
+                 {"standalone": True, "v_dc_V": 100.0, "i_phase_rms_A": 50.0,
+                  "f_elec_hz": 250.0, "f_carrier_hz": 20_000.0,
+                  "modulation_index": 0.8, "power_factor": 0.9}):
+        r = _solve(body)
+        assert r.status_code == 422, r.text
+        d = r.json()["detail"]
+        assert d["error"] == "no_device" and d["fields"] == ["device"]
+
+
 def test_p_ac_w_resolves_from_a_steady_coupled_record(synth_dir, monkeypatch):
     rpm = 3000.0
     T_Nm, P_loss_W = 12.0, 500.0

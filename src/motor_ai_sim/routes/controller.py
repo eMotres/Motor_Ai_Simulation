@@ -1384,7 +1384,7 @@ def _build_request(body: Dict[str, Any],
                         f"{v1_where}: cos phi = P_elec / (3 * V1_rms * "
                         "I1_rms)")
 
-    defaults = {"device": (body.get("device") or ctrl.get("device") or _default_device()),
+    defaults = {"device": (body.get("device") or ctrl.get("device") or None),
                 "devices_parallel": (body.get("devices_parallel")
                                      or ctrl.get("devices_parallel") or 1),
                 "topology": (body.get("topology") or ctrl.get("topology")
@@ -1533,7 +1533,6 @@ def _standalone_request(body: Dict[str, Any]) -> Tuple[Dict[str, Any], Dict[str,
         if body.get(k) is not None and body.get(k) != "":
             req[k] = body[k]
             sources[k] = "the request (standalone run)"
-    req.setdefault("device", _default_device())
     req.setdefault("e_oss_policy", "included_in_eon")
     cooling = dict(body.get("cooling") or {})
     cooling.setdefault("mode", "liquid")
@@ -1542,9 +1541,13 @@ def _standalone_request(body: Dict[str, Any]) -> Tuple[Dict[str, Any], Dict[str,
     return req, sources
 
 
-def _default_device() -> str:
-    rows = [r for r in _dev.list_devices() if not r.get("error")]
-    return str(rows[0]["part"]) if rows else ""
+def _need_device(req: Dict[str, Any]) -> None:
+    """A controller without a chosen device is refused, as the coupled run
+    refuses it.  The first card of the list used to stand in for it: in the
+    alphabet that is an 800 A IGBT module, whatever the motor."""
+    if not str(req.get("device") or "").strip():
+        raise _refuse("no power device is chosen — choose one in the device "
+                      "catalogue", ["device"], code="no_device")
 
 
 @router.post("/solve")
@@ -1571,6 +1574,7 @@ def post_solve(body: Dict[str, Any] = Body(default={}),
         raise _refuse(
             "no machine is loaded — open a motor before solving the controller",
             ["num_slots", "num_poles"], code="no_machine")
+    _need_device(req)
     # ``p_ac_W`` is never typed by anyone: the route resolves it, together
     # with the phase current, from the duty's own electromagnetic record.
     if req.get("p_ac_W") is None or req.get("i_phase_rms_A") is None:
@@ -1663,6 +1667,7 @@ def _post_solve_standalone(body: Dict[str, Any], fresh: bool,
                            t0: float) -> Dict[str, Any]:
     """``POST /solve`` with ``standalone: true`` — see :func:`_standalone_request`."""
     req, sources = _standalone_request(body)
+    _need_device(req)
     key = _history_key(req)
     if not fresh:
         hit = _HISTORY.get(key)

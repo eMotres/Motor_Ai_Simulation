@@ -59,7 +59,12 @@ Behaviour to know:
 |---|---|
 | 2 | the US copy has local edits, or a mirrored path collides with a file the job did not install. Nothing was changed; the unit shows *failed* until somebody looks. |
 | 7 | a file or row that must go could not be removed (permissions), a folder cannot be listed, or a US store is corrupt (the merge failed). The unit shows *failed*; nothing is lost: the file state is saved before the merge, so the next run does not refuse, it retries. A de-published die cannot silently stay on US. |
-| 75 | EU or rsync did not answer (retried at the next tick, not a failure). |
+| 75 | EU or rsync did not answer (retried at the next tick, not a failure). What arrived before rsync broke off is recorded, so the next run does not take it for a local edit. |
+| 8 | the same for more than 6 hours: the copy stands still. The unit shows *failed*. |
+
+The time of the last complete run is the time of `/var/lib/motres-catalog-mirror/last_ok` (readable for every user of the server, for a
+watch script). The folder also holds the lock and the mark `unfinished` (a run was cut off between rsync and apply; the next run
+records what arrived before it plans).
 
 The job deletes only files **it installed** (`/srv/motres/identity/mirror/catalog_mirror_state.json`). A corrupt US
 `.duty_results.json`, `end_effect_passports.json` or `die_access.json` is never overwritten.

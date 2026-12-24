@@ -97,7 +97,7 @@ const stageBody = (s: PlainStage): Record<string, unknown> => {
     else if (s.bearings[slot]) (out.bearings as Record<string, string>)[slot] = s.bearings[slot];
   }
   if (s.kind !== 'pair') { out.n_planets = s.n_planets ?? 3; out.fixed_member = s.fixed_member ?? 'ring'; }
-  for (const k of [...F_MA_KEYS[s.kind], ...F_SH_KEYS[s.kind]]) { const v = s[k]; if (typeof v === 'number' && Number.isFinite(v) && v >= 0) out[k] = v; }   // absent stays absent
+  for (const k of [...F_MA_KEYS[s.kind], ...F_SH_KEYS[s.kind]]) { const v = s[k]; if (typeof v === 'number' && Number.isFinite(v)) out[k] = v; }   // absent stays absent; a negative value is sent, the server names the field
   return out;
 };
 

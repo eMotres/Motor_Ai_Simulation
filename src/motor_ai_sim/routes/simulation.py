@@ -7543,6 +7543,10 @@ def get_harm_screening(
     from motor_ai_sim.simulation.postproc import (voltage_harmonics,
                                                   complex_fundamental)
     R = float(loaded.get("R_phase_ohm", 0.0) or 0.0)
+    # V_A and I_A are the series of ONE branch, R_phase is the winding's
+    # terminal resistance: the branch's own drop takes R_phase x the paths.
+    R_branch = R * float(max(1, int(loaded.get("n_parallel_eff")
+                                    or loaded.get("n_parallel") or 1)))
     w = 2.0 * math.pi * float(loaded.get("f_elec_Hz", 0.0) or 1.0)
     V1 = complex_fundamental(loaded, "V_A")
     I1 = complex_fundamental(loaded, "I_A")
@@ -7550,7 +7554,7 @@ def get_harm_screening(
     if abs(I1) < 1e-6 or w <= 0.0:
         raise HTTPException(status_code=422,
                             detail="loaded run has no fundamental current")
-    L_hat = abs(V1 - R * I1 - E1) / (w * abs(I1))
+    L_hat = abs(V1 - R_branch * I1 - E1) / (w * abs(I1))
     _vh = voltage_harmonics(noload)
     amps = _vh.get("V_harm_amp") or []          # E_n, orders 1..h_max
     E1a = amps[0] if amps else 0.0

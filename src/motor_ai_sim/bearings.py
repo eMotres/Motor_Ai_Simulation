@@ -682,10 +682,14 @@ def windage(*, rpm: float, r_rotor_m: float, r_bore_m: float, length_m: float,
         for ``500 < Re < 1e4`` and ``0.073.(delta/r)^0.3.Re^-0.3`` beyond, never
         below the laminar value.
 
-    **Faces** — each rotor end as a rotating disc, ``M = 0.5.C_M.rho.omega^2.r^5``
-    with ``C_M = 3.87/Re_r^0.5`` laminar and ``0.146/Re_r^0.2`` turbulent
-    (``Re_r = omega.r^2/nu``).  The free-disc coefficient is an UPPER bound for a
-    face enclosed by an end plate.
+    **Faces** — each rotor end is ONE side of a rotating disc,
+    ``M = 0.25.C_M.rho.omega^2.r^5`` with ``C_M = 3.87/Re_r^0.5`` laminar and
+    ``0.146/Re_r^0.2`` turbulent (``Re_r = omega.r^2/nu``).  ``C_M`` is the
+    coefficient of the free disc wetted on BOTH sides, ``C_M = 2M/(0.5.rho.
+    omega^2.r^5)`` (von Karman; Schlichting, Boundary-Layer Theory, rotating
+    disk), so one face carries half of it: laminar ``M = 0.308.pi.rho.r^4.
+    sqrt(nu.omega^3)``.  A free disc is an UPPER bound for a face enclosed by an
+    end plate.
 
     Cross-check: the real 150 mm (r = 56.3 mm, delta = 0.5 mm, L = 35 mm) comes
     out at ~1.0 W at 4000 rpm against the 1.12 W of the validated decomposition
@@ -733,7 +737,8 @@ def windage(*, rpm: float, r_rotor_m: float, r_bore_m: float, length_m: float,
         c_m, face_regime = 3.87 / math.sqrt(re_r), "laminar disc"
     else:
         c_m, face_regime = 0.146 / re_r ** 0.2, "turbulent disc"
-    m_face_one = 0.5 * c_m * rho * omega ** 2 * r_face ** 5
+    # C_M belongs to the disc wetted on both sides; one rotor end is one side.
+    m_face_one = 0.25 * c_m * rho * omega ** 2 * r_face ** 5
     m_faces = int(max(n_faces, 0)) * m_face_one
 
     m_total = m_gap + m_faces

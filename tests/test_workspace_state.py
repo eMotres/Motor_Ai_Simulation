@@ -45,6 +45,7 @@ import gc
 import os
 import pickle
 import shutil
+import threading
 from pathlib import Path
 
 import pytest

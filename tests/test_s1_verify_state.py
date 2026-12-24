@@ -190,3 +190,70 @@ def test_a_temperature_follows_the_current_through_the_solved_maps():
     # half of the rise is there without current: two maps know it
     two = [(50.0, 110.0), (40.0, 95.6)]
     assert cp._temp_at_current(two, 30.0, 30.0) == pytest.approx(84.4)
+
+
+# -------------------------------------------------------- a voltage-fed S1 pass
+
+def _voltage_machine(monkeypatch, *, k_line=1.0, summary=None):
+    """V1 = 300 V + 2 V per winding ampere: mostly back-EMF, as a real machine.
+    Its map follows the current it DREW; ``k_line`` = terminal over winding."""
+    seen = {"target": [], "drawn": []}
+
+    def _em(b, *, coil_temp_c, magnet_temp_c, inverter=None, **_k):
+        i = (float(inverter["v_phase_peak_V"]) - 300.0) / 2.0
+        seen["target"].append(float(inverter["target_I_phase_rms_A"]))
+        seen["drawn"].append(i)
+        return {"summary": {"I_phase_rms_A": float(b["I_phase_rms"]),
+                            **(summary or {})},
+                "I_phase_rms_solved_A": i}
+
+    def _map(b, em, inv, **_k):
+        return {"i": em["I_phase_rms_solved_A"] * k_line}, {"kind": "pwm_run"}
+
+    def _th(b, cooling, *, em_map, **_k):
+        w, m = _winding(em_map["i"]), _magnet(em_map["i"])
+        return {"components": {"winding": {"avg": w, "max": w + 12.0},
+                               "magnet": {"avg": m, "max": m + 3.0}}}
+    monkeypatch.setattr(cp, "_em_run", _em)
+    monkeypatch.setattr(cp, "_pwm_loss_map", _map)
+    monkeypatch.setattr(cp, "_thermal_solve", _th)
+    return seen
+
+
+def _fed(i_wind):
+    """The loop's inverter, settled on ``i_wind``."""
+    v = 300.0 + 2.0 * i_wind
+    return {"v_phase_peak_V": v, "v_phase_peak_seed_V": v, "i_tol_pct": 1.0,
+            "target_I_phase_rms_A": i_wind, "n_steps_per_period": 96,
+            "v_dc_V": 800.0, "f_carrier_hz": 20000.0}
+
+
+@pytest.mark.parametrize("conn, k_line", [("star", 1.0),
+                                          ("delta", math.sqrt(3.0))])
+def test_a_voltage_fed_pass_is_judged_at_the_current_it_drew(
+        monkeypatch, conn, k_line):
+    """The setpoint is 80 A at the terminals, S1 60 A: the answer is a current
+    the machine really drew, in terminal amperes, with the coils at 180 °C."""
+    seen = _voltage_machine(monkeypatch, k_line=k_line)
+    out = cp._s1_verify({"I_phase_rms": 80.0, "star_delta": conn},
+                        cooling={"ambient_temp": AMB}, rpm=3000.0,
+                        inverter=_fed(80.0 / k_line), i_estimate=60.0,
+                        coil_temp_c_guess=180.0, magnet_temp_c_guess=133.0,
+                        limiting_part="winding", limit_c=180.0,
+                        winding_mean=True)
+    assert out["verified"] is True and -1.0 <= out["miss_K"] <= 0.0
+    assert out["I_cont_A_rms"] == pytest.approx(seen["drawn"][-1] * k_line,
+                                                abs=1e-3)
+    assert out["I_cont_A_rms"] == pytest.approx(60.0, abs=0.3)
+    assert seen["target"][0] == pytest.approx(60.0 / k_line)
+    assert out["inverter"]["v_phase_peak_V"] == pytest.approx(
+        300.0 + 2.0 * seen["drawn"][-1])
+
+
+def test_a_voltage_fed_pass_that_did_not_settle_is_refused(monkeypatch):
+    from fastapi import HTTPException
+    _voltage_machine(monkeypatch, summary={
+        "pwm_dc_unconverged": True, "pwm_dc_residual_A": 40.0})
+    with pytest.raises(HTTPException) as e:
+        _verify(inverter=_fed(60.0))
+    assert e.value.detail["error_code"] == "pwm_dc_unconverged"

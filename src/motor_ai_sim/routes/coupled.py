@@ -7859,6 +7859,10 @@ def _run(body: Dict[str, Any],
                         t_coil = v["coil_temp_c"]
                         t_mag = v["magnet_temp_c"]
                         em_at = (t_coil, t_mag)
+                        if v.get("inverter") is not None:
+                            # …with the fundamental THIS pass ran at
+                            inverter = v["inverter"]
+                            v1_ran = float(inverter["v_phase_peak_V"])
                         if v.get("register"):
                             em_passes.append(_register_answer_pass(
                                 "s1_verify", **v["register"]))
@@ -7891,7 +7895,8 @@ def _run(body: Dict[str, Any],
                             # rating say which T_j / inverter watts go with
                             # the S1 machine.
                             history[-1].update({
-                                "I_phase_rms_solved_A": v.get("I_cont_A_rms"),
+                                "I_phase_rms_solved_A": em.get(
+                                    "I_phase_rms_solved_A"),
                                 "T_junction_c": v.get("controller_t_j_c"),
                                 "d_T_junction_K": v.get(
                                     "controller_t_j_residual_K"),
@@ -9635,6 +9640,11 @@ def _s1_verify(body: Dict[str, Any], *, cooling: Dict[str, Any], rpm: float,
     temperatures it was solved at against the ones its own map gives, inside the
     loop's tolerances.  One that does not is solved again at the map's while
     passes remain; what is left is in ``residual_K``.
+
+    A VOLTAGE-FED PASS DRAWS ITS OWN CURRENT.  That one is judged and reported,
+    never the requested one, and the next fundamental comes from the loop's own
+    regulator through the passes already solved.  ``i_now`` is the terminal
+    current, the inverter's target and the drawn current are the winding's.
     """
     from motor_ai_sim import mech_losses as _ml
 
@@ -9644,6 +9654,13 @@ def _s1_verify(body: Dict[str, Any], *, cooling: Dict[str, Any], rpm: float,
     t_brg = _ccr._num(bearing_temp_c)
     i_now = float(i_estimate)
     last: Dict[str, Any] = {}
+    # terminal over winding current, and what the loop's inverter draws
+    k_line, i_drawn, v1_pts = 1.0, None, []        # type: float, Any, List[tuple]
+    if inverter is not None:
+        from motor_ai_sim.routes.simulation import _effective_star_delta as _esd
+        k_line = math.sqrt(3.0) if _esd(body.get("star_delta")) == "delta" else 1.0
+        i_drawn = (_ccr._num(inverter.get("target_I_phase_rms_A"))
+                   or (_ccr._num(body.get("I_phase_rms")) or i_now) / k_line)
     if max_passes is None:
         max_passes = (_ccr.TOUCH_MAX_PASSES if limiting_part in _ccr.SLOW_PARTS
                       else _S1_MAX_PASSES)
@@ -9674,21 +9691,17 @@ def _s1_verify(body: Dict[str, Any], *, cooling: Dict[str, Any], rpm: float,
         inv_at = None
         if inverter is not None:
             # THE FUNDAMENTAL, not the current, is what a PWM run is actually
-            # fed — scaled by the same ratio the current moved by, as a
-            # STARTING guess for this one pass, exactly as "AT THE LIMIT"
-            # drives its own extra pass with the loop's inverter rather than
-            # re-regulating it: one pass, and whatever current it actually
-            # draws is recorded, not chased to an exact target.
-            inv_at = dict(inverter)
-            ratio = (i_now / float(inverter.get("target_I_phase_rms_A") or i_now
-                                   or 1.0))
-            if _ccr._num(inv_at.get("v_phase_peak_V")):
-                inv_at["v_phase_peak_V"] = float(inv_at["v_phase_peak_V"]) * ratio
-            inv_at["target_I_phase_rms_A"] = i_now
+            # fed, and it is mostly back-EMF: the regulator's step, not a
+            # fundamental in proportion to the current.
+            inv_at = dict(inverter, target_I_phase_rms_A=i_now / k_line)
+            _aim = _regulate_v1(dict(inv_at, i_tol_pct=0.0), i_drawn, v1_pts)
+            for _q in ("v_phase_peak_V", "v_phase_peak_at_modulation_ceiling"):
+                if _q in (_aim or {}):
+                    inv_at[_q] = _aim[_q]
         _ctl_st = controller.state() if controller is not None else None
         try:
             if controller is not None:
-                controller.reseed(i_now)
+                controller.reseed(i_now / k_line)
             _tok = _ml.BEARING_TEMP_C.set(t_brg)
             try:
                 em_v = _em_run(body_at, coil_temp_c=coil_temp_c_guess,
@@ -9696,6 +9709,13 @@ def _s1_verify(body: Dict[str, Any], *, cooling: Dict[str, Any], rpm: float,
                                controller=controller)
                 _map_v, _src_v = None, None
                 if inv_at is not None:
+                    _dc = _pwm_dc_verdict(inv_at, em_v.get("summary") or {})
+                    if not _dc[0]:
+                        raise _refuse(
+                            "the S1 verification run did not settle: %s A of DC "
+                            "is left, more than the %.2f A it may be billed on"
+                            % (_dc[2], float(_dc[3] or 0.0)), ["drive"],
+                            code="pwm_dc_unconverged")
                     # THE RUN'S OWN LOSS MAP, handed over exactly as the loop's
                     # passes hand theirs: a voltage-fed run's map is not findable
                     # by a lookup keyed on a requested sine current.
@@ -9753,6 +9773,11 @@ def _s1_verify(body: Dict[str, Any], *, cooling: Dict[str, Any], rpm: float,
             _d_tj_v = controller.step(em_v, it=k + 1, phase="s1_verify")
         i_solved = _ccr._num((em_v.get("summary") or {}).get("I_phase_rms_A")) \
             or _ccr._num(em_v.get("I_phase_rms_solved_A")) or i_now
+        if inv_at is not None:
+            inverter = inv_at
+            i_drawn = (_ccr._num(em_v.get("I_phase_rms_solved_A"))
+                       or i_now / k_line)
+            i_solved = i_drawn * k_line
         # EVERY judged part off THIS pass's real map — the winding / magnet
         # from the components, the housing / structure from the heat path's
         # solved body node (`field_reading`) — and the current each allows.
@@ -9810,7 +9835,7 @@ def _s1_verify(body: Dict[str, Any], *, cooling: Dict[str, Any], rpm: float,
                                for p, t in readings.items() if t is not None},
                 "map_c": own, "residual_K": residual, "settled": _settled,
                 "passes": k + 1, "miss_K": miss, "I_cont_A_rms": round(i_solved, 3),
-                "em": em_v, "field": field_v,
+                "em": em_v, "field": field_v, "inverter": inv_at,
                 "coil_temp_c": coil_temp_c_guess,
                 "magnet_temp_c": magnet_temp_c_guess,
                 "actual_c": actual,

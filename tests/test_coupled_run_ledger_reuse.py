@@ -335,7 +335,7 @@ def test_a_run_at_the_auto_set_point_is_a_ledger_hit(client, sandbox, solve_to):
     if solve_to == "continuous":
         cr = coupling.get("continuous_rating") or {}
         if cr.get("I_cont_A_rms") is not None:
-            current = round(float(cr["I_cont_A_rms"]), 1)
+            current = float(cr["I_cont_A_rms"])     # as applyS1AsOperatingPoint writes it
 
     probe = _panel_probe(client, coupling, current=current)
     assert probe.get("match") is True, (solve_to, probe, coupling)

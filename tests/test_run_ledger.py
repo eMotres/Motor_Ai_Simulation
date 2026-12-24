@@ -457,6 +457,21 @@ def test_each_listed_field_changes_the_ledger_key(sim, solver, label, override):
         "only in this field would be silently served another point's answer")
 
 
+def test_two_currents_of_a_small_motor_are_two_runs(sim, solver):
+    """2026-12-24: the key kept one decimal, so 4.96 A was answered with the
+    run of 5.04 A, called "identical parameters"."""
+    sim.get_fem_transient(**{**RUN, "I_phase_rms": 5.04})
+    out = sim.get_fem_transient(**{**RUN, "I_phase_rms": 4.96})
+    assert not out.get("ledger_hit") and len(solver) == 2
+
+
+@pytest.mark.parametrize("i, key", [
+    (0.0, 0.0), (0.51234, 0.512), (5.0412, 5.041), (48.876, 48.88),
+    (51.5, 51.5), (356.04, 356.0), (1234.56, 1234.6)])
+def test_the_key_holds_four_figures_of_the_current(sim, i, key):
+    assert sim._key_amps(i) == key
+
+
 def test_reordering_and_float_noise_do_not_change_the_key(sim, solver, ledger_dir):
     """The flip side of (h): the SAME point, spelled with float noise a UI
     round-trip could introduce, must still be one entry, not two."""

@@ -3846,6 +3846,17 @@ def _ledger_path_for(sb_key: tuple, geo_fp: Optional[str]):
                             % (str(geo_fp or "nogeo"), _ledger_key_hash(sb_key)))
 
 
+def _key_amps(i_rms: float) -> float:
+    """A current as a run's key holds it: four figures, never coarser than the
+    panel's 0.1 A nor finer than the 1 mA the S1 current is reported with.
+    One decimal alone made 4.96 A and 5.04 A of a small motor one run (1.6 % of
+    the current, 3 % of the copper loss)."""
+    i = float(i_rms)
+    if not i or not math.isfinite(i):
+        return i
+    return round(i, min(3, max(1, 3 - math.floor(math.log10(abs(i))))))
+
+
 def _made_with() -> Dict[str, str]:
     """What a stored run depends on and its key does not hold, beside the
     version of the code: the VALUES of the material and bearing cards, the
@@ -5886,7 +5897,7 @@ def get_fem_transient(
         ("sampling_purpose", sampling_purpose),
         ("n_periods", round(n_periods, 2)),
         ("gamma_deg", round(gamma_deg, 1)),
-        ("I_phase_rms", round(I_phase_rms, 1)),
+        ("I_phase_rms", _key_amps(I_phase_rms)),
         ("mesh_size_mm", round(mesh_size_mm, 2)),
         ("min_size_mm", round(min_size_mm, 2)),
         ("outer_air_factor", round(outer_air_factor, 2)),

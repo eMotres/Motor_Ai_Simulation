@@ -5,8 +5,9 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 
-import { quotedRipple, canRefineRipple, RIPPLE_REFINE_LAYERS } from '../rippleAccuracy.ts';
+import { quotedRipple, canRefineRipple, refinedFitsRun, RIPPLE_REFINE_LAYERS } from '../rippleAccuracy.ts';
 
 const BASE = { T_ripple_pct: 3.3, ripple_mesh_limited: true,
                ripple_self_check_rel: 0.52, gap_layers_effective: 1 };
@@ -32,4 +33,21 @@ test('a passing or unchecked run is quoted as is, never offered a refine', () =>
   const q = quotedRipple({}, 4.2);
   assert.deepEqual([q.value, q.accurate], [4.2, null]);
   assert.equal(canRefineRipple({}), false);
+});
+
+test('a refined ripple rides only on the run it was asked for', () => {
+  const block = { T_ripple_pct: 3.1, T_ripple_pp_Nm: 0.62, T_avg_Nm: 20.1 };
+  assert.equal(refinedFitsRun(block, 20, true), true);
+  assert.equal(refinedFitsRun({ ...block, T_avg_Nm: -20.1 }, 20, true), true, 'a generator');
+  assert.equal(refinedFitsRun(block, 20, false), false, 'another run came on the card meanwhile');
+  assert.equal(refinedFitsRun(block, 31, true), false, 'the panel held another current than the card');
+  assert.equal(refinedFitsRun({ T_ripple_pct: 9, T_ripple_pp_Nm: 0.5, T_avg_Nm: 0.02 }, 0.0, true), true, 'no load');
+  assert.equal(refinedFitsRun(null, 20, true), false);
+  assert.equal(refinedFitsRun({ T_ripple_pct: 3 }, null, true), true);
+});
+
+test('the charts panel asks before it attaches the refined ripple', () => {
+  const src = readFileSync(new URL('../../components/simulation/TransientCharts.tsx', import.meta.url), 'utf8');
+  const at = src.indexOf('refinedFitsRun(blk');
+  assert.ok(at > 0 && at < src.indexOf('ripple_refined: blk'));
 });

@@ -24,6 +24,7 @@ import { assignmentSignature } from '../../lib/dutyMaterials';
 import { activeDuty, dutyKey } from '../../lib/dutySettings';
 import { lastTransientOf, markLastTransientOf, restoreActiveStoredRun } from '../../lib/dutyRuns';
 import { isDelta, lineVoltages } from '../../lib/lineVoltages';
+import { refinedFitsRun, type RippleRefined } from '../../lib/rippleAccuracy';
 // THE REQUEST BODY of an Electromagnetic run — shared with the Thermal tab,
 // which builds the same one when it has to make the run its own solve was
 // missing.  See lib/emRunPayload.
@@ -733,6 +734,9 @@ const TransientCharts: React.FC<Props> = ({ gamma_deg = 0, I_phase_rms = 85, onS
       try { window.dispatchEvent(new CustomEvent('sim-ripple-refine-state', { detail })); } catch { /* SSR */ }
     };
     say({ busy: true });
+    // the run and the catalogue point on the card at this moment: the answer comes minutes later and belongs to them alone
+    const asked = dataRef.current, pointOf = () => { const a = activeDuty(); return a ? dutyKey(a.die, a.config, a.duty) : null; };
+    const askedPoint = pointOf();
     try {
       const p: Record<string, unknown> = {
         ...buildEmRunPayload({
@@ -755,6 +759,11 @@ const TransientCharts: React.FC<Props> = ({ gamma_deg = 0, I_phase_rms = 85, onS
       }
       const blk = (j.result?.raw as { ripple_refined?: unknown } | undefined)?.ripple_refined;
       if (!blk) throw new Error('no refined ripple in the answer');
+      const now = dataRef.current;
+      if (!refinedFitsRun(blk as RippleRefined, now?.summary?.T_em_avg_Nm,
+        now?.computed_at === asked?.computed_at && now?._geoSig === asked?._geoSig && pointOf() === askedPoint)) {
+        throw new Error('the point on the card is not the one that was refined; run it, then refine again');
+      }
       setData((prev) => {
         if (!prev?.summary) return prev;
         const next = { ...prev, summary: { ...prev.summary, ripple_refined: blk } } as TransientPayload;

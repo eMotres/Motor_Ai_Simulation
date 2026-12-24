@@ -312,8 +312,18 @@ def _eq(a, b, tol=1e-6):
     return a is not None and b is not None and abs(a - b) <= tol * max(1.0, abs(a), abs(b))
 
 
+def number_text(value):
+    """A parameter value as text that reads back as the SAME number.
+
+    ``%g`` keeps six significant digits: a ``wire_omit`` mask (a bit per grid position, up to 2**48) written as 1.04858e+06
+    comes back as another mask - other empty positions, another number of turns.  Whole numbers are written in full, the
+    rest with twelve digits (the rows are rounded to 6 or 9 decimals, so no binary noise shows)."""
+    v = float(value)
+    return "%d" % v if v.is_integer() and abs(v) < 2.0 ** 53 else "%.12g" % v
+
+
 def _fmt(v, unit):
-    return ("%g mm" % v) if unit == "mm" else ("%g" % v)
+    return (number_text(v) + " mm") if unit == "mm" else number_text(v)
 
 
 # ----------------------------------------------------------------------------------------------- mapping
@@ -368,7 +378,7 @@ def fusion_csv(rows, path):
     w.writerow(["Name", "Unit", "Expression", "Value", "Comment", "Favorite"])
     for key, fname, v, unit, desc in rows:
         comment = (("motor_ai_sim:" + key + " ") if fname != key else "") + desc
-        num = "%g" % v
+        num = number_text(v)
         from motor_ai_sim.spreadsheet_text import csv_safe_row
         w.writerow(csv_safe_row([fname, unit, num, num, comment.strip(), "False"]))
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
@@ -427,7 +437,7 @@ def cad_overrides_hash(raw):
 
 
 def _override_expression(value, unit):
-    return ("%g mm" % value) if unit == "mm" else ("%g deg" % value) if unit == "deg" else ("%g" % value)
+    return number_text(value) + (" mm" if unit == "mm" else " deg" if unit == "deg" else "")
 
 
 def apply_cad_overrides(params, overrides, die, config):
@@ -708,7 +718,7 @@ def bearing_profile_rows(eff, params, report):
     for key, name in BEARING_ROWS.items():
         p = params[name]
         before = p["freecad_expression"]
-        p["freecad_expression"] = "%g mm" % float(data[key])
+        p["freecad_expression"] = number_text(data[key]) + " mm"
         p["source"] = src
         rows.append(dict(card=card, field=key, name=name, value=float(data[key]), expression_before=before, source=src))
     if len(set(cards)) > 1:
@@ -886,8 +896,8 @@ def back(eff, mp, cells, out_dir, propose=False, origin="?", base_profile=None):
         w.writerow(["parameter", "sim_key", "simulation", "freecad", "delta", "unit", "freecad_expression", "where in the simulation"])
         for d in diff:
             from motor_ai_sim.spreadsheet_text import csv_safe_row
-            w.writerow(csv_safe_row([d["name"], d["sim_key"], "%g" % d["sim"], "%g" % d["freecad"], "%g" % d["delta"], d["unit"],
-                                     d["expression"], d["target"]]))
+            w.writerow(csv_safe_row([d["name"], d["sim_key"], number_text(d["sim"]), number_text(d["freecad"]), "%g" % d["delta"],
+                                     d["unit"], d["expression"], d["target"]]))
     res["files"] = [stem + ".json", stem + ".csv"]
     if propose and (diff or mechanics):
         prow = [(k, f, (vals[f] if f in vals else v), u, d) for k, f, v, u, d in rows]
@@ -905,13 +915,13 @@ def back(eff, mp, cells, out_dir, propose=False, origin="?", base_profile=None):
         for (fp, sec), ds in by_file.items():
             L += ["  - file: %s" % json.dumps(fp), "    section: %s" % sec, "    set:"]
             for d in ds:
-                L.append("      %s: %s   # was %s (FreeCAD expression: %s)" % (d["sim_key"], "%g" % d["freecad"], "%g" % d["sim"],
-                                                                             d["expression"]))
+                L.append("      %s: %s   # was %s (FreeCAD expression: %s)" % (d["sim_key"], number_text(d["freecad"]),
+                                                                             number_text(d["sim"]), d["expression"]))
         if mechanics:
             L += ["mechanics:   # CAD-only rows -> %s" % mechanics[0]["target"]]
             for d in mechanics:
-                L.append("  %s: %s   # reference %s (FreeCAD expression: %s)" % (d["name"], "%g" % d["freecad"], "%g" % d["reference"],
-                                                                            d["expression"]))
+                L.append("  %s: %s   # reference %s (FreeCAD expression: %s)" % (d["name"], number_text(d["freecad"]),
+                                                                            number_text(d["reference"]), d["expression"]))
         if any(sec == "geometry" for (_, sec) in by_file):
             L.append("warnings:\n  - die.yaml changes affect every configuration of the die (%s)" % ", ".join(configs))
         with open(pstem + ".patch.yaml", "w", encoding="utf-8") as fh:

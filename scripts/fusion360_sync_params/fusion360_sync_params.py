@@ -60,7 +60,8 @@ SKIP = frozenset(("slot_hs",))
 
 def _num(v):
     """The number as Fusion writes it in an expression: no trailing zeros."""
-    return "%g" % float(v)
+    v = float(v)
+    return "%d" % v if v.is_integer() and abs(v) < 2.0 ** 53 else "%.12g" % v       # %g would keep six digits only
 
 
 def _expr(value, unit):

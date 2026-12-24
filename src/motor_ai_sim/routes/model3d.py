@@ -594,11 +594,12 @@ def get_full_params_csv(die: str, config: str, request: Request, authorization: 
     def body(stamp, name):
         import csv
         import io
+        from motor_ai_sim.cad.store import number_text
         buf = io.StringIO()
         w = csv.writer(buf, lineterminator="\n")
         w.writerow(["Name", "Unit", "Expression", "Value", "Comment", "Favorite"])
         for n, unit, v, desc in rows:
-            num = "%g" % v
+            num = number_text(v)
             from motor_ai_sim.spreadsheet_text import csv_safe_row
             w.writerow(csv_safe_row([n, unit, num, num, ("%s [%s]" % (desc, stamp["download_id"])).strip(), "False"]))
         return buf.getvalue().encode("utf-8-sig")

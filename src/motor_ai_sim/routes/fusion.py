@@ -265,12 +265,13 @@ def export_params_csv():
     I/O's own export writes and its importer reads.  Such a row is still six
     FIELDS; only `line.split(",")` says otherwise, and that is the wrong way
     to count a CSV."""
+    from motor_ai_sim.cad.store import number_text
     buf = io.StringIO()
     w = csv.writer(buf, lineterminator="\n", quoting=csv.QUOTE_MINIMAL)
     w.writerow(["Name", "Unit", "Expression", "Value", "Comment", "Favorite"])
     for fname, key, v, unit, desc in _rows():
         comment = (("motor_ai_sim:" + key + " ") if fname != key else "") + desc
-        num = "%g" % v
+        num = number_text(v)
         w.writerow([fname, unit, num, num, comment.strip(), "False"])
     stem = _stem()
     return Response(

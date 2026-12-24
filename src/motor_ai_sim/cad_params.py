@@ -244,7 +244,8 @@ def overrides_hash(overrides: Any) -> str:
 
 
 def expression_of(value: float, unit: str) -> str:
-    return ("%g mm" % value) if unit == "mm" else ("%g deg" % value) if unit == "deg" else ("%g" % value)
+    from motor_ai_sim.cad import store
+    return store._override_expression(value, unit)                     # the text the build writes into the sheet
 
 
 def apply_overrides(exprs: Dict[str, str], units: Dict[str, str], overrides: Dict[str, Any]) -> Dict[str, str]:
@@ -387,7 +388,7 @@ def validate(built: Dict[str, Dict[str, Any]], overrides: Dict[str, Any], *, bea
     if bearing and not kit:
         for key, name in (("d", "bearing_d"), ("D", "bearing_D"), ("B", "bearing_B")):
             if name in exprs and key in bearing:
-                exprs[name] = "%g mm" % float(bearing[key])
+                exprs[name] = expression_of(float(bearing[key]), "mm")
     try:
         vals = _evaluate(exprs)
     except Exception as exc:                                           # noqa: BLE001 - names the offending expression

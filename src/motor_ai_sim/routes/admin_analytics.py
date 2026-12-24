@@ -235,7 +235,7 @@ def resolve_user_country(email: str, user_rec: Optional[dict] = None) -> str:
         pass
     try:
         from motor_ai_sim.verification import store as VS
-        case = VS.case_for_user(email)
+        case = VS.latest_of(email)
         if case and (case.get("application") or {}).get("country"):
             return str(case["application"]["country"]).strip().upper()
     except Exception:

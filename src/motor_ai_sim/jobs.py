@@ -828,8 +828,10 @@ class InProcessQueue(JobQueue):
             # Remembered HERE, on the submitter's thread, because this is the
             # last moment the workspace is certainly resolvable: ``_save`` may
             # run on a worker thread whose context is empty.
-            space = _WSP.workspace()
-            self._roots[record.ws_id] = str(space.root)
+            here = _WSP.workspace()
+            self._roots[record.ws_id] = str(here.root)
+            here.state.hold()                           # before the job is in the queue: nothing below may fail half way
+            space = here
         except Exception:                               # noqa: BLE001
             pass
         with self._cv:
@@ -842,7 +844,6 @@ class InProcessQueue(JobQueue):
             self._remember(record)
             if space is not None:
                 self._spaces[record.seq] = space
-                space.state.hold()
             self._positions_locked()
             if not block:
                 # The parked job must be run in the SUBMITTER's workspace and

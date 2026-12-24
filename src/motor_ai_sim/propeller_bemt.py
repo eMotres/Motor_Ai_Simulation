@@ -882,8 +882,9 @@ class BemtInflow:
                        "polars: %s" % ("ESTIMATED flat-plate + Viterna model, not a measured airfoil" if res.polar_estimated
                                        else "tabulated section data, Viterna beyond the table"),
                        "validation: tests/test_propeller_validation_uiuc.py against UIUC wind-tunnel data (APC 11x5.5E, airfoil "
-                       "assumed); bias at J 0.2-0.35: mfoil tables CT -2 %, CP -7 %, efficiency +0.03; flat-plate model CT -38 %, "
-                       "CP -44 %, efficiency +0.06; static CT 20-30 % low with both - hover numbers are not usable")
+                       "assumed); bias at J 0.2-0.35: mfoil tables CT -2 %, CP -6 %, efficiency +0.03; flat-plate model CT -38 %, "
+                       "CP -44 %, efficiency +0.06; static CT: mfoil tables -1 % at blade Reynolds numbers of 50,000 to 80,000 and "
+                       "-22 % at 23,000, flat-plate model -19 %")
         return _pi.AirField(
             model_id=MODEL_BEMT, propeller_id=prop.id, rpm=res.rpm, rho_kg_m3=res.rho, thrust_N=res.thrust_N,
             torque_Nm=res.torque_Nm, shaft_power_W=res.power_W, wake_velocity_ms=wake, air_speed_ms=air,

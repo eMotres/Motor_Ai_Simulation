@@ -105,6 +105,9 @@ Runs carry `version`; the page marks a run of another version.
 - **Battery presets** in ohm * Ah: li-ion 0.062, LiPo / LiHV 0.012. Before: 0.015 / 0.004, the resistance of a cell without its capacity.
 - **Section data.** The flags of an own propeller's curve carry the speeds they cover; speeds with unsolved elements are left out.
 
-Still open (choices): own propellers (calculated) and catalogue propellers (measured) share one ranking although the calculated hover power is 5 to 43 %
-too high at blade Reynolds numbers of 80,000 to 50,000; the open-circuit voltage is linear in the state of charge (a li-ion cell at 15 % has about 3.4 V,
+- **Section tables.** Every converged point of the solver is in the tables. Before, 26 of 63 ended at 5 to 13 deg at the first gap of two failed angles
+  (static thrust of a measured 11 in propeller -28 %, now -1 %), and nine tables were missing.
+
+Still open (choices): own propellers (calculated) and catalogue propellers (measured) share one ranking, and the calculated hover power at equal
+thrust is 5 % too low at a blade Reynolds number of 80,000 and 7 to 31 % too high at 38,000 to 23,000; the open-circuit voltage is linear in the state of charge (a li-ion cell at 15 % has about 3.4 V,
 the line gives 3.0 V); no wind, no climb, no reserve besides `usable`.

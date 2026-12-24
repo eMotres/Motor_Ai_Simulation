@@ -178,8 +178,8 @@ def test_s1_verification_passes_run_on_the_controller(client, monkeypatch):
     maps: list = []
     _inverter_drive(monkeypatch, ctl_kw, maps)
     _fake_rating(monkeypatch, block=_RATING_BLOCK)
-    from tests.test_coupled_continuous_solve_to import _fake_verify
-    _fake_verify(monkeypatch, winding_max_at=lambda _i: 50.0,
+    from tests.test_coupled_continuous_solve_to import _coils_at, _fake_verify
+    _fake_verify(monkeypatch, winding_max_at=_coils_at,
                  magnet_max_at=lambda i: 200.0 if i > 30.0 else 149.2)
     from motor_ai_sim.routes import coupled as cp
     current_aware_em = cp._em_run

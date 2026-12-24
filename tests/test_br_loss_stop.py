@@ -297,7 +297,7 @@ def _s1(monkeypatch, loss_of_i, *, t_wdg=lambda i: 179.0 * (i / 60.0) ** 2):
     monkeypatch.setattr(cp, "_thermal_solve", _th)
     out = cp._s1_verify(
         {"I_phase_rms": 60.0}, cooling={"ambient_temp": 30.0}, rpm=3000.0,
-        inverter=None, i_estimate=60.0, coil_temp_c_guess=170.0,
+        inverter=None, i_estimate=60.0, coil_temp_c_guess=179.0,
         magnet_temp_c_guess=172.0, limiting_part="winding", limit_c=180.0)
     return out, seen
 

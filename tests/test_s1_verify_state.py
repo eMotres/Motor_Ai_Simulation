@@ -104,3 +104,89 @@ def test_a_refused_pass_leaves_no_bearing_seat_behind(monkeypatch):
     with pytest.raises(HTTPException):
         _verify(bearing_temp_c=121.0)
     assert ml.BEARING_TEMP_C.get() is None
+
+
+# ------------------------------------------------------------ every judged part
+
+_CARDS = {"winding": 180.0, "magnet": 120.0}
+
+
+def test_a_current_that_overheats_another_part_is_no_s1_current(monkeypatch):
+    """The network named the coils; at that current the real map has the coils
+    AT their limit and the magnets 13 K over their card."""
+    _solver(monkeypatch)
+    out = _verify(limits=_CARDS)
+    assert out["verified"] is True
+    assert out["limiting_part"] == "magnet" and out["limit_c"] == 120.0
+    assert 119.0 <= out["readings_c"]["magnet"] <= 120.0
+    assert out["readings_c"]["winding"] < 175.0
+    assert -1.0 <= out["miss_K"] <= 0.0
+
+
+def test_the_named_part_stands_when_no_other_is_over(monkeypatch):
+    seen = _solver(monkeypatch)
+    out = _verify(limits={"winding": 180.0, "magnet": 150.0})
+    assert out["verified"] is True and out["limiting_part"] == "winding"
+    assert out["passes"] == 1 and len(seen["em"]) == 1
+
+
+def test_a_part_that_no_current_cools_leaves_s1_unverified(monkeypatch):
+    _solver(monkeypatch, magnet=lambda i: 130.0)       # 133 at any current
+    out = _verify(limits=_CARDS)
+    assert out["verified"] is False and out["limiting_part"] == "magnet"
+    assert out["miss_K"] == pytest.approx(13.0)
+
+
+# --------------------------------------------------------- a pass against itself
+
+def test_a_pass_solved_on_other_magnets_is_solved_again(monkeypatch):
+    """The network put the magnets at 118 °C, the pass's own map at 133 °C:
+    the record must not carry a machine solved 15 K beside its own map."""
+    seen = _solver(monkeypatch)
+    out = _verify(magnet_temp_c_guess=118.0)
+    assert out["verified"] is True and out["settled"] is True
+    assert [r["I"] for r in seen["em"]] == [60.0, 60.0]
+    assert out["magnet_temp_c"] == pytest.approx(133.0)
+    assert out["coil_temp_c"] == 180.0                 # the rated coils stay
+    assert max(out["residual_K"].values()) <= cp.DEFAULT_TOL_K
+
+
+def test_what_is_left_after_the_last_pass_is_said(monkeypatch):
+    _solver(monkeypatch)
+    out = _verify(magnet_temp_c_guess=118.0, max_passes=1)
+    assert out["verified"] is True and out["settled"] is False
+    assert out["residual_K"]["magnet"] == pytest.approx(15.0)
+
+
+def test_the_settling_pass_is_not_taken_from_the_search(monkeypatch):
+    """Magnets that heat the coils: at the map's own magnet temperature the
+    first current is over the limit, and the search still has its passes."""
+    seen = {"n": 0}
+
+    def _em(b, *, coil_temp_c, magnet_temp_c, **_k):
+        seen["n"] += 1
+        return {"summary": {"I_phase_rms_A": float(b["I_phase_rms"])},
+                "_m": float(magnet_temp_c)}
+    _solver(monkeypatch)
+    monkeypatch.setattr(cp, "_em_run", _em)
+
+    def _th(b, cooling, *, magnet_temp_c, **_k):
+        i = float(b["I_phase_rms"])
+        w = _winding(i) + 0.2 * (float(magnet_temp_c) - 118.0)
+        m = _magnet(i)
+        return {"components": {"winding": {"avg": w, "max": w + 12.0},
+                               "magnet": {"avg": m, "max": m + 3.0}}}
+    monkeypatch.setattr(cp, "_thermal_solve", _th)
+    out = _verify(magnet_temp_c_guess=118.0)
+    assert out["verified"] is True and out["settled"] is True
+    assert -1.0 <= out["miss_K"] <= 0.0
+    assert out["I_cont_A_rms"] < 60.0
+
+
+def test_a_temperature_follows_the_current_through_the_solved_maps():
+    one = [(50.0, 110.0)]
+    assert cp._temp_at_current(one, 50.0, 30.0) == 110.0
+    assert cp._temp_at_current(one, 25.0, 30.0) == pytest.approx(50.0)
+    # half of the rise is there without current: two maps know it
+    two = [(50.0, 110.0), (40.0, 95.6)]
+    assert cp._temp_at_current(two, 30.0, 30.0) == pytest.approx(84.4)

@@ -7738,7 +7738,8 @@ def _run(body: Dict[str, Any],
                             controller=ctl,
                             winding_mean=(continuous_rating.get(
                                 "winding_basis") == "mean"),
-                            bearing_temp_c=t_brg)
+                            bearing_temp_c=t_brg,
+                            limits=continuous_rating.get("limits_c"))
                     except HTTPException as exc:
                         v = None
                         continuous_rating["verified"] = False
@@ -7777,8 +7778,8 @@ def _run(body: Dict[str, Any],
                         continuous_rating["verification_trial"] = {
                             "verified": False,
                             "passes": v.get("passes"),
-                            "limiting_part": part,
-                            "limit_c": float(lim_c),
+                            "limiting_part": v.get("limiting_part") or part,
+                            "limit_c": v.get("limit_c") or float(lim_c),
                             "actual_c": v.get("actual_c"),
                             "miss_K": v.get("miss_K"),
                             **({"br_loss_pct": v["br_loss_pct"]}
@@ -7810,16 +7811,20 @@ def _run(body: Dict[str, Any],
                             "I_cont_A_rms", i_est)
                         continuous_rating["temperatures_c"] = dict(
                             continuous_rating.get("temperatures_c") or {})
-                        if v.get("actual_c") is not None:
-                            continuous_rating["temperatures_c"][part] = round(
-                                float(v["actual_c"]), 2)
+                        # every judged part off the verified map, and the one
+                        # it stopped at: the network may have named another
+                        continuous_rating["temperatures_c"].update(
+                            v.get("readings_c") or {})
+                        continuous_rating["limiting_part"] = (
+                            v.get("limiting_part") or part)
+                        continuous_rating["settled"] = v.get("settled")
+                        continuous_rating["residual_K"] = v.get("residual_K")
                         if v.get("limiting_part") == _dml.PART:
                             # THE Br LOSS LIMITS, below every temperature card
                             _mag_v = _ccr.field_reading(v["field"], "magnet")
                             if _mag_v is not None:
                                 continuous_rating["temperatures_c"][
                                     "magnet"] = round(float(_mag_v), 2)
-                            continuous_rating["limiting_part"] = _dml.PART
                             continuous_rating["limits_c"] = {
                                 **(continuous_rating.get("limits_c") or {}),
                                 _dml.PART: v["magnet_temp_c"]}
@@ -7866,8 +7871,12 @@ def _run(body: Dict[str, Any],
                             # left None, the record's `magnet_temp_max_c` fell
                             # back to the SETPOINT loop's map — a hottest magnet
                             # (86.7 °C) under a magnet temperature (92.3 °C) of
-                            # another solve in one column.
-                            "T_coil_out": None, "T_magnet_out": None,
+                            # another solve in one column.  The magnets are read
+                            # as they went in, at their hottest element.
+                            **{"T_%s_out" % q: (
+                                None if (v.get("map_c") or {}).get(q) is None
+                                else round(float(v["map_c"][q]), 2))
+                               for q in ("coil", "magnet", "bearing")},
                             "T_magnet_max": _component(field, "magnet").get("max"),
                             "P_loss_W": _s_v.get("P_loss_total_W"),
                             "T_em_Nm": _s_v.get("T_em_avg_Nm"),
@@ -9354,7 +9363,8 @@ def _cp_verify_continuous_point(body: Dict[str, Any],
                                  else round(float(temps.get("magnet", t_mag)),
                                             1)),
             limiting_part=part, limit_c=limits[part], controller=controller,
-            max_passes=passes, winding_mean=_wm, bearing_temp_c=t_brg)
+            max_passes=passes, winding_mean=_wm, bearing_temp_c=t_brg,
+            limits=limits)
 
     v: Optional[Dict[str, Any]] = None
     last: Optional[Tuple[Dict[str, Any], float, float]] = None
@@ -9530,6 +9540,20 @@ _S1_AIM_K = 0.5
 _S1_MAX_PASSES = 3
 
 
+def _temp_at_current(seen: List[Tuple[float, float]], i: float,
+                     ambient_c: float) -> float:
+    """A part's temperature at the current ``i`` (0.1 K, the panel's own
+    precision) from the maps solved so far: a line in I² through the last two,
+    a square law from the ambient while there is one."""
+    i2, t2 = seen[-1]
+    slope = (t2 - ambient_c) / (i2 * i2)
+    if len(seen) >= 2:
+        i1, t1 = seen[-2]
+        if abs(i2 * i2 - i1 * i1) > 1e-6 * i2 * i2 and (t2 - t1) * (i2 - i1) > 0.0:
+            slope = (t2 - t1) / (i2 * i2 - i1 * i1)
+    return round(t2 + slope * (i * i - i2 * i2), 1)
+
+
 def _s1_verify(body: Dict[str, Any], *, cooling: Dict[str, Any], rpm: float,
                inverter: Optional[Dict[str, Any]], i_estimate: float,
                coil_temp_c_guess: float, magnet_temp_c_guess: Optional[float],
@@ -9537,7 +9561,8 @@ def _s1_verify(body: Dict[str, Any], *, cooling: Dict[str, Any], rpm: float,
                max_passes: Optional[int] = None,
                controller: Optional["_ControllerLoop"] = None,
                winding_mean: bool = False,
-               bearing_temp_c: Optional[float] = None
+               bearing_temp_c: Optional[float] = None,
+               limits: Optional[Mapping[str, Any]] = None
                ) -> Dict[str, Any]:
     """CONFIRM the S1 network estimate with a real EM pass, at the current
     the estimate found — never trust the network alone.
@@ -9600,6 +9625,16 @@ def _s1_verify(body: Dict[str, Any], *, cooling: Dict[str, Any], rpm: float,
     one); every pass after it is billed at its predecessor's own map, both
     halves alike, exactly as the loop does.  ``None`` = the machine's saved
     bearing temperature.
+
+    ``limits`` — the card limit of EVERY judged part (the rating's
+    ``limits_c``).  The network may name the wrong part, so a current holds only
+    when no part of the real map is over its own limit; the next one is the
+    least any part allows, and ``limiting_part`` is the part it stopped at.
+
+    A PASS ALSO HAS TO AGREE WITH ITSELF, as every pass of the loop does: the
+    temperatures it was solved at against the ones its own map gives, inside the
+    loop's tolerances.  One that does not is solved again at the map's while
+    passes remain; what is left is in ``residual_K``.
     """
     from motor_ai_sim import mech_losses as _ml
 
@@ -9609,10 +9644,20 @@ def _s1_verify(body: Dict[str, Any], *, cooling: Dict[str, Any], rpm: float,
     t_brg = _ccr._num(bearing_temp_c)
     i_now = float(i_estimate)
     last: Dict[str, Any] = {}
-    touch = limiting_part in _ccr.SLOW_PARTS
     if max_passes is None:
-        max_passes = _ccr.TOUCH_MAX_PASSES if touch else _S1_MAX_PASSES
-    trials: List[Tuple[float, float]] = []
+        max_passes = (_ccr.TOUCH_MAX_PASSES if limiting_part in _ccr.SLOW_PARTS
+                      else _S1_MAX_PASSES)
+    judged = {str(p): float(v) for p, v in (limits or {}).items()
+              if _ccr._num(v) is not None}
+    judged[limiting_part] = float(limit_c)
+
+    def _under(p: str) -> float:
+        """How far under its limit a part may sit and still be AT it [K]."""
+        return (_ccr.TOUCH_UNDER_TOL_K if p in _ccr.SLOW_PARTS
+                else _S1_UNDER_TOL_K)
+
+    trials: Dict[str, List[Tuple[float, float]]] = {}
+    seen: Dict[str, List[Tuple[float, float]]] = {}
     # THE Br LOSS OF EVERY PASS (owner 2026-12-23): a current whose magnets
     # lose more than `demag_limit.BR_LOSS_LIMIT_PCT` is not accepted.  Once one
     # pass is over it the current is searched on the loss instead, for at most
@@ -9620,7 +9665,8 @@ def _s1_verify(body: Dict[str, Any], *, cooling: Dict[str, Any], rpm: float,
     br_trials: List[Tuple[float, float]] = []
     safe: Optional[Dict[str, Any]] = None
     _extra = _dml.CURRENT_MAX_EXTRA if int(max_passes) > 1 else 0
-    for k in range(max(int(max_passes), 1) + _extra):
+    _again = False
+    for k in range(max(int(max_passes), 1) + _extra + 1):
         _progress.update(phase="S1 verification %d/%d — EM at %.1f A"
                                % (k + 1, max_passes, i_now))
         body_at = dict(body)
@@ -9698,7 +9744,7 @@ def _s1_verify(body: Dict[str, Any], *, cooling: Dict[str, Any], rpm: float,
                             % (k + 1, _detail_text(exc)))
             break
         # …and the seat this map gives is the next pass's.
-        _seat_v = _bearing_temp(field_v)
+        _seat_in, _seat_v = t_brg, _bearing_temp(field_v)
         if _seat_v is not None:
             t_brg = float(_seat_v[0])
         _d_tj_v = None
@@ -9707,25 +9753,32 @@ def _s1_verify(body: Dict[str, Any], *, cooling: Dict[str, Any], rpm: float,
             _d_tj_v = controller.step(em_v, it=k + 1, phase="s1_verify")
         i_solved = _ccr._num((em_v.get("summary") or {}).get("I_phase_rms_A")) \
             or _ccr._num(em_v.get("I_phase_rms_solved_A")) or i_now
+        # EVERY judged part off THIS pass's real map — the winding / magnet
+        # from the components, the housing / structure from the heat path's
+        # solved body node (`field_reading`) — and the current each allows.
+        readings = {p: _ccr.field_reading(field_v, p, winding_mean=winding_mean)
+                    for p in judged}
+        misses = {p: round(t - judged[p], 3) for p, t in readings.items()
+                  if t is not None}
+        allowed: Dict[str, float] = {}
+        for p in misses:
+            trials.setdefault(p, []).append((float(i_solved),
+                                             float(readings[p])))
+            allowed[p] = _ccr.touch_next_current(
+                trials[p], limit_c=judged[p], ambient_c=amb,
+                aim_k=(_ccr.TOUCH_AIM_K if p in _ccr.SLOW_PARTS
+                       else _S1_AIM_K))
+        # ONE-SIDED (2026-10-19): a verified S1 point is never OVER a limit —
+        # two-sided ±3 K let a "verified" point sit up to 3 K over, which the
+        # record's own time to the limit then calls short-time — and at most
+        # `_under` under it (the rated point is the coils AT 180 °C, not
+        # somewhere below it).
+        _over = any(m > 0.0 for m in misses.values())
         node = limiting_part
-        # The part's own reading off THIS pass's real map — the winding /
-        # magnet hot spot from the components, the housing / structure from
-        # the heat path's solved body node (`field_reading`).
-        actual = _ccr.field_reading(field_v, limiting_part,
-                                    winding_mean=winding_mean)
-        miss = None if actual is None else round(actual - float(limit_c), 3)
-        if miss is None:
-            _held = False
-        elif touch:
-            _held = (-_ccr.TOUCH_UNDER_TOL_K <= miss
-                     <= _ccr.TOUCH_OVER_TOL_K)
-        else:
-            # ONE-SIDED (2026-10-19): a verified S1 point is never OVER its
-            # limit — two-sided ±3 K let a "verified" point sit up to 3 K over,
-            # which the record's own time to the limit then calls short-time —
-            # and at most `_S1_UNDER_TOL_K` under (the rated point is the coils
-            # AT 180 °C, not somewhere below it).
-            _held = -_S1_UNDER_TOL_K <= miss <= 0.0
+        if node in misses and (_over or misses[node] < -_under(node)):
+            node = min(allowed, key=lambda p: allowed[p])
+        actual, miss = readings.get(node), misses.get(node)
+        _held = (miss is not None and not _over and miss >= -_under(node))
         _loss = _dml.loss_pct(em_v.get("summary"))
         _mag_v = _ccr.field_reading(field_v, "magnet")
         _over_br = _dml.over(_loss)
@@ -9734,13 +9787,28 @@ def _s1_verify(body: Dict[str, Any], *, cooling: Dict[str, Any], rpm: float,
         if _loss is not None and (_over_br or br_trials):
             br_trials.append((float(i_solved), float(_loss)))
         _inside = (bool(br_trials) and not _over_br and miss is not None
-                   and miss <= (_ccr.TOUCH_OVER_TOL_K if touch else 0.0)
+                   and not _over
                    and (_mag_v is None or magnet_temp_c_guess is None
                         or _mag_v <= float(magnet_temp_c_guess) + 2.0))
         _by_br = False
         if _inside and not _held and _dml.close(_loss):
             _held = _by_br = True
-        last = {"verified": _held,
+        # THE PASS AGAINST ITSELF: what it was solved at, what its map gives.
+        # The magnets at their hottest element, the temperature S1 judges.
+        own = {"coil": _bulk_temp(_component(field_v, "winding")),
+               "magnet": _mag_v,
+               "bearing": None if _seat_v is None else float(_seat_v[0])}
+        _at = {"coil": coil_temp_c_guess, "magnet": magnet_temp_c_guess,
+               "bearing": _seat_in}
+        residual = {q: round(abs(float(own[q]) - float(_at[q])), 2)
+                    for q in _at if _at[q] is not None and own[q] is not None}
+        _settled = all(r <= (BEARING_TOL_K if q == "bearing" else DEFAULT_TOL_K)
+                       for q, r in residual.items())
+        last = {"verified": _held, "limiting_part": node,
+                "limit_c": judged[node],
+                "readings_c": {p: round(float(t), 2)
+                               for p, t in readings.items() if t is not None},
+                "map_c": own, "residual_K": residual, "settled": _settled,
                 "passes": k + 1, "miss_K": miss, "I_cont_A_rms": round(i_solved, 3),
                 "em": em_v, "field": field_v,
                 "coil_temp_c": coil_temp_c_guess,
@@ -9790,26 +9858,11 @@ def _s1_verify(body: Dict[str, Any], *, cooling: Dict[str, Any], rpm: float,
             _i_br = _dml.next_current(
                 br_trials, magnet_rise_k=float(
                     (_mag_v if _mag_v is not None else amb) - amb))
-            if actual is not None:
-                # never past the current the temperature card allows
-                trials.append((float(i_solved), float(actual)))
-                _i_br = min(_i_br, _ccr.touch_next_current(
-                    trials, limit_c=float(limit_c), ambient_c=amb,
-                    **({} if touch else {"aim_k": _S1_AIM_K})))
-            # …and the temperatures follow the current, from this pass's map
-            _k2 = (_i_br / float(i_solved)) ** 2
-            if _mag_v is not None and magnet_temp_c_guess is not None:
-                magnet_temp_c_guess = round(amb + (_mag_v - amb) * _k2, 1)
-            # the coils' AVERAGE, the temperature every EM solve is run at
-            # (`_bulk_temp`): a map names it "avg"
-            _coil_v = _bulk_temp(_component(field_v, "winding"))
-            if _coil_v is not None:
-                coil_temp_c_guess = round(
-                    amb + (float(_coil_v) - amb) * _k2, 1)
-            i_now = _i_br
-            continue
-        if last["verified"] or actual is None or k >= max_passes - 1:
-            if actual is None:
+            # never past the current the temperature cards allow
+            i_next = min([_i_br, *allowed.values()])
+        elif (miss is None or k >= max_passes - 1
+              or (last["verified"] and _settled)):
+            if miss is None:
                 last["note"] = ("the verification map carries no %s reading, "
                                 "so the miss could not be judged" % node)
             elif not last["verified"]:
@@ -9819,15 +9872,25 @@ def _s1_verify(body: Dict[str, Any], *, cooling: Dict[str, Any], rpm: float,
                                 "unverified" % (abs(miss), "over" if miss > 0
                                                   else "under", k + 1))
             break
-        # A correction, from the REAL map's readings: the square law first,
-        # the secant through the real readings once there are two.
-        trials.append((float(i_solved), float(actual)))
-        if touch:
-            i_now = _ccr.touch_next_current(trials, limit_c=float(limit_c),
-                                            ambient_c=amb)
-            continue
-        i_now = _ccr.touch_next_current(trials, limit_c=float(limit_c),
-                                        ambient_c=amb, aim_k=_S1_AIM_K)
+        else:
+            # a correction from the REAL map's readings (the square law first,
+            # the secant through them once there are two) — or the same current
+            # again, at the temperatures its own map gave
+            i_next = i_now if last["verified"] else min(allowed.values())
+            if last["verified"] and not _again:
+                # that pass is not taken from the search for the current
+                _again, max_passes = True, int(max_passes) + 1
+        # …and the temperatures follow the current, from the real maps.
+        for q in ("coil", "magnet"):
+            if own[q] is not None:
+                seen.setdefault(q, []).append((float(i_solved), float(own[q])))
+        if own["magnet"] is not None and magnet_temp_c_guess is not None:
+            magnet_temp_c_guess = _temp_at_current(seen["magnet"], i_next, amb)
+        if node == "winding" and winding_mean and not br_trials:
+            coil_temp_c_guess = round(judged[node], 1)     # the coils AT it
+        elif own["coil"] is not None:
+            coil_temp_c_guess = _temp_at_current(seen["coil"], i_next, amb)
+        i_now = i_next
     return last
 
 

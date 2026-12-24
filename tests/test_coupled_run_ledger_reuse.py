@@ -206,7 +206,7 @@ def test_s1_verify_guess_is_rounded_to_the_panels_one_decimal(
 
     def _th(body, cooling, *, coil_temp_c, magnet_temp_c, rpm, **_k):
         return {"ok": True,
-               "components": {"winding": {"avg": 95.0, "max": 100.0},
+               "components": {"winding": {"avg": 103.0, "max": 108.0},
                               # 0.5 K under the 150 °C limit: inside the one-sided S1 window [-1 K, 0] (aa30c7a3, #326); 148.0
                               # (2 K under) is correctly NOT VERIFIED, so the record is never the S1 machine
                               "magnet": {"avg": 145.0, "max": 149.5}}}

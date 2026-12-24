@@ -15,6 +15,10 @@ hash of the saved overrides, so it needs no FreeCAD and no queue entry to know t
 
 Stdlib only (like the rest of this package).  Requests of a user's workspace die (``layer != "shared"``) are listed but not built
 by the worker unless it is told where that workspace's dies are (``--include-layer``).
+
+A build whose worker went away (every API release restarts the worker's service, a reboot, out of memory) leaves its request
+``building``.  The next worker puts such a request back in the queue (it holds the store's lock, so nobody else is building), and
+for everyone who reads it a build older than ``LOST_AFTER_S`` is ``lost``: the model could otherwise never be built again.
 """
 from __future__ import annotations
 
@@ -22,12 +26,17 @@ import argparse
 import hashlib
 import json
 import os
+import signal
 import subprocess
 import sys
+import threading
 import time
 
-STATES = ("pending", "building", "done", "failed")
+STATES = ("pending", "building", "done", "failed")         # and "lost", which is never written: see ``read``
 QUEUE_DIRNAME = ".rebuild"
+BUILD_LIMIT_S = 3600                                       # one build; all its processes are stopped then
+LOST_AFTER_S = BUILD_LIMIT_S + 600                         # a "building" older than this has no worker any more
+MAX_INTERRUPTED = 3                                        # a build that was cut off this often is not tried again
 
 
 def _id(die, config):
@@ -45,7 +54,7 @@ def _path(root, die, config):
 def _write(root, rec):
     os.makedirs(queue_dir(root), exist_ok=True)
     p = _path(root, rec["die"], rec["config"])
-    tmp = p + ".tmp-%d" % os.getpid()
+    tmp = p + ".tmp-%d-%d" % (os.getpid(), threading.get_ident())
     with open(tmp, "w", encoding="utf-8") as fh:
         json.dump(rec, fh, indent=1, ensure_ascii=False)
     os.replace(tmp, p)
@@ -56,9 +65,18 @@ def read(root, die, config):
     try:
         with open(_path(root, die, config), encoding="utf-8") as fh:
             rec = json.load(fh)
-        return rec if isinstance(rec, dict) else None
     except (OSError, ValueError):
         return None
+    if not isinstance(rec, dict):
+        return None
+    return dict(rec, state="lost") if _is_lost(rec) else rec
+
+
+def _is_lost(rec):
+    try:
+        return rec.get("state") == "building" and time.time() - float(rec.get("started_at") or 0) > LOST_AFTER_S
+    except (TypeError, ValueError):
+        return True
 
 
 def request(root, die, config, *, requested_by="", overrides_hash="none", layer="shared"):
@@ -75,6 +93,10 @@ def request(root, die, config, *, requested_by="", overrides_hash="none", layer=
 
 
 def pending(root, layer="shared"):
+    return _listed(root, layer, "pending")
+
+
+def _listed(root, layer, state):
     d = queue_dir(root)
     out = []
     if not os.path.isdir(d):
@@ -87,7 +109,7 @@ def pending(root, layer="shared"):
                 rec = json.load(fh)
         except (OSError, ValueError):
             continue
-        if rec.get("state") == "pending" and (layer is None or rec.get("layer") == layer):
+        if isinstance(rec, dict) and rec.get("state") == state and (layer is None or rec.get("layer") == layer):
             out.append(rec)
     return sorted(out, key=lambda r: r.get("requested_at") or 0)
 
@@ -123,6 +145,58 @@ def _tail(text, n=1200):
     return text[-n:]
 
 
+def _only_worker(root):
+    """The lock of the store's worker, held as long as the returned file is open; None where another worker holds it.  Where there
+    is no ``fcntl`` (Windows) nobody is kept out, as before."""
+    os.makedirs(queue_dir(root), exist_ok=True)
+    fh = open(os.path.join(queue_dir(root), "worker.lock"), "a")
+    try:
+        import fcntl
+    except ImportError:
+        return fh
+    try:
+        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        fh.close()
+        return None
+    return fh
+
+
+def take_back_interrupted(root, layers=("shared",)):
+    """Called by the only worker before it starts: what still says ``building`` was cut off with the worker before it.  It goes back
+    to the queue; after ``MAX_INTERRUPTED`` times it is ``failed`` (a build that takes its worker down must not go round for ever).
+    Returns the records it changed."""
+    out = []
+    for ly in layers:
+        for rec in _listed(root, ly, "building"):
+            n = int(rec.get("interrupted") or 0) + 1
+            rec = dict(rec, interrupted=n, state="pending")
+            if n >= MAX_INTERRUPTED:
+                rec.update(state="failed", finished_at=round(time.time(), 3),
+                           message="the build was cut off %d times before it finished" % n)
+            out.append(_write(root, rec))
+    return out
+
+
+def _build(cmd, **kw):
+    """Runs the build: ``(exit code, output)``, the code None after the time limit.  All its processes are stopped then: the build
+    starts FreeCAD as a child of its own, which went on calculating beside the next build."""
+    posix = os.name != "nt"
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
+                         start_new_session=posix, **kw)
+    try:
+        out = p.communicate(timeout=BUILD_LIMIT_S)[0]
+        return p.returncode, out
+    except subprocess.TimeoutExpired:
+        if posix:
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except OSError:
+                pass
+        p.kill()
+        return None, p.communicate()[0]
+
+
 def run_one(root, rec, dies_dir=None, extra_args=()):
     """Build one request; returns the updated record.  The build runs in a child process at low priority."""
     rec = dict(rec, state="building", started_at=round(time.time(), 3))
@@ -138,15 +212,17 @@ def run_one(root, rec, dies_dir=None, extra_args=()):
     else:
         kw["preexec_fn"] = lambda: os.nice(19)
     try:
-        p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=3600, **kw)
-        ok, out = p.returncode == 0, p.stdout
-        msg = "built" if ok else "build refused or failed (exit %d): %s" % (p.returncode, _tail(out))
-    except subprocess.TimeoutExpired as e:
-        ok, msg = False, "build timed out after one hour: %s" % _tail((e.stdout or b"").decode("utf-8", "replace") if isinstance(e.stdout, bytes) else e.stdout)
+        code, out = _build(cmd, **kw)
+        ok = code == 0
+        msg = ("built" if ok else "build timed out after one hour: %s" % _tail(out) if code is None
+               else "build refused or failed (exit %d): %s" % (code, _tail(out)))
     except OSError as e:
         ok, msg = False, "could not start the build: %s" % e
-    rec = dict(rec, state="done" if ok else "failed", message=msg, finished_at=round(time.time(), 3))
-    return _write(root, rec)
+    done = dict(rec, state="done" if ok else "failed", message=msg, finished_at=round(time.time(), 3))
+    now = read(root, rec["die"], rec["config"])
+    if now is None or any(now.get(k) != rec.get(k) for k in ("requested_at", "overrides_hash")):
+        return done                 # edited, asked for again or renamed while this build ran: that request is not lost under this answer
+    return _write(root, done)
 
 
 def main(argv=None):
@@ -162,6 +238,12 @@ def main(argv=None):
         for r in pending(a.root, layer=None):
             print(json.dumps(r, ensure_ascii=False))
         return 0
+    alone = _only_worker(a.root)                               # (kept until the end: the lock lives as long as the file is open)
+    if alone is None:
+        print("another worker is building the requests of %s" % a.root)
+        return 0
+    for r in take_back_interrupted(a.root, layers):
+        print("%s/%s was cut off with its worker -> %s" % (r["die"], r["config"], r["state"]))
     while True:
         todo = [r for ly in layers for r in pending(a.root, layer=ly)]
         for r in todo:

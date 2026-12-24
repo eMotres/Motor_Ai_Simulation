@@ -2556,14 +2556,14 @@ def _pwm_final_passes(body: Dict[str, Any], *, cooling: Dict[str, Any],
                 log.warning("coupled: PWM pass %d — %s", k, _sel.get("reason"))
         except HTTPException as exc:
             ctl.restore(st)
-            _ml.BEARING_TEMP_C.reset(tok)
             out["refusal"] = ("controller PWM pass %d refused at coil %.1f °C: "
                               "%s" % (k, c_in, _detail_text(exc)))
             out["refusal_code"] = ("pwm_final_first_refused" if k == 1
                                    else "pwm_final_later_refused")
             log.warning("coupled: %s", out["refusal"])
             break
-        _ml.BEARING_TEMP_C.reset(tok)
+        finally:                        # on every way out, as in the loop
+            _ml.BEARING_TEMP_C.reset(tok)
         _drv_k, _exc_k = _pass_excitation(inv, ctl)
         d_tj = ctl.step(em_k, it=k, phase="pwm_final")
         _progress.update(phase="controller PWM pass %d/%d — thermal with the "

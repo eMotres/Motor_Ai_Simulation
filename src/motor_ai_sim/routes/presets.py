@@ -1252,6 +1252,13 @@ def archive_applied_design(req: ArchiveAppliedRequest,
             status_code=422,
             detail=("the applied design carries no geometry to save — "
                     "config/motor_config.yaml holds no numeric geometry section"))
+    # A switch of the registry is not a number, and it is another machine: without it a stator applied with the outer notches OFF was filed
+    # as a notched one.  Stored as the builder reads it (the notch flag in its canonical form: absent = on, False = off).
+    from motor_ai_sim.geometry.motor_geometry import canonical_outer_notches, optional_value, registry_keys
+    for k in registry_keys():
+        if k in src_geo and k not in geometry and src_geo[k] is not None:
+            geometry[k] = src_geo[k]
+    canonical_outer_notches(geometry)
 
     # Did what we are about to file match what the apply asked for?
     deviations = []
@@ -1307,7 +1314,17 @@ def archive_applied_design(req: ArchiveAppliedRequest,
                     if _num_or_none(v) is not None}
         _changed = any(abs(_new_geo[k] - _old_geo.get(k, float("inf"))) >
                        max(1e-9, 1e-9 * abs(_new_geo[k])) for k in _new_geo)
-        _reuse = bool(_changed)
+
+        def _optional(g: dict) -> list:
+            """What the builder reads for every optional key: absent has a meaning there, so a key that is gone is a change too."""
+            out = []
+            for k in registry_keys():
+                try:
+                    out.append(optional_value(k, g))
+                except Exception:                              # noqa: BLE001 - an unreadable value is compared as it is spelled
+                    out.append(g.get(k))
+            return out
+        _reuse = bool(_changed or _optional(geometry) != _optional(_tgt.get("geometry") or {}))
     if _reuse:
         pid = _target
         name = _tgt.get("name") or _applied_name(req.source_name, req.mode, when)

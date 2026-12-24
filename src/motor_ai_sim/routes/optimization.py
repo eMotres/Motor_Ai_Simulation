@@ -2693,6 +2693,8 @@ def _point_from_eval(out: Dict[str, Any], ov: Dict[str, float], I: float,
     return {"overrides": ov, "current_a": I, "geom_id": gi, "op_index": oi,
             "fem": True, "feasible": False, "eligible": False,
             "final_validation_status": "failed", "apply_eligible": False,
+            # the machine was changed under the sweep: no verdict on this geometry (the points never started say the same)
+            **({"source_changed": True} if out.get("source_changed") else {}),
             "error": out.get("error", "eval failed")}
 
 

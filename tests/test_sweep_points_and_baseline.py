@@ -57,6 +57,13 @@ def test_the_journal_of_a_sweep_keeps_its_magnet_temperature_and_its_screen(swee
     assert written["magnet_temp_c"] == 20.0 and written["cogging_screen"] is True
 
 
+def test_a_point_lost_to_a_change_of_the_machine_says_so():
+    """The point in flight carried the reason as text only when it was harvested before the sweep noticed the change."""
+    out = {"ok": False, "error": "source config changed during FEM scan", "source_changed": True}
+    assert O._point_from_eval(out, {"tooth_width": 2.0}, 20.0, 0, 0, 100.0)["source_changed"] is True
+    assert "source_changed" not in O._point_from_eval({"ok": False, "error": "mesh"}, {"tooth_width": 2.0}, 20.0, 0, 0, 100.0)
+
+
 @pytest.mark.parametrize("solo", [True, False])
 def test_a_point_whose_evaluation_dies_is_a_failed_point_with_its_reason(sweep, monkeypatch, solo):
     monkeypatch.setattr(O, "serial_first_decision", lambda *a, **k: (solo, "test"))

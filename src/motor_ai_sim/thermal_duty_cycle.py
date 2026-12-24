@@ -2485,6 +2485,15 @@ def time_to_limit(profile: Profile, network: Network, caps: Mapping[str, Any],
                + (network.hot_spot_offset_k if n == "winding" else 0.0) for n in lims}
         return ["%s %.0f °C" % (n, hot[n]) for n in lims if hot[n] >= float(lims[n])]
 
+    # A part that STARTS at or above its limit has no time left (2026-12-24): only a
+    # rising crossing is an event, so such a pull used to read "never reaches it", or
+    # gave the second crossing of a part that had first cooled down.  The hottest
+    # against its limit is named.
+    start = {n: state[network.rep(n)]
+             + (network.hot_spot_offset_k if n == "winding" else 0.0) for n in lims}
+    at_start = sorted((n for n in lims if start[n] >= float(lims[n])),
+                      key=lambda n: float(lims[n]) - start[n])
+
     rest: Optional[Dict[str, float]] = None
     above: List[str] = []
     for _ in range(6):
@@ -2497,8 +2506,9 @@ def time_to_limit(profile: Profile, network: Network, caps: Mapping[str, Any],
                                  "the S2 integration failed: %s" % sol.message)
         runaway_t = (float(sol.t_events[-1][0]) if len(sol.t_events[-1])
                      else None)
-        hits = [(float(te[0]), names[i]) for i, te in
-                enumerate(sol.t_events[:-1]) if len(te)]
+        hits = [(0.0, n) for n in at_start] + sorted(
+            (float(te[0]), names[i]) for i, te in enumerate(sol.t_events[:-1])
+            if len(te) and names[i] not in at_start)
         end_state = {r: float(sol.y[i][-1]) for i, r in enumerate(active)}
         if hits or runaway_t is not None:
             break
@@ -2507,7 +2517,7 @@ def time_to_limit(profile: Profile, network: Network, caps: Mapping[str, Any],
         rest = _settles_at(seg, network, caps, end_state, drift)
         above = [] if rest is None else _over(rest)
         if (t_max_s is not None or (rest is not None and not above)
-                or _over(end_state)):         # above it from the start: no crossing
+                or _over(end_state)):
             break
         t_end *= 4.0
     out = {
@@ -2527,11 +2537,14 @@ def time_to_limit(profile: Profile, network: Network, caps: Mapping[str, Any],
         "note": "",
     }
     if hits:
-        t_hit, part = min(hits)
+        t_hit, part = hits[0]
         out["s2_time_to_limit_s"] = round(t_hit, 3)
         out["s2_limiting_part"] = part
         out["note"] = ("%s reaches %.0f °C after %.1f s from %.0f °C"
-                       % (part, lims[part], t_hit, t_start))
+                       % (part, lims[part], t_hit, t_start)
+                       if not at_start else
+                       "%s is at %.0f °C at the start, its limit is %.0f °C: no "
+                       "time is left" % (part, start[part], lims[part]))
         if runaway_t is not None:
             out["note"] += ("; the machine has no equilibrium at this point — "
                             "it passes %.0f °C after %.1f s and the "
@@ -2651,7 +2664,12 @@ def time_to_limits(segment: Segment, network: Network, caps: Mapping[str, Any],
     # reached stays unreached there; only then may an asymptote be quoted.
     d_end, _P, _F = _derivatives(segment, end_state, network, C)
     drift_k_per_h = max(abs(v) for v in d_end.values()) * 3600.0
-    open_ = [t for t, te in zip(targets, sol.t_events) if not len(te)]
+    # …a target it STARTS at or above is reached at once (2026-12-24): only a rising
+    # crossing is an event, and a warm start past the limit used to read "never".
+    at_start = {i for i, (_lb, n, l, o) in enumerate(targets)
+                if state[network.rep(n)] + float(o) >= float(l)}
+    open_ = [t for i, t in enumerate(targets)
+             if i not in at_start and not len(sol.t_events[i])]
     rest = (_settles_at(segment, network, caps, end_state, drift_k_per_h)
             if open_ and runaway_t is None else None)
 
@@ -2671,6 +2689,9 @@ def time_to_limits(segment: Segment, network: Network, caps: Mapping[str, Any],
     }
     for i, (label, node, lim, off) in enumerate(targets):
         te = sol.t_events[i]
+        ye = sol.y_events[i]
+        if i in at_start:           # over it from the first moment: the start IS the crossing
+            te, ye = [0.0], [[state[r] for r in active]]
         end_c = end_state[network.rep(node)] + float(off)
         blk: Dict[str, Any] = {
             "node": str(node), "limit_c": float(lim),
@@ -2685,7 +2706,6 @@ def time_to_limits(segment: Segment, network: Network, caps: Mapping[str, Any],
             # owner asked for is the MACHINE at that moment, so every node is
             # read off the same crossing — this part at its limit by
             # construction, the others wherever the trajectory has put them.
-            ye = sol.y_events[i]
             if ye is not None and len(ye):
                 blk["state_c"] = {
                     n: round(float(ye[0][active.index(network.rep(n))]), 2)

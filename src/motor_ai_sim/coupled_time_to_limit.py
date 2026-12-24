@@ -767,6 +767,9 @@ def _parts_block(rec: Mapping[str, Any], over: Sequence[PartLimit]
                 row["note"] = "%s after %s" % (
                     reaches_words(p.part, p.limit_c),
                     fmt_seconds(row["time_to_limit_s"]))
+            elif row["time_to_limit_s"] == 0.0:
+                row["note"] = ("%s is already at or over its %g °C at the start: "
+                               "no time is left" % (row["quantity"], p.limit_c))
             # THE STATE AT THE CROSSING travels with the row: it is what the
             # "limited" mode reports as the machine (owner 2026-09-18), and it
             # must be the instant this very row is about.

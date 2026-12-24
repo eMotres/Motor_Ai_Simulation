@@ -475,8 +475,27 @@ def test_a_machine_above_its_limit_from_the_start_is_not_called_continuous():
     prof = dc.Profile("S2", (seg,), cycle_s=100.0, t_start_c=35.0)
     out = dc.time_to_limit(prof, net, caps_, limits={"winding": 200.0},
                            T0={"winding": 230.0, "stator": 37.0})
-    assert out["s2_time_to_limit_s"] is None and out["s1_established"] is False
-    assert "S1" not in out["note"]
+    assert out["s2_time_to_limit_s"] == 0.0 and out["s1_established"] is False
+    assert out["s2_limiting_part"] == "winding" and "no time is left" in out["note"]
+
+
+def test_a_start_over_the_limit_has_no_time_left_even_if_the_machine_cools_down():
+    """It read "S1 (continuous)": the machine rests at 37 + 0.2/0.01 = 57 °C."""
+    net, _seg = _slow_winding()
+    seg = dc.Segment("light", 100.0, {"winding": 0.2, "stator": 0.0, "rotor": 0.0,
+                                      "magnet": 0.0}, rpm=1000.0, copper_feedback=False)
+    caps_ = {"winding": 1.0, "stator": 0.1, "rotor": 0.1, "magnet": 0.1}
+    T0 = {"winding": 210.0, "stator": 37.0}
+    prof = dc.Profile("S2", (seg,), cycle_s=100.0, t_start_c=35.0)
+    out = dc.time_to_limit(prof, net, caps_, limits={"winding": 200.0}, T0=T0)
+    assert out["s2_time_to_limit_s"] == 0.0 and out["s1_established"] is False
+    rec = dc.time_to_limits(seg, net, caps_, [("hot", "winding", 200.0, 0.0), ("iron", "stator", 150.0, 0.0)], T0=T0,
+                            t_max_s=2000.0)
+    hot, iron = rec["targets"]["hot"], rec["targets"]["iron"]
+    assert hot["reaches"] is True and hot["time_s"] == 0.0
+    assert hot["state_c"]["winding"] == 210.0 and hot["state_c"]["stator"] == 37.0
+    # the part that is not over it is judged as before
+    assert iron["reaches"] is False and rec["settled"] is True
 
 
 def test_the_S3_cycle_reaches_a_periodic_state_and_the_budget_closes(net_robot,

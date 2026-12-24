@@ -1407,7 +1407,12 @@ class DeviceCard:
 
             t_fv = Q_gd  / I_g(on)     t_ri = Qgs2 / I_g(on)
             t_rv = Q_gd  / I_g(off)    t_fi = Qgs2 / I_g(off)
-            I_g  = (V_gs,on - V_gs,off) / (R_g,int + R_g,ext)
+            I_g(on)  = (V_gs,on - V_plateau) / (R_g,int + R_g,ext)
+            I_g(off) = (V_plateau - V_gs,off) / (R_g,int + R_g,ext)
+
+        The gate sits at the plateau while both transitions run, so only the
+        rest of the drive voltage pushes current through the resistors.  A card
+        without a plateau voltage gets the whole swing (stated in the notes).
 
         ``Qgs2`` is not a field this project's cards carry directly.  Where
         the card publishes the industry's own SWITCHING charge ``Q_sw``
@@ -1460,7 +1465,14 @@ class DeviceCard:
         r_g_total = max(r_g_int + float(r_g_ext), 1e-9)
 
         d_v = max(float(v_gs_on_V) - float(v_gs_off_V), 1e-9)
-        i_g = d_v / r_g_total                # constant gate-drive current, stated
+        v_pl = _num(gate.get("v_plateau_V"))
+        if v_pl is not None and float(v_gs_off_V) < v_pl < float(v_gs_on_V):
+            i_g_on = (float(v_gs_on_V) - v_pl) / r_g_total
+            i_g_off = (v_pl - float(v_gs_off_V)) / r_g_total
+            ig_words = f"at the {v_pl:g} V plateau"
+        else:
+            i_g_on = i_g_off = d_v / r_g_total
+            ig_words = "over the whole gate swing (no plateau voltage on the card)"
 
         q_gd = _num(gate.get("q_gd_nC"))
         q_sw = _num(gate.get("q_sw_nC"))
@@ -1469,12 +1481,12 @@ class DeviceCard:
 
         notes: List[str] = []
         if q_gd is not None and q_gs2 is not None:
-            t_fv = t_rv = (q_gd * 1e-9) / i_g
-            t_ri = t_fi = (q_gs2 * 1e-9) / i_g
+            t_fv, t_rv = (q_gd * 1e-9) / i_g_on, (q_gd * 1e-9) / i_g_off
+            t_ri, t_fi = (q_gs2 * 1e-9) / i_g_on, (q_gs2 * 1e-9) / i_g_off
             notes.append(
                 f"switching times from gate charge: Q_gd={q_gd:g} nC, "
-                f"Qgs2=Q_sw-Q_gd={q_gs2:g} nC, I_g=(V_gs,on-V_gs,off)/"
-                f"(R_g,int+R_g,ext)={i_g * 1e3:.1f} mA at R_g,total="
+                f"Qgs2=Q_sw-Q_gd={q_gs2:g} nC, gate current {i_g_on * 1e3:.0f} mA on / "
+                f"{i_g_off * 1e3:.0f} mA off {ig_words} at R_g,total="
                 f"{r_g_total:.2f} ohm (V_gs,on={float(v_gs_on_V):g} V, "
                 f"V_gs,off={float(v_gs_off_V):g} V)")
         else:

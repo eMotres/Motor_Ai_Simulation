@@ -234,6 +234,42 @@ def follow_saved_choices(ctx: Any, rewrite: Callable[..., bool], root: Path, nam
     rewrite(ctx, "saved_simulations", root / "saved_simulations.json", _sims, "source of a saved simulation")
 
 
+def follow_digest(ctx: Any, rewrite: Callable[..., bool], names: Callable[[dict], bool], retarget: Callable[[dict], Any]) -> None:
+    """The activity digest of a production (``digest/store.py``) is filed under ``production:<die>/<config>``: its settings (mode,
+    frequency, who receives it, who left it) and its state (the end of the last period, the draft that waits).  Left under the old
+    name they are lost, and a group without settings runs on the default ``auto``: mails that were switched off, or that waited for
+    an approval, went out to every member by themselves.  A draft that can still be sent follows with its scope; its text is not
+    touched, the next run renews it.  ``names`` and ``retarget`` as in :func:`follow_project_files`."""
+    from motor_ai_sim.digest import store as DG
+
+    def _scope(scope: Any) -> str:
+        hit = DG.parse_scope(scope)
+        ref = {"die": hit[1][0], "config": hit[1][1]} if hit and hit[0] == "production" else None
+        if ref is None or not names(ref):
+            return ""
+        retarget(ref)
+        return DG.production_scope(ref["die"], ref["config"])
+
+    def _keys(doc: Any) -> int:
+        n = 0
+        for key in list(doc) if isinstance(doc, dict) else []:
+            new = _scope(key)
+            if new and new != key:
+                doc[new] = doc.pop(key)              # a record left under the new name belongs to no production: replaced
+                n += 1
+        return n
+
+    def _draft(doc: Any) -> int:
+        new = _scope(doc.get("scope")) if isinstance(doc, dict) and doc.get("status") in DG.OPEN_STATUSES else ""
+        if new:
+            doc["scope"] = new
+        return int(bool(new))
+    rewrite(ctx, "digest_settings", DG._settings_file(), _keys, "who gets the activity digest of the production, and how")
+    rewrite(ctx, "digest_state", DG._state_file(), _keys, "period and waiting draft of the activity digest")
+    for p in sorted((DG.root() / "drafts").glob("d-*.json")):
+        rewrite(ctx, "digest_draft", p, _draft, "an activity digest that waits")
+
+
 def _rename_key(d: Any, old: str, new: str) -> bool:
     if isinstance(d, dict) and old in d:
         if new in d:
@@ -636,6 +672,12 @@ def step_project_files(ctx: Ctx) -> None:
                          {"from": ctx.old, "to": ctx.new, "why": "die.rename"})
 
 
+def step_digest(ctx: Ctx) -> None:
+    """The activity digests of the productions of this die."""
+    follow_digest(ctx, _json_file_rename, lambda ref: ref["die"].casefold() == ctx.old.casefold(),
+                  lambda ref: ref.__setitem__("die", ctx.new))
+
+
 class _null_cm:
     def __enter__(self):
         return self
@@ -938,7 +980,7 @@ def step_manual(ctx: Ctx) -> None:
 #: workspace-level steps, then the shared-catalog ones (``glob_scope``)
 LOCAL_STEPS = (step_folder, step_derived_from, step_fields, step_duty_results,
                step_context, step_workspace_memory, step_catalog_cards, step_die_archive)
-GLOBAL_STEPS = (step_grants, step_die_access, step_projects, step_project_files, step_production, step_motor_revisions, step_display_state, step_production_lifecycle, step_tombstone, step_object_registry, step_public_documents, step_motor_tests, step_cad,
+GLOBAL_STEPS = (step_grants, step_die_access, step_projects, step_project_files, step_production, step_digest, step_motor_revisions, step_display_state, step_production_lifecycle, step_tombstone, step_object_registry, step_public_documents, step_motor_tests, step_cad,
                 step_manual)
 #: configuration archive (coordinator 2026-11-22; round 3 of #820): the new name archived first, the old name dropped last
 ARCHIVE_STEPS = (step_config_archive_publish, step_config_archive)

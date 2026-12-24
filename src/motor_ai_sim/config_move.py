@@ -49,6 +49,8 @@ MOVE retargets (``"<die>/<cfg>"`` -> ``"<target>/<cfg>"``):
   project_timeline ``production`` of every project's timeline: the motor whose production drives the forecast (same rule)
   production, motor_tests, cad_models, cad_rebuild_queue: their per-configuration folders and the
                    ``die`` / ``config`` their JSON records name
+  digests          the activity digest of the production (``digest/store.py``): who receives it and how, its
+                   period, the draft that waits
   motor_revisions  (rename only, see above)
   production_spec_config  (rename only) the ``spec_config`` of every OTHER production of the die that reads its
                    specification from this configuration, and the ``old`` / ``new`` of its history rows; a MOVE is
@@ -84,8 +86,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
-from motor_ai_sim.die_rename import (PROJECT_MOTOR_ROWS, _null_cm, _read_bytes, _restore_bytes, follow_project_files,
-                                     follow_saved_choices, walk_replace)
+from motor_ai_sim.die_rename import (PROJECT_MOTOR_ROWS, _null_cm, _read_bytes, _restore_bytes, follow_digest,
+                                     follow_project_files, follow_saved_choices, walk_replace)
 
 log = logging.getLogger(__name__)
 
@@ -1007,6 +1009,12 @@ def step_project_files(ctx: Ctx) -> None:
                          {"from": ctx.old_key, "to": ctx.new_key, "why": f"config.{ctx.mode}"})
 
 
+def step_digest(ctx: Ctx) -> None:
+    """The activity digest of the configuration's production; a copy has no production."""
+    if not ctx.copy:
+        follow_digest(ctx, _json_rewrite, lambda ref: ctx.is_pair(ref["die"], ref["config"]), ctx.retarget)
+
+
 def step_motor_revisions(ctx: Ctx) -> None:
     """RENAME only: the product revision records (``<shared>/motor_revisions/revisions.json``) name their
     configuration.  Each record of the pair gets the new name and a ``renamed`` line; a lineage title that is
@@ -1161,7 +1169,7 @@ def step_config_archive(ctx: Ctx) -> None:
 LOCAL_STEPS = (step_files, step_optimization_runs, step_fields, step_duty_results, step_context, step_workspace_memory,
                step_catalog_cards)
 GLOBAL_STEPS = (step_grants, step_projects, step_project_files, step_production_spec_config, step_production,
-                step_motor_tests, step_motor_revisions, step_display_state, step_production_lifecycle, step_object_registry, step_public_documents, step_cad,
+                step_digest, step_motor_tests, step_motor_revisions, step_display_state, step_production_lifecycle, step_object_registry, step_public_documents, step_cad,
                 step_manual)
 #: configuration archive (coordinator 2026-11-22; round 3 of #820): the new name archived first, the old name dropped LAST,
 #: after the source file is gone - a reader never sees either name active while the files move

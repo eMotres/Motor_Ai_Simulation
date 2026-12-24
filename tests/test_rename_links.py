@@ -101,6 +101,48 @@ def test_a_workspace_die_a_cost_estimate_names_is_linked(die_world):  # noqa: F8
     assert set(DRN.linked_stores(fam, OTHER, die_world / "dies" / OTHER)) - before == {"project_files"}
 
 
+# ── the activity digest of the production ─────────────────────────────────────────────────────────────────────────────────
+
+def _digest_records(world: Path, monkeypatch, die: str, cfg: str, new: tuple) -> str:
+    """The owner switched the mails of this production off, one member left, one draft waits; another production is on approve.
+    A record of the NEW name is left over from a production that no longer exists."""
+    monkeypatch.setenv("MOTRES_DIGEST_ROOT", str(world / "digests"))
+    from motor_ai_sim.digest import store as DG
+    old = DG.production_scope(die, cfg)
+    DG.set_settings(old, {"mode": "off", "recipients": "chosen", "chosen": ["a@example.com"]}, by="owner@example.com")
+    DG.set_optout(old, "left@example.com", True, by="left@example.com")
+    DG.set_settings(DG.production_scope("ANOTHER 20", "L5"), {"mode": "approve"}, by="owner@example.com")
+    DG.set_settings(DG.production_scope(*new), {"mode": "auto"}, by="owner@example.com")
+    draft = DG.draft_id_for(old, "2026-12-20T06:00:00Z")
+    DG.save_draft({"id": draft, "scope": old, "status": "pending", "subject": "Updates"})
+    DG.set_state(old, cursor="2026-12-20T06:00:00Z", draft_id=draft)
+    return draft
+
+
+def _check_digest(draft: str, die: str, cfg: str, old: tuple) -> None:
+    from motor_ai_sim.digest import store as DG
+    new, was = DG.production_scope(die, cfg), DG.production_scope(*old)
+    s = DG.get_settings(new)
+    assert (s["mode"], s["recipients"], s["chosen"], s["optouts"]) == ("off", "chosen", ["a@example.com"], ["left@example.com"])
+    assert was not in DG.all_settings()
+    assert DG.get_settings(DG.production_scope("ANOTHER 20", "L5"))["mode"] == "approve"
+    assert DG.get_state(new) == {"cursor": "2026-12-20T06:00:00Z", "draft_id": draft} and DG.get_state(was) == {}
+    assert DG.load_draft(draft)["scope"] == new
+
+
+def test_a_die_rename_carries_who_gets_the_mails(die_world, monkeypatch):  # noqa: F811
+    draft = _digest_records(die_world, monkeypatch, OLD, CFG, (NEW, CFG))
+    assert {"digest_settings", "digest_state", "digest_draft"} <= _stores(rename_die(die_world, dry_run=True))
+    rename_die(die_world)
+    _check_digest(draft, NEW, CFG, (OLD, CFG))
+
+
+def test_a_configuration_rename_carries_who_gets_the_mails(cfg_world, monkeypatch):  # noqa: F811
+    draft = _digest_records(cfg_world, monkeypatch, C_DIE, C_CFG, (C_DIE, C_NEW))
+    rename_config()
+    _check_digest(draft, C_DIE, C_NEW, (C_DIE, C_CFG))
+
+
 # ── the workspaces: whoever solved, loaded or remembered the shared motor ─────────────────────────────────────────────────
 
 WHO = "alice@example.com"
@@ -220,6 +262,7 @@ def _boom(_ctx) -> None:
 def test_a_failed_die_rename_restores_the_links(die_world, monkeypatch):  # noqa: F811
     _project_documents(PROJECT, OLD, CFG, (OTHER, "L1"))
     _remember(die_world / "ws", OLD, CFG)
+    _digest_records(die_world, monkeypatch, OLD, CFG, (NEW, CFG))
     before = _tree_digest(die_world)
     monkeypatch.setattr(DRN, "GLOBAL_STEPS", DRN.GLOBAL_STEPS + (_boom,))
     with pytest.raises(RuntimeError, match="disk full"):
@@ -231,6 +274,7 @@ def test_a_failed_configuration_rename_restores_the_links(cfg_world, monkeypatch
     from fastapi import HTTPException
     _project_documents(C_PROJECT, C_DIE, C_CFG, (C_DIE, C_SIB))
     _remember(cfg_world / "ws", C_DIE, C_CFG)
+    _digest_records(cfg_world, monkeypatch, C_DIE, C_CFG, (C_DIE, C_NEW))
     before = cfg_digest(cfg_world)
     monkeypatch.setattr(CM, "GLOBAL_STEPS", CM.GLOBAL_STEPS + (_boom,))
     with pytest.raises((RuntimeError, HTTPException)):

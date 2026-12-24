@@ -1,6 +1,7 @@
 // The editor's Construction block (owner 2026-11-30): the request fields the stage specs carry for the pin, the carrier, the ring fixation, the shafts and the torque joints,
 // and the gearbox's through bore - as plain objects in `stage.extra` (kept and sent back by plain.ts).  Pure functions here; the screen is components/ConstructionBlock.tsx.
 import type { PlainStage } from './types';
+import { pitchDiameter, rackDepth } from './plain.ts';
 
 export type PartKey = 'planet_pin' | 'carrier' | 'ring_rim_fixation' | 'input_shaft_section' | 'output_shaft_section';
 export interface FieldDef { key: string; kind: 'number' | 'select'; options?: readonly string[]; step?: number }
@@ -36,7 +37,7 @@ export const setField = (s: PlainStage, part: string, field: string, v: number |
 
 const ringRoot = (s: PlainStage): number => {
   const g = s.gears.ring;
-  return g ? g.m_n_mm * (g.z + 2 * (g.x ?? 0) + 2 * 1.25) : 0;       // an internal gear's root circle lies outside its pitch circle
+  return g ? pitchDiameter(g) + 2 * g.m_n_mm * (rackDepth(g) - (g.x ?? 0)) : 0;       // an internal gear's root circle lies outside its pitch circle; positive x moves its teeth inward
 };
 
 /** A first value for a part someone adds: from the stage's own gears, so the form opens valid (the server still checks every field). */

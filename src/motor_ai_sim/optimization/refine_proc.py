@@ -349,14 +349,8 @@ def run_one(overrides: Dict[str, float], current_a: float, steps: int,
     # module the Simulation tab uses), inside this isolated subprocess. The module
     # -> get_fem_transient -> em_transient_eval; the geo override means it won't
     # touch the user's saved simulation. result.raw is the sliding-band dict.
-    # Arm the mesh budget for THIS candidate (process == candidate here; the
-    # __main__ path below runs one eval per subprocess).  The kernel seam
-    # catches every exception and returns ok=False (ResultIR.failed), so the
-    # call below cannot raise past the disarm — an in-process caller (tests)
-    # gets the budget disarmed again either way.
     from motor_ai_sim.simulation import geo_mesh as _geo_mesh_mod
     from motor_ai_sim.simulation import fem_solver_2d as _fs_cand
-    _geo_mesh_mod.set_tri_budget(_MESH_TRI_BUDGET)
     # Fix E provenance: which schedule the state this standard eval may
     # continue was solved at (read BEFORE the solve publishes its own).
     _across = (os.environ.get("SB_SEED_ACROSS_STEPS") == "1"
@@ -368,18 +362,7 @@ def run_one(overrides: Dict[str, float], current_a: float, steps: int,
             _parent_nspp = int((_wm.get("meta") or {}).get("nspp"))
         except Exception:                               # noqa: BLE001
             _parent_nspp = None
-    # Fixes A + B: the candidate scope covers exactly this solve.  Set/reset
-    # like the mesh budget beside it — the kernel seam catches every exception,
-    # so the reset below always runs.
-    _cand_tok = _fs_cand._OPT_CANDIDATE.set(bool(optimizer_candidate))
-    # DEMAG METHOD (owner 2026-10-04): an optimizer CANDIDATE evaluation
-    # (sampling_purpose "optimization") takes the adaptive two-window demag
-    # shortcut — explicitly, here and nowhere else; a standard / final-quality
-    # evaluation (the verification of the chosen candidates) keeps the full
-    # pre-pass.  The result says which (`qualified` False for the shortcut).
-    _dm_tok = _fs_cand._TDM_DEMAG_REQUEST.set(
-        "shortcut" if sampling_purpose == "optimization" else None)
-    _out = _kernel().run("solver.em_transient", {
+    _payload = {
         "n_steps_per_period": nspp, "n_periods": nper, "gamma_deg": float(gamma_deg),
         "sampling_purpose": sampling_purpose,
         "I_phase_rms": float(current_a), "rpm": float(rpm),
@@ -443,10 +426,25 @@ def run_one(overrides: Dict[str, float], current_a: float, steps: int,
         "demag": bool(_demag),   # per-element irreversible demag (doubles the frames)
         "component_mesh": json.dumps(_component_mesh_for_run(cfg)),
         "sliding_band": True, "fresh": True, "geo": json.dumps(overrides),
-    })
-    _fs_cand._OPT_CANDIDATE.reset(_cand_tok)
-    _fs_cand._TDM_DEMAG_REQUEST.reset(_dm_tok)
-    _geo_mesh_mod.set_tri_budget(None)
+    }
+    # The mesh budget and the candidate scope (fixes A + B) cover exactly this solve.  They are taken off again also when the
+    # call raises: a caller in the same process (the kernel module, a test) otherwise went on with a candidate's settings, and
+    # an ordinary simulation after it took the demag shortcut of a candidate.
+    _geo_mesh_mod.set_tri_budget(_MESH_TRI_BUDGET)
+    _cand_tok = _fs_cand._OPT_CANDIDATE.set(bool(optimizer_candidate))
+    # DEMAG METHOD (owner 2026-10-04): an optimizer CANDIDATE evaluation
+    # (sampling_purpose "optimization") takes the adaptive two-window demag
+    # shortcut — explicitly, here and nowhere else; a standard / final-quality
+    # evaluation (the verification of the chosen candidates) keeps the full
+    # pre-pass.  The result says which (`qualified` False for the shortcut).
+    _dm_tok = _fs_cand._TDM_DEMAG_REQUEST.set(
+        "shortcut" if sampling_purpose == "optimization" else None)
+    try:
+        _out = _kernel().run("solver.em_transient", _payload)
+    finally:
+        _fs_cand._OPT_CANDIDATE.reset(_cand_tok)
+        _fs_cand._TDM_DEMAG_REQUEST.reset(_dm_tok)
+        _geo_mesh_mod.set_tri_budget(None)
     # TWO failure carriers, and both must be read.  The kernel ENVELOPE's ok is
     # False only when the module itself threw (Kernel.run's fault isolation);
     # when the module caught the solver's exception and degraded gracefully it

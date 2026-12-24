@@ -7214,6 +7214,7 @@ def descent_baseline(req: BaselineRequest):
                                 geo_mesh=bool(getattr(req, "geo_mesh", True)),
                                 element_order=int(getattr(req, "element_order", 2) or 2),
                                 magnet_temp_c=req.magnet_temp_c,
+                                rpm=(float(req.operating_point.rpm) or None),     # the run's speed, not the configuration's
                                 sampling_purpose="optimization")
 
     _ev = _with_run_coil(_ev, _rs_rec)       # the run's own wire cell (coil_rel) too, so the baseline is the run's baseline

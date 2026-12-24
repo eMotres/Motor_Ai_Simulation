@@ -157,3 +157,16 @@ def test_without_a_torque_target_the_currents_are_the_requested_ones(run_search,
     state = run_search(m, [{"name": "tooth_width", "min": 10.0, "max": 12.0, "step": 0.1}], algorithm=algorithm)
     assert [i for _o, i, _p in m.calls[:2]] == pytest.approx([10.0, 11.0])
     assert state["final_call"]["bump_current"] == pytest.approx(11.0)
+
+
+def test_the_line_drawn_before_a_run_is_solved_at_the_speed_of_the_run(monkeypatch):
+    seen = []
+
+    def solve(overrides, current_a, *a, **kw):
+        seen.append((overrides, float(current_a), kw.get("rpm")))
+        return Machine(lambda ov: 10.0)(overrides, current_a)
+    monkeypatch.setattr(O, "_subprocess_eval", solve)
+    out = O.descent_baseline(O.BaselineRequest(operating_point={"current_a": 10.0, "rpm": 5210.0, "gamma_deg": 0.0},
+                                               current_bump_pct=10.0))
+    assert seen == [({}, 10.0, 5210.0), ({}, pytest.approx(11.0), 5210.0)]
+    assert out["baseline_line"]["current_b"] == pytest.approx(11.0)

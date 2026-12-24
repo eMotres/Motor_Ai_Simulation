@@ -2040,6 +2040,8 @@ def _store_run(die: str, cfg: str, cfg_doc: dict, entry: dict, drive: str, *,
         vv = v if v is not None else prev.get(k)
         if vv:
             rec[k] = dict(vv)
+    from motor_ai_sim.duty_headline import set_convention
+    set_convention(rec.get("result"), rec.get("summary") or (entry.get("summary") if drive == _primary_drive(entry) else None))
     if payload is not None:
         rel = _run_rel(cfg, str(entry.get("name") or ""), drive)
         _write_run_payload(die, rel, str(entry.get("name") or ""), drive, payload)
@@ -2609,6 +2611,26 @@ _RESULT_KEYS = ("efficiency_pct", "ripple_pct", "v_ll_peak_v", "loss_w", "mass_k
                 # the value follows the card's KV button; kv_is_noload = 1
                 # marks the no-load (bench) convention, 0 the loaded one.
                 "kv_rpm_per_v", "kv_is_noload")
+
+
+def _clean_result(raw: Any) -> dict:
+    """The numbers of a posted result that are stored: the known keys, finite, three decimals.  One rule for both routes that
+    take a result; a key the server does not know (a client's own ``shaft_conv`` too) is not stored."""
+    res = {}
+    for k in _RESULT_KEYS:
+        v = (raw or {}).get(k)
+        if v is None:
+            continue
+        try:
+            res[k] = round(float(v), 3)
+        except (TypeError, ValueError):
+            raise HTTPException(422, detail=f"result field '{k}' is not a number: {v!r}")
+        if not math.isfinite(res[k]):                  # stored, it would make every answer that carries this duty unreadable (JSON)
+            raise HTTPException(422, detail=f"result field '{k}' is not a finite number: {v!r}")
+    if not res:
+        raise HTTPException(422, detail=(
+            "empty result — expected at least one of: " + ", ".join(_RESULT_KEYS)))
+    return res
 
 
 class DutyResult(BaseModel):
@@ -4926,6 +4948,9 @@ def _upsert_duty(req: DutyCreate, _w: dict, *, may_move: bool = True, check_targ
         _store_run(die, cfg, c, entry, _drive,
                    settings=d.mesh, summary=d.summary,
                    assignment_sig=d.assignment_sig)
+    if d.summary is not None and _is_primary:
+        from motor_ai_sim.duty_headline import set_convention
+        set_convention(entry.get("result"), entry.get("summary"))
     # A key this save does not know (``duty_class`` / ``continuous_source`` of a saved continuous point, whatever a later writer
     # adds) belongs to somebody else and stays.  "This is the continuous point" is said of ONE operating point: it goes when the
     # point moves.
@@ -5015,20 +5040,7 @@ def record_duty_result(req: DutyResult, _w: dict = Depends(require_catalog_write
     if found is None:
         raise HTTPException(404, detail=f"duty '{req.duty}' not found in {die}/{cfg}")
     _check_result_destination(die, cfg, req.geo_sig, "a duty result")
-    res = {}
-    for k in _RESULT_KEYS:
-        v = req.result.get(k)
-        if v is None:
-            continue
-        try:
-            res[k] = round(float(v), 3)
-        except (TypeError, ValueError):
-            raise HTTPException(422, detail=f"result field '{k}' is not a number: {v!r}")
-        if not math.isfinite(res[k]):                  # stored, it would make every answer that carries this duty unreadable (JSON)
-            raise HTTPException(422, detail=f"result field '{k}' is not a finite number: {v!r}")
-    if not res:
-        raise HTTPException(422, detail=(
-            "empty result — expected at least one of: " + ", ".join(_RESULT_KEYS)))
+    res = _clean_result(req.result)
     res["recorded_at"] = datetime.now().isoformat(timespec="seconds")
     try:
         res["build_sig"] = _build_sig(_load_yaml(_die_file(die), "die"), c)
@@ -5048,6 +5060,9 @@ def record_duty_result(req: DutyResult, _w: dict = Depends(require_catalog_write
         _primary = True
     else:
         _primary = False
+    from motor_ai_sim.duty_headline import set_convention
+    _own_run = (found.get("runs") or {}).get(_drive) if isinstance(found.get("runs"), dict) else None
+    set_convention(res, (_own_run or {}).get("summary") or (found.get("summary") if _primary else None))
     _store_run(die, cfg, c, found, _drive, result=res,
                assignment_sig=req.assignment_sig)
     _save_yaml(p, c)
@@ -5112,8 +5127,12 @@ def record_duty_run(req: DutyRunSave, _w: dict = Depends(require_catalog_write))
             "verification": verdict})
     rec = _store_run(die, cfg, c, entry, drive,
                      settings=req.settings, summary=req.summary,
-                     result=req.result, assignment_sig=req.assignment_sig,
+                     result=_clean_result(req.result) if req.result else None, assignment_sig=req.assignment_sig,
                      payload=req.payload)
+    if drive == _primary_drive(entry):
+        # the result was recorded before its run (the page sends it first): now the run says which convention it is on
+        from motor_ai_sim.duty_headline import set_convention
+        set_convention(entry.get("result"), rec.get("summary"))
     if verdict["status"] != "ok" and verdict["verified"] is False:
         rec["verification"] = verdict          # additive: shown as "not verified", never rewrites a number
     _save_yaml(p, c)

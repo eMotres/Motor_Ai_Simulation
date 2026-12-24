@@ -168,6 +168,26 @@ def _same_result(d: Mapping[str, Any], s: Mapping[str, Any]) -> bool:
     return _near(_num(_map(d.get("result")).get("loss_w")), _num(s.get("P_loss_total_W")), 0.1)
 
 
+def set_convention(result: Any, summary: Any) -> None:
+    """Write into a stored ``result`` which shaft-power convention its run is on (``shaft_conv`` = 1), in place.
+
+    The run says it, never the client: the flag was no key of the save and got lost, so the project table, the public list and the
+    assistant took a run of the shaft-side convention for an earlier one (PR 916).  A marked summary sets it, an unmarked one
+    takes a left-over flag away; a result whose loss is not this summary's belongs to another run and is left alone.  An
+    efficiency of 0 on a marked run is a machine that delivers nothing: it has none, so the number goes."""
+    if not isinstance(result, dict) or not isinstance(summary, Mapping):
+        return
+    loss, own = _num(result.get("loss_w")), _num(summary.get("P_loss_total_W"))
+    if loss is not None and own is not None and not _near(loss, own, 0.1):
+        return
+    if not _sc.has_marker(summary):
+        result.pop("shaft_conv", None)
+        return
+    result["shaft_conv"] = 1
+    if _num(result.get("efficiency_pct")) == 0.0:
+        result.pop("efficiency_pct")
+
+
 def of(duty: Any, end3d_now: Any = None, role: str = "motor") -> Dict[str, Any]:
     """The headline of one stored duty: ``{"torque_nm", "power_kw", "efficiency_pct", "loss_mech_w", "basis", "k", "k_name"}``,
     unrounded, None = not known, plus ``run`` = the run's own :func:`run_numbers` (None when the numbers are the saved ones).  ``end3d_now`` = :func:`config_end3d` of its configuration."""
@@ -229,6 +249,7 @@ def view(duty: Any, end3d_now: Any = None, role: str = "motor", number=None) -> 
         res["efficiency_pct"] = new["efficiency_pct"]
         if h["loss_mech_w"] is not None:
             res["loss_mech_w"] = round(h["loss_mech_w"], 3)
+        set_convention(res, d.get("summary"))               # rows stored before the flag was kept
         d["result"] = res
     d["headline"] = {"basis": h["basis"], "k": h["k"], "k_name": h["k_name"], **({"saved": saved} if saved else {})}
     return d

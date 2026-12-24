@@ -369,3 +369,24 @@ def test_resonance_speed_of_a_sun_is_that_of_the_sun_against_all_its_planets(pla
     x_s, x_p = 1.0, -m_s / (planets * m_p)                                              # no net momentum
     assert m_s * w ** 2 * x_s == pytest.approx(planets * k * (x_s - x_p), rel=1e-9)
     assert m_p * w ** 2 * x_p == pytest.approx(k * (x_p - x_s), rel=1e-9)
+
+
+@pytest.mark.parametrize("torque, hf1, alpha", [(30.0, 1.25, 20.0), (7.5, 1.25, 20.0), (0.75, 1.25, 20.0), (30.0, 1.5, 20.0),
+                                                (30.0, 1.25, 17.5)])
+def test_mesh_stiffness_has_the_basic_rack_and_the_low_load_factor(torque, hf1, alpha):
+    # ABS Rules 4-3-1 Appendix 1: rack factor [1 + 0.5 (1.2 - h_fP/m)] [1 - 0.02 (20 - alpha)], mean of both gears;
+    # c' ((F_t K_A / b) / 100)^0.25 below 100 N/mm: https://www.mitcalc.com/doc/gear1/help/en/gear_theory.htm
+    lf, pair, forces = load_factors(spur(25, hf_star=hf1, alpha_n_deg=alpha), spur(50, alpha_n_deg=alpha), torque=torque)
+    load = 2000.0 * torque / 25.0 / 12.0
+    assert forces.F_t_N / 12.0 == pytest.approx(load)
+    rack = 0.5 * sum(1.0 + 0.5 * (1.2 - hf) for hf in (hf1, 1.25)) * (1.0 - 0.02 * (20.0 - alpha))
+    c = 0.8 * rack * min(load / 100.0, 1.0) ** 0.25 / (0.04723 + 0.15551 / 25.0 + 0.25791 / 50.0)
+    assert lf.c_prime_N_mm_um == pytest.approx(c, rel=1e-9)
+    assert lf.c_gamma_alpha_N_mm_um == pytest.approx(c * (0.75 * pair.epsilon_alpha + 0.25), rel=1e-9)
+    assert lf.c_gamma_beta_N_mm_um == pytest.approx(0.85 * lf.c_gamma_alpha_N_mm_um, rel=1e-9)
+
+
+def test_mesh_stiffness_does_not_depend_on_which_gear_is_named_first():
+    (a, _, _), (b, _, _) = (load_factors(spur(25, x=0.3), spur(50), torque=30.0),
+                            load_factors(spur(50), spur(25, x=0.3), torque=60.0))
+    assert a.c_prime_N_mm_um == pytest.approx(b.c_prime_N_mm_um, rel=1e-12)

@@ -203,9 +203,14 @@ def compute_mesh_stiffness_method_b(
     E1_MPa: float = 206000.0,
     E2_MPa: float = 206000.0,
     solid_blank: bool = True,
+    hf_stars: Tuple[float, float] = (1.25, 1.25),
+    specific_load_N_mm: float = 100.0,
 ) -> Tuple[float, float, float]:
-    """Compute (c_prime, c_gamma_alpha, c_gamma_beta) [N/(mm*um)] per ISO 6336-1 cl. 9.3.2."""
-    g1, g2 = pair_geom.gear1, pair_geom.gear2
+    """Compute (c_prime, c_gamma_alpha, c_gamma_beta) [N/(mm*um)] per ISO 6336-1 cl. 9.3.2.
+
+    ``specific_load_N_mm`` is F_t K_A K_gamma / b: below 100 N/mm the contact is softer, c' ~ (load / 100)^0.25.
+    """
+    g1, g2 = sorted((pair_geom.gear1, pair_geom.gear2), key=lambda g: (g.is_internal, g.z))   # index 1 is the pinion
     beta = math.radians(abs(g1.beta_deg))
     bb = math.radians(abs(g1.beta_b_deg))
     cos_b = math.cos(beta)
@@ -227,9 +232,9 @@ def compute_mesh_stiffness_method_b(
     c_th = 1.0 / max(q_prime, 1e-6)
     c_m = 0.8
     c_r = 1.0 if solid_blank else 0.85
-    c_b = 1.0 - 0.02 * (20.0 - g1.alpha_n_deg)
+    c_b = (1.0 + 0.5 * (1.2 - 0.5 * sum(hf_stars))) * (1.0 - 0.02 * (20.0 - g1.alpha_n_deg))  # mean basic rack factor
     e_eff = 2.0 * E1_MPa * E2_MPa / (E1_MPa + E2_MPa)
-    c_prime = c_th * c_m * c_r * c_b * cos_b * (e_eff / 206000.0)
+    c_prime = c_th * c_m * c_r * c_b * cos_b * (e_eff / 206000.0) * min(specific_load_N_mm / 100.0, 1.0) ** 0.25
     c_gamma_alpha = c_prime * (0.75 * pair_geom.epsilon_alpha + 0.25)
     c_gamma_beta = 0.85 * c_gamma_alpha
     return c_prime, c_gamma_alpha, c_gamma_beta
@@ -288,8 +293,10 @@ def compute_iso6336_load_factors(
     g1, g2 = pair_geom.gear1, pair_geom.gear2
     b_eff = min(gear1_spec.b_mm, gear2_spec.b_mm)
 
+    f_m_per_mm = max(K_A * mesh_forces.k_gamma * mesh_forces.F_t_N / max(b_eff, 1e-6), 1.0)
     c_prime, c_ga, c_gb = compute_mesh_stiffness_method_b(
-        pair_geom=pair_geom, E1_MPa=E1_MPa, E2_MPa=E2_MPa
+        pair_geom=pair_geom, E1_MPa=E1_MPa, E2_MPa=E2_MPa,
+        hf_stars=(gear1_spec.hf_star, gear2_spec.hf_star), specific_load_N_mm=f_m_per_mm,
     )
 
     # Reduced mass per unit face width [kg/mm] of solid cylinders (ISO 6336-1 cl. 6.4), J* = (pi/32) rho d^4, m* = J*/r_b^2.
@@ -324,7 +331,6 @@ def compute_iso6336_load_factors(
         return 0.5 * sum(_running_in_um(m, deviation_um, mesh_forces.pitch_line_velocity_m_s, **kw) for m in materials)
 
     # ISO 6336-1 cl. 6.5 Method B K_v
-    f_m_per_mm = max(K_A * mesh_forces.k_gamma * mesh_forces.F_t_N / max(b_eff, 1e-6), 1.0)
     f_pb_eff = f_pb - running_in(f_pb)
     f_f_alpha = max(t[1] for t in tolerances)
     b_p = c_prime * f_pb_eff / f_m_per_mm

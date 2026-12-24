@@ -59,7 +59,7 @@ def settled(value):
 
 # Requests: captured before any production source edit, base commit 9c8ecf44. Responses: digest of the settled record,
 # written by tests/gears_goldens.py after a change of the numbers that is meant.
-LEGACY_GOLDENS = {'reviewer_6': {'request': '31fcab9efea14df688a4184a358e32d11d54f2c5562df1378edd18e792a68193', 'response': 'a2583e2232561701747b87e5b5b8ba91ecedbe7efbaf39af78e4d599473d1eee'}, 'reviewer_2': {'request': '82e55e1884806d9d9f3d85b940c8d2869a1fc9fd8941add0e1edcfa0da38163a', 'response': 'c10c1ecc7e39cd7293130692a35503d4abf72cf4f736646ada49ab98dcb6cbc0'}, 'pair': {'request': '3b1ab443f1751db9a249e70dfc701b929ef2e2369d4704b0b6824d1d86e46987', 'response': '9f2394d4b8311a77a92944a8a1bd76000f41f6c081b150311e46ca31e8a65074'}, 'helical': {'request': '0441d04ab61d8b1614850e2a5fe92f418808c37a025ad44ccbe2dcd7bc189993', 'response': '3189fe05b4072384cbfe9bf1bbbc26ca758b47cfa6c297a16c2d879150c181fe'}, 'internal': {'request': '21d2548c3de106979a55424a8b5d8be313b098fa4f162e962f0b680293622073', 'response': '6bab59e5e91affed66ea54259a2eced8b74ae8f37630e66c1f63ccd7a4e525b0'}, 'planetary': {'request': '5b1b10c802d7b46f2927ebe96867ede71e178236e5b29f8115be36fd2fea1fea', 'response': '92fd1c00aba9f7a870b401fcbc10fd3e1de1c33b0d6cebbfc7beb820022d270f'}, 'compound': {'request': '39e4d4fe67f21a926887adef1b61372909fae4bea42aea04dc416e9ed14a9e0d', 'response': '9979128470110a779e19c4a682888d0752c276bbba78709f6e398b2fa86fbd25'}}
+LEGACY_GOLDENS = {'reviewer_6': {'request': '31fcab9efea14df688a4184a358e32d11d54f2c5562df1378edd18e792a68193', 'response': '3e7e334c7975af733fa1561867f33d337d566bdd3ddb6605501cd26c1dfac53e'}, 'reviewer_2': {'request': '82e55e1884806d9d9f3d85b940c8d2869a1fc9fd8941add0e1edcfa0da38163a', 'response': 'd2b20cf3dd67eb20c57a91a135bca22dc35646759db37fabd6e82a8a32a29a4a'}, 'pair': {'request': '3b1ab443f1751db9a249e70dfc701b929ef2e2369d4704b0b6824d1d86e46987', 'response': '8c227aef717fcffddb038c07542db4dc3f7471b26f2c28f49614116336c86664'}, 'helical': {'request': '0441d04ab61d8b1614850e2a5fe92f418808c37a025ad44ccbe2dcd7bc189993', 'response': '15d46cbf88c1773b6d0a057d063b252409730dcda0a66ec909aba252966746e9'}, 'internal': {'request': '21d2548c3de106979a55424a8b5d8be313b098fa4f162e962f0b680293622073', 'response': 'bbeb177d406fe2faf3a44549dd501b0c5164a3eb834ed43477a57081f195583e'}, 'planetary': {'request': '5b1b10c802d7b46f2927ebe96867ede71e178236e5b29f8115be36fd2fea1fea', 'response': '27c5b0a419722322ef16c8ec04e03fd38db7b2e6b69343407c1b29370ebe8695'}, 'compound': {'request': '39e4d4fe67f21a926887adef1b61372909fae4bea42aea04dc416e9ed14a9e0d', 'response': 'c0eee26eacae98e0a87dec27ba90a3778f1b9fb776afd2261d0efaa5d0f9650e'}}
 
 
 @pytest.mark.parametrize("name,req", list(legacy_cases()))
@@ -181,7 +181,7 @@ def test_method_c_independent_hand_oracle(supplied):
     epsilon=(math.sqrt(22.**2-(20.*math.cos(alpha))**2)
              +math.sqrt(42.**2-(40.*math.cos(alpha))**2)
              -60.*math.sin(alpha))/(2.*math.pi*math.cos(alpha))
-    c_prime=.8/(.04723+.15551/20.+.25791/40.)
+    c_prime=.8*.975*.375**.25/(.04723+.15551/20.+.25791/40.)  # rack dedendum 1.25, 37.5 of 100 N/mm
     c_beta=.85*c_prime*(.75*epsilon+.25)  # N/(mm*um), not crowning C_beta
     fbx=1.8354+supplied
     fby=fbx-min(.15*fbx,6.)

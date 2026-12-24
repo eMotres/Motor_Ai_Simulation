@@ -677,7 +677,13 @@ def test_r2_blockers_iso6336_parts_lube_compound_and_validation():
     assert "cmp.input_bearing" in brg_roles and "cmp.output_bearing" in brg_roles
 
     # B7: Compound compliance, backlash, and dual axial envelope (40/20/30/90, q=1.5)
-    assert ev_cmp.torsional_stiffness_out_Nm_rad == pytest.approx(927285.7507777407, rel=1e-6)
+    # c' of ISO 6336-1 Method B with the rack factor (0.975) and the low-load factor; base circle levers
+    st_c, k = ev_cmp.stage_results[0], []
+    for mesh, q_prime in (("sun_planet", .04723+.15551/20+.25791/40), ("planet_ring", .04723+.15551/30)):
+        load = st_c.mesh_forces[mesh].F_t_N/10.  # N/mm, below 100
+        k.append(.8*.975*(load/100.)**.25/q_prime*(.75*st_c.pair_geometries[mesh].epsilon_alpha+.25)*10e6)
+    lever = (1.5*20.+45.)*math.cos(math.radians(20.))*1e-3
+    assert ev_cmp.torsional_stiffness_out_Nm_rad == pytest.approx(3*lever**2/(1.5**2/k[0]+1./k[1]), rel=1e-6)
     assert ev_cmp.backlash_out_deg == pytest.approx(0.07639437268410976, rel=1e-6)
     assert ev_cmp.envelope_length_mm == pytest.approx(20.0, abs=1e-9)
 

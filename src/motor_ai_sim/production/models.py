@@ -684,17 +684,27 @@ def normalize_currency(raw: Any, *, strict: bool = False) -> str:
     return code[:8]
 
 
+def _amount(value: Any, what: str, strict: bool) -> Optional[float]:
+    """A typed amount of money: ``None`` for an empty value.  ``strict`` (every save) refuses what is no number - ``1,5``, a word, NaN, infinity - with
+    ``ValueError``: it used to be stored as "no price" or 0 without a word.  A read gives ``None`` for it."""
+    if value is None or str(value).strip() == "":
+        return None
+    try:
+        x = float(value) if not isinstance(value, bool) else float("nan")
+    except (ValueError, TypeError):
+        x = float("nan")
+    if float("-inf") < x < float("inf"):
+        return x
+    if strict:
+        raise ValueError("%s must be a number like 12.5, not %r" % (what, str(value)[:24]))
+    return None
+
+
 def normalize_cost_row(raw: dict, *, strict: bool = False) -> dict:
     if not isinstance(raw, dict):
         raw = {}
     pid = str(raw.get("part_id") or raw.get("bom_row_id") or "").strip()
-    price_raw = raw.get("unit_price")
-    unit_price: Optional[float] = None
-    if price_raw is not None and str(price_raw).strip() != "":
-        try:
-            unit_price = float(price_raw)
-        except (ValueError, TypeError):
-            unit_price = None
+    unit_price = _amount(raw.get("unit_price"), "part %s: unit_price" % pid, strict)
     currency = normalize_currency(raw.get("currency"), strict=strict)
     note = str(raw.get("note") or "").strip() or None
     return {
@@ -710,10 +720,7 @@ def normalize_extra_cost(raw: dict, *, strict: bool = False) -> dict:
         raw = {}
     eid = str(raw.get("id") or _new_id("ec"))
     name = normalize_bilingual(raw.get("name"))
-    try:
-        amount = max(0.0, float(raw.get("amount") or 0.0))
-    except (ValueError, TypeError):
-        amount = 0.0
+    amount = max(0.0, _amount(raw.get("amount"), "extra cost: the amount", strict) or 0.0)
     cur = normalize_currency(raw.get("currency"), strict=strict)
     note = raw.get("note")
     return {
@@ -747,7 +754,7 @@ def normalize_assembly_cost(raw: Any, *, strict: bool = False) -> Optional[dict]
 
 
 def normalize_costs(raw: dict, *, strict: bool = True) -> dict:
-    """A cost sheet as it is SAVED: every line's currency is checked (``ValueError`` on an unknown code)."""
+    """A cost sheet as it is SAVED: every line's currency and amount is checked (``ValueError`` on an unknown code, on a price that is no number)."""
     if not isinstance(raw, dict):
         raw = {}
     rows = raw.get("rows") or []
@@ -763,10 +770,7 @@ def normalize_costs(raw: dict, *, strict: bool = True) -> dict:
     if not isinstance(extras, list):
         extras = []
     norm_extras = [normalize_extra_cost(e, strict=strict) for e in extras if isinstance(e, dict)]
-    try:
-        margin_pct = max(0.0, min(99.99, float(raw.get("margin_pct") or 0.0)))
-    except (ValueError, TypeError):
-        margin_pct = 0.0
+    margin_pct = max(0.0, min(99.99, _amount(raw.get("margin_pct"), "margin_pct", strict) or 0.0))
     return {
         "rows": norm_rows,
         "extras": norm_extras,

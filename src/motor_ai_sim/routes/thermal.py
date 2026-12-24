@@ -4345,9 +4345,9 @@ def solve_thermal_field(
       * the ROTOR's AXIAL FACES — its iron annulus and the magnets' own end
         sections, each measured on THIS mesh × symmetry × ``end_face_sides`` —
         get a FORCED film at the wash speed
-        (``cooling_models.rotor_end_faces_open``): the larger of a rotating-disc
-        coefficient on ``Re_ω = ω·R²/ν`` and a flat-plate cross-flow one on
-        ``Re = v·2R/ν``, with NO radiation term (an open rotor face sees the end
+        (``cooling_models.rotor_end_faces_open``): a rotating-disc coefficient on
+        ``Re_ω = ω·R²/ν`` and a flat-plate cross-flow one on ``Re = v·2R/ν``,
+        blended by the cube rule, with NO radiation term (an open rotor face sees the end
         plate and the propeller, not the room).  They ride the same
         ``cooling.end_faces`` machinery the robotics mode's still-air faces do,
         because they are the same kind of object; each node's block says which
@@ -5649,8 +5649,8 @@ def solve_thermal_field(
     #
     #   * the rotor's AXIAL FACES (its iron annulus and the magnets' own end
     #     sections) get a FORCED film at the wash speed instead of nothing —
-    #     ``cooling_models.rotor_end_faces_open``, the larger of a rotating-disc
-    #     and a flat-plate cross-flow coefficient, no radiation;
+    #     ``cooling_models.rotor_end_faces_open``, a rotating-disc and a flat-plate
+    #     cross-flow coefficient blended by the cube rule, no radiation;
     #   * the CLEARANCE becomes a ventilated duct — see the gap-flow block below.
     #
     # The rotor faces ride the SAME `_ef_specs` machinery the robotics mode's

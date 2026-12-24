@@ -1781,9 +1781,8 @@ def slot_channels_path(*, air_speed_mps: float, t_ambient_c: float,
 #
 #   * ``rotor_end_faces_open`` — the rotor's axial faces (iron + magnet ends) in
 #     forced convection.  They are a disc spinning at the machine's own speed
-#     INSIDE an axial stream, so the film is the larger of the rotating-disc and
-#     the flat-plate cross-flow value — the two mechanisms do not add, and
-#     taking the larger is the standard conservative reading of a mixed film;
+#     INSIDE an axial stream, so the film is the rotating disc's and the flat
+#     plate's together, blended by the cube rule (``turning_face_h``);
 #   * ``gap_axial_flow`` — the clearance as a short annular DUCT the wash blows
 #     through, with the through-velocity SOLVED from the pressure balance rather
 #     than assumed, and a mass flow that fixes how many watts the gap air can
@@ -1797,10 +1796,9 @@ def slot_channels_path(*, air_speed_mps: float, t_ambient_c: float,
 #:
 #: The velocity itself is a pressure balance and not a guess: the wash's dynamic
 #: head ½ρv² drives the gap against an entrance loss, an exit loss and the
-#: channel friction over the stack (see that function).  Two effects the balance
-#: does NOT carry pull in opposite directions and are both stated there — the
-#: full free-stream head is assumed available at the inlet (optimistic), while
-#: the rotor's own disc pumping, which adds flow, is not counted (pessimistic).
+#: channel friction over the stack (see that function).  The full free-stream
+#: head is assumed available at the inlet, which is the optimistic end; the
+#: rotor's own disc pumping drives nothing through the clearance.
 #:
 #: 1.0 = the balance as solved.  IT AWAITS CALIBRATION against the owner's
 #: thermal photographs of the open Ø50 machine (magnet surface temperature at a
@@ -1837,7 +1835,13 @@ def rotating_disc_nu(re_omega: float, pr: float = _AIR_PR) -> Tuple[float, str]:
     The free-disc correlations, average over the face::
 
         Re_ω < 2.4e5   Nu = 0.36 · Re_ω^(1/2)        (laminar, Cobb & Saunders)
-        Re_ω ≥ 2.4e5   Nu = 0.015 · Re_ω^(4/5)       (turbulent, Dorfman)
+        Re_ω ≥ 2.4e5   Nu = 0.36 · Re_ω^(1/2) · x² + 0.015 · Re_ω^(4/5) · (1 − x^2.6)
+
+    The second line is a turbulent ring round a core that stays laminar out to
+    r_c, where ω·r_c²/ν = 2.4e5, x = r_c/R: the area average of the two local
+    films (Kreith, Principles of Heat Transfer; the turbulent local film grows
+    as r^0.6, hence 2.6).  Until 2026-12-24 the turbulent value stood for the
+    whole face from 2.4e5 on, a step of +71 % there.
 
     with ``Re_ω = ω·R²/ν`` and ``Nu = h·R/k`` — both on the disc RADIUS, which
     is the length the boundary layer grows along.  Pr enters only through the
@@ -1854,7 +1858,23 @@ def rotating_disc_nu(re_omega: float, pr: float = _AIR_PR) -> Tuple[float, str]:
         return 0.0, "at rest"
     if re < DISC_RE_OMEGA_TURBULENT:
         return 0.36 * re ** 0.5, "rotating disc (laminar)"
-    return 0.015 * re ** 0.8, "rotating disc (turbulent)"
+    x2 = DISC_RE_OMEGA_TURBULENT / re                       # (r_c/R)²
+    return (0.36 * re ** 0.5 * x2 + 0.015 * re ** 0.8 * (1.0 - x2 ** 1.3),
+            "rotating disc (turbulent round a laminar core)")
+
+
+def turning_face_h(h_disc: float, h_stream: float) -> float:
+    """The film of a face that turns AND stands in a stream [W/m²·K].
+
+    ``(h_disc³ + h_stream³)^(1/3)`` — Churchill's cube rule, the one
+    ``_mixed_nusselt`` uses for the bore.  It is not a fit to this machine: the
+    laminar flow over a disc turning in an axial stream has an exact similarity
+    solution (von Kármán's equations with an outer strain, Hannah 1947, Tien &
+    Tsuji 1965), and solved for Pr 0.707 over stream-to-rotation ratios a/ω of
+    0.05 to 4 the cube rule is within 2 % of it, while the larger of the two
+    alone is up to 20 % low and their sum up to 59 % high.
+    """
+    return (max(float(h_disc), 0.0) ** 3 + max(float(h_stream), 0.0) ** 3) ** (1.0 / 3.0)
 
 
 def flat_plate_forced_nu(re_l: float, pr: float) -> Tuple[float, str]:
@@ -1891,7 +1911,7 @@ def rotor_end_faces_open(*, air_speed_mps: float, rpm: float, t_wall_c: float,
     caller's sink bookkeeping and its payload block do not have to know which of
     the two films it asked for.
 
-    TWO MECHANISMS, and the LARGER is taken:
+    TWO MECHANISMS on the same face, blended by the cube rule:
 
       * the face is a DISC spinning at the machine's speed — ``rotating_disc_nu``
         on ``Re_ω = ω·R²/ν``, ``h = Nu·k/R``.  This one is there whenever the
@@ -1900,12 +1920,14 @@ def rotor_end_faces_open(*, air_speed_mps: float, rpm: float, t_wall_c: float,
       * the face is a PLATE in the propeller stream — ``flat_plate_forced_nu`` on
         ``Re_D = v·2R/ν``, ``h = Nu·k/(2R)``.
 
-    Taking ``max`` rather than a sum is the deliberate under-read this module
-    takes everywhere: the two boundary layers occupy the same face and the
-    superposition of a rotating and a cross-flow layer is weaker than the sum of
-    the two (the usual mixed-convection blend, ``(h₁ⁿ + h₂ⁿ)^(1/n)``, sits
-    between them).  Below both sits ``NATURAL_CONVECTION_H``, the same floor the
+    They share one boundary layer, so they do not add; ``turning_face_h`` says
+    where the cube rule comes from.  Until 2026-12-24 the larger of the two was
+    taken alone.  Below it sits ``NATURAL_CONVECTION_H``, the same floor the
     other two open-frame paths carry.
+
+    THE DISC'S OWN PUMPING IS IN HERE: the free-disc film exists because the
+    turning face draws air in along the axis (0.8845·√(ν·ω), von Kármán) and
+    throws it off at the rim.  There is no second term to add for it.
 
     NO RADIATION — see ``rotating_disc_nu``.  ``OPEN_ROTOR_FACE_H_CALIBRATION``
     multiplies the result and is 1.0 AWAITING the owner's measurements.
@@ -1923,10 +1945,9 @@ def rotor_end_faces_open(*, air_speed_mps: float, rpm: float, t_wall_c: float,
     re_l = v * 2.0 * r / max(p.nu, 1e-12)
     nu_p, reg_p = flat_plate_forced_nu(re_l, p.pr)
     h_plate = nu_p * p.k / (2.0 * r)
-    if h_disc >= h_plate:
-        h_forced, regime, nu, re = h_disc, reg_d, nu_d, re_omega
-    else:
-        h_forced, regime, nu, re = h_plate, reg_p, nu_p, re_l
+    h_forced = turning_face_h(h_disc, h_plate)
+    nu, re = (nu_d, re_omega) if h_disc >= h_plate else (nu_p, re_l)   # the stronger one's
+    regime = " + ".join(r_ for h_, r_ in ((h_disc, reg_d), (h_plate, reg_p)) if h_ > 0.0)
     h_forced *= max(float(OPEN_ROTOR_FACE_H_CALIBRATION), 0.0)
     h = max(h_forced, NATURAL_CONVECTION_H)
     if h_forced <= NATURAL_CONVECTION_H:
@@ -1939,8 +1960,8 @@ def rotor_end_faces_open(*, air_speed_mps: float, rpm: float, t_wall_c: float,
     else:
         note = (f"{n} × {a * 1e4:.1f} cm² of {name} in the wash: rotating disc "
                 f"at {abs(float(rpm)):.0f} rpm (Re_ω {re_omega:.2e}, h "
-                f"{h_disc:.0f}) vs flat plate at {v:.1f} m/s (Re_D "
-                f"{re_l:.2e}, h {h_plate:.0f}) → {regime}, h {h:.0f} W/m²·K → "
+                f"{h_disc:.0f}) with flat plate at {v:.1f} m/s (Re_D "
+                f"{re_l:.2e}, h {h_plate:.0f}), cube rule → h {h:.0f} W/m²·K → "
                 f"{g:.3f} W/K.  No radiation (the face sees the end plate and "
                 f"the propeller, not the room).  Films AWAIT CALIBRATION "
                 f"against the owner's thermal photographs.")
@@ -2001,14 +2022,15 @@ def gap_axial_flow(*, air_speed_mps: float, r_rotor_m: float, r_bore_m: float,
     ≈ 30 and a solved v_gap of a few m/s, NOT the free-stream speed — which is
     exactly why it is solved.
 
-    TWO EFFECTS THE BALANCE DOES NOT CARRY, and they pull opposite ways:
+    TWO EFFECTS THE BALANCE DOES NOT CARRY:
 
       * the FULL free-stream head is taken as available at the inlet, i.e. the
         gap mouth is treated as a stagnation region discharging to static
         ambient.  That is the optimistic end;
-      * the rotor's own DISC PUMPING — a spinning rotor drags air through its
-        own clearance and adds to this flow — is not counted at all.  That is
-        the pessimistic end.
+      * the rotor's own DISC PUMPING.  It is left out because it drives nothing
+        THROUGH the clearance: both mouths sit at the same radius, so the
+        turning faces raise the pressure at both alike.  What it does to the
+        faces is in their film (``rotor_end_faces_open``).
 
     ``OPEN_GAP_FLOW_CALIBRATION`` multiplies the solved velocity and is 1.0
     AWAITING the owner's measurements; neither of the two effects above is

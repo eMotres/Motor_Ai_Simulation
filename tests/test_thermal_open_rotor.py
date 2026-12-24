@@ -418,9 +418,9 @@ def test_a_housed_map_gives_the_network_no_gap_stream(client, em_run):
 # the correlations themselves — no FEM, no app
 # ---------------------------------------------------------------------------
 
-def test_the_two_rotor_films_are_the_larger_of_the_two_mechanisms():
+def test_the_two_rotor_films_are_blended_by_the_cube_rule():
     """A spinning rotor in still air is a disc; a still rotor in a stream is a
-    plate; the model takes whichever is larger and never their sum."""
+    plate; a spinning rotor in a stream is more than either and less than the sum."""
     from motor_ai_sim.simulation import cooling_models as cm
 
     spin = cm.rotor_end_faces_open(
@@ -434,14 +434,47 @@ def test_the_two_rotor_films_are_the_larger_of_the_two_mechanisms():
         area_m2=5e-4, radius_m=0.015, n_faces=2)
     assert spin["h_conv"] > cm.NATURAL_CONVECTION_H
     assert blow["h_conv"] > cm.NATURAL_CONVECTION_H
-    assert both["h_conv"] == pytest.approx(max(spin["h_conv"], blow["h_conv"]))
-    assert both["h_conv"] < spin["h_conv"] + blow["h_conv"]
+    assert max(spin["h_conv"], blow["h_conv"]) < both["h_conv"] < spin["h_conv"] + blow["h_conv"]
+    assert both["h_conv"] ** 3 == pytest.approx(spin["h_conv"] ** 3 + blow["h_conv"] ** 3)
     assert both["h_rad"] == 0.0
     # a machine that is neither spinning nor in a stream is at the floor, not 0
     dead = cm.rotor_end_faces_open(
         air_speed_mps=0.0, rpm=0.0, t_wall_c=150.0, t_ambient_c=30.0,
         area_m2=5e-4, radius_m=0.015, n_faces=2)
     assert dead["h_conv"] == pytest.approx(cm.NATURAL_CONVECTION_H)
+
+
+def test_the_face_film_is_the_exact_solution_of_a_disc_turning_in_a_stream():
+    """The laminar flow over a disc that turns in an axial stream has an exact
+    similarity solution.  Solved for Pr 0.707 (outer strain a, speed w), Nu/Re_w^0.5
+    is 0.3251 for the disc alone and 0.6679 (a/w)^0.5 for the stream alone, and
+    together it is the second column.  The larger film alone is up to 20 % below it."""
+    from motor_ai_sim.simulation import cooling_models as cm
+
+    worst = 0.0
+    for ratio, exact in ((0.05, 0.3413), (0.1, 0.3589), (0.2, 0.3964), (0.3, 0.4354),
+                         (0.5, 0.5128), (1.0, 0.6844), (2.0, 0.9507), (4.0, 1.3380)):
+        disc, stream = 0.3251, 0.6679 * ratio ** 0.5
+        assert cm.turning_face_h(disc, stream) == pytest.approx(exact, rel=0.02)
+        worst = max(worst, 1.0 - max(disc, stream) / exact)
+    assert worst == pytest.approx(0.18, abs=0.03)
+
+
+def test_a_disc_that_turns_turbulent_does_not_jump():
+    """Round a core that is still laminar the ring is turbulent: the face film is
+    their area average, so it starts from the laminar value and nears 0.015 Re^0.8."""
+    from motor_ai_sim.simulation import cooling_models as cm
+
+    rc = cm.DISC_RE_OMEGA_TURBULENT
+    below, above = cm.rotating_disc_nu(rc * 0.9999)[0], cm.rotating_disc_nu(rc * 1.0001)[0]
+    assert above == pytest.approx(below, rel=1e-3)
+    # the area average written out: two local films over the radius, r = 0 .. 1
+    re, n = 6.0e5, 20000
+    r = [(i + 0.5) / n for i in range(n)]
+    local = [0.36 * re ** 0.5 if re * x * x < rc else 0.0195 * re ** 0.8 * x ** 0.6 for x in r]
+    mean = sum(2.0 * x * h for x, h in zip(r, local)) / n
+    assert cm.rotating_disc_nu(re)[0] == pytest.approx(mean, rel=2e-3)
+    assert cm.rotating_disc_nu(1e8)[0] == pytest.approx(0.015 * 1e8 ** 0.8, rel=0.01)
 
 
 def test_a_longer_gap_passes_less_air():

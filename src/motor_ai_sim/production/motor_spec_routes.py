@@ -19,12 +19,12 @@ from motor_ai_sim.production import access, internal_text, models, motor_spec, m
 router = APIRouter(prefix="/api/production", tags=["production"])
 
 
-@shared_first()                     # every member reads the catalog as saved (workspace.shared_first)
 def _coupled_of(stored: Dict[str, Any]) -> Dict[str, Any]:
     """``{duty: its stored coupled record}``: which duty is continuous (the rated one) is read from it, in the table and on the test sheet alike."""
     return {k: v.get("coupled") for k, v in stored.items() if isinstance(v, dict) and isinstance(v.get("coupled"), dict)}
 
 
+@shared_first()                     # every member reads the catalog as saved (workspace.shared_first)
 def _table(die: str, config: str, production: dict) -> Dict[str, Any]:
     """The table of the production's SPECIFICATION configuration (``spec_config.spec_motor``; the URL's own by default).  ``config`` is the
     as-built configuration of the URL; when the shown one differs the table carries ``spec`` (and the Excel file a line) naming both."""

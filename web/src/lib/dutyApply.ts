@@ -22,6 +22,7 @@ import {
   applyDutyLocal, fetchDutyPayload, leaveForDuty, type LocalApplyResult,
 } from './dutyLocalApply';
 import { beginDutyApply, endDutyApply } from './familyFollow';
+import { leaveSavedMotor } from '../components/common/motorSettings';
 import { canWriteServer, getStoredUser } from './localAuth';
 import { loadStopReason } from './geometryApplyOutcome';
 import { uiCanWrite } from './accessUi';
@@ -178,9 +179,12 @@ export async function applyDutyEverywhere(die: string, cfg: string, duty: string
           set_neutrals: String(p.winding?.set_neutrals || 'isolated'),
         } : {}),
       } : undefined;
+      // A preset saved from the motor being left must not receive this one.
+      const saved = leaveSavedMotor();
       const stop = loadStopReason(die, cfg,
         await updateGeometryViaApi(p.geometry, { winding: windingForLoad }));
-      if (stop) throw new Error(stop);
+      if (stop) { saved.back(); throw new Error(stop); }
+      saved.done();
       // 2b) the build's materials — a configuration is a physical product;
       //     loading it must load what it is made of.  EVERY part the payload
       //     names (2026-09-09): it now spells out the liner and the enamel
@@ -234,7 +238,9 @@ export async function applyDutyEverywhere(die: string, cfg: string, duty: string
       // point into the panel's localStorage below, the materials into the
       // local assignment overlay (sent as ?mat=), and the strip shows the
       // copied die/config/duty from local context.
+      const saved = leaveSavedMotor();
       await updateGeometryViaApi(p.geometry, { whole: true });   // local-mode merge, no PUT
+      saved.done();
       try {
         const cur = JSON.parse(localStorage.getItem('mat.assign.local') || '{}');
         for (const [part, mat] of Object.entries(p.materials ?? {})) {

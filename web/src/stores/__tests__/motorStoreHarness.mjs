@@ -37,16 +37,18 @@ globalThis.fetch = async (url, init = {}) => {
   return new Response(JSON.stringify(a?.json ?? {}), { status, headers: { 'Content-Type': 'application/json' } });
 };
 
-export async function loadStore() {
+/** The namespace of a REAL module, `entry` relative to this file. */
+export async function loadModule(entry) {
   const { build } = await import('esbuild');
   const stubs = {
     localAuth: `export const canWriteServer = () => globalThis.__storeWriter;
       export const getStoredUser = () => ({ email: 'a@example.com' }); export const getStoredToken = () => 't';`,
-    apiAuth: 'export const setGeoGetter = () => {};',
+    apiAuth: `export const setGeoGetter = () => {}; export const currentGeoJson = () => globalThis.__geoCopy ?? null;
+      export const currentMatJson = () => null;`,
     nsT: 'export const nsT = () => (key) => key;',
   };
   const out = await build({
-    entryPoints: [fileURLToPath(new URL('../motorStore.ts', import.meta.url))],
+    entryPoints: [fileURLToPath(new URL(entry, import.meta.url))],
     bundle: true, platform: 'node', format: 'esm', write: false, logLevel: 'silent',
     define: { 'import.meta.env': JSON.stringify({ VITE_API_URL: 'http://test-api' }) },
     plugins: [{
@@ -58,6 +60,7 @@ export async function loadStore() {
     }],
   });
   const js = out.outputFiles[0].text;
-  const m = await import(`data:text/javascript;base64,${Buffer.from(js).toString('base64')}`);
-  return m.useMotorStore;
+  return import(`data:text/javascript;base64,${Buffer.from(js).toString('base64')}`);
 }
+
+export const loadStore = async () => (await loadModule('../motorStore.ts')).useMotorStore;

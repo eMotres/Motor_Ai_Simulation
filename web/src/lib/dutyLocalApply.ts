@@ -32,6 +32,7 @@ import {
   beginDutyApply, endDutyApply, rememberAppliedContext,
 } from './familyFollow';
 import { canWriteServer } from './localAuth';
+import { leaveSavedMotor } from '../components/common/motorSettings';
 import { dutyMagnetTempC } from './magnetTemp';
 
 const API = import.meta.env.VITE_API_URL ?? 'http://localhost:8001';
@@ -259,6 +260,8 @@ export async function applyDutyLocal(die: string, cfg: string, duty: string | nu
   // fails half way must not look like a browser that never followed at all
   // (the next ▶ or the next context change moves it again).
   try { rememberAppliedContext(die, cfg, duty); } catch { /* quota */ }
+  // A browser that follows a load made elsewhere leaves its own saved preset too (after a load made here this finds nothing to leave).
+  leaveSavedMotor().done();
 
   const sim: DutySimBlock = p.sim ?? {};
   const changed = machineChanged(prev, die, cfg);

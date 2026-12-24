@@ -52,6 +52,7 @@ import argparse
 import json
 import math
 import sys
+import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -709,6 +710,13 @@ def calibrate(args) -> Dict[str, Any]:
     from scipy.optimize import least_squares
     from motor_ai_sim import propeller_s1 as S1
     m = _load(args.source)
+    old = m.get("thermal_calibration") or {}
+    if old.get("slipstream_factor") is not None and not getattr(args, "bench", None) and not getattr(args, "no_bench", False):
+        # the factor was fitted to the bench runs ON the old network: a new network needs it fitted again, and dropping it without a
+        # word would lower the S1 rating (the S1 falls back to the default factor)
+        raise SystemExit("the model carries the slipstream factor %g (%s), fitted on the old network.  Write the new network with "
+                         "--no-bench to another file, fit the factor on it again and pass it with --bench; or keep --no-bench to go "
+                         "back to the default factor" % (float(old["slipstream_factor"]), old.get("slipstream_factor_status") or "bench"))
     rows = [_anchor_row(f, m) for f in args.anchor]
     # open frame (Ø40): housing film factor + end-turn and rotor air areas;
     # housed frame (Ø85): no rotor-to-air path, the gap resistance factor instead
@@ -804,12 +812,14 @@ def main(argv=None) -> int:
                     help="calibrate: open frame (rotor air area) or housed (gap resistance factor)")
     ap.add_argument("--check", action="append",
                     help="calibrate: a propanchor JSON reported against the fit, not fitted (repeat)")
-    ap.add_argument("--date", default="2026-10-11")
+    ap.add_argument("--date", default=time.strftime("%Y-%m-%d", time.gmtime()), help="calibrate: the day of the fit (default: today)")
     ap.add_argument("--slipstream-factor", help="calibrate: words for the basis text (default: the factors the anchors were solved with)")
     ap.add_argument("--slipstream-basis", default="kept at 0.4 (behind_hub): the anchors use the same "
                                                   "slipstream model, so they cannot constrain it")
     ap.add_argument("--bench", help="calibrate: JSON {slipstream_factor, status bench|transferred, basis, bench} "
                                     "- the factor fitted to bench runs (the S1's default air)")
+    ap.add_argument("--no-bench", action="store_true", help="calibrate: the model goes without the slipstream factor of bench runs "
+                                                            "(needed when the source model carries one and --bench is not given)")
     ap.add_argument("--external-esc", help="calibrate: JSON {name, i_bus_cont_A, i_phase_cont_A, basis, bus_v} "
                                            "- the ESC the configuration ran on the bench")
     ap.add_argument("--store", help="passport store record (drive variants) for the full kind")

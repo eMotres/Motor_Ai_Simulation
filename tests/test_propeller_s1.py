@@ -463,6 +463,31 @@ def test_the_calibration_fit_takes_the_air_the_anchors_were_solved_with(tmp_path
     assert "slipstream factor %g," % (factor or 0.4) in cal["basis"]
 
 
+def test_a_new_network_does_not_lose_the_bench_slipstream_factor_silently(tmp_path):
+    """Review 2026-12-24: ``calibrate`` without ``--bench`` replaced the calibration block and with it the slipstream factor fitted to
+    bench runs; the S1 fell back to 0.4 (a 40 mm motor: 3352 g instead of 3621 g).  A new fit was also dated 2026-10-11."""
+    import time
+    true = {"housing_film_factor": 1.4, "winding_air_area_m2": 3.0e-3, "rotor_air_area_m2": 1.2e-3}
+    model = {k: v for k, v in _model(thermal_calibration={"slipstream_factor": 0.53, "slipstream_factor_status": "bench"}).items() if k != "_path"}
+    mf, out, bench = tmp_path / "m.json", tmp_path / "out.json", tmp_path / "bench.json"
+    mf.write_text(json.dumps(model), encoding="utf-8")
+    run = ["calibrate", str(mf), "--out", str(out)] + sum((["--anchor", f] for f in _anchor_files(tmp_path, model["thermal_geom"], true)), [])
+    days = {time.strftime("%Y-%m-%d", time.gmtime())}
+    with pytest.raises(SystemExit) as stop:
+        _exporter().main(run)
+    assert "0.53" in str(stop.value) and "--bench" in str(stop.value) and not out.exists()
+    # the factor fitted again on the new network goes in with --bench
+    bench.write_text(json.dumps({"slipstream_factor": 0.47, "status": "bench", "basis": "test"}), encoding="utf-8")
+    assert _exporter().main(run + ["--bench", str(bench)]) == 0
+    m2 = json.loads(out.read_text(encoding="utf-8"))
+    assert s1.model_slipstream(m2)[1] == pytest.approx(0.47)
+    days.add(time.strftime("%Y-%m-%d", time.gmtime()))
+    assert any("fitted %s to" % d in m2["thermal_calibration"]["basis"] for d in days)
+    # or it is dropped on purpose
+    assert _exporter().main(run + ["--no-bench"]) == 0
+    assert "slipstream_factor" not in json.loads(out.read_text(encoding="utf-8"))["thermal_calibration"]
+
+
 @needs_private_s1
 def test_calibration_fit_recovers_known_constants(tmp_path):
     """Anchors made by a known calibrated network: the fit gives the constants back
@@ -491,7 +516,7 @@ def test_calibration_fit_recovers_known_constants(tmp_path):
         files.append(str(f))
     out = tmp_path / "out.json"
     fit, check = files, files[2]          # the check row: reported, not fitted
-    assert ex.main(["calibrate", str(mf), "--out", str(out), "--check", check]
+    assert ex.main(["calibrate", str(mf), "--out", str(out), "--no-bench", "--check", check]
                    + sum((["--anchor", f] for f in fit), [])) == 0
     cal = json.loads(out.read_text(encoding="utf-8"))["thermal_calibration"]
     for k, v in true.items():

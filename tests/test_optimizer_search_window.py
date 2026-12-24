@@ -3,6 +3,9 @@
 The descent and evolution-strategy workers clamped a value into its window and THEN rounded it to the 0.1 mm grid: a lower bound
 of 0.15 mm (the smallest corner radius that can be made) became 0.1 mm, an upper bound of 2.95 mm became 3.0.  A window that walks
 after its optimum stopped at the minimum of the geometry schema, 0 for a corner radius, and not at the floor it had started from.
+
+The start design was rounded too: the baseline point and the line A-B, against which every candidate is judged, then belonged to a
+neighbour of the loaded machine.
 """
 from __future__ import annotations
 
@@ -94,3 +97,42 @@ def test_an_upper_bound_off_the_grid_is_never_passed(run_search, algorithm):
     run_search(m, [{"name": "tooth_width", "min": 11.04, "max": 11.96, "step": 0.1}], algorithm=algorithm)
     assert max(ov["tooth_width"] for ov, _i, _p in m.calls) == pytest.approx(11.9)
     assert min(ov["tooth_width"] for ov, _i, _p in m.calls) == pytest.approx(11.1)
+
+
+# ── the start design is the loaded machine ────────────────────────────────────────────────────────────────────────────────
+@pytest.fixture
+def loaded(monkeypatch):
+    """``loaded(tooth_width=11.36, ...)``: the test machine with these values."""
+    import copy
+    real = copy.deepcopy(dict(O.get_config()))
+
+    def load(**geo):
+        cfg = copy.deepcopy(real)
+        cfg["geometry"].update(geo)
+        monkeypatch.setattr(O, "get_config", lambda *a, **k: cfg)
+        monkeypatch.setattr("motor_ai_sim.config.get_config", lambda *a, **k: cfg)
+    return load
+
+
+@pytest.mark.parametrize("algorithm", ["cmaes", "gradient"])
+def test_the_baseline_is_the_loaded_machine_and_not_a_rounded_one(run_search, loaded, algorithm):
+    loaded(tooth_width=11.36, magnet_fill_up=0.4437)
+    m = Machine(lambda ov: 10.0 + 0.1 * ov["tooth_width"])
+    state = run_search(m, [{"name": "tooth_width", "min": 10.0, "max": 12.0, "step": 0.1},
+                           {"name": "magnet_fill_up", "min": 0.3, "max": 0.6, "step": 0.01}], algorithm=algorithm)
+    own = {"tooth_width": 11.36, "magnet_fill_up": 0.4437}
+    assert m.calls[0][:2] == (own, 10.0) and m.calls[1][:2] == (own, pytest.approx(11.0))        # points A and B
+    assert state["final_call"]["base_x"] == own
+    assert not [e for e in state["range_events"] if e["side"] == "start"]
+    for ov, _i, _p in m.calls[2:]:
+        assert ov["tooth_width"] == 11.36 or abs(ov["tooth_width"] * 10 - round(ov["tooth_width"] * 10)) < 1e-6
+
+
+@pytest.mark.parametrize("algorithm", ["cmaes", "gradient"])
+def test_a_start_outside_the_window_is_moved_and_said(run_search, loaded, algorithm):
+    loaded(tooth_width=9.0)
+    m = Machine(lambda ov: 10.0 + 0.1 * ov["tooth_width"])
+    state = run_search(m, [{"name": "tooth_width", "min": 10.04, "max": 12.0, "step": 0.1}], algorithm=algorithm)
+    assert m.calls[0][0] == {"tooth_width": 10.1}
+    assert [e for e in state["range_events"] if e["side"] == "start"] == [
+        {"iter": 0, "name": "tooth_width", "side": "start", "from": 9.0, "to": 10.1}]

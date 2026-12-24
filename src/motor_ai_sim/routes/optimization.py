@@ -5964,6 +5964,31 @@ def _grid_value(v: Dict[str, Any], x: float) -> float:
     return y if is_int or lo - eps <= y <= hi + eps else x
 
 
+def _start_design(specs, geo: Dict[str, Any]) -> Dict[str, float]:
+    """The start design of a search = the LOADED machine: its own values, not their neighbours on the 0.1 mm grid.
+
+    The baseline point and the line A-B stand for the design the run is asked to improve.  Rounded, 0.35 mm of wire height
+    became 0.3 mm (a seventh of the copper), and every candidate was judged against a machine nobody has.  Only a value
+    outside its window is moved to the nearest one the search may use, and that is published (``range_events``)."""
+    x: Dict[str, float] = {}
+    moved = []
+    for v in specs:
+        nm, own = v["name"], geo.get(v["name"])
+        val = float(own) if isinstance(own, (int, float)) and not isinstance(own, bool) else None
+        hi = float(v["hi"]) if v.get("hi") is not None else math.inf
+        if val is not None and float(v["lo"]) - 1e-9 <= val <= hi + 1e-9:
+            x[nm] = val
+            continue
+        x[nm] = _grid_value(v, float(v["lo"]) if val is None else val)
+        moved.append({"iter": 0, "name": nm, "side": "start", "from": val, "to": round(x[nm], 6)})
+    if moved:
+        log.warning("search start differs from the loaded machine: %s",
+                    ", ".join("%s %s -> %g" % (m["name"], m["from"], m["to"]) for m in moved))
+        with _descent_lock:
+            _descent_state.setdefault("range_events", []).extend(moved)
+    return x
+
+
 def _boundary_flags(specs, best_x, margin=0.05):
     """Variables whose optimum landed within `margin` of a window edge → the true
     optimum is probably OUTSIDE the ±deviation window.  at_hard_limit = the window
@@ -6113,10 +6138,7 @@ def _descent_worker(var_specs, op, ripple_max, w_eff, w_td, lam,
             """Inside the window, on the grid (whole numbers; 0.1 mm)."""
             return _grid_value(_spec_by[name], val)
 
-        # Start at the current config value for each variable, clamped to bounds.
-        x = {}
-        for v in var_specs:
-            x[v["name"]] = _fit(v["name"], float(geo0.get(v["name"], v["lo"])))
+        x = _start_design(var_specs, geo0)
 
         _torque_tol = 0.02       # probe within ±2 % of target → accept, no 2nd solve
         warm = [I]               # warm-start probe current (last geometry's rated current)
@@ -6637,6 +6659,9 @@ def _cmaes_worker(var_specs, op, ripple_max, w_eff, w_td, lam,
                 phys = lo + np.clip(np.asarray(xn, float), 0.0, 1.0) * span
                 return {v["name"]: _grid_value(v, float(phys[i])) for i, v in enumerate(specs)}
 
+            if rnd == 0:
+                x_start = _start_design(cur_specs, geo0)
+                geo0 = {**geo0, **x_start}
             x0n = np.clip((np.array([float(geo0.get(nm, lo[i])) for i, nm in enumerate(names)]) - lo) / span, 0.0, 1.0)
 
             # Bayesian warm-start (surrogate seed): start round 0 from the geometry the
@@ -6656,7 +6681,7 @@ def _cmaes_worker(var_specs, op, ripple_max, w_eff, w_td, lam,
                     with _descent_lock:
                         _descent_state["phase"] = "mtpa"
                     _save_descent_state()
-                    _gm = _mtpa_gamma_sweep(to_geom(x0n), I, steps, coil_temp, mesh_size, min_size, n_sectors,
+                    _gm = _mtpa_gamma_sweep(x_start, I, steps, coil_temp, mesh_size, min_size, n_sectors,
                                             element_order=element_order,
                                             run_settings=_mtpa_settings(
                                                 mtpa_run_settings, pole_copy=pole_copy,
@@ -6671,13 +6696,13 @@ def _cmaes_worker(var_specs, op, ripple_max, w_eff, w_td, lam,
                 with _descent_lock:
                     _descent_state["phase"] = "baseline"
                 _save_descent_state()
-                b = evalx(to_geom(x0n)); n_evals += 1
+                b = evalx(x_start); n_evals += 1
                 if not b.get("ok"):
                     with _descent_lock:
                         _descent_state.update(error=f"baseline eval failed: {b.get('error')}", running=False)
                     return
                 base = b["res"]
-                baseline_x = dict(b.get("overrides") or to_geom(x0n))
+                baseline_x = dict(x_start)
                 _bb_pub: Optional[Dict[str, Any]] = None
                 # ── Baseline (current-only) line: 2nd FEM sim of the START geometry
                 #    at I·(1+bump) → point B; A–B fixes the perpendicular-distance
@@ -6687,7 +6712,7 @@ def _cmaes_worker(var_specs, op, ripple_max, w_eff, w_td, lam,
                     # no baseline line → _descent_cost would silently run the
                     # legacy product objective for the whole run.  Abort loudly
                     # instead (mirrors the auto/screen workers).
-                    bb = _eval_at(to_geom(x0n),
+                    bb = _eval_at(x_start,
                                   I * (1.0 + max(0.0, float(current_bump_pct)) / 100.0))
                     n_evals += 1
                     if not bb.get("ok"):
@@ -6705,7 +6730,7 @@ def _cmaes_worker(var_specs, op, ripple_max, w_eff, w_td, lam,
                         _descent_state["baseline_line"] = dict(base["_bline"])
                         _eval_log.set_baseline_line(base["_bline"])
                 cost0, F0 = _descent_cost(base, base, ripple_max, w_eff, w_td, lam, v_peak_limit)
-                best = {"x": to_geom(x0n), "metrics": base, "cost": cost0, "F": F0}
+                best = {"x": dict(x_start), "metrics": base, "cost": cost0, "F": F0}
                 history.append(_hrow(0, base, cost0, F0, best["x"]))
                 _pub_pt(all_pts, b, "baseline")
                 if _bb_pub is not None:
@@ -8798,7 +8823,8 @@ def _auto_worker(plan: Dict[str, Any], run_id: str, bucket: str,
             _descent_state["phase"] = "baseline"
         _save_descent_state()
 
-        b = _eval_at(to_geom(x0), I); n_evals += 1
+        x_base = dict(zip(names, x0))        # the loaded machine itself, no value rounded (see _start_design)
+        b = _eval_at(x_base, I); n_evals += 1
         if not b.get("ok"):
             with _descent_lock:
                 _descent_state.update(
@@ -8810,7 +8836,7 @@ def _auto_worker(plan: Dict[str, Any], run_id: str, bucket: str,
         base = b["res"]
         _pub_pt(all_pts, b, "baseline")
         bump = float(plan["current_bump_pct"])
-        bb = _eval_at(to_geom(x0), I * (1.0 + bump / 100.0))
+        bb = _eval_at(x_base, I * (1.0 + bump / 100.0))
         n_evals += 1
         if bb.get("ok"):
             base["_bline"] = _make_bline(base, bb["res"], bump)
@@ -8833,7 +8859,7 @@ def _auto_worker(plan: Dict[str, Any], run_id: str, bucket: str,
             return
 
         cost0, F0 = _descent_cost(base, base, ripple_max, 1.0, 1.0, 1.0, 1e9)
-        best = {"x": to_geom(x0), "metrics": base, "cost": cost0, "F": F0}
+        best = {"x": dict(x_base), "metrics": base, "cost": cost0, "F": F0}
         history.append({"iter": 0, **_msum(base), "cost": round(cost0, 5),
                         "F": round(F0, 5),
                         "x": {k: round(float(v), 4) for k, v in best["x"].items()}})
@@ -9082,7 +9108,7 @@ def _auto_worker(plan: Dict[str, Any], run_id: str, bucket: str,
         _save_descent_state()
         validation = _finalize_standard_shortlist(
             points=all_pts, best_x=best["x"], best_metrics=best["metrics"],
-            coarse_base=base, base_x=to_geom(x0), base_current=I,
+            coarse_base=base, base_x=x_base, base_current=I,
             bump_pct=bump, evaluate=lambda d, cur: _eval_at(d, cur, _FINAL_PURPOSE),
             score=lambda m, b: _descent_cost(m, b, ripple_max, 1.0, 1.0, 1.0, 1e9),
             publish=lambda out: _pub_pt(all_pts, out, "final_baseline"))
@@ -9196,10 +9222,11 @@ def _screen_worker(plan: Dict[str, Any], run_id: str, bucket: str,
     history: List[Dict[str, Any]] = []
     trajectory: List[Dict[str, Any]] = []
 
-    def to_geom(d: Dict[str, float]) -> Dict[str, float]:
-        # Same fence as the population runner's: the schema's maximum binds, so a screening step cannot walk to a
-        # geometry the editor would refuse.
-        return {nm: _grid_value(spec_by[nm], d[nm]) for nm in names}
+    def moved(d: Dict[str, float], steps: Dict[str, float]) -> Dict[str, float]:
+        """``d`` with the variables of ``steps`` moved by them, each onto its grid and inside its window (the schema's
+        maximum binds, so a step cannot walk to a geometry the editor would refuse).  The others keep their value: a
+        start value off the grid is the loaded machine's own and moves only when the search moves it."""
+        return {**d, **{nm: _grid_value(spec_by[nm], d[nm] + s) for nm, s in steps.items()}}
 
     def _pkey(d: Dict[str, float]):
         return tuple(round(float(d[nm]), 6) for nm in names)
@@ -9360,7 +9387,7 @@ def _screen_worker(plan: Dict[str, Any], run_id: str, bucket: str,
             _descent_state["phase"] = "baseline"
         _save_descent_state()
 
-        x_cur = to_geom(x0)
+        x_cur = dict(x0)                     # the loaded machine itself, no value rounded (see _start_design)
         b = _eval_at(x_cur, I)
         if not b.get("ok"):
             with _descent_lock:
@@ -9474,11 +9501,9 @@ def _screen_worker(plan: Dict[str, Any], run_id: str, bucket: str,
             wave, side = [], {}
             for nm in subset:
                 for sgn, tag in ((+1.0, "plus"), (-1.0, "minus")):
-                    d = dict(cur["x"])
-                    d[nm] = d[nm] + sgn * deltas[nm]
-                    if d[nm] < float(spec_by[nm]["lo"]) - 1e-12:
+                    if cur["x"][nm] + sgn * deltas[nm] < float(spec_by[nm]["lo"]) - 1e-12:
                         continue          # −δ would leave the physical half-line
-                    d = to_geom(d)
+                    d = moved(cur["x"], {nm: sgn * deltas[nm]})
                     if _pkey(d) == _pkey(cur["x"]):
                         continue          # quantised back onto the current point
                     side[(nm, tag)] = d
@@ -9493,6 +9518,11 @@ def _screen_worker(plan: Dict[str, Any], run_id: str, bucket: str,
                     continue
                 (c_plus if tag == "plus" else c_minus)[nm] = c
                 (F_plus if tag == "plus" else F_minus)[nm] = F
+            # the step really taken: from a value off the grid, or against a bound, it is not the ordered one
+            for nm in subset:
+                took = [abs(side[(nm, t)][nm] - cur["x"][nm]) for t, m in (("plus", c_plus), ("minus", c_minus)) if nm in m]
+                if took:
+                    deltas[nm] = sum(took) / len(took)
             rows = _screen_rows(subset, [deltas[nm] for nm in subset], cur["cost"],
                                 c_plus, c_minus, F_plus, F_minus)
             noise = _screen_noise_floor(rows)
@@ -9529,10 +9559,7 @@ def _screen_worker(plan: Dict[str, Any], run_id: str, bucket: str,
                 return False
             cand = {}
             for a in _SCREEN_ALPHAS:
-                d = dict(cur["x"])
-                for nm, s in step.items():
-                    d[nm] = d[nm] + a * s
-                d = to_geom(d)
+                d = moved(cur["x"], {nm: a * s for nm, s in step.items()})
                 if _pkey(d) != _pkey(cur["x"]):
                     cand[a] = d
             if not cand:

@@ -365,6 +365,8 @@ const DescentPanel: React.FC<{ chartsOnly?: boolean }> = ({ chartsOnly = false }
     for (const e of rangeEvents) latest.set(`${e.name}:${e.side}`, e);
     return Array.from(latest.values());
   })();
+  // 'start' = the loaded value lay outside its window and the run began at the nearest one inside
+  const nExtended = rangeSummary.filter((e: any) => e.side !== 'start').length;
 
   // ── Re-optimize suggestion: what changed since the last optimization? ────────
   // Snapshot the inputs at launch (in `launch`), then diff the live inputs against
@@ -829,9 +831,11 @@ const DescentPanel: React.FC<{ chartsOnly?: boolean }> = ({ chartsOnly = false }
           Structured chips (one per variable), explanation in the ⓘ tooltip. */}
       {rangeSummary.length > 0 && (
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.6, mb: 1, flexWrap: 'wrap' }}>
-          <Typography variant="caption" sx={{ color: '#f59e0b', fontWeight: 600 }}>
-            Auto-extended · {rangeSummary.length}
-          </Typography>
+          {nExtended > 0 && (
+            <Typography variant="caption" sx={{ color: '#f59e0b', fontWeight: 600 }}>
+              Auto-extended · {nExtended}
+            </Typography>
+          )}
           <HelpTip title="What the optimizer auto-adjusted during the run. 'var → [lo … hi]' = window re-centered on the round's best (box-walk); 'var grew [lo … hi]' = a pinned edge grown into fresh territory; 'min/max a → b' = one edge extended (gradient); 'ripple λ a → b' = ripple penalty escalated because ripple was still over the limit (penalty continuation). You set initial ranges + a starting λ — the algorithm moves both on its own." />
           {rangeSummary.map((e: any) => {
             const isRamp = e.side === 'ramp';
@@ -843,6 +847,7 @@ const DescentPanel: React.FC<{ chartsOnly?: boolean }> = ({ chartsOnly = false }
                 ? `${e.name} → [${e.to} … ${e.to_hi}]`
                 : isGrow
                   ? `${e.name} grew [${e.to} … ${e.to_hi}]`
+                  : e.side === 'start' ? `${e.name} start ${e.from ?? '—'} → ${e.to}`
                   : `${e.name} ${e.side === 'high' ? 'max' : 'min'} ${e.from} → ${e.to}`;
             return (
               <Chip key={`${e.name}:${e.side}`} size="small" variant="outlined"

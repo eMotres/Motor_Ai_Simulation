@@ -53,7 +53,7 @@ const ProjectHighlightSelect: React.FC = () => {
           setFocus(found ? { id: found.id, title: found.title } : null);
         }}
         renderValue={(v) => (v ? `${tx('projectFocus.label')}: ${projects.find((p) => p.id === v)?.title ?? v}` : tx('projectFocus.none'))}
-        sx={{ maxWidth: 260, '& .MuiSelect-select': { px: 1 } }}>
+        sx={{ maxWidth: { xs: '100%', sm: 260 }, '& .MuiSelect-select': { px: 1 } }}>
         <MenuItem value="" sx={{ fontSize: 12 }}>{tx('projectFocus.none')}</MenuItem>
         {projects.map((p) => <MenuItem key={p.id} value={p.id} sx={{ fontSize: 12 }}>{p.title}</MenuItem>)}
       </Select>

@@ -609,7 +609,7 @@ function App() {
   }> = [
     { id: 'motors', label: 'Motors', order: 0, gate: TAB_GATES.motors, showViewer: false,
       render: () => (
-        <Box sx={{ p: 3, overflowY: 'auto', height: '100%' }}>
+        <Box sx={{ p: 3, overflowY: 'auto', height: '100%', '@media (max-width:767.95px)': { p: 1 } }}>
           <MotorsCatalog />
         </Box>
       ) },

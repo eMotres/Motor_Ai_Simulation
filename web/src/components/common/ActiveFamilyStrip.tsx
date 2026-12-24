@@ -1050,7 +1050,7 @@ const ActiveFamilyStrip: React.FC = () => {
   }
 
   return (
-    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, px: 1.5, py: 0.35,
+    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, px: 1.5, py: 0.35, '@media (max-width:767.95px)': { flexWrap: 'wrap', rowGap: 0.5 },
                bgcolor: 'var(--panel-2)', borderBottom: '1px solid var(--line-soft)',
                flexShrink: 0, minHeight: 28 }}>
       {ctx?.can_write === true && (
@@ -1266,7 +1266,7 @@ const ActiveFamilyStrip: React.FC = () => {
       {ctx.can_write && ctx.duty && (
         <Button size="small" variant="outlined" disabled={busy} onClick={() => void save()}
           color={buildClash || saveFailed ? 'error' : 'primary'}
-          sx={{ textTransform: 'none', fontSize: 11, py: 0, minHeight: 22 }}>
+          sx={{ textTransform: 'none', fontSize: 11, py: 0, minHeight: 22, maxWidth: '100%' }}>
           {busy ? <CircularProgress size={11} />
             : buildClash || saveFailed ? `✗ Save to ${ctx.duty} — not saved` : `💾 Save to ${ctx.duty}`}
         </Button>

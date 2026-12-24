@@ -69,11 +69,17 @@ interface Props {
 /** One motor's cells beyond the quoted point: the application column, the marks column, the saved cogging. */
 export interface RowCells { application?: React.ReactNode; marks?: React.ReactNode; cogging?: number | null; coggingTip?: string; coggingStale?: boolean }
 
+/** the unit beside a caption on a phone (the column head on a desktop) */
+const COL_UNIT = Object.fromEntries(COLS.map((c) => [c.key, c.unit])) as Record<ColKey, string>;
 const COL_TIP: Record<ColKey, string> = { power: 'power', torque: 'torque', speed: 'speed', eff: 'efficiency', ripple: 'ripple', volt: 'battery',
   current: 'current', cogging: 'cogging', mass: 'mass' };
 /** the fixed widths: the designation, then one column per characteristic */
 const charsGrid = { display: 'grid', gridTemplateColumns: `${NAME_COL_W}px ${COLS.map((c) => `${c.w}px`).join(' ')}`, columnGap: '8px',
   alignItems: 'center', flexShrink: 0 } as const;
+/** On a phone a motor is a card, not a table row 730 px wide: the name with its actions on the first line, the values under it
+ *  in three columns, each with its own caption, then the marks; nothing reaches over the edge of the screen (owner 2026-12-24). */
+const phoneChars = { [NARROW]: { flex: '1 1 100%', minWidth: 0, gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', rowGap: '2px' } } as const;
+const phoneFree = { [NARROW]: { width: 'auto', maxWidth: '100%', flexWrap: 'wrap', '&:empty': { display: 'none' } } } as const;
 /** the row actions (▶ load, ⋮ menu), right after the characteristics; the header keeps the same gap */
 const ACTIONS_W = 48;
 // the die header: ONE line per stamped sheet (owner 2026-11-23: "merge these two lines into one") in fixed columns, so the
@@ -94,6 +100,8 @@ const markChip = { height: 18, fontSize: 10.5, maxWidth: 120, color: 'var(--text
 /** The tab's scroller (App.tsx, the Motors tab) has `p: 3` = 24 px: the sticky header sits at -24 px so that it is flush with the
  *  scroller's top edge, right under the Motors title line; at 0 it stopped 24 px lower and rows showed through above it. */
 const SCROLLER_PAD_PX = 24;
+/** the same padding on a phone (App.tsx) */
+const PHONE_PAD_PX = 8;
 const JOBS_POLL_MS = 20000;
 
 export interface MenuEntry { key: string; label: string; run: () => void; danger?: boolean }
@@ -256,8 +264,10 @@ const CatalogByDie: React.FC<Props> = ({ dies, thumbs, rated, active, isAdmin, c
     const muted = (key === 'ripple' && !!m.values?.ripple_low) || (key === 'cogging' && !!cells?.(m.die, m.config)?.coggingStale);
     return (
       <Tooltip key={key} title={oldConv ? `${t('common:shaftConvOld')} ${cellTip(key, m)}` : cellTip(key, m)}>
-        <Box component="span" data-testid={`by-die-v-${key}`}
-          sx={{ textAlign: 'right', color: muted ? 'var(--text-4)' : 'var(--text-2)', cursor: 'help', whiteSpace: 'nowrap' }}>
+        <Box component="span" data-testid={`by-die-v-${key}`} data-caption={`${t(`byDie.col.${key}`)}, ${COL_UNIT[key]}`}
+          sx={{ textAlign: 'right', color: muted ? 'var(--text-4)' : 'var(--text-2)', cursor: 'help', whiteSpace: 'nowrap',
+            [NARROW]: { display: 'flex', justifyContent: 'space-between', columnGap: '4px', overflow: 'hidden',
+              '&::before': { content: 'attr(data-caption)', color: 'var(--text-4)', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 } } }}>
           {x === null ? '—' : `${x.toFixed(COL_DIGITS[key])}${oldConv ? '†' : ''}`}
         </Box>
       </Tooltip>
@@ -318,12 +328,12 @@ const CatalogByDie: React.FC<Props> = ({ dies, thumbs, rated, active, isAdmin, c
     return (
       <Box key={`${m.die}/${m.config}`} data-testid="by-die-motor" data-old={m.old ? 'true' : undefined}
         data-loadable={canLoad ? 'true' : undefined} onClick={canLoad ? rowClick(m) : undefined}
-        sx={{ display: 'flex', alignItems: 'center', columnGap: 1, flexWrap: 'wrap', py: 0.2, minHeight: 26,
+        sx={{ display: 'flex', alignItems: 'center', columnGap: 1, flexWrap: 'wrap', py: 0.2, minHeight: 26, [NARROW]: { position: 'relative', py: 0.75 },
               borderTop: '1px solid var(--panel)', opacity: m.old ? 0.5 : 1,
               ...(canLoad ? { cursor: 'pointer', '&:hover': { bgcolor: 'var(--panel)' } } : {}) }}>
         {/* 1-2: designation and the characteristics, fixed columns: they line up across every family and never reorder */}
-        <Box data-testid="by-die-chars" sx={{ ...charsGrid, ...small, fontVariantNumeric: 'tabular-nums' }}>
-          <Box sx={{ display: 'flex', alignItems: 'center', minWidth: 0 }}>
+        <Box data-testid="by-die-chars" sx={{ ...charsGrid, ...small, fontVariantNumeric: 'tabular-nums', ...phoneChars }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', minWidth: 0, [NARROW]: { gridColumn: '1 / -1', pr: `${ACTIONS_W}px` } }}>
             <Tooltip title={tipText}>
               <Typography component="span" noWrap sx={{ fontFamily: 'monospace', fontSize: 12.5, fontWeight: 700,
                 color: loaded ? '#60a5fa' : m.named && m.complete ? 'var(--text-1)' : 'var(--text-4)' }}>
@@ -341,7 +351,7 @@ const CatalogByDie: React.FC<Props> = ({ dies, thumbs, rated, active, isAdmin, c
         </Box>
         {/* 3: the row actions, right after the characteristics (owner 2026-11-17: "they are not clickable"; at the far right
             end of a 1974 px row the ▶ went unnoticed or off-screen): always on the first line, at 1280 px too */}
-        <Box data-testid="by-die-actions" sx={{ width: ACTIONS_W, display: 'flex', alignItems: 'center', flexShrink: 0 }}>
+        <Box data-testid="by-die-actions" sx={{ width: ACTIONS_W, display: 'flex', alignItems: 'center', flexShrink: 0, [NARROW]: { position: 'absolute', top: 4, right: 0, justifyContent: 'flex-end' } }}>
           <Tooltip title={t('byDie.loadTip')}>
             <span>
               <IconButton size="small" disabled={!canLoad} aria-label={t('byDie.loadTip')} data-testid="by-die-load"
@@ -354,9 +364,9 @@ const CatalogByDie: React.FC<Props> = ({ dies, thumbs, rated, active, isAdmin, c
             sx={{ p: 0.25, color: 'var(--text-4)' }}><MoreVertIcon sx={{ fontSize: 15 }} /></IconButton>
         </Box>
         {/* 4: everything else, fixed columns too; at a narrow width this part wraps under the row first */}
-        <Box data-testid="by-die-rest" sx={{ display: 'flex', alignItems: 'center', columnGap: 1, flexWrap: 'wrap', flex: '1 1 320px', minWidth: 0, ...small }}>
-          <Box sx={{ width: REST_W.application, flexShrink: 0, overflow: 'hidden' }}>{extra?.application}</Box>
-          <Box data-testid="by-die-marks" sx={{ width: REST_W.marks, flexShrink: 0, display: 'flex', alignItems: 'center', gap: 0.5, overflow: 'hidden' }}>
+        <Box data-testid="by-die-rest" sx={{ display: 'flex', alignItems: 'center', columnGap: 1, flexWrap: 'wrap', flex: '1 1 320px', minWidth: 0, ...small, [NARROW]: { flex: '1 1 100%', rowGap: 0.5 } }}>
+          <Box sx={{ width: REST_W.application, flexShrink: 0, overflow: 'hidden', ...phoneFree }}>{extra?.application}</Box>
+          <Box data-testid="by-die-marks" sx={{ width: REST_W.marks, flexShrink: 0, display: 'flex', alignItems: 'center', gap: 0.5, overflow: 'hidden', ...phoneFree }}>
             {extra?.marks}
             {/* one short chip each, the reason in the tooltip: a sentence wrapped the Marks column on three lines (browser finding) */}
             {m.old && (
@@ -385,7 +395,7 @@ const CatalogByDie: React.FC<Props> = ({ dies, thumbs, rated, active, isAdmin, c
           {/* the projects BEFORE stage / running (owner 2026-11-25: at the far right the chips were cut off) */}
           {isAdmin && (
             <Tooltip title={projects}>
-              <Box data-testid="by-die-projects" sx={{ ...small, width: REST_W.projects, flexShrink: 0, display: 'flex', gap: 0.5, overflow: 'hidden', whiteSpace: 'nowrap' }}>
+              <Box data-testid="by-die-projects" sx={{ ...small, width: REST_W.projects, flexShrink: 0, display: 'flex', gap: 0.5, overflow: 'hidden', whiteSpace: 'nowrap', ...phoneFree }}>
                 {m.projects.map((p) => (
                   <Chip key={p.id} size="small" variant="outlined" label={p.title} data-testid="by-die-project-chip"
                     onClick={(e) => setProjMenu({ el: e.currentTarget, id: p.id, title: p.title })}
@@ -396,17 +406,17 @@ const CatalogByDie: React.FC<Props> = ({ dies, thumbs, rated, active, isAdmin, c
             </Tooltip>
           )}
           {isAdmin && (
-            <Typography component="span" noWrap data-testid="by-die-stage" sx={{ ...small, width: REST_W.stage, flexShrink: 0, color: 'var(--text-2)' }}>
+            <Typography component="span" noWrap data-testid="by-die-stage" sx={{ ...small, width: REST_W.stage, flexShrink: 0, color: 'var(--text-2)', ...phoneFree }}>
               {stageLabel(motorStage(m))}
             </Typography>
           )}
           {isAdmin && (
-            <Box data-testid="by-die-jobs" sx={{ width: REST_W.jobs, flexShrink: 0, display: 'flex', gap: 0.5, overflow: 'hidden' }}>
+            <Box data-testid="by-die-jobs" sx={{ width: REST_W.jobs, flexShrink: 0, display: 'flex', gap: 0.5, overflow: 'hidden', ...phoneFree }}>
               {(jobs?.motors?.[`${m.die}/${m.config}`] ?? []).map(jobChipEl)}
             </Box>
           )}
           {isAdmin && (
-            <Typography component="span" noWrap data-testid="by-die-production" sx={{ ...small, width: REST_W.production, flexShrink: 0 }}>
+            <Typography component="span" noWrap data-testid="by-die-production" sx={{ ...small, width: REST_W.production, flexShrink: 0, ...phoneFree }}>
               {m.productions.map((p) => t('byDie.production', { rev: p.rev || '—' })).join(', ')}
             </Typography>
           )}
@@ -424,8 +434,10 @@ const CatalogByDie: React.FC<Props> = ({ dies, thumbs, rated, active, isAdmin, c
   };
   const header = (
     <Box data-testid="by-die-header" sx={{ position: 'sticky', top: -SCROLLER_PAD_PX, zIndex: 2, bgcolor: 'var(--panel-2)', display: 'flex', alignItems: 'flex-end',
-      columnGap: 1, flexWrap: 'wrap', px: 1, py: 0.3, borderBottom: '1px solid var(--line-soft)', fontSize: 10, color: 'var(--text-3)' }}>
-      <Box sx={{ ...charsGrid }}>
+      columnGap: 1, flexWrap: 'wrap', px: 1, py: 0.3, borderBottom: '1px solid var(--line-soft)', fontSize: 10, color: 'var(--text-3)',
+      // a phone has no columns to head: what stays is the line that sorts, moved with the finger inside itself
+      [NARROW]: { top: -PHONE_PAD_PX, flexWrap: 'nowrap' } }}>
+      <Box sx={{ ...charsGrid, [NARROW]: { display: 'flex', columnGap: '14px', flexShrink: 1, minWidth: 0, overflowX: 'auto', '& > *': { flexShrink: 0 } } }}>
         <Box component="span">{t('byDie.col.motor')}</Box>
         {COLS.map((c) => (
           <Tooltip key={c.key} title={t('byDie.col.sortTip')}>
@@ -436,8 +448,8 @@ const CatalogByDie: React.FC<Props> = ({ dies, thumbs, rated, active, isAdmin, c
           </Tooltip>
         ))}
       </Box>
-      <Box component="span" sx={{ width: ACTIONS_W, flexShrink: 0 }} />
-      <Box sx={{ display: 'flex', columnGap: 1, flexWrap: 'wrap', flex: '1 1 320px', minWidth: 0 }}>
+      <Box component="span" sx={{ width: ACTIONS_W, flexShrink: 0, [NARROW]: { display: 'none' } }} />
+      <Box sx={{ display: 'flex', columnGap: 1, flexWrap: 'wrap', flex: '1 1 320px', minWidth: 0, [NARROW]: { display: 'none' } }}>
         <Box component="span" sx={{ width: REST_W.application, flexShrink: 0 }}>{t('byDie.col.application')}</Box>
         <Box component="span" sx={{ width: REST_W.marks, flexShrink: 0 }}>{t('byDie.col.marks')}</Box>
         {isAdmin && <Box component="span" sx={{ width: REST_W.projects, flexShrink: 0 }}>{t('byDie.col.projects')}</Box>}
@@ -450,8 +462,8 @@ const CatalogByDie: React.FC<Props> = ({ dies, thumbs, rated, active, isAdmin, c
 
   return (
     // NO overflow on the catalog itself on a desktop: an overflow box would become the sticky header's scroll container
-    // and the header would scroll away with the list (browser finding on #738); only a phone scrolls the table sideways
-    <Box data-testid="catalog-by-die" sx={{ display: 'flex', flexDirection: 'column', gap: 0.75, [NARROW]: { overflowX: 'auto' } }}>
+    // and the header would scroll away with the list (browser finding on #738); a phone gets cards, see phoneChars
+    <Box data-testid="catalog-by-die" sx={{ display: 'flex', flexDirection: 'column', gap: 0.75, minWidth: 0 }}>
       {topLine}
       {header}
       {groups.map((g) => (
@@ -459,16 +471,16 @@ const CatalogByDie: React.FC<Props> = ({ dies, thumbs, rated, active, isAdmin, c
           {g.blocks.map((b, bi) => (
             <Box key={b.sheet} data-testid="by-die-block" data-members={b.members.length}
               sx={{ px: 1, py: 0.4, ...(bi ? { borderTop: '1px solid var(--line-soft)' } : {}) }}>
-              <Box data-testid="by-die-head" sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap', bgcolor: 'var(--panel)', mx: -1, my: -0.4, px: 1, py: 0.4, [NARROW]: { gap: 0.5 } }}>
+              <Box data-testid="by-die-head" sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap', bgcolor: 'var(--panel)', mx: -1, my: -0.4, px: 1, py: 0.4, [NARROW]: { gap: 0.5, position: 'relative', pr: '30px' } }}>
                 <Box sx={{ lineHeight: 0, flexShrink: 0 }}>
                   <MotorThumbnail slots={b.die.slots ?? 0} poles={b.die.poles ?? 0} size={28} thumbSvg={thumbs(b.die) ?? undefined} />
                 </Box>
                 <Tooltip title={g.named ? g.family : ''}>
-                  <Typography noWrap sx={{ width: HEAD_W.name, flexShrink: 0, fontSize: 13, fontWeight: 800, color: g.named ? 'var(--text-0)' : 'var(--text-3)' }}>
+                  <Typography noWrap sx={{ width: HEAD_W.name, flexShrink: 0, [NARROW]: { width: 'auto', flexShrink: 1, minWidth: 0 }, fontSize: 13, fontWeight: 800, color: g.named ? 'var(--text-0)' : 'var(--text-3)' }}>
                     {g.named ? g.family : isAdmin ? t('byDie.noName') : t('byDie.otherMotors')}
                   </Typography>
                 </Tooltip>
-                <Typography noWrap sx={{ ...small, width: HEAD_W.size, flexShrink: 0, color: 'var(--text-2)' }}>
+                <Typography noWrap sx={{ ...small, width: HEAD_W.size, flexShrink: 0, color: 'var(--text-2)', [NARROW]: { width: 'auto', ml: 0.5 } }}>
                   Ø{fmt(b.die.stator_diameter, 0)} · {b.die.slots}s{b.die.poles}p
                 </Typography>
                 {/* the motor count wraps LAST on a narrow screen (after the markers), never the name */}
@@ -504,7 +516,7 @@ const CatalogByDie: React.FC<Props> = ({ dies, thumbs, rated, active, isAdmin, c
                 <Box sx={{ flex: 1 }} />
                 {canWrite && b.members.length === 1 && (
                   <IconButton size="small" aria-label={t('byDie.dieMenu')} data-testid="by-die-die-menu" onClick={(e) => setDieMenu({ el: e.currentTarget, die: b.die })}
-                    sx={{ p: 0.25, color: 'var(--text-4)' }}><MoreVertIcon sx={{ fontSize: 15 }} /></IconButton>
+                    sx={{ p: 0.25, color: 'var(--text-4)', [NARROW]: { position: 'absolute', top: 8, right: 4 } }}><MoreVertIcon sx={{ fontSize: 15 }} /></IconButton>
                 )}
               </Box>
               {sortBlock(b.motors).map(motorRow)}

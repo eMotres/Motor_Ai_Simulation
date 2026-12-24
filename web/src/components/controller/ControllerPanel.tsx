@@ -1063,6 +1063,8 @@ const ControllerPanel: React.FC = () => {
                 phase {fmt(P?.i_phase_rms_A, 0)} A · {P?.star_delta} ·
                 m {fmt(P?.modulation_index, 3)} · pf {fmt(P?.power_factor, 3)} ·
                 {` ${fmt(P?.f_carrier_hz, 0)} Hz carrier · ${fmt(P?.v_dc_V, 0)} V bus`}
+                {res.link_voltage?.v_dc_needed_V != null
+                  && ` · ${tx('lowestBus')} ${fmt(res.link_voltage.v_dc_needed_V, 0)} V`}
               </Typography>
             </Box>)}
         </Paper>

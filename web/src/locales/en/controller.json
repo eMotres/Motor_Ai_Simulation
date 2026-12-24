@@ -37,6 +37,7 @@
   "thermalInterface": "Thermal interface between the device's cooled face and the plate or heatsink, per device, in every cooling mode. It is as large as R_th(j-c) itself or larger, so it changes the answer.",
   "junctionToFluid": "junction to coolant",
   "interfaceAssumed": "assumed",
+  "lowestBus": "lowest bus for this point",
   "deadTime": "Dead time",
   "bothSwitchesOfALegOff": "Both switches of a leg off. The current then runs through a SiC body diode at ~4 V, so this is expensive — and it is what distorts the output voltage at every current zero crossing.",
   "carrier": "Carrier",

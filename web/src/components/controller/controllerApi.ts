@@ -142,6 +142,11 @@ export interface ControllerResult {
   conduction_direction?: { reverse_share: number; forward_share: number; note: string };
   /** PWM current ripple / THD — ``status`` says whether it was computed. */
   ripple?: RippleResult;
+  /** The lowest DC link this point needs, the bridge's own voltage loss
+   *  included, and whether the empty pack still gives it. */
+  link_voltage?: { v_dc_needed_V: number | null; v_dc_needed_svpwm_V: number | null;
+                   v_lost_per_leg_V: number; pack_v_min_V: number | null;
+                   reached_on_empty_pack: boolean | null };
   settings: Record<string, any>;
   waveforms: { f_elec_hz: number; t_s: number[];
                coils: Record<string, { bridge: string; v_V: number[]; i_A: number[];

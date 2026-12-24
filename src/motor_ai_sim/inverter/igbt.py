@@ -59,6 +59,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 
 from motor_ai_sim.inverter import waveforms as wf
+from motor_ai_sim.inverter.link_voltage import link_voltage_block
 from motor_ai_sim.inverter.devices import (CardError, DeviceCard, _num,
                                            interp)
 
@@ -1048,6 +1049,21 @@ def solve_igbt_controller(ctx: Dict[str, Any]) -> Dict[str, Any]:
                                  f_sw=f_sw, pmod=pmod, lag_deg=ctx["lag_deg"],
                                  sd=ctx["sd"], warnings=warnings)
 
+    # ── is the link high enough, and still on the empty pack ───────────────
+    et, ed = min(tj_t, t_cap), min(tj_d, t_cap)
+
+    def _drop_of(n: int):
+        def drop(i: float, d: float) -> float:
+            w = min(max(d - dead_s * f_sw, 0.0), 1.0)
+            return (w * card.v_ce_V(i / n, et) + (1.0 - w) * card.v_f_V(i / n, ed)
+                    + card.r_lead_ohm * include_lead * i / n)
+        return drop
+
+    link_out = link_voltage_block(
+        topo=topo, legs_spec=legs_spec, m_by_bridge=m_by_bridge, v_dc=v_dc,
+        f_sw=f_sw, dead_s=dead_s, m_lin=ctx["m_lin"], pmod=pmod, drop_of=_drop_of,
+        pack_v_min=req.get("_pack_v_min_V"), warnings=warnings)
+
     # ── the linear forms, at the solved temperatures ───────────────────────
     i_fit = max(i_pk, 1.0)
     fit_t = card.linear_fit("igbt", min(tj_t, t_cap), i_fit)
@@ -1172,6 +1188,7 @@ def solve_igbt_controller(ctx: Dict[str, Any]) -> Dict[str, Any]:
             "r_lead_mohm": round(card.r_lead_ohm * 1e3, 4),
         },
         "ripple": ripple_out,
+        "link_voltage": link_out,
         "efficiency": {
             "inverter": None if eta_inv is None else round(eta_inv, 5),
             "inverter_definition": ("(P_ac - P_loss) / P_ac — generator: the machine's "

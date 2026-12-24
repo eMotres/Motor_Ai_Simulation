@@ -64,6 +64,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 
 from motor_ai_sim.inverter import waveforms as wf
+from motor_ai_sim.inverter.link_voltage import link_voltage_block
 from motor_ai_sim.inverter.devices import (DeviceCard, CardError, get_device,
                                            SWITCHING_SOURCES)
 from motor_ai_sim.inverter.topology import (Bridge, Coil, Topology,
@@ -1812,6 +1813,18 @@ def solve_controller(req: Dict[str, Any]) -> Dict[str, Any]:
     waves = wf.coil_waveforms(
         bridges=topo.bridges, setup=st0, legs=legs_spec, r_ds_ohm=r_ds / max(n_par, 1),
         v_sd=_v_sd, dead_samples=dead_n)
+    # ── is the link high enough, and still on the empty pack ───────────────
+    f_dt = min(2.0 * dead_s * f_sw, 1.0)
+    r_mean = float(np.mean([r["r_ds_on_mohm"] for r in per_leg.values()])) * 1e-3
+
+    def _drop_of(n: int) -> Callable[[float, float], float]:
+        return lambda i, d: ((1.0 - f_dt) * r_mean * i / n
+                             + (f_dt * _vsd1(i / n) if f_dt > 0.0 else 0.0))
+
+    link_out = link_voltage_block(
+        topo=topo, legs_spec=legs_spec, m_by_bridge=m_by_bridge, v_dc=v_dc,
+        f_sw=f_sw, dead_s=dead_s, m_lin=m_lin, pmod=pmod, drop_of=_drop_of,
+        pack_v_min=req.get("_pack_v_min_V"), warnings=warnings)
     waves["dead_time_error_V"] = round(
         float(dead_us * 1e-6 * st0.f_carrier_eff_hz
               * (v_dc + 2.0 * _vsd1(i_ph / a_par * math.sqrt(2.0)
@@ -1951,6 +1964,7 @@ def solve_controller(req: Dict[str, Any]) -> Dict[str, Any]:
                      "IGBT/diode pair it would be the diode's share"),
         },
         "ripple": ripple_out,
+        "link_voltage": link_out,
         "efficiency": {
             "inverter": None if eta_inv is None else round(eta_inv, 5),
             "inverter_definition": ("(P_ac - P_loss) / P_ac — generator: the "

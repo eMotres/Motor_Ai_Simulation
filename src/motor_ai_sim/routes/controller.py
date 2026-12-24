@@ -1121,7 +1121,9 @@ _KEY_FIELDS_OPTIONAL = ("switching_source", "r_g_off_ext_ohm", "l_sigma_nH",
                         "thd_limit_pct", "ripple_sampling",
                         "ripple_voltage_angle_deg", "ripple_samples_per_carrier",
                         # 2026-09-28: six-phase winding (sets + its own L_xy)
-                        "_six_slot_set", "_six_lxy_pct")
+                        "_six_slot_set", "_six_lxy_pct",
+                        # 2026-12-24: the empty pack the point is held against
+                        "_pack_v_min_V")
 
 
 def _card_digest(part: Any) -> Optional[str]:
@@ -1150,7 +1152,9 @@ def _history_key(req: Dict[str, Any]) -> str:
     # 2026-09-27: the default basis moved to the vendor SPICE model for every
     # device with a table (and the datasheet fallback's R_G / V_dc rules were
     # corrected) — no earlier result may be served for a new solve.
-    p["loss_basis_rev"] = "spice-uniform-2026-09-27"
+    # 2026-12-24: interface default, direct cooling, the card's own gate drive,
+    # the link check — same rule.
+    p["loss_basis_rev"] = "controller-review-2026-12-24"
     p["cooling"] = _RH.round_floats(dict(req.get("cooling") or {}), 6)
     p["par_by_bridge"] = sorted(
         f"{k}={v}" for k, v in (req.get("devices_parallel_by_bridge") or {}).items())
@@ -1293,6 +1297,9 @@ def _build_request(body: Dict[str, Any],
                        if duty.get("v_dc_V") is not None else None))
     if _vd["V"] is not None:
         req["v_dc_V"], sources["v_dc_V"] = _vd["V"], _vd["source"]
+        empty = _DS.empty_pack_v(cfg_doc, _vd["V"])
+        if empty is not None:
+            req["_pack_v_min_V"] = empty
     _fc = _DS.resolve_carrier(
         cfg_doc, duty=(duty.get("duty") or body.get("duty")),
         request=body.get("f_carrier_hz"),

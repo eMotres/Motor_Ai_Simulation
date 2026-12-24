@@ -1005,6 +1005,25 @@ def _f(v: Any, name: str, *, default: Optional[float] = None,
     return x
 
 
+#: Below this output frequency the period-averaged junction temperature is not
+#: the peak: the junction-to-case time constants of the module cards run from
+#: 57 ms (the IGBT module's slowest) to about 1 s (the pin-fin six-packs, most
+#: of whose resistance settles in 30 to 300 ms).  At 10 Hz a 57 ms junction
+#: swings by about a quarter of its mean rise, 1 / (2 pi f tau); at standstill
+#: it follows the current entirely.
+LOW_OUTPUT_HZ = 10.0
+
+
+def standstill_warning(*, f_el: float, p_dev_W: float, t_hold_c: float,
+                       t_avg_c: float, t_lim_c: float) -> str:
+    return (f"{f_el:.3g} Hz at the output: one switch carries the current peak for "
+            f"{500.0 / f_el:.0f} ms at a time and its junction follows; the "
+            f"{t_avg_c:.0f} degC above are the average over the period. Held in "
+            f"the worst position, one device gives {p_dev_W:.0f} W and reaches at "
+            f"least {t_hold_c:.0f} degC"
+            + (f", above its {t_lim_c:.0f} degC limit" if t_hold_c > t_lim_c else ""))
+
+
 def carrier_shifts(req: Dict[str, Any], topo: Topology) -> Dict[str, float]:
     """Interleaving of two three-phase inverters on one link: the second one's
     carrier runs ahead by ``carrier_interleave_deg``.  The ripple block, the DC
@@ -1655,6 +1674,24 @@ def solve_controller(req: Dict[str, Any]) -> Dict[str, Any]:
             break
         t_j = t_j + 0.6 * (t_new - t_j)          # damped, R(T) is convex
     converged = iters < _MAX_ITER and not diverged
+
+    if f_el < LOW_OUTPUT_HZ and not diverged:
+        hold = (0.0, 0.0)
+        for b in topo.bridges:
+            npb = max(int(b.devices_parallel), 1)
+            i_top = max(abs(legs_spec[(b.id, lg.name)]["i_peak_A"]) for lg in b.legs)
+            h = _leg_losses(card=card, i_leg=np.full(4, i_top), n_par=npb, f_sw=f_sw,
+                            t_j_c=min(t_j, t_cap), v_dc=v_dc, v_gs_on=v_gs_on,
+                            v_gs_off=v_gs_off, r_g=r_g, dead_time_s=dead_s,
+                            e_oss_policy=policy, switching_source=sw_src,
+                            r_g_off=r_g_off, l_sigma_nH=l_sig)
+            d_on = min(0.5 * (1.0 + m_by_bridge[b.id]), 1.0)
+            p_d = (d_on * h["p_conduction_W"] + h["p_switching_on_W"]
+                   + h["p_switching_off_W"] + h["p_e_oss_W"]) / npb
+            hold = max(hold, (t_case + p_d * r_dev, p_d))
+        warnings.append(standstill_warning(
+            f_el=f_el, p_dev_W=hold[1], t_hold_c=hold[0], t_avg_c=t_j,
+            t_lim_c=card.t_j_max_c))
 
     # ── per switch / per device / per bridge ───────────────────────────────
     bridges_out: List[Dict[str, Any]] = []

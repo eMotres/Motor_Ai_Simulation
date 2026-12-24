@@ -932,6 +932,23 @@ def solve_igbt_controller(ctx: Dict[str, Any]) -> Dict[str, Any]:
         tj_d += 0.6 * (new_d - tj_d)
     converged = iters < _MAX_ITER and not diverged
 
+    if f_el < L.LOW_OUTPUT_HZ and not diverged:
+        hold = (0.0, 0.0)
+        for b in topo.bridges:
+            npb = max(int(b.devices_parallel), 1)
+            i_top = max(abs(legs_spec[(b.id, lg.name)]["i_peak_A"]) for lg in b.legs)
+            h = igbt_leg_losses(card=card, i_leg=np.full(4, i_top),
+                                duty=np.full(4, min(0.5 * (1.0 + m_by_bridge[b.id]), 1.0)),
+                                n_par=npb, f_sw=f_sw, t_j_igbt_c=min(tj_t, t_cap),
+                                t_j_diode_c=min(tj_d, t_cap), v_dc=v_dc, r_g_on=r_g,
+                                r_g_off=r_g_off, dead_time_s=dead_s,
+                                include_lead=include_lead)
+            hold = max(hold, (t_case + (h["p_total_W"] * r_pos + h["p_igbt_W"] * r_jc_t) / npb,
+                              h["p_igbt_W"] / npb))
+        warnings.append(L.standstill_warning(
+            f_el=f_el, p_dev_W=hold[1], t_hold_c=hold[0], t_avg_c=max(tj_t, tj_d),
+            t_lim_c=card.t_j_max_c))
+
     # ── per leg / per bridge ───────────────────────────────────────────────
     split = {k: 0.0 for k in ("igbt_conduction_W", "diode_conduction_W", "lead_W",
                               "on_W", "off_W", "rr_W")}

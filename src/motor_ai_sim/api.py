@@ -362,6 +362,18 @@ from motor_ai_sim import api_errors as _api_errors  # noqa: E402
 _api_errors.install(app)
 
 
+# A store file that exists but cannot be read is never written over
+# (json_store.mutate_json): the change is refused, and the person is told that
+# nothing was saved instead of getting a bare 500.
+from motor_ai_sim.json_store import StoreUnreadable as _StoreUnreadable  # noqa: E402
+
+
+@app.exception_handler(_StoreUnreadable)
+async def _store_unreadable_handler(request, exc: _StoreUnreadable):
+    return JSONResponse(status_code=503,
+                        content=_api_errors.error_body(503, str(exc)))
+
+
 app.include_router(geometry_router)
 app.include_router(fusion_router)
 app.include_router(pipeline_router)

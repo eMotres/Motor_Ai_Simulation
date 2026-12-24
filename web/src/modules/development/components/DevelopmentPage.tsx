@@ -87,6 +87,7 @@ import AgentPendingPanel from './AgentPendingPanel';
   import { appLinkPath, newProjectIntent, parseAppLink, takeBareAtLoad, type AppLink } from '../../../lib/appLink';
   import DigestSettings from '../../../components/digest/DigestSettings';
   import { PROJECT_TYPES, projectTypeOf, setProjectType, type ProjectType } from '../projectType';
+import { hasMotorsTab } from '../projectTabs';
   import ProjectTypeIcon from './ProjectTypeIcon';
   import TypedSpecForm from './TypedSpecForm';
   import ControllerSpecForm from './ControllerSpecForm';
@@ -522,6 +523,8 @@ export default function DevelopmentPage() {
   const projectKind = projectTypeOf(selected);
   const isController = projectKind === 'controller';      // the controller form: no motor assistant, no motor completeness
   const isMotorProject = projectKind === 'motor';         // the motor specification, its completeness and its status bar (propeller / other: their own forms)
+  const motorsTab = hasMotorsTab(projectKind, Math.max(motors.length, selected?.linked_motors?.length ?? 0));   // the tabs follow the project's type (owner 2026-12-24)
+  useEffect(() => { if (view === 'motors' && selected && !motorsTab) setView('specification'); }, [view, selected, motorsTab]);   // a remembered or linked Motors view
   const specShown = view === 'specification' && !!selected && !!spec && isMotorProject;
   useEffect(() => {
     if (!specShown || !selected) { setAssistantSpec(null); return undefined; }
@@ -830,14 +833,15 @@ export default function DevelopmentPage() {
   </Box>;
   // "+ Link motor", "Latest / All versions" and the activity chip of the Motors & results page: they sit in the SAME row as "Updates by e-mail"
   // (DigestSettings `actions`) when that row is shown, else in a row of their own (owner 2026-11-26)
+  const linkMotorButton = canManageGlobally && <Button size="small" startIcon={<AddIcon />} onClick={async () => { if (selected) { try { setPicker(await developmentApi.motorPicker(selected.id)); setLinkOpen(true); } catch (e) { setError(e instanceof Error ? e.message : String(e)); } } }}>{tr('linkMotor')}</Button>;
   const motorsActions = view === 'motors' && !isController ? <>
         <ActivityChip rows={activityRows} t={tr} />
-        {canManageGlobally && <Button size="small" startIcon={<AddIcon />} onClick={async () => { if (selected) { try { setPicker(await developmentApi.motorPicker(selected.id)); setLinkOpen(true); } catch (e) { setError(e instanceof Error ? e.message : String(e)); } } }}>{tr('linkMotor')}</Button>}
+        {linkMotorButton}
         <Tooltip title={tr('versionView.tip')}><ToggleButtonGroup exclusive size="small" value={showAllVersions ? 'all' : 'latest'} onChange={(_, next: 'latest' | 'all' | null) => { if (next) changeShowAllVersions(next === 'all'); }} aria-label={tr('versionView.label')}>
           <ToggleButton value="latest" sx={{ textTransform: 'none', px: 1.2, py: 0.2, fontSize: 11 }}>{tr('versionView.latest')}</ToggleButton>
           <ToggleButton value="all" sx={{ textTransform: 'none', px: 1.2, py: 0.2, fontSize: 11 }}>{tr('versionView.all')}</ToggleButton>
         </ToggleButtonGroup></Tooltip>
-</> : null;
+</> : view === 'specification' && !motorsTab ? linkMotorButton : null;
   return <Box sx={{ p: 2, overflowY: 'auto', height: '100%', width: '100%' }}>
     <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1.5, flexWrap: 'wrap' }}><Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flex: 1, minWidth: 0, [NARROW]: { flex: '1 1 100%' } }}>{selected.cover_version && <ProjectCover projectId={selected.id} version={selected.cover_version} height={36} alt={selected.title} sx={{ width: 54, flexShrink: 0, mr: 0.5 }} />}<Tooltip title={selected.customer_org || ''}><Typography sx={{ fontSize: 17, fontWeight: 800, color: 'var(--text-0)' }}>{selected.title}</Typography></Tooltip>{canManageGlobally && <Tooltip title={tr('renameProjectTip')}><IconButton size="small" data-testid="rename-project" aria-label={tr('renameProject')} disabled={busy} onClick={() => setRenameTo(selected.title)} sx={{ color: 'var(--text-3)' }}><EditOutlinedIcon sx={{ fontSize: 16 }} /></IconButton></Tooltip>}</Box>{isAdmin ? <ProjectTypeSelect value={projectTypeOf(selected)} busy={busy} onChange={setPendingType} ct={ct} /> : !isMotorProject && <Chip size="small" data-testid="project-type-chip" icon={<ProjectTypeIcon type={projectKind} size={15} />} label={ct(`type.${projectKind}`)} />}{view === 'specification' && isMotorProject && specView.mode && <SpecViewSwitch mode={specView.mode} onChange={specView.byHand} tr={tr} />}{view !== 'specification' && isMotorProject && <Chip size="small" label={tr('completeness', { filled: completeCounts.filled, total: completeCounts.total })} />}{!canEditSpec && view !== 'specification' && isMotorProject && <Tooltip title={tr('specReadOnlyTip')}><Chip size="small" label={tr('specReadOnly')} /></Tooltip>}{staffLists && <DisplayStateRowControl rec={displayStates?.projects[selected.id]} busy={busy} onChange={(next, reason) => setProjectState(selected, next, reason)} />}<HelpTip title={tr(canManageGlobally ? 'projectStatusTip' : 'projectStatusTipCustomer')} />{canManageGlobally && allowedProjectStatuses(canManageGlobally, selected.status).length > 1 ? <><Typography sx={{ fontSize: 12, color: 'var(--text-2)' }}>{tr('statusLabel')}</Typography><Select size="small" value={selected.status} disabled={busy} onChange={(e) => setPendingProjectStatus(proposeProjectStatus(selected.id, selected.status, e.target.value as ProjectSummary['status']))} aria-label={tr('statusLabel')}>{allowedProjectStatuses(canManageGlobally, selected.status).map((s) => <MenuItem key={s} value={s}>{tr(`status.${s}`)}</MenuItem>)}</Select></> : <Typography sx={{ fontSize: 12, color: 'var(--text-2)' }}>{tr('statusLabel')}: {statusText(selected.status, selected.spec_submitted)}</Typography>}{!canManageGlobally && canEditProject && ['spec', 'design', 'simulation'].includes(selected.status) && <Button size="small" disabled={busy} onClick={() => setPendingProjectStatus(proposeProjectStatus(selected.id, selected.status, 'closed'))}>{tr('closeProject')}</Button>}</Box>
     {canEditSpec && <DigestSettings target={{ kind: 'project', id: selected.id }} actions={motorsActions} />}
@@ -850,7 +854,7 @@ export default function DevelopmentPage() {
       <Box sx={{ minWidth: 0, flex: 1 }}>
       <SubTabs value={view} onChange={(v) => void openTab(v)} ariaLabel={selected.title} items={[
         { id: 'specification', label: tr('tabs.specification') },
-        { id: 'motors', label: isController ? ct('tabs.controllerSim') : tr('tabs.motors') },   // owner 2026-11-23: "Controller sim"
+        ...(motorsTab ? [{ id: 'motors' as const, label: isController ? ct('tabs.controllerSim') : tr('tabs.motors') }] : []),   // owner 2026-11-23: "Controller sim"
         { id: 'messages', label: projectUnread(selected) > 0 ? <Tooltip title={tr('unread.tip', { count: projectUnread(selected) })}><span>{tr('tabs.messages')} <Chip size="small" color="primary" label={unreadLabel(projectUnread(selected))} sx={{ height: 16, fontSize: 10, ml: 0.5 }} /></span></Tooltip> : tr('tabs.messages') },
         { id: 'documents' as const, label: tr('tabs.documents') },
         { id: 'model3d' as const, label: <ProjectModel3DTabLabel /> },   // the SAME viewer as Configure (owner 2026-11-22)

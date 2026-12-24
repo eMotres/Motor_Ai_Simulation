@@ -17,6 +17,12 @@ import pytest
 
 from motor_ai_sim import config_move as CM
 from motor_ai_sim import die_rename as DRN
+from tests.test_config_move import CFG as M_CFG
+from tests.test_config_move import DST as M_DST
+from tests.test_config_move import SIB as M_SIB
+from tests.test_config_move import SRC as M_SRC
+from tests.test_config_move import _move as move_config
+from tests.test_config_move import world as move_world  # noqa: F401 - the fixture
 from tests.test_config_rename import CFG as C_CFG
 from tests.test_config_rename import DIE as C_DIE
 from tests.test_config_rename import NEW as C_NEW
@@ -99,6 +105,65 @@ def test_a_workspace_die_a_cost_estimate_names_is_linked(die_world):  # noqa: F8
     _write(PS.path_for(PROJECT) / "cost_estimate" / "estimate.json", {
         "version": 2, "revision": 1, "settings": {"target_motor": {"die": OTHER, "config": "L1"}}, "iterations": []})
     assert set(DRN.linked_stores(fam, OTHER, die_world / "dies" / OTHER)) - before == {"project_files"}
+
+
+# ── purchases of one production for another ───────────────────────────────────────────────────────────────────────────────
+
+ELSEWHERE = ("ANOTHER 20", "L5")
+
+
+def _purchase(world: Path, home: tuple, bought_for: list) -> None:
+    """A shop order stored in the production ``home``: 10 pieces at 2.00 EUR for each production of ``bought_for``."""
+    from motor_ai_sim.production import shop_orders as SO
+    from motor_ai_sim.production.store import _safe_slug
+    _write(world / "production" / _safe_slug(home[0]) / _safe_slug(home[1]) / SO.FILE, {"orders": [{
+        "id": "shp_1", "number": "S-1", "kind": "shop", "shop": "a shop", "currency": "EUR", "status": "received", "fees": [],
+        "lines": [{"line_id": f"l{i}", "code": f"c{i}", "qty": 10, "unit_price": 2.0, "to_stock": 0,
+                   "allocations": [{"die": d, "config": c, "part_id": "", "qty": 10}]} for i, (d, c) in enumerate(bought_for)]}]})
+
+
+def _bought_for(die: str, cfg: str) -> int:
+    from motor_ai_sim.production import shop_orders as SO
+    return sum(b["landed_cents"] for b in SO.allocated_to(die, cfg))
+
+
+def test_a_die_rename_keeps_the_purchases_other_productions_made_for_it(die_world):  # noqa: F811
+    _purchase(die_world, ELSEWHERE, [(OLD, CFG), ELSEWHERE])
+    _purchase(die_world, (OLD, CFG), [(OLD, CFG), ELSEWHERE])
+    assert (_bought_for(OLD, CFG), _bought_for(*ELSEWHERE)) == (4000, 4000)
+    plan = rename_die(die_world, dry_run=True)
+    assert len([c for c in plan["changes"] if c["store"] == "shop_allocations"]) == 1      # its own orders move with its folder
+    rename_die(die_world)
+    assert (_bought_for(NEW, CFG), _bought_for(OLD, CFG), _bought_for(*ELSEWHERE)) == (4000, 0, 4000)
+
+
+def test_a_configuration_rename_keeps_the_purchases_other_productions_made_for_it(cfg_world):  # noqa: F811
+    _purchase(cfg_world, (C_DIE, C_SIB), [(C_DIE, C_CFG), (C_DIE, C_SIB)])
+    _purchase(cfg_world, (C_DIE, C_CFG), [(C_DIE, C_CFG), (C_DIE, C_SIB)])
+    rename_config()
+    assert (_bought_for(C_DIE, C_NEW), _bought_for(C_DIE, C_CFG), _bought_for(C_DIE, C_SIB)) == (4000, 0, 4000)
+
+
+def test_a_configuration_move_takes_only_its_own_purchases(move_world):  # noqa: F811
+    """The moved production had bought for its sibling as well: the sibling stays on the source die, and so does its share."""
+    _purchase(move_world, (M_SRC, M_CFG), [(M_SRC, M_CFG), (M_SRC, M_SIB)])
+    _purchase(move_world, (M_SRC, M_SIB), [(M_SRC, M_CFG), (M_SRC, M_SIB)])
+    move_config()
+    assert (_bought_for(M_DST, M_CFG), _bought_for(M_SRC, M_CFG)) == (4000, 0)
+    assert (_bought_for(M_SRC, M_SIB), _bought_for(M_DST, M_SIB)) == (4000, 0)
+
+
+def test_a_message_posted_during_the_move_stays(tmp_path):
+    """The records of a folder that moved are rewritten as they are NOW, not as they were when the plan was read."""
+    p = tmp_path / "production" / "threads.json"
+    _write(p, {"die": "old", "messages": ["first"]})
+    planned = [Path("threads.json")]
+    _write(p, {"die": "old", "messages": ["first", "posted meanwhile"]})
+    ctx = SimpleNamespace(undo=[])
+    DRN.rewrite_records(ctx, p.parent, planned, lambda doc: DRN.walk_replace(doc, "old", "new"))
+    assert _read(p) == {"die": "new", "messages": ["first", "posted meanwhile"]}
+    ctx.undo[0]()
+    assert _read(p) == {"die": "old", "messages": ["first", "posted meanwhile"]}
 
 
 # ── the activity digest of the production ─────────────────────────────────────────────────────────────────────────────────
@@ -263,6 +328,7 @@ def test_a_failed_die_rename_restores_the_links(die_world, monkeypatch):  # noqa
     _project_documents(PROJECT, OLD, CFG, (OTHER, "L1"))
     _remember(die_world / "ws", OLD, CFG)
     _digest_records(die_world, monkeypatch, OLD, CFG, (NEW, CFG))
+    _purchase(die_world, ELSEWHERE, [(OLD, CFG), ELSEWHERE])
     before = _tree_digest(die_world)
     monkeypatch.setattr(DRN, "GLOBAL_STEPS", DRN.GLOBAL_STEPS + (_boom,))
     with pytest.raises(RuntimeError, match="disk full"):
@@ -275,6 +341,7 @@ def test_a_failed_configuration_rename_restores_the_links(cfg_world, monkeypatch
     _project_documents(C_PROJECT, C_DIE, C_CFG, (C_DIE, C_SIB))
     _remember(cfg_world / "ws", C_DIE, C_CFG)
     _digest_records(cfg_world, monkeypatch, C_DIE, C_CFG, (C_DIE, C_NEW))
+    _purchase(cfg_world, (C_DIE, C_SIB), [(C_DIE, C_CFG), (C_DIE, C_SIB)])
     before = cfg_digest(cfg_world)
     monkeypatch.setattr(CM, "GLOBAL_STEPS", CM.GLOBAL_STEPS + (_boom,))
     with pytest.raises((RuntimeError, HTTPException)):

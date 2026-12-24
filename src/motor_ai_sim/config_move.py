@@ -49,6 +49,7 @@ MOVE retargets (``"<die>/<cfg>"`` -> ``"<target>/<cfg>"``):
   project_timeline ``production`` of every project's timeline: the motor whose production drives the forecast (same rule)
   production, motor_tests, cad_models, cad_rebuild_queue: their per-configuration folders and the
                    ``die`` / ``config`` their JSON records name
+  shop_allocations the purchases of OTHER productions that name this one (``shop_orders.json``)
   digests          the activity digest of the production (``digest/store.py``): who receives it and how, its
                    period, the draft that waits
   motor_revisions  (rename only, see above)
@@ -87,7 +88,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 from motor_ai_sim.die_rename import (PROJECT_MOTOR_ROWS, _null_cm, _read_bytes, _restore_bytes, follow_digest,
-                                     follow_project_files, follow_saved_choices, walk_replace)
+                                     follow_project_files, follow_saved_choices, follow_shop_allocations, rewrite_records)
 
 log = logging.getLogger(__name__)
 
@@ -198,14 +199,17 @@ def _json_rewrite(ctx: Ctx, store: str, path: Path, mutate: Callable[[Any], int]
 
 def _walk_records(ctx: Ctx, obj: Any) -> int:
     """Rewrite, in place, what a JSON record of the configuration's OWN folder (production, tests, CAD) names:
-    a move rewrites every ``die`` (as ``die_rename.walk_replace``), a rename every ``config`` equal to the old
+    a move rewrites the ``die`` of a mapping that names no configuration or this one (a purchase allocated to ANOTHER
+    configuration of the source die stays with that one: it does not move), a rename every ``config`` equal to the old
     name in a mapping whose ``die`` is absent or the configuration's die.  Returns how many values changed."""
-    if not ctx.renaming:
-        return walk_replace(obj, ctx.die, ctx.dst)
     n = 0
     if isinstance(obj, dict):
-        if (isinstance(obj.get("config"), str) and obj["config"] == ctx.cfg
-                and str(obj.get("die") or ctx.die).casefold() == ctx.die.casefold()):
+        cfg = obj.get("config")
+        if not ctx.renaming:
+            if obj.get("die") == ctx.die and (not isinstance(cfg, str) or cfg.casefold() in ("", ctx.cfg.casefold())):
+                obj["die"] = ctx.dst
+                n += 1
+        elif cfg == ctx.cfg and str(obj.get("die") or ctx.die).casefold() == ctx.die.casefold():
             obj["config"] = ctx.new_cfg
             n += 1
         for v in obj.values():
@@ -753,16 +757,7 @@ def _config_folder_move(ctx: Ctx, store: str, root: Path, old_dir: Path, new_dir
         ctx.undo.append(lambda: new_dir.rename(old_dir))
     else:
         new_dir = old_dir
-    from motor_ai_sim import json_store
-    for rel, raw in originals.items():
-        p = new_dir / rel
-        try:
-            doc = json.loads((raw or b"{}").decode("utf-8"))
-        except (ValueError, UnicodeDecodeError):
-            continue
-        if _walk_records(ctx, doc):
-            json_store.atomic_write_json(p, doc)
-            ctx.undo.append(lambda p=p, b=raw: _restore_bytes(p, b))
+    rewrite_records(ctx, new_dir, originals, lambda doc: _walk_records(ctx, doc))
     if audit is not None:
         ctx.after.append(audit)
 
@@ -1009,6 +1004,20 @@ def step_project_files(ctx: Ctx) -> None:
                          {"from": ctx.old_key, "to": ctx.new_key, "why": f"config.{ctx.mode}"})
 
 
+def step_shop_allocations(ctx: Ctx) -> None:
+    """The purchases of other productions that were allocated to this configuration's production."""
+    if ctx.copy:
+        return
+    from motor_ai_sim.production import store as PR
+    slug = PR._safe_slug
+    die, cfg = (ctx.die, ctx.cfg) if ctx.dry_run else (ctx.dst, ctx.new_cfg)
+    try:
+        own = PR.production_root() / slug(die) / slug(cfg)
+    except Exception:                                       # noqa: BLE001
+        return
+    follow_shop_allocations(ctx, _json_rewrite, own, lambda ref: ctx.is_pair(ref.get("die"), ref.get("config")), ctx.retarget)
+
+
 def step_digest(ctx: Ctx) -> None:
     """The activity digest of the configuration's production; a copy has no production."""
     if not ctx.copy:
@@ -1169,7 +1178,7 @@ def step_config_archive(ctx: Ctx) -> None:
 LOCAL_STEPS = (step_files, step_optimization_runs, step_fields, step_duty_results, step_context, step_workspace_memory,
                step_catalog_cards)
 GLOBAL_STEPS = (step_grants, step_projects, step_project_files, step_production_spec_config, step_production,
-                step_digest, step_motor_tests, step_motor_revisions, step_display_state, step_production_lifecycle, step_object_registry, step_public_documents, step_cad,
+                step_shop_allocations, step_digest, step_motor_tests, step_motor_revisions, step_display_state, step_production_lifecycle, step_object_registry, step_public_documents, step_cad,
                 step_manual)
 #: configuration archive (coordinator 2026-11-22; round 3 of #820): the new name archived first, the old name dropped LAST,
 #: after the source file is gone - a reader never sees either name active while the files move

@@ -514,6 +514,19 @@ class IgbtModuleCard(DeviceCard):
             log.debug("device catalog_ref unavailable", exc_info=True)
         return out
 
+    def request_defaults(self) -> Dict[str, Any]:
+        """What :func:`solve_igbt_controller` takes for the fields a request
+        leaves blank (the page's placeholders)."""
+        from motor_ai_sim.inverter import losses as L
+        v_on, v_off = self.gate_reference()
+        r_cs = self.r_th_cs_k_w
+        return {
+            "r_g_ext_ohm": self.r_g_ref_ohm,
+            "v_gs_on_V": v_on, "v_gs_off_V": v_off,
+            "dead_time_us": DEFAULT_DEAD_TIME_US,
+            "r_tim_k_w": L.DEFAULT_TIM_K_W if r_cs is None else float(r_cs),
+        }
+
     def row(self, *, i_switch_rms_A: Optional[float] = None) -> Dict[str, Any]:
         rat = self.doc.get("ratings") or {}
         v800 = lambda f, t: round(f(800.0, t), 3)           # noqa: E731
@@ -554,6 +567,7 @@ class IgbtModuleCard(DeviceCard):
             "image": self.doc.get("image"),
             "package_svg": self.package_outline_svg(),
             "footprint": _footprint(self.doc),
+            "defaults": self.request_defaults(),
             "suggested_parallel": (None if i_switch_rms_A is None else
                                    self.suggested_parallel(i_switch_rms_A)),
             "datasheet_url": self.doc.get("datasheet_url"),

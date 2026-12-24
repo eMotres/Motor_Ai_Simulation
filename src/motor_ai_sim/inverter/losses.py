@@ -74,7 +74,7 @@ log = logging.getLogger(__name__)
 
 __all__ = ["ControllerRefusal", "ColdPlate", "AirForcedCooling",
            "AirStillCooling", "COOLING_MODES", "solve_controller", "limit_rows",
-           "DEFAULT_TIM_K_W", "TOL_K", "E_OSS_POLICIES", "SET_SPLITS",
+           "DEFAULT_TIM_K_W", "DEFAULT_DEAD_TIME_US", "TOL_K", "E_OSS_POLICIES", "SET_SPLITS",
            "V_DSS_WARN_FRACTION", "POWER_DIRECTIONS"]
 
 #: Bus utilisation above this fraction of V_DSS is a DESIGN WARNING, not a
@@ -113,6 +113,9 @@ _MAX_ITER = 80
 #: It is an INPUT and it is reported, because it is comparable with R_th(j-c)
 #: itself (0.1 K/W) and therefore changes the answer.
 DEFAULT_TIM_K_W = 0.03
+
+#: Dead time of a MOSFET leg when the request states none [us].
+DEFAULT_DEAD_TIME_US = 0.5
 
 E_OSS_POLICIES = ("included_in_eon", "added")
 
@@ -1430,7 +1433,8 @@ def solve_controller(req: Dict[str, Any]) -> Dict[str, Any]:
             plate = replace(plate, r_override_k_w=None, r_override_coolant=None,
                             r_override_flow_lpm=None)
 
-    dead_us = _f(req.get("dead_time_us"), "dead_time_us", default=0.5)
+    dead_us = _f(req.get("dead_time_us"), "dead_time_us",
+                 default=DEFAULT_DEAD_TIME_US)
     if dead_us < 0.0:
         raise ControllerRefusal("dead_time_us cannot be negative", ["dead_time_us"])
     dead_s = dead_us * 1e-6
@@ -1439,7 +1443,7 @@ def solve_controller(req: Dict[str, Any]) -> Dict[str, Any]:
     v_gs_off = _f(req.get("v_gs_off_V"), "v_gs_off_V",
                   default=card.v_gs_off_default_V)
     r_g = req.get("r_g_ext_ohm")
-    r_g = None if r_g is None else _f(r_g, "r_g_ext_ohm")
+    r_g = card.r_g_ref_ohm if r_g is None else _f(r_g, "r_g_ext_ohm")
     # Owner 2026-09-23: the switching energies may come from the vendor's
     # SPICE model instead of the datasheet curves — an OPTIONAL second
     # source, default "datasheet" (the card's own ``switching_source`` field

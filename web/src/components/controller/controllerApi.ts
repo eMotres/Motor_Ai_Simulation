@@ -29,6 +29,11 @@ export interface DeviceRow {
   package_svg?: string;
   /** The PCB side of the card — null when the card has no footprint block. */
   footprint?: DeviceFootprint | null;
+  /** What the solve takes for a field left blank — this device's own gate
+   *  drive, dead time and thermal interface; shown as the placeholders. */
+  defaults?: { r_g_ext_ohm: number | null; v_gs_on_V: number | null;
+               v_gs_off_V: number | null; dead_time_us: number | null;
+               r_tim_k_w: number | null } | null;
   /** ceil(I_switch_rms / I_DDC@100 °C) for the duty the catalogue was asked for. */
   suggested_parallel?: number | null;
   /** A quotation somebody typed on the card, never a datasheet value. */
@@ -565,16 +570,20 @@ export function rippleProblems(r: RippleForm, nInverters: number): string[] {
 export const DEFAULT_CONTROLLER_FORM: ControllerFormState = {
   device: '', topology: 'one_3ph', setSplit: 'series_split', hbMod: 'unipolar',
   pwmMod: 'sine',
-  nPar: 1, rg: 2.3, vgsOff: 0, dead: 0.5, fsw: '', vdc: '',
+  // Blank = the chosen DEVICE's own value (`DeviceRow.defaults`, shown as the
+  // placeholder).  2.3 Ω / 0 V / 0.5 µs / 0.03 K/W typed in for every part was
+  // right for one SiC family only: an IGBT module is driven at 0.5 Ω, −15 V
+  // and 2 µs, a silicon MOSFET is characterised at 1.6 Ω.
+  nPar: 1, rg: '', vgsOff: '', dead: '', fsw: '', vdc: '',
   basis: '', rgOff: '', vgsOn: '', lSigma: '',
   // Owner 2026-09-25: these five INHERIT from the Thermal tab by default —
   // blank is "not overridden yet", the SAME convention ``vdc``/``fsw``
   // already use here (a placeholder shows the resolved value; typing a real
   // one makes it a deliberate override). See ``getThermalCooling`` and the
   // "MOSFET cooling" section of ControllerPanel for how the placeholder is
-  // filled. R_th TIM/area/fin efficiency/emissivity have no Thermal
-  // counterpart and keep a real stated default below, unaffected.
-  coolant: '', flow: '', tin: '', rtim: 0.03,
+  // filled. Area/fin efficiency/emissivity have no Thermal counterpart and
+  // keep a real stated default below, unaffected.
+  coolant: '', flow: '', tin: '', rtim: '',
   coolingMode: 'liquid', airSpeed: '', tAmbient: '', areaBasis: 'heatsink',
   areaCm2: '', finEff: 0.75, emissivity: 0.9,
   mapping: {},

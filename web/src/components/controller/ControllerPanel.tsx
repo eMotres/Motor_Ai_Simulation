@@ -66,6 +66,9 @@ const ControllerPanel: React.FC = () => {
   const [device, setDevice] = useState('');
   /** the chosen device's catalogue row — which loss basis it has (2026-09-27) */
   const devRow = useMemo(() => devices.find(d => d.part === device) ?? null, [devices, device]);
+  /** The chosen device's own value of a field left blank, as its placeholder. */
+  const ownValue = (k: keyof NonNullable<DeviceRow['defaults']>): string | undefined =>
+    (devRow?.defaults?.[k] == null ? undefined : String(Number(devRow.defaults[k]!.toFixed(4))));
   const [presets, setPresets] = useState<{ id: string; label: string; hint: string }[]>([]);
   const [coils, setCoils] = useState<CoilRow[]>([]);
   const [machine, setMachine] = useState<Record<string, any>>({});
@@ -709,12 +712,16 @@ const ControllerPanel: React.FC = () => {
                 <Typography sx={{ fontSize: 10.5, color: '#fcd34d' }}>{devRow.spice.deviation_line}</Typography>
                 <HelpTip i18nKey="controller.theVendorModelWasChecked" />
               </Box>)}
-            <Row label="R_G,on" tip="External turn-on gate resistance per device. Default = the datasheet test circuit (2.3 Ω CoolSiC, 1.6 Ω OptiMOS). SPICE: interpolated between the simulated resistances; datasheet: a line through the datasheet point with its figure's slope." unit="Ω"><Num v={rg} set={setRg} /></Row>
+            <Row label="R_G,on" tip={tx('turnOnGateResistance')} unit="Ω">
+              <Num v={rg} set={setRg} placeholder={ownValue('r_g_ext_ohm')} /></Row>
             <Row label="R_G,off" tip="External turn-off gate resistance per device (blank = same as R_G,on). SPICE only; the datasheet path has one R_G." unit="Ω"><Num v={rgOff} set={setRgOff} /></Row>
-            <Row label="V_GS on" tip="Gate-on voltage (blank = the datasheet's: 18 V CoolSiC, 10 V OptiMOS). Picks the R_DS(on) curve and the SPICE set." unit="V"><Num v={vgsOn} set={setVgsOn} /></Row>
-            <Row label="V_GS off" tip={tx('gateOffVoltage0VOr')} unit="V"><Num v={vgsOff} set={setVgsOff} /></Row>
+            <Row label="V_GS on" tip={tx('gateOnVoltage')} unit="V">
+              <Num v={vgsOn} set={setVgsOn} placeholder={ownValue('v_gs_on_V')} /></Row>
+            <Row label="V_GS off" tip={tx('gateOffVoltage0VOr')} unit="V">
+              <Num v={vgsOff} set={setVgsOff} placeholder={ownValue('v_gs_off_V')} /></Row>
             <Row label="Loop L_σ" tip={`Power-loop stray inductance per commutation cell (blank = the datasheet test circuit${devRow?.spice?.l_sigma_default_nH != null ? `: ${devRow.spice.l_sigma_default_nH} nH` : ''}). SPICE only: the nearest simulated loop is used and named.`} unit="nH"><Num v={lSigma} set={setLSigma} /></Row>
-            <Row label={tx('deadTime')} tip={tx('bothSwitchesOfALegOff')} unit="µs"><Num v={dead} set={setDead} /></Row>
+            <Row label={tx('deadTime')} tip={tx('bothSwitchesOfALegOff')} unit="µs">
+              <Num v={dead} set={setDead} placeholder={ownValue('dead_time_us')} /></Row>
             <Divider sx={{ borderColor: 'var(--panel)', my: 0.5 }} />
             <Row label={tx('carrier')} tip={'PWM carrier frequency — THE machine\'s carrier: the coupled '
                 + 'run (drive inverter/PWM), the thermal loss map and the report\'s resonance '
@@ -853,7 +860,10 @@ const ControllerPanel: React.FC = () => {
                   <Num v={emissivity} set={setEmissivity} />
                 </Row>)}
             </>)}
-            <Row label="R_th TIM" tip="Thermal interface between the device tab and the plate/heatsink, per device, every mode. It is comparable with R_th(j-c) itself, so it changes the answer." unit="K/W"><Num v={rtim} set={setRtim} /></Row>
+            {/* a module with its pin fins in the coolant has no interface */}
+            {devRow?.cooling !== 'direct_liquid_pinfin' && (
+              <Row label="R_th TIM" tip={tx('thermalInterface')} unit="K/W">
+                <Num v={rtim} set={setRtim} placeholder={ownValue('r_tim_k_w')} /></Row>)}
           </Box>
         </Paper>
 
@@ -1001,7 +1011,8 @@ const ControllerPanel: React.FC = () => {
                     ? ` coolant ${fmt(T?.t_coolant_in_c, 0)} → ${fmt(T?.t_coolant_in_c + (T?.coolant_rise_K ?? 0), 0)} °C ·`
                       + (T?.plumbing ? ` ${T.plumbing.n_plates} plates ${T.plumbing.mode}, hottest plate in ${fmt(T.plumbing.t_plate_in_c, 1)} °C ·` : '')
                     : ` ambient ${fmt(T?.t_coolant_in_c, 0)} °C ·`}
-                  {' '}case {fmt(T?.t_case_c, 0)} °C · R_path {fmt(T?.r_coldplate_k_w, 4)} K/W
+                  {T?.r_th_reference === 'fluid' ? ` ${tx('junctionToFluid')} ${fmt(T?.r_th_jc_k_w, 3)} K/W`
+                    : ` case ${fmt(T?.t_case_c, 0)} °C · R_path ${fmt(T?.r_coldplate_k_w, 4)} K/W`}
                 </Typography>
                 <HelpTip title={`E_oss reference ${fmt(L?.e_oss_reference_W, 0)} W.`} />
               </Box>

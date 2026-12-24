@@ -859,6 +859,12 @@ class DeviceCard:
                 return min(vs, key=abs)
         return 0.0
 
+    @property
+    def r_g_ref_ohm(self) -> Optional[float]:
+        """External gate resistance of the datasheet's switching test circuit —
+        what a request that states none is solved at."""
+        return _num((self.doc.get("switching") or {}).get("r_g_ext_ref_ohm"))
+
     # ── R_DS(on) ────────────────────────────────────────────────────────────
     def r_ds_on_ohm(self, t_j_c: float, v_gs_on_V: float) -> float:
         """On-state resistance [ohm] at this junction temperature.
@@ -1559,6 +1565,19 @@ class DeviceCard:
             return None
         return int(math.ceil(float(i_switch_rms_A) / float(rating)))
 
+    def request_defaults(self) -> Dict[str, Any]:
+        """What :func:`~motor_ai_sim.inverter.losses.solve_controller` takes
+        for the fields a request leaves blank — the page shows them in its
+        empty boxes, so the reader sees the number that will be used."""
+        from motor_ai_sim.inverter import losses as L
+        return {
+            "r_g_ext_ohm": self.r_g_ref_ohm,
+            "v_gs_on_V": self.v_gs_on_default_V,
+            "v_gs_off_V": self.v_gs_off_default_V,
+            "dead_time_us": L.DEFAULT_DEAD_TIME_US,
+            "r_tim_k_w": 0.0 if self.direct_liquid_cooled else L.DEFAULT_TIM_K_W,
+        }
+
     def row(self, *, i_switch_rms_A: Optional[float] = None) -> Dict[str, Any]:
         """The catalogue row the Controller tab's table renders."""
         rat = self.doc.get("ratings") or {}
@@ -1611,6 +1630,7 @@ class DeviceCard:
             # reference, height, top tab and the compatibility group the
             # catalogue's "fits the selected board" filter reads.
             "footprint": _footprint_of(self.doc),
+            "defaults": self.request_defaults(),
             "suggested_parallel": (None if i_switch_rms_A is None else
                                    self.suggested_parallel(i_switch_rms_A)),
             "datasheet_url": self.doc.get("datasheet_url"),

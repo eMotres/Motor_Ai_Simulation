@@ -9,13 +9,14 @@ PER-USER storage: the on-disk JSON is a dict ``{bucket: [sims]}`` where the
 bucket is the signed-in user's Firebase uid (from the Bearer token the frontend
 attaches automatically), or "local" when no token is present (local / anonymous
 use).  So every user keeps their OWN permanent library; one user's saves are
-never shown to (or deletable by) another.  All file ops are defensive so a
-corrupt/missing store can never crash the backend.
+never shown to (or deletable by) another.  READING is defensive: a missing or
+corrupt store never crashes the backend, it lists nothing.  WRITING is not: a
+save puts the whole document back, so a store that cannot be read is refused
+and left as it is (``_load_for_write``).
 """
 from __future__ import annotations
 
 import json
-import threading
 import time
 from pathlib import Path
 from typing import Any, Dict
@@ -24,6 +25,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from motor_ai_sim.auth import resolve_user
+from motor_ai_sim.file_lock import store_lock
 
 router = APIRouter(prefix="/api/sims", tags=["saved-sims"])
 
@@ -52,8 +54,9 @@ def __getattr__(name):
         return _store()
     raise AttributeError(name)
 # Serialise read-modify-write so two near-simultaneous saves can't clobber each
-# other (single-worker uvicorn handles requests on a threadpool).
-_LOCK = threading.Lock()
+# other: the request threadpool, and - where the API and the compute worker are two
+# processes (`append_sim` runs in the worker) - the other process.
+_LOCK = store_lock(lambda: _store())
 
 
 def _load_all() -> Dict[str, list]:
@@ -67,6 +70,24 @@ def _load_all() -> Dict[str, list]:
         return data if isinstance(data, dict) else {}
     except Exception:
         return {}
+
+
+def _load_for_write() -> Dict[str, list]:
+    """The full store a write is about to put back whole.  Missing (or a file with nothing in it) = empty; one that holds something
+    unreadable is REFUSED: written back as empty it took every user's library with it."""
+    p = _store()
+    try:
+        text = p.read_text(encoding="utf-8") if p.exists() else ""
+        data = json.loads(text) if text.strip() else {}
+    except Exception as e:                                      # noqa: BLE001
+        raise HTTPException(status_code=500, detail="the library of saved simulations cannot be read (%s); nothing was changed - "
+                                                    "restore the file first" % type(e).__name__) from e
+    if isinstance(data, list):               # legacy single-list format
+        return {"local": data}
+    if not isinstance(data, dict):
+        raise HTTPException(status_code=500, detail="the library of saved simulations is not a library; nothing was changed - "
+                                                    "restore the file first")
+    return data
 
 
 def _save_all(store: Dict[str, list]) -> None:
@@ -117,7 +138,7 @@ def append_sim(bucket: str, name: str, params: Dict[str, Any],
     background job files is indistinguishable from one the user saved by hand,
     and the two can never interleave into a lost write."""
     with _LOCK:
-        store = _load_all()
+        store = _load_for_write()
         items = store.get(bucket, [])
         sid = "sim_%d_%d" % (int(time.time() * 1000), len(items))
         entry = {
@@ -187,7 +208,7 @@ def _active_source() -> dict:
 def save_sim(req: SaveSimRequest, request: Request):
     """Append a new snapshot to THIS user's library and return it (with id)."""
     with _LOCK:
-        store = _load_all()
+        store = _load_for_write()
         bucket = _bucket(request)
         items = store.get(bucket, [])
         sid = "sim_%d_%d" % (int(time.time() * 1000), len(items))
@@ -210,7 +231,7 @@ def rename_sim(sim_id: str, req: RenameRequest, request: Request):
     """Rename one of THIS user's snapshots."""
     new_name = (req.name or "untitled").strip()[:80] or "untitled"
     with _LOCK:
-        store = _load_all()
+        store = _load_for_write()
         bucket = _bucket(request)
         items = store.get(bucket, [])
         hit = next((s for s in items if s.get("id") == sim_id), None)
@@ -234,7 +255,7 @@ def delete_sim(sim_id: str, request: Request):
     "delete does not work".
     """
     with _LOCK:
-        store = _load_all()
+        store = _load_for_write()
         bucket = _bucket(request)
         removed = 0
         for b in {bucket, "local"}:
@@ -252,7 +273,7 @@ def delete_sim(sim_id: str, request: Request):
 def clear_saved(request: Request):
     """Delete every snapshot in THIS user's library."""
     with _LOCK:
-        store = _load_all()
+        store = _load_for_write()
         store[_bucket(request)] = []
         _save_all(store)
     return {"status": "ok", "cleared": True}

@@ -58,6 +58,7 @@ REVIEW_CODES = {
     "case_collision": "two names differ only by upper / lower case",
     "duplicate_link": "a project lists the same motor twice with different statuses",
     "electronics_and_catalog": "a die / configuration is both a catalog motor and an electronics production",
+    "assembly_and_catalog": "a die / configuration is both a catalog motor and an assembly production",
 }
 
 
@@ -243,6 +244,10 @@ def plan(doc: Dict[str, Any], catalog: Dict[str, Dict[str, Any]], projects: List
 
     def ensure(kind: str, ns: str, key: str, **attrs: Any) -> str:
         oid = idx.resolve(kind, ns, key)
+        if oid is not None and (objects[oid].get("locator") or {}).get("key") != key:
+            # found by an alias: the name of an object that was renamed since.  A source that carries the name NOW is another object
+            # (a new configuration under the freed name); an alias answers lookups, it never gives its id to a second motor
+            oid = None
         if oid is None:
             oid = _mint(kind, objects)
             objects[oid] = {"id": oid, "kind": kind, "locator": {"ns": ns, "key": key}, "aliases": [],
@@ -324,10 +329,13 @@ def plan(doc: Dict[str, Any], catalog: Dict[str, Dict[str, Any]], projects: List
         for (die, cfg), sts in statuses.items():
             iid = item_of.get((die, cfg))
             if iid is None and sts == {"unlinked"}:
-                # history only: a configuration deleted / retired long ago; registered as removed, never reviewed
-                fam = idx.resolve("family", "catalog", die) if die in catalog else None
-                iid = ensure("item", "catalog", f"{die}/{cfg}", item_kind="motor", family=fam, die=die, config=cfg,
-                             state="removed", layers=[])
+                # history only: the old name of a motor that was renamed since is still that motor ...
+                iid = idx.resolve("item", "catalog", f"{die}/{cfg}")
+                if iid is None or objects[iid]["locator"]["key"] == f"{die}/{cfg}":
+                    # ... else a configuration deleted / retired long ago; registered as removed, never reviewed
+                    fam = idx.resolve("family", "catalog", die) if die in catalog else None
+                    iid = ensure("item", "catalog", f"{die}/{cfg}", item_kind="motor", family=fam, die=die, config=cfg,
+                                 state="removed", layers=[])
                 item_of[(die, cfg)] = iid
             if iid is None:
                 review.append({"code": "link_to_missing_motor", "where": f"{pid} -> {die}/{cfg}", "project": prj})

@@ -522,3 +522,55 @@ def test_rotor_inertia_is_physical_for_the_150():
     assert m["k_f_rotor"] < 1.0
     solid_iron = J["rotor_iron"] / m["k_f_rotor"]
     assert solid_iron > J["rotor_iron"]
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# The measured sections are remembered per geometry: the key must be complete
+# ─────────────────────────────────────────────────────────────────────────────
+
+def test_the_section_key_covers_every_registered_optional_key():
+    """An optional geometry key that can move a polygon and is missing from the
+    cache key gives the second machine the first machine's sections.  The only
+    registered key that draws nothing is the one that counts end turns."""
+    from motor_ai_sim.geometry.motor_geometry import registry_keys
+    from motor_ai_sim.masses import _AREA_KEYS
+    assert set(registry_keys()) - {"k_end_by_turns"} <= set(_AREA_KEYS)
+
+
+def test_a_wire_stack_with_an_empty_position_is_measured_on_its_own():
+    """Two strips a row, 7 rows: one strip left out = 13 of 14 conductors, in the
+    copper section and in the slot fill, whichever machine was measured first."""
+    from motor_ai_sim.masses import slot_fill_from_cad
+    from motor_ai_sim.winding import wire_omit_mask
+    full = {**G40, "wire_split": 2, "wire_width": 1.15}
+    less = {**full, "wire_omit": wire_omit_mask([(0, 0)])}
+    a, b = cad_areas_m2(full), cad_areas_m2(less)
+    assert b["copper"] / a["copper"] == pytest.approx(13.0 / 14.0, rel=2e-3)
+    assert b["stator"] == pytest.approx(a["stator"], rel=1e-9)
+    fa, fb = slot_fill_from_cad(full), slot_fill_from_cad(less)
+    assert fb["A_cu_mm2"] / fa["A_cu_mm2"] == pytest.approx(13.0 / 14.0, rel=2e-3)
+
+
+def test_an_empty_override_does_not_lose_the_copper_of_a_passport(tmp_path, monkeypatch):
+    """A key left empty in the configuration means the value of the die: the reference card still gets its copper mass."""
+    import yaml
+    from motor_ai_sim.routes import catalog as C
+    die = tmp_path / "SYNTH28 150"
+    die.mkdir()
+    (die / "die.yaml").write_text(yaml.safe_dump({"name": die.name, "geometry": dict(G150)}), encoding="utf-8")
+    monkeypatch.setenv("MOTRES_DIES_DIR", str(tmp_path))
+    passport = {"L0_mm": 35.0, "N0": 14, "wireH0_mm": 0.6, "endWindFrac": 0.3}
+
+    def copper(cfg, **overrides):
+        (die / f"{cfg}.yaml").write_text(yaml.safe_dump({"name": cfg, "geometry_overrides": overrides}), encoding="utf-8")
+        return C._passport_copper_mass({"die": die.name, "config": cfg}, passport)
+    clean = copper("L35", motor_length=35)
+    assert clean and copper("L35 empty", motor_length=35, wire_width=None, slot_height=None) == pytest.approx(clean, rel=1e-12)
+
+
+def test_a_stated_bore_margin_is_measured_on_its_own():
+    """7 rows of 0.75 mm: the liner rule caps the wire at (6 - 0.12) / 7 - 0.1 =
+    0.74 mm, a stated margin of 0 lets the 0.75 mm stand."""
+    tall = {**G40, "wire_height": 0.75}
+    capped, stated = cad_areas_m2(tall), cad_areas_m2({**tall, "wire_bore_margin": 0.0})
+    assert stated["copper"] / capped["copper"] == pytest.approx(0.75 / 0.74, rel=1e-3)

@@ -376,6 +376,9 @@ _AREA_KEYS = (
     "stator_outer_notches",
     # opt-in rounding of the rotor's rib roots: keyed through `_area_key_component` (absent / <= 1e-4 = off = None, like every machine before it)
     "rotor_rib_root_fillet_r",
+    # the wire stack: strips left out of the grid, and the stated bore-side margin that sets how tall the stack may be.  Both move the
+    # conductor polygons (`CadQueryMotor` reads both), so two machines that differ only here must not share one measured section.
+    "wire_omit", "wire_bore_margin",
 )
 
 
@@ -386,6 +389,11 @@ def _area_key_component(geo: Dict[str, Any], k: str):
         except (TypeError, ValueError):
             return None
         return v if v > 1e-4 else None
+    if k == "wire_omit":                                # every spelling of "nothing left out" is one key
+        return str(geo.get(k)) if geo.get(k) else None
+    if k == "wire_bore_margin":                         # None = the liner rule, as `winding` reads it
+        from motor_ai_sim.winding import wire_bore_margin_mm
+        return wire_bore_margin_mm(geo)
     return _area_key_val(geo.get(k))
 
 

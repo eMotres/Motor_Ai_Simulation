@@ -396,6 +396,49 @@ def test_no_other_duty_and_no_yaml_is_touched(real, sandbox):
     assert sorted(p.name for p in runs.iterdir()) == [rf._stem(DUTY)]
 
 
+@pytest.mark.parametrize("broken", ['{"results": {"another die": {', '["not a table"]', '{"results": ["not a table"]}'])
+def test_an_unreadable_store_is_refused_and_left_as_it_is(real, sandbox, broken):
+    """The merge writes the whole document back.  Read as empty, a damaged file became a file with this one duty in it - and nothing
+    was left to repair by hand."""
+    from motor_ai_sim import duty_refile as rf
+
+    store = real / ".duty_results.json"
+    store.write_text(broken, encoding="utf-8")
+    with pytest.raises(rf.RefileError):
+        rf.refile(sandbox, DIE, CFG, DUTY, config_dir=real)
+    assert store.read_text(encoding="utf-8") == broken
+    assert not rf.target_fields_dir(DIE, CFG, DUTY, real / "dies").exists()      # refused whole
+
+
+def test_the_merge_waits_for_a_result_the_app_is_filing(real, sandbox, monkeypatch):
+    """Read and write are one step under the ledger's own lock: a row filed by the app in between survives."""
+    import threading
+
+    from motor_ai_sim import duty_refile as rf
+    from motor_ai_sim import duty_results as dr
+
+    store = real / ".duty_results.json"
+    filer = []
+
+    def _file_another_row():
+        with dr.using_store(store):
+            dr.record(DIE, CFG, OTHER_DUTY, "coupled", {"computed_at": "2026-09-16T02:00:00", "drive": "current"})
+
+    write = rf._write_store
+
+    def _write_while_the_app_files(p, doc):
+        t = threading.Thread(target=_file_another_row)
+        filer.append(t)
+        t.start()
+        t.join(0.3)                              # without the lock the row is filed now, and overwritten below
+        write(p, doc)
+    monkeypatch.setattr(rf, "_write_store", _write_while_the_app_files)
+    rf.refile_results(sandbox, DIE, CFG, DUTY, store=store)
+    filer[0].join(10)
+    node = json.loads(store.read_text(encoding="utf-8"))["results"][DIE][CFG]
+    assert OTHER_DUTY in node and DUTY in node
+
+
 def test_a_mis_weighed_machine_is_refused_before_anything_is_written(real,
                                                                     sandbox):
     from motor_ai_sim import duty_refile as rf

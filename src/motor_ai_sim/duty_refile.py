@@ -288,6 +288,22 @@ def _read_json(p: Path) -> Dict[str, Any]:
     return d if isinstance(d, dict) else {}
 
 
+def _read_target_store(p: Path) -> Dict[str, Any]:
+    """The REAL store a merge is about to write back whole: absent = empty, unreadable = :class:`RefileError`.
+
+    ``_read_json`` reads a broken file as empty.  That is right for a question ("which rows does this sandbox carry?") and wrong
+    here: the empty document would be written over the file, and every other motor's results would go with it."""
+    try:
+        d = json.loads(p.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except Exception as exc:                                # noqa: BLE001
+        raise RefileError("the result store %s cannot be read (%s) - nothing was written into it" % (p, exc)) from exc
+    if not isinstance(d, dict) or not isinstance(d.get("results", {}), dict):
+        raise RefileError("the result store %s does not hold a table of results - nothing was written into it" % p)
+    return d
+
+
 def _write_store(p: Path, doc: Dict[str, Any]) -> None:
     """``duty_results._write_all``'s semantics, against an EXPLICIT path.
 
@@ -334,19 +350,21 @@ def refile_results(sandbox: Any, die: str, cfg: str, duty: str, *,
     if not have:
         return {"merged": [], "absent": absent, "store": str(store)}
     p = Path(str(store))
-    doc = _read_json(p)
-    if not isinstance(doc.get("results"), dict):
-        doc = {"version": 1, "results": {}}
-    node = (doc["results"].setdefault(str(die), {})
-            .setdefault(str(cfg), {}).setdefault(str(duty), {}))
-    for k in have:
-        row = dict(mine[k])
-        row["kind"] = k
-        row.setdefault("recorded_at", _now())
-        if provenance:
-            row.update({str(a): b for a, b in provenance.items()})
-        node[k] = row
-    _write_store(p, doc)
+    # read, merge and write under the ledger's own lock (threads and processes): the app files results into the same document, and a
+    # row it files between our read and our write would be lost
+    from motor_ai_sim import duty_results as dr
+    with dr.using_store(p), dr._store_write_lock():
+        doc = _read_target_store(p)
+        node = (doc.setdefault("results", {}).setdefault(str(die), {})
+                .setdefault(str(cfg), {}).setdefault(str(duty), {}))
+        for k in have:
+            row = dict(mine[k])
+            row["kind"] = k
+            row.setdefault("recorded_at", _now())
+            if provenance:
+                row.update({str(a): b for a, b in provenance.items()})
+            node[k] = row
+        _write_store(p, doc)
     return {"merged": have, "absent": absent, "store": str(p)}
 
 
@@ -448,13 +466,14 @@ def refile(sandbox: Any, die: str, cfg: str, duty: str, *,
     if not sb.is_dir():
         raise RefileError("no such sandbox: %s" % sb)
     mass = assert_mass(die, cfg, duty, dies_dir) if check_mass else None
-    fields = refile_fields(sandbox, die, cfg, duty, dies_dir=dies_dir,
-                           kinds=field_kinds, allow_repack=allow_repack)
     if config_dir is not None:
         store = Path(str(config_dir)) / ".duty_results.json"
     else:
         from motor_ai_sim import duty_results as dr
         store = dr.store_path()
+    _read_target_store(Path(str(store)))        # before the maps: a refile is refused whole, never half
+    fields = refile_fields(sandbox, die, cfg, duty, dies_dir=dies_dir,
+                           kinds=field_kinds, allow_repack=allow_repack)
     rows = refile_results(sandbox, die, cfg, duty, store=store,
                           kinds=result_kinds, provenance=provenance)
     out = {"die": str(die), "config": str(cfg), "duty": str(duty),

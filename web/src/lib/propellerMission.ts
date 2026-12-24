@@ -265,6 +265,15 @@ export interface CandidateResult {
   vector?: Record<string, number | string> | null; objectives: Partial<Record<Objective, number | null>>; objective_value: number | null;
   tw_cont?: number; tw_peak?: number; points?: { hover: Point | null; cruise: Point | null; hover_end?: Point | null; cruise_end?: Point | null }; failures: Failure[]; passed: boolean;
 }
+/** Where the curve of an own propeller leaves the section data: its flags `name:lowest-highest` rpm of the three data limits.  Runs stored
+ *  before 2026-12-24 carry the names without speeds and give none. */
+export function sectionDataRanges(flags: readonly string[] | undefined): Array<{ flag: string; from: number; to: number }> {
+  return ['polar_alpha_gap', 'polar_beyond_table', 're_outside_tables'].flatMap((flag) => {
+    const m = (flags ?? []).map((f) => f.match(/^([a-z_]+):(\d+)-(\d+)$/)).find((x) => x?.[1] === flag);
+    return m ? [{ flag, from: Number(m[2]), to: Number(m[3]) }] : [];
+  });
+}
+
 export interface Alternative { turns: number; kv_rpm_per_V: number | null; objectives: CandidateResult['objectives']; tw_cont?: number; tw_peak?: number; passed?: boolean }
 export interface Refined {
   from_id: string; from_name: string; seed_vector: Record<string, number | string>; seed_value: number | null; best_vector: Record<string, number | string> | null;

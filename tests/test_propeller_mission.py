@@ -936,3 +936,30 @@ def test_card_without_a_link_field_gets_it_from_passport_store(monkeypatch):
     assert pm.card_link({"name": "D1", "card": None, "passport": {"passport": {"L0_mm": 12.0}}}) is None   # a served None stays None
     idx = {"d1 l12": ("D1", "L12")}
     assert pm.card_entry(card, idx)["kind"] == pm.KIND_S1
+
+
+def test_the_own_curve_says_at_which_speeds_it_leaves_the_section_data_and_drops_unsolved_speeds(monkeypatch):
+    """Review 2026-12-24: the flags of the blade-element model were merged over all speeds, a speed with elements that found no momentum
+    solution (their load reads high) was a normal point of the curve, and the page showed neither."""
+    from types import SimpleNamespace as NS
+    from motor_ai_sim import propeller_bemt as pb, propeller_design as pd
+    monkeypatch.setattr(pd, "check_candidate", lambda design, vec: [])
+    monkeypatch.setattr(pd, "build_propeller", lambda design, vec: NS(blade=None))
+    monkeypatch.setattr(pb, "polar_for", lambda prop: None)
+
+    def solve(blade, blades, rpm, rho, V, polar=None, temp_c=None):
+        flags = ["prandtl_glauert"]
+        if rpm < 5000:
+            flags.append("re_outside_tables")
+        if rpm == 6000:
+            flags += ["unconverged_elements:2", "uninduced_estimate:2"]
+        if rpm == 7000:
+            flags.append("w_re_not_converged")
+        return NS(thrust_N=1e-7 * rpm ** 2 * (3.0 if rpm == 6000 else 1.0), torque_Nm=1e-9 * rpm ** 2, flags=tuple(flags))
+    monkeypatch.setattr(pb, "solve", solve)
+    ms = {"tip_mach": 0.7, "a_snd": 346.0, "rho": 1.184, "ambient_c": 25.0}
+    rows, flags = pm.own_curve({"vector": {"blades": 2}, "D_in": 20.0}, None, ms, 1000.0)
+    assert [r[0] for r in rows] == [2000.0, 3000.0, 4000.0, 5000.0, 8000.0, 9000.0]
+    assert flags == ["prandtl_glauert:2000-9000", "re_outside_tables:2000-4000"]
+    # the load at the dropped speed comes from its neighbours, not from the value that reads high
+    assert pm.at_rpm(rows, 6000.0)[0] < 1.3 * 1e-7 * 6000.0 ** 2

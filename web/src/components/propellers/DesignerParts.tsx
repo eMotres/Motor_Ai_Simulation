@@ -192,10 +192,24 @@ export function ProfileChart({ r, motorRadiusMm }: { r: EvalRecord | null; motor
   );
 }
 
+/** The section-data flags of a speed curve with the speeds they cover (the Designer's curve and an own propeller of the Mission page). */
+export function CurveProblems({ problems, testId }: { problems: ReadonlyArray<{ flag: string; from: number; to: number }>; testId: string }) {
+  const { t } = useTranslation('simulation');
+  if (!problems.length) return null;
+  return (
+    <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap', my: 0.5 }} data-testid={testId}>
+      {problems.map((x) => (
+        <Tooltip key={x.flag} title={t(`propFlagTip_${x.flag}`)}>
+          <Chip size="small" color="warning" variant="outlined" label={t('propCurveProblem', { what: t(`propFlag_${x.flag}`), from: Math.round(x.from), to: Math.round(x.to) })} />
+        </Tooltip>
+      ))}
+    </Box>
+  );
+}
+
 export function CurveChart({ c }: { c: Curve | null }) {
   const { t } = useTranslation('simulation');
   if (!c) return null;
-  const problems = curveProblems(c.rows);
   // a speed the evaluation would refuse as a design point keeps an open red mark on both lines (review 2026-11-24, 3e)
   const mark = (p: { cx?: number; cy?: number; index?: number; payload?: CurveRow }) => (
     rowProblems(p.payload?.flags).length ? <circle key={p.index} cx={p.cx} cy={p.cy} r={3} fill="var(--panel)" stroke="#d32f2f" /> : <g key={p.index} />);
@@ -214,15 +228,7 @@ export function CurveChart({ c }: { c: Curve | null }) {
           <Line yAxisId="t" name={t('propTileThrust')} type="monotone" dataKey="thrust_N" stroke="var(--text-2)" dot={mark} isAnimationActive={false} />
         </LineChart>
       </ResponsiveContainer>
-      {problems.length > 0 && (
-        <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap', mt: 0.5 }} data-testid="prop-curve-problems">
-          {problems.map((x) => (
-            <Tooltip key={x.flag} title={t(`propFlagTip_${x.flag}`)}>
-              <Chip size="small" color="warning" variant="outlined" label={t('propCurveProblem', { what: t(`propFlag_${x.flag}`), from: Math.round(x.from), to: Math.round(x.to) })} />
-            </Tooltip>
-          ))}
-        </Box>
-      )}
+      <CurveProblems problems={curveProblems(c.rows)} testId="prop-curve-problems" />
     </Panel>
   );
 }

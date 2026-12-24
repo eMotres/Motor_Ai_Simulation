@@ -1490,8 +1490,15 @@ def mission_design() -> Any:
     return pd.with_compressibility(pd.with_polar_source(pd.load_design(), "mfoil_table"), "prandtl_glauert")
 
 
+#: A speed with one of these flags is not a point of the curve: an element without a momentum solution is counted with its load at zero
+#: induction, which reads high, and an open speed / Reynolds loop has no settled load (``propeller_design`` refuses both as a design point).
+UNSOLVED_FLAGS = frozenset(("unconverged_elements", "w_re_not_converged"))
+
+
 def own_curve(spec: Mapping[str, Any], design: Any, ms: Mapping[str, Any], rpm_step: float) -> Tuple[List[Row], List[str]]:
-    """Static T(rpm), Q(rpm) of one own propeller by the blade-element model, from 2000 rpm up to the tip Mach limit.  Raises
+    """Static T(rpm), Q(rpm) of one own propeller by the blade-element model, from 2000 rpm up to the tip Mach limit, and the flags of the
+    model as ``name:lowest-highest`` speed [rpm] that carries the flag (where the curve leaves the section data is a question of the
+    speed: a hover point can lie outside the Reynolds range of the tables while the top of the curve lies inside).  Raises
     ``MissionError`` for an invalid design (the reasons) so the caller lists the row as failed."""
     from motor_ai_sim import propeller_bemt as pb
     from motor_ai_sim import propeller_design as pd
@@ -1504,7 +1511,7 @@ def own_curve(spec: Mapping[str, Any], design: Any, ms: Mapping[str, Any], rpm_s
     D_m = float(spec["D_in"]) * 0.0254
     rpm_cap = ms["tip_mach"] * ms["a_snd"] / (math.pi * D_m) * 60.0
     rows: List[Row] = []
-    flags: set = set()
+    seen: Dict[str, List[float]] = {}
     rpm = 2000.0
     while rpm <= rpm_cap + 1e-9:
         _chk(ms)
@@ -1513,10 +1520,13 @@ def own_curve(spec: Mapping[str, Any], design: Any, ms: Mapping[str, Any], rpm_s
         except Exception:                                          # noqa: BLE001  (a speed the section model cannot solve is skipped)
             r = None
         if r is not None and r.thrust_N > 0 and r.torque_Nm > 0:
-            rows.append((float(rpm), float(r.thrust_N), float(r.torque_Nm)))
-            flags |= set(getattr(r, "flags", ()) or ())
+            names = {str(x).split(":")[0] for x in (getattr(r, "flags", ()) or ())}
+            if not names & UNSOLVED_FLAGS:
+                rows.append((float(rpm), float(r.thrust_N), float(r.torque_Nm)))
+                for n in names:
+                    seen.setdefault(n, []).append(float(rpm))
         rpm += rpm_step
-    return rows, sorted(flags)
+    return rows, ["%s:%.0f-%.0f" % (n, min(v), max(v)) for n, v in sorted(seen.items())]
 
 
 # ---------------------------------------------------------------------------

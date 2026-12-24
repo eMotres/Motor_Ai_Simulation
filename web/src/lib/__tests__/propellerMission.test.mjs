@@ -212,3 +212,10 @@ t('the refined propeller is drawn and stored with the motor of its run, not with
   assert.equal(M.draftOperatingPoint({ card_id: 'cat_b', die: null, config: null }, points), 'L12');
   assert.equal(M.draftOperatingPoint(null, {}), 'L12');
 });
+
+t('an own propeller says at which speeds its curve leaves the section data', () => {
+  const flags = ['polar_beyond_table:2000-9500', 'prandtl_glauert:2000-9500', 're_outside_tables:2000-5500'];
+  assert.deepEqual(M.sectionDataRanges(flags), [{ flag: 'polar_beyond_table', from: 2000, to: 9500 }, { flag: 're_outside_tables', from: 2000, to: 5500 }]);
+  assert.deepEqual(M.sectionDataRanges(['re_outside_tables', 'static_data_only']), []);     // a run stored before the ranges
+  assert.deepEqual(M.sectionDataRanges(undefined), []);
+});

@@ -159,8 +159,43 @@ def test_a_customer_is_told_of_the_takes_of_his_own_motors_only(stack):
         assert [t["id"] for t in c.get("/api/takes", headers=h).json()["takes"]] == [tid]
 
 
+def test_administrators_engineers_and_agent_accounts_take_a_motor_and_nobody_else(stack):
+    from motor_ai_sim import agent_keys as K, users as U
+    c = stack
+    U.create_user("maker@example.com", "password-maker", role="oem", name="Maker")
+    U.create_user("eng@example.com", "password-eng", role="engineer", name="Eng")
+    U.create_agent_user("agent9@example.com")
+    key = {"Authorization": "Bearer " + K.create_key("agent9@example.com", "takes", scopes=["web_api"])[0]}
+    take = lambda who, **more: c.post("/api/take", json={"die": DIE, "config": CFG, "load": False, "purpose": "look", **more}, headers=who)    # noqa: E731
+    for who in (c.hdr(CUST), c.hdr("maker@example.com")):
+        answers = [take(who), take(who, scope="die"), take(who, config="no such configuration")]
+        assert [(r.status_code, r.json()["detail"]["code"]) for r in answers] == [(403, "take_staff_only")] * 3
+        assert len({r.text for r in answers}) == 1                                              # the refusal says nothing about the motor
+    assert takes.active() == []
+    for who in (c.hdr(OWNER), c.hdr("eng@example.com"), key):
+        r = take(who)
+        assert r.status_code == 200, r.text
+        assert c.delete("/api/take/" + r.json()["take"]["id"], headers=who).status_code == 200
+
+
+def test_a_take_that_exists_works_on_for_its_holder_and_only_our_own_side_is_told_to_take(stack):
+    c, plain = stack, stack.hdr(CUST)
+    from motor_ai_sim.routes import family
+    t = takes.create(DIE, CFG, "config", CUST, "", "from before", family.catalog_fingerprint(DIE, CFG))
+    assert c.get(f"/api/take/{t['id']}", headers=plain).json()["take"]["holder"] == CUST
+    assert c.get(f"/api/take/{t['id']}/report", headers=plain).status_code == 200
+    assert c.delete(f"/api/take/{t['id']}", headers=plain).status_code == 200 and takes.active() == []
+    # the page offers to take a motor when a save is answered with ``take_required``: a customer's save goes into his own copy and never gets that answer
+    takes.set_setting("enforce", "all", OWNER)
+    body = {"die": DIE, "config": CFG, "duty": {"name": "rated", "mode": "motor", "current_arms": 55.0, "rpm": 2000.0, "gamma_deg": 0.0}}
+    assert c.post("/api/family/duty", json=body, headers=c.hdr(OWNER)).json()["detail"]["code"] == "take_required"
+    r = c.post("/api/family/duty", json=body, headers=plain)
+    assert r.status_code == 200, r.text
+
+
 def test_the_plan_of_an_asked_rename_names_accounts_and_projects_to_our_own_side_only(stack):
     from motor_ai_sim import agent_keys as K, users as U
+    from motor_ai_sim.routes import family
     c = stack
     U.set_motor_grants(CUST, all_motors=False, dies=[], configs=[f"{DIE}/{CFG}"])               # what the rename will have to rewrite: a grant and the project "alpha"
     U.create_user("plain@example.com", "password-plain", role="user", name="Plain")
@@ -168,9 +203,14 @@ def test_the_plan_of_an_asked_rename_names_accounts_and_projects_to_our_own_side
     U.create_agent_user("agent9@example.com")
     key = {"Authorization": "Bearer " + K.create_key("agent9@example.com", "takes", scopes=["web_api"])[0]}
     for who, told in ((c.hdr("plain@example.com"), False), (key, True), (c.hdr(OWNER), True)):
-        r = c.post("/api/take", json={"die": DIE, "config": CFG, "load": False}, headers=who)
-        assert r.status_code == 200, r.text
-        tid = r.json()["take"]["id"]
+        if told:
+            r = c.post("/api/take", json={"die": DIE, "config": CFG, "load": False}, headers=who)
+            assert r.status_code == 200, r.text
+            tid = r.json()["take"]["id"]
+        else:                                                                                   # a customer's take from before 2026-12-24
+            old = takes.create(DIE, CFG, "config", "plain@example.com", "", "", family.catalog_fingerprint(DIE, CFG))
+            dr.seed_take_ledger(old)
+            tid = old["id"]
         asked = c.post(f"/api/take/{tid}/rename", json={"name": "L50 new"}, headers=who)
         assert asked.status_code == 200, asked.text
         digest = c.get(f"/api/take/{tid}/report", headers=c.hdr(OWNER)).json()["hash"]

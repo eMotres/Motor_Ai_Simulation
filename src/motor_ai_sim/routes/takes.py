@@ -3,7 +3,9 @@
 A take records WHO holds the motor, since WHEN, for WHAT, and what the catalogue copy looked like at that moment; it then LOADS that motor into the
 taker's own workspace (geometry, winding, materials, operating point - what the editor's load does, in one server call), so an ``activate`` without a
 load cannot leave another machine live.  Nothing in the catalogue files changes.  The write guard that reads the registry is
-``routes.family._take_guard`` (called by ``_require_die_write``)."""
+``routes.family._take_guard`` (called by ``_require_die_write``).
+
+A motor is TAKEN by our own side only: administrators, engineers and agent accounts (owner 2026-12-24).  A take that exists works on for whoever holds it."""
 from __future__ import annotations
 
 import logging
@@ -143,6 +145,10 @@ def take_motor(req: TakeRequest, authorization: str = Header(default=None), _w: 
     ident = _fam._who_ident(_w)
     if not ident:
         raise HTTPException(401, detail="Sign in required.")
+    if not _own_side(_w):                                  # asked before the motor: the answer is the same for every name
+        raise HTTPException(403, detail={
+            "code": "take_staff_only",
+            "message": "Only MOTRES administrators, engineers and agent accounts take a catalogue motor. Your own changes need no take: they are saved as your copy."})
     try:
         _fam._require_die_access(die, authorization, cfg)
     except HTTPException as e:

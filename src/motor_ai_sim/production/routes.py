@@ -24,7 +24,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response, StreamingResponse
 
-from motor_ai_sim import auth, model3d, users
+from motor_ai_sim import auth, json_store, model3d, users
 from motor_ai_sim.production import bom_xlsx, categories, costs_write, store, models, access, unread, project_link, revision_alert, remarks, superseded_links, spec_config
 from motor_ai_sim.production import scope
 from motor_ai_sim.production.access import (
@@ -3379,27 +3379,31 @@ def _publish_revision(die: str, config: str, user: dict, summary: dict, changes:
     ALL OR NOTHING (owner 2026-12-04, after 1.6 of a live production was half written): everything is checked first (the pairs, the change line); the files
     are archived and the parts relinked, then the revision record and the current revision are written; if any of those writes fails, every file written so far
     is put back and the error is raised - no revision record is left behind.  Once the record exists nothing after it can fail the call: the alert is best effort
-    (a failed alert is logged and audited, ``finish_publish`` completes it)."""
-    existing = store.load_file(die, config, "revisions.json").get("revisions", [])
-    number = models.next_revision_number(existing)
-    _require_change_line(changes, supersedes or [])
-    files = _revision_files(die, config, existing, supersedes or [], number=number)
-    revision = models.normalize_revision({
-        "number": number,
-        "author_email": _email(user),
-        "summary": summary,
-        "changes": changes,
-        "files": files,
-    })
-    snapshots = {name: copy.deepcopy(store.load_file(die, config, name)) for name in ("documents.json", "parts.json", "production.json")}
-    try:
-        if files["superseded"]:
-            _mark_superseded(die, config, files["superseded"], number)
-        store.mutate_file(die, config, "revisions.json", lambda d: d.setdefault("revisions", []).append(revision))
-        store.mutate_file(die, config, "production.json", lambda d: d.update({"current_revision": number, "updated_at": _now()}))
-    except BaseException:
-        _roll_back_publish(die, config, number, snapshots)
-        raise
+    (a failed alert is logged and audited, ``finish_publish`` completes it).
+
+    ONE AT A TIME: from the number to the record a second publish of the same production waits, so two revisions never get one number and the files put back
+    after a failure are never those of somebody else's revision.  The alert (mails) runs outside this lock."""
+    with json_store.lock_for(store.path_for(die, config) / "revisions.flow"):
+        existing = store.load_file(die, config, "revisions.json").get("revisions", [])
+        number = models.next_revision_number(existing)
+        _require_change_line(changes, supersedes or [])
+        files = _revision_files(die, config, existing, supersedes or [], number=number)
+        revision = models.normalize_revision({
+            "number": number,
+            "author_email": _email(user),
+            "summary": summary,
+            "changes": changes,
+            "files": files,
+        })
+        snapshots = {name: copy.deepcopy(store.load_file(die, config, name)) for name in ("documents.json", "parts.json", "production.json")}
+        try:
+            if files["superseded"]:
+                _mark_superseded(die, config, files["superseded"], number)
+            store.mutate_file(die, config, "revisions.json", lambda d: d.setdefault("revisions", []).append(revision))
+            store.mutate_file(die, config, "production.json", lambda d: d.update({"current_revision": number, "updated_at": _now()}))
+        except BaseException:
+            _roll_back_publish(die, config, number, snapshots)
+            raise
     try:
         _touch(die, config)
         _audit(_email(user), die, config, "publish_revision", "revision", number, {"revision": revision})

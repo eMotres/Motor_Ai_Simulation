@@ -229,3 +229,54 @@ def test_the_layout_picture_of_a_group_is_served_with_the_package_rights(laser):
     assert laser["client"].get(f"{URL}/orders/nope/nesting/0/preview.png", headers=laser["engineer"]).status_code == 404
     for who, code in (("oem_nda", 403), ("oem_no_nda", 403), ("non_member", 404)):
         assert laser["client"].get(f"{URL}/orders/{oid}/nesting/0/preview.png", headers=laser[who]).status_code == code, who
+
+
+def _sheet(env, oid):
+    """What the package holds for the laser: {file name: number of contours on the layer CUT}."""
+    z = zipfile.ZipFile(io.BytesIO(env["client"].get(f"{URL}/orders/{oid}/package.zip", headers=env["engineer"]).content))
+    return {n.split("/")[1]: len([e for e in ezdxf.read(io.StringIO(z.read(n).decode())).modelspace() if e.dxf.layer == "CUT"])
+            for n in z.namelist() if n.startswith("nesting/") and n.endswith(".dxf")}
+
+
+def _change(name, key, pid, **values):
+    store.mutate_file(DIE, CONFIG, name, lambda d: [r.update(values) for r in d[key] if (r.get("part_id") or r.get("id")) == pid] and None)
+
+
+def test_the_package_never_carries_the_nesting_of_earlier_lines(laser):
+    oid = order(laser, ["pt_cu1"]).json()["order"]["id"]
+    assert _sheet(laser, oid) == {"nesting_Copper_2mm.dxf": 30}                               # 3 per motor x 10 motors
+    _change("bom.json", "rows", "pt_cu1", qty_per_motor=2)                                     # each change alone, read by the package only: no page was opened
+    assert _sheet(laser, oid) == {"nesting_Copper_2mm.dxf": 20}
+    _change("parts.json", "parts", "pt_cu1", thickness_mm=2.5)
+    assert _sheet(laser, oid) == {"nesting_Copper_2.5mm.dxf": 20}
+    put_file("f_dxf_ring", dxf_bytes(RING))
+    _change("documents.json", "documents", "pt_cu1", file_id="f_dxf_ring")
+    assert _sheet(laser, oid) == {"nesting_Copper_2.5mm.dxf": 40}                              # a ring has two contours
+    # the settings window and "make again" work from the current drawing too
+    put_file("f_dxf_back", dxf_bytes(RECT(80, 20)))
+    _change("documents.json", "documents", "pt_cu1", file_id="f_dxf_back")
+    n = laser["client"].post(f"{URL}/orders/{oid}/nesting/run", headers=laser["engineer"]).json()["nesting"]
+    assert n["status"] == "ready" and n["blocked"] == [] and _sheet(laser, oid) == {"nesting_Copper_2.5mm.dxf": 20}
+    # a part that lost its thickness has no cut file: the old one does not stay
+    _change("parts.json", "parts", "pt_cu1", thickness_mm=None)
+    assert _sheet(laser, oid) == {} and detail(laser, oid)["nesting"]["status"] == "blocked"
+
+
+def test_a_placed_order_keeps_its_nesting(laser):
+    oid = order(laser, ["pt_cu1"]).json()["order"]["id"]
+    assert laser["client"].post(f"{URL}/orders/{oid}/ordered", headers=laser["engineer"], json={}).status_code == 200
+    _change("bom.json", "rows", "pt_cu1", qty_per_motor=2)
+    assert detail(laser, oid)["lines"][0]["qty"] == 30 and _sheet(laser, oid) == {"nesting_Copper_2mm.dxf": 30}
+
+
+def test_a_result_that_comes_after_the_order_changed_is_dropped(laser, monkeypatch):
+    oid = order(laser, ["pt_cu1"]).json()["order"]["id"]
+    late = []
+    monkeypatch.setattr(NS, "RUN_INLINE", False)
+    monkeypatch.setattr(NS, "_executor", type("Later", (), {"submit": lambda self, fn, *a: late.append((fn, a))})())
+    for qty in (4, 6):                                                                          # the second edit comes before the first result
+        assert laser["client"].patch(f"{URL}/orders/{oid}", headers=laser["engineer"], json={"items": [{"part_id": "pt_cu1", "qty": qty}]}).status_code == 200
+    assert len(late) == 2 and detail(laser, oid)["nesting"]["status"] == "queued" and _sheet(laser, oid) == {} and len(late) == 2      # reading starts nothing twice
+    late[1][0](*late[1][1])
+    late[0][0](*late[0][1])                                                                      # the result of the older quantities comes last
+    assert detail(laser, oid)["nesting"]["groups"][0]["parts"] == 6 and _sheet(laser, oid) == {"nesting_Copper_2mm.dxf": 6}

@@ -126,10 +126,14 @@ def _order(request: Request, die: str, config: str, order_id: str) -> tuple[dict
 
 def _draft_now(die: str, config: str, found: dict, keep_quantities: bool = False) -> dict:
     """A DRAFT with the CURRENT files, texts and BOM quantities of its parts (its spares and hand-typed totals stay): the page, the downloads, the mail and the
-    placed order then say the same, and a file replaced since the draft was made never goes out.  An order that was placed keeps what was ordered."""
+    placed order then say the same, and a file replaced since the draft was made never goes out.  An order that was placed keeps what was ordered.
+    Its laser nesting is made again when it was cut from other lines (another quantity, DXF, material or thickness): the old sheet never rides along."""
     if found.get("status") != "draft":
         return found
-    return F.refresh_files(die, config, found["id"], found.get("list") or "", R._bom_file(found.get("list") or ""), keep_quantities)
+    now = F.refresh_files(die, config, found["id"], found.get("list") or "", R._bom_file(found.get("list") or ""), keep_quantities)
+    if now.get("status") == "draft" and NS.outdated(die, config, now):
+        NS.schedule(die, config, now["id"])
+    return now
 
 
 def _attachment(data: bytes, name: str, media: str) -> Response:
@@ -151,7 +155,7 @@ O_XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 @router.get("/{die}/{config}/orders/{order_id}/package.zip")
 async def download_order_zip(request: Request, die: str, config: str, order_id: str):
     """The ZIP of the order's files; 404 when no chosen part has a file (there is no ZIP then).  One log line per file BEFORE anything is sent."""
-    user, _production, found = _order(request, die, config, order_id)
+    user, _production, found = await run_in_threadpool(_order, request, die, config, order_id)
     try:
         files = await run_in_threadpool(O.package_files, die, config, found)
         if not files:
@@ -465,8 +469,8 @@ async def order_nesting_settings(request: Request, die: str, config: str, order_
                 o["nesting_settings"] = settings
     store.mutate_file(die, config, O.ORDERS_FILE, save)
     R._audit(R._email(user), die, config, "update", "order_nesting", order_id, {"settings": settings})
-    await run_in_threadpool(NS.schedule, die, config, order_id)
-    return F.public(die, config, O.get_order(die, config, order_id), access.can_see_order_prices(user, _production))
+    now = await run_in_threadpool(_draft_now, die, config, O.get_order(die, config, order_id))              # other settings: the nesting is made again
+    return F.public(die, config, now, access.can_see_order_prices(user, _production))
 
 
 @router.get("/{die}/{config}/orders/{order_id}/nesting/{index}/preview.png")
@@ -486,8 +490,10 @@ async def order_nesting_preview(request: Request, die: str, config: str, order_i
 async def order_nesting_run(request: Request, die: str, config: str, order_id: str):
     """Make the nesting again (for example after a DXF or a thickness changed); the cache answers an unchanged set."""
     user, production = _writer(request, die, config)
-    if O.get_order(die, config, order_id) is None:
+    found = O.get_order(die, config, order_id)
+    if found is None:
         raise HTTPException(status_code=404, detail="Order not found")
+    await run_in_threadpool(_draft_now, die, config, found)                                                 # a draft: its current DXF and quantities
     await run_in_threadpool(NS.schedule, die, config, order_id, True)
     R._audit(R._email(user), die, config, "update", "order_nesting", order_id, {"run": True})
     return F.public(die, config, O.get_order(die, config, order_id), access.can_see_order_prices(user, production))

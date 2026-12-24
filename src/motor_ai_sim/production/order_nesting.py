@@ -162,14 +162,28 @@ def status(die: str, config: str, order_id: str) -> Optional[dict]:
     return rec
 
 
-def _put(die: str, config: str, order_id: str, rec: Optional[dict]) -> None:
+def _put(die: str, config: str, order_id: str, rec: Optional[dict], of_job: Optional[str] = None) -> None:
+    """``of_job``: written only while the order still waits for the job of that key; a result that comes after the order changed is dropped."""
     def mut(d):
         orders = d.setdefault("orders", {})
+        if of_job is not None and (orders.get(order_id) or {}).get("key") != of_job:
+            return
         if rec is None:
             orders.pop(order_id, None)
         else:
             orders[order_id] = rec
     store.mutate_file(die, config, STATUS_FILE, mut)
+
+
+def outdated(die: str, config: str, order: dict) -> bool:
+    """The stored nesting is not the one of these lines: a quantity, a DXF, a material, a thickness or a setting changed since (or none was made yet)."""
+    rec, settings = status(die, config, order["id"]), settings_of(order)
+    pl = plan(die, config, order, settings)
+    if not pl["groups"] and not pl["held"] and not pl["blocked"]:
+        return rec is not None
+    if rec is None:
+        return True
+    return (rec.get("key"), rec.get("held"), rec.get("blocked")) != (cache_key(pl["groups"], settings) if pl["groups"] else None, pl["held"], pl["blocked"])
 
 
 def schedule(die: str, config: str, order_id: str, force: bool = False) -> Optional[dict]:
@@ -209,7 +223,7 @@ def schedule(die: str, config: str, order_id: str, force: bool = False) -> Optio
 def _run(die: str, config: str, order_id: str, key: str, groups: list[dict], settings: dict, rec: dict) -> None:
     out = _dir(die, config, key)
     try:
-        _put(die, config, order_id, {**rec, "status": "running", "started_at": models._now()})
+        _put(die, config, order_id, {**rec, "status": "running", "started_at": models._now()}, key)
         out.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="nesting_") as tmp:
             job = Path(tmp) / "job.json"
@@ -231,12 +245,12 @@ def _run(die: str, config: str, order_id: str, key: str, groups: list[dict], set
         else:
             (out / "result.json").unlink(missing_ok=True)
         _put(die, config, order_id, {**rec, "status": "ready" if ok else "failed", "groups": result.get("groups", []), "failed": result.get("failed", []),
-                                     "error": result.get("error"), "finished_at": models._now()})
+                                     "error": result.get("error"), "finished_at": models._now()}, key)
     except N.NestError as exc:
-        _put(die, config, order_id, {**rec, "status": "failed", "error": {"code": exc.code, "message": str(exc)}, "finished_at": models._now()})
+        _put(die, config, order_id, {**rec, "status": "failed", "error": {"code": exc.code, "message": str(exc)}, "finished_at": models._now()}, key)
     except Exception as exc:                                              # noqa: BLE001 - a worker never crashes the API; the order shows a failed status
         log.warning("production nesting failed (%s)", type(exc).__name__)
-        _put(die, config, order_id, {**rec, "status": "failed", "error": {"code": "worker_failed", "message": "The nesting worker failed."}, "finished_at": models._now()})
+        _put(die, config, order_id, {**rec, "status": "failed", "error": {"code": "worker_failed", "message": "The nesting worker failed."}, "finished_at": models._now()}, key)
 
 
 def preview_png(die: str, config: str, order_id: str, index: int) -> Optional[Path]:

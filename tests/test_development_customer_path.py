@@ -30,6 +30,7 @@ def path(env, tmp_path, monkeypatch):  # noqa: F811
         return True
     monkeypatch.setattr(E, "send", send)
     monkeypatch.setattr(nda, "admin_address", lambda: "owner@motres-staff.test")
+    monkeypatch.setenv("OWNER_DECISION_EMAIL", "decides@motres-staff.test")          # another person than the staff address
     return {"env": env, "mails": mails, "every": every}
 
 
@@ -171,3 +172,20 @@ def test_submitting_the_same_specification_twice_makes_no_second_version_and_no_
     assert routes._submitted_state(pid, store.load_json(pid, "draft.json", None))["unchanged"] is False
     second = routes.submit_spec_for(USER, pid, saved["revision"])
     assert second["version"]["version"] == 2 and "unchanged" not in second and len(path["mails"]) == 2
+
+
+def test_one_event_is_one_mail_when_staff_and_owner_are_one_address(path, monkeypatch):
+    """The default settings: both addresses are the first administrator, who got two mails for every project and every specification."""
+    to = []
+    monkeypatch.setattr(E, "send", lambda addr, subject, body, **kw: to.append((addr, kw.get("kind"))) or True)
+    monkeypatch.setenv("OWNER_DECISION_EMAIL", " Owner@motres-staff.test")
+    pid = _project()["id"]
+    assert to == [("Owner@motres-staff.test", "owner-decision")]
+    _fill(pid)
+    to.clear()
+    routes.submit_spec_for(USER, pid, 1)
+    assert [m for m in to if m[0].lower() == "owner@motres-staff.test"] == [("Owner@motres-staff.test", "owner-decision")]
+    monkeypatch.setenv("OWNER_DECISION_EMAIL", "other@motres-staff.test")                  # two people: both are told
+    to.clear()
+    _project()
+    assert sorted(to) == [("other@motres-staff.test", "owner-decision"), ("owner@motres-staff.test", "project-admin")]

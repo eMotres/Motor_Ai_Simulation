@@ -55,12 +55,12 @@ def test_a_store_that_cannot_be_read_is_refused_and_left_as_it_is(tmp_path, monk
     path = tmp_path / "end_effect_passports.json"
     path.write_text(broken, encoding="utf-8")
     monkeypatch.setattr(end3d_store, "shared_path", lambda: path)
-    with pytest.raises(end3d_store.StoreUnreadable, match="nothing was written"):
+    with pytest.raises(end3d_store.StoreUnreadable, match="nothing was changed"):
         end3d_store.put_shared("new", {"k_flux": 0.96})
     from fastapi import HTTPException
     with pytest.raises(HTTPException) as e:
         S.adopt_passport(S.AdoptPassport(stage_a=_sa()), _admin={})
-    assert e.value.status_code == 500 and "nothing was written" in e.value.detail
+    assert e.value.status_code == 500 and "nothing was changed" in e.value.detail
     assert path.read_text(encoding="utf-8") == broken
 
 

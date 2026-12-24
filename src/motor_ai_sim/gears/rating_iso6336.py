@@ -172,19 +172,18 @@ class MinerDamageResult(DictResultMixin):
     flags: List[str] = field(default_factory=list)
 
 
-def _iso1328_deviations_um(m_n_mm: float, d_mm: float, grade: int) -> Tuple[float, float]:
-    """Approximate ISO 1328-1 single-pitch (f_pt) and base-pitch (f_pb) tolerances [um].
+def iso1328_tolerances_um(*, m_n_mm: float, d_mm: float, b_mm: float, grade: int) -> Tuple[float, float, float]:
+    """ISO 1328-1:2013 flank tolerances of one gear [um]: single pitch f_pT, profile form f_f_alpha_T, total helix F_beta_T.
 
-    Uses the standard geometric progression step ``sqrt(2)^(grade - 5)`` from
-    the grade-5 single-pitch formula ``f_pt5 = 0.3*m_n + 0.2*sqrt(d) + 4.0``
-    (without copying standard tables). Explicit values can always override this estimate.
+    Class 5 values, times ``sqrt(2)`` per class; the accuracy grade of a gear is this flank tolerance class.
+    Unrounded; explicit values can always override the estimate.
     """
-    q = min(max(int(grade), 3), 12)
-    step = math.sqrt(2.0) ** (q - 5)
-    f_pt5 = 0.3 * m_n_mm + 0.2 * math.sqrt(max(d_mm, 1.0)) + 4.0
-    f_pt = f_pt5 * step
-    f_pb = f_pt * math.cos(math.radians(20.0))
-    return f_pt, f_pb
+    step = math.sqrt(2.0) ** (int(grade) - 5)
+    root_d, root_b = math.sqrt(d_mm), math.sqrt(b_mm)
+    f_pt = 0.001 * d_mm + 0.4 * m_n_mm + 5.0
+    f_f_alpha = 0.55 * m_n_mm + 5.0
+    f_beta = math.hypot(0.05 * root_d + 0.35 * root_b + 4.0, 0.07 * root_d + 0.45 * root_b + 4.0)  # slope, form
+    return f_pt * step, f_f_alpha * step, f_beta * step
 
 
 def compute_mesh_stiffness_method_b(
@@ -301,12 +300,16 @@ def compute_iso6336_load_factors(
     n_e1 = (30.0 / math.pi) * omega_n / g1.z
     res_N = abs(float(n1_rel_rpm)) / max(n_e1, 1e-6)
 
-    q_worst = max(gear1_spec.accuracy_grade, gear2_spec.accuracy_grade)
-    fpt_est, fpb_est = _iso1328_deviations_um(g1.m_n_mm, 0.5 * (g1.d_mm + g2.d_mm), q_worst)
-    f_pt = float(f_pt_um) if f_pt_um is not None else fpt_est
-    f_pb = float(f_pb_um) if f_pb_um is not None else fpb_est
+    # ISO 6336-1: the larger deviation of the two gears counts; the base pitch deviation is f_pt cos(alpha_t).
+    tolerances = [iso1328_tolerances_um(m_n_mm=g.m_n_mm, d_mm=g.d_mm, b_mm=spec.b_mm, grade=spec.accuracy_grade)
+                  for g, spec in ((g1, gear1_spec), (g2, gear2_spec))]
+    f_pt = float(f_pt_um) if f_pt_um is not None else max(t[0] for t in tolerances)
+    f_pb = float(f_pb_um) if f_pb_um is not None else f_pt * math.cos(math.radians(g1.alpha_t_deg))
     if f_pt_um is None or f_pb_um is None:
         flags.append("iso1328_pitch_deviations_estimated_from_grade")
+    if any(spec.accuracy_grade > 11 or g.d_mm < 5.0 or g.m_n_mm < 0.5 or spec.b_mm < 4.0  # scope of ISO 1328-1:2013
+           for g, spec in ((g1, gear1_spec), (g2, gear2_spec))):
+        flags.append("gear_outside_the_range_of_iso1328_1_tolerances")
 
     # ISO 6336-1 cl. 6.5 Method B K_v
     f_m_per_mm = max(K_A * mesh_forces.k_gamma * mesh_forces.F_t_N / max(b_eff, 1e-6), 1.0)

@@ -59,7 +59,7 @@ def settled(value):
 
 # Requests: captured before any production source edit, base commit 9c8ecf44. Responses: digest of the settled record,
 # written by tests/gears_goldens.py after a change of the numbers that is meant.
-LEGACY_GOLDENS = {'reviewer_6': {'request': '31fcab9efea14df688a4184a358e32d11d54f2c5562df1378edd18e792a68193', 'response': '84d9f43cf1ea11fed5957bb85aa792b9075be716d48ee28f2dfa57957fea09c0'}, 'reviewer_2': {'request': '82e55e1884806d9d9f3d85b940c8d2869a1fc9fd8941add0e1edcfa0da38163a', 'response': 'aa8e32ceeb7ba69b6a43012bbf9e3a826e5e6daf8f1db241a32372a8b5f29d7a'}, 'pair': {'request': '3b1ab443f1751db9a249e70dfc701b929ef2e2369d4704b0b6824d1d86e46987', 'response': '1d5c142eba1eec1ddcf15b6fc9e915c0a279316002749579910befde65202218'}, 'helical': {'request': '0441d04ab61d8b1614850e2a5fe92f418808c37a025ad44ccbe2dcd7bc189993', 'response': 'e6656f2328d525b5745a53c0504b09ac1a55ca344b69b5f9811d174ee95db0c2'}, 'internal': {'request': '21d2548c3de106979a55424a8b5d8be313b098fa4f162e962f0b680293622073', 'response': '0fde375f4e18f8783076f065e922e466278e48aca98c801bbbcdc51cc736112b'}, 'planetary': {'request': '5b1b10c802d7b46f2927ebe96867ede71e178236e5b29f8115be36fd2fea1fea', 'response': 'a734583c5354d3a921e6f78ccc881b939d235d5096c02104c9a1960dfd8cb8c1'}, 'compound': {'request': '39e4d4fe67f21a926887adef1b61372909fae4bea42aea04dc416e9ed14a9e0d', 'response': 'f2307f01053d25486a40656f3470f03c5578f729e80ecb0fb220fd823213c910'}}
+LEGACY_GOLDENS = {'reviewer_6': {'request': '31fcab9efea14df688a4184a358e32d11d54f2c5562df1378edd18e792a68193', 'response': '1425cdb2f2df484420fa4f45f40f2818118d2f986650f24cf9deecae9fa66705'}, 'reviewer_2': {'request': '82e55e1884806d9d9f3d85b940c8d2869a1fc9fd8941add0e1edcfa0da38163a', 'response': '1e598b8d74326ca0ec5fbd30aa4a37ec4b04f1df71da7132285abe6bfc26c607'}, 'pair': {'request': '3b1ab443f1751db9a249e70dfc701b929ef2e2369d4704b0b6824d1d86e46987', 'response': 'c7ce975a4155bf5cf607424925c9fd37092f93f6941805a4aeb17b0aa5006b50'}, 'helical': {'request': '0441d04ab61d8b1614850e2a5fe92f418808c37a025ad44ccbe2dcd7bc189993', 'response': '6d59a9113b1e4b16b1e66b49f5e252e7252063f8d5d21fb3dca6449f65631d95'}, 'internal': {'request': '21d2548c3de106979a55424a8b5d8be313b098fa4f162e962f0b680293622073', 'response': 'd946923db4030c1053203611007c235e056c127b763dfbc12142772e6b98caea'}, 'planetary': {'request': '5b1b10c802d7b46f2927ebe96867ede71e178236e5b29f8115be36fd2fea1fea', 'response': '27bee2671ae00260b4438fafe9744886de125dc09fcd9d5675c65b68b6fe7f51'}, 'compound': {'request': '39e4d4fe67f21a926887adef1b61372909fae4bea42aea04dc416e9ed14a9e0d', 'response': '6f01a3e93eeae83ccf02de4f3a6649e167dfbf4fa8a5ac9d595b8d72fe1b5f77'}}
 
 
 @pytest.mark.parametrize("name,req", list(legacy_cases()))
@@ -215,13 +215,15 @@ def test_robot_joint_example_reports_actual_response_without_qualification():
         return req.execute().result.stage_results[0]
     baseline,aligned,ten = evaluate(None),evaluate(1.),evaluate(10.)
     a,b,c=[r.pair_ratings["sun_planet"] for r in (baseline,aligned,ten)]
-    assert a.load_factors.f_ma_um == pytest.approx(4.395706345359769)
-    assert a.load_factors.K_Hbeta == pytest.approx(3.1373184948801485)
-    assert b.load_factors.K_Hbeta == pytest.approx(2.68855099919455)
-    assert c.load_factors.K_Hbeta == pytest.approx(3.762670443988302)
-    assert [a.min_S_H,b.min_S_H,c.min_S_H] == pytest.approx(
-        [.6549647993686292,.6894496930807115,.6145333874748088])
-    assert b.min_S_H > a.min_S_H > c.min_S_H
+    for r in (baseline,aligned,ten):  # Method C written out: partial contact, case-hardened running-in
+        lf=r.pair_ratings["sun_planet"].load_factors
+        fbx=1.33*lf.f_sh_um+lf.f_ma_um
+        ratio=(fbx-min(.15*fbx,6.))*lf.c_gamma_beta_N_mm_um/(2.*lf.K_v*r.mesh_forces["sun_planet"].F_t_N/10.5)
+        assert ratio > 1.
+        assert lf.K_Hbeta == pytest.approx(2.*math.sqrt(ratio),rel=1e-9)
+    assert b.load_factors.f_ma_um == 1. and c.load_factors.f_ma_um == 10.
+    assert b.min_S_H > a.min_S_H
+    assert b.min_S_H > c.min_S_H
     assert aligned.pair_ratings["planet_ring"].gear2_rating.bending_state == "unsupported"
     assert not b.passed  # no threshold relaxed and no fabricated safe design
 

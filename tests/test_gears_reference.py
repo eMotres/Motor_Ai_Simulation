@@ -10,7 +10,8 @@ from dataclasses import replace
 import pytest
 
 from motor_ai_sim.gears import (
-    DutyBin, DutySpectrum, GearSpec, GearboxRequest, PlanetaryStageSpec, get_gear_material,
+    DutyBin, DutySpectrum, GearSpec, GearboxRequest, PlanetaryStageSpec, analyze_pair, compute_iso6336_load_factors,
+    compute_mesh_forces, get_gear_material,
 )
 from motor_ai_sim.gears import gearbox as gearbox_module
 
@@ -246,3 +247,42 @@ def test_a_reversing_duty_gives_no_root_life_where_alternating_bending_is_not_ra
             assert life.state == "estimated" and "torque_reversal_history" not in life.missing_inputs
         if reverses:
             assert result.min_gear_life_h is None and not result.preset_evaluation.all_passed
+
+
+# ------------------------------------------------------------------ load factors: ISO 6336-1 with ISO 1328-1
+
+def load_factors(gear1, gear2, *, torque=5.0, rpm=0.0, n_paths=1, **kw):
+    pair = analyze_pair(gear1, gear2)
+    forces = compute_mesh_forces(mesh_name="mesh", pair_geom=pair, total_torque_gear1_Nm=torque,
+                                 gear1_rel_speed_rpm=rpm, n_parallel_paths=n_paths)
+    return compute_iso6336_load_factors(pair_geom=pair, mesh_forces=forces, gear1_spec=gear1, gear2_spec=gear2,
+                                        n1_rel_rpm=rpm, **kw), pair, forces
+
+
+def test_pitch_deviation_is_the_published_iso_1328_1_example():
+    # Published worked example of ISO 1328-1:2013 (class 5, m_n 3 mm, z 30, b 30 mm): f_pT 6.29 um.
+    # https://www.appliedmechcalc.com/iso-1328-calculator.html
+    gear = spur(30, m=3.0, b=30.0, accuracy_grade=5)
+    lf, _, _ = load_factors(gear, gear)
+    assert lf.f_pt_um == pytest.approx(6.29, abs=0.005)
+    assert lf.f_pb_um == pytest.approx(6.29 * math.cos(math.radians(20.0)), abs=0.005)
+    coarse, _, _ = load_factors(gear, replace(gear, accuracy_grade=8))            # the coarser gear counts, sqrt(2) per class
+    assert coarse.f_pt_um == pytest.approx(6.29 * math.sqrt(2.0) ** 3, abs=0.015)
+
+
+def test_pitch_deviation_belongs_to_the_larger_gear_and_the_base_pitch_to_the_transverse_plane():
+    helical = lambda z, hand: spur(z, m=2.0, b=20.0, beta_deg=25.0, hand=hand, accuracy_grade=7)
+    lf, pair, _ = load_factors(helical(20, "right"), helical(200, "left"))
+    d2 = 2.0 * 200 / math.cos(math.radians(25.0))
+    f_pt = (0.001 * d2 + 0.4 * 2.0 + 5.0) * 2.0
+    alpha_t = math.atan(math.tan(math.radians(20.0)) / math.cos(math.radians(25.0)))
+    assert lf.f_pt_um == pytest.approx(f_pt, rel=1e-9)
+    assert lf.f_pb_um == pytest.approx(f_pt * math.cos(alpha_t), rel=1e-9)
+
+
+@pytest.mark.parametrize("change", [dict(accuracy_grade=12), dict(b_mm=3.0), dict(z=12, m_n_mm=0.4)])
+def test_a_gear_outside_the_tolerance_standard_is_said(change):
+    name = "gear_outside_the_range_of_iso1328_1_tolerances"
+    inside, _, _ = load_factors(spur(20), spur(40))
+    outside, _, _ = load_factors(replace(spur(20), **change), replace(spur(40), m_n_mm=change.get("m_n_mm", 1.0)))
+    assert name not in inside.flags and name in outside.flags

@@ -78,6 +78,19 @@ def test_a_switch_alone_is_an_edit_of_the_source_motor(editor, before, after):
         assert stored.get(k) == after.get(k)
 
 
+def test_an_optional_key_applied_as_off_is_not_a_deviation(editor):
+    """Off is stored as absent (`merge_machine`): the machine is the one the optimizer scored."""
+    out = editor.file_applied(overrides={"magnet_chamfer": 0.0, "stator_outer_notches": 1.0, "tooth_width": 4.9})
+    assert out["deviations"] == []
+
+
+def test_a_field_the_filed_machine_does_not_have_is_reported_as_json(editor):
+    """The report of a deviation goes into the answer and into the store: NaN is not JSON, and the answer to a save that worked was a 500."""
+    out = editor.file_applied(overrides={"magnet_width": 4.0})
+    assert out["deviations"] == [{"field": "magnet_width", "applied": 4.0, "saved": None}]
+    json.dumps(out, allow_nan=False)
+    assert "magnet_width 4->absent" in out["description"]
+
 # ── the editor's auto-save ──────────────────────────────────────────────────
 
 def _numbers(g):

@@ -1160,7 +1160,8 @@ def _applied_description(req: "ArchiveAppliedRequest", when: _dt.datetime,
         # A clamp is not a footnote: the saved machine is then NOT the one the
         # optimizer scored, and whoever reads this card must be told on the card.
         bits.append("clamped by the geometry validator: " + ", ".join(
-            f"{d['field']} {d['applied']:g}->{d['saved']:g}" for d in deviations))
+            f"{d['field']} {d['applied']:g}->" + ("absent" if d["saved"] is None else f"{d['saved']:g}")
+            for d in deviations))
     bits.append(f"applied {when:%Y-%m-%d %H:%M}")
     return " · ".join(bits)
 
@@ -1267,9 +1268,16 @@ def archive_applied_design(req: ArchiveAppliedRequest,
         got = _num_or_none(geometry.get(k))
         if want is None:
             continue
+        if got is None and k in registry_keys():
+            # an optional key that is off is stored as ABSENT: compare what the builder reads, not the spelling
+            try:
+                if optional_value(k, {**geometry, k: v}) == optional_value(k, geometry):
+                    continue
+            except Exception:                                  # noqa: BLE001 - an unreadable value is reported below
+                pass
         if got is None or abs(got - want) > max(1e-6, 1e-6 * abs(want)):
-            deviations.append({"field": k, "applied": want,
-                               "saved": got if got is not None else float("nan")})
+            # None, not NaN, for a field the filed machine does not have: NaN is not JSON, and the answer to a save that worked was a 500
+            deviations.append({"field": k, "applied": want, "saved": got})
 
     sim_cfg = cfg.get("simulation", {}) or {}
     simulation = dict(req.simulation) if req.simulation else {

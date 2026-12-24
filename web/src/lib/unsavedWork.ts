@@ -90,6 +90,10 @@ export interface Stake {
 export const stakeIsEmpty = (s: Stake): boolean =>
   s.jobs.length === 0 && !s.unsavedRun && !(s.edits && s.edits.any);
 
+/** What the question names: "<die> / <configuration>"; a Compare row has only its name. */
+export const targetLabel = (t: { die: string; config?: string | null }): string =>
+  [t.die, t.config].filter(Boolean).join(' / ');
+
 /** The jobs of `GET /api/jobs` that are still going (or waiting). */
 export function busyJobs(rows: unknown): RunningJob[] {
   if (!Array.isArray(rows)) return [];

@@ -40,6 +40,7 @@ import { isSweepRow, sweepMetricsComparable, shaftConventionComparable } from '.
 import { loadCompareRow, machineOfRow } from '../../lib/compareApply';
 import { releaseFamilyContext } from '../../lib/familyContext';
 import { canWriteServer } from '../../lib/localAuth';
+import { guardLoad } from '../../lib/loadGuard';
 
 const API = import.meta.env.VITE_API_URL ?? 'http://localhost:8001';
 
@@ -538,6 +539,8 @@ const ComparePanel: React.FC = () => {
   //
   // The rules (what of a row is geometry, which materials may be sent, what follows a refusal) are in lib/compareApply.
   const applyPoint = async (s: SavedSim) => {
+    // The one question in front of every load of another machine (owner 2026-10-29): a running job, an unsaved run, unsaved edits.
+    if (!(await guardLoad({ die: s.name, config: '', duty: null }))) return;
     setErr(null); setApplyMsg(`loading "${s.name}" …`);
     const canWrite = canWriteServer();
     const res = await loadCompareRow(s.name, machineOfRow(s.params, s.results), {

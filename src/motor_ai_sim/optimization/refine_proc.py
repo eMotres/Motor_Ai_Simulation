@@ -868,6 +868,9 @@ if __name__ == "__main__":
     import sys, json
     spec = json.loads(sys.stdin.read())
     try:
+        if spec.get("materials"):               # what the run has instead of the machine's own materials
+            from motor_ai_sim.material_context import set_request_materials
+            set_request_materials(spec["materials"])
         res = run_one(spec["overrides"], spec["current_a"],
                       spec.get("steps", 40), spec.get("coil_temp_c", 120.0),
                       n_periods=spec.get("n_periods", 1.0),

@@ -25,7 +25,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import List, Optional, Dict, Any, Tuple, Literal, Callable
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field, model_validator
 
 from motor_ai_sim import jobs as _JOBS
@@ -38,9 +38,67 @@ from motor_ai_sim.optimization import run_pareto_search
 from motor_ai_sim.optimization import pareto as _pareto
 from motor_ai_sim.optimization import eval_log as _eval_log
 from motor_ai_sim.optimization import physics_stamp as _physics_stamp
+from motor_ai_sim.material_context import get_request_materials, set_request_materials
 
 log = logging.getLogger(__name__)
-router = APIRouter(prefix="/api/optimization", tags=["optimization"])
+
+
+def _own_materials(ov: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """What the materials of a request (``?mat=``) change on the stored machine, or None when they change nothing.
+
+    The page sends its whole assignment every time: the machine's, with the user's own choices and those of the chosen duty over
+    it.  A run is bound to the stored machine (its fingerprint, the key of every evaluated point, the chart a point belongs to), so
+    only a difference may count - a request without one must give exactly the machine it always gave."""
+    if not ov:
+        return None
+    from motor_ai_sim import materials as _ml
+    from motor_ai_sim import part_states as _ps
+    from motor_ai_sim.config import get_material_assignments
+    canon = lambda n: _ml.canonical_material_name(str(n))      # noqa: E731
+    stored = {**_ml.DEFAULT_PART_MATERIAL, **{str(k): str(v) for k, v in (get_material_assignments() or {}).items() if v}}
+    assign = {str(k): str(v) for k, v in (ov.get("assignment") or {}).items()
+              if v and canon(v) != canon(stored.get(str(k), ""))}
+
+    def _in_library(name: str, props: Dict[str, Any]) -> bool:
+        """The library of the evaluation process gives this very card."""
+        try:
+            cat = props["category"]
+            return _ml.get_material(cat, name) == _ml.material_from_dict(cat, name, props)
+        except Exception:  # noqa: BLE001 - not in the library, or not comparable: the card travels with the request
+            return False
+    used = set(assign.values()) | set(stored.values())
+    cards = {str(n): p for n, p in (ov.get("materials") or {}).items() if str(n) in used and not _in_library(str(n), p or {})}
+    have = _ps.config_part_states()
+    parts = {k: v for k, v in _ps.normalize_states(ov.get("parts")).items() if v != have.get(k, _ps.INCLUDED)}
+    return {k: v for k, v in (("assignment", assign), ("materials", cards), ("parts", parts)) if v} or None
+
+
+async def _own_materials_dep(mat: Optional[str] = Query(default=None)):
+    """The materials of the page for every route of the optimiser, reduced to what they change (``_own_materials``).  They were
+    read by no route here: a magnet or a steel chosen for a duty, or by a user who does not write the shared machine, was in the
+    Simulation numbers and not in the search beside them.  A name nobody can resolve is not refused here - the evaluation refuses
+    it, by name - because this also stands before the Stop button and the state of a running search."""
+    from motor_ai_sim.routes._validation import parse_mat_override
+    set_request_materials(_own_materials(parse_mat_override(mat)))
+
+
+def _bind_materials(fn, held: Any = ...):
+    """``fn`` run with the materials of the request that starts it (a campaign works in a thread of its own, whose context is empty;
+    its evaluation threads copy it).  ``held``: these instead (a sweep continued after a restart has no request)."""
+    own = get_request_materials() if held is ... else (held or None)
+
+    @functools.wraps(fn)
+    def _run(*a, **kw):
+        before = get_request_materials()
+        set_request_materials(own)
+        try:
+            return fn(*a, **kw)
+        finally:
+            set_request_materials(before)
+    return _run
+
+
+router = APIRouter(prefix="/api/optimization", tags=["optimization"], dependencies=[Depends(_own_materials_dep)])
 
 # ── FEM background state ──────────────────────────────────────────────────────
 # Migration Stage 3: ONE CAMPAIGN PER WORKSPACE, not one per server.  These four
@@ -323,6 +381,7 @@ def _config_fingerprint(exclude_geo_keys=()) -> str:
         wind_res = {"connection": str(_conn or ""), "n_parallel": int(_npar or 1),
                     **_winding_beyond_label(cfg)}
         _parts = _parts_not_included()
+        _own = get_request_materials()          # what a run has instead of the machine's own materials (None = nothing)
         # SWEPT KEYS ARE NOT THE MACHINE.  A sweep over magnet_height sets
         # magnet_height on every point; the base value in the config is not
         # part of anything the sweep measured.  With it in the hash, "sweep
@@ -342,7 +401,8 @@ def _config_fingerprint(exclude_geo_keys=()) -> str:
                 # per-component size) left .scan_cache.jsonl valid and re-sweeps
                 # served stale-mesh results instantly and silently.
                 "mesh": cfg.get("mesh"),
-                **({"parts": _parts} if _parts else {})}
+                **({"parts": _parts} if _parts else {}),
+                **({"own_materials": _own} if _own else {})}
         return hashlib.md5(json.dumps(phys, sort_keys=True, default=str).encode()).hexdigest()[:16]
     except Exception:  # noqa: BLE001
         return "nofp"
@@ -936,8 +996,9 @@ def _capture_run_settings(judged: bool = True) -> Dict[str, Dict[str, Any]]:
 
 def _bind_run_settings(fn, judged: bool = True):
     """``fn`` run with the objective settings as they stand NOW (the worker may wait in the job queue for a long time);
-    ``judged=False``: with none (see ``_capture_run_settings``)."""
+    ``judged=False``: with none (see ``_capture_run_settings``).  The materials of the request go with them."""
     held = _capture_run_settings(judged)
+    fn = _bind_materials(fn)
 
     @functools.wraps(fn)
     def _run(*a, **kw):
@@ -1902,6 +1963,7 @@ def _subprocess_eval(overrides: Dict[str, float], current_a: float, steps: int,
     # that machine and filed under this run.  Refuse it before it costs a core;
     # nothing is logged - it was never computed.
     _mb = _MB.current()
+    _own = get_request_materials()
     _bkeys = tuple(k for k in (overrides or {}) if k != "gamma_deg")
     _bound_fp = (_mb.fingerprint_full or None) if _mb is not None else None
     if _mb is not None:
@@ -1949,6 +2011,8 @@ def _subprocess_eval(overrides: Dict[str, float], current_a: float, steps: int,
                           else {"connection": str(connection)}),
                        # opt-in unexcited no-load eval (Sweep "Cogging pp"); absent otherwise
                        **({"no_load": True} if no_load else {}),
+                       # the run's own materials (absent: the stored machine's, read by the process itself)
+                       **({"materials": _own} if _own else {}),
                        **({"report_demag_loss": True} if _reports_demag(report_demag_loss) else {})})
     import time as _t_eval
     # What this eval was solved WITH -- provenance for the eval log (schema 2).
@@ -1966,6 +2030,7 @@ def _subprocess_eval(overrides: Dict[str, float], current_a: float, steps: int,
         "rpm": (None if rpm is None else float(rpm)),
         "magnet_temp_c": (None if magnet_temp_c is None else float(magnet_temp_c)),
         "n_parallel": n_parallel, "connection": connection,
+        **({"materials": {**_own, "materials": sorted(_own.get("materials") or {})}} if _own else {}),      # the cards by name
     }
     # One CPU budget across concurrent optimizer jobs (item 4): wait for this
     # job's slot BEFORE the clock starts, so a queued eval is neither timed nor
@@ -3095,6 +3160,8 @@ def _scan_worker(variables, operating_points, steps, coil_temp_c, ripple_max,
                 _req_body["magnet_temp_c"] = float(magnet_temp_c)
             if cogging_screen:
                 _req_body["cogging_screen"] = True
+            if get_request_materials():         # the sweep's own materials: a continued one has no request to read them from
+                _req_body["materials"] = get_request_materials()
             _total_pts = len(_enumerate_geometries(variables, int(max_geom), n_opt=4, seed=seed)) * len(operating_points)
             if with_baseline:
                 _total_pts += 1
@@ -4181,7 +4248,7 @@ def scan_designs(req: ScanRequest):
     # spawns and the stores it writes are all that caller's.
     _new_scan_thread = threading.Thread(target=_WSP.bind(_JOBS.as_job(
                          "optimizer.scan", priority=_JOBS.Priority.CAMPAIGN,
-                         run_id=req.run_id)(_scan_worker)),
+                         run_id=req.run_id)(_bind_materials(_scan_worker))),
                      args=plan["args"],
                      # The machine the sweep is requested ON: the worker may
                      # wait in the job queue and must not adopt whatever is
@@ -10032,7 +10099,7 @@ def _auto_compare_point(bucket: str, name: str, plan: Dict[str, Any],
     b = result.get("baseline") or {}
 
     params = {}
-    for part, mat in (cfg.get("materials") or {}).items():
+    for part, mat in {**(cfg.get("materials") or {}), **((get_request_materials() or {}).get("assignment") or {})}.items():
         if isinstance(mat, str) and mat:
             params["mat_{}".format(part)] = mat
     params.update({

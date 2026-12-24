@@ -146,7 +146,10 @@ def cards_digest() -> str:
     try:
         from motor_ai_sim import materials as ml
         from motor_ai_sim.config import get_material_assignments
-        names = {**ml.DEFAULT_PART_MATERIAL, **{str(p): str(n) for p, n in (get_material_assignments() or {}).items() if n}}
+        from motor_ai_sim.material_context import get_request_materials
+        own = (get_request_materials() or {}).get("assignment") or {}       # a run with other materials than the machine's
+        names = {**ml.DEFAULT_PART_MATERIAL,
+                 **{str(p): str(n) for p, n in {**(get_material_assignments() or {}), **own}.items() if n}}
         memo = json.dumps([str(ml._lib_path()), sorted(names.items())])
         now = time.monotonic()
         with _lock:

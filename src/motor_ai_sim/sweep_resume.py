@@ -126,8 +126,9 @@ def _resume_sweep_in_workspace(ws_dir: str) -> None:
              journal.total_points)
 
     try:
-        from motor_ai_sim.routes.optimization import _config_fingerprint
-        current_fp = _config_fingerprint()
+        from motor_ai_sim.routes.optimization import _bind_materials, _config_fingerprint
+        # the sweep's own materials are part of the machine it was started on; a restart has no request to read them from
+        current_fp = _bind_materials(_config_fingerprint, (journal.request_body or {}).get("materials"))()
     except Exception:
         log.debug("could not compute current fingerprint for resume check")
         current_fp = "nofp"
@@ -175,7 +176,7 @@ def _enqueue_resume_sweep(ws_dir: str, journal) -> None:
     """
     from motor_ai_sim import sweep_journal as _journal
     from motor_ai_sim.routes.optimization import (
-        _scan_worker, _scan_state, _scan_lock, _scan_thread_set)
+        _bind_materials, _scan_worker, _scan_state, _scan_lock, _scan_thread_set)
     from motor_ai_sim import workspace as _WSP
     from motor_ai_sim import jobs as _JOBS
     import threading
@@ -265,7 +266,7 @@ def _enqueue_resume_sweep(ws_dir: str, journal) -> None:
             "optimizer.scan",
             priority=_JOBS.Priority.CAMPAIGN,
             run_id=run_id,
-        )(_scan_worker)),
+        )(_bind_materials(_scan_worker, req_body.get("materials")))),
         args=(variables, operating_points, steps, coil_temp, ripple_max,
              max_geom, seed, run_id),
         kwargs=worker_kwargs,

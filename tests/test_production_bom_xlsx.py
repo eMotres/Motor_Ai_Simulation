@@ -275,3 +275,11 @@ def test_a_file_that_changes_only_the_currency_of_a_line_is_applied_as_previewed
     assert [x["field"] for x in _post(c, eng, data).json()["rows"][0]["changes"]] == ["currency"]
     _apply(c, eng, data)
     assert (_costs(c, eng)[screw]["unit_price"], _costs(c, eng)[screw]["currency"]) == (3.0, "USD")
+
+
+@pytest.mark.parametrize("text", ["1,000", "2.000", "1,000 pcs"])
+def test_a_quantity_with_a_thousands_separator_is_refused_not_read_as_one(prod, text):
+    plan = _post(prod["client"], prod["engineer"], _xlsx(["Name", "Qty"], ["Screw M4", text])).json()
+    assert [(e["code"], e["value"]) for e in plan["errors"]] == [("bad_qty", text)]
+    fine = _post(prod["client"], prod["engineer"], _xlsx(["Name", "Qty"], ["Screw M4", "8,0"])).json()
+    assert fine["errors"] == [] and fine["rows"][0]["changes"][0]["new"] == 8

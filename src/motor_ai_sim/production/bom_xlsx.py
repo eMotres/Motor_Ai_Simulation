@@ -9,7 +9,8 @@ the stored value.  Parts match by the ``Part ID`` column, or else by the exact n
 Prices: the motor list stores the cost of the line PER MOTOR ("Price / motor"), the tooling list the price of ONE piece.  A file's
 "Unit price" column is the price of one piece, so on the motor list it is multiplied by the quantity per motor.
 
-Quantities are whole numbers because the BOM stores integers; a fractional or zero quantity is a row error, never rounded.
+Quantities are whole numbers because the BOM stores integers; a fractional or zero quantity is a row error, never rounded.  A quantity
+typed as text with three digits after one separator ("1,000") is a row error too: it is a thousand to one reader and one to another.
 
 A file that changes only the quantity per motor of a priced line keeps the PIECE price, as the page does
 (``costs_write.rescale_for_qty``): the stored price per motor follows, and the preview shows it.
@@ -100,6 +101,8 @@ def _parse_qty(value: Any) -> tuple[Optional[int], Optional[str]]:
     if not m:
         return None, "bad_qty"
     number = float(m.group(1).replace(",", "."))
+    if number.is_integer() and re.search(r"[.,]\d{3}$", m.group(1)):
+        return None, "bad_qty"                              # "1,000" / "2.000": one or a thousand?  never guessed
     if not number.is_integer():
         return None, "qty_not_whole"
     if number <= 0:

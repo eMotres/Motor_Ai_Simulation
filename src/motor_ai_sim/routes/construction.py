@@ -154,7 +154,7 @@ def _table(die: str, cfg: str, who: dict) -> Dict[str, Any]:
                            "cad_only_label": CP.CAD_ONLY_LABEL, "read_only_note": CP.READ_ONLY_NOTE}
     built = CP.read_built_params(die, cfg)
     if built is None:
-        out.update(available=False, reason="no CAD model has been built for this motor yet; there is nothing to edit",
+        out.update(available=False, reason=CP.no_table_reason(CP.read_manifest(die, cfg)),
                    rows=[], groups=[], rebuild=_status(die, cfg, ov))
         return out
     rows = CP.rows(built, ov, kit)
@@ -200,7 +200,7 @@ def _change(die: str, cfg: str, who: dict, values: Dict[str, Any], *, bearing_se
     cur = CP.clean_overrides(c.get(CP.OVERRIDES_KEY))
     built = CP.read_built_params(die, cfg)
     if built is None:
-        raise HTTPException(409, detail="no CAD model has been built for this motor yet; there is nothing to edit")
+        raise HTTPException(409, detail=CP.no_table_reason(CP.read_manifest(die, cfg)))
     from motor_ai_sim.modules import motor_mass as _mm
     kit = _mm.config_cad_variant(fam._die_dir(die), cfg) == "frameless"
     defaults = {r["name"]: r["default"] for r in CP.rows(built, {}, kit)}
@@ -326,7 +326,7 @@ async def import_cad_params(die: str, cfg: str, dry_run: int = Query(1), file: U
     found = values_from_fcstd(data) if name.endswith((".fcstd", ".zip")) else values_from_csv(data)
     built = CP.read_built_params(die, cfg)
     if built is None:
-        raise HTTPException(409, detail="no CAD model has been built for this motor yet; there is nothing to edit")
+        raise HTTPException(409, detail=CP.no_table_reason(CP.read_manifest(die, cfg)))
     from motor_ai_sim.modules import motor_mass as _mm
     kit = _mm.config_cad_variant(fam._die_dir(die), cfg) == "frameless"
     cur = {r["name"]: r["value"] for r in CP.rows(built, saved, kit) if r["editable"]}       # bearing internals are read-only
@@ -345,8 +345,11 @@ def request_cad_rebuild(die: str, cfg: str, _w: dict = Depends(fam.require_catal
     cfile = fam._cfg_file(die, cfg)
     ov = CP.clean_overrides(fam._load_yaml(cfile, "configuration").get(CP.OVERRIDES_KEY))
     require_full_construction(_w.get("authorization"))              # F8: the full model is built for NDA accounts only
-    if CP.read_manifest(die, cfg) is None:
+    man = CP.read_manifest(die, cfg)
+    if man is None:
         raise HTTPException(409, detail="no CAD model has been built for this motor yet")
+    if CP.installed_model(man):                                    # a build replaces the whole folder: the Fusion model would be gone
+        raise HTTPException(409, detail=CP.no_table_reason(man))
     actor = _AA.actor_of(_w.get("user"))
     RQ.request(CP.cad_root(), die, cfg, requested_by=actor, overrides_hash=CP.overrides_hash(ov), layer=_layer_of(die))
     _AA.record(actor, "cad.rebuild", f"{die}/{cfg}", details={"hash": CP.overrides_hash(ov)})

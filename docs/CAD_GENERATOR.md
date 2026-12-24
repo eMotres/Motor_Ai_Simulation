@@ -630,6 +630,9 @@ with its component -> root matrix) and the two scripts (`scripts/fusion_150/`: t
 * **Other dimensions**: a Fusion body keeps the shape it was exported with. Where the store has another tooth, magnet, wire or number of turns, the build
   prints a WARNING, the manifest lists the rows (`checks.summary.fusion_bodies_differ`) and the model stays "out of date" (`body_differences` in the
   rebuild status) until the Fusion design is exported again; it is not refused.
+* **A model installed from Fusion** (`production/install_model.py`, manifest `kind: imported`) is not a generated one: the page shows no table of construction
+  dimensions for it (the `params.json` left in the folder describes the model it replaced), an edit or a rebuild request answers 409, and `cad.build` refuses to
+  build over it (exit 3) unless it is started with `--replace-installed`.
 * **Features without template geometry**: two strips per wire row (`wire_split`), empty wire positions (`wire_omit`), a flat or rectangular magnet
   (`magnet_flat`, `magnet_width`), a rib-root fillet and a stator without outer notches are refused before FreeCAD starts (exit 3), unless the part
   concerned is a Fusion body (`store.NOT_DRAWN`; a sleeve is refused by the pre-check).

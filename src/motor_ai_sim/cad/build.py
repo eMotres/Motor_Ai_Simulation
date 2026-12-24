@@ -152,6 +152,16 @@ def build(args):
         out_dir = args.out_dir or os.path.join(args.out_root or DEFAULT_OUT_ROOT, args.die, eff["variant"])
     mid = pj["profile"]["motor_id"]
     out_dir = os.path.abspath(out_dir)
+    old_manifest = os.path.join(out_dir, "manifest.json")
+    if kind == "store" and not args.dry_run and not args.replace_installed and os.path.isfile(old_manifest):
+        try:
+            was = _read(old_manifest)
+        except ValueError:                                     # an unreadable manifest names no installed model
+            was = {}
+        if was.get("kind") == "imported":                      # the last step replaces the whole folder: the Fusion model would be gone
+            print("build refused (3): the model in %s was installed from Fusion (%s); a build would replace it. Install the new Fusion model, or "
+                  "give --replace-installed" % (out_dir, (was.get("template") or {}).get("version") or "version not recorded"))
+            return 3
     work = out_dir + ".building-%d" % os.getpid()
     shutil.rmtree(work, ignore_errors=True)
     os.makedirs(work)
@@ -309,6 +319,7 @@ def main(argv=None):
     b.add_argument("--no-models", action="store_true", help="skip the 3D-viewer model (<motor_id>_full.glb)")
     b.add_argument("--no-viewer-pack", action="store_true", help="do not write the compressed viewer copies (<motor_id>_*.meshopt.glb)")
     b.add_argument("--dry-run", action="store_true", help="only write params.json / pull_report.json")
+    b.add_argument("--replace-installed", action="store_true", help="build over a model that was installed from Fusion (it is replaced)")
     b.add_argument("--normal-priority", action="store_true", help="do not lower the FreeCAD process priority")
     b.add_argument("-v", "--verbose", action="store_true")
     k = sub.add_parser("back", parents=[common], help="owner's edited Params (FCStd) -> diff / proposal vs the store")

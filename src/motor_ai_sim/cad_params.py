@@ -200,10 +200,25 @@ def model_dir(die: str, config: str, root: Optional[Path] = None) -> Optional[Pa
     return None
 
 
+def installed_model(manifest: Optional[Dict[str, Any]]) -> bool:
+    """The model was installed from a Fusion file (``production.install_model``), not generated from this store."""
+    return (manifest or {}).get("kind") == "imported"
+
+
+def no_table_reason(manifest: Optional[Dict[str, Any]]) -> str:
+    """Why a motor has no table of construction dimensions."""
+    if installed_model(manifest):
+        version = str(((manifest or {}).get("template") or {}).get("version") or "").strip()
+        return ("the 3-D model of this motor was installed from Fusion%s; its construction is changed there, and a generated model "
+                "would replace it" % (" (%s)" % version if version else ""))
+    return "no CAD model has been built for this motor yet; there is nothing to edit"
+
+
 def read_built_params(die: str, config: str, root: Optional[Path] = None) -> Optional[Dict[str, Dict[str, Any]]]:
-    """``{name: parameter row}`` of the profile the last build was fed (``params.json``), or None when no model is built."""
+    """``{name: parameter row}`` of the profile the model was built from (``params.json``), or None when no model is built.  Also None
+    under an installed Fusion model: the ``params.json`` left in the folder describes the generated model it replaced."""
     d = model_dir(die, config, root)
-    if d is None or not (d / "params.json").is_file():
+    if d is None or not (d / "params.json").is_file() or installed_model(read_manifest(die, config, root)):
         return None
     try:
         doc = json.loads((d / "params.json").read_text(encoding="utf-8"))

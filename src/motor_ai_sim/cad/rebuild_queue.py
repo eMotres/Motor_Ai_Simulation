@@ -104,6 +104,9 @@ def status(root, die, config, current_hash, *, manifest=None, changed=None, body
     if manifest is None:
         return dict(state="none", stale=False, requested=False, message="", built_hash=None, current_hash=current_hash)
     built = manifest.get("cad_overrides_hash") or "none"
+    if manifest.get("kind") == "imported":                    # installed from Fusion: not generated from this store, nothing here makes it old
+        return dict(state="current", stale=False, requested=False, message="", built_hash=built, current_hash=current_hash,
+                    changed=None, body_differences=[])
     differ = [dict(r) for r in body_differences or ()]
     stale = built != current_hash or bool(changed) or bool(differ)
     rec = read(root, die, config)

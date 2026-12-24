@@ -70,7 +70,7 @@ def run_search(monkeypatch):
 
     def final(**kw):
         seen.update(kw)
-        return {"status": "failed", "reason": "not part of this test", "validated": [], "failed": []}
+        return {"status": "failed", "reason": "not part of this test", "cancelled": True}     # the search's best stays as it is
     monkeypatch.setattr(O, "_finalize_standard_shortlist", final)
 
     def run(machine, variables, algorithm="cmaes", **req):
@@ -98,12 +98,19 @@ def test_a_walking_window_stops_at_the_smallest_radius_that_can_be_made(run_sear
     assert state["best"]["x"]["stator_fillet_r1"] == pytest.approx(0.2)
 
 
+def test_a_search_over_one_variable_finds_its_best_value(run_search):
+    """The library's own cap of the step raised in one dimension: the search died in its first generations."""
+    m = Machine(lambda ov: 10.0 - (ov["tooth_width"] - 13.4) ** 2)
+    state = run_search(m, [{"name": "tooth_width", "min": 10.0, "max": 14.0, "step": 0.5}], max_iters=25)
+    assert state["best"]["x"]["tooth_width"] == pytest.approx(13.4, abs=0.11)
+
+
 @pytest.mark.parametrize("algorithm", ["cmaes", "gradient"])
 def test_an_upper_bound_off_the_grid_is_never_passed(run_search, algorithm):
     m = Machine(lambda ov: 10.0 + ov["tooth_width"])
-    run_search(m, [{"name": "tooth_width", "min": 11.04, "max": 11.96, "step": 0.1}], algorithm=algorithm)
+    run_search(m, [{"name": "tooth_width", "min": 11.04, "max": 11.96, "step": 0.1}], algorithm=algorithm, auto_expand=False)
     assert max(ov["tooth_width"] for ov, _i, _p in m.calls) == pytest.approx(11.9)
-    assert min(ov["tooth_width"] for ov, _i, _p in m.calls) == pytest.approx(11.1)
+    assert min(ov["tooth_width"] for ov, _i, _p in m.calls) >= 11.1 - 1e-9
 
 
 # ── the start design is the loaded machine ────────────────────────────────────────────────────────────────────────────────

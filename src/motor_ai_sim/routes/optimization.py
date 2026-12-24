@@ -6990,9 +6990,12 @@ def _cmaes_worker(var_specs, op, ripple_max, w_eff, w_td, lam,
                                       variables=[{"name": v["name"], "lo": v["lo"], "hi": v["hi"],
                                                   "step": v["step"]} for v in cur_specs])
 
+            # ONE variable: the library caps the step at a third of the range and cannot apply that cap in one dimension ("not yet
+            # initialized (dimension needed)"): the search ended with that error, its solved points paid.  The walls hold without it.
             es = cma.CMAEvolutionStrategy(list(x0n), 0.25,
                                           {"bounds": [0.0, 1.0], "maxiter": int(max_iters),
-                                           "verbose": -9, "seed": 12345})
+                                           "verbose": -9, "seed": 12345,
+                                           **({"maxstd": math.inf} if len(x0n) == 1 else {})})
             it_round = 0
             cancelled = False
             # Early stopping: end the round once the best cost stops improving for

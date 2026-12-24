@@ -9511,6 +9511,9 @@ def _build_transient_summary(
         # whether that makes the figure provisional (losses.iron_provisional)
         "P_core_beyond_table_hz_pct": sbres.get("P_fe_beyond_table_hz_pct"),
         "P_core_provisional": sbres.get("P_fe_provisional"),
+        # how the rotor's half was read: on a closed window, closed but for a few elements, or open (an over-read that grows
+        # with the step count), with the reason and the share (rotor_window.window_verdict)
+        "P_core_rotor_window": sbres.get("P_fe_rotor_window_verdict"),
         # The core loss, per half — the two numbers the heat split below is
         # built on, reported in their own right because "which side is the iron
         # loss in" is a cooling question the Core tile could not answer.

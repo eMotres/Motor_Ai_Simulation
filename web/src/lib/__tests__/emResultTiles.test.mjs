@@ -328,6 +328,33 @@ t('an inverter run whose iron loss reaches past the table is marked provisional,
   for (const l of ['en', 'zh-CN']) assert.ok(/\{prov\}/.test(loc(l).emTiles.ironProvisional));
 });
 
+t('a rotor iron read on an open window is a warning, a few elements read apart and a replaced reading are named', () => {
+  const tile = (over) => E.emTileRows({ ...RUN, P_core_W: 50, P_core_terms: null, ...over }, VIEW).flat().find((x) => x.id === 'ironLoss');
+  const open = tile({ P_core_rotor_window: { state: 'open', reason: 'rotor mesh is not pole-pair periodic', unmatched_area_pct: 96 } });
+  assert.equal(open.level, 'warn');
+  assert.deepEqual(open.tipExtraKeys, ['emTiles.ironRotorOpen']);
+  const few = tile({ P_core_rotor_window: { state: 'partial', unmatched_elements: 28, unmatched_area_pct: 0.1, unmatched_loss_pct: 2.34 } });
+  assert.equal(few.level, undefined);
+  assert.deepEqual(few.tipExtraKeys, ['emTiles.ironRotorPartial']);
+  assert.deepEqual([few.tipVars.few, few.tipVars.fewPct], [28, '2.3']);
+  const repl = tile({ P_core_rotor_window: { state: 'open', replaced_by: 'sine_state_closed_window' } });
+  assert.equal(repl.level, undefined);
+  assert.deepEqual(repl.tipExtraKeys, ['emTiles.ironRotorReplaced']);
+  // a run saved before the mark says it on the rotor's half
+  const rotor = (window_closed) => ({ rotor: { hysteresis_W: 1, eddy_W: 3, excess_W: 1, window_closed } });
+  assert.equal(tile({ P_core_terms: rotor(false) }).level, 'warn');
+  assert.ok(tile({ P_core_terms: rotor(false) }).tipExtraKeys.includes('emTiles.ironRotorOpen'));
+  assert.equal(tile({ P_core_terms: rotor(false), P_core_rotor_selection: { candidate: 'sine_state_closed_window' } }).level, undefined);
+  for (const quiet of [{ P_core_terms: rotor(true) }, { P_core_terms: rotor(undefined) }, { P_core_rotor_window: { state: 'closed' }, P_core_terms: rotor(true) }, {}]) {
+    assert.equal(tile(quiet).level, undefined);
+    assert.ok(!(tile(quiet).tipExtraKeys ?? []).some((k) => /ironRotor(Open|Partial|Replaced)/.test(k)));
+  }
+  for (const l of ['en', 'zh-CN']) {
+    const d = loc(l).emTiles;
+    assert.ok(d.ironRotorOpen && d.ironRotorReplaced && /\{few\}/.test(d.ironRotorPartial) && /\{fewPct\}/.test(d.ironRotorPartial));
+  }
+});
+
 t('every label and tooltip key the tiles use exists in EN and ZH', () => {
   const get = (o, k) => k.split('.').reduce((a, x) => (a == null ? a : a[x]), o);
   const keys = new Set();

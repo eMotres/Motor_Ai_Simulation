@@ -83,15 +83,17 @@ def test_a_pwm_record_carries_its_controller_carrier_and_motor_pwm_loss():
 
 
 def test_the_provisional_iron_mark_is_the_final_results_own():
-    marked = {"P_core_beyond_table_hz_pct": 40.0, "P_core_provisional": True}
+    window = {"state": "open", "reason": "rotor mesh is not pole-pair periodic"}
+    marked = {"P_core_beyond_table_hz_pct": 40.0, "P_core_provisional": True, "P_core_rotor_window": window}
     keys = tuple(marked)
     # the saved run alone keeps its own mark
     s = motor_view.build_panel({**SUMMARY, **marked}, {}, None, None)["summary"]
-    assert [s[k] for k in keys] == [40.0, True]
+    assert [s[k] for k in keys] == [40.0, True, window]
     # a loop that states one replaces it, a loop that states none takes the stale one away with the watts it described
-    em = {"T_em_avg_Nm": 90.0, "P_loss_total_W": 1200.0, "P_core_beyond_table_hz_pct": 2.0, "P_core_provisional": False}
+    em = {"T_em_avg_Nm": 90.0, "P_loss_total_W": 1200.0, "P_core_beyond_table_hz_pct": 2.0, "P_core_provisional": False,
+          "P_core_rotor_window": {"state": "closed"}}
     s = motor_view.build_panel({**SUMMARY, **marked}, {"coupled": _coupled(em=em)}, None, None)["summary"]
-    assert [s[k] for k in keys] == [2.0, False]
+    assert [s[k] for k in keys] == [2.0, False, {"state": "closed"}]
     s = motor_view.build_panel({**SUMMARY, **marked}, {"coupled": _coupled()}, None, None)["summary"]
     assert not any(k in s for k in keys)
 

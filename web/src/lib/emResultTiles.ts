@@ -62,7 +62,14 @@ export interface EmTileSummary {
     /** which of the two was the larger one and is billed: the measured table summed over the harmonics, or the formula */
     billed?: 'table' | 'formula' | string; table_hz?: number[] | null;
     /** the share of the watts read outside the measured table (an extrapolation), and of these beyond its frequencies */
-    beyond_table_pct?: number | null; beyond_table_hz_pct?: number | null }> | null;
+    beyond_table_pct?: number | null; beyond_table_hz_pct?: number | null;
+    /** the rotor's half: false = read on one open electrical period, which over-reads the more the finer the time step */
+    window_closed?: boolean | null }> | null;
+  /** how the rotor iron was read (runs since 2026-12-24): closed, closed but for a few elements, or open; replaced_by names the
+   *  settled reading a coupled run took instead of an open one */
+  P_core_rotor_window?: { state?: 'closed' | 'partial' | 'open' | string; reason?: string | null; unmatched_elements?: number | null;
+    unmatched_area_pct?: number | null; unmatched_loss_pct?: number | null; replaced_by?: string | null } | null;
+  P_core_rotor_selection?: { candidate?: string | null } | null;
   /** chopped drives only: the share of the iron loss beyond the table's last frequency, and whether it makes the figure provisional */
   P_core_beyond_table_hz_pct?: number | null;
   P_core_provisional?: boolean | null;
@@ -476,6 +483,12 @@ export function emTileRows(s: EmTileSummary, view: EmTileView = {}): EmTileSpec[
     ? ironHalves.reduce((a, v) => a + ironTot(v) * (v.beyond_table_pct as number), 0) / ironSum : null;
   const ironHz = ironHalves.find((v) => (v.table_hz ?? []).length === 2)?.table_hz ?? null;
   const ironProvisional = s.P_core_provisional === true;
+  // an earlier run states the open window on the rotor's half only
+  const rotorWin = s.P_core_rotor_window ?? (s.P_core_terms?.rotor?.window_closed === false && Number(hr?.tot) > 0
+    ? { state: 'open', replaced_by: s.P_core_rotor_selection?.candidate } : null);
+  const rotorOpen = rotorWin?.state === 'open' && !rotorWin.replaced_by;
+  const rotorKeys = rotorWin?.state === 'partial' ? ['emTiles.ironRotorPartial']
+    : rotorWin?.state === 'open' ? [rotorOpen ? 'emTiles.ironRotorOpen' : 'emTiles.ironRotorReplaced'] : [];
   const ironFormula = ironHalves.some((v) => v.billed === 'formula');
   const seg = s.magnet_segmentation ?? null;
   const segSliced = num(seg?.factor) != null && (num(seg?.slice_mm) ?? 0) > 0 && (num(seg?.factor) as number) < 0.999;
@@ -490,16 +503,17 @@ export function emTileRows(s: EmTileSummary, view: EmTileView = {}): EmTileSpec[
       tipVars: { em: _n(pLoss ?? 0), mech: _n(mech?.extra_W ?? 0) }, unit: 'W', d: 0,
       value: bal?.lossAll ?? pLoss }),
     tile({ id: 'ironLoss', labelKey: 'configure.ironLoss', tipKey: 'emTiles.ironLossTip',
-      tipExtraKeys: hs || hr || ironProvisional ? [...(ironProvisional ? ['emTiles.ironProvisional'] : []),
+      tipExtraKeys: hs || hr || ironProvisional || rotorKeys.length ? [...(ironProvisional ? ['emTiles.ironProvisional'] : []), ...rotorKeys,
         ...(hs || hr ? [ironSurface ? 'emTiles.ironMeasured' : 'emTiles.ironBertotti'] : []),
         ...(ironBeyond != null && ironBeyond >= 1 ? ['emTiles.ironBeyondTable'] : []),
         ...(ironFormula ? ['emTiles.ironFormulaBilled'] : []),
         ...(hs ? ['emTiles.ironSplitStator'] : []), ...(hr ? ['emTiles.ironSplitRotor'] : [])] : undefined,
       tipVars: { st: hs?.tot ?? '-', sh: hs?.h ?? '-', se: hs?.e ?? '-', sx: hs?.x ?? '-',
         rt: hr?.tot ?? '-', rh: hr?.h ?? '-', re: hr?.e ?? '-', rx: hr?.x ?? '-',
-        prov: num(s.P_core_beyond_table_hz_pct)?.toFixed(0) ?? '-', beyond: ironBeyond != null ? ironBeyond.toFixed(0) : '-', f0: ironHz?.[0] ?? '-', f1: ironHz?.[1] ?? '-' },
+        prov: num(s.P_core_beyond_table_hz_pct)?.toFixed(0) ?? '-', few: rotorWin?.unmatched_elements ?? '-',
+        fewPct: num(rotorWin?.unmatched_loss_pct)?.toFixed(1) ?? '-', beyond: ironBeyond != null ? ironBeyond.toFixed(0) : '-', f0: ironHz?.[0] ?? '-', f1: ironHz?.[1] ?? '-' },
       unit: 'W', d: 0, value: num(s.P_core_W),
-      level: (ironProvisional || (ironBeyond != null && ironBeyond >= 1)) && num(s.P_core_W) != null ? 'warn' : undefined }),
+      level: (ironProvisional || rotorOpen || (ironBeyond != null && ironBeyond >= 1)) && num(s.P_core_W) != null ? 'warn' : undefined }),
     tile({ id: 'copperLoss', labelKey: 'configure.copperLoss', tipKey: 'emTiles.copperLossTip', unit: 'W', d: 0, value: num(s.P_stranded_W) }),
     tile({ id: 'magnetLoss', labelKey: 'configure.magnetLoss', tipKey: 'emTiles.magnetLossTip',
       tipExtraKeys: [...(segEnds ? ['emTiles.magnetEnds'] : segSliced ? [seg?.applied_as === 'field_sigma' ? 'emTiles.magnetSegSigma' : 'emTiles.magnetSeg'] : []), ...(unsettled && !notSolved ? ['emTiles.eddyUnsettled'] : [])],

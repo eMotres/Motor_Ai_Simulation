@@ -258,6 +258,24 @@ def iron_provisional(terms: Optional[dict]) -> Tuple[Optional[float], Optional[b
     return round(pct, 1), bool(pct >= IRON_PROVISIONAL_PCT)
 
 
+def add_iron_terms(terms: dict, more: dict) -> None:
+    """Add a second part of the SAME half (same steel, its own window) to ``terms`` in place.
+
+    Watts add up; the shares outside the table are weighted by the table watts they are shares of. The model, the
+    billed reading, the table's range and ``window_closed`` stay those of ``terms``, the larger part.
+    """
+    if not more:
+        return
+    a, b = float(terms.get("surface_W") or 0.0), float(more.get("surface_W") or 0.0)
+    for k in ("envelope_out_frac", "envelope_out_f_frac"):
+        if k in terms and k in more:
+            terms[k] = (a * terms[k] + b * more[k]) / max(a + b, 1e-30)
+    for k in ("hysteresis_W", "excess_W", "eddy_W", "surface_W", "fundamental_only_W", "bertotti_W",
+              "surface_raw_window_candidate_W"):
+        if terms.get(k) is not None and more.get(k) is not None:
+            terms[k] = terms[k] + more[k]
+
+
 def iron_loss_series(
     hist_x: Sequence,
     hist_y: Sequence,
@@ -979,6 +997,7 @@ def loss_density_map(
     log_line: Optional[Callable[[str], None]] = None,
     n_periods: float = 1.0,
     n_periods_rotor: Optional[float] = None,
+    rotor_open: Optional[Tuple[np.ndarray, Any, Any]] = None,
 ) -> Tuple[np.ndarray, str, list]:
     """Per-element loss DENSITY (W/m³) for the commercial-FEM-style spatial map.
 
@@ -1011,6 +1030,10 @@ def loss_density_map(
     nowhere honest to put it — so it is spread uniformly over the copper and
     called out in the label, rather than being folded into the solved σE²
     shape as if the end turns crowded like the active length does.
+
+    ``rotor_open`` = (mask over ``iron_r_idx``, x, y) — the rotor iron elements
+    whose window could not be closed (``rotor_window``) with their one-period
+    history; ``hist_rx`` / ``hist_ry`` then hold the others only.
 
     Element order matches the field snapshot: [stator-half | rotor-half].
     """
@@ -1086,9 +1109,16 @@ def loss_density_map(
     _sh_is = _iron_shape(hist_sx, hist_sy, iron_s_idx, steel_s)
     # The rotor history may be the COMMENSURATE window (several electrical
     # periods, see rotor_window) — its own period count sets its frequencies.
-    _sh_ir = _iron_shape(hist_rx, hist_ry, iron_r_idx, steel_r,
-                         periods=(n_periods if n_periods_rotor is None
-                                  else n_periods_rotor))
+    _per_r = n_periods if n_periods_rotor is None else n_periods_rotor
+    if rotor_open is None:
+        _sh_ir = _iron_shape(hist_rx, hist_ry, iron_r_idx, steel_r, periods=_per_r)
+    else:
+        # …and the few elements that window could not close have their own
+        # one-period history, as the watts do.
+        _op, _ox, _oy = rotor_open
+        _sh_ir = np.zeros(iron_r_idx.size)
+        _sh_ir[~_op] = _iron_shape(hist_rx, hist_ry, iron_r_idx[~_op], steel_r, periods=_per_r)
+        _sh_ir[_op] = _iron_shape(_ox, _oy, iron_r_idx[_op], steel_r)
     _integ_fe = ((float(np.sum(_sh_is * areas_s[iron_s_idx])) if iron_s_idx.size else 0.0)
                  + (float(np.sum(_sh_ir * areas_r[iron_r_idx])) if iron_r_idx.size else 0.0)
                  ) * stack_length_m * sector_scale

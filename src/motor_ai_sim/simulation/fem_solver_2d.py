@@ -129,6 +129,7 @@ from motor_ai_sim.simulation.losses import (
     TWO_PI_SQ as _TWO_PI_SQ,
     central_difference as _central_difference,
     window_derivative as _window_derivative,
+    add_iron_terms as _add_iron_terms,
     iron_loss_series as _iron_loss_series,
     iron_provisional as _iron_provisional,
     loss_density_map as _loss_density_map,
@@ -136,6 +137,7 @@ from motor_ai_sim.simulation.losses import (
 )
 from motor_ai_sim.simulation.rotor_window import (
     commensurate_rotor_window as _commensurate_rotor_window,
+    window_verdict as _window_verdict,
     commensurate_rotor_potential_window as _commensurate_rotor_potential_window,
     period_shift_map as _period_shift_map,
 )
@@ -14001,7 +14003,7 @@ def _fem_transient_sliding_band_once(
     # no taper — the legacy detrended number survives only as a labelled
     # diagnostic of the OLD open window, never selected, never a fallback.
     _rw = {"closed": False, "q": 1, "method": "open_one_period_window",
-           "reason": "no rotor iron history"}
+           "reason": "no rotor iron history", "no_rotor_iron": True}
     if _iron_r_idx.size and _hrx2:
         try:
             _rmsh = half["r"]["mesh"]
@@ -14016,10 +14018,18 @@ def _fem_transient_sliding_band_once(
                    "reason": "commensurate window failed: %s: %s"
                              % (type(_rw_e).__name__, _rw_e)}
     _fe_terms_r_open: dict = {}
+    # A few elements without an exact pole-pair image: the window is closed for
+    # the others, these keep their own one-period history and are billed on it.
+    _rw_open = _rw.get("unmatched_mask")
+    if _rw_open is not None:
+        _rw_open = (_rw_open, np.asarray(_hrx2, float)[:, _rw_open],
+                    np.asarray(_hry2, float)[:, _rw_open])
     if _rw.get("closed"):
         _q_rw = int(_rw["q"])
         _pcl_r_long, _ph_r = _iron_p2(
-            _rw["X"], _rw["Y"], _iron_r_idx, areas_r, _steel_r, _fe_terms_r,
+            _rw["X"], _rw["Y"],
+            _iron_r_idx if _rw_open is None else _iron_r_idx[~_rw_open[0]],
+            areas_r, _steel_r, _fe_terms_r,
             periods=float(_rw["window_periods_total"]), closed=True)
         _pcl_r_long = np.asarray(_pcl_r_long, float)
         # Per-frame series: the instantaneous rotor classical loss at stator-
@@ -14030,6 +14040,23 @@ def _fem_transient_sliding_band_once(
         _pcl_r = (_pcl_r_long.reshape(_q_rw, -1).mean(axis=0)
                   if _pcl_r_long.size == _q_rw * int(n_total)
                   else np.full(int(n_total), float(np.mean(_pcl_r_long))))
+        if _rw_open is not None:
+            _fe_terms_few: dict = {}
+            _pcl_few, _ph_few = _iron_p2(
+                _rw_open[1], _rw_open[2], _iron_r_idx[_rw_open[0]], areas_r,
+                _steel_r, _fe_terms_few, closed=False)
+            _W_few = float(np.mean(_pcl_few)) + _ph_few
+            _pcl_r = _pcl_r + _pcl_few
+            _ph_r = _ph_r + _ph_few
+            _add_iron_terms(_fe_terms_r, _fe_terms_few)
+            _W_rot = float(np.mean(_pcl_r)) + _ph_r
+            _rw["unmatched_W"] = round(_W_few * NS, 4)
+            _rw["unmatched_loss_pct"] = round(100.0 * _W_few / max(_W_rot, 1e-30), 2)
+            log.info("rotor iron | %d of %d elements (%.3g %% of the iron area) "
+                     "have no exact pole-pair image: billed on their own "
+                     "one-period window, %.4g W of the rotor's %.4g W",
+                     _rw["unmatched_elements"], int(_iron_r_idx.size),
+                     _rw["unmatched_area_pct"], _W_few * NS, _W_rot * NS)
         # DIAGNOSTIC ONLY: the one-period open window as c582449 (raw) and
         # 68de0ca (legacy ramp-removed) billed it. Never selected. Skipped
         # when the captured window was already commensurate (nothing open).
@@ -14057,7 +14084,7 @@ def _fem_transient_sliding_band_once(
         _pcl_r_open, _ph_r_open = _pcl_r, _ph_r
         _fe_terms_r_open = _fe_terms_r
     _P_fe_rotor_window = {
-        k: v for k, v in _rw.items() if k not in ("X", "Y")}
+        k: v for k, v in _rw.items() if k not in ("X", "Y", "unmatched_mask")}
     # (No clamp at 0: every term is a sum of non-negative contributions, so the
     # np.maximum(…, 0) that sat here was inert — removed 2026-09-24 with the
     # other filter-like operations.)
@@ -14750,6 +14777,7 @@ def _fem_transient_sliding_band_once(
                 hist_ry=(_rw["Y"] if _rw.get("closed") else _hry2),
                 n_periods_rotor=(float(_rw["window_periods_total"])
                                  if _rw.get("closed") else None),
+                rotor_open=_rw_open,
                 hist_mx=_hmx2, hist_my=_hmy2, hist_cx=_hcx2, hist_cy=_hcy2,
                 iron_s_idx=_iron_s_idx, iron_r_idx=_iron_r_idx,
                 mag_idx=_mag_idx, coil_idx=_coil_idx,
@@ -15895,6 +15923,7 @@ def _fem_transient_sliding_band_once(
         # q windows chained, total electrical periods, the rotor period read
         # off the data, or — closed False — why the open window was kept.
         "P_fe_rotor_window": _P_fe_rotor_window,
+        "P_fe_rotor_window_verdict": _window_verdict(_P_fe_rotor_window),
         "P_fe_rotor_open_window_diagnostic": P_fe_rotor_open_window_diag,
         "P_loss_total_avg_W": round(float(P_loss_avg2), 3),
         "P_airgap_W": P_airgap_avg2, "P_mech_avg_W": P_mech_avg2,

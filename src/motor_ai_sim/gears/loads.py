@@ -297,22 +297,28 @@ def planet_bearing_reaction(
     d_w_planet_pr_mm: Optional[float] = None,
     n_bearings_per_planet: int = 1,
     bearing_spacing_mm: float = 0.0,
+    centrifugal_force_N: float = 0.0,
 ) -> BearingReactionLoad:
     """Resultant nominal and worst-branch loads on one planet bearing set.
 
     Note: ``speed_rpm`` is ``|n_planet - n_carrier|`` (relative to carrier), NOT
     the planet's absolute orbital spin.
+
+    Radial direction (outward positive): the sun mesh pushes the planet outward, the ring mesh inward, and the
+    orbiting mass pulls outward with ``m * a * omega_carrier^2``. The mass force is the same for every planet,
+    so it is not multiplied by K_gamma.
     """
+    require_number("centrifugal_force_N", centrifugal_force_N, minimum=0.)
     d_p1 = d_w_planet_sp_mm
     d_p2 = d_w_planet_pr_mm if d_w_planet_pr_mm is not None else d_p1
 
     ft_sum_nom = mf_sp.F_tw_N + mf_pr.F_tw_N
-    fr_diff_nom = mf_sp.F_r_N - mf_pr.F_r_N
+    fr_diff_nom = mf_sp.F_r_N - mf_pr.F_r_N + centrifugal_force_N
     f_rad_nom = math.hypot(ft_sum_nom, fr_diff_nom)
     f_ax_nom = abs(mf_sp.F_a_N - mf_pr.F_a_N)
 
     ft_sum_worst = mf_sp.F_tw_worst_branch_N + mf_pr.F_tw_worst_branch_N
-    fr_diff_worst = mf_sp.F_r_worst_branch_N - mf_pr.F_r_worst_branch_N
+    fr_diff_worst = mf_sp.F_r_worst_branch_N - mf_pr.F_r_worst_branch_N + centrifugal_force_N
     f_rad_worst = math.hypot(ft_sum_worst, fr_diff_worst)
     f_ax_worst = abs(mf_sp.F_a_worst_branch_N - mf_pr.F_a_worst_branch_N)
 
@@ -347,6 +353,7 @@ def planet_bearing_reaction(
             "planet_relative_speed_rpm": abs(float(planet_rel_rpm)),
             "nominal_pin_force_N": f_rad_nom,
             "worst_branch_pin_force_N": f_rad_worst,
+            "planet_centrifugal_force_N": centrifugal_force_N,
         },
         method="PlanetaryPinLoad_Equilibrium",
         flags=flags,

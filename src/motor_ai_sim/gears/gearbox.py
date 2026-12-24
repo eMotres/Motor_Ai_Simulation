@@ -1083,6 +1083,12 @@ def _evaluate_planetary_stage(
     w_p_rel_rpm = sp_rpm["planet_rel_carrier"]
     w_p_abs_rpm = sp_rpm["planet_abs"]
 
+    # Mass force of one orbiting planet (blank mass, both gears of a stepped planet): it loads the planet's own
+    # bearing and pin, although the forces of equally spaced planets cancel at the carrier.
+    m_planet = sum(_gear_cylinder_mass_and_inertia(g, get_gear_material(g.material_name))[0]
+                   for g in (stage.planet, stage.planet2) if g is not None)
+    f_centrifugal = m_planet * (sp_geom.a_w_mm * 1.0e-3) * w_c ** 2
+
     # Iterative fixed-point convergence of planetary mesh torques, mesh losses,
     # carrier-frame power balance, and bearing friction (B3).
     u = kin.stationary_carrier_ratio_u or (stage.ring.z / stage.sun.z)
@@ -1187,6 +1193,7 @@ def _evaluate_planetary_stage(
             d_w_planet_pr_mm=pr_geom.d_w1_mm,
             n_bearings_per_planet=stage.n_bearings_per_planet,
             bearing_spacing_mm=stage.planet_bearing_spacing_mm,
+            centrifugal_force_N=f_centrifugal,
         )
         b_loads: List[BearingReactionLoad] = [planet_brg_load]
         b_ratings: List[BearingLifeResult] = []
@@ -1224,7 +1231,7 @@ def _evaluate_planetary_stage(
                                 math.fsum(math.sin(math.radians(a)) for a in kin.planet_angles_deg))
         radial = {"sun":vector_sum*math.hypot(mf_sp.F_tw_N,mf_sp.F_r_N),
                   "ring":vector_sum*math.hypot(mf_pr.F_tw_N,mf_pr.F_r_N),
-                  "carrier":vector_sum*math.hypot(mf_sp.F_tw_N+mf_pr.F_tw_N,mf_sp.F_r_N-mf_pr.F_r_N)}
+                  "carrier":vector_sum*math.hypot(mf_sp.F_tw_N+mf_pr.F_tw_N,mf_sp.F_r_N-mf_pr.F_r_N+f_centrifugal)}
         for role,member,bspec in (("input",stage.input_member,stage.input_bearing),
                                   ("output",stage.output_member,stage.output_bearing)):
             rpm=abs(sp_rpm[member])

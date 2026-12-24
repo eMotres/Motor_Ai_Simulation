@@ -79,3 +79,32 @@ def test_planet_flank_damage_adds_up_on_one_flank_and_a_reversed_torque_swaps_th
     assert same.damage_D == pytest.approx(d_hi + d_lo, rel=1e-9)              # one hard and one light bin on each flank
     turned = flank_life([DutyBin(8.0, 100.0, 1.0), DutyBin(-4.0, -100.0, 1.0)])
     assert turned.damage_D == pytest.approx(2.0 * d_hi, rel=1e-9)             # the reversed bin puts its hard mesh on the same flank
+
+
+# ------------------------------------------------------------------ planet pin and bearing: plain statics in the carrier frame
+
+def planet_load(sun_rpm, torque_out_Nm=4.0, **kw):
+    req = GearboxRequest([planetary(**kw)], input_speed_rpm=sun_rpm, torque_Nm=torque_out_Nm, torque_at="output")
+    stage = req.execute().result.stage_results[0]
+    return stage, next(b for b in stage.bearing_loads if b.role == "planet")
+
+
+def test_the_orbiting_planet_pulls_on_its_own_pin_and_bearing():
+    # 40/20/80, m = 1 mm: orbit radius 30 mm; the planet blank is a solid steel disc of 20 mm x 12 mm.
+    density = get_gear_material(spur(20).material_name).density_kg_m3
+    mass = density * math.pi / 4.0 * 0.020 ** 2 * 0.012
+    for sun_rpm in (9000.0, 18000.0):
+        stage, load = planet_load(sun_rpm)
+        omega = sun_rpm / 3.0 * math.pi / 30.0                       # ring fixed, ratio 1 + 80/40 = 3
+        pull = mass * 0.030 * omega ** 2                              # Newton: 87 N at 3000 rpm of the carrier, four times that at 6000
+        sp, pr = stage.mesh_forces["sun_planet"], stage.mesh_forces["planet_ring"]
+        outward = sp.F_r_N - pr.F_r_N + pull                          # the sun pushes outward, the ring inward
+        assert load.F_r_N == pytest.approx(math.hypot(sp.F_tw_N + pr.F_tw_N, outward), rel=1e-9)
+        assert load.applicability_evidence["planet_centrifugal_force_N"] == pytest.approx(pull, rel=1e-9)
+    assert load.applicability_evidence["worst_branch_pin_force_N"] == pytest.approx(load.F_r_N, rel=1e-9)   # K_gamma = 1 with three planets
+
+
+def test_a_standing_carrier_has_no_mass_force():
+    stage, load = planet_load(0.0)
+    sp, pr = stage.mesh_forces["sun_planet"], stage.mesh_forces["planet_ring"]
+    assert load.F_r_N == pytest.approx(math.hypot(sp.F_tw_N + pr.F_tw_N, sp.F_r_N - pr.F_r_N), rel=1e-9)

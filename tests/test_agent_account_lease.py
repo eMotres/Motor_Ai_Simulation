@@ -780,3 +780,130 @@ def test_a_fresh_reading_without_an_answer_leaves_the_holds(A, quota_site, monke
     assert A.site_takes() == []                                                    # the choice at the start still uses the last known list
     assert _run(A, monkeypatch) == 0
     assert json.loads(A.STATE.read_text())["holds"]["agent1"]["takes"] == ["tk_1"]
+
+
+# ── one account, one run (2026-12-24): what the lease log showed on 7 and 22 December ──────────────────────────────────────────────────────────────────────
+
+def _lease_of(pid, over_min=0, session="x", **more):
+    now = time.time()
+    return {"session": session, "pid": pid, "since": now - 3600, "until": now - 60 * over_min if over_min else now + 600, **more}
+
+
+def test_an_account_past_its_time_is_not_given_away_while_its_run_goes_on(A):
+    import os
+    A._locked(lambda st: st.update({"agent1": _lease_of(os.getpid(), over_min=5)}))
+    assert lease(A, "s1", [])[0] == "agent2"
+    A._locked(lambda st: st.update({a: _lease_of(os.getpid(), over_min=5) for a in A.ACCOUNTS}))
+    got, said = lease(A, "s1", [])
+    assert got is None and any("agent-account release agent3" in x for x in said)          # the way out is named
+
+
+def test_a_pid_that_was_given_out_again_is_not_the_run(A):
+    import os
+    A._locked(lambda st: st.update({"agent1": _lease_of(os.getpid(), started="1")}))
+    assert lease(A, "s1", [])[0] == "agent1"
+
+
+@pytest.fixture()
+def run(tmp_path):
+    """``run(*command)`` starts the tool as its own process, with a site that answers slowly; returns ``(process, home)``."""
+    import os, subprocess, sys, textwrap
+    home = tmp_path / "home"
+    (home / ".config/motres/agent_keys").mkdir(parents=True)
+    for a in ("agent1", "agent2"):
+        (home / f".config/motres/agent_keys/{a}.key").write_text("emk_test\n")
+    runner = tmp_path / "runner.py"
+    runner.write_text(textwrap.dedent('''
+        import importlib.util, sys, time
+        spec = importlib.util.spec_from_file_location("agent_account", sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+        def takes(api=None, fresh=False):
+            time.sleep(1.0 if fresh else 0)
+            return [{"id": "tk_1", "holder": "agent1@motresres.com", "die": "D", "config": "C", "label": "s"}]
+        m.site_takes = takes
+        m.workspace_leftovers = lambda api=None, accounts=None, ask=True: {}
+        sys.argv = ["agent-account"] + sys.argv[2:]
+        sys.exit(m.main())
+    '''))
+    started = []
+
+    def go(*words, wait=True, **kw):
+        p = subprocess.Popen([sys.executable, str(runner), str(ROOT / "scripts/agents/agent_account.py"), *words],
+                             env=dict(os.environ, HOME=str(home)), stderr=subprocess.PIPE, text=True, **kw)
+        started.append(p)
+        if wait:
+            assert "running as agent1" in p.stderr.readline()
+            time.sleep(0.5)
+        return p, home
+    yield go
+    for p in started:
+        p.kill()
+
+
+def _state(home):
+    return json.loads((home / "jobs/agent_accounts/leases.json").read_text())
+
+
+def _ticks(f):
+    """Whether the program that writes ``f`` is still going."""
+    n = f.stat().st_size
+    time.sleep(0.6)
+    return f.stat().st_size > n
+
+
+#: a shell with a program below it that writes one letter every 0.1 s, and ends by itself after 20 s
+TICK = "for i in $(seq 200); do printf x >> '%s'; sleep 0.1; done; true"
+
+
+def test_the_command_of_a_killed_run_keeps_the_account_busy(A, run, tmp_path):
+    import os, signal
+    p, home = run("run", "--session", "s", "--", "bash", "-c", TICK % (tmp_path / "t"))
+    p.kill(); p.wait()                                                                     # SIGKILL: no release, no holds
+    l = _state(home)["agent1"]
+    assert _ticks(tmp_path / "t")
+    A._locked(lambda st: st.update({"agent1": l}))
+    assert lease(A, "other", [])[0] == "agent2"
+    os.kill(l["child"], signal.SIGKILL)
+    time.sleep(0.3)
+    assert lease(A, "other", [])[0] == "agent1"
+
+
+def test_sigterm_ends_what_the_command_started_too(run, tmp_path):
+    import signal
+    p, home = run("run", "--session", "s", "--", "bash", "-c", "bash -c \"%s\"; true" % (TICK % (tmp_path / "t")).replace("$", "\\$"))
+    p.send_signal(signal.SIGTERM)
+    assert p.wait(timeout=20) == 128 + signal.SIGTERM
+    assert not _ticks(tmp_path / "t")
+    assert "agent1" not in _state(home)
+
+
+def test_a_second_signal_does_not_skip_the_release(run):
+    import signal
+    p, home = run("run", "--session", "s", "--", "sleep", "20")
+    p.send_signal(signal.SIGTERM)
+    time.sleep(0.6)                                                                        # it is asking the site for the takes now
+    p.send_signal(signal.SIGTERM)
+    p.wait(timeout=20)
+    st = _state(home)
+    assert "agent1" not in st and st["holds"]["agent1"]["takes"] == ["tk_1"]
+
+
+def test_nohup_stays_nohup(run, tmp_path):
+    import signal
+    p, home = run("run", "--session", "s", "--", "bash", "-c", TICK % (tmp_path / "t"), preexec_fn=lambda: signal.signal(signal.SIGHUP, signal.SIG_IGN))
+    p.send_signal(signal.SIGHUP)
+    time.sleep(0.5)
+    assert p.poll() is None and _ticks(tmp_path / "t")
+
+
+def test_release_frees_only_ones_own_or_a_late_lease_and_ends_its_run(run, tmp_path):
+    p, home = run("run", "--session", "s", "--ttl-min", "0.03", "--", "bash", "-c", TICK % (tmp_path / "t"))
+    f = home / "jobs/agent_accounts/leases.json"
+    st = _state(home); st["agent1"]["until"] = time.time() + 600; f.write_text(json.dumps(st))
+    r, _ = run("release", "agent1", "--session", "other", wait=False)
+    assert r.wait(timeout=30) == 1 and "in use by session 's'" in r.stderr.read()
+    assert p.poll() is None and "agent1" in _state(home)
+    st = _state(home); st["agent1"]["until"] = time.time() - 1; f.write_text(json.dumps(st))
+    r, _ = run("release", "agent1", "--session", "other", wait=False)
+    assert r.wait(timeout=30) == 0
+    assert p.wait(timeout=5) == 143 and not _ticks(tmp_path / "t")
+    assert "agent1" not in _state(home) and _state(home)["holds"]["agent1"]["takes"] == ["tk_1"]

@@ -10,6 +10,9 @@ Prices: the motor list stores the cost of the line PER MOTOR ("Price / motor"), 
 "Unit price" column is the price of one piece, so on the motor list it is multiplied by the quantity per motor.
 
 Quantities are whole numbers because the BOM stores integers; a fractional or zero quantity is a row error, never rounded.
+
+A file that changes only the quantity per motor of a priced line keeps the PIECE price, as the page does
+(``costs_write.rescale_for_qty``): the stored price per motor follows, and the preview shows it.
 """
 from __future__ import annotations
 
@@ -22,7 +25,7 @@ import zipfile
 from multiprocessing.pool import ThreadPool
 from typing import Any, Callable, Optional
 
-from motor_ai_sim.production import models
+from motor_ai_sim.production import costs_write, models
 
 MAX_FILE_BYTES = 10 * 1024 * 1024
 #: a spreadsheet is a zip: the unpacked size is limited too, so a small file cannot expand into gigabytes of XML
@@ -370,6 +373,13 @@ def _existing_row(row: dict, part: dict, bom_row: Optional[dict], cost: Optional
 
     stored_price = (cost or {}).get("unit_price")
     price = _unit_price(row, qty, list_name)
+    rescaled = False
+    if (not list_name and bom_row is not None and not models.is_per_order(bom_row) and qty != stored_qty and row["price_piece"] is None
+            and (price is None or (isinstance(stored_price, (int, float)) and abs(float(stored_price) - price) <= 1e-9))):
+        # only the quantity moved (no price in the file, or the old one still in it): the piece price is kept, the price per motor follows
+        follow = costs_write.stored_price(costs_write.piece_of(cost or {}, stored_qty, False), qty, False)
+        rescaled = follow is not None and follow != stored_price
+        price = follow if rescaled else price
     new_price = price is not None and (stored_price is None or abs(float(stored_price) - price) > 1e-9)
     new_currency = bool(row["currency"]) and row["currency"] != (cost or {}).get("currency")
     refused = None
@@ -389,7 +399,7 @@ def _existing_row(row: dict, part: dict, bom_row: Optional[dict], cost: Optional
     if add_row:
         values["qty"] = qty
     return {"row": row["row"], "action": "update" if changes or add_row else "same", "part_id": str(part["id"]),
-            "name": _part_label(part), "changes": changes, "add_row": add_row, "values": values,
+            "name": _part_label(part), "changes": changes, "add_row": add_row, "values": values, **({"rescaled": True} if rescaled and new_price else {}),
             **({"price_from_order": refused} if refused is not None else {})}
 
 
@@ -493,7 +503,10 @@ def apply_to_costs(costs_doc: dict, plan: dict) -> None:
             rows.append(line)
             by_id[row["part_id"]] = line
         if values.get("unit_price") is not None:
+            source = costs_write.source_of_row(line) if row.get("rescaled") else None      # the same piece price: where it came from still holds
             line["unit_price"] = values["unit_price"]
+            if source:
+                line["price_source"] = {**source, "unit_price": values["unit_price"]}
         if values.get("currency"):
             line["currency"] = values["currency"]
         if values.get("note"):

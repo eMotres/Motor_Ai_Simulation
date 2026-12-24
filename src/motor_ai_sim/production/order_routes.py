@@ -305,7 +305,7 @@ async def revert_order(request: Request, die: str, config: str, order_id: str):
 @router.patch("/{die}/{config}/orders/{order_id}")
 async def edit_order(request: Request, die: str, config: str, order_id: str):
     """A draft: ``items`` (positions with ``part_id``, ``spares``, ``qty``), ``motors``, ``supplier_id``, ``notes``.  Later: ``notes``, and ``quantities``
-    (``{part_id: quantity}``, not below what is received)."""
+    (``{part_id: quantity}``, not below what is received).  ``version`` (from the order as it was read): 409 ``changed_meanwhile`` when it moved on since."""
     user, production = _writer(request, die, config)
     body = await _json(request)
     current = O.get_order(die, config, order_id)

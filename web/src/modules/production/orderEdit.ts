@@ -70,6 +70,25 @@ export function removePart(o: OrderDetail, s: EditState, pid: string): { state: 
   return { state: { ...s, removed: [...s.removed, pid] }, refused: null };
 }
 
+/** Is the order read again still the one the working copy was made from?  The page reads it again every few seconds while the laser nesting runs and after every
+ *  download: what a person typed and has not saved stays then.  It goes only when the saved positions themselves changed (her own save, or somebody else's). */
+export function sameBase(before: OrderDetail | null, now: OrderDetail): boolean {
+  const base = (o: OrderDetail) => JSON.stringify([o.id, o.version ?? null, o.status, o.motors, o.supplier.id ?? null, o.lines.map((l) => [l.part_id, l.qty, l.spares, !!l.qty_edited])]);
+  return before !== null && base(before) === base(now);
+}
+
+export type TypedPrice = { unit_price: string; currency: string };
+const savedPrice = (l: OrderLine): TypedPrice => ({ unit_price: l.price ? String(l.price.unit_price) : '', currency: l.price?.currency ?? 'CNY' });
+
+/** The price fields after the order was read again: a line whose saved price did not change keeps what was typed. */
+export function carryPrices(typed: Record<string, TypedPrice>, before: OrderDetail | null, now: OrderDetail): Record<string, TypedPrice> {
+  return Object.fromEntries(now.lines.map((l) => {
+    const old = before?.id === now.id ? before.lines.find((x) => x.part_id === l.part_id) : undefined;
+    const same = !!old && JSON.stringify(savedPrice(old)) === JSON.stringify(savedPrice(l));
+    return [l.part_id, same && typed[l.part_id] ? typed[l.part_id] : savedPrice(l)];
+  }));
+}
+
 export const undoRemove = (s: EditState, pid: string): EditState => ({ ...s, removed: s.removed.filter((p) => p !== pid) });
 
 const num = (v: string | undefined): number => Number(v === undefined || v === '' ? 0 : v);
@@ -133,11 +152,11 @@ export function saveProblem(o: OrderDetail, s: EditState): 'motors' | 'qty' | 's
   return null;
 }
 
-/** The ONE PATCH body: the motors, the manufacturer (when it changed) and every position of the order as it should be. */
-export function payload(o: OrderDetail, s: EditState): { motors: number; items: Array<{ part_id: string; spares: number; qty?: number }>; supplier_id?: string } {
+/** The ONE PATCH body: the motors, the manufacturer (when it changed), every position of the order as it should be, and the version it was made from. */
+export function payload(o: OrderDetail, s: EditState): { motors: number; items: Array<{ part_id: string; spares: number; qty?: number }>; supplier_id?: string; version?: string } {
   const items = [
     ...o.lines.filter((l) => !s.removed.includes(l.part_id)).map((l) => savedItem(l, s)),
     ...s.added.map((p) => ({ part_id: p, spares: num(s.spares[p]) })),
   ];
-  return { motors: Number(s.motors), items, ...(s.supplier !== supplierOf(o) ? { supplier_id: s.supplier } : {}) };
+  return { motors: Number(s.motors), items, ...(s.supplier !== supplierOf(o) ? { supplier_id: s.supplier } : {}), ...(o.version ? { version: o.version } : {}) };
 }

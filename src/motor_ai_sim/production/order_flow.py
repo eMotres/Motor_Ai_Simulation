@@ -49,13 +49,17 @@ def _po_lines(order: dict) -> list[dict]:
 def update_order(die: str, config: str, order_id: str, who: str, patch: Any, list_name: str, bom_file: str, order_qty: int, allowed: Optional[list]) -> dict:
     """A draft: positions (add / remove / quantity / spares), the number of motors, the manufacturer, the notes.  Later: only the notes, and the quantity of a
     part (``quantities``, :func:`change_quantities`).  A part a draft gains must not be held by another order.  Changing
-    the motors recomputes the totals but keeps hand-set spares and a hand-edited total (shown marked, with the computed value beside it)."""
+    the motors recomputes the totals but keeps hand-set spares and a hand-edited total (shown marked, with the computed value beside it).
+    ``version`` (``order.version_of``, optional): the state the edit was made on; an edit names every position, so on another state it would silently undo
+    what somebody else saved, and it is refused (409 ``changed_meanwhile``)."""
     from motor_ai_sim.directory import service
     if not isinstance(patch, dict):
         raise O.OrderError("bad_form", "A JSON object is expected.")
     order = _find(die, config, order_id)
     if order["status"] == "cancelled":
         raise O.OrderError("cancelled", "A cancelled order cannot be changed.", status=409)
+    if patch.get("version") is not None and str(patch["version"]) != O.version_of(order):
+        raise O.OrderError("changed_meanwhile", "This order was changed since you opened it. Nothing was saved; check the order as it is now and enter your change again.", status=409)
     structural = {"items", "motors", "supplier_id"} & set(patch)
     if structural and order["status"] != "draft":
         raise O.OrderError("read_only", "An order that was already placed can only get notes, attachments and receipts.", status=409)
@@ -493,6 +497,7 @@ def public(die: str, config: str, order: dict, with_prices: bool) -> dict:
     currency ONLY when ``with_prices`` (the caller passes ``can_edit_costs``)."""
     out = dict(order)
     out.pop("placed_changes", None)                      # the undo record is internal
+    out["version"] = O.version_of(order)                 # an edit sends it back (update_order)
     from motor_ai_sim.production import order_nesting
     out["nesting"] = order_nesting.status(die, config, order["id"])
     out["nesting_settings"] = order_nesting.settings_of(order)

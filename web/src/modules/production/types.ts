@@ -679,6 +679,8 @@ export interface NestingState { key?: string | null; status: 'queued' | 'running
 export interface NestingSettings { default_width_mm: number; sheet_width_mm: Record<string, number>; gap_mm: number; mirror: boolean }
 export interface OrderDetail extends Omit<OrderSummary, 'lines' | 'pieces' | 'categories' | 'files' | 'has_package'> {
   lines: OrderLine[]; notes: string; supplier_note?: string; attachments: OrderAttachment[];
+  /** the state of the positions, motors, manufacturer and notes; an edit sends it back and is refused when somebody saved in between */
+  version?: string;
   /** earlier numbers of this order (an admin gave a draft a fresh global number, 2026-12-17); staff see "was PO-…" */
   number_was?: string[];
   /** the supplier's last submit of prices (owner 2026-12-16), and whether its mail reached our side */

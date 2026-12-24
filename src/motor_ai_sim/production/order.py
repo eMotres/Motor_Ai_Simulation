@@ -11,6 +11,7 @@ import datetime
 import functools
 import hashlib
 import io
+import json
 import re
 import zipfile
 from pathlib import Path
@@ -44,6 +45,14 @@ def one_at_a_time(fn: Callable) -> Callable:
         with json_store.lock_for(store.path_for(die, config) / "orders.flow"):
             return fn(die, config, *args, **kwargs)
     return run
+
+
+def version_of(order: dict) -> str:
+    """The state of what a person edits on an order (positions, quantities, motors, manufacturer, notes): the page sends back the version its edit was made on,
+    and the edit is refused when somebody else changed the order since.  The files of the parts are not in it: a replaced drawing does not stand in the way of an edit."""
+    basis = [order.get("status"), order.get("motors"), (order.get("supplier") or {}).get("id"), order.get("notes") or "", order.get("supplier_note") or "",
+             [[ln.get("part_id"), ln.get("qty"), ln.get("spares"), bool(ln.get("qty_edited"))] for ln in order.get("lines") or []]]
+    return hashlib.sha256(json.dumps(basis, ensure_ascii=False).encode("utf-8")).hexdigest()[:16]
 
 
 # ── the Directory side ───────────────────────────────────────────────────────

@@ -1392,6 +1392,7 @@
     },
     "removeLast": "The last position cannot be removed: delete the draft instead.",
     "savedNote": "Saved. The package files follow the new positions; the nesting is made again (its status is below).",
+    "changedMeanwhile": "This order was changed since you opened it. What you had typed and not saved is gone; check the order and enter it again.",
     "positionsNoRight": "Positions of an order are changed by those with the orders right.",
     "positionsLockedRevert": "Positions cannot be changed in an order that was placed; quantities and prices can. Revert it to draft to change positions.",
     "positionsLocked": "Positions cannot be changed in this order.",

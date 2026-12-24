@@ -82,3 +82,20 @@ def test_two_receipts_at_once_never_exceed_the_ordered_quantity(env, monkeypatch
     take = lambda: F.receive(DIE, CONFIG, oid, ENGINEER, {"part_id": "pt_shaft", "qty": 20})    # noqa: E731
     assert _both(take, take) == ["done", "over_received"]
     assert real(DIE, CONFIG, O.get_order(DIE, CONFIG, oid)) == {"pt_shaft": 20.0}
+
+
+def test_a_save_made_on_an_old_view_is_refused_instead_of_undoing_somebody_elses(env):
+    c, h, oid = env["client"], env["engineer"], order(env, ["pt_shaft", "pt_cover"]).json()["order"]["id"]
+    url = f"{URL}/orders/{oid}"
+    hers = c.get(url, headers=h).json()
+    his = c.get(url, headers=env["admin"]).json()
+    assert hers.get("version") == his.get("version")
+    items = lambda qty: [{"part_id": "pt_shaft", "spares": 0, "qty": qty}, {"part_id": "pt_cover", "spares": 0}]      # noqa: E731
+    saved = c.patch(url, headers=h, json={"items": items(25), "version": hers.get("version")})
+    assert saved.status_code == 200 and saved.json()["lines"][0]["qty"] == 25
+    late = c.patch(url, headers=env["admin"], json={"items": items(21), "version": his.get("version")})
+    assert late.status_code == 409 and late.json()["detail"]["code"] == "changed_meanwhile"
+    now = c.get(url, headers=h).json()
+    assert now["lines"][0]["qty"] == 25 and now["version"] == saved.json()["version"]
+    assert c.patch(url, headers=env["admin"], json={"items": items(21), "version": now["version"]}).status_code == 200
+    assert c.patch(url, headers=h, json={"items": items(22)}).status_code == 200                # a caller that names no version saves as before

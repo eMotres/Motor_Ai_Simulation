@@ -214,7 +214,8 @@ def test_masses_are_the_drawn_ones(clr_out):
     mech = rs.resolve_part_materials(ASSIGN, False, None)
     parts = clr_out["cases"]["rated"]["parts"]
     m_mag = sum(m.area for m, _ in raw["magnets"]) * 1e-6 * mech["magnet"].density * L
-    m_fe = raw["rotor"].area * 1e-6 * mech["rotor"].density * L
+    m_fe = (raw["rotor"].area * 1e-6 * mech["rotor"].density
+            * mech["rotor"].stacking_factor * L)
     assert parts["magnet"]["mass_kg"] == pytest.approx(m_mag, rel=5e-3)
     assert parts["rotor"]["mass_kg"] == pytest.approx(m_fe, rel=5e-3)
     mats = clr_out["materials"]["magnet"]
@@ -333,7 +334,8 @@ def test_stack_properties_weigh_the_drawn_parts():
     sp = rdm.stack_properties(_mech(CLR), ASSIGN, mesh_size_mm=3.0)
     mech = rs.resolve_part_materials(ASSIGN, False, None)
     m_mag = sum(m.area for m, _ in raw["magnets"]) * 1e-6 * mech["magnet"].density
-    m_fe = raw["rotor"].area * 1e-6 * mech["rotor"].density
+    m_fe = (raw["rotor"].area * 1e-6 * mech["rotor"].density
+            * mech["rotor"].stacking_factor)
     assert sp.parts["magnet"] == pytest.approx(m_mag, rel=5e-3)
     assert sp.parts["rotor"] == pytest.approx(m_fe, rel=5e-3)
 

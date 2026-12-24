@@ -58,6 +58,8 @@ import { pullMpaError } from '../../lib/mechPull';
  *  first part of this panel that is translated (EN + zh-CN). */
 const tx = nsT('mechanical');
 import type { MechView } from './fieldAdapters';
+import { liftOffView } from './liftOff';
+import { scopeLines } from './strengthScope';
 import SolveGate from '../common/SolveGate';
 
 /** Tooltip on a Select: keep the hint UNDER the menu the Select opens (MUI
@@ -230,7 +232,7 @@ const shortContacts = (v: unknown): string => {
     .replace(/^sleeve_magnet:/, 's/m:').replace(/^sleeve_rotor:/, 's/r:')
     .replace(/^magnet_rotor:/, 'm/r:').replace(/^shaft_rotor:/, 'sh/r:')
     .replace('separation', 'sep').replace('bonded', 'bond')
-    .replace('sliding', 'slide')).join(' · ');
+    .replace('sliding', 'slide').replace('keyed', 'key')).join(' · ');
 };
 
 /** What was SET.  Anything identical in every row collapses into the table's
@@ -626,11 +628,15 @@ const MechanicalPanel: React.FC = () => {
     return out;
   }, []);
 
-  const liftOffText = (key: string): string => {
-    const v = res?.lift_off_rpm?.[key];
-    if (v === null || v === undefined) return '—';
-    if (v <= 0) return 'from 0 rpm';
-    return `${Math.round(v).toLocaleString()} rpm`;
+  /** text and colour of a lift-off tile; `needRpm` = the speed it must reach shut */
+  const liftOffTile = (key: string, needRpm: number): { text: string; colour: string } => {
+    const v = liftOffView(res?.lift_off_rpm?.[key], res?.lift_off_status?.[key], needRpm);
+    const rpm = `${Math.round(v.rpm ?? 0).toLocaleString()} rpm`;
+    const text = { speed: rpm, above: `> ${rpm}`, none: '—',
+      standstill: tx('liftOff.fromZero'), unknown: tx('liftOff.notKnown') }[v.kind];
+    const colour = { good: '#4ade80', bad: '#f87171', warn: '#fbbf24',
+      neutral: 'var(--text-0)' }[v.tone];
+    return { text, colour };
   };
 
   /* Which cases this RESULT has, read off the answer instead of assumed.
@@ -1089,7 +1095,7 @@ const MechanicalPanel: React.FC = () => {
         </Box>
         {/* ── contacts: one row per interface ─────────────────────────── */}
         <Box sx={{ display: 'flex', gap: 1.5, alignItems: 'center', flexWrap: 'wrap', mt: 1 }}>
-          <Tooltip title="How each interface is joined, in Fusion terms. Separation: the surfaces may open and slide but not penetrate — compression crosses, tension does not. Bonded: welded, both tension and shear cross. Sliding: cannot separate, free to slide. Nothing here re-solves on its own; press Solve.">
+          <Tooltip title="How each interface is joined, in Fusion terms. Separation: the surfaces may open and slide but not penetrate — compression crosses, tension does not. Bonded: welded, both tension and shear cross. Sliding: cannot separate, free to slide. Keyed (the hub only): presses and carries the torque, does not pull. Nothing here re-solves on its own; press Solve.">
             <Typography sx={{ ...lbl, fontWeight: 700, cursor: 'help', borderBottom: '1px dotted var(--text-4)' }}>
               Contacts
             </Typography>
@@ -1105,28 +1111,43 @@ const MechanicalPanel: React.FC = () => {
             return (
               <Box key={pair} sx={{ display: 'flex', gap: 0.5, alignItems: 'center' }}>
                 <Tooltip title={pair === 'shaft_rotor'
-                  ? 'Shaft to rotor bore. Bonded by default: this is a press-fit / keyed hub, and letting it rattle in the bore would model a machine nobody built.'
+                  ? 'Shaft to rotor bore. Keyed by default: keys, screws or a press fit push and carry the torque, they cannot pull. Choose Bonded only for a hub that is glued or one piece with the ring: at speed it holds the ring back, and the stress at the bore reads lower.'
                   : `${CONTACT_LABEL[pair]}. Separation by default.${nf === 0 ? ' These two parts do not touch in the current cross-section.' : ''}`}>
                   <Typography sx={{ ...lbl, opacity: nf === 0 ? 0.4 : 1 }}>
                     {CONTACT_LABEL[pair]}
                   </Typography>
                 </Tooltip>
                 <Select size="small" value={contacts[pair].type}
-                  onChange={(e) => setPair(pair, { type: e.target.value as ContactType })}
+                  onChange={(e) => setPair(pair, { type: e.target.value as ContactType, fit_mm: undefined })}
                   sx={{ minWidth: 96 }}>
                   <MenuItem value="separation" sx={{ fontSize: 11 }}>Separation</MenuItem>
                   <MenuItem value="bonded" sx={{ fontSize: 11 }}>Bonded</MenuItem>
                   <MenuItem value="sliding" sx={{ fontSize: 11 }}>Sliding</MenuItem>
+                  {pair === 'shaft_rotor' && (
+                    <MenuItem value="keyed" sx={{ fontSize: 11 }}>{tx('hub.keyed')}</MenuItem>
+                  )}
                 </Select>
                 <Tooltip title="Coulomb friction coefficient, used only by a Separation contact. 0.2 is the panel's default — the usual dry steel-on-composite figure — because a torque cannot cross a frictionless separation joint at all, so µ = 0 answers 'the poles are not held' before the solver starts. Set it to 0 for the conservative sleeve-sizing question, where friction does not help anyway.">
                   <span>
                     <TextField label="µ" size="small" value={String(contacts[pair].mu)}
-                      disabled={contacts[pair].type !== 'separation'}
+                      disabled={contacts[pair].type !== 'separation' && contacts[pair].type !== 'keyed'}
                       onChange={(e) => setPair(pair, { mu: Number(e.target.value) || 0 })}
                       sx={{ width: 62 }}
                       InputLabelProps={{ style: { fontSize: 11 } }} />
                   </span>
                 </Tooltip>
+                {contacts[pair].type === 'keyed' && (
+                  <Tooltip title={tx('hub.fitTip')}>
+                    {/* committed on leaving the box: a minus sign alone is not a number yet */}
+                    <TextField label={tx('hub.fit')} size="small" type="number"
+                      key={String(contacts[pair].fit_mm ?? '')}
+                      defaultValue={String(contacts[pair].fit_mm ?? '')}
+                      onBlur={(e) => setPair(pair, { fit_mm: e.target.value.trim() === '' ? undefined : Number(e.target.value) })}
+                      inputProps={{ step: 0.005, min: -1, max: 1 }}
+                      sx={{ width: 104 }}
+                      InputLabelProps={{ style: { fontSize: 11 } }} />
+                  </Tooltip>
+                )}
               </Box>
             );
           })}
@@ -1199,6 +1220,24 @@ const MechanicalPanel: React.FC = () => {
             that retains it, instead of being pinned where it floated
             (2026-09-09, "the magnet must seat on the tab, like in Fusion"). The
             travel is the number to compare with Fusion's. */}
+        {/* What the factors above cover: a failure mode without a card value, a
+            part above its material's limit, the glued hub, static load only. */}
+        {scopeLines(res).map((l) => {
+          const colour = { note: 'var(--text-3)', warn: '#fbbf24', bad: '#f87171' }[l.tone];
+          const text = tx(`scope.${l.key}`, {
+            part: l.part ? tx(`scope.part.${l.part}`) : '',
+            modes: (l.modes ?? []).map((m) => tx(`scope.mode.${m}`)).join(', '),
+            mpa: fmt(l.mpa, 1), fit: fmt(l.fitMm, 3), rpm: Math.round(l.rpm ?? 0).toLocaleString(),
+            temp: fmt(l.tempC, 0), limit: fmt(l.limitC, 0) });
+          return (
+            <Tooltip key={`${l.key}-${l.part ?? ''}`} title={tx(`scope.${l.key}Tip`)}>
+              <Typography sx={{ ...lbl, mt: 0.75, mr: 2, color: colour, cursor: 'help',
+                borderBottom: `1px dotted ${colour}`, display: 'inline-block' }}>
+                {l.tone === 'note' ? '' : '⚠ '}{text}
+              </Typography>
+            </Tooltip>
+          );
+        })}
         {seatedNote && (
           <Tooltip title={seatedNote.detail}>
             <Typography sx={{ ...lbl, mt: 0.75, color: '#fbbf24', cursor: 'help',
@@ -1317,8 +1356,8 @@ const MechanicalPanel: React.FC = () => {
               <Box>
                 <Typography sx={lbl}>Magnet lift-off</Typography>
                 <Typography sx={{ fontSize: 13, fontWeight: 700, fontFamily: 'monospace',
-                  color: (res.lift_off_rpm.magnet_rotor ?? 0) > res.rpm ? '#4ade80' : '#f87171' }}>
-                  {liftOffText('magnet_rotor')}
+                  color: liftOffTile('magnet_rotor', res.rpm).colour }}>
+                  {liftOffTile('magnet_rotor', res.rpm).text}
                 </Typography>
               </Box>
             </Tooltip>
@@ -1327,8 +1366,8 @@ const MechanicalPanel: React.FC = () => {
                 <Box>
                   <Typography sx={lbl}>Sleeve lift-off</Typography>
                   <Typography sx={{ fontSize: 13, fontWeight: 700, fontFamily: 'monospace',
-                    color: (res.lift_off_rpm.sleeve_rotor ?? 0) > res.overspeed_rpm ? '#4ade80' : '#f87171' }}>
-                    {liftOffText('sleeve_rotor')}
+                    color: liftOffTile('sleeve_rotor', res.overspeed_rpm).colour }}>
+                    {liftOffTile('sleeve_rotor', res.overspeed_rpm).text}
                   </Typography>
                 </Box>
               </Tooltip>

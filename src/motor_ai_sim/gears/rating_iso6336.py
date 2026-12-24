@@ -576,6 +576,8 @@ def _bending_relative_factors(
     h_t = (gear_spec.ha_star + gear_spec.hf_star) * gear_spec.m_n_mm
     if gear_spec.rim_thickness_mm is None:
         y_b = 1.0
+    elif gear_spec.is_internal:
+        y_b = max(1.15 * math.log(8.324 / max(gear_spec.rim_thickness_mm / gear_spec.m_n_mm, 1.75)), 1.0)
     else:
         m_b = gear_spec.rim_thickness_mm / max(h_t, 1e-6)
         if m_b >= 1.2:

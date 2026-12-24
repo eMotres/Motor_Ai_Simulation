@@ -617,3 +617,11 @@ def test_root_roughness_factor_of_each_steel_group(steel, polished, at_4um, at_2
     for roughness, value in ((0.8, polished), (4.0, at_4um), (20.0, at_20um)):
         res, _, _ = rated(*(spur(z, material_name=steel, Rz_root_um=roughness) for z in (40, 80)))
         assert res.gear1_rating.Y_RrelT == pytest.approx(value, abs=1e-4)
+
+
+@pytest.mark.parametrize("rim, on_the_pinion, on_the_ring", [(1.8, 1.6 * math.log(2.242 * 2.25 / 1.8), 1.15 * math.log(8.324 / 1.8)),
+                                                             (3.0, 1.0, 1.15 * math.log(8.324 / 3.0)), (3.6, 1.0, 1.0)])
+def test_rim_factor_of_a_pinion_goes_by_the_tooth_height_and_that_of_a_ring_by_the_module(rim, on_the_pinion, on_the_ring):
+    # ISO 6336-3 cl. 9, formulas as in MITcalc "Gear theory"; both reach 1 at their limit: s_R = 1.2 h_t, s_R = 3.5 m_n.
+    res, _, _ = rated(spur(20, rim_thickness_mm=rim), spur(80, is_internal=True, rim_thickness_mm=rim))
+    assert (res.gear1_rating.Y_B, res.gear2_rating.Y_B) == pytest.approx((on_the_pinion, on_the_ring), rel=1e-9)

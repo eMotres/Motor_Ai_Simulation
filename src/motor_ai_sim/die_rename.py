@@ -41,6 +41,7 @@ import json
 import logging
 import os
 import shutil
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
@@ -116,6 +117,9 @@ def _read_bytes(p: Path) -> Optional[bytes]:
 
 
 def _restore_bytes(p: Path, data: Optional[bytes]) -> None:
+    """The undo of a write: ``p`` holds ``data`` again (``None``: it did not exist).  A temporary file with the mode of ``p``
+    replaces it, so somebody reading meanwhile gets a whole document; in place only where it cannot be replaced (a file held
+    open on Windows): an undo must not be lost."""
     if data is None:
         try:
             p.unlink()
@@ -123,7 +127,19 @@ def _restore_bytes(p: Path, data: Optional[bytes]) -> None:
             pass
         return
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_bytes(data)
+    tmp = p.with_name(f"{p.name}.{uuid.uuid4().hex}.tmp")
+    flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_BINARY", 0)
+    try:
+        there = p.exists()
+        with os.fdopen(os.open(tmp, flags, 0o600 if there else 0o666), "wb") as fh:
+            fh.write(data)
+        if there:
+            shutil.copymode(p, tmp)
+        os.replace(tmp, p)
+    except OSError:
+        p.write_bytes(data)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def _json_file_rename(ctx: Ctx, store: str, path: Path, mutate: Callable[[Any], int],

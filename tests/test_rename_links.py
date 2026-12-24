@@ -9,6 +9,7 @@ Everything lives in the throwaway trees of those two modules.  Synthetic names o
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import threading
 from pathlib import Path
@@ -350,6 +351,22 @@ def test_a_rename_in_a_workspace_leaves_the_reference_cards_alone(die_layered): 
     r = die_layered["client"].patch(f"/api/family/die/{LAYER_OWN_DIE}", json={"name": new}, headers=die_layered["alice"])
     assert r.status_code == 200, r.text
     assert _card_names(ws) == _named(new, CFG) and _card_names(shared) == _named(LAYER_OWN_DIE, CFG)
+
+
+# ── the way back ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+@pytest.mark.skipif(os.name != "posix", reason="an open file cannot be replaced on Windows: it is written in place there")
+def test_an_undo_puts_a_file_back_whole(tmp_path):
+    p = tmp_path / "store.json"
+    p.write_bytes(b"after " * 5000)
+    p.chmod(0o640)
+    with open(p, "rb", buffering=0) as reader:                      # somebody has just opened the store to read it
+        DRN._restore_bytes(p, b"before")
+        assert reader.read() == b"after " * 5000                      # ... and gets all of what he opened
+    assert p.read_bytes() == b"before" and p.stat().st_mode & 0o777 == 0o640 and list(tmp_path.iterdir()) == [p]
+    gone = tmp_path / "folder" / "was_moved.json"
+    DRN._restore_bytes(gone, b"back")
+    assert gone.read_bytes() == b"back" and [f.name for f in gone.parent.iterdir()] == [gone.name]
 
 
 # ── the product revision ──────────────────────────────────────────────────────────────────────────────────────────────────

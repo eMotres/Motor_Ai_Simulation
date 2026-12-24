@@ -159,3 +159,21 @@ def test_the_parts_list_takes_the_bearing_the_model_is_drawn_with(tmp_path):
 def test_the_screw_has_the_pitch_of_its_size(d, thread):
     s = lines(_dump(bolt_d=d, screw_shank_d=d))[0]["screws"]                                             # ISO 261 coarse series
     assert "DIN 912 %s (Fusion component)" % thread in s["notes"] and "thread %s (ISO 261)" % thread in s["dimensions"]
+
+
+def test_the_board_of_the_40_mm_motor_is_not_sold_with_every_other_one():
+    k, b = lines()                                                                                         # 30 mm stator, no board drawn
+    assert k["board"]["total_mass_g"] is None and k["pins"]["total_mass_g"] is None
+    text = str(k["board"]) + str(k["pins"])
+    assert not any(s in text for s in ("40.05", "CIANO40", "rev C", "ciano40")) and k["board"]["to_be_specified"] and k["pins"]["to_be_specified"]
+    d = _dump()
+    d["entries"].append(_entry("Phase_board", 900.0, [-15.0, -15.0, 11.0, 15.0, 15.0, 12.6]))
+    own = lines(d)[0]["board"]
+    assert "Ø30.0 x 1.6 mm (model)" in own["dimensions"] and own["total_mass_g"] == pytest.approx(900.0 * 4.0 / (764.0 * 1.6), abs=2e-3)
+    assert b["totals"]["motor_mass_g"] == pytest.approx(sum(l["total_mass_g"] or 0 for l in b["lines"] if l["in_total"]), abs=0.02)
+
+
+def test_the_40_mm_motor_keeps_its_board():
+    k, _ = lines(_dump(stator_up_r=20.0))
+    assert "40.05" in k["board"]["dimensions"] and k["board"]["total_mass_g"] == 4.0 and k["pins"]["part"] == "Phase pin CIANO40-PIN-C rev 7"
+    assert k["pins"]["qty"] == 3 and k["pins"]["total_mass_g"] > 0

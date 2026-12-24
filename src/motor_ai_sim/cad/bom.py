@@ -45,6 +45,7 @@ PIN_DENSITY = (8900, "assumed: CuCrZr C18150")
 BOARD_NOMINAL = dict(area_mm2=764.0, thickness_mm=1.6, mass_g=4.0,
                      basis="estimate: 4 layers x 0.21 mm Cu (about 50 % coverage) + 3 x 0.25 mm FR-4, ENIG, mask; "
                            "+-40 %, replace with a weighed sample")
+BOARD_NOMINAL_OD = 40.0        # that board and its pins belong to the 40 mm stator and to no other
 PIN_NOMINAL = dict(d=2.0, tail=2.05, mating=2.70, collar_d=3.0, collar_h=1.15)             # phase board README rev C / pin rev 7
 
 
@@ -625,7 +626,28 @@ def build_bom(dump, inputs):
             tbs_text="board stack-up, copper weight, lead terminations and fabrication data of the 85 phase board")
     pn = PIN_NOMINAL
     pin_vol = math.pi * (pn["d"] / 2) ** 2 * (pn["tail"] + pn["mating"]) + math.pi * (pn["collar_d"] / 2) ** 2 * pn["collar_h"]
-    if not carrier_board:
+    if not carrier_board and abs(2 * m.p("stator_up_r") - BOARD_NOMINAL_OD) > 0.5:         # another motor: its own board when drawn, else open
+        boards = _extra(m, r"board|pcb")
+        for e in boards:
+            m.claimed.add(e["label"])
+        rho_b = BOARD_NOMINAL["mass_g"] / (BOARD_NOMINAL["area_mm2"] * BOARD_NOMINAL["thickness_mm"])          # g/mm3, mean of the 40 mm board
+        vol = sum(e["volume"] for e in boards)
+        add("board", "Phase board (coil connection)", "purchased", 1, "pcs", "FR-4 and copper, to be specified",
+            "Ø%.1f x %.1f mm (model)" % (max(_bb(e)[0] for e in boards), max(_bb(e)[2] for e in boards)) if boards else "no board in the model",
+            vol * rho_b if boards else None, "model object(s) " + ", ".join(e["label"] for e in boards) if boards else "-",
+            ("mass = model volume %.0f mm3 x %.2f g/cm3, the mean density of the 40 mm board (estimate, +-40 %%); " % (vol, rho_b * 1000) if boards else
+             "no board is drawn or named for this motor, its mass is not in the total; ") + "the controller is NOT part of this BOM",
+            tbs_text="phase board of this motor: outline, copper, fabrication data" + ("" if boards else " and mass"))
+        pins = _extra(m, r"pin|_pin|^pin")
+        for e in pins:
+            m.claimed.add(e["label"])
+        n_pin = sum(e["n_solids"] for e in pins)
+        add("pins", "Phase pins", "purchased", n_pin or 3, "pcs", "to be specified", "%d in the model" % n_pin if pins else "not in the model",
+            sum(e["volume"] for e in pins) / n_pin * PIN_DENSITY[0] * 1e-6 if pins else None,
+            "model object(s) " + ", ".join(e["label"] for e in pins) if pins else "-",
+            "mass of the model solids, density %.0f (%s)" % PIN_DENSITY if pins else "one per phase; no pin is drawn or named for this motor, its mass is not in the total",
+            tbs_text="phase pins of this motor")
+    elif not carrier_board:
         boards = _extra(m, r"board|pcb")
         model_pins = []
         for e in boards:

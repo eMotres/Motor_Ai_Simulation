@@ -176,6 +176,24 @@ def access_for_email(email: str) -> dict:
     return _granted_access(ident)
 
 
+def registered_access() -> dict:
+    """:func:`catalog_access` of a signed-in account that was given NOTHING: what it sees is open to every account."""
+    return {"mode": MODE_ALL if grant_all_registered() else MODE_GRANTED, "dies": frozenset(), "email": None, "is_admin": False, "configs": frozenset()}
+
+
+#: What the duplicate routes answer (403) for a motor that :func:`may_be_copied` refuses.
+NOT_COPIED = ("This motor was opened for you personally, so it is not copied into your space: a copy would stay after that access ends. "
+              "Motors that are open to every account, and your own designs, can be copied.")
+
+
+def may_be_copied(die: str, cfg: str) -> bool:
+    """May the caller keep a copy of a configuration he sees?  The copy is his for good, so: his own designs and what is open to every account - not what
+    he sees by something that can be taken back (a grant of the configuration, of its die or of all motors, the client list of a die).  Administrators see
+    every motor by their role; the routes do not ask for them."""
+    everybody = registered_access()
+    return config_visible(everybody, die, cfg) and not namesake_hidden(everybody, die, cfg)
+
+
 def die_open(access: dict, die: str) -> bool:
     """Is the DIE ITSELF open to this caller (not through one of its
     configurations)?
@@ -351,6 +369,17 @@ def set_die_access(die: str, *, visibility: str, clients: Optional[list] = None)
             store[die] = entry
         _save_die_access(store)
     return get_die_access(die)
+
+
+def drop_client(email: str) -> list[str]:
+    """Take ``email`` out of the client list of every die (its account ended, ``account_rights``); returns those dies.  The visibility stays as set."""
+    email = str(email or "").strip().lower()
+    with _DA_LOCK:
+        dies = sorted(die for die, entry in all_die_access().items() if email in entry["clients"])
+        for die in dies:
+            entry = get_die_access(die)
+            set_die_access(die, visibility=entry["visibility"], clients=[c for c in entry["clients"] if c != email])
+    return dies
 
 
 # ── per-CONFIGURATION access (owner 2026-10-15, two levels since 2026-10-16) ─

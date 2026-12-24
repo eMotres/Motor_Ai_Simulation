@@ -159,6 +159,7 @@ def admin_deletions(admin: dict = Depends(require_admin)):
 @router.get("/api/admin/audit")
 def admin_audit_log(limit: int = 200, actor: str = "", action: str = "",
                     subject: str = "", admin: dict = Depends(require_admin)):
+    """``subject``: an e-mail address finds the rows of its deleted account too (they carry the pseudonym)."""
     rows = AA.read(max(1, min(int(limit), 2000)), actor=actor, action=action,
-                   subject=subject)
+                   subject=subject, also=AL.subject_hash(subject) if "@" in subject else "")
     return {"count": len(rows), "entries": rows}

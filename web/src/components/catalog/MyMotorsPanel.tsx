@@ -36,6 +36,8 @@ const MyMotorsPanel: React.FC = () => {
   const { updateGeometryViaApi } = useMotorStore();
   const [mine, setMine] = useState<MyMotor[]>([]);
   const [shared, setShared] = useState<MyMotor[]>([]);
+  // false where every account has a motor space of its own (the servers): nobody else would see a shared motor, so no button
+  const [canShare, setCanShare] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [askText, setAskText] = useState<TextPromptState | null>(null);
   const [askConfirm, setAskConfirm] = useState<ConfirmState | null>(null);
@@ -45,7 +47,7 @@ const MyMotorsPanel: React.FC = () => {
       const r = await fetch(`${API}/api/my_motors`);
       if (!r.ok) { setMine([]); setShared([]); return; }
       const d = await r.json();
-      setMine(d.mine ?? []); setShared(d.shared ?? []);
+      setMine(d.mine ?? []); setShared(d.shared ?? []); setCanShare(d.can_share === true);
     } catch { /* backend away — the section just stays empty */ }
   };
   useEffect(() => {
@@ -153,10 +155,12 @@ const MyMotorsPanel: React.FC = () => {
                   border: `1px solid ${m.shared ? '#34d39955' : 'var(--line-soft)'}` }} />
           <Tooltip title={tx('rename')}><IconButton size="small" onClick={() => rename(m)}
             sx={{ color: 'var(--text-3)', p: 0.25, fontSize: 13 }}>✎</IconButton></Tooltip>
-          <Tooltip title={m.shared ? 'Make private again' : 'Share with everyone'}>
-            <IconButton size="small" onClick={() => void toggleShare(m)}
-              sx={{ color: '#60a5fa', p: 0.25, fontSize: 13 }}>{m.shared ? '🔒' : '⤴'}</IconButton>
-          </Tooltip>
+          {(canShare || m.shared) && (
+            <Tooltip title={m.shared ? 'Make private again' : 'Share with everyone'}>
+              <IconButton size="small" onClick={() => void toggleShare(m)}
+                sx={{ color: '#60a5fa', p: 0.25, fontSize: 13 }}>{m.shared ? '🔒' : '⤴'}</IconButton>
+            </Tooltip>
+          )}
           <Tooltip title={tx('deleteYourCopy')}><IconButton size="small" onClick={() => remove(m)}
             sx={{ color: '#f87171', p: 0.25, fontSize: 13, ml: 1.5 }}>✕</IconButton></Tooltip>
         </>

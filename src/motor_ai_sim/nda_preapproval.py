@@ -17,6 +17,8 @@ import time
 from pathlib import Path
 from typing import Dict, Optional
 
+from motor_ai_sim import json_store
+
 log = logging.getLogger(__name__)
 
 _EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
@@ -45,15 +47,30 @@ def add(email: str, date: str, reference: str, by: str) -> dict:
     reference = " ".join(str(reference or "").split())[:200]
     if not reference:
         raise ValueError("reference of the NDA is required (e.g. 'customer NDA, accepted 2026-09-24')")
-    store = load()
-    store[email] = {"date": date, "reference": reference, "by": by, "added_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+    with json_store.lock_for(path()):
+        store = load()
+        store[email] = {"date": date, "reference": reference, "by": by, "added_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+        _write(store)
+    apply(email)                      # an account that already exists is flagged at once
+    return store[email]
+
+
+def remove(email: str) -> Optional[dict]:
+    """Take the entry of ``email`` out (its account ended, ``account_rights``); returns it, or None when there was none."""
+    with json_store.lock_for(path()):
+        store = load()
+        entry = store.pop(str(email or "").strip().lower(), None)
+        if entry is not None:
+            _write(store)
+    return entry
+
+
+def _write(store: Dict[str, dict]) -> None:
     p = path()
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(store, ensure_ascii=False, indent=1), encoding="utf-8")
     os.replace(tmp, p)
-    apply(email)                      # an account that already exists is flagged at once
-    return store[email]
 
 
 def apply(email: str) -> Optional[dict]:

@@ -224,8 +224,8 @@ def _transition(case_id: str, decision: ENG.Decision, trigger: str, notify: bool
     case = ST.get(case_id)
     before = case["status"]
     sticky = before == ENG.DENIED or (before == ENG.VERIFIED and (case["status_actor"].startswith("admin:") or trigger != "admin_rerun"))
-    if sticky:
-        return case                                  # an administrator's decision, or a verified case: only an administrator changes it
+    if sticky or account_ended(case):
+        return case                                  # an administrator's decision, a verified case, an account that ended: only an administrator changes it
     same = (before == decision.status and [r["code"] for r in case.get("reasons") or []] == [r["code"] for r in decision.reasons]
             and [r["code"] for r in case.get("requests") or []] == [r["code"] for r in decision.requests])
     if not same:
@@ -279,7 +279,7 @@ def ensure_case(user: str) -> Optional[dict]:
     from motor_ai_sim import nda as N
     from motor_ai_sim import users as U
     user = str(user).strip().lower()
-    c = ST.latest_of(user)
+    c = governing_case(user)
     if c:
         return c
     nda = U.get_nda(user)
@@ -548,11 +548,30 @@ def admin_rerun(case_id: str, admin_email: str) -> dict:
 def governing_case(user: str) -> Optional[dict]:
     """The case that decides access: the newest VERIFIED / DENIED one (a newer case that is still open does not take away an earlier
     decision), else the newest open case."""
-    cases = sorted(ST.cases_of(user), key=lambda c: -c.get("created", 0))
+    cases = sorted((c for c in ST.cases_of(user) if c["status"] == ENG.DENIED or not account_ended(c)), key=lambda c: -c.get("created", 0))
     for c in cases:
         if c["status"] in (ENG.VERIFIED, ENG.DENIED):
             return c
     return cases[0] if cases else None
+
+
+def account_ended(case: dict) -> bool:
+    """The account this case was opened for is gone (:func:`end_for_account`): the case can be read, but it opens nothing, no check decides it
+    and nobody is written to about it.  An administrator's approval brings it back."""
+    return bool((case.get("access") or {}).get("account_ended"))
+
+
+def end_for_account(user: str, *, actor: str = "system") -> list[str]:
+    """The account of ``user`` ended (``account_rights``): its cases stop counting for an account opened later under the same address, with their
+    history kept.  A refusal stays in force.  Returns the ids of the cases."""
+    out = []
+    for c in ST.cases_of(user):
+        with _lock_for(c["id"]):
+            cur = ST.get(c["id"])
+            if cur and cur["status"] != ENG.DENIED and not account_ended(cur):
+                ST.append(cur["id"], "access_revoked", {"reason": "the account was deleted", "account_ended": True}, actor=actor)
+                out.append(cur["id"])
+    return out
 
 
 def is_verified(user: str) -> bool:
@@ -666,6 +685,8 @@ def waiting_cases(now: Optional[float] = None) -> list[dict]:
     t = time.time() if now is None else now
     out = []
     for c in ST.list_cases():
+        if account_ended(c):
+            continue
         st = c.get("status")
         if st == ENG.MANUAL_REVIEW:
             out.append(c)
@@ -692,6 +713,8 @@ def sweep(now: Optional[float] = None, dry_run: bool = False) -> dict:
 
     # 1. Reminders and escalation for silent applicants
     for c in ST.list_cases(ENG.MORE_INFORMATION_REQUIRED):
+        if account_ended(c):
+            continue
         cid = c["id"]
         evs = ST.events_of(cid)
         silence = applicant_silence_seconds(c, evs, t)

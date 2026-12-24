@@ -16,8 +16,8 @@ from motor_ai_sim import takes
 from motor_ai_sim.routes import family as fam
 from tests.test_duty_save_lamination_move import CFG, DIE, _bytes, _write, _cfg_doc, dies  # noqa: F401
 
-ME = {"user": {"email": "agent1@example.com"}, "is_admin": False}
-OTHER = {"user": {"email": "agent2@example.com"}, "is_admin": False}
+ME = {"user": {"email": "agent1@example.com", "role": "engineer"}, "is_admin": False}
+OTHER = {"user": {"email": "agent2@example.com", "role": "engineer"}, "is_admin": False}
 ADMIN = {"user": {"email": "owner@example.com"}, "is_admin": True}
 
 

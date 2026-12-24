@@ -13,8 +13,11 @@ interface AuditRow {
   subject: string; details: Record<string, unknown>; break_glass: boolean;
 }
 
+const ADDRESS = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+
 const AdminAuditSection: React.FC = () => {
   const [rows, setRows] = useState<AuditRow[]>([]);
+  const [about, setAbout] = useState<AuditRow[]>([]);
   const [filter, setFilter] = useState('');
 
   const load = useCallback(async () => {
@@ -25,7 +28,19 @@ const AdminAuditSection: React.FC = () => {
   useEffect(() => { void load(); }, [load]);
 
   const f = filter.trim().toLowerCase();
-  const shown = f ? rows.filter((r) => `${r.actor} ${r.action} ${r.target} ${r.subject}`.toLowerCase().includes(f)) : rows;
+  // a whole address also finds what is recorded about its deleted account: those rows carry a pseudonym, only the server can match them
+  useEffect(() => {
+    setAbout([]);
+    if (!ADDRESS.test(f)) return undefined;
+    let on = true;
+    fetch(`${API}/api/admin/audit?limit=300&subject=${encodeURIComponent(f)}`)
+      .then((r) => (r.ok ? r.json() : { entries: [] })).catch(() => ({ entries: [] }))
+      .then((j) => { if (on) setAbout(j.entries || []); });
+    return () => { on = false; };
+  }, [f]);
+  const hit = f ? rows.filter((r) => `${r.actor} ${r.action} ${r.target} ${r.subject}`.toLowerCase().includes(f)) : rows;
+  const known = new Set(hit.map((r) => `${r.ts} ${r.action} ${r.target}`));
+  const shown = [...hit, ...about.filter((r) => !known.has(`${r.ts} ${r.action} ${r.target}`))].sort((a, b) => b.ts - a.ts);
 
   return (
     <Box sx={{ mt: 3 }}>
@@ -56,6 +71,11 @@ const AdminAuditSection: React.FC = () => {
                     <span>{r.action}</span>
                   </Tooltip>
                   {r.break_glass && <Chip label="break-glass" size="small" sx={{ ml: 1, height: 16, fontSize: 9, color: '#fbbf24' }} />}
+                  {Array.isArray(r.details?.rights) && (
+                    <Box component="ul" sx={{ m: 0, pl: 2, fontSize: 11, color: 'var(--text-3)' }}>
+                      {(r.details.rights as string[]).map((line, k) => <li key={k}>{line}</li>)}
+                    </Box>
+                  )}
                   {r.action === 'agreement.private_request' && <Chip label="our team contacts" size="small" sx={{ ml: 1, height: 16, fontSize: 9, color: '#fbbf24' }} />}
                 </TableCell>
                 <TableCell sx={{ color: 'var(--text-2)' }}>{r.target}</TableCell>

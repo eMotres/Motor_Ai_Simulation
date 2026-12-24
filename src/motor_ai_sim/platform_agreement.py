@@ -116,6 +116,13 @@ def enforced() -> bool:
 
 # -- who is asking ------------------------------------------------------------
 
+def _took_part(doc: dict) -> list:
+    """The member rows of a project / production record and those of people whose account ended since (``account_rights.former_members``): a PRIVATE plan or a
+    hold keeps its projects out of the data use after the account is gone."""
+    from motor_ai_sim import account_rights
+    return [m for m in doc.get("members") or [] if isinstance(m, dict)] + account_rights.former_members(doc)
+
+
 def _norm_email(e: Any) -> str:
     return str(e or "").strip().lower()
 
@@ -625,9 +632,7 @@ def training_allowlist() -> dict:
     from motor_ai_sim.development import store as PS
     projects = PS.list_projects()
     for p in projects:
-        for m in p.get("members") or []:
-            if isinstance(m, dict):
-                known.add(_norm_email(m.get("email")))
+        known |= {_norm_email(m.get("email")) for m in _took_part(p)}
     known = {e for e in known if e and "@" in e}
 
     accounts: dict[str, dict] = {}
@@ -657,8 +662,7 @@ def training_allowlist() -> dict:
 
     eligible_projects: dict[str, dict] = {}
     for p in projects:
-        members = [(_norm_email(m.get("email")), m.get("role")) for m in p.get("members") or []
-                   if isinstance(m, dict) and "@" in _norm_email(m.get("email"))]
+        members = [(_norm_email(m.get("email")), m.get("role")) for m in _took_part(p) if "@" in _norm_email(m.get("email"))]
         customers = [(e, r) for e, r in members if e not in staff]
         blocked = False
         member_ends: list[str] = []
@@ -1026,16 +1030,14 @@ def dataset_exclusions() -> dict:
     from motor_ai_sim.development import store as PS
     projects = PS.list_projects()
     for p in projects:
-        for m in p.get("members") or []:
-            if isinstance(m, dict) and _norm_email(m.get("email")):
-                known.add(_norm_email(m["email"]))
+        known |= {_norm_email(m.get("email")) for m in _took_part(p) if _norm_email(m.get("email"))}
 
     emails = sorted(e for e in known if e and not exempt(e) and on_private(e))
     private_emails = set(emails)
 
     def member_emails(doc: dict, roles: Optional[tuple] = None) -> list[str]:
-        return [_norm_email(m.get("email")) for m in doc.get("members") or []
-                if isinstance(m, dict) and _norm_email(m.get("email")) and (roles is None or m.get("role") in roles)]
+        return [_norm_email(m.get("email")) for m in _took_part(doc)
+                if _norm_email(m.get("email")) and (roles is None or m.get("role") in roles)]
 
     motors: dict[tuple[str, str], dict] = {}
     project_ids = []

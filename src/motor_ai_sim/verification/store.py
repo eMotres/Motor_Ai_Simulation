@@ -145,7 +145,7 @@ def apply(state: Optional[dict], ev: dict) -> dict:
     elif t == "access_granted":
         s["access"] = {"granted": True, "at": ts, "by": actor, "reason": d.get("reason", "")}
     elif t == "access_revoked":
-        s["access"] = {"granted": False, "at": ts, "by": actor, "reason": d.get("reason", "")}
+        s["access"] = {"granted": False, "at": ts, "by": actor, "reason": d.get("reason", "")} | ({"account_ended": True} if d.get("account_ended") else {})
     elif t == "download":
         s["downloads"] = int(s.get("downloads", 0)) + 1
         s["last_download"] = {k: d.get(k) for k in ("download_id", "file", "motor_id", "sha256", "kind")} | {"at": ts}

@@ -27,6 +27,8 @@ comm_prefs.json             communication-preference state removed; the consent
                             history (comm_prefs_history.jsonl) is pseudonymised (proof of consent kept)
 terms_acceptances.jsonl     the acceptances of the Terms of Use / Privacy Policy are pseudonymised the same way (proof kept, person not)
 project_limits.json         the admin's open-project limit override of the address removed
+projects, productions,      memberships, open invitations, client lists of dies, the approval of the 3-D downloads, a recorded NDA and held motors
+die_access.json, ...        end (``account_rights``); listed in the admin audit so that they can be given back; what the person wrote stays
 support access requests     removed (contact data the person gave us)
 mcp_audit.jsonl             e-mail -> subject hash (security log, kept)
 auth_events.jsonl           e-mail -> subject hash, IP re-hashed (kept)
@@ -46,7 +48,8 @@ monthly 12 mo — see ``deploy/backup``).  The register ``deleted_subjects.jsonl
 lives in the identity directory, which is itself backed up, and
 :func:`reapply_deletions` (``python -m motor_ai_sim.account_lifecycle
 reapply``) must be run after ANY restore: it purges every account and
-workspace whose subject hash or ws_id is in the register.  If a restore brings
+workspace whose subject hash or ws_id is in the register, and ends the
+memberships that came back without an account.  If a restore brings
 back an OLDER register, feed the newest one with ``--register <file>``.
 
 Export
@@ -501,12 +504,18 @@ def purge(email: str, *, actor: str, reason: str = "") -> Dict[str, Any]:
             _mutate_requests(_fn)
         return hit["n"]
 
+    def _rights():
+        from motor_ai_sim import account_rights as AR
+        if reason == "region_migrated":
+            return "kept: the account moved to the other server"
+        return AR.end(email, actor=actor, reason="account_deleted", subject=subj)
+
     def _project_limit():
         from motor_ai_sim.development import project_limits as PL
         return PL.clear(email)
 
     for name, fn in (("deletion_request", _request), ("sessions", _sessions), ("agent_keys", _agent_keys),
-                     ("oauth", _oauth), ("applications", _applications), ("newsletter", _newsletter),
+                     ("oauth", _oauth), ("applications", _applications), ("rights", _rights), ("newsletter", _newsletter),
                      ("comm_prefs", _comm_prefs), ("terms_acceptances", _terms_acceptances),
                      ("project_limit", _project_limit),
                      ("support_requests", _support), ("mcp_audit", _mcp_audit),
@@ -553,18 +562,25 @@ def deleted_subjects(register: Optional[Path] = None) -> List[Dict[str, Any]]:
     return out
 
 
+def deletions(register: Optional[Path] = None) -> set:
+    """The subject hashes whose last entry on the register is a deletion (an account that moved to the other server is not deleted)."""
+    last = {r["subject"]: r for r in deleted_subjects(register)}          # in the order they were written
+    return {subj for subj, r in last.items() if r.get("reason") != "region_migrated"}
+
+
 def reapply_deletions(register: Optional[Path] = None) -> Dict[str, Any]:
     """After a backup restore: purge every account / workspace that the
     register says was deleted.  Idempotent."""
     from motor_ai_sim import users as U
     from motor_ai_sim import workspace as W
     reg = deleted_subjects(register)
-    subjects = {r["subject"] for r in reg}
+    subjects, gone = {r["subject"] for r in reg}, deletions(register)
     ws_ids = {r.get("ws_id") for r in reg if r.get("ws_id")}
     purged = 0
     for email in list(U._load_soft().keys()):
-        if subject_hash(email) in subjects:
-            purge(email, actor="restore-replay", reason="reapply_deletions")
+        subj = subject_hash(email)
+        if subj in subjects:                                # an account that moved stays a moved one: it keeps its memberships
+            purge(email, actor="restore-replay", reason="reapply_deletions" if subj in gone else "region_migrated")
             purged += 1
     orphans = 0
     root = W.workspaces_root()
@@ -577,8 +593,19 @@ def reapply_deletions(register: Optional[Path] = None) -> Dict[str, Any]:
                     orphans += 1
             except Exception:                               # noqa: BLE001
                 pass
+    from motor_ai_sim import account_rights as AR
+    ended = failed = 0
+    for email in AR.scan()[0]:                              # memberships that came back without the account
+        subj = subject_hash(email)
+        if subj in gone and U.get_user(email) is None:
+            try:
+                AR.end(email, actor="restore-replay", reason="account_deleted", subject=subj)
+                ended += 1
+            except RuntimeError as e:
+                log.error("reapply: %s: %s", subj, e)
+                failed += 1
     return {"register_entries": len(reg), "accounts_purged": purged,
-            "orphan_dirs_removed": orphans}
+            "orphan_dirs_removed": orphans, "rights_ended": ended, "rights_failed": failed}
 
 
 # ── export ───────────────────────────────────────────────────────────────────
@@ -806,11 +833,16 @@ def _main(argv: List[str]) -> int:
                    help="a newer deleted_subjects.jsonl than the restored one")
     sub.add_parser("run-due", help="purge deletion requests whose grace ended")
     sub.add_parser("pending", help="list pending deletion requests (hashed)")
+    lo = sub.add_parser("leftovers", help="count the memberships and grants that stand without an account; changes nothing")
+    lo.add_argument("--names", action="store_true", help="also print the addresses and what each of them holds")
     a = ap.parse_args(argv)
     if a.cmd == "reapply":
         print(json.dumps(reapply_deletions(Path(a.register) if a.register else None)))
     elif a.cmd == "run-due":
         print(json.dumps({"purged": run_due()}))
+    elif a.cmd == "leftovers":
+        from motor_ai_sim import account_rights as AR
+        print(json.dumps(AR.leftovers(names=a.names), indent=1, ensure_ascii=False))
     else:
         print(json.dumps([{"subject": subject_hash(r["email"]), "due_at": r.get("due_at")}
                           for r in list_pending()]))

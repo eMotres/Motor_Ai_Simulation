@@ -334,7 +334,8 @@ def iron_loss_series(
     that differs between element orders: P1 needs a smoothed angle-derivative
     because the sliding band's node re-pairing adds a frame-to-frame jitter that
     a raw difference amplifies (the loss tripled going from 24 to 72 steps),
-    while the P2 field is smooth enough for a plain central difference.
+    while the P2 field is differentiated as it is: harmonic by harmonic on a
+    closed window, by a central difference on an open one (``window_derivative``).
 
     ``bertotti`` is injected rather than imported so this module stays free of
     the materials library and can be tested with hand-written coefficients. The
@@ -553,10 +554,39 @@ def _log_surface(material: Any, surface: Any, exc: dict, P_surf: float,
 
 
 def central_difference(dt_s: float) -> Callable[[np.ndarray], np.ndarray]:
-    """Periodic central difference — for a field already smooth in time (P2)."""
+    """Periodic central difference — for a window that does NOT close on itself.
+
+    It multiplies harmonic m of an N-step window by sin(x)/x, x = 2 pi m/N, and
+    the loss by its square: 0.87 for the fifth harmonic at 48 steps, 0.41 for
+    the twelfth.  On a closed window use :func:`periodic_derivative`."""
     def _ddt(X: np.ndarray) -> np.ndarray:
         return (np.roll(X, -1, 0) - np.roll(X, 1, 0)) / (2.0 * dt_s)
     return _ddt
+
+
+def periodic_derivative(dt_s: float) -> Callable[[np.ndarray], np.ndarray]:
+    """d/dt of a history that closes on itself, harmonic by harmonic (2026-12-24).
+
+    Exact for every harmonic below N/2, so <(dB/dt)^2> is the sum of
+    (m w B_m)^2/2 over the harmonics the window holds, the same harmonics the
+    measured-table path bills.  The one at N/2 has no derivative at its own
+    samples and stays out.  An OPEN window is not differentiated like this: its
+    end-to-start step would come back as loss at every frequency."""
+    def _ddt(X: np.ndarray) -> np.ndarray:
+        X = np.asarray(X, float)
+        n = X.shape[0]
+        if n < 3:
+            return np.zeros_like(X)
+        jw = 2j * np.pi * np.fft.rfftfreq(n, float(dt_s))
+        if n % 2 == 0:
+            jw[-1] = 0.0
+        return np.fft.irfft(np.fft.rfft(X, axis=0) * jw.reshape((-1,) + (1,) * (X.ndim - 1)), n, axis=0)
+    return _ddt
+
+
+def window_derivative(dt_s: float, closed: bool) -> Callable[[np.ndarray], np.ndarray]:
+    """:func:`periodic_derivative` on a closed window, else :func:`central_difference`."""
+    return periodic_derivative(dt_s) if closed else central_difference(dt_s)
 
 
 # ─────────────────────────────────────────────────────────────────────────────

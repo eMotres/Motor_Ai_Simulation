@@ -128,6 +128,7 @@ from motor_ai_sim.simulation.losses import (
     proximity_loss_series as _proximity_loss_series,
     TWO_PI_SQ as _TWO_PI_SQ,
     central_difference as _central_difference,
+    window_derivative as _window_derivative,
     iron_loss_series as _iron_loss_series,
     loss_density_map as _loss_density_map,
     magnet_segmentation as _magnet_segmentation,
@@ -10544,7 +10545,7 @@ def _fem_transient_sliding_band_once(
                                 continue
                             _pc, _ph = _iron_loss_series(
                                 _hx, _hy, _ix, _arh, _mt, p.stack_length, f_elec,
-                                len(_hx), _central_difference(dt),
+                                len(_hx), _window_derivative(dt, _cl),
                                 _mat_lib.effective_bertotti, terms=None,
                                 n_periods=1.0, closed_window=_cl)
                             _tot += (float(np.mean(_pc)) + float(_ph)) * NS
@@ -13896,8 +13897,11 @@ def _fem_transient_sliding_band_once(
     # ── AC copper (proximity/skin) — MUST match P1: DC I²R is already
     #    element-order-independent (same copper_loss_W); the AC part is the
     #    coil proximity loss σ/12·Σ(d_r²·dBr² + d_t²·dBt²), field split into
-    #    radial/tangential (same _prox_eddy_split model P1 uses).  Periodic
-    #    central-difference dB/dt (P2 field is smooth).
+    #    radial/tangential (same _prox_eddy_split model P1 uses).  The window
+    #    is whole electrical periods and the coil stands still, so it closes:
+    #    dB/dt harmonic by harmonic (losses.periodic_derivative).
+    _ddt_closed = _window_derivative(
+        dt, abs(float(n_periods) - round(float(n_periods))) < 1e-9 and round(float(n_periods)) >= 1)
     _sig_cu2, _w_cu2, _h_cu2 = _copper_ac_dims(
         geo, coil_temp_c, f_elec, RHO_CU_20, ALPHA_CU, MU0)
     if _coil_idx.size and _hcx2:
@@ -13906,7 +13910,7 @@ def _fem_transient_sliding_band_once(
         P_cu_ac_ser2, P_cu_ac_avg2 = _proximity_loss_series(
             _hcx2, _hcy2, _coil_idx, _cc, areas_s, _sig_cu2,
             _w_cu2, _h_cu2, p.stack_length, n_total,
-            _central_difference(dt), scale=NS)
+            _ddt_closed, scale=NS)
         if _six_scale is not None and _coil_set_el is not None:
             # the same proximity loss, element by element, split by SET: the
             # open set's strands sit in the active set's field and are heated
@@ -13920,12 +13924,12 @@ def _fem_transient_sliding_band_once(
                     [h[_m6] for h in _hcx2], [h[_m6] for h in _hcy2],
                     _coil_idx[_m6], _cc[:, _m6], areas_s, _sig_cu2,
                     _w_cu2, _h_cu2, p.stack_length, n_total,
-                    _central_difference(dt), scale=NS)[1])
+                    _ddt_closed, scale=NS)[1])
     P_cu_ser2 = [P_cu_dc2 + ac for ac in P_cu_ac_ser2]
 
     # Iron loss: ONE implementation (simulation/losses.py) for both element
     # orders.  The only genuine difference is the dB/dt estimator — the P2
-    # field is smooth in time, so a plain central difference is enough.
+    # field is smooth in time, so it is differentiated as it is.
     _fe_terms_s: dict = {}
     _fe_terms_r: dict = {}
 
@@ -13940,7 +13944,7 @@ def _fem_transient_sliding_band_once(
         return _iron_loss_series(
             hx, hy, idx, areas_half, mat, p.stack_length, f_elec,
             (len(hx) if hx is not None and len(hx) else n_total),
-            _central_difference(dt), _mat_lib.effective_bertotti, terms=terms,
+            _window_derivative(dt, bool(closed)), _mat_lib.effective_bertotti, terms=terms,
             n_periods=float(n_periods if periods is None else periods),
             closed_window=bool(closed))
 

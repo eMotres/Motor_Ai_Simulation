@@ -5,15 +5,21 @@ import { persist } from 'zustand/middleware';
 import { syncActiveMotor } from '../components/common/motorSettings';
 import { setGeoGetter } from '../lib/apiAuth';
 import { geoOverrideBody } from '../lib/geometryFlag';
+import { mergeMachine } from '../lib/mergeMachine';
 import { canWriteServer, getStoredUser } from '../lib/localAuth';
 import { autoSaveAppliedDesign } from '../lib/appliedAutoSave';
 import type { AppliedSaveResult, ApplyMode } from '../lib/appliedAutoSave';
 import { baselineBody } from '../lib/runSettings';
 import type { RunRequest, RunResolved } from '../lib/runSettings';
-import { geoSignature, setGeoSigGetter } from '../components/common/geoSig';
-import { geometryApplyOutcome } from '../lib/geometryApplyOutcome';
+import { geoSignature, geoSigsDiffer, setGeoSigGetter } from '../components/common/geoSig';
+import { activeDuty } from '../lib/dutySettings';
+import { geometryApplyOutcome, isOutage } from '../lib/geometryApplyOutcome';
+import { refusalMessage } from '../lib/takes';
 import { dutyApplyInProgress } from '../lib/familyFollow';
 import type { GeometryApplyOutcome } from '../lib/geometryApplyOutcome';
+import { designNotOnServer, writeOptimizerGeometry } from '../lib/optimizerApply';
+import type { OptimizerApplyResult } from '../lib/optimizerApply';
+import { releaseFamilyContext } from '../lib/familyContext';
 import type {
   MotorGeometryParams,
   MaterialAssignments,
@@ -131,6 +137,66 @@ function descentProvenance(st: any, pt: any | null) {
   };
 }
 
+// The archive snapshots the SERVER's geometry; while the design still waits in the offline queue that is the previous one.
+const NOT_ON_SERVER: AppliedSaveResult = {
+  ok: false, error: 'the design is not on the server yet, it is written when the server answers again',
+};
+
+const read = async (path: string) => {
+  try { const r = await fetch(`${API_BASE_URL}${path}`); return r.ok ? await r.json() : null; } catch { return null; }
+};
+
+const savedRunPath = (r: OpenedRun) =>
+  `/api/optimization/runs/${encodeURIComponent(r.run_id)}?${new URLSearchParams({ die: r.die, config: r.config })}`;
+
+/**
+ * Why the run on screen must not be applied to the machine on screen; null = no objection.
+ *
+ * A design is a few dimensions of ONE motor.  The charts of a run stay on the page when another motor is loaded, and Apply wrote the
+ * teeth and magnets of the old motor into the new one.  Known here: the motor a saved run is filed under.  Everything else only the
+ * server can tell (`matches_loaded_machine`, asked at this moment); a server that does not say it is not an objection.
+ */
+async function runOfAnotherMotor(): Promise<string | null> {
+  const { openedRun, descentState } = useMotorStore.getState();
+  const on = activeDuty();
+  if (openedRun && on && (on.die !== openedRun.die || on.config !== openedRun.config)) {
+    return `this run belongs to ${openedRun.die} / ${openedRun.config}; load that motor first`;
+  }
+  const now = await read(openedRun ? savedRunPath(openedRun) : '/api/optimization/descent/progress');
+  if (!openedRun && now?.run_id && now.run_id !== (descentState as any)?.run_id) {
+    return 'another run took the place of this one; look at the charts again';
+  }
+  // (an account on its own copy has another machine on screen than the server's: the word says nothing about it)
+  return now?.matches_loaded_machine === false && canWriteServer()
+    ? 'the motor on screen is not the one this run was made on, or its winding, materials or speed changed since; load that motor or run again'
+    : null;
+}
+
+/** The geometry of a design of the run on screen; remembers what was applied (designApplied). */
+async function applyRunGeometry(overrides: Record<string, number>, best: boolean): Promise<OptimizerApplyResult> {
+  const foreign = await runOfAnotherMotor();
+  if (foreign) return { ok: false, error: foreign };
+  const wrote = await applyOptimizerGeometry(overrides);
+  if (wrote.ok) {
+    const s = useMotorStore.getState();
+    useMotorStore.setState({ appliedDesign: { best, run_id: String((s.descentState as any)?.run_id ?? ''),
+      sig: geoSignature(s.geometry as unknown as Record<string, unknown>) } });
+  }
+  return wrote;
+}
+
+// The geometry of an optimiser design through the store (lib/optimizerApply.ts): a refusal stops the whole apply.
+async function applyOptimizerGeometry(overrides: Record<string, number>): Promise<OptimizerApplyResult> {
+  // Also while the server is away: the store then shows the design AND queues it, so the reconnect does not take it back.
+  const { updateGeometryViaApi } = useMotorStore.getState();
+  return writeOptimizerGeometry(overrides, {
+    write: (o) => updateGeometryViaApi(o),
+    context: () => read('/api/family/context'),
+    sweepRunning: async () => (await read('/api/optimization/scan/progress'))?.running === true,
+    release: releaseFamilyContext,
+  });
+}
+
 // Applying a design swaps the geometry under the Simulation tab: drop the previous
 // design's numbers ('sim-design-applied').  It does NOT solve.
 //
@@ -221,8 +287,11 @@ interface MotorState {
   // with the geometry (PUT /api/geometry/load) and the server writes both as
   // one change, so the previous machine's winding is never validated against
   // the incoming slot count.
+  //
+  // `opts.whole` says the same about a load without a winding, for the copy of
+  // an account that does not write the server's machine (lib/mergeMachine).
   updateGeometryViaApi: (params: Partial<MotorGeometryParams>,
-                         opts?: { winding?: Record<string, unknown> }) => Promise<GeometryApplyOutcome>;
+                         opts?: { winding?: Record<string, unknown>; whole?: boolean }) => Promise<GeometryApplyOutcome>;
   resetGeometryViaApi: () => Promise<void>;
   fetchFullConfigFromApi: () => Promise<void>;
   
@@ -265,25 +334,44 @@ interface MotorState {
                        thdPenaltyLambda?: number; thdMaxPct?: number;
                        runSettings?: { preset: string; overrides: Record<string, unknown>; expect_sig?: number; expect_token?: string } }) => Promise<void>;
   cancelDescent: () => Promise<void>;
-  applyDescentBest: () => Promise<void>;
-  applyDescentPoint: (pt: any) => Promise<void>;   // apply a USER-PICKED scatter point
+  /** Both answer what really happened: `ok: false` = the server refused the geometry and NOTHING of the design was written
+   *  (no operating point, no archive).  A panel may say "applied" only on `ok`. */
+  applyDescentBest: () => Promise<OptimizerApplyResult>;
+  applyDescentPoint: (pt: any) => Promise<OptimizerApplyResult>;   // apply a USER-PICKED scatter point
   /** Re-solve a stored optimizer point (the run's best, or a picked cloud
    *  point) at standard 6× on the server; on success apply the VERIFIED
    *  point.  The only Apply path for a preliminary point. */
   verifyAndApplyDescentPoint: (target: 'best' | 'point', pt?: any) =>
-    Promise<{ ok: boolean; error?: string; provenance?: string }>;
+    Promise<OptimizerApplyResult & { provenance?: string }>;
   /** Outcome of the AUTO-ARCHIVE that every apply performs (see
    *  lib/appliedAutoSave): the new motor's name, or the reason it was not
    *  saved.  The panels show it as one line — an apply whose archiving failed
    *  must never look like an apply that was archived. */
   appliedSave: (AppliedSaveResult & { busy?: boolean }) | null;
   loadLastDescent: () => Promise<void>;   // re-hydrate the last run's charts from the backend
+  /** The saved run shown in the optimiser's charts; null = the last run of this workspace. */
+  openedRun: OpenedRun | null;
+  openSavedRun: (run: OpenedRun) => Promise<void>;   // throws with the server's sentence
+  closeSavedRun: () => Promise<void>;                // back to the last run
+  /** The design an Apply put on the screen; the cards say "Applied" through designApplied(). */
+  appliedDesign: AppliedDesign | null;
   computeBaselineLine: (opts: { currentBumpPct: number; request: RunRequest; resolved: RunResolved }) => Promise<{ stale: boolean }>;
 
   /** Hydrate sweepConfig from the backend so the selected variables follow the
    *  user across browsers; seeds the server if it has none yet but this browser does. */
   loadServerSweepConfig: () => Promise<void>;
 }
+
+/** A saved optimisation run and the motor it is filed under (GET /api/optimization/runs). */
+export interface OpenedRun { run_id: string; die: string; config: string }
+
+/** What an Apply wrote: the run, its best design or a picked point, and the geometry that was on screen afterwards. */
+export interface AppliedDesign { run_id: string; best: boolean; sig: string }
+
+/** Is the BEST design of the run on screen the machine on screen?  Another run, another motor or an edit ends it. */
+export const designApplied = (s: Pick<MotorState, 'appliedDesign' | 'descentState' | 'geometry'>): boolean =>
+  !!s.appliedDesign?.best && s.appliedDesign.run_id === String((s.descentState as any)?.run_id ?? '')
+  && !geoSigsDiffer(s.appliedDesign.sig, geoSignature(s.geometry as unknown as Record<string, unknown>));
 
 // Sweep-config ↔ backend sync state (see loadServerSweepConfig + the subscription
 // after the store): _sweepHydrating suppresses echoing a server-driven hydrate
@@ -500,7 +588,7 @@ export const useMotorStore = create<MotorState>()(
         // happens at compute time server-side.
         if (!canWriteServer()) {
           set((s) => ({
-            geometry: { ...(s.geometry as Record<string, unknown>), ...params } as MotorGeometryParams,
+            geometry: mergeMachine(s.geometry, params, opts?.whole || opts?.winding ? true : undefined),
             geometryParamErrors: null,
             isLoading: false,
             isGeometryUpdating: true,
@@ -577,33 +665,32 @@ export const useMotorStore = create<MotorState>()(
             });
             return geometryApplyOutcome(423, Object.keys(params), bad);
           }
-          // 500 = the server ANSWERED and blew up inside the route.  It is not
-          // an outage, so it must not go down the network path below: that one
-          // marks the backend disconnected and queues the edit, App's 5 s
-          // reconnect loop replays the queue, the PUT 500s again, the edit is
-          // re-applied locally … forever.  Live on production 2026-09-16 the
-          // Geometry tab BLINKED at ~6 s (nginx: a wall of `PUT /api/geometry
-          // → 500 [Errno 13] Permission denied: 'cadquery_cache'`), because
-          // every replay rewrote the geometry object and rebuilt the viewer.
-          // A broken route gets ONE red line naming it, and no retry.
+          // Any other ANSWER that is not a write: 500 (the route blew up), 401 /
+          // 403 (not signed in, not allowed), 409 (held by somebody), 400, 429.
+          // It is not an outage, so it must not go down the network path below:
+          // that one marks the backend disconnected and queues the edit, App's
+          // 5 s reconnect loop replays the queue, the PUT is refused again, the
+          // edit is re-applied locally … forever.  Live on production 2026-09-16
+          // the Geometry tab BLINKED at ~6 s (nginx: a wall of `PUT
+          // /api/geometry → 500 [Errno 13] Permission denied:
+          // 'cadquery_cache'`), because every replay rewrote the geometry object
+          // and rebuilt the viewer.  A refusal gets ONE red line naming it, and
+          // no retry.
           // 502/503/504 stay on the outage path on purpose — those come from
           // nginx while the API restarts, and replaying then is exactly right.
-          if (response.status === 500) {
-            let detail = '';
-            try { detail = String((await response.json())?.detail ?? ''); } catch { /* non-JSON */ }
+          if (!response.ok && !isOutage(response.status)) {
+            const detail = refusalMessage(await response.json().catch(() => null), '');
+            const why = (response.status >= 500 ? `The server could not save this edit (${response.status})`
+              : `The server refused this edit (${response.status})`) + (detail ? ` — ${detail}` : '');
             set({
               isLoading: false,
               isGeometryUpdating: false,
               connectedToApi: true,           // it answered — the backend is up
-              pendingGeometryEdits: null,     // never replay into a broken route
-              error: `The server could not save this edit (500)${detail ? ` — ${detail}` : ''}`,
-              geometryParamErrors: [{
-                field: '', value: null, kind: 'field',
-                message: `The server could not save this edit (500)`
-                  + `${detail ? ` — ${detail}` : ''}. Nothing was written.`,
-              }],
+              pendingGeometryEdits: null,     // never replay into a refusal
+              error: why,
+              geometryParamErrors: [{ field: '', value: null, kind: 'field', message: `${why}. Nothing was written.` }],
             });
-            return geometryApplyOutcome(500, Object.keys(params), null);
+            return geometryApplyOutcome(response.status, Object.keys(params), null, why);
           }
           if (!response.ok) {
             throw new Error(`HTTP error! status: ${response.status}`);
@@ -653,7 +740,7 @@ export const useMotorStore = create<MotorState>()(
           syncActiveMotor();   // auto-save the geometry edit into "my" motor
           return geometryApplyOutcome(response.status, Object.keys(params), null);
         } catch (error) {
-          // NETWORK death only — a 422/423 refusal returned above and never
+          // NETWORK death only — an answered refusal returned above and never
           // lands here.  The edit is kept twice: applied to the local copy so
           // the form and every ?geo=-carrying solve show what was typed, AND
           // queued in pendingGeometryEdits for fetchGeometryFromApi's
@@ -1008,6 +1095,8 @@ export const useMotorStore = create<MotorState>()(
       // ── Gradient / coordinate descent ───────────────────────────────────────
       descentRunning: false,
       descentState: null,
+      openedRun: null,
+      appliedDesign: null,
       descentError: null,
       baselineLine: null,
       baselineBusy: false,
@@ -1071,7 +1160,7 @@ export const useMotorStore = create<MotorState>()(
         // a number that did not exist).
         const element_order = 2;
 
-        set({ descentRunning: true, descentError: null, descentState: null });
+        set({ descentRunning: true, descentError: null, descentState: null, openedRun: null });
         try {
           const res = await fetch(`${API_BASE_URL}/api/optimization/descent/start`, {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -1182,11 +1271,13 @@ export const useMotorStore = create<MotorState>()(
         const st: any = get().descentState;
         if (st?.running || st?.final_validation_status !== 'certified' ||
             st?.apply_eligible !== true ||
-            st?.best?.metrics?.cogging_sampling_final_quality_sufficient !== true) return;
+            st?.best?.metrics?.cogging_sampling_final_quality_sufficient !== true) {
+          return { ok: false, error: 'the best design of this run is not validated' };
+        }
         const overrides = st?.best?.x || st?.result?.best?.overrides;
-        if (!overrides || !Object.keys(overrides).length) return;
-        if (get().connectedToApi) await get().updateGeometryViaApi(overrides);
-        else get().updateGeometry(overrides);
+        if (!overrides || !Object.keys(overrides).length) return { ok: false, error: 'this run has no geometry to apply' };
+        const wrote = await applyRunGeometry(overrides, true);
+        if (!wrote.ok) { set({ appliedSave: null }); return wrote; }
         restoreDescentEvalParams(st);   // pin the run's eval params into the Simulation tab
         // Persist the OPERATING POINT the design was found at (solved current +
         // MTPA γ).  Without this, simulating the saved geometry runs at the
@@ -1221,7 +1312,9 @@ export const useMotorStore = create<MotorState>()(
         // backend restart from gone — that is how a day of optimization was
         // lost.  Saved as a NEW motor; the source motor is not touched.
         set({ appliedSave: { ok: false, busy: true } });
-        set({ appliedSave: await autoSaveAppliedDesign(descentProvenance(st, null)) });
+        set({ appliedSave: designNotOnServer(overrides, get().pendingGeometryEdits)
+          ? NOT_ON_SERVER : await autoSaveAppliedDesign(descentProvenance(st, null)) });
+        return wrote;
       },
       // Apply a USER-PICKED scatter point (click-to-select on the descent chart) —
       // same geometry + operating-point write as applyDescentBest, but for an
@@ -1231,11 +1324,13 @@ export const useMotorStore = create<MotorState>()(
         // A standard-quality point of a certified run, or one the server has
         // just re-checked at 6× on demand (apply_eligible) — nothing else.
         if (st?.running || pt?.sampling_quality !== 'standard' ||
-            (st?.final_validation_status !== 'certified' && pt?.apply_eligible !== true)) return;
+            (st?.final_validation_status !== 'certified' && pt?.apply_eligible !== true)) {
+          return { ok: false, error: 'the picked point is not validated' };
+        }
         const overrides = pt?.overrides;
-        if (!overrides || !Object.keys(overrides).length) return;
-        if (get().connectedToApi) await get().updateGeometryViaApi(overrides);
-        else get().updateGeometry(overrides);
+        if (!overrides || !Object.keys(overrides).length) return { ok: false, error: 'the picked point has no geometry to apply' };
+        const wrote = await applyRunGeometry(overrides, pt?.recheck_target === 'best');
+        if (!wrote.ok) { set({ appliedSave: null }); return wrote; }
         restoreDescentEvalParams(get().descentState);   // pin the run's eval params into the Simulation tab
         const I = (typeof pt?.current_a === 'number') ? pt.current_a : undefined;
         const g = (typeof pt?.gamma_deg === 'number') ? pt.gamma_deg : undefined;
@@ -1260,12 +1355,15 @@ export const useMotorStore = create<MotorState>()(
         // Same archive as the best-point apply: a hand-picked design is exactly
         // as easy to lose, and it is usually the one the engineer chose on purpose.
         set({ appliedSave: { ok: false, busy: true } });
-        set({ appliedSave: await autoSaveAppliedDesign(
-          descentProvenance(get().descentState, pt)) });
+        set({ appliedSave: designNotOnServer(overrides, get().pendingGeometryEdits)
+          ? NOT_ON_SERVER : await autoSaveAppliedDesign(descentProvenance(get().descentState, pt)) });
+        return wrote;
       },
       verifyAndApplyDescentPoint: async (target: 'best' | 'point', pt?: any) => {
         const st: any = get().descentState;
         if (!st || st.running) return { ok: false, error: 'The optimization is still running' };
+        const foreign = await runOfAnotherMotor();      // before the long solve, not after it
+        if (foreign) return { ok: false, error: foreign };
         try {
           // The server looks the point up in the STORED run and re-solves it
           // with the run's pinned settings; the body only names which point.
@@ -1284,8 +1382,8 @@ export const useMotorStore = create<MotorState>()(
               || d?.res?.nonlinear_converged !== true) {
             return { ok: false, error: 'Standard 6× convergence or angular-quality stamp is missing' };
           }
-          await get().applyDescentPoint(v);
-          return { ok: true, provenance: d?.provenance };
+          const wrote = await get().applyDescentPoint(v);
+          return wrote.ok ? { ...wrote, provenance: d?.provenance } : wrote;
         } catch (e: any) {
           return { ok: false, error: String(e?.message ?? e) };
         }
@@ -1297,10 +1395,22 @@ export const useMotorStore = create<MotorState>()(
           const r = await fetch(`${API_BASE_URL}/api/optimization/descent/progress`);
           if (!r.ok) return;
           const st = await r.json();
+          // Both cards ask every few seconds.  A saved run the user opened stays until it is closed or a run starts.
+          if (get().openedRun && !st?.running) return;
           if (st && (st.running || ((st.history?.length ?? 0) > 0) || ((st.points?.length ?? 0) > 0))) {
-            set({ descentState: st, descentRunning: !!st.running });
+            set({ descentState: st, descentRunning: !!st.running, openedRun: null });
           }
         } catch { /* ignore */ }
+      },
+      openSavedRun: async (run) => {
+        const r = await fetch(`${API_BASE_URL}${savedRunPath(run)}`);
+        const d = await r.json().catch(() => null);
+        if (!r.ok || !d?.state) throw new Error(typeof d?.detail === 'string' ? d.detail : `HTTP ${r.status}`);
+        set({ openedRun: run, descentState: d.state, descentRunning: false, descentError: null, appliedSave: null });
+      },
+      closeSavedRun: async () => {
+        set({ openedRun: null, descentState: null, appliedSave: null });
+        await get().loadLastDescent();
       },
       loadServerSweepConfig: async () => {
         // Server-side sweep config so the selected variables follow the user

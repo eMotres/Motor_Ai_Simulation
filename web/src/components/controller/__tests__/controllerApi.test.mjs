@@ -192,11 +192,13 @@ function settingsForSave(s) {
 // fixed). Owner 2026-09-25: coolant/flow/tin/airSpeed/tAmbient default to
 // blank ('') — they INHERIT the Thermal tab's own settings by default, the
 // same "blank means not overridden" convention fsw/vdc already use here.
+// 2026-12-24: the gate drive, the dead time and the thermal interface are
+// blank too — blank is the chosen DEVICE's own value, not one SiC family's.
 const DEFAULT_FORM = {
   device: '', topology: 'one_3ph', setSplit: 'series_split', hbMod: 'unipolar',
   pwmMod: 'sine',
-  nPar: 1, rg: 2.3, vgsOff: 0, dead: 0.5, fsw: '', vdc: '',
-  coolant: '', flow: '', tin: '', rtim: 0.03,
+  nPar: 1, rg: '', vgsOff: '', dead: '', fsw: '', vdc: '',
+  coolant: '', flow: '', tin: '', rtim: '',
   coolingMode: 'liquid', airSpeed: '', tAmbient: '', areaBasis: 'heatsink',
   areaCm2: '', finEff: 0.75, emissivity: 0.9,
   mapping: {},
@@ -333,6 +335,26 @@ test('a blank V_dc/carrier/R_g/dead-time is OMITTED from the wire, never null', 
   assert.ok(!json.includes('flow_lpm'));
   assert.ok(!json.includes('"t_in_c"'));
   assert.ok(!json.includes('null'), 'no field may cross the wire as null either');
+});
+
+test('a fresh form types no gate drive, dead time or thermal interface for '
+   + 'the device — each part has its own', () => {
+  const src = readFileSync(join(HERE, '..', 'controllerApi.ts'), 'utf8');
+  const start = src.indexOf('export const DEFAULT_CONTROLLER_FORM');
+  const block = src.slice(start, src.indexOf('};', start));
+  for (const key of ['rg', 'vgsOff', 'dead', 'rtim', 'vgsOn', 'rgOff']) {
+    assert.ok(new RegExp(`\\b${key}: ''`).test(block), `${key} must start blank`);
+  }
+  const body = JSON.stringify(controllerSolveBody({ ...DEFAULT_FORM, device: 'X' }, []));
+  for (const key of ['r_g_ext_ohm', 'v_gs_off_V', 'dead_time_us', 'r_tim_k_w']) {
+    assert.ok(!body.includes(`"${key}"`), `${key} must not be sent unless typed`);
+  }
+  // … and the empty boxes show the number the solve will take instead.
+  const panel = readFileSync(join(HERE, '..', 'ControllerPanel.tsx'), 'utf8');
+  for (const key of ['r_g_ext_ohm', 'v_gs_on_V', 'v_gs_off_V', 'dead_time_us', 'r_tim_k_w']) {
+    assert.ok(panel.includes(`placeholder={ownValue('${key}')}`), `${key} has no placeholder`);
+    assert.ok(src.includes(`${key}: number | null`), `${key} missing in DeviceRow.defaults`);
+  }
 });
 
 test('a real zero (V_GS off = 0 V) is sent, never mistaken for blank', () => {

@@ -1,0 +1,27 @@
+# airfoil: naca4-2406
+# re: 20000
+# mach: 0
+# ncrit: 9
+# source: mfoil v2023-06-28 (K. J. Fidkowski, MIT licence), coupled panel / integral boundary layer, free transition e^N; computed by MOTRES 2026-11-19/20 on the NACA 4-digit formula section (mfoil naca_points, standard open trailing edge); a model, not a measurement
+# kept: converged points -8..16 deg; unconverged inside (bridged by linear interpolation): -5 3 4 5 10; beyond the ends the BEMT table provider extends by Viterna
+alpha_deg,cl,cd
+-8,-0.52447,0.103542
+-7,-0.50410,0.088174
+-6,-0.46746,0.072295
+-4,-0.31760,0.043368
+-3,-0.22391,0.032758
+-2,-0.08155,0.022874
+-1,0.01036,0.022881
+0,0.09950,0.023325
+1,0.18613,0.024279
+2,0.26806,0.025914
+6,0.83486,0.043126
+7,0.90251,0.057550
+8,0.92302,0.075403
+9,0.89497,0.095419
+11,0.83249,0.137616
+12,0.82282,0.156747
+13,0.81770,0.175092
+14,0.81596,0.192797
+15,0.79954,0.207995
+16,0.79490,0.222371

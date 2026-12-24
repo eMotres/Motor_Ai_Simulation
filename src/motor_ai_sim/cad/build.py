@@ -62,7 +62,7 @@ def _fc(script, env, args, gui=False):
     return code, st
 
 
-def _bom(work, mid, fcstd, eff, pj, args):
+def _bom(work, mid, fcstd, eff, pj, args, bodies_differ=()):
     """Bill of materials next to the STEP (bom.py / bom_store.py).  Never refuses the build: a failure is recorded in the manifest."""
     from . import bom_store
     dump = os.path.join(work, mid + "_bom_model_dump.json")
@@ -71,7 +71,7 @@ def _bom(work, mid, fcstd, eff, pj, args):
         print("BOM skipped: model dump failed (%s): %s" % (code, st.get("message")))
         return dict(ok=False, message=st.get("message"))
     try:
-        info = bom_store.write(dump, eff, pj, os.path.join(work, mid))
+        info = bom_store.write(dump, eff, pj, os.path.join(work, mid), bodies_differ=bodies_differ)
     except Exception as e:                                           # a BOM problem must not lose a good model
         print("BOM skipped: %s: %s" % (type(e).__name__, e))
         return dict(ok=False, message="%s: %s" % (type(e).__name__, e))
@@ -143,9 +143,25 @@ def build(args):
         mp = store.load_mapping()
         pj, pull = store.make_profile(eff, mp)
         kind = "store"
+        if pull["summary"]["not_drawn"]:                         # a file of another motor is worse than no file
+            print("build refused (3): the simulated motor has features this template cannot draw: %s" % "; ".join(pull["summary"]["not_drawn"]))
+            return 3
+        for d in pull["summary"]["fusion_bodies_differ"]:
+            print("WARNING: %s is the Fusion body drawn with %s = %s, the motor has %s; the body is not changed, export the Fusion design again" % (
+                d["body"], d["name"], store.number_text(d["body_value"]), store.number_text(d["motor_value"])))
         out_dir = args.out_dir or os.path.join(args.out_root or DEFAULT_OUT_ROOT, args.die, eff["variant"])
     mid = pj["profile"]["motor_id"]
     out_dir = os.path.abspath(out_dir)
+    old_manifest = os.path.join(out_dir, "manifest.json")
+    if kind == "store" and not args.dry_run and not args.replace_installed and os.path.isfile(old_manifest):
+        try:
+            was = _read(old_manifest)
+        except ValueError:                                     # an unreadable manifest names no installed model
+            was = {}
+        if was.get("kind") == "imported":                      # the last step replaces the whole folder: the Fusion model would be gone
+            print("build refused (3): the model in %s was installed from Fusion (%s); a build would replace it. Install the new Fusion model, or "
+                  "give --replace-installed" % (out_dir, (was.get("template") or {}).get("version") or "version not recorded"))
+            return 3
     work = out_dir + ".building-%d" % os.getpid()
     shutil.rmtree(work, ignore_errors=True)
     os.makedirs(work)
@@ -192,7 +208,7 @@ def build(args):
                 return code
         bom_info = None
         if kind == "store" and not args.no_bom and not args.no_step:
-            bom_info = _bom(work, mid, fcstd, eff, pj, args)
+            bom_info = _bom(work, mid, fcstd, eff, pj, args, pull["summary"]["fusion_bodies_differ"])
         simp = None
         if not args.no_simplified and not args.no_step:
             simp = _simplified(work, mid, fcstd, args)
@@ -303,6 +319,7 @@ def main(argv=None):
     b.add_argument("--no-models", action="store_true", help="skip the 3D-viewer model (<motor_id>_full.glb)")
     b.add_argument("--no-viewer-pack", action="store_true", help="do not write the compressed viewer copies (<motor_id>_*.meshopt.glb)")
     b.add_argument("--dry-run", action="store_true", help="only write params.json / pull_report.json")
+    b.add_argument("--replace-installed", action="store_true", help="build over a model that was installed from Fusion (it is replaced)")
     b.add_argument("--normal-priority", action="store_true", help="do not lower the FreeCAD process priority")
     b.add_argument("-v", "--verbose", action="store_true")
     k = sub.add_parser("back", parents=[common], help="owner's edited Params (FCStd) -> diff / proposal vs the store")

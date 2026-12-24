@@ -30,3 +30,28 @@ t('the result tiles: Kt comes from the KV beside it, with the load figure in its
   assert.equal(one(old, 'kt').tipKey, 'emTiles.ktTipPeak');
   assert.equal(one(old, 'kv').tipKey, 'emTiles.kvTipLoaded');
 });
+
+t('Kt at load is per winding ampere like the Kt beside it: in delta the terminal current / sqrt(3)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const star = { T_em_avg_Nm: 10, I_phase_rms_A: 50, I_winding_rms_A: 50, star_delta: 'star' };
+  assert.equal(K.ktAtLoad(star), 0.2);
+  assert.equal(K.ktAtLoad({ T_em_avg_Nm: 10, I_phase_rms_A: 50 }), 0.2, 'an older run without the connection is a star');
+  const delta = { ...star, I_winding_rms_A: 28.87, star_delta: 'delta' };
+  assert.ok(Math.abs(K.ktAtLoad(delta) - 10 / 28.87) < 1e-12);
+  assert.ok(Math.abs(K.ktAtLoad({ ...delta, I_winding_rms_A: undefined }) - Math.sqrt(3) * 0.2) < 1e-12);
+  for (const s of [{}, { T_em_avg_Nm: 1, I_phase_rms_A: 0 }, { T_em_avg_Nm: null, I_phase_rms_A: 5 }]) assert.equal(K.ktAtLoad(s), null);
+
+  let E = null;
+  try { E = await import('../emResultTiles.ts'); } catch { return; }
+  const kv = 6;
+  // an unsaturated run: T = Kt * I, so the two tiles of one card must read the same, in star and in delta
+  for (const conn of ['star', 'delta']) {
+    const winding = 20;
+    const s = { rpm: 1000, star_delta: conn, KV_noload_rpm_per_V_line: kv, I_winding_rms_A: winding,
+      I_phase_rms_A: conn === 'delta' ? winding * Math.sqrt(3) : winding, T_em_avg_Nm: K.ktFromKv(kv, conn === 'delta') * winding };
+    const one = (id) => E.emTileRows(s, { emSource: 'sine' }).flat().find((x) => x.id === id).value;
+    assert.ok(Math.abs(one('ktLoad') - one('kt')) < 1e-9, conn);
+  }
+  // the comparison table uses the same definition
+  assert.match(readFileSync(new URL('../../components/compare/ComparePanel.tsx', import.meta.url), 'utf8'), /derive: r => ktAtLoad\(r\) \?\? NaN/);
+});

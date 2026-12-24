@@ -689,8 +689,10 @@ def equilibrium_rpm(prop: Propeller, motor_rpm: Sequence[float], motor_torque_Nm
     ``motor_rpm`` / ``motor_torque_Nm`` is the motor's torque-speed capability
     (the passport's feasible envelope: the most torque it can give at each rpm).
     Between the points it is interpolated linearly; below the first point the
-    first torque is held.  The operating point is the HIGHEST rpm at which the
-    motor still has at least the propeller's torque (full throttle).
+    first torque is held.  The operating point is the FIRST rpm, coming up from
+    rest, at which the propeller takes all the torque the motor has (full
+    throttle); a stretch above it where the motor curve passes the propeller
+    again cannot be reached from standstill and does not count.
 
     ``limited_by`` says what stopped the speed:
 

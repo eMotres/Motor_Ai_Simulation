@@ -7,7 +7,10 @@
   agent-account api PATH      (inside a lease) GET PATH with the leased key and print the answer; --method X for another
                               method, refused under a read-only lease; --json TEXT or --json @FILE sends a body
   agent-account status        who holds which account, since when
-  agent-account release NAME  free a stuck lease (only your own session, or one past its TTL)
+  agent-account release NAME  free a stuck lease (only your own session, or one past its TTL); a run that still goes on is ended first
+
+TIME LIMIT (--ttl-min, 180): it does not end a run and does not give its account away.  An account is busy as long as the run or the command it started is there; past the
+limit any session may end it with ``release``.  (Until 2026-12-24 the account was leased again after the limit while the first command still worked with it: 7 Dec, 22 Dec.)
 
 Keys: ~/.config/motres/agent_keys/agentN.key (one line, put there by the OWNER; never print, copy or log them).
 If every account is busy longer than --wait-min (default 10), exit 75: use a batch job (motres-agent-job) instead.
@@ -56,7 +59,7 @@ the wait still looks at the local leases every 20 s, without a request.  A run t
 asks for the takes again when it ends, every time (a watcher that only reads runs with --read-only).  A read-only or production lease asks for no workspace at all.  An account that answered 429 is not asked again before
 its Retry-After (SITE_TTL_S without one); the last known answer is used meanwhile.
 """
-import argparse, contextlib, fcntl, json, os, re, subprocess, sys, time
+import argparse, contextlib, fcntl, json, os, re, signal, subprocess, sys, time
 from pathlib import Path
 
 ACCOUNTS = ["agent1", "agent2", "agent3", "agent4"]
@@ -66,6 +69,7 @@ STATE = Path.home() / "jobs/agent_accounts/leases.json"
 LOCK = STATE.with_suffix(".lock")
 LOG = STATE.parent / "lease_log.tsv"
 SITE_TTL_S = 300                                                # how long an answer of the site is used before it is asked again
+STOP_S = 10                                                     # how long a command that is told to end may take before it is killed
 
 def _locked(fn):
     STATE.parent.mkdir(parents=True, exist_ok=True)
@@ -79,13 +83,60 @@ def _locked(fn):
         tmp = STATE.with_suffix(".tmp"); tmp.write_text(json.dumps(st, indent=1)); os.replace(tmp, STATE)
         return out
 
-def _alive(lease):
-    if time.time() > lease.get("until", 0):
-        return False
+def _stat(pid):
+    """The fields of /proc/PID/stat behind the name (state, parent, ...), or None without such a process; a zombie counts as gone."""
     try:
-        os.kill(int(lease.get("pid", 0)), 0); return True
-    except Exception:
-        return False
+        f = Path("/proc/%d/stat" % int(pid or 0)).read_text().rpartition(")")[2].split()
+    except (OSError, ValueError):
+        return None
+    return None if f[0] in ("Z", "X") else f
+
+def _started(pid):
+    """When the process began.  Together with the pid it names one process; a pid alone is given out again, after a reboot soon."""
+    f = _stat(pid)
+    return f[19] if f else None
+
+def _alive(lease):
+    """Whether the run that leased the account, or the command it started (the run itself may have been killed), is still there."""
+    for pid, began in (("pid", "started"), ("child", "child_started")):
+        now = _started(lease.get(pid))
+        if now is not None and lease.get(began) in (None, now):
+            return True
+    return False
+
+def _late(lease):
+    return time.time() > lease.get("until", 0)
+
+def _family(pid):
+    """The process and everything below it, with their start times."""
+    below = {}
+    for d in os.listdir("/proc"):
+        f = _stat(d) if d.isdigit() else None
+        if f:
+            below.setdefault(int(f[1]), []).append(int(d))
+    out, todo = {}, [pid]
+    while todo:
+        p = todo.pop()
+        out[p] = _started(p)
+        todo += below.get(p, [])
+    return {p: began for p, began in out.items() if began is not None}
+
+def _kill(pid, signum):
+    with contextlib.suppress(OSError):
+        os.kill(pid, signum)
+
+def _end_command(pid, signum):
+    """End the command with everything it started.  A shell that is ended alone leaves its program running, with the key, on an account that is free for the next one."""
+    family = _family(pid)
+    for p in family:
+        if signum != signal.SIGINT:                             # Ctrl-C has reached them already
+            _kill(p, signum)
+    end = time.monotonic() + STOP_S
+    while family and time.monotonic() < end:
+        time.sleep(0.1)
+        family = {p: began for p, began in family.items() if _started(p) == began}
+    for p in family:
+        _kill(p, signal.SIGKILL)
 
 def _log(*f):
     with open(LOG, "a") as fh:
@@ -224,12 +275,13 @@ def acquire(session, ttl_s, pid, takes=None, say=None, dirty=None, read_only=Fal
     dirty = dirty or {}
     def f(st):
         holds = st.setdefault("holds", {})
-        order = []
+        order, late = [], []
         for a in ACCOUNTS:
             if not (KEYDIR / f"{a}.key").exists():
                 continue
             l = st.get(a)
             if l and _alive(l):
+                late += [(a, l)] if _late(l) else []
                 continue
             order.append(a)
         if read_only or production:
@@ -253,18 +305,29 @@ def acquire(session, ttl_s, pid, takes=None, say=None, dirty=None, read_only=Fal
             # the account that holds this session's takes comes first, dirty or not (a take is read and written by its holder's account only); then a clean one; a dirty one last
             pick = (mine + [x for x in clean if x not in dirty] + [x for x in clean if x in dirty])[:1]
         if not pick:
+            for a, l in late:
+                say("agent-account: %s is in use by session %r (pid %s) for %.1f h, longer than it asked for; if that run hangs: agent-account release %s"
+                    % (a, l.get("session"), l.get("pid"), (time.time() - l.get("since", 0)) / 3600, a))
             return None
         a = pick[0]
         if a in dirty and not (read_only or production):
             say("agent-account: %s has %s left by an earlier session; no clean account is free. A take will answer 409 unsaved_work: save or discard it, "
                 "or send replace: true if you mean to drop it." % (a, _leftover_text(dirty[a])))
-        st[a] = {"session": session, "pid": pid, "since": time.time(), "until": time.time() + ttl_s}
+        st[a] = {"session": session, "pid": pid, "started": _started(pid), "since": time.time(), "until": time.time() + ttl_s}
         if read_only:
             st[a]["read_only"] = True
         if production:
             st[a]["production"] = True
         return a
     return _locked(f)
+
+
+def record_child(acc, pid, child):
+    """The command the run ``pid`` started: it keeps the account busy when the run itself is killed."""
+    def f(st):
+        if (st.get(acc) or {}).get("pid") == pid:
+            st[acc].update(child=child, child_started=_started(child))
+    _locked(f)
 
 
 def record_holds(acc, session, takes):
@@ -536,7 +599,7 @@ def main():
     sub.add_parser("status")
     ap_ = sub.add_parser("api"); ap_.add_argument("path"); ap_.add_argument("--method", default="GET")
     ap_.add_argument("--json", default=None, help="a JSON body: the text, or @FILE")
-    rl = sub.add_parser("release"); rl.add_argument("name")
+    rl = sub.add_parser("release"); rl.add_argument("name", choices=ACCOUNTS); rl.add_argument("--session", default=os.environ.get("AGENT_SESSION"))
     a = ap.parse_args()
     if a.cmd == "status":
         st = _locked(lambda s: dict(s))
@@ -554,7 +617,8 @@ def main():
                 continue
             if l:
                 since = time.strftime("%H:%M", time.localtime(l["since"]))
-                busy = "BUSY %s pid %s since %s%s%s" % (l["session"], l["pid"], since, " read-only" if l.get("read_only") else " production" if l.get("production") else "", "" if _alive(l) else " (stale)")
+                busy = "BUSY %s pid %s since %s%s%s" % (l["session"], l["pid"], since, " read-only" if l.get("read_only") else " production" if l.get("production") else "",
+                                                        " (stale)" if not _alive(l) else " (over its time)" if _late(l) else "")
             else:
                 busy = "free"
             print(f"{acc}: {busy}; {key}")
@@ -571,7 +635,25 @@ def main():
             return 1
         print(body); return 0 if code < 400 else 1
     if a.cmd == "release":
-        release(a.name); _log("release-manual", a.name); return 0
+        l = _locked(lambda s: s.get(a.name))
+        if not l:
+            print(f"{a.name} is not leased"); return 0
+        if _alive(l):
+            if l.get("session") != a.session and not _late(l):
+                print("agent-account: %s is in use by session %r until %s at least; not released (your own session: --session NAME)"
+                      % (a.name, l.get("session"), time.strftime("%H:%M", time.localtime(l.get("until", 0)))), file=sys.stderr)
+                return 1
+            if _alive({"pid": l.get("pid"), "started": l.get("started")}):
+                _kill(int(l["pid"]), signal.SIGTERM)            # the run ends its command and records the takes
+            else:
+                _end_command(int(l["child"]), signal.SIGTERM)
+            end = time.monotonic() + STOP_S + 65                # the run asks the site for the takes before it goes
+            while _alive(l) and time.monotonic() < end:
+                time.sleep(0.2)
+            if _alive(l):
+                print("agent-account: the run (pid %s) does not end; %s stays in use" % (l.get("pid"), a.name), file=sys.stderr)
+                return 1
+        release(a.name, l.get("pid")); _log("release-manual", a.name, a.session); return 0
     if a.publish_revision and not a.production:
         ap.error("--publish-revision works only with --production")
     argv = a.argv[1:] if a.argv[:1] == ["--"] else a.argv
@@ -592,6 +674,7 @@ def main():
     if a.publish_revision:
         _log("lease-publish-revision", acc, a.session, "/".join(a.publish_revision))
     gate = contextlib.nullcontext()
+    before = dict.fromkeys((signal.SIGTERM, signal.SIGHUP, signal.SIGINT))      # signal: its handler before this run
     try:
         env = dict(os.environ, MOTRES_API=os.environ.get("MOTRES_API", "https://aerostator.com"),
                    MOTRES_AGENT_ACCOUNT=f"{acc}@motresres.com",
@@ -606,17 +689,18 @@ def main():
         child = None
 
         def _end(signum, _frame):
-            # SIGTERM / SIGHUP: pass it on, then leave through the ``finally`` below so the open takes are recorded (SIGKILL cannot be caught:
-            # that case is covered by the take's own label / purpose, see _is_session_take)
-            try:
-                if child is not None:
-                    child.send_signal(signum)
-            except Exception:
-                pass
+            # SIGTERM / SIGHUP / Ctrl-C: end the command, then leave through the ``finally`` below so the open takes are recorded (SIGKILL cannot be caught:
+            # that case is covered by the take's own label / purpose, see _is_session_take, and by the lease's "child")
+            for s in before:
+                signal.signal(s, signal.SIG_IGN)
+            if child is not None:
+                _end_command(child.pid, signum)
             raise SystemExit(128 + signum)
-        import signal as _sg
-        for _s in (_sg.SIGTERM, _sg.SIGHUP):
-            _sg.signal(_s, _end)
+        for s in list(before):
+            if signal.getsignal(s) == signal.SIG_IGN:           # nohup, or "&" in a script: stays as the caller wants it
+                del before[s]
+            else:
+                before[s] = signal.signal(s, _end)
         print(f"agent-account: running as {acc}@motresres.com{' (read-only)' if a.read_only else ' (production writes only)' if a.production else ''}", file=sys.stderr, flush=True)
         if a.publish_revision:
             print("agent-account: may publish ONE revision of %s" % "/".join(a.publish_revision), file=sys.stderr, flush=True)
@@ -624,12 +708,17 @@ def main():
             if at:
                 env["MOTRES_API"], env["MOTRES_AGENT_KEY"] = at
             child = subprocess.Popen(argv, env=env)
+            record_child(acc, pid, child.pid)
             return child.wait()
     finally:
+        for s in before:                                        # a second signal must not skip the release
+            signal.signal(s, signal.SIG_IGN)
         if not (a.read_only or a.production):                   # a read-only or production lease never touches "holds"
             forget_workspace(acc)
             record_holds(acc, a.session, site_takes(fresh=True))
         release(acc, pid); _log("release", acc, a.session, pid)
+        for s, h in before.items():
+            signal.signal(s, h or signal.SIG_DFL)
 
 if __name__ == "__main__":
     sys.exit(main())

@@ -11,7 +11,7 @@ import { tempTileSpec, type TempTileSpec } from './configuratorTiles';
 import { tempLimits, judgeTemps, type TempLimits } from './configuratorPropeller';
 import { shaftBalance } from './shaftBalance';
 import { hasSleeve } from './hasSleeve.ts';
-import { ktFromKv } from './kvKt.ts';
+import { ktAtLoad, ktFromKv } from './kvKt.ts';
 import { shownMass, perMass, type MassSummary } from './fullMass';
 import type { SixPhaseResult } from '../components/simulation/sixPhase';
 import { quotedRipple, type RippleRefined } from './rippleAccuracy.ts';
@@ -640,8 +640,7 @@ export function emTileRows(s: EmTileSummary, view: EmTileView = {}): EmTileSpec[
   // quantity and has its own tile.
   const deltaConn = String(s.star_delta ?? 'star').toLowerCase().startsWith('d');
   const kt = ktFromKv(kvNl ?? num(s.KV_rpm_per_V_line), deltaConn);
-  const ktLoad = num(s.T_em_avg_Nm) != null && (num(s.I_phase_rms_A) ?? 0) > 0
-    ? (num(s.T_em_avg_Nm) as number) / (num(s.I_phase_rms_A) as number) : null;
+  const ktLoad = ktAtLoad(s);
   const blue = { labelColor: '#60a5fa', valueColor: '#60a5fa' } as const;
   const r7 = row(
     tile({ id: 'kv', labelKey: 'configure.kvNoLoad', tipKey: kvNl != null ? 'emTiles.kvTip' : 'emTiles.kvTipLoaded',

@@ -358,6 +358,32 @@ def _enrich_card_entry(entry: dict, geo: dict, sim: dict, met: dict) -> None:
         entry["ripple_pct"] = round(rip, 1)
 
 
+#: The card fields this module writes from the preset.  A rewrite owns them completely: one it leaves out (no honest line-to-line voltage, no
+#: save time) is deliberately absent and must not come back from the row it replaces.
+_CARD_PROJECTED = frozenset((
+    "id", "diameter_mm", "name", "topology", "slots", "poles", "rpm", "current_a", "T_avg_Nm", "ripple_pct", "gamma_deg", "description",
+    "preset", "owner", "locked", "thumb_svg", "length_mm", "wire", "magnet", "steel", "power_w", "efficiency_pct", "voltage_pk_v", "mass_kg",
+    "geo_sig", "updated_at", "saved_at"))
+#: Fields that are decisions about the MOTOR, taken elsewhere (the share switch, Configure's typed limits, the tier): true of the motor
+#: whatever its geometry is now.
+_CARD_DECISIONS = ("visibility", "configure_limits", "tier")
+
+
+def _carried_card_fields(old: Optional[dict], entry: dict, same_machine: bool) -> dict:
+    """What a rewritten card keeps of the row it replaces.
+
+    The card is not only this module's: ``routes/catalog`` stores the characterised passport, the share switch and the typed Configure limits
+    on it, a re-baseline its reference numbers.  The decisions stay always; everything else (a passport, reference numbers: results of the
+    machine the row described) stays only while the row still describes the same machine - results beside another geometry would be stale."""
+    out: dict = {}
+    for k, v in (old or {}).items():
+        if k in entry or k in _CARD_PROJECTED:
+            continue
+        if same_machine or k in _CARD_DECISIONS:
+            out[k] = v
+    return out
+
+
 def _upsert_catalog_entry(preset_id: str, preset: dict, gen_thumb: bool = True) -> None:
     """Add/update a Motors-catalog card for this preset so saved motors show
     up in the Motors tab and can be re-loaded.
@@ -367,7 +393,8 @@ def _upsert_catalog_entry(preset_id: str, preset: dict, gen_thumb: bool = True) 
     take seconds, and a whole-file write from a document read before that is a
     window in which another motor saved concurrently disappears.  Only this
     card's row is replaced; every other row comes from the file as it stands at
-    the moment of writing.
+    the moment of writing.  Of its own row it keeps what other writers put there
+    (`_carried_card_fields`).  ``gen_thumb=False`` = the geometry was not touched.
     """
     if _catalog_path().exists():
         try:
@@ -439,7 +466,10 @@ def _upsert_catalog_entry(preset_id: str, preset: dict, gen_thumb: bool = True) 
         d.setdefault("tiers", []); d.setdefault("diameters_mm", []); d.setdefault("motors", [])
         if dia and dia not in d["diameters_mm"]:
             d["diameters_mm"] = sorted(set([*d["diameters_mm"], dia]))
-        d["motors"] = [m for m in d["motors"] if m.get("id") != cid] + [entry]
+        old = next((m for m in d["motors"] if m.get("id") == cid), None)
+        same = not gen_thumb or bool(entry["geo_sig"] and (old or {}).get("geo_sig") == entry["geo_sig"])
+        row = {**entry, **_carried_card_fields(old, entry, same)}
+        d["motors"] = [m for m in d["motors"] if m.get("id") != cid] + [row]
     try:
         _mutate_json(_catalog_path(), _m, default={})
     except Exception:
@@ -1130,7 +1160,8 @@ def _applied_description(req: "ArchiveAppliedRequest", when: _dt.datetime,
         # A clamp is not a footnote: the saved machine is then NOT the one the
         # optimizer scored, and whoever reads this card must be told on the card.
         bits.append("clamped by the geometry validator: " + ", ".join(
-            f"{d['field']} {d['applied']:g}->{d['saved']:g}" for d in deviations))
+            f"{d['field']} {d['applied']:g}->" + ("absent" if d["saved"] is None else f"{d['saved']:g}")
+            for d in deviations))
     bits.append(f"applied {when:%Y-%m-%d %H:%M}")
     return " · ".join(bits)
 
@@ -1222,6 +1253,13 @@ def archive_applied_design(req: ArchiveAppliedRequest,
             status_code=422,
             detail=("the applied design carries no geometry to save — "
                     "config/motor_config.yaml holds no numeric geometry section"))
+    # A switch of the registry is not a number, and it is another machine: without it a stator applied with the outer notches OFF was filed
+    # as a notched one.  Stored as the builder reads it (the notch flag in its canonical form: absent = on, False = off).
+    from motor_ai_sim.geometry.motor_geometry import canonical_outer_notches, optional_value, registry_keys
+    for k in registry_keys():
+        if k in src_geo and k not in geometry and src_geo[k] is not None:
+            geometry[k] = src_geo[k]
+    canonical_outer_notches(geometry)
 
     # Did what we are about to file match what the apply asked for?
     deviations = []
@@ -1230,9 +1268,16 @@ def archive_applied_design(req: ArchiveAppliedRequest,
         got = _num_or_none(geometry.get(k))
         if want is None:
             continue
+        if got is None and k in registry_keys():
+            # an optional key that is off is stored as ABSENT: compare what the builder reads, not the spelling
+            try:
+                if optional_value(k, {**geometry, k: v}) == optional_value(k, geometry):
+                    continue
+            except Exception:                                  # noqa: BLE001 - an unreadable value is reported below
+                pass
         if got is None or abs(got - want) > max(1e-6, 1e-6 * abs(want)):
-            deviations.append({"field": k, "applied": want,
-                               "saved": got if got is not None else float("nan")})
+            # None, not NaN, for a field the filed machine does not have: NaN is not JSON, and the answer to a save that worked was a 500
+            deviations.append({"field": k, "applied": want, "saved": got})
 
     sim_cfg = cfg.get("simulation", {}) or {}
     simulation = dict(req.simulation) if req.simulation else {
@@ -1277,7 +1322,17 @@ def archive_applied_design(req: ArchiveAppliedRequest,
                     if _num_or_none(v) is not None}
         _changed = any(abs(_new_geo[k] - _old_geo.get(k, float("inf"))) >
                        max(1e-9, 1e-9 * abs(_new_geo[k])) for k in _new_geo)
-        _reuse = bool(_changed)
+
+        def _optional(g: dict) -> list:
+            """What the builder reads for every optional key: absent has a meaning there, so a key that is gone is a change too."""
+            out = []
+            for k in registry_keys():
+                try:
+                    out.append(optional_value(k, g))
+                except Exception:                              # noqa: BLE001 - an unreadable value is compared as it is spelled
+                    out.append(g.get(k))
+            return out
+        _reuse = bool(_changed or _optional(geometry) != _optional(_tgt.get("geometry") or {}))
     if _reuse:
         pid = _target
         name = _tgt.get("name") or _applied_name(req.source_name, req.mode, when)
@@ -1340,6 +1395,34 @@ def archive_applied_design(req: ArchiveAppliedRequest,
                             "not identified)")}
 
 
+def _settings_geometry(old: dict, patch: dict) -> dict:
+    """The geometry a settings save stores: ``patch`` over ``old`` by the one merge rule of a machine (``merge_machine``).
+
+    The editor's auto-save sends the numbers of its WHOLE machine.  An optional key it is silent on is switched off; laid over the old record
+    with a plain dict update the old value stayed, and the stored motor kept, say, the block magnet the user had just removed.  A partial
+    patch changes what it names and nothing else.
+
+    The editor sends numbers only, so it cannot name a switch (``stator_outer_notches``).  When its numbers are exactly those of the live
+    configuration, that configuration is the machine being saved and says what the switches are; otherwise the stored switch stands."""
+    from motor_ai_sim.geometry.motor_geometry import STATOR_OUTER_NOTCHES, merge_machine, registry_keys
+
+    def _numbers(g: dict) -> dict:
+        return {k: v for k, v in g.items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
+    named = dict(patch or {})
+    try:
+        from motor_ai_sim.config import get_config
+        live = dict((get_config() or {}).get("geometry") or {})
+    except Exception:                                          # noqa: BLE001 - an unreadable live machine proves nothing
+        live = {}
+    is_live = bool(live) and _numbers(live) == _numbers(named)
+    if is_live:
+        named.update({k: live[k] for k in registry_keys() if k not in named and live.get(k) is not None})
+    merged = merge_machine(old, named)
+    if not is_live and STATOR_OUTER_NOTCHES not in named and STATOR_OUTER_NOTCHES in old:
+        merged[STATOR_OUTER_NOTCHES] = old[STATOR_OUTER_NOTCHES]
+    return merged
+
+
 @router.post("/{preset_id}/settings")
 def save_motor_settings(preset_id: str, patch: SettingsPatch,
                         authorization: Optional[str] = Header(default=None)):
@@ -1368,7 +1451,7 @@ def save_motor_settings(preset_id: str, patch: SettingsPatch,
         if not p:
             return
         if patch.geometry is not None:
-            p["geometry"] = {**(p.get("geometry") or {}), **patch.geometry}
+            p["geometry"] = _settings_geometry(p.get("geometry") or {}, patch.geometry)
         if patch.mesh is not None:
             p["mesh"] = {**(p.get("mesh") or {}), **patch.mesh}
         if patch.simulation is not None:

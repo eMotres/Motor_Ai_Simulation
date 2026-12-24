@@ -104,12 +104,6 @@ def lifecycle_lock():
     return json_store.lock_for(store_path())
 
 
-def key(die: str, cfg: str) -> str:
-    if not die or not cfg:
-        raise ValueError("die and configuration required")
-    return f"{die}/{cfg}"
-
-
 def archived_keys() -> frozenset:
     """Every archived ``<die>/<cfg>``; read once per change of the file (every listing asks this per configuration).
     Raises :class:`ArchiveUnavailable` for a damaged store (remembered until the file changes)."""

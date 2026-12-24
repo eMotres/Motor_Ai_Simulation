@@ -200,10 +200,25 @@ def model_dir(die: str, config: str, root: Optional[Path] = None) -> Optional[Pa
     return None
 
 
+def installed_model(manifest: Optional[Dict[str, Any]]) -> bool:
+    """The model was installed from a Fusion file (``production.install_model``), not generated from this store."""
+    return (manifest or {}).get("kind") == "imported"
+
+
+def no_table_reason(manifest: Optional[Dict[str, Any]]) -> str:
+    """Why a motor has no table of construction dimensions."""
+    if installed_model(manifest):
+        version = str(((manifest or {}).get("template") or {}).get("version") or "").strip()
+        return ("the 3-D model of this motor was installed from Fusion%s; its construction is changed there, and a generated model "
+                "would replace it" % (" (%s)" % version if version else ""))
+    return "no CAD model has been built for this motor yet; there is nothing to edit"
+
+
 def read_built_params(die: str, config: str, root: Optional[Path] = None) -> Optional[Dict[str, Dict[str, Any]]]:
-    """``{name: parameter row}`` of the profile the last build was fed (``params.json``), or None when no model is built."""
+    """``{name: parameter row}`` of the profile the model was built from (``params.json``), or None when no model is built.  Also None
+    under an installed Fusion model: the ``params.json`` left in the folder describes the generated model it replaced."""
     d = model_dir(die, config, root)
-    if d is None or not (d / "params.json").is_file():
+    if d is None or not (d / "params.json").is_file() or installed_model(read_manifest(die, config, root)):
         return None
     try:
         doc = json.loads((d / "params.json").read_text(encoding="utf-8"))
@@ -228,6 +243,68 @@ def read_manifest(die: str, config: str, root: Optional[Path] = None) -> Optiona
 
 
 # ---------------------------------------------------------------------------
+# is the model on the server still the motor?
+# ---------------------------------------------------------------------------
+
+def motor_geometry(die: str, config: str) -> Dict[str, Any]:
+    """The geometry the build reads for this motor: the die's, updated by the configuration's overrides."""
+    from motor_ai_sim.routes import family as fam
+    ddir = fam._die_dir(die)
+    geo = dict(fam._load_yaml(ddir / "die.yaml", "die").get("geometry") or {})
+    geo.update(fam._load_yaml(ddir / f"{config}.yaml", "configuration").get("geometry_overrides") or {})
+    return geo
+
+
+def changed_since_build(manifest: Optional[Dict[str, Any]], built: Optional[Dict[str, Any]],
+                        geometry: Dict[str, Any]) -> Optional[List[str]]:
+    """The simulated dimensions the model draws that are not the ones it was built from (``[]`` = the model is the motor).
+
+    The build records the machine it was given (manifest ``geo_sig``); compared here value by value, primary parameters with a row
+    in the model's sheet only: a derived value, a hidden one or an electrical one does not make the solid old.  ``None`` = cannot be
+    told: a model installed from a Fusion file was not made from the store, and an old manifest carries no signature."""
+    sig = str((manifest or {}).get("geo_sig") or "")
+    if not sig or not built or (manifest or {}).get("kind") != "store":
+        return None
+    from motor_ai_sim import geo_fingerprint as GF
+    from motor_ai_sim.routes._validation import DERIVED_GEOMETRY_NAMES
+    from motor_ai_sim.routes.fusion import FUSION_EXCLUDED_NAMES, _name_map
+    names = _name_map()
+
+    def numbers(items) -> Dict[str, float]:
+        out: Dict[str, float] = {}
+        for k, v in items:
+            if isinstance(v, bool):
+                continue
+            try:
+                out[str(k)] = float(v)
+            except (TypeError, ValueError):
+                continue
+        return out
+    then = numbers(part.partition(":")[::2] for part in sig.split("|"))
+    now = numbers((k, v) for k, v in (geometry or {}).items() if isinstance(v, (int, float)))
+    changed = []
+    for k in sorted(set(then) | set(now)):
+        if k in DERIVED_GEOMETRY_NAMES or k in FUSION_EXCLUDED_NAMES or names.get(k, k) not in built:
+            continue
+        if k in then and k in now:
+            same = abs(then[k] - now[k]) <= 1e-6 * max(1.0, abs(then[k]), abs(now[k]))
+        else:                                                          # a key added to the schema later, still at what absent means
+            same = k in GF.DEFAULT_OF and GF._is_default(k, then.get(k, now.get(k)))
+        if not same:
+            changed.append(k)
+    return changed
+
+
+def body_differences(manifest: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Dimensions in which a Fusion body inside a generated model is not the motor it was built for (the build records them; the
+    body cannot be changed by a rebuild, the Fusion design has to be exported again)."""
+    if (manifest or {}).get("kind") != "store":
+        return []
+    rows = (((manifest or {}).get("checks") or {}).get("summary") or {}).get("fusion_bodies_differ")
+    return [dict(r) for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
+
+
+# ---------------------------------------------------------------------------
 # overrides: format, hash, application
 # ---------------------------------------------------------------------------
 
@@ -244,7 +321,8 @@ def overrides_hash(overrides: Any) -> str:
 
 
 def expression_of(value: float, unit: str) -> str:
-    return ("%g mm" % value) if unit == "mm" else ("%g deg" % value) if unit == "deg" else ("%g" % value)
+    from motor_ai_sim.cad import store
+    return store._override_expression(value, unit)                     # the text the build writes into the sheet
 
 
 def apply_overrides(exprs: Dict[str, str], units: Dict[str, str], overrides: Dict[str, Any]) -> Dict[str, str]:
@@ -387,7 +465,7 @@ def validate(built: Dict[str, Dict[str, Any]], overrides: Dict[str, Any], *, bea
     if bearing and not kit:
         for key, name in (("d", "bearing_d"), ("D", "bearing_D"), ("B", "bearing_B")):
             if name in exprs and key in bearing:
-                exprs[name] = "%g mm" % float(bearing[key])
+                exprs[name] = expression_of(float(bearing[key]), "mm")
     try:
         vals = _evaluate(exprs)
     except Exception as exc:                                           # noqa: BLE001 - names the offending expression

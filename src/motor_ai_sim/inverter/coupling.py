@@ -167,7 +167,7 @@ def fit_device_drop(card, *, t_j_c: float, n_parallel: int,
     n = max(int(n_parallel), 1)
     t_cap = float(card.t_j_curve_max_c())
     t_eval = min(float(t_j_c), t_cap)
-    r_dev = float(card.r_ds_on_ohm(t_eval, v_gs_on_V))
+    r_dev = float(card.r_ds_on_ohm(t_eval, v_gs_on_V)) + float(card.r_lead_ohm)
     i_dev_peak = max(abs(float(i_leg_peak_A)) / n, 1e-6)
     i_lo = 0.1 * i_dev_peak
     grid = np.linspace(i_lo, i_dev_peak, 17)
@@ -386,9 +386,10 @@ class CurrentController:
     * **delay compensation** - the voltage goes back to abc at the carrier
       CENTRE angle, where its volt-seconds are centred;
     * **limit + anti-windup** - the linear SVPWM range |v_dq| <= V_bus/sqrt(3)
-      of the model bus; above it the vector is scaled onto the limit, the
-      sample is counted as OVERMODULATION, and the integrator is frozen for
-      that sample (conditional integration);
+      of the model bus; above it the vector is scaled onto the limit and the
+      integrator is frozen for that sample (conditional integration).  A sample
+      above the linear range of the modulation in use (V_bus/2 for a plain
+      sine, V_bus/sqrt(3) for the injected ones) is counted as OVERMODULATION;
     * **modulator** - the controller's own zero sequence (sine / svpwm /
       third_harmonic) on the sampled reference, one centred pulse per carrier;
       dead time and device drops are applied on these edges by
@@ -424,6 +425,9 @@ class CurrentController:
         self.daxis = float(daxis_deg)
         self.v1_peak, self.v1_delta = float(v1_peak), float(v1_delta_deg)
         self.v_max = self.v_bus / math.sqrt(3.0)
+        # where the legs of THIS modulation start to clip: a plain sine at
+        # V_bus/2, the injected ones at the hexagon's inner circle (= v_max)
+        self.v_linear = 0.5 * self.v_bus if self.modulation == "sine" else self.v_max
         self.int_d = self.int_q = 0.0
         self.duty: Dict[int, Dict[str, float]] = {}
         self.samples = 0
@@ -464,9 +468,10 @@ class CurrentController:
         vd = vfd + self.Kp_d * ed + self.int_d
         vq = vfq + self.Kp_q * eq + self.int_q
         mag = math.hypot(vd, vq)
+        if mag > self.v_linear * (1.0 + 1e-9):
+            self.overmod += 1                   # the legs clip on this sample
         if mag > self.v_max:
             vd, vq = vd * self.v_max / mag, vq * self.v_max / mag
-            self.overmod += 1
         else:                                   # conditional integration
             self.int_d += self.Ki * ed * self.T_s
             self.int_q += self.Ki * eq * self.T_s
@@ -474,8 +479,10 @@ class CurrentController:
         va, vb, vc = inverse_park(vd, vq, th_c)
         half = 0.5 * self.v_bus
         refs = [va / half, vb / half, vc / half]
+        # zero_sequence wants phase A's REFERENCE angle: the voltage vector's own
+        # angle, not the rotor d-axis (they are ~90 deg apart, 3 x that = 270)
         z = zero_sequence(refs, self.modulation, m=min(mag, self.v_max) / half,
-                          x_deg=math.degrees(th_c))
+                          x_deg=math.degrees(th_c + math.atan2(vq, vd)))
         self.duty[j] = {k: min(1.0, max(0.0, 0.5 * (1.0 + r + z)))
                         for k, r in zip(_ABC, refs)}
         self.samples += 1
@@ -527,6 +534,7 @@ class CurrentController:
             "Ki_ohm_per_s": round(self.Ki, 4),
             "L_d_H": self.L_d, "L_q_H": self.L_q, "R_ohm": self.R,
             "v_limit_V": round(self.v_max, 3),
+            "v_linear_V": round(self.v_linear, 3),
             "samples": int(self.samples),
             "overmodulated_samples": int(self.overmod),
             "overmodulation": bool(self.overmod),

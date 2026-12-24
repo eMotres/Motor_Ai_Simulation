@@ -58,4 +58,4 @@ def test_mfoil_tables_load_in_the_image_layout(tmp_path):
     env["PYTHONPATH"] = str(app / "src")
     p = subprocess.run([sys.executable, "-c", code], cwd=str(tmp_path), env=env, capture_output=True, text=True, timeout=300)
     assert p.returncode == 0, p.stderr[-2000:]
-    assert p.stdout.strip().startswith("ok 63")
+    assert p.stdout.strip().startswith("ok 72")

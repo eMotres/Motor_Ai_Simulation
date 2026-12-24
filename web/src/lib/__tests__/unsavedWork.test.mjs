@@ -80,3 +80,15 @@ t('the tooltip names each thing at stake once', () => {
   assert.equal(items[0].vars.what, 'sweep');
   assert.match(items[2].vars.what, /turns 11 → 14/);
 });
+
+t('every load of another machine asks first, a Compare row too, and the question names it', async () => {
+  assert.equal(U.targetLabel({ die: 'Die 1', config: 'L40' }), 'Die 1 / L40');
+  assert.equal(U.targetLabel({ die: 'Die 1 / L40 / rated, 24.12.', config: '' }), 'Die 1 / L40 / rated, 24.12.');
+  const { readFileSync } = await import('node:fs');
+  const read = (f) => readFileSync(new URL(f, import.meta.url), 'utf8');
+  const cmp = read('../../components/compare/ComparePanel.tsx');
+  const body = cmp.slice(cmp.indexOf('const applyPoint = async'), cmp.indexOf('const del = '));
+  assert.ok(body.indexOf('guardLoad(') > 0 && body.indexOf('guardLoad(') < body.indexOf('loadCompareRow('),
+    'the question comes before anything is released or written');
+  assert.match(read('../../components/common/LoadGuardDialog.tsx'), /targetLabel\(ask\.target\)/);
+});

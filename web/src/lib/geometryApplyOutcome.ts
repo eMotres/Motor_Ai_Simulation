@@ -34,26 +34,36 @@ export interface GeometryApplyOutcome {
 }
 
 /**
+ * Nobody answered: the fetch itself threw (0), or the proxy did while the API restarts (502-504).  Only then may an edit be applied
+ * locally and queued.  Every other status is an ANSWER, and an answered write that is not 2xx wrote nothing: 401 / 403 (not signed in, not
+ * allowed), 409 (held, or another die), 400, 429 were taken for a lost connection - the edit went onto the screen, the caller was told
+ * "applied", and the 5 s reconnect loop sent it again and again.
+ */
+export const isOutage = (status: number): boolean => status === 0 || status === 502 || status === 503 || status === 504;
+
+/**
  * @param status HTTP status of the PUT (0 for "the fetch itself threw" — a
  *   network death, handled the same as an outage: applied locally, queued).
  * @param requestedFields the keys this call actually asked to change.
  * @param namedIssues the backend's own `invalid_parameters` list for a 422 /
  *   423 (each item carries `field` and either `reason` or `message`) — pass
  *   null/undefined for a 500 (no per-field detail) or any other status.
+ * @param why the server's own sentence, used when it named no field.
  */
 export function geometryApplyOutcome(
   status: number,
   requestedFields: string[],
   namedIssues: ReadonlyArray<{ field?: unknown; reason?: unknown; message?: unknown }> | null | undefined,
+  why?: string,
 ): GeometryApplyOutcome {
   // 2xx = the server wrote it (a value may have been CLAMPED to fit, but it
   // was still written — that nuance stays in geometryParamErrors for the
   // Geometry tab's own list, not this ok/refused verdict).
   if (status >= 200 && status < 300) return { ok: true, refused: [] };
 
-  // 422 (bad value) / 423 (locked) / 500 (server-side failure) all mean
-  // NOTHING was written for this request.
-  if (status === 422 || status === 423 || status === 500) {
+  // 422 (bad value) / 423 (locked) / 500 (server-side failure) / any other
+  // answered refusal: NOTHING was written for this request.
+  if (!isOutage(status)) {
     const requested = new Set(requestedFields);
     // Only count an issue against a field THIS call actually asked to
     // change — a stray/global entry the backend attached (or one left over
@@ -69,7 +79,8 @@ export function geometryApplyOutcome(
     // everything the caller asked for — reporting nothing changed can never
     // overstate what actually happened, the way reporting success could.
     const refused = named.length ? named
-      : requestedFields.map((f) => ({ field: f, reason: 'rejected' }));
+      : why && requestedFields.length ? [{ field: '(geometry)', reason: why }]
+        : requestedFields.map((f) => ({ field: f, reason: 'rejected' }));
     return { ok: refused.length === 0, refused };
   }
 
@@ -98,6 +109,6 @@ export function loadStopReason(
   if (refused.length && refused.every((r) => r.field === 'winding')) {
     return `winding of ${die} / ${cfg} was refused - ${refused.map((r) => r.reason).join('; ')}`;
   }
-  const why = refused.map((r) => `${r.field}: ${r.reason}`).join('; ');
+  const why = refused.map((r) => (r.field === '(geometry)' ? r.reason : `${r.field}: ${r.reason}`)).join('; ');
   return `geometry of ${die} / ${cfg} was refused${why ? ` - ${why}` : ''}`;
 }

@@ -14,11 +14,18 @@ Everything is read from the passport's own measurements:
     dP_*(rpm)     the PWM block              (only when pwm=True)
     V1            Vemf0 x rpm + the loaded drop, the passport's own law
 
-and then the charge arithmetic is three lines:
+and then the charge arithmetic is four lines:
 
-    P_charge = |T|*omega - P_loss                     (IDEAL BRIDGE)
+    P_shaft  = |T|*omega + iron + magnet loss         (what drives the shaft)
+    P_charge = P_shaft - P_loss                       (IDEAL BRIDGE)
     V_bus    = (V_oc + sqrt(V_oc^2 + 4*P*R_pack)) / 2 (exact fixed point)
     I_charge = P_charge / V_bus
+
+The sweep torque is a field torque solved without eddy currents, so |T|*omega
+is the converted power.  Iron and magnet loss brake the shaft and are paid on
+top of it (``shaft_convention.py``, generator: P = k*G + D, E = P - L): they
+lower the efficiency, never the power into the pack.  The copper loss and what
+the carrier adds (dP_*) are fed electrically and do come off that power.
 
 with three ways to be infeasible, and the caller is told which: the bus cannot
 synthesise the fundamental (modulation), the pack will not take the current
@@ -116,12 +123,15 @@ def k_end_info(pp: Dict[str, Any]) -> "tuple[float, Optional[str]]":
     """``(k, flag)``: the 3-D end-effect factor of the passport at its own length ``L0_mm``, and the short stale flag
     (``end3d_factors.STALE_KL_FLAG``) when a stored per-length table was refused as written before the 2026-11-24 fix.
 
+    - a block whose applied factor is the flux LINKED by the coils (``k_flux_applied`` = "k_link") gives 1 - d / L at
+      any length;
     - the scalar ``k_flux`` is the factor at the passport's own ``stack_mm``: used when ``L0_mm`` is within 5 % of it;
     - otherwise a MARKED table (``k_flux_vs_L_method``, #869) is the right per-length answer: interpolated at ``L0_mm``
       (clamped to its span);
     - a stale table (no marker) lends only its reference row: the scalar is used (with the flag), or, with no scalar,
       that row at ``L0_mm`` (with the flag); with nothing usable the answer is 1.0 WITH the flag when a stale table was
       there (never a silent 1.0), without a flag only when the machine has no Stage-A measurement at all."""
+    from motor_ai_sim import end3d_factors as _E3F
     from motor_ai_sim.end3d_factors import STALE_KL_FLAG, accepted_factor, k_flux_table
     e3 = pp.get("end3d") or {}
     try:
@@ -132,6 +142,12 @@ def k_end_info(pp: Dict[str, Any]) -> "tuple[float, Optional[str]]":
         own = float(e3.get("stack_mm") or 0.0)
     except (TypeError, ValueError):
         own = 0.0
+    # the flux linked by the coils loses one length per sheet: the factor at any stack, no table and no clamp.
+    # (``k_link`` belongs to the linked-flux factor of end3d_factors; without it no block carries that factor.)
+    if hasattr(_E3F, "k_link") and _E3F.is_linked(e3) and L0 > 0:
+        k = _E3F.k_link(e3.get("link_end_length_mm"), L0)
+        if k is not None:
+            return k, None
     scalar = accepted_factor(e3.get("k_flux"), "k_flux")
     table, stale = k_flux_table(e3)
     if scalar is not None and own > 0 and L0 > 0 and abs(L0 - own) <= 0.05 * L0:
@@ -356,7 +372,10 @@ def charge_at(pp: Dict[str, Any], batt: Optional[Dict[str, Any]],
     if not pack:
         return None
     m = machine_point(pp, I, rpm, pwm=pwm, f_sw_Hz=f_sw_Hz)
-    P = m["P_mech_W"] - m["P_loss_W"]
+    # the losses of the rotation itself are paid by the shaft (module docstring)
+    P_drag = (m["P_fe_W"] - m["dP_fe_W"]) + (m["P_mag_W"] - m["dP_mag_W"])
+    P_shaft = m["P_mech_W"] + P_drag
+    P = P_shaft - m["P_loss_W"]
     R = pack["R_pack_ohm"]
     voc = pack["v_oc_V"]
     disc = voc * voc + 4.0 * P * R
@@ -372,15 +391,15 @@ def charge_at(pp: Dict[str, Any], batt: Optional[Dict[str, Any]],
         limited = "pack"
     return {
         "I_A": I, "rpm": rpm,
-        "T_Nm": m["T_Nm"], "P_mech_W": m["P_mech_W"],
+        # P_mech_W is what the shaft takes; P_gap_W the converted power T*omega
+        "T_Nm": m["T_Nm"], "P_mech_W": P_shaft, "P_gap_W": m["P_mech_W"],
         "P_loss_W": m["P_loss_W"], "P_cu_W": m["P_cu_W"],
         "P_fe_W": m["P_fe_W"], "P_mag_W": m["P_mag_W"],
         "P_charge_W": P, "I_charge_A": I_ch,
         "V_oc_V": voc, "V_bus_V": v_bus, "V_rise_V": v_bus - voc,
         "C_rate": (abs(I_ch) / pack["capacity_ah"]
                    if pack["capacity_ah"] > 1e-9 else None),
-        "eta_charge": (max(0.0, P) / m["P_mech_W"]
-                       if m["P_mech_W"] > 1.0 else None),
+        "eta_charge": (max(0.0, P) / P_shaft if P_shaft > 1.0 else None),
         "R_pack_ohm": R, "P_pack_r_loss_W": I_ch * I_ch * R,
         "V1_peak_V": m["V1_peak_V"], "modulation_index": mi,
         "V1_max_peak_V": 0.5 * M_LIMIT * v_bus,

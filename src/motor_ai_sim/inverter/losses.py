@@ -58,12 +58,13 @@ from __future__ import annotations
 
 import logging
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
 from motor_ai_sim.inverter import waveforms as wf
+from motor_ai_sim.inverter.link_voltage import link_voltage_block
 from motor_ai_sim.inverter.devices import (DeviceCard, CardError, get_device,
                                            SWITCHING_SOURCES)
 from motor_ai_sim.inverter.topology import (Bridge, Coil, Topology,
@@ -74,7 +75,7 @@ log = logging.getLogger(__name__)
 
 __all__ = ["ControllerRefusal", "ColdPlate", "AirForcedCooling",
            "AirStillCooling", "COOLING_MODES", "solve_controller", "limit_rows",
-           "DEFAULT_TIM_K_W", "TOL_K", "E_OSS_POLICIES", "SET_SPLITS",
+           "DEFAULT_TIM_K_W", "tim_default", "DEFAULT_DEAD_TIME_US", "TOL_K", "E_OSS_POLICIES", "SET_SPLITS",
            "V_DSS_WARN_FRACTION", "POWER_DIRECTIONS"]
 
 #: Bus utilisation above this fraction of V_DSS is a DESIGN WARNING, not a
@@ -107,12 +108,30 @@ class ControllerRefusal(ValueError):
 TOL_K = 0.1
 _MAX_ITER = 80
 
-#: Thermal interface, per device [K/W].  A DEFAULT, not a measurement: a Q-DPAK
-#: top-side tab (~9 x 7 mm of cooled area) through a 100 um, 5 W/m.K gap pad is
-#: ~0.03 K/W; a phase-change film or sintered joint is several times better.
-#: It is an INPUT and it is reported, because it is comparable with R_th(j-c)
+#: Thermal interface a request does not state: an INSULATING pad between the
+#: device's tab and the plate (the tab of a top-side cooled MOSFET carries the
+#: drain).  A DEFAULT, not a measurement — 100 um at 5 W/(m.K) is the good end
+#: of what is fitted; gap fillers are often 200 to 300 um.
+TIM_PAD_M = 100e-6
+TIM_PAD_W_MK = 5.0
+
+#: The same pad on a Q-DPAK tab, per device [K/W]: 100 um / (5 W/(m.K) x
+#: 12.00 mm x 9.83 mm) = 0.17.  2026-12-24: this was 0.03, "a 9 x 7 mm tab
+#: through a 100 um, 5 W/m.K pad" — that pad on that area is 0.32, not 0.03.
+#: It is an INPUT and it is reported, because it is larger than R_th(j-c)
 #: itself (0.1 K/W) and therefore changes the answer.
-DEFAULT_TIM_K_W = 0.03
+DEFAULT_TIM_K_W = 0.17
+
+#: Below this [mm^2 K/W] an interface is a soldered or sintered metal joint:
+#: 20 um of 3 W/(m.K) grease is 7, the pad above is 20.
+TIM_METAL_JOINT_MM2K_W = 5.0
+
+#: A circuit board under a small bottom-cooled part is not better than this
+#: [K/W per device]: a row of filled vias, or 100 um of 3 W/(m.K) dielectric.
+BOARD_PATH_MIN_K_W = 1.0
+
+#: Dead time of a MOSFET leg when the request states none [us].
+DEFAULT_DEAD_TIME_US = 0.5
 
 E_OSS_POLICIES = ("included_in_eon", "added")
 
@@ -174,6 +193,42 @@ PWM_LINEAR_LIMIT = {"sine": 1.0,
 # ---------------------------------------------------------------------------
 # The coldplate
 # ---------------------------------------------------------------------------
+
+def tim_default(card: DeviceCard) -> Tuple[float, str]:
+    """``(R_TIM per device [K/W], what it assumes)`` for a request that states
+    no interface: the stated pad on this device's own cooled tab."""
+    if card.direct_liquid_cooled:
+        return 0.0, "none: the module's pin fins stand in the coolant"
+    pad = (f"assumed: an insulating pad of {TIM_PAD_M * 1e6:.0f} um and "
+           f"{TIM_PAD_W_MK:g} W/(m.K)")
+    a = card.cooled_tab_mm2
+    if a is None:
+        return DEFAULT_TIM_K_W, (pad + " on a Q-DPAK tab — the card gives no "
+                                 "cooled area of its own")
+    return (round(TIM_PAD_M / (TIM_PAD_W_MK * a * 1e-6), 3),
+            pad + f" on the {a:.0f} mm2 tab")
+
+
+def _interface_warnings(card: DeviceCard, r_if: float) -> List[str]:
+    """What an interface (R_TIM + R_spread, K/W per device) cannot be on this
+    part — said where the user reads the junction temperature."""
+    out: List[str] = []
+    a = card.cooled_tab_mm2
+    if a is not None and r_if * a < TIM_METAL_JOINT_MM2K_W:
+        r_pad, pad = tim_default(card)
+        out.append(
+            f"R_th TIM {r_if:g} K/W is {r_if * a:.1f} mm2 K/W on the {a:.0f} mm2 "
+            f"tab of {card.part}: only a soldered or sintered joint without "
+            f"insulation reaches that, so the junction is hotter than shown with "
+            f"a pad ({pad.split(': ', 1)[-1]}: {r_pad:g} K/W)")
+    if card.cooled_through_board and r_if < BOARD_PATH_MIN_K_W:
+        out.append(
+            f"{card.part} is cooled through the circuit board and the board is "
+            f"not in this result: R_th TIM is {r_if:g} K/W per device, vias or an "
+            f"insulated metal board are above {BOARD_PATH_MIN_K_W:g} — add the "
+            "board's resistance to R_th TIM")
+    return out
+
 
 @dataclass
 class ColdPlate:
@@ -699,6 +754,12 @@ def _leg_losses(*, card: DeviceCard, i_leg: np.ndarray, n_par: int,
 
     e_on, e_off, e_fr = [], [], []
     extrapolated = False
+    # {code: text}: why a number is not inside the card's data.  The ladder
+    # ends at the highest current, so its text is the one that stays.
+    outside: Dict[str, str] = {}
+    on_state = card.on_state_out_of_data(v_gs_on, spice=spice_static)
+    if on_state:
+        outside["on_state"] = on_state
     notes: List[str] = []
     energy_kind = None
     for x in ladder:
@@ -708,6 +769,7 @@ def _leg_losses(*, card: DeviceCard, i_leg: np.ndarray, n_par: int,
                           r_g_off_ext_ohm=r_g_off, l_sigma_nH=l_sigma_nH)
         e_on.append(e["e_on_J"]); e_off.append(e["e_off_J"]); e_fr.append(e["e_fr_J"])
         extrapolated = extrapolated or bool(e["extrapolated"])
+        outside.update(e.get("out_of_data") or {})
         energy_kind = energy_kind or e.get("switching_energy_source")
         if not notes:
             notes = list(e["notes"])
@@ -760,12 +822,31 @@ def _leg_losses(*, card: DeviceCard, i_leg: np.ndarray, n_par: int,
         "i_device_rms_A": float(np.sqrt(np.mean(i_dev ** 2) / 2.0)),
         "i_device_peak_A": i_max,
         "extrapolated": extrapolated,
+        "out_of_data": outside,
         "notes": notes,
         "conduction_source": "spice_static" if spice_static else "datasheet",
         "third_quadrant_source": "spice_static" if spice_3q else "datasheet",
         "conduction_check": cond_check,
         "third_quadrant_check": q3_check,
     }
+
+
+def out_of_data_warnings(part: str, legs) -> List[str]:
+    """The visible lines for numbers that are not inside the card's own data:
+    one line for what was extrapolated or replaced by the nearest data, one
+    when the switching energies are an estimate altogether.  ``legs`` are the
+    per-leg results; the leg with the highest device current has the last word."""
+    outside: Dict[str, str] = {}
+    for r in sorted(legs, key=lambda x: float(x["i_device_peak_A"])):
+        outside.update(r.get("out_of_data") or {})
+    estimate = outside.pop("estimate", None)
+    lines = []
+    if outside:
+        lines.append(f"{part}, outside the data of the card: "
+                     + "; ".join(outside[k] for k in sorted(outside)))
+    if estimate:
+        lines.append(f"{part}: {estimate}")
+    return lines
 
 
 # ---------------------------------------------------------------------------
@@ -922,6 +1003,34 @@ def _f(v: Any, name: str, *, default: Optional[float] = None,
     if positive and x <= 0.0:
         raise ControllerRefusal(f"{name} must be positive; got {x!r}", [name])
     return x
+
+
+#: Below this output frequency the period-averaged junction temperature is not
+#: the peak: the junction-to-case time constants of the module cards run from
+#: 57 ms (the IGBT module's slowest) to about 1 s (the pin-fin six-packs, most
+#: of whose resistance settles in 30 to 300 ms).  At 10 Hz a 57 ms junction
+#: swings by about a quarter of its mean rise, 1 / (2 pi f tau); at standstill
+#: it follows the current entirely.
+LOW_OUTPUT_HZ = 10.0
+
+
+def standstill_warning(*, f_el: float, p_dev_W: float, t_hold_c: float,
+                       t_avg_c: float, t_lim_c: float) -> str:
+    return (f"{f_el:.3g} Hz at the output: one switch carries the current peak for "
+            f"{500.0 / f_el:.0f} ms at a time and its junction follows; the "
+            f"{t_avg_c:.0f} degC above are the average over the period. Held in "
+            f"the worst position, one device gives {p_dev_W:.0f} W and reaches at "
+            f"least {t_hold_c:.0f} degC"
+            + (f", above its {t_lim_c:.0f} degC limit" if t_hold_c > t_lim_c else ""))
+
+
+def carrier_shifts(req: Dict[str, Any], topo: Topology) -> Dict[str, float]:
+    """Interleaving of two three-phase inverters on one link: the second one's
+    carrier runs ahead by ``carrier_interleave_deg``.  The ripple block, the DC
+    link and the waveforms all take it from here."""
+    v = float(req.get("carrier_interleave_deg") or 0.0)
+    three = [b for b in topo.bridges if b.kind == "three_phase_2l"]
+    return {three[1].id: v} if v and len(three) == 2 else {}
 
 
 def _ripple_block(req: Dict[str, Any], *, topo: Topology,
@@ -1384,7 +1493,9 @@ def solve_controller(req: Dict[str, Any]) -> Dict[str, Any]:
 
     # ── the thermal loop ───────────────────────────────────────────────────
     plate = _build_cooling(req.get("cooling") or {})
-    r_tim = _f((req.get("r_tim_k_w")), "r_tim_k_w", default=DEFAULT_TIM_K_W)
+    r_tim, tim_basis = tim_default(card)
+    if req.get("r_tim_k_w") is not None:
+        r_tim, tim_basis = _f(req.get("r_tim_k_w"), "r_tim_k_w"), "the request"
     r_spread = _f(req.get("r_spread_k_w"), "r_spread_k_w", default=0.0)
     r_jc = card.r_th_jc_k_w
     if r_jc is None:
@@ -1403,15 +1514,47 @@ def solve_controller(req: Dict[str, Any]) -> Dict[str, Any]:
     else:
         warnings_rth = None
     cooling_mode = str(plate.as_dict().get("mode") or "liquid")
+    direct = card.direct_liquid_cooled
+    if direct:
+        if not isinstance(plate, ColdPlate):
+            raise ControllerRefusal(
+                f"{card.part} is cooled by the liquid itself (pin fins in the "
+                "coolant): its datasheet gives only junction to fluid, so an "
+                "air-cooled answer does not exist — choose liquid cooling",
+                ["cooling.mode"], code="direct_liquid_module")
+        r_tim = r_spread = 0.0          # inside R_th(j-f), nothing to add
+        tim_basis = tim_default(card)[1]
+        _q_ref = card.r_th_jf_test_flow_lpm
+        _q = plate._per_plate_flow_lpm()
+        if (_q_ref is not None and _q < _q_ref - 1e-9) \
+                or not str(plate.coolant).startswith("water_glycol_50"):
+            warnings.append(
+                f"{card.part}: R_th(j-f) = {r_jc:g} K/W is the datasheet's, "
+                "measured with 50/50 water-glycol"
+                + (f" at {_q_ref:g} L/min" if _q_ref is not None else "")
+                + f"; this run has {plate.coolant} at {_q:g} L/min per module "
+                "and the value is NOT corrected — a smaller flow means a "
+                "hotter junction")
+        if plate.r_override_k_w is not None:
+            warnings.append(
+                f"{card.part} has no cold plate (its pin fins stand in the "
+                "coolant): the stated plate resistance is not used")
+            plate = replace(plate, r_override_k_w=None, r_override_coolant=None,
+                            r_override_flow_lpm=None)
+    else:
+        warnings += _interface_warnings(card, r_tim + r_spread)
 
-    dead_us = _f(req.get("dead_time_us"), "dead_time_us", default=0.5)
+    dead_us = _f(req.get("dead_time_us"), "dead_time_us",
+                 default=DEFAULT_DEAD_TIME_US)
     if dead_us < 0.0:
         raise ControllerRefusal("dead_time_us cannot be negative", ["dead_time_us"])
     dead_s = dead_us * 1e-6
-    v_gs_on = _f(req.get("v_gs_on_V"), "v_gs_on_V", default=18.0)
-    v_gs_off = _f(req.get("v_gs_off_V"), "v_gs_off_V", default=0.0)
+    v_gs_on = _f(req.get("v_gs_on_V"), "v_gs_on_V",
+                 default=card.v_gs_on_default_V)
+    v_gs_off = _f(req.get("v_gs_off_V"), "v_gs_off_V",
+                  default=card.v_gs_off_default_V)
     r_g = req.get("r_g_ext_ohm")
-    r_g = None if r_g is None else _f(r_g, "r_g_ext_ohm")
+    r_g = card.r_g_ref_ohm if r_g is None else _f(r_g, "r_g_ext_ohm")
     # Owner 2026-09-23: the switching energies may come from the vendor's
     # SPICE model instead of the datasheet curves — an OPTIONAL second
     # source, default "datasheet" (the card's own ``switching_source`` field
@@ -1438,12 +1581,13 @@ def solve_controller(req: Dict[str, Any]) -> Dict[str, Any]:
                                 + " or ".join(E_OSS_POLICIES), ["e_oss_policy"])
 
     setups: Dict[str, wf.ModulatorSetup] = {}
+    interleave = carrier_shifts(req, topo)
     for b in topo.bridges:
         setups[b.id] = wf.ModulatorSetup(
             f_elec_hz=f_el, f_carrier_hz=f_sw, v_dc_V=v_dc,
             modulation_index=m_by_bridge[b.id],
             samples_per_carrier=int(req.get("samples_per_carrier") or 24),
-            dead_time_s=dead_s,
+            dead_time_s=dead_s, carrier_shift_deg=interleave.get(b.id, 0.0),
             modulation=(pmod if b.kind == "three_phase_2l" else "sine"))
     u = setups[topo.bridges[0].id].grid()
     leg_current: Dict[Tuple[str, str], np.ndarray] = {}
@@ -1458,6 +1602,10 @@ def solve_controller(req: Dict[str, Any]) -> Dict[str, Any]:
     diverged = False
     per_leg: Dict[Tuple[str, str], Dict[str, Any]] = {}
     p_total = 0.0
+    # Module leads (terminals - chip): the leg current always runs through one
+    # switch position.  Their heat reaches the plate or the coolant and the
+    # efficiency, never the junction (the same rule as the IGBT modules).
+    r_lead = card.r_lead_ohm if bool(req.get("include_lead_resistance", True)) else 0.0
     t_case = plate.t_in_c
     t_cool_mean = plate.t_in_c
     ct: Optional[Dict[str, float]] = None
@@ -1475,6 +1623,13 @@ def solve_controller(req: Dict[str, Any]) -> Dict[str, Any]:
         # temperature-independent, so this reproduces the pre-2026-09-22
         # ColdPlate-only result bit-for-bit.
         cp = plate.resistance(t_wall_c=t_case)
+        if direct:
+            # the fluid itself is the reference of R_th(j-f); the cooling
+            # object still gives its mass flow, so its own temperature rise
+            cp = {**cp, "r_k_w": 0.0, "r_film_per_device_k_w": 0.0,
+                  "basis": (f"{card.part}: direct liquid cooling, R_th(j-f) runs "
+                            "from the junction to the fluid — no plate, no "
+                            "interface")}
         r_dev = r_jc + r_tim + r_spread + float(cp.get("r_film_per_device_k_w") or 0.0)
         per_leg = {}
         p_total = 0.0
@@ -1488,8 +1643,10 @@ def solve_controller(req: Dict[str, Any]) -> Dict[str, Any]:
                                   dead_time_s=dead_s, e_oss_policy=policy,
                                   switching_source=sw_src, r_g_off=r_g_off,
                                   l_sigma_nH=l_sig)
+                res["p_lead_W"] = (float(np.mean(leg_current[key] ** 2)) * r_lead
+                                   / max(int(b.devices_parallel), 1))
                 per_leg[key] = res
-                p_total += res["p_total_W"]
+                p_total += res["p_total_W"] + res["p_lead_W"]
         if getattr(plate, "plumbing", "shared") in ("parallel", "series"):
             ct = plate.case_temperature(p_total, cp)
             t_cool_mean, t_case = ct["t_coolant_mean_c"], ct["t_case_c"]
@@ -1518,13 +1675,30 @@ def solve_controller(req: Dict[str, Any]) -> Dict[str, Any]:
         t_j = t_j + 0.6 * (t_new - t_j)          # damped, R(T) is convex
     converged = iters < _MAX_ITER and not diverged
 
+    if f_el < LOW_OUTPUT_HZ and not diverged:
+        hold = (0.0, 0.0)
+        for b in topo.bridges:
+            npb = max(int(b.devices_parallel), 1)
+            i_top = max(abs(legs_spec[(b.id, lg.name)]["i_peak_A"]) for lg in b.legs)
+            h = _leg_losses(card=card, i_leg=np.full(4, i_top), n_par=npb, f_sw=f_sw,
+                            t_j_c=min(t_j, t_cap), v_dc=v_dc, v_gs_on=v_gs_on,
+                            v_gs_off=v_gs_off, r_g=r_g, dead_time_s=dead_s,
+                            e_oss_policy=policy, switching_source=sw_src,
+                            r_g_off=r_g_off, l_sigma_nH=l_sig)
+            d_on = min(0.5 * (1.0 + m_by_bridge[b.id]), 1.0)
+            p_d = (d_on * h["p_conduction_W"] + h["p_switching_on_W"]
+                   + h["p_switching_off_W"] + h["p_e_oss_W"]) / npb
+            hold = max(hold, (t_case + p_d * r_dev, p_d))
+        warnings.append(standstill_warning(
+            f_el=f_el, p_dev_W=hold[1], t_hold_c=hold[0], t_avg_c=t_j,
+            t_lim_c=card.t_j_max_c))
+
     # ── per switch / per device / per bridge ───────────────────────────────
     bridges_out: List[Dict[str, Any]] = []
     split: Dict[str, float] = {"conduction_W": 0.0, "third_quadrant_W": 0.0,
-                               "switching_W": 0.0, "e_oss_W": 0.0}
+                               "switching_W": 0.0, "e_oss_W": 0.0, "lead_W": 0.0}
     t_j_max_seen = -1e9
     i_dev_max = 0.0
-    extrapolated = False
     card_notes: List[str] = []
     for b in topo.bridges:
         legs_out = []
@@ -1537,10 +1711,10 @@ def solve_controller(req: Dict[str, Any]) -> Dict[str, Any]:
             tj = t_case + p_dev * r_dev
             t_j_max_seen = max(t_j_max_seen, tj)
             i_dev_max = max(i_dev_max, r["i_device_rms_A"])
-            extrapolated = extrapolated or r["extrapolated"]
             if not card_notes:
                 card_notes = list(r["notes"])
-            pb += r["p_total_W"]
+            pb += r["p_total_W"] + r["p_lead_W"]
+            split["lead_W"] += r["p_lead_W"]
             for k in ("conduction", "third_quadrant", "switching"):
                 split[k + "_W"] += r["p_" + k + "_W"]
             split["e_oss_W"] += r["p_e_oss_W"]
@@ -1551,6 +1725,7 @@ def solve_controller(req: Dict[str, Any]) -> Dict[str, Any]:
                 "i_device_rms_A": round(r["i_device_rms_A"], 1),
                 "i_device_peak_A": round(r["i_device_peak_A"], 1),
                 "p_conduction_W": round(r["p_conduction_W"], 1),
+                "p_lead_W": round(r["p_lead_W"], 1),
                 "p_third_quadrant_W": round(r["p_third_quadrant_W"], 1),
                 "p_switching_W": round(r["p_switching_W"], 1),
                 "p_switching_on_W": round(r["p_switching_on_W"], 1),
@@ -1571,11 +1746,12 @@ def solve_controller(req: Dict[str, Any]) -> Dict[str, Any]:
     # ── DC link ────────────────────────────────────────────────────────────
     states, currents, avg_states = [], [], []
     for b in topo.bridges:
-        st = setups[b.id]
+        v_ph = {lg.name: legs_spec[(b.id, lg.name)]["v_phase_deg"] for lg in b.legs}
+        on = wf.bridge_states(b, setups[b.id], u, v_ph)
+        avg = wf.bridge_states(b, setups[b.id], u, v_ph, average=True)
         for lg in b.legs:
-            spec = legs_spec[(b.id, lg.name)]
-            states.append(wf.switch_states(st, u, spec["v_phase_deg"]))
-            avg_states.append(wf.switch_average(st, u, spec["v_phase_deg"]))
+            states.append(on[lg.name])
+            avg_states.append(avg[lg.name])
             currents.append(leg_current[(b.id, lg.name)])
     # the bus MEAN takes the cell-exact on-times (the grid-snapped `states`
     # bias it at low modulation) and the bridge's own loss; the ripple stays
@@ -1629,11 +1805,7 @@ def solve_controller(req: Dict[str, Any]) -> Dict[str, Any]:
             f"unclamped one and it is a LOWER bound")
     if warnings_rth:
         warnings.append(warnings_rth)
-    if extrapolated:
-        warnings.append(
-            f"each device carries more current than the {card.part} card's "
-            "switching-energy curves cover — the energies above their last "
-            "tabulated point were linearly extrapolated")
+    warnings += out_of_data_warnings(card.part, per_leg.values())
 
     if sw_src == "spice" and card.spice_deviation_line():
         warnings.append(f"{card.part}: {card.spice_deviation_line()} — used as is "
@@ -1686,7 +1858,7 @@ def solve_controller(req: Dict[str, Any]) -> Dict[str, Any]:
 
     def _v_sd(arr: np.ndarray) -> np.ndarray:
         n0 = max(int(topo.bridges[0].devices_parallel), 1)
-        return np.array([_vsd1(float(x) / n0) for x in arr])
+        return wf.on_ladder(lambda x: _vsd1(x / n0), arr)
 
     dead_n = wf.dead_samples_for(st0)
     if dead_us > 0 and dead_n < 1:
@@ -1695,8 +1867,21 @@ def solve_controller(req: Dict[str, Any]) -> Dict[str, Any]:
             "waveform grid, so it is not drawn on the chart; the LOSS it causes "
             "is integrated analytically and IS in the numbers")
     waves = wf.coil_waveforms(
-        bridges=topo.bridges, setup=st0, legs=legs_spec, r_ds_ohm=r_ds / max(n_par, 1),
-        v_sd=_v_sd, dead_samples=dead_n)
+        bridges=topo.bridges, setup=st0, legs=legs_spec,
+        r_ds_ohm=(r_ds + r_lead) / max(n_par, 1),
+        v_sd=_v_sd, dead_samples=dead_n, carrier_shift_deg=interleave)
+    # ── is the link high enough, and still on the empty pack ───────────────
+    f_dt = min(2.0 * dead_s * f_sw, 1.0)
+    r_mean = float(np.mean([r["r_ds_on_mohm"] for r in per_leg.values()])) * 1e-3
+
+    def _drop_of(n: int) -> Callable[[float, float], float]:
+        return lambda i, d: (((1.0 - f_dt) * r_mean + r_lead) * i / n
+                             + (f_dt * _vsd1(i / n) if f_dt > 0.0 else 0.0))
+
+    link_out = link_voltage_block(
+        topo=topo, legs_spec=legs_spec, m_by_bridge=m_by_bridge, v_dc=v_dc,
+        f_sw=f_sw, dead_s=dead_s, m_lin=m_lin, pmod=pmod, drop_of=_drop_of,
+        pack_v_min=req.get("_pack_v_min_V"), warnings=warnings)
     waves["dead_time_error_V"] = round(
         float(dead_us * 1e-6 * st0.f_carrier_eff_hz
               * (v_dc + 2.0 * _vsd1(i_ph / a_par * math.sqrt(2.0)
@@ -1706,6 +1891,11 @@ def solve_controller(req: Dict[str, Any]) -> Dict[str, Any]:
     # PQFN/source-down part's path is pad -> PCB copper -> air; state clearly
     # which resistance the solve actually used) ────────────────────────────
     cooling_notes: List[str] = []
+    if direct:
+        cooling_notes.append(
+            f"{card.part} is direct liquid cooled: T_j = mean coolant "
+            f"temperature + P x R_th(j-f) {r_jc:g} K/W; no thermal interface "
+            "and no cold plate exist in this path")
     if cooling_mode in ("air_forced", "air_still"):
         r_ja = card.r_th_ja_k_w
         if r_ja is not None:
@@ -1745,7 +1935,8 @@ def solve_controller(req: Dict[str, Any]) -> Dict[str, Any]:
                       if n_3ph >= 2 else None),
         "bridges": bridges_out,
         "losses": {
-            "conduction_W": round(split["conduction_W"], 1),
+            "conduction_W": round(split["conduction_W"] + split["lead_W"], 1),
+            "lead_W": round(split["lead_W"], 1),        # inside conduction_W
             "third_quadrant_W": round(split["third_quadrant_W"], 1),
             "switching_W": round(split["switching_W"], 1),
             "e_oss_W": round(split["e_oss_W"], 1),
@@ -1799,8 +1990,11 @@ def solve_controller(req: Dict[str, Any]) -> Dict[str, Any]:
             "r_th_jc_k_w": r_jc,
             "r_th_jc_basis": ("request_assumption" if warnings_rth
                               else card.r_th_jc_basis),
-            "r_tim_k_w": r_tim,
+            "r_tim_k_w": r_tim, "r_tim_basis": tim_basis,
             "r_spread_k_w": r_spread,
+            # what the published resistance runs to: the case (grease and a
+            # plate follow), or the coolant itself (nothing follows)
+            "r_th_reference": "fluid" if direct else "case",
             "r_coldplate_k_w": round(float(cp["r_k_w"]), 5),
             "r_film_per_device_k_w": round(
                 float(cp.get("r_film_per_device_k_w") or 0.0), 5),
@@ -1828,6 +2022,7 @@ def solve_controller(req: Dict[str, Any]) -> Dict[str, Any]:
                      "IGBT/diode pair it would be the diode's share"),
         },
         "ripple": ripple_out,
+        "link_voltage": link_out,
         "efficiency": {
             "inverter": None if eta_inv is None else round(eta_inv, 5),
             "inverter_definition": ("(P_ac - P_loss) / P_ac — generator: the "
@@ -1940,6 +2135,10 @@ def solve_controller(req: Dict[str, Any]) -> Dict[str, Any]:
             "conduction is integrated over the whole period because with "
             "synchronous rectification the leg current is always in a channel; "
             "the duty only decides WHICH switch carries it",
+        ] + ([
+            f"module lead resistance {r_lead * 1e3:g} mOhm per switch position "
+            "(terminals - chip, datasheet) is inside the conduction loss; it "
+            "heats the coolant, not the junctions"] if r_lead > 0.0 else []) + [
             "one hard turn-on, one hard turn-off and one body-diode recovery "
             "per carrier period per leg",
             ("E_oss is reported but NOT added: the datasheet E_on is a "

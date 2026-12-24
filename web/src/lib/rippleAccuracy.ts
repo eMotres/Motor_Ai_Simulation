@@ -77,3 +77,19 @@ export function canRefineRipple(s: RippleSummary | null | undefined): boolean {
   const q = quotedRipple(s);
   return q.value != null && !q.refined && q.accurate === false;
 }
+
+/**
+ * May the answer of "Refine ripple" ride on this summary?  It is asked for one point and takes minutes: another Run, another duty or
+ * a current typed but not run made it the ripple of a point it was not solved at.  Two witnesses: the run on the card is still the one
+ * it was asked for, and its mean torque is the one of the refined solve (a finer gap moves it by about 1 %; 3 % or a tenth of the
+ * ripple swing is allowed).  Unknown torque = the first witness alone.
+ */
+export function refinedFitsRun(
+  block: RippleRefined | null | undefined, torque: number | null | undefined, sameRun: boolean,
+): boolean {
+  if (!block || !sameRun) return false;
+  const a = num(block.T_avg_Nm), b = num(torque);
+  if (a == null || b == null) return true;
+  const off = Math.abs(Math.abs(a) - Math.abs(b));          // a generator's card shows the torque positive
+  return off <= Math.max(0.03 * Math.abs(b), 0.1 * Math.abs(num(block.T_ripple_pp_Nm) ?? 0));
+}

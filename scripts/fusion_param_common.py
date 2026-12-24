@@ -261,7 +261,8 @@ def rewrite_expression(expr: str, subs: Dict[str, str]) -> Tuple[str, List[str]]
 
 def num(value: float) -> str:
     """The number the way Fusion/Parameter I/O writes it: no trailing zeros."""
-    return "%g" % float(value)
+    v = float(value)
+    return "%d" % v if v.is_integer() and abs(v) < 2.0 ** 53 else "%.12g" % v       # %g would keep six digits only
 
 
 def expr_str(value: float, unit: str) -> str:

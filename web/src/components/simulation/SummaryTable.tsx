@@ -629,11 +629,13 @@ const SummaryTable: React.FC<Props> = ({ summary, loading, fromSweep, liveOp, re
     const ac = new AbortController();
     void fetchBearingLosses({ rpm: sumRpm, rotorMassKg: sumMass,
                               signal: ac.signal })
-      .then(r => { if (!ac.signal.aborted) setMech(r); });
+      .then(r => { if (!ac.signal.aborted && asked === 0) setMech(r); });
     // A machine change must re-ask: another motor has other bearings.
+    let asked = 0;                         // only the newest answer counts: an earlier one is about the motor before
     const on = () => {
-      void fetchBearingLosses({ rpm: sumRpm, rotorMassKg: sumMass })
-        .then(setMech);
+      const mine = ++asked;
+      void fetchBearingLosses({ rpm: sumRpm, rotorMassKg: sumMass, signal: ac.signal })
+        .then(r => { if (!ac.signal.aborted && mine === asked) setMech(r); });
     };
     window.addEventListener('family-changed', on);
     window.addEventListener('family-context-changed', on);

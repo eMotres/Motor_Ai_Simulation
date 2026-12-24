@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildComparisonModel, bestValueColor, comparisonTableColumns, shouldSuppressMixedBasisColor } from '../comparisonModel.ts';
+import { buildComparisonModel, bestValueColor, comparisonTableColumns, resultNumber, shouldSuppressMixedBasisColor } from '../comparisonModel.ts';
 
 // Exact Stage 1 algorithms from the immutable ComparePanel baseline. These are
 // executed as an oracle; the assertions below compare production model output,
@@ -122,4 +122,25 @@ test('Stage 1 mixed-mass warning uses the whole library even when the selected e
   assert.equal(shouldSuppressMixedBasisColor(selectedValue, true, true), true, 'an unselected full-mass library row suppresses colour');
   assert.equal(shouldSuppressMixedBasisColor(selectedValue, true, false), false);
   assert.equal(shouldSuppressMixedBasisColor(undefined, true, true), false);
+});
+
+test('an empty result field and a loss that was not solved are no numbers, so they never win a column', () => {
+  const none = { T_ripple_pct: null, P_mag_W: 0, P_solid_W: 0, P_core_W: 12, solid_loss_not_solved: true };
+  const some = { T_ripple_pct: 3.1, P_mag_W: 2, P_solid_W: 5, P_core_W: 11, solid_loss_not_solved: false };
+  assert.equal(resultNumber(none, 'T_ripple_pct'), undefined);
+  assert.equal(resultNumber(none, 'P_mag_W'), undefined);
+  assert.equal(resultNumber(none, 'P_core_W'), 12);
+  assert.equal(resultNumber({ ...none, solid_loss_not_solved: undefined }, 'P_mag_W'), 0, 'a solved zero stays a zero');
+  assert.equal(resultNumber(undefined, 'P_core_W'), undefined);
+  for (const key of ['T_ripple_pct', 'P_solid_W']) {
+    const model = buildComparisonModel([none, some], [{ key, kind: 'result', better: 'lo', value: (r) => resultNumber(r, key) }]);
+    assert.deepEqual(model.extents[key], { min: some[key], max: some[key] });
+    assert.equal(bestValueColor(resultNumber(none, key), 'lo', model.extents[key]), null);
+  }
+});
+
+test('Compare reads its stored numbers through that rule', async () => {
+  const { readFileSync } = await import('node:fs');
+  const src = readFileSync(new URL('../ComparePanel.tsx', import.meta.url), 'utf8');
+  assert.match(src, /r\.derive \? r\.derive\(src\) : resultNumber\(src, r\.key\)/);
 });

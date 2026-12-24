@@ -6,9 +6,12 @@
 // integrating the bridge's switch states.  That costs minutes.  This costs
 // microseconds, and it is the SAME model with the switching taken out:
 //
-//   P_mech   = |T(knobs)| · ω                      (torque from the passport)
-//   P_loss   = copper + iron + magnet               (+ the measured PWM deltas
-//                                                    when the PWM toggle is on)
+//   P_mech   = |T(knobs)| · ω + iron + magnet       what the SHAFT takes: the
+//                                                   passport's torque is a field
+//                                                   torque, and the losses of the
+//                                                   rotation brake the shaft on
+//                                                   top of it
+//   P_loss   = copper + iron + magnet
 //   P_charge = P_mech − P_loss                      IDEAL BRIDGE: no dead time,
 //                                                   no device conduction or
 //                                                   switching loss, no DC-link
@@ -31,7 +34,7 @@
 // src/motor_ai_sim/simulation/battery.py defaults them, and say so, so a
 // number nobody measured never reaches a tile looking like one that was.
 
-import { scaleMotor, maxCurrent, turnsFactor, type Passport, type PackSpec, type Knobs, type ScaledResult } from './motorScaling';
+import { scaleMotor, maxCurrent, turnsFactor, type Passport, type PackSpec, type Knobs, type ScaledResult } from './motorScaling.ts';
 
 /** Linear-modulation ceiling with 3rd-harmonic (or space-vector) injection —
  *  the same MAX_MODULATION_INDEX the solver refuses above. */
@@ -161,7 +164,10 @@ export function chargeAt(p: Passport, k: Knobs, poles?: number,
     return { ...NO_CHARGE };
   }
   const r = res ?? scaleMotor(p, k, poles);
-  const P_mech = Math.abs(r.P_mech_W);
+  // The iron and magnet loss are paid by the shaft, on top of T·ω; only the
+  // copper loss comes off the power into the pack (twin of charge_analytic.py
+  // charge_at, the generator side of shaft_convention.py).
+  const P_mech = Math.abs(r.P_mech_W) + r.P_fe_W + r.P_mag_W;
   const P_loss = r.P_loss_W;
   const P = P_mech - P_loss;                       // ideal bridge
   const R = pack.R_pack_ohm;

@@ -66,3 +66,18 @@ test('the optimiser panel calls the backend with the selected objectives and sho
   assert.match(rd('../propellerDesignApi.ts'), /'\/optimize'/);
   assert.match(en.propOptTip, /not one weighted number/);
 });
+
+test('the speed curve marks the rows the evaluation would refuse, in both languages', async () => {
+  const parts = rd('../../components/propellers/DesignerParts.tsx');
+  const curve = parts.slice(parts.indexOf('export function CurveChart'), parts.indexOf('export function ParetoView'));
+  assert.match(curve, /<CurveProblems problems=\{curveProblems\(c\.rows\)\}/);
+  assert.equal((curve.match(/dot=\{mark\}/g) || []).length, 2);
+  assert.match(parts, /t\('propCurveProblem'/);
+  // the Mission page shows the same chips for an own propeller: in the row details and for the refined one
+  const mission = rd('../../components/propellers/MissionParts.tsx');
+  assert.equal((mission.match(/<CurveProblems problems=\{sectionDataRanges\(/g) || []).length, 2);
+  const names = [...LIB.match(/CURVE_PROBLEM_FLAGS = \[([^\]]+)\]/)[1].matchAll(/'([a-z_]+)'/g)].map((m) => m[1]);
+  assert.ok(names.length >= 5);
+  for (const n of names) for (const l of [en, zh]) assert.ok(l[`propFlag_${n}`] && l[`propFlagTip_${n}`], n);
+  assert.ok(en.propCurveProblem && zh.propCurveProblem);
+});

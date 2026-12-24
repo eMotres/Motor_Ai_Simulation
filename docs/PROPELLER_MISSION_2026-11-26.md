@@ -95,3 +95,19 @@ compares every deterministic field of two existing `optimize()` inputs with the 
   provenance), `<run_id>.progress.json` (while queued/running, or a run whose terminal write failed), and the stage-2 optimiser
   records `<run_id>.opt/seed<k>/<opt run id>.jsonl` (`propeller-eval-1`, one line per evaluation incl. failures) + `.run.json`,
   linked from the mission result by `refined[k].optimizer_run_id`. Retention removes the oldest beyond 100 ended runs per workspace.
+
+## Model version 2 (review 2026-12-24)
+Runs carry `version`; the page marks a run of another version.
+- **Cooling air.** Motor in the slipstream: `hypot(V cos a, V sin a + 2 s v_i)` with the slipstream factor s of the motor (its bench value, else 0.4),
+  the same rule as the S1 rating. Before: flight speed plus the full induced velocity (hover: s = 0.5), and a fixed 5 m/s for the thrust limits.
+- **Tip Mach number** in level flight = advancing blade, `hypot(pi n D + V cos a, V sin a) / a`. Before: rotation only.
+- **Continuous limits** = `propeller_s1.continuous_limits` (winding 180 degC, or what the configuration states). Before: the insulation class, 200 degC.
+- **Battery presets** in ohm * Ah: li-ion 0.062, LiPo / LiHV 0.012. Before: 0.015 / 0.004, the resistance of a cell without its capacity.
+- **Section data.** The flags of an own propeller's curve carry the speeds they cover; speeds with unsolved elements are left out.
+
+- **Section tables.** Every converged point of the solver is in the tables. Before, 26 of 63 ended at 5 to 13 deg at the first gap of two failed angles
+  (static thrust of a measured 11 in propeller -28 %, now -1 %), and nine tables were missing.
+
+Still open (choices): own propellers (calculated) and catalogue propellers (measured) share one ranking, and the calculated hover power at equal
+thrust is 5 % too low at a blade Reynolds number of 80,000 and 7 to 31 % too high at 38,000 to 23,000; the open-circuit voltage is linear in the state of charge (a li-ion cell at 15 % has about 3.4 V,
+the line gives 3.0 V); no wind, no climb, no reserve besides `usable`.

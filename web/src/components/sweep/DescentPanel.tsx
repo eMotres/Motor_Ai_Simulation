@@ -22,8 +22,11 @@ import {
   ScatterChart, Scatter, ZAxis, LabelList,
 } from 'recharts';
 import Scatter3D from './Scatter3D';
-import { useMotorStore } from '../../stores/motorStore';
+import { designApplied, useMotorStore } from '../../stores/motorStore';
 import { appliedSaveLine } from '../../lib/appliedAutoSave';
+import type { OptimizerApplyResult } from '../../lib/optimizerApply';
+import { draftNotice } from '../../lib/sweepApplyLocked';
+import { lineWeightText } from '../../lib/lineWeights';
 import SavedRuns from './SavedRuns';
 
 /**
@@ -116,10 +119,17 @@ const DescentPanel: React.FC<{ chartsOnly?: boolean }> = ({ chartsOnly = false }
     setVerifying(true); setVerifyMsg('Verifying at standard 6×…');
     const r = await verifyAndApplyDescentPoint(target, pt);
     setVerifying(false);
-    setVerifyMsg(r.ok ? (r.provenance === 'legacy_unpinned'
+    const done = r.provenance === 'legacy_unpinned'
       ? '6× verified on the current machine (run predates pinning); applied'
-      : '6× verified; applied') : `Not applied: ${r.error}`);
-    if (r.ok) setApplied(true);
+      : '6× verified; applied';
+    setVerifyMsg(r.ok ? (r.draftFrom ? `${done}. ${draftNotice(r.draftFrom)}` : done) : `Not applied: ${r.error}`);
+  };
+  // "Applied" is said only when the geometry was written; a refusal (locked sheet, value out of range) shows the server's reason.
+  const applyChecked = async (run: () => Promise<OptimizerApplyResult>): Promise<boolean> => {
+    setVerifyMsg(null);
+    const r = await run();
+    setVerifyMsg(r.ok ? (r.draftFrom ? draftNotice(r.draftFrom) : null) : `Not applied: ${r.error}`);
+    return r.ok;
   };
 
   // Re-hydrate the last run's charts from the backend on mount (survives reload).
@@ -144,6 +154,9 @@ const DescentPanel: React.FC<{ chartsOnly?: boolean }> = ({ chartsOnly = false }
   // User-picked scatter point (click-to-select) — when set, "Apply" applies THIS
   // design instead of the optimiser's auto-best.
   const [selectedPt, setSelectedPt] = useState<any | null>(null);
+  // A pick and the line under the buttons belong to the run they were made on.
+  const shownRun = (descentState as any)?.run_id ?? '';
+  useEffect(() => { setSelectedPt(null); setVerifyMsg(null); }, [shownRun]);
   // Objective-chart Y (efficiency) scaling: Auto re-fits to the meaningful designs
   // as the run progresses; Manual fixes a range (the low infeasible points are not
   // informative, so cut them).
@@ -246,7 +259,7 @@ const DescentPanel: React.FC<{ chartsOnly?: boolean }> = ({ chartsOnly = false }
   const [currentBump, setCurrentBump] = useState(10);   // 2nd baseline current = I·(1+pct/100)
   // FEM frames/period and every other solve setting: the run settings above (server-resolved), the SAME the run receives.
   const steps = rs.resolved?.settings.steps_per_period ?? 0;
-  const [applied, setApplied] = useState(false);
+  const applied = useMotorStore(designApplied);
   // Algorithm: CMA-ES (derivative-free, noise-robust, default) vs the original
   // finite-difference gradient descent.
   const [algorithm, setAlgorithm] = useState<'cmaes' | 'gradient'>('cmaes');
@@ -522,7 +535,6 @@ const DescentPanel: React.FC<{ chartsOnly?: boolean }> = ({ chartsOnly = false }
     const rsReq = rs.verify();        // the tabs may have changed since the line was shown: the run uses what the line shows
     if (!rsReq) { setRsStale(RS_STALE); return; }
     setRsStale(null);
-    setApplied(false);
     setLastOptSnapshot(optInputs);   // snapshot the inputs this run launches with
     localRun.current = true;
     try {
@@ -541,7 +553,7 @@ const DescentPanel: React.FC<{ chartsOnly?: boolean }> = ({ chartsOnly = false }
 
   // Manual "continue in the same direction": re-center on the optimum, run once more
   // (Auto-walk off → a single backend round).
-  const continueWalk = async () => { if (!certified) return; await applyDescentBest(); await launch(); };
+  const continueWalk = async () => { if (certified && await applyChecked(applyDescentBest)) await launch(); };
   // Change-diff actions: warm-start re-uses continueWalk (apply best → relaunch on the
   // new inputs); "from scratch" relaunches from the current geometry; dismiss snoozes.
   const reoptScratch = () => { void launch(); };
@@ -1080,9 +1092,9 @@ const DescentPanel: React.FC<{ chartsOnly?: boolean }> = ({ chartsOnly = false }
               {/* The Pareto answer, one line, next to the objective's own. */}
               {pareto && (
                 <Tooltip placement="top" title={
-                  `F is the perpendicular distance above the baseline line; on this machine its `
-                  + `normal is 99.9998% along the efficiency axis (1 pp of η = 4.97 Nm/kg ≈ half this `
-                  + `machine's torque density) and ripple below the gate earns nothing — so F ≤ 0 does `
+                  `F is the perpendicular distance above the baseline line`
+                  + `${lineWeightText(bline) ? `; ${lineWeightText(bline)}` : ''}, `
+                  + `and ripple below the gate earns nothing — so F ≤ 0 does `
                   + `NOT mean "nothing better". ▲ marks candidates at least as good as the starting `
                   + `design on torque, ripple AND efficiency; ${pareto.n_front ?? 0} of `
                   + `${pareto.n_candidates ?? 0} are on the non-dominated front. Only this run's own `
@@ -1263,7 +1275,7 @@ const DescentPanel: React.FC<{ chartsOnly?: boolean }> = ({ chartsOnly = false }
             <>
               {certified && selectedPt.sampling_quality === 'standard' ? (
                 <Button variant="outlined" color="success" size="small" startIcon={<PlayArrowIcon />}
-                  onClick={async () => { await applyDescentPoint(selectedPt); setApplied(true); }}>
+                  onClick={() => { void applyChecked(() => applyDescentPoint(selectedPt)); }}>
                   Apply picked point to geometry
                 </Button>
               ) : (
@@ -1279,13 +1291,13 @@ const DescentPanel: React.FC<{ chartsOnly?: boolean }> = ({ chartsOnly = false }
                 ripple {selectedPt.ripple != null ? Number(selectedPt.ripple).toFixed(2) : '—'}%
               </Typography>
               <Button variant="text" size="small" color="inherit"
-                onClick={() => { setSelectedPt(null); setApplied(false); }}>clear pick</Button>
+                onClick={() => setSelectedPt(null)}>clear pick</Button>
             </>
           ) : certified ? (
             <Button variant="outlined" color="success" size="small"
               startIcon={applied ? <CheckCircleIcon /> : <PlayArrowIcon />}
               disabled={applied}
-              onClick={async () => { await applyDescentBest(); setApplied(true); }}>
+              onClick={() => { void applyChecked(applyDescentBest); }}>
               {applied ? 'Applied to geometry' : 'Apply best to geometry'}
             </Button>
           ) : (

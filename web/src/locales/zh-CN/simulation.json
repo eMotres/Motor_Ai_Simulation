@@ -185,6 +185,7 @@
   "propChartCurvesTip": "等转速步长下的扭矩和推力，并叠加电机扭矩上限；曲线与上限相交处即工作转速。",
   "propChartTorque": "扭矩，N·m",
   "propChartLimit": "扭矩上限",
+  "propCurveProblem": "{what}：{from} 至 {to} rpm",
   "propZones": "按制造后的各区",
   "propZonesTip": "所选翼型、制造限值前后的厚度比、后缘厚度以及起作用的限值。",
   "propZoneCol": "区域",
@@ -663,5 +664,6 @@
   "propMissionExtendBelow": "试验以下曲线，%",
   "propMissionExtendBelowTip": "按此比例将目录曲线延伸到最低试验转速以下，沿用最低试验行的推力和扭矩系数（外推，有标记）。0 = 关闭；不超过最高试验转速。",
   "propMissionFlag_extrapolated_below_test": "曲线在最低试验转速 {rpm} rpm 以下为外推（系数不变）；该转速以下的点为估算。",
+  "propMissionOutdated": "该结果由旧版模型计算。请重新运行以获得当前数值。",
   "propMissionKind_duties": "基于已存工况的估算"
 }

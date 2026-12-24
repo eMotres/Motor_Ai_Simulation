@@ -359,15 +359,15 @@ def compute_iso6336_load_factors(
     # ISO 6336-1:2019 cl. 6.5.2 subcritical resonance limit N_S
     n_s = 0.85 if f_m_per_mm >= 100.0 else (0.5 + 0.35 * math.sqrt(max(f_m_per_mm, 0.0) / 100.0))
     k_res = 1.0 + cv1 * b_p + cv2 * b_f + cv4 * b_k
-    k_sup = min(cv5 * b_p + cv6 * b_f + cv7, 2.0)                      # 2019 edition: at most 2 outside the resonance range
-    if res_N <= n_s:
-        k_v = min(1.0 + c_v_k * res_N, 2.0)
-    elif res_N <= 1.15:
+    if n_s < res_N <= 1.15:
         k_v = k_res
-    elif res_N >= 1.5:
-        k_v = k_sup
     else:
-        k_v = k_sup + (k_res - k_sup) * (1.5 - res_N) / (1.5 - 1.15)
+        k_v = 1.0 + c_v_k * res_N if res_N <= n_s else cv5 * b_p + cv6 * b_f + cv7
+        if k_v > 2.0:                                                  # 2019 edition: at most 2 outside the resonance range
+            k_v = 2.0
+            flags.append("dynamic_factor_capped_at_2_outside_the_resonance_range")
+        if 1.15 < res_N < 1.5:
+            k_v += (k_res - k_v) * (1.5 - res_N) / (1.5 - 1.15)
     k_v = max(k_v, 1.0)
 
     # ISO 6336-1 cl. 7.5 Method C K_Hbeta / K_Fbeta
@@ -448,6 +448,11 @@ def compute_iso6336_load_factors(
             "N_s": n_s,
             "m_red_kg_mm": m_red,
             "K_v_method": "Method B (ISO 6336-1:2019 cl. 6.5)",
+            **({} if g2.is_internal or mesh_forces.n_parallel_paths == 1 else {"K_v_planets": (
+                "All planets mesh in phase: the full exciting force acts on the sun."
+                if g1.z % mesh_forces.n_parallel_paths == 0 else
+                "The planets mesh one after the other (sun teeth not divisible by the number of planets): their exciting "
+                "forces partly cancel, K_v is on the safe side. The resonance speed is the same.")}),
             "K_Hbeta_method": "Method C (ISO 6336-1:2019 cl. 7.5)",
             "K_alpha_method": "Method B (ISO 6336-1:2019 cl. 8.3)",
         },

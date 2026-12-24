@@ -4,6 +4,7 @@ Every expected number is written out from the named rule or from plain statics i
 back from the function under test. Published rule used where the ISO text is not public: ABS Rules, "Gears",
 Part 4 Chapter 3 Section 1 Appendix 1 (rating of cylindrical gears, follows ISO 6336).
 """
+import cmath
 import math
 from dataclasses import replace
 
@@ -354,9 +355,12 @@ def test_dynamic_factor_is_at_most_two_outside_the_resonance_range():
     # ISO 6336-1:2019, see H. Dinner, Gear Technology, June 2021, p. 56.
     gears = [spur(25, accuracy_grade=11), spur(50, accuracy_grade=11)]
     n_e1 = load_factors(*gears, torque=6.0, rpm=1.0)[0].applicability_evidence["n_E1_rpm"]
-    k_v = [load_factors(*gears, torque=6.0, rpm=n * n_e1)[0].K_v for n in (0.55, 1.0, 1.15, 1.151, 1.5, 3.0)]
+    factors = [load_factors(*gears, torque=6.0, rpm=n * n_e1)[0] for n in (0.55, 1.0, 1.15, 1.151, 1.5, 3.0, 0.01)]
+    k_v = [lf.K_v for lf in factors]
     assert k_v[0] == k_v[4] == k_v[5] == 2.0
     assert k_v[1] == k_v[2] > 2.0 and k_v[3] == pytest.approx(k_v[2], rel=0.01)          # no step at the end of the range
+    capped = ["dynamic_factor_capped_at_2_outside_the_resonance_range" in lf.flags for lf in factors]
+    assert capped == [True, False, False, True, True, True, False]                       # the cap is always said
 
 
 @pytest.mark.parametrize("planets", [1, 3, 4])
@@ -369,6 +373,15 @@ def test_resonance_speed_of_a_sun_is_that_of_the_sun_against_all_its_planets(pla
     x_s, x_p = 1.0, -m_s / (planets * m_p)                                              # no net momentum
     assert m_s * w ** 2 * x_s == pytest.approx(planets * k * (x_s - x_p), rel=1e-9)
     assert m_p * w ** 2 * x_p == pytest.approx(k * (x_p - x_s), rel=1e-9)
+
+
+@pytest.mark.parametrize("z_sun, planets", [(20, 3), (21, 3), (22, 4), (20, 4)])
+def test_the_result_says_whether_the_planets_excite_the_sun_together(z_sun, planets):
+    # Phase of planet i on the sun: 2 pi z_sun i / p. The first harmonics add up only if p divides z_sun.
+    force = abs(sum(cmath.exp(2j * math.pi * z_sun * i / planets) for i in range(planets))) / planets
+    note = load_factors(spur(z_sun), spur(30), torque=6.0 * planets, n_paths=planets)[0].applicability_evidence["K_v_planets"]
+    assert note.startswith("All planets mesh in phase" if force > 0.5 else "The planets mesh one after the other")
+    assert "K_v_planets" not in load_factors(spur(z_sun), spur(30))[0].applicability_evidence
 
 
 @pytest.mark.parametrize("torque, hf1, alpha", [(30.0, 1.25, 20.0), (7.5, 1.25, 20.0), (0.75, 1.25, 20.0), (30.0, 1.5, 20.0),

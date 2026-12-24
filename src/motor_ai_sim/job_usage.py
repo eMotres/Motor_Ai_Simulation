@@ -178,7 +178,7 @@ class Meter:
         self.last_rate_cores = 0.0
 
     def live(self) -> Dict[str, Any]:
-        return {"cpu_s": round(self.cpu_s, 1), "peak_rss": self.peak_rss,
+        return {"machine": self.machine, "cpu_s": round(self.cpu_s, 1), "peak_rss": self.peak_rss,
                 "wall_s": round(time.time() - self.t0, 1),
                 "cpu_rate": round(self.last_rate_cores, 3), "rss": int(self.last_rss)}
 

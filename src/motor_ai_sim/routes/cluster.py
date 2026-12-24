@@ -182,9 +182,18 @@ def app_view(_admin: dict = Depends(require_admin)) -> Dict[str, Any]:
 
 
 @router.post("/cluster/jobs/{run_id}/stop")
-def stop_job(run_id: str, _admin: dict = Depends(require_admin)):
-    from motor_ai_sim import jobs as _J
-    return _J.cancel_run(run_id, requester="", is_admin=True)
+def stop_job(run_id: str, body: Optional[Dict[str, Any]] = Body(default=None), _admin: dict = Depends(require_admin)):
+    """Stop one row of the panel's job list (``{"owner": ...}`` = whose row).  The list comes from the compute worker, so the
+    Stop goes there too: in the API process there is no job to stop, and it used to answer "cancelled" all the same."""
+    from motor_ai_sim import roles, worker_client
+    from motor_ai_sim.routes.worker_state import stop_listed_job
+    owner = str((body or {}).get("owner") or "")
+    if not roles.is_api():
+        return stop_listed_job(run_id, owner)
+    try:
+        return worker_client.stop_job(run_id, owner)
+    except worker_client.WorkerSilent as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
 
 
 # ── usage accounting (motor_ai_sim.job_usage) ────────────────────────────────

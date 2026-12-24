@@ -578,10 +578,13 @@ def jobs_view(local: bool = False) -> Dict[str, Any]:
     for it in snap.get("items") or []:
         body = it.get("body") if isinstance(it.get("body"), dict) else {}
         agent = body.get("agent") if isinstance(body.get("agent"), dict) else None
+        target = it.get("target") if isinstance(it.get("target"), dict) else {}
         row = {"run_id": it.get("run_id"), "owner": it.get("owner"),
                "kind": it.get("kind"), "state": it.get("state"),
                "position": it.get("position"), "elapsed_s": it.get("elapsed_s"),
                "waited_s": it.get("waited_s"),
+               "die": target.get("die"), "config": target.get("config"),
+               "queued_at": it.get("queued_at"), "started_at": it.get("started_at"),
                "agent": (agent or {}).get("client_name") if agent else None}
         e = _P.registry().entry(str(it.get("run_id") or ""), owner=str(it.get("owner") or ""))
         if e is not None:
@@ -593,6 +596,7 @@ def jobs_view(local: bool = False) -> Dict[str, Any]:
             from motor_ai_sim import job_usage as _U
             lv = _U.live(str(it.get("run_id") or ""), str(it.get("owner") or ""))
             if lv:
+                row["machine"] = lv.get("machine") or ""
                 row["cpu_s"] = lv["cpu_s"]
                 # current rate (cores in use right now) and current RSS --
                 # NOT the cumulative cpu_s / peak_rss above. routes/cluster.py

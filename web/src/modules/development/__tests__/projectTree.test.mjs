@@ -27,3 +27,9 @@ test('our own company is not shown as a customer', () => {
   assert.deepEqual(['MOTRES', 'MOTRES d.o.o.', 'MOTRES (own design)', ' Motres ', 'Motresco', 'Acme', undefined].map(customerShown),
     ['', '', '', '', 'Motresco', 'Acme', '']);
 });
+
+test('on a phone the name fills the first line of a row, also of a project without a customer', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const src = await readFile(new URL('../components/ProjectOverview.tsx', import.meta.url), 'utf8');
+  assert.match(src, /data-col="title"\]': \{ flex: '1 1 calc\(100% - 56px\)'/);
+});

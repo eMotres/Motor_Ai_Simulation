@@ -96,7 +96,8 @@ const PHONE_ROWS = {
   '& tbody tr': { display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 1.25, rowGap: 0.5, px: 1.5, py: 1, borderBottom: '1px solid var(--panel)' },
   '& tbody td': { display: 'block', width: 'auto', p: 0, border: 0, textAlign: 'left' },
   '& tbody td:empty, & tbody td[data-col="role"]': { display: 'none' },
-  '& tbody td[data-col="title"]': { flex: '1 1 0', minWidth: 0, fontSize: 14 },
+  // the name and the row menu fill the first line on their own: a project without a customer has nothing else that would break it
+  '& tbody td[data-col="title"]': { flex: '1 1 calc(100% - 56px)', minWidth: 0, fontSize: 14 },
   '& tbody td[data-col="customer"]': { order: 1, flex: '1 0 100%', overflowWrap: 'anywhere' },
   '& tbody td[data-col="stage"], & tbody td[data-col="required"], & tbody td[data-col="updated"]': { order: 2 },
   '& tbody td[data-col="required"]': { flex: '1 1 90px', maxWidth: 160 },
@@ -144,7 +145,7 @@ const ProjectGroup: React.FC<ProjectOverviewProps & { type: ProjectType; nodes: 
     return (
       <TableRow key={p.id} hover tabIndex={0} sx={{ cursor: 'pointer' }} onClick={() => onOpen(p)} onKeyDown={keyOpen(() => onOpen(p))}>
         <TableCell data-col="title" sx={{ color: 'var(--text-0)', fontWeight: 600, overflowWrap: 'anywhere' }}>
-          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, ml: depth * 3 }} data-depth={depth}>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, ml: depth * 3, [NARROW]: { ml: depth * 1.5 } }} data-depth={depth}>
             {inTree && (node.children.length > 0 ? partsToggle(node) : <Box sx={{ width: 22, flexShrink: 0 }} />)}
             {inTree && <ProjectTypeIcon type={projectTypeOf(p)} size={15} />}
             <Box sx={{ minWidth: 0 }}>{p.title}{node.children.length > 0 && partsCount(node)}<UnreadBadge count={n} /></Box>

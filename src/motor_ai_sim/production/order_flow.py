@@ -161,19 +161,37 @@ def change_quantities(die: str, config: str, order: dict, who: str, wanted: Any)
     return updated
 
 
-def refresh_files(die: str, config: str, order_id: str, list_name: str, bom_file: str) -> dict:
-    """A draft's package is made from the CURRENT files: the file names and hashes are recorded again (an ordered one keeps what was ordered)."""
+#: what a line says about its quantity: the plain "ordered" step takes the current files and texts of a part but never moves these
+_QTY_FIELDS = ("qty_per_motor", "per_order", "motors", "spares", "qty_computed", "qty", "qty_edited")
+
+
+def refresh_files(die: str, config: str, order_id: str, list_name: str, bom_file: str, keep_quantities: bool = False) -> dict:
+    """A draft's package is made from the CURRENT files: the file names and hashes are recorded again (an ordered one keeps what was ordered).
+    ``keep_quantities``: the quantities stay as they are on the order (the plain "ordered" step, which shows no preview).  Written only while the order is
+    still the draft that was read: an edit or a placing that came in between is never overwritten.  The lines of its PO draft follow the quantities."""
     order = _find(die, config, order_id)
     if order["status"] != "draft":
         return order
     items = [{"part_id": ln["part_id"], "spares": ln.get("spares", 0), **({"qty": ln["qty"]} if ln.get("qty_edited") else {})} for ln in order["lines"]]
     try:
         lines = O.build_lines(die, config, list_name, bom_file, items, order["motors"])
-    except O.OrderError:
-        return order                                                    # a part left the BOM: the order keeps what it recorded
+    except O.OrderError:                                                # a part left the BOM: names and quantities stay as recorded, the files are the current ones
+        lines, keep_quantities = O.with_current_files(die, config, order["lines"]), False
+    if keep_quantities:
+        was = {ln["part_id"]: ln for ln in order["lines"]}
+        lines = [{**{k: v for k, v in ln.items() if k not in _QTY_FIELDS}, **{k: was[ln["part_id"]][k] for k in _QTY_FIELDS if k in was[ln["part_id"]]}} for ln in lines]
+    if lines == order["lines"]:
+        return order
+
     def put(o):
-        o["lines"] = lines
-    return _mutate(die, config, order_id, put)
+        if o.get("status") == "draft" and O._normal(o)["lines"] == order["lines"]:
+            o["lines"] = lines
+    updated = _mutate(die, config, order_id, put)
+    po = updated.get("po") or {}
+    if po.get("company_id") and po.get("doc_id") and _po_lines(updated) != _po_lines(order):
+        from motor_ai_sim.directory import service
+        service.update_document(po["company_id"], po["doc_id"], {"lines": _po_lines(updated)}, actor="system")
+    return updated
 
 
 def delete_order(die: str, config: str, order_id: str, who: str) -> dict:

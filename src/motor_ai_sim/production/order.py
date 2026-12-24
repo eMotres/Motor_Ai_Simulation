@@ -352,6 +352,22 @@ def build_lines(die: str, config: str, list_name: str, bom_file: str, items: Any
     return lines
 
 
+def with_current_files(die: str, config: str, lines: list[dict]) -> list[dict]:
+    """The same lines, each with the CURRENT files and revision of its part; names and quantities stay as recorded, a part that is gone keeps everything."""
+    parts = {str(p.get("id")): p for p in (store.load_file(die, config, "parts.json") or {}).get("parts", []) if isinstance(p, dict)}
+    docs = [d for d in (store.load_file(die, config, "documents.json") or {}).get("documents", []) if isinstance(d, dict)]
+    out = []
+    for ln in lines:
+        part = parts.get(str(ln.get("part_id")))
+        if part is None:
+            out.append(ln)
+            continue
+        files = part_files(die, config, part, docs, categories.describe(part)["effective"])
+        out.append({**ln, "revision": str(part.get("revision") or ""),
+                    "files": {k: [{"file_id": f["file_id"], "name": f["name"], "sha256": _sha(f["path"])} for f in v] for k, v in files.items()}})
+    return out
+
+
 def next_number(d: dict, year: Optional[int] = None) -> str:
     """The readable number of the next order: ``PO-<year>-<running number>``, unique across ALL productions and never reused, a deleted or
     failed order's number included (``order_numbers``, owner 2026-12-17).  ``d`` (this production's orders file) is no longer counted."""

@@ -111,7 +111,7 @@ def get_order(request: Request, die: str, config: str, order_id: str):
     found = O.get_order(die, config, order_id)
     if found is None:
         raise HTTPException(status_code=404, detail="Order not found")
-    return F.public(die, config, found, access.can_see_order_prices(user, production))
+    return F.public(die, config, _draft_now(die, config, found), access.can_see_order_prices(user, production))
 
 
 def _order(request: Request, die: str, config: str, order_id: str) -> tuple[dict, dict, dict]:
@@ -119,10 +119,17 @@ def _order(request: Request, die: str, config: str, order_id: str) -> tuple[dict
     found = O.get_order(die, config, order_id)
     if found is None:
         raise HTTPException(status_code=404, detail="Order not found")
-    if found["status"] == "draft":                                          # a draft's package is made from the CURRENT files, the hashes recorded again
-        found = F.refresh_files(die, config, order_id, found.get("list") or "", R._bom_file(found.get("list") or ""))
+    found = _draft_now(die, config, found)
     found["nesting"] = NS.status(die, config, order_id)
     return user, production, found
+
+
+def _draft_now(die: str, config: str, found: dict, keep_quantities: bool = False) -> dict:
+    """A DRAFT with the CURRENT files, texts and BOM quantities of its parts (its spares and hand-typed totals stay): the page, the downloads, the mail and the
+    placed order then say the same, and a file replaced since the draft was made never goes out.  An order that was placed keeps what was ordered."""
+    if found.get("status") != "draft":
+        return found
+    return F.refresh_files(die, config, found["id"], found.get("list") or "", R._bom_file(found.get("list") or ""), keep_quantities)
 
 
 def _attachment(data: bytes, name: str, media: str) -> Response:
@@ -258,6 +265,9 @@ async def order_placed(request: Request, die: str, config: str, order_id: str):
     order number into the procurement rows of the ordered parts (merged into the row)."""
     user, _production = _writer(request, die, config)
     body = await _json(request)
+    found = O.get_order(die, config, order_id)
+    if found is not None:                                                  # what is ordered is the current drawing; the quantities stay as the order shows them
+        await run_in_threadpool(_draft_now, die, config, found, True)
     placed, changes = await run_in_threadpool(_flow, O.mark_placed, die, config, order_id, R._email(user), (body or {}).get("ordered_on") if isinstance(body, dict) else None)
     _audit_placed(user, die, config, order_id, placed, changes)
     R._touch(die, config)
@@ -494,7 +504,7 @@ async def order_send_preview(request: Request, die: str, config: str, order_id: 
     if found is None:
         raise HTTPException(status_code=404, detail="Order not found")
     try:
-        return await run_in_threadpool(OS.preview, die, config, found, user, production)
+        return await run_in_threadpool(OS.preview, die, config, await run_in_threadpool(_draft_now, die, config, found), user, production)
     except O.OrderError as exc:
         raise _fail(exc)
 
@@ -510,6 +520,7 @@ async def order_send(request: Request, die: str, config: str, order_id: str):
     body = await _json(request)
     body = body if isinstance(body, dict) else {}
     try:
+        found = await run_in_threadpool(_draft_now, die, config, found)
         tied = {s["id"] for s in O.allowed_suppliers(access.is_admin(user), production, die, config)}
         record = await run_in_threadpool(OS.send, die, config, found, user, production, cc=body.get("cc"), subject=body.get("subject"), body=body.get("body"),
                                          confirm_resend=body.get("confirm_resend") is True, to=body.get("to"), save_address=body.get("save_address") is True,
@@ -544,7 +555,7 @@ async def order_place_preview(request: Request, die: str, config: str, order_id:
     found = O.get_order(die, config, order_id)
     if found is None:
         raise HTTPException(status_code=404, detail="Order not found")
-    return await run_in_threadpool(OP.preview, die, config, found, user, production)
+    return await run_in_threadpool(OP.preview, die, config, await run_in_threadpool(_draft_now, die, config, found), user, production)
 
 
 @router.post("/{die}/{config}/orders/{order_id}/place")
@@ -563,6 +574,7 @@ async def order_place(request: Request, die: str, config: str, order_id: str):
     body = await _json(request)
     body = body if isinstance(body, dict) else {}
     mail = body.get("mail") if isinstance(body.get("mail"), dict) else {}
+    found = await run_in_threadpool(_draft_now, die, config, found)
     p = await run_in_threadpool(OP.preview, die, config, found, user, production)
     if p["disabled"]:
         raise HTTPException(status_code=409, detail={"code": "cannot_place", "message": "Not possible: %s." % ", ".join(p["disabled"])})

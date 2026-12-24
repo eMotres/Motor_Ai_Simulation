@@ -153,7 +153,9 @@ def default_body(order: dict, die: str, config: str, sender: str, mode: str, lin
 
 def _build(die: str, config: str, order: dict, production: dict) -> Dict[str, Any]:
     """The order sheet and the package, as the order's own downloads build them.  ``zip_path`` is a temp file the caller removes."""
+    from motor_ai_sim.production import order_nesting
     title = str((production.get("title") or {}).get("en") or "") if isinstance(production.get("title"), dict) else ""
+    order = {**order, "nesting": order_nesting.status(die, config, order["id"])}                # the sheet lists the laser nesting, as the download does
     xlsx = O.build_xlsx(order, title, models.product_type_of(production))
     files = O.package_files(die, config, order)
     zip_path, zip_bytes, zip_sha = None, 0, None
